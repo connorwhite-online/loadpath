@@ -2728,6 +2728,38 @@ seconds in four alternating warm pairs on one logical CPU. The
 eight cuts that tried a second direction took 1.49 vs 2.02 seconds
 within that comparison. Both timings exclude search and export.
 
+When the combs reject both stripe directions, a third solve also
+targets the four independent components of the curvature-rate
+tensor in the moving tangent frame. Seek descent in the sum and
+peak of each squared component at vertices and edge midpoints.
+Reuse the slope penalty and all earlier objectives. This is a
+first-order condition. Individual components can rise on a finite
+step, so the same geometry, section and reflection checks still
+decide acceptance.
+
+Against `7bd449cd`, six Carrera trims reached this solve. Three
+passed (93 → 96 fairings) without changing their 10×10 grids.
+On reopened faces 30, 37 and 52, comb energy and peak rate fell
+at all five densities from 72 to 427. At 427 the reductions were
+20.29% and 2.95%, 6.92% and 7.47%, and 1.69% and 5.60% respectively.
+Across these trims, centre RMS fell from 0.4851 to 0.4748 mm and
+the whole-triangle bound from 1.9999 to 1.9363 mm. At 24,010 of
+48,909 interior sites the distance rose by up to 0.091 mm.
+
+Interior stripe peaks fell for 532 of 540 face and light pairs
+in the principal view. Rim RMS rose 2.04% on face 30 and 4.79%
+on face 37. One tilted view raised the centre peak by 9.02%.
+Two synthetic tapered crowns also passed the new retry. All 163
+open faces retained A+ individually at 88.68% coverage of seven
+paint and glass nodes. Only separate fixtures tested joins, with
+24 Carrera and eight synthetic joins retaining A+.
+
+Median fairing CPU time rose from 14.77 to 14.97 seconds for all
+163 fixed cuts and from 1.32 to 1.75 seconds for the six retries
+in four alternating warm pairs on one logical CPU. These timings
+exclude search and export. Repeating both exports on `76f29b43`
+reproduced the respective STEP geometry and non-timing reports.
+
 ### Curvature checks on trimmed faces
 
 On regular spline grids, both combs now share one pass over the

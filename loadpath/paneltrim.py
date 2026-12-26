@@ -23,7 +23,9 @@ section measurements and a reopened Carrera strip.
 Reflection gradients on dense grids are checked against surface
 derivatives, a tapered crown and reopened Carrera trims, including
 fits at the vertex RMS limit. The slope-weighted stripe retry is
-checked on the same grid against reopened Carrera trims.
+checked on the same grid against reopened Carrera trims. Separate
+curvature-rate components are checked against moving normal sections
+and the reopened disjoint Carrera panels.
 Batched light energies and their
 complex steps are checked against separate lights on sloped graphs
 and the dense Carrera retries. Shorter
@@ -911,12 +913,20 @@ def _graph_stripe_energy(jet):
     return out
 
 
-def _stripe_gradients(jet, weights, rows, count):
-    """Gradients of the integrated and worst vertex energy for each light."""
+def _graph_rate_squares(jet):
+    """Squares of the four independent curvature-rate tensor components."""
+    from . import fairfit
+
+    _, frame = fairfit._graph_terms(jet, 1., frame=True)
+    return frame[0]**2
+
+
+def _field_gradients(energy, jet, weights, rows, count):
+    """Gradients of the sum and peak of each column of a graph energy."""
     from . import fairfit, highlight
 
-    peak = _graph_stripe_energy(jet).argmax(axis=0)
-    partials = highlight._partials(_graph_stripe_energy, jet)
+    peak = energy(jet).argmax(axis=0)
+    partials = highlight._partials(energy, jet)
     total = np.zeros((len(peak), count))
     worst = np.zeros_like(total)
     for i, k in enumerate(fairfit._DERIVS):
@@ -926,13 +936,21 @@ def _stripe_gradients(jet, weights, rows, count):
     return total, worst
 
 
-def _balanced_trim_poles(panel, surface, target, angles, *, sections=False, stripes=False):
+def _stripe_gradients(jet, weights, rows, count):
+    """Gradients of the integrated and worst vertex energy for each light."""
+    return _field_gradients(_graph_stripe_energy, jet, weights, rows, count)
+
+
+def _balanced_trim_poles(panel, surface, target, angles, *, sections=False, stripes=False,
+                         component_retry=False):
     """Yield common descent steps in the shared quintic basis.
 
     Stay in the original graph. The jerk term from the position fit
     regularizes directions invisible at the vertices. In addition to
     normal sections, a dense fit can target the reflected field
-    directly. The independent geometry checks decide acceptance.
+    directly. With component_retry, a final stripe direction also
+    accounts for each component of the curvature-rate tensor.
+    The independent geometry checks decide acceptance.
     """
     from . import fairfit, highlight, surfacing as S
 
@@ -985,12 +1003,15 @@ def _balanced_trim_poles(panel, surface, target, angles, *, sections=False, stri
     gradients.extend(((weights * e) @ R, (w * d) @ F, d[j] * F[j]))
 
     stripe_rows = ()
+    rate_sites = []
     for q, area_weights in ((uv, weights), (mid, None)):
         M = np.zeros((len(q), len(h)))
         if sections or stripes:
             # Include the change of tangent frame with slope. Rebuild
             # one derivative matrix at a time to keep the same budget.
             jet = np.column_stack([rows(q, *k) @ h for k in fairfit._DERIVS])
+            if stripes and component_retry:
+                rate_sites.append((q, jet))
             if stripes and area_weights is not None:
                 # Only differentiate forward reflections. A ray parallel
                 # to a light has undefined phase.
@@ -1015,6 +1036,18 @@ def _balanced_trim_poles(panel, surface, target, angles, *, sections=False, stri
         gradients.extend(group)
     gradients = np.asarray(gradients)
     metric = R.T @ R + penalty * S._energy(nu, nv, 5, 5, False, False, "jerk", sx, sy, dense=True)
+
+    def proposal(L, gradients):
+        direction = highlight._common_descent(L, gradients)
+        if direction is None:
+            return
+        # Stop at the minimum of the vertex RMS along the descent ray.
+        shift = R @ direction
+        if not (shift @ shift > 0 and e @ shift < 0):
+            return
+        step = -(e @ shift) / (shift @ shift)
+        return surface.poles + (step * direction).reshape(nu, nv, 1) * axes[2]
+
     for use_slopes in ((False, True) if stripes else (False,)):
         if use_slopes:
             # Height changes can be small at vertices yet tilt the graph
@@ -1027,15 +1060,23 @@ def _balanced_trim_poles(panel, surface, target, angles, *, sections=False, stri
             L = np.linalg.cholesky(metric)
         except np.linalg.LinAlgError:
             return
-        direction = highlight._common_descent(L, gradients)
-        if direction is None:
+        goal = proposal(L, gradients)
+        if goal is None:
             return
-        # Stop at the minimum of the vertex RMS along the descent ray.
-        shift = R @ direction
-        if not (shift @ shift > 0 and e @ shift < 0):
-            return
-        step = -(e @ shift) / (shift @ shift)
-        yield surface.poles + (step * direction).reshape(nu, nv, 1) * axes[2]
+        yield goal
+
+    if rate_sites:
+        # A lower angular mean can hide a sharper comb. Keep the slope
+        # penalty and every earlier objective. Also seek descent in the
+        # sum and peak of each squared component at both sets of sites.
+        extra = []
+        for q, jet in rate_sites:
+            total, peak = _field_gradients(_graph_rate_squares, jet, np.ones(len(q)),
+                                           lambda a, b: rows(q, a, b), len(h))
+            extra.extend((total, peak))
+        goal = proposal(L, np.vstack([gradients, *extra]))
+        if goal is not None:
+            yield goal
 
 
 def _fair_region(panel, surface, face, max_normal_deg, triangle_precision):
@@ -1238,11 +1279,10 @@ def _fair_region(panel, surface, face, max_normal_deg, triangle_precision):
             if bound > min(reference["upper"], fit["maxDeviationLimit"] - triangle_precision/2):
                 return None
         if not _regular_trim(trim, nested_comb=True, loops=loops) or not _fairer_trim(face, trim, reference):
-            # A stripe step can pass the distance and local section
-            # checks yet sharpen a comb between samples. Only then
-            # try controlling the slope changes in the solve.
+            # Try another stripe direction only when this step passed
+            # the local checks but the combs rejected it.
             if balance == "stripes":
-                reference["retry_slopes"] = True
+                reference["retry_stripes"] = True
             return None
         if balance or (dense and guided_retry):
             if not _preserves_stripes(panel, uv, target._scattered[1], face, trim,
@@ -1302,12 +1342,13 @@ def _fair_region(panel, surface, face, max_normal_deg, triangle_precision):
         for objective in objectives:
             try:
                 goals = _balanced_trim_poles(panel, start, target, reference["angles"],
-                                              sections=objective == "sections", stripes=objective == "stripes")
+                                              sections=objective == "sections", stripes=objective == "stripes",
+                                              component_retry=True)
                 for goal in goals:
                     result = attempt(balance_layout, True, balance=objective, goal=goal)
                     if result is not None:
                         return result
-                    if not reference.get("retry_slopes"):
+                    if not reference.pop("retry_stripes", False):
                         break
             except ValueError:
                 continue
@@ -1595,8 +1636,9 @@ def fit_panel_regions(mesh, min_area, rms_tolerance, *, crease_deg=10., trim_spu
     If that fails with at least as many vertices as poles and a
     whole-triangle bound, try a common descent step in the same basis.
     If the combs reject that step, retry with a penalty on slope
-    changes between vertices. Check midpoint distances and eight
-    strip lights on both steps.
+    changes between vertices. If the combs reject both steps, target
+    the curvature-rate components separately too. Check midpoint
+    distances and eight strip lights on every step.
     Direct refits, trisections and guided retries preserve mean deviation and
     peak and RMS normal agreement, as well as area-weighted vertex
     section variation. For single spans, try bisection only if every

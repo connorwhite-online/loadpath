@@ -1556,6 +1556,40 @@ def test_graph_stripe_gradients_match_surface_energy_and_peak():
     np.testing.assert_allclose(np.stack([total, peak]) @ delta.ravel(), change, rtol=1e-7)
 
 
+def test_graph_component_gradients_match_moving_normal_sections():
+    from loadpath import classa, fairfit, paneltrim, surfacing
+
+    rng = np.random.default_rng(85)
+    uv = rng.random((19, 2))
+    x = 4 * surfacing._greville(9, 5)
+    y = 3 * surfacing._greville(9, 5)
+    h, delta = rng.normal(size=(2, 9, 9)) * .025
+
+    def measured(z):
+        net = np.stack(np.broadcast_arrays(x[:, None], y, z), axis=2)
+        d = classa._face_eval(surfacing.Surface(net, 5, 5).face()).derivs(uv, order=3)
+        n = classa._unit(np.cross(d[1, 0], d[0, 1]))
+        u = classa._unit(d[1, 0])
+        v = np.cross(n, u)
+        # Recover the symmetric cubic from four normal sections. The
+        # section direction is n cross T, so pass the perpendiculars.
+        rates = classa.local(d, n, np.stack([-v, u-v, u, u+v]))["k3"]
+        angles = np.arange(4) * np.pi/4
+        c, s = np.cos(angles), np.sin(angles)
+        basis = np.column_stack([c**3, 3*c*c*s, 3*c*s*s, s**3])
+        squares = np.linalg.solve(basis, rates)**2
+        return np.stack([squares.sum(axis=1), squares.max(axis=1)])
+
+    def rows(a, b):
+        return paneltrim._quintic_rows(9, 9, uv, a, b) / (4**a * 3**b)
+
+    jet = np.column_stack([rows(*k) @ h.ravel() for k in fairfit._DERIVS])
+    gradients = paneltrim._field_gradients(paneltrim._graph_rate_squares, jet, np.ones(len(uv)), rows, h.size)
+    dt = np.cbrt(np.finfo(float).eps)
+    change = (measured(h + dt*delta) - measured(h - dt*delta)) / (2*dt)
+    np.testing.assert_allclose(np.stack(gradients) @ delta.ravel(), change, rtol=1e-7)
+
+
 def test_fairing_bisects_existing_spans_within_the_pole_budget():
     from pathlib import Path
     from tempfile import TemporaryDirectory
@@ -2006,6 +2040,31 @@ def test_stripe_retry_measures_tilt_in_physical_units():
     ratio = (tilt @ sheet.area_faces) / (np.radians(angles)**2 @ sheet.area_faces)
     actual = delta.ravel() @ (b @ b.T - a @ a.T) @ delta.ravel()
     np.testing.assert_allclose(actual, ratio * len(tilt) * s.fit["rmsDeviation"]**2, rtol=1.e-8)
+
+
+def test_component_retry_fairs_a_taper_after_both_stripe_steps_fail():
+    from unittest.mock import patch
+    from loadpath import highlight, paneltrim
+
+    sheet = _tapered_crown(15., 2.)
+    original = paneltrim._fit_region(sheet, .5, (9,), 2., "backoff", .0001, True)
+    _, base, before = original
+    with patch.object(highlight, "_common_descent", wraps=highlight._common_descent) as solve:
+        _, trial, after = paneltrim._fair_region(*original, 10., .0001)
+    # Preserve every stripe objective and the slope metric. Each of
+    # four components adds a sum and peak at vertices and midpoints.
+    _, (metric, gradients), (retry, extended) = [call.args for call in solve.call_args_list]
+    assert retry is metric and len(extended) == len(gradients) + 16
+    np.testing.assert_array_equal(extended[:len(gradients)], gradients)
+    np.testing.assert_array_equal(trial.sample_uv, base.sample_uv)
+    assert trial.poles.shape == base.poles.shape
+    for key in ("maxDeviation", "meanDeviation", "rmsDeviation"):
+        assert trial.fit[key] < base.fit[key]
+    for sites in (base.sample_uv, base.sample_uv[sheet.edges_unique].mean(axis=1)):
+        a, b = [paneltrim._section_variation(f, sites) for f in (before, after)]
+        assert b.mean() < a.mean() and b.max() < a.max()
+    assert paneltrim._preserves_stripes(sheet, base.sample_uv, base._scattered[1],
+                                       before, after, bisect=True)
 
 
 def test_stripe_descent_keeps_a_curved_strip_if_a_reflection_worsens():
