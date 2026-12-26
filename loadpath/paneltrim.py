@@ -5,6 +5,8 @@ Use the normal of the area-weighted quadratic crown (the zero-jerk limit)
 to separate these returns from the visible panel. Checked on a perforated
 sheet, a half-cylinder and PlayCanvas Carrera bodywork. Cross-component
 selection is checked on sheets touching at a point or a welded crease.
+The area bound for keeping staged fits is checked against exhaustive
+choices on overlapping strips and the disjoint Carrera STEP export.
 Fixed-cut fairing with bisection, trisection and pole redistribution
 is checked on cosine, off-centre polynomial, perforated and double
 crowns and the disjoint Carrera trims. Facet-guided splitting is
@@ -31,6 +33,7 @@ import numpy as np
 from numba import njit
 
 _REGION_POLES = range(6, 11)  # square nets in the initial search
+_MAX_BRANCH_GROUPS = 256  # a branch consumes at most one stack frame per proposal
 
 
 def _region_ids(mesh, links, min_area, mask=None):
@@ -491,7 +494,8 @@ def _independent_sets(areas, i, j):
     for u, v in zip(i.tolist(), j.tolist()):
         adjacent[u] |= 1 << v
         adjacent[v] |= 1 << u
-    memo = {0: (0., 0)}
+    # Keep integer weights exact when bounding the final area comparison.
+    memo = {0: (0, 0)}
 
     def solve(mask):
         if mask in memo:
@@ -520,21 +524,27 @@ def _independent_sets(areas, i, j):
     return solve
 
 
-def _selection(mesh, groups):
+def _conflicts(mesh, groups):
+    """Pairs of proposals sharing at least one welded vertex."""
+    from scipy import sparse
+
+    vertices = [np.flatnonzero(np.bincount(mesh.faces[g].ravel())) for g in groups]
+    indptr = np.cumsum([0] + list(map(len, vertices)))
+    used = sparse.csc_matrix((np.ones(indptr[-1]), np.concatenate(vertices), indptr),
+                             shape=(len(mesh.vertices), len(groups)))
+    return sparse.triu(used.T @ used, k=1).nonzero()
+
+
+def _selection(mesh, groups, *, pairs=None):
     """Maximum total source area with no vertex shared by two proposals."""
     from scipy import sparse
     from scipy.optimize import Bounds, LinearConstraint, milp
 
     # Build this conflict graph once. A failed fit only deactivates a
     # column, even if many subsequent choices also need a second try.
-    vertices = [np.flatnonzero(np.bincount(mesh.faces[g].ravel())) for g in groups]
-    indptr = np.cumsum([0] + list(map(len, vertices)))
-    used = sparse.csc_matrix((np.ones(indptr[-1]), np.concatenate(vertices), indptr),
-                             shape=(len(mesh.vertices), len(groups)))
-    i, j = sparse.triu(used.T @ used, k=1).nonzero()
+    i, j = _conflicts(mesh, groups) if pairs is None else pairs
     areas = np.array([mesh.area_faces[g].sum() for g in groups])
-    # A branch consumes at most one stack frame per proposal.
-    solve = _independent_sets(areas.tolist(), i, j) if len(groups) <= 256 else None
+    solve = _independent_sets(areas.tolist(), i, j) if len(groups) <= _MAX_BRANCH_GROUPS else None
     conflicts = None
 
     def choose(active):
@@ -1276,6 +1286,47 @@ def _remember_fit(fit_cut, pool, level, panel, poles):
     return fit
 
 
+def _keep_staged(areas, pairs, staged, eligible):
+    """Can we rule out a strict area gain before grading every alternative?"""
+    from scipy import sparse
+
+    n = len(areas)
+    if n > _MAX_BRANCH_GROUPS or not np.isfinite(areas).all():
+        return False
+    # Keep independent components together so choices in one component
+    # share the same remaining subproblem. Only the bound uses this order.
+    i, j = pairs
+    graph = sparse.coo_matrix((np.ones(len(i)), (i, j)), shape=(n, n))
+    _, labels = sparse.csgraph.connected_components(graph, directed=False)
+    order = np.argsort(labels, kind="stable").tolist()
+    index = np.argsort(order)
+
+    # Use the very areas compared by fsum at the end, in a common binary
+    # unit. A rounded running sum could hide a strict gain on a small trim.
+    ratios = [float(a).as_integer_ratio() for a in areas]
+    unit = max(d for _, d in ratios)
+    weights = [a * (unit // d) for a, d in ratios]
+    target = sum(weights[:staged])
+    solve = _independent_sets([weights[k] for k in order], index[i], index[j])
+    active = (1 << n) - 1
+    while True:
+        best = solve(active)
+        if best is None:
+            return False
+        if best[0] <= target:
+            return True
+        # Only a curvature veto can remove a candidate from this upper
+        # bound. Leave ties and all actual replacements to the full search.
+        if best[1] is None:
+            return False
+        for bit, k in enumerate(order):
+            if k >= staged and best[1] & (1 << bit) and not eligible(k):
+                active ^= 1 << bit
+                break
+        else:
+            return False
+
+
 def _reselect_fits(mesh, fits, pool, min_area, refine, max_normal_deg):
     """Reconsider verified cuts after the last detail pass.
 
@@ -1312,13 +1363,20 @@ def _reselect_fits(mesh, fits, pool, min_area, refine, max_normal_deg):
     def energy(i):
         return classa.face_metrics(candidates[i][2], grid=72)[0]["cvEnergy"]
 
+    @cache
+    def eligible(i):
+        neighbours = np.unique(owner[welded.faces[groups[i]]])
+        return all(energy(i) <= energy(j) for j in neighbours if j >= 0)
+
+    pairs = _conflicts(welded, groups)
+    if _keep_staged([p.area for p, _, _ in candidates], pairs, len(fits), eligible):
+        return fits
     active = np.ones(len(groups), bool)
     for i in range(len(fits), len(groups)):
-        neighbours = np.unique(owner[welded.faces[groups[i]]])
-        active[i] = all(energy(i) <= energy(j) for j in neighbours if j >= 0)
+        active[i] = eligible(i)
     if not active[len(fits):].any():
         return fits
-    selected = _selection(welded, groups)(active)
+    selected = _selection(welded, groups, pairs=pairs)(active)
     best = [candidates[i] for i in selected]
     if fsum(p.area for p, _, _ in best) > fsum(p.area for p, _, _ in fits):
         return best

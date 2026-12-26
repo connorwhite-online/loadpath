@@ -2226,6 +2226,21 @@ passed A+ individually. An area-only trial also replaced a third trim
 on which the stripes bunched and `cvEnergy` rose from 0.46 to 6,346.
 The energy check kept the original trim there.
 
+Before measuring every alternative, bound the area of a disjoint set
+using the same welded vertices and the exact binary values of the final
+trim areas. If the best set cannot add area, keep the staged trims.
+Otherwise a failed grid-72 energy check can rule out an alternative
+and tighten the bound. Possible gains, including tied winners, and
+inconclusive searches still go through the full selection.
+
+On the seven Carrera meshes this reduced grid-72 measurements during
+reselection from 144 to 40. Median reselection time fell from 2.512 to
+0.756 CPU seconds over seven warm pairs in alternating order on one
+logical CPU. This measures only reselection. Both builds kept the same
+two replacements. With fairing enabled, the same 79 fits changed and
+the STEP data matched byte for byte. All 163 body faces are open and
+individually A+. This export tests no joins.
+
 ```sh
 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python -m loadpath.benchmarks.porsche_vertices porsche-911-carrera-4s.glb out --wraps --max-deviation 2 --triangle-precision .0001 --detail-areas 25000 10000 4000 --max-normal-deg 10 --nested-comb --disjoint-vertices --reselect --repeats 1
 ```

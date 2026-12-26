@@ -918,6 +918,7 @@ def test_reselect_reconsiders_verified_trims_after_a_normal_cut():
 
 
 def test_reselect_protects_a_smoother_trim_against_a_larger_fit():
+    from unittest.mock import patch
     from loadpath import paneltrim as P, classa
 
     x = np.arange(15.)
@@ -935,6 +936,46 @@ def test_reselect_protects_a_smoother_trim_against_a_larger_fit():
     pool = {ids.tobytes(): (extended, 30.)}
     kept = P._reselect_fits(mesh, [flat], pool, 30., False, None)
     assert len(kept) == 1 and kept[0] is flat
+
+    # After the larger trim fails, the remaining subset cannot add area.
+    # Its comb is unnecessary, even if the subset came first in the pool.
+    small = fit(6)
+    pool = {f[0].face_attributes["source"].tobytes(): (f, 30.) for f in (small, extended)}
+    with patch.object(classa, "face_metrics", wraps=classa.face_metrics) as grade:
+        kept = P._reselect_fits(mesh, [flat], pool, 30., False, None)
+    assert len(kept) == 1 and kept[0] is flat
+    assert [c.args[0] for c in grade.call_args_list] == [extended[2], flat[2]]
+
+
+def test_reselection_area_bound_includes_combined_replacements_and_small_gains():
+    from itertools import combinations
+    from loadpath import paneltrim as P
+
+    # The disjoint ends can beat the middle only together. A second
+    # component can also replace its incumbent independently.
+    sheet = _panel_sheet(np.arange(15.), np.zeros(15), 2)
+    ids = np.arange(len(sheet.faces)).reshape(-1, 2)
+    groups = [ids[2:7], ids[11:13], ids[:3], ids[10:14], ids[6:9], ids[3:6]]
+    groups = [g.ravel() for g in groups]
+    areas = [sheet.area_faces[g].sum() for g in groups]
+    vertices = [set(sheet.faces[g].ravel()) for g in groups]
+    pairs = P._conflicts(sheet, groups)
+    for mask in range(1 << 4):
+        allowed = {i for i in range(2, 6) if mask & (1 << (i-2))}
+        choices = [0, 1, *allowed]
+        best = max(sum(areas[k] for k in subset)
+                   for n in range(len(choices)+1) for subset in combinations(choices, n)
+                   if all(vertices[i].isdisjoint(vertices[j]) for i, j in combinations(subset, 2)))
+        if P._keep_staged(areas, pairs, 2, allowed.__contains__):
+            assert best <= sum(areas[:2])
+        else:
+            assert best > sum(areas[:2])
+
+    # The first two areas round to 1 when summed in order. With both
+    # small additions the exact alternative beats the staged fit.
+    eps = np.spacing(1.)
+    pairs = np.array([0, 0, 0]), np.array([1, 2, 3])
+    assert not P._keep_staged([1., 1., eps/2, eps/2], pairs, 1, lambda i: True)
 
 
 def test_normal_error_tracks_winding_and_detects_opposing_slopes():
