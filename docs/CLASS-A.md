@@ -2155,7 +2155,7 @@ features between the finer stations.
 On STEP readback the grader gets the trim curves from the reopened
 face. For a nonperiodic spline with closed UV wires, it bounds straight
 segments by their endpoints and polynomial spline segments by their
-control hulls. It asks OpenCascade about all grid stations in and around
+control hulls. For curved trims it queries the stations in and around
 these boxes, plus one station per uninterrupted run between them. A gap
 between UV endpoints, an incomplete wire walk or an unsupported curve
 falls back to pointwise classification. This keeps every derivative
@@ -2170,7 +2170,7 @@ check fell from 19.40 to 16.69 seconds in four warm pairs, excluding
 STEP I/O. All 908,300 query positions and answers matched.
 
 For a reopened face whose wires consist entirely of straight lines in
-the unit UV square, the grader can now use the same row queries as
+the unit UV square, the grader uses the same interval checks as
 during fitting (below). It first reconstructs and checks the wires on
 the STEP face. Curved trims retain the wider brackets. If a straight
 loop is too small to resolve its orientation, OpenCascade can switch
@@ -2178,7 +2178,7 @@ classifiers for the entire face. Both paths then query every station,
 even far from the loop. A tiny hole on a 10,000 mm sheet exposed a
 missed station outside the hole's box during fitting.
 
-On the 163 reopened disjoint Carrera faces, the four grids above
+On the 163 reopened disjoint Carrera faces, the initial row sweep
 required 585,749 queries instead of 908,300 on `cd5530b1`. All
 4,412,899 classifications matched pointwise OpenCascade. Median CPU
 time for these checks fell from 19.56 to 14.29 seconds in four warm
@@ -2203,13 +2203,32 @@ and the same STEP data. The unpaired builds took 254.08 vs 306.66
 CPU seconds, so the measurements establish no whole-build speedup.
 
 During fitting, the straight trim segments are already known in the
-unit UV square. Start each constant-U row with an OpenCascade query.
-Query again whenever the interval from the previous V station meets a
-segment's bounding box. This includes the first station after a box
-that fits entirely between two stations. Allow one extra UV tolerance
-around the box because reconstructing the endpoint of a line from its
-direction and length can round it towards a station. The classifier
-tolerance and the independent STEP checks stay unchanged.
+unit UV square. For each station, check the intervals from its two
+predecessors along U and V. A clear interval lets the station inherit
+the previous answer. Query OpenCascade if neither interval is clear.
+Even a hole entirely between two stations can block an interval.
+
+Test each interval against the segment box and the signed distances
+to the segment's line. If both endpoints lie strictly on the same
+side beyond the tolerance band, the whole interval is clear of that
+segment. Expand both tests by one extra UV tolerance to allow for
+rounding when recovering a line endpoint from direction and length.
+The classifier tolerance and independent STEP checks stay unchanged.
+
+Against `f2632a2d`, the four grids on the 163 reopened Carrera faces
+needed 102,681 queries instead of 585,749. This includes 68,114
+unchanged queries on grids outside the shortcut. All 4,412,899
+answers matched pointwise OpenCascade and all 652 curvature reports
+matched. Median CPU time for the nested trim check fell from 3.54
+to 1.71 seconds in six warm pairs in alternating order on one logical
+CPU, excluding STEP loading. This measures grading only. The two
+interval masks cost two temporary booleans per grid station.
+
+During a separate full disjoint search, all 38,648,825 stations on
+6,124 eligible grids matched both the row sweep and fresh pointwise
+classification. This includes rejected trials. The selected triangles,
+STEP data and three zebra views stayed identical. The body still has
+163 open faces and no tested joins between them.
 
 With the smaller detail areas and 10° limit above, the nested search
 returned 163 faces. Two shared one source vertex. Adding

@@ -1079,6 +1079,31 @@ def test_panel_comb_runs_match_each_point_at_notches_and_holes():
         assert screened == classa._comb_metrics(face, 72, [face])
 
 
+def test_panel_comb_crosses_a_diagonal_box_only_on_clear_intervals():
+    from unittest.mock import patch
+    from loadpath import classa, surfacing
+
+    # The hypotenuse box covers every station. Unequal pitches make
+    # some intervals cross the trim along U but stay clear along V.
+    x, y = np.meshgrid(np.linspace(0., 1., 6), np.linspace(0., 1., 6), indexing="ij")
+    support = surfacing.Surface(np.stack((x, y, .1*x*y), axis=2), 5, 5)
+    support.sample_uv = np.array([(0., 0.), (1., 0.), (0., 1.)])
+    face, loops = surfacing._trim_panel_with_loops(support, np.array([[0, 1, 2]]))
+    u, v = np.linspace(0., 1., 17), np.linspace(0., 1., 33)
+    v[16] += classa._UV_TOL / 2
+    for us, vs in ((u, v), (v, u)):
+        uv = np.column_stack([us.repeat(len(vs)), np.tile(vs, len(us))])
+        expected = classa._inside(face, uv)
+        for classify, args in ((classa._panel_inside, (loops,)), (classa._spline_inside, ())):
+            with patch.object(classa, "_inside", wraps=classa._inside) as query:
+                actual = classify(face, uv, us, vs, *args)
+            probes = query.call_args.args[1]
+            near = np.abs(uv.sum(axis=1) - 1.) <= classa._UV_TOL
+            np.testing.assert_array_equal(probes[np.abs(probes.sum(axis=1) - 1.) <= classa._UV_TOL], uv[near])
+            assert len(probes) < len(uv)
+            np.testing.assert_array_equal(actual, expected)
+
+
 def test_panel_comb_queries_a_tip_at_the_classifier_tolerance():
     from tempfile import TemporaryDirectory
     from unittest.mock import patch

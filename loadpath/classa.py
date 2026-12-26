@@ -132,9 +132,10 @@ pcurves.
 A narrow diagonal trim checks that a grid of isolated points cannot be
 graded as a smooth set of sections. Open comb grids are checked against
 the same rows with a trimmed end, including turns at the angular limit.
-Panel grid masks are checked against pointwise classification on
-notched and perforated sheets, at a tiny hole and a trim tip, and on
-the disjoint Carrera panels before and after STEP import.
+Panel grid masks with propagation along both axes are checked against
+pointwise classification on notched, perforated and oblique sheets,
+at a tiny hole and a trim tip, and on the disjoint Carrera panels
+before and after STEP import.
 Shared comb normals are checked against directional frames on a
 rational patch and at collapsed sphere poles.
 The regular-grid comb shortcut is checked against the directional
@@ -2097,24 +2098,61 @@ def _panel_inside(face, uv, us, vs, loops):
     return _line_runs(face, uv, us, vs, start, end)
 
 
+@njit(cache=True)
+def _line_barriers(us, vs, start, end, left, right, bottom, top, tol):
+    """Mark intervals from the preceding V station that can meet a trim."""
+    blocked = np.zeros((len(us), len(vs)), np.bool_)
+    blocked[:, 0] = True
+    for k in range(len(start)):
+        x, y = start[k]
+        dx, dy = end[k, 0] - x, end[k, 1] - y
+        # Bound the change in the signed cross product over a tolerance
+        # square. A gap strictly on one side of the line is clear even
+        # within the segment box. No division by a near-zero slope.
+        margin = tol * (abs(dx) + abs(dy))
+        first = max(1, bottom[k])
+        last = min(len(vs), top[k] + 1)
+        for i in range(left[k], right[k]):
+            offset = dy * (us[i] - x)
+            previous = dx * (vs[first-1] - y) - offset
+            for j in range(first, last):
+                current = dx * (vs[j] - y) - offset
+                if min(previous, current) <= margin and max(previous, current) >= -margin:
+                    blocked[i, j] = True
+                previous = current
+    return blocked
+
+
+@njit(cache=True)
+def _fill_line_runs(inside, blocked_u, blocked_v):
+    """Only copy across a clear interval from an already classified point."""
+    for i in range(len(inside)):
+        for j in range(inside.shape[1]):
+            if not blocked_v[i, j]:
+                inside[i, j] = inside[i, j-1]
+            elif not blocked_u[i, j]:
+                inside[i, j] = inside[i-1, j]
+
+
 def _line_runs(face, uv, us, vs, start, end):
-    """At fixed U the state can change only if the gap from the previous
-    V station meets a segment box. Query all stations in each box and
-    the first one after it, even when the entire box lies in one gap.
-    """
+    """Query OCCT where neither incoming grid interval is clear."""
     # In the unit panel domain allow one extra UV tolerance for rounding
     # the far endpoint of an OCCT line from its direction and length.
     # This expands only the query set, never the classifier tolerance.
-    lo = np.minimum(start, end) - 2 * _UV_TOL
-    hi = np.maximum(start, end) + 2 * _UV_TOL
+    tol = 2 * _UV_TOL
+    lo = np.minimum(start, end) - tol
+    hi = np.maximum(start, end) + tol
     left = np.searchsorted(us, lo[:, 0])
     right = np.searchsorted(us, hi[:, 0], side="right")
     bottom = np.searchsorted(vs, lo[:, 1])
-    top = np.searchsorted(vs, hi[:, 1], side="right") + 1
-    query = np.zeros((len(us), len(vs)), bool)
-    for a, b, c, d in zip(left, right, bottom, top):
-        query[a:b, c:d] = True
-    return _classify_runs(face, uv, query)
+    top = np.searchsorted(vs, hi[:, 1], side="right")
+    blocked_v = _line_barriers(us, vs, start, end, left, right, bottom, top, tol)
+    blocked_u = _line_barriers(vs, us, start[:, ::-1], end[:, ::-1], bottom, top, left, right, tol).T
+    query = blocked_u & blocked_v
+    inside = np.empty_like(query)
+    inside[query] = _inside(face, uv[query.ravel()])
+    _fill_line_runs(inside, blocked_u, blocked_v)
+    return inside.ravel()
 
 
 def _inside_runs(face, uv, us, vs, start, end):
