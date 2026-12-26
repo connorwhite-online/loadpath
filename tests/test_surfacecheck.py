@@ -283,6 +283,47 @@ def test_zebra_sweep_perspective_and_phase_wrap():
             Q.zebra_surfaces(panels, cam, phase=bad, **options)
 
 
+def test_zebra_sweep_shares_camera_rays_across_light_axes():
+    from unittest.mock import patch
+
+    cam = Camera(position=(0., 0., 3.), direction="top", width=39, height=31, fov=45.)
+    panels = [_Panel([[[x, y, z + x*y/4] for y in (-r, r)] for x in (-r, r)], 1, 1)
+              for z, r in ((0., .9), (1., .3))]
+    axes = [(1., .2, .3), (0., 1., 0.), (1., .2, .3)]
+    options = dict(n=(4, 5), stripes=10.5, ray_steps=2, boundary_factor=3, background=(11, 9, 7))
+    expected = [Q.zebra_surfaces(panels, cam, axis=axis, phase=2*np.pi*i/3, **options)
+                for axis in axes for i in range(3)]
+    assert not np.array_equal(expected[0], expected[3])
+    with patch.object(Q, "_visible_normals", wraps=Q._visible_normals) as normals, \
+            patch.object(Q, "_reflected_rays", wraps=Q._reflected_rays) as rays, \
+            patch.object(Q, "_stripe_angles", wraps=Q._stripe_angles) as shade:
+        directions = np.array(axes)
+        sweep = Q.zebra_sweep(iter(panels), cam, 3, axes=iter(directions), **options)
+        directions[:] = 0.  # All lights belong to the fixed view.
+        assert normals.call_count == rays.call_count == 1 and shade.call_count == 0
+        for i, ref in enumerate(expected):
+            image = next(sweep)
+            assert shade.call_count == 1 + i//3
+            np.testing.assert_array_equal(image, ref)
+            image.fill(0)
+        assert next(sweep, None) is None
+        assert normals.call_count == rays.call_count == 1
+
+
+def test_zebra_sweep_one_still_per_axis_and_invalid_lights():
+    panel = _Panel([[[x, y, x*y] for y in (0., 1.)] for x in (0., 1.)], 1, 1)
+    cam = Camera(direction="top", width=32, height=24)
+    axes = [cam.up, cam.right]
+    images = list(Q.zebra_sweep([panel], cam, 1, axes=axes, n=(3, 3)))
+    expected = [Q.zebra_surface(panel, cam, axis=a, n=(3, 3)) for a in axes]
+    np.testing.assert_array_equal(images, expected)
+    assert not np.shares_memory(*images)
+    for bad in (dict(axes=[]), dict(axes=axes, axis=cam.right),
+                dict(axes=[cam.right, [0., 0., 0.]]), dict(axes=[cam.up, [1., np.nan, 1.]])):
+        with np.testing.assert_raises(ValueError):
+            Q.zebra_sweep([panel], cam, 1, **bad)
+
+
 def test_zebra_visible_spline_normals_follow_hidden_slope():
     # z = y/2 + .6(y³ - y/4). All three tessellation rows lie on
     # z = y/2, so the visible triangle's UV follows that plane exactly.

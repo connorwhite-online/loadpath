@@ -3286,7 +3286,12 @@ It caches three float64 ray components per pixel and shades each complete
 grayscale frame on demand. Resize or encode each frame as it arrives to
 keep memory use down. For a few angles, `zebra_scan` uses less memory
 because it only keeps a strip of rays alongside the output images.
-The separate `zebra_sweep` moves the phase at a fixed light angle.
+
+For perspective views or overlapping patches, use
+[`zebra_sweep`](FREEFORM.md#porsche-911-carrera-4s-zebra-comparison)
+with a fixed camera. Pass `axes` as a sequence of world-space directions
+to share the visibility pass and reflected rays. Each direction gets a
+full phase cycle, or one still with `frames=1`.
 
 The scan renderer evaluates both tangents at pixel centres in strips
 and shares the reflected rays across lights. The benchmark downsamples

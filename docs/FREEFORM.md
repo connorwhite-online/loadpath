@@ -189,6 +189,14 @@ set `phase=2 * np.pi * i / 36` on `zebra_surface` or `zebra_surfaces`.
 Changing the phase moves the stripe edges without changing the geometry
 or its continuity grade.
 
+To inspect the same view under crossing lights, add
+`axes=[(1, 0, 0), (0, 1, 0)]` to the sweep above. This yields 36 frames
+along the world X axis, then 36 along Y. Use `frames=1` for one still per
+direction as the light rotates. The camera and patches stay fixed, even
+for perspective views with overlapping patches. The iterator keeps three
+extra float64 ray components per visible pixel and computes one light's
+stripe pattern at a time.
+
 Add `--joins` to generate `joins.png`, `joins.json` and paired STEP files.
 The benchmark splits each panel down the middle and fits each half
 independently using a 9 × 17 training grid, 9 × 12 poles and the specified

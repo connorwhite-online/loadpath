@@ -23,7 +23,8 @@ catch a phantom ridge or a lump before anyone looks:
   its place, size and worst value; features meant to be sharp (a groove,
   a grille) are left out with `ignore`;
 - `zebra_surface` on a spline, `zebra_surfaces` on a patch network,
-  `zebra_sweep` for a moving stripe pattern checked on a tilted mirror,
+  `zebra_sweep` for moving stripes under one or more light axes, checked
+  on a tilted mirror, overlapping patches and six reopened Carrera panels,
   `zebra_scan` and `zebra_scan_frames` for several light angles on an
   affine XY scan, checked on a translated mirror, a scaled rational
   saddle and six reopened Carrera windows,
@@ -1060,26 +1061,51 @@ def _scan_strip(image, cols, rays, light, stripes):
 
 
 def zebra_sweep(surfaces, camera, frames, stripes=14, axis=None, n=(161, 161),
-                background=(255, 255, 255), *, spline_normals=False, ray_steps=0, boundary_factor=1):
-    """Inspect untrimmed patches under one moving period of the stripe pattern.
+                background=(255, 255, 255), *, spline_normals=False, ray_steps=0, boundary_factor=1,
+                axes=None):
+    """Inspect untrimmed patches under moving strip lights at a fixed camera.
 
-    Fix the camera and light axis, then evaluate visibility and reflections
-    once. Return an iterator of independent RGB images at phases 2πi/frames,
-    starting with zebra_surfaces and omitting the duplicate endpoint.
+    Return independent RGB images at phases 2πi/frames, starting with
+    zebra_surfaces and omitting the duplicate endpoint. For several lights,
+    pass axes instead of axis. Each world-space direction gets a full
+    period in input order. Use frames=1 for one still per direction.
+    The iterator shares visibility, normals and reflected rays across all
+    lights and computes the stripe angles once per direction.
+
     Pass [surface] to inspect a single patch. As in zebra_surfaces,
     boundary_factor subdivides the perimeter for visibility and ray_steps
     refines the spline parameters once for the entire sweep.
     """
     if isinstance(frames, (bool, np.bool_)) or not isinstance(frames, (int, np.integer)) or frames < 1:
         raise ValueError("frames must be a positive integer")
-    angles, mask = _surface_angles(surfaces, camera, axis, n, spline_normals, ray_steps, boundary_factor)
-    pattern = stripes * angles
-    # Retain only the visible pattern and mask between frames. In particular
-    # the tessellation and per-pixel tangents can be released immediately.
-    return (_stripe_frame(pattern, mask, background, 2 * np.pi * i / frames) for i in range(frames))
+    if axes is None:
+        axes = (axis,)
+    elif axis is not None:
+        raise ValueError("specify either axis or axes")
+    # Snapshot the light directions, including when the caller reuses one
+    # vector while iterating. Validate before doing the visibility pass.
+    lights = tuple(_stripe_axes(camera, direction) for direction in axes)
+    if not lights:
+        raise ValueError("axes must contain at least one light direction")
+    rays, mask = _surface_rays(surfaces, camera, n, spline_normals, ray_steps, boundary_factor)
+
+    def period(light):
+        pattern = stripes * _stripe_angles(rays, light)
+        return (_stripe_frame(pattern, mask, background, 2 * np.pi * i / frames) for i in range(frames))
+
+    # A single period needs only its pattern and mask. For multiple lights
+    # keep three ray components per visible pixel and one pattern at a time.
+    if len(lights) == 1:
+        return period(lights[0])
+    return (image for light in lights for image in period(light))
 
 
 def _surface_angles(surfaces, camera, axis, n, spline_normals, ray_steps=0, boundary_factor=1):
+    rays, mask = _surface_rays(surfaces, camera, n, spline_normals, ray_steps, boundary_factor)
+    return _stripe_angles(rays, _stripe_axes(camera, axis)), mask
+
+
+def _surface_rays(surfaces, camera, n, spline_normals, ray_steps, boundary_factor):
     from .raster import Camera, _raster
     from .surfacing import Surface
     if min(n) < 2:
@@ -1146,7 +1172,7 @@ def _surface_angles(surfaces, camera, axis, n, spline_normals, ray_steps=0, boun
     if spline_normals:
         values = _visible_normals(patches, owner[mask], values, camera=camera,
                                   pixels=np.flatnonzero(mask) if ray_steps else None, ray_steps=int(ray_steps))
-    return _reflection_angles(values, mask, camera, axis), mask
+    return _reflected_rays(values, mask, camera, normalize=True), mask
 
 
 def zebra_image(mesh, camera, stripes=14, axis=None, smooth=2, background=(255, 255, 255), *, phase=0.):
@@ -1171,12 +1197,13 @@ def _zebra_pixels(n, m, camera, stripes, axis, background, phase=0.):
 
 
 def _reflection_angles(n, m, camera, axis):
-    n = n / np.maximum(np.linalg.norm(n, axis=-1, keepdims=True), 1e-12)
-    return _stripe_angles(_reflected_rays(n, m, camera), _stripe_axes(camera, axis))
+    return _stripe_angles(_reflected_rays(n, m, camera, normalize=True), _stripe_axes(camera, axis))
 
 
-def _reflected_rays(n, m, camera):
-    """Reflect the camera rays about unit normals."""
+def _reflected_rays(n, m, camera, *, normalize=False):
+    """Reflect the camera rays about unit normals, normalizing interpolants if needed."""
+    if normalize:
+        n = n / np.maximum(np.linalg.norm(n, axis=-1, keepdims=True), 1e-12)
     d = camera.forward
     if camera.perspective:
         # Invert Camera.project at the pixel centre. Only the reflected
