@@ -54,6 +54,30 @@ checks fell from 743 to 648 ms (12.8% less, 95% bootstrap interval
 STEP data sections and four zebra images were identical. Reusing an
 already loaded mesh skips this work.
 
+The loader now counts vertices and triangles per instance before
+allocating the final arrays. It transforms one instance at a time and
+offsets the face indices directly into their destination. The offset
+includes unused vertices and repeated references to the same mesh.
+
+Against `a538d3ec` on the same GLB, the 45 instances matched both
+the previous loader and `scene.to_mesh()` in coordinates, indices and
+metadata. The five joined STEP data sections and four zebra views were
+byte-identical. Positions and normals matched at 640 × 640 independent
+cell centres per reopened window. The wiper control still failed.
+
+Across 48 alternating warm pairs on one logical CPU with one BLAS
+thread, median placement time after decoding fell from 17.83 to
+12.54 ms (29.6% less, 95% bootstrap interval 25.5–33.3% less as above).
+In eight separate alternating pairs, median peak allocations traced by
+`tracemalloc` fell from 49.8 to 27.5 MiB for placement and from 82.0
+to 59.7 MiB for the entire file load. These include the output arrays
+and exclude allocations invisible to Python's tracer.
+
+Including decoding, median load time was 183 → 179 ms. The five-window
+`--joined --polish` batch with one load took 684 → 682 ms (interval
+−2.9% to +3.9%). The separate three-trial benchmark gave 7.47 → 6.96
+panels/s with reuse. Only the placement stage showed a clear time gain.
+
 On the rectangular sampling grid the fitter projects each triangle onto
 the view plane, tests the grid points in its bounding box, and takes
 the nearest hit across both windings. This avoids building a ray index

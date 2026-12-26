@@ -477,6 +477,30 @@ def test_panel_file_preserves_instance_order_and_reflected_winding():
         assert mesh.metadata == expected.metadata
 
 
+def test_panel_file_offsets_include_unused_vertices_and_keep_instances_independent():
+    import trimesh
+    from loadpath.panel import _panel_file_mesh
+
+    # Preserve the trailing unused vertex in every copy of this shared mesh.
+    xyz = [[0, 0, 0], [1, 0, 1], [0, 2, 0], [3, 4, 5]]
+    skin = trimesh.Trimesh(xyz, [[0, 1, 2]], process=False)
+    scene = trimesh.Scene()
+    scene.add_geometry(skin, geom_name="skin")
+    scene.graph.update(frame_to="near", geometry="skin", translation=[1e-10, 0, 0])
+    mirror = np.eye(4)
+    mirror[0] = [-1., .25, .5, 3.]
+    scene.graph.update(frame_to="shear", geometry="skin", matrix=mirror)
+
+    expected = scene.to_mesh()
+    actual = _panel_file_mesh(scene)
+    np.testing.assert_array_equal(actual.vertices, expected.vertices)
+    np.testing.assert_array_equal(actual.faces, expected.faces)
+    actual.vertices[:] = 0
+    actual.faces[:] = 0
+    np.testing.assert_array_equal(skin.vertices, xyz)
+    np.testing.assert_array_equal(skin.faces, [[0, 1, 2]])
+
+
 def test_panel_file_keeps_vertex_colors():
     from pathlib import Path
     from tempfile import TemporaryDirectory
