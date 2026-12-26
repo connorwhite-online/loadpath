@@ -215,6 +215,29 @@ def test_zebra_scan_preserves_camera_rays_and_gray_transitions():
     np.testing.assert_array_equal(image, gray.reshape(-1, 3).T[::-1])
 
 
+def test_zebra_scan_lookup_keeps_quantization_across_turns():
+    from unittest.mock import patch
+
+    # Both flanks of every byte transition, including negative turns
+    # and phases just inside the signed index range.
+    edge = np.arcsin(np.arctanh((np.arange(41., 240.)-140)/100)/6)
+    turns = np.array([-32767, -90, -1, 0, 1, 90, 32766])
+    edges = (np.r_[edge, np.pi-edge] + 2*np.pi*turns[:, None]).ravel()
+    phase = np.r_[np.linspace(-180*np.pi, 180*np.pi, Q._STRIPE_BINS),
+                  edges, np.nextafter(edges, -np.inf), np.nextafter(edges, np.inf)]
+    expected = (140 + 100*np.tanh(6*np.sin(phase))).astype(np.uint8)
+    with patch.object(Q, "_stripe_table", wraps=Q._stripe_table) as table:
+        np.testing.assert_array_equal(Q._scan_gray(phase.copy()), expected)
+        assert table.called
+
+    # A complete strip can fall on transitions. Large finite phases
+    # must never be narrowed to a signed integer before wrapping.
+    for p in (np.resize(edges, phase.size), phase*1e8):
+        with np.errstate(invalid="raise"):
+            actual = Q._scan_gray(p.copy())
+        np.testing.assert_array_equal(actual, (140 + 100*np.tanh(6*np.sin(p))).astype(np.uint8))
+
+
 def test_zebra_scan_frames_reject_a_singular_final_strip():
     from unittest.mock import patch
     from loadpath import surfacing

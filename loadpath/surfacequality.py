@@ -54,7 +54,9 @@ catch a phantom ridge or a lump before anyone looks:
   Compared top-view scan rays with general camera reflections on a rational
   saddle, grazing normals and the six reopened Carrera windows. Checked
   grid and rotated scan samples against high-resolution pixel averages
-  on a rational saddle and those six windows.
+  on a rational saddle and those six windows. Checked scan shading
+  against direct evaluation around every byte transition and on the
+  reopened panels with both subpixel layouts.
 """
 from __future__ import annotations
 
@@ -1179,21 +1181,47 @@ def _scan_rays(a, b):
     return rays
 
 
-def _scan_strip(image, cols, rays, light, stripes):
-    # Reuse the phase strip. Keep the scan's original arithmetic order
-    # at byte transitions (the RGB camera path rounds differently).
-    values = stripes * _stripe_angles(rays, light)
+def _scan_direct(values):
+    # Keep the scan's original arithmetic order at byte transitions
+    # (the RGB camera path rounds differently).
     np.sin(values, out=values)
     values *= 6.
     np.tanh(values, out=values)
     values *= 100.
     values += 140.
-    samples = values.reshape(-1, len(image)).T
+    return values.astype(np.uint8)
+
+
+def _scan_gray(values):
+    """Consume a strip of phases, looking up only unambiguous gray levels."""
+    # The warm lookup broke even near 2k samples on the Carrera scan.
+    # Keep short strips and uniform mirrors on the direct path.
+    limit = np.iinfo(np.int32).max / _PHASE_SCALE
+    if (values.size < 4096 or values.dtype != np.float64
+            or not (-limit < values.min() < values.max() < limit)):
+        return _scan_direct(values)
+
+    # Truncate within signed range, then wrap at one revolution.
+    # The error is at most one bin plus float64 roundoff, inside
+    # the two-bin guard on both sides of every table transition.
+    bins = (values * _PHASE_SCALE).astype(np.int32).astype(np.uint16)
+    gray = _stripe_table()[bins]
+    uncertain = np.flatnonzero(gray == 0)
+    if uncertain.size == values.size:
+        return _scan_direct(values)
+    if uncertain.size:
+        gray[uncertain] = _scan_direct(values[uncertain])
+    return gray
+
+
+def _scan_strip(image, cols, rays, light, stripes):
+    gray = _scan_gray(stripes * _stripe_angles(rays, light))
+    samples = gray.reshape(-1, len(image)).T
     if image.dtype == np.uint8:
         image[::-1, cols] = samples
     else:
         # Each subgrid contributes the byte a single scan would emit.
-        image[::-1, cols] += samples.astype(np.uint8)
+        image[::-1, cols] += samples
 
 
 def zebra_sweep(surfaces, camera, frames, stripes=14, axis=None, n=(161, 161),
