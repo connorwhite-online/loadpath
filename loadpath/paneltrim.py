@@ -27,6 +27,8 @@ checked on the same grid against reopened Carrera trims. Separate
 curvature-rate components are checked against moving normal sections
 and the reopened disjoint Carrera panels. Retrying after a reflection
 failure is checked on curved sheets and a reopened Carrera trim.
+Bisecting the last step after a comb rejection is checked on tapered
+sheets and against the reopened Carrera curvature combs.
 Batched light energies and their
 complex steps are checked against separate lights on sloped graphs
 and the dense Carrera retries. Shorter
@@ -1194,7 +1196,7 @@ def _fair_region(panel, surface, face, max_normal_deg, triangle_precision):
         old = reference["angles"]
         return angles.max() <= old.max() and angles**2 @ panel.area_faces <= old**2 @ panel.area_faces
 
-    def attempt(layout, guided_retry, *, balance=None, goal=None):
+    def attempt(layout, guided_retry, *, balance=None, goal=None, fraction=1.):
         refit = dense and not guided_retry
         guided_multi = guided_retry and not single
         limit_motion = guided_retry or (can_trisect and trisected in layout)
@@ -1271,7 +1273,6 @@ def _fair_region(panel, surface, face, max_normal_deg, triangle_precision):
                     return False
             return True
 
-        fraction = 1.
         while fraction > tol:
             poles = goal if refit else start.poles + fraction * (goal - start.poles)
             ev._replace_polynomial_poles(poles)
@@ -1344,12 +1345,14 @@ def _fair_region(panel, surface, face, max_normal_deg, triangle_precision):
         # from the original poles with the same checks.
         check_stripes = balance or (dense and guided_retry)
         bisect = single or balance in ("sections", "stripes")
-        if (not _regular_trim(trim, nested_comb=True, loops=loops)
-                or not _fairer_trim(face, trim, reference)
-                or (check_stripes and not _preserves_stripes(
-                    panel, uv, target._scattered[1], face, trim, bisect=bisect))):
+        regular = _regular_trim(trim, nested_comb=True, loops=loops)
+        fairer = regular and _fairer_trim(face, trim, reference)
+        if not fairer or (check_stripes and not _preserves_stripes(
+                panel, uv, target._scattered[1], face, trim, bisect=bisect)):
             if balance == "stripes":
                 reference["retry_stripes"] = True
+                if regular and not fairer:
+                    reference["comb_step"] = goal, fraction
             return None
 
         trial.fit = dict(fit, poles=list(poles.shape[:2]), rmsDeviation=error, meanDeviation=float(d.mean()),
@@ -1408,11 +1411,21 @@ def _fair_region(panel, surface, face, max_normal_deg, triangle_precision):
                                               sections=objective == "sections", stripes=objective == "stripes",
                                               component_retry=True)
                 for goal in goals:
+                    reference.pop("comb_step", None)
                     result = attempt(balance_layout, True, balance=objective, goal=goal)
                     if result is not None:
                         return result
                     if not reference.pop("retry_stripes", False):
                         break
+                # The vertex RMS minimum can overshoot the minimum of
+                # the comb energy. Only if the last direction failed
+                # that comparison, test its midpoint from the original
+                # net. Rebuild the trim and repeat every acceptance test.
+                if "comb_step" in reference:
+                    goal, fraction = reference.pop("comb_step")
+                    result = attempt(balance_layout, True, balance=objective, goal=goal, fraction=fraction/2)
+                    if result is not None:
+                        return result
             except ValueError:
                 continue
     return original

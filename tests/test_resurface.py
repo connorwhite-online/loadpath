@@ -2063,6 +2063,45 @@ def test_stripe_descent_shortens_a_step_that_sharpens_a_section():
                                        before, after, bisect=True)
 
 
+def test_stripe_descent_bisects_the_last_step_after_a_comb_rejection():
+    from loadpath import classa, paneltrim, surfacing
+
+    # The last direction reached the comb check at half length.
+    # Bisect that tested motion to lower the peak on the trim.
+    sheet = _tapered_crown(14., 6., cols=25)
+    original = paneltrim._fit_region(sheet, .5, (10,), 2., "backoff", .0001, True)
+    _, base, before = original
+    _, trial, after = paneltrim._fair_region(*original, 10., .0001)
+    assert trial is not base and trial.fit["fairFraction"] == .25
+    np.testing.assert_array_equal(trial.sample_uv, base.sample_uv)
+    longer = surfacing.Surface(2*trial.poles - base.poles, 5, 5)
+    longer.sample_uv = base.sample_uv
+    overshoot = surfacing.trim_panel(longer, sheet.faces)
+    size = classa.part_size(before)
+    a, b, c = [classa.face_metrics(f, grid=216, size=size)[0] for f in (after, before, overshoot)]
+    assert a["rate"] < b["rate"] < c["rate"]
+    assert a["cvEnergy"] < b["cvEnergy"]
+    for key in ("maxDeviation", "meanDeviation", "rmsDeviation"):
+        assert trial.fit[key] < base.fit[key]
+    assert paneltrim._preserves_stripes(sheet, base.sample_uv, base._scattered[1],
+                                       before, after, bisect=True)
+
+
+def test_bisected_comb_step_still_has_to_preserve_reflections():
+    from unittest.mock import patch
+    from loadpath import paneltrim
+
+    sheet = _tapered_crown(15., 5., cols=25)
+    original = paneltrim._fit_region(sheet, .5, (10,), 2., "backoff", .0001, True)
+    with patch.object(paneltrim, "_preserves_stripes", wraps=paneltrim._preserves_stripes) as check:
+        assert paneltrim._fair_region(*original, 10., .0001)[1] is original[1]
+    check.assert_called_once()
+    args = check.call_args.args
+    assert check.call_args.kwargs["bisect"] and args[3] is original[2]
+    assert paneltrim._fairer_trim(*args[3:])
+    assert not paneltrim._preserves_stripes(*args, bisect=True)
+
+
 def test_stripe_retry_measures_tilt_in_physical_units():
     from unittest.mock import patch
     from loadpath import highlight, paneltrim, surfacing

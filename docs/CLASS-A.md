@@ -2843,6 +2843,33 @@ the three cuts and 17.66 vs 19.09 seconds overall. Only the cost
 on the three cuts was consistent across pairs. These are medians
 on one logical CPU, excluding search and export.
 
+The step that minimizes vertex RMS can overshoot a curvature minimum.
+If the last stripe direction fails the comb comparison on a regular
+trim, retry half the tested motion from the original poles. Repeat
+all checks, including the eight lights. On the Carrera rear quarter
+beside the side window, the longer step raised grid-72 comb energy
+2.58%. The shorter step lowered it 0.99%.
+
+Against `c501d6e7`, only face 53 changed (97 → 98 fairings). Its
+10×10 net retained the same knots. On STEP readback, peak curvature
+rate fell 3.19–5.32% across the five grids from 72 to 427. The triangle
+bound fell 1.519 → 1.482 mm. Of 4,074 interior samples, 1,889 moved
+farther by up to 0.130 mm. The overall p99 there rose 0.906 → 0.911 mm.
+The principal interior stripe peak fell 3.91%, with all 180 angles
+lower. One tilted sweep peaked 0.48% higher. All 18 fixed synthetic
+STEP exports were unchanged. On a separately selected taper the
+interior stripe peak fell 8.64%, though the worst individual section
+rate sampled at vertices rose 6.87%.
+
+The 163 open faces retained individual A+ grades over 88.68% of the
+seven selected nodes. After STEP rounding, three still exceed 0.5 mm
+vertex RMS by at most 0.000000000006 mm. Only the separate fixtures
+tested joins (24 Carrera and eight synthetic, all A+). On one logical
+CPU the two cuts that tried a half step took 0.696 vs 0.771 seconds
+in eight alternating warm pairs. Fairing all 163 fixed cuts took
+16.20 vs 15.22 seconds in four pairs. The overall difference varied
+in sign. These medians exclude search and export.
+
 ### Curvature checks on trimmed faces
 
 On regular spline grids, both combs now share one pass over the
