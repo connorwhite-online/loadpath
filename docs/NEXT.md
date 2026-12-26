@@ -1,7 +1,7 @@
 # What to work on next
 
 The one place to look before picking work. It points at the documents that hold the evidence and does not copy
-them. Last reviewed: 2026-12-23. Update it in the same commit that closes or opens an item (see "Keeping it
+them. Last reviewed: 2026-12-26. Update it in the same commit that closes or opens an item (see "Keeping it
 current").
 
 Rules for choosing (from AGENTS.md): physics decides, not a heuristic; favour what most users hit; speed and accuracy
@@ -69,6 +69,11 @@ Open, in order of weight:
 9. **Editability:** warm start for moved features, local surface refit, stable IDs beyond named faces
    ([REBUILD.md](REBUILD.md)).
 10. **Drawings and tolerances:** fits, GD&T, dimensions a shop can build from. Not built.
+11. **Bending near loads and supports in the other checks.** The main check reads it since 2026-12-26
+    (`sectionread.py`); the lattice checks (`homogenized.py`, `resolved.py`) and `multimat.py` do not, and warn when
+    more stress sits there than they count. A lattice needs the section taken over whole cells, a two-material part
+    over each material's own thickness. The switch optimizer's stress limit (`stresslimit.py`) does not read it
+    either; its delivered part goes through the main check. ([PHYSICS.md](PHYSICS.md) section 2)
 
 Gap numbers refer to the table in [GENERAL-DESIGN.md](GENERAL-DESIGN.md), which holds the evidence and the history.
 Items marked Fixed there are not repeated here.

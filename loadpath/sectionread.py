@@ -62,7 +62,7 @@ import numpy as np
 
 from .reading import SECTION_SHARE, Frames
 
-__all__ = ["SectionRead"]
+__all__ = ["SectionRead", "unread_note"]
 
 # a surface point reads a linear field this share of the averaging radius
 # below the surface: the centroid of a half ball
@@ -271,3 +271,21 @@ def put(reading, section: SectionRead, sample_sig, counted=None):
         out.short = plain
         out.short[n[on]] = section.bond(section(sample_sig, short=True))[on]
     return out
+
+
+def unread_note(name: str, stress, counted, touching, band: float) -> str | None:
+    """What a check that still leaves out all the stress near its contacts
+    (the lattice and multi-material checks) has to say about case `name`, or
+    None. `stress` per cell or node, `counted` the ones it judged, `touching`
+    those on a contact. Where the ones left out read no more than the ones
+    counted nothing is hidden; where they do, part of it is the contact's own
+    and part may be bending the section carries, and the check cannot tell."""
+    left = ~np.asarray(counted) & ~np.asarray(touching)
+    if not left.any() or not np.asarray(counted).any():
+        return None
+    most, read = float(np.asarray(stress)[left].max()), float(np.asarray(stress)[counted].max())
+    if most <= read:
+        return None
+    return (f"case {name!r}: stress within {band:.2g} mm of a load or a support is not read by this check, bending "
+            f"included. It reaches {most:.3g} MPa there, against the {read:.3g} MPa the safety factor counts; part "
+            "of that is the contact's own peak, the rest is not checked")
