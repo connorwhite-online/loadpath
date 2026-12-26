@@ -19,6 +19,8 @@ Screening local errors before the combs reproduced the original
 fits and STEP geometry on all 163 disjoint Carrera cuts.
 Reusing face evaluators during fairing is checked against fresh
 curvature reports on perforated sheets and the disjoint Carrera cuts.
+Reusing paired basis rows within one layout is checked on a tapered
+crown and against the original STEP export of all 163 Carrera cuts.
 Trying the last failed grid first is checked against fresh screens
 on changing height nets and the six Carrera windows.
 All distances are in source units.
@@ -956,14 +958,14 @@ def _fair_region(panel, surface, face, max_normal_deg, triangle_precision):
                 goal = _normal_fit_poles(panel, target, rms, reference["angles"], retry_spans=spans)
         if limit_motion and "positions" not in reference:
             reference["positions"] = classa._BSplineFace.from_surface(surface).derivs(uv, order=0)[0, 0]
+        # Every fraction uses the target's open uniform quintic basis.
+        # Reuse only the rows at fixed UV sites. Recompute all positions
+        # and derivatives from the actual rounded poles at each step.
+        ev = classa._BSplineFace.from_surface(target, cache_pairs=not refit)
         fraction = 1.
         while fraction > tol:
             poles = goal if refit else start.poles + fraction * (goal - start.poles)
-            trial = surfacing.Surface(poles, 5, 5)
-            trial.sample_uv = uv
-            # Check the polynomial net directly. Only the surviving step
-            # needs an OCCT face for trimming and curvature checks.
-            ev = classa._BSplineFace.from_surface(trial)
+            ev._replace_polynomial_poles(poles)
             positions = ev.derivs(uv, order=0)[0, 0]
             # A finer grid can move one vertex far while lowering the
             # overall RMS. Limit that motion to the measured RMS too.
@@ -998,6 +1000,9 @@ def _fair_region(panel, surface, face, max_normal_deg, triangle_precision):
             view = target._scattered[1][2]
             if not _front_reflections(ev, uv, view):
                 return None
+        # Only the surviving step needs an OCCT surface for trimming.
+        trial = surfacing.Surface(poles, 5, 5)
+        trial.sample_uv = uv
         trim, loops = surfacing._trim_panel_with_loops(trial, panel.faces)
         # Reject local regressions before sampling the comb grids and
         # finding exact bounding boxes for the dimensional comparison.

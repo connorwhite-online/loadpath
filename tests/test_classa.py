@@ -686,6 +686,41 @@ def test_grid_basis_reuse_respects_sides_orders_and_the_shared_byte_limit():
             assert len(cached._grid_rows) == 2 and cached._grid_bytes == size
 
 
+def test_paired_rows_survive_pole_changes_but_not_changes_of_site_or_side():
+    from unittest.mock import patch
+    from scipy.interpolate import BSpline
+
+    rng = np.random.default_rng(39)
+    poles = rng.normal(size=(9, 7, 3))
+    knots = np.r_[[0.]*6, [.5]*3, [1.]*6]
+
+    def panel(p):
+        return SU.Surface(p, 5, 5, uknots=knots)
+
+    trial = C._BSplineFace.from_surface(panel(poles), cache_pairs=True)
+    uv = np.array([[0., .2], [.5, .7], [.9, 1.]])
+    for order in (0, 1, 3):
+        trial.derivs(uv, order=order)
+    # Move all three coordinates, including the origin of the local frame.
+    moved = np.asfortranarray(poles + rng.normal(size=poles.shape) + [3e6, -4e6, 8e6])
+    trial._replace_polynomial_poles(moved)
+    fresh = C._BSplineFace.from_surface(panel(moved))
+    for order in (0, 1, 3):
+        expected = fresh.derivs(uv, order=order)
+        with patch.object(BSpline, "__call__", side_effect=AssertionError("repeated basis evaluation")):
+            got = trial.derivs(uv, order=order)
+        for k in expected:
+            np.testing.assert_array_equal(got[k], expected[k])
+    uv[0, 1] = .8
+    left = uv == .5
+    got = trial.derivs(uv, left)
+    for k, value in fresh.derivs(uv, left).items():
+        np.testing.assert_array_equal(got[k], value)
+    for bad in (poles[:-1], np.full_like(poles, np.nan)):
+        with np.testing.assert_raises(ValueError):
+            trial._replace_polynomial_poles(bad)
+
+
 def test_paired_spline_derivatives_match_dense_at_knots_and_periodic_seams():
     from unittest.mock import patch
 
@@ -1422,6 +1457,7 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_collapsed_rational_sphere_has_a_flat_comb_to_its_pole, test_partial_derivatives_for_deviations_and_reflections, test_a_periodic_seam_is_not_an_open_edge, test_closed_face_grades_both_sides_of_its_step_seam,
          test_local_span_search_includes_both_outer_spans_and_repeated_knots,
          test_grid_basis_reuse_respects_sides_orders_and_the_shared_byte_limit,
+         test_paired_rows_survive_pole_changes_but_not_changes_of_site_or_side,
          test_paired_spline_derivatives_match_dense_at_knots_and_periodic_seams,
          test_zebra_spline_evaluator_wraps_rational_poles,
          test_a_jump_is_marked_where_the_curvature_break_peaks,

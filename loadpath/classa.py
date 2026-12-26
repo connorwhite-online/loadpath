@@ -145,6 +145,8 @@ The early pass for open span grids is checked against the full range
 and rest tests on reversed, unequal sections and both Carrera probe sets.
 Reusing grid basis rows on a fixed polynomial graph is checked against
 fresh OpenCascade faces on changing height nets and the Carrera trials.
+Paired basis reuse during backtracking is checked against fresh evaluators
+on moving polynomial nets and the disjoint Carrera trims.
 Local spline derivatives for paired probes are checked against the dense
 tensor evaluator on repeated knots, extrapolated points, periodic seams
 and reopened STEP faces. The quintic specialization is checked against
@@ -319,7 +321,7 @@ class _BSplineFace:
         self._set_net(P, w)
 
     @classmethod
-    def from_surface(cls, surface, *, cache_grid=False):
+    def from_surface(cls, surface, *, cache_grid=False, cache_pairs=False):
         """Read a surfacing.Surface directly, including without an OCCT copy."""
         obj = cls.__new__(cls)
         obj.bounds = obj.wrap = None
@@ -327,12 +329,13 @@ class _BSplineFace:
         obj.tu, obj.tv = surface.uknots, surface.vknots
         if surface.uperiodic or surface.vperiodic:
             obj.wrap = tuple((0., 1.) if flag else None for flag in (surface.uperiodic, surface.vperiodic))
-        obj._set_net(*surface._expanded_net(), cache_grid=cache_grid)
+        obj._set_net(*surface._expanded_net(), cache_grid=cache_grid, cache_pairs=cache_pairs)
         return obj
 
-    def _set_net(self, P, w, *, cache_grid=False):
+    def _set_net(self, P, w, *, cache_grid=False, cache_pairs=False):
         from scipy.interpolate import BSpline
-        self._grid_rows = {} if cache_grid else None
+        self._grid_rows = {} if cache_grid or cache_pairs else None
+        self._cache_pairs = cache_pairs
         self._grid_bytes = 0
         self._failed_comb_grid = None
         nu, nv = P.shape[:2]
@@ -353,6 +356,14 @@ class _BSplineFace:
         self._Bu = BSpline(self.tu, np.eye(nu), self.p, extrapolate=True)
         self._Bv = BSpline(self.tv, np.eye(nv), self.q, extrapolate=True)
 
+    def _replace_polynomial_poles(self, poles):
+        """Move a finite polynomial net in the same basis, including its local origin."""
+        poles = np.ascontiguousarray(poles, float)
+        if self.rational or poles.shape != self.A.shape or not np.isfinite(poles).all():
+            raise ValueError("expected finite polynomial poles in the original layout")
+        self.origin = poles[0, 0].copy()
+        self.A = poles - self.origin
+
     def derivs(self, uv, left=None, *, grid=False, order=3):
         """Evaluate paired parameters or the row-major product of the two columns."""
         u, v = np.asarray(uv, float).T
@@ -366,7 +377,7 @@ class _BSplineFace:
         n = len(basis.c)
         # A trial changes poles, never the two identity-coefficient
         # splines. Count the shifted parameter bytes as well as the rows
-        # against one shared limit for both axes and all grid densities.
+        # against one shared limit for both axes and all sampling sites.
         size = t.nbytes * (1 + n * (order + 1))
         cache = self._grid_rows is not None and t.ndim == 1 and 0 < size <= limit
         if cache:
@@ -424,7 +435,7 @@ class _BSplineFace:
                 and hasattr(_fill_paired, "py_func")):
             raw = dict(zip(keys, _paired_derivatives(self.A, self.tu, self.tv, u, v, order)))
         else:
-            limit = _BASIS_CACHE_MAX_ENTRY if grid else 0
+            limit = _BASIS_CACHE_MAX_ENTRY if grid or self._cache_pairs else 0
             X, Bv = self._tensor_factors(u, v, order, limit)
             if grid:
                 raw = {(a, b): (Bv[b] @ X[a]).reshape(-1, c) for a, b in keys}

@@ -2484,6 +2484,27 @@ cuts and from 14.33 to 15.51 s across all 163. These are four warm
 alternating pairs on one logical CPU with one BLAS thread. The new
 version took longer in three of the four full sweeps.
 
+### Reusing spline rows while shortening a fairing step
+
+Each layout uses the target's open quintic basis at fixed vertices
+and facet centres. Share the basis rows within that attempt, subject
+to the existing byte limit. Recompute the local origin, positions
+and derivatives from the rounded poles at every fraction. Build the
+OpenCascade surface only for steps that reach the trimming checks.
+
+Against `072ee302`, the 163 disjoint Carrera cuts took 1,430 trial
+steps across 362 layout attempts. All 560,186 vertex evaluations and
+626,923 facet angles matched byte for byte. Trial surface builds fell
+from 1,430 to 189. The STEP geometry and all 78 faired fits matched.
+These open faces have no graded joins. On separate fixtures all 24
+Carrera and eight synthetic joins retained A+ at six densities.
+
+Replaying the step search between the goal solve and trimming took
+1.305 → 0.843 CPU seconds. The full fairing sweep took 13.70 → 13.16 s,
+faster in four of six pairs. Both figures are medians of six alternating
+warm pairs on one logical CPU with one BLAS thread. Single runs from
+GLB through STEP validation took 92.22 and 92.30 CPU seconds.
+
 ### Curvature checks on trimmed faces
 
 On regular spline grids, both combs now share one pass over the
