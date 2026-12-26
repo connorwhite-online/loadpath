@@ -158,6 +158,8 @@ and reopened STEP faces. The quintic specialization is checked against
 dense polynomial and rational derivatives and six reopened Carrera panels.
 The joint position and tangent pass is checked against the higher-order
 recurrence for unequal degrees, both sides of a crease and visible Carrera rays.
+The coordinate sums for curvature and its rate are checked against separate
+homogeneous components and the original sums on six reopened Carrera panels.
 Sharing geometry across grades is checked against separate evaluations
 on reopened Carrera panels and a join that fails only at finer spacing.
 Batching stripe directions is checked against a dense sweep, analytic
@@ -329,11 +331,19 @@ def _fill_paired(A, tu, tv, u, v, U, V, X, out, degrees, dX):
             _contract_u(A, U, i, j, a, X, degrees, None)
             for b in range(order - a + 1):
                 row = (a+b)*(a+b+1)//2 + b  # _DERIV order
-                for k in range(c):
-                    total = 0.
-                    for l in range(q + 1):
-                        total += V[b, l] * X[l, k]
-                    out[row, n, k] = total
+                # Read each v basis value once for all coordinates. Keep
+                # the original summation order for each, including weight.
+                x = y = z = w = 0.
+                for l in range(q + 1):
+                    t = V[b, l]
+                    x += t * X[l, 0]
+                    y += t * X[l, 1]
+                    z += t * X[l, 2]
+                    if c == 4:
+                        w += t * X[l, 3]
+                out[row, n, 0], out[row, n, 1], out[row, n, 2] = x, y, z
+                if c == 4:
+                    out[row, n, 3] = w
 
 
 class _BSplineFace:

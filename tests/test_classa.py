@@ -821,6 +821,31 @@ def test_paired_spline_derivatives_match_dense_at_knots_and_periodic_seams():
                     np.testing.assert_allclose(values, ref[k], rtol=1e-11, atol=1e-10)
 
 
+def test_paired_spline_keeps_each_homogeneous_sum_in_pole_order():
+    # At the ends of a linear u span, the two rows are the endpoint
+    # and the exact pole difference. Check v sums before division by w.
+    tu = np.array([0., 0., 1., 1.])
+    tv = np.r_[[0.]*6, .25, .25, [1.]*6]
+    u = np.array([0., 1., 0., 1.])
+    v = np.array([.13, np.nextafter(.25, 0.), .25, .78])
+    rng = np.random.default_rng(119)
+    net = rng.normal(size=(2, 8, 4))
+    net[:, :, 3] = rng.uniform(.25, 2., size=(2, 8))
+    for channels in (3, 4):
+        poles = net[:, :, :channels].copy()
+        raw = C._paired_derivatives(poles, tu, tv, u, v, 3)
+        for n, t in enumerate(v):
+            basis = np.zeros((4, 6))
+            j = C._span_derivatives(tv, 5, t, basis)
+            rows = (poles[int(u[n])], poles[1] - poles[0])
+            for r, (a, b) in enumerate(C._DERIV):
+                expected = np.zeros(channels)
+                if a < len(rows):
+                    for l in range(6):
+                        expected += basis[b, l] * rows[a][j+l]
+                np.testing.assert_array_equal(raw[r, n], expected)
+
+
 def test_paired_quintic_tangents_match_higher_order_on_both_sides_of_a_crease():
     # The first-order pass accumulates position and u tangent together.
     # The third-order pass reads the net separately for each u derivative.
@@ -1584,6 +1609,7 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_grid_basis_reuse_respects_sides_orders_and_the_shared_byte_limit,
          test_paired_rows_survive_pole_changes_but_not_changes_of_site_or_side,
          test_paired_spline_derivatives_match_dense_at_knots_and_periodic_seams,
+         test_paired_spline_keeps_each_homogeneous_sum_in_pole_order,
          test_paired_quintic_tangents_match_higher_order_on_both_sides_of_a_crease,
          test_paired_tangents_keep_both_rows_on_unequal_spans_and_degrees,
          test_zebra_spline_evaluator_wraps_rational_poles,
