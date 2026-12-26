@@ -67,7 +67,8 @@ def _rim(face, edges, pitch):
         count = max(1, math.ceil(length / pitch))
         if curve.IsClosed():
             count = max(3, count)  # at least a polygon around a closed trim
-        stations = GCPnts_UniformAbscissa(metric, 2 * count + 1)
+        # Some OCP builds resolve a positional integer as an arc length.
+        stations = GCPnts_UniformAbscissa(metric, theNbPoints=2 * count + 1)
         if not stations.IsDone() or stations.NbPoints() != 2 * count + 1:
             raise ValueError("could not sample an open panel rim at the requested pitch")
         knots = [stations.Parameter(i) for i in range(1, 2 * count + 2)]
