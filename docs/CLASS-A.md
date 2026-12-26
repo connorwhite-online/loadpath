@@ -2760,6 +2760,23 @@ in four alternating warm pairs on one logical CPU. These timings
 exclude search and export. Repeating both exports on `76f29b43`
 reproduced the respective STEP geometry and non-timing reports.
 
+The four-direction fairing screen now computes the tangent frame
+and second-derivative terms together at each site. It keeps NumPy's
+cubes because a different rounding of the cubic term can change a
+close decision. On the Carrera cuts, all 848,368 signed rates matched
+separate `classa.local` calls bit for bit, including rejected trials.
+
+Against `d529554a`, replaying the 355 calls from saved derivatives
+took 0.512 vs 0.248 CPU seconds. Fairing the 163 fixed cuts took
+14.28 vs 13.90 seconds, excluding search and export. These are
+medians of 12 and four alternating warm pairs on one logical CPU.
+While other checks ran, median fairing wall time rose from 14.49
+to 15.55 seconds. Four more pairs without those checks took
+14.60 vs 14.08 CPU seconds and 14.61 vs 14.11 wall seconds.
+With an empty compiler cache the first replay took 1.53 vs 1.78
+seconds. The full builds took 91.08 vs 89.75 seconds in one run
+each. Both reproduced the 96 fairings and the same STEP geometry.
+
 ### Curvature checks on trimmed faces
 
 On regular spline grids, both combs now share one pass over the

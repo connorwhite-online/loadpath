@@ -31,7 +31,9 @@ complex steps are checked against separate lights on sloped graphs
 and the dense Carrera retries. Shorter
 steps along the same direction are checked on a tapered crown and
 reopened Carrera trims. Batched section rates are checked against
-separate directions at vertices and edge midpoints.
+separate directions at vertices and edge midpoints. The compiled
+section terms are checked against classa.local on skew charts,
+tapered crowns and all disjoint Carrera fairing trials.
 A crown with a ripple between rows checks the edge-midpoint screen.
 Screening local errors before the combs reproduced the original
 fits and STEP geometry on all 163 disjoint Carrera cuts.
@@ -733,6 +735,52 @@ def _section_variation(face, uv):
     return _section_rates(classa._face_eval(face).derivs(uv, order=3))
 
 
+@njit(cache=True, error_model="numpy")
+def _section_terms(su, sv, suu, suv, svv):
+    """First and last terms of classa.local's k3 on four sections per site.
+
+    Keep the reciprocal frame for skew charts and the projection of each
+    tangent into the plane. Only k3 is needed, so omit the TT curvature.
+    """
+    def dot(a, b):
+        return a[0]*b[0] + a[1]*b[1] + a[2]*b[2]
+
+    def cross(a, b):
+        return a[1]*b[2] - a[2]*b[1], a[2]*b[0] - a[0]*b[2], a[0]*b[1] - a[1]*b[0]
+
+    def unit(a):
+        length = max(np.sqrt(dot(a, a)), 1e-300)
+        return a[0]/length, a[1]/length, a[2]/length
+
+    normal = np.empty((len(su), 3))
+    x, y, first, last = np.empty((4, 4, len(su)))
+    hdd, htd = np.empty(3), np.empty(3)
+    for i in range(len(su)):
+        area = cross(su[i], sv[i])
+        n = unit(area)
+        normal[i, 0], normal[i, 1], normal[i, 2] = n
+        g = max(dot(area, area), 1e-300)
+        r = area[0]/g, area[1]/g, area[2]/g
+        du, dv = cross(sv[i], r), cross(r, su[i])
+        u = unit(su[i])
+        v = cross(n, u)
+        plus = u[0]+v[0], u[1]+v[1], u[2]+v[2]
+        minus = v[0]-u[0], v[1]-u[1], v[2]-u[2]
+        for j, t in enumerate((u, plus, v, minus)):
+            s = dot(t, n)
+            T = unit((t[0]-s*n[0], t[1]-s*n[1], t[2]-s*n[2]))
+            d = cross(n, T)
+            p, q = dot(du, T), dot(dv, T)
+            a, b = dot(du, d), dot(dv, d)
+            x[j, i], y[j, i] = a, b
+            for k in range(3):
+                hdd[k] = suu[i, k]*(a*a) + suv[i, k]*(a*b + b*a) + svv[i, k]*(b*b)
+                htd[k] = suu[i, k]*(p*a) + suv[i, k]*(p*b + q*a) + svv[i, k]*(q*b)
+            first[j, i] = 3. * (-dot(hdd, T)) * dot(htd, n)
+            last[j, i] = 3. * dot(hdd, n) * dot(hdd, d)
+    return normal, x, y, first, last
+
+
 def _section_rates(d):
     from . import classa, surfacing
 
@@ -741,8 +789,20 @@ def _section_rates(d):
     # cross direction, second derivative, four parameters and four rates.
     out = np.empty(len(d[1, 0]))
     block = surfacing._probe_block_size(4 * (4*3 + 4 + 4) * out.itemsize)
+    compiled = (hasattr(_section_terms, "py_func") and np.geterr()["under"] == "ignore"
+                and set(np.geterr().values()) <= {"warn", "ignore"}
+                and all(a.shape == (len(out), 3) and a.dtype == np.float64 and a.flags.c_contiguous
+                        for a in d.values()))
     for sl in surfacing._probe_blocks(len(out), block):
         D = {k: a[sl] for k, a in d.items()}
+        if compiled:
+            n, x, y, first, last = _section_terms(D[1, 0], D[0, 1], D[2, 0], D[1, 1], D[0, 2])
+            # Keep the NumPy cubes in _T3. Compiled integer powers can
+            # round differently, enough to change a near-tie in fairing.
+            k3 = first + classa._dot(classa._T3(D, (x, y)), n) - last
+            if np.isfinite(k3).all():
+                out[sl] = np.mean(k3**2, axis=0)
+                continue
         n = classa._unit(np.cross(D[1, 0], D[0, 1]))
         u = classa._unit(D[1, 0])
         v = np.cross(n, u)
