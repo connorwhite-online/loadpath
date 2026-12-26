@@ -33,3 +33,10 @@ separately (survive-independent.md).
 and a re-score, never by editing a case to get a pass.
 
 Run: `python -m loadpath.evals.survive run --out DIR --arm loadpath|cad` (cad needs SURVIVE_CAD_VENV).
+
+## 2026-12-26 independent check (shelf, 12 parts)
+`independent.py` (pytetwild tets + scikit-fem P2, run in a venv without loadpath) re-reads delivered shelf parts with
+the gold loads, supports and datasheet strength; `independent_shelf.py` runs all 12. Peak von Mises at sharp corners
+is not mesh-converged (cad baseline SF 5.4 -> 3.7 on refinement), so read the 99.5th-percentile column too. Original
+scores stay as recorded; corrections are shown beside them (see the thread report). Runs were driven by Sonnet
+subagents (`prep` / `score` commands), not `claude -p`, because headless sign-in was unavailable.
