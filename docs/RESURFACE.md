@@ -200,10 +200,11 @@ equal weight at the blend. Project the solution in this quadratic metric
 so each training error stays within the larger of its previous magnitude
 and the blend's p99. Skip dense solves above the basis budget (512 poles).
 
-Stop at minimum jerk on the segment toward that solution. Try up to six
-successive fractions, halving after a failed check. Require lower jerk,
-RMS, p99 and maximum on the training grid and check the unsplit curvature
-combs in both directions at 143 stations, including the midpoints of
+For an ordinary projection stop at minimum jerk on the segment toward
+that solution. Try up to six fractions, halving after a failed check.
+Require lower jerk, RMS, p99 and maximum on the training grid. Check
+the unsplit curvature combs in both directions at 143 stations,
+including the midpoints of
 the 72-station grid. Check both ends of a reversal interval as in
 [the reflection fitter](CLASS-A.md#checking-curvature-reversals-between-fitting-stations).
 Repeat the whole-face A+ grades at 12, 36 and 72 before accepting.
@@ -244,9 +245,9 @@ cannot help. In this case `--polish` checks the blend itself for extra
 turns on the 143-station grid. Use the reflection fitter's linearized
 turn angles, scaled so their squared sum costs as much as the training
 residual at the blend. Double the jerk weight until a projected target
-has lower jerk, allowing up to five more solves. Apply the same step
-shortening, per-ray bounds and grade checks as above. An accepted
-repair sets `fit.turnRepair`. Otherwise keep the graded blend.
+has lower jerk, allowing up to five more solves. Apply the same
+per-ray bounds and grade checks as above. An accepted repair sets
+`fit.turnRepair`. Otherwise keep the graded blend.
 
 Compare the joined polish command above with `ec3e11b6`. Only the roof
 changed. The original uncut roof passed ordinary A+ but the bracketed
@@ -273,6 +274,43 @@ took 45.6 → 82.1 ms. With one decode, STEP export and routine checks
 for all five windows, median wall time rose from 894 to 964 ms
 (+7.9%, 95% bootstrap interval +1.0% to +11.8% using the same
 opposite-order pairs as above).
+
+### Following a repair past minimum jerk
+
+The repair target already has lower jerk than the graded blend.
+Squared jerk is convex along the segment, so every positive step
+up to that target also reduces it relative to the blend. At the
+jerk minimum, check whether both the squared height error and the
+squared linearized turn angles are still decreasing. For each vector
+`r + t d` the minimum is at `−(r · d) / (d · d)`. Extend only as
+far as the first minimum or the target. If either vector is constant,
+keep the original step. If the extension fails the training or
+143-station checks, retry the jerk minimum before halving, still
+within six trials. The whole-face grades remain mandatory.
+
+Compare the joined polish command with `d3574249`. Only the roof changed.
+The fraction rose from 0.5162 to 1. The bracketed walk failed on 1 of
+39 square grids (12 stations) instead of 8. On the 50 crossed grids
+from `highlight._crossed_grids` with 143 stations on one axis, failures
+fell from 11 to 3 (143 × 12, 143 × 18 and 143 × 27). Across the reopened STEP
+at Z = 7.55 mm, walking right to left at 101 stations, the bracketed
+count fell from three to one. All four joins still graded A+.
+
+| Reopened roof | RMS mm | p99 mm | Peak mm | Rays above 0.5 mm |
+|---|---:|---:|---:|---:|
+| 50,000 random | 0.20936 → 0.19941 | 0.43198 → 0.43046 | 0.49717 → 0.49723 | 0 → 0 |
+| 7,008 staggered | 0.20909 → 0.19927 | 0.43323 → 0.43431 | 0.50042 → 0.50297 | 1 → 1 |
+| 640 × 640 cell centres | 0.20924 → 0.19927 | 0.43061 → 0.42917 | 0.51014 → 0.51228 | 9 → 10 |
+
+The 48-light edge peak fell from 7.472 to 7.318 µrad/mm². Field RMS
+rose from 1.641 to 1.643 µrad/mm² and integrated squared jerk rose
+0.16% relative to the previous repair. The wiper control still failed.
+All five unpolished windows kept identical STEP geometry.
+
+In 24 alternating warm pairs on one logical CPU, median roof fit time
+rose from 78.9 to 86.5 ms. With one decode, five STEP exports and
+routine checks, batch time went from 870 to 882 ms (+1.4%, 95% bootstrap
+interval −5.1% to +10.8% using the opposite-order pairs above).
 
 ### Reusing the band solver's sparse matrix
 

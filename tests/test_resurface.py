@@ -2156,6 +2156,52 @@ def test_panel_polish_repairs_a_reversal_when_the_fit_direction_increases_jerk()
     assert poles @ (E @ poles) < h.ravel() @ (E @ h.ravel())
 
 
+def test_panel_polish_extends_only_to_the_first_residual_minimum():
+    from loadpath.panelfit import _repair_fraction
+
+    # Along d the two squared norms have minima at 3/4 and 7/8.
+    d = np.array([1., -1.])
+    a, b = np.array([.25, 1.75]), np.array([0., 1.75])
+    assert _repair_fraction(.6, a, d, b, d) == .75
+    assert _repair_fraction(.6, b, d, a, d) == .75
+    assert _repair_fraction(.8, a, d, b, d) == .8
+    assert _repair_fraction(.6, a, d, b, 0*d) == .6
+
+
+def test_panel_polish_retries_minimum_jerk_after_rejecting_a_longer_repair():
+    from unittest.mock import patch
+    from loadpath import highlight, panelfit, surfacing as sf
+
+    t = np.linspace(-1, 1, 25)
+    x, y = t[:, None], t[None, :]
+    shoulders = y**4 - .675*abs(y)**5
+    crown = -4*(x*x + y*y) + .5*x**4 + .2*x*y*y + .934*shoulders
+    change = .03*x**4 - .1*shoulders
+    scan = crown + 1.2*change
+    s, tol = 50*t, .1
+    layout = sf.Surface(np.zeros((7, 7, 3)), 5, 5)
+    axis = panelfit._axis(s, 5, layout.uknots)
+    h, d = [axis.inverse @ z @ axis.inverse.T for z in (crown, change)]
+    E = layout.energy("jerk", 100, 100)
+    minimum = -(d.ravel() @ (E @ h.ravel())) / (d.ravel() @ (E @ d.ravel()))
+    assert .5 < minimum < 1
+    _, stats = panelfit._face(s, s, scan, tol, layout, axis, axis, h, 0.)
+
+    # Fix the two projection endpoints to isolate step selection. The
+    # first projection stalls. The second reduces the shoulder ripple.
+    def repair():
+        endpoints = [(net.ravel()/tol, None) for net in (h, h+d)]
+        with patch.object(sf, "_project_heights", side_effect=endpoints):
+            return panelfit._polish_blend(s, s, scan/tol, tol, layout, axis, axis, h/tol, 0., E, stats)
+
+    _, full = repair()
+    with patch.object(highlight, "_regular_span_combs", side_effect=[False, True]):
+        _, shorter = repair()
+    assert full["turnRepair"] and full["projectedFraction"] == 1.
+    np.testing.assert_allclose(shorter["projectedFraction"], minimum)
+    assert all(full[k] < shorter[k] < stats[k] for k in ("rms", "p99", "max"))
+
+
 def test_panel_polish_projects_a_graded_blend_and_keeps_it_on_failure():
     from pathlib import Path
     from tempfile import TemporaryDirectory

@@ -8,7 +8,8 @@ Checked against a rippled crown, a crown with four corner peaks and
 the Carrera glass (docs/RESURFACE.md). Checked the constrained polish
 on analytic scans and on the reopened joined Carrera windows. Checked
 the factored band systems and steps against explicit sparse products and solves,
-and the reversal repair on a two-span crown and the uncut Carrera roof.
+and the reversal repair and step length on a two-span crown and the
+uncut Carrera roof.
 """
 from functools import partial
 from typing import NamedTuple
@@ -339,6 +340,24 @@ def _within_band(A, B, z, h, E, band):
     return h.reshape(A.shape[1], B.shape[1])
 
 
+def _repair_fraction(minimum, error, change, angles, rotation):
+    """Extend past minimum jerk only while both squared norms decrease.
+
+    The projected repair already has lower jerk than the blend, so
+    convexity keeps the whole segment inside the blend's jerk budget.
+    For each residual r + t*d, its squared norm stops decreasing at
+    -r.d / d.d. A constant residual gives no reason to extend.
+    """
+    fraction = 1.
+    for r, d in ((error, change), (angles, rotation)):
+        descent = -r @ d
+        curvature = d @ d
+        if not (curvature > 0 and descent > minimum * curvature):
+            return minimum
+        fraction = min(fraction, descent / curvature)
+    return fraction
+
+
 def _polish_blend(x, y, z, tol, layout, u, v, blend, offset, E, stats):
     """Seek a smoother net inside the error envelope of a graded blend.
 
@@ -382,6 +401,7 @@ def _polish_blend(x, y, z, tol, layout, u, v, blend, offset, E, stats):
         target, _ = sf._project_heights(free, z.ravel() / limit, 1., evaluate, row, modes)
         return target
 
+    penalty = None
     try:
         target = project(weight)
         if (target - c) @ Ec >= 0:
@@ -413,17 +433,24 @@ def _polish_blend(x, y, z, tol, layout, u, v, blend, offset, E, stats):
     except (ValueError, np.linalg.LinAlgError):
         return None  # Ill-conditioned solve or dependent active constraints.
 
-    # Stop at minimum jerk on this segment. Halve if the unsplit
-    # surface develops a reversal between the 72 grading stations.
+    # Ordinary projections may exceed the jerk budget. Only a bracketed
+    # repair can follow the fit and turn objectives past minimum jerk.
     delta = target - c
     curvature = delta @ (E @ delta)
     descent = -delta @ Ec
     if not (curvature > 0 and descent > 0):
         return None
-    fraction = min(1., descent / curvature)
+    minimum = min(1., descent / curvature)
+    fraction = minimum
+    if penalty is not None and minimum < 1.:
+        change = (A @ delta.reshape(blend.shape) @ B.T).ravel()
+        fraction = _repair_fraction(minimum, error, change, angles, P @ delta)
     for _ in range(_POLISH_TRIALS):
         trial = c + fraction * delta
         if not 0 <= trial @ (E @ trial) < jerk:
+            if fraction > minimum:
+                fraction = minimum
+                continue
             break
         net = trial.reshape(blend.shape)
         face, fit = _face(x, y, tol * z, tol, layout, u, v, tol * net, offset)
@@ -431,7 +458,8 @@ def _polish_blend(x, y, z, tol, layout, u, v, blend, offset, E, stats):
                 and all(fit[key] < stats[key] for key in ("rms", "p99", "max"))
                 and highlight._regular_span_combs(classa._face_eval(face), (stations, stations), reverse=True)):
             return face, dict(stats, **fit, projectedFraction=float(fraction))
-        fraction *= .5
+        # Retry the jerk minimum before halving a rejected repair.
+        fraction = minimum if fraction > minimum else fraction * .5
     return None
 
 
