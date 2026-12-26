@@ -254,6 +254,31 @@ def test_zebra_supersample_resolves_a_quarter_pixel_of_mirror():
             Q.zebra_sweep([panel], cam, 1, supersample=bad)
 
 
+def test_zebra_supersample_matches_wide_rgb_sums_with_varying_coverage():
+    # At k=16 the rounded sum of white samples fits in uint16. At
+    # k=17 the background and the reflected samples can each overflow it.
+    h, w = 5, 7
+    background = np.arange(h*w*3).reshape(h, w, 3) * 3
+    background[0, 0] = 255
+    for k in (2, 3, 4, 16, 17):
+        x, y = np.indices((w*k, h*k))
+        mask = ((x + 2*y) % 3 != 0).T
+        mask[:k, :k] = False
+        mask[-k:, -k:] = True
+        angles = np.linspace(-np.pi, np.pi, mask.size).reshape(mask.shape)
+        angles[-k:, -k:] = np.pi/2
+        pattern = angles[mask]
+        render = Q._stripe_renderer(mask, background, k)
+        for phase in (0., np.pi, 0.):
+            full = background.clip(0, 255).repeat(k, axis=0).repeat(k, axis=1)
+            full[mask] = Q._stripe_gray(pattern, phase)[:, None]
+            sums = full.reshape(h, k, w, k, 3).sum(axis=(1, 3), dtype=np.int64)
+            image = render(pattern, phase)
+            assert image.dtype == np.uint8 and image.flags.c_contiguous
+            np.testing.assert_array_equal(image, (sums + k*k//2) // (k*k))
+            image.fill(0)
+
+
 def test_zebra_supersample_matches_shaded_subpixels_across_occlusions():
     from unittest.mock import patch
 

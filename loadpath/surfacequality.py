@@ -38,8 +38,8 @@ catch a phantom ridge or a lump before anyone looks:
   Checked ray refinement against analytic graphs and independent height
   intersections on six reopened Carrera panels. Checked perimeter
   tessellation against analytic silhouettes and the same intersections.
-  Checked subpixel coverage against a cut mirror, overlapping patches
-  and higher-resolution renders of the reopened panels.
+  Checked subpixel coverage against a cut mirror, overlapping patches,
+  full RGB block averages and higher-resolution renders of the reopened panels.
 """
 from __future__ import annotations
 
@@ -1281,21 +1281,38 @@ def _stripe_renderer(mask, background, supersample):
         return lambda pattern, phase: _stripe_frame(pattern, mask, background, phase)
 
     h, w = mask.shape[0] // k, mask.shape[1] // k
+    area = k * k
+    # Each sample contributes one byte per channel, from either the
+    # surface or the background. Include the rounding offset in the bound.
+    dtype = np.min_scalar_type(np.iinfo(np.uint8).max * area + area // 2)
 
     def total(values):
-        return values.reshape(h, k, w, k).sum(axis=(1, 3), dtype=np.int64)
+        # Add contiguous rows first. The remaining k columns per pixel
+        # can then be summed in k passes over the output grid.
+        rows = values.reshape(h, k, w * k).sum(axis=1, dtype=dtype)
+        sums = rows[:, ::k].copy()
+        for i in range(1, k):
+            sums += rows[:, i::k]
+        return sums
 
-    # The coverage stays fixed across lights and phases. Accumulate just
-    # one channel at sample resolution, then add the uncovered RGB share.
-    bg = np.empty((h, w, 3), np.uint8)
-    bg[:] = np.clip(np.asarray(background, float), 0, 255)
-    area = k * k
-    base = (area - total(mask))[..., None] * bg + area // 2
+    # Cache the uncovered share as three planes. Each can be added to
+    # the same contiguous gray sums without expanding every sum to RGB.
+    bg = np.empty((3, h, w), np.uint8)
+    bg.transpose(1, 2, 0)[:] = np.clip(np.asarray(background, float), 0, 255)
+    base = (area - total(mask)) * bg + area // 2
 
     def render(pattern, phase):
+        # Release the floating-point stripe buffer before allocating the sample grid.
+        gray = _stripe_gray(pattern, phase)
         samples = np.zeros(mask.shape, np.uint8)
-        samples[mask] = _stripe_gray(pattern, phase)
-        return ((total(samples)[..., None] + base) // area).astype(np.uint8)
+        samples[mask] = gray
+        del gray
+        rgb = base + total(samples)
+        rgb //= area
+        image = np.empty((h, w, 3), np.uint8)
+        for channel in range(3):
+            image[..., channel] = rgb[channel]
+        return image
 
     return render
 
