@@ -789,6 +789,29 @@ def test_paired_spline_derivatives_match_dense_at_knots_and_periodic_seams():
                     np.testing.assert_allclose(values, ref[k], rtol=1e-11, atol=1e-10)
 
 
+def test_paired_quintic_tangents_match_higher_order_on_both_sides_of_a_crease():
+    # The first-order pass accumulates position and u tangent together.
+    # The third-order pass reads the net separately for each u derivative.
+    rng = np.random.default_rng(63)
+    knots = np.r_[[0.]*6, [.5]*5, [1.]*6]
+    sites = np.array([0., np.nextafter(.5, 0.), .5, 1., .73, .11])
+    for channels in (3, 4):
+        net = rng.normal(size=(11, 11, channels))
+        if channels == 4:
+            net[:, :, 3] = rng.uniform(.5, 2., size=net.shape[:2])
+        args = net, knots, knots, sites, sites[::-1].copy()
+        first = C._paired_derivatives(*args, 1)
+        full = C._paired_derivatives(*args, 3)
+        np.testing.assert_array_equal(first, full[:3])
+
+    # An extrapolated point on a degenerate first span still fails
+    # before any basis division, even in the compiled batch.
+    bad = knots.copy()
+    bad[6] = 0.
+    with np.testing.assert_raises(ZeroDivisionError):
+        C._paired_derivatives(net, bad, knots, np.array([-.1]), sites[:1], 1)
+
+
 def test_zebra_spline_evaluator_wraps_rational_poles():
     rng = np.random.default_rng(731)
     poles = rng.normal(size=(6, 7, 3))
@@ -1498,6 +1521,7 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_grid_basis_reuse_respects_sides_orders_and_the_shared_byte_limit,
          test_paired_rows_survive_pole_changes_but_not_changes_of_site_or_side,
          test_paired_spline_derivatives_match_dense_at_knots_and_periodic_seams,
+         test_paired_quintic_tangents_match_higher_order_on_both_sides_of_a_crease,
          test_zebra_spline_evaluator_wraps_rational_poles,
          test_a_jump_is_marked_where_the_curvature_break_peaks,
          test_a_ripple_is_a_wiggle_and_a_bowl_is_not, test_two_rounded_corners_with_a_flat_between_are_form_not_a_wiggle,

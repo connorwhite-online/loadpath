@@ -151,6 +151,8 @@ Local spline derivatives for paired probes are checked against the dense
 tensor evaluator on repeated knots, extrapolated points, periodic seams
 and reopened STEP faces. The quintic specialization is checked against
 dense polynomial and rational derivatives and six reopened Carrera panels.
+The joint position and tangent pass is checked against the higher-order
+recurrence on both sides of a crease and at visible Carrera ray samples.
 Sharing geometry across grades is checked against separate evaluations
 on reopened Carrera panels and a join that fails only at finer spacing.
 Batching stripe directions is checked against a dense sweep, analytic
@@ -197,7 +199,7 @@ _PANEL_DEGREES = (5, 5)  # fit_panel_grid and fit_scattered_panel
 
 
 @njit(cache=True, inline="always")
-def _span_derivatives(t, p, x, W):
+def _span_derivatives(t, p, x, W, order=None):
     """Fill the p+1 active basis values and their derivatives at x."""
     # Search just the interior knots. Equality selects the right span
     # even at a repeated knot. The outer spans extend to extrapolated x.
@@ -208,6 +210,12 @@ def _span_derivatives(t, p, x, W):
             stop = mid
         else:
             span = mid
+    # Every denominator below spans this interval. Check it once so
+    # the batched evaluator can use branch-free NumPy division.
+    if p and t[span] == t[span + 1]:
+        raise ZeroDivisionError("empty spline span")
+    if order is None:
+        order = W.shape[0] - 1
     W[0, 0] = 1.
     for k in range(1, p + 1):
         # Each denominator contains the chosen nonempty span. The k-th
@@ -215,7 +223,7 @@ def _span_derivatives(t, p, x, W):
         # For d > 0, row d can only feed row d + (p - k) at degree p.
         # Skip rows above the requested order, then descend so row d-1
         # still holds degree k-1. Values (row zero) are always needed.
-        highest = min(k, W.shape[0] - 1 - (p - k))
+        highest = min(k, order - (p - k))
         for d in range(highest, 0, -1):
             carry = 0.
             for j in range(k):
@@ -235,21 +243,34 @@ def _span_derivatives(t, p, x, W):
 
 
 @njit(cache=True, fastmath={"contract"})
-def _contract_u(A, U, i, j, a, X, degrees):
+def _contract_u(A, U, i, j, a, X, degrees, dX):
     p, q = _PANEL_DEGREES if degrees is None else degrees
     # Allow fused multiply-add as in the dense U @ A contraction.
-    # Read each coefficient once for XYZ and the optional homogeneous
-    # weight. Keep each summation order and the v reduction unchanged.
+    # For first-order panel probes also accumulate the u tangent from
+    # the same controls. Keep each sum in its original pole order.
     rational = A.shape[2] == 4
     for l in range(q + 1):
         x = y = z = w = 0.
+        dx = dy = dz = dw = 0.
         for m in range(p + 1):
             t = U[a, m]
-            x += t * A[i+m, j+l, 0]
-            y += t * A[i+m, j+l, 1]
-            z += t * A[i+m, j+l, 2]
+            px, py, pz = A[i+m, j+l, 0], A[i+m, j+l, 1], A[i+m, j+l, 2]
+            x += t * px
+            y += t * py
+            z += t * pz
             if rational:
                 w += t * A[i+m, j+l, 3]
+            if dX is not None:
+                dt = U[1, m]
+                dx += dt * px
+                dy += dt * py
+                dz += dt * pz
+                if rational:
+                    dw += dt * A[i+m, j+l, 3]
+        if dX is not None:
+            dX[l, 0], dX[l, 1], dX[l, 2] = dx, dy, dz
+            if rational:
+                dX[l, 3] = dw
         X[l, 0], X[l, 1], X[l, 2] = x, y, z
         if rational:
             X[l, 3] = w
@@ -271,25 +292,31 @@ def _paired_derivatives(A, tu, tv, u, v, order):
     # so both contractions have constant loop bounds. A single tuple
     # signature handles every other degree pair without recompiling.
     degrees = None if (p, q) == _PANEL_DEGREES else (p, q)
-    _fill_paired(A, tu, tv, u, v, U, V, X, out, degrees)
+    # A second row buffer specializes the common ray/normal query
+    # on order one. All other orders still share a single signature.
+    dX = np.empty_like(X) if degrees is None and order == 1 else None
+    _fill_paired(A, tu, tv, u, v, U, V, X, out, degrees, dX)
     return out
 
 
-@njit(cache=True)
-def _fill_paired(A, tu, tv, u, v, U, V, X, out, degrees):
+@njit(cache=True, error_model="numpy")
+def _fill_paired(A, tu, tv, u, v, U, V, X, out, degrees, dX):
     p, q = _PANEL_DEGREES if degrees is None else degrees
-    order, c = U.shape[0] - 1, A.shape[2]
+    order = 1 if dX is not None else U.shape[0] - 1
+    c = A.shape[2]
     for n in range(len(u)):
-        i = _span_derivatives(tu, p, u[n], U)
-        j = _span_derivatives(tv, q, v[n], V)
+        i = _span_derivatives(tu, p, u[n], U, order)
+        j = _span_derivatives(tv, q, v[n], V, order)
         for a in range(order + 1):
-            _contract_u(A, U, i, j, a, X, degrees)
+            if dX is None or a == 0:
+                _contract_u(A, U, i, j, a, X, degrees, dX)
+            row_u = dX if dX is not None and a == 1 else X
             for b in range(order - a + 1):
                 row = (a+b)*(a+b+1)//2 + b  # _DERIV order
                 for k in range(c):
                     total = 0.
                     for l in range(q + 1):
-                        total += V[b, l] * X[l, k]
+                        total += V[b, l] * row_u[l, k]
                     out[row, n, k] = total
 
 
