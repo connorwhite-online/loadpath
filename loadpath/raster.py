@@ -163,8 +163,22 @@ class Camera:
         return out
 
 
+def _sample_xy(i, j, offsets):
+    """Screen coordinates for a cell or arrays of cells. Rotated zebra
+    samples use opposite row and column shifts, each under half a cell.
+    Checked against selected centres of a denser regular raster."""
+    if offsets is None:
+        return i + .5, j + .5
+    return i + .5 + offsets[j], j + .5 - offsets[i]
+
+
+# Share the same sample locations between compiled triangle loops and
+# vectorized camera rays without compiling separate array signatures.
+_sample_xy_jit = njit(inline="always")(_sample_xy)
+
+
 @njit(cache=True)
-def _raster(S, W, H, depth, owner, perspective=False):
+def _raster(S, W, H, depth, owner, perspective=False, offsets=None):
     """S: (n, 3, 3) screen x, y, depth per corner. Nearest depth wins."""
     for t in range(S.shape[0]):
         x0, y0, z0 = S[t, 0, 0], S[t, 0, 1], S[t, 0, 2]
@@ -182,9 +196,8 @@ def _raster(S, W, H, depth, owner, perspective=False):
         ja = max(int(math.floor(min(y0, y1, y2))), 0)
         jb = min(int(math.ceil(max(y0, y1, y2))), H - 1)
         for j in range(ja, jb + 1):
-            py = j + 0.5
             for i in range(ia, ib + 1):
-                px = i + 0.5
+                px, py = _sample_xy_jit(i, j, offsets)
                 a = ((y1 - y2) * (px - x2) + (x2 - x1) * (py - y2)) / den
                 b = ((y2 - y0) * (px - x2) + (x0 - x2) * (py - y2)) / den
                 c = 1.0 - a - b

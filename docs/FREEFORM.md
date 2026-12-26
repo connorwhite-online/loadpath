@@ -206,6 +206,14 @@ rays across lights and frames. Ray count and sample storage grow with the
 square of the setting. Check narrow creases at higher image resolution
 as well, since averaging can hide features smaller than a pixel.
 
+For edges nearly parallel to the image axes, try `sample_pattern="rotated"`
+with `supersample=2`. The four rays then occupy four distinct horizontal
+and vertical positions per pixel. A vertical edge one quarter of the
+way across a pixel covers one ray. The default `sample_pattern="grid"`
+uses two rows and two columns at this setting. Both patterns use the
+same number of rays. Narrow diagonal stripes can favour the regular
+grid, so inspect both patterns if a stripe appears to break.
+
 Add `--joins` to generate `joins.png`, `joins.json` and paired STEP files.
 The benchmark splits each panel down the middle and fits each half
 independently using a 9 × 17 training grid, 9 × 12 poles and the specified

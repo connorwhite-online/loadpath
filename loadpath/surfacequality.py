@@ -40,6 +40,8 @@ catch a phantom ridge or a lump before anyone looks:
   tessellation against analytic silhouettes and the same intersections.
   Checked subpixel coverage against a cut mirror, overlapping patches,
   full RGB block averages and higher-resolution renders of the reopened panels.
+  Checked rotated sample locations against selected high-resolution rays
+  and independent intersections on the same six STEP faces.
 """
 from __future__ import annotations
 
@@ -640,10 +642,10 @@ def _pixel_interp(mesh, r, X):
 @lru_cache(maxsize=1)
 def _pixel_kernel():
     # Keep numba off the import path for non-rendering quality checks.
-    from .raster import njit
+    from .raster import _sample_xy_jit, njit
 
     @njit(cache=True)
-    def interpolate(S, F, owner, X, perspective, clamp):
+    def interpolate(S, F, owner, X, perspective, clamp, offsets):
         """Interpolate only visible samples. Avoid a pixels × corners ×
         components array for a large inspection image."""
         out = np.empty((np.count_nonzero(owner >= 0), X.shape[1]))
@@ -659,7 +661,8 @@ def _pixel_kernel():
                 x, y, z = S[c]
                 ax, ay = S[a, 0] - x, S[a, 1] - y
                 bx, by = S[b, 0] - x, S[b, 1] - y
-                px, py = i + .5 - x, j + .5 - y
+                sx, sy = _sample_xy_jit(i, j, offsets)
+                px, py = sx - x, sy - y
                 det = ax * by - bx * ay
                 wa = (px * by - py * bx) / det
                 wb = (ax * py - ay * px) / det
@@ -684,17 +687,18 @@ def _pixel_kernel():
     return interpolate
 
 
-def _pixel_values(S, F, owner, X, perspective, *, clamp=False):
+def _pixel_values(S, F, owner, X, perspective, *, clamp=False, offsets=None):
     X = np.asarray(X, float)
     if X.ndim not in (1, 2) or len(X) != len(S):
         raise ValueError("expected one value per vertex")
     values = X if X.ndim == 2 else X[:, None]
-    vals = _pixel_kernel()(S, F, owner, values, perspective, clamp)
+    vals = _pixel_kernel()(S, F, owner, values, perspective, clamp, offsets)
     return vals if X.ndim == 2 else vals[:, 0]
 
 
 def zebra_surface(surface, camera, stripes=14, axis=None, n=(161, 161), background=(255, 255, 255),
-                  *, spline_normals=False, phase=0., ray_steps=0, boundary_factor=1, supersample=1):
+                  *, spline_normals=False, phase=0., ray_steps=0, boundary_factor=1, supersample=1,
+                  sample_pattern="grid"):
     """Zebra image of a regular, untrimmed `surfacing.Surface`. Interpolate
     analytic unit normals on an n=(nu, nv) parameter grid, with no normal
     smoothing. This keeps the edge of a curved panel from looking flat
@@ -704,10 +708,12 @@ def zebra_surface(surface, camera, stripes=14, axis=None, n=(161, 161), backgrou
     Positive ray_steps also refine those UVs toward the pixel rays as
     in zebra_surfaces. Set boundary_factor to subdivide the perimeter
     for visibility. The optional phase shifts the pattern in radians.
-    supersample sets the number of samples per pixel along each axis."""
+    supersample sets the number of samples per pixel along each axis.
+    See zebra_surfaces for the optional rotated sample pattern."""
     return zebra_surfaces([surface], camera, stripes, axis, n, background,
                           spline_normals=spline_normals, phase=phase, ray_steps=ray_steps,
-                          boundary_factor=boundary_factor, supersample=supersample)
+                          boundary_factor=boundary_factor, supersample=supersample,
+                          sample_pattern=sample_pattern)
 
 
 def _zebra_knots(surface, axis):
@@ -865,12 +871,18 @@ def _spline_normal_kernel():
     return evaluate if hasattr(evaluate, "py_func") else None
 
 
-def _ray_normals(ev, uv, pixels, camera, limits, steps):
+def _sensor_coords(camera, i, j, offsets):
+    from .raster import _sample_xy
+
+    sx, sy = _sample_xy(i, j, offsets)
+    scale = camera.focal if camera.perspective else camera.width / camera.ortho
+    return (sx - camera.width / 2) / scale, (camera.height / 2 - sy) / scale
+
+
+def _ray_normals(ev, uv, pixels, camera, limits, steps, offsets=None):
     """Newton correction on the visible sheet. ev evaluates relative to the eye."""
     j, i = np.divmod(pixels, camera.width)
-    scale = camera.focal if camera.perspective else camera.width / camera.ortho
-    x = (i + .5 - camera.width / 2) / scale
-    y = (camera.height / 2 - j - .5) / scale
+    x, y = _sensor_coords(camera, i, j, offsets)
 
     # A pinhole ray satisfies X - x*Z = Y - y*Z = 0 in camera space.
     # Differentiate these linear constraints along the patch tangents.
@@ -923,7 +935,7 @@ def _ray_normals(ev, uv, pixels, camera, limits, steps):
     return _zebra_normals(da, db)
 
 
-def _visible_normals(patches, visible, params, *, camera=None, pixels=None, ray_steps=0):
+def _visible_normals(patches, visible, params, *, camera=None, pixels=None, ray_steps=0, offsets=None):
     """Evaluate only the front patch at each visible sample, grouped by patch."""
     from .classa import _BSplineFace
     from .surfacing import _BASIS_CACHE_MAX_ENTRY
@@ -955,7 +967,7 @@ def _visible_normals(patches, visible, params, *, camera=None, pixels=None, ray_
         for offset in range(start, end, block):
             live = order[offset:min(offset + block, end)]
             if ray_steps:
-                normals[live] = _ray_normals(ev, params[live], pixels[live], camera, limits, ray_steps)
+                normals[live] = _ray_normals(ev, params[live], pixels[live], camera, limits, ray_steps, offsets)
                 continue
             d = ev.derivs(params[live], order=1)
             normals[live] = _zebra_normals(d[1, 0], d[0, 1])
@@ -963,7 +975,8 @@ def _visible_normals(patches, visible, params, *, camera=None, pixels=None, ray_
 
 
 def zebra_surfaces(surfaces, camera, stripes=14, axis=None, n=(161, 161), background=(255, 255, 255),
-                   *, spline_normals=False, phase=0., ray_steps=0, boundary_factor=1, supersample=1):
+                   *, spline_normals=False, phase=0., ray_steps=0, boundary_factor=1, supersample=1,
+                   sample_pattern="grid"):
     """Reflect strip lights on a flat iterable of untrimmed Surface patches.
     A shared depth buffer selects the visible patch at each pixel. Each
     side of a seam keeps its analytic normals, including at sharp folds.
@@ -982,9 +995,13 @@ def zebra_surfaces(surfaces, camera, stripes=14, axis=None, n=(161, 161), backgr
     sharp knots and a cubic with a hidden interior slope.
     The optional phase shifts the pattern in radians. supersample=k
     averages k × k independently shaded samples per pixel, including
-    background at silhouettes. This multiplies the ray count by k²."""
+    background at silhouettes. This multiplies the ray count by k².
+    The default sample_pattern="grid" uses subpixel centres. "rotated"
+    spreads the same rays over k² distinct rows and columns for finer
+    coverage of nearly horizontal and vertical edges. Both patterns
+    sample the pixel centre at k=1."""
     angles, mask = _surface_angles(surfaces, camera, axis, n, spline_normals, ray_steps,
-                                   boundary_factor, supersample)
+                                   boundary_factor, supersample, sample_pattern)
     render = _stripe_renderer(mask, background, supersample)
     return render(stripes * angles, phase)
 
@@ -1069,7 +1086,7 @@ def _scan_strip(image, cols, rays, light, stripes):
 
 def zebra_sweep(surfaces, camera, frames, stripes=14, axis=None, n=(161, 161),
                 background=(255, 255, 255), *, spline_normals=False, ray_steps=0, boundary_factor=1,
-                axes=None, supersample=1):
+                axes=None, supersample=1, sample_pattern="grid"):
     """Inspect untrimmed patches under moving strip lights at a fixed camera.
 
     Return independent RGB images at phases 2πi/frames, starting with
@@ -1083,6 +1100,7 @@ def zebra_sweep(surfaces, camera, frames, stripes=14, axis=None, n=(161, 161),
     boundary_factor subdivides the perimeter for visibility and ray_steps
     refines the spline parameters once for the entire sweep. With
     supersample=k, reuse k × k rays per pixel across phases and lights.
+    sample_pattern selects the same grid or rotated layout as zebra_surfaces.
     """
     if isinstance(frames, (bool, np.bool_)) or not isinstance(frames, (int, np.integer)) or frames < 1:
         raise ValueError("frames must be a positive integer")
@@ -1095,7 +1113,8 @@ def zebra_sweep(surfaces, camera, frames, stripes=14, axis=None, n=(161, 161),
     lights = tuple(_stripe_axes(camera, direction) for direction in axes)
     if not lights:
         raise ValueError("axes must contain at least one light direction")
-    rays, mask = _surface_rays(surfaces, camera, n, spline_normals, ray_steps, boundary_factor, supersample)
+    rays, mask = _surface_rays(surfaces, camera, n, spline_normals, ray_steps, boundary_factor,
+                               supersample, sample_pattern)
     render = _stripe_renderer(mask, background, supersample)
 
     def period(light):
@@ -1109,12 +1128,15 @@ def zebra_sweep(surfaces, camera, frames, stripes=14, axis=None, n=(161, 161),
     return (image for light in lights for image in period(light))
 
 
-def _surface_angles(surfaces, camera, axis, n, spline_normals, ray_steps=0, boundary_factor=1, supersample=1):
-    rays, mask = _surface_rays(surfaces, camera, n, spline_normals, ray_steps, boundary_factor, supersample)
+def _surface_angles(surfaces, camera, axis, n, spline_normals, ray_steps=0, boundary_factor=1,
+                    supersample=1, sample_pattern="grid"):
+    rays, mask = _surface_rays(surfaces, camera, n, spline_normals, ray_steps, boundary_factor,
+                               supersample, sample_pattern)
     return _stripe_angles(rays, _stripe_axes(camera, axis)), mask
 
 
-def _surface_rays(surfaces, camera, n, spline_normals, ray_steps, boundary_factor, supersample):
+def _surface_rays(surfaces, camera, n, spline_normals, ray_steps, boundary_factor, supersample,
+                  sample_pattern="grid"):
     from copy import copy
     from .raster import Camera, _raster
     from .surfacing import Surface
@@ -1123,6 +1145,8 @@ def _surface_rays(surfaces, camera, n, spline_normals, ray_steps, boundary_facto
     if (isinstance(supersample, (bool, np.bool_)) or not isinstance(supersample, (int, np.integer))
             or supersample < 1):
         raise ValueError("supersample must be a positive integer")
+    if not isinstance(sample_pattern, str) or sample_pattern not in ("grid", "rotated"):
+        raise ValueError("sample_pattern must be 'grid' or 'rotated'")
     if (isinstance(ray_steps, (bool, np.bool_)) or not isinstance(ray_steps, (int, np.integer))
             or ray_steps < 0):
         raise ValueError("ray_steps must be a nonnegative integer")
@@ -1176,6 +1200,7 @@ def _surface_rays(surfaces, camera, n, spline_normals, ray_steps, boundary_facto
     vertices = np.concatenate(points)
     S = camera.project(vertices) if origin is None else camera.project(vertices, origin=origin)
     del vertices
+    offsets = None
     if supersample > 1:
         # Frame once at the requested size. Scale screen coordinates and
         # the inverse projection together, keeping depth and field of view.
@@ -1186,16 +1211,23 @@ def _surface_rays(surfaces, camera, n, spline_normals, ray_steps, boundary_facto
         camera.height *= k
         if camera.perspective:
             camera.focal *= k
+        if sample_pattern == "rotated":
+            # Rotate the square lattice by atan(1/k) and scale to put
+            # one ray in each 1/k² strip along both axes. Repeat the
+            # shifts every pixel, keeping each ray inside its own cell.
+            offsets = (np.arange(max(camera.width, camera.height)) % k + .5) / k - .5
     F = np.concatenate(faces)
     depth = np.full((camera.height, camera.width), np.inf)
     owner = np.full(depth.shape, -1, np.int64)
-    _raster(S[F], camera.width, camera.height, depth, owner, camera.perspective)
+    _raster(S[F], camera.width, camera.height, depth, owner, camera.perspective, offsets)
     mask = owner >= 0
-    values = _pixel_values(S, F, owner, np.concatenate(samples), camera.perspective, clamp=spline_normals)
+    values = _pixel_values(S, F, owner, np.concatenate(samples), camera.perspective,
+                           clamp=spline_normals, offsets=offsets)
     if spline_normals:
         values = _visible_normals(patches, owner[mask], values, camera=camera,
-                                  pixels=np.flatnonzero(mask) if ray_steps else None, ray_steps=int(ray_steps))
-    return _reflected_rays(values, mask, camera, normalize=True), mask
+                                  pixels=np.flatnonzero(mask) if ray_steps else None,
+                                  ray_steps=int(ray_steps), offsets=offsets)
+    return _reflected_rays(values, mask, camera, normalize=True, offsets=offsets), mask
 
 
 def zebra_image(mesh, camera, stripes=14, axis=None, smooth=2, background=(255, 255, 255), *, phase=0.):
@@ -1223,17 +1255,16 @@ def _reflection_angles(n, m, camera, axis):
     return _stripe_angles(_reflected_rays(n, m, camera, normalize=True), _stripe_axes(camera, axis))
 
 
-def _reflected_rays(n, m, camera, *, normalize=False):
+def _reflected_rays(n, m, camera, *, normalize=False, offsets=None):
     """Reflect the camera rays about unit normals, normalizing interpolants if needed."""
     if normalize:
         n = n / np.maximum(np.linalg.norm(n, axis=-1, keepdims=True), 1e-12)
     d = camera.forward
     if camera.perspective:
-        # Invert Camera.project at the pixel centre. Only the reflected
+        # Invert Camera.project at the sample. Only the reflected
         # ray's angle matters, so its length can vary across the sensor.
         j, i = np.nonzero(m)
-        x = (i + 0.5 - camera.width / 2) / camera.focal
-        y = (camera.height / 2 - j - 0.5) / camera.focal
+        x, y = _sensor_coords(camera, i, j, offsets)
         d = d + x[:, None] * camera.right + y[:, None] * camera.up
     return d - 2.0 * np.einsum("...i,...i->...", n, d)[:, None] * n
 
