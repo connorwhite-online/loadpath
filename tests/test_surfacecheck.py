@@ -239,6 +239,33 @@ def test_zebra_rgb_preserves_quantization_and_mask_order():
     assert np.all(empty == [0, 127, 255])
 
 
+def test_zebra_sweep_reuses_only_constant_gray_intervals():
+    from unittest.mock import patch
+    from loadpath import surfacing
+
+    # Straddle every byte transition on both slopes of the wave.
+    # An odd frame count also puts the shifts between table entries.
+    levels = np.arange(41., 240.)
+    up = np.arcsin(np.arctanh((levels - 140)/100)/6)
+    edges = np.r_[up, np.pi - up]
+    turns = np.linspace(-90*np.pi, 90*np.pi, Q._STRIPE_BINS)
+    pattern = np.r_[turns, edges, np.nextafter(edges, -np.inf), np.nextafter(edges, np.inf)]
+    pattern.flags.writeable = False
+    frames = 7
+    expected = [Q._stripe_gray(pattern, 2*np.pi*i/frames) for i in range(frames)]
+    # Put the exact transitions in the final, shorter block.
+    with patch.object(surfacing, "_BASIS_CACHE_MAX_ENTRY", turns.nbytes), \
+            patch.object(Q, "_stripe_gray", wraps=Q._stripe_gray) as direct:
+        actual = list(Q._sweep_grays(pattern, frames))
+    np.testing.assert_array_equal(actual, expected)
+    assert sum(call.args[0].size for call in direct.call_args_list) < frames * len(pattern)
+
+    # At very large angles adding a phase can lose more than one bin.
+    distant = turns * 2.**44
+    for i, gray in enumerate(Q._sweep_grays(distant, 3)):
+        np.testing.assert_array_equal(gray, Q._stripe_gray(distant, 2*np.pi*i/3))
+
+
 def test_zebra_supersample_resolves_a_quarter_pixel_of_mirror():
     # The mirror ends a quarter of the way across column four.
     panel = _Panel([[[x, y, 0.] for y in (-1., 1.)] for x in (-1., 1/32)], 1, 1)
@@ -281,7 +308,7 @@ def test_zebra_supersample_matches_wide_rgb_sums_with_varying_coverage():
             full = background.clip(0, 255).repeat(k, axis=0).repeat(k, axis=1)
             full[mask] = Q._stripe_gray(pattern, phase)[:, None]
             sums = full.reshape(h, k, w, k, 3).sum(axis=(1, 3), dtype=np.int64)
-            image = render(pattern, phase)
+            image = render(Q._stripe_gray(pattern, phase))
             assert image.dtype == np.uint8 and image.flags.c_contiguous
             np.testing.assert_array_equal(image, (sums + k*k//2) // (k*k))
             image.fill(0)

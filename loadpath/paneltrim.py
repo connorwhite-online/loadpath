@@ -21,7 +21,9 @@ section measurements and a reopened Carrera strip.
 Reflection gradients on dense grids are checked against surface
 derivatives, a tapered crown and reopened Carrera trims. Batched
 light energies and their complex steps are checked against separate
-lights on sloped graphs and the dense Carrera retries.
+lights on sloped graphs and the dense Carrera retries. Shorter
+steps along the same direction are checked on a tapered crown and
+reopened Carrera trims.
 A crown with a ripple between rows checks the edge-midpoint screen.
 Screening local errors before the combs reproduced the original
 fits and STEP geometry on all 163 disjoint Carrera cuts.
@@ -698,7 +700,12 @@ def _section_variation(face, uv):
     """
     from . import classa
 
-    d = classa._face_eval(face).derivs(uv, order=3)
+    return _section_rates(classa._face_eval(face).derivs(uv, order=3))
+
+
+def _section_rates(d):
+    from . import classa
+
     n = classa._unit(np.cross(d[1, 0], d[0, 1]))
     u = classa._unit(d[1, 0])
     v = np.cross(n, u)
@@ -1072,6 +1079,48 @@ def _fair_region(panel, surface, face, max_normal_deg, triangle_precision):
         # Reuse only the rows at fixed UV sites. Recompute all positions
         # and derivatives from the actual rounded poles at each step.
         ev = classa._BSplineFace.from_surface(target, cache_pairs=not refit)
+
+        def preserves_local(trim):
+            def variation(q):
+                if trim is None:
+                    return _section_rates(ev.derivs(q, order=3))
+                return _section_variation(trim, q)
+
+            # A fit can improve the two combs while sharpening an
+            # oblique section near the rim. Leave triangle centres out.
+            if "variation" not in reference:
+                reference["variation"] = _section_variation(face, uv)
+            old, new = reference["variation"], variation(uv)
+            if not (new.mean() <= old.mean() and new.max() <= old.max()):
+                return False
+            if strict:
+                # A finely tessellated rim can dominate a vertex average.
+                # Also integrate the linear interpolant on each triangle.
+                change = (new - old)[panel.faces].mean(axis=1)
+                if not (change @ panel.area_faces <= 0):
+                    return False
+            if guided_multi or balance:
+                # Added knots can sharpen a ripple between vertex rows.
+                # Check the edge midpoints separately so a high peak at
+                # a vertex cannot mask a new one between rows.
+                mid = uv[panel.edges_unique].mean(axis=1)
+                if balance:
+                    # The midpoint fit is linear in the poles. Check its
+                    # actual peak and area-weighted RMS at the chosen step.
+                    samples = points[panel.edges_unique].mean(axis=1)
+                    before = classa._face_eval(face).derivs(mid, order=0)[0, 0]
+                    after = ev.derivs(mid, order=0)[0, 0]
+                    a, b = (np.sum((p - samples)**2, axis=1) for p in (before, after))
+                    weights = np.bincount(panel.edges_unique_inverse.ravel(), np.repeat(panel.area_faces, 3))
+                    if not (b.max() <= a.max() and b @ weights <= a @ weights):
+                        return False
+                if "midpoints" not in reference:
+                    reference["midpoints"] = _section_variation(face, mid)
+                old, new = reference["midpoints"], variation(mid)
+                if not (new.mean() <= old.mean() and new.max() <= old.max()):
+                    return False
+            return True
+
         fraction = 1.
         while fraction > tol:
             poles = goal if refit else start.poles + fraction * (goal - start.poles)
@@ -1098,6 +1147,13 @@ def _fair_region(panel, surface, face, max_normal_deg, triangle_precision):
                 angles = _normal_error(panel, uv, ev.derivs(centres, order=1))
                 if max_normal_deg is None or angles.max() <= max_normal_deg:
                     if not strict or preserves_errors(d, angles):
+                        # The vertex RMS minimum can overshoot a section
+                        # or midpoint minimum on the same descent ray.
+                        # Screen the rounded poles before building a trim.
+                        # Still repeat every check on the surviving step.
+                        if balance == "stripes" and not preserves_local(None):
+                            fraction *= .5
+                            continue
                         break
                     # A multi-span slope fit can lower the vertex RMS
                     # before it recovers the original normal agreement.
@@ -1122,39 +1178,8 @@ def _fair_region(panel, surface, face, max_normal_deg, triangle_precision):
         # Reject local regressions before sampling the comb grids and
         # finding exact bounding boxes for the dimensional comparison.
         if strict or bisected in layout:
-            # A fit can improve the two combs while sharpening an
-            # oblique section near the rim. Leave triangle centres out.
-            if "variation" not in reference:
-                reference["variation"] = _section_variation(face, uv)
-            old, new = reference["variation"], _section_variation(trim, uv)
-            if not (new.mean() <= old.mean() and new.max() <= old.max()):
+            if not preserves_local(trim):
                 return None
-            if strict:
-                # A finely tessellated rim can dominate a vertex average.
-                # Also integrate the linear interpolant on each triangle.
-                change = (new - old)[panel.faces].mean(axis=1)
-                if not (change @ panel.area_faces <= 0):
-                    return None
-            if guided_multi or balance:
-                # Added knots can sharpen a ripple between vertex rows.
-                # Check the edge midpoints separately so a high peak at
-                # a vertex cannot mask a new one between rows.
-                mid = uv[panel.edges_unique].mean(axis=1)
-                if balance:
-                    # The midpoint fit is linear in the poles. Check its
-                    # actual peak and area-weighted RMS at the chosen step.
-                    samples = points[panel.edges_unique].mean(axis=1)
-                    before = classa._face_eval(face).derivs(mid, order=0)[0, 0]
-                    after = ev.derivs(mid, order=0)[0, 0]
-                    a, b = (np.sum((p - samples)**2, axis=1) for p in (before, after))
-                    weights = np.bincount(panel.edges_unique_inverse.ravel(), np.repeat(panel.area_faces, 3))
-                    if not (b.max() <= a.max() and b @ weights <= a @ weights):
-                        return None
-                if "midpoints" not in reference:
-                    reference["midpoints"] = _section_variation(face, mid)
-                old, new = reference["midpoints"], _section_variation(trim, mid)
-                if not (new.mean() <= old.mean() and new.max() <= old.max()):
-                    return None
         if triangle_precision is not None:
             def upper(f):
                 return panelerror.triangle_peak(f, points, panel.faces, uv, triangle_precision/2)["upper"]
