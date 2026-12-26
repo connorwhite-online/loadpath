@@ -2505,6 +2505,30 @@ faster in four of six pairs. Both figures are medians of six alternating
 warm pairs on one logical CPU with one BLAS thread. Single runs from
 GLB through STEP validation took 92.22 and 92.30 CPU seconds.
 
+### Fairing sparse trims with normal sections
+
+When there are fewer measured heights than poles and the height
+jerk step fails, try the angular mean of squared curvature rate in
+normal sections. Differentiate the moving tangent frame as well as
+the height derivatives at vertices and edge midpoints. Keep the same
+fit and motion limits, independent section and comb checks, and test
+the new step against eight light directions.
+
+Against `d53b1dd4`, one more Carrera strip passed (78 → 79 faired).
+STEP face 145 took a quarter step in its original 10 × 10 quintic
+basis. After readback, curvature variation energy fell 14.9% on five
+grids from 72 to 427. Across 180 light directions at 408 interior
+sites, reflection field RMS fell 5.9% and peak fell 7.1%. The full
+triangle deviation bound fell from 1.466 to 1.442 mm, though interior
+distance p95 rose from 0.825 to 0.852 mm. Some tilted lights also
+showed small increases in direction or spacing variation.
+
+All 163 disjoint open faces retained A+ and 88.68% area coverage of
+the seven source nodes. They test no joins. Separate windows retained
+A+ on 24 Carrera and eight synthetic joins at six densities. Median
+fairing time rose from 13.32 to 13.50 CPU seconds in four alternating
+warm pairs on one logical CPU with one BLAS thread.
+
 ### Curvature checks on trimmed faces
 
 On regular spline grids, both combs now share one pass over the

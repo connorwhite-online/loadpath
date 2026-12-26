@@ -1326,6 +1326,31 @@ def test_section_variation_sees_mixed_derivatives():
     np.testing.assert_allclose(paneltrim._section_variation(face, np.zeros((1, 2))), [9/4])
 
 
+def test_graph_section_gradient_matches_moving_normal_sections():
+    from loadpath import classa, fairfit, highlight, paneltrim, surfacing
+
+    # A sloped graph with mixed derivatives and unequal physical spans.
+    rng = np.random.default_rng(37)
+    uv = rng.random((12, 2))
+    i, j = np.mgrid[:4, :4]
+    h, step = rng.normal(size=(2, 4, 4))
+
+    def graph(z):
+        return surfacing.Surface(np.stack([2*i/3, j, z], axis=2), 3, 3).face()
+
+    def jet(z):
+        d = classa._face_eval(graph(z)).derivs(uv)
+        return np.column_stack([d[a, b][:, 2] / (2**a * 3**b) for a, b in fairfit._DERIVS])
+
+    measure = paneltrim._graph_section_variation
+    np.testing.assert_allclose(measure(jet(h)), paneltrim._section_variation(graph(h), uv), rtol=1e-12)
+    partials = highlight._partials(lambda x: measure(x)[:, None], jet(h))
+    slope = np.sum(partials[:, 0] * jet(step), axis=1)
+    dt = np.cbrt(np.finfo(float).eps)
+    a, b = [paneltrim._section_variation(graph(h + t*step), uv) for t in (-dt, dt)]
+    np.testing.assert_allclose(slope, (b-a)/(2*dt), rtol=1e-7)
+
+
 def test_fairing_bisects_existing_spans_within_the_pole_budget():
     from pathlib import Path
     from tempfile import TemporaryDirectory
@@ -1594,11 +1619,11 @@ def test_fairing_can_use_normals_without_adding_knots():
     assert b["cvEnergy"] < a["cvEnergy"] and b["rate"] < a["rate"]
 
 
-def _tapered_crown(width, lift):
-    x = np.linspace(-150., 150., 17)
-    sheet = _panel_sheet(x, np.zeros_like(x), 7)
+def _tapered_crown(width, lift, *, cols=17, rows=7):
+    x = np.linspace(-150., 150., cols)
+    sheet = _panel_sheet(x, np.zeros_like(x), rows)
     u = sheet.vertices[:, 0]/150
-    v = sheet.vertices[:, 1]/3 - 1
+    v = 2*sheet.vertices[:, 1]/(rows-1) - 1
     sheet.vertices[:, 1] = width*(v*(1 + .25*u) - 2*u**2)
     sheet.vertices[:, 2] = 12*u**2 + lift*u**6 + 4*u**2*v
     return sheet
@@ -1645,12 +1670,7 @@ def test_fairing_balances_sparse_samples_on_a_tapered_strip():
 
     # Two rails give 94 measured heights for 100 poles. Check the fit
     # between the rails as well as the samples that drive the step.
-    x = np.linspace(-150., 150., 47)
-    sheet = _panel_sheet(x, np.zeros_like(x), 2)
-    u = sheet.vertices[:, 0]/150
-    v = 2*sheet.vertices[:, 1] - 1
-    sheet.vertices[:, 1] = 12*(v*(1 + .25*u) - 2*u**2)
-    sheet.vertices[:, 2] = 12*u**2 + 4*u**6 + 4*u**2*v
+    sheet = _tapered_crown(12., 4., cols=47, rows=2)
     original = paneltrim._fit_region(sheet, .5, (10,), 2., "backoff", .0001, True)
     _, base, before = original
     _, trial, after = paneltrim._fair_region(*original, 10., .0001)
@@ -1666,6 +1686,28 @@ def test_fairing_balances_sparse_samples_on_a_tapered_strip():
               for f in (before, after)]
     a, b = [np.linalg.norm(e, axis=1) for e in errors]
     assert b.max() < a.max() and b**2 @ sheet.area_faces < a**2 @ sheet.area_faces
+    size = classa.part_size(before)
+    a, b = [classa.face_metrics(f, grid=216, size=size)[0] for f in (before, after)]
+    assert b["cvEnergy"] < a["cvEnergy"] and b["rate"] < a["rate"]
+
+
+def test_fairing_uses_section_gradients_on_a_sparse_crown():
+    from loadpath import classa, paneltrim
+
+    # On a wider, shallower strip the height jerk proposal stalls.
+    # Check the physical sections between the two measured rails.
+    sheet = _tapered_crown(14., 3., cols=47, rows=2)
+    original = paneltrim._fit_region(sheet, .5, (10,), 2., "backoff", .0001, True)
+    _, base, before = original
+    fitted = paneltrim._fair_region(*original, 10., .0001)
+    _, trial, after = fitted
+    assert trial.fit["poles"] == base.fit["poles"]
+    np.testing.assert_array_equal(trial.sample_uv, base.sample_uv)
+    assert trial.fit["rmsDeviation"] < base.fit["rmsDeviation"]
+    assert paneltrim._centre_angles(*fitted).max() < paneltrim._centre_angles(*original).max() < 10.
+    centres = base.sample_uv[sheet.faces].mean(axis=1)
+    a, b = [paneltrim._section_variation(f, centres) for f in (before, after)]
+    assert b @ sheet.area_faces < a @ sheet.area_faces and b.max() < a.max()
     size = classa.part_size(before)
     a, b = [classa.face_metrics(f, grid=216, size=size)[0] for f in (before, after)]
     assert b["cvEnergy"] < a["cvEnergy"] and b["rate"] < a["rate"]

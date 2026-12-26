@@ -14,6 +14,8 @@ and a dense Carrera trim after STEP readback. For fewer vertices
 than poles, balancing fit and jerk gradients is checked on sparse
 strips and a disjoint Carrera trim. A symmetric midpoint retry
 on a single span is checked on a crown and a reopened Carrera trim.
+Normal-section gradients on sparse graphs are checked against direct
+section measurements and a reopened Carrera strip.
 A crown with a ripple between rows checks the edge-midpoint screen.
 Screening local errors before the combs reproduced the original
 fits and STEP geometry on all 163 disjoint Carrera cuts.
@@ -794,15 +796,26 @@ def _normal_fit_poles(panel, target, rms, angles, *, retry_spans=0):
     return target.poles + delta[:, :, None] * axes[2]
 
 
-def _balanced_trim_poles(panel, surface, target, angles):
+def _graph_section_variation(jet):
+    """Mean squared normal-section curvature rate on a physical height graph."""
+    from . import fairfit
+
+    # For a unit tangent (x,y) the rate is a*x³ + 3*b*x²*y + 3*c*x*y² + d*y³.
+    # The angular means of x^6 and x^4*y^2 are 5/16 and 1/16, respectively.
+    _, frame = fairfit._graph_terms(jet, 1., frame=True)
+    a, b, c, d = frame[0].T
+    return (5*(a*a + d*d) + 9*(b*b + c*c) + 6*(a*c + b*d)) / 16
+
+
+def _balanced_trim_poles(panel, surface, target, angles, *, sections=False):
     """One common descent step in the shared quintic basis.
 
     Stay in the original graph. The jerk term from the position fit
-    regularizes directions invisible at the vertices. Use height jerk
-    only as a proxy for variation of curvature in the proposal. The
-    actual sections, combs and reflections still decide acceptance.
+    regularizes directions invisible at the vertices. Try height jerk
+    first, then on sparse trims differentiate the physical section
+    measure itself. The independent geometry checks decide acceptance.
     """
-    from . import highlight, surfacing as S
+    from . import fairfit, highlight, surfacing as S
 
     centre, axes, _, _, sx, sy, penalty = target._scattered
     if penalty is None:
@@ -848,16 +861,25 @@ def _balanced_trim_poles(panel, surface, target, angles):
     j = np.abs(d).argmax()
     gradients.extend(((weights * e) @ R, (w * d) @ F, d[j] * F[j]))
 
-    # Each row of M is half the gradient of the local squared jerk.
-    # Contract with h to recover the energy and locate the peak.
     for q, area_weights in ((uv, weights), (mid, None)):
         M = np.zeros((len(q), len(h)))
-        for du, dv, factor in S._energy_terms("jerk", 1., 1.):
-            D = rows(q, du, dv)
-            M += factor * (D @ h)[:, None] * D
+        if sections:
+            # Include the change of tangent frame with slope. Rebuild
+            # one derivative matrix at a time to keep the same budget.
+            jet = np.column_stack([rows(q, *k) @ h for k in fairfit._DERIVS])
+            energy = _graph_section_variation(jet)
+            partials = highlight._partials(lambda j: _graph_section_variation(j)[:, None], jet)
+            for i, k in enumerate(fairfit._DERIVS):
+                M += partials[:, :, i] * rows(q, *k)
+        else:
+            # Each row of M is half the gradient of the local squared jerk.
+            for du, dv, factor in S._energy_terms("jerk", 1., 1.):
+                D = rows(q, du, dv)
+                M += factor * (D @ h)[:, None] * D
+            energy = M @ h
         if area_weights is not None:
             gradients.append(area_weights @ M)
-        gradients.extend((M.sum(axis=0), M[(M @ h).argmax()]))
+        gradients.extend((M.sum(axis=0), M[energy.argmax()]))
 
     metric = R.T @ R + penalty * S._energy(nu, nv, 5, 5, False, False, "jerk", sx, sy, dense=True)
     try:
@@ -922,7 +944,7 @@ def _fair_region(panel, surface, face, max_normal_deg, triangle_precision):
         old = reference["angles"]
         return angles.max() <= old.max() and angles**2 @ panel.area_faces <= old**2 @ panel.area_faces
 
-    def attempt(layout, guided_retry, *, balance=False):
+    def attempt(layout, guided_retry, *, balance=None):
         refit = dense and not guided_retry
         guided_multi = guided_retry and not single
         limit_motion = guided_retry or (can_trisect and trisected in layout)
@@ -951,7 +973,8 @@ def _fair_region(panel, surface, face, max_normal_deg, triangle_precision):
                 reference["angles"] = _centre_angles(panel, surface, face)
             spans = n - surface.udeg if guided_retry else 0
             if balance:
-                goal = _balanced_trim_poles(panel, start, target, reference["angles"])
+                goal = _balanced_trim_poles(panel, start, target, reference["angles"],
+                                            sections=balance == "sections")
                 if goal is None:
                     return None
             else:
@@ -1052,7 +1075,8 @@ def _fair_region(panel, surface, face, max_normal_deg, triangle_precision):
         if not _regular_trim(trim, nested_comb=True, loops=loops) or not _fairer_trim(face, trim, reference):
             return None
         if balance or (dense and guided_retry):
-            if not _preserves_stripes(panel, uv, target._scattered[1], face, trim, bisect=single):
+            if not _preserves_stripes(panel, uv, target._scattered[1], face, trim,
+                                      bisect=single or balance == "sections"):
                 return None
 
         trial.fit = dict(fit, poles=list(poles.shape[:2]), rmsDeviation=error, meanDeviation=float(d.mean()),
@@ -1104,12 +1128,14 @@ def _fair_region(panel, surface, face, max_normal_deg, triangle_precision):
     # Reuse the matching position fit and exact starting net from
     # the slope retry only after every earlier proposal failed.
     if "balance" in reference:
-        try:
-            result = attempt(balance_layout, True, balance=True)
+        objectives = ("jerk", "sections") if dense else ("jerk",)
+        for objective in objectives:
+            try:
+                result = attempt(balance_layout, True, balance=objective)
+            except ValueError:
+                continue
             if result is not None:
                 return result
-        except ValueError:
-            pass
     return original
 
 
