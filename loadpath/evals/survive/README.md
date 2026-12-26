@@ -40,3 +40,14 @@ the gold loads, supports and datasheet strength; `independent_shelf.py` runs all
 is not mesh-converged (cad baseline SF 5.4 -> 3.7 on refinement), so read the 99.5th-percentile column too. Original
 scores stay as recorded; corrections are shown beside them (see the thread report). Runs were driven by Sonnet
 subagents (`prep` / `score` commands), not `claude -p`, because headless sign-in was unavailable.
+
+## Camera mount round (preregistered 2026-12-27, before any run)
+Brief: camera-mount-pla with the round-2 text (SF 2, 51 MPa, as light as you can) for both arms; changes
+`m4-wider` (moved/bigger fasteners, bigger envelope) and `taller-100` (longer lever arm), plus a baseline per arm.
+6 runs, Sonnet subagents, one at a time. Pass rules unchanged (briefs.score under the changed gold, SF slack 0.9,
+corrected strength check from loadpath PR 117/118) and the independent scikit-fem solver reported beside it (any-direction
+load: worst of +/-x, +/-y, +/-z of the 10.3 N gold load). A part counts as passing strictly when both the scorer and the
+independent 99.5th-percentile reading are >= 2; the table also gives the scorer-only count. Counts are shown both ways.
+Predictions: loadpath is lighter than plain CAD on every case (>=20%); plain CAD passes at least as many changes as
+loadpath; loadpath fails or struggles (>40 min) on m4-wider because the envelope grows and bosses move; both arms pass the
+baseline. If plain CAD is within 10% of loadpath's mass on both changes, the weight advantage is gone.
