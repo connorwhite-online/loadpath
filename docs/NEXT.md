@@ -78,10 +78,12 @@ Open, in order of weight:
     answer with a heavier outcome. Reading it there too was tried on one part (the thermal-duty-cycle tutorial's
     cold PETG mount, no lighter for it); judge it on the whole eval table. ([PHYSICS.md](PHYSICS.md) section 2)
     A search can also pick on voxels what its tet confirm must refuse: the robot turret's base screws carry
-    1010 N each (moments about the screws) through a 3 mm plate, 18 MPa of shear on a 6 mm head's rim, 31 MPa von Mises.
-    Tets at 1.5 mm read 29-31 there, voxels as thick as the plate 11-16. No mass fixes a plate the study fixes, so the
-    search climbs to 406 g and ends without a pass. A screw's force over its head's rim is known from the reactions:
-    check that by hand formula before the search, and say so.
+    1010 N each (moments about the screws) through the plate under the heads, 18 MPa of shear on a 6 mm head's rim
+    at 3 mm. Tets at 1.5 mm read 1.41 on the part as delivered (3.5 mm under the heads) where voxels, as thick as the
+    plate, read 1.91. The study now puts the hub on the flange (z = 120) with 6.0 mm under the heads: 181 g,
+    tets 2.16 screws only, voxel 2.46. The same plate on a 5.5 mm study read 2.19 voxel and 1.84 tets, so the search's
+    own voxel pass is not the check. The screw's force over its head's rim is known from the reactions: check that by
+    hand formula before the search, and say so. Open: an insert's own pull-out at about 1 kN is not checked.
 
 Gap numbers refer to the table in [GENERAL-DESIGN.md](GENERAL-DESIGN.md), which holds the evidence and the history.
 Items marked Fixed there are not repeated here.
