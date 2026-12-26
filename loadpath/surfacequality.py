@@ -43,7 +43,8 @@ catch a phantom ridge or a lump before anyone looks:
   Checked rotated sample locations against selected high-resolution rays
   and independent intersections on the same six STEP faces. Checked
   row batches against full-frame rays on overlapping panels and the
-  reopened STEP faces.
+  reopened STEP faces. Checked cached sweep intensities against direct
+  shading at byte transitions and on the same six panels.
 """
 from __future__ import annotations
 
@@ -1005,7 +1006,7 @@ def zebra_surfaces(surfaces, camera, stripes=14, axis=None, n=(161, 161), backgr
     angles, mask = _surface_angles(surfaces, camera, axis, n, spline_normals, ray_steps,
                                    boundary_factor, supersample, sample_pattern)
     render = _stripe_renderer(mask, background, supersample)
-    return render(stripes * angles, phase)
+    return render(_stripe_gray(stripes * angles, phase))
 
 
 def zebra_scan(surface, width, height, angles, stripes=14):
@@ -1121,7 +1122,7 @@ def zebra_sweep(surfaces, camera, frames, stripes=14, axis=None, n=(161, 161),
 
     def period(light):
         pattern = stripes * _stripe_angles(rays, light)
-        return (render(pattern, 2 * np.pi * i / frames) for i in range(frames))
+        return (render(gray) for gray in _sweep_grays(pattern, frames))
 
     # A single period needs only its pattern and mask. For multiple lights
     # keep three ray components per visible sample and one pattern at a time.
@@ -1330,11 +1331,64 @@ def _stripe_gray(pattern, phase):
     return val.astype(np.uint8)
 
 
+# A uint16 phase index wraps at one revolution. A zero table entry
+# signals an uncertain byte (the stripe itself ranges from 40 to 239).
+_STRIPE_BINS = np.iinfo(np.uint16).max + 1
+_PHASE_SCALE = _STRIPE_BINS / (2 * np.pi)
+
+
+@lru_cache(maxsize=1)
+def _stripe_table():
+    levels = _stripe_gray(np.arange(_STRIPE_BINS) / _PHASE_SCALE, 0.)
+    # Each index is the sum of two rounded phases. Allow half a bin
+    # apiece plus one for floating-point error. The response is monotone
+    # between extrema, and the bins around either extremum all agree.
+    edge = (levels != np.roll(levels, 2)) | (levels != np.roll(levels, -2))
+    levels[edge] = 0
+    return levels
+
+
+def _sweep_grays(pattern, frames):
+    """Reuse only constant-byte intervals. Shade transitions at the original angles."""
+    from .surfacing import _BASIS_CACHE_MAX_ENTRY
+
+    # Budget one bin for roundoff in converting radians to bins and
+    # adding the phase (at most four float64 rounding errors). Avoid
+    # building the table for a single frame or a short pattern.
+    limit = 1 / (4 * np.finfo(float).eps * _PHASE_SCALE)
+    if (frames == 1 or pattern.size < _STRIPE_BINS or pattern.dtype != np.float64
+            or not (-limit < pattern.min() and pattern.max() < limit)):
+        for i in range(frames):
+            yield _stripe_gray(pattern, 2 * np.pi * i / frames)
+        return
+
+    # Bound scratch space even on a flat mirror where every ray may
+    # need the direct calculation. Narrow signed indices modulo one turn.
+    step = max(1, _BASIS_CACHE_MAX_ENTRY // pattern.itemsize)
+    bins = np.empty(len(pattern), np.uint16)
+    for start in range(0, len(pattern), step):
+        part = slice(start, start + step)
+        bins[part] = np.rint(pattern[part] * _PHASE_SCALE).astype(np.int64)
+    table = _stripe_table()
+    for i in range(frames):
+        phase = 2 * np.pi * i / frames
+        shift = np.uint16(round(phase * _PHASE_SCALE) % _STRIPE_BINS)
+        gray = np.empty(len(pattern), np.uint8)
+        for start in range(0, len(pattern), step):
+            part = slice(start, start + step)
+            values = table[bins[part] + shift]
+            uncertain = np.flatnonzero(values == 0)
+            if uncertain.size:
+                values[uncertain] = _stripe_gray(pattern[part][uncertain], phase)
+            gray[part] = values
+        yield gray
+
+
 def _stripe_renderer(mask, background, supersample):
     """Resolve shaded samples, preserving distinct normals across creases."""
     k = int(supersample)
     if k == 1:
-        return lambda pattern, phase: _stripe_frame(pattern, mask, background, phase)
+        return lambda gray: _stripe_rgb(gray, mask, background)
 
     h, w = mask.shape[0] // k, mask.shape[1] // k
     area = k * k
@@ -1357,9 +1411,7 @@ def _stripe_renderer(mask, background, supersample):
     bg.transpose(1, 2, 0)[:] = np.clip(np.asarray(background, float), 0, 255)
     base = (area - total(mask)) * bg + area // 2
 
-    def render(pattern, phase):
-        # Release the floating-point stripe buffer before allocating the sample grid.
-        gray = _stripe_gray(pattern, phase)
+    def render(gray):
         samples = np.zeros(mask.shape, np.uint8)
         samples[mask] = gray
         del gray
@@ -1374,7 +1426,10 @@ def _stripe_renderer(mask, background, supersample):
 
 
 def _stripe_frame(pattern, mask, background, phase):
-    gray = _stripe_gray(pattern, phase)
+    return _stripe_rgb(_stripe_gray(pattern, phase), mask, background)
+
+
+def _stripe_rgb(gray, mask, background):
     # Applying the 2D mask to the whole RGB image would allocate pairs
     # of row and column indices for every visible pixel.
     img = np.empty(mask.shape + (3,), np.uint8)
