@@ -1893,6 +1893,32 @@ def test_panel_joins_track_the_requested_axes_on_readback():
                 panel_step(sheet, path, view="+y", seams=seams, **args)
 
 
+def test_panel_inspection_reuses_faces_but_resamples_each_grade():
+    from unittest.mock import patch
+    from loadpath import classa, panel, surfacing as sf
+
+    frame, lines = panel._layout("+z", (0, 3, 0, 3), [("x", 1), ("y", 2)])
+    face = sf.Surface([[(x, y, .1*x*y) for y in range(4)] for x in range(4)]).face()
+    shell = panel._split(face, lines)
+    with patch.object(classa, "_face_eval", wraps=classa._face_eval) as evaluate, \
+            patch.object(classa, "part_size", wraps=classa.part_size) as size, \
+            patch.object(classa, "_edge_samples", wraps=classa._edge_samples) as samples:
+        inspection = classa._Inspection(shell)
+        grade = panel._grade(inspection, lines)
+        mapped = panel._PanelMap(inspection, frame, lines)
+    assert evaluate.call_count == 4 and size.call_count == 1
+    assert [call.args[1] for call in samples.call_args_list] == [12, 36]
+
+    fresh = classa.check(shell, crease_deg=180., samples=36, grid=36)
+    for report in (grade, fresh):
+        report.pop("seconds")
+    assert grade == fresh
+    points = panel._grid(*lines)
+    direct = panel._PanelMap(shell, frame, lines)
+    for a, b in zip(mapped.evaluate(points), direct.evaluate(points)):
+        np.testing.assert_array_equal(a, b)
+
+
 def test_split_cannot_hide_a_whole_panel_wiggle():
     from pathlib import Path
     from tempfile import TemporaryDirectory

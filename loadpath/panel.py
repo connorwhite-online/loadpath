@@ -10,6 +10,8 @@ a ripple cannot disappear by straddling a seam. Checked on overlapping
 sheets, narrow trim and the Carrera roof and hood (RESURFACE.md).
 Checked the lattice projection against full-scene first hits and the
 batched NumPy projection on the joined Carrera windows.
+Checked reuse of the reopened faces against independent seam grades
+and deviation maps on the same windows.
 """
 import os
 import time
@@ -300,8 +302,9 @@ class _PanelMap:
         self.frame = frame
         self.lines = lines
         self.faces = {}
-        for face in classa._topology(shape)[0]:
-            ev = classa._face_eval(face)
+        evaluators = (shape.evaluators if isinstance(shape, classa._Inspection)
+                      else map(classa._face_eval, classa._topology(shape)[0]))
+        for ev in evaluators:
             bounds = np.array([[ev.umin, ev.vmin], [ev.umax, ev.vmax]])
             corners = ev.derivs(bounds, order=0)[0, 0] @ frame[:2].T
             cell = tuple(np.searchsorted(a[1:-1], p) for a, p in zip(lines, corners.mean(0)))
@@ -402,7 +405,7 @@ def panel_step(source, out, *, view, window, tolerance, scale=1., grid=49, seams
     from OCP.BRepBuilderAPI import BRepBuilderAPI_Transform
     from OCP.gp import gp_Trsf
     from OCP.TopoDS import TopoDS
-    from . import step, turned
+    from . import classa, step, turned
     from .panelfit import fit_panel, _refair, _POLISH_GRID
 
     start = time.perf_counter()
@@ -445,8 +448,6 @@ def panel_step(source, out, *, view, window, tolerance, scale=1., grid=49, seams
     whole = turned.grade(world, "A")
     accepted = whole["pass"] and fit["pass"]
     if not accepted or (polish and fit["max"] > tolerance):
-        from . import classa
-
         def polished_grade(trial):
             grade = turned.grade(trial, "A+")
             if grade["pass"] and classa.check(trial, target="A+", grid=_POLISH_GRID)["pass"]:
@@ -477,7 +478,8 @@ def panel_step(source, out, *, view, window, tolerance, scale=1., grid=49, seams
     saved = step.write_step(world, str(out), decimals=None, verify=True, keep_readback=True)
     if not saved["readBackValid"]:
         raise RuntimeError("panel STEP failed validation on readback")
-    back = saved["readBackShape"]
+    # Both grades and the deviation map use the same immutable STEP faces.
+    back = classa._Inspection(saved["readBackShape"])
     quality = _grade(back, lines)
     check, _ = _PanelMap(back, frame, lines).deviation(test, h[len(train):], tolerance, groups)
     times = np.diff([start, loaded, sampled, fitted, time.perf_counter()])

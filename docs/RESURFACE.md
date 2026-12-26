@@ -398,6 +398,29 @@ with one decode (6.14 → 5.53 panels/s). The median uncached compile
 and first call of the assembly kernel alone rose from 200 to 325 ms
 over six pairs, so short runs can take longer.
 
+### Reusing geometry on STEP readback
+
+For one unchanged STEP shell, keep the topology, part size and face
+evaluators through both grades and the deviation map. Release them after
+that panel. Each grade still recomputes the curvature combs, edge samples
+and knot-span probes. Refining only the face grid could miss a join that
+passes at 12 edge samples and fails at 36. On the joined windshield the
+two passes still used 282 and 295 edge sites including span probes.
+
+Compare the joined polish command above with `d53b1dd4`. Per four-face
+window, topology walks fell from three to one, size calculations from two
+to one and face evaluator constructions from 20 to four. Across the five
+windows, 24 alternating warm pairs on one logical CPU with one BLAS thread
+gave median times of 155 → 113 ms for both grades and map setup on reopened
+shells. STEP export and checks together took 213 → 169 ms. The full batch
+with one GLB decode took 833 → 783 ms (6.0% less, 95% bootstrap interval
+2.0–9.9% less, resampling adjacent pairs of opposite order).
+
+All five STEP data sections and all four benchmark zebras matched byte
+for byte. Positions and normals matched exactly on 640 × 640 independent
+cell centres per window. All four joins per window still graded A+ at
+72 samples per edge. The wiper control still failed the distance gate.
+
 ## From a concept silhouette
 
 ```sh

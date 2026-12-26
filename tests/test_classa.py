@@ -208,6 +208,23 @@ def _slope_join(degree, interior, slopes):
     return _shell([flat, SU.Surface(poles, degree, 1, uknots=knots)])
 
 
+def test_panel_grade_resamples_a_join_that_passes_the_coarse_grid():
+    from loadpath import panel
+
+    # The slope grows linearly along the join. G1 crosses 0.1° between
+    # the last interior samples at x = 12/13 and x = 36/37.
+    shell = _slope_join(1, [], {1: np.tan(np.deg2rad(.105))})
+    coarse = C.check(shell, crease_deg=180., samples=12, grid=12)
+    fine = C.check(shell, crease_deg=180., samples=36, grid=36)
+    assert coarse["counts"]["graded"] == fine["counts"]["graded"] == 1
+    assert coarse["pass"] and not fine["pass"]
+    assert fine["failures"][0]["metric"] == "G1"
+    grade = panel._grade(C._Inspection(shell), ([0., 1.], [-1., 0., 1.]))
+    grade.pop("seconds")
+    fine.pop("seconds")
+    assert grade == fine
+
+
 def test_smooth_quintic_spans_hidden_in_one_continuity_interval():
     # A single quintic basis function supported inside (.47, .53).
     # Its peak is 11/20 at .5. OCCT can group all the C4 knots into
@@ -1442,6 +1459,7 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_tangent_peak_at_a_simple_knot_between_well_sampled_spans,
          test_single_sample_near_a_knot_misses_the_tangent_peak,
          test_tangent_peaks_either_side_of_an_unsampled_span_midpoint,
+         test_panel_grade_resamples_a_join_that_passes_the_coarse_grid,
          test_smooth_quintic_spans_hidden_in_one_continuity_interval,
          test_nonlinear_pcurve_crosses_short_spans_after_step,
          test_curvature_break_and_the_stripe_kink_formula, test_stripe_kink_closed_form_matches_a_sweep,

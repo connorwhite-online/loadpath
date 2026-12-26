@@ -151,6 +151,8 @@ Local spline derivatives for paired probes are checked against the dense
 tensor evaluator on repeated knots, extrapolated points, periodic seams
 and reopened STEP faces. The quintic specialization is checked against
 dense polynomial and rational derivatives and six reopened Carrera panels.
+Sharing geometry across grades is checked against separate evaluations
+on reopened Carrera panels and a join that fails only at finer spacing.
 """
 from __future__ import annotations
 
@@ -1018,11 +1020,16 @@ def edge_metrics(shape, samples=12, size=None, *, seams=False):
     With seams=True, as in check(), include a closed face's two uses
     of its seam as a join from the face to itself."""
     topology = _topology(shape, seams=seams)
-    faces, edges, nopen = topology
-    if not edges:
-        return [], {"faces": faces, "open": nopen, "size": size or part_size(shape), "evalFaces": 0}
+    faces, edges, _ = topology
     size = size or part_size(shape)
     ev = _evaluators(faces, {i for *_, ids in edges for i in ids})
+    return _edge_metrics(topology, samples, size, ev)
+
+
+def _edge_metrics(topology, samples, size, ev):
+    faces, edges, nopen = topology
+    if not edges:
+        return [], {"faces": faces, "open": nopen, "size": size, "evalFaces": 0}
     S = _edge_samples(topology, samples, ev)
     DA, DB = _derivs_for(S, ev, 0), _derivs_for(S, ev, 1)
     nA = _unit(np.cross(DA[(1, 0)], DA[(0, 1)])) * S["sgn"][:, :1]
@@ -1225,6 +1232,17 @@ class _CombFace:
         self.rectangle = _uv_rectangle(face, *self.bounds)
         self.classifier = None
         self.trim_boxes = None
+
+
+class _Inspection:
+    """Geometry for repeated checks of one unchanged B-rep, scoped to its readback."""
+
+    def __init__(self, shape):
+        self.shape = shape
+        self.topology = _topology(shape, seams=True)
+        self.size = part_size(shape)
+        self.panels = [_CombFace(f) for f in self.topology[0]]
+        self.evaluators = [p.evaluator for p in self.panels]
 
 
 @njit(cache=True, error_model="numpy")
@@ -2300,7 +2318,14 @@ def check(shape, target="A", crease_deg=10.0, creases=None, samples=12, grid=12,
     are judged against extremum for extremum, plus visible ripple
     (`face_metrics`)."""
     t0 = time.perf_counter()
-    rows, info = edge_metrics(shape, samples, seams=True)
+    if isinstance(shape, _Inspection):
+        # Keep the raw topology for oriented pcurves. Each grade still
+        # measures its own edge samples, span probes and face grids.
+        rows, info = _edge_metrics(shape.topology, samples, shape.size, shape.evaluators)
+        info["faces"] = shape.panels
+        shape = shape.shape
+    else:
+        rows, info = edge_metrics(shape, samples, seams=True)
     size = info["size"]
     explicit = set(creases or [])
     cr = [r for r in rows if r["edge"] in explicit or r["G1"] > crease_deg]
