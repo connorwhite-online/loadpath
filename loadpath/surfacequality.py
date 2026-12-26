@@ -41,7 +41,9 @@ catch a phantom ridge or a lump before anyone looks:
   Checked subpixel coverage against a cut mirror, overlapping patches,
   full RGB block averages and higher-resolution renders of the reopened panels.
   Checked rotated sample locations against selected high-resolution rays
-  and independent intersections on the same six STEP faces.
+  and independent intersections on the same six STEP faces. Checked
+  row batches against full-frame rays on overlapping panels and the
+  reopened STEP faces.
 """
 from __future__ import annotations
 
@@ -645,7 +647,7 @@ def _pixel_kernel():
     from .raster import _sample_xy_jit, njit
 
     @njit(cache=True)
-    def interpolate(S, F, owner, X, perspective, clamp, offsets):
+    def interpolate(S, F, owner, X, perspective, clamp, offsets, first_row):
         """Interpolate only visible samples. Avoid a pixels × corners ×
         components array for a large inspection image."""
         out = np.empty((np.count_nonzero(owner >= 0), X.shape[1]))
@@ -661,7 +663,7 @@ def _pixel_kernel():
                 x, y, z = S[c]
                 ax, ay = S[a, 0] - x, S[a, 1] - y
                 bx, by = S[b, 0] - x, S[b, 1] - y
-                sx, sy = _sample_xy_jit(i, j, offsets)
+                sx, sy = _sample_xy_jit(i, j + first_row, offsets)
                 px, py = sx - x, sy - y
                 det = ax * by - bx * ay
                 wa = (px * by - py * bx) / det
@@ -687,12 +689,12 @@ def _pixel_kernel():
     return interpolate
 
 
-def _pixel_values(S, F, owner, X, perspective, *, clamp=False, offsets=None):
+def _pixel_values(S, F, owner, X, perspective, *, clamp=False, offsets=None, first_row=0):
     X = np.asarray(X, float)
     if X.ndim not in (1, 2) or len(X) != len(S):
         raise ValueError("expected one value per vertex")
     values = X if X.ndim == 2 else X[:, None]
-    vals = _pixel_kernel()(S, F, owner, values, perspective, clamp, offsets)
+    vals = _pixel_kernel()(S, F, owner, values, perspective, clamp, offsets, first_row)
     return vals if X.ndim == 2 else vals[:, 0]
 
 
@@ -1139,7 +1141,7 @@ def _surface_rays(surfaces, camera, n, spline_normals, ray_steps, boundary_facto
                   sample_pattern="grid"):
     from copy import copy
     from .raster import Camera, _raster
-    from .surfacing import Surface
+    from .surfacing import Surface, _BASIS_CACHE_MAX_ENTRY
     if min(n) < 2:
         raise ValueError("zebra grid needs at least two samples per axis")
     if (isinstance(supersample, (bool, np.bool_)) or not isinstance(supersample, (int, np.integer))
@@ -1220,14 +1222,35 @@ def _surface_rays(surfaces, camera, n, spline_normals, ray_steps, boundary_facto
     depth = np.full((camera.height, camera.width), np.inf)
     owner = np.full(depth.shape, -1, np.int64)
     _raster(S[F], camera.width, camera.height, depth, owner, camera.perspective, offsets)
+    del depth
     mask = owner >= 0
-    values = _pixel_values(S, F, owner, np.concatenate(samples), camera.perspective,
-                           clamp=spline_normals, offsets=offsets)
-    if spline_normals:
-        values = _visible_normals(patches, owner[mask], values, camera=camera,
-                                  pixels=np.flatnonzero(mask) if ray_steps else None,
-                                  ray_steps=int(ray_steps), offsets=offsets)
-    return _reflected_rays(values, mask, camera, normalize=True, offsets=offsets), mask
+    samples = np.concatenate(samples)
+
+    def reflect(start, stop):
+        # The z-buffer spans the whole view. Keep global sensor coordinates
+        # for interpolation, Newton steps and rotated subpixel offsets.
+        owners = owner[start:stop]
+        covered = mask[start:stop]
+        values = _pixel_values(S, F, owners, samples, camera.perspective,
+                               clamp=spline_normals, offsets=offsets, first_row=start)
+        if spline_normals:
+            pixels = np.flatnonzero(covered) + start * camera.width if ray_steps else None
+            values = _visible_normals(patches, owners[covered], values, camera=camera,
+                                      pixels=pixels, ray_steps=int(ray_steps), offsets=offsets)
+        return _reflected_rays(values, covered, camera, normalize=True, offsets=offsets, first_row=start)
+
+    # Bound each temporary XYZ array by the spline workspace budget or
+    # one sensor row. Pack the visible rays in the same order as mask.
+    rows = max(1, _BASIS_CACHE_MAX_ENTRY // (3 * camera.width * np.dtype(float).itemsize))
+    if rows >= camera.height:
+        return reflect(0, camera.height), mask
+    rays = np.empty((np.count_nonzero(mask), 3))
+    cursor = 0
+    for start in range(0, camera.height, rows):
+        block = reflect(start, start + rows)
+        rays[cursor:cursor + len(block)] = block
+        cursor += len(block)
+    return rays, mask
 
 
 def zebra_image(mesh, camera, stripes=14, axis=None, smooth=2, background=(255, 255, 255), *, phase=0.):
@@ -1255,7 +1278,7 @@ def _reflection_angles(n, m, camera, axis):
     return _stripe_angles(_reflected_rays(n, m, camera, normalize=True), _stripe_axes(camera, axis))
 
 
-def _reflected_rays(n, m, camera, *, normalize=False, offsets=None):
+def _reflected_rays(n, m, camera, *, normalize=False, offsets=None, first_row=0):
     """Reflect the camera rays about unit normals, normalizing interpolants if needed."""
     if normalize:
         n = n / np.maximum(np.linalg.norm(n, axis=-1, keepdims=True), 1e-12)
@@ -1264,6 +1287,8 @@ def _reflected_rays(n, m, camera, *, normalize=False, offsets=None):
         # Invert Camera.project at the sample. Only the reflected
         # ray's angle matters, so its length can vary across the sensor.
         j, i = np.nonzero(m)
+        if first_row:
+            j += first_row
         x, y = _sensor_coords(camera, i, j, offsets)
         d = d + x[:, None] * camera.right + y[:, None] * camera.up
     return d - 2.0 * np.einsum("...i,...i->...", n, d)[:, None] * n

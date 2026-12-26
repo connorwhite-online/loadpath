@@ -333,6 +333,28 @@ def test_zebra_rotated_samples_use_the_same_rays_for_visibility_and_shading():
             np.testing.assert_array_equal(frame, (samples.sum(axis=2) + k*k//2) // (k*k))
 
 
+def test_zebra_row_batches_keep_global_rays_and_visibility():
+    from unittest.mock import patch
+    from loadpath import surfacing
+
+    panels = [_Panel([[[x, y, z + x*y/4] for y in (-r, r)] for x in (-r, r)], 1, 1)
+              for z, r in ((0., .8), (1., .3))]
+    cam = Camera(width=19, height=23, direction="top", position=(0., 0., 3.), fov=50.)
+    for pattern, steps in [("grid", 0), ("rotated", 2)]:
+        # Five sensor rows cut through a 2 × 2 pixel, the overlap and
+        # the empty margin. The last batch contains just one row.
+        args = (panels, cam, (4, 5), False, steps, 2, 2, pattern)
+        rays, mask = Q._surface_rays(*args)
+        budget = 5 * mask.shape[1] * rays.shape[1] * rays.itemsize
+        with patch.object(surfacing, "_BASIS_CACHE_MAX_ENTRY", budget), \
+                patch.object(Q, "_reflected_rays", wraps=Q._reflected_rays) as reflect:
+            actual, covered = Q._surface_rays(*args)
+        assert reflect.call_count > 1
+        assert max(call.args[1].shape[0] for call in reflect.call_args_list) <= 5
+        np.testing.assert_array_equal(covered, mask)
+        np.testing.assert_allclose(actual, rays, atol=1e-14, rtol=0.)
+
+
 def test_zebra_sweep_exposes_a_slope_change_inside_a_dark_band():
     from unittest.mock import patch
 
