@@ -194,3 +194,18 @@ comparison (strength first lost 19% of its safety factor, stiffness first 6-14%)
 that holds 1.5 under the new reading. The optimizer's blindness to bending beside supports can bias either method:
 the beam's supports are the places it does not see, and a method that trims material right up to them (strength first)
 is hurt more.
+
+### Round 2 re-scored (iMac, same two trees; 'uncertain' None everywhere)
+
+| run | mass g | SF before | SF after |
+|---|---|---|---|
+| printed-hook stiffness first | 32.3 | 2.86 | 2.82 |
+| printed-hook strength first | 53.1 | 2.72 | 2.72 |
+| wrist-yoke, both arms | 12.1 / 11.75 | 2.33 / 2.06 | unchanged |
+| upper-arm stiffness first | 188.8 | 9.94 | 8.40 (governing case moves from reach to j3-max-torque) |
+| upper-arm strength first | 203.9 | 7.94 | 7.94 |
+
+No round 2 verdict changes: the hook's strength-first part is still 64% heavier, the yoke still a tie, the upper arm
+still 8% heavier for strength first (both far above the target 2.0). Still to rerun: the beam (round 1), the motor mount
+(never run, runner bug), and the hook at 300 iterations (cap question). The optimizer's own reading of bending
+beside supports is unchanged, so every optimizer-side comparison inherits that blind spot.
