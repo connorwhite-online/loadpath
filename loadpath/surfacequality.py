@@ -46,7 +46,9 @@ catch a phantom ridge or a lump before anyone looks:
   reopened STEP faces. Checked cached sweep intensities against direct
   shading at byte transitions and on the same six panels. Checked sparse
   silhouette sampling against full supersampling on overlapping patches
-  and independent area integration on the reopened STEP faces.
+  and independent area integration on the reopened STEP faces. Checked
+  packed sweep samples against direct RGB block sums and all phases
+  of two light sweeps on the same six faces.
 """
 from __future__ import annotations
 
@@ -1131,7 +1133,8 @@ def zebra_sweep(surfaces, camera, frames, stripes=14, axis=None, n=(161, 161),
     if not lights:
         raise ValueError("axes must contain at least one light direction")
     rays, render = _zebra_view(surfaces, camera, n, spline_normals, ray_steps, boundary_factor,
-                               supersample, sample_pattern, edge_supersample, background)
+                               supersample, sample_pattern, edge_supersample, background,
+                               sweep=frames > 1)
 
     def period(light):
         pattern = stripes * _stripe_angles(rays, light)
@@ -1172,11 +1175,11 @@ def _silhouette_pixels(mask, k):
 
 
 def _zebra_view(surfaces, camera, n, spline_normals, ray_steps, boundary_factor,
-                supersample, sample_pattern, edge_supersample, background):
+                supersample, sample_pattern, edge_supersample, background, *, sweep=False):
     sample = _project_zebra(surfaces, camera, n, spline_normals, ray_steps, boundary_factor,
                             supersample, sample_pattern, edge_supersample)
     rays, mask = sample(supersample)
-    render = _stripe_renderer(mask, background, supersample)
+    render = _stripe_renderer(mask, background, supersample, sweep=sweep)
     if edge_supersample is None:
         return rays, render
 
@@ -1187,7 +1190,7 @@ def _zebra_view(surfaces, camera, n, spline_normals, ray_steps, boundary_factor,
     extra, coverage = sample(edge_supersample, (y, x))
     # Each tile resolves to one pixel in a single-column RGB image.
     bg = np.broadcast_to(background, edge.shape + (3,))[y, x, None]
-    fine = _stripe_renderer(coverage, bg, edge_supersample)
+    fine = _stripe_renderer(coverage, bg, edge_supersample, sweep=sweep)
     split = len(rays)
 
     def resolve(gray):
@@ -1444,6 +1447,55 @@ def _stripe_table():
     return levels
 
 
+@lru_cache(maxsize=1)
+def _sweep_kernels():
+    """Keep compilation optional and off the still-image path."""
+    from .raster import njit
+
+    @njit(cache=True)
+    def lookup(bins, shift, table, gray, uncertain):
+        # Gather and find transitions in one pass. The phase index
+        # wraps at one turn, just like uint16 array addition in NumPy.
+        count = 0
+        for j in range(len(bins)):
+            value = table[np.uint16(bins[j] + shift)]
+            gray[j] = value
+            if value == 0:
+                uncertain[count] = j
+                count += 1
+        return count
+
+    @njit(cache=True)
+    def resolve(gray, runs, base, k, shift, image):
+        # The visible rays are packed in sensor order. Within a row
+        # the samples belonging to each pixel are consecutive, even
+        # across holes in the mask. Accumulate just one output row.
+        h, w = image.shape[:2]
+        sums = np.empty(w, np.int64)
+        n = 0
+        for y in range(h):
+            sums[:] = 0
+            for a in range(k):
+                for x in range(w):
+                    size = runs[y*k + a, x]
+                    if size == 0:
+                        continue
+                    # Unroll full rows of the common 2 × 2 and 4 × 4 grids.
+                    if size == 2:
+                        sums[x] += gray[n] + gray[n+1]
+                    elif size == 4:
+                        sums[x] += gray[n] + gray[n+1] + gray[n+2] + gray[n+3]
+                    else:
+                        for i in range(size):
+                            sums[x] += gray[n+i]
+                    n += size
+            for x in range(w):
+                for c in range(3):
+                    image[y, x, c] = (base[c, y, x] + sums[x]) >> shift
+
+    return (lookup, resolve) if hasattr(lookup, "py_func") else (None, None)
+
+
 def _sweep_grays(pattern, frames):
     """Reuse only constant-byte intervals. Shade transitions at the original angles."""
     from .surfacing import _BASIS_CACHE_MAX_ENTRY
@@ -1466,21 +1518,28 @@ def _sweep_grays(pattern, frames):
         part = slice(start, start + step)
         bins[part] = np.rint(pattern[part] * _PHASE_SCALE).astype(np.int64)
     table = _stripe_table()
+    lookup, _ = _sweep_kernels()
+    if lookup is not None:
+        indices = np.empty(min(step, len(pattern)), np.intp)
     for i in range(frames):
         phase = 2 * np.pi * i / frames
         shift = np.uint16(round(phase * _PHASE_SCALE) % _STRIPE_BINS)
         gray = np.empty(len(pattern), np.uint8)
         for start in range(0, len(pattern), step):
             part = slice(start, start + step)
-            values = table[bins[part] + shift]
-            uncertain = np.flatnonzero(values == 0)
+            values = gray[part]
+            if lookup is None:
+                values[:] = table[bins[part] + shift]
+                uncertain = np.flatnonzero(values == 0)
+            else:
+                count = lookup(bins[part], shift, table, values, indices)
+                uncertain = indices[:count]
             if uncertain.size:
                 values[uncertain] = _stripe_gray(pattern[part][uncertain], phase)
-            gray[part] = values
         yield gray
 
 
-def _stripe_renderer(mask, background, supersample):
+def _stripe_renderer(mask, background, supersample, *, sweep=False):
     """Resolve shaded samples, preserving distinct normals across creases."""
     k = int(supersample)
     if k == 1:
@@ -1505,6 +1564,26 @@ def _stripe_renderer(mask, background, supersample):
     # the same contiguous gray sums without expanding every sum to RGB.
     bg = np.empty((3, h, w), np.uint8)
     bg.transpose(1, 2, 0)[:] = np.clip(np.asarray(background, float), 0, 255)
+    # On repeated power-of-two grids, divide the rounded sums by a
+    # shift. Keep the wider and nonbinary cases on the NumPy path.
+    if sweep and area.bit_count() == 1 and dtype == np.uint16:
+        _, resolve = _sweep_kernels()
+        if resolve is not None:
+            runs = mask.reshape(h*k, w, k).sum(axis=2, dtype=np.uint8)
+            covered = runs.reshape(h, k, w).sum(axis=1, dtype=dtype)
+            base = (area - covered) * bg + area // 2
+            size = int(covered.sum())
+            shift = area.bit_length() - 1
+
+            def packed(gray):
+                if gray.shape != (size,):
+                    raise ValueError("expected one stripe value per visible sample")
+                image = np.empty((h, w, 3), np.uint8)
+                resolve(gray, runs, base, k, shift, image)
+                return image
+
+            return packed
+
     base = (area - total(mask)) * bg + area // 2
 
     def render(gray):

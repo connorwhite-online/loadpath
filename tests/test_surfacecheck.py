@@ -266,6 +266,20 @@ def test_zebra_sweep_reuses_only_constant_gray_intervals():
         np.testing.assert_array_equal(gray, Q._stripe_gray(distant, 2*np.pi*i/3))
 
 
+def test_zebra_sweep_can_recheck_every_sample_in_a_lookup_block():
+    from unittest.mock import patch
+    from loadpath import surfacing
+
+    # A flat mirror on a byte transition fills every index in the
+    # scratch buffer. The next phase may need none of those indices.
+    pattern = np.zeros(Q._STRIPE_BINS + 1)
+    assert Q._stripe_table()[0] == 0
+    with patch.object(surfacing, "_BASIS_CACHE_MAX_ENTRY", pattern.nbytes // 2):
+        frames = list(Q._sweep_grays(pattern, 4))
+    for i, gray in enumerate(frames):
+        np.testing.assert_array_equal(gray, Q._stripe_gray(pattern, i*np.pi/2))
+
+
 def test_zebra_supersample_resolves_a_quarter_pixel_of_mirror():
     # The mirror ends a quarter of the way across column four.
     panel = _Panel([[[x, y, 0.] for y in (-1., 1.)] for x in (-1., 1/32)], 1, 1)
@@ -295,7 +309,7 @@ def test_zebra_supersample_matches_wide_rgb_sums_with_varying_coverage():
     h, w = 5, 7
     background = np.arange(h*w*3).reshape(h, w, 3) * 3
     background[0, 0] = 255
-    for k in (2, 3, 4, 16, 17):
+    for k in (2, 3, 4, 8, 16, 17):
         x, y = np.indices((w*k, h*k))
         mask = ((x + 2*y) % 3 != 0).T
         mask[:k, :k] = False
@@ -304,6 +318,7 @@ def test_zebra_supersample_matches_wide_rgb_sums_with_varying_coverage():
         angles[-k:, -k:] = np.pi/2
         pattern = angles[mask]
         render = Q._stripe_renderer(mask, background, k)
+        sweep = Q._stripe_renderer(mask, background, k, sweep=True)
         for phase in (0., np.pi, 0.):
             full = background.clip(0, 255).repeat(k, axis=0).repeat(k, axis=1)
             full[mask] = Q._stripe_gray(pattern, phase)[:, None]
@@ -311,6 +326,9 @@ def test_zebra_supersample_matches_wide_rgb_sums_with_varying_coverage():
             image = render(Q._stripe_gray(pattern, phase))
             assert image.dtype == np.uint8 and image.flags.c_contiguous
             np.testing.assert_array_equal(image, (sums + k*k//2) // (k*k))
+            moving = sweep(Q._stripe_gray(pattern, phase))
+            np.testing.assert_array_equal(moving, image)
+            moving.fill(0)
             image.fill(0)
 
 
