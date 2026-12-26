@@ -382,6 +382,49 @@ def test_zebra_row_batches_keep_global_rays_and_visibility():
         np.testing.assert_allclose(actual, rays, atol=1e-14, rtol=0.)
 
 
+def test_zebra_edge_supersampling_matches_dense_pixels_across_overlaps():
+    from unittest.mock import patch
+    from loadpath import surfacing
+
+    panels = [_Panel([[[x + dx, y, z + x*y/3] for y in (-r, r)] for x in (-r, r)], 1, 1)
+              for z, r, dx in ((0., .8, 0.), (.7, .4, .45))]
+    cam = Camera(width=19, height=17, direction="top", position=(0., 0., 3.), fov=50.)
+    bg = np.arange(cam.width * cam.height * 3).reshape(cam.height, cam.width, 3) % 256
+    for k, pattern, steps in [(1, "grid", 0), (2, "rotated", 2)]:
+        opts = dict(n=(4, 5), stripes=37, sample_pattern=pattern, ray_steps=steps, background=bg)
+        _, mask = Q._surface_rays(panels, cam, (4, 5), False, steps, 1, k, pattern)
+        # Independently mark both pixels incident to each transition.
+        edge = np.zeros(bg.shape[:2], bool)
+        for i, j in np.ndindex(mask.shape):
+            neighbours = mask[max(0, i-1):i+2, max(0, j-1):j+2]
+            if np.any(neighbours != mask[i, j]):
+                edge[i//k, j//k] = True
+        assert edge.any() and not edge.all()
+        np.testing.assert_array_equal(Q._silhouette_pixels(mask, k), edge)
+        base = list(Q.zebra_sweep(panels, cam, 2, supersample=k, **opts))
+        dense = list(Q.zebra_sweep(panels, cam, 2, supersample=5, **opts))
+        # A row batch ends inside a tile. Both phases' sample positions
+        # must still agree with the full sensor, even on the front patch.
+        with patch.object(surfacing, "_BASIS_CACHE_MAX_ENTRY", 137 * 3 * 8):
+            actual = list(Q.zebra_sweep(iter(panels), cam, 2, supersample=k, edge_supersample=5, **opts))
+        assert np.any(base[0][edge] != dense[0][edge])
+        for image, low, high in zip(actual, base, dense, strict=True):
+            np.testing.assert_array_equal(image, np.where(edge[..., None], high, low))
+        still = Q.zebra_surfaces(panels, cam, supersample=k, edge_supersample=5, **opts)
+        np.testing.assert_array_equal(still, actual[0])
+
+
+def test_zebra_edge_supersampling_requires_a_denser_grid():
+    panel = _Panel([[[x, y, 0.] for y in (-1., 1.)] for x in (-1., 1.)], 1, 1)
+    cam = Camera(width=9, height=9, direction="top", ortho=1.)
+    for bad in (True, 0, 1, 2, 2.5):
+        with np.testing.assert_raises_regex(ValueError, "edge_supersample"):
+            Q.zebra_surface(panel, cam, n=(2, 2), supersample=2, edge_supersample=bad)
+    # No silhouette in the view.
+    expected = Q.zebra_surface(panel, cam, n=(2, 2))
+    np.testing.assert_array_equal(Q.zebra_surface(panel, cam, n=(2, 2), edge_supersample=3), expected)
+
+
 def test_zebra_sweep_exposes_a_slope_change_inside_a_dark_band():
     from unittest.mock import patch
 

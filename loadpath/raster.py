@@ -178,7 +178,7 @@ _sample_xy_jit = njit(inline="always")(_sample_xy)
 
 
 @njit(cache=True)
-def _raster(S, W, H, depth, owner, perspective=False, offsets=None):
+def _raster(S, W, H, depth, owner, perspective=False, offsets=None, tiles=None):
     """S: (n, 3, 3) screen x, y, depth per corner. Nearest depth wins."""
     for t in range(S.shape[0]):
         x0, y0, z0 = S[t, 0, 0], S[t, 0, 1], S[t, 0, 2]
@@ -197,6 +197,15 @@ def _raster(S, W, H, depth, owner, perspective=False, offsets=None):
         jb = min(int(math.ceil(max(y0, y1, y2))), H - 1)
         for j in range(ja, jb + 1):
             for i in range(ia, ib + 1):
+                # A sparse zebra pass stacks selected k × k pixels vertically.
+                # Only the buffer addresses change, never the sample positions.
+                row, col = j, i
+                if tiles is not None:
+                    k = owner.shape[1]
+                    tile = tiles[j // k, i // k]
+                    if tile < 0:
+                        continue
+                    row, col = tile*k + j % k, i % k
                 px, py = _sample_xy_jit(i, j, offsets)
                 a = ((y1 - y2) * (px - x2) + (x2 - x1) * (py - y2)) / den
                 b = ((y2 - y0) * (px - x2) + (x0 - x2) * (py - y2)) / den
@@ -208,9 +217,9 @@ def _raster(S, W, H, depth, owner, perspective=False, offsets=None):
                     if z <= 0:
                         continue
                     z = 1.0 / z
-                if z < depth[j, i]:
-                    depth[j, i] = z
-                    owner[j, i] = t
+                if z < depth[row, col]:
+                    depth[row, col] = z
+                    owner[row, col] = t
 
 
 def render(meshes, camera: Camera):
