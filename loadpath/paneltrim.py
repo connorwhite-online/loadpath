@@ -22,7 +22,9 @@ Normal-section gradients on sparse graphs are checked against direct
 section measurements and a reopened Carrera strip.
 Reflection gradients on dense grids are checked against surface
 derivatives, a tapered crown and reopened Carrera trims, including
-fits at the vertex RMS limit. Batched light energies and their
+fits at the vertex RMS limit. The slope-weighted stripe retry is
+checked on the same grid against reopened Carrera trims.
+Batched light energies and their
 complex steps are checked against separate lights on sloped graphs
 and the dense Carrera retries. Shorter
 steps along the same direction are checked on a tapered crown and
@@ -800,6 +802,15 @@ def _facet_normals(panel, axes):
     return normals
 
 
+def _slope_weights(panel, rms, angles, count):
+    """Express area-weighted slope residuals in squared position units."""
+    area = panel.area_faces / panel.area
+    variance = area @ np.radians(angles)**2
+    if not variance > 0:
+        raise ValueError("no normal refit needed")
+    return count * rms**2 / variance * area
+
+
 def _normal_fit_poles(panel, target, rms, angles, *, retry_spans=0):
     """Refit graph heights using facet normals as well as vertex positions.
 
@@ -816,11 +827,11 @@ def _normal_fit_poles(panel, target, rms, angles, *, retry_spans=0):
     from . import surfacing as S
 
     centre, axes, _, _, sx, sy, penalty = target._scattered
-    area = panel.area_faces / panel.area
-    variance = area @ np.radians(angles)**2
-    if penalty is None or not variance > 0:
+    if penalty is None:
         raise ValueError("no normal refit needed")
     p, uv = panel.vertices, target.sample_uv
+    count = len(panel.faces) if retry_spans > 1 else len(p)
+    w = _slope_weights(panel, rms, angles, count)
     nu, nv = target.poles.shape[:2]
     A = penalty * S._energy(nu, nv, 5, 5, False, False, "jerk", sx, sy, dense=True)
     if retry_spans:
@@ -836,8 +847,6 @@ def _normal_fit_poles(panel, target, rms, angles, *, retry_spans=0):
 
     normals = _facet_normals(panel, axes)
     sites = uv[panel.faces].mean(axis=1)
-    count = len(sites) if retry_spans > 1 else len(p)
-    w = count * rms**2 / variance * area
     for sl in S._probe_blocks(len(sites), block):
         for i, span in enumerate((sx, sy)):
             G = _quintic_rows(nu, nv, sites[sl], 1-i, i)
@@ -918,7 +927,7 @@ def _stripe_gradients(jet, weights, rows, count):
 
 
 def _balanced_trim_poles(panel, surface, target, angles, *, sections=False, stripes=False):
-    """One common descent step in the shared quintic basis.
+    """Yield common descent steps in the shared quintic basis.
 
     Stay in the original graph. The jerk term from the position fit
     regularizes directions invisible at the vertices. In addition to
@@ -1004,20 +1013,29 @@ def _balanced_trim_poles(panel, surface, target, angles, *, sections=False, stri
 
     for group in stripe_rows:
         gradients.extend(group)
+    gradients = np.asarray(gradients)
     metric = R.T @ R + penalty * S._energy(nu, nv, 5, 5, False, False, "jerk", sx, sy, dense=True)
-    try:
-        L = np.linalg.cholesky(metric)
-    except np.linalg.LinAlgError:
-        return
-    direction = highlight._common_descent(L, np.asarray(gradients))
-    if direction is None:
-        return
-    # Stop at the minimum of the vertex RMS along the descent ray.
-    shift = R @ direction
-    if not (shift @ shift > 0 and e @ shift < 0):
-        return
-    step = -(e @ shift) / (shift @ shift)
-    return surface.poles + (step * direction).reshape(nu, nv, 1) * axes[2]
+    for use_slopes in ((False, True) if stripes else (False,)):
+        if use_slopes:
+            # Height changes can be small at vertices yet tilt the graph
+            # between them. Penalize changes to both tangent residuals
+            # in the units of the multi-span normal fit. Keep the same
+            # gradients and start again from the original poles.
+            weight = _slope_weights(panel, surface.fit["rmsDeviation"], angles, len(area)) * nz**2
+            metric += X.T @ (weight[:, None] * X) + Y.T @ (weight[:, None] * Y)
+        try:
+            L = np.linalg.cholesky(metric)
+        except np.linalg.LinAlgError:
+            return
+        direction = highlight._common_descent(L, gradients)
+        if direction is None:
+            return
+        # Stop at the minimum of the vertex RMS along the descent ray.
+        shift = R @ direction
+        if not (shift @ shift > 0 and e @ shift < 0):
+            return
+        step = -(e @ shift) / (shift @ shift)
+        yield surface.poles + (step * direction).reshape(nu, nv, 1) * axes[2]
 
 
 def _fair_region(panel, surface, face, max_normal_deg, triangle_precision):
@@ -1074,7 +1092,7 @@ def _fair_region(panel, surface, face, max_normal_deg, triangle_precision):
         old = reference["angles"]
         return angles.max() <= old.max() and angles**2 @ panel.area_faces <= old**2 @ panel.area_faces
 
-    def attempt(layout, guided_retry, *, balance=None):
+    def attempt(layout, guided_retry, *, balance=None, goal=None):
         refit = dense and not guided_retry
         guided_multi = guided_retry and not single
         limit_motion = guided_retry or (can_trisect and trisected in layout)
@@ -1095,19 +1113,13 @@ def _fair_region(panel, surface, face, max_normal_deg, triangle_precision):
             else:
                 start = surface.insert_knots(u=np.setdiff1d(target.breaks("u"), surface.breaks("u")),
                                              v=np.setdiff1d(target.breaks("v"), surface.breaks("v")))
-            if guided_retry and layout == balance_layout:
-                reference["balance"] = target, start
-        goal = target.poles
-        if guided_retry or (single and limit_motion):
-            if "angles" not in reference:
-                reference["angles"] = _centre_angles(panel, surface, face)
-            spans = n - surface.udeg if guided_retry else 0
-            if balance:
-                goal = _balanced_trim_poles(panel, start, target, reference["angles"],
-                                            sections=balance == "sections", stripes=balance == "stripes")
-                if goal is None:
-                    return None
-            else:
+            goal = target.poles
+            if guided_retry or (single and limit_motion):
+                if "angles" not in reference:
+                    reference["angles"] = _centre_angles(panel, surface, face)
+                if guided_retry and layout == balance_layout:
+                    reference["balance"] = target, start
+                spans = n - surface.udeg if guided_retry else 0
                 goal = _normal_fit_poles(panel, target, rms, reference["angles"], retry_spans=spans)
         if limit_motion and "positions" not in reference:
             reference["positions"] = classa._BSplineFace.from_surface(surface).derivs(uv, order=0)[0, 0]
@@ -1226,6 +1238,11 @@ def _fair_region(panel, surface, face, max_normal_deg, triangle_precision):
             if bound > min(reference["upper"], fit["maxDeviationLimit"] - triangle_precision/2):
                 return None
         if not _regular_trim(trim, nested_comb=True, loops=loops) or not _fairer_trim(face, trim, reference):
+            # A stripe step can pass the distance and local section
+            # checks yet sharpen a comb between samples. Only then
+            # try controlling the slope changes in the solve.
+            if balance == "stripes":
+                reference["retry_slopes"] = True
             return None
         if balance or (dense and guided_retry):
             if not _preserves_stripes(panel, uv, target._scattered[1], face, trim,
@@ -1281,13 +1298,19 @@ def _fair_region(panel, surface, face, max_normal_deg, triangle_precision):
     # Reuse the matching position fit and exact starting net from
     # the slope retry only after every earlier proposal failed.
     if "balance" in reference:
+        target, start = reference["balance"]
         for objective in objectives:
             try:
-                result = attempt(balance_layout, True, balance=objective)
+                goals = _balanced_trim_poles(panel, start, target, reference["angles"],
+                                              sections=objective == "sections", stripes=objective == "stripes")
+                for goal in goals:
+                    result = attempt(balance_layout, True, balance=objective, goal=goal)
+                    if result is not None:
+                        return result
+                    if not reference.get("retry_slopes"):
+                        break
             except ValueError:
                 continue
-            if result is not None:
-                return result
     return original
 
 
@@ -1571,7 +1594,9 @@ def fit_panel_regions(mesh, min_area, rms_tolerance, *, crease_deg=10., trim_spu
     reflection variation for four strip lights in the principal view.
     If that fails with at least as many vertices as poles and a
     whole-triangle bound, try a common descent step in the same basis.
-    Check midpoint distances and eight strip lights on this step.
+    If the combs reject that step, retry with a penalty on slope
+    changes between vertices. Check midpoint distances and eight
+    strip lights on both steps.
     Direct refits, trisections and guided retries preserve mean deviation and
     peak and RMS normal agreement, as well as area-weighted vertex
     section variation. For single spans, try bisection only if every

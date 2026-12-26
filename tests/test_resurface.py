@@ -1930,6 +1930,35 @@ def test_stripe_descent_shortens_a_step_that_sharpens_a_section():
                                        before, after, bisect=True)
 
 
+def test_stripe_retry_measures_tilt_in_physical_units():
+    from unittest.mock import patch
+    from loadpath import highlight, paneltrim, surfacing
+
+    sheet = _tapered_crown(15., 1., cols=21, rows=7)
+    _, s, face = paneltrim._fit_region(sheet, .5, (9,), 2., "backoff", .0001, True)
+    angles = paneltrim._centre_angles(sheet, s, face)
+    with patch.object(highlight, "_common_descent", wraps=highlight._common_descent) as solve:
+        goals = paneltrim._balanced_trim_poles(sheet, s, s, angles, stripes=True)
+        first = next(goals)
+        solve.assert_called_once()
+        second, = goals
+    assert not np.array_equal(first, second)
+    (a, g), (b, h) = [call.args for call in solve.call_args_list]
+    np.testing.assert_array_equal(g, h)
+
+    # Compare the extra quadratic cost to the actual change in the two
+    # physical tangents projected onto each triangle's unit normal.
+    _, axes, _, _, sx, sy, _ = s._scattered
+    delta = (second - s.poles) @ axes[2]
+    motion = surfacing.Surface(delta[:, :, None] * axes[2], 5, 5)
+    u, v = s.sample_uv[sheet.faces].mean(axis=1).T
+    tilt = sum(np.sum(motion.derivative(u, v, du, dv, grid=False) * sheet.face_normals, axis=1)**2 / span**2
+               for du, dv, span in ((1, 0, sx), (0, 1, sy)))
+    ratio = (tilt @ sheet.area_faces) / (np.radians(angles)**2 @ sheet.area_faces)
+    actual = delta.ravel() @ (b @ b.T - a @ a.T) @ delta.ravel()
+    np.testing.assert_allclose(actual, ratio * len(tilt) * s.fit["rmsDeviation"]**2, rtol=1.e-8)
+
+
 def test_stripe_descent_keeps_a_curved_strip_if_a_reflection_worsens():
     from unittest.mock import patch
     from loadpath import paneltrim

@@ -2679,6 +2679,36 @@ Median CPU time for fairing the 163 fixed cuts rose from 16.49 to
 17.81 seconds in four alternating warm pairs on one logical CPU,
 excluding search and export.
 
+A small displacement at the vertices can still tilt the surface
+between them. If the curvature combs reject a dense stripe step,
+try one more direction from the original poles. Penalize the change
+in both tangents projected onto each facet normal, with the same
+area and error scaling as the normal fit. Reuse the gradients and
+repeat the same checks on the new direction.
+
+Against `b31ce152`, eight Carrera cuts tried that direction and two
+passed (91 → 93 fairings). On reopened faces 28 and 59, the bounds
+over whole triangles fell from 1.536 to 1.510 mm and from 1.283 to
+1.276 mm. Both kept their 10×10 nets. Comb energy and peak rate
+fell on all five grids from 72 to 427. At 427 the reductions were
+28.08% and 2.76% on face 28, and 0.52% and 5.12% on face 59.
+Across 39,354 interior samples, RMS distance fell from 0.472 to
+0.461 mm, though 19,710 moved farther away by up to 0.095 mm.
+
+Peak interior stripe variation fell at all 180 lights in the
+principal view, by 2.73% and 5.11% over the sweep. On face 28
+rim RMS rose 2.05% and one tilted view raised the peak at triangle
+centres by 8.47%. On face 59 interior direction RMS rose 0.24%.
+Fourteen synthetic sheets reproduced their previous STEP geometry.
+All 163 open faces retained A+ individually at 88.68% coverage of
+the seven selected nodes. Only the separate fixtures tested joins,
+with 24 Carrera and eight synthetic joins retaining A+.
+
+Median CPU time for the 163 fixed cuts rose from 17.53 to 17.96
+seconds in four alternating warm pairs on one logical CPU. The
+eight cuts that tried a second direction took 1.49 vs 2.02 seconds
+within that comparison. Both timings exclude search and export.
+
 ### Curvature checks on trimmed faces
 
 On regular spline grids, both combs now share one pass over the
