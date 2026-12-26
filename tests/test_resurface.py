@@ -2810,6 +2810,95 @@ def test_panel_polish_repairs_a_reversal_when_the_fit_direction_increases_jerk()
     assert poles @ (E @ poles) < h.ravel() @ (E @ h.ravel())
 
 
+def test_panel_polish_corrects_a_short_return_after_a_dense_repair():
+    from unittest.mock import patch
+    from OCP.BRep import BRep_Tool
+    from loadpath import classa, highlight, panelfit, surfacing as sf
+
+    # On this asymmetric crown the full repair clears 143 stations
+    # but still turns a third time on the 29-station return.
+    t = np.linspace(-1, 1, 25)
+    x, y = t[:, None], t[None, :]
+    shoulders = y**4 - .664*abs(y)**5 + .041*y**5
+    crown = (-4*(x*x + y*y) + .5*x**4 + .2*x*y*y - .0582*y**3
+             + (1.0034 - .001*x)*shoulders)
+    scan = crown + .0003*x**4 + .0025*x*shoulders + .0003*np.cos(12*np.pi*x)
+    s, tol = 50*t, .1
+    layout = sf.Surface(np.zeros((7, 7, 3)), 5, 5)
+    axis = panelfit._axis(s, 5, layout.uknots)
+    h = axis.inverse @ crown @ axis.inverse.T
+    E = layout.energy("jerk", 100, 100)
+    _, stats = panelfit._face(s, s, scan, tol, layout, axis, axis, h, 0.)
+    args = s, s, scan/tol, tol, layout, axis, axis, h/tol, 0., E, stats
+    with patch.object(panelfit, "_correct_turns", return_value=None):
+        repaired, fallback = panelfit._polish_blend(*args)
+    face, fit = panelfit._polish_blend(*args)
+    assert fit["turnRepair"] and fit["turnCorrection"] and fit["projectedFraction"] == 1.
+    assert all(fit[k] < fallback[k] for k in ("p99", "max"))
+    assert fit["rms"] < stats["rms"]
+    before, after = map(classa._face_eval, (repaired, face))
+    for n in (*range(12, 37), 72, 143):
+        axes = (np.linspace(0, 1, n),)*2
+        assert highlight._regular_span_combs(before, axes, reverse=True) == (n != 29)
+        assert highlight._regular_span_combs(after, axes, reverse=True)
+
+    old, new = [sf.Surface.from_geom(BRep_Tool.Surface_s(f)) for f in (repaired, face)]
+    a, b = [surf.poles[:, :, 2].ravel() for surf in (old, new)]
+    assert b @ (E @ b) < a @ (E @ a)
+    errors = [abs(surf((t+1)/2, (t+1)/2)[:, :, 2] - scan) for surf in (old, new)]
+    assert np.all(errors[1] <= np.maximum(fallback["p99"], errors[0]) + 1e-12)
+
+    def reject_correction(patch, result):
+        if not result.get("turnCorrection"):
+            return patch, result
+
+    assert panelfit._polish_blend(*args, select=reject_correction)[1] == fallback
+    with patch.object(panelfit, "_repair_projection", return_value=None):
+        assert panelfit._polish_blend(*args)[1] == fallback
+
+
+def test_panel_polish_bisects_the_repair_weights_without_skipping_the_first_improvement():
+    from loadpath.panelfit import _POLISH_TRIALS, _repair_target
+
+    # Minimize (x - 1)**2 + w*x**2. Ties at the preceding power
+    # must be skipped. Compare with trying each doubling in order.
+    def project(w):
+        weights.append(w)
+        return np.array([1 / (1 + w)]), None
+
+    for power in range(1, _POLISH_TRIALS):
+        weights = []
+        bound = np.array([1 / (1 + 2**(power - 1))])
+        p, w, left = _repair_target(project, 1., np.eye(1), bound @ bound)
+        assert w == 2**power and p[0] == 1 / (1 + w)
+        assert left == _POLISH_TRIALS - 1 - len(weights)
+        assert len(set(weights)) == len(weights)
+    assert left >= 2
+    with np.testing.assert_raises(ValueError):
+        _repair_target(project, 1., np.eye(1), 0.)
+
+
+def test_panel_polish_brackets_the_repair_budget_inside_the_same_bounds():
+    from loadpath.panelfit import _repair_projection
+
+    # Only the first coordinate costs jerk. The second must stay
+    # within one unit of its starting value, even after interpolation.
+    def system(w):
+        return np.array([2/w, 3.]), np.diag([1/np.sqrt(w), 1.])
+
+    def project(budget):
+        return _repair_projection(np.array([0., 1.5]), np.diag([1., 0.]), budget, 1.,
+                                  system, np.zeros(1), lambda p: p[1:], lambda i: np.array([0., 1.]))
+
+    # Endpoint energies 4 and 1. Take the chord at 2, or the second
+    # endpoint if the first lies exactly on the strict budget.
+    p = project(2.)
+    np.testing.assert_allclose(p[0], 4/3)
+    assert 2 < p[1] <= 2.5
+    assert project(4.)[0] == 1.
+    assert project(1.) is None
+
+
 def test_panel_polish_extends_only_to_the_first_residual_minimum():
     from loadpath.panelfit import _repair_fraction
 

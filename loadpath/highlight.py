@@ -51,6 +51,8 @@ and an unequal-span crown.
 Crossing the return walks with knot-aligned sections and steering
 away from bracketed turns were checked on a two-span ripple and
 the Carrera windshield with shifted sections and integrated arcs.
+Targeting the last interior leg was checked on an asymmetric crown
+and the joined Carrera roof.
 Reusing spline rows and retrying failed return walks first were
 checked against fresh grids on unequal spans and both Carrera probe sets.
 The shared quintic recurrence and stripe-only edge gradients were
@@ -1685,7 +1687,7 @@ def _turn_leg(z, along, across, length, i, j):
     return change*arc, (dk(i)-dk(j))*arc + change*d_arc
 
 
-def _bracket_penalty(whole, span, axes, transform, *, evaluator=None):
+def _bracket_penalty(whole, span, axes, transform, *, evaluator=None, last_leg=False):
     """Penalize extra curvature turns revealed by bracketing a reversal.
 
     A shared evaluator must already hold the current net of whole.
@@ -1730,9 +1732,10 @@ def _bracket_penalty(whole, span, axes, transform, *, evaluator=None):
                     tables = _axes(z.shape, span, axes, None, knots=knots)
                 along = [a[::step] for a in tables[axis][:3]]
                 across = [a[r] for a in tables[1-axis][:2]]
-                # Include both sides of a ripple. Leave the final leg
-                # running to the open boundary out of the penalty.
-                for i in turns[:-1]:
+                # Exclude the leg running to the boundary. For a second
+                # pass on a repaired ripple, constrain just the last
+                # interior reversal, leaving the earlier turns free.
+                for i in (turns[-2:-1] if last_leg else turns[:-1]):
                     hits = np.flatnonzero(abs(k[i+1:]-k[i])*np.cumsum(d[i:]) >= eps)
                     if not len(hits):
                         continue

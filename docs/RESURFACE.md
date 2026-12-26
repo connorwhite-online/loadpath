@@ -499,6 +499,58 @@ checks, batch wall time rose from 901 to 937 ms (4.0% more, 95% bootstrap
 interval 0.4–7.1% resampling adjacent pairs of opposite order together
 within each of two runs).
 
+### Checking short walks after a full repair
+
+A repair that clears 143 stations can still have a third turn on a
+shorter walk. To leave room for a correction, try doubling the jerk
+weight once, then bisect the remaining powers of two to find the first
+that lowers jerk. For fixed ray bounds, increasing the weight cannot
+increase the optimal jerk. Adding the optimality inequalities for two
+weights cancels the common fit and turn costs.
+
+If two solves and a trial remain, screen the full repair on the 12–36
+squares. At failing sizes, add transverse sections as above. Constrain
+the last interior leg on each offending walk, keeping the dense angle
+penalty and tightening the individual ray bounds to the repair. If the
+new projection costs too much jerk, double its weight once. When the
+two solutions bracket the repair's jerk, interpolate on the chord of
+their energies. The chord bounds the quadratic from above and the
+linear constraints hold throughout the segment.
+
+Require strictly lower jerk, training p99 and peak than the repair.
+RMS must still improve on the graded blend. Recheck the short squares,
+the added sections, both 72 and 143 stations and the whole-face grades.
+On failure keep the repair available. An accepted correction sets both
+`turnRepair` and `turnCorrection`. The six projection solves and six
+trials are separate budgets.
+
+Compare the joined polish command with `c501d6e7`. Only the roof changed.
+Before splitting, failures fell from 1 to 0 on the 39 square grids and
+from 3 to 0 on the 50 crossed grids. Repeating the independent 512-section
+check above across the reopened faces gave **34 → 2** walks over the
+two-turn limit out of 270,336. Both remaining failures run right to left
+at 12 stations. At Z = 13.48 mm on a 44-station return, the curvature
+change times arc length between indices 21 and 36 fell from 1.0036° to
+0.9861°. The count fell from three to one. The zebras look nearly
+identical. All four joins retained A+ through 389 stations.
+
+| Reopened roof | RMS mm | p99 mm | Peak mm | Rays above 0.5 mm |
+|---|---:|---:|---:|---:|
+| 50,000 random | 0.19941 → 0.20582 | 0.43046 → 0.43150 | 0.49723 → 0.49640 | 0 → 0 |
+| 7,008 staggered | 0.19927 → 0.20570 | 0.43431 → 0.43462 | 0.50297 → 0.50514 | 1 → 1 |
+| 640 × 640 cell centres | 0.19927 → 0.20573 | 0.42917 → 0.42982 | 0.51228 → 0.51407 | 10 → 10 |
+
+Peak edge variation under 48 lights fell from 7.318 to 7.281 µrad/mm².
+Integrated squared jerk fell 0.009%. The wiper control still failed
+on distance. All unpolished windows kept their geometry.
+
+In 48 alternating warm pairs on one logical CPU, median roof projection
+time rose from 25.7 to 38.8 ms and the roof fit from 60.8 to 75.7 ms.
+The five windows with one decode, STEP export and checks took 642 → 662 ms
+(3.2% longer, 95% bootstrap interval 1.4–6.4% resampling adjacent pairs
+of opposite order together within each run). The separate three-run
+benchmark with one decode gave 7.62 → 7.84 panels/s.
+
 ### Reusing spline rows during turn correction
 
 The polish trials share a clamped polynomial basis. Keep its bounded

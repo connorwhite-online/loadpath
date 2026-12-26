@@ -17,6 +17,8 @@ two-span crown and the joined Carrera windshield, including reverse
 walks at intermediate station counts. Compared shared grid evaluations
 with fresh combs and penalty rows at every windshield trial. Compared the
 polynomial trial screens with fresh OpenCascade faces on the same nets.
+Checked shorter return walks after a dense repair on an asymmetric
+crown and across the reopened Carrera roof.
 """
 from functools import partial
 from typing import NamedTuple
@@ -421,12 +423,14 @@ def _repair_fraction(minimum, error, change, angles, rotation):
 
 
 def _correct_turns(surface_at, span, stations, tol, start, blocked, fallback,
-                   heights, evaluate, row, modes, ev):
+                   heights, evaluate, row, modes, ev, *, repair=None):
     """Nearest net to a rejected step in the same fit and jerk metric.
 
     At each bracketed leg, constrain the linearized angle to the smaller
     of the turn threshold and its magnitude at the starting blend. Keep
     the same objective and constraints when adding coarse turn witnesses.
+    A dense repair already passed the long walk. Its projection callback
+    retains the original angle penalty and the tighter ray bounds.
     """
     from . import highlight
     from .panel import _GRADE_GRIDS
@@ -435,7 +439,8 @@ def _correct_turns(surface_at, span, stations, tol, start, blocked, fallback,
     rows, targets = [], []
 
     def include(axes, point, sections):
-        penalty = highlight._bracket_penalty(surface, span, axes, transform, evaluator=ev)
+        penalty = highlight._bracket_penalty(
+            surface, span, axes, transform, evaluator=ev, last_leg=repair is not None)
         if penalty is None:
             return
         P, a = penalty
@@ -457,18 +462,22 @@ def _correct_turns(surface_at, span, stations, tol, start, blocked, fallback,
             return row(i) if i < heights.size else G[i - heights.size]
 
         rhs = np.concatenate([heights - evaluate(blocked), *targets])
+        if repair is not None:
+            return repair(rhs, values, constraint)
         shift, _ = sf._project_heights(np.zeros_like(blocked), rhs, 1., values, constraint, modes)
         return blocked + shift
 
     # The trial evaluator already holds basis rows for the dense walk.
     # Reset its local origin and poles whenever the trial changes.
-    surface = surface_at(blocked)
-    ev._replace_polynomial_poles(surface.poles)
-    include((stations, stations), blocked, len(stations))
-    if not rows:
-        return None
-    include((stations[::2], stations[::2]), blocked, len(stations[::2]))
-    point = project()
+    point = blocked
+    if repair is None:
+        surface = surface_at(blocked)
+        ev._replace_polynomial_poles(surface.poles)
+        include((stations, stations), blocked, len(stations))
+        if not rows:
+            return None
+        include((stations[::2], stations[::2]), blocked, len(stations[::2]))
+        point = project()
 
     # A dense walk can step past a different pair of extrema than a
     # coarse walk. Add witnesses once, within this correction trial.
@@ -478,7 +487,7 @@ def _correct_turns(surface_at, span, stations, tol, start, blocked, fallback,
     walks = [(np.linspace(0., 1., n),)*2 for n in range(low, high + 1)]
     failed = [axes for axes in walks if not highlight._regular_span_combs(ev, axes, reverse=True)]
     if not failed:
-        return point
+        return point if repair is None else None
 
     count = len(rows)
     extra = []
@@ -492,17 +501,76 @@ def _correct_turns(surface_at, span, stations, tol, start, blocked, fallback,
                 extra.append(grid)
         if len(rows) > count:
             refined = project()
+            if refined is None:
+                return None
             ev._replace_polynomial_poles(surface_at(refined).poles)
             if all(highlight._regular_span_combs(ev, axes, reverse=True) for axes in walks + extra):
                 return refined
     except (ValueError, np.linalg.LinAlgError):
         pass
+    if repair is not None:
+        return None
     # Do not trade a clear return walk on the shorter step for a
     # better fit when the extra constraints could not be satisfied.
     ev._replace_polynomial_poles(fallback)
     if any(highlight._regular_span_combs(ev, axes, reverse=True) for axes in failed):
         return None
     return point
+
+
+def _repair_target(project, weight, E, jerk):
+    """Find the first doubling with lower jerk, keeping unused solves.
+
+    For two weights, adding the two optimality inequalities cancels
+    the common fit and turn cost. With the same ray bounds, increasing
+    the weight therefore cannot increase optimal jerk. Try the smallest
+    change first, then bisect the remaining powers of two.
+    """
+    low, high = 1, _POLISH_TRIALS
+    power = low
+    best = None
+    remaining = _POLISH_TRIALS - 1  # Already projected the ordinary step.
+    while low < high:
+        w = weight * 2**power
+        p, _ = project(w)
+        remaining -= 1
+        energy = p @ (E @ p)
+        if not 0 <= energy < np.inf:
+            raise ValueError("invalid repair energy")
+        if energy < jerk:
+            best = p, w
+            high = power
+        else:
+            low = power + 1
+        power = (low + high) // 2
+    if best is None:
+        raise ValueError("cannot reduce jerk within the repair budget")
+    return *best, remaining
+
+
+def _repair_projection(point, E, energy, weight, system, rhs, values, constraint):
+    """Keep a corrected repair inside its previous jerk budget.
+
+    Both solves obey the same linear ray and angle bounds. When the
+    first exceeds the budget, double the jerk weight as in the repair.
+    The chord between their energies bounds the convex quadratic above.
+    """
+    def solve(w):
+        free, modes = system(w)
+        shift, _ = sf._project_heights(free - point, rhs, 1., values, constraint, modes)
+        p = point + shift
+        return p, p @ (E @ p)
+
+    a, ja = solve(weight)
+    if not 0 <= ja < np.inf:
+        return None
+    if ja < energy:
+        return a
+    b, jb = solve(2 * weight)
+    if 0 <= jb < energy:
+        p = a + ((ja - energy) / (ja - jb)) * (b - a)
+        # The chord can touch the budget at a or round back onto it.
+        return p if 0 <= p @ (E @ p) < energy else b
 
 
 def _polish_blend(x, y, z, tol, layout, u, v, blend, offset, E, stats, *,
@@ -516,7 +584,9 @@ def _polish_blend(x, y, z, tol, layout, u, v, blend, offset, E, stats, *,
     If this direction cannot lower jerk, try suppressing any extra
     curvature turns found between the grading stations. If a turn blocks
     an ordinary step, keep its accepted half step as a fallback until
-    select has graded the correction in the export frame.
+    select has graded the correction in the export frame. Similarly,
+    retain a full repair while trying to clear shorter walks within
+    its tighter tail and jerk budgets.
     """
     from scipy.linalg import cholesky, cho_solve, solve_triangular
     from . import classa, highlight
@@ -544,14 +614,19 @@ def _polish_blend(x, y, z, tol, layout, u, v, blend, offset, E, stats, *,
     def row(i):
         return np.outer(A[i // len(B)], B[i % len(B)]).ravel() / limit[i]
 
-    def project(weight):
+    def system(weight):
         R = cholesky(normal + weight * E.toarray())
         free = cho_solve((R, False), rhs)
         modes = solve_triangular(R, np.eye(n))
+        return free, modes
+
+    def project(weight):
+        free, modes = system(weight)
         target, _ = sf._project_heights(free, z.ravel() / limit, 1., evaluate, row, modes)
         return target, modes
 
     penalty = None
+    remaining = 0
     try:
         target, modes = project(weight)
         if (target - c) @ Ec >= 0:
@@ -570,15 +645,7 @@ def _polish_blend(x, y, z, tol, layout, u, v, blend, offset, E, stats, *,
             strength = residual / energy
             normal += strength * (P.T @ P)
             rhs += strength * (P.T @ (P @ c - angles))
-            # Bracket the jerk budget before shortening the repair. Keep
-            # the original constraints and bound the number of projections.
-            for _ in range(1, _POLISH_TRIALS):
-                weight *= 2
-                target, _ = project(weight)
-                if 0 <= target @ (E @ target) < jerk:
-                    break
-            else:
-                return None
+            target, weight, remaining = _repair_target(project, weight, E, jerk)
             stats = dict(stats, turnRepair=True)
     except (ValueError, np.linalg.LinAlgError):
         return None  # Ill-conditioned solve or dependent active constraints.
@@ -631,22 +698,36 @@ def _polish_blend(x, y, z, tol, layout, u, v, blend, offset, E, stats, *,
     else:
         return None
 
-    # Spend at most one remaining trial recovering the last rejected
-    # ordinary step. Preserve the shorter step on any failure.
-    if penalty is None and blocked is not None and attempt + 1 < _POLISH_TRIALS:
+    # Spend one remaining trial on either the preceding blocked step
+    # or a full repair that can still turn on a shorter walk.
+    ordinary = penalty is None and blocked is not None
+    full_repair = penalty is not None and fraction == 1. and fit["p99"] > 0 and remaining >= 2
+    if (ordinary or full_repair) and attempt + 1 < _POLISH_TRIALS:
         def surface_at(p):
             net = p.reshape(blend.shape)
             return layout.with_poles(_height_poles(x, y, layout, tol * net, offset))
 
+        repair = None
+        reference = fit
+        if full_repair:
+            # Keep every tail ray of the repair. RMS may give back some
+            # of the gain over the blend to clear the remaining reversal.
+            blocked = trial
+            miss = abs(A @ trial.reshape(blend.shape) @ B.T - z).ravel()
+            limit = np.minimum(limit, np.maximum(fit["p99"] / tol, miss))
+            reference = dict(fit, rms=stats["rms"])
+            repair = partial(_repair_projection, trial, E, energy, weight, system)
+
         try:
             p = _correct_turns(surface_at, (np.ptp(x), np.ptp(y)), stations, tol, c, blocked, poles,
-                               z.ravel() / limit, evaluate, row, modes, evaluator)
+                               z.ravel() / limit, evaluate, row, modes, evaluator, repair=repair)
         except (ValueError, np.linalg.LinAlgError):
             p = None
         if p is not None and 0 <= p @ (E @ p) < energy:
-            corrected = candidate(p, fit)
+            corrected = candidate(p, reference)
             if corrected is not None and clear(corrected[0], stations, stations[::2]):
-                info = dict(stats, **corrected[1], turnCorrection=True, projectedFraction=float(2 * fraction))
+                step = fraction if full_repair else 2 * fraction
+                info = dict(stats, **corrected[1], turnCorrection=True, projectedFraction=float(step))
                 picked = select(layout.with_poles(corrected[0]).face(), info)
                 if picked is not None:
                     return picked
