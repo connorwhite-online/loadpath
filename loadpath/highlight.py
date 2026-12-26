@@ -72,6 +72,8 @@ The separable fit and refinement equations are checked against dense Kronecker
 products and complex steps on rectangular quintic nets.
 Splitting each local Gram matrix by derivative order was checked against
 dense Jacobians and the original products on six Carrera windows.
+Accumulating the tensor contractions in place was checked against
+separate products on rectangular grids and the same reopened panels.
 Packing derivative columns in blocks was checked against whole arrays
 on unequal grids and the six Carrera windows under 2 and 32 lights.
 Basis products assume fixed axes within a fit. Reuse across linearizations
@@ -321,6 +323,8 @@ class _TensorBasis:
         return H + H.T, rhs.ravel()
 
     def _gram(self, u, v, derivs, local):
+        from scipy.linalg.blas import dgemm
+
         nu, nv = u[0].shape[1], v[0].shape[1]
         gram = np.zeros((nu*nu, nv*nv))
 
@@ -338,6 +342,20 @@ class _TensorBasis:
                 self._product_bytes += product.nbytes
             return product
 
+        errors = np.geterr()
+        direct = (u[0].dtype == v[0].dtype == local.dtype == np.float64
+                  and errors["under"] == "ignore" and set(errors.values()) <= {"warn", "ignore"})
+
+        def add(target, left, right, *, transpose=False):
+            # Accumulate the transposed product so BLAS sees contiguous
+            # columns without packing either factor or the output. Keep
+            # NumPy for partial column blocks and strict diagnostics.
+            if direct and target.flags.c_contiguous:
+                target[:] = dgemm(1., right.T, left.T, trans_b=transpose,
+                                  beta=1., c=target.T, overwrite_c=True).T
+            else:
+                target += (left.T if transpose else left) @ right
+
         # Take one triangle in (v order, u order). All terms with the
         # same pair of v derivatives share the right factor, so sum their
         # u contractions first. This leaves 10 right factors for 45 terms.
@@ -350,15 +368,16 @@ class _TensorBasis:
         # Each extra v pole expands to one whole axis matrix of products.
         # Bound the temporary even for long, narrow control nets.
         width = max(1, S._BASIS_CACHE_MAX_ENTRY // v[0].nbytes)
+        block = np.empty((nu*nu, local.shape[1]))
         for (j, l), terms in groups.items():
-            block = np.zeros((nu*nu, local.shape[1]))
+            block.fill(0.)
             for a, b, i, k in terms:
                 weight = local[:, :, a, b].copy()
                 if a == b:
                     weight *= .5  # Add the transpose once at the end.
-                block += pairs(u, i, k).T @ weight
+                add(block, pairs(u, i, k), weight, transpose=True)
             for start in range(0, nv, width):
-                gram[:, start*nv:(start+width)*nv] += block @ pairs(v, j, l, start, start+width)
+                add(gram[:, start*nv:(start+width)*nv], block, pairs(v, j, l, start, start+width))
         return gram
 
 

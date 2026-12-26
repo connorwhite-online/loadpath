@@ -3622,6 +3622,36 @@ def test_highlight_local_gram_keeps_cross_terms_between_derivative_orders():
         np.testing.assert_allclose(local, expected, rtol=1e-13, atol=1e-14)
 
 
+def test_highlight_accumulates_gram_in_two_contiguous_buffers():
+    from unittest.mock import patch
+    from scipy.linalg import blas
+    from loadpath import fairfit, highlight
+
+    poles = (7, 9)
+    nodes, _ = highlight._quadrature(poles, 3, boundary=True)
+    basis = highlight._TensorBasis(poles, (34., 89.), nodes, None)
+    # Compare before the symmetric sum, using distinct cross terms.
+    local = np.random.default_rng(302).normal(size=(*basis.grid, 9, 9))
+    local.flags.writeable = False
+    args = basis.u, basis.v, fairfit._DERIVS, local
+    with np.errstate(under="raise"), patch.object(blas, "dgemm", side_effect=AssertionError):
+        expected = basis._gram(*args)
+
+    multiply = blas.dgemm
+    buffers = {}
+
+    def record(*args, **kw):
+        out = kw["c"]
+        assert out.flags.f_contiguous and kw["overwrite_c"] and kw["beta"] == 1.
+        assert np.shares_memory(buffers.setdefault(out.shape, out), out)
+        return multiply(*args, **kw)
+
+    with np.errstate(all="ignore"), patch.object(blas, "dgemm", record):
+        actual = basis._gram(*args)
+    assert set(buffers) == {(basis.grid[1], 7**2), (9**2, 7**2)}
+    np.testing.assert_allclose(actual, expected, rtol=0, atol=1e-13*np.max(abs(expected)))
+
+
 def test_highlight_blocked_products_match_both_rectangular_orientations():
     from unittest.mock import patch
     from loadpath import highlight, surfacing as S
@@ -6771,6 +6801,7 @@ if __name__ == "__main__":
               test_highlight_tensor_refinement_matches_dense_normal_equations,
               test_highlight_packs_wide_graph_derivatives_without_splitting_light_sums,
               test_highlight_local_gram_keeps_cross_terms_between_derivative_orders,
+              test_highlight_accumulates_gram_in_two_contiguous_buffers,
               test_highlight_blocked_products_match_both_rectangular_orientations,
               test_highlight_reuses_only_fixed_basis_products,
               test_highlight_soft_and_refined_tensor_solves_match_dense_scan,
