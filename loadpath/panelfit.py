@@ -6,7 +6,8 @@ requested window. A small control net limits ripple, then a penalty on
 third derivatives damps curvature variation in the small-slope limit.
 Checked against a rippled crown, a crown with four corner peaks and
 the Carrera glass (docs/RESURFACE.md). Checked the constrained polish
-on analytic scans and on the reopened joined Carrera windows.
+on analytic scans and on the reopened joined Carrera windows. Checked
+the band systems against SciPy sparse products in training ray order.
 """
 from functools import partial
 from typing import NamedTuple
@@ -14,6 +15,7 @@ from typing import NamedTuple
 import numpy as np
 
 from . import surfacing as sf
+from .raster import njit
 
 _POLISH_GRID = 72
 _POLISH_TRIALS = 6
@@ -140,6 +142,71 @@ def _face(x, y, z, tol, layout, u, v, h, offset):
         "p99": p99, "max": float(abs(error).max()), "pass": bool(p99 <= tol)}
 
 
+@njit(cache=True)
+def _band_products(ptr, cols, basis, excess, gram):
+    """Accumulate the lower triangle and gradient in training ray order."""
+    gram.fill(0.)
+    gradient = np.zeros(len(gram))
+    for i in range(len(excess)):
+        if excess[i] == 0:
+            continue
+        for a in range(ptr[i], ptr[i + 1]):
+            gradient[cols[a]] += basis[a] * excess[i]
+            for b in range(ptr[i], a + 1):
+                gram[cols[a], cols[b]] += basis[a] * basis[b]
+    return gradient
+
+
+def _band_system(J, E):
+    """Return an assembler for K + J_active.T @ J_active and J.T @ excess.
+
+    A solve must finish before the next call reuses the CSR data.
+    """
+    from scipy import sparse
+
+    n = J.shape[1]
+    fast = (hasattr(_band_products, "py_func") and E.dtype == J.dtype == np.float64
+            and n * n * J.dtype.itemsize <= sf._BASIS_CACHE_MAX_ENTRY
+            and E.format == J.format == "csr" and E.has_canonical_format
+            and J.has_canonical_format and (J.data >= 0).all())
+    if fast:
+        gram = np.empty((n, n))
+        _band_products(J.indptr, J.indices, J.data, np.ones(J.shape[0]), gram)
+        gram += np.tril(gram, -1).T
+        full = sparse.csr_matrix(gram)
+    else:
+        full = J.T @ J
+    # Active rows can leave the quadratic nullspace free. Dampen the Newton
+    # step in the sample norm to keep the linear solve well posed.
+    K = E + np.sqrt(np.finfo(float).eps) * full / J.shape[0]
+
+    if fast:
+        # Nonnegative bases: every active product is present in full.
+        # Include the jerk support even where it cancels the damping.
+        scratch = abs(E) + full
+        scratch.sort_indices()
+        i, j = scratch.nonzero()
+        base = K.toarray(out=gram)[i, j]
+        lower = np.maximum(i, j) * n + np.minimum(i, j)
+
+    def assemble(excess):
+        if excess.shape != (J.shape[0],):
+            raise ValueError("expected one excess per training ray")
+        if fast:
+            gradient = _band_products(J.indptr, J.indices, J.data, excess, gram)
+            np.add(base, gram.ravel()[lower], out=scratch.data)
+            if np.count_nonzero(scratch.data) == scratch.nnz:
+                return scratch, gradient
+            # Match SciPy's removal of exact cancellations for the solve.
+            result = scratch.copy()
+            result.eliminate_zeros()
+            return result, gradient
+        active = J[excess != 0]
+        return K + active.T @ active, J.T @ excess
+
+    return assemble
+
+
 def _within_band(A, B, z, h, E, band):
     """Smooth inside a height band, paying squared distance past either side.
 
@@ -156,21 +223,20 @@ def _within_band(A, B, z, h, E, band):
         return None
     E = E / initial
     J = sparse.kron(sparse.csr_matrix(A), sparse.csr_matrix(B), format="csr")
-    # Active rows can leave the quadratic nullspace free. Dampen the Newton
-    # step in the sample norm to keep the linear solve well posed.
     eps = np.finfo(float).eps
-    K = E + np.sqrt(eps) * (J.T @ J) / z.size
+    system = _band_system(J, E)
 
     def objective(p):
         error = J @ p - z.ravel()
         excess = error - np.clip(error, -band, band)
-        return p @ (E @ p) + excess @ excess, excess
+        Ep = E @ p
+        return p @ Ep + excess @ excess, excess, Ep
 
-    value, excess = objective(h)
+    value, excess, Eh = objective(h)
     for _ in range(100):  # safety cap on active-set changes, each step must lower the objective
-        active = J[excess != 0]
-        gradient = E @ h + J.T @ excess
-        delta = spsolve(K + active.T @ active, gradient)
+        matrix, residual = system(excess)
+        gradient = Eh + residual
+        delta = spsolve(matrix, gradient)
         if not np.isfinite(delta).all():
             return None
         if delta @ gradient <= np.sqrt(eps) * value:
@@ -179,7 +245,7 @@ def _within_band(A, B, z, h, E, band):
         step = 1.
         while step > eps:
             trial = h - step * delta
-            score, excess = objective(trial)
+            score, excess, Eh = objective(trial)
             if score < value:
                 h, value = trial, score
                 break

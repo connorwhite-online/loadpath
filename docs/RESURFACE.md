@@ -212,6 +212,32 @@ one decode, STEP export and checks, median wall time rose from 1.090 to
 1.143 s. The 95% bootstrap interval for the batch change was −3.2% to
 +9.5%, resampling adjacent pairs with opposite run order together.
 
+### Reusing the band solver's sparse matrix
+
+During band fitting, the rays outside the band change at each Newton
+step. The quintic basis is nonnegative, so the full set of rays already
+contains every pair of poles that can interact. Combine that support
+with the jerk matrix once. Accumulate one triangle of the active
+products in training order and reuse the sparse structure for each
+solve. The dense work array uses the existing 2 MiB basis limit
+(512 poles). Larger layouts and runs without JIT use SciPy products.
+
+On the five `--joined --polish` windows above, all 206 band solver
+matrices, right-hand sides and steps matched `6ff2f423` byte for byte
+on this machine. The five STEP data sections and four zebra images
+were unchanged. The reopened positions and normals also matched on a
+640 × 640 grid of cell centres per window. The wiper control still fails.
+
+Across 16 alternating warm pairs on one logical CPU with one BLAS thread,
+median fit time for the five windows fell from 589 to 462 ms. Including
+one decode, STEP export and routine checks, median wall time fell from
+1.295 to 1.111 s (14.3% less, 95% bootstrap interval 7.5–19.6% using
+the same paired resampling as above). Reloading the GLB per window in
+16 more pairs gave 2.168 to 2.029 s (6.4% less). An uncached compile
+and first call of the new kernel alone took a median 232 ms over five
+trials on the 49 × 49 grid. A single run with an empty cache can take
+longer.
+
 ## From a concept silhouette
 
 ```sh

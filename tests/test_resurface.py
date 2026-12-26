@@ -1747,6 +1747,46 @@ def test_split_cannot_hide_a_whole_panel_wiggle():
     assert not r["ok"] and r["wholePanel"]["counts"]["wiggleFaces"] == 1
 
 
+def test_panel_band_system_matches_sparse_products_as_rays_enter_and_leave():
+    from unittest.mock import patch
+    from scipy import sparse
+    from loadpath import panelfit, surfacing as sf
+
+    s = sf.Surface(np.zeros((7, 8, 3)), 5, 5)
+    A = s._basis("u", np.linspace(0, 1, 15), 0)
+    B = s._basis("v", np.linspace(0, 1, 19), 0)
+    J = sparse.kron(sparse.csr_matrix(A), sparse.csr_matrix(B), format="csr")
+    E = s.energy("jerk", 150., 83.)
+    system = panelfit._band_system(J, E)
+    with patch.object(sf, "_BASIS_CACHE_MAX_ENTRY", 0):
+        reference = panelfit._band_system(J, E)
+    rays = np.random.default_rng(37).normal(size=J.shape[0])
+    for excess in (rays, rays * (abs(rays) > 1), np.zeros_like(rays), rays):
+        matrix, gradient = system(excess)
+        expected, rhs = reference(excess)
+        np.testing.assert_array_equal(matrix.toarray(), expected.toarray())
+        np.testing.assert_array_equal(gradient, rhs)
+
+
+def test_panel_band_system_preserves_support_after_exact_cancellation():
+    from scipy import sparse
+    from loadpath import panelfit
+
+    J = sparse.csr_matrix([[1., 1., 0.], [0., 1., 1.]])
+    d = np.sqrt(np.finfo(float).eps) / 2
+    # First pair cancels in the damped base, second only with the ray active.
+    E = sparse.csr_matrix([[2., -d, .5], [-d, 2., -1-d], [.5, -1-d, 2.]])
+    system = panelfit._band_system(J, E)
+    K = E + d * (J.T @ J)
+    for excess in (np.ones(2), np.zeros(2), np.array([2., 0.]), np.ones(2)):
+        active = J[excess != 0]
+        expected = K + active.T @ active
+        matrix, gradient = system(excess)
+        assert matrix.nnz == expected.nnz
+        np.testing.assert_array_equal(matrix.toarray(), expected.toarray())
+        np.testing.assert_array_equal(gradient, J.T @ excess)
+
+
 def test_panel_fairing_recovers_a_crown_inside_the_error_band():
     from pathlib import Path
     from tempfile import TemporaryDirectory
