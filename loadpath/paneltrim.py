@@ -19,7 +19,9 @@ on a single span is checked on a crown and a reopened Carrera trim.
 Normal-section gradients on sparse graphs are checked against direct
 section measurements and a reopened Carrera strip.
 Reflection gradients on dense grids are checked against surface
-derivatives, a tapered crown and reopened Carrera trims.
+derivatives, a tapered crown and reopened Carrera trims. Batched
+light energies and their complex steps are checked against separate
+lights on sloped graphs and the dense Carrera retries.
 A crown with a ripple between rows checks the edge-midpoint screen.
 Screening local errors before the combs reproduced the original
 fits and STEP geometry on all 163 disjoint Carrera cuts.
@@ -822,19 +824,39 @@ def _graph_section_variation(jet):
 
 def _graph_stripe_energy(jet):
     """Squared phase Hessian per light in the graph's principal view."""
-    from . import fairfit, stripefield
+    from . import fairfit, stripefield, surfacing
 
     # In graph coordinates the camera looks along the height axis.
     # Keep the phase normalization inside the complex-step derivative.
     field = stripefield.Field(angles=_STRIPE_ANGLES)
     _, (t, n, e, f, B, _) = fairfit._graph_terms(jet, 1., frame=True)
+    square = stripefield._shape_square(B.T)
 
-    def energy(g, h, m):
+    def project(rays):
+        # One column per matrix product preserves the individual dot
+        # products. A single wide multiply can change the descent step.
+        dots = ((a @ rays[..., None])[..., 0] for a in (n, e, f))
+        return stripefield._projection(t.T, B.T, square, *dots)
+
+    view = project(field.view)
+    terms = stripefield._view_terms(view)
+
+    def energy(axes):
+        _, h, m = stripefield._phase_components(view, project(axes), terms)
         if not np.all(m.real > np.finfo(float).eps):
             raise ValueError("undefined reflected phase")
-        return stripefield._hessian_and_norm2(h, m)[1]
+        # Keep the sites contiguous within each Hessian component,
+        # as in the separate-light reduction.
+        packed = np.stack(h, axis=1).swapaxes(1, 2)
+        return stripefield._hessian_and_norm2(packed, m[..., None])[1]
 
-    return np.column_stack(field._per_light(t, (n, e, f, B), energy))
+    out = np.empty((len(t), len(field.across)), dtype=np.result_type(t, field.across))
+    # Budget six projection columns and six phase columns per light
+    # (value, two first and three second derivatives).
+    block = surfacing._probe_block_size(12 * max(1, len(t)) * out.itemsize)
+    for sl in surfacing._probe_blocks(len(field.across), block):
+        out[:, sl] = energy(field.across[sl]).T
+    return out
 
 
 def _stripe_gradients(jet, weights, rows, count):

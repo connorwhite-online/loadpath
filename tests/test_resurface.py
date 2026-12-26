@@ -1392,6 +1392,33 @@ def test_graph_section_gradient_matches_moving_normal_sections():
     np.testing.assert_allclose(slope, (b-a)/(2*dt), rtol=1e-7)
 
 
+def test_graph_stripe_batches_match_separate_lights_through_complex_steps():
+    from unittest.mock import patch
+    from loadpath import fairfit, highlight, paneltrim, stripefield, surfacing
+
+    field = stripefield.Field(angles=paneltrim._STRIPE_ANGLES)
+
+    def separate(jet):
+        _, (t, n, e, f, B, _) = fairfit._graph_terms(jet, 1., frame=True)
+        return np.column_stack(field._per_light(
+            t, (n, e, f, B), lambda g, h, m: stripefield._hessian_and_norm2(h, m)[1]))
+
+    jet = np.random.default_rng(86).normal(size=(37, 9)) * .1
+    jet[0, :2] = 0., 1. - 1e-6  # near grazing for the vertical strips
+    energy = paneltrim._graph_stripe_energy
+    expected = separate(jet)
+    partials = highlight._partials(separate, jet)
+    for budget in (surfacing._BASIS_CACHE_MAX_ENTRY, 1):
+        with patch.object(surfacing, "_BASIS_CACHE_MAX_ENTRY", budget):
+            np.testing.assert_array_equal(energy(jet), expected)
+            np.testing.assert_array_equal(highlight._partials(energy, jet), partials)
+            # A singular reflection in a later block must veto the step.
+            singular = jet.copy()
+            singular[0, 1] = 1.
+            with np.testing.assert_raises_regex(ValueError, "undefined reflected phase"):
+                energy(singular)
+
+
 def test_graph_stripe_gradients_match_surface_energy_and_peak():
     from loadpath import classa, fairfit, paneltrim, stripefield, surfacing
 

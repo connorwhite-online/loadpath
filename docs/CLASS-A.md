@@ -2602,6 +2602,15 @@ seven source nodes. No joins were tested between them. The separate
 Median CPU time for fairing the 163 fixed cuts rose from 14.70 to
 17.67 seconds in four alternating warm pairs on one logical CPU.
 
+Batching the 32 lights keeps each ray dot product in the same order.
+On the same 14 dense retries against `fe05f62a`, the stripe energies
+and all nine partials matched bit for bit. Six steps were accepted and
+eight declined. Median CPU time for the gradients fell from 1.026 to
+0.543 seconds and for all 14 retries from 3.93 to 3.34 seconds in ten
+alternating warm pairs on one logical CPU. Peak traced memory for
+differentiation rose from 2.54 to 5.36 MiB. These timings exclude search
+and export. All 163 STEP faces and the three zebra views were unchanged.
+
 ### Curvature checks on trimmed faces
 
 On regular spline grids, both combs now share one pass over the
