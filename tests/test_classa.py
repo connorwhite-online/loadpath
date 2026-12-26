@@ -76,6 +76,33 @@ def test_normal_sections_share_tangents_across_directions():
         np.testing.assert_array_equal(paneltrim._section_rates(D), expected)
 
 
+def test_dense_section_projections_match_individual_directions():
+    from unittest.mock import patch
+
+    rng = np.random.default_rng(120)
+    D = {key: rng.normal(size=(37, 3)) for key in C._DERIV}
+    n = C._unit(np.cross(D[1, 0], D[0, 1]))
+    n[::2] *= -1
+    directions = rng.normal(size=(4, len(n), 3))
+    # Exercise mixed third partials and retain the XYZ reduction order
+    # even where the two tangent parameters are almost parallel.
+    D[0, 1][0] = D[1, 0][0] + 1e-8 * D[0, 1][0]
+    expected = [C.local(D, n, t) for t in directions]
+    compiled = hasattr(C._section_projections, "py_func")
+    with patch.object(SU, "_BASIS_CACHE_MAX_ENTRY", 1), \
+            patch.object(C, "_section_projections", wraps=C._section_projections) as kernel:
+        actual = C.local(D, n, directions)
+        assert kernel.call_count == int(compiled)
+        # A single derivative row broadcasts across sites in the array path.
+        shared = dict(D)
+        shared[2, 1] = D[2, 1][:1]
+        broadcast = C.local(shared, n, directions)
+        assert kernel.call_count == int(compiled)
+    for key in actual:
+        np.testing.assert_array_equal(actual[key], np.stack([r[key] for r in expected]))
+    np.testing.assert_array_equal(broadcast["k3"], C.local(shared, n, directions)["k3"])
+
+
 def test_comb_kink_is_the_angle_between_both_slopes():
     # Same unit curvature, opposite signed rates at y = 0. With unit
     # comb scale the tangents (1, 2) and (1, -2) form an obtuse angle.
@@ -1585,6 +1612,7 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_singular_seam_cannot_pass,
          test_skew_parameters_preserve_section_curvature_and_rate, test_comb_kink_is_the_angle_between_both_slopes,
          test_normal_sections_share_tangents_across_directions,
+         test_dense_section_projections_match_individual_directions,
          test_split_at_a_knot_reads_each_faces_own_span, test_notch_at_a_knot_reads_the_local_side_of_the_join,
          test_tangent_break_between_regular_samples, test_join_peak_at_a_knot_between_well_sampled_spans,
          test_tangent_peak_at_a_simple_knot_between_well_sampled_spans,

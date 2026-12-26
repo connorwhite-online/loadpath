@@ -105,6 +105,8 @@ Collapse is measured within each parameter direction, checked on a long
 panel with a transverse ripple under two knot scalings.
 Shared tangents across normal sections are checked against separate
 directions on skew patches and the disjoint Carrera cuts.
+Fused section projections are checked against individual directions on
+mixed jets and the vectorized calculation on six reopened Carrera patches.
 While screening one unchanged face, its evaluator and UV outline are
 shared across densities. Its UV classifier and validated trim boxes
 are reused with fresh queries at every density. Checked against separate
@@ -626,6 +628,59 @@ def _unit(a):
     return a / np.maximum(np.linalg.norm(a, axis=-1, keepdims=True), 1e-300)
 
 
+@njit(cache=True)
+def _section_projections(second, third, n, T, d, wT, wd, u3, v3, out):
+    """Project the three Hessian terms and cubic along d in one XYZ pass."""
+    uu, uv, vv = second
+    uuu, uuv, uvv, vvv = third
+    TT, Td, dd, k3 = out
+    for j in range(len(T)):
+        for i in range(len(n)):
+            x, y = wT[0][j, i], wT[1][j, i]
+            u, v = wd[0][j, i], wd[1][j, i]
+            # Keep the products in _H and _T3 in order before projecting.
+            # Start at negative zero to retain the sign of a first -0.
+            tt = td = kdd = along = across = cubic = -0.
+            for k in range(3):
+                a, b, c = uu[i, k], uv[i, k], vv[i, k]
+                normal = n[i, k]
+                tt += (a*(x*x) + b*(x*y + y*x) + c*(y*y)) * normal
+                td += (a*(x*u) + b*(x*v + y*u) + c*(y*v)) * normal
+                h = a*(u*u) + b*(u*v + v*u) + c*(v*v)
+                kdd += h * normal
+                along += h * T[j, i, k]
+                across += h * d[j, i, k]
+                cubic += (uuu[i, k]*u3[j, i] + 3*uuv[i, k]*(u*u*v)
+                          + 3*uvv[i, k]*(u*v*v) + vvv[i, k]*v3[j, i]) * normal
+            TT[j, i], Td[j, i], dd[j, i] = tt, td, kdd
+            k3[j, i] = 3.0 * (-along) * td + cubic - 3.0 * kdd * across
+
+
+def _section_terms(D, n, T, d, wT, wd):
+    from .surfacing import _BASIS_CACHE_MAX_ENTRY
+
+    # Three _H calls and one _T3 form 3*3 + 4 scaled XYZ arrays.
+    # Only compile for dense direction sweeps exceeding the probe budget.
+    if (T.ndim == 3 and T.shape[-1] == 3 and T.dtype == float
+            and (3*3 + 4) * T.nbytes > _BASIS_CACHE_MAX_ENTRY
+            and hasattr(_section_projections, "py_func")):
+        second = D[2, 0], D[1, 1], D[0, 2]
+        third = D[3, 0], D[2, 1], D[1, 2], D[0, 3]
+        if all(a.shape == T.shape[1:] and a.dtype == float
+               for a in (n, D[1, 0], D[0, 1], *second, *third)):
+            out = tuple(np.empty(T.shape[:2]) for _ in range(4))
+            # NumPy's powers can round differently from u*u*u.
+            _section_projections(second, third, n, T, d, wT, wd, wd[0]**3, wd[1]**3, out)
+            return out
+    Hdd = _H(D, wd, wd)
+    TT = _dot(_H(D, wT, wT), n)
+    Td = _dot(_H(D, wT, wd), n)
+    kdd = _dot(Hdd, n)
+    beta = -_dot(Hdd, T)
+    k3 = 3.0 * beta * Td + _dot(_T3(D, wd), n) - 3.0 * kdd * _dot(Hdd, d)
+    return TT, Td, kdd, k3
+
+
 def local(D, n, T):
     """The cross-section at a point: D the derivatives, n the unit normal
     (oriented), T the edge direction. A leading direction axis on T
@@ -637,12 +692,7 @@ def local(D, n, T):
     d = np.cross(n, T)
     du, dv = _dual_frame(D)
     wT, wd = (_dot(du, T), _dot(dv, T)), (_dot(du, d), _dot(dv, d))
-    Hdd = _H(D, wd, wd)
-    TT = _dot(_H(D, wT, wT), n)
-    Td = _dot(_H(D, wT, wd), n)
-    kdd = _dot(Hdd, n)
-    beta = -_dot(Hdd, T)
-    k3 = 3.0 * beta * Td + _dot(_T3(D, wd), n) - 3.0 * kdd * _dot(Hdd, d)
+    TT, Td, kdd, k3 = _section_terms(D, n, T, d, wT, wd)
     return {"T": T, "d": d, "TT": TT, "Td": Td, "dd": kdd, "k3": k3}
 
 
