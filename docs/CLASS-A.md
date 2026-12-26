@@ -182,6 +182,32 @@ at what OpenCascade does; it is 4x faster than the loop it replaced and does
 the work OpenCascade does not (about 0.6 s per thousand edges for the
 edge numbers, 1.3 s per thousand edges with the face combs and the grade).
 
+### Evaluating stripe directions together
+
+For each seam site, `stripe_kink` tests 16 fixed directions and up to
+14 candidates from the shape operators. The axes and diagonals already
+belong to the fixed grid. Share its unit vectors across sites and evaluate
+the other directions together at their original precision. Block the
+direction arrays using the spline probe budget. On 295 synthetic sites
+this raised peak traced allocations from 193 to 491 kB. On 19,224 sites
+they fell from 12.1 to 8.7 MB.
+
+Compare `8c54bc5c` using the four joint networks below and the five
+[joined polish windows](RESURFACE.md#constraining-the-polish-on-individual-rays).
+Reopen each shell and check all four joins with `crease_deg=180` and
+equal `samples` and `grid` at 12, 36, 72, 101, 211, 256, 307 and 389.
+All 50,927 kink angles matched exactly, including span probes. All nine
+shells retained A+ on those joins. The wiper crop still failed on distance.
+
+Across the five polish windows, replay the ten calls at 12 and 36
+samples per edge (1,345 sites). With another test running on a separate
+CPU this took 22.65 → 7.97 ms. Repeating alone gave 18.29 → 6.27 ms
+(65.7% less). Both grades and map setup on the reopened shells took
+138 → 117 ms alone. The full batch with one GLB decode took 881 → 855 ms,
+an inconclusive change (95% interval −8.3% to +5.6%). Each series used
+24 alternating warm pairs on one logical CPU. The bootstrap resampled
+adjacent pairs of opposite order together.
+
 ### What OpenCascade builds, measured by this check
 
 Holes of 3 and 5 lobes (radius about 9 mm) cut in a known smooth surface

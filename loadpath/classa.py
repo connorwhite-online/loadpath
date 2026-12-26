@@ -153,6 +153,8 @@ and reopened STEP faces. The quintic specialization is checked against
 dense polynomial and rational derivatives and six reopened Carrera panels.
 Sharing geometry across grades is checked against separate evaluations
 on reopened Carrera panels and a join that fails only at finer spacing.
+Batching stripe directions is checked against a dense sweep, analytic
+visibility boundaries and individual directions on reopened Carrera joins.
 """
 from __future__ import annotations
 
@@ -602,6 +604,22 @@ def _roots(a11, a12, a22, level=0.0):
     return [np.where(ok, 0.5 * (phi + sg * ac), 0.0) for sg in (1.0, -1.0)]
 
 
+def _stripe_angles(WA, WB, vis, c, s):
+    """Maximum visible angle per site, with directions down the rows."""
+    def gradient(W):
+        tt, td, dd = W.T
+        return tt*c + td*s, td*c + dd*s
+
+    x, y = gradient(WA)
+    u, v = gradient(WB)
+    shown = (np.sqrt(x*x + y*y) >= vis) & (np.sqrt(u*u + v*v) >= vis)
+    # As in sum(axis=1), start the dot product at positive zero. A
+    # vanished gradient must not turn atan2(0, -0) into a 180° kink.
+    dot = 0.0 + x*u + y*v
+    angle = np.arctan2(np.abs(x*v - y*u), dot)
+    return np.max(np.where(shown, angle, 0.0), axis=0)
+
+
 def stripe_kink(WA, WB, visible=0.0):
     """Worst angle (degrees) between the stripe directions on the two sides
     of an edge over every gradient gamma of the stripe function, given the
@@ -619,6 +637,8 @@ def stripe_kink(WA, WB, visible=0.0):
     reach it count, the boundary of that set (|W gamma| = visible, a root of
     a quadratic in cos 2 psi) is also tried. (A stripe that is there on one
     side only is not a kink but a stripe that ends: `stripeJump`.)"""
+    from .surfacing import _probe_block_size, _probe_blocks
+
     def mat(W):
         return np.stack([np.stack([W[:, 0], W[:, 1]], -1), np.stack([W[:, 1], W[:, 2]], -1)], -2)
     # NaN gradients would otherwise fail both visibility tests and report
@@ -637,8 +657,7 @@ def stripe_kink(WA, WB, visible=0.0):
     a11 = c0[:, 0] * d1[:, 0] - c1[:, 0] * d0[:, 0]
     a22 = c0[:, 1] * d1[:, 1] - c1[:, 1] * d0[:, 1]
     a12 = (c0[:, 0] * d1[:, 1] + c0[:, 1] * d1[:, 0]) - (c1[:, 0] * d0[:, 1] + c1[:, 1] * d0[:, 0])
-    cand = [np.full(K, v) for v in (0.0, np.pi / 2, np.pi / 4, 3 * np.pi / 4)]
-    cand += [np.full(K, v) for v in np.linspace(0.0, np.pi, 16, endpoint=False)[1:]]
+    cand = []
     for psi in _roots(a11, a12, a22):
         cand += [psi, psi + np.pi / 2]
     cand += _roots(Sc[:, 0, 0], 2.0 * Sc[:, 0, 1], Sc[:, 1, 1])
@@ -649,16 +668,27 @@ def stripe_kink(WA, WB, visible=0.0):
         cand += e
         top = 0.5 * np.arctan2(2.0 * m[:, 0, 1], m[:, 0, 0] - m[:, 1, 1])      # its strongest direction
         cand += [top, top + np.pi / 2]
-    vis = np.asarray(visible, float) * (1.0 - 1e-9)
-    best = np.zeros(K)
+
+    # The 16 fixed directions include both axes and both diagonals.
+    # Broadcast their unit vectors across all sites. Evaluate roots in
+    # their native dtype so stacking cannot change sin/cos near a cutoff.
+    fixed = np.linspace(0.0, np.pi, 16, endpoint=False)[:, None]
+    c, s = np.cos(fixed), np.sin(fixed)
+    groups = {}
     for psi in cand:
-        g = np.stack([np.cos(psi), np.sin(psi)], -1)
-        x = np.einsum("kij,kj->ki", A, g)
-        y = np.einsum("kij,kj->ki", B, g)
-        sa, sb = np.linalg.norm(x, axis=1) >= vis, np.linalg.norm(y, axis=1) >= vis
-        ang = np.arctan2(np.abs(x[:, 0] * y[:, 1] - x[:, 1] * y[:, 0]), (x * y).sum(1))
-        ang = np.where(sa & sb, ang, 0.0)
-        best = np.maximum(best, ang)
+        groups.setdefault(psi.dtype, []).append(psi)
+    vis = np.broadcast_to(np.asarray(visible, float) * (1.0 - 1e-9), (K,))
+    # Bound the direction-by-site scratch (angles, cos/sin, four gradient
+    # components, dot and cross products and arithmetic temporaries).
+    best = np.empty(K, dtype=np.result_type(WA, WB, float))
+    block = _probe_block_size(12 * max(len(fixed), len(cand)) * best.itemsize)
+    for rows in _probe_blocks(K, block):
+        a, b, threshold = WA[rows], WB[rows], vis[rows]
+        peak = _stripe_angles(a, b, threshold, c, s)
+        for group in groups.values():
+            psi = np.stack([p[rows] for p in group])
+            peak = np.maximum(peak, _stripe_angles(a, b, threshold, np.cos(psi), np.sin(psi)))
+        best[rows] = peak
     return np.degrees(best)
 
 

@@ -369,6 +369,26 @@ def test_stripe_kink_closed_form_matches_a_sweep():
         assert got[i] >= ang - 1e-6 and (abs(ang - got[i]) < 1e-5 or got[i] > 179.9), (ang, got[i])   # a 180 degree cusp is missed by a sweep
 
 
+def test_stripe_kink_visibility_per_site():
+    from unittest.mock import patch
+
+    # For (cos t, 0) against (cos t, 2 sin t), the largest bend is
+    # atan(2 |tan t|) at |cos t| = visible. Above 1 the first side vanishes.
+    a = np.array([[1., 0, 0]] * 3 + [[9, 12, 16], [0, 0, 0], [1, 0, 1], [0, 0, 0]])
+    b = np.array([[1., 0, 2]] * 3 + [[9, 12, 41], [0, 0, -1], [1, 0, -1], [-1, -1, -1]])
+    visible = np.array([.6, .8, 1.1, 25., .5, 0., 0.])
+    # Only the line (3, 4) reaches 25 at the fourth site, giving gradients
+    # (15, 20) and (15, 40). The last dot can have two negative zero
+    # products. A plane must still give zero kink, even at zero cutoff.
+    want = np.degrees([np.arctan(8/3), np.arctan(3/2), 0.,
+                       np.arctan(40/15) - np.arctan(20/15), 0., np.pi, 0.])
+    for left, right in ((a, b), (b, a)):
+        got = C.stripe_kink(left, right, visible)
+        np.testing.assert_allclose(got, want, rtol=0, atol=1e-10)
+        with patch.object(SU, "_BASIS_CACHE_MAX_ENTRY", 0):
+            np.testing.assert_array_equal(C.stripe_kink(left, right, visible), got)
+
+
 def test_panel_box_resolves_interior_extrema_and_defers_trims():
     from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace
     from OCP.Precision import Precision
@@ -1463,6 +1483,7 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_smooth_quintic_spans_hidden_in_one_continuity_interval,
          test_nonlinear_pcurve_crosses_short_spans_after_step,
          test_curvature_break_and_the_stripe_kink_formula, test_stripe_kink_closed_form_matches_a_sweep,
+         test_stripe_kink_visibility_per_site,
          test_stripe_scale_uses_the_trimmed_panel, test_panel_box_resolves_interior_extrema_and_defers_trims,
          test_refined_shell_size_includes_extrema_in_both_local_frames,
          test_bezier_extraction_captures_degree_five_terms_in_short_spans,
