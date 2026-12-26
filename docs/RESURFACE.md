@@ -477,6 +477,40 @@ checks took 735 → 727 ms. Both wider intervals included zero change
 opposite-order pairs within each run). The separate three-run benchmark
 with one decode slowed from 6.20 to 5.26 panels/s.
 
+### Updating the active constraints in a height projection
+
+Each new sample at the height limit adds one column to the transposed
+constraint matrix. Update its QR factors to predict the next violation.
+If the new column is nearly dependent, a multiplier turns negative or
+the prediction finds no new violation, factor all active rows afresh.
+The final net still needs a fresh Householder solve, nonnegative
+multipliers and a check of every sample. A free net still needs no QR.
+
+Compare the joined polish command above with `5ce66011`. On the three
+windshield systems the solver made 84 column updates and 18 full
+factorizations, down from 95 full factorizations. The sample order,
+height vectors and RMS values matched exactly. All five STEP data
+sections, zebra renders and deviation maps matched byte for byte.
+At 640 × 640 independent cell centres the reopened windshield kept
+0.44551 mm p99 and 0.68949 mm peak deviation. No sampled walk exceeded
+the turn limit in the 270,336 checks above. The wiper control still
+failed the distance check.
+
+In 48 alternating warm pairs on one logical CPU the three solves
+together took 19.87 → 13.85 ms (median, 95% bootstrap interval
+25.2–36.4% less time). Including projection setup and curvature checks,
+time fell from 68.46 to 59.51 ms (8.2–17.0% less). The full windshield
+fit took 186.7 → 180.7 ms and the five-window batch with one decode,
+export and routine checks took 770 → 733 ms. Those two intervals
+included zero change (−7.7% to +1.9% and −8.1% to +0.3%, resampling
+adjacent pairs of opposite order within each run).
+
+The disjoint `--reselect --fair` trim search in [CLASS-A.md](CLASS-A.md)
+also uses this solver. Replaying all 229 calls with the previous solver
+gave identical heights and RMS values, including 219 constrained fits.
+On readback the 163 separate faces retained A+ individually and covered
+88.68% of the seven selected nodes. This checks no joins between trims.
+
 ### Reusing the band solver's sparse matrix
 
 During band fitting, the rays outside the band change at each Newton

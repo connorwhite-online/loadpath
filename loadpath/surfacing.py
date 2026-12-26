@@ -35,6 +35,8 @@ does:
   and on a panel grid with an off-grid constraint in the final block;
 - `fit_scattered_panel`: the quintic height fit for unstructured points,
   checked on a rotated quadratic and Porsche roof and glass vertices.
+  Active height constraints checked against close and redundant rows,
+  a multiplier release and fresh QR on the joined Carrera panels.
   The extra trim energy for dense refits is checked on a polynomial
   graph and the disjoint Carrera trims. Reuse of uniform energy
   terms is checked against fresh products on mixed-size grids and
@@ -2720,17 +2722,38 @@ def _project_heights(h0, z, peak, evaluate, row, modes):
     """Constrain scalar heights in the fit metric. For h = h0 - modes @ d
     the excess penalised objective is proportional to d.T @ d. A signed
     row per active sample gives an exact linear constraint on d."""
-    from scipy.linalg import solve_triangular
+    from scipy.linalg import qr_insert
+    from scipy.linalg.lapack import dtrtrs
 
-    target = peak * (1 - np.sqrt(np.finfo(float).eps))
+    margin = np.sqrt(np.finfo(float).eps)
+    target = peak * (1 - margin)
     start = err = evaluate(h0) - z
     h = h0
     ids, rows, rhs = [], [], []
     weights = np.empty(0)
+    factors = None
+
+    def solve(q, r):
+        minimum = np.finfo(float).eps * len(h0) * np.abs(r).max()
+        if not np.min(np.abs(r.diagonal())) > minimum:
+            raise ValueError("cannot resolve dependent max_deviation constraints")
+        # Both solves use the same lower triangle. Avoid a second
+        # dispatch and copy of the active matrix for the transpose.
+        lower = np.asfortranarray(r.T)
+        y, info = dtrtrs(lower, rhs, lower=True)
+        candidate, status = dtrtrs(lower, y, lower=True, trans=1)
+        if info or status or not np.isfinite(candidate).all():
+            raise ValueError("cannot resolve max_deviation multipliers")
+        if candidate.min() < 0:
+            return candidate, None, None, None
+        heights = h0 - modes @ (q @ y)
+        errors = evaluate(heights) - z
+        return candidate, heights, errors, np.argmax(np.abs(errors))
+
     # A site can leave the active set as a neighbour becomes binding.
     # Bound the number of pivots by the number of samples.
+    i = np.argmax(np.abs(err))
     for _ in range(len(z) + 1):
-        i = np.argmax(np.abs(err))
         if abs(err[i]) <= peak:
             return h, np.sqrt(np.mean(err**2))
         if i in ids or len(ids) == len(h0):
@@ -2740,16 +2763,29 @@ def _project_heights(h0, z, peak, evaluate, row, modes):
         rows.append(sign * (row(i) @ modes))
         rhs.append(sign * start[i] - target)
         weights = np.append(weights, 0.)
+
+        # An added sample appends one column to the transposed system.
+        # Use the updated factors only to find a further violation. Resolve
+        # close columns, deletions and the final net by fresh Householder QR.
+        # Stop predicting if the new column loses the target margin.
+        if factors is not None and len(ids) < len(h0):
+            try:
+                factors = qr_insert(*factors, rows[-1], len(ids)-1, which="col",
+                                    rcond=margin)
+                candidate, trial, errors, j = solve(*factors)
+            except (ValueError, np.linalg.LinAlgError):
+                pass
+            else:
+                if trial is not None and abs(errors[j]) > peak and j not in ids:
+                    weights, h, err, i = candidate, trial, errors, j
+                    continue
+
         while ids:
             # QR avoids squaring the condition number for nearby samples.
-            q, r = np.linalg.qr(np.asarray(rows).T)
-            if np.min(np.abs(r.diagonal())) <= np.finfo(float).eps * len(h0) * np.abs(r).max():
-                raise ValueError("cannot resolve dependent max_deviation constraints")
-            y = solve_triangular(r.T, rhs, lower=True)
-            candidate = solve_triangular(r, y)
-            if candidate.min() >= 0:
+            factors = np.linalg.qr(np.asarray(rows).T)
+            candidate, h, err, i = solve(*factors)
+            if h is not None:
                 weights = candidate
-                h = h0 - modes @ (q @ y)
                 break
             # Only advance until the first active multiplier reaches zero.
             neg = np.flatnonzero(candidate < 0)
@@ -2760,7 +2796,6 @@ def _project_heights(h0, z, peak, evaluate, row, modes):
             del ids[drop], rows[drop], rhs[drop]
         else:
             break
-        err = evaluate(h) - z
     raise ValueError("could not resolve max_deviation with this panel net")
 
 

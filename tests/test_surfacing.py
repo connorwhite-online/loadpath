@@ -571,6 +571,61 @@ def test_scattered_refinements_hold_actual_error_and_preserve_the_parameter_plan
         next(S.scattered_refinements(P[::-1], base))
 
 
+def test_scattered_projection_drops_an_interior_multiplier_then_adds_a_contact():
+    # The first two samples pin the first two mode coordinates to 1 and .5.
+    # The third forces the second multiplier negative, releasing that sample.
+    # The resulting correction exposes the fourth, on the opposite side.
+    modes = np.array([[1., 0., 0., 0.], [0., 1., 0., 0.], [0., .5, .25, 0.], [0., 0., .5, 1.]])
+    target = 1 - np.sqrt(np.finfo(float).eps)
+    z = np.array([1 + target, .5 + target, .375 + target, -target])
+    h, rms = S._project_heights(np.zeros(4), z, 1., lambda p: p, np.eye(4).__getitem__, modes)
+    # Signed multipliers certify the minimum. Only the released sample
+    # has slack, and the modal displacement is the weighted sum of rows.
+    expected = modes @ (modes.T @ [1., 0., 1.25, -.125])
+    np.testing.assert_allclose(h, expected, rtol=0, atol=1e-14)
+    assert np.max(abs(h - z)) <= 1.
+    np.testing.assert_allclose(rms, np.sqrt(np.mean((expected - z)**2)), rtol=0, atol=1e-14)
+
+
+def test_scattered_projection_refreshes_the_last_qr_even_within_the_peak():
+    from scipy.linalg import qr_insert
+    from unittest.mock import patch
+
+    # A rounded update can leave every sample inside the cap but miss
+    # the actual target. Only the fresh solve should set the final net.
+    def rounded(*args, **kwargs):
+        q, r = qr_insert(*args, **kwargs)
+        return q, np.nextafter(r, 2*r)
+
+    z = np.array([4., 3., 2., 0.])
+    eye = np.eye(4)
+    with patch("scipy.linalg.qr_insert", side_effect=rounded) as update:
+        h, _ = S._project_heights(np.zeros(4), z, 1., lambda p: p, eye.__getitem__, eye)
+    assert update.call_count > 0
+    target = 1 - np.sqrt(np.finfo(float).eps)
+    np.testing.assert_array_equal(h, np.maximum(0., z - target))
+
+
+def test_scattered_projection_resolves_nearby_samples_and_rejects_conflicting_duplicates():
+    # The two rows differ even though their Gram determinant rounds to zero.
+    # Pinning the first height at 1 forces the second pole down to -4.
+    step = np.sqrt(np.finfo(float).eps) / 2
+    target = 1 - 2*step
+    rows = np.array([[1., 0.], [1-step, step]])
+    z = np.array([1 + target, 1 - 5*step - target])
+
+    def project():
+        return S._project_heights(np.zeros(2), z, 1., lambda p: rows @ p, rows.__getitem__, np.eye(2))
+
+    h, rms = project()
+    np.testing.assert_allclose(h, [1., -4.], rtol=0, atol=1e-14)
+    assert np.max(abs(rows @ h - z)) <= 1.
+    np.testing.assert_allclose(rms, target, rtol=0, atol=1e-14)
+    rows[1] = rows[0]
+    with np.testing.assert_raises_regex(ValueError, "dependent max_deviation"):
+        project()
+
+
 def test_scattered_projection_limits_a_local_bump_without_global_ripple():
     from unittest.mock import patch
     from loadpath import classa
