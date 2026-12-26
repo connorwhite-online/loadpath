@@ -10,7 +10,8 @@ on analytic scans and on the reopened joined Carrera windows. Checked
 the factored band systems and steps against explicit sparse products and solves,
 and the reversal repair and step length on a two-span crown and the
 uncut Carrera roof. Checked the constrained turn correction on a
-two-span crown and the joined Carrera windshield. Compared the
+two-span crown and the joined Carrera windshield, including reverse
+walks at intermediate station counts. Compared the
 polynomial trial screens with fresh OpenCascade faces on the same nets.
 """
 from functools import partial
@@ -362,43 +363,85 @@ def _repair_fraction(minimum, error, change, angles, rotation):
     return fraction
 
 
-def _correct_turns(surface, span, stations, tol, start, blocked, heights, evaluate, row, modes):
+def _correct_turns(surface_at, span, stations, tol, start, blocked, fallback, heights, evaluate, row, modes):
     """Nearest net to a rejected step in the same fit and jerk metric.
 
     At each bracketed leg, constrain the linearized angle to the smaller
-    of the turn threshold and its magnitude at the starting blend. These
-    local constraints only propose a step. Recheck the nonlinear walks.
+    of the turn threshold and its magnitude at the starting blend. Keep
+    the same objective and constraints when adding coarse turn witnesses.
     """
-    from . import highlight
+    from . import classa, highlight
+    from .panel import _GRADE_GRIDS
 
     transform = tol * np.eye(start.size)
     rows, targets = [], []
-    for axis in (stations, stations[::2]):
-        penalty = highlight._bracket_penalty(surface, span, (axis, axis), transform)
+
+    def include(surface, axes, point, sections):
+        penalty = highlight._bracket_penalty(surface, span, axes, transform)
         if penalty is None:
-            if not rows:
-                return None
-            continue
+            return
         P, a = penalty
         # The penalty divides angles by the threshold times sqrt(line count).
-        bound = np.minimum(1 / np.sqrt(len(axis)), abs(a + P @ (start - blocked)))
+        bound = np.minimum(1 / np.sqrt(sections), abs(a + P @ (start - point)))
         if not np.all(bound > 0) or sum(map(len, rows)) + len(P) > start.size:
-            return None
+            raise ValueError("cannot constrain the turn correction")
+        # Express every leg in the same displacement from the blocked net.
         rows.append(P / bound[:, None])
-        targets.append(-a / bound)
-    G = np.vstack(rows)
+        targets.append((P @ (point - blocked) - a) / bound)
 
-    def values(p):
-        return np.concatenate((evaluate(p), G @ p))
+    def project():
+        G = np.vstack(rows)
 
-    def constraint(i):
-        return row(i) if i < heights.size else G[i - heights.size]
+        def values(p):
+            return np.concatenate((evaluate(p), G @ p))
 
-    # Solve for a displacement so tiny angle bounds do not require
-    # subtracting two large normalized pole products.
-    rhs = np.concatenate([heights - evaluate(blocked), *targets])
-    shift, _ = sf._project_heights(np.zeros_like(blocked), rhs, 1., values, constraint, modes)
-    return blocked + shift
+        def constraint(i):
+            return row(i) if i < heights.size else G[i - heights.size]
+
+        rhs = np.concatenate([heights - evaluate(blocked), *targets])
+        shift, _ = sf._project_heights(np.zeros_like(blocked), rhs, 1., values, constraint, modes)
+        return blocked + shift
+
+    surface = surface_at(blocked)
+    include(surface, (stations, stations), blocked, len(stations))
+    if not rows:
+        return None
+    include(surface, (stations[::2], stations[::2]), blocked, len(stations[::2]))
+    point = project()
+
+    # A dense walk can step past a different pair of extrema than a
+    # coarse walk. Add witnesses once, within this correction trial.
+    surface = surface_at(point)
+    ev = classa._BSplineFace.from_surface(surface, cache_grid=True)
+    low, high = _GRADE_GRIDS
+    walks = [(np.linspace(0., 1., n),)*2 for n in range(low, high + 1)]
+    failed = [axes for axes in walks if not highlight._regular_span_combs(ev, axes, reverse=True)]
+    if not failed:
+        return point
+
+    count = len(rows)
+    extra = []
+    try:
+        for t, _ in failed:
+            # Densify only across the offending walk. The nonuniform
+            # transverse axis supplies sections, never a derivative leg.
+            across = np.union1d(t, stations)
+            for grid in ((t, across), (across, t)):
+                include(surface, grid, point, len(across))
+                extra.append(grid)
+        if len(rows) > count:
+            refined = project()
+            ev._replace_polynomial_poles(surface_at(refined).poles)
+            if all(highlight._regular_span_combs(ev, axes, reverse=True) for axes in walks + extra):
+                return refined
+    except (ValueError, np.linalg.LinAlgError):
+        pass
+    # Do not trade a clear return walk on the shorter step for a
+    # better fit when the extra constraints could not be satisfied.
+    ev._replace_polynomial_poles(fallback)
+    if any(highlight._regular_span_combs(ev, axes, reverse=True) for axes in failed):
+        return None
+    return point
 
 
 def _polish_blend(x, y, z, tol, layout, u, v, blend, offset, E, stats, *,
@@ -521,7 +564,7 @@ def _polish_blend(x, y, z, tol, layout, u, v, blend, offset, E, stats, *,
         if option is not None and clear(option[0], stations):
             poles, fit = option
             break
-        blocked = (trial, option[0]) if option is not None else None
+        blocked = trial if option is not None else None
         # Retry the jerk minimum before halving a rejected repair.
         fraction = minimum if fraction > minimum else fraction * .5
     else:
@@ -530,10 +573,12 @@ def _polish_blend(x, y, z, tol, layout, u, v, blend, offset, E, stats, *,
     # Spend at most one remaining trial recovering the last rejected
     # ordinary step. Preserve the shorter step on any failure.
     if penalty is None and blocked is not None and attempt + 1 < _POLISH_TRIALS:
-        rejected, rejected_poles = blocked
-        surface = layout.with_poles(rejected_poles)
+        def surface_at(p):
+            net = p.reshape(blend.shape)
+            return layout.with_poles(_height_poles(x, y, layout, tol * net, offset))
+
         try:
-            p = _correct_turns(surface, (np.ptp(x), np.ptp(y)), stations, tol, c, rejected,
+            p = _correct_turns(surface_at, (np.ptp(x), np.ptp(y)), stations, tol, c, blocked, poles,
                                z.ravel() / limit, evaluate, row, modes)
         except (ValueError, np.linalg.LinAlgError):
             p = None

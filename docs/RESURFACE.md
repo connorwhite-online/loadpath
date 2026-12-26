@@ -406,6 +406,51 @@ opposite-order pairs together within each run). Batch timing was
 variable. The separate three-run benchmark with one decode went from
 6.89 to 6.31 panels/s.
 
+### Checking shorter curvature walks during turn correction
+
+A dense walk can miss a turn counted at coarser spacing. For a blocked
+polish step, check the projected net in both directions on every square
+grid from 12 to 36 stations. At each failing density, keep the walk's
+spacing and add transverse sections from the 143-station grid. Linearize
+the newly exposed legs at the projection and solve once more with the
+original constraints, objective and pole-count limit on angle rows.
+Recheck the actual walks. If the extra solve cannot clear them, reject
+the first projection if it spoils a square that passed on the shorter
+step. The six-trial budget, individual ray bounds and A+ checks still
+apply. This additional fitting check leaves the public grade unchanged.
+
+Compare the joined polish command above with `b734bcd3`. Only the
+windshield changed. Failures fell from three to zero on the 39 square
+grids and from three to zero on the 50 crossed grids before splitting.
+For a separate check across the four reopened faces, place 512 sections
+per axis at the centres of equal intervals. Evaluate normal curvature
+and speed at every uniform walk size from 12 through 143, including
+the endpoints. Walk each section both ways with the bracketed turn
+check. Of 270,336 walks, 162 exceeded two turns before and none after.
+Of these, 67 were at 40, 42, 48 or 56 stations, outside the added sweep.
+This is a sampled result. All four joins retained A+ at 101, 211, 256,
+307 and 389 stations.
+
+For example, walk left to right at Z = 631.02 mm with 48 stations.
+Between stations 18 and 25 the curvature change times arc length fell
+from 1.014° to 0.978°, below the existing 1° threshold. The walk now
+counts one significant turn instead of three. Both curves still have
+small local extrema and the zebra images look very similar.
+
+On the independent 640 × 640 grid, windshield RMS error rose from
+0.20570 to 0.20583 mm. The p99 stayed at 0.4455 mm and 1,186 rays
+exceeded 0.5 mm in each version. The largest point displacement was
+0.00794 mm. The 48-light edge peak stayed at 155.42 µrad/mm² and
+integrated squared jerk rose 0.011%. The wiper control still failed.
+All five unpolished windows kept their geometry.
+
+In 48 alternating warm pairs on one logical CPU, median windshield
+projection time rose from 47.3 to 86.2 ms and the full windshield fit
+from 196 to 243 ms. Including one decode, five exports and routine
+checks, batch wall time rose from 901 to 937 ms (4.0% more, 95% bootstrap
+interval 0.4–7.1% resampling adjacent pairs of opposite order together
+within each of two runs).
+
 ### Reusing the band solver's sparse matrix
 
 During band fitting, the rays outside the band change at each Newton

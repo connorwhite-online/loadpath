@@ -2468,6 +2468,20 @@ def test_panel_polish_corrects_a_blocked_step_and_keeps_the_shorter_fallback():
     _, retained = panelfit._polish_blend(*args)
     assert retained["projectedFraction"] == .5 and "turnCorrection" not in retained
 
+    # The first correction on these asymmetric shoulders passes at
+    # 12, 36, 72 and 143 but adds a turn on the 29-station return.
+    # One scan permits a joint correction, the other needs the fallback.
+    shoulders = y**4 - .664*abs(y)**5 + .041*y**5
+    crown = -4*(x*x + y*y) + .5*x**4 + .2*x*y*y - .0582*y**3 + 1.0028*shoulders
+    for motion, fraction in ((.001, .5), (.0008, .25)):
+        args = problem(crown, crown + motion*(shoulders - .25*x**4))
+        face, fit = panelfit._polish_blend(*args)
+        assert fit["projectedFraction"] == fraction
+        assert bool(fit.get("turnCorrection")) == (fraction == .5)
+        ev = classa._face_eval(face)
+        for n in (*range(12, 37), 72, 143):
+            assert highlight._regular_span_combs(ev, (np.linspace(0, 1, n),)*2, reverse=True)
+
 
 def test_panel_polish_repairs_a_reversal_when_the_fit_direction_increases_jerk():
     from unittest.mock import patch
