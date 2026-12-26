@@ -156,6 +156,8 @@ Reusing grid basis rows on a fixed polynomial graph is checked against
 fresh OpenCascade faces on changing height nets and the Carrera trials.
 Paired basis reuse during backtracking is checked against fresh evaluators
 on moving polynomial nets and the disjoint Carrera trims.
+Dense basis rows share one span per site and are checked against SciPy
+identity splines at repeated knots, both limits and extrapolated sites.
 Local spline derivatives for paired probes are checked against the dense
 tensor evaluator on repeated knots, extrapolated points, periodic seams
 and reopened STEP faces. The quintic specialization is checked against
@@ -251,6 +253,24 @@ def _span_derivatives(t, p, x, W, order=None):
             carry = (x - lo) * value
         W[0, k] = carry
     return span - p
+
+
+@njit(cache=True, error_model="numpy")
+def _fill_basis_rows(knots, p, sites, W, rows):
+    """Scatter the active columns of an identity spline into zeroed dense rows."""
+    for i, x in enumerate(sites):
+        if not np.isfinite(x):
+            return False
+        start = _span_derivatives(knots, p, x, W)
+        for a in range(min(p + 1, W.shape[0])):
+            for j in range(p + 1):
+                value = W[a, j]
+                # A nonfinite term can affect even zero coefficients in
+                # SciPy's dot product. Leave that case to SciPy.
+                if not np.isfinite(value):
+                    return False
+                rows[a, i, start + j] = 0. + value  # match the sum's signed zero
+    return True
 
 
 @njit(cache=True, fastmath={"contract"})
@@ -445,7 +465,16 @@ class _BSplineFace:
             key = basis, order, t.tobytes()
             if key in self._grid_rows:
                 return self._grid_rows[key]
-        rows = [basis(t, a) if a <= basis.k else np.zeros((len(t), n)) for a in range(order + 1)]
+        # Both splines have identity coefficients. Find each span once
+        # for all orders and leave columns outside its support at zero.
+        rows = None
+        if self._end_spans and t.ndim == 1 and hasattr(_fill_basis_rows, "py_func"):
+            work = np.empty((order + 1, basis.k + 1))
+            dense = np.zeros((order + 1, len(t), n))
+            if _fill_basis_rows(basis.t, basis.k, t, work, dense):
+                rows = list(dense)
+        if rows is None:
+            rows = [basis(t, a) if a <= basis.k else np.zeros((len(t), n)) for a in range(order + 1)]
         if cache and self._grid_bytes + size <= limit:
             self._grid_rows[key] = rows
             self._grid_bytes += size

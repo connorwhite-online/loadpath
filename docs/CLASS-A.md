@@ -2895,6 +2895,35 @@ The separate full searches took 208.68 vs 352.22 CPU seconds under
 different processor loads. Those runs do not establish an end-to-end
 speedup.
 
+### Evaluating dense spline rows for curvature checks
+
+On a tensor grid or a small batch of paired sites, find the knot
+span once per coordinate and compute all requested basis derivatives
+together. The coefficient matrix is the identity, so only the active
+columns need writing. The side of a repeated knot is still chosen
+before lookup. Empty outer spans, nonfinite sites or values and
+runs without JIT compilation keep the SciPy evaluation.
+
+Against `2711c218`, replaying 8,756 dense basis requests from the 163
+fixed Carrera cuts took 0.761 → 0.335 CPU seconds. Evaluating positions
+and all partials through order three at 358,052 sites on the reopened
+faces took 2.666 → 2.148 seconds, excluding STEP import and setup.
+Both comparisons use medians of ten alternating warm pairs on one
+logical CPU. All returned values matched byte for byte.
+
+With an empty compiler cache, the first 72 × 72 derivative grid took
+0.0236 → 3.699 CPU seconds (four fresh processes per version).
+Fairing all cuts took 18.27 → 19.15 seconds in separate workers
+(six pairs) and 18.87 → 18.62 seconds alternating within each cut
+(four pairs). Full builds took 90.37 → 110.91 CPU seconds on
+`2711c218` and 102.08 → 91.97 after integrating `f0dd028e`. These
+single runs under different loads give no reliable full-build trend.
+
+The STEP geometry and four zebra views were identical. The same 97
+fairings passed. All 163 open faces retained A+ individually, with
+zero graded joins. The separate windows retained A+ on 24 Carrera
+and eight synthetic joins at six sampling densities.
+
 ### Redistributing poles on dense trims
 
 Against `668394c2`, the directional refit kept all 67 earlier improvements

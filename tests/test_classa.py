@@ -785,6 +785,19 @@ def test_local_span_search_includes_both_outer_spans_and_repeated_knots():
                 np.testing.assert_array_equal(partial, rows[:order + 1])
 
 
+def test_dense_basis_rows_match_scipy_on_both_sides_and_outside_the_chart():
+    knots = np.r_[[0.]*6, .13, [.6]*5, [1.]*6]
+    ev = C._BSplineFace.from_surface(SU.Surface(np.zeros((12, 4, 3)), 5, 2, uknots=knots))
+    sites = np.array([1., .6, -.02, .13, 1.04, np.nextafter(.6, 0.), 0., .23])
+    for basis in (ev._Bu, ev._Bv):
+        for order in range(4):
+            for t in (sites, np.r_[sites, np.nan]):
+                rows = ev._basis_rows(basis, t, order, 0)
+                for a in range(order + 1):
+                    expected = basis(t, a) if a <= basis.k else np.zeros_like(rows[0])
+                    np.testing.assert_array_equal(rows[a], expected)
+
+
 def test_grid_basis_reuse_respects_sides_orders_and_the_shared_byte_limit():
     from unittest.mock import patch
 
@@ -827,7 +840,9 @@ def test_paired_rows_survive_pole_changes_but_not_changes_of_site_or_side():
     fresh = C._BSplineFace.from_surface(panel(moved))
     for order in (0, 1, 3):
         expected = fresh.derivs(uv, order=order)
-        with patch.object(BSpline, "__call__", side_effect=AssertionError("repeated basis evaluation")):
+        repeated = AssertionError("repeated basis evaluation")
+        with (patch.object(BSpline, "__call__", side_effect=repeated),
+              patch.object(C, "_fill_basis_rows", side_effect=repeated, py_func=True)):
             got = trial.derivs(uv, order=order)
         for k in expected:
             np.testing.assert_array_equal(got[k], expected[k])
@@ -862,7 +877,11 @@ def test_paired_spline_derivatives_match_dense_at_knots_and_periodic_seams():
                     SU.Surface(poles, 3, 2, False, True, uknots=knots, weights=weights),
                     SU.Surface(poles, 1, 2, True, False, weights=weights)):
         ev = C._BSplineFace.from_surface(surface)
-        ref = ev.derivs(uv, left)
+        # Keep the reference independent of both uses of _span_derivatives.
+        with patch.object(ev, "_end_spans", False):
+            ref = ev.derivs(uv, left)
+        for k, values in ev.derivs(uv, left).items():
+            np.testing.assert_array_equal(values, ref[k])
         # Force the large-batch path on a small set of edge cases.
         with patch.object(SU, "_BASIS_CACHE_MAX_ENTRY", 0):
             for order in range(4):
@@ -1698,6 +1717,7 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_regular_comb_grid_defers_uncertain_speeds_and_poles,
          test_collapsed_rational_sphere_has_a_flat_comb_to_its_pole, test_partial_derivatives_for_deviations_and_reflections, test_a_periodic_seam_is_not_an_open_edge, test_closed_face_grades_both_sides_of_its_step_seam,
          test_local_span_search_includes_both_outer_spans_and_repeated_knots,
+         test_dense_basis_rows_match_scipy_on_both_sides_and_outside_the_chart,
          test_grid_basis_reuse_respects_sides_orders_and_the_shared_byte_limit,
          test_paired_rows_survive_pole_changes_but_not_changes_of_site_or_side,
          test_paired_spline_derivatives_match_dense_at_knots_and_periodic_seams,
