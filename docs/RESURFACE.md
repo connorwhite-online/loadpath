@@ -54,6 +54,30 @@ checks fell from 743 to 648 ms (12.8% less, 95% bootstrap interval
 STEP data sections and four zebra images were identical. Reusing an
 already loaded mesh skips this work.
 
+The loader now counts vertices and triangles per instance before
+allocating the final arrays. It transforms one instance at a time and
+offsets the face indices directly into their destination. The offset
+includes unused vertices and repeated references to the same mesh.
+
+Against `a538d3ec` on the same GLB, the 45 instances matched both
+the previous loader and `scene.to_mesh()` in coordinates, indices and
+metadata. The five joined STEP data sections and four zebra views were
+byte-identical. Positions and normals matched at 640 × 640 independent
+cell centres per reopened window. The wiper control still failed.
+
+Across 48 alternating warm pairs on one logical CPU with one BLAS
+thread, median placement time after decoding fell from 17.83 to
+12.54 ms (29.6% less, 95% bootstrap interval 25.5–33.3% less as above).
+In eight separate alternating pairs, median peak allocations traced by
+`tracemalloc` fell from 49.8 to 27.5 MiB for placement and from 82.0
+to 59.7 MiB for the entire file load. These include the output arrays
+and exclude allocations invisible to Python's tracer.
+
+Including decoding, median load time was 183 → 179 ms. The five-window
+`--joined --polish` batch with one load took 684 → 682 ms (interval
+−2.9% to +3.9%). The separate three-trial benchmark gave 7.47 → 6.96
+panels/s with reuse. Only the placement stage showed a clear time gain.
+
 On the rectangular sampling grid the fitter projects each triangle onto
 the view plane, tests the grid points in its bounding box, and takes
 the nearest hit across both windings. This avoids building a ray index
@@ -406,6 +430,142 @@ opposite-order pairs together within each run). Batch timing was
 variable. The separate three-run benchmark with one decode went from
 6.89 to 6.31 panels/s.
 
+### Checking shorter curvature walks during turn correction
+
+A dense walk can miss a turn counted at coarser spacing. For a blocked
+polish step, check the projected net in both directions on every square
+grid from 12 to 36 stations. At each failing density, keep the walk's
+spacing and add transverse sections from the 143-station grid. Linearize
+the newly exposed legs at the projection and solve once more with the
+original constraints, objective and pole-count limit on angle rows.
+Recheck the actual walks. If the extra solve cannot clear them, reject
+the first projection if it spoils a square that passed on the shorter
+step. The six-trial budget, individual ray bounds and A+ checks still
+apply. This additional fitting check leaves the public grade unchanged.
+
+Compare the joined polish command above with `b734bcd3`. Only the
+windshield changed. Failures fell from three to zero on the 39 square
+grids and from three to zero on the 50 crossed grids before splitting.
+For a separate check across the four reopened faces, place 512 sections
+per axis at the centres of equal intervals. Evaluate normal curvature
+and speed at every uniform walk size from 12 through 143, including
+the endpoints. Walk each section both ways with the bracketed turn
+check. Of 270,336 walks, 162 exceeded two turns before and none after.
+Of these, 67 were at 40, 42, 48 or 56 stations, outside the added sweep.
+This is a sampled result. All four joins retained A+ at 101, 211, 256,
+307 and 389 stations.
+
+For example, walk left to right at Z = 631.02 mm with 48 stations.
+Between stations 18 and 25 the curvature change times arc length fell
+from 1.014° to 0.978°, below the existing 1° threshold. The walk now
+counts one significant turn instead of three. Both curves still have
+small local extrema and the zebra images look very similar.
+
+On the independent 640 × 640 grid, windshield RMS error rose from
+0.20570 to 0.20583 mm. The p99 stayed at 0.4455 mm and 1,186 rays
+exceeded 0.5 mm in each version. The largest point displacement was
+0.00794 mm. The 48-light edge peak stayed at 155.42 µrad/mm² and
+integrated squared jerk rose 0.011%. The wiper control still failed.
+All five unpolished windows kept their geometry.
+
+In 48 alternating warm pairs on one logical CPU, median windshield
+projection time rose from 47.3 to 86.2 ms and the full windshield fit
+from 196 to 243 ms. Including one decode, five exports and routine
+checks, batch wall time rose from 901 to 937 ms (4.0% more, 95% bootstrap
+interval 0.4–7.1% resampling adjacent pairs of opposite order together
+within each of two runs).
+
+### Reusing spline rows during turn correction
+
+The polish trials share a clamped polynomial basis. Keep its bounded
+row cache through the turn correction, resetting the local origin and
+poles at each step. For the angle gradients, use the cached uniform
+quintic basis only when both knot vectors match exactly. The open walks
+can skip closure positions and reject singular grids directly. Full
+grades still check closure and handle collapsed poles.
+
+Against `52c30404`, the joined polish command gave identical derivatives
+for both combs at all 248,223 windshield trial sites across 71 grids.
+All 74 penalty rows and angles matched. The five STEP data sections,
+zebras and deviation maps matched byte for byte. On reopening, positions
+and normals matched at 640 × 640 independent cell centres per window.
+No windshield walk exceeded the turn limit in the 270,336 checks above.
+The hood with wipers still failed the distance check.
+
+In 48 alternating warm pairs on one logical CPU, median windshield
+projection time including combs fell from 74.2 to 63.5 ms (46 pairs
+faster, 95% bootstrap interval 11.1–17.8% less time). The full fit
+took 183.7 → 180.1 ms. Five windows with one decode, export and routine
+checks took 735 → 727 ms. Both wider intervals included zero change
+(−7.5% to +2.1% and −4.4% to +2.3%, respectively, resampling adjacent
+opposite-order pairs within each run). The separate three-run benchmark
+with one decode slowed from 6.20 to 5.26 panels/s.
+
+### Updating the active constraints in a height projection
+
+Each new sample at the height limit adds one column to the transposed
+constraint matrix. Update its QR factors to predict the next violation.
+If the new column is nearly dependent, a multiplier turns negative or
+the prediction finds no new violation, factor all active rows afresh.
+The final net still needs a fresh Householder solve, nonnegative
+multipliers and a check of every sample. A free net still needs no QR.
+
+Compare the joined polish command above with `5ce66011`. On the three
+windshield systems the solver made 84 column updates and 18 full
+factorizations, down from 95 full factorizations. The sample order,
+height vectors and RMS values matched exactly. All five STEP data
+sections, zebra renders and deviation maps matched byte for byte.
+At 640 × 640 independent cell centres the reopened windshield kept
+0.44551 mm p99 and 0.68949 mm peak deviation. No sampled walk exceeded
+the turn limit in the 270,336 checks above. The wiper control still
+failed the distance check.
+
+In 48 alternating warm pairs on one logical CPU the three solves
+together took 19.87 → 13.85 ms (median, 95% bootstrap interval
+25.2–36.4% less time). Including projection setup and curvature checks,
+time fell from 68.46 to 59.51 ms (8.2–17.0% less). The full windshield
+fit took 186.7 → 180.7 ms and the five-window batch with one decode,
+export and routine checks took 770 → 733 ms. Those two intervals
+included zero change (−7.7% to +1.9% and −8.1% to +0.3%, resampling
+adjacent pairs of opposite order within each run).
+
+The disjoint `--reselect --fair` trim search in [CLASS-A.md](CLASS-A.md)
+also uses this solver. Replaying all 229 calls with the previous solver
+gave identical heights and RMS values, including 219 constrained fits.
+On readback the 163 separate faces retained A+ individually and covered
+88.68% of the seven selected nodes. This checks no joins between trims.
+
+### Combining the sparse fairness terms
+
+A polynomial surface's jerk matrix adds four weighted tensor products.
+For each axis, take the union of the nonzero pole pairs across derivative
+orders. Form the products on those pairs, preserving the multiplication
+and summation order, then build one sparse matrix and remove exact zeros.
+Use this path only when a full double-precision matrix would fit the
+2 MiB basis limit. Rational surfaces keep their coupled quadrature.
+
+Against `f2632a2d`, all ten matrices in the joined polish command matched
+in values and sparse indices. The five STEP data sections and four zebra
+views matched byte for byte. Positions and normals on the reopened faces
+matched on an independent 640 × 640 grid of cell centres per window.
+The wiper control still failed the distance check.
+
+In 48 alternating warm pairs on one logical CPU with one BLAS thread,
+median assembly time fell from 10.61 to 2.37 ms (77.6% less, 95% paired
+bootstrap interval 76.7–80.0% less). The full batch with one decode,
+export and checks took 677 → 686 ms (interval −2.7% to +6.5%). The
+separate three-trial benchmark with one decode gave 7.10 → 5.90 panels/s.
+These results do not establish a speedup for the full batch.
+
+The four open patches from the [Class A benchmark](CLASS-A.md#porsche-panel-benchmark)
+also exercise this calculation through `surfaceedit.fair`. Reopen each
+`*-after.step`, hold G2 edge rows and set `max_move` to that patch's
+training `fitRMS` in mm. In 48 warm pairs the four edits together took
+65.8 → 61.5 ms (6.5% less, interval 3.8–9.7% less), excluding I/O and
+grading. Both revisions gave identical edited poles, A+ at grid 36 after
+export and the same errors on 7,008 unseen sites per patch. The edit
+itself raised RMS on the hood from 0.223 to 0.243 mm in both versions.
+
 ### Reusing the band solver's sparse matrix
 
 During band fitting, the rays outside the band change at each Newton
@@ -491,6 +651,56 @@ time. The separate three-trial benchmark runs gave lower throughput
 with one decode (6.14 → 5.53 panels/s). The median uncached compile
 and first call of the assembly kernel alone rose from 200 to 325 ms
 over six pairs, so short runs can take longer.
+
+### Assembling the quintic band in contiguous groups
+
+A full quintic row along V contributes six consecutive weights for each
+U weight. Update those groups together in the lower triangle, keeping
+the same ray order. Check the column span first. Short or gapped rows
+still use individual indices. Gather the active products into the sparse
+matrix while checking for exact cancellations, then pack the permuted
+band directly. The memory limit and full residual check are unchanged.
+
+Against `fb361b6f` on the joined polish command, all 206 Newton matrices,
+right-hand sides and steps matched byte for byte across seven layouts.
+So did the five STEP data sections and four zebra views. Reopened
+positions and normals matched at 640 × 640 independent cell centres
+per window. The windshield p99 stayed at 0.44551 mm with 1,186 of
+409,600 rays above 0.5 mm. The wiper control still failed.
+
+In 48 alternating warm pairs on one logical CPU with one BLAS thread,
+the seven band fits went from 94.7 to 77.8 ms (median, 17.8% less,
+95% paired bootstrap interval 15.2–20.2% less). The five fit stages
+together took 334 → 317 ms. With one decode, STEP export and routine
+checks, the batch took 736 → 717 ms (interval −6.5% to +2.4%). The
+separate three-trial benchmark with one decode fell from 7.87 to 6.79
+panels/s. End-to-end speed remains uncertain. With JIT caching disabled
+and fresh compilation of the band kernels in eight alternating pairs,
+the first seven fits took 457 → 817 ms after library warmup.
+
+### Scoring trial heights in one grid
+
+The Newton solve consumes the current excesses before the line search.
+Each trial can therefore write its predicted heights into the same grid
+and replace them with signed distances outside the band in one pass.
+The compiled path keeps the two matrix products and both dot products
+in the original order. It uses the existing size limit for factored
+double-precision fits. The NumPy calculation remains available without
+JIT and under strict floating-point error handling.
+
+On the five Carrera windows with `--joined --polish`, all 695 trial
+scores and excess vectors matched `7ee4eadc` exactly, including rejected
+trials. All 206 Newton steps, seven height nets, five STEP data sections
+and four zebra images matched. The wiper control still failed.
+
+Across 48 alternating warm pairs on one logical CPU with one BLAS
+thread, replaying the same 695 trials took 16.58 → 13.35 ms (median,
+19.5% less, 95% paired bootstrap interval 13.8–24.4% less). The seven
+complete band fits took 79.1 → 75.5 ms (interval −8.6% to +0.7%).
+Including one decode, STEP export and checks, the batch took 736 →
+728 ms (interval −6.9% to +4.8%). Only scoring showed a clear time
+gain. With caching disabled and fresh compilation after library warmup,
+the first seven fits took 803 → 997 ms over eight alternating pairs.
 
 ### Reusing geometry on STEP readback
 

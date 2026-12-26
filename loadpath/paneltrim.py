@@ -5,6 +5,8 @@ Use the normal of the area-weighted quadratic crown (the zero-jerk limit)
 to separate these returns from the visible panel. Checked on a perforated
 sheet, a half-cylinder and PlayCanvas Carrera bodywork. Cross-component
 selection is checked on sheets touching at a point or a welded crease.
+Blocked cone scores are checked against individual views at threshold
+ties and against the ordered proposals on the Carrera sheets.
 The area bound for keeping staged fits is checked against exhaustive
 choices on overlapping strips and the disjoint Carrera STEP export.
 Fixed-cut fairing with bisection, trisection and pole redistribution
@@ -19,11 +21,19 @@ on a single span is checked on a crown and a reopened Carrera trim.
 Normal-section gradients on sparse graphs are checked against direct
 section measurements and a reopened Carrera strip.
 Reflection gradients on dense grids are checked against surface
-derivatives, a tapered crown and reopened Carrera trims. Batched
-light energies and their complex steps are checked against separate
-lights on sloped graphs and the dense Carrera retries. Shorter
+derivatives, a tapered crown and reopened Carrera trims, including
+fits at the vertex RMS limit. The slope-weighted stripe retry is
+checked on the same grid against reopened Carrera trims. Separate
+curvature-rate components are checked against moving normal sections
+and the reopened disjoint Carrera panels.
+Batched light energies and their
+complex steps are checked against separate lights on sloped graphs
+and the dense Carrera retries. Shorter
 steps along the same direction are checked on a tapered crown and
-reopened Carrera trims.
+reopened Carrera trims. Batched section rates are checked against
+separate directions at vertices and edge midpoints. The compiled
+section terms are checked against classa.local on skew charts,
+tapered crowns and all disjoint Carrera fairing trials.
 A crown with a ripple between rows checks the edge-midpoint screen.
 Screening local errors before the combs reproduced the original
 fits and STEP geometry on all 163 disjoint Carrera cuts.
@@ -35,6 +45,8 @@ Trying the last failed grid first is checked against fresh screens
 on changing height nets and the six Carrera windows.
 All distances are in source units.
 """
+from functools import lru_cache
+
 import numpy as np
 from numba import njit
 
@@ -431,6 +443,34 @@ def _cone_adjacency(adjacency, count):
     return offsets, neighbours
 
 
+@lru_cache(maxsize=2)
+def _cone_directions(level):
+    """Only the two unit spheres are shared. Each sheet has its own frame."""
+    import trimesh
+
+    directions = np.array(trimesh.creation.icosphere(subdivisions=level).vertices)
+    directions.flags.writeable = False
+    return directions
+
+
+def _cone_scores(normals, area, views, limits):
+    """Sum face areas in mesh order, including for nearly tied views."""
+    from .surfacing import _BASIS_CACHE_MAX_ENTRY
+
+    scores = np.zeros((len(limits), len(views)))
+    widest = limits.min()
+    block = max(1, _BASIS_CACHE_MAX_ENTRY // (len(normals) * normals.itemsize))
+    for start in range(0, len(views), block):
+        # Keep one column per product. A wide matrix multiply can round
+        # across a cone boundary and disagree with the selected view.
+        dots = (normals @ views[start:start+block, :, None])[..., 0]
+        empty = dots.max(axis=1) <= widest
+        for i in np.flatnonzero(~empty):
+            scores[:, start+i] = [area[dots[i] > threshold].sum() for threshold in limits]
+        del dots
+    return scores
+
+
 def _cones(mesh, min_area, angles, trim_spurs, level):
     """Propose local height fields on a sheet which turns through a fold.
 
@@ -440,8 +480,6 @@ def _cones(mesh, min_area, angles, trim_spurs, level):
     view sphere in the principal frame so rotating the part rotates the
     views (assuming distinct principal moments).
     """
-    import trimesh
-
     incidence = mesh.faces_sparse.astype(float).tocsr()
 
     def unit(v):
@@ -449,21 +487,15 @@ def _cones(mesh, min_area, angles, trim_spurs, level):
         return v / np.where(length > 0, length, 1.)
 
     normals = unit(incidence.T @ unit(incidence @ mesh.triangles_cross))
-    area = mesh.area_faces
+    area = np.asarray(mesh.area_faces)
     _, frame = _frame(mesh)
     # At subdivision 2 there are 162 views, about one per 10-degree
     # spherical cap. The next subdivision halves the angular spacing.
-    views = trimesh.creation.icosphere(subdivisions=level).vertices @ frame
+    views = _cone_directions(level) @ frame
     limits = np.cos(np.radians(angles))
     if not len(limits):
         return
-    widest = limits.min()
-    scores = np.zeros((len(limits), len(views)))
-    for j, view in enumerate(views):
-        dot = normals @ view
-        if dot.max() <= widest:  # no faces even in the widest cone
-            continue
-        scores[:, j] = [area[dot > threshold].sum() for threshold in limits]
+    scores = _cone_scores(normals, area, views, limits)
 
     offsets, neighbours = _cone_adjacency(mesh.face_adjacency, len(area))
     ids = np.arange(len(area))
@@ -703,13 +735,81 @@ def _section_variation(face, uv):
     return _section_rates(classa._face_eval(face).derivs(uv, order=3))
 
 
-def _section_rates(d):
-    from . import classa
+@njit(cache=True, error_model="numpy")
+def _section_terms(su, sv, suu, suv, svv):
+    """First and last terms of classa.local's k3 on four sections per site.
 
-    n = classa._unit(np.cross(d[1, 0], d[0, 1]))
-    u = classa._unit(d[1, 0])
-    v = np.cross(n, u)
-    return np.mean([classa.local(d, n, t)["k3"]**2 for t in (u, u + v, v, v - u)], axis=0)
+    Keep the reciprocal frame for skew charts and the projection of each
+    tangent into the plane. Only k3 is needed, so omit the TT curvature.
+    """
+    def dot(a, b):
+        return a[0]*b[0] + a[1]*b[1] + a[2]*b[2]
+
+    def cross(a, b):
+        return a[1]*b[2] - a[2]*b[1], a[2]*b[0] - a[0]*b[2], a[0]*b[1] - a[1]*b[0]
+
+    def unit(a):
+        length = max(np.sqrt(dot(a, a)), 1e-300)
+        return a[0]/length, a[1]/length, a[2]/length
+
+    normal = np.empty((len(su), 3))
+    x, y, first, last = np.empty((4, 4, len(su)))
+    hdd, htd = np.empty(3), np.empty(3)
+    for i in range(len(su)):
+        area = cross(su[i], sv[i])
+        n = unit(area)
+        normal[i, 0], normal[i, 1], normal[i, 2] = n
+        g = max(dot(area, area), 1e-300)
+        r = area[0]/g, area[1]/g, area[2]/g
+        du, dv = cross(sv[i], r), cross(r, su[i])
+        u = unit(su[i])
+        v = cross(n, u)
+        plus = u[0]+v[0], u[1]+v[1], u[2]+v[2]
+        minus = v[0]-u[0], v[1]-u[1], v[2]-u[2]
+        for j, t in enumerate((u, plus, v, minus)):
+            s = dot(t, n)
+            T = unit((t[0]-s*n[0], t[1]-s*n[1], t[2]-s*n[2]))
+            d = cross(n, T)
+            p, q = dot(du, T), dot(dv, T)
+            a, b = dot(du, d), dot(dv, d)
+            x[j, i], y[j, i] = a, b
+            for k in range(3):
+                hdd[k] = suu[i, k]*(a*a) + suv[i, k]*(a*b + b*a) + svv[i, k]*(b*b)
+                htd[k] = suu[i, k]*(p*a) + suv[i, k]*(p*b + q*a) + svv[i, k]*(q*b)
+            first[j, i] = 3. * (-dot(hdd, T)) * dot(htd, n)
+            last[j, i] = 3. * dot(hdd, n) * dot(hdd, d)
+    return normal, x, y, first, last
+
+
+def _section_rates(d):
+    from . import classa, surfacing
+
+    # Share the reciprocal frame without changing the four projections
+    # or their reduction order. Budget the input and normalized tangents,
+    # cross direction, second derivative, four parameters and four rates.
+    out = np.empty(len(d[1, 0]))
+    block = surfacing._probe_block_size(4 * (4*3 + 4 + 4) * out.itemsize)
+    compiled = (hasattr(_section_terms, "py_func") and np.geterr()["under"] == "ignore"
+                and set(np.geterr().values()) <= {"warn", "ignore"}
+                and all(a.shape == (len(out), 3) and a.dtype == np.float64 and a.flags.c_contiguous
+                        for a in d.values()))
+    for sl in surfacing._probe_blocks(len(out), block):
+        D = {k: a[sl] for k, a in d.items()}
+        if compiled:
+            n, x, y, first, last = _section_terms(D[1, 0], D[0, 1], D[2, 0], D[1, 1], D[0, 2])
+            # Keep the NumPy cubes in _T3. Compiled integer powers can
+            # round differently, enough to change a near-tie in fairing.
+            k3 = first + classa._dot(classa._T3(D, (x, y)), n) - last
+            if np.isfinite(k3).all():
+                out[sl] = np.mean(k3**2, axis=0)
+                continue
+        n = classa._unit(np.cross(D[1, 0], D[0, 1]))
+        u = classa._unit(D[1, 0])
+        v = np.cross(n, u)
+        directions = np.stack((u, u + v, v, v - u))
+        k3 = classa.local(D, n, directions)["k3"]
+        out[sl] = np.mean(k3**2, axis=0)
+    return out
 
 
 def _front_reflections(evaluator, uv, view):
@@ -764,6 +864,15 @@ def _facet_normals(panel, axes):
     return normals
 
 
+def _slope_weights(panel, rms, angles, count):
+    """Express area-weighted slope residuals in squared position units."""
+    area = panel.area_faces / panel.area
+    variance = area @ np.radians(angles)**2
+    if not variance > 0:
+        raise ValueError("no normal refit needed")
+    return count * rms**2 / variance * area
+
+
 def _normal_fit_poles(panel, target, rms, angles, *, retry_spans=0):
     """Refit graph heights using facet normals as well as vertex positions.
 
@@ -780,11 +889,11 @@ def _normal_fit_poles(panel, target, rms, angles, *, retry_spans=0):
     from . import surfacing as S
 
     centre, axes, _, _, sx, sy, penalty = target._scattered
-    area = panel.area_faces / panel.area
-    variance = area @ np.radians(angles)**2
-    if penalty is None or not variance > 0:
+    if penalty is None:
         raise ValueError("no normal refit needed")
     p, uv = panel.vertices, target.sample_uv
+    count = len(panel.faces) if retry_spans > 1 else len(p)
+    w = _slope_weights(panel, rms, angles, count)
     nu, nv = target.poles.shape[:2]
     A = penalty * S._energy(nu, nv, 5, 5, False, False, "jerk", sx, sy, dense=True)
     if retry_spans:
@@ -800,8 +909,6 @@ def _normal_fit_poles(panel, target, rms, angles, *, retry_spans=0):
 
     normals = _facet_normals(panel, axes)
     sites = uv[panel.faces].mean(axis=1)
-    count = len(sites) if retry_spans > 1 else len(p)
-    w = count * rms**2 / variance * area
     for sl in S._probe_blocks(len(sites), block):
         for i, span in enumerate((sx, sy)):
             G = _quintic_rows(nu, nv, sites[sl], 1-i, i)
@@ -866,12 +973,20 @@ def _graph_stripe_energy(jet):
     return out
 
 
-def _stripe_gradients(jet, weights, rows, count):
-    """Gradients of the integrated and worst vertex energy for each light."""
+def _graph_rate_squares(jet):
+    """Squares of the four independent curvature-rate tensor components."""
+    from . import fairfit
+
+    _, frame = fairfit._graph_terms(jet, 1., frame=True)
+    return frame[0]**2
+
+
+def _field_gradients(energy, jet, weights, rows, count):
+    """Gradients of the sum and peak of each column of a graph energy."""
     from . import fairfit, highlight
 
-    peak = _graph_stripe_energy(jet).argmax(axis=0)
-    partials = highlight._partials(_graph_stripe_energy, jet)
+    peak = energy(jet).argmax(axis=0)
+    partials = highlight._partials(energy, jet)
     total = np.zeros((len(peak), count))
     worst = np.zeros_like(total)
     for i, k in enumerate(fairfit._DERIVS):
@@ -881,13 +996,21 @@ def _stripe_gradients(jet, weights, rows, count):
     return total, worst
 
 
-def _balanced_trim_poles(panel, surface, target, angles, *, sections=False, stripes=False):
-    """One common descent step in the shared quintic basis.
+def _stripe_gradients(jet, weights, rows, count):
+    """Gradients of the integrated and worst vertex energy for each light."""
+    return _field_gradients(_graph_stripe_energy, jet, weights, rows, count)
+
+
+def _balanced_trim_poles(panel, surface, target, angles, *, sections=False, stripes=False,
+                         component_retry=False):
+    """Yield common descent steps in the shared quintic basis.
 
     Stay in the original graph. The jerk term from the position fit
     regularizes directions invisible at the vertices. In addition to
-    normal sections, a peak-limited fit can target the reflected field
-    directly. The independent geometry checks decide acceptance.
+    normal sections, a dense fit can target the reflected field
+    directly. With component_retry, a final stripe direction also
+    accounts for each component of the curvature-rate tensor.
+    The independent geometry checks decide acceptance.
     """
     from . import fairfit, highlight, surfacing as S
 
@@ -940,12 +1063,15 @@ def _balanced_trim_poles(panel, surface, target, angles, *, sections=False, stri
     gradients.extend(((weights * e) @ R, (w * d) @ F, d[j] * F[j]))
 
     stripe_rows = ()
+    rate_sites = []
     for q, area_weights in ((uv, weights), (mid, None)):
         M = np.zeros((len(q), len(h)))
         if sections or stripes:
             # Include the change of tangent frame with slope. Rebuild
             # one derivative matrix at a time to keep the same budget.
             jet = np.column_stack([rows(q, *k) @ h for k in fairfit._DERIVS])
+            if stripes and component_retry:
+                rate_sites.append((q, jet))
             if stripes and area_weights is not None:
                 # Only differentiate forward reflections. A ray parallel
                 # to a light has undefined phase.
@@ -968,20 +1094,49 @@ def _balanced_trim_poles(panel, surface, target, angles, *, sections=False, stri
 
     for group in stripe_rows:
         gradients.extend(group)
+    gradients = np.asarray(gradients)
     metric = R.T @ R + penalty * S._energy(nu, nv, 5, 5, False, False, "jerk", sx, sy, dense=True)
-    try:
-        L = np.linalg.cholesky(metric)
-    except np.linalg.LinAlgError:
-        return
-    direction = highlight._common_descent(L, np.asarray(gradients))
-    if direction is None:
-        return
-    # Stop at the minimum of the vertex RMS along the descent ray.
-    shift = R @ direction
-    if not (shift @ shift > 0 and e @ shift < 0):
-        return
-    step = -(e @ shift) / (shift @ shift)
-    return surface.poles + (step * direction).reshape(nu, nv, 1) * axes[2]
+
+    def proposal(L, gradients):
+        direction = highlight._common_descent(L, gradients)
+        if direction is None:
+            return
+        # Stop at the minimum of the vertex RMS along the descent ray.
+        shift = R @ direction
+        if not (shift @ shift > 0 and e @ shift < 0):
+            return
+        step = -(e @ shift) / (shift @ shift)
+        return surface.poles + (step * direction).reshape(nu, nv, 1) * axes[2]
+
+    for use_slopes in ((False, True) if stripes else (False,)):
+        if use_slopes:
+            # Height changes can be small at vertices yet tilt the graph
+            # between them. Penalize changes to both tangent residuals
+            # in the units of the multi-span normal fit. Keep the same
+            # gradients and start again from the original poles.
+            weight = _slope_weights(panel, surface.fit["rmsDeviation"], angles, len(area)) * nz**2
+            metric += X.T @ (weight[:, None] * X) + Y.T @ (weight[:, None] * Y)
+        try:
+            L = np.linalg.cholesky(metric)
+        except np.linalg.LinAlgError:
+            return
+        goal = proposal(L, gradients)
+        if goal is None:
+            return
+        yield goal
+
+    if rate_sites:
+        # A lower angular mean can hide a sharper comb. Keep the slope
+        # penalty and every earlier objective. Also seek descent in the
+        # sum and peak of each squared component at both sets of sites.
+        extra = []
+        for q, jet in rate_sites:
+            total, peak = _field_gradients(_graph_rate_squares, jet, np.ones(len(q)),
+                                           lambda a, b: rows(q, a, b), len(h))
+            extra.extend((total, peak))
+        goal = proposal(L, np.vstack([gradients, *extra]))
+        if goal is not None:
+            yield goal
 
 
 def _fair_region(panel, surface, face, max_normal_deg, triangle_precision):
@@ -990,8 +1145,8 @@ def _fair_region(panel, surface, face, max_normal_deg, triangle_precision):
     Keep the first passing layout in the original UV frame. Blend only
     in a common basis. When bisection exceeds the pole budget,
     test different grids directly, then retry slopes in the original basis.
-    Try common descent on a sparse or peak-limited dense fit, or
-    after bisecting a single span in both directions.
+    Try common descent in the original basis when bisection exceeds
+    the budget, or after bisecting a single span in both directions.
     """
     from . import classa, panelerror, surfacing
 
@@ -1024,9 +1179,9 @@ def _fair_region(panel, surface, face, max_normal_deg, triangle_precision):
     elif dense and n * m > len(points):
         balance_layout = (n, m)
         objectives = ("jerk", "sections")
-    elif dense and triangle_precision is not None and rms < fit["rmsTolerance"] * (1 - tol):
-        # A local peak can stop the height fit before it spends the RMS
-        # budget. Try redistributing curvature in the same control net.
+    elif dense and triangle_precision is not None:
+        # The stripe step must descend in vertex RMS. It can therefore
+        # redistribute curvature even when the fit used the full budget.
         balance_layout = (n, m)
         objectives = ("stripes",)
 
@@ -1038,7 +1193,7 @@ def _fair_region(panel, surface, face, max_normal_deg, triangle_precision):
         old = reference["angles"]
         return angles.max() <= old.max() and angles**2 @ panel.area_faces <= old**2 @ panel.area_faces
 
-    def attempt(layout, guided_retry, *, balance=None):
+    def attempt(layout, guided_retry, *, balance=None, goal=None):
         refit = dense and not guided_retry
         guided_multi = guided_retry and not single
         limit_motion = guided_retry or (can_trisect and trisected in layout)
@@ -1059,19 +1214,13 @@ def _fair_region(panel, surface, face, max_normal_deg, triangle_precision):
             else:
                 start = surface.insert_knots(u=np.setdiff1d(target.breaks("u"), surface.breaks("u")),
                                              v=np.setdiff1d(target.breaks("v"), surface.breaks("v")))
-            if guided_retry and layout == balance_layout:
-                reference["balance"] = target, start
-        goal = target.poles
-        if guided_retry or (single and limit_motion):
-            if "angles" not in reference:
-                reference["angles"] = _centre_angles(panel, surface, face)
-            spans = n - surface.udeg if guided_retry else 0
-            if balance:
-                goal = _balanced_trim_poles(panel, start, target, reference["angles"],
-                                            sections=balance == "sections", stripes=balance == "stripes")
-                if goal is None:
-                    return None
-            else:
+            goal = target.poles
+            if guided_retry or (single and limit_motion):
+                if "angles" not in reference:
+                    reference["angles"] = _centre_angles(panel, surface, face)
+                if guided_retry and layout == balance_layout:
+                    reference["balance"] = target, start
+                spans = n - surface.udeg if guided_retry else 0
                 goal = _normal_fit_poles(panel, target, rms, reference["angles"], retry_spans=spans)
         if limit_motion and "positions" not in reference:
             reference["positions"] = classa._BSplineFace.from_surface(surface).derivs(uv, order=0)[0, 0]
@@ -1190,6 +1339,10 @@ def _fair_region(panel, surface, face, max_normal_deg, triangle_precision):
             if bound > min(reference["upper"], fit["maxDeviationLimit"] - triangle_precision/2):
                 return None
         if not _regular_trim(trim, nested_comb=True, loops=loops) or not _fairer_trim(face, trim, reference):
+            # Try another stripe direction only when this step passed
+            # the local checks but the combs rejected it.
+            if balance == "stripes":
+                reference["retry_stripes"] = True
             return None
         if balance or (dense and guided_retry):
             if not _preserves_stripes(panel, uv, target._scattered[1], face, trim,
@@ -1245,13 +1398,20 @@ def _fair_region(panel, surface, face, max_normal_deg, triangle_precision):
     # Reuse the matching position fit and exact starting net from
     # the slope retry only after every earlier proposal failed.
     if "balance" in reference:
+        target, start = reference["balance"]
         for objective in objectives:
             try:
-                result = attempt(balance_layout, True, balance=objective)
+                goals = _balanced_trim_poles(panel, start, target, reference["angles"],
+                                              sections=objective == "sections", stripes=objective == "stripes",
+                                              component_retry=True)
+                for goal in goals:
+                    result = attempt(balance_layout, True, balance=objective, goal=goal)
+                    if result is not None:
+                        return result
+                    if not reference.pop("retry_stripes", False):
+                        break
             except ValueError:
                 continue
-            if result is not None:
-                return result
     return original
 
 
@@ -1533,6 +1693,12 @@ def fit_panel_regions(mesh, min_area, rms_tolerance, *, crease_deg=10., trim_spu
     normals and the same motion and midpoint checks as for guided
     multi-span bisection. On this grid also preserve RMS and peak
     reflection variation for four strip lights in the principal view.
+    If that fails with at least as many vertices as poles and a
+    whole-triangle bound, try a common descent step in the same basis.
+    If the combs reject that step, retry with a penalty on slope
+    changes between vertices. If the combs reject both steps, target
+    the curvature-rate components separately too. Check midpoint
+    distances and eight strip lights on every step.
     Direct refits, trisections and guided retries preserve mean deviation and
     peak and RMS normal agreement, as well as area-weighted vertex
     section variation. For single spans, try bisection only if every

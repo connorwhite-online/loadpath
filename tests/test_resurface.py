@@ -477,6 +477,30 @@ def test_panel_file_preserves_instance_order_and_reflected_winding():
         assert mesh.metadata == expected.metadata
 
 
+def test_panel_file_offsets_include_unused_vertices_and_keep_instances_independent():
+    import trimesh
+    from loadpath.panel import _panel_file_mesh
+
+    # Preserve the trailing unused vertex in every copy of this shared mesh.
+    xyz = [[0, 0, 0], [1, 0, 1], [0, 2, 0], [3, 4, 5]]
+    skin = trimesh.Trimesh(xyz, [[0, 1, 2]], process=False)
+    scene = trimesh.Scene()
+    scene.add_geometry(skin, geom_name="skin")
+    scene.graph.update(frame_to="near", geometry="skin", translation=[1e-10, 0, 0])
+    mirror = np.eye(4)
+    mirror[0] = [-1., .25, .5, 3.]
+    scene.graph.update(frame_to="shear", geometry="skin", matrix=mirror)
+
+    expected = scene.to_mesh()
+    actual = _panel_file_mesh(scene)
+    np.testing.assert_array_equal(actual.vertices, expected.vertices)
+    np.testing.assert_array_equal(actual.faces, expected.faces)
+    actual.vertices[:] = 0
+    actual.faces[:] = 0
+    np.testing.assert_array_equal(skin.vertices, xyz)
+    np.testing.assert_array_equal(skin.faces, [[0, 1, 2]])
+
+
 def test_panel_file_keeps_vertex_colors():
     from pathlib import Path
     from tempfile import TemporaryDirectory
@@ -722,6 +746,24 @@ def test_trimmed_panel_refits_a_ripple_without_changing_the_budget():
     ripple = _panel_sheet(x, .5*np.cos(2*np.pi*x/10), 3)
     with np.testing.assert_raises_regex(ValueError, "failed Class A"):
         paneltrim.fit_trimmed_panel(ripple, .20)
+
+
+def test_cone_scores_match_individual_views_at_thresholds():
+    from unittest.mock import patch
+    from loadpath import paneltrim, surfacing
+
+    rng = np.random.default_rng(73)
+    normals = rng.normal(size=(37, 3))
+    normals /= np.linalg.norm(normals, axis=1, keepdims=True)
+    views = paneltrim._cone_directions(2)[:11]
+    area = np.geomspace(.01, 100., len(normals))
+    # Put a facet exactly on each boundary. A single rounded dot
+    # product can change membership and the order of tied proposals.
+    limits = np.array([(normals @ view)[i] for i, view in enumerate(views)])
+    expected = [[area[normals @ view > limit].sum() for view in views] for limit in limits]
+    for count in (1, 5, len(views)):
+        with patch.object(surfacing, "_BASIS_CACHE_MAX_ENTRY", count * area.nbytes):
+            np.testing.assert_array_equal(paneltrim._cone_scores(normals, area, views, limits), expected)
 
 
 def test_cone_connectivity_matches_reference_cuts_and_island_ownership():
@@ -1059,6 +1101,31 @@ def test_panel_comb_runs_match_each_point_at_notches_and_holes():
             screened = classa._comb_metrics(face, 72, [face], panel_loops=loops)
         assert len(classify.call_args.args[1]) < 72**2
         assert screened == classa._comb_metrics(face, 72, [face])
+
+
+def test_panel_comb_crosses_a_diagonal_box_only_on_clear_intervals():
+    from unittest.mock import patch
+    from loadpath import classa, surfacing
+
+    # The hypotenuse box covers every station. Unequal pitches make
+    # some intervals cross the trim along U but stay clear along V.
+    x, y = np.meshgrid(np.linspace(0., 1., 6), np.linspace(0., 1., 6), indexing="ij")
+    support = surfacing.Surface(np.stack((x, y, .1*x*y), axis=2), 5, 5)
+    support.sample_uv = np.array([(0., 0.), (1., 0.), (0., 1.)])
+    face, loops = surfacing._trim_panel_with_loops(support, np.array([[0, 1, 2]]))
+    u, v = np.linspace(0., 1., 17), np.linspace(0., 1., 33)
+    v[16] += classa._UV_TOL / 2
+    for us, vs in ((u, v), (v, u)):
+        uv = np.column_stack([us.repeat(len(vs)), np.tile(vs, len(us))])
+        expected = classa._inside(face, uv)
+        for classify, args in ((classa._panel_inside, (loops,)), (classa._spline_inside, ())):
+            with patch.object(classa, "_inside", wraps=classa._inside) as query:
+                actual = classify(face, uv, us, vs, *args)
+            probes = query.call_args.args[1]
+            near = np.abs(uv.sum(axis=1) - 1.) <= classa._UV_TOL
+            np.testing.assert_array_equal(probes[np.abs(probes.sum(axis=1) - 1.) <= classa._UV_TOL], uv[near])
+            assert len(probes) < len(uv)
+            np.testing.assert_array_equal(actual, expected)
 
 
 def test_panel_comb_queries_a_tip_at_the_classifier_tolerance():
@@ -1489,6 +1556,40 @@ def test_graph_stripe_gradients_match_surface_energy_and_peak():
     np.testing.assert_allclose(np.stack([total, peak]) @ delta.ravel(), change, rtol=1e-7)
 
 
+def test_graph_component_gradients_match_moving_normal_sections():
+    from loadpath import classa, fairfit, paneltrim, surfacing
+
+    rng = np.random.default_rng(85)
+    uv = rng.random((19, 2))
+    x = 4 * surfacing._greville(9, 5)
+    y = 3 * surfacing._greville(9, 5)
+    h, delta = rng.normal(size=(2, 9, 9)) * .025
+
+    def measured(z):
+        net = np.stack(np.broadcast_arrays(x[:, None], y, z), axis=2)
+        d = classa._face_eval(surfacing.Surface(net, 5, 5).face()).derivs(uv, order=3)
+        n = classa._unit(np.cross(d[1, 0], d[0, 1]))
+        u = classa._unit(d[1, 0])
+        v = np.cross(n, u)
+        # Recover the symmetric cubic from four normal sections. The
+        # section direction is n cross T, so pass the perpendiculars.
+        rates = classa.local(d, n, np.stack([-v, u-v, u, u+v]))["k3"]
+        angles = np.arange(4) * np.pi/4
+        c, s = np.cos(angles), np.sin(angles)
+        basis = np.column_stack([c**3, 3*c*c*s, 3*c*s*s, s**3])
+        squares = np.linalg.solve(basis, rates)**2
+        return np.stack([squares.sum(axis=1), squares.max(axis=1)])
+
+    def rows(a, b):
+        return paneltrim._quintic_rows(9, 9, uv, a, b) / (4**a * 3**b)
+
+    jet = np.column_stack([rows(*k) @ h.ravel() for k in fairfit._DERIVS])
+    gradients = paneltrim._field_gradients(paneltrim._graph_rate_squares, jet, np.ones(len(uv)), rows, h.size)
+    dt = np.cbrt(np.finfo(float).eps)
+    change = (measured(h + dt*delta) - measured(h - dt*delta)) / (2*dt)
+    np.testing.assert_allclose(np.stack(gradients) @ delta.ravel(), change, rtol=1e-7)
+
+
 def test_fairing_bisects_existing_spans_within_the_pole_budget():
     from pathlib import Path
     from tempfile import TemporaryDirectory
@@ -1868,6 +1969,27 @@ def test_stripe_descent_fairs_a_peak_limited_taper_in_its_own_basis():
     assert b["cvEnergy"] < a["cvEnergy"] and b["rate"] < a["rate"]
 
 
+def test_stripe_descent_can_improve_a_trim_at_the_vertex_rms_limit():
+    from loadpath import classa, paneltrim
+
+    # The fit has used the RMS budget, but the same control net still
+    # admits a direction that reduces both vertex error and curvature rate.
+    sheet = _tapered_crown(15., 4., cols=15, rows=7)
+    original = paneltrim._fit_region(sheet, .5, (9,), 2., "backoff", .0001, True)
+    _, base, before = original
+    assert base.fit["rmsDeviation"] >= .5 * (1 - np.sqrt(np.finfo(float).eps))
+    _, trial, after = paneltrim._fair_region(*original, 10., .0001)
+    assert trial.fit["poles"] == base.fit["poles"]
+    np.testing.assert_array_equal(trial.sample_uv, base.sample_uv)
+    for key in ("rmsDeviation", "meanDeviation", "maxDeviation"):
+        assert trial.fit[key] < base.fit[key]
+    assert paneltrim._preserves_stripes(sheet, base.sample_uv, base._scattered[1],
+                                       before, after, bisect=True)
+    size = classa.part_size(before)
+    a, b = [classa.face_metrics(f, grid=216, size=size)[0] for f in (before, after)]
+    assert b["cvEnergy"] < a["cvEnergy"] and b["rate"] < a["rate"]
+
+
 def test_stripe_descent_shortens_a_step_that_sharpens_a_section():
     from loadpath import paneltrim, surfacing
 
@@ -1887,6 +2009,60 @@ def test_stripe_descent_shortens_a_step_that_sharpens_a_section():
     assert peaks[0] < peaks[1] < peaks[2]
     for key in ("maxDeviation", "meanDeviation", "rmsDeviation"):
         assert trial.fit[key] < base.fit[key]
+    assert paneltrim._preserves_stripes(sheet, base.sample_uv, base._scattered[1],
+                                       before, after, bisect=True)
+
+
+def test_stripe_retry_measures_tilt_in_physical_units():
+    from unittest.mock import patch
+    from loadpath import highlight, paneltrim, surfacing
+
+    sheet = _tapered_crown(15., 1., cols=21, rows=7)
+    _, s, face = paneltrim._fit_region(sheet, .5, (9,), 2., "backoff", .0001, True)
+    angles = paneltrim._centre_angles(sheet, s, face)
+    with patch.object(highlight, "_common_descent", wraps=highlight._common_descent) as solve:
+        goals = paneltrim._balanced_trim_poles(sheet, s, s, angles, stripes=True)
+        first = next(goals)
+        solve.assert_called_once()
+        second, = goals
+    assert not np.array_equal(first, second)
+    (a, g), (b, h) = [call.args for call in solve.call_args_list]
+    np.testing.assert_array_equal(g, h)
+
+    # Compare the extra quadratic cost to the actual change in the two
+    # physical tangents projected onto each triangle's unit normal.
+    _, axes, _, _, sx, sy, _ = s._scattered
+    delta = (second - s.poles) @ axes[2]
+    motion = surfacing.Surface(delta[:, :, None] * axes[2], 5, 5)
+    u, v = s.sample_uv[sheet.faces].mean(axis=1).T
+    tilt = sum(np.sum(motion.derivative(u, v, du, dv, grid=False) * sheet.face_normals, axis=1)**2 / span**2
+               for du, dv, span in ((1, 0, sx), (0, 1, sy)))
+    ratio = (tilt @ sheet.area_faces) / (np.radians(angles)**2 @ sheet.area_faces)
+    actual = delta.ravel() @ (b @ b.T - a @ a.T) @ delta.ravel()
+    np.testing.assert_allclose(actual, ratio * len(tilt) * s.fit["rmsDeviation"]**2, rtol=1.e-8)
+
+
+def test_component_retry_fairs_a_taper_after_both_stripe_steps_fail():
+    from unittest.mock import patch
+    from loadpath import highlight, paneltrim
+
+    sheet = _tapered_crown(15., 2.)
+    original = paneltrim._fit_region(sheet, .5, (9,), 2., "backoff", .0001, True)
+    _, base, before = original
+    with patch.object(highlight, "_common_descent", wraps=highlight._common_descent) as solve:
+        _, trial, after = paneltrim._fair_region(*original, 10., .0001)
+    # Preserve every stripe objective and the slope metric. Each of
+    # four components adds a sum and peak at vertices and midpoints.
+    _, (metric, gradients), (retry, extended) = [call.args for call in solve.call_args_list]
+    assert retry is metric and len(extended) == len(gradients) + 16
+    np.testing.assert_array_equal(extended[:len(gradients)], gradients)
+    np.testing.assert_array_equal(trial.sample_uv, base.sample_uv)
+    assert trial.poles.shape == base.poles.shape
+    for key in ("maxDeviation", "meanDeviation", "rmsDeviation"):
+        assert trial.fit[key] < base.fit[key]
+    for sites in (base.sample_uv, base.sample_uv[sheet.edges_unique].mean(axis=1)):
+        a, b = [paneltrim._section_variation(f, sites) for f in (before, after)]
+        assert b.mean() < a.mean() and b.max() < a.max()
     assert paneltrim._preserves_stripes(sheet, base.sample_uv, base._scattered[1],
                                        before, after, bisect=True)
 
@@ -2216,6 +2392,55 @@ def test_panel_band_factors_match_explicit_rows_on_unequal_axes():
         np.testing.assert_array_equal(gradient, rhs)
 
 
+def test_panel_band_six_weights_with_gaps_and_changing_support():
+    from unittest.mock import patch
+    from scipy import sparse
+    from loadpath import panelfit
+
+    # Six entries need not be consecutive. Switching between the two
+    # rows moves the off-diagonals even though the entry count is fixed.
+    U = sparse.eye(2, format="csr")
+    V = sparse.csr_matrix([[1., 2., 3., 4., 5., 6., 0.],
+                           [1., 2., 0., 3., 4., 5., 6.]])
+    J = sparse.kron(U, V, format="csr")
+    # Cancel damping exactly so the packed band must follow each change.
+    K = 4 * sparse.eye(J.shape[1], format="csr")
+    E = K - np.sqrt(np.finfo(float).eps) * (J.T @ J) / J.shape[0]
+    system = panelfit._band_system((U, V), E)
+    with patch.object(sparse.linalg, "spsolve", wraps=sparse.linalg.spsolve) as fallback:
+        solve = panelfit._band_solver((2, 7))
+        excess = np.zeros(4)
+        for values in ([1, 0, 2, 0], [0, -3, 0, 4], [1, 2, 3, 4], [0]*4, [1, 0, 2, 0]):
+            excess[:] = values
+            active = J[excess != 0]
+            expected, rhs = K + active.T @ active, J.T @ excess
+            matrix, gradient = system(excess)
+            assert matrix.nnz == expected.nnz
+            np.testing.assert_array_equal(matrix.toarray(), expected.toarray())
+            np.testing.assert_array_equal(gradient, rhs)
+            np.testing.assert_allclose(expected @ solve(matrix, gradient), rhs, atol=1e-12, rtol=0)
+        if hasattr(panelfit._band_products, "py_func"):
+            fallback.assert_not_called()
+
+
+def test_panel_band_excess_preserves_active_rays_at_both_limits():
+    from loadpath import panelfit
+
+    band = .5
+    edge = np.array([np.nextafter(band, 0.), band, np.nextafter(band, np.inf)])
+    heights = np.r_[-edge, edge, -3., 4.]
+    targets = np.r_[np.zeros(6), -2., 5.]
+    error = heights - targets
+    panelfit._band_excess(heights, targets, band)
+    np.testing.assert_array_equal(heights, error - np.clip(error, -band, band))
+    np.testing.assert_array_equal(np.flatnonzero(heights), [2, 5, 6, 7])
+
+    # A shorter trial can bring every ray back into the band.
+    heights[:] = targets
+    panelfit._band_excess(heights, targets, band)
+    assert not heights.any()
+
+
 def test_panel_band_trials_reproduce_sparse_fit_without_expanding_the_grid():
     from unittest.mock import patch
     from scipy import sparse
@@ -2467,6 +2692,20 @@ def test_panel_polish_corrects_a_blocked_step_and_keeps_the_shorter_fallback():
     args = problem(crown, crown + .001*shoulders - .0005*x**4)
     _, retained = panelfit._polish_blend(*args)
     assert retained["projectedFraction"] == .5 and "turnCorrection" not in retained
+
+    # The first correction on these asymmetric shoulders passes at
+    # 12, 36, 72 and 143 but adds a turn on the 29-station return.
+    # One scan permits a joint correction, the other needs the fallback.
+    shoulders = y**4 - .664*abs(y)**5 + .041*y**5
+    crown = -4*(x*x + y*y) + .5*x**4 + .2*x*y*y - .0582*y**3 + 1.0028*shoulders
+    for motion, fraction in ((.001, .5), (.0008, .25)):
+        args = problem(crown, crown + motion*(shoulders - .25*x**4))
+        face, fit = panelfit._polish_blend(*args)
+        assert fit["projectedFraction"] == fraction
+        assert bool(fit.get("turnCorrection")) == (fraction == .5)
+        ev = classa._face_eval(face)
+        for n in (*range(12, 37), 72, 143):
+            assert highlight._regular_span_combs(ev, (np.linspace(0, 1, n),)*2, reverse=True)
 
 
 def test_panel_polish_repairs_a_reversal_when_the_fit_direction_increases_jerk():

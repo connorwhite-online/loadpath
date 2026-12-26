@@ -208,6 +208,34 @@ an inconclusive change (95% interval −8.3% to +5.6%). Each series used
 24 alternating warm pairs on one logical CPU. The bootstrap resampled
 adjacent pairs of opposite order together.
 
+### Reporting complete curvature combs
+
+An open row across a rectangular patch is one continuous stretch.
+The full report now counts these rows together with the same walk
+used between trim gaps. It keeps the first tied turn marker and the
+largest inflection count separately. Ambiguous range tests and possible
+flat rests still trigger the individual walks. When every sample
+survives classification and the spline kernel verifies finite curvatures
+and rates, the report can also skip NaN handling. The classifier checks
+each new grid independently.
+
+Compare `b2938b79` on the [Porsche patches](#porsche-panel-benchmark)
+and the [joined polish windows](RESURFACE.md#constraining-the-polish-on-individual-rays).
+Reopen each STEP once and reuse the face evaluators and part size.
+For the four open `fit_panel` patches at grid 36, median time for the
+comb reports fell from 2.71 to 1.75 ms. For the five joined shells
+at grids 12 and 36, all 1,920 sections now ran in batches, up from
+1,440. The reports matched exactly and took 39.91 → 35.08 ms (12.1%
+less, 95% interval 8.5–14.6% less).
+
+Including edge grades on those shells took 92.37 → 89.63 ms. The full
+batch with one GLB load took 673 → 684 ms (interval −3.5% to +4.9%).
+Neither change was conclusive. Each comparison used 48 alternating
+warm pairs on one logical CPU with one BLAS thread and the paired
+bootstrap above. First use on an open patch costs more when the batch
+walk needs compiling. With only the turn kernels uncached, the first
+roof comb report took 269 → 769 ms (median of six alternating pairs).
+
 ### What OpenCascade builds, measured by this check
 
 Holes of 3 and 5 lobes (radius about 9 mm) cut in a known smooth surface
@@ -1829,6 +1857,19 @@ similar normals. Only the normals used for segmentation are averaged.
 The quintic fits use the original vertices, with 6 to 10 poles per axis.
 The search checks curvature combs on 12, 36 and 72 samples per direction.
 
+The cone search reuses the two unit spheres and rotates them into each
+sheet's frame. It projects a block of views at once, keeping a single
+column per matrix product and summing areas in face order to preserve
+threshold ties. The dot products now occupy up to 2 MiB per block
+(at least one view) in place of one value per face.
+
+Across 92 searches on 87 distinct Carrera sheets at both resolutions,
+all 369,840 scores and 1,979 ordered proposals matched `5ce66011`.
+Median CPU time for cone search fell from 2.475 to 1.808 s across eight
+paired runs on one CPU, alternating the order after warmup.
+This excludes fitting and export. The 163 disjoint open faces, STEP
+geometry and three zebra views were unchanged.
+
 Within each smooth component a binary optimisation chooses the largest
 total source area from the proposals, allowing each source vertex in at
 most one patch. A failed fit leaves its triangles available to other
@@ -2142,7 +2183,7 @@ features between the finer stations.
 On STEP readback the grader gets the trim curves from the reopened
 face. For a nonperiodic spline with closed UV wires, it bounds straight
 segments by their endpoints and polynomial spline segments by their
-control hulls. It asks OpenCascade about all grid stations in and around
+control hulls. For curved trims it queries the stations in and around
 these boxes, plus one station per uninterrupted run between them. A gap
 between UV endpoints, an incomplete wire walk or an unsupported curve
 falls back to pointwise classification. This keeps every derivative
@@ -2157,7 +2198,7 @@ check fell from 19.40 to 16.69 seconds in four warm pairs, excluding
 STEP I/O. All 908,300 query positions and answers matched.
 
 For a reopened face whose wires consist entirely of straight lines in
-the unit UV square, the grader can now use the same row queries as
+the unit UV square, the grader uses the same interval checks as
 during fitting (below). It first reconstructs and checks the wires on
 the STEP face. Curved trims retain the wider brackets. If a straight
 loop is too small to resolve its orientation, OpenCascade can switch
@@ -2165,7 +2206,7 @@ classifiers for the entire face. Both paths then query every station,
 even far from the loop. A tiny hole on a 10,000 mm sheet exposed a
 missed station outside the hole's box during fitting.
 
-On the 163 reopened disjoint Carrera faces, the four grids above
+On the 163 reopened disjoint Carrera faces, the initial row sweep
 required 585,749 queries instead of 908,300 on `cd5530b1`. All
 4,412,899 classifications matched pointwise OpenCascade. Median CPU
 time for these checks fell from 19.56 to 14.29 seconds in four warm
@@ -2190,13 +2231,32 @@ and the same STEP data. The unpaired builds took 254.08 vs 306.66
 CPU seconds, so the measurements establish no whole-build speedup.
 
 During fitting, the straight trim segments are already known in the
-unit UV square. Start each constant-U row with an OpenCascade query.
-Query again whenever the interval from the previous V station meets a
-segment's bounding box. This includes the first station after a box
-that fits entirely between two stations. Allow one extra UV tolerance
-around the box because reconstructing the endpoint of a line from its
-direction and length can round it towards a station. The classifier
-tolerance and the independent STEP checks stay unchanged.
+unit UV square. For each station, check the intervals from its two
+predecessors along U and V. A clear interval lets the station inherit
+the previous answer. Query OpenCascade if neither interval is clear.
+Even a hole entirely between two stations can block an interval.
+
+Test each interval against the segment box and the signed distances
+to the segment's line. If both endpoints lie strictly on the same
+side beyond the tolerance band, the whole interval is clear of that
+segment. Expand both tests by one extra UV tolerance to allow for
+rounding when recovering a line endpoint from direction and length.
+The classifier tolerance and independent STEP checks stay unchanged.
+
+Against `f2632a2d`, the four grids on the 163 reopened Carrera faces
+needed 102,681 queries instead of 585,749. This includes 68,114
+unchanged queries on grids outside the shortcut. All 4,412,899
+answers matched pointwise OpenCascade and all 652 curvature reports
+matched. Median CPU time for the nested trim check fell from 3.54
+to 1.71 seconds in six warm pairs in alternating order on one logical
+CPU, excluding STEP loading. This measures grading only. The two
+interval masks cost two temporary booleans per grid station.
+
+During a separate full disjoint search, all 38,648,825 stations on
+6,124 eligible grids matched both the row sweep and fresh pointwise
+classification. This includes rejected trials. The selected triangles,
+STEP data and three zebra views stayed identical. The body still has
+163 open faces and no tested joins between them.
 
 With the smaller detail areas and 10° limit above, the nested search
 returned 163 faces. Two shared one source vertex. Adding
@@ -2631,6 +2691,119 @@ separate 24 Carrera and eight synthetic joins retained A+ at six
 densities. Median CPU time for fairing the 163 fixed cuts rose from
 16.03 to 18.00 seconds in four alternating warm pairs on one logical
 CPU, excluding search and export.
+
+The four normal sections at each site now share reciprocal tangents.
+Against `b734bcd3`, all 501,292 directional rates in 232 checks on
+the Carrera cuts matched bit for bit. Replaying those checks from
+the same derivatives took 0.442 vs 0.323 CPU seconds (medians of ten
+alternating warm pairs on one logical CPU). This isolates the section
+calculation. Peak traced memory rose from 1.16 to 2.14 MiB on the
+largest call (2,765 sites). Blocking limited it to 2.56 MiB vs the
+previous 19.81 MiB on 49,770 repeated sites. All 163 STEP faces,
+90 accepted fairings and 93 historical comb measurements matched.
+
+An active vertex RMS limit can still leave room to improve the
+reflections. The common descent step requires a negative directional
+derivative of squared vertex error and stops at its minimum along
+the ray. Dense fits now try that step even at the RMS limit, with
+the same checks on the actual rounded poles and trimmed face.
+
+Against `550dc2ae`, this faired one more Carrera cut (90 → 91).
+On reopened face 54 the whole-triangle deviation bound fell from
+1.952 to 1.921 mm. Curvature variation energy and peak rate fell on
+all five grids from 72 to 427, by 5.22% and 3.46% at 427. Across
+180 lights, interior field RMS fell 1.28% and rim RMS fell 2.38%.
+Spacing improved, though direction RMS rose 0.41% and 0.66%
+respectively. The 99th percentile facet angle rose 7.16° → 7.21°.
+Of 8,946 interior samples, 4,242 moved farther from the source by
+up to 0.120 mm, though distance RMS fell from 0.512 to 0.508 mm.
+On a tapered crown at the same RMS limit, energy fell 58.9% at 216.
+
+All 163 disjoint open faces retained A+ individually, covering 88.68%
+of the seven selected nodes. They test no joins. The separate 24
+Carrera and eight synthetic joins retained A+ at six densities.
+Median CPU time for fairing the 163 fixed cuts rose from 16.49 to
+17.81 seconds in four alternating warm pairs on one logical CPU,
+excluding search and export.
+
+A small displacement at the vertices can still tilt the surface
+between them. If the curvature combs reject a dense stripe step,
+try one more direction from the original poles. Penalize the change
+in both tangents projected onto each facet normal, with the same
+area and error scaling as the normal fit. Reuse the gradients and
+repeat the same checks on the new direction.
+
+Against `b31ce152`, eight Carrera cuts tried that direction and two
+passed (91 → 93 fairings). On reopened faces 28 and 59, the bounds
+over whole triangles fell from 1.536 to 1.510 mm and from 1.283 to
+1.276 mm. Both kept their 10×10 nets. Comb energy and peak rate
+fell on all five grids from 72 to 427. At 427 the reductions were
+28.08% and 2.76% on face 28, and 0.52% and 5.12% on face 59.
+Across 39,354 interior samples, RMS distance fell from 0.472 to
+0.461 mm, though 19,710 moved farther away by up to 0.095 mm.
+
+Peak interior stripe variation fell at all 180 lights in the
+principal view, by 2.73% and 5.11% over the sweep. On face 28
+rim RMS rose 2.05% and one tilted view raised the peak at triangle
+centres by 8.47%. On face 59 interior direction RMS rose 0.24%.
+Fourteen synthetic sheets reproduced their previous STEP geometry.
+All 163 open faces retained A+ individually at 88.68% coverage of
+the seven selected nodes. Only the separate fixtures tested joins,
+with 24 Carrera and eight synthetic joins retaining A+.
+
+Median CPU time for the 163 fixed cuts rose from 17.53 to 17.96
+seconds in four alternating warm pairs on one logical CPU. The
+eight cuts that tried a second direction took 1.49 vs 2.02 seconds
+within that comparison. Both timings exclude search and export.
+
+When the combs reject both stripe directions, a third solve also
+targets the four independent components of the curvature-rate
+tensor in the moving tangent frame. Seek descent in the sum and
+peak of each squared component at vertices and edge midpoints.
+Reuse the slope penalty and all earlier objectives. This is a
+first-order condition. Individual components can rise on a finite
+step, so the same geometry, section and reflection checks still
+decide acceptance.
+
+Against `7bd449cd`, six Carrera trims reached this solve. Three
+passed (93 → 96 fairings) without changing their 10×10 grids.
+On reopened faces 30, 37 and 52, comb energy and peak rate fell
+at all five densities from 72 to 427. At 427 the reductions were
+20.29% and 2.95%, 6.92% and 7.47%, and 1.69% and 5.60% respectively.
+Across these trims, centre RMS fell from 0.4851 to 0.4748 mm and
+the whole-triangle bound from 1.9999 to 1.9363 mm. At 24,010 of
+48,909 interior sites the distance rose by up to 0.091 mm.
+
+Interior stripe peaks fell for 532 of 540 face and light pairs
+in the principal view. Rim RMS rose 2.04% on face 30 and 4.79%
+on face 37. One tilted view raised the centre peak by 9.02%.
+Two synthetic tapered crowns also passed the new retry. All 163
+open faces retained A+ individually at 88.68% coverage of seven
+paint and glass nodes. Only separate fixtures tested joins, with
+24 Carrera and eight synthetic joins retaining A+.
+
+Median fairing CPU time rose from 14.77 to 14.97 seconds for all
+163 fixed cuts and from 1.32 to 1.75 seconds for the six retries
+in four alternating warm pairs on one logical CPU. These timings
+exclude search and export. Repeating both exports on `76f29b43`
+reproduced the respective STEP geometry and non-timing reports.
+
+The four-direction fairing screen now computes the tangent frame
+and second-derivative terms together at each site. It keeps NumPy's
+cubes because a different rounding of the cubic term can change a
+close decision. On the Carrera cuts, all 848,368 signed rates matched
+separate `classa.local` calls bit for bit, including rejected trials.
+
+Against `d529554a`, replaying the 355 calls from saved derivatives
+took 0.512 vs 0.248 CPU seconds. Fairing the 163 fixed cuts took
+14.28 vs 13.90 seconds, excluding search and export. These are
+medians of 12 and four alternating warm pairs on one logical CPU.
+While other checks ran, median fairing wall time rose from 14.49
+to 15.55 seconds. Four more pairs without those checks took
+14.60 vs 14.08 CPU seconds and 14.61 vs 14.11 wall seconds.
+With an empty compiler cache the first replay took 1.53 vs 1.78
+seconds. The full builds took 91.08 vs 89.75 seconds in one run
+each. Both reproduced the 96 fairings and the same STEP geometry.
 
 ### Curvature checks on trimmed faces
 

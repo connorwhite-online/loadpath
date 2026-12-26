@@ -7,10 +7,15 @@ third derivatives damps curvature variation in the small-slope limit.
 Checked against a rippled crown, a crown with four corner peaks and
 the Carrera glass (docs/RESURFACE.md). Checked the constrained polish
 on analytic scans and on the reopened joined Carrera windows. Checked
-the factored band systems and steps against explicit sparse products and solves,
-and the reversal repair and step length on a two-span crown and the
+the factored band systems and steps against explicit sparse products
+and solves, including gapped rows and exact cancellations. Compared
+in-place band excesses with NumPy at adjacent floats on both limits
+and throughout the Carrera line searches. Checked
+the reversal repair and step length on a two-span crown and the
 uncut Carrera roof. Checked the constrained turn correction on a
-two-span crown and the joined Carrera windshield. Compared the
+two-span crown and the joined Carrera windshield, including reverse
+walks at intermediate station counts. Compared shared grid evaluations
+with fresh combs and penalty rows at every windshield trial. Compared the
 polynomial trial screens with fresh OpenCascade faces on the same nets.
 """
 from functools import partial
@@ -159,7 +164,7 @@ def _band_products(u, v, nv, excess, gram):
     vp, vi, vv = v
     gram.fill(0.)
     gradient = np.zeros(len(gram))
-    cols = np.empty(len(gram), dtype=np.intp)
+    cols = np.empty(len(gram), dtype=np.uintp)
     basis = np.empty(len(gram))
     for k in range(len(excess)):
         if excess[k] == 0:
@@ -171,11 +176,42 @@ def _band_products(u, v, nv, excess, gram):
                 cols[count] = ui[a] * nv + vi[b]
                 basis[count] = uv[a] * vv[b]
                 count += 1
+        # A full quintic V row gives six consecutive poles per U weight.
+        # Canonical CSR is strictly ordered, so the endpoints suffice.
+        # Update complete groups with unit stride, then scatter the tail
+        # up to the diagonal. Irregular rows use the scatter throughout.
+        start, end = vp[j], vp[j + 1]
+        contiguous = end - start == 6 and vi[end - 1] - vi[start] == 5
         for a in range(count):
-            gradient[cols[a]] += basis[a] * excess[k]
-            for b in range(a + 1):
-                gram[cols[a], cols[b]] += basis[a] * basis[b]
+            row = cols[a]
+            gradient[row] += basis[a] * excess[k]
+            stop = (a + 1) // 6 * 6 if contiguous else 0
+            for b in range(0, stop, 6):
+                first = cols[b]
+                for t in range(6):
+                    gram[row, first + np.uintp(t)] += basis[a] * basis[b + t]
+            for b in range(stop, a + 1):
+                gram[row, cols[b]] += basis[a] * basis[b]
     return gradient
+
+
+@njit(cache=True)
+def _band_data(base, gram, lower, data):
+    """Gather the symmetric product into CSR while checking its support."""
+    intact = True
+    for i in range(len(data)):
+        data[i] = base[i] + gram[lower[i]]
+        if data[i] == 0:
+            intact = False
+    return intact
+
+
+@njit(cache=True)
+def _pack_band(data, source, dest, band):
+    """Overwrite the previous factorization with the permuted lower band."""
+    band.fill(0.)
+    for i in range(len(source)):
+        band[dest[i]] = data[source[i]]
 
 
 def _band_fits(n):
@@ -228,8 +264,7 @@ def _band_system(J, E):
             raise ValueError("expected one excess per training ray")
         if fast:
             gradient = _band_products(*axes, V.shape[1], excess, gram)
-            np.add(base, gram.ravel()[lower], out=scratch.data)
-            if np.count_nonzero(scratch.data) == scratch.nnz:
+            if _band_data(base, gram.ravel(), lower, scratch.data):
                 return scratch, gradient
             # Match SciPy's removal of exact cancellations for the solve.
             result = scratch.copy()
@@ -274,8 +309,7 @@ def _band_solver(shape):
             dest = (i - j + width * j)[source]
             ab = np.empty((width, n), order="F")
             previous = matrix
-        ab.fill(0.)
-        ab.ravel(order="F")[dest] = matrix.data[source]
+        _pack_band(matrix.data, source, dest, ab.ravel(order="F"))
         try:
             step = solveh_banded(ab, rhs[order], lower=True, overwrite_ab=True)[position]
         except (ValueError, np.linalg.LinAlgError):
@@ -287,6 +321,16 @@ def _band_solver(shape):
         return spsolve(matrix, rhs)
 
     return solve
+
+
+@njit(cache=True)
+def _band_excess(heights, targets, band):
+    """Replace trial heights by their signed distance outside the band."""
+    if len(heights) != len(targets):
+        raise ValueError("expected one target per training ray")
+    for i in range(len(heights)):
+        error = heights[i] - targets[i]
+        heights[i] = error - min(max(error, -band), band)
 
 
 def _within_band(A, B, z, h, E, band):
@@ -313,11 +357,25 @@ def _within_band(A, B, z, h, E, band):
     J = factors if factored else sparse.kron(*factors, format="csr")
     eps = np.finfo(float).eps
     system = _band_system(J, E)
+    targets = z.ravel()
+    work = None
+    if (factored and A.dtype == B.dtype == h.dtype == targets.dtype == E.dtype == np.float64
+            and isinstance(band, (float, np.float64)) and np.isfinite(band)
+            and set(np.geterr().values()) <= {"warn", "ignore"}):
+        # A Newton step consumes the previous excess before backtracking.
+        # Each trial can overwrite the same grid, even on rejection.
+        work = np.empty((len(A), len(B)))
 
     def objective(p):
-        heights = (A @ p.reshape(shape) @ B.T).ravel() if factored else J @ p
-        error = heights - z.ravel()
-        excess = error - np.clip(error, -band, band)
+        if work is not None:
+            np.matmul(A @ p.reshape(shape), B.T, out=work)
+            excess = work.ravel()
+            _band_excess(excess, targets, band)
+        else:
+            heights = (A @ p.reshape(shape) @ B.T).ravel() if factored else J @ p
+            error = heights - targets
+            excess = error - np.clip(error, -band, band)
+        # Keep both dot products in their original order for the strict decrease test.
         Ep = E @ p
         return p @ Ep + excess @ excess, excess, Ep
 
@@ -362,43 +420,89 @@ def _repair_fraction(minimum, error, change, angles, rotation):
     return fraction
 
 
-def _correct_turns(surface, span, stations, tol, start, blocked, heights, evaluate, row, modes):
+def _correct_turns(surface_at, span, stations, tol, start, blocked, fallback,
+                   heights, evaluate, row, modes, ev):
     """Nearest net to a rejected step in the same fit and jerk metric.
 
     At each bracketed leg, constrain the linearized angle to the smaller
-    of the turn threshold and its magnitude at the starting blend. These
-    local constraints only propose a step. Recheck the nonlinear walks.
+    of the turn threshold and its magnitude at the starting blend. Keep
+    the same objective and constraints when adding coarse turn witnesses.
     """
     from . import highlight
+    from .panel import _GRADE_GRIDS
 
     transform = tol * np.eye(start.size)
     rows, targets = [], []
-    for axis in (stations, stations[::2]):
-        penalty = highlight._bracket_penalty(surface, span, (axis, axis), transform)
+
+    def include(axes, point, sections):
+        penalty = highlight._bracket_penalty(surface, span, axes, transform, evaluator=ev)
         if penalty is None:
-            if not rows:
-                return None
-            continue
+            return
         P, a = penalty
         # The penalty divides angles by the threshold times sqrt(line count).
-        bound = np.minimum(1 / np.sqrt(len(axis)), abs(a + P @ (start - blocked)))
+        bound = np.minimum(1 / np.sqrt(sections), abs(a + P @ (start - point)))
         if not np.all(bound > 0) or sum(map(len, rows)) + len(P) > start.size:
-            return None
+            raise ValueError("cannot constrain the turn correction")
+        # Express every leg in the same displacement from the blocked net.
         rows.append(P / bound[:, None])
-        targets.append(-a / bound)
-    G = np.vstack(rows)
+        targets.append((P @ (point - blocked) - a) / bound)
 
-    def values(p):
-        return np.concatenate((evaluate(p), G @ p))
+    def project():
+        G = np.vstack(rows)
 
-    def constraint(i):
-        return row(i) if i < heights.size else G[i - heights.size]
+        def values(p):
+            return np.concatenate((evaluate(p), G @ p))
 
-    # Solve for a displacement so tiny angle bounds do not require
-    # subtracting two large normalized pole products.
-    rhs = np.concatenate([heights - evaluate(blocked), *targets])
-    shift, _ = sf._project_heights(np.zeros_like(blocked), rhs, 1., values, constraint, modes)
-    return blocked + shift
+        def constraint(i):
+            return row(i) if i < heights.size else G[i - heights.size]
+
+        rhs = np.concatenate([heights - evaluate(blocked), *targets])
+        shift, _ = sf._project_heights(np.zeros_like(blocked), rhs, 1., values, constraint, modes)
+        return blocked + shift
+
+    # The trial evaluator already holds basis rows for the dense walk.
+    # Reset its local origin and poles whenever the trial changes.
+    surface = surface_at(blocked)
+    ev._replace_polynomial_poles(surface.poles)
+    include((stations, stations), blocked, len(stations))
+    if not rows:
+        return None
+    include((stations[::2], stations[::2]), blocked, len(stations[::2]))
+    point = project()
+
+    # A dense walk can step past a different pair of extrema than a
+    # coarse walk. Add witnesses once, within this correction trial.
+    surface = surface_at(point)
+    ev._replace_polynomial_poles(surface.poles)
+    low, high = _GRADE_GRIDS
+    walks = [(np.linspace(0., 1., n),)*2 for n in range(low, high + 1)]
+    failed = [axes for axes in walks if not highlight._regular_span_combs(ev, axes, reverse=True)]
+    if not failed:
+        return point
+
+    count = len(rows)
+    extra = []
+    try:
+        for t, _ in failed:
+            # Densify only across the offending walk. The nonuniform
+            # transverse axis supplies sections, never a derivative leg.
+            across = np.union1d(t, stations)
+            for grid in ((t, across), (across, t)):
+                include(grid, point, len(across))
+                extra.append(grid)
+        if len(rows) > count:
+            refined = project()
+            ev._replace_polynomial_poles(surface_at(refined).poles)
+            if all(highlight._regular_span_combs(ev, axes, reverse=True) for axes in walks + extra):
+                return refined
+    except (ValueError, np.linalg.LinAlgError):
+        pass
+    # Do not trade a clear return walk on the shorter step for a
+    # better fit when the extra constraints could not be satisfied.
+    ev._replace_polynomial_poles(fallback)
+    if any(highlight._regular_span_combs(ev, axes, reverse=True) for axes in failed):
+        return None
+    return point
 
 
 def _polish_blend(x, y, z, tol, layout, u, v, blend, offset, E, stats, *,
@@ -521,7 +625,7 @@ def _polish_blend(x, y, z, tol, layout, u, v, blend, offset, E, stats, *,
         if option is not None and clear(option[0], stations):
             poles, fit = option
             break
-        blocked = (trial, option[0]) if option is not None else None
+        blocked = trial if option is not None else None
         # Retry the jerk minimum before halving a rejected repair.
         fraction = minimum if fraction > minimum else fraction * .5
     else:
@@ -530,11 +634,13 @@ def _polish_blend(x, y, z, tol, layout, u, v, blend, offset, E, stats, *,
     # Spend at most one remaining trial recovering the last rejected
     # ordinary step. Preserve the shorter step on any failure.
     if penalty is None and blocked is not None and attempt + 1 < _POLISH_TRIALS:
-        rejected, rejected_poles = blocked
-        surface = layout.with_poles(rejected_poles)
+        def surface_at(p):
+            net = p.reshape(blend.shape)
+            return layout.with_poles(_height_poles(x, y, layout, tol * net, offset))
+
         try:
-            p = _correct_turns(surface, (np.ptp(x), np.ptp(y)), stations, tol, c, rejected,
-                               z.ravel() / limit, evaluate, row, modes)
+            p = _correct_turns(surface_at, (np.ptp(x), np.ptp(y)), stations, tol, c, blocked, poles,
+                               z.ravel() / limit, evaluate, row, modes, evaluator)
         except (ValueError, np.linalg.LinAlgError):
             p = None
         if p is not None and 0 <= p @ (E @ p) < energy:

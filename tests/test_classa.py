@@ -51,6 +51,82 @@ def test_skew_parameters_preserve_section_curvature_and_rate():
     np.testing.assert_allclose([section["dd"][0], section["k3"][0]], [1., 1.])
 
 
+def test_normal_sections_share_tangents_across_directions():
+    from unittest.mock import patch
+    from loadpath import paneltrim
+
+    # Skew graph with mixed partials and varying slope. Include a short
+    # final block so the section axis cannot be confused with the sites.
+    i, j = np.mgrid[:4, :4]
+    patch3d = SU.Surface(np.stack((i + j, j/2, i*i*j/9 - i*j*j/6), axis=2), 3, 3)
+    t = np.linspace(0., 1., 11)
+    D = C._BSplineFace.from_surface(patch3d).derivs(np.column_stack((t, 1 - t**2)))
+    n = C._unit(np.cross(D[1, 0], D[0, 1]))
+    u = C._unit(D[1, 0])
+    v = np.cross(n, u)
+    directions = np.stack((u, u + v, v, v - u))
+    separate = [C.local(D, n, direction) for direction in directions]
+    with patch.object(C, "_dual_frame", wraps=C._dual_frame) as frame:
+        together = C.local(D, n, directions)
+        assert frame.call_count == 1
+    for key in separate[0]:
+        np.testing.assert_array_equal(together[key], np.stack([r[key] for r in separate]))
+    expected = np.mean([r["k3"]**2 for r in separate], axis=0)
+    with patch.object(SU, "_probe_block_size", return_value=4):
+        np.testing.assert_array_equal(paneltrim._section_rates(D), expected)
+
+
+def test_dense_section_projections_match_individual_directions():
+    from unittest.mock import patch
+
+    rng = np.random.default_rng(120)
+    D = {key: rng.normal(size=(37, 3)) for key in C._DERIV}
+    n = C._unit(np.cross(D[1, 0], D[0, 1]))
+    n[::2] *= -1
+    directions = rng.normal(size=(4, len(n), 3))
+    # Exercise mixed third partials and retain the XYZ reduction order
+    # even where the two tangent parameters are almost parallel.
+    D[0, 1][0] = D[1, 0][0] + 1e-8 * D[0, 1][0]
+    expected = [C.local(D, n, t) for t in directions]
+    compiled = hasattr(C._section_projections, "py_func")
+    with patch.object(SU, "_BASIS_CACHE_MAX_ENTRY", 1), \
+            patch.object(C, "_section_projections", wraps=C._section_projections) as kernel:
+        actual = C.local(D, n, directions)
+        assert kernel.call_count == int(compiled)
+        # A single derivative row broadcasts across sites in the array path.
+        shared = dict(D)
+        shared[2, 1] = D[2, 1][:1]
+        broadcast = C.local(shared, n, directions)
+        assert kernel.call_count == int(compiled)
+    for key in actual:
+        np.testing.assert_array_equal(actual[key], np.stack([r[key] for r in expected]))
+    np.testing.assert_array_equal(broadcast["k3"], C.local(shared, n, directions)["k3"])
+
+
+def test_fairing_section_terms_match_signed_rates_on_skew_charts():
+    from unittest.mock import patch
+    from loadpath import paneltrim
+
+    # The mean square alone could hide a sign error or swapped directions.
+    rng = np.random.default_rng(17)
+    D = {key: rng.normal(size=(13, 3)) for key in C._DERIV}
+    D[0, 1][0] = D[1, 0][0] + 1e-9 * D[0, 1][0]
+    D[1, 0][1] = 0.
+    n = C._unit(np.cross(D[1, 0], D[0, 1]))
+    u = C._unit(D[1, 0])
+    v = np.cross(n, u)
+    rates = np.stack([C.local(D, n, t)["k3"] for t in (u, u + v, v, v - u)])
+    normal, x, y, first, last = paneltrim._section_terms(D[1, 0], D[0, 1], D[2, 0], D[1, 1], D[0, 2])
+    np.testing.assert_array_equal(first + C._dot(C._T3(D, (x, y)), normal) - last, rates)
+    expected = np.mean(rates**2, axis=0)
+    np.testing.assert_array_equal(paneltrim._section_rates(D), expected)
+    with patch.object(paneltrim, "_section_terms") as compiled:
+        np.testing.assert_array_equal(paneltrim._section_rates({k: a[::-1] for k, a in D.items()}), expected[::-1])
+        with np.errstate(under="raise"):
+            np.testing.assert_array_equal(paneltrim._section_rates(D), expected)
+        compiled.assert_not_called()
+
+
 def test_comb_kink_is_the_angle_between_both_slopes():
     # Same unit curvature, opposite signed rates at y = 0. With unit
     # comb scale the tangents (1, 2) and (1, -2) form an obtuse angle.
@@ -583,6 +659,13 @@ def test_polynomial_comb_grid_preserves_endpoints_and_pole_limits():
         np.testing.assert_array_equal(ends[0], grid[[0, -1]].swapaxes(0, 1))
         np.testing.assert_array_equal(ends[1], grid[:, [0, -1]])
 
+        light, ends, open_combs = C._screen_grid(e, u, v, combs_only=True)
+        assert ends is None and set(light) == {(1, 0), (0, 1), (2, 0), (0, 2)}
+        if collapsed:
+            assert open_combs is None
+        else:
+            np.testing.assert_array_equal(open_combs, combs)
+
     # A partial rectangle ending on a knot needs the original one-sided
     # basis. Form and reference callbacks also consume every position.
     for last, need in ((.5, False), (1., True)):
@@ -789,6 +872,31 @@ def test_paired_spline_derivatives_match_dense_at_knots_and_periodic_seams():
                     np.testing.assert_allclose(values, ref[k], rtol=1e-11, atol=1e-10)
 
 
+def test_paired_spline_keeps_each_homogeneous_sum_in_pole_order():
+    # At the ends of a linear u span, the two rows are the endpoint
+    # and the exact pole difference. Check v sums before division by w.
+    tu = np.array([0., 0., 1., 1.])
+    tv = np.r_[[0.]*6, .25, .25, [1.]*6]
+    u = np.array([0., 1., 0., 1.])
+    v = np.array([.13, np.nextafter(.25, 0.), .25, .78])
+    rng = np.random.default_rng(119)
+    net = rng.normal(size=(2, 8, 4))
+    net[:, :, 3] = rng.uniform(.25, 2., size=(2, 8))
+    for channels in (3, 4):
+        poles = net[:, :, :channels].copy()
+        raw = C._paired_derivatives(poles, tu, tv, u, v, 3)
+        for n, t in enumerate(v):
+            basis = np.zeros((4, 6))
+            j = C._span_derivatives(tv, 5, t, basis)
+            rows = (poles[int(u[n])], poles[1] - poles[0])
+            for r, (a, b) in enumerate(C._DERIV):
+                expected = np.zeros(channels)
+                if a < len(rows):
+                    for l in range(6):
+                        expected += basis[b, l] * rows[a][j+l]
+                np.testing.assert_array_equal(raw[r, n], expected)
+
+
 def test_paired_quintic_tangents_match_higher_order_on_both_sides_of_a_crease():
     # The first-order pass accumulates position and u tangent together.
     # The third-order pass reads the net separately for each u derivative.
@@ -810,6 +918,24 @@ def test_paired_quintic_tangents_match_higher_order_on_both_sides_of_a_crease():
     bad[6] = 0.
     with np.testing.assert_raises(ZeroDivisionError):
         C._paired_derivatives(net, bad, knots, np.array([-.1]), sites[:1], 1)
+
+
+def test_paired_tangents_keep_both_rows_on_unequal_spans_and_degrees():
+    # A short linear span in one direction and a cubic crease in the
+    # other. Switch their roles so either tangent can have the longer row.
+    linear = np.array([0., 0., .01, 1., 1.])
+    cubic = np.r_[[0.]*4, [.5]*3, [1.]*4]
+    u = np.array([0., .01, .74, 1., .003])
+    v = np.array([1., .2, np.nextafter(.5, 0.), .5, 0.])
+    rng = np.random.default_rng(72)
+    for channels in (3, 4):
+        net = rng.normal(size=(3, 7, channels))
+        if channels == 4:
+            net[:, :, 3] = rng.uniform(.5, 2., size=net.shape[:2])
+        for args in ((net, linear, cubic, u, v),
+                     (net.transpose(1, 0, 2).copy(), cubic, linear, v, u)):
+            first = C._paired_derivatives(*args, 1)
+            np.testing.assert_array_equal(first, C._paired_derivatives(*args, 3)[:3])
 
 
 def test_zebra_spline_evaluator_wraps_rational_poles():
@@ -1170,6 +1296,45 @@ def test_trimmed_comb_peak_keeps_first_marker_and_separate_inflection_peak():
     assert C._trimmed_comb_peak(k[None], ds[None], eps, False) == expected
 
 
+def test_open_rectangle_report_preserves_first_turn_and_inflections():
+    from unittest.mock import patch
+
+    # On z = t³, k = 6t/(1 + 9t⁴)^(3/2) peaks at ±45^(-1/4).
+    # The second turn lies at sample 3/7 on the first tied row.
+    # Dividing the height by nine leaves one inflection but no turn.
+    for height, marker in ((lambda x, y: x**3, [.43, -1., .08]),
+                           (lambda x, y: y**3, [-1., .43, .08]),
+                           (lambda x, y: x**3 / 9, None)):
+        face = _graph(height, -1, 1, -1, 1).face()
+        with patch.object(C, "_trimmed_comb_peak", return_value=None):
+            expected, = C.face_metrics(face, grid=8, size=3.)
+        with patch.object(C, "_comb_sections", wraps=C._comb_sections) as rows:
+            actual, = C.face_metrics(face, grid=8, size=3.)
+        assert actual == expected
+        assert actual["combSections"] == {"u": 8, "v": 8}
+        assert actual["inflections"] == 1 and actual["turn"] == marker
+        assert actual["extrema"] == (0 if marker is None else 2)
+        if hasattr(C._regular_comb_grid, "py_func") and np.geterr()["under"] == "ignore":
+            rows.assert_not_called()
+
+
+def test_comb_report_rechecks_a_trim_between_grid_stations():
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace
+
+    # No column meets the notch at eight stations. At nine it splits
+    # the four rows beyond the midpoint, even on a reused face.
+    g = _graph(lambda x, y: x**3, -1, 1, -1, 1).geom
+    path = [(0, 0), (1, 0), (1, 1), (.52, 1), (.52, .5), (.48, .5), (.48, 1), (0, 1), (0, 0)]
+    wire = SU.wire_of(SU._edge_on(g, np.linspace(a, b, 4), False) for a, b in zip(path, path[1:]))
+    face = BRepBuilderAPI_MakeFace(g, wire, True).Face()
+    panel = C._CombFace(face)
+    assert not panel.rectangle
+    for grid, rows in ((8, 8), (9, 13), (8, 8)):
+        report, = C._comb_metrics(face, grid, [panel], size=3.)
+        assert report["combSections"] == {"u": rows, "v": grid}
+        assert np.isfinite(report["cvEnergy"]) and report["cvEnergy"] > 0
+
+
 def test_comb_grid_agrees_with_individual_samples():
     from OCP.BRepTools import BRepTools
     panel = _graph(lambda x, y: x * x * y + y ** 3, 0, 1, 0, 1)
@@ -1509,6 +1674,9 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_translated_planar_seam_keeps_its_flat_comb, test_nonfinite_seam_cannot_pass,
          test_singular_seam_cannot_pass,
          test_skew_parameters_preserve_section_curvature_and_rate, test_comb_kink_is_the_angle_between_both_slopes,
+         test_normal_sections_share_tangents_across_directions,
+         test_dense_section_projections_match_individual_directions,
+         test_fairing_section_terms_match_signed_rates_on_skew_charts,
          test_split_at_a_knot_reads_each_faces_own_span, test_notch_at_a_knot_reads_the_local_side_of_the_join,
          test_tangent_break_between_regular_samples, test_join_peak_at_a_knot_between_well_sampled_spans,
          test_tangent_peak_at_a_simple_knot_between_well_sampled_spans,
@@ -1533,7 +1701,9 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_grid_basis_reuse_respects_sides_orders_and_the_shared_byte_limit,
          test_paired_rows_survive_pole_changes_but_not_changes_of_site_or_side,
          test_paired_spline_derivatives_match_dense_at_knots_and_periodic_seams,
+         test_paired_spline_keeps_each_homogeneous_sum_in_pole_order,
          test_paired_quintic_tangents_match_higher_order_on_both_sides_of_a_crease,
+         test_paired_tangents_keep_both_rows_on_unequal_spans_and_degrees,
          test_zebra_spline_evaluator_wraps_rational_poles,
          test_a_jump_is_marked_where_the_curvature_break_peaks,
          test_a_ripple_is_a_wiggle_and_a_bowl_is_not, test_two_rounded_corners_with_a_flat_between_are_form_not_a_wiggle,
@@ -1544,6 +1714,8 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_bracket_replay_keeps_both_rest_decisions,
          test_trim_gaps_separate_turns_and_inflections,
          test_trimmed_comb_peak_keeps_first_marker_and_separate_inflection_peak,
+         test_open_rectangle_report_preserves_first_turn_and_inflections,
+         test_comb_report_rechecks_a_trim_between_grid_stations,
          test_comb_grid_agrees_with_individual_samples,
          test_imported_spline_grid_uses_whole_trim_hulls, test_spline_grid_defers_a_wire_with_a_uv_gap,
          test_isolated_hits_on_a_diagonal_trim_are_not_a_comb,

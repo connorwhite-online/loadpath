@@ -514,6 +514,7 @@ def test_panel_gap_round_hole_uses_trim_intersections():
     src = _file("inset.step", disk, ring.Face())
     for pitch in (6, 1):
         row, = classa.check_file(src, panel_gaps=(6, pitch))["panelGaps"]["pairs"]
+        assert row["samples"] == math.ceil(20 * np.pi / pitch)
         for key, value in [("gapMm", 3), ("absFlushMm", 4), ("separationMm", 5)]:
             np.testing.assert_allclose(list(row[key].values()), value, atol=1e-8)
         assert abs(row["lengthMm"] - 20 * np.pi) < 1e-8

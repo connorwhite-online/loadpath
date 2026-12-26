@@ -20,6 +20,8 @@ does:
   and rational charts, including the Carrera C3 peak searches.
   Sparse rational derivatives checked against paired evaluations at
   clamped ends and repeated knots, and on the same C3 searches.
+  Polynomial fairness matrices checked against separate sparse products
+  on repeated and periodic knots and the joined Carrera windows.
 - `spline` / `fit_curve`: a curve through or near points (open or closed),
   C2 everywhere;
 - `fit_surface`: one B-spline surface through a grid of points, least
@@ -35,6 +37,8 @@ does:
   and on a panel grid with an off-grid constraint in the final block;
 - `fit_scattered_panel`: the quintic height fit for unstructured points,
   checked on a rotated quadratic and Porsche roof and glass vertices.
+  Active height constraints checked against close and redundant rows,
+  a multiplier release and fresh QR on the joined Carrera panels.
   The extra trim energy for dense refits is checked on a polynomial
   graph and the disjoint Carrera trims. Reuse of uniform energy
   terms is checked against fresh products on mixed-size grids and
@@ -1096,6 +1100,10 @@ class Surface:
         order = (degree + 1) * (2 if self.weights is not None else 1)
         return _quadrature(self.breaks(axis), order)
 
+    def _axis_gram(self, axis, d):
+        t, p, periodic = self._axis(axis)
+        return _gram(len(t) - 1 - p * (2 if periodic else 1), p, periodic, d, d, t)
+
     def gram(self, du, dv):
         """Integral of products of basis derivatives on the knot cells.
 
@@ -1106,11 +1114,7 @@ class Surface:
         """
         from scipy import sparse
         if self.weights is None:
-            def one(axis, d):
-                t, p, periodic = self._axis(axis)
-                return _gram(len(t) - 1 - p * (2 if periodic else 1), p, periodic, d, d, t)
-
-            return sparse.kron(one("u", du), one("v", dv), format="csr")
+            return sparse.kron(self._axis_gram("u", du), self._axis_gram("v", dv), format="csr")
 
         u, wu = self.quadrature("u")
         v, wv = self.quadrature("v")
@@ -1122,9 +1126,43 @@ class Surface:
             G = G + B.T @ sparse.diags(wu[i] * wv[j]) @ B
         return G.tocsr()
 
+    def _polynomial_energy(self, terms):
+        """Combine tensor products on their common index set before building CSR."""
+        from scipy import sparse
+
+        def entries(axis, orders):
+            # Different derivatives can have different zeros. Keep each
+            # pair of poles that interacts in at least one term.
+            grams = {d: self._axis_gram(axis, d).toarray() for d in set(orders)}
+            mask = np.logical_or.reduce(list(grams.values()))
+            i, j = np.nonzero(mask)
+            return i, j, {d: g[mask] for d, g in grams.items()}
+
+        ur, uc, U = entries("u", (a for a, _, _ in terms))
+        vr, vc, V = entries("v", (b for _, b, _ in terms))
+        data = np.zeros((len(ur), len(vr)))
+        for a, b, c in terms:
+            data += c * np.outer(U[a], V[b])
+
+        nu, nv = self.poles.shape[:2]
+        row = nv * ur[:, None] + vr
+        col = nv * uc[:, None] + vc
+        E = sparse.csr_matrix((data.ravel(), (row.ravel(), col.ravel())), shape=(nu * nv, nu * nv))
+        E.eliminate_zeros()  # unused combinations and exact cancellations
+        return E
+
     def energy(self, energy="bending", su=1.0, sv=1.0):
         """Fairness quadratic form in the Cartesian poles with knots and weights fixed."""
-        return _fairness_matrix(self.gram, self.poles.size // 3, energy, su, sv)
+        n = self.poles.size // 3
+        # The packed product has at most n² float64 entries. Keep the
+        # sparse path for wider types and for coupled rational bases.
+        if (self.weights is None and n * n * self.poles.itemsize <= _BASIS_CACHE_MAX_ENTRY
+                and np.result_type(float, su, sv) == np.float64):
+            energy = _energy_weights(energy)
+            terms = list(_energy_terms(energy, su, sv))
+            if terms and all(np.isfinite(c) for _, _, c in terms):
+                return self._polynomial_energy(terms)
+        return _fairness_matrix(self.gram, n, energy, su, sv)
 
     def grid(self, nu=60, nv=60):
         u = np.linspace(0, 1, nu, endpoint=not self.uperiodic)
@@ -2720,17 +2758,38 @@ def _project_heights(h0, z, peak, evaluate, row, modes):
     """Constrain scalar heights in the fit metric. For h = h0 - modes @ d
     the excess penalised objective is proportional to d.T @ d. A signed
     row per active sample gives an exact linear constraint on d."""
-    from scipy.linalg import solve_triangular
+    from scipy.linalg import qr_insert
+    from scipy.linalg.lapack import dtrtrs
 
-    target = peak * (1 - np.sqrt(np.finfo(float).eps))
+    margin = np.sqrt(np.finfo(float).eps)
+    target = peak * (1 - margin)
     start = err = evaluate(h0) - z
     h = h0
     ids, rows, rhs = [], [], []
     weights = np.empty(0)
+    factors = None
+
+    def solve(q, r):
+        minimum = np.finfo(float).eps * len(h0) * np.abs(r).max()
+        if not np.min(np.abs(r.diagonal())) > minimum:
+            raise ValueError("cannot resolve dependent max_deviation constraints")
+        # Both solves use the same lower triangle. Avoid a second
+        # dispatch and copy of the active matrix for the transpose.
+        lower = np.asfortranarray(r.T)
+        y, info = dtrtrs(lower, rhs, lower=True)
+        candidate, status = dtrtrs(lower, y, lower=True, trans=1)
+        if info or status or not np.isfinite(candidate).all():
+            raise ValueError("cannot resolve max_deviation multipliers")
+        if candidate.min() < 0:
+            return candidate, None, None, None
+        heights = h0 - modes @ (q @ y)
+        errors = evaluate(heights) - z
+        return candidate, heights, errors, np.argmax(np.abs(errors))
+
     # A site can leave the active set as a neighbour becomes binding.
     # Bound the number of pivots by the number of samples.
+    i = np.argmax(np.abs(err))
     for _ in range(len(z) + 1):
-        i = np.argmax(np.abs(err))
         if abs(err[i]) <= peak:
             return h, np.sqrt(np.mean(err**2))
         if i in ids or len(ids) == len(h0):
@@ -2740,16 +2799,29 @@ def _project_heights(h0, z, peak, evaluate, row, modes):
         rows.append(sign * (row(i) @ modes))
         rhs.append(sign * start[i] - target)
         weights = np.append(weights, 0.)
+
+        # An added sample appends one column to the transposed system.
+        # Use the updated factors only to find a further violation. Resolve
+        # close columns, deletions and the final net by fresh Householder QR.
+        # Stop predicting if the new column loses the target margin.
+        if factors is not None and len(ids) < len(h0):
+            try:
+                factors = qr_insert(*factors, rows[-1], len(ids)-1, which="col",
+                                    rcond=margin)
+                candidate, trial, errors, j = solve(*factors)
+            except (ValueError, np.linalg.LinAlgError):
+                pass
+            else:
+                if trial is not None and abs(errors[j]) > peak and j not in ids:
+                    weights, h, err, i = candidate, trial, errors, j
+                    continue
+
         while ids:
             # QR avoids squaring the condition number for nearby samples.
-            q, r = np.linalg.qr(np.asarray(rows).T)
-            if np.min(np.abs(r.diagonal())) <= np.finfo(float).eps * len(h0) * np.abs(r).max():
-                raise ValueError("cannot resolve dependent max_deviation constraints")
-            y = solve_triangular(r.T, rhs, lower=True)
-            candidate = solve_triangular(r, y)
-            if candidate.min() >= 0:
+            factors = np.linalg.qr(np.asarray(rows).T)
+            candidate, h, err, i = solve(*factors)
+            if h is not None:
                 weights = candidate
-                h = h0 - modes @ (q @ y)
                 break
             # Only advance until the first active multiplier reaches zero.
             neg = np.flatnonzero(candidate < 0)
@@ -2760,7 +2832,6 @@ def _project_heights(h0, z, peak, evaluate, row, modes):
             del ids[drop], rows[drop], rhs[drop]
         else:
             break
-        err = evaluate(h) - z
     raise ValueError("could not resolve max_deviation with this panel net")
 
 

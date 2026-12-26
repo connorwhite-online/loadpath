@@ -103,6 +103,10 @@ boundary the meridian keeps its one-sided normal and curvature derivative,
 checked on an exact rational octant of a translated, rotated sphere.
 Collapse is measured within each parameter direction, checked on a long
 panel with a transverse ripple under two knot scalings.
+Shared tangents across normal sections are checked against separate
+directions on skew patches and the disjoint Carrera cuts.
+Fused section projections are checked against individual directions on
+mixed jets and the vectorized calculation on six reopened Carrera patches.
 While screening one unchanged face, its evaluator and UV outline are
 shared across densities. Its UV classifier and validated trim boxes
 are reused with fresh queries at every density. Checked against separate
@@ -130,9 +134,10 @@ pcurves.
 A narrow diagonal trim checks that a grid of isolated points cannot be
 graded as a smooth set of sections. Open comb grids are checked against
 the same rows with a trimmed end, including turns at the angular limit.
-Panel grid masks are checked against pointwise classification on
-notched and perforated sheets, at a tiny hole and a trim tip, and on
-the disjoint Carrera panels before and after STEP import.
+Panel grid masks with propagation along both axes are checked against
+pointwise classification on notched, perforated and oblique sheets,
+at a tiny hole and a trim tip, and on the disjoint Carrera panels
+before and after STEP import.
 Shared comb normals are checked against directional frames on a
 rational patch and at collapsed sphere poles.
 The regular-grid comb shortcut is checked against the directional
@@ -141,6 +146,8 @@ Trimmed combs and curvature rates are checked on a notched patch and
 the reopened disjoint Carrera faces.
 Batching open stretches between trim gaps is checked against individual
 walks on split ripples, flat rests and the disjoint Carrera panels.
+Full rectangular comb reports are checked against individual walks on
+analytic graphs and the reopened joined Carrera windows.
 Open-grid screening counts are checked against full section walks at
 the angular threshold, across flat rests and on the same Carrera trials.
 The early pass for open span grids is checked against the full range
@@ -154,7 +161,9 @@ tensor evaluator on repeated knots, extrapolated points, periodic seams
 and reopened STEP faces. The quintic specialization is checked against
 dense polynomial and rational derivatives and six reopened Carrera panels.
 The joint position and tangent pass is checked against the higher-order
-recurrence on both sides of a crease and at visible Carrera ray samples.
+recurrence for unequal degrees, both sides of a crease and visible Carrera rays.
+The coordinate sums for curvature and its rate are checked against separate
+homogeneous components and the original sums on six reopened Carrera panels.
 Sharing geometry across grades is checked against separate evaluations
 on reopened Carrera panels and a join that fails only at finer spacing.
 Batching stripe directions is checked against a dense sweep, analytic
@@ -248,7 +257,7 @@ def _span_derivatives(t, p, x, W, order=None):
 def _contract_u(A, U, i, j, a, X, degrees, dX):
     p, q = _PANEL_DEGREES if degrees is None else degrees
     # Allow fused multiply-add as in the dense U @ A contraction.
-    # For first-order panel probes also accumulate the u tangent from
+    # For first-order probes also accumulate the u tangent from
     # the same controls. Keep each sum in its original pole order.
     rational = A.shape[2] == 4
     for l in range(q + 1):
@@ -291,12 +300,13 @@ def _paired_derivatives(A, tu, tv, u, v, order):
     X = np.empty((q + 1, c))
     out = np.empty(((order + 1)*(order + 2)//2, len(u), c))
     # Numba specializes on argument types. Pass None for quintic panels
-    # so both contractions have constant loop bounds. A single tuple
-    # signature handles every other degree pair without recompiling.
+    # so both contractions have constant loop bounds. All other degree
+    # pairs share the same tuple type.
     degrees = None if (p, q) == _PANEL_DEGREES else (p, q)
-    # A second row buffer specializes the common ray/normal query
-    # on order one. All other orders still share a single signature.
-    dX = np.empty_like(X) if degrees is None and order == 1 else None
+    # Keep the first-order specialization for quintic panels. Pass
+    # a second row for every generic degree pair so changing derivative
+    # order doesn't require compiling a second generic kernel.
+    dX = np.empty_like(X) if order == 1 or degrees is not None else None
     _fill_paired(A, tu, tv, u, v, U, V, X, out, degrees, dX)
     return out
 
@@ -304,22 +314,40 @@ def _paired_derivatives(A, tu, tv, u, v, order):
 @njit(cache=True, error_model="numpy")
 def _fill_paired(A, tu, tv, u, v, U, V, X, out, degrees, dX):
     p, q = _PANEL_DEGREES if degrees is None else degrees
-    order = 1 if dX is not None else U.shape[0] - 1
+    order = 1 if degrees is None and dX is not None else U.shape[0] - 1
     c = A.shape[2]
     for n in range(len(u)):
         i = _span_derivatives(tu, p, u[n], U, order)
         j = _span_derivatives(tv, q, v[n], V, order)
+        if dX is not None and order == 1:
+            _contract_u(A, U, i, j, 0, X, degrees, dX)
+            # Combine both u rows in one pass along v, keeping each
+            # sum in pole order, including the weight of a rational net.
+            for k in range(c):
+                pos = du = dv = 0.
+                for l in range(q + 1):
+                    pos += V[0, l] * X[l, k]
+                    du += V[0, l] * dX[l, k]
+                    dv += V[1, l] * X[l, k]
+                out[0, n, k], out[1, n, k], out[2, n, k] = pos, du, dv
+            continue
         for a in range(order + 1):
-            if dX is None or a == 0:
-                _contract_u(A, U, i, j, a, X, degrees, dX)
-            row_u = dX if dX is not None and a == 1 else X
+            _contract_u(A, U, i, j, a, X, degrees, None)
             for b in range(order - a + 1):
                 row = (a+b)*(a+b+1)//2 + b  # _DERIV order
-                for k in range(c):
-                    total = 0.
-                    for l in range(q + 1):
-                        total += V[b, l] * row_u[l, k]
-                    out[row, n, k] = total
+                # Read each v basis value once for all coordinates. Keep
+                # the original summation order for each, including weight.
+                x = y = z = w = 0.
+                for l in range(q + 1):
+                    t = V[b, l]
+                    x += t * X[l, 0]
+                    y += t * X[l, 1]
+                    z += t * X[l, 2]
+                    if c == 4:
+                        w += t * X[l, 3]
+                out[row, n, 0], out[row, n, 1], out[row, n, 2] = x, y, z
+                if c == 4:
+                    out[row, n, 3] = w
 
 
 class _BSplineFace:
@@ -582,43 +610,91 @@ def _dual_frame(D):
 
 
 def _H(D, a, b):
-    return (D[(2, 0)] * (a[0] * b[0])[:, None] + D[(1, 1)] * (a[0] * b[1] + a[1] * b[0])[:, None]
-            + D[(0, 2)] * (a[1] * b[1])[:, None])
+    return (D[(2, 0)] * (a[0] * b[0])[..., None] + D[(1, 1)] * (a[0] * b[1] + a[1] * b[0])[..., None]
+            + D[(0, 2)] * (a[1] * b[1])[..., None])
 
 
 def _T3(D, w):
     u, v = w
-    return (D[(3, 0)] * (u ** 3)[:, None] + 3 * D[(2, 1)] * (u * u * v)[:, None]
-            + 3 * D[(1, 2)] * (u * v * v)[:, None] + D[(0, 3)] * (v ** 3)[:, None])
+    return (D[(3, 0)] * (u ** 3)[..., None] + 3 * D[(2, 1)] * (u * u * v)[..., None]
+            + 3 * D[(1, 2)] * (u * v * v)[..., None] + D[(0, 3)] * (v ** 3)[..., None])
 
 
 def _dot(a, b):
     # Sum XYZ in order. A general contraction can round differently at
     # a grading threshold, and reducing thousands of short rows is costly.
-    ax, ay, az = a.T
-    bx, by, bz = b.T
-    return ax * bx + ay * by + az * bz
+    return a[..., 0] * b[..., 0] + a[..., 1] * b[..., 1] + a[..., 2] * b[..., 2]
 
 
 def _unit(a):
-    return a / np.maximum(np.linalg.norm(a, axis=1, keepdims=True), 1e-300)
+    return a / np.maximum(np.linalg.norm(a, axis=-1, keepdims=True), 1e-300)
 
 
-def local(D, n, T):
-    """The cross-section at a point: D the derivatives, n the unit normal
-    (oriented), T the edge direction. Returns d = n x T, the shape operator
-    in (T, d) {"TT", "Td", "dd"} and k3, the arclength derivative of the
-    cross-section's curvature (module docstring)."""
-    T = _unit(T - _dot(T, n)[:, None] * n)
-    d = np.cross(n, T)
-    du, dv = _dual_frame(D)
-    wT, wd = (_dot(du, T), _dot(dv, T)), (_dot(du, d), _dot(dv, d))
+@njit(cache=True)
+def _section_projections(second, third, n, T, d, wT, wd, u3, v3, out):
+    """Project the three Hessian terms and cubic along d in one XYZ pass."""
+    uu, uv, vv = second
+    uuu, uuv, uvv, vvv = third
+    TT, Td, dd, k3 = out
+    for j in range(len(T)):
+        for i in range(len(n)):
+            x, y = wT[0][j, i], wT[1][j, i]
+            u, v = wd[0][j, i], wd[1][j, i]
+            # Keep the products in _H and _T3 in order before projecting.
+            # Start at negative zero to retain the sign of a first -0.
+            tt = td = kdd = along = across = cubic = -0.
+            for k in range(3):
+                a, b, c = uu[i, k], uv[i, k], vv[i, k]
+                normal = n[i, k]
+                tt += (a*(x*x) + b*(x*y + y*x) + c*(y*y)) * normal
+                td += (a*(x*u) + b*(x*v + y*u) + c*(y*v)) * normal
+                h = a*(u*u) + b*(u*v + v*u) + c*(v*v)
+                kdd += h * normal
+                along += h * T[j, i, k]
+                across += h * d[j, i, k]
+                cubic += (uuu[i, k]*u3[j, i] + 3*uuv[i, k]*(u*u*v)
+                          + 3*uvv[i, k]*(u*v*v) + vvv[i, k]*v3[j, i]) * normal
+            TT[j, i], Td[j, i], dd[j, i] = tt, td, kdd
+            k3[j, i] = 3.0 * (-along) * td + cubic - 3.0 * kdd * across
+
+
+def _section_terms(D, n, T, d, wT, wd):
+    from .surfacing import _BASIS_CACHE_MAX_ENTRY
+
+    # Three _H calls and one _T3 form 3*3 + 4 scaled XYZ arrays.
+    # Only compile for dense direction sweeps exceeding the probe budget.
+    if (T.ndim == 3 and T.shape[-1] == 3 and T.dtype == float
+            and (3*3 + 4) * T.nbytes > _BASIS_CACHE_MAX_ENTRY
+            and hasattr(_section_projections, "py_func")):
+        second = D[2, 0], D[1, 1], D[0, 2]
+        third = D[3, 0], D[2, 1], D[1, 2], D[0, 3]
+        if all(a.shape == T.shape[1:] and a.dtype == float
+               for a in (n, D[1, 0], D[0, 1], *second, *third)):
+            out = tuple(np.empty(T.shape[:2]) for _ in range(4))
+            # NumPy's powers can round differently from u*u*u.
+            _section_projections(second, third, n, T, d, wT, wd, wd[0]**3, wd[1]**3, out)
+            return out
     Hdd = _H(D, wd, wd)
     TT = _dot(_H(D, wT, wT), n)
     Td = _dot(_H(D, wT, wd), n)
     kdd = _dot(Hdd, n)
     beta = -_dot(Hdd, T)
     k3 = 3.0 * beta * Td + _dot(_T3(D, wd), n) - 3.0 * kdd * _dot(Hdd, d)
+    return TT, Td, kdd, k3
+
+
+def local(D, n, T):
+    """The cross-section at a point: D the derivatives, n the unit normal
+    (oriented), T the edge direction. A leading direction axis on T
+    shares the same sites and reciprocal tangents across sections.
+    Returns d = n x T, the shape operator
+    in (T, d) {"TT", "Td", "dd"} and k3, the arclength derivative of the
+    cross-section's curvature (module docstring)."""
+    T = _unit(T - _dot(T, n)[..., None] * n)
+    d = np.cross(n, T)
+    du, dv = _dual_frame(D)
+    wT, wd = (_dot(du, T), _dot(dv, T)), (_dot(du, d), _dot(dv, d))
+    TT, Td, kdd, k3 = _section_terms(D, n, T, d, wT, wd)
     return {"T": T, "d": d, "TT": TT, "Td": Td, "dd": kdd, "k3": k3}
 
 
@@ -1364,8 +1440,12 @@ def _regular_comb_grid(u, v, uu, vv, du2, dv2, confusion2, singular, rates=None)
     return (su, ku), (sv, kv)
 
 
-def _screen_grid(e, us, vs, *, need_positions=False):
-    """Two curvature combs on a spline grid, with positions for closure."""
+def _screen_grid(e, us, vs, *, need_positions=False, combs_only=False):
+    """Two curvature combs on a spline grid, with positions for closure.
+
+    Open graph screens reject singular grids outright. They can skip
+    both the closure positions and the mixed partial for pole limits.
+    """
     from OCP.Precision import Precision
     from .surfacing import _BASIS_CACHE_MAX_ENTRY
 
@@ -1377,6 +1457,12 @@ def _screen_grid(e, us, vs, *, need_positions=False):
     if direct:
         X, Bv = e._tensor_factors(us, vs, 2, _BASIS_CACHE_MAX_ENTRY)
         D = {(a, b): (Bv[b] @ X[a]).reshape(-1, 3) for a, b in ((1, 0), (0, 1), (2, 0), (0, 2))}
+    else:
+        D = e.grid_derivs(us, vs, order=2)
+    combs = _regular_comb_grid(D[1, 0], D[0, 1], D[2, 0], D[0, 2],
+                               (us[-1]-us[0])**2, (vs[-1]-vs[0])**2,
+                               Precision.Confusion_s()**2, SINGULAR)
+    if direct and not combs_only:
         # Keep the full V contraction for each of the two U ends. At a
         # clamped V end the basis selects a single column of X exactly.
         # Shortening a general V product can round differently at G0.
@@ -1386,14 +1472,9 @@ def _screen_grid(e, us, vs, *, need_positions=False):
                     X[0][:, [0, -1]] + e.origin)
         else:
             D[0, 0] = (V @ X[0]).reshape(-1, 3) + e.origin
-    else:
-        D = e.grid_derivs(us, vs, order=2)
-    combs = _regular_comb_grid(D[1, 0], D[0, 1], D[2, 0], D[0, 2],
-                               (us[-1]-us[0])**2, (vs[-1]-vs[0])**2,
-                               Precision.Confusion_s()**2, SINGULAR)
-    if direct and combs is None:
-        # The general frame needs the mixed partial at collapsed poles.
-        D[1, 1] = (Bv[1] @ X[1]).reshape(-1, 3)
+        if combs is None:
+            # The general frame needs the mixed partial at collapsed poles.
+            D[1, 1] = (Bv[1] @ X[1]).reshape(-1, 3)
     return D, ends, combs
 
 
@@ -1440,7 +1521,8 @@ def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None, form=None,
                 local = _plane_grid(f, e, us, vs)
                 if local is not None:
                     us, vs, uv, inside = local
-        if not panel.rectangle and inside.sum() < 3:
+        kept = inside.size if panel.rectangle else np.count_nonzero(inside)
+        if kept < 3:
             continue
         # Screening counts curvature turns. Only a dimensional report needs
         # curvature rates and hence third derivatives, even at collapsed poles.
@@ -1461,6 +1543,13 @@ def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None, form=None,
             D = e.derivs(uv)
         if combs is None:
             shared = _comb_normal(np.cross(D[1, 0], D[0, 1]))
+        # The regular kernel checks finiteness. Even on an imported trim
+        # the classifier can retain every sample of this particular grid.
+        unmasked = combs is not None and kept == inside.size
+        if unmasked:
+            maximum, argmax, mean = np.max, np.argmax, np.mean
+        else:
+            maximum, argmax, mean = np.nanmax, np.nanargmax, np.nanmean
         masked = {}
         sections = {"u": 0, "v": 0}
         infl_max, rate, cv, wpt, kmax = 0, 0.0, 0.0, 0, 0.0
@@ -1474,7 +1563,7 @@ def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None, form=None,
                 sp, kn = combs[ax]
                 # The speed test bounds the median on any subset. Exclude
                 # only the exterior, leaving gaps for the section walks.
-                if not panel.rectangle:
+                if not unmasked:
                     kn[~inside] = np.nan
                 masked[tag] = 0
             else:
@@ -1518,19 +1607,22 @@ def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None, form=None,
             if not checks_only:
                 if combs is not None:
                     dk = rates[ax]
-                    if not panel.rectangle:
+                    if not unmasked:
                         dk[~inside] = np.nan
                 else:
                     Saaa = D[(3, 0)] if tag == "u" else D[(0, 3)]
                     dk_da = (_dot(Saaa, n) + _dot(Saa, dn)) / Ea - kn * 2.0 * _dot(Sa, Saa) / Ea
                     dk = dk_da / np.sqrt(Ea)
-                kmax = max(kmax, float(np.nanmax(np.abs(kn))))
-                r_ = np.nanmax(np.abs(dk)) * size * size
+                kmax = max(kmax, float(maximum(np.abs(kn))))
+                np.abs(dk, out=dk)  # private rate grid, only magnitudes are reported
+                r_ = maximum(dk) * size * size
                 if r_ > rate:
-                    rate, wpt = float(r_), int(np.nanargmax(np.abs(dk)))
-                cv = max(cv, size ** 4 * float(np.nanmean(dk ** 2)))
+                    rate, wpt = float(r_), int(argmax(dk))
+                cv = max(cv, size ** 4 * float(mean(dk ** 2)))
             seg = SP * h
-            if (combs is not None and not panel.rectangle and not closed.any()
+            # A complete open row is one uninterrupted stretch. Use the
+            # same first winning turn and inflection counts as for trims.
+            if (combs is not None and not closed.any()
                     and form is None and reference is None and not bracket_turns):
                 summary = _trimmed_comb_peak(K, seg, eps, checks_only)
                 if summary is not None:
@@ -2079,24 +2171,61 @@ def _panel_inside(face, uv, us, vs, loops):
     return _line_runs(face, uv, us, vs, start, end)
 
 
+@njit(cache=True)
+def _line_barriers(us, vs, start, end, left, right, bottom, top, tol):
+    """Mark intervals from the preceding V station that can meet a trim."""
+    blocked = np.zeros((len(us), len(vs)), np.bool_)
+    blocked[:, 0] = True
+    for k in range(len(start)):
+        x, y = start[k]
+        dx, dy = end[k, 0] - x, end[k, 1] - y
+        # Bound the change in the signed cross product over a tolerance
+        # square. A gap strictly on one side of the line is clear even
+        # within the segment box. No division by a near-zero slope.
+        margin = tol * (abs(dx) + abs(dy))
+        first = max(1, bottom[k])
+        last = min(len(vs), top[k] + 1)
+        for i in range(left[k], right[k]):
+            offset = dy * (us[i] - x)
+            previous = dx * (vs[first-1] - y) - offset
+            for j in range(first, last):
+                current = dx * (vs[j] - y) - offset
+                if min(previous, current) <= margin and max(previous, current) >= -margin:
+                    blocked[i, j] = True
+                previous = current
+    return blocked
+
+
+@njit(cache=True)
+def _fill_line_runs(inside, blocked_u, blocked_v):
+    """Only copy across a clear interval from an already classified point."""
+    for i in range(len(inside)):
+        for j in range(inside.shape[1]):
+            if not blocked_v[i, j]:
+                inside[i, j] = inside[i, j-1]
+            elif not blocked_u[i, j]:
+                inside[i, j] = inside[i-1, j]
+
+
 def _line_runs(face, uv, us, vs, start, end):
-    """At fixed U the state can change only if the gap from the previous
-    V station meets a segment box. Query all stations in each box and
-    the first one after it, even when the entire box lies in one gap.
-    """
+    """Query OCCT where neither incoming grid interval is clear."""
     # In the unit panel domain allow one extra UV tolerance for rounding
     # the far endpoint of an OCCT line from its direction and length.
     # This expands only the query set, never the classifier tolerance.
-    lo = np.minimum(start, end) - 2 * _UV_TOL
-    hi = np.maximum(start, end) + 2 * _UV_TOL
+    tol = 2 * _UV_TOL
+    lo = np.minimum(start, end) - tol
+    hi = np.maximum(start, end) + tol
     left = np.searchsorted(us, lo[:, 0])
     right = np.searchsorted(us, hi[:, 0], side="right")
     bottom = np.searchsorted(vs, lo[:, 1])
-    top = np.searchsorted(vs, hi[:, 1], side="right") + 1
-    query = np.zeros((len(us), len(vs)), bool)
-    for a, b, c, d in zip(left, right, bottom, top):
-        query[a:b, c:d] = True
-    return _classify_runs(face, uv, query)
+    top = np.searchsorted(vs, hi[:, 1], side="right")
+    blocked_v = _line_barriers(us, vs, start, end, left, right, bottom, top, tol)
+    blocked_u = _line_barriers(vs, us, start[:, ::-1], end[:, ::-1], bottom, top, left, right, tol).T
+    query = blocked_u & blocked_v
+    inside = np.empty_like(query)
+    inside[query] = _inside(face, uv[query.ravel()])
+    _fill_line_runs(inside, blocked_u, blocked_v)
+    return inside.ravel()
 
 
 def _inside_runs(face, uv, us, vs, start, end):

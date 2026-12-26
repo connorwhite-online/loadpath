@@ -235,6 +235,44 @@ def test_surface_layout_cache_does_not_share_mutable_knots():
     assert b.uknots[6] == b.geom.UKnot(2) == .5
 
 
+def test_polynomial_energy_matches_sparse_terms_on_changing_support():
+    # Unequal axes, repeated knots, wraparound and vanishing derivatives.
+    surfaces = [
+        S.Surface(np.zeros((7, 8, 3)), 5, 5, vknots=[0]*6 + [.28, .28] + [1]*6),
+        S.Surface(np.zeros((8, 5, 3)), 3, 2, uperiodic=True),
+        S.Surface(np.zeros((2, 3, 3)), 1, 1),
+    ]
+    for s in surfaces:
+        n = s.poles.size // 3
+        for kind in ("jerk", "bending", (.4, -.2), (0., 0.)):
+            expected = S._fairness_matrix(s.gram, n, kind, 31., 9.)
+            actual = s.energy(kind, 31., 9.)
+            for field in ("indptr", "indices", "data"):
+                np.testing.assert_array_equal(getattr(actual, field), getattr(expected, field))
+            actual.data.fill(0.)  # solvers may rescale their result in place
+            np.testing.assert_array_equal(s.energy(kind, 31., 9.).data, expected.data)
+
+
+def test_polynomial_energy_respects_budget_and_coefficient_precision():
+    from unittest.mock import patch
+
+    s = S.Surface(np.zeros((6, 7, 3)), 5, 5)
+    limit = (6 * 7)**2 * s.poles.itemsize
+    with patch.object(s, "_polynomial_energy", wraps=s._polynomial_energy) as packed:
+        with patch.object(S, "_BASIS_CACHE_MAX_ENTRY", limit - 1):
+            expected = s.energy("jerk")
+        packed.assert_not_called()
+        with patch.object(S, "_BASIS_CACHE_MAX_ENTRY", limit):
+            np.testing.assert_array_equal(s.energy("jerk").data, expected.data)
+        packed.assert_called_once()
+
+    su = np.longdouble(31)
+    expected = S._fairness_matrix(s.gram, 42, "jerk", su, 9.)
+    actual = s.energy("jerk", su, 9.)
+    assert actual.dtype == expected.dtype
+    np.testing.assert_array_equal(actual.data, expected.data)
+
+
 def test_panel_rms_and_fairness():
     # A quadratic crown costs no third derivative. A measured ripple does.
     u, v = np.meshgrid(np.linspace(-1, 1, 31), np.linspace(-1, 1, 23), indexing="ij")
@@ -569,6 +607,61 @@ def test_scattered_refinements_hold_actual_error_and_preserve_the_parameter_plan
     np.testing.assert_allclose(other.poles/1000, first.poles, atol=1e-7, rtol=0)
     with np.testing.assert_raises_regex(ValueError, "order"):
         next(S.scattered_refinements(P[::-1], base))
+
+
+def test_scattered_projection_drops_an_interior_multiplier_then_adds_a_contact():
+    # The first two samples pin the first two mode coordinates to 1 and .5.
+    # The third forces the second multiplier negative, releasing that sample.
+    # The resulting correction exposes the fourth, on the opposite side.
+    modes = np.array([[1., 0., 0., 0.], [0., 1., 0., 0.], [0., .5, .25, 0.], [0., 0., .5, 1.]])
+    target = 1 - np.sqrt(np.finfo(float).eps)
+    z = np.array([1 + target, .5 + target, .375 + target, -target])
+    h, rms = S._project_heights(np.zeros(4), z, 1., lambda p: p, np.eye(4).__getitem__, modes)
+    # Signed multipliers certify the minimum. Only the released sample
+    # has slack, and the modal displacement is the weighted sum of rows.
+    expected = modes @ (modes.T @ [1., 0., 1.25, -.125])
+    np.testing.assert_allclose(h, expected, rtol=0, atol=1e-14)
+    assert np.max(abs(h - z)) <= 1.
+    np.testing.assert_allclose(rms, np.sqrt(np.mean((expected - z)**2)), rtol=0, atol=1e-14)
+
+
+def test_scattered_projection_refreshes_the_last_qr_even_within_the_peak():
+    from scipy.linalg import qr_insert
+    from unittest.mock import patch
+
+    # A rounded update can leave every sample inside the cap but miss
+    # the actual target. Only the fresh solve should set the final net.
+    def rounded(*args, **kwargs):
+        q, r = qr_insert(*args, **kwargs)
+        return q, np.nextafter(r, 2*r)
+
+    z = np.array([4., 3., 2., 0.])
+    eye = np.eye(4)
+    with patch("scipy.linalg.qr_insert", side_effect=rounded) as update:
+        h, _ = S._project_heights(np.zeros(4), z, 1., lambda p: p, eye.__getitem__, eye)
+    assert update.call_count > 0
+    target = 1 - np.sqrt(np.finfo(float).eps)
+    np.testing.assert_array_equal(h, np.maximum(0., z - target))
+
+
+def test_scattered_projection_resolves_nearby_samples_and_rejects_conflicting_duplicates():
+    # The two rows differ even though their Gram determinant rounds to zero.
+    # Pinning the first height at 1 forces the second pole down to -4.
+    step = np.sqrt(np.finfo(float).eps) / 2
+    target = 1 - 2*step
+    rows = np.array([[1., 0.], [1-step, step]])
+    z = np.array([1 + target, 1 - 5*step - target])
+
+    def project():
+        return S._project_heights(np.zeros(2), z, 1., lambda p: rows @ p, rows.__getitem__, np.eye(2))
+
+    h, rms = project()
+    np.testing.assert_allclose(h, [1., -4.], rtol=0, atol=1e-14)
+    assert np.max(abs(rows @ h - z)) <= 1.
+    np.testing.assert_allclose(rms, target, rtol=0, atol=1e-14)
+    rows[1] = rows[0]
+    with np.testing.assert_raises_regex(ValueError, "dependent max_deviation"):
+        project()
 
 
 def test_scattered_projection_limits_a_local_bump_without_global_ripple():
@@ -1917,6 +2010,40 @@ def test_panel_grid_light_sweep_catches_a_turn_between_square_grid_sections():
         assert sorted(map(len, grid)) == [13, 22]
         assert highlight._regular_span_combs(ev, grid)
         assert not highlight._regular_span_combs(ev, grid, reverse=True)
+
+
+def test_crossed_reverse_penalty_reuses_only_matching_uniform_rows():
+    from loadpath import classa, highlight
+
+    # Only three central sections need bracketing on the return walk.
+    # Their turns (5, 9, 13) confirm at 10 and 13 for the two interior legs.
+    x, y = np.meshgrid([0., 10., 30., 50., 70., 90., 100.], np.arange(6)*20., indexing="ij")
+    z = np.outer([-3, 4, -1, 1, 0, 3, 4], [0., .8, 1.2, 1.2, .8, 0.])
+    u, v = np.linspace(0, 1, 22), np.array([0., .25, .49, .5, .51, .9, 1.])
+    span = 100., 100.
+    unit = np.radians(classa.KINK_DEG)*np.sqrt(len(v))
+    for axis, (xyz, axes) in enumerate([((x, y, z), (u, v)), ((y.T, x.T, z.T), (v, u))]):
+        # Exercise the uniform basis and one just outside an exact match.
+        knots = S._flat_knots(7, 5, False)
+        if axis:
+            knots[6] = np.nextafter(knots[6], 1.)
+        surface = S.Surface(np.stack(xyz, axis=-1), 5, 5, vknots=knots if axis else None)
+        e = classa._BSplineFace.from_surface(surface, cache_grid=True)
+        assert highlight._regular_span_combs(e, axes)
+        assert not highlight._regular_span_combs(e, axes, reverse=True)
+        h = surface.poles[:, :, 2] - surface.poles[0, 0, 2]
+        tables = highlight._axes(h.shape, span, axes, None, knots=(surface.uknots, surface.vknots))
+        along = [a[::-1] for a in tables[axis][:3]]
+        rows, angles = [], []
+        for r in (2, 3, 4):
+            across = [a[r] for a in tables[1-axis][:2]]
+            for i, j in ((5, 10), (9, 13)):
+                angle, row = highlight._turn_leg(h.T if axis else h, along, across, span[axis], i, j)
+                rows.append((row.T if axis else row).ravel()/unit)
+                angles.append(angle/unit)
+        actual, values = highlight._bracket_penalty(surface, span, axes, np.eye(z.size), evaluator=e)
+        np.testing.assert_array_equal(actual, rows)
+        np.testing.assert_array_equal(values, angles)
 
 
 def test_turn_leg_includes_arc_and_cross_slope_derivatives():

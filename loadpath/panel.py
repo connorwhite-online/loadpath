@@ -12,8 +12,8 @@ Checked the lattice projection against full-scene first hits and the
 batched NumPy projection on the joined Carrera windows.
 Checked reuse of the reopened faces against independent seam grades
 and deviation maps on the same windows.
-Checked file instance placement against trimesh on reflected copies
-and the complete Carrera scene.
+Checked file instance placement against trimesh on shared meshes with
+unused vertices, sheared reflections and the complete Carrera scene.
 """
 import os
 import time
@@ -74,17 +74,29 @@ def _panel_file_mesh(scene):
             or m.vertex_attributes or m.face_attributes for m in scene.geometry.values()):
         return _scene_mesh(scene)
     _check_scene_triangles(scene)
-    vertices, faces, metadata = [], [], {}
+    # Count instances, including every copy of an unused vertex. Offsets
+    # follow scene order even when several nodes share the same geometry.
+    instances, metadata = [], {}
+    nv = nf = 0
     for node in scene.graph.nodes_geometry:
         transform, key = scene.graph[node]
         part = scene.geometry[key]
-        vertices.append(trimesh.transform_points(np.asarray(part.vertices), transform))
+        instances.append((transform, part, nv, nf))
+        nv += len(part.vertices)
+        nf += len(part.faces)
+        metadata.update(part.metadata, name=key, node=node)
+
+    # Write directly into the final mesh. Only the current instance
+    # needs temporary transformed coordinates.
+    xyz = np.empty((nv, 3), dtype=np.float64)
+    triangles = np.empty((nf, 3), dtype=np.int64)
+    for transform, part, v, f in instances:
+        points = np.asarray(part.vertices)
+        xyz[v:v + len(points)] = trimesh.transform_points(points, transform)
         indices = np.asarray(part.faces)
         if trimesh.transformations.flips_winding(transform):
             indices = indices[:, ::-1]
-        faces.append(indices)
-        metadata.update(part.metadata, name=key, node=node)
-    xyz, triangles = trimesh.util.append_faces(vertices, faces)
+        np.add(indices, v, out=triangles[f:f + len(indices)])
     return trimesh.Trimesh(xyz, triangles, metadata=metadata, process=False)
 
 
