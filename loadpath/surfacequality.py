@@ -34,6 +34,8 @@ catch a phantom ridge or a lump before anyone looks:
   checked against separate phase and intensity arrays on masked images
   and six reopened Carrera windows. Checked camera projection and
   interpolated normals on a distant mirror and translated Carrera patches.
+  Checked ray refinement against analytic graphs and independent height
+  intersections on six reopened Carrera panels.
 """
 from __future__ import annotations
 
@@ -688,25 +690,31 @@ def _pixel_values(S, F, owner, X, perspective, *, clamp=False):
 
 
 def zebra_surface(surface, camera, stripes=14, axis=None, n=(161, 161), background=(255, 255, 255),
-                  *, spline_normals=False, phase=0.):
+                  *, spline_normals=False, phase=0., ray_steps=0):
     """Zebra image of a regular, untrimmed `surfacing.Surface`. Interpolate
     analytic unit normals on an n=(nu, nv) parameter grid, with no normal
     smoothing. This keeps the edge of a curved panel from looking flat
     where facet normals would have neighbours on only one side. Checked
     against a quadratic panel in tests/test_surfacing.py. With
     spline_normals=True, evaluate normals at visible UVs instead.
-    The optional phase shifts the pattern in radians."""
+    Positive ray_steps also refine those UVs toward the pixel rays as
+    in zebra_surfaces. The optional phase shifts the pattern in radians."""
     return zebra_surfaces([surface], camera, stripes, axis, n, background,
-                          spline_normals=spline_normals, phase=phase)
+                          spline_normals=spline_normals, phase=phase, ray_steps=ray_steps)
+
+
+def _zebra_knots(surface, axis):
+    knots, degree, periodic = surface._axis(axis)
+    k, mult = np.unique(knots[(knots >= 0) & (knots <= 1)], return_counts=True)
+    crease = k[(mult == degree) & (k > 0) & (k < 1)]
+    return k, crease, periodic and degree == 1
 
 
 def _zebra_axis(surface, axis, count):
     """Position and derivative parameters. Duplicate C0 knot lines so
     triangles on the two sides use different limiting normals."""
     t = np.linspace(0, 1, count)
-    knots, degree, periodic = surface._axis(axis)
-    k, mult = np.unique(knots[(knots >= 0) & (knots <= 1)], return_counts=True)
-    crease = k[(mult == degree) & (k > 0) & (k < 1)]
+    k, crease, seam = _zebra_knots(surface, axis)
     # A nonuniform span can fit entirely between two grid samples.
     lo, hi = k[:-1], k[1:]
     missed = np.searchsorted(t, lo, "right") == np.searchsorted(t, hi)
@@ -717,7 +725,7 @@ def _zebra_axis(surface, axis, count):
     d = t.copy()
     left = np.searchsorted(t, crease)
     d[left] = np.nextafter(crease, 0.)
-    if periodic and degree == 1:
+    if seam:
         d[-1] = np.nextafter(1., 0.)
     return t, d
 
@@ -801,12 +809,70 @@ def _spline_normal_kernel():
     return evaluate if hasattr(evaluate, "py_func") else None
 
 
-def _visible_normals(patches, visible, params):
+def _ray_normals(ev, uv, pixels, camera, limits, steps):
+    """Newton correction on the visible sheet. ev evaluates relative to the eye."""
+    j, i = np.divmod(pixels, camera.width)
+    scale = camera.focal if camera.perspective else camera.width / camera.ortho
+    x = (i + .5 - camera.width / 2) / scale
+    y = (camera.height / 2 - j - .5) / scale
+
+    # A pinhole ray satisfies X - x*Z = Y - y*Z = 0 in camera space.
+    # Differentiate these linear constraints along the patch tangents.
+    def project(a):
+        u, v = a @ camera.right, a @ camera.up
+        if camera.perspective:
+            depth = a @ camera.forward
+            return u - x*depth, v - y*depth
+        return u, v
+
+    # Stay on the original side of each crease, even if a trial lands
+    # exactly on a knot. Smooth knot lines can be crossed freely.
+    lo, hi = np.empty_like(uv), np.empty_like(uv)
+    for k, (crease, seam) in enumerate(limits):
+        side = np.searchsorted(crease, uv[:, k], side="right")
+        end = np.nextafter(1., 0.) if seam else 1.
+        lo[:, k] = np.r_[0., crease][side]
+        hi[:, k] = np.r_[np.nextafter(crease, 0.), end][side]
+
+    for step in range(steps + 1):
+        d = ev.derivs(uv, order=1)
+        p, a, b = d[0, 0], d[1, 0], d[0, 1]
+        depth = p @ camera.forward
+        r, s = project(p)
+        if not camera.perspective:
+            r, s = r - x, s - y
+        xu, yu = project(a)
+        xv, yv = project(b)
+        det = xu*yv - xv*yu
+        error = np.hypot(r, s)
+        if camera.perspective:
+            error /= np.where(depth > 0., depth, np.inf)
+        # Freeze each ray independently at its last improvement. A
+        # projected fold can make the next step singular or reverse it.
+        if step == 0:
+            best, da, db = error, a, b
+            facing = np.sign(det)
+            live = (depth > 0.) & (det != 0.)
+        else:
+            live &= (depth > 0.) & (np.sign(det) == facing) & (error < best)
+            np.copyto(best, error, where=live)
+            np.copyto(da, a, where=live[:, None])
+            np.copyto(db, b, where=live[:, None])
+        if step == steps or not live.any():
+            break
+        delta = np.column_stack((r*yv - s*xv, s*xu - r*yu))
+        delta[~live] = 0.
+        np.divide(delta, det[:, None], out=delta, where=live[:, None])
+        uv = np.clip(uv - delta, lo, hi)
+    return _zebra_normals(da, db)
+
+
+def _visible_normals(patches, visible, params, *, camera=None, pixels=None, ray_steps=0):
     """Evaluate only the front patch at each visible sample, grouped by patch."""
     from .classa import _BSplineFace
     from .surfacing import _BASIS_CACHE_MAX_ENTRY
 
-    kernel = _spline_normal_kernel()
+    kernel = None if ray_steps else _spline_normal_kernel()
     ends = np.cumsum([count for _, count in patches])
     ids = np.searchsorted(ends, visible, side="right")
     order = np.argsort(ids, kind="stable")
@@ -826,16 +892,22 @@ def _visible_normals(patches, visible, params):
         # Keep the homogeneous quotient rule for rational patches and bound
         # the largest basis contraction for high-resolution views.
         ev = _BSplineFace.from_surface(surface)
+        if ray_steps:
+            ev.origin -= camera.position
+            limits = [_zebra_knots(surface, axis)[1:] for axis in ("u", "v")]
         block = max(1, _BASIS_CACHE_MAX_ENTRY // max(ev.A[0].nbytes, ev.A[:, 0].nbytes))
         for offset in range(start, end, block):
             live = order[offset:min(offset + block, end)]
+            if ray_steps:
+                normals[live] = _ray_normals(ev, params[live], pixels[live], camera, limits, ray_steps)
+                continue
             d = ev.derivs(params[live], order=1)
             normals[live] = _zebra_normals(d[1, 0], d[0, 1])
     return normals
 
 
 def zebra_surfaces(surfaces, camera, stripes=14, axis=None, n=(161, 161), background=(255, 255, 255),
-                   *, spline_normals=False, phase=0.):
+                   *, spline_normals=False, phase=0., ray_steps=0):
     """Reflect strip lights on a flat iterable of untrimmed Surface patches.
     A shared depth buffer selects the visible patch at each pixel. Each
     side of a seam keeps its analytic normals, including at sharp folds.
@@ -843,10 +915,14 @@ def zebra_surfaces(surfaces, camera, stripes=14, axis=None, n=(161, 161), backgr
     Each patch starts at n=(nu, nv) samples with extra probes in missed
     knot spans. With spline_normals=True, interpolate UVs with perspective
     correction and evaluate spline tangents at the visible samples. The
-    tessellation still determines coverage and depth. Checked on overlapping
-    panels, sharp knots and a cubic with a hidden interior slope.
+    tessellation still determines coverage and depth. Positive ray_steps
+    enable spline normals and take up to that many Newton steps toward
+    the pixel centre on the selected patch. Keep only closer projections
+    with the original facing and crease side. A coarse grid can still
+    miss an occlusion or silhouette. Checked on overlapping panels,
+    sharp knots and a cubic with a hidden interior slope.
     The optional phase shifts the pattern in radians."""
-    angles, mask = _surface_angles(surfaces, camera, axis, n, spline_normals)
+    angles, mask = _surface_angles(surfaces, camera, axis, n, spline_normals, ray_steps)
     return _stripe_frame(stripes * angles, mask, background, phase)
 
 
@@ -929,28 +1005,33 @@ def _scan_strip(image, cols, rays, light, stripes):
 
 
 def zebra_sweep(surfaces, camera, frames, stripes=14, axis=None, n=(161, 161),
-                background=(255, 255, 255), *, spline_normals=False):
+                background=(255, 255, 255), *, spline_normals=False, ray_steps=0):
     """Inspect untrimmed patches under one moving period of the stripe pattern.
 
     Fix the camera and light axis, then evaluate visibility and reflections
     once. Return an iterator of independent RGB images at phases 2πi/frames,
     starting with zebra_surfaces and omitting the duplicate endpoint.
-    Pass [surface] to inspect a single patch.
+    Pass [surface] to inspect a single patch. As in zebra_surfaces,
+    ray_steps refines the spline parameters once for the entire sweep.
     """
     if isinstance(frames, (bool, np.bool_)) or not isinstance(frames, (int, np.integer)) or frames < 1:
         raise ValueError("frames must be a positive integer")
-    angles, mask = _surface_angles(surfaces, camera, axis, n, spline_normals)
+    angles, mask = _surface_angles(surfaces, camera, axis, n, spline_normals, ray_steps)
     pattern = stripes * angles
     # Retain only the visible pattern and mask between frames. In particular
     # the tessellation and per-pixel tangents can be released immediately.
     return (_stripe_frame(pattern, mask, background, 2 * np.pi * i / frames) for i in range(frames))
 
 
-def _surface_angles(surfaces, camera, axis, n, spline_normals):
+def _surface_angles(surfaces, camera, axis, n, spline_normals, ray_steps=0):
     from .raster import Camera, _raster
     from .surfacing import Surface
     if min(n) < 2:
         raise ValueError("zebra grid needs at least two samples per axis")
+    if (isinstance(ray_steps, (bool, np.bool_)) or not isinstance(ray_steps, (int, np.integer))
+            or ray_steps < 0):
+        raise ValueError("ray_steps must be a nonnegative integer")
+    spline_normals = spline_normals or ray_steps > 0
     surfaces = tuple(surfaces)
     if not surfaces:
         raise ValueError("zebra needs at least one surface")
@@ -964,6 +1045,8 @@ def _surface_angles(surfaces, camera, axis, n, spline_normals):
         # distant off-screen patch must not displace a nearby one.
         anchors = np.array([s.poles[0, 0] for s in surfaces])
         origin = np.clip(0., anchors.min(axis=0), anchors.max(axis=0))
+    elif ray_steps:
+        raise ValueError("ray_steps requires native spline surfaces and camera projection")
     points, samples, faces, patches = [], [], [], []
     offset = 0
     for surface, standard in zip(surfaces, native):
@@ -1003,7 +1086,8 @@ def _surface_angles(surfaces, camera, axis, n, spline_normals):
     mask = owner >= 0
     values = _pixel_values(S, F, owner, np.concatenate(samples), camera.perspective, clamp=spline_normals)
     if spline_normals:
-        values = _visible_normals(patches, owner[mask], values)
+        values = _visible_normals(patches, owner[mask], values, camera=camera,
+                                  pixels=np.flatnonzero(mask) if ray_steps else None, ray_steps=int(ray_steps))
     return _reflection_angles(values, mask, camera, axis), mask
 
 

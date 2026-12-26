@@ -266,6 +266,68 @@ def test_zebra_visible_spline_normals_follow_hidden_slope():
         assert np.any((preview[:, :, 0] >= 140) != (ref[:, None] >= 140))
 
 
+def test_zebra_ray_steps_intersect_a_rational_parabola_once_per_sweep():
+    from unittest.mock import patch
+
+    # y = (3v - 1)/(1 + v), z = y²/4. Even in a top view, linear
+    # interpolation of v gives the wrong y and therefore the wrong slope.
+    poles = np.array([[[x, y, z] for y, z in ((-1., .25), (0., -.25), (1., .25))]
+                      for x in (-1., 1.)])
+    shift = np.array([2.**36, -2.**37, 2.**35])
+    sheet = _Panel(poles + shift, 1, 2, weights=[[1., 2., 4.]]*2)
+    for lens in (dict(ortho=1.5), dict(fov=25.)):
+        cam = Camera(position=shift + [0., 0., 3.], direction="top", width=41, height=41, **lens)
+        rows = 20 - np.arange(41)
+        ray = rows / cam.focal if cam.perspective else 0.
+        # The root of y = ray * (3 - y²/4) continuous through zero.
+        y = 6*ray/(1 + np.sqrt(1 + 3*ray**2)) if cam.perspective else rows*1.5/41
+        angle = np.arctan(ray) - 2*np.arctan(y/2)
+        options = dict(n=(2, 2), ray_steps=5)
+        with patch.object(Q, "_ray_normals", wraps=Q._ray_normals) as refine:
+            frames = list(Q.zebra_sweep([sheet], cam, 4, **options))
+            assert refine.call_count == 1
+        for i, frame in enumerate(frames):
+            expected = 140 + 100*np.tanh(6*np.sin(14*angle + i*np.pi/2))
+            assert np.allclose(frame[:, :, 0], expected[:, None], atol=1.)
+        np.testing.assert_array_equal(frames[0], Q.zebra_surface(sheet, cam, **options))
+        coarse = Q.zebra_surface(sheet, cam, n=(2, 2), spline_normals=True)
+        assert np.any((coarse < 140) != (frames[0] < 140))
+        np.testing.assert_array_equal(coarse == 255, frames[0] == 255)
+
+
+def test_zebra_ray_steps_stop_at_a_crease():
+    # A rational parameterization puts the first Newton step beyond the
+    # crease for some rays. Its left limit must still use the left slope.
+    poles = [[[x, y, .04*abs(y)] for y in (-1., 0., 1.)] for x in (-1., 1.)]
+    panel = _Panel(poles, 1, 1, weights=[[8., 1., 8.]]*2)
+    cam = Camera(direction="top", position=[0., 0., 3.], width=48, height=48, ortho=2.)
+    image = Q.zebra_surfaces([panel], cam, n=(2, 2), ray_steps=3)
+    assert np.all(image[:24] < 41) and np.all(image[24:] > 238)
+    for bad in (-1, 1.5, True, np.bool_(False)):
+        with np.testing.assert_raises_regex(ValueError, "ray_steps"):
+            Q.zebra_surface(panel, cam, ray_steps=bad)
+
+
+def test_zebra_ray_steps_reject_a_reversed_projection_per_pixel():
+    from loadpath.classa import _BSplineFace
+
+    # Viewed along -Z, the graph y = z² folds at v = .5, where z = 0.
+    # A step from z = .2 toward y = -.05 lands at z = -.025. It would
+    # reduce the screen error by switching to the back of the fold.
+    panel = _Panel([[[x, y, z] for y, z in ((.25, -.5), (-.25, 0.), (.25, .5))]
+                    for x in (-.5, .5)], 1, 2)
+    cam = Camera(direction="top", position=[0., 0., 3.], width=10, height=10, ortho=1.)
+    ev = _BSplineFace.from_surface(panel)
+    ev.origin -= cam.position
+    uv = np.array([[.35, .7], [.45, .5], [.55, .9]])
+    with np.errstate(divide="raise", invalid="raise"):
+        normals = Q._ray_normals(ev, uv, np.array([53, 54, 45]), cam, [(np.empty(0), False)]*2, 1)
+    # Keep the first and the singular second ray. The third ray improves.
+    z = np.array([.2, 0., .4 - (.4**2 - .05)/.8])
+    expected = np.column_stack((np.zeros(3), -np.ones(3), 2*z))
+    np.testing.assert_allclose(normals, expected / np.linalg.norm(expected, axis=1)[:, None], atol=1e-14)
+
+
 def test_zebra_visible_normals_at_knots_and_periodic_seams():
     # Interleave two visible patches with different local supports. Compare
     # to full basis derivatives in a local frame, including both limits
