@@ -249,6 +249,14 @@ def test_zebra_supersample_resolves_a_quarter_pixel_of_mirror():
     expected[:, :4] = 140
     expected[:, 4] = (140 + 3*expected[:, 4] + 2) // 4
     np.testing.assert_array_equal(image, expected)
+    # Four rotated rays already have four distinct horizontal positions.
+    rotated = Q.zebra_surface(panel, cam, n=(2, 2), background=bg, supersample=2,
+                              sample_pattern="rotated")
+    np.testing.assert_array_equal(rotated, expected)
+    np.testing.assert_array_equal(Q.zebra_surface(panel, cam, n=(2, 2), sample_pattern="rotated"),
+                                  Q.zebra_surface(panel, cam, n=(2, 2)))
+    with np.testing.assert_raises_regex(ValueError, "sample_pattern"):
+        Q.zebra_sweep([panel], cam, 1, sample_pattern="unknown")
     for bad in (0, -1, True, np.bool_(False), 1.5):
         with np.testing.assert_raises_regex(ValueError, "supersample"):
             Q.zebra_sweep([panel], cam, 1, supersample=bad)
@@ -301,6 +309,50 @@ def test_zebra_supersample_matches_shaded_subpixels_across_occlusions():
         np.testing.assert_array_equal(images[0], Q.zebra_surfaces(panels, cam, axis=axes[0],
                                                                  supersample=k, **opts))
         assert cam.ortho == high.ortho and (not lens or np.isclose(cam.focal*k, high.focal))
+
+
+def test_zebra_rotated_samples_use_the_same_rays_for_visibility_and_shading():
+    panels = [_Panel([[[x, y, z + x*y/4] for y in (-r, r)] for x in (-r, r)], 1, 1)
+              for z, r in ((0., .9), (1., .3))]
+    axes = [(1., .2, .3), (0., 1., 0.)]
+    for k, steps, lens in [(2, 0, dict(ortho=2.)), (3, 2, dict(fov=42.))]:
+        # Select the rotated lattice from an ordinary k² by k² raster.
+        # Each fine row and column contributes exactly one sample.
+        w, h = 13, 17
+        view = dict(direction="top", position=(0., 0., 3.), **lens)
+        cam = Camera(width=w, height=h, **view)
+        high = Camera(width=w*k*k, height=h*k*k, **view)
+        opts = dict(n=(4, 5), stripes=37, ray_steps=steps, background=(7, 29, 31))
+        frames = list(Q.zebra_sweep(panels, cam, 2, axes=axes, supersample=k,
+                                    sample_pattern="rotated", **opts))
+        j, i = np.divmod(np.arange(k*k), k)
+        for index, frame in enumerate(frames):
+            ref = Q.zebra_surfaces(panels, high, axis=axes[index//2], phase=np.pi*(index%2), **opts)
+            blocks = ref.reshape(h, k*k, w, k*k, 3).transpose(0, 2, 1, 3, 4)
+            samples = blocks[:, :, j*k + (k-1-i), i*k + j]
+            np.testing.assert_array_equal(frame, (samples.sum(axis=2) + k*k//2) // (k*k))
+
+
+def test_zebra_row_batches_keep_global_rays_and_visibility():
+    from unittest.mock import patch
+    from loadpath import surfacing
+
+    panels = [_Panel([[[x, y, z + x*y/4] for y in (-r, r)] for x in (-r, r)], 1, 1)
+              for z, r in ((0., .8), (1., .3))]
+    cam = Camera(width=19, height=23, direction="top", position=(0., 0., 3.), fov=50.)
+    for pattern, steps in [("grid", 0), ("rotated", 2)]:
+        # Five sensor rows cut through a 2 × 2 pixel, the overlap and
+        # the empty margin. The last batch contains just one row.
+        args = (panels, cam, (4, 5), False, steps, 2, 2, pattern)
+        rays, mask = Q._surface_rays(*args)
+        budget = 5 * mask.shape[1] * rays.shape[1] * rays.itemsize
+        with patch.object(surfacing, "_BASIS_CACHE_MAX_ENTRY", budget), \
+                patch.object(Q, "_reflected_rays", wraps=Q._reflected_rays) as reflect:
+            actual, covered = Q._surface_rays(*args)
+        assert reflect.call_count > 1
+        assert max(call.args[1].shape[0] for call in reflect.call_args_list) <= 5
+        np.testing.assert_array_equal(covered, mask)
+        np.testing.assert_allclose(actual, rays, atol=1e-14, rtol=0.)
 
 
 def test_zebra_sweep_exposes_a_slope_change_inside_a_dark_band():

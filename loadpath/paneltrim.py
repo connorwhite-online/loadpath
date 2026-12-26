@@ -18,6 +18,8 @@ strips and a disjoint Carrera trim. A symmetric midpoint retry
 on a single span is checked on a crown and a reopened Carrera trim.
 Normal-section gradients on sparse graphs are checked against direct
 section measurements and a reopened Carrera strip.
+Reflection gradients on dense grids are checked against surface
+derivatives, a tapered crown and reopened Carrera trims.
 A crown with a ripple between rows checks the edge-midpoint screen.
 Screening local errors before the combs reproduced the original
 fits and STEP geometry on all 163 disjoint Carrera cuts.
@@ -34,6 +36,7 @@ from numba import njit
 
 _REGION_POLES = range(6, 11)  # square nets in the initial search
 _MAX_BRANCH_GROUPS = 256  # a branch consumes at most one stack frame per proposal
+_STRIPE_ANGLES = np.linspace(0., 180., 32, endpoint=False)  # four samples per screening interval
 
 
 def _region_ids(mesh, links, min_area, mask=None):
@@ -817,13 +820,45 @@ def _graph_section_variation(jet):
     return (5*(a*a + d*d) + 9*(b*b + c*c) + 6*(a*c + b*d)) / 16
 
 
-def _balanced_trim_poles(panel, surface, target, angles, *, sections=False):
+def _graph_stripe_energy(jet):
+    """Squared phase Hessian per light in the graph's principal view."""
+    from . import fairfit, stripefield
+
+    # In graph coordinates the camera looks along the height axis.
+    # Keep the phase normalization inside the complex-step derivative.
+    field = stripefield.Field(angles=_STRIPE_ANGLES)
+    _, (t, n, e, f, B, _) = fairfit._graph_terms(jet, 1., frame=True)
+
+    def energy(g, h, m):
+        if not np.all(m.real > np.finfo(float).eps):
+            raise ValueError("undefined reflected phase")
+        return stripefield._hessian_and_norm2(h, m)[1]
+
+    return np.column_stack(field._per_light(t, (n, e, f, B), energy))
+
+
+def _stripe_gradients(jet, weights, rows, count):
+    """Gradients of the integrated and worst vertex energy for each light."""
+    from . import fairfit, highlight
+
+    peak = _graph_stripe_energy(jet).argmax(axis=0)
+    partials = highlight._partials(_graph_stripe_energy, jet)
+    total = np.zeros((len(peak), count))
+    worst = np.zeros_like(total)
+    for i, k in enumerate(fairfit._DERIVS):
+        D = rows(*k)
+        total += (weights[:, None] * partials[:, :, i]).T @ D
+        worst += partials[peak, np.arange(len(peak)), i, None] * D[peak]
+    return total, worst
+
+
+def _balanced_trim_poles(panel, surface, target, angles, *, sections=False, stripes=False):
     """One common descent step in the shared quintic basis.
 
     Stay in the original graph. The jerk term from the position fit
-    regularizes directions invisible at the vertices. Try height jerk
-    first, then on sparse trims differentiate the physical section
-    measure itself. The independent geometry checks decide acceptance.
+    regularizes directions invisible at the vertices. In addition to
+    normal sections, a peak-limited fit can target the reflected field
+    directly. The independent geometry checks decide acceptance.
     """
     from . import fairfit, highlight, surfacing as S
 
@@ -837,6 +872,10 @@ def _balanced_trim_poles(panel, surface, target, angles, *, sections=False):
     # vertex, facet and edge matrices. Keep each within the basis budget.
     if max(len(uv), len(panel.faces), len(panel.edges_unique)) * h.nbytes > S._BASIS_CACHE_MAX_ENTRY:
         return
+    if stripes:
+        partial_bytes = len(uv) * len(_STRIPE_ANGLES) * len(fairfit._DERIVS) * h.itemsize
+        if partial_bytes > S._BASIS_CACHE_MAX_ENTRY:
+            return
     z = (panel.vertices - centre) @ axes[2]
 
     def rows(q, du=0, dv=0):
@@ -871,12 +910,19 @@ def _balanced_trim_poles(panel, surface, target, angles, *, sections=False):
     j = np.abs(d).argmax()
     gradients.extend(((weights * e) @ R, (w * d) @ F, d[j] * F[j]))
 
+    stripe_rows = ()
     for q, area_weights in ((uv, weights), (mid, None)):
         M = np.zeros((len(q), len(h)))
-        if sections:
+        if sections or stripes:
             # Include the change of tangent frame with slope. Rebuild
             # one derivative matrix at a time to keep the same budget.
             jet = np.column_stack([rows(q, *k) @ h for k in fairfit._DERIVS])
+            if stripes and area_weights is not None:
+                # Only differentiate forward reflections. A ray parallel
+                # to a light has undefined phase.
+                if not np.all(np.sum(jet[:, :2]**2, axis=1) < 1.):
+                    return
+                stripe_rows = _stripe_gradients(jet, weights, lambda a, b: rows(uv, a, b), len(h))
             energy = _graph_section_variation(jet)
             partials = highlight._partials(lambda j: _graph_section_variation(j)[:, None], jet)
             for i, k in enumerate(fairfit._DERIVS):
@@ -891,6 +937,8 @@ def _balanced_trim_poles(panel, surface, target, angles, *, sections=False):
             gradients.append(area_weights @ M)
         gradients.extend((M.sum(axis=0), M[energy.argmax()]))
 
+    for group in stripe_rows:
+        gradients.extend(group)
     metric = R.T @ R + penalty * S._energy(nu, nv, 5, 5, False, False, "jerk", sx, sy, dense=True)
     try:
         L = np.linalg.cholesky(metric)
@@ -913,8 +961,8 @@ def _fair_region(panel, surface, face, max_normal_deg, triangle_precision):
     Keep the first passing layout in the original UV frame. Blend only
     in a common basis. When bisection exceeds the pole budget,
     test different grids directly, then retry slopes in the original basis.
-    Try common descent on an underdetermined dense fit, or after
-    bisecting a single span in both directions.
+    Try common descent on a sparse or peak-limited dense fit, or
+    after bisecting a single span in both directions.
     """
     from . import classa, panelerror, surfacing
 
@@ -939,12 +987,19 @@ def _fair_region(panel, surface, face, max_normal_deg, triangle_precision):
     reference = {}
     # A single span has no interior knots. Add the same simple
     # midpoint in both directions so the step can adjust mixed curvature.
-    # Dense grids have no such room. Keep their original sparse retry.
+    # Dense grids have no such room. Reuse the original layout.
     balance_layout = None
     if single:
         balance_layout = (bisected, bisected)
+        objectives = ("jerk",)
     elif dense and n * m > len(points):
         balance_layout = (n, m)
+        objectives = ("jerk", "sections")
+    elif dense and triangle_precision is not None and rms < fit["rmsTolerance"] * (1 - tol):
+        # A local peak can stop the height fit before it spends the RMS
+        # budget. Try redistributing curvature in the same control net.
+        balance_layout = (n, m)
+        objectives = ("stripes",)
 
     def preserves_errors(d, angles):
         if d.mean() > fit["meanDeviation"]:
@@ -984,7 +1039,7 @@ def _fair_region(panel, surface, face, max_normal_deg, triangle_precision):
             spans = n - surface.udeg if guided_retry else 0
             if balance:
                 goal = _balanced_trim_poles(panel, start, target, reference["angles"],
-                                            sections=balance == "sections")
+                                            sections=balance == "sections", stripes=balance == "stripes")
                 if goal is None:
                     return None
             else:
@@ -1004,6 +1059,11 @@ def _fair_region(panel, surface, face, max_normal_deg, triangle_precision):
             # overall RMS. Limit that motion to the measured RMS too.
             if limit_motion:
                 motion = np.linalg.norm(positions - reference["positions"], axis=1).max()
+                # On an already dense fit the normal check can shorten a
+                # stripe step until even its largest vertex displacement
+                # falls below the requested deviation resolution.
+                if balance == "stripes" and motion <= triangle_precision:
+                    return None
                 if motion > rms:
                     # In the common basis, motion scales with fraction.
                     fraction = float((1 - tol) * rms / motion) if fraction == 1. else fraction * .5
@@ -1086,7 +1146,7 @@ def _fair_region(panel, surface, face, max_normal_deg, triangle_precision):
             return None
         if balance or (dense and guided_retry):
             if not _preserves_stripes(panel, uv, target._scattered[1], face, trim,
-                                      bisect=single or balance == "sections"):
+                                      bisect=single or balance in ("sections", "stripes")):
                 return None
 
         trial.fit = dict(fit, poles=list(poles.shape[:2]), rmsDeviation=error, meanDeviation=float(d.mean()),
@@ -1138,7 +1198,6 @@ def _fair_region(panel, surface, face, max_normal_deg, triangle_precision):
     # Reuse the matching position fit and exact starting net from
     # the slope retry only after every earlier proposal failed.
     if "balance" in reference:
-        objectives = ("jerk", "sections") if dense else ("jerk",)
         for objective in objectives:
             try:
                 result = attempt(balance_layout, True, balance=objective)

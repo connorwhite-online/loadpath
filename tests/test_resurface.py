@@ -1392,6 +1392,37 @@ def test_graph_section_gradient_matches_moving_normal_sections():
     np.testing.assert_allclose(slope, (b-a)/(2*dt), rtol=1e-7)
 
 
+def test_graph_stripe_gradients_match_surface_energy_and_peak():
+    from loadpath import classa, fairfit, paneltrim, stripefield, surfacing
+
+    # Independently differentiate both measurements on a moving graph.
+    rng = np.random.default_rng(85)
+    uv = rng.random((19, 2))
+    weights = rng.random(len(uv))
+    weights /= weights.sum()
+    x = 4 * surfacing._greville(9, 5)
+    y = 3 * surfacing._greville(9, 5)
+    h, delta = rng.normal(size=(2, 9, 9)) * .025
+    field = stripefield.Field(angles=paneltrim._STRIPE_ANGLES)
+
+    def measured(z):
+        net = np.stack(np.broadcast_arrays(x[:, None], y, z), axis=2)
+        d = classa._face_eval(surfacing.Surface(net, 5, 5).face()).derivs(uv, order=3)
+        jets = np.stack([d[k] for k in fairfit._DERIVS], axis=1)
+        t, _, frame = fairfit._Exact.tensor(jets, frame=True)
+        reports = field._per_light(t, frame, lambda g, h, m: stripefield._metrics(weights, g, h, m))
+        return np.array([[r[key]**2 for r in reports] for key in ("fieldRms", "fieldPeak")])
+
+    def rows(a, b):
+        return paneltrim._quintic_rows(9, 9, uv, a, b) / (4**a * 3**b)
+
+    jet = np.column_stack([rows(*k) @ h.ravel() for k in fairfit._DERIVS])
+    total, peak = paneltrim._stripe_gradients(jet, weights, rows, h.size)
+    dt = np.cbrt(np.finfo(float).eps)
+    change = (measured(h + dt*delta) - measured(h - dt*delta)) / (2*dt)
+    np.testing.assert_allclose(np.stack([total, peak]) @ delta.ravel(), change, rtol=1e-7)
+
+
 def test_fairing_bisects_existing_spans_within_the_pole_budget():
     from pathlib import Path
     from tempfile import TemporaryDirectory
@@ -1752,6 +1783,34 @@ def test_fairing_uses_section_gradients_on_a_sparse_crown():
     size = classa.part_size(before)
     a, b = [classa.face_metrics(f, grid=216, size=size)[0] for f in (before, after)]
     assert b["cvEnergy"] < a["cvEnergy"] and b["rate"] < a["rate"]
+
+
+def test_stripe_descent_fairs_a_peak_limited_taper_in_its_own_basis():
+    from loadpath import classa, panelerror, paneltrim
+
+    sheet = _tapered_crown(12., 4., cols=21, rows=7)
+    original = paneltrim._fit_region(sheet, .5, (9,), 2., "backoff", .0001, True)
+    _, base, before = original
+    _, trial, after = paneltrim._fair_region(*original, 10., .0001)
+    np.testing.assert_array_equal(trial.sample_uv, base.sample_uv)
+    assert trial.fit["poles"] == base.fit["poles"]
+    assert trial.fit["rmsDeviation"] < base.fit["rmsDeviation"] < .5
+    args = sheet.vertices, sheet.faces, base.sample_uv, .00005
+    assert panelerror.triangle_peak(after, *args)["upper"] < panelerror.triangle_peak(before, *args)["upper"]
+    size = classa.part_size(before)
+    a, b = [classa.face_metrics(f, grid=216, size=size)[0] for f in (before, after)]
+    assert b["cvEnergy"] < a["cvEnergy"] and b["rate"] < a["rate"]
+
+
+def test_stripe_descent_keeps_a_curved_strip_if_a_reflection_worsens():
+    from unittest.mock import patch
+    from loadpath import paneltrim
+
+    sheet = _curved_strip(21, 7, 12., 1.)
+    original = paneltrim._fit_region(sheet, .5, (10,), 2., "backoff", .0001, True)
+    with patch.object(paneltrim, "_preserves_stripes", wraps=paneltrim._preserves_stripes) as check:
+        assert paneltrim._fair_region(*original, 10., .0001)[1] is original[1]
+    assert any(c.kwargs.get("bisect") for c in check.call_args_list)
 
 
 def test_fairing_keeps_sparse_strip_when_a_section_worsens():
@@ -2231,6 +2290,94 @@ def test_panel_polish_shortens_a_turn_and_protects_individual_tail_rays():
     after, reduced = measure(short)
     assert reduced < jerk
     assert np.all(after <= np.maximum(before, stats["p99"]))
+
+
+def test_panel_polish_reuses_spline_rows_and_only_builds_the_selected_face():
+    from unittest.mock import patch
+    from loadpath import classa, highlight, panelfit, surfacing as sf
+
+    # Changing the first height changes the local frame. Use unequal
+    # basis sizes and a translated crown to expose stale coordinates.
+    t = np.linspace(-1, 1, 25)
+    x, y = t[:, None], t[None, :]
+    z = 1e4 + 3*(x*x + y*y) + (x*y)**4
+    _, _, improve = next(panelfit._refair(50*t, 40*t, z, .2, ([0], []), polish=True))
+    full, _ = improve()
+    screens = []
+    check = highlight._regular_span_combs
+
+    def reject_first(ev, axes, *, reverse):
+        passed = check(ev, axes, reverse=reverse)
+        screens.append((ev, ev.origin.copy(), ev.A.copy(), ev._grid_bytes))
+        return passed and len(screens) > 1
+
+    with patch.object(highlight, "_regular_span_combs", reject_first):
+        with patch.object(sf, "face", wraps=sf.face) as build:
+            short, _ = improve()
+    assert build.call_count == 1
+    (first, start, _, size), (second, moved, _, reused) = screens
+    assert first is second and start[2] != moved[2]
+    assert 0 < size == reused <= sf._BASIS_CACHE_MAX_ENTRY
+    for (_, origin, net, _), face in zip(screens, (full, short)):
+        fresh = classa._face_eval(face)
+        np.testing.assert_array_equal(origin, fresh.origin)
+        np.testing.assert_array_equal(net, fresh.A)
+
+
+def test_panel_polish_corrects_a_blocked_step_and_keeps_the_shorter_fallback():
+    from unittest.mock import patch
+    from OCP.BRep import BRep_Tool
+    from loadpath import classa, highlight, panelfit, surfacing as sf
+
+    # Only the return walk on this crown gains an extra turn at the
+    # ordinary projection. Half the step clears it without a correction.
+    t = np.linspace(-1, 1, 25)
+    x, y = t[:, None], t[None, :]
+    shoulders = y**4 - .675*abs(y)**5
+    base = -4*(x*x + y*y) + .5*x**4 + .2*x*y*y - .001*y**3
+    s, tol = 50*t, .1
+    layout = sf.Surface(np.zeros((7, 7, 3)), 5, 5)
+    axis = panelfit._axis(s, 5, layout.uknots)
+    E = layout.energy("jerk", 100, 100)
+
+    def problem(crown, scan):
+        h = axis.inverse @ crown @ axis.inverse.T
+        _, stats = panelfit._face(s, s, scan, tol, layout, axis, axis, h, 0.)
+        return s, s, scan/tol, tol, layout, axis, axis, h/tol, 0., E, stats
+
+    crown = base + .932*shoulders
+    scan = crown + .013*(shoulders - .25*x**4)
+    args = problem(crown, scan)
+    with patch.object(highlight, "_bracket_penalty", return_value=None):
+        short, fallback = panelfit._polish_blend(*args)
+    assert fallback["projectedFraction"] == .5
+    face, fit = panelfit._polish_blend(*args)
+    assert fit["turnCorrection"] and fit["projectedFraction"] == 1.
+    assert all(fit[k] < fallback[k] for k in ("rms", "p99", "max"))
+    for n in (72, 143):
+        axes = (np.linspace(0, 1, n),)*2
+        assert highlight._regular_span_combs(classa._face_eval(face), axes, reverse=True)
+    old, new = [sf.Surface.from_geom(BRep_Tool.Surface_s(f)) for f in (short, face)]
+    a, b = [surf.poles[:, :, 2].ravel() for surf in (old, new)]
+    assert b @ (E @ b) < a @ (E @ a)
+    assert np.all(abs(new((t+1)/2, (t+1)/2)[:, :, 2] - scan)
+                  <= np.maximum(args[-1]["p99"], abs(crown - scan)) + 1e-12)
+
+    # A failed whole-panel grade or singular solve must keep the half step.
+    def reject_correction(patch, result):
+        if not result.get("turnCorrection"):
+            return patch, result
+
+    assert panelfit._polish_blend(*args, select=reject_correction)[1] == fallback
+    with patch.object(panelfit, "_correct_turns", side_effect=np.linalg.LinAlgError):
+        assert panelfit._polish_blend(*args)[1] == fallback
+
+    # This correction clears the midpoint grid but still reverses on
+    # the coarser 72-station walk. Keep the ordinary half step.
+    crown = base + .933*shoulders
+    args = problem(crown, crown + .001*shoulders - .0005*x**4)
+    _, retained = panelfit._polish_blend(*args)
+    assert retained["projectedFraction"] == .5 and "turnCorrection" not in retained
 
 
 def test_panel_polish_repairs_a_reversal_when_the_fit_direction_increases_jerk():

@@ -113,6 +113,8 @@ The optional second turn walk for fitting is checked against a subdivided
 comb and the reopened Carrera glass. It does not enter reported grades.
 Replaying only rows with a different reversal reference is checked
 against both full walks, including flat rests and the Carrera trials.
+Early rejection in pass/fail screens is checked against the full
+peak on separated bumps, late turns and the joined Carrera windows.
 At a trim bound on a B-spline knot, each face takes its own side's derivatives,
 checked on a truncated quadratic and cubic split at the knot.
 The stripe scale is checked on a trimmed parabola and on an unevenly
@@ -1292,7 +1294,7 @@ class _CombFace:
 
 
 class _Inspection:
-    """Geometry for repeated checks of one unchanged B-rep, scoped to its readback."""
+    """Geometry for repeated checks of one unchanged B-rep."""
 
     def __init__(self, shape):
         self.shape = shape
@@ -1769,14 +1771,20 @@ def _open_rows(K, seg, eps):
     return K, ds, np.ptp(K, axis=1) * ds.sum(axis=1) >= eps
 
 
-def _open_comb_peak(K, seg, eps, *, bracket=False):
-    """Maximum turn count on a finite, unmasked grid of open sections."""
+def _open_comb_peak(K, seg, eps, *, bracket=False, stop_on_excess=False):
+    """Maximum turn count on a finite, unmasked grid of open sections.
+
+    A pass/fail screen can stop at the first confirmed excess. Raw
+    turns alone cannot reject a section split by a straight rest.
+    """
     K, ds, active = _open_rows(K, seg, eps)
     peak, revisit = _count_open_rows(K, ds, active, eps, EXTREMA_OPEN, bracket)
     # Equal counts can still put a rest in different places.
     for r, alternate in revisit:
         turns = _turns(K[r], ds[r], eps, alternate)
         peak = max(peak, _most_between_rests(K[r], ds[r], turns, eps))
+        if stop_on_excess and peak > EXTREMA_OPEN:
+            break
     return peak
 
 
