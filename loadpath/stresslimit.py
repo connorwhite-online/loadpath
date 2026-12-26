@@ -14,7 +14,9 @@ vm(C B u_e), q = 1) against the allowable stress (strength over the safety
 factor and verify's allowance), with the layer bond beside it where the part
 is built in layers, aggregated with a P-mean scaled to the peak (Le et al.
 2010). Cells within the contact band of a load or a support are left out,
-as the checks leave them out. One adjoint solve per case, on the same
+all of their stress, though the checks have read the section's bending there
+since 2026-12-26 (sectionread.py): a member that only fails beside its load is
+found by the delivered part's check, not by this limit. One adjoint solve per case, on the same
 reduced system as the solve. Read at each cell's centre: the design grid's
 corner spikes are the mesh's, and the delivered part is checked on its own
 mesh after (enclosure.check_delivered).

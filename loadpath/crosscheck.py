@@ -1697,7 +1697,7 @@ def _capture_tolerance(mesh, size: float) -> float:
     return max(2.0 * TETWILD_EPSILON * diag, _CAPTURE * size)
 
 
-def _band_section(nodes, conn, n_vertices, band, size, radius, reach):
+def _band_section(nodes, conn, n_vertices, band, size, radius, reach, held, near_held):
     """sectionread.SectionRead at the vertices `band` (indices), on the points and
     weights _averaged_stress samples the elements at."""
     from .sectionread import SectionRead
@@ -1706,20 +1706,19 @@ def _band_section(nodes, conn, n_vertices, band, size, radius, reach):
     xs = np.einsum("sk,ekd->esd", _SAMPLES, pts[conn[:, :4]]).reshape(-1, 3)
     e = pts[conn[:, 1:4]] - pts[conn[:, :1]]
     w = np.repeat(np.abs(np.linalg.det(e)) / 6.0 / len(_SAMPLES), len(_SAMPLES))
-    return SectionRead(pts, band, xs, w, 0.8 * size, radius, reach)
+    return SectionRead(pts, band, xs, w, 0.8 * size, radius, reach, held=held, near_held=near_held)
 
 
-def _held_distance(study, pts, skip=(), loads=True):
+def _held_distance(study, pts, skip=()):
     """Each point's distance (mm, signed) to the nearest region a support
     or a load of any case is applied over: the regions as the study draws
     them, not the nodes a mesh happened to put in them. Loads (case, load)
-    in `skip` (a ring's solved contact) are not counted, nor any with
-    `loads` False."""
+    in `skip` (a ring's solved contact) are not counted."""
     d = np.full(len(pts), np.inf)
     for sup in study.supports:
         sh = sup.shape if sup.shape is not None else study.region_shape(sup.region)[0]
         d = np.minimum(d, sh.sdf(pts))
-    for ci, case in enumerate(study.load_cases if loads else ()):
+    for ci, case in enumerate(study.load_cases):
         for li, ld in enumerate(case.loads):
             if (ci, li) in skip:
                 continue
@@ -1847,12 +1846,11 @@ def crosscheck(study: Study, mesh, size: float | None = None, contact_band: floa
     wide_cache = {}
     # In the band the contact's peak is left out and the section is read (sectionread.py). The vertices an edge
     # joins to the counted ones keep their own stress: the peak on the band's edge is read between the two.
-    # A support's own band stays left out.
-    inner = ~far & ((_held_distance(study, pts, loads=False) > band)
-                    | (cKDTree(nodes[fixed_nodes]).query(pts)[0] > band + size))
+    inner = ~far
     if len(cut):
         inner[cut.ravel()] = False
-    section = _band_section(nodes, conn, len(pts), np.nonzero(inner)[0], size, radius, reach)
+    section = _band_section(nodes, conn, len(pts), np.nonzero(inner)[0], size, radius, reach,
+                            nodes[fixed_nodes], band + size)
     counted = far | section.has
 
     def stress_of(us):

@@ -427,7 +427,8 @@ def _constrained_run(domain: Domain, nu: float, opts: SimpOptions, limits: Limit
             readable = np.ones(mesh.n_nodes, bool)
             readable[mesh.enode[contact].ravel()] = False
         avg = _Averaged(mesh, nu, float(limits.radius), readable)
-        # inside the band the contact's peak is left out, not the section's stress (sectionread.py)
+        # inside the band the contact's peak is left out, not the section's stress (sectionread.py). A support's own
+        # band is read by the checks alone: the search answers there with a heavier outcome, not a moved member
         if pt_counted is not None and avg.wall is None:
             at_support = cKDTree(xyz[domain.support_nodes]).query(xyz, distance_upper_bound=float(limits.contact_band))
             lines = _BandLines(mesh, avg, near, at_support[0] < np.inf)

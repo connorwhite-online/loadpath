@@ -14,7 +14,7 @@
   {
    "file": "cold/report.json",
    "value": "r['outcomes'][r['best']]['mass']",
-   "min": 13,
+   "min": 12,
    "max": 26,
    "what": "PETG designed cold: mass, g"
   },
