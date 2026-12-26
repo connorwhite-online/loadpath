@@ -1887,6 +1887,52 @@ def test_panel_band_system_matches_sparse_products_as_rays_enter_and_leave():
         np.testing.assert_array_equal(gradient, rhs)
 
 
+def test_panel_band_factors_match_explicit_rows_on_unequal_axes():
+    from unittest.mock import patch
+    from scipy import sparse
+    from loadpath import panelfit, surfacing as sf
+
+    # Include endpoints and hits on simple and double knots, where the
+    # number of nonzero weights in a row changes.
+    s = sf.Surface(np.zeros((7, 8, 3)), 5, 5,
+                   uknots=np.r_[np.zeros(6), .27, np.ones(6)],
+                   vknots=np.r_[np.zeros(6), .48, .48, np.ones(6)])
+    A = s._basis("u", np.r_[np.linspace(0, 1, 17), .27], 0)
+    B = s._basis("v", np.r_[np.linspace(0, 1, 23), .48], 0)
+    axes = sparse.csr_matrix(A), sparse.csr_matrix(B)
+    J = sparse.kron(*axes, format="csr")
+    E = s.energy("jerk", 150., 83.)
+    system = panelfit._band_system(axes, E)
+    with patch.object(sf, "_BASIS_CACHE_MAX_ENTRY", 0):
+        reference = panelfit._band_system(J, E)
+    rays = np.random.default_rng(14).normal(size=J.shape[0])
+    for excess in (rays, np.zeros_like(rays), rays * (abs(rays) > 1)):
+        matrix, gradient = system(excess)
+        expected, rhs = reference(excess)
+        np.testing.assert_array_equal(matrix.toarray(), expected.toarray())
+        np.testing.assert_array_equal(gradient, rhs)
+
+
+def test_panel_band_trials_reproduce_sparse_fit_without_expanding_the_grid():
+    from unittest.mock import patch
+    from scipy import sparse
+    from loadpath import panelfit, surfacing as sf
+
+    s = sf.Surface(np.zeros((7, 9, 3)), 5, 5)
+    x, y = np.linspace(0, 1, 25), np.linspace(0, 1, 31)
+    A, B = s._basis("u", x, 0), s._basis("v", y, 0)
+    z = (x[:, None] - y)**2 + .1*np.cos(4*np.pi*y)
+    h = np.linalg.pinv(A) @ z @ np.linalg.pinv(B).T
+    E = s.energy("jerk", 110., 75.)
+    with patch.object(sf, "_BASIS_CACHE_MAX_ENTRY", 0):
+        expected = panelfit._within_band(A, B, z, h, E, .05)
+    with patch.object(sparse, "kron", wraps=sparse.kron) as kron:
+        actual = panelfit._within_band(A, B, z, h, E, .05)
+        if hasattr(panelfit._band_products, "py_func"):
+            kron.assert_not_called()
+    np.testing.assert_allclose(actual, expected, atol=1e-8, rtol=0)
+
+
 def test_panel_band_solver_packs_the_shorter_pole_axis_and_refreshes_values():
     from unittest.mock import patch
     from scipy import linalg, sparse

@@ -327,6 +327,39 @@ median batch time fell from 1.072 to 0.969 s (9.5% less, 95% bootstrap
 interval 2.2–17.7% less using the paired resampling above). On the
 smaller windows the individual fit intervals included zero.
 
+### Keeping the two sample axes separate
+
+For a rectangular scan the predicted heights are `A @ H @ B.T`, where
+`H` is the height net and `A` and `B` are the two spline bases. Use this
+form for every line-search trial on layouts within the same workspace
+limit. Build each tensor row in scratch space only when accumulating
+its contribution to the Newton system. The damping term still uses
+all rows. Larger layouts and runs without JIT retain the explicit
+sparse Kronecker product.
+
+Compare the joined polish command with `daa96cdf`. On the 49 × 49
+scan with 7 × 7 poles, the CSR arrays for the sample weights shrank
+from 970,676 to 7,192 bytes. This counts the sparse basis storage alone.
+All seven layouts retained the same active rays and all 206 Newton
+matrices matched exactly. Applying the axes separately changes rounding.
+On 640 × 640 independent cell centres per window the largest reopened
+position change was 1.32 × 10⁻¹¹ mm on the windshield. The other four
+STEP data sections and all four zebra images were byte-identical.
+The wiper control still failed the distance gate and the uncut roof
+still failed 8 of 39 bracketed curvature checks.
+
+In 24 alternating warm pairs on one logical CPU with one BLAS thread,
+median band fitting time fell from 125 to 80 ms across the five windows.
+The fit stages together took 340 → 294 ms (13.5% less). With one decode,
+STEP export and routine checks, batch time fell from 860 to 821 ms
+(4.6% less, 95% bootstrap interval 1.1–9.4% less as above). Reloading
+the GLB per window in 16 more pairs gave no clear wall time change
+(1.825 → 1.817 s, interval −6.2% to +3.2%) despite a 14.7% drop in fit
+time. The separate three-trial benchmark runs gave lower throughput
+with one decode (6.14 → 5.53 panels/s). The median uncached compile
+and first call of the assembly kernel alone rose from 200 to 325 ms
+over six pairs, so short runs can take longer.
+
 ## From a concept silhouette
 
 ```sh

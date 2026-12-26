@@ -7,7 +7,7 @@ third derivatives damps curvature variation in the small-slope limit.
 Checked against a rippled crown, a crown with four corner peaks and
 the Carrera glass (docs/RESURFACE.md). Checked the constrained polish
 on analytic scans and on the reopened joined Carrera windows. Checked
-the band systems and steps against SciPy sparse products and solves,
+the factored band systems and steps against explicit sparse products and solves,
 and the reversal repair on a two-span crown and the uncut Carrera roof.
 """
 from functools import partial
@@ -148,42 +148,66 @@ def _face(x, y, z, tol, layout, u, v, h, offset):
 
 
 @njit(cache=True)
-def _band_products(ptr, cols, basis, excess, gram):
-    """Accumulate the lower triangle and gradient in training ray order."""
+def _band_products(u, v, nv, excess, gram):
+    """Expand one active tensor row at a time, in training ray order."""
+    up, ui, uv = u
+    vp, vi, vv = v
     gram.fill(0.)
     gradient = np.zeros(len(gram))
-    for i in range(len(excess)):
-        if excess[i] == 0:
+    cols = np.empty(len(gram), dtype=np.intp)
+    basis = np.empty(len(gram))
+    for k in range(len(excess)):
+        if excess[k] == 0:
             continue
-        for a in range(ptr[i], ptr[i + 1]):
-            gradient[cols[a]] += basis[a] * excess[i]
-            for b in range(ptr[i], a + 1):
+        i, j = divmod(k, len(vp) - 1)
+        count = 0
+        for a in range(up[i], up[i + 1]):
+            for b in range(vp[j], vp[j + 1]):
+                cols[count] = ui[a] * nv + vi[b]
+                basis[count] = uv[a] * vv[b]
+                count += 1
+        for a in range(count):
+            gradient[cols[a]] += basis[a] * excess[k]
+            for b in range(a + 1):
                 gram[cols[a], cols[b]] += basis[a] * basis[b]
     return gradient
 
 
-def _band_system(J, E):
-    """Return an assembler for K + J_active.T @ J_active and J.T @ excess.
+def _band_fits(n):
+    return (hasattr(_band_products, "py_func")
+            and n * n * np.dtype(float).itemsize <= sf._BASIS_CACHE_MAX_ENTRY)
 
+
+def _band_system(J, E):
+    """Assemble K + J_active.T @ J_active and J.T @ excess.
+
+    J can be a sparse matrix or a pair of sparse tensor factors.
     A solve must finish before the next call reuses the CSR data.
     """
     from scipy import sparse
 
-    n = J.shape[1]
-    fast = (hasattr(_band_products, "py_func") and E.dtype == J.dtype == np.float64
-            and n * n * J.dtype.itemsize <= sf._BASIS_CACHE_MAX_ENTRY
-            and E.format == J.format == "csr" and E.has_canonical_format
-            and J.has_canonical_format and (J.data >= 0).all())
+    if isinstance(J, tuple):
+        U, V = J
+    else:
+        # An explicit row is its own tensor product with the scalar 1.
+        U, V = J, sparse.csr_matrix([[1.]])
+    m, n = U.shape[0] * V.shape[0], U.shape[1] * V.shape[1]
+    fast = (_band_fits(n) and E.dtype == U.dtype == V.dtype == np.float64
+            and E.format == U.format == V.format == "csr" and E.has_canonical_format
+            and all(axis.has_canonical_format and (axis.data >= 0).all() for axis in (U, V)))
     if fast:
+        axes = [(axis.indptr, axis.indices, axis.data) for axis in (U, V)]
         gram = np.empty((n, n))
-        _band_products(J.indptr, J.indices, J.data, np.ones(J.shape[0]), gram)
+        _band_products(*axes, V.shape[1], np.ones(m), gram)
         gram += np.tril(gram, -1).T
         full = sparse.csr_matrix(gram)
     else:
+        if isinstance(J, tuple):
+            J = sparse.kron(U, V, format="csr")
         full = J.T @ J
     # Active rows can leave the quadratic nullspace free. Dampen the Newton
     # step in the sample norm to keep the linear solve well posed.
-    K = E + np.sqrt(np.finfo(float).eps) * full / J.shape[0]
+    K = E + np.sqrt(np.finfo(float).eps) * full / m
 
     if fast:
         # Nonnegative bases: every active product is present in full.
@@ -195,10 +219,10 @@ def _band_system(J, E):
         lower = np.maximum(i, j) * n + np.minimum(i, j)
 
     def assemble(excess):
-        if excess.shape != (J.shape[0],):
+        if excess.shape != (m,):
             raise ValueError("expected one excess per training ray")
         if fast:
-            gradient = _band_products(J.indptr, J.indices, J.data, excess, gram)
+            gradient = _band_products(*axes, V.shape[1], excess, gram)
             np.add(base, gram.ravel()[lower], out=scratch.data)
             if np.count_nonzero(scratch.data) == scratch.nnz:
                 return scratch, gradient
@@ -225,7 +249,7 @@ def _band_solver(shape):
 
     nu, nv = shape
     n = nu * nv
-    if not hasattr(_band_products, "py_func") or n * n * np.dtype(float).itemsize > sf._BASIS_CACHE_MAX_ENTRY:
+    if not _band_fits(n):
         return spsolve
     order = np.arange(n)
     if nu < nv:
@@ -269,18 +293,25 @@ def _within_band(A, B, z, h, E, band):
     """
     from scipy import sparse
 
-    solve = _band_solver(h.shape)
+    shape = h.shape
+    solve = _band_solver(shape)
     h = h.ravel()
     initial = h @ (E @ h)
     if initial <= 0:
         return None
     E = E / initial
-    J = sparse.kron(sparse.csr_matrix(A), sparse.csr_matrix(B), format="csr")
+    # Every line-search trial needs all the ray heights. On small nets
+    # apply the two axes directly, keeping individual tensor rows local
+    # to the active-set assembly. Keep sparse matvec for larger nets.
+    factors = sparse.csr_matrix(A), sparse.csr_matrix(B)
+    factored = _band_fits(h.size)
+    J = factors if factored else sparse.kron(*factors, format="csr")
     eps = np.finfo(float).eps
     system = _band_system(J, E)
 
     def objective(p):
-        error = J @ p - z.ravel()
+        heights = (A @ p.reshape(shape) @ B.T).ravel() if factored else J @ p
+        error = heights - z.ravel()
         excess = error - np.clip(error, -band, band)
         Ep = E @ p
         return p @ Ep + excess @ excess, excess, Ep
