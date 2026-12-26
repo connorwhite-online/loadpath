@@ -18,7 +18,8 @@ walks at intermediate station counts. Compared shared grid evaluations
 with fresh combs and penalty rows at every windshield trial. Compared the
 polynomial trial screens with fresh OpenCascade faces on the same nets.
 Checked shorter return walks after a dense repair on an asymmetric
-crown and across the reopened Carrera roof.
+crown and across the reopened Carrera roof, including sections
+between the transverse stations of the repair.
 """
 from functools import partial
 from typing import NamedTuple
@@ -489,13 +490,20 @@ def _correct_turns(surface_at, span, stations, tol, start, blocked, fallback,
     if not failed:
         return point if repair is None else None
 
+    # A full repair constrains just the last interior leg. Its
+    # confirmation can move between adjacent sections as the earlier
+    # turns move. Bisect the transverse intervals once, keeping every
+    # original section and the same spacing along the walk.
+    sections = stations
+    if repair is not None:
+        sections = np.linspace(0., 1., 2 * len(stations) - 1)
     count = len(rows)
     extra = []
     try:
         for t, _ in failed:
             # Densify only across the offending walk. The nonuniform
             # transverse axis supplies sections, never a derivative leg.
-            across = np.union1d(t, stations)
+            across = np.union1d(t, sections)
             for grid in ((t, across), (across, t)):
                 include(grid, point, len(across))
                 extra.append(grid)

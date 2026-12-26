@@ -551,6 +551,50 @@ The five windows with one decode, STEP export and checks took 642 → 662 ms
 of opposite order together within each run). The separate three-run
 benchmark with one decode gave 7.62 → 7.84 panels/s.
 
+### Catching reversals between repair sections
+
+A full repair can move the last interior reversal between the sections
+used to constrain it. When the repair fails a short square walk, bisect
+the intervals between its 143 transverse stations once. Retain the
+square's own sections too. The spacing along the walk stays fixed so
+the arc lengths still describe the failing walk. Recheck the enlarged
+grids on the corrected net. The limit on angle rows, the six projection
+solves and the public grade stay unchanged.
+
+Compare the joined polish command with `d6907e69`. Only the roof changed.
+At 12 stations the number of transverse sections rose from 153 to 295
+and the number of constrained legs rose from four to eight.
+At Z = 21.245 mm on the reopened STEP, walking right to left, curvature
+change times arc length between indices 5 and 9 fell from 1.0012° to
+0.9980°. The count fell from three significant turns to one. The zebra
+stripes look nearly identical and all four joins retained A+ through
+389 stations.
+
+On the 512 independent sections per axis described above, **2 → 0**
+of 270,336 walks exceeded the two-turn limit. A separate stratified
+sweep gave **4 → 0** of 405,504. To repeat it, set
+`rng = np.random.default_rng(116)` and use
+`(np.arange(n) + rng.random(n)) / n` for both axes with `n = 768`.
+Draw again with `n = 16384` for the 12-station return across X alone.
+That check gave 65 → 0 excess walks. These are sampled results.
+
+| Reopened roof | RMS mm | p99 mm | Peak mm | Rays above 0.5 mm |
+|---|---:|---:|---:|---:|
+| 50,000 random | 0.20582 → 0.20740 | 0.43150 → 0.43186 | 0.49640 → 0.49632 | 0 → 0 |
+| 7,008 staggered | 0.20570 → 0.20728 | 0.43462 → 0.43418 | 0.50514 → 0.50559 | 1 → 1 |
+| 640 × 640 cell centres | 0.20573 → 0.20732 | 0.42982 → 0.43017 | 0.51407 → 0.51444 | 10 → 10 |
+
+Peak edge variation under 48 lights rose from 7.281 to 7.289 µrad/mm².
+Integrated squared jerk rose 0.0012%. The wiper control still failed
+on distance. All unpolished nets kept their geometry.
+
+In 48 alternating warm pairs on one logical CPU the median roof polish
+took 30.28 → 30.27 ms and the roof fit 66.22 → 67.39 ms. The five
+windows with one decode, STEP exports and routine checks took 640 → 647 ms.
+The batch change was inconclusive (95% bootstrap interval −2.9% to +3.5%,
+resampling adjacent pairs of opposite order within each run). The separate
+three-trial benchmark gave 7.39 → 8.35 panels/s with one decode.
+
 ### Reusing spline rows during turn correction
 
 The polish trials share a clamped polynomial basis. Keep its bounded

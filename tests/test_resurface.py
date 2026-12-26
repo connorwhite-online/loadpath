@@ -2885,6 +2885,17 @@ def test_panel_polish_corrects_a_short_return_after_a_dense_repair():
         assert highlight._regular_span_combs(before, axes, reverse=True) == (n != 29)
         assert highlight._regular_span_combs(after, axes, reverse=True)
 
+    # At the last of 256 independent cell centres the return leg
+    # from station 14 to 22 can still confirm a reversal between the
+    # repair sections, even when the total turn count passes.
+    def return_angle(ev):
+        across = np.array([0., 1. - .5/256, 1.])
+        _, _, combs = classa._screen_grid(ev, across, np.linspace(0., 1., 29), combs_only=True)
+        speed, k = (field.reshape(3, 29)[1, ::-1] for field in combs[1])
+        return abs(k[14] - k[22]) * speed[14:22].sum() / 28
+
+    assert return_angle(after) < np.deg2rad(classa.KINK_DEG) < return_angle(before)
+
     old, new = [sf.Surface.from_geom(BRep_Tool.Surface_s(f)) for f in (repaired, face)]
     a, b = [surf.poles[:, :, 2].ravel() for surf in (old, new)]
     assert b @ (E @ b) < a @ (E @ a)
