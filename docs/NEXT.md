@@ -1,7 +1,7 @@
 # What to work on next
 
 The one place to look before picking work. It points at the documents that hold the evidence and does not copy
-them. Last reviewed: 2026-12-23. Update it in the same commit that closes or opens an item (see "Keeping it
+them. Last reviewed: 2026-12-26. Update it in the same commit that closes or opens an item (see "Keeping it
 current").
 
 Rules for choosing (from AGENTS.md): physics decides, not a heuristic; favour what most users hit; speed and accuracy
@@ -69,6 +69,19 @@ Open, in order of weight:
 9. **Editability:** warm start for moved features, local surface refit, stable IDs beyond named faces
    ([REBUILD.md](REBUILD.md)).
 10. **Drawings and tolerances:** fits, GD&T, dimensions a shop can build from. Not built.
+11. **Bending near loads and supports in the other checks.** The main check reads it since 2026-12-26
+    (`sectionread.py`); the lattice checks (`homogenized.py`, `resolved.py`) and `multimat.py` do not, and say so
+    when more stress sits there than they count. A lattice needs the section taken over whole cells, a two-material part
+    over each material's own thickness. The switch optimizer's stress limit (`stresslimit.py`) does not read it
+    either; its delivered part goes through the main check.
+    The stress-limited optimizer (`constrained.py`) reads it near loads but not beside supports, where the checks
+    answer with a heavier outcome. Reading it there too was tried on one part (the thermal-duty-cycle tutorial's
+    cold PETG mount, no lighter for it); judge it on the whole eval table. ([PHYSICS.md](PHYSICS.md) section 2)
+    A search can also pick on voxels what its tet confirm must refuse: the robot turret's base screws carry
+    1010 N each (moments about the screws) through a 3 mm plate, 18 MPa of shear on a 6 mm head's rim, 31 MPa von Mises.
+    Tets at 1.5 mm read 29-31 there, voxels as thick as the plate 11-16. No mass fixes a plate the study fixes, so the
+    search climbs to 406 g and ends without a pass. A screw's force over its head's rim is known from the reactions:
+    check that by hand formula before the search, and say so.
 
 Gap numbers refer to the table in [GENERAL-DESIGN.md](GENERAL-DESIGN.md), which holds the evidence and the history.
 Items marked Fixed there are not repeated here.

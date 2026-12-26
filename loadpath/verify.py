@@ -336,10 +336,10 @@ class _MaterialAverage:
 class _BandSection:
     """The section's own stress at the surface nodes of `band` (indices), on a
     voxel or cut-cell grid (sectionread.SectionRead over the cells' centres).
-    `near`: the nodes in a contact's band, bool; `held`: those in a support's,
-    which stay left out. `has`: the nodes it reads."""
+    `near`: the nodes in a contact's band, bool; `held`: the supports' nodes,
+    `band` how far theirs reaches. `has`: the nodes it reads."""
 
-    def __init__(self, hm, fill, pitch: float, near, held, radius, reach=None):
+    def __init__(self, hm, fill, pitch: float, near, held, band: float, radius, reach=None):
         import scipy.sparse as sp
 
         from .sectionread import SectionRead
@@ -349,8 +349,8 @@ class _BandSection:
         cells = hm.enode[live]
         self.centre = sp.csr_matrix((np.full(cells.size, 0.125), (np.repeat(np.arange(len(live)), 8), cells.ravel())),
                                     shape=(len(live), hm.n_nodes))
-        self.read = SectionRead(hm.node_xyz, np.flatnonzero(near & ~held), hm.node_xyz[cells].mean(axis=1),
-                                f[live] * pitch ** 3, pitch, radius or 0.0, reach)
+        self.read = SectionRead(hm.node_xyz, np.flatnonzero(near), hm.node_xyz[cells].mean(axis=1),
+                                f[live] * pitch ** 3, pitch, radius or 0.0, reach, held=hm.node_xyz[held], near_held=band)
         self.has = self.read.has
 
     def put(self, reading, sig, counted):
@@ -360,6 +360,20 @@ class _BandSection:
         if not (counted & self.has).any():
             return reading
         return put(reading, self.read, self.centre @ np.asarray(sig), counted)
+
+    def support_bond(self, sig, n, shear_ratio, g_node=None):
+        """(stress, node, strength retention there) of the layer bond beside the supports with everything a rigid
+        fixing adds to it (sectionread.py), or None where no node is read."""
+        i = np.flatnonzero(self.read.at_support)
+        if not len(i):
+            return None
+        from .failure import bond_stress
+
+        eq = bond_stress(self.read(self.centre @ np.asarray(sig), short=True)[i], n, shear_ratio)[0]
+        nodes = self.read.nodes[i]
+        keep = np.ones(len(i)) if g_node is None else np.maximum(g_node[nodes], 1e-3)
+        k = int(np.argmax(eq / keep))
+        return float(eq[k]), int(nodes[k]), float(keep[k])
 
 
 def _contact_near(hm, contact, band: float, on_edge=None):
@@ -2025,8 +2039,7 @@ def interlayer_readings(study: Study, mesh, builds, max_cells: int = 60_000, min
 
         def average(sig):
             return sig
-    section = _BandSection(hm, g.fill, g.pitch, np.any(nears, axis=0), _contact_near(hm, bc.support_nodes, g.band),
-                           radius)
+    section = _BandSection(hm, g.fill, g.pitch, np.any(nears, axis=0), bc.support_nodes, g.band, radius)
     bodies = [~near | section.has for near in nears]
 
     def read(stiff, u, near):
@@ -2068,7 +2081,7 @@ def interlayer_readings(study: Study, mesh, builds, max_cells: int = 60_000, min
                 u = sum(direction[j] * disp[i] for j, i in enumerate(idx[1:]))
                 if idx[0] is not None:
                     u = u + disp[idx[0]]
-            t, _, ti, tn, ts = _layer_bond(read(stiff, u, nears[ci]), n, bodies[ci], None, shear_ratio)
+            t, _, ti, tn, ts = _layer_bond(short_of(read(stiff, u, nears[ci])), n, bodies[ci], None, shear_ratio)
             cases.append({"name": case.name, "interlayerStress": t, "interlayerTension": tn,
                           "interlayerShear": ts, "at": hm.node_xyz[ti].tolist()})
             worst = max(worst, t)
@@ -2611,7 +2624,7 @@ def _verify_part(study: Study, mesh, max_cells: int = 60_000, min_pitch: float |
             banded = banded & ~bc.case_ring_nodes[ci]
         contacts.append(support_nodes | banded)
         nears.append(_contact_near(hm, contacts[-1], band, on_edge))
-    section = _BandSection(hm, fill, pitch, np.any(nears, axis=0), _contact_near(hm, support_nodes, band), radius, reach)
+    section = _BandSection(hm, fill, pitch, np.any(nears, axis=0), support_nodes, band, radius, reach)
 
     # The buckling check (below) needs the stress solve only for a force of
     # unknown direction (its worst direction): otherwise it runs on a
@@ -2859,6 +2872,22 @@ def _verify_part(study: Study, mesh, max_cells: int = 60_000, min_pitch: float |
                         "interlayerAt": hm.node_xyz[bi].tolist(), "interlayerSafetyFactor": sf_inter,
                         "limitedBy": "layer bond" if sf_inter < sf else "in-plane"}
             sf = min(sf, sf_inter)
+            most = section.support_bond(nodal_stress(stiff, u, moduli, eps), build_vector(proc.build),
+                                        bond_shear_ratio(proc), g_node)
+            if most is not None and most[0] > 0:
+                # how low the bond beside a support can read, by how the part is fixed there
+                sf_most = most[2] * proc.interlayer * mat.strength / (most[0] * STRESS_ALLOWANCE)
+                if sf_most < sf:
+                    bond_row["supportBond"] = {"stress": most[0], "at": hm.node_xyz[most[1]].tolist(),
+                                               "safetyFactor": sf_most}
+                    goal = study.goal.safety_factor
+                    if goal and sf_most * study.case_factor(case.name) < goal <= sf * study.case_factor(case.name):
+                        report.setdefault("uncertain", []).append(case.name)
+                        report.setdefault("warnings", []).append(
+                            f"case {case.name!r} is uncertain: the layer bond beside a support reads a safety factor of "
+                            f"{sf_most:.2f} to {sf:.2f} against {goal:g}, by how the part is fixed at "
+                            f"{np.round(hm.node_xyz[most[1]], 1).tolist()}: glued to a stiff body the layers there "
+                            "are pulled apart, clamped or bolted much less. Build it another way up, or test the joint")
         from .am import raster_across, raster_normal
         n_r = raster_normal(proc) if proc is not None else None
         if n_r is not None:

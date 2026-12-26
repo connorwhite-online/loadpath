@@ -75,6 +75,7 @@ from scipy import ndimage
 
 from .fem import HexMesh, Solver, Stiffness, _b_matrix
 from .materials import material_from_spec
+from .sectionread import unread_note
 
 __all__ = ["MultiMaterial", "Requirement", "parse_multimaterial", "optimize_multimaterial",
            "run_multimaterial", "verify_multimaterial", "split_bodies", "lame", "LameStiffness",
@@ -1309,6 +1310,9 @@ def verify_multimaterial(study, mm: MultiMaterial, bodies, max_cells: int = 90_0
             if t != band:
                 narrowed[(case.name, m.name)] = t
             peak = float(vm[sel].max())
+            note = unread_note(f"{case.name}, {m.name}", vm[mat == kk], sel[mat == kk], el_d[mat == kk] <= 0, band)
+            if note:
+                rec.setdefault("notRead", []).append(note)
             sf = m.strength / peak if peak > 0 else np.inf
             entry = {"peakStress": peak, "safetyFactor": sf,
                      "at": centres[sel][np.argmax(vm[sel])].tolist(),

@@ -25,14 +25,22 @@ counts (the same annex, 5-A.4.1.2). Extrapolated too, the shear a clamp puts
 round the foot of a pushed boss, which balances to nothing across it, read as
 a load on the layer bond.
 
-Only near a load is this read. The traction there is the applied one, and
-known. Within the band of a support it is not: the check holds a face rigid,
-which also stops the part narrowing under its own pull, and that squeeze has a
-mean and a slope through the thickness as real bending does (a flat-printed
-bar, bonded rigidly at its end, read half its bending stress as tension on the
-layer bonds, where beam theory has none). So a support's band stays left out
-whole, and a root is read at that band's edge: a tip-loaded beam of length L
-reads (1 - band / L) of its root bending, 0.95 at 60 mm and a 3 mm band.
+Beside a support the same is read. The check holds a face rigid, and that
+face also stops the part narrowing under its own pull; but so does any body it
+is fixed to. A bar grown out of a block of its own material, and a plate on
+bosses of it instead of on rigid washers, read within 8% of the rigid ones
+right beside the support (2026-12-26: 5 and 10 mm bars bent and pulled, a 6 mm
+plate on two bolts), and by hand's 6 M / b t^2 to the same.
+
+The layer bond is the exception. That squeeze lies along the support and
+carries nothing into it, yet in a flat-printed bar held at its end it pulls
+the layers apart where the load does not. How much of it a real joint makes
+depends on how the part is fixed (glued or only clamped), which the study does
+not say. So near a support the bond is read twice: `bond` keeps the pull into
+the support, d (d . sigma . d) d with d the way from the nearest held point,
+which has to be there for the load to be carried and is what the safety
+factor counts; `short` without it is the most the fixing can add, and the
+check reports a part that only passes without it as uncertain.
 
 So a node in the band is read as the linear part of the stress along the
 inward normal, fitted over a core of the material's own averaging radius, by
@@ -54,7 +62,7 @@ import numpy as np
 
 from .reading import SECTION_SHARE, Frames
 
-__all__ = ["SectionRead"]
+__all__ = ["SectionRead", "unread_note"]
 
 # a surface point reads a linear field this share of the averaging radius
 # below the surface: the centroid of a half ball
@@ -70,11 +78,12 @@ class SectionRead:
     spacing, `short` the radius stress is averaged over and `reach` the long
     reading's length (reading.Wide), when there is one. `has` marks the nodes
     read; the rest of `idx` (inside the part, where a linear stress is below
-    one of its ends) stay left out.
-    The callers leave a support's band out of `idx` (above)."""
+    one of its ends) stay left out. `held` (m, 3) are the
+    supports' held points: within `near_held` of one the layer bond counts the
+    pull into the support alone (above), and nothing on the support itself."""
 
     def __init__(self, pts, idx, samples, w, cell: float, short: float, reach: float | None = None,
-                 frames: Frames | None = None):
+                 frames: Frames | None = None, held=None, near_held: float = 0.0):
         import scipy.sparse as sp
         from scipy.spatial import cKDTree
 
@@ -91,6 +100,8 @@ class SectionRead:
         self.mean, self.linear, self.linear_short = empty, empty, empty
         # per node, the part of the linear stress that lies in the surface (6, 6)
         self.inplane = np.zeros((0, 6, 6))
+        self.of_bond = None            # (nodes, 6, 6): what of the tensor the layer bond counts, None for all of it
+        self.at_support = np.zeros(0, bool)
         if not len(idx) or not len(samples):
             return
         fr = frames if frames is not None else Frames(samples, w, cell, 2.0 * cell)
@@ -111,12 +122,26 @@ class SectionRead:
         self.mean, self.linear, self.linear_short = (sp.vstack(p).tocsr()[kept] for p in zip(*parts))
         self.inplane = _inplane(normal[kept])
         self.thickness = depth[kept]
+        self.at_support = np.zeros(len(self.nodes), bool)
+        if held is not None and len(held):
+            held = np.asarray(held, float)
+            dist, j = cKDTree(held).query(pts[self.nodes])
+            self.at_support = dist < near_held
+            if self.at_support.any():
+                d = (pts[self.nodes] - held[j]) / np.maximum(dist, 1e-12)[:, None]
+                d[dist < 0.5 * float(cell)] = 0.0
+                self.of_bond = np.broadcast_to(np.eye(6), (len(d), 6, 6)).copy()
+                self.of_bond[self.at_support] = _along(d[self.at_support])
         self.has[self.nodes] = True
 
     def __call__(self, sample_sig, short: bool = False):
         """(len(nodes), 6): the tensors at `nodes`."""
         lin = np.asarray((self.linear_short if short else self.linear) @ sample_sig)
         return np.asarray(self.mean @ sample_sig) + np.einsum("nij,nj->ni", self.inplane, lin)
+
+    def bond(self, tensors):
+        """What the layer bond counts of `tensors` (len(nodes), 6) read at `nodes`."""
+        return tensors if self.of_bond is None else np.einsum("nij,nj->ni", self.of_bond, tensors)
 
     def adjoint(self, g):
         """d(sum g . read)/d sample_sig, (samples, 6), for g (len(nodes), 6)."""
@@ -135,6 +160,12 @@ def _inplane(normal):
         for a, (i, j) in enumerate(_PAIR):
             out[:, a, b] = t[:, i, k] * t[:, m, j] + (t[:, i, m] * t[:, k, j] if k != m else 0.0)
     return out
+
+
+def _along(d):
+    """(n, 6, 6): the matrix that keeps of a stress tensor its pull along each unit `d`, d (d . sigma . d) d."""
+    v = np.stack([d[:, i] * d[:, j] for i, j in _PAIR], axis=1)
+    return v[:, :, None] * (v * np.array([1.0, 1, 1, 2, 2, 2]))[:, None, :]
 
 
 def _lines(fr: Frames, pts):
@@ -234,8 +265,27 @@ def put(reading, section: SectionRead, sample_sig, counted=None):
     out = np.array(reading, float)
     out[n[on]] = section(sample_sig)[on]
     short = getattr(reading, "short", None)
-    if short is not None:
+    if short is not None or section.of_bond is not None:
+        plain = np.array(reading if short is None else short, float)
         out = out.view(Read)
-        out.short = np.array(short, float)
-        out.short[n[on]] = section(sample_sig, short=True)[on]
+        out.short = plain
+        out.short[n[on]] = section.bond(section(sample_sig, short=True))[on]
     return out
+
+
+def unread_note(name: str, stress, counted, touching, band: float) -> str | None:
+    """What a check that still leaves out all the stress near its contacts
+    (the lattice and multi-material checks) has to say about case `name`, or
+    None. `stress` per cell or node, `counted` the ones it judged, `touching`
+    those on a contact. Where the ones left out read no more than the ones
+    counted nothing is hidden; where they do, part of it is the contact's own
+    and part may be bending the section carries, and the check cannot tell."""
+    left = ~np.asarray(counted) & ~np.asarray(touching)
+    if not left.any() or not np.asarray(counted).any():
+        return None
+    most, read = float(np.asarray(stress)[left].max()), float(np.asarray(stress)[counted].max())
+    if most <= read:
+        return None
+    return (f"case {name!r}: stress within {band:.2g} mm of a load or a support is not read by this check, bending "
+            f"included. It reaches {most:.3g} MPa there, against the {read:.3g} MPa the safety factor counts; part "
+            "of that is the contact's own peak, the rest is not checked")

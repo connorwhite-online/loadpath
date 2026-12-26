@@ -364,6 +364,8 @@ class Outcome:
             **({"castability": r["castability"]} if "castability" in r else {}),
             **({"graded": r["graded"]} if "graded" in r else {}),
             "warnings": r.get("warnings", []),
+            # cases that pass only without what a rigid fixing may add to the layer bond (verify's supportBond)
+            **({"uncertain": r["uncertain"]} if r.get("uncertain") else {}),
             "margin": r.get("margin"),
             "passes": self.passes,
             "start": r.get("start"),

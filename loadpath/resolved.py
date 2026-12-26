@@ -23,6 +23,8 @@ import time
 
 import numpy as np
 
+from .sectionread import unread_note
+
 __all__ = ["default_pitch", "resolved_check"]
 
 # voxels across the thinnest wall or strut the default pitch aims at
@@ -147,7 +149,7 @@ def resolved_check(doc, study, pitch: float | None = None, node=None, base_dir=N
     counts = np.bincount(hm.enode.ravel(), minlength=hm.n_nodes)[:, None]
     xyz = hm.node_xyz
     dface = np.minimum(xyz - lo, hi - xyz).min(axis=1)
-    cases, worst = [], np.inf
+    cases, worst, unread = [], np.inf, []
     for ci, case in enumerate(study.load_cases):
         u = us[ci]
         ue = u[hm.edof]
@@ -172,6 +174,7 @@ def resolved_check(doc, study, pitch: float | None = None, node=None, base_dir=N
         j = int(np.argmax(peaks))
         top = groups[j][np.argmax(v[groups[j]])]
         peak = float(peaks[j])
+        unread.append(unread_note(case.name, vm, far, contact, contact_band))
         sf = mat.strength / (peak * STRESS_ALLOWANCE) if peak > 0 else np.inf
         worst = min(worst, sf)
         ln = bc.case_load_nodes[ci]
@@ -184,6 +187,8 @@ def resolved_check(doc, study, pitch: float | None = None, node=None, base_dir=N
     rep = {"mass": volume * mat.density / 1000.0, "volume": volume, "safetyFactor": worst, "cases": cases,
            "cells": int(hm.n_elem), "pitch": pitch, "lattice": lat, "stressAllowance": STRESS_ALLOWANCE,
            "seconds": time.time() - t0}
+    if any(unread):
+        rep["warnings"] = [w for w in unread if w]
     if keep_mesh:
         rep["hm"], rep["bc"] = hm, bc
     return rep

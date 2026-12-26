@@ -39,6 +39,8 @@ from __future__ import annotations
 import numpy as np
 from scipy import ndimage
 
+from .sectionread import unread_note
+
 __all__ = ["homogenized_check", "lattice_nodes"]
 
 _SOLID, _EMPTY = -1.0e3, 1.0e3
@@ -423,7 +425,7 @@ def homogenized_check(doc, study, node=None, base_dir=None, cells: int = 30_000,
     wall_k = ec if lat is None else ec * sheet_stress_factor(kind, rho)
     vol_cell = pitch ** 3
     volume = float((fill * (fs + fc * rho) * vol_cell).sum())
-    cases, worst = [], np.inf
+    cases, worst, unread = [], np.inf, []
     macro, bodies_mask = [], []
     junction_k = float(SKIN_JUNCTION if skin_junction is None else skin_junction)
     junction = (fs > 0.05) & (fc > 0.05)
@@ -468,6 +470,7 @@ def homogenized_check(doc, study, node=None, base_dir=None, cells: int = 30_000,
             bodies_mask.append(body)
         i = int(np.argmax(np.where(body, s, -1.0)))
         peak = float(s[i])
+        unread.append(unread_note(case.name, s, body, contact[hm.enode].any(axis=1), band))
         sf = mat.strength / (peak * STRESS_ALLOWANCE) if peak > 0 else np.inf
         sf_yield, buck = sf, None
         if buck_cap is not None:
@@ -510,6 +513,8 @@ def homogenized_check(doc, study, node=None, base_dir=None, cells: int = 30_000,
            # exposure-weighted mean of face_alignment (1: cut square)
            "faceAlignment": float((fc * fill * exposed * align).sum() / max((fc * fill * exposed).sum(), 1e-12))
            if lat is not None and (exposed > 0).any() else None}
+    if any(unread):
+        rep["warnings"] = [w for w in unread if w]
     turned_exposed = None if lat is None else _turned_exposed(rot if aniso else None, fc * fill, exposed)
     rep["latticeTurnedExposed"] = turned_exposed
     zo = (lspec.get("orient") if lat is not None else None)
