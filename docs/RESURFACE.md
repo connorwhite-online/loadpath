@@ -511,6 +511,37 @@ gave identical heights and RMS values, including 219 constrained fits.
 On readback the 163 separate faces retained A+ individually and covered
 88.68% of the seven selected nodes. This checks no joins between trims.
 
+### Combining the sparse fairness terms
+
+A polynomial surface's jerk matrix adds four weighted tensor products.
+For each axis, take the union of the nonzero pole pairs across derivative
+orders. Form the products on those pairs, preserving the multiplication
+and summation order, then build one sparse matrix and remove exact zeros.
+Use this path only when a full double-precision matrix would fit the
+2 MiB basis limit. Rational surfaces keep their coupled quadrature.
+
+Against `f2632a2d`, all ten matrices in the joined polish command matched
+in values and sparse indices. The five STEP data sections and four zebra
+views matched byte for byte. Positions and normals on the reopened faces
+matched on an independent 640 × 640 grid of cell centres per window.
+The wiper control still failed the distance check.
+
+In 48 alternating warm pairs on one logical CPU with one BLAS thread,
+median assembly time fell from 10.61 to 2.37 ms (77.6% less, 95% paired
+bootstrap interval 76.7–80.0% less). The full batch with one decode,
+export and checks took 677 → 686 ms (interval −2.7% to +6.5%). The
+separate three-trial benchmark with one decode gave 7.10 → 5.90 panels/s.
+These results do not establish a speedup for the full batch.
+
+The four open patches from the [Class A benchmark](CLASS-A.md#porsche-panel-benchmark)
+also exercise this calculation through `surfaceedit.fair`. Reopen each
+`*-after.step`, hold G2 edge rows and set `max_move` to that patch's
+training `fitRMS` in mm. In 48 warm pairs the four edits together took
+65.8 → 61.5 ms (6.5% less, interval 3.8–9.7% less), excluding I/O and
+grading. Both revisions gave identical edited poles, A+ at grid 36 after
+export and the same errors on 7,008 unseen sites per patch. The edit
+itself raised RMS on the hood from 0.223 to 0.243 mm in both versions.
+
 ### Reusing the band solver's sparse matrix
 
 During band fitting, the rays outside the band change at each Newton

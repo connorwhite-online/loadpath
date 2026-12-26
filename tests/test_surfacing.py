@@ -235,6 +235,44 @@ def test_surface_layout_cache_does_not_share_mutable_knots():
     assert b.uknots[6] == b.geom.UKnot(2) == .5
 
 
+def test_polynomial_energy_matches_sparse_terms_on_changing_support():
+    # Unequal axes, repeated knots, wraparound and vanishing derivatives.
+    surfaces = [
+        S.Surface(np.zeros((7, 8, 3)), 5, 5, vknots=[0]*6 + [.28, .28] + [1]*6),
+        S.Surface(np.zeros((8, 5, 3)), 3, 2, uperiodic=True),
+        S.Surface(np.zeros((2, 3, 3)), 1, 1),
+    ]
+    for s in surfaces:
+        n = s.poles.size // 3
+        for kind in ("jerk", "bending", (.4, -.2), (0., 0.)):
+            expected = S._fairness_matrix(s.gram, n, kind, 31., 9.)
+            actual = s.energy(kind, 31., 9.)
+            for field in ("indptr", "indices", "data"):
+                np.testing.assert_array_equal(getattr(actual, field), getattr(expected, field))
+            actual.data.fill(0.)  # solvers may rescale their result in place
+            np.testing.assert_array_equal(s.energy(kind, 31., 9.).data, expected.data)
+
+
+def test_polynomial_energy_respects_budget_and_coefficient_precision():
+    from unittest.mock import patch
+
+    s = S.Surface(np.zeros((6, 7, 3)), 5, 5)
+    limit = (6 * 7)**2 * s.poles.itemsize
+    with patch.object(s, "_polynomial_energy", wraps=s._polynomial_energy) as packed:
+        with patch.object(S, "_BASIS_CACHE_MAX_ENTRY", limit - 1):
+            expected = s.energy("jerk")
+        packed.assert_not_called()
+        with patch.object(S, "_BASIS_CACHE_MAX_ENTRY", limit):
+            np.testing.assert_array_equal(s.energy("jerk").data, expected.data)
+        packed.assert_called_once()
+
+    su = np.longdouble(31)
+    expected = S._fairness_matrix(s.gram, 42, "jerk", su, 9.)
+    actual = s.energy("jerk", su, 9.)
+    assert actual.dtype == expected.dtype
+    np.testing.assert_array_equal(actual.data, expected.data)
+
+
 def test_panel_rms_and_fairness():
     # A quadratic crown costs no third derivative. A measured ripple does.
     u, v = np.meshgrid(np.linspace(-1, 1, 31), np.linspace(-1, 1, 23), indexing="ij")

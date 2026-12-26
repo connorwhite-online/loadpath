@@ -20,6 +20,8 @@ does:
   and rational charts, including the Carrera C3 peak searches.
   Sparse rational derivatives checked against paired evaluations at
   clamped ends and repeated knots, and on the same C3 searches.
+  Polynomial fairness matrices checked against separate sparse products
+  on repeated and periodic knots and the joined Carrera windows.
 - `spline` / `fit_curve`: a curve through or near points (open or closed),
   C2 everywhere;
 - `fit_surface`: one B-spline surface through a grid of points, least
@@ -1098,6 +1100,10 @@ class Surface:
         order = (degree + 1) * (2 if self.weights is not None else 1)
         return _quadrature(self.breaks(axis), order)
 
+    def _axis_gram(self, axis, d):
+        t, p, periodic = self._axis(axis)
+        return _gram(len(t) - 1 - p * (2 if periodic else 1), p, periodic, d, d, t)
+
     def gram(self, du, dv):
         """Integral of products of basis derivatives on the knot cells.
 
@@ -1108,11 +1114,7 @@ class Surface:
         """
         from scipy import sparse
         if self.weights is None:
-            def one(axis, d):
-                t, p, periodic = self._axis(axis)
-                return _gram(len(t) - 1 - p * (2 if periodic else 1), p, periodic, d, d, t)
-
-            return sparse.kron(one("u", du), one("v", dv), format="csr")
+            return sparse.kron(self._axis_gram("u", du), self._axis_gram("v", dv), format="csr")
 
         u, wu = self.quadrature("u")
         v, wv = self.quadrature("v")
@@ -1124,9 +1126,43 @@ class Surface:
             G = G + B.T @ sparse.diags(wu[i] * wv[j]) @ B
         return G.tocsr()
 
+    def _polynomial_energy(self, terms):
+        """Combine tensor products on their common index set before building CSR."""
+        from scipy import sparse
+
+        def entries(axis, orders):
+            # Different derivatives can have different zeros. Keep each
+            # pair of poles that interacts in at least one term.
+            grams = {d: self._axis_gram(axis, d).toarray() for d in set(orders)}
+            mask = np.logical_or.reduce(list(grams.values()))
+            i, j = np.nonzero(mask)
+            return i, j, {d: g[mask] for d, g in grams.items()}
+
+        ur, uc, U = entries("u", (a for a, _, _ in terms))
+        vr, vc, V = entries("v", (b for _, b, _ in terms))
+        data = np.zeros((len(ur), len(vr)))
+        for a, b, c in terms:
+            data += c * np.outer(U[a], V[b])
+
+        nu, nv = self.poles.shape[:2]
+        row = nv * ur[:, None] + vr
+        col = nv * uc[:, None] + vc
+        E = sparse.csr_matrix((data.ravel(), (row.ravel(), col.ravel())), shape=(nu * nv, nu * nv))
+        E.eliminate_zeros()  # unused combinations and exact cancellations
+        return E
+
     def energy(self, energy="bending", su=1.0, sv=1.0):
         """Fairness quadratic form in the Cartesian poles with knots and weights fixed."""
-        return _fairness_matrix(self.gram, self.poles.size // 3, energy, su, sv)
+        n = self.poles.size // 3
+        # The packed product has at most n² float64 entries. Keep the
+        # sparse path for wider types and for coupled rational bases.
+        if (self.weights is None and n * n * self.poles.itemsize <= _BASIS_CACHE_MAX_ENTRY
+                and np.result_type(float, su, sv) == np.float64):
+            energy = _energy_weights(energy)
+            terms = list(_energy_terms(energy, su, sv))
+            if terms and all(np.isfinite(c) for _, _, c in terms):
+                return self._polynomial_energy(terms)
+        return _fairness_matrix(self.gram, n, energy, su, sv)
 
     def grid(self, nu=60, nv=60):
         u = np.linspace(0, 1, nu, endpoint=not self.uperiodic)
