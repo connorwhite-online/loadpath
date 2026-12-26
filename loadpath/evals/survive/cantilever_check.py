@@ -1,3 +1,6 @@
+"""A plain 5 mm cantilever shelf through loadpath's own check: the control that
+showed bending inside a load's contact band went unread (sectionread.py).
+Hand: 82 MPa at the root, 6 M / b t^2, so it must fail at about SF 0.6."""
 import sys, numpy as np, trimesh
 sys.path.insert(0,"/home/user/loadpath")
 def box(lo,hi): return trimesh.creation.box(extents=np.array(hi,float)-np.array(lo),transform=trimesh.transformations.translation_matrix((np.array(hi,float)+np.array(lo))/2))

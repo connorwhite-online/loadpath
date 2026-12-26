@@ -252,6 +252,57 @@ class _Averaged:
         return np.bincount(self._edof.ravel(), weights=gu.ravel(), minlength=n_dof)
 
 
+# iterations between two placings of the contact band's section lines on the design's surface
+_SECTION_EVERY = 10
+
+
+class _BandLines:
+    """What the design's sections carry inside the contact band, read as the
+    checks read it (sectionread.SectionRead), for the averaged reading's
+    aggregate: rows over _Averaged's samples, added below its nodes' rows.
+
+    The lines run from the design's surface through its thickness, so they
+    follow the design: they are placed again every _SECTION_EVERY iterations
+    on the solid as it stands, and held fixed between (the gradient carries
+    the stress's own change, not the lines'). A design still grey has no
+    surface to start one from, and reads as before."""
+
+    def __init__(self, mesh, avg, near, held):
+        self.mesh, self.avg = mesh, avg
+        self.band = np.flatnonzero(near & ~held)
+        self.placed = -_SECTION_EVERY
+        self.read = self.solid = None
+
+    def place(self, dens, it: int):
+        """The lines on the design's solid, as this object, or None where there are none."""
+        if len(self.band) and it - self.placed >= _SECTION_EVERY:
+            from .sectionread import SectionRead
+
+            avg, mesh = self.avg, self.mesh
+            # one point a cell carries a linear field exactly
+            solid = np.flatnonzero(dens >= 0.5)
+            self.placed, self.read = it, None
+            if len(solid):
+                got = SectionRead(mesh.node_ijk * mesh.pitch, self.band, (mesh.elem_ijk[solid] + 0.5) * mesh.pitch,
+                                  np.full(len(solid), mesh.pitch ** 3), mesh.pitch, avg.radius)
+                if len(got.nodes):
+                    self.read, self.solid = got, solid
+        return self if self.read is not None else None
+
+    def __len__(self):
+        return len(self.read.nodes)
+
+    def stress(self, ss):
+        """(lines, 6) from the samples' stress: a cell's is its samples' mean."""
+        return self.read(ss.reshape(-1, self.avg.ns, 6).mean(axis=1)[self.solid])
+
+    def adjoint(self, g):
+        """d(sum g . stress)/d ss, (samples, 6)."""
+        out = np.zeros((self.mesh.n_elem, 6))
+        out[self.solid] = self.read.adjoint(g) / self.avg.ns
+        return np.repeat(out, self.avg.ns, axis=0)
+
+
 def _normalize(prev: float, smax: float, pm: float, it: int) -> float:
     """Le et al.'s adaptive normalization: the factor that brings the P-mean
     up to the peak, from this reading, averaged with the last one."""
@@ -364,7 +415,7 @@ def _constrained_run(domain: Domain, nu: float, opts: SimpOptions, limits: Limit
     # cases (MBB, bell crank, hook, motor mount, wrist yoke at 15k cells),
     # the corners 1.2-2x.
     bond = limits.bond if limits.stress is not None else None
-    avg = None
+    avg = lines = None
     if limits.stress is not None and limits.radius:
         # read at the nodes the checks read: outside the contact band (or, with
         # no band, off the cells the loads and supports touch)
@@ -376,6 +427,10 @@ def _constrained_run(domain: Domain, nu: float, opts: SimpOptions, limits: Limit
             readable = np.ones(mesh.n_nodes, bool)
             readable[mesh.enode[contact].ravel()] = False
         avg = _Averaged(mesh, nu, float(limits.radius), readable)
+        # inside the band the contact's peak is left out, not the section's stress (sectionread.py)
+        if pt_counted is not None and avg.wall is None:
+            at_support = cKDTree(xyz[domain.support_nodes]).query(xyz, distance_upper_bound=float(limits.contact_band))
+            lines = _BandLines(mesh, avg, near, at_support[0] < np.inf)
     if bond is not None:
         bond_ratio = float(bond[0])
         bond_m, bond_q = _bond_form(bond[1])
@@ -472,6 +527,8 @@ def _constrained_run(domain: Domain, nu: float, opts: SimpOptions, limits: Limit
             # uninterrupted run and a resumed one go on from the same state,
             # to the bit.
             fe = _checkpoint.fresh(fe, lambda: _Analysis(domain, nu, opts.solve_rtol))
+            if avg is not None and lines is not None:
+                lines.placed = -_SECTION_EVERY
             if it - 1 != it0 and ck.due():
                 ck.save({"it": it - 1, "seconds": time.time() - t0, "fe": _checkpoint.flags(fe), **dict(zip(_LOOP_STATE, (
                 x, mma, move_cap, worst_prev, kappa, us, lams, beta, since_beta, history, buck_last, buck_age,
@@ -538,6 +595,11 @@ def _constrained_run(domain: Domain, nu: float, opts: SimpOptions, limits: Limit
             on = dn > 0
             dinv = np.where(on, 1.0 / np.where(on, dn, 1.0), 0.0)
             rho_n = (avg.ball @ (v * xs_)) * dinv                         # density round the node
+            sect = lines.place(dens, it) if lines is not None else None    # the band's section lines
+            n_ball = len(rho_n)
+            if sect is not None:
+                rho_n = np.concatenate([rho_n, np.ones(len(sect))])   # (their material is solid)
+                nc += len(sect) * (2 if bond is not None else 1)
             for c in stress_cases:
                 moved = np.flatnonzero(us[c].reshape(-1, 3).any(axis=1)[mesh.enode].any(axis=1))
                 edof = mesh.edof[moved]
@@ -549,6 +611,8 @@ def _constrained_run(domain: Domain, nu: float, opts: SimpOptions, limits: Limit
                 if avg.wall is not None:
                     ss = np.concatenate([ss, avg.wall_stress(us[c])])
                 sig = (avg.ball @ (v[:, None] * ss)) * dinv[:, None]      # (read nodes, 6) averaged
+                if sect is not None:
+                    sig = np.vstack([sig, sect.stress(ss)])
                 parts = []
                 sv = sig @ _VM
                 vm = np.sqrt(np.maximum(np.einsum("ij,ij->i", sv, sig), 1e-30))
@@ -571,13 +635,15 @@ def _constrained_run(domain: Domain, nu: float, opts: SimpOptions, limits: Limit
                     gsig += (a * rho_n ** _Q / (f * lim))[:, None] * sh
                     grho += a * _Q * np.maximum(rho_n, 1e-12) ** (_Q - 1) * f / lim
                 # back to the samples: d sig_n / d s_s = ball_ns v_s / D_n
+                h_sect = sect.adjoint(gsig[n_ball:]) if sect is not None else 0.0
+                gsig, grho, sig = gsig[:n_ball], grho[:n_ball], sig[:n_ball]
                 hs_ = avg.ballT @ (gsig * dinv[:, None])                   # (samples, 6), per unit weight
-                h_s = v[:, None] * hs_
+                h_s = v[:, None] * hs_ + h_sect
                 # explicit, through the weights: d sig_n / d x(s) = ball w0 (s_s - sig_n) / D_n,
                 # and d rho_n / d x(s) = ball w0 (2 x_s - rho_n) / D_n
                 t_sig = np.einsum("ij,ij->i", ss, hs_) \
                     - avg.ballT @ (np.einsum("ij,ij->i", gsig, sig) * dinv)
-                t_rho = 2.0 * xs_ * (avg.ballT @ (grho * dinv)) - avg.ballT @ (grho * rho_n * dinv)
+                t_rho = 2.0 * xs_ * (avg.ballT @ (grho * dinv)) - avg.ballT @ (grho * rho_n[:n_ball] * dinv)
                 g_xe = avg.w0 * avg.cell_sum(t_sig + t_rho) * dmat
                 rhs = np.zeros(mesh.n_dof)
                 if avg.wall is not None:

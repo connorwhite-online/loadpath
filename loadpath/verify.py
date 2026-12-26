@@ -333,6 +333,44 @@ class _MaterialAverage:
         return out
 
 
+class _BandSection:
+    """The section's own stress at the surface nodes of `band` (indices), on a
+    voxel or cut-cell grid (sectionread.SectionRead over the cells' centres).
+    `near`: the nodes in a contact's band, bool; `held`: those in a support's,
+    which stay left out. `has`: the nodes it reads."""
+
+    def __init__(self, hm, fill, pitch: float, near, held, radius, reach=None):
+        import scipy.sparse as sp
+
+        from .sectionread import SectionRead
+
+        f = np.ones(len(hm.enode)) if fill is None else np.asarray(fill, float)
+        live = np.nonzero(f > 0)[0]
+        cells = hm.enode[live]
+        self.centre = sp.csr_matrix((np.full(cells.size, 0.125), (np.repeat(np.arange(len(live)), 8), cells.ravel())),
+                                    shape=(len(live), hm.n_nodes))
+        self.read = SectionRead(hm.node_xyz, np.flatnonzero(near & ~held), hm.node_xyz[cells].mean(axis=1),
+                                f[live] * pitch ** 3, pitch, radius or 0.0, reach)
+        self.has = self.read.has
+
+    def put(self, reading, sig, counted):
+        """`reading` with the section's stress at the nodes of `counted`, from the nodal stress `sig`."""
+        from .sectionread import put
+
+        if not (counted & self.has).any():
+            return reading
+        return put(reading, self.read, self.centre @ np.asarray(sig), counted)
+
+
+def _contact_near(hm, contact, band: float, on_edge=None):
+    """Bool per node: within `band` of a node in `contact`, or on an edge the user drew (_user_edges)."""
+    from scipy.spatial import cKDTree
+
+    near = (cKDTree(hm.node_xyz[contact]).query(hm.node_xyz, k=1, distance_upper_bound=band)[0] < np.inf
+            if contact.any() else np.zeros(hm.n_nodes, bool))
+    return near if on_edge is None else near | on_edge
+
+
 def nodal_stress(stiff, u, modulus, thermal=None):
     """The nodal-averaged stress tensor (sx, sy, sz, txy, tyz, tzx), as
     nodal_von_mises averages it. `modulus` is one number or one per element;
@@ -1887,11 +1925,11 @@ def _layer_bond(sig, n, body, g_node=None, shear_ratio=float(np.sqrt(3.0))):
     return float(eq[ti]), (1.0 if g_node is None else float(g_node[ti])), ti, float(tens[ti]), float(tau[ti])
 
 
-def _peak_reading(read, stiff, u, moduli, eps, ratio, body, g_node=None) -> float:
+def _peak_reading(read, stiff, u, moduli, eps, ratio, body, g_node=None, near=None) -> float:
     """The peak equivalent stress (over retention where hot) of displacement `u` as the check reads it."""
     from .failure import equivalent_stress
 
-    vm = equivalent_stress(read(stiff, u, moduli, eps), ratio)
+    vm = equivalent_stress(read(stiff, u, moduli, eps, near), ratio)
     if g_node is not None:
         vm = vm / np.maximum(g_node, 1e-3)
     return float(np.max(np.where(body, vm, 0.0))) if body.any() else float(vm.max())
@@ -1974,22 +2012,26 @@ def interlayer_readings(study: Study, mesh, builds, max_cells: int = 60_000, min
         if bc.gravity is not None else None
     spreads = bc.spreads or [None] * len(study.load_cases)
     rhs, layout = expand(bc.loads, spreads, fg)
-    from scipy.spatial import cKDTree
-
-    bodies = []
+    nears = []
     for ci in range(len(study.load_cases)):
-        contact = bc.support_nodes | bc.case_load_nodes[ci]
-        near = cKDTree(hm.node_xyz[contact]).query(hm.node_xyz, k=1, distance_upper_bound=g.band)[0] < np.inf
-        if g.on_edge is not None:
-            near |= g.on_edge
-        bodies.append(~near)
+        nears.append(_contact_near(hm, bc.support_nodes | bc.case_load_nodes[ci], g.band, g.on_edge))
     if _averaged():
         from .crosscheck import stress_radius
 
-        average = _MaterialAverage(hm.node_xyz, hm.enode, g.fill, g.pitch, stress_radius(study, g.pitch)[0])
+        radius = stress_radius(study, g.pitch)[0]
+        average = _MaterialAverage(hm.node_xyz, hm.enode, g.fill, g.pitch, radius)
     else:
+        radius = None
+
         def average(sig):
             return sig
+    section = _BandSection(hm, g.fill, g.pitch, np.any(nears, axis=0), _contact_near(hm, bc.support_nodes, g.band),
+                           radius)
+    bodies = [~near | section.has for near in nears]
+
+    def read(stiff, u, near):
+        sig = nodal_stress(stiff, u, mat.E)
+        return section.put(average(sig), sig, near)
     solved = {}
     out = []
     for b, n in zip(builds, vecs):
@@ -2020,13 +2062,13 @@ def interlayer_readings(study: Study, mesh, builds, max_cells: int = 60_000, min
             if len(idx) == 1:
                 u = disp[idx[0]]
             else:
-                s0 = average(nodal_stress(stiff, disp[idx[0]], mat.E)) if idx[0] is not None else None
-                sb = [average(nodal_stress(stiff, disp[i], mat.E)) for i in idx[1:]]
+                s0 = read(stiff, disp[idx[0]], nears[ci]) if idx[0] is not None else None
+                sb = [read(stiff, disp[i], nears[ci]) for i in idx[1:]]
                 direction, _ = worst_stress_direction(spreads[ci], s0, sb, bodies[ci])
                 u = sum(direction[j] * disp[i] for j, i in enumerate(idx[1:]))
                 if idx[0] is not None:
                     u = u + disp[idx[0]]
-            t, _, ti, tn, ts = _layer_bond(average(nodal_stress(stiff, u, mat.E)), n, bodies[ci], None, shear_ratio)
+            t, _, ti, tn, ts = _layer_bond(read(stiff, u, nears[ci]), n, bodies[ci], None, shear_ratio)
             cases.append({"name": case.name, "interlayerStress": t, "interlayerTension": tn,
                           "interlayerShear": ts, "at": hm.node_xyz[ti].tolist()})
             worst = max(worst, t)
@@ -2486,10 +2528,11 @@ def _verify_part(study: Study, mesh, max_cells: int = 60_000, min_pitch: float |
     _read_prep = _read_pool.submit(prepare_read)
     _read_pool.shutdown(wait=False)
 
-    def read(stiff, u, modulus, thermal=None):
+    def read(stiff, u, modulus, thermal=None, near=None):
         sig = nodal_stress(stiff, u, modulus, thermal)
         average = _read_prep.result()
-        return sig if average is None else average(sig)
+        out = sig if average is None else average(sig)
+        return out if near is None else section.put(out, sig, near)
 
     # Impact cases (loadCases[].impact): the force is what stops the energy
     # through the crusher and this part together, springs in series. The
@@ -2557,6 +2600,18 @@ def _verify_part(study: Study, mesh, max_cells: int = 60_000, min_pitch: float |
             study.impact_scale[case.name] = sc
         impact_rows[ci] = row
     rhs, layout = expand(bc.loads, spreads, fg)
+    # Within the contact band of a case the peak is left out, not the section:
+    # its surface reads the membrane and bending stress (sectionread.py)
+    contacts, nears = [], []
+    for ci in range(len(study.load_cases)):
+        banded = bc.case_load_nodes[ci]
+        if bc.inserts and bc.case_ring_nodes and len(layout[ci]) == 1:
+            # a bore the ring's solved contact bears on is read like any wall
+            # (domain.BoundaryConditions.case_ring_nodes)
+            banded = banded & ~bc.case_ring_nodes[ci]
+        contacts.append(support_nodes | banded)
+        nears.append(_contact_near(hm, contacts[-1], band, on_edge))
+    section = _BandSection(hm, fill, pitch, np.any(nears, axis=0), _contact_near(hm, support_nodes, band), radius, reach)
 
     # The buckling check (below) needs the stress solve only for a force of
     # unknown direction (its worst direction): otherwise it runs on a
@@ -2614,18 +2669,10 @@ def _verify_part(study: Study, mesh, max_cells: int = 60_000, min_pitch: float |
     deferred, top_util = [], 0.0
     for ci, case in enumerate(study.load_cases):
         load_nodes = bc.case_load_nodes[ci]
-        banded = load_nodes
-        if bc.inserts and bc.case_ring_nodes and len(layout[ci]) == 1:
-            # a bore the ring's solved contact bears on is read like any wall
-            # (domain.BoundaryConditions.case_ring_nodes)
-            banded = load_nodes & ~bc.case_ring_nodes[ci]
-        # Exclude nodes within the contact band of an applied load or support.
-        contact = support_nodes | banded
-        near = (cKDTree(hm.node_xyz[contact]).query(hm.node_xyz, k=1, distance_upper_bound=band)[0] < np.inf
-                if contact.any() else np.zeros(hm.n_nodes, bool))
-        if on_edge is not None:
-            near |= on_edge
-        body = ~near
+        contact, near = contacts[ci], nears[ci]
+        # the nodes read: clear of every contact, or in its band by the section's stress
+        body = ~near | section.has
+        free = ~near
         idx = layout[ci]
         direction = None
         if len(idx) == 1:
@@ -2638,9 +2685,9 @@ def _verify_part(study: Study, mesh, max_cells: int = 60_000, min_pitch: float |
             from .pushseat import worst_stress
 
             sc = seated[ci]
-            off = read(stiff, np.zeros(hm.n_dof), moduli, eps) if eps is not None and idx[0] is not None else None
+            off = read(stiff, np.zeros(hm.n_dof), moduli, eps, near) if eps is not None and idx[0] is not None else None
             kn = None if g_node is None else 1.0 / np.maximum(g_node, 1e-3)[:, None]
-            direction, mu_d, _ = worst_stress(sc, lambda v: read(stiff, v, moduli), body, scale=kn, strict=True,
+            direction, mu_d, _ = worst_stress(sc, lambda v: read(stiff, v, moduli, None, near), body, scale=kn, strict=True,
                                               offset=off)
             f, u = sc.f(direction), sc.u(direction, mu_d)
             nominal = np.asarray(spreads[ci].nominal, float)
@@ -2648,16 +2695,16 @@ def _verify_part(study: Study, mesh, max_cells: int = 60_000, min_pitch: float |
                 # The long reading is not linear in the load: the direction found on the sampled fields can read a
                 # touch under the written axis, which is one of the directions the force may take.
                 f_n, u_n = sc.f(nominal), sc.u(nominal, sc.at(nominal)[2])
-                if _peak_reading(read, stiff, u_n, moduli, eps, m_c, body, g_node) \
-                        > _peak_reading(read, stiff, u, moduli, eps, m_c, body, g_node):
+                if _peak_reading(read, stiff, u_n, moduli, eps, m_c, body, g_node, near) \
+                        > _peak_reading(read, stiff, u, moduli, eps, m_c, body, g_node, near):
                     direction, f, u = nominal, f_n, u_n
         else:
             sp = spreads[ci]
             # the fixed part carries the expansion, the uncertain force none;
             # stress over retention, so the worst direction is the one
             # nearest failure where hot material is weak
-            s0 = read(stiff, displacements[idx[0]], moduli, eps) if idx[0] is not None else None
-            sb = [read(stiff, displacements[i], moduli) for i in idx[1:]]
+            s0 = read(stiff, displacements[idx[0]], moduli, eps, near) if idx[0] is not None else None
+            sb = [read(stiff, displacements[i], moduli, None, near) for i in idx[1:]]
             if g_node is not None:
                 kn = 1.0 / np.maximum(g_node, 1e-3)[:, None]
                 s0 = s0 * kn if s0 is not None else None
@@ -2675,8 +2722,8 @@ def _verify_part(study: Study, mesh, max_cells: int = 60_000, min_pitch: float |
             if reach is not None and not np.allclose(nominal, direction, atol=1e-6):
                 # (the long reading is not linear in the load: the written axis is one of the directions)
                 f_n, u_n = _at(nominal)
-                if _peak_reading(read, stiff, u_n, moduli, eps, m_c, body, g_node) \
-                        > _peak_reading(read, stiff, u, moduli, eps, m_c, body, g_node):
+                if _peak_reading(read, stiff, u_n, moduli, eps, m_c, body, g_node, near) \
+                        > _peak_reading(read, stiff, u, moduli, eps, m_c, body, g_node, near):
                     direction, f, u = nominal, f_n, u_n
         worst_dirs.append(direction)
         if sup_nodes and not study.self_equilibrated:
@@ -2685,6 +2732,8 @@ def _verify_part(study: Study, mesh, max_cells: int = 60_000, min_pitch: float |
         if stock_on:
             stock_cases.append((case.name, u, f))
         sig_u = read(stiff, u, moduli, eps)
+        contact_peak = float(equivalent_stress(sig_u, m_c).max())   # with the contact's own peak in it
+        sig_u = section.put(sig_u, nodal_stress(stiff, u, moduli, eps), near)
         vm = equivalent_stress(sig_u, m_c)
         env = vm if env is None else np.maximum(env, vm)
         if bc.case_pressure_nodes[ci].any():
@@ -2703,12 +2752,12 @@ def _verify_part(study: Study, mesh, max_cells: int = 60_000, min_pitch: float |
             # over its own length (radius): where that ball already spans a
             # cell of this grid, the box reads it no better (_RESOLVED_BALL)
             resolved = radius is not None and (radius >= _RESOLVED_BALL * pitch or reach is not None)
-            spots = [] if resolved else list(_hotspots(hm.node_xyz, vm, body, peak, half, count=refine))
+            spots = [] if resolved else list(_hotspots(hm.node_xyz, vm, free, peak, half, count=refine))
             if cg is not None:
                 # members under 3 cells thick read up to ~15% low even cut
                 # (two cells across a diagonal strip are too few to bend
                 # in): the highest of them get a submodel too
-                spots += _thin_spots(hm, solid, origin, pitch, vm, body, peak, half, spots, count=refine)
+                spots += _thin_spots(hm, solid, origin, pitch, vm, free, peak, half, spots, count=refine)
 
             if spots and sub_pool is None:
                 # independent boxes, on threads (the solves release the GIL;
@@ -2730,7 +2779,7 @@ def _verify_part(study: Study, mesh, max_cells: int = 60_000, min_pitch: float |
                 deferred.append((futs, sub, spots, util))
         top_util = max(top_util, float(util[pk]))
         pending.append((case, idx, direction, f, u, sig_u, vm, util, pk, peak, at, keep, global_peak, body,
-                        load_nodes, futs))
+                        load_nodes, near, contact_peak, futs))
     if deferred:
         tree_ = cKDTree(hm.node_xyz)
         for futs, sub, spots, util in deferred:
@@ -2743,7 +2792,7 @@ def _verify_part(study: Study, mesh, max_cells: int = 60_000, min_pitch: float |
         if sub_pool is not None:
             sub_pool.shutdown(wait=True, cancel_futures=True)
     for ci, (case, idx, direction, f, u, sig_u, vm, util, pk, peak, at, keep, global_peak, body,
-             load_nodes, _) in enumerate(pending):
+             load_nodes, near, contact_peak, _) in enumerate(pending):
         refined = []
         for r in subs_of[ci]:
             if r is None:
@@ -2835,8 +2884,8 @@ def _verify_part(study: Study, mesh, max_cells: int = 60_000, min_pitch: float |
                 u_c = sum(direction[j] * disp_c[i] for j, i in enumerate(idx[1:]))
                 if idx[0] is not None:
                     u_c = u_c + disp_c[idx[0]]
-            s_h = read(stiff, u, moduli, eps) / np.maximum(g_node, 1e-3)[:, None]
-            s_c = read(stiff_c, u_c, mod_c, eps_c) / np.maximum(g_c, 1e-3)[:, None]
+            s_h = read(stiff, u, moduli, eps, near) / np.maximum(g_node, 1e-3)[:, None]
+            s_c = read(stiff_c, u_c, mod_c, eps_c, near) / np.maximum(g_c, 1e-3)[:, None]
             util_c = equivalent_stress(s_c, m_c)
             pk_c = int(np.argmax(np.where(body, util_c, -1))) if body.any() else int(np.argmax(util_c))
             sf_c = mat.strength / (util_c[pk_c] * STRESS_ALLOWANCE) if util_c[pk_c] > 0 else np.inf
@@ -2889,7 +2938,10 @@ def _verify_part(study: Study, mesh, max_cells: int = 60_000, min_pitch: float |
             "globalPeakStress": global_peak,
             "refined": refined,
             "p99Stress": float(np.percentile(vm[body] if body.any() else vm, 99)),
-            "contactPeakStress": float(vm.max()),
+            "contactPeakStress": contact_peak,
+            # the most the part's section carries inside the contact bands (membrane and bending: sectionread.py),
+            # counted in the peak; contactPeakStress less this is the contact's own, which is not
+            "contactSectionStress": float(vm[near & body].max()) if (near & body).any() else 0.0,
             "safetyFactor": sf,
             **({"peakTemperature": float((t_hot if cold is not None else heat.t_node)[pk]),
                 "strengthRetention": keep}

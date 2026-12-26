@@ -1567,7 +1567,7 @@ def stress_reach(study: Study):
 
 
 def _averaged_stress(nodes, conn, us, E, nu, n_vertices, radius, chunk=50_000, reach=None, caps=None,
-                     cell=None, wide=None):
+                     cell=None, wide=None, section=None):
     """Per displacement field in `us`: the stress tensor at each vertex
     (n_vertices, 6), averaged over the material within `radius` of it.
 
@@ -1631,6 +1631,11 @@ def _averaged_stress(nodes, conn, us, E, nu, n_vertices, radius, chunk=50_000, r
         else:
             wd = wide["w"]
         out = [wd.refine(o, sig) for o, sig in zip(out, sigs)]
+    if section is not None:
+        # inside the contact band, what the section carries (sectionread.py)
+        from .sectionread import put
+
+        out = [put(o, section, sig) for o, sig in zip(out, sigs)]
     return out
 
 
@@ -1692,16 +1697,29 @@ def _capture_tolerance(mesh, size: float) -> float:
     return max(2.0 * TETWILD_EPSILON * diag, _CAPTURE * size)
 
 
-def _held_distance(study, pts, skip=()):
+def _band_section(nodes, conn, n_vertices, band, size, radius, reach):
+    """sectionread.SectionRead at the vertices `band` (indices), on the points and
+    weights _averaged_stress samples the elements at."""
+    from .sectionread import SectionRead
+
+    pts = nodes[:n_vertices]
+    xs = np.einsum("sk,ekd->esd", _SAMPLES, pts[conn[:, :4]]).reshape(-1, 3)
+    e = pts[conn[:, 1:4]] - pts[conn[:, :1]]
+    w = np.repeat(np.abs(np.linalg.det(e)) / 6.0 / len(_SAMPLES), len(_SAMPLES))
+    return SectionRead(pts, band, xs, w, 0.8 * size, radius, reach)
+
+
+def _held_distance(study, pts, skip=(), loads=True):
     """Each point's distance (mm, signed) to the nearest region a support
     or a load of any case is applied over: the regions as the study draws
     them, not the nodes a mesh happened to put in them. Loads (case, load)
-    in `skip` (a ring's solved contact) are not counted."""
+    in `skip` (a ring's solved contact) are not counted, nor any with
+    `loads` False."""
     d = np.full(len(pts), np.inf)
     for sup in study.supports:
         sh = sup.shape if sup.shape is not None else study.region_shape(sup.region)[0]
         d = np.minimum(d, sh.sdf(pts))
-    for ci, case in enumerate(study.load_cases):
+    for ci, case in enumerate(study.load_cases if loads else ()):
         for li, ld in enumerate(case.loads):
             if (ci, li) in skip:
                 continue
@@ -1809,7 +1827,7 @@ def crosscheck(study: Study, mesh, size: float | None = None, contact_band: floa
     def peak_of(field):
         """(value, where) of the largest `field` (per vertex) over the
         counted region: at a counted vertex, or on the band's edge."""
-        i = int(np.argmax(np.where(far, field, -np.inf))) if far.any() else int(np.argmax(field))
+        i = int(np.argmax(np.where(counted, field, -np.inf))) if counted.any() else int(np.argmax(field))
         best, at = float(field[i]), pts[i]
         if len(cut):
             on_edge = field[cut[:, 0]] + cut_t * (field[cut[:, 1]] - field[cut[:, 0]])
@@ -1827,10 +1845,19 @@ def crosscheck(study: Study, mesh, size: float | None = None, contact_band: floa
 
     ring_cap = ring_caps(inserts, pts) if reach is not None else None
     wide_cache = {}
+    # In the band the contact's peak is left out and the section is read (sectionread.py). The vertices an edge
+    # joins to the counted ones keep their own stress: the peak on the band's edge is read between the two.
+    # A support's own band stays left out.
+    inner = ~far & ((_held_distance(study, pts, loads=False) > band)
+                    | (cKDTree(nodes[fixed_nodes]).query(pts)[0] > band + size))
+    if len(cut):
+        inner[cut.ravel()] = False
+    section = _band_section(nodes, conn, len(pts), np.nonzero(inner)[0], size, radius, reach)
+    counted = far | section.has
 
     def stress_of(us):
         return _averaged_stress(nodes, conn, us, mat.E, el, len(pts), radius, reach=reach, caps=ring_cap,
-                                cell=0.8 * size, wide=wide_cache)
+                                cell=0.8 * size, wide=wide_cache, section=section)
 
     def summarize(results, dirs):
         cases = []
@@ -1840,7 +1867,7 @@ def crosscheck(study: Study, mesh, size: float | None = None, contact_band: floa
             sn = res[2] if len(res) > 2 else None
             peak, peak_at = peak_of(vm)
             # where the stress is within half of the peak: the next pass refines there
-            order = np.argsort(-np.where(far, vm, -1))[:200]
+            order = np.argsort(-np.where(counted, vm, -1))[:200]
             hot = pts[order[vm[order] > 0.5 * peak]]
             raw = mat.strength / peak if peak > 0 else float("inf")
             row = {}
@@ -1851,7 +1878,7 @@ def crosscheck(study: Study, mesh, size: float | None = None, contact_band: floa
                 inter, inter_at = peak_of(np.maximum(sn, 0.0))
                 # the bond's hot spots refine too: on the carriage it peaks 6 mm from where von Mises does, and
                 # the coarse pass looked only at von Mises
-                o2 = np.argsort(-np.where(far, sn, -1))[:200]
+                o2 = np.argsort(-np.where(counted, sn, -1))[:200]
                 hot = np.concatenate([hot, pts[o2[sn[o2] > 0.5 * inter]]])
                 raw_i = interlayer * mat.strength / inter if inter > 0 else float("inf")
                 row = {"interlayerStress": inter, "interlayerAt": np.asarray(inter_at).tolist(),
@@ -1879,13 +1906,13 @@ def crosscheck(study: Study, mesh, size: float | None = None, contact_band: floa
             us, dirs = _seated(seats, loads, spreads, nodes, size, mat.E,
                                lambda lowrank: _solver(nodes, conn, mat.E, el, fixed_dof, springs, len(pts), edges,
                                                        lowrank),
-                               stress_of, far, judge=lambda sig: peak_of(_equivalent(sig, m_c, raster))[0],
+                               stress_of, counted, judge=lambda sig: peak_of(_equivalent(sig, m_c, raster))[0],
                                inserts=inserts)
         elif inserts:
             solver = _solver(nodes, conn, mat.E, el, fixed_dof, springs, len(pts), edges)
             try:
                 loads = _ringed(loads, spreads, inserts, nodes, solver)
-                us, _, dirs = _worst_directions(loads, spreads, solver.solve, stress_of, far,
+                us, _, dirs = _worst_directions(loads, spreads, solver.solve, stress_of, counted,
                                                 ringed=_spread_rings(spreads, inserts, nodes, solver),
                                                 judge=lambda sig: peak_of(_equivalent(sig, m_c, raster))[0])
             finally:
@@ -1893,10 +1920,10 @@ def crosscheck(study: Study, mesh, size: float | None = None, contact_band: floa
         else:
             us, _, dirs = _worst_directions(
                 loads, spreads, lambda ls: _solve(nodes, conn, mat.E, el, fixed_dof, springs, ls, len(pts), edges),
-                stress_of, far)
+                stress_of, counted)
         out["native"] = summarize(_read_stress(nodes, conn, us, mat.E, el, len(pts), radius, normal, m_c,
                                                shear_ratio, raster, reach=reach, caps=ring_cap, cell=0.8 * size,
-                                               wide=wide_cache), dirs)
+                                               wide=wide_cache, section=section), dirs)
         timings["native"] = time.time() - t1
     if backend in ("ccx", "both"):
         # the same quadratic mesh, held nodes and nodal forces: only the
@@ -1911,16 +1938,16 @@ def crosscheck(study: Study, mesh, size: float | None = None, contact_band: floa
             # springs as springs on their means, every push a step of its own
             us_c, dirs_c = _seated(seats, loads, spreads, nodes, size, mat.E,
                                    lambda lowrank: _CcxSolver(mat, nodes, conn, supports, len(pts), el, lowrank),
-                                   stress_of, far, judge=lambda sig: peak_of(_equivalent(sig, m_c, raster))[0])
+                                   stress_of, counted, judge=lambda sig: peak_of(_equivalent(sig, m_c, raster))[0])
         else:
             us_c, _, dirs_c = _worst_directions(
                 loads, spreads,
                 lambda ls: [r[0] for r in _solve_ccx(mat, nodes, conn, supports, ls, len(pts), el, normal, m_c,
                                                      shear_ratio)],
-                stress_of, far)
+                stress_of, counted)
         out["ccx"] = summarize(_read_stress(nodes, conn, us_c, mat.E, el, len(pts), radius, normal, m_c,
                                             shear_ratio, raster, reach=reach, caps=ring_cap, cell=0.8 * size,
-                                            wide=wide_cache), dirs_c)
+                                            wide=wide_cache, section=section), dirs_c)
         timings["ccx"] = time.time() - t2
     if not out:
         raise ValueError(f"backend must be 'native', 'ccx' or 'both', not {backend!r}")
