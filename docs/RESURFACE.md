@@ -50,6 +50,30 @@ decode, STEP export and checks fell from 3.25 to 2.19 seconds per batch.
 All 47,045 sampled heights agreed with the ray index within 0.000001 mm.
 The separate random-ray audit still uses the full scene's ray index.
 
+The compiled path now culls triangles in the two visible axes before
+transforming the retained vertices. It visits each triangle's projected
+rows directly, keeping the closest hit without expanding the triangle
+and ray pairs into arrays. With JIT disabled it uses the batched NumPy
+path. Scattered queries still use the ray index.
+
+On the five `--joined --polish` windows, all 47,045 heights, the five
+STEP data sections and four zebra images matched `c09324f1` byte for
+byte. The largest difference against the full-scene ray index was
+2.16 × 10⁻¹² mm. Across 32 alternating warm pairs on one logical
+CPU with one BLAS thread, median time selecting and sampling the five
+windows fell from 105.4 to 33.3 ms. Including one decode, fits, STEP
+export and checks, median wall time fell from 1.147 to 1.072 s (6.5%
+less, 95% bootstrap interval 1.2–13.6% resampling adjacent pairs with
+opposite run orders together). The largest per-window peak traced by
+`tracemalloc` during selection and sampling fell from 25.6 to 3.5 MiB.
+
+With a fresh decode per window, 16 more pairs gave 2.245 to 2.307 s
+per batch (2.7% longer, interval −4.3% to +4.1%). The improvement is
+clearest when reusing the mesh. Compilation also costs time. With
+Numba initialized and the mesh decoded, the first roof selection and
+projection took a median 665 ms with an empty cache and 13 ms with
+cached code across three fresh processes each.
+
 To inspect a specific layer, pass its exact name with `--material` or
 `load_panel_mesh(path, material="paint")`. This selects triangles before
 placing instances. The selected material must cover the entire rectangle.

@@ -8,11 +8,15 @@ the STEP on staggered rays, independently of the fit and curvature comb.
 Optional joins are knots of one C3 fit. Check the uncut comb as well so
 a ripple cannot disappear by straddling a seam. Checked on overlapping
 sheets, narrow trim and the Carrera roof and hood (RESURFACE.md).
+Checked the lattice projection against full-scene first hits and the
+batched NumPy projection on the joined Carrera windows.
 """
 import os
 import time
 
 import numpy as np
+
+from .raster import njit
 
 
 _GRADE_GRIDS = (12, 36)
@@ -79,21 +83,79 @@ def load_panel_mesh(source, *, material=None):
     return source
 
 
+@njit(cache=True, boundscheck=True)
+def _window_mask(vertices, faces, scale, iu, iv, x, y):
+    """Reject a face only when all corners lie beyond the same side."""
+    code = np.empty(len(vertices), np.uint8)
+    for i in range(len(vertices)):
+        u, v = vertices[i, iu] * scale, vertices[i, iv] * scale
+        code[i] = (u < x[0]) | ((u > x[-1]) << 1) | ((v < y[0]) << 2) | ((v > y[-1]) << 3)
+    keep = np.empty(len(faces), np.bool_)
+    for k in range(len(faces)):
+        keep[k] = (code[faces[k, 0]] & code[faces[k, 1]] & code[faces[k, 2]]) == 0
+    return keep
+
+
 def _visible_mesh(source, scale, frame, x, y):
+    """Cull in the two positive coordinate axes selected by _layout."""
     import trimesh
 
     mesh = load_panel_mesh(source)
-    vertices = (np.asarray(mesh.vertices) @ frame.T) * scale
-    # Reject a triangle only if all three vertices lie beyond the same
-    # side. A triangle can cover the entire window with no vertex inside.
-    u, v = vertices[:, :2].T
-    code = ((u < x[0]).astype(np.uint8) | ((u > x[-1]).astype(np.uint8) << 1)
-            | ((v < y[0]).astype(np.uint8) << 2) | ((v > y[-1]).astype(np.uint8) << 3))
-    a, b, c = np.asarray(mesh.faces).T
-    faces = mesh.faces[(code[a] & code[b] & code[c]) == 0]
+    vertices, faces = np.asarray(mesh.vertices), np.asarray(mesh.faces)
+    if hasattr(_window_mask, "py_func"):
+        # Scale before comparing so a hit on the window rim rounds the
+        # same way as in the final frame.
+        iu, iv = frame[:2].argmax(axis=1)
+        faces = faces[_window_mask(vertices, faces, float(scale), iu, iv, x, y)]
+        # Transform only referenced vertices. Preserve face order and sharing.
+        used = np.zeros(len(vertices), bool)
+        used[faces] = True
+        ids = np.flatnonzero(used)
+        index = np.empty(len(vertices), np.intp)
+        index[ids] = np.arange(len(ids))
+        vertices, faces = (vertices[ids] @ frame.T) * scale, index[faces]
+    else:
+        vertices = (vertices @ frame.T) * scale
+        u, v = vertices[:, :2].T
+        code = ((u < x[0]).astype(np.uint8) | ((u > x[-1]).astype(np.uint8) << 1)
+                | ((v < y[0]).astype(np.uint8) << 2) | ((v > y[-1]).astype(np.uint8) << 3))
+        a, b, c = faces.T
+        faces = faces[(code[a] & code[b] & code[c]) == 0]
     if not len(faces):
         raise ValueError("window missed the mesh")
     return trimesh.Trimesh(vertices, faces, process=False)
+
+
+def _edge_areas(a, b, c, d, e, f):
+    # Use the same two endpoints on both faces. Rounding a shared edge
+    # cannot reject both sides. Keep the signed products free of fastmath.
+    A, B, C = b*f - c*e, c*d - a*f, a*e - b*d
+    area = A + B + C
+    hit = (((A >= 0) & (B >= 0) & (C >= 0) & (area > 0)) |
+           ((A <= 0) & (B <= 0) & (C <= 0) & (area < 0)))
+    return A, B, C, area, hit
+
+
+_scalar_areas = njit(cache=True)(_edge_areas)
+
+
+@njit(cache=True)
+def _project_grid(heights, x, y, triangles, bounds):
+    """Visit each triangle's projected rows directly, without expanding pairs."""
+    u, v, w = triangles
+    lo, hi, left, right = bounds
+    for k in range(len(lo)):
+        if left[k] == right[k]:
+            continue
+        p, q, r = w[0, k], w[1, k], w[2, k]
+        for i in range(lo[k], hi[k]):
+            a, b, c = u[0, k] - x[i], u[1, k] - x[i], u[2, k] - x[i]
+            for j in range(left[k], right[k]):
+                d, e, f = v[0, k] - y[j], v[1, k] - y[j], v[2, k] - y[j]
+                A, B, C, area, hit = _scalar_areas(a, b, c, d, e, f)
+                if hit:
+                    z = (A*p + B*q + C*r) / area
+                    heights[i, j] = np.maximum(heights[i, j], z)
 
 
 def _heights(mesh, xy):
@@ -110,11 +172,27 @@ def _heights(mesh, xy):
     u, v, w = np.asarray(mesh.vertices)[np.asarray(mesh.faces)].transpose(2, 1, 0)
     # Enumerate just the grid points inside each projected bounding box.
     lo = x.searchsorted(u.min(axis=0))
+    hi = x.searchsorted(u.max(axis=0), side="right")
     left = y.searchsorted(v.min(axis=0))
-    width = y.searchsorted(v.max(axis=0), side="right") - left
-    counts = (x.searchsorted(u.max(axis=0), side="right") - lo) * width
-    ends = counts.cumsum()
+    right = y.searchsorted(v.max(axis=0), side="right")
     heights = np.full((len(x), len(y)), -np.inf)
+    fast = (hasattr(_project_grid, "py_func") and xy.dtype == u.dtype == np.float64 and len(u) == 3)
+    project = _project_grid if fast else _project_batches
+    project(heights, x, y, (u, v, w), (lo, hi, left, right))
+    h = heights[row, col]
+    missed = np.count_nonzero(~np.isfinite(h))
+    if missed:
+        raise ValueError(f"{missed} rays missed the mesh; choose a window inside the panel")
+    return h
+
+
+def _project_batches(heights, x, y, triangles, bounds):
+    """Vectorized fallback for other dtypes and runs without JIT."""
+    u, v, w = triangles
+    lo, hi, left, right = bounds
+    width = right - left
+    counts = (hi - lo) * width
+    ends = counts.cumsum()
     # Bound temporary storage independently of grid size and occlusion.
     block = 100_000
     for start in range(0, int(counts.sum()), block):
@@ -122,22 +200,12 @@ def _heights(mesh, xy):
         face = ends.searchsorted(sample, side="right")
         di, dj = np.divmod(sample - (ends[face] - counts[face]), width[face])
         i, j = lo[face] + di, left[face] + dj
-        # Compute each signed edge area directly from the same two endpoints
-        # on both faces. Rounding at a shared edge cannot reject both sides.
         a, b, c = u[:, face] - x[i]
         d, e, f = v[:, face] - y[j]
-        A, B, C = b*f - c*e, c*d - a*f, a*e - b*d
-        area = A + B + C
-        hit = (((A >= 0) & (B >= 0) & (C >= 0) & (area > 0)) |
-               ((A <= 0) & (B <= 0) & (C <= 0) & (area < 0)))
+        A, B, C, area, hit = _edge_areas(a, b, c, d, e, f)
         p, q, r = w[:, face]
         z = (A*p + B*q + C*r)[hit] / area[hit]
         np.maximum.at(heights, (i[hit], j[hit]), z)
-    h = heights[row, col]
-    missed = np.count_nonzero(~np.isfinite(h))
-    if missed:
-        raise ValueError(f"{missed} rays missed the mesh; choose a window inside the panel")
-    return h
 
 
 def _ray_heights(mesh, xy):

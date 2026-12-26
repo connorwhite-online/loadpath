@@ -418,6 +418,41 @@ def test_panel_heights_project_the_first_sheet_on_shared_edges():
         panel._heights(half, xy)
 
 
+def test_panel_heights_resolve_a_depth_step_one_ulp_from_the_edge():
+    """At y=x both sheets count, but the wall projects to a line."""
+    import trimesh
+    from loadpath import panel
+
+    vertices = [[0, 0, -2], [2, 1, -2], [2, 2, -2],
+                [0, 0, -4], [0, 2, -4], [2, 2, -4],
+                [0, 0, 0], [1, 1, 8], [2, 2, 0]]
+    faces = np.arange(9).reshape(3, 3)
+    below, above = np.nextafter(1., [0., 2.])
+    # Repeat a ray in place of (2, below), which would miss the mesh.
+    xy = np.array([[1, above], [2, 1], [1, 1], [1, below], [2, above], [1, above]])
+    for order in (faces, faces[::-1, ::-1]):
+        mesh = trimesh.Trimesh(vertices, order, process=False)
+        np.testing.assert_array_equal(panel._heights(mesh, xy), [-4, -2, -2, -2, -2, -4])
+
+
+def test_panel_window_retains_crossings_and_rim_in_every_view():
+    import trimesh
+    from loadpath import panel
+
+    # The first face surrounds the window with every vertex outside. The
+    # second shares a vertex but misses, the third just touches the rim.
+    local = np.array([[-5., -5., 1.], [5., -5., 2.], [0., 6., 3.],
+                      [4., 0., 4.], [4., 2., 5.], [1., 0., 6.]])
+    faces = np.array([[0, 1, 2], [1, 3, 4], [5, 3, 4]])
+    for view in ("+x", "-x", "+y", "-y", "+z", "-z"):
+        frame, _ = panel._layout(view, (-1, 1, -1, 1), [])
+        mesh = trimesh.Trimesh(local @ frame, faces, process=False)
+        cropped = panel._visible_mesh(mesh, .1, frame, np.array([-.1, .1]), np.array([-.2, .2]))
+        np.testing.assert_array_equal(cropped.triangles, local[faces[[0, 2]]] * .1)
+        np.testing.assert_array_equal(mesh.vertices, local @ frame)
+        np.testing.assert_array_equal(mesh.faces, faces)
+
+
 def test_panel_mesh_reused_across_instances():
     """Read compressed geometry once. Two windows keep the original units and axes."""
     from pathlib import Path
