@@ -657,6 +657,12 @@ def test_local_span_search_includes_both_outer_spans_and_repeated_knots():
             assert start == np.searchsorted(inner, x, side="right")
             for d in range(min(p, 3) + 1):
                 np.testing.assert_allclose(rows[d], dense(x, d)[start:start+p+1], rtol=1e-13, atol=1e-13)
+            # Short recurrences must overwrite all requested rows, even
+            # when no previous probe left valid intermediate derivatives.
+            for order in range(min(p, 3)):
+                partial = np.full((order + 1, p + 1), np.nan)
+                assert C._span_derivatives(knots, p, x, partial) == start
+                np.testing.assert_array_equal(partial, rows[:order + 1])
 
 
 def test_grid_basis_reuse_respects_sides_orders_and_the_shared_byte_limit():
@@ -696,6 +702,8 @@ def test_paired_spline_derivatives_match_dense_at_knots_and_periodic_seams():
     left = np.zeros_like(uv, dtype=bool)
     left[::2] = True
     for surface in (SU.Surface(poles, 3, 5, uknots=knots),
+                    SU.Surface(poles, 5, 5),
+                    SU.Surface(poles, 5, 5, True, True, weights=weights),
                     SU.Surface(poles, 3, 2, False, True, uknots=knots, weights=weights),
                     SU.Surface(poles, 1, 2, True, False, weights=weights)):
         ev = C._BSplineFace.from_surface(surface)

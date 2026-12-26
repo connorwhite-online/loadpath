@@ -147,7 +147,8 @@ Reusing grid basis rows on a fixed polynomial graph is checked against
 fresh OpenCascade faces on changing height nets and the Carrera trials.
 Local spline derivatives for paired probes are checked against the dense
 tensor evaluator on repeated knots, extrapolated points, periodic seams
-and reopened STEP faces.
+and reopened STEP faces. The quintic specialization is checked against
+dense polynomial and rational derivatives and six reopened Carrera panels.
 """
 from __future__ import annotations
 
@@ -186,7 +187,10 @@ def _arr(a, kind=float):
     return np.array([a.Value(i) for i in range(a.Lower(), a.Upper() + 1)], kind)
 
 
-@njit(cache=True)
+_PANEL_DEGREES = (5, 5)  # fit_panel_grid and fit_scattered_panel
+
+
+@njit(cache=True, inline="always")
 def _span_derivatives(t, p, x, W):
     """Fill the p+1 active basis values and their derivatives at x."""
     # Search just the interior knots. Equality selects the right span
@@ -202,8 +206,11 @@ def _span_derivatives(t, p, x, W):
     for k in range(1, p + 1):
         # Each denominator contains the chosen nonempty span. The k-th
         # degree basis derivative is a difference of degree k-1 terms.
-        # Descend so the lower derivative row still holds degree k-1.
-        for d in range(min(k, W.shape[0] - 1), 0, -1):
+        # For d > 0, row d can only feed row d + (p - k) at degree p.
+        # Skip rows above the requested order, then descend so row d-1
+        # still holds degree k-1. Values (row zero) are always needed.
+        highest = min(k, W.shape[0] - 1 - (p - k))
+        for d in range(highest, 0, -1):
             carry = 0.
             for j in range(k):
                 lo, hi = t[span + 1 - k + j], t[span + 1 + j]
@@ -222,14 +229,15 @@ def _span_derivatives(t, p, x, W):
 
 
 @njit(cache=True, fastmath={"contract"})
-def _contract_u(A, U, i, j, a, X):
+def _contract_u(A, U, i, j, a, X, degrees):
+    p, q = _PANEL_DEGREES if degrees is None else degrees
     # Allow fused multiply-add as in the dense U @ A contraction.
     # Read each coefficient once for XYZ and the optional homogeneous
     # weight. Keep each summation order and the v reduction unchanged.
     rational = A.shape[2] == 4
-    for l in range(X.shape[0]):
+    for l in range(q + 1):
         x = y = z = w = 0.
-        for m in range(U.shape[1]):
+        for m in range(p + 1):
             t = U[a, m]
             x += t * A[i+m, j+l, 0]
             y += t * A[i+m, j+l, 1]
@@ -253,19 +261,23 @@ def _paired_derivatives(A, tu, tv, u, v, order):
     V = np.zeros((order + 1, q + 1))
     X = np.empty((q + 1, c))
     out = np.empty(((order + 1)*(order + 2)//2, len(u), c))
-    _fill_paired(A, tu, tv, u, v, U, V, X, out)
+    # Numba specializes on argument types. Pass None for quintic panels
+    # so both contractions have constant loop bounds. A single tuple
+    # signature handles every other degree pair without recompiling.
+    degrees = None if (p, q) == _PANEL_DEGREES else (p, q)
+    _fill_paired(A, tu, tv, u, v, U, V, X, out, degrees)
     return out
 
 
 @njit(cache=True)
-def _fill_paired(A, tu, tv, u, v, U, V, X, out):
-    p, q = U.shape[1] - 1, V.shape[1] - 1
+def _fill_paired(A, tu, tv, u, v, U, V, X, out, degrees):
+    p, q = _PANEL_DEGREES if degrees is None else degrees
     order, c = U.shape[0] - 1, A.shape[2]
     for n in range(len(u)):
         i = _span_derivatives(tu, p, u[n], U)
         j = _span_derivatives(tv, q, v[n], V)
         for a in range(order + 1):
-            _contract_u(A, U, i, j, a, X)
+            _contract_u(A, U, i, j, a, X, degrees)
             for b in range(order - a + 1):
                 row = (a+b)*(a+b+1)//2 + b  # _DERIV order
                 for k in range(c):
