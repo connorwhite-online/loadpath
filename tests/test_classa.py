@@ -51,6 +51,31 @@ def test_skew_parameters_preserve_section_curvature_and_rate():
     np.testing.assert_allclose([section["dd"][0], section["k3"][0]], [1., 1.])
 
 
+def test_normal_sections_share_tangents_across_directions():
+    from unittest.mock import patch
+    from loadpath import paneltrim
+
+    # Skew graph with mixed partials and varying slope. Include a short
+    # final block so the section axis cannot be confused with the sites.
+    i, j = np.mgrid[:4, :4]
+    patch3d = SU.Surface(np.stack((i + j, j/2, i*i*j/9 - i*j*j/6), axis=2), 3, 3)
+    t = np.linspace(0., 1., 11)
+    D = C._BSplineFace.from_surface(patch3d).derivs(np.column_stack((t, 1 - t**2)))
+    n = C._unit(np.cross(D[1, 0], D[0, 1]))
+    u = C._unit(D[1, 0])
+    v = np.cross(n, u)
+    directions = np.stack((u, u + v, v, v - u))
+    separate = [C.local(D, n, direction) for direction in directions]
+    with patch.object(C, "_dual_frame", wraps=C._dual_frame) as frame:
+        together = C.local(D, n, directions)
+        assert frame.call_count == 1
+    for key in separate[0]:
+        np.testing.assert_array_equal(together[key], np.stack([r[key] for r in separate]))
+    expected = np.mean([r["k3"]**2 for r in separate], axis=0)
+    with patch.object(SU, "_probe_block_size", return_value=4):
+        np.testing.assert_array_equal(paneltrim._section_rates(D), expected)
+
+
 def test_comb_kink_is_the_angle_between_both_slopes():
     # Same unit curvature, opposite signed rates at y = 0. With unit
     # comb scale the tangents (1, 2) and (1, -2) form an obtuse angle.
@@ -1509,6 +1534,7 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_translated_planar_seam_keeps_its_flat_comb, test_nonfinite_seam_cannot_pass,
          test_singular_seam_cannot_pass,
          test_skew_parameters_preserve_section_curvature_and_rate, test_comb_kink_is_the_angle_between_both_slopes,
+         test_normal_sections_share_tangents_across_directions,
          test_split_at_a_knot_reads_each_faces_own_span, test_notch_at_a_knot_reads_the_local_side_of_the_join,
          test_tangent_break_between_regular_samples, test_join_peak_at_a_knot_between_well_sampled_spans,
          test_tangent_peak_at_a_simple_knot_between_well_sampled_spans,

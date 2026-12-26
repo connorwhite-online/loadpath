@@ -23,7 +23,8 @@ derivatives, a tapered crown and reopened Carrera trims. Batched
 light energies and their complex steps are checked against separate
 lights on sloped graphs and the dense Carrera retries. Shorter
 steps along the same direction are checked on a tapered crown and
-reopened Carrera trims.
+reopened Carrera trims. Batched section rates are checked against
+separate directions at vertices and edge midpoints.
 A crown with a ripple between rows checks the edge-midpoint screen.
 Screening local errors before the combs reproduced the original
 fits and STEP geometry on all 163 disjoint Carrera cuts.
@@ -704,12 +705,22 @@ def _section_variation(face, uv):
 
 
 def _section_rates(d):
-    from . import classa
+    from . import classa, surfacing
 
-    n = classa._unit(np.cross(d[1, 0], d[0, 1]))
-    u = classa._unit(d[1, 0])
-    v = np.cross(n, u)
-    return np.mean([classa.local(d, n, t)["k3"]**2 for t in (u, u + v, v, v - u)], axis=0)
+    # Share the reciprocal frame without changing the four projections
+    # or their reduction order. Budget the input and normalized tangents,
+    # cross direction, second derivative, four parameters and four rates.
+    out = np.empty(len(d[1, 0]))
+    block = surfacing._probe_block_size(4 * (4*3 + 4 + 4) * out.itemsize)
+    for sl in surfacing._probe_blocks(len(out), block):
+        D = {k: a[sl] for k, a in d.items()}
+        n = classa._unit(np.cross(D[1, 0], D[0, 1]))
+        u = classa._unit(D[1, 0])
+        v = np.cross(n, u)
+        directions = np.stack((u, u + v, v, v - u))
+        k3 = classa.local(D, n, directions)["k3"]
+        out[sl] = np.mean(k3**2, axis=0)
+    return out
 
 
 def _front_reflections(evaluator, uv, view):

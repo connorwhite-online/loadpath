@@ -2632,6 +2632,16 @@ densities. Median CPU time for fairing the 163 fixed cuts rose from
 16.03 to 18.00 seconds in four alternating warm pairs on one logical
 CPU, excluding search and export.
 
+The four normal sections at each site now share reciprocal tangents.
+Against `b734bcd3`, all 501,292 directional rates in 232 checks on
+the Carrera cuts matched bit for bit. Replaying those checks from
+the same derivatives took 0.442 vs 0.323 CPU seconds (medians of ten
+alternating warm pairs on one logical CPU). This isolates the section
+calculation. Peak traced memory rose from 1.16 to 2.14 MiB on the
+largest call (2,765 sites). Blocking limited it to 2.56 MiB vs the
+previous 19.81 MiB on 49,770 repeated sites. All 163 STEP faces,
+90 accepted fairings and 93 historical comb measurements matched.
+
 ### Curvature checks on trimmed faces
 
 On regular spline grids, both combs now share one pass over the

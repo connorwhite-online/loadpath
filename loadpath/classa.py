@@ -103,6 +103,8 @@ boundary the meridian keeps its one-sided normal and curvature derivative,
 checked on an exact rational octant of a translated, rotated sphere.
 Collapse is measured within each parameter direction, checked on a long
 panel with a transverse ripple under two knot scalings.
+Shared tangents across normal sections are checked against separate
+directions on skew patches and the disjoint Carrera cuts.
 While screening one unchanged face, its evaluator and UV outline are
 shared across densities. Its UV classifier and validated trim boxes
 are reused with fresh queries at every density. Checked against separate
@@ -582,34 +584,34 @@ def _dual_frame(D):
 
 
 def _H(D, a, b):
-    return (D[(2, 0)] * (a[0] * b[0])[:, None] + D[(1, 1)] * (a[0] * b[1] + a[1] * b[0])[:, None]
-            + D[(0, 2)] * (a[1] * b[1])[:, None])
+    return (D[(2, 0)] * (a[0] * b[0])[..., None] + D[(1, 1)] * (a[0] * b[1] + a[1] * b[0])[..., None]
+            + D[(0, 2)] * (a[1] * b[1])[..., None])
 
 
 def _T3(D, w):
     u, v = w
-    return (D[(3, 0)] * (u ** 3)[:, None] + 3 * D[(2, 1)] * (u * u * v)[:, None]
-            + 3 * D[(1, 2)] * (u * v * v)[:, None] + D[(0, 3)] * (v ** 3)[:, None])
+    return (D[(3, 0)] * (u ** 3)[..., None] + 3 * D[(2, 1)] * (u * u * v)[..., None]
+            + 3 * D[(1, 2)] * (u * v * v)[..., None] + D[(0, 3)] * (v ** 3)[..., None])
 
 
 def _dot(a, b):
     # Sum XYZ in order. A general contraction can round differently at
     # a grading threshold, and reducing thousands of short rows is costly.
-    ax, ay, az = a.T
-    bx, by, bz = b.T
-    return ax * bx + ay * by + az * bz
+    return a[..., 0] * b[..., 0] + a[..., 1] * b[..., 1] + a[..., 2] * b[..., 2]
 
 
 def _unit(a):
-    return a / np.maximum(np.linalg.norm(a, axis=1, keepdims=True), 1e-300)
+    return a / np.maximum(np.linalg.norm(a, axis=-1, keepdims=True), 1e-300)
 
 
 def local(D, n, T):
     """The cross-section at a point: D the derivatives, n the unit normal
-    (oriented), T the edge direction. Returns d = n x T, the shape operator
+    (oriented), T the edge direction. A leading direction axis on T
+    shares the same sites and reciprocal tangents across sections.
+    Returns d = n x T, the shape operator
     in (T, d) {"TT", "Td", "dd"} and k3, the arclength derivative of the
     cross-section's curvature (module docstring)."""
-    T = _unit(T - _dot(T, n)[:, None] * n)
+    T = _unit(T - _dot(T, n)[..., None] * n)
     d = np.cross(n, T)
     du, dv = _dual_frame(D)
     wT, wd = (_dot(du, T), _dot(dv, T)), (_dot(du, d), _dot(dv, d))
