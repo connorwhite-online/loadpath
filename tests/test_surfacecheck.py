@@ -45,6 +45,43 @@ def test_zebra_crease_has_two_one_sided_reflections():
             assert np.all(image[:40] < 41) and np.all(image[40:] > 238)
 
 
+def test_zebra_subdivides_curved_edges_without_a_dense_interior():
+    # The two boundaries x = ±1/2 + y²/4 admit a pixel-centre test.
+    # At n=2 the span midpoint gives two intervals. With 64 chords
+    # per interval every pixel centre lands on an edge sample in y.
+    poles = [[[x + dx, y, 0.] for y, dx in ((-1., .25), (0., -.25), (1., .25))]
+             for x in (-.5, .5)]
+    cam = Camera(direction="top", position=(0., 0., 3.), width=64, height=64, ortho=2.)
+    j, i = np.indices((64, 64))
+    expected = np.abs((i - 31.5)/32 - .25*((31.5 - j)/32)**2) < .5
+    for panel in (_Panel(poles, 1, 2), _Panel(np.transpose(poles, (1, 0, 2)), 2, 1)):
+        coarse = Q.zebra_surface(panel, cam, n=(2, 2))[:, :, 0] != 255
+        assert np.any(coarse & ~expected) and np.any(~coarse & expected)
+        grids, faces = Q._zebra_mesh(panel, (2, 2), 0, 64)
+        assert sum(len(u)*len(v) for u, v, _, _ in grids) == 9 + 8*63
+        assert sum(map(len, faces)) == 8 + 8*63
+        for steps in (0, 2):
+            image = Q.zebra_surface(panel, cam, n=(2, 2), boundary_factor=64, ray_steps=steps)
+            np.testing.assert_array_equal(image[:, :, 0] != 255, expected)
+    for bad in (0, -1, 1.5, True, np.bool_(False)):
+        with np.testing.assert_raises_regex(ValueError, "boundary_factor"):
+            Q.zebra_surface(panel, cam, boundary_factor=bad)
+
+
+def test_zebra_boundary_fans_preserve_crease_sides_and_patch_indices():
+    cam = Camera(direction="top", width=48, height=48, ortho=2.)
+    flat = _Panel([[[x, y, 0.] for y in (-1., 1.)] for x in (-1., 0.)], 1, 1)
+    fold = _Panel([[[x, y, .04*abs(y)] for y in (-1., 0., 1.)] for x in (0., 1.)],
+                  1, 1, vknots=[0., 0., .73, 1., 1.])
+    for spline in (False, True):
+        options = dict(n=(5, 7), boundary_factor=3, spline_normals=spline)
+        image = Q.zebra_surfaces([flat, fold], cam, **options)
+        assert np.all(image[:, :24] == 140)
+        assert np.all(image[:24, 24:] < 41) and np.all(image[24:, 24:] > 238)
+        first = next(Q.zebra_sweep([fold, flat], cam, 2, **options))
+        np.testing.assert_array_equal(first, image)
+
+
 def test_zebra_scan_shares_reflections_across_lights_and_strips():
     from unittest.mock import patch
     from loadpath import surfacing

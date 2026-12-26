@@ -35,7 +35,8 @@ catch a phantom ridge or a lump before anyone looks:
   and six reopened Carrera windows. Checked camera projection and
   interpolated normals on a distant mirror and translated Carrera patches.
   Checked ray refinement against analytic graphs and independent height
-  intersections on six reopened Carrera panels.
+  intersections on six reopened Carrera panels. Checked perimeter
+  tessellation against analytic silhouettes and the same intersections.
 """
 from __future__ import annotations
 
@@ -690,7 +691,7 @@ def _pixel_values(S, F, owner, X, perspective, *, clamp=False):
 
 
 def zebra_surface(surface, camera, stripes=14, axis=None, n=(161, 161), background=(255, 255, 255),
-                  *, spline_normals=False, phase=0., ray_steps=0):
+                  *, spline_normals=False, phase=0., ray_steps=0, boundary_factor=1):
     """Zebra image of a regular, untrimmed `surfacing.Surface`. Interpolate
     analytic unit normals on an n=(nu, nv) parameter grid, with no normal
     smoothing. This keeps the edge of a curved panel from looking flat
@@ -698,9 +699,11 @@ def zebra_surface(surface, camera, stripes=14, axis=None, n=(161, 161), backgrou
     against a quadratic panel in tests/test_surfacing.py. With
     spline_normals=True, evaluate normals at visible UVs instead.
     Positive ray_steps also refine those UVs toward the pixel rays as
-    in zebra_surfaces. The optional phase shifts the pattern in radians."""
+    in zebra_surfaces. Set boundary_factor to subdivide the perimeter
+    for visibility. The optional phase shifts the pattern in radians."""
     return zebra_surfaces([surface], camera, stripes, axis, n, background,
-                          spline_normals=spline_normals, phase=phase, ray_steps=ray_steps)
+                          spline_normals=spline_normals, phase=phase, ray_steps=ray_steps,
+                          boundary_factor=boundary_factor)
 
 
 def _zebra_knots(surface, axis):
@@ -728,6 +731,55 @@ def _zebra_axis(surface, axis, count):
     if seam:
         d[-1] = np.nextafter(1., 0.)
     return t, d
+
+
+def _zebra_mesh(surface, n, offset, factor):
+    """Position and derivative grids, with triangle indices into their concatenation."""
+    u, a = _zebra_axis(surface, "u", n[0])
+    v, b = _zebra_axis(surface, "v", n[1])
+    grids = [(u, v, a, b)]
+    index = np.arange(offset, offset + len(u)*len(v)).reshape(len(u), len(v))
+    faces = []
+    if factor > 1:
+        from .surfaceedit import _span_grid
+
+        def insert(t, d):
+            # Original vertices already include both sides of a crease.
+            # Keep inserted derivative sites on their side after rounding.
+            x = _span_grid(t, factor)[:-1].reshape(-1, factor)[:, 1:]
+            return x.ravel(), np.minimum(x, d[1:, None]).ravel()
+
+        x, dx = insert(u, a)
+        y, dy = insert(v, b)
+        grids.extend([(x, v[[0, -1]], dx, b[[0, -1]]),
+                      (u[[0, -1]], y, a[[0, -1]], dy)])
+        start = offset + index.size
+        along_u = np.arange(start, start + 2*len(x)).reshape(-1, 2)
+        start += along_u.size
+        along_v = np.arange(start, start + 2*len(y)).reshape(2, -1).T
+
+        # Join each subdivided edge to the opposite interior vertex.
+        # At a corner the adjacent fans meet on the diagonal from the
+        # corner to the first interior vertex. Even at n=2, _zebra_axis
+        # supplies interior samples for otherwise unsampled spans.
+        # Rotate the grid for the far side. Transposing it for v
+        # reverses winding, so reverse those triangles too.
+        for grid, extra, reverse in ((index, along_u, False), (index.T, along_v, True)):
+            for side, mids in ((grid, extra[:, 0]), (grid[::-1, ::-1], extra[::-1, 1])):
+                outer, inner = side[:, 0], side[:, 1]
+                path = np.column_stack((outer[:-1], mids.reshape(-1, factor-1), outer[1:]))
+                apex = inner[1:].copy()
+                apex[-1] = inner[-2]
+                fan = np.column_stack((path[:, :-1].ravel(), path[:, 1:].ravel(), np.repeat(apex, factor)))
+                # Non-corner cells also need the triangle along the inner edge.
+                fill = np.column_stack((outer[1:-2], inner[2:-1], inner[1:-2]))
+                faces.extend((fan[:, ::-1], fill[:, ::-1]) if reverse else (fan, fill))
+        index = index[1:-1, 1:-1]
+
+    nv = len(v)
+    i = index[:-1, :-1].reshape(-1, 1)
+    faces.extend([i + [0, nv, nv + 1], i + [0, nv + 1, 1]])
+    return grids, faces
 
 
 def _normal_poles(surface):
@@ -907,14 +959,17 @@ def _visible_normals(patches, visible, params, *, camera=None, pixels=None, ray_
 
 
 def zebra_surfaces(surfaces, camera, stripes=14, axis=None, n=(161, 161), background=(255, 255, 255),
-                   *, spline_normals=False, phase=0., ray_steps=0):
+                   *, spline_normals=False, phase=0., ray_steps=0, boundary_factor=1):
     """Reflect strip lights on a flat iterable of untrimmed Surface patches.
     A shared depth buffer selects the visible patch at each pixel. Each
     side of a seam keeps its analytic normals, including at sharp folds.
     Aligned edges with matching knot vectors use the same tessellation.
     Each patch starts at n=(nu, nv) samples with extra probes in missed
-    knot spans. With spline_normals=True, interpolate UVs with perspective
-    correction and evaluate spline tangents at the visible samples. The
+    knot spans. boundary_factor subdivides each outer grid interval
+    into that many chords, improving coverage at curved patch edges
+    without refining the interior grid. It cannot resolve silhouettes
+    due to interior folds. With spline_normals=True, interpolate UVs with
+    perspective correction and evaluate tangents at visible samples. The
     tessellation still determines coverage and depth. Positive ray_steps
     enable spline normals and take up to that many Newton steps toward
     the pixel centre on the selected patch. Keep only closer projections
@@ -922,7 +977,7 @@ def zebra_surfaces(surfaces, camera, stripes=14, axis=None, n=(161, 161), backgr
     miss an occlusion or silhouette. Checked on overlapping panels,
     sharp knots and a cubic with a hidden interior slope.
     The optional phase shifts the pattern in radians."""
-    angles, mask = _surface_angles(surfaces, camera, axis, n, spline_normals, ray_steps)
+    angles, mask = _surface_angles(surfaces, camera, axis, n, spline_normals, ray_steps, boundary_factor)
     return _stripe_frame(stripes * angles, mask, background, phase)
 
 
@@ -1005,25 +1060,26 @@ def _scan_strip(image, cols, rays, light, stripes):
 
 
 def zebra_sweep(surfaces, camera, frames, stripes=14, axis=None, n=(161, 161),
-                background=(255, 255, 255), *, spline_normals=False, ray_steps=0):
+                background=(255, 255, 255), *, spline_normals=False, ray_steps=0, boundary_factor=1):
     """Inspect untrimmed patches under one moving period of the stripe pattern.
 
     Fix the camera and light axis, then evaluate visibility and reflections
     once. Return an iterator of independent RGB images at phases 2πi/frames,
     starting with zebra_surfaces and omitting the duplicate endpoint.
     Pass [surface] to inspect a single patch. As in zebra_surfaces,
-    ray_steps refines the spline parameters once for the entire sweep.
+    boundary_factor subdivides the perimeter for visibility and ray_steps
+    refines the spline parameters once for the entire sweep.
     """
     if isinstance(frames, (bool, np.bool_)) or not isinstance(frames, (int, np.integer)) or frames < 1:
         raise ValueError("frames must be a positive integer")
-    angles, mask = _surface_angles(surfaces, camera, axis, n, spline_normals, ray_steps)
+    angles, mask = _surface_angles(surfaces, camera, axis, n, spline_normals, ray_steps, boundary_factor)
     pattern = stripes * angles
     # Retain only the visible pattern and mask between frames. In particular
     # the tessellation and per-pixel tangents can be released immediately.
     return (_stripe_frame(pattern, mask, background, 2 * np.pi * i / frames) for i in range(frames))
 
 
-def _surface_angles(surfaces, camera, axis, n, spline_normals, ray_steps=0):
+def _surface_angles(surfaces, camera, axis, n, spline_normals, ray_steps=0, boundary_factor=1):
     from .raster import Camera, _raster
     from .surfacing import Surface
     if min(n) < 2:
@@ -1031,6 +1087,9 @@ def _surface_angles(surfaces, camera, axis, n, spline_normals, ray_steps=0):
     if (isinstance(ray_steps, (bool, np.bool_)) or not isinstance(ray_steps, (int, np.integer))
             or ray_steps < 0):
         raise ValueError("ray_steps must be a nonnegative integer")
+    if (isinstance(boundary_factor, (bool, np.bool_)) or not isinstance(boundary_factor, (int, np.integer))
+            or boundary_factor < 1):
+        raise ValueError("boundary_factor must be a positive integer")
     spline_normals = spline_normals or ray_steps > 0
     surfaces = tuple(surfaces)
     if not surfaces:
@@ -1050,30 +1109,29 @@ def _surface_angles(surfaces, camera, axis, n, spline_normals, ray_steps=0):
     points, samples, faces, patches = [], [], [], []
     offset = 0
     for surface, standard in zip(surfaces, native):
-        u, a = _zebra_axis(surface, "u", n[0])
-        v, b = _zebra_axis(surface, "v", n[1])
-        if origin is None:
-            grid = surface(u, v)
-        else:
-            grid = surface._evaluate(u, v, 0, 0, True, False, values=surface.poles - origin)
-        points.append(grid.reshape(-1, 3))
+        grids, triangles = _zebra_mesh(surface, n, offset, int(boundary_factor))
+        faces.extend(triangles)
         if spline_normals:
-            samples.append(np.column_stack((np.repeat(a, len(b)), np.tile(b, len(a)))))
-            patches.append((surface, 2 * (len(u) - 1) * (len(v) - 1)))
-        elif standard:
-            # Tangents may use each patch's own origin. Keep one-sided
-            # derivative parameters distinct from the position grid.
-            Bu = {i: surface._basis("u", a, i) for i in (0, 1)}
-            Bv = {i: surface._basis("v", b, i) for i in (0, 1)}
-            d = surface._partials(Bu, Bv, values=_normal_poles(surface), order=1)
-            samples.append(_zebra_normals(d[1, 0], d[0, 1]))
-            del d
-        else:
-            samples.append(_zebra_normals(surface.derivative(a, b, du=1), surface.derivative(a, b, dv=1)))
-        nv = len(v)
-        i = np.arange(len(u) * nv).reshape(len(u), nv)[:-1, :-1].reshape(-1, 1) + offset
-        faces.extend([i + [0, nv, nv + 1], i + [0, nv + 1, 1]])
-        offset += len(u) * nv
+            patches.append((surface, sum(map(len, triangles))))
+        for u, v, a, b in grids:
+            if origin is None:
+                grid = surface(u, v)
+            else:
+                grid = surface._evaluate(u, v, 0, 0, True, False, values=surface.poles - origin)
+            points.append(grid.reshape(-1, 3))
+            if spline_normals:
+                samples.append(np.column_stack((np.repeat(a, len(b)), np.tile(b, len(a)))))
+            elif standard:
+                # Tangents may use each patch's own origin. Keep one-sided
+                # derivative parameters distinct from the position grid.
+                Bu = {i: surface._basis("u", a, i) for i in (0, 1)}
+                Bv = {i: surface._basis("v", b, i) for i in (0, 1)}
+                d = surface._partials(Bu, Bv, values=_normal_poles(surface), order=1)
+                samples.append(_zebra_normals(d[1, 0], d[0, 1]))
+                del d
+            else:
+                samples.append(_zebra_normals(surface.derivative(a, b, du=1), surface.derivative(a, b, dv=1)))
+            offset += len(u) * len(v)
     # Project once per vertex. The generic mesh renderer would compute
     # face normals, then discard them in favour of the spline normals.
     vertices = np.concatenate(points)
