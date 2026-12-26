@@ -12,7 +12,8 @@ checked on tapered crowns and against the reopened Carrera rear glass.
 A slope retry without adding knots is checked on a curved strip
 and a dense Carrera trim after STEP readback. For fewer vertices
 than poles, balancing fit and jerk gradients is checked on sparse
-strips and a disjoint Carrera trim.
+strips and a disjoint Carrera trim. A symmetric midpoint retry
+on a single span is checked on a crown and a reopened Carrera trim.
 A crown with a ripple between rows checks the edge-midpoint screen.
 Screening local errors before the combs reproduced the original
 fits and STEP geometry on all 163 disjoint Carrera cuts.
@@ -694,7 +695,7 @@ def _front_reflections(evaluator, uv, view):
     return np.all(np.abs(normals @ view) > np.linalg.norm(np.cross(normals, view), axis=1))
 
 
-def _preserves_stripes(panel, uv, axes, face, trial):
+def _preserves_stripes(panel, uv, axes, face, trial, *, bisect=False):
     """Compare reflection variation along the principal axes and both diagonals.
 
     Integrate the vertex samples over source triangles. Keep triangle
@@ -703,7 +704,10 @@ def _preserves_stripes(panel, uv, axes, face, trial):
     from . import classa, fairfit, stripefield
 
     area = np.bincount(panel.faces.ravel(), np.repeat(panel.area_faces / 3, 3), minlength=len(uv))
-    field = stripefield.Field(view=axes[2], right=axes[0], angles=(0., 45., 90., 135.))
+    # A new knot in each direction can improve both diagonals yet
+    # increase the peak between a diagonal and an axis on a tapered trim.
+    angles = np.arange(0., 180., 22.5 if bisect else 45.)
+    field = stripefield.Field(view=axes[2], right=axes[0], angles=angles)
 
     def measure(f):
         d = classa._face_eval(f).derivs(uv, order=3)
@@ -789,7 +793,7 @@ def _normal_fit_poles(panel, target, rms, angles, *, retry_spans=0):
 
 
 def _balanced_trim_poles(panel, surface, target, angles):
-    """One common descent step when there are fewer vertices than poles.
+    """One common descent step in the shared quintic basis.
 
     Stay in the original graph. The jerk term from the position fit
     regularizes directions invisible at the vertices. Use height jerk
@@ -801,9 +805,13 @@ def _balanced_trim_poles(panel, surface, target, angles):
     centre, axes, _, _, sx, sy, penalty = target._scattered
     if penalty is None:
         return
-    uv = surface.sample_uv
+    uv = target.sample_uv
     nu, nv = surface.poles.shape[:2]
     h = ((surface.poles - centre) @ axes[2]).ravel()
+    # Unlike the blocked slope solve, this optional step holds full
+    # vertex, facet and edge matrices. Keep each within the basis budget.
+    if max(len(uv), len(panel.faces), len(panel.edges_unique)) * h.nbytes > S._BASIS_CACHE_MAX_ENTRY:
+        return
     z = (panel.vertices - centre) @ axes[2]
 
     def rows(q, du=0, dv=0):
@@ -871,7 +879,8 @@ def _fair_region(panel, surface, face, max_normal_deg, triangle_precision):
     Keep the first passing layout in the original UV frame. Blend only
     in a common basis. When bisection exceeds the pole budget,
     test different grids directly, then retry slopes in the original basis.
-    If the samples underdetermine that basis, also try common descent.
+    Try common descent on an underdetermined dense fit, or after
+    bisecting a single span in both directions.
     """
     from . import classa, panelerror, surfacing
 
@@ -894,6 +903,14 @@ def _fair_region(panel, surface, face, max_normal_deg, triangle_precision):
     rms, peak = fit["rmsDeviation"], fit["maxDeviation"]
     tol = np.sqrt(np.finfo(float).eps)
     reference = {}
+    # A single span has no interior knots. Add the same simple
+    # midpoint in both directions so the step can adjust mixed curvature.
+    # Dense grids have no such room. Keep their original sparse retry.
+    balance_layout = None
+    if single:
+        balance_layout = (bisected, bisected)
+    elif dense and n * m > len(points):
+        balance_layout = (n, m)
 
     def preserves_errors(d, angles):
         if d.mean() > fit["meanDeviation"]:
@@ -913,30 +930,30 @@ def _fair_region(panel, surface, face, max_normal_deg, triangle_precision):
         trim_faces = panel.faces if dense and min(layout) > surface.udeg + 1 else None
         # Leave room for roundoff when evaluating world-space poles.
         if balance:
-            target = reference["target"]
+            target, start = reference["balance"]
         else:
             target = surfacing._fit_scattered_panel(points, rms * (1 - tol), layout,
                                                     max_deviation=peak, peak_method="project", trim=trim_faces)
             if not np.array_equal(uv, target.sample_uv):
                 return None
-            if dense and guided_retry:
-                reference["target"] = target
+            if dense:
+                start = surface
+            else:
+                start = surface.insert_knots(u=np.setdiff1d(target.breaks("u"), surface.breaks("u")),
+                                             v=np.setdiff1d(target.breaks("v"), surface.breaks("v")))
+            if guided_retry and layout == balance_layout:
+                reference["balance"] = target, start
         goal = target.poles
         if guided_retry or (single and limit_motion):
             if "angles" not in reference:
                 reference["angles"] = _centre_angles(panel, surface, face)
             spans = n - surface.udeg if guided_retry else 0
             if balance:
-                goal = _balanced_trim_poles(panel, surface, target, reference["angles"])
+                goal = _balanced_trim_poles(panel, start, target, reference["angles"])
                 if goal is None:
                     return None
             else:
                 goal = _normal_fit_poles(panel, target, rms, reference["angles"], retry_spans=spans)
-        if dense and guided_retry:
-            start = surface
-        elif not dense:
-            start = surface.insert_knots(u=np.setdiff1d(target.breaks("u"), surface.breaks("u")),
-                                         v=np.setdiff1d(target.breaks("v"), surface.breaks("v")))
         if limit_motion and "positions" not in reference:
             reference["positions"] = classa._BSplineFace.from_surface(surface).derivs(uv, order=0)[0, 0]
         fraction = 1.
@@ -998,7 +1015,7 @@ def _fair_region(panel, surface, face, max_normal_deg, triangle_precision):
                 change = (new - old)[panel.faces].mean(axis=1)
                 if not (change @ panel.area_faces <= 0):
                     return None
-            if guided_multi:
+            if guided_multi or balance:
                 # Added knots can sharpen a ripple between vertex rows.
                 # Check the edge midpoints separately so a high peak at
                 # a vertex cannot mask a new one between rows.
@@ -1029,8 +1046,9 @@ def _fair_region(panel, surface, face, max_normal_deg, triangle_precision):
                 return None
         if not _regular_trim(trim, nested_comb=True, loops=loops) or not _fairer_trim(face, trim, reference):
             return None
-        if dense and guided_retry and not _preserves_stripes(panel, uv, target._scattered[1], face, trim):
-            return None
+        if balance or (dense and guided_retry):
+            if not _preserves_stripes(panel, uv, target._scattered[1], face, trim, bisect=single):
+                return None
 
         trial.fit = dict(fit, poles=list(poles.shape[:2]), rmsDeviation=error, meanDeviation=float(d.mean()),
                          maxDeviation=float(d.max()), fairFraction=fraction)
@@ -1078,12 +1096,11 @@ def _fair_region(panel, surface, face, max_normal_deg, triangle_precision):
             continue
         if result is not None:
             return result
-    # With more poles than measurements the position equations alone
-    # cannot determine the net. Retry on that same basis and keep every
-    # check used for the slope proposal.
-    if "target" in reference and n * m > len(points):
+    # Reuse the matching position fit and exact starting net from
+    # the slope retry only after every earlier proposal failed.
+    if "balance" in reference:
         try:
-            result = attempt((n, m), True, balance=True)
+            result = attempt(balance_layout, True, balance=True)
             if result is not None:
                 return result
         except ValueError:
@@ -1327,6 +1344,10 @@ def fit_panel_regions(mesh, min_area, rms_tolerance, *, crease_deg=10., trim_spu
     full extension fails. If the normal-guided trisection also fails,
     retry those midpoint layouts with equal weight for normalized
     position and slope errors, retaining the stricter trisection checks.
+    If these fail, try a shared descent step with a simple midpoint
+    knot in each direction. This retry also checks midpoint deviation,
+    section variation and eight strip lights. It requires the dense
+    basis matrices to fit the per-matrix memory budget.
     Direct refits, trisections, guided retries and single-span
     bisections must reflect the principal view forwards at every sample
     vertex. Direct refits, trisections and bisections require the

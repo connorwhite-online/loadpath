@@ -2451,6 +2451,39 @@ The STEP data and all 77 faired fits were unchanged. The 163 open
 faces have no graded joins. The 24 Carrera and eight synthetic
 joins on separate fixtures retained A+.
 
+### Balancing a single span after a failed slope fit
+
+When the earlier fits fail, reuse the position fit on the 7 × 7
+grid. Insert a simple midpoint knot on each axis of the original
+quintic and take one common descent step in that basis. The new
+knots are C4 inside the face. Check the edge midpoints as well as
+the vertices. Test eight strip directions because a tapered crown
+improved both axes and diagonals but sharpened a peak between them.
+
+Against `795bc2dd`, only the upper door panel on the +X side of
+the Carrera changed (557 triangles, STEP face 7). This brings the
+faired count from 77 to 78. On readback, grid 427 curvature variation
+energy fell 2.03% and peak rate fell 4.98%. The triangle deviation
+bound fell from 1.743 to 1.653 mm and the worst normal error from
+8.841° to 8.714°.
+
+At three interior sites per triangle across 180 strip directions,
+direction RMS fell 11.94% and peak field variation fell 11.07%.
+Spacing RMS rose for four directions. One of three valid views
+tilted 15° had 2.28% higher field RMS. Interior distance RMS fell
+from 0.549 to 0.535 mm, but p95 rose from 0.973 to 0.988 mm.
+
+The 163 disjoint open faces cover 88.68% of the selected paint and
+glass. They have no graded joins. Four unchanged STEP faces still
+exceed 0.5 mm vertex RMS by at most 5.88e-12 mm after serialization.
+The 24 Carrera and eight synthetic joins on separate four-face
+fixtures retained A+ at six sampling densities.
+
+Median fairing CPU rose from 0.810 to 0.998 s for the four eligible
+cuts and from 14.33 to 15.51 s across all 163. These are four warm
+alternating pairs on one logical CPU with one BLAS thread. The new
+version took longer in three of the four full sweeps.
+
 ### Curvature checks on trimmed faces
 
 On regular spline grids, both combs now share one pass over the

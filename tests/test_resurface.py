@@ -1594,6 +1594,52 @@ def test_fairing_can_use_normals_without_adding_knots():
     assert b["cvEnergy"] < a["cvEnergy"] and b["rate"] < a["rate"]
 
 
+def _tapered_crown(width, lift):
+    x = np.linspace(-150., 150., 17)
+    sheet = _panel_sheet(x, np.zeros_like(x), 7)
+    u = sheet.vertices[:, 0]/150
+    v = sheet.vertices[:, 1]/3 - 1
+    sheet.vertices[:, 1] = width*(v*(1 + .25*u) - 2*u**2)
+    sheet.vertices[:, 2] = 12*u**2 + lift*u**6 + 4*u**2*v
+    return sheet
+
+
+def test_fairing_balances_a_single_span_on_the_midpoint_grid():
+    from loadpath import classa, panelerror, paneltrim
+
+    # A tapered crown bends across the strip as well as along it.
+    sheet = _tapered_crown(15., 1.)
+    original = paneltrim._fit_region(sheet, .5, (6,), 2., "backoff", .0001, True)
+    _, base, before = original
+    fitted = paneltrim._fair_region(*original, 10., .0001)
+    _, trial, after = fitted
+    assert paneltrim._centre_angles(*fitted).max() < paneltrim._centre_angles(*original).max() < 10.
+    np.testing.assert_array_equal(trial.sample_uv, base.sample_uv)
+    for axis in ("u", "v"):
+        np.testing.assert_array_equal(trial.breaks(axis), [0., .5, 1.])
+    for key in ("rmsDeviation", "meanDeviation", "maxDeviation"):
+        assert trial.fit[key] < base.fit[key]
+    args = sheet.vertices, sheet.faces, base.sample_uv, .00005
+    assert panelerror.triangle_peak(after, *args)["upper"] < panelerror.triangle_peak(before, *args)["upper"]
+    size = classa.part_size(before)
+    a, b = [classa.face_metrics(f, grid=216, size=size)[0] for f in (before, after)]
+    assert b["cvEnergy"] < a["cvEnergy"] and b["rate"] < a["rate"]
+
+
+def test_fairing_rejects_a_peak_between_the_axis_and_diagonal():
+    from unittest.mock import patch
+    from loadpath import paneltrim
+
+    # A narrower crown improves the four principal and diagonal lights
+    # but sharpens a reflection between them.
+    sheet = _tapered_crown(12., 2.)
+    original = paneltrim._fit_region(sheet, .5, (6,), 2., "backoff", .0001, True)
+    with patch.object(paneltrim, "_preserves_stripes", wraps=paneltrim._preserves_stripes) as check:
+        assert paneltrim._fair_region(*original, 10., .0001)[1] is original[1]
+    check.assert_called_once()
+    assert paneltrim._preserves_stripes(*check.call_args.args)
+
+
 def test_fairing_balances_sparse_samples_on_a_tapered_strip():
     from loadpath import classa, panelerror, paneltrim
 
