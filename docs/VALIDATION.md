@@ -34,7 +34,7 @@ certified strength.
 
 | Claim | Label | Evidence |
 | --- | --- | --- |
-| Bending and pull are read inside the contact band | Analytic | Bars 2-10 mm thick loaded over their whole length or at the tip, held at the end, gripped, or glued on one face (6061, 54 readings at two grids and on tets): peak 0.80-1.19 of 6 M / b t^2, where the band used to leave a wholly loaded bar unread (`sectionread.py`, `tests/test_sectionread.py`; 2026-12-26). |
+| Bending and pull are read inside the contact band | Analytic | Bars 2-10 mm thick loaded over their whole length or at the tip, held at the end, gripped, or glued on one face (6061, 54 readings at two grids and on tets): peak 0.80-1.30 of 6 M / b t^2 (tets 0.80-1.05), and 0.89-0.93 for a bar tilted 0-45 degrees to the grid, where the band used to leave a wholly loaded bar unread. A support's own band is still left out, so a root is read at that band's edge (`sectionread.py`, `tests/test_sectionread.py`; 2026-12-26). |
 | Hex8 voxel FEA gives the right deflection | Analytic | Cantilever tip load within 3% and distributed load within 5% of Euler-Bernoulli (`tests/test_loadpath.py`). |
 | Peak stress at a stress raiser | Analytic | Plate with a hole lands within about ±13% of Peterson's Kt; the reported safety factor carries a 1.15 allowance for this (`tests/test_loadpath.py`, `verify.STRESS_ALLOWANCE`). |
 | Pressure loads | Analytic | Thick sphere reads 5-7% over Lamé's bore stress; thin closed cylinder 8-11% over hoop stress (`tests/test_pressure.py`). |

@@ -1,3 +1,5 @@
+"""Runs the independent solver over the shelf-bracket results of both arms, one
+requirement change at a time, and collects its safety factors."""
 import json, subprocess, sys
 R="/mnt/project-files/survive/runs"
 PLA=dict(E=2300,nu=0.36,strength=51); AL=dict(E=68900,nu=0.33,strength=276)

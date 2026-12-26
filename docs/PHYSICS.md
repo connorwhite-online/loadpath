@@ -128,6 +128,11 @@ linearization, `sectionread.py`), on the voxel grid, on tets and in the
 stress-limited optimizer. The case row says what that was
 (`contactSectionStress`) beside the whole of it (`contactPeakStress`).
 
+Only near loads. A rigid support stops the part narrowing under its own pull,
+and that squeeze reads as pull and bending too, though nothing carries it. So
+a support's own band is still left out whole, and a root is read at that
+band's edge: 5% low on a 60 mm arm with a 3 mm band, more on a stubby one.
+
 ### 3. Loads nobody timed (`durability.envelope`, `report["serviceEnvelope"]`)
 
 A static check reads every load as applied once, briefly, at 23 °C. Real
