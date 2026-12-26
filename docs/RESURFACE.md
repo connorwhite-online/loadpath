@@ -236,6 +236,44 @@ one decode, STEP export and checks, median wall time rose from 1.090 to
 1.143 s. The 95% bootstrap interval for the batch change was −3.2% to
 +9.5%, resampling adjacent pairs with opposite run order together.
 
+### Repairing an extra curvature turn on a graded blend
+
+The projected direction can increase jerk at the blend. Since jerk
+is quadratic with a positive semidefinite matrix, shortening that step
+cannot help. In this case `--polish` checks the blend itself for extra
+turns on the 143-station grid. Use the reflection fitter's linearized
+turn angles, scaled so their squared sum costs as much as the training
+residual at the blend. Double the jerk weight until a projected target
+has lower jerk, allowing up to five more solves. Apply the same step
+shortening, per-ray bounds and grade checks as above. An accepted
+repair sets `fit.turnRepair`. Otherwise keep the graded blend.
+
+Compare the joined polish command above with `ec3e11b6`. Only the roof
+changed. The original uncut roof passed ordinary A+ but the bracketed
+walk found a third turn. Run `highlight._regular_span_combs` in both
+directions on uniform square grids of sizes 12–36, 49, 72, 97, 101,
+107, 143, 179, 211, 215, 256, 285, 307, 389 and 569 before splitting.
+Failures fell from 27 to 8 of 39 grids. The repair passes at 143 but
+still fails at 12, 21, 22, 26, 27, 31, 32 and 101. This diagnostic is
+stricter than the public grade. All four reopened joins remained A+.
+
+| Reopened roof | RMS mm | p99 mm | Peak mm | Rays above 0.5 mm |
+|---|---:|---:|---:|---:|
+| 50,000 random | 0.22271 → 0.20936 | 0.44036 → 0.43198 | 0.49863 → 0.49717 | 0 → 0 |
+| 7,008 staggered | 0.22230 → 0.20909 | 0.43772 → 0.43323 | 0.49771 → 0.50042 | 0 → 1 |
+| 640 × 640 cell centres | 0.22262 → 0.20924 | 0.43812 → 0.43061 | 0.50962 → 0.51014 | 7 → 9 |
+
+The 48-light edge peak fell from 7.710 to 7.472 µrad/mm². Spacing
+RMS rose slightly from 1.4412 to 1.4416 µrad/mm². The distance gate
+remains 0.5 mm at p99. The wiper control still fails and all five
+unpolished windows retain their original geometry.
+
+In 16 alternating warm pairs on one logical CPU the median roof fit
+took 45.6 → 82.1 ms. With one decode, STEP export and routine checks
+for all five windows, median wall time rose from 894 to 964 ms
+(+7.9%, 95% bootstrap interval +1.0% to +11.8% using the same
+opposite-order pairs as above).
+
 ### Reusing the band solver's sparse matrix
 
 During band fitting, the rays outside the band change at each Newton

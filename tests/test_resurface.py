@@ -1949,6 +1949,38 @@ def test_panel_polish_shortens_a_turn_and_protects_individual_tail_rays():
     assert np.all(after <= np.maximum(before, stats["p99"]))
 
 
+def test_panel_polish_repairs_a_reversal_when_the_fit_direction_increases_jerk():
+    from unittest.mock import patch
+    from OCP.BRep import BRep_Tool
+    from loadpath import classa, highlight, panelfit, surfacing as sf
+
+    # A two-span crown. Its shoulders put the third turn just past
+    # confirmation on the return walk. The scan steepens the other axis.
+    t = np.linspace(-1, 1, 25)
+    x, y = t[:, None], t[None, :]
+    crown = -4*(x*x + y*y) + .5*x**4 + .2*x*y*y + .934*(y**4 - .675*abs(y)**5)
+    scan = crown + .0005*x**4
+    s, tol = 50*t, .1
+    layout = sf.Surface(np.zeros((7, 7, 3)), 5, 5)
+    axis = panelfit._axis(s, 5, layout.uknots)
+    h = axis.inverse @ crown @ axis.inverse.T
+    E = layout.energy("jerk", 100, 100)
+    face, stats = panelfit._face(s, s, scan, tol, layout, axis, axis, h, 0.)
+    axes = (np.linspace(0, 1, 143),)*2
+    assert classa.check(face, target="A+", grid=72)["pass"]
+    assert not highlight._regular_span_combs(classa._face_eval(face), axes, reverse=True)
+
+    args = s, s, scan/tol, tol, layout, axis, axis, h/tol, 0., E, stats
+    with patch.object(highlight, "_bracket_penalty", return_value=None):
+        assert panelfit._polish_blend(*args) is None
+    repaired, fit = panelfit._polish_blend(*args)
+    assert fit["turnRepair"] and "turnRepair" not in stats
+    assert all(fit[k] < stats[k] for k in ("rms", "p99", "max"))
+    assert highlight._regular_span_combs(classa._face_eval(repaired), axes, reverse=True)
+    poles = sf.Surface.from_geom(BRep_Tool.Surface_s(repaired)).poles[:, :, 2].ravel()
+    assert poles @ (E @ poles) < h.ravel() @ (E @ h.ravel())
+
+
 def test_panel_polish_projects_a_graded_blend_and_keeps_it_on_failure():
     from pathlib import Path
     from tempfile import TemporaryDirectory

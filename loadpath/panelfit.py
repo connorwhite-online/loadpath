@@ -7,7 +7,8 @@ third derivatives damps curvature variation in the small-slope limit.
 Checked against a rippled crown, a crown with four corner peaks and
 the Carrera glass (docs/RESURFACE.md). Checked the constrained polish
 on analytic scans and on the reopened joined Carrera windows. Checked
-the band systems against SciPy sparse products in training ray order.
+the band systems against SciPy sparse products in training ray order
+and the reversal repair on a two-span crown and the uncut Carrera roof.
 """
 from functools import partial
 from typing import NamedTuple
@@ -131,12 +132,16 @@ def fit_panel(x, y, z, tol, *, seams=((), ())):
     return _face(x, y, z, tol, layout, u, v, h, offset)
 
 
-def _face(x, y, z, tol, layout, u, v, h, offset):
+def _height_surface(x, y, layout, h, offset):
     px, py = x[0] + np.ptp(x) * layout.greville("u"), y[0] + np.ptp(y) * layout.greville("v")
     poles = np.stack(np.broadcast_arrays(px[:, None], py[None, :], h + offset), axis=-1)
+    return layout.with_poles(poles)
+
+
+def _face(x, y, z, tol, layout, u, v, h, offset):
     error = u.B @ h @ v.B.T - z
     p99 = float(np.percentile(abs(error), 99))
-    face = layout.with_poles(poles).face()
+    face = _height_surface(x, y, layout, h, offset).face()
     return face, {
         "poles": [u.n, v.n], "degree": [u.degree, v.degree], "rms": float(np.sqrt(np.mean(error**2))),
         "p99": p99, "max": float(abs(error).max()), "pass": bool(p99 <= tol)}
@@ -262,6 +267,8 @@ def _polish_blend(x, y, z, tol, layout, u, v, blend, offset, E, stats):
     Protect the tail individually: a ray already beyond p99 must not
     get worse, and every other ray must stay within p99. Scale each
     constraint to unit width to reuse the scalar height projection.
+    If this direction cannot lower jerk, try suppressing any extra
+    curvature turns found between the grading stations.
     """
     from scipy.linalg import cholesky, cho_solve, solve_triangular
     from . import classa, highlight
@@ -277,8 +284,11 @@ def _polish_blend(x, y, z, tol, layout, u, v, blend, offset, E, stats):
         return None
     error = (A @ blend @ B.T - z).ravel()
     limit = np.maximum(stats["p99"] / tol, abs(error))
-    weight = (error @ error) / jerk
-    normal = np.kron(A.T @ A, B.T @ B) + weight * E.toarray()
+    residual = error @ error
+    weight = residual / jerk
+    normal = np.kron(A.T @ A, B.T @ B)
+    rhs = (A.T @ z @ B).ravel()
+    stations = np.linspace(0., 1., 2 * (_POLISH_GRID - 1) + 1)
 
     def evaluate(p):
         return (A @ p.reshape(blend.shape) @ B.T).ravel() / limit
@@ -286,11 +296,41 @@ def _polish_blend(x, y, z, tol, layout, u, v, blend, offset, E, stats):
     def row(i):
         return np.outer(A[i // len(B)], B[i % len(B)]).ravel() / limit[i]
 
-    try:
-        R = cholesky(normal)
-        free = cho_solve((R, False), (A.T @ z @ B).ravel())
+    def project(weight):
+        R = cholesky(normal + weight * E.toarray())
+        free = cho_solve((R, False), rhs)
         modes = solve_triangular(R, np.eye(n))
         target, _ = sf._project_heights(free, z.ravel() / limit, 1., evaluate, row, modes)
+        return target
+
+    try:
+        target = project(weight)
+        if (target - c) @ Ec >= 0:
+            # No positive step can reduce jerk. If bracketing exposes an
+            # extra turn on the blend, penalize its linearized leg angles
+            # a + P (h - c), at equal initial cost to the height residual.
+            surface = _height_surface(x, y, layout, tol * blend, offset)
+            penalty = highlight._bracket_penalty(surface, (np.ptp(x), np.ptp(y)),
+                                                 (stations, stations), tol * np.eye(n))
+            if penalty is None:
+                return None
+            P, angles = penalty
+            energy = angles @ angles
+            if not 0 < energy < np.inf:
+                return None
+            strength = residual / energy
+            normal += strength * (P.T @ P)
+            rhs += strength * (P.T @ (P @ c - angles))
+            # Bracket the jerk budget before shortening the repair. Keep
+            # the original constraints and bound the number of projections.
+            for _ in range(1, _POLISH_TRIALS):
+                weight *= 2
+                target = project(weight)
+                if 0 <= target @ (E @ target) < jerk:
+                    break
+            else:
+                return None
+            stats = dict(stats, turnRepair=True)
     except (ValueError, np.linalg.LinAlgError):
         return None  # Ill-conditioned solve or dependent active constraints.
 
@@ -302,7 +342,6 @@ def _polish_blend(x, y, z, tol, layout, u, v, blend, offset, E, stats):
     if not (curvature > 0 and descent > 0):
         return None
     fraction = min(1., descent / curvature)
-    stations = np.linspace(0., 1., 2 * (_POLISH_GRID - 1) + 1)
     for _ in range(_POLISH_TRIALS):
         trial = c + fraction * delta
         if not 0 <= trial @ (E @ trial) < jerk:
