@@ -2611,6 +2611,27 @@ alternating warm pairs on one logical CPU. Peak traced memory for
 differentiation rose from 2.54 to 5.36 MiB. These timings exclude search
 and export. All 163 STEP faces and the three zebra views were unchanged.
 
+The vertex RMS minimum can sharpen a section or increase peak
+midpoint deviation. The dense stripe retry now halves the motion in
+that case, stopping at the existing resolution. The surviving trim
+still goes through every local, whole-triangle, comb and stripe check.
+
+Against `65fa341a`, this raised accepted fairings from 85 to 90 on
+the same 163 open Carrera faces. On the five changed STEP faces,
+curvature variation energy and peak rate fell at all five grids from
+72 to 427. Median reductions at 427 were 5.81% and 2.45%. Interior
+reflection RMS fell from 10.163 to 10.113 µrad/mm² across 7,494 sites
+and 180 lights. Rim RMS rose 2.39% on face 51. On a separate 52,458
+interior sites, distance RMS fell from 0.38680 to 0.38567 mm, though
+some points moved up to 0.08614 mm farther from the mesh.
+
+Coverage stayed at 88.68% of the seven selected nodes. All faces
+retained A+ individually, with no joins tested between them. The
+separate 24 Carrera and eight synthetic joins retained A+ at six
+densities. Median CPU time for fairing the 163 fixed cuts rose from
+16.03 to 18.00 seconds in four alternating warm pairs on one logical
+CPU, excluding search and export.
+
 ### Curvature checks on trimmed faces
 
 On regular spline grids, both combs now share one pass over the

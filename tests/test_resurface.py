@@ -1868,6 +1868,29 @@ def test_stripe_descent_fairs_a_peak_limited_taper_in_its_own_basis():
     assert b["cvEnergy"] < a["cvEnergy"] and b["rate"] < a["rate"]
 
 
+def test_stripe_descent_shortens_a_step_that_sharpens_a_section():
+    from loadpath import paneltrim, surfacing
+
+    # The vertex RMS minimum raises the peak section rate on this taper.
+    # Half the motion reduces both, in the original basis.
+    sheet = _tapered_crown(15., 1., cols=21, rows=7)
+    original = paneltrim._fit_region(sheet, .5, (9,), 2., "backoff", .0001, True)
+    _, base, before = original
+    _, trial, after = paneltrim._fair_region(*original, 10., .0001)
+    assert trial.fit["fairFraction"] == .5
+    np.testing.assert_array_equal(trial.sample_uv, base.sample_uv)
+    full = surfacing.Surface(2*trial.poles - base.poles, 5, 5)
+    full.sample_uv = base.sample_uv
+    overshoot = surfacing.trim_panel(full, sheet.faces)
+    peaks = [paneltrim._section_variation(f, base.sample_uv).max()
+             for f in (after, before, overshoot)]
+    assert peaks[0] < peaks[1] < peaks[2]
+    for key in ("maxDeviation", "meanDeviation", "rmsDeviation"):
+        assert trial.fit[key] < base.fit[key]
+    assert paneltrim._preserves_stripes(sheet, base.sample_uv, base._scattered[1],
+                                       before, after, bisect=True)
+
+
 def test_stripe_descent_keeps_a_curved_strip_if_a_reflection_worsens():
     from unittest.mock import patch
     from loadpath import paneltrim
