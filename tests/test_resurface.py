@@ -2255,6 +2255,37 @@ def test_panel_band_factors_match_explicit_rows_on_unequal_axes():
         np.testing.assert_array_equal(gradient, rhs)
 
 
+def test_panel_band_six_weights_with_gaps_and_changing_support():
+    from unittest.mock import patch
+    from scipy import sparse
+    from loadpath import panelfit
+
+    # Six entries need not be consecutive. Switching between the two
+    # rows moves the off-diagonals even though the entry count is fixed.
+    U = sparse.eye(2, format="csr")
+    V = sparse.csr_matrix([[1., 2., 3., 4., 5., 6., 0.],
+                           [1., 2., 0., 3., 4., 5., 6.]])
+    J = sparse.kron(U, V, format="csr")
+    # Cancel damping exactly so the packed band must follow each change.
+    K = 4 * sparse.eye(J.shape[1], format="csr")
+    E = K - np.sqrt(np.finfo(float).eps) * (J.T @ J) / J.shape[0]
+    system = panelfit._band_system((U, V), E)
+    with patch.object(sparse.linalg, "spsolve", wraps=sparse.linalg.spsolve) as fallback:
+        solve = panelfit._band_solver((2, 7))
+        excess = np.zeros(4)
+        for values in ([1, 0, 2, 0], [0, -3, 0, 4], [1, 2, 3, 4], [0]*4, [1, 0, 2, 0]):
+            excess[:] = values
+            active = J[excess != 0]
+            expected, rhs = K + active.T @ active, J.T @ excess
+            matrix, gradient = system(excess)
+            assert matrix.nnz == expected.nnz
+            np.testing.assert_array_equal(matrix.toarray(), expected.toarray())
+            np.testing.assert_array_equal(gradient, rhs)
+            np.testing.assert_allclose(expected @ solve(matrix, gradient), rhs, atol=1e-12, rtol=0)
+        if hasattr(panelfit._band_products, "py_func"):
+            fallback.assert_not_called()
+
+
 def test_panel_band_trials_reproduce_sparse_fit_without_expanding_the_grid():
     from unittest.mock import patch
     from scipy import sparse

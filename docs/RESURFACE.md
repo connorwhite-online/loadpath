@@ -597,6 +597,32 @@ with one decode (6.14 → 5.53 panels/s). The median uncached compile
 and first call of the assembly kernel alone rose from 200 to 325 ms
 over six pairs, so short runs can take longer.
 
+### Assembling the quintic band in contiguous groups
+
+A full quintic row along V contributes six consecutive weights for each
+U weight. Update those groups together in the lower triangle, keeping
+the same ray order. Check the column span first. Short or gapped rows
+still use individual indices. Gather the active products into the sparse
+matrix while checking for exact cancellations, then pack the permuted
+band directly. The memory limit and full residual check are unchanged.
+
+Against `fb361b6f` on the joined polish command, all 206 Newton matrices,
+right-hand sides and steps matched byte for byte across seven layouts.
+So did the five STEP data sections and four zebra views. Reopened
+positions and normals matched at 640 × 640 independent cell centres
+per window. The windshield p99 stayed at 0.44551 mm with 1,186 of
+409,600 rays above 0.5 mm. The wiper control still failed.
+
+In 48 alternating warm pairs on one logical CPU with one BLAS thread,
+the seven band fits went from 94.7 to 77.8 ms (median, 17.8% less,
+95% paired bootstrap interval 15.2–20.2% less). The five fit stages
+together took 334 → 317 ms. With one decode, STEP export and routine
+checks, the batch took 736 → 717 ms (interval −6.5% to +2.4%). The
+separate three-trial benchmark with one decode fell from 7.87 to 6.79
+panels/s. End-to-end speed remains uncertain. With JIT caching disabled
+and fresh compilation of the band kernels in eight alternating pairs,
+the first seven fits took 457 → 817 ms after library warmup.
+
 ### Reusing geometry on STEP readback
 
 For one unchanged STEP shell, keep the topology, part size and face

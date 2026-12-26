@@ -7,8 +7,9 @@ third derivatives damps curvature variation in the small-slope limit.
 Checked against a rippled crown, a crown with four corner peaks and
 the Carrera glass (docs/RESURFACE.md). Checked the constrained polish
 on analytic scans and on the reopened joined Carrera windows. Checked
-the factored band systems and steps against explicit sparse products and solves,
-and the reversal repair and step length on a two-span crown and the
+the factored band systems and steps against explicit sparse products
+and solves, including gapped rows and exact cancellations. Checked
+the reversal repair and step length on a two-span crown and the
 uncut Carrera roof. Checked the constrained turn correction on a
 two-span crown and the joined Carrera windshield, including reverse
 walks at intermediate station counts. Compared shared grid evaluations
@@ -161,7 +162,7 @@ def _band_products(u, v, nv, excess, gram):
     vp, vi, vv = v
     gram.fill(0.)
     gradient = np.zeros(len(gram))
-    cols = np.empty(len(gram), dtype=np.intp)
+    cols = np.empty(len(gram), dtype=np.uintp)
     basis = np.empty(len(gram))
     for k in range(len(excess)):
         if excess[k] == 0:
@@ -173,11 +174,42 @@ def _band_products(u, v, nv, excess, gram):
                 cols[count] = ui[a] * nv + vi[b]
                 basis[count] = uv[a] * vv[b]
                 count += 1
+        # A full quintic V row gives six consecutive poles per U weight.
+        # Canonical CSR is strictly ordered, so the endpoints suffice.
+        # Update complete groups with unit stride, then scatter the tail
+        # up to the diagonal. Irregular rows use the scatter throughout.
+        start, end = vp[j], vp[j + 1]
+        contiguous = end - start == 6 and vi[end - 1] - vi[start] == 5
         for a in range(count):
-            gradient[cols[a]] += basis[a] * excess[k]
-            for b in range(a + 1):
-                gram[cols[a], cols[b]] += basis[a] * basis[b]
+            row = cols[a]
+            gradient[row] += basis[a] * excess[k]
+            stop = (a + 1) // 6 * 6 if contiguous else 0
+            for b in range(0, stop, 6):
+                first = cols[b]
+                for t in range(6):
+                    gram[row, first + np.uintp(t)] += basis[a] * basis[b + t]
+            for b in range(stop, a + 1):
+                gram[row, cols[b]] += basis[a] * basis[b]
     return gradient
+
+
+@njit(cache=True)
+def _band_data(base, gram, lower, data):
+    """Gather the symmetric product into CSR while checking its support."""
+    intact = True
+    for i in range(len(data)):
+        data[i] = base[i] + gram[lower[i]]
+        if data[i] == 0:
+            intact = False
+    return intact
+
+
+@njit(cache=True)
+def _pack_band(data, source, dest, band):
+    """Overwrite the previous factorization with the permuted lower band."""
+    band.fill(0.)
+    for i in range(len(source)):
+        band[dest[i]] = data[source[i]]
 
 
 def _band_fits(n):
@@ -230,8 +262,7 @@ def _band_system(J, E):
             raise ValueError("expected one excess per training ray")
         if fast:
             gradient = _band_products(*axes, V.shape[1], excess, gram)
-            np.add(base, gram.ravel()[lower], out=scratch.data)
-            if np.count_nonzero(scratch.data) == scratch.nnz:
+            if _band_data(base, gram.ravel(), lower, scratch.data):
                 return scratch, gradient
             # Match SciPy's removal of exact cancellations for the solve.
             result = scratch.copy()
@@ -276,8 +307,7 @@ def _band_solver(shape):
             dest = (i - j + width * j)[source]
             ab = np.empty((width, n), order="F")
             previous = matrix
-        ab.fill(0.)
-        ab.ravel(order="F")[dest] = matrix.data[source]
+        _pack_band(matrix.data, source, dest, ab.ravel(order="F"))
         try:
             step = solveh_banded(ab, rhs[order], lower=True, overwrite_ab=True)[position]
         except (ValueError, np.linalg.LinAlgError):
