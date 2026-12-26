@@ -56,10 +56,19 @@ def run(stl, spec):
     far = cKDTree(fx).query(cen)[0] > 2.5 if len(fx) else np.ones(len(cen), bool)
     vol = mesh.p[:, mesh.t]
     S = spec["strength"]
+    P = mesh.p[:, mesh.t]                      # (3,4,nt)
+    a_, b_, c_ = P[:, 1]-P[:, 0], P[:, 2]-P[:, 0], P[:, 3]-P[:, 0]
+    ev = np.abs(np.einsum("ij,ij->j", a_, np.cross(b_.T, c_.T).T))/6
+    tree = cKDTree(cen)
+    avg = {}
+    for R_ in spec.get("balls", [1.0, 2.3, 4.6]):
+        nb = tree.query_ball_point(cen, R_)
+        va = np.array([(vme[i]*ev[i]).sum()/ev[i].sum() for i in nb])
+        avg[str(R_)] = {"peak": float(va.max()), "peakFar": float(va[far].max()), "SF": S/float(va.max()), "SF_far": S/float(va[far].max())}
     return {"tets": int(mesh.t.shape[1]), "peakFar": float(vme[far].max()), "p995": float(np.percentile(vme, 99.5)),
             "peakAll": float(vme.max()), "SF_far": S/float(vme[far].max()), "SF_p995": S/float(np.percentile(vme, 99.5)),
             "reaction_check": float(np.abs(K[fixed] @ u + 0).sum()) if False else None,
-            "maxDisp": float(np.abs(u).max())}
+            "maxDisp": float(np.abs(u).max()), "balls": avg, "peakAt": cen[int(np.argmax(np.where(far, vme, 0)))].tolist()}
 
 if __name__ == "__main__":
     print(json.dumps(run(sys.argv[1], json.loads(sys.argv[2]))))
