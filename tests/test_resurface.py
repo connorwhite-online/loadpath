@@ -2233,6 +2233,62 @@ def test_panel_polish_shortens_a_turn_and_protects_individual_tail_rays():
     assert np.all(after <= np.maximum(before, stats["p99"]))
 
 
+def test_panel_polish_corrects_a_blocked_step_and_keeps_the_shorter_fallback():
+    from unittest.mock import patch
+    from OCP.BRep import BRep_Tool
+    from loadpath import classa, highlight, panelfit, surfacing as sf
+
+    # Only the return walk on this crown gains an extra turn at the
+    # ordinary projection. Half the step clears it without a correction.
+    t = np.linspace(-1, 1, 25)
+    x, y = t[:, None], t[None, :]
+    shoulders = y**4 - .675*abs(y)**5
+    base = -4*(x*x + y*y) + .5*x**4 + .2*x*y*y - .001*y**3
+    s, tol = 50*t, .1
+    layout = sf.Surface(np.zeros((7, 7, 3)), 5, 5)
+    axis = panelfit._axis(s, 5, layout.uknots)
+    E = layout.energy("jerk", 100, 100)
+
+    def problem(crown, scan):
+        h = axis.inverse @ crown @ axis.inverse.T
+        _, stats = panelfit._face(s, s, scan, tol, layout, axis, axis, h, 0.)
+        return s, s, scan/tol, tol, layout, axis, axis, h/tol, 0., E, stats
+
+    crown = base + .932*shoulders
+    scan = crown + .013*(shoulders - .25*x**4)
+    args = problem(crown, scan)
+    with patch.object(highlight, "_bracket_penalty", return_value=None):
+        short, fallback = panelfit._polish_blend(*args)
+    assert fallback["projectedFraction"] == .5
+    face, fit = panelfit._polish_blend(*args)
+    assert fit["turnCorrection"] and fit["projectedFraction"] == 1.
+    assert all(fit[k] < fallback[k] for k in ("rms", "p99", "max"))
+    for n in (72, 143):
+        axes = (np.linspace(0, 1, n),)*2
+        assert highlight._regular_span_combs(classa._face_eval(face), axes, reverse=True)
+    old, new = [sf.Surface.from_geom(BRep_Tool.Surface_s(f)) for f in (short, face)]
+    a, b = [surf.poles[:, :, 2].ravel() for surf in (old, new)]
+    assert b @ (E @ b) < a @ (E @ a)
+    assert np.all(abs(new((t+1)/2, (t+1)/2)[:, :, 2] - scan)
+                  <= np.maximum(args[-1]["p99"], abs(crown - scan)) + 1e-12)
+
+    # A failed whole-panel grade or singular solve must keep the half step.
+    def reject_correction(patch, result):
+        if not result.get("turnCorrection"):
+            return patch, result
+
+    assert panelfit._polish_blend(*args, select=reject_correction)[1] == fallback
+    with patch.object(panelfit, "_correct_turns", side_effect=np.linalg.LinAlgError):
+        assert panelfit._polish_blend(*args)[1] == fallback
+
+    # This correction clears the midpoint grid but still reverses on
+    # the coarser 72-station walk. Keep the ordinary half step.
+    crown = base + .933*shoulders
+    args = problem(crown, crown + .001*shoulders - .0005*x**4)
+    _, retained = panelfit._polish_blend(*args)
+    assert retained["projectedFraction"] == .5 and "turnCorrection" not in retained
+
+
 def test_panel_polish_repairs_a_reversal_when_the_fit_direction_increases_jerk():
     from unittest.mock import patch
     from OCP.BRep import BRep_Tool

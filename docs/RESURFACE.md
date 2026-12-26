@@ -312,6 +312,51 @@ rose from 78.9 to 86.5 ms. With one decode, five STEP exports and
 routine checks, batch time went from 870 to 882 ms (+1.4%, 95% bootstrap
 interval −5.1% to +10.8% using the opposite-order pairs above).
 
+### Correcting a step blocked by a curvature turn
+
+An ordinary projection can reduce jerk and improve every training metric
+but introduce a third turn on the return walk. Halving gives up some
+of that improvement across the entire panel. When the shorter step
+passes and a trial remains, spend one of the six trials correcting the
+last rejected step. Use only the original training rays and the surface
+derivatives.
+
+Linearize the angles of the offending legs at the rejected net on the
+143-station grid and include any exposed at 72. Bound each magnitude
+by the smaller of the turn threshold and the linearized magnitude at
+the starting blend. Project the smallest displacement in the original
+fit and jerk metric subject to those bounds and the same individual
+ray limits. Require lower jerk, RMS, p99 and maximum than the shorter
+step. Check the actual combs in both directions at 143 and 72 and
+repeat the whole-face A+ grades. On failure, try the shorter step
+before falling back to the graded blend. With `fit.turnCorrection`,
+`fit.projectedFraction` describes the step before this correction.
+
+Compare the joined polish command with `87d2ef03`. Only the windshield
+changed. Its fraction rose from 0.04502 to 0.09005. The uncut panel
+failed 3 of 39 square grids and 3 of 50 crossed grids, down from 7 on
+each set. The remaining failures were at 26, 32 and 34 stations on
+both axes or with 143 on the first axis. Across the reopened faces at
+Z = 592.63 mm, walking right to left at 20 stations, the bracketed
+count fell from three to one. All four joins retained A+.
+
+| Reopened windshield | RMS mm | p99 mm | Peak mm | Rays above 0.5 mm |
+|---|---:|---:|---:|---:|
+| 50,000 random | 0.20809 → 0.20608 | 0.44844 → 0.44732 | 0.68752 → 0.68761 | 170 → 166 |
+| 7,008 staggered | 0.20814 → 0.20612 | 0.46387 → 0.46322 | 0.61580 → 0.61165 | 25 → 24 |
+| 640 × 640 cell centres | 0.20772 → 0.20570 | 0.44619 → 0.44550 | 0.68940 → 0.68948 | 1,228 → 1,186 |
+
+Integrated squared jerk fell 1.07%. Across the same 48 lights, edge
+peak variation fell from 163.09 to 155.42 µrad/mm² and field RMS from
+5.615 to 5.588 µrad/mm². The wiper control still failed. All five
+unpolished windows retained identical STEP geometry.
+
+On one logical CPU, the windshield projection and comb checks alone
+rose from 32.2 to 45.0 ms (48 alternating warm pairs). Including mesh
+decode, all five panels, STEP export and routine checks, median wall
+time rose from 816 to 830 ms (24 pairs, +1.8%, 95% bootstrap interval
+−3.3% to +8.8% with opposite-order pairs resampled together).
+
 ### Reusing the band solver's sparse matrix
 
 During band fitting, the rays outside the band change at each Newton
