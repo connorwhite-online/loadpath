@@ -608,6 +608,13 @@ def test_polynomial_comb_grid_preserves_endpoints_and_pole_limits():
         np.testing.assert_array_equal(ends[0], grid[[0, -1]].swapaxes(0, 1))
         np.testing.assert_array_equal(ends[1], grid[:, [0, -1]])
 
+        light, ends, open_combs = C._screen_grid(e, u, v, combs_only=True)
+        assert ends is None and set(light) == {(1, 0), (0, 1), (2, 0), (0, 2)}
+        if collapsed:
+            assert open_combs is None
+        else:
+            np.testing.assert_array_equal(open_combs, combs)
+
     # A partial rectangle ending on a knot needs the original one-sided
     # basis. Form and reference callbacks also consume every position.
     for last, need in ((.5, False), (1., True)):

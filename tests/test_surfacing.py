@@ -1919,6 +1919,40 @@ def test_panel_grid_light_sweep_catches_a_turn_between_square_grid_sections():
         assert not highlight._regular_span_combs(ev, grid, reverse=True)
 
 
+def test_crossed_reverse_penalty_reuses_only_matching_uniform_rows():
+    from loadpath import classa, highlight
+
+    # Only three central sections need bracketing on the return walk.
+    # Their turns (5, 9, 13) confirm at 10 and 13 for the two interior legs.
+    x, y = np.meshgrid([0., 10., 30., 50., 70., 90., 100.], np.arange(6)*20., indexing="ij")
+    z = np.outer([-3, 4, -1, 1, 0, 3, 4], [0., .8, 1.2, 1.2, .8, 0.])
+    u, v = np.linspace(0, 1, 22), np.array([0., .25, .49, .5, .51, .9, 1.])
+    span = 100., 100.
+    unit = np.radians(classa.KINK_DEG)*np.sqrt(len(v))
+    for axis, (xyz, axes) in enumerate([((x, y, z), (u, v)), ((y.T, x.T, z.T), (v, u))]):
+        # Exercise the uniform basis and one just outside an exact match.
+        knots = S._flat_knots(7, 5, False)
+        if axis:
+            knots[6] = np.nextafter(knots[6], 1.)
+        surface = S.Surface(np.stack(xyz, axis=-1), 5, 5, vknots=knots if axis else None)
+        e = classa._BSplineFace.from_surface(surface, cache_grid=True)
+        assert highlight._regular_span_combs(e, axes)
+        assert not highlight._regular_span_combs(e, axes, reverse=True)
+        h = surface.poles[:, :, 2] - surface.poles[0, 0, 2]
+        tables = highlight._axes(h.shape, span, axes, None, knots=(surface.uknots, surface.vknots))
+        along = [a[::-1] for a in tables[axis][:3]]
+        rows, angles = [], []
+        for r in (2, 3, 4):
+            across = [a[r] for a in tables[1-axis][:2]]
+            for i, j in ((5, 10), (9, 13)):
+                angle, row = highlight._turn_leg(h.T if axis else h, along, across, span[axis], i, j)
+                rows.append((row.T if axis else row).ravel()/unit)
+                angles.append(angle/unit)
+        actual, values = highlight._bracket_penalty(surface, span, axes, np.eye(z.size), evaluator=e)
+        np.testing.assert_array_equal(actual, rows)
+        np.testing.assert_array_equal(values, angles)
+
+
 def test_turn_leg_includes_arc_and_cross_slope_derivatives():
     from loadpath import highlight
 

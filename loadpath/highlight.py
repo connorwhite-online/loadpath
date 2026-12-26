@@ -1685,11 +1685,16 @@ def _turn_leg(z, along, across, length, i, j):
     return change*arc, (dk(i)-dk(j))*arc + change*d_arc
 
 
-def _bracket_penalty(whole, span, axes, transform):
-    """Penalize extra curvature turns revealed by bracketing a reversal."""
+def _bracket_penalty(whole, span, axes, transform, *, evaluator=None):
+    """Penalize extra curvature turns revealed by bracketing a reversal.
+
+    A shared evaluator must already hold the current net of whole.
+    """
     from . import classa
 
-    _, _, combs = classa._screen_grid(classa._BSplineFace.from_surface(whole), *axes)
+    if evaluator is None:
+        evaluator = classa._BSplineFace.from_surface(whole)
+    _, _, combs = classa._screen_grid(evaluator, *axes, combs_only=True)
     if combs is None:
         return
     heights = whole.poles[:, :, 2]
@@ -1717,7 +1722,12 @@ def _bracket_penalty(whole, span, axes, transform):
                 if len(turns) <= limit or len(classa._open_turns(k, d, eps)) > limit:
                     continue
                 if tables is None:
-                    tables = _axes(z.shape, span, axes, None, knots=(whole.uknots, whole.vknots))
+                    # Reuse the cached uniform quintic rows only for an
+                    # exact knot match. A displaced seam changes the jet.
+                    knots = whole.uknots, whole.vknots
+                    if all(np.array_equal(t, S._flat_knots(n, 5, False)) for t, n in zip(knots, z.shape)):
+                        knots = None
+                    tables = _axes(z.shape, span, axes, None, knots=knots)
                 along = [a[::step] for a in tables[axis][:3]]
                 across = [a[r] for a in tables[1-axis][:2]]
                 # Include both sides of a ripple. Leave the final leg
@@ -1742,7 +1752,7 @@ def _regular_span_combs(evaluator, axes, *, reverse=False):
     """Check complete open sections with the actual UV length of each interval."""
     from . import classa
 
-    _, _, combs = classa._screen_grid(evaluator, *axes)
+    _, _, combs = classa._screen_grid(evaluator, *axes, combs_only=True)
     if combs is None:
         return False
     eps = np.radians(classa.KINK_DEG)

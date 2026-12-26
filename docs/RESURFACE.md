@@ -451,6 +451,32 @@ checks, batch wall time rose from 901 to 937 ms (4.0% more, 95% bootstrap
 interval 0.4–7.1% resampling adjacent pairs of opposite order together
 within each of two runs).
 
+### Reusing spline rows during turn correction
+
+The polish trials share a clamped polynomial basis. Keep its bounded
+row cache through the turn correction, resetting the local origin and
+poles at each step. For the angle gradients, use the cached uniform
+quintic basis only when both knot vectors match exactly. The open walks
+can skip closure positions and reject singular grids directly. Full
+grades still check closure and handle collapsed poles.
+
+Against `52c30404`, the joined polish command gave identical derivatives
+for both combs at all 248,223 windshield trial sites across 71 grids.
+All 74 penalty rows and angles matched. The five STEP data sections,
+zebras and deviation maps matched byte for byte. On reopening, positions
+and normals matched at 640 × 640 independent cell centres per window.
+No windshield walk exceeded the turn limit in the 270,336 checks above.
+The hood with wipers still failed the distance check.
+
+In 48 alternating warm pairs on one logical CPU, median windshield
+projection time including combs fell from 74.2 to 63.5 ms (46 pairs
+faster, 95% bootstrap interval 11.1–17.8% less time). The full fit
+took 183.7 → 180.1 ms. Five windows with one decode, export and routine
+checks took 735 → 727 ms. Both wider intervals included zero change
+(−7.5% to +2.1% and −4.4% to +2.3%, respectively, resampling adjacent
+opposite-order pairs within each run). The separate three-run benchmark
+with one decode slowed from 6.20 to 5.26 panels/s.
+
 ### Reusing the band solver's sparse matrix
 
 During band fitting, the rays outside the band change at each Newton

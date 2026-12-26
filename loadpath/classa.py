@@ -1366,8 +1366,12 @@ def _regular_comb_grid(u, v, uu, vv, du2, dv2, confusion2, singular, rates=None)
     return (su, ku), (sv, kv)
 
 
-def _screen_grid(e, us, vs, *, need_positions=False):
-    """Two curvature combs on a spline grid, with positions for closure."""
+def _screen_grid(e, us, vs, *, need_positions=False, combs_only=False):
+    """Two curvature combs on a spline grid, with positions for closure.
+
+    Open graph screens reject singular grids outright. They can skip
+    both the closure positions and the mixed partial for pole limits.
+    """
     from OCP.Precision import Precision
     from .surfacing import _BASIS_CACHE_MAX_ENTRY
 
@@ -1379,6 +1383,12 @@ def _screen_grid(e, us, vs, *, need_positions=False):
     if direct:
         X, Bv = e._tensor_factors(us, vs, 2, _BASIS_CACHE_MAX_ENTRY)
         D = {(a, b): (Bv[b] @ X[a]).reshape(-1, 3) for a, b in ((1, 0), (0, 1), (2, 0), (0, 2))}
+    else:
+        D = e.grid_derivs(us, vs, order=2)
+    combs = _regular_comb_grid(D[1, 0], D[0, 1], D[2, 0], D[0, 2],
+                               (us[-1]-us[0])**2, (vs[-1]-vs[0])**2,
+                               Precision.Confusion_s()**2, SINGULAR)
+    if direct and not combs_only:
         # Keep the full V contraction for each of the two U ends. At a
         # clamped V end the basis selects a single column of X exactly.
         # Shortening a general V product can round differently at G0.
@@ -1388,14 +1398,9 @@ def _screen_grid(e, us, vs, *, need_positions=False):
                     X[0][:, [0, -1]] + e.origin)
         else:
             D[0, 0] = (V @ X[0]).reshape(-1, 3) + e.origin
-    else:
-        D = e.grid_derivs(us, vs, order=2)
-    combs = _regular_comb_grid(D[1, 0], D[0, 1], D[2, 0], D[0, 2],
-                               (us[-1]-us[0])**2, (vs[-1]-vs[0])**2,
-                               Precision.Confusion_s()**2, SINGULAR)
-    if direct and combs is None:
-        # The general frame needs the mixed partial at collapsed poles.
-        D[1, 1] = (Bv[1] @ X[1]).reshape(-1, 3)
+        if combs is None:
+            # The general frame needs the mixed partial at collapsed poles.
+            D[1, 1] = (Bv[1] @ X[1]).reshape(-1, 3)
     return D, ends, combs
 
 

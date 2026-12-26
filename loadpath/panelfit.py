@@ -11,7 +11,8 @@ the factored band systems and steps against explicit sparse products and solves,
 and the reversal repair and step length on a two-span crown and the
 uncut Carrera roof. Checked the constrained turn correction on a
 two-span crown and the joined Carrera windshield, including reverse
-walks at intermediate station counts. Compared the
+walks at intermediate station counts. Compared shared grid evaluations
+with fresh combs and penalty rows at every windshield trial. Compared the
 polynomial trial screens with fresh OpenCascade faces on the same nets.
 """
 from functools import partial
@@ -363,21 +364,22 @@ def _repair_fraction(minimum, error, change, angles, rotation):
     return fraction
 
 
-def _correct_turns(surface_at, span, stations, tol, start, blocked, fallback, heights, evaluate, row, modes):
+def _correct_turns(surface_at, span, stations, tol, start, blocked, fallback,
+                   heights, evaluate, row, modes, ev):
     """Nearest net to a rejected step in the same fit and jerk metric.
 
     At each bracketed leg, constrain the linearized angle to the smaller
     of the turn threshold and its magnitude at the starting blend. Keep
     the same objective and constraints when adding coarse turn witnesses.
     """
-    from . import classa, highlight
+    from . import highlight
     from .panel import _GRADE_GRIDS
 
     transform = tol * np.eye(start.size)
     rows, targets = [], []
 
-    def include(surface, axes, point, sections):
-        penalty = highlight._bracket_penalty(surface, span, axes, transform)
+    def include(axes, point, sections):
+        penalty = highlight._bracket_penalty(surface, span, axes, transform, evaluator=ev)
         if penalty is None:
             return
         P, a = penalty
@@ -402,17 +404,20 @@ def _correct_turns(surface_at, span, stations, tol, start, blocked, fallback, he
         shift, _ = sf._project_heights(np.zeros_like(blocked), rhs, 1., values, constraint, modes)
         return blocked + shift
 
+    # The trial evaluator already holds basis rows for the dense walk.
+    # Reset its local origin and poles whenever the trial changes.
     surface = surface_at(blocked)
-    include(surface, (stations, stations), blocked, len(stations))
+    ev._replace_polynomial_poles(surface.poles)
+    include((stations, stations), blocked, len(stations))
     if not rows:
         return None
-    include(surface, (stations[::2], stations[::2]), blocked, len(stations[::2]))
+    include((stations[::2], stations[::2]), blocked, len(stations[::2]))
     point = project()
 
     # A dense walk can step past a different pair of extrema than a
     # coarse walk. Add witnesses once, within this correction trial.
     surface = surface_at(point)
-    ev = classa._BSplineFace.from_surface(surface, cache_grid=True)
+    ev._replace_polynomial_poles(surface.poles)
     low, high = _GRADE_GRIDS
     walks = [(np.linspace(0., 1., n),)*2 for n in range(low, high + 1)]
     failed = [axes for axes in walks if not highlight._regular_span_combs(ev, axes, reverse=True)]
@@ -427,7 +432,7 @@ def _correct_turns(surface_at, span, stations, tol, start, blocked, fallback, he
             # transverse axis supplies sections, never a derivative leg.
             across = np.union1d(t, stations)
             for grid in ((t, across), (across, t)):
-                include(surface, grid, point, len(across))
+                include(grid, point, len(across))
                 extra.append(grid)
         if len(rows) > count:
             refined = project()
@@ -579,7 +584,7 @@ def _polish_blend(x, y, z, tol, layout, u, v, blend, offset, E, stats, *,
 
         try:
             p = _correct_turns(surface_at, (np.ptp(x), np.ptp(y)), stations, tol, c, blocked, poles,
-                               z.ravel() / limit, evaluate, row, modes)
+                               z.ravel() / limit, evaluate, row, modes, evaluator)
         except (ValueError, np.linalg.LinAlgError):
             p = None
         if p is not None and 0 <= p @ (E @ p) < energy:
