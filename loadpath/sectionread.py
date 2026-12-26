@@ -25,6 +25,15 @@ counts (the same annex, 5-A.4.1.2). Extrapolated too, the shear a clamp puts
 round the foot of a pushed boss, which balances to nothing across it, read as
 a load on the layer bond.
 
+Only near a load is this read. The traction there is the applied one, and
+known. Within the band of a support it is not: the check holds a face rigid,
+which also stops the part narrowing under its own pull, and that squeeze has a
+mean and a slope through the thickness as real bending does (a flat-printed
+bar, bonded rigidly at its end, read half its bending stress as tension on the
+layer bonds, where beam theory has none). So a support's band stays left out
+whole, and a root is read at that band's edge: a tip-loaded beam of length L
+reads (1 - band / L) of its root bending, 0.95 at 60 mm and a 3 mm band.
+
 So a node in the band is read as the linear part of the stress along the
 inward normal, fitted over a core of the material's own averaging radius, by
 least squares (ASME's two integrals are the same fit). The read is made
@@ -61,7 +70,8 @@ class SectionRead:
     spacing, `short` the radius stress is averaged over and `reach` the long
     reading's length (reading.Wide), when there is one. `has` marks the nodes
     read; the rest of `idx` (inside the part, where a linear stress is below
-    one of its ends) stay left out."""
+    one of its ends) stay left out.
+    The callers leave a support's band out of `idx` (above)."""
 
     def __init__(self, pts, idx, samples, w, cell: float, short: float, reach: float | None = None,
                  frames: Frames | None = None):
@@ -79,7 +89,8 @@ class SectionRead:
         # read, over the long length and over the short
         empty = sp.csr_matrix((0, len(samples)))
         self.mean, self.linear, self.linear_short = empty, empty, empty
-        self.inplane = np.zeros((0, 6, 6))             # keeps a tensor's part in the surface
+        # per node, the part of the linear stress that lies in the surface (6, 6)
+        self.inplane = np.zeros((0, 6, 6))
         if not len(idx) or not len(samples):
             return
         fr = frames if frames is not None else Frames(samples, w, cell, 2.0 * cell)
@@ -96,9 +107,9 @@ class SectionRead:
         if not parts:
             return
         kept = np.concatenate(kept)
+        self.nodes = idx[kept]
         self.mean, self.linear, self.linear_short = (sp.vstack(p).tocsr()[kept] for p in zip(*parts))
         self.inplane = _inplane(normal[kept])
-        self.nodes = idx[kept]
         self.thickness = depth[kept]
         self.has[self.nodes] = True
 

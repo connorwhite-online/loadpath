@@ -171,7 +171,7 @@ def stress_preview(doc, base_dir=None, study=None, graph=None, cells=PREVIEW_CEL
     from .fem import HexMesh
     from .fields import FieldGraph, load_study
     from .fem import von_mises
-    from .verify import STRESS_ALLOWANCE, _BandSection, nodal_stress, nodal_von_mises
+    from .verify import STRESS_ALLOWANCE, _BandSection, _contact_near, nodal_stress, nodal_von_mises
 
     t0 = time.time()
     timing = {}
@@ -291,7 +291,7 @@ def stress_preview(doc, base_dir=None, study=None, graph=None, cells=PREVIEW_CEL
         contact = bc.support_nodes | bc.case_load_nodes[ci]
         near = cKDTree(hm.node_xyz[contact]).query(hm.node_xyz, k=1, distance_upper_bound=band)[0] < np.inf
         # in the band the contact's peak is left out and the section is read (sectionread.py), as verify does
-        section = _BandSection(hm, None, pitch, np.nonzero(near)[0], None)
+        section = _BandSection(hm, None, pitch, near, _contact_near(hm, bc.support_nodes, band), None)
         body = ~near | section.has
         vm = np.max([von_mises(section.put(s, s, near)) for s in (nodal_stress(stiff, disp[i], mat.E) for i in idx)],
                     axis=0)

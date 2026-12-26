@@ -267,9 +267,9 @@ class _BandLines:
     the stress's own change, not the lines'). A design still grey has no
     surface to start one from, and reads as before."""
 
-    def __init__(self, mesh, avg, near):
+    def __init__(self, mesh, avg, near, held):
         self.mesh, self.avg = mesh, avg
-        self.band = np.flatnonzero(near)
+        self.band = np.flatnonzero(near & ~held)
         self.placed = -_SECTION_EVERY
         self.read = self.solid = None
 
@@ -415,7 +415,7 @@ def _constrained_run(domain: Domain, nu: float, opts: SimpOptions, limits: Limit
     # cases (MBB, bell crank, hook, motor mount, wrist yoke at 15k cells),
     # the corners 1.2-2x.
     bond = limits.bond if limits.stress is not None else None
-    avg = None
+    avg = lines = None
     if limits.stress is not None and limits.radius:
         # read at the nodes the checks read: outside the contact band (or, with
         # no band, off the cells the loads and supports touch)
@@ -428,7 +428,9 @@ def _constrained_run(domain: Domain, nu: float, opts: SimpOptions, limits: Limit
             readable[mesh.enode[contact].ravel()] = False
         avg = _Averaged(mesh, nu, float(limits.radius), readable)
         # inside the band the contact's peak is left out, not the section's stress (sectionread.py)
-        lines = _BandLines(mesh, avg, near) if pt_counted is not None and avg.wall is None else None
+        if pt_counted is not None and avg.wall is None:
+            at_support = cKDTree(xyz[domain.support_nodes]).query(xyz, distance_upper_bound=float(limits.contact_band))
+            lines = _BandLines(mesh, avg, near, at_support[0] < np.inf)
     if bond is not None:
         bond_ratio = float(bond[0])
         bond_m, bond_q = _bond_form(bond[1])

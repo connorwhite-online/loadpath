@@ -336,9 +336,10 @@ class _MaterialAverage:
 class _BandSection:
     """The section's own stress at the surface nodes of `band` (indices), on a
     voxel or cut-cell grid (sectionread.SectionRead over the cells' centres).
-    `has`: the nodes it reads."""
+    `near`: the nodes in a contact's band, bool; `held`: those in a support's,
+    which stay left out. `has`: the nodes it reads."""
 
-    def __init__(self, hm, fill, pitch: float, band, radius, reach=None):
+    def __init__(self, hm, fill, pitch: float, near, held, radius, reach=None):
         import scipy.sparse as sp
 
         from .sectionread import SectionRead
@@ -348,8 +349,8 @@ class _BandSection:
         cells = hm.enode[live]
         self.centre = sp.csr_matrix((np.full(cells.size, 0.125), (np.repeat(np.arange(len(live)), 8), cells.ravel())),
                                     shape=(len(live), hm.n_nodes))
-        self.read = SectionRead(hm.node_xyz, band, hm.node_xyz[cells].mean(axis=1), f[live] * pitch ** 3, pitch,
-                                radius or 0.0, reach)
+        self.read = SectionRead(hm.node_xyz, np.flatnonzero(near & ~held), hm.node_xyz[cells].mean(axis=1),
+                                f[live] * pitch ** 3, pitch, radius or 0.0, reach)
         self.has = self.read.has
 
     def put(self, reading, sig, counted):
@@ -2024,7 +2025,8 @@ def interlayer_readings(study: Study, mesh, builds, max_cells: int = 60_000, min
 
         def average(sig):
             return sig
-    section = _BandSection(hm, g.fill, g.pitch, np.nonzero(np.any(nears, axis=0))[0], radius)
+    section = _BandSection(hm, g.fill, g.pitch, np.any(nears, axis=0), _contact_near(hm, bc.support_nodes, g.band),
+                           radius)
     bodies = [~near | section.has for near in nears]
 
     def read(stiff, u, near):
@@ -2609,7 +2611,7 @@ def _verify_part(study: Study, mesh, max_cells: int = 60_000, min_pitch: float |
             banded = banded & ~bc.case_ring_nodes[ci]
         contacts.append(support_nodes | banded)
         nears.append(_contact_near(hm, contacts[-1], band, on_edge))
-    section = _BandSection(hm, fill, pitch, np.nonzero(np.any(nears, axis=0))[0], radius, reach)
+    section = _BandSection(hm, fill, pitch, np.any(nears, axis=0), _contact_near(hm, support_nodes, band), radius, reach)
 
     # The buckling check (below) needs the stress solve only for a force of
     # unknown direction (its worst direction): otherwise it runs on a
