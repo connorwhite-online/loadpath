@@ -2374,6 +2374,25 @@ cuts took 84.48 vs 93.36 CPU seconds (medians, +10.5%). The 35
 eligible cuts took 8.44 vs 17.34 seconds. These times exclude
 search, STEP export and readback.
 
+Five candidate grids can cycle through twenty jerk products, evicting
+each other from a sixteen-entry cache. Keep the unscaled products by
+total size instead, up to 32 MiB and 112 entries. Each fit still
+applies its own physical lengths and weights.
+
+Against `c09324f1`, replaying all 416 dense energy matrices in cut
+order took 71.9 vs 12.6 ms of CPU time (medians of 16 warm pairs).
+The first pass built 72 products instead of 1,100. A repeat built
+none. Peak retained matrix data rose from 1.18 to 3.27 MiB. On
+three larger grids that already fit, 30 assemblies took 3.79 vs
+4.00 ms. All matrices matched exactly.
+
+Fairing the 163 fixed cuts took 13.86 vs 13.29 CPU seconds on this
+machine (six warm pairs, faster in four). The 35 dense retries took
+2.91 vs 2.69 seconds, faster in all six. Both full searches kept
+the same 76 improvements. The STEP files matched except for the
+export time, with identical zebra views and derivatives through
+third order at 300,321 interior sites.
+
 ### Curvature checks on trimmed faces
 
 On regular spline grids, both combs now share one pass over the

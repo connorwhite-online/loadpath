@@ -36,7 +36,9 @@ does:
 - `fit_scattered_panel`: the quintic height fit for unstructured points,
   checked on a rotated quadratic and Porsche roof and glass vertices.
   The extra trim energy for dense refits is checked on a polynomial
-  graph and the disjoint Carrera trims.
+  graph and the disjoint Carrera trims. Reuse of uniform energy
+  terms is checked against fresh products on mixed-size grids and
+  all 163 disjoint Carrera cuts through STEP export.
   `scattered_refinements` trades some fairness for lower peak error,
   checked on tilted and peak-limited panels.
   `trim_panel` restores the projected rim and openings, checked on a
@@ -103,7 +105,7 @@ OpenCascade bindings (`pip install "loadpath[step]"`).
 """
 from __future__ import annotations
 
-from collections import OrderedDict
+from collections import OrderedDict, namedtuple
 from functools import lru_cache
 from threading import Lock
 
@@ -341,12 +343,55 @@ def _gram(n, degree, periodic, a, b, knots=None):
 _ENERGY = {"bending": (1.0, 0.0), "jerk": (0.0, 1.0)}
 
 
-@lru_cache(maxsize=16)
-def _uniform_energy_term(nu, nv, udeg, vdeg, up, vp, a, b):
-    """Unit-domain Gram product shared across panels of different lengths.
-    The caller applies physical weights to a fresh sum before balancing."""
-    U, V = _gram(nu, udeg, up, a, a), _gram(nv, vdeg, vp, b, b)
-    return np.kron(U.toarray(), V.toarray())
+class _UniformEnergyTerms:
+    """Keep unweighted Gram products until their combined size fills the cache.
+
+    A dense refit can revisit more than sixteen terms across a few small
+    grids. Allow three bending and four jerk terms per layout, still within
+    the original storage budget of sixteen full-sized matrices.
+    """
+
+    _Info = namedtuple("CacheInfo", "hits misses maxsize currsize")
+    _layouts = 16
+    _max_terms = _layouts * (3 + 4)
+
+    def __init__(self):
+        self._lock = Lock()
+        self.cache_clear()
+
+    def cache_clear(self):
+        with self._lock:
+            self._terms = OrderedDict()
+            self._hits = self._misses = self._bytes = 0
+
+    def cache_info(self):
+        with self._lock:
+            return self._Info(self._hits, self._misses, self._max_terms, len(self._terms))
+
+    def __call__(self, nu, nv, udeg, vdeg, up, vp, a, b):
+        key = nu, nv, udeg, vdeg, up, vp, a, b
+        with self._lock:
+            if key in self._terms:
+                self._hits += 1
+                self._terms.move_to_end(key)
+                return self._terms[key]
+            self._misses += 1
+
+        # Form the product outside the lock. Concurrent fits can share
+        # the first result, each applying its own physical weights.
+        U, V = _gram(nu, udeg, up, a, a), _gram(nv, vdeg, vp, b, b)
+        term = np.kron(U.toarray(), V.toarray())
+        with self._lock:
+            if key not in self._terms:
+                self._terms[key] = term
+                self._bytes += term.nbytes
+            self._terms.move_to_end(key)
+            while len(self._terms) > self._max_terms or self._bytes > self._layouts * _BASIS_CACHE_MAX_ENTRY:
+                self._bytes -= self._terms.popitem(last=False)[1].nbytes
+            return self._terms[key]
+
+
+_uniform_energy_term = _UniformEnergyTerms()
 
 
 def _energy(nu, nv, udeg, vdeg, up, vp, energy="bending", su=1.0, sv=1.0, *, dense=False, knots=(None, None)):

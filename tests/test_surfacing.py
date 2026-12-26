@@ -418,6 +418,40 @@ def test_panel_energy_reuses_only_small_uniform_terms_before_scaling():
     assert S._uniform_energy_term.cache_info() == info
 
 
+def test_panel_energy_reuses_strip_and_square_grids_within_one_byte_budget():
+    from unittest.mock import patch
+
+    cache = S._uniform_energy_term
+    cache.cache_clear()
+    # Dense retries alternate strip directions and trade a row for a
+    # column. Larger grids should still fit beside those twenty terms.
+    layouts = [(16, 6), (6, 16), (11, 9), (9, 11), (10, 10), (14, 14), (14, 15), (15, 14)]
+    for nu, nv in layouts:
+        S._energy(nu, nv, 5, 5, False, False, "jerk", dense=True)
+    for nu, nv in layouts:
+        args = (nu, nv, 5, 5, False, False, "jerk", 140., 25.)
+        actual = S._energy(*args, dense=True)
+        with patch.object(S, "_BASIS_CACHE_MAX_ENTRY", 0):
+            np.testing.assert_array_equal(actual, S._energy(*args, dense=True))
+    info = cache.cache_info()
+    assert info.hits == info.misses == 4 * len(layouts)
+
+    # At full size only sixteen products fit. Touch the first grid
+    # again so the second, least recently used grid must go.
+    cache.cache_clear()
+    with patch.object(S, "_BASIS_CACHE_MAX_ENTRY", 60**2 * np.dtype(float).itemsize):
+        def energy(nu):
+            S._energy(nu, 60 // nu, 3, 3, False, False, "jerk", dense=True)
+
+        for nu in (4, 5, 6, 10, 4, 12, 4):
+            energy(nu)
+        assert cache.cache_info().currsize == 16
+        assert cache.cache_info().hits == 8
+        energy(5)
+        assert cache.cache_info().misses == 24
+    cache.cache_clear()
+
+
 def test_trim_jerk_uses_physical_areas_and_mixed_derivatives():
     from unittest.mock import patch
 
