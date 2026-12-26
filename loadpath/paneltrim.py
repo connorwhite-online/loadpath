@@ -10,6 +10,8 @@ is checked on cosine, off-centre polynomial, perforated and double
 crowns and the disjoint Carrera trims. Facet-guided splitting is
 checked on tapered crowns and against the reopened Carrera rear glass.
 A crown with a ripple between rows checks the edge-midpoint screen.
+Screening local errors before the combs reproduced the original
+fits and STEP geometry on all 163 disjoint Carrera cuts.
 Reusing face evaluators during fairing is checked against fresh
 curvature reports on perforated sheets and the disjoint Carrera cuts.
 Trying the last failed grid first is checked against fresh screens
@@ -853,8 +855,8 @@ def _fair_region(panel, surface, face, max_normal_deg, triangle_precision):
             if not _front_reflections(ev, uv, view):
                 return None
         trim, loops = surfacing._trim_panel_with_loops(trial, panel.faces)
-        if not _regular_trim(trim, nested_comb=True, loops=loops) or not _fairer_trim(face, trim, reference):
-            return None
+        # Reject local regressions before sampling the comb grids and
+        # finding exact bounding boxes for the dimensional comparison.
         if strict or bisected in layout:
             # A fit can improve the two combs while sharpening an
             # oblique section near the rim. Leave triangle centres out.
@@ -883,8 +885,13 @@ def _fair_region(panel, surface, face, max_normal_deg, triangle_precision):
             def upper(f):
                 return panelerror.triangle_peak(f, points, panel.faces, uv, triangle_precision/2)["upper"]
 
-            if upper(trim) > min(upper(face), fit["maxDeviationLimit"] - triangle_precision/2):
+            bound = upper(trim)
+            if "upper" not in reference:
+                reference["upper"] = upper(face)
+            if bound > min(reference["upper"], fit["maxDeviationLimit"] - triangle_precision/2):
                 return None
+        if not _regular_trim(trim, nested_comb=True, loops=loops) or not _fairer_trim(face, trim, reference):
+            return None
 
         trial.fit = dict(fit, poles=list(poles.shape[:2]), rmsDeviation=error, meanDeviation=float(d.mean()),
                          maxDeviation=float(d.max()), fairFraction=fraction)

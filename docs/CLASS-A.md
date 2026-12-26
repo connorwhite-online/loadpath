@@ -2327,6 +2327,20 @@ CPU seconds (medians of six warm pairs on one logical CPU). All
 163 fixed cuts took 84.81 vs 83.89 seconds across two warm pairs.
 The difference on the full set is within run-to-run variation.
 
+On a fixed cut the original triangle bound is the same for every
+trial. Compute it once if needed. Check oblique sections and each
+trial's own triangle bound before sampling the combs. On the same
+163 cuts against `31f4dc65`, this reduced comb evaluations from
+1,107 to 894 and exact size calculations from 179 to 155. It
+increased section measurements from 56 to 100 and triangle bound
+evaluations from 166 to 228.
+
+Fairing alone took 92.33 vs 85.01 CPU seconds (medians of four warm
+pairs on one logical CPU, alternating order by cut and pass). These
+times exclude the search, STEP export and readback. Both searches
+kept the same 75 improvements. The STEP data and three zebra views
+matched exactly.
+
 ### Curvature checks on trimmed faces
 
 On regular spline grids, both combs now share one pass over the

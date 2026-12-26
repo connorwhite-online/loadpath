@@ -1397,7 +1397,7 @@ def test_fairing_retries_two_spans_with_facet_normals():
 
 def test_fairing_rejects_a_sharper_ripple_between_rows():
     from unittest.mock import patch
-    from loadpath import paneltrim
+    from loadpath import panelerror, paneltrim
 
     # Both vertex and comb peaks fall, but the peak oblique curvature
     # rate rises between the rows of this tapered cosine.
@@ -1405,8 +1405,16 @@ def test_fairing_rejects_a_sharper_ripple_between_rows():
     sheet.vertices[:, 2] = -50*u*u - 15*v*v + 3*u*u*v - 6*u**4 + 4*np.cos(1.5*np.pi*u)*(1 - v*v)
     original = paneltrim._fit_region(sheet, .5, (7,), 2., "backoff", .0001, True)
     mid = original[1].sample_uv[sheet.edges_unique].mean(axis=1)
-    with patch.object(paneltrim, "_section_variation", wraps=paneltrim._section_variation) as measure:
+    with (patch.object(paneltrim, "_section_variation", wraps=paneltrim._section_variation) as measure,
+          patch.object(panelerror, "triangle_peak", wraps=panelerror.triangle_peak) as bound,
+          patch.object(paneltrim, "_regular_trim", wraps=paneltrim._regular_trim) as screen):
         assert paneltrim._fair_region(*original, 10., .0001)[1] is original[1]
+    # The trials that survive the section checks worsen the triangle
+    # bound. Only the original bound can be shared across those trials.
+    faces = [args[0] for args, _ in bound.call_args_list]
+    assert sum(f is original[2] for f in faces) == 1
+    assert len({id(f) for f in faces}) == len(faces) >= 3
+    screen.assert_not_called()
     peaks = [paneltrim._section_variation(f, sites).max() for (f, sites), _ in measure.call_args_list
              if np.array_equal(sites, mid)]
     assert len(peaks) >= 2 and peaks[1] > peaks[0]
