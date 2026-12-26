@@ -169,3 +169,28 @@ everything else equal). Prediction: if the cap is the cause, the delivered part 
 this part (a landscape effect: the thin, tall hook has stress concentrations the p-norm constraint chases by adding
 volume) and the cap is not the explanation. Between 36 and 45 g: inconclusive, say so.
 Round 2 is judged on R (3 of 4 right) once the arm and mount are in; R is already 0 of 2.
+
+## Re-score under the corrected stress reading (2026-12-26, PR 117 + 118 on main)
+
+Method: each run's best part re-read with the tet cross-check of the tree the runs used (7776f04) and of main
+(after #117 and #118), same mesh, same contact band. The raw cross-check reproduces the run's recorded safety factor
+for the crank, beam and arm link; for the bracket the run's number also applies the layer-bond strength, which the raw call
+does not, so the bracket's new safety factor is estimated as recorded x (new/old peak ratio). The bond *range*
+of #118 is not in that estimate (the voxel `loadpath verify` reads no uncertain flag on either bracket part).
+Only the optimizer's own reading stays old (it does not read bending beside supports).
+
+| run | mass g | SF before | SF after | verdict |
+|---|---|---|---|---|
+| wall-bracket strength first | 30.1 | 2.63 | 2.63 | unchanged, still passes 2.5 |
+| wall-bracket stiffness first | 38.9-39.0 | 3.09-3.12 | 3.05-3.12 | unchanged |
+| mbb-beam strength first | 10.4 | 1.50 | 1.22 | now FAILS the 1.5 target |
+| mbb-beam stiffness first | 11.4-11.5 | 1.54-1.57 | 1.38-1.47 | now fails on 2 of 3 seeds |
+| bell-crank, both arms | 22.0 / 22.5-22.8 | 3.14-4.19 | same | unchanged |
+| arm-link-cast, both arms | 63.0 / 66.8 | 22.2 | 22.2 | unchanged |
+
+Which comparisons stand: the bracket (the headline) stands, because neither part's governing reading changed; the
+crank and arm link stand as ties. The beam does not: at its new reading the 9% mass gain is not a like-for-like
+comparison (strength first lost 19% of its safety factor, stiffness first 6-14%), so it needs a rerun with a part
+that holds 1.5 under the new reading. The optimizer's blindness to bending beside supports can bias either method:
+the beam's supports are the places it does not see, and a method that trims material right up to them (strength first)
+is hurt more.
