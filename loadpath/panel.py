@@ -490,7 +490,9 @@ def panel_step(source, out, *, view, window, tolerance, scale=1., grid=49, seams
     With polish=True, try to reduce training peaks on a faired patch.
     leastSquaresFraction describes the initial blend. If present,
     projectedFraction is the subsequent step toward the constrained fit,
-    before any local turnCorrection.
+    before any local turnCorrection. Correcting an ordinary step can
+    use extra fitting rays at quarter cells. Fit statistics still
+    describe the original grid.
     This does not turn the p99 tolerance into a maximum-error bound.
     """
     from OCP.BRepBuilderAPI import BRepBuilderAPI_Transform
@@ -547,6 +549,9 @@ def panel_step(source, out, *, view, window, tolerance, scale=1., grid=49, seams
                 return grade
             return None
 
+        def sample(u, v):
+            return _heights(mesh, _grid(u, v)).reshape(len(u), len(v))
+
         def graded_projection(patch, projected):
             trial = place(patch)
             grade = polished_grade(trial)
@@ -563,7 +568,7 @@ def panel_step(source, out, *, view, window, tolerance, scale=1., grid=49, seams
             if grade is None or not grade["pass"]:
                 continue
             world, fit, whole = trial, stats, grade
-            result = improve(select=graded_projection) if improve is not None else None
+            result = improve(select=graded_projection, sample=sample) if improve is not None else None
             if result is not None:
                 world, fit, whole = result
             break

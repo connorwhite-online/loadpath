@@ -163,8 +163,10 @@ placing instances. The selected material must cover the entire rectangle.
 The union of its projected triangles catches gaps even between rays.
 Other parts of the same material can still be visible through an opening.
 
-The default `--grid 49` sets 49 × 49 fitting rays. The first fit uses the
-fewest tested poles that meet the p99 tolerance, penalizing third derivatives
+The default `--grid 49` sets 49 × 49 fitting rays. An optional turn
+correction under `--polish` can also sample four quarter points per cell.
+The first fit uses the fewest tested poles that meet the p99 tolerance,
+penalizing third derivatives
 to reduce curvature variation. Coordinates in the viewing plane stay linear.
 If that fit misses the tolerance or ripples, a second solver smooths quintic
 splines inside a height band (`fit.method = band`). It penalizes excursions
@@ -408,8 +410,9 @@ An ordinary projection can reduce jerk and improve every training metric
 but introduce a third turn on the return walk. Halving gives up some
 of that improvement across the entire panel. When the shorter step
 passes and a trial remains, spend one of the six trials correcting the
-last rejected step. Use only the original training rays and the surface
-derivatives.
+last rejected step. Use the training rays and surface derivatives.
+When the source mesh is available, include the quarter points described
+[below](#constraining-errors-between-fitting-rays-during-turn-correction).
 
 Linearize the angles of the offending legs at the rejected net on the
 143-station grid and include any exposed at 72. Bound each magnitude
@@ -623,6 +626,53 @@ windows with one decode, STEP exports and routine checks took 640 → 647 ms.
 The batch change was inconclusive (95% bootstrap interval −2.9% to +3.5%,
 resampling adjacent pairs of opposite order within each run). The separate
 three-trial benchmark gave 7.39 → 8.35 panels/s with one decode.
+
+### Constraining errors between fitting rays during turn correction
+
+A curvature correction can move a peak between rows even if every
+original training ray meets its bound. When correcting an ordinary
+blocked step, also sample the first hit at ¼ and ¾ of each cell along
+both axes. These 9,216 extra training sites on the default grid share
+neither coordinate with the withheld centres or edge midpoints.
+Evaluate the basis on the original chart. The outer quarter points
+are interior stations.
+
+For a projected fraction *f*, constrain each extra absolute error to
+at most `tol + (1 − f) max(0, |blend error| − tol)`. This interpolates
+between the starting allowance and the full step's tolerance. Include
+the bounds in both turn projections and recheck them on the resulting
+net. Keep the shorter step available if the correction fails. The
+original per-ray bounds, jerk check, six-trial budget and whole-panel
+grades still apply. The reported fit statistics still cover the
+original grid. The extra bounds apply only to this correction.
+
+Compare the joined polish command above with `00309ed3`. Only the
+windshield changed. At the same 0.09005 fraction, its quarter-point
+peak fell from 0.65435 to 0.64036 mm. Independent checks on the
+reopened windshield gave the following results.
+
+| Rays | RMS mm | p99 mm | Peak mm | Above 0.5 mm |
+|---|---:|---:|---:|---:|
+| 7,008 staggered | 0.20626 → 0.20622 | 0.46321 → 0.46168 | 0.61159 → 0.61149 | 24 → 24 |
+| 50,000 benchmark | 0.20622 → 0.20614 | 0.44738 → 0.44641 | 0.68761 → 0.67474 | 166 → 154 |
+| 640 × 640 cell centres | 0.20583 → 0.20577 | 0.44551 → 0.44461 | 0.68949 → 0.67656 | 1,186 → 1,130 |
+| 200,000 fresh | 0.20577 → 0.20571 | 0.44590 → 0.44476 | 0.68031 → 0.66756 | 553 → 523 |
+
+For the last row draw uniform X,Z pairs with NumPy PCG64 seed 123,
+200,000 per window in joined benchmark order. Compare the first hit on
+the complete assembly with the reopened STEP at each site. On the 640²
+grid, 58 rays moved inside tolerance and two moved out. The largest
+surface shift was 0.0196 mm. All four joins kept A+ through 389 stations
+and both versions passed the 270,336 curvature walks above. The wiper
+control still failed. All five unpolished nets retained their geometry.
+
+The original training RMS rose from 0.21129 to 0.21131 mm. Integrated
+squared jerk rose 0.80% and field RMS over 48 lights rose from 5.588
+to 5.609 µrad/mm². The zebra bands look very similar. In 48 alternating
+warm pairs on one logical CPU, the median windshield fit took 156 → 159 ms.
+Five windows with one decode, STEP exports and routine checks took
+627 → 634 ms (+1.2%, 95% bootstrap interval −2.6% to +5.3% resampling
+adjacent pairs of opposite order).
 
 ### Reusing spline rows during turn correction
 

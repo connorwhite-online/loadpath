@@ -19,7 +19,8 @@ with fresh combs and penalty rows at every windshield trial. Compared the
 polynomial trial screens with fresh OpenCascade faces on the same nets.
 Checked shorter return walks after a dense repair on an asymmetric
 crown and across the reopened Carrera roof, including sections
-between the transverse stations of the repair.
+between the transverse stations of the repair. Checked quarter-cell
+bounds during turn correction on the joined Carrera windshield.
 """
 from functools import partial
 from typing import NamedTuple
@@ -581,8 +582,42 @@ def _repair_projection(point, E, energy, weight, system, rhs, values, constraint
         return p if 0 <= p @ (E @ p) < energy else b
 
 
+def _quarter_bounds(x, y, u, v, blend, offset, tol, step, sample, bounds):
+    """Extend a blocked step's constraints to first hits inside each cell.
+
+    Assume the same sheet continues between fitting rays. The four
+    subcell centres avoid every withheld centre and edge midpoint.
+    A full step targets tolerance. A fractional step must remove at
+    least that fraction of each excess without creating new misses.
+    """
+    def axis(a, basis):
+        t = (a[:-1, None] + np.diff(a)[:, None] * [.25, .75]).ravel()
+        if np.intersect1d(t, np.r_[a, (a[:-1] + a[1:]) / 2]).size:
+            raise ValueError("cannot separate quarter-cell rays from the original grids")
+        return t, sf._axis_basis(basis.knots, basis.degree, False, (t - a[0]) / np.ptp(a))
+
+    qx, A = axis(x, u)
+    qy, B = axis(y, v)
+    z = (sample(qx, qy) - offset) / tol
+    excess = abs(A @ blend @ B.T - z) - 1.
+    heights, evaluate, row = bounds
+    limit = 1. + (1. - step) * np.maximum(excess, 0.)
+
+    def values(p):
+        h = A @ p.reshape(blend.shape) @ B.T
+        return np.concatenate((evaluate(p), (h / limit).ravel()))
+
+    def constraint(i):
+        if i < heights.size:
+            return row(i)
+        a, b = divmod(i - heights.size, len(B))
+        return np.outer(A[a], B[b]).ravel() / limit[a, b]
+
+    return np.concatenate((heights, (z / limit).ravel())), values, constraint
+
+
 def _polish_blend(x, y, z, tol, layout, u, v, blend, offset, E, stats, *,
-                  select=lambda face, fit: (face, fit)):
+                  sample=None, select=lambda face, fit: (face, fit)):
     """Seek a smoother net inside the error envelope of a graded blend.
 
     As in _fair, give jerk and residual equal cost at the starting net.
@@ -594,7 +629,9 @@ def _polish_blend(x, y, z, tol, layout, u, v, blend, offset, E, stats, *,
     an ordinary step, keep its accepted half step as a fallback until
     select has graded the correction in the export frame. Similarly,
     retain a full repair while trying to clear shorter walks within
-    its tighter tail and jerk budgets.
+    its tighter tail and jerk budgets. When the mesh is available,
+    check quarter cells during an ordinary turn correction. The shorter
+    step remains the fallback if these extra bounds are infeasible.
     """
     from scipy.linalg import cholesky, cho_solve, solve_triangular
     from . import classa, highlight
@@ -726,15 +763,21 @@ def _polish_blend(x, y, z, tol, layout, u, v, blend, offset, E, stats, *,
             reference = dict(fit, rms=stats["rms"])
             repair = partial(_repair_projection, trial, E, energy, weight, system)
 
+        step = fraction if full_repair else 2 * fraction
         try:
+            bounds = z.ravel() / limit, evaluate, row
+            if ordinary and sample is not None:
+                bounds = _quarter_bounds(x, y, u, v, blend, offset, tol, step, sample, bounds)
             p = _correct_turns(surface_at, (np.ptp(x), np.ptp(y)), stations, tol, c, blocked, poles,
-                               z.ravel() / limit, evaluate, row, modes, evaluator, repair=repair)
+                               *bounds, modes, evaluator, repair=repair)
         except (ValueError, np.linalg.LinAlgError):
             p = None
         if p is not None and 0 <= p @ (E @ p) < energy:
             corrected = candidate(p, reference)
+            heights, values, _ = bounds
+            if heights.size > z.size and not np.all(abs(values(p)[z.size:] - heights[z.size:]) <= 1.):
+                corrected = None
             if corrected is not None and clear(corrected[0], stations, stations[::2]):
-                step = fraction if full_repair else 2 * fraction
                 info = dict(stats, **corrected[1], turnCorrection=True, projectedFraction=float(step))
                 picked = select(layout.with_poles(corrected[0]).face(), info)
                 if picked is not None:

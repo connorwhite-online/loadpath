@@ -2918,6 +2918,35 @@ def test_panel_polish_reuses_spline_rows_and_only_builds_the_selected_face():
         np.testing.assert_array_equal(net, fresh.A)
 
 
+def test_panel_quarter_rays_preserve_the_chart_and_scale_only_the_excess():
+    from loadpath import panelfit, surfacing as sf
+
+    x, y = np.linspace(-5, 3, 9), np.linspace(6, 18, 7)
+    u = panelfit._axis(x, 5, sf._flat_knots(7, 5, False))
+    v = panelfit._axis(y, 5, sf._flat_knots(6, 5, False))
+    blend = np.zeros((u.n, v.n))
+    start = (np.array([0.]), lambda p: p[:1], lambda i: np.eye(1, blend.size)[0])
+
+    def sample(a, b):
+        # Neither fitting stations nor withheld midpoints may appear.
+        np.testing.assert_array_equal(a, np.arange(-4.75, 3, .5))
+        np.testing.assert_array_equal(b, np.arange(6.5, 18))
+        z = np.full((len(a), len(b)), 8.)
+        z[0, 1], z[-1, -2] = 9., 7.75
+        return z
+
+    h, evaluate, row = panelfit._quarter_bounds(x, y, u, v, blend, 8., .5, .25, sample, start)
+    # The first new peak is two tolerances from the blend. Remove a
+    # quarter of the excess, retaining unit width at the smaller peak.
+    assert h[0] == 0 and h[2] == 2 / 1.75 and h[-2] == -.5
+    p = np.arange(blend.size, dtype=float)
+    np.testing.assert_allclose(evaluate(p), [row(i) @ p for i in range(len(h))])
+    # A linear ramp in x must be evaluated over the original interval.
+    layout = sf.Surface(np.zeros((*blend.shape, 3)), 5, 5)
+    ramp = np.broadcast_to(layout.greville("u")[:, None], blend.shape)
+    assert np.isclose(evaluate(ramp.ravel())[2], .25 / 8 / 1.75)
+
+
 def test_panel_polish_corrects_a_blocked_step_and_keeps_the_shorter_fallback():
     from unittest.mock import patch
     from OCP.BRep import BRep_Tool
@@ -2956,6 +2985,25 @@ def test_panel_polish_corrects_a_blocked_step_and_keeps_the_shorter_fallback():
     assert b @ (E @ b) < a @ (E @ a)
     assert np.all(abs(new((t+1)/2, (t+1)/2)[:, :, 2] - scan)
                   <= np.maximum(args[-1]["p99"], abs(crown - scan)) + 1e-12)
+
+    # A narrow dip between the original rays blocks the unguarded
+    # correction. Meet it without sacrificing the original ray bounds.
+    count = 2 * (len(s) - 1)
+    quarter = (np.arange(count) + .5) / count
+    h = axis.inverse @ crown @ axis.inverse.T
+    source = layout.with_poles(panelfit._height_poles(s, s, layout, h, 0.))
+    inside = source(quarter, quarter)[:, :, 2].copy()
+    for depth in (tol - .0001, tol + .0001):
+        inside[0, 0] = source(quarter, quarter)[0, 0, 2] - depth
+        assert new(quarter, quarter)[0, 0, 2] - inside[0, 0] > tol
+        guarded, info = panelfit._polish_blend(*args, sample=lambda a, b: inside)
+        assert info["turnCorrection"] and info["projectedFraction"] == 1.
+        result = sf.Surface.from_geom(BRep_Tool.Surface_s(guarded))
+        assert abs(result(quarter, quarter)[:, :, 2] - inside).max() <= tol
+        assert np.all(abs(result((t+1)/2, (t+1)/2)[:, :, 2] - scan)
+                      <= np.maximum(args[-1]["p99"], abs(crown - scan)) + 1e-12)
+    inside[0, 0] -= tol
+    assert panelfit._polish_blend(*args, sample=lambda a, b: inside)[1] == fallback
 
     # A failed whole-panel grade or singular solve must keep the half step.
     def reject_correction(patch, result):
