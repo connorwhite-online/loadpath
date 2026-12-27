@@ -211,6 +211,32 @@ def test_the_optimizers_gradient_beside_a_support():
             assert abs(fd / (dg @ way) - 1.0) < 1e-3, (bond, fd, dg @ way)
 
 
+def test_a_plate_held_in_its_screw_holes_reads_its_net_section():
+    # against 6 M / b t^2 on the net width: directions from a fill grid lean away from the bore and read 0.82 of it
+    # at 1.5 mm elements and 0.89 at 1.0; the surface's own 1.02 and 0.98
+    from loadpath.crosscheck import crosscheck
+
+    m = trimesh.creation.box(bounds=[[0, 0, 0], [40, 20, 6]])
+    hole = trimesh.creation.cylinder(radius=2.75, height=20, sections=64)
+    m = trimesh.boolean.difference([m, hole.apply_translation([10, 10, 3])], engine="manifold")
+    st = study_from_dict({
+        "designSpace": {"type": "box", "min": [0, 0, 0], "max": [40, 20, 6]}, "material": "pa12", "minMember": 3,
+        "supports": [{"shape": {"type": "cylinder", "p0": [10, 10, -1], "p1": [10, 10, 7], "r": 2.85}}],
+        "loadCases": [{"name": "p", "loads": [{"shape": {"type": "box", "min": [37, -1, 5.9], "max": [41, 21, 7]},
+                                                "force": [0, 0, -100]}]}], "goal": {"safetyFactor": 1}})
+    hand = 6.0 * 100.0 * 28.5 / ((20 - 5.5) * 36.0)
+    assert 0.95 < crosscheck(st, m, size=1.5)["cases"][0]["peakStress"] / hand < 1.2
+
+
+def test_the_way_into_the_part_is_the_surfaces_own():
+    # the tet check reads down the normal of its own mesh, not of a fill grid (some 20 degrees rough at a corner)
+    from loadpath.crosscheck import _boundary_nodes, _inward, _tet_mesh
+
+    p, t = _tet_mesh(trimesh.creation.icosphere(subdivisions=4, radius=10.0), 1.5)
+    i = np.asarray(_boundary_nodes(t))
+    assert np.einsum("ij,ij->i", _inward(p, t, i, 0.86), -p[i] / 10.0).min() > 0.995
+
+
 if __name__ == "__main__":
     import pytest
 

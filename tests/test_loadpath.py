@@ -521,12 +521,11 @@ def test_crosscheck_cantilever():
     c = r["cases"][0]
     # tip deflection F L^3 / 3 E I = 2.0 mm (a clamped face reads a little stiff)
     assert 1.8 < c["deflection"] < 2.1, c["deflection"]
-    # bending stress at the band's edge (12 mm from the clamp as drawn): M c /
-    # I there is 5.28 MPa at the surface, and the reading is its average over
-    # the material within 1.25 mm (half an element here; crosscheck.
-    # _averaged_stress), a hemisphere whose centroid is 3/8 of that deep in a
-    # 10 mm section: 5.28 x (1 - 0.375 x 1.25 / 5) = 4.79 MPa
-    assert abs(c["peakStress"] - 4.79) < 0.25, c["peakStress"]
+    # bending stress at the clamp, read inside the support's band since PR 118: M c / I there is 6.0 MPa at the
+    # surface, and the reading is its average over the material within 1.25 mm (half an element here; crosscheck.
+    # _averaged_stress), a hemisphere whose centroid is 3/8 of that deep in a 10 mm section:
+    # 6.0 x (1 - 0.375 x 1.25 / 5) = 5.44 MPa (4.79 at the band's edge, x = 12, which was the first place read)
+    assert abs(c["peakStress"] - 5.44) < 0.25, c["peakStress"]
 
 
 def test_crosscheck_layered_beam():
@@ -535,8 +534,8 @@ def test_crosscheck_layered_beam():
     # layers 0.85 E, interlayer shear 0.75 G) and checks the bending tension
     # pulling the layers apart against interlayer (0.6) x strength.
     # Timoshenko: 1000e3 / (3 * 1700 * 833.3) + 10 * 100 / (5/6 * 577 * 100)
-    # = 2.37 mm; M c / I at the band's edge (x = 12) is 5.28 MPa, read as its
-    # average over 1.25 mm of material (as test_crosscheck_cantilever): 4.79 MPa.
+    # = 2.37 mm; M c / I at the clamp is 6.0 MPa, read as its average over
+    # 1.25 mm of material (as test_crosscheck_cantilever): 5.44 MPa.
     try:
         from loadpath.crosscheck import mesher_missing
         if mesher_missing():
@@ -554,9 +553,9 @@ def test_crosscheck_layered_beam():
     r = crosscheck(st, mesh, size=2.5, contact_band=12)
     c = r["cases"][0]
     assert 2.25 < c["deflection"] < 2.45, c["deflection"]
-    assert abs(c["interlayerStress"] - 4.79) < 0.25, c["interlayerStress"]
-    # the bond governs: 0.6 * 50 / (4.79 * allowance)
-    assert abs(r["safetyFactor"] - 0.6 * 50 / (4.79 * STRESS_ALLOWANCE)) < 0.06 * r["safetyFactor"], r["safetyFactor"]
+    assert abs(c["interlayerStress"] - 5.44) < 0.25, c["interlayerStress"]
+    # the bond governs: 0.6 * 50 / (5.44 * allowance)
+    assert abs(r["safetyFactor"] - 0.6 * 50 / (5.44 * STRESS_ALLOWANCE)) < 0.06 * r["safetyFactor"], r["safetyFactor"]
 
 
 def test_crosscheck_calculix_layered():
@@ -790,6 +789,18 @@ def test_surface_thickness_reads_a_plate_without_a_grid():
     plate = trimesh.creation.box(extents=(40, 40, 2.05))
     p1, p5 = surface_thickness(plate, samples=3000)
     assert abs(p5 - 2.05) < 0.02 and abs(p1 - 2.05) < 0.02, (p1, p5)
+
+
+def test_surface_thickness_reads_walls_and_not_the_edges_of_a_block():
+    # a 30 x 30 x 12 mm block with one side slanted 30 degrees: rays beside its 60 degree edge leave by the slant.
+    # A 1 mm fin on it is thin and still read
+    from loadpath.verify import surface_thickness
+
+    x = 12.0 * np.tan(np.radians(30.0))
+    block = trimesh.convex.convex_hull([(a, y, z) for y in (0, 30) for a, z in ((0, 0), (30, 0), (0, 12), (30 - x, 12))])
+    assert surface_thickness(block, samples=2000)[0] > 11.5
+    fin = trimesh.creation.box((1.0, 30.0, 20.0), trimesh.transformations.translation_matrix((5.0, 15.0, 21.0)))
+    assert abs(surface_thickness(trimesh.boolean.union([block, fin]), samples=2000)[1] - 1.0) < 0.01
 
 
 def test_surface_thickness_leaves_out_the_users_own_walls():
@@ -1504,6 +1515,7 @@ TESTS = [
     test_closed_bore_is_flagged,
     test_closed_bore_names_a_drawn_shape_filling_its_clearance,
     test_surface_thickness_reads_a_plate_without_a_grid,
+    test_surface_thickness_reads_walls_and_not_the_edges_of_a_block,
     test_surface_thickness_leaves_out_the_users_own_walls,
     test_snap_runs_the_body_flush_with_a_boss_face,
     test_lattice_infill_is_lighter_and_walled,

@@ -80,10 +80,12 @@ class SectionRead:
     read; the rest of `idx` (inside the part, where a linear stress is below
     one of its ends) stay left out. `held` (m, 3) are the
     supports' held points: within `near_held` of one the layer bond counts the
-    pull into the support alone (above), and nothing on the support itself."""
+    pull into the support alone (above), and nothing on the support itself.
+    `normals` (len(idx), 3) are the inward unit normals where the surface is known; else the fill's gradient
+    gives them, which is some 20 degrees rough at a corner."""
 
     def __init__(self, pts, idx, samples, w, cell: float, short: float, reach: float | None = None,
-                 frames: Frames | None = None, held=None, near_held: float = 0.0):
+                 frames: Frames | None = None, held=None, near_held: float = 0.0, normals=None):
         import scipy.sparse as sp
         from scipy.spatial import cKDTree
 
@@ -94,10 +96,11 @@ class SectionRead:
         self.has = np.zeros(len(pts), bool)
         self.nodes = np.zeros(0, int)
         self.thickness = np.zeros(0)
-        # rows (nodes, samples): the mean over the thickness, and what the linear part adds to it at the depth
-        # read, over the long length and over the short
-        empty = sp.csr_matrix((0, len(samples)))
-        self.mean, self.linear, self.linear_short = empty, empty, empty
+        # rows (nodes, samples): the mean over the thickness and the first moment about it, in one precision that
+        # holds their sums to 1e-7 (a mesh at 0.8 mm keeps 1e8 numbers), and what a node's moment adds at the
+        # depth read, over the long length and over the short
+        self.mean = self.moment = sp.csr_matrix((0, len(samples)), dtype=np.float32)
+        self.gain = self.gain_short = np.zeros(0)
         # per node, the part of the linear stress that lies in the surface (6, 6)
         self.inplane = np.zeros((0, 6, 6))
         self.of_bond = None            # (nodes, 6, 6): what of the tensor the layer bond counts, None for all of it
@@ -105,7 +108,7 @@ class SectionRead:
         if not len(idx) or not len(samples):
             return
         fr = frames if frames is not None else Frames(samples, w, cell, 2.0 * cell)
-        p0, normal, depth, ok = _lines(fr, pts[idx])
+        p0, normal, depth, ok = _lines(fr, pts[idx], None if normals is None else np.asarray(normals, float))
         idx, p0, normal, depth = idx[ok], p0[ok], normal[ok], depth[ok]
         core = max(float(short), 0.87 * float(cell))   # (half a cell's diagonal: a core that holds a sample at every depth)
         tree = cKDTree(samples)
@@ -119,7 +122,13 @@ class SectionRead:
             return
         kept = np.concatenate(kept)
         self.nodes = idx[kept]
-        self.mean, self.linear, self.linear_short = (sp.vstack(p).tocsr()[kept] for p in zip(*parts))
+        mean, moment, gain, short_ = zip(*parts)
+        del parts
+        self.mean = sp.vstack(mean, format="csr")[kept]
+        del mean
+        self.moment = sp.vstack(moment, format="csr")[kept]
+        del moment
+        self.gain, self.gain_short = np.concatenate(gain)[kept], np.concatenate(short_)[kept]
         self.inplane = _inplane(normal[kept])
         self.thickness = depth[kept]
         self.at_support = np.zeros(len(self.nodes), bool)
@@ -136,7 +145,7 @@ class SectionRead:
 
     def __call__(self, sample_sig, short: bool = False):
         """(len(nodes), 6): the tensors at `nodes`."""
-        lin = np.asarray((self.linear_short if short else self.linear) @ sample_sig)
+        lin = np.asarray(self.moment @ sample_sig) * (self.gain_short if short else self.gain)[:, None]
         return np.asarray(self.mean @ sample_sig) + np.einsum("nij,nj->ni", self.inplane, lin)
 
     def bond(self, tensors):
@@ -145,7 +154,8 @@ class SectionRead:
 
     def adjoint(self, g):
         """d(sum g . read)/d sample_sig, (samples, 6), for g (len(nodes), 6)."""
-        return np.asarray(self.mean.T @ g) + np.asarray(self.linear.T @ np.einsum("nij,ni->nj", self.inplane, g))
+        return np.asarray(self.mean.T @ g) + np.asarray(
+            self.moment.T @ (self.gain[:, None] * np.einsum("nij,ni->nj", self.inplane, g)))
 
 
 _PAIR = ((0, 0), (1, 1), (2, 2), (0, 1), (1, 2), (2, 0))      # the tensors' order: sx, sy, sz, txy, tyz, tzx
@@ -168,7 +178,7 @@ def _along(d):
     return v[:, :, None] * (v * np.array([1.0, 1, 1, 2, 2, 2]))[:, None, :]
 
 
-def _lines(fr: Frames, pts):
+def _lines(fr: Frames, pts, normals=None):
     """(point on the surface, inward normal, thickness along it, whether the
     node is at the surface) for each of `pts`."""
     p = fr.start(pts)
@@ -176,7 +186,7 @@ def _lines(fr: Frames, pts):
     norm = np.linalg.norm(g, axis=1)
     # the fill is flat inside the part (and at the middle of a sheet one cell thick)
     ok = norm > 0.02
-    n = g / np.maximum(norm, 1e-9)[:, None]
+    n = g / np.maximum(norm, 1e-9)[:, None] if normals is None else normals
     step = 0.25 * fr.cell
 
     def march(at, u, most):
@@ -206,9 +216,9 @@ def _lines(fr: Frames, pts):
 
 
 def _fit(tree, xs, w, p0, normal, depth, core, short, reach):
-    """Rows (lines, samples) of each line's mean, and of what its linear part
-    adds at the depth a surface fibre is read at, over the long length and
-    over the short; and which lines met any material."""
+    """Rows (lines, samples) of each line's mean and of its first moment, what a unit of that moment adds at
+    the depth a surface fibre is read at, over the long length and over the short; and which lines met any
+    material."""
     import scipy.sparse as sp
 
     # slabs of the core along each line, one ball query each: a sample falls in one slab
@@ -239,16 +249,14 @@ def _fit(tree, xs, w, p0, normal, depth, core, short, reach):
     slope = var > 1e-3 * depth ** 2
 
     def rows(val):
-        return sp.csr_matrix((val, (i, j)), shape=(n, len(xs)))
+        return sp.csr_matrix((val.astype(np.float32), (i, j)), shape=(n, len(xs)))
 
-    def linear(length):
+    def gain(length):
         at = _CENTROID * np.minimum(length, SECTION_SHARE * depth)
-        lin = np.where(slope, (at - m) / np.maximum(var, 1e-300), 0.0)
-        return rows(share * lin[i] * (s - m[i]))
+        return np.where(slope, (at - m) / np.maximum(var, 1e-300), 0.0)
 
     share = ww / np.maximum(s0[i], 1e-300)
-    of_short = linear(short)
-    return rows(share), (of_short if reach is None else linear(max(reach, short))), of_short, s0 > 0
+    return rows(share), rows(share * (s - m[i])), gain(short if reach is None else max(reach, short)), gain(short), s0 > 0
 
 
 def put(reading, section: SectionRead, sample_sig, counted=None):

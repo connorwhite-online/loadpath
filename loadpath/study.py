@@ -493,39 +493,19 @@ def _round_hotspots(study: Study, domain, field, mesh, rinfo, report, verify):
     return mesh, rinfo, report
 
 
-# A seated check's peak sits at the edge of the band round a seat, where the field is steep, and its layer-bond
-# reading is a ball of 0.86 mm: on the syringe carriage (seated, bond-governed) the safety factor read 2.22 at the
-# default 1.0 mm element and 1.76, 1.69, 1.73 at 0.9, 0.8, 0.75 mm (125k to 286k tets, same part, same band; the von
-# Mises peak stayed within 4%). A pass within this factor of the goal is read again on a mesh a fifth finer.
-_SEATED_REFINE_BELOW = 1.4
-_SEATED_REFINE = 0.8
+def _settled(study: Study, o, cc: dict, band: float) -> dict:
+    """`cc` (the tet cross-check of outcome `o`) read again on finer elements until it settles (crosscheck.settle);
+    a reading that did not is said so on the outcome."""
+    from .crosscheck import settle
 
-
-def _refined_if_marginal(study: Study, o, cc: dict, band: float) -> dict:
-    """`cc` (the tet cross-check), or, for a seated part that passes within `_SEATED_REFINE_BELOW` of its goal,
-    the lower reading of it and the same check on elements `_SEATED_REFINE` times the size (when that fits the
-    memory budget). The refinement is noted on the outcome."""
-    from .crosscheck import crosscheck, fit_size
-
-    g = study.goal.safety_factor
-    if os.environ.get("LOADPATH_SEATED_REFINE", "") == "0":     # the single default-mesh reading, to compare
-        return cc
-    if not cc.get("seated") or not g or not (g <= cc["safetyFactor"] < _SEATED_REFINE_BELOW * g):
-        return cc
-    h = _SEATED_REFINE * cc["elementSize"]
-    if fit_size(float(o.mesh.volume), h) > h * 1.0001:
+    cc = settle(study, o.mesh, cc, contact_band=band)
+    conv = cc.get("convergence")
+    if conv and not conv["settled"]:
+        reads = ", ".join(f"{r['safetyFactor']:.2f} at {r['elementSize']:.2f} mm" for r in conv["readings"])
         o.report.setdefault("warnings", []).append(
-            f"seated check read SF {cc['safetyFactor']:.2f} on {cc['elementSize']:.2f} mm elements, within "
-            f"{_SEATED_REFINE_BELOW:g}x of the goal; a finer mesh would not fit the memory budget, so it is not refined")
-        return cc
-    try:
-        fine = crosscheck(study, o.mesh, size=h, contact_band=band)
-    except Exception as exc:  # noqa: BLE001 - the coarse reading stands, said so
-        o.report.setdefault("warnings", []).append(f"seated check could not be refined on {h:.2f} mm elements: {exc}")
-        return cc
-    o.report["seatedRefinement"] = {"elementSize": cc["elementSize"], "safetyFactor": cc["safetyFactor"],
-                                    "fineElementSize": fine["elementSize"], "fineSafetyFactor": fine["safetyFactor"]}
-    return fine if fine["safetyFactor"] < cc["safetyFactor"] else cc
+            f"the safety factor has not settled with element size ({reads}; stopped by {conv['stopped']}): it is "
+            f"counted as {cc['safetyFactor']:.2f}, lower by what it may still move")
+    return cc
 
 
 def _margin(study: Study, report: dict) -> float | None:
@@ -3571,7 +3551,7 @@ def _search(study: Study, on_progress, should_stop, fallback: bool, prefetch: _T
         except Exception as exc:  # noqa: BLE001 - a mesher or solver failure means: confirm on voxels instead
             o.report.setdefault("warnings", []).append(f"tetrahedral confirmation failed: {exc}")
             return None
-        cc = _refined_if_marginal(study, o, cc, band)
+        cc = _settled(study, o, cc, band)
         r = o.report
         o.tet_k = cc["safetyFactor"] / o.voxel_sf if o.voxel_sf else 1.0
         r["voxelSafetyFactor"] = o.voxel_sf
@@ -3584,7 +3564,7 @@ def _search(study: Study, on_progress, should_stop, fallback: bool, prefetch: _T
         r["confirm"] = {"method": "tet", "safetyFactor": cc["safetyFactor"], "margin": mt,
                         "voxelSafetyFactor": o.voxel_sf, "tetOverVoxel": o.tet_k,
                         "elementSize": cc["elementSize"], "contactBand": band, "nodes": cc["nodes"], "elements": cc["elements"],
-                        **({"stressReading": cc["stressReading"]} if "stressReading" in cc else {}),
+                        **{k: cc[k] for k in ("stressReading", "convergence") if k in cc},
                         "seconds": cc["seconds"],
                         "cases": [{k: c[k] for k in ("name", "peakStress", "peakAt", "deflection", "maxDisplacement",
                                                      "clearances") if k in c}

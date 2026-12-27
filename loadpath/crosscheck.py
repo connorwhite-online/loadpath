@@ -36,7 +36,7 @@ from .verify import STRESS_ALLOWANCE
 __all__ = ["crosscheck", "element_size", "unsupported"]
 
 
-def _tet_mesh(mesh, size, order=1, size_at=None, mesher=None):
+def _tet_mesh(mesh, size, order=1, mesher=None):
     """Tetrahedra filling a closed triangle mesh: (points, tets), 4 or 10
     nodes.
 
@@ -56,11 +56,11 @@ def _tet_mesh(mesh, size, order=1, size_at=None, mesher=None):
     interior slivers that CG could not converge on. Stuffing never keeps a
     triangle: it only asks where lattice edges cross them.
 
-    gmsh otherwise (graded `size_at`, or second order): on failure the
+    gmsh otherwise (second order): on failure the
     surface is cleaned with manifold's simplify at growing tolerances (0.05
     mm moved nothing visible on the robot-arm wrist yoke) and tried
     again."""
-    if mesher is None and size_at is None and order == 1:
+    if mesher is None and order == 1:
         mesher = os.environ.get("LOADPATH_TET_MESHER") or "stuff"
     mesher = mesher or "gmsh"
     if mesher == "stuff":
@@ -79,7 +79,7 @@ def _tet_mesh(mesh, size, order=1, size_at=None, mesher=None):
         m = mesh if eps == 0.0 else trimesh_from_manifold(manifold_from_trimesh(mesh).simplify(eps))
         for algo in (1, 10):
             try:
-                return _tet_mesh_once(m, size, order, algo, size_at)
+                return _tet_mesh_once(m, size, order, algo)
             except Exception as ex:  # noqa: BLE001 - gmsh raises bare Exception
                 last = ex
     raise RuntimeError(f"could not tetrahedralize the part: {last}")
@@ -101,9 +101,13 @@ def element_size(study: Study) -> float:
 # assembled in place (520k tets at 1.5 mm: 3.8 GB peak, all three cases).
 # It was 20 kB a tet while assembly summed chunk matrices, held a second
 # free-dof copy and formed P^T K whole: the upper arm was coarsened to
-# 1.8 mm to fit a 15 GB box.
-_TETS_PER_VOLUME = 10.0
-_BYTES_PER_TET = 7_500
+# 1.8 mm to fit a 15 GB box. Stuffed meshes measure 12.3 (the upper arm) to
+# 13.8 V / h^3 tets, and the whole process 7.9 kB a tet above 0.2 GB on the
+# motor mount (643k at 0.75 mm: 5.3 GB), 9.1 on the smaller wrist yoke
+# (2026-12-27); at 10 and 7.5 kB the printed hook's finer read took down a
+# 16 GB machine.
+_TETS_PER_VOLUME = 12.5
+_BYTES_PER_TET = 8_500
 # What the CG holds beside the coarse factor, a tet: the matrix's numbers
 # and node graph (its CSR indices dropped, tetsolve.Blocked), the vectors,
 # the prolongation. Upper arm (658k stuffed tets): 4.18 GB in the CG
@@ -446,7 +450,7 @@ def _tetwild_guarded(v, f, opts, bg):
             return z["pts"], z["tets"]
 
 
-def _tet_mesh_once(mesh, size, order, algo, size_at=None):
+def _tet_mesh_once(mesh, size, order, algo):
     import gmsh
 
     with tempfile.TemporaryDirectory() as tmp:
@@ -465,9 +469,6 @@ def _tet_mesh_once(mesh, size, order, algo, size_at=None):
             gmsh.model.geo.synchronize()
             gmsh.option.setNumber("Mesh.MeshSizeMax", size)
             gmsh.option.setNumber("Mesh.MeshSizeMin", size * 0.25)
-            if size_at is not None:
-                # element size as a function of position (adaptive refinement)
-                gmsh.model.mesh.setSizeCallback(lambda dim, tag, x, y, z, lc: min(lc, size_at(x, y, z)))
             gmsh.option.setNumber("Mesh.Algorithm3D", algo)        # 1 Delaunay, 10 HXT
             gmsh.option.setNumber("Mesh.ElementOrder", order)
             gmsh.option.setNumber("Mesh.SecondOrderLinear", 1)     # mid-nodes on the straight edge: the surface is facets
@@ -1504,10 +1505,29 @@ def _subtet_centroids():
 
 _SAMPLES = _subtet_centroids()
 
+# How far apart the points stress is read at may lie, in averaging radii: 0.36 is eight an element at 1.5 mm for
+# PA12's 0.86 mm. Elements fine enough for that carry one each, their mean (a quadratic element's stress is linear).
+_SPACING = 0.4
+
+
+def _samples(pts, conn, radius):
+    """(barycentric points an element's stress is read at, where they are, their volumes), element-major."""
+    x = pts[conn[:, :4]]
+    vol = np.abs(np.linalg.det(x[:, 1:] - x[:, :1])) / 6.0
+    lams = np.full((1, 4), 0.25) if vol.mean() ** (1.0 / 3.0) <= _SPACING * radius else _SAMPLES
+    return lams, np.einsum("sk,ekd->esd", lams, x).reshape(-1, 3), np.repeat(vol / len(lams), len(lams))
+
+
 # The least radius the stress is averaged over, in element sizes: half an
 # element, the spacing of a quadratic mesh's nodes. Below it the "average"
 # is one element's own value again, which is the mesh's, not the part's.
 _RESOLVED = 0.5
+
+
+# Spacing of the grid a section's thickness is measured on (sectionread, reading.Wide), in averaging radii. It
+# belongs to the material and not to the mesh: at 0.8 of the element it moved a truss beam's safety factor from
+# 1.86 to 1.28 on one mesh. The elements are sampled every 0.22 of their edge, and the radius is at least half of one.
+_CELL = 0.7
 
 
 # The most of a section the stress is averaged over, in section thicknesses:
@@ -1581,20 +1601,20 @@ def _averaged_stress(nodes, conn, us, E, nu, n_vertices, radius, chunk=50_000, r
     finite and converges (11.1, 11.3, 11.4 MPa there).
 
     The ball is cut by the part's surface on its own, because only material
-    is sampled: each element's stress at its eight _SAMPLES, weighted by an
-    eighth of its volume. On a smooth field of gradient g (MPa/mm) a
+    is sampled: each element's stress at its _samples, weighted by their
+    share of its volume. On a smooth field of gradient g (MPa/mm) a
     surface point reads 3/8 radius x g below its own value, which is the
     support a bending member has over a pulled one."""
     from scipy.spatial import cKDTree
 
     c = _elastic(E, nu)
     pts = nodes[:n_vertices]
-    ns = len(_SAMPLES)
-    xs = np.einsum("sk,ekd->esd", _SAMPLES, pts[conn[:, :4]]).reshape(-1, 3)
+    lams, xs, _ = _samples(pts, conn, radius)
+    ns = len(lams)
     from . import tetsolve
 
     if tetsolve.available():
-        w, sigs = tetsolve.stress_samples(nodes, conn, us, c, _SAMPLES, _EDGES)
+        w, sigs = tetsolve.stress_samples(nodes, conn, us, c, lams, _EDGES)
     else:  # pragma: no cover - numba is a dependency
         w = np.empty(len(conn) * ns)
         sigs = [np.empty((len(conn) * ns, 6)) for _ in us]
@@ -1603,7 +1623,7 @@ def _averaged_stress(nodes, conn, us, E, nu, n_vertices, radius, chunk=50_000, r
             vol, g = _grads(nodes, cc)
             w[s0 * ns:(s0 + len(cc)) * ns] = np.repeat(np.abs(vol) / ns, ns)
             ues = [np.asarray(u).reshape(-1, 3)[cc].reshape(len(cc), 30) for u in us]
-            for k, lam in enumerate(_SAMPLES):
+            for k, lam in enumerate(lams):
                 cb = np.einsum("kl,eli->eki", c, _b_matrices(_shape_grads(g, lam)), optimize=True)
                 for sig, ue in zip(sigs, ues):
                     sig[s0 * ns + k:(s0 + len(cc)) * ns:ns] = np.einsum("eki,ei->ek", cb, ue)
@@ -1697,16 +1717,40 @@ def _capture_tolerance(mesh, size: float) -> float:
     return max(2.0 * TETWILD_EPSILON * diag, _CAPTURE * size)
 
 
-def _band_section(nodes, conn, n_vertices, band, size, radius, reach, held, near_held):
+def _inward(pts, tets, idx, radius):
+    """(len(idx), 3): the inward unit normal at the vertices `idx`, the mean over the surface within `radius` of the
+    nearest point of it."""
+    from scipy.spatial import cKDTree
+
+    f = np.sort(tets[:, [[1, 2, 3], [0, 2, 3], [0, 1, 3], [0, 1, 2]]].reshape(-1, 3), axis=1)
+    _, first, count = np.unique(f, axis=0, return_index=True, return_counts=True)
+    first = first[count == 1]
+    faces, inside = f[first], pts[tets.ravel()[first]]      # (each face with the corner of its tet across from it)
+    x = pts[faces]
+    a = 0.5 * np.cross(x[:, 1] - x[:, 0], x[:, 2] - x[:, 0])
+    a *= np.sign(np.einsum("ij,ij->i", a, inside - x[:, 0]))[:, None]
+    surf = np.unique(faces)
+    at = pts[surf[cKDTree(pts[surf]).query(pts[idx])[1]]]
+    c = x.mean(axis=1)
+    near = cKDTree(at).sparse_distance_matrix(cKDTree(c), radius, output_type="coo_matrix")
+    n = np.stack([np.bincount(near.row, a[near.col, d], len(idx)) for d in range(3)], axis=1)
+    size = np.linalg.norm(n, axis=1)
+    lone = size < 1e-12
+    if lone.any():
+        n[lone] = a[cKDTree(c).query(at[lone])[1]]
+        size[lone] = np.linalg.norm(n[lone], axis=1)
+    return n / np.maximum(size, 1e-300)[:, None]
+
+
+def _band_section(nodes, conn, n_vertices, band, cell, radius, reach, held, near_held):
     """sectionread.SectionRead at the vertices `band` (indices), on the points and
     weights _averaged_stress samples the elements at."""
     from .sectionread import SectionRead
 
     pts = nodes[:n_vertices]
-    xs = np.einsum("sk,ekd->esd", _SAMPLES, pts[conn[:, :4]]).reshape(-1, 3)
-    e = pts[conn[:, 1:4]] - pts[conn[:, :1]]
-    w = np.repeat(np.abs(np.linalg.det(e)) / 6.0 / len(_SAMPLES), len(_SAMPLES))
-    return SectionRead(pts, band, xs, w, 0.8 * size, radius, reach, held=held, near_held=near_held)
+    _, xs, w = _samples(pts, conn, radius)
+    return SectionRead(pts, band, xs, w, cell, radius, reach, held=held, near_held=near_held,
+                       normals=_inward(pts, conn[:, :4], band, radius))
 
 
 def _held_distance(study, pts, skip=()):
@@ -1728,7 +1772,7 @@ def _held_distance(study, pts, skip=()):
 
 
 def crosscheck(study: Study, mesh, size: float | None = None, contact_band: float | None = None,
-               backend: str = "native", adaptive: bool = False, mesher: str | None = None) -> dict:
+               backend: str = "native", mesher: str | None = None) -> dict:
     """Independent analysis of `mesh` (trimesh) under the study's cases.
     Returns {safetyFactor, cases: [{name, peakStress, peakAt, deflection}],
     nodes, elements, seconds, timings, backend, mesher}.
@@ -1765,28 +1809,10 @@ def crosscheck(study: Study, mesh, size: float | None = None, contact_band: floa
     asked = size or element_size(study)
     # an explicit size is the caller's; the default is coarsened to fit memory
     size = asked if size else fit_size(float(mesh.volume), asked)
-    band = contact_band if contact_band is not None else 2.0 * size
-    if adaptive:
-        # (Off by default: the volume mesh grows from the STL's own surface
-        # triangles, so on the wrist yoke this cut elements by only 12% and
-        # the extra pass cost more than it saved.)
-        # Two passes: the whole part at twice the element size finds where
-        # stress concentrates; the answer comes from a mesh that is fine
-        # (`size`) within a few elements of those places and coarse
-        # elsewhere. Peaks sit at a handful of fillets, so a uniformly fine
-        # mesh spends most of its elements where nothing happens.
-        coarse = crosscheck(study, mesh, size=2.0 * size, contact_band=band, backend=backend, adaptive=False)
-        hot = np.array([h for c in coarse["cases"] for h in c["hotspots"]])
-        radius = 6.0 * size
-        from scipy.spatial import cKDTree as _T
-        tree = _T(hot)
-
-        def size_at(x, y, z):
-            d = tree.query([x, y, z])[0]
-            return size if d < radius else size + (2.5 * size - size) * min(1.0, (d - radius) / radius)
-        pts, tets = _tet_mesh(mesh, 2.5 * size, size_at=size_at)
-    else:
-        pts, tets = _tet_mesh(mesh, size, mesher=mesher)
+    # one thinnest member, the distance a contact's own peak dies out over (St Venant), and the study's own
+    # (study.contact_band): tied to the element, a finer mesh would read nearer the support's rigid edge
+    band = contact_band if contact_band is not None else 2.0 * element_size(study)
+    pts, tets = _tet_mesh(mesh, size, mesher=mesher)
     timings = {"mesh": time.time() - t0}
     from scipy.spatial import cKDTree
     bfaces = _boundary_faces(tets)
@@ -1836,6 +1862,7 @@ def crosscheck(study: Study, mesh, size: float | None = None, contact_band: floa
         return best, at
 
     radius, reading = stress_radius(study, size)
+    cell = _CELL * radius
     clear_nodes = _clearance_nodes(study, pts, tol)
 
     got = stress_reach(study)
@@ -1849,13 +1876,13 @@ def crosscheck(study: Study, mesh, size: float | None = None, contact_band: floa
     inner = ~far
     if len(cut):
         inner[cut.ravel()] = False
-    section = _band_section(nodes, conn, len(pts), np.nonzero(inner)[0], size, radius, reach,
+    section = _band_section(nodes, conn, len(pts), np.nonzero(inner)[0], cell, radius, reach,
                             nodes[fixed_nodes], band + size)
     counted = far | section.has
 
     def stress_of(us):
         return _averaged_stress(nodes, conn, us, mat.E, el, len(pts), radius, reach=reach, caps=ring_cap,
-                                cell=0.8 * size, wide=wide_cache, section=section)
+                                cell=cell, wide=wide_cache, section=section)
 
     def summarize(results, dirs):
         cases = []
@@ -1864,9 +1891,6 @@ def crosscheck(study: Study, mesh, size: float | None = None, contact_band: floa
             u, vm = res[0], res[1]
             sn = res[2] if len(res) > 2 else None
             peak, peak_at = peak_of(vm)
-            # where the stress is within half of the peak: the next pass refines there
-            order = np.argsort(-np.where(counted, vm, -1))[:200]
-            hot = pts[order[vm[order] > 0.5 * peak]]
             raw = mat.strength / peak if peak > 0 else float("inf")
             row = {}
             if sn is not None:
@@ -1874,10 +1898,6 @@ def crosscheck(study: Study, mesh, size: float | None = None, contact_band: floa
                 # interlayer x strength, beside von Mises against strength
                 # (verify.py's check, the same allowance)
                 inter, inter_at = peak_of(np.maximum(sn, 0.0))
-                # the bond's hot spots refine too: on the carriage it peaks 6 mm from where von Mises does, and
-                # the coarse pass looked only at von Mises
-                o2 = np.argsort(-np.where(counted, sn, -1))[:200]
-                hot = np.concatenate([hot, pts[o2[sn[o2] > 0.5 * inter]]])
                 raw_i = interlayer * mat.strength / inter if inter > 0 else float("inf")
                 row = {"interlayerStress": inter, "interlayerAt": np.asarray(inter_at).tolist(),
                        "interlayerSafetyFactor": raw_i / STRESS_ALLOWANCE}
@@ -1886,7 +1906,6 @@ def crosscheck(study: Study, mesh, size: float | None = None, contact_band: floa
             sfs_raw.append(raw * cf)
             sfs.append(raw * cf / STRESS_ALLOWANCE)
             cases.append({"name": name, "peakStress": peak, "peakAt": np.asarray(peak_at).tolist(),
-                          "hotspots": hot.tolist(),
                           "deflection": float(np.linalg.norm(u[lnodes].mean(axis=0))),
                           "maxDisplacement": float(np.linalg.norm(u, axis=1).max()),
                           **({"clearances": _clearance_rows(study, name, pts, u, clear_nodes)}
@@ -1920,7 +1939,7 @@ def crosscheck(study: Study, mesh, size: float | None = None, contact_band: floa
                 loads, spreads, lambda ls: _solve(nodes, conn, mat.E, el, fixed_dof, springs, ls, len(pts), edges),
                 stress_of, counted)
         out["native"] = summarize(_read_stress(nodes, conn, us, mat.E, el, len(pts), radius, normal, m_c,
-                                               shear_ratio, raster, reach=reach, caps=ring_cap, cell=0.8 * size,
+                                               shear_ratio, raster, reach=reach, caps=ring_cap, cell=cell,
                                                wide=wide_cache, section=section), dirs)
         timings["native"] = time.time() - t1
     if backend in ("ccx", "both"):
@@ -1944,7 +1963,7 @@ def crosscheck(study: Study, mesh, size: float | None = None, contact_band: floa
                                                      shear_ratio)],
                 stress_of, counted)
         out["ccx"] = summarize(_read_stress(nodes, conn, us_c, mat.E, el, len(pts), radius, normal, m_c,
-                                            shear_ratio, raster, reach=reach, caps=ring_cap, cell=0.8 * size,
+                                            shear_ratio, raster, reach=reach, caps=ring_cap, cell=cell,
                                             wide=wide_cache, section=section), dirs_c)
         timings["ccx"] = time.time() - t2
     if not out:
@@ -1959,10 +1978,74 @@ def crosscheck(study: Study, mesh, size: float | None = None, contact_band: floa
                                for a, b in zip(out["native"]["cases"], out["ccx"]["cases"])]
     return result | {"timings": timings, "backend": backend, "nodes": int(len(pts)), "elements": int(len(tets)),
                      "elementSize": size, "contactBand": band, "stressRadius": radius, "stressReading": reading,
-                     "adaptive": bool(adaptive), "seated": bool(seats),
+                     "seated": bool(seats),
                      **({"coarsenedFrom": asked} if size > asked else {}),
-                     "mesher": mesher or ("gmsh" if adaptive else os.environ.get("LOADPATH_TET_MESHER") or "stuff"),
+                     "mesher": mesher or os.environ.get("LOADPATH_TET_MESHER") or "stuff",
                      "seconds": time.time() - t0}
+
+
+# The element sizes a reading is repeated at, over the first's.
+_FINER = (1.0 / 1.5, 0.5)
+# A reading has settled when what is left to move, going by its last step, is under this share of it.
+SETTLED = 0.05
+# A pass this far above its goal is not read again: the first reading has been up to 1.3 times the settled one (the
+# seated syringe carriage's layer bond, 2.22 at 1.0 mm and 1.76, 1.69, 1.73 at 0.9, 0.8 and 0.75 mm).
+REFINE_BELOW = 1.4
+
+
+def _left(before: float, after: float, ratio: float) -> float:
+    """The share of `after` the reading has still to move, from its last step (elements `ratio` times finer): the
+    error of an averaged stress goes with the element size squared (quadratic elements on a facetted outline)."""
+    return abs(after - before) / max(abs(after), 1e-30) / (ratio * ratio - 1.0)
+
+
+def settle(study: Study, mesh, first: dict, contact_band: float | None = None) -> dict:
+    """`first` (a crosscheck result) read again on finer elements until its safety factor has settled (SETTLED), when
+    it is under REFINE_BELOW times the goal; a failing one too, since one bad element can fail a good part (a truss
+    beam read 148 MPa at 1.5 mm, 48 at 1.0 and 0.75).
+
+    Returns the finest reading with `convergence`: {readings: [{elementSize, safetyFactor}], left (the share it may
+    still move), settled}. Where no finer mesh fits the memory, a coarser one says how far the first may be off.
+    A reading that has not settled when the sizes or the memory run out (`stopped` says which) has its safety
+    factor lowered by what is left, so it passes only with that to spare; `convergence.read` keeps the number read.
+    A part still failing with twice what is left added back is not read again: no finer reading would pass it.
+
+    Measured on delivered parts at 1.5, 1.0 and 0.75 mm (PA12, 2026-12-27): wrist yoke 2.28, 2.58, 2.54; truss beam
+    1.21, 1.39, 1.37; motor mount 7.81, 7.11; printed hook 2.64, 2.61."""
+    goal = getattr(study.goal, "safety_factor", None)
+    if not goal or first["safetyFactor"] >= REFINE_BELOW * goal or os.environ.get("LOADPATH_TET_SETTLE", "") == "0":
+        return first
+    reads, left, stopped = [first], None, "the finest elements tried"
+    for f in _FINER:
+        h = f * first["elementSize"]
+        if fit_size(float(mesh.volume), h) > h * 1.0001:
+            stopped = "the memory budget (LOADPATH_TET_MEMORY, GB)"
+            if len(reads) > 1:
+                break
+            h = first["elementSize"] / f
+        try:
+            out = crosscheck(study, mesh, size=h, contact_band=contact_band)
+        except Exception as exc:  # noqa: BLE001 - the readings there are stand, unsettled, and say why
+            stopped = f"{h:.2f} mm elements failing: {exc}"
+            break
+        reads = sorted([*reads, out], key=lambda r: -r["elementSize"])
+        b, a = reads[-2:]
+        left = _left(b["safetyFactor"], a["safetyFactor"], b["elementSize"] / a["elementSize"])
+        if left <= SETTLED or h > a["elementSize"]:
+            break
+        if a["safetyFactor"] * (1.0 + 2.0 * left) < goal:
+            # (the finest read on a bolted bracket at 1.53 of 2.5 took 290 s to say 1.49)
+            stopped = "the goal being out of reach by more than twice what is left"
+            break
+    settled = left is not None and left <= SETTLED
+    conv = {"settled": settled, "left": left,
+            "readings": [{"elementSize": r["elementSize"], "safetyFactor": r["safetyFactor"]} for r in reads]}
+    out = {**reads[-1], "convergence": conv}
+    if not settled:
+        # (one reading alone has no step to judge by: what the first has been off by)
+        conv.update(stopped=stopped, read=out["safetyFactor"])
+        out["safetyFactor"] = out["safetyFactor"] / (1.0 + (REFINE_BELOW - 1.0 if left is None else left))
+    return out
 
 
 class _CcxSolver:
