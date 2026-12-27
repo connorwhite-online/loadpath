@@ -4464,6 +4464,43 @@ def test_stripe_metrics_project_light_blocks_like_separate_rays():
             np.testing.assert_array_equal(actual, expected)
 
 
+def test_stripe_metrics_batch_one_site_across_lights():
+    import warnings
+    from unittest.mock import patch
+    from loadpath import stripefield, surfacing
+
+    # Bisecting a gap next to a corner leaves a single new site.
+    # At unit slope the 0° strips have no phase there.
+    t, _, frame, uv = _tied_stripe_samples()
+    field = stripefield.Field(angles=[90., 0., 37., 65.])
+    lights = [3, 1, 0, 3, 1, 2, 0, 2, 1]
+    site = slice(17, 18)
+    args = t[site], tuple(a[site] for a in frame)
+    expected = [field._inspect(*args, uv=uv[site], lights=[i])[0] for i in lights]
+    with (patch.object(surfacing, "_probe_block_size", return_value=4),
+          patch.object(stripefield, "_phase_components", wraps=stripefield._phase_components) as phase):
+        actual = field._inspect(*args, uv=uv[site], lights=lights)
+        assert phase.call_count == 2  # Four lights, then five including the tail.
+    assert actual == expected
+    for i, (peak, point, count) in zip(lights, actual):
+        if i == 1:
+            assert (peak, point, count) == (None, None, 0)
+        else:
+            assert (point, count) == (uv[17].tolist(), 1)
+    assert field._inspect(*args, uv=uv[site], lights=[1]*4) == [(None, None, 0)]*4
+
+    # A batched overflow must still warn for each affected light.
+    d = np.zeros((1, 9, 3))
+    d[:, 0, 0] = d[:, 1, 1] = 1.
+    d[:, 6, 2] = 1.e155
+    t, _, frame = ff._Exact.tensor(d, frame=True)
+    with np.errstate(over="warn"), warnings.catch_warnings(record=True) as reports:
+        warnings.simplefilter("always", RuntimeWarning)
+        peaks = field._inspect(t, frame, uv=uv[:1], lights=[0]*4)
+    assert peaks == [(np.inf, uv[0].tolist(), 1)]*4
+    assert sum("overflow" in str(w.message) for w in reports) == 4
+
+
 def test_stripe_metrics_keep_ties_and_masks_across_light_blocks():
     from unittest.mock import patch
     from loadpath import stripefield, surfacing
@@ -7380,6 +7417,7 @@ if __name__ == "__main__":
               test_stripe_metrics_pack_rational_frames_and_replay_invalid_sites,
               test_stripe_metrics_share_samples_but_exclude_singularities_per_light,
               test_stripe_metrics_project_light_blocks_like_separate_rays,
+              test_stripe_metrics_batch_one_site_across_lights,
               test_stripe_metrics_keep_ties_and_masks_across_light_blocks,
               test_stripe_metrics_replay_only_masked_lights_in_their_original_positions,
               test_stripe_metrics_locate_a_corner_without_changing_area_statistics,

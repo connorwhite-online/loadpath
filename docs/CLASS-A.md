@@ -4649,6 +4649,18 @@ per face on one logical CPU. Tracing ran separately after warmup.
 The extra kernel can cost time on first use. With 32 lights at `n=65`,
 large tiles still use separate products and the CPU change was inconclusive.
 
+With `boundary=True, boundary_peak_factor=2, boundary_peaks=3`, each
+light bisects the gaps next to up to three perimeter peaks. At a corner
+this adds just one midpoint on each incident edge. Lights that share
+that midpoint now evaluate its phase derivatives together. Each light
+still excludes its own singular reflections before computing the norm.
+
+At `n=17` with 180 lights, median warm CPU time per reopened Carrera
+face fell from 10.84 to 7.02 ms against `7e54a92b` (32 alternating
+pairs per face on one logical CPU). Both doors and the windshield used
+the new path. The other three panels had no shared midpoint blocks.
+All 1,080 reports matched, including peak positions and sample counts.
+
 For a native spline, pass `span_samples=12` to probe every nonempty
 knot cell independently of the winning centre. This adds up to 12 × 12
 Chebyshev nodes per cell, concentrated near the knots. The lights share

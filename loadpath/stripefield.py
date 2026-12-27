@@ -56,6 +56,8 @@ Compared batched area reports with individual NumPy reductions on tied
 and masked grids and with the original sweeps on six reopened STEP faces.
 Checked peak reduction across light blocks against separate NumPy lights
 on tied and masked samples and full sweeps on the six reopened panels.
+Checked single-site light blocks against separate lights at a singular
+phase and in corner refinements on the six reopened Carrera panels.
 Checked fused graph phase blocks against separate lights on near-grazing
 graphs and the vertex and midpoint retries on the Carrera trims.
 Compared packed span frames with NumPy on rational
@@ -368,6 +370,25 @@ def _peak_kernel():
     return reduce
 
 
+def _point_peaks(t, frame, view, blocks, uv):
+    """Share a single sample across lights, e.g. halfway from a corner."""
+    b = frame[3].T
+    square = _shape_square(b)
+    eye = _normal_projection(t, frame, view, square)
+    terms = _view_terms(eye)
+    rows = []
+    for _, dots in blocks:
+        across = _projection(t.T, b, square, *dots)
+        _, h, m = _phase_components(eye, across, terms)
+        # Exclude parallel reflections before division. Keep a one-row
+        # matrix product per light to preserve the individual norms.
+        ok = m[:, 0] > np.finfo(float).eps
+        _, total = _hessian_and_norm2(np.stack(h, axis=-1)[ok], m[ok, :, None])
+        peaks = iter(np.sqrt(total[:, 0]).tolist())
+        rows.extend((next(peaks), uv[0].tolist(), 1) if valid else (None, None, 0) for valid in ok)
+    return rows
+
+
 def _block_peaks(t, b, eye, blocks, values, uv, count):
     reduce = _peak_kernel()
     indices = np.empty(count, dtype=np.intp)
@@ -630,9 +651,20 @@ class Field:
             return self._per_light(t, frame, lambda g, h, m: _metrics(area, g, h, m, centres, select),
                                    lights=selected)
 
-        if (type(self) is not Field or len(self.across) == 1 or len(t) < 2
+        if (type(self) is not Field or len(self.across) == 1
                 or (area is not None and not np.isfinite(area).all())):
             return numpy_rows()
+        if len(t) < 2:
+            if not len(t) or uv is None or select is not None or not self._packed_frame(1, *frame, t):
+                return numpy_rows()
+            blocks = _strip_blocks(*frame[:3], self.across[lights])
+            if blocks is None:
+                return numpy_rows()
+            try:
+                with np.errstate(over="raise", divide="raise", invalid="raise"):
+                    return _point_peaks(t, frame, self.view, blocks, uv)
+            except FloatingPointError:
+                return numpy_rows()  # Replay each light with the caller's diagnostics.
         evaluate = self._packed_kernel(t, frame)
         if evaluate is None:
             return numpy_rows()
