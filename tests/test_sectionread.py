@@ -139,12 +139,6 @@ def test_the_optimizer_reads_the_same_section():
     assert 0.75 < read / hand < 1.25, (read, hand)
 
 
-if __name__ == "__main__":
-    import pytest
-
-    sys.exit(pytest.main([__file__, "-q"]))
-
-
 def test_beside_a_support_the_layer_bond_is_a_range():
     """A bar held at its end: standing up, its root pulls the layers apart and
     counts; lying flat only the squeeze of the rigid hold does, which is
@@ -170,3 +164,54 @@ def test_beside_a_support_the_layer_bond_is_a_range():
     assert low < sf
     r = bar("+z", 10.0, float(np.sqrt(low * sf)))
     assert r["uncertain"] == ["p"] and any("uncertain" in w for w in r["warnings"])
+
+
+def test_the_optimizers_gradient_beside_a_support():
+    """A bar held by a corner of its end, so the way to the support is
+    oblique, its layers square to it or along it: the limit's gradient, sections and layer bond beside the support included, against
+    central differences of the limit itself."""
+    from unittest.mock import patch
+
+    from loadpath import constrained
+    from loadpath.domain import build_domain
+    from loadpath.simp import SimpOptions
+
+    st = study_from_dict({
+        "designSpace": _bx((0, 0, 0), (20, 6, 5)),
+        "supports": [{"shape": _bx((-1, -1, -1), (0.1, 3.1, 2.1))}],
+        "loadCases": [{"name": "p", "loads": [{"shape": _bx((19.9, -1, -1), (21, 7, 6)), "force": [3, 2, -10]}]}],
+        "material": "petg", "goal": {"volumeFraction": 0.5}, "resolution": {"pitch": 1.0}, "symmetry": False})
+    d = build_domain(st)
+    rng = np.random.default_rng(0)
+    x0 = rng.uniform(0.65, 0.85, d.mesh.n_elem)
+
+    def limit(x, bond, band=25.0):
+        """(the stress limit's value, its gradient): what the first step is handed."""
+        got = []
+
+        def seen(self, x, f0, df0, g, dg):
+            got.append((float(g[-1]), np.array(dg[-1])))
+            return x
+
+        o = SimpOptions(volume_fraction=0.5, filter_radius=1.5, max_iterations=1, x0=x, beta_start=1.0, solve_rtol=1e-11)
+        lim = constrained.Limits(10.0, None, st.material.E, contact_band=band, radius=0.9, bond=bond)
+        # (the aggregate's scale is held through a step, so the gradient is taken at a fixed one)
+        with patch.object(constrained.MMA, "update", seen), patch.object(constrained, "_normalize", lambda *a: 1.0):
+            constrained.optimize_constrained(d, st.material.nu, o, lim)
+        return got[0]
+
+    # (the band covers the bar: every reading is a section's, and with a bond the weak layers govern)
+    for bond in (None, (0.01, (1.0, 0.0, 0.0), 1.5), (0.01, (0.0, 0.0, 1.0), 1.5)):
+        dg = np.zeros(d.mesh.n_elem)
+        dg[~d.preserve] = limit(x0, bond)[1]
+        root = dg * (d.mesh.elem_ijk[:, 0] < 4)                 # the cells beside the support alone, then all
+        for way in (root, dg):
+            h = 1e-4 / np.abs(way).max()
+            fd = (limit(x0 + h * way, bond)[0] - limit(x0 - h * way, bond)[0]) / (2 * h)
+            assert abs(fd / (dg @ way) - 1.0) < 1e-3, (bond, fd, dg @ way)
+
+
+if __name__ == "__main__":
+    import pytest
+
+    sys.exit(pytest.main([__file__, "-q"]))

@@ -209,3 +209,19 @@ No round 2 verdict changes: the hook's strength-first part is still 64% heavier,
 still 8% heavier for strength first (both far above the target 2.0). Still to rerun: the beam (round 1), the motor mount
 (never run, runner bug), and the hook at 300 iterations (cap question). The optimizer's own reading of bending
 beside supports is unchanged, so every optimizer-side comparison inherits that blind spot.
+
+### The optimizer reads beside supports too (2026-12-26, main after PR 119)
+
+The blind spot above is closed: `constrained.py` reads the section beside supports as the checks do. Strength first on the
+beam, main before and after, on three grids (`maxElements`; seeds 1 and 2 repeat seed 0 for this arm, so they were not used):
+
+| maxElements | before: mass g (SF) | after: mass g (SF) | time before / after |
+|---|---|---|---|
+| 26000 | 10.35 (1.56) | 9.88 (1.51) | 474 / 575 s |
+| 30000 | 11.14 (1.53) | 10.88 (1.52) | 871 / 769 s |
+| 34000 | 12.23 (1.74) | 12.18 (1.86) | 291 / 1516 s |
+
+All six pass 1.5 at the check's default 1.5 mm elements. The last run is slow because one attempt read a false 148 MPa at
+a truss joint at that size (48 MPa at 1.0 mm), and the search answered with a 49 g part. At 0.75 mm the two larger grids'
+parts read 1.27 and 1.11 before, 1.44 and 1.34 after: the check is not mesh-converged on this beam, so a rerun of the comparison
+should fix the element size first (docs/NEXT.md, item 11).
