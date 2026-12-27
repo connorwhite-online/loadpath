@@ -3766,6 +3766,41 @@ Open Cascade derivatives at 64 × 64 centres and 5× local refinement
 confirmed all 144 sampled interior peak locations across the two fits
 and three lights. Those sites were disjoint from the fitting samples.
 
+Multi-light span probes can reuse the centre grid's compiled curvature
+calculation when each coordinate is contiguous across the samples.
+The search releases each tile's frames before building the next tile.
+Single lights, incompatible layouts and strict floating-point
+diagnostics keep the NumPy frame calculation.
+
+For a dense inspection, call `field.metrics(surface, n=128, span_samples=64)`
+with the three lights above on all 24 reopened C3 patches from each
+six-window fit. Each face adds 36,864 probes across nine knot cells.
+
+| Fit probes | Median CPU, ms | CPU saved (95% interval) | Peak traced MiB |
+|---|---:|---:|---:|
+| 45,735 | 582 → 448 | 23.1% (18.8–27.5%) | 10.79 → 7.03 |
+| 438,951 | 409 → 364 | 10.9% (4.8–17.0%) | 10.79 → 7.03 |
+
+Against `d7dd5ee9`, each row used 32 alternating warm pairs on one
+logical CPU with one BLAS thread, bootstrapping adjacent pairs together.
+The timings exclude fitting, STEP import and compilation. Peak allocation
+figures are medians from six separate pairs with `tracemalloc`.
+
+With `n=65`, `span_samples=12`, `boundary=True`, `boundary_factor=4`
+and `peak_factor=4`, the same three lights took 229 → 228 ms and
+201 → 199 ms over 48 pairs per fit. On the standard fit, a sweep from
+0.5° through 179.5° in 1° steps took 816 → 827 ms in eight pairs
+and 757 → 741 ms in a further 32. The 95% intervals for both
+three-light checks and the pooled sweep (−7.9% to +3.9% for the
+sweep) include no change.
+
+The reports matched exactly. On the 45,735-probe fit, a separate
+check at `n=64` and `span_samples=12` used Open Cascade derivatives at
+129,408 sites disjoint from the fitting samples. All 72 peak locations
+agreed, with a maximum relative magnitude error below 3.6 × 10⁻¹¹.
+Span probes found 56 peaks. On one windshield face at 125° both
+versions measured a peak 8.0% higher than the strongest centre.
+
 For multi-light inspection with Numba, local and perimeter searches
 keep the first maximum as they evaluate the phase Hessian. They skip
 the direction and spacing split. At the centres, weight all three
