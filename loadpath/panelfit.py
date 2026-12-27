@@ -22,7 +22,8 @@ Checked shorter return walks after a dense repair on an asymmetric
 crown and across the reopened Carrera roof, including sections
 between the transverse stations of the repair. Checked quarter-cell
 bounds and local subdivision during turn correction on analytic scans
-and the joined Carrera windshield.
+and the joined Carrera windshield. Checked subcell peaks after an
+unblocked projection on a dented crown and the joined Carrera rear glass.
 """
 from functools import partial
 from typing import NamedTuple
@@ -600,13 +601,15 @@ def _repair_projection(point, E, energy, weight, system, rhs, values, constraint
         return p if 0 <= p @ (E @ p) < energy else b
 
 
-def _quarter_bounds(x, y, u, v, blend, offset, tol, step, sample, bounds, *, refine=False):
-    """Extend a blocked step's constraints to first hits inside each cell.
+def _quarter_bounds(x, y, u, v, blend, offset, tol, step, sample, bounds, *,
+                    refine=False, band=1., refine_above=1.):
+    """Extend the constraints to first hits inside each cell.
 
     Assume the same sheet continues between fitting rays. The four
     subcell centres avoid every withheld centre and edge midpoint.
-    A full step targets tolerance. A fractional step must remove at
+    A full step targets the band. A fractional step must remove at
     least that fraction of each excess without creating new misses.
+    Both band and subdivision threshold are in units of tolerance.
     """
     def axis(a, basis, parents=None):
         width = np.diff(a)
@@ -624,9 +627,9 @@ def _quarter_bounds(x, y, u, v, blend, offset, tol, step, sample, bounds, *, ref
         qx, A = axis(x, u, rows)
         qy, B = axis(y, v, cols)
         z = (sample(qx, qy) - offset) / tol
-        excess = abs(A @ blend @ B.T - z) - 1.
+        error = abs(A @ blend @ B.T - z)
         heights, evaluate, row = bounds
-        limit = 1. + (1. - step) * np.maximum(excess, 0.)
+        limit = band + (1. - step) * np.maximum(error - band, 0.)
 
         def values(p):
             h = A @ p.reshape(blend.shape) @ B.T
@@ -638,11 +641,11 @@ def _quarter_bounds(x, y, u, v, blend, offset, tol, step, sample, bounds, *, ref
             a, b = divmod(i - heights.size, len(B))
             return np.outer(A[a], B[b]).ravel() / limit[a, b]
 
-        return (np.concatenate((heights, (z / limit).ravel())), values, constraint), excess > 0
+        return (np.concatenate((heights, (z / limit).ravel())), values, constraint), error > refine_above
 
     bounds, missed = extend(bounds)
     if refine and missed.any():
-        # Bisect only the rows and columns of over-tolerance subcells.
+        # Bisect only the rows and columns of flagged subcells.
         # Their product still gives a rectangular grid for the projector.
         bounds, _ = extend(bounds, missed.any(axis=1), missed.any(axis=0))
     return bounds
@@ -662,9 +665,9 @@ def _polish_blend(x, y, z, tol, layout, u, v, blend, offset, E, stats, *,
     select has graded the correction in the export frame. Similarly,
     retain a full repair while trying to clear shorter walks within
     its tighter tail and jerk budgets. When the mesh is available,
-    check quarter cells during an ordinary turn correction. With refine,
-    sample a second grid around excesses in the blend. The shorter
-    step remains the fallback if these extra bounds are infeasible.
+    check quarter cells on ordinary steps. With refine, subdivide near
+    peaks of the accepted step or excesses of a turn correction's blend.
+    Keep the accepted step if these extra constraints cannot be met.
     """
     from scipy.linalg import cholesky, cho_solve, solve_triangular
     from . import classa, highlight
@@ -701,12 +704,12 @@ def _polish_blend(x, y, z, tol, layout, u, v, blend, offset, E, stats, *,
     def project(weight):
         free, modes = system(weight)
         target, _ = sf._project_heights(free, z.ravel() / limit, 1., evaluate, row, modes)
-        return target, modes
+        return target, (free, modes)
 
     penalty = None
     remaining = 0
     try:
-        target, modes = project(weight)
+        target, (free, modes) = project(weight)
         if (target - c) @ Ec >= 0:
             # No positive step can reduce jerk. If bracketing exposes an
             # extra turn on the blend, penalize its linearized leg angles
@@ -776,42 +779,62 @@ def _polish_blend(x, y, z, tol, layout, u, v, blend, offset, E, stats, *,
     else:
         return None
 
-    # Spend one remaining trial on either the preceding blocked step
-    # or a full repair that can still turn on a shorter walk.
-    ordinary = penalty is None and blocked is not None
+    # Spend at most one more trial, keeping the first success as fallback.
+    turn = penalty is None and blocked is not None
+    subcell = penalty is None and blocked is None and sample is not None and fit["p99"] > 0
     full_repair = penalty is not None and fraction == 1. and fit["p99"] > 0 and remaining >= 2
-    if (ordinary or full_repair) and attempt + 1 < _POLISH_TRIALS:
+    if (turn or subcell or full_repair) and attempt + 1 < _POLISH_TRIALS:
         def surface_at(p):
             net = p.reshape(blend.shape)
             return layout.with_poles(_height_poles(x, y, layout, tol * net, offset))
 
         repair = None
         reference = fit
-        if full_repair:
-            # Keep every tail ray of the repair. RMS may give back some
-            # of the gain over the blend to clear the remaining reversal.
-            blocked = trial
+        if full_repair or subcell:
+            # Protect the accepted step's tail as well as the blend's.
             miss = abs(A @ trial.reshape(blend.shape) @ B.T - z).ravel()
             limit = np.minimum(limit, np.maximum(fit["p99"] / tol, miss))
+        if full_repair:
+            # RMS may give back some of the gain over the blend to clear
+            # the remaining reversal.
+            blocked = trial
             reference = dict(fit, rms=stats["rms"])
             repair = partial(_repair_projection, trial, E, energy, weight, system)
 
-        step = fraction if full_repair else 2 * fraction
+        step = 2 * fraction if turn else fraction
         try:
             bounds = z.ravel() / limit, evaluate, row
-            if ordinary and sample is not None:
-                bounds = _quarter_bounds(x, y, u, v, blend, offset, tol, step, sample, bounds, refine=refine)
-            p = _correct_turns(surface_at, (np.ptp(x), np.ptp(y)), stations, tol, c, blocked, poles,
-                               *bounds, modes, evaluator, repair=repair)
+            if subcell:
+                # At half the grid pitch the quadratic interpolation
+                # reserve is one quarter as large. Subdivide even inside
+                # the band if an interior ray exceeds the training peak.
+                band = 1. - stats.get("interpolationRms", 0.) / (4 * tol)
+                bounds = _quarter_bounds(x, y, u, v, trial.reshape(blend.shape), offset, tol,
+                                         1., sample, bounds, refine=refine, band=band,
+                                         refine_above=min(band, fit["max"] / tol))
+                heights, values, constraint = bounds
+                p = None
+                if np.any(abs(values(trial)[z.size:] - heights[z.size:]) > 1.):
+                    # Project the free optimum to minimize the original
+                    # fit and jerk cost under the enlarged set of bounds.
+                    p, _ = sf._project_heights(free, heights, 1., values, constraint, modes)
+            else:
+                if turn and sample is not None:
+                    bounds = _quarter_bounds(x, y, u, v, blend, offset, tol, step, sample, bounds, refine=refine)
+                p = _correct_turns(surface_at, (np.ptp(x), np.ptp(y)), stations, tol, c, blocked, poles,
+                                   *bounds, modes, evaluator, repair=repair)
         except (ValueError, np.linalg.LinAlgError):
             p = None
-        if p is not None and 0 <= p @ (E @ p) < energy:
+        # A new height fit can spend some of the jerk reduction since
+        # the blend, but must improve all three accepted error measures.
+        if p is not None and 0 <= p @ (E @ p) < (jerk if subcell else energy):
             corrected = candidate(p, reference)
             heights, values, _ = bounds
             if heights.size > z.size and not np.all(abs(values(p)[z.size:] - heights[z.size:]) <= 1.):
                 corrected = None
             if corrected is not None and clear(corrected[0], stations, stations[::2]):
-                info = dict(stats, **corrected[1], turnCorrection=True, projectedFraction=float(step))
+                info = dict(stats, **corrected[1], projectedFraction=float(step))
+                info["subcellCorrection" if subcell else "turnCorrection"] = True
                 picked = select(layout.with_poles(corrected[0]).face(), info)
                 if picked is not None:
                     return picked

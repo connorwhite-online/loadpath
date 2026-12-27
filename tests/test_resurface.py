@@ -3100,6 +3100,58 @@ def test_panel_quarter_refinement_bisects_only_rows_and_columns_with_excess():
     assert len(h) == 1 + 12 * 10
 
 
+def test_panel_polish_refits_a_subcell_peak_after_an_unblocked_step():
+    from OCP.BRep import BRep_Tool
+    from loadpath import panelfit, surfacing as sf
+
+    # A dent in the first cell vanishes on the entire fitting grid.
+    # Its quarter point clears tolerance but exceeds the fitted peak.
+    def tent(t):
+        return np.maximum(0., np.minimum(8*t, 1.25 - 2*t))
+
+    def scan(x, y, depth=.71):
+        a, b = x[:, None] / 50, y[None, :] / 40
+        dent = tent(12*(a+1)) * tent(12*(b+1))
+        return 3*(a*a + b*b) + (a*b)**8 - depth*dent
+
+    x, y = np.linspace(-50, 50, 25), np.linspace(-40, 40, 25)
+    z = scan(x, y)
+    blend, stats, improve = next(panelfit._refair(x, y, z, .5, ([0], []), polish=True))
+    ordinary, fit = improve()
+    assert fit["projectedFraction"] == 1.
+    assert improve(sample=scan)[1] == fit  # No subdivision.
+    corrected, result = improve(sample=scan, refine=True)
+    assert result["subcellCorrection"] and "turnCorrection" not in result
+    assert all(result[k] < fit[k] for k in ("rms", "p99", "max"))
+
+    start, old, new = [sf.Surface.from_geom(BRep_Tool.Surface_s(f)) for f in (blend, ordinary, corrected)]
+
+    def errors(s, t):
+        return abs(s(t, t)[:, :, 2] - scan(100*t-50, 80*t-40))
+
+    quarter = (np.arange(48) + .5) / 48
+    child = np.array([.125, .375]) / 24
+    band = .5 - stats["interpolationRms"] / 4
+    assert fit["max"] < errors(old, quarter).max() < band
+    assert errors(old, child).max() > .5
+    assert max(errors(new, t).max() for t in (quarter, child)) <= band
+    t = np.linspace(0., 1., 25)
+    for surface, ref in ((start, stats), (old, fit)):
+        assert np.all(errors(new, t) <= np.maximum(ref["p99"], errors(surface, t)) + 1e-12)
+    E = start.energy("jerk", 100, 80)
+    a, b = [s.poles[:, :, 2].ravel() for s in (start, new)]
+    assert b @ (E @ b) < a @ (E @ a)
+
+    # An infeasible dent or a rejected export must keep the first step.
+    assert improve(sample=lambda a, b: scan(a, b, 2.), refine=True)[1] == fit
+
+    def reject(face, info):
+        if not info.get("subcellCorrection"):
+            return face, info
+
+    assert improve(sample=scan, refine=True, select=reject)[1] == fit
+
+
 def test_panel_polish_corrects_a_blocked_step_and_keeps_the_shorter_fallback():
     from unittest.mock import patch
     from OCP.BRep import BRep_Tool

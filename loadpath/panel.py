@@ -509,9 +509,10 @@ def panel_step(source, out, *, view, window, tolerance, scale=1., grid=49, seams
     With polish=True, try to reduce training peaks on a faired patch.
     leastSquaresFraction describes the initial blend. If present,
     projectedFraction is the subsequent step toward the constrained fit,
-    before any local turnCorrection. Correcting an ordinary step can
-    use extra fitting rays at quarter cells. Fit statistics still
-    describe the original grid.
+    before any turnCorrection or subcellCorrection. The latter refits
+    an accepted step against interior rays. Both corrections can sample
+    quarter cells and subdivide them once. Fit statistics still describe
+    the original grid.
     This does not turn the p99 tolerance into a maximum-error bound.
     """
     from OCP.BRepBuilderAPI import BRepBuilderAPI_Transform

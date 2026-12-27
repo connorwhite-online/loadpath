@@ -163,8 +163,9 @@ placing instances. The selected material must cover the entire rectangle.
 The union of its projected triangles catches gaps even between rays.
 Other parts of the same material can still be visible through an opening.
 
-The default `--grid 49` sets 49 × 49 fitting rays. An optional turn
-correction under `--polish` can also sample four quarter points per cell.
+The default `--grid 49` sets 49 × 49 fitting rays. With `--polish`,
+corrections can also sample four quarter points per cell and subdivide
+selected rows and columns once.
 The first fit uses the fewest tested poles that meet the p99 tolerance,
 penalizing third derivatives
 to reduce curvature variation. Coordinates in the viewing plane stay linear.
@@ -715,6 +716,49 @@ In 48 alternating warm pairs on one logical CPU, median windshield fit
 time was 166.4 → 166.8 ms. Including one decode, five STEP exports and
 routine checks, median batch wall time was 684 → 661 ms. Timing was
 inconclusive (95% bootstrap interval −7.0% to +3.7% for the batch,
+resampling adjacent pairs of opposite order).
+
+### Catching interior peaks after a successful projection
+
+Even a step that passes the curvature combs can miss a peak between
+fitting rays. On an ordinary step with no blocked turn, check the
+quarter points against the accepted net. At half the grid pitch,
+reserve a quarter of the original quadratic interpolation estimate
+inside tolerance. Subdivide rows and columns where the error exceeds
+either this tighter band or the accepted training maximum.
+
+If any interior ray exceeds the band, refit the same net once with the
+original fit and jerk objective. Enforce the band on all interior rays
+and retain the individual tail bounds of both the blend and accepted
+step. Require lower training RMS, p99 and maximum than the accepted step,
+lower jerk than the blend and the same comb and export checks. This uses
+one spare trial. On failure keep the accepted step. On success
+`fit.subcellCorrection` is true and `projectedFraction` describes the
+step before refitting.
+
+Against `7f4bf927` on the pinned `--joined --polish` run, only the rear
+glass changed. All 9,216 quarter points passed 0.5 mm. Subdivision
+found five misses in 10 × 8 more training rays. Their peak fell from
+0.51289 to 0.49273 mm. On the reopened STEP, repeat the independent
+checks above with PCG64 seed 127 for the last row.
+
+| Rear glass rays | RMS mm | p99 mm | Peak mm | Above 0.5 mm |
+|---|---:|---:|---:|---:|
+| 7,008 staggered | 0.18031 → 0.17938 | 0.39812 → 0.39766 | 0.53270 → 0.51937 | 3 → 2 |
+| 50,000 benchmark | 0.17915 → 0.17822 | 0.39325 → 0.39101 | 0.53221 → 0.51622 | 8 → 3 |
+| 768 × 768 cell centres | 0.17885 → 0.17785 | 0.39080 → 0.38900 | 0.53647 → 0.52316 | 96 → 32 |
+| 200,000 random | 0.17890 → 0.17787 | 0.39157 → 0.38983 | 0.53840 → 0.52503 | 35 → 9 |
+
+On the dense grid 64 rays moved inside tolerance and none moved out.
+Local error rose by up to 0.031 mm elsewhere. Integrated squared jerk
+rose 3.13% and field RMS over 48 lights rose from 1.172 to 1.190 µrad/mm².
+Both versions passed all 270,336 curvature walks and kept four A+ joins
+through 389 stations. The wiper control still failed.
+
+In 48 alternating warm pairs on one logical CPU the median rear fit
+took 30.8 → 39.5 ms (+28%, 95% bootstrap interval +18% to +39%).
+With one decode, five STEP exports and routine checks the median batch
+took 661 → 676 ms. The batch change was inconclusive (−1.2% to +5.9%,
 resampling adjacent pairs of opposite order).
 
 ### Checking polish blends before computing the bounding box
