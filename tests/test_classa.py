@@ -1098,6 +1098,27 @@ def test_grid_basis_reuse_respects_sides_orders_and_the_shared_byte_limit():
             assert len(cached._grid_rows) == 2 and cached._grid_bytes == size
 
 
+def test_dense_paired_xyz_keeps_the_numpy_sum_at_both_limits_of_a_crease():
+    rng = np.random.default_rng(417)
+    poles = rng.normal(size=(8, 10, 3)) + [3e6, -4e6, 8e6]
+    knots = np.r_[[0.]*4, .12, [.5]*3, .81, .93, [1.]*4]
+    ev = C._BSplineFace.from_surface(SU.Surface(poles, 5, 3, vknots=knots), cache_pairs=True)
+    uv = np.array([[.3, .5], [.3, .5], [0., 0.], [1., 1.], [.2, -.01], [.8, 1.02]])
+    left = np.zeros_like(uv, dtype=bool)
+    left[0, 1] = True
+    u, v = ev._parameters(*uv.T, left)
+    for order in range(4):
+        X, Bv = ev._tensor_factors(u, v, order, 0)
+        values = ev.derivs(uv, left, order=order)
+        for (a, b), xyz in values.items():
+            expected = np.einsum("kj,kjc->kc", Bv[b], X[a])
+            np.testing.assert_array_equal(C._paired_xyz(Bv[b], X[a]), expected)
+            if a == b == 0:
+                expected += ev.origin
+            np.testing.assert_array_equal(xyz, expected)
+    assert not np.array_equal(values[0, 1][0], values[0, 1][1])
+
+
 def test_paired_rows_survive_pole_changes_but_not_changes_of_site_or_side():
     from unittest.mock import patch
     from scipy.interpolate import BSpline

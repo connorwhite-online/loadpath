@@ -3780,6 +3780,35 @@ fairings passed. All 163 open faces retained A+ individually, with
 zero graded joins. The separate windows retained A+ on 24 Carrera
 and eight synthetic joins at six sampling densities.
 
+### Dense XYZ sums at paired sites
+
+For dense polynomial batches, each v basis weight now feeds the three
+coordinate sums together. Each sum visits all poles in the original
+order, including zero weights. Grids, rational faces, large batches
+using local support and runs without JIT keep their existing paths.
+
+Against `162f3e16`, evaluate the vertices and three interior sites per
+triangle on the 163 reopened Carrera faces, in two batches per face.
+At order three, 125,766 of the 358,052 sites took the dense path.
+All 3,580,520 position and derivative vectors and all section rates
+matched byte for byte. These are median CPU milliseconds over ten
+alternating warm pairs on one logical CPU with single-threaded BLAS,
+excluding STEP import and setup.
+
+| Evaluation | Before | Shared weights | Faster pairs |
+| --- | ---: | ---: | ---: |
+| Through first order | 163 | 124 | 10 |
+| Through second order | 234 | 177 | 10 |
+| Through third order | 304 | 222 | 10 |
+| Through third order plus section rates | 727 | 688 | 7 |
+
+Fairing cuts 4, 35, 103, 107, 140, 142 and 146 took 1.163 → 1.093 CPU
+seconds (eight of ten pairs faster). With the basis kernel warm and
+an empty XYZ compilation cache, the first call on cut 142 cost an extra
+282 ms over the next call (median of three processes). The STEP data
+and four zebra views matched. The 163 open faces have no graded joins.
+The separate windows retained A+ on 24 Carrera and eight synthetic joins.
+
 ### Sharing pole reads in curvature checks
 
 For scattered sites above the dense workspace budget, consecutive

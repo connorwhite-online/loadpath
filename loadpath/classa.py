@@ -176,6 +176,8 @@ Paired basis reuse during backtracking is checked against fresh evaluators
 on moving polynomial nets and the disjoint Carrera trims.
 Dense basis rows share one span per site and are checked against SciPy
 identity splines at repeated knots, both limits and extrapolated sites.
+Dense polynomial v sums are checked against NumPy contractions on
+translated nets, both sides of a crease and reopened Carrera trims.
 Local spline derivatives for paired probes are checked against the dense
 tensor evaluator on repeated knots, extrapolated points, periodic seams
 and reopened STEP faces. The quintic specialization is checked against
@@ -405,6 +407,23 @@ def _contract_v(V, X, out, n, a, order, q, c):
             out[row, n, 3] = w
 
 
+@njit(cache=True)
+def _paired_xyz(B, X):
+    """Contract each dense v row with the u result at the same site."""
+    out = np.empty((len(B), 3))
+    for i in range(len(B)):
+        x = y = z = 0.
+        # Share each weight across coordinates. Keep the einsum pole
+        # order and separate multiply and add, including at zero weights.
+        for j in range(B.shape[1]):
+            w = B[i, j]
+            x += w * X[i, j, 0]
+            y += w * X[i, j, 1]
+            z += w * X[i, j, 2]
+        out[i, 0], out[i, 1], out[i, 2] = x, y, z
+    return out
+
+
 class _BSplineFace:
     """Derivatives up to order 3 of a (rational, periodic or not) B-spline
     surface at many (u, v) at once. Tensor grids reuse whole basis rows.
@@ -569,6 +588,9 @@ class _BSplineFace:
             X, Bv = self._tensor_factors(u, v, order, limit)
             if grid:
                 raw = {(a, b): (Bv[b] @ X[a]).reshape(-1, c) for a, b in keys}
+            elif (c == 3 and self._end_spans and u.ndim == v.ndim == 1 and len(u) == len(v)
+                  and hasattr(_paired_xyz, "py_func")):
+                raw = {(a, b): _paired_xyz(Bv[b], X[a]) for a, b in keys}
             else:
                 raw = {(a, b): np.einsum("kj,kjc->kc", Bv[b], X[a]) for a, b in keys}
         if not self.rational:
