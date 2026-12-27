@@ -190,6 +190,8 @@ Paired u contractions are checked against separate rows on rational and
 polynomial splines, and against the 163 reopened Carrera trims.
 Sharing geometry across grades is checked against separate evaluations
 on reopened Carrera panels and a join that fails only at finer spacing.
+Grouping seam derivatives by edge is checked against individual face
+batches at both limits of a crease and on reopened Carrera joins.
 Batching stripe directions is checked against a dense sweep, analytic
 visibility boundaries and individual directions on reopened Carrera joins.
 """
@@ -1281,16 +1283,26 @@ def _evaluators(faces, need):
 
 def _derivs_for(S, ev, side):
     """Derivatives of every sample on one side, evaluated per face in batch."""
-    N = len(S["fid"])
-    out = {k: np.zeros((N, 3)) for k in _DERIV}
     ids = S["fid"][:, side]
-    # One stable grouping per side instead of searching every sample
-    # again for every face. Keep edge and span probes in input order.
-    order = np.argsort(ids, kind="stable")
-    for rows in np.split(order, np.flatnonzero(np.diff(ids[order])) + 1):
-        if not len(rows):
+    offsets = S["offsets"]
+    # All probes of one edge have the same face on this side. Coalesce
+    # adjacent edges so their UVs and trim limits stay views.
+    groups = {}
+    for start, stop in zip(offsets, offsets[1:]):
+        if start == stop:
             continue
-        evaluator = ev[int(ids[rows[0]])]
+        runs = groups.setdefault(int(ids[start]), [])
+        if runs and runs[-1].stop == start:
+            start = runs.pop().start
+        runs.append(slice(start, stop))
+
+    # Edge ranges partition the output. Only interleaved faces need
+    # index arrays to preserve a single batch in the original order.
+    out = {k: np.empty((len(ids), 3)) for k in _DERIV}
+    for face in sorted(groups):
+        runs = groups[face]
+        rows = runs[0] if len(runs) == 1 else np.concatenate([np.arange(r.start, r.stop) for r in runs])
+        evaluator = ev[face]
         uv = S["UV"][side][rows]
         D = (evaluator.derivs(uv, S["left"][side][rows]) if isinstance(evaluator, _BSplineFace)
              else evaluator.derivs(uv))

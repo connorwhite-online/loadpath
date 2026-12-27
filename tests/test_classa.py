@@ -201,6 +201,38 @@ def test_same_cubic_split_in_two_is_zero_everywhere():
         assert r[k] < 1e-7, (k, r[k])
 
 
+def test_edge_derivatives_keep_face_order_and_trim_limits():
+    from unittest.mock import patch
+
+    # Unequal blocks of regular and extra probes. Face 2 has two
+    # adjacent edges on side 0 and two separated edges on side 1.
+    lengths = [3, 7, 4, 6]
+    ids = np.repeat([(2, 1), (2, 2), (1, 0), (0, 2)], lengths, axis=0)
+    rng = np.random.default_rng(53)
+    uv = rng.random((2, len(ids), 2))
+    left = np.zeros_like(uv, dtype=bool)
+    uv[:, 3:5] = [.37, .5]
+    left[:, 3, 1] = True
+    samples = dict(fid=ids, offsets=np.cumsum([0, *lengths]), UV=uv, left=left)
+    poles = rng.normal(size=(4, 7, 3))
+    knots = np.repeat([0., .5, 1.], [4, 3, 4])
+    faces = [C._BSplineFace.from_surface(SU.Surface(poles, vknots=knots, weights=w))
+             for w in (rng.uniform(.5, 2., (4, 7)), None, None)]
+    for side in (0, 1):
+        with patch.object(faces[2], "derivs", wraps=faces[2].derivs) as evaluate:
+            actual = C._derivs_for(samples, faces, side)
+            evaluate.assert_called_once()
+            if side == 0:
+                sites, limits = evaluate.call_args.args
+                assert np.shares_memory(sites, uv) and np.shares_memory(limits, left)
+        assert not np.array_equal(actual[0, 1][3], actual[0, 1][4])
+        for i, face in enumerate(faces):
+            rows = np.flatnonzero(ids[:, side] == i)
+            expected = face.derivs(uv[side, rows], left[side, rows])
+            for key in C._DERIV:
+                np.testing.assert_array_equal(actual[key][rows], expected[key])
+
+
 def test_split_at_a_knot_reads_each_faces_own_span():
     """z = max(x - 1/2, 0)^p. Only the last B-spline basis function
     contributes to z; the p-th derivative jumps by p! at the split."""
@@ -2059,6 +2091,7 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_skew_parameters_preserve_section_curvature_and_rate, test_comb_kink_is_the_angle_between_both_slopes,
          test_normal_sections_share_tangents_across_directions,
          test_seam_sections_match_numpy_on_reversed_skew_and_singular_frames,
+         test_edge_derivatives_keep_face_order_and_trim_limits,
          test_dense_section_projections_match_individual_directions,
          test_fairing_section_terms_match_signed_rates_on_skew_charts,
          test_fairing_section_square_overflow_keeps_numpy_error_handling,

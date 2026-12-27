@@ -346,6 +346,33 @@ for those 12 joins. Including preparation on the reopened shells
 took 635.7 → 661.0 ms. The nine original shells retained identical
 edge reports and all 50,927 sites at the eight densities above.
 
+### Batching seam derivatives by edge
+
+Each edge has one face per side for its entire range of regular and
+extra probes. Group those ranges by face, merging adjacent ranges.
+A single range lets `_derivs_for` read UVs and trim flags through
+views and write directly to output slices. Separated ranges still
+use one ordered index array to keep the same batch per face.
+
+Against `47bb3fca`, all ten vectors per side matched byte for byte on
+the 50,927 sites above. All 432 face batches used views. Replay both
+sides on the nine reopened shells with the samples already prepared.
+Across 24 alternating warm pairs on one logical CPU with one BLAS
+thread, median CPU time at 12 and 36 samples per edge fell from
+16.84 to 14.12 ms (2,513 sites, three replays per measurement).
+At all eight densities it fell from 117.36 to 96.14 ms (18.1% less,
+95% bootstrap interval 1.2–31.0%, resampling adjacent pairs together).
+The five-window batch including decode, fit, export and checks took
+918.7 → 909.9 ms wall time (95% interval −8.7% to +10.9%).
+
+Edge order matters. Trim the first reopened roof patch into a 12 × 12
+grid, sew and reopen at full precision. All 264 internal joins kept
+A+ at 12, 36 and 72 samples. At 12 samples, derivative CPU time fell
+from 44.76 to 31.82 ms. Shuffling edges with
+`np.random.default_rng(136).permutation(264)` left only 46 of 286
+batches contiguous, down from 165. The shuffled median rose from
+36.09 to 38.65 ms (95% interval −0.3% to +20.5%).
+
 ### Reporting complete curvature combs
 
 An open row across a rectangular patch is one continuous stretch.
