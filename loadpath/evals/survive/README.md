@@ -51,3 +51,14 @@ independent 99.5th-percentile reading are >= 2; the table also gives the scorer-
 Predictions: loadpath is lighter than plain CAD on every case (>=20%); plain CAD passes at least as many changes as
 loadpath; loadpath fails or struggles (>40 min) on m4-wider because the envelope grows and bosses move; both arms pass the
 baseline. If plain CAD is within 10% of loadpath's mass on both changes, the weight advantage is gone.
+
+## Round 3 (preregistered 2026-12-27, before any run): tell both arms everything the scorer uses
+Camera mount: rerun the plain-CAD arm (baseline, m4-wider, taller-100) with the layer-bond fact stated (17 MPa across layers
+vs 51 in plane, tension along the print axis must stay under 17/2). Prediction: plain CAD passes the baseline and at least
+one change (>=70%) once told; if it passes 3/3 the camera result was about information, not representation, and the summary
+says so. Mass prediction: plain CAD stays lighter than loadpath (about 10-15 g vs 13-18 g). The round-2 results stay as
+their own rows (runs-cam). Milled plate: 2 changes per arm (`print-lpbf`, `bigger-cutter`) plus a baseline, with all
+scorer limits in both briefs (SF 2, 0.1 mm, 60% solid, tool unreachable <=100 mm3, undercut <=150 mm3, material values).
+Predictions: both arms pass the baseline; loadpath passes bigger-cutter; plain CAD fails `bigger-cutter` on reachability or
+interface (hand-checking cutter reach is hard) and passes `print-lpbf` (no process rule beyond mass); loadpath is lighter on
+both. Saved parts stay for re-scoring (tet element size and contact band under revision).

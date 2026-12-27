@@ -78,6 +78,28 @@ Including decoding, median load time was 183 → 179 ms. The five-window
 −2.9% to +3.9%). The separate three-trial benchmark gave 7.47 → 6.96
 panels/s with reuse. Only the placement stage showed a clear time gain.
 
+For a local GLB of plain triangles, placement uses only coordinates and
+indices. The loader still decodes the GLB, including Draco compression,
+but skips constructing and caching vertex normals that placement would
+discard. A material filter, a non-triangle primitive, vertex colours or
+custom attributes keep normal handling for the entire scene.
+
+Against `3a3ecd62` on the pinned Carrera, median wall time for one load
+fell from 179.6 to 151.7 ms (15.5% less, 95% bootstrap interval
+11.0–20.4% less). The five-window `--joined --polish` batch with one
+load fell from 680 to 638 ms (6.1% less, interval 1.3–8.2% less).
+These are 48 alternating warm pairs on one logical CPU with one BLAS
+thread, resampling adjacent pairs of opposite order together. In eight
+separate pairs, median peak allocations traced during loading fell
+from 59.7 to 51.2 MiB. An uncompressed export without normals showed
+no clear speed change. Reusing a loaded mesh avoids the load entirely.
+
+All 45 instances matched the previous loader and `scene.to_mesh()` in
+coordinates, indices and metadata. The five STEP data sections and
+four zebra renders were byte-identical. Reopened positions and normals
+matched at 640 × 640 independent cell centres per window. The wiper
+control still failed the distance check.
+
 On the rectangular sampling grid the fitter projects each triangle onto
 the view plane, tests the grid points in its bounding box, and takes
 the nearest hit across both windings. This avoids building a ray index
@@ -221,6 +243,13 @@ Z 1761.010 mm. Isolating `coat` on this window rejects 19.25 mm² of
 uncovered area. Isolating `paint` fits a different surface about 3 mm deeper.
 It grades A+ on all four joins with 0.331 mm p99 and 0.534 mm maximum
 on the same 50,000 rays. The original hood result stays in the report.
+
+On a separate 640 × 640 grid of cell centres, eight first hits reached
+paint. These include the 3.011 mm peak of the polished hood at X −285.867,
+Z 1785.430 mm. The nearest clearcoat edge in projection is 0.025 mm
+away and sits 3.143 mm above the same paint triangle. A continuous
+height field cannot stay within 0.5 mm on both sides of that gap.
+All eight rays count toward the full-scene p99 of 0.358 mm.
 
 ### Optional peak reduction
 
