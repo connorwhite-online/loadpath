@@ -39,6 +39,8 @@ scans with moving contacts and the six reopened Carrera networks.
 The optional comb correction assumes uniformly spaced open sections.
 Its angular derivatives were checked against complex steps and its
 reflection peaks against six reopened Carrera networks.
+Its choice of reversal intervals was checked against the bracketed
+walk at flat rests and at the one-degree threshold.
 The optional patch peak step was checked against separate light sweeps
 on unequal synthetic patches and six reopened Carrera networks.
 A further local step includes newly limiting samples and lights. Its
@@ -1707,6 +1709,12 @@ def _turn_leg(z, along, across, length, i, j):
     return change*arc, (dk(i)-dk(j))*arc + change*d_arc
 
 
+def _walk_lengths(speed_rows, t, step):
+    """Arc increments from the departure speeds, padded for _open_rows."""
+    path = t[::step]
+    return speed_rows[:, ::step] * np.abs(np.diff(path, append=path[-1]))
+
+
 def _bracket_penalty(whole, span, axes, transform, *, evaluator=None, last_leg=False):
     """Penalize extra curvature turns revealed by bracketing a reversal.
 
@@ -1725,22 +1733,28 @@ def _bracket_penalty(whole, span, axes, transform, *, evaluator=None, last_leg=F
     eps = np.radians(classa.KINK_DEG)
     limit = classa.EXTREMA_OPEN
     tables = None
+    confirmed = np.empty(max(shape), dtype=np.intp)
     rows, angles = [], []
     for axis, (speed, curvature) in enumerate(combs):
         # The leg derivative assumes equal intervals along the walk.
         # A crossed grid may be nonuniform in the transverse direction.
         if not np.array_equal(axes[axis], np.linspace(0, 1, shape[axis])):
             continue
+        speed_rows = np.moveaxis(speed.reshape(shape), axis, -1)
         for step in (1, -1):
             K = np.moveaxis(curvature.reshape(shape), axis, -1)[:, ::step]
-            seg = np.moveaxis(speed.reshape(shape), axis, -1)[:, ::step]/(shape[axis]-1)
+            seg = _walk_lengths(speed_rows, axes[axis], step)
             K, ds, active = classa._open_rows(K, seg, eps)
             _, revisit = classa._count_open_rows(K, ds, active, eps, limit, True)
             for r, bracket in revisit:
                 if not bracket:
                     continue
                 k, d = K[r], ds[r]
-                turns = classa._turns_between_rests(k, d, classa._turns(k, d, eps, True), eps)
+                # Bracketing can start the next leg one sample before
+                # confirmation. A fresh sum from that extreme can reuse
+                # an already consumed sample or round across the threshold.
+                turns, _ = classa._turn_walk(k, d, eps, True, confirmed)
+                turns = classa._turns_between_rests(k, d, turns, eps)
                 if len(turns) <= limit or len(classa._open_turns(k, d, eps)) > limit:
                     continue
                 if tables is None:
@@ -1756,12 +1770,9 @@ def _bracket_penalty(whole, span, axes, transform, *, evaluator=None, last_leg=F
                 # pass on a repaired ripple, constrain just the last
                 # interior reversal, leaving the earlier turns free.
                 for i in (turns[-2:-1] if last_leg else turns[:-1]):
-                    hits = np.flatnonzero(abs(k[i+1:]-k[i])*np.cumsum(d[i:]) >= eps)
-                    if not len(hits):
-                        continue
                     if len(rows) >= z.size:
                         return
-                    value, row = _turn_leg(z.T if axis else z, along, across, span[axis], i, i+1+hits[0])
+                    value, row = _turn_leg(z.T if axis else z, along, across, span[axis], i, confirmed[i])
                     # One threshold-sized excursion carries the mean
                     # curvature energy of one transverse section.
                     unit = eps*np.sqrt(shape[1-axis])
@@ -1790,8 +1801,7 @@ def _regular_span_combs(evaluator, axes, *, reverse=False):
         k = np.moveaxis(curvature.reshape(shape), axis, -1)
         speed_rows = np.moveaxis(speed.reshape(shape), axis, -1)
         for step in ((1, -1) if reverse else (1,)):
-            path = t[::step]
-            ds = speed_rows[:, ::step] * np.abs(np.diff(path, append=path[-1]))
+            ds = _walk_lengths(speed_rows, t, step)
             turns = classa._open_comb_peak(k[:, ::step], ds, eps, bracket=True, stop_on_excess=True)
             if turns > classa.EXTREMA_OPEN:
                 return False

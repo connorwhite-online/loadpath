@@ -1770,6 +1770,32 @@ at 35°, 80° and 125°. On each windshield, OCCT derivatives at 1,024
 shifted transverse positions gave no excess turns across the four
 directions and 25 walk densities. This is a sampled check.
 
+### Using the sample that confirmed each turn
+
+The bracketed walk can start a new leg one station before the
+previous turn was confirmed. That confirmation station has already
+been visited. Searching again from the new extreme can use it twice.
+Even without overlap, restarting the arc sum or assuming identical
+floating-point intervals can change a decision at 1°.
+
+During correction, use the screen's actual parameter intervals
+and record each confirmation alongside its extreme. Keep this
+pairing when splitting at flat rests. The ordinary grade, turn
+limit and uniform-grid derivative stay unchanged.
+
+In `test_bracket_penalty_cannot_confirm_two_turns_at_one_station`,
+station 3 confirms turn 1 on a six-station quintic section. The
+second penalty now spans stations 2 to 4 instead of 2 to 3. Its
+signed value divided by 1° × √2 changes from −1.01624 to −3.04967,
+matching the walk. Station numbers start at zero.
+
+Against `f566f04e`, all 116 penalty rows matched on the Carrera
+joined polish run and the two six-window probe sets above. Replaying
+the 25 calls with precomputed curvature and speeds took 21.00 → 20.88
+ms median CPU on one core (80 alternating warm pairs, ten replays
+per timing). The 95% bootstrap interval for the change included zero
+(−6.3% to +6.3%). STEP geometry and zebra images stayed identical.
+
 ## Fairing a shallow panel from mesh vertices
 
 Use `surfacing.fit_scattered_panel(points, rms_tolerance=0.5)` for

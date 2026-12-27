@@ -121,6 +121,8 @@ Stripwise curvature reports are checked against whole grids on translated
 patches and the reopened Carrera panels, including the marker locations.
 The optional second turn walk for fitting is checked against a subdivided
 comb and the reopened Carrera glass. It does not enter reported grades.
+Its confirmation indices were checked on overlapping reversal intervals,
+flat rests and threshold cases in both directions.
 Replaying only rows with a different reversal reference is checked
 against both full walks, including flat rests and the Carrera trials.
 Using strided speeds and shared parameter intervals in fitting is checked
@@ -2495,15 +2497,16 @@ def _turns(k, ds, eps, bracket=False):
 
 
 @njit(cache=True)
-def _turn_walk(k, ds, eps, bracket):
-    """Return the turn indices and whether a bracket could change the walk."""
+def _turn_walk(k, ds, eps, bracket, confirmed=None):
+    """Return turns and ambiguity. For each returned index i, optionally
+    store the station that confirmed the reversal in confirmed[i]."""
     out = [i for i in range(0)]  # give Numba the index type before passing the list
-    _, ambiguous = _scan_turns(k, ds, eps, bracket, out)
+    _, ambiguous = _scan_turns(k, ds, eps, bracket, out, confirmed=confirmed)
     return out, ambiguous
 
 
 @njit(cache=True)
-def _scan_turns(k, ds, eps, bracket, out, speed=None):
+def _scan_turns(k, ds, eps, bracket, out, speed=None, confirmed=None):
     """Count turns, recording indices only for diagnostics and rest checks."""
     count = 0
     ambiguous = False
@@ -2528,6 +2531,8 @@ def _scan_turns(k, ds, eps, bracket, out, speed=None):
             count += 1
             if out is not None:
                 out.append(ref_i)
+            if confirmed is not None:
+                confirmed[ref_i] = i
             direction = -direction
             # The distance factor can confirm a reversal just after
             # curvature has already turned back. In a second fitting

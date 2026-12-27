@@ -2158,6 +2158,70 @@ def test_panel_grid_light_sweep_catches_a_turn_between_square_grid_sections():
         assert not highlight._regular_span_combs(ev, grid, reverse=True)
 
 
+def test_bracket_penalty_cannot_confirm_two_turns_at_one_station():
+    from loadpath import classa, highlight
+
+    # Unequal arc lengths on a steep quintic section. Station 3
+    # confirms turn 1. Although 2 to 3 also clears one degree, the
+    # walk has already consumed 3 when it starts a new leg at 2.
+    h = [0, 0, 0, .8416, -.0854, 1.2584, 3.2843, 4.0736, 5.8756, 6.3999, 7.7054, 8.1967, 8.4467]
+    x, y = np.meshgrid(5*S._greville(len(h), 5), 4*np.arange(6), indexing="ij")
+    z = np.outer(h, [1, 1, .75, .5, 0, 0])
+    surface = S.Surface(np.stack([x, y, z], axis=-1), 5, 5)
+    axes = np.linspace(0., 1., 6), np.array([0., 1.])
+    span = (5., 20.)
+    u, v = highlight._axes(z.shape, span, axes, None)
+    angle, row = highlight._turn_leg(z, u[:3], [a[0] for a in v[:2]], span[0], 2, 4)
+    unit = np.radians(classa.KINK_DEG)*np.sqrt(2)
+    rows, angles = highlight._bracket_penalty(surface, span, axes, np.eye(z.size), last_leg=True)
+    np.testing.assert_allclose(rows, [row.ravel()/unit])
+    np.testing.assert_allclose(angles, [angle/unit])
+
+
+def test_bracket_penalty_keeps_the_walks_confirmations_and_actual_intervals():
+    from unittest.mock import patch
+    from loadpath import classa, highlight
+
+    t = np.linspace(0., 1., 6)
+    x, y = np.meshgrid(t, t, indexing="ij")
+    surface = S.Surface(np.stack([x, y, x*y], axis=-1), 5, 5)
+    eps = np.radians(classa.KINK_DEG)
+
+    def legs(k, speed, *, last=False):
+        axes = np.linspace(0., 1., len(k)), np.array([0., .4, 1.])
+        K = np.zeros((len(k), 3))
+        K[:, 1] = k
+        speeds = np.broadcast_to(speed[:, None], K.shape)
+        combs = ((speeds.ravel(), K.ravel()), (np.ones(K.size), np.zeros(K.size)))
+        with patch.object(classa, "_screen_grid", return_value=(None, None, combs)), \
+                patch.object(highlight, "_turn_leg", wraps=highlight._turn_leg) as leg:
+            penalty = highlight._bracket_penalty(surface, (1., 1.), axes, np.eye(x.size), last_leg=last)
+            assert (penalty is None) == highlight._regular_span_combs(None, axes, reverse=True)
+            return [call.args[-2:] for call in leg.call_args_list]
+
+    # A flat rest at 2 leaves turns 3, 4 and 6. Sample 5 confirms turn
+    # 3, seeding the next leg at 4. It cannot also confirm that leg.
+    k = eps*np.array([0., 3., 0., 3., 2.1, 2.6, 2.61, 1., 1.])
+    speed = 8*np.array([1., 1., 1., 1., 3., 1., 1., 1., 1.])
+    assert legs(k, speed) == [(3, 5), (4, 6)]
+    assert legs(k[::-1], speed[::-1], last=True) == [(4, 6)]
+
+    # At station 3 the accumulated difference reaches the threshold.
+    # Restarting the arc sum at 1 rounds just below it and picks 5.
+    h = 1.01
+    m = np.nextafter(eps/(2*h), 0.)
+    k = eps*np.array([-2., 0., -1.4, 0., -.8, -2., -2., -2., -2.])
+    k[1], k[3] = -m, -2*m
+    assert legs(k, np.full(9, 8*h)) == [(1, 3), (2, 4)]
+
+    # Shifting the same ripple by two intervals puts it on opposite
+    # sides of the threshold. Dividing speed by 12 reverses both calls.
+    for i, expected in [(4, [(4, 6), (5, 7)]), (6, [])]:
+        k = np.full(13, -2*(eps*12))
+        k[i:i+4] = (eps*12)*np.array([-.5, -1.4, -1., -.8])
+        assert legs(k, np.ones(13)) == expected
+
+
 def test_crossed_reverse_penalty_reuses_only_matching_uniform_rows():
     from loadpath import classa, highlight
 
