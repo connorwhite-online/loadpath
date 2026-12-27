@@ -15,13 +15,15 @@ checked against direct cell norms on unequal spans and against the peak
 intervals and witnesses on reopened Carrera faces and outlines.
 Adaptive basis rows were compared with SciPy on the disjoint Carrera
 trims and on polynomial and rational surfaces with repeated knots.
+The quintic value kernel was checked against the original subdivision
+paths and peak witnesses, including rejected Carrera fits.
 Direct subdivision into child cells was checked against the original
 midpoints and witnesses on these trims, rational patches and segments.
 """
 import numpy as np
 from numba import config, njit
 
-from .classa import _fill_basis_rows
+from .classa import _fill_basis_rows, _span_derivatives
 
 
 def _check_precision(precision, limit):
@@ -294,6 +296,21 @@ def _fill_edges(cells, offset, ids, curvature, finer, best, precision, retired, 
     return count, retired
 
 
+@njit(cache=True, error_model="numpy")
+def _quintic_values(knots, sites, work, rows):
+    """Specialize the shared recurrence for the six active values of a panel."""
+    for i, x in enumerate(sites):
+        if not np.isfinite(x):
+            return False
+        start = _span_derivatives(knots, 5, x, work, 0)
+        for j in range(6):
+            value = work[0, j]
+            if not np.isfinite(value):
+                return False
+            rows[i, start + j] = 0. + value  # match the identity spline's signed zero
+    return True
+
+
 def _basis_values(basis, sites, work):
     """Evaluate clamped identity splines at vertices and new edge midpoints."""
     if not config.DISABLE_JIT:
@@ -301,9 +318,14 @@ def _basis_values(basis, sites, work):
         # in _bound in their original order, since a rounding difference
         # can change which edge is bisected next.
         sites = np.ascontiguousarray(sites, dtype=float)
-        dense = np.zeros((1, len(sites), len(basis.c)))
-        if _fill_basis_rows(basis.t, basis.k, sites, work, dense):
-            return dense[0]
+        if basis.k == 5:
+            dense = np.zeros((len(sites), len(basis.c)))
+            if _quintic_values(basis.t, sites, work, dense):
+                return dense
+        else:
+            dense = np.zeros((1, len(sites), len(basis.c)))
+            if _fill_basis_rows(basis.t, basis.k, sites, work, dense):
+                return dense[0]
     return basis(sites)
 
 

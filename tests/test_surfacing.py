@@ -977,6 +977,24 @@ def test_triangle_basis_preserves_each_adaptive_midpoint_and_witness():
         assert fill.call_count == 2 * (1 + len(expected[0]))
 
 
+def test_triangle_quintic_weights_keep_knot_sides_and_replay_nonfinite_batches():
+    from scipy.interpolate import BSpline
+    from loadpath import panelerror
+
+    knots = np.r_[[0.]*6, .125, [.625]*4, [1.]*6]
+    basis = BSpline(knots, np.eye(11), 5)
+    # The other axis can have higher degree. Leave its spare columns
+    # poisoned and visit a repeated knot from both sides in one batch.
+    work = np.full((1, 8), np.nan)
+    sites = np.array([0., .125, np.nextafter(.625, 0.), .625, np.nextafter(.625, 1.), 1.])
+    rows = np.zeros((len(sites), len(basis.c)))
+    assert panelerror._quintic_values(knots, sites, work, rows)
+    assert rows.tobytes() == basis(sites).tobytes()
+    sites[2] = np.nan
+    assert not panelerror._quintic_values(knots, sites, work, rows)
+    np.testing.assert_array_equal(panelerror._basis_values(basis, sites[::-1], work), basis(sites[::-1]))
+
+
 def test_triangle_bisection_preserves_corner_order_and_averages_only_source_data():
     from loadpath import panelerror
 

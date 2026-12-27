@@ -3036,6 +3036,30 @@ without splits took 185 → 187 ms in total. Compiling the new kernel
 once cost 0.39 CPU seconds on that core with Numba already active.
 The timings exclude fitting and STEP I/O.
 
+### Quintic weights for adaptive deviation checks
+
+For quintic axes, fixing the degree at five and derivative order
+at zero lets the compiler specialize the same knot recurrence
+for the six active weights. Keeping the dense products in pole
+order preserves the choice of edge when two errors nearly tie.
+Other degrees use the general evaluator. Batches with a nonfinite
+site or weight still go to SciPy.
+
+Against `9f6628c8`, all 47,572 basis matrices from the disjoint
+Carrera search and STEP validation matched SciPy byte for byte.
+The two implementations agreed on all 4,760,655 midpoint probes
+and rejected the same trial at the working set limit. The 163 open
+faces kept the same geometry and peak witnesses. All four zebra
+views matched pixel for pixel. Separate checks reproduced 24 sheet
+fits and subdivision traces on polynomial and rational crowns.
+
+Across six warm pairs with alternating order, median CPU time for
+all 3,569 bounds fell from 4.251 to 3.710 seconds. For the bounds
+on just the 163 reopened faces, the median across 24 pairs fell
+from 119.02 to 108.42 ms. Compiling the extra kernel with Numba
+already active cost 0.43 CPU seconds, so a short cold run can take
+longer. These timings exclude fitting and STEP I/O.
+
 ### Fairing dense trims in blocks
 
 When the vertex basis fits but a facet, edge or light derivative
