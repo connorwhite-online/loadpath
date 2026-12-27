@@ -47,6 +47,9 @@ does:
   all 163 disjoint Carrera cuts through STEP export.
   Local quintic basis values and derivatives match the full recurrence
   at knots and adjacent floats and throughout the Carrera search.
+  Dense tensor rows, including physical derivative scales, checked
+  against broadcast products on clamped and mixed-span panels and
+  throughout the disjoint Carrera fit and fairing search.
   `scattered_refinements` trades some fairness for lower peak error,
   checked on tilted and peak-limited panels.
   `trim_panel` restores the projected rim and openings, checked on a
@@ -2865,6 +2868,48 @@ def _project_heights(h0, z, peak, evaluate, row, modes):
     raise ValueError("could not resolve max_deviation with this panel net")
 
 
+@lru_cache(maxsize=1)
+def _panel_row_kernel():
+    """Write the two-axis products directly into the dense panel matrix."""
+    from .raster import njit
+
+    @njit(cache=True, error_model="numpy")
+    def fill(U, V, scale, out):
+        valid = True
+        for i in range(len(U)):
+            for j in range(U.shape[1]):
+                u = U[i, j]
+                if scale == 1. or u == 0.:
+                    # Outside the support, keep even the signs of zero
+                    # products with derivative weights on the other axis.
+                    for k in range(V.shape[1]):
+                        out[i, j, k] = u * V[i, k]
+                        valid &= np.isfinite(out[i, j, k])
+                else:
+                    for k in range(V.shape[1]):
+                        out[i, j, k] = u * V[i, k] / scale
+                        valid &= np.isfinite(out[i, j, k])
+        return valid
+
+    return fill
+
+
+def _panel_rows(U, V, scale=1.):
+    """One row per paired sample. Divide after multiplying to preserve rounding."""
+    n = U.shape[1] * V.shape[1]
+    if (U.dtype == V.dtype == np.float64 and len(U) == len(V)
+            and scale > 0. and np.isfinite(scale) and np.geterr()["under"] == "ignore"
+            and hasattr(_panel_row_kernel(), "py_func")):
+        out = np.empty((len(U), U.shape[1], V.shape[1]))
+        if _panel_row_kernel()(U, V, scale, out):
+            return out.reshape(-1, n)
+        del out  # Replay nonfinite arithmetic with NumPy's diagnostics.
+    rows = (U[:, :, None] * V[:, None, :]).reshape(-1, n)
+    if scale != 1.:
+        rows /= scale
+    return rows
+
+
 def _trim_jerk(nu, nv, u, v, sx, sy, faces):
     """Integrate the linear interpolant of squared jerk on each projected triangle."""
     a, b, c = faces.T
@@ -2880,7 +2925,7 @@ def _trim_jerk(nu, nv, u, v, sx, sy, faces):
         for du, dv, factor in _energy_terms("jerk", sx, sy):
             U = basis(nu, 5, False, u[sl], du)
             V = basis(nv, 5, False, v[sl], dv)
-            D = (U[:, :, None] * V[:, None, :]).reshape(-1, n)
+            D = _panel_rows(U, V)
             E += factor * (D.T @ (w[sl, None] * D))
     return E
 
@@ -2945,7 +2990,7 @@ def _fit_scattered_panel(points, rms_tolerance, poles, *, max_deviation, peak_me
     rows = _BASIS_CACHE_MAX_ENTRY // (n * P.itemsize)
     if max(n, len(P)) <= rows:
         Bu, Bv = basis(nu, 5, False, u), basis(nv, 5, False, v)
-        R = (Bu[:, :, None] * Bv[:, None, :]).reshape(len(P), n)
+        R = _panel_rows(Bu, Bv)
         A = R.T @ R
         E = _energy(nu, nv, 5, 5, False, False, "jerk", sx, sy, dense=True)
     elif 4 * n <= rows:
@@ -2957,7 +3002,7 @@ def _fit_scattered_panel(points, rms_tolerance, poles, *, max_deviation, peak_me
         A, rhs = np.zeros((n, n)), np.zeros(n)
         for start in range(0, len(P), rows):
             sl = slice(start, start + rows)
-            block = (Bu[sl, :, None] * Bv[sl, None, :]).reshape(-1, n)
+            block = _panel_rows(Bu[sl], Bv[sl])
             A += block.T @ block
             rhs += block.T @ z[sl]
             del block
@@ -3131,7 +3176,7 @@ def scattered_refinements(points, base):
             sl = slice(start, start + block)
             U = basis(nu, 5, False, uv[sl, 0])
             V = basis(nv, 5, False, uv[sl, 1])
-            yield sl, (U[:, :, None] * V[:, None, :]).reshape(-1, n)
+            yield sl, _panel_rows(U, V)
 
     A = (penalty / 2) * _energy(nu, nv, 5, 5, False, False, "jerk", sx, sy, dense=True)
     b = np.zeros(n)

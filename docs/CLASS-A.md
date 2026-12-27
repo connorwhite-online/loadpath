@@ -3046,6 +3046,33 @@ pairs, slower in three. The four newly eligible cuts took 0.61 → 3.15
 seconds, slower in every pair. Both measurements exclude search and
 export.
 
+### Forming dense rows for quintic panels
+
+Multiply the two spline weights directly into each row and divide
+by the physical derivative scale in the same pass. A reciprocal or
+a rescaled axis can change rounding in the descent calculation.
+Keep NumPy for disabled compilation, underflow diagnostics and
+nonfinite products. On the hood the largest median peak allocation
+traced by Python across the nine derivative matrices fell from
+3.33 to 1.66 MiB in six warm pairs. This measures one matrix at a time.
+
+Against `0d11105f`, alternate the two fitters at every fixed cut
+and reverse the starting order each pass. Use one logical CPU, one
+BLAS thread and four warm pairs. Fairing all 163 Carrera cuts took
+18.02 → 17.39 median CPU seconds, faster in every pair. The 28 cuts
+that reached stripe gradients took 9.01 → 8.42 seconds. The four
+that first qualified with blocked gradients took 3.12 → 2.73 seconds.
+These timings exclude compilation, search and STEP export.
+
+With `e56ec8b4` included, all 325,492,128 tensor coefficients matched
+NumPy byte for byte. Repeating the 6,201 row batches alone took
+0.925 → 0.487 median CPU seconds across eight warm pairs.
+The 101 fairings, 163 individually A+ open
+faces, 88.68% disjoint coverage of the selected nodes and four
+zebra views were unchanged. Only the separate fixtures tested
+joins (24 Carrera and eight synthetic). All 12 synthetic sheets
+also retained the same STEP geometry.
+
 ### Curvature checks on trimmed faces
 
 On regular spline grids, both combs now share one pass over the

@@ -865,13 +865,13 @@ def _preserves_stripes(panel, uv, axes, face, trial, *, bisect=False, moved_peak
     return True
 
 
-def _quintic_rows(nu, nv, q, du, dv):
+def _quintic_rows(nu, nv, q, du, dv, scale=1.):
     """Dense height or partial derivative rows for an open quintic graph."""
     from . import surfacing as S
 
     U = S.basis(nu, 5, False, q[:, 0], du)
     V = S.basis(nv, 5, False, q[:, 1], dv)
-    return (U[:, :, None] * V[:, None, :]).reshape(len(q), -1)
+    return S._panel_rows(U, V, scale)
 
 
 def _facet_normals(panel, axes):
@@ -1063,7 +1063,7 @@ def _balanced_trim_poles(panel, surface, target, angles, *, sections=False, stri
     z = (panel.vertices - centre) @ axes[2]
 
     def rows(q, du=0, dv=0):
-        return _quintic_rows(nu, nv, q, du, dv) / (sx**du * sy**dv)
+        return _quintic_rows(nu, nv, q, du, dv, sx**du * sy**dv)
 
     # Gradient lengths cancel in the common descent solve. Use squared
     # errors for RMS and peak objectives and absolute errors for the mean.
