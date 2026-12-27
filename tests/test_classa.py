@@ -76,6 +76,37 @@ def test_normal_sections_share_tangents_across_directions():
         np.testing.assert_array_equal(paneltrim._section_rates(D), expected)
 
 
+def test_seam_sections_match_numpy_on_reversed_skew_and_singular_frames():
+    from unittest.mock import patch
+
+    rng = np.random.default_rng(133)
+    D = {key: rng.normal(size=(31, 3)) for key in C._DERIV}
+    D[0, 1][0] = D[1, 0][0] + 1e-9 * D[0, 1][0]
+    D[1, 0][1] = 0.
+    n = C._unit(np.cross(D[1, 0], D[0, 1]))
+    n[::2] *= -1
+    tangent = rng.normal(size=n.shape)
+    tangent[2] = 0.
+    with patch.object(C, "_section_frame", None):
+        expected = C.local(D, n, tangent)
+    compiled = hasattr(C._section_frame, "py_func")
+    with patch.object(C, "_section_frame", wraps=C._section_frame) as frame:
+        actual = C.local(D, n, tangent)
+        assert frame.call_count == int(compiled)
+        # A shared higher derivative broadcasts only in the NumPy path.
+        shared = dict(D)
+        shared[1, 2] = D[1, 2][:1]
+        broadcast = C.local(shared, n, tangent)
+        with np.errstate(under="raise"):
+            strict = C.local(D, n, tangent)
+        assert frame.call_count == int(compiled)
+    for key in expected:
+        assert actual[key].tobytes() == strict[key].tobytes() == expected[key].tobytes()
+    expanded = dict(D)
+    expanded[1, 2] = np.repeat(shared[1, 2], len(n), axis=0)
+    np.testing.assert_array_equal(broadcast["k3"], C.local(expanded, n, tangent)["k3"])
+
+
 def test_dense_section_projections_match_individual_directions():
     from unittest.mock import patch
 
@@ -1865,6 +1896,7 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_singular_seam_cannot_pass,
          test_skew_parameters_preserve_section_curvature_and_rate, test_comb_kink_is_the_angle_between_both_slopes,
          test_normal_sections_share_tangents_across_directions,
+         test_seam_sections_match_numpy_on_reversed_skew_and_singular_frames,
          test_dense_section_projections_match_individual_directions,
          test_fairing_section_terms_match_signed_rates_on_skew_charts,
          test_fairing_section_square_overflow_keeps_numpy_error_handling,

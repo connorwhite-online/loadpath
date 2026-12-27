@@ -107,6 +107,8 @@ Shared tangents across normal sections are checked against separate
 directions on skew patches and the disjoint Carrera cuts.
 Fused section projections are checked against individual directions on
 mixed jets and the vectorized calculation on six reopened Carrera patches.
+Single-direction seam frames and projections are checked against NumPy
+on skew and singular charts and on reopened Carrera joins.
 While screening one unchanged face, its evaluator and UV outline are
 shared across densities. Its UV classifier and validated trim boxes
 are reused with fresh queries at every density. Checked against separate
@@ -695,6 +697,40 @@ def _unit(a):
     return a / np.maximum(np.linalg.norm(a, axis=-1, keepdims=True), 1e-300)
 
 
+@njit(cache=True, error_model="numpy")
+def _section_frame(su, sv, normal, tangent):
+    """Project one edge direction per site and resolve both section axes."""
+    def dot(a, b):
+        return a[0]*b[0] + a[1]*b[1] + a[2]*b[2]
+
+    def cross(a, b):
+        return a[1]*b[2] - a[2]*b[1], a[2]*b[0] - a[0]*b[2], a[0]*b[1] - a[1]*b[0]
+
+    T, d = np.empty_like(tangent), np.empty_like(tangent)
+    x, y, u, v = np.empty((4, len(T)))
+    for i in range(len(T)):
+        n, t = normal[i], tangent[i]
+        s = dot(t, n)
+        p = t[0]-s*n[0], t[1]-s*n[1], t[2]-s*n[2]
+        length = max(np.sqrt(dot(p, p)), 1e-300)
+        along = p[0]/length, p[1]/length, p[2]/length
+        across = cross(n, along)
+        T[i, 0], T[i, 1], T[i, 2] = along
+        d[i, 0], d[i, 1], d[i, 2] = across
+        # As in _dual_frame, use the unoriented area even on a reversed
+        # face. A Gram determinant can vanish on a regular skew chart.
+        area = cross(su[i], sv[i])
+        g = max(dot(area, area), 1e-300)
+        if not (np.isfinite(length) and np.isfinite(g)):
+            return None
+        r = area[0]/g, area[1]/g, area[2]/g
+        du, dv = cross(sv[i], r), cross(r, su[i])
+        x[i], y[i] = dot(du, along), dot(dv, along)
+        u[i], v[i] = dot(du, across), dot(dv, across)
+    # A single row in the direction sweep used by _section_projections.
+    return T, d, (x[None], y[None]), (u[None], v[None])
+
+
 @njit(cache=True)
 def _section_projections(second, third, n, T, d, wT, wd, u3, v3, out):
     """Project the three Hessian terms and cubic along d in one XYZ pass."""
@@ -723,22 +759,26 @@ def _section_projections(second, third, n, T, d, wT, wd, u3, v3, out):
             k3[j, i] = 3.0 * (-along) * td + cubic - 3.0 * kdd * across
 
 
+def _project_sections(D, n, T, d, wT, wd):
+    second = D[2, 0], D[1, 1], D[0, 2]
+    third = D[3, 0], D[2, 1], D[1, 2], D[0, 3]
+    out = np.empty((4, *T.shape[:2]))
+    # NumPy's powers can round differently from u*u*u.
+    _section_projections(second, third, n, T, d, wT, wd, wd[0]**3, wd[1]**3, out)
+    return out
+
+
 def _section_terms(D, n, T, d, wT, wd):
     from .surfacing import _BASIS_CACHE_MAX_ENTRY
 
     # Three _H calls and one _T3 form 3*3 + 4 scaled XYZ arrays.
-    # Only compile for dense direction sweeps exceeding the probe budget.
+    # Use the fused projection for dense sweeps exceeding the probe budget.
     if (T.ndim == 3 and T.shape[-1] == 3 and T.dtype == float
             and (3*3 + 4) * T.nbytes > _BASIS_CACHE_MAX_ENTRY
             and hasattr(_section_projections, "py_func")):
-        second = D[2, 0], D[1, 1], D[0, 2]
-        third = D[3, 0], D[2, 1], D[1, 2], D[0, 3]
         if all(a.shape == T.shape[1:] and a.dtype == float
-               for a in (n, D[1, 0], D[0, 1], *second, *third)):
-            out = tuple(np.empty(T.shape[:2]) for _ in range(4))
-            # NumPy's powers can round differently from u*u*u.
-            _section_projections(second, third, n, T, d, wT, wd, wd[0]**3, wd[1]**3, out)
-            return out
+               for a in (n, *(D[key] for key in _DERIV[1:]))):
+            return _project_sections(D, n, T, d, wT, wd)
     Hdd = _H(D, wd, wd)
     TT = _dot(_H(D, wT, wT), n)
     Td = _dot(_H(D, wT, wd), n)
@@ -755,6 +795,19 @@ def local(D, n, T):
     Returns d = n x T, the shape operator
     in (T, d) {"TT", "Td", "dd"} and k3, the arclength derivative of the
     cross-section's curvature (module docstring)."""
+    # Each side of a join has one direction per site. Keep broadcast
+    # inputs, unusual error modes and exceptional arithmetic in NumPy.
+    if (hasattr(_section_frame, "py_func") and isinstance(T, np.ndarray) and T.ndim == 2 and T.shape[1] == 3
+            and np.geterr()["under"] == "ignore" and set(np.geterr().values()) <= {"warn", "ignore"}
+            and all(type(a) is np.ndarray and a.shape == T.shape and a.dtype == float and a.flags.c_contiguous
+                    for a in (T, n, *(D[key] for key in _DERIV[1:])))):
+        frame = _section_frame(D[1, 0], D[0, 1], n, T)
+        if frame is not None:
+            t, d, wT, wd = frame
+            terms = _project_sections(D, n, t[None], d[None], wT, wd)
+            if np.isfinite(terms).all():
+                TT, Td, kdd, k3 = terms[:, 0]
+                return {"T": t, "d": d, "TT": TT, "Td": Td, "dd": kdd, "k3": k3}
     T = _unit(T - _dot(T, n)[..., None] * n)
     d = np.cross(n, T)
     du, dv = _dual_frame(D)

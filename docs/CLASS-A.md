@@ -249,6 +249,30 @@ decode, fitting, STEP export and checks took 663.2 → 663.6 ms
 (95% interval −3.6% to +2.6%). Only the stripe calculation showed
 a clear speedup.
 
+### Single-direction seam sections
+
+Each side of a seam has one tangent per site. For contiguous float64
+inputs, `classa.local` builds the tangent frame and reciprocal tangents
+in one pass, then uses the same projection as a dense direction sweep.
+Against `13121a8b`, both frames, all three curvature components and
+the cross-section curvature rate matched bit for bit on both sides of
+50,927 sites across the nine shells and eight densities above. The same
+held for 17,216 sites on the offset copies. All 32 A+ rejections stood.
+
+Replay both calls per shell (`DA` and `DB`) on the five polished windows
+with the timing protocol above, averaging three replays per measurement.
+At 12 and 36 samples per edge (1,345 sites including span probes), median
+CPU time fell from 5.17 to 1.27 ms. At all eight densities (28,191 sites)
+it fell from 43.44 to 15.47 ms (64.4% less, 95% interval 62.5–65.9%).
+Peak traced allocations for that replay fell from 471 to 205 kB.
+
+This benefits repeated inspections. With Numba initialized, the first
+48-site roof call took 1.55 s with an empty compiler cache and 12.9 ms
+with a populated disk cache (medians of three fresh processes each,
+about 1 ms for NumPy). The full warm five-window batch took 835.9 →
+841.6 ms wall time (95% interval −7.7% to +8.8%). An end-to-end speed
+change was unresolved.
+
 ### Reporting complete curvature combs
 
 An open row across a rectangular patch is one continuous stretch.
