@@ -15,6 +15,8 @@ checked against direct cell norms on unequal spans and against the peak
 intervals and witnesses on reopened Carrera faces and outlines.
 Adaptive basis rows were compared with SciPy on the disjoint Carrera
 trims and on polynomial and rational surfaces with repeated knots.
+Direct subdivision into child cells was checked against the original
+midpoints and witnesses on these trims, rational patches and segments.
 """
 import numpy as np
 from numba import config, njit
@@ -305,6 +307,42 @@ def _basis_values(basis, sites, work):
     return basis(sites)
 
 
+@njit(cache=True)
+def _pack_children(cells, rows, edges, children, offset):
+    """Copy the inherited corners and average the UV and source coordinates."""
+    n = len(rows)
+    valid = True
+    for i in range(n):
+        row, a = rows[i], edges[i]
+        b, c = (a + 1) % 3, (a + 2) % 3
+        for j in range(cells.shape[2]):
+            children[i, 0, j] = cells[row, a, j]
+            children[n+i, 1, j] = cells[row, b, j]
+            if cells.shape[1] == 3:
+                children[i, 2, j] = children[n+i, 2, j] = cells[row, c, j]
+        for j in range(offset):
+            x = (cells[row, a, j] + cells[row, b, j]) / 2
+            valid &= np.isfinite(x)
+            children[i, 1, j] = x
+    return valid
+
+
+def _bisect_cells(cells, rows, k, offset):
+    """Put left halves first to preserve witness ties. Leave midpoint errors to the spline."""
+    n = len(rows)
+    children = np.empty((2*n, *cells.shape[1:]), dtype=cells.dtype)
+    mid = children[:n, 1]
+    if (config.DISABLE_JIT or np.geterr()["under"] != "ignore"
+            or not _pack_children(cells, rows, k, children, offset)):
+        # Replay exceptional arithmetic under NumPy's error policy.
+        a, b = cells[rows, k], cells[rows, (k + 1) % 3]
+        children[:n, 0], children[n:, 1] = a, b
+        mid[:, :offset] = (a[:, :offset] + b[:, :offset]) / 2
+        if cells.shape[1] == 3:
+            children[:n, 2] = children[n:, 2] = cells[rows, (k + 2) % 3]
+    return children
+
+
 def _bound(U, V, net, uv, points, triangles, precision, *, limit=None, boxes=None, basis=None,
            on_midpoints=None):
     """Enclose the largest corresponding-point distance and return a witness."""
@@ -316,8 +354,10 @@ def _bound(U, V, net, uv, points, triangles, precision, *, limit=None, boxes=Non
     samples = 0
 
     work_row = np.empty((1, max(U.k, V.k) + 1))
+    offset = 2 + points.shape[1]
 
     def evaluate(x, weights=None):
+        """Fill signed errors in the last columns, after UV and source position."""
         nonlocal samples
         samples += len(x)
         u = _basis_values(U, x[:, 0], work_row) if weights is None else weights[0]
@@ -327,10 +367,11 @@ def _bound(U, V, net, uv, points, triangles, precision, *, limit=None, boxes=Non
         value = np.einsum('cij,ij->ic', positions, v)
         if rational:
             value = value[:, :3] / value[:, 3:]
-        return np.column_stack((x, value - x[:, 2:]))
+        np.subtract(value, x[:, 2:offset], out=x[:, offset:])
 
-    corners = evaluate(np.column_stack((uv, points)), basis)
-    offset = 2 + points.shape[1]
+    corners = np.empty((len(uv), offset + points.shape[1]), dtype=np.result_type(uv, points, net, float))
+    corners[:, :2], corners[:, 2:offset] = uv, points
+    evaluate(corners, basis)
     cells = corners[triangles]
     ids = np.arange(len(cells))
     errors = np.linalg.norm(corners[:, offset:], axis=1)[triangles]
@@ -338,8 +379,6 @@ def _bound(U, V, net, uv, points, triangles, precision, *, limit=None, boxes=Non
     best, witness, owner = errors[i, j], cells[i, j].copy(), i
     retired = best
     work = None
-    segment = cells.shape[1] == 2
-    rotations = np.array([[0, 1]]) if segment else np.array([[0, 1, 2], [1, 2, 0], [2, 0, 1]])
     for _ in range(np.finfo(float).nmant):
         # Once a fit needs another constraint, only its witness matters.
         # If subdivision grew the active set, localize off-trim curvature
@@ -358,23 +397,20 @@ def _bound(U, V, net, uv, points, triangles, precision, *, limit=None, boxes=Non
         ids = ids[rows]
         if len(ids) > max(len(triangles), _BASIS_CACHE_MAX_ENTRY // cells[0].nbytes):
             raise ValueError("triangle peak refinement exceeded the working set")
-        parents = cells[rows, rotations[k].T]
-        a, b = parents[:2]
-        mid = evaluate((a[:, :offset] + b[:, :offset])/2)
+        n = len(ids)
+        cells = _bisect_cells(cells, rows, k, offset)
+        # Evaluate in the left child and share the complete midpoint
+        # (including its signed error) with the matching right child.
+        mid = cells[:n, 1]
+        evaluate(mid)
         d = np.linalg.norm(mid[:, offset:], axis=1)
         if on_midpoints is not None:
             on_midpoints(ids, mid[:, :offset], d)
+        cells[n:, 0] = mid
         i = d.argmax()
         if d[i] > best:
             best, witness, owner = d[i], mid[i].copy(), ids[i]
-        # Pack both children directly in the next batch. Keep all left
-        # halves first so ties still select the same witness.
-        n = len(ids)
-        cells = np.empty((2*n, *cells.shape[1:]), dtype=cells.dtype)
-        cells[:n, 0], cells[:n, 1] = a, mid
-        cells[n:, 0], cells[n:, 1] = mid, b
-        if not segment:
-            cells[:n, 2] = cells[n:, 2] = parents[2]
+        del mid
         ids = np.concatenate((ids, ids))
     raise ValueError("could not resolve triangle peak to the requested precision")
 

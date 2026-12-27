@@ -3014,6 +3014,28 @@ and triangle owners. Both searches rejected the same proposal at
 the working set limit. The STEP geometry, four zebra views and
 individual grades on all 163 open faces were unchanged.
 
+### Splitting cells for the peak deviation check
+
+Copy the retained corners directly into the next set of triangles
+or segments. Average only the source coordinates and parameters.
+Evaluate the spline error at that midpoint in the left child and
+share the result with the right child. Keeping all left halves first
+preserves which triangle supplies the witness when distances tie.
+
+Against `d7dd5ee9`, the disjoint Carrera search and STEP readback
+made 3,561 bound calls, including rejected trials. All 20,344 batches
+of splits matched through 4,760,653 midpoint probes. Both searches
+hit the working set limit on the same trial. The 163 open faces kept
+the same geometry and peak intervals. Face 123 illustrates why these
+checks matter. Its worst vertex was 1.180 mm away, but subdivision
+found a deviation of 1.840 mm on a source triangle.
+
+Replaying each call six times in alternating order on one CPU took
+4.07 → 3.26 seconds per pass in median warm CPU time. The 635 calls
+without splits took 185 → 187 ms in total. Compiling the new kernel
+once cost 0.39 CPU seconds on that core with Numba already active.
+The timings exclude fitting and STEP I/O.
+
 ### Fairing dense trims in blocks
 
 When the vertex basis fits but a facet, edge or light derivative
