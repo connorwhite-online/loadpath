@@ -4271,6 +4271,29 @@ the inset lines matched the 287 × 287 scan at all 1,656 peak locations
 and within 1e−9 relative in value. At `n=9` they still missed 8 of 192
 interior peaks in the 32-light sweep, by up to 2.36%.
 
+To check for peaks between centre lines, set `gap_factor` above 1.
+Each light ranks the midpoints of the (n + 1)² rectangles between
+successive centre lines and the edges. Refine the strongest rectangle
+or set `gap_cells` to inspect several, including adjacent ones. The
+perimeter stays separate. Odd factors retain the midpoint in addition
+to the subdivision samples. The default `gap_factor=1` skips this pass.
+
+```python
+rows = field.metrics(surface, n=11, peak_factor=16, interior_peaks=3,
+                     inset_factor=16, boundary=True, boundary_factor=16,
+                     gap_factor=16, gap_cells=2)
+```
+
+On the Carrera windshield at 23.5°, the second rectangle raised the
+sampled interior peak from 9.1723 to 9.9704 µrad/mm². Across the six
+faces and 180 lights, this recovered all 17 misses against the 191 × 191
+grid. Median warm CPU per face was 61.3 ms without the gap pass, 72.1 ms
+with two rectangles and 337.9 ms for the full scan (five trials per
+face in rotating order on one thread). At `n=9`, one rectangle sufficed
+for all eight misses in the 32-light sweep above. The search changes
+only `fieldPeak` and `fieldPeakUV`. A weak midpoint can still hide a
+narrow peak.
+
 For a complete check of the subdivided interior grid, use
 `field.metrics(surface, n=17, peak_factor=4, interior_peaks="all")`.
 This visits all 71 × 71 interior sites, including the shortened gaps

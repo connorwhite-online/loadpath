@@ -20,6 +20,8 @@ Checked local refinement after a full scan on a modulated cubic, a skew
 parabolic corner and against finer scans on the six reopened panels.
 Checked the first interior lines against explicit samples on a weighted
 periodic spline and Open Cascade derivatives on the six reopened panels.
+Checked gap midpoint refinement against direct samples on a cubic ridge
+and Open Cascade derivatives on the six reopened Carrera panels.
 Compared compiled and NumPy peak selection with direct eight-neighbour
 checks on masked grids and with sweeps on six reopened Carrera panels.
 Checked local perimeter refinement
@@ -683,7 +685,7 @@ class Field:
 
     def metrics(self, surface, n=65, *, boundary=False, boundary_factor=1, peak_factor=1,
                 span_samples=None, boundary_peak_factor=1, boundary_peaks=1, interior_peaks=1,
-                local_peak_factor=1, inset_factor=1):
+                local_peak_factor=1, inset_factor=1, gap_factor=1, gap_cells=1):
         """Phase Hessian RMS and sampled peak (rad/mm²) in light order, independent of strength.
 
         Sample the surface once at n × n cell centres. Each light excludes
@@ -742,6 +744,16 @@ class Field:
         Only fieldPeak and fieldPeakUV can change. The perimeter itself
         still requires boundary=True.
 
+        With gap_factor > 1, check the midpoints of all rectangles
+        between adjacent centre lines, including half-gaps at the edges.
+        Subdivide each light's winning rectangle by gap_factor along
+        both axes, excluding the perimeter. Keep the midpoint even for
+        odd factors. With gap_cells=k, take up to k rectangles with
+        the strongest midpoint samples, in UV order on ties. Adjacent
+        rectangles can both qualify. A stronger peak in an unselected
+        rectangle can still be missed.
+        Only fieldPeak and fieldPeakUV can change.
+
         For native splines, span_samples=k also searches a k × k grid
         of Chebyshev nodes inside each nonempty knot cell. This samples
         narrow spans and both sides of knots without relying on the
@@ -758,6 +770,7 @@ class Field:
             raise ValueError('interior_peaks must be a positive integer or "all"')
         for name, factor in (("boundary_factor", boundary_factor), ("peak_factor", peak_factor),
                              ("local_peak_factor", local_peak_factor), ("inset_factor", inset_factor),
+                             ("gap_factor", gap_factor), ("gap_cells", gap_cells),
                              ("boundary_peak_factor", boundary_peak_factor),
                              ("boundary_peaks", boundary_peaks)):
             if isinstance(factor, bool) or not isinstance(factor, (int, np.integer)) or factor < 1:
@@ -768,6 +781,8 @@ class Field:
             raise ValueError("boundary_peak_factor requires boundary=True")
         if boundary_peaks > 1 and boundary_peak_factor == 1:
             raise ValueError("boundary_peaks requires boundary_peak_factor > 1")
+        if gap_cells > 1 and gap_factor == 1:
+            raise ValueError("gap_cells requires gap_factor > 1")
         if local_peak_factor > 1 and not complete:
             raise ValueError('local_peak_factor requires interior_peaks="all"')
         if (complete or interior_peaks > 1) and peak_factor == 1:
@@ -807,7 +822,7 @@ class Field:
         check = None
         if native and getattr(surface._basis, "__func__", None) is Surface._basis:
             check = _rank_filter(surface)
-        locate = boundary or peak_factor > 1 or inset_factor > 1 or span_samples is not None
+        locate = boundary or peak_factor > 1 or inset_factor > 1 or gap_factor > 1 or span_samples is not None
         centres = u if locate else None
         d = jets(u, u)
         if check is not None:
@@ -868,7 +883,7 @@ class Field:
                 if factor > 1:
                     from .surfaceedit import _span_grid
                     axis = _span_grid(axis, factor)
-                reuse = factor > 1 and factor in (peak_factor, inset_factor)
+                reuse = factor > 1 and factor in (peak_factor, inset_factor, gap_factor)
                 grids[factor] = axis, indexed_jets(axis, reuse=reuse)
             return grids[factor]
 
@@ -906,6 +921,9 @@ class Field:
             self._grid_peaks(probe, inside[1:-1], ends, rows, len(u)**2, check, inset)
         if span_samples is not None:
             self._span_peaks(surface, jets, rows, int(span_samples), len(u)**2, check)
+        if gap_factor > 1 and not (complete and gap_factor == peak_factor and gap_factor % 2 == 0):
+            axis, probe = inspection_grid(int(gap_factor))
+            self._gap_peaks(jets, probe, u, rows, int(gap_factor), int(gap_cells), axis, window_rows, check)
         if boundary:
             sides = corners = ()
             if native:
@@ -999,7 +1017,6 @@ class Field:
             points = [row["fieldPeakUV"]] if candidates is None else candidates[i]
             for rank, point in enumerate(points):
                 groups.setdefault(tuple(point), {})[i] = rank
-        winning = [-1] * len(rows)  # The original centre wins any tie.
         nodes = np.r_[0., u, 1.]
 
         # Along either axis the original centres occur every factor
@@ -1029,10 +1046,62 @@ class Field:
             fresh = ~np.outer(old_x, old_y).ravel()
             return jets(ix, iy)[fresh], uv[fresh]
 
+        self._inspect_windows(groups, probes, rows, window_rows, 2*factor+1, check)
+
+    def _gap_peaks(self, jets, probe, u, rows, factor, limit, grid, window_rows, check):
+        from .surfaceedit import _span_grid
+
+        # Midpoints compete independently of the existing peaks. A weaker
+        # midpoint can still lead to a stronger sample in its rectangle.
+        if factor % 2:
+            mid = _span_grid(np.r_[0., u, 1.], 2)[1::2]
+            d = jets(mid, mid)
+        else:
+            ix = slice(factor//2, None, factor)
+            mid = grid[ix]
+            d = probe(ix, ix)
+        t, frame, uv, _ = self._probe_frames(d, _grid_uv(mid, mid), check,
+                                             packed_frame=len(self.across) > 1)
+        del d
+
+        def select(total, ok=slice(None)):
+            # Each rectangle has its own interior even if its neighbour
+            # ranks higher. Restore the UVs after any per-light masks.
+            ids = np.argsort(-total, kind="stable")[:limit]
+            return float(np.sqrt(total[ids[0]])), uv[ok][ids].tolist(), len(total)
+
+        groups = {}
+        peaks = self._inspect(t, frame, uv=uv, select=select if limit > 1 else None)
+        for i, (peak, points, _) in enumerate(peaks):
+            if peak is None:
+                continue
+            if limit == 1:
+                points = [points]
+            if peak > rows[i]["fieldPeak"]:
+                rows[i].update(fieldPeak=peak, fieldPeakUV=points[0])
+            for rank, cell in enumerate(u.searchsorted(points)):
+                groups.setdefault(tuple(cell), {})[i] = rank
+        del t, frame, uv
+
+        def interval(i):
+            # Include the original centre lines but exclude 0 and 1.
+            return np.arange(max(1, i*factor), min(len(grid)-1, (i+1)*factor+1))
+
+        def probes(a, b):
+            x, y = interval(a), interval(b)
+            fresh = ~np.outer(x % factor == 0, y % factor == 0)
+            if factor % 2 == 0:
+                fresh &= ~np.outer(x % factor == factor//2, y % factor == factor//2)
+            return probe(x, y)[fresh.ravel()], _grid_uv(grid[x], grid[y])[fresh.ravel()]
+
+        self._inspect_windows(groups, probes, rows, window_rows, factor+1, check)
+
+    def _inspect_windows(self, groups, probes, rows, window_rows, width, check):
         # Stack at most one centre grid's worth of rows, or one window
         # if taller. Adapters can change dtype between calls. Keep those
         # grids separate so concatenation cannot promote their derivatives.
-        batch = max(1, window_rows // (2*factor + 1))
+        batch = max(1, window_rows // width)
+        winning = [-1] * len(rows)  # Earlier samples win ties.
         items = list(groups.items())
         for start in range(0, len(items), batch):
             block = items[start:start+batch]
@@ -1412,18 +1481,19 @@ def _singular_boundary(surface):
 
 def metrics(surface, n=65, angle=35., *, boundary=False, boundary_factor=1, peak_factor=1,
             span_samples=None, boundary_peak_factor=1, boundary_peaks=1, interior_peaks=1,
-            local_peak_factor=1, inset_factor=1):
+            local_peak_factor=1, inset_factor=1, gap_factor=1, gap_cells=1):
     """Area RMS of unweighted phase Hessian and its two components, rad/mm².
 
     Sample cell centres independently from fitting quadrature. Report
     the area fraction excluded by singular phase directions.
-    See Field.metrics for boundary, inset, local, full-grid and knot span peak inspection.
+    See Field.metrics for boundary, inset, gap, local, full-grid and knot span peak inspection.
     """
     return Field(angles=[angle]).metrics(surface, n, boundary=boundary, boundary_factor=boundary_factor,
                                         peak_factor=peak_factor, span_samples=span_samples,
                                         boundary_peak_factor=boundary_peak_factor, boundary_peaks=boundary_peaks,
                                         interior_peaks=interior_peaks, local_peak_factor=local_peak_factor,
-                                        inset_factor=inset_factor)[0]
+                                        inset_factor=inset_factor, gap_factor=gap_factor,
+                                        gap_cells=gap_cells)[0]
 
 
 def _hessian_and_norm2(h, m):

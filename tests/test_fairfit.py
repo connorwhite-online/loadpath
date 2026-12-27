@@ -4851,6 +4851,13 @@ def test_stripe_metrics_find_a_ridge_between_centres_without_reweighting():
     np.testing.assert_allclose(full["fieldPeak"], 6., rtol=1.e-12)
     assert full["fieldPeakUV"][0] == .75
     assert all(full[k] == v for k, v in coarse.items() if k not in ("fieldPeak", "fieldPeakUV"))
+    # The gap midpoint at 3/4 sees the ridge even with an odd factor
+    # whose subdivisions alone would miss the strongest point.
+    for factor in (3, 4):
+        gap = stripefield.metrics(surface, gap_factor=factor, **options)
+        assert gap["fieldPeakUV"][0] == .75
+        np.testing.assert_allclose(gap["fieldPeak"], 6., rtol=1.e-12)
+        assert gap == {**coarse, "fieldPeak": gap["fieldPeak"], "fieldPeakUV": gap["fieldPeakUV"]}
     measured = stripefield.metrics(surface, span_samples=np.int64(1), **options)
     assert abs(measured["fieldPeakUV"][0] - .75) == h/2
     # At either inner midpoint |z'|=5h²/8, z''=-h/2 and |z'''|=3.
@@ -5028,6 +5035,44 @@ def test_stripe_metrics_sample_each_inset_site_once_across_lights():
         np.testing.assert_allclose(row["fieldPeak"], dense["fieldPeak"], rtol=1.e-10)
 
 
+def test_stripe_metrics_refine_each_lights_strongest_gap_cells():
+    from loadpath import stripefield, surfacing
+
+    rng = np.random.default_rng(87)
+    s = surfacing.Surface(rng.normal(size=(5, 6, 3)), 3, 2, vperiodic=True,
+                          weights=rng.uniform(.5, 2., (5, 6)))
+    angles = [27., 123., 27., 90., 147.]
+    field = stripefield.Field(angles=angles)
+    for key in ("gap_factor", "gap_cells"):
+        for bad in (0, -1, 1.5, True, np.bool_(True)):
+            with np.testing.assert_raises_regex(ValueError, key):
+                field.metrics(s, n=4, **{key: bad})
+    with np.testing.assert_raises_regex(ValueError, "gap_factor"):
+        field.metrics(s, n=4, gap_cells=2)
+
+    # Directly mask the open 19 × 19 grid. Each of the first two
+    # lights has its stronger peak in the other's first rectangle.
+    g = np.r_[1:4, 4:29:2, 29:32] / 32
+    d = np.stack([s.derivative(g, g, a, b).reshape(-1, 3) for a, b in ff._DERIVS], 1)
+    t, _, frame = ff._Exact.tensor(d, frame=True)
+    norms = field._inspect(t, frame, uv=stripefield._grid_uv(g, g), select=lambda p, ok=None: p.copy())
+    one = field.metrics(s, n=4, gap_factor=4, boundary=True)
+    opts = dict(n=4, gap_factor=np.int64(4), gap_cells=np.int64(2), boundary=True)
+    two = field.metrics(s, **opts)
+    assert two == [stripefield.metrics(s, angle=a, **opts) for a in angles]
+    assert two[0]["fieldPeak"] > one[0]["fieldPeak"] and two[1]["fieldPeak"] > one[1]["fieldPeak"]
+    for power, old, row in zip(norms, one, two):
+        grid = power.reshape(len(g), len(g))
+        mid = grid[1::4, 1::4]
+        mask = np.zeros_like(grid, dtype=bool)
+        mask[1::4, 1::4] = mask[3::4, 3::4] = True
+        for i, j in sorted(np.ndindex(mid.shape), key=lambda ij: -mid[ij])[:2]:
+            mask[max(0, 4*i-1):4*i+4, max(0, 4*j-1):4*j+4] = True
+        i, j = np.unravel_index(np.where(mask, grid, -np.inf).argmax(), grid.shape)
+        np.testing.assert_allclose(row["fieldPeak"], np.sqrt(grid[i, j]), rtol=1.e-10)
+        assert row == {**old, "fieldPeak": row["fieldPeak"], "fieldPeakUV": [g[i], g[j]]}
+
+
 def test_stripe_metrics_share_refined_axes_without_changing_either_search():
     from types import SimpleNamespace
     from unittest.mock import patch
@@ -5109,6 +5154,10 @@ def test_stripe_metrics_refine_only_regular_sites_for_each_light():
     with np.errstate(divide="raise", invalid="raise"):
         along, across = field.metrics(surface, n=2, peak_factor=2)
         sampled = field.metrics(surface, n=2, span_samples=1)
+        gap = field.metrics(surface, n=2, gap_factor=2, gap_cells=2)
+    assert gap[0] == along
+    assert gap[1]["fieldPeakUV"][0] == .5
+    np.testing.assert_allclose(gap[1]["fieldPeak"], 3.)
     assert sampled[0] == along
     assert sampled[1]["fieldPeakUV"] == [.5, .5]
     np.testing.assert_allclose(sampled[1]["fieldPeak"], 3.)
@@ -5125,6 +5174,7 @@ def test_stripe_metrics_refine_only_regular_sites_for_each_light():
     with np.errstate(divide="raise", invalid="raise"):
         rows = field.metrics(folded, n=2, peak_factor=2)
         assert field.metrics(folded, n=2, span_samples=1) == rows
+        assert field.metrics(folded, n=2, gap_factor=3, gap_cells=9) == rows
     assert all(r["fieldPeak"] == 0. and r["fieldPeakUV"] == [.25, .25] for r in rows)
 
 
@@ -7326,6 +7376,7 @@ if __name__ == "__main__":
               test_stripe_metrics_refine_each_full_grid_winner_once,
               test_stripe_metrics_batch_span_probes_and_preserve_the_winner,
               test_stripe_metrics_sample_each_inset_site_once_across_lights,
+              test_stripe_metrics_refine_each_lights_strongest_gap_cells,
               test_stripe_metrics_share_refined_axes_without_changing_either_search,
               test_stripe_metrics_batch_local_frames_without_mixing_peaks,
               test_stripe_metrics_refine_only_regular_sites_for_each_light,
