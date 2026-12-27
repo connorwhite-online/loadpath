@@ -174,6 +174,24 @@ def test_grid_partials_through_order_three_match_paired_rows():
                 np.testing.assert_array_equal(block, top[i, j])
 
 
+def test_grid_partials_keep_singleton_axes_in_channel_last_views():
+    # Perimeter probes can be a single row or column. Keep both grid
+    # axes and expose the supplied derivative planes without a copy.
+    rng = np.random.default_rng(17)
+    poles = rng.normal(size=(5, 4, 3))
+    row, column = np.array([.25]), np.linspace(0., 1., 7)
+    for weights in (None, rng.uniform(.5, 1.5, (5, 4))):
+        s = S.Surface(poles, 3, 3, weights=weights)
+        for u, v in ((row, column), (column, row)):
+            U = {d: s._basis("u", u, d) for d in range(4)}
+            V = {d: s._basis("v", v, d) for d in range(4)}
+            dest = np.empty((3 + int(weights is not None), len(u), len(v)))
+            block = s._partials(U, V, order=3, planes_out={(2, 1): dest})[2, 1]
+            assert block.shape == (len(u), len(v), 3) and np.shares_memory(block, dest)
+            np.testing.assert_array_equal(block, np.moveaxis(dest[:3], 0, -1))
+            np.testing.assert_array_equal(block, s._partials(U, V, order=3)[2, 1])
+
+
 def test_from_geom_normalizes_a_private_copy_with_repeated_knots():
     rng = np.random.default_rng(19)
     g = S.Surface(rng.normal(size=(7, 4, 3)), 3, 2, weights=rng.uniform(.5, 1.5, (7, 4)),

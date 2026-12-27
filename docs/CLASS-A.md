@@ -3880,6 +3880,24 @@ at 104.0625° the interior peak rose from 11.658 to 13.342 µrad/mm²,
 matching that reference. The separate perimeter peak at
 `boundary_factor=4` was higher still at 14.246 µrad/mm².
 
+The search checks the two neighbours in the same column and the
+three-site maximum in each adjacent column. Missing sites retain their
+grid positions. Dense derivative grids expose their three axes directly
+when computing the probe frames. On the six faces above, all peak
+locations, area statistics and perimeter reports matched `fbf08f00`.
+
+| Centres | Peaks per light | Lights | Median CPU per face, ms | Paired CPU saved |
+|---:|---:|---:|---:|---:|
+| 17 × 17 | 2 | 32 | 15.35 → 12.74 | 14.1% |
+| 65 × 65 | 2 | 32 | 22.92 → 18.95 | 16.7% |
+| 65 × 65 | 4 | 180 | 88.96 → 73.35 | 19.3% |
+
+Both refinement factors were 4. Warm single-thread inspections excluded
+fitting and STEP reads. The 32-light timings used 18 alternating trials
+per face, averaging three sweeps per trial. The 180-light timings used
+12 trials of one sweep from 0.5° to 179.5° in 1° steps. Savings are the
+median of the paired fractional reductions.
+
 For a native spline, pass `span_samples=12` to probe every nonempty
 knot cell independently of the winning centre. This adds up to 12 × 12
 Chebyshev nodes per cell, concentrated near the knots. The lights share

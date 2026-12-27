@@ -17,7 +17,8 @@ does:
   Rational grid derivatives through third order checked against sparse
   rows at repeated knots and the general quotient rule on Porsche blends.
   Packed derivative grids checked against separate products on polynomial
-  and rational charts, including the Carrera C3 peak searches.
+  and rational charts, including the Carrera C3 peak searches. Checked
+  channel-last views on unequal grids and reopened Carrera windows.
   Sparse rational derivatives checked against paired evaluations at
   clamped ends and repeated knots, and on the same C3 searches.
   Polynomial fairness matrices checked against separate sparse products
@@ -1058,7 +1059,9 @@ class Surface:
                         if quotient is not None:
                             R[a, b] = x
                             continue
-                        x = np.moveaxis(x, 0, -1)
+                        # Dense grid products have shape (channels, u, v).
+                        # Expose the view directly on each small probe grid.
+                        x = x.transpose(1, 2, 0) if x.ndim == 3 else np.moveaxis(x, 0, -1)
                     else:
                         x = np.einsum("ai,ijc,aj->ac", A, P, B)
                     if not rational:
@@ -1082,7 +1085,7 @@ class Surface:
                     R[a, b] = x
         if quotient is not None:
             quotient(tuple(x.reshape(len(planes), -1) for x in R.values()))
-            R = {key: np.moveaxis(x[:-1], 0, -1) for key, x in R.items()}
+            R = {key: x[:-1].transpose(1, 2, 0) for key, x in R.items()}
         if order is not None and not include_lower:
             return {key: value for key, value in R.items() if sum(key) == order}
         return R

@@ -4694,6 +4694,34 @@ def test_stripe_metrics_rank_interior_peaks_on_the_original_grid():
     assert select(power.ravel()[keep][ok], ok) == points + [(u[2], u[0])]
 
 
+def test_stripe_metrics_match_direct_neighbours_at_edges_and_masked_sites():
+    from loadpath import stripefield
+
+    # Repeated powers exercise strict comparisons and the first-site
+    # tie rule. Missing neighbours do not move the remaining samples.
+    rng = np.random.default_rng(91)
+    for n in (2, 3, 8, 17):
+        u = (np.arange(n) + .5)/n
+        for masked in (False, True):
+            grid = rng.integers(0, 8, (n, n)).astype(float)
+            if masked:
+                grid[1::3, ::2] = -np.inf
+            best = np.unravel_index(grid.argmax(), grid.shape)
+            other = []
+            for i, j in np.ndindex(grid.shape):
+                if (i, j) == best or not np.isfinite(grid[i, j]):
+                    continue
+                neighbours = grid[max(0, i-1):i+2, max(0, j-1):j+2]
+                if grid[i, j] == neighbours.max() and np.count_nonzero(neighbours == grid[i, j]) == 1:
+                    other.append((i, j))
+            ranked = [best] + sorted(other, key=lambda ij: -grid[ij])
+            valid = np.isfinite(grid).ravel()
+            power = grid.ravel()[valid]
+            power.setflags(write=False)
+            select = stripefield._interior_selector(u, u, n*n)
+            assert select(power, valid) == [(u[i], u[j]) for i, j in ranked]
+
+
 def test_stripe_metrics_find_a_ridge_between_centres_without_reweighting():
     from types import SimpleNamespace
     from loadpath import stripefield, surfacing
@@ -7026,6 +7054,7 @@ if __name__ == "__main__":
               test_stripe_metrics_refine_a_local_peak_without_reweighting_the_field,
               test_stripe_metrics_refine_competing_interior_maxima,
               test_stripe_metrics_rank_interior_peaks_on_the_original_grid,
+              test_stripe_metrics_match_direct_neighbours_at_edges_and_masked_sites,
               test_stripe_metrics_find_a_ridge_between_centres_without_reweighting,
               test_stripe_metrics_batch_span_probes_and_preserve_the_winner,
               test_stripe_metrics_share_refined_axes_without_changing_either_search,

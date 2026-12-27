@@ -14,7 +14,8 @@ these scans and on rational spline patches. Checked perimeter refinement
 on a stationary cubic and local interior refinement on a modulated cubic.
 Compared both with dense scans on reopened Carrera panels. Checked
 competing interior peaks against complete subdivisions on a paraboloid
-and six reopened Carrera panels. Checked local perimeter refinement
+and six reopened Carrera panels. Compared column maxima with direct
+eight-neighbour checks on masked grids. Checked local perimeter refinement
 against full subdivisions on a cubic, singular light directions and six
 reopened Carrera panels. Checked
 competing perimeter maxima on a tilted parabola and sparse scans
@@ -931,12 +932,19 @@ def _interior_selector(u, centres, limit):
             power = np.full(n*n, -np.inf, dtype=total.dtype)
             power[ok if sites is None else sites[ok]] = total
         grid = power.reshape(n, n)
-        padded = np.pad(grid, 1, constant_values=-np.inf)
-        local = np.ones(grid.shape, bool)
-        for i in range(3):
-            for j in range(3):
-                if (i, j) != (1, 1):
-                    local &= grid > padded[i:i+n, j:j+n]
+        # A strict peak beats the two neighbours in its column, then
+        # the maximum of up to three sites in each adjacent column.
+        # Work down contiguous rows without padding a grid per light.
+        local = np.empty(grid.shape, bool)
+        local[0] = True
+        np.greater(grid[1:], grid[:-1], out=local[1:])
+        local[:-1] &= grid[:-1] > grid[1:]
+        vertical = np.empty_like(grid)
+        vertical[0] = grid[0]
+        np.maximum(grid[:-1], grid[1:], out=vertical[1:])
+        np.maximum(vertical[:-1], grid[1:], out=vertical[:-1])
+        local[:, 1:] &= grid[:, 1:] > vertical[:, :-1]
+        local[:, :-1] &= grid[:, :-1] > vertical[:, 1:]
         ids = _peak_indices(power, local.ravel(), limit)
         return list(zip(u[ids // n], u[ids % n]))
 
