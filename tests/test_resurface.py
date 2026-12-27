@@ -527,6 +527,39 @@ def test_panel_file_preserves_instance_order_and_reflected_winding():
         assert mesh.metadata == expected.metadata
 
 
+def test_panel_glb_skips_normals_only_for_a_wholly_plain_scene():
+    from pathlib import Path
+    from tempfile import TemporaryDirectory
+    import trimesh
+    from loadpath import panel
+
+    # Authored normals are deliberately different from the box geometry.
+    # A colour on the other mesh puts both through full concatenation.
+    box = trimesh.creation.box()
+    geometric = box.vertex_normals.copy()
+    authored = np.tile([0., 1., 0.], (len(box.vertices), 1))
+    box.vertex_normals = authored
+    other = trimesh.creation.box()
+    scene = trimesh.Scene()
+    scene.add_geometry(box, geom_name="plain")
+    scene.add_geometry(other, geom_name="other")
+    with TemporaryDirectory() as folder:
+        path = Path(folder) / "panels.glb"
+        for colored in (False, True):
+            if colored:
+                other.visual.vertex_colors = [0, 128, 255, 255]
+            scene.export(path, include_normals=True)
+            decoded = panel._panel_glb(path)
+            np.testing.assert_allclose(decoded.geometry["plain"].vertex_normals,
+                                       authored if colored else geometric)
+            expected = trimesh.load_scene(path, process=False, skip_materials=True).to_mesh()
+            actual = panel.load_panel_mesh(path)
+            np.testing.assert_array_equal(actual.vertices, expected.vertices)
+            np.testing.assert_array_equal(actual.faces, expected.faces)
+            if colored:
+                np.testing.assert_array_equal(actual.visual.vertex_colors, expected.visual.vertex_colors)
+
+
 def test_panel_file_offsets_include_unused_vertices_and_keep_instances_independent():
     import trimesh
     from loadpath.panel import _panel_file_mesh

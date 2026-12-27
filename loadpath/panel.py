@@ -14,6 +14,8 @@ Checked reuse of the reopened faces against independent seam grades
 and deviation maps on the same windows.
 Checked file instance placement against trimesh on shared meshes with
 unused vertices, sheared reflections and the complete Carrera scene.
+Checked skipping discarded GLB normals against the ordinary scene loader
+on plain and attributed instances and the Draco-compressed Carrera.
 """
 import math
 import os
@@ -101,6 +103,28 @@ def _panel_file_mesh(scene):
     return trimesh.Trimesh(xyz, triangles, metadata=metadata, process=False)
 
 
+def _panel_glb(path):
+    """Skip caching vertex normals only where placement discards them."""
+    import trimesh
+    from trimesh.exchange.gltf import load_glb
+
+    with open(path, "rb") as stream:
+        data = load_glb(stream, resolver=trimesh.resolvers.FilePathResolver(path),
+                        process=False, skip_materials=True)
+    # One attributed or non-triangle primitive can send the entire scene
+    # through full concatenation. Keep every part's normals in that case.
+    parts = data["geometry"].values()
+    plain = {"vertices", "faces", "vertex_normals", "metadata", "process"}
+    if all(part.keys() <= plain and len(part.get("faces", ())) for part in parts):
+        for part in parts:
+            part.pop("vertex_normals", None)
+    scene = trimesh.load_scene(data)
+    # The scene retains its input dictionary as the file source. Release
+    # the decoded arrays before allocating the placed mesh.
+    data.clear()
+    return scene
+
+
 def load_panel_mesh(source, *, material=None):
     """Decode a file or place a scene's instances once for repeated panel_step calls.
 
@@ -111,7 +135,11 @@ def load_panel_mesh(source, *, material=None):
     from .exterior import _scene_mesh
 
     if isinstance(source, (str, os.PathLike)):
-        source = trimesh.load_scene(source, process=False, skip_materials=material is None)
+        path = os.path.expanduser(source) if isinstance(source, str) else os.fsdecode(source)
+        if material is None and path.lower().endswith(".glb") and os.path.isfile(path):
+            source = _panel_glb(os.path.abspath(path))
+        else:
+            source = trimesh.load_scene(source, process=False, skip_materials=material is None)
         if material is None:
             source = _panel_file_mesh(source)
     if material is not None:
