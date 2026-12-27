@@ -342,6 +342,24 @@ def test_zebra_rgb_preserves_quantization_and_mask_order():
     assert np.all(empty == [0, 127, 255])
 
 
+def test_zebra_stripe_table_matches_direct_shading_and_guards_every_transition():
+    from unittest.mock import patch
+
+    levels = Q._stripe_gray(np.arange(Q._STRIPE_BINS) / Q._PHASE_SCALE, 0.)
+    expected = levels.copy()
+    for shift in (-2, -1, 1, 2):
+        expected[levels != np.roll(levels, shift)] = 0
+
+    # A fresh table needs at most one sample per constant interval.
+    runs = np.count_nonzero(levels != np.roll(levels, 1))
+    Q._stripe_table.cache_clear()
+    with patch.object(Q, "_stripe_gray", wraps=Q._stripe_gray) as direct:
+        table = Q._stripe_table()
+    assert table.dtype == np.uint8
+    np.testing.assert_array_equal(table, expected)
+    assert sum(call.args[0].size for call in direct.call_args_list) <= runs
+
+
 def test_zebra_sweep_reuses_only_constant_gray_intervals():
     from unittest.mock import patch
     from loadpath import surfacing

@@ -56,7 +56,8 @@ catch a phantom ridge or a lump before anyone looks:
   grid and rotated scan samples against high-resolution pixel averages
   on a rational saddle and those six windows. Checked scan shading
   against direct evaluation around every byte transition and on the
-  reopened panels with both subpixel layouts.
+  reopened panels with both subpixel layouts. Checked the stripe table
+  and its transition guards against direct shading at all 65,536 phases.
 """
 from __future__ import annotations
 
@@ -1627,13 +1628,22 @@ _PHASE_SCALE = _STRIPE_BINS / (2 * np.pi)
 
 @lru_cache(maxsize=1)
 def _stripe_table():
-    levels = _stripe_gray(np.arange(_STRIPE_BINS) / _PHASE_SCALE, 0.)
-    # Each index is the sum of two rounded phases. Allow half a bin
-    # apiece plus one for floating-point error. The response is monotone
-    # between extrema, and the bins around either extremum all agree.
-    edge = (levels != np.roll(levels, 2)) | (levels != np.roll(levels, -2))
-    levels[edge] = 0
-    return levels
+    # Invert 140 + 100*tanh(6*sin(theta)) at each byte boundary.
+    # A rising crossing includes equality. A falling one changes byte
+    # strictly after the crossing, including at the half turn.
+    levels = np.arange(41, 240)
+    rising = np.arcsin(np.arctanh((levels - 140) / 100) / 6) * _PHASE_SCALE
+    falling = _STRIPE_BINS // 2 - rising
+    starts = np.concatenate((np.ceil(rising), np.floor(falling) + 1)).astype(np.intp)
+    starts = np.sort(starts % _STRIPE_BINS)  # Level 140 starts at zero.
+    lengths = np.diff(starts, append=_STRIPE_BINS)
+    gray = _stripe_gray((starts + lengths // 2) / _PHASE_SCALE, 0.)
+    table = np.repeat(gray, lengths)
+    # Guard both sides of each change, including the wrap. Allow half
+    # a bin per rounded phase plus one for floating-point error.
+    for offset in (-2, -1, 0, 1):
+        table[(starts + offset) % _STRIPE_BINS] = 0
+    return table
 
 
 @lru_cache(maxsize=1)
