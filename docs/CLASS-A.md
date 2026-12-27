@@ -2968,6 +2968,38 @@ and triangle owners. Both searches rejected the same proposal at
 the working set limit. The STEP geometry, four zebra views and
 individual grades on all 163 open faces were unchanged.
 
+### Fairing dense trims in blocks
+
+When the vertex basis fits but a facet, edge or light derivative
+matrix would exceed 2 MiB, compute that matrix in blocks. Sum over
+all sites with the original weights and keep the first global peak
+of each field. On the Carrera hood the largest basis and light
+derivative matrices took 1.66 and 1.13 MiB respectively. These are
+per-matrix sizes. Total memory is higher.
+
+Against `aba90275`, four more cuts reached the stripe gradients. Only
+the hood (STEP face 8) accepted a step, at one quarter of the proposed
+motion, for 100 → 101 fairings. It kept the 10×10 net layout. After
+STEP readback, comb energy and peak curvature rate fell on all five
+grids from 72 to 427. At 427 the rate fell 15.3623 → 15.2498. The
+triangle bound fell 1.68295 → 1.66248 mm. Across 85,554 interior sites,
+RMS fell 0.5266 → 0.5242 mm but p95 rose 1.0463 → 1.0525 mm.
+
+Interior peak stripe variation in the principal 180-light sweep fell
+9.522 → 9.408 µrad/mm². All 15 sweep maxima fell, though 127 of 2,268
+individual peaks rose by up to 3.00% at the rim or in tilted views.
+On 12 synthetic sheets, fairings rose from three to eight and all
+retained A+ individually.
+
+All 163 open faces retained A+ individually over 88.68% of the seven
+selected nodes. The two existing STEP vertex RMS excesses below
+10⁻¹² mm were unchanged. Only separate fixtures tested joins (24
+Carrera and eight synthetic, all A+). Median CPU time for fairing the
+163 fixed cuts rose 17.31 → 19.14 seconds in four alternating warm
+pairs, slower in three. The four newly eligible cuts took 0.61 → 3.15
+seconds, slower in every pair. Both measurements exclude search and
+export.
+
 ### Curvature checks on trimmed faces
 
 On regular spline grids, both combs now share one pass over the

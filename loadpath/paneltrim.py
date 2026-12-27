@@ -31,6 +31,8 @@ Bisecting the last step after a comb rejection is checked on tapered
 sheets and against the reopened Carrera curvature combs.
 Backtracking after a reflection peak moves to another vertex is
 checked on curved strips and reopened Carrera trims.
+Blocked fairing gradients are checked against single-block reductions
+on curved sheets and against a reopened Carrera paint panel.
 Batched light energies and their
 complex steps are checked against separate lights on sloped graphs
 and the dense Carrera retries. Shorter
@@ -998,24 +1000,41 @@ def _graph_rate_squares(jet):
     return frame[0]**2
 
 
-def _field_gradients(energy, jet, weights, rows, count):
+def _fair_blocks(count, row_bytes):
+    """Keep the original reduction order whenever the whole matrix fits."""
+    from . import surfacing as S
+
+    if count * row_bytes <= S._BASIS_CACHE_MAX_ENTRY:
+        yield slice(0, count)
+    else:
+        yield from S._probe_blocks(count, S._probe_block_size(row_bytes))
+
+
+def _field_gradients(energy, jet, weights, rows, count, *, sites=None):
     """Gradients of the sum and peak of each column of a graph energy."""
     from . import fairfit, highlight
 
     peak = energy(jet).argmax(axis=0)
-    partials = highlight._partials(energy, jet)
     total = np.zeros((len(peak), count))
     worst = np.zeros_like(total)
-    for i, k in enumerate(fairfit._DERIVS):
-        D = rows(*k)
-        total += (weights[:, None] * partials[:, :, i]).T @ D
-        worst += partials[peak, np.arange(len(peak)), i, None] * D[peak]
+    # A light can peak in any block. Pick its first maximizer globally,
+    # then use only that site's partials while summing over every site.
+    row_bytes = max(count, len(peak) * len(fairfit._DERIVS)) * jet.itemsize
+    blocks = _fair_blocks(len(jet), row_bytes) if sites is not None else [slice(0, len(jet))]
+    for sl in blocks:
+        partials = highlight._partials(energy, jet[sl])
+        lights = np.flatnonzero((peak >= sl.start) & (peak < sl.stop))
+        local = peak[lights] - sl.start
+        for i, k in enumerate(fairfit._DERIVS):
+            D = rows(sites[sl], *k) if sites is not None else rows(*k)
+            total += (weights[sl, None] * partials[:, :, i]).T @ D
+            worst[lights] += partials[local, lights, i, None] * D[local]
     return total, worst
 
 
-def _stripe_gradients(jet, weights, rows, count):
+def _stripe_gradients(jet, weights, rows, count, *, sites=None):
     """Gradients of the integrated and worst vertex energy for each light."""
-    return _field_gradients(_graph_stripe_energy, jet, weights, rows, count)
+    return _field_gradients(_graph_stripe_energy, jet, weights, rows, count, sites=sites)
 
 
 def _balanced_trim_poles(panel, surface, target, angles, *, sections=False, stripes=False,
@@ -1037,14 +1056,10 @@ def _balanced_trim_poles(panel, surface, target, angles, *, sections=False, stri
     uv = target.sample_uv
     nu, nv = surface.poles.shape[:2]
     h = ((surface.poles - centre) @ axes[2]).ravel()
-    # Unlike the blocked slope solve, this optional step holds full
-    # vertex, facet and edge matrices. Keep each within the basis budget.
-    if max(len(uv), len(panel.faces), len(panel.edges_unique)) * h.nbytes > S._BASIS_CACHE_MAX_ENTRY:
+    # Retain the vertex basis for the metric and each line search.
+    # Stream the larger facet, edge and reflection derivative matrices.
+    if len(uv) * h.nbytes > S._BASIS_CACHE_MAX_ENTRY:
         return
-    if stripes:
-        partial_bytes = len(uv) * len(_STRIPE_ANGLES) * len(fairfit._DERIVS) * h.itemsize
-        if partial_bytes > S._BASIS_CACHE_MAX_ENTRY:
-            return
     z = (panel.vertices - centre) @ axes[2]
 
     def rows(q, du=0, dv=0):
@@ -1060,54 +1075,81 @@ def _balanced_trim_poles(panel, surface, target, angles, *, sections=False, stri
     # As in the slope fit, drive each tangent's dot product with the
     # source normal to zero. Include the worst angular mismatch separately.
     sites = uv[panel.faces].mean(axis=1)
-    X, Y = rows(sites, 1, 0), rows(sites, 0, 1)
     nx, ny, nz = _facet_normals(panel, axes).T
-    dx, dy = nx + nz * (X @ h), ny + nz * (Y @ h)
     area = panel.area_faces
     j = angles.argmax()
-    gradients.extend(((area * nz * dx) @ X + (area * nz * dy) @ Y,
-                      nz[j] * (dx[j] * X[j] + dy[j] * Y[j])))
+    slope = np.zeros_like(h)
+    for sl in _fair_blocks(len(sites), h.nbytes):
+        X, Y = rows(sites[sl], 1, 0), rows(sites[sl], 0, 1)
+        dx = nx[sl] + nz[sl] * (X @ h)
+        dy = ny[sl] + nz[sl] * (Y @ h)
+        slope += (area[sl] * nz[sl] * dx) @ X + (area[sl] * nz[sl] * dy) @ Y
+        if sl.start <= j < sl.stop:
+            k = j - sl.start
+            worst = nz[j] * (dx[k] * X[k] + dy[k] * Y[k])
+    gradients.extend((slope, worst))
 
     # Include triangle area so dense rows cannot dominate, and sample
     # the gaps between vertices without using the centre distance checks.
     weights = np.bincount(panel.faces.ravel(), np.repeat(area / 3, 3), minlength=len(uv))
     edges = panel.edges_unique
     mid = uv[edges].mean(axis=1)
-    F = rows(mid)
-    d = F @ h - z[edges].mean(axis=1)
     w = np.bincount(panel.edges_unique_inverse.ravel(), np.repeat(area / 3, 3))
-    j = np.abs(d).argmax()
-    gradients.extend(((weights * e) @ R, (w * d) @ F, d[j] * F[j]))
+    edge_sum = np.zeros_like(h)
+    edge_peak = -1.
+    for sl in _fair_blocks(len(mid), h.nbytes):
+        F = rows(mid[sl])
+        d = F @ h - z[edges[sl]].mean(axis=1)
+        edge_sum += (w[sl] * d) @ F
+        j = np.abs(d).argmax()
+        if not np.isfinite(d[j]):
+            raise ValueError("nonfinite midpoint error")
+        if abs(d[j]) > edge_peak:
+            edge_peak, worst_edge = abs(d[j]), d[j] * F[j]
+    gradients.extend(((weights * e) @ R, edge_sum, worst_edge))
 
     stripe_rows = ()
     rate_sites = []
     for q, area_weights in ((uv, weights), (mid, None)):
-        M = np.zeros((len(q), len(h)))
-        if sections or stripes:
-            # Include the change of tangent frame with slope. Rebuild
-            # one derivative matrix at a time to keep the same budget.
-            jet = np.column_stack([rows(q, *k) @ h for k in fairfit._DERIVS])
-            if stripes and component_retry:
+        total = np.zeros_like(h)
+        peak = -np.inf
+        jets = []
+        for sl in _fair_blocks(len(q), h.nbytes):
+            sites_block = q[sl]
+            M = np.zeros((len(sites_block), len(h)))
+            if sections or stripes:
+                # Include the change of tangent frame with slope.
+                jet = np.column_stack([rows(sites_block, *k) @ h for k in fairfit._DERIVS])
+                if stripes:
+                    jets.append(jet)
+                energy = _graph_section_variation(jet)
+                partials = highlight._partials(lambda j: _graph_section_variation(j)[:, None], jet)
+                for i, k in enumerate(fairfit._DERIVS):
+                    M += partials[:, :, i] * rows(sites_block, *k)
+            else:
+                # Each row of M is half the gradient of the local squared jerk.
+                for du, dv, factor in S._energy_terms("jerk", 1., 1.):
+                    D = rows(sites_block, du, dv)
+                    M += factor * (D @ h)[:, None] * D
+                energy = M @ h
+            if area_weights is not None:  # The vertex basis fits in one block.
+                gradients.append(area_weights @ M)
+            total += M.sum(axis=0)
+            j = energy.argmax()
+            if not np.isfinite(energy[j]):
+                raise ValueError("nonfinite section energy")
+            if energy[j] > peak:
+                peak, worst = energy[j], M[j].copy()
+        gradients.extend((total, worst))
+        if stripes:
+            jet = np.vstack(jets)
+            if component_retry:
                 rate_sites.append((q, jet))
-            if stripes and area_weights is not None:
-                # Only differentiate forward reflections. A ray parallel
-                # to a light has undefined phase.
+            if area_weights is not None:
+                # A ray parallel to a light has undefined phase.
                 if not np.all(np.sum(jet[:, :2]**2, axis=1) < 1.):
                     return
-                stripe_rows = _stripe_gradients(jet, weights, lambda a, b: rows(uv, a, b), len(h))
-            energy = _graph_section_variation(jet)
-            partials = highlight._partials(lambda j: _graph_section_variation(j)[:, None], jet)
-            for i, k in enumerate(fairfit._DERIVS):
-                M += partials[:, :, i] * rows(q, *k)
-        else:
-            # Each row of M is half the gradient of the local squared jerk.
-            for du, dv, factor in S._energy_terms("jerk", 1., 1.):
-                D = rows(q, du, dv)
-                M += factor * (D @ h)[:, None] * D
-            energy = M @ h
-        if area_weights is not None:
-            gradients.append(area_weights @ M)
-        gradients.extend((M.sum(axis=0), M[energy.argmax()]))
+                stripe_rows = _stripe_gradients(jet, weights, rows, len(h), sites=q)
 
     for group in stripe_rows:
         gradients.extend(group)
@@ -1132,7 +1174,11 @@ def _balanced_trim_poles(panel, surface, target, angles, *, sections=False, stri
             # in the units of the multi-span normal fit. Keep the same
             # gradients and start again from the original poles.
             weight = _slope_weights(panel, surface.fit["rmsDeviation"], angles, len(area)) * nz**2
-            metric += X.T @ (weight[:, None] * X) + Y.T @ (weight[:, None] * Y)
+            for sl in _fair_blocks(len(sites), h.nbytes):
+                # Reuse the original slopes if there was only one block.
+                if sl.stop - sl.start < len(sites):
+                    X, Y = rows(sites[sl], 1, 0), rows(sites[sl], 0, 1)
+                metric += X.T @ (weight[sl, None] * X) + Y.T @ (weight[sl, None] * Y)
         try:
             L = np.linalg.cholesky(metric)
         except np.linalg.LinAlgError:
@@ -1149,7 +1195,7 @@ def _balanced_trim_poles(panel, surface, target, angles, *, sections=False, stri
         extra = []
         for q, jet in rate_sites:
             total, peak = _field_gradients(_graph_rate_squares, jet, np.ones(len(q)),
-                                           lambda a, b: rows(q, a, b), len(h))
+                                           rows, len(h), sites=q)
             extra.extend((total, peak))
         goal = proposal(L, np.vstack([gradients, *extra]))
         if goal is not None:
