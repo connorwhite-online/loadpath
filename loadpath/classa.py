@@ -131,6 +131,8 @@ Using strided speeds and shared parameter intervals in fitting is checked
 against explicit arc lengths in both directions and the Carrera trials.
 Early rejection in pass/fail screens is checked against the full
 peak on separated bumps, late turns and the joined Carrera windows.
+Panel size on knot-aligned trims is checked against an analytic peak,
+a mixed shell with an unchanged join and segmented Carrera STEP patches.
 At a trim bound on a B-spline knot, each face takes its own side's derivatives,
 checked on a truncated quadratic and cubic split at the knot. Interior
 cuts are checked on flat and rippled L-shaped faces and reopened Carrera
@@ -1367,8 +1369,81 @@ def _bezier_spans(basis):
     return np.stack(left + right[::-1], axis=1).reshape(-1, B.shape[1])
 
 
+def _knot_trim(face, e, tol):
+    """Return retained knot cells and the remaining spatial error budget.
+
+    Validate *both* endpoints and entire pcurve hulls. A bowed spline
+    may have endpoints on the same knot line yet cross a span between
+    them. Allow STEP roundoff only if the derivative hull bounds its
+    spatial effect within the existing box tolerance.
+    """
+    u, v = np.unique(e.tu), np.unique(e.tv)
+    # A simple outline on this lattice can use at most every unit edge.
+    edges = (len(u)-1)*len(v) + (len(v)-1)*len(u)
+    boxes = _spline_boxes(face, 2*edges + 1)
+    if boxes is None:
+        return None
+    indices = []
+    drift, growth = 0., 1.
+    for axis, (knots, basis) in enumerate(((u, e._Bu), (v, e._Bv))):
+        span = np.min(np.diff(knots))
+        if span <= 2 * _UV_TOL:
+            return None
+        x = boxes[0][:, :, axis]
+        i = np.searchsorted((knots[1:] + knots[:-1])/2, x)
+        delta = np.max(np.abs(x - knots[i]))
+        if delta > _UV_TOL:
+            return None
+        indices.append(i)
+        if delta:
+            # First derivative poles are scaled forward differences.
+            p, t = basis.k, basis.t
+            width = t[p+1:-1] - t[1:-p-1]
+            if np.any(width <= 0):
+                return None
+            diff = np.diff(e.A, axis=axis).swapaxes(0, axis)
+            drift += delta * p * np.max(np.abs(diff) / width[:, None, None])
+            # Just outside the support, absolute Bernstein weights sum
+            # to (1 + 2*overshoot/span)**p instead of one.
+            growth *= (1 + 2 * delta / span)**p
+    tol -= drift * growth
+    i, j = indices
+    if not tol > 0 or np.any((i[:, 0] == i[:, 1]) == (j[:, 0] == j[:, 1])):
+        return None
+    # No outline crosses an open cell beyond the rounding allowance.
+    # One interior query therefore decides the entire Bezier rectangle.
+    x, y = (u[:-1] + u[1:])/2, (v[:-1] + v[1:])/2
+    uv = np.column_stack((np.repeat(x, len(y)), np.tile(y, len(x))))
+    keep = _inside(face, uv)
+    if keep.all() or not keep.any():
+        return None
+    # Check both directions of the correspondence. In particular, a
+    # tiny hole or slit must not disappear in the rounding above.
+    mask = keep.reshape(len(x), len(y))
+    for cells, along, across in ((mask, i, j), (mask.T, j, i)):
+        border = np.diff(cells, axis=0, prepend=False, append=False)
+        traced = np.zeros_like(border)
+        for (a, b), (c, d) in zip(along, across):
+            if a == b:
+                traced[a, min(c, d):max(c, d)] = True
+        if not np.array_equal(traced, border):
+            return None
+    return keep, tol
+
+
+def _insert_spans(basis, t, counts):
+    """Extract clamped Bezier spans by inserting knots up to multiplicity p."""
+    from scipy.interpolate import insert
+    p = basis.k
+    for x, m in zip(t[1:-1], counts[1:-1]):
+        if m < p:
+            basis = insert(x, basis, p-m)
+    rows = p*np.arange(len(t)-1)[:, None] + np.arange(p+1)
+    return basis.c[rows.ravel()]
+
+
 def _panel_extrema(face, tol):
-    """Attained maxima of -x, -y, -z, x, y, z on an entire spline rectangle.
+    """Attained maxima of -x, -y, -z, x, y, z on retained spline rectangles.
 
     A Bezier patch's corners give an attained lower bound on its maximum
     and its control hull gives an upper bound. Split only patches that
@@ -1389,24 +1464,49 @@ def _panel_extrema(face, tol):
     spans = (s.NbUKnots() - 1) * (s.NbVKnots() - 1)
     a, b = s.UDegree() + 1, s.VDegree() + 1
     entries = max(max(a, b) * max(s.NbUPoles(), s.NbVPoles()) ** 2, 6 * a * b * spans)
-    if spans < 16 or entries * 8 > _BASIS_CACHE_MAX_ENTRY:
+    if entries * 8 > _BASIS_CACHE_MAX_ENTRY:
+        return None
+    # A cut inside the support box needs an internal line on each axis.
+    if spans < 16 and min(s.NbUKnots(), s.NbVKnots()) <= 2:
         return None
     bounds = BRepTools.UVBounds_s(face)
-    if bounds != s.Bounds() or not _uv_rectangle(face, *bounds):
+    if bounds != s.Bounds():
         return None
-    e = _BSplineFace(s)
-    U, V = _bezier_spans(e._Bu), _bezier_spans(e._Bv)
+    cells = None
+    if _uv_rectangle(face, *bounds):
+        if spans < 16:
+            return None
+        e = _BSplineFace(s)
+        U, V = _bezier_spans(e._Bu), _bezier_spans(e._Bv)
+    else:
+        e = _BSplineFace(s)
+        trim = _knot_trim(face, e, tol)
+        if trim is None:
+            return None
+        cells, tol = trim
+        # At a cut even a C0 knot is admissible. Endpoint derivatives
+        # need not agree, so use knot insertion on these panels.
+        rows = []
+        for basis in (e._Bu, e._Bv):
+            t, m = np.unique(basis.t, return_counts=True)
+            p = basis.k
+            if m[0] != p+1 or m[-1] != p+1 or np.any(m[1:-1] > p):
+                return None
+            rows.append(_insert_spans(basis, t, m))
+        U, V = rows
     if U is None or V is None:
         return None
     P = U @ e.A.transpose(2, 0, 1) @ V.T
     nets = P.reshape(3, len(U) // a, a, len(V) // b, b).transpose(0, 1, 3, 2, 4).reshape(3, -1, a, b)
+    if cells is not None:
+        nets = nets[:, cells]
     nets = np.concatenate((-nets, nets))
     best = nets[:, :, ::e.p, ::e.q].max(axis=(1, 2, 3))
     axis, patch = np.where(nets.max(axis=(2, 3)) > best[:, None] + tol)
     nets = nets[axis, patch]
     for _ in range(np.finfo(float).nmant):
         if not len(nets):
-            return best, e.origin
+            return best, e.origin, cells is not None
         if 4 * nets.nbytes > _BASIS_CACHE_MAX_ENTRY:
             break
         kids = (_HALVES[e.p] @ nets @ _HALVES[e.q].T).reshape(-1, 2, a, 2, b)
@@ -1419,7 +1519,7 @@ def _panel_extrema(face, tol):
 
 
 def _panel_size(shape):
-    """Bound a full spline panel or shell of panels, or defer to OCCT."""
+    """Bound spline panels and their neighbours, or defer to OCCT."""
     from OCP.Precision import Precision
     from OCP.TopAbs import TopAbs_FACE, TopAbs_SHELL
     from OCP.TopoDS import TopoDS, TopoDS_Iterator
@@ -1432,13 +1532,17 @@ def _panel_size(shape):
 
     tol = Precision.Confusion_s()
     best = None
+    other = []
+    trimmed = False
     for f in children(shape) if shape.ShapeType() == TopAbs_SHELL else [shape]:
         if f.ShapeType() != TopAbs_FACE:
             return None
         local = _panel_extrema(TopoDS.Face(f), tol)
         if local is None:
-            return None
-        bounds, origin = local
+            other.append(f)
+            continue
+        bounds, origin, cut = local
+        trimmed |= cut
         if best is None:
             best, reference = bounds, origin
         else:
@@ -1446,8 +1550,15 @@ def _panel_size(shape):
             # origin cannot swamp small differences in the extrema.
             delta = origin - reference
             best = np.maximum(best, bounds + np.concatenate((-delta, delta)))
-    if best is None:
+    if best is None or (other and not trimmed):
         return None
+    # A small neighbour must not send a resolved cut back to a box
+    # that can include the discarded part of its support surface.
+    if other:
+        from .booleans import box
+        for f in other:
+            lo, hi = box(f)
+            best = np.maximum(best, np.concatenate((reference-lo, hi-reference)) - tol)
     # Match AddOptimal's expansion by the kernel confusion on both sides.
     return float(np.linalg.norm(best[:3] + best[3:] + 2 * tol))
 

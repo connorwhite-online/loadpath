@@ -3752,6 +3752,30 @@ zebra views matched. A fresh uniform interior point per triangle
 centres. At these separate points 83 of 100,107 exceeded 10°, with
 a peak of 13.53°.
 
+Automatic stripe scale now uses the retained knot rectangles when the
+UV box spans the whole clamped polynomial panel and all trim curves
+follow knot lines. The endpoint and control hull boxes must agree with
+the boundary of the retained cells, including holes. A derivative bound
+charges any rounding to the existing spatial tolerance. Other trims
+still use OpenCascade. A mixed shell can keep a resolved cut while
+using OpenCascade for a small neighbour.
+
+This matters even at an unchanged join. In the two-panel bicubic test,
+raising one pole by 10 mm entirely outside the trim used to inflate the
+diagonal from 2.236 to 10.253 mm and the stripe jump from 0.569 to 2.610
+pitches. Both versions of that shell now pass A+ after STEP readback.
+
+Against `3088af6e`, 16 of the 24 modified Carrera controls above
+qualified. The worst diagonal difference against separately segmented
+rectangles fell from 8.423 mm to below 0.000000006 mm. The extended
+rippled hood measured 144.019 mm instead of 152.442 mm. The eight
+glass controls exceeded the UV allowance and kept their original sizes.
+All 12 smooth controls passed and all 12 rippled controls failed as
+before. Sizing the 16 qualifying faces took 4,424 vs 34 ms (median
+CPU time, six alternating warm pairs). The unmodified 163-face export
+took 58.8 vs 59.5 seconds in one warm run each. Its STEP data and
+three zebra views matched exactly.
+
 On regular spline grids, both combs now share one pass over the
 derivatives, including curvature rates for dimensional reports. The
 trim mask still splits each section at gaps. Uncertain grids use the

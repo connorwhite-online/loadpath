@@ -785,6 +785,75 @@ def test_panel_box_resolves_interior_extrema_and_defers_trims():
     assert C._panel_size(s.insert_knots(u=[.08]).face()) is None
 
 
+def test_discarded_corner_cannot_change_stripe_scale_on_a_mixed_shell():
+    from OCP.Precision import Precision
+    from loadpath import step
+
+    def base(x, y):
+        return -.01 * ((x - .25)**2 + (y - .75)**2)
+
+    panel = _graph(base, 0, 1, 0, 1).insert_knots(u=[.5]*3, v=[.5]*3)
+    # The lower neighbour sets both Z extrema, at (.25, -1) and (1, -.1875).
+    lower = _graph(lambda x, y: base(x, y) + .05*y*y, 0, 1, -1, 0)
+    tol = Precision.Confusion_s()
+    expected = np.linalg.norm(np.array([1., 2., .019375 + .01265625]) + 2*tol)
+    for extension in (0., 10.):
+        poles = panel.poles.copy()
+        poles[-1, -1, 2] += extension  # supported entirely in the missing quadrant
+        face = _notched_face(panel.with_poles(poles).geom)
+        for order in ([face, lower], [lower, face]):
+            shell = _shell(order)
+            assert step.shape_valid(shell)
+            report = C.check(shell, target="A+")
+            assert abs(report["size"] - expected) < tol
+            assert report["pass"] and report["counts"]["graded"] == 1
+
+
+def test_knot_trim_bounds_include_retained_interior_peaks_only():
+    from OCP.Precision import Precision
+
+    def peak(x, y):
+        return 1 - (x - .19)**2 - (y - .84)**2
+
+    # The minimum lies at (1, 0). An even higher peak in the removed
+    # corner has no bearing on either extremum.
+    panel = _graph(peak, 0, 1, 0, 1).insert_knots(u=[.125, .5, .5], v=[.5, .5])
+    poles = panel.poles.copy()
+    poles[-1, -1, 2] += 8.
+    face = _notched_face(panel.with_poles(poles).geom)
+    tol = Precision.Confusion_s()
+    expected = np.linalg.norm(np.array([1., 1., 1 - peak(1., 0.)]) + 2*tol)
+    assert abs(C._panel_size(face) - expected) < tol
+    # Same notch across the middle of a span must defer to OCCT.
+    off = _graph(peak, 0, 1, 0, 1).insert_knots(u=[.125, .51], v=[.5])
+    assert C._panel_size(_notched_face(off.geom)) is None
+
+
+def test_knot_trim_excludes_a_hole_but_defers_a_bowed_rim():
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace
+    from OCP.Precision import Precision
+    from loadpath import step
+
+    panel = _graph(lambda x, y: (x-.5)**2 + (y-.5)**2, 0, 1, 0, 1)
+    g = panel.insert_knots(u=[.25, .75], v=[.25, .75]).geom
+    path = [(.25, .25), (.25, .75), (.75, .75), (.75, .25), (.25, .25)]
+    curves = [np.linspace(a, b, 4) for a, b in zip(path, path[1:])]
+    tol = Precision.Confusion_s()
+    for bow in (0., .1):
+        curves[0][1:3, 0] += bow
+        hole = SU.wire_of(SU._edge_on(g, points, False) for points in curves)
+        maker = BRepBuilderAPI_MakeFace(g, tol)
+        maker.Add(hole)
+        face = maker.Face()
+        assert step.shape_valid(face)
+        if bow:
+            assert C._panel_size(face) is None
+        else:
+            # The minimum is on the middle of a hole edge, not at the centre.
+            expected = np.linalg.norm(np.array([1., 1., .5 - .25**2]) + 2*tol)
+            assert abs(C._panel_size(face) - expected) < tol
+
+
 def test_refined_shell_size_includes_extrema_in_both_local_frames():
     from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace
     from OCP.Precision import Precision
@@ -2216,6 +2285,8 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_nonlinear_pcurve_crosses_short_spans_after_step,
          test_curvature_break_and_the_stripe_kink_formula, test_stripe_kink_closed_form_matches_a_sweep,
          test_stripe_kink_visibility_per_site, test_packed_stripe_products_keep_precision_and_limiting_direction,
+         test_discarded_corner_cannot_change_stripe_scale_on_a_mixed_shell,
+         test_knot_trim_bounds_include_retained_interior_peaks_only, test_knot_trim_excludes_a_hole_but_defers_a_bowed_rim,
          test_stripe_scale_uses_the_trimmed_panel, test_panel_box_resolves_interior_extrema_and_defers_trims,
          test_refined_shell_size_includes_extrema_in_both_local_frames,
          test_bezier_extraction_captures_degree_five_terms_in_short_spans,

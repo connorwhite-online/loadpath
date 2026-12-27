@@ -43,7 +43,7 @@ def _indices(triangles, size):
 
 def _spans(basis, finer=False, rational=False):
     """Extract Bezier spans, then halve to localize off-trim curvature."""
-    from .classa import _bezier_spans, _halves
+    from .classa import _bezier_spans, _halves, _insert_spans
     from .surfacing import _BASIS_CACHE, _BASIS_CACHE_MAX_ENTRY
 
     # The callers pass identity bases. The mapping is independent of
@@ -58,13 +58,9 @@ def _spans(basis, finer=False, rational=False):
         # Endpoint jets alone do not recover higher degrees. Insert up to
         # multiplicity p so adjoining spans share a single control point.
         # Use convex combinations for weights to avoid cancellation.
-        from scipy.interpolate import insert
         if counts[0] != p+1 or counts[-1] != p+1 or (counts[1:-1] >= p).any():
             raise ValueError("expected clamped spans with continuous first derivatives")
-        for x, m in zip(t[1:-1], counts[1:-1]):
-            basis = insert(x, basis, p-m)
-        rows = p*np.arange(len(t)-1)[:, None] + np.arange(p+1)
-        B = basis.c[rows.ravel()]
+        B = _insert_spans(basis, t, counts)
     halve = _halves(p)
     for _ in range(2 if finer else 1):
         B = halve @ B.reshape(-1, p+1, B.shape[-1])
