@@ -3926,6 +3926,24 @@ per face, averaging three sweeps per trial. The 180-light timings used
 12 trials of one sweep from 0.5° to 179.5° in 1° steps. Savings are the
 median of the paired fractional reductions.
 
+For a complete check of the subdivided interior grid, use
+`field.metrics(surface, n=17, peak_factor=4, interior_peaks="all")`.
+This visits all 71 × 71 interior sites, including the shortened gaps
+next to the edges. It retains the original 17 × 17 area quadrature.
+The original winner takes precedence on ties, then new U lines in UV
+order. All lights share batches of at most 17 × 17 tangent frames.
+Use `boundary=True` to check the perimeter separately. Sharper peaks
+can still fall between samples.
+
+On the six faces and 32 lights above, the full scan matched all 192
+interior maxima from Open Cascade derivatives at each of `n=9`, `17`,
+`33` and `65`. With both factors set to four, two local peaks and the
+full scan took 11.39 and 15.95 ms per face at `n=17` (median warm CPU
+over eight alternating pairs per face). The perimeter exceeded all five
+missed interior peaks. At `n=9` the full scan also raised eight combined
+peaks. On the windshield at 36.5625°, it found 10.124 µrad/mm² inside,
+above both the local result of 9.928 and the perimeter peak of 9.977.
+
 For a native spline, pass `span_samples=12` to probe every nonempty
 knot cell independently of the winning centre. This adds up to 12 × 12
 Chebyshev nodes per cell, concentrated near the knots. The lights share

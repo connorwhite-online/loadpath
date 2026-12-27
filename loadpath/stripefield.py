@@ -14,8 +14,10 @@ these scans and on rational spline patches. Checked perimeter refinement
 on a stationary cubic and local interior refinement on a modulated cubic.
 Compared both with dense scans on reopened Carrera panels. Checked
 competing interior peaks against complete subdivisions on a paraboloid
-and six reopened Carrera panels. Compared column maxima with direct
-eight-neighbour checks on masked grids. Checked local perimeter refinement
+and six reopened Carrera panels. Checked tiled interior scans on a
+compact cubic ridge and against Open Cascade derivatives on these panels.
+Compared column maxima with direct eight-neighbour checks on masked grids.
+Checked local perimeter refinement
 against full subdivisions on a cubic, singular light directions and six
 reopened Carrera panels. Checked
 competing perimeter maxima on a tilted parabola and sparse scans
@@ -582,6 +584,10 @@ class Field:
         strongest first. Each must exceed its eight neighbours where
         present. Ignore missing frames and singular phases per light.
         This local search can miss a stronger peak elsewhere.
+        With interior_peaks="all", subdivide every gap along both axes,
+        including the half-gaps to the edges. Inspect all combinations
+        strictly inside the square, ((n + 1) * peak_factor - 1)² sites
+        including the original centres. This is still a finite scan.
 
         For native splines, span_samples=k also searches a k × k grid
         of Chebyshev nodes inside each nonempty knot cell. This samples
@@ -593,9 +599,13 @@ class Field:
 
         if not isinstance(n, (int, np.integer)) or n < 2:
             raise ValueError("expected at least two samples per direction")
+        complete = isinstance(interior_peaks, str) and interior_peaks == "all"
+        if not complete and (isinstance(interior_peaks, bool)
+                             or not isinstance(interior_peaks, (int, np.integer)) or interior_peaks < 1):
+            raise ValueError('interior_peaks must be a positive integer or "all"')
         for name, factor in (("boundary_factor", boundary_factor), ("peak_factor", peak_factor),
                              ("boundary_peak_factor", boundary_peak_factor),
-                             ("boundary_peaks", boundary_peaks), ("interior_peaks", interior_peaks)):
+                             ("boundary_peaks", boundary_peaks)):
             if isinstance(factor, bool) or not isinstance(factor, (int, np.integer)) or factor < 1:
                 raise ValueError(f"{name} must be a positive integer")
         if boundary_factor != 1 and not boundary:
@@ -604,7 +614,7 @@ class Field:
             raise ValueError("boundary_peak_factor requires boundary=True")
         if boundary_peaks > 1 and boundary_peak_factor == 1:
             raise ValueError("boundary_peaks requires boundary_peak_factor > 1")
-        if interior_peaks > 1 and peak_factor == 1:
+        if (complete or interior_peaks > 1) and peak_factor == 1:
             raise ValueError("interior_peaks requires peak_factor > 1")
         u = (np.arange(n) + .5) / n
         native = (isinstance(surface, Surface)
@@ -668,7 +678,7 @@ class Field:
         t, area, frame = fairfit._Exact.tensor(d, frame=True, packed_frame=len(self.across) > 1)
         del d
         candidates = None
-        if interior_peaks == 1:
+        if complete or interior_peaks == 1:
             rows = self._inspect(t, frame, area=area, centres=centres)
         else:
             select = _interior_selector(u, centres, int(interior_peaks))
@@ -676,28 +686,41 @@ class Field:
             rows = [row for row, _ in pairs]
             candidates = [points for _, points in pairs]
         del t, area, frame
+
+        def indexed_jets(axis, *, reuse=True):
+            # The perimeter and interior can share basis rows even when
+            # they need different translations of the control net.
+            if not reuse or check is None:
+                return lambda x, y: jets(axis[x], axis[y])
+            U = [surface._basis("u", axis, k) for k in range(4)]
+            V = [surface._basis("v", axis, k) for k in range(4)]
+
+            def sample(x, y):
+                return evaluate({k: A[x] for k, A in enumerate(U)},
+                                {k: B[y] for k, B in enumerate(V)})
+            return sample
+
         shared = peak_factor == boundary_factor > 1
         if boundary:
             grid = np.r_[0., u, 1.]
             if boundary_factor > 1:
                 from .surfaceedit import _span_grid
                 grid = _span_grid(grid, int(boundary_factor))
+            grid_jets = indexed_jets(grid, reuse=shared)
 
-            if shared and check is not None:
-                # Every local axis is a slice of the perimeter grid. Reuse
-                # basis rows, keeping each contraction the same size.
-                # The perimeter may use a different origin for the poles.
-                U = [surface._basis("u", grid, k) for k in range(4)]
-                V = [surface._basis("v", grid, k) for k in range(4)]
+        if complete:
+            from .surfaceedit import _span_grid
 
-                def grid_jets(x, y):
-                    return evaluate({k: A[x] for k, A in enumerate(U)},
-                                    {k: B[y] for k, B in enumerate(V)})
-            else:
-                def grid_jets(x, y):
-                    return jets(grid[x], grid[y])
-
-        if peak_factor > 1:
+            factor = int(peak_factor)
+            axis = grid if shared else _span_grid(np.r_[0., u, 1.], factor)
+            sample = grid_jets if shared else indexed_jets(axis)
+            # Two disjoint products skip the n² centres already inspected.
+            # Keep their winner on ties, then prefer new U lines in UV order.
+            inside = np.arange(1, len(axis)-1)
+            extra = inside[inside % factor != 0]
+            self._grid_peaks(sample, extra, inside, rows, len(u)**2, check, axis)
+            self._grid_peaks(sample, inside[factor-1::factor], extra, rows, len(u)**2, check, axis)
+        elif peak_factor > 1:
             self._refine_peaks(grid_jets if shared else jets, u, rows, int(peak_factor),
                                grid if shared else None, native, check, candidates)
         if span_samples is not None:
@@ -765,7 +788,9 @@ class Field:
             t = lo + (hi - lo) * nodes
             return np.unique(t[(lo < t) & (t < hi)])
 
-        x, y = sites("u"), sites("v")
+        self._grid_peaks(jets, sites("u"), sites("v"), rows, budget, check)
+
+    def _grid_peaks(self, jets, x, y, rows, budget, check, axis=None):
         if not len(x) or not len(y):
             return
         # Visit in UV order, retaining at most one centre grid's worth
@@ -774,8 +799,9 @@ class Field:
         for i in range(0, len(x), step):
             for j in range(0, len(y), budget):
                 u, v = x[i:i+step], y[j:j+budget]
+                uv = _grid_uv(u, v) if axis is None else _grid_uv(axis[u], axis[v])
                 t, frame, uv, _ = self._probe_frames(
-                    jets(u, v), _grid_uv(u, v), check, packed_frame=len(self.across) > 1)
+                    jets(u, v), uv, check, packed_frame=len(self.across) > 1)
                 for row, (peak, point, _) in zip(rows, self._inspect(t, frame, uv=uv)):
                     if peak is not None and peak > row["fieldPeak"]:
                         row.update(fieldPeak=peak, fieldPeakUV=point)
@@ -1156,7 +1182,7 @@ def metrics(surface, n=65, angle=35., *, boundary=False, boundary_factor=1, peak
 
     Sample cell centres independently from fitting quadrature. Report
     the area fraction excluded by singular phase directions.
-    See Field.metrics for boundary, local and knot span peak inspection.
+    See Field.metrics for boundary, local, full-grid and knot span peak inspection.
     """
     return Field(angles=[angle]).metrics(surface, n, boundary=boundary, boundary_factor=boundary_factor,
                                         peak_factor=peak_factor, span_samples=span_samples,

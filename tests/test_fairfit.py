@@ -4665,11 +4665,12 @@ def test_stripe_metrics_refine_competing_interior_maxima():
         assert two["fieldPeakUV"] == point and point[axis] == .5
         np.testing.assert_allclose(two["fieldPeak"], peak)
 
-    for bad in (0, -1, 1.5, True, np.bool_(True)):
+    for bad in (0, -1, 1.5, True, np.bool_(True), "other"):
         with np.testing.assert_raises_regex(ValueError, "interior_peaks"):
             stripefield.metrics(s, interior_peaks=bad, **opts)
-    with np.testing.assert_raises_regex(ValueError, "peak_factor"):
-        stripefield.metrics(s, interior_peaks=2)
+    for limit in (2, "all"):
+        with np.testing.assert_raises_regex(ValueError, "peak_factor"):
+            stripefield.metrics(s, interior_peaks=limit)
 
 
 def test_stripe_metrics_rank_interior_peaks_on_the_original_grid():
@@ -4737,6 +4738,13 @@ def test_stripe_metrics_find_a_ridge_between_centres_without_reweighting():
     options = dict(n=4, angle=90., boundary=True, peak_factor=4)
     coarse = stripefield.metrics(surface, **options)
     assert coarse["fieldPeak"] == 0.
+    # No strict local maximum identifies the ridge. At u=3/4 the
+    # slope vanishes and the one-sided |z'''| is 3 on either side.
+    assert stripefield.metrics(surface, interior_peaks=4, **options) == coarse
+    full = stripefield.metrics(surface, interior_peaks="all", **options)
+    np.testing.assert_allclose(full["fieldPeak"], 6., rtol=1.e-12)
+    assert full["fieldPeakUV"][0] == .75
+    assert all(full[k] == v for k, v in coarse.items() if k not in ("fieldPeak", "fieldPeakUV"))
     measured = stripefield.metrics(surface, span_samples=np.int64(1), **options)
     assert abs(measured["fieldPeakUV"][0] - .75) == h/2
     # At either inner midpoint |z'|=5h²/8, z''=-h/2 and |z'''|=3.
@@ -4750,6 +4758,39 @@ def test_stripe_metrics_find_a_ridge_between_centres_without_reweighting():
             stripefield.metrics(surface, span_samples=bad)
     with np.testing.assert_raises_regex(ValueError, "native spline"):
         stripefield.metrics(SimpleNamespace(derivative=surface.derivative), span_samples=2)
+
+
+def test_stripe_metrics_scan_each_interior_site_once_across_lights():
+    from unittest.mock import patch
+    from loadpath import stripefield, surfacing
+
+    # Quarter gaps on a 4 × 4 grid. Even one 19-site line exceeds the
+    # 16-frame budget, so the scan must split in both directions.
+    grid = np.r_[1:4, 4:29:2, 29:32]/32
+    rng = np.random.default_rng(81)
+    s = surfacing.Surface(rng.normal(size=(5, 6, 3)), 3, 2, vperiodic=True,
+                          weights=rng.uniform(.5, 2., (5, 6)))
+    field = stripefield.Field(angles=[27., 123., 27.])
+    d = np.stack([s.derivative(grid, grid, a, b).reshape(-1, 3) for a, b in ff._DERIVS], 1)
+    t, _, frame = ff._Exact.tensor(d, frame=True)
+    uv = stripefield._grid_uv(grid, grid)
+    direct = field._inspect(t, frame, uv=uv)
+    opts = dict(n=4, peak_factor=4, interior_peaks="all")
+    with patch.object(field, "_probe_frames", wraps=field._probe_frames) as probes:
+        rows = field.metrics(s, **opts)
+    batches = [call.args[1] for call in probes.call_args_list]
+    assert max(map(len, batches)) <= 16
+    centres = stripefield._grid_uv(grid[3::4], grid[3::4])
+    assert sorted(map(tuple, np.vstack([centres, *batches]))) == sorted(map(tuple, uv))
+    assert rows[0] == rows[2]
+    for row, (peak, point, _) in zip(rows, direct):
+        assert row["fieldPeakUV"] == point
+        np.testing.assert_allclose(row["fieldPeak"], peak)
+    for factor in (2, 4):
+        base = field.metrics(s, 4, boundary=True, boundary_factor=factor)
+        result = field.metrics(s, boundary=True, boundary_factor=factor, **opts)
+        for old, new, row in zip(base, result, rows):
+            assert new == dict(old, fieldPeak=row["fieldPeak"], fieldPeakUV=row["fieldPeakUV"])
 
 
 def test_stripe_metrics_batch_span_probes_and_preserve_the_winner():
@@ -4802,16 +4843,19 @@ def test_stripe_metrics_share_refined_axes_without_changing_either_search():
         calls.append((axis, d, len(t)))
         return basis(self, axis, t, d)
 
-    with patch.object(surfacing.Surface, "_basis", record):
-        shared = field.metrics(surface, n=5, boundary=True, boundary_factor=3, peak_factor=3)
-    # No additional basis construction per winner or at the endpoints.
-    assert sorted(calls) == sorted((axis, d, n) for axis in "uv" for d in range(4) for n in (5, 19))
-    for s in (surface, SimpleNamespace(derivative=surface.derivative)):
-        local = field.metrics(s, n=5, peak_factor=3)
-        rim = field.metrics(s, n=5, boundary=True, boundary_factor=3)
-        both = shared if s is surface else field.metrics(s, n=5, boundary=True, boundary_factor=3, peak_factor=3)
-        for row, centre, edge in zip(both, local, rim):
-            assert row == {**edge, **centre}
+    for limit in (1, "all"):
+        opts = dict(n=5, peak_factor=3, interior_peaks=limit)
+        calls.clear()
+        with patch.object(surfacing.Surface, "_basis", record):
+            shared = field.metrics(surface, boundary=True, boundary_factor=3, **opts)
+        # No additional basis construction per window, tile or endpoint.
+        assert sorted(calls) == sorted((axis, d, n) for axis in "uv" for d in range(4) for n in (5, 19))
+        for s in (surface, SimpleNamespace(derivative=surface.derivative)):
+            local = field.metrics(s, **opts)
+            rim = field.metrics(s, n=5, boundary=True, boundary_factor=3)
+            both = shared if s is surface else field.metrics(s, boundary=True, boundary_factor=3, **opts)
+            for row, centre, edge in zip(both, local, rim):
+                assert row == {**edge, **centre}
 
 
 def test_stripe_metrics_batch_local_frames_without_mixing_peaks():
@@ -4934,20 +4978,23 @@ def test_stripe_metrics_preserve_phase_masks_and_area_across_a_diagonal_fold():
     assert a["boundarySamples"] == 38 and b["boundarySamples"] == 36
     np.testing.assert_allclose(b["excludedArea"], area[y == .5].sum()/area.sum())
 
-    opts = dict(n=4, peak_factor=2, interior_peaks=3)
     angles = [90., 0., 90.]
-    with np.errstate(divide="raise", invalid="raise"):
-        many = stripefield.Field(angles=angles).metrics(s, **opts)
-        assert many == [stripefield.metrics(s, angle=t, **opts) for t in angles]
-    assert many[0]["excludedArea"] == b["excludedArea"]
+    for limit in (3, "all"):
+        opts = dict(n=4, peak_factor=2, interior_peaks=limit)
+        with np.errstate(divide="raise", invalid="raise"):
+            many = stripefield.Field(angles=angles).metrics(s, **opts)
+            assert many == [stripefield.metrics(s, angle=t, **opts) for t in angles]
+        assert many[0]["excludedArea"] == b["excludedArea"]
 
     # Rational reparameterization of an oblique plane. The diagonal
     # remains singular. Keep the first regular centre on a true tie.
     u, v = np.mgrid[0.:1.:3j, 0.:1.:3j]
     w = np.outer([1., 2., 4.], [1., 2., 4.])
     p = np.stack((u*v, u+v, (u*v-2*(u+v))/8), axis=2)
-    row = stripefield.metrics(surfacing.Surface(p, 2, 2, weights=w), 8, peak_factor=2)
+    plane = surfacing.Surface(p, 2, 2, weights=w)
+    row = stripefield.metrics(plane, 8, peak_factor=2)
     assert row["fieldPeak"] == 0. and row["fieldPeakUV"] == [.0625, .1875]
+    assert stripefield.metrics(plane, 8, peak_factor=2, interior_peaks="all") == row
 
 
 def test_stripe_metrics_filter_singular_boundary_sites_per_light():
@@ -7056,6 +7103,7 @@ if __name__ == "__main__":
               test_stripe_metrics_rank_interior_peaks_on_the_original_grid,
               test_stripe_metrics_match_direct_neighbours_at_edges_and_masked_sites,
               test_stripe_metrics_find_a_ridge_between_centres_without_reweighting,
+              test_stripe_metrics_scan_each_interior_site_once_across_lights,
               test_stripe_metrics_batch_span_probes_and_preserve_the_winner,
               test_stripe_metrics_share_refined_axes_without_changing_either_search,
               test_stripe_metrics_batch_local_frames_without_mixing_peaks,
