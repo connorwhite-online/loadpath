@@ -921,6 +921,40 @@ def test_triangle_height_cache_preserves_bounds_and_witnesses_across_steps():
             np.testing.assert_array_equal(a[3], b[3])
 
 
+def test_triangle_basis_preserves_each_adaptive_midpoint_and_witness():
+    from unittest.mock import patch
+    from scipy.interpolate import BSpline
+    from loadpath import panelerror
+
+    # Reuse one scratch row for unequal degrees. The first split hits
+    # a repeated knot, and later levels must retain the same edge order.
+    U = BSpline(np.r_[[0.]*5, .5, .5, [1.]*5], np.eye(7), 4)
+    V = BSpline(np.r_[[0.]*3, [1.]*3], np.eye(3), 2)
+    uv = np.array([[0., 0.], [1., 0.], [0., 1.], [1., 1.]])
+    net = np.zeros((7, 3, 1))
+    net[3, 1] = 1.
+
+    def run():
+        levels = []
+
+        def record(ids, points, errors):
+            levels.append((ids.tobytes(), points.tobytes(), errors.tobytes()))
+
+        result = panelerror._bound(U, V, net, uv, np.zeros((4, 1)), np.array([[0, 1, 2], [3, 2, 1]]),
+                                   1.e-5, on_midpoints=record)
+        assert len(levels) > 1
+        return levels, result[:3], result[3].tobytes(), result[4]
+
+    with patch.object(panelerror, "_fill_basis_rows", return_value=False):
+        expected = run()
+    # Once the two span transforms are cached, no subdivision level
+    # needs a generic spline evaluation on this regular chart.
+    with patch.object(panelerror, "_fill_basis_rows", wraps=panelerror._fill_basis_rows) as fill:
+        assert run() == expected
+    if not panelerror.config.DISABLE_JIT:
+        assert fill.call_count == 2 * (1 + len(expected[0]))
+
+
 def test_triangle_edge_selection_matches_bernstein_coefficients():
     from loadpath.panelerror import _split_edges
 

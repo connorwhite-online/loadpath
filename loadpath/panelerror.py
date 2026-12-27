@@ -13,9 +13,13 @@ contacts on C3 grids are checked against independently clipped triangles
 on six reopened Carrera networks. The polynomial second differences were
 checked against direct cell norms on unequal spans and against the peak
 intervals and witnesses on reopened Carrera faces and outlines.
+Adaptive basis rows were compared with SciPy on the disjoint Carrera
+trims and on polynomial and rational surfaces with repeated knots.
 """
 import numpy as np
 from numba import config, njit
+
+from .classa import _fill_basis_rows
 
 
 def _check_precision(precision, limit):
@@ -288,6 +292,19 @@ def _fill_edges(cells, offset, ids, curvature, finer, best, precision, retired, 
     return count, retired
 
 
+def _basis_values(basis, sites, work):
+    """Evaluate clamped identity splines at vertices and new edge midpoints."""
+    if not config.DISABLE_JIT:
+        # Scatter just the active columns. Keep both dense contractions
+        # in _bound in their original order, since a rounding difference
+        # can change which edge is bisected next.
+        sites = np.ascontiguousarray(sites, dtype=float)
+        dense = np.zeros((1, len(sites), len(basis.c)))
+        if _fill_basis_rows(basis.t, basis.k, sites, work, dense):
+            return dense[0]
+    return basis(sites)
+
+
 def _bound(U, V, net, uv, points, triangles, precision, *, limit=None, boxes=None, basis=None,
            on_midpoints=None):
     """Enclose the largest corresponding-point distance and return a witness."""
@@ -298,11 +315,16 @@ def _bound(U, V, net, uv, points, triangles, precision, *, limit=None, boxes=Non
     finer = curvature[:0]
     samples = 0
 
+    work_row = np.empty((1, max(U.k, V.k) + 1))
+
     def evaluate(x, weights=None):
         nonlocal samples
         samples += len(x)
-        positions = (U(x[:, 0]) if weights is None else weights[0]) @ net.transpose(2, 0, 1)
-        value = np.einsum('cij,ij->ic', positions, V(x[:, 1]) if weights is None else weights[1])
+        u = _basis_values(U, x[:, 0], work_row) if weights is None else weights[0]
+        positions = u @ net.transpose(2, 0, 1)
+        del u  # Release uncached vertex or midpoint rows before allocating the other axis.
+        v = _basis_values(V, x[:, 1], work_row) if weights is None else weights[1]
+        value = np.einsum('cij,ij->ic', positions, v)
         if rational:
             value = value[:, :3] / value[:, 3:]
         return np.column_stack((x, value - x[:, 2:]))
@@ -474,7 +496,8 @@ class _HeightPeak:
         # span lookup. Recompute the hulls and adaptive samples for every net.
         self.basis = None
         if len(uv)*sum(shape)*np.dtype(float).itemsize <= _BASIS_CACHE_MAX_ENTRY:
-            self.basis = self.U(uv[:, 0]), self.V(uv[:, 1])
+            work = np.empty((1, self.U.k + 1))
+            self.basis = _basis_values(self.U, uv[:, 0], work), _basis_values(self.V, uv[:, 1], work)
         self.boxes = _fixed_boxes(self.U, self.V, uv, triangles)
 
     def bound(self, h, *, limit=None):

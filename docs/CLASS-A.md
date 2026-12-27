@@ -2907,6 +2907,26 @@ warm pairs. All 163 fixed cuts took 14.12 vs 14.08 seconds in four
 pairs, with differences in both directions. These times exclude search
 and export.
 
+### Evaluating deviations at new edge midpoints
+
+For the triangle and trim bounds, fill only the active entries of
+each dense spline row at vertices and new edge midpoints. Keep the
+two products with the control net in the same order so rounding
+cannot change which edge splits next. Use SciPy when JIT is disabled
+or the recurrence encounters a nonfinite term.
+
+Against `3bb4610b`, all 3,545 bound calls in the disjoint Carrera
+search and readback took 5.86 → 5.29 CPU seconds in median warm
+replay. Alternate order every 64 calls on one CPU and reverse the
+starting order each pass. All six pairs improved. This excludes
+fitting and STEP I/O. Separate full builds took 89.5 and 105.6 CPU
+seconds under varying load, so an overall speedup is unproven.
+
+All 4,760,392 adaptive midpoint probes matched, including distances
+and triangle owners. Both searches rejected the same proposal at
+the working set limit. The STEP geometry, four zebra views and
+individual grades on all 163 open faces were unchanged.
+
 ### Curvature checks on trimmed faces
 
 On regular spline grids, both combs now share one pass over the
