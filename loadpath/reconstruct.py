@@ -2779,7 +2779,15 @@ def _reconstruct(study: Study, domain: Domain, xphys: np.ndarray, opts: Reconstr
         part = part + pres
         _diag('organic + pres', part)
     if acc is not None and acc.kind == "milling":
-        part, filled = _fill_unmachinable(part, study, domain, envelope)
+        from . import profilemill
+
+        if profilemill.applies(study):
+            # one axis, one side: stack of exact 2D levels, corners opened to
+            # the cutter, so reach holds by construction on any grid
+            part, filled, pinfo = profilemill.closure(part, study, envelope)
+            info["profileMilled"] = pinfo
+        else:
+            part, filled = _fill_unmachinable(part, study, domain, envelope)
         if filled:
             info["unmachinableFilled"] = filled
     cut_ko = [r for r in study.keep_out if getattr(r, "cuts", True)]

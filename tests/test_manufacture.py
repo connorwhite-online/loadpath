@@ -325,6 +325,42 @@ def test_reach_reads_the_same_on_every_design_grid():
     assert pitch <= 5.0 / REACH_CELLS + 1e-12 and all(d > 0 for d in dims)
 
 
+def test_profile_closure_makes_a_one_axis_milled_part_reachable_by_construction():
+    """Parts milled from one side are closed level by level in exact 2D
+    (profilemill): the same block as the reach test, a slot too narrow for the
+    cutter and a pocket with sharp corners, reads under the 100 mm^3 limit on
+    every offset grid after, only gains material, and the slot is filled. A
+    study with two directions keeps the voxel path."""
+    import manifold3d as m3d
+    import trimesh
+
+    from loadpath import profilemill
+    from loadpath.manufacture import report
+    from loadpath.shapes import manifold_from_trimesh, trimesh_from_manifold
+
+    s = study_from_dict({**BEAM, "designSpace": {"type": "box", "min": [0, 0, 0], "max": [60, 40, 15]},
+                         "supports": [{"shape": {"type": "box", "min": [-1, -1, -1], "max": [0.01, 41, 16]}}],
+                         "loads": [{"shape": {"type": "box", "min": [59, -1, -1], "max": [61, 41, 16]},
+                                    "force": [0, 0, -100]}],
+                         "milling": {"axes": 3, "directions": ["+z"], "toolDiameter": 10}})
+    assert profilemill.applies(s)
+    block = trimesh.creation.box(extents=[60, 40, 15]); block.apply_translation([30, 20, 7.5])
+    slot = trimesh.creation.box(extents=[4, 30, 10]); slot.apply_translation([10, 20, 12.5 + 0.01])
+    pocket = trimesh.creation.box(extents=[30, 30, 10]); pocket.apply_translation([40, 20, 12.5 + 0.01])
+    part = manifold_from_trimesh(block.difference(slot).difference(pocket))
+    env = m3d.Manifold.cube([200, 200, 200]).translate([-50, -50, -50])
+    d = build_domain(s)
+    before = report(s, d, trimesh_from_manifold(part))["machining"]["toolUnreachableVolume"]
+    out, added, info = profilemill.closure(part, s, env)
+    after = report(s, d, trimesh_from_manifold(out))
+    assert before > 800, before
+    assert after["machining"]["toolUnreachableVolume"] < 100, after["machining"]
+    assert after["access"]["undercutVolume"] < 150, after["access"]
+    assert out.volume() >= part.volume() - 1e-6 and added >= 4 * 30 * 7.5 * 0.9, (added, info)
+    two = study_from_dict({**BEAM, "milling": {"axes": 3, "directions": ["+z", "-z"], "toolDiameter": 10}})
+    assert not profilemill.applies(two)
+
+
 TESTS = [
     test_access_filter_gradient,
     test_machinable_access_tool_and_floors,
@@ -339,6 +375,7 @@ TESTS = [
     test_machining_report_reach_and_time,
     test_unmachinable_voids_filled_on_delivery,
     test_reach_reads_the_same_on_every_design_grid,
+    test_profile_closure_makes_a_one_axis_milled_part_reachable_by_construction,
 ]
 
 
