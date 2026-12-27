@@ -457,6 +457,75 @@ def test_nonlinear_pcurve_crosses_short_spans_after_step():
     assert abs(worst["value"] - np.degrees(np.arctan(.04))) < 1e-8, worst
 
 
+def test_nonlinear_pcurve_finds_a_quintic_break_inside_one_cn_interval():
+    import tempfile
+    from OCP.gp import gp_Pnt
+    from loadpath import step
+
+    # The edge parameter is x on the plane. Write x = u + .04 u(1-u)
+    # in the degree-five Bernstein basis on the other side. A simple
+    # knot leaves C4 continuity, so even CN can miss the entire bump.
+    plane = SU.Surface([[[x, y, 0.] for y in (-1., 0.)] for x in (0., 1.)], 1, 1)
+    x = [i/5 + .04*i*(5-i)/20 for i in range(6)]
+    panel = SU.Surface([[[a, y, 0.] for y in (0., 1.)] for a in x], 5, 1)
+    for u in np.linspace(.47, .53, 7):
+        panel.geom.InsertUKnot(u, 1, 1e-10)
+    p = panel.geom.Pole(7, 2)
+    panel.geom.SetPole(7, 2, gp_Pnt(p.X(), p.Y(), .01))
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, "quintic.step")
+        SU.write_step(_shell([plane, panel]), path)
+        shape = step.read_step(path)
+    # At u = .5 (x = .51) the central basis reaches 11/20.
+    for sh in (shape, shape.Reversed()):
+        report = C.check(sh, faces=False, target="A+", detail=True)
+        assert report["counts"]["fail"]["G1"] == 1
+        worst = report["worst"]["G1"]
+        assert abs(worst["value"] - np.degrees(np.arctan(.01 * 11/20))) < 1e-9
+        assert worst["point"] == [.51, 0., 0.]
+        row, = C.edge_metrics(sh)[0]
+        np.testing.assert_allclose(row["points"][:, 0], np.arange(1, 13)/13)
+
+
+def test_pcurve_can_cross_a_knot_twice_on_a_trimmed_edge():
+    from unittest.mock import patch
+    from OCP.Geom2d import Geom2d_BezierCurve
+    from OCP.OCP.collections import Array1_gp_Pnt2d
+    from OCP.gp import gp_Pnt2d
+
+    # u = 2t(1-t), v = t. Cross u = 3/8 twice and touch u = 1/2.
+    poles = Array1_gp_Pnt2d(1, 3)
+    for i, xy in enumerate([(0., 0.), (1., .5), (0., 1.)], 1):
+        poles.SetValue(i, gp_Pnt2d(*xy))
+    curve = Geom2d_BezierCurve(poles)
+    knots = [.375, .375, .5], [.6]
+    np.testing.assert_allclose(sorted(C._pcurve_crossings(curve, 0., 1., *knots)), [.25, .5, .6, .75])
+    np.testing.assert_allclose(sorted(C._pcurve_crossings(curve, .3, .7, *knots)), [.5, .6])
+
+    with patch("OCP.Geom2dInt.Geom2dInt_GInter") as intersect:
+        intersect.return_value.IsDone.return_value = False
+        with np.testing.assert_raises_regex(ValueError, "pcurve.*V knot"):
+            C._pcurve_crossings(curve, 0., 1., [], [.6])
+
+
+def test_pcurve_overlap_only_cuts_at_interior_ends():
+    from OCP.Geom2d import Geom2d_BSplineCurve
+    from OCP.OCP.collections import Array1_gp_Pnt2d
+    from OCP.gp import gp_Pnt2d
+    from loadpath.turnedstep import _knots
+
+    def crossings(x):
+        poles = Array1_gp_Pnt2d(1, 4)
+        for i, u in enumerate(x):
+            poles.SetValue(i+1, gp_Pnt2d(u, i/3))
+        c = Geom2d_BSplineCurve(poles, *_knots([0., 0., 1/3, 2/3, 1., 1.]), 1)
+        return np.unique(C._pcurve_crossings(c, .1, .9, [.5], []))
+
+    # A full overlap can return the trim start rounded to .10000000000000002.
+    assert not len(crossings([.5]*4))
+    np.testing.assert_allclose(crossings([0., .5, .5, 1.]), [1/3, 2/3])
+
+
 def test_tangent_angle_is_read_back():
     th = np.radians(7.0)
     a = _graph(lambda x, y: 0.0, -1, 0, 0, 1)
@@ -1907,6 +1976,9 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_tangent_peaks_either_side_of_an_unsampled_span_midpoint,
          test_panel_grade_resamples_a_join_that_passes_the_coarse_grid,
          test_smooth_quintic_spans_hidden_in_one_continuity_interval,
+         test_nonlinear_pcurve_finds_a_quintic_break_inside_one_cn_interval,
+         test_pcurve_can_cross_a_knot_twice_on_a_trimmed_edge,
+         test_pcurve_overlap_only_cuts_at_interior_ends,
          test_nonlinear_pcurve_crosses_short_spans_after_step,
          test_curvature_break_and_the_stripe_kink_formula, test_stripe_kink_closed_form_matches_a_sweep,
          test_stripe_kink_visibility_per_site, test_packed_stripe_products_keep_precision_and_limiting_direction,

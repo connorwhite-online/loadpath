@@ -144,7 +144,7 @@ a STEP fold whose transverse parameter speed vanishes at the join.
 On B-spline faces we also probe internal span boundaries and sparsely
 sampled spans. Checked on a STEP curvature jump between well-sampled
 spans, a smooth quintic tangent peak and localized breaks on nonlinear
-pcurves.
+pcurves, including a C4 bump hidden inside one continuity interval.
 A narrow diagonal trim checks that a grid of isolated points cannot be
 graded as a smooth set of sections. Open comb grids are checked against
 the same rows with a trimmed end, including turns at the angular limit.
@@ -1027,8 +1027,49 @@ def edge_samples(shape, samples=12, faces_cache=None):
     return _edge_samples(_topology(shape), samples, {})
 
 
+def _pcurve_crossings(c, start, end, uknots, vknots):
+    """Intersect the trimmed UV trace with knot lines in edge parameters."""
+    from OCP.Geom2d import Geom2d_Line
+    from OCP.Geom2dAdaptor import Geom2dAdaptor_Curve
+    from OCP.Geom2dInt import Geom2dInt_GInter
+    from OCP.IntRes2d import IntRes2d_Position
+    from OCP.Precision import Precision
+    from OCP.gp import gp_Dir2d, gp_Pnt2d
+
+    trace = Geom2dAdaptor_Curve(c, start, end)
+    cuts = []
+
+    def add(point):
+        # An overlap end at a trim limit can round just inside the
+        # domain. The solver classifies it on the trimmed curve.
+        if point.TransitionOfFirst().PositionOnCurve() == IntRes2d_Position.IntRes2d_Middle:
+            t = point.ParamOnFirst()
+            if start < t < end:
+                cuts.append(t)
+
+    for axis, knots in enumerate((uknots, vknots)):
+        direction = gp_Dir2d(axis, 1-axis)
+        for knot in np.unique(knots):
+            origin = gp_Pnt2d(knot, 0.) if axis == 0 else gp_Pnt2d(0., knot)
+            line = Geom2dAdaptor_Curve(Geom2d_Line(origin, direction))
+            hits = Geom2dInt_GInter(trace, line, Precision.PConfusion_s(), Precision.PIntersection_s())
+            if not hits.IsDone():
+                raise ValueError(f"Could not intersect edge pcurve with {'UV'[axis]} knot {knot}")
+            # A trim can cross the same knot several times or follow
+            # it for part of the edge. Only the ends of an overlap cut it.
+            for i in range(1, hits.NbPoints() + 1):
+                add(hits.Point(i))
+            for i in range(1, hits.NbSegments() + 1):
+                segment = hits.Segment(i)
+                if segment.HasFirstPoint():
+                    add(segment.FirstPoint())
+                if segment.HasLastPoint():
+                    add(segment.LastPoint())
+    return cuts
+
+
 def _span_bounds(e, f, ev):
-    """Edge parameters at the ends of the spline spans crossed on a face."""
+    """Original span boundaries and additional cuts on nonlinear traces."""
     from OCP.BRep import BRep_Tool
     from OCP.BRepAdaptor import BRepAdaptor_Curve
     from OCP.Geom2d import Geom2d_Line
@@ -1047,22 +1088,39 @@ def _span_bounds(e, f, ev):
             if dx and len(interior):
                 t = (interior - x) / dx
                 cuts.extend(t[(start < t) & (t < end)])
-        return np.unique(cuts) if len(cuts) > 2 else np.asarray(cuts)
+        return (np.unique(cuts) if len(cuts) > 2 else np.asarray(cuts)), []
 
     # A straight 3D edge can have a nonlinear pcurve. Keep the adaptor's
     # intervals for curved traces and pcurves shifted by a surface period.
     curve = BRepAdaptor_Curve(e, f)
     cuts = Array1_double(1, curve.NbIntervals(GeomAbs_CN) + 1)
     curve.Intervals(cuts, GeomAbs_CN)
-    return _arr(cuts)
+    bounds = _arr(cuts)
+    extra = []
+    if ev.wrap is None:
+        u, v = ev.tu[ev.p+1:-ev.p-1], ev.tv[ev.q+1:-ev.q-1]
+        if len(u) or len(v):
+            extra = _pcurve_crossings(c, bounds[0], bounds[-1], u, v)
+    return bounds, extra
 
 
 def _span_probes(e, f, ev, t):
     """Probe internal span boundaries and fill sparse spans along the edge."""
     if not isinstance(ev, _BSplineFace):
         return []
-    bounds = _span_bounds(e, f, ev)
+    bounds, extra = _span_bounds(e, f, ev)
     degree = max(ev.p, ev.q)
+    probes = _interval_probes(bounds, degree, t)
+    if extra:
+        # Splitting a sparse interval moves its interior probes. Retain
+        # the original ones too, so an existing peak cannot disappear.
+        split = np.unique(np.concatenate((bounds, extra)))
+        if len(split) > len(bounds):
+            return np.union1d(probes, _interval_probes(split, degree, t))
+    return probes
+
+
+def _interval_probes(bounds, degree, t):
     if len(bounds) == 2 and len(t) > degree:
         return []
     left, right = bounds[:-1], bounds[1:]

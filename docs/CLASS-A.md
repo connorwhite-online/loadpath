@@ -56,11 +56,15 @@ the edge, in the surface). II in the frame (T, d) has components W_TT, W_Td,
 W_dd. The faces share the curve, so once they are G1 they share W_TT and
 W_Td; the only thing left to differ is W_dd, the normal curvature of the
 cross-section square to the edge, which is what a curvature comb across the
-edge draws. Each edge uses 12 uniform interior samples by default. On a
-nonperiodic B-spline face with a straight UV trace, the check solves for
-each crossing of a knot line in the edge parameter. This includes C4
-knots that OpenCascade can group into a single continuity interval.
-Curved traces and periodic faces use OpenCascade's continuity intervals.
+edge draws. Each edge uses 12 uniform interior samples by default.
+On a nonperiodic B-spline face, the check solves for crossings of knot
+lines in the edge parameter. This includes C4 knots that OpenCascade
+can group into a single continuity interval. Straight UV lines use a
+direct solve. For nonlinear UV curves, intersect the trimmed curve
+with each distinct interior U and V knot line. Include repeated
+crossings, isolated touches and interior ends of overlaps. Keep the
+original continuity-interval probes as well. On periodic faces the
+check still uses OpenCascade's intervals alone.
 
 Check every internal interval boundary, even between two well-sampled
 spans. A quintic can peak exactly at the knot. For a span containing at
@@ -272,6 +276,37 @@ with a populated disk cache (medians of three fresh processes each,
 about 1 ms for NumPy). The full warm five-window batch took 835.9 →
 841.6 ms wall time (95% interval −7.7% to +8.8%). An end-to-end speed
 change was unresolved.
+
+### Knot crossings on nonlinear edge curves
+
+A straight 3D edge can have a nonlinear UV curve on one side. In
+`test_nonlinear_pcurve_finds_a_quintic_break_inside_one_cn_interval`,
+the edge parameter is x and the second face uses x = u + 0.04 u(1−u).
+Its tangent break peaks at u = 0.5, x = 0.51. After STEP readback the
+12-sample check at `63008b4f` reported less than 0.000001° and passed
+the join. Intersecting the UV curve with the seven simple knots found
+the expected atan(0.01 × 11/20) = 0.315124°, above the 0.05° A+ limit.
+
+For a separate check, split the central knot cell of each of the six
+`balancedRim` Carrera surfaces at V = 0.5. Reparameterize the lower
+half along U by the quadratic above. Insert seven equally spaced
+simple knots from 0.482 to 0.518 on the upper half in local U.
+Keep a smooth copy. On two other copies move the central pole of the
+first or second interior row along the local control net normal by
+1% of the first transverse pole spacing. Sew and reopen all 18 copies.
+
+With 12 regular samples and `faces=False`, false A+ passes fell from
+eight to zero. Both versions passed all six smooth copies. All revised
+grades matched a separate 2,047-sample check. On the four affected
+windows the new search used 61 sites per join including span probes.
+The two doors already had a straight UV line on the knotted side.
+For the nine unmodified shells above, all 50,927 sites and their
+edge reports stayed unchanged. Median warm CPU time for their
+12-sample checks was 91.21 → 91.44 ms across 48 alternating pairs
+on one logical CPU with one BLAS thread. The extra probes have a
+measurable cost. With topology, size and evaluators already prepared,
+edge measurements across the 12 affected copies took 27.74 → 42.78 ms,
+about 1.25 ms more per join.
 
 ### Reporting complete curvature combs
 
