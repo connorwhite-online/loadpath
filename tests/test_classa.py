@@ -1971,6 +1971,82 @@ def _notched_face(g):
     return BRepBuilderAPI_MakeFace(g, wire, True).Face()
 
 
+def test_trimmed_comb_skips_only_exterior_samples():
+    from OCP.Precision import Precision
+
+    # One retained chord on a plane. Neither a collapsed corner nor a
+    # large exterior speed can affect the median on that chord.
+    u = np.tile([1., 0., 0.], (9, 1))
+    v = np.tile([0., 1., 0.], (9, 1))
+    u[0] = 0.
+    v[-1] *= 10.
+    keep = np.repeat([False, True, False], 3)
+    zero = np.zeros_like(u)
+    rates = np.empty(9), np.empty(9)
+    args = (u, v, zero, zero, 1., 1., Precision.Confusion_s()**2, C.SINGULAR,
+            (zero, zero, zero, *rates))
+    assert C._regular_comb_grid(*args) is None
+    combs = C._regular_comb_grid(*args, inside=keep)
+    for (speed, k), dk in zip(combs, rates):
+        for x, expected in ((speed, 1.), (k, 0.), (dk, 0.)):
+            assert np.all(x[keep] == expected) and np.isnan(x[~keep]).all()
+    for i in (0, -1):
+        keep[i] = True
+        assert C._regular_comb_grid(*args, inside=keep) is None
+        keep[i] = False
+
+
+def test_trimmed_comb_callbacks_keep_the_full_tangent_grid():
+    face = _notched_face(_graph(lambda x, y: .02*x**3, 0, 1, 0, 1).geom)
+
+    def flat(points, tangents):
+        assert points.shape == tangents.shape == (17**2, 3)
+        np.testing.assert_allclose(np.linalg.norm(tangents, axis=1), 1.)
+        return np.zeros(len(points))
+
+    baseline, = C.face_metrics(face, grid=17, size=2.)
+    for name in ("form", "reference"):
+        actual, = C.face_metrics(face, grid=17, size=2., **{name: flat})
+        for key in ("kmax", "rate", "cvEnergy", "combSections"):
+            assert actual[key] == baseline[key]
+
+
+def test_trimmed_comb_checks_speeds_across_empty_strips():
+    from unittest.mock import patch
+
+    # x = .1u + .9u². Each three-row strip is regular on its own.
+    x, y = np.meshgrid([0., .05, 1.], [0., 1.], indexing="ij")
+    e = C._BSplineFace.from_surface(SU.Surface(np.stack((x, y, .05*x*y), axis=-1), 2, 1))
+    t = np.linspace(0., 1., 17)
+    keep = np.ones((len(t), len(t)), bool)
+    keep[6:9] = False
+    budget = 3 * len(t) * 8 * 3 * e.A.itemsize
+    with patch.object(SU, "_BASIS_CACHE_MAX_ENTRY", budget):
+        # The empty middle strip must not hide the .1 to 1.9 range.
+        assert C._strip_report(e, t, t, .001, .1, inside=keep.ravel()) is None
+        keep[:6] = False
+        assert C._strip_report(e, t, t, .001, .1, inside=keep.ravel()) is not None
+
+
+def test_trimmed_comb_fast_path_matches_directional_checks():
+    from unittest.mock import patch
+
+    # Extend the spline steeply beyond both cuts. Full-grid speed
+    # bounds fail, but the retained patch and its derivatives are regular.
+    panel = _graph(lambda x, y: .1*x*x*y - .04*y**3, 0, 1, 0, 1).insert_knots(u=[.5], v=[.5])
+    poles = panel.poles.copy()
+    poles[-1, -1, 2] += 20.
+    face = _notched_face(panel.with_poles(poles).geom)
+    for grid, size in ((17, None), (17, 2.), (143, 2.)):
+        with patch.object(C, "_regular_comb_grid", None):
+            expected = C._comb_metrics(face, grid, [face], size=size)
+        with patch.object(C, "_comb_frame", wraps=C._comb_frame) as frame:
+            actual = C._comb_metrics(face, grid, [face], size=size)
+        assert actual == expected and not actual[0]["singular"]
+        if hasattr(C._regular_comb_grid, "py_func") and np.geterr()["under"] == "ignore":
+            frame.assert_not_called()
+
+
 def test_notch_discards_curvature_and_rate_outside_the_face():
     # z = (2u-1)_+^p (2v-1)_+^p / 4. The entire L is flat, even
     # though the missing corner has a jump in derivative p on each cut.
@@ -2325,6 +2401,8 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_comb_grid_agrees_with_individual_samples,
          test_imported_spline_grid_uses_whole_trim_hulls, test_spline_grid_defers_a_wire_with_a_uv_gap,
          test_isolated_hits_on_a_diagonal_trim_are_not_a_comb,
+         test_trimmed_comb_callbacks_keep_the_full_tangent_grid, test_trimmed_comb_checks_speeds_across_empty_strips,
+         test_trimmed_comb_skips_only_exterior_samples, test_trimmed_comb_fast_path_matches_directional_checks,
          test_notch_discards_curvature_and_rate_outside_the_face, test_notch_preserves_the_knot_limit_along_the_cut,
          test_notch_extension_cannot_hide_a_curvature_turn,
          test_a_trimmed_face_is_graded_on_what_it_keeps, test_ripple_on_the_shorter_arm_of_a_notched_face,

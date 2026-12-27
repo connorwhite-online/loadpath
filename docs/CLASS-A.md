@@ -3877,6 +3877,37 @@ The separate full searches took 208.68 vs 352.22 CPU seconds under
 different processor loads. Those runs do not establish an end-to-end
 speedup.
 
+### Skipping exterior samples in curvature combs
+
+The regular spline calculation now skips normals, curvatures and rates
+outside a trim. Only retained samples enter the speed bounds, including
+the comparison across strips. A retained tangent above kernel resolution
+rules out collapse of its entire boundary. Uncertain speeds still use
+the directional pole and median checks. Closure still uses the original
+endpoints and tangents. Form and reference callbacks keep their full grids.
+
+Against `226b11e4`, eight reopened Carrera faces avoided the directional
+fallback at grid 143. On face 124 the largest V tangent was 7,597 mm
+per unit parameter on the support and 137 on the retained grid. All
+6,691 comb calls in a disjoint `--reselect --fair` search and readback
+matched, including rejected trials. On the eight faces, sample each axis
+at (i + (3 − √5)/2)/211 for i from 0 to 210. Pointwise OpenCascade
+classification agreed at all 356,168 sites. Across the 71,846 retained
+sites, the maximum differences against OpenCascade third derivatives
+were below 8 × 10⁻¹⁵ mm⁻¹ in curvature and 5 × 10⁻¹⁵ mm⁻² in its rate.
+
+With sizes and evaluators prepared, dimensional reports on all 163
+reopened faces took 669 vs 515 ms at grid 143 and 2.35 vs 1.78 s at
+grid 285 (median CPU time over 12 and six alternating warm pairs
+respectively, one logical CPU, single-threaded BLAS). For the eight
+faces alone at grid 143, time fell from 74.1 to 18.5 ms. The extra
+compiled variants cost startup time. With empty Numba caches a
+grid-72 screen and report on face 124 followed by the same checks
+on the first joined roof patch took 4.67 vs 6.20 CPU seconds (four
+pairs). The full export took 55.7 vs 55.1 seconds in one warm run
+each, too close to claim a speedup. STEP data and all three zebra
+views matched. The open faces have no graded joins between them.
+
 ### Memory use in dense curvature reports
 
 On a regular polynomial spline, differentiating normal curvature

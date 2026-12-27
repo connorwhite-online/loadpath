@@ -119,6 +119,8 @@ Endpoint-only positions in polynomial comb screening are checked against
 full grids on translated and collapsed patches and the Carrera trials.
 Deferring mixed third derivatives in comb reports is checked against
 full derivatives on collapsed patches and the reopened Carrera panels.
+Skipping the exterior of a regular curvature grid is checked against
+directional frames on a steep notched spline and reopened Carrera trims.
 Stripwise curvature reports are checked against whole grids on translated
 patches and the reopened Carrera panels, including the marker locations.
 The optional second turn walk for fitting is checked against a subdivided
@@ -1816,8 +1818,8 @@ class _Inspection:
 
 
 @njit(cache=True, error_model="numpy")
-def _regular_comb_grid(u, v, uu, vv, du2, dv2, confusion2, singular, rates=None):
-    """Both combs in one pass, or None if a sample might need masking.
+def _regular_comb_grid(u, v, uu, vv, du2, dv2, confusion2, singular, rates=None, inside=None):
+    """Both combs in one pass, or None if a retained sample may be singular.
 
     Keep the XYZ reduction order of _dot and normalize the cross product
     before projecting. A last-bit difference can change a turn at the limit.
@@ -1845,6 +1847,13 @@ def _regular_comb_grid(u, v, uu, vv, du2, dv2, confusion2, singular, rates=None)
     umin = vmin = np.inf
     umax = vmax = 0.
     for i in range(len(u)):
+        if inside is not None and not inside[i]:
+            # A gap terminates both section walks. The raw tangents
+            # remain available for testing closure at the grid ends.
+            su[i] = sv[i] = ku[i] = kv[i] = np.nan
+            if rates is not None:
+                ru[i] = rv[i] = np.nan
+            continue
         a, b = u[i], v[i]
         E, G = dot(a, a), dot(b, b)
         x, y, z = cross(a, b)
@@ -1864,9 +1873,10 @@ def _regular_comb_grid(u, v, uu, vv, du2, dv2, confusion2, singular, rates=None)
         umin, umax = min(umin, E), max(umax, E)
         vmin, vmax = min(vmin, G), max(vmax, G)
 
-    # Every boundary speed must clear the pole test in _comb_frame.
-    # Each direction's maximum bounds its median from above. If this
-    # stronger test fails, defer to the actual median and pole limits.
+    # One retained speed above confusion rules out collapse of that
+    # whole boundary in _comb_frame. An entirely discarded boundary
+    # needs no limiting normal. Bound each retained median from above
+    # by its maximum and defer uncertain cases to the full calculation.
     if not (umin*du2 > confusion2 and vmin*dv2 > confusion2
             and np.isfinite(umax*du2) and np.isfinite(vmax*dv2)
             and np.sqrt(umin) >= singular*np.sqrt(umax)
@@ -1943,7 +1953,7 @@ def _comb_derivs(e, us, vs, order, trim):
     return D
 
 
-def _screen_grid(e, us, vs, *, need_positions=False, combs_only=False, trim=None):
+def _screen_grid(e, us, vs, *, need_positions=False, combs_only=False, trim=None, inside=None):
     """Two curvature combs on a spline grid, with positions for closure.
 
     Open graph screens reject singular grids outright. They can skip
@@ -1964,7 +1974,7 @@ def _screen_grid(e, us, vs, *, need_positions=False, combs_only=False, trim=None
         D = _comb_derivs(e, us, vs, 2, trim)
     combs = _regular_comb_grid(D[1, 0], D[0, 1], D[2, 0], D[0, 2],
                                (us[-1]-us[0])**2, (vs[-1]-vs[0])**2,
-                               Precision.Confusion_s()**2, SINGULAR)
+                               Precision.Confusion_s()**2, SINGULAR, inside=inside)
     if direct and not combs_only:
         # Keep the full V contraction for each of the two U ends. At a
         # clamped V end the basis selects a single column of X exactly.
@@ -1981,7 +1991,7 @@ def _screen_grid(e, us, vs, *, need_positions=False, combs_only=False, trim=None
     return D, ends, combs
 
 
-def _strip_report(e, us, vs, gap, bend, trim=None):
+def _strip_report(e, us, vs, gap, bend, trim=None, inside=None):
     """Keep scalar comb grids and section ends for a dense polynomial report."""
     from OCP.Precision import Precision
     from .surfacing import _BASIS_CACHE_MAX_ENTRY
@@ -2026,14 +2036,16 @@ def _strip_report(e, us, vs, gap, bend, trim=None):
         pv[start:stop], tv[start:stop] = p[:, [0, -1]], sv[:, [0, -1]]
         _, a, b, aa, ab, bb, aaa, bbb = rows.reshape(len(orders), -1, 3)
         part = _regular_comb_grid(a, b, aa, bb, du2, dv2, confusion2, SINGULAR,
-                                  (ab, aaa, bbb, rates[0][sites], rates[1][sites]))
+                                  (ab, aaa, bbb, rates[0][sites], rates[1][sites]),
+                                  None if inside is None else inside[sites])
         if part is None:
             return None
         for (sp, k), (speed, curvature) in zip(combs, part):
             sp[sites], k[sites] = speed, curvature
     # Each strip can pass separately while speeds across the entire
     # grid still require the median and pole checks.
-    if any(sp.min() < SINGULAR*sp.max() for sp, _ in combs):
+    # A strip may be empty, but the full grid has retained samples.
+    if any(np.nanmin(sp) < SINGULAR*np.nanmax(sp) for sp, _ in combs):
         return None
     closed = _closed(pu + e.origin, tu, gap, bend), _closed(pv + e.origin, tv, gap, bend)
     V, P = Bv[0], X[0]
@@ -2046,7 +2058,7 @@ def _strip_report(e, us, vs, gap, bend, trim=None):
     return combs, rates, closed, point
 
 
-def _report_grid(e, us, vs, trim=None):
+def _report_grid(e, us, vs, trim=None, inside=None):
     """Keep positions and tangents for the report once the rates are known."""
     from OCP.Precision import Precision
     from .surfacing import _BASIS_CACHE_MAX_ENTRY
@@ -2067,7 +2079,7 @@ def _report_grid(e, us, vs, trim=None):
     combs = _regular_comb_grid(D[1, 0], D[0, 1], D[2, 0], D[0, 2],
                                (us[-1]-us[0])**2, (vs[-1]-vs[0])**2,
                                Precision.Confusion_s()**2, SINGULAR,
-                               (D[1, 1], D[3, 0], D[0, 3], *rates))
+                               (D[1, 1], D[3, 0], D[0, 3], *rates), inside)
     if combs is not None:
         # Release the higher derivatives before allocating positions
         # for closure, callbacks and the worst-point markers.
@@ -2136,16 +2148,18 @@ def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None, form=None,
         trim = None
         if isinstance(e, _BSplineFace) and not panel.rectangle:
             trim = _trim_derivs(panel, us, vs, uv, inside, order)
+        # Form and reference callbacks receive tangents on the full grid.
+        mask = inside if kept < inside.size and form is None and reference is None else None
         compact = point = None
         if fast and not checks_only and form is None and reference is None:
-            compact = _strip_report(e, us, vs, gap, bend, trim)
+            compact = _strip_report(e, us, vs, gap, bend, trim, mask)
         if compact is not None:
             combs, rates, closed_axes, point = compact
         elif fast and checks_only:
-            D, ends, combs = _screen_grid(e, us, vs, trim=trim,
+            D, ends, combs = _screen_grid(e, us, vs, trim=trim, inside=mask,
                                           need_positions=form is not None or reference is not None)
         elif fast:
-            D, combs, rates = _report_grid(e, us, vs, trim)
+            D, combs, rates = _report_grid(e, us, vs, trim, mask)
         elif isinstance(e, _BSplineFace):
             D = _comb_derivs(e, us, vs, order, trim)
         else:
@@ -2170,9 +2184,8 @@ def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None, form=None,
             ax = 0 if tag == "u" else 1
             if combs is not None:
                 sp, kn = combs[ax]
-                # The speed test bounds the median on any subset. Exclude
-                # only the exterior, leaving gaps for the section walks.
-                if not unmasked:
+                # Callback grids still need their exterior masked here.
+                if not unmasked and mask is None:
                     kn[~inside] = np.nan
                 masked[tag] = 0
             else:
@@ -2219,7 +2232,7 @@ def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None, form=None,
             if not checks_only:
                 if combs is not None:
                     dk = rates[ax]
-                    if not unmasked:
+                    if not unmasked and mask is None:
                         dk[~inside] = np.nan
                 else:
                     Saaa = D[(3, 0)] if tag == "u" else D[(0, 3)]
