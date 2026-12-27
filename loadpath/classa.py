@@ -117,6 +117,8 @@ Endpoint-only positions in polynomial comb screening are checked against
 full grids on translated and collapsed patches and the Carrera trials.
 Deferring mixed third derivatives in comb reports is checked against
 full derivatives on collapsed patches and the reopened Carrera panels.
+Stripwise curvature reports are checked against whole grids on translated
+patches and the reopened Carrera panels, including the marker locations.
 The optional second turn walk for fitting is checked against a subdivided
 comb and the reopened Carrera glass. It does not enter reported grades.
 Replaying only rows with a different reversal reference is checked
@@ -1556,6 +1558,64 @@ def _screen_grid(e, us, vs, *, need_positions=False, combs_only=False):
     return D, ends, combs
 
 
+def _strip_report(e, us, vs, gap, bend):
+    """Keep scalar comb grids and section ends for a dense polynomial report."""
+    from OCP.Precision import Precision
+    from .surfacing import _BASIS_CACHE_MAX_ENTRY
+
+    m, n = len(us), len(vs)
+    # Keep the whole-grid path while its five temporary derivative
+    # arrays (three quadratics and two pure cubics) fit the budget.
+    row_bytes = n * 3 * e.A.itemsize
+    if e.rational or 5 * m * row_bytes <= _BASIS_CACHE_MAX_ENTRY:
+        return None
+    # Include positions and tangents in the strip buffer. Split only
+    # the batch axis to preserve the rounding of each V product.
+    orders = [key for key in _DERIV if key not in ((2, 1), (1, 2))]
+    step = max(1, _BASIS_CACHE_MAX_ENTRY // (len(orders) * row_bytes))
+    u, v = e._parameters(us, vs, None)
+    X, Bv = e._tensor_factors(u, v, 3, _BASIS_CACHE_MAX_ENTRY)
+    du2, dv2 = (us[-1]-us[0])**2, (vs[-1]-vs[0])**2
+    confusion2 = Precision.Confusion_s()**2
+    combs = tuple((np.empty(m*n), np.empty(m*n)) for _ in range(2))
+    rates = np.empty(m*n), np.empty(m*n)
+    pu, tu = np.empty((2, n, 2, 3))
+    pv, tv = np.empty((2, m, 2, 3))
+    work = np.empty((len(orders), step, n, 3))
+    for start in range(0, m, step):
+        stop = min(start + step, m)
+        sites = slice(start*n, stop*n)
+        rows = work[:, :stop-start]
+        for block, (a, b) in zip(rows, orders):
+            np.matmul(Bv[b], X[a][start:stop], out=block)
+        p, su, sv = rows[:3]
+        if start == 0:
+            pu[:, 0], tu[:, 0] = p[0], su[0]
+        if stop == m:
+            pu[:, 1], tu[:, 1] = p[-1], su[-1]
+        pv[start:stop], tv[start:stop] = p[:, [0, -1]], sv[:, [0, -1]]
+        _, a, b, aa, ab, bb, aaa, bbb = rows.reshape(len(orders), -1, 3)
+        part = _regular_comb_grid(a, b, aa, bb, du2, dv2, confusion2, SINGULAR,
+                                  (ab, aaa, bbb, rates[0][sites], rates[1][sites]))
+        if part is None:
+            return None
+        for (sp, k), (speed, curvature) in zip(combs, part):
+            sp[sites], k[sites] = speed, curvature
+    # Each strip can pass separately while speeds across the entire
+    # grid still require the median and pole checks.
+    if any(sp.min() < SINGULAR*sp.max() for sp, _ in combs):
+        return None
+    closed = _closed(pu + e.origin, tu, gap, bend), _closed(pv + e.origin, tv, gap, bend)
+    V, P = Bv[0], X[0]
+
+    def point(index):
+        # Replay a full V row for each winning marker to keep rounding.
+        i, j = divmod(index, n)
+        return (V @ P[i:i+1])[0, j] + e.origin
+
+    return combs, rates, closed, point
+
+
 def _report_grid(e, us, vs):
     """Keep positions and tangents for the report once the rates are known."""
     from OCP.Precision import Precision
@@ -1641,7 +1701,12 @@ def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None, form=None,
         D = ends = combs = rates = None
         fast = (isinstance(e, _BSplineFace) and hasattr(_regular_comb_grid, "py_func")
                 and np.geterr()["under"] == "ignore")
-        if fast and checks_only:
+        compact = point = None
+        if fast and not checks_only and form is None and reference is None:
+            compact = _strip_report(e, us, vs, gap, bend)
+        if compact is not None:
+            combs, rates, closed_axes, point = compact
+        elif fast and checks_only:
             D, ends, combs = _screen_grid(e, us, vs, need_positions=form is not None or reference is not None)
         elif fast:
             D, combs, rates = _report_grid(e, us, vs)
@@ -1665,7 +1730,7 @@ def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None, form=None,
         simple = False                                 # an iso-curve over the flat limit (`reference` mode)
         worst_ripple, ref_rep = (0.0, 0.0, 0.0), 0     # (turn rad, amplitude mm, wavelength mm); reference extrema of the reported curve
         for tag, a, width in (("u", (1, 0), v1 - v0), ("v", (0, 1), u1 - u0)):
-            Sa = D[a]
+            Sa = D[a] if D is not None else None
             ax = 0 if tag == "u" else 1
             if combs is not None:
                 sp, kn = combs[ax]
@@ -1692,13 +1757,16 @@ def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None, form=None,
             # Only the two grid axes can trade places. Keep XYZ last.
             K = kn.reshape(g, g).swapaxes(ax, 1)
             SP = sp.reshape(g, g).swapaxes(ax, 1)
-            points = ends[ax] if ends is not None else D[0, 0].reshape(g, g, 3).swapaxes(ax, 1)
-            tangents = Sa.reshape(g, g, 3).swapaxes(ax, 1)
-            closed = _closed(points, tangents, gap, bend)
-            if size is None and closed.any():
-                size = part_size(shape)
-                gap = thresholds("A", size)["G0"]
+            if compact is not None:
+                closed = closed_axes[ax]
+            else:
+                points = ends[ax] if ends is not None else D[0, 0].reshape(g, g, 3).swapaxes(ax, 1)
+                tangents = Sa.reshape(g, g, 3).swapaxes(ax, 1)
                 closed = _closed(points, tangents, gap, bend)
+                if size is None and closed.any():
+                    size = part_size(shape)
+                    gap = thresholds("A", size)["G0"]
+                    closed = _closed(points, tangents, gap, bend)
             # A fit can request both turn walks even without the compiled
             # grid kernel. Only complete open rows admit the batch screen.
             complete = checks_only and ((combs is not None and panel.rectangle)
@@ -1797,6 +1865,11 @@ def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None, form=None,
             out.append({"singular": any(masked.values()), "combSections": sections, "wiggle": bool(excess > 0),
                         "closed": loop, "extrema": int(ext)})
             continue
+
+        def location(i):
+            xyz = point(i) if point is not None else D[0, 0][i]
+            return np.round(xyz, 2).tolist()
+
         out.append({"face": fi, "kmax": kmax, "rate": float(rate), "cvEnergy": float(cv),
                     "extrema": int(ext), "closed": loop,
                     "extremaLimit": (EXTREMA_CLOSED if loop else EXTREMA_OPEN) + max(int(ext) - added, 0),
@@ -1806,8 +1879,8 @@ def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None, form=None,
                     **({"referenceExtrema": int(ref_rep), "simple": not simple,
                         "ripple": {"um": 1e3 * worst_ripple[1], "mm": worst_ripple[2],
                                    "deg": float(np.degrees(worst_ripple[0]))}} if reference is not None else {}),
-                    "point": np.round(D[(0, 0)][wpt], 2).tolist(),
-                    "turn": None if wig_at is None else np.round(D[(0, 0)][wig_at], 2).tolist()})
+                    "point": location(wpt),
+                    "turn": None if wig_at is None else location(wig_at)})
     return out
 
 

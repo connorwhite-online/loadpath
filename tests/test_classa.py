@@ -733,6 +733,56 @@ def test_polynomial_comb_grid_preserves_endpoints_and_pole_limits():
             np.testing.assert_array_equal(D[k], values)
 
 
+def test_report_strips_match_full_rates_closure_and_markers():
+    from unittest.mock import patch
+
+    x, y = np.meshgrid(SU._greville(9, 5), SU._greville(10, 5), indexing="ij")
+    poles = np.stack((x+.2*y, y-.1*x, (x-.5)**3 + .05*x*y), axis=-1)
+    panel = SU.Surface(poles + [2.**20, -350., -2.**22], 5, 5)
+    e = C._BSplineFace.from_surface(panel)
+    # End on an interior knot. Four rows per strip leave one final row.
+    e.bounds = (0., .75, 0., 1.)
+    u, v = np.linspace(0., .75, 17), np.linspace(0., 1., 13)
+    D, expected, rates = C._report_grid(e, u, v)
+    budget = 4 * len(v) * 8 * 3 * e.A.itemsize
+    assert C._strip_report(e, u, v, .9, 180.) is None
+    with patch.object(SU, "_BASIS_CACHE_MAX_ENTRY", budget):
+        actual, slopes, closed, point = C._strip_report(e, u, v, .9, 180.)
+    np.testing.assert_array_equal(actual, expected)
+    np.testing.assert_array_equal(slopes, rates)
+    for ax, key in enumerate(((1, 0), (0, 1))):
+        p, t = (D[k].reshape(len(u), len(v), 3).swapaxes(ax, 1) for k in ((0, 0), key))
+        np.testing.assert_array_equal(closed[ax], C._closed(p, t, .9, 180.))
+    assert closed[0].all() and not closed[1].any()
+    for i in (0, len(v)*4-1, len(v)*4, len(u)*len(v)-1):
+        np.testing.assert_array_equal(point(i), D[0, 0][i])
+
+    face = panel.face()
+    full = C.face_metrics(face, grid=17, size=3.)
+    with patch.object(SU, "_BASIS_CACHE_MAX_ENTRY", budget):
+        assert C.face_metrics(face, grid=17, size=3.) == full
+
+
+def test_report_strips_defer_slow_axes_and_a_collapsed_last_row():
+    from unittest.mock import patch
+
+    # x = .1u + .9u². Every three-row strip passes the speed test
+    # locally, but the speed across the full face runs from .1 to 1.9.
+    u = np.linspace(0., 1., 17)
+    x, y = np.meshgrid([0., .05, 1.], [0., 1.], indexing="ij")
+    poles = np.stack((x, y, .05*x*y), axis=-1)
+    for collapsed in (False, True):
+        if collapsed:
+            poles[..., 0] = np.linspace(0., 1., 3)[:, None]
+            poles[-1] = poles[-1, 0]
+        e = C._BSplineFace.from_surface(SU.Surface(poles, 2, 1))
+        budget = 3 * len(u) * 8 * 3 * e.A.itemsize
+        with (patch.object(SU, "_BASIS_CACHE_MAX_ENTRY", budget),
+              patch.object(C, "_regular_comb_grid", wraps=C._regular_comb_grid) as block):
+            assert C._strip_report(e, u, u, .001, .1) is None
+            assert block.call_count == 6
+
+
 def test_regular_comb_grid_defers_uncertain_speeds_and_poles():
     from OCP.Precision import Precision
 
@@ -1784,6 +1834,8 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_regular_comb_grid_matches_both_directions_on_a_skew_patch,
          test_regular_comb_rates_match_the_directional_frames,
          test_polynomial_comb_grid_preserves_endpoints_and_pole_limits,
+         test_report_strips_match_full_rates_closure_and_markers,
+         test_report_strips_defer_slow_axes_and_a_collapsed_last_row,
          test_regular_comb_grid_defers_uncertain_speeds_and_poles,
          test_collapsed_rational_sphere_has_a_flat_comb_to_its_pole, test_partial_derivatives_for_deviations_and_reflections, test_a_periodic_seam_is_not_an_open_edge, test_closed_face_grades_both_sides_of_its_step_seam,
          test_local_span_search_includes_both_outer_spans_and_repeated_knots,
