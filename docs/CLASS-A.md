@@ -208,6 +208,47 @@ an inconclusive change (95% interval −8.3% to +5.6%). Each series used
 24 alternating warm pairs on one logical CPU. The bootstrap resampled
 adjacent pairs of opposite order together.
 
+### Computing stripe angles from the three shape coefficients
+
+Each shape operator is symmetric. Use its TT, Td and dd entries
+directly for the cross and dot products on double-precision seams.
+Keep the order of the mixed terms and accumulate from positive zero.
+At a vanishing gradient the sign of zero can change which limiting
+direction is tested. Other precisions retain NumPy's matrix accumulation
+for dot products. Compute the candidate directions in the same blocks
+as their angles so temporary root arrays span only one block.
+
+Compare with `aba90275` using the two Carrera commands and the eight
+sample counts above. All 50,850 stripe angles and the reported worst
+locations matched across nine reopened shells. Each retained all four
+A+ joins. The STEP data and zebra images were identical. The wiper
+crop still failed the separate distance check.
+
+To test a curvature break, take the first face of each joint network
+and offset its interior poles by ±0.25 mm along the face-centre normal.
+Keep the two outer rows on each side fixed to preserve boundary positions
+and tangents. Sew and reopen each copy. At 12, 36, 72 and 389 samples
+per edge both graders rejected all 32 checks for A+ and matched on
+17,216 angles. The largest stripe kink was 45.30° on the windshield.
+
+On the five joined polish windows, capture the arguments to
+`classa.stripe_kink` during each check, including the extra span
+probes. Replaying the ten calls at 12 and 36 samples per edge
+(1,300 sites) took 6.34 → 4.64 ms of CPU time. Replaying all eight
+densities (28,114 sites) took 70.74 → 46.73 ms, a 33.9% reduction
+(95% bootstrap interval 29.5–37.0%). These are medians of 48
+alternating warm pairs on one logical CPU with one BLAS thread,
+resampling adjacent opposite-order pairs together. Peak traced
+allocations for all eight densities fell from 2.09 to 1.65 MB
+over six separate pairs, excluding untracked native memory.
+
+Across another 48 warm pairs, the routine stripe checks took
+5.85 → 4.67 ms wall time. Both grades and panel map setup together
+took 100.45 → 98.26 ms. Building all five windows with one GLB
+decode, fitting, STEP export and checks took 663.2 → 663.6 ms
+(95% interval −3.6% to +2.6%). Only the stripe calculation showed
+a clear speedup.
+
 ### Reporting complete curvature combs
 
 An open row across a rectangular patch is one continuous stretch.

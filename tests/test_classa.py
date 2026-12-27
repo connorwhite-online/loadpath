@@ -465,6 +465,30 @@ def test_stripe_kink_visibility_per_site():
             np.testing.assert_array_equal(C.stripe_kink(left, right, visible), got)
 
 
+def test_packed_stripe_products_keep_precision_and_limiting_direction():
+    rng = np.random.default_rng(42)
+    for dtype in (np.float64, np.float32, np.float16):
+        a, b = rng.normal(size=(2, 23, 3)).astype(dtype)
+        a = np.asfortranarray(a)
+        for other in (a, b):
+            # Expand the symmetric matrices independently. In half
+            # precision einsum can round differently from two products.
+            A, B = [w[:, [0, 1, 1, 2]].copy().reshape(-1, 2, 2) for w in (a, other)]
+            full = np.einsum("kji,kjl->kil", A, B)
+            got = np.stack(C._stripe_product(a, other), axis=1)
+            np.testing.assert_array_equal(got, full.reshape(-1, 4))
+
+    # As gamma tends to (-1, 0) from above the gradients approach
+    # the directions (1, -1) and (0, 1). A negative zero in atan2
+    # can select the other side of this vanishing gradient.
+    a = np.array([[-1., 1., 2.]])
+    b = np.array([[0., -0., 1.]])
+    for left, right in ((a, b), (b, a)):
+        np.testing.assert_allclose(C.stripe_kink(left, right), [135.], rtol=0, atol=1e-10)
+    with np.testing.assert_raises_regex(ValueError, "matching"):
+        C.stripe_kink(np.repeat(a, 2, axis=0), np.repeat(b, 3, axis=0))
+
+
 def test_panel_box_resolves_interior_extrema_and_defers_trims():
     from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace
     from OCP.Precision import Precision
@@ -1717,7 +1741,7 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_smooth_quintic_spans_hidden_in_one_continuity_interval,
          test_nonlinear_pcurve_crosses_short_spans_after_step,
          test_curvature_break_and_the_stripe_kink_formula, test_stripe_kink_closed_form_matches_a_sweep,
-         test_stripe_kink_visibility_per_site,
+         test_stripe_kink_visibility_per_site, test_packed_stripe_products_keep_precision_and_limiting_direction,
          test_stripe_scale_uses_the_trimmed_panel, test_panel_box_resolves_interior_extrema_and_defers_trims,
          test_refined_shell_size_includes_extrema_in_both_local_frames,
          test_bezier_extraction_captures_degree_five_terms_in_short_spans,
