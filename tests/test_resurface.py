@@ -1729,6 +1729,37 @@ def test_graph_component_gradients_match_moving_normal_sections():
     np.testing.assert_allclose(np.stack(gradients) @ delta.ravel(), change, rtol=1e-7)
 
 
+def test_graph_comb_gradients_match_both_iso_curve_measurements():
+    from loadpath import classa, fairfit, paneltrim, surfacing
+
+    # Transpose the entire twisted graph so the active axis swaps.
+    grid = 17
+    uv = np.mgrid[:grid, :grid].reshape(2, -1).T / (grid - 1)
+    knots = surfacing._greville(9, 5)
+    h, delta = np.random.default_rng(85).normal(size=(2, 9, 9)) * .025
+
+    def measured(z):
+        net = np.stack(np.broadcast_arrays(sx * knots[:, None], sy * knots, z), axis=2)
+        face = surfacing.Surface(net, 5, 5).face()
+        report, = classa.face_metrics(face, grid=grid, size=1.)
+        return np.array([report["cvEnergy"], report["rate"]**2])
+
+    def rows(a, b):
+        return paneltrim._quintic_rows(9, 9, uv, a, b) / (sx**a * sy**b)
+
+    for z, sx, sy in ((h, 4., 3.), (h.T, 3., 4.)):
+        jet = np.column_stack([rows(*k) @ z.ravel() for k in fairfit._DERIVS])
+        rates = paneltrim._graph_comb_rates(jet)
+        values = np.stack([rates.mean(axis=0), rates.max(axis=0)])
+        np.testing.assert_allclose(values.max(axis=1), measured(z), rtol=1e-12)
+        gradients = paneltrim._field_gradients(paneltrim._graph_comb_rates, jet,
+                                               np.full(len(uv), 1/len(uv)), rows, z.size)
+        active = np.stack(gradients)[np.arange(2), values.argmax(axis=1)]
+        dt = np.cbrt(np.finfo(float).eps)
+        change = (measured(z + dt*delta) - measured(z - dt*delta)) / (2*dt)
+        np.testing.assert_allclose(active @ delta.ravel(), change, rtol=1e-7)
+
+
 def test_fairing_bisects_existing_spans_within_the_pole_budget():
     from pathlib import Path
     from tempfile import TemporaryDirectory
@@ -2454,6 +2485,36 @@ def test_stripe_descent_recovers_a_moving_peak_after_two_comb_rejections():
     assert trial.fit["fairFraction"] == .5
     np.testing.assert_array_equal(trial.poles, base.poles + .5*(directions[0] - base.poles))
     assert paneltrim._preserves_stripes(*last.args, bisect=True)
+
+
+def test_stripe_descent_retries_comb_rates_only_after_both_lengths_fail():
+    from unittest.mock import patch
+    from loadpath import paneltrim
+
+    sheet = _tapered_crown(15., 2.)
+    original = paneltrim._fit_region(sheet, .5, (10,), 2., "backoff", .0001, True)
+    _, base, before = original
+    proposals = paneltrim._balanced_trim_poles
+
+    def repeat(*args, **kwargs):
+        # Give the component step the same real comb rejection as the
+        # first direction. Keep the bisection and all checks live.
+        for index, goal in enumerate(proposals(*args, **kwargs)):
+            if index == 0:
+                first = goal
+            yield first if index == 2 else goal
+
+    with patch.object(paneltrim, "_balanced_trim_poles", repeat), \
+         patch.object(paneltrim, "_fairer_trim", wraps=paneltrim._fairer_trim) as comb, \
+         patch.object(paneltrim, "_preserves_stripes", wraps=paneltrim._preserves_stripes) as lights:
+        _, trial, after = paneltrim._fair_region(*original, 10., .0001)
+    assert trial is not base and trial.fit["fairFraction"] == .5
+    assert [paneltrim._fairer_trim(*c.args[:2]) for c in comb.call_args_list] == [False]*4 + [True]*2
+    moved, accepted = lights.call_args_list
+    assert moved.kwargs["moved_peaks"] == [157.5]
+    assert accepted.args[3] is before and accepted.args[4] is after
+    assert paneltrim._preserves_stripes(*accepted.args, bisect=True)
+    assert trial.fit["rmsDeviation"] < base.fit["rmsDeviation"]
 
 
 def test_stripe_descent_targets_the_worst_facet_without_waiving_the_rms_check():

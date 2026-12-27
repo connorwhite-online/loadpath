@@ -3451,6 +3451,33 @@ views. Two tapered crowns and two curved strips also matched after
 STEP import. The 163 body faces remain individually graded and open.
 The separate sewn fixtures still test 24 Carrera and 8 synthetic joins.
 
+### Following the curvature combs on a stalled trim
+
+A curve at constant U or V can turn in the tangent plane. Its normal
+curvature can vary faster even as the normal sections improve. When
+both the component step and its half step fail the comb comparison,
+the fairer can now retry from the original poles. It adds the peak
+and area integral of the squared curvature rate along each graph axis
+at the source vertices. The slope penalty, earlier objectives and
+acceptance tests stay in place. The comb grids remain independent.
+
+On the pinned Carrera, only the 10 × 10 paint face 29 changed. Fairings
+rose from 107 to 108. After STEP import, peak comb rate fell 0.43–0.44%
+and variation energy fell 0.16% on grids 72, 143, 216, 285 and 427.
+Peak absolute curvature rose 0.04–0.06%. Centre RMS distance fell from
+0.45242 to 0.45126 mm and the triangle bound from 1.02842 to 1.02750 mm.
+Of 60,025 local samples, 28,664 moved farther away by up to 0.00532 mm.
+
+Across 2,268 matched light and view samples the reflection field RMS
+fell 0.061% and the maximum fell 0.364%. Individual peaks rose for
+254 lights, by up to 0.619%. The same 163 individually graded A+ open
+faces cover 88.68% of selected paint and glass. The 24 Carrera and
+eight synthetic joins checked separately still read zero G2rel.
+
+On the eight active cuts left unchanged by `3d23c78a`, median warm
+fairing time rose from 1.698 to 2.154 CPU seconds. Nine of ten
+alternating pairs were slower. This excludes search, fitting and export.
+
 ### Projecting third derivatives during fairing
 
 The four-direction section check now projects each cubic onto the

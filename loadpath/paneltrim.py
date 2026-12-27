@@ -44,6 +44,8 @@ near ties. Retrying with both sites is checked on a curved sheet
 and the reopened Carrera windshield.
 Adding midpoint reflection gradients after a multi-span stripe
 rejection is checked on a tapered crown and a reopened Carrera trim.
+Iso-curve gradients after two comb rejections are checked against
+graph derivatives and the combs of reopened Carrera trims.
 Blocked fairing gradients are checked against single-block reductions
 on curved sheets and against a reopened Carrera paint panel.
 Batched light energies, including compiled third-derivative steps,
@@ -1062,6 +1064,21 @@ def _graph_rate_squares(jet):
     return frame[0]**2
 
 
+def _graph_comb_rates(jet):
+    """Squared arc-length rates of normal curvature along the two graph axes."""
+    x, y, xx, xy, yy, xxx, _, _, yyy = jet.T
+    G = 1 + x*x + y*y
+
+    def rate(p, q, a, c):
+        # Along X, k = hxx / (E sqrt(G)) and ds/dx = sqrt(E).
+        # Differentiate the surface normal too, including the transverse slope.
+        E = 1 + p*p
+        change = c - a * (2*p*a/E + (p*a + q*xy)/G)
+        return change**2 / (E**3 * G)
+
+    return np.column_stack((rate(x, y, xx, xxx), rate(y, x, yy, yyy)))
+
+
 def _fair_blocks(count, row_bytes):
     """Keep the original reduction order whenever the whole matrix fits."""
     from . import surfacing as S
@@ -1100,7 +1117,8 @@ def _stripe_gradients(jet, weights, rows, count, *, sites=None):
 
 
 def _balanced_trim_poles(panel, surface, target, angles, *, sections=False, stripes=False,
-                         component_retry=False, retry_facet=None, retry_peaks=None, retry_edges=None):
+                         component_retry=False, retry_facet=None, retry_peaks=None, retry_edges=None,
+                         defer_comb=None):
     """Yield common descent steps in the shared quintic basis.
 
     Stay in the original graph. The jerk term from the position fit
@@ -1114,6 +1132,8 @@ def _balanced_trim_poles(panel, surface, target, angles, *, sections=False, stri
     vertex and facet maxima for the component solve.
     After a reflection veto, retry_edges can request the midpoint
     reflection objectives as well as the vertex objectives.
+    defer_comb saves a further solve until the caller has tried
+    shortening the component step and checked for a moving peak.
     The independent geometry checks decide acceptance.
     """
     from . import fairfit, highlight, surfacing as S
@@ -1325,6 +1345,17 @@ def _balanced_trim_poles(panel, surface, target, angles, *, sections=False, stri
             goal = proposal(L, np.vstack([extended, *lights]))
             if goal is not None:
                 yield goal
+        elif defer_comb is not None:
+            q, jet = rate_sites[0]
+
+            def comb_goal():
+                # A graph iso-curve need not be a normal section. Add
+                # each axis's peak and integral on the same vertex
+                # areas as the reflections. Leave both comb grids out.
+                total, peak = _field_gradients(_graph_comb_rates, jet, weights, rows, len(h), sites=q)
+                return proposal(L, np.vstack([extended, total, peak]))
+
+            defer_comb(comb_goal)
 
 
 def _fair_region(panel, surface, face, max_normal_deg, triangle_precision):
@@ -1632,12 +1663,14 @@ def _fair_region(panel, surface, face, max_normal_deg, triangle_precision):
                 target = start = surface
                 reference["balance"] = target, start
             try:
+                comb_retry = []
                 goals = _balanced_trim_poles(panel, start, target, reference["angles"],
                                               sections=objective == "sections", stripes=objective == "stripes",
                                               component_retry=not single,
                                               retry_facet=None if single else lambda: reference.get("rms_only"),
                                               retry_peaks=lambda: reference.get("competitors"),
-                                              retry_edges=lambda: reference.get("edge_lights"))
+                                              retry_edges=lambda: reference.get("edge_lights"),
+                                              defer_comb=comb_retry.append)
                 # Remember a direction that passed both combs and every
                 # stripe RMS but moved a peak to a different vertex.
                 earlier_peak = None
@@ -1664,9 +1697,18 @@ def _fair_region(panel, surface, face, max_normal_deg, triangle_precision):
                     # If both lengths failed the combs, shorten the
                     # earlier direction instead. A reflection failure
                     # on the bisected comb step still ends that retry.
-                    if "comb_step" not in reference or earlier_peak is None:
+                    if "comb_step" not in reference:
                         continue
-                    reference["peak_step"] = earlier_peak
+                    if earlier_peak is not None:
+                        reference["peak_step"] = earlier_peak
+                    elif comb_retry:
+                        # Both lengths failed the combs. Restart from
+                        # the original net and repeat every check.
+                        goal = comb_retry[0]()
+                        if goal is not None:
+                            result = attempt(balance_layout, True, balance=objective, goal=goal)
+                            if result is not None:
+                                return result
                 # The peak gradient follows the original worst vertex.
                 # A different vertex can overtake it along the ray.
                 # Halve only while this is the sole rejection, with
