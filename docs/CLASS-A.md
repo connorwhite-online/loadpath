@@ -4089,6 +4089,33 @@ the original phase for exact shading near stripe transitions. To reproduce
 frame i (counting from zero), pass `phase=2*np.pi*i/36` in radians to
 `zebra_scan` or `zebra_scan_frames` with the same light and sampling.
 
+Scan sweeps share the RGB renderer's compiled loop for shifting indices,
+looking up shades and finding uncertain samples. These samples still use
+the scan's own rounding before averaging. One strip of scratch space
+serves all offsets and frames. Without Numba, the lookup uses NumPy.
+
+For a warm comparison with `6649bb29`, run an indexed RGB sweep first,
+then consume all 36 frames at 35° with 90 stripes at 160 × 96 pixels
+per face on each set of 24 reopened Carrera C3 patches. The timings
+include scan setup and shading, excluding STEP import and encoding.
+These are CPU medians on one logical CPU with one BLAS thread, with
+95% bootstrap intervals resampling adjacent pairs of opposite order.
+
+| Fit probes | Samples per pixel | Pairs | CPU, ms | CPU saved |
+|---|---|---:|---:|---:|
+| 45,735 | Centre | 16 | 90.6 → 70.9 | 21.7% (17.8–27.7%) |
+| 45,735 | 4 rotated | 20 | 366.7 → 271.4 | 26.0% (21.8–32.4%) |
+| 438,951 | 4 rotated | 20 | 356.4 → 265.3 | 25.6% (18.4–29.0%) |
+| 45,735 | 16 rotated, interpolated | 8 | 1,280 → 910 | 28.8% (19.0–31.3%) |
+
+Starting the compiled loop can delay the first frame. A cold sweep
+uses NumPy below 400 million indexed samples across all requested
+frames. On one reopened windshield face at 960 × 544, 16 rotated
+samples per pixel and 72 frames, median first-frame latency rose
+from 0.50 to 1.08 s while total CPU time fell from 3.56 to 3.06 s
+over six fresh-process pairs with empty Numba caches. At 160 × 96
+with four rotated samples and 36 frames, CPU time was 15.6 → 17.1 ms.
+
 To inspect a small area at higher resolution, give any of the three
 scan functions the full pixel dimensions and `crop=(left, top, right, bottom)`.
 For example, `zebra_scan(surface, 960, 544, [35], stripes=90, crop=(720, 256, 960, 392))`

@@ -32,6 +32,8 @@ catch a phantom ridge or a lump before anyone looks:
   bands along a fixed reflection field, checked on a tilted crease
   and against direct shading on the same six windows. Checked cached
   scan phase indices on both sides of every stripe byte transition.
+  Compared compiled scan sweeps with direct shading on a rational
+  saddle and six reopened Carrera networks, including interpolated rays.
   Checked cropped scans against full frames on a rational saddle
   and the six reopened Carrera panels, including rotated samples.
   Compared optional per-pixel ray interpolation with dense subpixel
@@ -1119,6 +1121,8 @@ def zebra_scan_sweep(surface, width, height, angle, frames, stripes=14, *, super
     per subpixel so a stripe edge can cross a feature hidden inside a band
     without recomputing the reflection or changing the light direction.
     Repeated frames can also cache a uint16 index per sample.
+    Long sweeps can compile the same lookup as RGB views on first use.
+    Short sweeps reuse it only when warm.
     Crop and optional ray interpolation match zebra_scan. Interpolation
     reduces spline evaluations but still stores every subpixel phase.
     """
@@ -1129,9 +1133,25 @@ def zebra_scan_sweep(surface, width, height, angle, frames, stripes=14, *, super
     # Release each strip of rays after projection. Keep unrounded phases
     # for exact shading near byte transitions, before subpixel averaging.
     patterns = []
+    size = samples = 0
     for cols, rays in blocks:
         pattern = stripes * _stripe_angles(rays, light)
-        patterns.append((cols, pattern, _scan_bins(pattern) if frames > 1 else None))
+        bins = _scan_bins(pattern) if frames > 1 else None
+        patterns.append((cols, pattern, bins))
+        if bins is not None:
+            size = max(size, bins.size)
+            samples += bins.size
+
+    # On the Carrera scans a cold lookup cost about 0.4 s and saved
+    # 1–2 ns per indexed sample. Avoid starting Numba for a short sweep.
+    lookup = _sweep_kernels()[0] if size else None
+    if lookup is not None and not lookup.signatures and samples * int(frames) < 400_000_000:
+        lookup = None
+    # Reuse one strip's scratch across offsets and frames. The scan copies
+    # or adds each strip to its own image before the next lookup.
+    if lookup is not None:
+        values = np.empty(size, np.uint8)
+        indices = np.empty(size, np.intp)
 
     def render(phase):
         image = _scan_buffer(shape, area)
@@ -1139,8 +1159,12 @@ def zebra_scan_sweep(surface, width, height, angle, frames, stripes=14, *, super
         for cols, pattern, bins in patterns:
             if bins is None:
                 gray = _scan_gray(pattern + phase)
-            else:
+            elif lookup is None:
                 gray = _scan_lookup(pattern, bins + shift, phase)
+            else:
+                gray = values[:bins.size]
+                count = lookup(bins, shift, _stripe_table(), gray, indices)
+                gray = _scan_transitions(pattern, gray, indices[:count], phase)
             _scan_samples(image, cols, gray)
         return _scan_finish(image, area)
 
@@ -1346,7 +1370,12 @@ def _scan_gray(values):
 def _scan_lookup(pattern, bins, phase):
     # uint16 addition already wrapped the indices into the table.
     gray = _stripe_table().take(bins, mode="clip")
-    uncertain = np.flatnonzero(gray == 0)
+    return _scan_transitions(pattern, gray, np.flatnonzero(gray == 0), phase)
+
+
+def _scan_transitions(pattern, gray, uncertain, phase):
+    # The RGB renderer rounds differently. Recompute ambiguous scan bytes
+    # at their original phases before accumulating subpixel samples.
     if uncertain.size == pattern.size:
         return _scan_direct(pattern + phase)
     if uncertain.size:

@@ -360,6 +360,42 @@ def test_zebra_scan_sweep_indexes_each_strip_once():
         np.testing.assert_array_equal(frame, still)
 
 
+def test_zebra_scan_sweep_shares_scratch_across_mixed_strips():
+    from unittest.mock import patch
+    from loadpath import surfacing
+
+    # A preceding RGB sweep warms the shared lookup when Numba is available.
+    list(Q._sweep_grays(np.linspace(-1., 1., Q._STRIPE_BINS), 2))
+    u, v = np.mgrid[:3, :2]
+    panel = _Panel(np.stack((u, v, .1*u*v), axis=2), 2, 1,
+                   weights=[[1., 1.], [2., 2.], [3., 3.]])
+    # Two indexed strips followed by a single column shaded directly.
+    opts = dict(stripes=90, supersample=3, sample_pattern="rotated", interpolate_rays=True)
+    with patch.object(surfacing, "_BASIS_CACHE_MAX_ENTRY", 64*3*64*8):
+        with patch.object(Q, "_scan_lookup", wraps=Q._scan_lookup) as numpy_lookup:
+            frames = list(Q.zebra_scan_sweep(panel, 129, 64, 35., 7, **opts))
+            if Q._sweep_kernels()[0] is not None:
+                numpy_lookup.assert_not_called()
+        with patch.object(Q, "_sweep_kernels", return_value=(None, None)):
+            fallback = list(Q.zebra_scan_sweep(panel, 129, 64, 35., 7, **opts))
+        with patch.object(Q, "_scan_bins", return_value=None):
+            for i, (frame, other) in enumerate(zip(frames, fallback, strict=True)):
+                direct, = Q.zebra_scan(panel, 129, 64, [35.], phase=2*np.pi*i/7, **opts)
+                np.testing.assert_array_equal(frame, direct)
+                np.testing.assert_array_equal(other, direct)
+
+
+def test_zebra_scan_sweep_skips_cold_lookup_for_short_sequences():
+    from unittest.mock import Mock, patch
+
+    u, v = np.mgrid[:2, :2]
+    panel = _Panel(np.stack((u, v, u*v), axis=2), 1, 1)
+    cold = Mock(signatures=[], side_effect=AssertionError)
+    with patch.object(Q, "_sweep_kernels", return_value=(cold, None)):
+        frames = list(Q.zebra_scan_sweep(panel, 80, 64, 35., 3))
+    assert len(frames) == 3
+
+
 def test_zebra_scan_sweep_keeps_exact_phases_at_byte_transitions():
     # Cover both flanks of every transition near the signed index limits.
     # Seven frames put the shifts between bins. At the chosen shift every
