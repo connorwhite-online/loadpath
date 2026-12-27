@@ -18,6 +18,8 @@ Checked skipping discarded GLB normals against the ordinary scene loader
 on plain and attributed instances and the Draco-compressed Carrera.
 Checked early comb rejection against full grades on the trial blends
 of the joined Carrera windows.
+Checked direct grid sampling against indexed first hits on irregular
+axes and all fitting and withheld grids of the joined Carrera windows.
 """
 import math
 import os
@@ -263,13 +265,19 @@ def _heights(mesh, xy):
     y, col = _lattice_axis(xy[:, 1])
     if len(x)*len(y) > len(xy):
         return _ray_heights(mesh, xy)
+    return _grid_heights(mesh, x, y, indices=(row, col))
+
+
+def _grid_heights(mesh, x, y, *, indices=None):
+    """Sample sorted axes directly, optionally gathering rays in caller order."""
     vertices, faces = np.asarray(mesh.vertices), np.asarray(mesh.faces)
     heights = np.full((len(x), len(y)), -np.inf)
-    fast = (hasattr(_project_grid, "py_func") and xy.dtype == vertices.dtype == np.float64
+    fast = (hasattr(_project_grid, "py_func") and x.dtype == y.dtype == vertices.dtype == np.float64
             and faces.dtype == np.int64 and vertices.shape[1:] == faces.shape[1:] == (3,))
     project = _project_grid if fast else _project_batches
     project(heights, x, y, vertices, faces)
-    h = heights[row, col]
+    # Count only requested rays, including repetitions.
+    h = heights if indices is None else heights[indices]
     missed = np.count_nonzero(~np.isfinite(h))
     if missed:
         raise ValueError(f"{missed} rays missed the mesh; choose a window inside the panel")
@@ -407,16 +415,35 @@ class _PanelMap:
         if len(self.faces) != (len(lines[0])-1)*(len(lines[1])-1):
             raise RuntimeError("missing STEP panel face")
 
-    def deviation(self, xy, heights, tolerance, groups=None):
+    def deviation(self, xy, heights, tolerance):
         """Return a summary and per-ray distances including lateral drift after STEP import."""
-        if groups is None:
-            points = self.evaluate(xy, normals=False)[0]
-        else:
-            # Together the three withheld groups occupy every cell of
-            # the half-step lattice except the original fitting sites.
-            (x, i), (y, j) = [_lattice_axis(a) for a in xy.T]
-            points = self.evaluate_grid(x, y, normals=False)[0][i, j]
-        source = np.column_stack((xy, heights)) @ self.frame
+        points = self.evaluate(xy, normals=False)[0]
+        return self._deviation(np.column_stack((xy, heights)), points, tolerance)
+
+    def staggered_deviation(self, x, y, heights, tolerance):
+        """Check the three withheld groups in their original row-major order."""
+        grid = self.evaluate_grid(x, y, normals=False)[0]
+        # Even/even is the fitting grid. Each other parity pair has
+        # its own p99 check, even if the pooled distances would pass.
+        sites = {"centres": np.s_[1::2, 1::2], "uMidpoints": np.s_[1::2, ::2],
+                 "vMidpoints": np.s_[::2, 1::2]}
+        count = heights.size - heights[::2, ::2].size
+        samples = np.empty((count, 3))
+        points = np.empty_like(samples)
+        groups = {}
+        start = 0
+        for name, (i, j) in sites.items():
+            h = heights[i, j]
+            section = slice(start, start + h.size)
+            block = samples[section].reshape(*h.shape, 3)
+            block[..., 0], block[..., 1], block[..., 2] = x[i, None], y[j], h
+            points[section].reshape(block.shape)[:] = grid[i, j]
+            groups[name] = section
+            start = section.stop
+        return self._deviation(samples, points, tolerance, groups)
+
+    def _deviation(self, samples, points, tolerance, groups=None):
+        source = samples @ self.frame
         error = np.linalg.norm(points - source, axis=1)
         worst = int(np.argmax(error))
         report = {"samples": len(error), "rms": float(np.sqrt(np.mean(error**2))),
@@ -427,12 +454,10 @@ class _PanelMap:
             # Keep the centre check independent. Pooling all samples can
             # hide a local failure in the tail of one sampling pattern.
             checks = {}
-            start = 0
             for name, group in groups.items():
-                section = error[start:start + len(group)]
+                section = error[group]
                 p99 = float(np.percentile(section, 99))
-                checks[name] = {"samples": len(group), "p99": p99, "pass": p99 <= tolerance}
-                start += len(group)
+                checks[name] = {"samples": len(section), "p99": p99, "pass": p99 <= tolerance}
             report["groups"] = checks
             report["p99"] = max(c["p99"] for c in checks.values())
         report["pass"] = report["p99"] <= tolerance
@@ -531,25 +556,25 @@ def panel_step(source, out, *, view, window, tolerance, scale=1., grid=49, seams
     x, y = [np.linspace(a[0], a[-1], grid) for a in lines]
     cuts = [a[1:-1] for a in lines]
     joined = any(len(c) for c in cuts)
+    axes = []
     for a, t in zip(lines, (x, y)):
         mids = (t[:-1] + t[1:]) / 2
         if any(not np.any((mids > lo) & (mids < hi)) for lo, hi in zip(a, a[1:])):
             raise ValueError("each panel span needs validation rays; increase grid or separate the seams")
+        # Keep the exact fitting stations and rounded midpoints. A new
+        # linspace at half pitch can shift a ray across a triangle edge.
+        axis = np.empty(2 * len(t) - 1)
+        axis[::2], axis[1::2] = t, mids
+        axes.append(axis)
     source = load_panel_mesh(source, material=material)
     material = source.metadata.get("loadpath_material")
     mesh = _visible_mesh(source, scale, frame, x, y)
     loaded = time.perf_counter()
     if material is not None:
         _check_coverage(mesh, x, y, material)
-    train = _grid(x, y)
-    # Complete the half-step lattice. Centres alone can miss a feature
-    # aligned with a fitting row but lying between two columns.
-    xm, ym = (x[:-1] + x[1:])/2, (y[:-1] + y[1:])/2
-    groups = {"centres": _grid(xm, ym), "uMidpoints": _grid(xm, y), "vMidpoints": _grid(x, ym)}
-    test = np.vstack(list(groups.values()))
-    h = _heights(mesh, np.vstack((train, test)))
+    h = _grid_heights(mesh, *axes)
+    z = h[::2, ::2].copy()
     sampled = time.perf_counter()
-    z = h[:len(train)].reshape(grid, grid)
     tr = gp_Trsf()
     tr.SetValues(*np.column_stack((frame.T, np.zeros(3))).ravel())
 
@@ -572,7 +597,7 @@ def panel_step(source, out, *, view, window, tolerance, scale=1., grid=49, seams
             return None
 
         def sample(u, v):
-            return _heights(mesh, _grid(u, v)).reshape(len(u), len(v))
+            return _grid_heights(mesh, u, v)
 
         def graded_projection(patch, projected):
             trial = place(patch)
@@ -606,7 +631,7 @@ def panel_step(source, out, *, view, window, tolerance, scale=1., grid=49, seams
     # Both grades and the deviation map use the same immutable STEP faces.
     back = classa._Inspection(saved["readBackShape"])
     quality = _grade(back, lines)
-    check, _ = _PanelMap(back, frame, lines).deviation(test, h[len(train):], tolerance, groups)
+    check, _ = _PanelMap(back, frame, lines).staggered_deviation(*axes, h, tolerance)
     times = np.diff([start, loaded, sampled, fitted, time.perf_counter()])
     report = dict(ok=bool(fit["pass"] and check["pass"] and quality["pass"]), view=view,
                   window=list(window), scale=scale, grid=grid, tolerance=tolerance, fit=fit,

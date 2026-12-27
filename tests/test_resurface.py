@@ -468,6 +468,28 @@ def test_panel_heights_reject_invalid_vertex_even_between_rows():
         panel._heights(mesh, panel._grid([0., 1.], [0., 1.]))
 
 
+def test_panel_grid_heights_match_indexed_rays_on_irregular_axes():
+    import trimesh
+    from loadpath import panel
+
+    # Keep both rims, a depth step and the two floats either side of it.
+    base = trimesh.creation.box([4, 4, 2])
+    cap = trimesh.creation.box([1, 2, 1]).apply_translation([.5, 0, 1.5])
+    mesh = base + cap
+    for dtype in (np.float32, np.float64):
+        below, above = np.nextafter(dtype(1), np.array([0, 2], dtype=dtype))
+        x = np.array([-2, -.125, 0, .75, below, 1, above, 2], dtype=dtype)
+        y = np.array([-2, -1, .25, 1, 1.5], dtype=dtype)
+        h = panel._grid_heights(mesh, x, y)
+        expected = np.ones(h.shape)
+        expected[2:6, 1:4] = 2
+        np.testing.assert_array_equal(h, expected)
+        rays = panel._grid(x, y)[::-1]
+        np.testing.assert_array_equal(panel._heights(mesh, rays), h.ravel()[::-1])
+        with np.testing.assert_raises_regex(ValueError, "5 rays missed"):
+            panel._grid_heights(mesh, x + dtype(.125), y)
+
+
 def test_panel_heights_route_scattered_rays_in_caller_order():
     from unittest.mock import patch
     from loadpath import panel
@@ -2565,6 +2587,31 @@ def test_panel_step_checks_between_fit_rays():
     assert not r["ok"] and not r["validation"]["pass"] and abs(r["validation"]["p99"] - .5) < 1e-6
 
 
+def test_panel_staggered_deviation_keeps_group_order_and_excludes_all_fit_sites():
+    from unittest.mock import Mock
+    from loadpath import panel
+
+    # A non-square lattice makes exchanging the two midpoint groups visible.
+    x, y = np.arange(5.), np.arange(7.)
+    h = np.arange(35.).reshape(5, 7)
+    h[::2, ::2] = np.nan
+    chart = object.__new__(panel._PanelMap)
+    chart.frame, _ = panel._layout("-x", (0, 4, 0, 6), [])
+    xy = panel._grid(x, y)
+    points = (np.column_stack((xy, np.zeros(len(xy)))) @ chart.frame).reshape(5, 7, 3)
+    points[1, 1, 1] += 6  # Include lateral STEP drift in the distance.
+    chart.evaluate_grid = Mock(return_value=(points, None))
+    report, error = chart.staggered_deviation(x, y, h, 30.)
+    expected = [10, 10, 12, 22, 24, 26, 7, 9, 11, 13, 21, 23, 25, 27,
+                1, 3, 5, 15, 17, 19, 29, 31, 33]
+    np.testing.assert_array_equal(error, expected)
+    assert report["maxAt"] == [-33, 5, 4] and report["stepPoint"] == [0, 5, 4]
+    assert report["groups"]["centres"]["samples"] == 6
+    assert report["groups"]["uMidpoints"]["samples"] == 8
+    assert report["groups"]["vMidpoints"]["samples"] == 9
+    assert not report["pass"] and report["p99"] == np.percentile(expected[-9:], 99)
+
+
 def test_panel_midpoints_locate_trim_missed_by_centres():
     from pathlib import Path
     from tempfile import TemporaryDirectory
@@ -2701,11 +2748,11 @@ def test_split_cannot_hide_a_whole_panel_wiggle():
     from loadpath import panel
 
     # The quartic has three extrema. Each half sees only one.
-    def heights(mesh, xy):
-        x, y = xy.T
+    def heights(mesh, u, v):
+        x, y = u[:, None], v[None, :]
         return .4*(x**4 - 2*x**2) + .1*y**2
 
-    with TemporaryDirectory() as folder, patch.object(panel, "_heights", heights):
+    with TemporaryDirectory() as folder, patch.object(panel, "_grid_heights", heights):
         r = panel.panel_step(trimesh.creation.box([4, 4, 2]), Path(folder) / "ripple.step",
                              view="+z", window=(-1.4, 1.4, -1, 1), tolerance=.0001, seams=[("x", 0)])
     assert r["quality"]["pass"] and r["validation"]["pass"]
@@ -2922,11 +2969,11 @@ def test_panel_fairing_recovers_a_crown_inside_the_error_band():
     from loadpath import panel
 
     # Independent analytic heights on the fit and staggered grids.
-    def heights(mesh, xy):
-        x, y = xy.T
+    def heights(mesh, u, v):
+        x, y = u[:, None], v[None, :]
         return .005*(x*x + y*y) + .09*np.cos(4*np.pi*x/50)
 
-    with TemporaryDirectory() as folder, patch.object(panel, "_heights", heights):
+    with TemporaryDirectory() as folder, patch.object(panel, "_grid_heights", heights):
         sheet = trimesh.creation.box([120, 80, 50])
         r, polished = [
             panel.panel_step(sheet, Path(folder) / "crown.step", view="+z",
@@ -2949,11 +2996,11 @@ def test_panel_polish_reduces_corner_peaks_on_a_crown():
 
     # Four corner peaks are less than 1% of the fit grid. The unpolished
     # p99 passes even though the corners exceed the tolerance.
-    def heights(mesh, xy):
-        x, y = xy.T / 50
+    def heights(mesh, u, v):
+        x, y = u[:, None] / 50, v[None, :] / 50
         return 3*(x*x + y*y) + (x*y)**8
 
-    with TemporaryDirectory() as folder, patch.object(panel, "_heights", heights):
+    with TemporaryDirectory() as folder, patch.object(panel, "_grid_heights", heights):
         sheet = trimesh.creation.box([120, 120, 20])
         base, polished = [
             panel.panel_step(sheet, Path(folder) / "crown.step", view="+z",
@@ -3449,8 +3496,8 @@ def test_panel_polish_projects_a_graded_blend_and_keeps_it_on_failure():
     from loadpath import classa, panel, surfacing as sf
 
     # A single seam gives unequal basis sizes and four active corners.
-    def heights(mesh, xy):
-        x, y = xy[:, 0] / 50, xy[:, 1] / 40
+    def heights(mesh, u, v):
+        x, y = u[:, None] / 50, v[None, :] / 40
         return 3*(x*x + y*y) + (x*y)**8
 
     def run():
@@ -3468,7 +3515,7 @@ def test_panel_polish_projects_a_graded_blend_and_keeps_it_on_failure():
                 return {"pass": False}
         return check(shape, **kwargs)
 
-    with TemporaryDirectory() as folder, patch.object(panel, "_heights", heights):
+    with TemporaryDirectory() as folder, patch.object(panel, "_grid_heights", heights):
         sheet = trimesh.creation.box([120, 100, 20])
         with patch.object(sf, "_project_heights", side_effect=ValueError):
             blend = run()

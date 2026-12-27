@@ -157,6 +157,34 @@ eight pairs). Compiling the projector costs more. With only that kernel
 uncached, the first roof projection took 227 → 316 ms across eight
 alternating pairs.
 
+When the axes are already known, project directly on their product.
+Interleave each fitting axis with its rounded pairwise midpoints.
+Generating a new half-pitch linspace can put a hit on the other side
+of an edge. Only the even rows at even columns feed the initial fit.
+On STEP readback, use the same axes and gather the other three groups
+in their original order. The extra quarter and eighth grids also pass
+their sorted axes directly to the projector.
+
+Against `bfb8a3c4` on the pinned `--joined --polish` run, all 66,397
+ray coordinates and heights matched byte for byte, including 19,352
+extra glass samples. The largest difference from the full-scene ray
+index was 2.16 × 10⁻¹² mm. All five STEP data sections, four zebra
+renders and five deviation maps matched exactly. Positions and normals
+also matched on each reopened window at 768² independent cell centres
+and 200,000 fresh uniform X,Z sites (PCG64 seed 128, in benchmark order).
+The four passing windows retained all 16 A+ joins through 389 stations.
+The wiper control still failed.
+
+Replaying the nine grids on cropped meshes took 8.84 → 4.89 ms in
+96 alternating warm pairs on one logical CPU with one BLAS thread.
+The largest per-grid peak traced by `tracemalloc` fell from 861 to
+96 KiB in eight separate pairs. Across 48 warm pairs of complete runs
+the five initial sampling stages took 7.58 → 3.95 ms (47.9% less,
+95% bootstrap interval 46.5–50.2% less). Including one decode, fitting,
+STEP export and checks, the median batch took 685 → 652 ms. The batch
+change was inconclusive (−9.7% to +1.9%, resampling adjacent pairs of
+opposite order).
+
 To inspect a specific layer, pass its exact name with `--material` or
 `load_panel_mesh(path, material="paint")`. This selects triangles before
 placing instances. The selected material must cover the entire rectangle.
