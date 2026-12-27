@@ -6,6 +6,8 @@ Add --inspect out/audit to the benchmark to include diagonal lights.
 Checked on the reopened faces against the benchmark's cell-centre rays.
 The viewer stores signed 16-bit screen-space reflected directions. The
 reported metrics come from the unquantized original STEP checks.
+Checked deferred redraws against full repaints using projected rays
+from the pinned GLB, including scrolling, resets and printing.
 """
 import argparse
 import base64
@@ -106,17 +108,20 @@ const views = Array.from(document.querySelectorAll('canvas'), canvas => {
   for (let i=0; i<ray.length; i++) ray[i] = data.getInt16(2*i,true)/32767;
   const rgba = image.data;
   const packed = new Uint32Array(rgba.buffer, rgba.byteOffset, rgba.length/4);
-  return {ctx,image,ray,packed};
+  return {canvas,ctx,image,ray,packed,visible:true};
 });
 const controls = Array.from(document.querySelectorAll('input'));
 // Use the same byte order for the palette and ImageData on every platform.
 const [dark, light] = new Uint32Array(new Uint8ClampedArray([26,44,61,255, 230,244,250,255]).buffer);
 
-function paint(){
+function paint(all=false){
   const [angle,cycles,phase] = controls.map(c => Number(c.value));
   const a = angle*Math.PI/180, x = Math.cos(a)*cycles*2*Math.PI, y = Math.sin(a)*cycles*2*Math.PI;
   const offset = phase*Math.PI/180;
-  for (const {ctx,image,ray,packed} of views){
+  const key = [angle,cycles,phase].join('/');
+  for (const view of views){
+    if ((!all && !view.visible) || view.drawn === key) continue;
+    const {ctx,image,ray,packed} = view;
     const p = image.data;
     // .5 + 3*cos saturates at ±1/6. Only the transition needs
     // channel-by-channel clamped rounding.
@@ -130,6 +135,7 @@ function paint(){
       }
     }
     ctx.putImageData(image,0,0);
+    view.drawn = key;
   }
 }
 // Sample the latest settings once per display frame, including resets
@@ -145,7 +151,21 @@ document.getElementById('reset').onclick = () => {
   for(const c of controls) c.value = c.defaultValue;
   schedule();
 };
+// Start with a complete sheet. While dragging, leave hidden canvases
+// alone and catch them up with the latest settings when they reappear.
 paint();
+if (typeof IntersectionObserver !== 'undefined'){
+  const byCanvas = new Map(views.map(view => [view.canvas,view]));
+  const observer = new IntersectionObserver(entries => {
+    for (const {target,isIntersecting} of entries){
+      const view = byCanvas.get(target);
+      if (isIntersecting && !view.visible) schedule();
+      view.visible = isIntersecting;
+    }
+  });
+  for (const view of views) observer.observe(view.canvas);
+}
+if (typeof window !== 'undefined') window.addEventListener('beforeprint', () => paint(true));
 </script></html>
 """
 

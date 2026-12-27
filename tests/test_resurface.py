@@ -252,6 +252,43 @@ check(32,14,0);
 """
     subprocess.run([node, "-e", setup + script + checks], check=True)
 
+    # A second run simulates a visibility change during a light sweep.
+    observe = """
+const second = {...canvas}, observed = [], window = {addEventListener(name,fn){this[name]=fn}};
+let report;
+class IntersectionObserver {
+  constructor(fn){report=fn}
+  observe(target){observed.push(target)}
+}
+document.querySelectorAll = tag => tag === 'canvas' ? [canvas,second] : sliders;
+"""
+    scroll = """
+if (observed.length !== 2 || frames.length !== 2) throw Error('incomplete initial sheet');
+const initial = frames[0];
+frames.length = 0;
+report([{target:second,isIntersecting:false}]);
+for (const phase of [45,135]){
+  sliders[2].value = phase;
+  sliders[2].input();
+  queue.shift()();
+}
+if (frames.length !== 2) throw Error('repainted hidden canvas');
+const latest = frames[1];
+frames.length = 0;
+report([{target:second,isIntersecting:true}]);
+queue.shift()();
+if (frames.length !== 1 || latest.some((v,i) => frames[0][i] !== v))
+  throw Error('revealed canvas missed latest phase');
+frames.length = 0;
+report([{target:canvas,isIntersecting:false}]);
+reset.onclick();
+window.beforeprint();
+queue.shift()();
+if (frames.length !== 2 || frames.some(row => initial.some((v,i) => row[i] !== v)))
+  throw Error('print missed pending reset or repainted twice');
+"""
+    subprocess.run([node, "-e", setup + observe + script + scroll], check=True)
+
 
 def test_porsche_map_samples_inside_each_triangle_in_source_order():
     """All four vertices fit exactly. A nonlinear STEP still bows away between them."""
