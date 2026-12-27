@@ -33,7 +33,7 @@ was regrown on main with the closing fillet as the robot-turret eval case.
 
 | Link | Recorded | Regrown on main | Ray p5 member | Crease | Notes |
 | --- | --- | --- | --- | --- | --- |
-| Turret | 236 g, SF 2.41 | 186 g, SF 2.13 (tets 2.66) | | 42 mm | eval case robot-turret; 7.5 mm under the J1 screw heads, M3x14 |
+| Turret | 236 g, SF 2.41 | 186 g, voxel 2.13; tets 2.38 at 1.6 mm (2.02 by the settle rule) | | 42 mm | eval case robot-turret; 7.5 mm under the J1 screw heads, M3x14, four dowels, 2 mm chamfer at the screw bores; on paper, not tested |
 | Upper arm | 179 g, SF 2.81 | pending | | | The robot arm's part has ~1070 mm² sawn flat on the design box |
 | Forearm | 78 g, SF 4.19 | **57 g**, SF 2.54 | 3.24 mm | 3 mm | |
 | Wrist yoke | 24 g, SF 4.41 | 24 g, SF 4.35 | 2.97 mm | 26 mm | overbuilt; eval case robot-wrist-yoke asks for 20 g |

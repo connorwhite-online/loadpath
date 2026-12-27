@@ -84,12 +84,27 @@ Open, in order of weight:
     at 3 mm. Tets at 1.5 mm read 1.41 on the part as delivered (3.5 mm under the heads) where voxels, as thick as the
     plate, read 1.91. The study now puts the hub on the flange (z = 120) with 7.5 mm under the heads and a J1
     acceleration case (13 N.m rated, arm stretched: 32.5 N sideways plus the torque) in place of the 20 N lateral
-    one: 185.9 g, tets 2.66 on all four cases, voxel 2.13. A 6.0 mm plate read 2.16 on the reach case and 1.69 with
+    one: 185.9 g, voxel 2.13, and tets 2.66 with the screw bores held rigidly; drawn as they work (bores held
+    radially, head seats pushing the plate toward the flange, the flange face pushing back) that part read 1.34.
+    Four steel dowels now carry the torque and a 2 mm chamfer at each screw bore's flange end takes the peak off
+    the bore's edge: 185.75 g, tets 2.38 at 1.6 mm (reach 3.06, J1 2.49 and 2.38), 2.02 by the settle rule, which
+    could not read finer for memory. On paper only, not tested; the worst screw pulls about 480 N, so a 1,258 N
+    insert datum (MJF PA12, not our glass-filled SLS, unconfirmed) is 2.6 and the short-insert 813 N is 1.7.
+    A 6.0 mm plate read 2.16 on the reach case and 1.69 with
     the J1 case. A tet read must hold its contact band fixed when the element size changes: the default band is
     twice the element size, so refining to 1.2 mm moved the read onto the rigid screw support's edge and dropped
     2.66 to 2.18; with the band held at 3 mm, 1.5 mm and 1.2 mm read 2.66 and 2.65. The screw's force over its
     head's rim is known from the reactions: check that by
     hand formula before the search, and say so. Open: an insert's own pull-out at about 1 kN is not checked.
+    **Candidate: a local cut-out model.** Cut the region round one bore, drive its cut faces with the displacements
+    of the full solve, refine only there, and read stress at the material's averaging distance (scripts were
+    scratch, not in the library). On the turret it showed that the point peak at the bore edge never settles
+    (27, 31, 37, 92 MPa from 1.6 to 0.2 mm) while the averaged read does (21.4 to 20.4 MPa), and that a 2 mm
+    chamfer is the lever (16.5 to 18.1 MPa; 1.5 and 2.5 mm read 19). Limits: the cut faces take displacements from
+    a full solve with a rigid flange seat; two of five cut radii (10 and 11 mm) put a spurious maximum 3.8 mm from
+    the bore, where the full solve reads 12 MPa (cause not found), and a 6 mm cut sits too close to the peak;
+    a real PA12-GF flange body (contact, frictionless or bonded) read the same as the rigid seat on the bore, but
+    its effect on the screw loads was bounded only by a hub model that over-read them 2.5 times (ratio 0.95).
 
 Gap numbers refer to the table in [GENERAL-DESIGN.md](GENERAL-DESIGN.md), which holds the evidence and the history.
 Items marked Fixed there are not repeated here.

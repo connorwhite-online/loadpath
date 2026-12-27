@@ -1,6 +1,6 @@
 {
  "name": "arm-v3-turret",
- "description": "The arm's v0.3 turret (generative/v3.py): j1 -> j2 with the J2 spring counterbalance. Hub: the plate under each screw head is 7.5 mm, resting on the J1 output face (z = 120). Joint: four steel dowels, 6 mm diameter, at 0, 90, 180 and 270 degrees on the 12.25 mm circle, 8 mm into the hub ring, carry J1's torque (the flange holds the other 8 mm); the screws (M3x16 through to a nut in a flange slot) carry only tension, with a 0.8 mm chamfer at each bore's flange end. Supports: the dowel bores push outward where the dowels bear, the head seats push the plate toward the flange, and the flange face pushes back without pulling.",
+ "description": "The arm's v0.3 turret (generative/v3.py): j1 -> j2 with the J2 spring counterbalance. Hub: the plate under each screw head is 7.5 mm, resting on the J1 output face (z = 120). Joint: four steel dowels, 6 mm diameter, at 0, 90, 180 and 270 degrees on the 12.25 mm circle, 8 mm into the hub ring, carry J1's torque (the flange holds the other 8 mm); the screws (M3x16 through to a nut in a flange slot) carry only tension, with a 2 mm chamfer at each screw bore's flange end (a local model of one bore put the stress at the material's averaging distance at SF 1.95 without it, 2.3 to 2.5 with it; 2 mm reads best of 1 to 3 mm). Supports: the dowel bores push outward where the dowels bear, the head seats push the plate toward the flange, and the flange face pushes back without pulling.",
  "designSpace": [
   {
    "type": "box",
@@ -465,9 +465,9 @@
     "p1": [
      8.662,
      8.662,
-     120.8
+     122.0
     ],
-    "r0": 3.0,
+    "r0": 4.2,
     "r1": 1.7
    },
    "bore": false
@@ -484,9 +484,9 @@
     "p1": [
      -8.662,
      8.662,
-     120.8
+     122.0
     ],
-    "r0": 3.0,
+    "r0": 4.2,
     "r1": 1.7
    },
    "bore": false
@@ -503,9 +503,9 @@
     "p1": [
      -8.662,
      -8.662,
-     120.8
+     122.0
     ],
-    "r0": 3.0,
+    "r0": 4.2,
     "r1": 1.7
    },
    "bore": false
@@ -522,9 +522,9 @@
     "p1": [
      8.662,
      -8.662,
-     120.8
+     122.0
     ],
-    "r0": 3.0,
+    "r0": 4.2,
     "r1": 1.7
    },
    "bore": false
