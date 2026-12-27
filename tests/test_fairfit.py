@@ -4341,6 +4341,31 @@ def test_stripe_metrics_keep_first_unweighted_peak_across_sample_blocks():
     assert rows[0] == rows[2] and rows[0]["excludedArea"] == 0. < rows[1]["excludedArea"]
 
 
+def test_stripe_metrics_batch_area_reports_with_masks_and_competing_peaks():
+    from unittest.mock import patch
+    from loadpath import stripefield, surfacing
+
+    # A missing centre and light-specific phase masks must leave the
+    # unweighted winners and their neighbours in the original grid.
+    t, _, frame, _ = _tied_stripe_samples()
+    u = (np.arange(6) + .5) / 6
+    uv = np.delete(stripefield._grid_uv(u, u), 7, axis=0)
+    area = np.geomspace(1.e-4, 1.e4, 2*len(t))[::2]
+    field = stripefield.Field(angles=[90., 0., 37., 65.])
+    lights = [2, 0, 1, 3, 1, 0, 3, 2, 1]
+    select = stripefield._interior_selector(u, uv, 2)
+    opts = dict(area=area, centres=uv, lights=lights, select=select)
+    with patch.object(stripefield, "_residual_kernel", return_value=None):
+        expected = field._inspect(t, frame, **opts)
+    with patch.object(surfacing, "_probe_block_size", return_value=4):
+        actual = field._inspect(t, frame, **opts)
+    assert actual == expected
+    for light, (row, points) in zip(lights, actual):
+        assert row["fieldPeakUV"] == list(points[0]) == uv[8].tolist()
+        assert (row["excludedArea"] > 0.) == (light == 1)
+        assert len(points) == 2
+
+
 def test_stripe_metrics_keep_finite_peaks_when_weighted_sums_overflow():
     import warnings
     from loadpath import stripefield
@@ -7260,6 +7285,7 @@ if __name__ == "__main__":
               test_stripe_metrics_pack_span_tiles,
               test_stripe_metrics_match_separate_lights_through_both_refinements,
               test_stripe_metrics_keep_first_unweighted_peak_across_sample_blocks,
+              test_stripe_metrics_batch_area_reports_with_masks_and_competing_peaks,
               test_stripe_metrics_keep_finite_peaks_when_weighted_sums_overflow,
               test_stripe_metrics_pack_rational_frames_and_replay_invalid_sites,
               test_stripe_metrics_share_samples_but_exclude_singularities_per_light,

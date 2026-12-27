@@ -48,6 +48,8 @@ Checked span probes on a compact cubic ridge, a folded chart and
 the six reopened Carrera panels against denser interior grids.
 Checked blocked light projections against separate matrix-vector products
 and compared full, local and perimeter sweeps on the reopened panels.
+Compared batched area reports with individual NumPy reductions on tied
+and masked grids and with the original sweeps on six reopened STEP faces.
 Checked peak reduction across light blocks against separate NumPy lights
 on tied and masked samples and full sweeps on the six reopened panels.
 Checked fused graph phase blocks against separate lights on near-grazing
@@ -284,6 +286,10 @@ def _residual_kernel():
     # consuming any of its results. Keep the peak search outside.
     @njit(cache=True, error_model="numpy")
     def evaluate(t, b, eye, strip, weights, out, area=None):
+        # A batched reduction can merge overflow warnings. Replay the
+        # light in NumPy if the weighted sums could exceed float range.
+        if area is not None:
+            limit = np.finfo(np.float64).max / (len(t) + 1)
         valid = True
         for i in range(len(t)):
             curvature = b[i, 0], b[i, 1], b[i, 2]
@@ -305,7 +311,7 @@ def _residual_kernel():
                     out[1, i] = total * area[i]
                     out[2, i] = max(total - direction, 0.) * area[i]
                     out[3, i] = direction * area[i]
-                    valid &= np.isfinite(k) & np.isfinite(out[1, i]) & np.isfinite(out[3, i])
+                    valid &= np.isfinite(k) & (abs(out[1, i]) <= limit) & (abs(out[3, i]) <= limit)
             else:
                 for j in range(3):
                     out[i, j] = h[j]*weights[j]
@@ -367,6 +373,38 @@ def _block_peaks(t, b, eye, blocks, values, uv, count):
         del dots  # Release all three projections before allocating the next block.
     retry = np.flatnonzero(indices < 0).tolist()
     rows = list(zip(np.sqrt(peaks).tolist(), uv[indices].tolist(), [len(uv)]*count))
+    return rows, retry
+
+
+def _area_metrics(evaluate, t, b, eye, strips, area, mass, centres, count, select):
+    """Reduce each light's three contiguous area products in one NumPy call."""
+    values = np.empty((4, len(t)))
+    sums = np.zeros((count, 3))
+    peaks = np.zeros(count)
+    indices = np.zeros(count, dtype=np.intp)
+    selected = [None]*count if select is not None else None
+    retry = []
+    # Consume each view before projecting the next block. Keeping the
+    # last strip in a loop variable would pin all three projection arrays.
+    for j in range(count):
+        if not evaluate(t, b, eye, next(strips), None, values, area):
+            retry.append(j)
+            continue
+        i = values[0].argmax()
+        indices[j], peaks[j] = i, values[0, i]
+        values[1:].sum(axis=1, out=sums[j])
+        if select is not None:
+            selected[j] = select(values[0])
+
+    # Leave zero placeholders for lights that NumPy will replay.
+    rms = np.sqrt(sums / mass)
+    floor = _COMPONENT_ROUNDOFF*np.where(np.isfinite(rms[:, 0]), rms[:, 0], 0.)
+    components = rms[:, 1:]
+    components[components < floor[:, None]] = 0.
+    results = zip(rms.tolist(), np.sqrt(peaks).tolist(), indices.tolist())
+    rows = [_metric_row(r, peak, i, centres, 0.) for r, peak, i in results]
+    if select is not None:
+        rows = list(zip(rows, selected))
     return rows, retry
 
 
@@ -605,9 +643,7 @@ class Field:
                 mass = area.sum()
             if not (mass > 0 and np.isfinite(mass)):
                 return numpy_rows()
-            values = np.empty((4, len(t)))
         else:
-            area = None  # Peak-only probes have no area reduction.
             values = np.empty((1, len(t)))
         n, e, f, b = frame
         # Pack each component once for the whole sweep. Leave the ray
@@ -616,34 +652,28 @@ class Field:
         eye = n @ self.view, e @ self.view, f @ self.view
         axes = self.across[lights]
         blocks = _strip_blocks(n, e, f, axes) if uv is not None and select is None else None
-        if blocks is not None:
+        if uv is None:
+            rows, retry = _area_metrics(evaluate, t, b, eye, _strip_projections(n, e, f, axes),
+                                        area, mass, centres, len(axes), select)
+        elif blocks is not None:
             rows, retry = _block_peaks(t, b, eye, blocks, values, uv, len(axes))
         else:
             rows = []
             retry = []
             for strip in _strip_projections(n, e, f, axes):
-                valid = evaluate(t, b, eye, strip, None, values, area)
-                # The last ray still views its entire projection block. Release
-                # it before constructing the next block or replaying a mask.
+                valid = evaluate(t, b, eye, strip, None, values, None)
                 del strip
                 if not valid:
                     retry.append(len(rows))
                     rows.append(None)
-                elif uv is not None and select is not None:
+                elif select is not None:
                     rows.append(select(values[0]))
                 else:
                     i = values[0].argmax()
-                    peak = values[0, i]
-                    if uv is not None:
-                        rows.append((float(np.sqrt(peak)), uv[i].tolist(), len(uv)))
-                        continue
-                    # Reduce separately to preserve per-component diagnostics.
-                    rms = [np.sqrt(row.sum() / mass) for row in values[1:]]
-                    row = _report(rms, peak, i, centres)
-                    rows.append(row if select is None else (row, select(values[0])))
+                    rows.append((float(np.sqrt(values[0, i])), uv[i].tolist(), len(uv)))
         if retry:
-            # A singular phase only masks sites for its own light. Share
-            # one NumPy frame across exceptions, in the original order.
+            # Replay masked phases and possible overflows on one shared
+            # NumPy frame, keeping the original order of the lights.
             # Local searches may select a nonconsecutive subset of lights.
             selected = np.arange(len(self.across))[lights][retry]
             for j, row in zip(retry, numpy_rows(selected)):
@@ -1399,13 +1429,21 @@ def _summary(area, total, direction, centres, excluded=0., ok=None):
     return _report((rms(total), rms(total-direction), rms(direction)), total.max(), i, centres, excluded)
 
 
+# Each component can be a difference of products as large as the whole.
+# Below eight roundings (normalization, two products and subtraction,
+# twice) a vanishing turn can depend on summation order.
+_COMPONENT_ROUNDOFF = 4.*np.finfo(float).eps
+
+
 def _report(rms, peak, i, centres, excluded=0.):
-    # Each component is a difference of products as large as the whole. Below eight roundings of the whole
-    # (the gradient made unit, two products, their difference, twice) it is zero, not a number that
-    # follows the order the processor summed in: a strip seen end on read 1.2e-17 or 1.5e-17 for no turn.
-    floor = 4.*np.finfo(float).eps*rms[0] if np.isfinite(rms[0]) else 0.
+    floor = _COMPONENT_ROUNDOFF*rms[0] if np.isfinite(rms[0]) else 0.
     spacing, turn = (0. if v < floor else float(v) for v in rms[1:])
-    row = dict(fieldRms=float(rms[0]), fieldPeak=float(np.sqrt(peak)),
+    return _metric_row((float(rms[0]), spacing, turn), float(np.sqrt(peak)), i, centres, excluded)
+
+
+def _metric_row(rms, peak, i, centres, excluded):
+    total, spacing, turn = rms
+    row = dict(fieldRms=total, fieldPeak=peak,
                spacingRms=spacing, directionRms=turn,
                excludedArea=excluded)
     if centres is not None:

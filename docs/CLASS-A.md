@@ -4244,6 +4244,22 @@ direction still occupies one column in its own matrix-vector product,
 preserving the rounding of separate lights. Fewer than four lights or
 less than four lights' worth of probe workspace use separate calls.
 
+For the area statistics, a compiled sweep reduces all three weighted
+components for each light in one NumPy call, then computes the RMS
+values across the sweep. Each component keeps the original order of
+sites. Lights with a masked phase or a possible sum overflow use
+separate NumPy reductions to preserve the diagnostics.
+
+On the six reopened Carrera faces, all 6,696 reports matched
+`8e602629` exactly. For `field.metrics(surface, n=17)` with 180 lights
+from 0.5° through 179.5°, median warm CPU time per face fell from
+4.43 to 2.76 ms. At `n=65` it fell from 16.77 to 14.38 ms. These
+measurements used 24 and 12 alternating pairs per face respectively
+on one logical CPU. The smaller grid used three sweeps per timing.
+At `n=17`, one and three lights showed no clear change. With the
+local and inset passes above, the 180-light sweep took 46.03 and
+43.22 ms (12 alternating pairs per face).
+
 On those six faces at `n=17`, with both factors at four and
 `interior_peaks="all"`, all 1,080 reports for lights from 0.5° through
 179.5° matched `1478c15f` exactly. Median warm CPU time per face fell
