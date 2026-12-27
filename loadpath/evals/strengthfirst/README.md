@@ -288,3 +288,14 @@ Predictions:
 - Bracket: the optimizer converges to the same mass from every start (spread within the grid spread, <= 8%): the
   belief is right for the bracket.
 - Overall: the belief "the final shape is mostly set by the objective" holds on the bracket and fails on the hook.
+
+### Correction (2026-12-27): which grid knob each arm honours
+
+The strength-first (constrained) arm picks its own pitch (minMember / 2.5: bracket 1.6 mm, hook 1.2 mm) and ignores
+`resolution.maxElements`. So the "grid" seeds 1 and 2 changed nothing for it wherever that rule applies: the bracket's
+three default-start runs in round 4 are the same run three times (29.33 g, SF 2.60) and measure no scatter. Round 3's
+beam has no minMember, so its pitch does follow maxElements and its strength-first grids (14.9, 13.0, 13.0 g) are real
+different runs; the hook and the motor mount were run on seed 0 only. The round 4 statement that the 14% spread across
+starts is "not noise" is therefore held until a real noise figure exists: arms `constrained-px<f>` set the element size
+(pitch = minMember / 2.5 x f). Queued after the hook group, one job at a time: bracket default start and the 0.05
+start at f = 0.85 and 1.15.

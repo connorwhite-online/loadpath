@@ -32,6 +32,8 @@ def study_for(part: str, arm: str, seed: int = 0) -> dict:
     for m in mods:
         if m.startswith("it"):
             d["maxIterations"] = int(m[2:])
+        elif m.startswith("px"):     # element size x factor: the knob the constrained arm honours (pitch = minMember / 2.5)
+            d.setdefault("resolution", {})["pitch"] = round(float(d.get("minMember", 3.0)) / 2.5 * float(m[2:]), 3)
         elif m.startswith("vf"):
             d["goal"]["volumeFraction"] = float(m[2:])     # the fraction the compliance start design is made at
     if seed in GRID and GRID[seed] != 1.0 and (d.get("resolution") or {}).get("maxElements"):
