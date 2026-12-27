@@ -44,6 +44,15 @@ def test_a_reading_that_keeps_falling_does_not_pass_on_its_own_number(monkeypatc
     assert "not settled" in o.report["warnings"][0]
 
 
+def test_a_part_that_fails_however_it_settles_is_not_read_again(monkeypatch):
+    # a bolted bracket's candidate: the third read took 290 s and said 1.49 of 2.5
+    got, calls, o = _run(monkeypatch, {1.5: 1.64, 1.0: 1.53}, goal=2.5)
+    assert calls == [1.0] and got["safetyFactor"] < 1.53 and "out of reach" in o.report["warnings"][0]
+    # one a finer read could still pass is
+    _, calls, _ = _run(monkeypatch, {1.5: 1.21, 1.0: 1.39, 0.75: 1.37}, goal=1.5)
+    assert calls == [1.0, 0.75]
+
+
 def test_where_finer_elements_do_not_fit_a_coarser_mesh_says_how_far_off_the_reading_is(monkeypatch):
     got, calls, _ = _run(monkeypatch, {1.5: 2.2, 2.25: 2.25}, finest=1.4)
     assert calls == [2.25] and got["safetyFactor"] == 2.2 and got["convergence"]["settled"]

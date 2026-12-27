@@ -2008,6 +2008,7 @@ def settle(study: Study, mesh, first: dict, contact_band: float | None = None) -
     still move), settled}. Where no finer mesh fits the memory, a coarser one says how far the first may be off.
     A reading that has not settled when the sizes or the memory run out (`stopped` says which) has its safety
     factor lowered by what is left, so it passes only with that to spare; `convergence.read` keeps the number read.
+    A part still failing with twice what is left added back is not read again: no finer reading would pass it.
 
     Measured on delivered parts at 1.5, 1.0 and 0.75 mm (PA12, 2026-12-27): wrist yoke 2.28, 2.58, 2.54; truss beam
     1.21, 1.39, 1.37; motor mount 7.81, 7.11; printed hook 2.64, 2.61."""
@@ -2031,6 +2032,10 @@ def settle(study: Study, mesh, first: dict, contact_band: float | None = None) -
         b, a = reads[-2:]
         left = _left(b["safetyFactor"], a["safetyFactor"], b["elementSize"] / a["elementSize"])
         if left <= SETTLED or h > a["elementSize"]:
+            break
+        if a["safetyFactor"] * (1.0 + 2.0 * left) < goal:
+            # (the finest read on a bolted bracket at 1.53 of 2.5 took 290 s to say 1.49)
+            stopped = "the goal being out of reach by more than twice what is left"
             break
     settled = left is not None and left <= SETTLED
     conv = {"settled": settled, "left": left,
