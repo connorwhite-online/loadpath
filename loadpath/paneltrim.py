@@ -42,8 +42,9 @@ and the dense Carrera retries. Shorter
 steps along the same direction are checked on a tapered crown and
 reopened Carrera trims. Batched section rates are checked against
 separate directions at vertices and edge midpoints. The compiled
-section terms are checked against classa.local on skew charts,
-tapered crowns and all disjoint Carrera fairing trials.
+section terms and fused cubic projections are checked against
+classa.local on skew charts, tapered crowns and all disjoint
+Carrera fairing trials.
 A crown with a ripple between rows checks the edge-midpoint screen.
 Screening local errors before the combs reproduced the original
 fits and STEP geometry on all 163 disjoint Carrera cuts.
@@ -791,6 +792,26 @@ def _section_terms(su, sv, suu, suv, svv):
     return normal, x, y, first, last
 
 
+@njit(cache=True)
+def _finish_section_rates(third, n, x, y, x3, y3, rates, last, out):
+    """Complete the signed rates in the first-term buffer and average their squares."""
+    uuu, uuv, uvv, vvv = third
+    for i in range(len(n)):
+        total = 0.
+        for j in range(4):
+            u, v = x[j, i], y[j, i]
+            # Match _dot(_T3(...), n) in XYZ order without materializing
+            # the four scaled vector fields for every section.
+            cubic = -0.
+            for k in range(3):
+                cubic += (uuu[i, k]*x3[j, i] + 3*uuv[i, k]*(u*u*v)
+                          + 3*uvv[i, k]*(u*v*v) + vvv[i, k]*y3[j, i]) * n[i, k]
+            rate = rates[j, i] + cubic - last[j, i]
+            rates[j, i] = rate
+            total += rate * rate
+        out[i] = total / 4
+
+
 def _section_rates(d):
     from . import classa, surfacing
 
@@ -807,11 +828,11 @@ def _section_rates(d):
         D = {k: a[sl] for k, a in d.items()}
         if compiled:
             n, x, y, first, last = _section_terms(D[1, 0], D[0, 1], D[2, 0], D[1, 1], D[0, 2])
-            # Keep the NumPy cubes in _T3. Compiled integer powers can
+            # Keep the NumPy cubes from _T3. Compiled integer powers can
             # round differently, enough to change a near-tie in fairing.
-            k3 = first + classa._dot(classa._T3(D, (x, y)), n) - last
-            if np.isfinite(k3).all():
-                out[sl] = np.mean(k3**2, axis=0)
+            third = D[3, 0], D[2, 1], D[1, 2], D[0, 3]
+            _finish_section_rates(third, n, x, y, x**3, y**3, first, last, out[sl])
+            if np.isfinite(out[sl]).all():
                 continue
         n = classa._unit(np.cross(D[1, 0], D[0, 1]))
         u = classa._unit(D[1, 0])

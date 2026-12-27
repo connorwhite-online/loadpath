@@ -119,12 +119,33 @@ def test_fairing_section_terms_match_signed_rates_on_skew_charts():
     normal, x, y, first, last = paneltrim._section_terms(D[1, 0], D[0, 1], D[2, 0], D[1, 1], D[0, 2])
     np.testing.assert_array_equal(first + C._dot(C._T3(D, (x, y)), normal) - last, rates)
     expected = np.mean(rates**2, axis=0)
+    third = D[3, 0], D[2, 1], D[1, 2], D[0, 3]
+    actual = np.empty_like(expected)
+    paneltrim._finish_section_rates(third, normal, x, y, x**3, y**3, first, last, actual)
+    np.testing.assert_array_equal(first, rates)
+    np.testing.assert_array_equal(actual, expected)
     np.testing.assert_array_equal(paneltrim._section_rates(D), expected)
     with patch.object(paneltrim, "_section_terms") as compiled:
         np.testing.assert_array_equal(paneltrim._section_rates({k: a[::-1] for k, a in D.items()}), expected[::-1])
         with np.errstate(under="raise"):
             np.testing.assert_array_equal(paneltrim._section_rates(D), expected)
         compiled.assert_not_called()
+
+
+def test_fairing_section_square_overflow_keeps_numpy_error_handling():
+    import warnings
+    from loadpath import paneltrim
+
+    # The signed rates are finite, but their squares overflow.
+    D = {key: np.zeros((1, 3)) for key in C._DERIV}
+    D[1, 0][0, 0] = D[0, 1][0, 1] = 1.
+    D[0, 3][0, 2] = 1e200
+    with np.errstate(over="warn"), warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always", RuntimeWarning)
+        np.testing.assert_array_equal(paneltrim._section_rates(D), [np.inf])
+    assert any(w.category is RuntimeWarning and "overflow" in str(w.message) for w in caught)
+    with np.errstate(over="raise"), np.testing.assert_raises(FloatingPointError):
+        paneltrim._section_rates(D)
 
 
 def test_comb_kink_is_the_angle_between_both_slopes():
@@ -1744,6 +1765,7 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_normal_sections_share_tangents_across_directions,
          test_dense_section_projections_match_individual_directions,
          test_fairing_section_terms_match_signed_rates_on_skew_charts,
+         test_fairing_section_square_overflow_keeps_numpy_error_handling,
          test_split_at_a_knot_reads_each_faces_own_span, test_notch_at_a_knot_reads_the_local_side_of_the_join,
          test_tangent_break_between_regular_samples, test_join_peak_at_a_knot_between_well_sampled_spans,
          test_tangent_peak_at_a_simple_knot_between_well_sampled_spans,

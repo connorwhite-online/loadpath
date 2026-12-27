@@ -3161,6 +3161,28 @@ tested joins. All 24 Carrera and eight synthetic joins retained zero
 relative G2 discrepancy at six resolutions. Twelve other synthetic
 sheets retained identical STEP geometry.
 
+### Projecting third derivatives during fairing
+
+The four-direction section check now projects each cubic onto the
+normal and accumulates the squared rates in one pass. This avoids
+building scaled XYZ arrays for each direction. NumPy still computes
+the cubes. The check keeps the original multiplication and summation
+order and repeats nonfinite results through the array calculation.
+
+Against `00309ed3`, all 1,733,728 signed rates on the disjoint Carrera
+cuts matched separate `classa.local` calls bit for bit. Replaying the
+500 checks from the same derivatives took 0.502 → 0.385 median CPU
+seconds across 12 warm pairs. Peak traced allocation on the largest
+call (6,257 sites) fell from 996 to 661 KiB. Compiling the new kernel
+on first use took an extra 0.24 CPU seconds.
+
+Fairing all 163 fixed cuts took 16.35 → 16.10 median CPU seconds
+across four warm pairs on one logical CPU. The revision was faster in
+three pairs. This excludes search and export. The 103 fairings, STEP
+geometry, four zebra views and 88.68% coverage of the seven selected
+nodes were unchanged. The 163 open faces passed A+ individually.
+Only the separate fixtures tested joins.
+
 ### Curvature checks on trimmed faces
 
 On regular spline grids, both combs now share one pass over the
