@@ -8,7 +8,7 @@ import loadpath
 from loadpath.__main__ import _load, _load_mesh_file
 from loadpath.spec import study_from_dict
 from loadpath.domain import choose_pitch
-from loadpath.crosscheck import crosscheck
+from loadpath.crosscheck import crosscheck, settle
 st, rd, out = sys.argv[1:4]
 raw = _load(st); base = os.path.dirname(os.path.abspath(st))
 r = _load(os.path.join(rd, "report.json"))
@@ -24,7 +24,7 @@ for oc in r['outcomes']:
     if oc.get('stl') and os.path.basename(oc['stl']) == os.path.basename(part): cf = oc.get('confirm')
 cf = cf or r['outcomes'][r['best']].get('confirm') or {}
 band = cf.get('contactBand') or choose_pitch(study)
-cc = crosscheck(study, mesh, contact_band=band)
+cc = settle(study, mesh, crosscheck(study, mesh, contact_band=band), contact_band=band)
 print('run recorded', cf.get('safetyFactor'), 'band', band)
 json.dump({"loadpath": loadpath.__file__, "part": part, "band": band, "dir": study.print_direction, "safetyFactor": cc["safetyFactor"],
            "cases": [{k: c.get(k) for k in ("name", "peakStress", "safetyFactor", "deflection", "uncertain", "bondRange", "bond") } for c in cc["cases"]],

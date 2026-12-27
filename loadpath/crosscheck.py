@@ -1510,6 +1510,12 @@ _SAMPLES = _subtet_centroids()
 _RESOLVED = 0.5
 
 
+# Spacing of the grid a section's thickness is measured on (sectionread, reading.Wide), in averaging radii. It
+# belongs to the material and not to the mesh: at 0.8 of the element it moved a truss beam's safety factor from
+# 1.86 to 1.28 on one mesh. The elements are sampled every 0.22 of their edge, and the radius is at least half of one.
+_CELL = 0.7
+
+
 # The most of a section the stress is averaged over, in section thicknesses:
 # 4/9. Averaging gives a bending member the support a stress gradient gives
 # it (the surface reads 3/8 radius x gradient lower, so a member of
@@ -1697,7 +1703,7 @@ def _capture_tolerance(mesh, size: float) -> float:
     return max(2.0 * TETWILD_EPSILON * diag, _CAPTURE * size)
 
 
-def _band_section(nodes, conn, n_vertices, band, size, radius, reach, held, near_held):
+def _band_section(nodes, conn, n_vertices, band, cell, radius, reach, held, near_held):
     """sectionread.SectionRead at the vertices `band` (indices), on the points and
     weights _averaged_stress samples the elements at."""
     from .sectionread import SectionRead
@@ -1706,7 +1712,7 @@ def _band_section(nodes, conn, n_vertices, band, size, radius, reach, held, near
     xs = np.einsum("sk,ekd->esd", _SAMPLES, pts[conn[:, :4]]).reshape(-1, 3)
     e = pts[conn[:, 1:4]] - pts[conn[:, :1]]
     w = np.repeat(np.abs(np.linalg.det(e)) / 6.0 / len(_SAMPLES), len(_SAMPLES))
-    return SectionRead(pts, band, xs, w, 0.8 * size, radius, reach, held=held, near_held=near_held)
+    return SectionRead(pts, band, xs, w, cell, radius, reach, held=held, near_held=near_held)
 
 
 def _held_distance(study, pts, skip=()):
@@ -1836,6 +1842,7 @@ def crosscheck(study: Study, mesh, size: float | None = None, contact_band: floa
         return best, at
 
     radius, reading = stress_radius(study, size)
+    cell = _CELL * radius
     clear_nodes = _clearance_nodes(study, pts, tol)
 
     got = stress_reach(study)
@@ -1849,13 +1856,13 @@ def crosscheck(study: Study, mesh, size: float | None = None, contact_band: floa
     inner = ~far
     if len(cut):
         inner[cut.ravel()] = False
-    section = _band_section(nodes, conn, len(pts), np.nonzero(inner)[0], size, radius, reach,
+    section = _band_section(nodes, conn, len(pts), np.nonzero(inner)[0], cell, radius, reach,
                             nodes[fixed_nodes], band + size)
     counted = far | section.has
 
     def stress_of(us):
         return _averaged_stress(nodes, conn, us, mat.E, el, len(pts), radius, reach=reach, caps=ring_cap,
-                                cell=0.8 * size, wide=wide_cache, section=section)
+                                cell=cell, wide=wide_cache, section=section)
 
     def summarize(results, dirs):
         cases = []
@@ -1920,7 +1927,7 @@ def crosscheck(study: Study, mesh, size: float | None = None, contact_band: floa
                 loads, spreads, lambda ls: _solve(nodes, conn, mat.E, el, fixed_dof, springs, ls, len(pts), edges),
                 stress_of, counted)
         out["native"] = summarize(_read_stress(nodes, conn, us, mat.E, el, len(pts), radius, normal, m_c,
-                                               shear_ratio, raster, reach=reach, caps=ring_cap, cell=0.8 * size,
+                                               shear_ratio, raster, reach=reach, caps=ring_cap, cell=cell,
                                                wide=wide_cache, section=section), dirs)
         timings["native"] = time.time() - t1
     if backend in ("ccx", "both"):
@@ -1944,7 +1951,7 @@ def crosscheck(study: Study, mesh, size: float | None = None, contact_band: floa
                                                      shear_ratio)],
                 stress_of, counted)
         out["ccx"] = summarize(_read_stress(nodes, conn, us_c, mat.E, el, len(pts), radius, normal, m_c,
-                                            shear_ratio, raster, reach=reach, caps=ring_cap, cell=0.8 * size,
+                                            shear_ratio, raster, reach=reach, caps=ring_cap, cell=cell,
                                             wide=wide_cache, section=section), dirs_c)
         timings["ccx"] = time.time() - t2
     if not out:
@@ -1963,6 +1970,65 @@ def crosscheck(study: Study, mesh, size: float | None = None, contact_band: floa
                      **({"coarsenedFrom": asked} if size > asked else {}),
                      "mesher": mesher or ("gmsh" if adaptive else os.environ.get("LOADPATH_TET_MESHER") or "stuff"),
                      "seconds": time.time() - t0}
+
+
+# The element sizes a reading is repeated at, over the first's.
+_FINER = (1.0 / 1.5, 0.5)
+# A reading has settled when what is left to move, going by its last step, is under this share of it.
+SETTLED = 0.05
+# A pass this far above its goal is not read again: the first reading has been up to 1.3 times the settled one (the
+# seated syringe carriage's layer bond, 2.22 at 1.0 mm and 1.76, 1.69, 1.73 at 0.9, 0.8 and 0.75 mm).
+REFINE_BELOW = 1.4
+
+
+def _left(before: float, after: float, ratio: float) -> float:
+    """The share of `after` the reading has still to move, from its last step (elements `ratio` times finer): the
+    error of an averaged stress goes with the element size squared (quadratic elements on a facetted outline)."""
+    return abs(after - before) / max(abs(after), 1e-30) / (ratio * ratio - 1.0)
+
+
+def settle(study: Study, mesh, first: dict, contact_band: float | None = None) -> dict:
+    """`first` (a crosscheck result) read again on finer elements until its safety factor has settled (SETTLED), when
+    it is under REFINE_BELOW times the goal; a failing one too, since one bad element can fail a good part (a truss
+    beam read 148 MPa at 1.5 mm, 48 at 1.0 and 0.75).
+
+    Returns the finest reading with `convergence`: {readings: [{elementSize, safetyFactor}], left (the share it may
+    still move), settled}. Where no finer mesh fits the memory, a coarser one says how far the first may be off.
+    A reading that has not settled when the sizes or the memory run out (`stopped` says which) has its safety
+    factor lowered by what is left, so it passes only with that to spare; `convergence.read` keeps the number read.
+
+    Measured on delivered parts at 1.5, 1.0 and 0.75 mm (PA12, 2026-12-27): wrist yoke 2.28, 2.58, 2.54; truss beam
+    1.28, 1.38, 1.36; motor mount 7.81, 7.11; printed hook 2.64, 2.61."""
+    goal = getattr(study.goal, "safety_factor", None)
+    if not goal or first["safetyFactor"] >= REFINE_BELOW * goal or os.environ.get("LOADPATH_TET_SETTLE", "") == "0":
+        return first
+    reads, left, stopped = [first], None, "the finest elements tried"
+    for f in _FINER:
+        h = f * first["elementSize"]
+        if fit_size(float(mesh.volume), h) > h * 1.0001:
+            stopped = "the memory budget (LOADPATH_TET_MEMORY, GB)"
+            if len(reads) > 1:
+                break
+            h = first["elementSize"] / f
+        try:
+            out = crosscheck(study, mesh, size=h, contact_band=contact_band)
+        except Exception as exc:  # noqa: BLE001 - the readings there are stand, unsettled, and say why
+            stopped = f"{h:.2f} mm elements failing: {exc}"
+            break
+        reads = sorted([*reads, out], key=lambda r: -r["elementSize"])
+        b, a = reads[-2:]
+        left = _left(b["safetyFactor"], a["safetyFactor"], b["elementSize"] / a["elementSize"])
+        if left <= SETTLED or h > a["elementSize"]:
+            break
+    settled = left is not None and left <= SETTLED
+    conv = {"settled": settled, "left": left,
+            "readings": [{"elementSize": r["elementSize"], "safetyFactor": r["safetyFactor"]} for r in reads]}
+    out = {**reads[-1], "convergence": conv}
+    if not settled:
+        # (one reading alone has no step to judge by: what the first has been off by)
+        conv.update(stopped=stopped, read=out["safetyFactor"])
+        out["safetyFactor"] = out["safetyFactor"] / (1.0 + (REFINE_BELOW - 1.0 if left is None else left))
+    return out
 
 
 class _CcxSolver:

@@ -12,7 +12,7 @@ on:
         description: "Seconds between py-spy stack dumps"
         default: "240"
       refine:
-        description: "LOADPATH_SEATED_REFINE: 0 = no finer re-read of a marginal seated pass"
+        description: "LOADPATH_TET_SETTLE: 0 = no re-read on finer elements"
         default: "1"
 permissions:
   contents: read
@@ -36,7 +36,7 @@ jobs:
           MINUTES: ${{ inputs.minutes }}
           EVERY: ${{ inputs.every }}
           LOADPATH_WORKERS: "1"
-          LOADPATH_SEATED_REFINE: ${{ inputs.refine }}
+          LOADPATH_TET_SETTLE: ${{ inputs.refine }}
         run: |
           python -m loadpath.evals.truth.run "$CASE" --tier full --out truth-out > run.log 2>&1 &
           P=$!

@@ -77,10 +77,8 @@ Open, in order of weight:
     The stress-limited optimizer (`constrained.py`) reads both since 2026-12-26. On the MBB beam (three grids, 1 mm tets)
     the stress beside a support came out a median 1.32 of the limit it held, most 1.50; before, 1.60 and 1.81. What is
     left is the change from the design grid to the meshed part. ([PHYSICS.md](PHYSICS.md) section 2)
-    The tet check's own elements can be too coarse for this: half of `minMember` (`crosscheck.element_size`), 1.5 mm where
-    stress is averaged over 0.86 mm (PA12). One beam read 148 MPa at 1.5 mm, 56 at 1.3 and 48 at 1.0. The beams that pass
-    1.5 at that size, old and new, read 1.11-1.44 at 0.75 mm. Size the elements by the averaging radius too, and measure
-    what it costs in time and memory first.
+    The tet check reads a part within 1.4 times its goal again on finer elements until the safety factor settles to 5%
+    (`crosscheck.settle`, 2026-12-27), and counts one that does not lower. The voxel checks have no such rule.
     A search can also pick on voxels what its tet confirm must refuse: the robot turret's base screws carry
     1010 N each (moments about the screws) through the plate under the heads, 18 MPa of shear on a 6 mm head's rim
     at 3 mm. Tets at 1.5 mm read 1.41 on the part as delivered (3.5 mm under the heads) where voxels, as thick as the
