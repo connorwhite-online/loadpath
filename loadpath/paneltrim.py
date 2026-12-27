@@ -30,7 +30,8 @@ failure is checked on curved sheets and a reopened Carrera trim.
 Bisecting the last step after a comb rejection is checked on tapered
 sheets and against the reopened Carrera curvature combs.
 Backtracking after a reflection peak moves to another vertex is
-checked on curved strips and reopened Carrera trims.
+checked on curved strips and reopened Carrera trims, including
+the case where a later direction fails the comb comparison.
 Protecting the worst triangle in a stripe retry is checked on
 tapered sheets and a reopened Carrera trim.
 Blocked fairing gradients are checked against single-block reductions
@@ -1505,10 +1506,13 @@ def _fair_region(panel, surface, face, max_normal_deg, triangle_precision):
                 goals = _balanced_trim_poles(panel, start, target, reference["angles"],
                                               sections=objective == "sections", stripes=objective == "stripes",
                                               component_retry=True, retry_facet=lambda: reference.get("rms_only"))
+                # Remember a direction that passed both combs and every
+                # stripe RMS but moved a peak to a different vertex.
+                earlier_peak = None
                 for goal in goals:
                     reference.pop("rms_only", None)
                     reference.pop("comb_step", None)
-                    reference.pop("peak_step", None)
+                    earlier_peak = reference.pop("peak_step", earlier_peak)
                     result = attempt(balance_layout, True, balance=objective, goal=goal)
                     if result is not None:
                         return result
@@ -1523,16 +1527,21 @@ def _fair_region(panel, surface, face, max_normal_deg, triangle_precision):
                     result = attempt(balance_layout, True, balance=objective, goal=goal, fraction=fraction/2)
                     if result is not None:
                         return result
-                else:
-                    # The peak gradient follows the original worst vertex.
-                    # A different vertex can overtake it along the ray.
-                    # Halve only while this is the sole rejection, with
-                    # the same motion floor and all checks from the start.
-                    while "peak_step" in reference:
-                        goal, fraction = reference.pop("peak_step")
-                        result = attempt(balance_layout, True, balance=objective, goal=goal, fraction=fraction/2)
-                        if result is not None:
-                            return result
+                    # If both lengths failed the combs, shorten the
+                    # earlier direction instead. A reflection failure
+                    # on the bisected comb step still ends that retry.
+                    if "comb_step" not in reference or earlier_peak is None:
+                        continue
+                    reference["peak_step"] = earlier_peak
+                # The peak gradient follows the original worst vertex.
+                # A different vertex can overtake it along the ray.
+                # Halve only while this is the sole rejection, with
+                # the same motion floor and all checks from the start.
+                while "peak_step" in reference:
+                    goal, fraction = reference.pop("peak_step")
+                    result = attempt(balance_layout, True, balance=objective, goal=goal, fraction=fraction/2)
+                    if result is not None:
+                        return result
             except ValueError:
                 continue
     return original

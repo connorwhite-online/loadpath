@@ -2284,6 +2284,37 @@ def test_stripe_descent_shortens_a_step_when_the_worst_reflection_moves():
     np.testing.assert_array_equal(trial.sample_uv, base.sample_uv)
 
 
+def test_stripe_descent_recovers_a_moving_peak_after_two_comb_rejections():
+    from unittest.mock import patch
+    from loadpath import paneltrim
+
+    sheet = _tapered_crown(15., 2.)
+    original = paneltrim._fit_region(sheet, .5, (10,), 2., "backoff", .0001, True)
+    _, base, before = original
+    proposals = paneltrim._balanced_trim_poles
+    directions = []
+
+    def reordered(*args, **kwargs):
+        # Present the actual moving-peak direction before the one that
+        # fails both comb comparisons. Keep all geometry checks live.
+        goals = list(proposals(*args, **kwargs))
+        directions.extend((goals[-1], goals[0]))
+        return iter(directions)
+
+    with patch.object(paneltrim, "_balanced_trim_poles", reordered), \
+         patch.object(paneltrim, "_preserves_stripes", wraps=paneltrim._preserves_stripes) as lights, \
+         patch.object(paneltrim, "_fairer_trim", wraps=paneltrim._fairer_trim) as comb:
+        _, trial, after = paneltrim._fair_region(*original, 10., .0001)
+    assert trial is not base
+    first, last = lights.call_args_list
+    assert first.kwargs["moved_peaks"] == [157.5]
+    assert first.args[3] is last.args[3] is before and last.args[4] is after
+    assert [paneltrim._fairer_trim(*c.args[:2]) for c in comb.call_args_list] == [True, False, False, True]
+    assert trial.fit["fairFraction"] == .5
+    np.testing.assert_array_equal(trial.poles, base.poles + .5*(directions[0] - base.poles))
+    assert paneltrim._preserves_stripes(*last.args, bisect=True)
+
+
 def test_stripe_descent_targets_the_worst_facet_without_waiving_the_rms_check():
     from unittest.mock import patch
     from loadpath import highlight, paneltrim

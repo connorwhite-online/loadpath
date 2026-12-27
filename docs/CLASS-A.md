@@ -3128,6 +3128,39 @@ tested joins. All 24 Carrera and eight synthetic joins retained
 zero maximum relative G2 discrepancy at six resolutions. Twelve
 additional synthetic sheets retained identical STEP geometry.
 
+### Recovering a stripe direction after two comb rejections
+
+A step can improve both curvature combs and all eight reflection
+RMS values while moving the worst reflection to a different vertex.
+Keep the last direction rejected only for such a peak. If the final
+direction fails the comb comparison at both its proposed length and
+half that length, try shortening the saved step. Each trial starts
+at the original poles and repeats every check. Stop shortening if
+anything besides a moving peak fails.
+
+Against `6649bb29`, the Carrera fit accepted 103 fairings, up from
+102. Only STEP face 31 on the front side glass changed. A 1/64 step
+along the slope-weighted direction passed without another solve or
+extra poles. After readback, comb energy and peak curvature rate
+fell on all five grids. At 427 the peak rate fell from 0.32140 to
+0.32035. The continuous triangle bound fell from 1.08028 to 1.07907 mm.
+On 47,082 interior probes, RMS fell from 0.46032 to 0.45986 mm,
+though 36.46% of the sampled area moved farther from the source
+by up to 0.00289 mm.
+
+All 15 reflection sweeps had lower maxima and lower field RMS.
+Of 2,268 individual peaks, 251 rose by up to 0.592%. Median CPU time
+for the changed cut rose from 0.571 to 0.797 seconds in eight warm
+pairs. For all 163 fixed cuts, four alternating pairs took 19.12
+and 18.85 median CPU seconds, with each version faster twice.
+These timings exclude compilation, search and export.
+
+The 163 individually A+ open faces still cover 88.68% of seven
+selected nodes by disjoint source area. Only the separate windows
+tested joins. All 24 Carrera and eight synthetic joins retained zero
+relative G2 discrepancy at six resolutions. Twelve other synthetic
+sheets retained identical STEP geometry.
+
 ### Curvature checks on trimmed faces
 
 On regular spline grids, both combs now share one pass over the
