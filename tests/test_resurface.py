@@ -3210,6 +3210,24 @@ def test_panel_quarter_refinement_bisects_only_rows_and_columns_with_excess():
     assert len(h) == 1 + 12 * 10
 
 
+def test_panel_subcell_refinement_stops_at_one_full_subdivision_of_samples():
+    from loadpath import panelfit, surfacing as sf
+
+    x = np.linspace(0., 1., 7)
+    u = panelfit._axis(x, 5, sf._flat_knots(len(x), 5, False))
+    calls = []
+
+    def sample(a, b):
+        calls.append((len(a), len(b)))
+        return np.full(calls[-1], 2.)  # Every interior ray misses.
+
+    base = np.zeros(1), lambda p: p[:1], lambda i: np.eye(1, u.n**2)[0]
+    levels = panelfit._subcell_bounds(x, x, u, u, np.zeros((u.n, u.n)), 0., 1., 1.,
+                                     sample, base, refine=True, band=1., refine_above=1.)
+    assert len(list(levels)) == 1
+    assert calls == [(12, 12), (24, 24)]
+
+
 def test_panel_polish_refits_a_subcell_peak_after_an_unblocked_step():
     from OCP.BRep import BRep_Tool
     from loadpath import panelfit, surfacing as sf
@@ -3260,6 +3278,46 @@ def test_panel_polish_refits_a_subcell_peak_after_an_unblocked_step():
             return face, info
 
     assert improve(sample=scan, refine=True, select=reject)[1] == fit
+
+
+def test_panel_polish_keeps_the_first_correction_if_a_finer_peak_cannot_be_fixed():
+    from OCP.BRep import BRep_Tool
+    from loadpath import panelfit, surfacing as sf
+
+    # The dent is steeper than the one above. The first correction
+    # clears the eighths but misses the peak at a sixteenth.
+    def tent(t):
+        return np.maximum(0., np.minimum(16.425*t, 1.25 - 2*t))
+
+    def scan(x, y):
+        a, b = x[:, None] / 50, y[None, :] / 40
+        return 3*(a*a + b*b) + (a*b)**8 - .71*tent(12*(a+1))*tent(12*(b+1))
+
+    x, y = np.linspace(-50, 50, 25), np.linspace(-40, 40, 25)
+    _, stats, improve = next(panelfit._refair(x, y, scan(x, y), .5, ([0], []), polish=True))
+    attempts = []
+
+    def select(face, fit):
+        assert fit["subcellCorrection"]
+        attempts.append(sf.Surface.from_geom(BRep_Tool.Surface_s(face)))
+        if len(attempts) == 1:
+            return face, fit
+
+    kept, _ = improve(sample=scan, refine=True, select=select)
+    first, refined = attempts
+    np.testing.assert_array_equal(sf.Surface.from_geom(BRep_Tool.Surface_s(kept)).poles, first.poles)
+    accepted, _ = improve(sample=scan, refine=True)
+    np.testing.assert_array_equal(sf.Surface.from_geom(BRep_Tool.Surface_s(accepted)).poles, refined.poles)
+
+    def peak(s, t):
+        t = np.asarray(t) / 24
+        return abs(s(t, t)[:, :, 2] - scan(100*t-50, 80*t-40)).max()
+
+    for s in attempts:
+        assert peak(s, [.125, .375]) <= .5 - stats["interpolationRms"] / 4
+    fine = [.0625, .1875]
+    assert peak(first, fine) > .5
+    assert peak(refined, fine) <= .5 - stats["interpolationRms"] / 64
 
 
 def test_panel_polish_corrects_a_blocked_step_and_keeps_the_shorter_fallback():

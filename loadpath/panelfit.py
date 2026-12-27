@@ -23,7 +23,8 @@ crown and across the reopened Carrera roof, including sections
 between the transverse stations of the repair. Checked quarter-cell
 bounds and local subdivision during turn correction on analytic scans
 and the joined Carrera windshield. Checked subcell peaks after an
-unblocked projection on a dented crown and the joined Carrera rear glass.
+unblocked projection on a dented crown and the joined Carrera rear glass,
+including a second subdivision at unresolved interior peaks.
 """
 from functools import partial
 from typing import NamedTuple
@@ -603,6 +604,13 @@ def _repair_projection(point, E, energy, weight, system, rhs, values, constraint
 
 def _quarter_bounds(x, y, u, v, blend, offset, tol, step, sample, bounds, *,
                     refine=False, band=1., refine_above=1.):
+    """Quarter points and optional subdivision for a turn correction."""
+    return next(_subcell_bounds(x, y, u, v, blend, offset, tol, step, sample, bounds,
+                                refine=refine, band=band, refine_above=refine_above))
+
+
+def _subcell_bounds(x, y, u, v, blend, offset, tol, step, sample, bounds, *,
+                    refine, band, refine_above):
     """Extend the constraints to first hits inside each cell.
 
     Assume the same sheet continues between fitting rays. The four
@@ -610,26 +618,29 @@ def _quarter_bounds(x, y, u, v, blend, offset, tol, step, sample, bounds, *,
     A full step targets the band. A fractional step must remove at
     least that fraction of each excess without creating new misses.
     Both band and subdivision threshold are in units of tolerance.
+    Yield the ordinary bounds first. Only sample the finer rays when
+    the caller requests a second set after accepting a correction.
     """
-    def axis(a, basis, parents=None):
+    def axis(a, basis, levels):
         width = np.diff(a)
         t = (a[:-1, None] + width[:, None] * [.25, .75]).ravel()
         forbidden = np.r_[a, (a[:-1] + a[1:]) / 2]
-        if parents is not None:
+        for parents in levels:
             forbidden = np.r_[forbidden, t]
             i = np.flatnonzero(parents)
-            t = (t[i, None] + width[i // 2, None] * [-.125, .125]).ravel()
+            width = width[i // 2] / 2
+            t = (t[i, None] + width[:, None] * [-.25, .25]).ravel()
         if np.intersect1d(t, forbidden).size or np.any(np.diff(t) <= 0):
             raise ValueError("cannot separate subcell rays from the original grids")
         return t, sf._axis_basis(basis.knots, basis.degree, False, (t - a[0]) / np.ptp(a))
 
-    def extend(bounds, rows=None, cols=None):
+    def extend(bounds, rows, cols, radius):
         qx, A = axis(x, u, rows)
         qy, B = axis(y, v, cols)
         z = (sample(qx, qy) - offset) / tol
         error = abs(A @ blend @ B.T - z)
         heights, evaluate, row = bounds
-        limit = band + (1. - step) * np.maximum(error - band, 0.)
+        limit = radius + (1. - step) * np.maximum(error - radius, 0.)
 
         def values(p):
             h = A @ p.reshape(blend.shape) @ B.T
@@ -641,14 +652,29 @@ def _quarter_bounds(x, y, u, v, blend, offset, tol, step, sample, bounds, *,
             a, b = divmod(i - heights.size, len(B))
             return np.outer(A[a], B[b]).ravel() / limit[a, b]
 
-        return (np.concatenate((heights, (z / limit).ravel())), values, constraint), error > refine_above
+        return (np.concatenate((heights, (z / limit).ravel())), values, constraint), error
 
-    bounds, missed = extend(bounds)
-    if refine and missed.any():
-        # Bisect only the rows and columns of flagged subcells.
-        # Their product still gives a rectangular grid for the projector.
-        bounds, _ = extend(bounds, missed.any(axis=1), missed.any(axis=0))
-    return bounds
+    bounds, error = extend(bounds, (), (), band)
+    missed = error > refine_above
+    if not refine or not missed.any():
+        yield bounds
+        return
+    # Bisect only the rows and columns of flagged subcells.
+    # Their product still gives a rectangular grid for the projector.
+    rows, cols = missed.any(axis=1), missed.any(axis=0)
+    bounds, error = extend(bounds, (rows,), (cols,), band)
+    yield bounds
+
+    # Only the unblocked polish asks for a second subdivision. Keep the
+    # combined sample count within the cost of one full subdivision.
+    peaks = error > band
+    fine_rows, fine_cols = peaks.any(axis=1), peaks.any(axis=0)
+    count = 4 * fine_rows.sum() * fine_cols.sum()
+    if count and error.size + count <= 4 * missed.size:
+        # Odd sixteenths are four times closer together than the quarter
+        # points. Scale only their quadratic interpolation reserve.
+        fine = 1. - (1. - band) / 16
+        yield extend(bounds, (rows, fine_rows), (cols, fine_cols), fine)[0]
 
 
 def _polish_blend(x, y, z, tol, layout, u, v, blend, offset, E, stats, *,
@@ -779,7 +805,7 @@ def _polish_blend(x, y, z, tol, layout, u, v, blend, offset, E, stats, *,
     else:
         return None
 
-    # Spend at most one more trial, keeping the first success as fallback.
+    # Keep each successful step as a fallback while refining it.
     turn = penalty is None and blocked is not None
     subcell = penalty is None and blocked is None and sample is not None and fit["p99"] > 0
     full_repair = penalty is not None and fraction == 1. and fit["p99"] > 0 and remaining >= 2
@@ -809,9 +835,10 @@ def _polish_blend(x, y, z, tol, layout, u, v, blend, offset, E, stats, *,
                 # reserve is one quarter as large. Subdivide even inside
                 # the band if an interior ray exceeds the training peak.
                 band = 1. - stats.get("interpolationRms", 0.) / (4 * tol)
-                bounds = _quarter_bounds(x, y, u, v, trial.reshape(blend.shape), offset, tol,
+                levels = _subcell_bounds(x, y, u, v, trial.reshape(blend.shape), offset, tol,
                                          1., sample, bounds, refine=refine, band=band,
                                          refine_above=min(band, fit["max"] / tol))
+                bounds = next(levels)
                 heights, values, constraint = bounds
                 p = None
                 if np.any(abs(values(trial)[z.size:] - heights[z.size:]) > 1.):
@@ -825,19 +852,48 @@ def _polish_blend(x, y, z, tol, layout, u, v, blend, offset, E, stats, *,
                                    *bounds, modes, evaluator, repair=repair)
         except (ValueError, np.linalg.LinAlgError):
             p = None
-        # A new height fit can spend some of the jerk reduction since
-        # the blend, but must improve all three accepted error measures.
-        if p is not None and 0 <= p @ (E @ p) < (jerk if subcell else energy):
-            corrected = candidate(p, reference)
+
+        # Each subcell fit must beat the ordinary step on all three
+        # training errors and the original blend on jerk.
+        def check(point, bounds):
+            if point is None or not 0 <= point @ (E @ point) < (jerk if subcell else energy):
+                return None
+            corrected = candidate(point, reference)
             heights, values, _ = bounds
-            if heights.size > z.size and not np.all(abs(values(p)[z.size:] - heights[z.size:]) <= 1.):
-                corrected = None
-            if corrected is not None and clear(corrected[0], stations, stations[::2]):
+            if corrected is None:
+                return None
+            if heights.size > z.size and not np.all(abs(values(point)[z.size:] - heights[z.size:]) <= 1.):
+                return None
+            if clear(corrected[0], stations, stations[::2]):
                 info = dict(stats, **corrected[1], projectedFraction=float(step))
                 info["subcellCorrection" if subcell else "turnCorrection"] = True
-                picked = select(layout.with_poles(corrected[0]).face(), info)
-                if picked is not None:
+                return select(layout.with_poles(corrected[0]).face(), info)
+
+        picked = check(p, bounds)
+        if picked is not None:
+            # Allow two more solves only if the first correction still
+            # misses a finer ray. Keep every existing bound and grade.
+            if not subcell or attempt + 3 >= _POLISH_TRIALS:
+                return picked
+            try:
+                finer = next(levels, None)
+                if finer is None:
                     return picked
+                heights, values, _ = finer
+                start = len(bounds[0])
+                if not np.any(abs(values(p)[start:] - heights[start:]) > 1.):
+                    return picked
+
+                def reuse(w):
+                    return (free, modes) if w == weight else system(w)
+
+                # The ray bounds here apply to absolute heights, so the
+                # repair's origin is zero, unlike a turn correction.
+                q = _repair_projection(np.zeros_like(c), E, jerk, weight, reuse, *finer)
+            except (ValueError, np.linalg.LinAlgError):
+                return picked
+            refined = check(q, finer)
+            return picked if refined is None else refined
     return select(layout.with_poles(poles).face(), dict(stats, **fit, projectedFraction=float(fraction)))
 
 

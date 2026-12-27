@@ -789,6 +789,51 @@ With one decode, five STEP exports and routine checks the median batch
 took 661 → 676 ms. The batch change was inconclusive (−1.2% to +5.9%,
 resampling adjacent pairs of opposite order).
 
+### Resolving a peak between eighths
+
+After accepting a subcell correction, revisit the eighths where the
+ordinary step exceeded the interior band. Bisect just those rows and
+columns again. Their new centres lie at odd sixteenths, disjoint from
+the training grid, previous subdivisions and withheld rays. Skip this
+pass if the two subdivisions together would cost more samples than one
+full subdivision to eighths.
+
+Keep all earlier bounds. The new rays are four times as close together
+as quarter points, so reserve 1/16 of the quarter-point interpolation
+allowance on them. Only refit if the first correction violates a new
+bound and two solves remain in the six-trial budget. If necessary,
+double the jerk weight and interpolate the two feasible nets as in
+turn repair. Require lower jerk than the blend, lower training RMS,
+p99 and peak than the ordinary step, and the same comb and export
+grades. Keep the first correction on failure.
+
+Against `9c43d4e2` on the pinned `--joined --polish` run, only the
+rear glass changed. Ten of the 8 × 4 additional training rays exceeded
+0.5 mm before the extra step and none after. Their peak fell from
+0.51361 to 0.49955 mm. Independent first hits against the reopened
+STEP gave the following results. Use PCG64 seed 131 for the last row,
+drawing uniform X,Z pairs in benchmark order.
+
+| Rear glass rays | RMS mm | p99 mm | Peak mm | Above 0.5 mm |
+|---|---:|---:|---:|---:|
+| 7,008 staggered | 0.17938 → 0.18018 | 0.39766 → 0.39746 | 0.51937 → 0.50609 | 2 → 1 |
+| 50,000 benchmark | 0.17822 → 0.17908 | 0.39101 → 0.38952 | 0.51622 → 0.50314 | 3 → 1 |
+| 768 × 768 cell centres | 0.17785 → 0.17867 | 0.38900 → 0.38698 | 0.52316 → 0.50986 | 32 → 6 |
+| 200,000 random | 0.17775 → 0.17855 | 0.38834 → 0.38607 | 0.52528 → 0.51199 | 9 → 3 |
+
+On the dense grid 26 rays moved inside tolerance and none moved out.
+Local error rose by up to 0.02154 mm elsewhere. Integrated squared jerk
+rose 2.00% and field RMS across 48 lights rose from 1.190 to 1.202
+µrad/mm². Both rear windows kept four A+ joins through 389 stations
+and passed 270,336 additional curvature walks. The wiper control still
+failed. Unpolished nets were unchanged.
+
+Across 48 alternating warm pairs on one logical CPU with one BLAS
+thread, median rear fit time rose from 41.4 to 59.6 ms (+43.9%, 95%
+interval +30.9% to +65.0%). Median wall time for one decode, five
+exports and checks rose from 739 to 791 ms. The batch change was
+inconclusive (−2.7% to +13.9% resampling adjacent pairs together).
+
 ### Checking polish blends before computing the bounding box
 
 For an uncut blend, count curvature turns on the placed face with the
