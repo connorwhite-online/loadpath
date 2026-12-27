@@ -316,6 +316,11 @@ def test_reach_reads_the_same_on_every_design_grid():
     corners = 4 * depth * 25 * (1 - np.pi / 4)        # four 5 mm fillets left in the pocket
     expect = 4 * 30 * depth + corners
     assert abs(reads[0] - expect) < 0.12 * expect, (reads, expect)
+    # the report is the worst of the offset grids, never the one grid it may have been filled on
+    from loadpath.manufacture import REACH_SHIFTS, _reach_read
+
+    worst = max(_reach_read(s, part, s.access, 3.0, sh)[0] for sh in REACH_SHIFTS)
+    assert abs(reads[0] - worst) < 1e-9, (reads, worst)
     lo, dims, pitch = reach_grid(part, s.access, 3.0)
     assert pitch <= 5.0 / REACH_CELLS + 1e-12 and all(d > 0 for d in dims)
 

@@ -523,7 +523,10 @@ REACH_CELLS = 10          # cells across a milling tool's radius on the reach gr
 REACH_MAX_CELLS = 8_000_000
 
 
-def reach_grid(mesh, access, design_pitch: float):
+REACH_SHIFTS = (0.0, 1.0 / 3.0, 2.0 / 3.0)   # grid offsets (cells) the delivered mesh is also read on
+
+
+def reach_grid(mesh, access, design_pitch: float, shift: float = 0.0):
     """The grid tool reach and undercut are read on: (origin, dims, pitch).
 
     Reach is decided by features finer than the design cell (the crescent a
@@ -541,12 +544,36 @@ def reach_grid(mesh, access, design_pitch: float):
     if access is not None and access.tool_radius:
         pitch = min(pitch, float(access.tool_radius) / REACH_CELLS)
     span = b[1] - b[0]
-    n = np.prod(np.ceil(span / pitch) + 4)
+    n = np.prod(np.ceil(span / pitch) + 5)
     if n > REACH_MAX_CELLS:
         pitch *= (n / REACH_MAX_CELLS) ** (1.0 / 3.0)
-    lo = b[0] - 2.0 * pitch
-    dims = tuple(int(x) for x in np.ceil(span / pitch) + 4)
+    lo = b[0] - (2.0 + shift) * pitch
+    dims = tuple(int(x) for x in np.ceil(span / pitch) + 5)
     return lo, dims, pitch
+
+
+def _reach_read(study, mesh, access, design_pitch: float, shift: float):
+    """(unreachable, undercut) volumes in mm^3 read on the reach grid offset by `shift` cells."""
+    from .verify import voxelize
+
+    rlo, rdims, rp = reach_grid(mesh, access, design_pitch, shift)
+    solid, _ = voxelize(mesh, rp, box=(rlo, rlo + np.asarray(rdims) * rp))
+    bb = np.asarray(mesh.bounds, float)
+    rc = [rlo[i] + (np.arange(rdims[i]) + 0.5) * rp for i in range(3)]
+    rin = [(c > bb[0][i]) & (c < bb[1][i]) for i, c in enumerate(rc)]
+    stock = rin[0][:, None, None] & rin[1][None, :, None] & rin[2][None, None, :]
+    keep = np.zeros(rdims, bool)
+    if study.keep_out:
+        ctr = rlo + (np.indices(rdims).reshape(3, -1).T + 0.5) * rp
+        for r in study.keep_out:
+            keep |= r.shape.contains(ctr).reshape(rdims)
+        keep = ndimage.binary_dilation(keep, iterations=1)
+    hidden = machinable(solid, Access(access.kind, access.directions), rp) & ~solid & stock
+    cut = np.zeros_like(solid)
+    for c in _reach_by_direction(solid, access, rp, access.tool_radius or 0.0):
+        cut |= c
+    unreach = ~solid & ~cut & ~keep & stock
+    return float(unreach.sum() * rp ** 3), float(hidden.sum() * rp ** 3)
 
 
 def report(study, domain, mesh) -> dict:
@@ -566,6 +593,7 @@ def report(study, domain, mesh) -> dict:
         if access.kind == "milling":
             rlo, rdims, rp = reach_grid(mesh, access, domain.pitch)
             rsolid, _ = voxelize(mesh, rp, box=(rlo, rlo + np.asarray(rdims) * rp))
+            shifted = [_reach_read(study, mesh, access, domain.pitch, sh) for sh in REACH_SHIFTS[1:]]
         else:
             rlo, rdims, rp, rsolid = domain.origin, domain.dims, domain.pitch, solid
         v = rp ** 3
@@ -576,7 +604,9 @@ def report(study, domain, mesh) -> dict:
         bb = np.asarray(mesh.bounds, float)
         rc = [rlo[i] + (np.arange(rdims[i]) + 0.5) * rp for i in range(3)]
         rin = [(c > bb[0][i]) & (c < bb[1][i]) for i, c in enumerate(rc)]
-        hidden = blocked & ~rsolid & (rin[0][:, None, None] & rin[1][None, :, None] & rin[2][None, None, :])
+        hidden = blocked & ~rsolid
+        if access.kind == "milling":
+            hidden &= rin[0][:, None, None] & rin[1][None, :, None] & rin[2][None, None, :]
         keep = np.zeros(rdims, bool)
         if study.keep_out:
             ctr = rlo + (np.indices(rdims).reshape(3, -1).T + 0.5) * rp
@@ -594,6 +624,14 @@ def report(study, domain, mesh) -> dict:
         else:
             out["machining"] = machining_report(study, mesh, rsolid, access, rp, keep, rlo)
             out["machining"]["reachPitch"] = float(rp)
+            # The fill closes what one grid sees; sub-cell crescents it leaves
+            # read differently on a grid offset by a fraction of a cell. The
+            # reading is the worst of the grids, so a part is never judged
+            # on the one grid it was filled on.
+            reads = [(out["machining"]["toolUnreachableVolume"], out["access"]["undercutVolume"])] + shifted
+            out["machining"]["toolUnreachableVolume"] = float(max(r[0] for r in reads))
+            out["access"]["undercutVolume"] = float(max(r[1] for r in reads))
+            out["machining"]["reachGrids"] = len(reads)
     if pattern is not None:
         out["pattern"] = pattern.summary()
     if mx is not None:
