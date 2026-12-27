@@ -277,6 +277,52 @@ bootstrap above. First use on an open patch costs more when the batch
 walk needs compiling. With only the turn kernels uncached, the first
 roof comb report took 269 → 769 ms (median of six alternating pairs).
 
+### Counting curvature turns without storing every index
+
+The span and open-row screens count turns with the same walk that
+records their locations. Finish the walk even after crossing the limit.
+A late reversal can still require a second pass with a different starting
+point for the next leg, and a flat rest can split the two walks differently.
+For a trimmed grid, replay only the first stretch with the highest
+nonzero count to locate its middle turn. An excess still triggers the
+individual rest checks.
+
+Against `d729fcd6`, capture the calls to `_count_open_rows`,
+`_clear_span_walks` and `_walk_trimmed_rows` on the five
+[joined polish windows](RESURFACE.md#constraining-the-polish-on-individual-rays)
+and the six projected windows with both stripe options below. Replay
+the same arrays, including rejected trials. The table gives median CPU
+time for these calls over 48 alternating warm pairs on one logical CPU
+with one BLAS thread. The 95% bootstrap intervals resample adjacent
+opposite-order pairs together.
+
+| Carrera benchmark | Calls | Before → after, ms | CPU saved (95% interval) |
+|---|---:|---:|---:|
+| Joined polish, including the wiper control | 324 | 12.95 → 10.19 | 21.3% (13.0–26.9%) |
+| Six windows, 45,735 probes | 1,039 | 35.34 → 27.31 | 22.7% (19.1–26.2%) |
+| Six windows, 438,951 probes | 1,141 | 40.69 → 31.46 | 22.7% (19.3–25.2%) |
+
+Including spline evaluation, the 625 dense span checks took
+108.9 → 100.6 ms over 40 warm pairs (7.6% less, interval 1.5–17.4%).
+The 547 standard checks took 92.6 → 87.4 ms with an interval spanning
+zero. Across 48 more pairs the complete five-window polish build with
+one decode, STEP export and inspection took 754.5 → 763.6 ms wall time
+(−3.1% to +6.5%), also inconclusive. Compiling the extra specialization
+costs time. With only the turn kernels uncached, the first open roof
+comb report at grid 36 took 1.03 → 1.25 s of CPU time over six pairs.
+
+All replay decisions, fit reports and six-window control nets matched.
+The joined STEP data and zebra images were identical. All four clean
+windows retained four A+ joins at the eight densities above. On a
+separate 640 × 640 grid of cell centres per window the largest p99 was
+0.446 mm on the windshield. The hood still reached 3.011 mm locally.
+The wiper control still failed the distance check.
+
+For trims, repeat the `--regions --split-returns --trim-pinches
+--max-deviation 2.5` case below. The STEP data and full reports,
+including turn locations, matched on all 22 reopened faces at grids
+12, 36, 72 and 143. Each face retained A+.
+
 ### What OpenCascade builds, measured by this check
 
 Holes of 3 and 5 lobes (radius about 9 mm) cut in a known smooth surface

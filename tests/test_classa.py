@@ -1303,6 +1303,18 @@ def test_bracket_replay_keeps_both_rest_decisions():
     assert C._turn_walk(direct, ds[:4], 1., False) == ([1, 2, 3], False)
 
 
+def test_open_counts_keep_a_late_bracket_after_exceeding_the_limit():
+    # The first four reversals are unambiguous. Straight rests split
+    # them apart, so only the late bracket exposes a three-turn ripple.
+    k = np.array([[0., 2., 0., 2., 0., 2., 1.1, 1.2, 2.15, 1.]])
+    seg = np.ones_like(k)
+    K, ds, active = C._open_rows(k, seg, 1.)
+    assert C._count_open_rows(K, ds, active, 1., C.EXTREMA_OPEN, True) == (
+        0, [(0, False), (0, True)])
+    assert C._open_comb_peak(k, seg, 1.) == 1
+    assert C._open_comb_peak(k, seg, 1., bracket=True) == 3
+
+
 def test_trim_gaps_separate_turns_and_inflections():
     # Two ripples, a flat between teeth, and isolated hits too short to
     # grade. Markers keep their grid indices even after several gaps.
@@ -1768,6 +1780,7 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_open_comb_screen_stops_only_after_a_confirmed_excess,
          test_fit_brackets_late_turns_without_changing_the_grade_walk,
          test_bracket_replay_keeps_both_rest_decisions,
+         test_open_counts_keep_a_late_bracket_after_exceeding_the_limit,
          test_trim_gaps_separate_turns_and_inflections,
          test_trimmed_comb_peak_keeps_first_marker_and_separate_inflection_peak,
          test_open_rectangle_report_preserves_first_turn_and_inflections,

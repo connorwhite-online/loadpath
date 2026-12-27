@@ -156,6 +156,8 @@ Full rectangular comb reports are checked against individual walks on
 analytic graphs and the reopened joined Carrera windows.
 Open-grid screening counts are checked against full section walks at
 the angular threshold, across flat rests and on the same Carrera trials.
+Counting without recording turn indices is checked against full walks
+on late reversals, tied trimmed sections and reopened Carrera panels.
 The early pass for open span grids is checked against the full range
 and rest tests on reversed, unequal sections and both Carrera probe sets.
 Reusing grid basis rows on a fixed polynomial graph is checked against
@@ -1912,19 +1914,19 @@ def _count_open_rows(K, ds, active, eps, limit, bracket=False):
     revisit = []
     for r in range(len(K)):
         if active[r]:
-            turns, ambiguous = _turn_walk(K[r], ds[r], eps, False)
-            if len(turns) > limit:
+            count, ambiguous = _scan_turns(K[r], ds[r], eps, False, None)
+            if count > limit:
                 revisit.append((r, False))
             else:
-                peak = max(peak, len(turns))
+                peak = max(peak, count)
             # Both walks have exactly the same state until the first
             # confirmation that would select a different reference.
             if bracket and ambiguous:
-                other = _turns(K[r], ds[r], eps, True)
-                if len(other) > limit:
+                other, _ = _scan_turns(K[r], ds[r], eps, True, None)
+                if other > limit:
                     revisit.append((r, True))
                 else:
-                    peak = max(peak, len(other))
+                    peak = max(peak, other)
     return peak, revisit
 
 
@@ -1950,8 +1952,8 @@ def _clear_span_walks(combs, u, v, eps, limit, reverse):
                     ds[i] = speed[index] * abs(t[j+step] - t[j])
                     j += step
                 k[-1] = curvature[start + j*stride]
-                turns, ambiguous = _turn_walk(k, ds, eps, False)
-                if len(turns) > limit or (ambiguous and len(_turns(k, ds, eps, True)) > limit):
+                count, ambiguous = _scan_turns(k, ds, eps, False, None)
+                if count > limit or (ambiguous and _scan_turns(k, ds, eps, True, None)[0] > limit):
                     return False
     return True
 
@@ -1993,12 +1995,12 @@ def _walk_trimmed_rows(K, ds, eps, limit, checks_only):
                 continue
             if stop - start >= 3:
                 sections += 1
-                turns = _turns(K[r, start:stop], ds[r, start:stop-1], eps)
-                if len(turns) > limit:
+                count, _ = _scan_turns(K[r, start:stop], ds[r, start:stop-1], eps, False, None)
+                if count > limit:
                     return None  # a straight rest can split the ripple
-                if len(turns) > peak:
-                    peak = len(turns)
-                    row, left, right, marker = r, start, stop, start + turns[peak // 2]
+                if count > peak:
+                    peak = count
+                    row, left, right = r, start, stop
                 if not checks_only:
                     changes = 0
                     for i in range(start, stop-1):
@@ -2007,6 +2009,10 @@ def _walk_trimmed_rows(K, ds, eps, limit, checks_only):
                             changes += 1
                     infl = max(infl, changes)
             start = stop + 1
+    if peak:
+        # Only the first winning stretch needs a diagnostic point.
+        turns = _turns(K[row, left:right], ds[row, left:right-1], eps)
+        marker = left + turns[peak // 2]
     return sections, peak, row, left, right, marker, infl
 
 
@@ -2395,7 +2401,15 @@ def _turns(k, ds, eps, bracket=False):
 @njit(cache=True)
 def _turn_walk(k, ds, eps, bracket):
     """Return the turn indices and whether a bracket could change the walk."""
-    out = []
+    out = [i for i in range(0)]  # give Numba the index type before passing the list
+    _, ambiguous = _scan_turns(k, ds, eps, bracket, out)
+    return out, ambiguous
+
+
+@njit(cache=True)
+def _scan_turns(k, ds, eps, bracket, out):
+    """Count turns, recording indices only for diagnostics and rest checks."""
+    count = 0
     ambiguous = False
     direction = 0
     ref_k, ref_s, ref_i = k[0], 0.0, 0
@@ -2412,7 +2426,9 @@ def _turn_walk(k, ds, eps, bracket):
         if (k[i] - ref_k) * direction > 0:
             ref_k, ref_s, ref_i = k[i], s, i
         elif abs(k[i] - ref_k) * max(s - ref_s, 1e-12) >= eps:
-            out.append(ref_i)
+            count += 1
+            if out is not None:
+                out.append(ref_i)
             direction = -direction
             # The distance factor can confirm a reversal just after
             # curvature has already turned back. In a second fitting
@@ -2424,7 +2440,7 @@ def _turn_walk(k, ds, eps, bracket):
                     ref_k, ref_s, ref_i = k[i-1], previous_s, i-1
                     continue
             ref_k, ref_s, ref_i = k[i], s, i
-    return out, ambiguous
+    return count, ambiguous
 
 
 def _turns_closed(k, ds, eps):
