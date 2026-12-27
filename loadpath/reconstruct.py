@@ -495,7 +495,7 @@ def _member_room(sdfs: "_GridSDF", design, preserve, keep_out, r: float, step: f
 
 
 def _fill_unmachinable(part, study, domain, envelope):
-    """Fill the void a milled part's cutter cannot reach, on the design grid.
+    """Fill the void a milled part's cutter cannot reach, on the reach grid.
 
     The optimizer's field honours milling access, but meshing (upsampling,
     smoothing, the flush trims) moves the surface by a fraction of a cell,
@@ -504,19 +504,23 @@ def _fill_unmachinable(part, study, domain, envelope):
     out with 760 mm^3 unreachable (limit ~100), most of it along its bottom
     edges. Filling those cells (the morphological closing the cutter itself
     would leave) makes the delivered part machinable as measured by
-    `manufacture.report`, which voxelizes the same grid. Returns (part,
+    `manufacture.report`, which reads on the same grid. Returns (part,
     filled volume in mm^3); only ever adds material, inside the design space.
     """
     import manifold3d as m3d
 
-    from .manufacture import _reach_by_direction
+    from .manufacture import _reach_by_direction, reach_grid
     from .verify import voxelize
 
     acc = study.access
-    pitch = float(domain.pitch)
-    lo = np.asarray(domain.origin, float)
-    hi = lo + np.asarray(domain.dims) * pitch
     mesh = trimesh_from_manifold(part)
+    # on the reach grid, the one `manufacture.report` reads on: filling on
+    # the (coarser) design grid closed the cells that grid saw and left the
+    # sub-cell crescents and slivers, which the same plate read as 1000
+    # mm^3 on any other grid
+    lo, dims, pitch = reach_grid(mesh, acc, float(domain.pitch))
+    lo = np.asarray(lo, float)
+    hi = lo + np.asarray(dims) * pitch
     solid, _ = voxelize(mesh, pitch, box=(lo, hi))
     cut = np.zeros_like(solid)
     for c in _reach_by_direction(solid, acc, pitch, acc.tool_radius or 0.0):
@@ -528,15 +532,17 @@ def _fill_unmachinable(part, study, domain, envelope):
     fill = ~solid & ~cut & stock
     if not fill.any():
         return part, 0.0
-    pts = np.stack(np.meshgrid(*ctr, indexing="ij"), -1).reshape(-1, 3)
-    inside = np.zeros(solid.size, bool)
+    idx = np.argwhere(fill)
+    pts = lo + (idx + 0.5) * pitch
+    inside = np.zeros(len(pts), bool)
     for sh in study.design_space:
         inside |= sh.contains(pts)
-    fill &= inside.reshape(solid.shape)
+    fill[tuple(idx[~inside].T)] = False
     if study.keep_out:
         keep = np.zeros(solid.size, bool)
+        allpts = np.stack(np.meshgrid(*ctr, indexing="ij"), -1).reshape(-1, 3)
         for r in study.keep_out:
-            keep |= r.shape.contains(pts)
+            keep |= r.shape.contains(allpts)
         fill &= ~ndimage.binary_dilation(keep.reshape(solid.shape), iterations=1)
     n = int(fill.sum())
     if n == 0:

@@ -519,9 +519,40 @@ def member_thickness(solid: np.ndarray, preserved: np.ndarray, pitch: float) -> 
 
 # --- report ---------------------------------------------------------------
 
+REACH_CELLS = 10          # cells across a milling tool's radius on the reach grid
+REACH_MAX_CELLS = 8_000_000
+
+
+def reach_grid(mesh, access, design_pitch: float):
+    """The grid tool reach and undercut are read on: (origin, dims, pitch).
+
+    Reach is decided by features finer than the design cell (the crescent a
+    10 mm cutter leaves in a 1 mm concave ripple, a 1 mm gap beside a
+    wall), so on the design grid it is aliased: one delivered plate read
+    5 mm^3 unreachable on the grid the run filled it on and 900 to 1570
+    mm^3 on every other (converged value, at 0.25 to 0.5 mm: 950 to 1000).
+    Every caller (the run's check, `loadpath verify`, the scorer, the fill
+    in reconstruct) reads on this grid, which depends only on the mesh's
+    bounds and the tool, so they agree. The pitch is a tenth of the tool
+    radius (never coarser than the design cell), coarsened only to stay
+    under REACH_MAX_CELLS."""
+    b = np.asarray(mesh.bounds, float)
+    pitch = float(design_pitch)
+    if access is not None and access.tool_radius:
+        pitch = min(pitch, float(access.tool_radius) / REACH_CELLS)
+    span = b[1] - b[0]
+    n = np.prod(np.ceil(span / pitch) + 4)
+    if n > REACH_MAX_CELLS:
+        pitch *= (n / REACH_MAX_CELLS) ** (1.0 / 3.0)
+    lo = b[0] - 2.0 * pitch
+    dims = tuple(int(x) for x in np.ceil(span / pitch) + 4)
+    return lo, dims, pitch
+
+
 def report(study, domain, mesh) -> dict:
     """What the delivered mesh does against the study's manufacturing
-    constraints, measured on its voxelization at the design grid."""
+    constraints. Milling reach and undercut are read on the reach grid
+    (`reach_grid`); member thickness on the design grid."""
     from .verify import voxelize
 
     out = {}
@@ -531,16 +562,26 @@ def report(study, domain, mesh) -> dict:
     lo = domain.origin
     hi = lo + np.asarray(domain.dims) * domain.pitch
     solid, _ = voxelize(mesh, domain.pitch, box=(lo, hi))
-    v = domain.pitch ** 3
     if access is not None:
+        if access.kind == "milling":
+            rlo, rdims, rp = reach_grid(mesh, access, domain.pitch)
+            rsolid, _ = voxelize(mesh, rp, box=(rlo, rlo + np.asarray(rdims) * rp))
+        else:
+            rlo, rdims, rp, rsolid = domain.origin, domain.dims, domain.pitch, solid
+        v = rp ** 3
         rough = Access(access.kind, access.directions)   # exact access, no cutter radius or floors
-        blocked = machinable(solid, rough, domain.pitch)
-        hidden = blocked & ~solid
-        keep = np.zeros(domain.dims, bool)
+        blocked = machinable(rsolid, rough, rp)
+        # (only inside the part's bounding box: the grid's margin under the
+        # part's bottom face is air no cutter was ever meant to reach)
+        bb = np.asarray(mesh.bounds, float)
+        rc = [rlo[i] + (np.arange(rdims[i]) + 0.5) * rp for i in range(3)]
+        rin = [(c > bb[0][i]) & (c < bb[1][i]) for i, c in enumerate(rc)]
+        hidden = blocked & ~rsolid & (rin[0][:, None, None] & rin[1][None, :, None] & rin[2][None, None, :])
+        keep = np.zeros(rdims, bool)
         if study.keep_out:
-            ctr = (domain.origin + (np.indices(domain.dims).reshape(3, -1).T + 0.5) * domain.pitch)
+            ctr = rlo + (np.indices(rdims).reshape(3, -1).T + 0.5) * rp
             for r in study.keep_out:
-                keep |= r.shape.contains(ctr).reshape(domain.dims)
+                keep |= r.shape.contains(ctr).reshape(rdims)
             # the cells its surface cuts through are its shadow too
             keep = ndimage.binary_dilation(keep, iterations=1)
         out["access"] = access.summary() | {
@@ -551,7 +592,8 @@ def report(study, domain, mesh) -> dict:
             out["draft"] = draft_report(study, mesh, access, domain.pitch,
                                         center=lo + 0.5 * np.asarray(domain.dims) * domain.pitch)
         else:
-            out["machining"] = machining_report(study, mesh, solid, access, domain.pitch, keep, domain.origin)
+            out["machining"] = machining_report(study, mesh, rsolid, access, rp, keep, rlo)
+            out["machining"]["reachPitch"] = float(rp)
     if pattern is not None:
         out["pattern"] = pattern.summary()
     if mx is not None:

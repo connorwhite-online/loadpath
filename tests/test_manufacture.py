@@ -288,6 +288,38 @@ def test_unmachinable_voids_filled_on_delivery():
     assert len(out.decompose()) == 1 and mesh.is_watertight
     assert mesh.volume <= 30 * 20 * 10 + 1e-6
 
+def test_reach_reads_the_same_on_every_design_grid():
+    """Tool reach is decided by features finer than the design cell, so it
+    is read on a grid set by the tool and the part's bounds (reach_grid),
+    never the design pitch: the same mesh reads the same whatever grid the
+    run, `verify` or the scorer chose. The same plate read 5 mm^3 on the
+    grid the run had filled it on and 900 to 1570 on others. Checked on a
+    part with known leftovers: a 4 mm slot a 10 mm cutter cannot enter
+    (4 x 30 x 7.5 mm) and a pocket with square corners (r^2(1 - pi/4) a corner and mm of depth)."""
+    import trimesh
+
+    from loadpath.manufacture import REACH_CELLS, report, reach_grid
+
+    s = study_from_dict({**BEAM, "designSpace": {"type": "box", "min": [0, 0, 0], "max": [60, 40, 15]},
+                         "supports": [{"shape": {"type": "box", "min": [-1, -1, -1], "max": [0.01, 41, 16]}}],
+                         "loads": [{"shape": {"type": "box", "min": [59, -1, -1], "max": [61, 41, 16]},
+                                    "force": [0, 0, -100]}],
+                         "milling": {"axes": 3, "directions": ["+z"], "toolDiameter": 10}})
+    block = trimesh.creation.box(extents=[60, 40, 15]); block.apply_translation([30, 20, 7.5])
+    slot = trimesh.creation.box(extents=[4, 30, 10]); slot.apply_translation([10, 20, 12.5 + 0.01])
+    pocket = trimesh.creation.box(extents=[30, 30, 10]); pocket.apply_translation([40, 20, 12.5 + 0.01])
+    part = block.difference(slot).difference(pocket)
+    reads = [report(s, build_domain(s, pitch=p), part)["machining"]["toolUnreachableVolume"]
+             for p in (3.0, 1.7, 1.1)]
+    assert max(reads) - min(reads) < 1e-9, reads
+    depth = 7.5                                       # both cuts open 7.5 mm below the top face
+    corners = 4 * depth * 25 * (1 - np.pi / 4)        # four 5 mm fillets left in the pocket
+    expect = 4 * 30 * depth + corners
+    assert abs(reads[0] - expect) < 0.12 * expect, (reads, expect)
+    lo, dims, pitch = reach_grid(part, s.access, 3.0)
+    assert pitch <= 5.0 / REACH_CELLS + 1e-12 and all(d > 0 for d in dims)
+
+
 TESTS = [
     test_access_filter_gradient,
     test_machinable_access_tool_and_floors,
@@ -301,6 +333,7 @@ TESTS = [
     test_draft_applied_on_delivery,
     test_machining_report_reach_and_time,
     test_unmachinable_voids_filled_on_delivery,
+    test_reach_reads_the_same_on_every_design_grid,
 ]
 
 
