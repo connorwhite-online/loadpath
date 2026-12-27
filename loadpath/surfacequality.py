@@ -43,6 +43,8 @@ catch a phantom ridge or a lump before anyone looks:
   `ZebraScan` keeps one light fixed while changing stripe density
   and phase. Checked cached angles against fresh scans of those six
   faces and a rational saddle, including interleaved sweeps.
+  Compared repeated stills with fresh scans at arbitrary phases on
+  those panels and on both sides of every gray-level transition.
   `zebra_image` / `curvature_image` and `quality_sheet` on a mesh, from
   any camera (raster.Camera). Reflections checked on a flat mirror, a
   crease and overlapping panels. Local spline normals checked against full
@@ -1147,6 +1149,8 @@ class ZebraScan:
 
     Use the same geometry and sampling options as zebra_scan. Cache
     one float64 reflection angle per subpixel in the requested rectangle.
+    At a repeated density, stills can also cache one uint16 phase
+    index per subpixel until the density changes.
     Rebuild the scan if the surface, light direction or sampling changes.
     For a single sweep, zebra_scan_sweep avoids retaining these angles
     alongside the scaled phases.
@@ -1160,11 +1164,25 @@ class ZebraScan:
         # Keep signed angles before scaling or wrapping. A fractional
         # stripe count can distinguish opposite sides of the atan2 cut.
         self._angles = [(cols, _stripe_angles(rays, light)) for cols, rays in blocks]
+        self._still = None
 
     def image(self, stripes=14, *, phase=0.):
         """Return an independent grayscale image at a phase in radians."""
         phase = _stripe_phase(phase)
         _check_scan_stripes(stripes)
+        # Like ZebraView, index only a repeated density. Keep the original
+        # angles for transitions and allocate scratch per request.
+        key = (type(stripes), stripes)
+        last = self._still
+        if last is not None and last[0] == key:
+            indexed = last[1]
+            if indexed is None:
+                indexed = _scan_patterns(self._angles, stripes)
+                self._still = key, indexed
+            patterns, size = indexed
+            return _scan_frame(patterns, self._shape, self._area, phase, _scan_scratch(size), stripes)
+
+        self._still = key, None
         image = _scan_buffer(self._shape, self._area)
         for cols, angles in self._angles:
             _scan_samples(image, cols, _scan_shades(angles, stripes, phase))
@@ -1178,43 +1196,55 @@ class ZebraScan:
         return _scan_period(phases, self._shape, self._area, frames)
 
 
-def _scan_period(phases, shape, area, frames):
+def _scan_patterns(strips, stripes=None, *, index=True):
     patterns = []
-    size = samples = 0
-    for cols, pattern in phases:
-        bins = _scan_bins(pattern) if frames > 1 else None
-        patterns.append((cols, pattern, bins))
+    size = 0
+    for cols, source in strips:
+        bins = None
+        if index and source.size >= _SCAN_MIN_SAMPLES:
+            bins = _scan_bins(source if stripes is None else stripes * source)
+        patterns.append((cols, source, bins))
         if bins is not None:
             size = max(size, bins.size)
-            samples += bins.size
+    return patterns, size
 
+
+def _scan_scratch(size, samples=0):
     # On the Carrera scans a cold lookup cost about 0.4 s and saved
-    # 1–2 ns per indexed sample. Avoid starting Numba for a short sweep.
+    # 1–2 ns per indexed sample. Only a long sweep starts compilation.
     lookup = _sweep_kernels()[0] if size else None
-    if lookup is not None and not lookup.signatures and samples * int(frames) < 400_000_000:
-        lookup = None
-    # Reuse one strip's scratch across offsets and frames. The scan copies
-    # or adds each strip to its own image before the next lookup.
-    if lookup is not None:
-        values = np.empty(size, np.uint8)
-        indices = np.empty(size, np.intp)
+    if lookup is None or (not lookup.signatures and samples < 400_000_000):
+        return None
+    return lookup, np.empty(size, np.uint8), np.empty(size, np.intp)
 
-    def render(phase):
-        image = _scan_buffer(shape, area)
-        shift = _stripe_shift(phase)
-        for cols, pattern, bins in patterns:
-            if bins is None:
-                gray = _scan_gray(pattern + phase)
-            elif lookup is None:
-                gray = _scan_lookup(pattern, bins + shift, phase)
-            else:
-                gray = values[:bins.size]
-                count = lookup(bins, shift, _stripe_table(), gray, indices)
-                gray = _scan_transitions(pattern, gray, indices[:count], phase)
-            _scan_samples(image, cols, gray)
-        return _scan_finish(image, area)
 
-    return (render(2 * np.pi * i / frames) for i in range(frames))
+def _scan_frame(patterns, shape, area, phase, scratch, stripes=None):
+    # A sweep owns scaled phases. A snapshot keeps unscaled angles and
+    # only multiplies the samples that need exact shading.
+    image = _scan_buffer(shape, area)
+    # A normalized float16 phase can round to the float16 value of
+    # 2π. Wrap in double precision to keep the still's actual offset.
+    shift = _stripe_shift(float(phase))
+    for cols, source, bins in patterns:
+        if bins is None:
+            gray = _scan_shades(source, stripes, phase)
+        elif scratch is None:
+            gray = _scan_lookup(source, bins + shift, phase, stripes)
+        else:
+            lookup, values, indices = scratch
+            gray = values[:bins.size]
+            count = lookup(bins, shift, _stripe_table(), gray, indices)
+            gray = _scan_transitions(source, gray, indices[:count], phase, stripes)
+        _scan_samples(image, cols, gray)
+    return _scan_finish(image, area)
+
+
+def _scan_period(phases, shape, area, frames):
+    patterns, size = _scan_patterns(phases, index=frames > 1)
+    samples = sum(bins.size for _, _, bins in patterns if bins is not None)
+    scratch = _scan_scratch(size, samples * int(frames))
+    return (_scan_frame(patterns, shape, area, 2 * np.pi * i / frames, scratch)
+            for i in range(frames))
 
 
 def _check_zebra_sampling(supersample, sample_pattern):
@@ -1396,12 +1426,15 @@ def _scan_direct(values):
     return values.astype(np.uint8)
 
 
+# The warm lookup broke even near 2k samples on the Carrera scan.
+_SCAN_MIN_SAMPLES = 4096
+
+
 def _scan_bins(values):
     """Round phases within signed range, then wrap to one revolution."""
-    # The warm lookup broke even near 2k samples on the Carrera scan.
     # Keep short strips and uniform mirrors on the direct path.
     limit = np.iinfo(np.int32).max / _PHASE_SCALE
-    if (values.size < 4096 or values.dtype != np.float64
+    if (values.size < _SCAN_MIN_SAMPLES or values.dtype != np.float64
             or not (-limit < values.min() < values.max() < limit)):
         return None
 
@@ -1420,19 +1453,23 @@ def _scan_gray(values):
     return _scan_lookup(values, bins, 0.)
 
 
-def _scan_lookup(pattern, bins, phase):
+def _scan_lookup(pattern, bins, phase, stripes=None):
     # uint16 addition already wrapped the indices into the table.
     gray = _stripe_table().take(bins, mode="clip")
-    return _scan_transitions(pattern, gray, np.flatnonzero(gray == 0), phase)
+    return _scan_transitions(pattern, gray, np.flatnonzero(gray == 0), phase, stripes)
 
 
-def _scan_transitions(pattern, gray, uncertain, phase):
+def _scan_transitions(pattern, gray, uncertain, phase, stripes=None):
     # The RGB renderer rounds differently. Recompute ambiguous scan bytes
     # at their original phases before accumulating subpixel samples.
-    if uncertain.size == pattern.size:
-        return _scan_direct(pattern + phase)
-    if uncertain.size:
-        gray[uncertain] = _scan_direct(pattern[uncertain] + phase)
+    if not uncertain.size:
+        return gray
+    full = uncertain.size == pattern.size
+    source = pattern if full else pattern[uncertain]
+    values = _scan_values(source, stripes, phase)
+    if full:
+        return _scan_direct(values)
+    gray[uncertain] = _scan_direct(values)
     return gray
 
 
@@ -1441,10 +1478,16 @@ def _scan_strip(image, cols, rays, light, stripes, phase=0.):
 
 
 def _scan_shades(angles, stripes, phase):
+    return _scan_gray(_scan_values(angles, stripes, phase))
+
+
+def _scan_values(angles, stripes, phase):
+    if stripes is None:
+        return angles + phase  # Already scaled by the sweep.
     values = stripes * angles
     if phase:
         values += phase
-    return _scan_gray(values)
+    return values
 
 
 def _scan_samples(image, cols, gray):

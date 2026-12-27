@@ -339,7 +339,7 @@ def test_zebra_scan_snapshot_keeps_unscaled_angles_and_validates_each_request():
     panel = _Panel([[[x, y, 0.] for y in (0., 1.)] for x in (0., 1.)], 1, 1)
     with patch.object(Q, "_stripe_angles", return_value=angles.copy()):
         scan = Q.ZebraScan(panel, 80, 64, 0.)
-    for n in (density, 1., 1e9, density):
+    for n in (density, density, 1., 1e9, 1e9, density):
         value = 140 + 100*np.tanh(6*np.sin(n*angles + phase))
         np.testing.assert_array_equal(scan.image(n, phase=phase), value.astype(np.uint8).reshape(80, 64).T[::-1])
     for bad in (0., -1., np.inf, np.nan):
@@ -351,6 +351,39 @@ def test_zebra_scan_snapshot_keeps_unscaled_angles_and_validates_each_request():
         scan.image(phase=np.nan)
     with np.testing.assert_raises_regex(ValueError, "frames"):
         scan.sweep(0)
+
+
+def test_zebra_scan_snapshot_reuses_indices_across_arbitrary_phase_changes():
+    from unittest.mock import Mock, patch
+    from loadpath import surfacing
+
+    u, v = np.mgrid[:3, :2]
+    panel = _Panel(np.stack((u, v, .25*u*(v-.5)), axis=2), 2, 1,
+                   weights=[[1., 1.], [2., 2.], [3., 3.]])
+    # Two full strips and a one-column tail per offset. Check a negative
+    # phase that can round to a whole turn in half precision.
+    args = panel, 129, 64
+    opts = dict(supersample=2, sample_pattern="rotated")
+    phases = (.31, np.float16(-.0001), 17., -.63)
+    densities = [10.5, 90., 10.5]
+    with patch.object(surfacing, "_BASIS_CACHE_MAX_ENTRY", 64*3*64*8):
+        with patch.object(Q, "_scan_bins", return_value=None):
+            expected = [[Q.zebra_scan(*args, [35.], d, phase=p, **opts)[0]
+                         for p in phases] for d in densities]
+        list(Q._sweep_grays(np.linspace(-1., 1., Q._STRIPE_BINS), 2))
+        cold = Mock(signatures=[], side_effect=AssertionError)
+        for kernels in ((cold, None), (None, None), Q._sweep_kernels()):
+            scan = Q.ZebraScan(*args, 35., **opts)
+            with patch.object(Q, "_sweep_kernels", return_value=kernels), \
+                    patch.object(Q, "_scan_bins", wraps=Q._scan_bins) as index:
+                for d, images in zip(densities, expected):
+                    index.reset_mock()
+                    for p, image in zip(phases, images):
+                        actual = scan.image(d, phase=p)
+                        np.testing.assert_array_equal(actual, image)
+                        actual.fill(0)
+                    # First still, then one index build shared by later stills.
+                    assert sum(call.args[0].size == 64*64 for call in index.call_args_list) == 2*2*4
 
 
 def test_zebra_scan_sweep_reveals_a_tilt_inside_a_dark_band():

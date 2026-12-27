@@ -5135,6 +5135,22 @@ changing the surface, light direction, crop or sampling. Each active
 sweep also keeps its own scaled phases and optional indices. For one
 period at one density, `zebra_scan_sweep` saves the snapshot storage.
 
+When you move the stripes back and forth at a fixed density,
+`scan.image` now indexes the angles on the second request. Further
+phase changes reuse the index until the density changes. This costs
+two extra bytes per indexed subpixel. Samples near a gray-level
+transition still use the original angles. A still can use an already
+compiled lookup without starting compilation.
+
+On six reopened Carrera `balancedRim` panels, 16 arbitrary phase
+requests at 35° and 90 stripes took 15.40 → 8.79 ms per face with a
+warm lookup and 15.58 → 11.69 ms with NumPy, compared with `7c71f112`.
+These are median CPU times from 16 alternating pairs per face on one
+logical CPU at 320 × 192 with four rotated samples per pixel. The
+timings include building the 480 KiB index and exclude creating the
+snapshot. All pixels matched. Alternating the density on every call
+showed no clear speed change.
+
 Scan sweeps share the RGB renderer's compiled loop for shifting indices,
 looking up shades and finding uncertain samples. These samples still use
 the scan's own rounding before averaging. One strip of scratch space
