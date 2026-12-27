@@ -2578,6 +2578,31 @@ def test_basis_quintic_matches_full_recurrence_on_both_sides_of_knots():
                 np.testing.assert_array_equal(S.basis(n, 5, False, repeated, d), np.repeat(expected, 5, axis=0))
 
 
+def test_explicit_quintic_rows_match_full_jet_at_repeated_seams():
+    from unittest.mock import patch
+
+    edges = np.array([0., .17, .53, .81, 1.])
+    knots = np.repeat(edges, [6, 2, 5, 1, 6])
+    t = np.r_[np.nextafter(edges, -np.inf), edges, np.nextafter(edges, np.inf), .9, .2]
+    x = np.clip(t, 0., 1.)
+    expected = S._coxdeboor(knots, 5, x, 5, through=True)
+    with np.errstate(under="ignore"), patch.object(S, "_coxdeboor", wraps=S._coxdeboor) as full:
+        jet = S._open_basis(knots, 5, x, 5, through=True)
+        for d, block in enumerate(expected):
+            np.testing.assert_array_equal(jet[d], block)
+            np.testing.assert_array_equal(S._axis_basis(knots, 5, False, t, d), block)
+        if hasattr(S._quintic_basis_kernel(), "py_func"):
+            full.assert_not_called()
+
+    # An inactive span can still overflow its reciprocal. Keep NumPy's
+    # behaviour on such knots and under strict underflow handling.
+    tiny = np.r_[np.zeros(6), np.finfo(float).smallest_subnormal, np.ones(6)]
+    with np.errstate(over="raise"), np.testing.assert_raises(FloatingPointError):
+        S._axis_basis(tiny, 5, False, [.5])
+    with np.errstate(under="raise"), np.testing.assert_raises(FloatingPointError):
+        S._axis_basis(knots, 5, False, [1.e-100])
+
+
 def test_basis_matches_opencascade():
     """The fast clamped basis is the one OpenCascade evaluates, values and slopes."""
     t = np.linspace(0, 1, 41)

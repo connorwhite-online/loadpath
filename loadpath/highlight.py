@@ -27,6 +27,8 @@ on oblique jets and the six windows, including both slope steps.
 Sharing the initial mixed residual was checked against fresh evaluations
 on unequal grids and the fitted nets and STEP bounds on all six windows.
 Whole-grid refinement assumes a rectangular height scan across C3 seams.
+Local derivative rows were checked against the full recurrence on
+unequal spans, repeated seams and the six Carrera networks.
 Checked against independent reflection samples on the reopened Carrera
 networks and a synthetic scan with unequal spans. Its weighted stripe
 Jacobian was checked against complex steps with frozen light weights.
@@ -199,10 +201,9 @@ def _axes(poles, lengths, axes, transforms, knots=None):
         if knots is None:
             values = [S.basis(n, 5, False, t, i) / length**i for i in range(4)]
         else:
-            # One open-axis recurrence supplies all four orders, including
-            # right derivatives at a repeated seam and the closed last span.
+            # Take right derivatives at a repeated seam and close the last span.
             t = np.clip(np.atleast_1d(np.asarray(t, float)), 0, 1)
-            jet = S._coxdeboor(knots[axis], 5, t, 3, through=True)
+            jet = S._open_basis(knots[axis], 5, t, 3, through=True)
             values = [B / length**i for i, B in enumerate(jet)]
         if transforms is not None:
             values = [B @ transforms[axis] for B in values]

@@ -23,6 +23,8 @@ does:
   clamped ends and repeated knots, and on the same C3 searches.
   Polynomial fairness matrices checked against separate sparse products
   on repeated and periodic knots and the joined Carrera windows.
+  Local quintic rows on explicit knots checked against the full recurrence
+  at repeated seams, on the joined panels and on six Carrera networks.
 - `spline` / `fit_curve`: a curve through or near points (open or closed),
   C2 everywhere;
 - `fit_surface`: one B-spline surface through a grid of points, least
@@ -226,7 +228,7 @@ def _axis_basis(knots, degree, periodic, t, deriv=0):
         raise ValueError("derivative orders must be nonnegative integers")
     if periodic:
         return basis(len(knots) - 2 * degree - 1, degree, True, t, deriv)
-    return _coxdeboor(knots, degree, np.clip(t, 0, 1), deriv)
+    return _open_basis(knots, degree, np.clip(t, 0, 1), deriv)
 
 
 def _quadrature(breaks, order):
@@ -302,6 +304,33 @@ def _quintic_basis_kernel():
     return fill
 
 
+def _resolved_quintic(T):
+    # The local recurrence needs six clamped knots at both ends. Very
+    # short spans can overflow even an inactive term in the full table.
+    # Keep its floating-point behaviour below one ulp of the unit domain.
+    if not (isinstance(T, np.ndarray) and T.ndim == 1 and T.dtype == np.float64
+            and len(T) >= 12 and T[0] == T[5] == 0 < T[6] and T[-7] < 1 == T[-6] == T[-1]):
+        return False
+    widths = np.diff(T)
+    return np.all((widths == 0) | (widths >= np.finfo(float).eps))
+
+
+def _open_basis(T, degree, x, deriv, *, through=False, uniform=False):
+    """Open basis at clipped parameters, optionally including lower orders."""
+    if (degree == 5 and x.ndim == 1 and np.isfinite(x).all()
+            and isinstance(deriv, (int, np.integer)) and 0 <= deriv <= degree
+            and np.geterr()["under"] == "ignore" and (uniform or _resolved_quintic(T))
+            and hasattr(_quintic_basis_kernel(), "py_func")):
+        # Only six columns per row can contribute, even for a much wider net.
+        def rows(order):
+            B = np.zeros((len(x), len(T) - 6))
+            _quintic_basis_kernel()(T, x, order, B)
+            return B
+
+        return [rows(i) for i in range(deriv + 1)] if through else rows(int(deriv))
+    return _coxdeboor(T, degree, x, deriv, through=through)
+
+
 def basis(n, degree, periodic, t, deriv=0):
     """(len(t), n) matrix: row a holds every pole's weight at parameter t[a]
     (deriv k: the weights of the k-th derivative). The same numbers
@@ -325,16 +354,7 @@ def basis(n, degree, periodic, t, deriv=0):
         for i in range(n + degree):
             B[:, i % n] += N[:, i]
     else:
-        x = np.clip(t, 0.0, 1.0)
-        # The panel search visits many distinct parameters. Only six
-        # columns per row can contribute, even for a much wider net.
-        if (degree == 5 and x.ndim == 1 and np.isfinite(x).all()
-                and isinstance(deriv, (int, np.integer)) and 0 <= deriv <= degree
-                and np.geterr()["under"] == "ignore" and hasattr(_quintic_basis_kernel(), "py_func")):
-            B = np.zeros((len(x), n))
-            _quintic_basis_kernel()(T, x, int(deriv), B)
-        else:
-            B = _coxdeboor(T, degree, x, deriv)[:, :n]
+        B = _open_basis(T, degree, np.clip(t, 0., 1.), deriv, uniform=True)
     # only the fitting's own parameter sets are worth keeping (the same few
     # evaluated every iteration); an evaluation at a field's query points is
     # new every call and large (95k points x the poles: 70 MB), and 256 of

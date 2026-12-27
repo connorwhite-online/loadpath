@@ -2677,6 +2677,47 @@ The STEP data and all 77 faired fits were unchanged. The 163 open
 faces have no graded joins. The 24 Carrera and eight synthetic
 joins on separate fixtures retained A+.
 
+### Evaluating quintics at repeated seams
+
+Use the same six active columns for explicit clamped knot vectors,
+including the first three derivatives used to refine reflections.
+Take the span to the right of an interior knot and the last span at
+the endpoint. Keep the full recurrence for nonzero spans shorter
+than one ulp at 1, where even an inactive reciprocal can overflow,
+and when NumPy must report underflow.
+
+Against `19d56f52`, replay the explicit quintic calls to `_axis_basis`
+and `highlight._axes` from the [joined polish](RESURFACE.md#constraining-the-polish-on-individual-rays)
+and [projected network](#checking-curvature-across-short-knot-spans)
+fits, including rejected trials. All 1,081 returned tables matched
+byte for byte. Times are medians of 48 alternating warm pairs on one
+logical CPU with one BLAS thread. The 95% bootstrap intervals resample
+adjacent opposite-order pairs together.
+
+| Carrera benchmark | Calls | CPU time, ms | CPU saved (95% interval) |
+|---|---:|---:|---:|
+| Five joined windows | 58 | 7.03 → 1.15 | 83.7% (82.1–84.6%) |
+| Six windows, 45,735 probes | 81 | 20.85 → 4.66 | 77.6% (76.0–79.2%) |
+| Six windows, 438,951 probes | 74 | 21.28 → 5.01 | 76.5% (74.9–78.7%) |
+
+One GLB decode, five joined exports and inspection took 675.8 →
+680.2 ms wall time over 48 pairs (95% interval −4.0% to +5.3%).
+Over 12 warm pairs, six network fits including patch extraction took
+1,648 → 1,669 ms CPU on 45,735 probes and 2,925 → 3,093 ms on
+438,951. Neither full-fit change was conclusive (95% intervals
+−7.7% to +7.2% and −7.7% to +20.2%).
+
+With Numba initialized and the quintic kernel uncached, evaluating
+the second derivative at 49 parameters for the first time took
+0.27 → 230 ms CPU over six pairs. A uniform quintic call can warm
+the same kernel.
+
+The STEP data and zebra images matched before and after. All 16
+internal joins on the four clean windows retained A+ through 389
+stations. The highest passing p99 on 768² independent cell centres
+was 0.444 mm on the windshield. The hood still peaked at 3.030 mm
+and the wiper control failed with 14.855 mm p99.
+
 ### Balancing a single span after a failed slope fit
 
 When the earlier fits fail, reuse the position fit on the 7 × 7
