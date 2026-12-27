@@ -27,10 +27,13 @@ GRID = {0: 1.0, 1: 0.85, 2: 1.15}     # scatter by grid (maxElements x factor), 
 def study_for(part: str, arm: str, seed: int = 0) -> dict:
     d = json.load(open(os.path.join(CASES, part + ".json")))
     d.pop("expect", None)
-    base, _, extra = arm.partition("-it")     # "constrained-it300": the same arm with maxIterations 300
+    base, *mods = arm.split("-")     # "constrained-it300", "constrained-vf0.3" (start fraction), or both
     d.setdefault("goal", {})["method"] = base
-    if extra:
-        d["maxIterations"] = int(extra)
+    for m in mods:
+        if m.startswith("it"):
+            d["maxIterations"] = int(m[2:])
+        elif m.startswith("vf"):
+            d["goal"]["volumeFraction"] = float(m[2:])     # the fraction the compliance start design is made at
     if seed in GRID and GRID[seed] != 1.0 and (d.get("resolution") or {}).get("maxElements"):
         d["resolution"]["maxElements"] = int(d["resolution"]["maxElements"] * GRID[seed])
     return d

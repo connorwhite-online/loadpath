@@ -268,3 +268,23 @@ layout, not the objective, drives the hook (next test).
 - So "stiffness-first is a good starting point for a strong shape" is right for most of these parts. Its failure mode
   (the search overshoots the target with a cliff in safety factor, bracket) is real and `auto` already catches it.
 Not tested: more parts, other materials/loads (fatigue, impact), a different search schedule.
+
+## Round 4: does the starting layout decide the end? (committed 2026-12-27 before any run)
+
+Belief: "once the optimizer converges, the shape is near the best one." Test on the two parts where the arms disagree
+most, the hook (stiffness first 32 g, strength first 53-62 g) and the bracket (30 g strength first, 39-44 g stiffness
+first). The constrained optimizer starts from a compliance-optimal design made at `goal.volumeFraction` (study._coarse_start);
+changing that fraction changes the starting layout and nothing else (the limits, the stress target and the mass objective
+are the same). Arms `constrained-vf<f>`. Starts: bracket f in {0.05, 0.10, 0.15 (its default), 0.30, 0.45}, hook
+f in {0.06, 0.12, 0.20 (its default), 0.30, 0.45}. Scatter: the default start on three grids (x1, x0.85, x1.15, seeds 0-2),
+so a layout effect is the spread across starts beyond the spread across grids. New main, one run at a time,
+LOADPATH_TET_PREFETCH=0; bracket first (about 8 min a run), hook second (about 1 h a run).
+
+Predictions:
+- Hook: layout matters. Final mass spread across starts exceeds 30% and exceeds twice the grid spread; at least one start
+  lands within 15% of the stiffness search's 32 g. If all starts land within the grid spread of 53-62 g, the belief
+  (converged = near best, objective rules) is right for the hook and the search's 32 g is from something else (the
+  polish or the warm-start chain), which this test does not isolate.
+- Bracket: the optimizer converges to the same mass from every start (spread within the grid spread, <= 8%): the
+  belief is right for the bracket.
+- Overall: the belief "the final shape is mostly set by the objective" holds on the bracket and fails on the hook.
