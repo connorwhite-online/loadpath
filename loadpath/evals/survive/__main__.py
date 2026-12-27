@@ -50,6 +50,24 @@ ROUND2 = ("\nTarget: safety factor 2 against yield, using 51 MPa as the printed-
           "(Prusament PLA datasheet, layers carry it in plane). Make it as light as you can while meeting that.\n")
 
 
+# round 3 (2026-12-27): everything the scorer holds a part to is in the brief, for both arms
+FACTS = {
+    "camera-mount-pla": ("\nTarget: safety factor 2 against failure, as light as you can. Printed PLA strength: 51 MPa in the layer plane, "
+                         "but only 17 MPa across layers (interlayer bond), and the layers stack along the print direction "
+                         "named above, so any tension acting along that direction (for example bending of a tall thin "
+                         "section) must stay under 17 MPa / 2. Loads act in any direction.\n"),
+    "milled-sensor-plate-6061": ("\nTarget (all must hold): safety factor 2 on yield in both load cases; deflection at the sensor boss "
+                                 "under 0.1 mm (0.15 mm if the change says so); the part at most 60% of the mass of the "
+                                 "solid 100 x 60 x 15 box (as light as you can below that); one body. Material 6061-T6: "
+                                 "E 68.9 GPa, nu 0.33, yield 276 MPa, density 2.7 g/cm3. Where milling applies: from +Z only, "
+                                 "one setup, 3 axes; no more than 100 mm3 of the part's material may sit where the cutter "
+                                 "cannot reach and no more than 150 mm3 of undercut, with the stated end-mill diameter. "
+                                 "Where the change says laser powder-bed: AlSi10Mg E 72 GPa, nu 0.33, yield 275 MPa "
+                                 "(239 MPa across layers), density 2.67 g/cm3, building along +Z, normal printed-metal "
+                                 "overhang and minimum-wall rules apply.\n"),
+}
+
+
 def baseline_prompt(arm: str, brief: dict) -> str:
     return (f"{brief['brief']}\n\n{LOADPATH_TOOLS if arm == 'loadpath' else CAD_TOOLS}\n"
             f"When you are done, leave in the current folder:\n{DELIVER[arm]}\n{TAIL}")
@@ -156,7 +174,7 @@ def run_part(arm, part, only, out, model, timeout, threads):
     return rows
 
 
-def prep(arm, part, change, out, round2=False):
+def prep(arm, part, change, out, round2=False, round3=False):
     """Make the work folder for one run and write its prompt (for agents driven by hand, e.g. subagents)."""
     brief = B.load(part)
     root = os.path.join(out, arm, part)
@@ -172,7 +190,7 @@ def prep(arm, part, change, out, round2=False):
             shutil.rmtree(work)
         shutil.copytree(os.path.join(root, "baseline"), work,
                         ignore=shutil.ignore_patterns(".transcript.jsonl", ".agent.err", ".jobs", "score.json", "PROMPT.md"))
-    open(os.path.join(work, "PROMPT.md"), "w").write(text + (ROUND2 if round2 else ""))
+    open(os.path.join(work, "PROMPT.md"), "w").write(text + (ROUND2 if round2 else "") + (FACTS.get(part, "") if round3 else ""))
     return work
 
 
@@ -215,7 +233,7 @@ def main(argv=None):
     r = sub.add_parser("run"); r.add_argument("--out", required=True); r.add_argument("--arm", required=True, choices=ARMS)
     r.add_argument("--parts"); r.add_argument("--changes"); r.add_argument("--model"); r.add_argument("--timeout", type=float, default=5400)
     r.add_argument("--threads", type=int, default=2)
-    q = sub.add_parser("prep"); q.add_argument("--out", required=True); q.add_argument("arm"); q.add_argument("part"); q.add_argument("change"); q.add_argument("--round2", action="store_true")
+    q = sub.add_parser("prep"); q.add_argument("--out", required=True); q.add_argument("arm"); q.add_argument("part"); q.add_argument("change"); q.add_argument("--round2", action="store_true"); q.add_argument("--round3", action="store_true")
     c = sub.add_parser("score"); c.add_argument("--out", required=True); c.add_argument("arm"); c.add_argument("part"); c.add_argument("change")
     c.add_argument("--stats", default="{}", help="JSON of agent stats (seconds, tokens, toolCalls...)")
     t = sub.add_parser("table"); t.add_argument("out")
@@ -237,7 +255,7 @@ def main(argv=None):
         print(baseline_prompt(a.arm, brief) if not a.change else
               change_prompt(a.arm, brief, next(c for c in ALL[a.part] if c.id == a.change)))
     elif a.cmd == "prep":
-        print(prep(a.arm, a.part, a.change, a.out, a.round2))
+        print(prep(a.arm, a.part, a.change, a.out, a.round2, a.round3))
     elif a.cmd == "score":
         r = score_run(a.arm, a.part, a.change, a.out, **json.loads(a.stats))
         print(json.dumps({k: r.get(k) for k in ("pass", "mass", "safetyFactor", "failures")}))
