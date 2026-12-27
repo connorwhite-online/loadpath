@@ -323,6 +323,40 @@ For trims, repeat the `--regions --split-returns --trim-pinches
 including turn locations, matched on all 22 reopened faces at grids
 12, 36, 72 and 143. Each face retained A+.
 
+### Sharing parameter intervals across curvature walks
+
+On a rectangular fitting grid, every section along one axis has the
+same parameter intervals. Compute their widths once. Read curvature
+and speed directly along each row or column, multiplying each width by
+the speed at the start of the leg as the walk advances. Returning along
+the section uses the opposite endpoint of each interval. This keeps
+the original arc length sums even for unequal knot spans.
+
+Against `73c233ff`, repeat the [joined polish](RESURFACE.md#constraining-the-polish-on-individual-rays)
+and [projected network](#checking-curvature-across-short-knot-spans)
+fits. Replay every `_clear_span_walks` call, including rejected trials,
+then repeat with spline evaluation and the full `_regular_span_combs`
+check. Each comparison uses 48 alternating warm pairs and the CPU and
+bootstrap method above.
+
+| Carrera benchmark | Calls | Walks, ms | CPU saved (95% interval) | Full checks, ms | CPU saved (95% interval) |
+|---|---:|---:|---:|---:|---:|
+| Joined polish | 121 | 4.65 → 2.88 | 38.2% (34.8–40.8%) | 25.94 → 24.53 | 5.5% (2.9–8.8%) |
+| Six windows, 45,735 probes | 547 | 19.51 → 13.98 | 28.3% (24.4–30.9%) | 72.31 → 66.90 | 7.5% (2.5–10.3%) |
+| Six windows, 438,951 probes | 625 | 22.48 → 17.29 | 23.1% (20.0–27.1%) | 84.54 → 76.85 | 9.1% (6.7–12.4%) |
+
+Across 48 more pairs, one GLB decode, five exports and inspection took
+632.9 → 632.3 ms wall time (95% interval −5.9% to +5.3%).
+With just the walk functions uncached, the first 143 × 143 grid cost
+0.77 → 1.01 s of CPU time including compilation over six alternating pairs.
+
+All 1,293 decisions, network control nets, joined STEP data and zebra
+images matched. The four clean windows retained 16 A+ joins through
+389 stations. On a separate 768 × 768 grid of cell centres per window,
+the highest passing p99 was 0.444 mm on the windshield. The hood still
+reached 3.030 mm locally and the wiper control still failed at 14.855 mm
+p99.
+
 ### What OpenCascade builds, measured by this check
 
 Holes of 3 and 5 lobes (radius about 9 mm) cut in a known smooth surface

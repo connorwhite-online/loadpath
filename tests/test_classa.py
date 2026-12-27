@@ -1358,6 +1358,31 @@ def test_fit_brackets_late_turns_without_changing_the_grade_walk():
     assert C._open_comb_peak(k[None], ds, 1., bracket=True) == 1
 
 
+def test_span_walks_match_explicit_legs_on_strided_axes():
+    # A subsampled fitting grid, with a late reversal in the last section.
+    # The first return leg starts at a different speed from the last
+    # outbound leg. Test the threshold and its two neighbours.
+    t = (np.arange(12.)**2)[::2]
+    k = np.array([2., 3.15, 2.2, 2.1, 3., 1.])
+    speed = np.r_[.2/(t[1]-t[0]), 1./np.diff(t)]  # unit legs on return
+    flat = np.ones(2*len(t)), np.zeros(2*len(t))
+    rows = np.stack((speed, speed)), np.stack((np.zeros_like(k), k))
+    across = tuple(a.ravel() for a in rows)
+    down = tuple(a.T.ravel() for a in rows)
+    threshold = k[1]-k[0]  # last return leg, bracketed walk only
+    for eps in (np.nextafter(threshold, 0.), threshold, np.nextafter(threshold, np.inf)):
+        peak = 0
+        for step in (1, -1):
+            ds = speed[::step][:-1] * np.abs(np.diff(t[::step]))
+            for bracket in (False, True):
+                peak = max(peak, len(C._turns(k[::step], ds, eps, bracket)))
+            reverse = step == -1
+            ok = peak <= C.EXTREMA_OPEN
+            assert ok == (not reverse or eps > threshold)
+            assert C._clear_span_walks((flat, across), np.arange(2.), t, eps, C.EXTREMA_OPEN, reverse) == ok
+            assert C._clear_span_walks((down, flat), t, np.arange(2.), eps, C.EXTREMA_OPEN, reverse) == ok
+
+
 def test_bracket_replay_keeps_both_rest_decisions():
     # Both walks see three turns, but only the second finds a flat
     # rest between the teeth. It must not override the first failure.
@@ -1853,6 +1878,7 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_open_comb_batch_matches_trimmed_sections, test_open_comb_peak_preserves_rests_and_angular_threshold,
          test_open_comb_screen_stops_only_after_a_confirmed_excess,
          test_fit_brackets_late_turns_without_changing_the_grade_walk,
+         test_span_walks_match_explicit_legs_on_strided_axes,
          test_bracket_replay_keeps_both_rest_decisions,
          test_open_counts_keep_a_late_bracket_after_exceeding_the_limit,
          test_trim_gaps_separate_turns_and_inflections,

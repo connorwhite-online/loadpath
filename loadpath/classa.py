@@ -123,6 +123,8 @@ The optional second turn walk for fitting is checked against a subdivided
 comb and the reopened Carrera glass. It does not enter reported grades.
 Replaying only rows with a different reversal reference is checked
 against both full walks, including flat rests and the Carrera trials.
+Using strided speeds and shared parameter intervals in fitting is checked
+against explicit arc lengths in both directions and the Carrera trials.
 Early rejection in pass/fail screens is checked against the full
 peak on separated bumps, late turns and the joined Carrera windows.
 At a trim bound on a B-spline knot, each face takes its own side's derivatives,
@@ -2016,22 +2018,22 @@ def _clear_span_walks(combs, u, v, eps, limit, reverse):
         t = u if axis == 0 else v
         stride = len(v) if axis == 0 else 1
         n = len(t)
-        k, ds = np.empty(n), np.empty(n-1)
+        widths = np.empty(n-1)
+        for i in range(n-1):
+            widths[i] = abs(t[i+1] - t[i])
         for row in range(len(speed) // n):
             start = row if axis == 0 else row*n
+            stop = start + n*stride
+            k = curvature[start:stop:stride]
+            speeds = speed[start:stop:stride]
+            dt = widths
             for back in range(2 if reverse else 1):
-                # Use the speed at the start of each leg, including
-                # on the way back. Knot intervals can be unequal.
-                step = -1 if back else 1
-                j = n-1 if back else 0
-                for i in range(n-1):
-                    index = start + j*stride
-                    k[i] = curvature[index]
-                    ds[i] = speed[index] * abs(t[j+step] - t[j])
-                    j += step
-                k[-1] = curvature[start + j*stride]
-                count, ambiguous = _scan_turns(k, ds, eps, False, None)
-                if count > limit or (ambiguous and _scan_turns(k, ds, eps, True, None)[0] > limit):
+                if back:
+                    # The return walk shares the intervals, but starts
+                    # each leg at its other end. Reverse speeds too.
+                    k, speeds, dt = k[::-1], speeds[::-1], widths[::-1]
+                count, ambiguous = _scan_turns(k, dt, eps, False, None, speeds)
+                if count > limit or (ambiguous and _scan_turns(k, dt, eps, True, None, speeds)[0] > limit):
                     return False
     return True
 
@@ -2485,7 +2487,7 @@ def _turn_walk(k, ds, eps, bracket):
 
 
 @njit(cache=True)
-def _scan_turns(k, ds, eps, bracket, out):
+def _scan_turns(k, ds, eps, bracket, out, speed=None):
     """Count turns, recording indices only for diagnostics and rest checks."""
     count = 0
     ambiguous = False
@@ -2494,7 +2496,10 @@ def _scan_turns(k, ds, eps, bracket, out):
     s = 0.0
     for i in range(1, len(k)):
         previous_s = s
-        s += ds[i - 1]
+        leg = ds[i - 1]
+        if speed is not None:  # ds holds parameter widths shared by all sections
+            leg = speed[i - 1] * leg
+        s += leg
         dk = k[i] - ref_k
         if direction == 0:
             if abs(dk) * s >= eps:
