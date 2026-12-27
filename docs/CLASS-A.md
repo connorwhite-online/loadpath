@@ -4122,6 +4122,26 @@ the original phase for exact shading near stripe transitions. To reproduce
 frame i (counting from zero), pass `phase=2*np.pi*i/36` in radians to
 `zebra_scan` or `zebra_scan_frames` with the same light and sampling.
 
+To switch between broad and fine bands or scrub to arbitrary phases
+with the light fixed, compute the reflection angles once. For example,
+inspect the same window at 4° and 1° pitch and slide the finer bands.
+
+```python
+scan = surfacequality.ZebraScan(surface, 960, 544, 35,
+                                crop=(720, 256, 960, 392),
+                                supersample=2, sample_pattern="rotated")
+broad = scan.image(stripes=90)
+fine = scan.image(stripes=360, phase=0.25)
+frames = scan.sweep(36, stripes=360)
+```
+
+The light angle is in degrees and the phase is in radians. Each still
+and frame is an independent grayscale image. The snapshot keeps one
+float64 angle per subpixel, about 1 MiB for this crop. Rebuild it after
+changing the surface, light direction, crop or sampling. Each active
+sweep also keeps its own scaled phases and optional indices. For one
+period at one density, `zebra_scan_sweep` saves the snapshot storage.
+
 Scan sweeps share the RGB renderer's compiled loop for shifting indices,
 looking up shades and finding uncertain samples. These samples still use
 the scan's own rounding before averaging. One strip of scratch space

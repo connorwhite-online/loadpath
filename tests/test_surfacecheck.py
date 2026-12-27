@@ -297,6 +297,62 @@ def test_zebra_scan_rejects_invalid_crops():
             Q.zebra_scan_frames(None, 5, 4, [0.], crop=box)
 
 
+def test_zebra_scan_snapshot_reuses_angles_across_densities_and_interleaved_sweeps():
+    from unittest.mock import patch
+    from loadpath import surfacing
+
+    u, v = np.mgrid[:3, :2]
+    for opts in ({}, dict(supersample=2),
+                 dict(supersample=4, sample_pattern="rotated", interpolate_rays=True)):
+        panel = _Panel(np.stack((u, v, .2*u*(v-.5)), axis=2), 2, 1,
+                       weights=[[1., 1.], [2., 2.], [3., 3.]])
+        args = panel, 13, 10
+        opts = dict(opts, crop=(2, 1, 11, 8))
+        # A one-column tail and a light whose reflected angle crosses
+        # the atan2 cut. Fractional density makes its sign observable.
+        with patch.object(surfacing, "_BASIS_CACHE_MAX_ENTRY", 4*3*7*8):
+            still, = Q.zebra_scan(*args, [90.], 10.5, phase=-.73, **opts)
+            counts = (10.5, 180)
+            expected = [list(Q.zebra_scan_sweep(*args, 90., 3, n, **opts)) for n in counts]
+            with patch.object(Q, "_stripe_angles", wraps=Q._stripe_angles) as project:
+                scan = Q.ZebraScan(*args, 90., **opts)
+                panel.poles[:] = 0.
+                a, b = (scan.sweep(3, n) for n in counts)
+                for i, (first, second) in enumerate(zip(a, b, strict=True)):
+                    np.testing.assert_array_equal(first, expected[0][i])
+                    np.testing.assert_array_equal(second, expected[1][i])
+                    image = scan.image(10.5, phase=-.73)
+                    np.testing.assert_array_equal(image, still)
+                    image.fill(0)
+                    first.fill(0)
+                assert i == 2 and project.call_count == 3*opts.get("supersample", 1)**2
+
+
+def test_zebra_scan_snapshot_keeps_unscaled_angles_and_validates_each_request():
+    from unittest.mock import patch
+
+    # Exercise both sides of shade transitions on indexed strips.
+    density, phase = 23.5, .314
+    edge = np.arcsin(np.arctanh((np.arange(41., 240.)-140)/100)/6)
+    a = (np.r_[edge, np.pi-edge] - phase)/density
+    angles = np.resize(np.r_[a, np.nextafter(a, -np.inf), np.nextafter(a, np.inf)], 80*64)
+    panel = _Panel([[[x, y, 0.] for y in (0., 1.)] for x in (0., 1.)], 1, 1)
+    with patch.object(Q, "_stripe_angles", return_value=angles.copy()):
+        scan = Q.ZebraScan(panel, 80, 64, 0.)
+    for n in (density, 1., 1e9, density):
+        value = 140 + 100*np.tanh(6*np.sin(n*angles + phase))
+        np.testing.assert_array_equal(scan.image(n, phase=phase), value.astype(np.uint8).reshape(80, 64).T[::-1])
+    for bad in (0., -1., np.inf, np.nan):
+        with np.testing.assert_raises_regex(ValueError, "stripe count"):
+            scan.image(bad)
+        with np.testing.assert_raises_regex(ValueError, "stripe count"):
+            scan.sweep(2, bad)
+    with np.testing.assert_raises_regex(ValueError, "phase"):
+        scan.image(phase=np.nan)
+    with np.testing.assert_raises_regex(ValueError, "frames"):
+        scan.sweep(0)
+
+
 def test_zebra_scan_sweep_reveals_a_tilt_inside_a_dark_band():
     # Reflection doubles the mirror tilt. A quarter period puts the
     # stripe edge on the lower plane, exposing the 0.1 degree break.
