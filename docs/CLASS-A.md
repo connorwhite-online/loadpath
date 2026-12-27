@@ -4169,6 +4169,23 @@ can lie outside the winning neighbourhood. At 1.5° on the hood, the
 local pass found 4.4288 µrad/mm² and the finer scan found 4.4293.
 Neither search bounds the continuous maximum.
 
+To look for peaks just inside an edge but outside the winning
+neighbourhood, add `inset_factor=16` to the call above. This checks the
+first and last rows and columns of the open 287 × 287 grid, 1/544 of
+the UV range from each edge. All lights share the 1,144 sites. This
+pass can also run alone. It leaves the perimeter and area statistics
+unchanged and defaults to off (`inset_factor=1`).
+
+In the same 1,080 face and light combinations, 33 interior peaks fell
+short of the dense scan by more than one part per billion before the
+inset pass. It recovered 32, leaving the hood miss above. On the
+windshield at 83.5°, the interior peak rose from 11.465 to 11.924
+µrad/mm², in agreement with Open Cascade derivatives. The perimeter
+already exceeded all 32 recovered peaks. In six balanced trials per
+face on one logical CPU, median warm inspection time for 180 lights
+was 42.2 ms with local refinement, 44.2 ms with the inset pass added
+and 386.3 ms for the full 287 × 287 scan.
+
 Multi-light inspection groups the strip directions into blocks. Each
 direction still occupies one column in its own matrix-vector product,
 preserving the rounding of separate lights. Fewer than four lights or

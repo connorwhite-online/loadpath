@@ -4524,6 +4524,8 @@ def test_stripe_metrics_locate_a_corner_without_changing_area_statistics():
         local = stripefield.metrics(s, peak_factor=2, local_peak_factor=4, **opts)
         assert local["fieldPeakUV"] == [1/64, 63/64]
         assert local == stripefield.metrics(s, peak_factor=8, **opts)
+        assert local == stripefield.metrics(s, n=4, angle=45., inset_factor=8,
+                                            boundary=True, boundary_factor=8)
         assert fine["fieldPeak"] < local["fieldPeak"] < local["boundaryPeak"]
 
 
@@ -4930,6 +4932,58 @@ def test_stripe_metrics_batch_span_probes_and_preserve_the_winner():
         assert row["fieldRms"] == centre["fieldRms"]
 
 
+def test_stripe_metrics_sample_each_inset_site_once_across_lights():
+    from unittest.mock import patch
+    from loadpath import stripefield, surfacing
+
+    rng = np.random.default_rng(87)
+    s = surfacing.Surface(rng.normal(size=(5, 6, 3)), 3, 2, vperiodic=True,
+                          weights=rng.uniform(.5, 2., (5, 6)))
+    field = stripefield.Field(angles=[27., 123., 27.])
+    for bad in (0, -1, 1.5, True, np.bool_(True)):
+        with np.testing.assert_raises_regex(ValueError, "inset_factor"):
+            field.metrics(s, n=4, inset_factor=bad)
+
+    # Subdivide the four-centre axis by four, including the half-gaps.
+    # Take the outermost rows and columns of the open grid directly.
+    g = np.r_[1:4, 4:29:2, 29:32] / 32
+    i, j = np.indices((len(g), len(g)))
+    mask = ((i == 0) | (j == 0) | (i == len(g)-1) | (j == len(g)-1)).ravel()
+    uv = stripefield._grid_uv(g, g)[mask]
+    d = np.stack([s.derivative(g, g, a, b).reshape(-1, 3) for a, b in ff._DERIVS], 1)
+    t, _, frame = ff._Exact.tensor(d[mask], frame=True)
+    direct = field._inspect(t, frame, uv=uv)
+    coarse = field.metrics(s, n=4)
+    with patch.object(field, "_probe_frames", wraps=field._probe_frames) as probes:
+        rows = field.metrics(s, n=4, inset_factor=np.int64(4))
+    batches = [call.args[1] for call in probes.call_args_list]
+    assert max(map(len, batches)) <= 4**2
+    assert sorted(map(tuple, np.vstack(batches))) == sorted(map(tuple, uv))
+    assert rows[0] == rows[2]
+    for row, centre, (peak, point, _) in zip(rows, coarse, direct):
+        assert peak > centre["fieldPeak"]
+        np.testing.assert_allclose(row["fieldPeak"], peak, rtol=1.e-10)
+        assert row == {**centre, "fieldPeak": row["fieldPeak"], "fieldPeakUV": point}
+
+    # A complete search on the same grid already includes these sites.
+    opts = dict(n=4, peak_factor=4, interior_peaks="all")
+    with patch.object(field, "_grid_peaks", wraps=field._grid_peaks) as search:
+        full = field.metrics(s, **opts)
+        count = search.call_count
+        assert full == field.metrics(s, inset_factor=4, **opts)
+        assert search.call_count == 2*count
+
+    # Only the second light has a stronger peak outside its local window.
+    opts = dict(n=4, peak_factor=2, interior_peaks="all", local_peak_factor=2)
+    local = field.metrics(s, **opts)
+    combined = field.metrics(s, inset_factor=4, **opts)
+    assert combined[0] == local[0] == combined[2]
+    assert combined[1]["fieldPeak"] > local[1]["fieldPeak"]
+    for row, dense in zip(combined, full):
+        assert row["fieldPeakUV"] == dense["fieldPeakUV"]
+        np.testing.assert_allclose(row["fieldPeak"], dense["fieldPeak"], rtol=1.e-10)
+
+
 def test_stripe_metrics_share_refined_axes_without_changing_either_search():
     from types import SimpleNamespace
     from unittest.mock import patch
@@ -4962,6 +5016,17 @@ def test_stripe_metrics_share_refined_axes_without_changing_either_search():
             both = shared if s is surface else field.metrics(s, boundary=True, boundary_factor=3, **opts)
             for row, centre, edge in zip(both, local, rim):
                 assert row == {**edge, **centre}
+
+    # The local windows, inset lines and rim all use the same fine axis.
+    opts = dict(n=5, peak_factor=3, interior_peaks="all", local_peak_factor=2, inset_factor=6)
+    calls.clear()
+    with patch.object(surfacing.Surface, "_basis", record):
+        shared = field.metrics(surface, boundary=True, boundary_factor=6, **opts)
+    assert sorted(calls) == sorted((axis, d, n) for axis in "uv" for d in range(4) for n in (5, 19, 37))
+    local = field.metrics(surface, **opts)
+    rim = field.metrics(surface, n=5, boundary=True, boundary_factor=6)
+    for row, centre, edge in zip(shared, local, rim):
+        assert row == {**edge, **centre}
 
 
 def test_stripe_metrics_batch_local_frames_without_mixing_peaks():
@@ -7214,6 +7279,7 @@ if __name__ == "__main__":
               test_stripe_metrics_scan_each_interior_site_once_across_lights,
               test_stripe_metrics_refine_each_full_grid_winner_once,
               test_stripe_metrics_batch_span_probes_and_preserve_the_winner,
+              test_stripe_metrics_sample_each_inset_site_once_across_lights,
               test_stripe_metrics_share_refined_axes_without_changing_either_search,
               test_stripe_metrics_batch_local_frames_without_mixing_peaks,
               test_stripe_metrics_refine_only_regular_sites_for_each_light,

@@ -18,6 +18,8 @@ and six reopened Carrera panels. Checked tiled interior scans on a
 compact cubic ridge and against Open Cascade derivatives on these panels.
 Checked local refinement after a full scan on a modulated cubic, a skew
 parabolic corner and against finer scans on the six reopened panels.
+Checked the first interior lines against explicit samples on a weighted
+periodic spline and Open Cascade derivatives on the six reopened panels.
 Compared column maxima with direct eight-neighbour checks on masked grids.
 Checked local perimeter refinement
 against full subdivisions on a cubic, singular light directions and six
@@ -625,7 +627,7 @@ class Field:
 
     def metrics(self, surface, n=65, *, boundary=False, boundary_factor=1, peak_factor=1,
                 span_samples=None, boundary_peak_factor=1, boundary_peaks=1, interior_peaks=1,
-                local_peak_factor=1):
+                local_peak_factor=1, inset_factor=1):
         """Phase Hessian RMS and sampled peak (rad/mm²) in light order, independent of strength.
 
         Sample the surface once at n × n cell centres. Each light excludes
@@ -677,6 +679,13 @@ class Field:
         This can miss a stronger peak outside that neighbourhood. Only
         fieldPeak and fieldPeakUV can change.
 
+        With inset_factor > 1, also inspect the first line inside each
+        edge on a grid subdivided by this factor. These lines lie
+        1 / (2 * n * inset_factor) from the edges in UV. They can catch
+        a competing peak near an edge away from the winning window.
+        Only fieldPeak and fieldPeakUV can change. The perimeter itself
+        still requires boundary=True.
+
         For native splines, span_samples=k also searches a k × k grid
         of Chebyshev nodes inside each nonempty knot cell. This samples
         narrow spans and both sides of knots without relying on the
@@ -692,7 +701,7 @@ class Field:
                              or not isinstance(interior_peaks, (int, np.integer)) or interior_peaks < 1):
             raise ValueError('interior_peaks must be a positive integer or "all"')
         for name, factor in (("boundary_factor", boundary_factor), ("peak_factor", peak_factor),
-                             ("local_peak_factor", local_peak_factor),
+                             ("local_peak_factor", local_peak_factor), ("inset_factor", inset_factor),
                              ("boundary_peak_factor", boundary_peak_factor),
                              ("boundary_peaks", boundary_peaks)):
             if isinstance(factor, bool) or not isinstance(factor, (int, np.integer)) or factor < 1:
@@ -742,7 +751,8 @@ class Field:
         check = None
         if native and getattr(surface._basis, "__func__", None) is Surface._basis:
             check = _rank_filter(surface)
-        centres = u if boundary or peak_factor > 1 or span_samples is not None else None
+        locate = boundary or peak_factor > 1 or inset_factor > 1 or span_samples is not None
+        centres = u if locate else None
         d = jets(u, u)
         if check is not None:
             normal = fairfit._Exact._cross(d[:, 0], d[:, 1])
@@ -791,21 +801,28 @@ class Field:
                                 {k: B[y] for k, B in enumerate(V)})
             return sample
 
-        shared = peak_factor == boundary_factor > 1
+        # Match subdivision factors across the perimeter, peak windows
+        # and inset lines. Only build whole-axis basis tables for grids
+        # that need repeated slices.
+        grids = {}
+
+        def inspection_grid(factor):
+            if factor not in grids:
+                axis = np.r_[0., u, 1.]
+                if factor > 1:
+                    from .surfaceedit import _span_grid
+                    axis = _span_grid(axis, factor)
+                reuse = factor > 1 and factor in (peak_factor, inset_factor)
+                grids[factor] = axis, indexed_jets(axis, reuse=reuse)
+            return grids[factor]
+
         if boundary:
-            grid = np.r_[0., u, 1.]
-            if boundary_factor > 1:
-                from .surfaceedit import _span_grid
-                grid = _span_grid(grid, int(boundary_factor))
-            grid_jets = indexed_jets(grid, reuse=shared)
+            grid, grid_jets = inspection_grid(int(boundary_factor))
 
         window_rows = len(u) if native else 1
         if complete:
-            from .surfaceedit import _span_grid
-
             factor = int(peak_factor)
-            axis = grid if shared else _span_grid(np.r_[0., u, 1.], factor)
-            sample = grid_jets if shared else indexed_jets(axis)
+            axis, sample = inspection_grid(factor)
             # Two disjoint products skip the n² centres already inspected.
             # Keep their winner on ties, then prefer new U lines in UV order.
             inside = np.arange(1, len(axis)-1)
@@ -817,13 +834,20 @@ class Field:
                 # rounded neighbours can move a site across a knot. Only the
                 # axis is dense, each light still visits just its own window.
                 local = int(local_peak_factor)
-                fine = (grid if boundary_factor == factor*local else
-                        _span_grid(np.r_[0., u, 1.], factor*local))
-                self._refine_peaks(indexed_jets(fine, reuse=False), axis[1:-1], rows,
-                                   local, fine, window_rows, check, None)
+                fine, fine_jets = inspection_grid(factor*local)
+                self._refine_peaks(fine_jets, axis[1:-1], rows, local, fine, window_rows, check, None)
         elif peak_factor > 1:
-            self._refine_peaks(grid_jets if shared else jets, u, rows, int(peak_factor),
-                               grid if shared else None, window_rows, check, candidates)
+            shared = peak_factor in (boundary_factor, inset_factor)
+            axis, sample = inspection_grid(int(peak_factor)) if shared else (None, jets)
+            self._refine_peaks(sample, u, rows, int(peak_factor), axis, window_rows, check, candidates)
+        if inset_factor > 1 and not (complete and inset_factor == peak_factor):
+            # Visit the inset corners once. Keep both products strictly
+            # inside the square, before any translation at a boundary apex.
+            inset, probe = inspection_grid(int(inset_factor))
+            inside = np.arange(1, len(inset)-1)
+            ends = inside[[0, -1]]
+            self._grid_peaks(probe, ends, inside, rows, len(u)**2, check, inset)
+            self._grid_peaks(probe, inside[1:-1], ends, rows, len(u)**2, check, inset)
         if span_samples is not None:
             self._span_peaks(surface, jets, rows, int(span_samples), len(u)**2, check)
         if boundary:
@@ -1280,17 +1304,18 @@ def _singular_boundary(surface):
 
 def metrics(surface, n=65, angle=35., *, boundary=False, boundary_factor=1, peak_factor=1,
             span_samples=None, boundary_peak_factor=1, boundary_peaks=1, interior_peaks=1,
-            local_peak_factor=1):
+            local_peak_factor=1, inset_factor=1):
     """Area RMS of unweighted phase Hessian and its two components, rad/mm².
 
     Sample cell centres independently from fitting quadrature. Report
     the area fraction excluded by singular phase directions.
-    See Field.metrics for boundary, local, full-grid and knot span peak inspection.
+    See Field.metrics for boundary, inset, local, full-grid and knot span peak inspection.
     """
     return Field(angles=[angle]).metrics(surface, n, boundary=boundary, boundary_factor=boundary_factor,
                                         peak_factor=peak_factor, span_samples=span_samples,
                                         boundary_peak_factor=boundary_peak_factor, boundary_peaks=boundary_peaks,
-                                        interior_peaks=interior_peaks, local_peak_factor=local_peak_factor)[0]
+                                        interior_peaks=interior_peaks, local_peak_factor=local_peak_factor,
+                                        inset_factor=inset_factor)[0]
 
 
 def _hessian_and_norm2(h, m):
