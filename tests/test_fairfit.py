@@ -5035,6 +5035,21 @@ def test_stripe_metrics_sample_each_inset_site_once_across_lights():
         np.testing.assert_allclose(row["fieldPeak"], dense["fieldPeak"], rtol=1.e-10)
 
 
+def test_stripe_metrics_gap_ranking_keeps_uv_order():
+    from loadpath.stripefield import _gap_indices
+
+    # A mask can leave fewer sites than requested. Exercise both sides
+    # of the scan/sort crossover with ties at and above the cutoff.
+    rng = np.random.default_rng(29)
+    grids = [np.zeros(32), np.array([3., np.nan, 5., np.inf, 2., 3., 5., 1.])]
+    grids.extend(rng.integers(0, 4, n).astype(float) for n in (1, 3, 4, 15, 16, 65))
+    for power in grids:
+        power.flags.writeable = False
+        expected = np.argsort(-power, kind="stable")
+        for limit in (2, 3, 4, 5, len(power)+1):
+            np.testing.assert_array_equal(_gap_indices(power, limit), expected[:limit])
+
+
 def test_stripe_metrics_refine_each_lights_strongest_gap_cells():
     from loadpath import stripefield, surfacing
 
@@ -7376,6 +7391,7 @@ if __name__ == "__main__":
               test_stripe_metrics_refine_each_full_grid_winner_once,
               test_stripe_metrics_batch_span_probes_and_preserve_the_winner,
               test_stripe_metrics_sample_each_inset_site_once_across_lights,
+              test_stripe_metrics_gap_ranking_keeps_uv_order,
               test_stripe_metrics_refine_each_lights_strongest_gap_cells,
               test_stripe_metrics_share_refined_axes_without_changing_either_search,
               test_stripe_metrics_batch_local_frames_without_mixing_peaks,

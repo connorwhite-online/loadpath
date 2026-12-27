@@ -4397,6 +4397,14 @@ for all eight misses in the 32-light sweep above. The search changes
 only `fieldPeak` and `fieldPeakUV`. A weak midpoint can still hide a
 narrow peak.
 
+For a short list of rectangles, each light takes successive maxima in
+UV order, keeping the first site on ties. With 65 centres per axis,
+this avoids sorting 4,356 midpoints per light. Against `205e51af`, the
+example above with `n=65` took 194.86 → 155.68 ms per face. With only
+`n=65`, `gap_factor=4` and `gap_cells=2`, it took 88.03 → 40.06 ms.
+Both use 180 lights on the six reopened faces (median warm CPU, 12
+alternating pairs per face, one thread). All readings matched exactly.
+
 For a complete check of the subdivided interior grid, use
 `field.metrics(surface, n=17, peak_factor=4, interior_peaks="all")`.
 This visits all 71 × 71 interior sites, including the shortened gaps

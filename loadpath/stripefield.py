@@ -22,6 +22,7 @@ Checked the first interior lines against explicit samples on a weighted
 periodic spline and Open Cascade derivatives on the six reopened panels.
 Checked gap midpoint refinement against direct samples on a cubic ridge
 and Open Cascade derivatives on the six reopened Carrera panels.
+Compared short gap rankings with stable sorts on tied and masked grids.
 Compared compiled and NumPy peak selection with direct eight-neighbour
 checks on masked grids and with sweeps on six reopened Carrera panels.
 Checked local perimeter refinement
@@ -1067,7 +1068,7 @@ class Field:
         def select(total, ok=slice(None)):
             # Each rectangle has its own interior even if its neighbour
             # ranks higher. Restore the UVs after any per-light masks.
-            ids = np.argsort(-total, kind="stable")[:limit]
+            ids = _gap_indices(total, limit)
             return float(np.sqrt(total[ids[0]])), uv[ok][ids].tolist(), len(total)
 
         groups = {}
@@ -1181,6 +1182,24 @@ class Field:
         # Filtering can change the layout. Let tensor check the surviving rows.
         t, _, frame = fairfit._Exact.tensor(d, frame=True, packed_frame=packed_frame)
         return t, frame, uv, regular
+
+
+def _gap_indices(power, limit):
+    """Rank valid gap midpoints by decreasing squared norm, breaking ties in UV order."""
+    # For k <= floor(log2(n)), k linear scans stay within the work of
+    # sorting n sites. Mask only the copy so the caller can read the peak.
+    if limit < len(power).bit_length():
+        remaining = power.copy()
+        ids = []
+        for _ in range(limit):
+            i = remaining.argmax()  # First surviving site wins a tie.
+            if not np.isfinite(remaining[i]):
+                break  # Preserve the stable sort's handling of NaNs.
+            ids.append(i)
+            remaining[i] = -np.inf
+        else:
+            return ids
+    return np.argsort(-power, kind="stable")[:limit]
 
 
 def _peak_indices(power, local, limit):
