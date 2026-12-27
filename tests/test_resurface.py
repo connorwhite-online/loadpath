@@ -2380,10 +2380,7 @@ def test_component_retry_fairs_a_taper_after_both_stripe_steps_fail():
                                        before, after, bisect=True)
 
 
-def test_stripe_descent_retries_competing_peaks_on_a_nearly_symmetric_crown():
-    from unittest.mock import patch
-    from loadpath import highlight, panelerror, paneltrim
-
+def _competing_peak_crown():
     # Mirror the cell diagonals. A small taper breaks the ties in
     # distance and normal error at opposite ends of the crown.
     sheet = _tapered_crown(15., 3., rows=11, taper=-1.e-5)
@@ -2392,7 +2389,15 @@ def test_stripe_descent_retries_competing_peaks_on_a_nearly_symmetric_crown():
         for i in range(8):
             k = 17*j + i
             cells[j, i] = [[k, k+1, k+18], [k, k+18, k+17]]
-    original = paneltrim._fit_region(sheet, .5, (9,), 2., "backoff", .0001, True)
+    return sheet
+
+
+def _check_competing_peaks(n):
+    from unittest.mock import patch
+    from loadpath import highlight, panelerror, paneltrim
+
+    sheet = _competing_peak_crown()
+    original = paneltrim._fit_region(sheet, .5, (n,), 2., "backoff", .0001, True)
     _, base, before = original
     with patch.object(highlight, "_common_descent", wraps=highlight._common_descent) as solve:
         fitted = paneltrim._fair_region(*original, 10., .0001)
@@ -2403,7 +2408,7 @@ def test_stripe_descent_retries_competing_peaks_on_a_nearly_symmetric_crown():
     np.testing.assert_array_equal(retry[:len(gradients)], gradients)
     assert len(retry) == len(gradients) + 2 + 16
     np.testing.assert_array_equal(trial.sample_uv, base.sample_uv)
-    assert trial.poles.shape == base.poles.shape
+    assert retry.shape[1] == np.prod(trial.poles.shape[:2])
     for key in ("maxDeviation", "meanDeviation", "rmsDeviation"):
         assert trial.fit[key] < base.fit[key]
     assert paneltrim._centre_angles(*fitted).max() < paneltrim._centre_angles(*original).max()
@@ -2411,6 +2416,21 @@ def test_stripe_descent_retries_competing_peaks_on_a_nearly_symmetric_crown():
     assert panelerror.triangle_peak(after, *args)["upper"] < panelerror.triangle_peak(before, *args)["upper"]
     assert paneltrim._preserves_stripes(sheet, base.sample_uv, base._scattered[1],
                                        before, after, bisect=True)
+    return base, trial
+
+
+def test_stripe_descent_retries_competing_peaks_on_a_nearly_symmetric_crown():
+    base, trial = _check_competing_peaks(9)
+    assert trial.poles.shape == base.poles.shape
+
+
+def test_stripe_descent_reuses_bisected_spans_for_competing_peaks():
+    base, trial = _check_competing_peaks(8)
+    # One simple knot in each U span, with the original V basis.
+    u = base.breaks("u")
+    assert trial.poles.shape == (11, 8, 3)
+    np.testing.assert_array_equal(trial.breaks("u"), np.sort(np.r_[u, (u[1:] + u[:-1])/2]))
+    np.testing.assert_array_equal(trial.vknots, base.vknots)
 
 
 def test_stripe_descent_retries_from_the_original_after_a_reflection_failure():

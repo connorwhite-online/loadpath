@@ -3558,6 +3558,36 @@ On the eight active cuts left unchanged by `3d23c78a`, median warm
 fairing time rose from 1.698 to 2.154 CPU seconds. Nine of ten
 alternating pairs were slower. This excludes search, fitting and export.
 
+### Reflection descent on bisected spans
+
+The 7 × 7 and 8 × 8 quintic fits have room to bisect each span along
+the first principal axis within the 100-pole budget. If all position
+and slope trials fail and a triangle bound was requested, retry the
+reflection solve on that first bisected layout. Exact knot insertion
+puts the starting surface in the same basis. The step changes heights
+only. The vertex, midpoint, normal, section, comb, stripe and
+whole-triangle checks still decide whether to keep the result.
+
+On the pinned Carrera, only paint face 106 changed. Three simple U knots
+took the net from 8 × 8 to 11 × 8 with C4 continuity inside the face.
+After STEP readback the centre RMS distance fell from 0.33732 to
+0.33661 mm and the triangle bound from 1.58371 to 1.57982 mm.
+On grids 72, 143, 216, 285 and 427, peak comb rate fell 0.17–0.20%
+and variation energy fell 0.146–0.153%. Of 14,113 local samples,
+3,942 moved farther from the mesh by up to 0.00569 mm.
+
+Across 2,268 matched lights and views, reflection field RMS fell 0.103%
+and peak fell 0.083%. Both fell in all 828 principal-view readings.
+At 15° tilt, 20 RMS readings rose by up to 0.646% and 16 peaks rose
+by up to 0.440%. Accepted fairings rose from 108 to 109. The 163
+individually A+ open faces still cover 88.68% of selected paint and
+glass. Only the separate fixtures test joins.
+
+Across the seven active cuts left unchanged by `71d471fe`, median warm
+fairing time rose from 0.900 to 1.200 CPU seconds in ten alternating
+pairs. Cut 142 alone took 0.071 → 0.349 seconds. These measurements
+exclude search, fitting and export.
+
 ### Projecting third derivatives during fairing
 
 The four-direction section check now projects each cubic onto the

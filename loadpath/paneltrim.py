@@ -41,7 +41,9 @@ Protecting the worst triangle in a stripe retry is checked on
 tapered sheets and a reopened Carrera trim.
 A stalled stripe step can exchange the worst vertex and facet with
 near ties. Retrying with both sites is checked on a curved sheet
-and the reopened Carrera windshield.
+and the reopened Carrera windshield. Stripe descent after bisecting
+the first principal axis is checked on curved sheets and against a
+reopened Carrera trim in the knot-refined basis.
 Adding midpoint reflection gradients after a multi-span stripe
 rejection is checked on a tapered crown and a reopened Carrera trim.
 Iso-curve gradients after two comb rejections are checked against
@@ -1281,7 +1283,12 @@ def _balanced_trim_poles(panel, surface, target, angles, *, sections=False, stri
             # between them. Penalize changes to both tangent residuals
             # in the units of the multi-span normal fit. Keep the same
             # gradients and start again from the original poles.
-            weight = _slope_weights(panel, surface.fit["rmsDeviation"], angles, len(area)) * nz**2
+            # Knot insertion preserves the graph but drops the fit report.
+            # In that case use its vertex residuals in the refined basis.
+            rms = surface.fit.get("rmsDeviation")
+            if rms is None:
+                rms = np.sqrt(e @ e / len(e))
+            weight = _slope_weights(panel, rms, angles, len(area)) * nz**2
             for sl in _fair_blocks(len(sites), h.nbytes):
                 # Reuse the original slopes if there was only one block.
                 if sl.stop - sl.start < len(sites):
@@ -1364,8 +1371,9 @@ def _fair_region(panel, surface, face, max_normal_deg, triangle_precision):
     Keep the first passing layout in the original UV frame. Blend only
     in a common basis. When bisection exceeds the pole budget,
     test different grids directly, then retry slopes in the original basis.
-    On a single span try common descent on the bisected grid first,
-    then reflection descent in the original basis.
+    For reflection descent, reuse a bisection along the first axis if
+    it fits. On a single span try common descent on the bisected grid
+    first, then reflection descent in the original basis.
     """
     from . import classa, panelerror, surfacing
 
@@ -1404,10 +1412,11 @@ def _fair_region(panel, surface, face, max_normal_deg, triangle_precision):
         # whole-triangle bound as on a fully sampled net.
         if triangle_precision is not None:
             objectives += ("stripes",)
-    elif dense and triangle_precision is not None:
-        # The stripe step must descend in vertex RMS. It can therefore
-        # redistribute curvature even when the fit used the full budget.
-        balance_layout = (n, m)
+    elif triangle_precision is not None:
+        # Reuse the first slope retry along the leading principal axis
+        # when its bisected spans fit the pole budget. Otherwise stay in
+        # the original basis. Both steps must descend in vertex RMS.
+        balance_layout = (n, m) if dense else (bisected, n)
         objectives = ("stripes",)
 
     def preserves_errors(d, angles):
@@ -1680,7 +1689,7 @@ def _fair_region(panel, surface, face, max_normal_deg, triangle_precision):
                     reference.pop("comb_step", None)
                     earlier_peak = reference.pop("peak_step", earlier_peak)
                     result = attempt(balance_layout, True, balance=objective, goal=goal,
-                                     check_peaks=dense and index == 0)
+                                     check_peaks=not single and index == 0)
                     if result is not None:
                         return result
                     if not reference.pop("retry_stripes", False):
