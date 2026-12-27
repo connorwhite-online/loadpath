@@ -792,6 +792,18 @@ def test_surface_thickness_reads_a_plate_without_a_grid():
     assert abs(p5 - 2.05) < 0.02 and abs(p1 - 2.05) < 0.02, (p1, p5)
 
 
+def test_surface_thickness_reads_walls_and_not_the_edges_of_a_block():
+    # a 30 x 30 x 12 mm block with one side slanted 30 degrees: rays beside its 60 degree edge leave by the slant.
+    # A 1 mm fin on it is thin and still read
+    from loadpath.verify import surface_thickness
+
+    x = 12.0 * np.tan(np.radians(30.0))
+    block = trimesh.convex.convex_hull([(a, y, z) for y in (0, 30) for a, z in ((0, 0), (30, 0), (0, 12), (30 - x, 12))])
+    assert surface_thickness(block, samples=2000)[0] > 11.5
+    fin = trimesh.creation.box((1.0, 30.0, 20.0), trimesh.transformations.translation_matrix((5.0, 15.0, 21.0)))
+    assert abs(surface_thickness(trimesh.boolean.union([block, fin]), samples=2000)[1] - 1.0) < 0.01
+
+
 def test_surface_thickness_leaves_out_the_users_own_walls():
     """A 1.5 mm plate that is the study's own preserved geometry is not read
     as a thin member; a 4 mm block grown onto it is what gets measured."""
@@ -1504,6 +1516,7 @@ TESTS = [
     test_closed_bore_is_flagged,
     test_closed_bore_names_a_drawn_shape_filling_its_clearance,
     test_surface_thickness_reads_a_plate_without_a_grid,
+    test_surface_thickness_reads_walls_and_not_the_edges_of_a_block,
     test_surface_thickness_leaves_out_the_users_own_walls,
     test_snap_runs_the_body_flush_with_a_boss_face,
     test_lattice_infill_is_lighter_and_walled,

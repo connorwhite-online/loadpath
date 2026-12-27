@@ -150,6 +150,10 @@ def _thickness(solid, pitch):
     return float(vals.min()), float(np.percentile(vals, 5))
 
 
+# Two surfaces face each other when their outward normals are nearer opposite (180 degrees) than square (90)
+_FACING = np.cos(np.radians(135.0))
+
+
 def surface_thickness(mesh, samples: int = 6000, seed: int = 0, study: Study | None = None):
     """Member thickness without a grid: from evenly spread surface points, a
     ray straight in along the inward normal to where it leaves the part (the
@@ -160,7 +164,13 @@ def surface_thickness(mesh, samples: int = 6000, seed: int = 0, study: Study | N
     With the study, a ray that both enters and leaves on the user's own
     surfaces (preserved or keep-out) is left out: that thickness is the
     study's, not the optimizer's (the robot arm's wrist yoke: its J5 servo sits 1.9 mm
-    above the J4 horn, so the preserved horn plate between them is 1.9 mm)."""
+    above the J4 horn, so the preserved horn plate between them is 1.9 mm).
+    A ray counts when it leaves by a surface that faces the one it entered
+    (_FACING). One started beside an edge under a right angle leaves by the
+    neighbouring face, and how far that is says how near the edge it started:
+    of the yoke's rays under 2.4 mm, 7 in 8 clipped the rim of a screw boss
+    that way and read its 5th percentile as 2.43 mm, where its members, seen
+    by eye and between facing surfaces, are 2.86."""
     from .integrity import require_one_body
     require_one_body(mesh, "the part surface_thickness reads")
     import trimesh
@@ -176,12 +186,16 @@ def surface_thickness(mesh, samples: int = 6000, seed: int = 0, study: Study | N
     origin = pts - n * 1e-3
     # in batches: without embree the ray tree's candidate pairs for all 6000
     # rays at once took 7 GB on a 75k-face yoke (the cloud box OOMed)
-    hits = [mesh.ray.intersects_location(origin[k:k + 500], -n[k:k + 500], multiple_hits=False)[:2]
+    hits = [mesh.ray.intersects_location(origin[k:k + 500], -n[k:k + 500], multiple_hits=False)
             for k in range(0, len(origin), 500)]
     loc = np.concatenate([h[0].reshape(-1, 3) for h in hits]) if hits else np.zeros((0, 3))
     ri = np.concatenate([h[1] + k for h, k in zip(hits, range(0, len(origin), 500))]).astype(int) if hits else np.zeros(0, int)
     if len(ri) == 0:
         return None, None
+    out = mesh.face_normals[np.concatenate([h[2] for h in hits]).astype(int)]
+    facing = np.einsum("ij,ij->i", n[ri], out) < _FACING
+    if facing.any():
+        loc, ri = loc[facing], ri[facing]
     d = np.linalg.norm(loc - origin[ri], axis=1)
     if study is not None:
         shapes = [r.shape for r in list(study.preserve) + list(study.keep_out)]
