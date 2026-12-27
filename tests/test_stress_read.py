@@ -6,6 +6,7 @@ import dataclasses
 
 import numpy as np
 import pytest
+import trimesh
 
 from loadpath import crosscheck as cc
 from loadpath import study as st
@@ -223,6 +224,13 @@ def test_one_contact_band_for_every_check():
     band = st.contact_band(s, d)
     assert band == max(2.0 * cc.element_size(s), 1.5 * d.pitch)
     assert band >= d.pitch
+
+
+def test_the_band_stays_when_the_elements_shrink():
+    # (it was two elements: a turret's safety factor read 2.66 at 1.5 mm and 2.18 at 1.2 on the band's move alone)
+    s = study_from_dict(_BEAM)
+    m = trimesh.creation.box(bounds=[[0, 0, 0], [120, 20, 12]])
+    assert len({cc.crosscheck(s, m, size=h)["contactBand"] for h in (4.0, 3.0)}) == 1
 
 
 # ---- the constrained method holds the checks' reading (constrained._Averaged)

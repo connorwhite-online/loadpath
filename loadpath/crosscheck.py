@@ -36,7 +36,7 @@ from .verify import STRESS_ALLOWANCE
 __all__ = ["crosscheck", "element_size", "unsupported"]
 
 
-def _tet_mesh(mesh, size, order=1, size_at=None, mesher=None):
+def _tet_mesh(mesh, size, order=1, mesher=None):
     """Tetrahedra filling a closed triangle mesh: (points, tets), 4 or 10
     nodes.
 
@@ -56,11 +56,11 @@ def _tet_mesh(mesh, size, order=1, size_at=None, mesher=None):
     interior slivers that CG could not converge on. Stuffing never keeps a
     triangle: it only asks where lattice edges cross them.
 
-    gmsh otherwise (graded `size_at`, or second order): on failure the
+    gmsh otherwise (second order): on failure the
     surface is cleaned with manifold's simplify at growing tolerances (0.05
     mm moved nothing visible on the robot-arm wrist yoke) and tried
     again."""
-    if mesher is None and size_at is None and order == 1:
+    if mesher is None and order == 1:
         mesher = os.environ.get("LOADPATH_TET_MESHER") or "stuff"
     mesher = mesher or "gmsh"
     if mesher == "stuff":
@@ -79,7 +79,7 @@ def _tet_mesh(mesh, size, order=1, size_at=None, mesher=None):
         m = mesh if eps == 0.0 else trimesh_from_manifold(manifold_from_trimesh(mesh).simplify(eps))
         for algo in (1, 10):
             try:
-                return _tet_mesh_once(m, size, order, algo, size_at)
+                return _tet_mesh_once(m, size, order, algo)
             except Exception as ex:  # noqa: BLE001 - gmsh raises bare Exception
                 last = ex
     raise RuntimeError(f"could not tetrahedralize the part: {last}")
@@ -101,9 +101,13 @@ def element_size(study: Study) -> float:
 # assembled in place (520k tets at 1.5 mm: 3.8 GB peak, all three cases).
 # It was 20 kB a tet while assembly summed chunk matrices, held a second
 # free-dof copy and formed P^T K whole: the upper arm was coarsened to
-# 1.8 mm to fit a 15 GB box.
-_TETS_PER_VOLUME = 10.0
-_BYTES_PER_TET = 7_500
+# 1.8 mm to fit a 15 GB box. Stuffed meshes measure 12.3 (the upper arm) to
+# 13.8 V / h^3 tets, and the whole process 7.9 kB a tet above 0.2 GB on the
+# motor mount (643k at 0.75 mm: 5.3 GB), 9.1 on the smaller wrist yoke
+# (2026-12-27); at 10 and 7.5 kB the printed hook's finer read took down a
+# 16 GB machine.
+_TETS_PER_VOLUME = 12.5
+_BYTES_PER_TET = 8_500
 # What the CG holds beside the coarse factor, a tet: the matrix's numbers
 # and node graph (its CSR indices dropped, tetsolve.Blocked), the vectors,
 # the prolongation. Upper arm (658k stuffed tets): 4.18 GB in the CG
@@ -446,7 +450,7 @@ def _tetwild_guarded(v, f, opts, bg):
             return z["pts"], z["tets"]
 
 
-def _tet_mesh_once(mesh, size, order, algo, size_at=None):
+def _tet_mesh_once(mesh, size, order, algo):
     import gmsh
 
     with tempfile.TemporaryDirectory() as tmp:
@@ -465,9 +469,6 @@ def _tet_mesh_once(mesh, size, order, algo, size_at=None):
             gmsh.model.geo.synchronize()
             gmsh.option.setNumber("Mesh.MeshSizeMax", size)
             gmsh.option.setNumber("Mesh.MeshSizeMin", size * 0.25)
-            if size_at is not None:
-                # element size as a function of position (adaptive refinement)
-                gmsh.model.mesh.setSizeCallback(lambda dim, tag, x, y, z, lc: min(lc, size_at(x, y, z)))
             gmsh.option.setNumber("Mesh.Algorithm3D", algo)        # 1 Delaunay, 10 HXT
             gmsh.option.setNumber("Mesh.ElementOrder", order)
             gmsh.option.setNumber("Mesh.SecondOrderLinear", 1)     # mid-nodes on the straight edge: the surface is facets
@@ -1504,6 +1505,19 @@ def _subtet_centroids():
 
 _SAMPLES = _subtet_centroids()
 
+# How far apart the points stress is read at may lie, in averaging radii: 0.36 is eight an element at 1.5 mm for
+# PA12's 0.86 mm. Elements fine enough for that carry one each, their mean (a quadratic element's stress is linear).
+_SPACING = 0.4
+
+
+def _samples(pts, conn, radius):
+    """(barycentric points an element's stress is read at, where they are, their volumes), element-major."""
+    x = pts[conn[:, :4]]
+    vol = np.abs(np.linalg.det(x[:, 1:] - x[:, :1])) / 6.0
+    lams = np.full((1, 4), 0.25) if vol.mean() ** (1.0 / 3.0) <= _SPACING * radius else _SAMPLES
+    return lams, np.einsum("sk,ekd->esd", lams, x).reshape(-1, 3), np.repeat(vol / len(lams), len(lams))
+
+
 # The least radius the stress is averaged over, in element sizes: half an
 # element, the spacing of a quadratic mesh's nodes. Below it the "average"
 # is one element's own value again, which is the mesh's, not the part's.
@@ -1587,20 +1601,20 @@ def _averaged_stress(nodes, conn, us, E, nu, n_vertices, radius, chunk=50_000, r
     finite and converges (11.1, 11.3, 11.4 MPa there).
 
     The ball is cut by the part's surface on its own, because only material
-    is sampled: each element's stress at its eight _SAMPLES, weighted by an
-    eighth of its volume. On a smooth field of gradient g (MPa/mm) a
+    is sampled: each element's stress at its _samples, weighted by their
+    share of its volume. On a smooth field of gradient g (MPa/mm) a
     surface point reads 3/8 radius x g below its own value, which is the
     support a bending member has over a pulled one."""
     from scipy.spatial import cKDTree
 
     c = _elastic(E, nu)
     pts = nodes[:n_vertices]
-    ns = len(_SAMPLES)
-    xs = np.einsum("sk,ekd->esd", _SAMPLES, pts[conn[:, :4]]).reshape(-1, 3)
+    lams, xs, _ = _samples(pts, conn, radius)
+    ns = len(lams)
     from . import tetsolve
 
     if tetsolve.available():
-        w, sigs = tetsolve.stress_samples(nodes, conn, us, c, _SAMPLES, _EDGES)
+        w, sigs = tetsolve.stress_samples(nodes, conn, us, c, lams, _EDGES)
     else:  # pragma: no cover - numba is a dependency
         w = np.empty(len(conn) * ns)
         sigs = [np.empty((len(conn) * ns, 6)) for _ in us]
@@ -1609,7 +1623,7 @@ def _averaged_stress(nodes, conn, us, E, nu, n_vertices, radius, chunk=50_000, r
             vol, g = _grads(nodes, cc)
             w[s0 * ns:(s0 + len(cc)) * ns] = np.repeat(np.abs(vol) / ns, ns)
             ues = [np.asarray(u).reshape(-1, 3)[cc].reshape(len(cc), 30) for u in us]
-            for k, lam in enumerate(_SAMPLES):
+            for k, lam in enumerate(lams):
                 cb = np.einsum("kl,eli->eki", c, _b_matrices(_shape_grads(g, lam)), optimize=True)
                 for sig, ue in zip(sigs, ues):
                     sig[s0 * ns + k:(s0 + len(cc)) * ns:ns] = np.einsum("eki,ei->ek", cb, ue)
@@ -1734,9 +1748,7 @@ def _band_section(nodes, conn, n_vertices, band, cell, radius, reach, held, near
     from .sectionread import SectionRead
 
     pts = nodes[:n_vertices]
-    xs = np.einsum("sk,ekd->esd", _SAMPLES, pts[conn[:, :4]]).reshape(-1, 3)
-    e = pts[conn[:, 1:4]] - pts[conn[:, :1]]
-    w = np.repeat(np.abs(np.linalg.det(e)) / 6.0 / len(_SAMPLES), len(_SAMPLES))
+    _, xs, w = _samples(pts, conn, radius)
     return SectionRead(pts, band, xs, w, cell, radius, reach, held=held, near_held=near_held,
                        normals=_inward(pts, conn[:, :4], band, radius))
 
@@ -1760,7 +1772,7 @@ def _held_distance(study, pts, skip=()):
 
 
 def crosscheck(study: Study, mesh, size: float | None = None, contact_band: float | None = None,
-               backend: str = "native", adaptive: bool = False, mesher: str | None = None) -> dict:
+               backend: str = "native", mesher: str | None = None) -> dict:
     """Independent analysis of `mesh` (trimesh) under the study's cases.
     Returns {safetyFactor, cases: [{name, peakStress, peakAt, deflection}],
     nodes, elements, seconds, timings, backend, mesher}.
@@ -1797,28 +1809,10 @@ def crosscheck(study: Study, mesh, size: float | None = None, contact_band: floa
     asked = size or element_size(study)
     # an explicit size is the caller's; the default is coarsened to fit memory
     size = asked if size else fit_size(float(mesh.volume), asked)
-    band = contact_band if contact_band is not None else 2.0 * size
-    if adaptive:
-        # (Off by default: the volume mesh grows from the STL's own surface
-        # triangles, so on the wrist yoke this cut elements by only 12% and
-        # the extra pass cost more than it saved.)
-        # Two passes: the whole part at twice the element size finds where
-        # stress concentrates; the answer comes from a mesh that is fine
-        # (`size`) within a few elements of those places and coarse
-        # elsewhere. Peaks sit at a handful of fillets, so a uniformly fine
-        # mesh spends most of its elements where nothing happens.
-        coarse = crosscheck(study, mesh, size=2.0 * size, contact_band=band, backend=backend, adaptive=False)
-        hot = np.array([h for c in coarse["cases"] for h in c["hotspots"]])
-        radius = 6.0 * size
-        from scipy.spatial import cKDTree as _T
-        tree = _T(hot)
-
-        def size_at(x, y, z):
-            d = tree.query([x, y, z])[0]
-            return size if d < radius else size + (2.5 * size - size) * min(1.0, (d - radius) / radius)
-        pts, tets = _tet_mesh(mesh, 2.5 * size, size_at=size_at)
-    else:
-        pts, tets = _tet_mesh(mesh, size, mesher=mesher)
+    # one thinnest member, the distance a contact's own peak dies out over (St Venant), and the study's own
+    # (study.contact_band): tied to the element, a finer mesh would read nearer the support's rigid edge
+    band = contact_band if contact_band is not None else 2.0 * element_size(study)
+    pts, tets = _tet_mesh(mesh, size, mesher=mesher)
     timings = {"mesh": time.time() - t0}
     from scipy.spatial import cKDTree
     bfaces = _boundary_faces(tets)
@@ -1897,9 +1891,6 @@ def crosscheck(study: Study, mesh, size: float | None = None, contact_band: floa
             u, vm = res[0], res[1]
             sn = res[2] if len(res) > 2 else None
             peak, peak_at = peak_of(vm)
-            # where the stress is within half of the peak: the next pass refines there
-            order = np.argsort(-np.where(counted, vm, -1))[:200]
-            hot = pts[order[vm[order] > 0.5 * peak]]
             raw = mat.strength / peak if peak > 0 else float("inf")
             row = {}
             if sn is not None:
@@ -1907,10 +1898,6 @@ def crosscheck(study: Study, mesh, size: float | None = None, contact_band: floa
                 # interlayer x strength, beside von Mises against strength
                 # (verify.py's check, the same allowance)
                 inter, inter_at = peak_of(np.maximum(sn, 0.0))
-                # the bond's hot spots refine too: on the carriage it peaks 6 mm from where von Mises does, and
-                # the coarse pass looked only at von Mises
-                o2 = np.argsort(-np.where(counted, sn, -1))[:200]
-                hot = np.concatenate([hot, pts[o2[sn[o2] > 0.5 * inter]]])
                 raw_i = interlayer * mat.strength / inter if inter > 0 else float("inf")
                 row = {"interlayerStress": inter, "interlayerAt": np.asarray(inter_at).tolist(),
                        "interlayerSafetyFactor": raw_i / STRESS_ALLOWANCE}
@@ -1919,7 +1906,6 @@ def crosscheck(study: Study, mesh, size: float | None = None, contact_band: floa
             sfs_raw.append(raw * cf)
             sfs.append(raw * cf / STRESS_ALLOWANCE)
             cases.append({"name": name, "peakStress": peak, "peakAt": np.asarray(peak_at).tolist(),
-                          "hotspots": hot.tolist(),
                           "deflection": float(np.linalg.norm(u[lnodes].mean(axis=0))),
                           "maxDisplacement": float(np.linalg.norm(u, axis=1).max()),
                           **({"clearances": _clearance_rows(study, name, pts, u, clear_nodes)}
@@ -1992,9 +1978,9 @@ def crosscheck(study: Study, mesh, size: float | None = None, contact_band: floa
                                for a, b in zip(out["native"]["cases"], out["ccx"]["cases"])]
     return result | {"timings": timings, "backend": backend, "nodes": int(len(pts)), "elements": int(len(tets)),
                      "elementSize": size, "contactBand": band, "stressRadius": radius, "stressReading": reading,
-                     "adaptive": bool(adaptive), "seated": bool(seats),
+                     "seated": bool(seats),
                      **({"coarsenedFrom": asked} if size > asked else {}),
-                     "mesher": mesher or ("gmsh" if adaptive else os.environ.get("LOADPATH_TET_MESHER") or "stuff"),
+                     "mesher": mesher or os.environ.get("LOADPATH_TET_MESHER") or "stuff",
                      "seconds": time.time() - t0}
 
 
