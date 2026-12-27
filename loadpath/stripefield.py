@@ -13,8 +13,10 @@ Compared compiled peak locations and area statistics with NumPy on
 these scans and on rational spline patches. Checked perimeter refinement
 on a stationary cubic and local interior refinement on a modulated cubic.
 Compared both with dense scans on reopened Carrera panels. Checked
-local perimeter refinement against full subdivisions on a cubic,
-singular light directions and six reopened Carrera panels. Checked
+competing interior peaks against complete subdivisions on a paraboloid
+and six reopened Carrera panels. Checked local perimeter refinement
+against full subdivisions on a cubic, singular light directions and six
+reopened Carrera panels. Checked
 competing perimeter maxima on a tilted parabola and sparse scans
 against full subdivisions of the same panels. Checked
 shared refinement grids against separate evaluations on these panels,
@@ -481,7 +483,7 @@ class Field:
             if uv is not None:
                 return self._per_light(t, frame, lambda g, h, m: _sample_peak(uv, h, m, select),
                                        lights=selected)
-            return self._per_light(t, frame, lambda g, h, m: _metrics(area, g, h, m, centres),
+            return self._per_light(t, frame, lambda g, h, m: _metrics(area, g, h, m, centres, select),
                                    lights=selected)
 
         if (type(self) is not Field or len(self.across) == 1 or len(t) < 2
@@ -517,7 +519,7 @@ class Field:
             if not evaluate(t, b, eye, strip, None, values, area):
                 retry.append(len(rows))
                 rows.append(None)
-            elif select is not None:
+            elif uv is not None and select is not None:
                 rows.append(select(values[0]))
             else:
                 i = values[0].argmax()
@@ -527,7 +529,8 @@ class Field:
                     continue
                 # Reduce separately to preserve per-component diagnostics.
                 rms = [np.sqrt(row.sum() / mass) for row in values[1:]]
-                rows.append(_report(rms, peak, i, centres))
+                row = _report(rms, peak, i, centres)
+                rows.append(row if select is None else (row, select(values[0])))
         if retry:
             # A singular phase only masks sites for its own light. Share
             # one NumPy frame across exceptions, in the original order.
@@ -538,7 +541,7 @@ class Field:
         return rows
 
     def metrics(self, surface, n=65, *, boundary=False, boundary_factor=1, peak_factor=1,
-                span_samples=None, boundary_peak_factor=1, boundary_peaks=1):
+                span_samples=None, boundary_peak_factor=1, boundary_peaks=1, interior_peaks=1):
         """Phase Hessian RMS and sampled peak (rad/mm²) in light order, independent of strength.
 
         Sample the surface once at n × n cell centres. Each light excludes
@@ -574,6 +577,9 @@ class Field:
         each light's strongest centre. Subdivide the gaps to both adjacent
         centres along each axis, stopping short of the UV boundary. Recheck
         the surface at the new sites without changing the area averages.
+        With interior_peaks=k, search up to k-1 additional local maxima,
+        strongest first. Each must exceed its eight neighbours where
+        present. Ignore missing frames and singular phases per light.
         This local search can miss a stronger peak elsewhere.
 
         For native splines, span_samples=k also searches a k × k grid
@@ -588,7 +594,7 @@ class Field:
             raise ValueError("expected at least two samples per direction")
         for name, factor in (("boundary_factor", boundary_factor), ("peak_factor", peak_factor),
                              ("boundary_peak_factor", boundary_peak_factor),
-                             ("boundary_peaks", boundary_peaks)):
+                             ("boundary_peaks", boundary_peaks), ("interior_peaks", interior_peaks)):
             if isinstance(factor, bool) or not isinstance(factor, (int, np.integer)) or factor < 1:
                 raise ValueError(f"{name} must be a positive integer")
         if boundary_factor != 1 and not boundary:
@@ -597,6 +603,8 @@ class Field:
             raise ValueError("boundary_peak_factor requires boundary=True")
         if boundary_peaks > 1 and boundary_peak_factor == 1:
             raise ValueError("boundary_peaks requires boundary_peak_factor > 1")
+        if interior_peaks > 1 and peak_factor == 1:
+            raise ValueError("interior_peaks requires peak_factor > 1")
         u = (np.arange(n) + .5) / n
         native = (isinstance(surface, Surface)
                   and getattr(surface.derivative, "__func__", None) is Surface.derivative)
@@ -658,7 +666,14 @@ class Field:
             del normal, area
         t, area, frame = fairfit._Exact.tensor(d, frame=True, packed_frame=len(self.across) > 1)
         del d
-        rows = self._inspect(t, frame, area=area, centres=centres)
+        candidates = None
+        if interior_peaks == 1:
+            rows = self._inspect(t, frame, area=area, centres=centres)
+        else:
+            select = _interior_selector(u, centres, int(interior_peaks))
+            pairs = self._inspect(t, frame, area=area, centres=centres, select=select)
+            rows = [row for row, _ in pairs]
+            candidates = [points for _, points in pairs]
         del t, area, frame
         shared = peak_factor == boundary_factor > 1
         if boundary:
@@ -683,7 +698,7 @@ class Field:
 
         if peak_factor > 1:
             self._refine_peaks(grid_jets if shared else jets, u, rows, int(peak_factor),
-                               grid if shared else None, native, check)
+                               grid if shared else None, native, check, candidates)
         if span_samples is not None:
             self._span_peaks(surface, jets, rows, int(span_samples), len(u)**2, check)
         if boundary:
@@ -766,14 +781,17 @@ class Field:
                 # Release this tile before building the next set of jets.
                 del t, frame, uv
 
-    def _refine_peaks(self, jets, u, rows, factor, grid, native, check):
+    def _refine_peaks(self, jets, u, rows, factor, grid, native, check, candidates):
         from .surfaceedit import _span_grid
 
-        # Share the grid only among lights with the same winning centre.
-        # Adding another light must not expand an existing light's search.
+        # Share each window only among lights that selected it. Grouping
+        # can change evaluation order, so keep the rank for each light.
         groups = {}
         for i, row in enumerate(rows):
-            groups.setdefault(tuple(row["fieldPeakUV"]), []).append(i)
+            points = [row["fieldPeakUV"]] if candidates is None else candidates[i]
+            for rank, point in enumerate(points):
+                groups.setdefault(tuple(point), {})[i] = rank
+        winning = [-1] * len(rows)  # The original centre wins any tie.
         nodes = np.r_[0., u, 1.]
 
         # Along either axis the original centres occur every factor
@@ -817,14 +835,17 @@ class Field:
             # Split after filtering. Keep each light's ray products and
             # tie order even if another window lost a collapsed grid line.
             offset = kept = 0
-            for (_, lights), window in zip(block, sites):
+            for (_, ranks), window in zip(block, sites):
+                lights = list(ranks)
                 stop = offset + len(window)
                 count = np.count_nonzero(valid[offset:stop])
                 part = slice(kept, kept + count)
                 peaks = self._inspect(t[part], tuple(x[part] for x in frame), uv=uv[part], lights=lights)
                 for i, (peak, point, _) in zip(lights, peaks):
-                    if peak is not None and peak > rows[i]["fieldPeak"]:
+                    current = rows[i]["fieldPeak"]
+                    if peak is not None and (peak > current or (peak == current and ranks[i] < winning[i])):
                         rows[i].update(fieldPeak=peak, fieldPeakUV=point)
+                        winning[i] = ranks[i]
                 offset, kept = stop, kept + count
 
     def _boundary(self, grid_jets, grid, sides, corners, check, limit):
@@ -856,15 +877,11 @@ class Field:
             else:
                 power = np.full(len(uv), -np.inf, dtype=total.dtype)
                 power[indices[ok]] = total
-            best = power.argmax()
             # Strict secondary peaks cannot share a gap with each other
             # or the winner, so each new site counts once per light.
             local = (power > power[left]) & (power > power[right])
-            local[best] = False
-            other = np.flatnonzero(local)
-            order = np.argsort(-power[other], kind="stable")[:limit-1]
-            points = [uv[best].tolist(), *uv[other[order]].tolist()]
-            return float(np.sqrt(power[best])), points, len(total)
+            ids = _peak_indices(power, local, limit)
+            return float(np.sqrt(power[ids[0]])), uv[ids].tolist(), len(total)
 
         return self._inspect(t, frame, uv=sites, select=select)
 
@@ -886,6 +903,44 @@ class Field:
         # Filtering can change the layout. Let tensor check the surviving rows.
         t, _, frame = fairfit._Exact.tensor(d, frame=True, packed_frame=packed_frame)
         return t, frame, uv, regular
+
+
+def _peak_indices(power, local, limit):
+    """First global maximum, then strict local maxima in stable sample order."""
+    best = power.argmax()
+    local[best] = False
+    other = np.flatnonzero(local)
+    order = np.argsort(-power[other], kind="stable")[:limit-1]
+    return np.concatenate(([best], other[order]))
+
+
+def _interior_selector(u, centres, limit):
+    """Choose competing centres on each light's unweighted squared norms."""
+    n = len(u)
+    # Restore the original neighbourhood after removing collapsed frames.
+    # Each light may additionally lose a different set of phases.
+    sites = None
+    if centres.ndim == 2:
+        a, b = u.searchsorted(centres).T
+        sites = a*n + b
+
+    def select(total, ok=slice(None)):
+        if len(total) == n*n:
+            power = total
+        else:
+            power = np.full(n*n, -np.inf, dtype=total.dtype)
+            power[ok if sites is None else sites[ok]] = total
+        grid = power.reshape(n, n)
+        padded = np.pad(grid, 1, constant_values=-np.inf)
+        local = np.ones(grid.shape, bool)
+        for i in range(3):
+            for j in range(3):
+                if (i, j) != (1, 1):
+                    local &= grid > padded[i:i+n, j:j+n]
+        ids = _peak_indices(power, local.ravel(), limit)
+        return list(zip(u[ids // n], u[ids % n]))
+
+    return select
 
 
 def _grid_uv(x, y):
@@ -1088,7 +1143,7 @@ def _singular_boundary(surface):
 
 
 def metrics(surface, n=65, angle=35., *, boundary=False, boundary_factor=1, peak_factor=1,
-            span_samples=None, boundary_peak_factor=1, boundary_peaks=1):
+            span_samples=None, boundary_peak_factor=1, boundary_peaks=1, interior_peaks=1):
     """Area RMS of unweighted phase Hessian and its two components, rad/mm².
 
     Sample cell centres independently from fitting quadrature. Report
@@ -1097,7 +1152,8 @@ def metrics(surface, n=65, angle=35., *, boundary=False, boundary_factor=1, peak
     """
     return Field(angles=[angle]).metrics(surface, n, boundary=boundary, boundary_factor=boundary_factor,
                                         peak_factor=peak_factor, span_samples=span_samples,
-                                        boundary_peak_factor=boundary_peak_factor, boundary_peaks=boundary_peaks)[0]
+                                        boundary_peak_factor=boundary_peak_factor, boundary_peaks=boundary_peaks,
+                                        interior_peaks=interior_peaks)[0]
 
 
 def _hessian_and_norm2(h, m):
@@ -1125,7 +1181,7 @@ def _peak_summary(uv, total):
     return float(np.sqrt(total[i])), uv[i].tolist(), len(uv)
 
 
-def _metrics(area, g, h, m, centres=None):
+def _metrics(area, g, h, m, centres=None, select=None):
     ok = m[:, 0] > np.finfo(float).eps
     if not np.isfinite(area).all() or not ok.any():
         raise ValueError("degenerate surface or singular reflected phase")
@@ -1140,7 +1196,8 @@ def _metrics(area, g, h, m, centres=None):
     p, q = (g / np.where(k > 0, k, 1.)[:, None]).T
     # At a stationary point no direction exists, assign all to spacing.
     direction = _direction2(p, q, *h.T)
-    return _summary(area, total, direction, centres, excluded, ok)
+    row = _summary(area, total, direction, centres, excluded, ok)
+    return row if select is None else (row, select(total, ok))
 
 
 def _summary(area, total, direction, centres, excluded=0., ok=None):

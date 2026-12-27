@@ -3840,6 +3840,22 @@ strongest actual sample, keeping the original on a tie. This also works
 without `boundary=True`. Area averages and perimeter reports stay fixed.
 The search is local. Increase `n` to check for a peak in another region.
 
+To follow competing peaks, add `interior_peaks=2` with `peak_factor>1`.
+The default is one centre. Each extra centre must exceed all its valid
+neighbours, including diagonals. Each light ranks its own candidates
+by decreasing strength, keeping UV grid order on ties. Lights can share
+a window without inheriting one another's candidates. Extra windows cost
+more evaluations and can still miss a narrow peak or a flat ridge.
+
+On six reopened Carrera `balancedRim` faces, compare 32 lights per face
+from 2.8125° to 177.1875° in 5.625° steps. At `n=17`, `peak_factor=4`,
+the reference checks all 71 × 71 interior sites on the subdivided grid.
+Two centres reduced the number of missed maxima from 11 to 5 out of 192
+and the largest underestimate from 12.62% to 1.20%. On the windshield
+at 104.0625° the interior peak rose from 11.658 to 13.342 µrad/mm²,
+matching that reference. The separate perimeter peak at
+`boundary_factor=4` was higher still at 14.246 µrad/mm².
+
 For a native spline, pass `span_samples=12` to probe every nonempty
 knot cell independently of the winning centre. This adds up to 12 × 12
 Chebyshev nodes per cell, concentrated near the knots. The lights share

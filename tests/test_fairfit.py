@@ -4637,6 +4637,63 @@ def test_stripe_metrics_refine_a_local_peak_without_reweighting_the_field():
     assert rows == [stripefield.metrics(adapter, n=4, angle=a, peak_factor=3) for a in angles]
 
 
+def test_stripe_metrics_refine_competing_interior_maxima():
+    from loadpath import stripefield, surfacing
+
+    # The paraboloid z = 5x²/4 - 13x/16 + y²/8 has a second lobe
+    # at x=5/8. Its quartered neighbourhood overtakes the first one.
+    x, y = np.mgrid[0.:1.:3j, 0.:1.:3j]
+    poles = np.stack((x, y, 1.25*(x == 1.) - 13*x/16 + (y == 1.)/8), axis=2)
+    opts = dict(n=4, boundary=True, boundary_factor=4, peak_factor=4)
+    angles = [90., 0., 10., 90.]
+    for axis in (0, 1):
+        s = surfacing.Surface(poles.swapaxes(0, axis), 2, 2)
+        one = stripefield.metrics(s, angle=90., **opts)
+        assert one == stripefield.metrics(s, angle=90., interior_peaks=1, **opts)
+        rows = stripefield.Field(angles=angles).metrics(s, interior_peaks=np.int64(2), **opts)
+        assert rows == [stripefield.metrics(s, angle=a, interior_peaks=2, **opts) for a in angles]
+        two = rows[0]
+        assert one["fieldPeakUV"][axis] == .1875 and one["fieldPeak"] < two["fieldPeak"]
+        assert all(two[k] == v for k, v in one.items() if k not in ("fieldPeak", "fieldPeakUV"))
+
+        # Exhaust all 19 × 19 probes, including the two shorter end gaps.
+        grid = np.r_[1:4, 4:29:2, 29:32]/32
+        d = np.stack([s.derivative(grid, grid, a, b).reshape(-1, 3) for a, b in ff._DERIVS], 1)
+        t, _, frame = ff._Exact.tensor(d, frame=True)
+        uv = stripefield._grid_uv(grid, grid)
+        (peak, point, _), = stripefield.Field(angles=[90.])._inspect(t, frame, uv=uv)
+        assert two["fieldPeakUV"] == point and point[axis] == .5
+        np.testing.assert_allclose(two["fieldPeak"], peak)
+
+    for bad in (0, -1, 1.5, True, np.bool_(True)):
+        with np.testing.assert_raises_regex(ValueError, "interior_peaks"):
+            stripefield.metrics(s, interior_peaks=bad, **opts)
+    with np.testing.assert_raises_regex(ValueError, "peak_factor"):
+        stripefield.metrics(s, interior_peaks=2)
+
+
+def test_stripe_metrics_rank_interior_peaks_on_the_original_grid():
+    from loadpath import stripefield
+
+    # The top plateau keeps its first site only. Discard the diagonal
+    # neighbour and break a tie between the two strict peaks in UV order.
+    u = (np.arange(5) + .5)/5
+    power = np.zeros((5, 5))
+    power[0, :2], power[1, 2] = 9., 8.
+    power[0, 4] = power[4, 0] = 7.
+    points = [(u[0], u[0]), (u[0], u[4]), (u[4], u[0])]
+    assert stripefield._interior_selector(u, u, 2)(power.ravel()) == points[:2]
+
+    # Lose a row to a collapsed frame and one column to a singular
+    # phase. The third row must not become adjacent to the top row.
+    power[2, 0] = 6.
+    uv = stripefield._grid_uv(u, u)
+    keep = uv[:, 0] != u[1]
+    ok = uv[keep, 1] != u[3]
+    select = stripefield._interior_selector(u, uv[keep], 5)
+    assert select(power.ravel()[keep][ok], ok) == points + [(u[2], u[0])]
+
+
 def test_stripe_metrics_find_a_ridge_between_centres_without_reweighting():
     from types import SimpleNamespace
     from loadpath import stripefield, surfacing
@@ -4848,6 +4905,13 @@ def test_stripe_metrics_preserve_phase_masks_and_area_across_a_diagonal_fold():
     assert sum(a["fieldPeakUV"]) == .5 and a["fieldPeakUV"][0] != a["fieldPeakUV"][1]
     assert a["boundarySamples"] == 38 and b["boundarySamples"] == 36
     np.testing.assert_allclose(b["excludedArea"], area[y == .5].sum()/area.sum())
+
+    opts = dict(n=4, peak_factor=2, interior_peaks=3)
+    angles = [90., 0., 90.]
+    with np.errstate(divide="raise", invalid="raise"):
+        many = stripefield.Field(angles=angles).metrics(s, **opts)
+        assert many == [stripefield.metrics(s, angle=t, **opts) for t in angles]
+    assert many[0]["excludedArea"] == b["excludedArea"]
 
     # Rational reparameterization of an oblique plane. The diagonal
     # remains singular. Keep the first regular centre on a true tie.
@@ -6960,6 +7024,8 @@ if __name__ == "__main__":
               test_stripe_metrics_refine_competing_perimeter_maxima,
               test_stripe_metrics_share_local_edge_sites_with_per_light_masks,
               test_stripe_metrics_refine_a_local_peak_without_reweighting_the_field,
+              test_stripe_metrics_refine_competing_interior_maxima,
+              test_stripe_metrics_rank_interior_peaks_on_the_original_grid,
               test_stripe_metrics_find_a_ridge_between_centres_without_reweighting,
               test_stripe_metrics_batch_span_probes_and_preserve_the_winner,
               test_stripe_metrics_share_refined_axes_without_changing_either_search,
