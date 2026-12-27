@@ -132,7 +132,9 @@ against explicit arc lengths in both directions and the Carrera trials.
 Early rejection in pass/fail screens is checked against the full
 peak on separated bumps, late turns and the joined Carrera windows.
 At a trim bound on a B-spline knot, each face takes its own side's derivatives,
-checked on a truncated quadratic and cubic split at the knot.
+checked on a truncated quadratic and cubic split at the knot. Interior
+cuts are checked on flat and rippled L-shaped faces and reopened Carrera
+patches with a controlled change outside the trim.
 The stripe scale is checked on a trimmed parabola and on an unevenly
 knotted bicubic with an interior peak between its knots.
 Stripe directions from packed shape operators are checked against
@@ -1762,7 +1764,75 @@ def _regular_comb_grid(u, v, uu, vv, du2, dv2, confusion2, singular, rates=None)
     return (su, ku), (sv, kv)
 
 
-def _screen_grid(e, us, vs, *, need_positions=False, combs_only=False):
+def _trim_derivs(panel, us, vs, uv, inside, order):
+    """One-sided derivatives where a cut ends a comb inside the UV box."""
+    from OCP.TopAbs import TopAbs_ON, TopAbs_OUT
+    from OCP.gp import gp_Pnt2d
+
+    e = panel.evaluator
+
+    def breaks(t, knots, degree, axis):
+        # A knot of multiplicity m is C^(degree-m). Only consider exact
+        # hits with a possible jump through order three. Use the same
+        # quadrants for screening and reporting even at a C1 x C2 crossing.
+        # The box ends already take their side.
+        inner = knots[degree+1:-degree-1]
+        values = inner
+        if degree > 3:
+            repeat = degree - 3
+            values = inner[repeat:][inner[repeat:] == inner[:-repeat]]
+        wrap = e.wrap[axis] if e.wrap is not None else None
+        if wrap is not None:
+            t = wrap[0] + np.mod(t - wrap[0], wrap[1])
+            values = np.append(values, wrap[0])
+        hit = np.zeros(len(t), bool)
+        if len(values):
+            hit[1:-1] = np.isin(t[1:-1], values)
+        return hit
+
+    ku = breaks(us, e.tu, e.p, 0)
+    kv = breaks(vs, e.tv, e.q, 1)
+    if not (ku.any() or kv.any()):
+        return None
+    on_knot = ku[:, None] | kv[None, :]
+    classifier = _classifier(panel)
+    sites, sides = [], []
+    for index in np.flatnonzero(inside.reshape(len(us), len(vs)) & on_knot):
+        u, v = uv[index]
+        if classifier.Perform(gp_Pnt2d(u, v)) != TopAbs_ON:
+            continue
+        # Probe beyond the classifier's ON band, never move the sample.
+        # At a crossing the two positive rays can both lie on the outline
+        # while the positive quadrant itself has been cut away.
+        i, j = divmod(index, len(vs))
+        du = 2 * _UV_TOL if ku[i] else 0.
+        dv = 2 * _UV_TOL if kv[j] else 0.
+        if classifier.Perform(gp_Pnt2d(u + du, v + dv)) != TopAbs_OUT:
+            continue
+        # Change as few limits as possible. On a horizontal cut the V
+        # section ends but the U section can continue through its knot.
+        offsets = ((-du, dv), (du, -dv), (-du, -dv)) if du and dv else ((-du, -dv),)
+        for a, b in offsets:
+            if classifier.Perform(gp_Pnt2d(u + a, v + b)) != TopAbs_OUT:
+                sites.append(index)
+                sides.append((a < 0 or u == us[-1], b < 0 or v == vs[-1]))
+                break
+    if sites:
+        return np.asarray(sites), e.derivs(uv[sites], left=np.asarray(sides), order=order)
+
+
+def _comb_derivs(e, us, vs, order, trim):
+    """Keep grid positions and substitute only the affected derivatives."""
+    D = e.grid_derivs(us, vs, order=order)
+    if trim is not None:
+        idx, values = trim
+        for key in D:
+            if key != (0, 0):
+                D[key][idx] = values[key]
+    return D
+
+
+def _screen_grid(e, us, vs, *, need_positions=False, combs_only=False, trim=None):
     """Two curvature combs on a spline grid, with positions for closure.
 
     Open graph screens reject singular grids outright. They can skip
@@ -1774,13 +1844,13 @@ def _screen_grid(e, us, vs, *, need_positions=False, combs_only=False):
     # Only a full polynomial chart can bypass the one-sided trim limits,
     # periodic wrapping and rational quotient in grid_derivs.
     ends = None
-    direct = (not need_positions and not e.rational and e.wrap is None
+    direct = (trim is None and not need_positions and not e.rational and e.wrap is None
               and us[0] == e.umin and us[-1] == e.umax and vs[0] == e.vmin and vs[-1] == e.vmax)
     if direct:
         X, Bv = e._tensor_factors(us, vs, 2, _BASIS_CACHE_MAX_ENTRY)
         D = {(a, b): (Bv[b] @ X[a]).reshape(-1, 3) for a, b in ((1, 0), (0, 1), (2, 0), (0, 2))}
     else:
-        D = e.grid_derivs(us, vs, order=2)
+        D = _comb_derivs(e, us, vs, 2, trim)
     combs = _regular_comb_grid(D[1, 0], D[0, 1], D[2, 0], D[0, 2],
                                (us[-1]-us[0])**2, (vs[-1]-vs[0])**2,
                                Precision.Confusion_s()**2, SINGULAR)
@@ -1800,7 +1870,7 @@ def _screen_grid(e, us, vs, *, need_positions=False, combs_only=False):
     return D, ends, combs
 
 
-def _strip_report(e, us, vs, gap, bend):
+def _strip_report(e, us, vs, gap, bend, trim=None):
     """Keep scalar comb grids and section ends for a dense polynomial report."""
     from OCP.Precision import Precision
     from .surfacing import _BASIS_CACHE_MAX_ENTRY
@@ -1830,6 +1900,13 @@ def _strip_report(e, us, vs, gap, bend):
         rows = work[:, :stop-start]
         for block, (a, b) in zip(rows, orders):
             np.matmul(Bv[b], X[a][start:stop], out=block)
+        if trim is not None:
+            idx, values = trim
+            lo, hi = np.searchsorted(idx, [sites.start, sites.stop])
+            if lo < hi:
+                local = idx[lo:hi] - sites.start
+                for block, key in zip(rows[1:], orders[1:]):
+                    block.reshape(-1, 3)[local] = values[key][lo:hi]
         p, su, sv = rows[:3]
         if start == 0:
             pu[:, 0], tu[:, 0] = p[0], su[0]
@@ -1858,13 +1935,14 @@ def _strip_report(e, us, vs, gap, bend):
     return combs, rates, closed, point
 
 
-def _report_grid(e, us, vs):
+def _report_grid(e, us, vs, trim=None):
     """Keep positions and tangents for the report once the rates are known."""
     from OCP.Precision import Precision
     from .surfacing import _BASIS_CACHE_MAX_ENTRY
 
-    if e.rational:
-        D = e.grid_derivs(us, vs)
+    full = e.rational or trim is not None
+    if full:
+        D = _comb_derivs(e, us, vs, 3, trim)
     else:
         # The two mixed cubics enter only the limiting normal derivative
         # at a collapsed boundary. Keep the factors until the speed and
@@ -1883,10 +1961,10 @@ def _report_grid(e, us, vs):
         # Release the higher derivatives before allocating positions
         # for closure, callbacks and the worst-point markers.
         D = {k: D[k] for k in _DERIV[:3] if k in D}
-    elif not e.rational:
+    elif not full:
         for a, b in mixed:
             D[a, b] = (Bv[b] @ X[a]).reshape(-1, 3)
-    if not e.rational:
+    if not full:
         D[0, 0] = (Bv[0] @ X[0]).reshape(-1, 3)
         D[0, 0] += e.origin
     return D, combs, rates
@@ -1943,17 +2021,22 @@ def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None, form=None,
         D = ends = combs = rates = None
         fast = (isinstance(e, _BSplineFace) and hasattr(_regular_comb_grid, "py_func")
                 and np.geterr()["under"] == "ignore")
+        order = 2 if checks_only else 3
+        trim = None
+        if isinstance(e, _BSplineFace) and not panel.rectangle:
+            trim = _trim_derivs(panel, us, vs, uv, inside, order)
         compact = point = None
         if fast and not checks_only and form is None and reference is None:
-            compact = _strip_report(e, us, vs, gap, bend)
+            compact = _strip_report(e, us, vs, gap, bend, trim)
         if compact is not None:
             combs, rates, closed_axes, point = compact
         elif fast and checks_only:
-            D, ends, combs = _screen_grid(e, us, vs, need_positions=form is not None or reference is not None)
+            D, ends, combs = _screen_grid(e, us, vs, trim=trim,
+                                          need_positions=form is not None or reference is not None)
         elif fast:
-            D, combs, rates = _report_grid(e, us, vs)
+            D, combs, rates = _report_grid(e, us, vs, trim)
         elif isinstance(e, _BSplineFace):
-            D = e.grid_derivs(us, vs, order=2 if checks_only else 3)
+            D = _comb_derivs(e, us, vs, order, trim)
         else:
             D = e.derivs(uv)
         if combs is None:
@@ -2692,18 +2775,21 @@ def _classify_runs(face, uv, query):
     return samples[np.cumsum(query) - 1]
 
 
-def _inside(face, uv):
-    """Which (u, v) lie on the face (inside its outline or on it), by
-    OpenCascade's 2D classifier."""
+def _classifier(face):
     from OCP.IntTools import IntTools_FClass2d
-    from OCP.TopAbs import TopAbs_OUT
-    from OCP.gp import gp_Pnt2d
     if isinstance(face, _CombFace):
         if face.classifier is None:
             face.classifier = IntTools_FClass2d(face.face, _UV_TOL)
-        c = face.classifier
-    else:
-        c = IntTools_FClass2d(face, _UV_TOL)
+        return face.classifier
+    return IntTools_FClass2d(face, _UV_TOL)
+
+
+def _inside(face, uv):
+    """Which (u, v) lie on the face (inside its outline or on it), by
+    OpenCascade's 2D classifier."""
+    from OCP.TopAbs import TopAbs_OUT
+    from OCP.gp import gp_Pnt2d
+    c = _classifier(face)
     # Traverse two columns without constructing a NumPy row view per point.
     pairs = zip(*uv.T) if isinstance(uv, np.ndarray) and uv.ndim == 2 else uv
     return np.array([c.Perform(gp_Pnt2d(float(u), float(v))) != TopAbs_OUT for u, v in pairs], bool)

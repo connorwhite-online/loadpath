@@ -1895,6 +1895,59 @@ def test_a_trimmed_face_is_graded_on_what_it_keeps():
     assert [idx.tolist() for idx, loop in C._stretches(mask, True)] == [[2, 3, 4], [6, 0]]
 
 
+def _notched_face(g):
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace
+    path = [(0, 0), (1, 0), (1, .5), (.5, .5), (.5, 1), (0, 1), (0, 0)]
+    wire = SU.wire_of(SU._edge_on(g, np.linspace(a, b, 4), False) for a, b in zip(path, path[1:]))
+    return BRepBuilderAPI_MakeFace(g, wire, True).Face()
+
+
+def test_notch_discards_curvature_and_rate_outside_the_face():
+    # z = (2u-1)_+^p (2v-1)_+^p / 4. The entire L is flat, even
+    # though the missing corner has a jump in derivative p on each cut.
+    for p in (2, 3):
+        t = SU._greville(p + 2, p)
+        net = np.array([[[x, y, 0.] for y in t] for x in t])
+        net[-1, -1, 2] = .25
+        face = _notched_face(SU.Surface(net, p, p).geom)
+        for grid in (9, 257):
+            m, = C.face_metrics(face, grid, size=1.)
+            assert m["kmax"] == m["rate"] == m["cvEnergy"] == 0
+
+
+def test_notch_preserves_the_knot_limit_along_the_cut():
+    # z = (u-.75)_+^2 (2v)^3. At (.75,.5) the trim ends the V section
+    # but the U section continues. Its right curvature there is exactly 2.
+    # Adding a simple V knot must not switch U to the flat left side.
+    net = np.array([[[x, y, .5 if x == y == 1 else 0.] for y in np.linspace(0, 1, 4)]
+                    for x in [0., .375, .875, 1.]])
+    g = SU.Surface(net, 2, 3, uknots=[0, 0, 0, .75, 1, 1, 1]).geom
+    g.InsertVKnot(.5, 1, 1e-10)
+    for _ in range(2):
+        m, = C.face_metrics(_notched_face(g), grid=9, size=1.)
+        np.testing.assert_allclose(m["kmax"], 2.)
+        g.ExchangeUV()
+
+
+def test_notch_extension_cannot_hide_a_curvature_turn():
+    from scipy.interpolate import BSpline
+    # z = f(u) (2v-1)_+^3. On v=1 the sign of the normal curvature
+    # follows f'', with three turns through the last retained station.
+    # Changing f'' just beyond the cut leaves the entire face unchanged.
+    for extension in (0., 2.):
+        f = BSpline([0, 0, .125, .25, .375, .5, .5, 1, 1],
+                    [0, 1, -1, 1, 0, extension, extension], 1).antiderivative(2)
+        u = [f.t[i+1:i+4].mean() for i in range(len(f.t)-4)]
+        net = np.array([[[x, y, z if y == 1 else 0.] for y in SU._greville(5, 3)]
+                        for x, z in zip(u, f.c)])
+        for surface in (SU.Surface(net, uknots=f.t), SU.Surface(net.transpose(1, 0, 2), vknots=f.t)):
+            face = _notched_face(surface.geom)
+            report = C.check(face, target="A+", grid=9, detail=True)
+            screen, = C._comb_metrics(face, 9, [face])
+            assert screen["extrema"] == report["faceMetrics"][0]["extrema"] == 3
+            assert screen["wiggle"] and not report["pass"]
+
+
 def test_isolated_hits_on_a_diagonal_trim_are_not_a_comb():
     from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace
     g = _graph(lambda u, v: 0., 0, 10, 0, 10).geom
@@ -2201,6 +2254,8 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_comb_grid_agrees_with_individual_samples,
          test_imported_spline_grid_uses_whole_trim_hulls, test_spline_grid_defers_a_wire_with_a_uv_gap,
          test_isolated_hits_on_a_diagonal_trim_are_not_a_comb,
+         test_notch_discards_curvature_and_rate_outside_the_face, test_notch_preserves_the_knot_limit_along_the_cut,
+         test_notch_extension_cannot_hide_a_curvature_turn,
          test_a_trimmed_face_is_graded_on_what_it_keeps, test_ripple_on_the_shorter_arm_of_a_notched_face,
          test_comb_closure_checks_tangents_only_when_endpoints_can_meet,
          test_candidate_comb_checks_use_the_full_closure_decision,

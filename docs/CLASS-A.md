@@ -121,8 +121,9 @@ must reach one stripe pitch (2 pi/16, the pitch of the repo's zebra sheets)
 over the part's size.
 
 Each face uses a 12 × 12 grid over its outline by default. Each continuous
-stretch of an iso-curve inside the trim is graded independently. In the
-detailed report, `combSections` counts stretches with at least three usable
+stretch of an iso-curve inside the trim is graded independently. At
+a spline knot on a cut, the comb takes derivatives from a retained
+side, including at the edge of a notch. In the detailed report, `combSections` counts stretches with at least three usable
 points, by direction. If either direction has no such stretch, the check
 reports an error. For a thin trim, increase `--grid` (CLI) or `grid` (Python
 and MCP) and inspect the face for a collapsed parameter direction.
@@ -3715,6 +3716,41 @@ nodes were unchanged. The 163 open faces passed A+ individually.
 Only the separate fixtures tested joins.
 
 ### Curvature checks on trimmed faces
+
+A cut can end an iso-curve at a knot **inside** the face's UV box.
+For example, remove the upper right quarter of a square patch. The
+upper horizontal sections end at the middle knot even though the lower
+ones continue. At an exact knot hit the comb now checks the local trim
+before taking a derivative that could jump. Both the fitting screen
+and the report choose the same side. If multiple quadrants remain,
+the check keeps as many of the usual right limits as possible. This
+does not add samples or resolve cuts below the classifier tolerance.
+
+Compared with `6ca7987f`, six modified Carrera panels exposed six false
+A+ grades. Take the central span on each balanced rim fit, normalize
+its parameters, and remove the quadrant u > ½, v > ½. Add a displacement
+along the central normal of W f(u) max(2v−1, 0)³, with W the central U
+chord length. Start f and f′ at zero and linearly interpolate f″ through
+0, 1, −1, 1, 0 at eighths up to ½. Continue f″ as either 0 or 2 past
+the cut. Both extensions give identical retained geometry. On a 9 × 9
+grid the second extension used to hide the third turn in all six
+reopened faces. Both extensions now fail on all six, and all twelve
+smooth controls (zero f″ up to the cut) still pass. The worst absolute
+peak curvature error against OpenCascade D2 on the retained spans
+fell from 0.03339 to below 3 × 10⁻¹⁵ mm⁻¹. Use a common size for this
+comparison of rates and energies. Automatic box sizes differed by up
+to 5.85% between extensions.
+
+The 24 controls took 42.6 vs 77.2 ms for dimensional combs, with
+sizes and evaluators prepared. Across the 163 unmodified disjoint
+faired cuts at grid 36, the same check took 159.6 vs 140.3 ms with
+no clear timing change (24 alternating warm pairs, median CPU time
+on one logical CPU). All 163 passed individually and all three
+zebra views matched. A fresh uniform interior point per triangle
+(seed 790138, weighted by triangle area) gave 0.4341 mm RMS and
+1.9894 mm peak on both exports. The 10° limit applies at triangle
+centres. At these separate points 83 of 100,107 exceeded 10°, with
+a peak of 13.53°.
 
 On regular spline grids, both combs now share one pass over the
 derivatives, including curvature rates for dimensional reports. The
