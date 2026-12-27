@@ -42,6 +42,8 @@ tapered sheets and a reopened Carrera trim.
 A stalled stripe step can exchange the worst vertex and facet with
 near ties. Retrying with both sites is checked on a curved sheet
 and the reopened Carrera windshield.
+Adding midpoint reflection gradients after a multi-span stripe
+rejection is checked on a tapered crown and a reopened Carrera trim.
 Blocked fairing gradients are checked against single-block reductions
 on curved sheets and against a reopened Carrera paint panel.
 Batched light energies and their
@@ -1078,7 +1080,7 @@ def _stripe_gradients(jet, weights, rows, count, *, sites=None):
 
 
 def _balanced_trim_poles(panel, surface, target, angles, *, sections=False, stripes=False,
-                         component_retry=False, retry_facet=None, retry_peaks=None):
+                         component_retry=False, retry_facet=None, retry_peaks=None, retry_edges=None):
     """Yield common descent steps in the shared quintic basis.
 
     Stay in the original graph. The jerk term from the position fit
@@ -1090,6 +1092,8 @@ def _balanced_trim_poles(panel, surface, target, angles, *, sections=False, stri
     triangle by mean squared error at its three edge midpoints.
     If the first step stalls, retry_peaks can supply competing
     vertex and facet maxima for the component solve.
+    After a reflection veto, retry_edges can request the midpoint
+    reflection objectives as well as the vertex objectives.
     The independent geometry checks decide acceptance.
     """
     from . import fairfit, highlight, surfacing as S
@@ -1288,6 +1292,17 @@ def _balanced_trim_poles(panel, surface, target, angles, *, sections=False, stri
             worst = ids[(residuals[ids]**2).sum(axis=1).argmax()]
             gradient = residuals[worst] @ rows(mid[worst])
             goal = proposal(L, np.vstack([extended, gradient]))
+            if goal is not None:
+                yield goal
+        elif retry_edges is not None and retry_edges():
+            # A step that reduces vertex stripe energy to first order
+            # can sharpen the reflection between samples. Reuse the
+            # original midpoint jets and incident triangle areas.
+            q, jet = rate_sites[-1]
+            if not np.all(np.sum(jet[:, :2]**2, axis=1) < 1.):
+                return
+            lights = _stripe_gradients(jet, w, rows, len(h), sites=q)
+            goal = proposal(L, np.vstack([extended, *lights]))
             if goal is not None:
                 yield goal
 
@@ -1532,6 +1547,10 @@ def _fair_region(panel, surface, face, max_normal_deg, triangle_precision):
                     reference["rms_only"] = True
                 elif moved_peaks:
                     reference["peak_step"] = goal, fraction
+                elif fairer:
+                    # The combs passed, but neither an RMS-only retry
+                    # nor shortening a moved peak covers this veto.
+                    reference["edge_lights"] = True
             return None
 
         trial.fit = dict(fit, poles=list(poles.shape[:2]), rmsDeviation=error, meanDeviation=float(d.mean()),
@@ -1597,12 +1616,14 @@ def _fair_region(panel, surface, face, max_normal_deg, triangle_precision):
                                               sections=objective == "sections", stripes=objective == "stripes",
                                               component_retry=not single,
                                               retry_facet=None if single else lambda: reference.get("rms_only"),
-                                              retry_peaks=lambda: reference.get("competitors"))
+                                              retry_peaks=lambda: reference.get("competitors"),
+                                              retry_edges=lambda: reference.get("edge_lights"))
                 # Remember a direction that passed both combs and every
                 # stripe RMS but moved a peak to a different vertex.
                 earlier_peak = None
                 for index, goal in enumerate(goals):
                     reference.pop("rms_only", None)
+                    reference.pop("edge_lights", None)
                     reference.pop("comb_step", None)
                     earlier_peak = reference.pop("peak_step", earlier_peak)
                     result = attempt(balance_layout, True, balance=objective, goal=goal,

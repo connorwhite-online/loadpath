@@ -3361,6 +3361,43 @@ paint and glazing. Accepted fairings rose from 105 to 106. Face 92
 still reads 0.5000000000000441 mm against the 0.5 mm vertex RMS
 budget. Only separate four-patch fixtures tested joins.
 
+### Retrying a multi-span trim with reflections at edge midpoints
+
+A direction can improve both combs and still fail the vertex reflection
+check. When the component solve stalls there and neither the RMS-only
+nor the moving-peak retry applies, add the integrated and peak reflection
+gradients at unique edge midpoints for each light. Each triangle contributes
+a third of its area to each edge. Reuse the midpoint derivatives at the
+original poles, keeping the slope penalty and the existing objectives.
+The slope fit still samples facet normals at triangle centres. Centre
+distances and centre reflections stay out of the solve. The acceptance
+checks are unchanged.
+
+Against `1593c207`, only Carrera STEP face 49 changed. The 10 × 10 net
+kept both holes and the same trim. The continuous triangle bound fell
+from 1.99990 to 1.94300 mm and the worst centre normal error from
+9.825° to 9.797°. At grid 427 the reopened comb energy fell 7.21%
+and peak curvature rate fell 3.86%. Of 2,735 triangle centres, 976
+moved farther from the source by up to 0.02190 mm.
+
+Reflection field RMS and peak fell at all 180 principal lights at centres,
+interiors, vertices and edge midpoints. On a separate rim sweep, RMS
+rose 1.34% and the largest single-light peak increase was 6.43%. Across
+2,268 comparisons including tilted views, field RMS fell 0.45% and
+the highest peak rose 0.22%. In ten alternating warm pairs, the nine
+stalled active trims took 2.20 → 2.80 median CPU seconds.
+
+Two synthetic tapered crowns also accepted a step. Their reopened
+triangle bounds fell from 1.99990 mm to 1.97905 and 1.96472 mm.
+Two curved strips kept their original surfaces.
+
+Accepted Carrera fairings rose from 106 to 107 across 163 individually
+graded A+ open faces covering 88.68% of selected paint and glazing.
+Face 92 still reads 0.5000000000000441 mm against the 0.5 mm vertex RMS
+budget. The maximum normal error over three interior sites per triangle
+stayed at 13.676° across the body, above the 10° limit applied at centres.
+The 24 Carrera joins tested belong to six separate sewn windows.
+
 ### Projecting third derivatives during fairing
 
 The four-direction section check now projects each cubic onto the

@@ -2458,6 +2458,36 @@ def test_stripe_descent_targets_the_worst_facet_without_waiving_the_rms_check():
     np.testing.assert_allclose(extended[-1], d[j] @ rows[j], atol=1.e-12)
 
 
+def test_stripe_descent_retries_edge_lights_after_a_vertex_reflection_veto():
+    from unittest.mock import patch
+    from loadpath import panelerror, paneltrim
+
+    sheet = _tapered_crown(18., 8., cols=25, rows=9)
+    original = paneltrim._fit_region(sheet, .5, (9,), 2., "backoff", .0001, True)
+    _, base, before = original
+    with patch.object(paneltrim, "_stripe_gradients", wraps=paneltrim._stripe_gradients) as lights, \
+         patch.object(paneltrim, "_preserves_stripes", wraps=paneltrim._preserves_stripes) as check:
+        fitted = paneltrim._fair_region(*original, 10., .0001)
+    _, trial, after = fitted
+    # The component step passed the combs but failed the lights.
+    # Use each incident triangle's area at the shared edge midpoint.
+    first, last = check.call_args_list
+    assert not paneltrim._preserves_stripes(*first.args, bisect=True)
+    assert last.args[3] is before and last.args[4] is after
+    assert paneltrim._preserves_stripes(*last.args, bisect=True)
+    vertices, edges = lights.call_args_list
+    uv = base.sample_uv
+    np.testing.assert_array_equal(vertices.kwargs["sites"], uv)
+    np.testing.assert_array_equal(edges.kwargs["sites"], uv[sheet.edges_unique].mean(axis=1))
+    weights = np.bincount(sheet.edges_unique_inverse.ravel(), np.repeat(sheet.area_faces / 3, 3))
+    np.testing.assert_allclose(edges.args[1], weights)
+    np.testing.assert_array_equal(trial.sample_uv, uv)
+    assert trial.fit["poles"] == base.fit["poles"] and paneltrim._fairer_trim(before, after)
+    args = sheet.vertices, sheet.faces, uv, .00005
+    assert panelerror.triangle_peak(after, *args)["upper"] < panelerror.triangle_peak(before, *args)["upper"]
+    assert paneltrim._centre_angles(*fitted).max() < paneltrim._centre_angles(*original).max()
+
+
 def test_stripe_descent_keeps_a_curved_strip_if_a_reflection_worsens():
     from unittest.mock import patch
     from loadpath import paneltrim
