@@ -20,7 +20,8 @@ Checked local refinement after a full scan on a modulated cubic, a skew
 parabolic corner and against finer scans on the six reopened panels.
 Checked the first interior lines against explicit samples on a weighted
 periodic spline and Open Cascade derivatives on the six reopened panels.
-Compared column maxima with direct eight-neighbour checks on masked grids.
+Compared compiled and NumPy peak selection with direct eight-neighbour
+checks on masked grids and with sweeps on six reopened Carrera panels.
 Checked local perimeter refinement
 against full subdivisions on a cubic, singular light directions and six
 reopened Carrera panels. Checked
@@ -837,7 +838,7 @@ class Field:
         if complete or interior_peaks == 1:
             rows = self._inspect(t, frame, area=area, centres=centres)
         else:
-            select = _interior_selector(u, centres, int(interior_peaks))
+            select = _interior_selector(u, centres, int(interior_peaks), multi_light=len(self.across) > 1)
             pairs = self._inspect(t, frame, area=area, centres=centres, select=select)
             rows = [row for row, _ in pairs]
             candidates = [points for _, points in pairs]
@@ -1118,11 +1119,49 @@ def _peak_indices(power, local, limit):
     best = power.argmax()
     local[best] = False
     other = np.flatnonzero(local)
+    return np.concatenate(([best], _rank_secondary(power, other, limit)))
+
+
+def _rank_secondary(power, other, limit):
+    if len(other) < 2:
+        return other[:limit-1]
     order = np.argsort(-power[other], kind="stable")[:limit-1]
-    return np.concatenate(([best], other[order]))
+    return other[order]
 
 
-def _interior_selector(u, centres, limit):
+@lru_cache(maxsize=1)
+def _interior_kernel():
+    """Screen strict interior peaks one row at a time, including edge sites."""
+    njit = _phase_jit()
+    if njit is None:
+        return None
+
+    @njit(cache=True)
+    def collect(grid, best, indices):
+        n = len(grid)
+        count = 0
+        for i in range(n):
+            for j in range(n):
+                value = grid[i, j]
+                # Most sites already lose to a neighbour in the same row.
+                if j > 0 and not (value > grid[i, j-1]):
+                    continue
+                if j+1 < n and not (value > grid[i, j+1]):
+                    continue
+                strict = True
+                for k in (i-1, i+1):
+                    if 0 <= k < n:
+                        for col in range(max(0, j-1), min(n, j+2)):
+                            strict &= value > grid[k, col]
+                if strict and i*n+j != best:
+                    indices[count] = i*n+j
+                    count += 1
+        return count
+
+    return collect
+
+
+def _interior_selector(u, centres, limit, *, multi_light=False):
     """Choose competing centres on each light's unweighted squared norms."""
     n = len(u)
     # Restore the original neighbourhood after removing collapsed frames.
@@ -1132,6 +1171,11 @@ def _interior_selector(u, centres, limit):
         a, b = u.searchsorted(centres).T
         sites = a*n + b
 
+    collect = _interior_kernel() if multi_light else None
+    # A disjoint 2 x 2 block can contain at most one strict peak.
+    # Reuse the index buffer across lights, including partial edge blocks.
+    indices = np.empty(((n+1)//2)**2, dtype=np.intp) if collect is not None else None
+
     def select(total, ok=slice(None)):
         if len(total) == n*n:
             power = total
@@ -1139,6 +1183,15 @@ def _interior_selector(u, centres, limit):
             power = np.full(n*n, -np.inf, dtype=total.dtype)
             power[ok if sites is None else sites[ok]] = total
         grid = power.reshape(n, n)
+        if (collect is not None and type(grid) is np.ndarray and grid.dtype == np.float64
+                and grid.flags.aligned and grid.flags.c_contiguous):
+            best = power.argmax()
+            count = collect(grid, best, indices)
+            other = _rank_secondary(power, indices[:count], limit)
+            points = [(u[best // n], u[best % n])]
+            points.extend((u[i // n], u[i % n]) for i in other)
+            return points
+
         # A strict peak beats the two neighbours in its column, then
         # the maximum of up to three sites in each adjacent column.
         # Work down contiguous rows without padding a grid per light.

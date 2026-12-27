@@ -4212,7 +4212,7 @@ at 104.0625° the interior peak rose from 11.658 to 13.342 µrad/mm²,
 matching that reference. The separate perimeter peak at
 `boundary_factor=4` was higher still at 14.246 µrad/mm².
 
-The search checks the two neighbours in the same column and the
+The NumPy search checks the two neighbours in the same column and the
 three-site maximum in each adjacent column. Missing sites retain their
 grid positions. Dense derivative grids expose their three axes directly
 when computing the probe frames. On the six faces above, all peak
@@ -4229,6 +4229,26 @@ fitting and STEP reads. The 32-light timings used 18 alternating trials
 per face, averaging three sweeps per trial. The 180-light timings used
 12 trials of one sweep from 0.5° to 179.5° in 1° steps. Savings are the
 median of the paired fractional reductions.
+
+For multi-light float64 sweeps with Numba, the search tests neighbours
+in the same row first. Only surviving sites need the adjacent rows.
+Each 2 × 2 block holds at most one strict peak, so a single index buffer
+can serve all lights. A plateau still keeps its first global winner.
+Single-light calls use the NumPy search.
+
+Against `1c2b21f9`, a 180-light sweep on the six reopened faces took
+28.40 → 22.51 ms per face (median warm CPU, 20 alternating pairs per
+face, one thread). This used `n=17`, `interior_peaks=3`, `boundary=True`,
+`peak_factor=4` and `boundary_factor=4`. All readings matched exactly.
+
+Set `peak_factor`, `inset_factor` and `boundary_factor` to 16 to check
+finer windows and the first inset lines. On the hood at 1.5°,
+the third window raises the two-window reading from 4.428785 to
+4.429298 µrad/mm² and moves the peak from U = 0.8125 to U = 0.5037.
+With 32, 64 and 180 evenly spaced half-step lights, three windows and
+the inset lines matched the 287 × 287 scan at all 1,656 peak locations
+and within 1e−9 relative in value. At `n=9` they still missed 8 of 192
+interior peaks in the 32-light sweep, by up to 2.36%.
 
 For a complete check of the subdivided interior grid, use
 `field.metrics(surface, n=17, peak_factor=4, interior_peaks="all")`.

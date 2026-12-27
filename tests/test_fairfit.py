@@ -4778,8 +4778,9 @@ def test_stripe_metrics_rank_interior_peaks_on_the_original_grid():
     uv = stripefield._grid_uv(u, u)
     keep = uv[:, 0] != u[1]
     ok = uv[keep, 1] != u[3]
-    select = stripefield._interior_selector(u, uv[keep], 5)
-    assert select(power.ravel()[keep][ok], ok) == points + [(u[2], u[0])]
+    for sweep in (False, True):
+        select = stripefield._interior_selector(u, uv[keep], 5, multi_light=sweep)
+        assert select(power.ravel()[keep][ok], ok) == points + [(u[2], u[0])]
 
 
 def test_stripe_metrics_match_direct_neighbours_at_edges_and_masked_sites():
@@ -4806,8 +4807,26 @@ def test_stripe_metrics_match_direct_neighbours_at_edges_and_masked_sites():
             valid = np.isfinite(grid).ravel()
             power = grid.ravel()[valid]
             power.setflags(write=False)
-            select = stripefield._interior_selector(u, u, n*n)
-            assert select(power, valid) == [(u[i], u[j]) for i, j in ranked]
+            for sweep in (False, True):
+                select = stripefield._interior_selector(u, u, n*n, multi_light=sweep)
+                assert select(power, valid) == [(u[i], u[j]) for i, j in ranked]
+
+
+def test_stripe_metrics_reuse_competing_peak_indices_across_lights():
+    from loadpath import stripefield
+
+    # Pack every other row and column with tied peaks, including the
+    # partial edge blocks on an odd grid. A flat light keeps only site 0.
+    for n in (6, 7):
+        u = (np.arange(n) + .5)/n
+        grid = np.zeros((n, n))
+        grid[::2, ::2] = 4.
+        points = [(i, j) for i in u[::2] for j in u[::2]]
+        for limit in (3, n*n):
+            select = stripefield._interior_selector(u, u, limit, multi_light=True)
+            assert select(grid.ravel()) == points[:limit]
+            assert select(np.zeros(n*n)) == points[:1]
+            assert select(grid.ravel()) == points[:limit]
 
 
 def test_stripe_metrics_find_a_ridge_between_centres_without_reweighting():
@@ -7301,6 +7320,7 @@ if __name__ == "__main__":
               test_stripe_metrics_refine_competing_interior_maxima,
               test_stripe_metrics_rank_interior_peaks_on_the_original_grid,
               test_stripe_metrics_match_direct_neighbours_at_edges_and_masked_sites,
+              test_stripe_metrics_reuse_competing_peak_indices_across_lights,
               test_stripe_metrics_find_a_ridge_between_centres_without_reweighting,
               test_stripe_metrics_scan_each_interior_site_once_across_lights,
               test_stripe_metrics_refine_each_full_grid_winner_once,
