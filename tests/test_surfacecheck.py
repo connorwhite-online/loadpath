@@ -172,6 +172,51 @@ def test_zebra_scan_samples_match_selected_full_resolution_pixels():
                 assert not np.shares_memory(images[0], images[-1])
 
 
+def test_zebra_scan_crop_keeps_full_frame_sample_positions():
+    from unittest.mock import patch
+    from loadpath import surfacing
+
+    u, v = np.mgrid[:3, :2]
+    panel = _Panel(np.stack((u, v, 3*u*v), axis=2), 2, 1,
+                   weights=[[1., 1.], [2., 2.], [3., 3.]])
+    w, h, angles = 13, 11, [35., 90.]
+    for pattern in ("grid", "rotated"):
+        opts = dict(supersample=2, sample_pattern=pattern, stripes=10.5)
+        full = Q.zebra_scan(panel, w, h, angles, phase=.7, **opts)
+        sweep = list(Q.zebra_scan_sweep(panel, w, h, angles[0], 5, **opts))
+        for box in [(3, 1, 10, 7), (0, 5, 7, h), (w-1, 0, w, 1)]:
+            left, top, right, bottom = box
+            rows, cols = slice(top, bottom), slice(left, right)
+            # Three-column strips leave a single-column tail in the wider crops.
+            with patch.object(surfacing, "_BASIS_CACHE_MAX_ENTRY", 3*3*(bottom-top)*8):
+                for scan in (Q.zebra_scan, Q.zebra_scan_frames):
+                    images = scan(panel, w, h, angles, phase=.7, crop=np.array(box), **opts)
+                    np.testing.assert_array_equal(list(images), np.array(full)[:, rows, cols])
+                frames = Q.zebra_scan_sweep(panel, w, h, angles[0], 5, crop=box, **opts)
+                np.testing.assert_array_equal(list(frames), np.array(sweep)[:, rows, cols])
+
+
+def test_zebra_scan_crop_visits_only_the_requested_rectangle():
+    from unittest.mock import patch
+
+    # The rightmost column of a four-pixel scan is singular at u=7/8.
+    panel = _Panel([[[x, y, 0.] for y in (0., 1.)] for x in (0., .875, .75)], 2, 1)
+    with patch.object(Q, "_scan_rays", wraps=Q._scan_rays) as rays:
+        image, = Q.zebra_scan(panel, 4, 9, [0.], crop=(1, 2, 3, 5))
+        assert image.shape == (3, 2)
+        assert rays.call_count == 1
+        assert rays.call_args.args[0].shape == (2, 3, 3)
+    with np.testing.assert_raises_regex(ValueError, "undefined surface normal"):
+        Q.zebra_scan_sweep(panel, 4, 9, 0., 5, crop=(3, 2, 4, 5))
+
+
+def test_zebra_scan_rejects_invalid_crops():
+    for box in (1, (1, 2, 3), (0, 0, 2, 3, 4), (False, 1, 3, 4), (0, 1., 3, 4),
+                (-1, 0, 1, 1), (0, 0, 6, 4), (0, 1, 4, 5), (2, 0, 2, 3), (0, 3, 4, 2)):
+        with np.testing.assert_raises_regex(ValueError, "crop"):
+            Q.zebra_scan_frames(None, 5, 4, [0.], crop=box)
+
+
 def test_zebra_scan_sweep_reveals_a_tilt_inside_a_dark_band():
     # Reflection doubles the mirror tilt. A quarter period puts the
     # stripe edge on the lower plane, exposing the 0.1 degree break.

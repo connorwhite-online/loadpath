@@ -3999,6 +3999,15 @@ the original phase for exact shading near stripe transitions. To reproduce
 frame i (counting from zero), pass `phase=2*np.pi*i/36` in radians to
 `zebra_scan` or `zebra_scan_frames` with the same light and sampling.
 
+To inspect a small area at higher resolution, give any of the three
+scan functions the full pixel dimensions and `crop=(left, top, right, bottom)`.
+For example, `zebra_scan(surface, 960, 544, [35], stripes=90, crop=(720, 256, 960, 392))`
+samples the same positions as rows 256–391 and columns 720–959 of the
+full image. The result is 240 × 136 pixels. Coordinates start at the
+top left. The right and bottom edges are excluded. The renderer checks
+normals and stores rays or phases only inside the crop, so inspect
+the whole scan separately for problems elsewhere.
+
 For dense stripes on a small preview, pass `supersample=2` and
 `sample_pattern="rotated"` to any scan function. This evaluates four
 spline normals per pixel at four distinct horizontal and vertical positions.

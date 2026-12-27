@@ -32,6 +32,8 @@ catch a phantom ridge or a lump before anyone looks:
   bands along a fixed reflection field, checked on a tilted crease
   and against direct shading on the same six windows. Checked cached
   scan phase indices on both sides of every stripe byte transition.
+  Checked cropped scans against full frames on a rational saddle
+  and the six reopened Carrera panels, including rotated samples.
   `zebra_image` / `curvature_image` and `quality_sheet` on a mesh, from
   any camera (raster.Camera). Reflections checked on a flat mirror, a
   crease and overlapping panels. Local spline normals checked against full
@@ -1040,7 +1042,7 @@ def zebra_surfaces(surfaces, camera, stripes=14, axis=None, n=(161, 161), backgr
 
 
 def zebra_scan(surface, width, height, angles, stripes=14, *, phase=0., supersample=1,
-               sample_pattern="grid"):
+               sample_pattern="grid", crop=None):
     """Top-view zebra images of one untrimmed, affine XY height scan.
 
     Return one grayscale uint8 image per strip angle in degrees from +X.
@@ -1048,6 +1050,11 @@ def zebra_scan(surface, width, height, angles, stripes=14, *, phase=0., supersam
     spline normals with no tessellation or visibility test. A singular
     sample has no reflection and raises ValueError. Shift the stripes
     by phase radians, or use zebra_scan_sweep to slide them one period.
+
+    Set crop=(left, top, right, bottom) to evaluate only a rectangle
+    on the width × height pixel grid. Use integer pixel edges from
+    the top left, excluding right and bottom. Only sampled normals
+    inside the rectangle are checked.
 
     The default samples pixel centres. Set supersample=k to average k²
     shaded bytes per pixel, rounding half up. As in zebra_surfaces, use
@@ -1057,10 +1064,10 @@ def zebra_scan(surface, width, height, angles, stripes=14, *, phase=0., supersam
     For long sequences consumed one image at a time, use zebra_scan_frames.
     """
     phase = _stripe_phase(phase)
-    lights, blocks, area = _scan_setup(surface, width, height, angles, stripes,
-                                       supersample, sample_pattern)
+    lights, blocks, shape, area = _scan_setup(surface, width, height, angles, stripes,
+                                              supersample, sample_pattern, crop)
     lights = list(lights)
-    images = [_scan_buffer(width, height, area) for _ in lights]
+    images = [_scan_buffer(shape, area) for _ in lights]
     for cols, rays in blocks:
         for image, light in zip(images, lights):
             _scan_strip(image, cols, rays, light, stripes, phase)
@@ -1070,24 +1077,24 @@ def zebra_scan(surface, width, height, angles, stripes=14, *, phase=0., supersam
 
 
 def zebra_scan_frames(surface, width, height, angles, stripes=14, *, phase=0., supersample=1,
-                      sample_pattern="grid"):
+                      sample_pattern="grid", crop=None):
     """Iterate over independent zebra_scan images as the light rotates.
 
-    Phase in radians and sampling options match zebra_scan.
-    Cache the reflected rays once
+    Phase in radians, sampling and crop bounds match zebra_scan.
+    Cache the reflected rays in the requested rectangle once
     (three float64 values per sample, supersample² samples per pixel)
     and shade one complete image on demand. For a few angles zebra_scan
     uses less memory by keeping only a strip of rays at a time.
     """
     phase = _stripe_phase(phase)
-    lights, blocks, area = _scan_setup(surface, width, height, angles, stripes,
-                                       supersample, sample_pattern)
+    lights, blocks, shape, area = _scan_setup(surface, width, height, angles, stripes,
+                                              supersample, sample_pattern, crop)
     # Keep the same strip boundaries as zebra_scan, including the tail,
     # so both paths use the same dot products at every pixel.
     strips = list(blocks)
 
     def render(light):
-        image = _scan_buffer(width, height, area)
+        image = _scan_buffer(shape, area)
         for cols, rays in strips:
             _scan_strip(image, cols, rays, light, stripes, phase)
         return _scan_finish(image, area)
@@ -1096,7 +1103,7 @@ def zebra_scan_frames(surface, width, height, angles, stripes=14, *, phase=0., s
 
 
 def zebra_scan_sweep(surface, width, height, angle, frames, stripes=14, *, supersample=1,
-                     sample_pattern="grid"):
+                     sample_pattern="grid", crop=None):
     """Slide the stripes one period at a fixed scan angle in degrees.
 
     Yield independent grayscale zebra_scan images at phases 2πi/frames,
@@ -1104,10 +1111,11 @@ def zebra_scan_sweep(surface, width, height, angle, frames, stripes=14, *, super
     per subpixel so a stripe edge can cross a feature hidden inside a band
     without recomputing the reflection or changing the light direction.
     Repeated frames can also cache a uint16 index per sample.
+    The optional crop limits evaluation and caching as in zebra_scan.
     """
     _check_sweep_frames(frames)
-    lights, blocks, area = _scan_setup(surface, width, height, [angle], stripes,
-                                       supersample, sample_pattern)
+    lights, blocks, shape, area = _scan_setup(surface, width, height, [angle], stripes,
+                                              supersample, sample_pattern, crop)
     light = next(lights)
     # Release each strip of rays after projection. Keep unrounded phases
     # for exact shading near byte transitions, before subpixel averaging.
@@ -1117,7 +1125,7 @@ def zebra_scan_sweep(surface, width, height, angle, frames, stripes=14, *, super
         patterns.append((cols, pattern, _scan_bins(pattern) if frames > 1 else None))
 
     def render(phase):
-        image = _scan_buffer(width, height, area)
+        image = _scan_buffer(shape, area)
         shift = _stripe_shift(phase)
         for cols, pattern, bins in patterns:
             if bins is None:
@@ -1143,10 +1151,10 @@ def _stripe_sum_dtype(area):
     return np.min_scalar_type(np.iinfo(np.uint8).max * area + area // 2)
 
 
-def _scan_buffer(width, height, area):
+def _scan_buffer(shape, area):
     if area == 1:
-        return np.empty((height, width), np.uint8)
-    return np.full((height, width), area // 2, dtype=_stripe_sum_dtype(area))
+        return np.empty(shape, np.uint8)
+    return np.full(shape, area // 2, dtype=_stripe_sum_dtype(area))
 
 
 def _scan_finish(image, area):
@@ -1156,13 +1164,33 @@ def _scan_finish(image, area):
     return image.astype(np.uint8)
 
 
-def _scan_setup(surface, width, height, angles, stripes, supersample, sample_pattern):
+def _scan_bounds(width, height, crop):
+    def integer(n):
+        return isinstance(n, (int, np.integer)) and not isinstance(n, (bool, np.bool_))
+
+    if any(not integer(n) or n < 1 for n in (width, height)):
+        raise ValueError("expected positive integer scan dimensions")
+    if crop is None:
+        return 0, 0, int(width), int(height)
+    try:
+        left, top, right, bottom = crop
+    except (TypeError, ValueError):
+        raise ValueError("expected crop=(left, top, right, bottom)") from None
+    if not all(integer(n) for n in (left, top, right, bottom)):
+        raise ValueError("expected integer crop edges")
+    left, top, right, bottom = map(int, (left, top, right, bottom))
+    if not (0 <= left < right <= int(width) and 0 <= top < bottom <= int(height)):
+        raise ValueError("expected a nonempty crop inside the scan")
+    return left, top, right, bottom
+
+
+def _scan_setup(surface, width, height, angles, stripes, supersample, sample_pattern, crop):
     from .raster import Camera
     from .surfacing import _BASIS_CACHE_MAX_ENTRY
 
-    if any(isinstance(n, (bool, np.bool_)) or not isinstance(n, (int, np.integer)) or n < 1
-           for n in (width, height)):
-        raise ValueError("expected positive integer scan dimensions")
+    left, top, right, bottom = _scan_bounds(width, height, crop)
+    width, height = int(width), int(height)
+    shape = bottom - top, right - left
     if not isinstance(stripes, Real) or not np.isfinite(stripes) or stripes <= 0:
         raise ValueError("expected a positive stripe count")
     _check_zebra_sampling(supersample, sample_pattern)
@@ -1178,11 +1206,14 @@ def _scan_setup(surface, width, height, angles, stripes, supersample, sample_pat
     # k² offsets on a k² × k² grid without evaluating the other rays.
     rotated = sample_pattern == "rotated"
     period = k*k if rotated else k
-    u, v = [(np.arange(n) + .5) / n for n in (int(width)*period, int(height)*period)]
+    # Index the full subpixel grid before normalizing. Image rows run
+    # downwards, so start v at the bottom of the crop and reverse on write.
+    u = (np.arange(left*period, right*period) + .5) / (width*period)
+    v = (np.arange((height-bottom)*period, (height-top)*period) + .5) / (height*period)
     Bu = {i: surface._basis("u", u, i) for i in (0, 1)}
     Bv = {i: surface._basis("v", v, i) for i in (0, 1)}
     poles = _normal_poles(surface)
-    step = max(1, _BASIS_CACHE_MAX_ENTRY // (3 * int(height) * v.itemsize))
+    step = max(1, _BASIS_CACHE_MAX_ENTRY // (3 * shape[0] * v.itemsize))
 
     def block(start, U, V):
         cols = slice(start, start + step)
@@ -1198,10 +1229,10 @@ def _scan_setup(surface, width, height, angles, stripes, supersample, sample_pat
             x, y = (i*k + (k-1-j), j*k + i) if rotated else (i, j)
             U = {d: b[x::period] for d, b in Bu.items()}
             V = {d: b[y::period] for d, b in Bv.items()}
-            for start in range(0, width, step):
+            for start in range(0, shape[1], step):
                 yield block(start, U, V)
 
-    return lights, blocks(), k*k
+    return lights, blocks(), shape, k*k
 
 
 def _scan_rays(a, b):
