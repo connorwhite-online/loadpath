@@ -1703,6 +1703,31 @@ def _capture_tolerance(mesh, size: float) -> float:
     return max(2.0 * TETWILD_EPSILON * diag, _CAPTURE * size)
 
 
+def _inward(pts, tets, idx, radius):
+    """(len(idx), 3): the inward unit normal at the vertices `idx`, the mean over the surface within `radius` of the
+    nearest point of it."""
+    from scipy.spatial import cKDTree
+
+    f = np.sort(tets[:, [[1, 2, 3], [0, 2, 3], [0, 1, 3], [0, 1, 2]]].reshape(-1, 3), axis=1)
+    _, first, count = np.unique(f, axis=0, return_index=True, return_counts=True)
+    first = first[count == 1]
+    faces, inside = f[first], pts[tets.ravel()[first]]      # (each face with the corner of its tet across from it)
+    x = pts[faces]
+    a = 0.5 * np.cross(x[:, 1] - x[:, 0], x[:, 2] - x[:, 0])
+    a *= np.sign(np.einsum("ij,ij->i", a, inside - x[:, 0]))[:, None]
+    surf = np.unique(faces)
+    at = pts[surf[cKDTree(pts[surf]).query(pts[idx])[1]]]
+    c = x.mean(axis=1)
+    near = cKDTree(at).sparse_distance_matrix(cKDTree(c), radius, output_type="coo_matrix")
+    n = np.stack([np.bincount(near.row, a[near.col, d], len(idx)) for d in range(3)], axis=1)
+    size = np.linalg.norm(n, axis=1)
+    lone = size < 1e-12
+    if lone.any():
+        n[lone] = a[cKDTree(c).query(at[lone])[1]]
+        size[lone] = np.linalg.norm(n[lone], axis=1)
+    return n / np.maximum(size, 1e-300)[:, None]
+
+
 def _band_section(nodes, conn, n_vertices, band, cell, radius, reach, held, near_held):
     """sectionread.SectionRead at the vertices `band` (indices), on the points and
     weights _averaged_stress samples the elements at."""
@@ -1712,7 +1737,8 @@ def _band_section(nodes, conn, n_vertices, band, cell, radius, reach, held, near
     xs = np.einsum("sk,ekd->esd", _SAMPLES, pts[conn[:, :4]]).reshape(-1, 3)
     e = pts[conn[:, 1:4]] - pts[conn[:, :1]]
     w = np.repeat(np.abs(np.linalg.det(e)) / 6.0 / len(_SAMPLES), len(_SAMPLES))
-    return SectionRead(pts, band, xs, w, cell, radius, reach, held=held, near_held=near_held)
+    return SectionRead(pts, band, xs, w, cell, radius, reach, held=held, near_held=near_held,
+                       normals=_inward(pts, conn[:, :4], band, radius))
 
 
 def _held_distance(study, pts, skip=()):
@@ -1998,7 +2024,7 @@ def settle(study: Study, mesh, first: dict, contact_band: float | None = None) -
     factor lowered by what is left, so it passes only with that to spare; `convergence.read` keeps the number read.
 
     Measured on delivered parts at 1.5, 1.0 and 0.75 mm (PA12, 2026-12-27): wrist yoke 2.28, 2.58, 2.54; truss beam
-    1.28, 1.38, 1.36; motor mount 7.81, 7.11; printed hook 2.64, 2.61."""
+    1.21, 1.39, 1.37; motor mount 7.81, 7.11; printed hook 2.64, 2.61."""
     goal = getattr(study.goal, "safety_factor", None)
     if not goal or first["safetyFactor"] >= REFINE_BELOW * goal or os.environ.get("LOADPATH_TET_SETTLE", "") == "0":
         return first

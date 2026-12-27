@@ -80,10 +80,12 @@ class SectionRead:
     read; the rest of `idx` (inside the part, where a linear stress is below
     one of its ends) stay left out. `held` (m, 3) are the
     supports' held points: within `near_held` of one the layer bond counts the
-    pull into the support alone (above), and nothing on the support itself."""
+    pull into the support alone (above), and nothing on the support itself.
+    `normals` (len(idx), 3) are the inward unit normals where the surface is known; else the fill's gradient
+    gives them, which is some 20 degrees rough at a corner."""
 
     def __init__(self, pts, idx, samples, w, cell: float, short: float, reach: float | None = None,
-                 frames: Frames | None = None, held=None, near_held: float = 0.0):
+                 frames: Frames | None = None, held=None, near_held: float = 0.0, normals=None):
         import scipy.sparse as sp
         from scipy.spatial import cKDTree
 
@@ -105,7 +107,7 @@ class SectionRead:
         if not len(idx) or not len(samples):
             return
         fr = frames if frames is not None else Frames(samples, w, cell, 2.0 * cell)
-        p0, normal, depth, ok = _lines(fr, pts[idx])
+        p0, normal, depth, ok = _lines(fr, pts[idx], None if normals is None else np.asarray(normals, float))
         idx, p0, normal, depth = idx[ok], p0[ok], normal[ok], depth[ok]
         core = max(float(short), 0.87 * float(cell))   # (half a cell's diagonal: a core that holds a sample at every depth)
         tree = cKDTree(samples)
@@ -168,7 +170,7 @@ def _along(d):
     return v[:, :, None] * (v * np.array([1.0, 1, 1, 2, 2, 2]))[:, None, :]
 
 
-def _lines(fr: Frames, pts):
+def _lines(fr: Frames, pts, normals=None):
     """(point on the surface, inward normal, thickness along it, whether the
     node is at the surface) for each of `pts`."""
     p = fr.start(pts)
@@ -176,7 +178,7 @@ def _lines(fr: Frames, pts):
     norm = np.linalg.norm(g, axis=1)
     # the fill is flat inside the part (and at the middle of a sheet one cell thick)
     ok = norm > 0.02
-    n = g / np.maximum(norm, 1e-9)[:, None]
+    n = g / np.maximum(norm, 1e-9)[:, None] if normals is None else normals
     step = 0.25 * fr.cell
 
     def march(at, u, most):

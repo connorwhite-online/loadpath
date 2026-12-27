@@ -211,6 +211,15 @@ def test_the_optimizers_gradient_beside_a_support():
             assert abs(fd / (dg @ way) - 1.0) < 1e-3, (bond, fd, dg @ way)
 
 
+def test_the_way_into_the_part_is_the_surfaces_own():
+    # the tet check reads down the normal of its own mesh, not of a fill grid (some 20 degrees rough at a corner)
+    from loadpath.crosscheck import _boundary_nodes, _inward, _tet_mesh
+
+    p, t = _tet_mesh(trimesh.creation.icosphere(subdivisions=4, radius=10.0), 1.5)
+    i = np.asarray(_boundary_nodes(t))
+    assert np.einsum("ij,ij->i", _inward(p, t, i, 0.86), -p[i] / 10.0).min() > 0.995
+
+
 if __name__ == "__main__":
     import pytest
 
