@@ -30,7 +30,8 @@ catch a phantom ridge or a lump before anyone looks:
   affine XY scan, checked on a translated mirror, a scaled rational
   saddle and six reopened Carrera windows. `zebra_scan_sweep` slides
   bands along a fixed reflection field, checked on a tilted crease
-  and against direct shading on the same six windows.
+  and against direct shading on the same six windows. Checked cached
+  scan phase indices on both sides of every stripe byte transition.
   `zebra_image` / `curvature_image` and `quality_sheet` on a mesh, from
   any camera (raster.Camera). Reflections checked on a flat mirror, a
   crease and overlapping panels. Local spline normals checked against full
@@ -1102,6 +1103,7 @@ def zebra_scan_sweep(surface, width, height, angle, frames, stripes=14, *, super
     starting at zero and omitting the duplicate endpoint. Keep one phase
     per subpixel so a stripe edge can cross a feature hidden inside a band
     without recomputing the reflection or changing the light direction.
+    Repeated frames can also cache a uint16 index per sample.
     """
     _check_sweep_frames(frames)
     lights, blocks, area = _scan_setup(surface, width, height, [angle], stripes,
@@ -1109,12 +1111,20 @@ def zebra_scan_sweep(surface, width, height, angle, frames, stripes=14, *, super
     light = next(lights)
     # Release each strip of rays after projection. Keep unrounded phases
     # for exact shading near byte transitions, before subpixel averaging.
-    patterns = [(cols, stripes * _stripe_angles(rays, light)) for cols, rays in blocks]
+    patterns = []
+    for cols, rays in blocks:
+        pattern = stripes * _stripe_angles(rays, light)
+        patterns.append((cols, pattern, _scan_bins(pattern) if frames > 1 else None))
 
     def render(phase):
         image = _scan_buffer(width, height, area)
-        for cols, pattern in patterns:
-            _scan_samples(image, cols, _scan_gray(pattern + phase))
+        shift = _stripe_shift(phase)
+        for cols, pattern, bins in patterns:
+            if bins is None:
+                gray = _scan_gray(pattern + phase)
+            else:
+                gray = _scan_lookup(pattern, bins + shift, phase)
+            _scan_samples(image, cols, gray)
         return _scan_finish(image, area)
 
     return (render(2 * np.pi * i / frames) for i in range(frames))
@@ -1226,25 +1236,38 @@ def _scan_direct(values):
     return values.astype(np.uint8)
 
 
-def _scan_gray(values):
-    """Consume a strip of phases, looking up only unambiguous gray levels."""
+def _scan_bins(values):
+    """Round phases within signed range, then wrap to one revolution."""
     # The warm lookup broke even near 2k samples on the Carrera scan.
     # Keep short strips and uniform mirrors on the direct path.
     limit = np.iinfo(np.int32).max / _PHASE_SCALE
     if (values.size < 4096 or values.dtype != np.float64
             or not (-limit < values.min() < values.max() < limit)):
-        return _scan_direct(values)
+        return None
 
-    # Truncate within signed range, then wrap at one revolution.
-    # The error is at most one bin plus float64 roundoff, inside
-    # the two-bin guard on both sides of every table transition.
-    bins = (values * _PHASE_SCALE).astype(np.int32).astype(np.uint16)
-    gray = _stripe_table()[bins]
-    uncertain = np.flatnonzero(gray == 0)
-    if uncertain.size == values.size:
+    # Half a bin here and half for the sweep shift leave one bin
+    # for float64 roundoff inside the table's two-bin guard.
+    scaled = values * _PHASE_SCALE
+    np.rint(scaled, out=scaled)
+    return scaled.astype(np.int32).astype(np.uint16)
+
+
+def _scan_gray(values):
+    """Consume a strip of phases, looking up only unambiguous gray levels."""
+    bins = _scan_bins(values)
+    if bins is None:
         return _scan_direct(values)
+    return _scan_lookup(values, bins, 0.)
+
+
+def _scan_lookup(pattern, bins, phase):
+    # uint16 addition already wrapped the indices into the table.
+    gray = _stripe_table().take(bins, mode="clip")
+    uncertain = np.flatnonzero(gray == 0)
+    if uncertain.size == pattern.size:
+        return _scan_direct(pattern + phase)
     if uncertain.size:
-        gray[uncertain] = _scan_direct(values[uncertain])
+        gray[uncertain] = _scan_direct(pattern[uncertain] + phase)
     return gray
 
 
@@ -1669,6 +1692,10 @@ _STRIPE_BINS = np.iinfo(np.uint16).max + 1
 _PHASE_SCALE = _STRIPE_BINS / (2 * np.pi)
 
 
+def _stripe_shift(phase):
+    return np.uint16(round(float(_stripe_phase(phase)) * _PHASE_SCALE) % _STRIPE_BINS)
+
+
 @lru_cache(maxsize=1)
 def _stripe_table():
     # Invert 140 + 100*tanh(6*sin(theta)) at each byte boundary.
@@ -1765,7 +1792,7 @@ def _stripe_lookup(pattern, *, angles=None, stripes=None):
     scratch = np.empty(min(step, len(bins)), np.intp) if lookup is not None and angles is None else None
 
     def shade(phase):
-        shift = np.uint16(round(float(_stripe_phase(phase)) * _PHASE_SCALE) % _STRIPE_BINS)
+        shift = _stripe_shift(phase)
         gray = np.empty(len(bins), np.uint8)
         indices = scratch
         if lookup is not None and indices is None:

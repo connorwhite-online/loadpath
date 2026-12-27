@@ -221,6 +221,39 @@ def test_zebra_scan_sweep_reuses_phases_and_shades_before_averaging():
             scan(panel, 9, 7, [0.], phase=np.nan)
 
 
+def test_zebra_scan_sweep_indexes_each_strip_once():
+    from unittest.mock import patch
+
+    u, v = np.mgrid[:2, :2]
+    panel = _Panel(np.stack((u, v, 2*u*v), axis=2), 1, 1)
+    opts = dict(stripes=10.5, supersample=2, sample_pattern="rotated")
+    with patch.object(Q, "_scan_bins", wraps=Q._scan_bins) as index:
+        frames = list(Q.zebra_scan_sweep(panel, 80, 64, 35., 7, **opts))
+        assert index.call_count == 4  # One strip per subpixel offset.
+    for i, frame in enumerate(frames):
+        still, = Q.zebra_scan(panel, 80, 64, [35.], phase=2*np.pi*i/7, **opts)
+        np.testing.assert_array_equal(frame, still)
+
+
+def test_zebra_scan_sweep_keeps_exact_phases_at_byte_transitions():
+    # Cover both flanks of every transition near the signed index limits.
+    # Seven frames put the shifts between bins. At the chosen shift every
+    # sample needs direct shading, which must leave the cached pattern intact.
+    up = np.arcsin(np.arctanh((np.arange(41., 240.)-140)/100)/6)
+    turns = np.arange(-32767, 32768, 4096)
+    phases = 2*np.pi*np.arange(7)/7
+    edge = (2*np.pi*turns[:, None] + np.r_[up, np.pi-up] - phases[3]).ravel()
+    pattern = np.r_[edge, np.nextafter(edge, -np.inf), np.nextafter(edge, np.inf)]
+    pattern.flags.writeable = False
+    bins = Q._scan_bins(pattern)
+    assert bins.dtype == np.uint16
+    for phase in phases:
+        shifted = bins + Q._stripe_shift(phase)
+        actual = Q._scan_lookup(pattern, shifted, phase)
+        expected = 140 + 100*np.tanh(6*np.sin(pattern + phase))
+        np.testing.assert_array_equal(actual, expected.astype(np.uint8))
+
+
 def test_zebra_scan_wide_sums_and_invalid_sampling():
     # A tilted plane reflects into a bright stripe. At 17² samples
     # the byte sum exceeds uint16 even before rounding.
