@@ -257,7 +257,8 @@ PLATE = [
            plate_move),
     Change("print-lpbf", "Don't machine it: make it in AlSi10Mg on a laser powder-bed printer, building along +Z. "
            "Same loads and limits, and still as light as you can.", plate_lpbf,
-           {"safetyFactor": 2, "maxDeflection": 0.1, "maxSolidFraction": 0.6}),
+           {"safetyFactor": 2, "maxDeflection": 0.1, "maxSolidFraction": 0.6,
+            "maxToolUnreachableVolume": None, "maxUndercutVolume": None}),
     Change("bigger-cutter", "The shop's smallest end mill is now 10 mm (not 6 mm), so no pocket corner or slot can "
            "be tighter than that. Everything else is the same.", plate_tool),
     Change("thicker-20", "Make the plate 20 mm thick (z = 0 to 20), bosses the full thickness. Nothing else "

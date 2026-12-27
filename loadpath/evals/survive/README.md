@@ -62,3 +62,13 @@ scorer limits in both briefs (SF 2, 0.1 mm, 60% solid, tool unreachable <=100 mm
 Predictions: both arms pass the baseline; loadpath passes bigger-cutter; plain CAD fails `bigger-cutter` on reachability or
 interface (hand-checking cutter reach is hard) and passes `print-lpbf` (no process rule beyond mass); loadpath is lighter on
 both. Saved parts stay for re-scoring (tet element size and contact band under revision).
+
+Note 2026-12-27 (definition fix, before reading any plate-LPBF result): `print-lpbf` inherited the milling keys
+(maxToolUnreachableVolume, maxUndercutVolume) from the milled baseline's pass block, so an LPBF part failed with "no reading
+under the gold study". The change now sets them to None, as its text says. Plate-LPBF parts are re-scored; nothing else moves.
+Also noted: plain-CAD plate baseline reads solid fraction 0.603 against the 0.6 rule (143 g; the agent counted 59% of 243 g).
+
+Round 3 result summary (2026-12-27): tables in /mnt/project-files/survive/runs-cam3/round3-table.md. Predictions: camera plain CAD passes baseline and
+one change once told (right: 2/3); plain CAD stays lighter (wrong: 17-19.5 g vs loadpath 13-18 g); plate both pass baseline (wrong: both
+fail, loadpath on cutter reach 1184 mm3 and plain CAD by 0.3% on mass); loadpath passes bigger-cutter (wrong: reach 1566 mm3); plain CAD
+fails bigger-cutter (right, reach + mass); plain CAD passes print-lpbf (right); loadpath lighter on both plate changes (right, 80 vs 140 g and 92 vs 143 g).
