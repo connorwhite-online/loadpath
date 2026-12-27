@@ -3014,6 +3014,28 @@ and triangle owners. Both searches rejected the same proposal at
 the working set limit. The STEP geometry, four zebra views and
 individual grades on all 163 open faces were unchanged.
 
+### Splitting cells for the peak deviation check
+
+Copy the retained corners directly into the next set of triangles
+or segments. Average only the source coordinates and parameters.
+Evaluate the spline error at that midpoint in the left child and
+share the result with the right child. Keeping all left halves first
+preserves which triangle supplies the witness when distances tie.
+
+Against `d7dd5ee9`, the disjoint Carrera search and STEP readback
+made 3,561 bound calls, including rejected trials. All 20,344 batches
+of splits matched through 4,760,653 midpoint probes. Both searches
+hit the working set limit on the same trial. The 163 open faces kept
+the same geometry and peak intervals. Face 123 illustrates why these
+checks matter. Its worst vertex was 1.180 mm away, but subdivision
+found a deviation of 1.840 mm on a source triangle.
+
+Replaying each call six times in alternating order on one CPU took
+4.07 → 3.26 seconds per pass in median warm CPU time. The 635 calls
+without splits took 185 → 187 ms in total. Compiling the new kernel
+once cost 0.39 CPU seconds on that core with Numba already active.
+The timings exclude fitting and STEP I/O.
+
 ### Fairing dense trims in blocks
 
 When the vertex basis fits but a facet, edge or light derivative
@@ -3072,6 +3094,72 @@ faces, 88.68% disjoint coverage of the selected nodes and four
 zebra views were unchanged. Only the separate fixtures tested
 joins (24 Carrera and eight synthetic). All 12 synthetic sheets
 also retained the same STEP geometry.
+
+### Protecting a triangle during reflection fairing
+
+A large single edge error can occur on a different triangle from
+the largest cluster of midpoint errors. When the curvature component
+step passes both combs and all eight reflection peaks but raises
+stripe RMS, try one more direction. Add the gradient of the mean
+squared height error at the three edge midpoints of the worst
+triangle by that measure. Retain the earlier objectives and repeat
+every acceptance check. Triangle centres and interior probes stay
+outside the solve.
+
+Against `5cc61fd2`, this changed only STEP face 45 on the Carrera
+rear strip. Accepted fairings rose from 101 to 102. After readback,
+comb energy and peak curvature rate fell on all five grids from
+72 to 427. At 427 the peak rate fell from 0.52479 to 0.51799.
+The continuous deviation bound fell from 1.58856 to 1.58639 mm
+and the worst triangle centre from 1.35839 to 1.35667 mm. On 15,750
+interior probes the peak fell from 1.46825 to 1.46677 mm, though
+the 99th percentile rose from 1.05714 to 1.05839 mm.
+
+All 828 principal-view reflection peaks fell. Field RMS fell over
+each of 15 light sweeps, but four tilted-view maxima rose by up to
+2.21%. Median fairing CPU time over four warm alternating pairs on
+one core rose from 17.57 to 17.85 seconds for all 163 fixed cuts.
+The changed cut alone took 0.316 to 0.386 seconds in eight pairs.
+These measurements exclude search, compilation and export.
+
+The 163 individually A+ open faces still cover 88.68% of the seven
+selected nodes by disjoint source area. Only the separate windows
+tested joins. All 24 Carrera and eight synthetic joins retained
+zero maximum relative G2 discrepancy at six resolutions. Twelve
+additional synthetic sheets retained identical STEP geometry.
+
+### Recovering a stripe direction after two comb rejections
+
+A step can improve both curvature combs and all eight reflection
+RMS values while moving the worst reflection to a different vertex.
+Keep the last direction rejected only for such a peak. If the final
+direction fails the comb comparison at both its proposed length and
+half that length, try shortening the saved step. Each trial starts
+at the original poles and repeats every check. Stop shortening if
+anything besides a moving peak fails.
+
+Against `6649bb29`, the Carrera fit accepted 103 fairings, up from
+102. Only STEP face 31 on the front side glass changed. A 1/64 step
+along the slope-weighted direction passed without another solve or
+extra poles. After readback, comb energy and peak curvature rate
+fell on all five grids. At 427 the peak rate fell from 0.32140 to
+0.32035. The continuous triangle bound fell from 1.08028 to 1.07907 mm.
+On 47,082 interior probes, RMS fell from 0.46032 to 0.45986 mm,
+though 36.46% of the sampled area moved farther from the source
+by up to 0.00289 mm.
+
+All 15 reflection sweeps had lower maxima and lower field RMS.
+Of 2,268 individual peaks, 251 rose by up to 0.592%. Median CPU time
+for the changed cut rose from 0.571 to 0.797 seconds in eight warm
+pairs. For all 163 fixed cuts, four alternating pairs took 19.12
+and 18.85 median CPU seconds, with each version faster twice.
+These timings exclude compilation, search and export.
+
+The 163 individually A+ open faces still cover 88.68% of seven
+selected nodes by disjoint source area. Only the separate windows
+tested joins. All 24 Carrera and eight synthetic joins retained zero
+relative G2 discrepancy at six resolutions. Twelve other synthetic
+sheets retained identical STEP geometry.
 
 ### Curvature checks on trimmed faces
 
@@ -3733,6 +3821,41 @@ Open Cascade derivatives at 64 × 64 centres and 5× local refinement
 confirmed all 144 sampled interior peak locations across the two fits
 and three lights. Those sites were disjoint from the fitting samples.
 
+Multi-light span probes can reuse the centre grid's compiled curvature
+calculation when each coordinate is contiguous across the samples.
+The search releases each tile's frames before building the next tile.
+Single lights, incompatible layouts and strict floating-point
+diagnostics keep the NumPy frame calculation.
+
+For a dense inspection, call `field.metrics(surface, n=128, span_samples=64)`
+with the three lights above on all 24 reopened C3 patches from each
+six-window fit. Each face adds 36,864 probes across nine knot cells.
+
+| Fit probes | Median CPU, ms | CPU saved (95% interval) | Peak traced MiB |
+|---|---:|---:|---:|
+| 45,735 | 582 → 448 | 23.1% (18.8–27.5%) | 10.79 → 7.03 |
+| 438,951 | 409 → 364 | 10.9% (4.8–17.0%) | 10.79 → 7.03 |
+
+Against `d7dd5ee9`, each row used 32 alternating warm pairs on one
+logical CPU with one BLAS thread, bootstrapping adjacent pairs together.
+The timings exclude fitting, STEP import and compilation. Peak allocation
+figures are medians from six separate pairs with `tracemalloc`.
+
+With `n=65`, `span_samples=12`, `boundary=True`, `boundary_factor=4`
+and `peak_factor=4`, the same three lights took 229 → 228 ms and
+201 → 199 ms over 48 pairs per fit. On the standard fit, a sweep from
+0.5° through 179.5° in 1° steps took 816 → 827 ms in eight pairs
+and 757 → 741 ms in a further 32. The 95% intervals for both
+three-light checks and the pooled sweep (−7.9% to +3.9% for the
+sweep) include no change.
+
+The reports matched exactly. On the 45,735-probe fit, a separate
+check at `n=64` and `span_samples=12` used Open Cascade derivatives at
+129,408 sites disjoint from the fitting samples. All 72 peak locations
+agreed, with a maximum relative magnitude error below 3.6 × 10⁻¹¹.
+Span probes found 56 peaks. On one windshield face at 125° both
+versions measured a peak 8.0% higher than the strongest centre.
+
 For multi-light inspection with Numba, local and perimeter searches
 keep the first maximum as they evaluate the phase Hessian. They skip
 the direction and spacing split. At the centres, weight all three
@@ -3999,6 +4122,33 @@ the original phase for exact shading near stripe transitions. To reproduce
 frame i (counting from zero), pass `phase=2*np.pi*i/36` in radians to
 `zebra_scan` or `zebra_scan_frames` with the same light and sampling.
 
+Scan sweeps share the RGB renderer's compiled loop for shifting indices,
+looking up shades and finding uncertain samples. These samples still use
+the scan's own rounding before averaging. One strip of scratch space
+serves all offsets and frames. Without Numba, the lookup uses NumPy.
+
+For a warm comparison with `6649bb29`, run an indexed RGB sweep first,
+then consume all 36 frames at 35° with 90 stripes at 160 × 96 pixels
+per face on each set of 24 reopened Carrera C3 patches. The timings
+include scan setup and shading, excluding STEP import and encoding.
+These are CPU medians on one logical CPU with one BLAS thread, with
+95% bootstrap intervals resampling adjacent pairs of opposite order.
+
+| Fit probes | Samples per pixel | Pairs | CPU, ms | CPU saved |
+|---|---|---:|---:|---:|
+| 45,735 | Centre | 16 | 90.6 → 70.9 | 21.7% (17.8–27.7%) |
+| 45,735 | 4 rotated | 20 | 366.7 → 271.4 | 26.0% (21.8–32.4%) |
+| 438,951 | 4 rotated | 20 | 356.4 → 265.3 | 25.6% (18.4–29.0%) |
+| 45,735 | 16 rotated, interpolated | 8 | 1,280 → 910 | 28.8% (19.0–31.3%) |
+
+Starting the compiled loop can delay the first frame. A cold sweep
+uses NumPy below 400 million indexed samples across all requested
+frames. On one reopened windshield face at 960 × 544, 16 rotated
+samples per pixel and 72 frames, median first-frame latency rose
+from 0.50 to 1.08 s while total CPU time fell from 3.56 to 3.06 s
+over six fresh-process pairs with empty Numba caches. At 160 × 96
+with four rotated samples and 36 frames, CPU time was 15.6 → 17.1 ms.
+
 To inspect a small area at higher resolution, give any of the three
 scan functions the full pixel dimensions and `crop=(left, top, right, bottom)`.
 For example, `zebra_scan(surface, 960, 544, [35], stripes=90, crop=(720, 256, 960, 392))`
@@ -4015,6 +4165,21 @@ The regular `"grid"` pattern uses two positions on each axis. Each ray
 is shaded separately before averaging the four grayscale bytes and
 rounding half up. A factor of k costs k² rays per pixel, including in
 the frame cache. The default still samples each pixel centre once.
+
+For a faster preview of narrow bands on a smooth patch, try
+`supersample=4, sample_pattern="rotated", interpolate_rays=True`.
+All three scan functions support this option. At factors above two,
+the renderer evaluates the spline at the four corners of each pixel's
+subpixel lattice. It blends reflected directions within the pixel,
+then computes the stripe angle and shade at each requested sample.
+The 16 shades in this example still count separately for averaging
+and caching. A long phase sweep may save less time than a single still.
+
+The preview uses direct sampling on surfaces with full-multiplicity
+interior knots and on pixels where any corner ray points horizontally
+or downwards. Elsewhere, interpolation can miss a small ripple or a
+singular normal. Confirm details with the default
+`interpolate_rays=False` at the same sampling density or higher.
 
 For perspective views or overlapping patches, use
 [`zebra_sweep`](FREEFORM.md#porsche-911-carrera-4s-zebra-comparison)

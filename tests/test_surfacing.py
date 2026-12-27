@@ -977,6 +977,36 @@ def test_triangle_basis_preserves_each_adaptive_midpoint_and_witness():
         assert fill.call_count == 2 * (1 + len(expected[0]))
 
 
+def test_triangle_bisection_preserves_corner_order_and_averages_only_source_data():
+    from loadpath import panelerror
+
+    rng = np.random.default_rng(541)
+    rows = np.array([0, 2, 4, 5])
+    for corners, offset in ((2, 5), (3, 3), (3, 5)):
+        cells = rng.normal(size=(6, corners, 2*offset-2))
+        edges = np.array([2, 0, 1, 2]) if corners == 3 else np.zeros(len(rows), int)
+        # Rotate the selected edge to the front as in the original gather.
+        order = (edges[:, None] + np.arange(corners)) % corners
+        parents = cells[rows[:, None], order]
+        mid = (parents[:, 0, :offset] + parents[:, 1, :offset]) / 2
+        n = len(rows)
+        for policy in ("ignore", "raise"):
+            with np.errstate(under=policy):
+                got = panelerror._bisect_cells(cells, rows, edges, offset)
+            # The evaluator fills the signed errors and the right midpoint later.
+            np.testing.assert_array_equal(got[:n, 1, :offset], mid)
+            np.testing.assert_array_equal(got[:n, 0], parents[:, 0])
+            np.testing.assert_array_equal(got[n:, 1], parents[:, 1])
+            if corners == 3:
+                np.testing.assert_array_equal(got[:n, 2], parents[:, 2])
+                np.testing.assert_array_equal(got[n:, 2], parents[:, 2])
+
+    # A nonfinite average must still respect the caller's overflow policy.
+    cells.fill(np.finfo(float).max)
+    with np.errstate(over="raise"), np.testing.assert_raises(FloatingPointError):
+        panelerror._bisect_cells(cells, rows, edges, offset)
+
+
 def test_triangle_edge_selection_matches_bernstein_coefficients():
     from loadpath.panelerror import _split_edges
 

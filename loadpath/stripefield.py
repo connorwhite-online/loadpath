@@ -37,6 +37,8 @@ Checked four-direction compression against full angular normal equations
 and dense light sweeps on the six Carrera windows.
 Checked span probes on a compact cubic ridge, a folded chart and
 the six reopened Carrera panels against denser interior grids.
+Compared packed span frames with NumPy on rational
+splines and both sets of six reopened Carrera C3 networks.
 Checked selective NumPy replay against separate lights on a parabolic
 mirror and oblique sweeps with a singular reflection on each Carrera panel.
 """
@@ -756,10 +758,13 @@ class Field:
         for i in range(0, len(x), step):
             for j in range(0, len(y), budget):
                 u, v = x[i:i+step], y[j:j+budget]
-                t, frame, uv, _ = self._probe_frames(jets(u, v), _grid_uv(u, v), check)
+                t, frame, uv, _ = self._probe_frames(
+                    jets(u, v), _grid_uv(u, v), check, packed_frame=len(self.across) > 1)
                 for row, (peak, point, _) in zip(rows, self._inspect(t, frame, uv=uv)):
                     if peak is not None and peak > row["fieldPeak"]:
                         row.update(fieldPeak=peak, fieldPeakUV=point)
+                # Release this tile before building the next set of jets.
+                del t, frame, uv
 
     def _refine_peaks(self, jets, u, rows, factor, grid, native, check):
         from .surfaceedit import _span_grid
@@ -864,7 +869,7 @@ class Field:
         return self._inspect(t, frame, uv=sites, select=select)
 
     @staticmethod
-    def _probe_frames(d, uv, check, sides=None, corners=()):
+    def _probe_frames(d, uv, check, sides=None, corners=(), *, packed_frame=False):
         # A chart can collapse at a probe. No tangent frame exists there.
         area = np.linalg.norm(fairfit._Exact._cross(d[:, 0], d[:, 1]), axis=1)
         if not np.isfinite(area).all():
@@ -878,7 +883,8 @@ class Field:
             check(d, regular, area, uv)
         if not regular.all():
             d, uv = d[regular], uv[regular]
-        t, _, frame = fairfit._Exact.tensor(d, frame=True)
+        # Filtering can change the layout. Let tensor check the surviving rows.
+        t, _, frame = fairfit._Exact.tensor(d, frame=True, packed_frame=packed_frame)
         return t, frame, uv, regular
 
 

@@ -4271,6 +4271,24 @@ def test_stripe_metrics_match_numpy_for_oblique_and_masked_lights():
     assert expected[1]["boundarySamples"] == 18 and expected[1]["boundaryPeakUV"] == [0., 0.]
 
 
+def test_stripe_metrics_pack_span_tiles():
+    from unittest.mock import patch
+    from loadpath import stripefield, surfacing
+
+    x, y = np.mgrid[:1:4j, :1:4j]
+    surface = surfacing.Surface(np.stack((x, y, x*x*y), axis=2), 3, 3, weights=1.+x*y)
+    field = stripefield.Field(angles=[35., 125., 35.])
+    options = dict(n=5, span_samples=7)
+    with np.errstate(all="ignore"):
+        with patch.object(ff, "_packed_tensor_kernel", return_value=None) as packed:
+            expected = field.metrics(surface, **options)
+            # One centre grid and three span tiles (3 + 3 + 1 rows).
+            assert packed.call_count == 4
+        assert field.metrics(surface, **options) == expected
+        with patch.object(ff, "_packed_tensor_kernel", side_effect=AssertionError):
+            assert stripefield.Field(angles=[35.]).metrics(surface, **options) == expected[:1]
+
+
 def test_stripe_metrics_match_separate_lights_through_both_refinements():
     from unittest.mock import patch
     from loadpath import stripefield, surfacing
@@ -6929,6 +6947,7 @@ if __name__ == "__main__":
               test_reflection_field_matches_a_cylinder_and_its_oblique_stripes,
               test_stripe_field_matches_separate_lights,
               test_stripe_metrics_match_numpy_for_oblique_and_masked_lights,
+              test_stripe_metrics_pack_span_tiles,
               test_stripe_metrics_match_separate_lights_through_both_refinements,
               test_stripe_metrics_keep_first_unweighted_peak_across_sample_blocks,
               test_stripe_metrics_keep_finite_peaks_when_weighted_sums_overflow,
