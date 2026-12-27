@@ -3696,6 +3696,30 @@ from 0.794 to 1.000 s and for three rejected crowns from 0.719 to
 on `bb8108e6` had those cuts slightly faster, so there is no clear
 Carrera speed change.
 
+### Checking trim vertices under several lights
+
+Use the same batched area reports as stripe inspection on both sides
+of each fairing comparison. Each source triangle contributes a third
+of its area to each vertex for RMS. The peak uses the unweighted
+maximum and the first vertex in case of a tie. A masked phase still
+gets a separate NumPy evaluation. Any excluded area still vetoes
+the trial.
+
+Against `33d79d02`, 35 of the 163 pinned Carrera cuts reached this
+check. All 968 light reports matched exactly, including 912 with
+peak coordinates. The same 34 trials passed and 28 failed. All
+16 synthetic sheets kept their STEP geometry and all 352 light
+reports matched. The Carrera STEP data also matched exactly.
+The 163 A+ faces are open. Only the separate windows tested joins
+(24 Carrera and eight synthetic).
+
+Replaying the 62 Carrera comparisons on one CPU took 338 → 170 ms
+(medians of 16 alternating warm pairs, including derivatives).
+The first instrumented replay took 386 → 1,042 ms with compilation
+on the new path. Whole-cut fairing on cuts 4, 35, 103, 107, 140,
+142 and 146 took 1.023 → 0.986 s over ten warm pairs. The gain
+in the reflection check is small relative to a full search.
+
 ### Reflection descent on bisected spans
 
 The 7 × 7 and 8 × 8 quintic fits have room to bisect each span along

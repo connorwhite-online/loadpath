@@ -54,8 +54,10 @@ Blocked fairing gradients are checked against single-block reductions
 on curved sheets and against a reopened Carrera paint panel.
 Batched light energies, including compiled third-derivative steps,
 are checked against separate lights on sloped graphs and the dense
-Carrera retries. Shorter
-steps along the same direction are checked on a tapered crown and
+Carrera retries. Batched reflection checks at trim vertices are
+checked against individual light reports on crowned sheets and
+the disjoint Carrera cuts. Shorter steps along the same direction
+are checked on a tapered crown and
 reopened Carrera trims. Batched section rates are checked against
 separate directions at vertices and edge midpoints. The compiled
 section terms and fused cubic projections are checked against
@@ -889,7 +891,7 @@ def _preserves_stripes(panel, uv, axes, face, trial, *, bisect=False, moved_peak
         jets = np.stack([d[k] for k in fairfit._DERIVS], axis=1)
         tensor, _, frame = fairfit._Exact.tensor(jets, frame=True)
         sites = uv if moved_peaks is not None else None
-        return field._per_light(tensor, frame, lambda g, h, m: stripefield._metrics(area, g, h, m, sites))
+        return field._inspect(tensor, frame, area=area, centres=sites)
 
     peaks, increases = [], []
     for angle, a, b in zip(angles, measure(face), measure(trial), strict=True):

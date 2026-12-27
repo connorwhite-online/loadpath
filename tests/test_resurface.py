@@ -2155,6 +2155,38 @@ def test_single_span_stripe_retry_uses_edge_lights_without_adding_knots():
     assert paneltrim._preserves_stripes(sheet, uv, base._scattered[1], before, after, bisect=True)
 
 
+def test_fairing_batches_the_same_vertex_reports_as_individual_lights():
+    from unittest.mock import patch
+    from loadpath import paneltrim, stripefield
+
+    sheet = _tapered_crown(15., 1.)
+    original = paneltrim._fit_region(sheet, .5, (6,), 2., "backoff", .0001, True)
+    _, base, before = original
+    _, _, after = paneltrim._fair_region(*original, 10., .0001)
+    uv = base.sample_uv
+    # Each incident triangle contributes one third of its area to a
+    # vertex. The first peak still uses the unweighted vertex order.
+    area = np.zeros(len(uv))
+    np.add.at(area, sheet.faces, sheet.area_faces[:, None] / 3)
+    inspect = stripefield.Field._inspect
+    counts = []
+
+    def compare(field, tensor, frame, **kwargs):
+        rows = inspect(field, tensor, frame, **kwargs)
+        expected = field._per_light(tensor, frame, lambda g, h, m: stripefield._metrics(area, g, h, m, sites))
+        assert rows == expected
+        counts.append(len(rows))
+        return rows
+
+    args = sheet, uv, base._scattered[1], before, after
+    with patch.object(stripefield.Field, "_inspect", compare):
+        sites = None
+        assert paneltrim._preserves_stripes(*args)
+        sites = uv
+        assert paneltrim._preserves_stripes(*args, bisect=True, moved_peaks=[])
+    assert counts == [4, 4, 8, 8]
+
+
 def test_fairing_rejects_a_peak_between_the_axis_and_diagonal():
     from unittest.mock import patch
     from loadpath import paneltrim
