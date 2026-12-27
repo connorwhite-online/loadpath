@@ -3073,6 +3073,39 @@ zebra views were unchanged. Only the separate fixtures tested
 joins (24 Carrera and eight synthetic). All 12 synthetic sheets
 also retained the same STEP geometry.
 
+### Protecting a triangle during reflection fairing
+
+A large single edge error can occur on a different triangle from
+the largest cluster of midpoint errors. When the curvature component
+step passes both combs and all eight reflection peaks but raises
+stripe RMS, try one more direction. Add the gradient of the mean
+squared height error at the three edge midpoints of the worst
+triangle by that measure. Retain the earlier objectives and repeat
+every acceptance check. Triangle centres and interior probes stay
+outside the solve.
+
+Against `5cc61fd2`, this changed only STEP face 45 on the Carrera
+rear strip. Accepted fairings rose from 101 to 102. After readback,
+comb energy and peak curvature rate fell on all five grids from
+72 to 427. At 427 the peak rate fell from 0.52479 to 0.51799.
+The continuous deviation bound fell from 1.58856 to 1.58639 mm
+and the worst triangle centre from 1.35839 to 1.35667 mm. On 15,750
+interior probes the peak fell from 1.46825 to 1.46677 mm, though
+the 99th percentile rose from 1.05714 to 1.05839 mm.
+
+All 828 principal-view reflection peaks fell. Field RMS fell over
+each of 15 light sweeps, but four tilted-view maxima rose by up to
+2.21%. Median fairing CPU time over four warm alternating pairs on
+one core rose from 17.57 to 17.85 seconds for all 163 fixed cuts.
+The changed cut alone took 0.316 to 0.386 seconds in eight pairs.
+These measurements exclude search, compilation and export.
+
+The 163 individually A+ open faces still cover 88.68% of the seven
+selected nodes by disjoint source area. Only the separate windows
+tested joins. All 24 Carrera and eight synthetic joins retained
+zero maximum relative G2 discrepancy at six resolutions. Twelve
+additional synthetic sheets retained identical STEP geometry.
+
 ### Curvature checks on trimmed faces
 
 On regular spline grids, both combs now share one pass over the

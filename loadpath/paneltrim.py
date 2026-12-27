@@ -31,6 +31,8 @@ Bisecting the last step after a comb rejection is checked on tapered
 sheets and against the reopened Carrera curvature combs.
 Backtracking after a reflection peak moves to another vertex is
 checked on curved strips and reopened Carrera trims.
+Protecting the worst triangle in a stripe retry is checked on
+tapered sheets and a reopened Carrera trim.
 Blocked fairing gradients are checked against single-block reductions
 on curved sheets and against a reopened Carrera paint panel.
 Batched light energies and their
@@ -828,13 +830,13 @@ def _front_reflections(evaluator, uv, view):
     return np.all(np.abs(normals @ view) > np.linalg.norm(np.cross(normals, view), axis=1))
 
 
-def _preserves_stripes(panel, uv, axes, face, trial, *, bisect=False, moved_peaks=None):
+def _preserves_stripes(panel, uv, axes, face, trial, *, bisect=False, moved_peaks=None, rms_only=None):
     """Compare reflection variation along the principal axes and both diagonals.
 
     Integrate the vertex samples over source triangles. Keep triangle
     centres and interior light sweeps separate for independent checks.
-    Report the failing lights only when all RMS checks pass and every
-    higher peak occurs at a different vertex from its original peak.
+    Report moved peaks only when every RMS passes. Report RMS failures
+    separately only when every peak passes. Neither is an acceptance.
     """
     from . import classa, fairfit, stripefield
 
@@ -851,14 +853,22 @@ def _preserves_stripes(panel, uv, axes, face, trial, *, bisect=False, moved_peak
         sites = uv if moved_peaks is not None else None
         return field._per_light(tensor, frame, lambda g, h, m: stripefield._metrics(area, g, h, m, sites))
 
-    peaks = []
+    peaks, increases = [], []
     for angle, a, b in zip(angles, measure(face), measure(trial), strict=True):
-        if not (a["excludedArea"] == b["excludedArea"] == 0 and b["fieldRms"] <= a["fieldRms"]):
+        if not (a["excludedArea"] == b["excludedArea"] == 0):
             return False
+        if not b["fieldRms"] <= a["fieldRms"]:
+            if rms_only is None or not (np.isfinite(a["fieldRms"]) and np.isfinite(b["fieldRms"])):
+                return False
+            increases.append(angle)
         if not b["fieldPeak"] <= a["fieldPeak"]:
             if moved_peaks is None or a["fieldPeakUV"] == b["fieldPeakUV"]:
                 return False
             peaks.append(angle)
+    if increases:
+        if not peaks:
+            rms_only.extend(increases)
+        return False
     if peaks:
         moved_peaks.extend(peaks)
         return False
@@ -1038,14 +1048,16 @@ def _stripe_gradients(jet, weights, rows, count, *, sites=None):
 
 
 def _balanced_trim_poles(panel, surface, target, angles, *, sections=False, stripes=False,
-                         component_retry=False):
+                         component_retry=False, retry_facet=None):
     """Yield common descent steps in the shared quintic basis.
 
     Stay in the original graph. The jerk term from the position fit
     regularizes directions invisible at the vertices. In addition to
     normal sections, a dense fit can target the reflected field
-    directly. With component_retry, a final stripe direction also
-    accounts for each component of the curvature-rate tensor.
+    directly. With component_retry, a stripe direction also
+    accounts for each component of the curvature-rate tensor. If
+    retry_facet requests another direction, include the worst
+    triangle by mean squared error at its three edge midpoints.
     The independent geometry checks decide acceptance.
     """
     from . import fairfit, highlight, surfacing as S
@@ -1095,11 +1107,14 @@ def _balanced_trim_poles(panel, surface, target, angles, *, sections=False, stri
     edges = panel.edges_unique
     mid = uv[edges].mean(axis=1)
     w = np.bincount(panel.edges_unique_inverse.ravel(), np.repeat(area / 3, 3))
+    residuals = np.empty(len(mid)) if stripes and retry_facet is not None else None
     edge_sum = np.zeros_like(h)
     edge_peak = -1.
     for sl in _fair_blocks(len(mid), h.nbytes):
         F = rows(mid[sl])
         d = F @ h - z[edges[sl]].mean(axis=1)
+        if residuals is not None:
+            residuals[sl] = d
         edge_sum += (w[sl] * d) @ F
         j = np.abs(d).argmax()
         if not np.isfinite(d[j]):
@@ -1197,9 +1212,22 @@ def _balanced_trim_poles(panel, surface, target, angles, *, sections=False, stri
             total, peak = _field_gradients(_graph_rate_squares, jet, np.ones(len(q)),
                                            rows, len(h), sites=q)
             extra.extend((total, peak))
-        goal = proposal(L, np.vstack([gradients, *extra]))
-        if goal is not None:
-            yield goal
+        extended = np.vstack([gradients, *extra])
+        goal = proposal(L, extended)
+        if goal is None:
+            return
+        yield goal
+        if retry_facet is not None and retry_facet():
+            # The largest single edge error can hide a cluster of large
+            # errors on a different facet. The three midpoints integrate
+            # a squared linear residual exactly. Use the actual graph at
+            # those sites and leave triangle centres out of the solve.
+            ids = panel.edges_unique_inverse.reshape(-1, 3)
+            worst = ids[(residuals[ids]**2).sum(axis=1).argmax()]
+            gradient = residuals[worst] @ rows(mid[worst])
+            goal = proposal(L, np.vstack([extended, gradient]))
+            if goal is not None:
+                yield goal
 
 
 def _fair_region(panel, surface, face, max_normal_deg, triangle_precision):
@@ -1408,12 +1436,16 @@ def _fair_region(panel, surface, face, max_normal_deg, triangle_precision):
         regular = _regular_trim(trim, nested_comb=True, loops=loops)
         fairer = regular and _fairer_trim(face, trim, reference)
         moved_peaks = [] if balance == "stripes" else None
+        rms_only = [] if balance == "stripes" else None
         if not fairer or (check_stripes and not _preserves_stripes(
-                panel, uv, target._scattered[1], face, trim, bisect=bisect, moved_peaks=moved_peaks)):
+                panel, uv, target._scattered[1], face, trim, bisect=bisect,
+                moved_peaks=moved_peaks, rms_only=rms_only)):
             if balance == "stripes":
                 reference["retry_stripes"] = True
                 if regular and not fairer:
                     reference["comb_step"] = goal, fraction
+                elif rms_only:
+                    reference["rms_only"] = True
                 elif moved_peaks:
                     reference["peak_step"] = goal, fraction
             return None
@@ -1472,8 +1504,9 @@ def _fair_region(panel, surface, face, max_normal_deg, triangle_precision):
             try:
                 goals = _balanced_trim_poles(panel, start, target, reference["angles"],
                                               sections=objective == "sections", stripes=objective == "stripes",
-                                              component_retry=True)
+                                              component_retry=True, retry_facet=lambda: reference.get("rms_only"))
                 for goal in goals:
+                    reference.pop("rms_only", None)
                     reference.pop("comb_step", None)
                     reference.pop("peak_step", None)
                     result = attempt(balance_layout, True, balance=objective, goal=goal)
@@ -1788,8 +1821,10 @@ def fit_panel_regions(mesh, min_area, rms_tolerance, *, crease_deg=10., trim_spu
     If the combs reject that step, retry with a penalty on slope
     changes between vertices. If the combs reject both steps, target
     the curvature-rate components separately too. Check midpoint
-    distances and eight strip lights on every step. If the last
-    direction fails only at new reflection peaks, halve the motion
+    distances and eight strip lights on every step. If only stripe
+    RMS rejects the component step, seek descent also on the worst
+    triangle by midpoint RMS. If the last direction fails only at
+    new reflection peaks, halve the motion
     while those peaks remain the only failures.
     Direct refits, trisections and guided retries preserve mean deviation and
     peak and RMS normal agreement, as well as area-weighted vertex
