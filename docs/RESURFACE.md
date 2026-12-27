@@ -674,6 +674,49 @@ Five windows with one decode, STEP exports and routine checks took
 627 → 634 ms (+1.2%, 95% bootstrap interval −2.6% to +5.3% resampling
 adjacent pairs of opposite order).
 
+### Refining the rows and columns of a missed subcell
+
+During an ordinary turn correction, a quarter-cell hit outside tolerance
+on the starting blend now triggers one subdivision. Take the rows and
+columns of those hits and bisect each selected interval. Sample their
+Cartesian product at the new centres, including crossings where the
+original hit was in tolerance. These odd eighths of the original cells
+avoid all prior stations. Keep the original constraints and apply the
+same fractional excess rule to each new ray in both projections and
+the final check. A failed correction retains the shorter step.
+
+Against `9f6628c8` on the pinned `--joined --polish` run, 35 windshield
+misses on the blend added 42 × 20 training rays. If every row and column
+has a miss, the extra grid can reach 192 × 192 on the default scan.
+On the 840 new sites the reopened peak fell from 0.62493 to 0.61874 mm
+at the same 0.09005 fraction. Only the polished windshield changed.
+
+For independent first-hit measurements, use 768² cell centres per
+window. The previous 640² grid can coincide with eighths. Draw another
+200,000 uniform X,Z pairs per window in benchmark order with PCG64 seed
+125. Compare each full-scene hit with the corresponding reopened STEP
+point in mm.
+
+| Windshield rays | RMS mm | p99 mm | Peak mm | Above 0.5 mm |
+|---|---:|---:|---:|---:|
+| 7,008 staggered | 0.20622 → 0.20611 | 0.46168 → 0.46165 | 0.61149 → 0.61034 | 24 → 23 |
+| 50,000 benchmark | 0.20614 → 0.20603 | 0.44641 → 0.44614 | 0.67474 → 0.67476 | 154 → 152 |
+| 768 × 768 cell centres | 0.20577 → 0.20566 | 0.44477 → 0.44434 | 0.67135 → 0.67137 | 1,612 → 1,580 |
+| 200,000 random | 0.20604 → 0.20592 | 0.44795 → 0.44748 | 0.66697 → 0.66699 | 615 → 598 |
+
+On the dense grid 32 rays moved into tolerance and none moved out.
+The original training p99 rose from 0.42369 to 0.42403 mm. Integrated
+squared jerk rose 0.11% and field RMS over 48 lights rose from 5.609 to
+5.612 µrad/mm². All four joins kept A+ through 389 stations. Both
+windshields passed the 270,336 curvature walks above. The wiper
+control still failed.
+
+In 48 alternating warm pairs on one logical CPU, median windshield fit
+time was 166.4 → 166.8 ms. Including one decode, five STEP exports and
+routine checks, median batch wall time was 684 → 661 ms. Timing was
+inconclusive (95% bootstrap interval −7.0% to +3.7% for the batch,
+resampling adjacent pairs of opposite order).
+
 ### Checking polish blends before computing the bounding box
 
 For an uncut blend, count curvature turns on the placed face with the

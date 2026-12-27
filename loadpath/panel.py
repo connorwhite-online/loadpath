@@ -592,7 +592,7 @@ def panel_step(source, out, *, view, window, tolerance, scale=1., grid=49, seams
             if grade is None or not grade["pass"]:
                 continue
             world, fit, whole = trial, stats, grade
-            result = improve(select=graded_projection, sample=sample) if improve is not None else None
+            result = improve(select=graded_projection, sample=sample, refine=True) if improve is not None else None
             if result is not None:
                 world, fit, whole = result
             break

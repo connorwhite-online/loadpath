@@ -20,7 +20,8 @@ polynomial trial screens with fresh OpenCascade faces on the same nets.
 Checked shorter return walks after a dense repair on an asymmetric
 crown and across the reopened Carrera roof, including sections
 between the transverse stations of the repair. Checked quarter-cell
-bounds during turn correction on the joined Carrera windshield.
+bounds and local subdivision during turn correction on analytic scans
+and the joined Carrera windshield.
 """
 from functools import partial
 from typing import NamedTuple
@@ -582,7 +583,7 @@ def _repair_projection(point, E, energy, weight, system, rhs, values, constraint
         return p if 0 <= p @ (E @ p) < energy else b
 
 
-def _quarter_bounds(x, y, u, v, blend, offset, tol, step, sample, bounds):
+def _quarter_bounds(x, y, u, v, blend, offset, tol, step, sample, bounds, *, refine=False):
     """Extend a blocked step's constraints to first hits inside each cell.
 
     Assume the same sheet continues between fitting rays. The four
@@ -590,34 +591,48 @@ def _quarter_bounds(x, y, u, v, blend, offset, tol, step, sample, bounds):
     A full step targets tolerance. A fractional step must remove at
     least that fraction of each excess without creating new misses.
     """
-    def axis(a, basis):
-        t = (a[:-1, None] + np.diff(a)[:, None] * [.25, .75]).ravel()
-        if np.intersect1d(t, np.r_[a, (a[:-1] + a[1:]) / 2]).size:
-            raise ValueError("cannot separate quarter-cell rays from the original grids")
+    def axis(a, basis, parents=None):
+        width = np.diff(a)
+        t = (a[:-1, None] + width[:, None] * [.25, .75]).ravel()
+        forbidden = np.r_[a, (a[:-1] + a[1:]) / 2]
+        if parents is not None:
+            forbidden = np.r_[forbidden, t]
+            i = np.flatnonzero(parents)
+            t = (t[i, None] + width[i // 2, None] * [-.125, .125]).ravel()
+        if np.intersect1d(t, forbidden).size or np.any(np.diff(t) <= 0):
+            raise ValueError("cannot separate subcell rays from the original grids")
         return t, sf._axis_basis(basis.knots, basis.degree, False, (t - a[0]) / np.ptp(a))
 
-    qx, A = axis(x, u)
-    qy, B = axis(y, v)
-    z = (sample(qx, qy) - offset) / tol
-    excess = abs(A @ blend @ B.T - z) - 1.
-    heights, evaluate, row = bounds
-    limit = 1. + (1. - step) * np.maximum(excess, 0.)
+    def extend(bounds, rows=None, cols=None):
+        qx, A = axis(x, u, rows)
+        qy, B = axis(y, v, cols)
+        z = (sample(qx, qy) - offset) / tol
+        excess = abs(A @ blend @ B.T - z) - 1.
+        heights, evaluate, row = bounds
+        limit = 1. + (1. - step) * np.maximum(excess, 0.)
 
-    def values(p):
-        h = A @ p.reshape(blend.shape) @ B.T
-        return np.concatenate((evaluate(p), (h / limit).ravel()))
+        def values(p):
+            h = A @ p.reshape(blend.shape) @ B.T
+            return np.concatenate((evaluate(p), (h / limit).ravel()))
 
-    def constraint(i):
-        if i < heights.size:
-            return row(i)
-        a, b = divmod(i - heights.size, len(B))
-        return np.outer(A[a], B[b]).ravel() / limit[a, b]
+        def constraint(i):
+            if i < heights.size:
+                return row(i)
+            a, b = divmod(i - heights.size, len(B))
+            return np.outer(A[a], B[b]).ravel() / limit[a, b]
 
-    return np.concatenate((heights, (z / limit).ravel())), values, constraint
+        return (np.concatenate((heights, (z / limit).ravel())), values, constraint), excess > 0
+
+    bounds, missed = extend(bounds)
+    if refine and missed.any():
+        # Bisect only the rows and columns of over-tolerance subcells.
+        # Their product still gives a rectangular grid for the projector.
+        bounds, _ = extend(bounds, missed.any(axis=1), missed.any(axis=0))
+    return bounds
 
 
 def _polish_blend(x, y, z, tol, layout, u, v, blend, offset, E, stats, *,
-                  sample=None, select=lambda face, fit: (face, fit)):
+                  sample=None, refine=False, select=lambda face, fit: (face, fit)):
     """Seek a smoother net inside the error envelope of a graded blend.
 
     As in _fair, give jerk and residual equal cost at the starting net.
@@ -630,7 +645,8 @@ def _polish_blend(x, y, z, tol, layout, u, v, blend, offset, E, stats, *,
     select has graded the correction in the export frame. Similarly,
     retain a full repair while trying to clear shorter walks within
     its tighter tail and jerk budgets. When the mesh is available,
-    check quarter cells during an ordinary turn correction. The shorter
+    check quarter cells during an ordinary turn correction. With refine,
+    sample a second grid around excesses in the blend. The shorter
     step remains the fallback if these extra bounds are infeasible.
     """
     from scipy.linalg import cholesky, cho_solve, solve_triangular
@@ -767,7 +783,7 @@ def _polish_blend(x, y, z, tol, layout, u, v, blend, offset, E, stats, *,
         try:
             bounds = z.ravel() / limit, evaluate, row
             if ordinary and sample is not None:
-                bounds = _quarter_bounds(x, y, u, v, blend, offset, tol, step, sample, bounds)
+                bounds = _quarter_bounds(x, y, u, v, blend, offset, tol, step, sample, bounds, refine=refine)
             p = _correct_turns(surface_at, (np.ptp(x), np.ptp(y)), stations, tol, c, blocked, poles,
                                *bounds, modes, evaluator, repair=repair)
         except (ValueError, np.linalg.LinAlgError):

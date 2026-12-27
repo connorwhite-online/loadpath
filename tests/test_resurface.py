@@ -3005,6 +3005,47 @@ def test_panel_quarter_rays_preserve_the_chart_and_scale_only_the_excess():
     assert np.isclose(evaluate(ramp.ravel())[2], .25 / 8 / 1.75)
 
 
+def test_panel_quarter_refinement_bisects_only_rows_and_columns_with_excess():
+    from loadpath import panelfit, surfacing as sf
+
+    x = np.array([-4., -2., -1., 0., 1., 2., 6.])
+    y = np.array([1., 2., 3., 5., 6., 7.])
+    u, v = [panelfit._axis(a, 5, sf._flat_knots(len(a), 5, False)) for a in (x, y)]
+    blend = np.zeros((u.n, v.n))
+    start = (np.array([0.]), lambda p: p[:1], lambda i: np.eye(1, blend.size)[0])
+    calls = []
+
+    def sample(a, b):
+        calls.append((a, b))
+        for axis, grid in ((a, x), (b, y)):
+            assert not np.intersect1d(axis, np.r_[grid, (grid[:-1] + grid[1:]) / 2]).size
+        z = np.full((len(a), len(b)), 8.)
+        if len(calls) == 1:
+            z[0, -1], z[-1, 4] = 9., 7.
+            z[3, 3] = 8.5  # Exactly at tolerance, no subdivision.
+        else:
+            z[0, 0] = 6.5
+        return z
+
+    args = x, y, u, v, blend, 8., .5, .5
+    h, evaluate, row = panelfit._quarter_bounds(*args, sample, start, refine=True)
+    assert len(calls) == 2
+    np.testing.assert_array_equal(calls[1][0], [-3.75, -3.25, 4.5, 5.5])
+    np.testing.assert_array_equal(calls[1][1], [3.25, 3.75, 6.625, 6.875])
+    assert len(h) == 1 + 12 * 10 + 4 * 4
+    assert h[-16] == -3 / 2
+    p = np.arange(blend.size, dtype=float)
+    np.testing.assert_allclose(evaluate(p), [row(i) @ p for i in range(len(h))])
+
+    # With no excess, one interior grid suffices.
+    def flat(a, b):
+        assert (len(a), len(b)) == (12, 10)
+        return np.full((len(a), len(b)), 8.)
+
+    h, _, _ = panelfit._quarter_bounds(*args, flat, start, refine=True)
+    assert len(h) == 1 + 12 * 10
+
+
 def test_panel_polish_corrects_a_blocked_step_and_keeps_the_shorter_fallback():
     from unittest.mock import patch
     from OCP.BRep import BRep_Tool
@@ -3060,6 +3101,28 @@ def test_panel_polish_corrects_a_blocked_step_and_keeps_the_shorter_fallback():
         assert abs(result(quarter, quarter)[:, :, 2] - inside).max() <= tol
         assert np.all(abs(result((t+1)/2, (t+1)/2)[:, :, 2] - scan)
                       <= np.maximum(args[-1]["p99"], abs(crown - scan)) + 1e-12)
+
+    # A deeper dip in the first subcell escapes the quarter-only solve.
+    child = np.array([.25, .75]) / count
+    fine = source(child, child)[:, :, 2].copy()
+    fine[0, 0] -= tol + .0004
+
+    def sample(a, b):
+        if len(a) == count:
+            return inside
+        for axis in (a, b):
+            np.testing.assert_allclose((axis + 50) / 100, child)
+        return fine
+
+    assert abs(result(child, child)[:, :, 2] - fine).max() > tol
+    refined, info = panelfit._polish_blend(*args, sample=sample, refine=True)
+    assert info["turnCorrection"] and info["projectedFraction"] == 1.
+    result = sf.Surface.from_geom(BRep_Tool.Surface_s(refined))
+    assert abs(result(child, child)[:, :, 2] - fine).max() <= tol
+    assert abs(result(quarter, quarter)[:, :, 2] - inside).max() <= tol
+    fine[0, 0] -= tol
+    assert panelfit._polish_blend(*args, sample=sample, refine=True)[1] == fallback
+
     inside[0, 0] -= tol
     assert panelfit._polish_blend(*args, sample=lambda a, b: inside)[1] == fallback
 
