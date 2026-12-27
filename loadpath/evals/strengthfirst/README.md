@@ -242,3 +242,29 @@ Predictions:
 - printed-hook: strength first with 300 iterations lands within 10% of the new search mass (cap was the cause). More than 40% heavier
   than the new search part: the part, not the cap. Between: inconclusive. The new search mass is whatever it delivers (was 32.3 g).
 - motor-mount (deflection 0.97 of its limit): tie within 5%.
+
+## Round 3 results (iMac, new main ef52901 + PR 119/121, 2026-12-27)
+
+| part | stiffness first | strength first | prediction | verdict |
+|---|---|---|---|---|
+| mbb-beam, grids x1 / x0.85 / x1.15 | 14.5, 13.3, 17.25 g (SF 1.53-1.59) | 14.9, 13.0, 13.0 g (SF 1.51-1.78) | tie | tie: means 15.0 vs 13.6 g (-9%), but search alone spreads 13.3-17.25 (26%); paired -3% / +2% / -24% |
+| printed-hook, 300 iterations | 32.4 g (SF 2.57, 583 s) | 61.7 g (SF 2.56, 3482 s) | cap: within 10%; part: >40% heavier | part: +90%. It stopped itself at iteration 155 with the stress constraint at zero: converged, not capped |
+| motor-mount | 26.9 g (224 s) | 28.5 g (886 s) | tie within 5% | +5.8% heavier and 3.9x slower: a tie within noise (the beam scatters 14-26%) |
+
+Notes: the beam is 30% heavier than in round 1 (11.4 -> 14.5 g) because the corrected reading makes the supports'
+bending count; that, not the method, is what the re-score said. Hook: the 120-iteration part (53 g) and this one (62 g)
+are both feasible-ish local optima of the strength-first path; the search arm's 32 g comes from warm starts at other
+volume fractions and layouts followed by a strength polish, not from a better stress optimizer. That says the starting
+layout, not the objective, drives the hook (next test).
+
+## Where this leaves the belief (8 parts, both arms, same limits)
+
+- Strength first clearly wins on 1 of 8 (wall bracket, -22..-31%; passes the corrected check and the second solver).
+- Ties on 5: beam (new reading), crank, wrist yoke, motor mount, arm link (-5.6%, one run).
+- Loses on 2: printed hook (+64..90%), upper arm (+8%).
+- Time: strength first took 1.0-5.5x the stiffness search's time (bracket was faster, the hook 6x).
+- Rule R (no deflection limit => strength first wins) predicted 1 of 4 new parts: rejected. No rule is proposed; the
+  default stays as is: search first, constrained as `auto` already decides.
+- So "stiffness-first is a good starting point for a strong shape" is right for most of these parts. Its failure mode
+  (the search overshoots the target with a cliff in safety factor, bracket) is real and `auto` already catches it.
+Not tested: more parts, other materials/loads (fatigue, impact), a different search schedule.
