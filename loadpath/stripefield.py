@@ -25,12 +25,13 @@ and Open Cascade derivatives on the six reopened Carrera panels.
 Compared short gap rankings with stable sorts on tied and masked grids.
 Compared compiled and NumPy peak selection with direct eight-neighbour
 checks on masked grids and with sweeps on six reopened Carrera panels.
-Checked local perimeter refinement
-against full subdivisions on a cubic, singular light directions and six
-reopened Carrera panels. Checked
-competing perimeter maxima on a tilted parabola and sparse scans
-against full subdivisions of the same panels. Checked
-shared refinement grids against separate evaluations on these panels,
+Checked local perimeter refinement against full subdivisions on a
+cubic, singular light directions and six reopened Carrera panels.
+Checked competing perimeter maxima on a tilted parabola and sparse
+scans against full subdivisions of the same panels. Compared perimeter
+rankings with explicit walks on tied and masked rings and Open Cascade
+derivatives on the reopened panels.
+Checked shared refinement grids against separate evaluations on these panels,
 rational splines, periodic seams and collapsed edges. Checked batched
 curvature frames against separate lights on a folded chart and against
 unbatched sweeps on the reopened panels.
@@ -1171,29 +1172,7 @@ class Field:
             return [(peak, [point] if point is not None else [], count)
                     for peak, point, count in self._inspect(t, frame, uv=sites)]
 
-        # Walk the two thin grids as a closed loop to find neighbours.
-        # Keep the original sample order for ties. A missing frame or
-        # undefined phase breaks the walk at that site.
-        n = len(grid)
-        u0, u1 = np.arange(2*n).reshape(2, n)
-        bottom, top = np.arange(2*n, len(uv)).reshape(-1, 2).T
-        loop = np.concatenate((u0, top, u1[::-1], bottom[::-1]))
-        left, right = np.empty((2, len(uv)), dtype=int)
-        left[loop], right[loop] = np.roll(loop, 1), np.roll(loop, -1)
-        indices = np.flatnonzero(regular)
-
-        def select(total, ok=slice(None)):
-            if len(total) == len(uv):
-                power = total
-            else:
-                power = np.full(len(uv), -np.inf, dtype=total.dtype)
-                power[indices[ok]] = total
-            # Strict secondary peaks cannot share a gap with each other
-            # or the winner, so each new site counts once per light.
-            local = (power > power[left]) & (power > power[right])
-            ids = _peak_indices(power, local, limit)
-            return float(np.sqrt(power[ids[0]])), uv[ids].tolist(), len(total)
-
+        select = _boundary_selector(len(grid), uv, regular, limit, multi_light=len(self.across) > 1)
         return self._inspect(t, frame, uv=sites, select=select)
 
     @staticmethod
@@ -1247,6 +1226,71 @@ def _rank_secondary(power, other, limit):
         return other[:limit-1]
     order = np.argsort(-power[other], kind="stable")[:limit-1]
     return other[order]
+
+
+@lru_cache(maxsize=1)
+def _boundary_kernel():
+    """Keep the first winner and a short stable list of strict perimeter peaks."""
+    njit = _phase_jit()
+    if njit is None:
+        return None
+
+    @njit(cache=True)
+    def rank(power, left, right, ids):
+        best = power.argmax()
+        ids[0] = best  # The global winner need not be strict.
+        count = 1
+        for i, value in enumerate(power):
+            if i == best or not (value > power[left[i]] and value > power[right[i]]):
+                continue
+            # Visit in sample order, moving only strictly smaller peaks.
+            j = count
+            while j > 1 and value > power[ids[j-1]]:
+                if j < len(ids):
+                    ids[j] = ids[j-1]
+                j -= 1
+            if j < len(ids):
+                ids[j] = i
+                count = min(count+1, len(ids))
+        return count
+
+    return rank
+
+
+def _boundary_selector(n, uv, regular, limit, *, multi_light=False):
+    """Rank competing peaks on a perimeter with n sites along each side."""
+    # Walk the two thin grids as a closed loop to find neighbours.
+    # Keep the original sample order for ties. A missing frame or
+    # undefined phase breaks the walk at that site.
+    u0, u1 = np.arange(2*n).reshape(2, n)
+    bottom, top = np.arange(2*n, len(uv)).reshape(-1, 2).T
+    loop = np.concatenate((u0, top, u1[::-1], bottom[::-1]))
+    left, right = np.empty((2, len(uv)), dtype=int)
+    left[loop], right[loop] = np.roll(loop, 1), np.roll(loop, -1)
+    indices = np.flatnonzero(regular)
+    # Cap insertion at floor(log2(site count)) entries so the worst
+    # case stays within the work of sorting the whole perimeter.
+    rank = _boundary_kernel() if multi_light and limit < len(uv).bit_length() else None
+    ranked = np.empty(limit, dtype=np.intp) if rank is not None else None
+
+    def select(total, ok=slice(None)):
+        if len(total) == len(uv):
+            power = total
+        else:
+            power = np.full(len(uv), -np.inf, dtype=total.dtype)
+            power[indices[ok]] = total
+        # Strict secondary peaks cannot share a gap with each other
+        # or the winner, so each new site counts once per light.
+        if (rank is not None and type(power) is np.ndarray and power.dtype == np.float64
+                and power.flags.aligned and power.flags.c_contiguous):
+            count = rank(power, left, right, ranked)
+            ids = ranked[:count]
+        else:
+            local = (power > power[left]) & (power > power[right])
+            ids = _peak_indices(power, local, limit)
+        return float(np.sqrt(power[ids[0]])), uv[ids].tolist(), len(total)
+
+    return select
 
 
 @lru_cache(maxsize=1)

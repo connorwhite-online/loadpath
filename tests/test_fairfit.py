@@ -4696,6 +4696,38 @@ def test_stripe_metrics_refine_competing_perimeter_maxima():
         stripefield.metrics(s, boundary=True, boundary_peaks=2)
 
 
+def test_stripe_metrics_rank_tied_perimeter_peaks_across_masked_lights():
+    from loadpath import stripefield
+
+    axis = np.linspace(0., 1., 5)
+    uv = np.vstack((stripefield._grid_uv([0., 1.], axis),
+                    stripefield._grid_uv(axis[1:-1], [0., 1.])))
+    # Explicit walk around the two thin grids. Alternate highs and lows,
+    # with ties that must follow sample order, independent of the walk.
+    ring = [0, 1, 2, 3, 4, 11, 13, 15, 9, 8, 7, 6, 5, 14, 12, 10]
+    power = np.zeros(16)
+    power[ring[::2]] = [1., 3., 3., 4., 4., 3., 5., 4.]
+    regular = np.arange(16) != 1
+    ok = ~np.isin(np.arange(16)[regular], [5, 12])
+    plateau = power.copy()
+    plateau[[0, 10]] = 6.  # The first winner ties its wraparound neighbour.
+    plateau[15] = 4.  # Sites 9 and 13 both lose their strict maxima.
+    for limit in (2, 3, 4, 16):
+        select = stripefield._boundary_selector(5, uv, regular, limit, multi_light=True)
+        for values, mask in ((power, slice(None)), (np.zeros(16), slice(None)),
+                             (power, ok), (plateau, slice(None))):
+            total = values[regular][mask]
+            scores = dict(zip(np.flatnonzero(regular)[mask], total))
+            best = max(scores, key=scores.get)
+            strict = [i for j, i in enumerate(ring) if i in scores and i != best
+                      and scores[i] > scores.get(ring[j-1], -np.inf)
+                      and scores[i] > scores.get(ring[(j+1) % len(ring)], -np.inf)]
+            order = [best] + sorted(strict, key=lambda i: (-scores[i], i))
+            peak, points, count = select(total, mask)
+            assert peak == np.sqrt(total.max()) and count == len(total)
+            assert points == uv[order[:limit]].tolist()
+
+
 def test_stripe_metrics_share_local_edge_sites_with_per_light_masks():
     from unittest.mock import patch
     from loadpath import stripefield, surfacing
@@ -7424,6 +7456,7 @@ if __name__ == "__main__":
               test_stripe_metrics_refine_only_the_perimeter,
               test_stripe_metrics_follow_both_gaps_at_a_perimeter_peak,
               test_stripe_metrics_refine_competing_perimeter_maxima,
+              test_stripe_metrics_rank_tied_perimeter_peaks_across_masked_lights,
               test_stripe_metrics_share_local_edge_sites_with_per_light_masks,
               test_stripe_metrics_refine_a_local_peak_without_reweighting_the_field,
               test_stripe_metrics_refine_competing_interior_maxima,

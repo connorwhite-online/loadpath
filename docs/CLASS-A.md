@@ -4718,6 +4718,16 @@ pairs per face on one logical CPU). Both doors and the windshield used
 the new path. The other three panels had no shared midpoint blocks.
 All 1,080 reports matched, including peak positions and sample counts.
 
+For short lists of competing perimeter peaks, the compiled sweep
+keeps the first global maximum and inserts strict local maxima in
+descending order. Equal values retain their original sample order.
+The same 180-light comparison against `d4c8fe68` took 6.85 → 5.76 ms
+per face (median warm CPU, 32 alternating pairs per face). All 1,080
+reports matched. Open Cascade third derivatives confirmed the order
+of all 3,240 candidates. For 61 of the 1,080 readings, refining a
+secondary candidate found a stronger sample than refining only the
+winner. The first call may incur compilation time.
+
 For a native spline, pass `span_samples=12` to probe every nonempty
 knot cell independently of the winning centre. This adds up to 12 × 12
 Chebyshev nodes per cell, concentrated near the knots. The lights share
