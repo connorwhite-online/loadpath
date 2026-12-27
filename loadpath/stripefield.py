@@ -16,6 +16,8 @@ Compared both with dense scans on reopened Carrera panels. Checked
 competing interior peaks against complete subdivisions on a paraboloid
 and six reopened Carrera panels. Checked tiled interior scans on a
 compact cubic ridge and against Open Cascade derivatives on these panels.
+Checked local refinement after a full scan on a modulated cubic, a skew
+parabolic corner and against finer scans on the six reopened panels.
 Compared column maxima with direct eight-neighbour checks on masked grids.
 Checked local perimeter refinement
 against full subdivisions on a cubic, singular light directions and six
@@ -622,7 +624,8 @@ class Field:
         return rows
 
     def metrics(self, surface, n=65, *, boundary=False, boundary_factor=1, peak_factor=1,
-                span_samples=None, boundary_peak_factor=1, boundary_peaks=1, interior_peaks=1):
+                span_samples=None, boundary_peak_factor=1, boundary_peaks=1, interior_peaks=1,
+                local_peak_factor=1):
         """Phase Hessian RMS and sampled peak (rad/mm²) in light order, independent of strength.
 
         Sample the surface once at n × n cell centres. Each light excludes
@@ -667,6 +670,13 @@ class Field:
         strictly inside the square, ((n + 1) * peak_factor - 1)² sites
         including the original centres. This is still a finite scan.
 
+        With interior_peaks="all", local_peak_factor further subdivides
+        the two gaps on each axis around each light's full-grid winner.
+        Use sites from the grid with both factors multiplied together.
+        The perimeter stays separate. Ties keep the earlier sample.
+        This can miss a stronger peak outside that neighbourhood. Only
+        fieldPeak and fieldPeakUV can change.
+
         For native splines, span_samples=k also searches a k × k grid
         of Chebyshev nodes inside each nonempty knot cell. This samples
         narrow spans and both sides of knots without relying on the
@@ -682,6 +692,7 @@ class Field:
                              or not isinstance(interior_peaks, (int, np.integer)) or interior_peaks < 1):
             raise ValueError('interior_peaks must be a positive integer or "all"')
         for name, factor in (("boundary_factor", boundary_factor), ("peak_factor", peak_factor),
+                             ("local_peak_factor", local_peak_factor),
                              ("boundary_peak_factor", boundary_peak_factor),
                              ("boundary_peaks", boundary_peaks)):
             if isinstance(factor, bool) or not isinstance(factor, (int, np.integer)) or factor < 1:
@@ -692,6 +703,8 @@ class Field:
             raise ValueError("boundary_peak_factor requires boundary=True")
         if boundary_peaks > 1 and boundary_peak_factor == 1:
             raise ValueError("boundary_peaks requires boundary_peak_factor > 1")
+        if local_peak_factor > 1 and not complete:
+            raise ValueError('local_peak_factor requires interior_peaks="all"')
         if (complete or interior_peaks > 1) and peak_factor == 1:
             raise ValueError("interior_peaks requires peak_factor > 1")
         u = (np.arange(n) + .5) / n
@@ -786,6 +799,7 @@ class Field:
                 grid = _span_grid(grid, int(boundary_factor))
             grid_jets = indexed_jets(grid, reuse=shared)
 
+        window_rows = len(u) if native else 1
         if complete:
             from .surfaceedit import _span_grid
 
@@ -798,9 +812,18 @@ class Field:
             extra = inside[inside % factor != 0]
             self._grid_peaks(sample, extra, inside, rows, len(u)**2, check, axis)
             self._grid_peaks(sample, inside[factor-1::factor], extra, rows, len(u)**2, check, axis)
+            if local_peak_factor > 1:
+                # Subdivide the original gaps directly. Interpolating between
+                # rounded neighbours can move a site across a knot. Only the
+                # axis is dense, each light still visits just its own window.
+                local = int(local_peak_factor)
+                fine = (grid if boundary_factor == factor*local else
+                        _span_grid(np.r_[0., u, 1.], factor*local))
+                self._refine_peaks(indexed_jets(fine, reuse=False), axis[1:-1], rows,
+                                   local, fine, window_rows, check, None)
         elif peak_factor > 1:
             self._refine_peaks(grid_jets if shared else jets, u, rows, int(peak_factor),
-                               grid if shared else None, native, check, candidates)
+                               grid if shared else None, window_rows, check, candidates)
         if span_samples is not None:
             self._span_peaks(surface, jets, rows, int(span_samples), len(u)**2, check)
         if boundary:
@@ -886,7 +909,7 @@ class Field:
                 # Release this tile before building the next set of jets.
                 del t, frame, uv
 
-    def _refine_peaks(self, jets, u, rows, factor, grid, native, check, candidates):
+    def _refine_peaks(self, jets, u, rows, factor, grid, window_rows, check, candidates):
         from .surfaceedit import _span_grid
 
         # Share each window only among lights that selected it. Grouping
@@ -929,7 +952,7 @@ class Field:
         # Stack at most one centre grid's worth of rows, or one window
         # if taller. Adapters can change dtype between calls. Keep those
         # grids separate so concatenation cannot promote their derivatives.
-        batch = max(1, len(u) // (2*factor + 1)) if native else 1
+        batch = max(1, window_rows // (2*factor + 1))
         items = list(groups.items())
         for start in range(0, len(items), batch):
             block = items[start:start+batch]
@@ -1256,7 +1279,8 @@ def _singular_boundary(surface):
 
 
 def metrics(surface, n=65, angle=35., *, boundary=False, boundary_factor=1, peak_factor=1,
-            span_samples=None, boundary_peak_factor=1, boundary_peaks=1, interior_peaks=1):
+            span_samples=None, boundary_peak_factor=1, boundary_peaks=1, interior_peaks=1,
+            local_peak_factor=1):
     """Area RMS of unweighted phase Hessian and its two components, rad/mm².
 
     Sample cell centres independently from fitting quadrature. Report
@@ -1266,7 +1290,7 @@ def metrics(surface, n=65, angle=35., *, boundary=False, boundary_factor=1, peak
     return Field(angles=[angle]).metrics(surface, n, boundary=boundary, boundary_factor=boundary_factor,
                                         peak_factor=peak_factor, span_samples=span_samples,
                                         boundary_peak_factor=boundary_peak_factor, boundary_peaks=boundary_peaks,
-                                        interior_peaks=interior_peaks)[0]
+                                        interior_peaks=interior_peaks, local_peak_factor=local_peak_factor)[0]
 
 
 def _hessian_and_norm2(h, m):

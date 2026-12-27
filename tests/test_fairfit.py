@@ -4518,6 +4518,14 @@ def test_stripe_metrics_locate_a_corner_without_changing_area_statistics():
         assert fine["fieldPeakUV"] == [.0625, .9375]
         assert row["fieldPeak"] < fine["fieldPeak"] < row["boundaryPeak"] == fine["boundaryPeak"]
 
+        # The second pass stops short of both edges even if it shares
+        # the fine perimeter axis. The corner belongs to the rim alone.
+        opts = dict(n=4, angle=45., interior_peaks="all", boundary=True, boundary_factor=8)
+        local = stripefield.metrics(s, peak_factor=2, local_peak_factor=4, **opts)
+        assert local["fieldPeakUV"] == [1/64, 63/64]
+        assert local == stripefield.metrics(s, peak_factor=8, **opts)
+        assert fine["fieldPeak"] < local["fieldPeak"] < local["boundaryPeak"]
+
 
 def test_stripe_metrics_refine_only_the_perimeter():
     from types import SimpleNamespace
@@ -4822,7 +4830,8 @@ def test_stripe_metrics_scan_each_interior_site_once_across_lights():
     rng = np.random.default_rng(81)
     s = surfacing.Surface(rng.normal(size=(5, 6, 3)), 3, 2, vperiodic=True,
                           weights=rng.uniform(.5, 2., (5, 6)))
-    field = stripefield.Field(angles=[27., 123., 27.])
+    angles = [27., 123., 27.]
+    field = stripefield.Field(angles=angles)
     d = np.stack([s.derivative(grid, grid, a, b).reshape(-1, 3) for a, b in ff._DERIVS], 1)
     t, _, frame = ff._Exact.tensor(d, frame=True)
     uv = stripefield._grid_uv(grid, grid)
@@ -4838,11 +4847,56 @@ def test_stripe_metrics_scan_each_interior_site_once_across_lights():
     for row, (peak, point, _) in zip(rows, direct):
         assert row["fieldPeakUV"] == point
         np.testing.assert_allclose(row["fieldPeak"], peak)
+    # Search each light's own pair of gaps on the twice finer grid.
+    # Shared windows must not introduce another light's peak.
+    fine = np.r_[1:8, 8:57:2, 57:64]/64
+    refined = field.metrics(s, local_peak_factor=2, **opts)
+    for angle, row, result in zip(angles, rows, refined):
+        i, j = grid.searchsorted(row["fieldPeakUV"])*2 + 1
+        x, y = fine[max(i-2, 0):i+3], fine[max(j-2, 0):j+3]
+        d = np.stack([s.derivative(x, y, a, b).reshape(-1, 3) for a, b in ff._DERIVS], 1)
+        t, _, frame = ff._Exact.tensor(d, frame=True)
+        light = stripefield.Field(angles=[angle])
+        (peak, point, _), = light._inspect(t, frame, uv=stripefield._grid_uv(x, y))
+        assert result["fieldPeakUV"] == point
+        np.testing.assert_allclose(result["fieldPeak"], peak, rtol=1.e-12)
+
     for factor in (2, 4):
         base = field.metrics(s, 4, boundary=True, boundary_factor=factor)
         result = field.metrics(s, boundary=True, boundary_factor=factor, **opts)
         for old, new, row in zip(base, result, rows):
             assert new == dict(old, fieldPeak=row["fieldPeak"], fieldPeakUV=row["fieldPeakUV"])
+
+
+def test_stripe_metrics_refine_each_full_grid_winner_once():
+    from unittest.mock import patch
+    from loadpath import stripefield, surfacing
+
+    # z = (u-1/2)^3 (1-(v-1/2)^2) has a peak of 12 at the centre.
+    # Bisecting rounded thirds would place this site just below 1/2.
+    x, y = np.mgrid[0.:1.:4j, 0.:1.:3j]
+    z = np.outer([-1., 1., -1., 1.], [3., 5., 3.])/32
+    s = surfacing.Surface(np.stack((x, y, z), axis=2), 3, 2)
+    field = stripefield.Field(angles=[90.]*4)
+    opts = dict(n=2, peak_factor=3, interior_peaks="all")
+    base = field.metrics(s, **opts)
+    with patch.object(field, "_probe_frames", wraps=field._probe_frames) as probes:
+        rows = field.metrics(s, local_peak_factor=np.int64(2), **opts)
+    # 8 × 8 minus the original centres, then one shared 5 × 5 window
+    # minus its nine previously inspected sites.
+    uv = np.vstack([call.args[1] for call in probes.call_args_list])
+    assert len(uv) == len(np.unique(uv, axis=0)) == 8**2 - 4 + 5**2 - 9
+    assert rows == [stripefield.metrics(s, angle=90., local_peak_factor=2, **opts)]*4
+    assert rows[0]["fieldPeakUV"] == [.5, .5]
+    np.testing.assert_allclose(rows[0]["fieldPeak"], 12.)
+    assert rows[0]["fieldPeak"] > base[0]["fieldPeak"]
+    assert rows[0] == dict(base[0], fieldPeak=rows[0]["fieldPeak"], fieldPeakUV=[.5, .5])
+
+    for bad in (0, -1, 1.5, True, np.bool_(True)):
+        with np.testing.assert_raises_regex(ValueError, "local_peak_factor"):
+            field.metrics(s, local_peak_factor=bad, **opts)
+    with np.testing.assert_raises_regex(ValueError, "interior_peaks"):
+        field.metrics(s, peak_factor=3, local_peak_factor=2)
 
 
 def test_stripe_metrics_batch_span_probes_and_preserve_the_winner():
@@ -7158,6 +7212,7 @@ if __name__ == "__main__":
               test_stripe_metrics_match_direct_neighbours_at_edges_and_masked_sites,
               test_stripe_metrics_find_a_ridge_between_centres_without_reweighting,
               test_stripe_metrics_scan_each_interior_site_once_across_lights,
+              test_stripe_metrics_refine_each_full_grid_winner_once,
               test_stripe_metrics_batch_span_probes_and_preserve_the_winner,
               test_stripe_metrics_share_refined_axes_without_changing_either_search,
               test_stripe_metrics_batch_local_frames_without_mixing_peaks,

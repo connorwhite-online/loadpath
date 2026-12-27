@@ -4107,6 +4107,31 @@ missed interior peaks. At `n=9` the full scan also raised eight combined
 peaks. On the windshield at 36.5625°, it found 10.124 µrad/mm² inside,
 above both the local result of 9.928 and the perimeter peak of 9.977.
 
+To check between the full grid's samples, set `local_peak_factor`.
+For example, this scans 71 × 71 interior sites, then searches each
+light's winning neighbourhood at the spacing of a 287 × 287 scan.
+
+```python
+rows = field.metrics(surface, n=17, interior_peaks="all", peak_factor=4,
+                     local_peak_factor=4, boundary=True, boundary_factor=16)
+```
+
+The second pass splits both adjacent gaps on each axis, including
+the shorter gaps at the edges. It adds at most 72 sites per light
+here (9 × 9 minus the 3 × 3 already checked). It only updates
+`fieldPeak` and `fieldPeakUV`. The default of 1 skips this pass.
+
+Across the six reopened Carrera faces and 180 lights from 0.5° to
+179.5°, the mean interior shortfall against the 287 × 287 scan fell
+from 1.253% to 0.022%. On the windshield at 56.5°, the sampled peak
+rose from 16.720 to 18.441 µrad/mm². Median warm CPU time per face
+was 29.1 ms for the 71 × 71 scan, 40.3 ms with the local pass and
+363.7 ms for the 287 × 287 scan (six runs per face in balanced order
+on one logical CPU, all with the same perimeter). A stronger peak
+can lie outside the winning neighbourhood. At 1.5° on the hood, the
+local pass found 4.4288 µrad/mm² and the finer scan found 4.4293.
+Neither search bounds the continuous maximum.
+
 Multi-light inspection groups the strip directions into blocks. Each
 direction still occupies one column in its own matrix-vector product,
 preserving the rounding of separate lights. Fewer than four lights or
