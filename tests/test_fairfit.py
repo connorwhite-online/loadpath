@@ -19,7 +19,11 @@ def test_curvature_frame_on_packed_grids_and_active_sites():
     grid = np.ascontiguousarray(rows.transpose(1, 2, 0)).transpose(2, 0, 1)
     assert grid[:, 0].flags.f_contiguous
     grid.setflags(write=False)
-    for jets in (grid, grid[::-2], rows[:2], rows + 1.e-30j*grid):
+    # Local peak windows gather just the new sites, with XYZ contiguous.
+    # Include a lone survivor and an uneven batch after masking.
+    active = grid[np.arange(len(grid)) % 3 != 0]
+    active.setflags(write=False)
+    for jets in (grid, grid[::-2], rows[:2], active[:1], active, rows + 1.e-30j*grid):
         su, sv = jets[:, 0], jets[:, 1]
         normal = np.cross(su, sv)
         area = np.sqrt(np.einsum("ij,ij->i", normal, normal))
@@ -5153,6 +5157,8 @@ def test_stripe_metrics_batch_local_frames_without_mixing_peaks():
             assert field.metrics(s, **opts) == expected
     grid.assert_called_once()  # One set of stations for all windows and the rim.
     assert 1 < frames.call_count - 2 < len(centres)  # Exclude the centre grid and rim.
+    # Use the grouped projections for the filtered window batches too.
+    assert all(call.kwargs["packed_frame"] for call in frames.call_args_list[1:-1])
     assert expected[0]["fieldPeakUV"] == [.46875, .984375]
 
 

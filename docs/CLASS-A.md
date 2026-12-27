@@ -4421,6 +4421,14 @@ Against `1c2b21f9`, a 180-light sweep on the six reopened faces took
 face, one thread). This used `n=17`, `interior_peaks=3`, `boundary=True`,
 `peak_factor=4` and `boundary_factor=4`. All readings matched exactly.
 
+Multi-light searches group the derivative projections in each local
+window by normal and reciprocal tangent. The same 13 dot products take
+three NumPy calls. On the six reopened faces, with `interior_peaks=3`,
+`peak_factor=4` and 32 lights, median warm CPU per face fell from 8.32
+to 7.66 ms at `n=9` and from 13.06 to 11.93 ms at `n=17` against
+`e8c05963` (16 alternating pairs per face on one thread). Peak values,
+locations and area readings matched exactly.
+
 Set `peak_factor`, `inset_factor` and `boundary_factor` to 16 to check
 finer windows and the first inset lines. On the hood at 1.5°,
 the third window raises the two-window reading from 4.428785 to

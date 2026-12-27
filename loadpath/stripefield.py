@@ -1109,7 +1109,7 @@ class Field:
             ds, sites = zip(*(probes(*point) for point, _ in block))
             d = ds[0] if len(ds) == 1 else np.concatenate(ds)
             uv = sites[0] if len(sites) == 1 else np.concatenate(sites)
-            t, frame, uv, valid = self._probe_frames(d, uv, check)
+            t, frame, uv, valid = self._probe_frames(d, uv, check, packed_frame=len(self.across) > 1)
             # Split after filtering. Keep each light's ray products and
             # tie order even if another window lost a collapsed grid line.
             offset = kept = 0

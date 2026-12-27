@@ -28,6 +28,8 @@ the same cage with
    the full curvature frame on skew charts and Carrera C3 grids.
    The packed tangent frame and second form were compared with NumPy
    on skew and rational grids and six reopened Carrera windows.
+   Batched projections of point-major derivatives were checked against
+   individual dot products and peak sweeps on the same six windows.
    Reusing the curvature rows for fixed-slope derivatives was checked
    against complex steps and the original systems on six Carrera scans.
    `"plate"` is thin-plate bending on the fine
@@ -547,8 +549,9 @@ class _Exact:
     def tensor(D, *, graph=False, frame=False, packed_frame=False):
         """(the four independent components of grad A in an orthonormal
         frame: 111, 112, 122, 222; the area element). Analytic in D, so a
-        complex step differentiates it to rounding. Multi-light inspection
-        can opt into compiling the frame outputs with packed_frame."""
+        complex step differentiates it to rounding. For multi-light
+        inspection, packed_frame enables compiled grid frames and
+        grouped projections on contiguous rows of selected sites."""
         dot = _Exact._dot
         Su, Sv = D[:, 0], D[:, 1]
         E, F = dot(Su, Su), dot(Su, Sv)
@@ -590,12 +593,24 @@ class _Exact:
         dual_v = _Exact._cross(n, Su, order)
         dual_u /= da[:, None]
         dual_v /= da[:, None]
-        b = tuple(dot(n, D[:, j]) for j in (2, 3, 4))
-        u = tuple(dot(dual_u, D[:, j]) for j in (2, 3, 4))
-        v = tuple(dot(dual_v, D[:, j]) for j in (2, 3, 4))
-        # Release grid-sized intermediates before the next projections.
-        del N, dual_u, dual_v
-        third = tuple(dot(n, D[:, j]) for j in (5, 6, 7, 8))
+        # Local peak windows gather rows with contiguous XYZ triples.
+        # Group projections by vector, keeping the same three-term
+        # einsum reduction for every second and third derivative.
+        grouped = (packed_frame and frame and not graph and type(D) is np.ndarray
+                   and D.dtype == np.float64 and D.flags.c_contiguous and D.shape[1:] == (9, 3))
+        if grouped:
+            u = np.einsum("ij,ikj->ki", dual_u, D[:, 2:5])
+            v = np.einsum("ij,ikj->ki", dual_v, D[:, 2:5])
+            del N, dual_u, dual_v
+            normal = np.einsum("ij,ikj->ki", n, D[:, 2:])
+            b, third = normal[:3], normal[3:]
+        else:
+            b = tuple(dot(n, D[:, j]) for j in (2, 3, 4))
+            u = tuple(dot(dual_u, D[:, j]) for j in (2, 3, 4))
+            v = tuple(dot(dual_v, D[:, j]) for j in (2, 3, 4))
+            # Release grid-sized intermediates before the next projections.
+            del N, dual_u, dual_v
+            third = tuple(dot(n, D[:, j]) for j in (5, 6, 7, 8))
         components, (a, h, k) = _curvature_components(E, F, da, b, u, v, third)
         del E, F, u, v, third
         t = np.stack(components, 1)
@@ -607,7 +622,7 @@ class _Exact:
                 # vanish, so II and its covariant derivative are the jets.
                 return np.column_stack((np.zeros_like(B[:, :2]), B, t)), da
             e = Su * a[:, None]
-            return t, da, (n, e, np.cross(n, e), B)
+            return t, da, (n, e, _Exact._cross(n, e) if grouped else np.cross(n, e), B)
         return t, da
 
     def _highlight(self, D):
