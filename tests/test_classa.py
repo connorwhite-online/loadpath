@@ -487,6 +487,78 @@ def test_nonlinear_pcurve_finds_a_quintic_break_inside_one_cn_interval():
         np.testing.assert_allclose(row["points"][:, 0], np.arange(1, 13)/13)
 
 
+def test_periodic_surface_keeps_axial_knot_probes_after_step():
+    import tempfile
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace
+    from OCP.gp import gp_Pnt
+    from loadpath import step
+
+    # Two quarters of a periodic quintic tube meet at v = 1/2.
+    # Opposite radial offsets leave the join fixed but tilt its tangent.
+    h = np.pi / 8
+    angles = (np.arange(16) - 10) * h
+
+    def tube(x):
+        poles = [[[a, np.cos(t), np.sin(t)] for t in angles] for a in x]
+        return SU.Surface(poles, len(x)-1, 5, vperiodic=True).geom
+
+    def face(g, lo, hi):
+        return BRepBuilderAPI_MakeFace(g, 0., 1., lo, hi, 1e-7).Face()
+
+    # A cardinal quintic has derivatives ±5/12 and ±1/24 one
+    # and two poles from the centre. The axial basis peaks at 11/20.
+    slope = .01 * (11/20) * (5/6) / (5/6*np.sin(h) + np.sin(2*h)/12)
+    for r in (0., .04):  # straight and nonlinear UV traces
+        g = tube([i/5 + r*i*(5-i)/20 for i in range(6)])
+        for u in np.linspace(.47, .53, 7):
+            g.InsertUKnot(u, 1, 1e-10)
+        for i, dy in [(10, -.01), (12, .01)]:
+            p = g.Pole(7, i)
+            g.SetPole(7, i, gp_Pnt(p.X(), p.Y()+dy, p.Z()))
+        shell = _shell([face(tube([0., 1.]), .25, .5), face(g, .5, .75)])
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "tube.step")
+            SU.write_step(shell, path, full_precision=True)
+            report = C.check(step.read_step(path), faces=False, target="A+")
+        assert report["counts"]["fail"]["G1"] == 1
+        worst = report["worst"]["G1"]
+        assert abs(worst["value"] - np.degrees(np.arctan(slope))) < 1e-9
+        assert worst["point"][0] == .5 + r/4
+
+
+def test_periodic_pcurve_reaches_shifted_knots_beyond_its_endpoints():
+    from OCP.Geom2d import Geom2d_BezierCurve, Geom2d_Line
+    from OCP.OCP.collections import Array1_gp_Pnt2d
+    from OCP.gp import gp_Dir2d, gp_Pnt2d
+
+    # u = shift + 2t(1-t) crosses a seam twice and touches the
+    # following knot. The ends alone do not bound the periods visited.
+    for shift in (2.875, -3.125):
+        poles = Array1_gp_Pnt2d(1, 3)
+        for i, x in enumerate((shift, shift+1, shift)):
+            poles.SetValue(i+1, gp_Pnt2d(x, i/2))
+        curve = Geom2d_BezierCurve(poles)
+        cuts = C._pcurve_crossings(curve, 0., 1., [.375], [.6], ((.25, 1.), None))
+        np.testing.assert_allclose(sorted(cuts), [.25, .5, .6, .75])
+
+    # Decreasing V, crossing three copies of the same knot and two
+    # seams. Both representations must exclude the trim limits.
+    line = Geom2d_Line(gp_Pnt2d(0., 2.), gp_Dir2d(0., -1.))
+    knots = np.array([]), np.array([.25]), (None, (0., 1.))
+    expected = [.75, 1., 1.75, 2., 2.75]
+    np.testing.assert_allclose(sorted(C._line_crossings(line, 0., 3., *knots)), expected)
+    poles = Array1_gp_Pnt2d(1, 2)
+    poles.SetValue(1, line.Value(0.))
+    poles.SetValue(2, line.Value(3.))
+    cuts = C._pcurve_crossings(Geom2d_BezierCurve(poles), 0., 1., *knots)
+    np.testing.assert_allclose(3 * np.sort(cuts), expected)
+
+    # At t=.2 the line lies on the seam at 3*.1. Subtracting .1
+    # from that value rounds the recovered t just inside the edge.
+    line = Geom2d_Line(gp_Pnt2d(.1, 0.), gp_Dir2d(1., 0.))
+    assert not C._line_crossings(line, .2, .25, [], [], ((0., .1), None))
+
+
 def test_pcurve_can_cross_a_knot_twice_on_a_trimmed_edge():
     from unittest.mock import patch
     from OCP.Geom2d import Geom2d_BezierCurve
@@ -1977,6 +2049,8 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_panel_grade_resamples_a_join_that_passes_the_coarse_grid,
          test_smooth_quintic_spans_hidden_in_one_continuity_interval,
          test_nonlinear_pcurve_finds_a_quintic_break_inside_one_cn_interval,
+         test_periodic_surface_keeps_axial_knot_probes_after_step,
+         test_periodic_pcurve_reaches_shifted_knots_beyond_its_endpoints,
          test_pcurve_can_cross_a_knot_twice_on_a_trimmed_edge,
          test_pcurve_overlap_only_cuts_at_interior_ends,
          test_nonlinear_pcurve_crosses_short_spans_after_step,

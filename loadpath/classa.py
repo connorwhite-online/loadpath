@@ -145,6 +145,8 @@ On B-spline faces we also probe internal span boundaries and sparsely
 sampled spans. Checked on a STEP curvature jump between well-sampled
 spans, a smooth quintic tangent peak and localized breaks on nonlinear
 pcurves, including a C4 bump hidden inside one continuity interval.
+Periodic span probes are checked on shifted seam crossings, a reopened
+quintic tube and trimmed periodic copies of the six Carrera windows.
 A narrow diagonal trim checks that a grid of isolated points cannot be
 graded as a smooth set of sections. Open comb grids are checked against
 the same rows with a trimmed end, including turns at the angular limit.
@@ -1027,7 +1029,55 @@ def edge_samples(shape, samples=12, faces_cache=None):
     return _edge_samples(_topology(shape), samples, {})
 
 
-def _pcurve_crossings(c, start, end, uknots, vknots):
+def _line_crossings(c, start, end, uknots, vknots, wrap):
+    """Solve knot crossings directly in the parameter of a straight UV line."""
+    from math import floor
+
+    cuts = []
+    o, d = c.Location(), c.Direction()
+    for axis, (knots, x, dx) in enumerate(((uknots, o.X(), d.X()), (vknots, o.Y(), d.Y()))):
+        if not dx:
+            continue
+        if wrap is not None and wrap[axis] is not None:
+            origin, period = wrap[axis]
+            lo, hi = sorted((x + start*dx, x + end*dx))
+            first, last = floor((lo-origin)/period), floor((hi-origin)/period)
+            # Include the seam once per period. The edge can run backwards.
+            shifts = np.arange(first, last+1) * period
+            knots = (np.r_[origin, knots] + shifts[:, None]).ravel()
+            # A trim endpoint can round inside when solving for t.
+            knots = knots[(lo < knots) & (knots < hi)]
+        if len(knots):
+            t = (knots - x) / dx
+            cuts.extend(t[(start < t) & (t < end)])
+    return cuts
+
+
+def _periodic_crossings(knots, wrap, seed, intersect):
+    """Visit each period reached by a continuous trace, including its seams."""
+    from math import floor
+
+    origin, period = wrap
+    start = floor((seed - origin) / period)
+
+    # A trace can turn back across a seam before its other endpoint.
+    # To reach any farther copy it must meet the intervening seam.
+    def outside(i, step):
+        seam = origin + i * period
+        while intersect(seam):
+            i += step
+            following = origin + i * period
+            if following == seam:
+                raise ValueError("Cannot resolve adjacent pcurve periods")
+            seam = following
+        return i
+
+    for i in range(outside(start, -1), outside(start + 1, 1)):
+        for knot in knots:
+            intersect(knot + i * period)
+
+
+def _pcurve_crossings(c, start, end, uknots, vknots, wrap=None):
     """Intersect the trimmed UV trace with knot lines in edge parameters."""
     from OCP.Geom2d import Geom2d_Line
     from OCP.Geom2dAdaptor import Geom2dAdaptor_Curve
@@ -1049,7 +1099,8 @@ def _pcurve_crossings(c, start, end, uknots, vknots):
 
     for axis, knots in enumerate((uknots, vknots)):
         direction = gp_Dir2d(axis, 1-axis)
-        for knot in np.unique(knots):
+
+        def intersect(knot):
             origin = gp_Pnt2d(knot, 0.) if axis == 0 else gp_Pnt2d(0., knot)
             line = Geom2dAdaptor_Curve(Geom2d_Line(origin, direction))
             hits = Geom2dInt_GInter(trace, line, Precision.PConfusion_s(), Precision.PIntersection_s())
@@ -1065,11 +1116,21 @@ def _pcurve_crossings(c, start, end, uknots, vknots):
                     add(segment.FirstPoint())
                 if segment.HasLastPoint():
                     add(segment.LastPoint())
+            # Even an endpoint contact counts when finding the range
+            # of periods, though it does not add a probe.
+            return hits.NbPoints() or hits.NbSegments()
+
+        if wrap is not None and wrap[axis] is not None:
+            seed = c.Value((start + end) / 2).Coord(axis + 1)
+            _periodic_crossings(np.unique(knots), wrap[axis], seed, intersect)
+        else:
+            for knot in np.unique(knots):
+                intersect(knot)
     return cuts
 
 
 def _span_bounds(e, f, ev):
-    """Original span boundaries and additional cuts on nonlinear traces."""
+    """Original span boundaries and additional cuts on curved or periodic faces."""
     from OCP.BRep import BRep_Tool
     from OCP.BRepAdaptor import BRepAdaptor_Curve
     from OCP.Geom2d import Geom2d_Line
@@ -1077,17 +1138,11 @@ def _span_bounds(e, f, ev):
     from OCP.OCP.collections import Array1_double
 
     # Even a CN interval request can skip C4 knots on a quintic surface.
-    # For a line in UV, solve each knot crossing in edge parameters.
     c = BRep_Tool.CurveOnSurface_s(e, f, 0., 0.)
+    u, v = ev.tu[ev.p+1:-ev.p-1], ev.tv[ev.q+1:-ev.q-1]
     if isinstance(c, Geom2d_Line) and ev.wrap is None:
         start, end = BRep_Tool.Range_s(e)
-        cuts = [start, end]
-        o, d = c.Location(), c.Direction()
-        for knots, p, x, dx in ((ev.tu, ev.p, o.X(), d.X()), (ev.tv, ev.q, o.Y(), d.Y())):
-            interior = knots[p+1:-p-1]
-            if dx and len(interior):
-                t = (interior - x) / dx
-                cuts.extend(t[(start < t) & (t < end)])
+        cuts = [start, end, *_line_crossings(c, start, end, u, v, ev.wrap)]
         return (np.unique(cuts) if len(cuts) > 2 else np.asarray(cuts)), []
 
     # A straight 3D edge can have a nonlinear pcurve. Keep the adaptor's
@@ -1097,10 +1152,10 @@ def _span_bounds(e, f, ev):
     curve.Intervals(cuts, GeomAbs_CN)
     bounds = _arr(cuts)
     extra = []
-    if ev.wrap is None:
-        u, v = ev.tu[ev.p+1:-ev.p-1], ev.tv[ev.q+1:-ev.q-1]
-        if len(u) or len(v):
-            extra = _pcurve_crossings(c, bounds[0], bounds[-1], u, v)
+    if isinstance(c, Geom2d_Line):
+        extra = _line_crossings(c, bounds[0], bounds[-1], u, v, ev.wrap)
+    elif len(u) or len(v) or ev.wrap is not None:
+        extra = _pcurve_crossings(c, bounds[0], bounds[-1], u, v, ev.wrap)
     return bounds, extra
 
 

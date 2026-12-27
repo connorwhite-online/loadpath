@@ -57,14 +57,19 @@ W_dd. The faces share the curve, so once they are G1 they share W_TT and
 W_Td; the only thing left to differ is W_dd, the normal curvature of the
 cross-section square to the edge, which is what a curvature comb across the
 edge draws. Each edge uses 12 uniform interior samples by default.
-On a nonperiodic B-spline face, the check solves for crossings of knot
+On a B-spline face, the check solves for crossings of knot
 lines in the edge parameter. This includes C4 knots that OpenCascade
 can group into a single continuity interval. Straight UV lines use a
 direct solve. For nonlinear UV curves, intersect the trimmed curve
 with each distinct interior U and V knot line. Include repeated
 crossings, isolated touches and interior ends of overlaps. Keep the
-original continuity-interval probes as well. On periodic faces the
-check still uses OpenCascade's intervals alone.
+original continuity-interval probes as well. Treat the axes separately
+on a periodic face. For each wrapped axis include the seam and translate
+knots by whole periods. A straight trace stays between its endpoints.
+For a continuous nonlinear trace, start in the period of its midpoint
+and intersect successive seams in both directions until each side
+has a miss. A curve can visit another period and return between its
+endpoints, but it must meet every intervening seam.
 
 Check every internal interval boundary, even between two well-sampled
 spans. A quintic can peak exactly at the knot. For a span containing at
@@ -307,6 +312,39 @@ on one logical CPU with one BLAS thread. The extra probes have a
 measurable cost. With topology, size and evaluators already prepared,
 edge measurements across the 12 affected copies took 27.74 → 42.78 ms,
 about 1.25 ms more per join.
+
+### Periodic faces and short spans
+
+At `205e51af` a periodic V axis also disabled explicit U knot checks.
+On two quarters of a periodic quintic tube the reopened 12-sample
+join passed A+ with both straight and nonlinear UV traces. Seven
+simple axial knots hid a 0.695005° tangent break between regular
+samples. Probing those knots recovers the analytic angle in both
+cases. The A+ limit remains 0.05°.
+
+Repeat the six-window experiment above with a periodic support for
+the upper patch. Append a quintic return span beyond the trim,
+matching positions and end tangents. Make V periodic and retain
+only its first half. Of the 12 deliberate edits, the old check missed
+eight. The revised check rejected all 12 for A+ and passed all six
+smooth copies. Repeating with U periodic instead gave the same correct
+grades on both revisions. These are edited controls. The original
+windows have open, nonperiodic patches.
+
+All 36 checks agreed with the 2,047-sample grades. On each reopened
+join, evaluate OpenCascade derivatives independently at 8,192 edge
+fractions `(i + sqrt(0.5))/8192`, disjoint from the three probe sets.
+Peak tangent angles on the tilted copies agreed within 0.000020°.
+On second-row edits the maximum normal curvature differences agreed
+within 4.11 × 10⁻⁸/mm. These are comparisons of sampled maxima.
+
+The 12 V-periodic copies of the roof, hood and two glass panels
+went from 12 to 61 sites each. Across 24 alternating warm pairs
+on one logical CPU with one BLAS thread, median edge CPU time with
+topology, size and evaluators prepared rose from 22.52 to 35.15 ms
+for those 12 joins. Including preparation on the reopened shells
+took 635.7 → 661.0 ms. The nine original shells retained identical
+edge reports and all 50,927 sites at the eight densities above.
 
 ### Reporting complete curvature combs
 
