@@ -1,6 +1,6 @@
 {
  "name": "robot-turret",
- "description": "The arm's v0.3 turret (generative/v3.py): a bolt ring on the J1 output with hex-driver access to its bolts, the J2 cycloidal-drive socket (a 5 mm sleeve and the ledge its inserts sit in), the NEMA 17 below it, the upper arm's swing, and the J2 counterbalance: a pulley and an anchor for a zero-free-length spring that pulls 101 N at full reach. Loads: the arm reaching out with 1 kg at the gripper (x1.5) plus the spring, J2 at its rated 13 N\u00b7m, a 20 N push along J2. SF 2 in SLS PA12-GF. The arm delivered it at 236 g and SF 2.41 on its own check; main's hotspot submodels read that part at SF 1.57, its peak where the J1 hub meets the body. Chain loads from the robot arm: 2.89 kg distal, 11.34 N\u00b7m static torque. Supports: the four bores push outward where the screws bear (preload friction carries 0.3 to 0.9 of J1's rated torque, so it is not credited), the head seats push the plate toward the flange, and the flange face pushes back without pulling.",
+ "description": "The arm's v0.3 turret (generative/v3.py): a bolt ring on the J1 output with hex-driver access to its bolts, the J2 cycloidal-drive socket (a 5 mm sleeve and the ledge its inserts sit in), the NEMA 17 below it, the upper arm's swing, and the J2 counterbalance: a pulley and an anchor for a zero-free-length spring that pulls 101 N at full reach. Loads: the arm reaching out with 1 kg at the gripper (x1.5) plus the spring, J2 at its rated 13 N\u00b7m, a 20 N push along J2. SF 2 in SLS PA12-GF. The arm delivered it at 236 g and SF 2.41 on its own check; main's hotspot submodels read that part at SF 1.57, its peak where the J1 hub meets the body. Chain loads from the robot arm: 2.89 kg distal, 11.34 N\u00b7m static torque. Joint: four steel dowels, 6 mm diameter, at 0, 90, 180 and 270 degrees on the 12.25 mm circle, 8 mm into the hub ring, carry J1's torque (the flange holds the other 8 mm); the screws (M3x16 through to a nut in a flange slot) carry only tension, with a 0.8 mm chamfer at each bore's flange end. Supports: the dowel bores push outward where the dowels bear, the head seats push the plate toward the flange, and the flange face pushes back without pulling.",
  "designSpace": [
   {
    "type": "box",
@@ -378,23 +378,171 @@
     ],
     "r": 2.6
    }
+  },
+  {
+   "id": "j1-dowel-0",
+   "shape": {
+    "type": "cylinder",
+    "p0": [
+     12.25,
+     0,
+     119.5
+    ],
+    "p1": [
+     12.25,
+     0,
+     128.0
+    ],
+    "r": 3.0
+   },
+   "bore": false
+  },
+  {
+   "id": "j1-dowel-1",
+   "shape": {
+    "type": "cylinder",
+    "p0": [
+     0,
+     12.25,
+     119.5
+    ],
+    "p1": [
+     0,
+     12.25,
+     128.0
+    ],
+    "r": 3.0
+   },
+   "bore": false
+  },
+  {
+   "id": "j1-dowel-2",
+   "shape": {
+    "type": "cylinder",
+    "p0": [
+     -12.25,
+     0,
+     119.5
+    ],
+    "p1": [
+     -12.25,
+     0,
+     128.0
+    ],
+    "r": 3.0
+   },
+   "bore": false
+  },
+  {
+   "id": "j1-dowel-3",
+   "shape": {
+    "type": "cylinder",
+    "p0": [
+     0,
+     -12.25,
+     119.5
+    ],
+    "p1": [
+     0,
+     -12.25,
+     128.0
+    ],
+    "r": 3.0
+   },
+   "bore": false
+  },
+  {
+   "id": "j1-relief-0",
+   "shape": {
+    "type": "cone",
+    "p0": [
+     8.662,
+     8.662,
+     119.5
+    ],
+    "p1": [
+     8.662,
+     8.662,
+     120.8
+    ],
+    "r0": 3.0,
+    "r1": 1.7
+   },
+   "bore": false
+  },
+  {
+   "id": "j1-relief-1",
+   "shape": {
+    "type": "cone",
+    "p0": [
+     -8.662,
+     8.662,
+     119.5
+    ],
+    "p1": [
+     -8.662,
+     8.662,
+     120.8
+    ],
+    "r0": 3.0,
+    "r1": 1.7
+   },
+   "bore": false
+  },
+  {
+   "id": "j1-relief-2",
+   "shape": {
+    "type": "cone",
+    "p0": [
+     -8.662,
+     -8.662,
+     119.5
+    ],
+    "p1": [
+     -8.662,
+     -8.662,
+     120.8
+    ],
+    "r0": 3.0,
+    "r1": 1.7
+   },
+   "bore": false
+  },
+  {
+   "id": "j1-relief-3",
+   "shape": {
+    "type": "cone",
+    "p0": [
+     8.662,
+     -8.662,
+     119.5
+    ],
+    "p1": [
+     8.662,
+     -8.662,
+     120.8
+    ],
+    "r0": 3.0,
+    "r1": 1.7
+   },
+   "bore": false
   }
  ],
  "supports": [
   {
-   "region": "j1-bolt-0",
+   "region": "j1-dowel-0",
    "push": "radial"
   },
   {
-   "region": "j1-bolt-1",
+   "region": "j1-dowel-1",
    "push": "radial"
   },
   {
-   "region": "j1-bolt-2",
+   "region": "j1-dowel-2",
    "push": "radial"
   },
   {
-   "region": "j1-bolt-3",
+   "region": "j1-dowel-3",
    "push": "radial"
   },
   {
