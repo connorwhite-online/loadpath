@@ -1,6 +1,6 @@
 {
  "name": "arm-v3-turret",
- "description": "The arm's v0.3 turret (generative/v3.py): j1 -> j2 with the J2 spring counterbalance. Hub: the plate under each screw head is 7.5 mm, resting on the J1 output face (z = 120).",
+ "description": "The arm's v0.3 turret (generative/v3.py): j1 -> j2 with the J2 spring counterbalance. Hub: the plate under each screw head is 7.5 mm, resting on the J1 output face (z = 120). Supports: the four bores push outward where the screws bear (preload friction carries 0.3 to 0.9 of J1's rated torque, so it is not credited), the head seats push the plate toward the flange, and the flange face pushes back without pulling.",
  "designSpace": [
   {
    "type": "box",
@@ -384,16 +384,106 @@
  ],
  "supports": [
   {
-   "region": "j1-bolt-0"
+   "region": "j1-bolt-0",
+   "push": "radial"
   },
   {
-   "region": "j1-bolt-1"
+   "region": "j1-bolt-1",
+   "push": "radial"
   },
   {
-   "region": "j1-bolt-2"
+   "region": "j1-bolt-2",
+   "push": "radial"
   },
   {
-   "region": "j1-bolt-3"
+   "region": "j1-bolt-3",
+   "push": "radial"
+  },
+  {
+   "shape": {
+    "type": "cylinder",
+    "p0": [
+     8.662,
+     8.662,
+     127.4
+    ],
+    "p1": [
+     8.662,
+     8.662,
+     127.6
+    ],
+    "r": 2.9
+   },
+   "push": "-z"
+  },
+  {
+   "shape": {
+    "type": "cylinder",
+    "p0": [
+     -8.662,
+     8.662,
+     127.4
+    ],
+    "p1": [
+     -8.662,
+     8.662,
+     127.6
+    ],
+    "r": 2.9
+   },
+   "push": "-z"
+  },
+  {
+   "shape": {
+    "type": "cylinder",
+    "p0": [
+     -8.662,
+     -8.662,
+     127.4
+    ],
+    "p1": [
+     -8.662,
+     -8.662,
+     127.6
+    ],
+    "r": 2.9
+   },
+   "push": "-z"
+  },
+  {
+   "shape": {
+    "type": "cylinder",
+    "p0": [
+     8.662,
+     -8.662,
+     127.4
+    ],
+    "p1": [
+     8.662,
+     -8.662,
+     127.6
+    ],
+    "r": 2.9
+   },
+   "push": "-z"
+  },
+  {
+   "push": "+z",
+   "shape": {
+    "type": "cylinder",
+    "p0": [
+     0,
+     0,
+     119.9
+    ],
+    "p1": [
+     0,
+     0,
+     120.15
+    ],
+    "r": 20.0,
+    "rInner": 4.5
+   }
   }
  ],
  "loadCases": [
