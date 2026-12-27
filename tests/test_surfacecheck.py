@@ -172,6 +172,55 @@ def test_zebra_scan_samples_match_selected_full_resolution_pixels():
                 assert not np.shares_memory(images[0], images[-1])
 
 
+def test_zebra_scan_sweep_reveals_a_tilt_inside_a_dark_band():
+    # Reflection doubles the mirror tilt. A quarter period puts the
+    # stripe edge on the lower plane, exposing the 0.1 degree break.
+    tilt = np.pi/64 + np.deg2rad([.1, 0.])
+    a, b = np.tan(tilt)
+    panel = _Panel([[[x, -1, -b], [x, 0, 0], [x, 1, a]] for x in (-1., 1.)], 1, 1)
+    images = list(Q.zebra_scan_sweep(panel, 6, 8, 0., 36, stripes=16))
+    assert len(images) == 36 and np.all(images[0] == 40)
+    assert images[9][-1, 0] > images[9][0, 0] + 30
+    for i, frame in enumerate(images):
+        expected = 140 + 100*np.tanh(6*np.sin(-32*tilt + 2*np.pi*i/36))
+        np.testing.assert_allclose(frame[:, 0], np.repeat(expected, 4), atol=1)
+
+
+def test_zebra_scan_sweep_reuses_phases_and_shades_before_averaging():
+    from unittest.mock import patch
+    from loadpath import surfacing
+
+    u, v = np.mgrid[:3, :2]
+    panel = _Panel(np.stack((u, v, 3*u*v), axis=2), 2, 1,
+                   weights=[[1., 1.], [2., 2.], [3., 3.]])
+    opts = dict(stripes=10.5, supersample=2, sample_pattern="rotated")
+    # Three strips including a one-column tail, four subpixel offsets.
+    with patch.object(surfacing, "_BASIS_CACHE_MAX_ENTRY", 4*3*7*8), \
+            patch.object(Q, "_stripe_angles", wraps=Q._stripe_angles) as angles, \
+            patch.object(Q, "_scan_gray", wraps=Q._scan_gray) as shade:
+        sweep = Q.zebra_scan_sweep(panel, 9, 7, 90., np.int64(4), **opts)
+        assert iter(sweep) is sweep and not shade.called
+        frames = list(sweep)
+        assert angles.call_count == 12 and shade.call_count == 12*4
+    assert not np.shares_memory(frames[0], frames[1])
+    for frame, phase in zip(frames, (2*np.pi, np.pi/2, np.pi, -np.pi/2), strict=True):
+        still, = Q.zebra_scan(panel, 9, 7, [90.], phase=phase, **opts)
+        rotation = Q.zebra_scan_frames(panel, 9, 7, [90.], phase=phase, **opts)
+        np.testing.assert_array_equal(frame, still)
+        np.testing.assert_array_equal(frame, next(rotation))
+        high, = Q.zebra_scan(panel, 36, 28, [90.], 10.5, phase=phase)
+        samples = high.reshape(7, 4, 9, 4).transpose(0, 2, 1, 3)
+        total = samples[..., [1, 0, 3, 2], [0, 2, 1, 3]].sum(axis=-1)
+        np.testing.assert_array_equal(frame, (total + 2)//4)
+
+    for bad in (0, -1, True, 1.5):
+        with np.testing.assert_raises_regex(ValueError, "frames"):
+            Q.zebra_scan_sweep(panel, 9, 7, 0., bad)
+    for scan in (Q.zebra_scan, Q.zebra_scan_frames):
+        with np.testing.assert_raises_regex(ValueError, "phase"):
+            scan(panel, 9, 7, [0.], phase=np.nan)
+
+
 def test_zebra_scan_wide_sums_and_invalid_sampling():
     # A tilted plane reflects into a bright stripe. At 17² samples
     # the byte sum exceeds uint16 even before rounding.

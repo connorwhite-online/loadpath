@@ -3884,8 +3884,16 @@ grayscale frame on demand. Resize or encode each frame as it arrives to
 keep memory use down. For a few angles, `zebra_scan` uses less memory
 because it only keeps a strip of rays alongside the output images.
 
+To check a feature hidden inside a band, hold the light direction fixed
+and slide the stripes across it. For example,
+`surfacequality.zebra_scan_sweep(surface, width, height, 35, 36, stripes=90)`
+yields 36 grayscale frames at a 35° light angle. It caches one phase per
+sample and stops just before repeating the first image. To reproduce
+frame i (counting from zero), pass `phase=2*np.pi*i/36` in radians to
+`zebra_scan` or `zebra_scan_frames` with the same light and sampling.
+
 For dense stripes on a small preview, pass `supersample=2` and
-`sample_pattern="rotated"` to either scan function. This evaluates four
+`sample_pattern="rotated"` to any scan function. This evaluates four
 spline normals per pixel at four distinct horizontal and vertical positions.
 The regular `"grid"` pattern uses two positions on each axis. Each ray
 is shaded separately before averaging the four grayscale bytes and
