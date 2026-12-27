@@ -1,6 +1,6 @@
 {
  "name": "robot-turret",
- "description": "The arm's v0.3 turret (generative/v3.py): a bolt ring on the J1 output with hex-driver access to its bolts, the J2 cycloidal-drive socket (a 5 mm sleeve and the ledge its inserts sit in), the NEMA 17 below it, the upper arm's swing, and the J2 counterbalance: a pulley and an anchor for a zero-free-length spring that pulls 101 N at full reach. Loads: the arm reaching out with 1 kg at the gripper (x1.5) plus the spring, J2 at its rated 13 N\u00b7m, a 20 N push along J2. SF 2 in SLS PA12-GF. The arm delivered it at 236 g and SF 2.41 on its own check; main's hotspot submodels read that part at SF 1.57, its peak where the J1 hub meets the body. Chain loads from the robot arm: 2.89 kg distal, 11.34 N\u00b7m static torque.",
+ "description": "The arm's v0.3 turret (generative/v3.py): a bolt ring on the J1 output with hex-driver access to its bolts, the J2 cycloidal-drive socket (a 5 mm sleeve and the ledge its inserts sit in), the NEMA 17 below it, the upper arm's swing, and the J2 counterbalance: a pulley and an anchor for a zero-free-length spring that pulls 101 N at full reach. Loads: the arm reaching out with 1 kg at the gripper (x1.5) plus the spring, J2 at its rated 13 N\u00b7m, a 20 N push along J2. SF 2 in SLS PA12-GF. The arm delivered it at 236 g and SF 2.41 on its own check; main's hotspot submodels read that part at SF 1.57, its peak where the J1 hub meets the body. Chain loads from the robot arm: 2.89 kg distal, 11.34 N\u00b7m static torque. Supports: the four bores push outward where the screws bear (preload friction carries 0.3 to 0.9 of J1's rated torque, so it is not credited), the head seats push the plate toward the flange, and the flange face pushes back without pulling.",
  "designSpace": [
   {
    "type": "box",
@@ -382,16 +382,106 @@
  ],
  "supports": [
   {
-   "region": "j1-bolt-0"
+   "region": "j1-bolt-0",
+   "push": "radial"
   },
   {
-   "region": "j1-bolt-1"
+   "region": "j1-bolt-1",
+   "push": "radial"
   },
   {
-   "region": "j1-bolt-2"
+   "region": "j1-bolt-2",
+   "push": "radial"
   },
   {
-   "region": "j1-bolt-3"
+   "region": "j1-bolt-3",
+   "push": "radial"
+  },
+  {
+   "shape": {
+    "type": "cylinder",
+    "p0": [
+     8.662,
+     8.662,
+     127.4
+    ],
+    "p1": [
+     8.662,
+     8.662,
+     127.6
+    ],
+    "r": 2.9
+   },
+   "push": "-z"
+  },
+  {
+   "shape": {
+    "type": "cylinder",
+    "p0": [
+     -8.662,
+     8.662,
+     127.4
+    ],
+    "p1": [
+     -8.662,
+     8.662,
+     127.6
+    ],
+    "r": 2.9
+   },
+   "push": "-z"
+  },
+  {
+   "shape": {
+    "type": "cylinder",
+    "p0": [
+     -8.662,
+     -8.662,
+     127.4
+    ],
+    "p1": [
+     -8.662,
+     -8.662,
+     127.6
+    ],
+    "r": 2.9
+   },
+   "push": "-z"
+  },
+  {
+   "shape": {
+    "type": "cylinder",
+    "p0": [
+     8.662,
+     -8.662,
+     127.4
+    ],
+    "p1": [
+     8.662,
+     -8.662,
+     127.6
+    ],
+    "r": 2.9
+   },
+   "push": "-z"
+  },
+  {
+   "push": "+z",
+   "shape": {
+    "type": "cylinder",
+    "p0": [
+     0,
+     0,
+     119.9
+    ],
+    "p1": [
+     0,
+     0,
+     120.15
+    ],
+    "r": 20.0,
+    "rInner": 4.5
+   }
   }
  ],
  "loadCases": [
