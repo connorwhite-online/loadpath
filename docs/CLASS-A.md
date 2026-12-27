@@ -2977,6 +2977,39 @@ The separate full searches took 208.68 vs 352.22 CPU seconds under
 different processor loads. Those runs do not establish an end-to-end
 speedup.
 
+### Memory use in dense curvature reports
+
+On a regular polynomial spline, differentiating normal curvature
+along a parameter line needs the pure third derivative in that
+direction and the first and second derivatives in the two directions.
+Defer the two mixed third derivatives until a speed or normal check
+requires the general calculation, which handles collapsed boundaries.
+Reuse the same tensor factors and one-sided knot limits in either case.
+On success, release the higher derivatives before evaluating positions
+for closure and marker locations. Rational surfaces keep the full
+quotient calculation.
+
+Compare with `3bb4610b` on the five Carrera `--joined --polish`
+windows in [RESURFACE.md](RESURFACE.md), including the wiper control.
+Build one `classa._Inspection` per reopened STEP, then time all five
+calls to `classa.check(item, grid=n, samples=n, target="A+",
+detail=True, crease_deg=180.)` together. At n = 389, median CPU time
+fell from 700.5 to 503.4 ms over 16 warm pairs alternating order on
+one logical CPU with single-threaded BLAS. Median peak allocations
+measured separately with `tracemalloc` fell from 78.3 to 45.9 MiB
+over four pairs. These figures exclude import and setup, and the
+peak excludes untracked native memory.
+
+All 40 detailed reports matched apart from timing at grids 12, 36,
+72, 101, 211, 256, 307 and 389. The STEP data and zebra views were
+identical. The disjoint trim search with `--reselect --fair` and
+readback also matched on all 913 dimensional curvature reports.
+There was no clear timing gain at grids 12 or 72 on the windows,
+or at grid 143 on the 163 separate trimmed faces. Building all five
+windows with one mesh load, fitting, export and checks took 601.4 vs
+596.3 ms wall time over 48 warm pairs. The 95% bootstrap interval for
+the change (−5.3% to +1.4%) includes zero.
+
 ### Evaluating dense spline rows for curvature checks
 
 On a tensor grid or a small batch of paired sites, find the knot

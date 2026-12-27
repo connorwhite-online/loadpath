@@ -666,6 +666,18 @@ def test_polynomial_comb_grid_preserves_endpoints_and_pole_limits():
         else:
             np.testing.assert_array_equal(open_combs, combs)
 
+        # A dimensional report keeps only positions and tangents on
+        # success. The collapsed end needs the full third-order frame.
+        full = e.grid_derivs(u, v)
+        kept, combs, rates = C._report_grid(e, u, v)
+        assert (combs is None) == collapsed
+        assert set(kept) == (set(full) if collapsed else {(0, 0), (1, 0), (0, 1)})
+        for key in kept:
+            np.testing.assert_array_equal(kept[key], full[key])
+        if not collapsed:
+            np.testing.assert_array_equal(combs, open_combs)
+            assert np.isfinite(rates).all()
+
     # A partial rectangle ending on a knot needs the original one-sided
     # basis. Form and reference callbacks also consume every position.
     for last, need in ((.5, False), (1., True)):

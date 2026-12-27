@@ -115,6 +115,8 @@ Sharing a classification along a clear run of a straight trim grid is
 checked against pointwise OCCT on diagonal cuts and the Carrera trials.
 Endpoint-only positions in polynomial comb screening are checked against
 full grids on translated and collapsed patches and the Carrera trials.
+Deferring mixed third derivatives in comb reports is checked against
+full derivatives on collapsed patches and the reopened Carrera panels.
 The optional second turn walk for fitting is checked against a subdivided
 comb and the reopened Carrera glass. It does not enter reported grades.
 Replaying only rows with a different reversal reference is checked
@@ -490,12 +492,8 @@ class _BSplineFace:
         X = [(B @ A2).reshape(len(u), nv, c) for B in Bu]
         return X, Bv
 
-    def _derivs(self, u, v, left, grid, order):
-        # Distances need positions, reflections need first derivatives.
-        # Curvature needs order two, curvature rates need order three.
-        if order not in (0, 1, 2, 3):
-            raise ValueError("derivative order must be 0 through 3")
-        keys = _DERIV[:(order + 1) * (order + 2) // 2]
+    def _parameters(self, u, v, left):
+        """Use the side inside the trim, including at a periodic seam."""
         u, v = np.array(u, float), np.array(v, float)
         for k, (knots, lo, hi) in enumerate(((self.tu, self.umin, self.umax), (self.tv, self.vmin, self.vmax))):
             x = (u, v)[k]
@@ -516,6 +514,15 @@ class _BSplineFace:
             if interior.any():
                 take = interior & np.isin(x, knots)
                 x[take] = np.nextafter(x[take], -np.inf)
+        return u, v
+
+    def _derivs(self, u, v, left, grid, order):
+        # Distances need positions, reflections need first derivatives.
+        # Curvature needs order two, curvature rates need order three.
+        if order not in (0, 1, 2, 3):
+            raise ValueError("derivative order must be 0 through 3")
+        keys = _DERIV[:(order + 1) * (order + 2) // 2]
+        u, v = self._parameters(u, v, left)
         from .surfacing import _BASIS_CACHE_MAX_ENTRY
 
         nu, nv, c = self.A.shape
@@ -1509,6 +1516,40 @@ def _screen_grid(e, us, vs, *, need_positions=False, combs_only=False):
     return D, ends, combs
 
 
+def _report_grid(e, us, vs):
+    """Keep positions and tangents for the report once the rates are known."""
+    from OCP.Precision import Precision
+    from .surfacing import _BASIS_CACHE_MAX_ENTRY
+
+    if e.rational:
+        D = e.grid_derivs(us, vs)
+    else:
+        # The two mixed cubics enter only the limiting normal derivative
+        # at a collapsed boundary. Keep the factors until the speed and
+        # normal checks say whether to compute them.
+        u, v = e._parameters(us, vs, None)
+        X, Bv = e._tensor_factors(u, v, 3, _BASIS_CACHE_MAX_ENTRY)
+        mixed = (2, 1), (1, 2)
+        D = {(a, b): (Bv[b] @ X[a]).reshape(-1, 3)
+             for a, b in _DERIV if (a, b) != (0, 0) and (a, b) not in mixed}
+    rates = np.empty(len(D[1, 0])), np.empty(len(D[1, 0]))
+    combs = _regular_comb_grid(D[1, 0], D[0, 1], D[2, 0], D[0, 2],
+                               (us[-1]-us[0])**2, (vs[-1]-vs[0])**2,
+                               Precision.Confusion_s()**2, SINGULAR,
+                               (D[1, 1], D[3, 0], D[0, 3], *rates))
+    if combs is not None:
+        # Release the higher derivatives before allocating positions
+        # for closure, callbacks and the worst-point markers.
+        D = {k: D[k] for k in _DERIV[:3] if k in D}
+    elif not e.rational:
+        for a, b in mixed:
+            D[a, b] = (Bv[b] @ X[a]).reshape(-1, 3)
+    if not e.rational:
+        D[0, 0] = (Bv[0] @ X[0]).reshape(-1, 3)
+        D[0, 0] += e.origin
+    return D, combs, rates
+
+
 def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None, form=None, reference=None,
                   bracket_turns=False):
     """Without a size, return only the checks needed to screen candidate faces.
@@ -1557,19 +1598,15 @@ def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None, form=None,
             continue
         # Screening counts curvature turns. Only a dimensional report needs
         # curvature rates and hence third derivatives, even at collapsed poles.
-        ends = combs = None
+        D = ends = combs = rates = None
         fast = (isinstance(e, _BSplineFace) and hasattr(_regular_comb_grid, "py_func")
                 and np.geterr()["under"] == "ignore")
         if fast and checks_only:
             D, ends, combs = _screen_grid(e, us, vs, need_positions=form is not None or reference is not None)
+        elif fast:
+            D, combs, rates = _report_grid(e, us, vs)
         elif isinstance(e, _BSplineFace):
             D = e.grid_derivs(us, vs, order=2 if checks_only else 3)
-            if fast:
-                from OCP.Precision import Precision
-                rates = np.empty(len(inside)), np.empty(len(inside))
-                combs = _regular_comb_grid(D[1, 0], D[0, 1], D[2, 0], D[0, 2],
-                                           (u1-u0)**2, (v1-v0)**2, Precision.Confusion_s()**2,
-                                           SINGULAR, (D[1, 1], D[3, 0], D[0, 3], *rates))
         else:
             D = e.derivs(uv)
         if combs is None:
