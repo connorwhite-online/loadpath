@@ -36,6 +36,8 @@ catch a phantom ridge or a lump before anyone looks:
   saddle and six reopened Carrera networks, including interpolated rays.
   Checked cropped scans against full frames on a rational saddle
   and the six reopened Carrera panels, including rotated samples.
+  Checked scan-order subpixel sums against row-major images on the
+  six panels, including cropped scans and moving lights.
   Compared optional per-pixel ray interpolation with dense subpixel
   grids on those panels and direct sampling on creases and steep slopes.
   `zebra_image` / `curvature_image` and `quality_sheet` on a mesh, from
@@ -1187,14 +1189,17 @@ def _stripe_sum_dtype(area):
 def _scan_buffer(shape, area):
     if area == 1:
         return np.empty(shape, np.uint8)
-    return np.full(shape, area // 2, dtype=_stripe_sum_dtype(area))
+    # Tangent grids produce columns from bottom to top. Match that
+    # traversal so each subpixel strip adds into contiguous storage.
+    return np.full(shape, area // 2, dtype=_stripe_sum_dtype(area), order="F")[::-1]
 
 
 def _scan_finish(image, area):
     if area == 1:
         return image
     image //= area
-    return image.astype(np.uint8)
+    # Restore row-major order once, as we narrow the finished sums.
+    return image.astype(np.uint8, order="C")
 
 
 def _scan_bounds(width, height, crop):

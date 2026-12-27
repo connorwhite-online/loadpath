@@ -415,6 +415,25 @@ def test_zebra_scan_sweep_keeps_exact_phases_at_byte_transitions():
         np.testing.assert_array_equal(actual, expected.astype(np.uint8))
 
 
+def test_zebra_scan_sums_contiguous_columns_and_returns_row_major_pixels():
+    # Two full strips and a one-column tail. Each strip starts at the
+    # bottom left and runs up each column, including for wide sums.
+    h, w = 5, 7
+    for area in (4, 9, 17**2):
+        sums = Q._scan_buffer((h, w), area)
+        i, x, y = np.ogrid[:area, :w, :h]
+        samples = (228 + (3*x + y + i) % 12).astype(np.uint8)
+        for start in range(0, w, 3):
+            cols = slice(start, start + 3)
+            assert sums[::-1, cols].T.flags.c_contiguous
+            for strip in samples[:, cols]:
+                Q._scan_samples(sums, cols, strip.ravel())
+        image = Q._scan_finish(sums, area)
+        expected = (samples.sum(axis=0) + area//2) // area
+        np.testing.assert_array_equal(image, expected.T[::-1])
+        assert image.dtype == np.uint8 and image.flags.c_contiguous
+
+
 def test_zebra_scan_wide_sums_and_invalid_sampling():
     # A tilted plane reflects into a bright stripe. At 17² samples
     # the byte sum exceeds uint16 even before rounding.
