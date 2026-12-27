@@ -4316,23 +4316,28 @@ def test_stripe_metrics_match_separate_lights_through_both_refinements():
         assert row["fieldPeakUV"] == [.5/17, .5/17]
 
 
-def test_stripe_metrics_keep_first_unweighted_peak_across_sample_blocks():
-    from loadpath import stripefield
-
+def _tied_stripe_samples():
     d = np.zeros((35, 9, 3))
     d[:, 0, 0] = d[:, 1, 1] = d[:, 6, 2] = 1.
     d[[8, -1], 6, 2] = 4.  # Tied maxima, including the final sample.
     d[17, 0, 2] = 1.  # Mask one intervening site only at zero degrees.
     t, area, frame = ff._Exact.tensor(d, frame=True)
-    area[9] = 100.  # The largest area product is not the peak.
     uv = np.column_stack((np.linspace(0., 1., len(d)), np.zeros(len(d))))
+    return t, area, frame, uv
+
+
+def test_stripe_metrics_keep_first_unweighted_peak_across_sample_blocks():
+    from loadpath import stripefield
+
+    t, area, frame, uv = _tied_stripe_samples()
+    area[9] = 100.  # The largest area product is not the peak.
     field = stripefield.Field(angles=[90., 0., 90.])
     rows = field._inspect(t, frame, area=area, centres=uv)
     peaks = field._inspect(t, frame, uv=uv)
     for row, (peak, point, count) in zip(rows, peaks):
         assert row["fieldPeakUV"] == point == uv[8].tolist()
         assert row["fieldPeak"] == peak
-        assert count == len(d) - int(row["excludedArea"] > 0.)
+        assert count == len(uv) - int(row["excludedArea"] > 0.)
     assert rows[0] == rows[2] and rows[0]["excludedArea"] == 0. < rows[1]["excludedArea"]
 
 
@@ -4428,6 +4433,32 @@ def test_stripe_metrics_project_light_blocks_like_separate_rays():
             if len(axes) == 3:
                 size.assert_not_called()
             np.testing.assert_array_equal(actual, expected)
+
+
+def test_stripe_metrics_keep_ties_and_masks_across_light_blocks():
+    from unittest.mock import patch
+    from loadpath import stripefield, surfacing
+
+    t, _, frame, uv = _tied_stripe_samples()
+    field = stripefield.Field(angles=[90., 0., 37., 0., 65.])
+    # Two blocks of four and one of five. Repeat lights across blocks,
+    # with a singular reflection at the last position of the sweep.
+    lights = [3, 2, 4, 0, 1, 0, 3, 4, 0, 2, 4, 0, 1]
+    with patch.object(stripefield, "_residual_kernel", return_value=None):
+        expected = field._inspect(t, frame, uv=uv, lights=lights)
+    with (patch.object(surfacing, "_probe_block_size", return_value=4),
+          patch.object(stripefield, "_peak_kernel", wraps=stripefield._peak_kernel) as kernel,
+          patch.object(field, "_per_light", wraps=field._per_light) as replay):
+        peaks = field._inspect(t, frame, uv=uv, lights=lights)
+        if stripefield._residual_kernel() is not None:
+            kernel.assert_called_once()
+            replay.assert_called_once()
+            np.testing.assert_array_equal(replay.call_args.kwargs["lights"], [3, 1, 3, 1])
+    assert peaks == expected
+    for light, (_, point, count) in zip(lights, peaks):
+        assert count == len(uv) - (light in (1, 3))
+        if light == 0:
+            assert point == uv[8].tolist()
 
 
 def test_stripe_metrics_replay_only_masked_lights_in_their_original_positions():
@@ -7114,6 +7145,7 @@ if __name__ == "__main__":
               test_stripe_metrics_pack_rational_frames_and_replay_invalid_sites,
               test_stripe_metrics_share_samples_but_exclude_singularities_per_light,
               test_stripe_metrics_project_light_blocks_like_separate_rays,
+              test_stripe_metrics_keep_ties_and_masks_across_light_blocks,
               test_stripe_metrics_replay_only_masked_lights_in_their_original_positions,
               test_stripe_metrics_locate_a_corner_without_changing_area_statistics,
               test_stripe_metrics_refine_only_the_perimeter,

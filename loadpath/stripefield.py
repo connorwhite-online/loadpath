@@ -44,6 +44,8 @@ Checked span probes on a compact cubic ridge, a folded chart and
 the six reopened Carrera panels against denser interior grids.
 Checked blocked light projections against separate matrix-vector products
 and compared full, local and perimeter sweeps on the reopened panels.
+Checked peak reduction across light blocks against separate NumPy lights
+on tied and masked samples and full sweeps on the six reopened panels.
 Compared packed span frames with NumPy on rational
 splines and both sets of six reopened Carrera C3 networks.
 Checked selective NumPy replay against separate lights on a parabolic
@@ -151,25 +153,37 @@ def _phase(view, across, terms=None):
     return np.stack(g).T, np.stack(h).T, m[:, None]
 
 
+def _strip_blocks(n, e, f, axes):
+    """Return batches of three projected columns per light, or None for separate products."""
+    # Four lights amortized block setup on the Carrera sweeps.
+    if len(axes) < 4:
+        return None
+    from .surfacing import _probe_block_size, _probe_blocks
+    # Budget two copies of the 16 frame and gradient components
+    # per light to leave room for packed columns and projections.
+    block = _probe_block_size(2 * 16 * n.itemsize * len(n))
+    if block < 4:
+        return None
+
+    def project(part):
+        # Keep one column per product. A wide multiply can round
+        # differently at a singular phase or split a tied maximum.
+        rays = axes[part, :, None]
+        return tuple((a @ rays)[..., 0] for a in (n, e, f))
+
+    return ((part, project(part)) for part in _probe_blocks(len(axes), block))
+
+
 def _strip_projections(n, e, f, axes):
     """Project a sweep in light order, including repeated and masked rays."""
-    # Four lights amortized block setup on the Carrera sweeps. Keep
-    # short selections and large frames on separate vector products.
-    if len(axes) >= 4:
-        from .surfacing import _probe_block_size, _probe_blocks
-        # Budget two copies of the 16 frame and gradient components
-        # per light to leave room for packed columns and projections.
-        block = _probe_block_size(2 * 16 * n.itemsize * len(n))
-        if block >= 4:
-            for part in _probe_blocks(len(axes), block):
-                # Keep one column per product. A wide multiply can round
-                # differently at a singular phase or split a tied maximum.
-                rays = axes[part, :, None]
-                yield from zip(*((a @ rays)[..., 0] for a in (n, e, f)))
-            return
-
-    for axis in axes:
-        yield n @ axis, e @ axis, f @ axis
+    blocks = _strip_blocks(n, e, f, axes)
+    if blocks is None:
+        for axis in axes:
+            yield n @ axis, e @ axis, f @ axis
+    else:
+        for _, dots in blocks:
+            yield from zip(*dots)
+            del dots
 
 
 def _direction2(p, q, xx, xy, yy):
@@ -292,6 +306,39 @@ def _residual_kernel():
         return valid
 
     return evaluate
+
+
+@lru_cache(maxsize=1)
+def _peak_kernel():
+    """Reduce independent lights in one call, reusing one row of squared norms."""
+    njit = _phase_jit()
+    if njit is None:
+        return None
+    evaluate = _residual_kernel()
+
+    @njit(cache=True, error_model="numpy")
+    def reduce(t, b, eye, dots, values, indices, peaks):
+        for j in range(len(dots[0])):
+            strip = dots[0][j], dots[1][j], dots[2][j]
+            if evaluate(t, b, eye, strip, None, values, None):
+                i = values[0].argmax()
+                indices[j], peaks[j] = i, values[0, i]
+            else:
+                # Placeholder until the NumPy replay of this light.
+                indices[j], peaks[j] = -1, 0.
+    return reduce
+
+
+def _block_peaks(t, b, eye, blocks, values, uv, count):
+    reduce = _peak_kernel()
+    indices = np.empty(count, dtype=np.intp)
+    peaks = np.empty(count)
+    for part, dots in blocks:
+        reduce(t, b, eye, dots, values, indices[part], peaks[part])
+        del dots  # Release all three projections before allocating the next block.
+    retry = np.flatnonzero(indices < 0).tolist()
+    rows = list(zip(np.sqrt(peaks).tolist(), uv[indices].tolist(), [len(uv)]*count))
+    return rows, retry
 
 
 class Field:
@@ -538,24 +585,33 @@ class Field:
         # products in their original layout to preserve rounding.
         t, b = np.asfortranarray(t), np.asfortranarray(b)
         eye = n @ self.view, e @ self.view, f @ self.view
-        rows = []
-        retry = []
-        for strip in _strip_projections(n, e, f, self.across[lights]):
-            if not evaluate(t, b, eye, strip, None, values, area):
-                retry.append(len(rows))
-                rows.append(None)
-            elif uv is not None and select is not None:
-                rows.append(select(values[0]))
-            else:
-                i = values[0].argmax()
-                peak = values[0, i]
-                if uv is not None:
-                    rows.append((float(np.sqrt(peak)), uv[i].tolist(), len(uv)))
-                    continue
-                # Reduce separately to preserve per-component diagnostics.
-                rms = [np.sqrt(row.sum() / mass) for row in values[1:]]
-                row = _report(rms, peak, i, centres)
-                rows.append(row if select is None else (row, select(values[0])))
+        axes = self.across[lights]
+        blocks = _strip_blocks(n, e, f, axes) if uv is not None and select is None else None
+        if blocks is not None:
+            rows, retry = _block_peaks(t, b, eye, blocks, values, uv, len(axes))
+        else:
+            rows = []
+            retry = []
+            for strip in _strip_projections(n, e, f, axes):
+                valid = evaluate(t, b, eye, strip, None, values, area)
+                # The last ray still views its entire projection block. Release
+                # it before constructing the next block or replaying a mask.
+                del strip
+                if not valid:
+                    retry.append(len(rows))
+                    rows.append(None)
+                elif uv is not None and select is not None:
+                    rows.append(select(values[0]))
+                else:
+                    i = values[0].argmax()
+                    peak = values[0, i]
+                    if uv is not None:
+                        rows.append((float(np.sqrt(peak)), uv[i].tolist(), len(uv)))
+                        continue
+                    # Reduce separately to preserve per-component diagnostics.
+                    rms = [np.sqrt(row.sum() / mass) for row in values[1:]]
+                    row = _report(rms, peak, i, centres)
+                    rows.append(row if select is None else (row, select(values[0])))
         if retry:
             # A singular phase only masks sites for its own light. Share
             # one NumPy frame across exceptions, in the original order.
@@ -905,6 +961,7 @@ class Field:
         d = np.concatenate([grid_jets(x, y) for x, y in grids])
         uv = np.concatenate([_grid_uv(grid[x], grid[y]) for x, y in grids])
         t, frame, sites, regular = self._probe_frames(d, uv, check, sides, corners)
+        del d
         if limit == 1:
             return [(peak, [point] if point is not None else [], count)
                     for peak, point, count in self._inspect(t, frame, uv=sites)]

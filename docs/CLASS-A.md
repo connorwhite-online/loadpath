@@ -4036,6 +4036,22 @@ from 59.86 to 43.95 ms for 180 lights and from 15.36 to 12.78 ms for
 32 lights, median peak traced allocation rose from 0.19 to 0.38 MiB.
 The three-light and `n=65` full scans showed no clear speedup.
 
+Peak-only probes now find the first maximum for each light in a block
+in one compiled call, reusing a single row of squared norms. Only lights
+with invalid samples need a NumPy replay. Each block releases its
+projections before the next one. On the same six faces and settings,
+all 1,080 reports matched both `231f3996` and NumPy exactly.
+
+| Lights | Median warm CPU per face | Median peak traced allocation |
+|---:|---:|---:|
+| 32 | 12.81 → 10.80 ms | 0.379 → 0.215 MiB |
+| 180 | 40.03 → 27.00 ms | 0.492 → 0.319 MiB |
+
+These comparisons against `231f3996` used 16 and 12 alternating pairs
+per face on one logical CPU. Tracing ran separately after warmup.
+The extra kernel can cost time on first use. With 32 lights at `n=65`,
+large tiles still use separate products and the CPU change was inconclusive.
+
 For a native spline, pass `span_samples=12` to probe every nonempty
 knot cell independently of the winning centre. This adds up to 12 × 12
 Chebyshev nodes per cell, concentrated near the knots. The lights share
