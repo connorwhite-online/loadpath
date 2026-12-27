@@ -2606,6 +2606,37 @@ def test_panel_inspection_reuses_faces_but_resamples_each_grade():
         np.testing.assert_array_equal(a, b)
 
 
+def test_panel_blend_rejects_measured_wiggles_before_sizing_the_face():
+    from unittest.mock import patch
+    from loadpath import classa, panel, panelfit, turned
+
+    # The middle quartic resolves the extra turns only at the finer grid.
+    x = np.linspace(-1.4, 1.4, 25)
+    for height, counts in ((.05, [1, 1]), (.125, [1, 3]), (.4, [3, 3])):
+        z = height*(x[:, None]**4 - 2*x[:, None]**2) + .1*x[None, :]**2
+        face, _ = panelfit.fit_panel(x, x, z, 1e-7)
+        assert [classa.face_metrics(face, grid=n)[0]["extrema"] for n in (12, 36)] == counts
+        full = turned.grade(face, "A+")
+        with patch.object(classa, "part_size", wraps=classa.part_size) as size:
+            trial = classa._Inspection(face)
+            assert panel._blend_wiggles(trial) == (not full["pass"])
+            size.assert_not_called()
+            if full["pass"]:
+                grade = turned.grade(trial, "A+")
+                assert classa.check(trial, target="A+", grid=72)["pass"]
+                assert size.call_count == 1
+                grade.pop("seconds")
+                full.pop("seconds")
+                assert grade == full
+
+    # Incomplete coverage belongs to the full validator even if the
+    # measurable direction has too many turns.
+    partial = {"combSections": {"u": 0, "v": 12}, "wiggle": True}
+    for rows in ([], [partial]):
+        with patch.object(classa, "_comb_metrics", return_value=rows):
+            assert not panel._blend_wiggles(trial)
+
+
 def test_split_cannot_hide_a_whole_panel_wiggle():
     from pathlib import Path
     from tempfile import TemporaryDirectory

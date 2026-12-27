@@ -182,6 +182,7 @@ visibility boundaries and individual directions on reopened Carrera joins.
 from __future__ import annotations
 
 import time
+from functools import cached_property
 
 import numpy as np
 from numba import njit
@@ -1448,9 +1449,13 @@ class _Inspection:
     def __init__(self, shape):
         self.shape = shape
         self.topology = _topology(shape, seams=True)
-        self.size = part_size(shape)
         self.panels = [_CombFace(f) for f in self.topology[0]]
         self.evaluators = [p.evaluator for p in self.panels]
+
+    @cached_property
+    def size(self):
+        # An open comb can reject a trial before any dimensional report.
+        return part_size(self.shape)
 
 
 @njit(cache=True, error_model="numpy")

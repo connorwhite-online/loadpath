@@ -674,6 +674,32 @@ Five windows with one decode, STEP exports and routine checks took
 627 → 634 ms (+1.2%, 95% bootstrap interval −2.6% to +5.3% resampling
 adjacent pairs of opposite order).
 
+### Checking polish blends before computing the bounding box
+
+For an uncut blend, count curvature turns on the placed face with the
+same 12 and 36 point combs as the whole-panel grade. A measured excess
+on either grid rules out A+ before the bounding box and dimensional
+report are needed. Defer incomplete coverage to the full validator.
+Survivors still take the full grade and the 72 point check.
+
+Against `7a708071` on the pinned `--joined --polish` command, six of
+eleven blends failed at 12 and two more at 36. The five windows needed
+17 bounding boxes instead of 25. In 48 alternating warm pairs on one
+logical CPU, replaying all eleven grades took 43.5 → 28.4 ms median
+CPU time (31–42% less, 95% bootstrap interval resampling adjacent pairs
+of opposite order). The three successful blends alone took 15.5 → 17.2 ms
+since they repeat the combs. The sum of the five fit stages fell from
+365 to 343 ms (0.6–10.0% less). Wall time including one decode, STEP
+exports and routine checks was inconclusive at 801 → 766 ms (−10.1% to
++2.9%). Separate three-trial runs with one decode gave 7.73 → 5.89
+panels/s.
+
+All five STEP data sections matched. Reopened positions and normals
+matched at 640² independent cell centres and 200,000 fresh random sites
+per window (PCG64 seed 124 in benchmark order). The four passing windows
+kept all 16 A+ joins through 389 stations and identical zebra pixels.
+The wiper control still failed the distance check.
+
 ### Reusing spline rows during turn correction
 
 The polish trials share a clamped polynomial basis. Keep its bounded

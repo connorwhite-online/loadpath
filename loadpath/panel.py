@@ -16,6 +16,8 @@ Checked file instance placement against trimesh on shared meshes with
 unused vertices, sheared reflections and the complete Carrera scene.
 Checked skipping discarded GLB normals against the ordinary scene loader
 on plain and attributed instances and the Draco-compressed Carrera.
+Checked early comb rejection against full grades on the trial blends
+of the joined Carrera windows.
 """
 import math
 import os
@@ -481,6 +483,23 @@ class _PanelMap:
         return points, normals / np.linalg.norm(normals, axis=1, keepdims=True)
 
 
+def _blend_wiggles(trial):
+    """Reject an uncut blend only on a measured turn excess.
+
+    Use the same forward walks as turned.grade. Defer incomplete
+    measurements to the full grade, including its coverage errors.
+    """
+    from . import classa
+
+    for grid in _GRADE_GRIDS:
+        rows = classa._comb_metrics(trial.shape, grid, trial.panels)
+        if len(rows) != 1 or not all(rows[0]["combSections"].values()):
+            return False
+        if rows[0]["wiggle"]:
+            return True
+    return False
+
+
 def panel_step(source, out, *, view, window, tolerance, scale=1., grid=49, seams=(), material=None, polish=False):
     """View from signed axis, window (lo, hi, lo, hi) on remaining XYZ axes in mm.
     Output stays in the source frame scaled to mm. Each (axis, mm) in seams
@@ -541,9 +560,11 @@ def panel_step(source, out, *, view, window, tolerance, scale=1., grid=49, seams
     whole = turned.grade(world, "A")
     accepted = whole["pass"] and fit["pass"]
     if not accepted or (polish and fit["max"] > tolerance):
-        def polished_grade(trial):
+        def polished_grade(trial, *, blend=False):
             # Grade all three grids on one unchanged world-space face.
             trial = classa._Inspection(trial)
+            if blend and _blend_wiggles(trial):
+                return None
             grade = turned.grade(trial, "A+")
             if grade["pass"] and classa.check(trial, target="A+", grid=_POLISH_GRID)["pass"]:
                 return grade
@@ -564,7 +585,10 @@ def panel_step(source, out, *, view, window, tolerance, scale=1., grid=49, seams
                     continue
                 break
             trial = place(candidate)
-            grade = polished_grade(trial) if improve is not None or accepted else turned.grade(trial, "A")
+            if improve is not None or accepted:
+                grade = polished_grade(trial, blend=improve is not None)
+            else:
+                grade = turned.grade(trial, "A")
             if grade is None or not grade["pass"]:
                 continue
             world, fit, whole = trial, stats, grade
