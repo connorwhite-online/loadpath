@@ -454,6 +454,57 @@ def test_single_sample_near_a_knot_misses_the_tangent_peak():
     np.testing.assert_allclose(row["centre"], [.5, 0., 0.], atol=1e-12)
 
 
+def test_join_span_bounded_by_knots_on_opposite_faces():
+    import tempfile
+    from loadpath import step
+
+    # z = h(x) y^p where h is zero up to the face's knot, then
+    # m (1 - ((x - .5)/.03)^2). The two faces differ only between
+    # .47 and .53. Each individual span contains six regular samples.
+    def patch(c, side, p, m):
+        y = np.linspace(-.04, 0., p+1) if side < 0 else np.linspace(0., .04, p+1)
+        poles = np.array([[[x, v, 0.] for v in y] for x in (0., c/2, c, (1+c)/2, 1.)])
+        # The quadratic Bernstein coefficients after c are 0,
+        # (1-c) h'(c)/2 and h(1).
+        poles[3:, 0 if side < 0 else -1, 2] = m * (side*.04)**p * np.array([
+            (1-c)*(.5-c)/.03**2, 1-(.5/.03)**2])
+        return SU.Surface(poles, 2, p, uknots=np.repeat([0., c, 1.], [3, 2, 3]))
+
+    for p, m in [(1, .002), (2, .25)]:
+        panels = [patch(.47, -1, p, m), patch(.53, 1, p, m)]
+        for faces in (panels, panels[::-1]):
+            with tempfile.TemporaryDirectory() as tmp:
+                path = os.path.join(tmp, "joint.step")
+                SU.write_step(_shell(faces), path, full_precision=True)
+                shell = step.read_step(path)
+            report = C.check(shell, target="A+", detail=True)
+            edge, = report["edges"]
+            assert report["class"] == "none"
+            if p == 1:
+                assert abs(edge["G1"] - np.degrees(np.arctan(m))) < 1e-9
+                assert edge["point"] == [.5, 0., 0.]
+            else:
+                assert edge["G1"] < 1e-9 and abs(edge["G2"] - 2*m) < 1e-9
+                assert edge["stripeJump"] > 1 and edge["pointJump"] == [.5, 0., 0.]
+
+
+def test_join_preserves_individual_span_probes_at_roundoff():
+    from unittest.mock import patch
+
+    ev = C._BSplineFace.from_surface(SU.Surface(np.zeros((4, 4, 3))))
+    sides = [(None, None, ev)] * 2
+    for length in (.5, 8.):
+        t = length * np.arange(1, 13)/13
+        a = length * np.array([0., .125, 1.])
+        b = a.copy()
+        b[1] += length * np.finfo(float).eps
+        # Keep both crossings and both sets of sparse-span probes.
+        # The gap itself should not create a third set.
+        expected = np.union1d(C._interval_probes(a, 3, t), C._interval_probes(b, 3, t))
+        with patch.object(C, "_span_bounds", side_effect=[(a, []), (b, [])]):
+            np.testing.assert_array_equal(np.unique(C._span_probes(sides, t)), expected)
+
+
 def test_tangent_peaks_either_side_of_an_unsampled_span_midpoint():
     # Opposite quintic Bernstein coefficients cancel exactly at the
     # endpoints and midpoint. At one quarter, B2 - B3 = 45/256.
@@ -2099,6 +2150,8 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_tangent_break_between_regular_samples, test_join_peak_at_a_knot_between_well_sampled_spans,
          test_tangent_peak_at_a_simple_knot_between_well_sampled_spans,
          test_single_sample_near_a_knot_misses_the_tangent_peak,
+         test_join_span_bounded_by_knots_on_opposite_faces,
+         test_join_preserves_individual_span_probes_at_roundoff,
          test_tangent_peaks_either_side_of_an_unsampled_span_midpoint,
          test_panel_grade_resamples_a_join_that_passes_the_coarse_grid,
          test_smooth_quintic_spans_hidden_in_one_continuity_interval,

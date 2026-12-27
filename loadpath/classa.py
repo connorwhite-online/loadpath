@@ -192,6 +192,8 @@ Sharing geometry across grades is checked against separate evaluations
 on reopened Carrera panels and a join that fails only at finer spacing.
 Grouping seam derivatives by edge is checked against individual face
 batches at both limits of a crease and on reopened Carrera joins.
+Shared span probes are checked against analytic tangent and curvature
+breaks between staggered knots and edited copies of reopened Carrera panels.
 Batching stripe directions is checked against a dense sweep, analytic
 visibility boundaries and individual directions on reopened Carrera joins.
 """
@@ -1183,19 +1185,38 @@ def _span_bounds(e, f, ev):
     return bounds, extra
 
 
-def _span_probes(e, f, ev, t):
-    """Probe internal span boundaries and fill sparse spans along the edge."""
-    if not isinstance(ev, _BSplineFace):
-        return []
-    bounds, extra = _span_bounds(e, f, ev)
-    degree = max(ev.p, ev.q)
-    probes = _interval_probes(bounds, degree, t)
-    if extra:
-        # Splitting a sparse interval moves its interior probes. Retain
-        # the original ones too, so an existing peak cannot disappear.
-        split = np.unique(np.concatenate((bounds, extra)))
-        if len(split) > len(bounds):
-            return np.union1d(probes, _interval_probes(split, degree, t))
+def _span_probes(sides, t):
+    """Probe each face's spans and their common refinement in edge parameters."""
+    probes, spans = [], []
+    for edge, face, ev in sides:
+        if not isinstance(ev, _BSplineFace):
+            continue
+        bounds, extra = _span_bounds(edge, face, ev)
+        degree = max(ev.p, ev.q)
+        # Splitting a sparse interval moves its interior probes. Keep
+        # the previous sites too, so an existing peak cannot disappear.
+        probes.extend(_interval_probes(bounds, degree, t))
+        if extra:
+            split = np.unique(np.concatenate((bounds, extra)))
+            if len(split) > len(bounds):
+                probes.extend(_interval_probes(split, degree, t))
+                bounds = split
+        spans.append((degree, bounds))
+
+    # A short interval can start at a knot of one face and end at a
+    # knot of the other, even when each face alone is well sampled.
+    if len(spans) == 2:
+        (degree, base), (_, other) = sorted(spans, key=lambda s: (s[0], len(s[1])), reverse=True)
+        if len(other) > 2 and not np.array_equal(base, other):
+            # Coincident crossings can round differently on STEP readback.
+            # Keep both originals, but don't subdivide a gap within
+            # machine epsilon on the normalized edge.
+            cuts = other[1:-1]
+            i = 1 + np.searchsorted(base[1:-1], cuts)
+            gap = np.minimum(cuts - base[i-1], base[i] - cuts)
+            new = cuts[gap > np.finfo(float).eps * (base[-1] - base[0])]
+            if len(new):
+                probes.extend(_interval_probes(np.union1d(base, new), degree, t))
     return probes
 
 
@@ -1237,7 +1258,8 @@ def _edge_samples(topology, samples, ev):
         t0, t1 = BRep_Tool.Range_s(e)
         t = t0 + ts * (t1 - t0)
         if ev:
-            extra = [v for (edge, f), i in zip(uses(e, fa, fb, ids), ids) for v in _span_probes(edge, f, ev[i], t)]
+            sides = ((edge, f, ev[i]) for (edge, f), i in zip(uses(e, fa, fb, ids), ids))
+            extra = _span_probes(sides, t)
             if extra:
                 probes = np.setdiff1d(extra, t)
                 t = np.r_[t, probes[(probes > t0) & (probes < t1)]]

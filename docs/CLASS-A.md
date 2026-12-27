@@ -80,6 +80,14 @@ and opposite lobes can cancel at the midpoint. Extra probes contribute
 to worst values. Only the uniform samples set the join centre and
 reference curvature for the comb. Maxima remain sampled estimates.
 
+When both faces are splines, also apply the rule to the intervals
+formed by the **combined** knot crossings, using the largest degree
+across both faces. Work in the shared edge parameter, since UV
+coordinates need not agree. Keep the original probes from each face.
+For the combined pass only, crossings within machine epsilon of the
+same normalized edge parameter count as coincident. STEP readback
+can otherwise create tiny artificial intervals between matching knots.
+
 For example, on a test join with matching tangents, a quintic
 curvature peak at the central knot measured 0.147/mm at the nearest
 of 12 uniform points and 0.220/mm on the knot after STEP readback.
@@ -345,6 +353,37 @@ topology, size and evaluators prepared rose from 22.52 to 35.15 ms
 for those 12 joins. Including preparation on the reopened shells
 took 635.7 → 661.0 ms. The nine original shells retained identical
 edge reports and all 50,927 sites at the eight densities above.
+
+### A short span between knots on opposite faces
+
+In `test_join_span_bounded_by_knots_on_opposite_faces`, the first
+face has a knot at 0.47 and the second at 0.53. Each face has six
+regular samples per span. The two surfaces agree at both knots
+and all 12 samples. At `247960fa` both reopened joins passed A+.
+Probing the common intervals finds the analytic 0.114591° tangent
+break in one case and the 0.5/mm curvature jump in the other.
+
+For a separate check, take the central U span of each of the six
+`balancedRim` surfaces and split a strip at V = 0.5. Insert one
+quintuple knot per half at the two local U values above. Keep a
+smooth copy and edit the transverse slope or curvature on two more
+copies. At 12 regular samples the original checker missed all 12
+edits. Seven extra sites between the knots caught all 12. All six
+smooth copies kept A+. Inserting the missing knot in each half
+without changing the geometry gave the same grades on both revisions.
+
+All 18 revised edge grades agreed with the original at 2,047 samples.
+At 8,192 independent edge fractions `(i + sqrt(0.5))/8192`, OpenCascade
+derivatives gave tangent and curvature peaks about 0.8% higher on
+the respective edits. The nine unmodified Carrera shells kept all
+50,927 probes and identical edge reports across eight densities.
+
+Across 24 alternating warm pairs on one logical CPU with one BLAS
+thread, median CPU time on the 18 staggered joins with topology,
+size and evaluators prepared was 26.46 → 28.22 ms (95% bootstrap
+interval −1.3% to +13.7%). The five-window batch with one GLB
+decode, polished fits, export and checks took 545.7 → 541.0 ms wall
+time (−3.8% to +2.9%). Neither timing change was conclusive.
 
 ### Batching seam derivatives by edge
 
