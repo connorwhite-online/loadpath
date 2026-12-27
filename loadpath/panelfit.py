@@ -8,8 +8,9 @@ Checked against a rippled crown, a crown with four corner peaks and
 the Carrera glass (docs/RESURFACE.md). Checked the constrained polish
 on analytic scans and on the reopened joined Carrera windows. Checked
 the factored band systems and steps against explicit sparse products
-and solves, including gapped rows and exact cancellations. Compared
-in-place band excesses with NumPy at adjacent floats on both limits
+and solves, including overlapping quintic blocks, gapped rows and
+exact cancellations. Compared in-place band excesses with NumPy
+at adjacent floats on both limits
 and throughout the Carrera line searches. Checked
 the reversal repair and step length on a two-span crown and the
 uncut Carrera roof. Checked the constrained turn correction on a
@@ -175,27 +176,43 @@ def _band_products(u, v, nv, excess, gram):
         if excess[k] == 0:
             continue
         i, j = divmod(k, len(vp) - 1)
+        start, end = vp[j], vp[j + 1]
         count = 0
+        # A full quintic V row gives six consecutive poles per U weight.
+        # Canonical CSR is strictly ordered, so the endpoints suffice.
+        if end - start == 6 and vi[end - 1] - vi[start] == 5:
+            for a in range(up[i], up[i + 1]):
+                first = np.uintp(ui[a] * nv + vi[start])
+                cols[count] = first
+                # The diagonal block needs only the lower triangle.
+                for r in range(6):
+                    weight = uv[a] * vv[start + r]
+                    basis[count + r] = weight
+                    row = first + np.uintp(r)
+                    gradient[row] += weight * excess[k]
+                    for t in range(r + 1):
+                        gram[row, first + np.uintp(t)] += weight * basis[count + t]
+                # The block against each earlier group lies below the diagonal.
+                # Load its six weights once for all six rows of the block.
+                for b in range(0, count, 6):
+                    previous = cols[b]
+                    weights = (basis[b], basis[b+1], basis[b+2], basis[b+3], basis[b+4], basis[b+5])
+                    for r in range(6):
+                        for t in range(6):
+                            gram[first + np.uintp(r), previous + np.uintp(t)] += basis[count + r] * weights[t]
+                count += 6
+            continue
+
+        # Short or irregular support needs individual column indices.
         for a in range(up[i], up[i + 1]):
-            for b in range(vp[j], vp[j + 1]):
+            for b in range(start, end):
                 cols[count] = ui[a] * nv + vi[b]
                 basis[count] = uv[a] * vv[b]
                 count += 1
-        # A full quintic V row gives six consecutive poles per U weight.
-        # Canonical CSR is strictly ordered, so the endpoints suffice.
-        # Update complete groups with unit stride, then scatter the tail
-        # up to the diagonal. Irregular rows use the scatter throughout.
-        start, end = vp[j], vp[j + 1]
-        contiguous = end - start == 6 and vi[end - 1] - vi[start] == 5
         for a in range(count):
             row = cols[a]
             gradient[row] += basis[a] * excess[k]
-            stop = (a + 1) // 6 * 6 if contiguous else 0
-            for b in range(0, stop, 6):
-                first = cols[b]
-                for t in range(6):
-                    gram[row, first + np.uintp(t)] += basis[a] * basis[b + t]
-            for b in range(stop, a + 1):
+            for b in range(a + 1):
                 gram[row, cols[b]] += basis[a] * basis[b]
     return gradient
 

@@ -982,6 +982,33 @@ panels/s. End-to-end speed remains uncertain. With JIT caching disabled
 and fresh compilation of the band kernels in eight alternating pairs,
 the first seven fits took 457 → 817 ms after library warmup.
 
+### Assembling six-by-six blocks in the band solve
+
+For six consecutive V weights, form one group of six tensor weights
+per active U pole. Accumulate the lower half of the diagonal block as
+the weights become available. Load each earlier group once for the
+whole off-diagonal block. This preserves training ray order for every
+matrix entry. Short and gapped V rows still use individual indices.
+
+Against `fbf08f00` on the pinned `--joined --polish` command, all 213
+products and 206 Newton matrices, right-hand sides and steps matched
+byte for byte. So did all five STEP data sections and four zebra views.
+Reopened positions and normals matched at 768² independent cell centres
+and 200,000 fresh random sites per window (PCG64 seed 126 in benchmark
+order). All 16 joins on the passing windows kept A+ through 389 stations.
+The wiper control still failed the distance check.
+
+In 48 alternating warm pairs on one logical CPU with one BLAS thread,
+replaying the products took 19.40 → 12.58 ms median CPU time. The seven
+band fits including those products took 67.00 → 61.14 ms (8.8% less,
+95% bootstrap interval 4.8–12.0% less, resampling adjacent pairs of
+opposite order). The sum of all five fit stages fell from 292 to 282 ms
+(0.6–7.3% less). With one decode, STEP export and routine checks,
+batch wall time was inconclusive at 637 → 622 ms (−5.8% to +2.9%).
+Separate three-trial runs with one decode gave 8.91 → 7.47 panels/s.
+With Numba initialized and caching disabled, compiling and calling the
+product kernel took 473 → 659 ms median CPU time across eight pairs.
+
 ### Scoring trial heights in one grid
 
 The Newton solve consumes the current excesses before the line search.

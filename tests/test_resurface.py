@@ -2730,6 +2730,31 @@ def test_panel_band_factors_match_explicit_rows_on_unequal_axes():
         np.testing.assert_array_equal(gradient, rhs)
 
 
+def test_panel_band_overlapping_quintic_blocks_match_sparse_steps():
+    from scipy import sparse
+    from loadpath import panelfit
+
+    # Gaps between U groups, overlapping V runs offset by one pole,
+    # and a short V row that scatters into both runs.
+    U = sparse.csr_matrix([[.2, 0., .3, .5], [.1, .4, 0., .5]])
+    V = sparse.csr_matrix([[.1, .2, .3, .2, .1, .1, 0.],
+                           [0., .2, .1, .1, .1, .3, .2],
+                           [.3, 0., 0., .5, 0., 0., .2]])
+    J = sparse.kron(U, V, format="csr")
+    E = sparse.eye(J.shape[1], format="csr")
+    K = E + np.sqrt(np.finfo(float).eps) * (J.T @ J) / J.shape[0]
+    system = panelfit._band_system((U, V), E)
+    shape = U.shape[1], V.shape[1]
+    solve, reference = panelfit._band_solver(shape), panelfit._band_solver(shape)
+    for excess in (np.arange(6.) - .5, np.array([0., -2., 3., 4., 0., 0.]), np.ones(6)):
+        active = J[excess != 0]
+        expected, rhs = K + active.T @ active, J.T @ excess
+        matrix, gradient = system(excess)
+        np.testing.assert_array_equal(matrix.toarray(), expected.toarray())
+        np.testing.assert_array_equal(gradient, rhs)
+        np.testing.assert_array_equal(solve(matrix, gradient), reference(expected, rhs))
+
+
 def test_panel_band_six_weights_with_gaps_and_changing_support():
     from unittest.mock import patch
     from scipy import sparse
