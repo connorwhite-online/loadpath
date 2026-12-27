@@ -225,3 +225,20 @@ All six pass 1.5 at the check's default 1.5 mm elements. The last run is slow be
 a truss joint at that size (48 MPa at 1.0 mm), and the search answered with a 49 g part. At 0.75 mm the two larger grids'
 parts read 1.27 and 1.11 before, 1.44 and 1.34 after: the check is not mesh-converged on this beam, so a rerun of the comparison
 should fix the element size first (docs/NEXT.md, item 11).
+
+## Round 3 (committed 2026-12-27 before any run): beam, hook, motor mount on new main
+
+Main now has PR 119 (the optimizer reads bending beside supports) and PR 121 (settled strength check), so the
+earlier stiffness-first numbers are not comparable: both arms are run again on the same new main. Scatter is by grid:
+seed 0 = the case's maxElements, seed 1 = x0.85, seed 2 = x1.15 (jitter left the constrained arm identical).
+Order, one run at a time, LOADPATH_TET_PREFETCH=0: beam (3 grids x 2 arms), hook (search, constrained-it300; seed 0),
+motor mount (search, constrained; seed 0). Judged by the settled check; a part counts only if it passes the case's target.
+
+Predictions:
+- mbb-beam (SF 1.5, no deflection limit): both arms now deliver parts that pass 1.5. The 9% gain of round 1 came from trimming
+  at supports the old reading did not see, so the difference shrinks to within 5% (a tie). If strength first stays more than
+  5% lighter at a passing reading and beyond the grid scatter, the belief is wrong for the beam and the rule R (no
+  deflection limit) gets one part back.
+- printed-hook: strength first with 300 iterations lands within 10% of the new search mass (cap was the cause). More than 40% heavier
+  than the new search part: the part, not the cap. Between: inconclusive. The new search mass is whatever it delivers (was 32.3 g).
+- motor-mount (deflection 0.97 of its limit): tie within 5%.

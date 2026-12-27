@@ -21,13 +21,18 @@ PARTS = ["wall-bracket", "bell-crank", "mbb-beam", "arm-link-cast"]
 ARMS = ["search", "constrained"]
 
 
-def study_for(part: str, arm: str) -> dict:
+GRID = {0: 1.0, 1: 0.85, 2: 1.15}     # scatter by grid (maxElements x factor), not seed: jitter leaves constrained identical
+
+
+def study_for(part: str, arm: str, seed: int = 0) -> dict:
     d = json.load(open(os.path.join(CASES, part + ".json")))
     d.pop("expect", None)
     base, _, extra = arm.partition("-it")     # "constrained-it300": the same arm with maxIterations 300
     d.setdefault("goal", {})["method"] = base
     if extra:
         d["maxIterations"] = int(extra)
+    if seed in GRID and GRID[seed] != 1.0 and (d.get("resolution") or {}).get("maxElements"):
+        d["resolution"]["maxElements"] = int(d["resolution"]["maxElements"] * GRID[seed])
     return d
 
 
@@ -46,10 +51,8 @@ def run(out: str, parts, seeds, timeout_min=90, jobs=2, arms=None):
                 continue
             os.makedirs(d, exist_ok=True)
             sp = os.path.join(out, tag + ".study.json")
-            json.dump(study_for(p, a), open(sp, "w"), indent=1)
-            env = dict(env0, LOADPATH_JITTER=str(s))
-            if s == 0:
-                env.pop("LOADPATH_JITTER")
+            json.dump(study_for(p, a, s), open(sp, "w"), indent=1)
+            env = dict(env0, LOADPATH_TET_PREFETCH="0")      # seeds are grids now (GRID), no jitter
             t0 = time.time()
             cmd = [sys.executable, "-m", "loadpath", "run", sp, "--out", d, "--no-render", "--viewer", "none",
                    "--no-bundle", "--time-limit", str(timeout_min), "--base-dir", CASES]
