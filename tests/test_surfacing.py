@@ -490,6 +490,28 @@ def test_panel_energy_reuses_strip_and_square_grids_within_one_byte_budget():
     cache.cache_clear()
 
 
+def test_dense_panel_rows_preserve_scaled_products_at_knots():
+    from unittest.mock import patch
+
+    # Mixed spans and both sides of an interior knot. A zero outside
+    # one support can multiply a negative derivative on the other axis.
+    t = np.array([0., .125, np.nextafter(.5, 0.), .5, np.nextafter(.5, 1.), .9, 1.])
+    for du, dv in ((0, 0), (1, 0), (0, 3), (2, 1)):
+        U = S.basis(9, 5, False, t, du)
+        V = S.basis(11, 5, False, t[::-1], dv)
+        scale = 37.3**du * 8.7**dv
+        expected = (U[:, :, None] * V[:, None, :]).reshape(len(t), -1) / scale
+        actual = S._panel_rows(U, V, scale)
+        assert actual.shape == expected.shape and actual.flags.c_contiguous
+        assert actual.tobytes() == expected.tobytes()
+        with patch.object(S, "_panel_row_kernel", return_value=None):
+            assert S._panel_rows(U, V, scale).tobytes() == expected.tobytes()
+
+    # A failed compiled product must still honour NumPy's error mode.
+    with np.errstate(over="raise"), np.testing.assert_raises(FloatingPointError):
+        S._panel_rows(np.array([[np.finfo(float).max]]), np.array([[2.]]))
+
+
 def test_trim_jerk_uses_physical_areas_and_mixed_derivatives():
     from unittest.mock import patch
 

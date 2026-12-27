@@ -208,6 +208,47 @@ an inconclusive change (95% interval −8.3% to +5.6%). Each series used
 24 alternating warm pairs on one logical CPU. The bootstrap resampled
 adjacent pairs of opposite order together.
 
+### Computing stripe angles from the three shape coefficients
+
+Each shape operator is symmetric. Use its TT, Td and dd entries
+directly for the cross and dot products on double-precision seams.
+Keep the order of the mixed terms and accumulate from positive zero.
+At a vanishing gradient the sign of zero can change which limiting
+direction is tested. Other precisions retain NumPy's matrix accumulation
+for dot products. Compute the candidate directions in the same blocks
+as their angles so temporary root arrays span only one block.
+
+Compare with `aba90275` using the two Carrera commands and the eight
+sample counts above. All 50,850 stripe angles and the reported worst
+locations matched across nine reopened shells. Each retained all four
+A+ joins. The STEP data and zebra images were identical. The wiper
+crop still failed the separate distance check.
+
+To test a curvature break, take the first face of each joint network
+and offset its interior poles by ±0.25 mm along the face-centre normal.
+Keep the two outer rows on each side fixed to preserve boundary positions
+and tangents. Sew and reopen each copy. At 12, 36, 72 and 389 samples
+per edge both graders rejected all 32 checks for A+ and matched on
+17,216 angles. The largest stripe kink was 45.30° on the windshield.
+
+On the five joined polish windows, capture the arguments to
+`classa.stripe_kink` during each check, including the extra span
+probes. Replaying the ten calls at 12 and 36 samples per edge
+(1,300 sites) took 6.34 → 4.64 ms of CPU time. Replaying all eight
+densities (28,114 sites) took 70.74 → 46.73 ms, a 33.9% reduction
+(95% bootstrap interval 29.5–37.0%). These are medians of 48
+alternating warm pairs on one logical CPU with one BLAS thread,
+resampling adjacent opposite-order pairs together. Peak traced
+allocations for all eight densities fell from 2.09 to 1.65 MB
+over six separate pairs, excluding untracked native memory.
+
+Across another 48 warm pairs, the routine stripe checks took
+5.85 → 4.67 ms wall time. Both grades and panel map setup together
+took 100.45 → 98.26 ms. Building all five windows with one GLB
+decode, fitting, STEP export and checks took 663.2 → 663.6 ms
+(95% interval −3.6% to +2.6%). Only the stripe calculation showed
+a clear speedup.
+
 ### Reporting complete curvature combs
 
 An open row across a rectangular patch is one continuous stretch.
@@ -235,6 +276,52 @@ warm pairs on one logical CPU with one BLAS thread and the paired
 bootstrap above. First use on an open patch costs more when the batch
 walk needs compiling. With only the turn kernels uncached, the first
 roof comb report took 269 → 769 ms (median of six alternating pairs).
+
+### Counting curvature turns without storing every index
+
+The span and open-row screens count turns with the same walk that
+records their locations. Finish the walk even after crossing the limit.
+A late reversal can still require a second pass with a different starting
+point for the next leg, and a flat rest can split the two walks differently.
+For a trimmed grid, replay only the first stretch with the highest
+nonzero count to locate its middle turn. An excess still triggers the
+individual rest checks.
+
+Against `d729fcd6`, capture the calls to `_count_open_rows`,
+`_clear_span_walks` and `_walk_trimmed_rows` on the five
+[joined polish windows](RESURFACE.md#constraining-the-polish-on-individual-rays)
+and the six projected windows with both stripe options below. Replay
+the same arrays, including rejected trials. The table gives median CPU
+time for these calls over 48 alternating warm pairs on one logical CPU
+with one BLAS thread. The 95% bootstrap intervals resample adjacent
+opposite-order pairs together.
+
+| Carrera benchmark | Calls | Before → after, ms | CPU saved (95% interval) |
+|---|---:|---:|---:|
+| Joined polish, including the wiper control | 324 | 12.95 → 10.19 | 21.3% (13.0–26.9%) |
+| Six windows, 45,735 probes | 1,039 | 35.34 → 27.31 | 22.7% (19.1–26.2%) |
+| Six windows, 438,951 probes | 1,141 | 40.69 → 31.46 | 22.7% (19.3–25.2%) |
+
+Including spline evaluation, the 625 dense span checks took
+108.9 → 100.6 ms over 40 warm pairs (7.6% less, interval 1.5–17.4%).
+The 547 standard checks took 92.6 → 87.4 ms with an interval spanning
+zero. Across 48 more pairs the complete five-window polish build with
+one decode, STEP export and inspection took 754.5 → 763.6 ms wall time
+(−3.1% to +6.5%), also inconclusive. Compiling the extra specialization
+costs time. With only the turn kernels uncached, the first open roof
+comb report at grid 36 took 1.03 → 1.25 s of CPU time over six pairs.
+
+All replay decisions, fit reports and six-window control nets matched.
+The joined STEP data and zebra images were identical. All four clean
+windows retained four A+ joins at the eight densities above. On a
+separate 640 × 640 grid of cell centres per window the largest p99 was
+0.446 mm on the windshield. The hood still reached 3.011 mm locally.
+The wiper control still failed the distance check.
+
+For trims, repeat the `--regions --split-returns --trim-pinches
+--max-deviation 2.5` case below. The STEP data and full reports,
+including turn locations, matched on all 22 reopened faces at grids
+12, 36, 72 and 143. Each face retained A+.
 
 ### What OpenCascade builds, measured by this check
 
@@ -2927,6 +3014,65 @@ and triangle owners. Both searches rejected the same proposal at
 the working set limit. The STEP geometry, four zebra views and
 individual grades on all 163 open faces were unchanged.
 
+### Fairing dense trims in blocks
+
+When the vertex basis fits but a facet, edge or light derivative
+matrix would exceed 2 MiB, compute that matrix in blocks. Sum over
+all sites with the original weights and keep the first global peak
+of each field. On the Carrera hood the largest basis and light
+derivative matrices took 1.66 and 1.13 MiB respectively. These are
+per-matrix sizes. Total memory is higher.
+
+Against `aba90275`, four more cuts reached the stripe gradients. Only
+the hood (STEP face 8) accepted a step, at one quarter of the proposed
+motion, for 100 → 101 fairings. It kept the 10×10 net layout. After
+STEP readback, comb energy and peak curvature rate fell on all five
+grids from 72 to 427. At 427 the rate fell 15.3623 → 15.2498. The
+triangle bound fell 1.68295 → 1.66248 mm. Across 85,554 interior sites,
+RMS fell 0.5266 → 0.5242 mm but p95 rose 1.0463 → 1.0525 mm.
+
+Interior peak stripe variation in the principal 180-light sweep fell
+9.522 → 9.408 µrad/mm². All 15 sweep maxima fell, though 127 of 2,268
+individual peaks rose by up to 3.00% at the rim or in tilted views.
+On 12 synthetic sheets, fairings rose from three to eight and all
+retained A+ individually.
+
+All 163 open faces retained A+ individually over 88.68% of the seven
+selected nodes. The two existing STEP vertex RMS excesses below
+10⁻¹² mm were unchanged. Only separate fixtures tested joins (24
+Carrera and eight synthetic, all A+). Median CPU time for fairing the
+163 fixed cuts rose 17.31 → 19.14 seconds in four alternating warm
+pairs, slower in three. The four newly eligible cuts took 0.61 → 3.15
+seconds, slower in every pair. Both measurements exclude search and
+export.
+
+### Forming dense rows for quintic panels
+
+Multiply the two spline weights directly into each row and divide
+by the physical derivative scale in the same pass. A reciprocal or
+a rescaled axis can change rounding in the descent calculation.
+Keep NumPy for disabled compilation, underflow diagnostics and
+nonfinite products. On the hood the largest median peak allocation
+traced by Python across the nine derivative matrices fell from
+3.33 to 1.66 MiB in six warm pairs. This measures one matrix at a time.
+
+Against `0d11105f`, alternate the two fitters at every fixed cut
+and reverse the starting order each pass. Use one logical CPU, one
+BLAS thread and four warm pairs. Fairing all 163 Carrera cuts took
+18.02 → 17.39 median CPU seconds, faster in every pair. The 28 cuts
+that reached stripe gradients took 9.01 → 8.42 seconds. The four
+that first qualified with blocked gradients took 3.12 → 2.73 seconds.
+These timings exclude compilation, search and STEP export.
+
+With `e56ec8b4` included, all 325,492,128 tensor coefficients matched
+NumPy byte for byte. Repeating the 6,201 row batches alone took
+0.925 → 0.487 median CPU seconds across eight warm pairs.
+The 101 fairings, 163 individually A+ open
+faces, 88.68% disjoint coverage of the selected nodes and four
+zebra views were unchanged. Only the separate fixtures tested
+joins (24 Carrera and eight synthetic). All 12 synthetic sheets
+also retained the same STEP geometry.
+
 ### Curvature checks on trimmed faces
 
 On regular spline grids, both combs now share one pass over the
@@ -3843,8 +3989,18 @@ grayscale frame on demand. Resize or encode each frame as it arrives to
 keep memory use down. For a few angles, `zebra_scan` uses less memory
 because it only keeps a strip of rays alongside the output images.
 
+To check a feature hidden inside a band, hold the light direction fixed
+and slide the stripes across it. For example,
+`surfacequality.zebra_scan_sweep(surface, width, height, 35, 36, stripes=90)`
+yields 36 grayscale frames at a 35° light angle and stops just before
+repeating the first image. It caches one phase per sample. On long
+strips a sweep can also store a two-byte table index per sample, keeping
+the original phase for exact shading near stripe transitions. To reproduce
+frame i (counting from zero), pass `phase=2*np.pi*i/36` in radians to
+`zebra_scan` or `zebra_scan_frames` with the same light and sampling.
+
 For dense stripes on a small preview, pass `supersample=2` and
-`sample_pattern="rotated"` to either scan function. This evaluates four
+`sample_pattern="rotated"` to any scan function. This evaluates four
 spline normals per pixel at four distinct horizontal and vertical positions.
 The regular `"grid"` pattern uses two positions on each axis. Each ray
 is shaded separately before averaging the four grayscale bytes and

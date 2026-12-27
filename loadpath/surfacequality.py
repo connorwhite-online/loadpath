@@ -28,7 +28,10 @@ catch a phantom ridge or a lump before anyone looks:
   overlapping patches and six reopened Carrera panels at three densities.
   `zebra_scan` and `zebra_scan_frames` for several light angles on an
   affine XY scan, checked on a translated mirror, a scaled rational
-  saddle and six reopened Carrera windows,
+  saddle and six reopened Carrera windows. `zebra_scan_sweep` slides
+  bands along a fixed reflection field, checked on a tilted crease
+  and against direct shading on the same six windows. Checked cached
+  scan phase indices on both sides of every stripe byte transition.
   `zebra_image` / `curvature_image` and `quality_sheet` on a mesh, from
   any camera (raster.Camera). Reflections checked on a flat mirror, a
   crease and overlapping panels. Local spline normals checked against full
@@ -1036,13 +1039,15 @@ def zebra_surfaces(surfaces, camera, stripes=14, axis=None, n=(161, 161), backgr
     return render(_stripe_gray(stripes * angles, phase))
 
 
-def zebra_scan(surface, width, height, angles, stripes=14, *, supersample=1, sample_pattern="grid"):
+def zebra_scan(surface, width, height, angles, stripes=14, *, phase=0., supersample=1,
+               sample_pattern="grid"):
     """Top-view zebra images of one untrimmed, affine XY height scan.
 
     Return one grayscale uint8 image per strip angle in degrees from +X.
     The scan spans the image, with u to the right and v up. Use analytic
     spline normals with no tessellation or visibility test. A singular
-    sample has no reflection and raises ValueError.
+    sample has no reflection and raises ValueError. Shift the stripes
+    by phase radians, or use zebra_scan_sweep to slide them one period.
 
     The default samples pixel centres. Set supersample=k to average k²
     shaded bytes per pixel, rounding half up. As in zebra_surfaces, use
@@ -1051,27 +1056,30 @@ def zebra_scan(surface, width, height, angles, stripes=14, *, supersample=1, sam
     Checked on a bilinear mirror and six reopened Carrera windows.
     For long sequences consumed one image at a time, use zebra_scan_frames.
     """
+    phase = _stripe_phase(phase)
     lights, blocks, area = _scan_setup(surface, width, height, angles, stripes,
                                        supersample, sample_pattern)
     lights = list(lights)
     images = [_scan_buffer(width, height, area) for _ in lights]
     for cols, rays in blocks:
         for image, light in zip(images, lights):
-            _scan_strip(image, cols, rays, light, stripes)
+            _scan_strip(image, cols, rays, light, stripes, phase)
     for i, image in enumerate(images):
         images[i] = _scan_finish(image, area)
     return images
 
 
-def zebra_scan_frames(surface, width, height, angles, stripes=14, *, supersample=1,
+def zebra_scan_frames(surface, width, height, angles, stripes=14, *, phase=0., supersample=1,
                       sample_pattern="grid"):
     """Iterate over independent zebra_scan images as the light rotates.
 
-    Sampling options match zebra_scan. Cache the reflected rays once
+    Phase in radians and sampling options match zebra_scan.
+    Cache the reflected rays once
     (three float64 values per sample, supersample² samples per pixel)
     and shade one complete image on demand. For a few angles zebra_scan
     uses less memory by keeping only a strip of rays at a time.
     """
+    phase = _stripe_phase(phase)
     lights, blocks, area = _scan_setup(surface, width, height, angles, stripes,
                                        supersample, sample_pattern)
     # Keep the same strip boundaries as zebra_scan, including the tail,
@@ -1081,10 +1089,45 @@ def zebra_scan_frames(surface, width, height, angles, stripes=14, *, supersample
     def render(light):
         image = _scan_buffer(width, height, area)
         for cols, rays in strips:
-            _scan_strip(image, cols, rays, light, stripes)
+            _scan_strip(image, cols, rays, light, stripes, phase)
         return _scan_finish(image, area)
 
     return (render(light) for light in lights)
+
+
+def zebra_scan_sweep(surface, width, height, angle, frames, stripes=14, *, supersample=1,
+                     sample_pattern="grid"):
+    """Slide the stripes one period at a fixed scan angle in degrees.
+
+    Yield independent grayscale zebra_scan images at phases 2πi/frames,
+    starting at zero and omitting the duplicate endpoint. Keep one phase
+    per subpixel so a stripe edge can cross a feature hidden inside a band
+    without recomputing the reflection or changing the light direction.
+    Repeated frames can also cache a uint16 index per sample.
+    """
+    _check_sweep_frames(frames)
+    lights, blocks, area = _scan_setup(surface, width, height, [angle], stripes,
+                                       supersample, sample_pattern)
+    light = next(lights)
+    # Release each strip of rays after projection. Keep unrounded phases
+    # for exact shading near byte transitions, before subpixel averaging.
+    patterns = []
+    for cols, rays in blocks:
+        pattern = stripes * _stripe_angles(rays, light)
+        patterns.append((cols, pattern, _scan_bins(pattern) if frames > 1 else None))
+
+    def render(phase):
+        image = _scan_buffer(width, height, area)
+        shift = _stripe_shift(phase)
+        for cols, pattern, bins in patterns:
+            if bins is None:
+                gray = _scan_gray(pattern + phase)
+            else:
+                gray = _scan_lookup(pattern, bins + shift, phase)
+            _scan_samples(image, cols, gray)
+        return _scan_finish(image, area)
+
+    return (render(2 * np.pi * i / frames) for i in range(frames))
 
 
 def _check_zebra_sampling(supersample, sample_pattern):
@@ -1193,30 +1236,49 @@ def _scan_direct(values):
     return values.astype(np.uint8)
 
 
-def _scan_gray(values):
-    """Consume a strip of phases, looking up only unambiguous gray levels."""
+def _scan_bins(values):
+    """Round phases within signed range, then wrap to one revolution."""
     # The warm lookup broke even near 2k samples on the Carrera scan.
     # Keep short strips and uniform mirrors on the direct path.
     limit = np.iinfo(np.int32).max / _PHASE_SCALE
     if (values.size < 4096 or values.dtype != np.float64
             or not (-limit < values.min() < values.max() < limit)):
-        return _scan_direct(values)
+        return None
 
-    # Truncate within signed range, then wrap at one revolution.
-    # The error is at most one bin plus float64 roundoff, inside
-    # the two-bin guard on both sides of every table transition.
-    bins = (values * _PHASE_SCALE).astype(np.int32).astype(np.uint16)
-    gray = _stripe_table()[bins]
-    uncertain = np.flatnonzero(gray == 0)
-    if uncertain.size == values.size:
+    # Half a bin here and half for the sweep shift leave one bin
+    # for float64 roundoff inside the table's two-bin guard.
+    scaled = values * _PHASE_SCALE
+    np.rint(scaled, out=scaled)
+    return scaled.astype(np.int32).astype(np.uint16)
+
+
+def _scan_gray(values):
+    """Consume a strip of phases, looking up only unambiguous gray levels."""
+    bins = _scan_bins(values)
+    if bins is None:
         return _scan_direct(values)
+    return _scan_lookup(values, bins, 0.)
+
+
+def _scan_lookup(pattern, bins, phase):
+    # uint16 addition already wrapped the indices into the table.
+    gray = _stripe_table().take(bins, mode="clip")
+    uncertain = np.flatnonzero(gray == 0)
+    if uncertain.size == pattern.size:
+        return _scan_direct(pattern + phase)
     if uncertain.size:
-        gray[uncertain] = _scan_direct(values[uncertain])
+        gray[uncertain] = _scan_direct(pattern[uncertain] + phase)
     return gray
 
 
-def _scan_strip(image, cols, rays, light, stripes):
-    gray = _scan_gray(stripes * _stripe_angles(rays, light))
+def _scan_strip(image, cols, rays, light, stripes, phase=0.):
+    values = stripes * _stripe_angles(rays, light)
+    if phase:
+        values += phase
+    _scan_samples(image, cols, _scan_gray(values))
+
+
+def _scan_samples(image, cols, gray):
     samples = gray.reshape(-1, len(image)).T
     if image.dtype == np.uint8:
         image[::-1, cols] = samples
@@ -1310,9 +1372,13 @@ class ZebraView:
         return _sweep_images(self._angles, self._render, lights, frames, stripes)
 
 
-def _sweep_lights(camera, frames, axis, axes):
+def _check_sweep_frames(frames):
     if isinstance(frames, (bool, np.bool_)) or not isinstance(frames, (int, np.integer)) or frames < 1:
         raise ValueError("frames must be a positive integer")
+
+
+def _sweep_lights(camera, frames, axis, axes):
+    _check_sweep_frames(frames)
     if axes is None:
         axes = (axis,)
     elif axis is not None:
@@ -1626,6 +1692,10 @@ _STRIPE_BINS = np.iinfo(np.uint16).max + 1
 _PHASE_SCALE = _STRIPE_BINS / (2 * np.pi)
 
 
+def _stripe_shift(phase):
+    return np.uint16(round(float(_stripe_phase(phase)) * _PHASE_SCALE) % _STRIPE_BINS)
+
+
 @lru_cache(maxsize=1)
 def _stripe_table():
     # Invert 140 + 100*tanh(6*sin(theta)) at each byte boundary.
@@ -1722,7 +1792,7 @@ def _stripe_lookup(pattern, *, angles=None, stripes=None):
     scratch = np.empty(min(step, len(bins)), np.intp) if lookup is not None and angles is None else None
 
     def shade(phase):
-        shift = np.uint16(round(float(_stripe_phase(phase)) * _PHASE_SCALE) % _STRIPE_BINS)
+        shift = _stripe_shift(phase)
         gray = np.empty(len(bins), np.uint8)
         indices = scratch
         if lookup is not None and indices is None:

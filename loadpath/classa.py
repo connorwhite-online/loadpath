@@ -127,6 +127,8 @@ At a trim bound on a B-spline knot, each face takes its own side's derivatives,
 checked on a truncated quadratic and cubic split at the knot.
 The stripe scale is checked on a trimmed parabola and on an unevenly
 knotted bicubic with an interior peak between its knots.
+Stripe directions from packed shape operators are checked against
+matrix products, a signed-zero limit and the reopened Carrera joins.
 A closed face's seam is checked on both pcurves, tested on a clamped
 tube with a tangent break after STEP export.
 Interior seam samples require a regular cross-section frame, checked on
@@ -154,6 +156,8 @@ Full rectangular comb reports are checked against individual walks on
 analytic graphs and the reopened joined Carrera windows.
 Open-grid screening counts are checked against full section walks at
 the angular threshold, across flat rests and on the same Carrera trials.
+Counting without recording turn indices is checked against full walks
+on late reversals, tied trimmed sections and reopened Carrera panels.
 The early pass for open span grids is checked against the full range
 and rest tests on reversed, unequal sections and both Carrera probe sets.
 Reusing grid basis rows on a fixed polynomial graph is checked against
@@ -747,6 +751,57 @@ def _roots(a11, a12, a22, level=0.0):
     return [np.where(ok, 0.5 * (phi + sg * ac), 0.0) for sg in (1.0, -1.0)]
 
 
+def _stripe_product(A, B):
+    """Entries of A^T B for symmetric operators stored as TT, Td, dd."""
+    if A.dtype == B.dtype == np.float64:
+        a, b, c = A.T
+        d, e, f = B.T
+        # Accumulate from positive zero as in einsum. The sign of
+        # zero can select a different direction in atan2.
+        x = 0.0 + a*e + b*f
+        y = x if A is B else 0.0 + b*d + c*e
+        return 0.0 + a*d + b*e, x, y, 0.0 + b*e + c*f
+
+    # Keep NumPy's accumulation precision for other inputs, in
+    # particular half-precision products near the visibility cutoff.
+    def mat(W):
+        return np.ascontiguousarray(np.stack((W[:, :2], W[:, 1:]), axis=1))
+    left = mat(A)
+    m = np.einsum("kji,kjl->kil", left, left if A is B else mat(B))
+    return m[:, 0, 0], m[:, 0, 1], m[:, 1, 0], m[:, 1, 1]
+
+
+def _stripe_directions(WA, WB, vis2):
+    """Candidate stripe directions from the packed shape operators."""
+    def symmetric(tt, td, dt, dd):
+        return 0.5 * (tt + tt), 0.5 * (td + dt), 0.5 * (dd + dd)
+
+    # Symmetric parts of A^T R B (cross) and A^T B (dot). The quarter
+    # turn R promotes the cross product to at least double precision.
+    dtype = np.result_type(WA, WB, float)
+    a, b, c = WA.astype(dtype, copy=False).T
+    d, e, f = WB.astype(dtype, copy=False).T
+    c11, c12, c22 = symmetric(0.0 + a*e - b*d, 0.0 + a*f - b*e,
+                              0.0 + b*e - c*d, 0.0 + b*f - c*e)
+    d11, d12, d22 = symmetric(*_stripe_product(WA, WB))
+    # det[Sc gamma, Sd gamma]. Keep both mixed products even when
+    # they cancel algebraically, to preserve the roots near a tie.
+    a11 = c11*d12 - c12*d11
+    a22 = c12*d22 - c22*d12
+    a12 = (c11*d22 + c12*d12) - (c12*d12 + c22*d11)
+    cand = []
+    for psi in _roots(a11, a12, a22):
+        cand += [psi, psi + np.pi / 2]
+    cand += _roots(c11, 2.0*c12, c22)
+    for W in (WA, WB):
+        # |W gamma|^2 = gamma^T W^T W gamma.
+        tt, td, _, dd = _stripe_product(W, W)
+        cand += _roots(tt, 2.0*td, dd, vis2)
+        top = 0.5 * np.arctan2(2.0*td, tt - dd)
+        cand += [top, top + np.pi / 2]
+    return cand
+
+
 def _stripe_angles(WA, WB, vis, c, s):
     """Maximum visible angle per site, with directions down the rows."""
     def gradient(W):
@@ -782,54 +837,34 @@ def stripe_kink(WA, WB, visible=0.0):
     side only is not a kink but a stripe that ends: `stripeJump`.)"""
     from .surfacing import _probe_block_size, _probe_blocks
 
-    def mat(W):
-        return np.stack([np.stack([W[:, 0], W[:, 1]], -1), np.stack([W[:, 1], W[:, 2]], -1)], -2)
+    # Check before slicing so a trailing row on one side cannot be lost.
+    if WA.shape != WB.shape or WA.ndim != 2 or WA.shape[1] != 3:
+        raise ValueError("Expected matching (K, 3) shape operators at a seam")
     # NaN gradients would otherwise fail both visibility tests and report
     # a perfect zero kink.
     if not (np.isfinite(WA).all() and np.isfinite(WB).all() and np.isfinite(visible).all()):
         raise ValueError("Non-finite shape operator or stripe visibility at a seam")
-    A, B = mat(WA), mat(WB)
-    K = len(A)
-    R = np.array([[0.0, 1.0], [-1.0, 0.0]])
-    Qc = np.einsum("kji,jl,klm->kim", A, R, B)         # cross = gamma^T A^T R B gamma
-    Sc = 0.5 * (Qc + np.swapaxes(Qc, 1, 2))
-    Qd = np.einsum("kji,kjm->kim", A, B)                # dot = gamma^T A^T B gamma
-    Sd = 0.5 * (Qd + np.swapaxes(Qd, 1, 2))
-    c0, c1, d0, d1 = Sc[:, 0, :], Sc[:, 1, :], Sd[:, 0, :], Sd[:, 1, :]
-    # det[Sc g, Sd g] = (c0.g)(d1.g) - (c1.g)(d0.g)
-    a11 = c0[:, 0] * d1[:, 0] - c1[:, 0] * d0[:, 0]
-    a22 = c0[:, 1] * d1[:, 1] - c1[:, 1] * d0[:, 1]
-    a12 = (c0[:, 0] * d1[:, 1] + c0[:, 1] * d1[:, 0]) - (c1[:, 0] * d0[:, 1] + c1[:, 1] * d0[:, 0])
-    cand = []
-    for psi in _roots(a11, a12, a22):
-        cand += [psi, psi + np.pi / 2]
-    cand += _roots(Sc[:, 0, 0], 2.0 * Sc[:, 0, 1], Sc[:, 1, 1])
-    vis2 = np.broadcast_to(np.asarray(visible, float) ** 2, (K,))
-    for M in (A, B):
-        m = np.einsum("kji,kjl->kil", M, M)             # |M gamma|^2 = gamma^T m gamma
-        e = _roots(m[:, 0, 0], 2.0 * m[:, 0, 1], m[:, 1, 1], vis2)
-        cand += e
-        top = 0.5 * np.arctan2(2.0 * m[:, 0, 1], m[:, 0, 0] - m[:, 1, 1])      # its strongest direction
-        cand += [top, top + np.pi / 2]
-
+    K = len(WA)
+    vis = np.broadcast_to(np.asarray(visible, float), (K,))
     # The 16 fixed directions include both axes and both diagonals.
     # Broadcast their unit vectors across all sites. Evaluate roots in
     # their native dtype so stacking cannot change sin/cos near a cutoff.
     fixed = np.linspace(0.0, np.pi, 16, endpoint=False)[:, None]
     c, s = np.cos(fixed), np.sin(fixed)
-    groups = {}
-    for psi in cand:
-        groups.setdefault(psi.dtype, []).append(psi)
-    vis = np.broadcast_to(np.asarray(visible, float) * (1.0 - 1e-9), (K,))
     # Bound the direction-by-site scratch (angles, cos/sin, four gradient
     # components, dot and cross products and arithmetic temporaries).
     best = np.empty(K, dtype=np.result_type(WA, WB, float))
-    block = _probe_block_size(12 * max(len(fixed), len(cand)) * best.itemsize)
+    # The 16 fixed directions outnumber the 14 roots and extrema.
+    block = _probe_block_size(12 * len(fixed) * best.itemsize)
     for rows in _probe_blocks(K, block):
-        a, b, threshold = WA[rows], WB[rows], vis[rows]
+        a, b = WA[rows], WB[rows]
+        threshold = vis[rows] * (1.0 - 1e-9)
         peak = _stripe_angles(a, b, threshold, c, s)
+        groups = {}
+        for psi in _stripe_directions(a, b, vis[rows]**2):
+            groups.setdefault(psi.dtype, []).append(psi)
         for group in groups.values():
-            psi = np.stack([p[rows] for p in group])
+            psi = np.stack(group)
             peak = np.maximum(peak, _stripe_angles(a, b, threshold, np.cos(psi), np.sin(psi)))
         best[rows] = peak
     return np.degrees(best)
@@ -1879,19 +1914,19 @@ def _count_open_rows(K, ds, active, eps, limit, bracket=False):
     revisit = []
     for r in range(len(K)):
         if active[r]:
-            turns, ambiguous = _turn_walk(K[r], ds[r], eps, False)
-            if len(turns) > limit:
+            count, ambiguous = _scan_turns(K[r], ds[r], eps, False, None)
+            if count > limit:
                 revisit.append((r, False))
             else:
-                peak = max(peak, len(turns))
+                peak = max(peak, count)
             # Both walks have exactly the same state until the first
             # confirmation that would select a different reference.
             if bracket and ambiguous:
-                other = _turns(K[r], ds[r], eps, True)
-                if len(other) > limit:
+                other, _ = _scan_turns(K[r], ds[r], eps, True, None)
+                if other > limit:
                     revisit.append((r, True))
                 else:
-                    peak = max(peak, len(other))
+                    peak = max(peak, other)
     return peak, revisit
 
 
@@ -1917,8 +1952,8 @@ def _clear_span_walks(combs, u, v, eps, limit, reverse):
                     ds[i] = speed[index] * abs(t[j+step] - t[j])
                     j += step
                 k[-1] = curvature[start + j*stride]
-                turns, ambiguous = _turn_walk(k, ds, eps, False)
-                if len(turns) > limit or (ambiguous and len(_turns(k, ds, eps, True)) > limit):
+                count, ambiguous = _scan_turns(k, ds, eps, False, None)
+                if count > limit or (ambiguous and _scan_turns(k, ds, eps, True, None)[0] > limit):
                     return False
     return True
 
@@ -1960,12 +1995,12 @@ def _walk_trimmed_rows(K, ds, eps, limit, checks_only):
                 continue
             if stop - start >= 3:
                 sections += 1
-                turns = _turns(K[r, start:stop], ds[r, start:stop-1], eps)
-                if len(turns) > limit:
+                count, _ = _scan_turns(K[r, start:stop], ds[r, start:stop-1], eps, False, None)
+                if count > limit:
                     return None  # a straight rest can split the ripple
-                if len(turns) > peak:
-                    peak = len(turns)
-                    row, left, right, marker = r, start, stop, start + turns[peak // 2]
+                if count > peak:
+                    peak = count
+                    row, left, right = r, start, stop
                 if not checks_only:
                     changes = 0
                     for i in range(start, stop-1):
@@ -1974,6 +2009,10 @@ def _walk_trimmed_rows(K, ds, eps, limit, checks_only):
                             changes += 1
                     infl = max(infl, changes)
             start = stop + 1
+    if peak:
+        # Only the first winning stretch needs a diagnostic point.
+        turns = _turns(K[row, left:right], ds[row, left:right-1], eps)
+        marker = left + turns[peak // 2]
     return sections, peak, row, left, right, marker, infl
 
 
@@ -2362,7 +2401,15 @@ def _turns(k, ds, eps, bracket=False):
 @njit(cache=True)
 def _turn_walk(k, ds, eps, bracket):
     """Return the turn indices and whether a bracket could change the walk."""
-    out = []
+    out = [i for i in range(0)]  # give Numba the index type before passing the list
+    _, ambiguous = _scan_turns(k, ds, eps, bracket, out)
+    return out, ambiguous
+
+
+@njit(cache=True)
+def _scan_turns(k, ds, eps, bracket, out):
+    """Count turns, recording indices only for diagnostics and rest checks."""
+    count = 0
     ambiguous = False
     direction = 0
     ref_k, ref_s, ref_i = k[0], 0.0, 0
@@ -2379,7 +2426,9 @@ def _turn_walk(k, ds, eps, bracket):
         if (k[i] - ref_k) * direction > 0:
             ref_k, ref_s, ref_i = k[i], s, i
         elif abs(k[i] - ref_k) * max(s - ref_s, 1e-12) >= eps:
-            out.append(ref_i)
+            count += 1
+            if out is not None:
+                out.append(ref_i)
             direction = -direction
             # The distance factor can confirm a reversal just after
             # curvature has already turned back. In a second fitting
@@ -2391,7 +2440,7 @@ def _turn_walk(k, ds, eps, bracket):
                     ref_k, ref_s, ref_i = k[i-1], previous_s, i-1
                     continue
             ref_k, ref_s, ref_i = k[i], s, i
-    return out, ambiguous
+    return count, ambiguous
 
 
 def _turns_closed(k, ds, eps):

@@ -2106,6 +2106,54 @@ def test_bisected_comb_step_still_has_to_preserve_reflections():
     assert not paneltrim._preserves_stripes(*args, bisect=True)
 
 
+def test_blocked_fairing_retains_global_peaks_and_area_gradients():
+    from unittest.mock import patch
+    from loadpath import highlight, paneltrim, surfacing
+
+    sheet = _tapered_crown(15., 1., cols=21, rows=7)
+    _, s, face = paneltrim._fit_region(sheet, .5, (9,), 2., "backoff", .0001, True)
+    angles = paneltrim._centre_angles(sheet, s, face)
+    centre, axes, *_ = s._scattered
+    h = ((s.poles - centre) @ axes[2]).ravel()
+    limit = len(s.sample_uv) * h.nbytes  # Only the vertex basis fits in full.
+
+    def solve():
+        with patch.object(highlight, "_common_descent", wraps=highlight._common_descent) as calls:
+            list(paneltrim._balanced_trim_poles(sheet, s, s, angles, stripes=True, component_retry=True))
+        return [c.args for c in calls.call_args_list]
+
+    reference = solve()
+    assert len(reference) == 3
+    # The area integral of squared vertex errors is separate from both
+    # the unweighted vertex sum and the midpoint objective.
+    R = paneltrim._quintic_rows(9, 9, s.sample_uv, 0, 0)
+    e = R @ h - (sheet.vertices - centre) @ axes[2]
+    w = np.bincount(sheet.faces.ravel(), np.repeat(sheet.area_faces / 3, 3))
+    np.testing.assert_allclose(reference[0][1][5], (w * e) @ R)
+
+    def bounded(f):
+        def check(*args):
+            a = f(*args)
+            assert a.nbytes <= limit
+            return a
+        return check
+
+    with patch.object(surfacing, "_BASIS_CACHE_MAX_ENTRY", limit), \
+            patch.object(paneltrim, "_quintic_rows", bounded(paneltrim._quintic_rows)), \
+            patch.object(highlight, "_partials", bounded(highlight._partials)):
+        actual = solve()
+    for (L, G), (factor, g) in zip(reference, actual, strict=True):
+        # Compare the quadratic form. Small changes to a nearly singular
+        # metric can be magnified in its Cholesky factor.
+        metric = L @ L.T
+        scale = np.sqrt(np.diag(metric))
+        error = (factor @ factor.T - metric) / np.outer(scale, scale)
+        np.testing.assert_allclose(error, 0., atol=1e-12)
+        # Different orders of summation, with the same objective in each row.
+        norm = np.linalg.norm(G, axis=1, keepdims=True)
+        np.testing.assert_allclose(g / norm, G / norm, rtol=0., atol=1e-12)
+
+
 def test_stripe_retry_measures_tilt_in_physical_units():
     from unittest.mock import patch
     from loadpath import highlight, paneltrim, surfacing
