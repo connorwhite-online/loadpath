@@ -172,6 +172,86 @@ def test_zebra_scan_samples_match_selected_full_resolution_pixels():
                 assert not np.shares_memory(images[0], images[-1])
 
 
+def test_zebra_scan_interpolates_directions_across_the_angle_cut():
+    from unittest.mock import patch
+
+    # On z = .3*u*(v-.51), the 90° stripe angle wraps inside a pixel.
+    # Blending angles or already-shaded bytes would give different bands.
+    u, v = np.mgrid[:2, :2]
+    panel = _Panel(np.stack((u, v, .3*u*(v-.51)), axis=2), 1, 1)
+    w, h = 7, 5
+
+    def ray(x, y):
+        p = .3*((np.arange(h)[:, None] + y)/h - .51)
+        q = .3*(np.arange(w) + x)/w
+        r = p*p + q*q
+        return (-2*p + 1j*(1-r))/(1+r)
+
+    for k, pattern in [(3, "grid"), (4, "rotated")]:
+        n = k*k if pattern == "rotated" else k
+        lo, hi = .5/n, 1-.5/n
+        a, b, c, d = [ray(x, y) for y in (lo, hi) for x in (lo, hi)]
+        total = np.zeros((h, w), int)
+        for j, i in np.ndindex(k, k):
+            x, y = (i*k+k-1-j, j*k+i) if pattern == "rotated" else (i, j)
+            s, t = x/(n-1), y/(n-1)
+            r = (1-t)*(a+s*(b-a)) + t*(c+s*(d-c))
+            phase = 10.5*np.arctan2(r.real, -r.imag) + .31
+            total += (140 + 100*np.tanh(6*np.sin(phase))).astype(np.uint8)
+        expected = (total[::-1]+k*k//2)//(k*k)
+        opts = dict(supersample=k, sample_pattern=pattern, interpolate_rays=True)
+        with patch.object(Q, "_scan_rays", wraps=Q._scan_rays) as rays:
+            images = Q.zebra_scan(panel, w, h, [90., 0.], 10.5, phase=.31, **opts)
+            assert rays.call_count == 4
+        np.testing.assert_array_equal(images[0], expected)
+        frames = Q.zebra_scan_frames(panel, w, h, [90., 0.], 10.5, phase=.31, **opts)
+        np.testing.assert_array_equal(list(frames), images)
+        sweep = Q.zebra_scan_sweep(panel, w, h, 90., 5, 10.5, crop=(2, 1, 7, 4), **opts)
+        for i, frame in enumerate(sweep):
+            full, = Q.zebra_scan(panel, w, h, [90.], 10.5, phase=2*np.pi*i/5, **opts)
+            np.testing.assert_array_equal(frame, full[1:4, 2:7])
+
+
+def test_zebra_scan_interpolation_resolves_narrow_bands_with_four_normals():
+    # Independently integrate z = uv/5 at 32 × 32 subpixel centres.
+    w, h, stripes = 23, 13, 180
+    x = (np.arange(w*32)+.5)/(w*32)
+    y = 1 - (np.arange(h*32)[:, None]+.5)/(h*32)
+    phase = stripes*np.arctan2(-.4*x, 1-.04*(x*x+y*y))
+    gray = (140 + 100*np.tanh(6*np.sin(phase))).astype(np.uint8)
+    reference = gray.reshape(h, 32, w, 32).mean(axis=(1, 3))
+
+    u, v = np.mgrid[:2, :2]
+    panel = _Panel(np.stack((u, v, u*v/5), axis=2), 1, 1)
+    opts = dict(stripes=stripes, sample_pattern="rotated")
+    four, = Q.zebra_scan(panel, w, h, [0.], supersample=2, **opts)
+    preview, = Q.zebra_scan(panel, w, h, [0.], supersample=4, interpolate_rays=True, **opts)
+    assert np.mean((preview-reference)**2) < np.mean((four-reference)**2)
+
+
+def test_zebra_scan_interpolation_keeps_direct_samples_on_creases_and_steep_pixels():
+    fold = _Panel([[[x, y, z] for y, z in [(0., .1), (.73, 0.), (1., .1)]]
+                   for x in (0., 1.)], 1, 1, vknots=[0., 0., .73, 1., 1.])
+    u, v = np.mgrid[:2, :2]
+    saddle = _Panel(np.stack((u, v, 1.3*u*v), axis=2), 1, 1)
+    for pattern in ("grid", "rotated"):
+        opts = dict(supersample=4, sample_pattern=pattern, stripes=90)
+        for panel in (fold, saddle):
+            full, = Q.zebra_scan(panel, 9, 6, [35.], **opts)
+            preview, = Q.zebra_scan(panel, 9, 6, [35.], interpolate_rays=True, **opts)
+            if panel is fold:
+                np.testing.assert_array_equal(preview, full)
+            else:
+                # u > 1/1.3 reflects below horizontal, even at v=0.
+                np.testing.assert_array_equal(preview[:, 7:], full[:, 7:])
+                assert np.any(preview != full)
+                crop, = Q.zebra_scan(panel, 9, 6, [35.], crop=(0, 4, 2, 6),
+                                     interpolate_rays=True, **opts)
+                np.testing.assert_array_equal(crop, preview[4:, :2])
+    with np.testing.assert_raises_regex(ValueError, "interpolate_rays"):
+        Q.zebra_scan(saddle, 9, 6, [35.], interpolate_rays="false")
+
+
 def test_zebra_scan_crop_keeps_full_frame_sample_positions():
     from unittest.mock import patch
     from loadpath import surfacing

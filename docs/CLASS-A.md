@@ -4084,6 +4084,21 @@ is shaded separately before averaging the four grayscale bytes and
 rounding half up. A factor of k costs k² rays per pixel, including in
 the frame cache. The default still samples each pixel centre once.
 
+For a faster preview of narrow bands on a smooth patch, try
+`supersample=4, sample_pattern="rotated", interpolate_rays=True`.
+All three scan functions support this option. At factors above two,
+the renderer evaluates the spline at the four corners of each pixel's
+subpixel lattice. It blends reflected directions within the pixel,
+then computes the stripe angle and shade at each requested sample.
+The 16 shades in this example still count separately for averaging
+and caching. A long phase sweep may save less time than a single still.
+
+The preview uses direct sampling on surfaces with full-multiplicity
+interior knots and on pixels where any corner ray points horizontally
+or downwards. Elsewhere, interpolation can miss a small ripple or a
+singular normal. Confirm details with the default
+`interpolate_rays=False` at the same sampling density or higher.
+
 For perspective views or overlapping patches, use
 [`zebra_sweep`](FREEFORM.md#porsche-911-carrera-4s-zebra-comparison)
 with a fixed camera. Pass `axes` as a sequence of world-space directions

@@ -34,6 +34,8 @@ catch a phantom ridge or a lump before anyone looks:
   scan phase indices on both sides of every stripe byte transition.
   Checked cropped scans against full frames on a rational saddle
   and the six reopened Carrera panels, including rotated samples.
+  Compared optional per-pixel ray interpolation with dense subpixel
+  grids on those panels and direct sampling on creases and steep slopes.
   `zebra_image` / `curvature_image` and `quality_sheet` on a mesh, from
   any camera (raster.Camera). Reflections checked on a flat mirror, a
   crease and overlapping panels. Local spline normals checked against full
@@ -1042,7 +1044,7 @@ def zebra_surfaces(surfaces, camera, stripes=14, axis=None, n=(161, 161), backgr
 
 
 def zebra_scan(surface, width, height, angles, stripes=14, *, phase=0., supersample=1,
-               sample_pattern="grid", crop=None):
+               sample_pattern="grid", crop=None, interpolate_rays=False):
     """Top-view zebra images of one untrimmed, affine XY height scan.
 
     Return one grayscale uint8 image per strip angle in degrees from +X.
@@ -1060,12 +1062,18 @@ def zebra_scan(surface, width, height, angles, stripes=14, *, phase=0., supersam
     shaded bytes per pixel, rounding half up. As in zebra_surfaces, use
     sample_pattern="rotated" to spread these samples over k² distinct
     rows and columns instead of the regular k × k grid.
+    For a smooth preview with k > 2, interpolate_rays=True shades the
+    same subpixel positions with directions interpolated from four
+    spline evaluations per pixel. This can miss small features and
+    singularities. Use the default for exact normals. Patches with
+    potential creases and pixels with steep corner slopes use direct
+    sampling even in preview mode.
     Checked on a bilinear mirror and six reopened Carrera windows.
     For long sequences consumed one image at a time, use zebra_scan_frames.
     """
     phase = _stripe_phase(phase)
     lights, blocks, shape, area = _scan_setup(surface, width, height, angles, stripes,
-                                              supersample, sample_pattern, crop)
+                                              supersample, sample_pattern, crop, interpolate_rays)
     lights = list(lights)
     images = [_scan_buffer(shape, area) for _ in lights]
     for cols, rays in blocks:
@@ -1077,10 +1085,10 @@ def zebra_scan(surface, width, height, angles, stripes=14, *, phase=0., supersam
 
 
 def zebra_scan_frames(surface, width, height, angles, stripes=14, *, phase=0., supersample=1,
-                      sample_pattern="grid", crop=None):
+                      sample_pattern="grid", crop=None, interpolate_rays=False):
     """Iterate over independent zebra_scan images as the light rotates.
 
-    Phase in radians, sampling and crop bounds match zebra_scan.
+    Phase, sampling, crop and optional ray interpolation match zebra_scan.
     Cache the reflected rays in the requested rectangle once
     (three float64 values per sample, supersample² samples per pixel)
     and shade one complete image on demand. For a few angles zebra_scan
@@ -1088,7 +1096,7 @@ def zebra_scan_frames(surface, width, height, angles, stripes=14, *, phase=0., s
     """
     phase = _stripe_phase(phase)
     lights, blocks, shape, area = _scan_setup(surface, width, height, angles, stripes,
-                                              supersample, sample_pattern, crop)
+                                              supersample, sample_pattern, crop, interpolate_rays)
     # Keep the same strip boundaries as zebra_scan, including the tail,
     # so both paths use the same dot products at every pixel.
     strips = list(blocks)
@@ -1103,7 +1111,7 @@ def zebra_scan_frames(surface, width, height, angles, stripes=14, *, phase=0., s
 
 
 def zebra_scan_sweep(surface, width, height, angle, frames, stripes=14, *, supersample=1,
-                     sample_pattern="grid", crop=None):
+                     sample_pattern="grid", crop=None, interpolate_rays=False):
     """Slide the stripes one period at a fixed scan angle in degrees.
 
     Yield independent grayscale zebra_scan images at phases 2πi/frames,
@@ -1111,11 +1119,12 @@ def zebra_scan_sweep(surface, width, height, angle, frames, stripes=14, *, super
     per subpixel so a stripe edge can cross a feature hidden inside a band
     without recomputing the reflection or changing the light direction.
     Repeated frames can also cache a uint16 index per sample.
-    The optional crop limits evaluation and caching as in zebra_scan.
+    Crop and optional ray interpolation match zebra_scan. Interpolation
+    reduces spline evaluations but still stores every subpixel phase.
     """
     _check_sweep_frames(frames)
     lights, blocks, shape, area = _scan_setup(surface, width, height, [angle], stripes,
-                                              supersample, sample_pattern, crop)
+                                              supersample, sample_pattern, crop, interpolate_rays)
     light = next(lights)
     # Release each strip of rays after projection. Keep unrounded phases
     # for exact shading near byte transitions, before subpixel averaging.
@@ -1184,10 +1193,13 @@ def _scan_bounds(width, height, crop):
     return left, top, right, bottom
 
 
-def _scan_setup(surface, width, height, angles, stripes, supersample, sample_pattern, crop):
+def _scan_setup(surface, width, height, angles, stripes, supersample, sample_pattern, crop,
+                interpolate_rays=False):
     from .raster import Camera
     from .surfacing import _BASIS_CACHE_MAX_ENTRY
 
+    if not isinstance(interpolate_rays, (bool, np.bool_)):
+        raise ValueError("interpolate_rays must be a boolean")
     left, top, right, bottom = _scan_bounds(width, height, crop)
     width, height = int(width), int(height)
     shape = bottom - top, right - left
@@ -1215,24 +1227,64 @@ def _scan_setup(surface, width, height, angles, stripes, supersample, sample_pat
     poles = _normal_poles(surface)
     step = max(1, _BASIS_CACHE_MAX_ENTRY // (3 * shape[0] * v.itemsize))
 
-    def block(start, U, V):
-        cols = slice(start, start + step)
-        part = {d: b[cols] for d, b in U.items()}
-        grid = surface._partials(part, V, values=poles, order=1)
-        return cols, _scan_rays(grid[1, 0], grid[0, 1])
-
-    def blocks():
+    def offsets():
         for index in range(k*k):
             j, i = divmod(index, k)
             # Rotate by atan(1/k). In scan coordinates v increases
             # upwards, opposite the camera's row index.
-            x, y = (i*k + (k-1-j), j*k + i) if rotated else (i, j)
-            U = {d: b[x::period] for d, b in Bu.items()}
-            V = {d: b[y::period] for d, b in Bv.items()}
-            for start in range(0, shape[1], step):
-                yield block(start, U, V)
+            yield (i*k + (k-1-j), j*k + i) if rotated else (i, j)
+
+    def rays(cols, x, y):
+        U = {d: b[x::period][cols] for d, b in Bu.items()}
+        V = {d: b[y::period] for d, b in Bv.items()}
+        grid = surface._partials(U, V, values=poles, order=1)
+        return _scan_rays(grid[1, 0], grid[0, 1])
+
+    def strips():
+        for start in range(0, shape[1], step):
+            yield slice(start, start + step)
+
+    def blocks():
+        if interpolate_rays and k > 2 and _scan_smooth(surface):
+            for cols in strips():
+                yield from _scan_bilinear(rays, cols, period, offsets())
+        else:
+            for x, y in offsets():
+                for cols in strips():
+                    yield cols, rays(cols, x, y)
 
     return lights, blocks(), shape, k*k
+
+
+def _scan_smooth(surface):
+    # A full-multiplicity interior knot can hide a normal discontinuity.
+    for axis in ("u", "v"):
+        knots, degree, _ = surface._axis(axis)
+        inner = knots[(knots > 0) & (knots < 1)]
+        if np.any(np.unique(inner, return_counts=True)[1] >= degree):
+            return False
+    return True
+
+
+def _scan_bilinear(rays, cols, period, offsets):
+    """Blend the extreme subpixel rays within each pixel, before atan2."""
+    ends = (0, period-1)
+    corners = np.stack([rays(cols, x, y) for y in ends for x in ends])
+    # Positive z keeps every blend away from the horizontal light axis.
+    # Decide per pixel, so cropping does not change the fallback.
+    steep = np.flatnonzero(np.any(corners[:, :, 2] <= 0, axis=0))
+    for x, y in offsets:
+        if x in ends and y in ends:
+            yield cols, corners[2*(y != 0) + (x != 0)]
+            continue
+        # A common scale cancels between the two projected components.
+        # Interpolating angles instead would cross the branch cut.
+        u, v = x / (period-1), y / (period-1)
+        weights = [(1-u)*(1-v), u*(1-v), (1-u)*v, u*v]
+        out = np.einsum("i,ijk->jk", weights, corners)
+        if steep.size:
+            out[steep] = rays(cols, x, y)[steep]
+        yield cols, out
 
 
 def _scan_rays(a, b):
