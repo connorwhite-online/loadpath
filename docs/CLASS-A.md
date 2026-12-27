@@ -3961,6 +3961,19 @@ missed interior peaks. At `n=9` the full scan also raised eight combined
 peaks. On the windshield at 36.5625°, it found 10.124 µrad/mm² inside,
 above both the local result of 9.928 and the perimeter peak of 9.977.
 
+Multi-light inspection groups the strip directions into blocks. Each
+direction still occupies one column in its own matrix-vector product,
+preserving the rounding of separate lights. Fewer than four lights or
+less than four lights' worth of probe workspace use separate calls.
+
+On those six faces at `n=17`, with both factors at four and
+`interior_peaks="all"`, all 1,080 reports for lights from 0.5° through
+179.5° matched `1478c15f` exactly. Median warm CPU time per face fell
+from 59.86 to 43.95 ms for 180 lights and from 15.36 to 12.78 ms for
+32 lights (12 and 16 alternating pairs per face respectively). With
+32 lights, median peak traced allocation rose from 0.19 to 0.38 MiB.
+The three-light and `n=65` full scans showed no clear speedup.
+
 For a native spline, pass `span_samples=12` to probe every nonempty
 knot cell independently of the winning centre. This adds up to 12 × 12
 Chebyshev nodes per cell, concentrated near the knots. The lights share

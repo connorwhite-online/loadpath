@@ -4409,6 +4409,27 @@ def test_stripe_metrics_share_samples_but_exclude_singularities_per_light():
     np.testing.assert_allclose(rows[1]["excludedArea"], np.sqrt(2)/np.sqrt(1 + 4*u*u).sum())
 
 
+def test_stripe_metrics_project_light_blocks_like_separate_rays():
+    from unittest.mock import patch
+    from loadpath import stripefield, surfacing
+
+    # Include the column-major normals and row-major binormals used in
+    # a packed frame. Nine lights leave a lone tail after two blocks.
+    rng = np.random.default_rng(436)
+    rays = stripefield.Field(angles=[35., 80., 125., 0., 90., 0., 35., 5., 88.],
+                             view=[1., 2., -3.]).across
+    n, e = rng.normal(size=(2, 3, 37))
+    frame = n.T, e.T, np.cross(n.T, e.T)
+    for axes in (rays, rays[::-1], rays[::2], rays[:3]):
+        expected = [tuple(a @ ray for a in frame) for ray in axes]
+        for block in (2, 4):
+            with patch.object(surfacing, "_probe_block_size", return_value=block) as size:
+                actual = list(stripefield._strip_projections(*frame, axes))
+            if len(axes) == 3:
+                size.assert_not_called()
+            np.testing.assert_array_equal(actual, expected)
+
+
 def test_stripe_metrics_replay_only_masked_lights_in_their_original_positions():
     from unittest.mock import patch
     from loadpath import stripefield, surfacing
@@ -7092,6 +7113,7 @@ if __name__ == "__main__":
               test_stripe_metrics_keep_finite_peaks_when_weighted_sums_overflow,
               test_stripe_metrics_pack_rational_frames_and_replay_invalid_sites,
               test_stripe_metrics_share_samples_but_exclude_singularities_per_light,
+              test_stripe_metrics_project_light_blocks_like_separate_rays,
               test_stripe_metrics_replay_only_masked_lights_in_their_original_positions,
               test_stripe_metrics_locate_a_corner_without_changing_area_statistics,
               test_stripe_metrics_refine_only_the_perimeter,

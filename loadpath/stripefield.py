@@ -42,6 +42,8 @@ Checked four-direction compression against full angular normal equations
 and dense light sweeps on the six Carrera windows.
 Checked span probes on a compact cubic ridge, a folded chart and
 the six reopened Carrera panels against denser interior grids.
+Checked blocked light projections against separate matrix-vector products
+and compared full, local and perimeter sweeps on the reopened panels.
 Compared packed span frames with NumPy on rational
 splines and both sets of six reopened Carrera C3 networks.
 Checked selective NumPy replay against separate lights on a parabolic
@@ -147,6 +149,27 @@ def _phase(view, across, terms=None):
         terms = _view_terms(view)
     g, h, m = _phase_components(view, across, terms)
     return np.stack(g).T, np.stack(h).T, m[:, None]
+
+
+def _strip_projections(n, e, f, axes):
+    """Project a sweep in light order, including repeated and masked rays."""
+    # Four lights amortized block setup on the Carrera sweeps. Keep
+    # short selections and large frames on separate vector products.
+    if len(axes) >= 4:
+        from .surfacing import _probe_block_size, _probe_blocks
+        # Budget two copies of the 16 frame and gradient components
+        # per light to leave room for packed columns and projections.
+        block = _probe_block_size(2 * 16 * n.itemsize * len(n))
+        if block >= 4:
+            for part in _probe_blocks(len(axes), block):
+                # Keep one column per product. A wide multiply can round
+                # differently at a singular phase or split a tied maximum.
+                rays = axes[part, :, None]
+                yield from zip(*((a @ rays)[..., 0] for a in (n, e, f)))
+            return
+
+    for axis in axes:
+        yield n @ axis, e @ axis, f @ axis
 
 
 def _direction2(p, q, xx, xy, yy):
@@ -517,8 +540,7 @@ class Field:
         eye = n @ self.view, e @ self.view, f @ self.view
         rows = []
         retry = []
-        for axis in self.across[lights]:
-            strip = n @ axis, e @ axis, f @ axis
+        for strip in _strip_projections(n, e, f, self.across[lights]):
             if not evaluate(t, b, eye, strip, None, values, area):
                 retry.append(len(rows))
                 rows.append(None)
