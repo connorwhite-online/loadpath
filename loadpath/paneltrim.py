@@ -39,6 +39,9 @@ checked on curved strips and reopened Carrera trims, including
 the case where a later direction fails the comb comparison.
 Protecting the worst triangle in a stripe retry is checked on
 tapered sheets and a reopened Carrera trim.
+A stalled stripe step can exchange the worst vertex and facet with
+near ties. Retrying with both sites is checked on a curved sheet
+and the reopened Carrera windshield.
 Blocked fairing gradients are checked against single-block reductions
 on curved sheets and against a reopened Carrera paint panel.
 Batched light energies and their
@@ -1075,7 +1078,7 @@ def _stripe_gradients(jet, weights, rows, count, *, sites=None):
 
 
 def _balanced_trim_poles(panel, surface, target, angles, *, sections=False, stripes=False,
-                         component_retry=False, retry_facet=None):
+                         component_retry=False, retry_facet=None, retry_peaks=None):
     """Yield common descent steps in the shared quintic basis.
 
     Stay in the original graph. The jerk term from the position fit
@@ -1085,6 +1088,8 @@ def _balanced_trim_poles(panel, surface, target, angles, *, sections=False, stri
     accounts for each component of the curvature-rate tensor. If
     retry_facet requests another direction, include the worst
     triangle by mean squared error at its three edge midpoints.
+    If the first step stalls, retry_peaks can supply competing
+    vertex and facet maxima for the component solve.
     The independent geometry checks decide acceptance.
     """
     from . import fairfit, highlight, surfacing as S
@@ -1242,6 +1247,19 @@ def _balanced_trim_poles(panel, surface, target, angles, *, sections=False, stri
             L = np.linalg.cholesky(metric)
         except np.linalg.LinAlgError:
             return
+        if use_slopes and rate_sites and retry_peaks is not None:
+            peaks = retry_peaks()
+            if peaks is not None:
+                # The original peak gradients do not protect a near tie.
+                # Add the competitors at the original net, keeping the
+                # slope metric and all component objectives below.
+                i, j = peaks
+                Xj = rows(sites[[j]], 1, 0)[0]
+                Yj = rows(sites[[j]], 0, 1)[0]
+                dx = nx[j] + nz[j] * (Xj @ h)
+                dy = ny[j] + nz[j] * (Yj @ h)
+                gradients = np.vstack([gradients, e[i] * R[i], nz[j] * (dx * Xj + dy * Yj)])
+                break
         goal = proposal(L, gradients)
         if goal is None:
             return
@@ -1334,7 +1352,7 @@ def _fair_region(panel, surface, face, max_normal_deg, triangle_precision):
         old = reference["angles"]
         return angles.max() <= old.max() and angles**2 @ panel.area_faces <= old**2 @ panel.area_faces
 
-    def attempt(layout, guided_retry, *, balance=None, goal=None, fraction=1.):
+    def attempt(layout, guided_retry, *, balance=None, goal=None, fraction=1., check_peaks=False):
         refit = dense and not guided_retry
         guided_multi = guided_retry and not single
         limit_motion = guided_retry or (can_trisect and trisected in layout)
@@ -1423,6 +1441,19 @@ def _fair_region(panel, surface, face, max_normal_deg, triangle_precision):
                 # stripe step until even its largest vertex displacement
                 # falls below the requested deviation resolution.
                 if balance == "stripes" and motion <= triangle_precision:
+                    if check_peaks:
+                        # Look along the full rejected ray. A vertex
+                        # veto can hide a simultaneous normal overshoot.
+                        ev._replace_polynomial_poles(goal)
+                        errors = np.linalg.norm(ev.derivs(uv, order=0)[0, 0] - points, axis=1)
+                        angles = _normal_error(panel, uv, ev.derivs(centres, order=1))
+                        old = np.linalg.norm(reference["positions"] - points, axis=1)
+                        normals = reference["angles"]
+                        i, j = errors.argmax(), angles.argmax()
+                        if (errors[i] > peak and i != old.argmax()
+                                and angles[j] > normals.max() and j != normals.argmax()):
+                            reference["competitors"] = i, j
+                            reference["retry_stripes"] = True
                     return None
                 if motion > rms:
                     # In the common basis, motion scales with fraction.
@@ -1565,15 +1596,17 @@ def _fair_region(panel, surface, face, max_normal_deg, triangle_precision):
                 goals = _balanced_trim_poles(panel, start, target, reference["angles"],
                                               sections=objective == "sections", stripes=objective == "stripes",
                                               component_retry=not single,
-                                              retry_facet=None if single else lambda: reference.get("rms_only"))
+                                              retry_facet=None if single else lambda: reference.get("rms_only"),
+                                              retry_peaks=lambda: reference.get("competitors"))
                 # Remember a direction that passed both combs and every
                 # stripe RMS but moved a peak to a different vertex.
                 earlier_peak = None
-                for goal in goals:
+                for index, goal in enumerate(goals):
                     reference.pop("rms_only", None)
                     reference.pop("comb_step", None)
                     earlier_peak = reference.pop("peak_step", earlier_peak)
-                    result = attempt(balance_layout, True, balance=objective, goal=goal)
+                    result = attempt(balance_layout, True, balance=objective, goal=goal,
+                                     check_peaks=dense and index == 0)
                     if result is not None:
                         return result
                     if not reference.pop("retry_stripes", False):

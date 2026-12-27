@@ -3258,6 +3258,34 @@ results. The 24 Carrera and eight synthetic joins on separate four-patch
 fixtures kept zero relative G2 discrepancy after re-export at all six
 sampling densities.
 
+### Fairing a dense trim with competing error peaks
+
+On a nearly symmetric crown, improving the worst vertex and facet can
+make their counterparts worse. If the first stripe step shrinks below
+the requested motion resolution, check the full proposal for a change
+in both maxima. When both move and exceed their original values, add
+the two competing gradients at the original poles. Retry with the slope
+penalty and the separate curvature-rate components. Keep the original
+knots, trim, motion floor and all acceptance checks.
+
+Against `1478c15f`, only Carrera STEP face 32 changed. On the windshield,
+the continuous triangle bound fell from 1.36709 to 1.36117 mm and
+vertex RMS from 0.50000 to 0.49944 mm. At grid 427, comb energy fell
+0.17% and peak curvature rate fell 0.29%, though peak curvature rose
+0.18%. Of 6,533 local samples, 3,013 moved farther from the source
+by up to 0.01145 mm. Reflection field RMS and peak fell in all seven
+principal sweeps. Across 2,268 matched lights including tilted views,
+RMS fell 0.013% and the peak rose 0.459%. In ten alternating warm pairs,
+median CPU time for the ten stalled trims rose from 2.19 to 2.32 seconds.
+
+On a separate nearly symmetric crown, the reopened triangle bound
+fell from 1.84439 to 1.75920 mm. Interior reflection RMS fell for all
+16 lights, but the peak at 146.25° rose 4.21%. The Carrera export kept
+163 individually graded A+ open faces and 88.68% coverage of selected
+paint and glazing. Accepted fairings rose from 105 to 106. Face 92
+still reads 0.5000000000000441 mm against the 0.5 mm vertex RMS
+budget. Only separate four-patch fixtures tested joins.
+
 ### Projecting third derivatives during fairing
 
 The four-direction section check now projects each cubic onto the

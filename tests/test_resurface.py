@@ -1967,12 +1967,12 @@ def test_fairing_can_use_normals_without_adding_knots():
     assert b["cvEnergy"] < a["cvEnergy"] and b["rate"] < a["rate"]
 
 
-def _tapered_crown(width, lift, *, cols=17, rows=7):
+def _tapered_crown(width, lift, *, cols=17, rows=7, taper=.25):
     x = np.linspace(-150., 150., cols)
     sheet = _panel_sheet(x, np.zeros_like(x), rows)
     u = sheet.vertices[:, 0]/150
     v = 2*sheet.vertices[:, 1]/(rows-1) - 1
-    sheet.vertices[:, 1] = width*(v*(1 + .25*u) - 2*u**2)
+    sheet.vertices[:, 1] = width*(v*(1 + taper*u) - 2*u**2)
     sheet.vertices[:, 2] = 12*u**2 + lift*u**6 + 4*u**2*v
     return sheet
 
@@ -2315,6 +2315,39 @@ def test_component_retry_fairs_a_taper_after_both_stripe_steps_fail():
     for sites in (base.sample_uv, base.sample_uv[sheet.edges_unique].mean(axis=1)):
         a, b = [paneltrim._section_variation(f, sites) for f in (before, after)]
         assert b.mean() < a.mean() and b.max() < a.max()
+    assert paneltrim._preserves_stripes(sheet, base.sample_uv, base._scattered[1],
+                                       before, after, bisect=True)
+
+
+def test_stripe_descent_retries_competing_peaks_on_a_nearly_symmetric_crown():
+    from unittest.mock import patch
+    from loadpath import highlight, panelerror, paneltrim
+
+    # Mirror the cell diagonals. A small taper breaks the ties in
+    # distance and normal error at opposite ends of the crown.
+    sheet = _tapered_crown(15., 3., rows=11, taper=-1.e-5)
+    cells = sheet.faces.reshape(10, 16, 2, 3)
+    for j in range(10):
+        for i in range(8):
+            k = 17*j + i
+            cells[j, i] = [[k, k+1, k+18], [k, k+18, k+17]]
+    original = paneltrim._fit_region(sheet, .5, (9,), 2., "backoff", .0001, True)
+    _, base, before = original
+    with patch.object(highlight, "_common_descent", wraps=highlight._common_descent) as solve:
+        fitted = paneltrim._fair_region(*original, 10., .0001)
+    _, trial, after = fitted
+    # Retain the original objectives, protect two new maxima and
+    # include all 16 curvature-rate objectives in the restarted solve.
+    (_, gradients), (_, retry) = [c.args for c in solve.call_args_list]
+    np.testing.assert_array_equal(retry[:len(gradients)], gradients)
+    assert len(retry) == len(gradients) + 2 + 16
+    np.testing.assert_array_equal(trial.sample_uv, base.sample_uv)
+    assert trial.poles.shape == base.poles.shape
+    for key in ("maxDeviation", "meanDeviation", "rmsDeviation"):
+        assert trial.fit[key] < base.fit[key]
+    assert paneltrim._centre_angles(*fitted).max() < paneltrim._centre_angles(*original).max()
+    args = sheet.vertices, sheet.faces, base.sample_uv, .00005
+    assert panelerror.triangle_peak(after, *args)["upper"] < panelerror.triangle_peak(before, *args)["upper"]
     assert paneltrim._preserves_stripes(sheet, base.sample_uv, base._scattered[1],
                                        before, after, bisect=True)
 
