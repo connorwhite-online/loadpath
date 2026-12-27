@@ -19,6 +19,8 @@ The quintic value kernel was checked against the original subdivision
 paths and peak witnesses, including rejected Carrera fits.
 Direct subdivision into child cells was checked against the original
 midpoints and witnesses on these trims, rational patches and segments.
+First-maximum selection during corner and midpoint copies was checked
+against NumPy for scalar and XYZ deviations on the same inputs.
 """
 import numpy as np
 from numba import config, njit
@@ -365,6 +367,45 @@ def _bisect_cells(cells, rows, k, offset):
     return children
 
 
+@njit(cache=True)
+def _start_cells(corners, faces, lengths, cells):
+    """Gather error vectors and locate the first farthest referenced corner."""
+    peak, owner, corner = -1., -1, -1
+    for i in range(len(faces)):
+        for j in range(faces.shape[1]):
+            k = faces[i, j]
+            if k < 0 or k >= len(corners) or not np.isfinite(lengths[k]):
+                return -1, -1
+            if lengths[k] > peak:
+                peak, owner, corner = lengths[k], i, j
+            for a in range(corners.shape[1]):
+                cells[i, j, a] = corners[k, a]
+    return owner, corner
+
+
+@njit(cache=True)
+def _finish_children(cells, offset, owners, rows, ids):
+    """Share each evaluated midpoint and find the first largest distance."""
+    n = len(rows)
+    peak, index = -1., -1
+    for i, row in enumerate(rows):
+        ids[i] = ids[n+i] = owners[row]
+        square = 0.
+        for j in range(cells.shape[2]):
+            value = cells[i, 1, j]
+            cells[n+i, 0, j] = value
+            if j >= offset:
+                square += value * value
+        if not np.isfinite(square):
+            return -1, 0.
+        # Take the root before comparing. Distinct squares can round
+        # to the same length, in which case the first witness wins.
+        distance = np.sqrt(square)
+        if distance > peak:
+            peak, index = distance, i
+    return index, peak
+
+
 def _bound(U, V, net, uv, points, triangles, precision, *, limit=None, boxes=None, basis=None,
            on_midpoints=None):
     """Enclose the largest corresponding-point distance and return a witness."""
@@ -394,11 +435,22 @@ def _bound(U, V, net, uv, points, triangles, precision, *, limit=None, boxes=Non
     corners = np.empty((len(uv), offset + points.shape[1]), dtype=np.result_type(uv, points, net, float))
     corners[:, :2], corners[:, 2:offset] = uv, points
     evaluate(corners, basis)
-    cells = corners[triangles]
+    compiled = (not config.DISABLE_JIT and corners.dtype == np.float64 and offset in (3, 5)
+                and np.geterr()["under"] == "ignore")
+    lengths = np.linalg.norm(corners[:, offset:], axis=1)
+    i = -1
+    if (compiled and triangles.dtype == np.intp and triangles.flags.c_contiguous
+            and triangles.flags.aligned):
+        cells = np.empty((*triangles.shape, corners.shape[1]), dtype=corners.dtype)
+        i, j = _start_cells(corners, triangles, lengths, cells)
+    if i < 0:
+        cells = corners[triangles]
+        i, j = np.unravel_index(lengths[triangles].argmax(), triangles.shape)
+    best, witness, owner = lengths[triangles[i, j]], cells[i, j].copy(), i
+    del corners, lengths
     ids = np.arange(len(cells))
-    errors = np.linalg.norm(corners[:, offset:], axis=1)[triangles]
-    i, j = np.unravel_index(errors.argmax(), errors.shape)
-    best, witness, owner = errors[i, j], cells[i, j].copy(), i
+    # Contact collectors need every distance, not just the largest one.
+    reduce_midpoints = compiled and on_midpoints is None
     retired = best
     work = None
     for _ in range(np.finfo(float).nmant):
@@ -416,24 +468,33 @@ def _bound(U, V, net, uv, points, triangles, precision, *, limit=None, boxes=Non
         if not len(rows):
             return best, max(best, retired), int(owner), witness, samples
         # Fail closed before allocating children for a broad, flat ridge.
-        ids = ids[rows]
-        if len(ids) > max(len(triangles), _BASIS_CACHE_MAX_ENTRY // cells[0].nbytes):
+        n = len(rows)
+        if n > max(len(triangles), _BASIS_CACHE_MAX_ENTRY // cells[0].nbytes):
             raise ValueError("triangle peak refinement exceeded the working set")
-        n = len(ids)
         cells = _bisect_cells(cells, rows, k, offset)
         # Evaluate in the left child and share the complete midpoint
         # (including its signed error) with the matching right child.
         mid = cells[:n, 1]
         evaluate(mid)
-        d = np.linalg.norm(mid[:, offset:], axis=1)
-        if on_midpoints is not None:
-            on_midpoints(ids, mid[:, :offset], d)
-        cells[n:, 0] = mid
-        i = d.argmax()
-        if d[i] > best:
-            best, witness, owner = d[i], mid[i].copy(), ids[i]
+        i = -1
+        if reduce_midpoints:
+            child_ids = np.empty(2*n, dtype=ids.dtype)
+            i, peak = _finish_children(cells, offset, ids, rows, child_ids)
+            peak = np.float64(peak)
+        if i < 0:
+            # Replay nonfinite norms under the caller's error policy.
+            selected = ids[rows]
+            d = np.linalg.norm(mid[:, offset:], axis=1)
+            if on_midpoints is not None:
+                on_midpoints(selected, mid[:, :offset], d)
+            cells[n:, 0] = mid
+            i = d.argmax()
+            peak = d[i]
+            child_ids = np.concatenate((selected, selected))
+        ids = child_ids
+        if peak > best:
+            best, witness, owner = peak, mid[i].copy(), ids[i]
         del mid
-        ids = np.concatenate((ids, ids))
     raise ValueError("could not resolve triangle peak to the requested precision")
 
 

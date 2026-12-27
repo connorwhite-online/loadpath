@@ -1043,6 +1043,41 @@ def test_triangle_bisection_preserves_corner_order_and_averages_only_source_data
         panelerror._bisect_cells(cells, rows, edges, offset)
 
 
+def test_triangle_corner_peak_follows_face_order_and_ignores_unused_vertices():
+    from loadpath.panelerror import _start_cells
+
+    corners = np.arange(20., dtype=float).reshape(5, 4)
+    corners[:, 3] = [1., 2., 5., -2., 0.]
+    faces = np.array([[4, 3, 0], [0, 1, 4]])
+    cells = np.empty((2, 3, 4))
+    lengths = np.linalg.norm(corners[:, 3:], axis=1)
+    assert _start_cells(corners, faces, lengths, cells) == (0, 1)
+    np.testing.assert_array_equal(cells, corners[faces])
+    lengths[1] = np.nan
+    assert _start_cells(corners, faces, lengths, cells) == (-1, -1)
+
+
+def test_triangle_midpoint_peak_keeps_first_rounded_tie_and_both_owners():
+    from loadpath.panelerror import _finish_children
+
+    owners = np.array([3, 0, 2, 3])
+    rows = np.array([0, 2, 3])
+    ids = np.empty(6, dtype=int)
+    for offset in (3, 5):
+        cells = np.zeros((6, 3, 2*offset-2))
+        mid = cells[:3, 1]
+        mid[:, offset] = [-1., 1., .25]
+        if offset == 5:
+            # The second squared length is one ulp larger but both roots equal one.
+            mid[1, 6] = 2.**-26
+        assert _finish_children(cells, offset, owners, rows, ids) == (0, 1.)
+        np.testing.assert_array_equal(cells[3:, 0], mid)
+        np.testing.assert_array_equal(ids, [3, 2, 3, 3, 2, 3])
+        mid[1, offset] = np.finfo(float).max
+        with np.errstate(over="ignore"):
+            assert _finish_children(cells, offset, owners, rows, ids)[0] == -1
+
+
 def test_triangle_edge_selection_matches_bernstein_coefficients():
     from loadpath.panelerror import _split_edges
 

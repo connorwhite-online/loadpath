@@ -3185,6 +3185,27 @@ from 119.02 to 108.42 ms. Compiling the extra kernel with Numba
 already active cost 0.43 CPU seconds, so a short cold run can take
 longer. These timings exclude fitting and STEP I/O.
 
+### Finding peak deviations while copying cells
+
+Find the first farthest referenced vertex while gathering the corners.
+When copying an evaluated midpoint to the other child, compare distances
+after taking the square root. Different squared errors can round to the
+same length. The first witness must still win. Callers collecting every
+midpoint distance keep the full NumPy calculation.
+
+Against `7e7242ba`, the disjoint Carrera search and STEP validation
+matched on all 3,584 calls, including 4,762,513 midpoint probes and
+the same rejected trial at the working set limit. The 163 open faces
+retained identical STEP geometry, peak intervals and witnesses. Eight
+polynomial and rational STEP examples also retained their bounds.
+
+In six alternating warm pairs on one CPU, median time for all bounds
+fell from 3.675 to 3.192 seconds. For just the 163 reopened faces it
+fell from 107.42 to 94.08 ms across 24 pairs. The two extra kernels
+cost 0.45 CPU seconds to compile with Numba already active. Single
+fresh builds took 105.25 and 105.75 CPU seconds under varying load,
+so the measured speedup applies only to the deviation checks.
+
 ### Fairing dense trims in blocks
 
 When the vertex basis fits but a facet, edge or light derivative
