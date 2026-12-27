@@ -3213,6 +3213,34 @@ and eight synthetic joins retained zero relative G2 discrepancy at
 six resolutions. Seven of 24 synthetic sheets changed, with lower
 section RMS and peak across all five probe groups on each.
 
+### Fairing a single span with edge reflections
+
+If the bisected grid fails to improve the geometry, try reflection
+descent on the original 6×6 quintic net. Give each light separate
+area and peak objectives at vertices and at edge midpoints. Keep
+triangle interiors out of these objectives. This retry requires a
+triangle bound. If a geometrically fairer bisected span failed its
+reflection check, that rejection still stands.
+
+Against `2deb4c20`, only Carrera STEP face 81 changed. On the lower
+front bumper trim, grid 427 comb energy fell 0.74% and peak curvature
+rate fell 4.56%. The triangle bound fell from 1.26728 to 1.25411 mm.
+Across 2,730 interior samples, distance RMS fell from 0.48537 to
+0.48156 mm, though 33.05% of sampled area moved farther from the
+source by up to 0.02677 mm.
+
+Reflection field RMS fell on all 15 sweeps. The overall peak fell
+1.60%, but one tilted sweep maximum rose 0.44%. Of 2,268 individual
+peaks, 408 rose by up to 7.61%. In ten warm pairs, median CPU time
+for the three stalled single spans rose from 0.389 to 0.591 seconds.
+On a separate twisted crown, interior RMS and peak fell for all
+32 lights after STEP readback.
+
+Accepted fairings rose from 104 to 105 across the same 163 open
+faces covering 88.68% of the selected paint and glazing. Face 81
+now reads back below 0.5 mm vertex RMS. Face 92 still exceeds that
+value by less than 10⁻¹² mm. Only separate fixtures tested joins.
+
 ### Projecting third derivatives during fairing
 
 The four-direction section check now projects each cubic onto the

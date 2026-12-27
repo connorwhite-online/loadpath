@@ -18,6 +18,8 @@ and a dense Carrera trim after STEP readback. For fewer vertices
 than poles, balancing fit and jerk gradients is checked on sparse
 strips and a disjoint Carrera trim. A symmetric midpoint retry
 on a single span is checked on a crown and a reopened Carrera trim.
+Retrying in the original single span with vertex and edge reflection
+gradients is checked on tapered sheets and a reopened Carrera trim.
 Normal-section gradients on sparse graphs are checked against direct
 section measurements and a reopened Carrera strip.
 Reflection gradients on dense grids are checked against surface
@@ -1068,7 +1070,7 @@ def _field_gradients(energy, jet, weights, rows, count, *, sites=None):
 
 
 def _stripe_gradients(jet, weights, rows, count, *, sites=None):
-    """Gradients of the integrated and worst vertex energy for each light."""
+    """Gradients of the integrated and worst sampled energy for each light."""
     return _field_gradients(_graph_stripe_energy, jet, weights, rows, count, sites=sites)
 
 
@@ -1199,11 +1201,14 @@ def _balanced_trim_poles(panel, surface, target, angles, *, sections=False, stri
             jet = np.vstack(jets)
             if component_retry:
                 rate_sites.append((q, jet))
-            if area_weights is not None:
+            # A single span couples both rims. Give the gaps between
+            # rows their own area and peak objectives for every light.
+            if area_weights is not None or nu == nv == surface.udeg + 1:
                 # A ray parallel to a light has undefined phase.
                 if not np.all(np.sum(jet[:, :2]**2, axis=1) < 1.):
                     return
-                stripe_rows = _stripe_gradients(jet, weights, rows, len(h), sites=q)
+                quadrature = w if area_weights is None else area_weights
+                stripe_rows += _stripe_gradients(jet, quadrature, rows, len(h), sites=q)
 
     for group in stripe_rows:
         gradients.extend(group)
@@ -1275,8 +1280,8 @@ def _fair_region(panel, surface, face, max_normal_deg, triangle_precision):
     Keep the first passing layout in the original UV frame. Blend only
     in a common basis. When bisection exceeds the pole budget,
     test different grids directly, then retry slopes in the original basis.
-    Try common descent in the original basis when bisection exceeds
-    the budget, or after bisecting a single span in both directions.
+    On a single span try common descent on the bisected grid first,
+    then reflection descent in the original basis.
     """
     from . import classa, panelerror, surfacing
 
@@ -1305,7 +1310,7 @@ def _fair_region(panel, surface, face, max_normal_deg, triangle_precision):
     balance_layout = None
     if single:
         balance_layout = (bisected, bisected)
-        objectives = ("jerk",)
+        objectives = ("jerk", "stripes") if triangle_precision is not None else ("jerk",)
     elif dense and n * m > len(points):
         balance_layout = (n, m)
         objectives = ("jerk", "sections")
@@ -1485,6 +1490,9 @@ def _fair_region(panel, surface, face, max_normal_deg, triangle_precision):
         if not fairer or (check_stripes and not _preserves_stripes(
                 panel, uv, target._scattered[1], face, trim, bisect=bisect,
                 moved_peaks=moved_peaks, rms_only=rms_only)):
+            if single and balance == "jerk" and fairer:
+                # Keep the reflection veto on a fairer bisected span.
+                return original
             if balance == "stripes":
                 reference["retry_stripes"] = True
                 if regular and not fairer:
@@ -1546,10 +1554,18 @@ def _fair_region(panel, surface, face, max_normal_deg, triangle_precision):
     if "balance" in reference:
         target, start = reference["balance"]
         for objective in objectives:
+            if single and objective == "stripes":
+                # The midpoint grid could not improve the geometry.
+                # Reuse the original graph, frame and jerk penalty so
+                # the reflection step needs no additional knots.
+                balance_layout = (n, m)
+                target = start = surface
+                reference["balance"] = target, start
             try:
                 goals = _balanced_trim_poles(panel, start, target, reference["angles"],
                                               sections=objective == "sections", stripes=objective == "stripes",
-                                              component_retry=True, retry_facet=lambda: reference.get("rms_only"))
+                                              component_retry=not single,
+                                              retry_facet=None if single else lambda: reference.get("rms_only"))
                 # Remember a direction that passed both combs and every
                 # stripe RMS but moved a peak to a different vertex.
                 earlier_peak = None

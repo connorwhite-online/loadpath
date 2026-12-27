@@ -1977,6 +1977,35 @@ def test_fairing_balances_a_single_span_on_the_midpoint_grid():
     assert b["cvEnergy"] < a["cvEnergy"] and b["rate"] < a["rate"]
 
 
+def test_single_span_stripe_retry_uses_edge_lights_without_adding_knots():
+    from unittest.mock import patch
+    from loadpath import panelerror, paneltrim
+
+    # Twist the tapered crown so the symmetric midpoint grid stalls.
+    sheet = _tapered_crown(14., 2.)
+    u = sheet.vertices[:, 0] / 150
+    v = (sheet.vertices[:, 1] / 14 + 2*u**2) / (1 + .25*u)
+    sheet.vertices[:, 2] += 3*u*v
+    original = paneltrim._fit_region(sheet, .5, (6,), 2., "backoff", .0001, True)
+    _, base, before = original
+    with patch.object(paneltrim, "_stripe_gradients", wraps=paneltrim._stripe_gradients) as lights:
+        fitted = paneltrim._fair_region(*original, 10., .0001)
+    _, trial, after = fitted
+    assert trial is not base and trial.fit["poles"] == [6, 6]
+    uv = base.sample_uv
+    np.testing.assert_array_equal(trial.sample_uv, uv)
+    vertices, edges = lights.call_args_list
+    np.testing.assert_array_equal(vertices.kwargs["sites"], uv)
+    np.testing.assert_array_equal(edges.kwargs["sites"], uv[sheet.edges_unique].mean(axis=1))
+    # Count shared midpoints once for each incident triangle's area.
+    weights = np.bincount(sheet.edges_unique_inverse.ravel(), np.repeat(sheet.area_faces / 3, 3))
+    np.testing.assert_allclose(edges.args[1], weights)
+    args = sheet.vertices, sheet.faces, uv, .00005
+    assert panelerror.triangle_peak(after, *args)["upper"] < panelerror.triangle_peak(before, *args)["upper"]
+    assert paneltrim._centre_angles(*fitted).max() < paneltrim._centre_angles(*original).max()
+    assert paneltrim._preserves_stripes(sheet, uv, base._scattered[1], before, after, bisect=True)
+
+
 def test_fairing_rejects_a_peak_between_the_axis_and_diagonal():
     from unittest.mock import patch
     from loadpath import paneltrim
