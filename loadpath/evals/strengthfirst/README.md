@@ -299,3 +299,13 @@ different runs; the hook and the motor mount were run on seed 0 only. The round 
 starts is "not noise" is therefore held until a real noise figure exists: arms `constrained-px<f>` set the element size
 (pitch = minMember / 2.5 x f). Queued after the hook group, one job at a time: bracket default start and the 0.05
 start at f = 0.85 and 1.15.
+
+### The bracket's 0.05 start (read from its log, 2026-12-27, no rerun)
+
+Delivered 28.33 g at SF 4.35 (margin 1.35), best of 3 outcomes; the stress constraint oscillated (-0.10 to +0.41) through
+iteration 55 without settling, and the delivered part carries the warning "the search stopped at its smallest volume
+fraction (2%) with the safety factor still over target: the preserved interfaces, not the loads, set the mass". The 0.15
+start settled (constraint ~0) at 29.33 g, SF 2.60. So the lowest start's 1 g gain comes from a part that is over-strong
+by 1.7x and whose mass is a floor set by the preserved bosses, not a better layout. The real spread across starts is
+therefore 29.0-29.3 g (0.10, 0.15) against 31.1-32.3 g (0.45, 0.30): about 10%, still unmeasured against a true noise
+figure (px runs queued behind the hook group).
