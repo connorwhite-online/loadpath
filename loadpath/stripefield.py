@@ -50,6 +50,8 @@ Checked blocked light projections against separate matrix-vector products
 and compared full, local and perimeter sweeps on the reopened panels.
 Checked peak reduction across light blocks against separate NumPy lights
 on tied and masked samples and full sweeps on the six reopened panels.
+Checked fused graph phase blocks against separate lights on near-grazing
+graphs and the vertex and midpoint retries on the Carrera trims.
 Compared packed span frames with NumPy on rational
 splines and both sets of six reopened Carrera C3 networks.
 Checked selective NumPy replay against separate lights on a parabolic
@@ -309,6 +311,29 @@ def _residual_kernel():
                     out[i, j] = h[j]*weights[j]
         return valid
 
+    return evaluate
+
+
+@lru_cache(maxsize=1)
+def _graph_phase_kernel():
+    """Unnormalized Hessians for a light block with a real frame and curvature."""
+    njit = _phase_jit()
+    if njit is None:
+        return None
+
+    @njit(cache=True)
+    def evaluate(t, b, eye, strip, h, m):
+        for i in range(len(t)):
+            curvature = b[i, 0], b[i, 1], b[i, 2]
+            gradient = t[i, 0], t[i, 1], t[i, 2], t[i, 3]
+            square = _shape_square(curvature)
+            view = _projection(gradient, curvature, square, eye[0][i], eye[1][i], eye[2][i])
+            terms = _view_terms(view)
+            for j in range(len(h)):
+                across = _projection(gradient, curvature, square, strip[0][j, i], strip[1][j, i], strip[2][j, i])
+                _, cols, m[j, i] = _phase_components(view, across, terms)
+                for k in range(3):
+                    h[j, i, k] = cols[k]
     return evaluate
 
 

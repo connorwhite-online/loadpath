@@ -1634,6 +1634,36 @@ def test_graph_stripe_batches_match_separate_lights_through_complex_steps():
                 energy(singular)
 
 
+def test_graph_stripe_blocks_keep_complex_curvature_and_replay_nonfinite_results():
+    from unittest.mock import patch
+    from loadpath import paneltrim, stripefield
+
+    rng = np.random.default_rng(92)
+    jet = rng.normal(size=(41, 9)).astype(complex) * .1
+    jet[:, 5:] += 1.e-30j * rng.normal(size=(41, 4))
+    mixed = jet.copy()
+    mixed[-1, 4] += 1.e-30j
+    energy = paneltrim._graph_stripe_energy
+    with patch.object(stripefield, "_graph_phase_kernel", return_value=None):
+        third, curved = energy(jet), energy(mixed)
+    np.testing.assert_array_equal(energy(jet), third)
+
+    # Even one complex second derivative changes the projected curvature.
+    with patch.object(stripefield, "_graph_phase_kernel", side_effect=AssertionError):
+        np.testing.assert_array_equal(energy(mixed), curved)
+        with np.errstate(under="raise"):
+            np.testing.assert_array_equal(energy(jet), third)
+
+    def incomplete(t, b, eye, strip, h, m):
+        h.fill(0.)
+        h[-1, -1, 2] = np.inf
+        m.fill(1.)
+
+    with patch.object(stripefield, "_graph_phase_kernel", return_value=incomplete) as kernel:
+        np.testing.assert_array_equal(energy(jet), third)
+        kernel.assert_called_once()
+
+
 def test_graph_stripe_gradients_match_surface_energy_and_peak():
     from loadpath import classa, fairfit, paneltrim, stripefield, surfacing
 

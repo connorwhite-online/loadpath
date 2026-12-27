@@ -3398,6 +3398,33 @@ budget. The maximum normal error over three interior sites per triangle
 stayed at 13.676° across the body, above the 10° limit applied at centres.
 The 24 Carrera joins tested belong to six separate sewn windows.
 
+### Evaluating reflection gradients on a real graph frame
+
+With real slopes and second derivatives, a complex step in a third
+derivative changes only the curvature gradient. The phase Hessian
+numerator is affine in that gradient. A compiled loop now shares the
+view projection across the lights in each block. The dot products and
+phase normalization keep their NumPy order. Steps in slopes and second
+derivatives still use NumPy throughout. Singular or nonfinite blocks
+go back through the original checks.
+
+Against `9c43d4e2`, five alternating warm Carrera replays on one CPU
+gave median times of 1.731 → 1.267 s for reflection energy and
+1.945 → 1.464 s for the full stripe gradients. All five pairs improved
+on the 30 cuts using these gradients. Fairing all 163 cuts took
+20.618 → 19.598 s, faster in four pairs. This excludes initial fitting
+and export. The first real and complex calls together took 2.33 s
+with an empty kernel cache and 0.032 s with a populated cache.
+Full builds with empty caches used more CPU time in all three
+comparisons, including 113.15 → 121.02 s against `21a08edb`.
+
+All 6,100,480 light energies and 32 pairs of integrated and peak
+gradients matched exactly. Both runs accepted the same 107 fairings
+and produced identical STEP geometry and four pixel-identical zebra
+views. Two tapered crowns and two curved strips also matched after
+STEP import. The 163 body faces remain individually graded and open.
+The separate sewn fixtures still test 24 Carrera and 8 synthetic joins.
+
 ### Projecting third derivatives during fairing
 
 The four-direction section check now projects each cubic onto the

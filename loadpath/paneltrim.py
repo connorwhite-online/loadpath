@@ -46,9 +46,9 @@ Adding midpoint reflection gradients after a multi-span stripe
 rejection is checked on a tapered crown and a reopened Carrera trim.
 Blocked fairing gradients are checked against single-block reductions
 on curved sheets and against a reopened Carrera paint panel.
-Batched light energies and their
-complex steps are checked against separate lights on sloped graphs
-and the dense Carrera retries. Shorter
+Batched light energies, including compiled third-derivative steps,
+are checked against separate lights on sloped graphs and the dense
+Carrera retries. Shorter
 steps along the same direction are checked on a tapered crown and
 reopened Carrera trims. Batched section rates are checked against
 separate directions at vertices and edge midpoints. The compiled
@@ -1005,32 +1005,52 @@ def _graph_stripe_energy(jet):
     # Keep the phase normalization inside the complex-step derivative.
     field = stripefield.Field(angles=_STRIPE_ANGLES)
     _, (t, n, e, f, B, _) = fairfit._graph_terms(jet, 1., frame=True)
-    square = stripefield._shape_square(B.T)
 
-    def project(rays):
+    def dots(rays):
         # One column per matrix product preserves the individual dot
         # products. A single wide multiply can change the descent step.
-        dots = ((a @ rays[..., None])[..., 0] for a in (n, e, f))
-        return stripefield._projection(t.T, B.T, square, *dots)
+        return tuple((a @ rays[..., None])[..., 0] for a in (n, e, f))
 
-    view = project(field.view)
-    terms = stripefield._view_terms(view)
-
-    def energy(axes):
-        _, h, m = stripefield._phase_components(view, project(axes), terms)
-        if not np.all(m.real > np.finfo(float).eps):
-            raise ValueError("undefined reflected phase")
-        # Keep the sites contiguous within each Hessian component,
-        # as in the separate-light reduction.
-        packed = np.stack(h, axis=1).swapaxes(1, 2)
-        return stripefield._hessian_and_norm2(packed, m[..., None])[1]
-
+    # Third derivatives change only the curvature gradient t. With
+    # real slopes and second derivatives the phase numerator is affine
+    # in t. Keep NumPy's complex products for the other perturbations.
+    evaluate = None
+    if (len(t) > 1 and t.dtype in (np.float64, np.complex128)
+            and field._packed_frame(len(t), n, e, f, t, B, dtype=t.dtype)
+            and not jet[:, :5].imag.any()):
+        evaluate = stripefield._graph_phase_kernel()
+    eye = dots(field.view)
+    real_eye = tuple(a.real for a in eye)
+    view = None
     out = np.empty((len(t), len(field.across)), dtype=np.result_type(t, field.across))
     # Budget six projection columns and six phase columns per light
     # (value, two first and three second derivatives).
     block = surfacing._probe_block_size(12 * max(1, len(t)) * out.itemsize)
     for sl in surfacing._probe_blocks(len(field.across), block):
-        out[:, sl] = energy(field.across[sl]).T
+        axes = field.across[sl]
+        strip = dots(axes)
+        if evaluate is not None:
+            m = np.empty((len(axes), len(t)), dtype=t.dtype)
+            packed = np.empty((*m.shape, 3), dtype=t.dtype)
+            evaluate(t, B.real, real_eye, tuple(a.real for a in strip), packed, m)
+            if (np.all(m.real > np.finfo(float).eps) and np.isfinite(m).all()
+                    and np.isfinite(packed).all()):
+                out[:, sl] = stripefield._hessian_and_norm2(packed, m[..., None])[1].T
+                continue
+        # Replay singular and nonfinite blocks with NumPy diagnostics.
+        if view is None:
+            square = stripefield._shape_square(B.T)
+            view = stripefield._projection(t.T, B.T, square, *eye)
+            terms = stripefield._view_terms(view)
+        across = stripefield._projection(t.T, B.T, square, *strip)
+        _, h, m = stripefield._phase_components(view, across, terms)
+        if not np.all(m.real > np.finfo(float).eps):
+            raise ValueError("undefined reflected phase")
+        # Keep the sites contiguous within each Hessian component,
+        # as in the separate-light reduction.
+        packed = np.stack(h, axis=1).swapaxes(1, 2)
+        out[:, sl] = stripefield._hessian_and_norm2(packed, m[..., None])[1].T
+        del strip, across, h, m, packed
     return out
 
 
