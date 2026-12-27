@@ -3161,6 +3161,34 @@ tested joins. All 24 Carrera and eight synthetic joins retained zero
 relative G2 discrepancy at six resolutions. Twelve other synthetic
 sheets retained identical STEP geometry.
 
+### Fairing sparse paint strips across their width
+
+When a quintic has more poles than measured vertices and no room
+to bisect, try reflection descent after the jerk and section steps
+fail. Give each occupied transverse knot span its own area-weighted
+section objective at vertices and another at edge midpoints. This
+keeps a broad improvement from dominating the search direction.
+The finite step still needs the usual checks and a triangle bound.
+
+Against `7a708071`, only Carrera STEP face 97 changed. All ten band
+energies fell after readback. On 1,890 interior probes, section RMS
+fell 1.48% and peak fell 1.73%. The triangle bound fell from 1.56641
+to 1.55131 mm. Interior RMS fell from 0.33360 to 0.33274 mm, though
+the sampled area beyond 0.5 mm rose from 14.67% to 14.92%.
+
+Field RMS fell on all 15 reflection sweeps. The worst peak fell
+4.29%, though three sweep maxima rose by up to 0.79% and 393 of
+2,268 individual peaks rose by up to 14.40%. In ten warm pairs,
+fairing the three eligible sparse cuts took 0.336 → 0.459 median
+CPU seconds, including 0.052 → 0.204 for the changed strip.
+
+Accepted fairings rose from 103 to 104 on the same 163 individually
+A+ open faces covering 88.68% of seven selected nodes by disjoint
+source area. Only the separate windows tested joins. All 24 Carrera
+and eight synthetic joins retained zero relative G2 discrepancy at
+six resolutions. Seven of 24 synthetic sheets changed, with lower
+section RMS and peak across all five probe groups on each.
+
 ### Projecting third derivatives during fairing
 
 The four-direction section check now projects each cubic onto the

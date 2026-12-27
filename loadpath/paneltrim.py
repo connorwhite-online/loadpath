@@ -22,7 +22,10 @@ Normal-section gradients on sparse graphs are checked against direct
 section measurements and a reopened Carrera strip.
 Reflection gradients on dense grids are checked against surface
 derivatives, a tapered crown and reopened Carrera trims, including
-fits at the vertex RMS limit. The slope-weighted stripe retry is
+fits at the vertex RMS limit. A final reflection step on grids
+with fewer samples than poles balances each transverse knot span
+separately. This is checked on a sparse crown and
+a reopened Carrera paint trim. The slope-weighted stripe retry is
 checked on the same grid against reopened Carrera trims. Separate
 curvature-rate components are checked against moving normal sections
 and the reopened disjoint Carrera panels. Retrying after a reflection
@@ -1151,6 +1154,16 @@ def _balanced_trim_poles(panel, surface, target, angles, *, sections=False, stri
         total = np.zeros_like(h)
         peak = -np.inf
         jets = []
+        # A sparse strip can lower the whole-face mean by sharpening
+        # one band across its width. Split the section objective along
+        # the second principal axis. Keep the vertex and midpoint
+        # quadratures separate, with one gradient per occupied span.
+        bands = None
+        if stripes and len(uv) < len(h):
+            knots = surface.breaks("v")[1:-1]
+            _, bands = np.unique(np.searchsorted(knots, q[:, 1], side="right"), return_inverse=True)
+            band_totals = np.zeros((bands.max() + 1, len(h)))
+            quadrature = w if area_weights is None else area_weights
         for sl in _fair_blocks(len(q), h.nbytes):
             sites_block = q[sl]
             M = np.zeros((len(sites_block), len(h)))
@@ -1171,12 +1184,16 @@ def _balanced_trim_poles(panel, surface, target, angles, *, sections=False, stri
                 energy = M @ h
             if area_weights is not None:  # The vertex basis fits in one block.
                 gradients.append(area_weights @ M)
+            if bands is not None:
+                np.add.at(band_totals, bands[sl], quadrature[sl, None] * M)
             total += M.sum(axis=0)
             j = energy.argmax()
             if not np.isfinite(energy[j]):
                 raise ValueError("nonfinite section energy")
             if energy[j] > peak:
                 peak, worst = energy[j], M[j].copy()
+        if bands is not None:
+            gradients.extend(band_totals)
         gradients.extend((total, worst))
         if stripes:
             jet = np.vstack(jets)
@@ -1292,6 +1309,12 @@ def _fair_region(panel, surface, face, max_normal_deg, triangle_precision):
     elif dense and n * m > len(points):
         balance_layout = (n, m)
         objectives = ("jerk", "sections")
+        # Sparse vertex data can leave many possible height changes
+        # between samples. After the two curvature proposals fail,
+        # try the reflected field with the same motion floor and
+        # whole-triangle bound as on a fully sampled net.
+        if triangle_precision is not None:
+            objectives += ("stripes",)
     elif dense and triangle_precision is not None:
         # The stripe step must descend in vertex RMS. It can therefore
         # redistribute curvature even when the fit used the full budget.

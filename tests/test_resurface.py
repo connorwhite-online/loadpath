@@ -2039,6 +2039,33 @@ def test_fairing_uses_section_gradients_on_a_sparse_crown():
     assert b["cvEnergy"] < a["cvEnergy"] and b["rate"] < a["rate"]
 
 
+def test_sparse_stripe_descent_reduces_section_variation_across_the_strip():
+    from loadpath import panelerror, paneltrim
+
+    # Only three measured rails for five transverse spans. The height
+    # and section proposals stall. A stripe step needs a triangle bound.
+    sheet = _tapered_crown(14., 6., cols=31, rows=3)
+    original = paneltrim._fit_region(sheet, .5, (10,), 2., "backoff", .0001, True)
+    _, base, before = original
+    assert paneltrim._fair_region(*original, 10., None)[1] is base
+    _, trial, after = paneltrim._fair_region(*original, 10., .0001)
+    uv = base.sample_uv
+    np.testing.assert_array_equal(trial.sample_uv, uv)
+    assert trial.fit["poles"] == base.fit["poles"]
+    assert trial.fit["rmsDeviation"] < base.fit["rmsDeviation"]
+    args = sheet.vertices, sheet.faces, uv, .00005
+    assert panelerror.triangle_peak(after, *args)["upper"] < panelerror.triangle_peak(before, *args)["upper"]
+    assert paneltrim._preserves_stripes(sheet, uv, base._scattered[1], before, after, bisect=True)
+
+    # Integrate by triangle incidence on the actual trimmed surfaces.
+    for sites in (uv[sheet.faces], uv[sheet.edges].mean(axis=1).reshape(-1, 3, 2)):
+        q = sites.reshape(-1, 2)
+        span = np.digitize(q[:, 1], base.breaks("v")[1:-1])
+        weights = np.repeat(sheet.area_faces / 3, 3)
+        a, b = [np.bincount(span, weights * paneltrim._section_variation(f, q)) for f in (before, after)]
+        assert len(a) == 5 and np.all(b < a)
+
+
 def test_stripe_descent_fairs_a_peak_limited_taper_in_its_own_basis():
     from loadpath import classa, panelerror, paneltrim
 
