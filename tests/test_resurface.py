@@ -1766,6 +1766,35 @@ def test_graph_component_gradients_match_moving_normal_sections():
     np.testing.assert_allclose(np.stack(gradients) @ delta.ravel(), change, rtol=1e-7)
 
 
+def test_cell_section_gradients_follow_occupied_spans_without_repeating_global_peak():
+    from loadpath import fairfit, paneltrim, surfacing
+
+    # Two spans per axis. Leave the top right cell empty and put a
+    # sample on each internal knot, in the cell on its right.
+    uv = np.array([[0., 0.], [.3, .1], [.1, .5], [.3, .8], [.5, .2], [.65, .33]])
+    knots = surfacing._greville(7, 5)
+    h, delta = np.random.default_rng(85).normal(size=(2, 7, 7)) * .025
+
+    def graph(z):
+        net = np.stack(np.broadcast_arrays(knots[:, None], knots, z), axis=2)
+        return surfacing.Surface(net, 5, 5)
+
+    def rows(q, a, b):
+        return paneltrim._quintic_rows(7, 7, q, a, b)
+
+    def measured(z):
+        values = paneltrim._section_variation(graph(z).face(), uv)
+        peaks = values.reshape(3, 2).max(axis=1)
+        return np.delete(peaks, peaks.argmax())
+
+    jet = np.column_stack([rows(uv, *k) @ h.ravel() for k in fairfit._DERIVS])
+    gradients = paneltrim._cell_section_gradients(graph(h), uv, jet, rows)
+    dt = np.cbrt(np.finfo(float).eps)
+    change = (measured(h + dt*delta) - measured(h - dt*delta)) / (2*dt)
+    np.testing.assert_allclose(gradients @ delta.ravel(), change, rtol=1e-7)
+    assert paneltrim._cell_section_gradients(graph(h), uv[:2], jet[:2], rows).shape == (0, h.size)
+
+
 def test_graph_comb_gradients_match_both_iso_curve_measurements():
     from loadpath import classa, fairfit, paneltrim, surfacing
 
@@ -2572,6 +2601,31 @@ def test_stripe_descent_retries_comb_rates_only_after_both_lengths_fail():
     assert accepted.args[3] is before and accepted.args[4] is after
     assert paneltrim._preserves_stripes(*accepted.args, bisect=True)
     assert trial.fit["rmsDeviation"] < base.fit["rmsDeviation"]
+
+
+def test_cell_section_retry_fairs_a_stalled_crown_in_its_original_basis():
+    from unittest.mock import patch
+    from loadpath import classa, paneltrim
+
+    sheet = _tapered_crown(15., 4., cols=25)
+    original = paneltrim._fit_region(sheet, .5, (10,), 2., "backoff", .0001, True)
+    _, base, before = original
+    # Without the local objectives the iso-curve step fails the combs.
+    with patch.object(paneltrim, "_cell_section_gradients", return_value=np.empty((0, 100))) as cells:
+        assert paneltrim._fair_region(*original, 10., .0001)[1] is base
+    assert [len(c.args[1]) for c in cells.call_args_list] == [len(sheet.vertices), len(sheet.edges_unique)]
+
+    _, trial, after = paneltrim._fair_region(*original, 10., .0001)
+    assert trial.fit["fairFraction"] == .5
+    assert trial.poles.shape == base.poles.shape
+    np.testing.assert_array_equal(trial.sample_uv, base.sample_uv)
+    for key in ("maxDeviation", "meanDeviation", "rmsDeviation"):
+        assert trial.fit[key] < base.fit[key]
+    size = classa.part_size(before)
+    a, b = [classa.face_metrics(f, grid=216, size=size)[0] for f in (before, after)]
+    assert b["cvEnergy"] < a["cvEnergy"] and b["rate"] < a["rate"]
+    assert paneltrim._preserves_stripes(sheet, base.sample_uv, base._scattered[1],
+                                       before, after, bisect=True)
 
 
 def test_stripe_descent_targets_the_worst_facet_without_waiving_the_rms_check():

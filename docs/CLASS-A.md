@@ -3663,6 +3663,39 @@ On the eight active cuts left unchanged by `3d23c78a`, median warm
 fairing time rose from 1.698 to 2.154 CPU seconds. Nine of ten
 alternating pairs were slower. This excludes search, fitting and export.
 
+### Local section peaks after a comb rejection
+
+If the iso-curve step also fails the comb comparison, give each occupied
+knot rectangle a separate objective for its largest sampled mean square
+curvature rate over normal sections. Find the peaks at vertices and at
+edge midpoints separately. Keep the original slope metric and all earlier
+objectives. Start from the original poles at half the rejected fraction
+of the new direction's vertex RMS minimum. Both comb grids, reflections
+and the whole-triangle bound still decide acceptance.
+
+Against `bb8108e6`, three of 16 synthetic sheets changed. The tapered
+crowns retained their 10 × 10 or 9 × 9 nets and exact reopened UV trims.
+At grid 216 their comb energies fell 11.80%, 15.21% and 21.89%. Peak
+comb rates fell 3.56%, 6.98% and 0.23%. Both measures fell at grids
+72, 143, 285 and 427 too. All 15 sample groups improved in distance
+and section rate, both RMS and maximum. Of 25,231 sampled sites,
+10,671 moved farther from the source by up to 0.0828 mm.
+
+Over 180 light directions at vertices and triangle centres, reflection
+field RMS fell 5.01–7.08% across the six sweeps. Eight of 1,080
+individual peaks rose by up to 2.03%. The pinned Carrera STEP data
+and rear-quarter zebra image matched exactly. All 163 open faces
+retained A+ individually. Only the separate sewn fixtures tested
+joins, 24 on Carrera windows and eight on synthetic windows.
+
+The same results held after integrating `56533160`. On that base,
+median CPU time for fairing the three changed crowns together rose
+from 0.794 to 1.000 s and for three rejected crowns from 0.719 to
+0.831 s (ten alternating warm pairs). Fairing Carrera cuts 4, 35, 103,
+107, 140, 142 and 146 took 0.796 and 0.814 s. The earlier run
+on `bb8108e6` had those cuts slightly faster, so there is no clear
+Carrera speed change.
+
 ### Reflection descent on bisected spans
 
 The 7 × 7 and 8 × 8 quintic fits have room to bisect each span along

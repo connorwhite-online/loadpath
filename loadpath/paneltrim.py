@@ -48,6 +48,8 @@ Adding midpoint reflection gradients after a multi-span stripe
 rejection is checked on a tapered crown and a reopened Carrera trim.
 Iso-curve gradients after two comb rejections are checked against
 graph derivatives and the combs of reopened Carrera trims.
+Section peaks in individual knot rectangles are checked on a tapered
+sheet and at independent interior sites on reopened STEP sheets.
 Blocked fairing gradients are checked against single-block reductions
 on curved sheets and against a reopened Carrera paint panel.
 Batched light energies, including compiled third-derivative steps,
@@ -1118,6 +1120,22 @@ def _stripe_gradients(jet, weights, rows, count, *, sites=None):
     return _field_gradients(_graph_stripe_energy, jet, weights, rows, count, sites=sites)
 
 
+def _cell_section_gradients(surface, sites, jet, rows):
+    """Gradients of the worst sampled section energy in each occupied knot rectangle."""
+    from . import fairfit, highlight
+
+    cells = np.column_stack([np.searchsorted(surface.breaks(axis)[1:-1], q, side="right")
+                             for axis, q in zip(("u", "v"), sites.T)])
+    order = np.argsort(-_graph_section_variation(jet), kind="stable")
+    _, first = np.unique(cells[order], axis=0, return_index=True)
+    # The whole-trim maximum already has its own objective.
+    active = order[first[first != 0]]
+    if not len(active):
+        return np.empty((0, surface.poles.size // 3))
+    partials = highlight._partials(lambda j: _graph_section_variation(j)[:, None], jet[active])
+    return sum(partials[:, :, i] * rows(sites[active], *k) for i, k in enumerate(fairfit._DERIVS))
+
+
 def _balanced_trim_poles(panel, surface, target, angles, *, sections=False, stripes=False,
                          component_retry=False, retry_facet=None, retry_peaks=None, retry_edges=None,
                          defer_comb=None):
@@ -1136,6 +1154,8 @@ def _balanced_trim_poles(panel, surface, target, angles, *, sections=False, stri
     reflection objectives as well as the vertex objectives.
     defer_comb saves a further solve until the caller has tried
     shortening the component step and checked for a moving peak.
+    If those iso-curve objectives still fail the combs, also seek
+    descent at each occupied knot rectangle's worst normal section.
     The independent geometry checks decide acceptance.
     """
     from . import fairfit, highlight, surfacing as S
@@ -1355,14 +1375,21 @@ def _balanced_trim_poles(panel, surface, target, angles, *, sections=False, stri
         elif defer_comb is not None:
             q, jet = rate_sites[0]
 
-            def comb_goal():
+            def comb_goals():
                 # A graph iso-curve need not be a normal section. Add
                 # each axis's peak and integral on the same vertex
                 # areas as the reflections. Leave both comb grids out.
                 total, peak = _field_gradients(_graph_comb_rates, jet, weights, rows, len(h), sites=q)
-                return proposal(L, np.vstack([extended, total, peak]))
+                combs = np.vstack([extended, total, peak])
+                yield proposal(L, combs)
+                # A lower global peak can hide a rising section on
+                # another span. Keep vertices and midpoints separate.
+                local = [_cell_section_gradients(surface, sites, values, rows)
+                         for sites, values in rate_sites]
+                if any(len(group) for group in local):
+                    yield proposal(L, np.vstack([combs, *local]))
 
-            defer_comb(comb_goal)
+            defer_comb(comb_goals)
 
 
 def _fair_region(panel, surface, face, max_normal_deg, triangle_precision):
@@ -1713,11 +1740,21 @@ def _fair_region(panel, surface, face, max_normal_deg, triangle_precision):
                     elif comb_retry:
                         # Both lengths failed the combs. Restart from
                         # the original net and repeat every check.
-                        goal = comb_retry[0]()
-                        if goal is not None:
-                            result = attempt(balance_layout, True, balance=objective, goal=goal)
+                        fraction = 1.
+                        for goal in comb_retry[0]():
+                            if goal is None:
+                                break
+                            reference.pop("comb_step")
+                            result = attempt(balance_layout, True, balance=objective, goal=goal,
+                                             fraction=fraction)
                             if result is not None:
                                 return result
+                            if "comb_step" not in reference:
+                                break
+                            # Only another comb rejection warrants the
+                            # local objectives. Start the new ray at half
+                            # the rejected fraction of its RMS minimum.
+                            fraction = reference["comb_step"][1] / 2
                 # The peak gradient follows the original worst vertex.
                 # A different vertex can overtake it along the ray.
                 # Halve only while this is the sole rejection, with
