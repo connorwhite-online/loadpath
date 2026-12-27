@@ -3241,6 +3241,23 @@ faces covering 88.68% of the selected paint and glazing. Face 81
 now reads back below 0.5 mm vertex RMS. Face 92 still exceeds that
 value by less than 10⁻¹² mm. Only separate fixtures tested joins.
 
+### Compacting the full-precision STEP export
+
+The STEP writer now reuses one list of entities when merging duplicate
+points and resolving references. At full precision it joins the original
+numeric tokens directly. On the Carrera export from `7f4bf927`, median
+peak process memory for compaction fell from 229.7 to 109.1 MiB across
+three fresh processes per writer. Median CPU time fell from 1.236 to
+0.674 seconds in eight alternating pairs. Including import and validity
+checks, the medians were 6.981 and 6.946 seconds, with enough variation
+to leave the combined speed change inconclusive.
+
+The 17,376,644-byte exports matched apart from the header timestamp.
+All four zebra views and all 163 open faces retained their previous
+results. The 24 Carrera and eight synthetic joins on separate four-patch
+fixtures kept zero relative G2 discrepancy after re-export at all six
+sampling densities.
+
 ### Projecting third derivatives during fairing
 
 The four-direction section check now projects each cubic onto the

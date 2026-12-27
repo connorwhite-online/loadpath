@@ -24,6 +24,9 @@ own under a clock, because some never return.
 
 A mesh with no plan (any STL) exports fully faceted.
 
+Point compaction is checked against the previous writer on the Carrera
+trims and on curved four-patch sheets, including their STEP readback.
+
 Needs OpenCascade's Python bindings (`pip install "loadpath[step]"`, which is
 cadquery-ocp).
 """
@@ -1966,43 +1969,60 @@ def _compact(path, decimals=POINT_DECIMALS):
     import re
 
     with open(path) as fh:
-        text = fh.read()
-    head, sep, rest = text.partition("DATA;")
+        head, sep, rest = fh.read().partition("DATA;")
     data, sep2, tail = rest.partition("ENDSEC;")
     if not sep or not sep2:
         return
+    del rest
     ents = re.split(r"\n(?=#\d+\s*=)", data)
+    del data
     num = re.compile(r"-?\d+\.\d*(?:E[-+]?\d+)?")
-    point = re.compile(r"#(\d+)\s*=\s*CARTESIAN_POINT\('([^']*)',\((.*)\)\)\s*;\s*$", re.DOTALL)
+    point = re.compile(r"(#\d+)\s*=\s*CARTESIAN_POINT\('([^']*)',\((.*)\)\)\s*;\s*$", re.DOTALL)
 
     def short(x):
-        if decimals is None:
-            return x
         t = f"{float(x):.{decimals}f}".rstrip("0")
         return "0." if t in ("-0.", "0.") else t
 
-    first, alias, out = {}, {}, []
-    for e in ents:
+    # Keep the # on each label so it can replace a whole reference.
+    # At full precision only the separators between numbers change.
+    first, alias = {}, {}
+    for i, e in enumerate(ents):
+        if "CARTESIAN_POINT" not in e:
+            continue
         mo = point.match(e.strip())
-        if mo:
-            coords = ",".join(short(x) for x in num.findall(mo.group(3)))
-            key = (mo.group(2), coords)
-            if key in first:
-                alias[mo.group(1)] = first[key]
-                continue
-            first[key] = mo.group(1)
-            out.append(f"#{mo.group(1)} = CARTESIAN_POINT('{mo.group(2)}',({coords}));")
+        if not mo:
+            continue
+        label, name, raw = mo.groups()
+        values = num.findall(raw)
+        coords = ",".join(values if decimals is None else map(short, values))
+        key = (name, coords)
+        if key in first:
+            alias[label] = first[key]
+            ents[i] = None
         else:
-            out.append(e)
+            first[key] = label
+            ents[i] = f"{label} = CARTESIAN_POINT('{name}',({coords}));"
+    del first
     if alias:
-        ref = re.compile(r"#(\d+)")
-        body = []
-        for e in out:
-            lhs, eq, rhs = e.partition("=")
-            body.append(lhs + eq + ref.sub(lambda m: "#" + alias.get(m.group(1), m.group(1)), rhs) if eq else e)
-        out = body
+        ref = re.compile(r"#\d+")
+
+        def resolve(match):
+            label = match[0]
+            return alias.get(label, label)
+
+        # A curve can precede its poles. Resolve only right-hand sides
+        # and reuse the entity list instead of copying the whole model.
+        for i, e in enumerate(ents):
+            if e is None:
+                continue
+            lhs, _, rhs = e.partition("=")
+            if "#" in rhs:
+                ents[i] = lhs + "=" + ref.sub(resolve, rhs)
+    body = "\n".join(e.strip("\n") for e in ents if e is not None)
     with open(path, "w") as fh:
-        fh.write(head + sep + "\n".join(x.strip("\n") for x in out) + "\n" + sep2 + tail)
+        fh.write(head + sep)
+        fh.write(body)
+        fh.write("\n" + sep2 + tail)
 
 
 def read_step(path):

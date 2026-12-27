@@ -259,6 +259,37 @@ def test_smooth_step_keeps_sealed_voids():
         assert BRepCheck_Analyzer(back).IsValid() and abs(_volume(back) / m.volume - 1) < 0.002, _volume(back)
 
 
+def test_compact_resolves_complete_point_labels_in_both_directions():
+    from loadpath.step import _compact
+
+    # The polyline precedes its points. #2 is an exact duplicate, #20
+    # only coincides after rounding, and the named point stays distinct.
+    header = "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('#2'),'2;1');\nENDSEC;\nDATA;\n"
+    tail = "\nENDSEC;\nEND-ISO-10303-21;\n"
+    raw = """#1 = POLYLINE('',(#2,#20,#4));
+#3 = CARTESIAN_POINT('',(1.25,2.E-07,
+    -0.));
+#2 = CARTESIAN_POINT('',(1.25,2.E-07,-0.));
+#20 = CARTESIAN_POINT('',(1.25,0.,0.));
+#4 = CARTESIAN_POINT('rim',(1.25,0.,0.));
+#5 = POLYLINE('',(#4,#20,#2));"""
+    exact = """#1 = POLYLINE('',(#3,#20,#4));
+#3 = CARTESIAN_POINT('',(1.25,2.E-07,-0.));
+#20 = CARTESIAN_POINT('',(1.25,0.,0.));
+#4 = CARTESIAN_POINT('rim',(1.25,0.,0.));
+#5 = POLYLINE('',(#4,#20,#3));"""
+    rounded = """#1 = POLYLINE('',(#3,#3,#4));
+#3 = CARTESIAN_POINT('',(1.25,0.,0.));
+#4 = CARTESIAN_POINT('rim',(1.25,0.,0.));
+#5 = POLYLINE('',(#4,#3,#3));"""
+    with tempfile.TemporaryDirectory() as td:
+        path = Path(td) / "poles.step"
+        for decimals, expected in [(None, exact), (5, rounded)]:
+            path.write_text(header + raw + tail)
+            _compact(path, decimals)
+            assert path.read_text() == header + expected + tail
+
+
 def test_write_step_keeps_points_unrounded_when_rounding_breaks_the_part():
     """Points are rounded to 10 nm in the file; a part with features finer
     than that (a 4 nm thick box here; a few-nm edge where facets meet a
@@ -599,6 +630,7 @@ TESTS = [test_plan_splits_at_hard_booleans_with_shapes, test_sharp_bore_is_exact
          test_study_part_exports_exact_interfaces, test_run_field_reports_edges_and_writes_step,
          test_collapse_keeps_holes, test_step_smooth_patches,
          test_smooth_step_keeps_the_bore_exact, test_smooth_step_keeps_sealed_voids,
+         test_compact_resolves_complete_point_labels_in_both_directions,
          test_write_step_keeps_points_unrounded_when_rounding_breaks_the_part,
          test_step_keeps_a_gyroid_cores_tunnels, test_flip_needles_removes_zero_area_faces,
          test_step_of_a_part_with_meshed_pads_is_one_valid_solid_with_exact_holes,
