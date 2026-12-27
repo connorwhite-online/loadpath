@@ -139,6 +139,53 @@ def test_zebra_scan_frames_share_rays_and_shade_only_requested_lights():
     assert not np.any(first) and not np.shares_memory(rest[0], rest[-1])
 
 
+def test_zebra_scan_samples_match_selected_full_resolution_pixels():
+    from unittest.mock import patch
+    from loadpath import surfacing
+
+    u, v = np.mgrid[:3, :2]
+    panel = _Panel(np.stack((u, v, 3*u*v), axis=2), 2, 1,
+                   weights=[[1., 1.], [2., 2.], [3., 3.]])
+    w, h, angles = 9, 7, [31., 90., 31.]
+    for k in (1, 2, 3):
+        for pattern in ("grid", "rotated"):
+            n = k if pattern == "grid" else k*k
+            high = np.array(Q.zebra_scan(panel, n*w, n*h, angles, 10.5))
+            blocks = high.reshape(len(angles), h, n, w, n).transpose(0, 1, 3, 2, 4)
+            # Index in screen order, where rows go down.
+            y, x = np.divmod(np.arange(k*k), k)
+            if pattern == "rotated":
+                x, y = x*k + y, y*k + (k-1-x)
+            samples = blocks[..., y, x]
+            expected = (samples.sum(axis=-1) + k*k//2) // (k*k)
+            opts = dict(supersample=np.int64(k), sample_pattern=pattern)
+            # Include a one-column tail. Every light shares the same k²
+            # rays per pixel, including in the rotated case.
+            with patch.object(surfacing, "_BASIS_CACHE_MAX_ENTRY", 4*3*h*8), \
+                    patch.object(Q, "_scan_rays", wraps=Q._scan_rays) as rays:
+                batch = Q.zebra_scan(panel, w, h, angles, 10.5, **opts)
+                frames = list(Q.zebra_scan_frames(panel, w, h, angles, 10.5, **opts))
+                assert sum(call.args[0].size//3 for call in rays.call_args_list) == 2*k*k*w*h
+            for images in (batch, frames):
+                assert all(a.dtype == np.uint8 and a.flags.c_contiguous for a in images)
+                np.testing.assert_array_equal(images, expected)
+                assert not np.shares_memory(images[0], images[-1])
+
+
+def test_zebra_scan_wide_sums_and_invalid_sampling():
+    # A tilted plane reflects into a bright stripe. At 17² samples
+    # the byte sum exceeds uint16 even before rounding.
+    panel = _Panel([[[x, y, -y/3] for y in (0., 1.)] for x in (0., 1.)], 1, 1)
+    image, = Q.zebra_scan(panel, 2, 1, [0.], 2, supersample=17)
+    assert np.all(image == 239)
+    for scan in (Q.zebra_scan, Q.zebra_scan_frames):
+        with np.testing.assert_raises_regex(ValueError, "sample_pattern"):
+            scan(panel, 2, 1, [0.], sample_pattern="unknown")
+        for bad in (0, -1, True, np.bool_(False), 1.5):
+            with np.testing.assert_raises_regex(ValueError, "supersample"):
+                scan(panel, 2, 1, [0.], supersample=bad)
+
+
 def test_zebra_scan_preserves_camera_rays_and_gray_transitions():
     cam = Camera(direction="top")
     u, v = np.mgrid[:3, :2]
@@ -168,6 +215,29 @@ def test_zebra_scan_preserves_camera_rays_and_gray_transitions():
     np.testing.assert_array_equal(image, gray.reshape(-1, 3).T[::-1])
 
 
+def test_zebra_scan_lookup_keeps_quantization_across_turns():
+    from unittest.mock import patch
+
+    # Both flanks of every byte transition, including negative turns
+    # and phases just inside the signed index range.
+    edge = np.arcsin(np.arctanh((np.arange(41., 240.)-140)/100)/6)
+    turns = np.array([-32767, -90, -1, 0, 1, 90, 32766])
+    edges = (np.r_[edge, np.pi-edge] + 2*np.pi*turns[:, None]).ravel()
+    phase = np.r_[np.linspace(-180*np.pi, 180*np.pi, Q._STRIPE_BINS),
+                  edges, np.nextafter(edges, -np.inf), np.nextafter(edges, np.inf)]
+    expected = (140 + 100*np.tanh(6*np.sin(phase))).astype(np.uint8)
+    with patch.object(Q, "_stripe_table", wraps=Q._stripe_table) as table:
+        np.testing.assert_array_equal(Q._scan_gray(phase.copy()), expected)
+        assert table.called
+
+    # A complete strip can fall on transitions. Large finite phases
+    # must never be narrowed to a signed integer before wrapping.
+    for p in (np.resize(edges, phase.size), phase*1e8):
+        with np.errstate(invalid="raise"):
+            actual = Q._scan_gray(p.copy())
+        np.testing.assert_array_equal(actual, (140 + 100*np.tanh(6*np.sin(p))).astype(np.uint8))
+
+
 def test_zebra_scan_frames_reject_a_singular_final_strip():
     from unittest.mock import patch
     from loadpath import surfacing
@@ -177,6 +247,10 @@ def test_zebra_scan_frames_reject_a_singular_final_strip():
     with patch.object(surfacing, "_BASIS_CACHE_MAX_ENTRY", 3*8):
         with np.testing.assert_raises_regex(ValueError, "undefined surface normal"):
             Q.zebra_scan_frames(panel, 4, 1, [0., 90.])
+    # The centre ray is regular, but a rotated subgrid hits 7/8.
+    for scan in (Q.zebra_scan, Q.zebra_scan_frames):
+        with np.testing.assert_raises_regex(ValueError, "undefined surface normal"):
+            scan(panel, 1, 1, [0.], supersample=2, sample_pattern="rotated")
 
 
 def test_zebra_scan_flat_mirror_at_a_distant_origin():

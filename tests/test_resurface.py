@@ -1174,6 +1174,10 @@ def test_panel_comb_crosses_a_diagonal_box_only_on_clear_intervals():
             probes = query.call_args.args[1]
             near = np.abs(uv.sum(axis=1) - 1.) <= classa._UV_TOL
             np.testing.assert_array_equal(probes[np.abs(probes.sum(axis=1) - 1.) <= classa._UV_TOL], uv[near])
+            # Every later exterior run connects to its predecessor at
+            # v=1, even if both intervals into its first point hit the
+            # hypotenuse. Only the first exterior run needs a probe.
+            assert np.count_nonzero(probes.sum(axis=1) > 1. + classa._UV_TOL) == 1
             assert len(probes) < len(uv)
             np.testing.assert_array_equal(actual, expected)
 
@@ -2176,6 +2180,29 @@ def test_stripe_descent_retries_from_the_original_after_a_reflection_failure():
     np.testing.assert_array_equal(trial.sample_uv, base.sample_uv)
 
 
+def test_stripe_descent_shortens_a_step_when_the_worst_reflection_moves():
+    from unittest.mock import patch
+    from loadpath import paneltrim
+
+    sheet = _tapered_crown(15., 2.)
+    original = paneltrim._fit_region(sheet, .5, (10,), 2., "backoff", .0001, True)
+    _, base, before = original
+    with patch.object(paneltrim, "_preserves_stripes", wraps=paneltrim._preserves_stripes) as check:
+        _, trial, after = paneltrim._fair_region(*original, 10., .0001)
+    assert trial is not base and trial.fit["fairFraction"] == .5
+    # The full step passes both combs but moves one light's peak to a
+    # worse vertex. The half step must pass against the original trim.
+    full, half = [c for c in check.call_args_list if c.kwargs["bisect"]]
+    assert full.kwargs["moved_peaks"] == [157.5]
+    assert full.args[3] is half.args[3] is before and half.args[4] is after
+    assert paneltrim._fairer_trim(before, full.args[4])
+    assert not paneltrim._preserves_stripes(*full.args, bisect=True)
+    assert paneltrim._fairer_trim(before, after)
+    assert paneltrim._preserves_stripes(*half.args, bisect=True)
+    assert trial.fit["rmsDeviation"] < base.fit["rmsDeviation"]
+    np.testing.assert_array_equal(trial.sample_uv, base.sample_uv)
+
+
 def test_stripe_descent_keeps_a_curved_strip_if_a_reflection_worsens():
     from unittest.mock import patch
     from loadpath import paneltrim
@@ -2880,6 +2907,17 @@ def test_panel_polish_corrects_a_short_return_after_a_dense_repair():
         axes = (np.linspace(0, 1, n),)*2
         assert highlight._regular_span_combs(before, axes, reverse=True) == (n != 29)
         assert highlight._regular_span_combs(after, axes, reverse=True)
+
+    # At the last of 256 independent cell centres the return leg
+    # from station 14 to 22 can still confirm a reversal between the
+    # repair sections, even when the total turn count passes.
+    def return_angle(ev):
+        across = np.array([0., 1. - .5/256, 1.])
+        _, _, combs = classa._screen_grid(ev, across, np.linspace(0., 1., 29), combs_only=True)
+        speed, k = (field.reshape(3, 29)[1, ::-1] for field in combs[1])
+        return abs(k[14] - k[22]) * speed[14:22].sum() / 28
+
+    assert return_angle(after) < np.deg2rad(classa.KINK_DEG) < return_angle(before)
 
     old, new = [sf.Surface.from_geom(BRep_Tool.Surface_s(f)) for f in (repaired, face)]
     a, b = [surf.poles[:, :, 2].ravel() for surf in (old, new)]

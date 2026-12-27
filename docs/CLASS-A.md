@@ -2231,10 +2231,14 @@ and the same STEP data. The unpaired builds took 254.08 vs 306.66
 CPU seconds, so the measurements establish no whole-build speedup.
 
 During fitting, the straight trim segments are already known in the
-unit UV square. For each station, check the intervals from its two
-predecessors along U and V. A clear interval lets the station inherit
-the previous answer. Query OpenCascade if neither interval is clear.
-Even a hole entirely between two stations can block an interval.
+unit UV square. At each U, group consecutive V stations linked by
+clear intervals. Even a hole entirely between stations can break a
+run. A diagonal edge can block both intervals into the first station
+while a later station connects to the previous row along U. The whole
+run can then share that station's classification. With no such link,
+query OpenCascade at the first station. Isolated stations always get
+their own query. This uses one temporary integer index per station
+and a list of query sites, rebuilt for each grid.
 
 Test each interval against the segment box and the signed distances
 to the segment's line. If both endpoints lie strictly on the same
@@ -2870,6 +2874,39 @@ in eight alternating warm pairs. Fairing all 163 fixed cuts took
 16.20 vs 15.22 seconds in four pairs. The overall difference varied
 in sign. These medians exclude search and export.
 
+The reflection gradient follows the original worst vertex. A different
+vertex can overtake it even when RMS falls for all eight lights. If
+this is the only failure on the final stripe direction, halve the
+tested motion from the original net. Repeat only while every higher
+peak has moved and all other checks pass. The same motion floor,
+triangle bound, combs and eight lights still apply at each step.
+
+Against `ea2c86d6`, the Carrera rear deck and wheel arch (STEP faces
+58 and 109) passed at 1/16 and 1/32 of their respective directions.
+These were the only changed nets (98 → 100 fairings). After STEP
+readback both reduced comb energy and peak curvature rate on all five
+grids from 72 to 427. At 427 the rates fell 1.51% and 0.32%. Triangle
+bounds fell 1.4187 → 1.4156 and 1.4386 → 1.4352 mm. Of 21,000 interior
+samples, 9,112 moved farther by up to 0.0056 mm. The arch's p99 normal
+error rose 7.907 → 7.915°.
+
+In the principal view, interior stripe peaks fell at all 180 angles
+on both faces. The sweep maxima fell 1.59% and 0.33%. With tilts
+included, 28 of 30 sweep maxima fell. The other two rose up to 0.73%
+on the arch, with a 3.07% rise at one light. On 32 synthetic sheets,
+fairings rose from 15 to 19 and all retained A+ individually. The two
+locally lifted strips gained up to 0.011 mm in peak centre error.
+On a curved strip the vertex stripe peak at 151° rose 14.40%.
+
+All 163 open faces retained A+ individually over 88.68% of the seven
+selected nodes. Two unchanged faces exceed 0.5 mm vertex RMS by less
+than 0.000000000001 mm after STEP rounding. Only the separate fixtures
+tested joins (24 Carrera and eight synthetic, all A+). Median CPU time
+for the two changed cuts rose 0.569 → 0.829 seconds in eight alternating
+warm pairs. All 163 fixed cuts took 14.12 vs 14.08 seconds in four
+pairs, with differences in both directions. These times exclude search
+and export.
+
 ### Curvature checks on trimmed faces
 
 On regular spline grids, both combs now share one pass over the
@@ -2897,6 +2934,24 @@ on one logical CPU, alternating order by cut and pass). The two full
 searches including STEP export and readback took 341.89 vs 372.18 CPU
 seconds on different cores under variable load. The STEP data sections
 and all three zebra views matched exactly.
+
+Against `2a942232`, sharing a query across a clear V run reduced
+OpenCascade probes from 413,388 to 166,263 over 6,422 Carrera grids,
+including rejected trials and 206 pointwise fallbacks. All 39,543,673
+stations matched fresh pointwise classification. Separately, on the
+163 reopened STEP faces, probes fell from 102,681 to 76,321 with
+4,412,899 identical decisions. The STEP geometry and four zebra views
+were unchanged. The 163 open faces have no graded joins between them.
+
+With the height solver from `1bed8d2b`, screening the 163 fixed cuts
+at grids 12, 36, 72 and 143 took 1.963 vs 1.737 CPU seconds (medians
+of four warm pairs on one logical CPU, alternating by cut and pass).
+Within fairing, straight trim classification fell from 1.018 to 0.674
+CPU seconds. Total fairing took 16.491 vs 16.349 with one pair slower.
+Single full builds went in opposite directions under varying load
+(90.14 vs 87.04 CPU seconds on the original base and 90.52 vs 110.93
+with the updated solver). This establishes a screening improvement
+only.
 
 For open combs on regular trimmed splines, batch the walks between gaps.
 Keep the first stretch with the most turns and count inflections on
@@ -3730,10 +3785,18 @@ For perspective or overlapping patches use `zebra_surfaces` with a camera.
 
 For a long rotation, iterate over
 `surfacequality.zebra_scan_frames(surface, width, height, range(141), stripes=90)`.
-It caches three float64 ray components per pixel and shades each complete
+It caches three float64 ray components per sample and shades each complete
 grayscale frame on demand. Resize or encode each frame as it arrives to
 keep memory use down. For a few angles, `zebra_scan` uses less memory
 because it only keeps a strip of rays alongside the output images.
+
+For dense stripes on a small preview, pass `supersample=2` and
+`sample_pattern="rotated"` to either scan function. This evaluates four
+spline normals per pixel at four distinct horizontal and vertical positions.
+The regular `"grid"` pattern uses two positions on each axis. Each ray
+is shaded separately before averaging the four grayscale bytes and
+rounding half up. A factor of k costs k² rays per pixel, including in
+the frame cache. The default still samples each pixel centre once.
 
 For perspective views or overlapping patches, use
 [`zebra_sweep`](FREEFORM.md#porsche-911-carrera-4s-zebra-comparison)
@@ -3741,7 +3804,7 @@ with a fixed camera. Pass `axes` as a sequence of world-space directions
 to share the visibility pass and reflected rays. Each direction gets a
 full phase cycle, or one still with `frames=1`.
 
-The scan renderer evaluates both tangents at pixel centres in strips
+The scan renderer evaluates both tangents at sample sites in strips
 and shares the reflected rays across lights. The benchmark downsamples
 each complete image so the filter crosses strip boundaries. Comparing
 with `de9b024` on the bounded command with `--refine 1`, all 30,120,000

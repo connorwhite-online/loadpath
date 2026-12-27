@@ -29,6 +29,8 @@ and the reopened disjoint Carrera panels. Retrying after a reflection
 failure is checked on curved sheets and a reopened Carrera trim.
 Bisecting the last step after a comb rejection is checked on tapered
 sheets and against the reopened Carrera curvature combs.
+Backtracking after a reflection peak moves to another vertex is
+checked on curved strips and reopened Carrera trims.
 Batched light energies and their
 complex steps are checked against separate lights on sloped graphs
 and the dense Carrera retries. Shorter
@@ -824,11 +826,13 @@ def _front_reflections(evaluator, uv, view):
     return np.all(np.abs(normals @ view) > np.linalg.norm(np.cross(normals, view), axis=1))
 
 
-def _preserves_stripes(panel, uv, axes, face, trial, *, bisect=False):
+def _preserves_stripes(panel, uv, axes, face, trial, *, bisect=False, moved_peaks=None):
     """Compare reflection variation along the principal axes and both diagonals.
 
     Integrate the vertex samples over source triangles. Keep triangle
     centres and interior light sweeps separate for independent checks.
+    Report the failing lights only when all RMS checks pass and every
+    higher peak occurs at a different vertex from its original peak.
     """
     from . import classa, fairfit, stripefield
 
@@ -842,11 +846,21 @@ def _preserves_stripes(panel, uv, axes, face, trial, *, bisect=False):
         d = classa._face_eval(f).derivs(uv, order=3)
         jets = np.stack([d[k] for k in fairfit._DERIVS], axis=1)
         tensor, _, frame = fairfit._Exact.tensor(jets, frame=True)
-        return field._per_light(tensor, frame, lambda g, h, m: stripefield._metrics(area, g, h, m))
+        sites = uv if moved_peaks is not None else None
+        return field._per_light(tensor, frame, lambda g, h, m: stripefield._metrics(area, g, h, m, sites))
 
-    return all(a["excludedArea"] == b["excludedArea"] == 0 and
-               b["fieldRms"] <= a["fieldRms"] and b["fieldPeak"] <= a["fieldPeak"]
-               for a, b in zip(measure(face), measure(trial), strict=True))
+    peaks = []
+    for angle, a, b in zip(angles, measure(face), measure(trial), strict=True):
+        if not (a["excludedArea"] == b["excludedArea"] == 0 and b["fieldRms"] <= a["fieldRms"]):
+            return False
+        if not b["fieldPeak"] <= a["fieldPeak"]:
+            if moved_peaks is None or a["fieldPeakUV"] == b["fieldPeakUV"]:
+                return False
+            peaks.append(angle)
+    if peaks:
+        moved_peaks.extend(peaks)
+        return False
+    return True
 
 
 def _quintic_rows(nu, nv, q, du, dv):
@@ -1347,12 +1361,15 @@ def _fair_region(panel, surface, face, max_normal_deg, triangle_precision):
         bisect = single or balance in ("sections", "stripes")
         regular = _regular_trim(trim, nested_comb=True, loops=loops)
         fairer = regular and _fairer_trim(face, trim, reference)
+        moved_peaks = [] if balance == "stripes" else None
         if not fairer or (check_stripes and not _preserves_stripes(
-                panel, uv, target._scattered[1], face, trim, bisect=bisect)):
+                panel, uv, target._scattered[1], face, trim, bisect=bisect, moved_peaks=moved_peaks)):
             if balance == "stripes":
                 reference["retry_stripes"] = True
                 if regular and not fairer:
                     reference["comb_step"] = goal, fraction
+                elif moved_peaks:
+                    reference["peak_step"] = goal, fraction
             return None
 
         trial.fit = dict(fit, poles=list(poles.shape[:2]), rmsDeviation=error, meanDeviation=float(d.mean()),
@@ -1412,6 +1429,7 @@ def _fair_region(panel, surface, face, max_normal_deg, triangle_precision):
                                               component_retry=True)
                 for goal in goals:
                     reference.pop("comb_step", None)
+                    reference.pop("peak_step", None)
                     result = attempt(balance_layout, True, balance=objective, goal=goal)
                     if result is not None:
                         return result
@@ -1426,6 +1444,16 @@ def _fair_region(panel, surface, face, max_normal_deg, triangle_precision):
                     result = attempt(balance_layout, True, balance=objective, goal=goal, fraction=fraction/2)
                     if result is not None:
                         return result
+                else:
+                    # The peak gradient follows the original worst vertex.
+                    # A different vertex can overtake it along the ray.
+                    # Halve only while this is the sole rejection, with
+                    # the same motion floor and all checks from the start.
+                    while "peak_step" in reference:
+                        goal, fraction = reference.pop("peak_step")
+                        result = attempt(balance_layout, True, balance=objective, goal=goal, fraction=fraction/2)
+                        if result is not None:
+                            return result
             except ValueError:
                 continue
     return original
@@ -1714,7 +1742,9 @@ def fit_panel_regions(mesh, min_area, rms_tolerance, *, crease_deg=10., trim_spu
     If the combs reject that step, retry with a penalty on slope
     changes between vertices. If the combs reject both steps, target
     the curvature-rate components separately too. Check midpoint
-    distances and eight strip lights on every step.
+    distances and eight strip lights on every step. If the last
+    direction fails only at new reflection peaks, halve the motion
+    while those peaks remain the only failures.
     Direct refits, trisections and guided retries preserve mean deviation and
     peak and RMS normal agreement, as well as area-weighted vertex
     section variation. For single spans, try bisection only if every
