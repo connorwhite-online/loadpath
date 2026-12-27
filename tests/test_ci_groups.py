@@ -3,11 +3,13 @@ Every test file runs somewhere in CI. The tests job (.github/workflows/
 tests.yml) runs the files its matrix groups list, so a file left out of
 every group is never run, and on 2026-11-12 57 were, three of them red for
 days. This holds every tests/ file to a place in the workflows, and every
-file a group runs as plain Python (`files:`) to having a __main__ (one
-without runs no test and passes).
+test in it to being found there: run by pytest, not by the file's own list
+of tests (on 2026-12-27 those lists left out 101), and not replaced by a
+later test of the same name.
 
 Run: `python3 tests/test_ci_groups.py` (a second).
 """
+import ast
 import re
 import sys
 from pathlib import Path
@@ -44,11 +46,24 @@ def test_every_test_file_is_in_a_ci_group():
     assert not gone, f"the workflows name test files that do not exist: {gone}"
 
 
-def test_plain_python_files_run_their_tests():
-    listed = _listed()
-    silent = sorted(f for f, where in listed.items() if any(k == "files" for _, k in where)
-                    and "__main__" not in (ROOT / "tests" / f).read_text())
-    assert not silent, f"run as `python FILE` but have no __main__, so no test runs: {silent} (list under pytest:)"
+def _tests(path):
+    """The names of a file's top-level test functions, in order, repeats kept."""
+    return [n.name for n in ast.parse(path.read_text()).body
+            if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name.startswith("test_")]
+
+
+def test_every_test_in_a_file_is_run():
+    # `python tests/X.py`, or the groups' loop over $FILES without pytest, runs what X's own list names
+    own = []
+    for wf in sorted(WORKFLOWS.glob("*.yml")):
+        for line in wf.read_text().splitlines():
+            m = re.search(r"python3? +[\"']?(tests/(\w+\.py)|\$f\b)", line)
+            if m and not line.lstrip().startswith("#") and (m.group(2) is None or _tests(ROOT / m.group(1))):
+                own.append(f"{wf.name}: {line.strip()}")
+    assert not own, f"runs only the tests a file lists itself (use python -m pytest FILE): {own}"
+    twice = {p.name: sorted({t for t in ts if ts.count(t) > 1})
+             for p in (ROOT / "tests").glob("*.py") if len(set(ts := _tests(p))) < len(ts)}
+    assert not twice, f"two tests of one name, so the first never runs: {twice}"
 
 
 def test_a_file_runs_in_one_group_only():
@@ -56,7 +71,7 @@ def test_a_file_runs_in_one_group_only():
     assert not twice, f"listed in more than one group: {twice}"
 
 
-TESTS = [test_every_test_file_is_in_a_ci_group, test_plain_python_files_run_their_tests,
+TESTS = [test_every_test_file_is_in_a_ci_group, test_every_test_in_a_file_is_run,
          test_a_file_runs_in_one_group_only]
 
 
