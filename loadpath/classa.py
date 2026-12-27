@@ -178,6 +178,8 @@ The joint position and tangent pass is checked against the higher-order
 recurrence for unequal degrees, both sides of a crease and visible Carrera rays.
 The coordinate sums for curvature and its rate are checked against separate
 homogeneous components and the original sums on six reopened Carrera panels.
+Paired u contractions are checked against separate rows on rational and
+polynomial splines, and against the 163 reopened Carrera trims.
 Sharing geometry across grades is checked against separate evaluations
 on reopened Carrera panels and a join that fails only at finer spacing.
 Batching stripe directions is checked against a dense sweep, analytic
@@ -290,8 +292,8 @@ def _fill_basis_rows(knots, p, sites, W, rows):
 def _contract_u(A, U, i, j, a, X, degrees, dX):
     p, q = _PANEL_DEGREES if degrees is None else degrees
     # Allow fused multiply-add as in the dense U @ A contraction.
-    # For first-order probes also accumulate the u tangent from
-    # the same controls. Keep each sum in its original pole order.
+    # Accumulate two consecutive derivative orders from the same
+    # controls when both are needed. Keep each sum in pole order.
     rational = A.shape[2] == 4
     for l in range(q + 1):
         x = y = z = w = 0.
@@ -305,7 +307,7 @@ def _contract_u(A, U, i, j, a, X, degrees, dX):
             if rational:
                 w += t * A[i+m, j+l, 3]
             if dX is not None:
-                dt = U[1, m]
+                dt = U[a+1, m]
                 dx += dt * px
                 dy += dt * py
                 dz += dt * pz
@@ -331,56 +333,70 @@ def _paired_derivatives(A, tu, tv, u, v, order):
     U = np.zeros((order + 1, p + 1))
     V = np.zeros((order + 1, q + 1))
     X = np.empty((q + 1, c))
+    Y = np.empty_like(X) if order else X
     out = np.empty(((order + 1)*(order + 2)//2, len(u), c))
     # Numba specializes on argument types. Pass None for quintic panels
     # so both contractions have constant loop bounds. All other degree
     # pairs share the same tuple type.
     degrees = None if (p, q) == _PANEL_DEGREES else (p, q)
-    # Keep the first-order specialization for quintic panels. Pass
-    # a second row for every generic degree pair so changing derivative
-    # order doesn't require compiling a second generic kernel.
-    dX = np.empty_like(X) if order == 1 or degrees is not None else None
-    _fill_paired(A, tu, tv, u, v, U, V, X, out, degrees, dX)
+    # Specialize the quintic position/tangent pass as well. Other
+    # orders share a kernel, including the position-only case where
+    # the second workspace is never read or written.
+    _fill_paired(A, tu, tv, u, v, U, V, X, Y, out, degrees,
+                 None if degrees is None and order == 1 else order)
     return out
 
 
 @njit(cache=True, error_model="numpy")
-def _fill_paired(A, tu, tv, u, v, U, V, X, out, degrees, dX):
+def _fill_paired(A, tu, tv, u, v, U, V, X, Y, out, degrees, order):
     p, q = _PANEL_DEGREES if degrees is None else degrees
-    order = 1 if degrees is None and dX is not None else U.shape[0] - 1
+    if order is None:
+        order = 1
     c = A.shape[2]
     for n in range(len(u)):
         i = _span_derivatives(tu, p, u[n], U, order)
         j = _span_derivatives(tv, q, v[n], V, order)
-        if dX is not None and order == 1:
-            _contract_u(A, U, i, j, 0, X, degrees, dX)
+        if order == 1:
+            _contract_u(A, U, i, j, 0, X, degrees, Y)
             # Combine both u rows in one pass along v, keeping each
             # sum in pole order, including the weight of a rational net.
             for k in range(c):
                 pos = du = dv = 0.
                 for l in range(q + 1):
                     pos += V[0, l] * X[l, k]
-                    du += V[0, l] * dX[l, k]
+                    du += V[0, l] * Y[l, k]
                     dv += V[1, l] * X[l, k]
                 out[0, n, k], out[1, n, k], out[2, n, k] = pos, du, dv
             continue
-        for a in range(order + 1):
-            _contract_u(A, U, i, j, a, X, degrees, None)
-            for b in range(order - a + 1):
-                row = (a+b)*(a+b+1)//2 + b  # _DERIV order
-                # Read each v basis value once for all coordinates. Keep
-                # the original summation order for each, including weight.
-                x = y = z = w = 0.
-                for l in range(q + 1):
-                    t = V[b, l]
-                    x += t * X[l, 0]
-                    y += t * X[l, 1]
-                    z += t * X[l, 2]
-                    if c == 4:
-                        w += t * X[l, 3]
-                out[row, n, 0], out[row, n, 1], out[row, n, 2] = x, y, z
-                if c == 4:
-                    out[row, n, 3] = w
+        # Pair rows 0 and 1, then 2 and 3. An unpaired last row
+        # needs only X. Each row still has its own v derivatives.
+        for a in range(0, order + 1, 2):
+            if a == order:
+                _contract_u(A, U, i, j, a, X, degrees, None)
+            else:
+                _contract_u(A, U, i, j, a, X, degrees, Y)
+            _contract_v(V, X, out, n, a, order, q, c)
+            if a < order:
+                _contract_v(V, Y, out, n, a+1, order, q, c)
+
+
+@njit(cache=True, inline="always")
+def _contract_v(V, X, out, n, a, order, q, c):
+    for b in range(order - a + 1):
+        row = (a+b)*(a+b+1)//2 + b  # _DERIV order
+        # Read each v basis value once for all coordinates. Keep
+        # the original summation order for each, including weight.
+        x = y = z = w = 0.
+        for l in range(q + 1):
+            t = V[b, l]
+            x += t * X[l, 0]
+            y += t * X[l, 1]
+            z += t * X[l, 2]
+            if c == 4:
+                w += t * X[l, 3]
+        out[row, n, 0], out[row, n, 1], out[row, n, 2] = x, y, z
+        if c == 4:
+            out[row, n, 3] = w
 
 
 class _BSplineFace:

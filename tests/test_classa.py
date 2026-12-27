@@ -1023,9 +1023,36 @@ def test_paired_spline_keeps_each_homogeneous_sum_in_pole_order():
                 np.testing.assert_array_equal(raw[r, n], expected)
 
 
+def test_paired_curvature_rows_match_individual_contractions():
+    # Check the paired second and third u rows before rational division.
+    # At order two the last row must also work without a partner.
+    rng = np.random.default_rng(536)
+    tu = np.r_[[0.]*6, .2, [.5]*5, [1.]*6]
+    tv = np.r_[[0.]*6, .25, .8, [1.]*6]
+    u = np.array([0., .17, np.nextafter(.5, 0.), .5, .72, 1.])
+    v = np.array([1., .8, .32, .25, .13, 0.])
+    for channels in (3, 4):
+        net = rng.normal(size=(12, 8, channels))
+        if channels == 4:
+            net[:, :, 3] = rng.uniform(.5, 2., net.shape[:2])
+        expected = np.zeros((len(C._DERIV), len(u), channels))
+        U, V = np.empty((2, 4, 6))
+        X = np.empty((6, channels))
+        for n in range(len(u)):
+            i = C._span_derivatives(tu, 5, u[n], U)
+            j = C._span_derivatives(tv, 5, v[n], V)
+            for r, (a, b) in enumerate(C._DERIV):
+                C._contract_u(net, U, i, j, a, X, None, None)
+                for l in range(6):
+                    expected[r, n] += V[b, l] * X[l]
+        for order in (2, 3):
+            result = C._paired_derivatives(net, tu, tv, u, v, order)
+            np.testing.assert_array_equal(result, expected[:len(result)])
+
+
 def test_paired_quintic_tangents_match_higher_order_on_both_sides_of_a_crease():
     # The first-order pass accumulates position and u tangent together.
-    # The third-order pass reads the net separately for each u derivative.
+    # The third-order pass sums each v derivative separately.
     rng = np.random.default_rng(63)
     knots = np.r_[[0.]*6, [.5]*5, [1.]*6]
     sites = np.array([0., np.nextafter(.5, 0.), .5, 1., .73, .11])
@@ -1869,6 +1896,7 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_paired_rows_survive_pole_changes_but_not_changes_of_site_or_side,
          test_paired_spline_derivatives_match_dense_at_knots_and_periodic_seams,
          test_paired_spline_keeps_each_homogeneous_sum_in_pole_order,
+         test_paired_curvature_rows_match_individual_contractions,
          test_paired_quintic_tangents_match_higher_order_on_both_sides_of_a_crease,
          test_paired_tangents_keep_both_rows_on_unequal_spans_and_degrees,
          test_zebra_spline_evaluator_wraps_rational_poles,

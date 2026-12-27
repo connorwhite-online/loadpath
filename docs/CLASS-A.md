@@ -3474,6 +3474,49 @@ fairings passed. All 163 open faces retained A+ individually, with
 zero graded joins. The separate windows retained A+ on 24 Carrera
 and eight synthetic joins at six sampling densities.
 
+### Sharing pole reads in curvature checks
+
+For scattered sites above the dense workspace budget, consecutive
+u derivatives use the same active poles. Accumulate rows 0 and 1 in one
+traversal, then 2 and 3 in a second. For order two, the last row runs
+alone. Each v sum keeps its pole order. A quintic batch through order
+two or three uses one extra row (144 bytes polynomial, 192 rational).
+
+Against `6d05e975`, 21 interior sites per selected Carrera triangle
+gave 2,102,247 sites on 163 reopened STEP faces. These are median CPU
+seconds over eight alternating warm pairs on one logical CPU with one
+BLAS thread. Each call includes all lower orders. Timings exclude STEP
+import, site setup, compilation and hashing.
+
+| Evaluation | Before | Paired rows |
+| --- | ---: | ---: |
+| Position | 0.465 | 0.454 |
+| Through first order | 0.418 | 0.426 |
+| Through second order | 0.826 | 0.784 |
+| Through third order | 1.085 | 0.970 |
+| Through third order plus section rates | 3.370 | 3.377 |
+
+Second and third orders won seven and six pairs respectively. With
+section rates included, each version won four pairs. In a separate
+run at 458,159 vertex and interior sites, second order took 5.2%
+longer and third order took 2.8% less time, each winning four pairs.
+Repeating those sites on the first CPU and alternating within each
+face gave 0.229 → 0.217 s through second order (16 of 16 pairs faster)
+and 0.285 → 0.266 s through third order (15 of 16).
+
+The first compact third-order call at 5,228 triangle centres took
+1.55 → 2.78 CPU seconds with an empty compiler cache and 0.385 → 0.346
+with a populated disk cache (four fresh processes per case). One full
+build each took 109.15 → 110.54 seconds. The gain is in repeated
+derivative evaluation.
+
+All derivative arrays and section rates matched byte for byte. STEP
+geometry and four zebra views also matched. The 163 open faces retained
+A+ individually with zero graded body joins. At 4,097 samples per edge,
+separate windows retained A+ on 24 Carrera and eight synthetic joins.
+Both versions rejected a curvature jump and a pure curvature-rate jump
+for A+.
+
 ### Redistributing poles on dense trims
 
 Against `668394c2`, the directional refit kept all 67 earlier improvements
