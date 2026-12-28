@@ -25,6 +25,8 @@ and Open Cascade derivatives on the six reopened Carrera panels.
 Compared short gap rankings with stable sorts on tied and masked grids.
 Compared compiled and NumPy peak selection with direct eight-neighbour
 checks on masked grids and with sweeps on six reopened Carrera panels.
+Checked perimeter span probes on a narrow cubic ridge and against
+Open Cascade derivatives on the six reopened Carrera panels.
 Checked local perimeter refinement against full subdivisions on a
 cubic, singular light directions and six reopened Carrera panels.
 Checked competing perimeter maxima on a tilted parabola and sparse
@@ -718,8 +720,8 @@ class Field:
         return rows
 
     def metrics(self, surface, n=65, *, boundary=False, boundary_factor=1, peak_factor=1,
-                span_samples=None, boundary_peak_factor=1, boundary_peaks=1, interior_peaks=1,
-                local_peak_factor=1, inset_factor=1, gap_factor=1, gap_cells=1):
+                span_samples=None, boundary_span_samples=None, boundary_peak_factor=1, boundary_peaks=1,
+                interior_peaks=1, local_peak_factor=1, inset_factor=1, gap_factor=1, gap_cells=1):
         """Phase Hessian RMS and sampled peak (rad/mm²) in light order, independent of strength.
 
         Sample the surface once at n × n cell centres. Each light excludes
@@ -750,6 +752,13 @@ class Field:
         also refine up to k-1 other strict local maxima in descending order
         on the initial perimeter. A narrow peak between unselected sites can
         still be missed. Use boundary_factor for wider coverage.
+
+        With boundary=True on a native spline, boundary_span_samples=k
+        also checks k Chebyshev nodes inside every nonempty knot span
+        along each side. Merge these sites with the perimeter grid
+        before selecting local peaks and subdividing their adjacent
+        gaps. Local probes can move, so a refined peak can decrease.
+        Interior peaks and area averages stay fixed.
 
         With peak_factor > 1, refine fieldPeak and fieldPeakUV around
         each light's strongest centre. Subdivide the gaps to both adjacent
@@ -824,12 +833,15 @@ class Field:
         u = (np.arange(n) + .5) / n
         native = (isinstance(surface, Surface)
                   and getattr(surface.derivative, "__func__", None) is Surface.derivative)
-        if span_samples is not None:
-            if (isinstance(span_samples, bool) or not isinstance(span_samples, (int, np.integer))
-                    or span_samples < 1):
-                raise ValueError("span_samples must be a positive integer")
+        if boundary_span_samples is not None and not boundary:
+            raise ValueError("boundary_span_samples requires boundary=True")
+        for name, count in (("span_samples", span_samples), ("boundary_span_samples", boundary_span_samples)):
+            if count is None:
+                continue
+            if isinstance(count, bool) or not isinstance(count, (int, np.integer)) or count < 1:
+                raise ValueError(f"{name} must be a positive integer")
             if not native:
-                raise ValueError("span_samples requires a native spline surface")
+                raise ValueError(f"{name} requires a native spline surface")
         if native:
             # Translate before weighting. Cancellation of the world origin
             # can otherwise turn a singular reflection into a false peak.
@@ -921,9 +933,6 @@ class Field:
                 grids[factor] = axis, indexed_jets(axis, reuse=reuse)
             return grids[factor]
 
-        if boundary:
-            grid, grid_jets = inspection_grid(int(boundary_factor))
-
         window_rows = len(u) if native else 1
         if complete:
             factor = int(peak_factor)
@@ -954,11 +963,23 @@ class Field:
             self._grid_peaks(probe, ends, inside, rows, len(u)**2, check, inset)
             self._grid_peaks(probe, inside[1:-1], ends, rows, len(u)**2, check, inset)
         if span_samples is not None:
-            self._span_peaks(surface, jets, rows, int(span_samples), len(u)**2, check)
+            x, y = _span_sites(surface, int(span_samples))
+            self._grid_peaks(jets, x, y, rows, len(u)**2, check)
         if gap_factor > 1 and not (complete and gap_factor == peak_factor and gap_factor % 2 == 0):
             axis, probe = inspection_grid(int(gap_factor))
             self._gap_peaks(jets, probe, u, rows, int(gap_factor), int(gap_cells), axis, window_rows, check)
         if boundary:
+            grid, grid_jets = inspection_grid(int(boundary_factor))
+            axes = grid, grid
+            if boundary_span_samples is not None:
+                # Add each axis's probes only to the sides it runs along.
+                # The merged grids can differ in both length and spacing.
+                x, y = _span_sites(surface, int(boundary_span_samples))
+                axes = np.union1d(grid, x), np.union1d(grid, y)
+
+                def grid_jets(i, j):
+                    return jets(axes[0][i], axes[1][j])
+
             sides = corners = ()
             if native:
                 sides, corners, apex = _singular_boundary(surface)
@@ -966,15 +987,15 @@ class Field:
                     # Centre the perimeter derivatives at the collapsed
                     # vertex. Nearby regular tangents can be very short.
                     poles = surface.poles.astype(poles.dtype, copy=False) - apex
-            rim = self._boundary(grid_jets, grid, sides, corners, check, int(boundary_peaks))
+            rim = self._boundary(grid_jets, axes, sides, corners, check, int(boundary_peaks))
             for row, (peak, points, count) in zip(rows, rim):
                 row.update(boundaryPeak=peak, boundaryPeakUV=points[0] if points else None,
                            boundarySamples=count)
             if boundary_peak_factor > 1:
-                self._refine_boundary(jets, grid, rows, rim, int(boundary_peak_factor), sides, corners, check)
+                self._refine_boundary(jets, axes, rows, rim, int(boundary_peak_factor), sides, corners, check)
         return rows
 
-    def _refine_boundary(self, jets, grid, rows, rim, factor, sides, corners, check):
+    def _refine_boundary(self, jets, axes, rows, rim, factor, sides, corners, check):
         from .surfaceedit import _span_grid
 
         # Record both incident edges of a winning corner before updating
@@ -992,6 +1013,7 @@ class Field:
         for (axis, end), groups in sorted(edges.items()):
             # Adjacent winners share a gap. Build its tangent frames once,
             # then slice by UV after filtering to keep each search independent.
+            grid = axes[1-axis]
             centres = sorted(groups)
             windows = [grid[max(0, i-1):i+2] for i in grid.searchsorted(centres)]
             sites = np.setdiff1d(np.concatenate([_span_grid(w, factor) for w in windows]), grid)
@@ -1008,20 +1030,6 @@ class Field:
                     rows[i]["boundarySamples"] += count
                     if peak is not None and peak > rows[i]["boundaryPeak"]:
                         rows[i].update(boundaryPeak=peak, boundaryPeakUV=point)
-
-    def _span_peaks(self, surface, jets, rows, count, budget, check):
-        # Cluster probes near each span end, where the strongest rates
-        # can lie. Avoid evaluating an ambiguous derivative at a knot
-        # even when an interior site rounds onto the endpoint.
-        nodes = (1 + np.polynomial.chebyshev.chebpts1(count)) / 2
-
-        def sites(axis):
-            breaks = surface.breaks(axis)
-            lo, hi = breaks[:-1, None], breaks[1:, None]
-            t = lo + (hi - lo) * nodes
-            return np.unique(t[(lo < t) & (t < hi)])
-
-        self._grid_peaks(jets, sites("u"), sites("v"), rows, budget, check)
 
     def _grid_peaks(self, jets, x, y, rows, budget, check, axis=None):
         if not len(x) or not len(y):
@@ -1159,20 +1167,21 @@ class Field:
                         winning[i] = ranks[i]
                 offset, kept = stop, kept + count
 
-    def _boundary(self, grid_jets, grid, sides, corners, check, limit):
+    def _boundary(self, grid_jets, axes, sides, corners, check, limit):
         # Two thin grids cover the perimeter once without changing the
         # centre quadrature or repeating the interior for each light.
         ends = [0, -1]
         grids = [(ends, slice(None)), (slice(1, -1), ends)]
         d = np.concatenate([grid_jets(x, y) for x, y in grids])
-        uv = np.concatenate([_grid_uv(grid[x], grid[y]) for x, y in grids])
+        u, v = axes
+        uv = np.concatenate([_grid_uv(u[x], v[y]) for x, y in grids])
         t, frame, sites, regular = self._probe_frames(d, uv, check, sides, corners)
         del d
         if limit == 1:
             return [(peak, [point] if point is not None else [], count)
                     for peak, point, count in self._inspect(t, frame, uv=sites)]
 
-        select = _boundary_selector(len(grid), uv, regular, limit, multi_light=len(self.across) > 1)
+        select = _boundary_selector(len(v), uv, regular, limit, multi_light=len(self.across) > 1)
         return self._inspect(t, frame, uv=sites, select=select)
 
     @staticmethod
@@ -1258,7 +1267,7 @@ def _boundary_kernel():
 
 
 def _boundary_selector(n, uv, regular, limit, *, multi_light=False):
-    """Rank competing peaks on a perimeter with n sites along each side."""
+    """Rank peaks on a rectangular grid with n sites along the V axis."""
     # Walk the two thin grids as a closed loop to find neighbours.
     # Keep the original sample order for ties. A missing frame or
     # undefined phase breaks the walk at that site.
@@ -1373,6 +1382,21 @@ def _interior_selector(u, centres, limit, *, multi_light=False):
         return list(zip(u[ids // n], u[ids % n]))
 
     return select
+
+
+def _span_sites(surface, count):
+    # Cluster probes near each span end, where the strongest rates
+    # can lie. Avoid evaluating an ambiguous derivative at a knot
+    # even when an interior site rounds onto the endpoint.
+    nodes = (1 + np.polynomial.chebyshev.chebpts1(count)) / 2
+
+    def sites(axis):
+        breaks = surface.breaks(axis)
+        lo, hi = breaks[:-1, None], breaks[1:, None]
+        t = lo + (hi - lo) * nodes
+        return np.unique(t[(lo < t) & (t < hi)])
+
+    return sites("u"), sites("v")
 
 
 def _grid_uv(x, y):
@@ -1575,8 +1599,8 @@ def _singular_boundary(surface):
 
 
 def metrics(surface, n=65, angle=35., *, boundary=False, boundary_factor=1, peak_factor=1,
-            span_samples=None, boundary_peak_factor=1, boundary_peaks=1, interior_peaks=1,
-            local_peak_factor=1, inset_factor=1, gap_factor=1, gap_cells=1):
+            span_samples=None, boundary_span_samples=None, boundary_peak_factor=1, boundary_peaks=1,
+            interior_peaks=1, local_peak_factor=1, inset_factor=1, gap_factor=1, gap_cells=1):
     """Area RMS of unweighted phase Hessian and its two components, rad/mm².
 
     Sample cell centres independently from fitting quadrature. Report
@@ -1585,6 +1609,7 @@ def metrics(surface, n=65, angle=35., *, boundary=False, boundary_factor=1, peak
     """
     return Field(angles=[angle]).metrics(surface, n, boundary=boundary, boundary_factor=boundary_factor,
                                         peak_factor=peak_factor, span_samples=span_samples,
+                                        boundary_span_samples=boundary_span_samples,
                                         boundary_peak_factor=boundary_peak_factor, boundary_peaks=boundary_peaks,
                                         interior_peaks=interior_peaks, local_peak_factor=local_peak_factor,
                                         inset_factor=inset_factor, gap_factor=gap_factor,

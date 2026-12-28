@@ -4807,6 +4807,25 @@ of all 3,240 candidates. For 61 of the 1,080 readings, refining a
 secondary candidate found a stronger sample than refining only the
 winner. The first call may incur compilation time.
 
+A narrow knot span can fall between perimeter samples. On native
+splines, use `boundary=True, boundary_span_samples=12` to add 12
+Chebyshev nodes per span along each edge. Each side keeps its original
+sites, including any `boundary_factor` subdivisions. Coincident sites
+count once. Local refinement uses the merged grid, so its probes can
+move and a refined peak can decrease. Area and interior reports stay
+fixed. These samples cover the UV perimeter only.
+
+On the six reopened Carrera `balancedRim` faces, with `n=9`,
+`boundary_peak_factor=4` and `boundary_peaks=3`, the worst shortfall
+over 180 lights per face fell from 7.63% to 0.065% against Open Cascade
+third derivatives sampled at 4,097 sites per edge. Uniform subdivision
+(`boundary_factor=9`) reached 0.030% on those evenly spaced spans.
+To test uneven spacing, we split the same splines into Bézier spans
+and moved each parameter break from t to t³, keeping the control
+points fixed. The worst shortfall there was 10.95% with uniform
+subdivision and 0.062% with the span probes. Neither search bounds
+the true peak.
+
 For a native spline, pass `span_samples=12` to probe every nonempty
 knot cell independently of the winning centre. This adds up to 12 × 12
 Chebyshev nodes per cell, concentrated near the knots. The lights share

@@ -4939,11 +4939,58 @@ def test_stripe_metrics_find_a_ridge_between_centres_without_reweighting():
     np.testing.assert_allclose(measured["fieldPeak"], expected, rtol=1.e-12)
     for key in coarse.keys() - {"fieldPeak", "fieldPeakUV"}:
         assert measured[key] == coarse[key]
+    # The same ridge ends on two edges. Sample the six spans in one
+    # direction and the single span in the other, leaving the area alone.
+    rim = stripefield.metrics(surface, boundary_span_samples=np.int64(1), **options)
+    assert coarse["boundaryPeak"] == 0. and rim["boundarySamples"] == 20 + 2*(6+1)
+    assert abs(rim["boundaryPeakUV"][0] - .75) == h/2 and rim["boundaryPeakUV"][1] in (0., 1.)
+    np.testing.assert_allclose(rim["boundaryPeak"], expected, rtol=1.e-12)
+    assert all(rim[k] == v for k, v in coarse.items() if not k.startswith("boundary"))
+    # Refine between the new span probes along either parameter axis.
+    swapped = surfacing.Surface(surface.poles.swapaxes(0, 1), 1, 3, vknots=knots)
+    angles = [90., 0., 35., 90.]
+    field = stripefield.Field(angles=angles)
+    opts = dict(n=4, boundary=True, boundary_span_samples=1, boundary_peak_factor=2, boundary_peaks=3)
+    for axis, patch in enumerate((surface, swapped)):
+        rows = field.metrics(patch, **opts)
+        assert rows == [stripefield.metrics(patch, angle=a, **opts) for a in angles]
+        assert rows[0]["boundaryPeakUV"][axis] == .75
+        np.testing.assert_allclose(rows[0]["boundaryPeak"], 6., rtol=1.e-12)
+
     for bad in (0, -1, 1.5, True, np.bool_(True)):
         with np.testing.assert_raises_regex(ValueError, "span_samples"):
             stripefield.metrics(surface, span_samples=bad)
     with np.testing.assert_raises_regex(ValueError, "native spline"):
         stripefield.metrics(SimpleNamespace(derivative=surface.derivative), span_samples=2)
+
+
+def test_stripe_metrics_combine_boundary_spans_with_local_peaks_and_phase_masks():
+    from types import SimpleNamespace
+    from loadpath import stripefield, surfacing
+
+    u, v = np.mgrid[0.:1.:3j, 0.:1.:3j]
+    s = surfacing.Surface(np.stack((u, v, 4*(u == 1.)), axis=2), 2, 2)
+    angles = [0., 90., 10., 90.]
+    field = stripefield.Field(angles=angles)
+    opts = dict(n=2, boundary=True, boundary_peak_factor=2, boundary_span_samples=1)
+    rows = field.metrics(s, **opts)
+    assert rows == [stripefield.metrics(s, angle=a, **opts) for a in angles]
+    # Four new edge midpoints. At 0° one local probe is singular.
+    # Other lights refine around (.25, 0), now probing .125 and .375.
+    assert [r["boundarySamples"] for r in rows] == [17, 18, 18, 18]
+    assert rows[2]["boundaryPeakUV"] == [.125, 0.]
+    for n, factor in ((3, 1), (2, 2)):
+        # Every span midpoint is already on this perimeter.
+        base = dict(n=n, boundary=True, boundary_factor=factor, boundary_peak_factor=2, boundary_peaks=3)
+        assert field.metrics(s, boundary_span_samples=1, **base) == field.metrics(s, **base)
+
+    for bad in (0, -1, 1.5, True, np.bool_(True)):
+        with np.testing.assert_raises_regex(ValueError, "boundary_span_samples"):
+            field.metrics(s, boundary=True, boundary_span_samples=bad)
+    with np.testing.assert_raises_regex(ValueError, "boundary=True"):
+        field.metrics(s, boundary_span_samples=2)
+    with np.testing.assert_raises_regex(ValueError, "native spline"):
+        field.metrics(SimpleNamespace(derivative=s.derivative), **opts)
 
 
 def test_stripe_metrics_scan_each_interior_site_once_across_lights():
@@ -7464,6 +7511,7 @@ if __name__ == "__main__":
               test_stripe_metrics_match_direct_neighbours_at_edges_and_masked_sites,
               test_stripe_metrics_reuse_competing_peak_indices_across_lights,
               test_stripe_metrics_find_a_ridge_between_centres_without_reweighting,
+              test_stripe_metrics_combine_boundary_spans_with_local_peaks_and_phase_masks,
               test_stripe_metrics_scan_each_interior_site_once_across_lights,
               test_stripe_metrics_refine_each_full_grid_winner_once,
               test_stripe_metrics_batch_span_probes_and_preserve_the_winner,
