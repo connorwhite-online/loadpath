@@ -551,3 +551,10 @@ One at a time after the erode 0 control, all with erode 0.115 (the same constant
 2. Hook replicate with element size x0.85 (`constrained-it300-px0.85`). Prediction: 30-40 g. Above 45 g would mean the 32.3 g was luck, and I would report the finding as unreplicated.
 3. Upper arm, arm `constrained`, seed 0. References: 203.9 g at erode 0.15, 188.8 g stiffness search. Prediction: 185-200 g (a tie with the search or better would support the offset as the cause).
 Also record for each delivered part the tet SF margin; a margin under 1.01 is reported as marginal, not as a clean pass.
+
+### Round 11 result, hook erode 0 control (iMac, 2026-12-28)
+
+Delivered 32.64 g, run SF 3.345 (margin 1.338), 1 body, 5 trials, 3984 s; minMember 1.131 mm of 3.0 (below 0.55 x = 1.65). Erode 0.115: 32.28 g, minMember 2.983. Erode 0.15: 61.66 g.
+Prediction (36-48 g) failed, lower. So on the hook the mass drops from 61.7 to about 32.5 g between erode 0.15 and 0.115, and no further at 0; but at erode 0 the delivered members are
+thin (1.13 mm), so the eroded copy also keeps members from getting thin, as the coordinator suspected; 0.115 kept 2.98 mm in this one run.
+Bracket, hook replicate (px 0.85) and upper arm at 0.115 follow (round 11b).
