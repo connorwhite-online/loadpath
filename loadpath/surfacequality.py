@@ -40,6 +40,9 @@ catch a phantom ridge or a lump before anyone looks:
   six panels, including cropped scans and moving lights.
   Compared optional per-pixel ray interpolation with dense subpixel
   grids on those panels and direct sampling on creases and steep slopes.
+  `ZebraGrid` reuses analytic normals across viewing directions. Checked
+  against fresh scans, rigidly rotated control nets and independent STEP
+  normals on six reopened Carrera panels.
   `ZebraScan` keeps one light fixed while changing stripe density
   and phase. Checked cached angles against fresh scans of those six
   faces and a rational saddle, including interleaved sweeps.
@@ -1080,10 +1083,15 @@ def zebra_scan(surface, width, height, angles, stripes=14, *, phase=0., supersam
     Checked on a bilinear mirror and six reopened Carrera windows.
     For long sequences consumed one image at a time, use zebra_scan_frames.
     For repeated changes of density or phase at one angle, use ZebraScan.
+    For changing the viewing direction at fixed UVs, use ZebraGrid.
     """
     phase = _stripe_phase(phase)
     lights, blocks, shape, area = _scan_setup(surface, width, height, angles, stripes,
                                               supersample, sample_pattern, crop, interpolate_rays)
+    return _scan_images(lights, blocks, shape, area, stripes, phase)
+
+
+def _scan_images(lights, blocks, shape, area, stripes, phase):
     lights = list(lights)
     images = [_scan_buffer(shape, area) for _ in lights]
     for cols, rays in blocks:
@@ -1142,6 +1150,50 @@ def zebra_scan_sweep(surface, width, height, angle, frames, stripes=14, *, super
     # for exact shading near byte transitions, before subpixel averaging.
     phases = ((cols, stripes * _stripe_angles(rays, light)) for cols, rays in blocks)
     return _scan_period(phases, shape, area, frames)
+
+
+class ZebraGrid:
+    """Keep analytic normals at fixed UV samples while changing the view.
+
+    Use the sampling and crop options of zebra_scan. Store three float64
+    components per subpixel. Rebuild after changing the surface or grid.
+    Images show the same UV rectangle in every view, with u right and v
+    up. There is no visibility test or foreshortening. For a projected
+    view of overlapping patches, use zebra_surfaces.
+    """
+
+    def __init__(self, surface, width, height, *, supersample=1, sample_pattern="grid", crop=None):
+        blocks, self._shape, self._area = _scan_geometry(
+            surface, width, height, supersample, sample_pattern, crop, _zebra_normals)
+        self._normals = [(cols, np.ascontiguousarray(n.T)) for cols, n in blocks]
+
+    def images(self, angles, stripes=14, *, camera=None, phase=0.):
+        """Return grayscale scans for strip angles in degrees from camera right toward up.
+
+        Only the orientation of the orthographic camera matters. The
+        default is the top view of zebra_scan. Phase is in radians.
+        """
+        from .raster import Camera
+
+        if camera is None:
+            camera = Camera(direction="top")
+        if camera.perspective:
+            raise ValueError("a zebra grid requires an orthographic camera")
+        phase = _stripe_phase(phase)
+        lights = _scan_lights(angles, stripes)
+        basis = np.stack((camera.right, camera.up, -camera.forward))
+
+        def blocks():
+            for cols, normals in self._normals:
+                # Work in camera coordinates so the strip axes and atan2
+                # cut match a top scan of the rigidly rotated surface.
+                rays = basis @ normals
+                rays *= -2. * rays[2]
+                np.subtract(0., rays[:2], out=rays[:2])
+                np.subtract(-1., rays[2], out=rays[2])
+                yield cols, rays.T
+
+        return _scan_images(lights, blocks(), self._shape, self._area, stripes, phase)
 
 
 class ZebraScan:
@@ -1303,23 +1355,35 @@ def _check_scan_stripes(stripes):
 
 def _scan_setup(surface, width, height, angles, stripes, supersample, sample_pattern, crop,
                 interpolate_rays=False):
-    from .raster import Camera
-    from .surfacing import _BASIS_CACHE_MAX_ENTRY
-
     if not isinstance(interpolate_rays, (bool, np.bool_)):
         raise ValueError("interpolate_rays must be a boolean")
-    left, top, right, bottom = _scan_bounds(width, height, crop)
-    width, height = int(width), int(height)
-    shape = bottom - top, right - left
+    lights = _scan_lights(angles, stripes)
+    blocks, shape, area = _scan_geometry(surface, width, height, supersample, sample_pattern, crop,
+                                         _scan_rays, interpolate_rays)
+    return lights, blocks, shape, area
+
+
+def _scan_lights(angles, stripes):
+    from .raster import Camera
+
     _check_scan_stripes(stripes)
-    _check_zebra_sampling(supersample, sample_pattern)
-    k = int(supersample)
     theta = np.deg2rad(np.asarray(angles, float))
     if theta.ndim != 1 or not len(theta) or not np.isfinite(theta).all():
         raise ValueError("expected finite strip angles in degrees")
     axes = np.column_stack((np.cos(theta), np.sin(theta), np.zeros_like(theta)))
     camera = Camera(direction="top")
-    lights = (_stripe_axes(camera, axis) for axis in axes)
+    return (_stripe_axes(camera, axis) for axis in axes)
+
+
+def _scan_geometry(surface, width, height, supersample, sample_pattern, crop, evaluate,
+                   interpolate_rays=False):
+    from .surfacing import _BASIS_CACHE_MAX_ENTRY
+
+    left, top, right, bottom = _scan_bounds(width, height, crop)
+    width, height = int(width), int(height)
+    shape = bottom - top, right - left
+    _check_zebra_sampling(supersample, sample_pattern)
+    k = int(supersample)
 
     # One tensor grid per subpixel offset. A rotated lattice selects
     # k² offsets on a k² × k² grid without evaluating the other rays.
@@ -1341,11 +1405,11 @@ def _scan_setup(surface, width, height, angles, stripes, supersample, sample_pat
             # upwards, opposite the camera's row index.
             yield (i*k + (k-1-j), j*k + i) if rotated else (i, j)
 
-    def rays(cols, x, y):
+    def sample(cols, x, y):
         U = {d: b[x::period][cols] for d, b in Bu.items()}
         V = {d: b[y::period] for d, b in Bv.items()}
         grid = surface._partials(U, V, values=poles, order=1)
-        return _scan_rays(grid[1, 0], grid[0, 1])
+        return evaluate(grid[1, 0], grid[0, 1])
 
     def strips():
         for start in range(0, shape[1], step):
@@ -1354,13 +1418,13 @@ def _scan_setup(surface, width, height, angles, stripes, supersample, sample_pat
     def blocks():
         if interpolate_rays and k > 2 and _scan_smooth(surface):
             for cols in strips():
-                yield from _scan_bilinear(rays, cols, period, offsets())
+                yield from _scan_bilinear(sample, cols, period, offsets())
         else:
             for x, y in offsets():
                 for cols in strips():
-                    yield cols, rays(cols, x, y)
+                    yield cols, sample(cols, x, y)
 
-    return lights, blocks(), shape, k*k
+    return blocks(), shape, k*k
 
 
 def _scan_smooth(surface):

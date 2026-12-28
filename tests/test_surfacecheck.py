@@ -112,6 +112,72 @@ def test_zebra_scan_shares_reflections_across_lights_and_strips():
             Q.zebra_scan(panel, *args)
 
 
+def test_zebra_grid_reuses_normals_across_cameras_and_lights():
+    from unittest.mock import patch
+    from loadpath import surfacing
+
+    u, v = np.mgrid[:3, :2]
+    panel = _Panel(np.stack((u, v, 3*u*v), axis=2), 2, 1,
+                   weights=[[1., 1.], [2., 2.], [3., 3.]])
+    cam = Camera(direction=(.24, -.37, -1.), up=(.15, 1., .08))
+    basis = np.stack([cam.right, cam.up, -cam.forward])
+    rotated = _Panel(panel.poles @ basis.T, 2, 1, weights=panel.weights)
+    angles = [35., 90., 89.9999999, -45., 35.]
+    opts = dict(supersample=2, sample_pattern="rotated")
+    top = Q.zebra_scan(panel, 13, 11, angles, 10.5, phase=.31, **opts)
+    oblique = Q.zebra_scan(rotated, 13, 11, angles, 17, **opts)
+    # Four offsets, each with two four-column strips and one tail.
+    with patch.object(surfacing, "_BASIS_CACHE_MAX_ENTRY", 4*3*7*8), \
+            patch.object(panel, "_partials", wraps=panel._partials) as sample:
+        grid = Q.ZebraGrid(panel, 13, 11, crop=(2, 1, 11, 8), **opts)
+        assert sample.call_count == 12
+        panel.poles[:] = 0.
+        images = grid.images(angles, 10.5, phase=.31)
+        np.testing.assert_array_equal(images, np.array(top)[:, 1:8, 2:11])
+        assert not np.shares_memory(images[0], images[-1])
+        images[0][:] = 0
+        tilted = grid.images(angles, 17, camera=cam)
+        np.testing.assert_array_equal(tilted, np.array(oblique)[:, 1:8, 2:11])
+        again = grid.images([35.], 10.5, phase=.31)
+        np.testing.assert_array_equal(again[0], top[0][1:8, 2:11])
+        assert sample.call_count == 12
+
+
+def test_zebra_grid_matches_analytic_reflection_in_camera_frame():
+    # z = uv/2. Compare against the reflection in world coordinates,
+    # including an axial light whose projected up vector vanishes.
+    x, y = np.mgrid[:2, :2]
+    panel = _Panel(np.stack((x, y, x*y/2), axis=2), 1, 1)
+    grid = Q.ZebraGrid(panel, 17, 9)
+    u, v = np.meshgrid((np.arange(17)+.5)/17, 1-(np.arange(9)+.5)/9)
+    n = np.stack((-v/2, -u/2, np.ones_like(u)), axis=2)
+    n /= np.linalg.norm(n, axis=-1, keepdims=True)
+    cam = Camera(direction=(-.5, .3, -1.), up=(.2, 1., .4))
+    reflected = cam.forward - 2*(n @ cam.forward)[..., None]*n
+    images = grid.images([0., 90.], 11.5, camera=cam, phase=.2)
+    for image, up, side in zip(images, [cam.up, cam.right], [-cam.forward, cam.forward]):
+        angle = np.arctan2(reflected @ up, reflected @ side)
+        gray = 140 + 100*np.tanh(6*np.sin(11.5*angle + .2))
+        np.testing.assert_array_equal(image, gray.astype(np.uint8))
+
+
+def test_zebra_grid_checks_camera_normals_and_lights():
+    x, y = np.mgrid[:2, :2]
+    panel = _Panel(np.stack((x, y, x*0), axis=2), 1, 1)
+    grid = Q.ZebraGrid(panel, 7, 5)
+    with np.testing.assert_raises_regex(ValueError, "orthographic"):
+        grid.images([0.], camera=Camera(position=(0., 0., 2.), look_at=(0., 0., 0.), fov=45.))
+    for args in [dict(angles=[]), dict(angles=[np.nan]), dict(angles=[0.], phase=np.inf),
+                 dict(angles=[0.], stripes=0)]:
+        with np.testing.assert_raises(ValueError):
+            grid.images(**args)
+    with np.testing.assert_raises_regex(ValueError, "crop"):
+        Q.ZebraGrid(panel, 7, 5, crop=(0, 0, 8, 5))
+    panel.poles[:] = 0.
+    with np.testing.assert_raises_regex(ValueError, "undefined surface normal"):
+        Q.ZebraGrid(panel, 7, 5)
+
+
 def test_zebra_scan_frames_share_rays_and_shade_only_requested_lights():
     from unittest.mock import patch
     from loadpath import surfacing

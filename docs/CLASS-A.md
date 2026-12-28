@@ -5346,6 +5346,31 @@ returns two grayscale images at 4° pitch. Use an untrimmed height scan
 with affine XY coordinates, u increasing right and v increasing up.
 For perspective or overlapping patches use `zebra_surfaces` with a camera.
 
+To see how the same part of the surface reflects light as you turn the
+camera, store the analytic normals once. Each image keeps the same UV
+samples, even at grazing incidence. Angles run from camera right toward
+camera up in degrees.
+
+```python
+from loadpath.raster import Camera
+
+grid = surfacequality.ZebraGrid(surface, 320, 160, supersample=2, sample_pattern="rotated")
+top = grid.images([35, 125, 80], stripes=144)
+camera = Camera(direction=(-.4, 0., -1.), up=(0., 1., 0.))
+tilted = grid.images([35, 125, 80], stripes=144, camera=camera)
+```
+
+Only the orthographic camera orientation matters. These maps omit
+foreshortening and occlusion. Rebuild after editing the surface. The
+grid retains 24 bytes per subpixel for normals, about 4.69 MiB here.
+Use `crop=(left, top, right, bottom)` to store just a detail.
+
+On the six reopened Carrera panels, nine views from −24° to +24° about
+Y with the settings above took a median 80 ms per panel, including the
+grid build. Rotating the control net and calling `zebra_scan` at each
+view took 167 ms. All 162 images matched byte for byte. Timings used ten
+alternating pairs per panel on one logical CPU.
+
 For a long rotation, iterate over
 `surfacequality.zebra_scan_frames(surface, width, height, range(141), stripes=90)`.
 It caches three float64 ray components per sample and shades each complete
