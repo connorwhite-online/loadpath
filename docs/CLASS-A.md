@@ -2431,6 +2431,27 @@ fit time across the 34 cuts increased from 166 to 179 ms over seven
 warm trials, excluding selection, trimming and STEP. A fresh search can select
 different cuts.
 
+### Computing facet angles during the trim search
+
+The centre check takes the cross products directly from the indexed
+mesh vertices and the two spline tangents in one compiled loop. It
+keeps the UV winding correction, NumPy dot product and angle calculation.
+The same check runs on shortened fairing steps and after STEP import.
+Check that both arguments of the angle calculation are finite and at
+least one is nonzero. Overflow in the cross product or its length
+could previously give a NaN or a spurious right angle.
+
+On the disjoint, reselected Carrera run below with `--fair`, all
+1,513,015 angles across 2,002 calls matched `2990b758` byte for byte,
+including rejected trials. Replaying those calls with derivatives
+ready and mesh triangles cached took 521 → 120 ms of CPU time
+(median of 12 alternating warm pairs on one logical CPU). Peak
+traced allocation on the largest call, 6,393 facets, fell from
+953 to 501 KiB. This measures the angle check alone. The first
+call in a fresh process with an empty compiler cache took 1.58 s
+including Numba startup (median of three), so a short run can cost
+more. With JIT disabled the check still uses NumPy.
+
 ### Auditing normal error across complete triangles
 
 Add `--normal-precision-deg .001` to a `--wraps` run to measure the

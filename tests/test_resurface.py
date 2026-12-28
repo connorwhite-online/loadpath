@@ -1239,6 +1239,45 @@ def test_normal_error_tracks_winding_and_detects_opposing_slopes():
         paneltrim._normal_error(sheet, uv, derivatives)
 
 
+def test_normal_error_matches_triangle_arrays_on_skew_facets():
+    from loadpath import paneltrim
+
+    sheet = _panel_sheet(np.arange(7.), np.linspace(-1., 1., 7)**3, 4)
+    uv = sheet.vertices[:, :2].copy()
+    sheet.vertices[:, 2] += uv[:, 0] * uv[:, 1] / 7
+    rng = np.random.default_rng(832)
+    du, dv = rng.normal(size=(2, len(sheet.faces), 6))[:, :, ::2]
+    d = {(1, 0): du, (0, 1): dv}
+    for sign in (1, -1):
+        # Ignore supplied shading normals. Preserve NumPy's dot reduction
+        # even when a difference of one ulp would change a cut decision.
+        sheet.face_normals = np.tile([0., 0., 1.], (len(sheet.faces), 1))
+        a, b, c = sheet.triangles.transpose(1, 0, 2)
+        source, normal = np.cross(b - a, c - a), sign * np.cross(du, dv)
+        expected = np.degrees(np.arctan2(np.linalg.norm(np.cross(normal, source), axis=1),
+                                         np.einsum("ij,ij->i", normal, source)))
+        np.testing.assert_array_equal(paneltrim._normal_error(sheet, uv, d), expected)
+        sheet.invert()
+
+
+def test_normal_error_respects_numpy_overflow_policy():
+    from loadpath import paneltrim
+
+    sheet = _panel_sheet(np.arange(2.), np.zeros(2), 2)
+    d = {(1, 0): np.tile([1.e200, 0., 0.], (2, 1)),
+         (0, 1): np.tile([0., 1.e200, 0.], (2, 1))}
+    with np.errstate(over="raise"), np.testing.assert_raises(FloatingPointError):
+        paneltrim._normal_error(sheet, sheet.vertices[:, :2], d)
+    # Overflow can leave an infinite dot product and a NaN cross
+    # length, or just an infinite length with a finite dot product.
+    tilted = {(1, 0): np.tile([1., 0., 1.e200], (2, 1)),
+              (0, 1): np.tile([0., 1., 0.], (2, 1))}
+    with np.errstate(over="ignore", invalid="ignore"):
+        for derivatives in (d, tilted):
+            with np.testing.assert_raises_regex(ValueError, "undefined panel normal"):
+                paneltrim._normal_error(sheet, sheet.vertices[:, :2], derivatives)
+
+
 def test_panel_comb_runs_match_each_point_at_notches_and_holes():
     from unittest.mock import patch
     from OCP.BRepTools import BRepTools

@@ -76,6 +76,8 @@ Reusing paired basis rows within one layout is checked on a tapered
 crown and against the original STEP export of all 163 Carrera cuts.
 Reusing position fits for slope retries is checked on a two-span
 crown and against fresh solves on the disjoint Carrera trims.
+Facet angles computed directly from indexed vertices are checked
+against NumPy on reversed sheets and the disjoint Carrera search.
 Trying the last failed grid first is checked against fresh screens
 on changing height nets and the six Carrera windows.
 All distances are in source units.
@@ -652,24 +654,65 @@ def _selection(mesh, groups, *, pairs=None):
     return choose
 
 
+@njit(cache=True, boundscheck=True)
+def _facet_terms(vertices, faces, du, dv, reverse):
+    """Form the two normals and their cross length without gathering triangles."""
+    def edge(a, b):
+        return b[0] - a[0], b[1] - a[1], b[2] - a[2]
+
+    def cross(a, b):
+        return a[1]*b[2] - a[2]*b[1], a[2]*b[0] - a[0]*b[2], a[0]*b[1] - a[1]*b[0]
+
+    normal, source = np.empty((2, len(faces), 3))
+    sine = np.empty(len(faces))
+    for i in range(len(faces)):
+        ia, ib, ic = faces[i]
+        a, b, c = vertices[ia], vertices[ib], vertices[ic]
+        x, y, z = cross(du[i], dv[i])
+        if reverse:
+            x, y, z = -x, -y, -z
+        normal[i, 0], normal[i, 1], normal[i, 2] = x, y, z
+        source[i, 0], source[i, 1], source[i, 2] = cross(edge(a, b), edge(a, c))
+        x, y, z = cross(normal[i], source[i])
+        sine[i] = np.sqrt(x*x + y*y + z*z)
+        if not np.isfinite(sine[i]):
+            return None
+    return normal, source, sine
+
+
 def _normal_error(panel, uv, derivatives):
     """Angle in degrees between source facets and spline normals at their centres.
 
     The UV winding fixes the sign for the entire graph, independently of
     STEP face orientation. An individual backward normal is still an error.
     """
-    a, b, c = uv[panel.faces[0]]
+    faces = np.asarray(panel.faces)
+    a, b, c = uv[faces[0]]
     x, y = b - a, c - a
-    normal = np.cross(derivatives[1, 0], derivatives[0, 1])
-    if x[0]*y[1] < x[1]*y[0]:
-        normal *= -1
+    reverse = x[0]*y[1] < x[1]*y[0]
+    du, dv = derivatives[1, 0], derivatives[0, 1]
     # Derive facet normals from positions. A mesh can carry stale or
     # artist-supplied normals that disagree with its actual winding.
-    a, b, c = panel.triangles.transpose(1, 0, 2)
-    source = np.cross(b - a, c - a)
-    sine = np.linalg.norm(np.cross(normal, source), axis=1)
+    terms = None
+    if (hasattr(_facet_terms, "py_func") and np.geterr()["under"] == "ignore"
+            and set(np.geterr().values()) <= {"warn", "ignore"}
+            and faces.dtype == np.intp and du.shape == dv.shape == faces.shape
+            and du.dtype == dv.dtype == panel.vertices.dtype == np.float64):
+        terms = _facet_terms(np.asarray(panel.vertices), faces, du, dv, reverse)
+    if terms is None:
+        normal = np.cross(du, dv)
+        if reverse:
+            normal *= -1
+        a, b, c = panel.triangles.transpose(1, 0, 2)
+        source = np.cross(b - a, c - a)
+        sine = np.linalg.norm(np.cross(normal, source), axis=1)
+    else:
+        normal, source, sine = terms
+    # Keep NumPy's dot reduction and angle rounding at the cutoff.
     cosine = np.einsum("ij,ij->i", normal, source)
-    if not np.all(np.hypot(sine, cosine) > 0):
+    # hypot(inf, nan) is positive even though the angle is undefined.
+    # Check the arctan2 inputs directly before applying a normal limit.
+    if not (np.isfinite(sine) & np.isfinite(cosine) & ((sine > 0) | (cosine != 0))).all():
         raise ValueError("undefined panel normal")
     return np.degrees(np.arctan2(sine, cosine))
 
