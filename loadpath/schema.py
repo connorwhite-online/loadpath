@@ -633,6 +633,13 @@ _GOAL = {
                                    "(a body-fitted tetrahedral mesh, which also calibrates the search's voxel "
                                    "stress so it steps down to the real target), or auto (tet when installed and "
                                    "applicable)."},
+        "printTolerance": {"type": "boolean",
+                           "description": "Also report the delivered part's safety factor with its walls thinned by the "
+                                          "process's accuracy (Materialize's typical +- mm for the material and process, "
+                                          "read as a total width: each surface moves in by half), and warn when it falls "
+                                          "below the goal. A number only: deliver.passes, the search and the limits do "
+                                          "not change. Needs the tetrahedral confirmation and a sourced accuracy, else "
+                                          "the report says it was not checked. Costs about one more tetrahedral reading."},
         "outcomes": {"type": "array", "items": {"type": "number", "minimum": 0.02, "maximum": 0.95},
                      "description": "Extra fixed volume fractions for a trade-off gallery."},
         "restarts": {"type": "integer", "minimum": 1, "maximum": 8,

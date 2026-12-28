@@ -387,6 +387,9 @@ class Goal:
     # stress so it can step down to the real target; "auto" is "tet" when
     # the cross-check is installed and covers the study, else "voxel".
     confirm: str = "auto"
+    # Report the delivered part's safety factor with its walls thinned by the process accuracy
+    # (printtolerance.py): a number and a warning, never a pass/fail.
+    print_tolerance: bool = False
     # Extra fixed fractions to return alongside, for a trade-off gallery.
     outcomes: list[float] = field(default_factory=list)
     # Which passing outcome is delivered: the lightest ("mass"), or for FDM
@@ -2083,6 +2086,7 @@ def study_from_dict(d: dict, base_dir: str | None = None) -> Study:
         max_deflection=g.get("maxDeflection"),
         method=str(g.get("method", "auto")),
         confirm=str(g.get("confirm", "auto")),
+        print_tolerance=bool(g.get("printTolerance", False)),
         outcomes=[float(v) for v in g.get("outcomes") or []],
         minimize=str(g.get("minimize", "mass")),
         restarts=int(g.get("restarts", 1)),

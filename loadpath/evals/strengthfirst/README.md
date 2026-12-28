@@ -612,3 +612,11 @@ All eroded parts stay one body. Retention of the 61.66 g part is +0.008 over the
 Which parts stay at or above the goal 2.5 depends on the nominal SF the loop happened to land on (2.5 to 3.4), not on the erode setting: at d 0.15 the 47.73 g and 32.64 g parts pass; at d 0.30 the same two.
 Reading of the "+-0.3 mm": a dimension (total width) is 0.15 mm per side; each surface 0.3 mm off is d 0.30 (harsh). The peak moves to another place in two parts, so those retentions compare different locations.
 A hook designed to the goal SF at the nominal shape loses 5-7% of SF at 0.15 mm per side and 12-17% at 0.30 mm per side, whatever the run. Holding the goal after printing would need nominal SF about 2.66 (d 0.15) or 2.95 (d 0.30) for a goal of 2.5.
+
+## Round 13 preregistration: goal.printTolerance in the library (2026-12-28, before running)
+
+New: `goal.printTolerance` (default false; loadpath/printtolerance.py). Reads the delivered part thinned by the repo's process accuracy as a TOTAL width (FDM PLA +-0.3 mm: 0.15 mm per side), reports `printTolerance`
+{safetyFactor, nominalSafetyFactor, retention, meetsGoal, ...} and a warning below the goal; never touches `passes`; "not checked" with the reason where no sourced accuracy exists.
+Tests on the iMac: (1) `printtolerance.check` on the five delivered hook parts of round 12 (default-erode 61.66 g, erode 0.115 32.28 g and 47.73 g, erode 0 32.64 g, search 32.44 g): the SF at 0.15 mm per side
+must be within 3% of round 12's (2.425, 2.360, 3.315, 3.103, 2.410) and `meetsGoal` true only for the 47.73 g and 32.64 g parts. (2) One full run, hook erode 0.115, it300 as round 11, with printTolerance true: the whole run's extra
+time must be under 15% of the 1586 s of round 11 (about 240 s) to leave it a cheap reading; over that, it stays opt-in as set (default false) and the cost is reported. Both reported plainly; no default change.

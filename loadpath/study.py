@@ -361,6 +361,7 @@ class Outcome:
             **({"manufacturing": r["manufacturing"]} if "manufacturing" in r else {}),
             **({"slicer": r["slicer"]} if "slicer" in r else {}),
             **({"buildSim": r["buildSim"]} if "buildSim" in r else {}),
+            **({"printTolerance": r["printTolerance"]} if "printTolerance" in r else {}),
             **({"castability": r["castability"]} if "castability" in r else {}),
             **({"graded": r["graded"]} if "graded" in r else {}),
             "warnings": r.get("warnings", []),
@@ -1545,7 +1546,7 @@ def run_study(study: Study, on_progress=None, should_stop=None) -> StudyResult:
                           search=lambda st: _run_restarts(st, on_progress, should_stop))
         else:
             r = _run_restarts(study, on_progress, should_stop)
-        return _castability(_build_sim(_slice(_process_checks(r, on_progress), on_progress), on_progress), on_progress)
+        return _castability(_build_sim(_print_tolerance(_slice(_process_checks(r, on_progress), on_progress), on_progress), on_progress), on_progress)
     t0 = time.time()
     outcomes, warnings, domain = [], [], None
     for r in _parallel([dataclasses.replace(study, material=m, materials=[m]) for m in mats],
@@ -1556,9 +1557,9 @@ def run_study(study: Study, on_progress=None, should_stop=None) -> StudyResult:
     passing = [i for i, o in enumerate(outcomes) if o.passes]
     pool = passing if passing else ([] if any(o.passes is False for o in outcomes) else range(len(outcomes)))
     best = min(pool, key=lambda i: _weigh(outcomes[i].report)) if pool else None
-    return _castability(_build_sim(_slice(_process_checks(
+    return _castability(_build_sim(_print_tolerance(_slice(_process_checks(
         StudyResult(study=study, domain=domain, outcomes=outcomes, best=best, seconds=time.time() - t0,
-                    warnings=warnings), on_progress), on_progress), on_progress), on_progress)
+                    warnings=warnings), on_progress), on_progress), on_progress), on_progress), on_progress)
 
 
 # goal.restarts: the k-th search starts at the goal's volumeFraction times
@@ -1749,6 +1750,33 @@ def _build_sim(result: StudyResult, on_progress=None) -> StudyResult:
             o.report["printSetup"] = ps
         except Exception as exc:  # noqa: BLE001 - the search is advice; the part's report stands
             o.report["printSetup"] = {"error": f"{type(exc).__name__}: {exc}"}
+    return result
+
+
+def _print_tolerance(result: StudyResult, on_progress=None) -> StudyResult:
+    """goal.printTolerance: the delivered outcome's safety factor with its walls thinned by the process accuracy
+    (printtolerance.py), into its report as "printTolerance", with a warning when it falls below the goal. A reading
+    only: `passes` is not touched."""
+    if not result.study.goal.print_tolerance or result.best is None:
+        return result
+    o = result.outcomes[result.best]
+    if getattr(o, "mesh", None) is None:
+        return result
+    from . import printtolerance
+
+    if on_progress is not None:
+        on_progress({"stage": "printTolerance"}, None)
+    conf = o.report.get("confirm") or {}
+    try:
+        block = printtolerance.check(result.study, o, conf.get("contactBand"))
+    except Exception as exc:  # noqa: BLE001 - a failed reading leaves the part's report standing
+        block = {"checked": False, "reason": f"{type(exc).__name__}: {exc}"}
+    o.report["printTolerance"] = block
+    line = printtolerance.warning(block)
+    if line:
+        o.report.setdefault("warnings", []).append(line)
+    elif not block.get("checked"):
+        o.report.setdefault("warnings", []).append(f"printTolerance was not checked: {block['reason']}")
     return result
 
 

@@ -96,7 +96,7 @@ jobs:
               tests/test_insert.py
           - group: making          # ~17 min there
             files: >-
-              tests/test_flowtopo.py tests/test_conjugate.py tests/test_heatx_fixes.py tests/test_buildsim.py
+              tests/test_flowtopo.py tests/test_conjugate.py tests/test_heatx_fixes.py tests/test_buildsim.py tests/test_printtolerance.py
               tests/test_manufacture.py tests/test_thermal.py tests/test_mg.py tests/test_mesh_block.py
               tests/test_slicer.py tests/test_crease.py
             pytest: >-
