@@ -907,6 +907,18 @@ def test_short_knot_spans_set_the_stripe_scale_at_a_distant_join():
     # Exchange axes and reverse the shared side's parameter. STEP
     # can now store the same straight trim as a two-pole spline.
     across = SU.Surface(sextic.poles[:, ::-1].transpose(1, 0, 2), 3, 6, vknots=sextic.uknots)
+    # On the first quadratic span the second basis is 2t - 13t²/9.
+    # It peaks at 9/13. Vary the height along a ruling, then put the
+    # peak inside both axes using (1 + 4v - 5v²) * 5/9 at v = 2/5.
+    def quadratic(profile):
+        x, y = np.meshgrid(np.linspace(0, 100, 5), np.linspace(0, 50, len(profile)), indexing="ij")
+        z = np.zeros_like(x)
+        z[1] = 10 * 13/9 * np.array(profile)
+        return SU.Surface(np.stack((x, y, z), axis=-1), 2, len(profile)-1, uknots=knots[1:-1])
+
+    ruled = quadratic([.5, 1.])
+    swapped = SU.Surface(ruled.poles[:, ::-1].transpose(1, 0, 2), 1, 2, vknots=ruled.uknots)
+    dome = quadratic([5/9, 5/3, 0.])
     # At x=100 each sheet is flat. The continuation has curvature -k
     # there. Omitting either peak puts this jump below one stripe.
     k = C.STRIPE_PITCH / 130.2
@@ -922,7 +934,7 @@ def test_short_knot_spans_set_the_stripe_scale_at_a_distant_join():
                  [repeated, end], [ridge, end.insert_knots(u=[.5]*3)],
                  [SU.Surface.from_geom(elevated), ridge],
                  [ridge.insert_knots(u=[.018]*2), end], [end, sextic],
-                 [across, end.insert_knots(u=[.5])]):
+                 [across, end.insert_knots(u=[.5])], [ruled, end], [end, swapped], [dome, end]):
         with tempfile.TemporaryDirectory() as tmp:
             path = os.path.join(tmp, "crown.step")
             SU.write_step(_shell(pair), path, full_precision=True)
@@ -1207,7 +1219,8 @@ def test_bezier_extraction_captures_degree_five_terms_in_short_spans():
     from scipy.special import comb
 
     # Include independent first and second derivatives at .63.
-    for p, repeats in ((3, 2), (4, 2), (5, 2), (4, 3), (5, 4), (3, 3), (5, 5), (6, 1), (9, 9)):
+    for p, repeats in ((1, 1), (2, 1), (2, 2), (3, 2), (4, 2), (5, 2),
+                       (4, 3), (5, 4), (3, 3), (5, 5), (6, 1), (9, 9)):
         t = np.r_[np.zeros(p + 1), .1, .1001, np.repeat(.63, repeats), np.ones(p + 1)]
         basis = BSpline(t, np.eye(len(t) - p - 1), p)
         if repeats == p:

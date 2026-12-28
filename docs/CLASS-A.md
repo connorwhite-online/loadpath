@@ -4297,11 +4297,11 @@ with 99 degree-six neighbours.
 
 Putting the C0 knot or degree six on the ridge itself exposed a second
 missed peak. On a shell, sizing needs positions on both sides of a knot
-even when the tangents differ. For full multispan polynomial rectangles
-of degree at least three in both axes, the checker now computes the
-active basis functions in Bernstein form on each span when tangents
-can differ or the degree exceeds five. STEP can also store a reversed
-side as a linear spline. Its full span must match the exact UV side.
+even when the tangents differ. For full multispan polynomial rectangles,
+the checker computes the active basis functions in Bernstein form on
+each span when tangents can differ or the degree is outside 3–5.
+STEP can also store a reversed side as a linear spline. Its full
+span must match the exact UV side.
 Standalone C0 rectangles still defer to OpenCascade. Triangle deviation
 checks still require continuous first derivatives.
 
@@ -4318,6 +4318,29 @@ Against `b7dab4c7`, sizing the 24 loaded test sections took 2,263 vs
 replay of default grading on the six original windows took 45.7 vs
 44.7 ms, within timing noise. A flat degree-six strip with 193 poles
 along its length cost 7.2 vs 9.0 ms over eight pairs.
+
+On a ruled patch the maximum of each coordinate along a ruling lies
+at one of its ends. Bisect only across the rulings. On patches with
+a quadratic axis and no linear axis, start with directional bisection
+to avoid duplicating a ridge along its length.
+
+Testing 11 analytic STEP examples in both axis orientations and both
+face orders exposed 44 false A+ grades. All 44 now fail at the expected
+1.0018 stripes.
+OpenCascade confirmed the peak positions and the same normal curvature
+jump at the distant join. The check makes no claim about continuity
+inside a face at a C0 knot.
+
+Representing the same transverse section of each raised and lowered
+Carrera test panel as linear or quadratic gave identical diagonals
+after the change. Against an independent search, the largest error
+on the 12 quadratic versions fell from 4.6793 mm to 1.14e-8 mm.
+On the 12 linear versions it rose from 3.13e-13 mm to 1.14e-8 mm,
+within the existing 1e-7 mm tolerance.
+Against `e62c27ee`, sizing the 24 loaded sections took 948.6 vs
+72.7 ms (median CPU time over 24 alternating warm pairs). Default
+grading of the original six windows took 75.5 vs 74.1 ms. All 24
+joins kept identical reports at six densities.
 
 For oblique cuts, a coordinate can reach its extreme along a trim edge
 or inside a partly retained knot span. On clamped C1 polynomial panels

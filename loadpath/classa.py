@@ -159,6 +159,8 @@ knots, a sewn STEP ridge and the reopened Carrera windows.
 Bernstein extraction at C0 knots and higher degrees is checked against
 direct spline evaluation, analytic STEP ridges with reversed pcurves
 and OpenCascade extrema on split Carrera sections.
+Low-degree spans are checked on twisted rulings, biquadratic peaks
+and the same Carrera sections with linear and quadratic cross sections.
 Stripe directions from packed shape operators are checked against
 matrix products, a signed-zero limit and the reopened Carrera joins.
 A closed face's seam is checked on both pcurves, tested on a clamped
@@ -1501,15 +1503,15 @@ def _bernstein_rows(basis, counts):
 
 
 def _bezier_spans(basis, *, allow_c0=False):
-    """Extract clamped Bezier spans of degree at least three."""
+    """Extract clamped Bezier spans, requiring C1 unless only positions matter."""
     p = basis.k
     t, count = np.unique(basis.t, return_counts=True)
     interior = count[1:-1].max(initial=0)
     if count[0] != p + 1 or count[-1] != p + 1 or interior > (p if allow_c0 else p-1):
         return None
-    # Endpoint derivatives through order two give at most six poles.
+    # The endpoint formulas below recover four through six poles.
     # At a C0 knot even the tangents can differ between spans.
-    if p > 5 or interior == p:
+    if p < 3 or p > 5 or interior == p:
         return _bernstein_rows(basis, count)
     # Quartics and quintics at C1 need separate second derivatives.
     if p >= 4 and interior == p-1:
@@ -1610,12 +1612,19 @@ def _quarter_nets(e, nets):
 
 def _bisect_nets(e, nets):
     """Bisect each scalar patch in the direction of greater possible concavity."""
+    a, b = e.p+1, e.q+1
+    # A linear span attains both extrema at its ends. Split only
+    # across the rulings, even when they twist from one end to the other.
+    if e.q == 1:
+        return (_split_halves(e.p) @ nets).reshape(-1, a, b)
+    if e.p == 1:
+        both_v = nets @ _split_halves(e.q).T
+        return both_v.reshape(-1, a, 2, b).swapaxes(1, 2).reshape(-1, a, b)
     # The most negative second-derivative control bounds concavity.
     # It only selects a direction. Both children still need the hull test.
     u = e.p * (e.p-1) * np.diff(nets, n=2, axis=1).min(axis=(1, 2))
     v = e.q * (e.q-1) * np.diff(nets, n=2, axis=2).min(axis=(1, 2))
     along_u = u <= v
-    a, b = e.p+1, e.q+1
     kids = np.empty((len(nets), 2, a, b))
     kids[along_u] = (_split_halves(e.p) @ nets[along_u]).reshape(-1, 2, a, b)
     both_v = nets[~along_u] @ _split_halves(e.q).T
@@ -1781,8 +1790,8 @@ def _panel_extrema(face, tol, panel=None, extract=_bezier_spans):
         return None
     cells = lines = None
     rectangle = panel.rectangle if panel is not None else _uv_rectangle(face, *bounds)
-    if min(du, dv) < 3 or (not rectangle and max(du, dv) > 5):
-        return _KERNEL_RECTANGLE if rectangle else None
+    if not rectangle and (min(du, dv) < 3 or max(du, dv) > 5):
+        return None
     if rectangle and spans == 1:
         return _KERNEL_RECTANGLE
     e = panel.evaluator if panel is not None else _BSplineFace(s)
@@ -1827,7 +1836,11 @@ def _panel_extrema(face, tol, panel=None, extract=_bezier_spans):
     # Quartering duplicates a long ridge on every round. If the children
     # outgrow the budget, keep the attained bounds but restart from the
     # original spans, bisecting across the ridge.
-    for split, branches in ((_quarter_nets, 4), (_bisect_nets, 2)):
+    # For ruled and quadratic panels start with directional bisection.
+    splits = ((_bisect_nets, 2),)
+    if min(du, dv) >= 3:
+        splits = ((_quarter_nets, 4),) + splits
+    for split, branches in splits:
         axis, patch = np.where(roots.max(axis=(2, 3)) > best[:, None] + tol)
         nets = roots[axis, patch]
         for _ in range(np.finfo(float).nmant):
