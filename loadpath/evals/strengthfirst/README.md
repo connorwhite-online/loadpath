@@ -309,3 +309,37 @@ start settled (constraint ~0) at 29.33 g, SF 2.60. So the lowest start's 1 g gai
 by 1.7x and whose mass is a floor set by the preserved bosses, not a better layout. The real spread across starts is
 therefore 29.0-29.3 g (0.10, 0.15) against 31.1-32.3 g (0.45, 0.30): about 10%, still unmeasured against a true noise
 figure (px runs queued behind the hook group).
+
+## Round 4 results (iMac, new main, 2026-12-27)
+
+Strength-first (constrained) from different starting layouts (`vf` = fraction of the compliance start design) and
+different element sizes (`px` = pitch x factor; default pitch = minMember / 2.5). Mass g (safety factor, target 2.5):
+
+| wall bracket | px 0.85 | px 1.0 | px 1.15 |
+|---|---|---|---|
+| start 0.15 (default) | 30.8 (4.27) | 29.3 (2.60) | 32.5 (3.17) |
+| start 0.05 | 25.2 (2.70) | 28.3 (4.35) | 28.7 (4.18) |
+| starts 0.10 / 0.30 / 0.45 at px 1.0 | | 29.0 (2.62) / 32.3 (2.92) / 31.1 (2.72) | |
+
+| printed hook (it300, px 1.0, seed 0) | start 0.06 | 0.12 | 0.20 | 0.30 | 0.45 |
+|---|---|---|---|---|---|
+| mass g (SF) | 69.8 (4.76) | 54.2 (2.79) | 61.7 (2.56) | 50.7 (2.94) | 53.5 (2.58) |
+
+Stiffness-first search on the hook: 32.4 g (SF 2.57). Seeds 1 and 2 reproduce seed 0 exactly for this arm.
+
+Reading:
+- Noise (element size alone, start fixed): bracket 29.3-32.5 g at start 0.15 (10%), 25.2-28.7 g at start 0.05 (13%).
+  The spread across starts at the default size, 28.3-32.3 g (14%), is no larger than that noise. So on the bracket the starting
+  layout is NOT shown to matter: the converged strength-first part is within ~10-13% of itself whatever start or grid.
+  Prediction "spread <= 8%" was wrong only because the noise itself is bigger than 8%.
+- Many bracket parts land well above the 2.5 target (SF 3.2-4.35), so part of the mass spread is the optimizer stopping
+  short of the target, not shape quality; masses at equal safety factor were not compared.
+- Hook: starts move the mass by 38% (50.7-69.8 g), more than the bracket's noise, but the hook's element-size noise was
+  not measured, so that is not yet separated. What is clear: none of the five starts gets within 15% of the search's 32.4 g
+  (the best is +56%). Prediction 1 (spread > 30%) holds; prediction 2 (one start within 15% of the search) fails.
+- So for the hook the objective/start is not what separates the arms. The stiffness search reaches 32 g through repeated
+  warm starts at other fractions and layouts and a final strength polish, which no single strength-first run reproduces.
+- The belief "once converged, the shape is near the best" is wrong for the hook (local optima from 50 to 70 g, all far from a
+  32 g part another method finds) and unproven either way on the bracket (differences are inside the noise).
+Not tested: the same starts on the stiffness-first search; transplanting the search's finished hook shape into strength first;
+the hook's element-size noise.
