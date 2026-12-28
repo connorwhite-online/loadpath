@@ -4342,6 +4342,31 @@ Against `e62c27ee`, sizing the 24 loaded sections took 948.6 vs
 grading of the original six windows took 75.5 vs 74.1 ms. All 24
 joins kept identical reports at six densities.
 
+On full clamped multispan rational rectangles, split the weighted
+coordinates and weights together. Positive weights keep the surface
+in the hull of the projected controls. Compare that hull with attained
+corners in millimetres. Rational trims, periodic surfaces, single spans
+and unresolved bounds still use OpenCascade.
+
+After STEP readback, 11 analytic ridges in both height directions,
+axis orientations and face orders exposed 88 false A+ grades. All 88
+now fail at 1.0018 stripes with unchanged G2. All 18 flat controls
+passed across three weight ratios, three scales and both face orders.
+
+Representing the raised and lowered Carrera sections with transverse
+weights `r^j` for `r = 0.5` and `2` preserved their geometry. Against
+an independent search in every knot cell, the worst diagonal error
+fell from 4.6793 mm to 1.14e-8 mm. Eight of 24 sections exceeded
+1e-7 mm before the change and none did afterwards. Sizing those 24
+loaded shells took 3,305 vs 75 ms against `dbfa52c6` (median CPU
+time over 24 alternating warm pairs).
+
+Reparameterizing both axes of the six intact windows as rational
+splines kept all 24 joins at A+ on readback. Sizing took 432 vs
+32 ms. The largest diagonal error rose from 4.21e-12 to 3.73e-9 mm.
+On the original polynomial windows, default grading took 73.8 vs
+74.8 ms and all reports matched at six densities.
+
 For oblique cuts, a coordinate can reach its extreme along a trim edge
 or inside a partly retained knot span. On clamped C1 polynomial panels
 of degree 3–5 with straight UV edges spanning the unit square in both

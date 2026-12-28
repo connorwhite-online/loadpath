@@ -161,6 +161,8 @@ direct spline evaluation, analytic STEP ridges with reversed pcurves
 and OpenCascade extrema on split Carrera sections.
 Low-degree spans are checked on twisted rulings, biquadratic peaks
 and the same Carrera sections with linear and quadratic cross sections.
+Positive-weight rational rectangles are checked against analytic STEP
+ridges and independent OpenCascade extrema on reparameterized sections.
 Stripe directions from packed shape operators are checked against
 matrix products, a signed-zero limit and the reopened Carrera joins.
 A closed face's seam is checked on both pcurves, tested on a clamped
@@ -1502,7 +1504,7 @@ def _bernstein_rows(basis, counts):
     return (weights @ basis.c[active]).reshape(-1, basis.c.shape[1])
 
 
-def _bezier_spans(basis, *, allow_c0=False):
+def _bezier_spans(basis, *, allow_c0=False, rational=False):
     """Extract clamped Bezier spans, requiring C1 unless only positions matter."""
     p = basis.k
     t, count = np.unique(basis.t, return_counts=True)
@@ -1511,7 +1513,8 @@ def _bezier_spans(basis, *, allow_c0=False):
         return None
     # The endpoint formulas below recover four through six poles.
     # At a C0 knot even the tangents can differ between spans.
-    if p < 3 or p > 5 or interior == p:
+    # Keep convex combinations for weights, avoiding cancellation.
+    if rational or p < 3 or p > 5 or interior == p:
         return _bernstein_rows(basis, count)
     # Quartics and quintics at C1 need separate second derivatives.
     if p >= 4 and interior == p-1:
@@ -1610,7 +1613,14 @@ def _quarter_nets(e, nets):
     return kids.transpose(0, 1, 3, 2, 4).reshape(-1, a, b)
 
 
-def _bisect_nets(e, nets):
+def _concave_u(e, nets):
+    """Choose a split direction from the most negative second difference."""
+    u = e.p * (e.p-1) * np.diff(nets, n=2, axis=1).min(axis=(1, 2))
+    v = e.q * (e.q-1) * np.diff(nets, n=2, axis=2).min(axis=(1, 2))
+    return u <= v
+
+
+def _bisect_nets(e, nets, *, along_u=None):
     """Bisect each scalar patch in the direction of greater possible concavity."""
     a, b = e.p+1, e.q+1
     # A linear span attains both extrema at its ends. Split only
@@ -1620,11 +1630,8 @@ def _bisect_nets(e, nets):
     if e.p == 1:
         both_v = nets @ _split_halves(e.q).T
         return both_v.reshape(-1, a, 2, b).swapaxes(1, 2).reshape(-1, a, b)
-    # The most negative second-derivative control bounds concavity.
-    # It only selects a direction. Both children still need the hull test.
-    u = e.p * (e.p-1) * np.diff(nets, n=2, axis=1).min(axis=(1, 2))
-    v = e.q * (e.q-1) * np.diff(nets, n=2, axis=2).min(axis=(1, 2))
-    along_u = u <= v
+    if along_u is None:
+        along_u = _concave_u(e, nets)
     kids = np.empty((len(nets), 2, a, b))
     kids[along_u] = (_split_halves(e.p) @ nets[along_u]).reshape(-1, 2, a, b)
     both_v = nets[~along_u] @ _split_halves(e.q).T
@@ -1760,6 +1767,41 @@ def _polygon_extrema(face, e, nets, lines, gap, tol):
 _KERNEL_RECTANGLE = object()
 
 
+def _rational_extrema(e, nets, tol):
+    """Bound a full rectangle by the projected hull of each rational span."""
+    from .surfacing import _BASIS_CACHE_MAX_ENTRY
+
+    weight = nets[3]
+    if not np.isfinite(nets).all() or np.any(weight <= 0):
+        return _KERNEL_RECTANGLE
+    # Positive weights make every point a convex combination of the
+    # projected controls. Only the corner values are necessarily attained.
+    xyz = nets[:3] / weight
+    roots = np.concatenate((-xyz, xyz))
+    best = roots[:, :, ::e.p, ::e.q].max(axis=(1, 2, 3))
+    axis, patch = np.where(roots.max(axis=(2, 3)) > best[:, None] + tol)
+    num = nets[axis % 3, patch]
+    num[axis < 3] *= -1
+    den = weight[patch]
+    values = roots[axis, patch]
+    for _ in range(np.finfo(float).nmant):
+        if not len(axis):
+            return best, e.origin, False
+        if 2 * (num.nbytes + den.nbytes) > _BASIS_CACHE_MAX_ENTRY:
+            break
+        # Cartesian differences only select a direction. Subdivision
+        # itself must use the same linear map on numerator and weight.
+        along_u = _concave_u(e, values) if min(e.p, e.q) > 1 else None
+        num = _bisect_nets(e, num, along_u=along_u)
+        den = _bisect_nets(e, den, along_u=along_u)
+        values = num / den
+        axis = axis.repeat(2)
+        np.maximum.at(best, axis, values[:, ::e.p, ::e.q].max(axis=(1, 2)))
+        keep = values.max(axis=(1, 2)) > best[axis] + tol
+        axis, num, den, values = axis[keep], num[keep], den[keep], values[keep]
+    return _KERNEL_RECTANGLE
+
+
 def _panel_extrema(face, tol, panel=None, extract=_bezier_spans):
     """Attained maxima of -x, -y, -z, x, y, z on a retained spline face.
 
@@ -1775,9 +1817,9 @@ def _panel_extrema(face, tol, panel=None, extract=_bezier_spans):
     from .surfacing import _BASIS_CACHE_MAX_ENTRY
 
     s = BRep_Tool.Surface_s(face)
-    if (not isinstance(s, Geom_BSplineSurface)
-            or s.IsUPeriodic() or s.IsVPeriodic() or s.IsURational() or s.IsVRational()):
+    if not isinstance(s, Geom_BSplineSurface) or s.IsUPeriodic() or s.IsVPeriodic():
         return None
+    rational = s.IsURational() or s.IsVRational()
     # Bound the extraction matrices, control nets and work on long ridges.
     spans = (s.NbUKnots() - 1) * (s.NbVKnots() - 1)
     du, dv = s.UDegree(), s.VDegree()
@@ -1790,13 +1832,13 @@ def _panel_extrema(face, tol, panel=None, extract=_bezier_spans):
         return None
     cells = lines = None
     rectangle = panel.rectangle if panel is not None else _uv_rectangle(face, *bounds)
-    if not rectangle and (min(du, dv) < 3 or max(du, dv) > 5):
+    if not rectangle and (rational or min(du, dv) < 3 or max(du, dv) > 5):
         return None
     if rectangle and spans == 1:
         return _KERNEL_RECTANGLE
     e = panel.evaluator if panel is not None else _BSplineFace(s)
     if rectangle:
-        U, V = extract(e._Bu), extract(e._Bv)
+        U, V = extract(e._Bu, rational=rational), extract(e._Bv, rational=rational)
         if U is None or V is None:
             return _KERNEL_RECTANGLE
     else:
@@ -1826,7 +1868,10 @@ def _panel_extrema(face, tol, panel=None, extract=_bezier_spans):
             rows.append(_insert_spans(basis, t, m))
         U, V = rows
     P = U @ e.A.transpose(2, 0, 1) @ V.T
-    nets = P.reshape(3, len(U) // a, a, len(V) // b, b).transpose(0, 1, 3, 2, 4).reshape(3, -1, a, b)
+    dims = P.shape[0]
+    nets = P.reshape(dims, len(U) // a, a, len(V) // b, b).transpose(0, 1, 3, 2, 4).reshape(dims, -1, a, b)
+    if rational:
+        return _rational_extrema(e, nets, tol)
     if cells is not None:
         nets = nets[:, cells]
     if lines is not None:
@@ -1869,14 +1914,14 @@ def _panel_size(shape, panels=()):
     remaining = _BASIS_CACHE_MAX_ENTRY
     shell = shape.ShapeType() == TopAbs_SHELL
 
-    def extract(basis):
+    def extract(basis, *, rational):
         nonlocal remaining
-        key = basis.k, basis.t.tobytes()
+        key = basis.k, basis.t.tobytes(), rational
         if key in rows:
             return rows[key]
         # A shell's stripe scale needs positions across the whole
         # rectangle. No common tangent is required at a span boundary.
-        matrix = _bezier_spans(basis, allow_c0=shell)
+        matrix = _bezier_spans(basis, allow_c0=shell, rational=rational)
         if matrix is not None and matrix.nbytes + basis.t.nbytes <= remaining:
             rows[key] = matrix
             remaining -= matrix.nbytes + basis.t.nbytes

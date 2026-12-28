@@ -919,6 +919,14 @@ def test_short_knot_spans_set_the_stripe_scale_at_a_distant_join():
     ruled = quadratic([.5, 1.])
     swapped = SU.Surface(ruled.poles[:, ::-1].transpose(1, 0, 2), 1, 2, vknots=ruled.uknots)
     dome = quadratic([5/9, 5/3, 0.])
+    # The tensor basis B peaks at (9/13)(1/2). Doubling the weight
+    # of its pole changes that factor to 2B/(1+B), peaking at 18/35.
+    poles = dome.poles.copy()
+    poles[:, :, 2] = 0.
+    poles[1, 1, 2] = 10 * 35/18
+    weights = np.ones(poles.shape[:2])
+    weights[1, 1] = 2.
+    rational = SU.Surface(poles, 2, 2, uknots=dome.uknots, weights=weights)
     # At x=100 each sheet is flat. The continuation has curvature -k
     # there. Omitting either peak puts this jump below one stripe.
     k = C.STRIPE_PITCH / 130.2
@@ -934,7 +942,8 @@ def test_short_knot_spans_set_the_stripe_scale_at_a_distant_join():
                  [repeated, end], [ridge, end.insert_knots(u=[.5]*3)],
                  [SU.Surface.from_geom(elevated), ridge],
                  [ridge.insert_knots(u=[.018]*2), end], [end, sextic],
-                 [across, end.insert_knots(u=[.5])], [ruled, end], [end, swapped], [dome, end]):
+                 [across, end.insert_knots(u=[.5])], [ruled, end], [end, swapped], [dome, end],
+                 [rational, end], [end.insert_knots(u=[.5]), rational]):
         with tempfile.TemporaryDirectory() as tmp:
             path = os.path.join(tmp, "crown.step")
             SU.write_step(_shell(pair), path, full_precision=True)
@@ -972,6 +981,11 @@ def test_discarded_corner_cannot_change_stripe_scale_on_a_mixed_shell():
         return -.01 * ((x - .25)**2 + (y - .75)**2)
 
     panel = _graph(base, 0, 1, 0, 1).insert_knots(u=[.5]*3, v=[.5]*3)
+    # Full UV bounds alone do not make a rational patch a rectangle.
+    weights = np.ones(panel.poles.shape[:2])
+    weights[-1, -1] = 2.
+    rational = SU.Surface(panel.poles, uknots=panel.uknots, vknots=panel.vknots, weights=weights)
+    assert C._panel_extrema(_notched_face(rational.geom), Precision.Confusion_s()) is None
     # The lower neighbour sets both Z extrema, at (.25, -1) and (1, -.1875).
     lower = _graph(lambda x, y: base(x, y) + .05*y*y, 0, 1, -1, 0)
     tol = Precision.Confusion_s()
@@ -1217,6 +1231,13 @@ def test_shell_grade_reads_each_spline_once_and_resamples_the_combs():
 def test_bezier_extraction_captures_degree_five_terms_in_short_spans():
     from scipy.interpolate import BSpline
     from scipy.special import comb
+
+    # On the first span the fourth basis is a multiple of t³. Even
+    # a large fourth weight must leave the first three controls alone.
+    t = np.r_[np.zeros(4), .25, .251, .252, .253, .254, np.ones(4)]
+    basis = BSpline(t, np.eye(9), 3)
+    rows = C._bezier_spans(basis, rational=True)
+    assert rows.min() >= 0 and rows[2, 3] == 0
 
     # Include independent first and second derivatives at .63.
     for p, repeats in ((1, 1), (2, 1), (2, 2), (3, 2), (4, 2), (5, 2),

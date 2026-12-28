@@ -227,9 +227,10 @@ automatic widths, 379 ms with the 10 µm bound and 486 ms with the
 1 µm bound. Each crop contributed the median of seven warm edits.
 The 1 µm case took 1,986 ms before using Bézier subdivision to find
 the part size for the stripe and comb checks. The two refined shell
-diagonals agreed with OpenCascade within 0.00000001 mm. A partial
-trim, a rational patch or an unresolved bound sends the entire shell
-back to OpenCascade for sizing.
+diagonals agreed with OpenCascade within 0.00000001 mm. At the time,
+a partial trim, a rational patch or an unresolved bound sent the
+entire shell back to OpenCascade for sizing. The [current sizing
+checks](CLASS-A.md) also handle full multispan rational rectangles.
 
 ## What it was checked against
 
