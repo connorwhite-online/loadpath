@@ -47,11 +47,13 @@ Cell-local differences for the normal bounds were checked against
 NumPy on unequal spans and the same six reopened panels.
 In-place clipping sums were compared with separate gathers at every
 subdivision of the six Carrera area audits, including restarts.
+Paired spline normals were checked against full tangent batches on
+unequal knot spans and at every probe of the six reopened panels.
 """
 import numpy as np
 from numba import config, njit
 
-from .classa import _fill_basis_rows, _span_derivatives
+from .classa import _PANEL_DEGREES, _contract_u, _fill_basis_rows, _span_derivatives
 
 
 def _check_precision(precision, limit):
@@ -657,6 +659,80 @@ def _transverse(nx, ny, nz, a, b, c):
     return ny*c - nz*b, nz*a - nx*c, nx*b - ny*a
 
 
+@njit(inline="always")
+def _contract_normal(X, Y, B, D, q, out):
+    # Accumulate both tangents in v pole order. The position drops
+    # out of the unnormalized normal on a polynomial patch.
+    a = b = c = d = e = f = 0.
+    for l in range(q + 1):
+        t, s = B[l], D[l]
+        a += t * Y[l, 0]
+        b += t * Y[l, 1]
+        c += t * Y[l, 2]
+        d += s * X[l, 0]
+        e += s * X[l, 1]
+        f += s * X[l, 2]
+    x, y, z = _transverse(a, b, c, d, e, f)
+    out[0], out[1], out[2] = x, y, z
+    return np.isfinite(x) and np.isfinite(y) and np.isfinite(z)
+
+
+@njit(cache=True)
+def _dense_normals(X, Y, B, D, out):
+    for n in range(len(out)):
+        if not _contract_normal(X[n], Y[n], B[n], D[n], B.shape[1]-1, out[n]):
+            return False
+    return True
+
+
+@njit(cache=True, error_model="numpy")
+def _fill_panel_normals(A, tu, tv, u, v, U, V, X, Y, degrees, seen, out):
+    p, q = _PANEL_DEGREES if degrees is None else degrees
+    ub, vb = u.view(np.int64), v.view(np.int64)
+    for n in range(len(u)):
+        # Adjacent cells often split the same edge. A collision just
+        # evicts an earlier site. Reuse only bit-identical parameters.
+        slot = (ub[n] ^ vb[n]) % len(seen)
+        r = seen[slot]
+        if r >= 0 and ub[r] == ub[n] and vb[r] == vb[n]:
+            out[n, 0], out[n, 1], out[n, 2] = out[r, 0], out[r, 1], out[r, 2]
+            continue
+        seen[slot] = n
+        i = _span_derivatives(tu, p, u[n], U, 1)
+        j = _span_derivatives(tv, q, v[n], V, 1)
+        _contract_u(A, U, i, j, 0, X, degrees, Y)
+        if not _contract_normal(X, Y, V[0], V[1], q, out[n]):
+            return False
+    return True
+
+
+def _panel_normals(ev, sites):
+    """Evaluate Su × Sv for paired probes of a polynomial panel."""
+    if (not ev.rational and ev._end_spans and not config.DISABLE_JIT
+            and np.geterr()["under"] == "ignore"):
+        u, v = ev._parameters(*sites.T, None)
+        # Match the evaluator's choice of dense or local u reduction.
+        # Their rounding can differ at a strict angle limit.
+        if ev._local_pairs(len(u), 1):
+            p, q = ev.p, ev.q
+            degrees = None if (p, q) == _PANEL_DEGREES else (p, q)
+            U, V = np.zeros((2, p+1)), np.zeros((2, q+1))
+            X, Y = np.empty((2, q+1, 3))
+            # Use an odd modulus since dyadic midpoints share low zero bits.
+            seen = np.full(len(u) | 1, -1, dtype=np.intp)
+            out = np.empty((len(u), 3))
+            if _fill_panel_normals(ev.A, ev.tu, ev.tv, u, v, U, V, X, Y, degrees, seen, out):
+                return out
+        else:
+            (X, Y), (B, D) = ev._tensor_factors(u, v, 1, 0)
+            out = np.empty((len(u), 3))
+            if _dense_normals(X, Y, B, D, out):
+                return out
+    # Replay exceptional arithmetic under NumPy's error policy.
+    d = ev.derivs(sites, order=1)
+    return np.cross(d[1, 0], d[0, 1])
+
+
 @njit(cache=True, boundscheck=True)
 def _fill_normal_terms(cells, source, curvature, dot, sine, projection, q, transverse, ids):
     """Compute the four geometric inputs to the cone test in one pass."""
@@ -1097,8 +1173,7 @@ def triangle_normal_peak(face, points, triangles, uv, precision_deg, *, limit_de
     curvature = _normal_second_bounds(ev, uv, faces)
 
     def normals(sites):
-        d = ev.derivs(sites, order=1)
-        return np.cross(d[1, 0], d[0, 1])
+        return _panel_normals(ev, sites)
 
     vertices = np.column_stack((uv, normals(uv)))
     cells = vertices[faces]

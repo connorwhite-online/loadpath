@@ -850,6 +850,38 @@ def test_triangle_normal_peak_can_certify_a_corner_but_keeps_a_nearby_turn():
     assert peak["lowerDeg"] <= exact <= peak["upperDeg"] <= peak["lowerDeg"] + .001
 
 
+def test_triangle_normal_probes_keep_distinct_sites_and_knot_sides():
+    from unittest.mock import patch
+    from loadpath import classa, panelerror
+
+    # Swapped coordinates collide in the midpoint lookup. Repeat the
+    # first site before and after eviction, then straddle a short span.
+    uv = np.array([[.25, .75], [.25, .75], [.75, .25], [.25, .75],
+                   [np.nextafter(.5, 0.), .3], [.5, .3], [0., 1.], [1., 0.]])
+    rng = np.random.default_rng(348)
+    for p, q in [(5, 5), (3, 1)]:
+        knots = np.r_[[0.]*(p+1), .49, .5, [1.]*(p+1)]
+        net = rng.normal(size=(p+3, q+1, 3)) + [1e6, -2e6, 3e6]
+        ev = classa._BSplineFace.from_surface(S.Surface(net, p, q, uknots=knots))
+        # Exercise both reductions. Even a last-bit difference matters
+        # when the limit equals a measured angle.
+        for size in (S._BASIS_CACHE_MAX_ENTRY, 0):
+            with patch.object(S, "_BASIS_CACHE_MAX_ENTRY", size):
+                for sites in (uv, uv[2:3]):
+                    d = ev.derivs(sites, order=1)
+                    actual = panelerror._panel_normals(ev, sites)
+                    np.testing.assert_array_equal(actual, np.cross(d[1, 0], d[0, 1]))
+
+
+def test_triangle_normal_probes_replay_overflow_under_numpy_policy():
+    from loadpath import classa, panelerror
+
+    x, y = np.meshgrid([0., 1e160], [0., 1e160], indexing="ij")
+    ev = classa._BSplineFace.from_surface(S.Surface(np.stack((x, y, 0*x), axis=-1), 1, 1))
+    with np.errstate(over="raise"), np.testing.assert_raises(FloatingPointError):
+        panelerror._panel_normals(ev, np.array([[0., 0.], [.5, .5]]))
+
+
 def test_triangle_normal_terms_keep_corner_signs_and_the_closing_edge():
     from loadpath.panelerror import _normal_terms
 
