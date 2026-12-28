@@ -900,6 +900,13 @@ def test_short_knot_spans_set_the_stripe_scale_at_a_distant_join():
     g = ridge.geom.Copy()
     g.IncreaseDegree(5, 3)
     repeated = SU.Surface.from_geom(g).insert_knots(u=[.008])
+    # Neither a full-multiplicity knot nor further degree elevation
+    # changes the position of the peak on the first span.
+    g.IncreaseDegree(6, 3)
+    sextic = SU.Surface.from_geom(g)
+    # Exchange axes and reverse the shared side's parameter. STEP
+    # can now store the same straight trim as a two-pole spline.
+    across = SU.Surface(sextic.poles[:, ::-1].transpose(1, 0, 2), 3, 6, vknots=sextic.uknots)
     # At x=100 each sheet is flat. The continuation has curvature -k
     # there. Omitting either peak puts this jump below one stripe.
     k = C.STRIPE_PITCH / 130.2
@@ -913,7 +920,9 @@ def test_short_knot_spans_set_the_stripe_scale_at_a_distant_join():
     for pair in ([crown, end], [end.insert_knots(u=[.5]), crown],
                  [ridge, end], [ridge.insert_knots(u=[.008 * 9/19]), end],
                  [repeated, end], [ridge, end.insert_knots(u=[.5]*3)],
-                 [SU.Surface.from_geom(elevated), ridge]):
+                 [SU.Surface.from_geom(elevated), ridge],
+                 [ridge.insert_knots(u=[.018]*2), end], [end, sextic],
+                 [across, end.insert_knots(u=[.5])]):
         with tempfile.TemporaryDirectory() as tmp:
             path = os.path.join(tmp, "crown.step")
             SU.write_step(_shell(pair), path, full_precision=True)
@@ -1156,7 +1165,7 @@ def test_refined_shell_size_includes_extrema_in_both_local_frames():
     for a, b in ((left, right), (right, left)):
         size = C._panel_size(_shell([a, b]))
         assert size is not None and abs(size - diagonal) < tol
-    # Split the right half across two kernel boxes. The far end still
+    # Split the right half across two elevated panels. The far end still
     # sets the X maximum and the left half sets the Z minimum.
     split = _shell([left, panel(0, .5, 6, 5), panel(.5, 1, 4, 6)])
     assert abs(C._panel_size(split) - diagonal) < tol
@@ -1197,11 +1206,19 @@ def test_bezier_extraction_captures_degree_five_terms_in_short_spans():
     from scipy.interpolate import BSpline
     from scipy.special import comb
 
-    # The last two bases have independent second derivatives at .63.
-    for p, repeats in ((3, 2), (4, 2), (5, 2), (4, 3), (5, 4)):
+    # Include independent first and second derivatives at .63.
+    for p, repeats in ((3, 2), (4, 2), (5, 2), (4, 3), (5, 4), (3, 3), (5, 5), (6, 1), (9, 9)):
         t = np.r_[np.zeros(p + 1), .1, .1001, np.repeat(.63, repeats), np.ones(p + 1)]
         basis = BSpline(t, np.eye(len(t) - p - 1), p)
-        spans = C._bezier_spans(basis).reshape(-1, p + 1, len(basis.c))
+        if repeats == p:
+            from loadpath import panelerror
+            assert C._bezier_spans(basis) is None
+            with np.testing.assert_raises_regex(ValueError, "continuous first derivatives"):
+                panelerror._spans(basis)
+            rows = C._bezier_spans(basis, allow_c0=True)
+        else:
+            rows = C._bezier_spans(basis)
+        spans = rows.reshape(-1, p + 1, len(basis.c))
         x = np.linspace(0, 1, p + 3)[:, None]
         j = np.arange(p + 1)
         bernstein = comb(p, j) * x**j * (1 - x)**(p - j)

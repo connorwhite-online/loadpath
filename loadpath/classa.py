@@ -156,8 +156,9 @@ Directional subdivision is checked on a full-width ridge before and
 after knot insertion and on a shallow transverse trough.
 Shared Bézier extraction is checked on repeated quartic and quintic
 knots, a sewn STEP ridge and the reopened Carrera windows.
-Combining a resolved ridge with a neighbour's kernel box is checked
-after STEP export with a C0 knot and with degree elevation to six.
+Bernstein extraction at C0 knots and higher degrees is checked against
+direct spline evaluation, analytic STEP ridges with reversed pcurves
+and OpenCascade extrema on split Carrera sections.
 Stripe directions from packed shape operators are checked against
 matrix products, a signed-zero limit and the reopened Carrera joins.
 A closed face's seam is checked on both pcurves, tested on a clamped
@@ -228,7 +229,7 @@ visibility boundaries and individual directions on reopened Carrera joins.
 from __future__ import annotations
 
 import time
-from functools import cached_property
+from functools import cache, cached_property
 
 import numpy as np
 from numba import njit
@@ -1443,19 +1444,49 @@ def _halves(p):
     return np.vstack((left, left[::-1, ::-1]))
 
 
-_HALVES = {p: _halves(p) for p in (3, 4, 5)}
+# One subdivision matrix per degree encountered on an OCCT face.
+_split_halves = cache(_halves)
 
 
-def _bezier_spans(basis):
-    """Extract clamped C1 cubic through quintic Bezier spans."""
+def _bernstein_rows(basis, counts):
+    """Cox-de Boor in Bernstein form on all nonempty spans at once.
+
+    Build only the active basis functions on each span. Repeated knot
+    insertion would copy the growing coefficient matrix at every knot.
+    """
+    t, p = basis.t, basis.k
+    span = np.cumsum(counts)[:-1] - 1
+    weights = np.ones((len(span), 1, 1))  # span, Bernstein row, active basis
+    for k in range(1, p+1):
+        i = span[:, None] - np.arange(k-1, -1, -1)
+        lo, hi = t[i], t[i+k]  # every interval contains the span
+        out = np.zeros((len(span), k+1, k+1))
+        # Multiply each old basis by the two linear factors of the
+        # recurrence. Their endpoint values contribute to rows r and r+1.
+        fraction = np.arange(1, k+1) / k
+        for side, scale in enumerate((fraction[::-1], fraction)):
+            x = t[span + side, None]
+            rows = weights * scale[:, None]
+            out[:, side:side+k, :-1] += rows * ((hi-x)/(hi-lo))[:, None, :]
+            out[:, side:side+k, 1:] += rows * ((x-lo)/(hi-lo))[:, None, :]
+        weights = out
+    active = span[:, None] - np.arange(p, -1, -1)
+    return (weights @ basis.c[active]).reshape(-1, basis.c.shape[1])
+
+
+def _bezier_spans(basis, *, allow_c0=False):
+    """Extract clamped Bezier spans of degree at least three."""
     p = basis.k
     t, count = np.unique(basis.t, return_counts=True)
-    if count[0] != p + 1 or count[-1] != p + 1 or np.any(count[1:-1] >= p):
+    interior = count[1:-1].max(initial=0)
+    if count[0] != p + 1 or count[-1] != p + 1 or interior > (p if allow_c0 else p-1):
         return None
-    # Cubics need only position and tangent. At a C1 knot the second
-    # derivatives used below can differ on the two sides. Insertion
-    # recovers both sets of controls without sharing a derivative.
-    if p >= 4 and np.any(count[1:-1] == p - 1):
+    # Endpoint derivatives through order two give at most six poles.
+    # At a C0 knot even the tangents can differ between spans.
+    if p > 5 or interior == p:
+        return _bernstein_rows(basis, count)
+    # Quartics and quintics at C1 need separate second derivatives.
+    if p >= 4 and interior == p-1:
         return _insert_spans(basis, t, count)
     B, D = basis(t), basis(t, 1)
     h = np.diff(t)[:, None]
@@ -1547,7 +1578,7 @@ def _insert_spans(basis, t, counts):
 def _quarter_nets(e, nets):
     """Bisect each scalar patch in U and V, with V varying fastest."""
     a, b = e.p+1, e.q+1
-    kids = (_HALVES[e.p] @ nets @ _HALVES[e.q].T).reshape(-1, 2, a, 2, b)
+    kids = (_split_halves(e.p) @ nets @ _split_halves(e.q).T).reshape(-1, 2, a, 2, b)
     return kids.transpose(0, 1, 3, 2, 4).reshape(-1, a, b)
 
 
@@ -1560,8 +1591,8 @@ def _bisect_nets(e, nets):
     along_u = u <= v
     a, b = e.p+1, e.q+1
     kids = np.empty((len(nets), 2, a, b))
-    kids[along_u] = (_HALVES[e.p] @ nets[along_u]).reshape(-1, 2, a, b)
-    both_v = nets[~along_u] @ _HALVES[e.q].T
+    kids[along_u] = (_split_halves(e.p) @ nets[along_u]).reshape(-1, 2, a, b)
+    both_v = nets[~along_u] @ _split_halves(e.q).T
     kids[~along_u] = both_v.reshape(-1, a, 2, b).swapaxes(1, 2)
     return kids.reshape(-1, a, b)
 
@@ -1714,7 +1745,8 @@ def _panel_extrema(face, tol, panel=None, extract=_bezier_spans):
         return None
     # Bound the extraction matrices, control nets and work on long ridges.
     spans = (s.NbUKnots() - 1) * (s.NbVKnots() - 1)
-    a, b = s.UDegree() + 1, s.VDegree() + 1
+    du, dv = s.UDegree(), s.VDegree()
+    a, b = du + 1, dv + 1
     entries = max(max(a, b) * max(s.NbUPoles(), s.NbVPoles()) ** 2, 6 * a * b * spans)
     if entries * 8 > _BASIS_CACHE_MAX_ENTRY:
         return None
@@ -1723,7 +1755,7 @@ def _panel_extrema(face, tol, panel=None, extract=_bezier_spans):
         return None
     cells = lines = None
     rectangle = panel.rectangle if panel is not None else _uv_rectangle(face, *bounds)
-    if s.UDegree() not in _HALVES or s.VDegree() not in _HALVES:
+    if min(du, dv) < 3 or (not rectangle and max(du, dv) > 5):
         return _KERNEL_RECTANGLE if rectangle else None
     if rectangle and spans == 1:
         return _KERNEL_RECTANGLE
@@ -1782,7 +1814,7 @@ def _panel_extrema(face, tol, panel=None, extract=_bezier_spans):
             np.maximum.at(best, axis, kids[:, ::e.p, ::e.q].max(axis=(1, 2)))
             keep = kids.max(axis=(1, 2)) > best[axis] + tol
             axis, nets = axis[keep], kids[keep]
-    return None
+    return _KERNEL_RECTANGLE if rectangle else None
 
 
 def _panel_size(shape, panels=()):
@@ -1796,13 +1828,16 @@ def _panel_size(shape, panels=()):
     # across this shell only, including the costlier repeated-knot case.
     rows = {}
     remaining = _BASIS_CACHE_MAX_ENTRY
+    shell = shape.ShapeType() == TopAbs_SHELL
 
     def extract(basis):
         nonlocal remaining
         key = basis.k, basis.t.tobytes()
         if key in rows:
             return rows[key]
-        matrix = _bezier_spans(basis)
+        # A shell's stripe scale needs positions across the whole
+        # rectangle. No common tangent is required at a span boundary.
+        matrix = _bezier_spans(basis, allow_c0=shell)
         if matrix is not None and matrix.nbytes + basis.t.nbytes <= remaining:
             rows[key] = matrix
             remaining -= matrix.nbytes + basis.t.nbytes
@@ -1818,7 +1853,7 @@ def _panel_size(shape, panels=()):
     best = None
     other = []
     trimmed = unsupported = False
-    faces = children(shape) if shape.ShapeType() == TopAbs_SHELL else [shape]
+    faces = children(shape) if shell else [shape]
     for i, f in enumerate(faces):
         if f.ShapeType() != TopAbs_FACE:
             return None
@@ -2985,7 +3020,7 @@ def _uv_rectangle(face, u0, u1, v0, v1):
     exactly with the four sides of the UV box. Extra trims, holes and
     uncertain corners all fall back to the classifier."""
     from OCP.BRep import BRep_Tool
-    from OCP.Geom2d import Geom2d_Line
+    from OCP.Geom2d import Geom2d_Line, Geom2d_BSplineCurve
     from OCP.TopAbs import TopAbs_EDGE
     from OCP.TopExp import TopExp_Explorer
     from OCP.TopoDS import TopoDS
@@ -2994,9 +3029,17 @@ def _uv_rectangle(face, u0, u1, v0, v1):
     while it.More():
         edge = TopoDS.Edge(it.Current())
         curve = BRep_Tool.CurveOnSurface_s(edge, face, 0., 0.)
-        if not isinstance(curve, Geom2d_Line):
+        # STEP can encode a reversed side as a single linear spline.
+        # Require its whole clamped span before testing the exact corners.
+        limits = BRep_Tool.Range_s(edge, face)
+        if isinstance(curve, Geom2d_BSplineCurve):
+            if (curve.Degree() != 1 or curve.NbPoles() != 2 or curve.NbKnots() != 2
+                    or curve.IsPeriodic() or curve.IsRational()
+                    or limits != (curve.FirstParameter(), curve.LastParameter())):
+                return False
+        elif not isinstance(curve, Geom2d_Line):
             return False
-        a, b = (curve.Value(t) for t in BRep_Tool.Range_s(edge, face))
+        a, b = (curve.Value(t) for t in limits)
         side = (*sorted((a.X(), b.X())), *sorted((a.Y(), b.Y())))
         if side not in sides:
             return False
