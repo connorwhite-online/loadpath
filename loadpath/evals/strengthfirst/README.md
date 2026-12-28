@@ -597,3 +597,18 @@ Pass = SF_eroded >= 2.5 (the goal). Also report one body and the eroded part's t
 Predictions: both 32 g parts (nominal SF about 2.5) fall below 2.5 at d = 0.15 (retention 0.75-0.9); the 61.7 g part (nominal 2.557) also falls below 2.5 at d = 0.30, and its retention is higher than the 32.3 g part's.
 "Extra mass buys tolerance" if the 61.7 g part's retention at d = 0.15 exceeds the 32.3 g part's by >= 0.10; "does not" if the difference is < 0.05 or negative; in between unclear.
 No optimizer change; single parts, so the retention numbers have the noise of one run each.
+
+### Round 12 result (iMac, 2026-12-28): the extra mass does not buy print tolerance
+
+Each delivered hook, surface moved inward by d per side (0.25 mm voxel erosion, marching cubes), raw tet peak ratio on the original (run SF reproduced at d = 0):
+| part | nominal SF | SF at d 0.15 (retention) | SF at d 0.30 (retention) | thinnest member p5 at 0.15 |
+|---|---|---|---|---|
+| default erode 0.15, 61.66 g | 2.557 | 2.425 (0.948) | 2.213 (0.866) | 3.75 mm |
+| erode 0.115, 32.28 g | 2.510 | 2.360 (0.940) | 2.098 (0.836) | 2.75 |
+| erode 0.115 px0.85, 47.73 g | 3.437 | 3.315 (0.964) | 3.017 (0.878) | 3.36 |
+| erode 0, 32.64 g | 3.345 | 3.103 (0.928) | 2.807 (0.839) | 3.25 |
+| stiffness search, 32.44 g | 2.568 | 2.410 (0.938) | 2.142 (0.834) | 3.66 |
+All eroded parts stay one body. Retention of the 61.66 g part is +0.008 over the 32.28 g part's (the preregistered line: under 0.05 = does not buy tolerance; noise about 0.01); the prediction that it retains more failed.
+Which parts stay at or above the goal 2.5 depends on the nominal SF the loop happened to land on (2.5 to 3.4), not on the erode setting: at d 0.15 the 47.73 g and 32.64 g parts pass; at d 0.30 the same two.
+Reading of the "+-0.3 mm": a dimension (total width) is 0.15 mm per side; each surface 0.3 mm off is d 0.30 (harsh). The peak moves to another place in two parts, so those retentions compare different locations.
+A hook designed to the goal SF at the nominal shape loses 5-7% of SF at 0.15 mm per side and 12-17% at 0.30 mm per side, whatever the run. Holding the goal after printing would need nominal SF about 2.66 (d 0.15) or 2.95 (d 0.30) for a goal of 2.5.
