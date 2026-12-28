@@ -42,8 +42,11 @@ catch a phantom ridge or a lump before anyone looks:
   grids on those panels and direct sampling on creases and steep slopes.
   `ZebraGrid` and `zebra_scan_views` share analytic normals across views. Checked
   against fresh scans, rigidly rotated control nets and independent STEP
-  normals on six reopened Carrera panels. Checked tilted phase sweeps
-  against repeated grid images and OpenCascade derivatives on those faces.
+  normals on six reopened Carrera panels. Compared strip-local sums
+  with full-frame accumulation on those panels and a rational saddle,
+  including rotated subpixels, narrow crops and final partial strips.
+  Checked tilted phase sweeps against repeated grid images and
+  OpenCascade derivatives on those faces.
   `ZebraScan` keeps one light fixed while changing stripe density
   and phase. Checked cached angles against fresh scans of those six
   faces and a rational saddle, including interleaved sweeps.
@@ -1096,15 +1099,48 @@ def zebra_scan(surface, width, height, angles, stripes=14, *, phase=0., supersam
     return _scan_images(lights, blocks, shape, area, stripes, phase)
 
 
-def _scan_images(lights, blocks, shape, area, stripes, phase):
+def _scan_images(lights, blocks, shape, area, stripes, phase, *, bases=None):
+    """Share a strip across all lights and views, resolving it before moving on."""
     lights = list(lights)
-    images = [_scan_buffer(shape, area) for _ in lights]
-    for cols, rays in blocks:
-        for image, light in zip(images, lights):
-            _scan_strip(image, cols, rays, light, stripes, phase)
-    for i, image in enumerate(images):
-        images[i] = _scan_finish(image, area)
-    return images
+    # A single view supplies reflected rays directly. A camera batch
+    # supplies normals to reflect once per camera and sample offset.
+    cameras = (None,) if bases is None else bases
+    targets = images = None
+    offset = 0
+    for cols, vectors in blocks:
+        if targets is None:
+            # The first strip is the widest. Keep separate byte images
+            # only if shrinking each accumulator saves more than a byte
+            # per pixel. Without supersampling the target is the output.
+            size = shape
+            if area > 1 and (shape[1] - cols.stop) * _stripe_sum_dtype(area).itemsize > shape[1]:
+                size = shape[0], cols.stop
+                images = [[np.empty(shape, np.uint8) for _ in lights] for _ in cameras]
+            targets = [[_scan_buffer(size, area) for _ in lights] for _ in cameras]
+        region = cols if images is None else slice(0, cols.stop - cols.start)
+        for basis, buffers in zip(cameras, targets):
+            rays = vectors if basis is None else _scan_reflect(vectors, basis)
+            for buffer, light in zip(buffers, lights):
+                _scan_strip(buffer, region, rays, light, stripes, phase)
+        del rays, vectors  # Release the strip before sampling the next one.
+        if images is None:
+            continue
+        offset += 1
+        if offset == area:
+            for view, buffers in zip(images, targets):
+                for image, buffer in zip(view, buffers):
+                    sums = buffer[:, region]
+                    sums //= area
+                    image[:, cols] = sums
+                    sums.fill(area // 2)
+            offset = 0
+
+    if images is None:
+        images = targets
+        for view in images:
+            for i, buffer in enumerate(view):
+                view[i] = _scan_finish(buffer, area)
+    return images[0] if bases is None else images
 
 
 def zebra_scan_frames(surface, width, height, angles, stripes=14, *, phase=0., supersample=1,
@@ -1193,19 +1229,10 @@ def zebra_scan_views(surface, width, height, cameras, angles, stripes=14, *, pha
     if not bases:
         raise ValueError("expected at least one camera")
     phase = _stripe_phase(phase)
-    lights = list(_scan_lights(angles, stripes))
+    lights = _scan_lights(angles, stripes)
     blocks, shape, area = _scan_geometry(surface, width, height, supersample, sample_pattern, crop,
                                          _scan_normals)
-    views = [[_scan_buffer(shape, area) for _ in lights] for _ in bases]
-    for cols, normals in blocks:
-        for basis, images in zip(bases, views):
-            rays = _scan_reflect(normals, basis)
-            for image, light in zip(images, lights):
-                _scan_strip(image, cols, rays, light, stripes, phase)
-    for images in views:
-        for i, image in enumerate(images):
-            images[i] = _scan_finish(image, area)
-    return views
+    return _scan_images(lights, blocks, shape, area, stripes, phase, bases=bases)
 
 
 class ZebraGrid:
@@ -1479,15 +1506,17 @@ def _scan_geometry(surface, width, height, supersample, sample_pattern, crop, ev
 
     def strips():
         for start in range(0, shape[1], step):
-            yield slice(start, start + step)
+            yield slice(start, min(start + step, shape[1]))
 
     def blocks():
         if interpolate_rays and k > 2 and _scan_smooth(surface):
             for cols in strips():
                 yield from _scan_bilinear(sample, cols, period, offsets())
         else:
-            for x, y in offsets():
-                for cols in strips():
+            # Finish every subpixel offset of a strip together so a
+            # batch needs wide integer sums only for these columns.
+            for cols in strips():
+                for x, y in offsets():
                     yield cols, sample(cols, x, y)
 
     return blocks(), shape, k*k

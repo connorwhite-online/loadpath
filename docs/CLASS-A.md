@@ -5783,9 +5783,22 @@ tilted_35 = views[1][0]
 ```
 
 The outer list follows camera order, the inner list follows light
-order. Allow space for all output images and their subpixel sums.
+order. Allow one byte per output pixel for each camera and light.
+With supersampling, `zebra_scan_views`, `zebra_scan` and `ZebraGrid.images`
+finish all offsets in one strip of columns before moving on. Each
+image reuses a strip of wide integer sums. A narrow scan can keep
+full-width sums when those cost less than a strip plus a separate byte
+image. Both paths add the same shaded samples and round half up once.
 For long sequences where you consume one image at a time, a single
 `ZebraGrid` can use less memory.
+
+On six reopened Carrera windows at 1920 × 1080, three views (−24°, 0°
+and +24° about Y) and four light angles (0°, 35°, 80°, 125°) used
+36.3 MiB of peak allocations traced by Python per panel, down from
+62.0 MiB on `c8e5136e`. At 960 × 544 the peak fell from 26.6 to 18.6 MiB.
+All 144 images matched byte for byte with 144 stripes, phase 0.31 radians
+and four rotated samples per pixel. The scan still holds every output
+image until the call returns.
 
 Across the six reopened Carrera panels at 960 × 544, three views
 (+23°, +24°, +25° about Y) with a 35° light and nine rotated samples

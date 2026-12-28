@@ -148,6 +148,44 @@ def test_zebra_scan_views_shares_each_strip_before_sampling_the_next():
     assert not np.shares_memory(views[0][0], views[0][-1])
 
 
+def test_zebra_scan_reuses_strip_sums_across_offsets_and_a_short_tail():
+    from unittest.mock import patch
+    from loadpath import surfacing
+
+    x, y = np.mgrid[:3, :2]
+    panel = _Panel(np.stack((x, y, x*y/3), axis=2), 2, 1,
+                   weights=[[1., 1.], [2., 2.], [3., 3.]])
+    cameras = [Camera(direction="top"), Camera(direction=(.2, -.3, -1.))]
+    angles = [35., 80.]
+    opts = dict(supersample=3, sample_pattern="rotated", crop=(2, 1, 11, 8), phase=.31)
+    # Use full-frame sums as the reference. Force 4 + 4 + 1 columns in
+    # the batch, checking that every view allocates its wide sums once.
+    expected = [list(Q.zebra_scan_frames(panel, 13, 11, angles, 10.5, camera=c, **opts))
+                for c in cameras]
+    with patch.object(surfacing, "_BASIS_CACHE_MAX_ENTRY", 4*3*7*8), \
+            patch.object(Q, "_scan_buffer", wraps=Q._scan_buffer) as allocate:
+        images = Q.zebra_scan_views(panel, 13, 11, cameras, angles, 10.5, **opts)
+    sums = [call.args[0] for call in allocate.call_args_list if call.args[1] > 1]
+    assert sums == [(7, 4)] * (len(cameras)*len(angles))
+    np.testing.assert_array_equal(images, expected)
+    assert all(image.flags.c_contiguous and image.dtype == np.uint8 for view in images for image in view)
+
+
+def test_zebra_scan_keeps_full_sums_when_a_strip_would_cost_more():
+    from unittest.mock import patch
+    from loadpath import surfacing
+
+    panel = _Panel([[[x, y, x*y] for y in (0., 1.)] for x in (0., 1.)], 1, 1)
+    # Four uint16 sums and a five-byte output row cost more than
+    # accumulating all five columns before narrowing the result.
+    with patch.object(surfacing, "_BASIS_CACHE_MAX_ENTRY", 4*3*7*8), \
+            patch.object(Q, "_scan_buffer", wraps=Q._scan_buffer) as allocate:
+        image, = Q.zebra_scan(panel, 5, 7, [35.], supersample=2)
+    allocate.assert_called_once_with((7, 5), 4)
+    reference, = Q.zebra_scan_frames(panel, 5, 7, [35.], supersample=2)
+    np.testing.assert_array_equal(image, reference)
+
+
 def test_zebra_scan_views_handles_grazing_normals_and_checks_cameras():
     x, y = np.mgrid[:2, :2]
     panel = _Panel(np.stack((x*0, y, x), axis=2), 1, 1)
