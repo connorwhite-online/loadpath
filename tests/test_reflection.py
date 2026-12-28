@@ -173,11 +173,14 @@ def test_view_energies_match_full_fields_and_keep_complex_steps():
     for frames in (views[:1], views, views[:5] + views[:4]):
         field.views = hf._views(frames)
         H, A, da = field.field(D)
-        live, _, direction = field.split(H, A, da)
+        live, d, direction = field.split(H, A, da)
         total, turn, area = field.field(D, energies=True)
         np.testing.assert_array_equal(area, da)
         np.testing.assert_array_equal(total, (H**2).sum(axis=(2, 3)))
         np.testing.assert_array_equal(turn, np.sum(direction**2, axis=2)*live)
+        spacing = np.einsum("pvij,pvj->pvi", H, d)
+        expected = np.where(live, (spacing**2).sum(axis=2), total)
+        np.testing.assert_array_equal(field._sample_metrics(D)[1][:, 2], expected.mean(1))
 
         # Jacobians need all components, including both mixed entries.
         H, A, _ = field.field(shifted)
@@ -187,6 +190,29 @@ def test_view_energies_match_full_fields_and_keep_complex_steps():
             h, a, _ = single.field(shifted)
             np.testing.assert_array_equal(H[:, i], h[:, 0])
             np.testing.assert_array_equal(A[:, i], a[:, 0])
+
+
+def test_spacing_energy_resolves_weak_spacing_changes_and_pure_turns():
+    field = hf._Field.__new__(hf._Field)
+    field.views = hf._views([([0., 0., 1.], [0., 1., 0.])])
+    # At a horizontal graph origin A is twice (z_xx, z_xy) and H
+    # is twice the Hessian of z_x. A tiny spacing signal can disappear
+    # in |H|² - turn, or roundoff can invent one on a pure turn.
+    D = np.zeros((5, 9, 3))
+    D[:, 0, 0] = D[:, 1, 1] = D[:, 7, 2] = 1.
+    D[:2, 2, 2] = 1.
+    D[0, 5, 2] = 1.e-9
+    D[1, [3, 5, 6], 2] = [9., 81., -9.]
+    limit = np.sqrt(np.finfo(float).eps)/2
+    D[3:, 2, 2] = [limit, np.nextafter(limit, np.inf)]
+    _, values = field._sample_metrics(D)
+    np.testing.assert_allclose(values[0, 2], 4.e-18, atol=0.)
+    # H annihilates (1, 9). A fictitious signal above this threshold
+    # would activate the balanced objective in _solve.
+    assert values[1, 2] <= np.finfo(float).eps*values[1, 0]
+    # A stationary point and a direction exactly at the resolution
+    # limit assign the full Hessian to spacing. One ulp higher it turns.
+    np.testing.assert_array_equal(values[2:], [[4., 0., 4.], [4., 0., 4.], [4., 4., 0.]])
 
 
 def test_step_field_reuses_grid_rows_across_a_trimmed_opening():

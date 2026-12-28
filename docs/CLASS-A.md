@@ -4985,8 +4985,8 @@ peak from 5.0 to 5.9 MiB. At grid 128 with 18 independent oblique pairs
 fell from 39.9 to 8.6 MiB but median paired time rose 7% over 14 pairs.
 These measurements include preparation and exclude STEP loading.
 
-Reflection scoring now processes one component across contiguous sites
-and retains just total and turning energy for each site and view. Fitting
+Reflection scoring began processing one component across contiguous sites
+and retaining just total and turning energy for each site and view. Fitting
 still uses both mixed Hessian entries and the full complex derivatives.
 Against `e003a48c`, all 243 Carrera reflection reports above matched
 exactly. The control-point Jacobians also matched byte for byte on the
@@ -5017,6 +5017,29 @@ warm pairs on one core. At grid 64 with two oblique views, the same
 face stayed at 3.86 MiB and measuring all 20 joined faces took 132 vs
 120 ms in 18 pairs. These measurements include preparation and exclude
 STEP loading and compilation.
+
+For a resolved phase gradient with unit direction `d`, reflection
+scoring now measures spacing energy as `|H d|²`, the same projection
+used in balanced fitting. Subtracting turning energy from total energy
+could erase a small signal or give a pure turn enough apparent spacing
+variation to enable balancing. At an unresolved gradient the full
+energy still counts as spacing. On horizontal graph jets with gradient
+proportional to `(1, k)` and Hessian proportional to the outer product
+of `(-k, 1)` with itself, 26 of 256 integer directions (k from 1 to 256)
+exceeded the balance threshold on `c6f439e4`. None did with the projection.
+
+On the 20 joined Carrera faces, compare the split against
+`|H A|² / |A|²` in extended precision using the same double-precision
+weighted Hessian H and gradient A. At 4,096 independent uniform UV
+sites per face (PCG64 seed 1562) across the two oblique, six orthogonal
+and 18 seed-153 views, p99 relative spacing energy error fell from
+6.25e-15 to 5.06e-16. The worst fell from 2.12e-10 to 8.70e-14 while
+the median rose from 1.12e-16 to 1.31e-16. All 243 reports above kept
+their total and direction metrics. The extra spacing array raised
+peak traced allocation at grid 512 with six views from 15.13 to
+15.35 MiB on the first windshield face. Median paired wall time there
+fell 8.5% (12 alternating warm pairs on one core). On all 163 irregular
+faces at grid 64 with two views it rose 3.0% (10 pairs).
 
 Run `python -m loadpath.benchmarks.concept_highlights CarConcept.glb out`
 on [CarConcept](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/CarConcept)

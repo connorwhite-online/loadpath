@@ -23,6 +23,8 @@ Per-view energies checked against dense fields with repeated and oblique
 lights, and complex residuals checked one view at a time.
 Streaming STEP derivatives checked against all nine paired derivatives
 on trimmed splines and the reopened Carrera windows.
+Spacing energy checked against the balanced residual projection and
+graph jets with a weak spacing signal or a pure turn.
 """
 from __future__ import annotations
 
@@ -68,8 +70,8 @@ class _Field(ff._Exact):
         # Keep coordinate offsets from producing spurious high derivatives.
         return super().derivs(C - C[0])
 
-    def field(self, D, *, energies=False):
-        """Return H and A, or just their total and turning energies, plus area."""
+    def field(self, D, *, energies=False, spacing=None):
+        """Return H and A or their energies, optionally filling spacing per view."""
         t, da = self.tensor(D)
         u, v = D[:, 0], D[:, 1]
         n = self._cross(u, v) / da[:, None]
@@ -113,6 +115,7 @@ class _Field(ff._Exact):
         dtype = np.result_type(D, float)
         if energies:
             total, turn = np.empty(shape, dtype), np.empty(shape, dtype)
+            scale = np.sqrt(da.real)
         else:
             fields = np.empty((*shape, 2, 2), dtype)
             gradients = np.empty((*shape, 2), dtype)
@@ -125,15 +128,20 @@ class _Field(ff._Exact):
             half = x*dx + y*dy
             H = (x*x + y*y) * (x*Y - y*X)
             H -= _outer(A, half) + _outer(half, A)
-            H, A = H.transpose(2, 0, 1), A.T
             if energies:
-                # Fold each view into two scalars per site. Preserve
-                # the full reduction order across views.
-                live, _, direction = self.split(H[:, None], A[:, None], da)
-                turn[:, i] = (direction[:, 0]**2).sum(axis=1)*live[:, 0]
-                total[:, i] = (H**2).sum(axis=(1, 2))
+                # Keep sites contiguous and both mixed entries in sum order.
+                (xx, xy), (yx, yy) = H
+                total[:, i] = xx**2 + xy**2 + yx**2 + yy**2
+                live, length = self._length(A[0], A[1], scale)
+                p, q = A[0] / length, A[1] / length
+                turn[:, i] = ((xy*p - xx*q)**2 + (yy*p - yx*q)**2)*live
+                if spacing is not None:
+                    # Project just as in the balanced fit. Subtracting turn
+                    # from total loses small signals near a pure turn.
+                    spacing[:, i] = np.where(live, (xx*p + xy*q)**2 + (yx*p + yy*q)**2,
+                                             total[:, i])
             else:
-                fields[:, i], gradients[:, i] = H, A
+                fields[:, i], gradients[:, i] = H.transpose(2, 0, 1), A.T
         return (total, turn, da) if energies else (fields, gradients, da)
 
     # Optional residual weights for frequency and direction. They are
@@ -141,12 +149,17 @@ class _Field(ff._Exact):
     coefficients = None
 
     @staticmethod
-    def split(H, A, da):
+    def _length(x, y, scale):
         # Analytic length for the complex step. Ignore direction when the
         # phase change over one local length is below numerical resolution.
-        length = np.sqrt((A*A).sum(axis=2))
-        live = length.real*np.sqrt(da.real)[:, None] > np.sqrt(np.finfo(float).eps)
-        d = A / np.where(live, length, 1.)[:, :, None]
+        length = np.sqrt(x*x + y*y)
+        live = length.real*scale > np.sqrt(np.finfo(float).eps)
+        return live, np.where(live, length, 1.)
+
+    @staticmethod
+    def split(H, A, da):
+        live, length = _Field._length(A[:, :, 0], A[:, :, 1], np.sqrt(da.real)[:, None])
+        d = A / length[:, :, None]
         tangent = np.stack((-d[:, :, 1], d[:, :, 0]), axis=2)
         turn = np.einsum("pvij,pvj->pvi", H, tangent)
         return live, d, turn
@@ -163,8 +176,9 @@ class _Field(ff._Exact):
         return r.reshape(len(D), -1) * np.sqrt(da*self.w[rows]/len(self.views))[:, None]
 
     def _sample_metrics(self, D):
-        total, turn, da = self.field(D, energies=True)
-        values = np.column_stack((total.mean(1), turn.mean(1), np.maximum(total-turn, 0.).mean(1)))
+        spacing = np.empty((len(D), len(self.views)), np.result_type(D, float))
+        total, turn, da = self.field(D, energies=True, spacing=spacing)
+        values = np.column_stack((total.mean(1), turn.mean(1), spacing.mean(1)))
         return da, values
 
     def _integrands(self, C):
