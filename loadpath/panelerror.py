@@ -43,6 +43,8 @@ intervals with OpenCascade derivatives on the same six panels.
 Reusing the signed corner values and indexing the source facets
 directly were checked against recomputing every corner after each
 bisection on those panels, including restarts of unfinished facets.
+Cell-local differences for the normal bounds were checked against
+NumPy on unequal spans and the same six reopened panels.
 """
 import numpy as np
 from numba import config, njit
@@ -547,6 +549,46 @@ def _bound(U, V, net, uv, points, triangles, precision, *, limit=None, boxes=Non
     raise ValueError("could not resolve triangle peak to the requested precision")
 
 
+@njit(inline="always")
+def _normal_row(row, order, peaks):
+    """Accumulate squared XYZ norms, taking V differences in place."""
+    for b in range(min(4-order, len(row))):
+        if order == b == 0:
+            continue
+        peak = peaks[order, b]
+        for s in range(len(row) - b):
+            square = 0.
+            for c in range(3):
+                if b:
+                    row[s, c] = row[s+1, c] - row[s, c]
+                x = row[s, c]
+                square += x*x
+            peak = np.maximum(peak, square)
+        peaks[order, b] = peak
+
+
+@njit(cache=True)
+def _normal_differences(cells, peaks):
+    """Reduce all nine first through third differences one Bezier cell at a time."""
+    nu, nv = cells.shape[-2:]
+    work = np.empty((nu, nv, 3))
+    row = np.empty((nv, 3))
+    for i in range(cells.shape[1]):
+        for j in range(cells.shape[2]):
+            # Match np.diff along U before V. Each U difference replaces
+            # its first operand, leaving the next row intact for the next pair.
+            for a in range(min(4, nu)):
+                for r in range(nu - a):
+                    for s in range(nv):
+                        for c in range(3):
+                            if a == 0:
+                                x = cells[c, i, j, r, s]
+                            else:
+                                x = work[r+1, s, c] - work[r, s, c]
+                            work[r, s, c] = row[s, c] = x
+                    _normal_row(row, a, peaks[:, :, i, j])
+
+
 def _normal_second_bounds(ev, uv, triangles, *, finer=False):
     """Bound second derivatives of the unnormalized normal Su × Sv."""
     for basis in (ev._Bu, ev._Bv):
@@ -570,11 +612,24 @@ def _normal_second_bounds(ev, uv, triangles, *, finer=False):
         cells = cells[:, i, j]
         du, dv = du[i, 0], dv[0, j]
 
+    squares = None
+    if not config.DISABLE_JIT and cells.dtype == np.float64 and np.geterr()["under"] == "ignore":
+        # Keep a singleton V axis for the sparse list of span pairs.
+        grid = cells if indices is None else cells[:, :, None]
+        squares = np.zeros((4, 4, *grid.shape[1:3]))
+        _normal_differences(grid, squares)
+        squares = squares.reshape(4, 4, *cells.shape[1:-2])
+        if not np.isfinite(squares).all():
+            squares = None  # Replay exceptional arithmetic under NumPy's error policy.
+
     def magnitude(i, j):
         if i > ev.p or j > ev.q:
             return 0.
-        d = np.diff(np.diff(cells, i, axis=-2), j, axis=-1)
-        peak = np.linalg.norm(d, axis=0).max(axis=(-2, -1))
+        if squares is None:
+            d = np.diff(np.diff(cells, i, axis=-2), j, axis=-1)
+            peak = np.linalg.norm(d, axis=0).max(axis=(-2, -1))
+        else:
+            peak = np.sqrt(squares[i, j])
         for k in range(i):
             peak *= (ev.p-k)/du
         for k in range(j):

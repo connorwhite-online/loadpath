@@ -955,6 +955,26 @@ def test_triangle_normal_area_bisects_the_first_fastest_edge():
         _area_edges(cells, rows, q)
 
 
+def test_triangle_normal_differences_match_successive_u_then_v_differences():
+    from loadpath.panelerror import _normal_differences
+
+    # The dense span grid has interleaved pole and cell axes. Include
+    # low degrees where some derivatives vanish and vary the cell scales.
+    rng = np.random.default_rng(47)
+    for p, q in ((1, 3), (2, 1), (5, 5), (4, 6)):
+        cells = rng.normal(size=(3, 2, p+1, 3, q+1)).transpose(0, 1, 3, 2, 4)
+        cells[:, 0] *= 1.e-3
+        expected = np.zeros((4, 4, 2, 3))
+        for i in range(min(p, 3)+1):
+            for j in range(min(q, 3-i)+1):
+                if i + j:
+                    d = np.diff(np.diff(cells, i, axis=-2), j, axis=-1)
+                    expected[i, j] = (d*d).sum(axis=0).max(axis=(-2, -1))
+        actual = np.zeros_like(expected)
+        _normal_differences(cells, actual)
+        np.testing.assert_array_equal(actual, expected)
+
+
 def test_triangle_normal_area_sparse_bounds_match_full_nonuniform_spans():
     from loadpath import classa, panelerror
 
@@ -968,6 +988,10 @@ def test_triangle_normal_area_sparse_bounds_match_full_nonuniform_spans():
     sparse = panelerror._normal_second_bounds(ev, uv, faces, finer=True)
     dense = panelerror._normal_second_bounds(ev, uv, np.vstack((faces, [4, 5, 6])), finer=True)
     np.testing.assert_array_equal(sparse, dense[:-1])
+    # Replay the sparse gather with the separate NumPy differences.
+    with np.errstate(under="raise"):
+        reference = panelerror._normal_second_bounds(ev, uv, faces, finer=True)
+    np.testing.assert_array_equal(sparse, reference)
 
 
 def test_triangle_normal_limit_refines_below_the_face_peak():
