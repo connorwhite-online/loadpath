@@ -516,3 +516,14 @@ Read-only checks, hook, then bracket and upper arm:
 3. Same for the upper arm (peak xe pieces, offset in mm) using a finished run on the iMac.
 Decision: offset is process-based if within 1.5x of a stated tolerance; otherwise it is filter-radius-driven and the experiment (round 11, predictions then) follows.
 No optimizer change.
+
+### Round 10 result (iMac, 2026-12-28)
+
+Offsets (mean distance between xe > 0.5 and xp > 0.5, per side): hook 0.39 mm (beta 4, iteration 1), 0.48 (beta 32), 0.74 (end of trial 1; p90 1.2 mm, max 8.4 mm: whole
+members lost); bracket 0.11-0.25 (0.47 at iteration 1 from the study's own start); upper arm 0.21-0.23. `erode = 0.15` is a robust-formulation constant (Wang, Lazarov & Sigmund 2011), not
+a process number; process accuracy in the repo is +-0.2 to 0.4 mm (FDM 0.3: fits.py:73-77, dfm_reference.py:80-81), tolerances for holes only (fits.py:79-98), "only bores carry a tolerance
+today" (docs/PHYSICS.md:490). So the offset is the same order as the stated FDM accuracy early on (hook 0.39) but not tied to it: it grows to 0.74 mm on the hook and is 0.11-0.25 on the bracket and arm.
+Connected pieces of xe > 0.5: hook's own start 1 piece at iteration 1, more than 1 piece in 57 of 101 iterations (max 3), 2 at the end (45-cell speck); bracket 3 at iteration 1 (two specks of
+about 230 cells), 1 at the end; upper arm 3 (two 6-7-cell specks). The round 9 probe's 3 pieces came from a 0.6 mm filter on the binary STL, not from the real run. The 18 mm deflection of that probe
+therefore does not describe the real run; the real run's xe is mostly one piece.
+Round 11 (erosion experiment on the hook; predictions written before it runs): see the next section.
