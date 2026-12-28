@@ -1374,6 +1374,41 @@ def test_panel_comb_queries_a_tip_at_the_classifier_tolerance():
         np.testing.assert_array_equal(actual, classa._inside(trim, uv))
 
 
+def test_panel_comb_checks_the_entire_interior_rectangle_between_stations():
+    from unittest.mock import patch
+    from loadpath import classa, surfacing
+
+    # The 9-grid interior is entirely inside the hole. At 17, all four
+    # hole edges still miss the stations but split the interior runs.
+    x = [0., .1, .9, 1.]
+    sheet = _panel_sheet(x, np.zeros(4), 4, omit=[(1, 1)])
+    u, v = np.meshgrid(np.linspace(0., 1., 6), np.linspace(0., 1., 6), indexing="ij")
+    support = surfacing.Surface(np.stack((u, v, .1*u*v), axis=2), 5, 5)
+    support.sample_uv = np.array([(a, b) for b in x for a in x])
+    face, loops = surfacing._trim_panel_with_loops(support, sheet.faces)
+    panel = classa._CombFace(face)
+    for n in (9, 17, 9):
+        t = np.linspace(0., 1., n)
+        uv = np.column_stack((t.repeat(n), np.tile(t, n)))
+        expected = classa._inside(face, uv)
+        assert bool(expected.reshape(n, n)[1, 1]) == (n == 17)
+        assert not expected.reshape(n, n)[n//2, n//2]
+        for classify, args in ((classa._spline_inside, ()), (classa._panel_inside, (loops,))):
+            with patch.object(classa, "_line_seeds", wraps=classa._line_seeds) as seeds:
+                actual = classify(panel, classa._GridUV(t, t), t, t, *args)
+            np.testing.assert_array_equal(actual, expected)
+            if n == 9:
+                seeds.assert_not_called()
+
+    # Even the perimeter of this non-square grid lies in the hole.
+    us, vs = np.linspace(.2, .8, 7), np.linspace(.25, .75, 11)
+    with patch.object(classa, "_inside", wraps=classa._inside) as query:
+        actual = classa._spline_inside(panel, classa._GridUV(us, vs), us, vs)
+    np.testing.assert_array_equal(actual, np.zeros(len(us)*len(vs), bool))
+    query.assert_called_once()
+    assert len(query.call_args.args[1]) == 1
+
+
 def test_panel_comb_defers_the_whole_face_for_a_tiny_uv_hole():
     from unittest.mock import patch
     from OCP.Precision import Precision

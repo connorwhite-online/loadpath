@@ -2810,6 +2810,27 @@ segment. Expand both tests by one extra UV tolerance to allow for
 rounding when recovering a line endpoint from direction and length.
 The classifier tolerance and independent STEP checks stay unchanged.
 
+On a straight trim, first check whether every expanded segment box
+misses the closed rectangle from the second through the penultimate
+station on each axis. This includes the gaps between stations. If so,
+query OpenCascade once inside that rectangle and at every perimeter
+station. The interior can lie entirely in a hole. If even the full grid
+rectangle misses all boxes, one query covers the grid. These cases
+need neither interval barriers nor run labels. Spline combs also form
+UV pairs on demand for the queries and one-sided knot limits.
+
+Against `938ecd20`, 16 of the 20 reopened faces from the joined,
+polished Carrera benchmark needed endpoint masks. At grid 769 the
+median batch time fell from 632 to 544 ms on one core in 16 warm
+alternating pairs. Peak traced allocation for one mask fell from
+18.06 to 0.74 MiB. At grid 12 a full grade of all five prepared
+shells took about 36 ms either way. All 60 detailed reports matched
+apart from timing. On a separate 163-face Carrera export, all
+4,412,899 sites at grids 12, 36, 72 and 143 agreed with pointwise
+OpenCascade. Checking the entire perimeter can cost extra queries
+when only part of it touches a trim. Grid 12 used 14,712 instead of
+14,672, with no change in counts at the other three densities.
+
 Against `f2632a2d`, the four grids on the 163 reopened Carrera faces
 needed 102,681 queries instead of 585,749. This includes 68,114
 unchanged queries on grids outside the shortcut. All 4,412,899

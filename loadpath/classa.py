@@ -115,6 +115,8 @@ are reused with fresh queries at every density. Checked against separate
 grids on a perforated sheet and the reopened Carrera trims.
 Sharing a classification along a clear run of a straight trim grid is
 checked against pointwise OCCT on diagonal cuts and the Carrera trials.
+Classifying a clear grid interior from one site is checked on a hole
+between stations and against pointwise queries on reopened Carrera faces.
 Endpoint-only positions in polynomial comb screening are checked against
 full grids on translated and collapsed patches and the Carrera trials.
 Deferring mixed third derivatives in comb reports is checked against
@@ -2295,6 +2297,30 @@ def _report_grid(e, us, vs, trim=None, inside=None):
     return D, combs, rates
 
 
+class _GridUV:
+    """Row-major UV pairs for spline trims, materialized only at query sites."""
+
+    def __init__(self, us, vs):
+        self.us, self.vs = us, vs
+
+    def __len__(self):
+        return len(self.us) * len(self.vs)
+
+    def __iter__(self):
+        # Pointwise fallback for unsupported wires.
+        from itertools import product
+        return product(self.us, self.vs)
+
+    def __getitem__(self, indices):
+        if isinstance(indices, (int, np.integer)):
+            i, j = divmod(indices, len(self.vs))
+            return self.us[i], self.vs[j]
+        if isinstance(indices, np.ndarray) and indices.dtype == bool:
+            indices = np.flatnonzero(indices)
+        i, j = np.divmod(indices, len(self.vs))
+        return np.stack((self.us[i], self.vs[j]), axis=-1)
+
+
 def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None, form=None, reference=None,
                   bracket_turns=False):
     """Without a size, return only the checks needed to screen candidate faces.
@@ -2317,10 +2343,12 @@ def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None, form=None,
         u0, u1, v0, v1 = panel.bounds
         us = np.linspace(u0, u1, g)
         vs = us if (u0, u1) == (v0, v1) else np.linspace(v0, v1, g)
-        # Rectangular splines use the two axes directly. A trim mask or
-        # a pointwise evaluator still needs the full set of UV pairs.
-        if not panel.rectangle or not isinstance(e, _BSplineFace):
+        # A spline evaluates derivatives from the two axes. Only the
+        # classifier and one-sided knot limits need individual UV pairs.
+        if not isinstance(e, _BSplineFace):
             uv = np.column_stack([np.repeat(us, g), np.tile(vs, g)])
+        elif not panel.rectangle:
+            uv = _GridUV(us, vs)
         if panel.rectangle:
             inside = np.ones(g * g, bool)
         elif checks_only and panel_loops is not None and len(faces) == 1:
@@ -3071,7 +3099,7 @@ def _line_seeds(blocked_u, blocked_v):
 
 
 def _line_runs(face, uv, us, vs, start, end):
-    """Query OCCT once per clear V run with no link to the previous row."""
+    """Share an OCCT classification across a clear rectangle or linked runs."""
     # In the unit panel domain allow one extra UV tolerance for rounding
     # the far endpoint of an OCCT line from its direction and length.
     # This expands only the query set, never the classifier tolerance.
@@ -3082,6 +3110,22 @@ def _line_runs(face, uv, us, vs, start, end):
     right = np.searchsorted(us, hi[:, 0], side="right")
     bottom = np.searchsorted(vs, lo[:, 1])
     top = np.searchsorted(vs, hi[:, 1], side="right")
+    # A cell-centred grid can miss every trim box. On endpoint grids
+    # the perimeter often meets the wire but the whole interior is
+    # clear. Test the closed rectangle, including gaps between sites.
+    m, n = len(us), len(vs)
+    if m >= 3 and n >= 3 and ((right <= 1) | (left >= m-1) | (top <= 1) | (bottom >= n-1)).all():
+        if ((right == 0) | (left == m) | (top == 0) | (bottom == n)).all():
+            return np.full(m*n, _inside(face, [uv[0]])[0])
+        # Ask OCCT at each perimeter site and at one interior seed.
+        # Even an entirely clear interior can be inside a hole.
+        mask = np.ones((m, n), bool)
+        mask[1:-1, 1:-1] = False
+        mask[1, 1] = True
+        seeds = np.flatnonzero(mask)
+        mask.ravel()[seeds] = _inside(face, uv[seeds])
+        mask[1:-1, 1:-1] = mask[1, 1]
+        return mask.ravel()
     blocked_v = _line_barriers(us, vs, start, end, left, right, bottom, top, tol)
     blocked_u = _line_barriers(vs, us, start[:, ::-1], end[:, ::-1], bottom, top, left, right, tol).T
     seeds, labels = _line_seeds(blocked_u, blocked_v)
