@@ -3720,6 +3720,30 @@ on the new path. Whole-cut fairing on cuts 4, 35, 103, 107, 140,
 142 and 146 took 1.023 → 0.986 s over ten warm pairs. The gain
 in the reflection check is small relative to a full search.
 
+### Computing curvature rates during fairing
+
+The section and component objectives use the unweighted curvature
+tensor. They can skip the lighting frame and second fundamental
+form. The stripe objective still needs both. All three skip the
+area-weighted variation residual, which remains available to the
+full graph fit.
+
+Replaying 1,608 Carrera objective calls against `35192e65` took
+1.490 → 1.298 CPU seconds in total (medians of 12 alternating warm
+pairs on one core). Section rates took 262 → 134 ms, component
+squares 135 → 57 ms and stripes 1,120 → 1,108 ms. Peak traced
+allocations on the largest real batches fell from 772,424 to
+334,504 bytes for sections and 1,385,312 to 642,760 for components,
+excluding inputs. Whole-cut timings varied. In an earlier comparison
+on `56a51860`, seven Carrera cuts took 3.125 → 2.945 s while three
+synthetic crowns took 3.634 → 3.868 s (ten warm pairs).
+
+All objective values including complex steps, 75 descent systems,
+163 fits, STEP data and four reopened zebra views matched exactly.
+The 163 A+ faces remain open with zero graded body joins. The
+24 Carrera and eight synthetic joins were checked in separate
+windows. All 16 synthetic sheet readbacks also matched.
+
 ### Reflection descent on bisected spans
 
 The 7 × 7 and 8 × 8 quintic fits have room to bisect each span along

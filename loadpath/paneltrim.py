@@ -30,7 +30,9 @@ separately. This is checked on a sparse crown and
 a reopened Carrera paint trim. The slope-weighted stripe retry is
 checked on the same grid against reopened Carrera trims. Separate
 curvature-rate components are checked against moving normal sections
-and the reopened disjoint Carrera panels. Retrying after a reflection
+and the reopened disjoint Carrera panels. Graph objectives that skip
+unused residuals are checked against the full calculation on curved
+sheets and the disjoint Carrera trials. Retrying after a reflection
 failure is checked on curved sheets and a reopened Carrera trim.
 Bisecting the last step after a comb rejection is checked on tapered
 sheets and against the reopened Carrera curvature combs.
@@ -1000,8 +1002,7 @@ def _graph_section_variation(jet):
 
     # For a unit tangent (x,y) the rate is a*x³ + 3*b*x²*y + 3*c*x*y² + d*y³.
     # The angular means of x^6 and x^4*y^2 are 5/16 and 1/16, respectively.
-    _, frame = fairfit._graph_terms(jet, 1., frame=True)
-    a, b, c, d = frame[0].T
+    a, b, c, d = fairfit._graph_tensor(*fairfit._graph_factors(jet)).T
     return (5*(a*a + d*d) + 9*(b*b + c*c) + 6*(a*c + b*d)) / 16
 
 
@@ -1012,7 +1013,7 @@ def _graph_stripe_energy(jet):
     # In graph coordinates the camera looks along the height axis.
     # Keep the phase normalization inside the complex-step derivative.
     field = stripefield.Field(angles=_STRIPE_ANGLES)
-    _, (t, n, e, f, B, _) = fairfit._graph_terms(jet, 1., frame=True)
+    t, n, e, f, B, _ = fairfit._graph_lighting(jet, *fairfit._graph_factors(jet))
 
     def dots(rays):
         # One column per matrix product preserves the individual dot
@@ -1066,8 +1067,7 @@ def _graph_rate_squares(jet):
     """Squares of the four independent curvature-rate tensor components."""
     from . import fairfit
 
-    _, frame = fairfit._graph_terms(jet, 1., frame=True)
-    return frame[0]**2
+    return fairfit._graph_tensor(*fairfit._graph_factors(jet))**2
 
 
 def _graph_comb_rates(jet):

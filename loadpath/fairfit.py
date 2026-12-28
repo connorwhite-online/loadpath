@@ -32,6 +32,8 @@ the same cage with
    individual dot products and peak sweeps on the same six windows.
    Reusing the curvature rows for fixed-slope derivatives was checked
    against complex steps and the original systems on six Carrera scans.
+   The separate graph tensor and lighting calculations were checked
+   against the full variation residual and Carrera fairing trials.
    `"plate"` is thin-plate bending on the fine
    limit mesh (cotangent operators) and `"bending"` is
    `subd.cage_bending`'s Laplacian squared on the cage, both kept for
@@ -754,8 +756,8 @@ def graph_variation(jet, weights=1., *, highlights=None):
     return np.column_stack((variation, stripes * np.sqrt(weights * area)[:, None]))
 
 
-def _graph_terms(jet, weights, *, frame):
-    """Weighted curvature variation and optional unweighted lighting inputs."""
+def _graph_factors(jet):
+    """Share the connection and change of basis before applying any weights."""
     x, y, xx, xy, yy, xxx, xxy, xyy, yyy = jet.T
     G, area, a, b, c = _graph_metric(x, y)
     u = (x*xx + y*xy) / G
@@ -764,26 +766,41 @@ def _graph_terms(jet, weights, *, frame):
     t1 = xxy - 2*u*xy - v*xx
     t2 = xyy - 2*v*xy - u*yy
     t3 = yyy - 3*v*yy
-    # Same orthonormal frame (a,0), (b,c) as _Exact.tensor. Include
-    # the square root of the area weight in the normal factor.
+    # Same orthonormal frame (a,0), (b,c) as _Exact.tensor.
     p = b*t0 + c*t1
     q = b*t1 + c*t2
     r = b*t2 + c*t3
     m = b*p + c*q
     last = b*m + c*(b*q + c*r)
     first = a**3*t0
-    variation = np.column_stack((first, np.sqrt(3)*a*a*p, np.sqrt(3)*a*m, last))
-    variation = variation * np.sqrt(weights / area)[:, None]
-    if not frame:
-        return variation, None
+    return (area, a, b, c), (first, p, m, last)
 
-    # The stripe field needs the unweighted tensor and the same oriented
-    # frame as _Exact.tensor. Form its components in contiguous rows
-    # so Field._per_light can consume the transposed views directly.
+
+def _graph_tensor(metric, rates):
+    """Unweighted curvature rates, with sites contiguous within each component."""
+    area, a, _, _ = metric
+    first, p, m, last = rates
+    return (np.stack((first, a*a*p, a*m, last)) / area).T
+
+
+def _graph_lighting(jet, metric, rates):
+    """Supply the stripe field with the same oriented frame as _Exact.tensor."""
+    x, y, xx, xy, yy = jet.T[:5]
+    area, a, b, c = metric
     n, e, f = _graph_frame(x, y, area, a, b, c)
     B = (np.stack((a*a*xx, a*(b*xx + c*xy), b*b*xx + 2*b*c*xy + c*c*yy)) / area).T
-    t = (np.stack((first, a*a*p, a*m, last)) / area).T
-    return variation, (t, n, e, f, B, area)
+    return _graph_tensor(metric, rates), n, e, f, B, area
+
+
+def _graph_terms(jet, weights, *, frame):
+    """Weighted curvature variation and optional unweighted lighting inputs."""
+    metric, rates = _graph_factors(jet)
+    area, a, _, _ = metric
+    first, p, m, last = rates
+    # Include the square root of the area weight in the normal factor.
+    variation = np.column_stack((first, np.sqrt(3)*a*a*p, np.sqrt(3)*a*m, last))
+    variation = variation * np.sqrt(weights / area)[:, None]
+    return variation, _graph_lighting(jet, metric, rates) if frame else None
 
 
 def _graph_partials(jet, highlights, out):

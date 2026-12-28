@@ -1644,6 +1644,30 @@ def test_graph_section_gradient_matches_moving_normal_sections():
     np.testing.assert_allclose(slope, (b-a)/(2*dt), rtol=1e-7)
 
 
+def test_graph_section_and_component_steps_need_no_lighting_frame():
+    from unittest.mock import patch
+    from loadpath import fairfit, highlight, paneltrim
+
+    jet = np.random.default_rng(812).normal(size=(37, 9))
+    jet[0, :2] = 0.
+    jet[1, :2] = 3., -5.
+
+    def full(z):
+        _, lighting = fairfit._graph_terms(z, 1., frame=True)
+        t = lighting[0]
+        a, b, c, d = t.T
+        section = (5*(a*a + d*d) + 9*(b*b + c*c) + 6*(a*c + b*d)) / 16
+        return np.column_stack((section, t**2))
+
+    def rates(z):
+        return np.column_stack((paneltrim._graph_section_variation(z), paneltrim._graph_rate_squares(z)))
+
+    expected, partials = full(jet), highlight._partials(full, jet)
+    with patch.object(fairfit, "_graph_frame", side_effect=AssertionError):
+        np.testing.assert_array_equal(rates(jet), expected)
+        np.testing.assert_array_equal(highlight._partials(rates, jet), partials)
+
+
 def test_graph_stripe_batches_match_separate_lights_through_complex_steps():
     from unittest.mock import patch
     from loadpath import fairfit, highlight, paneltrim, stripefield, surfacing
