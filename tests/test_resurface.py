@@ -908,6 +908,27 @@ def test_cone_scores_match_individual_views_at_thresholds():
             np.testing.assert_array_equal(paneltrim._cone_scores(normals, area, views, limits), expected)
 
 
+def test_cone_sweeps_share_exact_views_but_keep_a_one_ulp_threshold_crossing():
+    from unittest.mock import patch
+    from loadpath import paneltrim as P
+
+    # The second sphere repeats both coarse directions in reverse order.
+    # Renormalizing one copy moves the first facet just inside the cone.
+    coarse = np.array([[1., 0., 0.], [.5, np.sqrt(.75), 0.]])
+    fine = coarse[[1, 1, 0]]
+    fine[1, 0] = np.nextafter(.5, 1.)
+    frame = np.array([[0., 1., 0.], [1., 0., 0.], [0., 0., -1.]])
+    normals = frame[:2].copy()
+    with patch.object(P, "_cone_directions", side_effect=[coarse, fine]), \
+            patch.object(P, "_cone_scores", wraps=P._cone_scores) as score:
+        a, b = P._cone_sweeps(normals, np.array([1., 3.]), frame, np.array([.5]))
+    assert sum(len(call.args[2]) for call in score.call_args_list) == 3
+    np.testing.assert_array_equal(a[0], coarse @ frame)
+    np.testing.assert_array_equal(b[0], fine @ frame)
+    np.testing.assert_array_equal(a[1], [[1., 3.]])
+    np.testing.assert_array_equal(b[1], [[3., 4., 1.]])
+
+
 def test_cone_connectivity_matches_reference_cuts_and_island_ownership():
     from loadpath import paneltrim as P
 

@@ -2181,6 +2181,21 @@ paired runs on one CPU, alternating the order after warmup.
 This excludes fitting and export. The 163 disjoint open faces, STEP
 geometry and three zebra views were unchanged.
 
+The two resolutions now share the sheet normals, frame and adjacency.
+Subdivision can change a direction by one unit in the last place.
+Only directions equal after rotation share a score. Restore each
+sphere's original order before choosing local maxima. Identical
+triangle masks need only one connected-component search per sheet.
+
+Against `3d71bc34`, the 92 Carrera searches scored 61,636 directions
+instead of 73,968. All 369,840 scores and the 1,730 distinct proposals
+in first occurrence order matched. Median CPU time for both sweeps
+including proposal deduplication fell from 2.730 to 2.287 s in eight
+alternating warm pairs on one core. Peak traced allocations on the
+largest sheet rose from 9.96 to 10.05 MB. These timings exclude fitting
+and export. The STEP data and all four reopened zebra views matched.
+The 163 A+ faces remain open. Only separate windows tested joins.
+
 Within each smooth component a binary optimisation chooses the largest
 total source area from the proposals, allowing each source vertex in at
 most one patch. A failed fit leaves its triangles available to other

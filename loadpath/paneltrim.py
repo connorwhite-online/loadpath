@@ -7,6 +7,8 @@ sheet, a half-cylinder and PlayCanvas Carrera bodywork. Cross-component
 selection is checked on sheets touching at a point or a welded crease.
 Blocked cone scores are checked against individual views at threshold
 ties and against the ordered proposals on the Carrera sheets.
+Sharing scores between resolutions was checked on a folded sheet
+and the complete disjoint Carrera search.
 The area bound for keeping staged fits is checked against exhaustive
 choices on overlapping strips and the disjoint Carrera STEP export.
 Fixed-cut fairing with bisection, trisection and pole redistribution
@@ -502,7 +504,18 @@ def _cone_scores(normals, area, views, limits):
     return scores
 
 
-def _cones(mesh, min_area, angles, trim_spurs, level):
+def _cone_sweeps(normals, area, frame, limits):
+    """Score each distinct view once, then restore both original sphere orders."""
+    coarse, fine = (_cone_directions(level) @ frame for level in (2, 3))
+    # Subdivision can renormalize an inherited vertex by one ulp.
+    # Only equal directions in this sheet's frame share a projection.
+    views, index = np.unique(np.vstack((coarse, fine)), axis=0, return_inverse=True)
+    scores = _cone_scores(normals, area, views, limits)
+    index = index.ravel()
+    return (coarse, scores[:, index[:len(coarse)]]), (fine, scores[:, index[len(coarse):]])
+
+
+def _cone_candidates(mesh, min_area, angles, trim_spurs):
     """Propose local height fields on a sheet which turns through a fold.
 
     Each view covers faces whose normals lie in the cone around that view.
@@ -522,11 +535,9 @@ def _cones(mesh, min_area, angles, trim_spurs, level):
     _, frame = _frame(mesh)
     # At subdivision 2 there are 162 views, about one per 10-degree
     # spherical cap. The next subdivision halves the angular spacing.
-    views = _cone_directions(level) @ frame
     limits = np.cos(np.radians(angles))
     if not len(limits):
         return
-    scores = _cone_scores(normals, area, views, limits)
 
     offsets, neighbours = _cone_adjacency(mesh.face_adjacency, len(area))
     ids = np.arange(len(area))
@@ -534,23 +545,26 @@ def _cones(mesh, min_area, angles, trim_spurs, level):
     # transform. Retain ties within the roundoff of summing the face areas.
     roundoff = np.finfo(float).eps * len(area) * area.sum()
     seen = set()
-    for threshold, score in zip(limits, scores):
-        picked = []
-        for j in np.argsort(-score):
-            if score[j] < min_area:
-                break
-            # Keep the largest view in each angular neighbourhood.
-            if any(score[k] - score[j] > roundoff and views[j] @ views[k] > threshold for k in picked):
-                continue
-            picked.append(j)
-            keep = normals @ views[j] > threshold
-            signature = np.packbits(keep).tobytes()
-            if signature in seen:
-                continue
-            seen.add(signature)
-            labels = _cone_labels(offsets, neighbours, area, min_area, keep, trim_spurs)
-            for root in np.flatnonzero(labels == ids):
-                yield np.flatnonzero(labels == root)
+    # A repeated mask gives the same components. Neighbourhoods and
+    # ties still belong to each resolution and cone angle separately.
+    for views, scores in _cone_sweeps(normals, area, frame, limits):
+        for threshold, score in zip(limits, scores):
+            picked = []
+            for j in np.argsort(-score):
+                if score[j] < min_area:
+                    break
+                # Keep the largest view in each angular neighbourhood.
+                if any(score[k] - score[j] > roundoff and views[j] @ views[k] > threshold for k in picked):
+                    continue
+                picked.append(j)
+                keep = normals @ views[j] > threshold
+                signature = np.packbits(keep).tobytes()
+                if signature in seen:
+                    continue
+                seen.add(signature)
+                labels = _cone_labels(offsets, neighbours, area, min_area, keep, trim_spurs)
+                for root in np.flatnonzero(labels == ids):
+                    yield np.flatnonzero(labels == root)
 
 
 def _independent_sets(areas, i, j):
@@ -2174,9 +2188,8 @@ def _fit_regions(parts, min_area, trim_spurs, angles, fit_cut):
                 continue
             base = []
         groups = {g.tobytes(): g for g in base}
-        for level in (2, 3):
-            for g in _cones(part, min_area, angles, trim_spurs, level):
-                groups[g.tobytes()] = g
+        for g in _cone_candidates(part, min_area, angles, trim_spurs):
+            groups[g.tobytes()] = g
         if not groups:
             continue
         candidates = list(groups.values())
