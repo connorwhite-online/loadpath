@@ -154,6 +154,43 @@ OpenCascade sites. The 24 original joins kept identical reports at
 six densities. Grading 12 loaded rational cases took 341 vs 340 ms
 against `d5770470` (median CPU time over 24 alternating warm pairs).
 
+The first interior row also matters. On a clamped side the transverse
+derivative scales with the ratio of the interior and boundary weight
+sums. A fast increase in the interior sum can suppress the measured
+curvature even when the boundary weights are constant. Compute the
+same growth bound for the first interior row. If it exceeds the
+boundary bound, add its closer inset and retain the boundary probe.
+An affine UV trace can miss a corner by STEP roundoff. Use the UV
+classifier tolerance to select these extra probes, requiring exact
+ends on terminal spans no wider than twice that tolerance. Evaluate
+on the actual trace, including any gap.
+
+On the graph `z = h (1−x)^p y² / (1+a x)²` joined to a plane at
+`y=0`, the curvature jump is `2 |h| (1−x)^p / (1+a x)²`. Across
+256 reopened cases with both parameter directions and both ends,
+the new probes caught 96 missed breaks and kept 32 existing failures.
+All 128 smooth or below-limit controls retained A+.
+
+For each of the four passing joined Carrera windows in
+[RESURFACE.md](RESURFACE.md#constraining-the-polish-on-individual-rays),
+split a single quintic span across its middle and replace the upper
+cell's transverse parameter `v` by `r v / (1−v+r v)`, with
+`r = (1+128 u)/16` or its mirror. Multiplying homogeneous control
+row j by the polynomial `r^j` preserves the surface. Displace the
+end pole two rows in along the surface normal to target 0.95 or 1.05
+stripes at the endpoint, in both signs, with and without a midpoint
+knot. At 12 samples all 32 above-limit joins changed from A to failing
+and all 48 controls retained their grades. On the split hood cell the
+sampled jump rose from 0.993 to 1.043 stripes against 1.050 at 2,048
+independent OpenCascade sites. These are manufactured defects.
+The probe rule still samples peaks and excludes nonlinear UV traces.
+
+Against `b856b982`, grading the five original shells at A+ took
+74 vs 69 ms. Grading 12 modified cells at A took 617 vs 578 ms
+(first end, midpoint knot, targets 0, 0.95 and 1.05). These are
+median wall times over 24 alternating warm pairs on one CPU with
+STEP already loaded. The original shells kept identical grades.
+
 When both faces are splines, also apply the rule to the intervals
 formed by the **combined** knot crossings, using the largest degree
 across both faces. Work in the shared edge parameter, since UV

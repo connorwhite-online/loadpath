@@ -178,7 +178,8 @@ pcurves, including a C4 bump hidden inside one continuity interval.
 Near-knot curvature peaks are checked on a widening strip and against
 direct STEP derivatives on Carrera joins with varying transverse speed.
 Weight-aware end probes are checked on rational STEP joins with known
-curvature and reparameterized Carrera cells with a displaced control row.
+curvature, including transverse speed changes on a uniform boundary,
+and reparameterized Carrera cells with a displaced control row.
 Periodic span probes are checked on shifted seam crossings, a reopened
 quintic tube and trimmed periodic copies of the six Carrera windows.
 A narrow diagonal trim checks that a grid of isolated points cannot be
@@ -1318,30 +1319,56 @@ def _rational_end_probes(edge, face, ev, bounds):
             return
     elif not isinstance(c, Geom2d_Line):
         return
-    start, end = c.Value(bounds[0]).Coord(), c.Value(bounds[-1]).Coord()
-    axis = 0 if start[1] == end[1] else 1
-    other = 1 - axis
     knots = ev.tu, ev.tv
-    for t, p in zip(knots, (ev.p, ev.q)):
+    degrees = ev.p, ev.q
+    for t, p in zip(knots, degrees):
         if t[0] != t[p] or t[-1] != t[-p-1]:
             return
-    t, cross = knots[axis], knots[other]
-    if (start[other] != end[other] or start[other] not in (cross[0], cross[-1])
-            or sorted((start[axis], end[axis])) != [t[0], t[-1]]):
+
+    def corner(parameter):
+        # A STEP pcurve can miss the corner by roundoff. Use the UV
+        # classifier tolerance only to request extra probes. They still
+        # follow the original trace. Require exact ends on tiny spans.
+        ends = []
+        for x, t, p in zip(c.Value(parameter).Coord(), knots, degrees):
+            if x == t[0] or (t[p+1]-t[0] > 2*_UV_TOL and abs(x-t[0]) <= _UV_TOL):
+                ends.append(0)
+            elif x == t[-1] or (t[-1]-t[-p-2] > 2*_UV_TOL and abs(x-t[-1]) <= _UV_TOL):
+                ends.append(-1)
+            else:
+                return None
+        return ends
+
+    start, end = corner(bounds[0]), corner(bounds[-1])
+    if start is None or end is None or sum(a != b for a, b in zip(start, end)) != 1:
         return
-    w = ev.A[:, :, 3].swapaxes(0, axis)[:, 0 if start[other] == cross[0] else -1]
-    if start[axis] > end[axis]:
+    axis = 0 if start[0] != end[0] else 1
+    w = ev.A[:, :, 3].swapaxes(0, axis)
+    if start[1-axis] == -1:
+        w = w[:, ::-1]
+    if start[axis] == -1:
         w = w[::-1]
-    degree = (ev.p, ev.q)[axis]
+    degree = degrees[axis]
     sites, root = _span_rule(max(ev.p, ev.q))
     s = root / (sites + 1)
-    for weights, a, b in ((w, bounds[0], bounds[1]), (w[::-1], bounds[-1], bounds[-2])):
+
+    def growth(weights):
         # Bound w_i by w_0 * r^i. On the first span, Bezier control i
         # blends only controls 0..i. The end basis therefore retains at
         # least (1-s)^degree at the inverse rational map of s.
-        r = max(1., max((float(weights[i]) / float(weights[0]))**(1/i)
-                        for i in range(1, degree+1)))
-        yield a + (b-a) * (s / (r*(1-s) + s))
+        return max(1., max((float(weights[i]) / float(weights[0]))**(1/i)
+                           for i in range(1, degree+1)))
+
+    for rows, a, b in ((w, bounds[0], bounds[1]), (w[::-1], bounds[-1], bounds[-2])):
+        boundary = growth(rows[:, 0])
+        yield a + (b-a) * (s / (boundary*(1-s) + s))
+        # The transverse derivative also depends on the first interior
+        # row. Its weight sum can grow faster than the boundary's, hiding
+        # a curvature jump through the squared transverse speed. Keep
+        # the boundary probe and add a closer one only in that case.
+        interior = growth(rows[:, 1])
+        if interior > boundary:
+            yield a + (b-a) * (s / (interior*(1-s) + s))
 
 
 def _span_probes(sides, t):

@@ -553,6 +553,47 @@ def test_rational_speed_cannot_hide_a_terminal_curvature_break():
     assert .19 < edge["G2"] <= .2 and edge["stripeJump"] > 1
 
 
+def test_transverse_weights_can_hide_a_break_on_a_uniform_boundary():
+    import tempfile
+    from OCP.BRep import BRep_Builder, BRep_Tool
+    from OCP.Geom2d import Geom2d_Line
+    from OCP.gp import gp_Dir2d, gp_Pnt2d
+    from loadpath import step
+
+    # Along v=0, x=u and z_v=0. Only the first interior row has
+    # varying weights, giving y_v=1+16u and z_vv=.2(1-u)².
+    x, y = np.mgrid[0:1:3j, 0:1:3j]
+    z = np.zeros_like(x)
+    flat = SU.Surface(np.stack((x, y-1, z), axis=-1), 2, 2)
+    w = np.ones_like(x)
+    w[:, 1] = 1 + 16*x[:, 1]
+    z[0, -1] = .1
+    bent = SU.Surface(np.stack((x, y, z), axis=-1), 2, 2, weights=w)
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, "transverse.step")
+        SU.write_step(_shell([flat, bent]), path, full_precision=True)
+        shell = step.read_step(path)
+    report = C.check(shell, detail=True)
+    edge, = report["edges"]
+    s = (1 + np.polynomial.chebyshev.chebpts1(3)[0])/8
+    u = s/(9*(1-s) + s)
+    assert edge["G1"] < 1e-10 and abs(edge["G2"] - .2*((1-u)/(1+16*u))**2) < 1e-10
+    assert edge["stripeJump"] > 1 and report["counts"]["fail"]["kink"] == 1
+    assert report["class"] == "none"
+
+    # A slightly off-corner UV trace as on a sewn Carrera hood cell.
+    # Retain the probe and measure the actual gap along the tilted line.
+    shell = _shell([flat, bent])
+    (_, join, a, b, _), = C._topology(shell)[1]
+    face = a if C._face_eval(a).rational else b
+    offset = C._UV_TOL/2
+    curve = Geom2d_Line(gp_Pnt2d(0., offset), gp_Dir2d(1., -offset))
+    BRep_Builder().UpdateEdge(join, curve, face, BRep_Tool.Tolerance_s(join))
+    assert step.shape_valid(shell)
+    row, = C.edge_metrics(shell)[0]
+    assert row["stripeJump"] > 1 and row["G0"] > offset
+
+
 def test_curvature_peak_just_inside_a_knot_on_a_widening_strip():
     import tempfile
     from loadpath import step
@@ -2770,6 +2811,7 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_curvature_break_at_either_end_of_a_split_join,
          test_single_span_quintic_break_survives_knot_insertion,
          test_rational_speed_cannot_hide_a_terminal_curvature_break,
+         test_transverse_weights_can_hide_a_break_on_a_uniform_boundary,
          test_curvature_peak_just_inside_a_knot_on_a_widening_strip,
          test_join_span_bounded_by_knots_on_opposite_faces,
          test_join_preserves_individual_span_probes_at_roundoff,
