@@ -527,3 +527,13 @@ Connected pieces of xe > 0.5: hook's own start 1 piece at iteration 1, more than
 about 230 cells), 1 at the end; upper arm 3 (two 6-7-cell specks). The round 9 probe's 3 pieces came from a 0.6 mm filter on the binary STL, not from the real run. The 18 mm deflection of that probe
 therefore does not describe the real run; the real run's xe is mostly one piece.
 Round 11 (erosion experiment on the hook; predictions written before it runs): see the next section.
+
+## Round 11 preregistration: hook with a smaller erosion offset (2026-12-28, before running)
+
+Setup: hook, strength first from its default start (arm `constrained-it300`, as round 3: 61.7 g, converged at iteration 155; the stiffness search gave 32.4 g), same limits, run with
+`erodetest.py ERODE` (library default 0.15 unchanged). erode 0.115 = the value that gives the hook's iteration-1 mean offset of about 0.3 mm (0.39 mm x 0.115/0.15, the FDM accuracy in the repo);
+erode 0 = control with no robustness margin. One run at a time, 0.115 first. Assumed: offset scales linearly with erode at a fixed filter radius.
+Predictions: erode 0.115 delivers 50-60 g (a gain of at most about 20%); erode 0 delivers 36-48 g (most, not all, of the gap to 32.4 g). If erode 0 stays above 50 g, the erosion offset is not the main reason the loop is heavy.
+Judged by the delivered part (tet check, run's own SF >= target), not the optimizer's reading: mass, SF, p5Member against 0.55 x minMember, number of bodies, time.
+Rules: a gain >= 15% at 0.115 that keeps SF >= target, one body and p5Member >= 0.55 x minMember => run the wall bracket (must stay within +-5% of its 29.6 g, SF >= target) and
+the upper arm the same way, then recommend. A gain < 15% => report that the offset is not the cause; no default recommendation. No library change.
