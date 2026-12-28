@@ -809,6 +809,80 @@ def test_discarded_corner_cannot_change_stripe_scale_on_a_mixed_shell():
             assert report["pass"] and report["counts"]["graded"] == 1
 
 
+def _oblique_quintic(f, extension):
+    g = _graph(f, 0, 1, 0, 1).geom
+    g.IncreaseDegree(5, 5)
+    panel = SU.Surface.from_geom(g).insert_knots(u=[.11, .34, .71], v=[.12, .38, .84])
+    poles = panel.poles.copy()
+    # The last basis function vanishes unless u > .71 and v > .84.
+    # The retained pentagon lies entirely in u + v <= 1.23.
+    poles[-1, -1, 2] += extension
+    panel = panel.with_poles(poles)
+    panel.sample_uv = np.array([[0, 0], [1, 0], [1, .23], [.23, 1], [0, 1]])
+    return SU.trim_panel(panel, np.array([[0, 1, 2], [0, 2, 3], [0, 3, 4]]))
+
+
+def test_oblique_trim_resolves_edge_and_interior_extrema():
+    from OCP.Precision import Precision
+
+    def f(u, v):
+        return u * (v + .1) * (u + v - .8)
+
+    # On u + v = s, u(v + .1) <= ((s + .1)/2)**2. The bound is tight
+    # at the interior minimum (s = .5) and at the edge maximum (s = 1.23).
+    tol = Precision.Confusion_s()
+    expected = np.linalg.norm(np.array([1., 1., f(.665, .565) - f(.3, .2)]) + 2*tol)
+    face = _oblique_quintic(f, -10.)
+    size = C.part_size(face)
+    assert abs(size - expected) < tol
+    assert C._panel_size(face) == size
+
+
+def test_oblique_trim_keeps_a_peak_in_a_partly_cut_span():
+    from OCP.Precision import Precision
+
+    def f(u, v):
+        return 2 - (u - .477)**2 - (v - .697)**2
+
+    # The peak is inside the cut span, the minimum at (1, 0).
+    # Including the discarded corner instead gives a height over 11.
+    tol = Precision.Confusion_s()
+    expected = np.linalg.norm(np.array([1., 1., 2 - f(1, 0)]) + 2*tol)
+    for extension in (0., 10.):
+        face = _oblique_quintic(f, extension)
+        assert abs(C.part_size(face) - expected) < tol
+
+
+def test_oblique_trim_keeps_a_stationary_knot_on_a_steep_graph():
+    from OCP.Precision import Precision
+
+    # The peak lies exactly on both knot lines. Curvature in Z
+    # does not affect the constant X or Y along the straight sides.
+    def f(u, v):
+        return -1000 * ((u - .34)**2 + (v - .38)**2)
+
+    tol = Precision.Confusion_s()
+    expected = np.linalg.norm(np.array([1., 1., -f(1, 0)]) + 2*tol)
+    face = _oblique_quintic(f, 1000.)
+    assert abs(C._panel_size(face) - expected) < tol
+
+
+def test_oblique_hole_excludes_the_stationary_point():
+    from OCP.Precision import Precision
+
+    # A diamond removes the centre of the bowl. The four nearest
+    # points are in the middle of the hole edges.
+    panel = _graph(lambda u, v: (u-.5)**2 + (v-.5)**2, 0, 1, 0, 1)
+    panel.sample_uv = np.array([[0, 0], [1, 0], [1, 1], [0, 1],
+                                [.5, .25], [.75, .5], [.5, .75], [.25, .5]])
+    triangles = [[0, 1, 4], [1, 2, 5], [2, 3, 6], [3, 0, 7],
+                 [0, 4, 7], [1, 5, 4], [2, 6, 5], [3, 7, 6]]
+    tol = Precision.Confusion_s()
+    expected = np.linalg.norm(np.array([1., 1., .5 - .25**2/2]) + 2*tol)
+    for mesh in (np.array(triangles), np.array(triangles)[:, ::-1]):
+        assert abs(C._panel_size(SU.trim_panel(panel, mesh)) - expected) < tol
+
+
 def test_knot_trim_bounds_include_retained_interior_peaks_only():
     from OCP.Precision import Precision
 
@@ -2362,6 +2436,8 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_curvature_break_and_the_stripe_kink_formula, test_stripe_kink_closed_form_matches_a_sweep,
          test_stripe_kink_visibility_per_site, test_packed_stripe_products_keep_precision_and_limiting_direction,
          test_discarded_corner_cannot_change_stripe_scale_on_a_mixed_shell,
+         test_oblique_trim_resolves_edge_and_interior_extrema, test_oblique_trim_keeps_a_peak_in_a_partly_cut_span,
+         test_oblique_trim_keeps_a_stationary_knot_on_a_steep_graph, test_oblique_hole_excludes_the_stationary_point,
          test_knot_trim_bounds_include_retained_interior_peaks_only, test_knot_trim_excludes_a_hole_but_defers_a_bowed_rim,
          test_stripe_scale_uses_the_trimmed_panel, test_panel_box_resolves_interior_extrema_and_defers_trims,
          test_refined_shell_size_includes_extrema_in_both_local_frames,

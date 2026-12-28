@@ -3813,8 +3813,8 @@ Automatic stripe scale now uses the retained knot rectangles when the
 UV box spans the whole clamped polynomial panel and all trim curves
 follow knot lines. The endpoint and control hull boxes must agree with
 the boundary of the retained cells, including holes. A derivative bound
-charges any rounding to the existing spatial tolerance. Other trims
-still use OpenCascade. A mixed shell can keep a resolved cut while
+charges any rounding to the existing spatial tolerance.
+A mixed shell can keep a resolved cut while
 using OpenCascade for a small neighbour.
 
 This matters even at an unchanged join. In the two-panel bicubic test,
@@ -3832,6 +3832,30 @@ before. Sizing the 16 qualifying faces took 4,424 vs 34 ms (median
 CPU time, six alternating warm pairs). The unmodified 163-face export
 took 58.8 vs 59.5 seconds in one warm run each. Its STEP data and
 three zebra views matched exactly.
+
+For oblique cuts, a coordinate can reach its extreme along a trim edge
+or inside a partly retained knot span. On clamped C1 polynomial panels
+of degree 3–5 with straight UV edges spanning the unit square in both
+directions, sizing now bounds the error of linear interpolation along
+each edge using second derivatives. In the interior it subdivides
+Bézier cells where both partial derivatives can vanish. The classifier
+decides a whole cell only when every wire clears it, including holes.
+Unresolved trims, excessive UV drift and exhausted subdivision budgets
+still defer to OpenCascade.
+
+Against `56a51860`, 161 of the 163 reopened disjoint Carrera faces
+qualified. An independent search using OpenCascade derivatives found
+902 vertex, 55 edge-interior and nine face-interior extrema. The worst
+diagonal error fell from 172.447 mm to below 0.000000025 mm. Face 10
+had a missed Y maximum. Face 18 included a discarded extension, which
+inflated its grid-143 `cvEnergy` from 681 to 1,349 through the fourth
+power of the diagonal. The underlying curvature rates and all individual
+grades stayed the same.
+
+Sizing all 163 faces took 2.84 vs 0.72 CPU seconds (six alternating
+warm pairs on one logical CPU). The full disjoint search took 66.1 vs
+53.3 seconds in one warm run each, with identical STEP data and three
+matching zebra views. These separate face grades exclude joins.
 
 On regular spline grids, both combs now share one pass over the
 derivatives, including curvature rates for dimensional reports. The

@@ -135,6 +135,8 @@ Early rejection in pass/fail screens is checked against the full
 peak on separated bumps, late turns and the joined Carrera windows.
 Panel size on knot-aligned trims is checked against an analytic peak,
 a mixed shell with an unchanged join and segmented Carrera STEP patches.
+Oblique trim sizing is checked against analytic edge and interior extrema
+and independent OCCT derivatives on reopened Carrera panels.
 At a trim bound on a B-spline knot, each face takes its own side's derivatives,
 checked on a truncated quadratic and cubic split at the knot. Interior
 cuts are checked on flat and rippled L-shaped faces and reopened Carrera
@@ -1444,8 +1446,131 @@ def _insert_spans(basis, t, counts):
     return basis.c[rows.ravel()]
 
 
+def _quarter_nets(e, nets):
+    """Bisect each scalar patch in U and V, with V varying fastest."""
+    a, b = e.p+1, e.q+1
+    kids = (_HALVES[e.p] @ nets @ _HALVES[e.q].T).reshape(-1, 2, a, 2, b)
+    return kids.transpose(0, 1, 3, 2, 4).reshape(-1, a, b)
+
+
+def _rim_extrema(e, lines, second, tol):
+    """Enclose all six extrema along straight UV edges, including across knots."""
+    from .surfacing import _BASIS_CACHE_MAX_ENTRY
+
+    def evaluate(uv):
+        rows = e._Bu(uv[:, 0]) @ e.A.transpose(2, 0, 1)
+        return np.einsum('cij,ij->ic', rows, e._Bv(uv[:, 1]))
+
+    uv = lines.reshape(-1, 2)
+    a, b = lines.transpose(1, 0, 2)
+    # The linear interpolant on [0,1] is accurate to M*t*(1-t)/2
+    # for |f''| <= M. The middle quadratic Bernstein ordinate thus
+    # differs from the endpoint average by at most M/4 on each axis.
+    du, dv = np.abs(b-a).T
+    pad = np.column_stack((du**2, 2*du*dv, dv**2)) @ second / 4
+    values = evaluate(uv)
+    lo, hi = values.min(axis=0), values.max(axis=0)
+    x, y = values[::2], values[1::2]
+    for _ in range(np.finfo(float).nmant):
+        middle = (x+y)/2
+        keep = np.any((middle + pad > hi + tol) | (middle - pad < lo - tol), axis=1)
+        if not keep.any():
+            return np.r_[-lo, hi]
+        if 2*keep.sum() * max(e.A.shape[0], 3*e.A.shape[1]) * 8 > _BASIS_CACHE_MAX_ENTRY:
+            break
+        a, b, x, y = a[keep], b[keep], x[keep], y[keep]
+        c = (a+b)/2
+        z = evaluate(c)
+        lo, hi = np.minimum(lo, z.min(axis=0)), np.maximum(hi, z.max(axis=0))
+        a, b = np.vstack((a, c)), np.vstack((c, b))
+        x, y = np.vstack((x, z)), np.vstack((z, y))
+        pad = np.tile(pad[keep]/4, (2, 1))
+    return None
+
+
+def _polygon_extrema(face, e, nets, lines, gap, tol):
+    """A C1 panel reaches each extremum on the rim or at a stationary point."""
+    from .surfacing import _BASIS_CACHE_MAX_ENTRY
+
+    u, v = np.unique(e.tu), np.unique(e.tv)
+    # Scale each derivative hull by its own span widths. Bound X, Y
+    # and Z separately so a curved graph with constant X on an edge
+    # doesn't force bisection along the entire edge to resolve min X.
+    hu = np.repeat(np.diff(u), len(v)-1)[:, None, None]
+    hv = np.tile(np.diff(v), len(u)-1)[:, None, None]
+    if min(hu.min(), hv.min()) <= 2 * _UV_TOL:
+        return None
+    U = e.p * np.diff(nets, axis=2) / hu
+    V = e.q * np.diff(nets, axis=3) / hv
+
+    # Allow small STEP gaps and support overshoot only within the
+    # spatial budget. Outside the support the absolute Bernstein
+    # weights can sum to more than one.
+    clipped = np.clip(lines, 0., 1.)
+    du, dv = gap + np.max(np.abs(lines - clipped), axis=(0, 1))
+    drift = du * np.abs(U).max() + dv * np.abs(V).max()
+    tol -= drift * (1 + 2*du/hu.min())**e.p * (1 + 2*dv/hv.min())**e.q
+    if not tol > 0:
+        return None
+
+    def peak(d):
+        return np.abs(d).max(axis=(1, 2, 3))
+
+    second = np.stack([peak((e.p-1) * np.diff(U, axis=2) / hu),
+                       peak(e.q * np.diff(U, axis=3) / hv),
+                       peak((e.q-1) * np.diff(V, axis=3) / hv)])
+    best = _rim_extrema(e, clipped, second, tol)
+    if best is None:
+        return None
+
+    nets = np.concatenate((-nets, nets))
+    axis, patch = np.where(nets.max(axis=(2, 3)) > best[:, None] + tol)
+    nets = nets[axis, patch]
+    grid = np.stack(np.meshgrid(u, v, indexing='ij'), axis=-1)
+    lo = grid[:-1, :-1].reshape(-1, 2)[patch]
+    hi = grid[1:, 1:].reshape(-1, 2)[patch]
+    start, end = lines.transpose(1, 0, 2)
+    normal = (end-start)[:, ::-1] * [-1., 1.]
+    offset = (normal * start).sum(axis=1)
+    lower, upper = np.minimum(start, end), np.maximum(start, end)
+    for _ in range(np.finfo(float).nmant):
+        # Both derivative hulls must contain zero. Keep near-zero
+        # differences on either side of a stationary knot or split.
+        for dim in (1, 2):
+            d = np.diff(nets, axis=dim)
+            keep = (d.min(axis=(1, 2)) <= tol) & (d.max(axis=(1, 2)) >= -tol)
+            nets, axis, lo, hi = nets[keep], axis[keep], lo[keep], hi[keep]
+        if not len(nets):
+            return best, e.origin, True
+        if len(nets) * len(lines) * 8 > _BASIS_CACHE_MAX_ENTRY:
+            break
+        # Separating axes for segment vs rectangle are u, v and the
+        # segment normal. Only classify whole cells clear of every wire.
+        mid = (lo+hi)/2
+        eps = 2 * _UV_TOL
+        meets = np.all((lower <= hi[:, None]+eps) & (upper >= lo[:, None]-eps), axis=2)
+        meets &= np.abs(mid @ normal.T - offset) <= ((hi-lo)/2+eps) @ np.abs(normal).T
+        cut = meets.any(axis=1)
+        inside = np.zeros_like(cut)
+        if not cut.all():
+            inside[~cut] = _inside(face, mid[~cut])
+            corners = nets[inside, ::e.p, ::e.q]
+            np.maximum.at(best, axis[inside], corners.max(axis=(1, 2)))
+        keep = (cut | inside) & (nets.max(axis=(1, 2)) > best[axis] + tol)
+        nets = nets[keep]
+        if 4 * nets.nbytes > _BASIS_CACHE_MAX_ENTRY:
+            break
+        nets = _quarter_nets(e, nets)
+        axis = axis[keep].repeat(4)
+        half = (hi[keep]-lo[keep])/2
+        offsets = half[:, None] * [[0, 0], [0, 1], [1, 0], [1, 1]]
+        lo = (lo[keep, None] + offsets).reshape(-1, 2)
+        hi = lo + half.repeat(4, axis=0)
+    return None
+
+
 def _panel_extrema(face, tol):
-    """Attained maxima of -x, -y, -z, x, y, z on retained spline rectangles.
+    """Attained maxima of -x, -y, -z, x, y, z on a retained spline face.
 
     A Bezier patch's corners give an attained lower bound on its maximum
     and its control hull gives an upper bound. Split only patches that
@@ -1461,20 +1586,17 @@ def _panel_extrema(face, tol):
     if (not isinstance(s, Geom_BSplineSurface) or s.UDegree() not in _HALVES or s.VDegree() not in _HALVES
             or s.IsUPeriodic() or s.IsVPeriodic() or s.IsURational() or s.IsVRational()):
         return None
-    # Small patches are cheaper in OCCT. Bound the extraction matrices,
+    # Small rectangles are cheaper in OCCT. Bound the extraction matrices,
     # the control nets, and the work on long, nearly flat ridges.
     spans = (s.NbUKnots() - 1) * (s.NbVKnots() - 1)
     a, b = s.UDegree() + 1, s.VDegree() + 1
     entries = max(max(a, b) * max(s.NbUPoles(), s.NbVPoles()) ** 2, 6 * a * b * spans)
     if entries * 8 > _BASIS_CACHE_MAX_ENTRY:
         return None
-    # A cut inside the support box needs an internal line on each axis.
-    if spans < 16 and min(s.NbUKnots(), s.NbVKnots()) <= 2:
-        return None
     bounds = BRepTools.UVBounds_s(face)
     if bounds != s.Bounds():
         return None
-    cells = None
+    cells = lines = None
     if _uv_rectangle(face, *bounds):
         if spans < 16:
             return None
@@ -1482,17 +1604,28 @@ def _panel_extrema(face, tol):
         U, V = _bezier_spans(e._Bu), _bezier_spans(e._Bv)
     else:
         e = _BSplineFace(s)
-        trim = _knot_trim(face, e, tol)
-        if trim is None:
-            return None
-        cells, tol = trim
-        # At a cut even a C0 knot is admissible. Endpoint derivatives
-        # need not agree, so use knot insertion on these panels.
+        trim = _knot_trim(face, e, tol) if min(s.NbUKnots(), s.NbVKnots()) > 2 else None
+        if trim is not None:
+            cells, tol = trim
+        else:
+            if bounds != (0., 1., 0., 1.):
+                return None
+            # Bound the UV basis rows and intermediate XYZ positions.
+            limit = _BASIS_CACHE_MAX_ENTRY // (8 * max(e.A.shape[0], 3*e.A.shape[1]))
+            boxes = _spline_boxes(face, limit, lines_only=True)
+            if boxes is None or not boxes[1]:
+                return None
+            lines, _, gap = boxes
+            if not np.any(np.all(np.abs(lines[:, 1] - lines[:, 0]) > _UV_TOL, axis=1)):
+                return None
+        # A knot-aligned cut admits C0 spans. An oblique rim needs
+        # continuous first derivatives for both extrema tests.
+        continuity = 1 if lines is not None else 0
         rows = []
         for basis in (e._Bu, e._Bv):
             t, m = np.unique(basis.t, return_counts=True)
             p = basis.k
-            if m[0] != p+1 or m[-1] != p+1 or np.any(m[1:-1] > p):
+            if m[0] != p+1 or m[-1] != p+1 or np.any(m[1:-1] > p - continuity):
                 return None
             rows.append(_insert_spans(basis, t, m))
         U, V = rows
@@ -1502,6 +1635,8 @@ def _panel_extrema(face, tol):
     nets = P.reshape(3, len(U) // a, a, len(V) // b, b).transpose(0, 1, 3, 2, 4).reshape(3, -1, a, b)
     if cells is not None:
         nets = nets[:, cells]
+    if lines is not None:
+        return _polygon_extrema(face, e, nets, lines, gap, tol)
     nets = np.concatenate((-nets, nets))
     best = nets[:, :, ::e.p, ::e.q].max(axis=(1, 2, 3))
     axis, patch = np.where(nets.max(axis=(2, 3)) > best[:, None] + tol)
@@ -1511,8 +1646,7 @@ def _panel_extrema(face, tol):
             return best, e.origin, cells is not None
         if 4 * nets.nbytes > _BASIS_CACHE_MAX_ENTRY:
             break
-        kids = (_HALVES[e.p] @ nets @ _HALVES[e.q].T).reshape(-1, 2, a, 2, b)
-        kids = kids.transpose(0, 1, 3, 2, 4).reshape(-1, a, b)
+        kids = _quarter_nets(e, nets)
         axis = axis.repeat(4)
         np.maximum.at(best, axis, kids[:, ::e.p, ::e.q].max(axis=(1, 2)))
         keep = kids.max(axis=(1, 2)) > best[axis] + tol
@@ -1573,7 +1707,7 @@ def part_size(shape):
     if size is not None:
         return size
     # The pole hull of trimmed splines, or a triangulation cached by
-    # rendering, should not set stripe visibility: the exact box.
+    # rendering, should not set stripe visibility. Use the kernel box.
     lo, hi = box(shape)
     return float(np.linalg.norm(hi - lo))
 
@@ -2711,18 +2845,19 @@ def _spline_inside(face, uv, us, vs):
             return _inside(face, uv)
         if panel is not None:
             panel.trim_boxes = len(uv), bounds
-    segments, straight = bounds
+    segments, straight, _ = bounds
     classify = _line_runs if straight else _inside_runs
     return classify(face, uv, us, vs, segments[:, 0], segments[:, 1])
 
 
-def _spline_boxes(face, samples):
+def _spline_boxes(face, samples, *, lines_only=False):
     """Bound the UV trims of a nonperiodic spline, or request a pointwise test.
 
     A line lies in its endpoint box and a polynomial B-spline in its
     control hull. Use the whole hull even on a subinterval. Check the
     wire order and UV closure independently of any source mesh. A shared
     3D vertex can bridge a UV gap larger than the classifier tolerance.
+    Return the largest gap on each axis for spatial error accounting.
     Checked against pointwise OCCT on reimported Carrera panels.
     """
     from OCP.BRep import BRep_Tool
@@ -2741,6 +2876,7 @@ def _spline_boxes(face, samples):
     if not wires or len(wires) != face.NbChildren() or 2*sum(w.NbChildren() for w in wires) >= samples:
         return None
     segments, hulls = [], []
+    gap = np.zeros(2)
     for wire in wires:
         path = []
         previous_hulls = len(hulls)
@@ -2752,7 +2888,7 @@ def _spline_boxes(face, samples):
                 return None
             a, b = BRep_Tool.Range_s(edge, face)
             if isinstance(curve, Geom2d_BSplineCurve):
-                if (curve.IsPeriodic() or curve.IsRational() or curve.NbPoles() >= samples
+                if (lines_only or curve.IsPeriodic() or curve.IsRational() or curve.NbPoles() >= samples
                         or a < curve.FirstParameter() or b > curve.LastParameter()):
                     return None
                 poles = np.array([curve.Pole(i+1).Coord() for i in range(curve.NbPoles())])
@@ -2767,7 +2903,9 @@ def _spline_boxes(face, samples):
         if not path or len(path) != wire.NbChildren():
             return None
         ends = np.asarray(path)
-        if np.any(np.abs(ends[:, 1] - np.roll(ends[:, 0], -1, axis=0)) > _UV_TOL):
+        delta = np.abs(ends[:, 1] - np.roll(ends[:, 0], -1, axis=0))
+        gap = np.maximum(gap, delta.max(axis=0))
+        if np.any(gap > _UV_TOL):
             return None
         if len(hulls) == previous_hulls and not _resolved_line_loop(ends[:, 0]):
             return None
@@ -2780,7 +2918,7 @@ def _spline_boxes(face, samples):
     # outline on readback. Keep the wider brackets for spline hulls
     # and for coordinates outside the unit panel domain.
     straight = not hulls and bounds.min() >= -_UV_TOL and bounds.max() <= 1 + _UV_TOL
-    return bounds, straight
+    return bounds, straight, gap
 
 
 def _resolved_line_loop(loop):
