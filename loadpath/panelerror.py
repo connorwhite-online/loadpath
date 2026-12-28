@@ -30,8 +30,9 @@ maximum and the peak intervals and witnesses of those same trims.
 The corner and edge terms were compared with NumPy at each refinement.
 Per-triangle normal limits were checked against analytic interior peaks
 and OpenCascade corner, edge and interior samples on the Carrera trims.
-Areas above the limit were checked on a ruled cubic, a bilinear saddle
-and independent samples on the reopened Carrera faces.
+Areas above the limit were checked on constant slopes at adjacent degree
+limits, a ruled cubic, a bilinear saddle and independent samples on the
+reopened Carrera faces.
 Transverse projections and clipped fractions were compared with NumPy
 throughout area refinement on those faces.
 """
@@ -651,6 +652,11 @@ def _normal_terms(cells, source, curvature, *, transverse=False):
     return dot, sine, projection, q
 
 
+def _constant_normals(n, curvature):
+    """Zero second derivative bounds make N affine. Equal corners then fix N."""
+    return ~curvature.any(axis=1) & (n[:, 1:] == n[:, :1]).all(axis=(1, 2))
+
+
 def _normal_enclosure(cells, source, curvature, best, limit=None):
     """Angles at the corners and a bound over each complete UV triangle."""
     n = cells[:, :, 2:]
@@ -676,6 +682,9 @@ def _normal_enclosure(cells, source, curvature, best, limit=None):
     angle = angles.max(axis=1)
     behind = clear & (dot.min(axis=1) < 0)
     if behind.any():
+        # Keep the measured angle for a constant field. Converting its
+        # cosine back to an angle can put equality just over the limit.
+        behind &= ~_constant_normals(n, curvature)
         norms = np.linalg.norm(n[behind], axis=2)
         cosine = (dot[behind]/norms).min(axis=1)
         lower = (projection[behind]/norms).min(axis=1)
@@ -787,6 +796,23 @@ def _positive_fraction(values):
     i = cut & (b > 0)
     fraction[i] = 1 - (a[i]/(a[i]-b[i])) * (a[i]/(a[i]-c[i]))
     return fraction
+
+
+def _area_candidates(entries, vertices, faces, curvature, limit_deg):
+    """Resolve constant fields directly and return the entries needing clipping."""
+    if not entries:
+        return entries
+    idx = [entry["triangle"] for entry in entries]
+    fixed = _constant_normals(vertices[faces[idx], 2:], curvature[idx])
+    if not fixed.any():
+        return entries
+    # Reuse the strict degree comparison. On a constant field a rounding
+    # error in projection or conversion affects the entire area, however
+    # many times we bisect.
+    for i in np.flatnonzero(fixed):
+        fraction = float(entries[i]["angleDeg"] > limit_deg)
+        entries[i].update(lowerFraction=fraction, upperFraction=fraction)
+    return [entries[i] for i in np.flatnonzero(~fixed)]
 
 
 def _normal_area(cells, source, curvature, normals, limit, precision):
@@ -911,7 +937,8 @@ def triangle_normal_peak(face, points, triangles, uv, precision_deg, *, limit_de
                 result.update(limitDeg=float(limit_deg), overLimit=[over[k] for k in sorted(over)],
                               unresolved=[unresolved[k] for k in sorted(unresolved)])
             if area_precision is not None:
-                entries = result["overLimit"] + result["unresolved"]
+                entries = _area_candidates(result["overLimit"] + result["unresolved"],
+                                           vertices, faces, curvature, limit_deg)
                 result["areaSamples"] = 0
                 if entries:
                     idx = [entry["triangle"] for entry in entries]

@@ -2541,6 +2541,14 @@ triangle against each affine bound and bisect until the two areas agree
 to the requested precision. The check can reach its working set limit
 on tight requests or near a flat region at the threshold.
 
+When both second derivative bounds on N vanish, N is affine on the
+triangle. If the three corner vectors also match exactly, N is constant.
+Use the measured angle in degrees directly for both peak and area.
+Equality passes and a strictly larger angle covers the full triangle.
+This avoids a second rounding in the projection that can otherwise
+leave every subdivision ambiguous. Equal corner normals alone would
+miss an interior turn, for example on a ruled cubic.
+
 On the same 628 Carrera triangles the full facets totalled 18,643.52 mm².
 At 0.001 precision, 2,178.32–2,190.62 mm² exceeded 10°. At 0.0001 the
 interval narrowed to 2,183.57–2,184.89 mm², about 0.0192% of the fitted

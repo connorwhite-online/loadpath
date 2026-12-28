@@ -941,6 +941,46 @@ def test_triangle_normal_limit_refines_below_the_face_peak():
         check(np.nan)
 
 
+def test_triangle_normal_area_uses_the_peak_angle_on_constant_slopes():
+    from loadpath.panelerror import triangle_normal_peak
+
+    u, v = np.meshgrid([0., 1.], [0., 1.], indexing="ij")
+    uv = np.array([[0., 0.], [1., 0.], [0., 1.]])
+    xyz = np.column_stack((uv, np.zeros(3)))
+    # A degree round trip, a projection onto a skew axis and the obtuse
+    # cosine bound on a reversed facet can each move a strict comparison.
+    for z, count in [(np.tan(np.radians(3.))*u, 1), ((3*u+5*v)/32, 1), ((u+3*v)/32, 2)]:
+        face = S.Surface(np.stack((u, v, z), axis=-1), 1, 1).face()
+        args = face, xyz, [[0, 1, 2], [0, 2, 1]][:count], uv, .001
+        angle = triangle_normal_peak(*args)["lowerDeg"]
+        equal = triangle_normal_peak(*args, limit_deg=angle, area_precision=.001)
+        assert equal["upperDeg"] == angle and not equal["overLimit"] and not equal["unresolved"]
+        below = triangle_normal_peak(*args, limit_deg=np.nextafter(angle, 0.), area_precision=.001)
+        row, = below["overLimit"]
+        assert row["triangle"] == count-1 and row["angleDeg"] == angle
+        assert row["lowerFraction"] == row["upperFraction"] == 1.
+        assert below["areaSamples"] == 0 and not below["unresolved"]
+
+
+def test_triangle_normal_area_keeps_facet_order_across_flat_and_curved_spans():
+    from loadpath.panelerror import triangle_normal_peak
+
+    # x = 6u, z = max(2u-1, 0)^3. The flat span faces a 45° source.
+    # On the curved span dz/dx exceeds 1/4 for u > 3/4, one quarter
+    # of the second triangle by similarity.
+    x, y = np.meshgrid([0., 1., 3., 5., 6.], [0., 1.], indexing="ij")
+    z = np.zeros_like(x)
+    z[-1] = 1.
+    face = S.Surface(np.stack((x, y, z), axis=-1), 3, 1).face()
+    uv = np.array([[0., 0.], [.25, 0.], [0., 1.], [.5, 0.], [1., 0.], [.5, 1.]])
+    xyz = np.column_stack((6*uv[:, 0], uv[:, 1], [0., 1.5, 0., 0., 0., 0.]))
+    result = triangle_normal_peak(face, xyz, [[0, 1, 2], [3, 4, 5]], uv, .001,
+                                  limit_deg=np.degrees(np.arctan(.25)), area_precision=.001)
+    flat, curved = result["overLimit"]
+    assert flat["lowerFraction"] == flat["upperFraction"] == 1.
+    assert curved["lowerFraction"] <= .25 <= curved["upperFraction"] <= curved["lowerFraction"] + .001
+
+
 def test_triangle_normal_area_encloses_a_strip_missed_by_all_corners():
     from loadpath.panelerror import triangle_normal_peak
 
