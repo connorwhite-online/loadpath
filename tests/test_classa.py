@@ -895,6 +895,11 @@ def test_short_knot_spans_set_the_stripe_scale_at_a_distant_join():
     z[1, :] = 10 * 361/225
     knots = [0.]*4 + [.008, .018] + [1.]*4
     ridge = SU.Surface(np.stack((x, y, z), axis=-1), uknots=knots)
+    # Raising the degree and repeating a knot preserves the ridge even
+    # though the new basis permits a jump in the second derivative.
+    g = ridge.geom.Copy()
+    g.IncreaseDegree(5, 3)
+    repeated = SU.Surface.from_geom(g).insert_knots(u=[.008])
     # At x=100 each sheet is flat. The continuation has curvature -k
     # there. Omitting either peak puts this jump below one stripe.
     k = C.STRIPE_PITCH / 130.2
@@ -902,7 +907,8 @@ def test_short_knot_spans_set_the_stripe_scale_at_a_distant_join():
     tol = Precision.Confusion_s()
     diagonal = np.linalg.norm(np.array([120., 50., 10. + 200*k]) + 2*tol)
     for pair in ([crown, end], [end.insert_knots(u=[.5]), crown],
-                 [ridge, end], [ridge.insert_knots(u=[.008 * 9/19]), end]):
+                 [ridge, end], [ridge.insert_knots(u=[.008 * 9/19]), end],
+                 [repeated, end]):
         with tempfile.TemporaryDirectory() as tmp:
             path = os.path.join(tmp, "crown.step")
             SU.write_step(_shell(pair), path, full_precision=True)
@@ -1163,6 +1169,7 @@ def test_shell_grade_reads_each_spline_once_and_resamples_the_combs():
     expected = C.face_metrics(shell, grid=36, size=size)
     edges, _ = C.edge_metrics(shell, samples=12)
     with patch.object(C._BSplineFace, "__init__", autospec=True, side_effect=C._BSplineFace.__init__) as read, \
+            patch.object(C, "_bezier_spans", wraps=C._bezier_spans) as spans, \
             patch.object(C, "_comb_metrics", wraps=C._comb_metrics) as combs:
         grade = C.check(shell, target="A+", refine_grid=36, detail=True)
     assert grade["pass"] and grade["size"] == size
@@ -1170,6 +1177,7 @@ def test_shell_grade_reads_each_spline_once_and_resamples_the_combs():
     assert grade["faceMetrics"] == expected
     assert grade["edges"] == [{k: v for k, v in row.items() if k != "points"} for row in edges]
     assert read.call_count == 2
+    assert spans.call_count == 2  # distinct U and V knots shared by the two faces
     # A missing or out-of-order entry must not size both faces from
     # the same net, even when their UV boxes and knots are identical.
     panels = C._Inspection(shell).panels
@@ -1180,8 +1188,9 @@ def test_bezier_extraction_captures_degree_five_terms_in_short_spans():
     from scipy.interpolate import BSpline
     from scipy.special import comb
 
-    for p in (3, 4, 5):
-        t = np.r_[np.zeros(p + 1), .1, .1001, .63, .63, np.ones(p + 1)]
+    # The last two bases have independent second derivatives at .63.
+    for p, repeats in ((3, 2), (4, 2), (5, 2), (4, 3), (5, 4)):
+        t = np.r_[np.zeros(p + 1), .1, .1001, np.repeat(.63, repeats), np.ones(p + 1)]
         basis = BSpline(t, np.eye(len(t) - p - 1), p)
         spans = C._bezier_spans(basis).reshape(-1, p + 1, len(basis.c))
         x = np.linspace(0, 1, p + 3)[:, None]

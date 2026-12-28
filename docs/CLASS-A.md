@@ -4209,8 +4209,8 @@ took 58.8 vs 59.5 seconds in one warm run each. Its STEP data and
 three zebra views matched exactly.
 
 Even two spans can hide a peak from the kernel box. On full rectangular
-polynomial panels of degree 3–5 that meet the endpoint derivative
-requirements, use the same Bézier hull subdivision below 16 knot cells
+clamped polynomial panels of degree 3–5 with at least C1 continuity,
+use the same Bézier hull subdivision below 16 knot cells
 as on larger rectangles. Keep the kernel box for the extent of a full
 single-span neighbour.
 
@@ -4251,6 +4251,27 @@ OpenCascade search by more than 0.0000001 mm. The largest error fell from
 pairs). Grading the six unedited windows took 82.7 vs 77.1 ms at default
 density and 56.7 vs 56.3 ms at 36. All 24 joins retained identical
 reports at six densities. The 163 open body faces have no shared edges.
+
+A repeated knot can leave the surface unchanged while allowing different
+second derivatives on either side. For quartics and quintics with a C1
+knot, extract Bézier spans by knot insertion. During one shell inspection,
+axes with the same degree and knot vector can share that matrix. Each
+face still uses its own poles and local origin. A C0 knot or a degree
+above five can still send a mixed rectangular shell to the kernel box.
+
+Raising the ridge to degree four or five and repeating a knot previously
+gave 16 false A+ grades across two knot spacings, two directions and both
+face orders. All 16 now fail the stripe test and all 16 flat controls
+pass. Repeating a knot on each of the 12 raised and lowered Carrera test
+faces restored the same 4.6793 mm error in the previous checker. With
+insertion the worst error stayed below 0.000000012 mm.
+
+Against `737fde46`, the six original Carrera windows needed six extraction
+matrices instead of 48. All 24 joins kept identical reports at six
+densities. In two runs of 24 alternating warm pairs, median CPU time to
+size the six loaded shells fell from 29.9 to 19.7 ms and from 20.1 to
+16.2 ms. Default grading took 84.0 vs 73.4 ms and 49.1 vs 45.1 ms.
+At density 36 the results were mixed, 53.4 vs 59.2 ms and 51.9 vs 48.6 ms.
 
 For oblique cuts, a coordinate can reach its extreme along a trim edge
 or inside a partly retained knot span. On clamped C1 polynomial panels

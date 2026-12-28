@@ -154,6 +154,8 @@ Small multi-span panels are checked on a short-span crown that changes
 a distant join's grade after STEP export and on reopened Carrera shells.
 Directional subdivision is checked on a full-width ridge before and
 after knot insertion and on a shallow transverse trough.
+Shared Bézier extraction is checked on repeated quartic and quintic
+knots, a sewn STEP ridge and the reopened Carrera windows.
 Stripe directions from packed shape operators are checked against
 matrix products, a signed-zero limit and the reopened Carrera joins.
 A closed face's seam is checked on both pcurves, tested on a clamped
@@ -1443,13 +1445,16 @@ _HALVES = {p: _halves(p) for p in (3, 4, 5)}
 
 
 def _bezier_spans(basis):
-    """Extract cubic through quintic Bezier coefficients from endpoint jets."""
+    """Extract clamped C1 cubic through quintic Bezier spans."""
     p = basis.k
     t, count = np.unique(basis.t, return_counts=True)
-    # Values and first derivatives must agree across cubic knots. For
-    # quartics and quintics we also use the second derivative.
-    if count[0] != p + 1 or count[-1] != p + 1 or np.any(count[1:-1] > p - p // 2):
+    if count[0] != p + 1 or count[-1] != p + 1 or np.any(count[1:-1] >= p):
         return None
+    # Cubics need only position and tangent. At a C1 knot the second
+    # derivatives used below can differ on the two sides. Insertion
+    # recovers both sets of controls without sharing a derivative.
+    if p >= 4 and np.any(count[1:-1] == p - 1):
+        return _insert_spans(basis, t, count)
     B, D = basis(t), basis(t, 1)
     h = np.diff(t)[:, None]
     left = [B[:-1], B[:-1] + h / p * D[:-1]]
@@ -1687,7 +1692,7 @@ def _polygon_extrema(face, e, nets, lines, gap, tol):
 _SINGLE_SPAN = object()
 
 
-def _panel_extrema(face, tol, panel=None):
+def _panel_extrema(face, tol, panel=None, extract=_bezier_spans):
     """Attained maxima of -x, -y, -z, x, y, z on a retained spline face.
 
     A Bezier patch's corners give an attained lower bound on its maximum
@@ -1722,7 +1727,7 @@ def _panel_extrema(face, tol, panel=None):
         return _SINGLE_SPAN
     e = panel.evaluator if panel is not None else _BSplineFace(s)
     if rectangle:
-        U, V = _bezier_spans(e._Bu), _bezier_spans(e._Bv)
+        U, V = extract(e._Bu), extract(e._Bv)
     else:
         trim = _knot_trim(panel or face, e, tol) if min(s.NbUKnots(), s.NbVKnots()) > 2 else None
         if trim is not None:
@@ -1783,6 +1788,23 @@ def _panel_size(shape, panels=()):
     from OCP.Precision import Precision
     from OCP.TopAbs import TopAbs_FACE, TopAbs_SHELL
     from OCP.TopoDS import TopoDS, TopoDS_Iterator
+    from .surfacing import _BASIS_CACHE_MAX_ENTRY
+
+    # Both axes use identity coefficients. Share the extraction matrix
+    # across this shell only, including the costlier repeated-knot case.
+    rows = {}
+    remaining = _BASIS_CACHE_MAX_ENTRY
+
+    def extract(basis):
+        nonlocal remaining
+        key = basis.k, basis.t.tobytes()
+        if key in rows:
+            return rows[key]
+        matrix = _bezier_spans(basis)
+        if matrix is not None and matrix.nbytes + basis.t.nbytes <= remaining:
+            rows[key] = matrix
+            remaining -= matrix.nbytes + basis.t.nbytes
+        return matrix
 
     def children(shell):
         it = TopoDS_Iterator(shell)
@@ -1801,7 +1823,7 @@ def _panel_size(shape, panels=()):
         # Topology indexes distinct faces, while the shell iterator
         # visits every use. Require the same placement and orientation.
         panel = panels[i] if i < len(panels) and panels[i].face.IsEqual(f) else None
-        local = _panel_extrema(TopoDS.Face(f), tol, panel)
+        local = _panel_extrema(TopoDS.Face(f), tol, panel, extract)
         if local is None or local is _SINGLE_SPAN:
             unsupported |= local is None
             other.append(f)
