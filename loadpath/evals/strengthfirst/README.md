@@ -380,3 +380,22 @@ Strength first from the stiffness search's 38.9 g shape: delivered 29.37 g, SF 2
 (<= 32 g) held. Its five trials (32.69, 30.32, 26.7, 28.42, 29.37 g) are the default start's trials (32.69, 30.33, 26.59, 28.52,
 29.33 g) to within 0.4 g: the optimizer forgot the starting layout and walked the same path. On the bracket the start does
 not matter.
+
+### Round 5 hook result (iMac, 2026-12-28)
+
+Strength first from the stiffness search's finished 32.4 g shape (mapped onto its 1.2 mm grid): delivered 69.57 g, SF 3.36
+(tet margin 1.34), 9184 s. Trials (mass / tet margin): 79.2 / 1.46 pass, 69.6 / 1.34 pass, 43.8 / 0.58, 46.1 / 0.87,
+47.9 / 0.78 (all three fail). Prediction (27.5-37 g) failed; the "loop, not the start" branch (>= 45 g) holds.
+The first trial, started from a shape that itself passes the tet check at SF 2.57, grew to 79 g at volume fraction 0.49.
+So the strength-first loop leaves the search's good shape at once and never finds a passing part between 48 and 69 g. The
+start does not explain the hook gap (bracket: the same, from the other side: the start is forgotten).
+Hypothesis, not tested here: the optimizer's own stress reading (p-norm over the voxel grid, steered by the limit scale) judges
+the search's shape infeasible at the hook's concentrators although the tet check passes it, so it adds material the check does
+not need. Test: read the optimizer's stress constraint at iteration 0 from the search's shape (the first optimize line of
+hook-warm) and the same shape's voxel and tet readings; a large gap is the cause, a small one is not.
+
+## Overall answer to "stiffness first is a good start for a strong shape" (5 rounds, 8 parts)
+
+Right for most parts; wrong in one direction only (the bracket, where strength first is 22-31% lighter, also at equal safety
+factor). On the hook the stiffness search is far better (32 vs 50-79 g) and the reason is not the starting layout (five starts,
+and the search's own shape as the start, all land at 50-79 g) but how the strength-first loop searches. Defaults unchanged.
