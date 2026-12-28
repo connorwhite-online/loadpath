@@ -279,7 +279,8 @@ the probes corrected 92 false A+ grades and kept all 312 controls
 below the stripe limit. Another 16 reversed trims exceeded the
 1e−7 mm diagonal tolerance in both builds. The largest absolute
 error was 1.03e−6 mm. Using the analytic diagonal left every stripe
-decision unchanged.
+decision unchanged. The correction for extended linear trims below
+subsequently brought all 640 joins within tolerance.
 
 Against `19f32c64`, grading 12 modified cells took 136.3 vs 136.5 ms.
 Using opposing weights and fivefold knots along both axes of each
@@ -4628,6 +4629,36 @@ depths, three peak heights and both face orders, 46 of 48 reopened
 shells retained the join. False passes fell from ten to zero on those
 46. Sloping the top edge instead can give a wider UV hull after
 transfer. All 12 false passes in that set of 48 remain on fallbacks.
+
+On a reversed STEP side the edge can extend beyond the knots of its
+2D spline. For a single nonrational linear span the actual endpoints
+still enclose the whole segment. Include them in the outer UV box for
+sizing even when OpenCascade's bounds omit the extension. Reject any
+expansion beyond the classifier tolerance or the surface domain.
+Keep the same corner checks, diagonal uncertainty bound and comb
+classification rules.
+
+Against `80c801d2`, the worst diagonal error on the 640 analytic
+joins fell from 1.03e−6 to 1.47e−9 mm. Two further tests placed the
+diagonal four spatial tolerances either side of the one-stripe cutoff.
+The corrected scale removed one false rejection and retained the
+failure above the limit. Sampled curvature stayed unchanged.
+
+Split a quintic cell from each of six Carrera windows at mid-V. Apply
+weights `2^i` or `4^i`, optionally insert a midpoint knot and trim U to
+[0.0625, 0.9375], [0.075, 0.95] or [0.2, 0.9]. Reverse U and exchange
+axes on the second half. Reopen both face orders. Both faces resolved
+on 38 of 144 joins before the change and all 144 afterwards. Against
+independent subdivision of the original polynomial cells, six diagonal
+errors exceeded 1e−7 mm before and none afterwards. Peak error fell
+from 2.36e−7 to 1.18e−9 mm. Errors rose on 19 joins by at most
+1.18e−9 mm. All 144 kept A+.
+
+Sizing the 144 loaded shells took 1,431 vs 651 ms and full A+ grading
+took 2,132 vs 1,632 ms (median CPU times over 16 alternating warm pairs
+on one CPU). Grading the six original windows took 78.9 vs 79.0 ms over
+24 pairs, within timing noise. Their 24 joins retained identical reports
+at six densities.
 
 For oblique cuts, a coordinate can reach its extreme along a trim edge
 or inside a partly retained knot span. On clamped C1 polynomial panels

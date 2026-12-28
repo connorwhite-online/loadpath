@@ -1564,6 +1564,76 @@ def test_rational_crop_keeps_a_compressed_peak_in_the_stripe_scale():
     assert report["class"] == "none" and report["counts"]["fail"]["kink"] == 1
 
 
+def test_reversed_step_crop_keeps_the_analytic_stripe_scale():
+    import tempfile
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace
+    from OCP.Precision import Precision
+    from loadpath import step
+
+    # Each quintic spans 100 mm. The crop retains the inner 50 mm
+    # of each. On the retained left half, X = x/50 and
+    # z = 8 B1^5(X) (y/50)^2. The right half and neighbour are flat.
+    i, j = np.mgrid[:11, :3]
+    x, y = 20*i-50., 50.*(j-1)
+    w = 7.**np.minimum(i, 10-i)
+    knots = [0.]*6 + [.5]*5 + [1.]*6
+    z = np.zeros_like(x)
+    flat = SU.Surface(np.stack((x, y, z), -1), 5, 2, uknots=knots, weights=w)
+    # Expand B1^5(2t-1) in the original span's Bernstein basis.
+    z[1] = 8*16*np.array([1., -1., 1.])
+    z[0] = -5*z[1]
+    net = np.stack((x, y, z), -1)[::-1].swapaxes(0, 1)
+    bent = SU.Surface(net, 2, 5, vknots=knots, weights=w.T)
+    cuts = [.25, .75]
+    tol = Precision.Confusion_s()
+    a = BRepBuilderAPI_MakeFace(bent.insert_knots(v=cuts).geom, .5, 1., .0625, .9375, tol).Face()
+    b = BRepBuilderAPI_MakeFace(flat.insert_knots(u=cuts).geom, .0625, .9375, 0., .5, tol).Face()
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, "reversed.step")
+        SU.write_step(_shell([a, b]), path, full_precision=True)
+        shell = step.read_step(path)
+    report = C.check(shell, detail=True)
+    edge, = report["edges"]
+    peak = 8*.8**4
+    expected = np.linalg.norm(np.array([100., 100., peak]) + 2*tol)
+    assert abs(report["size"] - expected) < tol
+    assert report["size"] == C.part_size(shell) == C._Inspection(shell).size
+    assert abs(edge["G2"] - 2*peak/50**2) < 1e-12
+    assert abs(edge["stripeJump"] - expected*edge["G2"]/C.STRIPE_PITCH) < 1e-9
+
+
+def test_extended_trim_needs_surface_support_and_a_spatial_bound():
+    from OCP.BRep import BRep_Builder, BRep_Tool
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace
+    from OCP.Geom2d import Geom2d_BSplineCurve
+    from OCP.OCP.collections import Array1_gp_Pnt2d
+    from OCP.Precision import Precision
+
+    # Extend one side by half the UV tolerance. Its endpoint costs
+    # too much height on the large face and leaves the support at v=1.
+    x, y = np.mgrid[0:1:2j, 0:1:2j]
+    tol = Precision.Confusion_s()
+    for degree, top, height in [(1, .75, 1.), (1, .75, 1000.), (1, 1., 1.), (2, .75, 1.)]:
+        g = SU.Surface(np.stack((x, height*y, x*0), -1), 1, 1, weights=2**x).geom
+        face = BRepBuilderAPI_MakeFace(g, 0., 1., .25, top, tol).Face()
+        edge = next(e for e in SU.boundary_edges(face) if BRep_Tool.Range_s(e, face) == (.25, top))
+        line = BRep_Tool.CurveOnSurface_s(edge, face, 0., 0.)
+        n = degree + 1
+        poles = Array1_gp_Pnt2d(1, n)
+        for i, t in enumerate(np.linspace(.25, top, n)):
+            poles.SetValue(i+1, line.Value(t))
+        spline = Geom2d_BSplineCurve(poles, SU._arr1([.25, top]), SU._arr1([n, n], "int"), degree)
+        builder = BRep_Builder()
+        builder.UpdateEdge(edge, spline, face, tol)
+        builder.Range(edge, face, .25, top + C._UV_TOL/2)
+        panel = C._CombFace(face)
+        size = C._panel_size(face, [panel])
+        assert (size is not None) == (degree == 1 and top < 1. and height == 1.)
+        # Keep extended trims out of the shared trim-box cache.
+        assert panel.trim_boxes is None
+        assert C._trim_boxes(panel, 36**2) is None
+
+
 def test_rational_crops_on_one_carrier_use_their_own_intervals():
     from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace
     from OCP.Precision import Precision
@@ -1717,7 +1787,7 @@ def test_rational_crop_bounds_each_corner_gap_once():
     # Two exact sides with a diagonal closing gap. The inner rectangle
     # must clear the whole bridge even though neither side needs inset.
     p = crop((gap, .25), (0., .25+gap))
-    u, _, v, _ = C._inner_rectangle(p, p.bounds)
+    (u, _, v, _), _ = C._crop_rectangles(p, p.bounds)
     assert u > gap or v > .25+gap
 
 
@@ -3213,6 +3283,8 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_sloping_rational_crop_keeps_the_stripe_failure_after_step,
          test_rational_crop_hull_keeps_the_upper_bound_after_subdivision,
          test_rational_crop_encloses_the_diagonal_and_samples_the_curved_rim,
+         test_reversed_step_crop_keeps_the_analytic_stripe_scale,
+         test_extended_trim_needs_surface_support_and_a_spatial_bound,
          test_rational_crop_bounds_each_corner_gap_once,
          test_stripe_scale_uses_the_trimmed_panel, test_panel_box_resolves_interior_extrema_and_defers_trims,
          test_short_knot_spans_set_the_stripe_scale_at_a_distant_join,

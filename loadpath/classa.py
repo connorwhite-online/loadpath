@@ -169,6 +169,8 @@ corner gaps and reopened rational crops from the joined Carrera panels.
 Outer hulls and diagonal uncertainty are checked against a quadratic
 peak, a curved trim on a tilted plane and asymmetric Carrera trims
 before and after STEP transfer.
+Extended linear trims are checked on reversed STEP joins with known
+peak heights and diagonals.
 Stripe directions from packed shape operators are checked against
 matrix products, a signed-zero limit and the reopened Carrera joins.
 A closed face's seam is checked on both pcurves, tested on a clamped
@@ -2003,29 +2005,39 @@ def _span_nets(e, U, V):
     return P.reshape(dims, len(U) // a, a, len(V) // b, b).transpose(0, 1, 3, 2, 4).reshape(dims, -1, a, b)
 
 
-def _inner_rectangle(face, bounds):
+def _crop_rectangles(face, bounds):
     """Enclose STEP corner roundoff assuming each gap closes inside its endpoint box."""
     from OCP.TopAbs import TopAbs_IN
     from OCP.TopoDS import TopoDS_Iterator
     from OCP.gp import gp_Pnt2d
     from .surfacing import _BASIS_CACHE_MAX_ENTRY
 
-    boxes = _trim_boxes(face, _BASIS_CACHE_MAX_ENTRY // (2 * 2 * 8))
-    if boxes is None:
-        return None
+    limit = _BASIS_CACHE_MAX_ENTRY // (2 * 2 * 8)
+    boxes = _trim_boxes(face, limit)
+    shape = face.face if isinstance(face, _CombFace) else face
+    extended = boxes is None
+    if extended:
+        # A reversed STEP side can run past a linear spline's knots.
+        # UVBounds can miss the actual endpoints. Include them in the
+        # outer bound without caching this walk for grid classification.
+        boxes = _spline_boxes(shape, limit, affine_extensions=True)
+        if boxes is None:
+            return None
     segments, _, gap = boxes
-    lo, hi = np.reshape(bounds, (2, 2)).T
     if np.any(gap):
         # The single wire's ordered edges precede any spline hulls.
         # Bound each closure locally, including the last to first.
-        shape = face.face if isinstance(face, _CombFace) else face
         edges = segments[:TopoDS_Iterator(shape).Value().NbChildren()]
         bridges = np.stack((edges[:, 1], np.roll(edges[:, 0], -1, axis=0)), axis=1)
         segments = np.concatenate((segments, bridges))
     # Every boundary box must fit in a thin strip along one side.
     a, b = segments.min(axis=1), segments.max(axis=1)
+    lo, hi = np.reshape(bounds, (2, 2)).T
     if np.any(a < lo) or np.any(b > hi):
-        return None
+        if not extended or np.any(lo-a > _UV_TOL) or np.any(b-hi > _UV_TOL):
+            return None
+        lo, hi = np.minimum(lo, a.min(axis=0)), np.maximum(hi, b.max(axis=0))
+        bounds = lo[0], hi[0], lo[1], hi[1]
     low_depth, high_depth = b-lo, hi-a
     narrow = np.minimum(low_depth, high_depth).min(axis=1, keepdims=True)
     if narrow.max() > _UV_TOL:
@@ -2041,7 +2053,7 @@ def _inner_rectangle(face, bounds):
         return None
     if _classifier(face).Perform(gp_Pnt2d(*((lower+upper)/2))) != TopAbs_IN:
         return None
-    return lower[0], upper[0], lower[1], upper[1]
+    return (lower[0], upper[0], lower[1], upper[1]), bounds
 
 
 def _crop_rim(face, e, best):
@@ -2079,9 +2091,16 @@ def _crop_rim(face, e, best):
 
 def _rational_crop(face, e, bounds, rectangle, tol, extract):
     """Resolve a cropped rectangle only to the existing spatial tolerance."""
-    inner = bounds if rectangle else _inner_rectangle(face, bounds)
-    if inner is None:
-        return None
+    inner = bounds
+    if not rectangle:
+        boxes = _crop_rectangles(face, bounds)
+        if boxes is None:
+            return None
+        inner, bounds = boxes
+        # The Bernstein nets only enclose the surface on its support.
+        if not (e.umin <= bounds[0] and bounds[1] <= e.umax
+                and e.vmin <= bounds[2] and bounds[3] <= e.vmax):
+            return None
 
     def extrema(box, budget, *, upper=False):
         U = extract(e._Bu, rational=True, interval=box[:2])
@@ -3509,7 +3528,7 @@ def _spline_inside(face, uv, us, vs):
     return classify(face, uv, us, vs, segments[:, 0], segments[:, 1])
 
 
-def _spline_boxes(face, samples, *, lines_only=False):
+def _spline_boxes(face, samples, *, lines_only=False, affine_extensions=False):
     """Bound the UV trims of a nonperiodic spline, or request a pointwise test.
 
     A line lies in its endpoint box and a polynomial B-spline in its
@@ -3547,9 +3566,14 @@ def _spline_boxes(face, samples, *, lines_only=False):
                 return None
             a, b = BRep_Tool.Range_s(edge, face)
             if isinstance(curve, Geom2d_BSplineCurve):
-                if (lines_only or curve.IsPeriodic() or curve.IsRational() or curve.NbPoles() >= samples
-                        or a < curve.FirstParameter() or b > curve.LastParameter()):
+                if lines_only or curve.IsPeriodic() or curve.IsRational() or curve.NbPoles() >= samples:
                     return None
+                if a < curve.FirstParameter() or b > curve.LastParameter():
+                    # Beyond the hull a single affine span is still
+                    # enclosed by the two evaluated endpoints below.
+                    if not (affine_extensions and curve.Degree() == 1
+                            and curve.NbPoles() == 2 and curve.NbKnots() == 2):
+                        return None
                 poles = np.array([curve.Pole(i+1).Coord() for i in range(curve.NbPoles())])
                 hulls.append((poles.min(axis=0), poles.max(axis=0)))
             if edge.Orientation() == TopAbs_REVERSED:
