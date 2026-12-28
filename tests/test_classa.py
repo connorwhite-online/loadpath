@@ -1570,6 +1570,40 @@ def test_nearly_rectangular_rational_crop_needs_a_spatial_bound():
             assert C._panel_size(face) is None
 
 
+def test_rational_crop_bounds_each_corner_gap_once():
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace
+    from OCP.Precision import Precision
+    from loadpath import step
+
+    tol = Precision.Confusion_s()
+    gap = C._UV_TOL/2
+    height = tol/(3*gap)
+    x, y = np.mgrid[0:1:2j, 0:1:2j]
+    g = SU.Surface(np.stack((x, height*y, x*0), -1), 1, 1, weights=2**x).geom
+
+    def crop(start, stop):
+        path = [start, (1., start[1]), (1., .75), (0., .75), stop]
+        wire = SU.wire_of(SU._edge_on(g, np.linspace(a, b, 4), False) for a, b in zip(path, path[1:]))
+        face = BRepBuilderAPI_MakeFace(g, wire, True).Face()
+        assert step.shape_valid(face)
+        return C._CombFace(face)
+
+    # The bottom strip already contains both gaps. Charging either
+    # twice would exceed the half-tolerance budget for the inner box.
+    p = crop((0., .25+gap), (0., .25))
+    size = C._panel_size(p.face)
+    assert size is not None and size == C._panel_size(p.face, [p])
+    # The opposite rim is unchanged. Only the bottom gap can cost height.
+    expected = np.linalg.norm(np.array([1., .5*height, 0.]) + 2*tol)
+    assert abs(size - expected) < tol/2
+
+    # Two exact sides with a diagonal closing gap. The inner rectangle
+    # must clear the whole bridge even though neither side needs inset.
+    p = crop((gap, .25), (0., .25+gap))
+    u, _, v, _ = C._inner_rectangle(p, p.bounds)
+    assert u > gap or v > .25+gap
+
+
 def test_stripe_scale_uses_the_trimmed_panel():
     from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace
     # Two unit-wide strips. Only the first unit of the parabola is kept.
@@ -3058,6 +3092,7 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_rational_crop_keeps_a_compressed_peak_in_the_stripe_scale,
          test_rational_crops_on_one_carrier_use_their_own_intervals,
          test_nearly_rectangular_rational_crop_needs_a_spatial_bound,
+         test_rational_crop_bounds_each_corner_gap_once,
          test_stripe_scale_uses_the_trimmed_panel, test_panel_box_resolves_interior_extrema_and_defers_trims,
          test_short_knot_spans_set_the_stripe_scale_at_a_distant_join,
          test_nearly_level_ridge_still_needs_both_directions,

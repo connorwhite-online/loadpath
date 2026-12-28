@@ -4516,12 +4516,15 @@ interval in the cache key so adjacent pieces can share the same knots
 without sharing the wrong control rows.
 
 STEP readback can leave small gaps at UV corners. For a single wire,
-require every line or spline hull to fit inside the UV box and within
-the classifier tolerance of a side. Inset an inner rectangle beyond
-the hulls and wire gaps and confirm that its centre is inside. Bound
-both rectangles with half the spatial tolerance each. Use the attained
-inner bounds only if all six outer estimates exceed them by at most
-the remaining half tolerance. Otherwise defer to OpenCascade.
+assume each gap closes inside the box of its two endpoints, including
+the last edge back to the first. Every line, spline hull and gap box
+must fit inside the UV box and within the classifier tolerance of a
+side. Inset each side independently just past its deepest assigned box.
+This covers diagonal gaps and counts a gap already inside a trim strip
+only once. Confirm the inner rectangle's centre is inside. Bound both
+rectangles with half the spatial tolerance each. Use the attained inner
+bounds only if all six outer estimates exceed them by at most the
+remaining half tolerance. Otherwise defer to OpenCascade.
 
 On 24 reopened analytic crops, seven diagonal errors exceeded 1e-7 mm
 before the change and none did afterwards. A 16 mm peak at u = 1/97
@@ -4542,6 +4545,14 @@ and full A+ grading took 840 vs 606 ms (median wall times over 16
 alternating warm pairs on one CPU). Grading the five original shells
 took 65.3 vs 66.9 ms over 24 pairs, within timing noise. All 60
 original grade comparisons matched.
+
+Against `910950be`, bounding each corner locally resolved both faces
+on all 31 valid crops, up from 25. All kept A+. The worst diagonal
+error fell from 6.81e-8 to 6.92e-9 mm, though two individual errors
+rose. On the same loaded shells, sizing took 466 vs 134 ms and full
+A+ grading took 658 vs 318 ms (16 alternating warm pairs, one CPU).
+The five original shells took 56.9 vs 58.3 ms to grade over 24 pairs,
+within timing noise. All 60 grade reports and four zebra renders matched.
 
 For oblique cuts, a coordinate can reach its extreme along a trim edge
 or inside a partly retained knot span. On clamped C1 polynomial panels

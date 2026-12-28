@@ -164,6 +164,8 @@ and the same Carrera sections with linear and quadratic cross sections.
 Full and cropped positive-weight rational rectangles are checked against
 analytic STEP ridges, a single-span peak compressed near a corner and
 independent OpenCascade extrema on reparameterized sections.
+Local UV gap bounds are checked on sloping and bowed trims, diagonal
+corner gaps and reopened rational crops from the joined Carrera panels.
 Stripe directions from packed shape operators are checked against
 matrix products, a signed-zero limit and the reopened Carrera joins.
 A closed face's seam is checked on both pcurves, tested on a clamped
@@ -1957,8 +1959,9 @@ def _span_nets(e, U, V):
 
 
 def _inner_rectangle(face, bounds):
-    """Enclose STEP corner roundoff between two rectangles in UV."""
+    """Enclose STEP corner roundoff assuming each gap closes inside its endpoint box."""
     from OCP.TopAbs import TopAbs_IN
+    from OCP.TopoDS import TopoDS_Iterator
     from OCP.gp import gp_Pnt2d
     from .surfacing import _BASIS_CACHE_MAX_ENTRY
 
@@ -1967,23 +1970,31 @@ def _inner_rectangle(face, bounds):
         return None
     segments, _, gap = boxes
     lo, hi = np.reshape(bounds, (2, 2)).T
-    # Each line or spline hull must fit inside the outer box and in
-    # a thin strip along one of its sides. Allow for UV gaps as well.
+    if np.any(gap):
+        # The single wire's ordered edges precede any spline hulls.
+        # Bound each closure locally, including the last to first.
+        shape = face.face if isinstance(face, _CombFace) else face
+        edges = segments[:TopoDS_Iterator(shape).Value().NbChildren()]
+        bridges = np.stack((edges[:, 1], np.roll(edges[:, 0], -1, axis=0)), axis=1)
+        segments = np.concatenate((segments, bridges))
+    # Every boundary box must fit in a thin strip along one side.
     a, b = segments.min(axis=1), segments.max(axis=1)
     if np.any(a < lo) or np.any(b > hi):
         return None
-    widths = np.minimum(b-lo, hi-a)
-    narrow = widths.min(axis=1, keepdims=True)
+    low_depth, high_depth = b-lo, hi-a
+    narrow = np.minimum(low_depth, high_depth).min(axis=1, keepdims=True)
     if narrow.max() > _UV_TOL:
         return None
-    # A discrepancy along u need not shrink the v range or vice versa.
-    inset = np.where(widths == narrow, widths, 0.).max(axis=0) + gap
-    lower = np.nextafter(lo+inset, hi, where=inset > 0, out=lo.copy())
-    upper = np.nextafter(hi-inset, lo, where=inset > 0, out=hi.copy())
+    # Stop just inside the deepest box assigned to each side. A gap
+    # already covered by a strip needs no additional inset.
+    lower = np.where(low_depth == narrow, b, lo).max(axis=0)
+    upper = np.where(high_depth == narrow, a, hi).min(axis=0)
+    np.nextafter(lower, hi, where=lower > lo, out=lower)
+    np.nextafter(upper, lo, where=upper < hi, out=upper)
     # No boundary enters this rectangle. Confirm its interior is kept.
     if np.any(upper-lower <= 2*_UV_TOL):
         return None
-    if _classifier(face).Perform(gp_Pnt2d(*((lo+hi)/2))) != TopAbs_IN:
+    if _classifier(face).Perform(gp_Pnt2d(*((lower+upper)/2))) != TopAbs_IN:
         return None
     return lower[0], upper[0], lower[1], upper[1]
 
