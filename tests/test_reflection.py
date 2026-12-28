@@ -123,6 +123,50 @@ def test_measure_face_classifies_a_periodic_tube_pointwise():
     assert stats["samples"] == 12**2
 
 
+def test_step_field_keeps_paired_sums_at_a_collapsed_tangent():
+    from unittest.mock import patch
+    from loadpath import surfacing
+
+    # At v=.5 the cubic has zero derivative. A fused V product can
+    # leave a tiny positive area and report a perfectly flat field.
+    x, y = np.meshgrid([0., 1.], [0., .1, 0., .1], indexing="ij")
+    face = Surface(np.stack((x, y, x*0), axis=2), 1, 3).face()
+    views = [([0., 0., 1.], [1., 0., 0.])]
+    with patch.object(surfacing, "_BASIS_CACHE_MAX_ENTRY", 0), np.errstate(invalid="ignore", divide="ignore"):
+        field = hf._StepField(face, views, 3)
+        assert not field.D[1::3, 1].any()
+        with np.testing.assert_raises_regex(ValueError, "undefined reflection field"):
+            hf.measure_face(face, views=views, grid=3)
+
+
+def test_step_field_reuses_grid_rows_across_a_trimmed_opening():
+    from unittest.mock import patch
+    from loadpath import classa, surfacing
+
+    # The opening removes a different range on each axis. A row can
+    # resume in a new span after a gap, including at a repeated knot.
+    rng = np.random.default_rng(362)
+    poles = rng.normal(size=(7, 8, 3)) + [2100., 0., -400.]
+    knots = np.r_[[0.]*4, .25, .5, .5, [1.]*4]
+    for panel in (Surface(poles, 5, 5),
+                  Surface(poles, 3, 2, uknots=knots, weights=rng.uniform(.7, 1.3, (7, 8)))):
+        u, v = np.meshgrid([0., .1, .4, 1.], [0., .2, .9, 1.], indexing="ij")
+        panel.sample_uv = np.column_stack((u.ravel(), v.ravel()))
+        face = _with_opening(panel)
+        evaluator = classa._face_eval(face)
+        x = (np.arange(15) + .5) / 15
+        uv = np.column_stack((x.repeat(15), np.tile(x, 15)))
+        inside = classa._inside(face, uv)
+        assert 0 < inside.sum() < len(uv)
+        with patch.object(surfacing, "_BASIS_CACHE_MAX_ENTRY", 0):
+            ref = evaluator.derivs(uv[inside])
+            with patch.object(classa, "_paired_derivatives", wraps=classa._paired_derivatives) as pairs:
+                field = hf._StepField(face, [([0., 0., 1.], [1., 0., 0.])], 15)
+            np.testing.assert_array_equal(field.D, np.stack([ref[k] for k in ff._DERIVS], axis=1))
+            if hasattr(classa._fill_paired, "py_func"):
+                pairs.assert_not_called()
+
+
 def test_constant_curvature_cylinder_still_depends_on_the_light_axis():
     # Exact quarter-cylinder. Axial lights give angle=2*arc length + offset.
     # Tilting those lights leaves straight stripes, but changes the spacing.

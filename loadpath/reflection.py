@@ -15,7 +15,9 @@ This is a local surface measure, without visibility or camera foreshortening.
 Checked against finite differences of reflected angles on curved graphs
 and against fairfit's limit derivatives, including the control-point Jacobian.
 Trimmed STEP sampling checked against pointwise classification on a curved
-panel with an opening and six reimported Carrera faces.
+panel with an opening and six reimported Carrera faces. Grid derivatives
+checked against paired probes on polynomial and rational trims and an
+exactly singular tangent.
 """
 from __future__ import annotations
 
@@ -225,19 +227,21 @@ class _StepField(_Field):
         u0, u1, v0, v1 = evaluator.bounds if spline else BRepTools.UVBounds_s(face)
         x = (np.arange(grid) + .5) / grid
         us, vs = u0 + (u1-u0)*x, v0 + (v1-v0)*x
-        uv = np.column_stack([np.repeat(us, grid), np.tile(vs, grid)])
-        # Reuse classifications between trim boxes only in a single UV
-        # chart. Keep the same paired derivatives at retained sites.
+        # If even the untrimmed batch fits the paired evaluator, build
+        # its small coordinate table directly. A cut can only shrink it.
+        reuse = spline and evaluator._local_pairs(len(us)*len(vs), 3)
+        uv = (classa._GridUV(us, vs) if reuse else
+              np.column_stack([np.repeat(us, grid), np.tile(vs, grid)]))
+        # Reuse classifications between trim boxes only in a single UV chart.
         if spline and evaluator.wrap is None:
             inside = classa._spline_inside(face, uv, us, vs)
         else:
             inside = classa._inside(face, uv)
-        points = uv[inside]
-        if not len(points):
+        if not inside.any():
             raise ValueError("no samples inside face")
         self.views = _views(views)
-        self.w = np.full(len(points), (u1-u0)*(v1-v0)/grid**2)
-        d = evaluator.derivs(points)
+        d = evaluator.trimmed_derivs(us, vs, inside) if reuse else evaluator.derivs(uv[inside])
+        self.w = np.full(len(d[1, 0]), (u1-u0)*(v1-v0)/grid**2)
         self.D = np.stack([d[key] for key in ff._DERIVS], axis=1)
 
     def derivs(self, C):

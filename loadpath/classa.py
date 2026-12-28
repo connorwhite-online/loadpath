@@ -210,6 +210,8 @@ The coordinate sums for curvature and its rate are checked against separate
 homogeneous components and the original sums on six reopened Carrera panels.
 Paired u contractions are checked against separate rows on rational and
 polynomial splines, and against the 163 reopened Carrera trims.
+Trimmed reflection grids are checked against paired probes across an
+opening, at a collapsed tangent and on reopened Carrera faces.
 Sharing geometry across grades is checked against separate evaluations
 on reopened Carrera panels and a join that fails only at finer spacing.
 Grouping seam derivatives by edge is checked against individual face
@@ -434,6 +436,38 @@ def _contract_v(V, X, out, n, a, order, q, c):
 
 
 @njit(cache=True)
+def _fill_trim_grid(A, tu, tv, u, v, inside, out, degrees):
+    """Third-order paired probes in grid order, skipping discarded sites."""
+    p, q = _PANEL_DEGREES if degrees is None else degrees
+    c = A.shape[2]
+    U = np.zeros((4, p+1))
+    V = np.zeros((len(v), 4, q+1))
+    spans = np.full(len(v), -1, np.intp)
+    X = np.empty((4, q+1, c))
+    n = 0
+    for r in range(len(u)):
+        previous = -1
+        for s in range(len(v)):
+            if not inside[r, s]:
+                continue
+            if previous < 0:
+                i = _span_derivatives(tu, p, u[r], U, 3)
+            if spans[s] < 0:
+                spans[s] = _span_derivatives(tv, q, v[s], V[s], 3)
+            j = spans[s]
+            # At fixed U all sites in a V span use the same poles,
+            # even across a hole. Preserve the separate V sums: a
+            # fused product can turn a zero tangent into a finite area.
+            if j != previous:
+                _contract_u(A, U, i, j, 0, X[0], degrees, X[1])
+                _contract_u(A, U, i, j, 2, X[2], degrees, X[3])
+                previous = j
+            for a in range(4):
+                _contract_v(V[s], X[a], out, n, a, 3, q, c)
+            n += 1
+
+
+@njit(cache=True)
 def _paired_xyz(B, X):
     """Contract each dense v row with the u result at the same site."""
     out = np.empty((len(B), 3))
@@ -534,6 +568,18 @@ class _BSplineFace:
         """Evaluate a rectangular grid with one basis evaluation per axis."""
         return self._derivs(u, v, None, True, order)
 
+    def trimmed_derivs(self, u, v, inside):
+        """Evaluate retained grid sites with the arithmetic of paired probes."""
+        mask = np.asarray(inside, bool).reshape(len(u), len(v))
+        count = np.count_nonzero(mask)
+        if not self._local_pairs(count, 3):
+            return self.derivs(_GridUV(u, v)[mask])
+        u, v = self._parameters(u, v, None)
+        degrees = None if (self.p, self.q) == _PANEL_DEGREES else (self.p, self.q)
+        values = np.empty((len(_DERIV), count, self.A.shape[2]))
+        _fill_trim_grid(self.A, self.tu, self.tv, u, v, mask, values, degrees)
+        return self._euclidean(dict(zip(_DERIV, values)))
+
     def _basis_rows(self, basis, t, order, limit):
         n = len(basis.c)
         # A trial changes poles, never the two identity-coefficient
@@ -592,6 +638,16 @@ class _BSplineFace:
                 x[take] = np.nextafter(x[take], -np.inf)
         return u, v
 
+    def _local_pairs(self, count, order):
+        from .surfacing import _BASIS_CACHE_MAX_ENTRY
+
+        # Bu, Bv and the intermediate u contractions grow with every
+        # probe and pole. Stay vectorized for small batches or without JIT.
+        nu, nv, c = self.A.shape
+        workspace = count * np.dtype(float).itemsize * (order + 1) * (nu + nv + nv*c)
+        return (self._end_spans and workspace > _BASIS_CACHE_MAX_ENTRY
+                and hasattr(_fill_paired, "py_func"))
+
     def _derivs(self, u, v, left, grid, order):
         # Distances need positions, reflections need first derivatives.
         # Curvature needs order two, curvature rates need order three.
@@ -599,17 +655,12 @@ class _BSplineFace:
             raise ValueError("derivative order must be 0 through 3")
         keys = _DERIV[:(order + 1) * (order + 2) // 2]
         u, v = self._parameters(u, v, left)
-        from .surfacing import _BASIS_CACHE_MAX_ENTRY
-
-        nu, nv, c = self.A.shape
-        # Bu, Bv and the intermediate u contractions grow with every
-        # probe and pole. Stay on the vectorized path for small batches,
-        # grids (which reuse each row), or when compilation is disabled.
-        workspace = u.nbytes * (order + 1) * (nu + nv + nv*c)
-        if (not grid and self._end_spans and workspace > _BASIS_CACHE_MAX_ENTRY
-                and hasattr(_fill_paired, "py_func")):
+        c = self.A.shape[2]
+        if not grid and self._local_pairs(u.size, order):
             raw = dict(zip(keys, _paired_derivatives(self.A, self.tu, self.tv, u, v, order)))
         else:
+            from .surfacing import _BASIS_CACHE_MAX_ENTRY
+
             limit = _BASIS_CACHE_MAX_ENTRY if grid or self._cache_pairs else 0
             X, Bv = self._tensor_factors(u, v, order, limit)
             if grid:
@@ -619,13 +670,17 @@ class _BSplineFace:
                 raw = {(a, b): _paired_xyz(Bv[b], X[a]) for a, b in keys}
             else:
                 raw = {(a, b): np.einsum("kj,kjc->kc", Bv[b], X[a]) for a, b in keys}
+        return self._euclidean(raw)
+
+    def _euclidean(self, raw):
+        """Undo weighting in increasing derivative order, then restore the origin."""
         if not self.rational:
             raw[0, 0] += self.origin
             return raw
         from math import comb
         out = {}
         w = {k: raw[k][:, 3] for k in raw}
-        for a, b in keys:
+        for a, b in raw:
             num = raw[(a, b)][:, :3].copy()
             for i in range(a + 1):
                 for j in range(b + 1):

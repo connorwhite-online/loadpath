@@ -4853,6 +4853,31 @@ The default sums angular frequency and direction energies. Set
 `balance=True` to give the two equal weight at the initial cage.
 `reflection.measure_face` integrates inside the actual STEP trims.
 
+Large spline grids reuse the basis derivatives of each occupied row
+and column after classification. At fixed U, all retained sites in one
+V span use the same U contractions, even across a hole. The evaluator
+still sums in V in pole order with separate multiplies and adds.
+Fusing those operations on a cubic test sheet left a tiny nonzero
+tangent at a collapsed station and made an undefined field look flat.
+Small batches keep the paired evaluator under the existing workspace
+limit. Periodic faces still use pointwise OpenCascade classification.
+
+On the five joined, polished Carrera windows at grids 7, 64, 97 and
+128 and a separate 163-face Carrera export at grid 64, all nine
+derivatives and reflection metrics matched `737fde46` exactly at
+889,155 retained sites. The 128 grid used the six orthogonal view
+and light-axis pairs from the closed-cage benchmark below. The other
+grids used two oblique views. These are sampled field measurements
+on reopened surfaces, independent of fitting.
+
+For the 20 joined faces, median preparation time at grid 128 fell
+from 261 to 135 ms in 18 alternating warm pairs on one core. This
+includes classification, derivatives and area weights. The full
+two-view measurement at the default grid 64 took 249 vs 220 ms
+in 18 pairs. STEP loading and compilation are excluded. With empty
+compilation caches, one first measurement of a windshield face at
+grid 128 took 4.59 vs 5.14 seconds. Small grids can also cost more.
+
 Run `python -m loadpath.benchmarks.concept_highlights CarConcept.glb out`
 on [CarConcept](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/CarConcept)
 by Darmstadt Graphics Group and Eric Chadwick, CC BY 4.0. At one-tenth
