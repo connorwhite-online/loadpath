@@ -4555,11 +4555,12 @@ without sharing the wrong control rows.
 
 STEP readback can leave small gaps at UV corners. For a single wire,
 assume each gap closes inside the box of its two endpoints, including
-the last edge back to the first. Every line, spline hull and gap box
-must fit inside the UV box and within the classifier tolerance of a
-side. Inset each side independently just past its deepest assigned box.
-This covers diagonal gaps and counts a gap already inside a trim strip
-only once. Confirm the inner rectangle's centre is inside.
+the last edge back to the first. Assign each line, spline hull and gap
+box to its nearest side in UV. Inset each side independently just past
+its deepest assigned box. This covers diagonal gaps and counts a gap
+already inside a trim strip only once. Confirm the inner rectangle's
+centre is inside. For strips within classifier tolerance, use the
+conservative inset test below.
 
 Subdivide both rectangles to half the spatial tolerance. On the inner
 rectangle use the six attained maxima. On the outer rectangle retain
@@ -4627,8 +4628,9 @@ peak and gave a 131.671321 mm diagonal. The hull check recovered
 same curvature difference. Across four weight progressions, two trim
 depths, three peak heights and both face orders, 46 of 48 reopened
 shells retained the join. False passes fell from ten to zero on those
-46. Sloping the top edge instead can give a wider UV hull after
-transfer. All 12 false passes in that set of 48 remain on fallbacks.
+46. Sloping the top edge instead gave a wider UV hull after transfer
+and left 12 false passes on fallbacks. The wider trim check below
+addresses these.
 
 On a reversed STEP side the edge can extend beyond the knots of its
 2D spline. For a single nonrational linear span the actual endpoints
@@ -4659,6 +4661,51 @@ took 2,132 vs 1,632 ms (median CPU times over 16 alternating warm pairs
 on one CPU). Grading the six original windows took 78.9 vs 79.0 ms over
 24 pairs, within timing noise. Their 24 joins retained identical reports
 at six densities.
+
+**Wider rational trims.** STEP can refit a sloped line as a cubic
+with small oscillations. When the inset exceeds classifier tolerance,
+require a retained inner rectangle and a classifier that excludes the
+point at infinity. On an all-spline wire, group each endpoint pair
+with its control hull so the chord and bow cannot exclude opposite
+sides. Keep the existing gap and support checks.
+
+Extract Bézier spans on the actual pcurve interval. Split spans whose
+control hulls can still enlarge the UV box of attained points. Retain
+the last hull even when a split rounds back to an endpoint. Use this
+enclosure for the outer rectangle and evaluate the surface at the
+attained UV extrema and edge midpoints. At a corner credit only the
+signed height reached by both incident edges. The same 1e-7 mm
+diagonal uncertainty test must still pass. A tilted surface can have
+its largest height at a discarded UV corner, in which case even the
+tight UV box may require a fallback.
+
+Against `46d1e21e`, all 48 reopened sloped-top joins resolved, up from
+12. Solving the V derivative on every imported pcurve span independently
+gave a worst diagonal error of 5.54e-10 mm, down from 1.026 mm. All
+12 false passes became failures with unchanged G2 and no false
+rejections. On 1,056 synthetic trims, 454 resolved, up from 403.
+
+On the 256 asymmetric Carrera trims above, coverage rose from 112 to
+173 before export and from 82 to 176 on readback. Before export,
+the count of diagonal errors above tolerance fell from 36 to 20.
+For the reopened faces, verify that every Cartesian coordinate is
+monotone in at least one parameter using the rational derivative
+numerator on every Bézier patch. Then search each imported boundary
+with OpenCascade derivatives, bracketing roots separately on each knot
+span. Doubling the search density changed extrema by at most 1.37e-12 mm.
+Against this reference, errors above tolerance fell from 74 to 35,
+all remaining on fallbacks. The largest remained 1.31e-6 mm.
+
+The original polynomial trim is a different reference. STEP transfer
+itself moved 48 diagonals by more than tolerance. Against the original
+design the count above tolerance rose from 42 to 45. Inspection follows
+the imported surface and does not change the export.
+
+Sizing all 256 reopened trims took 6.12 vs 3.85 s (median wall times
+over eight alternating warm pairs on one CPU, excluding STEP loading).
+All eight pairs were faster. The median paired reduction was 37.7%.
+The 60 grade reports and four zebra renders on the original windows
+matched exactly.
 
 For oblique cuts, a coordinate can reach its extreme along a trim edge
 or inside a partly retained knot span. On clamped C1 polynomial panels

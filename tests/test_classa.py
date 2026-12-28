@@ -1672,45 +1672,105 @@ def test_nearly_rectangular_rational_crop_needs_a_spatial_bound():
             assert C._panel_size(face) is None
 
 
-def test_sloping_rational_crop_keeps_the_stripe_failure_after_step():
-    import tempfile
+def _bezier_crop(g, sides):
     from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeEdge, BRepBuilderAPI_MakeFace
     from OCP.BRepLib import BRepLib
     from OCP.Geom2d import Geom2d_BSplineCurve
     from OCP.OCP.collections import Array1_gp_Pnt2d
-    from OCP.Precision import Precision
     from OCP.gp import gp_Pnt2d
-    from loadpath import step
     from loadpath.turnedstep import _knots
 
-    # The 16 mm peak at u=1/97 is inside the sloping left cut.
-    # X'(0)=72*32, so the missing strip spans at most 2^-24 mm in X.
+    edges = []
+    for points in sides:
+        n = len(points)
+        poles = Array1_gp_Pnt2d(1, n)
+        for i, xy in enumerate(points, 1):
+            poles.SetValue(i, gp_Pnt2d(*xy))
+        curve = Geom2d_BSplineCurve(poles, *_knots([0.]*n + [1.]*n), n-1)
+        edges.append(BRepBuilderAPI_MakeEdge(curve, g).Edge())
+    face = BRepBuilderAPI_MakeFace(g, SU.wire_of(edges), True).Face()
+    BRepLib.BuildCurves3d_s(face)
+    return face
+
+
+def _sloping_ridge_report(path):
+    import tempfile
+    from loadpath import step
+
     i, j = np.mgrid[:5, :3]
     z = 16*128/27 * ((i == 1) & (j == 1))
     g = SU.Surface(np.stack((18*i, 64*j, z), -1), 4, 2, weights=32.**i).geom
-    path = [(0., .125), (1., .125), (1., .875), (2.**-24/(72*32), .875), (0., .125)]
-    edges = []
-    for a, b in zip(path, path[1:]):
-        poles = Array1_gp_Pnt2d(1, 2)
-        poles.SetValue(1, gp_Pnt2d(*a))
-        poles.SetValue(2, gp_Pnt2d(*b))
-        line = Geom2d_BSplineCurve(poles, *_knots([0., 0., 1., 1.]), 1)
-        edges.append(BRepBuilderAPI_MakeEdge(line, g).Edge())
-    face = BRepBuilderAPI_MakeFace(g, SU.wire_of(edges), True).Face()
-    BRepLib.BuildCurves3d_s(face)
+    face = _bezier_crop(g, zip(path, path[1:]))
     k = C.STRIPE_PITCH/132
     i, j = np.mgrid[:3, :2]
     end = SU.Surface(np.stack((72.+9*i, 16+96*j, -162*k*(i == 2)), -1), 2, 1)
     with tempfile.TemporaryDirectory() as tmp:
         file = os.path.join(tmp, "slope.step")
         SU.write_step(_shell([face, end]), file, full_precision=True)
-        report = C.check(step.read_step(file), detail=True)
+        return C.check(step.read_step(file), detail=True), k
+
+
+def test_sloping_rational_crop_keeps_the_stripe_failure_after_step():
+    from OCP.Precision import Precision
+
+    # The 16 mm peak at u=1/97 is inside the sloping left cut.
+    # X'(0)=72*32, so the missing strip spans at most 2^-24 mm in X.
+    path = [(0., .125), (1., .125), (1., .875), (2.**-24/(72*32), .875), (0., .125)]
+    report, k = _sloping_ridge_report(path)
     edge, = report["edges"]
     tol = Precision.Confusion_s()
     expected = np.linalg.norm(np.array([90., 96., 16+162*k]) + 2*tol)
     assert abs(report["size"] - expected) < tol
     assert abs(edge["G2"] - k) < 1e-12 and edge["stripeJump"] > 1.
     assert not report["pass"] and report["counts"]["fail"]["kink"] == 1
+
+
+def test_refitted_rational_crop_keeps_the_stripe_failure_after_step():
+    # STEP can replace this almost horizontal top with an oscillating
+    # cubic. Its Y extent can grow, but the full peak at v=1/2 remains.
+    from OCP.Precision import Precision
+
+    path = [(0., .125), (1., .125), (1., .875), (0., .875-2.**-31), (0., .125)]
+    report, k = _sloping_ridge_report(path)
+    edge, = report["edges"]
+    tol = Precision.Confusion_s()
+    minimum = np.linalg.norm(np.array([90., 96., 16+162*k]) + 2*tol)
+    assert report["size"] >= minimum - tol
+    assert abs(edge["G2"] - k) < 1e-12 and edge["stripeJump"] > 1.
+    assert not report["pass"] and report["counts"]["fail"]["kink"] == 1
+
+
+def test_rational_crop_at_uv_tolerance_keeps_the_inset_test():
+    # Moving the inset one float inside the face must not turn UV
+    # roundoff into a resolved cut. The missing strip is 1e-6 mm tall.
+    x, y = np.mgrid[0:1:2j, 0:1:2j]
+    g = SU.Surface(np.stack((x, 1000*y, 0*x), -1), 1, 1, weights=2**x).geom
+    a, b, c, d = (0., 0.), (1., C._UV_TOL), (1., .75), (0., .75)
+    face = _bezier_crop(g, ([a, b], [b, c], [c, d], [d, a]))
+    assert C._panel_size(face) is None
+
+
+def test_wide_rational_crop_bounds_a_peak_between_trim_knots():
+    from OCP.Precision import Precision
+
+    # Top edge V(t) = 5/8 + t/2 - 3t²/4 peaks at t=1/3. Its control
+    # hull reaches 7/8 and the midpoint misses the actual maximum.
+    a, b, c, d = (0., .25), (1., .25), (1., .625), (0., .375)
+    x, y = np.mgrid[0:1:2j, 0:1:2j]
+    for tilted in (False, True):
+        z = x+y if tilted else 0*x
+        g = SU.Surface(np.stack((x, y, z), -1), 1, 1, weights=2**x).geom
+        face = _bezier_crop(g, ([a, b], [b, c], [c, (.5, .875), d], [d, a]))
+        size = C._panel_size(face)
+        if tilted:
+            # The upper-right corner would maximize X+Y. It was cut
+            # away, so even the tight UV box cannot certify this trim.
+            assert size is None
+        else:
+            tol = Precision.Confusion_s()
+            expected = np.linalg.norm(np.array([1., 17/24-.25, 0.]) + 2*tol)
+            assert size is not None and abs(size - expected) < tol
+            assert size == C._panel_size(face, [C._CombFace(face)])
 
 
 def test_rational_crop_hull_keeps_the_upper_bound_after_subdivision():
@@ -3281,6 +3341,9 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_rational_crops_on_one_carrier_use_their_own_intervals,
          test_nearly_rectangular_rational_crop_needs_a_spatial_bound,
          test_sloping_rational_crop_keeps_the_stripe_failure_after_step,
+         test_refitted_rational_crop_keeps_the_stripe_failure_after_step,
+         test_wide_rational_crop_bounds_a_peak_between_trim_knots,
+         test_rational_crop_at_uv_tolerance_keeps_the_inset_test,
          test_rational_crop_hull_keeps_the_upper_bound_after_subdivision,
          test_rational_crop_encloses_the_diagonal_and_samples_the_curved_rim,
          test_reversed_step_crop_keeps_the_analytic_stripe_scale,

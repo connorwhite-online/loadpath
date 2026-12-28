@@ -171,6 +171,8 @@ peak, a curved trim on a tilted plane and asymmetric Carrera trims
 before and after STEP transfer.
 Extended linear trims are checked on reversed STEP joins with known
 peak heights and diagonals.
+Wider rational crops are checked against independent pcurve derivative
+roots on refitted STEP ridges and reopened asymmetric Carrera trims.
 Stripe directions from packed shape operators are checked against
 matrix products, a signed-zero limit and the reopened Carrera joins.
 A closed face's seam is checked on both pcurves, tested on a clamped
@@ -2024,14 +2026,22 @@ def _crop_rectangles(face, bounds):
         if boxes is None:
             return None
     segments, _, gap = boxes
+    n = TopoDS_Iterator(shape).Value().NbChildren()
     if np.any(gap):
         # The single wire's ordered edges precede any spline hulls.
         # Bound each closure locally, including the last to first.
-        edges = segments[:TopoDS_Iterator(shape).Value().NbChildren()]
+        edges = segments[:n]
         bridges = np.stack((edges[:, 1], np.roll(edges[:, 0], -1, axis=0)), axis=1)
         segments = np.concatenate((segments, bridges))
-    # Every boundary box must fit in a thin strip along one side.
+    # Assign each boundary box to its closest side.
     a, b = segments.min(axis=1), segments.max(axis=1)
+    if len(boxes[0]) == 2*n:
+        # Every edge has a spline hull in wire order. Assign each
+        # endpoint pair with its hull, or a bowed rim's chord can
+        # spuriously exclude the retained rectangle from the other side.
+        a[n:2*n] = np.minimum(a[:n], a[n:2*n])
+        b[n:2*n] = np.maximum(b[:n], b[n:2*n])
+        a, b = a[n:], b[n:]
     lo, hi = np.reshape(bounds, (2, 2)).T
     if np.any(a < lo) or np.any(b > hi):
         if not extended or np.any(lo-a > _UV_TOL) or np.any(b-hi > _UV_TOL):
@@ -2040,8 +2050,6 @@ def _crop_rectangles(face, bounds):
         bounds = lo[0], hi[0], lo[1], hi[1]
     low_depth, high_depth = b-lo, hi-a
     narrow = np.minimum(low_depth, high_depth).min(axis=1, keepdims=True)
-    if narrow.max() > _UV_TOL:
-        return None
     # Stop just inside the deepest box assigned to each side. A gap
     # already covered by a strip needs no additional inset.
     lower = np.where(low_depth == narrow, b, lo).max(axis=0)
@@ -2056,37 +2064,104 @@ def _crop_rectangles(face, bounds):
     return (lower[0], upper[0], lower[1], upper[1]), bounds
 
 
-def _crop_rim(face, e, best):
-    """Tighten a certified box at shared UV vertices and pcurve midpoints."""
+def _pcurve_extrema(curve, a, b):
+    """Enclose one polynomial trim and return attained interior UV sites.
+
+    A STEP fit can oscillate between knots. Discard a span only if
+    its whole control hull lies inside the box of attained points.
+    """
+    from scipy.interpolate import BSpline
+    from .surfacing import _BASIS_CACHE_MAX_ENTRY
+
+    p = curve.Degree()
+    n = curve.NbPoles()
+    if not a < b or n * (p+1)**2 * 8 > _BASIS_CACHE_MAX_ENTRY:
+        return None
+    poles = np.array([curve.Pole(i+1).Coord() for i in range(n)])
+    basis = BSpline(_arr(curve.KnotSequence()), poles, p)
+    spans = _bezier_spans(basis, interval=(a, b))
+    if spans is None or not len(spans):
+        return None
+    nets = spans.reshape(-1, p+1, 2)
+    ends = nets[[0, -1], [0, -1]]
+    points = nets[1:, 0]
+    for _ in range(np.finfo(float).nmant):
+        if len(points):
+            # Retain a witness for each direction, not every split.
+            indices = np.concatenate((points.argmin(axis=0), points.argmax(axis=0)))
+            points = points[indices]
+        uv = np.vstack((ends, points))
+        lo, hi = uv.min(axis=0), uv.max(axis=0)
+        # At machine resolution the last split may round back to its
+        # endpoint. Keep the remaining hull, including any such gap.
+        lower = np.minimum(lo, nets.min(axis=(0, 1)))
+        upper = np.maximum(hi, nets.max(axis=(0, 1)))
+        if np.all(lower >= np.nextafter(lo, -np.inf)) and np.all(upper <= np.nextafter(hi, np.inf)):
+            return points, (lower, upper)
+        if 2 * nets.nbytes > _BASIS_CACHE_MAX_ENTRY:
+            break
+        keep = ((nets < lo) | (nets > hi)).any(axis=(1, 2))
+        nets = (_split_halves(p) @ nets[keep]).reshape(-1, p+1, 2)
+        points = np.vstack((points, nets[::2, -1]))
+    return None
+
+
+def _crop_rim(face, e, best, *, refine=False):
+    """Sample attained rim points and optionally enclose the entire wire."""
     from OCP.BRep import BRep_Tool
     from OCP.BRepTools import BRepTools_WireExplorer
+    from OCP.Geom2d import Geom2d_BSplineCurve
     from OCP.TopAbs import TopAbs_REVERSED
     from OCP.TopoDS import TopoDS, TopoDS_Iterator
     from .surfacing import _BASIS_CACHE_MAX_ENTRY
 
     shape = face.face if isinstance(face, _CombFace) else face
     wire = TopoDS.Wire(TopoDS_Iterator(shape).Value())
-    if 2 * wire.NbChildren() * max(e.A.shape[0], 4*e.A.shape[1]) * 8 > _BASIS_CACHE_MAX_ENTRY:
-        return best
-    starts, ends, uv = [], [], []
+    # Midpoint and either a shared vertex or four UV extrema plus both ends.
+    sites = (7 if refine else 2) * wire.NbChildren()
+    if sites * max(e.A.shape[0], 4*e.A.shape[1]) * 8 > _BASIS_CACHE_MAX_ENTRY:
+        return best, None
+    starts, ends, uv, limits = [], [], [], []
     it = BRepTools_WireExplorer(wire)
     while it.More():
         edge = it.Current()
         curve = BRep_Tool.CurveOnSurface_s(edge, shape, 0., 0.)
         a, b = BRep_Tool.Range_s(edge, shape)
+        # _spline_boxes already checked the curve types and ranges.
+        if refine and isinstance(curve, Geom2d_BSplineCurve) and curve.NbPoles() > 2:
+            result = _pcurve_extrema(curve, a, b)
+            if result is None:
+                return best, None
+            interior, hull = result
+            uv.extend(interior)
+            limits.extend(hull)
         if edge.Orientation() == TopAbs_REVERSED:
             a, b = b, a
         starts.append(curve.Value(a).Coord())
         ends.append(curve.Value(b).Coord())
         uv.append(curve.Value((a+b)/2).Coord())
         it.Next()
-    # A gap can leave two different UV positions for one STEP vertex.
-    # Neither endpoint alone establishes where the corner lies.
-    uv.extend(start for i, start in enumerate(starts) if start == ends[i-1])
+    bounds = None
+    if refine:
+        # Both endpoints of each gap belong to the outer enclosure.
+        uv.extend(starts)
+        uv.extend(ends)
+        points = np.asarray(uv + limits)
+        bounds = tuple(np.stack((points.min(axis=0), points.max(axis=0)), axis=1).ravel())
+    else:
+        uv.extend(start for i, start in enumerate(starts) if start == ends[i-1])
     xyz = _rim_points(e, np.asarray(uv))
     if not np.isfinite(xyz).all():
-        return best
-    return np.maximum(best, np.r_[-xyz.min(axis=0), xyz.max(axis=0)])
+        return best, None
+    if refine:
+        # At a UV gap the adjacent pcurves approach different limits.
+        # Credit a signed height only if both sides reach it.
+        n = len(starts)
+        left, right = np.roll(xyz[-n:], 1, axis=0), xyz[-2*n:-n]
+        corners = np.minimum(np.c_[-left, left], np.c_[-right, right])
+        best = np.maximum(best, corners.max(axis=0))
+        xyz = xyz[:-2*n]
+    return np.maximum(best, np.r_[-xyz.min(axis=0), xyz.max(axis=0)]), bounds
 
 
 def _rational_crop(face, e, bounds, rectangle, tol, extract):
@@ -2115,8 +2190,23 @@ def _rational_crop(face, e, bounds, rectangle, tol, extract):
     if best is None:
         return None
     if inner != bounds:
-        # Only the inner maxima are attained on the face. The three
-        # side lengths can grow by at most the combined signed gaps.
+        # Compare the actual strip depth before the one-float inset
+        # in _crop_rectangles. A cut exactly at tolerance is narrow.
+        from math import nextafter
+        wide = any(abs(nextafter(i, b) - b) > _UV_TOL for i, b in zip(inner, bounds))
+        if wide:
+            # A wide inset could land outside a concave loop. Its
+            # complement extends beyond the outer rectangle.
+            from OCP.TopAbs import TopAbs_OUT
+            if _classifier(face).PerformInfinitePoint() != TopAbs_OUT:
+                return None
+            best, tight = _crop_rim(face, e, best, refine=True)
+            if tight is None or not (
+                    bounds[0] <= tight[0] <= inner[0] < inner[1] <= tight[1] <= bounds[1]
+                    and bounds[2] <= tight[2] <= inner[2] < inner[3] <= tight[3] <= bounds[3]):
+                return None
+            bounds = tight
+        # The three side lengths can grow by at most the combined signed gaps.
         outer = extrema(bounds, budget, upper=True)
         if outer is None:
             return None
@@ -2124,10 +2214,9 @@ def _rational_crop(face, e, bounds, rectangle, tol, extract):
         uncertainty = np.linalg.norm(gaps[:3] + gaps[3:])
         if not uncertainty <= tol:
             return None
-        # If the trim consumes more than the subdivision budget, improve
-        # the attained bounds. These probes never decide acceptance.
-        if uncertainty > budget:
-            best = _crop_rim(face, e, best)
+        # Within classifier roundoff keep the conservative inset test.
+        if not wide and uncertainty > budget:
+            best, _ = _crop_rim(face, e, best)
     return best, e.origin, True
 
 
