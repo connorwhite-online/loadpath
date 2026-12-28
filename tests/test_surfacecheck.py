@@ -557,6 +557,15 @@ def test_zebra_scan_snapshot_keeps_unscaled_angles_and_validates_each_request():
     for n in (density, density, 1., 1e9, 1e9, density):
         value = 140 + 100*np.tanh(6*np.sin(n*angles + phase))
         np.testing.assert_array_equal(scan.image(n, phase=phase), value.astype(np.uint8).reshape(80, 64).T[::-1])
+    # Frame three puts every sample in the guard at once. Include a
+    # density outside the index range and a one-frame request.
+    angles += (phase - 2*np.pi*3/7)/density
+    with patch.object(Q, "_stripe_angles", return_value=angles.copy()):
+        scan = Q.ZebraScan(panel, 80, 64, 0.)
+    for count, n in ((7, density), (7, 1e9), (1, 1.)):
+        for i, image in enumerate(scan.sweep(count, n)):
+            value = 140 + 100*np.tanh(6*np.sin(n*angles + 2*np.pi*i/count))
+            np.testing.assert_array_equal(image, value.astype(np.uint8).reshape(80, 64).T[::-1])
     for bad in (0., -1., np.inf, np.nan):
         with np.testing.assert_raises_regex(ValueError, "stripe count"):
             scan.image(bad)
@@ -599,6 +608,37 @@ def test_zebra_scan_snapshot_reuses_indices_across_arbitrary_phase_changes():
                         actual.fill(0)
                     # First still, then one index build shared by later stills.
                     assert sum(call.args[0].size == 64*64 for call in index.call_args_list) == 2*2*4
+
+
+def test_zebra_scan_shares_angles_and_indices_with_interleaved_sweeps():
+    from unittest.mock import patch
+    from loadpath import surfacing
+
+    u, v = np.mgrid[:3, :2]
+    panel = _Panel(np.stack((u, v, .25*u*(v-.5)), axis=2), 2, 1,
+                   weights=[[1., 1.], [2., 2.], [3., 3.]])
+    args = panel, 129, 64, 35.
+    # Two indexed strips and one direct tail. A later density change
+    # must leave both iterators' indices and scratch intact.
+    with patch.object(surfacing, "_BASIS_CACHE_MAX_ENTRY", 64*3*64*8):
+        with patch.object(Q, "_scan_bins", return_value=None):
+            expected = [list(Q.zebra_scan_sweep(*args, 5, n)) for n in (10.5, 90)]
+        scan = Q.ZebraScan(*args)
+        with patch.object(Q, "_scan_patterns", wraps=Q._scan_patterns) as build:
+            first = scan.sweep(5, 10.5)
+            np.testing.assert_array_equal(scan.image(10.5), expected[0][0])
+            second = scan.sweep(5, 10.5)
+            assert build.call_count == 1
+            other = scan.sweep(5, 90)
+            assert build.call_count == 2
+            # Index the original angles, without a scaled copy per sweep.
+            assert all(call.args[0] is scan._angles for call in build.call_args_list)
+        for i, (a, b, c) in enumerate(zip(first, second, other, strict=True)):
+            np.testing.assert_array_equal(a, expected[0][i])
+            a.fill(0)
+            np.testing.assert_array_equal(b, expected[0][i])
+            np.testing.assert_array_equal(c, expected[1][i])
+        assert i == 4
 
 
 def test_zebra_scan_sweep_reveals_a_tilt_inside_a_dark_band():

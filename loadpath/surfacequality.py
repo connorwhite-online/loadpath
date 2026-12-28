@@ -50,6 +50,8 @@ catch a phantom ridge or a lump before anyone looks:
   `ZebraScan` keeps one light fixed while changing stripe density
   and phase. Checked cached angles against fresh scans of those six
   faces and a rational saddle, including interleaved sweeps.
+  Checked shared indices against direct shading of interleaved sweeps
+  and stills on a rational saddle and the reopened Carrera windows.
   Compared repeated stills with fresh scans at arbitrary phases on
   those panels and on both sides of every gray-level transition.
   `zebra_image` / `curvature_image` and `quality_sheet` on a mesh, from
@@ -1193,7 +1195,8 @@ def _scan_sweep(blocks, light, shape, area, frames, stripes):
     # Release each strip of rays after projection. Keep unrounded phases
     # for exact shading near byte transitions, before subpixel averaging.
     phases = ((cols, stripes * _stripe_angles(rays, light)) for cols, rays in blocks)
-    return _scan_period(phases, shape, area, frames)
+    indexed = _scan_patterns(phases, index=frames > 1)
+    return _scan_period(indexed, shape, area, frames)
 
 
 def _scan_basis(camera):
@@ -1286,11 +1289,11 @@ class ZebraScan:
 
     Use the same geometry and sampling options as zebra_scan. Cache
     one float64 reflection angle per subpixel in the requested rectangle.
-    At a repeated density, stills can also cache one uint16 phase
-    index per subpixel until the density changes.
+    A multi-frame sweep or a second still at one density caches a
+    uint16 phase index per eligible subpixel. Stills and sweeps at
+    that density share the index. Active sweeps keep their own
+    references if the density changes.
     Rebuild if the surface, camera, light direction or sampling changes.
-    For a single sweep, zebra_scan_sweep avoids retaining these angles
-    alongside the scaled phases.
     """
 
     def __init__(self, surface, width, height, angle, *, supersample=1, sample_pattern="grid",
@@ -1301,25 +1304,31 @@ class ZebraScan:
         # Keep signed angles before scaling or wrapping. A fractional
         # stripe count can distinguish opposite sides of the atan2 cut.
         self._angles = [(cols, _stripe_angles(rays, light)) for cols, rays in blocks]
-        self._still = None
+        self._last = None
+
+    def _index(self, stripes, *, repeat):
+        # Repeated frames justify indexing even on the first sweep.
+        # Keep one density here. Each iterator holds its chosen strips
+        # and its own scratch, so another request cannot change its frames.
+        key = (type(stripes), stripes)
+        last = self._last
+        if last is not None and last[0] == key:
+            if last[1] is not None:
+                return last[1]
+            repeat = True
+        indexed = _scan_patterns(self._angles, stripes) if repeat else None
+        self._last = key, indexed
+        return indexed
 
     def image(self, stripes=14, *, phase=0.):
         """Return an independent grayscale image at a phase in radians."""
         phase = _stripe_phase(phase)
         _check_scan_stripes(stripes)
-        # Like ZebraView, index only a repeated density. Keep the original
-        # angles for transitions and allocate scratch per request.
-        key = (type(stripes), stripes)
-        last = self._still
-        if last is not None and last[0] == key:
-            indexed = last[1]
-            if indexed is None:
-                indexed = _scan_patterns(self._angles, stripes)
-                self._still = key, indexed
+        indexed = self._index(stripes, repeat=False)
+        if indexed is not None:
             patterns, size = indexed
             return _scan_frame(patterns, self._shape, self._area, phase, _scan_scratch(size), stripes)
 
-        self._still = key, None
         image = _scan_buffer(self._shape, self._area)
         for cols, angles in self._angles:
             _scan_samples(image, cols, _scan_shades(angles, stripes, phase))
@@ -1329,8 +1338,10 @@ class ZebraScan:
         """Slide the bands one period as in zebra_scan_sweep."""
         _check_sweep_frames(frames)
         _check_scan_stripes(stripes)
-        phases = ((cols, stripes * angles) for cols, angles in self._angles)
-        return _scan_period(phases, self._shape, self._area, frames)
+        indexed = self._index(stripes, repeat=frames > 1)
+        if indexed is None:
+            indexed = _scan_patterns(self._angles, index=False)
+        return _scan_period(indexed, self._shape, self._area, frames, stripes)
 
 
 def _scan_patterns(strips, stripes=None, *, index=True):
@@ -1356,8 +1367,8 @@ def _scan_scratch(size, samples=0):
 
 
 def _scan_frame(patterns, shape, area, phase, scratch, stripes=None):
-    # A sweep owns scaled phases. A snapshot keeps unscaled angles and
-    # only multiplies the samples that need exact shading.
+    # A standalone sweep owns scaled phases. A snapshot keeps angles
+    # and only multiplies the samples that need exact shading.
     image = _scan_buffer(shape, area)
     # A normalized float16 phase can round to the float16 value of
     # 2π. Wrap in double precision to keep the still's actual offset.
@@ -1376,11 +1387,11 @@ def _scan_frame(patterns, shape, area, phase, scratch, stripes=None):
     return _scan_finish(image, area)
 
 
-def _scan_period(phases, shape, area, frames):
-    patterns, size = _scan_patterns(phases, index=frames > 1)
+def _scan_period(indexed, shape, area, frames, stripes=None):
+    patterns, size = indexed
     samples = sum(bins.size for _, _, bins in patterns if bins is not None)
     scratch = _scan_scratch(size, samples * int(frames))
-    return (_scan_frame(patterns, shape, area, 2 * np.pi * i / frames, scratch)
+    return (_scan_frame(patterns, shape, area, 2 * np.pi * i / frames, scratch, stripes)
             for i in range(frames))
 
 

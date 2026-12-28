@@ -6163,16 +6163,26 @@ frames = scan.sweep(36, stripes=360)
 The light angle is in degrees and the phase is in radians. Each still
 and frame is an independent grayscale image. The snapshot keeps one
 float64 angle per subpixel, about 1 MiB for this crop. Rebuild it after
-changing the surface, camera, light, crop or sampling. Each active
-sweep also keeps its own scaled phases and optional indices. For one
-period at one density, `zebra_scan_sweep` saves the snapshot storage.
+changing the surface, camera, light, crop or sampling. All sweeps
+share the snapshot's angles and allocate their own scratch space.
 
-When you move the stripes back and forth at a fixed density,
-`scan.image` now indexes the angles on the second request. Further
-phase changes reuse the index until the density changes. This costs
-two extra bytes per indexed subpixel. Samples near a gray-level
+A multi-frame sweep or a second request at the same density builds a
+phase index for eligible strips. Further stills and sweeps reuse it.
+The snapshot retains just the latest density's index, at two bytes
+per indexed subpixel. Changing density leaves earlier sweeps holding
+their original index until they finish. Samples near a gray-level
 transition still use the original angles. A still can use an already
 compiled lookup without starting compilation.
+
+On six reopened Carrera `balancedRim` panels at 640 × 384 with nine
+rotated samples per pixel, two open sweeps at 35° and 144 stripes
+held 43.70 → 5.72 MiB beyond the snapshot compared with `c5b1d24e`.
+The index retained afterwards took 4.22 MiB. Restarting a sweep
+through its first frame took 14.36 → 6.60 ms with a warm lookup
+and 16.44 → 10.06 ms with NumPy (median wall time, 20 alternating
+pairs per face on one logical CPU). All pixels matched. Complete
+12-frame sweeps at 320 × 192 with four rotated samples per pixel
+showed little change in elapsed time.
 
 On six reopened Carrera `balancedRim` panels, 16 arbitrary phase
 requests at 35° and 90 stripes took 15.40 → 8.79 ms per face with a
