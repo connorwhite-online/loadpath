@@ -2483,6 +2483,22 @@ all 163 witnesses matched. The audit alone took 0.523, 0.555 and
 the order on one logical CPU, excluding STEP import. The STEP data and
 three zebra views were unchanged.
 
+The audit now computes the corner dot products, cross product lengths,
+axis projections and edge bounds in one compiled loop. NumPy still
+evaluates the angles and the cone test. On the same 163 reopened faces,
+median warm CPU time at 0.001° fell from 568 to 430 ms over 16 alternating
+pairs against `7a213bd0`, excluding STEP import. The first call with an
+empty cache spent 0.69 s compiling and running the new loop. At 0.01°,
+0.001° and 0.00001° all four inputs to the angle check matched NumPy
+bit for bit at every subdivision, with identical bounds and witnesses.
+
+Allow for roundoff when comparing the numerical bounds to a different
+evaluator. In a separate OpenCascade D1 sweep of 45 sites per triangle,
+all centre, edge and interior samples stayed within the 0.001° bounds.
+On 90 faces the angle at a vertex exceeded the reported upper bound
+by at most 7.75 × 10⁻¹²° on both versions. The cone test can return
+equal endpoints and does not round the interval outwards.
+
 ### Limiting error between vertices
 
 To enforce the same peak limit on the interiors and edges of the source

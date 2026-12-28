@@ -27,6 +27,7 @@ Normal bounds on polynomial panels were checked against analytic slopes
 and independent OpenCascade derivatives on the reopened Carrera trims.
 The angular cone test was checked on a monotone cubic, a nearby slope
 maximum and the peak intervals and witnesses of those same trims.
+The corner and edge terms were compared with NumPy at each refinement.
 """
 import numpy as np
 from numba import config, njit
@@ -557,11 +558,59 @@ def _normal_second_bounds(ev, uv, triangles):
     return _box_maxima(bounds, *_triangle_boxes(u, v, uv, triangles))
 
 
-def _normal_enclosure(cells, source, curvature, best):
-    """Angles at the corners and a bound over each complete UV triangle."""
+@njit(cache=True, boundscheck=True)
+def _fill_normal_terms(cells, source, curvature, dot, sine, projection, q):
+    """Compute the four geometric inputs to the cone test in one pass."""
+    for i in range(len(cells)):
+        # Match the three-term reductions and normalization in NumPy.
+        x = (cells[i, 0, 2] + cells[i, 1, 2] + cells[i, 2, 2])/3
+        y = (cells[i, 0, 3] + cells[i, 1, 3] + cells[i, 2, 3])/3
+        z = (cells[i, 0, 4] + cells[i, 1, 4] + cells[i, 2, 4])/3
+        length = np.sqrt(x*x + y*y + z*z)
+        if not np.isfinite(length):
+            return False
+        if length > 0:
+            x, y, z = x/length, y/length, z/length
+        a, b, c = source[i]
+        for j in range(3):
+            u, v, nx, ny, nz = cells[i, j]
+            # NumPy sums start at positive zero, even for a cancelling axis.
+            dot[i, j] = 0. + nx*a + ny*b + nz*c
+            dx, dy, dz = ny*c - nz*b, nz*a - nx*c, nx*b - ny*a
+            sine[i, j] = np.sqrt(dx*dx + dy*dy + dz*dz)
+            projection[i, j] = 0. + nx*x + ny*y + nz*z
+            k = (j + 1) % 3
+            du, dv = u - cells[i, k, 0], v - cells[i, k, 1]
+            q[i, j] = du*du*curvature[i, 0] + dv*dv*curvature[i, 1]
+            if not (np.isfinite(dot[i, j]) and np.isfinite(sine[i, j])
+                    and np.isfinite(projection[i, j]) and np.isfinite(q[i, j])):
+                return False
+    return True
+
+
+def _normal_terms(cells, source, curvature):
+    if not config.DISABLE_JIT and np.geterr()["under"] == "ignore":
+        dot, sine, projection, q = np.empty((4, len(cells), 3))
+        if _fill_normal_terms(cells, source, curvature, dot, sine, projection, q):
+            return dot, sine, projection, q
+
+    # Replay exceptional arithmetic under NumPy's error policy.
     n = cells[:, :, 2:]
     dot = (n * source[:, None]).sum(axis=2)
     sine = np.linalg.norm(np.cross(n, source[:, None]), axis=2)
+    axis = n.mean(axis=1)
+    length = np.linalg.norm(axis, axis=1)
+    axis /= np.where(length > 0, length, 1.)[:, None]
+    projection = (n * axis[:, None]).sum(axis=2)
+    edges = cells[:, :, :2] - cells[:, [1, 2, 0], :2]
+    q = (edges**2 * curvature[:, None]).sum(axis=2)
+    return dot, sine, projection, q
+
+
+def _normal_enclosure(cells, source, curvature, best):
+    """Angles at the corners and a bound over each complete UV triangle."""
+    n = cells[:, :, 2:]
+    dot, sine, projection, q = _normal_terms(cells, source, curvature)
     angles = np.arctan2(sine, dot)
     if not np.all(np.hypot(sine, dot) > 0):
         raise ValueError("undefined panel normal")
@@ -569,15 +618,9 @@ def _normal_enclosure(cells, source, curvature, best):
     # Taylor expansion at a barycentric point bounds the distance from
     # N to the linear interpolant by sum_{i<j} w_i w_j Q(p_i-p_j)/2.
     # The three products sum to at most 1/3. Split the longest Q edge.
-    edges = cells[:, :, :2] - cells[:, [1, 2, 0], :2]
-    q = (edges**2 * curvature[:, None]).sum(axis=2)
     radius = q.max(axis=1)/6
     # Projection on a common axis bounds the length of every convex
     # combination from below. Only retire cells that also exclude N=0.
-    axis = n.mean(axis=1)
-    length = np.linalg.norm(axis, axis=1)
-    axis /= np.where(length > 0, length, 1.)[:, None]
-    projection = (n * axis[:, None]).sum(axis=2)
     floor = projection.min(axis=1)
     if not np.isfinite(radius).all() or not np.isfinite(floor).all():
         raise ValueError("non-finite normal bound")

@@ -850,6 +850,25 @@ def test_triangle_normal_peak_can_certify_a_corner_but_keeps_a_nearby_turn():
     assert peak["lowerDeg"] <= exact <= peak["upperDeg"] <= peak["lowerDeg"] + .001
 
 
+def test_triangle_normal_terms_keep_corner_signs_and_the_closing_edge():
+    from loadpath.panelerror import _normal_terms
+
+    # The mean normal points along Z. The facet faces Y.
+    cells = np.array([[[0., 0., 3., 0., 4.], [.5, .5, 0., 4., 3.], [0., 1., -3., -4., 2.]]])
+    source = np.array([[0., 1., 0.]])
+    curvature = np.array([[2., 5.]])
+    dot, sine, projection, q = _normal_terms(cells, source, curvature)
+    np.testing.assert_array_equal(dot, [[0., 4., -4.]])
+    np.testing.assert_array_equal(sine, [[5., 3., np.sqrt(13.)]])
+    np.testing.assert_array_equal(projection, [[4., 3., 2.]])
+    np.testing.assert_array_equal(q, [[1.75, 1.75, 5.]])
+
+    # An overflowing axis length would silently project all corners to zero.
+    cells[:, :, 2:] = [0., 0., 1e155]
+    with np.errstate(over="raise"), np.testing.assert_raises(FloatingPointError):
+        _normal_terms(cells, np.array([[0., 0., 1.]]), curvature)
+
+
 def test_triangle_normal_peak_finds_a_slope_hidden_from_centres_and_edge_midpoints():
     from loadpath.panelerror import triangle_normal_peak
 
