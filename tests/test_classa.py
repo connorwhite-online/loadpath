@@ -553,6 +553,61 @@ def test_rational_speed_cannot_hide_a_terminal_curvature_break():
     assert .19 < edge["G2"] <= .2 and edge["stripeJump"] > 1
 
 
+def test_rational_speed_can_hide_an_interior_curvature_break():
+    import tempfile
+    from loadpath import step
+
+    # x = 8u/(1+7u). The jump .5 B1^5(x) peaks at x=.2, between
+    # the end probes and the first uniform site (x=.4).
+    x, y = np.mgrid[0:1:6j, 0:1:3j]
+    for reverse in (False, True):
+        w = np.broadcast_to(8.**np.arange(6)[:, None], x.shape)
+        z = np.zeros_like(x)
+        if reverse:
+            w = w[::-1]
+        flat = SU.Surface(np.stack((x, y-1, z), axis=-1), 5, 2, weights=w)
+        z[-2 if reverse else 1, -1] = .25
+        bent = SU.Surface(np.stack((x, y, z), axis=-1), 5, 2, weights=w)
+        pair = [flat, bent]
+        if reverse:
+            pair = [s.insert_knots(u=[.5]) for s in pair]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "interior.step")
+            SU.write_step(_shell(pair), path, full_precision=True)
+            shell = step.read_step(path)
+        report = C.check(shell, detail=True)
+        edge, = report["edges"]
+        assert edge["G1"] < 1e-10 and abs(edge["G2"] - .5*.8**4) < 1e-10
+        assert edge["pointJump"] == [.8 if reverse else .2, 0., 0.]
+        assert edge["stripeJump"] > 1 and report["counts"]["fail"]["kink"] == 1
+        assert report["class"] == "none"
+
+
+def test_rational_speed_on_a_partial_interior_join():
+    import tempfile
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace
+    from loadpath import step
+
+    # Same jump .5 B1^5(x) along v=.5, trimmed at u=1/9 where x=.5.
+    # Its peak at x=.2 is now 2/5 of the way along the retained edge.
+    x, y = np.mgrid[0:1:6j, -1:1:3j]
+    w = 8.**(5*x)
+    z = np.zeros_like(x)
+    faces = []
+    for a, b in ((0., .5), (.5, 1.)):
+        if a:
+            z[1] = [.25, -.25, .25]
+        patch = SU.Surface(np.stack((x, y, z), axis=-1), 5, 2, weights=w)
+        faces.append(BRepBuilderAPI_MakeFace(patch.geom, 0., 1/9, a, b, 1e-7).Face())
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, "partial.step")
+        SU.write_step(_shell(faces), path, full_precision=True)
+        shell = step.read_step(path)
+    edge, = C.check(shell, detail=True)["edges"]
+    assert abs(edge["G2"] - .5*.8**4) < 1e-10
+    assert edge["pointJump"] == [.2, 0., 0.]
+
+
 def test_transverse_weights_can_hide_a_break_on_a_uniform_boundary():
     import tempfile
     from OCP.BRep import BRep_Builder, BRep_Tool
@@ -2895,6 +2950,8 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_curvature_break_at_either_end_of_a_split_join,
          test_single_span_quintic_break_survives_knot_insertion,
          test_rational_speed_cannot_hide_a_terminal_curvature_break,
+         test_rational_speed_can_hide_an_interior_curvature_break,
+         test_rational_speed_on_a_partial_interior_join,
          test_transverse_weights_can_hide_a_break_on_a_uniform_boundary,
          test_rational_interior_trim,
          test_trim_at_double_knot_uses_inward_weights,

@@ -218,6 +218,39 @@ The extra probes cost work on trimmed rational joins. The paired
 95% intervals for total grading time included zero change in both
 batches.
 
+**Interior peaks.** The end probes can miss a break inside the join.
+For a degree `p` Bézier boundary with weights proportional to
+`r^i`, the rational basis is the ordinary Bernstein basis evaluated at
+`x = r u / (1−u+r u)`. Its interior functions peak at `x = i/p`.
+With unequal end weights, take `r = (w[last]/w[first])^(1/p)` and
+also probe `u = i / (i+(p−i)r)` for `0 < i < p`. Use the whole retained
+interval and the boundary weights at its ends, including at cuts.
+Knot insertion preserves the end weights and these sites. General
+weights and curvature profiles still have no guarantee of a sampled
+maximum. Uniform markers and the comb reference stay unchanged.
+
+On 504 analytic STEP joins with unmasked face checks, this corrected
+40 false A+ grades and retained all 252 below-limit control grades.
+On 84 circular joins it caught eight missed stripe direction changes
+at 1.01° even though the jump stayed below 0.03 stripes.
+
+On one split quintic cell from each of the six Carrera windows,
+displace an interior pole two rows from the join along the normal.
+With weights `4^i`, both directions and signs, with and without a
+midpoint knot, all 48 deliberate breaks went from A to failing. All
+72 controls kept their grades. The hood jump rose from 0.980 to
+1.015 stripes, matching 8,192 independent OpenCascade samples.
+Repeating with the trims above reduced the part diagonal. Only 16
+jumps still exceeded one stripe at 4,096 independent sites. All 16
+went from A to failing and the other 104 grades were unchanged.
+
+Against `c26916fe`, default grading of the six original windows took
+80.3 vs 83.2 ms and all 24 joins retained A+ at six densities. With
+each knot cell represented as a rational patch, all 360 joins retained
+A+ and grading took 569 vs 590 ms (median CPU times over 24 and 12
+alternating warm pairs respectively, with STEP already loaded).
+The paired 95% intervals included no change for both batches.
+
 When both faces are splines, also apply the rule to the intervals
 formed by the **combined** knot crossings, using the largest degree
 across both faces. Work in the shared edge parameter, since UV

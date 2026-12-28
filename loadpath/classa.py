@@ -177,9 +177,9 @@ breaks before and after knot insertion, edited Carrera joins and nonlinear
 pcurves, including a C4 bump hidden inside one continuity interval.
 Near-knot curvature peaks are checked on a widening strip and against
 direct STEP derivatives on Carrera joins with varying transverse speed.
-Weight-aware end probes are checked on full and trimmed rational STEP
-joins with known curvature, including transverse speed changes on a
-uniform boundary, and reparameterized Carrera cells with a displaced row.
+Weight-aware probes are checked on full and trimmed rational STEP joins
+with known end and interior peaks, transverse speed changes on a uniform
+boundary and reparameterized Carrera cells before and after knot insertion.
 Periodic span probes are checked on shifted seam crossings, a reopened
 quintic tube and trimmed periodic copies of the six Carrera windows.
 A narrow diagonal trim checks that a grid of isolated points cannot be
@@ -1328,8 +1328,8 @@ def _trim_basis(t, p, x, reverse):
     return active, rows
 
 
-def _rational_end_probes(edge, face, ev, bounds):
-    """Keep the terminal basis visible on affine rational isoparametric joins."""
+def _rational_side_probes(edge, face, ev, bounds):
+    """Probe compressed ends and interior peaks on affine rational isoparametric joins."""
     from OCP.BRep import BRep_Tool
     from OCP.BRepTools import BRepTools
     from OCP.Geom2d import Geom2d_Line, Geom2d_BSplineCurve
@@ -1399,6 +1399,7 @@ def _rational_end_probes(edge, face, ev, bounds):
         return max(1., max((float(weights[i]) / float(weights[0]))**(1/i)
                            for i in range(1, degree+1)))
 
+    ends = []
     for uv, side, reverse, a, b in (
             (first, start, backward, bounds[0], bounds[1]),
             (last, end, not backward, bounds[-1], bounds[-2])):
@@ -1410,6 +1411,7 @@ def _rational_end_probes(edge, face, ev, bounds):
             rows = (w if side[axis] == 0 else w[::-1])[:degree+1]
         if blend is not None:
             rows = rows @ blend[:2].T
+        ends.append(float(rows[0, 0]))
         boundary = growth(rows[:, 0])
         yield a + (b-a) * (s / (boundary*(1-s) + s))
         # The transverse derivative also depends on the first interior
@@ -1419,6 +1421,16 @@ def _rational_end_probes(edge, face, ev, bounds):
         interior = growth(rows[:, 1])
         if interior > boundary:
             yield a + (b-a) * (s / (interior*(1-s) + s))
+
+    # For Bezier weights proportional to r**i, x = r*u/(1-u+r*u)
+    # turns the rational Bernstein basis into the polynomial one. Probe
+    # its interior maxima x=i/degree. Use the ends of the entire trim
+    # since knot insertion preserves their weights. For other profiles
+    # these are extra samples only.
+    if degree > 1 and ends[0] != ends[1]:
+        r = ends[1]**(1/degree) / ends[0]**(1/degree)
+        for i in range(1, degree):
+            yield bounds[0] + (bounds[-1]-bounds[0]) * (i / (i + (degree-i)*r))
 
 
 def _span_probes(sides, t):
@@ -1438,7 +1450,7 @@ def _span_probes(sides, t):
                 probes.extend(_interval_probes(split, degree, t))
                 bounds = split
         if ev.rational and ev.wrap is None:
-            probes.extend(_rational_end_probes(edge, face, ev, bounds))
+            probes.extend(_rational_side_probes(edge, face, ev, bounds))
         spans.append((degree, bounds))
 
     # A short interval can start at a knot of one face and end at a
