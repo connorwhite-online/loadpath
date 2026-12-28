@@ -4824,6 +4824,24 @@ about Y, with 14 alternating pairs per face on one logical CPU. The
 grid retained a median 714 KiB per face. With 180 lights and centres
 only, the saving was smaller at 11.700 to 10.973 ms per view.
 
+To reuse extra interior probes between views, pass `inset_factor=4`
+to `InspectionGrid` for lines near the edges, `span_samples=12` for
+sites inside each knot cell, or both. Only the interior peak and its
+UV can change. The grid retains the extra frames. For a native spline
+the span sites alone cost `span_samples`² frames per knot cell.
+Fresh sampling streams the tiles.
+
+Adding both options to the example above gave the same reports as
+fresh sampling on `46a0e779`. Over the same 13 views, median warm CPU
+time per face and view fell from 6.483 to 1.597 ms including one grid
+build per sweep (12 alternating pairs per face). The grid retained
+a median of 1.82 MiB per face. The extra probes found higher interior
+peaks than the centres alone in 200 of 234 reports. On the windshield
+at +20° with a 35° light the peak rose from 148.38 to 170.50 µrad/mm².
+A separate OpenCascade check with 129 × 129 centres, inset factor 8
+and 24 samples per span found 173.01 µrad/mm². Even a fine grid can
+miss a higher peak.
+
 For a peak near an edge, increase the perimeter density independently.
 
 ```python

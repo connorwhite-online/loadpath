@@ -4508,6 +4508,38 @@ def test_stripe_metrics_reuse_fixed_frames_across_views_and_surface_edits():
         assert grid.metrics(fields[1]) == expected[1]
 
 
+def test_stripe_metrics_cache_fixed_interior_tiles_without_resampling():
+    from unittest.mock import patch
+    from loadpath import stripefield, surfacing
+
+    # The span grid is larger than a tile in both directions. Include
+    # shared inset and perimeter lines on a periodic rational patch.
+    rng = np.random.default_rng(87)
+    s = surfacing.Surface(rng.normal(size=(5, 6, 3)), 3, 2, vperiodic=True,
+                          weights=rng.uniform(.5, 2., (5, 6)))
+    fields = [stripefield.Field(angles=[27., 123., 27.]),
+              stripefield.Field(angles=[17.], view=[1., -1., 3.])]
+    options = [dict(n=3, span_samples=5), dict(n=4, inset_factor=np.int64(4)),
+               dict(n=4, inset_factor=4, span_samples=3, boundary=True, boundary_factor=4,
+                    boundary_span_samples=2)]
+    for opts in options:
+        expected = [field.metrics(s, **opts) for field in fields]
+        grid = stripefield.InspectionGrid(s, **opts)
+        with patch.object(ff._Exact, "tensor", side_effect=AssertionError):
+            assert [grid.metrics(field) for field in fields] == expected
+            # The two identical lights and subsequent calls own their UV lists.
+            first, _, last = grid.metrics(fields[0])
+            first["fieldPeakUV"][0] = -1.
+            assert last == expected[0][0]
+            assert grid.metrics(fields[0]) == expected[0]
+    s.poles[:] = 0.
+    assert grid.metrics(fields[1]) == expected[1]
+    for key in ("inset_factor", "span_samples"):
+        for bad in (0, -1, 1.5, True, np.bool_(True)):
+            with np.testing.assert_raises_regex(ValueError, key):
+                stripefield.InspectionGrid(s, **{key: bad})
+
+
 def test_stripe_metrics_reuse_grid_with_folded_sites_and_per_light_masks():
     from loadpath import stripefield, surfacing
 
@@ -5044,6 +5076,8 @@ def test_stripe_metrics_find_a_ridge_between_centres_without_reweighting():
         np.testing.assert_allclose(gap["fieldPeak"], 6., rtol=1.e-12)
         assert gap == {**coarse, "fieldPeak": gap["fieldPeak"], "fieldPeakUV": gap["fieldPeakUV"]}
     measured = stripefield.metrics(surface, span_samples=np.int64(1), **options)
+    grid = stripefield.InspectionGrid(surface, n=4, boundary=True, span_samples=1)
+    assert grid.metrics(stripefield.Field(angles=[90.])) == [measured]
     assert abs(measured["fieldPeakUV"][0] - .75) == h/2
     # At either inner midpoint |z'|=5h²/8, z''=-h/2 and |z'''|=3.
     p = 5*h*h/8
@@ -5403,6 +5437,7 @@ def test_stripe_metrics_refine_only_regular_sites_for_each_light():
     with np.errstate(divide="raise", invalid="raise"):
         along, across = field.metrics(surface, n=2, peak_factor=2)
         sampled = field.metrics(surface, n=2, span_samples=1)
+        assert stripefield.InspectionGrid(surface, n=2, span_samples=1).metrics(field) == sampled
         gap = field.metrics(surface, n=2, gap_factor=2, gap_cells=2)
     assert gap[0] == along
     assert gap[1]["fieldPeakUV"][0] == .5
@@ -5423,6 +5458,8 @@ def test_stripe_metrics_refine_only_regular_sites_for_each_light():
     with np.errstate(divide="raise", invalid="raise"):
         rows = field.metrics(folded, n=2, peak_factor=2)
         assert field.metrics(folded, n=2, span_samples=1) == rows
+        grid = stripefield.InspectionGrid(folded, n=2, span_samples=1, inset_factor=2)
+        assert grid.metrics(field) == rows
         assert field.metrics(folded, n=2, gap_factor=3, gap_cells=9) == rows
     assert all(r["fieldPeak"] == 0. and r["fieldPeakUV"] == [.25, .25] for r in rows)
 

@@ -9,8 +9,9 @@ zero. Evaluate on the surface, without wrapping or tracing stripe lines.
 Checked on a cylindrical section, a stationary phase on a cubic graph,
 a translated parabola with a singular light direction, a rational
 periodic spline, a skew parabolic corner and six reopened Carrera scans.
-Checked fixed inspection grids against fresh sampling across changing
-views on six reopened Carrera faces, a folded chart and a rational patch.
+Checked fixed inspection grids, including inset lines and knot spans,
+against fresh sampling across changing views on six reopened Carrera
+faces, a folded chart and a rational patch.
 Compared compiled peak locations and area statistics with NumPy on
 these scans and on rational spline patches. Checked perimeter refinement
 on a stationary cubic and local interior refinement on a modulated cubic.
@@ -760,7 +761,7 @@ class Field:
         A wholly degenerate centre grid still fails.
         Multi-light sweeps can use Numba. Single lights stay on NumPy
         to avoid compilation for one-off checks. For repeated views of
-        the same centre or perimeter samples, see InspectionGrid.
+        the same centre, inset, span or perimeter samples, see InspectionGrid.
 
         With boundary=True, also locate fieldPeak at fieldPeakUV and
         report boundaryPeak and boundaryPeakUV separately. Check both
@@ -839,7 +840,7 @@ class Field:
                              or not isinstance(interior_peaks, (int, np.integer)) or interior_peaks < 1):
             raise ValueError('interior_peaks must be a positive integer or "all"')
         for name, factor in (("peak_factor", peak_factor),
-                             ("local_peak_factor", local_peak_factor), ("inset_factor", inset_factor),
+                             ("local_peak_factor", local_peak_factor),
                              ("gap_factor", gap_factor), ("gap_cells", gap_cells),
                              ("boundary_peak_factor", boundary_peak_factor),
                              ("boundary_peaks", boundary_peaks)):
@@ -856,7 +857,7 @@ class Field:
         if (complete or interior_peaks > 1) and peak_factor == 1:
             raise ValueError("interior_peaks requires peak_factor > 1")
         sampler = _GridSampler(surface, n, boundary, boundary_factor, boundary_span_samples,
-                               span_samples=span_samples)
+                               span_samples=span_samples, inset_factor=inset_factor)
         u, native = sampler.u, sampler.native
         jets, check = sampler.jets, sampler.check
         locate = boundary or peak_factor > 1 or inset_factor > 1 or gap_factor > 1 or span_samples is not None
@@ -890,8 +891,8 @@ class Field:
             # Keep their winner on ties, then prefer new U lines in UV order.
             inside = np.arange(1, len(axis)-1)
             extra = inside[inside % factor != 0]
-            self._grid_peaks(sample, extra, inside, rows, len(u)**2, check, axis)
-            self._grid_peaks(sample, inside[factor-1::factor], extra, rows, len(u)**2, check, axis)
+            self._grid_peaks(rows, sampler.tiles(self, sample, extra, inside, axis))
+            self._grid_peaks(rows, sampler.tiles(self, sample, inside[factor-1::factor], extra, axis))
             if local_peak_factor > 1:
                 # Subdivide the original gaps directly. Interpolating between
                 # rounded neighbours can move a site across a knot. Only the
@@ -903,17 +904,11 @@ class Field:
             shared = peak_factor in (boundary_factor, inset_factor)
             axis, sample = inspection_grid(int(peak_factor)) if shared else (None, jets)
             self._refine_peaks(sample, u, rows, int(peak_factor), axis, window_rows, check, candidates)
+        inset = None
         if inset_factor > 1 and not (complete and inset_factor == peak_factor):
-            # Visit the inset corners once. Keep both products strictly
-            # inside the square, before any translation at a boundary apex.
-            inset, probe = inspection_grid(int(inset_factor))
-            inside = np.arange(1, len(inset)-1)
-            ends = inside[[0, -1]]
-            self._grid_peaks(probe, ends, inside, rows, len(u)**2, check, inset)
-            self._grid_peaks(probe, inside[1:-1], ends, rows, len(u)**2, check, inset)
-        if span_samples is not None:
-            x, y = _span_sites(surface, int(span_samples))
-            self._grid_peaks(jets, x, y, rows, len(u)**2, check)
+            inset = inspection_grid(int(inset_factor))
+        if inset is not None or span_samples is not None:
+            self._grid_peaks(rows, sampler.interior(inset, span_samples, field=self))
         if gap_factor > 1 and not (complete and gap_factor == peak_factor and gap_factor % 2 == 0):
             axis, probe = inspection_grid(int(gap_factor))
             self._gap_peaks(jets, probe, u, rows, int(gap_factor), int(gap_cells), axis, window_rows, check)
@@ -962,23 +957,13 @@ class Field:
                     if peak is not None and peak > rows[i]["boundaryPeak"]:
                         rows[i].update(boundaryPeak=peak, boundaryPeakUV=point)
 
-    def _grid_peaks(self, jets, x, y, rows, budget, check, axis=None):
-        if not len(x) or not len(y):
-            return
-        # Visit in UV order, retaining at most one centre grid's worth
-        # of jets at a time. Share each set of frames across all lights.
-        step = max(1, budget // len(y))
-        for i in range(0, len(x), step):
-            for j in range(0, len(y), budget):
-                u, v = x[i:i+step], y[j:j+budget]
-                uv = _grid_uv(u, v) if axis is None else _grid_uv(axis[u], axis[v])
-                t, frame, uv, _ = self._probe_frames(
-                    jets(u, v), uv, check, packed_frame=len(self.across) > 1)
-                for row, (peak, point, _) in zip(rows, self._inspect(t, frame, uv=uv)):
-                    if peak is not None and peak > row["fieldPeak"]:
-                        row.update(fieldPeak=peak, fieldPeakUV=point)
-                # Release this tile before building the next set of jets.
-                del t, frame, uv
+    def _grid_peaks(self, rows, tiles):
+        for t, frame, uv in tiles:
+            for row, (peak, point, _) in zip(rows, self._inspect(t, frame, uv=uv)):
+                if peak is not None and peak > row["fieldPeak"]:
+                    row.update(fieldPeak=peak, fieldPeakUV=point)
+            # Release streamed tiles before building the next set of jets.
+            del t, frame, uv
 
     def _refine_peaks(self, jets, u, rows, factor, grid, window_rows, check, candidates):
         from .surfaceedit import _span_grid
@@ -1132,14 +1117,15 @@ class Field:
 class _GridSampler:
     """Build centre frames before any higher precision or apex shift for later probes."""
 
-    def __init__(self, surface, n, boundary, boundary_factor, boundary_span_samples, *, span_samples=None):
+    def __init__(self, surface, n, boundary, boundary_factor, boundary_span_samples, *,
+                 span_samples=None, inset_factor=1):
         from .surfacing import Surface
 
         if not isinstance(n, (int, np.integer)) or n < 2:
             raise ValueError("expected at least two samples per direction")
-        if (isinstance(boundary_factor, bool) or not isinstance(boundary_factor, (int, np.integer))
-                or boundary_factor < 1):
-            raise ValueError("boundary_factor must be a positive integer")
+        for name, factor in (("boundary_factor", boundary_factor), ("inset_factor", inset_factor)):
+            if isinstance(factor, bool) or not isinstance(factor, (int, np.integer)) or factor < 1:
+                raise ValueError(f"{name} must be a positive integer")
         if boundary_factor != 1 and not boundary:
             raise ValueError("boundary_factor requires boundary=True")
         self.u = (np.arange(n) + .5) / n
@@ -1229,6 +1215,35 @@ class _GridSampler:
                                   {k: B[y] for k, B in enumerate(V)})
         return axis, sample
 
+    def tiles(self, field, jets, x, y, axis=None):
+        if not len(x) or not len(y):
+            return
+        # A snapshot has no lights yet. As for centres, let one-off
+        # inspections pack frames when they know there are several lights.
+        probe = Field._probe_frames if field is None else field._probe_frames
+        packed = field is not None and len(field.across) > 1
+        # Keep UV order and at most one centre grid's worth of jets.
+        budget = len(self.u)**2
+        step = max(1, budget // len(y))
+        for i in range(0, len(x), step):
+            for j in range(0, len(y), budget):
+                u, v = x[i:i+step], y[j:j+budget]
+                uv = _grid_uv(u, v) if axis is None else _grid_uv(axis[u], axis[v])
+                yield probe(jets(u, v), uv, self.check, packed_frame=packed)[:3]
+
+    def interior(self, inset, span_samples, *, field=None):
+        # Probe the inset corners once, before the span sites and any
+        # translation to a boundary apex. Earlier samples keep ties.
+        if inset is not None:
+            axis, jets = inset
+            inside = np.arange(1, len(axis)-1)
+            ends = inside[[0, -1]]
+            yield from self.tiles(field, jets, ends, inside, axis)
+            yield from self.tiles(field, jets, inside[1:-1], ends, axis)
+        if span_samples is not None:
+            x, y = _span_sites(self.surface, int(span_samples))
+            yield from self.tiles(field, self.jets, x, y)
+
     def perimeter(self, grid, grid_jets, boundary_span_samples, limit=1, *, multi_light=False):
         surface = self.surface
         axes = grid, grid
@@ -1263,27 +1278,39 @@ class _GridSampler:
 
 
 class InspectionGrid:
-    """Snapshot centre and optional perimeter frames for repeated zebra inspections.
+    """Snapshot fixed probe frames for repeated zebra inspections.
 
-    Pass a Field to metrics for each new view or set of lights. Geometry,
-    area weights and sample positions stay fixed. Rebuild after editing
-    the surface or changing the sampling. Use Field.metrics directly for
-    one-off checks and light-dependent peak refinement.
+    Pass a Field to metrics for each new view or set of lights. As in
+    Field.metrics, inset_factor and span_samples add interior peak sites
+    without changing the centre quadrature. Store frames for all these
+    sites and any requested perimeter. Rebuild after editing the surface
+    or changing the sampling. Use Field.metrics directly for one-off
+    checks and light-dependent peak refinement.
     """
 
-    def __init__(self, surface, n=65, *, boundary=False, boundary_factor=1, boundary_span_samples=None):
-        sampler = _GridSampler(surface, n, boundary, boundary_factor, boundary_span_samples)
+    def __init__(self, surface, n=65, *, boundary=False, boundary_factor=1, boundary_span_samples=None,
+                 inset_factor=1, span_samples=None):
+        sampler = _GridSampler(surface, n, boundary, boundary_factor, boundary_span_samples,
+                               span_samples=span_samples, inset_factor=inset_factor)
         # The caller may use just one light. Keep construction independent of Numba.
-        self._centres = sampler.centres(boundary, packed_frame=False)
+        locate = boundary or inset_factor > 1 or span_samples is not None
+        self._centres = sampler.centres(locate, packed_frame=False)
+        inset = sampler.grid(int(inset_factor), reuse=True) if inset_factor > 1 else None
+        self._interior = tuple(sampler.interior(inset, span_samples))
         self._rim = None
         if boundary:
-            grid, jets = sampler.grid(int(boundary_factor))
+            if inset is not None and boundary_factor == inset_factor:
+                grid, jets = inset
+            else:
+                grid, jets = sampler.grid(int(boundary_factor))
             _, _, _, self._rim = sampler.perimeter(grid, jets, boundary_span_samples)
 
     def metrics(self, field):
         """Return fresh Field.metrics reports in light order, including per-light exclusions."""
         t, area, frame, centres = self._centres
         rows = field._inspect(t, frame, area=area, centres=centres)
+        if self._interior:
+            field._grid_peaks(rows, self._interior)
         if self._rim is not None:
             field._boundary(rows, *self._rim)
         return rows
