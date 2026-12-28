@@ -620,3 +620,12 @@ New: `goal.printTolerance` (default false; loadpath/printtolerance.py). Reads th
 Tests on the iMac: (1) `printtolerance.check` on the five delivered hook parts of round 12 (default-erode 61.66 g, erode 0.115 32.28 g and 47.73 g, erode 0 32.64 g, search 32.44 g): the SF at 0.15 mm per side
 must be within 3% of round 12's (2.425, 2.360, 3.315, 3.103, 2.410) and `meetsGoal` true only for the 47.73 g and 32.64 g parts. (2) One full run, hook erode 0.115, it300 as round 11, with printTolerance true: the whole run's extra
 time must be under 15% of the 1586 s of round 11 (about 240 s) to leave it a cheap reading; over that, it stays opt-in as set (default false) and the cost is reported. Both reported plainly; no default change.
+
+### Round 13 step 1 result (iMac, 2026-12-28): the library check reproduces four of five; the fifth disagrees
+
+`printtolerance.check` on the five delivered hook parts (0.15 mm per side): SF 2.545 (61.66 g), 2.353 (32.28 g), 3.294 (47.73 g), 3.155 (32.64 g), 2.447 (search 32.44 g); retention 0.995 / 0.937 / 0.959 / 0.943 / 0.953; 63-126 s each.
+Against round 12 (ratio of raw peaks): -0.3%, -0.6%, +1.7%, +1.5% for four parts (inside the 3% bound); the 61.66 g part reads 2.545 here against 2.425 there (+4.9%, outside the bound),
+and meetsGoal is then true for it (the preregistration expected only the 47.73 g and 32.64 g parts). The two methods differ in what they track (the old one the von Mises peak ratio between trees, the new one the thinned part's own settled SF,
+which includes the layer-bond term and the study's own settling); the difference for this part was not traced.
+Consequence for round 12: with the direct reading the 61.66 g part retains 0.995 against the 32.28 g part's 0.937 (difference +0.058): by the preregistered rule (>= 0.10 buys, < 0.05 does not) that is "unclear", not "does not buy tolerance". The other four retentions are 0.937-0.959.
+Next: for the 61.66 g part, the governing case, term and place on the original and thinned reading, and the thinned SF at grid 0.2 / 0.25 / 0.3 mm and element size 1.0 / 0.75, to see whether 2.425 vs 2.545 is method or noise.
