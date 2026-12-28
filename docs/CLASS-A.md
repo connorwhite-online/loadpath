@@ -4939,6 +4939,21 @@ peak from 5.0 to 5.9 MiB. At grid 128 with 18 independent oblique pairs
 fell from 39.9 to 8.6 MiB but median paired time rose 7% over 14 pairs.
 These measurements include preparation and exclude STEP loading.
 
+Reflection scoring now processes one component across contiguous sites
+and retains just total and turning energy for each site and view. Fitting
+still uses both mixed Hessian entries and the full complex derivatives.
+Against `e003a48c`, all 243 Carrera reflection reports above matched
+exactly. The control-point Jacobians also matched byte for byte on the
+first face of each window, with two, six and 18 views.
+
+Repeating the 18-view windshield check at grid 128 took 301 vs 131 ms
+on one core (14 alternating warm pairs, median paired change −56.9%).
+A second set of directions from seed 154 took 278 vs 129 ms. For the
+original directions peak traced allocation including preparation fell
+from 8.59 to 7.31 MiB. With two oblique views at grid 64, the first
+windshield face instead used 3.61 vs 3.86 MiB. Measuring all 20 joined
+faces at that setting took 220 vs 139 ms in 18 pairs.
+
 Run `python -m loadpath.benchmarks.concept_highlights CarConcept.glb out`
 on [CarConcept](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/CarConcept)
 by Darmstadt Graphics Group and Eric Chadwick, CC BY 4.0. At one-tenth

@@ -162,6 +162,33 @@ def test_step_field_keeps_paired_sums_at_a_collapsed_tangent():
             hf.measure_face(face, views=views, grid=3)
 
 
+def test_view_energies_match_full_fields_and_keep_complex_steps():
+    rng = np.random.default_rng(154)
+    views = list(rng.normal(size=(18, 2, 3)))
+    panel = _graph()
+    field = hf._PanelField(panel, views)
+    single = hf._Field.__new__(hf._Field)
+    D = field.derivs(panel.poles.reshape(-1, 3))
+    shifted = D + 1e-20j*rng.normal(size=D.shape)
+    for frames in (views[:1], views, views[:5] + views[:4]):
+        field.views = hf._views(frames)
+        H, A, da = field.field(D)
+        live, _, direction = field.split(H, A, da)
+        total, turn, area = field.field(D, energies=True)
+        np.testing.assert_array_equal(area, da)
+        np.testing.assert_array_equal(total, (H**2).sum(axis=(2, 3)))
+        np.testing.assert_array_equal(turn, np.sum(direction**2, axis=2)*live)
+
+        # Jacobians need all components, including both mixed entries.
+        H, A, _ = field.field(shifted)
+        assert H.imag.any() and A.imag.any()
+        for i, frame in enumerate(field.views):
+            single.views = [frame]
+            h, a, _ = single.field(shifted)
+            np.testing.assert_array_equal(H[:, i], h[:, 0])
+            np.testing.assert_array_equal(A[:, i], a[:, 0])
+
+
 def test_step_field_reuses_grid_rows_across_a_trimmed_opening():
     from unittest.mock import patch
     from loadpath import classa, surfacing

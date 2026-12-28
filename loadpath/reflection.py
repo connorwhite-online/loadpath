@@ -19,6 +19,8 @@ panel with an opening and six reimported Carrera faces. Grid derivatives
 checked against paired probes on polynomial and rational trims and an
 exactly singular tangent. Bounded multi-view STEP measurements checked
 against full fields on a curved opening and reopened Carrera faces.
+Per-view energies checked against dense fields with repeated and oblique
+lights, and complex residuals checked one view at a time.
 """
 from __future__ import annotations
 
@@ -51,7 +53,7 @@ def _views(views):
 
 
 def _outer(x, y):
-    return x[:, :, None] * y[:, None, :]
+    return x[:, None] * y[None, :]
 
 
 class _Field(ff._Exact):
@@ -63,21 +65,25 @@ class _Field(ff._Exact):
         # Keep coordinate offsets from producing spurious high derivatives.
         return super().derivs(C - C[0])
 
-    def field(self, D):
+    def field(self, D, *, energies=False):
+        """Return H and A, or just their total and turning energies, plus area."""
         t, da = self.tensor(D)
         u, v = D[:, 0], D[:, 1]
-        n = np.cross(u, v) / da[:, None]
+        n = self._cross(u, v) / da[:, None]
         # Same orthonormal tangent frame as _Exact.tensor.
         e = u / np.sqrt(self._dot(u, u))[:, None]
-        f = np.cross(n, e)
+        f = self._cross(n, e)
         a = self._dot(e, u)
         b, c = self._dot(e, v), da / a
         l = self._dot(n, D[:, 2]) / a**2
         m = (self._dot(n, D[:, 3]) / a - b*l) / c
         h = (self._dot(n, D[:, 4]) - b*b*l - 2*b*c*m) / c**2
         B = np.column_stack((l, m, m, h)).reshape(-1, 2, 2)
-        B2 = B @ B
-        T = t[:, [0, 1, 1, 2, 1, 2, 2, 3]].reshape(-1, 2, 2, 2)
+        # Keep the original matrix product, then process a contiguous
+        # row of sites per component for all light projections.
+        B2 = (B @ B).transpose(1, 2, 0).copy()
+        B = B.transpose(1, 2, 0).copy()
+        T = t.T[[0, 1, 1, 2, 1, 2, 2, 3]].reshape(2, 2, 2, -1)
 
         projections = {}
 
@@ -87,9 +93,9 @@ class _Field(ff._Exact):
             if key in projections:
                 return projections[key]
             np_ = n @ p
-            tangent = np.column_stack((e @ p, f @ p))
-            g = -np.einsum("pij,pj->pi", B, tangent)
-            H = -np.einsum("pijk,pk->pij", T, tangent) - np_[:, None, None]*B2
+            tangent = np.array((e @ p, f @ p))
+            g = -np.einsum("ijp,jp->ip", B, tangent)
+            H = -np.einsum("ijkp,kp->ijp", T, tangent) - np_*B2
             if key in self._shared_axes:
                 projections[key] = np_, g, H
             return np_, g, H
@@ -97,22 +103,35 @@ class _Field(ff._Exact):
         def reflection(p):
             # Projection of view - 2 (view.n) n onto p, with gradient and Hessian.
             z, w, J = normal(p)
-            return (view @ p - 2*r*z, -2*(r[:, None]*w + z[:, None]*s),
-                    -2*(r[:, None, None]*J + z[:, None, None]*K + _outer(s, w) + _outer(w, s)))
+            return (view @ p - 2*r*z, -2*(r*w + z*s),
+                    -2*(r*J + z*K + _outer(s, w) + _outer(w, s)))
 
-        fields, gradients = [], []
-        for view, side, up in self.views:
+        shape = (len(D), len(self.views))
+        dtype = np.result_type(D, float)
+        if energies:
+            total, turn = np.empty(shape, dtype), np.empty(shape, dtype)
+        else:
+            fields = np.empty((*shape, 2, 2), dtype)
+            gradients = np.empty((*shape, 2), dtype)
+        for i, (view, side, up) in enumerate(self.views):
             r, s, K = normal(view)
             x, dx, X = reflection(side)
             y, dy, Y = reflection(up)
             # g = grad(atan2(y, x)) = A/q. Differentiate and symmetrise.
-            A = x[:, None]*dy - y[:, None]*dx
-            half = x[:, None]*dx + y[:, None]*dy
-            H = (x*x + y*y)[:, None, None] * (x[:, None, None]*Y - y[:, None, None]*X)
+            A = x*dy - y*dx
+            half = x*dx + y*dy
+            H = (x*x + y*y) * (x*Y - y*X)
             H -= _outer(A, half) + _outer(half, A)
-            fields.append(H)
-            gradients.append(A)
-        return np.stack(fields, 1), np.stack(gradients, 1), da
+            H, A = H.transpose(2, 0, 1), A.T
+            if energies:
+                # Fold each view into two scalars per site. Preserve
+                # the full reduction order across views.
+                live, _, direction = self.split(H[:, None], A[:, None], da)
+                turn[:, i] = (direction[:, 0]**2).sum(axis=1)*live[:, 0]
+                total[:, i] = (H**2).sum(axis=(1, 2))
+            else:
+                fields[:, i], gradients[:, i] = H, A
+        return (total, turn, da) if energies else (fields, gradients, da)
 
     # Optional residual weights for frequency and direction. They are
     # fitted once on the starting shape. Metrics always use physical units.
@@ -122,7 +141,7 @@ class _Field(ff._Exact):
     def split(H, A, da):
         # Analytic length for the complex step. Ignore direction when the
         # phase change over one local length is below numerical resolution.
-        length = np.sqrt(np.sum(A*A, axis=2))
+        length = np.sqrt((A*A).sum(axis=2))
         live = length.real*np.sqrt(da.real)[:, None] > np.sqrt(np.finfo(float).eps)
         d = A / np.where(live, length, 1.)[:, :, None]
         tangent = np.stack((-d[:, :, 1], d[:, :, 0]), axis=2)
@@ -141,10 +160,7 @@ class _Field(ff._Exact):
         return r.reshape(len(D), -1) * np.sqrt(da*self.w[rows]/len(self.views))[:, None]
 
     def _sample_metrics(self, D):
-        H, A, da = self.field(D)
-        live, _, direction = self.split(H, A, da)
-        turn = np.sum(direction**2, axis=2)*live
-        total = (H**2).sum(axis=(2, 3))
+        total, turn, da = self.field(D, energies=True)
         values = np.column_stack((total.mean(1), turn.mean(1), np.maximum(total-turn, 0.).mean(1)))
         return da, values
 
@@ -269,9 +285,8 @@ class _StepField(_Field):
     def _sample_metrics(self, D):
         from .surfacing import _probe_block_size, _probe_blocks
 
-        # Bound each working set: nine XYZ derivatives, a 2x2 Hessian
-        # and gradient per view, and value, gradient and Hessian per
-        # shared axis. Keep both view and area reductions in full order.
+        # Keep the same projection batches as full fields (nine XYZ
+        # derivatives, six components per view, seven per shared axis).
         width = max(9*3, 6*len(self.views), 7*len(self._shared_axes))
         block = _probe_block_size(width*D.itemsize)
         if len(D) <= block + 1:
