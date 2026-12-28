@@ -593,6 +593,90 @@ def test_transverse_weights_can_hide_a_break_on_a_uniform_boundary():
     row, = C.edge_metrics(shell)[0]
     assert row["stripeJump"] > 1 and row["G0"] > offset
 
+    # Shortening just the plane splits the rational side in two.
+    # The shared half still has the same curvature break at u=0.
+    half = SU.Surface(np.stack((x/2, y-1, np.zeros_like(x)), axis=-1), 2, 2)
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, "partial.step")
+        SU.write_step(_shell([half, bent]), path, full_precision=True)
+        shell = step.read_step(path)
+    report = C.check(shell, detail=True)
+    edge, = report["edges"]
+    u = .5*s/(9*(1-s) + s)
+    assert abs(edge["G2"] - .2*((1-u)/(1+16*u))**2) < 1e-10
+    assert edge["stripeJump"] > 1 and report["class"] == "none"
+
+
+def test_rational_interior_trim():
+    import tempfile
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace
+    from loadpath import step
+
+    # Both sheets extend across the join at v=.5. With weights 4^i,
+    # X=4u/(1+3u), Y=2v-1, Z=h(1-X)²Y² on the upper sheet.
+    x, y = np.mgrid[0:1:3j, -1:1:3j]
+    w = 4**(2*x)
+    for h in (.1, .08):
+        z = np.zeros_like(x)
+        faces = []
+        for a, b in ((0., .5), (.5, 1.)):
+            if a:
+                z[0] = [h, -h, h]
+            patch = SU.Surface(np.stack((x, y, z), axis=-1), 2, 2, weights=w)
+            faces.append(BRepBuilderAPI_MakeFace(patch.geom, 0., 1., a, b, 1e-7).Face())
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "interior.step")
+            SU.write_step(_shell(faces), path, full_precision=True)
+            shell = step.read_step(path)
+        report = C.check(shell, target="A+", detail=True)
+        edge, = report["edges"]
+        s = (1 + np.polynomial.chebyshev.chebpts1(3)[0])/8
+        assert abs(edge["G2"] - 2*h*(1-s)**2) < 1e-10
+        assert (edge["stripeJump"] > 1) == (h == .1)
+        assert report["class"] == ("none" if h == .1 else "A+")
+
+
+def test_trim_at_double_knot_uses_inward_weights():
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace
+
+    # Only the retained half has the transverse speed 1+16x. Picking
+    # the outer neighbour at the knot would give a constant weight.
+    flat = SU.Surface([[[u, v, 0.] for v in (-1., 0.)] for u in (0., 1.)], 1, 1)
+    x, y = np.mgrid[0:1:3j, -1:1:5j]
+    z, w = np.zeros_like(x), np.ones_like(x)
+    z[0, -1] = .1
+    w[:, 3] = 1 + 16*x[:, 3]
+    net = np.stack((x, y, z), axis=-1)
+    knots = [0.]*3 + [.5]*2 + [1.]*3
+    for reverse in (False, True):
+        # The join runs along v. Mirror the transverse coordinate u.
+        order = slice(None, None, -1 if reverse else 1)
+        patch = SU.Surface(net[:, order].swapaxes(0, 1), 2, 2,
+                           uknots=knots, weights=w[:, order].T)
+        a, b = (0., .5) if reverse else (.5, 1.)
+        bent = BRepBuilderAPI_MakeFace(patch.geom, a, b, 0., 1., 1e-7).Face()
+        edge, = C.edge_metrics(_shell([flat, bent]))[0]
+        s = (1 + np.polynomial.chebyshev.chebpts1(3)[0])/8
+        v = s/(9*(1-s) + s)
+        assert abs(edge["G2"] - .2*((1-v)/(1+16*v))**2) < 1e-10
+        assert edge["stripeJump"] > 1
+
+
+def test_trim_basis_matches_knot_insertion():
+    from scipy.interpolate import insert
+
+    # A cut between knots and a cut at a double knot. Compare both
+    # one-sided control polygons with explicit cubic knot insertion.
+    t = np.array([0.]*4 + [.2, .4, .4, .7] + [1.]*4)
+    weights = np.array([1., 3., 2., 5., 13., 1., 8., 4.])
+    for x in (.35, .4):
+        knots, w, _ = insert(x, (t, weights, 3), 3 - np.count_nonzero(t == x))
+        cut = np.searchsorted(knots, x) - 1
+        for reverse in (False, True):
+            active, basis = C._trim_basis(t, 3, x, reverse)
+            indices = cut + (-1 if reverse else 1)*np.arange(4)
+            np.testing.assert_allclose(basis @ weights[active], w[indices], rtol=1e-14)
+
 
 def test_curvature_peak_just_inside_a_knot_on_a_widening_strip():
     import tempfile
@@ -2812,6 +2896,9 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_single_span_quintic_break_survives_knot_insertion,
          test_rational_speed_cannot_hide_a_terminal_curvature_break,
          test_transverse_weights_can_hide_a_break_on_a_uniform_boundary,
+         test_rational_interior_trim,
+         test_trim_at_double_knot_uses_inward_weights,
+         test_trim_basis_matches_knot_insertion,
          test_curvature_peak_just_inside_a_knot_on_a_widening_strip,
          test_join_span_bounded_by_knots_on_opposite_faces,
          test_join_preserves_individual_span_probes_at_roundoff,

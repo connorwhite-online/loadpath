@@ -177,9 +177,9 @@ breaks before and after knot insertion, edited Carrera joins and nonlinear
 pcurves, including a C4 bump hidden inside one continuity interval.
 Near-knot curvature peaks are checked on a widening strip and against
 direct STEP derivatives on Carrera joins with varying transverse speed.
-Weight-aware end probes are checked on rational STEP joins with known
-curvature, including transverse speed changes on a uniform boundary,
-and reparameterized Carrera cells with a displaced control row.
+Weight-aware end probes are checked on full and trimmed rational STEP
+joins with known curvature, including transverse speed changes on a
+uniform boundary, and reparameterized Carrera cells with a displaced row.
 Periodic span probes are checked on shifted seam crossings, a reopened
 quintic tube and trimmed periodic copies of the six Carrera windows.
 A narrow diagonal trim checks that a grid of isolated points cannot be
@@ -1308,10 +1308,32 @@ def _span_rule(degree):
     return sites, np.sin(np.pi / (4 * sites))**2
 
 
+def _trim_basis(t, p, x, reverse):
+    """Mix the active controls into the first p+1 from an interior cut."""
+    # Take the span pointing into the trim, also at a repeated knot.
+    span = np.searchsorted(t, x, side="left" if reverse else "right") - 1
+    active = slice(span-p, span+1)
+    local = t[span-p:span+p+2]
+    rows = np.eye(p+1)
+    if reverse:
+        local, rows = local[::-1], rows[::-1]
+    # The right diagonal of de Boor's triangle is the control polygon
+    # after clamping at x. Every denominator spans the chosen interval.
+    for n in range(p, 0, -1):
+        lo, hi = local[p+1-n:p+1], local[p+1:p+1+n]
+        # Compute each coefficient directly so a tiny contribution
+        # from a large weight survives next to a knot.
+        left, right = (hi-x)/(hi-lo), (x-lo)/(hi-lo)
+        rows[:n] = left[:, None]*rows[:n] + right[:, None]*rows[1:n+1]
+    return active, rows
+
+
 def _rational_end_probes(edge, face, ev, bounds):
-    """Keep the terminal basis visible on a full clamped rational side."""
+    """Keep the terminal basis visible on affine rational isoparametric joins."""
     from OCP.BRep import BRep_Tool
+    from OCP.BRepTools import BRepTools
     from OCP.Geom2d import Geom2d_Line, Geom2d_BSplineCurve
+    from OCP.TopAbs import TopAbs_REVERSED
 
     c = BRep_Tool.CurveOnSurface_s(edge, face, 0., 0.)
     if isinstance(c, Geom2d_BSplineCurve):
@@ -1325,30 +1347,48 @@ def _rational_end_probes(edge, face, ev, bounds):
         if t[0] != t[p] or t[-1] != t[-p-1]:
             return
 
-    def corner(parameter):
+    def clamped_ends(uv):
         # A STEP pcurve can miss the corner by roundoff. Use the UV
         # classifier tolerance only to request extra probes. They still
         # follow the original trace. Require exact ends on tiny spans.
         ends = []
-        for x, t, p in zip(c.Value(parameter).Coord(), knots, degrees):
+        for x, t, p in zip(uv, knots, degrees):
             if x == t[0] or (t[p+1]-t[0] > 2*_UV_TOL and abs(x-t[0]) <= _UV_TOL):
                 ends.append(0)
             elif x == t[-1] or (t[-1]-t[-p-2] > 2*_UV_TOL and abs(x-t[-1]) <= _UV_TOL):
                 ends.append(-1)
             else:
-                return None
+                ends.append(None)
         return ends
 
-    start, end = corner(bounds[0]), corner(bounds[-1])
-    if start is None or end is None or sum(a != b for a, b in zip(start, end)) != 1:
+    first, last = c.Value(bounds[0]).Coord(), c.Value(bounds[-1]).Coord()
+    start, end = clamped_ends(first), clamped_ends(last)
+    fixed = [i for i in (0, 1) if first[i] == last[i]]
+    if not fixed:
+        fixed = [i for i in (0, 1) if start[i] is not None and start[i] == end[i]]
+    if len(fixed) != 1:
         return
-    axis = 0 if start[0] != end[0] else 1
+    cross, = fixed
+    axis = 1-cross
+    t, degree = knots[axis], degrees[axis]
+    backward = last[axis] < first[axis]
+    for uv, side in ((first, start), (last, end)):
+        if side[axis] is None and not t[0] < uv[axis] < t[-1]:
+            return
     w = ev.A[:, :, 3].swapaxes(0, axis)
-    if start[1-axis] == -1:
-        w = w[:, ::-1]
-    if start[axis] == -1:
-        w = w[::-1]
-    degree = degrees[axis]
+    blend = None
+    if start[cross] is None:
+        # An interior trim needs both the cut row and its inward neighbour.
+        # As in _edge_samples, a forward wire keeps the face on its left.
+        x, knots_cross = first[cross], knots[cross]
+        if not knots_cross[0] < x < knots_cross[-1]:
+            return
+        rev = BRepTools.OriEdgeInFace_s(edge, face) == TopAbs_REVERSED
+        decreasing = backward ^ (axis == 1) ^ rev
+        idx, blend = _trim_basis(knots_cross, degrees[cross], x, decreasing)
+        w = w[:, idx]
+    else:
+        w = (w if start[cross] == 0 else w[:, ::-1])[:, :2]
     sites, root = _span_rule(max(ev.p, ev.q))
     s = root / (sites + 1)
 
@@ -1359,7 +1399,17 @@ def _rational_end_probes(edge, face, ev, bounds):
         return max(1., max((float(weights[i]) / float(weights[0]))**(1/i)
                            for i in range(1, degree+1)))
 
-    for rows, a, b in ((w, bounds[0], bounds[1]), (w[::-1], bounds[-1], bounds[-2])):
+    for uv, side, reverse, a, b in (
+            (first, start, backward, bounds[0], bounds[1]),
+            (last, end, not backward, bounds[-1], bounds[-2])):
+        # Both ends of a short trim can be within tolerance of one corner.
+        if side[axis] is None or (start[axis] == end[axis] and t[0] < uv[axis] < t[-1]):
+            idx, basis = _trim_basis(t, degree, uv[axis], reverse)
+            rows = basis @ w[idx]
+        else:
+            rows = (w if side[axis] == 0 else w[::-1])[:degree+1]
+        if blend is not None:
+            rows = rows @ blend[:2].T
         boundary = growth(rows[:, 0])
         yield a + (b-a) * (s / (boundary*(1-s) + s))
         # The transverse derivative also depends on the first interior

@@ -132,9 +132,9 @@ check already caught these breaks.
 
 On a rational spline, the weights can compress the same physical
 break into a much shorter parameter interval. For a straight,
-affinely parameterized UV trace covering a whole side of a clamped
-nonperiodic surface, keep all the existing probes and add an inset
-from each end. From that end read the first `p + 1` boundary weights,
+affinely parameterized UV trace along a constant-u or constant-v
+line of a clamped nonperiodic surface, keep all the existing probes
+and add an inset from each end. Read the first `p + 1` boundary weights,
 where `p` is the degree along the edge. Choose the smallest `r ≥ 1`
 such that `w[i] ≤ w[0] r^i`. For the Chebyshev inset fraction `s`
 above, use `s / (r (1 − s) + s)` of the terminal span. Bézier
@@ -190,6 +190,33 @@ Against `b856b982`, grading the five original shells at A+ took
 (first end, midpoint knot, targets 0, 0.95 and 1.05). These are
 median wall times over 24 alternating warm pairs on one CPU with
 STEP already loaded. The original shells kept identical grades.
+
+**Partial sides and interior trims.** A trim can start inside a span.
+Use de Boor's triangle at the cut to recover the first `p + 1` weights
+in the direction of the join. For a join inside the surface, also
+apply this construction across the join. The wire orientation selects
+the retained side, including at repeated knots. Its first two rows
+give the boundary and inward weights for the same growth tests.
+Only the active controls enter this calculation. The surface and its
+UV trace stay unchanged. Interior lines require an exactly constant
+coordinate. The near-corner allowance above still applies on outer sides.
+
+Across 768 reopened analytic STEP cases the default check caught 192
+previously missed breaks, kept 192 existing failures and preserved
+all 384 control grades. On the Carrera cells above, trim both faces
+to `[1/65536, 7/8]` in u measured from the edited end. At 12 samples
+all 32 above-limit cases changed from A to failing. All 48 controls
+kept their grades. On the split hood cell the jump rose from 0.989
+to 1.039 stripes, against 1.046 at 2,048 independent OpenCascade
+sites. These defects were introduced on purpose. The original
+five shells kept identical reports.
+
+Against `c5b1d24e`, the original five A+ checks took 55.5 vs 53.6 ms
+and the same 12 modified A cases as above with the new trims took
+823 vs 863 ms (24 alternating warm pairs on one CPU, STEP loaded).
+The extra probes cost work on trimmed rational joins. The paired
+95% intervals for total grading time included zero change in both
+batches.
 
 When both faces are splines, also apply the rule to the intervals
 formed by the **combined** knot crossings, using the largest degree
