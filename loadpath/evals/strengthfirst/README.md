@@ -585,3 +585,15 @@ Delivered 187.4 g (run SF 8.86 vs 2.0, maxDeflection margin 1.025, 886 s) but th
   Bracket unchanged (28.2 vs 29.6 g). Upper arm not tested (fallback ran).
 - Not shown: that 0.115 is better in general, that the as-printed (+-0.3 mm) shape of the 32 g hook passes, or that any single erode value fits all parts.
 - Defaults unchanged. Principled version of the change (not made): set the offset in mm from the process accuracy (FDM 0.3 mm in fits.py / dfm_reference.py) instead of a constant 0.15, then replicate on at least 4 parts and 3 element sizes.
+
+## Round 12 preregistration: does the extra mass buy print tolerance? (2026-12-28, before running)
+
+Definition used: the repo's accuracy is "+-0.3 mm" per Materialize's typical accuracy of a feature (fits.py:70-76; dfm_reference.MATERIALS "accuracy" +- mm; the hole bias in fits.py is on the diameter),
+i.e. a dimension (total width) can be 0.3 mm off. Read as a total width error, a wall is 0.15 mm per side thinner; read as each surface being 0.3 mm off, 0.3 mm per side. Both are tested:
+per-side offsets d = 0.15 mm (the 0.3 mm total) and d = 0.30 mm (the harsh reading), surface moved inward by d everywhere (Euclidean erosion of a fine voxelization, 0.25 mm, marching cubes).
+Parts (all strength first from the default start, it300, hook limits, goal safety factor 2.5): default erode 0.15 (round 3, 61.66 g, run SF 2.557); erode 0.115 (32.28 g, SF 2.510; 47.73 g, SF 3.437); erode 0 (32.64 g, SF 3.345, 1.13 mm members); stiffness search (32.4 g, SF 2.566).
+Method: raw crosscheck peak stress (the run's contactBand, same build direction) on the original STL and on each eroded one; SF_eroded = run SF x peak_original / peak_eroded (the raw call lacks the layer-bond strength, so the ratio is used). Retention = SF_eroded / run SF.
+Pass = SF_eroded >= 2.5 (the goal). Also report one body and the eroded part's thinnest member.
+Predictions: both 32 g parts (nominal SF about 2.5) fall below 2.5 at d = 0.15 (retention 0.75-0.9); the 61.7 g part (nominal 2.557) also falls below 2.5 at d = 0.30, and its retention is higher than the 32.3 g part's.
+"Extra mass buys tolerance" if the 61.7 g part's retention at d = 0.15 exceeds the 32.3 g part's by >= 0.10; "does not" if the difference is < 0.05 or negative; in between unclear.
+No optimizer change; single parts, so the retention numbers have the noise of one run each.
