@@ -471,3 +471,22 @@ Step B: (1) voxelize the STL at 0.6 mm and read the binary peak and P-mean; stai
 real-feature-like if it stays within 30%. (2) Sample the tet stress at the 20 highest voxel-read locations (1.2 mm run); real if the tet reads
 >= 0.5 x the voxel value there, artefact if < 0.2 x. Between = unclear.
 Then report cause and root fix, upper arm as second part. No optimizer change.
+
+### Round 8 Step A result (iMac, 2026-12-28): the solves match, the optimizer's stress read does not
+
+Same binary hook, independent voxel solve vs crosscheck tet solve: load 300 N and reactions identical, E/nu/layering identical, load-point displacement
+-0.893 vs -0.859 mm (+3.9%), strain energy 133.8 vs 128.3 N.mm (+4.3%), one connected piece with load and supports attached. Hand bending stress in
+plain sections x=20/40/60: 5.25 / 4.98 / 3.68 MPa; tet max 5.17 / 4.37 / 4.33; the independent voxel solve read at cell centres 5.51 / 5.10 / 5.90.
+The optimizer's own read (node-averaged, density-relaxed, round 7 probe) in the same slabs: max 12.8 / 24.5 / 39.2 MPa (2.4x, 4.9x, 10.6x hand), top nodes at
+density 1.0. Step B not run (bound exceeded). So the problem is in the read (or in the optimizer's own solve, not yet compared), not the setup.
+
+## Round 9 preregistration: which stage of the optimizer's stress read inflates plain-section stress (2026-12-28, before running)
+
+Same hook, binary 1.2 mm, the three slabs x=20/40/60 (|x-xs|<=0.6 mm), nodes with rho>0.5.
+1. Optimizer's own displacement solve (probe, 1 iteration) vs the independent solve: load-point displacement and energy. Differ > 10%: the optimizer's
+   solve is the cause (report, stop).
+2. Otherwise decompose the read in stages on the optimizer's displacements: (s1) per-cell centre von Mises; (s2) node average of the cell tensors, no
+   density weighting; (s3) the density-weighted and relaxed (rho^q) tensor; (s4) von Mises with the bond term over its limit. Report slab max/p90/median per stage.
+   Culprit = the first stage whose slab max exceeds 1.5x the previous stage's, at all three slabs. If s1 itself is > 2x the independent solve's cell stress,
+   the solve or the strain/stress operator is the culprit.
+3. Report the culprit and the root fix; check the upper arm (cases/upper-arm) the same way (peak voxel vs tet) before proposing a change. No optimizer change.
