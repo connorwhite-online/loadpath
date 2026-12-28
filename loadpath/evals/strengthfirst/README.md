@@ -490,3 +490,14 @@ Same hook, binary 1.2 mm, the three slabs x=20/40/60 (|x-xs|<=0.6 mm), nodes wit
    Culprit = the first stage whose slab max exceeds 1.5x the previous stage's, at all three slabs. If s1 itself is > 2x the independent solve's cell stress,
    the solve or the strain/stress operator is the culprit.
 3. Report the culprit and the root fix; check the upper arm (cases/upper-arm) the same way (peak voxel vs tet) before proposing a change. No optimizer change.
+
+### Round 9 step 1 result and CORRECTION to rounds 7-8 (iMac, 2026-12-28)
+
+The optimizer does not solve the binary STL shape; it solves its ERODED projection xe (eta_e). On the finished hook, xe > 0.5 keeps 12435 of 14687 cells
+(2252 lost, none added), splits into 3 connected pieces, and deflects 17.8 mm under the same 300 N (energy 2241 N.mm) against 0.89 mm (133.8 N.mm) for the
+shape itself. An independent solve on exactly xe > 0.5 agrees with the optimizer's solve to 1.8%, so solver, load and material are fine.
+The x=60 slab loses 37% of its cells (143 -> 90).
+Correction: the "voxel read overstates stress, 18-28x the limit, 2-10x hand stress in plain sections" in rounds 7-8 was read on this eroded, disconnected
+geometry. It is not evidence of a stair-step or averaging artefact. What the optimizer reports is the stress of a thinner, broken version of the hook:
+a robustness margin (the erode offset) that the search's delivered part, judged by the tet check on the real shape, does not carry.
+Open: whether that offset (set by filter radius 3.9 mm and eta_e) is a physical tolerance for this process; whether the real runs' xe is also cut into pieces (not counted).
