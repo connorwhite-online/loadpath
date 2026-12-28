@@ -5423,6 +5423,30 @@ grid build. Rotating the control net and calling `zebra_scan` at each
 view took 167 ms. All 162 images matched byte for byte. Timings used ten
 alternating pairs per panel on one logical CPU.
 
+When you know the camera orientations in advance, batch them to avoid
+keeping a full grid of normals. Each strip supplies every camera and
+light before the next strip is sampled.
+
+```python
+views = surfacequality.zebra_scan_views(
+    surface, 960, 544, [Camera(direction="top"), camera], [35, 80],
+    stripes=144, supersample=3, sample_pattern="rotated")
+tilted_35 = views[1][0]
+```
+
+The outer list follows camera order, the inner list follows light
+order. Allow space for all output images and their subpixel sums.
+For long sequences where you consume one image at a time, a single
+`ZebraGrid` can use less memory.
+
+Across the six reopened Carrera panels at 960 × 544, three views
+(+23°, +24°, +25° about Y) with a 35° light and nine rotated samples
+per pixel took 345 ms per panel, down from 395 ms with a fresh
+`ZebraGrid` on `f09bc5d1`. Median peak allocations traced by Python
+fell from 118.2 to 17.6 MiB. Timings used six warm alternating pairs
+per panel on one logical CPU. All pixels matched, including a separate
+4660 × 2193 scan of the windshield at the same settings.
+
 For a long rotation, iterate over
 `surfacequality.zebra_scan_frames(surface, width, height, range(141), stripes=90)`.
 It caches three float64 ray components per sample and shades each complete

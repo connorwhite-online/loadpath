@@ -112,6 +112,60 @@ def test_zebra_scan_shares_reflections_across_lights_and_strips():
             Q.zebra_scan(panel, *args)
 
 
+def test_zebra_scan_views_shares_each_strip_before_sampling_the_next():
+    from unittest.mock import patch
+    from loadpath import surfacing
+
+    x, y = np.mgrid[:3, :2]
+    panel = _Panel(np.stack((x, y, 3*x*y), axis=2), 2, 1,
+                   weights=[[1., 1.], [2., 2.], [3., 3.]])
+    top = Camera(direction="top")
+    tilted = Camera(direction=(.24, -.37, -1.), up=(.15, 1., .08))
+    cameras = [tilted, top, tilted]
+    angles = [35., 90., -45., 35.]
+    opts = dict(supersample=3, sample_pattern="rotated", crop=(2, 1, 11, 8))
+    grid = Q.ZebraGrid(panel, 13, 11, **opts)
+    expected = [grid.images(angles, 10.5, camera=c, phase=.31) for c in cameras]
+
+    # Two four-column strips and a one-column tail at each offset.
+    events = []
+    partials, reflect = panel._partials, Q._scan_reflect
+
+    def sample(*args, **kwargs):
+        events.append("sample")
+        return partials(*args, **kwargs)
+
+    def view(normals, basis):
+        events.append("view")
+        return reflect(normals, basis)
+
+    with patch.object(surfacing, "_BASIS_CACHE_MAX_ENTRY", 4*3*7*8), \
+            patch.object(panel, "_partials", sample), patch.object(Q, "_scan_reflect", view):
+        views = Q.zebra_scan_views(panel, 13, 11, iter(cameras), angles, 10.5, phase=.31, **opts)
+    assert events == (["sample"] + ["view"] * len(cameras)) * (3*9)
+    np.testing.assert_array_equal(views, expected)
+    assert not np.shares_memory(views[0][0], views[-1][0])
+    assert not np.shares_memory(views[0][0], views[0][-1])
+
+
+def test_zebra_scan_views_handles_grazing_normals_and_checks_cameras():
+    x, y = np.mgrid[:2, :2]
+    panel = _Panel(np.stack((x*0, y, x), axis=2), 1, 1)
+    top = Camera(direction="top")
+    angles = [0., 90.]
+    for k in [1, 2]:
+        images, = Q.zebra_scan_views(panel, 9, 5, [top], angles, 10.5, supersample=k)
+        expected = Q.zebra_scan(panel, 9, 5, angles, 10.5, supersample=k)
+        np.testing.assert_array_equal(images, expected)
+    perspective = Camera(position=(0., 0., 2.), look_at=(0., 0., 0.), fov=45.)
+    for cameras in [[], [top, perspective]]:
+        with np.testing.assert_raises_regex(ValueError, "camera"):
+            Q.zebra_scan_views(panel, 9, 5, cameras, angles)
+    panel.poles[:] = 0.
+    with np.testing.assert_raises_regex(ValueError, "undefined surface normal"):
+        Q.zebra_scan_views(panel, 9, 5, [top], angles)
+
+
 def test_zebra_grid_reuses_normals_across_cameras_and_lights():
     from unittest.mock import patch
     from loadpath import surfacing
@@ -615,7 +669,9 @@ def test_zebra_scan_preserves_camera_rays_and_gray_transitions():
     # distinguish the signs of zero at the atan2 branch cut.
     a[0, :2] = [[1., 0., 0.], [0., 0., 1.]]
     b[0, :2] = [0., 1., 0.]
-    expected = Q._reflected_rays(Q._zebra_normals(a, b), None, cam)
+    normals = Q._zebra_normals(a, b)
+    np.testing.assert_array_equal(Q._scan_normals(a, b).T.view(np.uint64), normals.view(np.uint64))
+    expected = Q._reflected_rays(normals, None, cam)
     rays = Q._scan_rays(a, b)
     np.testing.assert_array_equal(rays.view(np.uint64), expected.view(np.uint64))
 

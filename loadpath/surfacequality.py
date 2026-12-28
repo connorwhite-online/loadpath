@@ -40,7 +40,7 @@ catch a phantom ridge or a lump before anyone looks:
   six panels, including cropped scans and moving lights.
   Compared optional per-pixel ray interpolation with dense subpixel
   grids on those panels and direct sampling on creases and steep slopes.
-  `ZebraGrid` reuses analytic normals across viewing directions. Checked
+  `ZebraGrid` and `zebra_scan_views` share analytic normals across views. Checked
   against fresh scans, rigidly rotated control nets and independent STEP
   normals on six reopened Carrera panels.
   `ZebraScan` keeps one light fixed while changing stripe density
@@ -1083,7 +1083,8 @@ def zebra_scan(surface, width, height, angles, stripes=14, *, phase=0., supersam
     Checked on a bilinear mirror and six reopened Carrera windows.
     For long sequences consumed one image at a time, use zebra_scan_frames.
     For repeated changes of density or phase at one angle, use ZebraScan.
-    For changing the viewing direction at fixed UVs, use ZebraGrid.
+    For multiple viewing directions, use zebra_scan_views for a batch
+    or ZebraGrid to keep the normals for later views.
     """
     phase = _stripe_phase(phase)
     lights, blocks, shape, area = _scan_setup(surface, width, height, angles, stripes,
@@ -1152,6 +1153,54 @@ def zebra_scan_sweep(surface, width, height, angle, frames, stripes=14, *, super
     return _scan_period(phases, shape, area, frames)
 
 
+def _scan_basis(camera):
+    if camera.perspective:
+        raise ValueError("a zebra grid requires an orthographic camera")
+    return np.stack((camera.right, camera.up, -camera.forward))
+
+
+def _scan_reflect(normals, basis):
+    # Work in camera coordinates so the strip axes and atan2 cut match
+    # a top scan of the rigidly rotated surface.
+    rays = basis @ normals
+    rays *= -2. * rays[2]
+    np.subtract(0., rays[:2], out=rays[:2])
+    np.subtract(-1., rays[2], out=rays[2])
+    return rays.T
+
+
+def zebra_scan_views(surface, width, height, cameras, angles, stripes=14, *, phase=0.,
+                     supersample=1, sample_pattern="grid", crop=None):
+    """Render a batch of orthographic views at fixed UVs, one strip at a time.
+
+    Return one list of grayscale images per camera, in input order.
+    Each list matches ZebraGrid.images with the same strip angles in
+    degrees from camera right toward up. As in ZebraGrid there is no
+    foreshortening or visibility test. Crop and sampling match zebra_scan.
+
+    Evaluate each normal once and share it across cameras. Use this for
+    a few known views of a large scan. Use ZebraGrid to keep the normals
+    when exploring more views interactively.
+    """
+    bases = [_scan_basis(camera) for camera in cameras]
+    if not bases:
+        raise ValueError("expected at least one camera")
+    phase = _stripe_phase(phase)
+    lights = list(_scan_lights(angles, stripes))
+    blocks, shape, area = _scan_geometry(surface, width, height, supersample, sample_pattern, crop,
+                                         _scan_normals)
+    views = [[_scan_buffer(shape, area) for _ in lights] for _ in bases]
+    for cols, normals in blocks:
+        for basis, images in zip(bases, views):
+            rays = _scan_reflect(normals, basis)
+            for image, light in zip(images, lights):
+                _scan_strip(image, cols, rays, light, stripes, phase)
+    for images in views:
+        for i, image in enumerate(images):
+            images[i] = _scan_finish(image, area)
+    return views
+
+
 class ZebraGrid:
     """Keep analytic normals at fixed UV samples while changing the view.
 
@@ -1159,13 +1208,14 @@ class ZebraGrid:
     components per subpixel. Rebuild after changing the surface or grid.
     Images show the same UV rectangle in every view, with u right and v
     up. There is no visibility test or foreshortening. For a projected
-    view of overlapping patches, use zebra_surfaces.
+    view of overlapping patches, use zebra_surfaces. For a fixed batch
+    of views without retaining the normals, use zebra_scan_views.
     """
 
     def __init__(self, surface, width, height, *, supersample=1, sample_pattern="grid", crop=None):
         blocks, self._shape, self._area = _scan_geometry(
-            surface, width, height, supersample, sample_pattern, crop, _zebra_normals)
-        self._normals = [(cols, np.ascontiguousarray(n.T)) for cols, n in blocks]
+            surface, width, height, supersample, sample_pattern, crop, _scan_normals)
+        self._normals = list(blocks)
 
     def images(self, angles, stripes=14, *, camera=None, phase=0.):
         """Return grayscale scans for strip angles in degrees from camera right toward up.
@@ -1177,23 +1227,11 @@ class ZebraGrid:
 
         if camera is None:
             camera = Camera(direction="top")
-        if camera.perspective:
-            raise ValueError("a zebra grid requires an orthographic camera")
+        basis = _scan_basis(camera)
         phase = _stripe_phase(phase)
         lights = _scan_lights(angles, stripes)
-        basis = np.stack((camera.right, camera.up, -camera.forward))
-
-        def blocks():
-            for cols, normals in self._normals:
-                # Work in camera coordinates so the strip axes and atan2
-                # cut match a top scan of the rigidly rotated surface.
-                rays = basis @ normals
-                rays *= -2. * rays[2]
-                np.subtract(0., rays[:2], out=rays[:2])
-                np.subtract(-1., rays[2], out=rays[2])
-                yield cols, rays.T
-
-        return _scan_images(lights, blocks(), self._shape, self._area, stripes, phase)
+        blocks = ((cols, _scan_reflect(normals, basis)) for cols, normals in self._normals)
+        return _scan_images(lights, blocks, self._shape, self._area, stripes, phase)
 
 
 class ZebraScan:
@@ -1458,15 +1496,29 @@ def _scan_bilinear(rays, cols, period, offsets):
         yield cols, out
 
 
-def _scan_rays(a, b):
-    """Reflect the top camera's (0, 0, -1) direction over a strip of tangents."""
-    # The two spline grids are contiguous per coordinate. Keep that layout
-    # through normalization, reusing the packed cross product for the rays.
+def _scan_cross(a, b):
+    # Spline tangents are contiguous per coordinate. Pack XYZ together
+    # for the length reduction to keep the rounding of _zebra_normals.
     ax, ay, az = np.moveaxis(a, -1, 0)
     bx, by, bz = np.moveaxis(b, -1, 0)
-    x, y, z = ay*bz - az*by, az*bx - ax*bz, ax*by - ay*bx
-    rays = np.stack((x, y, z), axis=-1).reshape(-1, 3)
-    length = _normal_lengths(rays).reshape(z.shape)
+    xyz = ay*bz - az*by, az*bx - ax*bz, ax*by - ay*bx
+    packed = np.stack(xyz, axis=-1).reshape(-1, 3)
+    return xyz, packed, _normal_lengths(packed)
+
+
+def _scan_normals(a, b):
+    """Keep each component contiguous for repeated camera transforms."""
+    xyz, _, length = _scan_cross(a, b)
+    normals = np.stack(xyz).reshape(3, -1)
+    normals /= length
+    return normals
+
+
+def _scan_rays(a, b):
+    """Reflect the top camera's (0, 0, -1) direction over a strip of tangents."""
+    # Reuse the packed cross product for the rays.
+    (x, y, z), rays, length = _scan_cross(a, b)
+    length = length.reshape(z.shape)
     z /= length
     scale = -2. * z
     # Subtract from +0 as in the camera path to preserve the atan2 cut.
