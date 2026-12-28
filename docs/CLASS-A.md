@@ -80,6 +80,25 @@ and opposite lobes can cancel at the midpoint. Extra probes contribute
 to worst values. Only the uniform samples set the join centre and
 reference curvature for the comb. Maxima remain sampled estimates.
 
+On each side of an internal knot, check the nearest root and first
+interior extremum of the degree-`n` Chebyshev polynomial, where `n` is
+the odd probe count above. These lie `sin²(π/(4n))` and `sin²(π/(2n))`
+of the adjacent span from the knot. Keep them on dense grids too.
+Normal curvature depends on the squared transverse speed, so even
+matching tangent planes can hide a peak between the knot and the first
+uniform probe. On a widening STEP strip the jump measured 0.834 stripes
+at the previous sites and 1.302 with these probes. The analytic peak
+was 1.304.
+
+At the default density the six unmodified Carrera networks used 45
+sites per join, up from 37. All 24 joins retained A+. In a separate
+stress test, reduce the transverse speed near one knot on each of six
+joins, then offset the third control row on one side. Across seven
+speed ratios, the jump exceeded one stripe in 18 of 42 cases before
+and all 42 after, matching the independent STEP curvature check. The
+slow regions triggered the face-comb mask on both patches. Only the
+shared edge is under test here.
+
 On split joins and on single spans with `d ≥ 5` (the quintic panel
 degree or higher), also probe just inside each end. The `n` equally
 spaced probes above divide a span into `n + 1` cells. In the cell

@@ -512,6 +512,39 @@ def test_single_span_quintic_break_survives_knot_insertion():
             np.testing.assert_allclose(row["points"][:, 0], np.arange(1, 13)/13)
 
 
+def test_curvature_peak_just_inside_a_knot_on_a_widening_strip():
+    import tempfile
+    from loadpath import step
+
+    # Across .55 < x < .56 let s run from 0 to 1 (or backwards).
+    # y = .01 (1+a s) v, z = .0016 s v². Along v = 0 the tangent
+    # plane is flat but G2 = 32s/(1+a s)² peaks at 8/a for s = 1/a.
+    # At a=16 the knots and quarter points see at most .32.
+    flat = SU.Surface([[[x, y, 0.] for y in (-.05, 0.)] for x in (0., 1.)], 1, 1)
+    for start, a, degree, dense in [(0, 16, 2, 399), (1, 20, 5, 799)]:
+        profile = [(0., start), (.55, start), (.56, 1-start), (1., 1-start)]
+        poles = [[[x, .01*(1+a*s)*v, .0016*s if v == 1 else 0.]
+                  for v in (0., .5, 1.)] for x, s in profile]
+        strip = SU.Surface(poles, 1, 2, uknots=[0., 0., .55, .56, 1., 1.])
+        if degree == 5:
+            g = strip.geom.Copy()
+            g.IncreaseDegree(5, 2)
+            strip = SU.Surface.from_geom(g)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "strip.step")
+            SU.write_step(_shell([flat, strip]), path, full_precision=True)
+            shell = step.read_step(path)
+        # The dense grid already has the same 3 or 7 interior sites
+        # as the sparse rule. The peaks fall between them and a knot.
+        for samples in (12, 36, dense):
+            report = C.check(shell, samples=samples, detail=True)
+            edge, = report["edges"]
+            assert edge["G1"] < 1e-10 and 8/a - .001 < edge["G2"] <= 8/a
+            assert edge["pointJump"] == [.56 if start else .55, 0., 0.]
+            assert edge["stripeJump"] > 1 and report["counts"]["fail"]["kink"] == 1
+            assert report["class"] == "none"
+
+
 def test_join_span_bounded_by_knots_on_opposite_faces():
     import tempfile
     from loadpath import step
@@ -2535,6 +2568,7 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_single_sample_near_a_knot_misses_the_tangent_peak,
          test_curvature_break_at_either_end_of_a_split_join,
          test_single_span_quintic_break_survives_knot_insertion,
+         test_curvature_peak_just_inside_a_knot_on_a_widening_strip,
          test_join_span_bounded_by_knots_on_opposite_faces,
          test_join_preserves_individual_span_probes_at_roundoff,
          test_tangent_peaks_either_side_of_an_unsampled_span_midpoint,

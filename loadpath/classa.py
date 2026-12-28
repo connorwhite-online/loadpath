@@ -156,6 +156,8 @@ and the ends of split or high-degree joins. Checked on a STEP curvature
 jump between well-sampled spans, a smooth quintic tangent peak, end
 breaks before and after knot insertion, edited Carrera joins and nonlinear
 pcurves, including a C4 bump hidden inside one continuity interval.
+Near-knot curvature peaks are checked on a widening strip and against
+direct STEP derivatives on Carrera joins with varying transverse speed.
 Periodic span probes are checked on shifted seam crossings, a reopened
 quintic tube and trimmed periodic copies of the six Carrera windows.
 A narrow diagonal trim checks that a grid of isolated points cannot be
@@ -1236,14 +1238,26 @@ def _interval_probes(bounds, degree, t):
     # count to keep the midpoint.
     sites = degree + 1 + degree % 2
     ends = []
+    knots = bounds[1:-1]
+    probes = [knots]
     # Even on a single panel span the clamped quintic end basis
     # falls to (12/13)^5 at the nearest default sample.
-    if len(bounds) > 2 or degree >= max(_PANEL_DEGREES):
+    if len(knots) or degree >= max(_PANEL_DEGREES):
         # Take the outermost first-kind Chebyshev node in the gap
         # between the vertex and the first uniform span probe.
-        inset = np.sin(np.pi / (4 * sites))**2 / (sites + 1)
+        root = np.sin(np.pi / (4 * sites))**2
+        inset = root / (sites + 1)
         ends = [bounds[0] + inset * (bounds[1] - bounds[0]),
                 bounds[-1] - inset * (bounds[-1] - bounds[-2])]
+        if len(knots):
+            # Transverse curvature divides by squared speed. Its peak
+            # can sit just off the knot, even with matching tangents.
+            # Probe the first Chebyshev root and interior extremum on
+            # both sides, each scaled to its own span.
+            widths = np.diff(bounds)
+            for fraction in (root, np.sin(np.pi / (2 * sites))**2):
+                offsets = fraction * widths
+                probes.extend((knots - offsets[:-1], knots + offsets[1:]))
     if len(bounds) == 2 and len(t) > degree:
         return ends
     left, right = bounds[:-1], bounds[1:]
@@ -1251,7 +1265,7 @@ def _interval_probes(bounds, degree, t):
     sparse = count <= degree
     # A peak can sit on a knot even when both adjacent spans have
     # enough interior samples. The caller merges coincident probes.
-    probes = [bounds[1:-1], ends]
+    probes.append(ends)
     if sparse.any():
         w = np.arange(1, sites + 1) / (sites + 1)
         interior = (1 - w) * left[sparse, None] + w * right[sparse, None]
