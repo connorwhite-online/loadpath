@@ -2253,7 +2253,8 @@ def test_local_span_search_includes_both_outer_spans_and_repeated_knots():
 
     # One span has no interior knots. The longer nonuniform vector
     # includes a full-multiplicity crease near the upper end.
-    for p, inner in ((2, []), (5, [-2., -.75, -.75, 1., 1., 1., 1., 1., 1.25])):
+    for p, inner in ((2, []), (5, [-2., -.75, -.75, 1., 1., 1., 1., 1., 1.25]),
+                     (6, [-2.5]*4 + [-1.75]*4 + [.2]*4)):
         knots = np.r_[[-3.]*(p+1), inner, [2.]*(p+1)]
         count = len(knots) - p - 1
         dense = BSpline(knots, np.eye(count), p, extrapolate=True)
@@ -2474,6 +2475,27 @@ def test_paired_quintic_tangents_match_higher_order_on_both_sides_of_a_crease():
     bad[6] = 0.
     with np.testing.assert_raises(ZeroDivisionError):
         C._paired_derivatives(net, bad, knots, np.array([-.1]), sites[:1], 1)
+
+
+def test_paired_cap_probes_match_general_contraction_at_repeated_knots():
+    from loadpath import subdg2
+
+    rng = np.random.default_rng(606)
+    p = subdg2.DEGREE
+    knots = np.repeat(*subdg2.knots(3))
+    n = len(knots) - p - 1
+    edges = np.unique(knots)
+    u = np.r_[np.nextafter(edges, -np.inf), edges, np.nextafter(edges, np.inf), .37]
+    v = u[::-1].copy()
+    for c in (3, 4):
+        net = rng.normal(size=(n, n, c))
+        for order in range(4):
+            result = C._paired_derivatives(net, knots, knots, u, v, order)
+            expected = np.empty_like(result)
+            U, V = np.zeros((2, order + 1, p + 1))
+            X, Y = np.empty((2, p + 1, c))
+            C._fill_paired(net, knots, knots, u, v, U, V, X, Y, expected, (p, p), order)
+            np.testing.assert_array_equal(result, expected)
 
 
 def test_paired_tangents_keep_both_rows_on_unequal_spans_and_degrees():

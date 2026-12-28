@@ -232,6 +232,9 @@ and reopened STEP faces. The quintic specialization is checked against
 dense polynomial and rational derivatives and six reopened Carrera panels.
 The joint position and tangent pass is checked against the higher-order
 recurrence for unequal degrees, both sides of a crease and visible Carrera rays.
+Shared basis and slope rows are checked against SciPy at repeated knots.
+Paired bi-6 cap probes are checked against the general contraction and
+ray-refined views of six reopened Carrera test solids.
 The coordinate sums for curvature and its rate are checked against separate
 homogeneous components and the original sums on six reopened Carrera panels.
 Paired u contractions are checked against separate rows on rational and
@@ -288,6 +291,7 @@ def _arr(a, kind=float):
 
 
 _PANEL_DEGREES = (5, 5)  # fit_panel_grid and fit_scattered_panel
+_CAP_DEGREES = (6, 6)    # subdg2 caps
 
 
 @njit(cache=True, inline="always")
@@ -316,7 +320,7 @@ def _span_derivatives(t, p, x, W, order=None):
         # Skip rows above the requested order, then descend so row d-1
         # still holds degree k-1. Values (row zero) are always needed.
         highest = min(k, order - (p - k))
-        for d in range(highest, 0, -1):
+        for d in range(highest, 1, -1):
             carry = 0.
             for j in range(k):
                 lo, hi = t[span + 1 - k + j], t[span + 1 + j]
@@ -324,13 +328,21 @@ def _span_derivatives(t, p, x, W, order=None):
                 W[d, j] = carry - value
                 carry = value
             W[d, k] = carry
-        carry = 0.
+        # Value and first derivative both consume the old value row.
+        # Read it once, keeping the multiply before the slope division.
+        carry = slope = 0.
         for j in range(k):
             lo, hi = t[span + 1 - k + j], t[span + 1 + j]
+            if highest > 0:
+                first = k * W[0, j] / (hi - lo)
+                W[1, j] = slope - first
+                slope = first
             value = W[0, j] / (hi - lo)
             W[0, j] = carry + (hi - x) * value
             carry = (x - lo) * value
         W[0, k] = carry
+        if highest > 0:
+            W[1, k] = slope
     return span - p
 
 
@@ -354,7 +366,7 @@ def _fill_basis_rows(knots, p, sites, W, rows):
 
 @njit(cache=True, fastmath={"contract"})
 def _contract_u(A, U, i, j, a, X, degrees, dX):
-    p, q = _PANEL_DEGREES if degrees is None else degrees
+    p, q = _PANEL_DEGREES if degrees is None else (_CAP_DEGREES if len(degrees) == 0 else degrees)
     # Allow fused multiply-add as in the dense U @ A contraction.
     # Accumulate two consecutive derivative orders from the same
     # controls when both are needed. Keep each sum in pole order.
@@ -399,21 +411,24 @@ def _paired_derivatives(A, tu, tv, u, v, order):
     X = np.empty((q + 1, c))
     Y = np.empty_like(X) if order else X
     out = np.empty(((order + 1)*(order + 2)//2, len(u), c))
-    # Numba specializes on argument types. Pass None for quintic panels
-    # so both contractions have constant loop bounds. All other degree
-    # pairs share the same tuple type.
-    degrees = None if (p, q) == _PANEL_DEGREES else (p, q)
-    # Specialize the quintic position/tangent pass as well. Other
+    # Distinct argument types give Numba constant bounds for the two
+    # common support widths. Keep one general signature for other pairs.
+    degrees = (p, q)
+    if degrees == _PANEL_DEGREES:
+        degrees = None
+    elif degrees == _CAP_DEGREES:
+        degrees = ()
+    # Specialize the panel and cap position/tangent pass as well. Other
     # orders share a kernel, including the position-only case where
     # the second workspace is never read or written.
     _fill_paired(A, tu, tv, u, v, U, V, X, Y, out, degrees,
-                 None if degrees is None and order == 1 else order)
+                 None if not degrees and order == 1 else order)
     return out
 
 
 @njit(cache=True, error_model="numpy")
 def _fill_paired(A, tu, tv, u, v, U, V, X, Y, out, degrees, order):
-    p, q = _PANEL_DEGREES if degrees is None else degrees
+    p, q = _PANEL_DEGREES if degrees is None else (_CAP_DEGREES if len(degrees) == 0 else degrees)
     if order is None:
         order = 1
     c = A.shape[2]
