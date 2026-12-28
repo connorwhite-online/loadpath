@@ -135,6 +135,8 @@ Early rejection in pass/fail screens is checked against the full
 peak on separated bumps, late turns and the joined Carrera windows.
 Panel size on knot-aligned trims is checked against an analytic peak,
 a mixed shell with an unchanged join and segmented Carrera STEP patches.
+Sharing a straight trim between sizing and combs is checked against
+separate inspections on a moving peak and the reopened Carrera trims.
 Oblique trim sizing is checked against analytic edge and interior extrema
 and independent OCCT derivatives on reopened Carrera panels.
 At a trim bound on a B-spline knot, each face takes its own side's derivatives,
@@ -1384,7 +1386,7 @@ def _knot_trim(face, e, tol):
     u, v = np.unique(e.tu), np.unique(e.tv)
     # A simple outline on this lattice can use at most every unit edge.
     edges = (len(u)-1)*len(v) + (len(v)-1)*len(u)
-    boxes = _spline_boxes(face, 2*edges + 1)
+    boxes = _trim_boxes(face, 2*edges + 1)
     if boxes is None:
         return None
     indices = []
@@ -1525,6 +1527,8 @@ def _polygon_extrema(face, e, nets, lines, gap, tol):
 
     nets = np.concatenate((-nets, nets))
     axis, patch = np.where(nets.max(axis=(2, 3)) > best[:, None] + tol)
+    if not len(axis):
+        return best, e.origin, True
     nets = nets[axis, patch]
     grid = np.stack(np.meshgrid(u, v, indexing='ij'), axis=-1)
     lo = grid[:-1, :-1].reshape(-1, 2)[patch]
@@ -1533,6 +1537,7 @@ def _polygon_extrema(face, e, nets, lines, gap, tol):
     normal = (end-start)[:, ::-1] * [-1., 1.]
     offset = (normal * start).sum(axis=1)
     lower, upper = np.minimum(start, end), np.maximum(start, end)
+    classifier = None
     for _ in range(np.finfo(float).nmant):
         # Both derivative hulls must contain zero. Keep near-zero
         # differences on either side of a stationary knot or split.
@@ -1553,10 +1558,16 @@ def _polygon_extrema(face, e, nets, lines, gap, tol):
         cut = meets.any(axis=1)
         inside = np.zeros_like(cut)
         if not cut.all():
-            inside[~cut] = _inside(face, mid[~cut])
+            # Reuse the classifier across levels, but query each new
+            # clear cell at its own midpoint.
+            if classifier is None:
+                classifier = _classifier(face)
+            inside[~cut] = _classify_points(classifier, mid[~cut])
             corners = nets[inside, ::e.p, ::e.q]
             np.maximum.at(best, axis[inside], corners.max(axis=(1, 2)))
         keep = (cut | inside) & (nets.max(axis=(1, 2)) > best[axis] + tol)
+        if not keep.any():
+            return best, e.origin, True
         nets = nets[keep]
         if 4 * nets.nbytes > _BASIS_CACHE_MAX_ENTRY:
             break
@@ -1569,7 +1580,7 @@ def _polygon_extrema(face, e, nets, lines, gap, tol):
     return None
 
 
-def _panel_extrema(face, tol):
+def _panel_extrema(face, tol, panel=None):
     """Attained maxima of -x, -y, -z, x, y, z on a retained spline face.
 
     A Bezier patch's corners give an attained lower bound on its maximum
@@ -1593,18 +1604,18 @@ def _panel_extrema(face, tol):
     entries = max(max(a, b) * max(s.NbUPoles(), s.NbVPoles()) ** 2, 6 * a * b * spans)
     if entries * 8 > _BASIS_CACHE_MAX_ENTRY:
         return None
-    bounds = BRepTools.UVBounds_s(face)
+    bounds = panel.bounds if panel is not None else BRepTools.UVBounds_s(face)
     if bounds != s.Bounds():
         return None
     cells = lines = None
-    if _uv_rectangle(face, *bounds):
-        if spans < 16:
-            return None
-        e = _BSplineFace(s)
+    rectangle = panel.rectangle if panel is not None else _uv_rectangle(face, *bounds)
+    if rectangle and spans < 16:
+        return None
+    e = panel.evaluator if panel is not None else _BSplineFace(s)
+    if rectangle:
         U, V = _bezier_spans(e._Bu), _bezier_spans(e._Bv)
     else:
-        e = _BSplineFace(s)
-        trim = _knot_trim(face, e, tol) if min(s.NbUKnots(), s.NbVKnots()) > 2 else None
+        trim = _knot_trim(panel or face, e, tol) if min(s.NbUKnots(), s.NbVKnots()) > 2 else None
         if trim is not None:
             cells, tol = trim
         else:
@@ -1612,7 +1623,7 @@ def _panel_extrema(face, tol):
                 return None
             # Bound the UV basis rows and intermediate XYZ positions.
             limit = _BASIS_CACHE_MAX_ENTRY // (8 * max(e.A.shape[0], 3*e.A.shape[1]))
-            boxes = _spline_boxes(face, limit, lines_only=True)
+            boxes = _trim_boxes(panel or face, limit, lines_only=True)
             if boxes is None or not boxes[1]:
                 return None
             lines, _, gap = boxes
@@ -1636,7 +1647,7 @@ def _panel_extrema(face, tol):
     if cells is not None:
         nets = nets[:, cells]
     if lines is not None:
-        return _polygon_extrema(face, e, nets, lines, gap, tol)
+        return _polygon_extrema(panel or face, e, nets, lines, gap, tol)
     nets = np.concatenate((-nets, nets))
     best = nets[:, :, ::e.p, ::e.q].max(axis=(1, 2, 3))
     axis, patch = np.where(nets.max(axis=(2, 3)) > best[:, None] + tol)
@@ -1654,7 +1665,7 @@ def _panel_extrema(face, tol):
     return None
 
 
-def _panel_size(shape):
+def _panel_size(shape, panel=None):
     """Bound spline panels and their neighbours, or defer to OCCT."""
     from OCP.Precision import Precision
     from OCP.TopAbs import TopAbs_FACE, TopAbs_SHELL
@@ -1673,7 +1684,7 @@ def _panel_size(shape):
     for f in children(shape) if shape.ShapeType() == TopAbs_SHELL else [shape]:
         if f.ShapeType() != TopAbs_FACE:
             return None
-        local = _panel_extrema(TopoDS.Face(f), tol)
+        local = _panel_extrema(TopoDS.Face(f), tol, panel)
         if local is None:
             other.append(f)
             continue
@@ -1702,8 +1713,9 @@ def _panel_size(shape):
 def part_size(shape):
     from .booleans import box
     from .surfacequality import _as_face
-    shape = _as_face(shape)
-    size = _panel_size(shape)
+    panel = shape if isinstance(shape, _CombFace) else None
+    shape = panel.face if panel is not None else _as_face(shape)
+    size = _panel_size(shape, panel)
     if size is not None:
         return size
     # The pole hull of trimmed splines, or a triangulation cached by
@@ -1908,11 +1920,13 @@ def face_metrics(shape, grid=12, size=None, info=None, form=None, reference=None
     "ripple" reports the worst half-wave {um, mm, deg}. "wiggle" is then
     the reference verdict; "simple" keeps the flat-limit verdict (a
     designer-simple score: at most one bump and one dip per open curve)."""
-    if info is None:
+    if info is not None:
+        faces, size = info["faces"], size or info["size"]
+    elif not size and (panel := _single_panel(shape)) is not None:
+        faces, size = [panel], part_size(panel)
+    else:
         faces, _, _ = _topology(shape)
         size = size or part_size(shape)
-    else:
-        faces, size = info["faces"], size or info["size"]
     return _comb_metrics(shape, grid, faces, size, form=form, reference=reference)
 
 
@@ -1936,19 +1950,30 @@ class _CombFace:
         self.trim_boxes = None
 
 
+def _single_panel(shape):
+    """Keep one face's geometry for both sizing and dimensional combs."""
+    from OCP.TopAbs import TopAbs_FACE
+    from OCP.TopoDS import TopoDS
+    from .surfacequality import _as_face
+    face = _as_face(shape)
+    return _CombFace(TopoDS.Face(face)) if face.ShapeType() == TopAbs_FACE else None
+
+
 class _Inspection:
     """Geometry for repeated checks of one unchanged B-rep."""
 
     def __init__(self, shape):
-        self.shape = shape
-        self.topology = _topology(shape, seams=True)
+        from .surfacequality import _as_face
+        self.shape = _as_face(shape)
+        self.topology = _topology(self.shape, seams=True)
         self.panels = [_CombFace(f) for f in self.topology[0]]
         self.evaluators = [p.evaluator for p in self.panels]
 
     @cached_property
     def size(self):
         # An open comb can reject a trial before any dimensional report.
-        return part_size(self.shape)
+        from OCP.TopAbs import TopAbs_FACE
+        return part_size(self.panels[0] if self.shape.ShapeType() == TopAbs_FACE else self.shape)
 
 
 @njit(cache=True, error_model="numpy")
@@ -2831,20 +2856,27 @@ def _plane_grid(face, evaluator, us, vs):
 _UV_TOL = 1e-9     # parameter-space tolerance of the OpenCascade classifier
 
 
+def _trim_boxes(face, samples, *, lines_only=False):
+    """Reuse a wire walk on one unchanged face, never a classification."""
+    panel = face if isinstance(face, _CombFace) else None
+    if panel is not None and panel.trim_boxes is not None and samples >= panel.trim_boxes[0]:
+        bounds = panel.trim_boxes[1]
+        return None if lines_only and not bounds[1] else bounds
+    bounds = _spline_boxes(panel.face if panel is not None else face, samples, lines_only=lines_only)
+    if bounds is not None and panel is not None:
+        # For a straight outline the edge count is the only grid-size
+        # test. A spline hull also has a pole-count test, so retain the
+        # original budget for it. A smaller grid can still fall back.
+        segments, straight, _ = bounds
+        panel.trim_boxes = (2*len(segments)+1 if straight else samples), bounds
+    return bounds
+
+
 def _spline_inside(face, uv, us, vs):
     """Classify a grid using the unchanged face's own trim curves."""
-    panel = face if isinstance(face, _CombFace) else None
-    # The wire and pole count checks depend on the number of samples.
-    # A smaller grid may need pointwise classification even if the
-    # previous grid passed. Never reuse a mask or an OCCT decision.
-    if panel is not None and panel.trim_boxes is not None and len(uv) >= panel.trim_boxes[0]:
-        bounds = panel.trim_boxes[1]
-    else:
-        bounds = _spline_boxes(panel.face if panel is not None else face, len(uv))
-        if bounds is None:
-            return _inside(face, uv)
-        if panel is not None:
-            panel.trim_boxes = len(uv), bounds
+    bounds = _trim_boxes(face, len(uv))
+    if bounds is None:
+        return _inside(face, uv)
     segments, straight, _ = bounds
     classify = _line_runs if straight else _inside_runs
     return classify(face, uv, us, vs, segments[:, 0], segments[:, 1])
@@ -3049,9 +3081,12 @@ def _classifier(face):
 def _inside(face, uv):
     """Which (u, v) lie on the face (inside its outline or on it), by
     OpenCascade's 2D classifier."""
+    return _classify_points(_classifier(face), uv)
+
+
+def _classify_points(c, uv):
     from OCP.TopAbs import TopAbs_OUT
     from OCP.gp import gp_Pnt2d
-    c = _classifier(face)
     # Traverse two columns without constructing a NumPy row view per point.
     pairs = zip(*uv.T) if isinstance(uv, np.ndarray) and uv.ndim == 2 else uv
     return np.array([c.Perform(gp_Pnt2d(float(u), float(v))) != TopAbs_OUT for u, v in pairs], bool)
@@ -3322,6 +3357,9 @@ def check(shape, target="A", crease_deg=10.0, creases=None, samples=12, grid=12,
         rows, info = _edge_metrics(shape.topology, samples, shape.size, shape.evaluators)
         info["faces"] = shape.panels
         shape = shape.shape
+    elif faces and (panel := _single_panel(shape)) is not None:
+        rows, info = edge_metrics(panel.face, samples, part_size(panel), seams=True)
+        info["faces"] = [panel]
     else:
         rows, info = edge_metrics(shape, samples, seams=True)
     size = info["size"]

@@ -3881,6 +3881,18 @@ warm pairs on one logical CPU). The full disjoint search took 66.1 vs
 53.3 seconds in one warm run each, with identical STEP data and three
 matching zebra views. These separate face grades exclude joins.
 
+On one unchanged face, sizing and both comb grids now share the spline
+evaluator, trim geometry and OpenCascade classifier. Each grid still
+checks its own sample budget and classifies its own sites. A trial trim
+gets its own geometry. On the same 163 reopened faces, running
+`check(face, target="A+", grid=36, refine_grid=72, detail=True)` on
+each built 163 classifiers vs 492 at `f8724244`. Median CPU time fell
+from 1.842 to 1.240 seconds in six alternating warm pairs on one logical
+CPU. All reports matched apart from timing. On three fresh nonuniform
+grids per face, all 1,620,709 trim decisions agreed with pointwise
+OpenCascade queries. The full disjoint search took 65.8 vs 63.6 seconds
+in one warm run each, with identical STEP data and three zebra views.
+
 On regular spline grids, both combs now share one pass over the
 derivatives, including curvature rates for dimensional reports. The
 trim mask still splits each section at gaps. Uncertain grids use the

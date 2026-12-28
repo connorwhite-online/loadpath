@@ -726,10 +726,10 @@ def _fairer_trim(face, candidate, reference=None):
 
     if reference is None:
         reference = {}
-    if "size" not in reference:
-        reference["size"] = classa.part_size(face)
     if "panel" not in reference:
         reference["panel"] = classa._CombFace(face)
+    if "size" not in reference:
+        reference["size"] = classa.part_size(reference["panel"])
     size = reference["size"]
     trial = classa._CombFace(candidate)
     for grid in (72, 143):
@@ -746,7 +746,7 @@ def _fairer_trim(face, candidate, reference=None):
     # Reselection compares grid-72 energy at each trim's own size.
     # The mean squared rate gets multiplied by size**4, so a smaller
     # candidate already passed. For a larger one repeat at its own scale.
-    own = classa.part_size(candidate)
+    own = classa.part_size(trial)
     if own <= size:
         return True
     measured = classa._comb_metrics(candidate, 72, [trial], own)

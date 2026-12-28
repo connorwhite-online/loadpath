@@ -883,6 +883,56 @@ def test_oblique_hole_excludes_the_stationary_point():
         assert abs(C._panel_size(SU.trim_panel(panel, mesh)) - expected) < tol
 
 
+def test_oblique_trim_moves_a_stationary_point_across_a_slanted_edge():
+    from OCP.Precision import Precision
+
+    # Retain s = v - u/2 - .625 <= 0. The bowl's minimum moves from
+    # a discarded knot cell through a cut cell and onto the face.
+    # At s = 0 the edge minimum is at (.382, .816), between knots.
+    tol = Precision.Confusion_s()
+    mesh = np.array([[0, 1, 2], [0, 2, 3], [0, 3, 4]])
+    for d in (.12, .002, -.002):
+        def f(u, v):
+            return (u + v/2 - .79)**2 + (v - u/2 - .625 - d)**2/8
+
+        g = _graph(f, 0, 1, 0, 1).geom
+        g.IncreaseDegree(3, 5)
+        panel = SU.Surface.from_geom(g).insert_knots(u=[.31, .35, .35, .40], v=[.812]*4 + [.85, .9, .95])
+        panel.sample_uv = np.array([[0., 0.], [1., 0.], [1., 1.], [.75, 1.], [0., .625]])
+        for triangles in (mesh, mesh[:, ::-1]):
+            face = SU.trim_panel(panel, triangles)
+            bounds, origin, trimmed = C._panel_extrema(face, tol)
+            assert trimmed
+            np.testing.assert_allclose(origin - bounds[:3], [0., 0., max(d, 0.)**2/8], rtol=0, atol=tol)
+            np.testing.assert_allclose(origin + bounds[3:], [1., 1., f(0, 0)], rtol=0, atol=tol)
+
+
+def test_oblique_size_and_combs_share_the_wire_but_resample():
+    from unittest.mock import patch
+
+    # The maximum is inside the face and off the subdivision lines.
+    # Size refinement needs several levels after clearing the wire.
+    panel = _graph(lambda u, v: 1 - (u-.31)**2 - (v-.43)**2, 0, 1, 0, 1)
+    panel.sample_uv = np.array([[0, 0], [1, 0], [1, .25], [.25, 1], [0, 1]])
+    face = SU.trim_panel(panel, np.array([[0, 1, 2], [0, 2, 3], [0, 3, 4]]))
+    size = C.part_size(face)
+    expected = C.face_metrics(face, grid=36, size=size)
+    with patch.object(C, "_spline_boxes", wraps=C._spline_boxes) as boxes, \
+            patch.object(C, "_spline_inside", wraps=C._spline_inside) as grids, \
+            patch.object(C, "_classify_points", wraps=C._classify_points) as queries:
+        report = C.check(face, grid=12, refine_grid=36, detail=True)
+    assert report["size"] == size and report["faceMetrics"] == expected
+    boxes.assert_called_once()
+    assert [len(call.args[1]) for call in grids.call_args_list] == [12**2, 36**2]
+    assert len(queries.call_args_list) > 2
+    assert all(call.args[0] is queries.call_args_list[0].args[0] for call in queries.call_args_list)
+    # Even a cached five-edge wire needs a budget above ten endpoints.
+    cached = C._CombFace(face)
+    trim = C._trim_boxes(cached, 36**2)
+    assert trim is not None and C._trim_boxes(cached, 11) is trim
+    assert C._trim_boxes(cached, 10) is None
+
+
 def test_knot_trim_bounds_include_retained_interior_peaks_only():
     from OCP.Precision import Precision
 
@@ -1981,6 +2031,9 @@ def test_imported_spline_grid_uses_whole_trim_hulls():
     uv = np.column_stack([np.repeat(us, len(vs)), np.tile(vs, len(us))])
     expected = C._inside(face, uv)
     assert not expected.reshape(73, 73)[36, 60]
+    cached = C._CombFace(face)
+    assert C._trim_boxes(cached, len(uv)) is not None
+    assert C._trim_boxes(cached, len(uv), lines_only=True) is None
     with patch.object(C, "_inside", wraps=C._inside) as query:
         actual = C._spline_inside(face, uv, us, vs)
     assert len(query.call_args.args[1]) < len(uv)
@@ -2438,6 +2491,8 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_discarded_corner_cannot_change_stripe_scale_on_a_mixed_shell,
          test_oblique_trim_resolves_edge_and_interior_extrema, test_oblique_trim_keeps_a_peak_in_a_partly_cut_span,
          test_oblique_trim_keeps_a_stationary_knot_on_a_steep_graph, test_oblique_hole_excludes_the_stationary_point,
+         test_oblique_trim_moves_a_stationary_point_across_a_slanted_edge,
+         test_oblique_size_and_combs_share_the_wire_but_resample,
          test_knot_trim_bounds_include_retained_interior_peaks_only, test_knot_trim_excludes_a_hole_but_defers_a_bowed_rim,
          test_stripe_scale_uses_the_trimmed_panel, test_panel_box_resolves_interior_extrema_and_defers_trims,
          test_refined_shell_size_includes_extrema_in_both_local_frames,
