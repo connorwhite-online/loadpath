@@ -443,3 +443,16 @@ Outcomes, on the binary no-filter read, as peak/limit-ratio g (limit 16.35 MPa; 
   overstates the finished shape; the fix is in the read, not the start.
 - Anything between, or a peak only on single-cell slivers: unclear, report and stop.
 No optimizer changes in this round.
+
+### Round 7 result (iMac, 2026-12-28): the gray start is NOT the cause; the voxel read of the finished hook is far above the tet read
+
+Binary STL (14687 solid cells, 1.2 mm grid), optimizer's stress terms, limit 16.35 MPa; tet peak 6.28 MPa (0.38 of limit, SF 2.57):
+- (a) binary, no filter: P-mean 7.6 x limit, peak 28.2 x limit (bond term) / 18.6 x (von Mises, 305 MPa) at (72.8, -0.6, 25.2), 15.2 mm from the
+  contact band, about 75 mm from the tet peak. 8066 of 73098 read nodes exceed the tet's peak 6.28 MPa (6224 with rho > 0.95).
+- (b) filter 3.9 mm, beta 4: P-mean 83.5, peak 272; (c) beta 32: P-mean 735, peak 2831 (filtering a 3 mm-feature part makes it far worse).
+- Thin spots: the top 4 peak nodes touch a 1-cell-thick spot (62 solid cells are 1 cell thick, 94 are 2); the next 8 sit at runs of 3 cells (3.6 mm).
+Against the preregistration: outcome 1 (feasible binary, gray start the cause) is refuted (g 28 vs <= 1). Outcome 2 (voxel read overstates the
+finished shape) fits: g >= 3 away from the contact band. Not shown: that the peak is within 15 mm of a tet-resolved feature (the tet gives only its
+peak place), and part of the peak sits on 1-cell spots, so voxel stair-step / thin-spot artefacts are the likely reason, untested.
+Consequence: on the hook the loop is asked to remove a voxel peak 18-28 x over limit that the tet check does not see, hence the added material.
+Next check (not run): voxelize the same STL at 0.6 mm; if the binary peak falls a lot with the finer grid it is a stair-step artefact.
