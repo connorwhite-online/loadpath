@@ -428,3 +428,18 @@ Confound: the optimizer reads the beta-4 eroded projection of the mapped gray fi
 dominant term is on thin gray material. So this does not yet show that the voxel reading misjudges the finished shape.
 Decisive next check (not run): voxelize the STL itself as a binary design on the 1.2 mm grid and read it with the same stress terms; if it reads
 near 1 x limit the gray start is the cause, if still far above the tet the voxel reading overstates at the hook's features.
+
+## Round 7 preregistration: binary STL read (2026-12-28, before running)
+
+Question: is the hook's huge iteration-1 stress reading (+85 over limit) caused by the gray, beta-4 start, or does the voxel read overstate
+stress on the finished shape itself?
+Run: voxelize `printed-hook-18p1.stl` (the search's shape, tet SF 2.57) as a binary density on the run's 1.2 mm grid (rho 0/1, cell centre
+inside the mesh), feed it through the same stress read as the optimizer (same limits, read radius, contact band, bond term), with no filter
+and with the run's filter radius at beta 4 and beta 32. Report the P-mean (kappa 1), the peak, its place, and the ratio to the tet peak.
+Outcomes, on the binary no-filter read, as peak/limit-ratio g (limit 16.35 MPa; tet reads about 0.38 of limit, SF 2.57):
+- g_peak <= 1.0 and P-mean <= 0.6: the finished shape is feasible in the optimizer's eyes; the gray start (filtered, beta 4) is the cause.
+  Root fix: start the loop from the thresholded shape (or sharpen the projection on a warm start) instead of beta 4.
+- g_peak >= 3 at the hook's features (away from the 3 mm contact band) with the peak within 15 mm of a tet-resolved feature: the voxel read
+  overstates the finished shape; the fix is in the read, not the start.
+- Anything between, or a peak only on single-cell slivers: unclear, report and stop.
+No optimizer changes in this round.
