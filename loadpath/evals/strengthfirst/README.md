@@ -629,3 +629,14 @@ and meetsGoal is then true for it (the preregistration expected only the 47.73 g
 which includes the layer-bond term and the study's own settling); the difference for this part was not traced.
 Consequence for round 12: with the direct reading the 61.66 g part retains 0.995 against the 32.28 g part's 0.937 (difference +0.058): by the preregistered rule (>= 0.10 buys, < 0.05 does not) that is "unclear", not "does not buy tolerance". The other four retentions are 0.937-0.959.
 Next: for the 61.66 g part, the governing case, term and place on the original and thinned reading, and the thinned SF at grid 0.2 / 0.25 / 0.3 mm and element size 1.0 / 0.75, to see whether 2.425 vs 2.545 is method or noise.
+
+### Round 13 results: timing, sweep, and a CORRECTION to round 12 (iMac, 2026-12-28)
+
+Time: the hook (erode 0.115, it300) with printTolerance true delivered the same 32.28 g part; the check took 69.9 s on a 1585.6 s run (+4.4%, bound 15%), so it is on by default where a tet reading and a sourced accuracy exist (b856b98), off with `goal.printTolerance: false`.
+Sweep (thinned SF at 0.15 mm per side; grid 0.20 / 0.25 mm x element size 1.5 / 1.0 / 0.75 mm):
+- 61.66 g part (original 2.54-2.65 across element sizes): thinned 2.468-2.577 over six readings; retention 0.965-1.001.
+- 32.28 g part (original 2.51-2.66): thinned 2.244-2.394 over six readings (always under 2.5); retention 0.842-0.954.
+- The layer bond governs every reading, original and thinned, so round 12's von Mises peak ratio between the two shapes (5.186/4.917 for the 61.66 g part) was not the safety factor. Reading-to-reading spread at fixed geometry is 2.5-6%.
+- A 0.30 mm grid broke the thinned surface (move/pitch = 0.5 put the marching-cubes level on the data values: negative volume, 10^5 bodies); fixed in b75f332 (nudged level, refusal of a surface that did not mesh, test).
+Correction: round 12's retention for the 61.66 g part (0.948) was a von Mises ratio; the safety-factor reading (bond) gives 0.965-1.001 against 0.842-0.954 for the 32.28 g part: a difference of 0.06-0.11 at matched element size, so the heavier default part does keep more of its safety factor, by a few points
+and by about as much as the reading's own spread. The other four rounds-12 retentions agree within 2% of the new reading (the bond happened to track the peak there). "The extra mass does not buy print tolerance" is withdrawn; "it buys a few points, at roughly double the mass, and still lands at the goal (2.47-2.58 vs 2.5) rather than above it" is what the numbers show.
