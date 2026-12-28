@@ -32,6 +32,10 @@ bicubic B-spline patches.
 The surface is a subdivision surface: the cage (`Cage.V`, `Cage.Q`) is the
 editable design, written alongside the STEP as an OBJ an agent or a SubD
 modeller can move and re-export.
+
+Batched crease stencils checked against mixed darts, chains and pinned
+corners, and against the previous STEP data on six closed cages made
+from the Carrera window samples.
 """
 from __future__ import annotations
 
@@ -185,6 +189,29 @@ def _sp():
     return sp
 
 
+def _replace_rows(A, replace, rows, cols, weights):
+    """Replace selected stencil rows in bulk, keeping the sorted column
+    order of the per-row edits so limit samples round the same way."""
+    sp = _sp()
+    smooth = sp.diags((~replace).astype(float)) @ A
+    out = smooth + sp.csr_matrix((weights, (rows, cols)), shape=A.shape)
+    out.sort_indices()
+    return out
+
+
+def _crease_vertices(cage, A, centre, side):
+    """A dart keeps its smooth row. Two sharp edges give a cubic crease
+    stencil and three or more pin the vertex. Visit each sharp edge once."""
+    sharp = cage.sharpness
+    replace = sharp >= 2
+    v = np.flatnonzero(replace)
+    edges = cage.E[cage.crease]
+    src, dst = edges.ravel(), edges[:, ::-1].ravel()
+    along = sharp[src] == 2
+    weights = np.r_[np.where(sharp[v] == 2, centre, 1.0), np.full(along.sum(), side)]
+    return _replace_rows(A, replace, np.r_[v, src[along]], np.r_[v, dst[along]], weights)
+
+
 def subdivision_matrix(cage):
     """Catmull-Clark: the new vertices (old vertices first, then one per
     edge, then one per face) as a sparse (n + e + m, n) matrix of the old,
@@ -210,20 +237,9 @@ def subdivision_matrix(cage):
         # edges follows the cubic B-spline of the crease (1/8, 6/8, 1/8), on
         # three or more (a corner) it stays put; each crease edge's two
         # halves are creases
-        Ae = Ae.tolil()
-        Av = Av.tolil()
-        for i in np.flatnonzero(cr):
-            Ae.rows[i], Ae.data[i] = sorted(E[i].tolist()), [0.5, 0.5]
-        sh = cage.sharpness
-        ce = E[cr]
-        for v in np.flatnonzero(sh >= 2):
-            if sh[v] == 2:
-                nb = np.r_[ce[ce[:, 0] == v, 1], ce[ce[:, 1] == v, 0]]
-                cols = sorted([int(v)] + nb.tolist())
-                Av.rows[v], Av.data[v] = cols, [0.75 if c == v else 0.125 for c in cols]
-            else:
-                Av.rows[v], Av.data[v] = [int(v)], [1.0]
-        Ae, Av = Ae.tocsr(), Av.tocsr()
+        rows = np.repeat(np.flatnonzero(cr), 2)
+        Ae = _replace_rows(Ae, cr, rows, E[cr].ravel(), np.full(len(rows), 0.5))
+        Av = _crease_vertices(cage, Av, 0.75, 0.125)
     S = sp.vstack([Av, Ae, Af]).tocsr()
     k = np.arange(4)
     vk = Q
@@ -260,17 +276,7 @@ def limit_matrix(cage):
     if cage.crease.any():
         # on a crease the limit is the crease curve's (a + 4 v + b) / 6; a
         # corner is where it stands
-        Lm = Lm.tolil()
-        sh = cage.sharpness
-        ce = E[cage.crease]
-        for v in np.flatnonzero(sh >= 2):
-            if sh[v] == 2:
-                nb = np.r_[ce[ce[:, 0] == v, 1], ce[ce[:, 1] == v, 0]]
-                cols = sorted([int(v)] + nb.tolist())
-                Lm.rows[v], Lm.data[v] = cols, [4.0 / 6.0 if c == v else 1.0 / 6.0 for c in cols]
-            else:
-                Lm.rows[v], Lm.data[v] = [int(v)], [1.0]
-        Lm = Lm.tocsr()
+        Lm = _crease_vertices(cage, Lm, 4.0 / 6.0, 1.0 / 6.0)
     return Lm
 
 

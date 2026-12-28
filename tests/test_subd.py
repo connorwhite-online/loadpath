@@ -371,6 +371,26 @@ def test_long_triangles_laid_out_on_even_resampling():
     assert seen[0] <= step and len(c.Q) > 300
 
 
+def test_crease_stencils_keep_darts_smooth_and_pin_only_junctions():
+    # One junction (0), three two-edge vertices (1, 4, 7) and three
+    # darts. Both neighbours of 7 precede it in the vertex numbering.
+    c = _torus_cage(nu=5, nv=4)
+    sharp = [[0, 1], [0, 3], [0, 4], [1, 2], [4, 7], [6, 7]]
+    creased = subd.Cage(c.V, c.Q, sharp=sharp)
+    basis = np.eye(c.n)
+    S = subd.subdivision_matrix(c)[0].toarray()
+    L = subd.limit_matrix(c).toarray()
+    S[0] = L[0] = basis[0]
+    for a, v, b in [(0, 1, 2), (0, 4, 7), (4, 7, 6)]:
+        S[v] = (basis[a] + 6 * basis[v] + basis[b]) / 8
+        L[v] = (basis[a] + 4 * basis[v] + basis[b]) / 6
+    for e in np.flatnonzero(creased.crease):
+        S[c.n + e] = basis[c.E[e]].mean(axis=0)
+    for matrix, expected in [(subd.subdivision_matrix(creased)[0], S), (subd.limit_matrix(creased), L)]:
+        assert matrix.has_canonical_format
+        np.testing.assert_array_equal(matrix.toarray(), expected)
+
+
 def test_creased_cube_cage_is_the_cube():
     # every edge of a cube cage a crease: the limit surface is the cube
     V = np.array([[x, y, z] for x in (0, 1) for y in (0, 1) for z in (0, 1)], float)
