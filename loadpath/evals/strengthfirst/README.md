@@ -563,3 +563,11 @@ Bracket, hook replicate (px 0.85) and upper arm at 0.115 follow (round 11b).
 
 Delivered 28.16 g (erode 0.15: 29.6 g, scatter about 2.7 g): -4.9%, inside the preregistered +-5% by 0.04 g and well inside the scatter, so a tie. Run SF 2.72 (margin 1.089), 1 body,
 minMember 2.8 mm, 1283 s, 5 trials, stopped at the 2% volume floor ("preserved interfaces set the mass"). The bracket's gain over the stiffness search survives; erode 0.115 does not hurt it.
+
+### Round 11b result 2, hook replicate at erode 0.115, element size x0.85 (pitch 1.02) (iMac, 2026-12-28)
+
+Delivered 47.73 g, run SF 3.44 vs target 2.5 (margin 1.375), 1 body, minMember 2.995, 3130 s, ONE trial: the first trial converged at iteration 100, passed with a wide margin and the loop made no second trial
+(why not looked at; the loop's stop rules are `_CONSTRAINED_DONE` 1.12 and the t ratio, which do not obviously fit SF 3.4 vs 2.5, to be checked).
+Prediction 30-40 g failed (above the 45 g line): the 32.3 g result is not replicated as such. The hook at erode 0.115 is 32.3 and 47.7 g (spread 48%, element-size noise included); at erode 0.15: 53.1 (it120), 61.7 g (it300);
+at erode 0: 32.6 g. Both runs at 0.115 are lighter than the 0.15 runs, but with two runs and this spread the size of the gain (47% in one pair, 23% in the other) is not established; the stiffness search is 32.4 g.
+The 47.7 g part delivers SF 3.44, so on equal safety factor it is not as far from the 32.3 g part (SF 2.51) as the masses suggest, but equal-SF comparison was not preregistered here.
