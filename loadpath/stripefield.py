@@ -29,6 +29,8 @@ Checked perimeter span probes on a narrow cubic ridge and against
 Open Cascade derivatives on the six reopened Carrera panels.
 Checked local perimeter refinement against full subdivisions on a
 cubic, singular light directions and six reopened Carrera panels.
+Compared batched edge subdivisions with individual windows on
+nonuniform grids, including gaps only a few floats wide.
 Checked competing perimeter maxima on a tilted parabola and sparse
 scans against full subdivisions of the same panels. Compared perimeter
 rankings with explicit walks on tied and masked rings and Open Cascade
@@ -996,8 +998,6 @@ class Field:
         return rows
 
     def _refine_boundary(self, jets, axes, rows, rim, factor, sides, corners, check):
-        from .surfaceedit import _span_grid
-
         # Record both incident edges of a winning corner before updating
         # either one. A light with no defined boundary phase has no winner.
         edges = {}
@@ -1015,16 +1015,17 @@ class Field:
             # then slice by UV after filtering to keep each search independent.
             grid = axes[1-axis]
             centres = sorted(groups)
-            windows = [grid[max(0, i-1):i+2] for i in grid.searchsorted(centres)]
-            sites = np.setdiff1d(np.concatenate([_span_grid(w, factor) for w in windows]), grid)
+            sites, bounds = _boundary_windows(grid, centres, factor)
             if not len(sites):
                 continue
             fixed = np.array([end])
             x, y = (fixed, sites) if axis == 0 else (sites, fixed)
-            t, frame, uv, _ = self._probe_frames(jets(x, y), _grid_uv(x, y), check, sides, corners)
-            for w, centre in zip(windows, centres):
+            t, frame, uv, _ = self._probe_frames(
+                jets(x, y), _grid_uv(x, y), check, sides, corners, packed_frame=len(self.across) > 1)
+            windows = uv[:, 1-axis].searchsorted(bounds)
+            for window, centre in zip(windows, centres):
                 lights = groups[centre]
-                part = slice(*uv[:, 1-axis].searchsorted(w[[0, -1]]))
+                part = slice(*window)
                 peaks = self._inspect(t[part], tuple(a[part] for a in frame), uv=uv[part], lights=lights)
                 for i, (peak, point, count) in zip(lights, peaks):
                     rows[i]["boundarySamples"] += count
@@ -1202,6 +1203,24 @@ class Field:
         # Filtering can change the layout. Let tensor check the surviving rows.
         t, _, frame = fairfit._Exact.tensor(d, frame=True, packed_frame=packed_frame)
         return t, frame, uv, regular
+
+
+def _boundary_windows(grid, centres, factor):
+    """Subdivide each selected edge gap once and keep each peak's UV bounds."""
+    from .surfaceedit import _span_rows
+
+    ids = grid.searchsorted(centres)
+    left, right = np.maximum(ids-1, 0), np.minimum(ids+1, len(grid)-1)
+    # At a corner both indices select the same gap. Neighbouring
+    # winners can also request a common gap from opposite ends.
+    gaps = np.union1d(left, right-1)
+    ends = grid[gaps+1]
+    rows = _span_rows(grid[gaps], ends, factor)
+    # Rows are ordered and disjoint. After rounding, exclude repeated
+    # values and either endpoint without scanning the entire edge.
+    inside = rows[:, 1:]
+    sites = inside[(inside > rows[:, :-1]) & (inside < ends[:, None])]
+    return sites, grid[np.column_stack((left, right))]
 
 
 def _gap_indices(power, limit):

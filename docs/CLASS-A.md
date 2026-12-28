@@ -4862,6 +4862,16 @@ points fixed. The worst shortfall there was 10.95% with uniform
 subdivision and 0.062% with the span probes. Neither search bounds
 the true peak.
 
+Local refinement subdivides each selected gap once per edge, even
+when different lights select opposite ends. The lights share curvature
+frames but keep their own windows and phase masks. In the 180-light
+span scan above, the six faces needed 313 distinct gap subdivisions
+across 23 edges, down from 502 subdivisions across 257 peak windows.
+All 1,080 reports matched `3d71bc34`. Median warm CPU time per face
+fell from 7.66 to 6.31 ms over 24 alternating pairs per face on one
+logical CPU. With the same local refinement at `n=17` and no extra
+span probes, time fell from 5.90 to 5.12 ms.
+
 For a native spline, pass `span_samples=12` to probe every nonempty
 knot cell independently of the winning centre. This adds up to 12 × 12
 Chebyshev nodes per cell, concentrated near the knots. The lights share

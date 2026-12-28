@@ -153,9 +153,14 @@ def _edge_jets(patch, side, t):
     return {name: _edge_partial(patch, side, t, du, dv) for name, du, dv in _JETS}
 
 
+def _span_rows(left, right, per_span):
+    """One row per parameter interval, including only the left endpoint."""
+    return np.linspace(left, right, per_span, endpoint=False, axis=1)
+
+
 def _span_grid(breaks, per_span):
     """Sample every span, including narrow ones between repeated knots."""
-    t = np.linspace(breaks[:-1], breaks[1:], per_span, endpoint=False, axis=1)
+    t = _span_rows(breaks[:-1], breaks[1:], per_span)
     return np.r_[t.ravel(), breaks[-1]]
 
 

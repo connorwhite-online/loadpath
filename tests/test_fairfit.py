@@ -4728,6 +4728,31 @@ def test_stripe_metrics_rank_tied_perimeter_peaks_across_masked_lights():
             assert points == uv[order[:limit]].tolist()
 
 
+def test_stripe_metrics_batch_perimeter_gaps_without_repeating_rounded_sites():
+    from unittest.mock import patch
+    from loadpath import stripefield, surfaceedit
+
+    # Adjacent winners share a gap. Leave two gaps untouched and include
+    # both corners. Only two floats lie strictly inside the gap at .5.
+    grid = np.array([0., .0625, .4, .5, .5 + 3*np.spacing(.5), .6, .8, .9, 1.])
+    winners = [0, 1, 3, 4, 8]
+    gaps = np.array([0, 1, 2, 3, 4, 7])
+    for factor in (2, 3, 11):
+        with patch.object(surfaceedit, "_span_rows", wraps=surfaceedit._span_rows) as sample:
+            sites, bounds = stripefield._boundary_windows(grid, grid[winners], factor)
+        sample.assert_called_once()
+        np.testing.assert_array_equal(sample.call_args.args[0], grid[gaps])
+        np.testing.assert_array_equal(sample.call_args.args[1], grid[gaps+1])
+        # Each light still sees just its own two gaps or one at a corner.
+        expected = []
+        for i, (lo, hi) in zip(winners, bounds):
+            window = grid[max(0, i-1):i+2]
+            own = np.setdiff1d(surfaceedit._span_grid(window, factor), grid)
+            np.testing.assert_array_equal(sites[(sites > lo) & (sites < hi)], own)
+            expected.extend(own)
+        np.testing.assert_array_equal(sites, np.unique(expected))
+
+
 def test_stripe_metrics_share_local_edge_sites_with_per_light_masks():
     from unittest.mock import patch
     from loadpath import stripefield, surfacing
@@ -4741,6 +4766,8 @@ def test_stripe_metrics_share_local_edge_sites_with_per_light_masks():
     with patch.object(ff._Exact, "tensor", wraps=ff._Exact.tensor) as frames:
         rows = stripefield.Field(angles=angles).metrics(s, **opts)
     assert sum(len(call.args[0]) for call in frames.call_args_list) == 4 + 12 + 3
+    # The two edge batches after the centre and perimeter share frames.
+    assert all(call.kwargs["packed_frame"] for call in frames.call_args_list[2:])
     assert [r["boundarySamples"] for r in rows] == [14, 13, 14, 13]
     assert rows == [stripefield.metrics(s, angle=a, **opts) for a in angles]
     # At n=4 the masked column lies on the initial perimeter. Keep the
@@ -7504,6 +7531,7 @@ if __name__ == "__main__":
               test_stripe_metrics_follow_both_gaps_at_a_perimeter_peak,
               test_stripe_metrics_refine_competing_perimeter_maxima,
               test_stripe_metrics_rank_tied_perimeter_peaks_across_masked_lights,
+              test_stripe_metrics_batch_perimeter_gaps_without_repeating_rounded_sites,
               test_stripe_metrics_share_local_edge_sites_with_per_light_masks,
               test_stripe_metrics_refine_a_local_peak_without_reweighting_the_field,
               test_stripe_metrics_refine_competing_interior_maxima,
