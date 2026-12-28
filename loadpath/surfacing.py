@@ -804,11 +804,14 @@ def _grid_quotient_kernel():
     from .raster import njit
 
     @njit(error_model="numpy", cache=True)
-    def quotient(data):
-        """Dehomogenize a complete third-order jet, retaining the final weight channel."""
+    def quotient(data, out=None):
+        """Dehomogenize a complete third-order jet in place or into separate XYZ arrays."""
         # Each grid stores one derivative of (W P, W), channels first.
         # Preserve the general Leibniz subtraction order for nearly cancelling terms.
         P, V, VV, VVV, U, UV, UVV, UU, UUV, UUU = data
+        # Inspection keeps the inputs for NumPy's diagnostics if a result
+        # is non-finite. In-place grid evaluation leaves the weights intact.
+        dst, dv, dvv, dvvv, du, duv, duvv, duu, duuv, duuu = data if out is None else out
         for c in range(P.shape[0]-1):
             for k in range(P.shape[1]):
                 w, wu, wv = P[-1, k], U[-1, k], V[-1, k]
@@ -819,12 +822,12 @@ def _grid_quotient_kernel():
                 u = (U[c, k] - p*wu) / w
                 uv = (UV[c, k] - u*wv - v*wu - p*wuv) / w
                 uu = (UU[c, k] - u*(2*wu) - p*wuu) / w
-                P[c, k], V[c, k], VV[c, k] = p, v, vv
-                U[c, k], UV[c, k], UU[c, k] = u, uv, uu
-                VVV[c, k] = (VVV[c, k] - vv*(3*wv) - v*(3*wvv) - p*VVV[-1, k]) / w
-                UVV[c, k] = (UVV[c, k] - uv*(2*wv) - u*wvv - vv*wu - v*(2*wuv) - p*UVV[-1, k]) / w
-                UUV[c, k] = (UUV[c, k] - uu*wv - uv*(2*wu) - u*(2*wuv) - v*wuu - p*UUV[-1, k]) / w
-                UUU[c, k] = (UUU[c, k] - uu*(3*wu) - u*(3*wuu) - p*UUU[-1, k]) / w
+                dst[c, k], dv[c, k], dvv[c, k] = p, v, vv
+                du[c, k], duv[c, k], duu[c, k] = u, uv, uu
+                dvvv[c, k] = (VVV[c, k] - vv*(3*wv) - v*(3*wvv) - p*VVV[-1, k]) / w
+                duvv[c, k] = (UVV[c, k] - uv*(2*wv) - u*wvv - vv*wu - v*(2*wuv) - p*UVV[-1, k]) / w
+                duuv[c, k] = (UUV[c, k] - uu*wv - uv*(2*wu) - u*(2*wuv) - v*wuu - p*UUV[-1, k]) / w
+                duuu[c, k] = (UUU[c, k] - uu*(3*wu) - u*(3*wuu) - p*UUU[-1, k]) / w
 
     # Use the vectorized recurrence when compilation is unavailable or disabled.
     return quotient if hasattr(quotient, "py_func") else None

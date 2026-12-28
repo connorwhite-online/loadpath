@@ -2367,6 +2367,52 @@ def test_paired_rows_survive_pole_changes_but_not_changes_of_site_or_side():
             trial._replace_polynomial_poles(bad)
 
 
+def test_rational_quotient_matches_numpy_on_paired_sites_and_grids():
+    from unittest.mock import Mock, patch
+
+    rng = np.random.default_rng(147)
+    knots = np.r_[[0.]*4, [.5]*3, [1.]*4]
+    poles = rng.normal(size=(7, 4, 3)) + [1e6, -2e6, 3e6]
+    surface = SU.Surface(poles, 3, 2, uknots=knots, weights=rng.uniform(.25, 2., (7, 4)))
+    ev = C._BSplineFace.from_surface(surface)
+    uv = np.array([[0., .4], [.5, .3], [.5, .3], [1., .8]])
+    left = np.zeros_like(uv, dtype=bool)
+    left[1, 0] = True
+
+    def evaluate():
+        return ev.derivs(uv, left), ev.grid_derivs(uv[:, 0], uv[:3, 1])
+
+    with patch.object(SU, "_grid_quotient_kernel", return_value=None):
+        reference = evaluate()
+    kernel = SU._grid_quotient_kernel()
+    compiled = Mock(wraps=kernel)
+    with patch.object(SU, "_grid_quotient_kernel", return_value=compiled if kernel else None):
+        actual = evaluate()
+        with np.errstate(under="raise"):
+            ev.derivs(uv, left)
+        ev.derivs(uv, left, order=2)
+        assert compiled.call_count == (2 if kernel else 0)
+    for expected, got in zip(reference, actual):
+        for key in C._DERIV:
+            assert got[key].flags.c_contiguous
+            assert got[key].tobytes() == expected[key].tobytes()
+
+
+def test_zero_extrapolated_weight_keeps_numpy_diagnostics():
+    import warnings
+
+    # W = 1 + u outside the bilinear chart, so the quotient has a pole at -1.
+    s = SU.Surface(np.arange(12).reshape(2, 2, 3), 1, 1, weights=[[1., 1.], [2., 2.]])
+    ev = C._BSplineFace.from_surface(s)
+    uv = np.array([[-1., .5]])
+    with warnings.catch_warnings(record=True) as caught, np.errstate(divide="warn", invalid="ignore"):
+        warnings.simplefilter("always", RuntimeWarning)
+        assert np.isneginf(ev.derivs(uv)[0, 0]).all()
+    assert any("divide by zero" in str(w.message) for w in caught)
+    with np.errstate(divide="raise"), np.testing.assert_raises(FloatingPointError):
+        ev.derivs(uv)
+
+
 def test_paired_spline_derivatives_match_dense_at_knots_and_periodic_seams():
     from unittest.mock import patch
 
@@ -3496,6 +3542,8 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_dense_basis_rows_match_scipy_on_both_sides_and_outside_the_chart,
          test_grid_basis_reuse_respects_sides_orders_and_the_shared_byte_limit,
          test_paired_rows_survive_pole_changes_but_not_changes_of_site_or_side,
+         test_rational_quotient_matches_numpy_on_paired_sites_and_grids,
+         test_zero_extrapolated_weight_keeps_numpy_diagnostics,
          test_paired_spline_derivatives_match_dense_at_knots_and_periodic_seams,
          test_paired_spline_keeps_each_homogeneous_sum_in_pole_order,
          test_paired_curvature_rows_match_individual_contractions,

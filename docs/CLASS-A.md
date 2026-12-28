@@ -4929,6 +4929,34 @@ pairs). The full export took 55.7 vs 55.1 seconds in one warm run
 each, too close to claim a speedup. STEP data and all three zebra
 views matched. The open faces have no graded joins between them.
 
+### Third derivatives on rational faces
+
+Class A inspection uses the surface grid kernel to divide out the
+weights for all ten derivatives through order three. Paired samples
+and grids both write separate contiguous XYZ arrays. This keeps
+the homogeneous inputs available to repeat the calculation in NumPy
+if any result is non-finite. Lower orders, strict floating-point
+settings and runs without JIT keep the NumPy recurrence.
+
+Against `81cf3641`, split one cell from each of six Carrera windows
+into two rational faces, elevate to degree seven along the join and
+reopen the STEP. Grade each smooth pair and a copy with a 1.015-stripe
+curvature jump. Detailed A+ checks of those 12 joins took 795 vs 543 ms
+at 129 samples and grid 129, and 3.00 vs 2.03 s at 257 for both
+(median CPU time over 12 and six alternating warm pairs respectively,
+one logical CPU, STEP already loaded). A repeat without concurrent
+checks took 462 vs 333 ms and 1.90 vs 1.32 s. With the shared basis
+rows from `a521a84a`, the same batches took 446 vs 339 ms and 2.62 vs
+1.83 s. Reports matched apart from time. With an empty compiler cache
+the first hood check against `81cf3641` took 5.08 vs 5.85 s over four
+pairs. Default-density timings varied with processor load.
+
+All 96 over-limit edits in the wider 240-case STEP check still failed
+A. All 24 original joins and 360 joins after resegmentation retained
+A+. The two hood views matched at every pixel. Separately, the 163
+disjoint faces had unchanged reports and no shared edges to grade.
+On 800 analytic STEP joins all 48,268 sample sites and grades matched.
+
 ### Memory use in dense curvature reports
 
 On a regular polynomial spline, differentiating normal curvature

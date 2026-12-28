@@ -237,6 +237,8 @@ Paired bi-6 cap probes are checked against the general contraction and
 ray-refined views of six reopened Carrera test solids.
 The coordinate sums for curvature and its rate are checked against separate
 homogeneous components and the original sums on six reopened Carrera panels.
+The rational quotient through third order is checked against the NumPy
+recurrence on both sides of a knot and on degree-elevated Carrera STEP joins.
 Paired u contractions are checked against separate rows on rational and
 polynomial splines, and against the 163 reopened Carrera trims.
 Trimmed reflection grids are checked against paired probes across an
@@ -744,6 +746,22 @@ class _BSplineFace:
         if not self.rational:
             raw[0, 0] += self.origin
             return raw
+        if len(raw) == len(_DERIV):
+            from .surfacing import _grid_quotient_kernel
+
+            errors = np.geterr()
+            quotient = _grid_quotient_kernel()
+            if (quotient is not None and errors["under"] == "ignore"
+                    and set(errors.values()) <= {"warn", "ignore"}):
+                # The surface kernel takes channels first, V order varying
+                # fastest. Keep contiguous XYZ for the comb kernels and
+                # leave raw intact for NumPy diagnostics on overflow.
+                keys = sorted(raw)
+                out = {k: np.empty((len(row), 3)) for k, row in raw.items()}
+                quotient(tuple(raw[k].T for k in keys), tuple(out[k].T for k in keys))
+                if all(np.isfinite(row).all() for row in out.values()):
+                    out[0, 0] += self.origin
+                    return out
         from math import comb
         out = {}
         w = {k: raw[k][:, 3] for k in raw}
