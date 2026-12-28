@@ -80,6 +80,22 @@ and opposite lobes can cancel at the midpoint. Extra probes contribute
 to worst values. Only the uniform samples set the join centre and
 reference curvature for the comb. Maxima remain sampled estimates.
 
+On a split join, also probe just inside each end. The `n` equally
+spaced probes above divide a span into `n + 1` cells. In the cell
+next to the vertex, take the nearest first-kind Chebyshev node, a
+fraction `sin²(π/(4n))` of the cell width from the vertex. Keep this
+spacing even on well-sampled spans. With a linear edge parameter,
+a clamped quintic end basis retains 99.2% of its peak there, versus
+51% at the first of seven equally spaced probes. The vertex itself
+stays out of the grade.
+
+On a two-patch Carrera hood test, lifting one pole in the third row
+preserved tangency but introduced a curvature break. After STEP
+readback the nearest probe moved from 12.50 to 0.16 mm along the
+projected edge. The measured jump went from 0.769 to 1.488 stripes,
+above the one-stripe limit. At the default density each unedited
+Carrera join went from 35 to 37 sites. All 24 retained A+.
+
 When both faces are splines, also apply the rule to the intervals
 formed by the **combined** knot crossings, using the largest degree
 across both faces. Work in the shared edge parameter, since UV

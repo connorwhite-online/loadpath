@@ -454,6 +454,37 @@ def test_single_sample_near_a_knot_misses_the_tangent_peak():
     np.testing.assert_allclose(row["centre"], [.5, 0., 0.], atol=1e-12)
 
 
+def test_curvature_break_at_either_end_of_a_split_join():
+    import tempfile
+    from loadpath import step
+
+    # On the first .04 of the edge, z = y² (1-x/.04)^5 / 8.
+    # G1 is exact, but G2 drops from .25 to .25 (7/8)^5 by the
+    # first uniform span probe, hiding a jump of more than one stripe.
+    flat = SU.Surface([[[x, y, 0.] for y in (-1., 0.)] for x in (0., 1.)], 1, 1)
+    # The outermost node lies in the first eighth of the span.
+    inset = (1 + np.polynomial.chebyshev.chebpts1(7)[0]) / 2 / 8
+    for knot, end in [(.04, 0), (.96, -1)]:
+        knots = np.r_[np.zeros(6), knot, np.ones(6)]
+        xs = np.convolve(knots[1:-1], np.ones(5)/5, mode="valid")
+        poles = np.array([[[x, y, 0.] for y in (0., .5, 1.)] for x in xs])
+        poles[end, -1, 2] = 1/8
+        panel = SU.Surface(poles, 5, 2, uknots=knots)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "end.step")
+            SU.write_step(_shell([flat, panel]), path, full_precision=True)
+            shell = step.read_step(path)
+        # At 160 samples the end span already has six regular sites.
+        for samples in (12, 160):
+            report = C.check(shell, samples=samples, detail=True)
+            edge, = report["edges"]
+            assert edge["G1"] < 1e-10 and abs(edge["G2"] - .25*(1-inset)**5) < 1e-10
+            assert edge["stripeJump"] > 1 and report["counts"]["fail"]["kink"] == 1
+            assert report["class"] == "none" and edge["pointJump"] == [xs[end], 0., 0.]
+            row, = C.edge_metrics(shell, samples=samples)[0]
+            np.testing.assert_allclose(row["points"][:, 0], np.arange(1, samples+1)/(samples+1))
+
+
 def test_join_span_bounded_by_knots_on_opposite_faces():
     import tempfile
     from loadpath import step
@@ -2475,6 +2506,7 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_tangent_break_between_regular_samples, test_join_peak_at_a_knot_between_well_sampled_spans,
          test_tangent_peak_at_a_simple_knot_between_well_sampled_spans,
          test_single_sample_near_a_knot_misses_the_tangent_peak,
+         test_curvature_break_at_either_end_of_a_split_join,
          test_join_span_bounded_by_knots_on_opposite_faces,
          test_join_preserves_individual_span_probes_at_roundoff,
          test_tangent_peaks_either_side_of_an_unsampled_span_midpoint,

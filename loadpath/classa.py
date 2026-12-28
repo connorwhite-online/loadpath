@@ -151,9 +151,10 @@ A closed face's seam is checked on both pcurves, tested on a clamped
 tube with a tangent break after STEP export.
 Interior seam samples require a regular cross-section frame, checked on
 a STEP fold whose transverse parameter speed vanishes at the join.
-On B-spline faces we also probe internal span boundaries and sparsely
-sampled spans. Checked on a STEP curvature jump between well-sampled
-spans, a smooth quintic tangent peak and localized breaks on nonlinear
+On B-spline faces we also probe internal span boundaries, sparse spans
+and the ends of split joins. Checked on a STEP curvature jump between
+well-sampled spans, a smooth quintic tangent peak, terminal curvature
+breaks on edited Carrera joins and localized breaks on nonlinear
 pcurves, including a C4 bump hidden inside one continuity interval.
 Periodic span probes are checked on shifted seam crossings, a reopened
 quintic tube and trimmed periodic copies of the six Carrera windows.
@@ -1238,16 +1239,23 @@ def _interval_probes(bounds, degree, t):
     sparse = count <= degree
     # A peak can sit on a knot even when both adjacent spans have
     # enough interior samples. The caller merges coincident probes.
-    crossings = bounds[1:-1]
-    if not sparse.any():
-        return crossings
-    # One sample near a knot can miss the whole rise and fall of a basis
-    # function. Use at least degree + 1 interior sites, rounding up to an
-    # odd count to keep the midpoint.
-    steps = degree + 2 + degree % 2
-    w = np.arange(1, steps) / steps
-    interior = (1 - w) * left[sparse, None] + w * right[sparse, None]
-    return np.concatenate((crossings, interior.ravel()))
+    probes = [bounds[1:-1]]
+    # Use at least degree + 1 interior sites, rounding up to an odd
+    # count to keep the midpoint.
+    sites = degree + 1 + degree % 2
+    if sparse.any():
+        w = np.arange(1, sites + 1) / (sites + 1)
+        interior = (1 - w) * left[sparse, None] + w * right[sparse, None]
+        probes.append(interior.ravel())
+    if len(bounds) > 2:
+        # A clamped end basis can lose half its height before the first
+        # uniform span probe. Sample the gap from the vertex to that
+        # probe at its outermost first-kind Chebyshev node. Keep this
+        # spacing even when the span no longer counts as sparse.
+        inset = np.sin(np.pi / (4 * sites))**2 / (sites + 1)
+        probes.append([left[0] + inset * (right[0] - left[0]),
+                       right[-1] - inset * (right[-1] - left[-1])])
+    return np.concatenate(probes)
 
 
 def _edge_samples(topology, samples, ev):
@@ -1725,8 +1733,8 @@ def part_size(shape):
 
 
 def edge_metrics(shape, samples=12, size=None, *, seams=False):
-    """Per shared edge, worst over `samples` points plus internal span
-    boundaries and sparse-span probes on B-spline faces: {"edge" (index as
+    """Per shared edge, worst over `samples` points plus internal knots,
+    terminal and sparse span probes on B-spline faces: {"edge" (index as
     surfacequality.edge_continuity numbers them), "faces", "G0" (mm), "G1"
     (deg), "G2" (1/mm), "G2rel", "G2share", "G3" (1/mm^2), "stripeOffset"
     (deg, mirror), "stripeKink" (deg), "combKink" (deg), "point", "normal",
