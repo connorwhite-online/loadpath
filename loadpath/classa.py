@@ -173,6 +173,8 @@ Extended linear trims are checked on reversed STEP joins with known
 peak heights and diagonals.
 Wider rational crops are checked against independent pcurve derivative
 roots on refitted STEP ridges and reopened asymmetric Carrera trims.
+An affine bound on a clipped corner is checked on tilted rational
+planes with known extrema and against the reopened Carrera trim curves.
 Stripe directions from packed shape operators are checked against
 matrix products, a signed-zero limit and the reopened Carrera joins.
 A closed face's seam is checked on both pcurves, tested on a clamped
@@ -2108,7 +2110,7 @@ def _crop_rectangles(face, bounds):
 
 
 def _pcurve_extrema(curve, a, b):
-    """Enclose one polynomial trim and return attained interior UV sites.
+    """Return attained interior UV sites, a tight box and the UV poles.
 
     A STEP fit can oscillate between knots. Discard a span only if
     its whole control hull lies inside the box of attained points.
@@ -2140,7 +2142,7 @@ def _pcurve_extrema(curve, a, b):
         lower = np.minimum(lo, nets.min(axis=(0, 1)))
         upper = np.maximum(hi, nets.max(axis=(0, 1)))
         if np.all(lower >= np.nextafter(lo, -np.inf)) and np.all(upper <= np.nextafter(hi, np.inf)):
-            return points, (lower, upper)
+            return points, (lower, upper), poles
         if 2 * nets.nbytes > _BASIS_CACHE_MAX_ENTRY:
             break
         keep = ((nets < lo) | (nets > hi)).any(axis=(1, 2))
@@ -2150,7 +2152,7 @@ def _pcurve_extrema(curve, a, b):
 
 
 def _crop_rim(face, e, best, *, refine=False):
-    """Sample attained rim points and optionally enclose the entire wire."""
+    """Sample attained rim points and optionally retain the UV box and hull."""
     from OCP.BRep import BRep_Tool
     from OCP.BRepTools import BRepTools_WireExplorer
     from OCP.Geom2d import Geom2d_BSplineCurve
@@ -2163,8 +2165,10 @@ def _crop_rim(face, e, best, *, refine=False):
     # Midpoint and either a shared vertex or four UV extrema plus both ends.
     sites = (7 if refine else 2) * wire.NbChildren()
     if sites * max(e.A.shape[0], 4*e.A.shape[1]) * 8 > _BASIS_CACHE_MAX_ENTRY:
-        return best, None
+        return best, None, None
     starts, ends, uv, limits = [], [], [], []
+    polygons = []
+    count = 4 * wire.NbChildren()  # Include all four corners of each UV gap.
     it = BRepTools_WireExplorer(wire)
     while it.More():
         edge = it.Current()
@@ -2174,8 +2178,11 @@ def _crop_rim(face, e, best, *, refine=False):
         if refine and isinstance(curve, Geom2d_BSplineCurve) and curve.NbPoles() > 2:
             result = _pcurve_extrema(curve, a, b)
             if result is None:
-                return best, None
-            interior, hull = result
+                return best, None, None
+            interior, hull, poles = result
+            count += len(poles)
+            if count * 2 * 8 <= _BASIS_CACHE_MAX_ENTRY:
+                polygons.append(poles)
             uv.extend(interior)
             limits.extend(hull)
         if edge.Orientation() == TopAbs_REVERSED:
@@ -2195,7 +2202,8 @@ def _crop_rim(face, e, best, *, refine=False):
         uv.extend(start for i, start in enumerate(starts) if start == ends[i-1])
     xyz = _rim_points(e, np.asarray(uv))
     if not np.isfinite(xyz).all():
-        return best, None
+        return best, None, None
+    rim = None
     if refine:
         # At a UV gap the adjacent pcurves approach different limits.
         # Credit a signed height only if both sides reach it.
@@ -2204,7 +2212,47 @@ def _crop_rim(face, e, best, *, refine=False):
         corners = np.minimum(np.c_[-left, left], np.c_[-right, right])
         best = np.maximum(best, corners.max(axis=0))
         xyz = xyz[:-2*n]
-    return np.maximum(best, np.r_[-xyz.min(axis=0), xyz.max(axis=0)]), bounds
+        if count * 2 * 8 <= _BASIS_CACHE_MAX_ENTRY:
+            rim = starts, ends, polygons
+    return np.maximum(best, np.r_[-xyz.min(axis=0), xyz.max(axis=0)]), bounds, rim
+
+
+def _crop_corner_gaps(e, bounds, nets, best, gaps, rim):
+    """Tighten a signed height when only one outer corner can beat it."""
+    starts, ends, polygons = rim
+    a, b = np.asarray(starts), np.roll(ends, 1, axis=0)
+    # An affine function peaks on the boundary. Keep UV pairs on curved
+    # edges, but allow each gap to close anywhere in its endpoint box.
+    uv = np.vstack([a, b, np.c_[a[:, 0], b[:, 1]], np.c_[b[:, 0], a[:, 1]], *polygons])
+    u = np.unique(np.clip(e.tu, *bounds[:2]))
+    v = np.unique(np.clip(e.tv, *bounds[2:]))
+    nu, nv = len(u)-1, len(v)-1
+    weight = nets[3]
+    for axis in np.flatnonzero(gaps):
+        sign = -1 if axis < 3 else 1
+        excess = sign * nets[axis % 3] / weight - best[axis]
+        if not np.isfinite(excess).all() or np.count_nonzero(excess > 0) != 1:
+            continue
+        k, i, j = np.unravel_index(excess.argmax(), excess.shape)
+        ku, kv = divmod(k, nv)
+        if ku*e.p+i not in (0, nu*e.p) or kv*e.q+j not in (0, nv*e.q):
+            continue
+        # In local coordinates x,y directed into this span, divide
+        # homogeneous excess Q by (1-x)^p (1-y)^q. Only Q00 is positive.
+        # Drop all but the two adjacent terms and use x/(1-x) >= x
+        # to bound the result above by Q00 + p Q10 x + q Q01 y.
+        # The similarly scaled denominator is at least the corner weight.
+        us = u if i == 0 else u[::-1]
+        vs = v if j == 0 else v[::-1]
+        x = (uv[:, 0] - us[0]) / (us[1] - us[0])
+        y = (uv[:, 1] - vs[0]) / (vs[1] - vs[0])
+        a_u = 1 if i == 0 else i-1
+        a_v = 1 if j == 0 else j-1
+        du = e.p * excess[k, a_u, j] * weight[k, a_u, j] / weight[k, i, j]
+        dv = e.q * excess[k, i, a_v] * weight[k, i, a_v] / weight[k, i, j]
+        cap = excess[k, i, j] + np.max(du*x + dv*y)
+        if np.isfinite(cap):
+            gaps[axis] = min(gaps[axis], max(0., cap))
 
 
 def _rational_crop(face, e, bounds, rectangle, tol, extract):
@@ -2225,8 +2273,11 @@ def _rational_crop(face, e, bounds, rectangle, tol, extract):
         V = extract(e._Bv, rational=True, interval=box[2:])
         if U is None or V is None:
             return None
-        result = _rational_extrema(e, _span_nets(e, U, V), budget, upper=upper)
-        return None if result is _KERNEL_RECTANGLE else result[0]
+        nets = _span_nets(e, U, V)
+        result = _rational_extrema(e, nets, budget, upper=upper)
+        if result is _KERNEL_RECTANGLE:
+            return None
+        return (result[0], nets) if upper else result[0]
 
     budget = tol if inner == bounds else tol/2
     best = extrema(inner, budget)
@@ -2243,23 +2294,27 @@ def _rational_crop(face, e, bounds, rectangle, tol, extract):
             from OCP.TopAbs import TopAbs_OUT
             if _classifier(face).PerformInfinitePoint() != TopAbs_OUT:
                 return None
-            best, tight = _crop_rim(face, e, best, refine=True)
+            best, tight, rim = _crop_rim(face, e, best, refine=True)
             if tight is None or not (
                     bounds[0] <= tight[0] <= inner[0] < inner[1] <= tight[1] <= bounds[1]
                     and bounds[2] <= tight[2] <= inner[2] < inner[3] <= tight[3] <= bounds[3]):
                 return None
             bounds = tight
         # The three side lengths can grow by at most the combined signed gaps.
-        outer = extrema(bounds, budget, upper=True)
-        if outer is None:
+        result = extrema(bounds, budget, upper=True)
+        if result is None:
             return None
+        outer, nets = result
         gaps = np.maximum(outer - best, 0.)
         uncertainty = np.linalg.norm(gaps[:3] + gaps[3:])
+        if uncertainty > tol and wide and rim is not None:
+            _crop_corner_gaps(e, bounds, nets, best, gaps, rim)
+            uncertainty = np.linalg.norm(gaps[:3] + gaps[3:])
         if not uncertainty <= tol:
             return None
         # Within classifier roundoff keep the conservative inset test.
         if not wide and uncertainty > budget:
-            best, _ = _crop_rim(face, e, best)
+            best, _, _ = _crop_rim(face, e, best)
     return best, e.origin, True
 
 

@@ -1831,6 +1831,50 @@ def test_wide_rational_crop_bounds_a_peak_between_trim_knots():
             assert size == C._panel_size(face, [C._CombFace(face)])
 
 
+def test_rational_crop_bounds_a_clipped_corner_on_a_tilted_plane():
+    from OCP.Precision import Precision
+
+    # X = 2u/(1+u), Y = v. Along the bowed edge from c to d,
+    # X drops at least t/2 while Y only gains 2h t(1-t). Thus X+Y
+    # peaks at c, even though the UV box reaches another h/2 higher.
+    h = 2.**-16
+    a, b, c, d = (0., .25), (1., .25), (1., .625), (0., .625)
+    sides = [[a, b], [b, c], [c, (.5, .625+h), d], [d, a]]
+    tol = Precision.Confusion_s()
+    expected = np.linalg.norm(np.array([1., .375+h/2, 1.375]) + 2*tol)
+    for flip_u, flip_v in ((False, False), (True, False), (False, True), (True, True)):
+        def reflect(u, v):
+            return (1-u if flip_u else u, 1-v if flip_v else v)
+
+        x, y = reflect(*np.mgrid[0:1:2j, 0:1:2j])
+        z = -(x+y) if flip_u else x+y
+        s = SU.Surface(np.stack((x, y, z), -1), 1, 1, weights=1+x)
+        if flip_u or flip_v:
+            s = s.insert_knots(u=[.25, .75], v=[.5])
+        path = [[reflect(*pt) for pt in edge] for edge in sides]
+        if flip_u != flip_v:
+            path = [edge[::-1] for edge in reversed(path)]
+        face = _bezier_crop(s.geom, path)
+        size = C._panel_size(face)
+        assert size is not None and abs(size - expected) < tol
+        assert size == C._panel_size(face, [C._CombFace(face)])
+
+
+def test_rational_crop_keeps_a_second_peak_near_a_trimmed_corner():
+    # Z = 2v/(1+v) + (u-1/4)^2 (u-1) + hu/8. The outer box peaks
+    # at the upper right, but the retained edge is higher at u=1/4
+    # than at either end. Bounding the corner alone would miss it.
+    h = 2.**-16
+    a, b, c, d = (0., .25), (1., .25), (1., .625), (0., .625)
+    x, y = np.mgrid[0:1:4j, 0:1:2j]
+    z = y + np.array([-1., 2., -3., 0.])[:, None]/16 + h*x/8
+    s = SU.Surface(np.stack((x, y, z), -1), 3, 1, weights=1+y)
+    g = s.insert_knots(u=[.25]).geom
+    face = _bezier_crop(g, ([a, b], [b, c], [c, (.5, .625+h), d], [d, a]))
+    assert g.Value(.25, .625+3*h/8).Z() > g.Value(*c).Z()
+    assert C._panel_size(face) is None
+
+
 def test_rational_crop_hull_keeps_the_upper_bound_after_subdivision():
     from OCP.Precision import Precision
 
@@ -3403,6 +3447,8 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_sloping_rational_crop_keeps_the_stripe_failure_after_step,
          test_refitted_rational_crop_keeps_the_stripe_failure_after_step,
          test_wide_rational_crop_bounds_a_peak_between_trim_knots,
+         test_rational_crop_bounds_a_clipped_corner_on_a_tilted_plane,
+         test_rational_crop_keeps_a_second_peak_near_a_trimmed_corner,
          test_rational_crop_at_uv_tolerance_keeps_the_inset_test,
          test_rational_crop_hull_keeps_the_upper_bound_after_subdivision,
          test_rational_crop_encloses_the_diagonal_and_samples_the_curved_rim,

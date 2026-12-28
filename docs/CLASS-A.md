@@ -4736,6 +4736,45 @@ All eight pairs were faster. The median paired reduction was 37.7%.
 The 60 grade reports and four zebra renders on the original windows
 matched exactly.
 
+**A corner outside the trim.** The largest U and V can occur at
+different places on the rim. The outer rectangle combines them and
+can put its highest point outside the face. For a wide trim that
+fails the diagonal test, check each signed coordinate separately.
+Let `b` be the attained height and `Q = N − b W` the homogeneous
+excess for the signed coordinate `N/W`. Proceed only when exactly
+one Bézier coefficient of Q across all spans is positive and it is
+at an outer corner.
+
+Measure x and y from that corner into its span, scaled to [0,1].
+Divide both Q and W by the corner basis `(1−x)^p (1−y)^q`. The
+denominator is at least `W00`. Dropping nonpositive terms beyond
+the two nearest neighbours and using `x/(1−x) ≥ x` gives the bound
+
+    max(0, N/W − b) ≤ max(0, Q00 + p Q10 x + q Q01 y) / W00.
+
+The bound extends to the opposite edges by continuity. Other spans
+cannot exceed b. Maximize the affine expression over the whole
+trim boundary using paired UV poles, line endpoints and every corner
+of each gap box. This also bounds the interior, even if some boundary
+points are outside the corner span. Tighten only the corresponding
+signed gap and repeat the same diagonal test. Narrow cuts keep the
+classifier tolerance safeguards.
+
+Against `1aee3df8`, the 256 asymmetric Carrera trims above went from
+173 to 176 resolved before export and from 176 to 195 after STEP
+readback. Using the independent imported boundary search, diagonal
+errors over 1e-7 mm fell from 35 to 19. The 16 corrections were on
+the hood. The largest remaining error was still 1.31e-6 mm on a
+kernel fallback. Against the original design, misses rose from 45 to
+61 as the checker followed the refitted curves. The 48 transfer
+shifts over tolerance were unchanged. On the 1,056 synthetic trims,
+the number resolved rose from 454 to 547, all within tolerance.
+
+Median sizing time for the 256 reopened faces fell from 3.61 to
+2.75 s over eight alternating warm pairs on one CPU, excluding STEP
+loading. All eight improved, with a median paired reduction of 20.9%.
+The original windows' 60 grade reports and four zebra images matched.
+
 For oblique cuts, a coordinate can reach its extreme along a trim edge
 or inside a partly retained knot span. On clamped C1 polynomial panels
 of degree 3–5 with straight UV edges spanning the unit square in both
