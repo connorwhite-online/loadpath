@@ -2452,21 +2452,36 @@ angular bound. Subdivide until the peak interval meets the requested
 precision and every cell excludes zero length. Unresolved or singular
 cases raise an error. These are double-precision numerical bounds.
 
+An acute peak angle already seen on the face can rule out further
+subdivision. Centre a cone of that half-angle on each facet normal.
+For barycentric weights wi, the linear interpolant in quadratic
+Bernstein form gives each edge midpoint (Ni + Nj)/2 weight 2 wi wj.
+The edge contributes at most wi wj Qij/2 to the Taylor error, where
+Qij bounds the second directional derivative along the full UV edge.
+So a ball of radius Qij/4 at the midpoint suffices. By convexity the
+midpoint's clearance from the cone boundary is at least the mean of
+the two corner clearances, each ‖Ni‖ sin(peak − angle_i).
+If all three balls fit and the length check
+excludes zero, the whole triangle stays within the observed peak.
+Otherwise the original bound and subdivision rule still apply.
+
 On the disjoint, reselected Carrera run below with `--fair`, the 100,107
 triangle centres peaked at 9.99944°. Away from the centres, 97 of 163
 faces exceeded 10°. On `boot.008_0` triangle 39514 the angle rose from
-8.655° at the centre to 19.21791° at a corner. The overall upper bound
-was 19.21881°. Tightening the precision to 0.00001° reduced that upper
-bound to 19.217913°. All 1,902,033 fresh OpenCascade samples (16 random
-interiors and one point per edge per triangle) stayed within their
+8.655° at the centre to 19.21791° at a corner. At 0.001° precision the
+overall upper bound fell from 19.21881° to 19.21791° with the cone test.
+All 1,902,033 fresh OpenCascade samples (16 random interiors and
+one point per edge per triangle) stayed within their
 respective face bounds. A coarse mesh can account for some of this
 disagreement. The audit measures neither a join nor an A+ grade.
 
-The extra audit took 0.616, 0.726 and 0.982 CPU seconds at precisions
-of 0.01°, 0.001° and 0.00001° respectively for all 163 reopened faces.
-The centre comparison alone took 0.174 seconds. These are medians of
-six warm runs alternating the order on one logical CPU, excluding STEP
-import. The STEP data and three zebra views matched `cfbda82d` exactly.
+Against `05ab5d31`, the mean interval width at 0.001° fell from
+0.000595° to 0.0000104°. 161 intervals narrowed, none widened and
+all 163 witnesses matched. The audit alone took 0.523, 0.555 and
+0.551 CPU seconds at 0.01°, 0.001° and 0.00001°, down from 0.657,
+0.826 and 1.043 seconds. These are medians of six warm pairs alternating
+the order on one logical CPU, excluding STEP import. The STEP data and
+three zebra views were unchanged.
 
 ### Limiting error between vertices
 

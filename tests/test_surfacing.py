@@ -824,6 +824,32 @@ def test_triangle_peak_encloses_an_interior_maximum_and_ignores_unused_points():
         triangle_peak(face, xyz, triangles, uv, 0)
 
 
+def test_triangle_normal_peak_can_certify_a_corner_but_keeps_a_nearby_turn():
+    from loadpath.panelerror import triangle_normal_peak
+
+    u, v = np.meshgrid(np.linspace(0, 1, 4), [0., 1.], indexing="ij")
+    uv = np.array([[0., 0.], [1., 0.], [0., 1.]])
+    xyz = np.column_stack((uv, np.zeros(3)))
+
+    def check(poles):
+        z = np.broadcast_to(np.array(poles)[:, None], u.shape)
+        face = S.Surface(np.stack((u, v, z), axis=-1), 3, 1).face()
+        return triangle_normal_peak(face, xyz, [[0, 1, 2]], uv, .001)
+
+    # z' = u - u²/4. Both sloping edges fit the cone at u = 1.
+    peak = check([0., 0., 1/6, 5/12])
+    assert peak["samples"] == 3 and peak["uv"] == [1., 0.]
+    assert peak["lowerDeg"] == peak["upperDeg"]
+    np.testing.assert_allclose(peak["lowerDeg"], np.degrees(np.arctan(.75)), atol=1e-12, rtol=0)
+
+    # z' = 1/2 + u/8 - u²/2. The margin at u = 1 only covers part
+    # of the Taylor remainder. The real peak is at u = 1/8.
+    peak = check([0., 1/6, 17/48, 19/48])
+    exact = np.degrees(np.arctan(.5 + 1/128))
+    assert peak["samples"] > 3 and peak["lowerDeg"] > np.degrees(np.arctan(.5))
+    assert peak["lowerDeg"] <= exact <= peak["upperDeg"] <= peak["lowerDeg"] + .001
+
+
 def test_triangle_normal_peak_finds_a_slope_hidden_from_centres_and_edge_midpoints():
     from loadpath.panelerror import triangle_normal_peak
 

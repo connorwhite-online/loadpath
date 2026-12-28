@@ -25,6 +25,8 @@ First-maximum selection during corner and midpoint copies was checked
 against NumPy for scalar and XYZ deviations on the same inputs.
 Normal bounds on polynomial panels were checked against analytic slopes
 and independent OpenCascade derivatives on the reopened Carrera trims.
+The angular cone test was checked on a monotone cubic, a nearby slope
+maximum and the peak intervals and witnesses of those same trims.
 """
 import numpy as np
 from numba import config, njit
@@ -555,7 +557,7 @@ def _normal_second_bounds(ev, uv, triangles):
     return _box_maxima(bounds, *_triangle_boxes(u, v, uv, triangles))
 
 
-def _normal_enclosure(cells, source, curvature):
+def _normal_enclosure(cells, source, curvature, best):
     """Angles at the corners and a bound over each complete UV triangle."""
     n = cells[:, :, 2:]
     dot = (n * source[:, None]).sum(axis=2)
@@ -601,6 +603,18 @@ def _normal_enclosure(cells, source, curvature):
     upper[clear] = np.minimum(np.pi, angle[clear] + np.arcsin(radius[clear]/floor[clear]))
     if not np.isfinite(upper[clear]).all():
         raise ValueError("non-finite normal angle")
+
+    # Centre a cone of the largest attained angle on each facet normal.
+    # In the quadratic Bernstein basis (Ni+Nj)/2 has weight 2 wi wj,
+    # so a ball of radius Qij/4 covers that edge's Taylor term. In a
+    # convex cone the midpoint clearance is at least the mean of the
+    # endpoint clearances. If all three balls fit, N stays in the cone.
+    peak = max(best, angles.max())
+    if peak < np.pi/2:
+        active = np.flatnonzero(clear & (upper > peak))
+        margin = np.linalg.norm(n[active], axis=2) * np.sin(peak - angles[active])
+        fits = (margin + margin[:, [1, 2, 0]] >= q[active]/2).all(axis=1)
+        upper[active[fits & np.isfinite(margin).all(axis=1)]] = peak
     return angles, upper, q.argmax(axis=1)
 
 
@@ -644,7 +658,7 @@ def triangle_normal_peak(face, points, triangles, uv, precision_deg):
     samples = len(uv)
     best, retired = -1., 0.
     for _ in range(np.finfo(float).nmant):
-        angles, upper, edge = _normal_enclosure(cells, source[ids], curvature[ids])
+        angles, upper, edge = _normal_enclosure(cells, source[ids], curvature[ids], best)
         i, j = np.unravel_index(angles.argmax(), angles.shape)
         if angles[i, j] > best:
             best, owner, witness = angles[i, j], ids[i], cells[i, j, :2].copy()
