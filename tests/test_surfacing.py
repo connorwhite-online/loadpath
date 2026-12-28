@@ -896,6 +896,65 @@ def test_triangle_normal_area_clips_strictly_in_any_corner_order():
         _positive_fraction(np.array([[0., np.nan, 1.]]))
 
 
+def test_triangle_normal_area_uses_the_smallest_enclosing_circle():
+    from itertools import permutations
+    from loadpath.panelerror import _area_fractions
+
+    # Squared edge lengths in curvature-scaled UV. The first four
+    # circles span a diameter. For the acute isosceles triangle the
+    # altitude is sqrt(4.5), so the circumradius is 5/(2*sqrt(4.5)).
+    q = np.array([[0., 0., 0.], [0., 4., 4.], [1., 1., 3.],
+                  [1., 2., 3.], [2., 5., 5.], [3., 3., 3.]])
+    error = np.array([0., .5, 3/8, 3/8, 25/36, .5])
+    # Offsetting [-1, -1, 1] by e clips off a similar triangle
+    # with side ratio (1+e)/2. Scaling the entire field cancels.
+    hull = np.tile([-1., -1., 1.], (len(q), 1))
+    zero = np.zeros_like(q)
+    for order in permutations(range(3)):
+        for scale in (2.**-600, 1., 2.**600):
+            args = hull*scale, zero, zero, q[:, order]*scale, 1.
+            lo, hi = _area_fractions(*args)
+            np.testing.assert_allclose(lo, ((1-error)/2)**2)
+            np.testing.assert_allclose(hi, ((1+error)/2)**2)
+            with np.errstate(under="raise"):
+                np.testing.assert_array_equal((lo, hi), _area_fractions(*args))
+
+    q[0, 1] = np.nan
+    with np.testing.assert_raises_regex(ValueError, "non-finite"):
+        _area_fractions(hull, zero, zero, q, 1.)
+
+
+def test_triangle_normal_area_certifies_a_ruled_cubic_without_splitting():
+    from loadpath.panelerror import triangle_normal_peak
+
+    # z' = 2 + 4u(1-u). The corner clearance at 30° is sqrt(3) - 1/2,
+    # between the exact remainder 8/8 and the old uniform bound 8/6.
+    u, v = np.meshgrid(np.linspace(0, 1, 4), [0., 1.], indexing="ij")
+    z = 2*u + np.array([0., 0., 2/3, 2/3])[:, None]
+    face = S.Surface(np.stack((u, v, z), axis=-1), 3, 1).face()
+    uv = np.array([[0., 0.], [1., 0.], [0., 1.]])
+    xyz = np.column_stack((uv, np.zeros(3)))
+    result = triangle_normal_peak(face, xyz, [[0, 1, 2]], uv, .001, limit_deg=30., area_precision=.001)
+    row, = result["overLimit"]
+    assert row["lowerFraction"] == row["upperFraction"] == 1.
+    assert result["areaSamples"] == 0
+
+
+def test_triangle_normal_area_bisects_the_first_fastest_edge():
+    from loadpath.panelerror import _area_edges
+
+    cells = np.zeros((3, 3, 5))
+    cells[0, :, 2] = [0., 1., 3.]
+    cells[1, :, 3] = [0., 1., 0.]
+    q = np.array([[0., 0., 0.], [0., 0., 0.], [1., 2., 1.]])
+    rows = np.array([2, 0, 1])
+    # Curvature alone, the closing edge, and a tie between edges 0 and 1.
+    np.testing.assert_array_equal(_area_edges(cells, rows, q), [1, 2, 0])
+    cells[0, 0, 4] = 1e155
+    with np.errstate(over="raise"), np.testing.assert_raises(FloatingPointError):
+        _area_edges(cells, rows, q)
+
+
 def test_triangle_normal_area_sparse_bounds_match_full_nonuniform_spans():
     from loadpath import classa, panelerror
 

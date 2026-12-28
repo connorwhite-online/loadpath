@@ -36,7 +36,10 @@ reopened Carrera faces.
 Transverse projections and clipped fractions were compared with NumPy
 throughout area refinement on those faces. Checked grouped refinement
 against separate facet audits on six reopened Carrera panels and the
-analytic area outside a circle on a bilinear saddle.
+analytic area outside a circle on a bilinear saddle. Checked the sharper
+area remainder on acute, obtuse and collapsed triangles. Compared
+compiled clipping and edge choices with NumPy and the resulting area
+intervals with OpenCascade derivatives on the same six panels.
 """
 import numpy as np
 from numba import config, njit
@@ -753,39 +756,89 @@ def _bisect_normals(cells, rows, edge, normals):
     return children
 
 
+@njit(inline="always")
+def _ordered3(a, b, c):
+    if a > b:
+        a, b = b, a
+    if b > c:
+        b, c = c, b
+    if a > b:
+        a, b = b, a
+    return a, b, c
+
+
+@njit(inline="always")
+def _clip_fraction(a, b, c):
+    """Clip a single affine field, returning NaN to request a NumPy replay."""
+    if not (np.isfinite(a) and np.isfinite(b) and np.isfinite(c)):
+        return np.nan
+    a, b, c = _ordered3(a, b, c)
+    if c <= 0:
+        return 0.
+    if a >= 0:
+        return 1.
+    if not np.isfinite(c-a):
+        return np.nan
+    if b <= 0:
+        return (c/(c-a)) * (c/(c-b))
+    return 1 - (a/(a-b)) * (a/(a-c))
+
+
 @njit(cache=True, boundscheck=True)
-def _clip_corners(values, fraction):
-    """Clip one affine field at a time without allocating masks or sorted rows."""
-    for i in range(len(values)):
-        a, b, c = values[i]
-        if not (np.isfinite(a) and np.isfinite(b) and np.isfinite(c)):
+def _fill_area_fractions(hull, transverse, projection, q, cosine, lo, hi):
+    """Bound and clip both fields together without gathering arrays of corners."""
+    low, high = np.empty(3), np.empty(3)
+    for i in range(len(q)):
+        x, y, z = _ordered3(q[i, 0], q[i, 1], q[i, 2])
+        if not (np.isfinite(x) and np.isfinite(y) and np.isfinite(z)):
             return False
-        if a > b:
-            a, b = b, a
-        if b > c:
-            b, c = c, b
-        if a > b:
-            a, b = b, a
-        if c <= 0:
-            fraction[i] = 0.
-        elif a >= 0:
-            fraction[i] = 1.
-        elif not np.isfinite(c-a):
+        t = x - (z-y)
+        radius = z/8 if t <= 0 else z/(8 - 2*(t/x)*(t/y))
+        for j in range(3):
+            h = hull[i, j]
+            plane = h + cosine * (projection[i, j] - transverse[i, j])
+            if not (np.isfinite(h) and np.isfinite(plane)):
+                return False
+            low[j] = min(h, plane) - radius
+            high[j] = max(h, plane) + radius
+        lo[i] = _clip_fraction(low[0], low[1], low[2])
+        hi[i] = _clip_fraction(high[0], high[1], high[2])
+        if not (np.isfinite(lo[i]) and np.isfinite(hi[i])):
             return False
-        elif b <= 0:
-            fraction[i] = (c/(c-a)) * (c/(c-b))
-        else:
-            fraction[i] = 1 - (a/(a-b)) * (a/(a-c))
     return True
+
+
+def _area_fractions(hull, transverse, projection, q, cosine):
+    """Clip using the sharp uniform Taylor remainder for these three edges.
+
+    After scaling UV by the square roots of the two curvature bounds,
+    q holds the squared edge lengths. The Taylor sum in _normal_enclosure
+    is half the weighted variance of these three vertices, so it is at
+    most half the squared radius of their smallest enclosing circle.
+    For sorted lengths squared x <= y <= z, a diameter suffices if
+    x+y <= z. Otherwise use the circumcircle and the cosine rule at the
+    largest angle. Both ratios below are at most one, even on thin cells.
+    """
+    if not config.DISABLE_JIT and np.geterr()["under"] == "ignore":
+        lo, hi = np.empty((2, len(q)))
+        if _fill_area_fractions(hull, transverse, projection, q, cosine, lo, hi):
+            return lo, hi
+
+    # Replay exceptional arithmetic under NumPy's error policy.
+    x, y, z = np.sort(q, axis=1).T
+    t = x - (z-y)
+    radius = z/8
+    acute = t > 0
+    u = t[acute]
+    radius[acute] = z[acute]/(8 - 2*(u/x[acute])*(u/y[acute]))
+    plane = hull + cosine * (projection - transverse)
+    lo = _positive_fraction(np.minimum(hull, plane) - radius[:, None])
+    hi = _positive_fraction(np.maximum(hull, plane) + radius[:, None])
+    return lo, hi
 
 
 def _positive_fraction(values):
     """Fraction of a triangle where an affine function is strictly positive."""
-    if not config.DISABLE_JIT and np.geterr()["under"] == "ignore":
-        fraction = np.empty(len(values))
-        if _clip_corners(values, fraction):
-            return fraction
-
     if not np.isfinite(values).all():
         raise ValueError("non-finite normal area bound")
     a, b, c = np.sort(values, axis=1).T
@@ -798,6 +851,36 @@ def _positive_fraction(values):
     i = cut & (b > 0)
     fraction[i] = 1 - (a[i]/(a[i]-b[i])) * (a[i]/(a[i]-c[i]))
     return fraction
+
+
+@njit(cache=True, boundscheck=True)
+def _fill_area_edges(cells, rows, q, edge):
+    """Select the first maximum without materializing three normal differences per cell."""
+    for i, row in enumerate(rows):
+        best = -1.
+        for j in range(3):
+            k = (j + 1) % 3
+            x = cells[row, j, 2] - cells[row, k, 2]
+            y = cells[row, j, 3] - cells[row, k, 3]
+            z = cells[row, j, 4] - cells[row, k, 4]
+            bound = np.sqrt(x*x + y*y + z*z) + q[row, j]/2
+            if not np.isfinite(bound):
+                return False
+            if bound > best:
+                best, edge[i] = bound, j
+    return True
+
+
+def _area_edges(cells, rows, q):
+    # Bound the speed along each edge by its secant plus Q/2.
+    # Even an affine normal field (Q = 0) can cross a circular cone.
+    if not config.DISABLE_JIT and np.geterr()["under"] == "ignore":
+        edge = np.empty(len(rows), dtype=np.intp)
+        if _fill_area_edges(cells, rows, q, edge):
+            return edge
+    n = cells[rows, :, 2:]
+    delta = n - n[:, [1, 2, 0]]
+    return (np.linalg.norm(delta, axis=2) + q[rows]/2).argmax(axis=1)
 
 
 def _area_candidates(entries, vertices, faces, curvature, limit_deg):
@@ -839,12 +922,7 @@ def _normal_area(cells, source, curvature, normals, limit, precision):
         dot, transverse, projection, q = _normal_terms(cells, source[ids], curvature[ids], transverse=True)
         # Subtract angles first to preserve equality at the limit.
         hull = np.hypot(transverse, dot) * np.sin(np.arctan2(transverse, dot) - limit)
-        plane = hull + cosine * (projection - transverse)
-        # Same Taylor ball as in _normal_enclosure. The peak pass has
-        # already excluded zero normals everywhere on the triangle.
-        radius = q.max(axis=1, keepdims=True)/6
-        lo = _positive_fraction(np.minimum(hull, plane) - radius)
-        hi = _positive_fraction(np.maximum(hull, plane) + radius)
+        lo, hi = _area_fractions(hull, transverse, projection, q, cosine)
 
         # Every bisection halves source area. Refine only cells that
         # contribute uncertainty to an unfinished original triangle.
@@ -876,11 +954,7 @@ def _normal_area(cells, source, curvature, normals, limit, precision):
             pending.append(later)
             lower[later] = upper[later] = 0.
             rows = rows[owners < stop]
-        # Bound the speed along each edge by its secant plus Q/2.
-        # Even an affine normal field (Q = 0) can cross a circular cone.
-        n = cells[rows, :, 2:]
-        delta = n - n[:, [1, 2, 0]]
-        edge = (np.linalg.norm(delta, axis=2) + q[rows]/2).argmax(axis=1)
+        edge = _area_edges(cells, rows, q)
         cells = _bisect_normals(cells, rows, edge, normals)
         ids = np.tile(ids[rows], 2)
         samples += len(rows)

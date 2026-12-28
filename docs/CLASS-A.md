@@ -2612,6 +2612,21 @@ triangle against each affine bound and bisect until the two areas agree
 to the requested precision. All active descendants of a source triangle
 contribute to the same interval, so they must be checked together.
 
+For area clipping, scale U and V by the square roots of the two
+second derivative bounds on N. The three Qij are then squared edge
+lengths. The Taylor sum above is half the weighted variance of the
+scaled vertices. About any centre, that variance is the mean squared
+distance to the centre minus the squared distance of the barycentre
+to it. Hence half the squared radius of the smallest enclosing circle
+bounds the error everywhere. The bound is sharp for the Taylor sum
+since the centre is a convex combination of vertices on the circle.
+
+Sort the squared lengths as x ≤ y ≤ z. If x + y ≤ z the longest
+edge is a diameter, giving z/8 even for a collapsed triangle. Otherwise
+the circumcircle gives z/(8 − 2(t/x)(t/y)) by the cosine rule, with
+t = x − (z − y). Both ratios are at most one. The equilateral case
+recovers z/6, the uniform bound still used for peak angles.
+
 When a round of bisections would exceed the working set, continue with
 as many whole source triangles as fit in input order. Queue just the
 indices of the remaining unfinished triangles. Restart those from their
@@ -2628,6 +2643,16 @@ matched the previous calculation in groups of up to 32 source triangles
 on all 3,396 facets. At 0.00001 the combined area above 0.5° was
 854,229.55–854,244.02 mm² out of 2,413,525.31 mm². This comparison
 includes the faceting of the source mesh. It does not grade joins.
+
+On the same six windows at 0.00001, the circle bound reduced midpoint
+evaluations from 2,035,162 to 1,821,809. Together with compiled clipping
+and edge selection it gave a median 1.49× speedup over `938ecd20` in
+24 alternating pairs of warm single-core audits, excluding STEP import.
+Different subdivisions can shift either endpoint. The new total was
+854,229.73–854,244.11 mm². Every facet interval overlapped both its
+previous interval and a check using the previous bound with 1,722,833
+OpenCascade D1 evaluations. Peak angles and the 2,686 flagged facets
+were unchanged.
 
 When both second derivative bounds on N vanish, N is affine on the
 triangle. If the three corner vectors also match exactly, N is constant.
