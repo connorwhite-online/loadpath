@@ -1272,6 +1272,14 @@ def test_triangle_normal_area_regroups_whole_facets_without_double_counting():
         calls.append(len(x))
         return normals(x)
 
+    # Two batches at different depths fit in the shared storage.
+    # Both must resume with the original area weights and no replay.
+    with patch.object(S, "_BASIS_CACHE_MAX_ENTRY", 48*cells[0].nbytes):
+        lo, hi, total = _normal_area(cells, source, curvature, sample, limit, precision)
+    assert max(calls) <= 48 and sum(calls) == total == full[2]
+    np.testing.assert_array_equal((lo, hi), full[:2])
+    calls.clear()
+
     capacity = 24  # Fits each facet alone, but several groups must restart.
     with patch.object(S, "_BASIS_CACHE_MAX_ENTRY", capacity*cells[0].nbytes):
         lo, hi, total = _normal_area(cells, source, curvature, sample, limit, precision)

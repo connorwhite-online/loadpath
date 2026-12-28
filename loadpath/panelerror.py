@@ -51,7 +51,9 @@ Paired spline normals were checked against full tangent batches on
 unequal knot spans and at every probe of the six reopened panels.
 Component bounds for the area pass were checked on a polynomial
 height field, on rotated patches and against OpenCascade derivatives
-on the same six panels.
+on the same six panels. Resuming deferred splits was checked against
+uninterrupted integration of the bilinear saddle and full restarts
+on all six Carrera windows.
 """
 import numpy as np
 from numba import config, njit
@@ -1080,6 +1082,7 @@ def _normal_area(cells, source, curvature, normals, limit, precision):
     count = len(roots)
     capacity = max(count, _BASIS_CACHE_MAX_ENTRY // cells[0].nbytes)
     pending = []
+    available = _BASIS_CACHE_MAX_ENTRY
     ids = np.arange(count)
     lower, upper = np.zeros((2, count))
     cosine = 0. if limit == np.pi/2 else np.cos(limit)
@@ -1087,6 +1090,7 @@ def _normal_area(cells, source, curvature, normals, limit, precision):
     # Scope the projection, clipping and grouping arrays to a single
     # decision. None should be live while building the child cells.
     def select(cells, ids, depth, hull):
+        nonlocal available
         # For facet normal a, the sign of |N x a| cos L - (N.a) sin L
         # tests angle(N,a) > L. This function is 1-Lipschitz in N.
         # Bound the norm of the interpolated cross product above by
@@ -1117,18 +1121,30 @@ def _normal_area(cells, source, curvature, normals, limit, precision):
             return rows, None, None
         if len(rows) > capacity:
             # A facet's gap needs all its active descendants together.
-            # Keep a prefix of whole facets and queue only the remaining
-            # IDs. Restart those from their roots, discarding partial sums
-            # so we keep no deferred child cells and count each area once.
+            # Keep a prefix of whole facets. The rest can pause at this
+            # split without losing the area already retired above.
             owners = ids[rows]
             sizes = np.bincount(owners)
             if sizes.max() > capacity:
                 raise ValueError("normal area refinement exceeded the working set")
             stop = sizes.cumsum().searchsorted(capacity, side="right")
-            later = stop + np.flatnonzero(sizes[stop:])
-            pending.append(later)
-            lower[later] = upper[later] = 0.
-            rows = rows[owners < stop]
+            keep = owners < stop
+            later = rows[~keep]
+            # Share one cache entry across all saved batches. Copy only
+            # the parents to bisect, their signed corners, IDs and edges.
+            # The byte budget also implies len(later) <= capacity.
+            size = len(later) * (cells[0].nbytes + hull[0].nbytes + ids.itemsize + rows.itemsize)
+            if size <= available:
+                edges = _area_edges(cells, later, q)
+                pending.append((ids[later], cells[later], hull[later], edges, depth, size))
+                available -= size
+            else:
+                # With no room for the batch, queue just its root IDs
+                # and discard their partial sums before starting over.
+                restart = stop + np.flatnonzero(sizes[stop:])
+                pending.append((restart, None, None, None, 0, 0))
+                lower[restart] = upper[restart] = 0.
+            rows = rows[keep]
         return rows, _area_edges(cells, rows, q), hull
 
     samples = 0
@@ -1139,10 +1155,14 @@ def _normal_area(cells, source, curvature, normals, limit, precision):
         if not len(rows):
             if not pending:
                 return lower, upper, samples
-            ids = pending.pop()
-            cells = roots[ids]
-            depth = 0
-            continue
+            ids, cells, hull, edge, depth, size = pending.pop()
+            if cells is None:
+                cells = roots[ids]
+                continue
+            # These parents already passed select at the saved depth.
+            # Their siblings have already contributed to the area sums.
+            available += size
+            rows = np.arange(len(ids))
         cells = _bisect_cells(cells, rows, edge, 2)
         _midpoint_normals(cells, normals)
         # Copy signed values in the same corner order as the normals.

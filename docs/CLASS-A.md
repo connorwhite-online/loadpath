@@ -2689,11 +2689,13 @@ t = x − (z − y). Both ratios are at most one. The equilateral case
 recovers z/6, the uniform bound still used for peak angles.
 
 When a round of bisections would exceed the working set, continue with
-as many whole source triangles as fit in input order. Queue just the
-indices of the remaining unfinished triangles. Restart those from their
-corners with fresh area sums. This trades repeated midpoint evaluations
-(included in `areaSamples`) for bounded storage. A single triangle can
-still exhaust the working set, for example near a flat region at the
+as many whole source triangles as fit in input order. Save the remaining
+splits if their parent cells, signed corner values, facet indices and
+edge choices fit within a shared 2 MiB budget. Resume at the same depth
+so each child keeps its area weight. If the batch does not fit, queue
+only the facet indices and restart those facets with fresh area sums.
+Repeated midpoint evaluations count toward `areaSamples`. A single
+triangle can still exhaust the working set near a flat region at the
 threshold.
 
 On the six reopened `balancedRim` Carrera windows, a 0.5° diagnostic
