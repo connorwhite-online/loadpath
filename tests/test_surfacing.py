@@ -1097,6 +1097,48 @@ def test_triangle_normal_area_clips_an_affine_normal_field():
     assert row["lowerFraction"] <= 5/9 <= row["upperFraction"] <= row["lowerFraction"] + .001
 
 
+def test_triangle_normal_area_evaluates_only_new_corners_after_bisection():
+    from unittest.mock import patch
+    from loadpath import panelerror
+
+    # For z=uv the first facet is reversed. It retires immediately
+    # while the second keeps refining around a quarter circle.
+    uv = np.array([[0., 0.], [1., 0.], [0., 1.]])
+
+    def normals(x):
+        return np.column_stack((-x[:, 1], -x[:, 0], np.ones(len(x))))
+
+    cells = np.tile(np.column_stack((uv, normals(uv))), (2, 1, 1))
+    source = np.array([[0., 0., -1.], [0., 0., 1.]])
+    counts = []
+    field = panelerror._area_field
+
+    def count(dot, transverse, limit):
+        counts.append(dot.size)
+        return field(dot, transverse, limit)
+
+    with patch.object(panelerror, "_area_field", count):
+        lo, hi, samples = panelerror._normal_area(
+            cells, source, np.zeros((2, 2)), normals, np.arctan(.5), .001)
+    assert lo[0] == hi[0] == 1.
+    assert lo[1] <= 1 - np.pi/8 <= hi[1] <= lo[1] + .001
+    assert counts[0] == 6 and sum(counts[1:]) == samples > 0
+
+
+def test_triangle_normal_area_looks_up_reordered_source_facets():
+    from loadpath.panelerror import _normal_terms
+
+    cells = np.random.default_rng(31).normal(size=(4, 3, 5))
+    source = np.eye(3)
+    curvature = np.array([[2., 5.], [7., 1.], [4., 3.]])
+    ids = np.array([2, 0, 2, 1])
+    for policy in ("ignore", "raise"):
+        with np.errstate(under=policy):
+            direct = _normal_terms(cells, source, curvature, transverse=True, ids=ids)
+            gathered = _normal_terms(cells, source[ids], curvature[ids], transverse=True)
+            np.testing.assert_array_equal(direct, gathered)
+
+
 def test_triangle_normal_area_regroups_whole_facets_without_double_counting():
     from unittest.mock import patch
     from loadpath.panelerror import _normal_area

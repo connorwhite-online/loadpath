@@ -40,6 +40,9 @@ analytic area outside a circle on a bilinear saddle. Checked the sharper
 area remainder on acute, obtuse and collapsed triangles. Compared
 compiled clipping and edge choices with NumPy and the resulting area
 intervals with OpenCascade derivatives on the same six panels.
+Reusing the signed corner values and indexing the source facets
+directly were checked against recomputing every corner after each
+bisection on those panels, including restarts of unfinished facets.
 """
 import numpy as np
 from numba import config, njit
@@ -598,11 +601,12 @@ def _transverse(nx, ny, nz, a, b, c):
 
 
 @njit(cache=True, boundscheck=True)
-def _fill_normal_terms(cells, source, curvature, dot, sine, projection, q, transverse):
+def _fill_normal_terms(cells, source, curvature, dot, sine, projection, q, transverse, ids):
     """Compute the four geometric inputs to the cone test in one pass."""
     for i in range(len(cells)):
         # Match the three-term reductions and normalization in NumPy.
-        a, b, c = source[i]
+        owner = i if ids is None else ids[i]
+        a, b, c = source[owner]
         x = y = z = 0.
         for j in range(3):
             nx, ny, nz = cells[i, j, 2], cells[i, j, 3], cells[i, j, 4]
@@ -628,21 +632,23 @@ def _fill_normal_terms(cells, source, curvature, dot, sine, projection, q, trans
             projection[i, j] = 0. + nx*x + ny*y + nz*z
             k = (j + 1) % 3
             du, dv = u - cells[i, k, 0], v - cells[i, k, 1]
-            q[i, j] = du*du*curvature[i, 0] + dv*dv*curvature[i, 1]
+            q[i, j] = du*du*curvature[owner, 0] + dv*dv*curvature[owner, 1]
             if not (np.isfinite(dot[i, j]) and np.isfinite(sine[i, j])
                     and np.isfinite(projection[i, j]) and np.isfinite(q[i, j])):
                 return False
     return True
 
 
-def _normal_terms(cells, source, curvature, *, transverse=False):
+def _normal_terms(cells, source, curvature, *, transverse=False, ids=None):
     """Project normals for the peak test or their cross products for area."""
     if not config.DISABLE_JIT and np.geterr()["under"] == "ignore":
         dot, sine, projection, q = np.empty((4, len(cells), 3))
-        if _fill_normal_terms(cells, source, curvature, dot, sine, projection, q, transverse):
+        if _fill_normal_terms(cells, source, curvature, dot, sine, projection, q, transverse, ids):
             return dot, sine, projection, q
 
     # Replay exceptional arithmetic under NumPy's error policy.
+    if ids is not None:
+        source, curvature = source[ids], curvature[ids]
     n = cells[:, :, 2:]
     dot = (n * source[:, None]).sum(axis=2)
     cross = np.cross(n, source[:, None])
@@ -900,6 +906,11 @@ def _area_candidates(entries, vertices, faces, curvature, limit_deg):
     return [entries[i] for i in np.flatnonzero(~fixed)]
 
 
+def _area_field(dot, transverse, limit):
+    # Subtract angles first to preserve equality at the limit.
+    return np.hypot(transverse, dot) * np.sin(np.arctan2(transverse, dot) - limit)
+
+
 def _normal_area(cells, source, curvature, normals, limit, precision):
     """Enclose the fraction above the angular limit on each source triangle."""
     from .surfacing import _BASIS_CACHE_MAX_ENTRY
@@ -919,9 +930,14 @@ def _normal_area(cells, source, curvature, normals, limit, precision):
         # Bound the norm of the interpolated cross product above by
         # convexity and below by projection along its mean direction.
         # The two bounds exchange roles for an obtuse limit.
-        dot, transverse, projection, q = _normal_terms(cells, source[ids], curvature[ids], transverse=True)
-        # Subtract angles first to preserve equality at the limit.
-        hull = np.hypot(transverse, dot) * np.sin(np.arctan2(transverse, dot) - limit)
+        dot, transverse, projection, q = _normal_terms(cells, source, curvature, transverse=True, ids=ids)
+        if depth == 0:
+            hull = _area_field(dot, transverse, limit)
+        else:
+            # Each pair of children shares one new corner. Only the
+            # projection axis and error bounds depend on the new cell.
+            n = len(cells)//2
+            hull[:n, 1] = hull[n:, 0] = _area_field(dot[:n, 1], transverse[:n, 1], limit)
         lo, hi = _area_fractions(hull, transverse, projection, q, cosine)
 
         # Every bisection halves source area. Refine only cells that
@@ -956,6 +972,9 @@ def _normal_area(cells, source, curvature, normals, limit, precision):
             rows = rows[owners < stop]
         edge = _area_edges(cells, rows, q)
         cells = _bisect_normals(cells, rows, edge, normals)
+        # Copy signed values in the same corner order as the normals.
+        # Leave the midpoint empty until its own angle is available.
+        hull = _bisect_cells(hull[:, :, None], rows, edge, 0)[:, :, 0]
         ids = np.tile(ids[rows], 2)
         samples += len(rows)
         depth += 1

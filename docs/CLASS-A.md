@@ -2654,6 +2654,19 @@ previous interval and a check using the previous bound with 1,722,833
 OpenCascade D1 evaluations. Peak angles and the 2,686 flagged facets
 were unchanged.
 
+During bisection the signed angle test at an inherited corner depends
+only on its normal, the original facet normal and the limit. Copy those
+values along with the corners and evaluate the new midpoint once for
+both children. Each child still needs its own projection and Taylor
+bound. A restarted facet begins again with three fresh corner values.
+
+At the same 0.00001 precision this reduced signed angle evaluations
+from 10,942,188 to 1,833,143 on the six windows. All reported values,
+including the 1,821,809 midpoint normal evaluations, matched `737fde46`.
+With direct lookups of facet normals and curvature bounds, the median
+paired speedup was 1.11× over 24 warm single-core audits per version,
+excluding STEP import.
+
 When both second derivative bounds on N vanish, N is affine on the
 triangle. If the three corner vectors also match exactly, N is constant.
 Use the measured angle in degrees directly for both peak and area.
