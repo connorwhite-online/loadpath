@@ -537,3 +537,17 @@ Predictions: erode 0.115 delivers 50-60 g (a gain of at most about 20%); erode 0
 Judged by the delivered part (tet check, run's own SF >= target), not the optimizer's reading: mass, SF, p5Member against 0.55 x minMember, number of bodies, time.
 Rules: a gain >= 15% at 0.115 that keeps SF >= target, one body and p5Member >= 0.55 x minMember => run the wall bracket (must stay within +-5% of its 29.6 g, SF >= target) and
 the upper arm the same way, then recommend. A gain < 15% => report that the offset is not the cause; no default recommendation. No library change.
+
+### Round 11 result, hook erode 0.115 (iMac, 2026-12-28; one run, not replicated)
+
+Delivered 32.28 g (round 3 at erode 0.15: 61.66 g; stiffness search 32.4 g), run SF 2.510 vs target 2.5 (margin 1.004, passes), 1 body, minMember 2.983 mm of 3.0, 1586 s and 2 trials
+(trial 0 28.8 g failed at margin 0.943; round 3: 4019 s+). Gain 47.6%; the prediction (50-60 g) failed, in the good direction. Probe: erode 0.115 gives mean offset 0.264 mm vs 0.393 at 0.15
+(ratio 0.67, not the 0.77 assumed). The pass is narrow (margin 1.004) and the hook's element-size scatter has not been measured. Erode 0 control running.
+
+## Round 11b preregistration: replicate and extend (2026-12-28, before running)
+
+One at a time after the erode 0 control, all with erode 0.115 (the same constant, not retuned per part):
+1. Wall bracket, default start, arm `constrained`, seed 0. Reference at erode 0.15: 29.6 g (scatter about 2.7 g, SF about 3). Prediction: 28-31 g, within +-5% of 29.6 (its offset is already below 0.3 mm). Gain survives = within +-5% and SF >= target.
+2. Hook replicate with element size x0.85 (`constrained-it300-px0.85`). Prediction: 30-40 g. Above 45 g would mean the 32.3 g was luck, and I would report the finding as unreplicated.
+3. Upper arm, arm `constrained`, seed 0. References: 203.9 g at erode 0.15, 188.8 g stiffness search. Prediction: 185-200 g (a tie with the search or better would support the offset as the cause).
+Also record for each delivered part the tet SF margin; a margin under 1.01 is reported as marginal, not as a clean pass.
