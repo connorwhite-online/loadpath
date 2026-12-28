@@ -13,6 +13,8 @@ contacts on C3 grids are checked against independently clipped triangles
 on six reopened Carrera networks. The polynomial second differences were
 checked against direct cell norms on unequal spans and against the peak
 intervals and witnesses on reopened Carrera faces and outlines.
+Direct span scans were checked against grouped maxima on the disjoint
+Carrera search and against slices on polynomial and rational panels.
 Adaptive basis rows were compared with SciPy on the disjoint Carrera
 trims and on polynomial and rational surfaces with repeated knots.
 The quintic value kernel was checked against the original subdivision
@@ -204,11 +206,32 @@ def _box_maxima(bounds, x, y, nx, ny):
     return _box_reducer(bounds.shape[1], x, y, nx, ny)(bounds)
 
 
+@njit(cache=True, boundscheck=True)
+def _scan_boxes(bounds, x, y, nx, ny):
+    """Visit the full span rectangle, including cells with no sample vertex."""
+    result = np.empty((len(x), 2), dtype=bounds.dtype)
+    for k in range(len(x)):
+        a, b = x[k], y[k]
+        u, v = bounds[a, b, 0], bounds[a, b, 1]
+        for i in range(a, a + nx[k] + 1):
+            for j in range(b, b + ny[k] + 1):
+                # Propagate nonfinite bounds to the edge check in either axis.
+                u = np.maximum(u, bounds[i, j, 0])
+                v = np.maximum(v, bounds[i, j, 1])
+        result[k, 0], result[k, 1] = u, v
+    return result
+
+
 def _box_reducer(width, x, y, nx, ny):
     """Prepare only the fixed span indices, never the net-dependent bounds."""
     from .surfacing import _BASIS_CACHE_MAX_ENTRY
 
-    # Gather each touched cell once per triangle, in contiguous groups.
+    # Keep just four indices per triangle. A wide triangle can cover
+    # many cells, and successive height trials change both maxima.
+    if not config.DISABLE_JIT:
+        return lambda bounds: _scan_boxes(bounds, x, y, nx, ny)
+
+    # In NumPy gather each touched cell once per triangle, in contiguous groups.
     # Two doubles per gathered cell also cover the two retained index
     # arrays, since there are no more starts than gathered cells.
     sizes = (nx + 1)*(ny + 1)

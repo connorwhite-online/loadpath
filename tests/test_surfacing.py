@@ -1018,6 +1018,23 @@ def test_triangle_span_lookup_reuses_indices_only_and_propagates_nan():
         np.testing.assert_array_equal(reduce(bounds), [[30, np.nan], [10, 11]])
 
 
+def test_triangle_span_scan_keeps_interior_and_far_edge_maxima_separate():
+    from loadpath.panelerror import _box_reducer
+
+    # Overlapping rectangles, a single row and a single cell. Neither
+    # directional maximum of the large rectangle is at a corner.
+    spans = np.array([[0, 1, 3], [1, 2, 3], [3, 0, 0], [3, 2, 0]])
+    reduce = _box_reducer(5, *spans)
+    bounds = np.zeros((4, 5, 2))
+    bounds[1, 2] = [9., 1.]
+    bounds[3, 3] = [2., 7.]
+    bounds[1, 0] = [99., 99.]  # outside all three boxes
+    np.testing.assert_array_equal(reduce(bounds), [[9., 7.], [9., 1.], [2., 7.]])
+    bounds[1, 2] = [np.nan, 0.]
+    bounds[1, 4] = [1., 8.]
+    np.testing.assert_array_equal(reduce(bounds), [[np.nan, 8.], [np.nan, 8.], [2., 7.]])
+
+
 def test_triangle_height_cache_preserves_bounds_and_witnesses_across_steps():
     from unittest.mock import patch
     from loadpath.panelerror import _HeightPeak

@@ -3398,6 +3398,27 @@ cost 0.45 CPU seconds to compile with Numba already active. Single
 fresh builds took 105.25 and 105.75 CPU seconds under varying load,
 so the measured speedup applies only to the deviation checks.
 
+### Scanning span bounds on each triangle
+
+Both the distance and normal checks need the largest bound in each
+parameter direction across a triangle's entire span rectangle. The
+two maxima can occur in different cells, including cells without a
+source vertex. The compiled scan visits every cell directly. A new
+control net can reuse the two starts and extents, never the maxima.
+
+Against `98a720f6`, checking distances on the 163 reopened Carrera
+faces took 84.80 → 70.61 ms median CPU time in 24 alternating warm
+pairs on one core. The whole-triangle normal audit at 0.001° took
+1.211 → 1.131 s in eight pairs. Repeating against `729c882c` gave
+100.95 → 82.51 ms for distances and 832 → 838 ms for normals.
+Only four of eight normal pairs improved in that run. All intervals
+and witnesses matched. Timings exclude STEP import.
+
+Compiling the scan with Numba
+already active took 0.66 CPU seconds, so short cold runs may cost more.
+For the largest reusable lookup the indices grew from 96 to 167 kB.
+Peak traced allocations for a one-use lookup fell from 463 to 84 kB.
+
 ### Fairing dense trims in blocks
 
 When the vertex basis fits but a facet, edge or light derivative
@@ -5396,10 +5417,11 @@ Short runs pay for Numba startup. After a probe-only warmup, the first
 bounded fairfit windshield took 720 ms with an empty compiler cache and
 192 ms in a new process with the cache populated, versus 124 ms before.
 
-The current implementation allocates the edge selection buffer in
-NumPy and reuses it across subdivision levels. It groups the span
-maxima by triangle when the gathered values fit the existing array
-budget. Larger gathers use the original traversal. Against `597f3aa`,
+The edge selection buffer is reused across subdivision levels.
+Before the direct span scan, the lookup grouped the span maxima by
+triangle when the gathered values fit the existing array budget.
+NumPy still uses this method with compilation disabled, reverting
+to the original traversal for larger gathers. Against `597f3aa`,
 the first bounded fairfit windshield took 693 ms CPU with an empty
 compiler cache, versus 739 ms. In fresh processes with populated caches
 the medians were 224 and 232 ms respectively, with mixed results across
