@@ -945,6 +945,57 @@ def test_zebra_camera_keeps_local_detail_with_distant_offscreen_patch():
     assert np.all(Q.zebra_surfaces([far, near], cam, n=(2, 2)) == 140)
 
 
+def test_zebra_fixed_camera_skips_only_hulls_outside_a_common_plane():
+    from unittest.mock import patch
+    # Every corner lies outside the view. The middle row pulls the rational
+    # surface back into it, with a silhouette inside the sensor.
+    poles = np.array([[[x, y, z] for y in (-.35, .35)]
+                      for x, z in [(1.5, 0.), (-1., .2), (1.5, .4)]])
+    panel = _Panel(poles, 2, 1, weights=[[1., 1.], [2., 2.], [1., 1.]])
+    shifts = [(4, 0, 0), (-4, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 4)]
+    outside = [_Panel(poles + shift, 2, 1) for shift in shifts]
+    scene = outside[:2] + [panel] + outside[2:]
+    for lens in (dict(ortho=2.), dict(fov=36.)):
+        cam = Camera(direction="top", position=(0, 0, 3), width=40, height=20, **lens)
+        opts = dict(n=(9, 5), ray_steps=1, supersample=2, sample_pattern="rotated",
+                    edge_supersample=3)
+        with patch.object(Q, "_outside_zebra_view", return_value=False):
+            reference = Q.zebra_surfaces(scene, cam, **opts)
+        assert np.any(reference != 255)
+        with patch.object(Q, "_zebra_mesh", wraps=Q._zebra_mesh) as mesh:
+            np.testing.assert_array_equal(Q.zebra_surfaces(scene, cam, **opts), reference)
+            assert [call.args[0] for call in mesh.call_args_list] == [panel]
+
+
+def test_zebra_perspective_hull_crosses_the_eye_plane():
+    # Dividing each pole by signed depth would put all four to the
+    # right of the image, yet the patch crosses the centre ray.
+    panel = _Panel([[[x, y, z] for y in (-.5, .5)] for x, z in [(-2., 4.), (2., 0.)]], 1, 1)
+    cam = Camera(direction="top", position=(0, 0, 3), width=21, height=17, fov=36.)
+    image = Q.zebra_surface(panel, cam, n=(9, 5))
+    assert np.all(image[8, 10] != 255)
+
+
+def test_zebra_empty_fixed_view_and_automatic_framing():
+    from unittest.mock import patch
+    panel = _Panel([[[x, y, 0.] for y in (-1., 1.)] for x in (5., 7.)], 1, 1)
+    camera = dict(direction="top", position=(0, 0, 3), width=19, height=13)
+    bg = np.arange(13*19*3, dtype=np.uint8).reshape(13, 19, 3)
+    with patch.object(Q, "_zebra_mesh", side_effect=AssertionError):
+        view = Q.ZebraView([panel], Camera(**camera, ortho=1.), background=bg,
+                           supersample=2, edge_supersample=4)
+        np.testing.assert_array_equal(view.image(), bg)
+        for frame in view.sweep(2):
+            np.testing.assert_array_equal(frame, bg)
+    # A nominal starting position does not make a framing camera fixed.
+    auto = Camera(**camera)
+    framed = Q.zebra_surface(panel, auto, n=(2, 2))
+    assert np.all(framed[6, 9] == 140)
+    # Once framed, the first pole is on screen and no hull scan is needed.
+    with patch.object(Q, "_outside_zebra_view", side_effect=AssertionError):
+        np.testing.assert_array_equal(Q.zebra_surface(panel, auto, n=(2, 2)), framed)
+
+
 def test_zebra_scan_normal_is_independent_of_units():
     # Represent (u, v, uv/2) with denominator 1 + 2u. The homogeneous
     # X coefficients of u + 2u² are 0, 1/2, 3 in the quadratic basis.

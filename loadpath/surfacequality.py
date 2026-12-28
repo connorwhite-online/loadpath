@@ -26,6 +26,8 @@ catch a phantom ridge or a lump before anyone looks:
   `zebra_sweep` for moving stripes and `ZebraView` to change light axes
   and stripe density on a fixed view. Checked on a tilted mirror,
   overlapping patches and six reopened Carrera panels at three densities.
+  Compared fixed-camera patch rejection with full tessellation on
+  rational patches and six closed STEP fixtures from Carrera scans.
   `zebra_scan` and `zebra_scan_frames` for several light angles on an
   affine XY scan, checked on a translated mirror, a scaled rational
   saddle and six reopened Carrera windows. Checked nearly vertical
@@ -1862,6 +1864,31 @@ def _zebra_view(surfaces, camera, n, spline_normals, ray_steps, boundary_factor,
     return np.concatenate((rays, extra)), resolve
 
 
+def _outside_zebra_view(poles, camera, origin):
+    """Reject only if the entire control hull is outside one camera plane."""
+    # Positive spline weights keep both the sampled surface and its
+    # triangles inside the hull. Test linear inequalities before dividing
+    # by depth, even when some poles are behind the eye.
+    local = poles.reshape(-1, 3) - origin
+    eye = camera.position - origin
+    # Leave room for cancellation in the shared evaluation frame and
+    # one pixel for the rasterizer's outward-rounded triangle bounds.
+    guard = np.sqrt(np.finfo(float).eps) * max(np.max(np.abs(local)), np.max(np.abs(eye)))
+    d = local - eye
+    z = d @ camera.forward
+    if np.all(z < -guard):
+        return True
+    span = camera.mm_per_pixel(1.)
+    if camera.perspective:
+        span = span * (z + guard)
+    for axis, size in ((camera.right, camera.width), (camera.up, camera.height)):
+        bound = (.5 * size + 1) * span + guard
+        x = d @ axis
+        if np.all(x > bound) or np.all(x < -bound):
+            return True
+    return False
+
+
 def _project_zebra(surfaces, camera, n, spline_normals, ray_steps, boundary_factor,
                    supersample, sample_pattern, edge_supersample=None):
     """Project and tessellate once for both the full view and any silhouette pass."""
@@ -1896,9 +1923,19 @@ def _project_zebra(surfaces, camera, n, spline_normals, ray_steps, boundary_fact
         origin = np.clip(0., anchors.min(axis=0), anchors.max(axis=0))
     elif ray_steps:
         raise ValueError("ray_steps requires native spline surfaces and camera projection")
+    # Automatic framing needs every patch, as does the shared origin above.
+    # In a wide shot a single visible pole usually rules out rejection.
+    # Check those anchors together before scanning any complete nets.
+    check_hull = np.zeros(len(surfaces), bool)
+    if (origin is not None and not camera.frame and camera.position is not None
+            and (camera.focal if camera.perspective else camera.ortho) > 0):
+        x, y, z = camera.project(anchors - origin, origin=origin).T
+        check_hull = (z <= 0) | (x < 0) | (x > camera.width) | (y < 0) | (y > camera.height)
     points, samples, faces, patches = [], [], [], []
     offset = 0
-    for surface, standard in zip(surfaces, native):
+    for surface, standard, check in zip(surfaces, native, check_hull):
+        if check and _outside_zebra_view(surface.poles, camera, origin):
+            continue
         grids, triangles = _zebra_mesh(surface, n, offset, int(boundary_factor))
         faces.extend(triangles)
         if spline_normals:
@@ -1922,6 +1959,11 @@ def _project_zebra(surfaces, camera, n, spline_normals, ray_steps, boundary_fact
             else:
                 samples.append(_zebra_normals(surface.derivative(a, b, du=1), surface.derivative(a, b, dv=1)))
             offset += len(u) * len(v)
+    if not points:
+        def blank(k, edge=None):
+            return np.empty((0, 3)), np.zeros((camera.height*k, camera.width*k), bool)
+        return blank
+
     # Project once per vertex. The generic mesh renderer would compute
     # face normals, then discard them in favour of the spline normals.
     vertices = np.concatenate(points)
