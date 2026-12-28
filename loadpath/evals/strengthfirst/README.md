@@ -558,3 +558,8 @@ Delivered 32.64 g, run SF 3.345 (margin 1.338), 1 body, 5 trials, 3984 s; minMem
 Prediction (36-48 g) failed, lower. So on the hook the mass drops from 61.7 to about 32.5 g between erode 0.15 and 0.115, and no further at 0; but at erode 0 the delivered members are
 thin (1.13 mm), so the eroded copy also keeps members from getting thin, as the coordinator suspected; 0.115 kept 2.98 mm in this one run.
 Bracket, hook replicate (px 0.85) and upper arm at 0.115 follow (round 11b).
+
+### Round 11b result 1, wall bracket at erode 0.115 (iMac, 2026-12-28)
+
+Delivered 28.16 g (erode 0.15: 29.6 g, scatter about 2.7 g): -4.9%, inside the preregistered +-5% by 0.04 g and well inside the scatter, so a tie. Run SF 2.72 (margin 1.089), 1 body,
+minMember 2.8 mm, 1283 s, 5 trials, stopped at the 2% volume floor ("preserved interfaces set the mass"). The bracket's gain over the stiffness search survives; erode 0.115 does not hurt it.
