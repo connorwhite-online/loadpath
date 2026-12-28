@@ -1149,6 +1149,38 @@ def test_triangle_normal_area_evaluates_only_new_corners_after_bisection():
     assert counts[0] == 6 and sum(counts[1:]) == samples > 0
 
 
+def test_triangle_normal_area_releases_projection_and_parents_before_new_probes():
+    from unittest.mock import patch
+    from weakref import ref
+    from loadpath import panelerror
+
+    # On the bilinear saddle the quarter circle needs several rounds.
+    # Roots survive for restarts. Later parents and their projections
+    # should be gone by the time the next spline batch needs workspace.
+    uv = np.array([[0., 0.], [1., 0.], [0., 1.]])
+    previous = []
+
+    def normals(sites):
+        assert all(item() is None for item in previous)
+        return np.column_stack((-sites[:, 1], -sites[:, 0], np.ones(len(sites))))
+
+    roots = np.column_stack((uv, normals(uv)))[None]
+    terms = panelerror._normal_terms
+
+    def track(cells, *args, **kwargs):
+        values = terms(cells, *args, **kwargs)
+        previous[:] = [ref(a) for a in values]
+        if cells is not roots:
+            previous.append(ref(cells))
+        return values
+
+    with patch.object(panelerror, "_normal_terms", track):
+        lo, hi, samples = panelerror._normal_area(
+            roots, np.array([[0., 0., 1.]]), np.zeros((1, 2)), normals, np.arctan(.5), .001)
+    assert samples > 1
+    assert lo[0] <= 1 - np.pi/8 <= hi[0] <= lo[0] + .001
+
+
 def test_triangle_normal_area_looks_up_reordered_source_facets():
     from loadpath.panelerror import _normal_terms
 

@@ -45,6 +45,8 @@ directly were checked against recomputing every corner after each
 bisection on those panels, including restarts of unfinished facets.
 Cell-local differences for the normal bounds were checked against
 NumPy on unequal spans and the same six reopened panels.
+In-place clipping sums were compared with separate gathers at every
+subdivision of the six Carrera area audits, including restarts.
 """
 import numpy as np
 from numba import config, njit
@@ -808,13 +810,12 @@ def _normal_limit(cells, ids, angles, upper, limit_deg, precision_deg, split, ov
             unresolved[owner] = dict(witness, upperDeg=float(high[i]))
 
 
-def _bisect_normals(cells, rows, edge, normals):
-    """Evaluate the shared midpoint of each pair of children only once."""
-    children = _bisect_cells(cells, rows, edge, 2)
-    mid = children[:len(rows), 1]
+def _midpoint_normals(children, normals):
+    """Fill both copies of each midpoint after releasing the parent cells."""
+    n = len(children)//2
+    mid = children[:n, 1]
     mid[:, 2:] = normals(mid[:, :2])
-    children[len(rows):, 0] = mid
-    return children
+    children[n:, 0] = mid
 
 
 @njit(inline="always")
@@ -977,9 +978,10 @@ def _normal_area(cells, source, curvature, normals, limit, precision):
     ids = np.arange(count)
     lower, upper = np.zeros((2, count))
     cosine = 0. if limit == np.pi/2 else np.cos(limit)
-    samples = 0
-    depth = 0
-    while depth < np.finfo(float).nmant:
+
+    # Scope the projection, clipping and grouping arrays to a single
+    # decision. None should be live while building the child cells.
+    def select(cells, ids, depth, hull):
         # For facet normal a, the sign of |N x a| cos L - (N.a) sin L
         # tests angle(N,a) > L. This function is 1-Lipschitz in N.
         # Bound the norm of the interpolated cross product above by
@@ -1000,17 +1002,14 @@ def _normal_area(cells, source, curvature, normals, limit, precision):
         weight = 2.**(-depth)
         gap = weight * np.bincount(ids, hi-lo, minlength=count)
         split = (hi > lo) & (gap[ids] > precision)
-        done = ~split
-        lower += weight * np.bincount(ids[done], lo[done], minlength=count)
-        upper += weight * np.bincount(ids[done], hi[done], minlength=count)
+        # These clipping arrays are disposable. Suppress unfinished
+        # contributions in place instead of gathering three subarrays.
+        lo[split] = hi[split] = 0.
+        lower[:] += weight * np.bincount(ids, lo, minlength=count)
+        upper[:] += weight * np.bincount(ids, hi, minlength=count)
         rows = np.flatnonzero(split)
         if not len(rows):
-            if not pending:
-                return lower, upper, samples
-            ids = pending.pop()
-            cells = roots[ids]
-            depth = 0
-            continue
+            return rows, None, None
         if len(rows) > capacity:
             # A facet's gap needs all its active descendants together.
             # Keep a prefix of whole facets and queue only the remaining
@@ -1025,13 +1024,28 @@ def _normal_area(cells, source, curvature, normals, limit, precision):
             pending.append(later)
             lower[later] = upper[later] = 0.
             rows = rows[owners < stop]
-        edge = _area_edges(cells, rows, q)
-        cells = _bisect_normals(cells, rows, edge, normals)
+        return rows, _area_edges(cells, rows, q), hull
+
+    samples = 0
+    depth = 0
+    hull = None
+    while depth < np.finfo(float).nmant:
+        rows, edge, hull = select(cells, ids, depth, hull)
+        if not len(rows):
+            if not pending:
+                return lower, upper, samples
+            ids = pending.pop()
+            cells = roots[ids]
+            depth = 0
+            continue
+        cells = _bisect_cells(cells, rows, edge, 2)
+        _midpoint_normals(cells, normals)
         # Copy signed values in the same corner order as the normals.
         # Leave the midpoint empty until its own angle is available.
         hull = _bisect_cells(hull[:, :, None], rows, edge, 0)[:, :, 0]
         ids = np.tile(ids[rows], 2)
         samples += len(rows)
+        del rows, edge
         depth += 1
     raise ValueError("could not resolve normal area to the requested precision")
 
@@ -1128,7 +1142,8 @@ def triangle_normal_peak(face, points, triangles, uv, precision_deg, *, limit_de
         count = len(rows)
         if count > max(len(faces), _BASIS_CACHE_MAX_ENTRY // cells[0].nbytes):
             raise ValueError("normal peak refinement exceeded the working set")
-        cells = _bisect_normals(cells, rows, edge[rows], normals)
+        cells = _bisect_cells(cells, rows, edge[rows], 2)
+        _midpoint_normals(cells, normals)
         samples += count
         ids = np.tile(ids[rows], 2)
     raise ValueError("could not resolve triangle normal peak to the requested precision")
