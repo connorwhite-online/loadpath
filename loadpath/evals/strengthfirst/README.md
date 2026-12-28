@@ -353,7 +353,7 @@ because mass against the limit is not monotone or smooth: the same loop gave, at
 the tet reading sits 5-19% above the voxel reading the loop steers on (margin 1.28 -> 1.35, 1.55 -> 1.71), so the confirmed part
 is stronger than aimed; the 0.05 start hit the 2% smallest-fraction floor, where "the preserved interfaces, not the loads,
 set the mass" (a real floor, SF 4.35 at 28.3 g); and at px 0.85 the buckling limit drifted from 3.0 down to 0.35-1.04, which
-is a fault worth its own look (that part's buckling is not confirmed). No optimizer physics error; an unconverged secant search
+is the optimizer's internal constraint level (sf x kb / t), not the part's buckling; the delivered parts read 6.1 and 9.3 against 2.5 and are marked unconfirmed only below 2x (the 0.15 start's 4.6 is). Not a fault. No optimizer physics error; an unconverged secant search
 on a noisy mass-vs-limit curve, with a floor.
 
 At equal safety factor (all 36 strength-first trials and the 20 stiffness-first trials, fit mass = a + b ln(SF/2.5)):

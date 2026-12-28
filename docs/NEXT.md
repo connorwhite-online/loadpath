@@ -158,6 +158,15 @@ Carried over from logs, not re-run: the mouse-shell crease and memory findings (
 (SPEED-LOG.md baseline, an early number), and every Class-A claim (VISION.md, 2026-12-14). Re-run before acting on
 them.
 
+## Strength-first search: what the 2026-12 test left open
+
+Evidence and runs: `loadpath/evals/strengthfirst/README.md`. The default stays search first. Two things there are worth a
+lever of their own: the constrained loop delivers the lightest passing trial of only 2 to 6, so the delivered safety
+factor lands up to 1.7x over target (bracket, 9 runs), because mass against the stress limit is not smooth and the tet
+reading sits 5 to 19% above the voxel reading it steers on (one trial read 30% below); and the optimizer's own buckling
+limit (sf x kb / t) falls to 0.35 of the goal in some runs, which is its internal scaling, not the part (the delivered
+parts read 6.1 and 9.3 against 2.5), so it is not a fault but it hides what the optimizer is holding.
+
 ## Keeping it current
 
 - Close an item by deleting it here and recording the result in the document that holds its evidence (the gap
