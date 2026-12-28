@@ -181,7 +181,8 @@ Near-knot curvature peaks are checked on a widening strip and against
 direct STEP derivatives on Carrera joins with varying transverse speed.
 Weight-aware probes are checked on full and trimmed rational STEP joins
 with known end and interior peaks, transverse speed changes on a uniform
-boundary and reparameterized Carrera cells before and after knot insertion.
+boundary and opposing weight progressions on split Carrera cells before
+and after knot insertion.
 Periodic span probes are checked on shifted seam crossings, a reopened
 quintic tube and trimmed periodic copies of the six Carrera windows.
 A narrow diagonal trim checks that a grid of isolated points cannot be
@@ -1429,10 +1430,39 @@ def _rational_side_probes(edge, face, ev, bounds):
     # its interior maxima x=i/degree. Use the ends of the entire trim
     # since knot insertion preserves their weights. For other profiles
     # these are extra samples only.
-    if degree > 1 and ends[0] != ends[1]:
-        r = ends[1]**(1/degree) / ends[0]**(1/degree)
+    def modes(a, b, wa, wb):
+        if wa == wb:
+            return
+        r = wb**(1/degree) / wa**(1/degree)
         for i in range(1, degree):
-            yield bounds[0] + (bounds[-1]-bounds[0]) * (i / (i + (degree-i)*r))
+            yield a + (b-a) * (i / (i + (degree-i)*r))
+
+    if degree <= 1:
+        return
+    yield from modes(bounds[0], bounds[-1], *ends)
+
+    # At a knot of multiplicity p the two pieces share one control
+    # row but can have independent weight progressions. They can even
+    # cancel over the whole edge. Ignore lower multiplicities so ordinary
+    # knot insertion inside a piece preserves these probes.
+    interior = t[degree+1:-degree-1]
+    if len(interior) < degree:
+        return
+    # The last copy of each p-fold knot indexes the shared control
+    # row when counting interior knots from one.
+    cuts = np.flatnonzero(interior[degree-1:] == interior[:1-degree]) + degree
+    lo, hi = sorted((first[axis], last[axis]))
+    cuts = cuts[(lo < interior[cuts-1]) & (interior[cuts-1] < hi)]
+    if not len(cuts):
+        return
+    a, wa = bounds[0], ends[0]
+    for i in cuts[::-1] if backward else cuts:
+        fraction = (interior[i-1]-first[axis]) / (last[axis]-first[axis])
+        b = bounds[0] + (bounds[-1]-bounds[0]) * fraction
+        wb = float(w[i, 0] if blend is None else w[i] @ blend[0])
+        yield from modes(a, b, wa, wb)
+        a, wa = b, wb
+    yield from modes(a, bounds[-1], wa, ends[1])
 
 
 def _span_probes(sides, t):

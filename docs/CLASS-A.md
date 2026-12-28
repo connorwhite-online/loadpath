@@ -251,6 +251,43 @@ A+ and grading took 569 vs 590 ms (median CPU times over 24 and 12
 alternating warm pairs respectively, with STEP already loaded).
 The paired 95% intervals included no change for both batches.
 
+**Opposing weight progressions.** The weights on a quintic join can
+grow by a factor of four per pole up to a fivefold knot, then shrink
+by the same factor. Both ends have the same weight even though each
+piece compresses an interior peak. At a knot of multiplicity `p` the
+two pieces share one control row. Use its weight on the join, blending
+across the surface for an interior trim. Apply the inverse map above
+to each piece between these knots in edge order, retaining the probes
+over the entire edge. Inserting lower-multiplicity knots within a piece
+leaves its probes in place. The rule locates the peak of a single
+Bernstein factor under geometric weights. More general curvature
+profiles can still peak between probes.
+
+For a STEP stress test, split each of the six Carrera cells above
+in half along the join. On one half, displace the second pole two
+rows in from the join, counting from the outer end. Test both ends
+and signs with the opposing weights above. All 24 above-limit breaks
+previously graded A and now fail. Inserting a simple knot in each
+half left all 24 failures intact. All 72 smooth and below-limit controls
+kept their grades. The worst difference from 8,192 independent
+OpenCascade derivative samples fell from 0.429 to 0.00000112 stripes.
+On the hood the measured peak moved from 28.09 to 13.34 mm along
+the join and rose from 0.586 to 1.015 stripes.
+
+On 624 analytic STEP joins that passed a separate diagonal check,
+the probes corrected 92 false A+ grades and kept all 312 controls
+below the stripe limit. Another 16 reversed trims exceeded the
+1e−7 mm diagonal tolerance in both builds. The largest absolute
+error was 1.03e−6 mm. Using the analytic diagonal left every stripe
+decision unchanged.
+
+Against `19f32c64`, grading 12 modified cells took 136.3 vs 136.5 ms.
+Using opposing weights and fivefold knots along both axes of each
+unmodified Carrera cell preserved all 360 A+ joins at densities 12
+and 36. Default grading took 1,311 vs 1,369 ms. These are median CPU
+times over 24 and 12 alternating warm pairs respectively, with STEP
+already loaded.
+
 When both faces are splines, also apply the rule to the intervals
 formed by the **combined** knot crossings, using the largest degree
 across both faces. Work in the shared edge parameter, since UV

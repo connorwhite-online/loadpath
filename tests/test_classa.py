@@ -583,6 +583,38 @@ def test_rational_speed_can_hide_an_interior_curvature_break():
         assert report["class"] == "none"
 
 
+def test_opposite_rational_speeds_hide_a_break_between_knots():
+    import tempfile
+    from loadpath import step
+
+    # Two quintics meet at u=.5. Their weights grow by 8 and then
+    # shrink by 8, so the two ends of the join have identical weights.
+    # On the first piece X=2x=8t/(1+7t), t=2u. The curvature jump
+    # .5 B1^5(X) peaks at X=.2, hence x=.1, or x=.9 on the mirror.
+    x, y = np.mgrid[0:1:11j, 0:1:3j]
+    knots = [0.]*6 + [.5]*5 + [1.]*6
+    i = np.arange(11)
+    w = np.broadcast_to(8.**np.minimum(i, 10-i)[:, None], x.shape)
+    for reverse in (False, True):
+        z = np.zeros_like(x)
+        flat = SU.Surface(np.stack((x, y-1, z), -1), 5, 2, uknots=knots, weights=w)
+        z[-2 if reverse else 1, -1] = .25
+        bent = SU.Surface(np.stack((x, y, z), -1), 5, 2, uknots=knots, weights=w)
+        pair = [flat, bent]
+        if reverse:
+            pair = [s.insert_knots(u=[.25, .75]) for s in pair]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "pieces.step")
+            SU.write_step(_shell(pair), path, full_precision=True)
+            shell = step.read_step(path)
+        report = C.check(shell, target="A+", detail=True)
+        edge, = report["edges"]
+        assert edge["G1"] < 1e-10 and abs(edge["G2"] - .5*.8**4) < 1e-10
+        assert edge["pointJump"] == [.9 if reverse else .1, 0., 0.]
+        assert edge["stripeJump"] > 1 and report["counts"]["fail"]["kink"] == 1
+        assert report["class"] == "none"
+
+
 def test_rational_speed_on_a_partial_interior_join():
     import tempfile
     from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace
@@ -3064,6 +3096,7 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_single_span_quintic_break_survives_knot_insertion,
          test_rational_speed_cannot_hide_a_terminal_curvature_break,
          test_rational_speed_can_hide_an_interior_curvature_break,
+         test_opposite_rational_speeds_hide_a_break_between_knots,
          test_rational_speed_on_a_partial_interior_join,
          test_transverse_weights_can_hide_a_break_on_a_uniform_boundary,
          test_rational_interior_trim,
