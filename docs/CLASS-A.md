@@ -5169,6 +5169,28 @@ All 163 irregular faces at grid 64 with two views took 1,241 vs
 1,212 ms (10 pairs, median paired change −8.3%).
 These medians include preparation and exclude STEP loading and compilation.
 
+For STEP direction and spacing measurements, the phase resolution
+test now uses the area derivative with respect to the normalized UV
+box. Its local length is `sqrt(|Su × Sv| Δu Δv)`, where the widths
+cover the face box, independent of the sampling grid. This cancels
+independent affine changes of U and V units. Integration still uses
+the original area derivative and cell weights. Fitting is unchanged.
+
+On natural rectangular copies of the 20 reopened joined faces, use the
+two oblique views at grids 7 and 64. Multiply both knot ranges by
+powers of two with exponents −6, 6, 12, 18, 20, 22, 24, 26, 28 and
+32, then try exponent pairs (−8, 8), (32, 16) and (16, 32). The
+1,077,700 sampled positions matched exactly. Against `b856b982`,
+reports differing from their unscaled copies fell from 241 to zero
+out of 520. The old test lost all direction energy in 96 cases.
+These extreme knot ranges stress the resolution test. The original
+243 STEP reports matched byte for byte.
+
+In the same comparison, measuring the 20 original faces at grid 64
+with two views took 121 vs 128 ms (24 warm pairs). The first
+windshield face at grid 512 with six views took 327 vs 347 ms
+(16 pairs). Both paired 95% bootstrap intervals included zero change.
+
 Run `python -m loadpath.benchmarks.concept_highlights CarConcept.glb out`
 on [CarConcept](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/CarConcept)
 by Darmstadt Graphics Group and Eric Chadwick, CC BY 4.0. At one-tenth

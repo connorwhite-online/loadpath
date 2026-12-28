@@ -27,6 +27,8 @@ Spacing energy checked against the balanced residual projection and
 graph jets with a weak spacing signal or a pure turn.
 Fused STEP light energies checked against NumPy on reopened Carrera
 faces, repeated and oblique lights, and unresolved phase gradients.
+Direction resolution checked on a weak gradient and reopened Carrera
+patches under independent affine changes of the two parameter units.
 """
 from __future__ import annotations
 
@@ -130,6 +132,7 @@ class _Field(ff._Exact):
 
     _shared_axes = ()
     _local_grid = False
+    _uv_area = 1.
 
     def derivs(self, C):
         # Keep coordinate offsets from producing spurious high derivatives.
@@ -181,7 +184,7 @@ class _Field(ff._Exact):
         dtype = np.result_type(D, float)
         if energies:
             total, turn = np.empty(shape, dtype), np.empty(shape, dtype)
-            scale = np.sqrt(da.real)
+            scale = self._length_scale(da)
             if self._local_grid and type(D) is np.ndarray and D.dtype == np.float64:
                 errors = np.geterr()
                 if (type(spacing) is np.ndarray and spacing.shape == shape and spacing.dtype == dtype
@@ -218,6 +221,12 @@ class _Field(ff._Exact):
     # fitted once on the starting shape. Metrics always use physical units.
     coefficients = None
 
+    def _length_scale(self, da):
+        # The area derivative is per unit UV. Measure phase change in
+        # coordinates normalized to the face box, independent of knot
+        # units and grid density. Fitting uses its original unit domains.
+        return np.sqrt(da.real if self._uv_area == 1. else da.real * self._uv_area)
+
     @staticmethod
     def _length(x, y, scale):
         # Analytic length for the complex step. Ignore direction when the
@@ -226,9 +235,8 @@ class _Field(ff._Exact):
         live = length.real*scale > np.sqrt(np.finfo(float).eps)
         return live, np.where(live, length, 1.)
 
-    @staticmethod
-    def split(H, A, da):
-        live, length = _Field._length(A[:, :, 0], A[:, :, 1], np.sqrt(da.real)[:, None])
+    def split(self, H, A, da):
+        live, length = self._length(A[:, :, 0], A[:, :, 1], self._length_scale(da)[:, None])
         d = A / length[:, :, None]
         tangent = np.stack((-d[:, :, 1], d[:, :, 0]), axis=2)
         turn = np.einsum("pvij,pvj->pvi", H, tangent)
@@ -366,7 +374,8 @@ class _StepField(_Field):
         # The projections themselves belong to just one block of sites.
         counts = Counter(p.tobytes() for frame in self.views for p in frame)
         self._shared_axes = {key for key, count in counts.items() if count > 1}
-        self.w = np.full(count, (u1-u0)*(v1-v0)/grid**2)
+        self._uv_area = (u1-u0)*(v1-v0)
+        self.w = np.full(count, self._uv_area/grid**2)
         # A trim can leave too few sites for local support. Decide once
         # for the whole face, including the last partial block.
         self._grid = None

@@ -123,6 +123,26 @@ def test_measure_face_classifies_a_periodic_tube_pointwise():
     assert stats["samples"] == 12**2
 
 
+def test_step_direction_resolution_is_independent_of_uv_units():
+    # At the origin of z = 1e-4*x*y² + b*x², A = (4b, 0) and
+    # H_yy = 4e-4. Test either side of the phase resolution limit.
+    x, y = np.mgrid[-20:20:3j, -20:20:3j]
+    views = [([0., 0., 1.], [0., 1., 0.])]
+    for b, scale in [(1e-9, 16.), (1e-11, 1/16)]:
+        z = 1e-4*x*(2*y*y-400) + b*(2*x*x-400)
+        panel = Surface(np.stack((x, y, z), axis=2), 2, 2)
+        # Powers of two preserve the physical sample sites exactly.
+        scaled = panel.with_poles(panel.poles)
+        scaled.geom.SetUKnot(2, scale**2)
+        scaled.geom.SetVKnot(2, scale)
+        for n in (3, 67):  # Small grid and local spline support with JIT.
+            expected = hf.measure_face(panel.face(), views=views, grid=n)
+            assert hf.measure_face(scaled.face(), views=views, grid=n) == expected
+        field = hf._StepField(scaled.face(), views, 3)
+        live, _, _ = field.split(*field.field(field.D))
+        assert live[4, 0] == (4*b*40 > np.sqrt(np.finfo(float).eps))
+
+
 def test_step_view_blocks_keep_the_dense_reduction_across_a_hole():
     from unittest.mock import patch
     from loadpath import surfacing
