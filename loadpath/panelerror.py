@@ -49,6 +49,9 @@ In-place clipping sums were compared with separate gathers at every
 subdivision of the six Carrera area audits, including restarts.
 Paired spline normals were checked against full tangent batches on
 unequal knot spans and at every probe of the six reopened panels.
+Component bounds for the area pass were checked on a polynomial
+height field, on rotated patches and against OpenCascade derivatives
+on the same six panels.
 """
 import numpy as np
 from numba import config, njit
@@ -554,8 +557,8 @@ def _bound(U, V, net, uv, points, triangles, precision, *, limit=None, boxes=Non
 
 
 @njit(inline="always")
-def _normal_row(row, order, peaks):
-    """Accumulate squared XYZ norms, taking V differences in place."""
+def _normal_row(row, order, peaks, components):
+    """Collect squared norms and absolute components of each V difference."""
     for b in range(min(4-order, len(row))):
         if order == b == 0:
             continue
@@ -567,18 +570,21 @@ def _normal_row(row, order, peaks):
                     row[s, c] = row[s+1, c] - row[s, c]
                 x = row[s, c]
                 square += x*x
+                if components is not None:
+                    components[c, order, b] = np.maximum(components[c, order, b], abs(x))
             peak = np.maximum(peak, square)
         peaks[order, b] = peak
 
 
 @njit(cache=True)
-def _normal_differences(cells, peaks):
+def _normal_differences(cells, peaks, components=None):
     """Reduce all nine first through third differences one Bezier cell at a time."""
     nu, nv = cells.shape[-2:]
     work = np.empty((nu, nv, 3))
     row = np.empty((nv, 3))
     for i in range(cells.shape[1]):
         for j in range(cells.shape[2]):
+            xyz = None if components is None else components[:, :, :, i, j]
             # Match np.diff along U before V. Each U difference replaces
             # its first operand, leaving the next row intact for the next pair.
             for a in range(min(4, nu)):
@@ -590,7 +596,7 @@ def _normal_differences(cells, peaks):
                             else:
                                 x = work[r+1, s, c] - work[r, s, c]
                             work[r, s, c] = row[s, c] = x
-                    _normal_row(row, a, peaks[:, :, i, j])
+                    _normal_row(row, a, peaks[:, :, i, j], xyz)
 
 
 def _normal_second_bounds(ev, uv, triangles, *, finer=False):
@@ -616,37 +622,60 @@ def _normal_second_bounds(ev, uv, triangles, *, finer=False):
         cells = cells[:, i, j]
         du, dv = du[i, 0], dv[0, j]
 
-    squares = None
+    peaks = None
     if not config.DISABLE_JIT and cells.dtype == np.float64 and np.geterr()["under"] == "ignore":
         # Keep a singleton V axis for the sparse list of span pairs.
         grid = cells if indices is None else cells[:, :, None]
-        squares = np.zeros((4, 4, *grid.shape[1:3]))
-        _normal_differences(grid, squares)
-        squares = squares.reshape(4, 4, *cells.shape[1:-2])
-        if not np.isfinite(squares).all():
-            squares = None  # Replay exceptional arithmetic under NumPy's error policy.
+        # Only the area pass follows an entire contour. Pay for the
+        # extra component bounds there, keeping the peak screen cheap.
+        peaks = np.zeros((4 if finer else 1, 4, 4, *grid.shape[1:3]))
+        _normal_differences(grid, peaks[0], peaks[1:] if finer else None)
+        peaks = peaks.reshape(*peaks.shape[:3], *cells.shape[1:-2])
+        if not np.isfinite(peaks).all():
+            peaks = None  # Replay exceptional arithmetic under NumPy's error policy.
 
     def magnitude(i, j):
         if i > ev.p or j > ev.q:
-            return 0.
-        if squares is None:
+            return np.zeros((4, *cells.shape[1:-2])) if finer else 0.
+        if peaks is None:
             d = np.diff(np.diff(cells, i, axis=-2), j, axis=-1)
-            peak = np.linalg.norm(d, axis=0).max(axis=(-2, -1))
+            norm = np.linalg.norm(d, axis=0).max(axis=(-2, -1))
+            peak = np.stack((norm, *np.abs(d).max(axis=(-2, -1)))) if finer else norm
         else:
-            peak = np.sqrt(squares[i, j])
+            peak = peaks[:, i, j]
+            np.sqrt(peak[0], out=peak[0])
+            if not finer:
+                peak = peak[0]
         for k in range(i):
             peak *= (ev.p-k)/du
         for k in range(j):
             peak *= (ev.q-k)/dv
         return peak
 
+    def cross(a, b):
+        # A derivative is in the convex hull of its Bezier controls.
+        # Bound both the length and each component of a cross product.
+        if not finer:
+            return a*b
+        n, x, y, z = a
+        m, r, s, t = b
+        return np.stack((n*m, y*t+z*s, z*r+x*t, x*s+y*r))
+
+    def length(bounds):
+        # On a height patch parallel higher derivatives cross to zero.
+        # On a rotated patch the original product of norms may be tighter.
+        if not finer:
+            return bounds
+        n, x, y, z = bounds
+        return np.minimum(n, np.hypot(np.hypot(x, y), z))
+
     su, sv = magnitude(1, 0), magnitude(0, 1)
     uu, mixed, vv = magnitude(2, 0), magnitude(1, 1), magnitude(0, 2)
     uuv, uvv = magnitude(2, 1), magnitude(1, 2)
     # Product rule. In Nuv the Suv × Suv term vanishes.
-    a = magnitude(3, 0)*sv + 2*uu*mixed + su*uuv
-    b = uuv*sv + uu*vv + su*uvv
-    c = uvv*sv + 2*mixed*vv + su*magnitude(0, 3)
+    a = length(cross(magnitude(3, 0), sv) + 2*cross(uu, mixed) + cross(su, uuv))
+    b = length(cross(uuv, sv) + cross(uu, vv) + cross(su, uvv))
+    c = length(cross(uvv, sv) + 2*cross(mixed, vv) + cross(su, magnitude(0, 3)))
     # 2 |du dv| <= du² + dv² gives a diagonal quadratic bound Q.
     bounds = np.stack((a+b, c+b), axis=-1)
     if indices is not None:

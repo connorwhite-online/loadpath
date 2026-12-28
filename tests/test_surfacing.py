@@ -997,14 +997,35 @@ def test_triangle_normal_differences_match_successive_u_then_v_differences():
         cells = rng.normal(size=(3, 2, p+1, 3, q+1)).transpose(0, 1, 3, 2, 4)
         cells[:, 0] *= 1.e-3
         expected = np.zeros((4, 4, 2, 3))
+        components = np.zeros((3, *expected.shape))
         for i in range(min(p, 3)+1):
             for j in range(min(q, 3-i)+1):
                 if i + j:
                     d = np.diff(np.diff(cells, i, axis=-2), j, axis=-1)
                     expected[i, j] = (d*d).sum(axis=0).max(axis=(-2, -1))
+                    components[:, i, j] = np.abs(d).max(axis=(-2, -1))
         actual = np.zeros_like(expected)
         _normal_differences(cells, actual)
         np.testing.assert_array_equal(actual, expected)
+        actual.fill(0.)
+        xyz = np.zeros_like(components)
+        _normal_differences(cells, actual, xyz)
+        np.testing.assert_array_equal(actual, expected)
+        np.testing.assert_array_equal(xyz, components)
+
+
+def test_triangle_normal_area_keeps_orthogonal_terms_on_a_height_patch():
+    from loadpath import classa, panelerror
+
+    # z = u²v + uv². All second surface derivatives are vertical.
+    # Nuu=(0,-2,0), Nuv=(-2,-2,0), Nvv=(-2,0,0) everywhere.
+    u, v = np.meshgrid([0., .5, 1.], [0., .5, 1.], indexing="ij")
+    net = np.stack((u, v, (u == 1)*v + u*(v == 1)), axis=-1)
+    ev = classa._BSplineFace.from_surface(S.Surface(net, 2, 2))
+    uv = np.array([[0., 0.], [1., 0.], [0., 1.]])
+    faces = np.array([[0, 1, 2]])
+    bound = panelerror._normal_second_bounds(ev, uv, faces, finer=True)
+    np.testing.assert_allclose(bound, 2 + np.sqrt(8))
 
 
 def test_triangle_normal_area_sparse_bounds_match_full_nonuniform_spans():
