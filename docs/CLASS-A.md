@@ -2551,6 +2551,27 @@ Median warm CPU time for the 163-face normal audit was 0.55 s with area
 measurement off and 1.36 and 1.80 s at the two precisions respectively
 (six alternating runs on one core, excluding STEP import).
 
+During area refinement the compiled cone loop now projects cross
+products onto their mean direction. A second loop clips the affine
+fields without sorting whole arrays. NumPy still evaluates the angles.
+For sparse sets of flagged triangles, take Bézier differences only on
+the complete span rectangles they touch. Use the full grid if gathering
+would visit as many cells or exceed the existing index budget.
+
+On the 97 affected Carrera faces this reduced the fine pass from 16,480
+cells to 1,584 including repeats. At 0.0001 precision the projections
+on all 386,068 area cells and both clipped fractions per cell matched
+NumPy exactly. All intervals, witnesses and subdivision counts matched
+`a50b2b75`. A fresh 6,511,104 OpenCascade samples estimated 2,184.27 mm²
+above 10°.
+
+Across ten alternating warm pairs on one core, median CPU time for
+the 163-face audit fell from 1.57 to 0.95 s at 0.001 and from 1.87 to
+1.25 s at 0.0001, excluding STEP import. With area measurement off,
+the same runs took 0.63 and 0.72 s. Timing the two versions back to
+back on each face gave 0.647 and 0.650 s over eight pairs with area
+measurement off. The speed gain is specific to the area audit.
+
 ### Limiting error between vertices
 
 To enforce the same peak limit on the interiors and edges of the source

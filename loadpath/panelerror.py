@@ -32,6 +32,8 @@ Per-triangle normal limits were checked against analytic interior peaks
 and OpenCascade corner, edge and interior samples on the Carrera trims.
 Areas above the limit were checked on a ruled cubic, a bilinear saddle
 and independent samples on the reopened Carrera faces.
+Transverse projections and clipped fractions were compared with NumPy
+throughout area refinement on those faces.
 """
 import numpy as np
 from numba import config, njit
@@ -229,25 +231,35 @@ def _scan_boxes(bounds, x, y, nx, ny):
     return result
 
 
-def _box_reducer(width, x, y, nx, ny):
-    """Prepare only the fixed span indices, never the net-dependent bounds."""
+def _box_indices(width, x, y, nx, ny, *, dense_size=None):
+    """Group all touched cells by triangle if the index arrays fit."""
     from .surfacing import _BASIS_CACHE_MAX_ENTRY
 
+    # Two doubles per gathered cell also cover the two retained index
+    # arrays, since there are no more starts than gathered cells.
+    sizes = (nx + 1)*(ny + 1)
+    total = sizes.sum()
+    if ((dense_size is not None and total >= dense_size)
+            or total * 2 * np.dtype(float).itemsize > _BASIS_CACHE_MAX_ENTRY):
+        return None
+    starts = np.cumsum(sizes) - sizes
+    owner = np.repeat(np.arange(len(x)), sizes)
+    local = np.arange(len(owner)) - starts[owner]
+    a, b = np.divmod(local, ny[owner] + 1)
+    return (x[owner] + a)*width + y[owner] + b, starts
+
+
+def _box_reducer(width, x, y, nx, ny):
+    """Prepare only the fixed span indices, never the net-dependent bounds."""
     # Keep just four indices per triangle. A wide triangle can cover
     # many cells, and successive height trials change both maxima.
     if not config.DISABLE_JIT:
         return lambda bounds: _scan_boxes(bounds, x, y, nx, ny)
 
     # In NumPy gather each touched cell once per triangle, in contiguous groups.
-    # Two doubles per gathered cell also cover the two retained index
-    # arrays, since there are no more starts than gathered cells.
-    sizes = (nx + 1)*(ny + 1)
-    if sizes.sum() * 2 * np.dtype(float).itemsize <= _BASIS_CACHE_MAX_ENTRY:
-        starts = np.cumsum(sizes) - sizes
-        owner = np.repeat(np.arange(len(x)), sizes)
-        local = np.arange(len(owner)) - starts[owner]
-        a, b = np.divmod(local, ny[owner] + 1)
-        flat = (x[owner] + a)*width + y[owner] + b
+    indices = _box_indices(width, x, y, nx, ny)
+    if indices is not None:
+        flat, starts = indices
 
         def gather(bounds):
             cells = np.take(bounds.reshape(-1, 2), flat, axis=0)
@@ -537,7 +549,17 @@ def _normal_second_bounds(ev, uv, triangles, *, finer=False):
     v, Bv = _spans(ev._Bv, finer)
     net = Bu @ ev.A.transpose(2, 0, 1) @ Bv.T
     cells = net.reshape(3, len(u)-1, ev.p+1, len(v)-1, ev.q+1).transpose(0, 1, 3, 2, 4)
+    del net
     du, dv = np.diff(u)[:, None], np.diff(v)[None, :]
+    boxes = _triangle_boxes(u, v, uv, triangles)
+    # The fine pass visits only flagged triangles. When sparse, take
+    # differences just on their full span rectangles, including interiors.
+    indices = _box_indices(dv.size, *boxes, dense_size=du.size*dv.size) if finer else None
+    if indices is not None:
+        flat, starts = indices
+        i, j = np.divmod(flat, dv.size)
+        cells = cells[:, i, j]
+        du, dv = du[i, 0], dv[0, j]
 
     def magnitude(i, j):
         if i > ev.p or j > ev.q:
@@ -559,29 +581,44 @@ def _normal_second_bounds(ev, uv, triangles, *, finer=False):
     c = uvv*sv + 2*mixed*vv + su*magnitude(0, 3)
     # 2 |du dv| <= du² + dv² gives a diagonal quadratic bound Q.
     bounds = np.stack((a+b, c+b), axis=-1)
-    return _box_maxima(bounds, *_triangle_boxes(u, v, uv, triangles))
+    if indices is not None:
+        return np.maximum.reduceat(bounds, starts, axis=0)
+    return _box_maxima(bounds, *boxes)
+
+
+@njit(inline="always")
+def _transverse(nx, ny, nz, a, b, c):
+    return ny*c - nz*b, nz*a - nx*c, nx*b - ny*a
 
 
 @njit(cache=True, boundscheck=True)
-def _fill_normal_terms(cells, source, curvature, dot, sine, projection, q):
+def _fill_normal_terms(cells, source, curvature, dot, sine, projection, q, transverse):
     """Compute the four geometric inputs to the cone test in one pass."""
     for i in range(len(cells)):
         # Match the three-term reductions and normalization in NumPy.
-        x = (cells[i, 0, 2] + cells[i, 1, 2] + cells[i, 2, 2])/3
-        y = (cells[i, 0, 3] + cells[i, 1, 3] + cells[i, 2, 3])/3
-        z = (cells[i, 0, 4] + cells[i, 1, 4] + cells[i, 2, 4])/3
-        length = np.sqrt(x*x + y*y + z*z)
+        a, b, c = source[i]
+        x = y = z = 0.
+        for j in range(3):
+            nx, ny, nz = cells[i, j, 2], cells[i, j, 3], cells[i, j, 4]
+            if transverse:
+                nx, ny, nz = _transverse(nx, ny, nz, a, b, c)
+            x += nx
+            y += ny
+            z += nz
+        x, y, z = x/3, y/3, z/3
+        length = np.hypot(np.hypot(x, y), z) if transverse else np.sqrt(x*x + y*y + z*z)
         if not np.isfinite(length):
             return False
         if length > 0:
             x, y, z = x/length, y/length, z/length
-        a, b, c = source[i]
         for j in range(3):
             u, v, nx, ny, nz = cells[i, j]
             # NumPy sums start at positive zero, even for a cancelling axis.
             dot[i, j] = 0. + nx*a + ny*b + nz*c
-            dx, dy, dz = ny*c - nz*b, nz*a - nx*c, nx*b - ny*a
+            dx, dy, dz = _transverse(nx, ny, nz, a, b, c)
             sine[i, j] = np.sqrt(dx*dx + dy*dy + dz*dz)
+            if transverse:
+                nx, ny, nz = dx, dy, dz
             projection[i, j] = 0. + nx*x + ny*y + nz*z
             k = (j + 1) % 3
             du, dv = u - cells[i, k, 0], v - cells[i, k, 1]
@@ -592,20 +629,23 @@ def _fill_normal_terms(cells, source, curvature, dot, sine, projection, q):
     return True
 
 
-def _normal_terms(cells, source, curvature):
+def _normal_terms(cells, source, curvature, *, transverse=False):
+    """Project normals for the peak test or their cross products for area."""
     if not config.DISABLE_JIT and np.geterr()["under"] == "ignore":
         dot, sine, projection, q = np.empty((4, len(cells), 3))
-        if _fill_normal_terms(cells, source, curvature, dot, sine, projection, q):
+        if _fill_normal_terms(cells, source, curvature, dot, sine, projection, q, transverse):
             return dot, sine, projection, q
 
     # Replay exceptional arithmetic under NumPy's error policy.
     n = cells[:, :, 2:]
     dot = (n * source[:, None]).sum(axis=2)
-    sine = np.linalg.norm(np.cross(n, source[:, None]), axis=2)
-    axis = n.mean(axis=1)
-    length = np.linalg.norm(axis, axis=1)
+    cross = np.cross(n, source[:, None])
+    sine = np.linalg.norm(cross, axis=2)
+    vectors = cross if transverse else n
+    axis = vectors.mean(axis=1)
+    length = np.hypot.reduce(axis, axis=1) if transverse else np.linalg.norm(axis, axis=1)
     axis /= np.where(length > 0, length, 1.)[:, None]
-    projection = (n * axis[:, None]).sum(axis=2)
+    projection = (vectors * axis[:, None]).sum(axis=2)
     edges = cells[:, :, :2] - cells[:, [1, 2, 0], :2]
     q = (edges**2 * curvature[:, None]).sum(axis=2)
     return dot, sine, projection, q
@@ -702,8 +742,39 @@ def _bisect_normals(cells, rows, edge, normals):
     return children
 
 
+@njit(cache=True, boundscheck=True)
+def _clip_corners(values, fraction):
+    """Clip one affine field at a time without allocating masks or sorted rows."""
+    for i in range(len(values)):
+        a, b, c = values[i]
+        if not (np.isfinite(a) and np.isfinite(b) and np.isfinite(c)):
+            return False
+        if a > b:
+            a, b = b, a
+        if b > c:
+            b, c = c, b
+        if a > b:
+            a, b = b, a
+        if c <= 0:
+            fraction[i] = 0.
+        elif a >= 0:
+            fraction[i] = 1.
+        elif not np.isfinite(c-a):
+            return False
+        elif b <= 0:
+            fraction[i] = (c/(c-a)) * (c/(c-b))
+        else:
+            fraction[i] = 1 - (a/(a-b)) * (a/(a-c))
+    return True
+
+
 def _positive_fraction(values):
     """Fraction of a triangle where an affine function is strictly positive."""
+    if not config.DISABLE_JIT and np.geterr()["under"] == "ignore":
+        fraction = np.empty(len(values))
+        if _clip_corners(values, fraction):
+            return fraction
+
     if not np.isfinite(values).all():
         raise ValueError("non-finite normal area bound")
     a, b, c = np.sort(values, axis=1).T
@@ -733,18 +804,10 @@ def _normal_area(cells, source, curvature, normals, limit, precision):
         # Bound the norm of the interpolated cross product above by
         # convexity and below by projection along its mean direction.
         # The two bounds exchange roles for an obtuse limit.
-        n, axis = cells[:, :, 2:], source[ids, None]
-        cross = np.cross(n, axis)
-        mean = cross.mean(axis=1)
-        length = np.hypot.reduce(mean, axis=1)
-        direction = mean / np.where(length > 0, length, 1.)[:, None]
-        dot = (n * axis).sum(axis=2)
-        transverse = np.linalg.norm(cross, axis=2)
+        dot, transverse, projection, q = _normal_terms(cells, source[ids], curvature[ids], transverse=True)
         # Subtract angles first to preserve equality at the limit.
         hull = np.hypot(transverse, dot) * np.sin(np.arctan2(transverse, dot) - limit)
-        plane = hull + cosine * ((cross * direction[:, None]).sum(axis=2) - transverse)
-        edges = cells[:, :, :2] - cells[:, [1, 2, 0], :2]
-        q = (edges**2 * curvature[ids, None]).sum(axis=2)
+        plane = hull + cosine * (projection - transverse)
         # Same Taylor ball as in _normal_enclosure. The peak pass has
         # already excluded zero normals everywhere on the triangle.
         radius = q.max(axis=1, keepdims=True)/6
@@ -766,7 +829,8 @@ def _normal_area(cells, source, curvature, normals, limit, precision):
             raise ValueError("normal area refinement exceeded the working set")
         # Bound the speed along each edge by its secant plus Q/2.
         # Even an affine normal field (Q = 0) can cross a circular cone.
-        delta = n[rows] - n[rows][:, [1, 2, 0]]
+        n = cells[rows, :, 2:]
+        delta = n - n[:, [1, 2, 0]]
         edge = (np.linalg.norm(delta, axis=2) + q[rows]/2).argmax(axis=1)
         cells = _bisect_normals(cells, rows, edge, normals)
         ids = np.tile(ids[rows], 2)

@@ -869,6 +869,48 @@ def test_triangle_normal_terms_keep_corner_signs_and_the_closing_edge():
         _normal_terms(cells, np.array([[0., 0., 1.]]), curvature)
 
 
+def test_triangle_normal_area_projects_transverse_vectors_before_averaging():
+    from loadpath.panelerror import _normal_terms
+
+    # The cross products with Z average to (3, 4, 0) on the first
+    # triangle and cancel on the second. Keep signed projections.
+    cells = np.zeros((2, 3, 5))
+    cells[0, :, 2:] = [[0., -5., 1.], [-12., 0., 2.], [0., 14., 3.]]
+    cells[1, :, 2:] = [[1., 0., 1.], [1., 0., 1.], [-2., 0., 1.]]
+    source = np.array([[0., 0., 1.]]*2)
+    dot, sine, projection, _ = _normal_terms(cells, source, np.ones((2, 2)), transverse=True)
+    np.testing.assert_array_equal(dot, [[1., 2., 3.], [1., 1., 1.]])
+    np.testing.assert_array_equal(sine, [[5., 12., 14.], [1., 1., 2.]])
+    np.testing.assert_allclose(projection, [[-3., 9.6, 8.4], [0., 0., 0.]])
+
+
+def test_triangle_normal_area_clips_strictly_in_any_corner_order():
+    from itertools import permutations
+    from loadpath.panelerror import _positive_fraction
+
+    rows = np.array([[0., 0., 0.], [-2., -1., 0.], [0., 0., 1.],
+                     [-1., 0., 3.], [-1., -1., 1.], [-1., 1., 1.]])
+    for order in permutations(range(3)):
+        np.testing.assert_array_equal(_positive_fraction(rows[:, order]), [0., 0., 1., .75, .25, .75])
+    with np.testing.assert_raises_regex(ValueError, "non-finite"):
+        _positive_fraction(np.array([[0., np.nan, 1.]]))
+
+
+def test_triangle_normal_area_sparse_bounds_match_full_nonuniform_spans():
+    from loadpath import classa, panelerror
+
+    net = np.random.default_rng(7).normal(size=(5, 4, 3))
+    surface = S.Surface(net, 4, 3).insert_knots(u=[.2, .65], v=[.4])
+    ev = classa._face_eval(surface.face())
+    uv = np.array([[.2, .4], [.32, .55], [.47, .38], [.67, .61],
+                   [0., 0.], [1., 0.], [0., 1.]])
+    faces = np.array([[0, 1, 2], [3, 2, 1], [0, 1, 2]])
+    # Adding the full-square box forces the dense scan on the same net.
+    sparse = panelerror._normal_second_bounds(ev, uv, faces, finer=True)
+    dense = panelerror._normal_second_bounds(ev, uv, np.vstack((faces, [4, 5, 6])), finer=True)
+    np.testing.assert_array_equal(sparse, dense[:-1])
+
+
 def test_triangle_normal_limit_refines_below_the_face_peak():
     from loadpath.panelerror import triangle_normal_peak
 
