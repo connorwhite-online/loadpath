@@ -28,7 +28,9 @@ catch a phantom ridge or a lump before anyone looks:
   overlapping patches and six reopened Carrera panels at three densities.
   `zebra_scan` and `zebra_scan_frames` for several light angles on an
   affine XY scan, checked on a translated mirror, a scaled rational
-  saddle and six reopened Carrera windows. `zebra_scan_sweep` slides
+  saddle and six reopened Carrera windows. Checked nearly vertical
+  strip directions against a tilted mirror and independent STEP
+  tangents in both top and oblique views. `zebra_scan_sweep` slides
   bands along a fixed reflection field, checked on a tilted crease
   and against direct shading on the same six windows. Checked cached
   scan phase indices on both sides of every stripe byte transition.
@@ -1467,16 +1469,23 @@ def _scan_setup(surface, width, height, angles, stripes, supersample, sample_pat
     return lights, blocks, shape, area
 
 
-def _scan_lights(angles, stripes):
-    from .raster import Camera
+_STRIPE_PARALLEL = np.sqrt(np.finfo(float).eps)
 
+
+def _scan_lights(angles, stripes):
     _check_scan_stripes(stripes)
     theta = np.deg2rad(np.asarray(angles, float))
     if theta.ndim != 1 or not len(theta) or not np.isfinite(theta).all():
         raise ValueError("expected finite strip angles in degrees")
-    axes = np.column_stack((np.cos(theta), np.sin(theta), np.zeros_like(theta)))
-    camera = Camera(direction="top")
-    return (_stripe_axes(camera, axis) for axis in axes)
+    # In camera coordinates the perpendicular is (-sin, cos, 0).
+    # Orient it toward camera up, or toward right for a vertical
+    # strip, matching _stripe_axes without projecting one light at a time.
+    c, s = np.cos(theta), np.sin(theta)
+    sign = np.sign(np.where(np.abs(c) < _STRIPE_PARALLEL, -s, c))
+    zero = np.zeros_like(theta)
+    up = np.column_stack((-s*sign, c*sign, zero))
+    side = np.column_stack((zero, zero, sign))
+    return zip(up, side)
 
 
 def _scan_geometry(surface, width, height, supersample, sample_pattern, crop, evaluate,
@@ -2043,18 +2052,27 @@ def _reflected_rays(n, m, camera, *, normalize=False, offsets=None, first_row=0,
 
 
 def _stripe_axes(camera, axis):
-    ax = np.asarray(axis if axis is not None else camera.right, float)
+    # Nearly parallel axes can lose several digits in the projection.
+    # Use extra precision where available for just this one light frame.
+    ax = np.asarray(axis if axis is not None else camera.right, np.longdouble)
     length = np.linalg.norm(ax)
     if ax.shape != (3,) or not np.isfinite(length) or length == 0:
         raise ValueError("stripe axis must be a finite nonzero 3-vector")
     ax = ax / length
-    # strip lights running along `ax`: the stripe index is the reflected
-    # ray's angle round `ax`
     up = camera.up - (camera.up @ ax) * ax
-    if np.linalg.norm(up) < np.sqrt(np.finfo(float).eps):
+    if np.linalg.norm(up) < _STRIPE_PARALLEL:
         up = camera.right - (camera.right @ ax) * ax
+    # Reorthogonalize before normalization. When the strip nearly
+    # parallels camera up, scaling the small residual also magnifies
+    # any component left along the strip, moving grazing reflections.
+    up -= (up @ ax) * ax
     up /= np.linalg.norm(up)
-    return up, np.cross(ax, up)
+    # A scalar cross product avoids array dispatch per light. Keep the
+    # ray products and the byte keys in ZebraView in float64.
+    x, y, z = ax
+    a, b, c = up
+    side = np.array([y*c - z*b, z*a - x*c, x*b - y*a], float)
+    return up.astype(float), side
 
 
 def _stripe_angles(refl, axes):

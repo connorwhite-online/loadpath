@@ -6118,6 +6118,23 @@ returns two grayscale images at 4° pitch. Use an untrimmed height scan
 with affine XY coordinates, u increasing right and v increasing up.
 For perspective or overlapping patches use `zebra_surfaces` with a camera.
 
+For a nearly vertical strip, projecting camera up by subtraction
+can lose the small component that determines a grazing reflection.
+Scans now form the perpendicular directly from sine and cosine for all
+lights together. Projected views remove the residual along the strip
+before normalizing and use extended precision for the light frame
+where available. Both keep the switch to camera right when the length
+of projected camera up falls below the square root of float64 epsilon.
+
+On six reopened Carrera `balancedRim` windows, 335 of 2,654,208 scan
+pixels differed by one gray level from a reference using Open CASCADE
+tangents and extended-precision projection. All matched after the
+change. This used six lights within 0.0000015° of vertical, 360 stripes
+at 256 × 144, with top and 45° views. Eight control angles matched
+before and after. Streaming 72 angles at 64 × 40 and 144 stripes
+took 10.38 → 7.07 ms per face against `28e4239b` (median wall time,
+16 alternating pairs per face on one logical CPU, including ray setup).
+
 To see how the same part of the surface reflects light as you turn the
 camera, store the analytic normals once. Each image keeps the same UV
 samples, even at grazing incidence. Angles run from camera right toward

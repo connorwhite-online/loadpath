@@ -82,6 +82,39 @@ def test_zebra_boundary_fans_preserve_crease_sides_and_patch_indices():
         np.testing.assert_array_equal(first, image)
 
 
+def test_zebra_scan_and_camera_resolve_nearly_vertical_strip_lights():
+    # z = -m*y reflects toward (0, 2m, 1-m²), almost along the strip.
+    # Subtracting sin² from 1 in the projected up vector can turn a
+    # white stripe dark. Probe both sides of vertical and the fallback
+    # to camera right inside the near-parallel interval.
+    m = 1 - 2.**-25
+    panel = _Panel([[[x, y, -m*y] for y in (-1., 1.)] for x in (-1., 1.)], 1, 1)
+    cam = Camera(direction="top", width=8, height=8, ortho=2.)
+    angles = [89.999999, 90.000001, 89.9999999, -90.0000001]
+    lights = Q.zebra_scan(panel, 8, 8, angles, 10.5, phase=.31)
+    for image, deg, sign in zip(lights, angles, [1., -1., -1., 1.], strict=True):
+        theta = np.deg2rad(deg)
+        angle = np.arctan2(sign * 2*m*np.cos(theta), sign * (1-m*m))
+        gray = int(140 + 100*np.tanh(6*np.sin(10.5*angle + .31)))
+        assert np.all(image == gray)
+        axis = [np.cos(theta), np.sin(theta), 0.]
+        projected = Q.zebra_surface(panel, cam, 10.5, axis, n=(2, 2), phase=.31)
+        assert np.all(projected == gray)
+
+
+def test_zebra_strip_frame_stays_perpendicular_in_an_oblique_view():
+    cam = Camera(direction=(.24, -.37, -1.), up=(.15, 1., .08))
+    # Just outside the switch to projecting camera right, the up
+    # residual is small but still determines the orientation.
+    delta = 2*np.sqrt(np.finfo(float).eps)
+    for sign in (-1., 1.):
+        axis = cam.up + sign*delta*cam.right
+        up, side = Q._stripe_axes(cam, axis)
+        frame = np.stack([axis/np.linalg.norm(axis), up, side])
+        np.testing.assert_allclose(frame @ frame.T, np.eye(3), rtol=0., atol=8*np.finfo(float).eps)
+        assert sign * (up @ cam.right) < 0.
+
+
 def test_zebra_scan_shares_reflections_across_lights_and_strips():
     from unittest.mock import patch
     from loadpath import surfacing
