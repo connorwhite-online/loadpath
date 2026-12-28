@@ -123,6 +123,29 @@ def test_measure_face_classifies_a_periodic_tube_pointwise():
     assert stats["samples"] == 12**2
 
 
+def test_step_view_blocks_keep_the_dense_reduction_across_a_hole():
+    from unittest.mock import patch
+    from loadpath import surfacing
+
+    panel = _graph()
+    u, v = np.meshgrid([0., .125, .375, 1.], [0., .375, .875, 1.], indexing="ij")
+    panel.sample_uv = np.column_stack((u.ravel(), v.ravel()))
+    face = _with_opening(panel)
+    views = [(a, b) for a in np.eye(3) for b in np.eye(3) if not a @ b]
+    # Repeated views still have their full weight. The oblique view
+    # shares a light axis and takes the reduction past eight terms.
+    views += [views[0], views[1], ([.1, .2, 1.], [1., 0., 0.])]
+    field = hf._StepField(face, views, 20)
+    dense = hf._Field.__new__(hf._Field)
+    dense.w, dense.views, dense.derivs = field.w, field.views, field.derivs
+    expected = dict(dense.metrics(None), samples=364)
+    with patch.object(surfacing, "_probe_block_size", return_value=64), \
+            patch.object(field, "field", wraps=field.field) as evaluate:
+        assert field.metrics(None) == dense.metrics(None)
+        assert [len(call.args[0]) for call in evaluate.call_args_list] == [64]*5 + [44]
+        assert hf.measure_face(face, views=iter(views), grid=20) == expected
+
+
 def test_step_field_keeps_paired_sums_at_a_collapsed_tangent():
     from unittest.mock import patch
     from loadpath import surfacing

@@ -17,7 +17,8 @@ and against fairfit's limit derivatives, including the control-point Jacobian.
 Trimmed STEP sampling checked against pointwise classification on a curved
 panel with an opening and six reimported Carrera faces. Grid derivatives
 checked against paired probes on polynomial and rational trims and an
-exactly singular tangent.
+exactly singular tangent. Bounded multi-view STEP measurements checked
+against full fields on a curved opening and reopened Carrera faces.
 """
 from __future__ import annotations
 
@@ -56,6 +57,8 @@ def _outer(x, y):
 class _Field(ff._Exact):
     """Use fairfit's span derivatives, area weights and complex-step Jacobian."""
 
+    _shared_axes = ()
+
     def derivs(self, C):
         # Keep coordinate offsets from producing spurious high derivatives.
         return super().derivs(C - C[0])
@@ -76,12 +79,19 @@ class _Field(ff._Exact):
         B2 = B @ B
         T = t[:, [0, 1, 1, 2, 1, 2, 2, 3]].reshape(-1, 2, 2, 2)
 
+        projections = {}
+
         def normal(p):
             # Weingarten: normal derivatives projected onto a fixed vector.
+            key = p.tobytes() if self._shared_axes else None
+            if key in projections:
+                return projections[key]
             np_ = n @ p
             tangent = np.column_stack((e @ p, f @ p))
             g = -np.einsum("pij,pj->pi", B, tangent)
             H = -np.einsum("pijk,pk->pij", T, tangent) - np_[:, None, None]*B2
+            if key in self._shared_axes:
+                projections[key] = np_, g, H
             return np_, g, H
 
         def reflection(p):
@@ -130,13 +140,17 @@ class _Field(ff._Exact):
             r = np.where(live[:, :, None], resolved, w*r)
         return r.reshape(len(D), -1) * np.sqrt(da*self.w[rows]/len(self.views))[:, None]
 
-    def metrics(self, C, per_face=False):
-        H, A, da = self.field(self.derivs(C))
+    def _sample_metrics(self, D):
+        H, A, da = self.field(D)
         live, _, direction = self.split(H, A, da)
         turn = np.sum(direction**2, axis=2)*live
         total = (H**2).sum(axis=(2, 3))
-        weights = self.w * da
         values = np.column_stack((total.mean(1), turn.mean(1), np.maximum(total-turn, 0.).mean(1)))
+        return da, values
+
+    def metrics(self, C, per_face=False):
+        da, values = self._sample_metrics(self.derivs(C))
+        weights = self.w * da
 
         def stats(w, sums):
             if not w:
@@ -217,6 +231,7 @@ class _StepField(_Field):
     """Area quadrature at cell centres inside or on a STEP trim."""
 
     def __init__(self, face, views, grid):
+        from collections import Counter
         from OCP.BRepTools import BRepTools
         from . import classa
 
@@ -240,12 +255,32 @@ class _StepField(_Field):
         if not inside.any():
             raise ValueError("no samples inside face")
         self.views = _views(views)
+        # Share only byte-identical directions, including signed zeros.
+        # The projections themselves belong to just one block of sites.
+        counts = Counter(p.tobytes() for frame in self.views for p in frame)
+        self._shared_axes = {key for key, count in counts.items() if count > 1}
         d = evaluator.trimmed_derivs(us, vs, inside) if reuse else evaluator.derivs(uv[inside])
         self.w = np.full(len(d[1, 0]), (u1-u0)*(v1-v0)/grid**2)
         self.D = np.stack([d[key] for key in ff._DERIVS], axis=1)
 
     def derivs(self, C):
         return self.D
+
+    def _sample_metrics(self, D):
+        from .surfacing import _probe_block_size, _probe_blocks
+
+        # Bound each working set: nine XYZ derivatives, a 2x2 Hessian
+        # and gradient per view, and value, gradient and Hessian per
+        # shared axis. Keep both view and area reductions in full order.
+        width = max(9*3, 6*len(self.views), 7*len(self._shared_axes))
+        block = _probe_block_size(width*D.itemsize)
+        if len(D) <= block + 1:
+            return super()._sample_metrics(D)
+        da = np.empty(len(D))
+        values = np.empty((len(D), 3))
+        for rows in _probe_blocks(len(D), block):
+            da[rows], values[rows] = super()._sample_metrics(D[rows])
+        return da, values
 
 
 def measure_face(face, *, views, grid=64):

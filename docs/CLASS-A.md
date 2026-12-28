@@ -4899,6 +4899,23 @@ in 18 pairs. STEP loading and compilation are excluded. With empty
 compilation caches, one first measurement of a windshield face at
 grid 128 took 4.59 vs 5.14 seconds. Small grids can also cost more.
 
+For multi-view STEP checks, `measure_face` now processes sites in
+blocks and reuses normal projections along identical directions within
+each block. All views keep their original weights and order. Only area
+and three scalar integrands per site survive for the final reduction.
+The 2 MiB basis budget sizes individual working arrays. The derivative
+grid and total memory still grow with the number of retained sites.
+
+The same 889,155-site check matched `863800cb` exactly. For the first
+windshield face at grid 256 with the six orthogonal pairs, median wall
+time fell from 362 to 272 ms in 16 alternating warm pairs on one core.
+Peak allocation measured separately with `tracemalloc` fell from 79.5
+to 29.1 MiB. At grid 64 with six views the cache instead raised the
+peak from 5.0 to 5.9 MiB. At grid 128 with 18 independent oblique pairs
+(NumPy default RNG seed 153, standard normal vectors), peak allocation
+fell from 39.9 to 8.6 MiB but median paired time rose 7% over 14 pairs.
+These measurements include preparation and exclude STEP loading.
+
 Run `python -m loadpath.benchmarks.concept_highlights CarConcept.glb out`
 on [CarConcept](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/CarConcept)
 by Darmstadt Graphics Group and Eric Chadwick, CC BY 4.0. At one-tenth
