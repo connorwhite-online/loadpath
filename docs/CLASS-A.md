@@ -2609,8 +2609,25 @@ bound the cross product length above by interpolating corner lengths and
 below by projecting along the mean cross product. Account for the sign
 of cos L and expand both bounds by the Taylor error above. Clip the
 triangle against each affine bound and bisect until the two areas agree
-to the requested precision. The check can reach its working set limit
-on tight requests or near a flat region at the threshold.
+to the requested precision. All active descendants of a source triangle
+contribute to the same interval, so they must be checked together.
+
+When a round of bisections would exceed the working set, continue with
+as many whole source triangles as fit in input order. Queue just the
+indices of the remaining unfinished triangles. Restart those from their
+corners with fresh area sums. This trades repeated midpoint evaluations
+(included in `areaSamples`) for bounded storage. A single triangle can
+still exhaust the working set, for example near a flat region at the
+threshold.
+
+On the six reopened `balancedRim` Carrera windows, a 0.5° diagnostic
+limit and 0.001° peak precision exposed this issue on the windshield,
+roof and +X door at 0.0001 area precision. At 0.00001 all six previously
+stopped. All six now finish at both precisions. The fraction bounds
+matched the previous calculation in groups of up to 32 source triangles
+on all 3,396 facets. At 0.00001 the combined area above 0.5° was
+854,229.55–854,244.02 mm² out of 2,413,525.31 mm². This comparison
+includes the faceting of the source mesh. It does not grade joins.
 
 When both second derivative bounds on N vanish, N is affine on the
 triangle. If the three corner vectors also match exactly, N is constant.

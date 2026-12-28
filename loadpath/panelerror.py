@@ -34,7 +34,9 @@ Areas above the limit were checked on constant slopes at adjacent degree
 limits, a ruled cubic, a bilinear saddle and independent samples on the
 reopened Carrera faces.
 Transverse projections and clipped fractions were compared with NumPy
-throughout area refinement on those faces.
+throughout area refinement on those faces. Checked grouped refinement
+against separate facet audits on six reopened Carrera panels and the
+analytic area outside a circle on a bilinear saddle.
 """
 import numpy as np
 from numba import config, njit
@@ -819,12 +821,16 @@ def _normal_area(cells, source, curvature, normals, limit, precision):
     """Enclose the fraction above the angular limit on each source triangle."""
     from .surfacing import _BASIS_CACHE_MAX_ENTRY
 
-    count = len(cells)
+    roots = cells
+    count = len(roots)
+    capacity = max(count, _BASIS_CACHE_MAX_ENTRY // cells[0].nbytes)
+    pending = []
     ids = np.arange(count)
     lower, upper = np.zeros((2, count))
     cosine = 0. if limit == np.pi/2 else np.cos(limit)
     samples = 0
-    for depth in range(np.finfo(float).nmant):
+    depth = 0
+    while depth < np.finfo(float).nmant:
         # For facet normal a, the sign of |N x a| cos L - (N.a) sin L
         # tests angle(N,a) > L. This function is 1-Lipschitz in N.
         # Bound the norm of the interpolated cross product above by
@@ -850,9 +856,26 @@ def _normal_area(cells, source, curvature, normals, limit, precision):
         upper += weight * np.bincount(ids[done], hi[done], minlength=count)
         rows = np.flatnonzero(split)
         if not len(rows):
-            return lower, upper, samples
-        if len(rows) > max(count, _BASIS_CACHE_MAX_ENTRY // cells[0].nbytes):
-            raise ValueError("normal area refinement exceeded the working set")
+            if not pending:
+                return lower, upper, samples
+            ids = pending.pop()
+            cells = roots[ids]
+            depth = 0
+            continue
+        if len(rows) > capacity:
+            # A facet's gap needs all its active descendants together.
+            # Keep a prefix of whole facets and queue only the remaining
+            # IDs. Restart those from their roots, discarding partial sums
+            # so we keep no deferred child cells and count each area once.
+            owners = ids[rows]
+            sizes = np.bincount(owners)
+            if sizes.max() > capacity:
+                raise ValueError("normal area refinement exceeded the working set")
+            stop = sizes.cumsum().searchsorted(capacity, side="right")
+            later = stop + np.flatnonzero(sizes[stop:])
+            pending.append(later)
+            lower[later] = upper[later] = 0.
+            rows = rows[owners < stop]
         # Bound the speed along each edge by its secant plus Q/2.
         # Even an affine normal field (Q = 0) can cross a circular cone.
         n = cells[rows, :, 2:]
@@ -861,6 +884,7 @@ def _normal_area(cells, source, curvature, normals, limit, precision):
         cells = _bisect_normals(cells, rows, edge, normals)
         ids = np.tile(ids[rows], 2)
         samples += len(rows)
+        depth += 1
     raise ValueError("could not resolve normal area to the requested precision")
 
 
@@ -875,6 +899,8 @@ def triangle_normal_peak(face, points, triangles, uv, precision_deg, *, limit_de
     straddling the limit within precision_deg. Both lists use input order.
     area_precision bounds the interval width for the fraction of each
     listed source triangle above the limit. All other fractions are zero.
+    areaSamples counts midpoint evaluations, including any repeated
+    when unfinished triangles are processed in smaller groups.
     This double-precision check assumes the trim matches the projection.
     """
     from . import classa

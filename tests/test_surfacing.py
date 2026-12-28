@@ -1038,6 +1038,44 @@ def test_triangle_normal_area_clips_an_affine_normal_field():
     assert row["lowerFraction"] <= 5/9 <= row["upperFraction"] <= row["lowerFraction"] + .001
 
 
+def test_triangle_normal_area_regroups_whole_facets_without_double_counting():
+    from unittest.mock import patch
+    from loadpath.panelerror import _normal_area
+
+    # On z = uv the region below atan(.1) is a quarter disk. Vary
+    # triangle size so facets finish at different depths and the queue
+    # includes facets with some of their area already accounted for.
+    radii = np.array([.5, .1, .25, .5, .4, .125, .625, .5])
+    uv = (.1/radii)[:, None, None] * np.array([[0., 0.], [1., 0.], [0., 1.]])
+
+    def normals(x):
+        return np.column_stack((-x[:, 1], -x[:, 0], np.ones(len(x))))
+
+    cells = np.concatenate((uv, normals(uv.reshape(-1, 2)).reshape(-1, 3, 3)), axis=2)
+    source = np.tile([0., 0., 1.], (len(cells), 1))
+    curvature = np.zeros((len(cells), 2))
+    limit, precision = np.arctan(.1), .005
+    full = _normal_area(cells, source, curvature, normals, limit, precision)
+    calls = []
+
+    def sample(x):
+        calls.append(len(x))
+        return normals(x)
+
+    capacity = 24  # Fits each facet alone, but several groups must restart.
+    with patch.object(S, "_BASIS_CACHE_MAX_ENTRY", capacity*cells[0].nbytes):
+        lo, hi, total = _normal_area(cells, source, curvature, sample, limit, precision)
+    assert max(calls) <= capacity and sum(calls) == total > full[2]
+    np.testing.assert_array_equal((lo, hi), full[:2])
+    exact = 1 - np.pi*radii**2/2
+    assert np.all((lo <= exact) & (exact <= hi) & (hi-lo <= precision))
+
+    # A single facet cannot split its gap test across batches.
+    with patch.object(S, "_BASIS_CACHE_MAX_ENTRY", cells[0].nbytes), \
+            np.testing.assert_raises_regex(ValueError, "working set"):
+        _normal_area(cells[:1], source[:1], curvature[:1], normals, limit, precision)
+
+
 def test_triangle_normal_peak_finds_a_slope_hidden_from_centres_and_edge_midpoints():
     from loadpath.panelerror import triangle_normal_peak
 
