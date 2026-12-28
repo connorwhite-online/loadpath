@@ -162,7 +162,8 @@ and OpenCascade extrema on split Carrera sections.
 Low-degree spans are checked on twisted rulings, biquadratic peaks
 and the same Carrera sections with linear and quadratic cross sections.
 Positive-weight rational rectangles are checked against analytic STEP
-ridges and independent OpenCascade extrema on reparameterized sections.
+ridges, a single-span peak compressed near a corner and independent
+OpenCascade extrema on reparameterized sections.
 Stripe directions from packed shape operators are checked against
 matrix products, a signed-zero limit and the reopened Carrera joins.
 A closed face's seam is checked on both pcurves, tested on a clamped
@@ -1879,10 +1880,15 @@ def _panel_extrema(face, tol, panel=None, extract=_bezier_spans):
     rectangle = panel.rectangle if panel is not None else _uv_rectangle(face, *bounds)
     if not rectangle and (rational or min(du, dv) < 3 or max(du, dv) > 5):
         return None
-    if rectangle and spans == 1:
+    if rectangle and spans == 1 and not rational:
         return _KERNEL_RECTANGLE
     e = panel.evaluator if panel is not None else _BSplineFace(s)
     if rectangle:
+        if spans == 1:
+            # With just two knots per nonperiodic axis the homogeneous
+            # poles already form one Bézier net. Uneven weights can
+            # compress an interior extremum even without internal knots.
+            return _rational_extrema(e, e.A.transpose(2, 0, 1)[:, None], tol)
         U, V = extract(e._Bu, rational=rational), extract(e._Bv, rational=rational)
         if U is None or V is None:
             return _KERNEL_RECTANGLE

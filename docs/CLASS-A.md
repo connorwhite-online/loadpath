@@ -4236,7 +4236,7 @@ Even two spans can hide a peak from the kernel box. On full rectangular
 clamped polynomial panels of degree 3–5 with at least C1 continuity,
 use the same Bézier hull subdivision below 16 knot cells
 as on larger rectangles. Keep the kernel box for the extent of a full
-single-span neighbour.
+single-span polynomial neighbour.
 
 In the bicubic STEP test a 10 mm crown occupies four short knot spans
 away from the join. Missing it shortened the diagonal from 130.432 to
@@ -4366,13 +4366,31 @@ Against `e62c27ee`, sizing the 24 loaded sections took 948.6 vs
 grading of the original six windows took 75.5 vs 74.1 ms. All 24
 joins kept identical reports at six densities.
 
-On full clamped multispan rational rectangles, split the weighted
+On full clamped rational B-spline rectangles, split the weighted
 coordinates and weights together. Positive weights keep the surface
 in the hull of the projected controls. Compare that hull with attained
-corners in millimetres. Rational trims, periodic surfaces, single spans
-and unresolved bounds still use OpenCascade.
+corners in millimetres. A single span already supplies the homogeneous
+Bézier net. Uneven weights can concentrate a peak near the boundary
+even without internal knots. Rational trims, periodic surfaces and
+unresolved bounds still use OpenCascade.
 
-After STEP readback, 11 analytic ridges in both height directions,
+On 16 single-span designs with both height signs, axis orientations
+and face orders, 64 of 128 sewn STEP cases incorrectly passed A+.
+All 128 now fail at the expected 1.0018 stripes with unchanged G2.
+Worst diagonal error fell from 0.3747 mm to 4.78e-9 mm. Another 36
+flat or lower ridges kept A+ across three common weight scales.
+
+Splitting the six Carrera windows at their knots and reparameterizing
+each cell with weights `2^(i-j)` preserved the shape within 1.65e-12 mm
+at 95,256 readback sites. All 360 joins on these 216 rational patches
+kept A+ at densities 12 and 36. Against an independent search on the
+original surfaces, worst diagonal error rose from 5.28e-11 to 6.49e-9 mm.
+Default grading took 1,337 vs 1,129 ms against `b856b982` (median CPU
+time over 12 alternating warm pairs on loaded shells). On the original
+six windows it took 91.4 vs 91.6 ms over 24 pairs. All 24 original
+joins kept identical reports at six densities.
+
+For multiple spans, 11 analytic STEP ridges in both height directions,
 axis orientations and face orders exposed 88 false A+ grades. All 88
 now fail at 1.0018 stripes with unchanged G2. All 18 flat controls
 passed across three weight ratios, three scales and both face orders.

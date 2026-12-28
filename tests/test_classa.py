@@ -968,8 +968,16 @@ def test_short_knot_spans_set_the_stripe_scale_at_a_distant_join():
     weights = np.ones(poles.shape[:2])
     weights[1, 1] = 2.
     rational = SU.Surface(poles, 2, 2, uknots=dome.uknots, weights=weights)
+    # A single span can hide the same peak. Weights 20**i replace u
+    # by t = 20u/(1+19u). The product B1^5(t) B1^2(v) peaks at
+    # t=1/5 (u=1/81), v=1/2. Double its weight as above.
+    i, j = np.mgrid[:6, :3]
+    peak = (i == 1) & (j == 1)
+    f = .5 * (4/5)**4
+    poles = np.stack((20*i, 25*j, peak * (10 * (1+f)/(2*f))), axis=-1)
+    single = SU.Surface(poles, 5, 2, weights=20.**i * (1 + peak))
     # At x=100 each sheet is flat. The continuation has curvature -k
-    # there. Omitting either peak puts this jump below one stripe.
+    # there. Omitting the peak puts this jump below one stripe.
     k = C.STRIPE_PITCH / 130.2
     end = _graph(lambda x, y: -k/2 * (x-100)**2, 100, 120, 0, 50)
     # A C0 knot or degree elevation on the neighbour leaves the
@@ -977,6 +985,7 @@ def test_short_knot_spans_set_the_stripe_scale_at_a_distant_join():
     elevated = end.geom.Copy()
     elevated.IncreaseDegree(6, 3)
     tol = Precision.Confusion_s()
+    assert C._panel_extrema(_notched_face(single.geom), tol) is None
     diagonal = np.linalg.norm(np.array([120., 50., 10. + 200*k]) + 2*tol)
     for pair in ([crown, end], [end.insert_knots(u=[.5]), crown],
                  [ridge, end], [ridge.insert_knots(u=[.008 * 9/19]), end],
@@ -984,7 +993,7 @@ def test_short_knot_spans_set_the_stripe_scale_at_a_distant_join():
                  [SU.Surface.from_geom(elevated), ridge],
                  [ridge.insert_knots(u=[.018]*2), end], [end, sextic],
                  [across, end.insert_knots(u=[.5])], [ruled, end], [end, swapped], [dome, end],
-                 [rational, end], [end.insert_knots(u=[.5]), rational]):
+                 [rational, end], [end.insert_knots(u=[.5]), rational], [single, end]):
         with tempfile.TemporaryDirectory() as tmp:
             path = os.path.join(tmp, "crown.step")
             SU.write_step(_shell(pair), path, full_precision=True)
