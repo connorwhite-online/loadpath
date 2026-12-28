@@ -215,6 +215,63 @@ def test_zebra_grid_matches_analytic_reflection_in_camera_frame():
         np.testing.assert_array_equal(image, gray.astype(np.uint8))
 
 
+def test_zebra_grid_sweep_projects_each_strip_once_in_the_selected_view():
+    from unittest.mock import patch
+    from loadpath import surfacing
+
+    u, v = np.mgrid[:3, :2]
+    panel = _Panel(np.stack((u, v, 3*u*v), axis=2), 2, 1,
+                   weights=[[1., 1.], [2., 2.], [3., 3.]])
+    cam = Camera(direction=(.24, -.37, -1.), up=(.15, 1., .08))
+    args = panel, 13, 11
+    opts = dict(crop=(2, 1, 11, 8), supersample=2, sample_pattern="rotated")
+    with patch.object(surfacing, "_BASIS_CACHE_MAX_ENTRY", 4*3*7*8):
+        grid = Q.ZebraGrid(*args, **opts)
+        for camera in (None, cam):
+            expected = [grid.images([90.], 10.5, camera=camera, phase=2*np.pi*i/5)[0]
+                        for i in range(5)]
+            direct = Q.zebra_scan_sweep(*args, 90., 5, 10.5, camera=camera, **opts)
+            np.testing.assert_array_equal(list(direct), expected)
+            with patch.object(panel, "_partials", side_effect=AssertionError), \
+                    patch.object(Q, "_stripe_angles", wraps=Q._stripe_angles) as project:
+                frames = grid.sweep(90., 5, 10.5, camera=camera)
+                for frame, ref in zip(frames, expected, strict=True):
+                    np.testing.assert_array_equal(frame, ref)
+                    frame.fill(0)
+                assert project.call_count == 4*3  # Four offsets, two strips and a tail.
+
+
+def test_zebra_scan_tilt_matches_rotating_the_control_net():
+    u, v = np.mgrid[:2, :2]
+    panel = _Panel(np.stack((u, v, u*v/2), axis=2), 1, 1)
+    cam = Camera(direction=(-.5, .3, -1.), up=(.2, 1., .4))
+    basis = np.stack([cam.right, cam.up, -cam.forward])
+    rotated = _Panel(panel.poles @ basis.T, 1, 1)
+    angles = [35., 90.]
+    for preview in (False, True):
+        opts = dict(supersample=3, sample_pattern="rotated", interpolate_rays=preview)
+        args = 17, 9, angles, 11.5
+        expected = Q.zebra_scan(rotated, *args, phase=.2, **opts)
+        images = Q.zebra_scan(panel, *args, camera=cam, phase=.2, **opts)
+        frames = Q.zebra_scan_frames(panel, *args, camera=cam, phase=.2, **opts)
+        np.testing.assert_array_equal(images, expected)
+        np.testing.assert_array_equal(list(frames), expected)
+        scan = Q.ZebraScan(panel, 17, 9, 35., camera=cam, **opts)
+        np.testing.assert_array_equal(scan.image(11.5, phase=.2), expected[0])
+        sweep = Q.zebra_scan_sweep(rotated, 17, 9, 35., 4, 144, **opts)
+        np.testing.assert_array_equal(list(scan.sweep(4, 144)), list(sweep))
+
+    perspective = Camera(position=(0., 0., 2.), look_at=(0., 0., 0.), fov=45.)
+    grid = Q.ZebraGrid(panel, 17, 9)
+    with np.testing.assert_raises_regex(ValueError, "orthographic"):
+        Q.zebra_scan_sweep(panel, 17, 9, 35., 4, camera=perspective)
+    with np.testing.assert_raises_regex(ValueError, "orthographic"):
+        grid.sweep(35., 4, camera=perspective)
+    for params in [(35., 0, 14), (np.nan, 4, 14), (35., 4, 0)]:
+        with np.testing.assert_raises(ValueError):
+            grid.sweep(*params, camera=cam)
+
+
 def test_zebra_grid_checks_camera_normals_and_lights():
     x, y = np.mgrid[:2, :2]
     panel = _Panel(np.stack((x, y, x*0), axis=2), 1, 1)

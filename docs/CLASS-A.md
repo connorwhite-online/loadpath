@@ -5610,6 +5610,24 @@ the original phase for exact shading near stripe transitions. To reproduce
 frame i (counting from zero), pass `phase=2*np.pi*i/36` in radians to
 `zebra_scan` or `zebra_scan_frames` with the same light and sampling.
 
+To follow a feature in a tilted view, keep the camera and light fixed
+while a stripe edge passes over it. With the grid and camera above, use
+`grid.sweep(35, 16, stripes=144, camera=camera)`. It projects the stored
+normals once and yields 16 independent images. Without a grid, pass
+`camera=camera` to `zebra_scan_sweep` to process the normals a strip at a
+time. The same keyword works on `zebra_scan`, `zebra_scan_frames` and
+`ZebraScan`. Angles still run from camera right toward up. The camera
+changes the reflection at each UV, leaving the image coordinates fixed.
+
+On the six reopened Carrera panels at +24° about Y, a 16-frame sweep
+took a median 16.7 ms per panel on an existing grid, down from 55.7 ms
+for repeated `grid.images` calls. Peak traced allocations beyond the
+grid rose from 2.9 to 4.2 MiB. Starting from the spline, the direct
+sweep took 24.2 ms against 62.4 ms for building a grid and repeating
+the stills. All pixels matched at 320 × 160 with four rotated samples
+per pixel, a 35° light and 144 stripes. Timings include phase setup
+and use eight alternating pairs per panel on one logical CPU.
+
 To switch between broad and fine bands or scrub to arbitrary phases
 with the light fixed, compute the reflection angles once. For example,
 inspect the same window at 4° and 1° pitch and slide the finer bands.
@@ -5626,7 +5644,7 @@ frames = scan.sweep(36, stripes=360)
 The light angle is in degrees and the phase is in radians. Each still
 and frame is an independent grayscale image. The snapshot keeps one
 float64 angle per subpixel, about 1 MiB for this crop. Rebuild it after
-changing the surface, light direction, crop or sampling. Each active
+changing the surface, camera, light, crop or sampling. Each active
 sweep also keeps its own scaled phases and optional indices. For one
 period at one density, `zebra_scan_sweep` saves the snapshot storage.
 
