@@ -28,6 +28,8 @@ and independent OpenCascade derivatives on the reopened Carrera trims.
 The angular cone test was checked on a monotone cubic, a nearby slope
 maximum and the peak intervals and witnesses of those same trims.
 The corner and edge terms were compared with NumPy at each refinement.
+Per-triangle normal limits were checked against analytic interior peaks
+and OpenCascade corner, edge and interior samples on the Carrera trims.
 """
 import numpy as np
 from numba import config, njit
@@ -607,7 +609,7 @@ def _normal_terms(cells, source, curvature):
     return dot, sine, projection, q
 
 
-def _normal_enclosure(cells, source, curvature, best):
+def _normal_enclosure(cells, source, curvature, best, limit=None):
     """Angles at the corners and a bound over each complete UV triangle."""
     n = cells[:, :, 2:]
     dot, sine, projection, q = _normal_terms(cells, source, curvature)
@@ -647,26 +649,57 @@ def _normal_enclosure(cells, source, curvature, best):
     if not np.isfinite(upper[clear]).all():
         raise ValueError("non-finite normal angle")
 
-    # Centre a cone of the largest attained angle on each facet normal.
+    # Centre an acute cone on each facet normal, containing all corners.
     # In the quadratic Bernstein basis (Ni+Nj)/2 has weight 2 wi wj,
     # so a ball of radius Qij/4 covers that edge's Taylor term. In a
     # convex cone the midpoint clearance is at least the mean of the
     # endpoint clearances. If all three balls fit, N stays in the cone.
+    def cap(active, target):
+        margin = np.linalg.norm(n[active], axis=2) * np.sin(target - angles[active])
+        fits = (margin + margin[:, [1, 2, 0]] >= q[active]/2).all(axis=1)
+        upper[active[fits & np.isfinite(margin).all(axis=1)]] = target
+
     peak = max(best, angles.max())
     if peak < np.pi/2:
-        active = np.flatnonzero(clear & (upper > peak))
-        margin = np.linalg.norm(n[active], axis=2) * np.sin(peak - angles[active])
-        fits = (margin + margin[:, [1, 2, 0]] >= q[active]/2).all(axis=1)
-        upper[active[fits & np.isfinite(margin).all(axis=1)]] = peak
+        cap(np.flatnonzero(clear & (upper > peak)), peak)
+    if limit is not None and limit < min(peak, np.pi/2):
+        # The face peak can be far above the limit on an unrelated facet.
+        # A smaller cone can still certify this entire cell below the limit.
+        cap(np.flatnonzero(clear & ~behind & (angle <= limit) & (upper > limit)), limit)
     return angles, upper, q.argmax(axis=1)
 
 
-def triangle_normal_peak(face, points, triangles, uv, precision_deg):
+def _normal_limit(cells, ids, angles, upper, limit_deg, precision_deg, split, over, unresolved):
+    """Refine ambiguous cells even when they cannot raise the face peak."""
+    # Compare in the reported units, including when the limit equals a witness.
+    lower, high = np.degrees(angles.max(axis=1)), np.degrees(upper)
+    for i in np.flatnonzero((high > limit_deg) | (lower > limit_deg)):
+        owner = int(ids[i])
+        if owner in over:
+            continue
+        if lower[i] <= limit_deg and high[i] - lower[i] > precision_deg:
+            split[i] = True
+            continue
+        uv = cells[i, angles[i].argmax(), :2]
+        witness = dict(triangle=owner, uv=uv.tolist(), angleDeg=float(lower[i]))
+        if lower[i] > limit_deg:
+            # One witness suffices for the original triangle, even if
+            # another child was inconclusive. Never cancel a peak split.
+            over[owner] = witness
+            unresolved.pop(owner, None)
+        elif owner not in unresolved or high[i] > unresolved[owner]["upperDeg"]:
+            unresolved[owner] = dict(witness, upperDeg=float(high[i]))
+
+
+def triangle_normal_peak(face, points, triangles, uv, precision_deg, *, limit_deg=None):
     """Enclose the largest facet-to-spline angle on one polynomial C2 panel.
 
     Use the linear UV correspondence of triangle_peak and the first
     triangle's winding for the whole panel, as in paneltrim._normal_error.
     The returned UV and source triangle witness the lower angle in degrees.
+    With a limit, overLimit gives one witness per exceeding triangle,
+    not necessarily its maximum. An unresolved triangle has a bracket
+    straddling the limit within precision_deg. Both lists use input order.
     This double-precision check assumes the trim matches the projection.
     """
     from . import classa
@@ -682,6 +715,12 @@ def triangle_normal_peak(face, points, triangles, uv, precision_deg):
             or not np.isfinite(precision_deg) or precision_deg <= 0):
         raise ValueError("expected finite XYZ, unit UV samples and positive precision in degrees")
     faces = _indices(triangles, len(uv))
+    limit = None
+    if limit_deg is not None:
+        if not 0 < limit_deg < 180:
+            raise ValueError("normal limit must be between 0 and 180 degrees")
+        limit = np.radians(limit_deg)
+        over, unresolved = {}, {}
     a, b, c = uv[faces].transpose(1, 0, 2)
     winding = (b[:, 0]-a[:, 0])*(c[:, 1]-a[:, 1]) - (b[:, 1]-a[:, 1])*(c[:, 0]-a[:, 0])
     a, b, c = xyz[faces].transpose(1, 0, 2)
@@ -700,17 +739,24 @@ def triangle_normal_peak(face, points, triangles, uv, precision_deg):
     ids = np.arange(len(faces))
     samples = len(uv)
     best, retired = -1., 0.
+    precision = np.radians(precision_deg)
     for _ in range(np.finfo(float).nmant):
-        angles, upper, edge = _normal_enclosure(cells, source[ids], curvature[ids], best)
+        angles, upper, edge = _normal_enclosure(cells, source[ids], curvature[ids], best, limit)
         i, j = np.unravel_index(angles.argmax(), angles.shape)
         if angles[i, j] > best:
             best, owner, witness = angles[i, j], ids[i], cells[i, j, :2].copy()
-        split = upper > best + np.radians(precision_deg)
+        split = upper > best + precision
+        if limit is not None:
+            _normal_limit(cells, ids, angles, upper, limit_deg, precision_deg, split, over, unresolved)
         retired = max(retired, upper[~split].max(initial=0.))
         rows = np.flatnonzero(split)
         if not len(rows):
-            return dict(lowerDeg=float(np.degrees(best)), upperDeg=float(np.degrees(max(best, retired))),
-                        uv=witness.tolist(), triangle=int(owner), samples=samples)
+            result = dict(lowerDeg=float(np.degrees(best)), upperDeg=float(np.degrees(max(best, retired))),
+                          uv=witness.tolist(), triangle=int(owner), samples=samples)
+            if limit is not None:
+                result.update(limitDeg=float(limit_deg), overLimit=[over[k] for k in sorted(over)],
+                              unresolved=[unresolved[k] for k in sorted(unresolved)])
+            return result
         count = len(rows)
         if count > max(len(faces), _BASIS_CACHE_MAX_ENTRY // cells[0].nbytes):
             raise ValueError("normal peak refinement exceeded the working set")

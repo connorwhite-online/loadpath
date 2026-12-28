@@ -6,8 +6,9 @@ Reference: https://raw.githubusercontent.com/playcanvas/web-components/3bbc62b84
 By default compare the support rectangles and trimmed fair faces for four
 panels after STEP import. With --regions, extract all large shallow regions
 of the paint and glazing. Neither mode measures joins between panels.
-Whole-triangle normal peaks were checked against separate OpenCascade
-samples on the reopened paint and glazing.
+Whole-triangle normal peaks and the source facets exceeding the centre
+limit were checked against separate OpenCascade samples on the reopened
+paint and glazing.
 """
 import argparse
 import json
@@ -369,8 +370,15 @@ def body_regions(source, out, rms, min_area, trim_spurs, images=None, *, wraps=F
             # The centre screen guides selection. Only audit the full
             # triangle after STEP readback, independently of that screen.
             from ..panelerror import triangle_normal_peak
-            peak = triangle_normal_peak(face, panel.vertices, panel.faces, params, normal_precision_deg)
+            peak = triangle_normal_peak(face, panel.vertices, panel.faces, params, normal_precision_deg,
+                                        limit_deg=max_normal_deg)
             peak["sourceTriangle"] = int(panel.face_attributes["source"][peak["triangle"]])
+            if max_normal_deg is not None:
+                for group in ("overLimit", "unresolved"):
+                    for entry in peak[group]:
+                        j = entry["triangle"]
+                        entry.update(sourceTriangle=int(panel.face_attributes["source"][j]),
+                                     centreDeg=float(angle[j]), areaMm2=float(panel.area_faces[j]))
             row["normalPeak"] = peak
         if images is not None:
             images.append((face, panel, params, frame))
@@ -387,6 +395,14 @@ def body_regions(source, out, rms, min_area, trim_spurs, images=None, *, wraps=F
         stages.update(segment=split-loaded, fitTrim=built-split)
     stages.update(step=written-built, validate=end-written)
     extra = {} if normal_precision_deg is None else dict(normalPrecisionDeg=normal_precision_deg)
+    if normal_precision_deg is not None and max_normal_deg is not None:
+        # Ownership was checked above. Count each whole source triangle
+        # once, even if several subtriangles crossed the limit.
+        extra["normalLimit"] = {}
+        for group in ("overLimit", "unresolved"):
+            entries = [item for row in rows for item in row["normalPeak"][group]]
+            extra["normalLimit"][group] = dict(triangles=len(entries),
+                                               areaMm2=sum(item["areaMm2"] for item in entries))
     return dict(trimSpurs=trim_spurs, wraps=wraps, fill=fill, refine=refine, splitReturns=split_returns, recover=recover,
                 detailAreasMm2=list(detail_areas), peakMethod=peak_method, nestedComb=nested_comb,
                 disjointVertices=disjoint_vertices, reselect=reselect, fair=fair,
@@ -427,7 +443,8 @@ def main():
     parser.add_argument("--max-normal-deg", type=float,
                         help="bound the fitted normal angle from each source facet at its centre (--wraps)")
     parser.add_argument("--normal-precision-deg", type=float,
-                        help="audit peak normal error across whole triangles to this precision in degrees (--wraps)")
+                        help="audit whole-triangle peak error in degrees and locate facets exceeding "
+                             "--max-normal-deg when supplied (--wraps)")
     parser.add_argument("--peak-method", choices=("backoff", "project"), default="backoff",
                         help="how to enforce --max-deviation on individual vertices")
     parser.add_argument("--nested-comb", action="store_true",
@@ -501,6 +518,8 @@ def main():
             peaks = [row["normalPeak"] for row in report["fits"]]
             print("Whole-triangle normal peak (degrees)", max(p["lowerDeg"] for p in peaks),
                   "to", max(p["upperDeg"] for p in peaks))
+            if args.max_normal_deg is not None:
+                print("Source triangles by normal limit (whole triangle areas)", report["normalLimit"])
         return
     start = perf_counter()
     scene = trimesh.load_scene(args.source, process=False, skip_materials=True)

@@ -2499,6 +2499,29 @@ On 90 faces the angle at a vertex exceeded the reported upper bound
 by at most 7.75 × 10⁻¹²° on both versions. The cone test can return
 equal endpoints and does not round the interval outwards.
 
+With both `--normal-precision-deg` and `--max-normal-deg`, the STEP audit
+also locates individual source triangles over the centre limit. A larger
+peak elsewhere on the face can no longer stop refinement of an ambiguous
+triangle. Each fit's `normalPeak.overLimit` lists one UV witness per
+triangle, its angle, node-local source index, centre angle and area.
+`normalPeak.unresolved` lists intervals that still straddle the limit at
+the requested precision. The `normalLimit` totals count each triangle
+once and include its full area. The portion over the limit may be much
+smaller. The fitting screen still applies only at centres.
+
+At 10° and 0.001° precision, the face peaks identified 97 offending
+triangles on 97 of the 163 open Carrera faces. The local audit identified
+628 on those same faces, with none unresolved, covering 0.164% of the
+fitted source area. Two independent OpenCascade D1 surveys of 45 sites
+per triangle found the same set. Corners alone found 627. On
+`boot.008_0` triangle 38933 the centre measured 6.579° and the worst
+corner 9.942°, but an edge sample reached 10.170°.
+
+Against `4e3cba6d`, the median warm audit cost rose from 509 to 600 ms
+of CPU time over 12 alternating runs on one core, excluding STEP import.
+Peak-only mode took 489 ms and returned identical intervals. The STEP
+geometry, four zebra views and separate join grades were unchanged.
+
 ### Limiting error between vertices
 
 To enforce the same peak limit on the interiors and edges of the source

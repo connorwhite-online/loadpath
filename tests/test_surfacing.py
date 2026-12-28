@@ -869,6 +869,36 @@ def test_triangle_normal_terms_keep_corner_signs_and_the_closing_edge():
         _normal_terms(cells, np.array([[0., 0., 1.]]), curvature)
 
 
+def test_triangle_normal_limit_refines_below_the_face_peak():
+    from loadpath.panelerror import triangle_normal_peak
+
+    # z' = 4u(1-u). Triangle 0 reaches 45 degrees at u=.5, but
+    # its corners are flat and the reversed triangle already reaches 180.
+    u, v = np.meshgrid(np.linspace(0, 1, 4), [0., 1.], indexing="ij")
+    z = np.broadcast_to(np.array([0., 0., 2/3, 2/3])[:, None], u.shape)
+    face = S.Surface(np.stack((u, v, z), axis=-1), 3, 1).face()
+    uv = np.array([[0., 0.], [1., 0.], [0., 1.], [1., 1.]])
+    xyz = np.column_stack((uv, np.zeros(4)))
+
+    def check(limit):
+        return triangle_normal_peak(face, xyz, [[0, 1, 2], [3, 1, 2]], uv, .001, limit_deg=limit)
+
+    peak = check(44.)
+    assert peak["lowerDeg"] == 180. and not peak["unresolved"]
+    assert [r["triangle"] for r in peak["overLimit"]] == [0, 1]
+    first = peak["overLimit"][0]
+    assert first["uv"][0] == .5 and first["angleDeg"] == 45.
+    near = check(45.00001)
+    assert [r["triangle"] for r in near["overLimit"]] == [1]
+    row, = near["unresolved"]
+    assert row["triangle"] == 0 and row["angleDeg"] <= near["limitDeg"] < row["upperDeg"]
+    assert row["upperDeg"] - row["angleDeg"] <= .001
+    assert not check(46.)["unresolved"]
+    assert "overLimit" not in check(None)
+    with np.testing.assert_raises_regex(ValueError, "normal limit"):
+        check(np.nan)
+
+
 def test_triangle_normal_peak_finds_a_slope_hidden_from_centres_and_edge_midpoints():
     from loadpath.panelerror import triangle_normal_peak
 
