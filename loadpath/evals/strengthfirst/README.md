@@ -373,3 +373,10 @@ grid by nearest cell centre); all else is the normal constrained pipeline. Quest
   stay inside +-15% of it (27.5-37 g). Ending at >= 45 g means the strength-first loop and optimizer, not the start,
   is what loses 20 g on the hook. Between 37 and 45 g: inconclusive.
 Order: bracket on the cloud box (one run), hook on the iMac (one run, detached, resumable).
+
+### Round 5 bracket result (cloud, 2026-12-28)
+
+Strength first from the stiffness search's 38.9 g shape: delivered 29.37 g, SF 2.89 (tet), 740 s after a resume. Prediction
+(<= 32 g) held. Its five trials (32.69, 30.32, 26.7, 28.42, 29.37 g) are the default start's trials (32.69, 30.33, 26.59, 28.52,
+29.33 g) to within 0.4 g: the optimizer forgot the starting layout and walked the same path. On the bracket the start does
+not matter.
