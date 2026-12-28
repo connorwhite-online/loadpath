@@ -899,6 +899,63 @@ def test_triangle_normal_limit_refines_below_the_face_peak():
         check(np.nan)
 
 
+def test_triangle_normal_area_encloses_a_strip_missed_by_all_corners():
+    from loadpath.panelerror import triangle_normal_peak
+
+    # z' = 4u(1-u) exceeds tan(L) in a strip symmetric about u=.5.
+    # On the lower triangle its area fraction equals the strip width.
+    u, v = np.meshgrid(np.linspace(0, 1, 4), [0., 1.], indexing="ij")
+    z = np.broadcast_to(np.array([0., 0., 2/3, 2/3])[:, None], u.shape)
+    face = S.Surface(np.stack((u, v, z), axis=-1), 3, 1).face()
+    uv = np.array([[0., 0.], [1., 0.], [0., 1.], [1., 1.]])
+    xyz = np.column_stack((uv, np.zeros(4)))
+    args = face, xyz, [[0, 1, 2], [3, 1, 2]], uv, .001
+    result = triangle_normal_peak(*args, limit_deg=44., area_precision=.001)
+    a, b = result["overLimit"]
+    exact = np.sqrt(1 - np.tan(np.radians(44.)))
+    assert a["lowerFraction"] <= exact <= a["upperFraction"] <= a["lowerFraction"] + .001
+    assert b["lowerFraction"] == b["upperFraction"] == 1.  # Reversed facet.
+    assert result["areaSamples"] > 0
+    near = triangle_normal_peak(*args, limit_deg=45.00001, area_precision=.01)
+    row, = near["unresolved"]
+    assert row["lowerFraction"] == 0 and row["upperFraction"] <= .01
+    assert "areaSamples" not in triangle_normal_peak(*args, limit_deg=44.)
+    with np.testing.assert_raises_regex(ValueError, "area_precision"):
+        triangle_normal_peak(*args, area_precision=.01)
+    with np.testing.assert_raises_regex(ValueError, "area_precision"):
+        triangle_normal_peak(*args, limit_deg=44., area_precision=0)
+
+
+def test_triangle_normal_area_clips_an_affine_normal_field():
+    from loadpath.panelerror import triangle_normal_peak
+
+    # For z=uv, N=(-v,-u,1) has zero Taylor remainder but the boundary
+    # of the passing region is a quarter circle of radius 1/2.
+    u, v = np.meshgrid([0., 1.], [0., 1.], indexing="ij")
+    face = S.Surface(np.stack((u, v, u*v), axis=-1), 1, 1).face()
+    uv = np.array([[0., 0.], [1., 0.], [0., 1.]])
+    xyz = np.column_stack((uv, np.zeros(3)))
+    limit = np.degrees(np.arctan(.5))
+    result = triangle_normal_peak(face, xyz, [[0, 1, 2]], uv, .001, limit_deg=limit, area_precision=.001)
+    row, = result["overLimit"]
+    assert row["lowerFraction"] <= 1 - np.pi/8 <= row["upperFraction"] <= row["lowerFraction"] + .001
+    # Reversing a facet and using the supplementary angle swaps the regions.
+    result = triangle_normal_peak(face, xyz, [[0, 1, 2], [0, 2, 1]], uv, .001,
+                                  limit_deg=180-limit, area_precision=.001)
+    row, = result["overLimit"]
+    assert row["triangle"] == 1
+    assert row["lowerFraction"] <= np.pi/8 <= row["upperFraction"] <= row["lowerFraction"] + .001
+
+    # z' = 3u - 1. The transverse vectors cancel at the mean, but two
+    # disjoint strips (u < 1/6 and u > 1/2) exceed the same acute limit.
+    u, v = np.meshgrid([0., .5, 1.], [0., 1.], indexing="ij")
+    z = np.broadcast_to(np.array([0., -.5, .5])[:, None], u.shape)
+    face = S.Surface(np.stack((u, v, z), axis=-1), 2, 1).face()
+    result = triangle_normal_peak(face, xyz, [[0, 1, 2]], uv, .001, limit_deg=limit, area_precision=.001)
+    row, = result["overLimit"]
+    assert row["lowerFraction"] <= 5/9 <= row["upperFraction"] <= row["lowerFraction"] + .001
+
+
 def test_triangle_normal_peak_finds_a_slope_hidden_from_centres_and_edge_midpoints():
     from loadpath.panelerror import triangle_normal_peak
 

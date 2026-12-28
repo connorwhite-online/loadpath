@@ -30,6 +30,8 @@ maximum and the peak intervals and witnesses of those same trims.
 The corner and edge terms were compared with NumPy at each refinement.
 Per-triangle normal limits were checked against analytic interior peaks
 and OpenCascade corner, edge and interior samples on the Carrera trims.
+Areas above the limit were checked on a ruled cubic, a bilinear saddle
+and independent samples on the reopened Carrera faces.
 """
 import numpy as np
 from numba import config, njit
@@ -524,15 +526,15 @@ def _bound(U, V, net, uv, points, triangles, precision, *, limit=None, boxes=Non
     raise ValueError("could not resolve triangle peak to the requested precision")
 
 
-def _normal_second_bounds(ev, uv, triangles):
+def _normal_second_bounds(ev, uv, triangles, *, finer=False):
     """Bound second derivatives of the unnormalized normal Su × Sv."""
     for basis in (ev._Bu, ev._Bv):
         _, counts = np.unique(basis.t, return_counts=True)
         # N must be C1 so the Taylor remainder is valid across knots.
         if np.any(counts[1:-1] > basis.k - 2):
             raise ValueError("expected C2 spline panel for normal bounds")
-    u, Bu = _spans(ev._Bu)
-    v, Bv = _spans(ev._Bv)
+    u, Bu = _spans(ev._Bu, finer)
+    v, Bv = _spans(ev._Bv, finer)
     net = Bu @ ev.A.transpose(2, 0, 1) @ Bv.T
     cells = net.reshape(3, len(u)-1, ev.p+1, len(v)-1, ev.q+1).transpose(0, 1, 3, 2, 4)
     du, dv = np.diff(u)[:, None], np.diff(v)[None, :]
@@ -691,7 +693,88 @@ def _normal_limit(cells, ids, angles, upper, limit_deg, precision_deg, split, ov
             unresolved[owner] = dict(witness, upperDeg=float(high[i]))
 
 
-def triangle_normal_peak(face, points, triangles, uv, precision_deg, *, limit_deg=None):
+def _bisect_normals(cells, rows, edge, normals):
+    """Evaluate the shared midpoint of each pair of children only once."""
+    children = _bisect_cells(cells, rows, edge, 2)
+    mid = children[:len(rows), 1]
+    mid[:, 2:] = normals(mid[:, :2])
+    children[len(rows):, 0] = mid
+    return children
+
+
+def _positive_fraction(values):
+    """Fraction of a triangle where an affine function is strictly positive."""
+    if not np.isfinite(values).all():
+        raise ValueError("non-finite normal area bound")
+    a, b, c = np.sort(values, axis=1).T
+    # A cut isolates one corner. Multiply the two edge fractions at
+    # that corner, taking the complement if it is the negative one.
+    fraction = ((a >= 0) & (c > 0)).astype(float)
+    cut = (a < 0) & (c > 0)
+    i = cut & (b <= 0)
+    fraction[i] = (c[i]/(c[i]-a[i])) * (c[i]/(c[i]-b[i]))
+    i = cut & (b > 0)
+    fraction[i] = 1 - (a[i]/(a[i]-b[i])) * (a[i]/(a[i]-c[i]))
+    return fraction
+
+
+def _normal_area(cells, source, curvature, normals, limit, precision):
+    """Enclose the fraction above the angular limit on each source triangle."""
+    from .surfacing import _BASIS_CACHE_MAX_ENTRY
+
+    count = len(cells)
+    ids = np.arange(count)
+    lower, upper = np.zeros((2, count))
+    cosine = 0. if limit == np.pi/2 else np.cos(limit)
+    samples = 0
+    for depth in range(np.finfo(float).nmant):
+        # For facet normal a, the sign of |N x a| cos L - (N.a) sin L
+        # tests angle(N,a) > L. This function is 1-Lipschitz in N.
+        # Bound the norm of the interpolated cross product above by
+        # convexity and below by projection along its mean direction.
+        # The two bounds exchange roles for an obtuse limit.
+        n, axis = cells[:, :, 2:], source[ids, None]
+        cross = np.cross(n, axis)
+        mean = cross.mean(axis=1)
+        length = np.hypot.reduce(mean, axis=1)
+        direction = mean / np.where(length > 0, length, 1.)[:, None]
+        dot = (n * axis).sum(axis=2)
+        transverse = np.linalg.norm(cross, axis=2)
+        # Subtract angles first to preserve equality at the limit.
+        hull = np.hypot(transverse, dot) * np.sin(np.arctan2(transverse, dot) - limit)
+        plane = hull + cosine * ((cross * direction[:, None]).sum(axis=2) - transverse)
+        edges = cells[:, :, :2] - cells[:, [1, 2, 0], :2]
+        q = (edges**2 * curvature[ids, None]).sum(axis=2)
+        # Same Taylor ball as in _normal_enclosure. The peak pass has
+        # already excluded zero normals everywhere on the triangle.
+        radius = q.max(axis=1, keepdims=True)/6
+        lo = _positive_fraction(np.minimum(hull, plane) - radius)
+        hi = _positive_fraction(np.maximum(hull, plane) + radius)
+
+        # Every bisection halves source area. Refine only cells that
+        # contribute uncertainty to an unfinished original triangle.
+        weight = 2.**(-depth)
+        gap = weight * np.bincount(ids, hi-lo, minlength=count)
+        split = (hi > lo) & (gap[ids] > precision)
+        done = ~split
+        lower += weight * np.bincount(ids[done], lo[done], minlength=count)
+        upper += weight * np.bincount(ids[done], hi[done], minlength=count)
+        rows = np.flatnonzero(split)
+        if not len(rows):
+            return lower, upper, samples
+        if len(rows) > max(count, _BASIS_CACHE_MAX_ENTRY // cells[0].nbytes):
+            raise ValueError("normal area refinement exceeded the working set")
+        # Bound the speed along each edge by its secant plus Q/2.
+        # Even an affine normal field (Q = 0) can cross a circular cone.
+        delta = n[rows] - n[rows][:, [1, 2, 0]]
+        edge = (np.linalg.norm(delta, axis=2) + q[rows]/2).argmax(axis=1)
+        cells = _bisect_normals(cells, rows, edge, normals)
+        ids = np.tile(ids[rows], 2)
+        samples += len(rows)
+    raise ValueError("could not resolve normal area to the requested precision")
+
+
+def triangle_normal_peak(face, points, triangles, uv, precision_deg, *, limit_deg=None, area_precision=None):
     """Enclose the largest facet-to-spline angle on one polynomial C2 panel.
 
     Use the linear UV correspondence of triangle_peak and the first
@@ -700,6 +783,8 @@ def triangle_normal_peak(face, points, triangles, uv, precision_deg, *, limit_de
     With a limit, overLimit gives one witness per exceeding triangle,
     not necessarily its maximum. An unresolved triangle has a bracket
     straddling the limit within precision_deg. Both lists use input order.
+    area_precision bounds the interval width for the fraction of each
+    listed source triangle above the limit. All other fractions are zero.
     This double-precision check assumes the trim matches the projection.
     """
     from . import classa
@@ -721,6 +806,8 @@ def triangle_normal_peak(face, points, triangles, uv, precision_deg, *, limit_de
             raise ValueError("normal limit must be between 0 and 180 degrees")
         limit = np.radians(limit_deg)
         over, unresolved = {}, {}
+    if area_precision is not None and (limit is None or not 0 < area_precision < 1):
+        raise ValueError("area_precision requires a normal limit and a fraction between 0 and 1")
     a, b, c = uv[faces].transpose(1, 0, 2)
     winding = (b[:, 0]-a[:, 0])*(c[:, 1]-a[:, 1]) - (b[:, 1]-a[:, 1])*(c[:, 0]-a[:, 0])
     a, b, c = xyz[faces].transpose(1, 0, 2)
@@ -735,7 +822,10 @@ def triangle_normal_peak(face, points, triangles, uv, precision_deg, *, limit_de
         d = ev.derivs(sites, order=1)
         return np.cross(d[1, 0], d[0, 1])
 
-    cells = np.column_stack((uv, normals(uv)))[faces]
+    vertices = np.column_stack((uv, normals(uv)))
+    cells = vertices[faces]
+    if area_precision is None:
+        del vertices
     ids = np.arange(len(faces))
     samples = len(uv)
     best, retired = -1., 0.
@@ -756,14 +846,24 @@ def triangle_normal_peak(face, points, triangles, uv, precision_deg, *, limit_de
             if limit is not None:
                 result.update(limitDeg=float(limit_deg), overLimit=[over[k] for k in sorted(over)],
                               unresolved=[unresolved[k] for k in sorted(unresolved)])
+            if area_precision is not None:
+                entries = result["overLimit"] + result["unresolved"]
+                result["areaSamples"] = 0
+                if entries:
+                    idx = [entry["triangle"] for entry in entries]
+                    # Localize off-trim curvature on quarter spans. Area
+                    # refinement follows the entire threshold contour.
+                    local = _normal_second_bounds(ev, uv, faces[idx], finer=True)
+                    lo, hi, result["areaSamples"] = _normal_area(
+                        vertices[faces[idx]], source[idx], np.minimum(local, curvature[idx]),
+                        normals, limit, area_precision)
+                    for entry, a, b in zip(entries, lo, hi):
+                        entry.update(lowerFraction=float(a), upperFraction=float(b))
             return result
         count = len(rows)
         if count > max(len(faces), _BASIS_CACHE_MAX_ENTRY // cells[0].nbytes):
             raise ValueError("normal peak refinement exceeded the working set")
-        cells = _bisect_cells(cells, rows, edge[rows], 2)
-        mid = cells[:count, 1]
-        mid[:, 2:] = normals(mid[:, :2])
-        cells[count:, 0] = mid
+        cells = _bisect_normals(cells, rows, edge[rows], normals)
         samples += count
         ids = np.tile(ids[rows], 2)
     raise ValueError("could not resolve triangle normal peak to the requested precision")

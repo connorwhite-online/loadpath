@@ -2522,6 +2522,35 @@ of CPU time over 12 alternating runs on one core, excluding STEP import.
 Peak-only mode took 489 ms and returned identical intervals. The STEP
 geometry, four zebra views and separate join grades were unchanged.
 
+To measure how much of each triangle exceeds the limit, add
+`--normal-area-precision .001` to `--wraps --max-normal-deg 10
+--normal-precision-deg .001`. The area precision is an absolute fraction
+of each source triangle. Both lists gain `lowerFraction` and
+`upperFraction`. Weight these by source area to get the interval
+`normalLimit.areaAboveMm2`. This uses the same affine correspondence
+as the angle check. It measures source area, which can differ from
+surface area on the spline. Fitting and the centre screen are unchanged.
+
+For unit facet normal a, unnormalized spline normal N and limit L, the
+angle exceeds L where ‖N × a‖ cos L − (N · a) sin L is positive.
+This expression is 1-Lipschitz in N. For the linear interpolant of N,
+bound the cross product length above by interpolating corner lengths and
+below by projecting along the mean cross product. Account for the sign
+of cos L and expand both bounds by the Taylor error above. Clip the
+triangle against each affine bound and bisect until the two areas agree
+to the requested precision. The check can reach its working set limit
+on tight requests or near a flat region at the threshold.
+
+On the same 628 Carrera triangles the full facets totalled 18,643.52 mm².
+At 0.001 precision, 2,178.32–2,190.62 mm² exceeded 10°. At 0.0001 the
+interval narrowed to 2,183.57–2,184.89 mm², about 0.0192% of the fitted
+source area. Independent OpenCascade D1 samples estimated 2,184.84 mm²
+using two uniform draws in each of 72² equal-area subtriangles per
+flagged facet. On triangle 38933 only 1.139–1.147% exceeded 10°.
+Median warm CPU time for the 163-face normal audit was 0.55 s with area
+measurement off and 1.36 and 1.80 s at the two precisions respectively
+(six alternating runs on one core, excluding STEP import).
+
 ### Limiting error between vertices
 
 To enforce the same peak limit on the interiors and edges of the source

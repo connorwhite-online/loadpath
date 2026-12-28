@@ -6,9 +6,9 @@ Reference: https://raw.githubusercontent.com/playcanvas/web-components/3bbc62b84
 By default compare the support rectangles and trimmed fair faces for four
 panels after STEP import. With --regions, extract all large shallow regions
 of the paint and glazing. Neither mode measures joins between panels.
-Whole-triangle normal peaks and the source facets exceeding the centre
-limit were checked against separate OpenCascade samples on the reopened
-paint and glazing.
+Whole-triangle normal peaks, the source facets exceeding the centre
+limit and the area above it were checked against separate OpenCascade
+samples on the reopened paint and glazing.
 """
 import argparse
 import json
@@ -209,7 +209,8 @@ def _deviation(distance, area, unit="Mm"):
 def body_regions(source, out, rms, min_area, trim_spurs, images=None, *, wraps=False, split_returns=False,
                  recover=False, trim_pinches=False, max_deviation=None, peak_method="backoff", fill=False,
                  detail_areas=(), refine=False, max_normal_deg=None, triangle_precision=None, nested_comb=False,
-                 disjoint_vertices=False, reselect=False, fair=False, normal_precision_deg=None):
+                 disjoint_vertices=False, reselect=False, fair=False, normal_precision_deg=None,
+                 normal_area_precision=None):
     """Fit all large shallow regions of the paint and glazing, in world mm.
     Check between fit vertices at every source triangle centroid, weighted by
     triangle area. Keep failures in the report and the full area denominator.
@@ -238,6 +239,9 @@ def body_regions(source, out, rms, min_area, trim_spurs, images=None, *, wraps=F
     if normal_precision_deg is not None and (not wraps or not np.isfinite(normal_precision_deg)
                                              or normal_precision_deg <= 0):
         raise ValueError("normal_precision_deg requires wraps and a positive finite precision")
+    if normal_area_precision is not None and (normal_precision_deg is None or max_normal_deg is None
+                                              or not 0 < normal_area_precision < 1):
+        raise ValueError("normal_area_precision requires a normal audit, a limit and a fraction between 0 and 1")
     if detail_areas and not wraps:
         raise ValueError("detail areas require the wrap search")
     start = perf_counter()
@@ -371,7 +375,7 @@ def body_regions(source, out, rms, min_area, trim_spurs, images=None, *, wraps=F
             # triangle after STEP readback, independently of that screen.
             from ..panelerror import triangle_normal_peak
             peak = triangle_normal_peak(face, panel.vertices, panel.faces, params, normal_precision_deg,
-                                        limit_deg=max_normal_deg)
+                                        limit_deg=max_normal_deg, area_precision=normal_area_precision)
             peak["sourceTriangle"] = int(panel.face_attributes["source"][peak["triangle"]])
             if max_normal_deg is not None:
                 for group in ("overLimit", "unresolved"):
@@ -403,6 +407,12 @@ def body_regions(source, out, rms, min_area, trim_spurs, images=None, *, wraps=F
             entries = [item for row in rows for item in row["normalPeak"][group]]
             extra["normalLimit"][group] = dict(triangles=len(entries),
                                                areaMm2=sum(item["areaMm2"] for item in entries))
+        if normal_area_precision is not None:
+            extra["normalAreaPrecision"] = normal_area_precision
+            extra["normalLimit"]["areaAboveMm2"] = {
+                side: sum(item["areaMm2"] * item[side + "Fraction"] for row in rows
+                          for group in ("overLimit", "unresolved") for item in row["normalPeak"][group])
+                for side in ("lower", "upper")}
     return dict(trimSpurs=trim_spurs, wraps=wraps, fill=fill, refine=refine, splitReturns=split_returns, recover=recover,
                 detailAreasMm2=list(detail_areas), peakMethod=peak_method, nestedComb=nested_comb,
                 disjointVertices=disjoint_vertices, reselect=reselect, fair=fair,
@@ -445,6 +455,9 @@ def main():
     parser.add_argument("--normal-precision-deg", type=float,
                         help="audit whole-triangle peak error in degrees and locate facets exceeding "
                              "--max-normal-deg when supplied (--wraps)")
+    parser.add_argument("--normal-area-precision", type=float,
+                        help="bound the fraction of each source triangle above the normal limit "
+                             "to this absolute precision (--wraps)")
     parser.add_argument("--peak-method", choices=("backoff", "project"), default="backoff",
                         help="how to enforce --max-deviation on individual vertices")
     parser.add_argument("--nested-comb", action="store_true",
@@ -478,6 +491,10 @@ def main():
     if args.normal_precision_deg is not None and (not args.wraps or not np.isfinite(args.normal_precision_deg)
                                                   or args.normal_precision_deg <= 0):
         parser.error("--normal-precision-deg requires --wraps and a positive finite precision")
+    if args.normal_area_precision is not None and (args.normal_precision_deg is None or args.max_normal_deg is None
+                                                  or not 0 < args.normal_area_precision < 1):
+        parser.error("--normal-area-precision requires --normal-precision-deg, --max-normal-deg "
+                     "and a fraction between 0 and 1")
     if args.peak_method == "project" and args.max_deviation is None:
         parser.error("--peak-method project requires --max-deviation")
     if args.keep_spurs and not args.regions:
@@ -503,6 +520,7 @@ def main():
                               trim_pinches=args.trim_pinches, max_deviation=args.max_deviation, fill=args.fill,
                               refine=args.refine, max_normal_deg=args.max_normal_deg,
                               normal_precision_deg=args.normal_precision_deg,
+                              normal_area_precision=args.normal_area_precision,
                               triangle_precision=args.triangle_precision, nested_comb=args.nested_comb,
                               disjoint_vertices=args.disjoint_vertices, reselect=args.reselect, fair=args.fair)
         report = body_regions(*params, images=images, **search_options)
@@ -519,7 +537,11 @@ def main():
             print("Whole-triangle normal peak (degrees)", max(p["lowerDeg"] for p in peaks),
                   "to", max(p["upperDeg"] for p in peaks))
             if args.max_normal_deg is not None:
-                print("Source triangles by normal limit (whole triangle areas)", report["normalLimit"])
+                groups = report["normalLimit"].copy()
+                area = groups.pop("areaAboveMm2", None)
+                print("Source triangles by normal limit (whole triangle areas)", groups)
+                if area is not None:
+                    print("Source area above normal limit (mm²)", area)
         return
     start = perf_counter()
     scene = trimesh.load_scene(args.source, process=False, skip_materials=True)
