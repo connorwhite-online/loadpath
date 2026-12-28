@@ -228,6 +228,7 @@ def delivery(summary: dict, study: dict) -> dict | None:
                      for f in o["fits"] if f.get("fit") != "nominal" or f.get("verdict") != "holds"]}
            if o.get("fits") else {}),
         **({"process": o["process"]} if o.get("process") else {}),
+        **({"printTolerance": o["printTolerance"]} if o.get("printTolerance") else {}),
         **({"print": {k: v for k, v in o["print"].items() if k != "warnings"}} if o.get("print") else {}),
         "warnings": warn,
     }

@@ -43,3 +43,25 @@ def test_warning_only_below_the_goal_and_never_a_pass_flag():
            "totalWidthMm": 0.3, "source": "Materialize typical accuracy"}
     assert pt.warning(ok) is None and pt.warning({"checked": False, "reason": "x"}) is None
     assert "2.40" in pt.warning(low) and "deliver.passes is unchanged" in pt.warning(low)
+
+
+def test_off_by_default_nowhere_it_cannot_be_read():
+    """goal.printTolerance None: skipped quietly with no tetrahedral reading; false: skipped; true: says why."""
+    from types import SimpleNamespace as NS
+
+    from loadpath import study as S
+
+    def result(want, report):
+        o = NS(mesh=object(), report=report)
+        st = NS(goal=NS(print_tolerance=want, safety_factor=2.5), process=None, material=NS(name="pla"))
+        return NS(study=st, best=0, outcomes=[o]), o
+
+    r, o = result(None, {"safetyFactor": 2.6})
+    S._print_tolerance(r)
+    assert "printTolerance" not in o.report
+    r, o = result(False, {"safetyFactor": 2.6, "confirm": {"contactBand": 3.0}})
+    S._print_tolerance(r)
+    assert "printTolerance" not in o.report
+    r, o = result(True, {"safetyFactor": 2.6})
+    S._print_tolerance(r)
+    assert o.report["printTolerance"]["checked"] is False and "printTolerance was not checked" in o.report["warnings"][0]

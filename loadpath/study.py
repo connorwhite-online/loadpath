@@ -1757,12 +1757,19 @@ def _print_tolerance(result: StudyResult, on_progress=None) -> StudyResult:
     """goal.printTolerance: the delivered outcome's safety factor with its walls thinned by the process accuracy
     (printtolerance.py), into its report as "printTolerance", with a warning when it falls below the goal. A reading
     only: `passes` is not touched."""
-    if not result.study.goal.print_tolerance or result.best is None:
+    want = result.study.goal.print_tolerance
+    if want is False or result.best is None:
         return result
     o = result.outcomes[result.best]
     if getattr(o, "mesh", None) is None:
         return result
     from . import printtolerance
+
+    if want is None:
+        # asked for by nobody: only where it can be read, and quietly where it cannot
+        if not o.report.get("confirm") or result.study.goal.safety_factor is None \
+                or printtolerance.accuracy(result.study, (o.report.get("material") or {}).get("name"))[0] is None:
+            return result
 
     if on_progress is not None:
         on_progress({"stage": "printTolerance"}, None)

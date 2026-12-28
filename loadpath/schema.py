@@ -638,8 +638,9 @@ _GOAL = {
                                           "process's accuracy (Materialize's typical +- mm for the material and process, "
                                           "read as a total width: each surface moves in by half), and warn when it falls "
                                           "below the goal. A number only: deliver.passes, the search and the limits do "
-                                          "not change. Needs the tetrahedral confirmation and a sourced accuracy, else "
-                                          "the report says it was not checked. Costs about one more tetrahedral reading."},
+                                          "not change. Needs the tetrahedral confirmation and a sourced accuracy. Default: "
+                                          "on where both exist; true asks for it and says why where it cannot be read; "
+                                          "false leaves it out. Costs about one more tetrahedral reading (4% of a hook run)."},
         "outcomes": {"type": "array", "items": {"type": "number", "minimum": 0.02, "maximum": 0.95},
                      "description": "Extra fixed volume fractions for a trade-off gallery."},
         "restarts": {"type": "integer", "minimum": 1, "maximum": 8,
