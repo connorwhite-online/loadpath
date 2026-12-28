@@ -413,3 +413,18 @@ Guess refuted if: g0 <= +0.05 (the optimizer calls the shape feasible) or the vo
 79 g comes from the loop (limit scaling, buckling or volume constraint), not the stress reading; report and stop.
 In between (0.05 < g0 <= 0.15): report as unclear, no root-fix claim.
 No optimizer changes in this round.
+
+### Round 6 result (iMac, 2026-12-28): mixed, not a clean confirmation
+
+Numbers (hook search shape 32.4 g, same limits and grid as the warm run, pitch 1.2, 73098 read nodes):
+- Optimizer iteration 1 of trial 1 (iteration 0 is not logged): stress constraint g = +85.4 (limit 16.35 MPa), buckling +1.07,
+  volume 0.171 (mean field density 0.216). The constraint falls to under 1 by iteration 10, volume 0.43.
+- The peak reading is the layer-bond term (541 MPa-equivalent vs bond limit 6.26 MPa) at nodes with density 0.11-0.13 near x 76, z 29.
+  Voxel von Mises peak 689 MPa (rho 0.80), 110x the tet peak (6.28 MPa, SF 2.57). At beta 32 (sharper): peak 43.6x limit, von Mises 345 MPa.
+- The voxel peaks sit about 80 mm from the tet peak (which is in the contact band). At the tet peak's place the voxel reads 1.5x to 10.5x the tet value.
+Against the preregistration: condition 1 (g0 > +0.15) holds by a wide margin. Condition 2 (voxel peak at the same places as the tet peak) is
+not met, so the guess is neither confirmed nor refuted as written.
+Confound: the optimizer reads the beta-4 eroded projection of the mapped gray field, not the thresholded STL the tet check passed, and the
+dominant term is on thin gray material. So this does not yet show that the voxel reading misjudges the finished shape.
+Decisive next check (not run): voxelize the STL itself as a binary design on the 1.2 mm grid and read it with the same stress terms; if it reads
+near 1 x limit the gray start is the cause, if still far above the tet the voxel reading overstates at the hook's features.
