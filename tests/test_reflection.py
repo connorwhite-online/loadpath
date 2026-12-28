@@ -213,6 +213,54 @@ def test_spacing_energy_resolves_weak_spacing_changes_and_pure_turns():
     # A stationary point and a direction exactly at the resolution
     # limit assign the full Hessian to spacing. One ulp higher it turns.
     np.testing.assert_array_equal(values[2:], [[4., 0., 4.], [4., 0., 4.], [4., 4., 0.]])
+    field._local_grid = True
+    np.testing.assert_array_equal(field._sample_metrics(D)[1], values)
+
+
+def test_step_light_kernel_matches_each_numpy_projection():
+    from unittest.mock import patch
+    from loadpath import surfacing
+
+    views = list(np.random.default_rng(157).normal(size=(5, 2, 3)))
+    views += [views[0], views[2], ([0., 0., 1.], [0., 0., 1.])]
+    with patch.object(surfacing, "_BASIS_CACHE_MAX_ENTRY", 0):
+        field = hf._StepField(_graph().face(), views, 13)
+    D = field.D
+    # Include a pole of the angular chart alongside regular curved sites.
+    D[0, :2] = np.eye(3)[:2]
+    spacing = np.empty((len(D), len(views)))
+    with patch.object(hf, "_energy_kernel", return_value=None):
+        expected = field.field(D, energies=True, spacing=spacing)
+    actual = np.full_like(spacing, np.nan)
+    with patch.object(hf._Field, "_length", wraps=hf._Field._length) as reference:
+        measured = field.field(D, energies=True, spacing=actual)
+        if hf._energy_kernel() is not None:
+            reference.assert_not_called()
+    for a, b in zip(measured, expected):
+        np.testing.assert_array_equal(a, b)
+    np.testing.assert_array_equal(actual, spacing)
+
+
+def test_step_light_kernel_keeps_numpy_diagnostics_on_inactive_directions():
+    field = hf._Field.__new__(hf._Field)
+    field._local_grid = True
+    D = np.zeros((8, 9, 3))
+    D[:, 0, 0] = D[:, 1, 1] = 1.
+    D[:, 2:5, 2] = 4.e153
+    field.views = hf._views([([0., 0., 1.], [-1., 1., 0.])])
+    # Squaring the gradient overflows even though the final scores are finite.
+    with np.errstate(over="warn"), np.testing.assert_warns(RuntimeWarning):
+        assert np.isfinite(field._sample_metrics(D)[1]).all()
+
+    D.fill(0.)
+    D[:, 0, 0] = D[:, 1, 1] = 1.e-15
+    D[:, 2, 2], D[:, 5, 2] = 1.e-24, 1.e107
+    field.views = hf._views([([0., 0., 1.], [0., 1., 0.])])
+    # np.where evaluates the unused spacing projection too.
+    with np.errstate(over="warn"), np.testing.assert_warns(RuntimeWarning):
+        assert np.isfinite(field._sample_metrics(D)[1]).all()
+    with np.errstate(over="raise"), np.testing.assert_raises(FloatingPointError):
+        field._sample_metrics(D)
 
 
 def test_step_field_reuses_grid_rows_across_a_trimmed_opening():

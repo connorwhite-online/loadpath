@@ -25,11 +25,13 @@ Streaming STEP derivatives checked against all nine paired derivatives
 on trimmed splines and the reopened Carrera windows.
 Spacing energy checked against the balanced residual projection and
 graph jets with a weak spacing signal or a pure turn.
+Fused STEP light energies checked against NumPy on reopened Carrera
+faces, repeated and oblique lights, and unresolved phase gradients.
 """
 from __future__ import annotations
 
 from copy import copy
-from functools import cached_property
+from functools import cached_property, lru_cache
 from time import perf_counter
 
 import numpy as np
@@ -61,10 +63,73 @@ def _outer(x, y):
     return x[:, None] * y[None, :]
 
 
+def _energies(H, p, q, with_spacing):
+    # Subtracting turn from total loses small signals near a pure turn.
+    xx, xy, yx, yy = H
+    return (xx**2 + xy**2 + yx**2 + yy**2,
+            (xy*p - xx*q)**2 + (yy*p - yx*q)**2,
+            (xx*p + xy*q)**2 + (yx*p + yy*q)**2 if with_spacing else None)
+
+
+@lru_cache(maxsize=1)
+def _energy_kernel():
+    """Fuse one STEP light after the usual NumPy normal projections."""
+    from numba import config, njit
+    from numba.extending import register_jitable
+
+    if config.DISABLE_JIT:
+        return None
+    register_jitable(_energies)
+
+    @njit(cache=True, error_model="numpy")
+    def evaluate(view, side, up, sx, sy, scale, total, turn, spacing, column):
+        # Scalar version of the two reflected jets in _Field.field.
+        # Both mixed entries matter: the sum of outer products can
+        # round differently when the last two terms swap places.
+        def ray(light, direct, i):
+            r, s, K = view
+            z, w, J = light
+
+            def first(j):
+                return -2*(r[i]*w[j, i] + z[i]*s[j, i])
+
+            def second(j, k):
+                return -2*(r[i]*J[j, k, i] + z[i]*K[j, k, i]
+                           + s[j, i]*w[k, i] + w[j, i]*s[k, i])
+
+            return (direct - 2*r[i]*z[i], first(0), first(1),
+                    second(0, 0), second(0, 1), second(1, 0), second(1, 1))
+
+        valid = True
+        for i in range(len(scale)):
+            x, xu, xv, X0, X1, X2, X3 = ray(side, sx, i)
+            y, yu, yv, Y0, Y1, Y2, Y3 = ray(up, sy, i)
+            a, b = x*yu - y*xu, x*yv - y*xv
+            h, k = x*xu + y*yu, x*xv + y*yv
+            m = x*x + y*y
+            H = (m*(x*Y0 - y*X0) - (a*h + h*a), m*(x*Y1 - y*X1) - (a*k + h*b),
+                 m*(x*Y2 - y*X2) - (b*h + k*a), m*(x*Y3 - y*X3) - (b*k + k*b))
+            length = np.sqrt(a*a + b*b)
+            change = length*scale[i]
+            live = change > np.sqrt(np.finfo(np.float64).eps)
+            divisor = length if live else 1.
+            t, u, v = _energies(H, a/divisor, b/divisor, True)
+            # An inactive direction can hide length or projection overflow.
+            # Replay this view in NumPy to preserve its diagnostics.
+            valid &= np.isfinite(change) & np.isfinite(t) & np.isfinite(u) & np.isfinite(v)
+            total[i, column] = t
+            turn[i, column] = u*live
+            spacing[i, column] = v if live else t
+        return valid
+
+    return evaluate
+
+
 class _Field(ff._Exact):
     """Use fairfit's span derivatives, area weights and complex-step Jacobian."""
 
     _shared_axes = ()
+    _local_grid = False
 
     def derivs(self, C):
         # Keep coordinate offsets from producing spurious high derivatives.
@@ -111,16 +176,26 @@ class _Field(ff._Exact):
             return (view @ p - 2*r*z, -2*(r*w + z*s),
                     -2*(r*J + z*K + _outer(s, w) + _outer(w, s)))
 
+        evaluate = None
         shape = (len(D), len(self.views))
         dtype = np.result_type(D, float)
         if energies:
             total, turn = np.empty(shape, dtype), np.empty(shape, dtype)
             scale = np.sqrt(da.real)
+            if self._local_grid and type(D) is np.ndarray and D.dtype == np.float64:
+                errors = np.geterr()
+                if (type(spacing) is np.ndarray and spacing.shape == shape and spacing.dtype == dtype
+                        and spacing.flags.c_contiguous and spacing.flags.writeable and spacing.flags.aligned
+                        and errors["under"] == "ignore" and set(errors.values()) <= {"ignore", "warn"}):
+                    evaluate = _energy_kernel()
         else:
             fields = np.empty((*shape, 2, 2), dtype)
             gradients = np.empty((*shape, 2), dtype)
         for i, (view, side, up) in enumerate(self.views):
             r, s, K = normal(view)
+            if evaluate is not None and evaluate((r, s, K), normal(side), normal(up), view @ side, view @ up,
+                                                  scale, total, turn, spacing, i):
+                continue
             x, dx, X = reflection(side)
             y, dy, Y = reflection(up)
             # g = grad(atan2(y, x)) = A/q. Differentiate and symmetrise.
@@ -129,17 +204,12 @@ class _Field(ff._Exact):
             H = (x*x + y*y) * (x*Y - y*X)
             H -= _outer(A, half) + _outer(half, A)
             if energies:
-                # Keep sites contiguous and both mixed entries in sum order.
-                (xx, xy), (yx, yy) = H
-                total[:, i] = xx**2 + xy**2 + yx**2 + yy**2
                 live, length = self._length(A[0], A[1], scale)
-                p, q = A[0] / length, A[1] / length
-                turn[:, i] = ((xy*p - xx*q)**2 + (yy*p - yx*q)**2)*live
+                entries = H[0, 0], H[0, 1], H[1, 0], H[1, 1]
+                t, u, v = _energies(entries, A[0]/length, A[1]/length, spacing is not None)
+                total[:, i], turn[:, i] = t, u*live
                 if spacing is not None:
-                    # Project just as in the balanced fit. Subtracting turn
-                    # from total loses small signals near a pure turn.
-                    spacing[:, i] = np.where(live, (xx*p + xy*q)**2 + (yx*p + yy*q)**2,
-                                             total[:, i])
+                    spacing[:, i] = np.where(live, v, t)
             else:
                 fields[:, i], gradients[:, i] = H.transpose(2, 0, 1), A.T
         return (total, turn, da) if energies else (fields, gradients, da)
@@ -301,6 +371,9 @@ class _StepField(_Field):
         # for the whole face, including the last partial block.
         self._grid = None
         if reuse and evaluator._local_pairs(count, 3):
+            # Only pay for compiling light evaluation on spline grids
+            # already large enough for the compiled derivative path.
+            self._local_grid = True
             self._grid = evaluator, us, vs, inside.reshape(len(us), len(vs))
         else:
             d = evaluator.derivs(uv[inside])

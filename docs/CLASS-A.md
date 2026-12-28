@@ -5066,6 +5066,30 @@ peak traced allocation at grid 512 with six views from 15.13 to
 fell 8.5% (12 alternating warm pairs on one core). On all 163 irregular
 faces at grid 64 with two views it rose 3.0% (10 pairs).
 
+On STEP spline grids large enough for compiled local derivatives,
+`measure_face` now evaluates the reflected ray, phase gradient, Hessian
+and three energies together for each site. It keeps the original normal
+projections, both mixed Hessian entries and the reduction across views.
+Small grids and the complex fitting derivatives still use NumPy. Strict
+floating-point diagnostics also use NumPy, and a nonfinite intermediate
+in the energy split triggers a repeat of that light in NumPy.
+
+All 243 reflection reports above matched `d5770470` byte for byte. The
+compiled loop covered all 20 joined faces at grid 64 and 88 of the 163
+irregular faces (224,311 of 290,395 retained sites). On the first
+windshield face, peak traced allocation with six views fell from 5.64 to
+4.67 MiB at grid 128 and from 15.35 to 14.38 MiB at grid 512. Compilation
+costs extra on a cold start. With empty Numba caches, two first calls
+at grid 128 took 4.1–4.9 seconds before and 5.0–6.3 seconds after.
+
+In alternating warm pairs on one core, grid 64 with two oblique views
+took 122 vs 101 ms across the 20 joined faces (18 pairs). Grid 256 on
+the first windshield face with six views took 114 vs 74 ms (16 pairs).
+The 18-view check there at grid 128 took 85 vs 50 ms (14 pairs).
+All 163 irregular faces at grid 64 with two views took 1,241 vs
+1,212 ms (10 pairs, median paired change −8.3%).
+These medians include preparation and exclude STEP loading and compilation.
+
 Run `python -m loadpath.benchmarks.concept_highlights CarConcept.glb out`
 on [CarConcept](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/CarConcept)
 by Darmstadt Graphics Group and Eric Chadwick, CC BY 4.0. At one-tenth
