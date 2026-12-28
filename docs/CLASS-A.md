@@ -80,7 +80,8 @@ and opposite lobes can cancel at the midpoint. Extra probes contribute
 to worst values. Only the uniform samples set the join centre and
 reference curvature for the comb. Maxima remain sampled estimates.
 
-On a split join, also probe just inside each end. The `n` equally
+On split joins and on single spans with `d ≥ 5` (the quintic panel
+degree or higher), also probe just inside each end. The `n` equally
 spaced probes above divide a span into `n + 1` cells. In the cell
 next to the vertex, take the nearest first-kind Chebyshev node, a
 fraction `sin²(π/(4n))` of the cell width from the vertex. Keep this
@@ -95,6 +96,20 @@ readback the nearest probe moved from 12.50 to 0.16 mm along the
 projected edge. The measured jump went from 0.769 to 1.488 stripes,
 above the one-stripe limit. At the default density each unedited
 Carrera join went from 35 to 37 sites. All 24 retained A+.
+
+For a single quintic span, the first of 12 uniform edge samples sees
+only `(12/13)⁵` of a clamped end basis. Inserting a knot without changing
+the surface could turn a pass into a failure. From each of the four
+passing joined Carrera windows, take a Bézier cell and orient its
+quintic direction along U. Split it at mid-V. Move an end pole of the
+third row from the join along the surface normal to introduce a
+jump of about 1.22 stripes while preserving tangency. Test
+both ends and both signs. After STEP readback all 16 breaks went from
+0.818–0.819 stripes to 1.212 at the default density, versus 1.221–1.222
+at 8,192 independent OpenCascade derivative sites. All 16 now fail the
+one-stripe limit with or without a midpoint knot. All four smooth and
+16 sub-limit controls still pass. At 36 uniform samples the original
+check already caught these breaks.
 
 When both faces are splines, also apply the rule to the intervals
 formed by the **combined** knot crossings, using the largest degree

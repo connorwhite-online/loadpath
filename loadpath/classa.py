@@ -152,9 +152,9 @@ tube with a tangent break after STEP export.
 Interior seam samples require a regular cross-section frame, checked on
 a STEP fold whose transverse parameter speed vanishes at the join.
 On B-spline faces we also probe internal span boundaries, sparse spans
-and the ends of split joins. Checked on a STEP curvature jump between
-well-sampled spans, a smooth quintic tangent peak, terminal curvature
-breaks on edited Carrera joins and localized breaks on nonlinear
+and the ends of split or high-degree joins. Checked on a STEP curvature
+jump between well-sampled spans, a smooth quintic tangent peak, end
+breaks before and after knot insertion, edited Carrera joins and nonlinear
 pcurves, including a C4 bump hidden inside one continuity interval.
 Periodic span probes are checked on shifted seam crossings, a reopened
 quintic tube and trimmed periodic copies of the six Carrera windows.
@@ -1232,29 +1232,30 @@ def _span_probes(sides, t):
 
 
 def _interval_probes(bounds, degree, t):
+    # Use at least degree + 1 interior sites, rounding up to an odd
+    # count to keep the midpoint.
+    sites = degree + 1 + degree % 2
+    ends = []
+    # Even on a single panel span the clamped quintic end basis
+    # falls to (12/13)^5 at the nearest default sample.
+    if len(bounds) > 2 or degree >= max(_PANEL_DEGREES):
+        # Take the outermost first-kind Chebyshev node in the gap
+        # between the vertex and the first uniform span probe.
+        inset = np.sin(np.pi / (4 * sites))**2 / (sites + 1)
+        ends = [bounds[0] + inset * (bounds[1] - bounds[0]),
+                bounds[-1] - inset * (bounds[-1] - bounds[-2])]
     if len(bounds) == 2 and len(t) > degree:
-        return []
+        return ends
     left, right = bounds[:-1], bounds[1:]
     count = np.searchsorted(t, right) - np.searchsorted(t, left, side="right")
     sparse = count <= degree
     # A peak can sit on a knot even when both adjacent spans have
     # enough interior samples. The caller merges coincident probes.
-    probes = [bounds[1:-1]]
-    # Use at least degree + 1 interior sites, rounding up to an odd
-    # count to keep the midpoint.
-    sites = degree + 1 + degree % 2
+    probes = [bounds[1:-1], ends]
     if sparse.any():
         w = np.arange(1, sites + 1) / (sites + 1)
         interior = (1 - w) * left[sparse, None] + w * right[sparse, None]
         probes.append(interior.ravel())
-    if len(bounds) > 2:
-        # A clamped end basis can lose half its height before the first
-        # uniform span probe. Sample the gap from the vertex to that
-        # probe at its outermost first-kind Chebyshev node. Keep this
-        # spacing even when the span no longer counts as sparse.
-        inset = np.sin(np.pi / (4 * sites))**2 / (sites + 1)
-        probes.append([left[0] + inset * (right[0] - left[0]),
-                       right[-1] - inset * (right[-1] - left[-1])])
     return np.concatenate(probes)
 
 
@@ -1279,8 +1280,10 @@ def _edge_samples(topology, samples, ev):
             sides = ((edge, f, ev[i]) for (edge, f), i in zip(uses(e, fa, fb, ids), ids))
             extra = _span_probes(sides, t)
             if extra:
-                probes = np.setdiff1d(extra, t)
-                t = np.r_[t, probes[(probes > t0) & (probes < t1)]]
+                # Both sides often supply the same two insets. Sort
+                # only the distinct extras and keep the regular grid first.
+                probes = sorted(x for x in set(extra).difference(t) if t0 < x < t1)
+                t = np.concatenate((t, probes))
         params.append(t)
     offsets = np.cumsum([0] + [len(t) for t in params])
     n = offsets[-1]

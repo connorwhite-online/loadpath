@@ -485,6 +485,33 @@ def test_curvature_break_at_either_end_of_a_split_join():
             np.testing.assert_allclose(row["points"][:, 0], np.arange(1, samples+1)/(samples+1))
 
 
+def test_single_span_quintic_break_survives_knot_insertion():
+    import tempfile
+    from loadpath import step
+
+    # z = y² (1-x)^5 / 8 or its mirror. The nearest of 12 regular
+    # sites sees only (12/13)^5 of the end curvature. Inserting an
+    # exact knot must not be necessary to catch the break.
+    flat = SU.Surface([[[x, y, 0.] for y in (-1., 0.)] for x in (0., 1.)], 1, 1)
+    inset = (1 + np.polynomial.chebyshev.chebpts1(7)[0]) / 2 / 8
+    for end in (0, -1):
+        poles = np.array([[[x, y, 0.] for y in (0., .5, 1.)] for x in np.linspace(0., 1., 6)])
+        poles[end, -1, 2] = 1/8
+        panel = SU.Surface(poles, 5, 2)
+        for patch, span in [(panel, 1.), (panel.insert_knots(u=[.5]), .5)]:
+            with tempfile.TemporaryDirectory() as tmp:
+                path = os.path.join(tmp, "quintic.step")
+                SU.write_step(_shell([flat, patch]), path, full_precision=True)
+                shell = step.read_step(path)
+            report = C.check(shell, detail=True, faces=False)
+            edge, = report["edges"]
+            assert edge["G1"] < 1e-10
+            assert abs(edge["G2"] - .25*(1-inset*span)**5) < 1e-10
+            assert edge["stripeJump"] > 1 and report["counts"]["fail"]["kink"] == 1
+            row, = C.edge_metrics(shell)[0]
+            np.testing.assert_allclose(row["points"][:, 0], np.arange(1, 13)/13)
+
+
 def test_join_span_bounded_by_knots_on_opposite_faces():
     import tempfile
     from loadpath import step
@@ -2507,6 +2534,7 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_tangent_peak_at_a_simple_knot_between_well_sampled_spans,
          test_single_sample_near_a_knot_misses_the_tangent_peak,
          test_curvature_break_at_either_end_of_a_split_join,
+         test_single_span_quintic_break_survives_knot_insertion,
          test_join_span_bounded_by_knots_on_opposite_faces,
          test_join_preserves_individual_span_probes_at_roundoff,
          test_tangent_peaks_either_side_of_an_unsampled_span_midpoint,
