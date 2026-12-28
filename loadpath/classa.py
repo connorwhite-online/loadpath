@@ -137,6 +137,9 @@ Panel size on knot-aligned trims is checked against an analytic peak,
 a mixed shell with an unchanged join and segmented Carrera STEP patches.
 Sharing a straight trim between sizing and combs is checked against
 separate inspections on a moving peak and the reopened Carrera trims.
+Sharing shell evaluators across sizing, edges and successive comb grids
+is checked against independent reports on a split paraboloid and the
+reopened joined Carrera windows.
 Oblique trim sizing is checked against analytic edge and interior extrema
 and independent OCCT derivatives on reopened Carrera panels.
 At a trim bound on a B-spline knot, each face takes its own side's derivatives,
@@ -1690,7 +1693,7 @@ def _panel_extrema(face, tol, panel=None):
     return None
 
 
-def _panel_size(shape, panel=None):
+def _panel_size(shape, panels=()):
     """Bound spline panels and their neighbours, or defer to OCCT."""
     from OCP.Precision import Precision
     from OCP.TopAbs import TopAbs_FACE, TopAbs_SHELL
@@ -1706,9 +1709,13 @@ def _panel_size(shape, panel=None):
     best = None
     other = []
     trimmed = False
-    for f in children(shape) if shape.ShapeType() == TopAbs_SHELL else [shape]:
+    faces = children(shape) if shape.ShapeType() == TopAbs_SHELL else [shape]
+    for i, f in enumerate(faces):
         if f.ShapeType() != TopAbs_FACE:
             return None
+        # Topology indexes distinct faces, while the shell iterator
+        # visits every use. Require the same placement and orientation.
+        panel = panels[i] if i < len(panels) and panels[i].face.IsEqual(f) else None
         local = _panel_extrema(TopoDS.Face(f), tol, panel)
         if local is None:
             other.append(f)
@@ -1738,9 +1745,13 @@ def _panel_size(shape, panel=None):
 def part_size(shape):
     from .booleans import box
     from .surfacequality import _as_face
-    panel = shape if isinstance(shape, _CombFace) else None
-    shape = panel.face if panel is not None else _as_face(shape)
-    size = _panel_size(shape, panel)
+    if isinstance(shape, _Inspection):
+        shape, panels = shape.shape, shape.panels
+    elif isinstance(shape, _CombFace):
+        shape, panels = shape.face, (shape,)
+    else:
+        shape, panels = _as_face(shape), ()
+    size = _panel_size(shape, panels)
     if size is not None:
         return size
     # The pole hull of trimmed splines, or a triangulation cached by
@@ -1997,8 +2008,7 @@ class _Inspection:
     @cached_property
     def size(self):
         # An open comb can reject a trial before any dimensional report.
-        from OCP.TopAbs import TopAbs_FACE
-        return part_size(self.panels[0] if self.shape.ShapeType() == TopAbs_FACE else self.shape)
+        return part_size(self)
 
 
 @njit(cache=True, error_model="numpy")
@@ -3375,7 +3385,13 @@ def check(shape, target="A", crease_deg=10.0, creases=None, samples=12, grid=12,
     count is judged (`face_metrics`); `reference`: the surface the faces
     are judged against extremum for extremum, plus visible ripple
     (`face_metrics`)."""
+    from OCP.TopAbs import TopAbs_SHELL
+    from OCP.TopoDS import TopoDS_Shape
     t0 = time.perf_counter()
+    # A shell grade already reads the joined faces for its edges.
+    # Keep them through the combs, without retaining a whole assembly.
+    if faces and isinstance(shape, TopoDS_Shape) and shape.ShapeType() == TopAbs_SHELL:
+        shape = _Inspection(shape)
     if isinstance(shape, _Inspection):
         # Keep the raw topology for oriented pcurves. Each grade still
         # measures its own edge samples, span probes and face grids.

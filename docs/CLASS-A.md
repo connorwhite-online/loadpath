@@ -4168,6 +4168,25 @@ grids per face, all 1,620,709 trim decisions agreed with pointwise
 OpenCascade queries. The full disjoint search took 65.8 vs 63.6 seconds
 in one warm run each, with identical STEP data and three zebra views.
 
+For a shell, `check` shares one evaluator per face across sizing, join
+measurements and both comb grids. Sizing still visits every shell child
+in order. It reuses an indexed face only if OpenCascade confirms that
+the face, placement and orientation all match. The geometry lives for
+one inspection. Each grid still classifies and samples its own sites.
+
+Against `e0637934`, reopen the five Carrera `--joined --polish` shells
+and run `check(shell, target="A+", crease_deg=180., detail=True)`.
+With `refine_grid=36`, spline reads fell from 67 to 20 across the batch.
+The five edge samplings and ten comb grids were unchanged. Median wall
+time for the five shells fell from 111.2 to 88.6 ms at the default grid
+and from 149.4 to 126.8 ms with refinement (32 alternating warm pairs
+on one logical CPU, excluding STEP input). At `grid=samples=72`, time
+fell from 157.3 to 138.5 ms and peak traced allocations rose from
+1,773 to 1,793 KiB. The panel workflow already prepared evaluators
+for its two grades and map setup, with no clear timing gain there.
+All detailed reports matched apart from timing at grids 12, 36, 72,
+101, 211, 256, 307 and 389. The wiper crop still failed on distance.
+
 On regular spline grids, both combs now share one pass over the
 derivatives, including curvature rates for dimensional reports. The
 trim mask still splits each section at gaps. Uncertain grids use the

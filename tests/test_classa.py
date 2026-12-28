@@ -1094,6 +1094,32 @@ def test_refined_shell_size_includes_extrema_in_both_local_frames():
     assert C._panel_size(_shell([left, crop])) is None
 
 
+def test_shell_grade_reads_each_spline_once_and_resamples_the_combs():
+    from unittest.mock import patch
+
+    # Enough spans for sizing to extract Bézier cells on both faces.
+    def panel(x):
+        s = _graph(lambda u, v: .03*u*u + .02*v*v, x, x+1, 0, 1)
+        return s.insert_knots(u=[.2, .45, .7], v=[.1, .4, .9])
+
+    shell = _shell([panel(-1), panel(0)])
+    size = C.part_size(shell)
+    expected = C.face_metrics(shell, grid=36, size=size)
+    edges, _ = C.edge_metrics(shell, samples=12)
+    with patch.object(C._BSplineFace, "__init__", autospec=True, side_effect=C._BSplineFace.__init__) as read, \
+            patch.object(C, "_comb_metrics", wraps=C._comb_metrics) as combs:
+        grade = C.check(shell, target="A+", refine_grid=36, detail=True)
+    assert grade["pass"] and grade["size"] == size
+    assert [call.args[1] for call in combs.call_args_list] == [12, 36]
+    assert grade["faceMetrics"] == expected
+    assert grade["edges"] == [{k: v for k, v in row.items() if k != "points"} for row in edges]
+    assert read.call_count == 2
+    # A missing or out-of-order entry must not size both faces from
+    # the same net, even when their UV boxes and knots are identical.
+    panels = C._Inspection(shell).panels
+    assert C._panel_size(shell, panels[1:]) == size
+
+
 def test_bezier_extraction_captures_degree_five_terms_in_short_spans():
     from scipy.interpolate import BSpline
     from scipy.special import comb
@@ -2590,6 +2616,7 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_knot_trim_bounds_include_retained_interior_peaks_only, test_knot_trim_excludes_a_hole_but_defers_a_bowed_rim,
          test_stripe_scale_uses_the_trimmed_panel, test_panel_box_resolves_interior_extrema_and_defers_trims,
          test_refined_shell_size_includes_extrema_in_both_local_frames,
+         test_shell_grade_reads_each_spline_once_and_resamples_the_combs,
          test_bezier_extraction_captures_degree_five_terms_in_short_spans,
          test_plane_meets_cylinder_tangentially, test_sphere_patch_has_curvature_one_over_r_and_no_comb_wiggle,
          test_shared_comb_normals_match_each_direction_on_a_rational_patch,
