@@ -21,6 +21,8 @@ Direct subdivision into child cells was checked against the original
 midpoints and witnesses on these trims, rational patches and segments.
 First-maximum selection during corner and midpoint copies was checked
 against NumPy for scalar and XYZ deviations on the same inputs.
+Normal bounds on polynomial panels were checked against analytic slopes
+and independent OpenCascade derivatives on the reopened Carrera trims.
 """
 import numpy as np
 from numba import config, njit
@@ -492,6 +494,153 @@ def _bound(U, V, net, uv, points, triangles, precision, *, limit=None, boxes=Non
             best, witness, owner = peak, mid[i].copy(), ids[i]
         del mid
     raise ValueError("could not resolve triangle peak to the requested precision")
+
+
+def _normal_second_bounds(ev, uv, triangles):
+    """Bound second derivatives of the unnormalized normal Su × Sv."""
+    for basis in (ev._Bu, ev._Bv):
+        _, counts = np.unique(basis.t, return_counts=True)
+        # N must be C1 so the Taylor remainder is valid across knots.
+        if np.any(counts[1:-1] > basis.k - 2):
+            raise ValueError("expected C2 spline panel for normal bounds")
+    u, Bu = _spans(ev._Bu)
+    v, Bv = _spans(ev._Bv)
+    net = Bu @ ev.A.transpose(2, 0, 1) @ Bv.T
+    cells = net.reshape(3, len(u)-1, ev.p+1, len(v)-1, ev.q+1).transpose(0, 1, 3, 2, 4)
+    du, dv = np.diff(u)[:, None], np.diff(v)[None, :]
+
+    def magnitude(i, j):
+        if i > ev.p or j > ev.q:
+            return 0.
+        d = np.diff(np.diff(cells, i, axis=-2), j, axis=-1)
+        peak = np.linalg.norm(d, axis=0).max(axis=(-2, -1))
+        for k in range(i):
+            peak *= (ev.p-k)/du
+        for k in range(j):
+            peak *= (ev.q-k)/dv
+        return peak
+
+    su, sv = magnitude(1, 0), magnitude(0, 1)
+    uu, mixed, vv = magnitude(2, 0), magnitude(1, 1), magnitude(0, 2)
+    uuv, uvv = magnitude(2, 1), magnitude(1, 2)
+    # Product rule. In Nuv the Suv × Suv term vanishes.
+    a = magnitude(3, 0)*sv + 2*uu*mixed + su*uuv
+    b = uuv*sv + uu*vv + su*uvv
+    c = uvv*sv + 2*mixed*vv + su*magnitude(0, 3)
+    # 2 |du dv| <= du² + dv² gives a diagonal quadratic bound Q.
+    bounds = np.stack((a+b, c+b), axis=-1)
+    return _box_maxima(bounds, *_triangle_boxes(u, v, uv, triangles))
+
+
+def _normal_enclosure(cells, source, curvature):
+    """Angles at the corners and a bound over each complete UV triangle."""
+    n = cells[:, :, 2:]
+    dot = (n * source[:, None]).sum(axis=2)
+    sine = np.linalg.norm(np.cross(n, source[:, None]), axis=2)
+    angles = np.arctan2(sine, dot)
+    if not np.all(np.hypot(sine, dot) > 0):
+        raise ValueError("undefined panel normal")
+
+    # Taylor expansion at a barycentric point bounds the distance from
+    # N to the linear interpolant by sum_{i<j} w_i w_j Q(p_i-p_j)/2.
+    # The three products sum to at most 1/3. Split the longest Q edge.
+    edges = cells[:, :, :2] - cells[:, [1, 2, 0], :2]
+    q = (edges**2 * curvature[:, None]).sum(axis=2)
+    radius = q.max(axis=1)/6
+    # Projection on a common axis bounds the length of every convex
+    # combination from below. Only retire cells that also exclude N=0.
+    axis = n.mean(axis=1)
+    length = np.linalg.norm(axis, axis=1)
+    axis /= np.where(length > 0, length, 1.)[:, None]
+    projection = (n * axis[:, None]).sum(axis=2)
+    floor = projection.min(axis=1)
+    if not np.isfinite(radius).all() or not np.isfinite(floor).all():
+        raise ValueError("non-finite normal bound")
+    clear = floor > radius
+    # For acute angles the circular cone through the worst corner is
+    # convex. For obtuse angles use the same cone of positive combinations
+    # with unit corner vectors. Divide the most negative cosine by the
+    # length floor for their interpolant. The error ball adds its tangent angle.
+    angle = angles.max(axis=1)
+    behind = clear & (dot.min(axis=1) < 0)
+    if behind.any():
+        norms = np.linalg.norm(n[behind], axis=2)
+        cosine = (dot[behind]/norms).min(axis=1)
+        lower = (projection[behind]/norms).min(axis=1)
+        angle[behind] = np.arccos(np.maximum(-1., cosine/lower))
+    # Even an affine field can cross the origin or leave an obtuse cone.
+    # In those cases split along the variation of N as well as its error.
+    refine = ~clear | behind
+    if refine.any():
+        values = n[refine]
+        q[refine] += np.linalg.norm(values - values[:, [1, 2, 0]], axis=2)
+    upper = np.full(len(n), np.inf)
+    upper[clear] = np.minimum(np.pi, angle[clear] + np.arcsin(radius[clear]/floor[clear]))
+    if not np.isfinite(upper[clear]).all():
+        raise ValueError("non-finite normal angle")
+    return angles, upper, q.argmax(axis=1)
+
+
+def triangle_normal_peak(face, points, triangles, uv, precision_deg):
+    """Enclose the largest facet-to-spline angle on one polynomial C2 panel.
+
+    Use the linear UV correspondence of triangle_peak and the first
+    triangle's winding for the whole panel, as in paneltrim._normal_error.
+    The returned UV and source triangle witness the lower angle in degrees.
+    This double-precision check assumes the trim matches the projection.
+    """
+    from . import classa
+    from .surfacing import _BASIS_CACHE_MAX_ENTRY
+
+    ev = classa._face_eval(face)
+    if (not isinstance(ev, classa._BSplineFace) or ev.wrap is not None or ev.rational
+            or (ev.umin, ev.umax, ev.vmin, ev.vmax) != (0., 1., 0., 1.)):
+        raise ValueError("expected a nonperiodic polynomial spline panel on the unit square")
+    xyz, uv = np.asarray(points, float), np.asarray(uv, float)
+    if (uv.ndim != 2 or uv.shape[1] != 2 or xyz.shape != (len(uv), 3) or not np.isfinite(xyz).all()
+            or not np.isfinite(uv).all() or (uv < 0).any() or (uv > 1).any()
+            or not np.isfinite(precision_deg) or precision_deg <= 0):
+        raise ValueError("expected finite XYZ, unit UV samples and positive precision in degrees")
+    faces = _indices(triangles, len(uv))
+    a, b, c = uv[faces].transpose(1, 0, 2)
+    winding = (b[:, 0]-a[:, 0])*(c[:, 1]-a[:, 1]) - (b[:, 1]-a[:, 1])*(c[:, 0]-a[:, 0])
+    a, b, c = xyz[faces].transpose(1, 0, 2)
+    source = np.cross(b-a, c-a)
+    lengths = np.linalg.norm(source, axis=1)
+    if (winding == 0).any() or not (np.isfinite(lengths) & (lengths > 0)).all():
+        raise ValueError("degenerate source triangle")
+    source *= (np.sign(winding[0])/lengths)[:, None]
+    curvature = _normal_second_bounds(ev, uv, faces)
+
+    def normals(sites):
+        d = ev.derivs(sites, order=1)
+        return np.cross(d[1, 0], d[0, 1])
+
+    cells = np.column_stack((uv, normals(uv)))[faces]
+    ids = np.arange(len(faces))
+    samples = len(uv)
+    best, retired = -1., 0.
+    for _ in range(np.finfo(float).nmant):
+        angles, upper, edge = _normal_enclosure(cells, source[ids], curvature[ids])
+        i, j = np.unravel_index(angles.argmax(), angles.shape)
+        if angles[i, j] > best:
+            best, owner, witness = angles[i, j], ids[i], cells[i, j, :2].copy()
+        split = upper > best + np.radians(precision_deg)
+        retired = max(retired, upper[~split].max(initial=0.))
+        rows = np.flatnonzero(split)
+        if not len(rows):
+            return dict(lowerDeg=float(np.degrees(best)), upperDeg=float(np.degrees(max(best, retired))),
+                        uv=witness.tolist(), triangle=int(owner), samples=samples)
+        count = len(rows)
+        if count > max(len(faces), _BASIS_CACHE_MAX_ENTRY // cells[0].nbytes):
+            raise ValueError("normal peak refinement exceeded the working set")
+        cells = _bisect_cells(cells, rows, edge[rows], 2)
+        mid = cells[:count, 1]
+        mid[:, 2:] = normals(mid[:, :2])
+        cells[count:, 0] = mid
+        samples += count
+        ids = np.tile(ids[rows], 2)
+    raise ValueError("could not resolve triangle normal peak to the requested precision")
 
 
 def triangle_peak(face, points, triangles, uv, precision):

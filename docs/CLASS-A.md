@@ -2431,6 +2431,43 @@ fit time across the 34 cuts increased from 166 to 179 ms over seven
 warm trials, excluding selection, trimming and STEP. A fresh search can select
 different cuts.
 
+### Auditing normal error across complete triangles
+
+Add `--normal-precision-deg .001` to a `--wraps` run to measure the
+worst normal error on each reopened face, including triangle edges and
+corners. This optional audit leaves fitting and the centre limit alone.
+Each fit's `normalPeak` in `trimmed.json` gives `lowerDeg`, `upperDeg`,
+the UV attaining the lower value, the local `triangle` and its
+`sourceTriangle` in the node. Triangle indices start at zero. Shared
+vertices are checked against each incident facet's own normal.
+
+`panelerror.triangle_normal_peak(face, points, triangles, uv, precision_deg)`
+assumes the same affine correspondence as the distance check below and
+a clamped C2 polynomial spline on the unit square. Bézier differences
+through order three bound the second derivatives of the unnormalized
+normal Su × Sv. On each triangle this bounds the distance from the
+normal to its linear interpolant. A common positive projection gives a
+lower bound on the interpolant's length, so the error ball gives an
+angular bound. Subdivide until the peak interval meets the requested
+precision and every cell excludes zero length. Unresolved or singular
+cases raise an error. These are double-precision numerical bounds.
+
+On the disjoint, reselected Carrera run below with `--fair`, the 100,107
+triangle centres peaked at 9.99944°. Away from the centres, 97 of 163
+faces exceeded 10°. On `boot.008_0` triangle 39514 the angle rose from
+8.655° at the centre to 19.21791° at a corner. The overall upper bound
+was 19.21881°. Tightening the precision to 0.00001° reduced that upper
+bound to 19.217913°. All 1,902,033 fresh OpenCascade samples (16 random
+interiors and one point per edge per triangle) stayed within their
+respective face bounds. A coarse mesh can account for some of this
+disagreement. The audit measures neither a join nor an A+ grade.
+
+The extra audit took 0.616, 0.726 and 0.982 CPU seconds at precisions
+of 0.01°, 0.001° and 0.00001° respectively for all 163 reopened faces.
+The centre comparison alone took 0.174 seconds. These are medians of
+six warm runs alternating the order on one logical CPU, excluding STEP
+import. The STEP data and three zebra views matched `cfbda82d` exactly.
+
 ### Limiting error between vertices
 
 To enforce the same peak limit on the interiors and edges of the source

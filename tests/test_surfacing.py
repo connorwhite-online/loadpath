@@ -824,6 +824,84 @@ def test_triangle_peak_encloses_an_interior_maximum_and_ignores_unused_points():
         triangle_peak(face, xyz, triangles, uv, 0)
 
 
+def test_triangle_normal_peak_finds_a_slope_hidden_from_centres_and_edge_midpoints():
+    from loadpath.panelerror import triangle_normal_peak
+
+    # z' = 10u(1-u)(u-1/3)(u-1/2). The centre, corners and edge
+    # midpoints of this triangle all have exactly the flat source normal.
+    u, v = np.meshgrid(np.linspace(0, 1, 6), [0., 1.], indexing="ij")
+    z = np.broadcast_to(np.array([0, 0, 1, -1, 1, 1])[:, None]/12, u.shape)
+    panel = S.Surface(np.stack((u, v, z), axis=-1), 5, 1)
+    uv = np.array([[0., 0.], [1., 0.], [0., 1.]])
+    xyz = np.column_stack((uv, np.zeros(3)))
+    slope = np.polynomial.Polynomial.fromroots([0., 1., 1/3, .5]) * -10
+    exact = np.degrees(np.arctan(np.abs(slope(slope.deriv().roots())).max()))
+    for triangles in ([[0, 1, 2]], [[2, 1, 0]]):
+        peak = triangle_normal_peak(panel.face(), xyz, triangles, uv, .001)
+        assert 13 < peak["lowerDeg"] <= exact <= peak["upperDeg"] <= peak["lowerDeg"] + .001
+        assert sum(peak["uv"]) <= 1
+        assert abs(peak["lowerDeg"] - np.degrees(np.arctan(abs(slope(peak["uv"][0]))))) < 1e-10
+
+
+def test_triangle_normal_peak_bounds_a_mixed_interior_extremum_across_knots():
+    from loadpath.panelerror import triangle_normal_peak
+
+    # z = x - x³/3 - xy² with (x,y) centred at (.37,.31).
+    # |grad z|² = (1-r²)² + 4x²y² <= 1 since r² < 1 on the square.
+    t = np.linspace(0, 1, 4)
+    u, v = np.meshgrid(t, t, indexing="ij")
+    x, y = u-.37, v-.31
+    B = S.basis(4, 3, False, t)
+    z = np.linalg.solve(B, np.linalg.solve(B, x-x**3/3-x*y*y).T).T
+    panel = S.Surface(np.stack((u, v, z), axis=-1)).insert_knots(u=[.36, .83], v=[.28, .49])
+    uv = np.array([[0., 0.], [1., 0.], [0., 1.], [1., 1.]])
+    xyz = np.column_stack((uv, np.zeros(4)))
+    peak = triangle_normal_peak(panel.face(), xyz, [[3, 2, 1], [0, 1, 2]], uv, .0001)
+    assert peak["triangle"] == 1
+    assert peak["lowerDeg"] <= 45 <= peak["upperDeg"] <= peak["lowerDeg"] + .0001
+    np.testing.assert_allclose(peak["uv"], [.37, .31], atol=.002)
+
+
+def test_triangle_normal_peak_splits_an_affine_field_even_with_zero_curvature():
+    from loadpath.panelerror import triangle_normal_peak
+
+    u, v = np.meshgrid([0., .5, 1.], [0., 1.], indexing="ij")
+    square = np.where(u == .5, -.25, .25)  # (u - .5)²
+    uv = np.array([[0., 0.], [1., 0.], [0., 1.], [1., 1.]])
+    xyz = np.column_stack((uv, np.zeros(4)))
+    # On the reversed facet all three corners read 135°, but the
+    # interpolated normal is exactly opposite the facet at u = .5.
+    face = S.Surface(np.stack((u, v, square), axis=-1), 2, 1).face()
+    peak = triangle_normal_peak(face, xyz, [[0, 1, 2], [1, 2, 3]], uv, .01)
+    assert peak["triangle"] == 1 and peak["lowerDeg"] == peak["upperDeg"] == 180.
+    # The folded map has a vanishing normal on the same line.
+    folded = S.Surface(np.stack((square, v, 0*u), axis=-1), 2, 1).face()
+    with np.testing.assert_raises_regex(ValueError, "undefined panel normal"):
+        triangle_normal_peak(folded, xyz, [[0, 1, 2]], uv, .01)
+
+
+def test_triangle_normal_peak_preserves_reversed_facets_and_rejects_invalid_data():
+    from loadpath.panelerror import triangle_normal_peak
+
+    u, v = np.meshgrid(np.linspace(0, 1, 4), np.linspace(0, 1, 4), indexing="ij")
+    panel = S.Surface(np.stack((u, v, 0*u), axis=-1))
+    uv = np.array([[0., 0.], [1., 0.], [0., 1.], [1., 1.]])
+    xyz = np.column_stack((uv, uv[:, 0]))
+    triangles = [[0, 1, 2], [1, 2, 3]]
+    peak = triangle_normal_peak(panel.face(), xyz, triangles, uv, .01)
+    assert peak["triangle"] == 1
+    np.testing.assert_allclose([peak["lowerDeg"], peak["upperDeg"]], 135.)
+    with np.testing.assert_raises_regex(ValueError, "degenerate"):
+        triangle_normal_peak(panel.face(), xyz, [[1, 2, 2]], uv, .01)
+    with np.testing.assert_raises_regex(ValueError, "positive precision"):
+        triangle_normal_peak(panel.face(), xyz, triangles, uv, np.nan)
+    with np.testing.assert_raises_regex(ValueError, "C2"):
+        triangle_normal_peak(panel.insert_knots(u=[.5, .5]).face(), xyz, triangles, uv, .01)
+    panel.geom.SetWeight(2, 2, .75)
+    with np.testing.assert_raises_regex(ValueError, "polynomial"):
+        triangle_normal_peak(panel.face(), xyz, triangles, uv, .01)
+
+
 def test_trim_loop_peak_on_a_closing_edge_and_at_a_vertex():
     from loadpath import classa, panelerror
 
