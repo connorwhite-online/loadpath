@@ -156,6 +156,8 @@ Directional subdivision is checked on a full-width ridge before and
 after knot insertion and on a shallow transverse trough.
 Shared Bézier extraction is checked on repeated quartic and quintic
 knots, a sewn STEP ridge and the reopened Carrera windows.
+Combining a resolved ridge with a neighbour's kernel box is checked
+after STEP export with a C0 knot and with degree elevation to six.
 Stripe directions from packed shape operators are checked against
 matrix products, a signed-zero limit and the reopened Carrera joins.
 A closed face's seam is checked on both pcurves, tested on a clamped
@@ -1689,7 +1691,7 @@ def _polygon_extrema(face, e, nets, lines, gap, tol):
     return None
 
 
-_SINGLE_SPAN = object()
+_KERNEL_RECTANGLE = object()
 
 
 def _panel_extrema(face, tol, panel=None, extract=_bezier_spans):
@@ -1698,8 +1700,8 @@ def _panel_extrema(face, tol, panel=None, extract=_bezier_spans):
     A Bezier patch's corners give an attained lower bound on its maximum
     and its control hull gives an upper bound. Split only patches that
     could still change the box. A narrow knot span gets the same guarantee
-    as a wide one, without a fine UV grid. Distinguish a full single
-    span (kernel box for this face) from an unresolved trim or basis.
+    as a wide one, without a fine UV grid. A whole rectangle can use
+    its own kernel box without discarding another face's resolved peak.
     """
     from OCP.BRep import BRep_Tool
     from OCP.BRepTools import BRepTools
@@ -1707,7 +1709,7 @@ def _panel_extrema(face, tol, panel=None, extract=_bezier_spans):
     from .surfacing import _BASIS_CACHE_MAX_ENTRY
 
     s = BRep_Tool.Surface_s(face)
-    if (not isinstance(s, Geom_BSplineSurface) or s.UDegree() not in _HALVES or s.VDegree() not in _HALVES
+    if (not isinstance(s, Geom_BSplineSurface)
             or s.IsUPeriodic() or s.IsVPeriodic() or s.IsURational() or s.IsVRational()):
         return None
     # Bound the extraction matrices, control nets and work on long ridges.
@@ -1721,13 +1723,15 @@ def _panel_extrema(face, tol, panel=None, extract=_bezier_spans):
         return None
     cells = lines = None
     rectangle = panel.rectangle if panel is not None else _uv_rectangle(face, *bounds)
-    # Even a few spans can hide a peak from the kernel box. A full
-    # single-span neighbour can still use OCCT without discarding it.
+    if s.UDegree() not in _HALVES or s.VDegree() not in _HALVES:
+        return _KERNEL_RECTANGLE if rectangle else None
     if rectangle and spans == 1:
-        return _SINGLE_SPAN
+        return _KERNEL_RECTANGLE
     e = panel.evaluator if panel is not None else _BSplineFace(s)
     if rectangle:
         U, V = extract(e._Bu), extract(e._Bv)
+        if U is None or V is None:
+            return _KERNEL_RECTANGLE
     else:
         trim = _knot_trim(panel or face, e, tol) if min(s.NbUKnots(), s.NbVKnots()) > 2 else None
         if trim is not None:
@@ -1754,8 +1758,6 @@ def _panel_extrema(face, tol, panel=None, extract=_bezier_spans):
                 return None
             rows.append(_insert_spans(basis, t, m))
         U, V = rows
-    if U is None or V is None:
-        return None
     P = U @ e.A.transpose(2, 0, 1) @ V.T
     nets = P.reshape(3, len(U) // a, a, len(V) // b, b).transpose(0, 1, 3, 2, 4).reshape(3, -1, a, b)
     if cells is not None:
@@ -1824,7 +1826,7 @@ def _panel_size(shape, panels=()):
         # visits every use. Require the same placement and orientation.
         panel = panels[i] if i < len(panels) and panels[i].face.IsEqual(f) else None
         local = _panel_extrema(TopoDS.Face(f), tol, panel, extract)
-        if local is None or local is _SINGLE_SPAN:
+        if local is None or local is _KERNEL_RECTANGLE:
             unsupported |= local is None
             other.append(f)
             continue
@@ -1843,9 +1845,17 @@ def _panel_size(shape, panels=()):
     # the kernel box. Its bounds already include the confusion.
     if other:
         from .booleans import box
-        for f in other:
-            lo, hi = box(f)
-            best = np.maximum(best, np.concatenate((reference-lo, hi-reference)) - tol)
+        # Let box prune neighbours whose pole hulls cannot set a bound.
+        group = other[0]
+        if len(other) > 1:
+            from OCP.BRep import BRep_Builder
+            from OCP.TopoDS import TopoDS_Compound
+            builder, group = BRep_Builder(), TopoDS_Compound()
+            builder.MakeCompound(group)
+            for f in other:
+                builder.Add(group, f)
+        lo, hi = box(group)
+        best = np.maximum(best, np.concatenate((reference-lo, hi-reference)) - tol)
     # Match AddOptimal's expansion by the kernel confusion on both sides.
     return float(np.linalg.norm(best[:3] + best[3:] + 2 * tol))
 

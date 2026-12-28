@@ -904,11 +904,16 @@ def test_short_knot_spans_set_the_stripe_scale_at_a_distant_join():
     # there. Omitting either peak puts this jump below one stripe.
     k = C.STRIPE_PITCH / 130.2
     end = _graph(lambda x, y: -k/2 * (x-100)**2, 100, 120, 0, 50)
+    # A C0 knot or degree elevation on the neighbour leaves the
+    # parabola unchanged. Its kernel box must not hide the ridge.
+    elevated = end.geom.Copy()
+    elevated.IncreaseDegree(6, 3)
     tol = Precision.Confusion_s()
     diagonal = np.linalg.norm(np.array([120., 50., 10. + 200*k]) + 2*tol)
     for pair in ([crown, end], [end.insert_knots(u=[.5]), crown],
                  [ridge, end], [ridge.insert_knots(u=[.008 * 9/19]), end],
-                 [repeated, end]):
+                 [repeated, end], [ridge, end.insert_knots(u=[.5]*3)],
+                 [SU.Surface.from_geom(elevated), ridge]):
         with tempfile.TemporaryDirectory() as tmp:
             path = os.path.join(tmp, "crown.step")
             SU.write_step(_shell(pair), path, full_precision=True)
@@ -1151,6 +1156,10 @@ def test_refined_shell_size_includes_extrema_in_both_local_frames():
     for a, b in ((left, right), (right, left)):
         size = C._panel_size(_shell([a, b]))
         assert size is not None and abs(size - diagonal) < tol
+    # Split the right half across two kernel boxes. The far end still
+    # sets the X maximum and the left half sets the Z minimum.
+    split = _shell([left, panel(0, .5, 6, 5), panel(.5, 1, 4, 6)])
+    assert abs(C._panel_size(split) - diagonal) < tol
     # A single cropped face invalidates the shortcut for the entire shell.
     crop = BRepBuilderAPI_MakeFace(right.geom, 0., .1, 0., 1., tol).Face()
     assert C._panel_size(_shell([left, crop])) is None

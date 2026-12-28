@@ -4256,8 +4256,7 @@ A repeated knot can leave the surface unchanged while allowing different
 second derivatives on either side. For quartics and quintics with a C1
 knot, extract Bézier spans by knot insertion. During one shell inspection,
 axes with the same degree and knot vector can share that matrix. Each
-face still uses its own poles and local origin. A C0 knot or a degree
-above five can still send a mixed rectangular shell to the kernel box.
+face still uses its own poles and local origin.
 
 Raising the ridge to degree four or five and repeating a knot previously
 gave 16 false A+ grades across two knot spacings, two directions and both
@@ -4272,6 +4271,30 @@ densities. In two runs of 24 alternating warm pairs, median CPU time to
 size the six loaded shells fell from 29.9 to 19.7 ms and from 20.1 to
 16.2 ms. Default grading took 84.0 vs 73.4 ms and 49.1 vs 45.1 ms.
 At density 36 the results were mixed, 53.4 vs 59.2 ms and 51.9 vs 48.6 ms.
+
+On a mixed shell, a full polynomial B-spline rectangle with a C0 knot
+or an unsupported degree can use a kernel box alongside a resolved
+ridge. Group these neighbours so `booleans.box` can skip those whose
+pole hulls fit inside the bounds already found. OpenCascade can still
+miss a peak on a neighbour that needs a kernel box.
+An unresolved crop still prevents this shortcut on an otherwise
+rectangular shell.
+
+With a C0 knot or degree six on the neighbouring parabola, the 10 mm
+STEP ridge used to pass at 0.9985 stripes. All 32 raised cases now
+fail at 1.0018 stripes and all 32 flat controls still pass. Splitting
+each of the 12 raised and lowered Carrera test sections in half and
+changing only the far half's basis gave 24 mixed shells. Eight exceeded
+0.0000001 mm diagonal error against an independent OpenCascade search.
+The worst error fell from 4.6793 mm to below 0.000000012 mm. All 24
+joins on the six original windows kept identical reports at six densities.
+
+Against `c8e5136e`, sizing the 24 loaded test shells took 2,286 vs 240 ms
+(median CPU times over 24 alternating warm pairs). In a separate replay,
+default grading of the six original windows took 50.7 vs 51.1 ms.
+The extra rectangle checks cost more than they saved on a flat strip
+with 99 degree-six neighbours. Putting the C0 knot or degree six on
+the ridge itself still gives a false A+ at about 0.9985 stripes.
 
 For oblique cuts, a coordinate can reach its extreme along a trim edge
 or inside a partly retained knot span. On clamped C1 polynomial panels
