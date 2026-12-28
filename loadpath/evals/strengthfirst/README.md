@@ -571,3 +571,17 @@ Delivered 47.73 g, run SF 3.44 vs target 2.5 (margin 1.375), 1 body, minMember 2
 Prediction 30-40 g failed (above the 45 g line): the 32.3 g result is not replicated as such. The hook at erode 0.115 is 32.3 and 47.7 g (spread 48%, element-size noise included); at erode 0.15: 53.1 (it120), 61.7 g (it300);
 at erode 0: 32.6 g. Both runs at 0.115 are lighter than the 0.15 runs, but with two runs and this spread the size of the gain (47% in one pair, 23% in the other) is not established; the stiffness search is 32.4 g.
 The 47.7 g part delivers SF 3.44, so on equal safety factor it is not as far from the 32.3 g part (SF 2.51) as the masses suggest, but equal-SF comparison was not preregistered here.
+
+### Round 11b result 3, upper arm at erode 0.115 (iMac, 2026-12-28): inconclusive
+
+Delivered 187.4 g (run SF 8.86 vs 2.0, maxDeflection margin 1.025, 886 s) but the report's first warning says the constrained method found no passing design and the part comes from the fallback volume-fraction search
+(trial masses 351.6, 230.6, 198.4, 177.1, 187.4 g). So it says nothing about erode 0.115 in the constrained loop. (It matches the stiffness search's 188.8 g, which is what a fallback to that search would give.)
+
+## Where rounds 6-11 leave the question (2026-12-28)
+
+- The strength-first loop reads stress, stiffness and buckling on an eroded copy (threshold eta + erode, erode 0.15 constant from the robust formulation; offset 0.1-0.7 mm per side depending on part, filter radius and iteration).
+  It was not the voxel stress read, the start, or the setup (rounds 6-9, one wrong turn corrected in round 9).
+- On the hook, erode 0.115 gave 32.3 and 47.7 g (two runs, spread 48%) against 53-62 g at 0.15; erode 0 gave 32.6 g with 1.13 mm members (the margin also keeps members from thinning).
+  Bracket unchanged (28.2 vs 29.6 g). Upper arm not tested (fallback ran).
+- Not shown: that 0.115 is better in general, that the as-printed (+-0.3 mm) shape of the 32 g hook passes, or that any single erode value fits all parts.
+- Defaults unchanged. Principled version of the change (not made): set the offset in mm from the process accuracy (FDM 0.3 mm in fits.py / dfm_reference.py) instead of a constant 0.15, then replicate on at least 4 parts and 3 element sizes.
