@@ -148,6 +148,8 @@ cuts are checked on flat and rippled L-shaped faces and reopened Carrera
 patches with a controlled change outside the trim.
 The stripe scale is checked on a trimmed parabola and on an unevenly
 knotted bicubic with an interior peak between its knots.
+Small multi-span panels are checked on a short-span crown that changes
+a distant join's grade after STEP export and on reopened Carrera shells.
 Stripe directions from packed shape operators are checked against
 matrix products, a signed-zero limit and the reopened Carrera joins.
 A closed face's seam is checked on both pcurves, tested on a clamped
@@ -1608,13 +1610,17 @@ def _polygon_extrema(face, e, nets, lines, gap, tol):
     return None
 
 
+_SINGLE_SPAN = object()
+
+
 def _panel_extrema(face, tol, panel=None):
     """Attained maxima of -x, -y, -z, x, y, z on a retained spline face.
 
     A Bezier patch's corners give an attained lower bound on its maximum
     and its control hull gives an upper bound. Split only patches that
     could still change the box. A narrow knot span gets the same guarantee
-    as a wide one, without a fine UV grid.
+    as a wide one, without a fine UV grid. Distinguish a full single
+    span (kernel box for this face) from an unresolved trim or basis.
     """
     from OCP.BRep import BRep_Tool
     from OCP.BRepTools import BRepTools
@@ -1625,8 +1631,7 @@ def _panel_extrema(face, tol, panel=None):
     if (not isinstance(s, Geom_BSplineSurface) or s.UDegree() not in _HALVES or s.VDegree() not in _HALVES
             or s.IsUPeriodic() or s.IsVPeriodic() or s.IsURational() or s.IsVRational()):
         return None
-    # Small rectangles are cheaper in OCCT. Bound the extraction matrices,
-    # the control nets, and the work on long, nearly flat ridges.
+    # Bound the extraction matrices, control nets and work on long ridges.
     spans = (s.NbUKnots() - 1) * (s.NbVKnots() - 1)
     a, b = s.UDegree() + 1, s.VDegree() + 1
     entries = max(max(a, b) * max(s.NbUPoles(), s.NbVPoles()) ** 2, 6 * a * b * spans)
@@ -1637,8 +1642,10 @@ def _panel_extrema(face, tol, panel=None):
         return None
     cells = lines = None
     rectangle = panel.rectangle if panel is not None else _uv_rectangle(face, *bounds)
-    if rectangle and spans < 16:
-        return None
+    # Even a few spans can hide a peak from the kernel box. A full
+    # single-span neighbour can still use OCCT without discarding it.
+    if rectangle and spans == 1:
+        return _SINGLE_SPAN
     e = panel.evaluator if panel is not None else _BSplineFace(s)
     if rectangle:
         U, V = _bezier_spans(e._Bu), _bezier_spans(e._Bv)
@@ -1708,7 +1715,7 @@ def _panel_size(shape, panels=()):
     tol = Precision.Confusion_s()
     best = None
     other = []
-    trimmed = False
+    trimmed = unsupported = False
     faces = children(shape) if shape.ShapeType() == TopAbs_SHELL else [shape]
     for i, f in enumerate(faces):
         if f.ShapeType() != TopAbs_FACE:
@@ -1717,7 +1724,8 @@ def _panel_size(shape, panels=()):
         # visits every use. Require the same placement and orientation.
         panel = panels[i] if i < len(panels) and panels[i].face.IsEqual(f) else None
         local = _panel_extrema(TopoDS.Face(f), tol, panel)
-        if local is None:
+        if local is None or local is _SINGLE_SPAN:
+            unsupported |= local is None
             other.append(f)
             continue
         bounds, origin, cut = local
@@ -1729,10 +1737,10 @@ def _panel_size(shape, panels=()):
             # origin cannot swamp small differences in the extrema.
             delta = origin - reference
             best = np.maximum(best, bounds + np.concatenate((-delta, delta)))
-    if best is None or (other and not trimmed):
+    if best is None or (unsupported and not trimmed):
         return None
-    # A small neighbour must not send a resolved cut back to a box
-    # that can include the discarded part of its support surface.
+    # Keep resolved cuts and short-span peaks when a neighbour uses
+    # the kernel box. Its bounds already include the confusion.
     if other:
         from .booleans import box
         for f in other:

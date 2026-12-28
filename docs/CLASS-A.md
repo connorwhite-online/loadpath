@@ -4132,6 +4132,29 @@ CPU time, six alternating warm pairs). The unmodified 163-face export
 took 58.8 vs 59.5 seconds in one warm run each. Its STEP data and
 three zebra views matched exactly.
 
+Even two spans can hide a peak from the kernel box. On full rectangular
+polynomial panels of degree 3–5 that meet the endpoint derivative
+requirements, use the same Bézier hull subdivision below 16 knot cells
+as on larger rectangles. Keep the kernel box for the extent of a full
+single-span neighbour.
+
+In the bicubic STEP test a 10 mm crown occupies four short knot spans
+away from the join. Missing it shortened the diagonal from 130.432 to
+130.001 mm. With the crown included the same curvature jump measures
+1.0018 stripes instead of 0.9985 and fails the one-stripe limit.
+On 12 separate stress cases, take the central span of the first patch
+in each Carrera window, cluster seven inserted U knots and move two
+middle poles along the normal in either direction. Against a separate
+search using OpenCascade first derivatives on each reopened knot cell,
+the largest diagonal error fell from 1.155 mm to below 0.000000006 mm.
+
+Against `f4d4605b`, all 24 original Carrera joins retained A+ at six
+densities. The largest diagonal change was below 0.000000006 mm.
+Default grading of the six loaded windows took 94.3 vs 82.4 ms.
+Sizing alone took 19.4 vs 19.6 ms, within timing noise (median CPU
+times from 24 alternating warm pairs on one logical CPU). All 163
+open body faces kept identical individual reports, excluding time.
+
 For oblique cuts, a coordinate can reach its extreme along a trim edge
 or inside a partly retained knot span. On clamped C1 polynomial panels
 of degree 3–5 with straight UV edges spanning the unit square in both
