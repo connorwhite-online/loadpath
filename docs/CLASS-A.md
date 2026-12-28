@@ -3878,6 +3878,25 @@ fairing time rose from 0.900 to 1.200 CPU seconds in ten alternating
 pairs. Cut 142 alone took 0.071 → 0.349 seconds. These measurements
 exclude search, fitting and export.
 
+### Reusing the position fit for a slope retry
+
+When a slope trial revisits a bisected grid, its position fit uses
+the same points, RMS and peak budgets as the earlier trial. Keep the
+fitted net and the original net with knots inserted, even if the
+position step itself fails a check. At most three such pairs live
+within one cut and share its UV samples. The slope solve and all
+acceptance checks still run on the new poles.
+
+Against `0589007d`, seven cuts in the disjoint Carrera `--fair` run
+revisited a grid, including the rear glass. Their position solves
+fell from 58 to 42. Median CPU time for these solves and knot insertion
+fell from 184 to 139 ms and total fairing on these cuts from 1.231 to
+1.175 s over 24 alternating warm pairs on one logical CPU.
+Across all 163 fixed cuts the difference was small. Medians over six
+pairs were 12.99 → 12.93 CPU seconds and 13.03 → 13.06 wall seconds,
+excluding search and export. All 1,647 trial nets matched in order,
+as did the 109 accepted fairings, STEP data and three zebra views.
+
 ### Projecting third derivatives during fairing
 
 The four-direction section check now projects each cubic onto the

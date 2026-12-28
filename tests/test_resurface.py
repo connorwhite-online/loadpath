@@ -1943,7 +1943,8 @@ def _two_span_crown():
 
 
 def test_fairing_retries_two_spans_with_facet_normals():
-    from loadpath import classa, panelerror, paneltrim
+    from unittest.mock import patch
+    from loadpath import classa, panelerror, paneltrim, surfacing
 
     # A shallow crown with a steepening rim. Position-only splits
     # fail, and the slope fit needs a partial step.
@@ -1951,7 +1952,10 @@ def test_fairing_retries_two_spans_with_facet_normals():
     sheet.vertices[:, 2] = -50*u*u - 15*v*v - 6*u*u*v + 16*u**8
     original = paneltrim._fit_region(sheet, .5, (7,), 2., "backoff", .0001, True)
     _, base, before = original
-    _, trial, after = paneltrim._fair_region(*original, None, .0001)
+    with patch.object(surfacing, "_fit_scattered_panel", wraps=surfacing._fit_scattered_panel) as solve:
+        _, trial, after = paneltrim._fair_region(*original, None, .0001)
+    # The slope retry needs the position fit's penalty on the same grid.
+    assert [call.args[2] for call in solve.call_args_list].count((9, 7)) == 1
     assert trial.fit["poles"] == [9, 7] and 0 < trial.fit["fairFraction"] < 1
     np.testing.assert_array_equal(trial.sample_uv, base.sample_uv)
     np.testing.assert_array_equal(trial.breaks("u")[::2], base.breaks("u"))

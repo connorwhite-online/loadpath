@@ -74,6 +74,8 @@ Reusing face evaluators during fairing is checked against fresh
 curvature reports on perforated sheets and the disjoint Carrera cuts.
 Reusing paired basis rows within one layout is checked on a tapered
 crown and against the original STEP export of all 163 Carrera cuts.
+Reusing position fits for slope retries is checked on a two-span
+crown and against fresh solves on the disjoint Carrera trims.
 Trying the last failed grid first is checked against fresh screens
 on changing height nets and the six Carrera windows.
 All distances are in source units.
@@ -1439,6 +1441,7 @@ def _fair_region(panel, surface, face, max_normal_deg, triangle_precision):
     rms, peak = fit["rmsDeviation"], fit["maxDeviation"]
     tol = np.sqrt(np.finfo(float).eps)
     reference = {}
+    bisected_fits = {}
     # A single span has no interior knots. Add the same simple
     # midpoint in both directions so the step can adjust mixed curvature.
     # Dense grids have no such room. Reuse the original layout.
@@ -1481,6 +1484,12 @@ def _fair_region(panel, surface, face, max_normal_deg, triangle_precision):
         # Leave room for roundoff when evaluating world-space poles.
         if balance:
             target, start = reference["balance"]
+        elif guided_retry and not dense:
+            # The earlier position trial used the same budget and knots.
+            # A failed fit or insertion leaves no basis for a slope retry.
+            if layout not in bisected_fits:
+                return None
+            target, start = bisected_fits.pop(layout)
         else:
             target = surfacing._fit_scattered_panel(points, rms * (1 - tol), layout,
                                                     max_deviation=peak, peak_method="project", trim=trim_faces)
@@ -1491,6 +1500,12 @@ def _fair_region(panel, surface, face, max_normal_deg, triangle_precision):
             else:
                 start = surface.insert_knots(u=np.setdiff1d(target.breaks("u"), surface.breaks("u")),
                                              v=np.setdiff1d(target.breaks("v"), surface.breaks("v")))
+                if bisected in layout:
+                    # Keep at most three grid pairs for this cut. Share the
+                    # identical UV array instead of retaining copies per grid.
+                    target.sample_uv = uv
+                    bisected_fits[layout] = target, start
+        if not balance:
             goal = target.poles
             if guided_retry or (single and limit_motion):
                 if "angles" not in reference:
