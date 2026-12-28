@@ -217,6 +217,8 @@ Paired u contractions are checked against separate rows on rational and
 polynomial splines, and against the 163 reopened Carrera trims.
 Trimmed reflection grids are checked against paired probes across an
 opening, at a collapsed tangent and on reopened Carrera faces.
+Resuming within a trimmed row is checked against whole batches on
+polynomial and rational panels with a hole.
 Sharing geometry across grades is checked against separate evaluations
 on reopened Carrera panels and a join that fails only at finer spacing.
 Grouping seam derivatives by edge is checked against individual face
@@ -422,9 +424,9 @@ def _fill_paired(A, tu, tv, u, v, U, V, X, Y, out, degrees, order):
 
 
 @njit(cache=True, inline="always")
-def _contract_v(V, X, out, n, a, order, q, c):
-    for b in range(order - a + 1):
-        row = (a+b)*(a+b+1)//2 + b  # _DERIV order
+def _contract_v(V, X, out, n, a, order, q, c, first=0):
+    for b in range(first if a == 0 else 0, order - a + 1):
+        row = (a+b)*(a+b+1)//2 + b - first  # _DERIV order
         # Read each v basis value once for all coordinates. Keep
         # the original summation order for each, including weight.
         x = y = z = w = 0.
@@ -441,18 +443,17 @@ def _contract_v(V, X, out, n, a, order, q, c):
 
 
 @njit(cache=True)
-def _fill_trim_grid(A, tu, tv, u, v, inside, out, degrees):
-    """Third-order paired probes in grid order, skipping discarded sites."""
+def _fill_trim_grid(A, tu, tv, u, v, inside, out, degrees, start, spans, V, offset):
+    """Fill a block of retained sites and return the next flat grid index."""
     p, q = _PANEL_DEGREES if degrees is None else degrees
     c = A.shape[2]
     U = np.zeros((4, p+1))
-    V = np.zeros((len(v), 4, q+1))
-    spans = np.full(len(v), -1, np.intp)
     X = np.empty((4, q+1, c))
     n = 0
-    for r in range(len(u)):
+    first, column = divmod(start, len(v))
+    for r in range(first, len(u)):
         previous = -1
-        for s in range(len(v)):
+        for s in range(column if r == first else 0, len(v)):
             if not inside[r, s]:
                 continue
             if previous < 0:
@@ -468,8 +469,11 @@ def _fill_trim_grid(A, tu, tv, u, v, inside, out, degrees):
                 _contract_u(A, U, i, j, 2, X[2], degrees, X[3])
                 previous = j
             for a in range(4):
-                _contract_v(V[s], X[a], out, n, a, 3, q, c)
+                _contract_v(V[s], X[a], out, n, a, 3, q, c, offset)
             n += 1
+            if n == out.shape[1]:
+                return r*len(v) + s + 1
+    raise ValueError("too few retained grid sites")
 
 
 @njit(cache=True)
@@ -579,11 +583,33 @@ class _BSplineFace:
         count = np.count_nonzero(mask)
         if not self._local_pairs(count, 3):
             return self.derivs(_GridUV(u, v)[mask])
+        return next(self._trimmed_blocks(u, v, mask, count, [slice(0, count)]))[1]
+
+    def _trimmed_blocks(self, u, v, mask, count, blocks, *, packed=None):
+        """Consecutive retained-site slices after selecting local support once."""
         u, v = self._parameters(u, v, None)
         degrees = None if (self.p, self.q) == _PANEL_DEGREES else (self.p, self.q)
-        values = np.empty((len(_DERIV), count, self.A.shape[2]))
-        _fill_trim_grid(self.A, self.tu, self.tv, u, v, mask, values, degrees)
-        return self._euclidean(dict(zip(_DERIV, values)))
+        # Keep occupied V columns across blocks. Only the U contractions
+        # for a row split between two blocks may need to be repeated.
+        spans = np.full(len(v), -1, np.intp)
+        V = np.zeros((len(v), 4, self.q+1))
+        start = 0
+        # Reflection needs just the nine XYZ derivatives in site order.
+        # A rational quotient still needs the local position and weights.
+        direct = not self.rational and packed == tuple(_DERIV[1:])
+        for rows in blocks:
+            size = min(rows.stop, count) - rows.start
+            if direct:
+                data = np.empty((size, len(packed), 3))
+                values = data.swapaxes(0, 1)
+            else:
+                values = np.empty((len(_DERIV), size, self.A.shape[2]))
+            start = _fill_trim_grid(self.A, self.tu, self.tv, u, v, mask, values, degrees,
+                                    start, spans, V, int(direct))
+            if not direct:
+                d = self._euclidean(dict(zip(_DERIV, values)))
+                data = d if packed is None else np.stack([d[key] for key in packed], axis=1)
+            yield rows, data
 
     def _basis_rows(self, basis, t, order, limit):
         n = len(basis.c)

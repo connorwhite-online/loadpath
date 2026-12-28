@@ -217,6 +217,44 @@ def test_step_field_reuses_grid_rows_across_a_trimmed_opening():
                 pairs.assert_not_called()
 
 
+def test_measure_face_streams_retained_sites_without_changing_probe_arithmetic():
+    from unittest.mock import patch
+    from loadpath import classa, surfacing
+
+    rng = np.random.default_rng(32)
+    views = list(rng.normal(size=(3, 2, 3)))
+    for weights in (None, rng.uniform(.5, 1.5, (6, 6))):
+        panel = Surface(_graph().poles, 5, 5, weights=weights)
+        u, v = np.meshgrid([0., .1, .4, 1.], [0., .2, .9, 1.], indexing="ij")
+        panel.sample_uv = np.column_stack((u.ravel(), v.ravel()))
+        face = _with_opening(panel)
+        e = classa._face_eval(face)
+        x = (np.arange(15) + .5)/15
+        uv = np.column_stack((x.repeat(15), np.tile(x, 15)))
+        uv = uv[classa._inside(face, uv)]
+        assert len(uv) == 185
+        # Only the complete retained batch exceeds the dense workspace
+        # budget. A fresh choice at each block would change the arithmetic.
+        nu, nv, c = e.A.shape
+        limit = (len(uv)-1)*4*e.A.itemsize*(nu + nv + nv*c)
+        with patch.object(surfacing, "_BASIS_CACHE_MAX_ENTRY", limit), \
+                patch.object(surfacing, "_probe_block_size", return_value=8):
+            expected = e.derivs(uv)
+            D = np.stack([expected[k] for k in ff._DERIVS], axis=1)
+            with patch.object(classa, "_fill_trim_grid", wraps=classa._fill_trim_grid) as fill, \
+                    patch.object(hf._StepField, "field", autospec=True, side_effect=hf._StepField.field) as score:
+                stats = hf.measure_face(face, views=views, grid=15)
+            # Resume inside rows, across the hole and into a singleton tail.
+            blocks = [call.args[1] for call in score.call_args_list]
+            assert [len(block) for block in blocks] == [8]*22 + [9]
+            np.testing.assert_array_equal(np.concatenate(blocks), D)
+            assert stats["samples"] == len(D)
+            if hasattr(classa._fill_paired, "py_func"):
+                assert fill.call_count == len(blocks)
+            else:
+                fill.assert_not_called()
+
+
 def test_constant_curvature_cylinder_still_depends_on_the_light_axis():
     # Exact quarter-cylinder. Axial lights give angle=2*arc length + offset.
     # Tilting those lights leaves straight stripes, but changes the spacing.

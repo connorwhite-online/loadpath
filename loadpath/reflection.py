@@ -21,10 +21,13 @@ exactly singular tangent. Bounded multi-view STEP measurements checked
 against full fields on a curved opening and reopened Carrera faces.
 Per-view energies checked against dense fields with repeated and oblique
 lights, and complex residuals checked one view at a time.
+Streaming STEP derivatives checked against all nine paired derivatives
+on trimmed splines and the reopened Carrera windows.
 """
 from __future__ import annotations
 
 from copy import copy
+from functools import cached_property
 from time import perf_counter
 
 import numpy as np
@@ -164,8 +167,11 @@ class _Field(ff._Exact):
         values = np.column_stack((total.mean(1), turn.mean(1), np.maximum(total-turn, 0.).mean(1)))
         return da, values
 
+    def _integrands(self, C):
+        return self._sample_metrics(self.derivs(C))
+
     def metrics(self, C, per_face=False):
-        da, values = self._sample_metrics(self.derivs(C))
+        da, values = self._integrands(C)
         weights = self.w * da
 
         def stats(w, sums):
@@ -268,33 +274,54 @@ class _StepField(_Field):
             inside = classa._spline_inside(face, uv, us, vs)
         else:
             inside = classa._inside(face, uv)
-        if not inside.any():
+        count = np.count_nonzero(inside)
+        if not count:
             raise ValueError("no samples inside face")
         self.views = _views(views)
         # Share only byte-identical directions, including signed zeros.
         # The projections themselves belong to just one block of sites.
         counts = Counter(p.tobytes() for frame in self.views for p in frame)
         self._shared_axes = {key for key, count in counts.items() if count > 1}
-        d = evaluator.trimmed_derivs(us, vs, inside) if reuse else evaluator.derivs(uv[inside])
-        self.w = np.full(len(d[1, 0]), (u1-u0)*(v1-v0)/grid**2)
-        self.D = np.stack([d[key] for key in ff._DERIVS], axis=1)
+        self.w = np.full(count, (u1-u0)*(v1-v0)/grid**2)
+        # A trim can leave too few sites for local support. Decide once
+        # for the whole face, including the last partial block.
+        self._grid = None
+        if reuse and evaluator._local_pairs(count, 3):
+            self._grid = evaluator, us, vs, inside.reshape(len(us), len(vs))
+        else:
+            d = evaluator.derivs(uv[inside])
+            self.D = np.stack([d[key] for key in ff._DERIVS], axis=1)
+
+    def _blocks(self, blocks):
+        if self._grid is None:
+            return ((rows, self.D[rows]) for rows in blocks)
+        evaluator, us, vs, mask = self._grid
+        return evaluator._trimmed_blocks(us, vs, mask, len(self.w), blocks, packed=ff._DERIVS)
+
+    @cached_property
+    def D(self):
+        # Explicit requests for the full table still get paired probe order.
+        _, data = next(self._blocks([slice(0, len(self.w))]))
+        self._grid = None
+        return data
 
     def derivs(self, C):
         return self.D
 
-    def _sample_metrics(self, D):
+    def _integrands(self, C):
         from .surfacing import _probe_block_size, _probe_blocks
 
         # Keep the same projection batches as full fields (nine XYZ
         # derivatives, six components per view, seven per shared axis).
         width = max(9*3, 6*len(self.views), 7*len(self._shared_axes))
-        block = _probe_block_size(width*D.itemsize)
-        if len(D) <= block + 1:
-            return super()._sample_metrics(D)
-        da = np.empty(len(D))
-        values = np.empty((len(D), 3))
-        for rows in _probe_blocks(len(D), block):
-            da[rows], values[rows] = super()._sample_metrics(D[rows])
+        block = _probe_block_size(width*self.w.itemsize)
+        count = len(self.w)
+        if count <= block + 1:
+            return self._sample_metrics(self.D)
+        da = np.empty(count)
+        values = np.empty((count, 3))
+        for rows, D in self._blocks(_probe_blocks(count, block)):
+            da[rows], values[rows] = self._sample_metrics(D)
         return da, values
 
 

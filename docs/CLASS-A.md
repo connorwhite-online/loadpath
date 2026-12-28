@@ -4949,8 +4949,8 @@ For multi-view STEP checks, `measure_face` now processes sites in
 blocks and reuses normal projections along identical directions within
 each block. All views keep their original weights and order. Only area
 and three scalar integrands per site survive for the final reduction.
-The 2 MiB basis budget sizes individual working arrays. The derivative
-grid and total memory still grow with the number of retained sites.
+The 2 MiB basis budget sizes individual working arrays. At this stage
+the full derivative grid still grew with the number of retained sites.
 
 The same 889,155-site check matched `863800cb` exactly. For the first
 windshield face at grid 256 with the six orthogonal pairs, median wall
@@ -4976,6 +4976,24 @@ original directions peak traced allocation including preparation fell
 from 8.59 to 7.31 MiB. With two oblique views at grid 64, the first
 windshield face instead used 3.61 vs 3.86 MiB. Measuring all 20 joined
 faces at that setting took 220 vs 139 ms in 18 pairs.
+
+For large spline grids with local support, `measure_face` now evaluates
+derivatives one reflection block at a time. It selects the evaluator
+using the full retained count, then resumes in grid order even across
+a cut or a partial row. Polynomial surfaces write nine XYZ derivatives
+directly into each block. Rational surfaces also compute positions and
+weights for the quotient rule. The trim mask, weights and scalar
+reductions still grow with grid size.
+
+Against `4ffc059c`, all 243 Carrera reports above matched exactly.
+On the first windshield face with six orthogonal pairs, peak traced
+allocation fell from 29.1 to 7.4 MiB at grid 256 and from 116.3 to
+15.1 MiB at grid 512 (four alternating pairs measured separately).
+Median wall time at grid 512 fell from 488 to 416 ms in 12 alternating
+warm pairs on one core. At grid 64 with two oblique views, the same
+face stayed at 3.86 MiB and measuring all 20 joined faces took 132 vs
+120 ms in 18 pairs. These measurements include preparation and exclude
+STEP loading and compilation.
 
 Run `python -m loadpath.benchmarks.concept_highlights CarConcept.glb out`
 on [CarConcept](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/CarConcept)
