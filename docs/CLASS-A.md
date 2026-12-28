@@ -130,6 +130,30 @@ one-stripe limit with or without a midpoint knot. All four smooth and
 16 sub-limit controls still pass. At 36 uniform samples the original
 check already caught these breaks.
 
+On a rational spline, the weights can compress the same physical
+break into a much shorter parameter interval. For a straight,
+affinely parameterized UV trace covering a whole side of a clamped
+nonperiodic surface, keep all the existing probes and add an inset
+from each end. From that end read the first `p + 1` boundary weights,
+where `p` is the degree along the edge. Choose the smallest `r ≥ 1`
+such that `w[i] ≤ w[0] r^i`. For the Chebyshev inset fraction `s`
+above, use `s / (r (1 − s) + s)` of the terminal span. Bézier
+extraction at the clamped end blends only weights 0 through i for
+control i, so the rational end basis retains at least `(1 − s)^p`.
+This bounds the basis contribution. Curvature maxima remain sampled.
+
+Across 960 analytic STEP cases this caught 448 previously missed A+
+failures, kept 32 existing failures and passed all 480 controls.
+On split cells from six Carrera regions, weights `4^i` hid a deliberate
+curvature break at either end in both directions, with and without a
+midpoint knot. All 48 false A grades now fail the one-stripe check.
+All 72 controls kept their grades. On the hood, the nearest probe moved
+from 0.833 to 0.209 mm along the join. The measured jump rose from
+0.984 to 1.007 stripes, versus 1.013 at 8,192 independent interior
+OpenCascade sites. The 24 original joins kept identical reports at
+six densities. Grading 12 loaded rational cases took 341 vs 340 ms
+against `d5770470` (median CPU time over 24 alternating warm pairs).
+
 When both faces are splines, also apply the rule to the intervals
 formed by the **combined** knot crossings, using the largest degree
 across both faces. Work in the shared edge parameter, since UV

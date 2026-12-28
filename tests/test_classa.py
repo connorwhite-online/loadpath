@@ -512,6 +512,47 @@ def test_single_span_quintic_break_survives_knot_insertion():
             np.testing.assert_allclose(row["points"][:, 0], np.arange(1, 13)/13)
 
 
+def test_rational_speed_cannot_hide_a_terminal_curvature_break():
+    import tempfile
+    from loadpath import step
+
+    # Common weights r^i replace x by r*u/(1-u+r*u). The two sheets
+    # still meet tangentially, with curvature jump .2*(1-x)^p or .2*x^p.
+    for p, r, end in [(2, 4., 0), (5, 32., -1)]:
+        x, y = np.meshgrid(np.linspace(0., 1., p+1), [0., .5, 1.], indexing="ij")
+        z = np.zeros_like(x)
+        w = np.broadcast_to(r**np.arange(p+1)[:, None], x.shape)
+        if end:
+            w = w[::-1]
+        flat = SU.Surface(np.stack((x, y-1, z), axis=-1), p, 2, weights=w)
+        z[end, -1] = .1
+        bent = SU.Surface(np.stack((x, y, z), axis=-1), p, 2, weights=w)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "weighted.step")
+            SU.write_step(_shell([flat, bent]), path, full_precision=True)
+            shell = step.read_step(path)
+        report = C.check(shell, target="A+", detail=True)
+        edge, = report["edges"]
+        n = p + 1 + p % 2
+        inset = (1 + np.polynomial.chebyshev.chebpts1(n)[0]) / (2*(n+1))
+        assert edge["G1"] < 1e-10 and abs(edge["G2"] - .2*(1-inset)**p) < 1e-10
+        assert edge["stripeJump"] > 1 and report["counts"]["fail"]["kink"] == 1
+        assert report["class"] == "none" and report["counts"]["graded"] == 1
+
+    # An interior weight alone can suppress the end basis. Both
+    # endpoint weights and the first adjacent weight are one.
+    x, y = np.mgrid[0:1:4j, 0:1:3j]
+    w = np.ones_like(x)
+    w[2] = 1024.
+    z = np.zeros_like(x)
+    flat = SU.Surface(np.stack((x, y-1, z), axis=-1), 3, 2, weights=w)
+    z[0, -1] = .1
+    bent = SU.Surface(np.stack((x, y, z), axis=-1), 3, 2, weights=w)
+    edge, = C.edge_metrics(_shell([flat, bent]))[0]
+    # The first regular site at 1/13 sees less than 5% of the peak.
+    assert .19 < edge["G2"] <= .2 and edge["stripeJump"] > 1
+
+
 def test_curvature_peak_just_inside_a_knot_on_a_widening_strip():
     import tempfile
     from loadpath import step
@@ -2719,6 +2760,7 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_single_sample_near_a_knot_misses_the_tangent_peak,
          test_curvature_break_at_either_end_of_a_split_join,
          test_single_span_quintic_break_survives_knot_insertion,
+         test_rational_speed_cannot_hide_a_terminal_curvature_break,
          test_curvature_peak_just_inside_a_knot_on_a_widening_strip,
          test_join_span_bounded_by_knots_on_opposite_faces,
          test_join_preserves_individual_span_probes_at_roundoff,

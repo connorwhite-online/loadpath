@@ -176,6 +176,8 @@ breaks before and after knot insertion, edited Carrera joins and nonlinear
 pcurves, including a C4 bump hidden inside one continuity interval.
 Near-knot curvature peaks are checked on a widening strip and against
 direct STEP derivatives on Carrera joins with varying transverse speed.
+Weight-aware end probes are checked on rational STEP joins with known
+curvature and reparameterized Carrera cells with a displaced control row.
 Periodic span probes are checked on shifted seam crossings, a reopened
 quintic tube and trimmed periodic copies of the six Carrera windows.
 A narrow diagonal trim checks that a grid of isolated points cannot be
@@ -1297,6 +1299,50 @@ def _span_bounds(e, f, ev):
     return bounds, extra
 
 
+@cache
+def _span_rule(degree):
+    # At least degree + 1 interior sites, rounding up to keep the midpoint.
+    sites = degree + 1 + degree % 2
+    return sites, np.sin(np.pi / (4 * sites))**2
+
+
+def _rational_end_probes(edge, face, ev, bounds):
+    """Keep the terminal basis visible on a full clamped rational side."""
+    from OCP.BRep import BRep_Tool
+    from OCP.Geom2d import Geom2d_Line, Geom2d_BSplineCurve
+
+    c = BRep_Tool.CurveOnSurface_s(edge, face, 0., 0.)
+    if isinstance(c, Geom2d_BSplineCurve):
+        if c.Degree() != 1 or c.NbPoles() != 2 or c.IsPeriodic() or c.IsRational():
+            return
+    elif not isinstance(c, Geom2d_Line):
+        return
+    start, end = c.Value(bounds[0]).Coord(), c.Value(bounds[-1]).Coord()
+    axis = 0 if start[1] == end[1] else 1
+    other = 1 - axis
+    knots = ev.tu, ev.tv
+    for t, p in zip(knots, (ev.p, ev.q)):
+        if t[0] != t[p] or t[-1] != t[-p-1]:
+            return
+    t, cross = knots[axis], knots[other]
+    if (start[other] != end[other] or start[other] not in (cross[0], cross[-1])
+            or sorted((start[axis], end[axis])) != [t[0], t[-1]]):
+        return
+    w = ev.A[:, :, 3].swapaxes(0, axis)[:, 0 if start[other] == cross[0] else -1]
+    if start[axis] > end[axis]:
+        w = w[::-1]
+    degree = (ev.p, ev.q)[axis]
+    sites, root = _span_rule(max(ev.p, ev.q))
+    s = root / (sites + 1)
+    for weights, a, b in ((w, bounds[0], bounds[1]), (w[::-1], bounds[-1], bounds[-2])):
+        # Bound w_i by w_0 * r^i. On the first span, Bezier control i
+        # blends only controls 0..i. The end basis therefore retains at
+        # least (1-s)^degree at the inverse rational map of s.
+        r = max(1., max((float(weights[i]) / float(weights[0]))**(1/i)
+                        for i in range(1, degree+1)))
+        yield a + (b-a) * (s / (r*(1-s) + s))
+
+
 def _span_probes(sides, t):
     """Probe each face's spans and their common refinement in edge parameters."""
     probes, spans = [], []
@@ -1313,6 +1359,8 @@ def _span_probes(sides, t):
             if len(split) > len(bounds):
                 probes.extend(_interval_probes(split, degree, t))
                 bounds = split
+        if ev.rational and ev.wrap is None:
+            probes.extend(_rational_end_probes(edge, face, ev, bounds))
         spans.append((degree, bounds))
 
     # A short interval can start at a knot of one face and end at a
@@ -1333,9 +1381,7 @@ def _span_probes(sides, t):
 
 
 def _interval_probes(bounds, degree, t):
-    # Use at least degree + 1 interior sites, rounding up to an odd
-    # count to keep the midpoint.
-    sites = degree + 1 + degree % 2
+    sites, root = _span_rule(degree)
     ends = []
     knots = bounds[1:-1]
     probes = [knots]
@@ -1344,7 +1390,6 @@ def _interval_probes(bounds, degree, t):
     if len(knots) or degree >= max(_PANEL_DEGREES):
         # Take the outermost first-kind Chebyshev node in the gap
         # between the vertex and the first uniform span probe.
-        root = np.sin(np.pi / (4 * sites))**2
         inset = root / (sites + 1)
         ends = [bounds[0] + inset * (bounds[1] - bounds[0]),
                 bounds[-1] - inset * (bounds[-1] - bounds[-2])]
