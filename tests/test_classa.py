@@ -1490,6 +1490,85 @@ def test_bezier_extraction_captures_degree_five_terms_in_short_spans():
         for a, b, coefficients in zip(knots, knots[1:], spans):
             np.testing.assert_allclose(bernstein @ coefficients, basis(a + x[:, 0] * (b - a)), atol=1e-12)
 
+        # Crop across the short span, then strictly inside one span.
+        for lo, hi in ((.10002, .63), (.2, .4)):
+            rows = C._bezier_spans(basis, rational=True, interval=(lo, hi))
+            cuts = np.unique(np.clip(knots, lo, hi))
+            spans = rows.reshape(len(cuts)-1, p+1, len(basis.c))
+            assert rows.min() >= 0.
+            for a, b, coefficients in zip(cuts, cuts[1:], spans):
+                np.testing.assert_allclose(bernstein @ coefficients, basis(a + x[:, 0] * (b - a)), atol=1e-12)
+
+
+def test_rational_crop_keeps_a_compressed_peak_in_the_stripe_scale():
+    import tempfile
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace
+    from OCP.Precision import Precision
+    from loadpath import step
+
+    # X=72t with t=32u/(1+31u), Y=64v. The product B1^4(t) B1^2(v)
+    # peaks at u=1/97, v=1/2 with value 27/128. The crop keeps this
+    # 16 mm peak but removes 8 mm from each end of the Y range.
+    tol = Precision.Confusion_s()
+    i, j = np.mgrid[:5, :3]
+    z = 16*128/27 * ((i == 1) & (j == 1))
+    s = SU.Surface(np.stack((18*i, 32*j, z), -1), 4, 2, weights=32.**i)
+    crop = BRepBuilderAPI_MakeFace(s.geom, 0., 1., .125, .875, tol).Face()
+    # The continuation bends away from the flat end at X=72. Omitting
+    # the peak makes the same curvature jump appear below one stripe.
+    k = C.STRIPE_PITCH / 102.5
+    end = _graph(lambda x, y: -k/2 * (x-72)**2, 72, 90, 8, 56)
+    expected = np.linalg.norm(np.array([90., 48., 16+162*k]) + 2*tol)
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, "crop.step")
+        SU.write_step(_shell([crop, end]), path, full_precision=True)
+        shell = step.read_step(path)
+    report = C.check(shell, detail=True)
+    edge, = report["edges"]
+    assert abs(report["size"] - expected) < tol
+    assert report["size"] == C.part_size(shell) == C._Inspection(shell).size
+    assert edge["G1"] < 1e-10 and abs(edge["G2"] - k) < 1e-12
+    assert abs(edge["stripeJump"] - expected*k/C.STRIPE_PITCH) < 1e-9
+    assert report["class"] == "none" and report["counts"]["fail"]["kink"] == 1
+
+
+def test_rational_crops_on_one_carrier_use_their_own_intervals():
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace
+    from OCP.Precision import Precision
+
+    # Both axes have the same knots. X=2u/(1+u), Y=v. The cuts discard
+    # entire spans, split others and meet at a repeated knot.
+    tol = Precision.Confusion_s()
+    x, y = np.mgrid[0:1:3j, 0:1:3j]
+    s = SU.Surface(np.stack((x, y, x*0), -1), 2, 2, weights=4**x)
+    knots = [.125, .5, .5, .875]
+    g = s.insert_knots(u=knots, v=knots).geom
+    left, right = [BRepBuilderAPI_MakeFace(g, a, b, .25, .75, tol).Face()
+                   for a, b in ((.125, .5), (.5, .875))]
+    for faces in ([left, right], [right, left]):
+        size = C._panel_size(_shell(faces))
+        assert abs(size - np.linalg.norm(np.array([14/15-2/9, .5, 0.]) + 2*tol)) < tol
+
+
+def test_nearly_rectangular_rational_crop_needs_a_spatial_bound():
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace
+    from OCP.Precision import Precision
+
+    # Same UV discrepancy on a small and a large face. It encloses
+    # more than the spatial tolerance on the second face.
+    tol = Precision.Confusion_s()
+    path = [(0., .25), (1., .25), (1., .75-C._UV_TOL/2), (0., .75), (0., .25)]
+    x, y = np.mgrid[0:1:2j, 0:1:2j]
+    for height in (1., 1000.):
+        g = SU.Surface(np.stack((x, height*y, x*0), -1), 1, 1, weights=2**x).geom
+        wire = SU.wire_of(SU._edge_on(g, np.linspace(a, b, 4), False) for a, b in zip(path, path[1:]))
+        face = BRepBuilderAPI_MakeFace(g, wire, True).Face()
+        assert not C._CombFace(face).rectangle
+        if height == 1.:
+            assert abs(C._panel_size(face) - np.linalg.norm(np.array([1., .5, 0.]) + 2*tol)) < tol
+        else:
+            assert C._panel_size(face) is None
+
 
 def test_stripe_scale_uses_the_trimmed_panel():
     from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace
@@ -2976,6 +3055,9 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_oblique_trim_moves_a_stationary_point_across_a_slanted_edge,
          test_oblique_size_and_combs_share_the_wire_but_resample,
          test_knot_trim_bounds_include_retained_interior_peaks_only, test_knot_trim_excludes_a_hole_but_defers_a_bowed_rim,
+         test_rational_crop_keeps_a_compressed_peak_in_the_stripe_scale,
+         test_rational_crops_on_one_carrier_use_their_own_intervals,
+         test_nearly_rectangular_rational_crop_needs_a_spatial_bound,
          test_stripe_scale_uses_the_trimmed_panel, test_panel_box_resolves_interior_extrema_and_defers_trims,
          test_short_knot_spans_set_the_stripe_scale_at_a_distant_join,
          test_nearly_level_ridge_still_needs_both_directions,

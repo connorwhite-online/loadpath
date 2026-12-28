@@ -161,9 +161,9 @@ direct spline evaluation, analytic STEP ridges with reversed pcurves
 and OpenCascade extrema on split Carrera sections.
 Low-degree spans are checked on twisted rulings, biquadratic peaks
 and the same Carrera sections with linear and quadratic cross sections.
-Positive-weight rational rectangles are checked against analytic STEP
-ridges, a single-span peak compressed near a corner and independent
-OpenCascade extrema on reparameterized sections.
+Full and cropped positive-weight rational rectangles are checked against
+analytic STEP ridges, a single-span peak compressed near a corner and
+independent OpenCascade extrema on reparameterized sections.
 Stripe directions from packed shape operators are checked against
 matrix products, a signed-zero limit and the reopened Carrera joins.
 A closed face's seam is checked on both pcurves, tested on a clamped
@@ -1613,7 +1613,7 @@ def _halves(p):
 _split_halves = cache(_halves)
 
 
-def _bernstein_rows(basis, counts):
+def _bernstein_rows(basis, counts, interval=None):
     """Cox-de Boor in Bernstein form on all nonempty spans at once.
 
     Build only the active basis functions on each span. Repeated knot
@@ -1621,6 +1621,15 @@ def _bernstein_rows(basis, counts):
     """
     t, p = basis.t, basis.k
     span = np.cumsum(counts)[:-1] - 1
+    if interval is not None:
+        start, stop = interval
+        span = span[(t[span] < stop) & (t[span+1] > start)]
+    # Restrict each linear factor to the retained part of its span.
+    # Its Bernstein coefficients are its two endpoint values, still
+    # using the original knot denominators even for two cuts in one span.
+    ends = t[span], t[span+1]
+    if interval is not None:
+        ends = np.maximum(ends[0], start), np.minimum(ends[1], stop)
     weights = np.ones((len(span), 1, 1))  # span, Bernstein row, active basis
     for k in range(1, p+1):
         i = span[:, None] - np.arange(k-1, -1, -1)
@@ -1630,7 +1639,7 @@ def _bernstein_rows(basis, counts):
         # recurrence. Their endpoint values contribute to rows r and r+1.
         fraction = np.arange(1, k+1) / k
         for side, scale in enumerate((fraction[::-1], fraction)):
-            x = t[span + side, None]
+            x = ends[side][:, None]
             rows = weights * scale[:, None]
             out[:, side:side+k, :-1] += rows * ((hi-x)/(hi-lo))[:, None, :]
             out[:, side:side+k, 1:] += rows * ((x-lo)/(hi-lo))[:, None, :]
@@ -1639,18 +1648,20 @@ def _bernstein_rows(basis, counts):
     return (weights @ basis.c[active]).reshape(-1, basis.c.shape[1])
 
 
-def _bezier_spans(basis, *, allow_c0=False, rational=False):
+def _bezier_spans(basis, *, allow_c0=False, rational=False, interval=None):
     """Extract clamped Bezier spans, requiring C1 unless only positions matter."""
     p = basis.k
     t, count = np.unique(basis.t, return_counts=True)
     interior = count[1:-1].max(initial=0)
-    if count[0] != p + 1 or count[-1] != p + 1 or interior > (p if allow_c0 else p-1):
+    # A restricted interval is used only to bound positions on a crop.
+    limit = p if allow_c0 or interval is not None else p-1
+    if count[0] != p + 1 or count[-1] != p + 1 or interior > limit:
         return None
     # The endpoint formulas below recover four through six poles.
     # At a C0 knot even the tangents can differ between spans.
     # Keep convex combinations for weights, avoiding cancellation.
-    if rational or p < 3 or p > 5 or interior == p:
-        return _bernstein_rows(basis, count)
+    if rational or interval is not None or p < 3 or p > 5 or interior == p:
+        return _bernstein_rows(basis, count, interval)
     # Quartics and quintics at C1 need separate second derivatives.
     if p >= 4 and interior == p-1:
         return _insert_spans(basis, t, count)
@@ -1903,7 +1914,7 @@ _KERNEL_RECTANGLE = object()
 
 
 def _rational_extrema(e, nets, tol):
-    """Bound a full rectangle by the projected hull of each rational span."""
+    """Bound a retained rectangle by the projected hull of each rational span."""
     from .surfacing import _BASIS_CACHE_MAX_ENTRY
 
     weight = nets[3]
@@ -1937,6 +1948,73 @@ def _rational_extrema(e, nets, tol):
     return _KERNEL_RECTANGLE
 
 
+def _span_nets(e, U, V):
+    """One (possibly homogeneous) control net per retained span pair."""
+    a, b = e.p+1, e.q+1
+    P = U @ e.A.transpose(2, 0, 1) @ V.T
+    dims = P.shape[0]
+    return P.reshape(dims, len(U) // a, a, len(V) // b, b).transpose(0, 1, 3, 2, 4).reshape(dims, -1, a, b)
+
+
+def _inner_rectangle(face, bounds):
+    """Enclose STEP corner roundoff between two rectangles in UV."""
+    from OCP.TopAbs import TopAbs_IN
+    from OCP.gp import gp_Pnt2d
+    from .surfacing import _BASIS_CACHE_MAX_ENTRY
+
+    boxes = _trim_boxes(face, _BASIS_CACHE_MAX_ENTRY // (2 * 2 * 8))
+    if boxes is None:
+        return None
+    segments, _, gap = boxes
+    lo, hi = np.reshape(bounds, (2, 2)).T
+    # Each line or spline hull must fit inside the outer box and in
+    # a thin strip along one of its sides. Allow for UV gaps as well.
+    a, b = segments.min(axis=1), segments.max(axis=1)
+    if np.any(a < lo) or np.any(b > hi):
+        return None
+    widths = np.minimum(b-lo, hi-a)
+    narrow = widths.min(axis=1, keepdims=True)
+    if narrow.max() > _UV_TOL:
+        return None
+    # A discrepancy along u need not shrink the v range or vice versa.
+    inset = np.where(widths == narrow, widths, 0.).max(axis=0) + gap
+    lower = np.nextafter(lo+inset, hi, where=inset > 0, out=lo.copy())
+    upper = np.nextafter(hi-inset, lo, where=inset > 0, out=hi.copy())
+    # No boundary enters this rectangle. Confirm its interior is kept.
+    if np.any(upper-lower <= 2*_UV_TOL):
+        return None
+    if _classifier(face).Perform(gp_Pnt2d(*((lo+hi)/2))) != TopAbs_IN:
+        return None
+    return lower[0], upper[0], lower[1], upper[1]
+
+
+def _rational_crop(face, e, bounds, rectangle, tol, extract):
+    """Resolve a cropped rectangle only to the existing spatial tolerance."""
+    inner = bounds if rectangle else _inner_rectangle(face, bounds)
+    if inner is None:
+        return None
+
+    def extrema(box, budget):
+        U = extract(e._Bu, rational=True, interval=box[:2])
+        V = extract(e._Bv, rational=True, interval=box[2:])
+        if U is None or V is None:
+            return None
+        result = _rational_extrema(e, _span_nets(e, U, V), budget)
+        return None if result is _KERNEL_RECTANGLE else result[0]
+
+    budget = tol if inner == bounds else tol/2
+    best = extrema(inner, budget)
+    if best is None:
+        return None
+    if inner != bounds:
+        # The inner maxima are attained on the face. The true maxima
+        # cannot exceed the outer estimates plus their remaining budget.
+        outer = extrema(bounds, budget)
+        if outer is None or np.any(outer-best > tol-budget):
+            return None
+    return best, e.origin, True
+
+
 def _panel_extrema(face, tol, panel=None, extract=_bezier_spans):
     """Attained maxima of -x, -y, -z, x, y, z on a retained spline face.
 
@@ -1963,10 +2041,18 @@ def _panel_extrema(face, tol, panel=None, extract=_bezier_spans):
     if entries * 8 > _BASIS_CACHE_MAX_ENTRY:
         return None
     bounds = panel.bounds if panel is not None else BRepTools.UVBounds_s(face)
-    if bounds != s.Bounds():
+    domain = s.Bounds()
+    cropped = bounds != domain
+    if cropped and not (rational and domain[0] <= bounds[0] < bounds[1] <= domain[1]
+                        and domain[2] <= bounds[2] < bounds[3] <= domain[3]):
         return None
     cells = lines = None
     rectangle = panel.rectangle if panel is not None else _uv_rectangle(face, *bounds)
+    if cropped:
+        if face.NbChildren() != 1:
+            return None
+        e = panel.evaluator if panel is not None else _BSplineFace(s)
+        return _rational_crop(panel or face, e, bounds, rectangle, tol, extract)
     if not rectangle and (rational or min(du, dv) < 3 or max(du, dv) > 5):
         return None
     if rectangle and spans == 1 and not rational:
@@ -2007,9 +2093,7 @@ def _panel_extrema(face, tol, panel=None, extract=_bezier_spans):
                 return None
             rows.append(_insert_spans(basis, t, m))
         U, V = rows
-    P = U @ e.A.transpose(2, 0, 1) @ V.T
-    dims = P.shape[0]
-    nets = P.reshape(dims, len(U) // a, a, len(V) // b, b).transpose(0, 1, 3, 2, 4).reshape(dims, -1, a, b)
+    nets = _span_nets(e, U, V)
     if rational:
         return _rational_extrema(e, nets, tol)
     if cells is not None:
@@ -2054,14 +2138,14 @@ def _panel_size(shape, panels=()):
     remaining = _BASIS_CACHE_MAX_ENTRY
     shell = shape.ShapeType() == TopAbs_SHELL
 
-    def extract(basis, *, rational):
+    def extract(basis, *, rational, interval=None):
         nonlocal remaining
-        key = basis.k, basis.t.tobytes(), rational
+        key = basis.k, basis.t.tobytes(), rational, interval
         if key in rows:
             return rows[key]
         # A shell's stripe scale needs positions across the whole
         # rectangle. No common tangent is required at a span boundary.
-        matrix = _bezier_spans(basis, allow_c0=shell, rational=rational)
+        matrix = _bezier_spans(basis, allow_c0=shell, rational=rational, interval=interval)
         if matrix is not None and matrix.nbytes + basis.t.nbytes <= remaining:
             rows[key] = matrix
             remaining -= matrix.nbytes + basis.t.nbytes

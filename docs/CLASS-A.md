@@ -4470,8 +4470,8 @@ coordinates and weights together. Positive weights keep the surface
 in the hull of the projected controls. Compare that hull with attained
 corners in millimetres. A single span already supplies the homogeneous
 Bézier net. Uneven weights can concentrate a peak near the boundary
-even without internal knots. Rational trims, periodic surfaces and
-unresolved bounds still use OpenCascade.
+even without internal knots. Periodic surfaces and unresolved bounds
+still use OpenCascade.
 
 On 16 single-span designs with both height signs, axis orientations
 and face orders, 64 of 128 sewn STEP cases incorrectly passed A+.
@@ -4507,6 +4507,41 @@ splines kept all 24 joins at A+ on readback. Sizing took 432 vs
 32 ms. The largest diagonal error rose from 4.21e-12 to 3.73e-9 mm.
 On the original polynomial windows, default grading took 73.8 vs
 74.8 ms and all reports matched at six densities.
+
+For rectangular crops on clamped rational faces, keep just the spans
+that overlap the trim. Evaluate the linear factors of the Bernstein
+recurrence at the two retained endpoints using the original knots.
+This works even when both cuts lie inside one span. Include the trim
+interval in the cache key so adjacent pieces can share the same knots
+without sharing the wrong control rows.
+
+STEP readback can leave small gaps at UV corners. For a single wire,
+require every line or spline hull to fit inside the UV box and within
+the classifier tolerance of a side. Inset an inner rectangle beyond
+the hulls and wire gaps and confirm that its centre is inside. Bound
+both rectangles with half the spatial tolerance each. Use the attained
+inner bounds only if all six outer estimates exceed them by at most
+the remaining half tolerance. Otherwise defer to OpenCascade.
+
+On 24 reopened analytic crops, seven diagonal errors exceeded 1e-7 mm
+before the change and none did afterwards. A 16 mm peak at u = 1/97
+previously measured 4.137 mm. In both face orders the corrected scale
+changed a false A pass at 0.9962 stripes to a failure at 1.0082,
+with unchanged curvature.
+
+Split one quintic cell from each of the four passing joined Carrera
+windows. Use weights `2^i`, `2^-i`, `2^j` or `2^-j`, crop across
+the other axis and repeat with and without knot insertion. One of
+32 test shells was invalid after STEP readback and excluded. All 31
+valid shells kept A+. The new bounds resolved both faces on 25 shells.
+The remaining six used the kernel and set the worst diagonal error
+of 6.81e-8 mm against a separate search on the original surfaces.
+
+Against `28e4239b`, sizing all 31 loaded shells took 642 vs 424 ms
+and full A+ grading took 840 vs 606 ms (median wall times over 16
+alternating warm pairs on one CPU). Grading the five original shells
+took 65.3 vs 66.9 ms over 24 pairs, within timing noise. All 60
+original grade comparisons matched.
 
 For oblique cuts, a coordinate can reach its extreme along a trim edge
 or inside a partly retained knot span. On clamped C1 polynomial panels
