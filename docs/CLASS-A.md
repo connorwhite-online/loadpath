@@ -4558,10 +4558,19 @@ the last edge back to the first. Every line, spline hull and gap box
 must fit inside the UV box and within the classifier tolerance of a
 side. Inset each side independently just past its deepest assigned box.
 This covers diagonal gaps and counts a gap already inside a trim strip
-only once. Confirm the inner rectangle's centre is inside. Bound both
-rectangles with half the spatial tolerance each. Use the attained inner
-bounds only if all six outer estimates exceed them by at most the
-remaining half tolerance. Otherwise defer to OpenCascade.
+only once. Confirm the inner rectangle's centre is inside.
+
+Subdivide both rectangles to half the spatial tolerance. On the inner
+rectangle use the six attained maxima. On the outer rectangle retain
+the projected control hull maximum of each patch when it leaves the
+search. These maxima bound the face even when a patch was discarded
+before the last split. For each box dimension, add the uncertainties
+at its two ends. The Euclidean length of those three sums bounds the
+change in the diagonal by the triangle inequality. Defer to OpenCascade
+if it exceeds the spatial tolerance. If it exceeds half the tolerance,
+tighten the accepted result at pcurve midpoints and at vertices where
+both adjacent curves give the same UV position. These samples cannot
+turn a failed bound into a pass.
 
 On 24 reopened analytic crops, seven diagonal errors exceeded 1e-7 mm
 before the change and none did afterwards. A 16 mm peak at u = 1/97
@@ -4590,6 +4599,35 @@ rose. On the same loaded shells, sizing took 466 vs 134 ms and full
 A+ grading took 658 vs 318 ms (16 alternating warm pairs, one CPU).
 The five original shells took 56.9 vs 58.3 ms to grade over 24 pairs,
 within timing noise. All 60 grade reports and four zebra renders matched.
+
+For a wider check, give one quintic cell from each of the four passing
+windows a rising, falling, bowed or arched top trim. Use depths
+`2^-33`, `2^-31`, `2^-30` and `2^-29` in both parameter orientations,
+with and without knot insertion. Against `564a76ec` the hull bounds
+resolved 112 of 256 trims in memory, up from 84. Diagonal errors above
+1e-7 mm fell from 40 to 36 against an independent search on the original
+polynomial sheets.
+
+After STEP transfer the same test resolved 82 faces, up from 62.
+All 42 errors above tolerance remained on kernel fallbacks, with the
+worst at 1.31e-6 mm. The 20 newly resolved faces were already accurate
+to 2.65e-12 mm. Sizing all 256 reopened faces took 6.74 vs 5.62 s
+(median wall times over eight alternating warm pairs on one CPU).
+Grading the five original windows took 83.6 vs 84.0 ms over 24 pairs.
+All 60 original reports and four zebra renders matched.
+On the 31 earlier crops, sizing took 140 vs 161 ms and grading took
+416 vs 418 ms. Both paired 95% bootstrap intervals included zero
+change (16 pairs).
+
+For a grade check, slope the left edge of the 16 mm analytic peak by
+`2^-24/(72*32)` in U. After STEP transfer the previous box missed the
+peak and gave a 131.671321 mm diagonal. The hull check recovered
+132.618455 mm, moving the jump from 0.9975 to 1.0047 stripes at the
+same curvature difference. Across four weight progressions, two trim
+depths, three peak heights and both face orders, 46 of 48 reopened
+shells retained the join. False passes fell from ten to zero on those
+46. Sloping the top edge instead can give a wider UV hull after
+transfer. All 12 false passes in that set of 48 remain on fallbacks.
 
 For oblique cuts, a coordinate can reach its extreme along a trim edge
 or inside a partly retained knot span. On clamped C1 polynomial panels

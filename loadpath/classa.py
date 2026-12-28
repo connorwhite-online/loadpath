@@ -166,6 +166,9 @@ analytic STEP ridges, a single-span peak compressed near a corner and
 independent OpenCascade extrema on reparameterized sections.
 Local UV gap bounds are checked on sloping and bowed trims, diagonal
 corner gaps and reopened rational crops from the joined Carrera panels.
+Outer hulls and diagonal uncertainty are checked against a quadratic
+peak, a curved trim on a tilted plane and asymmetric Carrera trims
+before and after STEP transfer.
 Stripe directions from packed shape operators are checked against
 matrix products, a signed-zero limit and the reopened Carrera joins.
 A closed face's seam is checked on both pcurves, tested on a clamped
@@ -1817,13 +1820,16 @@ def _bisect_nets(e, nets, *, along_u=None):
     return kids.reshape(-1, a, b)
 
 
+def _rim_points(e, uv):
+    """Attained positions in the same local frame as the control hulls."""
+    rows = e._Bu(uv[:, 0]) @ e.A.transpose(2, 0, 1)
+    points = np.einsum('cij,ij->ic', rows, e._Bv(uv[:, 1]))
+    return points[:, :3] / points[:, 3:] if e.rational else points
+
+
 def _rim_extrema(e, lines, second, tol):
     """Enclose all six extrema along straight UV edges, including across knots."""
     from .surfacing import _BASIS_CACHE_MAX_ENTRY
-
-    def evaluate(uv):
-        rows = e._Bu(uv[:, 0]) @ e.A.transpose(2, 0, 1)
-        return np.einsum('cij,ij->ic', rows, e._Bv(uv[:, 1]))
 
     uv = lines.reshape(-1, 2)
     a, b = lines.transpose(1, 0, 2)
@@ -1832,7 +1838,7 @@ def _rim_extrema(e, lines, second, tol):
     # differs from the endpoint average by at most M/4 on each axis.
     du, dv = np.abs(b-a).T
     pad = np.column_stack((du**2, 2*du*dv, dv**2)) @ second / 4
-    values = evaluate(uv)
+    values = _rim_points(e, uv)
     lo, hi = values.min(axis=0), values.max(axis=0)
     x, y = values[::2], values[1::2]
     for _ in range(np.finfo(float).nmant):
@@ -1844,7 +1850,7 @@ def _rim_extrema(e, lines, second, tol):
             break
         a, b, x, y = a[keep], b[keep], x[keep], y[keep]
         c = (a+b)/2
-        z = evaluate(c)
+        z = _rim_points(e, c)
         lo, hi = np.minimum(lo, z.min(axis=0)), np.maximum(hi, z.max(axis=0))
         a, b = np.vstack((a, c)), np.vstack((c, b))
         x, y = np.vstack((x, z)), np.vstack((z, y))
@@ -1945,8 +1951,8 @@ def _polygon_extrema(face, e, nets, lines, gap, tol):
 _KERNEL_RECTANGLE = object()
 
 
-def _rational_extrema(e, nets, tol):
-    """Bound a retained rectangle by the projected hull of each rational span."""
+def _rational_extrema(e, nets, tol, *, upper=False):
+    """Return attained maxima or, with upper=True, enclosing hull bounds."""
     from .surfacing import _BASIS_CACHE_MAX_ENTRY
 
     weight = nets[3]
@@ -1957,14 +1963,20 @@ def _rational_extrema(e, nets, tol):
     xyz = nets[:3] / weight
     roots = np.concatenate((-xyz, xyz))
     best = roots[:, :, ::e.p, ::e.q].max(axis=(1, 2, 3))
-    axis, patch = np.where(roots.max(axis=(2, 3)) > best[:, None] + tol)
+    peaks = roots.max(axis=(2, 3))
+    active = peaks > best[:, None] + tol
+    if upper:
+        # Each pruned patch still bounds part of the outer rectangle.
+        # Retain its hull height to measure the remaining uncertainty.
+        caps = np.where(active, -np.inf, peaks).max(axis=1)
+    axis, patch = np.where(active)
     num = nets[axis % 3, patch]
     num[axis < 3] *= -1
     den = weight[patch]
     values = roots[axis, patch]
     for _ in range(np.finfo(float).nmant):
         if not len(axis):
-            return best, e.origin, False
+            return (caps if upper else best), e.origin, False
         if 2 * (num.nbytes + den.nbytes) > _BASIS_CACHE_MAX_ENTRY:
             break
         # Cartesian differences only select a direction. Subdivision
@@ -1975,7 +1987,10 @@ def _rational_extrema(e, nets, tol):
         values = num / den
         axis = axis.repeat(2)
         np.maximum.at(best, axis, values[:, ::e.p, ::e.q].max(axis=(1, 2)))
-        keep = values.max(axis=(1, 2)) > best[axis] + tol
+        peaks = values.max(axis=(1, 2))
+        keep = peaks > best[axis] + tol
+        if upper:
+            np.maximum.at(caps, axis[~keep], peaks[~keep])
         axis, num, den, values = axis[keep], num[keep], den[keep], values[keep]
     return _KERNEL_RECTANGLE
 
@@ -2029,18 +2044,51 @@ def _inner_rectangle(face, bounds):
     return lower[0], upper[0], lower[1], upper[1]
 
 
+def _crop_rim(face, e, best):
+    """Tighten a certified box at shared UV vertices and pcurve midpoints."""
+    from OCP.BRep import BRep_Tool
+    from OCP.BRepTools import BRepTools_WireExplorer
+    from OCP.TopAbs import TopAbs_REVERSED
+    from OCP.TopoDS import TopoDS, TopoDS_Iterator
+    from .surfacing import _BASIS_CACHE_MAX_ENTRY
+
+    shape = face.face if isinstance(face, _CombFace) else face
+    wire = TopoDS.Wire(TopoDS_Iterator(shape).Value())
+    if 2 * wire.NbChildren() * max(e.A.shape[0], 4*e.A.shape[1]) * 8 > _BASIS_CACHE_MAX_ENTRY:
+        return best
+    starts, ends, uv = [], [], []
+    it = BRepTools_WireExplorer(wire)
+    while it.More():
+        edge = it.Current()
+        curve = BRep_Tool.CurveOnSurface_s(edge, shape, 0., 0.)
+        a, b = BRep_Tool.Range_s(edge, shape)
+        if edge.Orientation() == TopAbs_REVERSED:
+            a, b = b, a
+        starts.append(curve.Value(a).Coord())
+        ends.append(curve.Value(b).Coord())
+        uv.append(curve.Value((a+b)/2).Coord())
+        it.Next()
+    # A gap can leave two different UV positions for one STEP vertex.
+    # Neither endpoint alone establishes where the corner lies.
+    uv.extend(start for i, start in enumerate(starts) if start == ends[i-1])
+    xyz = _rim_points(e, np.asarray(uv))
+    if not np.isfinite(xyz).all():
+        return best
+    return np.maximum(best, np.r_[-xyz.min(axis=0), xyz.max(axis=0)])
+
+
 def _rational_crop(face, e, bounds, rectangle, tol, extract):
     """Resolve a cropped rectangle only to the existing spatial tolerance."""
     inner = bounds if rectangle else _inner_rectangle(face, bounds)
     if inner is None:
         return None
 
-    def extrema(box, budget):
+    def extrema(box, budget, *, upper=False):
         U = extract(e._Bu, rational=True, interval=box[:2])
         V = extract(e._Bv, rational=True, interval=box[2:])
         if U is None or V is None:
             return None
-        result = _rational_extrema(e, _span_nets(e, U, V), budget)
+        result = _rational_extrema(e, _span_nets(e, U, V), budget, upper=upper)
         return None if result is _KERNEL_RECTANGLE else result[0]
 
     budget = tol if inner == bounds else tol/2
@@ -2048,11 +2096,19 @@ def _rational_crop(face, e, bounds, rectangle, tol, extract):
     if best is None:
         return None
     if inner != bounds:
-        # The inner maxima are attained on the face. The true maxima
-        # cannot exceed the outer estimates plus their remaining budget.
-        outer = extrema(bounds, budget)
-        if outer is None or np.any(outer-best > tol-budget):
+        # Only the inner maxima are attained on the face. The three
+        # side lengths can grow by at most the combined signed gaps.
+        outer = extrema(bounds, budget, upper=True)
+        if outer is None:
             return None
+        gaps = np.maximum(outer - best, 0.)
+        uncertainty = np.linalg.norm(gaps[:3] + gaps[3:])
+        if not uncertainty <= tol:
+            return None
+        # If the trim consumes more than the subdivision budget, improve
+        # the attained bounds. These probes never decide acceptance.
+        if uncertainty > budget:
+            best = _crop_rim(face, e, best)
     return best, e.origin, True
 
 

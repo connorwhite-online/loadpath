@@ -1602,6 +1602,91 @@ def test_nearly_rectangular_rational_crop_needs_a_spatial_bound():
             assert C._panel_size(face) is None
 
 
+def test_sloping_rational_crop_keeps_the_stripe_failure_after_step():
+    import tempfile
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeEdge, BRepBuilderAPI_MakeFace
+    from OCP.BRepLib import BRepLib
+    from OCP.Geom2d import Geom2d_BSplineCurve
+    from OCP.OCP.collections import Array1_gp_Pnt2d
+    from OCP.Precision import Precision
+    from OCP.gp import gp_Pnt2d
+    from loadpath import step
+    from loadpath.turnedstep import _knots
+
+    # The 16 mm peak at u=1/97 is inside the sloping left cut.
+    # X'(0)=72*32, so the missing strip spans at most 2^-24 mm in X.
+    i, j = np.mgrid[:5, :3]
+    z = 16*128/27 * ((i == 1) & (j == 1))
+    g = SU.Surface(np.stack((18*i, 64*j, z), -1), 4, 2, weights=32.**i).geom
+    path = [(0., .125), (1., .125), (1., .875), (2.**-24/(72*32), .875), (0., .125)]
+    edges = []
+    for a, b in zip(path, path[1:]):
+        poles = Array1_gp_Pnt2d(1, 2)
+        poles.SetValue(1, gp_Pnt2d(*a))
+        poles.SetValue(2, gp_Pnt2d(*b))
+        line = Geom2d_BSplineCurve(poles, *_knots([0., 0., 1., 1.]), 1)
+        edges.append(BRepBuilderAPI_MakeEdge(line, g).Edge())
+    face = BRepBuilderAPI_MakeFace(g, SU.wire_of(edges), True).Face()
+    BRepLib.BuildCurves3d_s(face)
+    k = C.STRIPE_PITCH/132
+    i, j = np.mgrid[:3, :2]
+    end = SU.Surface(np.stack((72.+9*i, 16+96*j, -162*k*(i == 2)), -1), 2, 1)
+    with tempfile.TemporaryDirectory() as tmp:
+        file = os.path.join(tmp, "slope.step")
+        SU.write_step(_shell([face, end]), file, full_precision=True)
+        report = C.check(step.read_step(file), detail=True)
+    edge, = report["edges"]
+    tol = Precision.Confusion_s()
+    expected = np.linalg.norm(np.array([90., 96., 16+162*k]) + 2*tol)
+    assert abs(report["size"] - expected) < tol
+    assert abs(edge["G2"] - k) < 1e-12 and edge["stripeJump"] > 1.
+    assert not report["pass"] and report["counts"]["fail"]["kink"] == 1
+
+
+def test_rational_crop_hull_keeps_the_upper_bound_after_subdivision():
+    from OCP.Precision import Precision
+
+    # Z = 6u - 9u² peaks at 1/3. No dyadic split corner attains it.
+    x, y = np.mgrid[0:1:3j, 0:1:2j]
+    z = np.array([0., 3., -3.])[:, None] + 0*y
+    g = SU.Surface(np.stack((x, y, z), -1), 2, 1, weights=2**y).geom
+    e = C._BSplineFace(g)
+    nets = e.A.transpose(2, 0, 1)[:, None]
+    tol = Precision.Confusion_s()
+    lo = C._rational_extrema(e, nets, tol)[0]
+    hi = C._rational_extrema(e, nets, tol, upper=True)[0]
+    assert lo[5] < 1. <= hi[5] <= lo[5] + tol
+    np.testing.assert_array_equal(hi[:5], [0., 0., 3., 1., 1.])
+
+
+def test_rational_crop_encloses_the_diagonal_and_samples_the_curved_rim():
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace
+    from OCP.Precision import Precision
+
+    # The uncertain top strip spans 3/4 of the spatial tolerance in Y.
+    # A cubic with equal inner ordinates reaches 3/4 of its hull height.
+    tol = Precision.Confusion_s()
+    gap = C._UV_TOL/2
+    height = 3*tol/(4*gap)
+    x, y = np.mgrid[0:1:2j, 0:1:2j]
+    for tilted in (False, True):
+        g = SU.Surface(np.stack((x, height*y, tilted*height*y), -1), 1, 1, weights=2**x).geom
+        path = [(0., .25), (1., .25), (1., .75-gap), (0., .75-gap), (0., .25)]
+        sides = [np.linspace(a, b, 4) for a, b in zip(path, path[1:])]
+        t = sides[2][:, 0]
+        sides[2][:, 1] += 3*gap*t*(1-t)
+        wire = SU.wire_of(SU._edge_on(g, line, False) for line in sides)
+        face = BRepBuilderAPI_MakeFace(g, wire, True).Face()
+        size = C._panel_size(face)
+        if tilted:
+            # The same strip in Z as well would exceed one tolerance
+            # along the diagonal, despite both coordinates passing.
+            assert size is None
+        else:
+            expected = np.linalg.norm(np.array([1., height*(.5-gap/4), 0.]) + 2*tol)
+            assert size is not None and abs(size - expected) < tol/2
+
+
 def test_rational_crop_bounds_each_corner_gap_once():
     from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace
     from OCP.Precision import Precision
@@ -3125,6 +3210,9 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_rational_crop_keeps_a_compressed_peak_in_the_stripe_scale,
          test_rational_crops_on_one_carrier_use_their_own_intervals,
          test_nearly_rectangular_rational_crop_needs_a_spatial_bound,
+         test_sloping_rational_crop_keeps_the_stripe_failure_after_step,
+         test_rational_crop_hull_keeps_the_upper_bound_after_subdivision,
+         test_rational_crop_encloses_the_diagonal_and_samples_the_curved_rim,
          test_rational_crop_bounds_each_corner_gap_once,
          test_stripe_scale_uses_the_trimmed_panel, test_panel_box_resolves_interior_extrema_and_defers_trims,
          test_short_knot_spans_set_the_stripe_scale_at_a_distant_join,
