@@ -59,8 +59,9 @@ Checked blocked light projections against separate matrix-vector products
 and compared full, local and perimeter sweeps on the reopened panels.
 Compared batched area reports with individual NumPy reductions on tied
 and masked grids and with the original sweeps on six reopened STEP faces.
-Checked peak reduction across light blocks against separate NumPy lights
-on tied and masked samples and full sweeps on the six reopened panels.
+Checked peak and area reductions across light blocks against separate
+NumPy lights on tied, masked and overflow-prone samples and against
+Open Cascade derivatives on the six reopened panels.
 Checked single-site light blocks against separate lights at a singular
 phase and in corner refinements on the six reopened Carrera panels.
 Checked fused graph phase blocks against separate lights on near-grazing
@@ -363,15 +364,23 @@ def _peak_kernel():
     evaluate = _residual_kernel()
 
     @njit(cache=True, error_model="numpy")
-    def reduce(t, b, eye, dots, values, indices, peaks):
+    def reduce(t, b, eye, dots, values, indices, peaks, area=None):
         for j in range(len(dots[0])):
             strip = dots[0][j], dots[1][j], dots[2][j]
-            if evaluate(t, b, eye, strip, None, values, None):
+            valid = evaluate(t, b, eye, strip, None, values, area)
+            if valid:
                 i = values[0].argmax()
                 indices[j], peaks[j] = i, values[0, i]
             else:
                 # Placeholder until the NumPy replay of this light.
                 indices[j], peaks[j] = -1, 0.
+            if area is not None:
+                # This light has consumed all three projection rows. Reuse
+                # them for NumPy's contiguous weighted sums over the sites.
+                if not valid:
+                    values[1:] = 0.
+                for k in range(3):
+                    dots[k][j] = values[k+1]
     return reduce
 
 
@@ -394,16 +403,25 @@ def _point_peaks(t, frame, view, blocks, uv):
     return rows
 
 
-def _block_peaks(t, b, eye, blocks, values, uv, count):
+def _block_metrics(t, b, eye, blocks, count, area):
+    """Keep one light's workspace. Area scans reuse each block's projection storage."""
     reduce = _peak_kernel()
+    values = np.empty((1 if area is None else 4, len(t)))
     indices = np.empty(count, dtype=np.intp)
     peaks = np.empty(count)
+    sums = np.empty((count, 3)) if area is not None else None
     for part, dots in blocks:
-        reduce(t, b, eye, dots, values, indices[part], peaks[part])
+        reduce(t, b, eye, dots, values, indices[part], peaks[part], area)
+        if sums is not None:
+            # The last axis is still the original contiguous sequence of
+            # sites for one light. Preserve NumPy's pairwise sum order.
+            for k in range(3):
+                dots[k].sum(axis=1, out=sums[part, k])
         del dots  # Release all three projections before allocating the next block.
     retry = np.flatnonzero(indices < 0).tolist()
-    rows = list(zip(np.sqrt(peaks).tolist(), uv[indices].tolist(), [len(uv)]*count))
-    return rows, retry
+    if retry:
+        indices[retry] = 0
+    return indices, peaks, sums, retry
 
 
 def _area_metrics(evaluate, t, b, eye, strips, area, mass, centres, count, select):
@@ -426,16 +444,20 @@ def _area_metrics(evaluate, t, b, eye, strips, area, mass, centres, count, selec
         if select is not None:
             selected[j] = select(values[0])
 
+    rows = _area_rows(sums, mass, peaks, indices, centres)
+    if select is not None:
+        rows = list(zip(rows, selected))
+    return rows, retry
+
+
+def _area_rows(sums, mass, peaks, indices, centres):
     # Leave zero placeholders for lights that NumPy will replay.
     rms = np.sqrt(sums / mass)
     floor = _COMPONENT_ROUNDOFF*np.where(np.isfinite(rms[:, 0]), rms[:, 0], 0.)
     components = rms[:, 1:]
     components[components < floor[:, None]] = 0.
     results = zip(rms.tolist(), np.sqrt(peaks).tolist(), indices.tolist())
-    rows = [_metric_row(r, peak, i, centres, 0.) for r, peak, i in results]
-    if select is not None:
-        rows = list(zip(rows, selected))
-    return rows, retry
+    return [_metric_row(r, peak, i, centres, 0.) for r, peak, i in results]
 
 
 class Field:
@@ -684,21 +706,25 @@ class Field:
                 mass = area.sum()
             if not (mass > 0 and np.isfinite(mass)):
                 return numpy_rows()
-        else:
-            values = np.empty((1, len(t)))
         n, e, f, b = frame
         # Pack each component once for the whole sweep. Leave the ray
         # products in their original layout to preserve rounding.
         t, b = np.asfortranarray(t), np.asfortranarray(b)
         eye = n @ self.view, e @ self.view, f @ self.view
         axes = self.across[lights]
-        blocks = _strip_blocks(n, e, f, axes) if uv is not None and select is None else None
-        if uv is None:
+        # Competing peaks need the entire power row before it is reused.
+        blocks = _strip_blocks(n, e, f, axes) if select is None else None
+        if blocks is not None:
+            indices, peaks, sums, retry = _block_metrics(t, b, eye, blocks, len(axes), area)
+            if uv is None:
+                rows = _area_rows(sums, mass, peaks, indices, centres)
+            else:
+                rows = list(zip(np.sqrt(peaks).tolist(), uv[indices].tolist(), [len(uv)]*len(axes)))
+        elif uv is None:
             rows, retry = _area_metrics(evaluate, t, b, eye, _strip_projections(n, e, f, axes),
                                         area, mass, centres, len(axes), select)
-        elif blocks is not None:
-            rows, retry = _block_peaks(t, b, eye, blocks, values, uv, len(axes))
         else:
+            values = np.empty((1, len(t)))
             rows = []
             retry = []
             for strip in _strip_projections(n, e, f, axes):

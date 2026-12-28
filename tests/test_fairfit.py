@@ -4370,6 +4370,33 @@ def test_stripe_metrics_batch_area_reports_with_masks_and_competing_peaks():
         assert len(points) == 2
 
 
+def test_stripe_metrics_reduce_area_blocks_with_strided_weights_and_masked_ties():
+    from unittest.mock import patch
+    from loadpath import stripefield, surfacing
+
+    t, _, frame, uv = _tied_stripe_samples()
+    # Two blocks of four and a final five. Repeat a masked light on
+    # either side of a block boundary and at the very end of the sweep.
+    field = stripefield.Field(angles=[90., 0., 37., 65.])
+    lights = [0, 2, 3, 1, 1, 0, 2, 0, 3, 0, 2, 3, 1]
+    weights = np.geomspace(1.e-5, 1.e5, 2*len(t))[::2]
+    opts = dict(area=weights, centres=uv, lights=lights)
+    with patch.object(stripefield, "_residual_kernel", return_value=None):
+        expected = field._inspect(t, frame, **opts)
+    with (patch.object(surfacing, "_probe_block_size", return_value=4),
+          patch.object(stripefield, "_peak_kernel", wraps=stripefield._peak_kernel) as kernel,
+          patch.object(field, "_per_light", wraps=field._per_light) as replay):
+        rows = field._inspect(t, frame, **opts)
+        if stripefield._residual_kernel() is not None:
+            kernel.assert_called_once()
+            replay.assert_called_once()
+            np.testing.assert_array_equal(replay.call_args.kwargs["lights"], [1, 1, 1])
+    assert rows == expected
+    for light, row in zip(lights, rows):
+        assert (row["excludedArea"] > 0.) == (light == 1)
+        assert row["fieldPeakUV"] == uv[8].tolist()
+
+
 def test_stripe_metrics_keep_finite_peaks_when_weighted_sums_overflow():
     import warnings
     from loadpath import stripefield
@@ -4393,6 +4420,20 @@ def test_stripe_metrics_keep_finite_peaks_when_weighted_sums_overflow():
             assert row["fieldRms"] == row["spacingRms"] == np.inf
             assert row["directionRms"] == 0. and row["fieldPeak"] == 8.e153
             assert row["fieldPeakUV"] == [0., 0.]
+
+    # A pure vvv derivative gives a zero Hessian along the exact
+    # orthogonal direction. Only the two 0° lights should overflow,
+    # each with its own diagnostics after the block reduction.
+    d[:, 6, 2], d[:, 8, 2] = 0., -4.e153
+    t, area, frame = ff._Exact.tensor(d, frame=True)
+    sweep = stripefield.Field(angles=[0., 90., 0., 90.])
+    sweep.across[1::2] = [-1., 0., 0.]  # Avoid cos(pi/2) roundoff.
+    with np.errstate(over="warn"), warnings.catch_warnings(record=True) as reports:
+        warnings.simplefilter("always", RuntimeWarning)
+        rows = sweep._inspect(t, frame, area=area, centres=uv)
+    assert sum("overflow" in str(w.message) for w in reports) == 4
+    assert rows[0]["fieldRms"] == rows[2]["fieldRms"] == np.inf
+    assert rows[1]["fieldRms"] == rows[3]["fieldRms"] == 0.
 
 
 def test_stripe_metrics_pack_rational_frames_and_replay_invalid_sites():
@@ -7519,6 +7560,7 @@ if __name__ == "__main__":
               test_stripe_metrics_match_separate_lights_through_both_refinements,
               test_stripe_metrics_keep_first_unweighted_peak_across_sample_blocks,
               test_stripe_metrics_batch_area_reports_with_masks_and_competing_peaks,
+              test_stripe_metrics_reduce_area_blocks_with_strided_weights_and_masked_ties,
               test_stripe_metrics_keep_finite_peaks_when_weighted_sums_overflow,
               test_stripe_metrics_pack_rational_frames_and_replay_invalid_sites,
               test_stripe_metrics_share_samples_but_exclude_singularities_per_light,

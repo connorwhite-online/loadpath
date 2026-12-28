@@ -4833,11 +4833,13 @@ direction still occupies one column in its own matrix-vector product,
 preserving the rounding of separate lights. Fewer than four lights or
 less than four lights' worth of probe workspace use separate calls.
 
-For the area statistics, a compiled sweep reduces all three weighted
-components for each light in one NumPy call, then computes the RMS
-values across the sweep. Each component keeps the original order of
-sites. Lights with a masked phase or a possible sum overflow use
-separate NumPy reductions to preserve the diagnostics.
+For area statistics, the compiled sweep finds each light's first
+unweighted maximum, then reuses its three projection rows for the
+weighted field, spacing and direction terms. NumPy sums each term
+across sites for a block of lights, preserving the original site order.
+Competing peak searches still need the full row of squared norms and
+reduce one light at a time. Lights with a masked phase or a possible
+sum overflow use separate NumPy reductions to preserve diagnostics.
 
 On the six reopened Carrera faces, all 6,696 reports matched
 `8e602629` exactly. For `field.metrics(surface, n=17)` with 180 lights
@@ -4856,6 +4858,17 @@ from 59.86 to 43.95 ms for 180 lights and from 15.36 to 12.78 ms for
 32 lights (12 and 16 alternating pairs per face respectively). With
 32 lights, median peak traced allocation rose from 0.19 to 0.38 MiB.
 The three-light and `n=65` full scans showed no clear speedup.
+
+With area sums grouped by light block, all 7,776 reports across ten
+inspection settings on the six reopened Carrera faces matched
+`cfbda82d` exactly. For 180 lights from 0.5° through 179.5°, median
+warm CPU time per face for the centre grid fell from 1.331 to 0.677 ms
+at `n=9` and from 1.872 to 1.322 ms at `n=17` (24 alternating pairs
+per face, three sweeps per timing, one logical CPU). The default
+`n=65` grid still uses separate reductions and showed no clear speedup.
+Open Cascade third derivatives independently reproduced the three
+RMS values and sampled peak in all 4,536 centre reports to within
+5 × 10⁻¹² relative error.
 
 Peak-only probes now find the first maximum for each light in a block
 in one compiled call, reusing a single row of squared norms. Only lights
