@@ -9,6 +9,8 @@ zero. Evaluate on the surface, without wrapping or tracing stripe lines.
 Checked on a cylindrical section, a stationary phase on a cubic graph,
 a translated parabola with a singular light direction, a rational
 periodic spline, a skew parabolic corner and six reopened Carrera scans.
+Checked fixed inspection grids against fresh sampling across changing
+views on six reopened Carrera faces, a folded chart and a rational patch.
 Compared compiled peak locations and area statistics with NumPy on
 these scans and on rational spline patches. Checked perimeter refinement
 on a stationary cubic and local interior refinement on a modulated cubic.
@@ -757,7 +759,8 @@ class Field:
         splines, omit zero-area sites before building tangent frames.
         A wholly degenerate centre grid still fails.
         Multi-light sweeps can use Numba. Single lights stay on NumPy
-        to avoid compilation for one-off checks.
+        to avoid compilation for one-off checks. For repeated views of
+        the same centre or perimeter samples, see InspectionGrid.
 
         With boundary=True, also locate fieldPeak at fieldPeakUV and
         report boundaryPeak and boundaryPeakUV separately. Check both
@@ -831,23 +834,17 @@ class Field:
         strongest centre. Only fieldPeak and fieldPeakUV can change.
         The resulting peak is still a sample, not an upper bound.
         """
-        from .surfacing import Surface
-
-        if not isinstance(n, (int, np.integer)) or n < 2:
-            raise ValueError("expected at least two samples per direction")
         complete = isinstance(interior_peaks, str) and interior_peaks == "all"
         if not complete and (isinstance(interior_peaks, bool)
                              or not isinstance(interior_peaks, (int, np.integer)) or interior_peaks < 1):
             raise ValueError('interior_peaks must be a positive integer or "all"')
-        for name, factor in (("boundary_factor", boundary_factor), ("peak_factor", peak_factor),
+        for name, factor in (("peak_factor", peak_factor),
                              ("local_peak_factor", local_peak_factor), ("inset_factor", inset_factor),
                              ("gap_factor", gap_factor), ("gap_cells", gap_cells),
                              ("boundary_peak_factor", boundary_peak_factor),
                              ("boundary_peaks", boundary_peaks)):
             if isinstance(factor, bool) or not isinstance(factor, (int, np.integer)) or factor < 1:
                 raise ValueError(f"{name} must be a positive integer")
-        if boundary_factor != 1 and not boundary:
-            raise ValueError("boundary_factor requires boundary=True")
         if boundary_peak_factor != 1 and not boundary:
             raise ValueError("boundary_peak_factor requires boundary=True")
         if boundary_peaks > 1 and boundary_peak_factor == 1:
@@ -858,71 +855,12 @@ class Field:
             raise ValueError('local_peak_factor requires interior_peaks="all"')
         if (complete or interior_peaks > 1) and peak_factor == 1:
             raise ValueError("interior_peaks requires peak_factor > 1")
-        u = (np.arange(n) + .5) / n
-        native = (isinstance(surface, Surface)
-                  and getattr(surface.derivative, "__func__", None) is Surface.derivative)
-        if boundary_span_samples is not None and not boundary:
-            raise ValueError("boundary_span_samples requires boundary=True")
-        for name, count in (("span_samples", span_samples), ("boundary_span_samples", boundary_span_samples)):
-            if count is None:
-                continue
-            if isinstance(count, bool) or not isinstance(count, (int, np.integer)) or count < 1:
-                raise ValueError(f"{name} must be a positive integer")
-            if not native:
-                raise ValueError(f"{name} requires a native spline surface")
-        if native:
-            # Translate before weighting. Cancellation of the world origin
-            # can otherwise turn a singular reflection into a false peak.
-            poles = surface.poles - surface.poles[0, 0]
-            planar = False
-
-            def evaluate(U, V):
-                d = fairfit._grid_jets(surface, U, V, poles)
-                if planar:
-                    # The local tangent plane has the same first derivatives
-                    # and vanishing curvature, even close to the fold.
-                    d[:, 2:] = 0.
-                return d
-
-            def jets(x, y):
-                U = {k: surface._basis("u", x, k) for k in range(4)}
-                V = {k: surface._basis("v", y, k) for k in range(4)}
-                return evaluate(U, V)
-        else:
-            # Respect custom derivative implementations and surface adapters.
-            def jets(x, y):
-                return np.stack([surface.derivative(x, y, a, b).reshape(-1, 3)
-                                 for a, b in fairfit._DERIVS], 1)
-        check = None
-        if native and getattr(surface._basis, "__func__", None) is Surface._basis:
-            check = _rank_filter(surface)
+        sampler = _GridSampler(surface, n, boundary, boundary_factor, boundary_span_samples,
+                               span_samples=span_samples)
+        u, native = sampler.u, sampler.native
+        jets, check = sampler.jets, sampler.check
         locate = boundary or peak_factor > 1 or inset_factor > 1 or gap_factor > 1 or span_samples is not None
-        centres = u if locate else None
-        d = jets(u, u)
-        if check is not None:
-            normal = fairfit._Exact._cross(d[:, 0], d[:, 1])
-            area = np.sqrt(fairfit._Exact._dot(normal, normal))
-            # Preserve tensor's NumPy diagnostics on a wholly collapsed grid.
-            if np.any(area > 0) and np.isfinite(area).all():
-                regular = np.ones(len(area), dtype=bool)
-                check(d, regular, area, u)
-                if not regular.any():
-                    raise ValueError("degenerate surface")
-                if not regular.all():
-                    # Denser probes near a fold can amplify roundoff
-                    # through third derivatives. Evaluate them in extended
-                    # precision where available, or use the exact plane.
-                    d = d[regular]
-                    planar = _coplanar(surface.poles)
-                    if planar:
-                        d[:, 2:] = 0.
-                    else:
-                        poles = surface.poles.astype(np.longdouble) - surface.poles[0, 0]
-                    if centres is not None:
-                        centres = _grid_uv(u, u)[regular]
-            del normal, area
-        t, area, frame = fairfit._Exact.tensor(d, frame=True, packed_frame=len(self.across) > 1)
-        del d
+        t, area, frame, centres = sampler.centres(locate, packed_frame=len(self.across) > 1)
         candidates = None
         if complete or interior_peaks == 1:
             rows = self._inspect(t, frame, area=area, centres=centres)
@@ -933,19 +871,6 @@ class Field:
             candidates = [points for _, points in pairs]
         del t, area, frame
 
-        def indexed_jets(axis, *, reuse=True):
-            # The perimeter and interior can share basis rows even when
-            # they need different translations of the control net.
-            if not reuse or check is None:
-                return lambda x, y: jets(axis[x], axis[y])
-            U = [surface._basis("u", axis, k) for k in range(4)]
-            V = [surface._basis("v", axis, k) for k in range(4)]
-
-            def sample(x, y):
-                return evaluate({k: A[x] for k, A in enumerate(U)},
-                                {k: B[y] for k, B in enumerate(V)})
-            return sample
-
         # Match subdivision factors across the perimeter, peak windows
         # and inset lines. Only build whole-axis basis tables for grids
         # that need repeated slices.
@@ -953,12 +878,8 @@ class Field:
 
         def inspection_grid(factor):
             if factor not in grids:
-                axis = np.r_[0., u, 1.]
-                if factor > 1:
-                    from .surfaceedit import _span_grid
-                    axis = _span_grid(axis, factor)
                 reuse = factor > 1 and factor in (peak_factor, inset_factor, gap_factor)
-                grids[factor] = axis, indexed_jets(axis, reuse=reuse)
+                grids[factor] = sampler.grid(factor, reuse=reuse)
             return grids[factor]
 
         window_rows = len(u) if native else 1
@@ -998,27 +919,10 @@ class Field:
             self._gap_peaks(jets, probe, u, rows, int(gap_factor), int(gap_cells), axis, window_rows, check)
         if boundary:
             grid, grid_jets = inspection_grid(int(boundary_factor))
-            axes = grid, grid
-            if boundary_span_samples is not None:
-                # Add each axis's probes only to the sides it runs along.
-                # The merged grids can differ in both length and spacing.
-                x, y = _span_sites(surface, int(boundary_span_samples))
-                axes = np.union1d(grid, x), np.union1d(grid, y)
-
-                def grid_jets(i, j):
-                    return jets(axes[0][i], axes[1][j])
-
-            sides = corners = ()
-            if native:
-                sides, corners, apex = _singular_boundary(surface)
-                if apex is not None:
-                    # Centre the perimeter derivatives at the collapsed
-                    # vertex. Nearby regular tangents can be very short.
-                    poles = surface.poles.astype(poles.dtype, copy=False) - apex
-            rim = self._boundary(grid_jets, axes, sides, corners, check, int(boundary_peaks))
-            for row, (peak, points, count) in zip(rows, rim):
-                row.update(boundaryPeak=peak, boundaryPeakUV=points[0] if points else None,
-                           boundarySamples=count)
+            axes, sides, corners, samples = sampler.perimeter(
+                grid, grid_jets, boundary_span_samples, int(boundary_peaks), multi_light=len(self.across) > 1)
+            rim = self._boundary(rows, *samples)
+            del samples
             if boundary_peak_factor > 1:
                 self._refine_boundary(jets, axes, rows, rim, int(boundary_peak_factor), sides, corners, check)
         return rows
@@ -1194,22 +1098,16 @@ class Field:
                         winning[i] = ranks[i]
                 offset, kept = stop, kept + count
 
-    def _boundary(self, grid_jets, axes, sides, corners, check, limit):
-        # Two thin grids cover the perimeter once without changing the
-        # centre quadrature or repeating the interior for each light.
-        ends = [0, -1]
-        grids = [(ends, slice(None)), (slice(1, -1), ends)]
-        d = np.concatenate([grid_jets(x, y) for x, y in grids])
-        u, v = axes
-        uv = np.concatenate([_grid_uv(u[x], v[y]) for x, y in grids])
-        t, frame, sites, regular = self._probe_frames(d, uv, check, sides, corners)
-        del d
-        if limit == 1:
-            return [(peak, [point] if point is not None else [], count)
-                    for peak, point, count in self._inspect(t, frame, uv=sites)]
-
-        select = _boundary_selector(len(v), uv, regular, limit, multi_light=len(self.across) > 1)
-        return self._inspect(t, frame, uv=sites, select=select)
+    def _boundary(self, rows, t, frame, sites, select):
+        if select is None:
+            rim = [(peak, [point] if point is not None else [], count)
+                   for peak, point, count in self._inspect(t, frame, uv=sites)]
+        else:
+            rim = self._inspect(t, frame, uv=sites, select=select)
+        for row, (peak, points, count) in zip(rows, rim):
+            row.update(boundaryPeak=peak, boundaryPeakUV=points[0] if points else None,
+                       boundarySamples=count)
+        return rim
 
     @staticmethod
     def _probe_frames(d, uv, check, sides=None, corners=(), *, packed_frame=False):
@@ -1229,6 +1127,166 @@ class Field:
         # Filtering can change the layout. Let tensor check the surviving rows.
         t, _, frame = fairfit._Exact.tensor(d, frame=True, packed_frame=packed_frame)
         return t, frame, uv, regular
+
+
+class _GridSampler:
+    """Build centre frames before any higher precision or apex shift for later probes."""
+
+    def __init__(self, surface, n, boundary, boundary_factor, boundary_span_samples, *, span_samples=None):
+        from .surfacing import Surface
+
+        if not isinstance(n, (int, np.integer)) or n < 2:
+            raise ValueError("expected at least two samples per direction")
+        if (isinstance(boundary_factor, bool) or not isinstance(boundary_factor, (int, np.integer))
+                or boundary_factor < 1):
+            raise ValueError("boundary_factor must be a positive integer")
+        if boundary_factor != 1 and not boundary:
+            raise ValueError("boundary_factor requires boundary=True")
+        self.u = (np.arange(n) + .5) / n
+        native = (isinstance(surface, Surface)
+                  and getattr(surface.derivative, "__func__", None) is Surface.derivative)
+        if boundary_span_samples is not None and not boundary:
+            raise ValueError("boundary_span_samples requires boundary=True")
+        for name, count in (("span_samples", span_samples), ("boundary_span_samples", boundary_span_samples)):
+            if count is None:
+                continue
+            if isinstance(count, bool) or not isinstance(count, (int, np.integer)) or count < 1:
+                raise ValueError(f"{name} must be a positive integer")
+            if not native:
+                raise ValueError(f"{name} requires a native spline surface")
+        self.surface = surface
+        self.native = native
+        self.check = None
+        if native:
+            # Translate before weighting. Cancellation of the world origin
+            # can otherwise turn a singular reflection into a false peak.
+            self.poles = surface.poles - surface.poles[0, 0]
+            self.planar = False
+            if getattr(surface._basis, "__func__", None) is Surface._basis:
+                self.check = _rank_filter(surface)
+
+    def _evaluate(self, U, V):
+        d = fairfit._grid_jets(self.surface, U, V, self.poles)
+        if self.planar:
+            # A folded plane has no curvature, even near the fold.
+            d[:, 2:] = 0.
+        return d
+
+    def jets(self, x, y):
+        surface = self.surface
+        if self.native:
+            U = {k: surface._basis("u", x, k) for k in range(4)}
+            V = {k: surface._basis("v", y, k) for k in range(4)}
+            return self._evaluate(U, V)
+        # Respect custom derivative implementations and surface adapters.
+        return np.stack([surface.derivative(x, y, a, b).reshape(-1, 3)
+                         for a, b in fairfit._DERIVS], 1)
+
+    def centres(self, locate, *, packed_frame):
+        surface, u, check = self.surface, self.u, self.check
+        centres = u if locate else None
+        d = self.jets(u, u)
+        if check is not None:
+            normal = fairfit._Exact._cross(d[:, 0], d[:, 1])
+            area = np.sqrt(fairfit._Exact._dot(normal, normal))
+            # Preserve tensor's NumPy diagnostics on a wholly collapsed grid.
+            if np.any(area > 0) and np.isfinite(area).all():
+                regular = np.ones(len(area), dtype=bool)
+                check(d, regular, area, u)
+                if not regular.any():
+                    raise ValueError("degenerate surface")
+                if not regular.all():
+                    # Denser probes near a fold can amplify roundoff
+                    # through third derivatives. Evaluate them in extended
+                    # precision where available, or use the exact plane.
+                    d = d[regular]
+                    self.planar = _coplanar(surface.poles)
+                    if self.planar:
+                        d[:, 2:] = 0.
+                    else:
+                        self.poles = surface.poles.astype(np.longdouble) - surface.poles[0, 0]
+                    if centres is not None:
+                        centres = _grid_uv(u, u)[regular]
+            del normal, area
+        t, area, frame = fairfit._Exact.tensor(d, frame=True, packed_frame=packed_frame)
+        return t, area, frame, centres
+
+    def grid(self, factor, *, reuse=False):
+        surface, u = self.surface, self.u
+        axis = np.r_[0., u, 1.]
+        if factor > 1:
+            from .surfaceedit import _span_grid
+            axis = _span_grid(axis, factor)
+        # The perimeter and interior can share basis rows even when
+        # they need different translations of the control net.
+        if not reuse or self.check is None:
+            return axis, lambda x, y: self.jets(axis[x], axis[y])
+        U = [surface._basis("u", axis, k) for k in range(4)]
+        V = [surface._basis("v", axis, k) for k in range(4)]
+
+        def sample(x, y):
+            return self._evaluate({k: A[x] for k, A in enumerate(U)},
+                                  {k: B[y] for k, B in enumerate(V)})
+        return axis, sample
+
+    def perimeter(self, grid, grid_jets, boundary_span_samples, limit=1, *, multi_light=False):
+        surface = self.surface
+        axes = grid, grid
+        if boundary_span_samples is not None:
+            # Add each axis's probes only to the sides it runs along.
+            # The merged grids can differ in both length and spacing.
+            x, y = _span_sites(surface, int(boundary_span_samples))
+            axes = np.union1d(grid, x), np.union1d(grid, y)
+
+            def grid_jets(i, j):
+                return self.jets(axes[0][i], axes[1][j])
+
+        sides = corners = ()
+        if self.native:
+            sides, corners, apex = _singular_boundary(surface)
+            if apex is not None:
+                # Centre the perimeter derivatives at the collapsed
+                # vertex. Nearby regular tangents can be very short.
+                self.poles = surface.poles.astype(self.poles.dtype, copy=False) - apex
+        # Two thin grids cover the perimeter once without changing the
+        # centre quadrature or repeating the interior for each light.
+        ends = [0, -1]
+        grids = [(ends, slice(None)), (slice(1, -1), ends)]
+        d = np.concatenate([grid_jets(x, y) for x, y in grids])
+        u, v = axes
+        uv = np.concatenate([_grid_uv(u[x], v[y]) for x, y in grids])
+        t, frame, sites, regular = Field._probe_frames(d, uv, self.check, sides, corners)
+        select = None
+        if limit > 1:
+            select = _boundary_selector(len(v), uv, regular, limit, multi_light=multi_light)
+        return axes, sides, corners, (t, frame, sites, select)
+
+
+class InspectionGrid:
+    """Snapshot centre and optional perimeter frames for repeated zebra inspections.
+
+    Pass a Field to metrics for each new view or set of lights. Geometry,
+    area weights and sample positions stay fixed. Rebuild after editing
+    the surface or changing the sampling. Use Field.metrics directly for
+    one-off checks and light-dependent peak refinement.
+    """
+
+    def __init__(self, surface, n=65, *, boundary=False, boundary_factor=1, boundary_span_samples=None):
+        sampler = _GridSampler(surface, n, boundary, boundary_factor, boundary_span_samples)
+        # The caller may use just one light. Keep construction independent of Numba.
+        self._centres = sampler.centres(boundary, packed_frame=False)
+        self._rim = None
+        if boundary:
+            grid, jets = sampler.grid(int(boundary_factor))
+            _, _, _, self._rim = sampler.perimeter(grid, jets, boundary_span_samples)
+
+    def metrics(self, field):
+        """Return fresh Field.metrics reports in light order, including per-light exclusions."""
+        t, area, frame, centres = self._centres
+        rows = field._inspect(t, frame, area=area, centres=centres)
+        if self._rim is not None:
+            field._boundary(rows, *self._rim)
+        return rows
 
 
 def _boundary_windows(grid, centres, factor):

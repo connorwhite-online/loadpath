@@ -4685,6 +4685,29 @@ derivatives and the reflected component along the view are shared.
 Each angle has its own excluded area where the phase is singular.
 The fit also shares view derivatives within each residual evaluation.
 
+For repeated views of a fixed surface, build one inspection grid. Each
+call supplies its own strip angles and camera frame.
+
+```python
+grid = stripefield.InspectionGrid(surface, n=65, boundary=True, boundary_factor=4)
+for view in [(0., 0., 1.), (.25, 0., 1.)]:
+    field = stripefield.Field(angles=[35., 125., 80.], view=view)
+    reports = grid.metrics(field)
+```
+
+The grid stores centre and optional perimeter frames, including any
+`boundary_span_samples`. It recomputes phase exclusions and peaks for
+each light. Rebuild after editing the surface or changing the sampling.
+Use `Field.metrics` for a single inspection or adaptive refinement.
+
+Across the six reopened Carrera faces, 17,784 reports matched fresh
+sampling on `05ab5d31` exactly. With the three lights and grid above,
+median warm CPU time per face and view fell from 1.937 to 0.485 ms.
+Each timing included one grid build for 13 views from −24° to 24°
+about Y, with 14 alternating pairs per face on one logical CPU. The
+grid retained a median 714 KiB per face. With 180 lights and centres
+only, the saving was smaller at 11.700 to 10.973 ms per view.
+
 For a peak near an edge, increase the perimeter density independently.
 
 ```python

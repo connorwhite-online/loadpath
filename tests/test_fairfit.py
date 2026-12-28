@@ -4484,6 +4484,50 @@ def test_stripe_metrics_share_samples_but_exclude_singularities_per_light():
     np.testing.assert_allclose(rows[1]["excludedArea"], np.sqrt(2)/np.sqrt(1 + 4*u*u).sum())
 
 
+def test_stripe_metrics_reuse_fixed_frames_across_views_and_surface_edits():
+    from unittest.mock import patch
+    from loadpath import stripefield, surfacing
+
+    x, y = np.mgrid[:1:5j, :1:4j]
+    s = surfacing.Surface(np.stack((x, y, x*y + y**3), axis=2), 3, 3, weights=1.+x*y)
+    fields = [stripefield.Field(angles=[31.]),
+              stripefield.Field(angles=[90., 35., 90., 17.], view=[1., -1., 3.])]
+    opts = dict(n=9, boundary=True, boundary_factor=3, boundary_span_samples=4)
+    expected = [field.metrics(s, **opts) for field in fields]
+    grid = stripefield.InspectionGrid(s, **opts)
+    centre = stripefield.InspectionGrid(s, n=9)
+    interior = fields[0].metrics(s, n=9)
+    s.poles[2, 1, 2] += .4
+    assert fields[0].metrics(s, n=9) != interior
+    with patch.object(ff._Exact, "tensor", side_effect=AssertionError):
+        assert centre.metrics(fields[0]) == interior
+        assert [grid.metrics(field) for field in fields] == expected
+        # Reports, including their UV lists, belong to the caller.
+        row = grid.metrics(fields[1])[0]
+        row["boundaryPeakUV"][0] = row["fieldPeakUV"][0] = -1.
+        assert grid.metrics(fields[1]) == expected[1]
+
+
+def test_stripe_metrics_reuse_grid_with_folded_sites_and_per_light_masks():
+    from loadpath import stripefield, surfacing
+
+    # Remove the diagonal fold before measuring the light-dependent masks.
+    u, v = np.mgrid[0.:1.:3j, 0.:1.:3j]
+    x = 1.*(u == 1.) - 2*u*v + (v == 1.)
+    s = surfacing.Surface(np.stack((x, u+v, x+4*u*v), axis=2), 2, 2)
+    opts = dict(n=4, boundary=True, boundary_factor=2)
+    grid = stripefield.InspectionGrid(s, **opts)
+    field = stripefield.Field(angles=[0., 90., 0., 90.])
+    rows = grid.metrics(field)
+    assert rows == [stripefield.metrics(s, angle=a, **opts) for a in (0., 90., 0., 90.)]
+    assert rows[0]["excludedArea"] != rows[1]["excludedArea"]
+    assert grid.metrics(stripefield.Field(angles=[90.])) == [rows[1]]
+    for bad in (dict(n=1), dict(boundary_factor=2), dict(boundary_span_samples=1),
+                dict(boundary=True, boundary_factor=True), dict(boundary=True, boundary_span_samples=0)):
+        with np.testing.assert_raises(ValueError):
+            stripefield.InspectionGrid(s, **bad)
+
+
 def test_stripe_metrics_project_light_blocks_like_separate_rays():
     from unittest.mock import patch
     from loadpath import stripefield, surfacing
@@ -7564,6 +7608,8 @@ if __name__ == "__main__":
               test_stripe_metrics_keep_finite_peaks_when_weighted_sums_overflow,
               test_stripe_metrics_pack_rational_frames_and_replay_invalid_sites,
               test_stripe_metrics_share_samples_but_exclude_singularities_per_light,
+              test_stripe_metrics_reuse_fixed_frames_across_views_and_surface_edits,
+              test_stripe_metrics_reuse_grid_with_folded_sites_and_per_light_masks,
               test_stripe_metrics_project_light_blocks_like_separate_rays,
               test_stripe_metrics_batch_one_site_across_lights,
               test_stripe_metrics_keep_ties_and_masks_across_light_blocks,
