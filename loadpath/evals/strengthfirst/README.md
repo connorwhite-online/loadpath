@@ -343,3 +343,20 @@ Reading:
   32 g part another method finds) and unproven either way on the bracket (differences are inside the noise).
 Not tested: the same starts on the stiffness-first search; transplanting the search's finished hook shape into strength first;
 the hook's element-size noise.
+
+## Why strength first delivers at safety factor 3.2-4.35, and the bracket at equal safety factor (2026-12-28)
+
+From the 9 bracket runs' loop traces (every trial: mass / tet safety factor): the constrained loop is a secant search on
+the stress and buckling limits with 2-6 trials, delivering the lightest PASSING trial. It does not land near the target
+because mass against the limit is not monotone or smooth: the same loop gave, at limits 62, 40, 50, 45 (px 0.85), parts of 26.5 (SF 1.99),
+31.1 (3.08), 25.3 (1.79), 27.7 (2.23) g, and at the limit that passed with 4.27 the next trials failed. Three secondary causes:
+the tet reading sits 5-19% above the voxel reading the loop steers on (margin 1.28 -> 1.35, 1.55 -> 1.71), so the confirmed part
+is stronger than aimed; the 0.05 start hit the 2% smallest-fraction floor, where "the preserved interfaces, not the loads,
+set the mass" (a real floor, SF 4.35 at 28.3 g); and at px 0.85 the buckling limit drifted from 3.0 down to 0.35-1.04, which
+is a fault worth its own look (that part's buckling is not confirmed). No optimizer physics error; an unconverged secant search
+on a noisy mass-vs-limit curve, with a floor.
+
+At equal safety factor (all 36 strength-first trials and the 20 stiffness-first trials, fit mass = a + b ln(SF/2.5)):
+strength first 29.6 g at SF 2.5 (residual 2.7 g, 9%; 29.8 g using only SF 2-3.2), stiffness first about 39 g (its own trials cluster
+at 38.0-39.3 g for SF 0.9-1.2 and 38.9-39.0 g at SF 3.1: the layout jumps, not a smooth curve, so a fit says 43 g and is not
+trusted). The bracket gain of 22-31% holds at equal safety factor, with strength-first's own scatter near 9%.
