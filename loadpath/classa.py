@@ -189,7 +189,8 @@ direct STEP derivatives on Carrera joins with varying transverse speed.
 Weight-aware probes are checked on full and trimmed rational STEP joins
 with known end and interior peaks, transverse speed changes on a uniform
 boundary and opposing weight progressions on split Carrera cells before
-and after knot insertion.
+and after knot insertion. Degree elevation is checked against analytic
+peaks and independent STEP derivatives on the same cells.
 Periodic span probes are checked on shifted seam crossings, a reopened
 quintic tube and trimmed periodic copies of the six Carrera windows.
 A narrow diagonal trim checks that a grid of isolated points cannot be
@@ -1318,8 +1319,8 @@ def _span_rule(degree):
     return sites, np.sin(np.pi / (4 * sites))**2
 
 
-def _trim_basis(t, p, x, reverse):
-    """Mix the active controls into the first p+1 from an interior cut."""
+def _trim_basis(t, p, x, reverse, *, with_slope=False):
+    """Clamp at an interior cut, optionally returning the inward derivative row."""
     # Take the span pointing into the trim, also at a repeated knot.
     span = np.searchsorted(t, x, side="left" if reverse else "right") - 1
     active = slice(span-p, span+1)
@@ -1329,13 +1330,18 @@ def _trim_basis(t, p, x, reverse):
         local, rows = local[::-1], rows[::-1]
     # The right diagonal of de Boor's triangle is the control polygon
     # after clamping at x. Every denominator spans the chosen interval.
+    slope = None
     for n in range(p, 0, -1):
         lo, hi = local[p+1-n:p+1], local[p+1:p+1+n]
+        if with_slope and n == 1:
+            # The last two de Boor points span the whole knot interval.
+            # After clamping, the remaining span can be just one ulp.
+            slope = (rows[1] - rows[0]) * (p / abs(hi[0] - lo[0]))
         # Compute each coefficient directly so a tiny contribution
         # from a large weight survives next to a knot.
         left, right = (hi-x)/(hi-lo), (x-lo)/(hi-lo)
         rows[:n] = left[:, None]*rows[:n] + right[:, None]*rows[1:n+1]
-    return active, rows
+    return (active, rows, slope) if with_slope else (active, rows)
 
 
 def _rational_side_probes(edge, face, ev, bounds):
@@ -1409,19 +1415,33 @@ def _rational_side_probes(edge, face, ev, bounds):
         return max(1., max((float(weights[i]) / float(weights[0]))**(1/i)
                            for i in range(1, degree+1)))
 
+    def weight(i):
+        return w[i, 0] if blend is None else w[i] @ blend[0]
+
+    def endpoint(x, value, neighbour, knot):
+        # At a clamped end or p-fold knot the inward derivative uses
+        # just the adjacent pole and the width of its knot span.
+        slope = degree * (neighbour-value) / abs(knot-x)
+        return x, float(value), float(slope)
+
     ends = []
     for uv, side, reverse, a, b in (
             (first, start, backward, bounds[0], bounds[1]),
             (last, end, not backward, bounds[-1], bounds[-2])):
         # Both ends of a short trim can be within tolerance of one corner.
         if side[axis] is None or (start[axis] == end[axis] and t[0] < uv[axis] < t[-1]):
-            idx, basis = _trim_basis(t, degree, uv[axis], reverse)
+            x = uv[axis]
+            idx, basis, slope = _trim_basis(t, degree, x, reverse, with_slope=True)
             rows = basis @ w[idx]
+            if blend is not None:
+                rows = rows @ blend[:2].T
+            ends.append((x, float(rows[0, 0]), float(slope @ weight(idx))))
         else:
             rows = (w if side[axis] == 0 else w[::-1])[:degree+1]
-        if blend is not None:
-            rows = rows @ blend[:2].T
-        ends.append(float(rows[0, 0]))
+            x, knot = (t[0], t[degree+1]) if side[axis] == 0 else (t[-1], t[-degree-2])
+            if blend is not None:
+                rows = rows @ blend[:2].T
+            ends.append(endpoint(x, rows[0, 0], rows[1, 0], knot))
         boundary = growth(rows[:, 0])
         yield a + (b-a) * (s / (boundary*(1-s) + s))
         # The transverse derivative also depends on the first interior
@@ -1437,12 +1457,30 @@ def _rational_side_probes(edge, face, ev, bounds):
     # its interior maxima x=i/degree. Use the ends of the entire trim
     # since knot insertion preserves their weights. For other profiles
     # these are extra samples only.
-    def modes(a, b, wa, wb):
+    def modes(a, b, left, right):
+        xa, wa, da = left
+        xb, wb, db = right
         if wa == wb:
             return
-        r = wb**(1/degree) / wa**(1/degree)
-        for i in range(1, degree):
-            yield a + (b-a) * (i / (i + (degree-i)*r))
+
+        def sites(p):
+            r = wb**(1/p) / wa**(1/p)
+            for i in range(1, p):
+                yield a + (b-a) * (i / (i + (p-i)*r))
+
+        yield from sites(degree)
+        # Degree elevation preserves W. For W=(c+d*u)^q, W/W' is
+        # affine with slope 1/q. The two inward derivatives have
+        # opposite signs, so negate both terms in the change. For other
+        # weights this only suggests extra sites, never a bound.
+        if not (da < 0 < db or db < 0 < da):
+            return
+        change = -wb/db - wa/da
+        width = abs(float(xb-xa))
+        if width/degree < change < width:
+            q = round(width / change)
+            if 1 < q < degree:
+                yield from sites(q)
 
     if degree <= 1:
         return
@@ -1462,14 +1500,19 @@ def _rational_side_probes(edge, face, ev, bounds):
     cuts = cuts[(lo < interior[cuts-1]) & (interior[cuts-1] < hi)]
     if not len(cuts):
         return
-    a, wa = bounds[0], ends[0]
+
+    a, left = bounds[0], ends[0]
     for i in cuts[::-1] if backward else cuts:
-        fraction = (interior[i-1]-first[axis]) / (last[axis]-first[axis])
+        x = interior[i-1]
+        fraction = (x-first[axis]) / (last[axis]-first[axis])
         b = bounds[0] + (bounds[-1]-bounds[0]) * fraction
-        wb = float(w[i, 0] if blend is None else w[i] @ blend[0])
-        yield from modes(a, b, wa, wb)
-        a, wa = b, wb
-    yield from modes(a, bounds[-1], wa, ends[1])
+        # The shared weight can have a different derivative on each side.
+        shared = weight(i)
+        before = endpoint(x, shared, weight(i-1), t[i])
+        after = endpoint(x, shared, weight(i+1), t[i+degree+1])
+        yield from modes(a, b, left, after if backward else before)
+        a, left = b, before if backward else after
+    yield from modes(a, bounds[-1], left, ends[1])
 
 
 def _span_probes(sides, t):

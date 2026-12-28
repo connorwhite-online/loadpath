@@ -615,6 +615,64 @@ def test_opposite_rational_speeds_hide_a_break_between_knots():
         assert report["class"] == "none"
 
 
+def test_degree_elevation_keeps_rational_curvature_peaks_after_step():
+    import tempfile
+    from loadpath import step
+
+    # One quintic, or two joined at a fivefold knot with opposite
+    # progressions. B1^5 peaks at .2 and B2^5 at .4 on the first
+    # half, so both physical peaks lie at x=.2. Elevating the degree
+    # preserves the height and the jump 2h at y=0.
+    for pieces, degree, peak in [(1, 8, .8**4), (2, 7, 10*.4**2*.6**3)]:
+        n = 5*pieces
+        i, j = np.mgrid[:n+1, :3]
+        x, y = i/n, j/2
+        w = 2.**(i if pieces == 1 else np.minimum(i, n-i))
+        knots = [0.]*6 + [.5]*(n-5) + [1.]*6
+        for h in (.09, .07):
+            z = np.zeros_like(x)
+            flat = SU.Surface(np.stack((x, y-1, z), -1), 5, 2, uknots=knots, weights=w)
+            z[pieces, -1] = h/peak
+            bent = SU.Surface(np.stack((x, y, z), -1), 5, 2, uknots=knots, weights=w)
+            pair = []
+            for patch in (flat, bent):
+                g = patch.geom.Copy()
+                if pieces == 2:
+                    g.UReverse()
+                g.IncreaseDegree(degree, 2)
+                pair.append(SU.Surface.from_geom(g))
+            with tempfile.TemporaryDirectory() as tmp:
+                path = os.path.join(tmp, "elevated.step")
+                SU.write_step(_shell(pair), path, full_precision=True)
+                shell = step.read_step(path)
+            report = C.check(shell, target="A+", detail=True)
+            edge, = report["edges"]
+            assert edge["G1"] < 1e-10 and abs(edge["G2"] - 2*h) < 1e-12
+            assert edge["pointJump"] == [.2, 0., 0.]
+            assert (edge["stripeJump"] > 1) == (h == .09)
+            assert report["class"] == ("none" if h == .09 else "A+")
+
+
+def test_elevated_weight_derivative_at_a_cut_next_to_a_knot():
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace
+
+    # X = 8u/(1+7u) reaches .5 at the cut. Expanding B1^5(2X)
+    # gives coefficients 2i*(-1)^(i+1). The inward knot span at
+    # the cut is too short to difference the two clamped weights.
+    i, j = np.mgrid[:6, :3]
+    end = 1/9
+    faces = []
+    for a, b in ((0., .5), (.5, 1.)):
+        z = .235*2*i*(-1.)**(i+1+j) if a else np.zeros_like(i)
+        g = SU.Surface(np.stack((i/5, j-1, z), -1), 5, 2, weights=8.**i).geom
+        g.IncreaseDegree(7, 2)
+        s = SU.Surface.from_geom(g).insert_knots(u=[np.nextafter(end, 0.)])
+        faces.append(BRepBuilderAPI_MakeFace(s.geom, 0., end, a, b, 1e-7).Face())
+    edge, = C.check(_shell(faces), detail=True)["edges"]
+    assert abs(edge["G2"] - .47*.8**4) < 1e-12
+    assert edge["stripeJump"] > 1
+
+
 def test_rational_speed_on_a_partial_interior_join():
     import tempfile
     from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace
@@ -3312,6 +3370,8 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_rational_speed_cannot_hide_a_terminal_curvature_break,
          test_rational_speed_can_hide_an_interior_curvature_break,
          test_opposite_rational_speeds_hide_a_break_between_knots,
+         test_degree_elevation_keeps_rational_curvature_peaks_after_step,
+         test_elevated_weight_derivative_at_a_cut_next_to_a_knot,
          test_rational_speed_on_a_partial_interior_join,
          test_transverse_weights_can_hide_a_break_on_a_uniform_boundary,
          test_rational_interior_trim,

@@ -289,6 +289,35 @@ and 36. Default grading took 1,311 vs 1,369 ms. These are median CPU
 times over 24 and 12 alternating warm pairs respectively, with STEP
 already loaded.
 
+**Degree elevation.** Raising a rational quintic to degree seven
+preserves the surface, but the sites computed for seven can miss a
+quintic peak. Geometric weights give a denominator `W = (c+d u)^q`
+up to a constant factor. Degree elevation preserves this function.
+When `d` is nonzero, `W/W′` has slope `1/q`. Estimate `q` from its
+change across the retained interval and on each piece above. Use the
+derivative from inside each piece. At a trim, take the derivative
+before clamping shortens the knot span. If the nearest integer lies
+between one and the stored degree, also probe the inverse map for
+that degree. Keep every existing site. For general weights this adds
+samples without guaranteeing the maximum.
+
+On the six Carrera cells, use ratios of two from one end or from
+both ends to a fivefold midpoint knot. Raise the degree along the
+join from five to seven. Test both ends and signs, with and without
+extra knots. After STEP readback all 240 grades matched their
+quintic counterparts. The extra probes corrected 48 false A grades
+and retained 48 failures, 96 below-limit A grades and 48 smooth A+
+grades. The worst difference from 8,192 independent OpenCascade
+derivative samples per join fell from 0.03831 to 1.48e−7 stripes.
+On 800 analytic STEP joins, 16 false A+ grades became failures and
+all 400 below-limit controls retained A+.
+
+Against `a97d0e13`, default grading of the original six windows took
+42.6 vs 42.8 ms. With opposing weights and both degrees raised to
+seven on each knot cell, all 360 joins retained A+ at densities 12
+and 36. Default grading took 838 vs 863 ms. These are median CPU
+times over 24 and 12 alternating warm pairs with STEP already loaded.
+
 When both faces are splines, also apply the rule to the intervals
 formed by the **combined** knot crossings, using the largest degree
 across both faces. Work in the shared edge parameter, since UV
