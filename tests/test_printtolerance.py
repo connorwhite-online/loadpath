@@ -65,3 +65,12 @@ def test_off_by_default_nowhere_it_cannot_be_read():
     r, o = result(True, {"safetyFactor": 2.6})
     S._print_tolerance(r)
     assert o.report["printTolerance"]["checked"] is False and "printTolerance was not checked" in o.report["warnings"][0]
+
+
+def test_a_move_on_a_half_cell_distance_still_meshes():
+    """0.15 mm on a 0.30 mm grid put the level on the data values: the surface came back with a negative volume."""
+    box = trimesh.creation.box(extents=(20.0, 12.0, 8.0))
+    thin = pt.thinned_mesh(box, 0.15, pitch=0.30)
+    assert thin is not None and thin.is_watertight
+    want = (20 - 0.3) * (12 - 0.3) * (8 - 0.3)
+    assert abs(thin.volume - want) / want < 0.03

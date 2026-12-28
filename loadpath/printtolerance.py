@@ -15,8 +15,10 @@ cross-check and settling the delivered part had (crosscheck.crosscheck, crossche
 
 Assumptions: every surface moves in, the drawn interfaces' too (a bore's wall moves out), which bounds thinner members and
 is not a model of hole bias; the grid is 0.25 mm, or two moves where the move is under 0.125 mm, and the check is not run
-where that passes _MAX_CELLS cells. Checked on the printed hook (2026-12-28, evals/strengthfirst round 12): the original resampled to 1% of its
-safety factor at d = 0; five hook parts kept 0.93-0.96 of it at 0.15 mm per side and 0.83-0.88 at 0.30.
+where that passes _MAX_CELLS cells. Checked on the printed hook (2026-12-28, evals/strengthfirst rounds 12-13): five delivered hooks kept 0.94-1.00 of their
+safety factor at 0.15 mm per side. The reading moves 2.5-6% with element size and grid at a fixed geometry (the 32.28 g hook
+read 2.24-2.39 thinned, the 61.66 g one 2.47-2.58), so a retention within about 0.05 of another is not a difference. The layer
+bond governs the hook's safety factor, so a von Mises peak ratio between the two shapes is not this number.
 """
 from __future__ import annotations
 
@@ -66,10 +68,17 @@ def thinned_mesh(mesh, move: float, pitch: float | None = None):
     sdf = np.where(solid, inside, -outside)
     if sdf.max() <= move / pitch:
         return None
-    verts, faces, _, _ = marching_cubes(sdf, move / pitch, spacing=(1.0, 1.0, 1.0))
+    level = move / pitch
+    if abs(level % 1.0 - 0.5) < 0.08:
+        # the distances next to the surface are k + 0.5 cells: a level on them makes marching cubes return degenerate,
+        # flipped triangles (a 0.15 mm move on a 0.30 mm grid gave a negative volume and 10^5 bodies); the nudge is under 0.1 cell
+        level += 0.08
+    verts, faces, _, _ = marching_cubes(sdf, level, spacing=(1.0, 1.0, 1.0))
     verts = verts * pitch + origin + 0.5 * pitch
     out = trimesh.Trimesh(verts, faces, process=True)
     out.fix_normals()
+    if not (0.0 < out.volume < float(mesh.volume)) or len(out.split(only_watertight=False)) > 50:
+        return None   # a surface that did not mesh is not a reading
     return out
 
 
@@ -89,7 +98,7 @@ def check(study, outcome, contact_band: float | None) -> dict:
     base = {"accuracyMm": acc, "totalWidthMm": acc, "perSideMm": move, "source": source, "goal": goal}
     mesh = thinned_mesh(outcome.mesh, move)
     if mesh is None:
-        return {"checked": False, "reason": f"the {move:.2f} mm move is not resolved by a grid of {_MAX_CELLS:,} cells or fewer",
+        return {"checked": False, "reason": f"the {move:.2f} mm inward move did not mesh on a grid of {_MAX_CELLS:,} cells or fewer",
                 **base}
     from .crosscheck import crosscheck, settle
 
