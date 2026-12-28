@@ -360,3 +360,16 @@ At equal safety factor (all 36 strength-first trials and the 20 stiffness-first 
 strength first 29.6 g at SF 2.5 (residual 2.7 g, 9%; 29.8 g using only SF 2-3.2), stiffness first about 39 g (its own trials cluster
 at 38.0-39.3 g for SF 0.9-1.2 and 38.9-39.0 g at SF 3.1: the layout jumps, not a smooth curve, so a fit says 43 g and is not
 trusted). The bracket gain of 22-31% holds at equal safety factor, with strength-first's own scatter near 9%.
+
+## Round 5: strength first from the stiffness search's finished shape (committed 2026-12-28 before any run)
+
+`warmstart.py` replaces the constrained arm's compliance start design with a finished run's density field (mapped onto its
+grid by nearest cell centre); all else is the normal constrained pipeline. Question: is the stiffness search's 32 g hook
+(and 38.9 g bracket) a better shape that strength first fails to find, or a result strength first would destroy?
+- Bracket (search part 38.9 g, SF 3.09; default strength-first 29.3 g, element-size noise +-10%): strength first from
+  it ends at <= 32 g, i.e. the search shape is no better basin than the default start. Ending at >= 36 g would mean
+  that shape is a basin strength first does not leave (then the layout does matter on the bracket).
+- Hook (search part 32.4 g, SF 2.57, target 2.5): it is nearly feasible at the start, so strength first is predicted to
+  stay inside +-15% of it (27.5-37 g). Ending at >= 45 g means the strength-first loop and optimizer, not the start,
+  is what loses 20 g on the hook. Between 37 and 45 g: inconclusive.
+Order: bracket on the cloud box (one run), hook on the iMac (one run, detached, resumable).
