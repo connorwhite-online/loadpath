@@ -4218,6 +4218,27 @@ Sizing alone took 19.4 vs 19.6 ms, within timing noise (median CPU
 times from 24 alternating warm pairs on one logical CPU). All 163
 open body faces kept identical individual reports, excluding time.
 
+A long ridge can defeat the same calculation. Splitting both ways
+duplicates the unresolved peak along the ridge until the next set of
+children exceeds the memory budget. For full rectangles and knot-aligned
+cuts, retry from the retained spans with the best values already attained.
+Bisect each signed coordinate patch along the direction with the more
+negative second-derivative bound. This only chooses where to split. The
+corner and control hull bounds must still agree to the original tolerance.
+If the retry also runs out of space or depth, the kernel fallback remains.
+
+In the bicubic STEP test a 10 mm ridge used to pass at 0.9985 stripes
+until inserting a knot at its peak, which leaves the surface unchanged.
+Both representations now fail at 1.0018 stripes. For a separate test,
+extrude one section per Carrera window and raise or lower two pole rows
+over clustered knots. Six of the 12 diagonals differed from the independent
+OpenCascade search by more than 0.0000001 mm. The largest error fell from
+4.6793 mm to below 0.000000012 mm. Sizing those 12 faces took 880.0 vs
+52.5 ms against `ecb84a0c` (median CPU times over 24 alternating warm
+pairs). Grading the six unedited windows took 82.7 vs 77.1 ms at default
+density and 56.7 vs 56.3 ms at 36. All 24 joins retained identical
+reports at six densities. The 163 open body faces have no shared edges.
+
 For oblique cuts, a coordinate can reach its extreme along a trim edge
 or inside a partly retained knot span. On clamped C1 polynomial panels
 of degree 3–5 with straight UV edges spanning the unit square in both

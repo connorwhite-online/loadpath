@@ -152,6 +152,8 @@ The stripe scale is checked on a trimmed parabola and on an unevenly
 knotted bicubic with an interior peak between its knots.
 Small multi-span panels are checked on a short-span crown that changes
 a distant join's grade after STEP export and on reopened Carrera shells.
+Directional subdivision is checked on a full-width ridge before and
+after knot insertion and on a shallow transverse trough.
 Stripe directions from packed shape operators are checked against
 matrix products, a signed-zero limit and the reopened Carrera joins.
 A closed face's seam is checked on both pcurves, tested on a clamped
@@ -1487,6 +1489,21 @@ def _quarter_nets(e, nets):
     return kids.transpose(0, 1, 3, 2, 4).reshape(-1, a, b)
 
 
+def _bisect_nets(e, nets):
+    """Bisect each scalar patch in the direction of greater possible concavity."""
+    # The most negative second-derivative control bounds concavity.
+    # It only selects a direction. Both children still need the hull test.
+    u = e.p * (e.p-1) * np.diff(nets, n=2, axis=1).min(axis=(1, 2))
+    v = e.q * (e.q-1) * np.diff(nets, n=2, axis=2).min(axis=(1, 2))
+    along_u = u <= v
+    a, b = e.p+1, e.q+1
+    kids = np.empty((len(nets), 2, a, b))
+    kids[along_u] = (_HALVES[e.p] @ nets[along_u]).reshape(-1, 2, a, b)
+    both_v = nets[~along_u] @ _HALVES[e.q].T
+    kids[~along_u] = both_v.reshape(-1, a, 2, b).swapaxes(1, 2)
+    return kids.reshape(-1, a, b)
+
+
 def _rim_extrema(e, lines, second, tol):
     """Enclose all six extrema along straight UV edges, including across knots."""
     from .surfacing import _BASIS_CACHE_MAX_ENTRY
@@ -1685,20 +1702,24 @@ def _panel_extrema(face, tol, panel=None):
         nets = nets[:, cells]
     if lines is not None:
         return _polygon_extrema(panel or face, e, nets, lines, gap, tol)
-    nets = np.concatenate((-nets, nets))
-    best = nets[:, :, ::e.p, ::e.q].max(axis=(1, 2, 3))
-    axis, patch = np.where(nets.max(axis=(2, 3)) > best[:, None] + tol)
-    nets = nets[axis, patch]
-    for _ in range(np.finfo(float).nmant):
-        if not len(nets):
-            return best, e.origin, cells is not None
-        if 4 * nets.nbytes > _BASIS_CACHE_MAX_ENTRY:
-            break
-        kids = _quarter_nets(e, nets)
-        axis = axis.repeat(4)
-        np.maximum.at(best, axis, kids[:, ::e.p, ::e.q].max(axis=(1, 2)))
-        keep = kids.max(axis=(1, 2)) > best[axis] + tol
-        axis, nets = axis[keep], kids[keep]
+    roots = np.concatenate((-nets, nets))
+    best = roots[:, :, ::e.p, ::e.q].max(axis=(1, 2, 3))
+    # Quartering duplicates a long ridge on every round. If the children
+    # outgrow the budget, keep the attained bounds but restart from the
+    # original spans, bisecting across the ridge.
+    for split, branches in ((_quarter_nets, 4), (_bisect_nets, 2)):
+        axis, patch = np.where(roots.max(axis=(2, 3)) > best[:, None] + tol)
+        nets = roots[axis, patch]
+        for _ in range(np.finfo(float).nmant):
+            if not len(nets):
+                return best, e.origin, cells is not None
+            if branches * nets.nbytes > _BASIS_CACHE_MAX_ENTRY:
+                break
+            kids = split(e, nets)
+            axis = axis.repeat(branches)
+            np.maximum.at(best, axis, kids[:, ::e.p, ::e.q].max(axis=(1, 2)))
+            keep = kids.max(axis=(1, 2)) > best[axis] + tol
+            axis, nets = axis[keep], kids[keep]
     return None
 
 

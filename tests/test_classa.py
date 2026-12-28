@@ -888,13 +888,21 @@ def test_short_knot_spans_set_the_stripe_scale_at_a_distant_join():
     z[4, 1:3] = 20.
     knots = [0.]*4 + [.25, .251, .252, .253, .254] + [1.]*4
     crown = SU.Surface(np.stack((x, y, z), axis=-1), uknots=knots)
-    # At x=100 the sheet is flat. The continuation has curvature -k
-    # there. Omitting the crown puts this jump below one stripe.
+    # Same height along a full-width ridge. On the first span, with
+    # t = u/.008, the active basis peaks at t = 9/19 with value 225/361.
+    x, y = np.mgrid[0:100:6j, 0:50:4j]
+    z = np.zeros_like(x)
+    z[1, :] = 10 * 361/225
+    knots = [0.]*4 + [.008, .018] + [1.]*4
+    ridge = SU.Surface(np.stack((x, y, z), axis=-1), uknots=knots)
+    # At x=100 each sheet is flat. The continuation has curvature -k
+    # there. Omitting either peak puts this jump below one stripe.
     k = C.STRIPE_PITCH / 130.2
     end = _graph(lambda x, y: -k/2 * (x-100)**2, 100, 120, 0, 50)
     tol = Precision.Confusion_s()
     diagonal = np.linalg.norm(np.array([120., 50., 10. + 200*k]) + 2*tol)
-    for pair in ([crown, end], [end.insert_knots(u=[.5]), crown]):
+    for pair in ([crown, end], [end.insert_knots(u=[.5]), crown],
+                 [ridge, end], [ridge.insert_knots(u=[.008 * 9/19]), end]):
         with tempfile.TemporaryDirectory() as tmp:
             path = os.path.join(tmp, "crown.step")
             SU.write_step(_shell(pair), path, full_precision=True)
@@ -906,6 +914,22 @@ def test_short_knot_spans_set_the_stripe_scale_at_a_distant_join():
         assert edge["G1"] < 1e-10 and abs(edge["G2"] - k) < 1e-12
         assert abs(edge["stripeJump"] - k * diagonal / C.STRIPE_PITCH) < 1e-9
         assert report["class"] == "none" and report["counts"]["fail"]["kink"] == 1
+
+
+def test_nearly_level_ridge_still_needs_both_directions():
+    from OCP.Precision import Precision
+
+    # Even the nearest knot at x=.5 misses the trough by more than tol.
+    def f(x, y):
+        return 1e-5 * (x - .27)**2 + 1000 * (y - .37)**2
+
+    g = _graph(f, 0, 1, 0, 1).geom
+    g.IncreaseDegree(4, 5)
+    face = SU.Surface.from_geom(g).insert_knots(u=[.5]).face()
+    tol = Precision.Confusion_s()
+    bounds, origin, _ = C._panel_extrema(face, tol)
+    assert abs(origin[2] - bounds[2]) < tol
+    assert abs(origin[2] + bounds[5] - f(1, 1)) < tol
 
 
 def test_discarded_corner_cannot_change_stripe_scale_on_a_mixed_shell():
@@ -2648,6 +2672,7 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_knot_trim_bounds_include_retained_interior_peaks_only, test_knot_trim_excludes_a_hole_but_defers_a_bowed_rim,
          test_stripe_scale_uses_the_trimmed_panel, test_panel_box_resolves_interior_extrema_and_defers_trims,
          test_short_knot_spans_set_the_stripe_scale_at_a_distant_join,
+         test_nearly_level_ridge_still_needs_both_directions,
          test_refined_shell_size_includes_extrema_in_both_local_frames,
          test_shell_grade_reads_each_spline_once_and_resamples_the_combs,
          test_bezier_extraction_captures_degree_five_terms_in_short_spans,
