@@ -501,3 +501,18 @@ Correction: the "voxel read overstates stress, 18-28x the limit, 2-10x hand stre
 geometry. It is not evidence of a stair-step or averaging artefact. What the optimizer reports is the stress of a thinner, broken version of the hook:
 a robustness margin (the erode offset) that the search's delivered part, judged by the tet check on the real shape, does not carry.
 Open: whether that offset (set by filter radius 3.9 mm and eta_e) is a physical tolerance for this process; whether the real runs' xe is also cut into pieces (not counted).
+
+## Round 10 preregistration: where does the erosion offset come from, and does the real run's design break? (2026-12-28, before running)
+
+Code read (this thread, before running): `constrained.py` reads stress, stiffness and buckling on xe = project(filtered x, beta, eta + erode), erode = 0.15 (`simp.Options.erode`),
+so eta_e = 0.65; the cone filter radius is 3.9 mm on the hook. The offset in mm is therefore set by (erode, filter radius), not by a process number; no
+dimensional-tolerance constant for a process was found by grep (to be confirmed on the iMac checkout).
+Read-only checks, hook, then bracket and upper arm:
+1. Offset in mm: for the delivered/blueprint design (xp > 0.5) against xe > 0.5, the boundary distance (cells lost / boundary area, and the distance transform).
+   Compare with the printer tolerance in the repo or, if none, with the kerf/accuracy the material and process cards state. Match = within a factor 1.5.
+   Prediction: the offset is 0.5-0.9 mm per side (about 0.15 x filter radius x 1.5) and no process number in the repo is that large (FDM tolerance 0.2-0.4 mm).
+2. Components of xe > 0.5 (with preserved cells) at iteration 1 of the real warm run (filter 3.9, field printed-hook-18p1.field.npz, beta 4) and at the first trial's last
+   iteration. Prediction: > 1 component at iteration 1 for the hook; 1 for the bracket.
+3. Same for the upper arm (peak xe pieces, offset in mm) using a finished run on the iMac.
+Decision: offset is process-based if within 1.5x of a stated tolerance; otherwise it is filter-radius-driven and the experiment (round 11, predictions then) follows.
+No optimizer change.
