@@ -4527,6 +4527,7 @@ def test_stripe_metrics_cache_fixed_interior_tiles_without_resampling():
         grid = stripefield.InspectionGrid(s, **opts)
         with patch.object(ff._Exact, "tensor", side_effect=AssertionError):
             assert [grid.metrics(field) for field in fields] == expected
+            assert grid.sweep(iter(fields)) == expected
             # The two identical lights and subsequent calls own their UV lists.
             first, _, last = grid.metrics(fields[0])
             first["fieldPeakUV"][0] = -1.
@@ -4534,6 +4535,7 @@ def test_stripe_metrics_cache_fixed_interior_tiles_without_resampling():
             assert grid.metrics(fields[0]) == expected[0]
     s.poles[:] = 0.
     assert grid.metrics(fields[1]) == expected[1]
+    assert grid.sweep(fields) == expected
     for key in ("inset_factor", "span_samples"):
         for bad in (0, -1, 1.5, True, np.bool_(True)):
             with np.testing.assert_raises_regex(ValueError, key):
@@ -4554,10 +4556,44 @@ def test_stripe_metrics_reuse_grid_with_folded_sites_and_per_light_masks():
     assert rows == [stripefield.metrics(s, angle=a, **opts) for a in (0., 90., 0., 90.)]
     assert rows[0]["excludedArea"] != rows[1]["excludedArea"]
     assert grid.metrics(stripefield.Field(angles=[90.])) == [rows[1]]
+    assert grid.sweep([stripefield.Field(angles=[a]) for a in (0., 90.)]) == [[rows[0]], [rows[1]]]
     for bad in (dict(n=1), dict(boundary_factor=2), dict(boundary_span_samples=1),
                 dict(boundary=True, boundary_factor=True), dict(boundary=True, boundary_span_samples=0)):
         with np.testing.assert_raises(ValueError):
             stripefield.InspectionGrid(s, **bad)
+
+
+def test_stripe_metrics_sweep_replays_only_singular_lights_in_their_own_views():
+    from unittest.mock import patch
+    from loadpath import stripefield, surfacing
+
+    # The two 0° strips lose the central U line on the parabola. The
+    # oblique view has no mask. Reusing a Field must still give fresh UVs.
+    x, y = np.mgrid[0.:1.:3j, 0.:1.:3j]
+    s = surfacing.Surface(np.stack((x, y, x == 1.), axis=2), 2, 2)
+    grid = stripefield.InspectionGrid(s, n=5, boundary=True, boundary_factor=2)
+    tilted = stripefield.Field(angles=[35.], view=[1., -1., 3.])
+    top = stripefield.Field(angles=[0., 90., 0.])
+    fields = [tilted, top, tilted]
+    expected = [grid.metrics(f) for f in fields]
+    assert expected[1][0]["excludedArea"] > 0.
+    assert expected[1][1]["excludedArea"] == 0.
+    with (patch.object(tilted, "_per_light", wraps=tilted._per_light) as plain,
+          patch.object(top, "_per_light", wraps=top._per_light) as replay):
+        results = grid.sweep(fields)
+        assert results == expected
+        if stripefield._residual_kernel() is not None:
+            plain.assert_not_called()
+            # Both the centre and perimeter contain u = 1/2.
+            assert [c.kwargs["lights"] for c in replay.call_args_list] == [[0], [2]]*2
+    results[0][0]["boundaryPeakUV"][0] = -1.
+    results[1][0]["fieldPeakUV"][0] = -1.
+    assert results[2] == expected[0] and results[1][2] == expected[1][0]
+    with patch.object(stripefield, "_residual_kernel", side_effect=AssertionError):
+        assert grid.sweep([]) == []
+        assert grid.sweep([tilted]) == expected[:1]
+        with np.errstate(under="raise"):
+            assert grid.sweep(fields) == expected
 
 
 def test_stripe_metrics_project_light_blocks_like_separate_rays():
@@ -7647,6 +7683,7 @@ if __name__ == "__main__":
               test_stripe_metrics_share_samples_but_exclude_singularities_per_light,
               test_stripe_metrics_reuse_fixed_frames_across_views_and_surface_edits,
               test_stripe_metrics_reuse_grid_with_folded_sites_and_per_light_masks,
+              test_stripe_metrics_sweep_replays_only_singular_lights_in_their_own_views,
               test_stripe_metrics_project_light_blocks_like_separate_rays,
               test_stripe_metrics_batch_one_site_across_lights,
               test_stripe_metrics_keep_ties_and_masks_across_light_blocks,

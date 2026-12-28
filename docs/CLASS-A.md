@@ -4863,6 +4863,34 @@ A separate OpenCascade check with 129 × 129 centres, inset factor 8
 and 24 samples per span found 173.01 µrad/mm². Even a fine grid can
 miss a higher peak.
 
+For a sequence of views, `grid.sweep(fields)` returns one list of
+reports per field, preserving both camera and light order.
+
+```python
+import math
+
+grid = stripefield.InspectionGrid(surface, n=65, boundary=True, boundary_factor=4,
+                                  inset_factor=4, span_samples=12)
+fields = [stripefield.Field(angles=[35.], view=(math.sin(t), 0., math.cos(t)))
+          for t in map(math.radians, range(-24, 25, 4))]
+reports = grid.sweep(fields)
+```
+
+With one to three lights per view, Numba can reuse the same packed
+curvatures and reduction buffers for all views of one tile. The first
+sweep may need to compile the kernel. Use `grid.metrics(field)` for a
+single view. If any field has four or more lights, the sweep keeps
+the usual per-view light batching.
+
+On six reopened Carrera panels the example above took 0.933 ms per
+face and view against 3.632 ms for separate calls on `2990b758`.
+These are warm CPU medians including one grid build per sweep, with
+14 alternating pairs per face on one logical CPU. With the grid
+already built, time fell from 3.135 to 0.399 ms. With the three lights
+above and setup included, it fell from 1.605 to 1.376 ms. All 1,944
+reports across seven sampling and lighting configurations matched
+the separate calls exactly.
+
 For a peak near an edge, increase the perimeter density independently.
 
 ```python

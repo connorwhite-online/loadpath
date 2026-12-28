@@ -11,7 +11,9 @@ a translated parabola with a singular light direction, a rational
 periodic spline, a skew parabolic corner and six reopened Carrera scans.
 Checked fixed inspection grids, including inset lines and knot spans,
 against fresh sampling across changing views on six reopened Carrera
-faces, a folded chart and a rational patch.
+faces, a folded chart and a rational patch. Compared batched views with
+separate one-light and multi-light calls on these surfaces, including
+singular directions and tied peaks.
 Compared compiled peak locations and area statistics with NumPy on
 these scans and on rational spline patches. Checked perimeter refinement
 on a stationary cubic and local interior refinement on a modulated cubic.
@@ -75,6 +77,7 @@ Checked selective NumPy replay against separate lights on a parabolic
 mirror and oblique sweeps with a singular reflection on each Carrera panel.
 """
 from functools import lru_cache
+from itertools import repeat
 
 import numpy as np
 
@@ -176,16 +179,19 @@ def _phase(view, across, terms=None):
     return np.stack(g).T, np.stack(h).T, m[:, None]
 
 
+# Four lights amortized block setup on the Carrera sweeps.
+_MIN_BLOCK_LIGHTS = 4
+
+
 def _strip_blocks(n, e, f, axes):
     """Return batches of three projected columns per light, or None for separate products."""
-    # Four lights amortized block setup on the Carrera sweeps.
-    if len(axes) < 4:
+    if len(axes) < _MIN_BLOCK_LIGHTS:
         return None
     from .surfacing import _probe_block_size, _probe_blocks
     # Budget two copies of the 16 frame and gradient components
     # per light to leave room for packed columns and projections.
     block = _probe_block_size(2 * 16 * n.itemsize * len(n))
-    if block < 4:
+    if block < _MIN_BLOCK_LIGHTS:
         return None
 
     def project(part):
@@ -427,19 +433,34 @@ def _block_metrics(t, b, eye, blocks, count, area):
     return indices, peaks, sums, retry
 
 
-def _area_metrics(evaluate, t, b, eye, strips, area, mass, centres, count, select):
-    """Reduce each light's three contiguous area products in one NumPy call."""
-    values = np.empty((4, len(t)))
-    sums = np.zeros((count, 3))
-    peaks = np.zeros(count)
-    indices = np.zeros(count, dtype=np.intp)
-    selected = [None]*count if select is not None else None
+def _area_mass(area, count):
+    if not (type(area) is np.ndarray and area.dtype == np.float64
+            and area.flags.aligned and area.shape == (count,) and np.isfinite(area).all()):
+        return None
+    with np.errstate(over="ignore"):
+        mass = area.sum()
+    return mass if mass > 0 and np.isfinite(mass) else None
+
+
+def _ray_metrics(evaluate, t, b, eyes, strips, count, *, area, mass, centres, uv, select=None):
+    """Share the reduction workspace across successive view and strip pairs."""
+    values = np.empty((1 if area is None else 4, len(t)))
+    if area is not None:
+        sums = np.zeros((count, 3))
+        peaks = np.zeros(count)
+        indices = np.zeros(count, dtype=np.intp)
+        selected = [None]*count if select is not None else None
+    else:
+        rows = [None]*count
     retry = []
-    # Consume each view before projecting the next block. Keeping the
-    # last strip in a loop variable would pin all three projection arrays.
+    # Consume the strip before projecting the next block. A local
+    # reference to the last strip would pin all three projection arrays.
     for j in range(count):
-        if not evaluate(t, b, eye, next(strips), None, values, area):
+        if not evaluate(t, b, next(eyes), next(strips), None, values, area):
             retry.append(j)
+            continue
+        if area is None:
+            rows[j] = _peak_summary(uv, values[0]) if select is None else select(values[0])
             continue
         i = values[0].argmax()
         indices[j], peaks[j] = i, values[0, i]
@@ -447,9 +468,10 @@ def _area_metrics(evaluate, t, b, eye, strips, area, mass, centres, count, selec
         if select is not None:
             selected[j] = select(values[0])
 
-    rows = _area_rows(sums, mass, peaks, indices, centres)
-    if select is not None:
-        rows = list(zip(rows, selected))
+    if area is not None:
+        rows = _area_rows(sums, mass, peaks, indices, centres)
+        if select is not None:
+            rows = list(zip(rows, selected))
     return rows, retry
 
 
@@ -673,16 +695,16 @@ class Field:
                 row[:3] += change
             rows *= weights[:, None, None]
 
+    def _numpy_rows(self, t, frame, lights, area, centres, uv, select=None):
+        if uv is not None:
+            return self._per_light(t, frame, lambda g, h, m: _sample_peak(uv, h, m, select), lights=lights)
+        return self._per_light(t, frame, lambda g, h, m: _metrics(area, g, h, m, centres, select), lights=lights)
+
     def _inspect(self, t, frame, *, area=None, centres=None, uv=None, lights=slice(None), select=None):
         def numpy_rows(selected=lights):
-            if uv is not None:
-                return self._per_light(t, frame, lambda g, h, m: _sample_peak(uv, h, m, select),
-                                       lights=selected)
-            return self._per_light(t, frame, lambda g, h, m: _metrics(area, g, h, m, centres, select),
-                                   lights=selected)
+            return self._numpy_rows(t, frame, selected, area, centres, uv, select)
 
-        if (type(self) is not Field or len(self.across) == 1
-                or (area is not None and not np.isfinite(area).all())):
+        if type(self) is not Field or len(self.across) == 1:
             return numpy_rows()
         if len(t) < 2:
             if not len(t) or uv is None or select is not None or not self._packed_frame(1, *frame, t):
@@ -701,14 +723,9 @@ class Field:
         # Centre lights share the denominator unless a phase is masked.
         # Row zero holds unweighted squared norms for the first maximum.
         # Keep the three area products contiguous for NumPy's pairwise sums.
-        if uv is None:
-            if not (type(area) is np.ndarray and area.dtype == np.float64
-                    and area.flags.aligned and area.shape == (len(t),)):
-                return numpy_rows()
-            with np.errstate(over="ignore"):
-                mass = area.sum()
-            if not (mass > 0 and np.isfinite(mass)):
-                return numpy_rows()
+        mass = _area_mass(area, len(t)) if uv is None else None
+        if uv is None and mass is None:
+            return numpy_rows()
         n, e, f, b = frame
         # Pack each component once for the whole sweep. Leave the ray
         # products in their original layout to preserve rounding.
@@ -723,24 +740,10 @@ class Field:
                 rows = _area_rows(sums, mass, peaks, indices, centres)
             else:
                 rows = list(zip(np.sqrt(peaks).tolist(), uv[indices].tolist(), [len(uv)]*len(axes)))
-        elif uv is None:
-            rows, retry = _area_metrics(evaluate, t, b, eye, _strip_projections(n, e, f, axes),
-                                        area, mass, centres, len(axes), select)
         else:
-            values = np.empty((1, len(t)))
-            rows = []
-            retry = []
-            for strip in _strip_projections(n, e, f, axes):
-                valid = evaluate(t, b, eye, strip, None, values, None)
-                del strip
-                if not valid:
-                    retry.append(len(rows))
-                    rows.append(None)
-                elif select is not None:
-                    rows.append(select(values[0]))
-                else:
-                    i = values[0].argmax()
-                    rows.append((float(np.sqrt(values[0, i])), uv[i].tolist(), len(uv)))
+            strips = _strip_projections(n, e, f, axes)
+            rows, retry = _ray_metrics(evaluate, t, b, repeat(eye), strips, len(axes),
+                                       area=area, mass=mass, centres=centres, uv=uv, select=select)
         if retry:
             # Replay masked phases and possible overflows on one shared
             # NumPy frame, keeping the original order of the lights.
@@ -959,9 +962,7 @@ class Field:
 
     def _grid_peaks(self, rows, tiles):
         for t, frame, uv in tiles:
-            for row, (peak, point, _) in zip(rows, self._inspect(t, frame, uv=uv)):
-                if peak is not None and peak > row["fieldPeak"]:
-                    row.update(fieldPeak=peak, fieldPeakUV=point)
+            _update_peaks(rows, self._inspect(t, frame, uv=uv))
             # Release streamed tiles before building the next set of jets.
             del t, frame, uv
 
@@ -1277,6 +1278,50 @@ class _GridSampler:
         return axes, sides, corners, (t, frame, sites, select)
 
 
+def _update_peaks(rows, peaks):
+    for row, (peak, point, _) in zip(rows, peaks):
+        if peak is not None and peak > row["fieldPeak"]:
+            row.update(fieldPeak=peak, fieldPeakUV=point)
+
+
+def _view_metrics(fields, count, t, frame, *, area=None, centres=None, uv=None):
+    """Inspect one fixed tile across camera positions, in field then light order."""
+    def separate():
+        return [row for field in fields
+                for row in field._inspect(t, frame, area=area, centres=centres, uv=uv)]
+
+    if len(t) < 2:
+        return separate()
+    mass = _area_mass(area, len(t)) if uv is None else None
+    if uv is None and mass is None:
+        return separate()
+    for field in fields:
+        evaluate = field._packed_kernel(t, frame)
+        if evaluate is None:
+            return separate()
+
+    n, e, f, b = frame
+
+    def project(axis):
+        # Preserve individual dot products near singular or tied sites.
+        return n @ axis, e @ axis, f @ axis
+
+    def eyes():
+        for field in fields:
+            yield from repeat(project(field.view), len(field.across))
+
+    strips = (project(axis) for field in fields for axis in field.across)
+    rows, retry = _ray_metrics(evaluate, np.asfortranarray(t), np.asfortranarray(b),
+                               eyes(), strips, count, area=area, mass=mass, centres=centres, uv=uv)
+    if retry:
+        # Replay only the affected view and light, including duplicates.
+        owners = [(field, i) for field in fields for i in range(len(field.across))]
+        for j in retry:
+            field, i = owners[j]
+            rows[j], = field._numpy_rows(t, frame, [i], area, centres, uv)
+    return rows
+
+
 class InspectionGrid:
     """Snapshot fixed probe frames for repeated zebra inspections.
 
@@ -1285,7 +1330,8 @@ class InspectionGrid:
     without changing the centre quadrature. Store frames for all these
     sites and any requested perimeter. Rebuild after editing the surface
     or changing the sampling. Use Field.metrics directly for one-off
-    checks and light-dependent peak refinement.
+    checks and light-dependent peak refinement. Use sweep to inspect
+    a sequence of camera positions together.
     """
 
     def __init__(self, surface, n=65, *, boundary=False, boundary_factor=1, boundary_span_samples=None,
@@ -1314,6 +1360,38 @@ class InspectionGrid:
         if self._rim is not None:
             field._boundary(rows, *self._rim)
         return rows
+
+    def sweep(self, fields):
+        """Return one metrics list per Field, in input order.
+
+        For several views with few lights, share the packed curvature
+        and reduction buffers one tile at a time. This can use Numba
+        even with one light per view. A single view or a sweep with
+        wide light sets keeps the usual per-view light batching.
+        """
+        fields = list(fields)
+        if len(fields) < 2 or any(type(field) is not Field or len(field.across) >= _MIN_BLOCK_LIGHTS
+                                  for field in fields):
+            return [self.metrics(field) for field in fields]
+
+        count = sum(len(field.across) for field in fields)
+        t, area, frame, centres = self._centres
+        rows = _view_metrics(fields, count, t, frame, area=area, centres=centres)
+        for t, frame, uv in self._interior:
+            _update_peaks(rows, _view_metrics(fields, count, t, frame, uv=uv))
+        if self._rim is not None:
+            t, frame, uv, _ = self._rim
+            peaks = _view_metrics(fields, count, t, frame, uv=uv)
+            for row, (peak, point, samples) in zip(rows, peaks):
+                row.update(boundaryPeak=peak, boundaryPeakUV=point, boundarySamples=samples)
+
+        result = []
+        start = 0
+        for field in fields:
+            stop = start + len(field.across)
+            result.append(rows[start:stop])
+            start = stop
+        return result
 
 
 def _boundary_windows(grid, centres, factor):
