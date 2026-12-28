@@ -62,21 +62,20 @@ def cage_to_step(cage, path, tolerance=0.02, progress=None, layout="auto", grade
     `layout="cage"`: one STEP face per cage quad (the patch layout IS the cage's, so
     a designer's loops are the surface's lines). Away from extraordinary vertices a
     patch is the limit surface itself, bicubic, and neighbours meet G2 (to rounding);
-    a quad at an extraordinary vertex is a degree-7 patch fitted to the limit points
-    and tangent planes (G1 to the angle reported). Creased cage edges stay sharp
+    quads around an isolated smooth extraordinary vertex get one G2 cap each
+    when the blend fits within a third of the tolerance and the sampled tangent
+    projection does not fold. Other star quads keep the degree-7 fit to limit
+    points and tangent planes. `cappedPatches` counts the capped subset of
+    `starPatches`. Creased cage edges stay sharp
     (a patch never spans one). The report adds `deviation` (largest distance of any
     patch from the Catmull-Clark limit surface at its samples, mm, split regular /
     irregular), `edgeAngleDeg` (normal angle across shared edges: max, p99) and the
     patch counts. `"auto"` (default) tries the longer fitted rectangles with G2 star
     caps first (fewer, larger faces along the cage's own lines; G2 at star points too)
     and falls back to the cage's quads. A cage with fading creases (finite `sharp.levels`) is first subdivided until they have run out (`subdividedForFadingCreases` steps, 4x the faces a step; the surface is the same). `grade=True` adds `classA`: loadpath's class-A
-    grade of the written STEP (pass, class, worst value per metric). Measured on a
-    rounded cube cage (8 valence-3 corners, 384 quads): layout "cage" has G2 across
-    the regular patches (deviation 4e-14), the star patches are G1 only (deviation
-    0.001 mm, edge angle 0.0035 deg) and the grade's stripe kink there is 2.4 deg
-    (limit 1), so it does not pass class A at the star points; "auto" caps them G2."""
+    grade of the written STEP (pass, class, worst value per metric)."""
     cage, nref = _settle_soft_creases(cage)
-    rep = _cage_layout(cage, path, progress) if layout == "cage" else _auto_layout(cage, path, tolerance, progress)
+    rep = _cage_layout(cage, path, tolerance, progress) if layout == "cage" else _auto_layout(cage, path, tolerance, progress)
     if nref:
         rep["subdividedForFadingCreases"] = nref
     if grade:
@@ -153,18 +152,20 @@ def trimesh_distance(m, X):
     return np.abs(trimesh.proximity.closest_point(m, X)[1])
 
 
-def _cage_layout(cage, path, progress=None):
+def _cage_layout(cage, path, tolerance, progress=None):
     import os
 
     from OCP.BRepCheck import BRepCheck_Analyzer
 
     from .step import _volume, write_step
+    from .subdg2 import cage_caps
     t0 = time.time()
     Hp = Hierarchy(Cage(cage.V, cage.Q, sharp=cage.sharp), subd.LEVEL + 1)
     C = cage.V
-    bs, lay = subd.patches(Hp, C, 3, irregular=7, refine=0)
-    q = subd.patch_quality(Hp, C, bs, lay)
-    b = [("bezier", x) for x in bs]                           # not merged: one face per cage quad (the cage's loops stay the surface's lines)
+    caps = cage_caps(Hp, C, tolerance)
+    bs, lay = subd.patches(Hp, C, 3, irregular=7, refine=0, caps=caps)
+    q = subd.patch_quality(Hp, C, bs, lay, caps=caps)
+    b = [("cap" if q in caps else "bezier", x) for x, (q, *_) in zip(bs, lay)]
     shape, free = subd.to_brep(b)
     valid = bool(BRepCheck_Analyzer(shape).IsValid())
     wrote = write_step(shape, path, verify=valid, decimals=None)
@@ -174,6 +175,7 @@ def _cage_layout(cage, path, progress=None):
             "volume": round(float(_volume(shape)), 3), "creases": int(cage.crease.sum()),
             "deviation": q["patchToLimit"], "edgeAngleDeg": q["edgeAngle"],
             "regularPatches": int(q["patches"] - q["cornerPatches"]), "starPatches": int(q["cornerPatches"]),
+            "cappedPatches": len(caps),
             "seconds": round(time.time() - t0, 1)}
 
 

@@ -41,14 +41,46 @@ def test_creased_cage_to_step():
 
 def test_cage_layout_is_one_patch_per_quad_with_a_deviation_report():
     cage = cube_cage(False, 2)                                      # a rounded cube: 8 valence-3 corners
-    rep = G.cage_to_step(cage, TMP / "rounded.step", layout="cage")
+    rep = G.cage_to_step(cage, TMP / "rounded.step", layout="cage", grade=True)
+    assert rep["cappedPatches"] == rep["starPatches"] == 24
+    assert rep["classA"]["pass"] and rep["classA"]["worst"]["kink"] < 1.0
     assert rep["valid"] and rep["freeEdges"] == 0
     assert rep["stepFaces"] == len(cage.Q) == rep["cageFaces"]
     assert rep["deviation"]["regularMax"] < 1e-6                    # regular patches are the limit surface itself
     assert rep["deviation"]["max"] < 0.05 and rep["starPatches"] > 0
     assert rep["edgeAngleDeg"]["p99"] < 0.5                         # G1 or better across every shared edge
     sharp = G.cage_to_step(cube_cage(True, 2), TMP / "sharp.step", layout="cage")
+    assert sharp["cappedPatches"] == 0
     assert sharp["valid"] and sharp["volume"] == pytest.approx(64000, rel=1e-3) and sharp["creases"] > 0
+
+
+def test_whole_face_caps_follow_rotated_quads_and_stop_blending_on_the_outer_rings():
+    from loadpath import subd, subdg2
+
+    c = cube_cage(False, 1)
+    c = Cage(c.V, [np.roll(q, i % 4) for i, q in enumerate(c.Q)])
+    H = Hierarchy(c, subd.LEVEL + 1)
+    caps = subdg2.cage_caps(H, c.V, 0.02)
+    assert len(caps) == len(c.Q) and len({r for r, _ in caps.values()}) == 4
+    X = H.limit()
+    t = np.linspace(0, 1, H.G.shape[1])
+    u, v = np.meshgrid(t, t, indexing="ij")
+    outer = np.maximum(u, v) >= subdg2.size(*subdg2.DEFAULT)
+    for q, (r, P) in caps.items():
+        exact = X[np.rot90(H.G[q], r)[outer]]
+        assert np.max(np.abs(subdg2.evaluate(P, u[outer], v[outer]) - exact)) < 1e-9
+
+    # A tighter budget needs one more subdivision locally. If even
+    # that blend is too large, keep the original fitted patches.
+    fine = subdg2.cage_caps(H, c.V, 0.0005)
+    assert fine.keys() == caps.keys()
+    assert all(subdg2.rings(P) == subdg2.rings(caps[q][1]) + 1 for q, (_, P) in fine.items())
+    assert not subdg2.cage_caps(H, c.V, 0.00002)
+
+    # Here every star touches others across outer edges. A dart blocks
+    # its own stars and the fitted boundary curves must propagate.
+    dart = Cage(c.V, c.Q, sharp=c.E[:1])
+    assert not subdg2.cage_caps(Hierarchy(dart, subd.LEVEL + 1), dart.V, 0.02)
 
 
 def test_loop_follows_a_curve_and_stays_quads():

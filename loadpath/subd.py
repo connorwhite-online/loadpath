@@ -2075,7 +2075,7 @@ def cells(H, refine=REFINE):
     return out
 
 
-def patches(H, C, degree=3, irregular=IRREGULAR_DEGREE, tangent=TANGENT, refine=REFINE):
+def patches(H, C, degree=3, irregular=IRREGULAR_DEGREE, tangent=TANGENT, refine=REFINE, *, caps=None):
     """Bezier patches over the cage, a list of (d+1, d+1, 3) control point
     arrays (u along a face's corner 0 -> 1, v along 0 -> 3), and their
     layout (`cells`).
@@ -2088,14 +2088,18 @@ def patches(H, C, degree=3, irregular=IRREGULAR_DEGREE, tangent=TANGENT, refine=
     fitted to the exact limit points on it *and* to the exact limit tangent
     planes, so the patches round an extraordinary vertex share their edge
     curves exactly and lean on the same tangent plane: G1 to within the
-    angle `patch_quality` reports."""
+    angle `patch_quality` reports. With refine=0, `caps` may supply
+    whole-face B-spline poles for star quads (`subdg2.cage_caps`).
+    These take the place of the corresponding Bezier nets."""
     cage = H.cage
     G = H.G
     m, s1, _ = G.shape
     s = s1 - 1
     XG = (H.M @ C)[G]
     lay = cells(H, refine)
-    NG = grid_normals(H, C) if any(c[4] for c in lay) else None
+    if caps and refine:
+        raise ValueError("whole-face caps require refine=0")
+    NG = grid_normals(H, C) if any(c[4] and not (caps and c[0] in caps) for c in lay) else None
     if NG is not None and cage.crease.any():
         # beside a crease each face leans on its own side's tangent plane
         # (the two-sided mean there is neither side's: a patch held to it
@@ -2163,6 +2167,9 @@ def patches(H, C, degree=3, irregular=IRREGULAR_DEGREE, tangent=TANGENT, refine=
 
     out = []
     for q, i0, j0, h, irr in lay:
+        if caps and q in caps:
+            out.append(caps[q][1])
+            continue
         d = irregular if irr else degree
         t = np.arange(h + 1) / h
         b = np.zeros((d + 1, d + 1, 3))
@@ -2228,26 +2235,36 @@ def _patch_normals(b, u, v):
     return n / np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-300)
 
 
-def patch_quality(H, C, bs, lay):
+def patch_quality(H, C, bs, lay, *, caps=None):
     """How far each patch is from the limit surface it stands for (mm, at
     the limit samples), and the angle between neighbouring patches'
     normals along every shared edge piece (degrees; 0 to rounding between
-    exact bicubics)."""
+    exact bicubics). For whole-face caps, measure the actual B-spline
+    against its grid turned to put the star at (0, 0)."""
+    from . import subdg2
     G = H.G
-    XG = (H.M @ C)[G]
+    X = H.M @ C
     err = []
     side = {}
     worst = []
     for b, (q, i0, j0, h, irr) in zip(bs, lay):
         t = np.arange(h + 1) / h
-        gap = _patch_eval(b, t, t) - XG[q, i0:i0 + h + 1, j0:j0 + h + 1]
+        grid = G[q]
+        if caps and q in caps:
+            grid = np.rot90(grid, caps[q][0])
+            points = subdg2.evaluate(b, np.repeat(t, h + 1), np.tile(t, h + 1)).reshape(h + 1, h + 1, 3)
+            normals = subdg2.normals
+        else:
+            points = _patch_eval(b, t, t)
+            normals = _patch_normals
+        gap = points - X[grid[i0:i0 + h + 1, j0:j0 + h + 1]]
         err.append((irr, float(np.linalg.norm(gap, axis=2).max())))
         r = np.arange(h + 1)
         sides = [(i0 + r, np.full(h + 1, j0), t, 0 * t), (np.full(h + 1, i0 + h), j0 + r, 1 + 0 * t, t),
                  (i0 + h - r, np.full(h + 1, j0 + h), 1 - t, 1 + 0 * t), (np.full(h + 1, i0), j0 + h - r, 0 * t, 1 - t)]
         for ii, jj, u, v in sides:
-            n = _patch_normals(b, u, v)
-            for vid, nn in zip(G[q, ii, jj][1:-1], n[1:-1]):
+            n = normals(b, u, v)
+            for vid, nn in zip(grid[ii, jj][1:-1], n[1:-1]):
                 key = int(vid)
                 if key in side:
                     worst.append(np.degrees(np.arccos(np.clip(nn @ side[key], -1, 1))))
@@ -2256,8 +2273,9 @@ def patch_quality(H, C, bs, lay):
     e = np.array([x[1] for x in err])
     irr = np.array([x[0] for x in err])
     w = np.array(worst) if worst else np.zeros(1)
-    return {"patchToLimit": {"max": round(float(e.max()), 5),
-                             "irregularMax": round(float(e[irr].max()), 5) if irr.any() else 0.0,
+    digits = 9 if caps else 5  # a cap can move by less than 0.00001 mm
+    return {"patchToLimit": {"max": round(float(e.max()), digits),
+                             "irregularMax": round(float(e[irr].max()), digits) if irr.any() else 0.0,
                              "regularMax": float(e[~irr].max()) if (~irr).any() else 0.0},
             "edgeAngle": {"max": round(float(w.max()), 4), "p99": round(float(np.percentile(w, 99)), 4)},
             "patches": len(bs), "cornerPatches": int(irr.sum())}

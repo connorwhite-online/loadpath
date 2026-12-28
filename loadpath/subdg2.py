@@ -108,6 +108,11 @@ tests/test_subdg2.py), and the fitted cages of an arm link (two) and a
 holed pebble with 3- to 9-valent points (docs/SURFACE.md). Not checked:
 a part with creases beside its star points beyond the small cages of
 tests/test_subd.py.
+
+For cage-layout STEP, an isolated smooth star can use one cap per whole
+quad. The blend still ends after two rings. Extra spans carry the exact
+bicubic limit out to the other sides of the quad. Checked on rotated
+rounded-cube quads and a fading crease after STEP readback.
 """
 from __future__ import annotations
 
@@ -185,12 +190,13 @@ class _Tables:
     (outside the cell) to the bicubic that is the rings there and carries
     on C2 inside, from samples to degree-6 poles, from samples on the cell
     to a degree-6 polynomial, and from that polynomial to the poles of its
-    Hermite continuation to zero at 1."""
+    Hermite continuation to zero at the end of the blend."""
 
-    def __init__(self, m):
+    def __init__(self, m, blend=None):
         from numpy.polynomial import polynomial as Pn
         from scipy.special import comb
         self.m = m
+        self.blend = blend
         a = 2.0 ** -m
         c = 0.5 - 0.5 * np.cos(np.pi * np.arange(9) / 8)         # Chebyshev points, ends included
         self.inner = a * c
@@ -219,15 +225,18 @@ class _Tables:
         self.to_poly = np.linalg.pinv(V)                                                 # (7, 9)
         jets = np.stack([[Pn.polyval(1.0, Pn.polyder(bern[i], k)) / a ** k if k else Pn.polyval(1.0, bern[i])
                           for k in range(3)] for i in range(d + 1)])                     # (7, 3)
-        # Hermite functions on [a, 1]: h_k has k-th derivative 1 at a, every
+        # Hermite functions on [a, end]: h_k has k-th derivative 1 at a, every
         # other derivative up to the second zero at a, and every derivative up
-        # to the third zero at 1 (`_blend`)
-        out = self.t > a
-        w = 1.0 - a
+        # to the third zero at end (`_blend`)
+        # A whole cage face can carry more rings than the blend. Leave
+        # the remaining spans exactly on the bicubic limit surface.
+        end = 1.0 if blend is None else a * 2 ** blend
+        out = (self.t > a) & (self.t <= end)
+        w = end - a
         x = (self.t[out] - a) / w
         herm = np.stack([Pn.polyval(x, h) * w ** k for k, h in enumerate(_blend())], -1)
         ext = np.zeros((n, d + 1))
-        ext[~out] = V
+        ext[self.t <= a] = V
         ext[out] = herm @ jets.T
         self.extend = ext                                        # samples of the continuation
         self.to_poles = self.pinv @ ext
@@ -236,10 +245,11 @@ class _Tables:
 _tables = {}
 
 
-def tables(m):
-    if m not in _tables:
-        _tables[m] = _Tables(m)
-    return _tables[m]
+def tables(m, blend=None):
+    key = (m, blend)
+    if key not in _tables:
+        _tables[key] = _Tables(m, blend)
+    return _tables[key]
 
 
 def quadric(P):
@@ -298,21 +308,98 @@ def cap(Xg, fr, c, m):
     # The continuation amplifies errors in second derivatives in both
     # directions. Keep the world offset out of both fits and their jets.
     Lp = (T.ring_fit @ (Xg.reshape(n * n, 3)[T.ring] - o)).reshape(nb, nb, 3)
+    P, moved, jac = _cap_poles(T, Lp, R, c)
+    Hl = _mean_curvature(T.N3, Lp, R[2])
+    dH = np.abs(_mean_curvature(T.B6, P, R[2]) - Hl)[T.outside]
+    return P + o, {"moved": moved, "jacobian": jac,
+                   "curvature": float(dH.max()), "limit": (float(Hl[T.cell_edge].min()), float(Hl[T.cell_edge].max()))}
+
+
+def _cap_poles(T, Lp, R, c):
+    """Blend the shared quadric into the rings' bicubic poles relative to the star point."""
     Xl = np.einsum("ia,abk,jb->ijk", T.N3[0], Lp, T.N3[0])
     L = Xl @ R.T
     ni = len(T.inner)
     Li = L[:ni, :ni]
     D = qval(c, Li[..., 0], Li[..., 1]) - Li[..., 2]
     Dc = T.to_poly @ D @ T.to_poly.T                             # bi-6 on the cell, Bernstein
-    E = T.to_poles @ Dc @ T.to_poles.T                           # poles of its continuation to zero at 1
-    P = np.einsum("ai,ijk,bj->abk", T.pinv, Xl, T.pinv) + E[..., None] * R[2]
+    E = T.to_poles @ Dc @ T.to_poles.T                           # poles of its continuation to zero
+    P = np.einsum("ai,ijk,bj->abk", T.pinv, Xl, T.pinv, optimize=T.blend is not None) + E[..., None] * R[2]
     Ju = np.einsum("ia,abk,jb->ijk", T.N3[1], Lp, T.N3[0]) @ R.T
     Jv = np.einsum("ia,abk,jb->ijk", T.N3[0], Lp, T.N3[1]) @ R.T
     moved = T.extend @ Dc @ T.extend.T
-    Hl = _mean_curvature(T.N3, Lp, R[2])
-    dH = np.abs(_mean_curvature(T.B6, P, R[2]) - Hl)[T.outside]
-    return P + o, {"moved": float(np.abs(moved).max()), "jacobian": Ju[..., 0] * Jv[..., 1] - Ju[..., 1] * Jv[..., 0],
-                   "curvature": float(dH.max()), "limit": (float(Hl[T.cell_edge].min()), float(Hl[T.cell_edge].max()))}
+    return P, float(np.abs(moved).max()), Ju[..., 0] * Jv[..., 1] - Ju[..., 1] * Jv[..., 0]
+
+
+def cage_caps(H, C, tolerance):
+    """One B-spline per quad around an isolated smooth star point, indexed
+    by face with its sample-grid rotation. The limit is exactly bicubic on
+    the dyadic rings outside the first sample cell. Only the corner sample
+    lies inside that cell, so the complete grid fixes the bicubic extension
+    used by the cap (including its one free pole at the corner).
+    """
+    from .subd import _ring_normals, _twins
+    from .subdlines import finer_grids
+
+    cage, G = H.cage, H.G
+    ev = cage.valence[cage.Q] != 4
+    eligible = cage.valence != 4
+    blocked = (ev.sum(axis=1) > 1) | (cage.sharpness[cage.Q] > 0).any(axis=1)
+    eligible[cage.Q[blocked]] = False
+    stars = {}
+    for q, k in np.argwhere(eligible[cage.Q]):
+        stars.setdefault(cage.Q[q, k], []).append((q, -int(k)))
+    if not stars:
+        return {}
+
+    X = H.M @ C
+    N = _ring_normals(cage, C, np.where(ev.any(axis=1))[0])
+    caps = {}
+
+    def fit_star(v, faces, grids):
+        o = grids[0][0, 0]
+        if not np.any(N[v]):
+            return
+        fr = frame(o, N[v])
+        # The cell and its first ring, as in subdlines.lay_out.
+        points = np.concatenate([x[:3, :3].reshape(-1, 3) for x in grids])
+        c, res = quadric((points - o) @ fr[1].T)
+        if res > tolerance / 3:
+            return
+        s = len(grids[0]) - 1
+        m = int(np.log2(s))
+        T = tables(m, DEFAULT[1])
+        fit = np.linalg.pinv(_design(np.arange(s + 1) / s, m, 3))
+        group = {}
+        for (q, r), x in zip(faces, grids):
+            Lp = np.einsum("ia,abk,jb->ijk", fit, x - o, fit, optimize=True)
+            P, moved, jac = _cap_poles(T, Lp, fr[1], c)
+            if not (moved <= tolerance / 3 and jac.min() > 0):
+                return
+            group[q] = (r, P + o)
+        caps.update(group)
+
+    for v, faces in stars.items():
+        fit_star(v, faces, [np.rot90(X[G[q]], r) for q, r in faces])
+    # As for the rectangle layout, sample one level deeper locally
+    # where the blend would otherwise exceed the patch budget.
+    retry = {v: fs for v, fs in stars.items() if fs[0][0] not in caps}
+    if retry:
+        fine = finer_grids(H, C, [q for fs in retry.values() for q, _ in fs], normals=False)
+        for v, faces in retry.items():
+            if all(q in fine for q, _ in faces):
+                fit_star(v, faces, [np.rot90(fine[q][0], r) for q, r in faces])
+
+    # Two star faces across an outer edge share a fitted curve when
+    # uncapped. Never replace just one side with an exact bicubic edge.
+    twins = _twins(cage)[0].reshape(-1, 4)
+    fitted = set(np.flatnonzero(ev.any(axis=1))) - caps.keys()
+    while fitted:
+        for q in twins[fitted.pop()]:
+            if q in caps:
+                del caps[q]
+                fitted.add(q)
+    return caps
 
 
 def evaluate(P, u, v):

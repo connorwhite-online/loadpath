@@ -112,10 +112,11 @@ def _bicubic_finer(Xq):
     return X2, N2
 
 
-def finer_grids(H, C, faces, rings=3, batch=64):
+def finer_grids(H, C, faces, rings=3, batch=64, *, normals=True):
     """The limit surface one level finer than H on the cage faces `faces`:
     {face: (points (2s+1, 2s+1, 3), one-sided normals)}, the same (u, v)
-    as H.G, every other sample H's own.
+    as H.G, every other sample H's own. With normals=False the second
+    entry is None, saving the tangent masks when only positions are needed.
 
     Toward a star point the limit is not a bicubic and a rectangle's knots
     halve down to the samples' spacing. At H's (1/16 of an edge) the
@@ -184,20 +185,22 @@ def finer_grids(H, C, faces, rings=3, batch=64):
         H1 = Hierarchy(P, 1)
         X1 = (H1.M @ P.V)[H1.G]
         # normals only on the core's faces (H1's faces are P's, in P's order)
-        pos = np.searchsorted(fs, core)
-        N1 = grid_normals(H1, P.V, pos)
-        if P.crease.any():
-            N1 = _one_sided(H1, X1, N1, pos)
+        if normals:
+            pos = np.searchsorted(fs, core)
+            N1 = grid_normals(H1, P.V, pos)
+            if P.crease.any():
+                N1 = _one_sided(H1, X1, N1, pos)
         for r in roots:
             js = by_root[start[r]:start[r + 1]]
             Xr = np.full((2 * s + 1, 2 * s + 1, 3), np.nan)
-            Nr = np.full_like(Xr, np.nan)
+            Nr = np.full_like(Xr, np.nan) if normals else None
             pj = np.searchsorted(fs, js)
             h = np.arange(3) / 2
             ij = np.rint((H.o[js, None, None] + H.au[js, None, None] * h[:, None, None]
                           + H.av[js, None, None] * h[None, :, None]) * 2 * s).astype(int)
             Xr[ij[..., 0], ij[..., 1]] = X1[pj]
-            Nr[ij[..., 0], ij[..., 1]] = N1[pj]
+            if normals:
+                Nr[ij[..., 0], ij[..., 1]] = N1[pj]
             if not np.isnan(Xr).any():
                 out[int(r)] = (Xr, Nr)
     return out
