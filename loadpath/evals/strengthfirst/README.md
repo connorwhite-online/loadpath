@@ -456,3 +456,18 @@ finished shape) fits: g >= 3 away from the contact band. Not shown: that the pea
 peak place), and part of the peak sits on 1-cell spots, so voxel stair-step / thin-spot artefacts are the likely reason, untested.
 Consequence: on the hook the loop is asked to remove a voxel peak 18-28 x over limit that the tet check does not see, hence the added material.
 Next check (not run): voxelize the same STL at 0.6 mm; if the binary peak falls a lot with the finer grid it is a stair-step artefact.
+
+## Round 8 preregistration: are the voxel and tet solves the same problem? (2026-12-28, before running)
+
+Same binary hook shape (printed-hook-18p1.stl; voxel 1.2 mm binary, tet from crosscheck). Step A (setup match), thresholds:
+- Compare: total applied load and its direction, reactions at supports (sum must equal the load in both), support/contact treatment, material E and nu and
+  units, displacement at the load point, strain energy, and connectivity (one piece, load and support regions attached in the voxel model).
+- Nominal check: hand stress (M c / I or F / A) in a plain section of the hook, against both models' stress in that section.
+- Setup mismatch if: reactions or total load differ by > 2%, or energy / load-point displacement differ by > 25% (a 1.2 mm grid on 3 mm members may
+  explain up to about that), or the voxel shape has a disconnected piece or detached load/support region, or either model's plain-section stress
+  differs from the hand value by > 30%. Then find and report the mismatch; do not run Step B.
+- Agree if all within those bounds: run Step B.
+Step B: (1) voxelize the STL at 0.6 mm and read the binary peak and P-mean; stair-step artefact if the peak falls by > 3x vs 1.2 mm (28.2 x limit),
+real-feature-like if it stays within 30%. (2) Sample the tet stress at the 20 highest voxel-read locations (1.2 mm run); real if the tet reads
+>= 0.5 x the voxel value there, artefact if < 0.2 x. Between = unclear.
+Then report cause and root fix, upper arm as second part. No optimizer change.
