@@ -399,3 +399,17 @@ hook-warm) and the same shape's voxel and tet readings; a large gap is the cause
 Right for most parts; wrong in one direction only (the bracket, where strength first is 22-31% lighter, also at equal safety
 factor). On the hook the stiffness search is far better (32 vs 50-79 g) and the reason is not the starting layout (five starts,
 and the search's own shape as the start, all land at 50-79 g) but how the strength-first loop searches. Defaults unchanged.
+
+## Round 6 preregistration: does the optimizer misjudge the hook's search shape? (2026-12-28, before running)
+
+Question: when strength first starts from the search's finished 32.4 g hook shape, does the optimizer's own stress reading at
+iteration 0 call it infeasible although the tet check passes it (tet margin 2.57)?
+Run: the existing hook warm-start log/outputs on the iMac (`strengthfirst-r5/hook-warm`); read the first optimize lines of trial 1
+(stress constraint value g0, limit, volume fraction). Then, on the same shape, compute the voxel p-norm stress and the voxel peak
+at the optimizer's grid and compare with the tet peak per region (concentrators vs bulk), using the same limit scale.
+Guess holds if: g0 > +0.15 (constraint violated by more than 15%) AND the voxel peak sits at the same places as the tet peak but
+reads >= 1.3x higher than the tet read there.
+Guess refuted if: g0 <= +0.05 (the optimizer calls the shape feasible) or the voxel and tet peaks agree within 15%. Then growth to
+79 g comes from the loop (limit scaling, buckling or volume constraint), not the stress reading; report and stop.
+In between (0.05 < g0 <= 0.15): report as unclear, no root-fix claim.
+No optimizer changes in this round.
