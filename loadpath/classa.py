@@ -177,6 +177,8 @@ An affine bound on a clipped corner is checked on tilted rational
 planes with known extrema and against the reopened Carrera trim curves.
 Projecting kernel bounds onto the inner and outer crop enclosures
 is checked on sloping rational planes and reopened Carrera trims.
+Narrow fallback intervals are checked against analytic corner and
+rim extrema on tilted planes and the imported Carrera edge curves.
 Stripe directions from packed shape operators are checked against
 matrix products, a signed-zero limit and the reopened Carrera joins.
 A closed face's seam is checked on both pcurves, tested on a clamped
@@ -2334,22 +2336,13 @@ def _crop_corner_gaps(e, bounds, nets, best, gaps, rim):
             gaps[axis] = min(gaps[axis], max(0., cap))
 
 
-def _crop_kernel_bounds(face, e, lower, upper, wide, tol, box):
+def _crop_kernel_bounds(face, e, lower, upper, tol, box):
     """Project OCCT's six estimates onto the intervals that survived the cut."""
-    from OCP.TopAbs import TopAbs_OUT
-
-    if not wide and _classifier(face).PerformInfinitePoint() != TopAbs_OUT:
-        return None
     shape = face.face if isinstance(face, _CombFace) else face
     lo, hi = box(shape)
     # Undo AddOptimal's padding in the face's local frame. _panel_size
     # restores it once, after taking maxima over neighbouring faces.
     estimate = np.concatenate((e.origin-lo, hi-e.origin)) - tol
-    if not wide and np.any(upper - estimate > tol):
-        # A short kernel box can miss an extremum between trim knots.
-        # Attained rim points can raise the floor on a kernel estimate,
-        # never certify a cut within classifier roundoff.
-        lower, _, _ = _crop_rim(face, e, lower, refine=True)
     return np.clip(estimate, lower, upper), e.origin, True
 
 
@@ -2385,11 +2378,11 @@ def _rational_crop(face, e, bounds, rectangle, tol, extract, crop_box):
         # Compare the actual strip depth before the one-float inset
         # in _crop_rectangles. A cut exactly at tolerance is narrow.
         from math import nextafter
+        from OCP.TopAbs import TopAbs_OUT
         wide = any(abs(nextafter(i, b) - b) > _UV_TOL for i, b in zip(inner, bounds))
         if wide:
             # A wide inset could land outside a concave loop. Its
             # complement extends beyond the outer rectangle.
-            from OCP.TopAbs import TopAbs_OUT
             if _classifier(face).PerformInfinitePoint() != TopAbs_OUT:
                 return None
             best, tight, rim = _crop_rim(face, e, best, refine=True)
@@ -2405,13 +2398,25 @@ def _rational_crop(face, e, bounds, rectangle, tol, extract, crop_box):
         outer, nets = result
         gaps = np.maximum(outer - best, 0.)
         uncertainty = np.linalg.norm(gaps[:3] + gaps[3:])
-        if uncertainty > tol and wide and rim is not None:
-            _crop_corner_gaps(e, bounds, nets, best, gaps, rim)
-            uncertainty = np.linalg.norm(gaps[:3] + gaps[3:])
-        if not uncertainty <= tol:
-            if crop_box is None or not np.isfinite(uncertainty):
+        if not np.isfinite(uncertainty):
+            return None
+        if uncertainty > tol:
+            if not wide:
+                # The inset test failed within classifier roundoff. Keep
+                # the kernel call even if the rim closes every interval.
+                if crop_box is None or _classifier(face).PerformInfinitePoint() != TopAbs_OUT:
+                    return None
+                best, _, rim = _crop_rim(face, e, best, refine=True)
+                # Use the original outer rectangle and its matching nets.
+                # Only an isolated corner can lower a hull ceiling.
+                gaps = np.maximum(outer - best, 0.)
+            if rim is not None:
+                _crop_corner_gaps(e, bounds, nets, best, gaps, rim)
+            if wide and np.linalg.norm(gaps[:3] + gaps[3:]) <= tol:
+                return best, e.origin, True
+            if crop_box is None:
                 return None
-            return _crop_kernel_bounds(face, e, best, best+gaps, wide, tol, crop_box)
+            return _crop_kernel_bounds(face, e, best, best+gaps, tol, crop_box)
         # Within classifier roundoff keep the conservative inset test.
         if not wide and uncertainty > budget:
             best, _, _ = _crop_rim(face, e, best)

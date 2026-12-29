@@ -1871,6 +1871,49 @@ def test_rational_crop_constrains_kernel_sides_independently():
         assert abs(size - np.linalg.norm(np.array([1., expected-250, 0.]) + 2*tol)) < tol
 
 
+def test_rational_crop_excludes_the_missing_corner_from_kernel_bounds():
+    from unittest.mock import patch
+    from OCP.Precision import Precision
+    from loadpath import booleans
+
+    tol = Precision.Confusion_s()
+    length, h = 2048., 2.**-30
+    x, y = np.mgrid[0:1:2j, 0:1:2j]
+    a, b, c, d = (0., .25), (1., .25), (1., .75-h), (0., .75)
+    for sign in (1., -1.):
+        # X/L = 2u/(1+u), Y/L = v. On the top edge X/2+Y
+        # increases to c, while Y peaks at d. No point has both maxima.
+        poles = length*np.stack((x, y, sign*(x/2+y)), -1)
+        g = SU.Surface(poles, 1, 1, weights=1+x).geom
+        face = _bezier_crop(g, ([a, b], [b, c], [c, d], [d, a]))
+        assert C._panel_size(face) is None
+        # Simulate the kernel taking Z from the uncut upper right corner.
+        lo = length*np.array([0., .25, .25])
+        hi = length*np.array([1., .75, 1.25])
+        if sign < 0:
+            lo[2], hi[2] = -hi[2], -lo[2]
+        with patch.object(booleans, "box", return_value=(lo-tol, hi+tol)) as kernel:
+            size = C.part_size(face)
+        assert kernel.call_count == 1
+        assert abs(size - np.linalg.norm(length*np.array([1., .5, 1.-h]) + 2*tol)) < tol
+
+
+def test_rational_crop_keeps_attained_rim_height_within_kernel_tolerance():
+    from OCP.Precision import Precision
+
+    # The kernel can miss a known height by less than the tolerance
+    # even when the inset alone leaves a larger uncertainty.
+    tol = Precision.Confusion_s()
+    x, y = np.mgrid[0:1:2j, 0:1:2j]
+    g = SU.Surface(np.stack((x, 1024*y, 0*x), -1), 1, 1, weights=1+x).geom
+    a, b, c, d = (0., .25), (1., .25), (1., .75-2.**-30), (0., .75)
+    face = _bezier_crop(g, ([a, b], [b, c], [c, d], [d, a]))
+    lo = np.array([0., 256., 0.]) - tol
+    hi = np.array([1., 768.-tol/2, 0.]) + tol
+    heights, origin, _ = C._panel_extrema(face, tol, crop_box=lambda f: (lo, hi))
+    assert abs(heights[4] + origin[1] - 768.) <= np.spacing(768.)
+
+
 def test_rational_crop_keeps_kernel_padding_local_in_a_shell():
     from unittest.mock import patch
     from OCP.BRep import BRep_Builder
@@ -3613,6 +3656,8 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_rational_crop_keeps_a_second_peak_near_a_trimmed_corner,
          test_rational_crop_at_uv_tolerance_keeps_the_inset_test,
          test_rational_crop_constrains_kernel_sides_independently,
+         test_rational_crop_excludes_the_missing_corner_from_kernel_bounds,
+         test_rational_crop_keeps_attained_rim_height_within_kernel_tolerance,
          test_rational_crop_keeps_kernel_padding_local_in_a_shell,
          test_rational_crop_hull_keeps_the_upper_bound_after_subdivision,
          test_rational_crop_encloses_the_diagonal_and_samples_the_curved_rim,

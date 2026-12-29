@@ -4811,10 +4811,10 @@ keep the kernel call. Check that the infinite point is outside the
 wire. Remove the kernel padding in the local face frame and clamp
 each of the six signed heights to its own interval. The lower end is
 attained on the retained face. The upper end comes from the outer
-hull, tightened where possible by the corner bound. For a narrow
-strip, if any kernel estimate falls more than 1e-7 mm below its upper
-bound, also use attained rim points to raise the lower bounds. This
-step cannot turn a failed diagonal test into a certified result.
+hull, tightened where possible by the corner bound. The first version
+used attained rim points on a narrow strip only when a kernel estimate
+fell more than 1e-7 mm below its upper bound. This step cannot turn
+a failed narrow inset test into a certified result.
 Combine faces before restoring the padding once per side.
 
 Against `0b868555`, the same 61 of 256 reopened Carrera trims needed
@@ -4833,6 +4833,37 @@ over eight alternating pairs on one CPU, excluding STEP loading.
 Repeating after other test jobs finished gave 2.61 vs 2.64 s. Median
 paired changes were +4.2% and +3.2%, with three faster pairs in each
 run. The original 60 grade reports and four zebra renders matched.
+
+**Narrow cuts on tilted surfaces.** A kernel estimate at the top of
+its interval can still include a corner outside the trim. For example,
+on a tilted plane with `Z = X/2 + Y`, a sloping top edge can put the
+largest X and Y at opposite ends. Combining them overstates Z.
+
+When the narrow inset fails, keep the kernel call and use the attained
+rim heights regardless of the estimate. Apply the isolated corner
+bound above to the original outer rectangle and its Bézier nets.
+Preserve the full box of each UV gap. A plausible estimate inside the
+remaining interval stays unchanged.
+
+Against `07d7caa4`, the 1,056 synthetic trims still had 547 resolved
+diagonals. Errors over 1e-7 mm fell from 42 to eight, with the worst
+falling from 3.46e-6 to 7.82e-7 mm. Five remaining cases assume a
+straight closure across a diagonal gap and three have arched edges.
+No new misses appeared.
+
+On the 256 reopened Carrera trims the same 61 needed the kernel.
+Against the independent imported boundary search, the largest diagonal
+error fell from 4.31e-8 to 2.92e-8 mm. One hood trim accounted for the
+meaningful change. Its refitted top edge reached an X maximum between
+knots. Following that peak moved the diagonal 4.31e-8 mm farther from
+the original design. Both versions had zero misses against readback
+and 48 against the design. The original 60 grade reports and four
+zebra images matched.
+
+Median warm wall time for the 256 faces rose from 2.79 to 2.85 s
+over eight alternating pairs on one CPU, excluding STEP loading.
+The median paired increase was 1.7% overall and 0.8% on the 61
+fallbacks timed separately.
 
 For oblique cuts, a coordinate can reach its extreme along a trim edge
 or inside a partly retained knot span. On clamped C1 polynomial panels
