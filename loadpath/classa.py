@@ -204,6 +204,8 @@ breaks before and after knot insertion, edited Carrera joins and nonlinear
 pcurves, including a C4 bump hidden inside one continuity interval.
 Near-knot curvature peaks are checked on a widening strip and against
 direct STEP derivatives on Carrera joins with varying transverse speed.
+Polynomial end probes assume affine transverse speed to suggest sites,
+checked on biquadratic graphs and reparameterized Carrera cells.
 Weight-aware probes are checked on full and trimmed rational STEP joins
 with known end and interior peaks. Tests cover curvature peaks shifted
 by transverse speed on uniform and varying boundaries and opposing weight
@@ -1548,8 +1550,37 @@ def _weight_roots(knots, degree, active, start, end, memo, *, squared=False, bou
     return roots
 
 
-def _rational_side_probes(edge, face, ev, bounds, weight_modes):
-    """Probe compressed ends and interior peaks on affine rational isoparametric joins."""
+def _polynomial_speed_probe(poles, degree, a, b):
+    """Probe a first interior Bernstein peak compressed towards a slow corner."""
+    from math import hypot, sqrt
+
+    # At a clamped corner, remove shear along the join. The factor
+    # converting the inward pole step to a derivative cancels in the ratio.
+    def speed(rows):
+        x, y, z = rows[1, 0] - rows[0, 0]
+        u, v, w = rows[0, 1] - rows[0, 0]
+        length = hypot(x, y, z)
+        return hypot(y*w-z*v, z*u-x*w, x*v-y*u) / length if length else 0.
+
+    slow, fast = speed(poles), speed(poles[::-1])
+    if fast < slow:
+        slow, fast, a, b = fast, slow, b, a
+    if not 0 < slow < fast:
+        return
+    # With affine speed h(s)=lo+d*s, a normal edit two rows in
+    # contributes s*(1-s)^(p-1)/h(s)^2. Its maximum solves
+    # (p-2)*d*s² + (p*lo+d)*s - lo = 0. Scale by the fast end.
+    lo = slow / fast
+    d = 1. - lo
+    t = degree*lo + d
+    s = 2*lo / (t + hypot(t, 2*sqrt((degree-2)*d*lo)))
+    # Supplement the end gap before the first degree-based span site.
+    if s < 1 / (_span_rule(degree)[0] + 1):
+        yield a + (b-a)*s
+
+
+def _side_probes(edge, face, ev, bounds, weight_modes):
+    """Probe compressed ends and interior peaks on affine isoparametric joins."""
     from OCP.BRep import BRep_Tool
     from OCP.BRepTools import BRepTools
     from OCP.Geom2d import Geom2d_Line, Geom2d_BSplineCurve
@@ -1592,6 +1623,18 @@ def _rational_side_probes(edge, face, ev, bounds, weight_modes):
     axis = 1-cross
     t, degree = knots[axis], degrees[axis]
     backward = last[axis] < first[axis]
+    if not ev.rational:
+        # Use the whole clamped side so ordinary knot insertion leaves
+        # the estimate unchanged. The actual samples follow the pcurve.
+        if (degree >= 2 and degrees[cross] >= 2 and start[cross] is not None
+                and start[cross] == end[cross] and {start[axis], end[axis]} == {0, -1}):
+            rows = ev.A.swapaxes(0, axis)
+            if start[cross] == -1:
+                rows = rows[:, ::-1]
+            if backward:
+                rows = rows[::-1]
+            yield from _polynomial_speed_probe(rows, degree, bounds[0], bounds[-1])
+        return
     for uv, side in ((first, start), (last, end)):
         if side[axis] is None and not t[0] < uv[axis] < t[-1]:
             return
@@ -1741,8 +1784,8 @@ def _span_probes(sides, t, weight_modes=None):
             if len(split) > len(bounds):
                 probes.extend(_interval_probes(split, degree, t))
                 bounds = split
-        if ev.rational and ev.wrap is None:
-            probes.extend(_rational_side_probes(edge, face, ev, bounds, weight_modes))
+        if ev.wrap is None and edge is not None:
+            probes.extend(_side_probes(edge, face, ev, bounds, weight_modes))
         spans.append((degree, bounds))
 
     # A short interval can start at a knot of one face and end at a

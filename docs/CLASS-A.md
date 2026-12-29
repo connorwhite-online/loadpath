@@ -460,6 +460,31 @@ extra knots and from 153 to 163 ms with them. Timing was noisy.
 All five original windows retained identical grading reports apart
 from timing, including the wiper control which still fails the fit.
 
+**Polynomial sides with varying transverse speed.** Even with unit
+weights, a small step across a join can concentrate a curvature break
+near one end. On a complete clamped side with an affine edge trace,
+project the inward derivative perpendicular to the join at each end.
+Measure `s` from the slower end. If the projected speed varies linearly
+as `h(s) = a + b s`, a normal edit two rows in at the first interior
+Bernstein index contributes a factor `s (1−s)^(p−1) / h(s)²` to the
+curvature jump. Its peak solves
+`(p−2) b s² + (p a + b) s − a = 0`. Add that site if it falls before
+the first degree-based site on the whole side. Keep all earlier probes
+and evaluate the actual surfaces there. This estimate can miss other
+peaks or nonlinear speed changes.
+
+Against `11c7177b`, 18 false A grades became failures on 128 analytic
+STEP pairs. All 64 below-limit controls still passed. On six Carrera
+cells split across V, reparameterize one half by `v² + r(u) v (1−v)`
+with `r` linear between 1 and 1/8 or 1/32 in either direction. Use the
+signed edits and knot insertions above. Of 240 reopened pairs, all 96
+over-limit edits failed, up from 48. The 144 controls kept their grades.
+Worst jump discrepancy against 8,192 offset OpenCascade samples and
+both endpoints fell from 0.51118 to 0.00000239 stripes. For 24 positive
+over-limit edits without extra knots, median CPU time over 24 warm
+rounds rose from 827 to 860 ms and from 473 to 485 ms on repeat.
+The six original networks retained identical reports on all 24 joins.
+
 When both faces are splines, also apply the rule to the intervals
 formed by the **combined** knot crossings, using the largest degree
 across both faces. Work in the shared edge parameter, since UV

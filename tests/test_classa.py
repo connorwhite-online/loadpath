@@ -795,6 +795,32 @@ def test_rational_speed_on_a_partial_interior_join():
     assert edge["pointJump"] == [.2, 0., 0.]
 
 
+def test_polynomial_transverse_speed_can_hide_a_curvature_break():
+    import tempfile
+    from loadpath import step
+
+    # X=x+shear*v, y=r*v*(1-v)+v² and z=h*2x(1-x)*v². At v=0 the
+    # normal curvature 4h*x*(1-x)/r² peaks at 1/33 from the slow
+    # end for r=(1+31x)/32, independent of shear along the join.
+    x, v = np.mgrid[0:1:3j, 0:1:3j]
+    z = np.zeros_like(x)
+    flat = SU.Surface(np.stack((x, v-1, z), -1), 2, 2)
+    z[1, 2] = .18/32
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, "speed.step")
+        for reverse, shear in ((False, 0.), (True, .125)):
+            y = v.copy()
+            y[:, 1] *= (1 + 31*(1-x[:, 1] if reverse else x[:, 1]))/32
+            bent = SU.Surface(np.stack((x + shear*v, y, z), -1), 2, 2)
+            for face in (bent, bent.insert_knots(u=[.25, .75])):
+                SU.write_step(_shell([flat, face]), path, full_precision=True)
+                report = C.check(step.read_step(path), detail=True)
+                edge, = report["edges"]
+                assert edge["G1"] < 1e-10 and abs(edge["G2"] - .18) < 1e-10
+                assert edge["pointJump"] == [.97 if reverse else .03, 0., 0.]
+                assert edge["stripeJump"] > 1 and report["class"] == "none"
+
+
 def test_transverse_weights_use_distinct_roots_for_the_same_spline():
     # For W=1+15u the maxima of u(1-u)/W and u(1-u)/W² differ.
     t = np.r_[0., 0., 0., 1., 1., 1.]
@@ -4004,6 +4030,7 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_degree_elevation_keeps_rational_curvature_peaks_after_step,
          test_elevated_weight_derivative_at_a_cut_next_to_a_knot,
          test_rational_speed_on_a_partial_interior_join,
+         test_polynomial_transverse_speed_can_hide_a_curvature_break,
          test_transverse_weights_use_distinct_roots_for_the_same_spline,
          test_transverse_weights_keep_boundary_probes_and_distinguish_both_rows,
          test_transverse_weights_shift_the_peak_on_a_geometric_boundary,
