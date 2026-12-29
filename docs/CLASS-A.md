@@ -5372,6 +5372,42 @@ batch over 16 pairs, with a paired change of −3% and a 95% interval
 from −21% to +12%. The five original joined windows did not enter
 the refinement and kept identical grades and zebra images.
 
+**Peaks across knot spans.** Inserting a knot at a stationary point
+can put both copies of the same high pole above the trial height.
+Other contenders can lie several spans away. Group the outer row
+across the whole edge and check that it accounts for every pole
+above the trial. Each active span has its own tangent interval but
+the same inward coordinate. Keep trim hulls that touch either end
+of any active interval. Subdivide all contenders against one attained
+height. If even one remains unresolved, keep the previous bounds.
+The support line shortcut still applies to a single active span.
+
+Against `d28e54ee`, the windshield case above tightened from
+1.36e−7 to 2.89e−8 mm of slack with no change to its size estimate.
+For an independent check, repeat the four-cell experiment with
+`Random(1414213562)`. In roof, hood, windshield, rear order, vary
+U then V, low then high, unsplit then split in the normal direction,
+outward first then inward first. After each uniform trim parameter
+t, sample five distinct integers from 1 through 127 excluding 64
+and divide by 128. Insert the first two knots into the cubic trim,
+the third and its stationary site's tangent coordinate
+`3t(1−t)²/4 + 9t²(1−t)/4 + t³` into the surface and, if split,
+the last two into the normal direction.
+
+All 64 placements were valid. At 1e−7 mm, faces missing a box side
+fell from 41 to zero and diagonal misses from 31 to zero. Worst side
+error fell from 9.44e−7 to 2.89e−8 mm. A separate 64 placements with
+two random tangent knots kept identical errors, as did the 192 STEP
+transfers. Only the original cells passed through STEP in the two
+rotation experiments.
+
+On the 64 cells with a knot at the stationary point, computing the
+bounds took 719 → 887 ms median CPU time over 12 alternating warm
+pairs. On eight of them, sizing including the kernel took
+1296 → 1311 ms over 16 pairs. The median paired change was +3.8%
+with a 95% bootstrap interval of −9.7% to +14.0%. The five original
+joined windows bypassed this calculation.
+
 **Spline rows on rational trims.** Clamping a cut for the inward
 derivative and extracting Bernstein coefficients for the box both
 use short de Boor recurrences. With JIT, clamping overwrites rows

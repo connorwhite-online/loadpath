@@ -180,7 +180,8 @@ signed extrema on reopened Carrera cells with quadratic and cubic trims.
 Positive excess above the inset box is checked on rational parabolas
 with oscillating rims and asymmetric cubic trims after STEP transfer.
 Local trim bounds are checked against stationary points on parabolic
-cylinders with unequal parameter speeds and oscillating cubic edges.
+cylinders with unequal parameter speeds and oscillating cubic edges,
+including knots inserted at the stationary points.
 Straight trim loops beyond the end knots are checked on rational saddles
 with known corner extrema and the reopened Carrera roof and door cells.
 Local UV gap bounds are checked on sloping and bowed trims, diagonal
@@ -2645,7 +2646,7 @@ def _edge_peak_gap(Q, weight, x, y, gap, budget):
     return min(gap, budget + max(other, caps[k]))
 
 
-def _rim_peak(e, Q, W, normal, tangent, on_u, outline, axis, base, height):
+def _rim_peak(e, rows, normal, lo, hi, on_u, outline, axis, base, height):
     """Pair local edge bounds with attained heights along an oscillating trim."""
     from .surfacing import _BASIS_CACHE_MAX_ENTRY
 
@@ -2655,7 +2656,10 @@ def _rim_peak(e, Q, W, normal, tangent, on_u, outline, axis, base, height):
     for spans in polygons.values():
         uv = spans[..., ::order]
         y = uv[:, :, 1]
-        crosses = (y.max(axis=1) >= tangent[0]) & (y.min(axis=1) <= tangent[1])
+        # Active knot intervals are sorted and can be disjoint. Include
+        # hulls touching either side of a shared knot without a dense mask.
+        crosses = (np.searchsorted(hi, y.min(axis=1)) <
+                   np.searchsorted(lo, y.max(axis=1), side='right'))
         if crosses.any():
             curves.append(uv[crosses])
     # Subdivide a batch of like-degree curves with one linear map.
@@ -2677,9 +2681,7 @@ def _rim_peak(e, Q, W, normal, tangent, on_u, outline, axis, base, height):
     # The outward ray from any retained point meets the boundary.
     # The smallest inward coordinate of all hulls crossing the tangent
     # interval therefore bounds x below, as in _edge_peak_gap.
-    rows = np.column_stack((Q[0], (len(Q)-1)*Q[1], W[0]))[None]
     q, degree = rows.shape[1]-1, arcs.shape[1]-1
-    lo, hi = tangent[:1], tangent[1:]
     site_bytes = max(e.A.shape[0], 4*e.A.shape[1]) * 8
     for _ in range(np.finfo(float).nmant):
         if (len(arcs) * site_bytes > _BASIS_CACHE_MAX_ENTRY or
@@ -2751,31 +2753,45 @@ def _crop_peak_gaps(e, bounds, nets, best, gaps, rim, tol, *, attained=None):
         if on_u != on_v:
             if gaps[axis] <= budget:
                 continue
-            # Put the outer edge first and try a support line from each
-            # end. Either must bound the entire span on its own.
-            W = weight[k]
-            Q = (excess[k] - budget) * W
+            # Group the whole edge by tangent span, with row zero
+            # outermost. All spans share the same inward coordinate.
             if on_u:
-                normal, tangent, points = u, v[kv:kv+2], uv
+                band = slice(ku*nv, (ku+1)*nv)
+                H, W = excess[band], weight[band]
+                normal, tangent, points = u, v, uv
             else:
-                Q, W, i = Q.T, W.T, j
-                normal, tangent, points = v, u[ku:ku+2], uv[:, ::-1]
+                H, W = excess[kv::nv].swapaxes(1, 2), weight[kv::nv].swapaxes(1, 2)
+                normal, tangent, points, i = v, u, uv[:, ::-1], j
             if i:
-                Q, W, normal = Q[::-1], W[::-1], normal[::-1]
-            # Every pole above the trial height must be in this row.
-            if count > 1 and np.count_nonzero(Q[0] > 0) != np.count_nonzero(excess > budget):
+                H, W, normal = H[:, ::-1], W[:, ::-1], normal[::-1]
+            # Every pole above the trial must be covered, including
+            # both copies of a peak at a shared knot.
+            above = H[:, 0] > budget
+            if count > 1 and np.count_nonzero(above) != np.count_nonzero(excess > budget):
                 continue
-            x = (points[:, 0] - normal[0]) / (normal[1] - normal[0])
-            for direction in (1, -1):
-                a, b = tangent[::direction]
-                y = (points[:, 1] - a) / (b - a)
-                gaps[axis] = _edge_peak_gap(Q[:, ::direction], W[:, ::direction],
-                                            x, y, gaps[axis], budget)
-                if gaps[axis] <= budget:
-                    break
+            active = np.flatnonzero(above.any(axis=1))
+            if not len(active):
+                continue
+            if len(active) == 1:
+                # One support line can then bound the entire excess.
+                t = active[0]
+                Q = (H[t] - budget) * W[t]
+                x = (points[:, 0] - normal[0]) / (normal[1] - normal[0])
+                for direction in (1, -1):
+                    a, b = tangent[t:t+2][::direction]
+                    y = (points[:, 1] - a) / (b - a)
+                    gaps[axis] = _edge_peak_gap(Q[:, ::direction], W[t, :, ::direction],
+                                                x, y, gaps[axis], budget)
+                    if gaps[axis] <= budget:
+                        break
             if attained is not None and polygons and gaps[axis] > attained[axis] - best[axis] + budget:
-                peak = _rim_peak(e, Q, W, normal, tangent, on_u, rim, axis,
-                                 best[axis], attained[axis])
+                # As in _edge_peak_gap, the numerator is bounded by
+                # Q0 + p*x*Q1 and the denominator below by W0. Carry
+                # all candidates until a common attained height wins.
+                Q = (H[active, :2] - budget) * W[active, :2]
+                rows = np.stack((Q[:, 0], (H.shape[1]-1)*Q[:, 1], W[active, 0]), axis=-1)
+                peak = _rim_peak(e, rows, normal, tangent[active], tangent[active+1],
+                                 on_u, rim, axis, best[axis], attained[axis])
                 if peak is not None:
                     peaks[axis] = peak
                     gaps[axis] = min(gaps[axis], peak - best[axis] + budget)

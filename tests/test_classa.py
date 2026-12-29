@@ -2360,7 +2360,8 @@ def test_rational_overhang_locates_a_peak_inside_an_oscillating_trim():
     p, q, r, s = (0., 0.), (1., 0.), (1., 1.), (0., 1.)
     sides = ([p, q], [q, (1-h, 1/3), (1+h, 2/3), r], [r, s], [s, p])
     x, y = np.mgrid[0:1:2j, 0:1:3j]
-    for v, sign in ((.25, 1), (.75, -1)):
+    for v, sign, split in ((.25, 1, False), (.75, -1, False),
+                           (.25, 1, True), (.75, -1, True)):
         d = 3*h*v*(1-v)*(2*v-1)
         slope = 4000*3*h*(-6*v*v+6*v-1)*(1+v)**2/(2*(1-3*d)**2)
         t = 2*v/(1+v) - slope/16
@@ -2370,6 +2371,10 @@ def test_rational_overhang_locates_a_peak_inside_an_oscillating_trim():
         # the rim reaches X=1000 and dX/dY is strictly below one.
         sheet = SU.Surface(np.stack((1000*x, 1000*x-y, sign*z), -1), 1, 2,
                            weights=4.**(1-x)*2.**(2*y))
+        # Both neighbours of a knot at the stationary point can beat
+        # the inset, even though knot insertion preserves the geometry.
+        if split:
+            sheet = sheet.insert_knots(v=[v])
         g, path, axis = sheet.geom, sides, 5
         if sign < 0:
             g = sheet.insert_knots(u=[.5], v=[.5]).geom
@@ -2385,6 +2390,28 @@ def test_rational_overhang_locates_a_peak_inside_an_oscillating_trim():
             estimate = box.estimate(tol, lambda _: (-np.full(3, width), np.full(3, width)))
             assert abs(estimate[axis] + sign*box.origin[2] - peak) <= tol
             assert abs(estimate[4] + box.origin[1] - 1000) <= tol
+
+
+def test_rational_overhang_compares_separated_edge_peaks():
+    from OCP.Precision import Precision
+    from loadpath import step
+
+    h, tol = 2.**-32, Precision.Confusion_s()
+    p, q, r, s = (0., 0.), (1., 0.), (1., 1.), (0., 1.)
+    sides = ([p, q], [q, (1-h, 1/3), (1+h, 2/3), r], [r, s], [s, p])
+    # Z = X - 8*v*(v-c)^2 reaches 1000 at q. For v <= 1/2, X <= 1000.
+    # Beyond that, the penalty is at least 1/4 mm. The largest control
+    # height is near c, separated from q by an inactive knot span.
+    x, v = np.mgrid[0:1:2j, 0:1:4j]
+    c = .25
+    z = 1000*x - 8*np.array([0., c*c/3, 2*c*(c-1)/3, (1-c)**2])
+    sheet = SU.Surface(np.stack((1000*x, v, z), -1), 1, 3, weights=4.**(1-x))
+    face = _bezier_crop(sheet.insert_knots(v=[1/16, 1/8, .5]).geom, sides)
+    assert step.shape_valid(face)
+    box = C._panel_extrema(face, tol, crop_box=C._DEFER_CROP)
+    assert 1000 - 1e-12 <= box.upper[5] + box.origin[2] <= 1000 + tol
+    low = box.estimate(tol, lambda _: (-np.full(3, 999.), np.full(3, 999.)))
+    assert abs(low[5] + box.origin[2] - 1000) <= tol
 
 
 def test_rational_overhang_retains_the_saddle_corner():
@@ -4371,6 +4398,7 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_rational_overhang_bounds_an_edge_peak_between_corners,
          test_rational_overhang_bounds_a_peak_above_the_inner_rectangle,
          test_rational_overhang_locates_a_peak_inside_an_oscillating_trim,
+         test_rational_overhang_compares_separated_edge_peaks,
          test_rational_overhang_retains_the_saddle_corner,
          test_sloping_rational_crop_keeps_the_stripe_failure_after_step,
          test_refitted_rational_crop_keeps_the_stripe_failure_after_step,
