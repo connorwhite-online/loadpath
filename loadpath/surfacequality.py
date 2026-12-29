@@ -30,6 +30,8 @@ catch a phantom ridge or a lump before anyone looks:
   rational patches and six closed STEP fixtures from Carrera scans.
   Checked shared grid indices against independent tessellation on those
   fixtures and the six open panels, including refined boundary fans.
+  Compared reuse of patch-local indices with expanded triangle tables
+  on mixed grids, creases, depth ties and both Carrera visibility passes.
   Compared shared derivative grids with expanded parameters on creases,
   refined rims and the same Carrera panels and fixtures.
   Checked vertex buffer reuse against separate projections on those views,
@@ -698,7 +700,7 @@ def _pixel_kernel():
     from .raster import _sample_xy_jit, njit
 
     @njit(cache=True)
-    def interpolate(S, F, owner, X, perspective, clamp, offsets, first_row, sensor, uv_map):
+    def interpolate(S, F, owner, X, perspective, clamp, offsets, first_row, sensor, uv_map, face_map):
         """Interpolate only visible samples. Avoid a pixels × corners ×
         components array for a large inspection image."""
         out = np.empty((np.count_nonzero(owner >= 0), X.shape[1]))
@@ -708,7 +710,14 @@ def _pixel_kernel():
                 t = owner[j, i]
                 if t < 0:
                     continue
-                a, b, c = F[t]
+                if face_map is None:
+                    a, b, c = F[t]
+                else:
+                    ends, shifts, starts = face_map
+                    patch = np.searchsorted(ends, t, side="right")
+                    a, b, c = F[t - shifts[patch]]
+                    base = starts[patch]
+                    a, b, c = a + base, b + base, c + base
                 # Same determinant as raster._raster, which has already
                 # rejected degenerate triangles.
                 x, y, z = S[c]
@@ -734,7 +743,9 @@ def _pixel_kernel():
                     # All three corners belong to one patch, even on a
                     # boundary fan. Only their parameter indices move.
                     ends, shifts = uv_map
-                    shift = shifts[np.searchsorted(ends, a, side="right")]
+                    if face_map is None:
+                        patch = np.searchsorted(ends, a, side="right")
+                    shift = shifts[patch]
                     a, b, c = a - shift, b - shift, c - shift
                 for d in range(X.shape[1]):
                     va, vb, vc = X[a, d], X[b, d], X[c, d]
@@ -751,12 +762,12 @@ def _pixel_kernel():
 
 
 def _pixel_values(S, F, owner, X, perspective, *, clamp=False, offsets=None, first_row=0, sensor=None,
-                  uv_map=None):
+                  uv_map=None, face_map=None):
     X = np.asarray(X, float)
     if X.ndim not in (1, 2) or (len(X) if uv_map is None else uv_map[0][-1]) != len(S):
         raise ValueError("expected one value per vertex")
     values = X if X.ndim == 2 else X[:, None]
-    vals = _pixel_kernel()(S, F, owner, values, perspective, clamp, offsets, first_row, sensor, uv_map)
+    vals = _pixel_kernel()(S, F, owner, values, perspective, clamp, offsets, first_row, sensor, uv_map, face_map)
     return vals if X.ndim == 2 else vals[:, 0]
 
 
@@ -878,6 +889,34 @@ def _zebra_indices(blocks, vertex_count):
         np.add(block, offset, out=faces[start:stop])
         start = stop
     return faces
+
+
+def _zebra_topology(meshes, vertex_count):
+    """Keep one triangle table per layout when patches share a grid shape."""
+    # _zebra_mesh shares the same layout object even for different knot
+    # locations. The parameter grids are packed independently below.
+    if len({id(layout) for _, layout in meshes}) == len(meshes):
+        blocks = [(offset, block) for offset, layout in meshes for block in layout]
+        return _zebra_indices(blocks, vertex_count), None
+
+    first = {}
+    blocks = []
+    ends, shifts, starts = [], [], []
+    size = total = 0
+    for offset, layout in meshes:
+        key = id(layout)
+        count = sum(map(len, layout))
+        if key not in first:
+            first[key] = size
+            blocks.extend((0, block) for block in layout)
+            size += count
+        # A global triangle t uses row t - shift and vertices relative
+        # to offset. Patch ends stay in global triangle order.
+        shifts.append(total - first[key])
+        starts.append(offset)
+        total += count
+        ends.append(total)
+    return _zebra_indices(blocks, vertex_count), (np.asarray(ends), np.asarray(shifts), np.asarray(starts))
 
 
 def _zebra_parameters(patches):
@@ -2020,14 +2059,14 @@ def _project_zebra(surfaces, camera, n, spline_normals, ray_steps, boundary_fact
             and (camera.focal if camera.perspective else camera.ortho) > 0):
         x, y, z = camera.project(anchors - origin, origin=origin).T
         check_hull = (z <= 0) | (x < 0) | (x > camera.width) | (y < 0) | (y > camera.height)
-    points, samples, blocks, patches = [], [], [], []
+    points, samples, meshes, patches = [], [], [], []
     layouts = {}
     offset = 0
     for surface, standard, check in zip(surfaces, native, check_hull):
         if check and _outside_zebra_view(surface.poles, camera, origin):
             continue
         grids, triangles = _zebra_mesh(surface, n, int(boundary_factor), layouts)
-        blocks.extend((offset, block) for block in triangles)
+        meshes.append((offset, triangles))
         if spline_normals:
             patches.append((surface, sum(map(len, triangles))))
             samples.append([(a, b) for _, _, a, b in grids])
@@ -2067,8 +2106,8 @@ def _project_zebra(surfaces, camera, n, spline_normals, ray_steps, boundary_fact
     if S.shape != (offset, 3):
         raise ValueError("expected one projected point per zebra vertex")
     del vertices
-    F = _zebra_indices(blocks, offset)
-    del blocks, layouts, triangles
+    F, face_map = _zebra_topology(meshes, offset)
+    del meshes, layouts, triangles
     values, uv_map = _zebra_parameters(samples) if spline_normals else (np.concatenate(samples), None)
 
     def sample(k, edge=None, *, final=False):
@@ -2085,12 +2124,13 @@ def _project_zebra(surfaces, camera, n, spline_normals, ray_steps, boundary_fact
             out = screen if final and origin is not None else None
             screen = np.multiply(screen, (k, k, 1), out=out)
         return _raster_rays(screen, F, values, patches, camera, spline_normals, ray_steps,
-                            k, sample_pattern, edge, uv_map)
+                            k, sample_pattern, edge, uv_map, face_map)
 
     return sample
 
 
-def _raster_rays(S, F, samples, patches, camera, spline_normals, ray_steps, k, sample_pattern, edge, uv_map):
+def _raster_rays(S, F, samples, patches, camera, spline_normals, ray_steps, k, sample_pattern, edge,
+                 uv_map, face_map):
     from copy import copy
     from .raster import _raster
     from .surfacing import _BASIS_CACHE_MAX_ENTRY
@@ -2120,7 +2160,8 @@ def _raster_rays(S, F, samples, patches, camera, spline_normals, ray_steps, k, s
     owner = np.full(shape, -1, np.int64)
     # Each grid vertex participates in several triangles. Keep both the
     # full view and the sparse silhouette pass on the shared vertex array.
-    _raster(S, camera.width, camera.height, depth, owner, camera.perspective, offsets, tiles, faces=F)
+    _raster(S, camera.width, camera.height, depth, owner, camera.perspective, offsets, tiles,
+            faces=F, face_map=face_map)
     del depth, tiles
     mask = owner >= 0
 
@@ -2141,7 +2182,7 @@ def _raster_rays(S, F, samples, patches, camera, spline_normals, ray_steps, k, s
             pixels = np.flatnonzero(covered) + start * camera.width
         values = _pixel_values(S, F, owners, samples, camera.perspective,
                                clamp=spline_normals, offsets=offsets, first_row=start, sensor=sensor,
-                               uv_map=uv_map)
+                               uv_map=uv_map, face_map=face_map)
         if spline_normals:
             values = _visible_normals(patches, owners[covered], values, camera=camera,
                                       pixels=pixels, ray_steps=int(ray_steps), offsets=offsets)

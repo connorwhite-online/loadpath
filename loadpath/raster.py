@@ -19,6 +19,8 @@ In-place projection of private zebra grids was checked against the
 public projection on distant, automatically framed and fixed views.
 Sparse triangle group rejection was checked against the full traversal
 on clipped overlaps, refined panel boundaries and six Carrera fixtures.
+Repeated patch layouts were checked against global triangle indices
+on depth ties, sparse tiles and the same six reopened STEP fixtures.
 
 A camera in a spec:
 
@@ -207,26 +209,46 @@ _sample_xy_jit = njit(inline="always")(_sample_xy)
 
 
 @njit(cache=True)
-def _raster(S, W, H, depth, owner, perspective=False, offsets=None, tiles=None, faces=None):
+def _raster(S, W, H, depth, owner, perspective=False, offsets=None, tiles=None, faces=None,
+            face_map=None):
     """Nearest depth wins. S holds projected triangles or vertices indexed by faces."""
     # The mesh renderer supplies consecutive triples. Zebra grids already
     # share projected vertices, so read their indices in triangle order.
     vertices = np.ascontiguousarray(S).reshape(-1, 3)
     count = S.shape[0] if faces is None else faces.shape[0]
+    patches = 1
+    if face_map is not None:
+        count = face_map[0][-1]
+        patches = len(face_map[0])
     # Build a lookup table only for a sparse selection with more
     # triangles than tiles. A fully selected sensor cannot skip a group.
+    counts = None
     if (tiles is not None and faces is not None and 0 < tiles.size < count
             and owner.shape[0] < tiles.size * owner.shape[1]):
         counts = _tile_counts(tiles)
-        # Groups of 32 balanced lookup cost and rejection on the 65 and
-        # 161 sample Carrera grids. Preserve triangle IDs and depth ties.
-        group = 32
-        for start in range(0, count, group):
-            stop = min(start + group, count)
-            if _touches_tile(vertices, faces, start, stop, counts, owner.shape[1]):
-                _raster_range(vertices, faces, start, stop, W, H, depth, owner, perspective, offsets, tiles)
-    else:
-        _raster_range(vertices, faces, 0, count, W, H, depth, owner, perspective, offsets, tiles)
+    base = 0
+    for patch in range(patches):
+        if face_map is None:
+            grid, indices, size = vertices, faces, count
+        else:
+            # Read the patch's local indices against its own vertices.
+            # Keep the original draw order and global triangle IDs.
+            ends, shifts, starts = face_map
+            size = ends[patch] - base
+            first = base - shifts[patch]
+            grid = vertices[starts[patch]:]
+            indices = faces[first:first + size]
+        if counts is not None and indices is not None:
+            # Groups of 32 balanced lookup cost and rejection on the 65
+            # and 161 sample Carrera grids.
+            group = 32
+            for start in range(0, size, group):
+                stop = min(start + group, size)
+                if _touches_tile(grid, indices, start, stop, counts, owner.shape[1]):
+                    _raster_range(grid, indices, start, stop, W, H, depth, owner, perspective, offsets, tiles, base)
+        else:
+            _raster_range(grid, indices, 0, size, W, H, depth, owner, perspective, offsets, tiles, base)
+        base += size
 
 
 @njit
@@ -266,7 +288,7 @@ def _touches_tile(vertices, faces, start, stop, counts, k):
 
 
 @njit
-def _raster_range(vertices, faces, start, stop, W, H, depth, owner, perspective, offsets, tiles):
+def _raster_range(vertices, faces, start, stop, W, H, depth, owner, perspective, offsets, tiles, base):
     for t in range(start, stop):
         if faces is None:
             a, b, c = 3*t, 3*t + 1, 3*t + 2
@@ -288,7 +310,7 @@ def _raster_range(vertices, faces, start, stop, W, H, depth, owner, perspective,
         jb = min(int(math.ceil(max(y0, y1, y2))), H - 1)
         corners = x0, y0, z0, x1, y1, z1, x2, y2, z2
         if tiles is None:
-            _raster_box(corners, den, t, depth, owner, perspective, offsets, ia, ib, ja, jb, 0, 0)
+            _raster_box(corners, den, base + t, depth, owner, perspective, offsets, ia, ib, ja, jb, 0, 0)
             continue
 
         # Sparse zebra pixels map to vertically stacked k × k tiles.
@@ -301,7 +323,7 @@ def _raster_range(vertices, faces, start, stop, W, H, depth, owner, perspective,
                 if tile < 0:
                     continue
                 x = tx * k
-                _raster_box(corners, den, t, depth, owner, perspective, offsets,
+                _raster_box(corners, den, base + t, depth, owner, perspective, offsets,
                             max(ia, x), min(ib, x+k-1), max(ja, y), min(jb, y+k-1),
                             -x, tile*k - y)
 

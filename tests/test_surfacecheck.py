@@ -101,6 +101,41 @@ def test_zebra_indices_widen_before_a_vertex_offset_overflows():
         np.testing.assert_array_equal(faces, [[last - 2, last - 1, last]])
 
 
+def test_zebra_repeated_layout_keeps_global_triangle_owners_and_interpolation():
+    from unittest.mock import patch
+    from loadpath import raster
+
+    def panel(x0, slope, knot=None):
+        ys = (-1., 1.) if knot is None else (-1., 0., 1.)
+        poles = [[[x + x0, y, slope*abs(y)] for y in ys] for x in (-.5, .5)]
+        return _Panel(poles, 1, 1, vknots=None if knot is None else [0., 0., knot, 1., 1.])
+
+    # The middle patch has fewer triangles. The two creases share a
+    # layout but have different UVs. The final copy loses every depth tie.
+    left = panel(-1., .1, .25)
+    panels = [left, panel(0., 0.), panel(1., .3, .5), left]
+    cam = Camera(direction="top", width=33, height=23, position=(0., 0., 4.), fov=50.)
+    opts = dict(n=(5, 9), boundary_factor=3, edge_supersample=3, sample_pattern="rotated")
+
+    def expanded(meshes, count):
+        return np.concatenate([block + start for start, layout in meshes for block in layout]), None
+
+    for spline in (False, True):
+        with patch.object(raster, "_raster", wraps=raster._raster) as draw:
+            with patch.object(Q, "_zebra_topology", expanded):
+                expected = Q.ZebraView(panels, cam, spline_normals=spline, **opts)
+            actual = Q.ZebraView(panels, cam, spline_normals=spline, **opts)
+        full, full_edge, packed, packed_edge = draw.call_args_list
+        ends = packed.kwargs["face_map"][0]
+        assert len(packed.kwargs["faces"]) == ends[1] < ends[-1]
+        owner = packed.args[4]
+        assert set(np.searchsorted(ends, owner[owner >= 0], side="right")) == {0, 1, 2}
+        for before, after in ((full, packed), (full_edge, packed_edge)):
+            np.testing.assert_array_equal(before.args[3], after.args[3])
+            np.testing.assert_array_equal(before.args[4], after.args[4])
+        np.testing.assert_array_equal(actual._rays, expected._rays)
+
+
 def test_zebra_shares_only_matching_derivative_grids_across_creased_patches():
     from unittest.mock import patch
 
