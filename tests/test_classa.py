@@ -568,6 +568,38 @@ def test_end_curvature_at_a_transverse_step_trim():
         assert edge["stripeJump"] > 1 and report["counts"]["fail"]["kink"] == 1
 
 
+def test_confirm_a_near_limit_jump_inside_the_join():
+    # At y = 0 the upper patch has curvature x³ and rate 3x³.
+    # A second join at y = -1 sets the network comb reference.
+    flat = _graph(lambda x, y: 0., 0., 1., -1., 0.)
+    lower = _graph(lambda x, y: (y+1)**2, 0., 1., -2., -1.)
+    upper = _graph(lambda x, y: x**3 * y**2 * (1+y) / 2, 0., 1., 0., 1.)
+    shell = _shell([flat, lower, upper])
+    for peak in (.999, 1.001):
+        size = peak * C.STRIPE_PITCH
+        rows, info = C.edge_metrics(shell, size=size)
+        bottom, top = sorted(rows, key=lambda r: r["centre"][1])
+        assert abs(info["kref"] - 2) < 1e-10 and abs(bottom["G2"] - 2) < 1e-10
+        assert abs(top["centre"][0] - .5) < 1e-10 and len(top["points"]) == 12
+        assert (top["stripeJump"] > 1) == (peak > 1)
+        if peak > 1:
+            # The new measurement is halfway from the threshold crossing
+            # to x = 1. Neither the prediction nor the vertex is graded.
+            x = (peak**(-1/3) + 1)/2
+            assert abs(top["G2"] - x**3) < 1e-10
+            comb = np.degrees(np.arctan(C.COMB_HEIGHT * size * 3*x**3 / 2))
+            assert abs(top["combKink"] - comb) < 1e-10
+
+
+def test_predicted_end_crossing_needs_a_measured_break():
+    # The cube-root secant through the first two regular sites
+    # overshoots at x = 0, but the jump is .999 (1-x²) everywhere.
+    flat = _graph(lambda x, y: 0., 0., 1., -1., 0.)
+    upper = _graph(lambda x, y: (1-x*x)*y*y/2, 0., 1., 0., 1.)
+    rows, _ = C.edge_metrics(_shell([flat, upper]), size=.999*C.STRIPE_PITCH)
+    assert .999*(1-(1/13)**2) < rows[0]["stripeJump"] < .999
+
+
 def test_rational_speed_cannot_hide_a_terminal_curvature_break():
     import tempfile
     from loadpath import step
@@ -4947,6 +4979,8 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_single_span_quintic_break_survives_knot_insertion,
          test_low_degree_single_span_end_curvature,
          test_end_curvature_at_a_transverse_step_trim,
+         test_confirm_a_near_limit_jump_inside_the_join,
+         test_predicted_end_crossing_needs_a_measured_break,
          test_rational_speed_cannot_hide_a_terminal_curvature_break,
          test_rational_speed_can_hide_an_interior_curvature_break,
          test_turning_weight_probes_match_scalar_spline_on_clipped_pieces,

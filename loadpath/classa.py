@@ -226,6 +226,9 @@ quadratic through quartic graphs and against STEP derivatives on
 interpolants of Carrera cells with third-row edits. Transverse trims
 use the retained span, checked on a one-sided quadratic knot and
 against STEP readback of the same Carrera joins on extended supports.
+For polynomial joins near the stripe limit, a clamped end-basis model
+can request another interior measurement. Checked against analytic
+power laws and independent STEP derivatives on edited Carrera cells.
 Near-knot curvature peaks are checked on a widening strip and against
 direct STEP derivatives on Carrera joins with varying transverse speed.
 Polynomial end probes assume affine transverse speed to suggest sites,
@@ -2099,18 +2102,16 @@ def _interval_probes(bounds, degree, t):
     return np.concatenate(probes)
 
 
-def _edge_samples(topology, samples, ev):
-    from OCP.BRep import BRep_Tool
-    from OCP.BRepTools import BRepTools
-    from OCP.TopAbs import TopAbs_REVERSED
+def _edge_uses(e, fa, fb, ids):
     from OCP.TopoDS import TopoDS
+    # On a seam OCCT chooses the pcurve by edge orientation.
+    other = TopoDS.Edge(e.Reversed()) if ids[0] == ids[1] else e
+    return ((e, fa), (other, fb))
 
-    def uses(e, fa, fb, ids):
-        # On a seam OCCT chooses the pcurve by edge orientation.
-        other = TopoDS.Edge(e.Reversed()) if ids[0] == ids[1] else e
-        return ((e, fa), (other, fb))
 
-    faces, edges, openEdges = topology
+def _edge_parameters(edges, samples, ev):
+    from OCP.BRep import BRep_Tool
+
     ts = np.linspace(0.0, 1.0, samples + 2)[1:-1]
     params = []
     weight_modes = {}
@@ -2118,7 +2119,7 @@ def _edge_samples(topology, samples, ev):
         t0, t1 = BRep_Tool.Range_s(e)
         t = t0 + ts * (t1 - t0)
         if ev:
-            sides = ((edge, f, ev[i]) for (edge, f), i in zip(uses(e, fa, fb, ids), ids))
+            sides = ((edge, f, ev[i]) for (edge, f), i in zip(_edge_uses(e, fa, fb, ids), ids))
             extra = _span_probes(sides, t, weight_modes)
             if extra:
                 # Both sides often supply the same two insets. Sort
@@ -2126,6 +2127,16 @@ def _edge_samples(topology, samples, ev):
                 probes = sorted(x for x in set(extra).difference(t) if t0 < x < t1)
                 t = np.concatenate((t, probes))
         params.append(t)
+    return params
+
+
+def _edge_samples(topology, samples, ev, *, params=None):
+    from OCP.BRepTools import BRepTools
+    from OCP.TopAbs import TopAbs_REVERSED
+
+    faces, edges, openEdges = topology
+    if params is None:
+        params = _edge_parameters(edges, samples, ev)
     offsets = np.cumsum([0] + [len(t) for t in params])
     n = offsets[-1]
     UV = [np.empty((n, 2)) for _ in range(2)]
@@ -2138,7 +2149,7 @@ def _edge_samples(topology, samples, ev):
         t = params[r]
         s = slice(offsets[r], offsets[r + 1])
         regular[s.start:s.start + samples] = True
-        for side, (edge, f) in enumerate(uses(e, fa, fb, ids)):
+        for side, (edge, f) in enumerate(_edge_uses(e, fa, fb, ids)):
             uv, duv = _pcurve_samples(edge, f, t)
             UV[side][s] = uv
             # A forward wire keeps the face to its left in UV, so the
@@ -3868,11 +3879,62 @@ def edge_metrics(shape, samples=12, size=None, *, seams=False):
     return _edge_metrics(topology, samples, size, ev)
 
 
+def _end_rechecks(S, jump, ev, params):
+    """Predict a possible one-stripe crossing, never a grade."""
+    from OCP.BRep import BRep_Tool
+
+    for r, (_, edge, _, _, ids) in enumerate(S["edges"]):
+        values = jump[S["offsets"][r]:S["offsets"][r+1]]
+        if len(values) < 2 or not 0 < values.max() <= 1:
+            continue
+        sides = [ev[i] for i in ids]
+        if not all(isinstance(e, _BSplineFace) and not e.rational for e in sides):
+            continue
+        # A clamped end basis decays as (1-s)^p. Its p-th root
+        # extrapolates linearly, unlike the jump itself. Use the
+        # larger degree as in _span_probes. Actual normal curvature
+        # need not follow this model, even on polynomial patches.
+        p = max(max(e.p, e.q) for e in sides)
+        t = params[r]
+        order = np.argsort(t)
+        extra = []
+        for end, (i, j) in zip(BRep_Tool.Range_s(edge), (order[:2], order[-2:][::-1])):
+            if values[i] <= values[j] or t[i] == t[j]:
+                continue
+            u, v = float(values[i])**(1/p), float(values[j])**(1/p)
+            if u > v:
+                # Bisect the predicted over-limit interval. Stay
+                # strictly inside even after rounding in edge units.
+                fraction = (1-u) / (u-v)
+                gap = (t[i]-end) - fraction*(t[j]-t[i])
+                probe = end + gap/2
+                if min(end, t[i]) < probe < max(end, t[i]):
+                    extra.append(probe)
+        if extra:
+            yield r, np.concatenate((t, extra))
+
+
 def _edge_metrics(topology, samples, size, ev):
     faces, edges, nopen = topology
     if not edges:
         return [], {"faces": faces, "open": nopen, "size": size, "evalFaces": 0}
-    S = _edge_samples(topology, samples, ev)
+    params = _edge_parameters(edges, samples, ev)
+    S = _edge_samples(topology, samples, ev, params=params)
+    rows, info, jump = _measure_edges(S, size, ev)
+    retry = dict(_end_rechecks(S, jump, ev, params))
+    if retry:
+        # Revisit only the affected joins, keeping their old sites
+        # and the comb reference of the entire original network.
+        subset = faces, [edges[i] for i in retry], nopen
+        refined = _edge_samples(subset, samples, ev, params=list(retry.values()))
+        updated, _, _ = _measure_edges(refined, size, ev, info["kref"])
+        for i, row in zip(retry, updated):
+            rows[i] = row
+    return rows, info
+
+
+def _measure_edges(S, size, ev, kref=None):
+    faces, edges = S["faces"], S["edges"]
     DA, DB = _derivs_for(S, ev, 0), _derivs_for(S, ev, 1)
     nA = _unit(np.cross(DA[(1, 0)], DA[(0, 1)])) * S["sgn"][:, :1]
     nB = _unit(np.cross(DB[(1, 0)], DB[(0, 1)])) * S["sgn"][:, 1:]
@@ -3898,7 +3960,8 @@ def _edge_metrics(topology, samples, size, ev):
     WB = np.stack([b["TT"], b["Td"], b["dd"]], -1)
     kink = stripe_kink(WA, WB, STRIPE_PITCH / size)
     # Local probes must not change the comb reference or the join centre.
-    kref = max(float(np.percentile(np.maximum(np.abs(ka), np.abs(kb))[S["regular"]], 99)), 1e-12)
+    if kref is None:
+        kref = max(float(np.percentile(np.maximum(np.abs(ka), np.abs(kb))[S["regular"]], 99)), 1e-12)
     # The comb tangents are (1, scale * k'). Subtract their signed
     # inclinations so opposite slopes can meet at more than 90 degrees.
     scale = COMB_HEIGHT * size / kref
@@ -3928,7 +3991,7 @@ def _edge_metrics(topology, samples, size, ev):
                      "point": peak(g1), "centre": pts.mean(0).tolist(),
                      "normal": (nm / max(np.linalg.norm(nm), 1e-30)).tolist(), "points": pts,
                      "pointGap": peak(g0), "pointKink": peak(kink), "pointJump": peak(g2), "pointComb": peak(combk)})
-    return rows, {"faces": faces, "open": S["open"], "size": size, "evalFaces": len(ev), "kref": kref}
+    return rows, {"faces": faces, "open": S["open"], "size": size, "evalFaces": len(ev), "kref": kref}, jump
 
 
 # ---- faces: the comb of every iso-curve -------------------------------------

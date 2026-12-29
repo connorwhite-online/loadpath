@@ -168,6 +168,23 @@ side caught all 72 after STEP readback, both with and without an
 inserted transverse knot at the trim. All 90 controls kept their
 grades. These counts describe the same 162 shapes in each representation.
 
+A polynomial join can still pass those probes with a narrow break
+just over one stripe. For two non-rational B-spline faces, let `p`
+be their largest degree and `J` the measured stripe jump. If all
+jumps are at most one, fit a line through the two nearest samples of
+`J^(1/p)` at each end. This is exact for a jump proportional to a
+clamped end basis `(1-s)^p`. Where the line predicts a crossing
+between the outer sample and the vertex, measure again halfway
+from that crossing to the vertex. Recheck only those joins, once,
+with all previous sites and the original network comb reference.
+The prediction can overshoot. Only interior measurements count.
+
+On the same 162 trimmed Carrera pairs with the edits rescaled to
+0.999 and 1.001 stripes, the default check caught all 72 breaks
+at 1.001, up from zero. All 90 smooth or sub-limit cases kept their
+grades. Independent STEP derivatives confirmed each new measurement.
+Peaks away from the ends or with a different profile can still escape.
+
 On a rational spline, the weights can compress the same physical
 break into a much shorter parameter interval. For a straight,
 affinely parameterized UV trace along a constant-u or constant-v
