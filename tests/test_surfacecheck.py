@@ -1314,6 +1314,63 @@ def test_zebra_scan_normal_is_independent_of_units():
         scan(0.)
 
 
+def test_mesh_zebra_preserves_framing_and_depth_ties_with_shared_vertices():
+    from copy import copy
+    from types import SimpleNamespace
+    from loadpath.raster import render
+
+    # Two triangles share a diagonal. A duplicate with different normals
+    # must lose every tie. The unused outlier must not affect framing.
+    vertices = np.array([[-1., -1., 0.], [1., -1., .5], [1., 1., .5], [-1., 1., 0.]])
+    points = np.vstack([vertices, vertices[:3], [1e6, 2e6, 3e6]])
+    faces = np.array([[0, 1, 2], [0, 2, 3], [4, 5, 6]], dtype=np.int32)
+    normals = np.array([[x, y, 2.] for x, y, _ in points])
+    normals[4:7] *= -1
+    points.flags.writeable = faces.flags.writeable = False
+    mesh = SimpleNamespace(vertices=points, faces=faces, vertex_normals=normals,
+                           face_normals=np.zeros((3, 3)))
+    for lens in (dict(direction="top"), dict(position=(.1, .2, 3.), look_at=(0., 0., 0.), fov=45.)):
+        cam = Camera(width=35, height=31, **lens)
+        ref = render(mesh, copy(cam))
+        expected = Q._pixel_interp(mesh, ref, normals, packed=True)
+        actual, mask = Q._mesh_zebra_samples(mesh, cam, normals)
+        assert mask.any() and set(ref["owner"][mask]) == {0, 1}
+        np.testing.assert_array_equal(cam.position, ref["camera"].position)
+        assert cam.ortho == ref["camera"].ortho
+        np.testing.assert_array_equal(mask, ref["mask"])
+        np.testing.assert_array_equal(actual, expected)
+
+
+def test_mesh_zebra_checks_indices_before_compiled_rasterization():
+    from types import SimpleNamespace
+
+    cam = Camera(position=(0., 0., 2.), direction="top", width=11, height=9, ortho=2.)
+    for index in (3, -4, np.uint64(2**64 - 1)):
+        faces = np.array([[0, 1, index]], dtype=type(index))
+        mesh = SimpleNamespace(vertices=np.eye(3), faces=faces, vertex_normals=np.eye(3))
+        with np.testing.assert_raises(IndexError):
+            Q.zebra_image(mesh, cam, smooth=0)
+
+
+def test_mesh_zebra_keeps_separate_custom_camera_projections():
+    from types import SimpleNamespace
+
+    calls = []
+
+    class CustomCamera(Camera):
+        def project(self, points):
+            calls.append(len(points))
+            return super().project(points)
+
+    vertices = np.array([[-1., -1., 0.], [1., -1., 0.], [1., 1., 0.], [-1., 1., 0.]])
+    mesh = SimpleNamespace(vertices=vertices, faces=np.array([[0, 1, 2], [0, 2, 3]]),
+                           face_normals=np.zeros((2, 3)), vertex_normals=np.tile([0., 0., 1.], (4, 1)))
+    settings = dict(direction="top", width=13, height=11)
+    image = Q.zebra_image(mesh, CustomCamera(**settings), smooth=0)
+    assert calls == [6, 4]
+    np.testing.assert_array_equal(image, Q.zebra_image(mesh, Camera(**settings), smooth=0))
+
+
 def test_zebra_reflections_keep_xyz_rounding_and_read_only_normals():
     # Signed zeros can choose opposite sides of the atan2 cut. Include
     # vanishing interpolants and both sides of the normalization floor.

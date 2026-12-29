@@ -79,6 +79,8 @@ catch a phantom ridge or a lump before anyone looks:
   interpolated normals on a distant mirror and translated Carrera patches.
   Compared componentwise reflection with full XYZ arrays on the Carrera
   mesh and six STEP windows, including rotated samples and silhouettes.
+  Checked indexed mesh visibility against expanded triangles on the
+  Carrera, overlapping faces and meshes with unused vertices.
   Checked ray refinement against analytic graphs and independent height
   intersections on six reopened Carrera panels. Compared skipping frozen
   rays with full refinement on those panels and six closed STEP fixtures.
@@ -2366,6 +2368,41 @@ def _raster_rays(S, F, samples, patches, camera, spline_normals, ray_steps, k, s
     return rays, mask
 
 
+def _mesh_zebra_samples(mesh, camera, normals):
+    """Rasterize and interpolate from one projection, without clay shading buffers."""
+    from .raster import Camera, _raster, render
+
+    vertices = np.asarray(mesh.vertices, float)
+    faces = np.asarray(mesh.faces)
+    # Custom projections may depend on the entire input. Preserve their
+    # separate calls for expanded triangle corners and vertex attributes.
+    # Different memory orders can also round the two projections differently.
+    if (type(camera) is not Camera or getattr(camera.project, "__func__", None) is not Camera.project
+            or getattr(camera.fit, "__func__", None) is not Camera.fit or not vertices.flags.c_contiguous):
+        r = render(mesh, camera)
+        return _pixel_interp(mesh, r, normals, packed=True), r["mask"]
+
+    # The compiled rasterizer reads indices without bounds checks.
+    if (vertices.ndim != 2 or vertices.shape[1] != 3 or faces.ndim != 2
+            or faces.shape[1] != 3 or faces.dtype.kind not in "iu"):
+        raise ValueError("expected vertices and indexed triangles")
+    if faces.size and (int(faces.min()) < -len(vertices) or int(faces.max()) >= len(vertices)):
+        raise IndexError("triangle vertex index out of range")
+    faces = np.ascontiguousarray(faces, np.intp)
+    if camera.frame or camera.position is None:
+        # Only referenced vertices contributed to the expanded bounds.
+        used = np.zeros(len(vertices), bool)
+        used[faces] = True
+        camera.fit(vertices if used.all() else vertices[used])
+    screen = camera.project(vertices)
+    shape = camera.height, camera.width
+    depth = np.full(shape, np.inf)
+    owner = np.full(shape, -1, np.int64)
+    _raster(screen, camera.width, camera.height, depth, owner, camera.perspective, faces=faces)
+    del depth
+    return _pixel_values(screen, faces, owner, normals, camera.perspective), owner >= 0
+
+
 def zebra_image(mesh, camera, stripes=14, axis=None, smooth=2, background=(255, 255, 255), *, phase=0.):
     """Zebra stripes (H, W, 3 uint8): the reflection of a row of parallel
     strip lights, as a car designer's studio shows them. The lights run
@@ -2373,14 +2410,13 @@ def zebra_image(mesh, camera, stripes=14, axis=None, smooth=2, background=(255, 
     the form; they stay smooth over a G2 surface, bend sharply at a
     curvature break, kink at a tangent break, and wobble over a lump.
     The optional phase shifts the pattern in radians."""
-    from .raster import render
-    r = render(mesh, camera)
     N = np.asarray(mesh.vertex_normals, float)
     if smooth:
         A, _ = _adjacency(mesh)
         N = _smooth(A, N, smooth)
-    normals = _pixel_interp(mesh, r, N, packed=True)
-    return _zebra_pixels(normals, r["mask"], camera, stripes, axis, background, phase)
+        del A
+    normals, mask = _mesh_zebra_samples(mesh, camera, N)
+    return _zebra_pixels(normals, mask, camera, stripes, axis, background, phase)
 
 
 def _zebra_pixels(n, m, camera, stripes, axis, background, phase=0.):
