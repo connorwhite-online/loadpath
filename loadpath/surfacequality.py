@@ -36,6 +36,8 @@ catch a phantom ridge or a lump before anyone looks:
   refined rims and the same Carrera panels and fixtures.
   Checked vertex buffer reuse against separate projections on those views,
   including rotated silhouette samples and two supersampled passes.
+  Compared blockwise projection with a single vertex batch on creases,
+  refined rims and six Carrera STEP fixtures, including depth ties.
   `zebra_scan` and `zebra_scan_frames` for several light angles on an
   affine XY scan, checked on a translated mirror, a scaled rational
   saddle and six reopened Carrera windows. Checked nearly vertical
@@ -2017,6 +2019,44 @@ def _outside_zebra_view(poles, camera, origin):
     return False
 
 
+def _project_zebra_grids(grids, camera, origin):
+    """Pack native grids straight into the storage for their projected triples."""
+    from .surfacing import _BASIS_CACHE_MAX_ENTRY
+
+    count = sum(len(u) * len(v) for _, u, v in grids)
+    screen = np.empty((count, 3))
+    # Keep whole vector groups together across patch boundaries. A dot
+    # product on an isolated tail can round differently and move a tie.
+    # Automatic framing needs every vertex before projection.
+    capacity = max(1, _BASIS_CACHE_MAX_ENTRY // screen.strides[0])
+    block = 1 << (capacity.bit_length() - 1)
+    if camera.frame or camera.position is None:
+        block = count
+    start = stop = offset = 0
+    for surface, u, v in grids:
+        xyz = surface._evaluate(u, v, 0, 0, True, False, values=surface.poles - origin)
+        points = xyz.reshape(len(u) * len(v), 3)
+        while len(points):
+            if offset == stop:
+                start = offset
+                stop = count if count - start < 2*block else start + block
+                # Contractions produce contiguous coordinate planes. Keep
+                # that layout for projection, then reuse the same
+                # memory in raster order (consecutive x, y, depth).
+                vertices = screen[start:stop].reshape(3, -1).T
+            n = min(len(points), stop - offset)
+            vertices[offset-start:offset-start+n] = points[:n]
+            offset += n
+            points = points[n:]
+            if offset == stop:
+                projected = camera._project(vertices, origin, reuse=True)
+                if projected.shape != vertices.shape:
+                    raise ValueError("expected one projected point per zebra vertex")
+                screen[start:stop] = projected
+        del xyz, points
+    return screen
+
+
 def _project_zebra(surfaces, camera, n, spline_normals, ray_steps, boundary_factor,
                    supersample, sample_pattern, edge_supersample=None):
     """Project and tessellate once for both the full view and any silhouette pass."""
@@ -2072,10 +2112,9 @@ def _project_zebra(surfaces, camera, n, spline_normals, ray_steps, boundary_fact
             samples.append([(a, b) for _, _, a, b in grids])
         for u, v, a, b in grids:
             if origin is None:
-                grid = surface(u, v)
+                points.append(surface(u, v).reshape(-1, 3))
             else:
-                grid = surface._evaluate(u, v, 0, 0, True, False, values=surface.poles - origin)
-            points.append(grid.reshape(-1, 3))
+                points.append((surface, u, v))
             offset += len(u) * len(v)
             if spline_normals:
                 continue
@@ -2094,35 +2133,41 @@ def _project_zebra(surfaces, camera, n, spline_normals, ray_steps, boundary_fact
             return np.empty((0, 3)), np.zeros((camera.height*k, camera.width*k), bool)
         return blank
 
-    # Project once per vertex. The generic mesh renderer would compute
-    # face normals, then discard them in favour of the spline normals.
-    # Release the separate grids before the camera allocates its workspace.
-    vertices = np.concatenate(points)
-    del points
-    # Only the native path owns its complete vertex buffer. A custom
-    # projection can return a read-only view or retain its output.
-    S = camera.project(vertices) if origin is None else camera._project(vertices, origin, reuse=True)
+    # A custom projection can retain its input or return a read-only view.
+    if origin is None:
+        vertices = np.concatenate(points)
+        del points
+        S = camera.project(vertices)
+        del vertices
+    else:
+        S = _project_zebra_grids(points, camera, origin)
+        del points
     # The compiled rasterizer reads indices without bounds checks.
     if S.shape != (offset, 3):
         raise ValueError("expected one projected point per zebra vertex")
-    del vertices
     F, face_map = _zebra_topology(meshes, offset)
     del meshes, layouts, triangles
     values, uv_map = _zebra_parameters(samples) if spline_normals else (np.concatenate(samples), None)
 
+    scale = 1
+
     def sample(k, edge=None, *, final=False):
-        nonlocal S
+        nonlocal S, scale
         if S is None:
             raise RuntimeError("zebra projection already consumed")
         screen = S
         if final:
             S = None
-        # Both passes scale from the original coordinates. Dividing a
-        # rounded first pass back down can change visibility at a tie.
+        # A power of two changes only the exponent, so a denser edge
+        # pass can scale that private buffer directly. Other primary
+        # factors can round at a depth tie and need a separate copy.
         k = int(k)
-        if k > 1:
-            out = screen if final and origin is not None else None
-            screen = np.multiply(screen, (k, k, 1), out=out)
+        if k != scale:
+            ratio = k if scale == 1 else k / scale
+            reuse = origin is not None and (final or (k & (k - 1)) == 0)
+            screen = np.multiply(screen, (ratio, ratio, 1), out=screen if reuse else None)
+            if reuse:
+                scale = k
         return _raster_rays(screen, F, values, patches, camera, spline_normals, ray_steps,
                             k, sample_pattern, edge, uv_map, face_map)
 

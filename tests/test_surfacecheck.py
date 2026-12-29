@@ -1045,6 +1045,35 @@ def test_zebra_camera_reuses_only_private_vertices_after_framing():
             assert camera.ortho == reference.ortho
 
 
+def test_zebra_projection_blocks_cross_grids_without_moving_vertices():
+    from unittest.mock import patch
+    from loadpath import surfacing
+
+    origin = np.array([2.**32, -2.**33, 2.**34])
+    poles = np.array([[[x, y, x*y/4] for y in (-1., 0., 1.)] for x in (-1., 1.)])
+    panel = _Panel(poles + origin, 1, 1, vknots=[0., 0., .43, 1., 1.],
+                   weights=[[1., .75, 1.], [1., 1.5, 1.]])
+    grids, _ = Q._zebra_mesh(panel, (7, 9), 3, {})
+    tasks = [(panel, u, v) for u, v, _, _ in grids]
+    xyz = [panel._evaluate(u, v, 0, 0, True, False, values=panel.poles - origin)
+           for _, u, v in tasks]
+    points = np.concatenate([grid.reshape(-1, 3) for grid in xyz])
+    for lens in ({}, dict(position=origin + [.2, -.3, 4.], fov=46.)):
+        def view():
+            return Camera(direction=(.2, .3, -1.), width=43, height=31, **lens)
+
+        expected = view().project(points, origin=origin)
+        camera = view()
+        with patch.object(surfacing, "_BASIS_CACHE_MAX_ENTRY", 32*3*8), \
+                patch.object(camera, "_project", wraps=camera._project) as project:
+            screen = Q._project_zebra_grids(tasks, camera, origin)
+        assert (project.call_count > 1) == bool(lens)
+        for call in project.call_args_list:
+            assert np.shares_memory(screen, call.args[0])
+        assert screen.flags.c_contiguous
+        np.testing.assert_array_equal(screen, expected)
+
+
 def test_zebra_camera_translation_preserves_rational_seams_and_sweep():
     # Two rational patches share a sharp edge. All pole and camera
     # differences remain exact after shifting the whole scene.
@@ -1369,6 +1398,21 @@ def test_zebra_final_pass_scales_from_original_projection():
         np.testing.assert_array_equal(screen, snapshots[0] * (k, k, 1))
     with np.testing.assert_raises_regex(RuntimeError, "consumed"):
         sample(1)
+
+
+def test_zebra_binary_supersampling_reuses_vertices_for_odd_edge_pass():
+    from unittest.mock import patch
+
+    panel = _Panel([[[x, y, .1*x*y] for y in (-.7, .7)] for x in (-.7, .7)], 1, 1)
+    cam = Camera(direction=(.1, .2, -1.), width=17, height=15, ortho=2.)
+    sample = Q._project_zebra([panel], cam, (4, 5), True, 0, 2, 4, "rotated", 7)
+    with patch.object(Q, "_raster_rays", side_effect=lambda screen, *args: screen):
+        original = sample(1).copy()
+        primary = sample(4)
+        np.testing.assert_array_equal(primary, original * (4, 4, 1))
+        fine = sample(7, final=True)
+        assert np.shares_memory(primary, fine)
+        np.testing.assert_array_equal(fine, original * (7, 7, 1))
 
 
 def test_zebra_custom_camera_can_return_readonly_screen_coordinates():
