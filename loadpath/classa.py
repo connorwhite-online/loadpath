@@ -272,6 +272,8 @@ dense polynomial and rational derivatives and six reopened Carrera panels.
 The joint position and tangent pass is checked against the higher-order
 recurrence for unequal degrees, both sides of a crease and visible Carrera rays.
 Shared basis and slope rows are checked against SciPy at repeated knots.
+Unit cubic Bézier rows are checked through third order against the
+general recurrence and in ray-refined views of six Carrera STEP fixtures.
 Paired bi-6 cap probes are checked against the general contraction and
 ray-refined views of six reopened Carrera test solids.
 The coordinate sums for curvature and its rate are checked against separate
@@ -337,8 +339,33 @@ _CAP_DEGREES = (6, 6)    # subdg2 caps
 
 
 @njit(cache=True, inline="always")
+def _unit_cubic_rows(x, W, order):
+    """Single clamped span [0, 1]. Keep the recurrence's order of sums."""
+    # All knot differences are one. Build the quadratic Bernstein row
+    # once for both the cubic values and the adjacent slope differences.
+    a, b = 1. - x, x
+    u, v, w = a*a, b*a + a*b, b*b
+    W[0, 0], W[0, 1], W[0, 2], W[0, 3] = a*u, b*u + a*v, b*v + a*w, b*w
+    if order >= 1:
+        du, dv, dw = 3.*u, 3.*v, 3.*w
+        W[1, 0], W[1, 1], W[1, 2], W[1, 3] = 0. - du, du - dv, dv - dw, dw
+    if order >= 2:
+        du, dv, dw = 3.*(0. - 2.*a), 3.*(2.*a - 2.*b), 3.*(2.*b)
+        W[2, 0], W[2, 1], W[2, 2], W[2, 3] = 0. - du, du - dv, dv - dw, dw
+    if order >= 3:
+        W[3, 0], W[3, 1], W[3, 2], W[3, 3] = -6., 18., -18., 6.
+
+
+@njit(cache=True, inline="always")
 def _span_derivatives(t, p, x, W, order=None):
     """Fill the p+1 active basis values and their derivatives at x."""
+    if order is None:
+        order = W.shape[0] - 1
+    if (p == 3 and len(t) == 8 and t[0] == t[3] == 0. and t[4] == t[7] == 1.
+            and t.dtype == W.dtype == np.dtype(np.float64)):
+        # Match the promotion in x - lo even for a single-precision site.
+        _unit_cubic_rows(np.float64(x), W, order)
+        return 0
     # Search just the interior knots. Equality selects the right span
     # even at a repeated knot. The outer spans extend to extrapolated x.
     span, stop = p, len(t) - p - 1
@@ -352,8 +379,6 @@ def _span_derivatives(t, p, x, W, order=None):
     # the batched evaluator can use branch-free NumPy division.
     if p and t[span] == t[span + 1]:
         raise ZeroDivisionError("empty spline span")
-    if order is None:
-        order = W.shape[0] - 1
     W[0, 0] = 1.
     for k in range(1, p + 1):
         # Each denominator contains the chosen nonempty span. The k-th

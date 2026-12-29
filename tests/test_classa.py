@@ -3089,6 +3089,30 @@ def test_local_span_search_includes_both_outer_spans_and_repeated_knots():
                 np.testing.assert_array_equal(partial, rows[:order + 1])
 
 
+def test_unit_cubic_rows_keep_the_span_recurrence_at_both_ends():
+    from scipy.interpolate import BSpline
+
+    knots = np.repeat([0., 1.], 4)
+    # Moving just the two unused outer knots forces the general path
+    # without changing any denominator in this span.
+    reference = np.r_[-1., knots[1:-1], 2.]
+    sites = [-.25, -0., 0., np.nextafter(0., 1.), .13, np.float32(.33), .6,
+             np.nextafter(1., 0.), 1., np.nextafter(1., 2.), 1.25]
+    for x in sites:
+        full = np.empty((4, 4))
+        assert C._span_derivatives(reference, 3, x, full) == 0
+        for order in range(4):
+            rows = np.full((4, 4), np.nan)
+            assert C._span_derivatives(knots, 3, x, rows, order) == 0
+            assert rows[:order+1].tobytes() == full[:order+1].tobytes()
+            assert np.isnan(rows[order+1:]).all()
+    # One span need not be clamped or have unit width.
+    for t in (np.r_[-1., -1., 0., 0., 1., 1., 2., 2.], knots * 2.):
+        basis = BSpline(t, np.eye(4), 3)
+        C._span_derivatives(t, 3, .37, full)
+        np.testing.assert_allclose(full, [basis(.37, d) for d in range(4)], atol=1e-14)
+
+
 def test_dense_basis_rows_match_scipy_on_both_sides_and_outside_the_chart():
     knots = np.r_[[0.]*6, .13, [.6]*5, [1.]*6]
     ev = C._BSplineFace.from_surface(SU.Surface(np.zeros((12, 4, 3)), 5, 2, uknots=knots))
@@ -4383,6 +4407,7 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_regular_comb_grid_defers_uncertain_speeds_and_poles,
          test_collapsed_rational_sphere_has_a_flat_comb_to_its_pole, test_partial_derivatives_for_deviations_and_reflections, test_a_periodic_seam_is_not_an_open_edge, test_closed_face_grades_both_sides_of_its_step_seam,
          test_local_span_search_includes_both_outer_spans_and_repeated_knots,
+         test_unit_cubic_rows_keep_the_span_recurrence_at_both_ends,
          test_dense_basis_rows_match_scipy_on_both_sides_and_outside_the_chart,
          test_grid_basis_reuse_respects_sides_orders_and_the_shared_byte_limit,
          test_paired_rows_survive_pole_changes_but_not_changes_of_site_or_side,
