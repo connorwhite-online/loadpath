@@ -396,6 +396,35 @@ warm pairs, with a median paired saving of 23%. On the opposing
 degree-elevated weight progressions, the corresponding times were
 1,769 vs 1,908 ms. These shapes gained extra probes.
 
+**Interior peaks from transverse speed.** Even on a constant-weight
+boundary the first inward weight sum `W(s)` can vary. When transverse
+speed is proportional to this sum, a normal edit two rows in gives
+a curvature term proportional to `B_i^p(s)/W(s)²`. Probe where
+`p s + 2 s (1−s) W′(s)/W(s) = i` on the retained piece. Keep these
+roots separate from the boundary roots in the cache. For positive
+affine `W` each interior factor has one peak. For general profiles
+these are candidate sites and the measured derivatives decide the
+grade. In 640 analytic STEP cases this caught 208 missed breaks and
+preserved all 320 below-limit A grades.
+
+On the six Carrera cells use the transverse map above with linear
+`r` from `1/√R` to `√R` or its reverse, for `R` of 4 and 8. Edit
+the second pole from either end two rows in. Test both signs, with
+and without extra knots. After STEP readback 24 false A grades became
+failures, giving 96 of 96 breaks detected. All 144 smooth and below-limit
+controls kept their grades. Worst jump error against 8,192 independent
+OpenCascade samples per join fell from 0.08765 to 6.33e−7 stripes.
+The edited hood peak moved from 10.27 to 6.73 mm along the join.
+At much larger ratios of 32 and 128, four of eight smooth hood checks
+missed the independent diagonal tolerance of 1e−7 mm in both builds.
+Those cases are separate from the grade comparison.
+
+Against `92367e66`, all 24 original joins kept A+ at six densities.
+Default grading took 39.4 vs 40.1 ms for the six windows and 109.1 vs
+117.2 ms for 24 edited pairs without extra knots (median CPU times
+over 24 alternating warm pairs after STEP loading). Each edited join
+gained nine probes.
+
 When both faces are splines, also apply the rule to the intervals
 formed by the **combined** knot crossings, using the largest degree
 across both faces. Work in the shared edge parameter, since UV

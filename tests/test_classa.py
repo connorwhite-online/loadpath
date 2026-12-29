@@ -795,6 +795,41 @@ def test_rational_speed_on_a_partial_interior_join():
     assert edge["pointJump"] == [.2, 0., 0.]
 
 
+def test_transverse_weights_use_distinct_roots_for_the_same_spline():
+    # For W=1+15u the maxima of u(1-u)/W and u(1-u)/W² differ.
+    t = np.r_[0., 0., 0., 1., 1., 1.]
+    w = np.array([1., 8.5, 16.])
+    memo = {}
+    boundary, = C._rational_weight_modes(t, 2, w, 0., 1., memo)
+    interior, = C._rational_weight_modes(t, 2, np.ones(3), 0., 1., memo, inward=w)
+    assert abs(boundary - 1/5) < 1e-14
+    assert abs(interior - 1/17) < 1e-14
+
+
+def test_transverse_weights_shift_the_interior_curvature_peak():
+    import tempfile
+    from loadpath import step
+
+    # At v=0, x=u, y_v=(1+31u)/4 and z_v=0. Transverse curvature
+    # 4h*u*(1-u)/y_v² peaks at u=1/33 with value h/2.
+    x, y = np.mgrid[0:1:3j, 0:1:3j]
+    z = np.zeros_like(x)
+    flat = SU.Surface(np.stack((x, y-1, z), axis=-1), 2, 2)
+    w = np.ones_like(x)
+    w[:, 1] = (1 + 31*x[:, 1])/4
+    z[1, 2] = .36
+    bent = SU.Surface(np.stack((x, y, z), axis=-1), 2, 2, weights=w)
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, "peak.step")
+        for face in (bent, bent.insert_knots(u=[.25, .75])):
+            SU.write_step(_shell([flat, face]), path, full_precision=True)
+            report = C.check(step.read_step(path), detail=True)
+            edge, = report["edges"]
+            assert edge["G1"] < 1e-10 and abs(edge["G2"] - .18) < 1e-10
+            assert edge["pointJump"] == [round(1/33, 2), 0., 0.]
+            assert edge["stripeJump"] > 1 and report["class"] == "none"
+
+
 def test_transverse_weights_can_hide_a_break_on_a_uniform_boundary():
     import tempfile
     from OCP.BRep import BRep_Builder, BRep_Tool
@@ -3769,6 +3804,8 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_degree_elevation_keeps_rational_curvature_peaks_after_step,
          test_elevated_weight_derivative_at_a_cut_next_to_a_knot,
          test_rational_speed_on_a_partial_interior_join,
+         test_transverse_weights_use_distinct_roots_for_the_same_spline,
+         test_transverse_weights_shift_the_interior_curvature_peak,
          test_transverse_weights_can_hide_a_break_on_a_uniform_boundary,
          test_rational_interior_trim,
          test_trim_at_double_knot_uses_inward_weights,
