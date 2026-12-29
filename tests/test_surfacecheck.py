@@ -1314,6 +1314,41 @@ def test_zebra_scan_normal_is_independent_of_units():
         scan(0.)
 
 
+def test_mesh_zebra_smoothing_keeps_unique_edge_weights_and_tracks_face_edits():
+    import trimesh
+
+    # Several faces share 0-1, including reversed and repeated faces.
+    # A collapsed triangle contributes a self-edge, and vertex 5 is idle.
+    vertices = np.array([[0., 0., 0.], [1., 0., 0.], [0., 1., 0.],
+                         [0., -1., 0.], [0., 0., 1.], [1., 1., 1.]])
+    faces = [[0, 1, 2], [1, 0, 3], [0, 1, 4], [0, 1, 2], [2, 2, 0]]
+    mesh = trimesh.Trimesh(vertices, faces, process=False)
+    values = np.random.default_rng(43).normal(size=vertices.shape)
+
+    def check():
+        graph = Q._zebra_adjacency(mesh)
+        assert Q._zebra_adjacency(mesh) is graph
+        expected, _ = Q._adjacency(mesh)
+        np.testing.assert_array_equal(graph.toarray(), expected.toarray())
+        np.testing.assert_array_equal(Q._smooth(graph, values, 3), Q._smooth(expected, values, 3))
+        return graph
+
+    first = check()
+    assert first[0, 1] == first[1, 0] == 1 and first[2, 2] == 2
+    assert first[5].nnz == 0
+    mesh.faces[0, 2] = 5
+    assert check()[0, 5] == 1
+
+
+def test_mesh_zebra_smoothing_respects_custom_edges():
+    from types import SimpleNamespace
+
+    mesh = SimpleNamespace(vertices=np.eye(3), faces=np.array([[0, 1, 2]]),
+                           edges_unique=np.array([[0, 1]]))
+    graph = Q._zebra_adjacency(mesh)
+    assert graph.nnz == 2 and graph[0, 1] == graph[1, 0] == 1
+
+
 def test_mesh_zebra_preserves_framing_and_depth_ties_with_shared_vertices():
     from copy import copy
     from types import SimpleNamespace

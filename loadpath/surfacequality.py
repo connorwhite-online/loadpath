@@ -81,6 +81,8 @@ catch a phantom ridge or a lump before anyone looks:
   mesh and six STEP windows, including rotated samples and silhouettes.
   Checked indexed mesh visibility against expanded triangles on the
   Carrera, overlapping faces and meshes with unused vertices.
+  Compared zebra smoothing with the unique-edge graph on the Carrera
+  and on duplicate, collapsed and non-manifold triangles.
   Checked ray refinement against analytic graphs and independent height
   intersections on six reopened Carrera panels. Compared skipping frozen
   rays with full refinement on those panels and six closed STEP fixtures.
@@ -2368,6 +2370,34 @@ def _raster_rays(S, F, samples, patches, camera, spline_normals, ray_steps, k, s
     return rays, mask
 
 
+def _zebra_adjacency(mesh):
+    """Unit edge weights for normal smoothing, in vertex index order."""
+    import scipy.sparse as sp
+    import trimesh
+
+    # Keep custom edge definitions. On a native Trimesh, let its cache
+    # invalidate the graph on edits just as it would for edges_unique.
+    if type(mesh) is not trimesh.Trimesh or not hasattr(mesh, "_cache"):
+        return _adjacency(mesh)[0]
+    cache = mesh._cache
+    key = "loadpath.zebra_adjacency"
+    graph = cache[key]
+    if graph is None:
+        # Collapse repeated undirected edges in the upper triangle.
+        # Boolean addition keeps one entry regardless of face count.
+        # Symmetrize in float so a self-edge still contributes twice.
+        faces = np.asarray(mesh.faces)
+        other = np.roll(faces, -1, axis=1)
+        n = len(mesh.vertices)
+        edges = np.minimum(faces, other).ravel(), np.maximum(faces, other).ravel()
+        upper = sp.csr_matrix((np.ones(faces.size, bool), edges), shape=(n, n)).astype(float)
+        del edges, other
+        graph = upper + upper.T
+        graph.sort_indices()
+        cache[key] = graph
+    return graph
+
+
 def _mesh_zebra_samples(mesh, camera, normals):
     """Rasterize and interpolate from one projection, without clay shading buffers."""
     from .raster import Camera, _raster, render
@@ -2412,9 +2442,7 @@ def zebra_image(mesh, camera, stripes=14, axis=None, smooth=2, background=(255, 
     The optional phase shifts the pattern in radians."""
     N = np.asarray(mesh.vertex_normals, float)
     if smooth:
-        A, _ = _adjacency(mesh)
-        N = _smooth(A, N, smooth)
-        del A
+        N = _smooth(_zebra_adjacency(mesh), N, smooth)
     normals, mask = _mesh_zebra_samples(mesh, camera, N)
     return _zebra_pixels(normals, mask, camera, stripes, axis, background, phase)
 
