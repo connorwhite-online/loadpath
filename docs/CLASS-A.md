@@ -928,6 +928,31 @@ decode, fitting, STEP export and checks took 663.2 → 663.6 ms
 (95% interval −3.6% to +2.6%). Only the stripe calculation showed
 a clear speedup.
 
+### Ruling out a two-sided stripe
+
+For a unit direction, the magnitudes of the two components of
+`W gamma` are at most `|TT| + |Td|` and `|Td| + |dd|`. Take the
+length of those bounds with the same arithmetic as the visibility
+test. If at each site at least one side falls strictly below the
+cutoff, the block has zero angular kink. The limiting side can vary
+by site. Keep the full search if even one site remains unresolved.
+A stripe can still end at the seam, so always measure the curvature jump.
+
+On a reopened quartic Carrera hood trim with a third-row pole edit,
+both builds measured zero angular kink and rejected the join. The
+first 13 sites reached 0.98477 stripes. The extra interior measurement
+reached 1.00050 against a peak of 1.00100 from OpenCascade derivatives.
+
+Against `e50193d5`, grading 18 such 1.001-stripe edits across six
+Carrera windows at degrees two through four took 101.03 → 88.23 ms.
+All 36 angle searches could be skipped across the two passes.
+The measured sites, jumps and grades matched on all 162 smooth and
+edited pairs in both STEP representations. Median CPU savings on the
+18 edits were 12.7% (95% bootstrap interval 10.6–14.8%, 32 alternating
+warm pairs on one core after import, resampling adjacent pairs together).
+Mixed blocks still pay for the bound. Grading the six original networks
+was inconclusive at 48.82 → 49.05 ms. All 24 joins retained A+.
+
 ### Single-direction seam sections
 
 Each side of a seam has one tangent per site. For contiguous float64

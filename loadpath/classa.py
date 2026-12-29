@@ -211,6 +211,8 @@ In-place spline recurrences are checked against NumPy on repeated
 knots, one-ulp cuts and the reopened Carrera strips.
 Stripe directions from packed shape operators are checked against
 matrix products, a signed-zero limit and the reopened Carrera joins.
+A component bound on stripe visibility is checked against the full
+direction search on reopened Carrera trims and at the visibility limit.
 A closed face's seam is checked on both pcurves, tested on a clamped
 tube with a tangent break after STEP export.
 Interior seam samples require a regular cross-section frame, checked on
@@ -1161,6 +1163,15 @@ def _stripe_directions(WA, WB, vis2):
     return cand
 
 
+def _stripe_gradient_bound(W):
+    """Bound |W gamma| for every direction in the stripe search."""
+    # Each sine and cosine has magnitude at most one. Bound the two
+    # components separately, then round their length as in _stripe_angles.
+    tt, td, dd = np.abs(W).T
+    x, y = tt + td, td + dd
+    return np.sqrt(x*x + y*y)
+
+
 def _stripe_angles(WA, WB, vis, c, s):
     """Maximum visible angle per site, with directions down the rows."""
     def gradient(W):
@@ -1215,9 +1226,20 @@ def stripe_kink(WA, WB, visible=0.0):
     best = np.empty(K, dtype=np.result_type(WA, WB, float))
     # The 16 fixed directions outnumber the 14 roots and extrema.
     block = _probe_block_size(12 * len(fixed) * best.itemsize)
+    errors = np.geterr()
+    can_bound = (WA.dtype == WB.dtype == np.float64 and errors["under"] == "ignore"
+                 and set(errors.values()) <= {"warn", "ignore"})
     for rows in _probe_blocks(K, block):
         a, b = WA[rows], WB[rows]
         threshold = vis[rows] * (1.0 - 1e-9)
+        if can_bound:
+            # Either side can rule out a kink at each site. Leave mixed
+            # blocks intact so near-ties see the same vector arithmetic.
+            with np.errstate(over="ignore"):
+                hidden = (_stripe_gradient_bound(a) < threshold) | (_stripe_gradient_bound(b) < threshold)
+            if hidden.all():
+                best[rows] = 0.0
+                continue
         peak = _stripe_angles(a, b, threshold, c, s)
         groups = {}
         for psi in _stripe_directions(a, b, vis[rows]**2):

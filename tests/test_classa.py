@@ -1764,6 +1764,22 @@ def test_stripe_kink_visibility_per_site():
             np.testing.assert_array_equal(C.stripe_kink(left, right, visible), got)
 
 
+def test_stripe_kink_skips_only_wholly_hidden_blocks():
+    from unittest.mock import patch
+
+    # A rank-one cusp reaches the inclusive cutoff along the first axis.
+    # One ulp lower it disappears, even opposite a strong gradient.
+    limit = 1.0 - 1e-9
+    dim = np.nextafter(limit, 0.)
+    a = np.array([[dim, 0., 0.], [0., 0., 2.], [limit, 0., 0.]])
+    b = np.array([[-2., 0., 0.], [0., 0., -dim], [-2., 0., 0.]])
+    with np.errstate(all="ignore"), patch.object(C, "_stripe_directions", wraps=C._stripe_directions) as search:
+        np.testing.assert_array_equal(C.stripe_kink(a[:2], b[:2], 1.), [0., 0.])
+        search.assert_not_called()
+        np.testing.assert_array_equal(C.stripe_kink(a, b, 1.), [0., 0., 180.])
+        search.assert_called_once()
+
+
 def test_packed_stripe_products_keep_precision_and_limiting_direction():
     rng = np.random.default_rng(42)
     for dtype in (np.float64, np.float32, np.float16):
@@ -5082,7 +5098,8 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_pcurve_overlap_only_cuts_at_interior_ends,
          test_nonlinear_pcurve_crosses_short_spans_after_step,
          test_curvature_break_and_the_stripe_kink_formula, test_stripe_kink_closed_form_matches_a_sweep,
-         test_stripe_kink_visibility_per_site, test_packed_stripe_products_keep_precision_and_limiting_direction,
+         test_stripe_kink_visibility_per_site, test_stripe_kink_skips_only_wholly_hidden_blocks,
+         test_packed_stripe_products_keep_precision_and_limiting_direction,
          test_discarded_corner_cannot_change_stripe_scale_on_a_mixed_shell,
          test_oblique_trim_resolves_edge_and_interior_extrema, test_oblique_trim_keeps_a_peak_in_a_partly_cut_span,
          test_oblique_trim_keeps_a_stationary_knot_on_a_steep_graph, test_oblique_hole_excludes_the_stationary_point,
