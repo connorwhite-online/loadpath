@@ -508,6 +508,29 @@ knots, median grading CPU time over 24 warm rounds rose from 642 to
 668 ms. The median paired change was +2.1% with a 95% bootstrap
 interval from −1.6% to +8.5%.
 
+**Piecewise polynomial joins.** Equal speeds at the two ends can
+hide a slow region at a knot. At a knot of multiplicity p on a
+degree-p curve, the pieces share one control row. Use each piece's
+own end tangents to estimate the peak above, even if a trim removes
+the knot. Keep the site only inside the retained edge. Lower knot
+multiplicities leave the piece intact. The affine speed assumption
+suggests extra samples and gives no bound for nonlinear speed changes.
+
+Against `0047b625`, test the six Carrera cells with two opposing
+linear speed ramps, either slow at the middle knot or slow at both
+ends. Edit either half, with and without extra knots, on the whole
+edge and three trims. After STEP readback, detection rose from 264
+to 576 of 576 over-limit edits. All 1,344 controls kept their grades.
+Where the peak remained, the worst stripe jump discrepancy against
+the separate OpenCascade survey fell from 0.561 to 0.00000623 stripes.
+Where the trim removed it, the discrepancy stayed at 0.00202 stripes
+or less. The survey includes endpoints and the join samples exclude
+them. On 1,152 analytic STEP pairs, missed breaks fell from 272 to
+zero with all 720 controls accepted. The original 24 Carrera joins
+kept identical reports. For 24 positive full-edge edits at a 32-fold
+speed change without extra knots, median grading CPU time over 24
+warm rounds went from 222 to 231 ms and from 220 to 223 ms on repeat.
+
 When both faces are splines, also apply the rule to the intervals
 formed by the **combined** knot crossings, using the largest degree
 across both faces. Work in the shared edge parameter, since UV

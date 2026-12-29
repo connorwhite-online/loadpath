@@ -216,6 +216,8 @@ direct STEP derivatives on Carrera joins with varying transverse speed.
 Polynomial end probes assume affine transverse speed to suggest sites,
 checked on biquadratic graphs and reparameterized Carrera cells,
 including partial STEP edges and interior isoparametric cuts.
+Piecewise speed estimates are checked on opposing ramps across
+degree-fold knots and direct STEP derivatives on split Carrera cells.
 Weight-aware probes are checked on full and trimmed rational STEP joins
 with known end and interior peaks. Tests cover curvature peaks shifted
 by transverse speed on uniform and varying boundaries and opposing weight
@@ -1596,6 +1598,16 @@ def _polynomial_speed_probe(poles, degree, a, b, cut=None):
         yield a + (b-a)*s
 
 
+def _shared_rows(t, degree):
+    """Indices of the single control row shared across each p-fold knot."""
+    interior = t[degree+1:-degree-1]
+    if len(interior) < degree:
+        return ()
+    # The last copy, counting interior knots from one, indexes the
+    # shared row. Lower multiplicities do not split the speed profile.
+    return np.flatnonzero(interior[degree-1:] == interior[:1-degree]) + degree
+
+
 def _side_probes(edge, face, ev, bounds, weight_modes):
     """Probe compressed ends and interior peaks on affine isoparametric joins."""
     from OCP.BRep import BRep_Tool
@@ -1676,6 +1688,22 @@ def _side_probes(edge, face, ev, bounds, weight_modes):
                 fraction = (u-first[axis]) / (last[axis]-first[axis])
                 if 0 < fraction < 1:
                     yield a + (b-a)*fraction
+        # Opposing speed changes can cancel at the two ends. A p-fold
+        # knot clamps each piece, so its adjacent rows give the two
+        # one-sided tangents. Keep whole-piece coordinates even when
+        # a trim excludes the knot itself.
+        cuts = _shared_rows(t, degree)
+        if len(cuts):
+            lo, hi = sorted((first[axis], last[axis]))
+            i = 0
+            for j in (*cuts, len(rows)-1):
+                left, right = t[degree+i], t[degree+j]
+                if left < hi and lo < right:
+                    for u in _polynomial_speed_probe(rows[i:j+1], degree, left, right, cut):
+                        if lo < u < hi:
+                            fraction = (u-first[axis]) / (last[axis]-first[axis])
+                            yield a + (b-a)*fraction
+                i = j
         return
     w = rows[:, :, 3]
     sites, root = _span_rule(max(ev.p, ev.q))
@@ -1769,11 +1797,8 @@ def _side_probes(edge, face, ev, bounds, weight_modes):
     # cancel over the whole edge. Ignore lower multiplicities so ordinary
     # knot insertion inside a piece preserves these probes.
     interior = t[degree+1:-degree-1]
-    cuts = []
-    if len(interior) >= degree:
-        # The last copy of each p-fold knot indexes the shared control
-        # row when counting interior knots from one.
-        cuts = np.flatnonzero(interior[degree-1:] == interior[:1-degree]) + degree
+    cuts = _shared_rows(t, degree)
+    if len(cuts):
         lo, hi = sorted((first[axis], last[axis]))
         cuts = cuts[(lo < interior[cuts-1]) & (interior[cuts-1] < hi)]
     if len(cuts):

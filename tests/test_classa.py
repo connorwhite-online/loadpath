@@ -851,6 +851,50 @@ def test_trimmed_polynomial_join_keeps_only_the_retained_speed_peak():
                 assert edge["pointJump"] == [.03, 0., 0.]
 
 
+def test_piecewise_polynomial_speed_at_a_double_knot_after_step():
+    import tempfile
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace
+    from loadpath import step
+
+    # Two quadratic pieces share a slow row at x=3/8. The two outside
+    # speeds are equal. In either local coordinate s measured away from
+    # the knot, r=(1+31s)/32 and 4h*s*(1-s)/r² peaks at s=1/33.
+    x, v = np.mgrid[0:1:3j, 0:1:3j]
+    flat = SU.Surface(np.stack((x, v-1, np.zeros_like(x)), -1), 2, 2)
+    x, y = np.meshgrid([0., .1875, .375, .6875, 1.], [0., .5, 1.], indexing="ij")
+    y[:, 1] *= [1., 33/64, 1/32, 33/64, 1.]
+    knots = [0.]*3 + [.375]*2 + [1.]*3
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, "pieces.step")
+        for row, point, interval in ((1, .36, (0., .375-1/256)), (3, .39, (.375+1/256, 1.))):
+            z = np.zeros_like(x)
+            z[row, 2] = .20/32
+            bent = SU.Surface(np.stack((x, y, z), -1), 2, 2, uknots=knots)
+            # First keep both pieces, then trim away the knot but keep
+            # the peak, then remove the peak too.
+            refined = bent.insert_knots(u=[.125, .75])
+            away = (0., .25) if row == 1 else (.5, 1.)
+            for patch, limits in ((bent, (0., 1.)), (refined, interval), (refined, away)):
+                surface = patch.geom.Copy()
+                lo, hi = limits
+                bounds = (lo, hi, 0., 1.)
+                if row == 3:
+                    # The upper trace runs backwards in V.
+                    surface.UReverse()
+                    surface.ExchangeUV()
+                    bounds = (0., 1., 1-hi, 1-lo)
+                faces = [BRepBuilderAPI_MakeFace(flat.geom, lo, hi, 0., 1., 1e-7).Face(),
+                         BRepBuilderAPI_MakeFace(surface, *bounds, 1e-7).Face()]
+                SU.write_step(_shell(faces), path, full_precision=True)
+                report = C.check(step.read_step(path), target="A", detail=True)
+                edge, = report["edges"]
+                assert edge["G1"] < 1e-10
+                assert report["pass"] == (limits == away)
+                if limits != away:
+                    assert abs(edge["G2"] - .20) < 1e-10
+                    assert edge["pointJump"] == [point, 0., 0.]
+
+
 def test_transverse_weights_use_distinct_roots_for_the_same_spline():
     # For W=1+15u the maxima of u(1-u)/W and u(1-u)/W² differ.
     t = np.r_[0., 0., 0., 1., 1., 1.]
@@ -4223,6 +4267,7 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_rational_speed_on_a_partial_interior_join,
          test_polynomial_transverse_speed_can_hide_a_curvature_break,
          test_trimmed_polynomial_join_keeps_only_the_retained_speed_peak,
+         test_piecewise_polynomial_speed_at_a_double_knot_after_step,
          test_transverse_weights_use_distinct_roots_for_the_same_spline,
          test_transverse_weights_keep_boundary_probes_and_distinguish_both_rows,
          test_transverse_weights_shift_the_peak_on_a_geometric_boundary,
