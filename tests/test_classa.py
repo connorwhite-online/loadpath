@@ -1529,6 +1529,52 @@ def test_panel_box_resolves_interior_extrema_and_defers_trims():
     assert C._panel_size(s.insert_knots(u=[.08]).face()) is None
 
 
+def test_single_polynomial_span_keeps_competing_extrema_after_step():
+    import tempfile
+    from math import comb
+    from numpy.polynomial import Chebyshev
+    from OCP.Precision import Precision
+    from loadpath import step
+
+    # z = 25 (f(u) + f(v)), where f(t) = T_11(2t-1) - t. The tilt
+    # makes the first and last interior lobes set the stripe scale.
+    n = 11
+    a = [(-1)**(n-i) * comb(2*n, 2*i) / comb(n, i) - i/n for i in range(n+1)]
+    i, j = np.indices((n+1, n+1))
+    panel = SU.Surface(np.stack((120*i/n, 60*j/n, 25*np.add.outer(a, a)), -1), n, n)
+    f = Chebyshev.basis(n, domain=[0, 1]) - Chebyshev([.5, .5], domain=[0, 1])
+    span = np.ptp(f(np.r_[0., f.deriv().roots(), 1.]))
+    tol = Precision.Confusion_s()
+    expected = np.linalg.norm(np.array([120., 60., 50*span]) + 2*tol)
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, "lobes.step")
+        for surface in (panel, panel.insert_knots(u=[.5], v=[.5])):
+            SU.write_step(surface, path, full_precision=True)
+            assert abs(C.part_size(step.read_step(path)) - expected) < tol
+
+
+def test_single_span_ridge_reduction_charges_transverse_drift():
+    from OCP.Precision import Precision
+
+    # The trough 2v = u + .23 reaches both u edges. A small quadratic
+    # across it leaves the only minimum at u = .42, away from the rim.
+    tol = Precision.Confusion_s()
+    for tilt in (0., tol/8, 1e-4):
+        def height(u, v):
+            return 40*(2*v - u - .23)**2 + tilt*(u - .42)**2
+
+        panel = _graph(height, 0, 1, 0, 1)
+        for net in (panel.poles, panel.poles.transpose(1, 0, 2)):
+            peak = C._ridge_peak(-net[:, :, 2], tol)
+            if tilt > tol:
+                assert peak is None
+            else:
+                assert abs(peak) < tol
+            bounds, origin, _ = C._panel_extrema(SU.Surface(net).face(), tol)
+            assert abs(origin[2] - bounds[2]) < tol
+            assert abs(origin[2] + bounds[5] - height(0, 1)) < tol
+
+
 def test_short_knot_spans_set_the_stripe_scale_at_a_distant_join():
     import tempfile
     from OCP.Precision import Precision
@@ -4487,6 +4533,8 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_extended_trim_needs_surface_support_and_a_spatial_bound,
          test_rational_crop_bounds_each_corner_gap_once,
          test_stripe_scale_uses_the_trimmed_panel, test_panel_box_resolves_interior_extrema_and_defers_trims,
+         test_single_polynomial_span_keeps_competing_extrema_after_step,
+         test_single_span_ridge_reduction_charges_transverse_drift,
          test_short_knot_spans_set_the_stripe_scale_at_a_distant_join,
          test_polynomial_crop_sets_the_stripe_scale_from_the_retained_peak,
          test_polynomial_crop_charges_trim_drift_in_spatial_units,

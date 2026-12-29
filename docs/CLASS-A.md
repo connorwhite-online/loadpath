@@ -4640,8 +4640,38 @@ three zebra views matched exactly.
 Even two spans can hide a peak from the kernel box. On full rectangular
 clamped polynomial panels of degree 3–5 with at least C1 continuity,
 use the same Bézier hull subdivision below 16 knot cells
-as on larger rectangles. Keep the kernel box for the extent of a full
-single-span polynomial neighbour.
+as on larger rectangles.
+
+For a full single-span polynomial rectangle the poles already form
+one Bézier net. Subdivide it directly, allocating the diagonal
+tolerance across both ends of all three axes. A long ridge can
+otherwise duplicate the same peak on each split. For each unresolved
+signed coordinate, try a direction along the ridge. Normalize it so
+its largest component is one. From any interior point at least one
+of the two opposite edges on that axis is reachable along this line.
+Bound the possible change by the largest absolute control value of
+the directional derivative. If this fits the budget, use the remaining
+allowance to bound the two edge curves. Otherwise keep the full patch
+search. The rectangle check and kernel fallback still apply.
+
+On a degree-11 STEP graph with competing peaks, the measured diagonal
+went from 194.190660 to 199.747125 mm. The latter agrees with the
+stationary points to within 0.000000034 mm. Across 86 analytic STEP
+checks on recognized rectangles, 19 diagonal errors exceeded the
+0.0000001 mm tolerance before the change and none did after it.
+A separate degree-12 example reopened with four cubic trim curves.
+It failed the rectangle check and retained a 0.414 mm error in the
+fallback.
+
+The 24 Carrera joins kept identical reports. All 1,440 pairs derived
+from the six windows for the interior speed check kept their grades,
+curvature measurements and sample sites. On the 240 full pairs without
+extra knots the largest diagonal difference from an independent
+OpenCascade derivative search rose from 3.58e-9 to 1.10e-8 mm.
+For 24 of these pairs with a speed ratio of 128 and a positive edit
+5% above the stripe limit, median grading CPU time after STEP import
+fell from 665 to 172 ms in a repeat of 24 alternating warm rounds.
+The six original networks showed no consistent speedup.
 
 In the bicubic STEP test a 10 mm crown occupies four short knot spans
 away from the join. Missing it shortened the diagonal from 130.432 to

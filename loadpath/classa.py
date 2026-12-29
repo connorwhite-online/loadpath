@@ -152,6 +152,9 @@ The stripe scale is checked on a trimmed parabola and on an unevenly
 knotted bicubic with an interior peak between its knots.
 Small multi-span panels are checked on a short-span crown that changes
 a distant join's grade after STEP export and on reopened Carrera shells.
+Single polynomial spans are checked on competing Chebyshev peaks before
+and after knot insertion and independent STEP extrema on split Carrera cells.
+Ridge reduction is checked on oblique parabolic cylinders and tilted bowls.
 Directional subdivision is checked on a full-width ridge before and
 after knot insertion and on a shallow transverse trough.
 Shared Bézier extraction is checked on repeated quartic and quintic
@@ -3264,15 +3267,16 @@ def _panel_extrema(face, tol, panel=None, extract=_bezier_spans, *, crop_box=Non
         return _rational_overhang(panel or face, e, bounds, tol, extract, crop_box)
     if not rectangle and (min(du, dv) < 3 or max(du, dv) > 5):
         return None
-    if rectangle and spans == 1 and not rational:
-        return _KERNEL_RECTANGLE
     e = panel.evaluator if panel is not None else _BSplineFace(s)
     if rectangle:
         if spans == 1:
-            # With just two knots per nonperiodic axis the homogeneous
-            # poles already form one Bézier net. Uneven weights can
-            # compress an interior extremum even without internal knots.
-            return _rational_extrema(e, e.A.transpose(2, 0, 1)[:, None], tol)
+            # With just two knots per nonperiodic axis the poles already
+            # form a Bézier net. Bound interior peaks before any knot insertion.
+            nets = e.A.transpose(2, 0, 1)[:, None]
+            if rational:
+                return _rational_extrema(e, nets, tol)
+            # As for a rectangular crop, budget for both ends of each axis.
+            return _polynomial_extrema(e, nets, tol / np.sqrt(12.), trimmed=False)
         U, V = extract(e._Bu, rational=rational), extract(e._Bv, rational=rational)
         if U is None or V is None:
             return _KERNEL_RECTANGLE
@@ -3312,12 +3316,60 @@ def _panel_extrema(face, tol, panel=None, extract=_bezier_spans, *, crop_box=Non
     return _polynomial_extrema(e, nets, tol, trimmed=cells is not None)
 
 
+def _ridge_peak(net, tol):
+    """Bound a single scalar Bézier patch by two edges along a ridge."""
+    from .surfacing import _BASIS_CACHE_MAX_ENTRY
+
+    def derivative(a):
+        # Elevate the derivative by one degree so both partials are
+        # expressed in the same tensor basis on the unit square.
+        diff = np.diff(a, axis=0)
+        i = np.arange(1, len(a))[:, None]
+        out = np.zeros_like(a)
+        out[1:] = i * diff
+        out[:-1] += i[::-1] * diff
+        return out
+
+    du, dv = derivative(net), derivative(net.T).T
+    if np.abs(du).max() < np.abs(dv).max():
+        du, dv, net = dv, du, net.T
+    i = np.abs(du).argmax()
+    if not du.flat[i]:
+        return None
+    # Try the direction (-r, 1) perpendicular to this gradient pole.
+    # Since |r| <= 1, the projected u values on v=0 and v=1 straddle
+    # the starting u and differ by at most one. At least one is in
+    # [0, 1]. Charge the derivative hull over at most one unit of v.
+    r = dv.flat[i] / du.flat[i]
+    budget = tol - np.abs(dv - r*du).max()
+    if not budget > 0:
+        return None
+    curves = net[:, [0, -1]].T
+    split = _split_halves(len(net)-1)
+    peak = -np.inf
+    for _ in range(np.finfo(float).nmant):
+        peak = max(peak, curves[:, [0, -1]].max())
+        curves = curves[curves.max(axis=1) > peak + budget]
+        if not len(curves):
+            return peak
+        if 2 * curves.nbytes > _BASIS_CACHE_MAX_ENTRY:
+            break
+        curves = (curves @ split.T).reshape(-1, len(net))
+    return None
+
+
 def _polynomial_extrema(e, nets, tol, *, trimmed):
     """Bound polynomial patches by subdivision, keeping only attained peaks."""
     from .surfacing import _BASIS_CACHE_MAX_ENTRY
 
     roots = np.concatenate((-nets, nets))
     best = roots[:, :, ::e.p, ::e.q].max(axis=(1, 2, 3))
+    upper = roots.max(axis=(2, 3))
+    if not trimmed and upper.shape[1] == 1:
+        for i in np.flatnonzero(upper[:, 0] > best + tol):
+            peak = _ridge_peak(roots[i, 0], tol)
+            if peak is not None:
+                best[i], upper[i, 0] = peak, peak + tol
     # Quartering duplicates a long ridge on every round. If the children
     # outgrow the budget, keep the attained bounds but restart from the
     # original spans, bisecting across the ridge.
@@ -3326,7 +3378,7 @@ def _polynomial_extrema(e, nets, tol, *, trimmed):
     if min(e.p, e.q) >= 3:
         splits = ((_quarter_nets, 4),) + splits
     for split, branches in splits:
-        axis, patch = np.where(roots.max(axis=(2, 3)) > best[:, None] + tol)
+        axis, patch = np.where(upper > best[:, None] + tol)
         nets = roots[axis, patch]
         for _ in range(np.finfo(float).nmant):
             if not len(nets):
