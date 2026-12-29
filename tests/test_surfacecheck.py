@@ -1307,6 +1307,34 @@ def test_zebra_sparse_tiles_preserve_dense_depth_and_triangle_order():
                 np.testing.assert_array_equal(actual, expected)
 
 
+def test_zebra_sparse_groups_keep_crossing_faces_and_original_owner_ids():
+    from loadpath.raster import _raster, _tile_counts, _touches_tile
+
+    # No corner of the large triangle is inside a selected tile. It covers
+    # the centre tile, and the final partial group covers the sensor corner.
+    vertices = np.array([[0., 0., 1.], [1., 0., 1.], [0., 1., 1.],
+                         [-3., -3., 2.], [21., -3., 4.], [-3., 21., 3.],
+                         [17., 11., 1.], [25., 11., 1.], [17., 19., 1.]])
+    faces = np.repeat(np.array([[0, 1, 2], [3, 4, 5], [0, 1, 2], [6, 7, 8]], np.int32),
+                      [128, 128, 128, 1], axis=0)
+    k, width, height = 3, 21, 15
+    tiles = np.full((height//k, width//k), -1)
+    tiles[2, 2], tiles[-1, -1] = 0, 1
+    counts = _tile_counts(tiles)
+    assert not _touches_tile(vertices, faces, 0, 128, counts, k)
+    assert _touches_tile(vertices, faces, 128, 256, counts, k)
+    for perspective, offsets in [(False, None), (True, (np.arange(width) % k + .5) / k - .5)]:
+        dense = np.full((height, width), np.inf), np.full((height, width), -1)
+        sparse = np.full((2*k, k), np.inf), np.full((2*k, k), -1)
+        _raster(vertices[faces], width, height, *dense, perspective, offsets)
+        _raster(vertices, width, height, *sparse, perspective, offsets, tiles, faces=faces)
+        # Repeated faces tie at exactly the same depth. Keep the first.
+        assert {128, 384} <= set(np.unique(sparse[1]))
+        for full, actual in zip(dense, sparse):
+            expected = np.vstack((full[2*k:3*k, 2*k:3*k], full[-k:, -k:]))
+            np.testing.assert_array_equal(actual, expected)
+
+
 def test_zebra_edge_supersampling_matches_dense_pixels_across_overlaps():
     from unittest.mock import patch
     from loadpath import raster, surfacing

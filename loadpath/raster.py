@@ -15,6 +15,8 @@ were checked against expanded triangles on those six panels and
 six closed Carrera fixtures, including the sparse silhouette pass.
 Camera workspace reuse was checked against the previous projection
 on those patches and against analytic depths across the eye plane.
+Sparse triangle group rejection was checked against the full traversal
+on clipped overlaps, refined panel boundaries and six Carrera fixtures.
 
 A camera in a spec:
 
@@ -198,7 +200,61 @@ def _raster(S, W, H, depth, owner, perspective=False, offsets=None, tiles=None, 
     # share projected vertices, so read their indices in triangle order.
     vertices = np.ascontiguousarray(S).reshape(-1, 3)
     count = S.shape[0] if faces is None else faces.shape[0]
-    for t in range(count):
+    # Build a lookup table only for a sparse selection with more
+    # triangles than tiles. A fully selected sensor cannot skip a group.
+    if (tiles is not None and faces is not None and 0 < tiles.size < count
+            and owner.shape[0] < tiles.size * owner.shape[1]):
+        counts = _tile_counts(tiles)
+        # Groups of 32 balanced lookup cost and rejection on the 65 and
+        # 161 sample Carrera grids. Preserve triangle IDs and depth ties.
+        group = 32
+        for start in range(0, count, group):
+            stop = min(start + group, count)
+            if _touches_tile(vertices, faces, start, stop, counts, owner.shape[1]):
+                _raster_range(vertices, faces, start, stop, W, H, depth, owner, perspective, offsets, tiles)
+    else:
+        _raster_range(vertices, faces, 0, count, W, H, depth, owner, perspective, offsets, tiles)
+
+
+@njit
+def _tile_counts(tiles):
+    """Summed-area table of selected output pixels, with a zero border."""
+    h, w = tiles.shape
+    counts = np.zeros((h+1, w+1), np.int64)
+    for y in range(h):
+        row = 0
+        for x in range(w):
+            row += tiles[y, x] >= 0
+            counts[y+1, x+1] = counts[y, x+1] + row
+    return counts
+
+
+@njit(inline="always")
+def _touches_tile(vertices, faces, start, stop, counts, k):
+    """Can any triangle's inclusive raster box reach a selected tile?"""
+    xmin = ymin = math.inf
+    xmax = ymax = -math.inf
+    for t in range(start, stop):
+        for column in range(3):
+            i = faces[t, column]
+            x, y = vertices[i, 0], vertices[i, 1]
+            xmin, xmax = min(xmin, x), max(xmax, x)
+            ymin, ymax = min(ymin, y), max(ymax, y)
+
+    # Clip in floating point before conversion, even for distant vertices.
+    # Round out to sensor samples before dividing into k by k tiles.
+    h, w = counts.shape[0] - 1, counts.shape[1] - 1
+    left = int(math.floor(max(0., min(xmin, w*k-1)))) // k
+    right = int(math.ceil(max(0., min(xmax, w*k-1)))) // k + 1
+    top = int(math.floor(max(0., min(ymin, h*k-1)))) // k
+    bottom = int(math.ceil(max(0., min(ymax, h*k-1)))) // k + 1
+    return (counts[bottom, right] - counts[top, right]
+            - counts[bottom, left] + counts[top, left]) > 0
+
+
+@njit
+def _raster_range(vertices, faces, start, stop, W, H, depth, owner, perspective, offsets, tiles):
+    for t in range(start, stop):
         if faces is None:
             a, b, c = 3*t, 3*t + 1, 3*t + 2
         else:
