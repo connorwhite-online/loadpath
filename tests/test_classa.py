@@ -1957,6 +1957,43 @@ def _bezier_crop(g, sides):
     return face
 
 
+def test_rational_overhang_needs_a_spatial_bound():
+    from unittest.mock import patch as mock_patch
+    from OCP.Precision import Precision
+    from loadpath import booleans, step
+
+    # The right rim reaches u = 1+h/2 at v = 1/2. Its X coordinate
+    # u/(a*(1-u)+u) can move much further than the UV discrepancy.
+    h = C._UV_TOL/2
+    x, y = np.mgrid[0:1:2j, 0:1:2j]
+    p, q, r, s = (0., 0.), (1., 0.), (1., 1.), (0., 1.)
+    sides = ([p, q], [q, (1+h, .5), r], [r, s], [s, p])
+    tol = Precision.Confusion_s()
+    for a in (2., 1000.):
+        surface = SU.Surface(np.stack((x, y, 0*x), -1), 1, 1, weights=a**(1-x))
+        peak = (1+h/2)/(1-(a-1)*h/2)
+        expected = np.linalg.norm(np.array([peak, 1., 0.]) + 2*tol)
+        for patch in (surface, surface.insert_knots(u=[.25, .75])):
+            face = _bezier_crop(patch.geom, sides)
+            assert step.shape_valid(face)
+            panel = C._CombFace(face)
+            assert not panel.rectangle
+            size = C._panel_size(face)
+            assert size == C._panel_size(face, [panel])
+            if a == 2.:
+                assert size is not None and abs(size - expected) < tol
+            else:
+                assert size is None
+                # Keep a resolved kernel peak but reject an undersized box.
+                for width in (peak, .5):
+                    lo, hi = np.zeros(3)-tol, np.array([width, 1., 0.])+tol
+                    with mock_patch.object(booleans, "box", return_value=(lo, hi)) as kernel:
+                        estimate = C.part_size(panel)
+                    assert kernel.call_count == 1
+                    kept = np.array([max(1., width), 1., 0.])
+                    assert abs(estimate - np.linalg.norm(kept + 2*tol)) < tol
+
+
 def _sloping_ridge_report(path):
     import tempfile
     from loadpath import step
@@ -3881,6 +3918,7 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_rational_crop_keeps_a_compressed_peak_in_the_stripe_scale,
          test_rational_crops_on_one_carrier_use_their_own_intervals,
          test_nearly_rectangular_rational_crop_needs_a_spatial_bound,
+         test_rational_overhang_needs_a_spatial_bound,
          test_sloping_rational_crop_keeps_the_stripe_failure_after_step,
          test_refitted_rational_crop_keeps_the_stripe_failure_after_step,
          test_wide_rational_crop_bounds_a_peak_between_trim_knots,

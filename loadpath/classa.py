@@ -164,6 +164,8 @@ and the same Carrera sections with linear and quadratic cross sections.
 Full and cropped positive-weight rational rectangles are checked against
 analytic STEP ridges, a single-span peak compressed near a corner and
 independent OpenCascade extrema on reparameterized sections.
+Rational rim overhangs are checked on bowed bilinear faces with known
+peak positions and reopened Carrera cells with varying transverse speed.
 Local UV gap bounds are checked on sloping and bowed trims, diagonal
 corner gaps and reopened rational crops from the joined Carrera panels.
 Outer hulls and diagonal uncertainty are checked against a quadratic
@@ -2290,7 +2292,7 @@ def _span_nets(e, U, V):
     return P.reshape(dims, len(U) // a, a, len(V) // b, b).transpose(0, 1, 3, 2, 4).reshape(dims, -1, a, b)
 
 
-def _crop_rectangles(face, bounds):
+def _crop_rectangles(face, bounds, *, include_hulls=False):
     """Enclose STEP corner roundoff assuming each gap closes inside its endpoint box."""
     from OCP.TopAbs import TopAbs_IN
     from OCP.TopoDS import TopoDS_Iterator
@@ -2327,7 +2329,7 @@ def _crop_rectangles(face, bounds):
         a, b = a[n:], b[n:]
     lo, hi = np.reshape(bounds, (2, 2)).T
     if np.any(a < lo) or np.any(b > hi):
-        if not extended or np.any(lo-a > _UV_TOL) or np.any(b-hi > _UV_TOL):
+        if not (extended or include_hulls) or np.any(lo-a > _UV_TOL) or np.any(b-hi > _UV_TOL):
             return None
         lo, hi = np.minimum(lo, a.min(axis=0)), np.maximum(hi, b.max(axis=0))
         bounds = lo[0], hi[0], lo[1], hi[1]
@@ -2512,6 +2514,79 @@ class _CropBounds:
 _DEFER_CROP = object()
 
 
+def _bounded_crop(face, origin, best, gaps, tol, crop_box):
+    """Constrain each kernel estimate, deferring it when a neighbour may dominate."""
+    if crop_box is None:
+        return None
+    shape = face.face if isinstance(face, _CombFace) else face
+    crop = _CropBounds(shape, origin, best, best+gaps)
+    if crop_box is _DEFER_CROP:
+        return crop
+    return crop.estimate(tol, crop_box), origin, True
+
+
+def _rational_overhang(face, e, bounds, tol, extract, crop_box):
+    """Bound a nearly full rectangle even if STEP puts a rim just outside the knots."""
+    from math import expm1, log1p, sqrt
+    from OCP.TopAbs import TopAbs_OUT
+
+    boxes = _crop_rectangles(face, bounds, include_hulls=True)
+    if boxes is None or _classifier(face).PerformInfinitePoint() != TopAbs_OUT:
+        return None
+    inner, outer = boxes
+    rows, strips = [], []
+    for i, basis in ((0, e._Bu), (2, e._Bv)):
+        t, p = basis.t, basis.k
+        lo, hi = max(inner[i], t[p]), min(inner[i+1], t[-p-1])
+        # Extrapolation must use the very same polynomial as the
+        # restricted end span. Never extrapolate across an internal knot.
+        if not (lo < hi and lo < t[p+1] and hi > t[-p-2]):
+            return None
+        left, right = lo - outer[i], outer[i+1] - hi
+        if max(left, right) > _UV_TOL:
+            return None
+        strips.append((left / (min(hi, t[p+1])-lo), right / (hi-max(lo, t[-p-2]))))
+        row = extract(basis, rational=True, interval=(lo, hi))
+        if row is None:
+            return None
+        rows.append(row)
+
+    nets = _span_nets(e, *rows)
+    w = nets[3]
+    if not np.isfinite(nets).all() or np.any(w <= 0):
+        return None
+    # Clamp an outside point to the retained inner rectangle. At
+    # distance d in end-span units, divide by the end basis (1+d)^p.
+    # Relative to the end term, the absolute contribution of pole i
+    # is bounded by binom(p,i)*(d*r)^i for adjacent weight ratio <= r.
+    # The two binomial sums multiply, including at a corner.
+    growth = 0.
+    for axis, (left, right) in enumerate(strips, 1):
+        a = np.moveaxis(w, axis, -1)
+        ratio = a[..., 1:] / a[..., :-1]
+        if not np.isfinite(ratio).all() or ratio.min() <= 0:
+            return None
+        growth += (a.shape[-1]-1) * log1p(max(left*ratio.max(), right/ratio.min()))
+    if not growth < log1p(1.):
+        return None
+    tail = expm1(growth)
+    # The denominator retains at least 1-tail. Each side of the box
+    # can grow by the pole diameter times tail/(1-tail). Charge both
+    # sides before spending the remaining diagonal budget on subdivision.
+    padding = np.ptp(nets[:3]/w, axis=(1, 2, 3)) * (tail/(1-tail))
+    budget = (tol - 2*np.linalg.norm(padding)) / sqrt(12.)
+    if budget <= 0 and crop_box is None:
+        return None
+    result = _rational_extrema(e, nets, budget if budget > 0 else tol)
+    if result is _KERNEL_RECTANGLE:
+        return None
+    best = result[0]
+    if budget > 0:
+        return best, e.origin, True
+    # A larger uncertainty still bounds any estimate of the six sides.
+    return _bounded_crop(face, e.origin, best, tol + np.tile(padding, 2), tol, crop_box)
+
+
 def _rational_crop(face, e, bounds, rectangle, tol, extract, crop_box):
     """Resolve the crop or, when requested, constrain a kernel estimate."""
     inner = bounds
@@ -2580,13 +2655,7 @@ def _rational_crop(face, e, bounds, rectangle, tol, extract, crop_box):
                 _crop_corner_gaps(e, bounds, nets, best, gaps, rim)
             if wide and np.linalg.norm(gaps[:3] + gaps[3:]) <= tol:
                 return best, e.origin, True
-            if crop_box is None:
-                return None
-            shape = face.face if isinstance(face, _CombFace) else face
-            crop = _CropBounds(shape, e.origin, best, best+gaps)
-            if crop_box is _DEFER_CROP:
-                return crop
-            return crop.estimate(tol, crop_box), e.origin, True
+            return _bounded_crop(face, e.origin, best, gaps, tol, crop_box)
         # Within classifier roundoff keep the conservative inset test.
         if not wide and uncertainty > budget:
             best, _, _ = _crop_rim(face, e, best)
@@ -2623,17 +2692,22 @@ def _panel_extrema(face, tol, panel=None, extract=_bezier_spans, *, crop_box=Non
     bounds = panel.bounds if panel is not None else BRepTools.UVBounds_s(face)
     domain = s.Bounds()
     cropped = bounds != domain
-    if cropped and not (rational and domain[0] <= bounds[0] < bounds[1] <= domain[1]
-                        and domain[2] <= bounds[2] < bounds[3] <= domain[3]):
+    if cropped and (not rational or face.NbChildren() != 1):
         return None
     cells = lines = None
     rectangle = panel.rectangle if panel is not None else _uv_rectangle(face, *bounds)
-    if cropped:
-        if face.NbChildren() != 1:
-            return None
+    if cropped and (domain[0] <= bounds[0] < bounds[1] <= domain[1]
+                    and domain[2] <= bounds[2] < bounds[3] <= domain[3]):
         e = panel.evaluator if panel is not None else _BSplineFace(s)
         return _rational_crop(panel or face, e, bounds, rectangle, tol, extract, crop_box)
-    if not rectangle and (rational or min(du, dv) < 3 or max(du, dv) > 5):
+    # Even when UVBounds matches the domain exactly, a refitted
+    # cubic rim can have poles a few ulps outside it.
+    if rational and (cropped or not rectangle):
+        if face.NbChildren() != 1 or any(abs(a-b) > _UV_TOL for a, b in zip(bounds, domain)):
+            return None
+        e = panel.evaluator if panel is not None else _BSplineFace(s)
+        return _rational_overhang(panel or face, e, bounds, tol, extract, crop_box)
+    if not rectangle and (min(du, dv) < 3 or max(du, dv) > 5):
         return None
     if rectangle and spans == 1 and not rational:
         return _KERNEL_RECTANGLE

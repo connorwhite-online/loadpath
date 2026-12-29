@@ -5010,6 +5010,36 @@ The benefit depends on having redundant kernel calls. A single face
 still uses its original fallback, and a shell whose cuts all set
 limits pays the ordering cost without saving a call.
 
+**Rational rims outside the knot range.** A refitted STEP edge can
+have UV poles just beyond the surface even when the reported bounds
+match the knots. For a single near-rectangular wire, bound the rim
+with its control hulls and extract a rectangle known to lie inside.
+Measure the uncovered strips in widths of the retained end spans.
+For distance `d`, degree `p` and adjacent weight ratio at most `r`
+going inwards, the sum of absolute Bernstein contributions relative
+to the end term is at most `(1 + d r)^p`. Multiply the bounds for
+both axes and subtract one to get the tail `T`. When `T < 1`, expand
+each side by at most `T/(1−T)` times the pole range on that axis.
+Charge both sides to the diagonal budget. If the bound is too wide,
+constrain the kernel estimate to the resulting interval.
+
+Against `0d0f1297`, repeat the transverse speed test on six Carrera
+cells with endpoints 1/8 and R/8 in both orders for R = 32 and 128.
+On 240 reopened pairs, a separate homogeneous spline search along
+the trims and across the faces found 93 → 10 diagonal differences
+above 1e−7 mm. The largest fell from 0.02594 to 0.00000855 mm.
+All ten remaining misses used kernel estimates. The earlier OpenCascade
+D1 search still disagreed in 134 → 129 cases, including one new
+disagreement where the nominal corner and pole boxes both supported
+the new size. On 32 planes and parabolic panels with known extrema,
+misses fell from 12 to zero.
+
+All 96 manufactured breaks and 144 control grades stayed unchanged.
+For 24 smooth pairs without extra knots, default inspection took
+378 → 166 ms (median CPU time over 24 alternating warm pairs after
+STEP import). On the six original networks the median paired change
+was +0.4%, inconclusive. All 24 original joins retained A+.
+
 **Spline rows on rational trims.** Clamping a cut for the inward
 derivative and extracting Bernstein coefficients for the box both
 use short de Boor recurrences. With JIT, clamping overwrites rows
