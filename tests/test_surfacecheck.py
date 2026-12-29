@@ -1350,6 +1350,13 @@ def test_zebra_sweep_reuses_only_constant_gray_intervals():
     np.testing.assert_array_equal(actual, expected)
     assert sum(call.args[0].size for call in direct.call_args_list) < frames * len(pattern)
 
+    # These phases can still use the table, but exceed signed 32-bit
+    # range before wrapping. Narrowing too soon would lose the low bits.
+    wide = turns * 2.**17
+    shade = Q._stripe_lookup(wide)
+    assert shade is not None
+    np.testing.assert_array_equal(shade(.41), Q._stripe_gray(wide, .41))
+
     # At very large angles adding a phase can lose more than one bin.
     distant = turns * 2.**44
     for i, gray in enumerate(Q._sweep_grays(distant, 3)):
@@ -1889,6 +1896,44 @@ def test_zebra_view_indexes_repeated_phases_without_moving_byte_transitions():
         assert index.call_count == 3
         for phase in (0., .5):
             check(2.**45, phase, -angles, cam.up)
+
+
+def test_zebra_view_shares_one_phase_index_across_sweeps_and_stills():
+    from unittest.mock import patch
+
+    cam = Camera(direction="top", width=256, height=256, ortho=1.)
+    panel = _Panel([[[x, y, x*y] for y in (-1., 1.)] for x in (-1., 1.)], 1, 1)
+    view = Q.ZebraView([panel], cam, n=(2, 2))
+
+    def check(image, density, axis, phase):
+        angles = Q._stripe_angles(view._rays, Q._stripe_axes(cam, axis))
+        expected = view._render(Q._stripe_gray(density * angles, phase))
+        np.testing.assert_array_equal(image, expected)
+        image.fill(0)
+
+    with patch.object(Q, "_stripe_lookup", wraps=Q._stripe_lookup) as index:
+        first = view.sweep(3, 17.5)
+        check(next(first), 17.5, cam.right, 0.)
+        check(view.image(17.5, phase=-.73), 17.5, cam.right, -.73)
+        replay = view.sweep(4, 17.5)
+        check(next(replay), 17.5, cam.right, 0.)
+        assert index.call_count == 1
+
+        # Change scalar precision, then light, with both iterators suspended.
+        other = view.sweep(2, np.float32(17.5), axes=[cam.right, cam.up])
+        for axis in (cam.right, cam.up):
+            for phase in (0., np.pi):
+                check(next(other), np.float32(17.5), axis, phase)
+        assert index.call_count == 3
+        for i, frame in enumerate(first, 1):
+            check(frame, 17.5, cam.right, 2*np.pi*i/3)
+        for i, frame in enumerate(replay, 1):
+            check(frame, 17.5, cam.right, 2*np.pi*i/4)
+        # Stills can populate the same index for the next sweep.
+        for phase in (1., 2.):
+            check(view.image(23, phase=phase), 23, cam.right, phase)
+        check(next(view.sweep(2, 23)), 23, cam.right, 0.)
+        assert index.call_count == 4
 
 
 def test_zebra_sweep_shares_camera_rays_across_light_axes():
