@@ -30,6 +30,8 @@ catch a phantom ridge or a lump before anyone looks:
   rational patches and six closed STEP fixtures from Carrera scans.
   Checked shared grid indices against independent tessellation on those
   fixtures and the six open panels, including refined boundary fans.
+  Compared shared derivative grids with expanded parameters on creases,
+  refined rims and the same Carrera panels and fixtures.
   `zebra_scan` and `zebra_scan_frames` for several light angles on an
   affine XY scan, checked on a translated mirror, a scaled rational
   saddle and six reopened Carrera windows. Checked nearly vertical
@@ -694,7 +696,7 @@ def _pixel_kernel():
     from .raster import _sample_xy_jit, njit
 
     @njit(cache=True)
-    def interpolate(S, F, owner, X, perspective, clamp, offsets, first_row, sensor):
+    def interpolate(S, F, owner, X, perspective, clamp, offsets, first_row, sensor, uv_map):
         """Interpolate only visible samples. Avoid a pixels × corners ×
         components array for a large inspection image."""
         out = np.empty((np.count_nonzero(owner >= 0), X.shape[1]))
@@ -726,6 +728,12 @@ def _pixel_kernel():
                     wa, wb, wc = wa / S[a, 2], wb / S[b, 2], wc / z
                 scale = wa + wb + wc
                 wa, wb, wc = wa / scale, wb / scale, wc / scale
+                if uv_map is not None:
+                    # All three corners belong to one patch, even on a
+                    # boundary fan. Only their parameter indices move.
+                    ends, shifts = uv_map
+                    shift = shifts[np.searchsorted(ends, a, side="right")]
+                    a, b, c = a - shift, b - shift, c - shift
                 for d in range(X.shape[1]):
                     va, vb, vc = X[a, d], X[b, d], X[c, d]
                     value = wa * va + wb * vb + wc * vc
@@ -740,12 +748,13 @@ def _pixel_kernel():
     return interpolate
 
 
-def _pixel_values(S, F, owner, X, perspective, *, clamp=False, offsets=None, first_row=0, sensor=None):
+def _pixel_values(S, F, owner, X, perspective, *, clamp=False, offsets=None, first_row=0, sensor=None,
+                  uv_map=None):
     X = np.asarray(X, float)
-    if X.ndim not in (1, 2) or len(X) != len(S):
+    if X.ndim not in (1, 2) or (len(X) if uv_map is None else uv_map[0][-1]) != len(S):
         raise ValueError("expected one value per vertex")
     values = X if X.ndim == 2 else X[:, None]
-    vals = _pixel_kernel()(S, F, owner, values, perspective, clamp, offsets, first_row, sensor)
+    vals = _pixel_kernel()(S, F, owner, values, perspective, clamp, offsets, first_row, sensor, uv_map)
     return vals if X.ndim == 2 else vals[:, 0]
 
 
@@ -867,6 +876,38 @@ def _zebra_indices(blocks, vertex_count):
         np.add(block, offset, out=faces[start:stop])
         start = stop
     return faces
+
+
+def _zebra_parameters(patches):
+    """Expand distinct derivative grids and map global vertices to their UV rows."""
+    starts = {}
+    unique = []
+    ends, shifts = [], []
+    size = total = 0
+    for grids in patches:
+        # Equal dimensions need not mean equal knots. Include the exact
+        # one-sided sites at creases, periodic seams and subdivided rims.
+        key = tuple((a.tobytes(), b.tobytes()) for a, b in grids)
+        count = sum(len(a)*len(b) for a, b in grids)
+        if key not in starts:
+            starts[key] = size
+            unique.extend(grids)
+            size += count
+        # One constant shift covers the interior and both perimeter grids.
+        shifts.append(total - starts[key])
+        total += count
+        ends.append(total)
+
+    uv = np.empty((size, 2))
+    start = 0
+    for a, b in unique:
+        stop = start + len(a)*len(b)
+        grid = uv[start:stop].reshape(len(a), len(b), 2)
+        grid[:, :, 0] = a[:, None]
+        grid[:, :, 1] = b
+        start = stop
+    mapping = None if size == total else (np.asarray(ends), np.asarray(shifts))
+    return uv, mapping
 
 
 def _normal_poles(surface):
@@ -1987,15 +2028,17 @@ def _project_zebra(surfaces, camera, n, spline_normals, ray_steps, boundary_fact
         blocks.extend((offset, block) for block in triangles)
         if spline_normals:
             patches.append((surface, sum(map(len, triangles))))
+            samples.append([(a, b) for _, _, a, b in grids])
         for u, v, a, b in grids:
             if origin is None:
                 grid = surface(u, v)
             else:
                 grid = surface._evaluate(u, v, 0, 0, True, False, values=surface.poles - origin)
             points.append(grid.reshape(-1, 3))
+            offset += len(u) * len(v)
             if spline_normals:
-                samples.append(np.column_stack((np.repeat(a, len(b)), np.tile(b, len(a)))))
-            elif standard:
+                continue
+            if standard:
                 # Tangents may use each patch's own origin. Keep one-sided
                 # derivative parameters distinct from the position grid.
                 Bu = {i: surface._basis("u", a, i) for i in (0, 1)}
@@ -2005,7 +2048,6 @@ def _project_zebra(surfaces, camera, n, spline_normals, ray_steps, boundary_fact
                 del d
             else:
                 samples.append(_zebra_normals(surface.derivative(a, b, du=1), surface.derivative(a, b, dv=1)))
-            offset += len(u) * len(v)
     if not points:
         def blank(k, edge=None):
             return np.empty((0, 3)), np.zeros((camera.height*k, camera.width*k), bool)
@@ -2023,16 +2065,16 @@ def _project_zebra(surfaces, camera, n, spline_normals, ray_steps, boundary_fact
     del vertices
     F = _zebra_indices(blocks, offset)
     del blocks, layouts, triangles
-    values = np.concatenate(samples)
+    values, uv_map = _zebra_parameters(samples) if spline_normals else (np.concatenate(samples), None)
 
     def sample(k, edge=None):
         return _raster_rays(S, F, values, patches, camera, spline_normals, ray_steps,
-                            int(k), sample_pattern, edge)
+                            int(k), sample_pattern, edge, uv_map)
 
     return sample
 
 
-def _raster_rays(S, F, samples, patches, camera, spline_normals, ray_steps, k, sample_pattern, edge):
+def _raster_rays(S, F, samples, patches, camera, spline_normals, ray_steps, k, sample_pattern, edge, uv_map):
     from copy import copy
     from .raster import _raster
     from .surfacing import _BASIS_CACHE_MAX_ENTRY
@@ -2084,7 +2126,8 @@ def _raster_rays(S, F, samples, patches, camera, spline_normals, ray_steps, k, s
         elif ray_steps:
             pixels = np.flatnonzero(covered) + start * camera.width
         values = _pixel_values(S, F, owners, samples, camera.perspective,
-                               clamp=spline_normals, offsets=offsets, first_row=start, sensor=sensor)
+                               clamp=spline_normals, offsets=offsets, first_row=start, sensor=sensor,
+                               uv_map=uv_map)
         if spline_normals:
             values = _visible_normals(patches, owners[covered], values, camera=camera,
                                       pixels=pixels, ray_steps=int(ray_steps), offsets=offsets)

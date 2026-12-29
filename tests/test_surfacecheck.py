@@ -101,6 +101,33 @@ def test_zebra_indices_widen_before_a_vertex_offset_overflows():
         np.testing.assert_array_equal(faces, [[last - 2, last - 1, last]])
 
 
+def test_zebra_shares_only_matching_derivative_grids_across_creased_patches():
+    from unittest.mock import patch
+
+    # Equal grid dimensions, different knot locations. The second copy of
+    # each grid belongs to a different part of the projected mesh.
+    panels = []
+    for i, knot in enumerate((.3, .3, .7, .3, .7)):
+        poles = [[[x + i, y, y*y*.1 + x*y*.03] for y in (-1., -.5, 0., .5, 1.)]
+                 for x in (0., 1.)]
+        panels.append(_Panel(poles, 1, 2, vknots=[0., 0., 0., knot, knot, 1., 1., 1.]))
+
+    def expanded(patches):
+        full = [np.column_stack((np.repeat(a, len(b)), np.tile(b, len(a))))
+                for grids in patches for a, b in grids]
+        return np.concatenate(full), None
+
+    cam = Camera(direction="top", width=91, height=43)
+    opts = dict(n=(4, 5), spline_normals=True, boundary_factor=3, edge_supersample=2)
+    with patch.object(Q, "_zebra_parameters", wraps=Q._zebra_parameters) as pack:
+        rays = Q.ZebraView(panels, cam, **opts)._rays
+    grids, = pack.call_args.args
+    uv, _ = Q._zebra_parameters(grids)
+    np.testing.assert_array_equal(uv, expanded([grids[0], grids[2]])[0])
+    with patch.object(Q, "_zebra_parameters", expanded):
+        np.testing.assert_array_equal(rays, Q.ZebraView(panels, cam, **opts)._rays)
+
+
 def test_zebra_boundary_fans_preserve_crease_sides_and_patch_indices():
     cam = Camera(direction="top", width=48, height=48, ortho=2.)
     flat = _Panel([[[x, y, 0.] for y in (-1., 1.)] for x in (-1., 0.)], 1, 1)
