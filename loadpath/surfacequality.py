@@ -77,6 +77,8 @@ catch a phantom ridge or a lump before anyone looks:
   checked against separate phase and intensity arrays on masked images
   and six reopened Carrera windows. Checked camera projection and
   interpolated normals on a distant mirror and translated Carrera patches.
+  Compared componentwise reflection with full XYZ arrays on the Carrera
+  mesh and six STEP windows, including rotated samples and silhouettes.
   Checked ray refinement against analytic graphs and independent height
   intersections on six reopened Carrera panels. Compared skipping frozen
   rays with full refinement on those panels and six closed STEP fixtures.
@@ -697,13 +699,15 @@ def summary(report, top=8):
 
 # ---- pictures ---------------------------------------------------------------
 
-def _pixel_interp(mesh, r, X):
+def _pixel_interp(mesh, r, X, *, packed=False):
     """Per-pixel value of a per-vertex quantity X, interpolated across each
-    triangle (barycentric), for a raster.render result r of this mesh."""
+    triangle for a raster.render result r. Packed values follow mask order."""
     cam = r["camera"]
     owner = r["owner"]
-    m = owner >= 0
     vals = _pixel_values(cam.project(mesh.vertices), np.asarray(mesh.faces), owner, X, cam.perspective)
+    if packed:
+        return vals
+    m = owner >= 0
     out = np.full(m.shape + vals.shape[1:], np.nan)
     out[m] = vals
     return out
@@ -2375,8 +2379,8 @@ def zebra_image(mesh, camera, stripes=14, axis=None, smooth=2, background=(255, 
     if smooth:
         A, _ = _adjacency(mesh)
         N = _smooth(A, N, smooth)
-    m = r["mask"]
-    return _zebra_pixels(_pixel_interp(mesh, r, N)[m], m, camera, stripes, axis, background, phase)
+    normals = _pixel_interp(mesh, r, N, packed=True)
+    return _zebra_pixels(normals, r["mask"], camera, stripes, axis, background, phase)
 
 
 def _zebra_pixels(n, m, camera, stripes, axis, background, phase=0.):
@@ -2389,8 +2393,17 @@ def _reflection_angles(n, m, camera, axis):
 
 def _reflected_rays(n, m, camera, *, normalize=False, offsets=None, first_row=0, sensor=None):
     """Reflect the camera rays about unit normals, normalizing interpolants if needed."""
+    rays = np.empty_like(n, dtype=float)
     if normalize:
-        n = n / np.maximum(np.linalg.norm(n, axis=-1, keepdims=True), 1e-12)
+        # Use the output for unit normals until the dot products are ready.
+        # Sum squares in XYZ order as in the three-component vector norm.
+        x, y, z = n.T
+        length = np.sqrt(x*x + y*y + z*z)
+        np.maximum(length, 1e-12, out=length)
+        for component, out in zip(n.T, rays.T):
+            np.divide(component, length, out=out)
+        n = rays
+        del length
     d = camera.forward
     if camera.perspective:
         # Invert Camera.project at the sample. Only the reflected
@@ -2402,8 +2415,18 @@ def _reflected_rays(n, m, camera, *, normalize=False, offsets=None, first_row=0,
         else:
             j, i = sensor
         x, y = _sensor_coords(camera, i, j, offsets)
-        d = d + x[:, None] * camera.right + y[:, None] * camera.up
-    return d - 2.0 * np.einsum("...i,...i->...", n, d)[:, None] * n
+        del j, i
+        d = np.empty(n.shape)
+        for c in range(3):
+            d[:, c] = camera.forward[c] + x * camera.right[c] + y * camera.up[c]
+        del x, y
+    # Keep the packed dot product's rounding, including at grazing angles.
+    scale = np.einsum("...i,...i->...", n, d)
+    scale *= 2.
+    for component, direction, out in zip(n.T, d.T, rays.T):
+        np.multiply(scale, component, out=out)
+        np.subtract(direction, out, out=out)
+    return rays
 
 
 def _stripe_axes(camera, axis):

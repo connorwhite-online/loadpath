@@ -3741,7 +3741,10 @@ def test_perspective_zebra():
     mesh = trimesh.Trimesh(V, [[0, 1, 2], [3, 4, 5]], process=False)
     r = render(mesh, cam)
     assert r["owner"][20, 20] == 0 and np.isclose(r["depth"][20, 20], 2)
-    assert np.allclose(Q._pixel_interp(mesh, r, V)[20, 20], (0, 0, -2))
+    points = Q._pixel_interp(mesh, r, V)
+    assert np.allclose(points[20, 20], (0, 0, -2))
+    assert not r["mask"].all()
+    np.testing.assert_array_equal(Q._pixel_interp(mesh, r, V, packed=True), points[r["mask"]])
 
 
 def test_mesh_fairness():

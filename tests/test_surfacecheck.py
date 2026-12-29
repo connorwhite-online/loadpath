@@ -1314,6 +1314,31 @@ def test_zebra_scan_normal_is_independent_of_units():
         scan(0.)
 
 
+def test_zebra_reflections_keep_xyz_rounding_and_read_only_normals():
+    # Signed zeros can choose opposite sides of the atan2 cut. Include
+    # vanishing interpolants and both sides of the normalization floor.
+    mask = (np.arange(77).reshape(11, 7).T % 3 != 0)
+    normals = np.random.default_rng(13).normal(size=(mask.sum(), 3))[::-1]
+    normals[:4] = [[0., -0., 0.], [1., 0., -0.], [0., 0., 1e-13], [0., -2e-12, 0.]]
+    normals.flags.writeable = False
+    unit = normals / np.maximum(np.linalg.norm(normals, axis=1, keepdims=True), 1e-12)
+    for lens in (dict(ortho=2.), dict(fov=38.)):
+        cam = Camera(position=(0., 0., 2.), direction="top", width=11, height=13, **lens)
+        offsets = (np.arange(13) % 3 + .5) / 3 - .5
+        rows, cols = np.nonzero(mask)
+        rows += 4
+        d = cam.forward
+        if cam.perspective:
+            x = (cols + .5 + offsets[rows] - cam.width/2) / cam.focal
+            y = (cam.height/2 - (rows + .5 - offsets[cols])) / cam.focal
+            d = d + x[:, None]*cam.right + y[:, None]*cam.up
+        expected = d - 2.*np.einsum("...i,...i->...", unit, d)[:, None]*unit
+        for opts in (dict(first_row=4), dict(sensor=(rows, cols))):
+            actual = Q._reflected_rays(normals, mask, cam, normalize=True, offsets=offsets, **opts)
+            np.testing.assert_array_equal(actual.view(np.uint64), expected.view(np.uint64))
+            assert not np.shares_memory(actual, normals)
+
+
 def test_zebra_rgb_preserves_quantization_and_mask_order():
     # Put the wave at integer gray levels where regrouping the floating
     # point operations can change the byte. Include a strided mask.
