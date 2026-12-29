@@ -99,6 +99,8 @@ catch a phantom ridge or a lump before anyone looks:
   Checked repeated arbitrary phases against direct shading near
   transitions and on the reopened panels. Compared replayed and
   interleaved periods with direct shading on those panels.
+  Checked blockwise light projection and phase indexing against full
+  arrays at the angle branch cut and on the six Carrera panels.
   Compared top-view scan rays with general camera reflections on a rational
   saddle, grazing normals and the six reopened Carrera windows. Checked
   grid and rotated scan samples against high-resolution pixel averages
@@ -1941,10 +1943,9 @@ class ZebraView:
             if last[2] is not None:
                 return last[2]
             repeat = True
-        pattern = stripes * angles
-        shade = _stripe_lookup(pattern, angles=angles, stripes=stripes) if repeat else None
+        shade = _stripe_lookup(angles, stripes=stripes) if repeat else None
         self._index = (angles, key, shade)
-        return shade if shade is not None else partial(_stripe_gray, pattern)
+        return shade if shade is not None else partial(_stripe_gray, stripes * angles)
 
     def image(self, stripes=14, axis=None, *, phase=0.):
         """Return an independent RGB still at the requested phase in radians."""
@@ -2421,8 +2422,29 @@ def _stripe_axes(camera, axis):
 
 
 def _stripe_angles(refl, axes):
+    from .surfacing import _BASIS_CACHE_MAX_ENTRY
+
     up, side = axes
-    return np.arctan2(refl @ up, refl @ side)
+    # Keep the XYZ rays and one side projection local to a block.
+    # The up projection can go straight into the final angles.
+    step = max(2, _BASIS_CACHE_MAX_ENTRY // (4 * refl.itemsize))
+    if len(refl) <= step:
+        angles = refl @ up
+        return np.arctan2(angles, refl @ side, out=angles)
+
+    angles = np.empty(len(refl), dtype=np.result_type(refl, up, side))
+    start = 0
+    while start < len(refl):
+        stop = start + step
+        # A singleton tail can select a differently rounded vector dot
+        # instead of the matrix-vector product used for the other rays.
+        if stop == len(refl) - 1:
+            stop += 1
+        rays, out = refl[start:stop], angles[start:stop]
+        np.matmul(rays, up, out=out)
+        np.arctan2(out, rays @ side, out=out)
+        start = stop
+    return angles
 
 
 def _stripe_phase(phase):
@@ -2539,7 +2561,7 @@ def _sweep_kernels():
     return (lookup, resolve) if hasattr(lookup, "py_func") else (None, None)
 
 
-def _stripe_lookup(pattern, *, angles=None, stripes=None):
+def _stripe_lookup(source, *, stripes=None):
     """Index constant-byte intervals, retaining exact inputs for transitions."""
     from .surfacing import _BASIS_CACHE_MAX_ENTRY
 
@@ -2547,21 +2569,33 @@ def _stripe_lookup(pattern, *, angles=None, stripes=None):
     # adding the phase (at most four float64 rounding errors). Avoid
     # building the table for a single frame or a short pattern.
     limit = 1 / (4 * np.finfo(float).eps * _PHASE_SCALE)
-    if pattern.size < _STRIPE_BINS or pattern.dtype != np.float64:
+    if source.size < _STRIPE_BINS or source.dtype != np.float64:
         return None
-    peak = max(abs(pattern.min()), abs(pattern.max()))
+    # A view supplies angles instead of phases. Scaling the two extrema
+    # as an array preserves dtype promotion and bounds either stripe sign
+    # without materializing a full phase array.
+    bounds = np.array([source.min(), source.max()])
+    if stripes is not None:
+        bounds = stripes * bounds
+        if bounds.dtype != np.float64:
+            return None
+    peak = max(abs(bounds[0]), abs(bounds[1]))
     if not peak < limit:
         return None
 
     # Bound scratch space even on a flat mirror where every ray may
     # need the direct calculation. Narrow signed indices modulo one turn.
-    step = max(1, _BASIS_CACHE_MAX_ENTRY // pattern.itemsize)
+    step = max(1, _BASIS_CACHE_MAX_ENTRY // source.itemsize)
     # Round in float64, then use a smaller signed temporary when safe.
     kind = np.int32 if peak < np.iinfo(np.int32).max / _PHASE_SCALE else np.int64
-    bins = np.empty(len(pattern), np.uint16)
-    for start in range(0, len(pattern), step):
+    bins = np.empty(len(source), np.uint16)
+    for start in range(0, len(source), step):
         part = slice(start, start + step)
-        scaled = pattern[part] * _PHASE_SCALE
+        if stripes is None:
+            scaled = source[part] * _PHASE_SCALE
+        else:
+            scaled = stripes * source[part]
+            scaled *= _PHASE_SCALE
         np.rint(scaled, out=scaled)
         bins[part] = scaled.astype(kind)
         del scaled
@@ -2569,8 +2603,7 @@ def _stripe_lookup(pattern, *, angles=None, stripes=None):
     lookup, _ = _sweep_kernels()
     # A view already owns the angles. Avoid keeping another float per ray
     # or sharing mutable index scratch between concurrent requests.
-    source = pattern if angles is None else angles
-    scratch = np.empty(min(step, len(bins)), np.intp) if lookup is not None and angles is None else None
+    scratch = np.empty(min(step, len(bins)), np.intp) if lookup is not None and stripes is None else None
 
     def shade(phase):
         shift = _stripe_shift(phase)

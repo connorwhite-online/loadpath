@@ -269,6 +269,29 @@ def test_zebra_strip_frame_stays_perpendicular_in_an_oblique_view():
         assert sign * (up @ cam.right) < 0.
 
 
+def test_zebra_stripe_angles_bound_projection_scratch_and_keep_the_branch_cut():
+    from unittest.mock import patch
+    from loadpath import surfacing
+
+    cam = Camera(direction=(.2, .5, -1.), up=(0, 1, 0))
+    rays = np.random.default_rng(2400).normal(size=(65, 3))
+    rays[31:34] = [[1., 0., z] for z in (-1e-20, 0., 1e-20)]
+    rays.setflags(write=False)
+    for up, side in (Q._stripe_axes(cam, cam.right + cam.up),
+                     (np.array([0., 0., 1.]), np.array([-1., 0., 0.]))):
+        expected = np.arctan2(rays @ up, rays @ side)
+        # Room for 32 rays and their side projections. A lone final ray
+        # could take a different dot product path and round differently.
+        with patch.object(surfacing, "_BASIS_CACHE_MAX_ENTRY", 32*4*rays.itemsize), \
+                patch.object(np, "arctan2", wraps=np.arctan2) as atan:
+            angles = Q._stripe_angles(rays, (up, side))
+        assert angles.tobytes() == expected.tobytes()
+        assert atan.call_count > 1
+        for call in atan.call_args_list:
+            assert 1 < len(call.args[0]) <= 33
+            assert np.shares_memory(angles, call.kwargs["out"])
+
+
 def test_zebra_scan_shares_reflections_across_lights_and_strips():
     from unittest.mock import patch
     from loadpath import surfacing
@@ -1896,6 +1919,32 @@ def test_zebra_view_indexes_repeated_phases_without_moving_byte_transitions():
         assert index.call_count == 3
         for phase in (0., .5):
             check(2.**45, phase, -angles, cam.up)
+
+
+def test_zebra_view_scales_angles_in_blocks_when_indexing_a_new_light():
+    from unittest.mock import patch
+    from loadpath import surfacing
+
+    sizes = []
+
+    class Density(float):
+        def __mul__(self, angles):
+            sizes.append(angles.size)
+            return float(self) * angles
+
+    cam = Camera(direction="top", width=256, height=256, ortho=1.)
+    panel = _Panel([[[x, y, x*y] for y in (-1., 1.)] for x in (-1., 1.)], 1, 1)
+    view = Q.ZebraView([panel], cam, n=(2, 2))
+    block = len(view._rays) // 3
+    density = Density(-17.5)
+    for axis in (cam.right, cam.up):
+        angles = Q._stripe_angles(view._rays, Q._stripe_axes(cam, axis))
+        sizes.clear()
+        with patch.object(surfacing, "_BASIS_CACHE_MAX_ENTRY", block * angles.itemsize):
+            for i, image in enumerate(view.sweep(3, density, axis=axis)):
+                expected = view._render(Q._stripe_gray(float(density) * angles, 2*np.pi*i/3))
+                np.testing.assert_array_equal(image, expected)
+        assert max(sizes) <= block
 
 
 def test_zebra_view_shares_one_phase_index_across_sweeps_and_stills():
