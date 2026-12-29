@@ -1110,6 +1110,64 @@ def test_zebra_projection_blocks_cross_grids_without_moving_vertices():
         np.testing.assert_array_equal(screen, expected)
 
 
+def test_zebra_automatic_frame_bounds_all_blocks_before_projecting():
+    from unittest.mock import patch
+    from loadpath import surfacing
+
+    # The last patch extends the frame and sets the nearest depth.
+    # Keep a short tail after three whole vector blocks.
+    origin = np.array([2.**34, -2.**33, 2.**32])
+    poles = np.array([[[x, y, x*y/4] for y in (-1., 1.)] for x in (-1., 1.)])
+    tasks = [(_Panel(poles + origin + shift, 1, 1), np.linspace(0, 1, n), np.linspace(0, 1, m))
+             for shift, n, m in [([-4., 0., 0.], 8, 8), ([7., 3., 5.], 7, 7)]]
+    local = np.asfortranarray(np.concatenate([
+        s._evaluate(u, v, 0, 0, True, False, values=s.poles - origin).reshape(-1, 3)
+        for s, u, v in tasks]))
+    for lens in ({}, dict(ortho=12.), dict(position=origin + [0., 0., 10.])):
+        def view():
+            return Camera(direction=(.2, .3, -1.), width=43, height=31, **lens)
+
+        reference, camera = view(), view()
+        expected = reference.project(local, origin=origin)
+        sizes = []
+        fit = camera._fit_blocks
+
+        def observe(blocks, margin):
+            def record():
+                for block in blocks:
+                    sizes.append(len(block))
+                    yield block
+            return fit(record(), margin)
+
+        with patch.object(surfacing, "_BASIS_CACHE_MAX_ENTRY", 32*3*8), \
+                patch.object(camera, "_fit_blocks", observe), \
+                patch.object(camera, "_screen", wraps=camera._screen) as draw:
+            screen = Q._project_zebra_grids(tasks, camera, origin)
+        assert sizes == [32, 32, 49]
+        assert [len(call.args[0]) for call in draw.call_args_list] == sizes
+        np.testing.assert_array_equal(screen, expected)
+        np.testing.assert_array_equal(camera.position, reference.position)
+        assert not camera.frame and camera.ortho == reference.ortho
+
+
+def test_zebra_automatic_frame_preserves_custom_fit():
+    from unittest.mock import patch
+    from loadpath import surfacing
+
+    class Wide(Camera):
+        def fit(self, points, margin=1.5):
+            self.cloud = points
+            return super().fit(points, margin)
+
+    panel = _Panel([[[x, y, 0.] for y in (-1., 1.)] for x in (-2., 2.)], 1, 1)
+    sites = np.linspace(0., 1., 11)
+    camera = Wide(direction="top", width=20, height=20)
+    with patch.object(surfacing, "_BASIS_CACHE_MAX_ENTRY", 32*3*8):
+        Q._project_zebra_grids([(panel, sites, sites)], camera, np.zeros(3))
+    assert camera.ortho == 6.
+    np.testing.assert_array_equal(camera.cloud, panel(sites, sites).reshape(-1, 3))
+
+
 def test_zebra_camera_translation_preserves_rational_seams_and_sweep():
     # Two rational patches share a sharp edge. All pole and camera
     # differences remain exact after shifting the whole scene.

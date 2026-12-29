@@ -17,6 +17,8 @@ Camera workspace reuse was checked against the previous projection
 on those patches and against analytic depths across the eye plane.
 In-place projection of private zebra grids was checked against the
 public projection on distant, automatically framed and fixed views.
+Blockwise camera fitting was checked against a single world-space
+projection on translated grids and six closed Carrera STEP fixtures.
 Sparse patch and triangle group rejection were checked against full
 traversal on clipped overlaps, refined boundaries and six Carrera fixtures.
 Repeated patch layouts were checked against global triangle indices
@@ -65,6 +67,9 @@ def _unit(v):
     if n < 1e-12:
         raise ValueError("a camera direction cannot be zero")
     return v / n
+
+
+_FRAME_MARGIN = 1.12
 
 
 class Camera:
@@ -124,23 +129,33 @@ class Camera:
     def perspective(self) -> bool:
         return self.focal is not None
 
-    def fit(self, points, margin: float = 1.12):
+    def fit(self, points, margin: float = _FRAME_MARGIN):
         """An orthographic camera with no width frames these points."""
         if not self.frame and self.position is not None:
             return self
         P = np.asarray(points, float).reshape(-1, 3)
+        return self._fit_blocks((P,), margin)
 
-        def extent(axis):
-            # Keep just one projected coordinate per point while framing.
-            values = P @ axis
-            lo, hi = values.min(), values.max()
-            return 0.5 * (lo + hi), hi - lo
+    def _fit_blocks(self, blocks, margin):
+        """Frame all the points together, retaining only the five extrema."""
+        def bounds(points, axis):
+            values = points @ axis
+            return values.min(), values.max()
 
-        (cu, w), (cv, h) = extent(self.right), extent(self.up)
+        left = bottom = near = np.inf
+        right = top = -np.inf
+        for points in blocks:
+            lo, hi = bounds(points, self.right)
+            left, right = np.minimum(left, lo), np.maximum(right, hi)
+            lo, hi = bounds(points, self.up)
+            bottom, top = np.minimum(bottom, lo), np.maximum(top, hi)
+            near = np.minimum(near, (points @ self.forward).min())
+        cu, w = 0.5 * (left + right), right - left
+        cv, h = 0.5 * (bottom + top), top - bottom
         if self.frame:
             self.ortho = margin * max(w, h * self.width / self.height, 1e-6)
             self.frame = False
-        back = float((P @ self.forward).min()) - 10.0
+        back = float(near) - 10.0
         self._centre = cu * self.right + cv * self.up + back * self.forward
         self.position = self._centre
         return self
@@ -154,13 +169,36 @@ class Camera:
         """
         return self._project(P, origin, reuse=False)
 
-    def _project(self, P, origin, *, reuse):
-        """Only reuse a private vertex buffer after framing is complete."""
+    def _project(self, P, origin, *, reuse, frame_block=0):
+        """Only reuse a private vertex buffer after framing is complete.
+
+        A positive frame_block requests automatic framing of private
+        row-major zebra vertices relative to their shared origin.
+        """
         P = np.asarray(P, float).reshape(-1, 3)
+        if reuse and frame_block > 0:
+            # Native zebra grids arrive here in raster order. Use the
+            # original contiguous coordinate planes for both sets of dot
+            # products, keeping any short vector tail at the very end.
+            def blocks():
+                start = 0
+                while start < len(P):
+                    stop = len(P) if len(P) - start < 2*frame_block else start + frame_block
+                    yield P[start:stop]
+                    start = stop
+
+            self._fit_blocks((np.add(b, origin, order="F") for b in blocks()), _FRAME_MARGIN)
+            eye = self.position - origin
+            for b in blocks():
+                b[:] = self._screen(np.subtract(b, eye, order="F"))
+            return P
         if self.frame or self.position is None:
             self.fit(P if origin is None else P + origin)
         eye = self.position if origin is None else self.position - origin
         d = np.subtract(P, eye, out=P if reuse else None)
+        return self._screen(d)
+
+    def _screen(self, d):
         x, y, z = d @ self.right, d @ self.up, d @ self.forward
         # The dot products have finished reading the eye-relative points.
         # Reuse their private storage in memory order. Spline grids can

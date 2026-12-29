@@ -2039,6 +2039,7 @@ def _zebra_grid_normals(surface, standard, a, b, out):
 
 def _project_zebra_grids(grids, camera, origin):
     """Pack native grids straight into the storage for their projected triples."""
+    from .raster import Camera
     from .surfacing import _BASIS_CACHE_MAX_ENTRY
 
     count = sum(len(u) * len(v) for _, u, v in grids)
@@ -2048,7 +2049,14 @@ def _project_zebra_grids(grids, camera, origin):
     # Automatic framing needs every vertex before projection.
     capacity = max(1, _BASIS_CACHE_MAX_ENTRY // screen.strides[0])
     block = 1 << (capacity.bit_length() - 1)
+    frame_block = 0
     if camera.frame or camera.position is None:
+        # Frame once, keeping the local triples in raster order so each
+        # projected block can replace its own inputs. Custom fits still
+        # receive the entire world-space cloud in a single call.
+        if (type(camera) is Camera and getattr(camera.fit, "__func__", None) is Camera.fit
+                and count >= 2*block):
+            frame_block = block
         block = count
     start = stop = offset = 0
     for surface, u, v in grids:
@@ -2061,12 +2069,16 @@ def _project_zebra_grids(grids, camera, origin):
                 # Contractions produce contiguous coordinate planes. Keep
                 # that layout for projection, then reuse the same
                 # memory in raster order (consecutive x, y, depth).
-                vertices = screen[start:stop].reshape(3, -1).T
+                vertices = screen[start:stop]
+                if not frame_block:
+                    vertices = vertices.reshape(3, -1).T
             n = min(len(points), stop - offset)
             vertices[offset-start:offset-start+n] = points[:n]
             offset += n
             points = points[n:]
             if offset == stop:
+                if frame_block:
+                    return camera._project(vertices, origin, reuse=True, frame_block=frame_block)
                 projected = camera._project(vertices, origin, reuse=True)
                 if projected.shape != vertices.shape:
                     raise ValueError("expected one projected point per zebra vertex")
