@@ -226,9 +226,10 @@ checked on biquadratic graphs and reparameterized Carrera cells,
 including partial STEP edges and interior isoparametric cuts.
 Piecewise speed estimates are checked on opposing ramps across
 degree-fold knots and direct STEP derivatives on split Carrera cells.
-Interior speed minima assume a single dip per piece and are checked
-on sheared polynomial and rational graphs and against independent STEP
-derivatives on reparameterized Carrera joins.
+Interior speed probes assume distinct dips can be separated by
+sampled slopes. Checked on sheared polynomial and rational graphs
+and against independent STEP derivatives on reparameterized Carrera
+joins with one or two dips per piece.
 Weight-aware probes are checked on full and trimmed rational STEP joins
 with known end and interior peaks. Tests cover curvature peaks shifted
 by transverse speed on uniform and varying boundaries and opposing weight
@@ -1634,8 +1635,8 @@ def _polynomial_speed_probe(poles, degree, a, b, cut=None):
         yield a + (b-a)*s
 
 
-def _speed_minimum(t, degree, poles, cut):
-    """Probe a dip in transverse speed on one clamped spline piece."""
+def _speed_minima(t, degree, poles, cut):
+    """Probe dips in transverse speed on one clamped spline piece."""
     from scipy.optimize import brentq
 
     rational = poles.shape[-1] == 4
@@ -1692,8 +1693,21 @@ def _speed_minimum(t, degree, poles, cut):
     def slope_at(s):
         return rate((1-s)*a + s*b)[1]
 
-    s = brentq(slope_at, 0., 1., xtol=np.finfo(float).eps)
+    # Keep the whole-piece probe. It can land on just one dip, or
+    # even on the maximum between two dips. Use the degree-based
+    # sites to bracket other negative-to-positive slope changes.
+    tol = np.finfo(float).eps
+    s = brentq(slope_at, 0., 1., xtol=tol)
     yield (1-s)*a + s*b
+    sites, _ = _span_rule(degree)
+    left, prev = 0., dh
+    for i in range(1, sites+2):
+        right = i / (sites+1)
+        slope = dg if i == sites+1 else slope_at(right)
+        if prev < 0 <= slope and not left <= s <= right:
+            root = brentq(slope_at, left, right, xtol=tol)
+            yield (1-root)*a + root*b
+        left, prev = right, slope
 
 
 def _shared_rows(t, degree):
@@ -1806,7 +1820,7 @@ def _side_probes(edge, face, ev, bounds, weight_modes):
             left, right = t[degree+i], t[degree+j]
             if left < hi and lo < right:
                 piece = rows[i:j+1]
-                sites = list(_speed_minimum(t[i:j+degree+2], degree, piece, cut))
+                sites = list(_speed_minima(t[i:j+degree+2], degree, piece, cut))
                 if len(cuts) and not ev.rational:
                     sites.extend(_polynomial_speed_probe(piece, degree, left, right, cut))
                 for u in sites:

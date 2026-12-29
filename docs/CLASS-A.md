@@ -538,7 +538,7 @@ T in the tangent plane. Then `(|V|²)' / 2 = V · (D' − k T')` since
 `V · T = 0`. When the end slopes bracket a minimum and either end
 tangent to the speed reaches zero within the piece, solve for a
 stationary point. Probe it only inside the trim. This can miss
-shallow dips, multiple minima or a peak away from the minimum.
+shallow dips or a peak away from the minimum.
 
 On 792 analytic STEP joins with quadratic speed and shear, missed
 breaks fell from 162 to zero with all 540 controls accepted. On the
@@ -587,6 +587,34 @@ samples and both endpoints fell from 0.306 to 0.00000581 stripes.
 Against `053a21d5`, grading 24 positive full-edge edits at a speed
 ratio of 128 without extra knots cost 276 ms before and 307 ms after
 at the median over 24 alternating warm rounds after STEP import.
+
+**Several dips on one piece.** A single root of the speed derivative
+can be a maximum between two minima. Keep that probe and check the
+slopes at the degree-based sites across the same clamped piece. Solve
+each additional interval where the slope goes from negative to
+nonnegative. As before, only sites inside the retained edge count.
+
+On 880 analytic STEP joins with separated dips, missed curvature
+breaks fell from 103 to zero out of 320. All 560 controls passed A.
+Two of four additional breaks still passed on both builds when both
+minima and the intervening maximum fell in one sampling interval.
+
+On six split Carrera cells, vary the transverse speed with a quartic
+and offset the third control row near one dip. Across 1,440 reopened
+polynomial and rational pairs, detection rose from 322 to 384 of 384
+breaks. All 1,056 controls passed A. Two unedited reparameterizations
+of the hood dropped from A+ to A. A separate 60-digit calculation on
+the reopened poles confirmed a 1.63° comb angle at the added site.
+The original 24 joins kept identical A+ reports.
+
+On the 960 pairs retaining both dips, the worst stripe jump error
+against 8,192 OpenCascade samples and both endpoints fell from 0.284
+to under 0.00000621 stripes. Against `20b619b3`, grading 24 positive
+full-edge edits at a speed ratio of 128 without extra knots took
+201 ms before and 254 ms after at the median over 24 alternating
+warm rounds after STEP import. The median paired increase was 14.6%
+and 7.1% on a repeat. Neither run resolved a timing difference on
+the six original networks.
 
 When both faces are splines, also apply the rule to the intervals
 formed by the **combined** knot crossings, using the largest degree
