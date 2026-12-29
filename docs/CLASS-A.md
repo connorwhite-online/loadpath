@@ -238,6 +238,35 @@ On one edited hood join, the closest site measured 0.993152 stripes
 at 0.714 mm from the vertex. The added site measured 1.000500 at
 0.045 mm. This costs a second evaluation of the affected join.
 
+The same end checks apply when a B-spline meets a native STEP
+plane. A plane contributes zero normal curvature in every direction,
+so the spline alone supplies the degree and weight model. This
+does not extend to cylinders or other curved supports. As before,
+only an interior measurement can overturn a passing grade.
+
+Against `f29a0c8c`, 24 analytic plane joins at 1.001 stripes went
+from passing to failing. All 72 controls kept their grades. For
+a separate test on the four passing Carrera windows, take the
+upper half of the widest knot cell described above. Straighten
+the common edge to its chord, give the next row a constant
+transverse offset and project the third row into that plane.
+Attach a rectangular plane and repeat the third-row edits with
+uniform or geometric weights. Reopen each pair again with the
+rectangle represented by a bilinear spline.
+
+The stripe check caught 64 of 64 marginal breaks on native planes,
+up from eight. Independent OpenCascade derivatives at 8,192 interior
+sites per join confirmed the 56 new failures. The other 168 native
+plane reports and all 224 bilinear controls were unchanged. Both
+representations now agree on the stripe decision. Separate G0
+failures on some rational STEP joins remain. On the unedited
+windows all 20 spline faces and four accepted zebra images matched.
+Timing the 56 newly rechecked joins in memory, including part size
+and edge grading, took 17% and 11% more CPU in two blocks of 16
+alternating warm pairs. Full grading of the five original shells
+changed by less than 0.4% in either block of 32 pairs (median
+paired changes).
+
 The first interior row also matters. On a clamped side the transverse
 derivative scales with the ratio of the interior and boundary weight
 sums. A fast increase in the interior sum can suppress the measured

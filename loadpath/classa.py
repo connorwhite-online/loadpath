@@ -232,6 +232,8 @@ For joins near the stripe limit, a clamped end-basis model can request
 another interior measurement. Assume geometric weights for the rational
 prediction only. Checked against analytic power laws and independent
 STEP derivatives on polynomial and reparameterized Carrera cells.
+A native plane contributes zero normal curvature to either model,
+checked on tangent spline joins against equivalent flat STEP patches.
 Near-knot curvature peaks are checked on a widening strip and against
 direct STEP derivatives on Carrera joins with varying transverse speed.
 Polynomial end probes assume affine transverse speed to suggest sites,
@@ -3930,8 +3932,11 @@ def _end_rechecks(S, jump, ev, params):
         values = jump[S["offsets"][r]:S["offsets"][r+1]]
         if len(values) < 2 or not 0 < values.max() <= 1:
             continue
+        # A native plane has zero normal curvature in every direction.
+        # Only the adjoining spline sets the jump profile in that case.
         sides = [ev[i] for i in ids]
-        if not all(isinstance(e, _BSplineFace) for e in sides):
+        sides = [e for e in sides if not (isinstance(e, _ElementaryFace) and e.radius is None)]
+        if not sides or not all(isinstance(e, _BSplineFace) for e in sides):
             continue
         # Use the larger degree as in _span_probes. Actual normal
         # curvature need not follow either end-basis model.

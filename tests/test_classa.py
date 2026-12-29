@@ -600,6 +600,41 @@ def test_predicted_end_crossing_needs_a_measured_break():
     assert .999*(1-(1/13)**2) < rows[0]["stripeJump"] < .999
 
 
+def test_native_plane_keeps_the_spline_end_check_after_step():
+    import tempfile
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace
+    from OCP.Geom import Geom_Plane
+    from OCP.gp import gp_Dir, gp_Pln, gp_Pnt
+    from loadpath import step
+
+    plane = Geom_Plane(gp_Pln(gp_Pnt(0, 0, 0), gp_Dir(0, 0, 1)))
+    flat = BRepBuilderAPI_MakeFace(plane, 0., 1., -1., 0., 1e-7).Face()
+    # At y=0 the plane contributes zero and the spline contributes
+    # .2 times the cube of distance from the opposite end.
+    x, y = np.meshgrid(np.linspace(0., 1., 4), [0., .5, 1.], indexing="ij")
+    for end in (0, -1):
+        z = np.zeros_like(x)
+        z[end, 2] = .1
+        w = None
+        if end:
+            # Make the patch rational but keep the straight edge affine.
+            # Doubling the third row's weight doubles its contribution.
+            w = np.ones_like(x)
+            w[:, 2] = 2.
+            z[end, 2] /= 2
+        patch = SU.Surface(np.stack((x, y, z), -1), 3, 2, weights=w)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "plane.step")
+            SU.write_step(_shell([patch, flat] if end else [flat, patch]), path, full_precision=True)
+            shell = step.read_step(path)
+        for peak in (.999, 1.001):
+            rows, _ = C.edge_metrics(shell, size=peak*C.STRIPE_PITCH/.2)
+            edge, = rows
+            assert edge["G0"] < 1e-7 and edge["G1"] < 1e-7
+            assert (edge["stripeJump"] > 1) == (peak > 1)
+            assert edge["stripeJump"] < peak
+
+
 def test_rational_join_confirms_a_marginal_jump_inside_either_end():
     # The sheets meet at y=0 with curvature jump .2*(1-X)^p, where
     # X=r*s/(1-s+r*s) is distance from the edited end in space.
@@ -5055,6 +5090,7 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_end_curvature_at_a_transverse_step_trim,
          test_confirm_a_near_limit_jump_inside_the_join,
          test_predicted_end_crossing_needs_a_measured_break,
+         test_native_plane_keeps_the_spline_end_check_after_step,
          test_rational_join_confirms_a_marginal_jump_inside_either_end,
          test_rational_end_overshoot_is_checked_on_the_surface,
          test_rational_end_prediction_needs_a_finite_positive_intercept,
