@@ -30,6 +30,8 @@ catch a phantom ridge or a lump before anyone looks:
   rational patches and six closed STEP fixtures from Carrera scans.
   Checked shared grid indices against independent tessellation on those
   fixtures and the six open panels, including refined boundary fans.
+  Checked reuse of knot-matched sampling grids against per-patch grids
+  on those views, offset creases and periodic seams.
   Compared reuse of patch-local indices with expanded triangle tables
   on mixed grids, creases, depth ties and both Carrera visibility passes.
   Compared shared derivative grids with expanded parameters on creases,
@@ -2162,12 +2164,23 @@ def _project_zebra(surfaces, camera, n, spline_normals, ray_steps, boundary_fact
         x, y, z = camera.project(anchors - origin, origin=origin).T
         check_hull = (z <= 0) | (x < 0) | (x > camera.width) | (y < 0) | (y > camera.height)
     plan, meshes, patches, samples = [], [], [], []
-    layouts = {}
+    layouts, templates = {}, {}
+    factor = int(boundary_factor)
     offset = 0
     for surface, standard, check in zip(surfaces, native, check_hull):
         if check and _outside_zebra_view(surface.poles, camera, origin):
             continue
-        grids, triangles = _zebra_mesh(surface, n, int(boundary_factor), layouts)
+        # Resolution and rim subdivision are fixed for this view. Exact
+        # knot sequences determine the sites, including both sides of a
+        # crease. Custom evaluators may retain or modify their inputs.
+        if standard and type(surface) is Surface and len(surfaces) > 1:
+            key = (surface.udeg, surface.uperiodic, surface.uknots.tobytes(),
+                   surface.vdeg, surface.vperiodic, surface.vknots.tobytes())
+            if key not in templates:
+                templates[key] = _zebra_mesh(surface, n, factor, layouts)
+            grids, triangles = templates[key]
+        else:
+            grids, triangles = _zebra_mesh(surface, n, factor, layouts)
         meshes.append((offset, triangles))
         plan.append((surface, standard, grids))
         offset += sum(len(u)*len(v) for u, v, _, _ in grids)
@@ -2175,6 +2188,7 @@ def _project_zebra(surfaces, camera, n, spline_normals, ray_steps, boundary_fact
             patches.append((surface, sum(map(len, triangles))))
             samples.append([(a, b) for _, _, a, b in grids])
 
+    del templates
     # The layout fixes every vertex offset, including crease duplicates
     # and boundary fans. Avoid holding all patch normals a second time
     # while concatenating them for interpolation.

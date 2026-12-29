@@ -101,6 +101,29 @@ def test_zebra_indices_widen_before_a_vertex_offset_overflows():
         np.testing.assert_array_equal(faces, [[last - 2, last - 1, last]])
 
 
+def test_zebra_reuses_sampling_grids_only_for_matching_native_knots():
+    from unittest.mock import patch
+
+    def panel(cls, i, knot):
+        poles = [[[x + i, y, .1*abs(y) + .03*i*y] for y in (-1., 0., 1.)] for x in (0., 1.)]
+        return cls(poles, 1, 1, vknots=[0., 0., knot, 1., 1.])
+
+    # Equal grid sizes can place the two sides of a fold at different
+    # parameters. The subclass must still get its own input arrays.
+    knots = (.3, .7, .3, .7, .3)
+    reference = [panel(_Panel, i, k) for i, k in enumerate(knots)]
+    with patch.object(Surface, "_build", return_value=None):
+        panels = [panel(Surface, i, k) for i, k in enumerate(knots[:-1])] + reference[-1:]
+    cam = Camera(direction="top", width=81, height=37)
+    for factor, spline in ((1, False), (3, True)):
+        opts = dict(n=(4, 5), spline_normals=spline, boundary_factor=factor)
+        expected = Q.ZebraView(reference, cam, **opts)._rays
+        with patch.object(Q, "_zebra_mesh", wraps=Q._zebra_mesh) as mesh:
+            actual = Q.ZebraView(panels, cam, **opts)._rays
+        assert [call.args[0] for call in mesh.call_args_list] == [panels[0], panels[1], panels[4]]
+        np.testing.assert_array_equal(actual, expected)
+
+
 def test_zebra_repeated_layout_keeps_global_triangle_owners_and_interpolation():
     from unittest.mock import patch
     from loadpath import raster
