@@ -1994,6 +1994,50 @@ def test_rational_overhang_needs_a_spatial_bound():
                     assert abs(estimate - np.linalg.norm(kept + 2*tol)) < tol
 
 
+def test_rational_overhang_extends_only_the_terminal_polynomials():
+    from scipy.interpolate import BPoly
+
+    # Large extensions in span units make a shared-span width error visible.
+    t = np.linspace(0., 1., 11)
+    for n in (1, 3):
+        poles = np.arange(n*4*2, dtype=float).reshape(n, 4, 2)**2
+        extended = poles.copy()
+        C._extend_end_spans(extended, .25, .5)
+        for i in range(n):
+            start, end = (-.25 if i == 0 else 0.), (1.5 if i == n-1 else 1.)
+            original = BPoly(poles[i, :, None], [0., 1.])
+            actual = BPoly(extended[i, :, None], [0., 1.])
+            np.testing.assert_allclose(actual(t), original(start + (end-start)*t), atol=1e-12, rtol=1e-13)
+
+
+def test_rational_overhang_bounds_each_side_separately():
+    from unittest.mock import patch as mock_patch
+    from OCP.Precision import Precision
+    from loadpath import booleans, step
+
+    # The bowed top reaches v = 1+h/2. It changes Y = height*v/(2-v)
+    # but cannot change the much wider X range of the shallow panel.
+    h = C._UV_TOL/2
+    tol = Precision.Confusion_s()
+    x, y = np.mgrid[0:1:2j, 0:1:2j]
+    p, q, r, s = (0., 0.), (1., 0.), (1., 1.), (0., 1.)
+    sides = ([p, q], [q, r], [r, (.5, 1+h), s], [s, p])
+    for height in (1., 1000.):
+        surface = SU.Surface(np.stack((1000*x, height*y, 0*x), -1), 1, 1, weights=2.**(1-y))
+        peak = height * (1+h/2)/(1-h/2)
+        expected = np.linalg.norm(np.array([1000., peak, 0.]) + 2*tol)
+        for patch in (surface, surface.insert_knots(u=[.5], v=[.25, .75])):
+            face = _bezier_crop(patch.geom, sides)
+            assert step.shape_valid(face)
+            # A tall panel still needs the kernel for Y. Its loose X
+            # estimate must not leak into the diagonal in either case.
+            box = -np.ones(3)*tol, np.array([1001., peak, 0.])+tol
+            with mock_patch.object(booleans, "box", return_value=box) as kernel:
+                size = C.part_size(face)
+            assert kernel.call_count == int(height == 1000.)
+            assert abs(size - expected) < tol
+
+
 def _sloping_ridge_report(path):
     import tempfile
     from loadpath import step
@@ -3919,6 +3963,8 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_rational_crops_on_one_carrier_use_their_own_intervals,
          test_nearly_rectangular_rational_crop_needs_a_spatial_bound,
          test_rational_overhang_needs_a_spatial_bound,
+         test_rational_overhang_extends_only_the_terminal_polynomials,
+         test_rational_overhang_bounds_each_side_separately,
          test_sloping_rational_crop_keeps_the_stripe_failure_after_step,
          test_refitted_rational_crop_keeps_the_stripe_failure_after_step,
          test_wide_rational_crop_bounds_a_peak_between_trim_knots,

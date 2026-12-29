@@ -166,6 +166,8 @@ analytic STEP ridges, a single-span peak compressed near a corner and
 independent OpenCascade extrema on reparameterized sections.
 Rational rim overhangs are checked on bowed bilinear faces with known
 peak positions and reopened Carrera cells with varying transverse speed.
+Extended end spans are checked against direct polynomial evaluation and
+an independent homogeneous search on those cells after STEP transfer.
 Local UV gap bounds are checked on sloping and bowed trims, diagonal
 corner gaps and reopened rational crops from the joined Carrera panels.
 Outer hulls and diagonal uncertainty are checked against a quadratic
@@ -2525,6 +2527,18 @@ def _bounded_crop(face, origin, best, gaps, tol, crop_box):
     return crop.estimate(tol, crop_box), origin, True
 
 
+def _extend_end_spans(spans, left, right):
+    """Extend homogeneous Bernstein nets in place, span and pole axes first."""
+    # Take the right child of a de Casteljau split at -d.
+    # If both ends share a span the first extension changes its width.
+    if len(spans) == 1:
+        right /= 1 + left
+    for net, d in ((spans[0], left), (spans[-1, ::-1], right)):
+        if d:
+            for k in range(len(net)-1, 0, -1):
+                net[:k] += d * (net[:k] - net[1:k+1])
+
+
 def _rational_overhang(face, e, bounds, tol, extract, crop_box):
     """Bound a nearly full rectangle even if STEP puts a rim just outside the knots."""
     from math import expm1, log1p, sqrt
@@ -2575,16 +2589,27 @@ def _rational_overhang(face, e, bounds, tol, extract, crop_box):
     # sides before spending the remaining diagonal budget on subdivision.
     padding = np.ptp(nets[:3]/w, axis=(1, 2, 3)) * (tail/(1-tail))
     budget = (tol - 2*np.linalg.norm(padding)) / sqrt(12.)
-    if budget <= 0 and crop_box is None:
-        return None
     result = _rational_extrema(e, nets, budget if budget > 0 else tol)
     if result is _KERNEL_RECTANGLE:
         return None
     best = result[0]
     if budget > 0:
         return best, e.origin, True
-    # A larger uncertainty still bounds any estimate of the six sides.
-    return _bounded_crop(face, e.origin, best, tol + np.tile(padding, 2), tol, crop_box)
+    # The pole diameter charges every side for movement at either rim.
+    # Tighten each separately on the outer rectangle. Its corners may
+    # lie off the face, so only the inner rectangle supplies witnesses.
+    gaps = tol + np.tile(padding, 2)
+    # Split the span-pair axis back into U and V. Only these local
+    # nets change, never the extraction rows shared with other faces.
+    grid = nets.reshape(4, len(rows[0]) // (e.p+1), -1, e.p+1, e.q+1)
+    _extend_end_spans(np.moveaxis(grid, (1, 3), (0, 1)), *strips[0])
+    _extend_end_spans(np.moveaxis(grid, (2, 4), (0, 1)), *strips[1])
+    result = _rational_extrema(e, nets, tol/sqrt(12.), upper=True)
+    if result is not _KERNEL_RECTANGLE and np.isfinite(result[0]).all():
+        gaps = np.minimum(gaps, np.maximum(result[0] - best, 0.))
+        if np.linalg.norm(gaps[:3] + gaps[3:]) <= tol:
+            return best, e.origin, True
+    return _bounded_crop(face, e.origin, best, gaps, tol, crop_box)
 
 
 def _rational_crop(face, e, bounds, rectangle, tol, extract, crop_box):

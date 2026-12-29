@@ -5040,6 +5040,44 @@ For 24 smooth pairs without extra knots, default inspection took
 STEP import). On the six original networks the median paired change
 was +0.4%, inconclusive. All 24 original joins retained A+.
 
+**Tighter bounds for overhanging rims.** A small extension in V can
+leave the X range unchanged even on a very wide panel. If the pole
+range estimate above exhausts the budget, extend the homogeneous end
+spans to cover the outer rectangle. For a left extension of `d` span
+widths keep the right child of a de Casteljau split at `−d`. Reverse
+for the other end, dividing its extension by `1+d` if both ends share
+a span. Use positive-weight hulls to tighten each of the six upper
+bounds. Only the inner rectangle supplies attained values. Skip the
+kernel estimate if the norm of the three remaining width uncertainties
+is at most 1e−7 mm. The original bound still applies if subdivision
+exceeds its work limit or the extended weights lose positivity.
+
+Against `5d636059`, use the four passing `--joined --polish` Carrera
+windows. Split the widest cell on the first face halfway across V.
+On the second half vary transverse speed linearly from 1/8 to R/8 or
+the reverse, R = 32 or 128. Include smooth pairs and the ±0.95 and
+±1.05 stripe edits two rows in, with and without U knots at 1/4 and
+3/4. After STEP transfer, 11 of 12 uncertain panels resolved. Across
+all 160 pairs the largest diagonal error against a separate homogeneous
+spline search fell from 3.34e−5 to 7.97e−8 mm. Five errors exceeded
+1e−7 mm before and none after. All 64 breaks and 96 control grades
+stayed unchanged.
+
+The search refined extrema along the imported pcurves and in the
+interior. Doubling the grid density left the measured bounds unchanged.
+The separate OpenCascade D1 search still disagreed on 80 pairs, down
+from 81. At the largest sampled position discrepancy per pair, 70-digit
+de Boor evaluation agreed with the homogeneous sums and OpenCascade
+`Value` within 1.2e−12 mm. D1 positions differed by up to 0.0251 mm.
+On 72 additional planes and parabolic cylinders with both opposite
+rims bowed out, 32 resolved without the kernel. Both versions still
+underestimated 12 knot-split, 1,000 mm tall cases by up to 0.0001811 mm.
+
+Over 24 alternating warm pairs on one CPU, detailed inspection of 16
+smooth pairs without inserted knots took 355 → 216 ms median CPU time
+after import. Changes for the split set and the original five networks
+were inconclusive. The four original zebra images matched byte for byte.
+
 **Spline rows on rational trims.** Clamping a cut for the inward
 derivative and extracting Bernstein coefficients for the box both
 use short de Boor recurrences. With JIT, clamping overwrites rows
