@@ -1396,6 +1396,40 @@ def test_zebra_rejects_incomplete_projection_before_indexing_vertices():
         Q.zebra_surface(panel, ShortCamera(direction="top", width=9, height=9), n=(3, 3))
 
 
+def test_zebra_subpixel_bounds_skip_empty_cells_and_keep_tolerated_edges():
+    from loadpath.raster import _raster, _sample_bounds
+
+    # This triangle lies between the most extreme rotated samples.
+    ia, ib, ja, jb = _sample_bounds(1.95, 2.05, 3.95, 4.05, .01, .25)
+    assert ia > ib and ja > jb
+    # A long, almost collinear triangle needs the original inclusive box.
+    assert _sample_bounds(.4, 8.1, .4, 8.1, 2e-12, .5) == (0, 9, 0, 9)
+
+    size = 9
+    for k in (1, 2, 3):
+        offsets = (np.arange(size) % k + .5) / k - .5 if k > 1 else None
+        # Probe just beyond each of the four edges at the outermost
+        # sample positions. The opposite weight is -5e-10, inside the
+        # rasterizer's tolerance. A duplicate checks the depth tie.
+        triangles = []
+        cells = [(0, 0), (k-1, 3), (3, k-1), (6, 6)]
+        for (j, i), (dx, dy) in zip(cells, [(-1, 0), (1, 0), (0, -1), (0, 1)]):
+            x = i + .5 + (offsets[j] if k > 1 else 0.)
+            y = j + .5 - (offsets[i] if k > 1 else 0.)
+            triangles.append([[x + a*dx - b*dy, y + a*dy + b*dx, z]
+                              for a, b, z in [(1e-10, -.1, 2.), (1e-10, .1, 3.), (.2, 0., 4.)]])
+        vertices = np.asarray(triangles).reshape(-1, 3)
+        faces = np.vstack([np.arange(12).reshape(-1, 3), [0, 1, 2]])
+        for perspective in (False, True):
+            full = np.full((size, size), np.inf), np.full((size, size), -1)
+            indexed = np.full_like(full[0], np.inf), np.full_like(full[1], -1)
+            _raster(vertices[faces], size, size, *full, perspective, offsets)
+            _raster(vertices, size, size, *indexed, perspective, offsets, faces=faces)
+            assert [full[1][j, i] for j, i in cells] == list(range(4))
+            for expected, actual in zip(full, indexed):
+                np.testing.assert_array_equal(actual, expected)
+
+
 def test_zebra_sparse_tiles_preserve_dense_depth_and_triangle_order():
     from loadpath.raster import _raster
 

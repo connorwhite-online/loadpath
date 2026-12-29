@@ -21,6 +21,8 @@ Sparse triangle group rejection was checked against the full traversal
 on clipped overlaps, refined panel boundaries and six Carrera fixtures.
 Repeated patch layouts were checked against global triangle indices
 on depth ties, sparse tiles and the same six reopened STEP fixtures.
+Tighter dense zebra bounds were checked against the original inclusive
+boxes on rotated samples, grazing edges and the Carrera fixtures.
 
 A camera in a spec:
 
@@ -208,6 +210,10 @@ def _sample_xy(i, j, offsets):
 _sample_xy_jit = njit(inline="always")(_sample_xy)
 
 
+_EDGE_TOL = 1e-9
+_EPS = np.finfo(np.float64).eps
+
+
 @njit(cache=True)
 def _raster(S, W, H, depth, owner, perspective=False, offsets=None, tiles=None, faces=None,
             face_map=None):
@@ -226,6 +232,13 @@ def _raster(S, W, H, depth, owner, perspective=False, offsets=None, tiles=None, 
     if (tiles is not None and faces is not None and 0 < tiles.size < count
             and owner.shape[0] < tiles.size * owner.shape[1]):
         counts = _tile_counts(tiles)
+    # Each dense zebra sample stays at least margin from the cell edges.
+    # Allow for rounding both the sample position and the box endpoints.
+    margin = 0.
+    if faces is not None and tiles is None and vertices.dtype == np.dtype(np.float64):
+        margin = .5 - 4 * _EPS * max(W, H)
+        if offsets is not None and offsets.size:
+            margin -= max(abs(offsets.min()), abs(offsets.max()))
     base = 0
     for patch in range(patches):
         if face_map is None:
@@ -245,9 +258,10 @@ def _raster(S, W, H, depth, owner, perspective=False, offsets=None, tiles=None, 
             for start in range(0, size, group):
                 stop = min(start + group, size)
                 if _touches_tile(grid, indices, start, stop, counts, owner.shape[1]):
-                    _raster_range(grid, indices, start, stop, W, H, depth, owner, perspective, offsets, tiles, base)
+                    _raster_range(grid, indices, start, stop, W, H, depth, owner,
+                                  perspective, offsets, tiles, base, margin)
         else:
-            _raster_range(grid, indices, 0, size, W, H, depth, owner, perspective, offsets, tiles, base)
+            _raster_range(grid, indices, 0, size, W, H, depth, owner, perspective, offsets, tiles, base, margin)
         base += size
 
 
@@ -287,8 +301,30 @@ def _touches_tile(vertices, faces, start, stop, counts, k):
             - counts[bottom, left] + counts[top, left]) > 0
 
 
+@njit(inline="always")
+def _sample_bounds(xmin, xmax, ymin, ymax, den, margin):
+    """Inclusive cell bounds. Return the original box if the guard consumes the margin."""
+    if margin > 0.:
+        # Two weights may each reach -_EDGE_TOL. Also bound roundoff
+        # when recovering the sample from the computed barycentrics.
+        # For span d >= 1, edge differences are <= d and the original
+        # box puts samples within 3d of a vertex. Each two-product
+        # determinant has error <= 16 eps d². In den * (sample - v2)
+        # the three determinant errors multiply differences <= 3d, d,
+        # d respectively. Round up to 128 for division and subtraction.
+        d = max(1., xmax - xmin, ymax - ymin)
+        inset = margin - 2 * _EDGE_TOL * d
+        if inset > 0.:
+            inset -= 128 * _EPS * d**3 / abs(den)
+        if inset > 0.:
+            return (int(math.floor(xmin + inset)), int(math.floor(xmax - inset)),
+                    int(math.floor(ymin + inset)), int(math.floor(ymax - inset)))
+    return (int(math.floor(xmin)), int(math.ceil(xmax)),
+            int(math.floor(ymin)), int(math.ceil(ymax)))
+
+
 @njit
-def _raster_range(vertices, faces, start, stop, W, H, depth, owner, perspective, offsets, tiles, base):
+def _raster_range(vertices, faces, start, stop, W, H, depth, owner, perspective, offsets, tiles, base, margin):
     for t in range(start, stop):
         if faces is None:
             a, b, c = 3*t, 3*t + 1, 3*t + 2
@@ -299,15 +335,17 @@ def _raster_range(vertices, faces, start, stop, W, H, depth, owner, perspective,
         x2, y2, z2 = vertices[c, 0], vertices[c, 1], vertices[c, 2]
         if z0 <= 1e-6 or z1 <= 1e-6 or z2 <= 1e-6:
             continue
-        if perspective:  # reciprocal depth varies linearly in screen space
-            z0, z1, z2 = 1.0 / z0, 1.0 / z1, 1.0 / z2
         den = (y1 - y2) * (x0 - x2) + (x2 - x1) * (y0 - y2)
         if abs(den) < 1e-12:
             continue
-        ia = max(int(math.floor(min(x0, x1, x2))), 0)
-        ib = min(int(math.ceil(max(x0, x1, x2))), W - 1)
-        ja = max(int(math.floor(min(y0, y1, y2))), 0)
-        jb = min(int(math.ceil(max(y0, y1, y2))), H - 1)
+        ia, ib, ja, jb = _sample_bounds(min(x0, x1, x2), max(x0, x1, x2),
+                                        min(y0, y1, y2), max(y0, y1, y2), den, margin)
+        ia, ib = max(ia, 0), min(ib, W - 1)
+        ja, jb = max(ja, 0), min(jb, H - 1)
+        if ia > ib or ja > jb:
+            continue
+        if perspective:  # reciprocal depth varies linearly in screen space
+            z0, z1, z2 = 1.0 / z0, 1.0 / z1, 1.0 / z2
         corners = x0, y0, z0, x1, y1, z1, x2, y2, z2
         if tiles is None:
             _raster_box(corners, den, base + t, depth, owner, perspective, offsets, ia, ib, ja, jb, 0, 0)
@@ -339,7 +377,7 @@ def _raster_box(corners, den, t, depth, owner, perspective, offsets, ia, ib, ja,
             a = ((y1 - y2) * (px - x2) + (x2 - x1) * (py - y2)) / den
             b = ((y2 - y0) * (px - x2) + (x0 - x2) * (py - y2)) / den
             c = 1.0 - a - b
-            if a < -1e-9 or b < -1e-9 or c < -1e-9:
+            if a < -_EDGE_TOL or b < -_EDGE_TOL or c < -_EDGE_TOL:
                 continue
             z = a * z0 + b * z1 + c * z2
             if perspective:
