@@ -174,6 +174,8 @@ Rim positions on unresolved overhangs are checked against exact extrema
 on knot-split planes and parabolic cylinders with bowed opposite edges.
 Edge peak bounds are checked on tilted parabolas and against independent
 signed extrema on reopened Carrera cells with quadratic and cubic trims.
+Positive excess above the inset box is checked on rational parabolas
+with oscillating rims and asymmetric cubic trims after STEP transfer.
 Straight trim loops beyond the end knots are checked on rational saddles
 with known corner extrema and the reopened Carrera roof and door cells.
 Local UV gap bounds are checked on sloping and bowed trims, diagonal
@@ -2533,8 +2535,8 @@ def _crop_rim(face, e, best, *, refine=False):
     return np.maximum(best, np.r_[-xyz.min(axis=0), xyz.max(axis=0)]), bounds, rim
 
 
-def _edge_peak_below(Q, x, y):
-    """Prove nonpositive homogeneous excess when only row zero can rise."""
+def _edge_peak_gap(Q, weight, x, y, gap, budget):
+    """Tighten the signed gap when only row zero can exceed the trial height."""
     # Local x points into the span. Start at the support of x+y, then
     # rotate towards the edge until another pole limits the slope.
     # This keeps 0 <= m <= 1 even with nearly coincident y coordinates.
@@ -2546,33 +2548,42 @@ def _edge_peak_below(Q, x, y):
     # those outside this span.
     c = np.min(x + m*y)
     if not np.isfinite(c) or c <= 0:
-        return False
+        return gap
 
     # Divide by (1-x)^p. Dropping rows 2..p and using x/(1-x) >= x
     # bounds the result above by Q0(y) + p*(c-m*y)*Q1(y), as Q1 <= 0.
-    # At x=1 the last row alone applies. Form the degree q+1 product.
+    # At x=1 the last row alone applies. The scaled denominator is at
+    # least W0(y), so the positive part of the quotient is an upper
+    # bound. Elevate W0 to the same degree as the numerator.
     p, q = Q.shape[0]-1, Q.shape[1]-1
     t = np.arange(q+2)/(q+1)
-    curve = np.zeros(q+2)
-    curve[:-1] = (1-t[:-1]) * (Q[0] + p*c*Q[1])
-    curve[1:] += t[1:] * (Q[0] + p*(c-m)*Q[1])
-    # Only follow one unresolved interval. Keep the original bound if
-    # the line is too loose or both children still need subdivision.
+    curve = np.zeros((q+2, 2))
+    curve[:-1] = (1-t[:-1, None]) * np.column_stack((Q[0] + p*c*Q[1], weight[0]))
+    curve[1:] += t[1:, None] * np.column_stack((Q[0] + p*(c-m)*Q[1], weight[0]))
+    if not np.isfinite(curve).all() or np.any(curve[:, 1] <= 0):
+        return gap
+    if curve[:, 0].max() <= 0:
+        return budget
+    # Follow only the higher child and keep the other hull in the
+    # bound. The endpoints measure convergence of this auxiliary curve.
+    # They need not be attained on the trim.
+    split = _split_halves(q+1)
+    other = 0.
     for _ in range(np.finfo(float).nmant):
-        if not np.isfinite(curve).all():
-            return False
-        if curve.max() <= 0:
-            return True
-        if curve[0] > 0 or curve[-1] > 0:
-            return False
-        left, right = (_split_halves(q+1) @ curve).reshape(2, -1)
-        if left.max() <= 0:
-            curve = right
-        elif right.max() <= 0:
-            curve = left
-        else:
-            return False
-    return False
+        children = (split @ curve).reshape(2, -1, 2)
+        values = children[:, :, 0] / children[:, :, 1]
+        if not np.isfinite(values).all():
+            return gap
+        caps = values.max(axis=1)
+        k = caps.argmax()
+        other = max(other, caps[1-k])
+        floor = max(values[k, 0], values[k, -1], other)
+        if budget + floor >= gap:
+            return gap
+        if caps[k] <= other or (floor > 0 and caps[k] <= floor + budget):
+            break
+        curve = children[k]
+    return min(gap, budget + max(other, caps[k]))
 
 
 def _crop_peak_gaps(e, bounds, nets, best, gaps, rim, tol):
@@ -2607,19 +2618,22 @@ def _crop_peak_gaps(e, bounds, nets, best, gaps, rim, tol):
                 continue
             # Put the outer edge first and try a support line from each
             # end. Either must bound the entire span on its own.
-            Q = (excess[k] - budget) * weight[k]
+            W = weight[k]
+            Q = (excess[k] - budget) * W
             if on_u:
                 normal, tangent, points = u, v[kv:kv+2], uv
             else:
-                Q, i = Q.T, j
+                Q, W, i = Q.T, W.T, j
                 normal, tangent, points = v, u[ku:ku+2], uv[:, ::-1]
             if i:
-                Q, normal = Q[::-1], normal[::-1]
+                Q, W, normal = Q[::-1], W[::-1], normal[::-1]
             x = (points[:, 0] - normal[0]) / (normal[1] - normal[0])
-            for net, (a, b) in ((Q, tangent), (Q[:, ::-1], tangent[::-1])):
+            for direction in (1, -1):
+                a, b = tangent[::direction]
                 y = (points[:, 1] - a) / (b - a)
-                if _edge_peak_below(net, x, y):
-                    gaps[axis] = budget
+                gaps[axis] = _edge_peak_gap(Q[:, ::direction], W[:, ::direction],
+                                            x, y, gaps[axis], budget)
+                if gaps[axis] <= budget:
                     break
             continue
         # In local coordinates x,y directed into this span, divide

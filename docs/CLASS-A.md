@@ -5252,6 +5252,37 @@ pairs. For the other 22 it fell 26% over 16 pairs. A repeat measured
 +18% and −16% respectively. Grading the five original networks showed
 no clear timing change. Their grades and zebra images matched.
 
+**Edge peaks above the inset rectangle.** The rim can genuinely rise
+above the trial height even when the outer rectangle overstates the
+peak. For the isolated edge pole above, the scaled homogeneous
+denominator is at least the positive edge weight polynomial W0(y).
+Bound the excess above the trial height by the positive part of
+`(Q0(y) + p*(c-m*y)*Q1(y)) / W0(y)`. Elevate W0 to degree q+1 and
+bisect both polynomials together. Follow the higher child and keep
+the other child's upper bound. Only the upper limit of the signed
+interval changes. A maximum of the auxiliary curve need not occur
+on the trim.
+
+Against `5d7209ea`, complete the 132 transfers above with both
+single cubic bows on the other combinations of window, axis and
+fast end, with and without knots. Across all 192 reopened faces the
+last rear maximum Y error fell from 1.37e−7 to 4.07e−9 mm. Five
+diagonals improved. No side or diagonal error increased. The largest
+side error was 5.98e−8 mm or less. Composing the imported trim pieces
+with the original charts agreed with the independent spline search
+within 1.69e−11 mm. On the 59 faces reaching the edge test, replaying
+just the peak bounds took 24.5 → 26.8 ms median CPU time over 96
+alternating warm pairs, a median paired increase of 8.1%.
+
+For a separate check, use the oscillating cubic in the regression
+test with transverse ratios 2, 4 and 16, along-edge ratios 1/4, 1,
+2 and 4, and peak parameters 1/1024, 1/4, 3/4 and 1−1/1024.
+Try both signs of Z, both axes and both knot choices. Of 384 bounds,
+136 tightened. The estimated boxes still missed 144 side and 112
+diagonal tolerances, all at the two interior quarter positions.
+The supporting line can be loose there, and a tighter ceiling alone
+cannot recover an underestimated peak.
+
 **Spline rows on rational trims.** Clamping a cut for the inward
 derivative and extracting Bernstein coefficients for the box both
 use short de Boor recurrences. With JIT, clamping overwrites rows
