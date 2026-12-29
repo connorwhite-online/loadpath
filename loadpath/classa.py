@@ -168,6 +168,8 @@ Rational rim overhangs are checked on bowed bilinear faces with known
 peak positions and reopened Carrera cells with varying transverse speed.
 Extended end spans are checked against direct polynomial evaluation and
 an independent homogeneous search on those cells after STEP transfer.
+Rim positions on unresolved overhangs are checked against exact extrema
+on knot-split planes and parabolic cylinders with bowed opposite edges.
 Local UV gap bounds are checked on sloping and bowed trims, diagonal
 corner gaps and reopened rational crops from the joined Carrera panels.
 Outer hulls and diagonal uncertainty are checked against a quadratic
@@ -2468,6 +2470,10 @@ def _crop_corner_gaps(e, bounds, nets, best, gaps, rim):
     uv = np.vstack([a, b, np.c_[a[:, 0], b[:, 1]], np.c_[b[:, 0], a[:, 1]], *polygons])
     u = np.unique(np.clip(e.tu, *bounds[:2]))
     v = np.unique(np.clip(e.tv, *bounds[2:]))
+    # An extrapolated end span reaches past the last clipped knot.
+    # Measure distances in the same rectangle as the supplied nets.
+    u[0], u[-1] = bounds[:2]
+    v[0], v[-1] = bounds[2:]
     nu, nv = len(u)-1, len(v)-1
     weight = nets[3]
     for axis in np.flatnonzero(gaps):
@@ -2504,24 +2510,31 @@ class _CropBounds:
     origin: np.ndarray
     lower: np.ndarray
     upper: np.ndarray
+    rim: np.ndarray | None = None
 
     def estimate(self, tol, box):
         lo, hi = box(self.face)
         # Undo AddOptimal's padding here. _panel_size restores it once,
         # after taking maxima over neighbouring faces.
         values = np.concatenate((self.origin-lo, hi-self.origin)) - tol
+        if self.rim is not None:
+            # AddOptimal can stop at the last knot on a split surface.
+            # Credit a measured extension only on sides where the kernel
+            # covers the retained rectangle to within its own precision.
+            # If it misses even that rectangle, keep the inner bound.
+            np.maximum(values, self.rim, out=values, where=values + tol >= self.lower)
         return np.clip(values, self.lower, self.upper)
 
 
 _DEFER_CROP = object()
 
 
-def _bounded_crop(face, origin, best, gaps, tol, crop_box):
+def _bounded_crop(face, origin, best, gaps, tol, crop_box, *, rim=None):
     """Constrain each kernel estimate, deferring it when a neighbour may dominate."""
     if crop_box is None:
         return None
     shape = face.face if isinstance(face, _CombFace) else face
-    crop = _CropBounds(shape, origin, best, best+gaps)
+    crop = _CropBounds(shape, origin, best, best+gaps, rim)
     if crop_box is _DEFER_CROP:
         return crop
     return crop.estimate(tol, crop_box), origin, True
@@ -2548,7 +2561,7 @@ def _rational_overhang(face, e, bounds, tol, extract, crop_box):
     if boxes is None or _classifier(face).PerformInfinitePoint() != TopAbs_OUT:
         return None
     inner, outer = boxes
-    rows, strips = [], []
+    rows, ends = [], []
     for i, basis in ((0, e._Bu), (2, e._Bv)):
         t, p = basis.t, basis.k
         lo, hi = max(inner[i], t[p]), min(inner[i+1], t[-p-1])
@@ -2559,11 +2572,15 @@ def _rational_overhang(face, e, bounds, tol, extract, crop_box):
         left, right = lo - outer[i], outer[i+1] - hi
         if max(left, right) > _UV_TOL:
             return None
-        strips.append((left / (min(hi, t[p+1])-lo), right / (hi-max(lo, t[-p-2]))))
+        ends.append((lo, hi, min(hi, t[p+1])-lo, hi-max(lo, t[-p-2])))
         row = extract(basis, rational=True, interval=(lo, hi))
         if row is None:
             return None
         rows.append(row)
+
+    def extensions(box):
+        return [((lo-box[i])/first, (box[i+1]-hi)/last)
+                for i, (lo, hi, first, last) in zip((0, 2), ends)]
 
     nets = _span_nets(e, *rows)
     w = nets[3]
@@ -2575,7 +2592,7 @@ def _rational_overhang(face, e, bounds, tol, extract, crop_box):
     # is bounded by binom(p,i)*(d*r)^i for adjacent weight ratio <= r.
     # The two binomial sums multiply, including at a corner.
     growth = 0.
-    for axis, (left, right) in enumerate(strips, 1):
+    for axis, (left, right) in enumerate(extensions(outer), 1):
         a = np.moveaxis(w, axis, -1)
         ratio = a[..., 1:] / a[..., :-1]
         if not np.isfinite(ratio).all() or ratio.min() <= 0:
@@ -2595,9 +2612,15 @@ def _rational_overhang(face, e, bounds, tol, extract, crop_box):
     best = result[0]
     if budget > 0:
         return best, e.origin, True
-    # The pole diameter charges every side for movement at either rim.
-    # Tighten each separately on the outer rectangle. Its corners may
-    # lie off the face, so only the inner rectangle supplies witnesses.
+    # The tail test guarantees a positive denominator on the rim. A
+    # bowed pcurve need not reach its control polygon. Use its refined
+    # UV enclosure for the upper bounds and its attained XYZ positions
+    # for the kernel estimate. Keep the original inner rectangle test.
+    rim, tight, outline = _crop_rim(face, e, best, refine=True)
+    if tight is not None and all(outer[i] <= tight[i] <= lo and hi <= tight[i+1] <= outer[i+1]
+                                 for i, (lo, hi, _, _) in zip((0, 2), ends)):
+        outer = tight
+    strips = extensions(outer)
     gaps = tol + np.tile(padding, 2)
     # Split the span-pair axis back into U and V. Only these local
     # nets change, never the extraction rows shared with other faces.
@@ -2609,7 +2632,9 @@ def _rational_overhang(face, e, bounds, tol, extract, crop_box):
         gaps = np.minimum(gaps, np.maximum(result[0] - best, 0.))
         if np.linalg.norm(gaps[:3] + gaps[3:]) <= tol:
             return best, e.origin, True
-    return _bounded_crop(face, e.origin, best, gaps, tol, crop_box)
+        if outline is not None:
+            _crop_corner_gaps(e, outer, nets, best, gaps, outline)
+    return _bounded_crop(face, e.origin, best, gaps, tol, crop_box, rim=rim)
 
 
 def _rational_crop(face, e, bounds, rectangle, tol, extract, crop_box):

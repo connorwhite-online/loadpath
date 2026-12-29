@@ -5078,6 +5078,48 @@ smooth pairs without inserted knots took 355 → 216 ms median CPU time
 after import. Changes for the split set and the original five networks
 were inconclusive. The four original zebra images matched byte for byte.
 
+**Peaks between rim vertices.** On a split rational sheet the kernel
+box can stop at the last knot even if the pcurve bows past it. When
+the pole range bound runs out of budget, refine the pcurve extrema.
+Use the tighter UV rectangle only when it encloses the retained region
+and lies inside the original hull. Measure each corner distance from
+the extended span endpoint. The corner test can then exclude a high
+corner of the rectangle that the curve never reaches.
+
+For unresolved sides, evaluate the rim on the homogeneous surface,
+including the midpoint and the UV extrema. Where the kernel covers
+the inner rectangle to within its precision, raise its estimate to at
+least the attained rim height, subject to the upper bound. On a side
+where even that rectangle contradicts the kernel, keep the original
+clamp. The new samples do not certify the remaining interval.
+
+Against `e4bf116a`, the 12 diagonal misses above on the 72 analytic
+cases fell to zero. The largest error fell from 1.81e−4 to 1.43e−10 mm.
+For a separate test use the full widest cell on the first face of each
+of the four passing reopened networks. In memory, reparameterize one
+axis with geometric weight ratios 2, 8 and 16 in both directions and
+the other with ratio 2. Bow the fast rim or both opposite rims outward
+by moving the middle UV pole of a quadratic by 2⁻³¹. Try both axes
+with and without U knots at 1/4, 1/2 and 3/4 and V knots at 1/8 and 3/4.
+
+An independent homogeneous search along the pcurves checked the
+extrema on all 192 faces. The original charts agreed with the mapped
+positions within 4.7e−13 mm at 105,408 sites. Diagonal errors above
+1e−7 mm fell from 152 to zero, with a maximum of 4.67e−8 mm after
+the change. Boxes with an individual side outside tolerance fell from
+172 to two. Both remaining errors were on the rear panel's maximum Y,
+by up to 2.01e−7 mm. At ratio 16, sizing the 16 faces with the fast
+end at zero and both rims bowed took 1.52 → 1.44 s median CPU time
+over 12 alternating warm pairs. The paired timing change was inconclusive.
+
+On the 160 reopened pairs above, the largest diagonal difference
+against the homogeneous search fell from 7.97e−8 to 3.30e−8 mm. All
+grades held. Rim refinement costs extra work when the pole bound is
+loose. Over 24 alternating warm pairs, median CPU time on 16 smooth
+pairs rose from 346 to 412 ms without inserted knots and from 254 to
+340 ms with knots. The five original networks took 81 to 80 ms. All
+three paired timing intervals included zero change.
+
 **Spline rows on rational trims.** Clamping a cut for the inward
 derivative and extracting Bernstein coefficients for the box both
 use short de Boor recurrences. With JIT, clamping overwrites rows

@@ -2038,6 +2038,56 @@ def test_rational_overhang_bounds_each_side_separately():
             assert abs(size - expected) < tol
 
 
+def test_rational_overhang_recovers_a_peak_beyond_the_last_knot():
+    from OCP.BRep import BRep_Builder
+    from OCP.Precision import Precision
+    from OCP.TopoDS import TopoDS_Shell
+    from loadpath import step
+
+    # Y = length*v/(a*(1-v)+v). A cubic rim adds 3*h*t*(1-t)^2
+    # to v, peaking at t = 1/3, away from both ends and the midpoint.
+    h, length, a = C._UV_TOL/2, 1000., 128.
+    x, y = np.mgrid[0:1:2j, 0:1:2j]
+    origin = np.array([4096., -8192., 512.])
+    patch = SU.Surface(origin + np.stack((x, length*y, 0*x), -1), 1, 1, weights=a**(1-y))
+    patch = patch.insert_knots(u=[.25, .75], v=[.5])
+    p, q, r, s = (0., 0.), (1., 0.), (1., 1.), (0., 1.)
+    sides = ([p, q], [q, r], [r, (2/3, 1+h), (1/3, 1.), s], [s, p])
+    face = _bezier_crop(patch.geom, sides)
+    assert step.shape_valid(face)
+    tol = Precision.Confusion_s()
+    peak = length * (1+4*h/9)/(1-(a-1)*4*h/9)
+    expected = np.linalg.norm(np.array([1., peak, 0.])+2*tol)
+
+    # Simulate a face box that stops at v = 1 despite the trim.
+    def clipped(f):
+        return origin-tol, origin + [1., length, 0.] + tol
+
+    assert C._panel_size(face) is None
+    assert abs(C._panel_size(face, crop_box=clipped) - expected) < tol
+    builder, shell = BRep_Builder(), TopoDS_Shell()
+    builder.MakeShell(shell)
+    builder.Add(shell, face)
+    assert abs(C._panel_size(shell, crop_box=clipped) - expected) < tol
+
+
+def test_rational_overhang_excludes_an_unattained_outer_corner():
+    from OCP.Precision import Precision
+
+    # The highest Y on this tilted plane is at the centre of the bow.
+    # Z = X+Y still peaks at the right endpoint, where Y is only 1000.
+    x, y = np.mgrid[0:1:2j, 0:1:2j]
+    patch = SU.Surface(1000*np.stack((x, y, x+y), -1), 1, 1, weights=2.**(1-y))
+    h, tol = C._UV_TOL/2, Precision.Confusion_s()
+    p, q, r, s = (0., 0.), (1., 0.), (1., 1.), (0., 1.)
+    sides = ([p, q], [q, r], [r, (.5, 1+h), s], [s, p])
+    peak = 1000*(1+h/2)/(1-h/2)
+    for sheet in (patch, patch.insert_knots(u=[.25, .75], v=[.5])):
+        face = _bezier_crop(sheet.geom, sides)
+        box = C._panel_extrema(face, tol, crop_box=C._DEFER_CROP)
+        np.testing.assert_allclose(box.upper[3:], [1000., peak, 2000.], atol=tol, rtol=0.)
+
+
 def _sloping_ridge_report(path):
     import tempfile
     from loadpath import step
@@ -3965,6 +4015,8 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_rational_overhang_needs_a_spatial_bound,
          test_rational_overhang_extends_only_the_terminal_polynomials,
          test_rational_overhang_bounds_each_side_separately,
+         test_rational_overhang_recovers_a_peak_beyond_the_last_knot,
+         test_rational_overhang_excludes_an_unattained_outer_corner,
          test_sloping_rational_crop_keeps_the_stripe_failure_after_step,
          test_refitted_rational_crop_keeps_the_stripe_failure_after_step,
          test_wide_rational_crop_bounds_a_peak_between_trim_knots,
