@@ -209,6 +209,35 @@ OpenCascade sites. The 24 original joins kept identical reports at
 six densities. Grading 12 loaded rational cases took 341 vs 340 ms
 against `d5770470` (median CPU time over 24 alternating warm pairs).
 
+Even the weight-adjusted inset can miss a jump only slightly above
+one stripe. When either B-spline face is rational, use the same
+two nearest sites and degree `p` as in the polynomial check above.
+Let `s` be the edge parameter fraction from the end under test and
+`z = s/(1-s)`. For weights proportional to `r^i`, an end basis gives
+`J = A/(1+r z)^p`. The reciprocal root `J^(-1/p)` is a straight line
+in `z`. Fit that line only for positive jumps decreasing into the edge.
+An intercept strictly between zero and one suggests a crossing.
+Map the crossing back to edge parameters and measure halfway to
+the vertex. Keep all previous measurements and the original comb
+reference. Neither the predicted intercept nor the vertex is graded.
+Other weight profiles and peaks between sites can still escape.
+
+Against `dbff6ffb`, this caught 36 of 36 previously missed analytic
+STEP breaks at 1.001 stripes. All 108 controls retained their grades.
+For a separate check, take the widest knot cell of the first face
+in each passing Carrera `--joined --polish` window and split at mid-V.
+Use weights `4^i` along U, reversed for the opposite end. Displace a
+third-row end pole along the normal in either direction, with and
+without subsequent midpoint knot insertion. Set the displacement
+from the unedited diagonal and the squared transverse speed normal
+to the join. The new measurement caught all 32 marginal breaks, up
+from zero. Independent OpenCascade derivatives at 8,192 interior
+sites per reopened join confirmed the failures. The other 80 pairs
+(smooth, 0.999 and 1.05 stripe targets) kept identical results.
+On one edited hood join, the closest site measured 0.993152 stripes
+at 0.714 mm from the vertex. The added site measured 1.000500 at
+0.045 mm. This costs a second evaluation of the affected join.
+
 The first interior row also matters. On a clamped side the transverse
 derivative scales with the ratio of the interior and boundary weight
 sums. A fast increase in the interior sum can suppress the measured

@@ -600,6 +600,64 @@ def test_predicted_end_crossing_needs_a_measured_break():
     assert .999*(1-(1/13)**2) < rows[0]["stripeJump"] < .999
 
 
+def test_rational_join_confirms_a_marginal_jump_inside_either_end():
+    # The sheets meet at y=0 with curvature jump .2*(1-X)^p, where
+    # X=r*s/(1-s+r*s) is distance from the edited end in space.
+    for p, r, end in ((2, 4., 0), (5, 16., -1)):
+        x, y = np.meshgrid(np.linspace(0., 1., p+1), [0., .5, 1.], indexing="ij")
+        w = np.broadcast_to(r**np.arange(p+1)[:, None], x.shape)
+        if end:
+            w = w[::-1]
+        z = np.zeros_like(x)
+        flat = SU.Surface(np.stack((x, y-1, z), -1), p, 2, weights=w)
+        z[end, 2] = .1
+        bent = SU.Surface(np.stack((x, y, z), -1), p, 2, weights=w)
+        shell = _shell([s.insert_knots(u=[.5]) for s in (flat, bent)])
+        for peak in (.999, 1.001):
+            rows, _ = C.edge_metrics(shell, size=peak*C.STRIPE_PITCH/.2)
+            edge, = rows
+            assert len(edge["points"]) == 12 and edge["G1"] < 1e-10
+            assert (edge["stripeJump"] > 1) == (peak > 1)
+            if peak > 1:
+                # Use the midpoint in edge parameter after mapping
+                # the threshold crossing back from the rational map.
+                zc = (peak**(1/p)-1)/r
+                s = zc/(1+zc)/2
+                expected = peak*((1-s)/(1-s+r*s))**p
+                assert abs(edge["stripeJump"]-expected) < 1e-10
+
+
+def test_rational_end_overshoot_is_checked_on_the_surface():
+    from unittest.mock import patch
+
+    # The break is .9999*(1-X²) stripes. It flattens at the end,
+    # where extrapolating the reciprocal root predicts a crossing.
+    def weighted(surface):
+        w = np.broadcast_to(4.**np.arange(4)[:, None], (4, 4))
+        return SU.Surface(surface.poles, 3, 3, weights=w)
+
+    lower = weighted(_graph(lambda x, y: 0., 0., 1., -1., 0.))
+    upper = weighted(_graph(lambda x, y: (1-x*x)*y*y/2, 0., 1., 0., 1.))
+    with patch.object(C, "_edge_samples", wraps=C._edge_samples) as sample:
+        rows, _ = C.edge_metrics(_shell([lower, upper]), size=.9999*C.STRIPE_PITCH)
+    first, second = (call.kwargs["params"][0] for call in sample.call_args_list)
+    np.testing.assert_array_equal(second[:-1], first)
+    u = second[-1]
+    assert 0 < u < min(first)
+    expected = .9999*(1-(4*u/(1+3*u))**2)
+    assert abs(rows[0]["stripeJump"]-expected) < 1e-10 and rows[0]["stripeJump"] < 1
+
+
+def test_rational_end_prediction_needs_a_finite_positive_intercept():
+    # A vanishing second sample has no reciprocal. A rapid drop
+    # from .9 to .1 would fit a pole between the vertex and first site.
+    assert C._rational_end_gap(0., 1., .1, .2, .9, 0.) is None
+    assert C._rational_end_gap(0., 1., .1, .2, .9, .1) is None
+    # The same model on a reversed, translated edge.
+    gap = C._rational_end_gap(5., 1., 4., 3., 5/6, .5)
+    assert abs(gap + 4/7) < 1e-14
+
+
 def test_rational_speed_cannot_hide_a_terminal_curvature_break():
     import tempfile
     from loadpath import step
@@ -4981,6 +5039,9 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_end_curvature_at_a_transverse_step_trim,
          test_confirm_a_near_limit_jump_inside_the_join,
          test_predicted_end_crossing_needs_a_measured_break,
+         test_rational_join_confirms_a_marginal_jump_inside_either_end,
+         test_rational_end_overshoot_is_checked_on_the_surface,
+         test_rational_end_prediction_needs_a_finite_positive_intercept,
          test_rational_speed_cannot_hide_a_terminal_curvature_break,
          test_rational_speed_can_hide_an_interior_curvature_break,
          test_turning_weight_probes_match_scalar_spline_on_clipped_pieces,

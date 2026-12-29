@@ -226,9 +226,10 @@ quadratic through quartic graphs and against STEP derivatives on
 interpolants of Carrera cells with third-row edits. Transverse trims
 use the retained span, checked on a one-sided quadratic knot and
 against STEP readback of the same Carrera joins on extended supports.
-For polynomial joins near the stripe limit, a clamped end-basis model
-can request another interior measurement. Checked against analytic
-power laws and independent STEP derivatives on edited Carrera cells.
+For joins near the stripe limit, a clamped end-basis model can request
+another interior measurement. Assume geometric weights for the rational
+prediction only. Checked against analytic power laws and independent
+STEP derivatives on polynomial and reparameterized Carrera cells.
 Near-knot curvature peaks are checked on a widening strip and against
 direct STEP derivatives on Carrera joins with varying transverse speed.
 Polynomial end probes assume affine transverse speed to suggest sites,
@@ -3879,6 +3880,26 @@ def edge_metrics(shape, samples=12, size=None, *, seams=False):
     return _edge_metrics(topology, samples, size, ev)
 
 
+def _rational_end_gap(end, other, a, b, u, v):
+    """Estimate the signed distance from an edge end to a one-stripe crossing."""
+    # With weights r**i, the p-th root of a terminal basis is
+    # 1/(1+r*z), z=s/(1-s) for inward edge fraction s. The reciprocal
+    # root of the jump is then affine in z, even with unknown r.
+    if v == 0 or a == other or b == other:
+        return None
+    za, zb = (a-end)/(other-a), (b-end)/(other-b)
+    if not 0 < za < zb:
+        return None
+    # Extrapolate 1/u and 1/v back to z=0. A fractional drop d puts
+    # the intercept at (1-d)/u. Require it to be positive and below
+    # one, excluding fits with a pole between the samples and vertex.
+    drop = (u-v)/v * (za/(zb-za))
+    if not 1-u < drop < 1:
+        return None
+    crossing = za * (1 - (1-u)/drop)
+    return (other-end) * (crossing/(1+crossing))
+
+
 def _end_rechecks(S, jump, ev, params):
     """Predict a possible one-stripe crossing, never a grade."""
     from OCP.BRep import BRep_Tool
@@ -3888,28 +3909,34 @@ def _end_rechecks(S, jump, ev, params):
         if len(values) < 2 or not 0 < values.max() <= 1:
             continue
         sides = [ev[i] for i in ids]
-        if not all(isinstance(e, _BSplineFace) and not e.rational for e in sides):
+        if not all(isinstance(e, _BSplineFace) for e in sides):
             continue
-        # A clamped end basis decays as (1-s)^p. Its p-th root
-        # extrapolates linearly, unlike the jump itself. Use the
-        # larger degree as in _span_probes. Actual normal curvature
-        # need not follow this model, even on polynomial patches.
+        # Use the larger degree as in _span_probes. Actual normal
+        # curvature need not follow either end-basis model.
         p = max(max(e.p, e.q) for e in sides)
+        rational = any(e.rational for e in sides)
         t = params[r]
         order = np.argsort(t)
         extra = []
-        for end, (i, j) in zip(BRep_Tool.Range_s(edge), (order[:2], order[-2:][::-1])):
+        lo, hi = BRep_Tool.Range_s(edge)
+        for end, other, (i, j) in ((lo, hi, order[:2]), (hi, lo, order[-2:][::-1])):
             if values[i] <= values[j] or t[i] == t[j]:
                 continue
             u, v = float(values[i])**(1/p), float(values[j])**(1/p)
-            if u > v:
-                # Bisect the predicted over-limit interval. Stay
-                # strictly inside even after rounding in edge units.
+            if u <= v:
+                continue
+            if rational:
+                gap = _rational_end_gap(end, other, float(t[i]), float(t[j]), u, v)
+                if gap is None:
+                    continue
+            else:
+                # For a polynomial end basis the root itself is linear.
                 fraction = (1-u) / (u-v)
                 gap = (t[i]-end) - fraction*(t[j]-t[i])
-                probe = end + gap/2
-                if min(end, t[i]) < probe < max(end, t[i]):
-                    extra.append(probe)
+            # Bisect in edge units, staying strictly inside after rounding.
+            probe = end + gap/2
+            if min(end, t[i]) < probe < max(end, t[i]):
+                extra.append(probe)
         if extra:
             yield r, np.concatenate((t, extra))
 
