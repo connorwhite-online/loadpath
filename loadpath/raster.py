@@ -13,6 +13,8 @@ triangle ownership on clipped overlaps and the previous raster on six
 reopened Carrera STEP surfaces. Indexed triangle depths and owners
 were checked against expanded triangles on those six panels and
 six closed Carrera fixtures, including the sparse silhouette pass.
+Camera workspace reuse was checked against the previous projection
+on those patches and against analytic depths across the eye plane.
 
 A camera in a spec:
 
@@ -141,14 +143,22 @@ class Camera:
             self.fit(P if origin is None else P + origin)
         d = P - (self.position if origin is None else self.position - origin)
         x, y, z = d @ self.right, d @ self.up, d @ self.forward
+        # The dot products have finished reading the eye-relative points.
+        # Reuse their private storage in memory order. Spline grids can
+        # be column-major, but the rasterizer needs consecutive triples.
+        screen = d.ravel(order="K").reshape(-1, 3)
+        # Keep the actual depth for visibility before clamping the divisor.
+        screen[:, 2] = z
+        scale = self.focal if self.perspective else self.width / self.ortho
+        x *= scale
+        y *= scale
         if self.perspective:
-            zc = np.maximum(z, 1e-6)
-            px = self.focal * x / zc
-            py = self.focal * y / zc
-        else:
-            s = self.width / self.ortho
-            px, py = s * x, s * y
-        return np.stack([0.5 * self.width + px, 0.5 * self.height - py, z], axis=1)
+            np.maximum(z, 1e-6, out=z)
+            x /= z
+            y /= z
+        np.add(0.5 * self.width, x, out=screen[:, 0])
+        np.subtract(0.5 * self.height, y, out=screen[:, 1])
+        return screen
 
     def mm_per_pixel(self, depth: float) -> float:
         """What one pixel spans at `depth` mm in front of the camera."""

@@ -914,6 +914,24 @@ def test_zebra_camera_flat_mirror_at_a_distant_origin():
     assert np.all(image == 140)
 
 
+def test_zebra_camera_projection_preserves_depth_on_both_sides_of_the_eye():
+    # Only the perspective divisor is clipped. The renderer needs the
+    # original signed depth even for vertices within the near plane.
+    origin = np.array([2.**40, -2.**39, 2.**38])
+    local = np.array([[1., 2., -3.], [3., -1., -5e-7], [1., 1., 0.], [-1., 2., 4.]])
+    for lens in (dict(fov=50.), dict(ortho=4.)):
+        cam = Camera(position=origin, direction="top", width=51, height=33, **lens)
+        points = np.asfortranarray(local)
+        screen = cam.project(points, origin=origin)
+        x, y, z = local.T
+        scale = cam.focal if cam.perspective else cam.width / cam.ortho
+        divisor = np.maximum(-z, 1e-6) if cam.perspective else 1.
+        expected = np.column_stack((25.5 + scale*x/divisor, 16.5 - scale*y/divisor, -z))
+        np.testing.assert_array_equal(screen, expected)
+        np.testing.assert_array_equal(points, local)
+        assert screen.flags.c_contiguous and not np.shares_memory(screen, points)
+
+
 def test_zebra_camera_translation_preserves_rational_seams_and_sweep():
     # Two rational patches share a sharp edge. All pole and camera
     # differences remain exact after shifting the whole scene.
