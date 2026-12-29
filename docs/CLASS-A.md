@@ -5169,6 +5169,37 @@ All 80 analytic saddle diagonals stayed within 1e−7 mm. On 64 saddles
 with unequal extensions, all 64 kernel estimates became unnecessary.
 All 16 controls with adjacent bowed edges retained the kernel.
 
+**Peaks inside a trim edge.** A bowed rim can miss the peak of the
+outer rectangle between two corners. When just one outer edge pole
+exceeds the attained height, test a ceiling one signed allowance
+(`tol / sqrt(12)`) above it. In local coordinates with x pointing
+inward, find a line `x >= c - m*y` supporting the trim poles and UV
+gap boxes. For homogeneous excess Q over the ceiling, only row zero
+can be positive. Divide by `(1-x)^p` and drop the nonpositive terms
+beyond row one. Since `x/(1-x) >= x`, it suffices to prove
+`Q0(y) + p*(c-m*y)*Q1(y) <= 0` across the span. At x = 1 the last
+row suffices. Keep the previous bound if neither end gives a proof.
+
+Against `11c7177b`, the two remaining side errors above 1e−7 mm on
+the 192 quadratic trims fell to zero. Repeat with ratios 16 across
+the rim and 2 along it and cubic control offsets in units of 2⁻³⁰.
+Use interior (position, offset) pairs (1/4, 1) and (5/8, 1/8),
+their reflection along the rim, or (1/4, 1/4) and (3/4, 1/2) on
+both rims. For split variants insert U knots at 1/8, 3/8 and 7/8
+and V knots at 1/4 and 5/8. Three of these 96 faces exceeded the
+side tolerance before and none after. Across all 288 in-memory
+variants the worst side error fell from 2.02e−7 to 3.21e−8 mm.
+All diagonals already passed.
+
+Export the five affected rear variants and their knot-inserted
+counterparts at full precision and measure the reopened trims again.
+Side misses fell from six to five. Four faces still used the kernel
+and missed the diagonal tolerance. On the five affected faces before
+this second transfer, median sizing CPU time rose from 167 to 174 ms
+over 24 alternating warm pairs. An isolated 32-pair repeat measured
+165 to 193 ms, with a paired change of +5.6% and an interval spanning
+zero. The five original networks retained their grades and zebras.
+
 **Spline rows on rational trims.** Clamping a cut for the inward
 derivative and extracting Bernstein coefficients for the box both
 use short de Boor recurrences. With JIT, clamping overwrites rows

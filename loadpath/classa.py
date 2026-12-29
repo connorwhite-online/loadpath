@@ -170,6 +170,8 @@ Extended end spans are checked against direct polynomial evaluation and
 an independent homogeneous search on those cells after STEP transfer.
 Rim positions on unresolved overhangs are checked against exact extrema
 on knot-split planes and parabolic cylinders with bowed opposite edges.
+Edge peak bounds are checked on tilted parabolas and against independent
+signed extrema on reopened Carrera cells with quadratic and cubic trims.
 Straight trim loops beyond the end knots are checked on rational saddles
 with known corner extrema and the reopened Carrera roof and door cells.
 Local UV gap bounds are checked on sloping and bowed trims, diagonal
@@ -2506,8 +2508,51 @@ def _crop_rim(face, e, best, *, refine=False):
     return np.maximum(best, np.r_[-xyz.min(axis=0), xyz.max(axis=0)]), bounds, rim
 
 
-def _crop_corner_gaps(e, bounds, nets, best, gaps, rim):
-    """Tighten a signed height when only one outer corner can beat it."""
+def _edge_peak_below(Q, x, y):
+    """Prove nonpositive homogeneous excess when only row zero can rise."""
+    # Local x points into the span. Start at the support of x+y, then
+    # rotate towards the edge until another pole limits the slope.
+    # This keeps 0 <= m <= 1 even with nearly coincident y coordinates.
+    start = np.argmin(x + y)
+    dy = y - y[start]
+    later = dy > 0
+    m = np.max((x[start] - x[later]) / dy[later], initial=0.)
+    # Recheck x >= c - m*y against every pole and gap corner, including
+    # those outside this span.
+    c = np.min(x + m*y)
+    if not np.isfinite(c) or c <= 0:
+        return False
+
+    # Divide by (1-x)^p. Dropping rows 2..p and using x/(1-x) >= x
+    # bounds the result above by Q0(y) + p*(c-m*y)*Q1(y), as Q1 <= 0.
+    # At x=1 the last row alone applies. Form the degree q+1 product.
+    p, q = Q.shape[0]-1, Q.shape[1]-1
+    t = np.arange(q+2)/(q+1)
+    curve = np.zeros(q+2)
+    curve[:-1] = (1-t[:-1]) * (Q[0] + p*c*Q[1])
+    curve[1:] += t[1:] * (Q[0] + p*(c-m)*Q[1])
+    # Only follow one unresolved interval. Keep the original bound if
+    # the line is too loose or both children still need subdivision.
+    for _ in range(np.finfo(float).nmant):
+        if not np.isfinite(curve).all():
+            return False
+        if curve.max() <= 0:
+            return True
+        if curve[0] > 0 or curve[-1] > 0:
+            return False
+        left, right = (_split_halves(q+1) @ curve).reshape(2, -1)
+        if left.max() <= 0:
+            curve = right
+        elif right.max() <= 0:
+            curve = left
+        else:
+            return False
+    return False
+
+
+def _crop_peak_gaps(e, bounds, nets, best, gaps, rim, tol):
+    """Tighten a signed height when only one outer pole can beat it."""
+    budget = tol / np.sqrt(12.)
     starts, ends, polygons = rim
     a, b = np.asarray(starts), np.roll(ends, 1, axis=0)
     # An affine function peaks on the boundary. Keep UV pairs on curved
@@ -2528,7 +2573,29 @@ def _crop_corner_gaps(e, bounds, nets, best, gaps, rim):
             continue
         k, i, j = np.unravel_index(excess.argmax(), excess.shape)
         ku, kv = divmod(k, nv)
-        if ku*e.p+i not in (0, nu*e.p) or kv*e.q+j not in (0, nv*e.q):
+        on_u = ku*e.p+i in (0, nu*e.p)
+        on_v = kv*e.q+j in (0, nv*e.q)
+        if not (on_u or on_v):
+            continue
+        if on_u != on_v:
+            if gaps[axis] <= budget:
+                continue
+            # Put the outer edge first and try a support line from each
+            # end. Either must bound the entire span on its own.
+            Q = (excess[k] - budget) * weight[k]
+            if on_u:
+                normal, tangent, points = u, v[kv:kv+2], uv
+            else:
+                Q, i = Q.T, j
+                normal, tangent, points = v, u[ku:ku+2], uv[:, ::-1]
+            if i:
+                Q, normal = Q[::-1], normal[::-1]
+            x = (points[:, 0] - normal[0]) / (normal[1] - normal[0])
+            for net, (a, b) in ((Q, tangent), (Q[:, ::-1], tangent[::-1])):
+                y = (points[:, 1] - a) / (b - a)
+                if _edge_peak_below(net, x, y):
+                    gaps[axis] = budget
+                    break
             continue
         # In local coordinates x,y directed into this span, divide
         # homogeneous excess Q by (1-x)^p (1-y)^q. Only Q00 is positive.
@@ -2686,7 +2753,7 @@ def _rational_overhang(face, e, bounds, tol, extract, crop_box):
                 remaining = np.abs(gaps - (rim - best))
                 if np.linalg.norm(remaining[:3] + remaining[3:]) <= tol:
                     return rim, e.origin, True
-            _crop_corner_gaps(e, outer, nets, best, gaps, outline)
+            _crop_peak_gaps(e, outer, nets, best, gaps, outline, tol)
     return _bounded_crop(face, e.origin, best, gaps, tol, crop_box, rim=rim)
 
 
@@ -2752,10 +2819,9 @@ def _rational_crop(face, e, bounds, rectangle, tol, extract, crop_box):
                     return None
                 best, _, rim = _crop_rim(face, e, best, refine=True)
                 # Use the original outer rectangle and its matching nets.
-                # Only an isolated corner can lower a hull ceiling.
                 gaps = np.maximum(outer - best, 0.)
             if rim is not None:
-                _crop_corner_gaps(e, bounds, nets, best, gaps, rim)
+                _crop_peak_gaps(e, bounds, nets, best, gaps, rim, tol)
             if wide and np.linalg.norm(gaps[:3] + gaps[3:]) <= tol:
                 return best, e.origin, True
             return _bounded_crop(face, e.origin, best, gaps, tol, crop_box)

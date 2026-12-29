@@ -2114,6 +2114,36 @@ def test_rational_overhang_excludes_an_unattained_outer_corner():
         np.testing.assert_allclose(box.upper[3:], [1000., peak, 2000.], atol=tol, rtol=0.)
 
 
+def test_rational_overhang_bounds_an_edge_peak_between_corners():
+    from OCP.Precision import Precision
+    from loadpath import step
+
+    # Z = X - 8*(v-t)^2. The outer rectangle puts the full bow at
+    # the peak even when it is close to the end of the trimmed edge.
+    x, y = np.mgrid[0:1:2j, 0:1:3j]
+    h, tol = C._UV_TOL/2, Precision.Confusion_s()
+    for end, t in ((1., 1-1/1024), (1., .5), (.75, 1/1024)):
+        # The opposite corner can sit a little closer to v=0 than q.
+        low = 2.**-42 if end < 1 else 0.
+        p, q, r, s = (0., 0.), (end, low), (end, 1.), (0., 1.)
+        sides = ([p, q], [q, (end+h, (1+low)/2), r], [r, s], [s, p])
+        z = 1000*x - 8*np.array([t*t, t*(t-1), (1-t)**2])
+        patch = SU.Surface(np.stack((1000*x, y, z), -1), 1, 2, weights=4.**(1-x))
+        w = (t-low)/(1-low)
+        u = end + 2*h*w*(1-w)
+        reached = 1000*u/(4-3*u)
+        for sheet in (patch, patch.insert_knots(u=[.5], v=[.5])):
+            g, path = sheet.geom, sides
+            if end < 1:  # Also exercise a crop inside the knots on the V edge.
+                g.ExchangeUV()
+                path = [[(v, u) for u, v in side[::-1]] for side in sides[::-1]]
+            face = _bezier_crop(g, path)
+            assert step.shape_valid(face)
+            box = C._panel_extrema(face, tol, crop_box=C._DEFER_CROP)
+            ceiling = box.upper[5] + box.origin[2]
+            assert reached - 1e-12 <= ceiling <= reached + tol
+
+
 def test_rational_overhang_retains_the_saddle_corner():
     from OCP.Precision import Precision
     from loadpath import step
@@ -4068,6 +4098,7 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_rational_overhang_bounds_each_side_separately,
          test_rational_overhang_recovers_a_peak_beyond_the_last_knot,
          test_rational_overhang_excludes_an_unattained_outer_corner,
+         test_rational_overhang_bounds_an_edge_peak_between_corners,
          test_rational_overhang_retains_the_saddle_corner,
          test_sloping_rational_crop_keeps_the_stripe_failure_after_step,
          test_refitted_rational_crop_keeps_the_stripe_failure_after_step,
