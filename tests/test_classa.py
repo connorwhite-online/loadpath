@@ -2901,6 +2901,29 @@ def test_bezier_bisection_keeps_scaled_ties_and_child_order():
     assert C._concave_u(SimpleNamespace(p=2, q=2), square)[0]
 
 
+def test_rational_crop_compacts_children_without_losing_discarded_caps():
+    # Two parents on the same side. The highest pruned child ties
+    # the threshold, while two consecutive children must move forward.
+    axis = np.array([0, 0, 0, 0, 3, 3, 4, 4])
+    peaks = np.array([5., 6., 7., 4., 8., 9., 3., 2.])
+    best = np.array([0., 0., 0., 7., 3., 0.])
+    caps = np.array([0., 1., 2., 0., 4., 5.])
+    values = np.zeros((8, 2, 3))
+    values[:, 0, 1] = peaks
+    values[3, -1, -1] = 4.  # Only the last sibling rules out the first.
+    den = np.arange(1., 49.).reshape(values.shape)
+    num = values * den
+    live = [1, 2, 5]
+    children = axis, num, den, values
+    expected = [a[live] for a in children]
+    n = C._compact_rational(*children, peaks, best, 1., caps)
+    assert n == len(live)
+    for a, subset in zip(children, expected):
+        np.testing.assert_array_equal(a[:n], subset)
+    np.testing.assert_array_equal(best, [4., 0., 0., 7., 3., 0.])
+    np.testing.assert_array_equal(caps, [5., 1., 2., 8., 4., 5.])
+
+
 def test_rational_crop_hull_keeps_the_upper_bound_after_subdivision():
     from OCP.Precision import Precision
 
@@ -4601,6 +4624,7 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_rational_crop_skips_enclosed_kernel_boxes_in_a_shell,
          test_rational_crop_rechecks_a_side_when_the_largest_hull_falls_short,
          test_bezier_bisection_keeps_scaled_ties_and_child_order,
+         test_rational_crop_compacts_children_without_losing_discarded_caps,
          test_rational_crop_hull_keeps_the_upper_bound_after_subdivision,
          test_rational_crop_encloses_the_diagonal_and_samples_the_curved_rim,
          test_reversed_step_crop_keeps_the_analytic_stripe_scale,

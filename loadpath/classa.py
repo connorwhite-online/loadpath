@@ -2495,6 +2495,45 @@ def _polygon_extrema(face, e, nets, lines, gap, tol):
 _KERNEL_RECTANGLE = object()
 
 
+@njit(cache=True)
+def _compact_rational(axis, num, den, values, peaks, best, tol, caps):
+    """Update attained heights, then keep live children in subdivision order."""
+    # A later sibling can raise the threshold for every patch on this side.
+    # Only update best in this pass, so NumPy can repeat it on nonfinite
+    # input or overflow without losing a child or changing a cap.
+    for k in range(len(axis)):
+        side = axis[k]
+        height = best[side]
+        for i in (0, -1):
+            for j in (0, -1):
+                x = values[k, i, j]
+                if not np.isfinite(x):
+                    return -1
+                if x >= height:
+                    height = x
+        if not np.isfinite(height + tol):
+            return -1
+        best[side] = height
+    n = 0
+    for k in range(len(axis)):
+        side = axis[k]
+        height = peaks[k]
+        if height > best[side] + tol:
+            # n never passes k. Only overwrite discarded or already moved rows.
+            if n != k:
+                axis[n] = side
+                for i in range(values.shape[1]):
+                    for j in range(values.shape[2]):
+                        num[n, i, j] = num[k, i, j]
+                        den[n, i, j] = den[k, i, j]
+                        values[n, i, j] = values[k, i, j]
+            n += 1
+        elif len(caps) and (height >= caps[side] or np.isnan(height)):
+            # As in maximum.at, propagate NaNs and take the later value on ties.
+            caps[side] = height
+    return n
+
+
 def _rational_extrema(e, nets, tol, *, upper=False):
     """Return attained maxima or, with upper=True, enclosing hull bounds."""
     from .surfacing import _BASIS_CACHE_MAX_ENTRY
@@ -2513,7 +2552,12 @@ def _rational_extrema(e, nets, tol, *, upper=False):
         # Each pruned patch still bounds part of the outer rectangle.
         # Retain its hull height to measure the remaining uncertainty.
         caps = np.where(active, -np.inf, peaks).max(axis=1)
+    else:
+        caps = best[:0]
     axis, patch = np.where(active)
+    if not len(axis):
+        return (caps if upper else best), e.origin, False
+    compact = nets.dtype == np.float64 and _spline_row_jit()
     num = nets[axis % 3, patch]
     num[axis < 3] *= -1
     den = weight[patch]
@@ -2530,8 +2574,14 @@ def _rational_extrema(e, nets, tol, *, upper=False):
         den = _bisect_nets(e, den, along_u=along_u)
         values = num / den
         axis = axis.repeat(2)
-        np.maximum.at(best, axis, values[:, ::e.p, ::e.q].max(axis=(1, 2)))
         peaks = values.max(axis=(1, 2))
+        if compact:
+            n = _compact_rational(axis, num, den, values, peaks, best, tol, caps)
+            if n >= 0:
+                # The next workspace check counts only the retained prefixes.
+                axis, num, den, values = axis[:n], num[:n], den[:n], values[:n]
+                continue
+        np.maximum.at(best, axis, values[:, ::e.p, ::e.q].max(axis=(1, 2)))
         keep = peaks > best[axis] + tol
         if upper:
             np.maximum.at(caps, axis[~keep], peaks[~keep])

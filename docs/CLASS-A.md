@@ -5552,6 +5552,33 @@ the median paired reduction was 15.6%. After Numba startup, the
 first direction scan took 2.20 CPU seconds with an empty cache and
 9 ms in a separate process with the populated cache.
 
+**Pruning rational children.** A corner on the last child can rule
+out the first child on the same box side. Scan all child corners
+before comparing projected hull heights with the attained maxima.
+In a second pass, keep the cap of each discarded hull when enclosing
+the surface. Move surviving children forward in order, keeping their
+numerators, weights and projected controls together. The next split
+uses only the retained rows for its workspace check. NumPy still
+handles pruning with JIT disabled or floating point traps enabled.
+
+Against `609968bb`, repeat the rotation experiment above with
+`Random(2645751311)` and tangential controls (7/32, 19/32) and
+(13/32, 25/32). Replay both rational extrema calls on each of the
+64 cells for 24 alternating warm pairs. Median CPU time fell from
+108 to 66 ms per batch. The median paired reduction was 36.8%.
+The stationary-knot and random-knot batches took 136 → 74 and
+208 → 137 ms respectively. All 384 results matched exactly.
+These times exclude trim refinement and kernel sizing. In a fresh
+process after Numba startup, compiling the contiguous and strided
+paths took 1.50 and 0.97 CPU seconds. Loading both from cache took
+9 ms in another process.
+
+On the 192 second STEP transfers above, 248 of 336 extrema calls
+entered subdivision. Replaying all 336 calls took 727 → 393 ms
+over 24 warm pairs. The full face bounds, including trim refinement,
+took 2521 → 2424 ms over 12 pairs. That difference was inconclusive
+under variable CPU load. All measured bounds and sizes matched.
+
 **Spline rows on rational trims.** Clamping a cut for the inward
 derivative and extracting Bernstein coefficients for the box both
 use short de Boor recurrences. With JIT, clamping overwrites rows
