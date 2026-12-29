@@ -2349,6 +2349,44 @@ def test_rational_overhang_bounds_a_peak_above_the_inner_rectangle():
             assert reached - 1e-12 <= box.upper[5] + box.origin[2] <= reached + tol
 
 
+def test_rational_overhang_locates_a_peak_inside_an_oscillating_trim():
+    from OCP.Precision import Precision
+    from loadpath import step
+
+    # On the rim U = 1+d(v), X = 1000 U/(4-3U), Y = 2v/(1+v).
+    # Set t so X - 8*(Y-t)^2 is stationary at v. Its second derivative
+    # in Y is negative throughout (|d'| <= 3h, |d''| <= 18h).
+    h, tol = 2.**-32, Precision.Confusion_s()
+    p, q, r, s = (0., 0.), (1., 0.), (1., 1.), (0., 1.)
+    sides = ([p, q], [q, (1-h, 1/3), (1+h, 2/3), r], [r, s], [s, p])
+    x, y = np.mgrid[0:1:2j, 0:1:3j]
+    for v, sign in ((.25, 1), (.75, -1)):
+        d = 3*h*v*(1-v)*(2*v-1)
+        slope = 4000*3*h*(-6*v*v+6*v-1)*(1+v)**2/(2*(1-3*d)**2)
+        t = 2*v/(1+v) - slope/16
+        peak = 1000*(1+d)/(1-3*d) - 8*(slope/16)**2
+        z = 1000*x - 8*np.array([t*t, t*(t-1), (1-t)**2])
+        # In the second coordinate X-Y the maximum is at q, where
+        # the rim reaches X=1000 and dX/dY is strictly below one.
+        sheet = SU.Surface(np.stack((1000*x, 1000*x-y, sign*z), -1), 1, 2,
+                           weights=4.**(1-x)*2.**(2*y))
+        g, path, axis = sheet.geom, sides, 5
+        if sign < 0:
+            g = sheet.insert_knots(u=[.5], v=[.5]).geom
+            g.ExchangeUV()
+            path = [[(b, a) for a, b in side[::-1]] for side in sides[::-1]]
+            axis = 2
+        face = _bezier_crop(g, path)
+        assert step.shape_valid(face)
+        box = C._panel_extrema(face, tol, crop_box=C._DEFER_CROP)
+        assert peak - 1e-12 <= box.upper[axis] + sign*box.origin[2] <= peak + tol
+        # The kernel can include the entire bow or miss even the inset.
+        for width in (1001., 999.):
+            estimate = box.estimate(tol, lambda _: (-np.full(3, width), np.full(3, width)))
+            assert abs(estimate[axis] + sign*box.origin[2] - peak) <= tol
+            assert abs(estimate[4] + box.origin[1] - 1000) <= tol
+
+
 def test_rational_overhang_retains_the_saddle_corner():
     from OCP.Precision import Precision
     from loadpath import step
@@ -4308,6 +4346,7 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_rational_overhang_excludes_an_unattained_outer_corner,
          test_rational_overhang_bounds_an_edge_peak_between_corners,
          test_rational_overhang_bounds_a_peak_above_the_inner_rectangle,
+         test_rational_overhang_locates_a_peak_inside_an_oscillating_trim,
          test_rational_overhang_retains_the_saddle_corner,
          test_sloping_rational_crop_keeps_the_stripe_failure_after_step,
          test_refitted_rational_crop_keeps_the_stripe_failure_after_step,

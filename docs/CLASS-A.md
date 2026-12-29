@@ -5330,6 +5330,48 @@ diagonal tolerances, all at the two interior quarter positions.
 The supporting line can be loose there, and a tighter ceiling alone
 cannot recover an underestimated peak.
 
+**Local bounds on oscillating rims.** When every pole above the trial
+height belongs to one outer row, bisect that row along the edge and
+the clipped Bézier spans of the trim in their own parameters. For
+each interval in the edge coordinate, take the smallest inward x
+over all overlapping trim hulls, straight edge boxes and UV gap boxes.
+An outward ray from any retained point must meet one of those boxes
+or hulls. Use that lower bound for x in the row inequality above.
+This works even if the curve doubles back along the edge.
+
+Measure actual trim midpoints in space. Discard an interval only when
+its upper bound lies within the signed allowance of the best attained
+height. Once all intervals are covered, the height can constrain even
+a kernel estimate that missed the inset rectangle. The corner bound
+can certify a height the same way. Keep the previous estimate inside
+the resulting interval. Mixed trim degrees in the span, an unresolved
+bound or the workspace limit leave the local refinement unused.
+
+Against `0047b625`, the 384 cases above had zero side or diagonal
+misses at 1e−7 mm. Across the 192 second STEP transfers, seven side
+and seven diagonal errors decreased and none increased. The largest
+side error fell from 5.97e−8 to 5.82e−8 mm.
+
+For an independent check, take the same four reopened Carrera cells
+with transverse speed ratio 16 and tangent ratio 2. Offset the cubic
+controls at 1/4 and 3/4 by opposite amounts of 2⁻³¹ in the transverse
+coordinate. Vary both orders, axes, fast ends and knot choices. Draw
+one uniform parameter per case with Python `Random(3141592653)`.
+Rotate the cell so a local maximum in the first coordinate occurs at
+that parameter. Keep cases where another point wins globally. Check
+the rim search against direct homogeneous composition before scoring.
+These rotations and trims are in memory. One of 64 placements failed
+OpenCascade validity. On the other 63, side misses fell from 40 to
+zero and diagonal misses from 24 to zero. One windshield upper bound
+still exceeded the measured peak by 1.36e−7 mm.
+
+On eight oblique cells from a separate fixed-parameter run, computing
+the bounds cost 51% more CPU time over 32 alternating warm pairs.
+Public sizing including the kernel took 1285 → 1301 ms median per
+batch over 16 pairs, with a paired change of −3% and a 95% interval
+from −21% to +12%. The five original joined windows did not enter
+the refinement and kept identical grades and zebra images.
+
 **Spline rows on rational trims.** Clamping a cut for the inward
 derivative and extracting Bernstein coefficients for the box both
 use short de Boor recurrences. With JIT, clamping overwrites rows

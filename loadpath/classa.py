@@ -179,6 +179,8 @@ Edge peak bounds are checked on tilted parabolas and against independent
 signed extrema on reopened Carrera cells with quadratic and cubic trims.
 Positive excess above the inset box is checked on rational parabolas
 with oscillating rims and asymmetric cubic trims after STEP transfer.
+Local trim bounds are checked against stationary points on parabolic
+cylinders with unequal parameter speeds and oscillating cubic edges.
 Straight trim loops beyond the end knots are checked on rational saddles
 with known corner extrema and the reopened Carrera roof and door cells.
 Local UV gap bounds are checked on sloping and bowed trims, diagonal
@@ -2460,7 +2462,7 @@ def _crop_rectangles(face, bounds, *, include_hulls=False):
 
 
 def _pcurve_extrema(curve, a, b):
-    """Return attained interior UV sites, a tight box and the UV poles.
+    """Return attained interior UV sites, a tight box and clipped Bezier spans.
 
     A STEP fit can oscillate between knots. Discard a span only if
     its whole control hull lies inside the box of attained points.
@@ -2492,7 +2494,7 @@ def _pcurve_extrema(curve, a, b):
         lower = np.minimum(lo, nets.min(axis=(0, 1)))
         upper = np.maximum(hi, nets.max(axis=(0, 1)))
         if np.all(lower >= np.nextafter(lo, -np.inf)) and np.all(upper <= np.nextafter(hi, np.inf)):
-            return points, (lower, upper), poles
+            return points, (lower, upper), spans.reshape(-1, p+1, 2)
         if 2 * nets.nbytes > _BASIS_CACHE_MAX_ENTRY:
             break
         keep = ((nets < lo) | (nets > hi)).any(axis=(1, 2))
@@ -2517,7 +2519,7 @@ def _crop_rim(face, e, best, *, refine=False):
     if sites * max(e.A.shape[0], 4*e.A.shape[1]) * 8 > _BASIS_CACHE_MAX_ENTRY:
         return best, None, None
     starts, ends, uv, limits = [], [], [], []
-    polygons = []
+    polygons = {}
     count = 4 * wire.NbChildren()  # Include all four corners of each UV gap.
     it = BRepTools_WireExplorer(wire)
     while it.More():
@@ -2529,10 +2531,10 @@ def _crop_rim(face, e, best, *, refine=False):
             result = _pcurve_extrema(curve, a, b)
             if result is None:
                 return best, None, None
-            interior, hull, poles = result
-            count += len(poles)
+            interior, hull, arcs = result
+            count += arcs.size // 2
             if count * 2 * 8 <= _BASIS_CACHE_MAX_ENTRY:
-                polygons.append(poles)
+                polygons[len(starts)] = arcs
             uv.extend(interior)
             limits.extend(hull)
         if edge.Orientation() == TopAbs_REVERSED:
@@ -2618,14 +2620,89 @@ def _edge_peak_gap(Q, weight, x, y, gap, budget):
     return min(gap, budget + max(other, caps[k]))
 
 
-def _crop_peak_gaps(e, bounds, nets, best, gaps, rim, tol):
-    """Tighten a signed height when only one outer pole can beat it."""
+def _rim_peak(e, Q, W, normal, tangent, on_u, outline, axis, base, height):
+    """Pair local edge bounds with attained heights along an oscillating trim."""
+    from .surfacing import _BASIS_CACHE_MAX_ENTRY
+
+    starts, ends, polygons = outline
+    order = 1 if on_u else -1
+    curves = []
+    for spans in polygons.values():
+        uv = spans[..., ::order]
+        y = uv[:, :, 1]
+        crosses = (y.max(axis=1) >= tangent[0]) & (y.min(axis=1) <= tangent[1])
+        if crosses.any():
+            curves.append(uv[crosses])
+    # Subdivide a batch of like-degree curves with one linear map.
+    if len({a.shape[1] for a in curves}) != 1:
+        return None
+    arcs = np.concatenate(curves)
+    # Keep straight edges and UV gaps in their endpoint boxes. A curved
+    # edge's chord need not be on the retained side of the trim.
+    lines = np.delete(np.stack((starts, ends), axis=1), list(polygons), axis=0)
+    bridges = np.stack((starts, np.roll(ends, 1, axis=0)), axis=1)
+    boxes = np.concatenate((lines, bridges))[..., ::order]
+    # Preserve small offsets during subdivision. Keep the tangent
+    # coordinate in the original chart, even for a short knot span.
+    width = normal[1] - normal[0]
+    inward = np.sign(width)
+    for uv in (arcs, boxes):
+        uv[:, :, 0] = inward * (uv[:, :, 0] - normal[0])
+    low, high = boxes.min(axis=1), boxes.max(axis=1)
+    # The outward ray from any retained point meets the boundary.
+    # The smallest inward coordinate of all hulls crossing the tangent
+    # interval therefore bounds x below, as in _edge_peak_gap.
+    rows = np.column_stack((Q[0], (len(Q)-1)*Q[1], W[0]))[None]
+    q, degree = rows.shape[1]-1, arcs.shape[1]-1
+    lo, hi = tangent[:1], tangent[1:]
+    site_bytes = max(e.A.shape[0], 4*e.A.shape[1]) * 8
+    for _ in range(np.finfo(float).nmant):
+        if (len(arcs) * site_bytes > _BASIS_CACHE_MAX_ENTRY or
+                2 * (rows.nbytes + arcs.nbytes) > _BASIS_CACHE_MAX_ENTRY or
+                2 * len(rows) * (len(boxes) + 2*len(arcs)) * 8 > _BASIS_CACHE_MAX_ENTRY):
+            break
+        mid = lo + (hi-lo)/2
+        if np.any((mid <= lo) | (mid >= hi)):
+            break
+        lo, hi = np.stack((lo, mid), 1).ravel(), np.stack((mid, hi), 1).ravel()
+        rows = (_split_halves(q) @ rows).reshape(-1, q+1, 3)
+        arcs = (_split_halves(degree) @ arcs).reshape(-1, degree+1, 2)
+        lower = np.vstack((arcs.min(axis=1), low))
+        upper = np.vstack((arcs.max(axis=1), high))
+        meets = (lower[:, 1] <= hi[:, None]) & (upper[:, 1] >= lo[:, None])
+        x = np.where(meets, lower[:, 0], np.inf).min(axis=1) / abs(width)
+        if not np.isfinite(x).all():
+            break
+        caps = (rows[:, :, 0] + np.maximum(x, 0.)[:, None]*rows[:, :, 1]) / rows[:, :, 2]
+        if not np.isfinite(caps).all():
+            break
+        # Only actual curve midpoints can improve the lower estimate.
+        uv = arcs[::2, -1].copy()
+        uv[:, 0] = normal[0] + inward*uv[:, 0]
+        heights = (-1 if axis < 3 else 1) * _rim_points(e, uv[:, ::order])[:, axis % 3]
+        if not np.isfinite(heights).all():
+            break
+        height = max(height, heights.max(initial=-np.inf))
+        # Q already charges the budget. Each discarded strip remains
+        # covered by the attained height plus that allowance.
+        keep = caps.max(axis=1) > height - base
+        if not keep.any():
+            return height
+        rows, lo, hi = rows[keep], lo[keep], hi[keep]
+        arcs = arcs[meets[keep, :len(arcs)].any(axis=0)]
+    return None
+
+
+def _crop_peak_gaps(e, bounds, nets, best, gaps, rim, tol, *, attained=None):
+    """Tighten a signed height when only one outer row can beat it."""
+    peaks = {}
     budget = tol / np.sqrt(12.)
     starts, ends, polygons = rim
     a, b = np.asarray(starts), np.roll(ends, 1, axis=0)
     # An affine function peaks on the boundary. Keep UV pairs on curved
     # edges, but allow each gap to close anywhere in its endpoint box.
-    uv = np.vstack([a, b, np.c_[a[:, 0], b[:, 1]], np.c_[b[:, 0], a[:, 1]], *polygons])
+    uv = np.vstack([a, b, np.c_[a[:, 0], b[:, 1]], np.c_[b[:, 0], a[:, 1]],
+                    *(arcs.reshape(-1, 2) for arcs in polygons.values())])
     u = np.unique(np.clip(e.tu, *bounds[:2]))
     v = np.unique(np.clip(e.tv, *bounds[2:]))
     # An extrapolated end span reaches past the last clipped knot.
@@ -2637,7 +2714,8 @@ def _crop_peak_gaps(e, bounds, nets, best, gaps, rim, tol):
     for axis in np.flatnonzero(gaps):
         sign = -1 if axis < 3 else 1
         excess = sign * nets[axis % 3] / weight - best[axis]
-        if not np.isfinite(excess).all() or np.count_nonzero(excess > 0) != 1:
+        count = np.count_nonzero(excess > 0)
+        if not count or not np.isfinite(excess).all():
             continue
         k, i, j = np.unravel_index(excess.argmax(), excess.shape)
         ku, kv = divmod(k, nv)
@@ -2659,6 +2737,9 @@ def _crop_peak_gaps(e, bounds, nets, best, gaps, rim, tol):
                 normal, tangent, points = v, u[ku:ku+2], uv[:, ::-1]
             if i:
                 Q, W, normal = Q[::-1], W[::-1], normal[::-1]
+            # Every pole above the trial height must be in this row.
+            if count > 1 and np.count_nonzero(Q[0] > 0) != np.count_nonzero(excess > budget):
+                continue
             x = (points[:, 0] - normal[0]) / (normal[1] - normal[0])
             for direction in (1, -1):
                 a, b = tangent[::direction]
@@ -2667,6 +2748,14 @@ def _crop_peak_gaps(e, bounds, nets, best, gaps, rim, tol):
                                             x, y, gaps[axis], budget)
                 if gaps[axis] <= budget:
                     break
+            if attained is not None and polygons and gaps[axis] > attained[axis] - best[axis] + budget:
+                peak = _rim_peak(e, Q, W, normal, tangent, on_u, rim, axis,
+                                 best[axis], attained[axis])
+                if peak is not None:
+                    peaks[axis] = peak
+                    gaps[axis] = min(gaps[axis], peak - best[axis] + budget)
+            continue
+        if count != 1:
             continue
         # In local coordinates x,y directed into this span, divide
         # homogeneous excess Q by (1-x)^p (1-y)^q. Only Q00 is positive.
@@ -2684,6 +2773,10 @@ def _crop_peak_gaps(e, bounds, nets, best, gaps, rim, tol):
         cap = excess[k, i, j] + np.max(du*x + dv*y)
         if np.isfinite(cap):
             gaps[axis] = min(gaps[axis], max(0., cap))
+            # The corner inequality can certify a measured peak directly.
+            if attained is not None and cap <= attained[axis] - best[axis] + budget:
+                peaks[axis] = attained[axis]
+    return peaks
 
 
 @dataclass
@@ -2694,6 +2787,7 @@ class _CropBounds:
     lower: np.ndarray
     upper: np.ndarray
     rim: np.ndarray | None = None
+    peaks: dict[int, float] | None = None
 
     def estimate(self, tol, box):
         lo, hi = box(self.face)
@@ -2706,18 +2800,23 @@ class _CropBounds:
             # covers the retained rectangle to within its own precision.
             # If it misses even that rectangle, keep the inner bound.
             np.maximum(values, self.rim, out=values, where=values + tol >= self.lower)
+        if self.peaks:
+            # A locally bounded peak is within its own signed budget
+            # even when the kernel missed the inset rectangle.
+            for axis, height in self.peaks.items():
+                values[axis] = max(values[axis], height)
         return np.clip(values, self.lower, self.upper)
 
 
 _DEFER_CROP = object()
 
 
-def _bounded_crop(face, origin, best, gaps, tol, crop_box, *, rim=None):
+def _bounded_crop(face, origin, best, gaps, tol, crop_box, *, rim=None, peaks=None):
     """Constrain each kernel estimate, deferring it when a neighbour may dominate."""
     if crop_box is None:
         return None
     shape = face.face if isinstance(face, _CombFace) else face
-    crop = _CropBounds(shape, origin, best, best+gaps, rim)
+    crop = _CropBounds(shape, origin, best, best+gaps, rim, peaks)
     if crop_box is _DEFER_CROP:
         return crop
     return crop.estimate(tol, crop_box), origin, True
@@ -2819,6 +2918,7 @@ def _rational_overhang(face, e, bounds, tol, extract, crop_box):
         excursion = max(e.umin-outer[0], outer[1]-e.umax,
                         e.vmin-outer[2], outer[3]-e.vmax) > _UV_TOL
     strips = extensions(outer)
+    peaks = None
     gaps = tol + np.tile(padding, 2)
     # Split the span-pair axis back into U and V. Only these local
     # nets change, never the extraction rows shared with other faces.
@@ -2840,8 +2940,9 @@ def _rational_overhang(face, e, bounds, tol, extract, crop_box):
                 remaining = np.abs(gaps - (rim - best))
                 if np.linalg.norm(remaining[:3] + remaining[3:]) <= tol:
                     return rim, e.origin, True
-            _crop_peak_gaps(e, outer, nets, best, gaps, outline, tol)
-    return _bounded_crop(face, e.origin, best, gaps, tol, crop_box, rim=rim)
+            if crop_box is not None:
+                peaks = _crop_peak_gaps(e, outer, nets, best, gaps, outline, tol, attained=rim)
+    return _bounded_crop(face, e.origin, best, gaps, tol, crop_box, rim=rim, peaks=peaks)
 
 
 def _rational_crop(face, e, bounds, rectangle, tol, extract, crop_box):
