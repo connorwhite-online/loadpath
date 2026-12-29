@@ -199,8 +199,10 @@ with known end and interior peaks, transverse speed changes on a uniform
 boundary and opposing weight progressions on split Carrera cells before
 and after knot insertion. Degree elevation is checked against analytic
 peaks and independent STEP derivatives on the same cells.
-Probes for weights that rise and fall within a piece are checked against
-analytic rational basis maxima and direct STEP derivatives on Carrera joins.
+Probes for monotone and nonmonotone weights are checked against analytic
+rational basis maxima and direct STEP derivatives on edited Carrera joins.
+Sharing the roots of identical weight functions within an inspection is
+checked against separate solves on the resegmented Carrera windows.
 The shared weight value and slope evaluation is checked against SciPy
 at repeated knots and on clipped and reversed intervals.
 Periodic span probes are checked on shifted seam crossings, a reopened
@@ -1407,16 +1409,30 @@ def _weight_value_slope(knots, degree, weights, x, work):
     return value, slope
 
 
-def _turning_weight_modes(knots, degree, weights, start, end):
+def _rational_weight_modes(knots, degree, weights, start, end, memo=None):
     """Interior maxima of the rational Bernstein factors on a retained piece."""
-    # A geometric progression stays monotone even after knot insertion.
-    # Look for changes of direction among controls active on this piece.
     lo, hi = sorted((start, end))
     first = np.searchsorted(knots, lo, side="right") - degree - 1
     last = np.searchsorted(knots, hi, side="left")
     active = weights[first:last]
-    if not (np.any(active[1:] > active[:-1]) and np.any(active[1:] < active[:-1])):
-        return
+    if np.all(active[1:] == active[:-1]):
+        return ()
+    # The end-weight formula already covers a geometric progression
+    # on a Bezier span, including a subinterval. Monotonicity alone
+    # does not imply a constant ratio. After knot insertion the active
+    # controls need not be Bezier coefficients, so use W directly.
+    if (len(active) == degree + 1 and knots[first+1] == knots[first+degree]
+            and knots[last] == knots[last+degree-1]
+            and np.all(active[1:] / active[:-1] == active[1] / active[0])):
+        return ()
+
+    # Adjacent faces often share the same weight function. Reuse
+    # only the roots, with the exact local knots and directed trim.
+    knots = knots[first:last+degree+1]
+    if memo is not None:
+        key = degree, start, end, knots.tobytes(), active.tobytes()
+        if key in memo:
+            return memo[key]
 
     from scipy.interpolate import BSpline
     from scipy.optimize import brentq
@@ -1427,7 +1443,7 @@ def _turning_weight_modes(knots, degree, weights, start, end):
     # is the index variance, positive for positive weights. Evaluate
     # W on the spline so inserting knots preserves the root. On a
     # general multi-span piece these are only extra candidate sites.
-    W = BSpline.construct_fast(knots[first:last+degree+1], np.ascontiguousarray(active), degree)
+    W = BSpline.construct_fast(knots, np.ascontiguousarray(active), degree)
     width = end - start
     # Every root search uses the same spline. Share the span search and
     # degree p-1 basis between W and W' at each trial parameter.
@@ -1443,11 +1459,14 @@ def _turning_weight_modes(knots, degree, weights, start, end):
             value, slope = _weight_value_slope(W.t, degree, W.c, x, work)
         return degree*s - i + s*(1-s)*width*slope/value
 
-    for i in range(1, degree):
-        yield brentq(residual, 0., 1., args=(i,), xtol=np.finfo(float).eps)
+    roots = tuple(brentq(residual, 0., 1., args=(i,), xtol=np.finfo(float).eps)
+                  for i in range(1, degree))
+    if memo is not None:
+        memo[key] = roots
+    return roots
 
 
-def _rational_side_probes(edge, face, ev, bounds):
+def _rational_side_probes(edge, face, ev, bounds, weight_modes):
     """Probe compressed ends and interior peaks on affine rational isoparametric joins."""
     from OCP.BRep import BRep_Tool
     from OCP.BRepTools import BRepTools
@@ -1564,7 +1583,7 @@ def _rational_side_probes(edge, face, ev, bounds):
         xa, wa, da = left
         xb, wb, db = right
         if piece:
-            for s in _turning_weight_modes(t, degree, boundary_weights, xa, xb):
+            for s in _rational_weight_modes(t, degree, boundary_weights, xa, xb, weight_modes):
                 yield a + (b-a)*s
         if wa == wb:
             return
@@ -1622,7 +1641,7 @@ def _rational_side_probes(edge, face, ev, bounds):
     yield from modes(a, bounds[-1], left, ends[1])
 
 
-def _span_probes(sides, t):
+def _span_probes(sides, t, weight_modes=None):
     """Probe each face's spans and their common refinement in edge parameters."""
     probes, spans = [], []
     for edge, face, ev in sides:
@@ -1639,7 +1658,7 @@ def _span_probes(sides, t):
                 probes.extend(_interval_probes(split, degree, t))
                 bounds = split
         if ev.rational and ev.wrap is None:
-            probes.extend(_rational_side_probes(edge, face, ev, bounds))
+            probes.extend(_rational_side_probes(edge, face, ev, bounds, weight_modes))
         spans.append((degree, bounds))
 
     # A short interval can start at a knot of one face and end at a
@@ -1710,12 +1729,13 @@ def _edge_samples(topology, samples, ev):
     faces, edges, openEdges = topology
     ts = np.linspace(0.0, 1.0, samples + 2)[1:-1]
     params = []
+    weight_modes = {}
     for idx, e, fa, fb, ids in edges:
         t0, t1 = BRep_Tool.Range_s(e)
         t = t0 + ts * (t1 - t0)
         if ev:
             sides = ((edge, f, ev[i]) for (edge, f), i in zip(uses(e, fa, fb, ids), ids))
-            extra = _span_probes(sides, t)
+            extra = _span_probes(sides, t, weight_modes)
             if extra:
                 # Both sides often supply the same two insets. Sort
                 # only the distinct extras and keep the regular grid first.

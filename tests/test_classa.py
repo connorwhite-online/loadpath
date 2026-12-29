@@ -597,36 +597,32 @@ def test_turning_weight_probes_match_scalar_spline_on_clipped_pieces():
         pair = C._weight_value_slope(spline.t, 5, spline.c, x, work)
         np.testing.assert_allclose(pair, [spline(x), spline(x, 1)], rtol=1e-13, atol=1e-13)
 
+    memo = {}
     for a, b in ((.125, .375), (.375, .875), (.875, .375)):
         def residual(s, i):
             x = a + (b-a)*s
             return 5*s - i + s*(1-s)*(b-a)*spline(x, 1)/spline(x)
 
         expected = [brentq(residual, 0., 1., args=(i,), xtol=np.finfo(float).eps) for i in range(1, 5)]
-        sites = list(C._turning_weight_modes(spline.t, 5, spline.c, a, b))
+        sites = C._rational_weight_modes(spline.t, 5, spline.c, a, b, memo)
+        assert C._rational_weight_modes(spline.t, 5, spline.c.copy(), a, b, memo) is sites
         np.testing.assert_allclose(sites, expected, rtol=0., atol=1e-14)
 
 
-def test_interior_weight_peak_hides_a_break_despite_equal_end_weights():
+def _check_rational_peak_after_step(weights, height, peak, positions):
     import tempfile
-    from scipy.optimize import brentq
     from loadpath import step
 
-    # R1 = 5u(1-u)^4 / (1 + 630u²(1-u)^3). Along the join the
-    # transverse curvature is 2 R1. Its maximum in odds z = u/(1-u)
-    # solves 640z² + 20z³ + 15z⁴ + 4z⁵ = 1, at physical x = 1/5.
-    z = brentq(lambda z: z*z*(640 + z*(20 + z*(15 + 4*z))) - 1, 0., 1.)
-    u = z/(1+z)
-    peak = 10*u*(1-u)**4 / (1 + 630*u**2*(1-u)**3)
-    x, y = np.mgrid[0:1:6j, 0:1:3j]
-    w = np.broadcast_to(np.array([1., 1., 64., 1., 1., 1.])[:, None], x.shape)
+    degree = len(weights) - 1
+    x, y = np.mgrid[0:1:len(weights)*1j, 0:1:3j]
+    w = np.broadcast_to(np.array(weights)[:, None], x.shape)
     for reverse in (False, True):
         if reverse:
             w = w[::-1]
         h = np.zeros_like(x)
-        flat = SU.Surface(np.stack((x, y-1, h), -1), 5, 2, weights=w)
-        h[-2 if reverse else 1, -1] = 1.
-        bent = SU.Surface(np.stack((x, y, h), -1), 5, 2, weights=w)
+        flat = SU.Surface(np.stack((x, y-1, h), -1), degree, 2, weights=w)
+        h[-2 if reverse else 1, -1] = height
+        bent = SU.Surface(np.stack((x, y, h), -1), degree, 2, weights=w)
         pair = [flat, bent]
         if reverse:
             pair = [s.insert_knots(u=[.25, .75]) for s in pair]
@@ -637,9 +633,51 @@ def test_interior_weight_peak_hides_a_break_despite_equal_end_weights():
         report = C.check(shell, target="A+", detail=True)
         edge, = report["edges"]
         assert edge["G1"] < 1e-10 and abs(edge["G2"] - peak) < 1e-12
-        assert edge["pointJump"] == [.8 if reverse else .2, 0., 0.]
+        assert edge["pointJump"] == [positions[reverse], 0., 0.]
         assert edge["stripeJump"] > 1 and report["counts"]["fail"]["kink"] == 1
         assert report["class"] == "none"
+
+
+def test_interior_weight_peak_hides_a_break_despite_equal_end_weights():
+    from scipy.optimize import brentq
+
+    # R1 = 5u(1-u)^4 / (1 + 630u²(1-u)^3). Along the join the
+    # transverse curvature is 2 R1. Its maximum in odds z = u/(1-u)
+    # solves 640z² + 20z³ + 15z⁴ + 4z⁵ = 1, at physical x = 1/5.
+    z = brentq(lambda z: z*z*(640 + z*(20 + z*(15 + 4*z))) - 1, 0., 1.)
+    u = z/(1+z)
+    peak = 10*u*(1-u)**4 / (1 + 630*u**2*(1-u)**3)
+    _check_rational_peak_after_step([1., 1., 64., 1., 1., 1.], 1., peak, (.2, .8))
+
+
+def test_monotone_weights_can_hide_a_curvature_break():
+    from scipy.optimize import brentq
+
+    # With weights (1, 2, 192, 256), the transverse curvature (5/3) R1
+    # is 10z / (1 + 6z + 576z² + 256z³) in odds z = u/(1-u).
+    # Its maximum is at physical x = 1/3, far from the site predicted
+    # by a constant ratio between successive weights.
+    z = brentq(lambda z: z*z*(576 + 512*z) - 1, 0., 1.)
+    peak = 10*z / (1 + 6*z + 576*z*z + 256*z**3)
+    _check_rational_peak_after_step([1., 2., 192., 256.], 5/6, peak, (.33, .67))
+
+
+def test_geometric_weights_need_a_bezier_span_for_the_shortcut():
+    # A simple interior knot changes the Bernstein coefficients on
+    # the left span from (1, 2, 4, 8) to (1, 2, 3, 4.5).
+    w = 2.**np.arange(5)
+    ends = np.repeat([0., 1.], 4)
+    assert not list(C._rational_weight_modes(ends, 3, w[:4], .125, .875))
+    t = np.insert(ends, 4, .5)
+    memo = {}
+    sites = C._rational_weight_modes(t, 3, w, 0., .5, memo)
+    assert len(sites) == 2
+    z = sites[0] / (1-sites[0])
+    assert abs(9*z*z + 9*z**3 - 1) < 1e-12
+    for knots, weights in ((np.insert(ends, 4, .75), w), (t, w[::-1])):
+        other = C._rational_weight_modes(knots, 3, weights, 0., .5, memo)
+        assert other != sites
+        assert other == C._rational_weight_modes(knots, 3, weights, 0., .5)
 
 
 def test_opposite_rational_speeds_hide_a_break_between_knots():
@@ -3696,6 +3734,8 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_rational_speed_can_hide_an_interior_curvature_break,
          test_turning_weight_probes_match_scalar_spline_on_clipped_pieces,
          test_interior_weight_peak_hides_a_break_despite_equal_end_weights,
+         test_monotone_weights_can_hide_a_curvature_break,
+         test_geometric_weights_need_a_bezier_span_for_the_shortcut,
          test_opposite_rational_speeds_hide_a_break_between_knots,
          test_degree_elevation_keeps_rational_curvature_peaks_after_step,
          test_elevated_weight_derivative_at_a_cut_next_to_a_knot,

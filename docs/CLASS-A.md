@@ -318,9 +318,9 @@ seven on each knot cell, all 360 joins retained A+ at densities 12
 and 36. Default grading took 838 vs 863 ms. These are median CPU
 times over 24 and 12 alternating warm pairs with STEP already loaded.
 
-Equal end weights can hide a peak inside a single piece. When the
-active boundary weights both rise and fall, also probe the maxima
-of the rational Bernstein factors. With local parameter `s`, degree
+Equal end weights can hide a peak inside a single piece. Probe the
+maxima of the rational Bernstein factors even if the weights change
+in only one direction. With local parameter `s`, degree
 `p` and weight denominator `W`, solve
 `p*s + s*(1-s)*W'(s)/W(s) = i` for each interior index `i`.
 For a Bézier piece with positive weights, the left side is the mean
@@ -362,6 +362,39 @@ within-pair reduction was 15% on each core over 12 alternating pairs.
 Compiling the extra evaluator costs time on first use. With empty
 compiler caches, the first inspection of one modified hood pair
 took 5.73 vs 6.93 s of CPU time over four paired runs (medians).
+
+Monotone weights can grow at very different rates. For example,
+a cubic with weights `[1, 2, 192, 256]` has its first interior basis
+maximum at `u = 0.03932`. Treating the end weights as a geometric
+progression predicts `u = 0.07300`. Keep the end estimates and solve
+the equation above for nonconstant weights. Skip that solve when the
+span has Bézier coefficients in geometric progression. A simple knot
+can make the active spline controls differ from the Bézier coefficients.
+Within one inspection, reuse roots only for the same degree, local
+knots, weights and directed parameter interval.
+
+On the six split Carrera cells, repeat the signed edits with weights
+`[1, 1, r, r, r, r]` or their reverse, for `r` of 8 and 64. Against
+8,192 independent OpenCascade samples per reopened join, the worst
+jump error over 240 cases fell from 0.25155 to 6.32e−7 stripes.
+The check detected 96 of 96 over-limit jumps, up from 72. Four false
+A grades now fail. The other 20 already failed on stripe angle.
+All 144 lower-jump and smooth controls kept their grades. On 640
+analytic STEP joins of degrees three through six, 56 false A+ grades
+now fail and all 320 below-limit cases kept their grades.
+
+Against `04765caa`, all 24 original joins retained A+ at six densities.
+Default grading took 87.9 vs 90.0 ms for the original windows and
+244.5 vs 269.1 ms for 24 edited pairs without extra knots. These
+are median CPU times over 24 alternating warm pairs after STEP
+readback. Each edited join gained four probes.
+
+Reusing roots helped on the six degree-seven networks with the
+common factor `F(u) F(v)` above. All 360 joins kept A+ at both
+densities. Default grading took 1,258 vs 953 ms over 12 alternating
+warm pairs, with a median paired saving of 23%. On the opposing
+degree-elevated weight progressions, the corresponding times were
+1,769 vs 1,908 ms. These shapes gained extra probes.
 
 When both faces are splines, also apply the rule to the intervals
 formed by the **combined** knot crossings, using the largest degree
