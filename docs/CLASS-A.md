@@ -4946,6 +4946,31 @@ The benefit depends on having redundant kernel calls. A single face
 still uses its original fallback, and a shell whose cuts all set
 limits pays the ordering cost without saving a call.
 
+**Spline rows on rational trims.** Clamping a cut for the inward
+derivative and extracting Bernstein coefficients for the box both
+use short de Boor recurrences. With JIT, clamping overwrites rows
+from the top down, keeping the next row intact until it is read.
+Extraction walks the coefficient square in reverse so each old entry
+can feed four destinations in the original summation order. Neither
+path subtracts a blend factor from one near a knot. Without JIT or
+with floating-point traps enabled, NumPy still computes the rows.
+
+Against `0b8405ae`, time the 16 reopened shells above on one warm
+core. With topology and evaluators already built, sampling the 112
+joins at 12 regular sites each plus the span probes took 147.5 → 105.8
+ms (32 alternating pairs, median paired reduction 27.0%). All 2,634
+sites and their pcurve data matched exactly. Full A+ checks took
+3.254 → 2.544 s (eight pairs, median paired reduction 11.2%).
+All 16 detailed reports matched apart from timing.
+
+On the 195 of 256 individual Carrera trims resolved without a kernel
+estimate after STEP transfer, sizing took 914 → 570 ms (24 pairs,
+median paired reduction 34.7%). The 61 kernel fallbacks made the
+full-set change inconclusive. The five original windows showed no
+clear grading speedup. These wall medians exclude import and JIT
+compilation. With an empty cache, compiling extraction and both cut
+directions after Numba startup took another 1.26 s in one trial.
+
 For oblique cuts, a coordinate can reach its extreme along a trim edge
 or inside a partly retained knot span. On clamped C1 polynomial panels
 of degree 3–5 with straight UV edges spanning the unit square in both

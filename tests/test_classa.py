@@ -920,6 +920,35 @@ def test_trim_basis_matches_knot_insertion():
             np.testing.assert_allclose(basis @ weights[active], w[indices], rtol=1e-14)
 
 
+def test_trim_basis_and_bezier_extraction_at_one_ulp_cuts():
+    from scipy.interpolate import BSpline
+
+    # A C1 knot with unequal spans. The derivative must use the last
+    # two de Boor points before the cut, even on the one-ulp slivers.
+    p = 5
+    t = np.r_[np.zeros(6), .1, .1001, np.repeat(.63, 4), .8, np.ones(6)]
+    basis = BSpline(t, np.eye(len(t)-p-1), p)
+    a, b = np.nextafter(.63, [0., 1.])
+    for x in (a, .63, b):
+        for reverse in (False, True):
+            active, rows, slope = C._trim_basis(t, p, x, reverse, with_slope=True)
+            # Trapping arithmetic takes the NumPy path, also used without JIT.
+            with np.errstate(all="raise"):
+                indices, expected, derivative = C._trim_basis(t, p, x, reverse, with_slope=True)
+            assert active == indices
+            np.testing.assert_array_equal(rows, expected)
+            np.testing.assert_array_equal(slope, derivative)
+            sign = -1 if reverse else 1
+            np.testing.assert_allclose(slope, sign*basis(x, 1)[active], atol=1e-14)
+
+    for interval in ((a, b), (.10002, b), (a, .91)):
+        with np.errstate(all="raise"):
+            expected = C._bezier_spans(basis, rational=True, interval=interval)
+        rows = C._bezier_spans(basis, rational=True, interval=interval)
+        np.testing.assert_array_equal(rows, expected)
+        np.testing.assert_allclose(rows[[0, -1]], basis(interval), atol=1e-15)
+
+
 def test_curvature_peak_just_inside_a_knot_on_a_widening_strip():
     import tempfile
     from loadpath import step
@@ -3744,6 +3773,7 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_rational_interior_trim,
          test_trim_at_double_knot_uses_inward_weights,
          test_trim_basis_matches_knot_insertion,
+         test_trim_basis_and_bezier_extraction_at_one_ulp_cuts,
          test_curvature_peak_just_inside_a_knot_on_a_widening_strip,
          test_join_span_bounded_by_knots_on_opposite_faces,
          test_join_preserves_individual_span_probes_at_roundoff,

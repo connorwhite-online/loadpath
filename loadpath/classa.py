@@ -181,6 +181,8 @@ Narrow fallback intervals are checked against analytic corner and
 rim extrema on tilted planes and the imported Carrera edge curves.
 Pruning enclosed crop estimates is checked against eager evaluation
 on translated shells and sewn strips from the reopened Carrera panels.
+In-place spline recurrences are checked against NumPy on repeated
+knots, one-ulp cuts and the reopened Carrera strips.
 Stripe directions from packed shape operators are checked against
 matrix products, a signed-zero limit and the reopened Carrera joins.
 A closed face's seam is checked on both pcurves, tested on a clamped
@@ -1372,6 +1374,29 @@ def _span_rule(degree):
     return sites, np.sin(np.pi / (4 * sites))**2
 
 
+@njit(cache=True)
+def _clamp_rows(local, p, x, rows, slope):
+    """Form the right diagonal of de Boor's triangle in place."""
+    for n in range(p, 0, -1):
+        # Read row i+1 before replacing it. Row n is already final.
+        for i in range(n):
+            lo, hi = local[p+1-n+i], local[p+1+i]
+            left, right = (hi-x)/(hi-lo), (x-lo)/(hi-lo)
+            for j in range(p+1):
+                u, v = rows[i, j], rows[i+1, j]
+                if n == 1 and len(slope):
+                    slope[j] = (v-u) * (p / abs(hi-lo))
+                rows[i, j] = left*u + right*v
+
+
+def _spline_row_jit():
+    """Keep NumPy's diagnostics for callers trapping floating point errors."""
+    if not hasattr(_clamp_rows, "py_func"):
+        return False
+    errors = np.geterr()
+    return errors["under"] == "ignore" and set(errors.values()) <= {"warn", "ignore"}
+
+
 def _trim_basis(t, p, x, reverse, *, with_slope=False):
     """Clamp at an interior cut, optionally returning the inward derivative row."""
     # Take the span pointing into the trim, also at a repeated knot.
@@ -1381,6 +1406,10 @@ def _trim_basis(t, p, x, reverse, *, with_slope=False):
     rows = np.eye(p+1)
     if reverse:
         local, rows = local[::-1], rows[::-1]
+    if 0 < p and len(local) == 2*p+2 and _spline_row_jit():
+        slope = np.empty(p+1 if with_slope else 0)
+        _clamp_rows(local, p, x, rows, slope)
+        return (active, rows, slope) if with_slope else (active, rows)
     # The right diagonal of de Boor's triangle is the control polygon
     # after clamping at x. Every denominator spans the chosen interval.
     slope = None
@@ -1822,6 +1851,35 @@ def _halves(p):
 _split_halves = cache(_halves)
 
 
+@njit(cache=True)
+def _bernstein_weights(t, p, span, start, stop):
+    """Cox-de Boor in a single square of Bernstein coefficients per span."""
+    weights = np.zeros((len(span), p+1, p+1))
+    factors = np.empty((p, 4))
+    for s, m in enumerate(span):
+        w = weights[s]
+        w[0, 0] = 1.
+        for k in range(1, p+1):
+            for j in range(k):
+                lo, hi = t[m+1-k+j], t[m+1+j]
+                factors[j, 0] = (hi-start[s]) / (hi-lo)
+                factors[j, 1] = (start[s]-lo) / (hi-lo)
+                factors[j, 2] = (hi-stop[s]) / (hi-lo)
+                factors[j, 3] = (stop[s]-lo) / (hi-lo)
+            # A coefficient feeds its own cell and the three neighbours
+            # to the right and below. Descend both indices to preserve
+            # unread values and NumPy's order of the four additions.
+            for r in range(k-1, -1, -1):
+                left, right = (k-r)/k, (r+1)/k
+                for j in range(k-1, -1, -1):
+                    a, b = w[r, j]*left, w[r, j]*right
+                    w[r, j] = a*factors[j, 0]
+                    w[r, j+1] += a*factors[j, 1]
+                    w[r+1, j] += b*factors[j, 2]
+                    w[r+1, j+1] += b*factors[j, 3]
+    return weights
+
+
 def _bernstein_rows(basis, counts, interval=None):
     """Cox-de Boor in Bernstein form on all nonempty spans at once.
 
@@ -1839,6 +1897,15 @@ def _bernstein_rows(basis, counts, interval=None):
     ends = t[span], t[span+1]
     if interval is not None:
         ends = np.maximum(ends[0], start), np.minimum(ends[1], stop)
+    if _spline_row_jit():
+        weights = _bernstein_weights(t, p, span, *ends)
+    else:
+        weights = _bernstein_weights_numpy(t, p, span, ends)
+    active = span[:, None] - np.arange(p, -1, -1)
+    return (weights @ basis.c[active]).reshape(-1, basis.c.shape[1])
+
+
+def _bernstein_weights_numpy(t, p, span, ends):
     weights = np.ones((len(span), 1, 1))  # span, Bernstein row, active basis
     for k in range(1, p+1):
         i = span[:, None] - np.arange(k-1, -1, -1)
@@ -1853,8 +1920,7 @@ def _bernstein_rows(basis, counts, interval=None):
             out[:, side:side+k, :-1] += rows * ((hi-x)/(hi-lo))[:, None, :]
             out[:, side:side+k, 1:] += rows * ((x-lo)/(hi-lo))[:, None, :]
         weights = out
-    active = span[:, None] - np.arange(p, -1, -1)
-    return (weights @ basis.c[active]).reshape(-1, basis.c.shape[1])
+    return weights
 
 
 def _bezier_spans(basis, *, allow_c0=False, rational=False, interval=None):
