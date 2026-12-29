@@ -17,8 +17,8 @@ Camera workspace reuse was checked against the previous projection
 on those patches and against analytic depths across the eye plane.
 In-place projection of private zebra grids was checked against the
 public projection on distant, automatically framed and fixed views.
-Sparse triangle group rejection was checked against the full traversal
-on clipped overlaps, refined panel boundaries and six Carrera fixtures.
+Sparse patch and triangle group rejection were checked against full
+traversal on clipped overlaps, refined boundaries and six Carrera fixtures.
 Repeated patch layouts were checked against global triangle indices
 on depth ties, sparse tiles and the same six reopened STEP fixtures.
 Tighter dense zebra bounds were checked against the original inclusive
@@ -247,9 +247,13 @@ def _raster(S, W, H, depth, owner, perspective=False, offsets=None, tiles=None, 
             # Read the patch's local indices against its own vertices.
             # Keep the original draw order and global triangle IDs.
             ends, shifts, starts = face_map
+            end = starts[patch+1] if patch+1 < patches else len(vertices)
+            grid = vertices[starts[patch]:end]
+            if counts is not None and not _patch_touches_tile(grid, counts, owner.shape[1]):
+                base = ends[patch]
+                continue
             size = ends[patch] - base
             first = base - shifts[patch]
-            grid = vertices[starts[patch]:]
             indices = faces[first:first + size]
         if counts is not None and indices is not None:
             # Groups of 32 balanced lookup cost and rejection on the 65
@@ -279,6 +283,18 @@ def _tile_counts(tiles):
 
 
 @njit(inline="always")
+def _patch_touches_tile(grid, counts, k):
+    """Bound all triangles of a packed patch in one pass over its vertices."""
+    xmin = ymin = math.inf
+    xmax = ymax = -math.inf
+    for i in range(len(grid)):
+        x, y = grid[i, 0], grid[i, 1]
+        xmin, xmax = min(xmin, x), max(xmax, x)
+        ymin, ymax = min(ymin, y), max(ymax, y)
+    return _box_touches_tile(xmin, xmax, ymin, ymax, counts, k)
+
+
+@njit(inline="always")
 def _touches_tile(vertices, faces, start, stop, counts, k):
     """Can any triangle's inclusive raster box reach a selected tile?"""
     xmin = ymin = math.inf
@@ -289,7 +305,11 @@ def _touches_tile(vertices, faces, start, stop, counts, k):
             x, y = vertices[i, 0], vertices[i, 1]
             xmin, xmax = min(xmin, x), max(xmax, x)
             ymin, ymax = min(ymin, y), max(ymax, y)
+    return _box_touches_tile(xmin, xmax, ymin, ymax, counts, k)
 
+
+@njit(inline="always")
+def _box_touches_tile(xmin, xmax, ymin, ymax, counts, k):
     # Clip in floating point before conversion, even for distant vertices.
     # Round out to sensor samples before dividing into k by k tiles.
     h, w = counts.shape[0] - 1, counts.shape[1] - 1

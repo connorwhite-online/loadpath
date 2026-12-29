@@ -1464,7 +1464,7 @@ def test_zebra_sparse_tiles_preserve_dense_depth_and_triangle_order():
 
 
 def test_zebra_sparse_groups_keep_crossing_faces_and_original_owner_ids():
-    from loadpath.raster import _raster, _tile_counts, _touches_tile
+    from loadpath.raster import _patch_touches_tile, _raster, _tile_counts, _touches_tile
 
     # No corner of the large triangle is inside a selected tile. It covers
     # the centre tile, and the final partial group covers the sensor corner.
@@ -1479,6 +1479,13 @@ def test_zebra_sparse_groups_keep_crossing_faces_and_original_owner_ids():
     counts = _tile_counts(tiles)
     assert not _touches_tile(vertices, faces, 0, 128, counts, k)
     assert _touches_tile(vertices, faces, 128, 256, counts, k)
+    # Pack the same draw as four patches. Skip the first and third,
+    # keeping the crossing patch and a different layout at the end.
+    grids = vertices.reshape(3, 3, 3)[[0, 1, 0, 2]]
+    assert [_patch_touches_tile(g, counts, k) for g in grids] == [False, True, False, True]
+    repeated = (faces[:128],)
+    packed, mapping = Q._zebra_topology([(0, repeated), (3, repeated), (6, repeated),
+                                         (9, (faces[:1],))], 12)
     for perspective, offsets in [(False, None), (True, (np.arange(width) % k + .5) / k - .5)]:
         dense = np.full((height, width), np.inf), np.full((height, width), -1)
         sparse = np.full((2*k, k), np.inf), np.full((2*k, k), -1)
@@ -1488,6 +1495,11 @@ def test_zebra_sparse_groups_keep_crossing_faces_and_original_owner_ids():
         assert {128, 384} <= set(np.unique(sparse[1]))
         for full, actual in zip(dense, sparse):
             expected = np.vstack((full[2*k:3*k, 2*k:3*k], full[-k:, -k:]))
+            np.testing.assert_array_equal(actual, expected)
+        compact = np.full_like(sparse[0], np.inf), np.full_like(sparse[1], -1)
+        _raster(grids.reshape(-1, 3), width, height, *compact, perspective, offsets, tiles,
+                faces=packed, face_map=mapping)
+        for actual, expected in zip(compact, sparse):
             np.testing.assert_array_equal(actual, expected)
 
 
