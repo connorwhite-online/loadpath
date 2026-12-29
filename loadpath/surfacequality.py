@@ -86,6 +86,8 @@ catch a phantom ridge or a lump before anyone looks:
   same intersections.
   Checked subpixel coverage against a cut mirror, overlapping patches,
   full RGB block averages and higher-resolution renders of the reopened panels.
+  Checked stripwise RGB averaging against wide integer sums on neutral
+  and coloured backgrounds, including the six Carrera silhouettes.
   Checked rotated sample locations against selected high-resolution rays
   and independent intersections on the same six STEP faces. Checked
   row batches against full-frame rays on overlapping panels and the
@@ -2679,6 +2681,16 @@ def _stripe_period(shade, frames):
     return (shade(2 * np.pi * i / frames) for i in range(frames))
 
 
+def _stripe_totals(values, k, dtype):
+    # Add contiguous rows first, then the k columns of each pixel.
+    h, width = values.shape
+    rows = values.reshape(h // k, k, width).sum(axis=1, dtype=dtype)
+    sums = rows[:, ::k].copy()
+    for i in range(1, k):
+        sums += rows[:, i::k]
+    return sums
+
+
 def _stripe_renderer(mask, background, supersample, *, sweep=False):
     """Resolve shaded samples, preserving distinct normals across creases."""
     k = int(supersample)
@@ -2688,25 +2700,14 @@ def _stripe_renderer(mask, background, supersample, *, sweep=False):
     h, w = mask.shape[0] // k, mask.shape[1] // k
     area = k * k
     dtype = _stripe_sum_dtype(area)
-
-    def total(values):
-        # Add contiguous rows first. The remaining k columns per pixel
-        # can then be summed in k passes over the output grid.
-        rows = values.reshape(h, k, w * k).sum(axis=1, dtype=dtype)
-        sums = rows[:, ::k].copy()
-        for i in range(1, k):
-            sums += rows[:, i::k]
-        return sums
-
-    # Cache the uncovered share as three planes. Each can be added to
-    # the same contiguous gray sums without expanding every sum to RGB.
-    bg = np.empty((3, h, w), np.uint8)
-    bg.transpose(1, 2, 0)[:] = np.clip(np.asarray(background, float), 0, 255)
+    color = np.clip(np.asarray(background, float), 0, 255)
     # The packed kernel needs only the visible sample count per subrow.
     # A grid with 16-bit sums has at most 16 samples per subrow.
     if sweep and dtype == np.uint16:
         _, resolve = _sweep_kernels()
         if resolve is not None:
+            bg = np.empty((3, h, w), np.uint8)
+            bg.transpose(1, 2, 0)[:] = color
             subrows = mask.reshape(h*k, w, k)
             runs = subrows[:, :, 0].astype(np.uint8)
             for i in range(1, k):
@@ -2725,17 +2726,53 @@ def _stripe_renderer(mask, background, supersample, *, sweep=False):
 
             return packed
 
-    base = (area - total(mask)) * bg + area // 2
+    from .surfacing import _BASIS_CACHE_MAX_ENTRY
+
+    # Budget whole output rows for the sample bytes, column sums, pixel
+    # sums and RGB planes. Keep the packed rays in sensor order across strips.
+    row_bytes = w * (area + (k + 4) * dtype.itemsize)
+    step = max(1, _BASIS_CACHE_MAX_ENTRY // max(1, row_bytes))
+    color = color.astype(np.uint8)
+    bg = np.broadcast_to(color, (h, w, 3)).transpose(2, 0, 1)
+    # A constant gray background can go straight into uncovered samples.
+    # Otherwise cache the rounded background contribution for each channel.
+    neutral = color.size and color.min() == color.max()
+    fill = color.flat[0] if neutral else 0
+    base = None if neutral else np.empty((3, h, w), dtype)
+    strips = []
+    n = 0
+    for y in range(0, h, step):
+        part = slice(y, y + step)
+        visible = mask[y*k:(y + step)*k]
+        if neutral:
+            count = np.count_nonzero(visible)
+        else:
+            covered = _stripe_totals(visible, k, dtype)
+            count = int(covered.sum())
+            base[:, part] = (area - covered) * bg[:, part] + area // 2
+        strips.append((part, visible, slice(n, n + count)))
+        n += count
 
     def render(gray):
-        samples = np.zeros(mask.shape, np.uint8)
-        samples[mask] = gray
-        del gray
-        rgb = base + total(samples)
-        rgb //= area
+        if gray.shape != (n,):
+            raise ValueError("expected one stripe value per visible sample")
         image = np.empty((h, w, 3), np.uint8)
-        for channel in range(3):
-            image[..., channel] = rgb[channel]
+        buffer = np.empty((min(h, step)*k, w*k), np.uint8)
+        for part, visible, rays in strips:
+            samples = buffer[:len(visible)]
+            samples.fill(fill)
+            samples[visible] = gray[rays]
+            sums = _stripe_totals(samples, k, dtype)
+            if neutral:
+                sums += area // 2
+                sums //= area
+                rgb = (sums, sums, sums)
+            else:
+                rgb = base[:, part] + sums
+                rgb //= area
+            for channel in range(3):
+                image[part, :, channel] = rgb[channel]
+            del rgb, sums
         return image
 
     return render

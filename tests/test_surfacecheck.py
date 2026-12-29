@@ -1452,6 +1452,34 @@ def test_zebra_supersample_matches_wide_rgb_sums_with_varying_coverage():
             image.fill(0)
 
 
+def test_zebra_supersample_strips_keep_packed_order_across_empty_rows():
+    from unittest.mock import patch
+    from loadpath import surfacing
+
+    h, w, k = 7, 5, 3
+    y, x = np.indices((h*k, w*k))
+    mask = ((x + 2*y) % 3 != 0)[:, ::-1]
+    mask[2*k:4*k] = False
+    mask[4*k:6*k] = True
+    gray = np.arange(mask.sum(), dtype=np.uint8)
+    # Two output rows per strip, with a partial strip after a full one.
+    budget = 2*w*(k*k + (k + 4)*np.dtype(np.uint16).itemsize)
+    for bg in ((255, 255, 255), (-1., 127.5, 256.), np.arange(h*w*3).reshape(h, w, 3)):
+        back = np.broadcast_to(np.clip(bg, 0, 255).astype(np.uint8), (h, w, 3))
+        with patch.object(surfacing, "_BASIS_CACHE_MAX_ENTRY", budget), \
+                patch.object(Q, "_sweep_kernels", return_value=(None, None)), \
+                patch.object(Q, "_stripe_totals", wraps=Q._stripe_totals) as totals:
+            render = Q._stripe_renderer(mask, bg, k, sweep=True)
+            for values in (gray, gray[::-1]):
+                full = back.repeat(k, axis=0).repeat(k, axis=1)
+                full[mask] = values[:, None]
+                sums = full.reshape(h, k, w, k, 3).sum(axis=(1, 3), dtype=np.int64)
+                np.testing.assert_array_equal(render(values), (sums + k*k//2) // (k*k))
+            assert max(len(call.args[0]) for call in totals.call_args_list) <= 2*k
+            with np.testing.assert_raises_regex(ValueError, "visible sample"):
+                render(gray[:-1])
+
+
 def test_zebra_sweep_packs_odd_and_even_grids_at_every_rounding_boundary():
     from unittest.mock import patch
 
