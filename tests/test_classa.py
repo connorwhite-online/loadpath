@@ -931,6 +931,26 @@ def test_interior_polynomial_speed_minimum_after_step():
                 assert edge["pointJump"] == [peak, 0., 0.]
 
 
+def test_transverse_rate_removes_shear_and_weight_derivatives():
+    # D = 3*T + V. Only V dot (D' - 3*T') contributes to the rate.
+    T, dT = np.array([[2., 0., 0.], [0., 2., -.5]])
+    D, dD = 3*T + [0., 3., 4.], 3*dT + [10., 4., -2.]
+    trace = np.array([T, dT])
+    inward = np.array([D, dD])
+    assert C._transverse_rate(trace, inward) == (25., 4.)
+    assert C._transverse_rate(np.zeros_like(trace), inward) == (0., 0.)
+
+    # Encode the same derivatives in homogeneous coordinates, with
+    # nonconstant weights in both directions and a mixed derivative.
+    P = np.array([17., -3., 5.])
+    w, u, uu, v, uv = 2., -5., 3., 7., -4.
+    trace = np.array([np.r_[w*P, w], np.r_[w*T + u*P, u],
+                      np.r_[w*dT + 2*u*T + uu*P, uu]])
+    inward = np.array([np.r_[w*D + v*P, v],
+                       np.r_[w*dD + u*D + v*T + uv*P, uv]])
+    assert C._transverse_rate(trace, inward) == (25., 4.)
+
+
 def test_two_speed_minima_on_one_step_join():
     import tempfile
     from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace
@@ -4710,6 +4730,7 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_trimmed_polynomial_join_keeps_only_the_retained_speed_peak,
          test_piecewise_polynomial_speed_at_a_double_knot_after_step,
          test_interior_polynomial_speed_minimum_after_step,
+         test_transverse_rate_removes_shear_and_weight_derivatives,
          test_two_speed_minima_on_one_step_join,
          test_two_speed_minima_in_one_sampling_interval_after_step,
          test_interior_rational_speed_minimum_after_step,

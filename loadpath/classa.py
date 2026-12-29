@@ -229,7 +229,9 @@ degree-fold knots and direct STEP derivatives on split Carrera cells.
 Interior speed probes use a cubic model of the speed derivative
 to separate nearby dips. Checked on sheared polynomial and rational
 graphs and against independent STEP derivatives on reparameterized
-Carrera joins with one or two dips per piece.
+Carrera joins with one or two dips per piece. Compiled transverse
+rates are checked against NumPy on sheared and weighted traces and
+by replaying the probe locations and grades on those STEP pairs.
 Weight-aware probes are checked on full and trimmed rational STEP joins
 with known end and interior peaks. Tests cover curvature peaks shifted
 by transverse speed on uniform and varying boundaries and opposing weight
@@ -1635,6 +1637,33 @@ def _polynomial_speed_probe(poles, degree, a, b, cut=None):
         yield a + (b-a)*s
 
 
+@njit(cache=True, error_model="numpy")
+def _transverse_rate(trace, inward):
+    """Return squared transverse speed and half its derivative along the trace."""
+    if trace.shape[1] == 4:
+        # Differentiate the quotient at the trace, including the
+        # weight terms in both the second and mixed derivatives.
+        P, U, UU = trace[0], trace[1], trace[2]
+        H, dH = inward[0], inward[1]
+        w = P[3]
+        point = P[:3] / w
+        T = (U[:3] - point*U[3]) / w
+        dT = (UU[:3] - point*UU[3] - 2*T*U[3]) / w
+        D = (H[:3] - point*H[3]) / w
+        dD = (dH[:3] - point*dH[3] - T*H[3] - D*U[3]) / w
+    else:
+        T, dT = trace[0], trace[1]
+        D, dD = inward[0], inward[1]
+    # Project away shear along the tangent T. For V = D - k T,
+    # V is perpendicular to T, so k' drops out of (|V|²)' / 2.
+    tt = T @ T
+    if not tt:
+        return 0., 0.
+    k = (D @ T) / tt
+    V = D - k*T
+    return V @ V, V @ (dD - k*dT)
+
+
 def _speed_minima(t, degree, poles, cut):
     """Probe dips in transverse speed on one clamped spline piece."""
     from math import sqrt
@@ -1654,32 +1683,16 @@ def _speed_minima(t, degree, poles, cut):
         trace = basis @ (poles if rational else poles - poles[0, 0])
         inward = slope @ (poles - poles[:, :1])
     work = np.empty((3, degree+1))
+    # Preserve the original matrix products at every root trial. Only
+    # rational traces need the value row for the quotient derivative.
+    along = work if rational else work[1:]
+    across = work[:2]
+    project = getattr(_transverse_rate, "py_func", _transverse_rate)
 
     def rate(u):
-        # Project away shear along the tangent T. For V = D - k T,
-        # V is perpendicular to T, so k' drops out of (|V|²)' / 2.
         first = _span_derivatives(t, degree, u, work)
         active = slice(first, first+degree+1)
-        if rational:
-            # Differentiate the quotient at the trace, including the
-            # weight terms in both the second and mixed derivatives.
-            P, U, UU = work @ trace[active]
-            H, dH = work[:2] @ inward[active]
-            w = P[3]
-            point = P[:3] / w
-            T = (U[:3] - point*U[3]) / w
-            dT = (UU[:3] - point*UU[3] - 2*T*U[3]) / w
-            D = (H[:3] - point*H[3]) / w
-            dD = (dH[:3] - point*dH[3] - T*H[3] - D*U[3]) / w
-        else:
-            T, dT = work[1:] @ trace[active]
-            D, dD = work[:2] @ inward[active]
-        tt = T @ T
-        if not tt:
-            return 0., 0.
-        k = (D @ T) / tt
-        V = D - k*T
-        return V @ V, V @ (dD - k*dT)
+        return project(along @ trace[active], across @ inward[active])
 
     a, b = t[degree], t[-degree-1]
     h2, dh = rate(a)
@@ -1691,6 +1704,10 @@ def _speed_minima(t, degree, poles, cut):
     # end speed to avoid division. A shallow dip can still be missed.
     if dg <= 0 or (h2 + (b-a)*dh > 0 and g2 - (b-a)*dg > 0):
         return
+
+    # Defer compilation until a piece needs more than the end checks.
+    if _spline_row_jit():
+        project = _transverse_rate
 
     def slope_at(s):
         return rate((1-s)*a + s*b)[1]

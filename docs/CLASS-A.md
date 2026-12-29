@@ -643,6 +643,20 @@ after at the median over 24 alternating warm rounds after STEP
 import. The paired increase was 14.2% and 13.3% on a repeat.
 Neither run resolved a difference on the six original networks.
 
+**Cost of the interior search.** Keep the endpoint checks in NumPy.
+Only compile the transverse projection if those checks request a
+search. The basis products, root brackets and curvature probes stay
+the same. On 2,880 reopened Carrera pairs and 904 analytic STEP
+pairs, both sides of every probe and all grades matched `65939ee0`.
+None of the 24 original joins needed the compiled search.
+
+On the 24 full-edge edits at a speed ratio of 4,096 above, median
+CPU time after STEP import fell from 233 to 204 ms over 48 alternating
+warm rounds. The median paired reduction was 10.4%. First use costs
+more. With the basis and solver loaded, one search on a sheared
+quartic took 1.1 ms before and 878 ms after with an empty compiler
+cache. A new process using the populated cache took 0.94 and 5.88 ms.
+
 When both faces are splines, also apply the rule to the intervals
 formed by the **combined** knot crossings, using the largest degree
 across both faces. Work in the shared edge parameter, since UV
