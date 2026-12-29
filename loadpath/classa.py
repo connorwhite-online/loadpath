@@ -236,6 +236,8 @@ A native plane contributes zero normal curvature to either model,
 checked on tangent spline joins against equivalent flat STEP patches.
 Between samples, a local quadratic fit suggests a probe only. Checked
 on analytic curvature peaks and third-row edits to reopened Carrera trims.
+The same fit separately probes visible stripe angles, checked on analytic
+turns and against direct STEP derivatives at Carrera body scale.
 For rational joins also fit in chord distance, assuming a locally
 fractional linear parameter map. Checked on reweighted STEP joins.
 Near-knot curvature peaks are checked on a widening strip and against
@@ -3928,8 +3930,8 @@ def _rational_end_gap(end, other, a, b, u, v):
     return (other-end) * (crossing/(1+crossing))
 
 
-def _interior_jump_probes(t, jump, span, *, points=None):
-    """Vertices of local parabolas that exceed one stripe, in edge order."""
+def _interior_stripe_probes(t, values, span, limit=1., *, points=None):
+    """Vertices of local parabolas above a jump or angle limit, in edge order."""
     resolution = np.finfo(float).eps * span
     widths = np.diff(t)
     if points is not None:
@@ -3938,7 +3940,7 @@ def _interior_jump_probes(t, jump, span, *, points=None):
         # use just the first of each such run for the chord fit.
         if widths.min() <= resolution:
             keep = np.r_[True, widths > resolution]
-            t, jump, points = t[keep], jump[keep], points[keep]
+            t, values, points = t[keep], values[keep], points[keep]
             if len(t) < 3:
                 return
         widths = np.hypot.reduce(np.diff(points, axis=0), axis=1)
@@ -3947,14 +3949,14 @@ def _interior_jump_probes(t, jump, span, *, points=None):
     # sampled peak is on a flat step opposite a drop to zero. For
     # step widths h (flat) and k (drop), it is peak*h²/(4*k*(h+k)).
     # Rule out the entire edge cheaply, even on a dense, noisy join.
-    peak = jump.max()
-    if peak * widths.max() <= 4 * (1 - peak) * widths.min():
+    peak = values.max()
+    if peak * widths.max() <= 4 * (limit - peak) * widths.min():
         return
 
     # As in _span_probes, a knot and a regular site may coincide
     # to edge precision. Keep both measurements, but don't fit a
     # slope across that gap: it can amplify roundoff into a peak.
-    change = np.diff(jump)
+    change = np.diff(values)
     previous = None
     for i in np.flatnonzero((change[:-1] >= 0) & (change[1:] <= 0)) + 1:
         a, b, c = map(float, t[i-1:i+2])
@@ -3962,7 +3964,7 @@ def _interior_jump_probes(t, jump, span, *, points=None):
             continue
         # Scale the two gaps to sum to one. In these coordinates
         # the interpolant at offset s from b is
-        # jump[i] + ((L*y - R*x)*s - (L+R)*s²)/(x*y).
+        # values[i] + ((L*y - R*x)*s - (L+R)*s²)/(x*y).
         if points is None:
             x, y = (b-a)/(c-a), (c-b)/(c-a)
         else:
@@ -3974,7 +3976,7 @@ def _interior_jump_probes(t, jump, span, *, points=None):
         if L + R == 0:
             continue
         offset = (L*y - R*x) / (2*(L+R))
-        if (L+R)*offset**2 <= (1-float(jump[i]))*x*y:
+        if (L+R)*offset**2 <= (limit-float(values[i]))*x*y:
             continue
         if points is not None:
             # On a straight span with geometric weights, chord fraction
@@ -3997,14 +3999,17 @@ def _interior_jump_probes(t, jump, span, *, points=None):
             previous = probe
 
 
-def _jump_rechecks(S, jump, points, ev, params):
-    """Predict possible one-stripe crossings, never a grade."""
+def _stripe_rechecks(S, jump, kink, points, ev, params):
+    """Predict possible stripe limit crossings, never a grade."""
     from OCP.BRep import BRep_Tool
 
     for r, (_, edge, _, _, ids) in enumerate(S["edges"]):
         sites = slice(S["offsets"][r], S["offsets"][r+1])
-        values = jump[sites]
-        if len(values) < 2 or not 0 < values.max() <= 1:
+        values, angles = jump[sites], kink[sites]
+        if len(values) < 2 or not values.max() <= 1:
+            continue
+        check_angle = 0 < angles.max() <= KINK_DEG
+        if not check_angle and not values.any():
             continue
         # A native plane has zero normal curvature in every direction.
         # Only the adjoining spline sets the jump profile in that case.
@@ -4039,12 +4044,19 @@ def _jump_rechecks(S, jump, points, ev, params):
             if min(end, t[i]) < probe < max(end, t[i]):
                 extra.append(probe)
         ordered, jumps = t[order], values[order]
-        extra.extend(_interior_jump_probes(ordered, jumps, hi-lo))
-        if rational and len(t) >= 3:
-            extra.extend(_interior_jump_probes(ordered, jumps, hi-lo, points=points[sites][order]))
-            extra = list(dict.fromkeys(extra))
+        extra.extend(_interior_stripe_probes(ordered, jumps, hi-lo))
+        xyz = points[sites][order] if rational and len(t) >= 3 else None
+        if xyz is not None:
+            extra.extend(_interior_stripe_probes(ordered, jumps, hi-lo, points=xyz))
+        # A visible stripe can turn too sharply even when the curvature
+        # jump is small. Keep both predictions if their peaks differ.
+        if check_angle:
+            turns = angles[order]
+            extra.extend(_interior_stripe_probes(ordered, turns, hi-lo, KINK_DEG))
+            if xyz is not None:
+                extra.extend(_interior_stripe_probes(ordered, turns, hi-lo, KINK_DEG, points=xyz))
         if extra:
-            yield r, np.concatenate((t, extra))
+            yield r, np.concatenate((t, list(dict.fromkeys(extra))))
 
 
 def _edge_metrics(topology, samples, size, ev):
@@ -4053,14 +4065,14 @@ def _edge_metrics(topology, samples, size, ev):
         return [], {"faces": faces, "open": nopen, "size": size, "evalFaces": 0}
     params = _edge_parameters(edges, samples, ev)
     S = _edge_samples(topology, samples, ev, params=params)
-    rows, info, jump, points = _measure_edges(S, size, ev)
-    retry = dict(_jump_rechecks(S, jump, points, ev, params))
+    rows, info, jump, kink, points = _measure_edges(S, size, ev)
+    retry = dict(_stripe_rechecks(S, jump, kink, points, ev, params))
     if retry:
         # Revisit only the affected joins, keeping their old sites
         # and the comb reference of the entire original network.
         subset = faces, [edges[i] for i in retry], nopen
         refined = _edge_samples(subset, samples, ev, params=list(retry.values()))
-        updated, _, _, _ = _measure_edges(refined, size, ev, info["kref"])
+        updated, _, _, _, _ = _measure_edges(refined, size, ev, info["kref"])
         for i, row in zip(retry, updated):
             rows[i] = row
     return rows, info
@@ -4124,7 +4136,7 @@ def _measure_edges(S, size, ev, kref=None):
                      "point": peak(g1), "centre": pts.mean(0).tolist(),
                      "normal": (nm / max(np.linalg.norm(nm), 1e-30)).tolist(), "points": pts,
                      "pointGap": peak(g0), "pointKink": peak(kink), "pointJump": peak(g2), "pointComb": peak(combk)})
-    return rows, {"faces": faces, "open": S["open"], "size": size, "evalFaces": len(ev), "kref": kref}, jump, P
+    return rows, {"faces": faces, "open": S["open"], "size": size, "evalFaces": len(ev), "kref": kref}, jump, kink, P
 
 
 # ---- faces: the comb of every iso-curve -------------------------------------

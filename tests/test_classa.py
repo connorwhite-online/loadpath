@@ -619,13 +619,13 @@ def test_confirm_a_stripe_peak_between_interior_samples():
 
     # The two flanking triples must agree on a single midpoint.
     t = np.array([.1, .2, .4, .6])
-    probes = C._interior_jump_probes(t, np.array([.9, .999, .999, .9]), 1.)
+    probes = C._interior_stripe_probes(t, np.array([.9, .999, .999, .9]), 1.)
     np.testing.assert_allclose(list(probes), [.3], rtol=0, atol=1e-15)
 
     # On the windshield a knot and a regular site differ by one ulp.
     t = np.array([1/3, np.nextafter(1/3, 1.), .34])
     jump = np.array([.8, 1.4, 1.1]) * 1e-12
-    assert not list(C._interior_jump_probes(t, jump, 1.))
+    assert not list(C._interior_stripe_probes(t, jump, 1.))
 
 
 def test_rational_interior_peak_follows_physical_chord_after_step():
@@ -668,11 +668,11 @@ def test_chord_peak_uses_both_parameter_and_physical_spacing():
         sites = t[indices]
         if len(sites) == 4:
             sites[2] = np.nextafter(sites[1], sites[3])
-        probes = C._interior_jump_probes(sites, jump[indices], 8., points=xyz[indices])
+        probes = C._interior_stripe_probes(sites, jump[indices], 8., points=xyz[indices])
         np.testing.assert_allclose(list(probes), [-3 + 8/3], rtol=0, atol=1e-14)
     for x in (0., 5., 1.e-18):
         xyz[1, 0] = x
-        assert not list(C._interior_jump_probes(t, jump, 8., points=xyz))
+        assert not list(C._interior_stripe_probes(t, jump, 8., points=xyz))
 
 
 def test_interior_stripe_prediction_cannot_fail_a_flat_peak():
@@ -1850,6 +1850,52 @@ def test_curvature_break_and_the_stripe_kink_formula():
     want = np.degrees(np.arctan((kb - ka) / (2 * np.sqrt(ka * kb))))
     assert abs(r["stripeKink"] - want) < 0.05, (r["stripeKink"], want)
     assert r["G3"] < 1e-8
+
+
+def test_visible_stripe_turn_between_passing_jump_samples():
+    # The two diagonal shape operators share TT. At x=0 the kink
+    # is asin((kb-ka)/(kb+ka)), with both gradients always visible.
+    k = .5
+    lower = _graph(lambda x, y: k*(x*x + y*y)/2, -.5, .5, -1., 0.)
+    for angle in (.999, 1.001):
+        sine = np.sin(np.radians(angle))
+        delta = 2*k*sine/(1-sine)
+
+        def height(x, y):
+            return (k*x*x + (k + delta*(1-4*x*x))*y*y)/2
+
+        upper = _graph(height, -.5, .5, 0., 1.)
+        rows, _ = C.edge_metrics(_shell([lower, upper]))
+        edge, = rows
+        assert edge["stripeJump"] < 1 and edge["G1"] < 1e-9
+        assert (edge["stripeKink"] > 1) == (angle > 1)
+        if angle > 1:
+            assert abs(edge["stripeKink"] - angle) < 1e-9
+            assert edge["pointKink"] == [0., 0., 0.]
+
+        # Reparameterize both graphs so x=0 moves to u=1/9. Here
+        # only the chord fit suggests measuring the angular peak.
+        weights = np.broadcast_to(8.**np.arange(4)[:, None], (4, 4))
+        pair = [SU.Surface(s.poles, weights=weights) for s in (lower, upper)]
+        rows, _ = C.edge_metrics(_shell(pair))
+        assert rows[0]["stripeJump"] < 1
+        assert (rows[0]["stripeKink"] > 1) == (angle > 1)
+
+
+def test_predicted_stripe_turn_needs_a_measured_angle():
+    # The flatter quartic profile makes a quadratic predict >1 degree.
+    # Its actual peak between the two central sites is still below one.
+    k = .5
+    lower = _graph(lambda x, y: k*(x*x + y*y)/2, -.5, .5, -1., 0.)
+    sine = np.sin(np.radians(.99995))
+    delta = 2*k*sine/(1-sine)
+    x, y = np.meshgrid(np.linspace(-.5, .5, 5), [0., .5, 1.], indexing="ij")
+    # Bernstein coefficients for x², y² and (1 - (2x)^4) y².
+    z = k/2 * (np.array([.25, 0., -1/12, 0., .25])[:, None] + [0., 0., 1.])
+    z[1::2, 2] += delta
+    upper = SU.Surface(np.stack((x, y, z), axis=-1), 4, 2)
+    rows, _ = C.edge_metrics(_shell([lower, upper]))
+    assert abs(rows[0]["stripeKink"] - .99995) < 1e-9
 
 
 def test_stripe_kink_closed_form_matches_a_sweep():
@@ -5224,7 +5270,8 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_pcurve_can_cross_a_knot_twice_on_a_trimmed_edge,
          test_pcurve_overlap_only_cuts_at_interior_ends,
          test_nonlinear_pcurve_crosses_short_spans_after_step,
-         test_curvature_break_and_the_stripe_kink_formula, test_stripe_kink_closed_form_matches_a_sweep,
+         test_curvature_break_and_the_stripe_kink_formula, test_visible_stripe_turn_between_passing_jump_samples,
+         test_predicted_stripe_turn_needs_a_measured_angle, test_stripe_kink_closed_form_matches_a_sweep,
          test_stripe_kink_visibility_per_site, test_stripe_kink_skips_only_wholly_hidden_blocks,
          test_packed_stripe_products_keep_precision_and_limiting_direction,
          test_discarded_corner_cannot_change_stripe_scale_on_a_mixed_shell,

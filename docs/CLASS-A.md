@@ -338,6 +338,30 @@ alternating warm pairs took 21.0% and 11.6% more CPU by median
 paired change, including part sizing and edge checks. Grading the
 five original shells changed by -0.1% and +0.5% over 32 pairs each.
 
+A stripe can turn more than one degree even when the curvature
+jump is well below one stripe. Fit the visible angle separately,
+using both parameter and chord spacing on rational joins. Measure
+the proposed sites together with any curvature probes. Keep the
+original samples and comb scale. A prediction alone cannot fail a join.
+
+Against `020e137b`, the default check caught 72 of 72 analytic
+1.001° turns after STEP readback, up from 24. All 84 controls passed,
+including 12 flat peaks at 0.99995°. With geometric weights it caught
+36 of 36, up from 16, and passed all 48 controls. These are sampled
+maxima. The worst remaining underestimate on the reweighted breaks
+was 0.00082°.
+
+For the six Carrera windows, use the same middle-eighth trims and
+third-row edits as above. Set visibility from the source car's
+5910 mm diagonal and scale each edit by its peak stripe angle.
+At 12 sites the check caught 108 of 108 injected 1.001° turns, up
+from 33. Each correction needed one extra site. Independent STEP
+derivatives at 8,192 interior sites per join confirmed the breaks.
+Both representations agreed. All 108 controls at 0.999°, 18 smooth
+joins and 108 clear breaks at 1.05° kept their decisions. At 36 sites
+both versions caught every turn above the limit. On the original
+networks all 24 joins retained A+ at six densities.
+
 The first interior row also matters. On a clamped side the transverse
 derivative scales with the ratio of the interior and boundary weight
 sums. A fast increase in the interior sum can suppress the measured
