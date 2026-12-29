@@ -28,6 +28,8 @@ catch a phantom ridge or a lump before anyone looks:
   overlapping patches and six reopened Carrera panels at three densities.
   Compared fixed-camera patch rejection with full tessellation on
   rational patches and six closed STEP fixtures from Carrera scans.
+  Checked shared grid indices against independent tessellation on those
+  fixtures and the six open panels, including refined boundary fans.
   `zebra_scan` and `zebra_scan_frames` for several light angles on an
   affine XY scan, checked on a translated mirror, a scaled rational
   saddle and six reopened Carrera windows. Checked nearly vertical
@@ -795,13 +797,11 @@ def _zebra_axis(surface, axis, count):
     return t, d
 
 
-def _zebra_mesh(surface, n, offset, factor):
-    """Position and derivative grids, with triangle indices into their concatenation."""
+def _zebra_mesh(surface, n, factor, layouts):
+    """Position and derivative grids, with patch-local triangle indices."""
     u, a = _zebra_axis(surface, "u", n[0])
     v, b = _zebra_axis(surface, "v", n[1])
     grids = [(u, v, a, b)]
-    index = np.arange(offset, offset + len(u)*len(v)).reshape(len(u), len(v))
-    faces = []
     if factor > 1:
         from .surfaceedit import _span_grid
 
@@ -815,10 +815,24 @@ def _zebra_mesh(surface, n, offset, factor):
         y, dy = insert(v, b)
         grids.extend([(x, v[[0, -1]], dx, b[[0, -1]]),
                       (u[[0, -1]], y, a[[0, -1]], dy)])
-        start = offset + index.size
-        along_u = np.arange(start, start + 2*len(x)).reshape(-1, 2)
+
+    # Knots and creases can change the grid dimensions. Only the final
+    # dimensions and perimeter subdivision affect the triangle layout.
+    key = len(u), len(v), factor
+    if key not in layouts:
+        layouts[key] = _zebra_faces(*key)
+    return grids, layouts[key]
+
+
+def _zebra_faces(nu, nv, factor):
+    index = np.arange(nu*nv).reshape(nu, nv)
+    faces = []
+    if factor > 1:
+        # Each boundary interval adds factor - 1 vertices per side.
+        start = index.size
+        along_u = np.arange(start, start + 2*(nu-1)*(factor-1)).reshape(-1, 2)
         start += along_u.size
-        along_v = np.arange(start, start + 2*len(y)).reshape(2, -1).T
+        along_v = np.arange(start, start + 2*(nv-1)*(factor-1)).reshape(2, -1).T
 
         # Join each subdivided edge to the opposite interior vertex.
         # At a corner the adjacent fans meet on the diagonal from the
@@ -838,10 +852,21 @@ def _zebra_mesh(surface, n, offset, factor):
                 faces.extend((fan[:, ::-1], fill[:, ::-1]) if reverse else (fan, fill))
         index = index[1:-1, 1:-1]
 
-    nv = len(v)
     i = index[:-1, :-1].reshape(-1, 1)
     faces.extend([i + [0, nv, nv + 1], i + [0, nv + 1, 1]])
-    return grids, faces
+    return faces
+
+
+def _zebra_indices(blocks, vertex_count):
+    """Offset each local layout directly into the shared raster index array."""
+    dtype = np.int32 if vertex_count - 1 <= np.iinfo(np.int32).max else np.int64
+    faces = np.empty((sum(len(block) for _, block in blocks), 3), dtype=dtype)
+    start = 0
+    for offset, block in blocks:
+        stop = start + len(block)
+        np.add(block, offset, out=faces[start:stop])
+        start = stop
+    return faces
 
 
 def _normal_poles(surface):
@@ -1952,13 +1977,14 @@ def _project_zebra(surfaces, camera, n, spline_normals, ray_steps, boundary_fact
             and (camera.focal if camera.perspective else camera.ortho) > 0):
         x, y, z = camera.project(anchors - origin, origin=origin).T
         check_hull = (z <= 0) | (x < 0) | (x > camera.width) | (y < 0) | (y > camera.height)
-    points, samples, faces, patches = [], [], [], []
+    points, samples, blocks, patches = [], [], [], []
+    layouts = {}
     offset = 0
     for surface, standard, check in zip(surfaces, native, check_hull):
         if check and _outside_zebra_view(surface.poles, camera, origin):
             continue
-        grids, triangles = _zebra_mesh(surface, n, offset, int(boundary_factor))
-        faces.extend(triangles)
+        grids, triangles = _zebra_mesh(surface, n, int(boundary_factor), layouts)
+        blocks.extend((offset, block) for block in triangles)
         if spline_normals:
             patches.append((surface, sum(map(len, triangles))))
         for u, v, a, b in grids:
@@ -1995,8 +2021,8 @@ def _project_zebra(surfaces, camera, n, spline_normals, ray_steps, boundary_fact
     if S.shape != (offset, 3):
         raise ValueError("expected one projected point per zebra vertex")
     del vertices
-    F = np.concatenate(faces)
-    del faces
+    F = _zebra_indices(blocks, offset)
+    del blocks, layouts, triangles
     values = np.concatenate(samples)
 
     def sample(k, edge=None):

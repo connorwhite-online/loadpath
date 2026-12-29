@@ -57,7 +57,7 @@ def test_zebra_subdivides_curved_edges_without_a_dense_interior():
     for panel in (_Panel(poles, 1, 2), _Panel(np.transpose(poles, (1, 0, 2)), 2, 1)):
         coarse = Q.zebra_surface(panel, cam, n=(2, 2))[:, :, 0] != 255
         assert np.any(coarse & ~expected) and np.any(~coarse & expected)
-        grids, faces = Q._zebra_mesh(panel, (2, 2), 0, 64)
+        grids, faces = Q._zebra_mesh(panel, (2, 2), 64, {})
         assert sum(len(u)*len(v) for u, v, _, _ in grids) == 9 + 8*63
         assert sum(map(len, faces)) == 8 + 8*63
         for steps in (0, 2):
@@ -66,6 +66,39 @@ def test_zebra_subdivides_curved_edges_without_a_dense_interior():
     for bad in (0, -1, 1.5, True, np.bool_(False)):
         with np.testing.assert_raises_regex(ValueError, "boundary_factor"):
             Q.zebra_surface(panel, cam, boundary_factor=bad)
+
+
+def test_zebra_shares_only_matching_grid_layouts_and_preserves_triangle_order():
+    # Both requests use 5 by 5 samples. Duplicating the crease gives
+    # 5 by 6 sites on one patch and 6 by 5 on the other.
+    poles = np.array([[[x, y, abs(y)] for y in (-1., 0., 1.)] for x in (-1., 1.)])
+    knots = [0., 0., .5, 1., 1.]
+    along_v = _Panel(poles, 1, 1, vknots=knots)
+    along_u = _Panel(poles.transpose(1, 0, 2), 1, 1, uknots=knots)
+    layouts = {}
+    _, first = Q._zebra_mesh(along_v, (5, 5), 1, layouts)
+    _, other = Q._zebra_mesh(along_u, (5, 5), 1, layouts)
+    _, repeat = Q._zebra_mesh(along_v, (5, 5), 1, layouts)
+    assert first is repeat
+    blocks = [(30*i, block) for i, mesh in enumerate((first, other, repeat)) for block in mesh]
+    faces = Q._zebra_indices(blocks, 90)
+    # All lower triangles precede all upper triangles within a patch.
+    # Equal depth keeps the earlier triangle, so the order matters.
+    expected = []
+    for base, stride in [(0, 6), (30, 5), (60, 6)]:
+        corners = [base + i for i in range(30 - stride) if (i+1) % stride]
+        expected.extend((i, i+stride, i+stride+1) for i in corners)
+        expected.extend((i, i+stride+1, i+1) for i in corners)
+    np.testing.assert_array_equal(faces, expected)
+
+
+def test_zebra_indices_widen_before_a_vertex_offset_overflows():
+    limit = int(np.iinfo(np.int32).max)
+    triangle = np.array([[0, 1, 2]])
+    for last, dtype in [(limit, np.int32), (limit + 1, np.int64)]:
+        faces = Q._zebra_indices([(last - 2, triangle)], last + 1)
+        assert faces.dtype == dtype
+        np.testing.assert_array_equal(faces, [[last - 2, last - 1, last]])
 
 
 def test_zebra_boundary_fans_preserve_crease_sides_and_patch_indices():
