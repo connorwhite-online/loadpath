@@ -1808,6 +1808,64 @@ def test_rational_crop_at_uv_tolerance_keeps_the_inset_test():
     assert C._panel_size(face) is None
 
 
+def test_rational_crop_constrains_kernel_sides_independently():
+    from unittest.mock import patch
+    from OCP.Precision import Precision
+    from loadpath import booleans
+
+    # The bowed upper edge reaches half the height of its control
+    # polygon above the endpoints. Its uncertain strip is wider than
+    # the spatial tolerance, while the other three sides are exact.
+    tol = Precision.Confusion_s()
+    h = C._UV_TOL/2
+    x, y = np.mgrid[0:1:2j, 0:1:2j]
+    g = SU.Surface(np.stack((x, 1000*y, 0*x), -1), 1, 1, weights=1+x).geom
+    a, b, c, d = (0., .25), (1., .25), (1., .75-h), (0., .75-h)
+    face = _bezier_crop(g, ([a, b], [b, c], [c, (.5, .75), d], [d, a]))
+    assert C._panel_size(face) is None
+    # Simulate a loose lower Y limit and a missed upper peak, then
+    # a plausible upper estimate inside the surviving interval.
+    peak = 1000*(.75-h/2)
+    inside = 1000*(.75-h/4)
+    for top, expected in ((1000*(.75-h), peak), (inside, inside)):
+        lo = np.array([0., 249., 0.]) - tol
+        hi = np.array([1., top, 0.]) + tol
+        with patch.object(booleans, "box", return_value=(lo, hi)) as kernel:
+            size = C.part_size(C._CombFace(face))
+        assert kernel.call_count == 1
+        assert abs(size - np.linalg.norm(np.array([1., expected-250, 0.]) + 2*tol)) < tol
+
+
+def test_rational_crop_keeps_kernel_padding_local_in_a_shell():
+    from unittest.mock import patch
+    from OCP.BRep import BRep_Builder
+    from OCP.Precision import Precision
+    from OCP.TopoDS import TopoDS_Shell
+    from loadpath import booleans
+
+    tol = Precision.Confusion_s()
+    x, y = np.mgrid[0:1:2j, 0:1:2j]
+    origin = np.array([8192., -32768., 4096.])
+    right = SU.Surface(origin + np.stack((x, 1000*y, 0*x), -1), 1, 1, weights=1+x)
+    left = SU.Surface(origin + np.stack((x-1, 250+500*y, 0*x), -1), 1, 1, weights=1+x)
+    a, b, c, d = (0., .25), (1., .25), (1., .75-C._UV_TOL/2), (0., .75)
+    face = _bezier_crop(right.geom, ([a, b], [b, c], [c, d], [d, a]))
+    expected = np.linalg.norm(np.array([2., 500., 0.]) + 2*tol)
+    # Sew once so reversing the traversal cannot refit the common edge.
+    faces = C._topology(_shell([left.face(), face]))[0]
+    for order in (faces, faces[::-1]):
+        builder, shell = BRep_Builder(), TopoDS_Shell()
+        builder.MakeShell(shell)
+        for f in order:
+            builder.Add(shell, f)
+        # Only the cropped face needs the kernel. The left face sets
+        # the lower X bound, and the shell adds padding exactly once.
+        lo, hi = origin + [0., 250., 0.] - tol, origin + [1., 751., 0.] + tol
+        with patch.object(booleans, "box", return_value=(lo, hi)) as kernel:
+            size = C.part_size(shell)
+        assert kernel.call_count == 1 and abs(size - expected) < tol
+
+
 def test_wide_rational_crop_bounds_a_peak_between_trim_knots():
     from OCP.Precision import Precision
 
@@ -3518,6 +3576,8 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_rational_crop_bounds_a_clipped_corner_on_a_tilted_plane,
          test_rational_crop_keeps_a_second_peak_near_a_trimmed_corner,
          test_rational_crop_at_uv_tolerance_keeps_the_inset_test,
+         test_rational_crop_constrains_kernel_sides_independently,
+         test_rational_crop_keeps_kernel_padding_local_in_a_shell,
          test_rational_crop_hull_keeps_the_upper_bound_after_subdivision,
          test_rational_crop_encloses_the_diagonal_and_samples_the_curved_rim,
          test_reversed_step_crop_keeps_the_analytic_stripe_scale,

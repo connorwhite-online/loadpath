@@ -175,6 +175,8 @@ Wider rational crops are checked against independent pcurve derivative
 roots on refitted STEP ridges and reopened asymmetric Carrera trims.
 An affine bound on a clipped corner is checked on tilted rational
 planes with known extrema and against the reopened Carrera trim curves.
+Projecting kernel bounds onto the inner and outer crop enclosures
+is checked on sloping rational planes and reopened Carrera trims.
 Stripe directions from packed shape operators are checked against
 matrix products, a signed-zero limit and the reopened Carrera joins.
 A closed face's seam is checked on both pcurves, tested on a clamped
@@ -2288,8 +2290,27 @@ def _crop_corner_gaps(e, bounds, nets, best, gaps, rim):
             gaps[axis] = min(gaps[axis], max(0., cap))
 
 
-def _rational_crop(face, e, bounds, rectangle, tol, extract):
-    """Resolve a cropped rectangle only to the existing spatial tolerance."""
+def _crop_kernel_bounds(face, e, lower, upper, wide, tol, box):
+    """Project OCCT's six estimates onto the intervals that survived the cut."""
+    from OCP.TopAbs import TopAbs_OUT
+
+    if not wide and _classifier(face).PerformInfinitePoint() != TopAbs_OUT:
+        return None
+    shape = face.face if isinstance(face, _CombFace) else face
+    lo, hi = box(shape)
+    # Undo AddOptimal's padding in the face's local frame. _panel_size
+    # restores it once, after taking maxima over neighbouring faces.
+    estimate = np.concatenate((e.origin-lo, hi-e.origin)) - tol
+    if not wide and np.any(upper - estimate > tol):
+        # A short kernel box can miss an extremum between trim knots.
+        # Attained rim points can raise the floor on a kernel estimate,
+        # never certify a cut within classifier roundoff.
+        lower, _, _ = _crop_rim(face, e, lower, refine=True)
+    return np.clip(estimate, lower, upper), e.origin, True
+
+
+def _rational_crop(face, e, bounds, rectangle, tol, extract, crop_box):
+    """Resolve the crop or, when requested, constrain a kernel estimate."""
     inner = bounds
     if not rectangle:
         boxes = _crop_rectangles(face, bounds)
@@ -2344,14 +2365,16 @@ def _rational_crop(face, e, bounds, rectangle, tol, extract):
             _crop_corner_gaps(e, bounds, nets, best, gaps, rim)
             uncertainty = np.linalg.norm(gaps[:3] + gaps[3:])
         if not uncertainty <= tol:
-            return None
+            if crop_box is None or not np.isfinite(uncertainty):
+                return None
+            return _crop_kernel_bounds(face, e, best, best+gaps, wide, tol, crop_box)
         # Within classifier roundoff keep the conservative inset test.
         if not wide and uncertainty > budget:
             best, _, _ = _crop_rim(face, e, best)
     return best, e.origin, True
 
 
-def _panel_extrema(face, tol, panel=None, extract=_bezier_spans):
+def _panel_extrema(face, tol, panel=None, extract=_bezier_spans, *, crop_box=None):
     """Attained maxima of -x, -y, -z, x, y, z on a retained spline face.
 
     A Bezier patch's corners give an attained lower bound on its maximum
@@ -2359,6 +2382,7 @@ def _panel_extrema(face, tol, panel=None, extract=_bezier_spans):
     could still change the box. A narrow knot span gets the same guarantee
     as a wide one, without a fine UV grid. A whole rectangle can use
     its own kernel box without discarding another face's resolved peak.
+    Supply crop_box to also allow kernel estimates on unresolved crops.
     """
     from OCP.BRep import BRep_Tool
     from OCP.BRepTools import BRepTools
@@ -2388,7 +2412,7 @@ def _panel_extrema(face, tol, panel=None, extract=_bezier_spans):
         if face.NbChildren() != 1:
             return None
         e = panel.evaluator if panel is not None else _BSplineFace(s)
-        return _rational_crop(panel or face, e, bounds, rectangle, tol, extract)
+        return _rational_crop(panel or face, e, bounds, rectangle, tol, extract, crop_box)
     if not rectangle and (rational or min(du, dv) < 3 or max(du, dv) > 5):
         return None
     if rectangle and spans == 1 and not rational:
@@ -2461,7 +2485,7 @@ def _panel_extrema(face, tol, panel=None, extract=_bezier_spans):
     return _KERNEL_RECTANGLE if rectangle else None
 
 
-def _panel_size(shape, panels=()):
+def _panel_size(shape, panels=(), *, crop_box=None):
     """Bound spline panels and their neighbours, or defer to OCCT."""
     from OCP.Precision import Precision
     from OCP.TopAbs import TopAbs_FACE, TopAbs_SHELL
@@ -2504,7 +2528,7 @@ def _panel_size(shape, panels=()):
         # Topology indexes distinct faces, while the shell iterator
         # visits every use. Require the same placement and orientation.
         panel = panels[i] if i < len(panels) and panels[i].face.IsEqual(f) else None
-        local = _panel_extrema(TopoDS.Face(f), tol, panel, extract)
+        local = _panel_extrema(TopoDS.Face(f), tol, panel, extract, crop_box=crop_box)
         if local is None or local is _KERNEL_RECTANGLE:
             unsupported |= local is None
             other.append(f)
@@ -2548,7 +2572,7 @@ def part_size(shape):
         shape, panels = shape.face, (shape,)
     else:
         shape, panels = _as_face(shape), ()
-    size = _panel_size(shape, panels)
+    size = _panel_size(shape, panels, crop_box=box)
     if size is not None:
         return size
     # The pole hull of trimmed splines, or a triangulation cached by

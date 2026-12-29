@@ -4775,6 +4775,39 @@ Median sizing time for the 256 reopened faces fell from 3.61 to
 loading. All eight improved, with a median paired reduction of 20.9%.
 The original windows' 60 grade reports and four zebra images matched.
 
+**Constraining the kernel fallback.** One uncertain side can force a
+kernel estimate for the whole crop. On some reopened roof trims the
+uncertainty was mostly in Z, yet OpenCascade placed the minimum Y
+outside even the enclosing rectangle's surface bounds.
+
+When the diagonal test fails but the two enclosures are available,
+keep the kernel call. Check that the infinite point is outside the
+wire. Remove the kernel padding in the local face frame and clamp
+each of the six signed heights to its own interval. The lower end is
+attained on the retained face. The upper end comes from the outer
+hull, tightened where possible by the corner bound. For a narrow
+strip, if any kernel estimate falls more than 1e-7 mm below its upper
+bound, also use attained rim points to raise the lower bounds. This
+step cannot turn a failed diagonal test into a certified result.
+Combine faces before restoring the padding once per side.
+
+Against `0b868555`, the same 61 of 256 reopened Carrera trims needed
+the kernel. The independent boundary search found 22 signed heights
+over tolerance before clamping and none afterwards. Diagonal errors
+above 1e-7 mm fell from 19 to zero, with the worst falling from
+1.31e-6 to 4.31e-8 mm. Before export the count fell from 20 to zero.
+Comparing the reopened measurements to the original design instead
+gave 61 to 48 misses. STEP transfer itself still moved 48 diagonals
+over tolerance. On the 1,056 synthetic trims, 42 fallback diagonals
+remained over tolerance. Errors on different sides can cancel, so
+improving individual bounds does not guarantee a better diagonal.
+
+Median warm wall time for all 256 reopened trims was 2.62 vs 2.77 s
+over eight alternating pairs on one CPU, excluding STEP loading.
+Repeating after other test jobs finished gave 2.61 vs 2.64 s. Median
+paired changes were +4.2% and +3.2%, with three faster pairs in each
+run. The original 60 grade reports and four zebra renders matched.
+
 For oblique cuts, a coordinate can reach its extreme along a trim edge
 or inside a partly retained knot span. On clamped C1 polynomial panels
 of degree 3–5 with straight UV edges spanning the unit square in both
