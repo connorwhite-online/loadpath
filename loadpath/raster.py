@@ -10,7 +10,9 @@ shaded grey: enough for silhouettes, outlines, depth comparisons and clay
 images an agent or a person can judge. No GL context, so it runs headless
 and in CI. Sparse zebra tiles were checked against dense depth and
 triangle ownership on clipped overlaps and the previous raster on six
-reopened Carrera STEP surfaces.
+reopened Carrera STEP surfaces. Indexed triangle depths and owners
+were checked against expanded triangles on those six panels and
+six closed Carrera fixtures, including the sparse silhouette pass.
 
 A camera in a spec:
 
@@ -180,12 +182,20 @@ _sample_xy_jit = njit(inline="always")(_sample_xy)
 
 
 @njit(cache=True)
-def _raster(S, W, H, depth, owner, perspective=False, offsets=None, tiles=None):
-    """S: (n, 3, 3) screen x, y, depth per corner. Nearest depth wins."""
-    for t in range(S.shape[0]):
-        x0, y0, z0 = S[t, 0, 0], S[t, 0, 1], S[t, 0, 2]
-        x1, y1, z1 = S[t, 1, 0], S[t, 1, 1], S[t, 1, 2]
-        x2, y2, z2 = S[t, 2, 0], S[t, 2, 1], S[t, 2, 2]
+def _raster(S, W, H, depth, owner, perspective=False, offsets=None, tiles=None, faces=None):
+    """Nearest depth wins. S holds projected triangles or vertices indexed by faces."""
+    # The mesh renderer supplies consecutive triples. Zebra grids already
+    # share projected vertices, so read their indices in triangle order.
+    vertices = np.ascontiguousarray(S).reshape(-1, 3)
+    count = S.shape[0] if faces is None else faces.shape[0]
+    for t in range(count):
+        if faces is None:
+            a, b, c = 3*t, 3*t + 1, 3*t + 2
+        else:
+            a, b, c = faces[t, 0], faces[t, 1], faces[t, 2]
+        x0, y0, z0 = vertices[a, 0], vertices[a, 1], vertices[a, 2]
+        x1, y1, z1 = vertices[b, 0], vertices[b, 1], vertices[b, 2]
+        x2, y2, z2 = vertices[c, 0], vertices[c, 1], vertices[c, 2]
         if z0 <= 1e-6 or z1 <= 1e-6 or z2 <= 1e-6:
             continue
         if perspective:  # reciprocal depth varies linearly in screen space

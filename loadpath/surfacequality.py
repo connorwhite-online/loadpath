@@ -1987,9 +1987,16 @@ def _project_zebra(surfaces, camera, n, spline_normals, ray_steps, boundary_fact
 
     # Project once per vertex. The generic mesh renderer would compute
     # face normals, then discard them in favour of the spline normals.
+    # Release the separate grids before the camera allocates its workspace.
     vertices = np.concatenate(points)
+    del points
     S = camera.project(vertices) if origin is None else camera.project(vertices, origin=origin)
+    # The compiled rasterizer reads indices without bounds checks.
+    if S.shape != (offset, 3):
+        raise ValueError("expected one projected point per zebra vertex")
+    del vertices
     F = np.concatenate(faces)
+    del faces
     values = np.concatenate(samples)
 
     def sample(k, edge=None):
@@ -2029,7 +2036,9 @@ def _raster_rays(S, F, samples, patches, camera, spline_normals, ray_steps, k, s
         shape = len(y)*k, k
     depth = np.full(shape, np.inf)
     owner = np.full(shape, -1, np.int64)
-    _raster(S[F], camera.width, camera.height, depth, owner, camera.perspective, offsets, tiles)
+    # Each grid vertex participates in several triangles. Keep both the
+    # full view and the sparse silhouette pass on the shared vertex array.
+    _raster(S, camera.width, camera.height, depth, owner, camera.perspective, offsets, tiles, faces=F)
     del depth, tiles
     mask = owner >= 0
 

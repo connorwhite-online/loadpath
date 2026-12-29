@@ -1213,13 +1213,25 @@ def test_zebra_row_batches_keep_global_rays_and_visibility():
         np.testing.assert_allclose(actual, rays, atol=1e-14, rtol=0.)
 
 
+def test_zebra_rejects_incomplete_projection_before_indexing_vertices():
+    class ShortCamera(Camera):
+        def project(self, points):
+            return super().project(points)[:-1]
+
+    panel = _Panel([[[x, y, 0.] for y in (-1., 1.)] for x in (-1., 1.)], 1, 1)
+    with np.testing.assert_raises_regex(ValueError, "projected point"):
+        Q.zebra_surface(panel, ShortCamera(direction="top", width=9, height=9), n=(3, 3))
+
+
 def test_zebra_sparse_tiles_preserve_dense_depth_and_triangle_order():
     from loadpath.raster import _raster
 
     # Clipped triangles overlap inside a selected tile. Repeat the
     # first triangle to check that exact depth ties keep the first hit.
-    triangles = np.array([[[-2., -2., 2.], [14., -1., 6.], [.25, 10., 5.]],
-                          [[2.5, 2., 1.], [12.3, 2., 2.], [10.9, 12.3, 4.]]])[[0, 1, 0]]
+    vertices = np.array([[-2., -2., 2.], [14., -1., 6.], [.25, 10., 5.],
+                         [2.5, 2., 1.], [12.3, 2., 2.], [10.9, 12.3, 4.]])
+    faces = np.array([[0, 1, 2], [3, 4, 5], [0, 1, 2]])
+    triangles = vertices[faces]
     k, width, height = 3, 12, 9
     selected = [(2, 3), (0, 0), (1, 2), (0, 3), (2, 0)]
     tiles = np.full((height//k, width//k), -1)
@@ -1235,10 +1247,18 @@ def test_zebra_sparse_tiles_preserve_dense_depth_and_triangle_order():
             expected = np.vstack([grid[y*k:(y+1)*k, x*k:(x+1)*k] for y, x in selected])
             np.testing.assert_array_equal(actual, expected)
 
+        # Shared vertices must give identical depth and triangle IDs in
+        # both passes, even when a later face reuses all three corners.
+        for reference, selection in ((dense, None), (sparse, tiles)):
+            indexed = np.full_like(reference[0], np.inf), np.full_like(reference[1], -1)
+            _raster(vertices, width, height, *indexed, perspective, offsets, selection, faces=faces)
+            for actual, expected in zip(indexed, reference):
+                np.testing.assert_array_equal(actual, expected)
+
 
 def test_zebra_edge_supersampling_matches_dense_pixels_across_overlaps():
     from unittest.mock import patch
-    from loadpath import surfacing
+    from loadpath import raster, surfacing
 
     panels = [_Panel([[[x + dx, y, z + x*y/3] for y in (-r, r)] for x in (-r, r)], 1, 1)
               for z, r, dx in ((0., .8, 0.), (.7, .4, .45))]
@@ -1264,7 +1284,13 @@ def test_zebra_edge_supersampling_matches_dense_pixels_across_overlaps():
         assert np.any(base[0][edge] != dense[0][edge])
         for image, low, high in zip(actual, base, dense, strict=True):
             np.testing.assert_array_equal(image, np.where(edge[..., None], high, low))
-        still = Q.zebra_surfaces(panels, cam, supersample=k, edge_supersample=5, **opts)
+        # Both passes use one projected point per grid site and share
+        # the index array instead of expanding a copy per triangle.
+        with patch.object(raster, "_raster", wraps=raster._raster) as draw:
+            still = Q.zebra_surfaces(panels, cam, supersample=k, edge_supersample=5, **opts)
+        coarse, fine = draw.call_args_list
+        assert coarse.args[0].shape == fine.args[0].shape == (2 * 4 * 5, 3)
+        assert coarse.kwargs["faces"] is fine.kwargs["faces"]
         np.testing.assert_array_equal(still, actual[0])
 
 
