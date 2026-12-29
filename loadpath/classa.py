@@ -182,6 +182,8 @@ with oscillating rims and asymmetric cubic trims after STEP transfer.
 Local trim bounds are checked against stationary points on parabolic
 cylinders with unequal parameter speeds and oscillating cubic edges,
 including knots inserted at the stationary points.
+The interval search for competing trim peaks is checked against dense
+hull intersections on disjoint spans and rotated Carrera cells.
 Straight trim loops beyond the end knots are checked on rational saddles
 with known corner extrema and the reopened Carrera roof and door cells.
 Local UV gap bounds are checked on sloping and bowed trims, diagonal
@@ -2696,6 +2698,58 @@ def _edge_peak_gap(Q, weight, x, y, gap, budget):
     return min(gap, budget + max(other, caps[k]))
 
 
+@njit(cache=True, error_model="numpy")
+def _rim_strip_caps(rows, arcs, low, high, left, right, width):
+    """Bound the bisected rows and retain the strip range met by each arc."""
+    lo, hi = np.empty(len(rows)), np.empty(len(rows))
+    for i in range(len(left)):
+        mid = left[i] + (right[i]-left[i])/2
+        if not left[i] < mid < right[i]:
+            return None
+        lo[2*i], hi[2*i] = left[i], mid
+        lo[2*i+1], hi[2*i+1] = mid, right[i]
+
+    # lo and hi stay sorted through bisection and pruning. Even with
+    # gaps, a hull meets a contiguous slice of the surviving intervals.
+    caps = np.full(len(rows), np.inf)
+    first = np.empty(len(arcs), np.intp)
+    stop = np.empty(len(arcs), np.intp)
+    for k in range(len(arcs) + len(low)):
+        if k < len(arcs):
+            x, a, b = np.inf, np.inf, -np.inf
+            for j in range(arcs.shape[1]):
+                u, v = arcs[k, j, 0], arcs[k, j, 1]
+                if not (np.isfinite(u) and np.isfinite(v)):
+                    return None
+                x, a, b = min(x, u), min(a, v), max(b, v)
+        else:
+            j = k - len(arcs)
+            x, a, b = low[j, 0], low[j, 1], high[j, 1]
+            if not (np.isfinite(x) and np.isfinite(a) and np.isfinite(b)):
+                return None
+        # Include a hull that just touches either end of a strip.
+        start = np.searchsorted(hi, a)
+        end = np.searchsorted(lo, b, side="right")
+        if k < len(arcs):
+            first[k], stop[k] = start, end
+        for i in range(start, end):
+            caps[i] = min(caps[i], x)
+    # Replace the minimum inward distances by the largest control
+    # ratios. An uncovered interval still has infinite distance.
+    for i in range(len(rows)):
+        x = caps[i] / width
+        if not np.isfinite(x):
+            return None
+        cap = -np.inf
+        for j in range(rows.shape[1]):
+            c = (rows[i, j, 0] + max(x, 0.)*rows[i, j, 1]) / rows[i, j, 2]
+            if not np.isfinite(c):
+                return None
+            cap = max(cap, c)
+        caps[i] = cap
+    return lo, hi, caps, first, stop
+
+
 def _rim_peak(e, rows, normal, lo, hi, on_u, outline, axis, base, height):
     """Pair local edge bounds with attained heights along an oscillating trim."""
     from .surfacing import _BASIS_CACHE_MAX_ENTRY
@@ -2733,26 +2787,35 @@ def _rim_peak(e, rows, normal, lo, hi, on_u, outline, axis, base, height):
     # interval therefore bounds x below, as in _edge_peak_gap.
     q, degree = rows.shape[1]-1, arcs.shape[1]-1
     site_bytes = max(e.A.shape[0], 4*e.A.shape[1]) * 8
+    sparse = _spline_row_jit()
     for _ in range(np.finfo(float).nmant):
         if (len(arcs) * site_bytes > _BASIS_CACHE_MAX_ENTRY or
                 2 * (rows.nbytes + arcs.nbytes) > _BASIS_CACHE_MAX_ENTRY or
                 2 * len(rows) * (len(boxes) + 2*len(arcs)) * 8 > _BASIS_CACHE_MAX_ENTRY):
             break
-        mid = lo + (hi-lo)/2
-        if np.any((mid <= lo) | (mid >= hi)):
-            break
-        lo, hi = np.stack((lo, mid), 1).ravel(), np.stack((mid, hi), 1).ravel()
+        if not sparse:
+            mid = lo + (hi-lo)/2
+            if np.any((mid <= lo) | (mid >= hi)):
+                break
+            lo, hi = np.stack((lo, mid), 1).ravel(), np.stack((mid, hi), 1).ravel()
         rows = (_split_halves(q) @ rows).reshape(-1, q+1, 3)
         arcs = (_split_halves(degree) @ arcs).reshape(-1, degree+1, 2)
-        lower = np.vstack((arcs.min(axis=1), low))
-        upper = np.vstack((arcs.max(axis=1), high))
-        meets = (lower[:, 1] <= hi[:, None]) & (upper[:, 1] >= lo[:, None])
-        x = np.where(meets, lower[:, 0], np.inf).min(axis=1) / abs(width)
-        if not np.isfinite(x).all():
-            break
-        caps = (rows[:, :, 0] + np.maximum(x, 0.)[:, None]*rows[:, :, 1]) / rows[:, :, 2]
-        if not np.isfinite(caps).all():
-            break
+        if sparse:
+            result = _rim_strip_caps(rows, arcs, low, high, lo, hi, abs(width))
+            if result is None:
+                break
+            lo, hi, caps, first, stop = result
+        else:
+            lower = np.vstack((arcs.min(axis=1), low))
+            upper = np.vstack((arcs.max(axis=1), high))
+            meets = (lower[:, 1] <= hi[:, None]) & (upper[:, 1] >= lo[:, None])
+            x = np.where(meets, lower[:, 0], np.inf).min(axis=1) / abs(width)
+            if not np.isfinite(x).all():
+                break
+            ratios = (rows[:, :, 0] + np.maximum(x, 0.)[:, None]*rows[:, :, 1]) / rows[:, :, 2]
+            if not np.isfinite(ratios).all():
+                break
+            caps = ratios.max(axis=1)
         # Only actual curve midpoints can improve the lower estimate.
         uv = arcs[::2, -1].copy()
         uv[:, 0] = normal[0] + inward*uv[:, 0]
@@ -2762,11 +2825,18 @@ def _rim_peak(e, rows, normal, lo, hi, on_u, outline, axis, base, height):
         height = max(height, heights.max(initial=-np.inf))
         # Q already charges the budget. Each discarded strip remains
         # covered by the attained height plus that allowance.
-        keep = caps.max(axis=1) > height - base
+        keep = caps > height - base
         if not keep.any():
             return height
         rows, lo, hi = rows[keep], lo[keep], hi[keep]
-        arcs = arcs[meets[keep, :len(arcs)].any(axis=0)]
+        if sparse:
+            # A prefix count changes across a slice iff some strip survives.
+            counts = np.empty(len(keep)+1, np.intp)
+            counts[0] = 0
+            np.cumsum(keep, out=counts[1:])
+            arcs = arcs[counts[stop] > counts[first]]
+        else:
+            arcs = arcs[meets[keep, :len(arcs)].any(axis=0)]
     return None
 
 

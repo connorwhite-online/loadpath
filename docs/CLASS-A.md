@@ -5434,6 +5434,35 @@ pairs. On eight of them, sizing including the kernel took
 with a 95% bootstrap interval of −9.7% to +14.0%. The five original
 joined windows bypassed this calculation.
 
+**Searching active trim intervals.** Bisection and removal preserve
+the order of the strips along the edge. A trim hull meets a contiguous
+range of those strips, even when gaps separate them. Search the right
+ends for the first one at or beyond the hull minimum, and the left
+ends for the first one strictly past the hull maximum. This counts a
+shared endpoint on both sides. Update inward distances only in that
+range. After testing the caps, a prefix count tells whether any strip
+in the range survived. Keep the dense comparison without JIT or when
+trapping floating point errors. Both paths enforce the same workspace
+limit and evaluate the same trim midpoints.
+
+Against `d01ee232`, replay the 80 peak searches from the 64 stationary
+knot cases above. Median CPU time fell from 360 to 180 ms over 24
+alternating warm pairs. All 62 bounded heights and 18 fallbacks
+matched exactly. The 81 searches with random tangent knots took
+491 → 239 ms. These timings isolate peak refinement from the rest of
+the box calculation and the kernel estimate.
+
+For a separate set of 64 rotations use `Random(1732050807)` and the
+same knot draws. Replace the normal split loop with a loop over
+tangential control pairs (3/16, 10/16) and (6/16, 13/16). Place the
+stationary knot at the cubic's tangent coordinate. Split in the normal
+direction when an odd number of V, high end, second pair and inward
+first apply. The 83 searches took 265 → 154 ms, a median paired
+reduction of 41%. Every peak decision and size matched. Compiling
+the new helper with an empty cache took 2.95 CPU seconds in one
+fresh process after Numba startup. Loading it from cache in another
+took 7 ms. The original joined fits and grades bypass it.
+
 **Spline rows on rational trims.** Clamping a cut for the inward
 derivative and extracting Bernstein coefficients for the box both
 use short de Boor recurrences. With JIT, clamping overwrites rows

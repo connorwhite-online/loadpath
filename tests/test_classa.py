@@ -2428,6 +2428,32 @@ def test_rational_overhang_locates_a_peak_inside_an_oscillating_trim():
             assert abs(estimate[4] + box.origin[1] - 1000) <= tol
 
 
+def test_rational_overhang_strip_ranges_match_closed_hulls():
+    # Touching a knot counts on both sides. One arc lies in a gap,
+    # another doubles back, and the last strip meets only a straight box.
+    left, right = np.array([0., .5, .875]), np.array([.5, .625, 1.])
+    arcs = np.array([[[.25, .5], [.125, .5], [.25, .5]],
+                     [[0., .7], [-1., .8], [0., .75]],
+                     [[.5, .125], [.75, .625], [.625, 0.]]])
+    low, high = np.array([[.75, .875]]), np.array([[1., 1.]])
+    rows = np.tile([[4., -3., 1.], [5., -1., 2.]], (6, 1, 1))
+    width = .5
+    lo, hi, caps, first, stop = C._rim_strip_caps(rows, arcs, low, high, left, right, width)
+    np.testing.assert_array_equal(lo, [0., .25, .5, .5625, .875, .9375])
+    np.testing.assert_array_equal(hi, [.25, .5, .5625, .625, .9375, 1.])
+    lower = np.vstack((arcs.min(axis=1), low))
+    upper = np.vstack((arcs.max(axis=1), high))
+    meets = (lower[:, 1] <= hi[:, None]) & (upper[:, 1] >= lo[:, None])
+    i = np.arange(len(rows))[:, None]
+    np.testing.assert_array_equal((first <= i) & (i < stop), meets[:, :len(arcs)])
+    x = np.where(meets, lower[:, 0], np.inf).min(axis=1) / width
+    np.testing.assert_array_equal(caps, np.maximum(4-3*x, (5-x)/2))
+    # Missing coverage or an unrepresentable midpoint must defer.
+    assert C._rim_strip_caps(rows, arcs, low[:0], high[:0], left, right, width) is None
+    right[-1] = np.nextafter(left[-1], 1.)
+    assert C._rim_strip_caps(rows, arcs, low, high, left, right, width) is None
+
+
 def test_rational_overhang_compares_separated_edge_peaks():
     from OCP.Precision import Precision
     from loadpath import step
@@ -2445,6 +2471,11 @@ def test_rational_overhang_compares_separated_edge_peaks():
     face = _bezier_crop(sheet.insert_knots(v=[1/16, 1/8, .5]).geom, sides)
     assert step.shape_valid(face)
     box = C._panel_extrema(face, tol, crop_box=C._DEFER_CROP)
+    # Trapping invalid operations selects the dense NumPy path.
+    with np.errstate(invalid="raise"):
+        dense = C._panel_extrema(face, tol, crop_box=C._DEFER_CROP)
+    np.testing.assert_array_equal(box.upper, dense.upper)
+    assert box.peaks == dense.peaks
     assert 1000 - 1e-12 <= box.upper[5] + box.origin[2] <= 1000 + tol
     low = box.estimate(tol, lambda _: (-np.full(3, 999.), np.full(3, 999.)))
     assert abs(low[5] + box.origin[2] - 1000) <= tol
@@ -4435,6 +4466,7 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_rational_overhang_bounds_an_edge_peak_between_corners,
          test_rational_overhang_bounds_a_peak_above_the_inner_rectangle,
          test_rational_overhang_locates_a_peak_inside_an_oscillating_trim,
+         test_rational_overhang_strip_ranges_match_closed_hulls,
          test_rational_overhang_compares_separated_edge_peaks,
          test_rational_overhang_retains_the_saddle_corner,
          test_sloping_rational_crop_keeps_the_stripe_failure_after_step,
