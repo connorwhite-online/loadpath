@@ -821,6 +821,36 @@ def test_polynomial_transverse_speed_can_hide_a_curvature_break():
                 assert edge["stripeJump"] > 1 and report["class"] == "none"
 
 
+def test_trimmed_polynomial_join_keeps_only_the_retained_speed_peak():
+    import tempfile
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace
+    from loadpath import step
+
+    # For t=2v-1 the upper patch has y=r*t+(1-r)*t² and
+    # z=2h*x*(1-x)*t². Cutting the join at v=.5 leaves the peak
+    # at x=1/33 in the original parameter, even after trimming x.
+    x, v = np.mgrid[0:1:3j, 0:1:3j]
+    flat = SU.Surface(np.stack((x, v-1, np.zeros_like(x)), -1), 2, 2)
+    r = (1+31*x[:, 0])/32
+    y = np.column_stack((1-2*r, r-1, np.ones_like(r)))
+    z = np.zeros_like(x)
+    z[1] = np.array([1., -1., 1.])*(.19/32)
+    bent = SU.Surface(np.stack((x, y, z), -1), 2, 2)
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, "partial.step")
+        for start in (0., .125):
+            faces = [BRepBuilderAPI_MakeFace(p.geom, start, .75, low, 1., 1e-7).Face()
+                     for p, low in ((flat, 0.), (bent, .5))]
+            SU.write_step(_shell(faces), path, full_precision=True)
+            report = C.check(step.read_step(path), target="A", detail=True)
+            edge, = report["edges"]
+            assert edge["G1"] < 1e-10
+            assert report["pass"] == (start > 0.)
+            if start == 0.:
+                assert abs(edge["G2"] - .19) < 1e-10
+                assert edge["pointJump"] == [.03, 0., 0.]
+
+
 def test_transverse_weights_use_distinct_roots_for_the_same_spline():
     # For W=1+15u the maxima of u(1-u)/W and u(1-u)/W² differ.
     t = np.r_[0., 0., 0., 1., 1., 1.]
@@ -4104,6 +4134,7 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_elevated_weight_derivative_at_a_cut_next_to_a_knot,
          test_rational_speed_on_a_partial_interior_join,
          test_polynomial_transverse_speed_can_hide_a_curvature_break,
+         test_trimmed_polynomial_join_keeps_only_the_retained_speed_peak,
          test_transverse_weights_use_distinct_roots_for_the_same_spline,
          test_transverse_weights_keep_boundary_probes_and_distinguish_both_rows,
          test_transverse_weights_shift_the_peak_on_a_geometric_boundary,

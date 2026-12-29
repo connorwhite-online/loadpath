@@ -485,6 +485,29 @@ over-limit edits without extra knots, median CPU time over 24 warm
 rounds rose from 827 to 860 ms and from 473 to 485 ms on repeat.
 The six original networks retained identical reports on all 24 joins.
 
+**Trimmed polynomial joins.** Shortening the edge leaves the peak at
+the same surface parameter. Estimate it on the full isoparametric
+curve, then map it through the affine trace only if it lies inside
+the trim. For a cut through the interior of the surface, evaluate
+the tangent and inward derivative at both ends of that curve. At a
+repeated knot use the derivative from the retained side.
+
+Against `30c4912a`, the extra site caught 108 missed breaks on 672
+analytic STEP joins. All 432 controls still passed, including 192
+where the trim removed the peak. On the six Carrera cells above,
+retain the first 3/4 of the parameter range from the slow end, with
+and without removing the first 1/128. Scale the same edits to the
+trimmed size. Detection rose from 144 to 192 of 192 over-limit edits.
+All 288 controls and the original 240 untrimmed pairs kept their
+grades. Worst jump discrepancy against the separate OpenCascade
+survey fell from 0.33319 to 9.67e−7 stripes. The edited hood reached
+1.050 stripes where the prior samples reported at most 0.717, even
+though the edit moved the surface by at most 0.000150 mm.
+On the 24 positive edits with a 32-fold speed change and no inserted
+knots, median grading CPU time over 24 warm rounds rose from 642 to
+668 ms. The median paired change was +2.1% with a 95% bootstrap
+interval from −1.6% to +8.5%.
+
 When both faces are splines, also apply the rule to the intervals
 formed by the **combined** knot crossings, using the largest degree
 across both faces. Work in the shared edge parameter, since UV

@@ -209,7 +209,8 @@ pcurves, including a C4 bump hidden inside one continuity interval.
 Near-knot curvature peaks are checked on a widening strip and against
 direct STEP derivatives on Carrera joins with varying transverse speed.
 Polynomial end probes assume affine transverse speed to suggest sites,
-checked on biquadratic graphs and reparameterized Carrera cells.
+checked on biquadratic graphs and reparameterized Carrera cells,
+including partial STEP edges and interior isoparametric cuts.
 Weight-aware probes are checked on full and trimmed rational STEP joins
 with known end and interior peaks. Tests cover curvature peaks shifted
 by transverse speed on uniform and varying boundaries and opposing weight
@@ -1554,15 +1555,22 @@ def _weight_roots(knots, degree, active, start, end, memo, *, squared=False, bou
     return roots
 
 
-def _polynomial_speed_probe(poles, degree, a, b):
+def _polynomial_speed_probe(poles, degree, a, b, cut=None):
     """Probe a first interior Bernstein peak compressed towards a slow corner."""
     from math import hypot, sqrt
 
     # At a clamped corner, remove shear along the join. The factor
     # converting the inward pole step to a derivative cancels in the ratio.
     def speed(rows):
-        x, y, z = rows[1, 0] - rows[0, 0]
-        u, v, w = rows[0, 1] - rows[0, 0]
+        if cut is None:
+            x, y, z = rows[1, 0] - rows[0, 0]
+            u, v, w = rows[0, 1] - rows[0, 0]
+        else:
+            # Differentiate on the retained side of the cut, even at a
+            # repeated knot. Subtract the local origin before contracting.
+            basis, slope = cut
+            x, y, z = basis @ (rows[1] - rows[0])
+            u, v, w = slope @ (rows[0] - rows[0, 0])
         length = hypot(x, y, z)
         return hypot(y*w-z*v, z*u-x*w, x*v-y*u) / length if length else 0.
 
@@ -1627,23 +1635,13 @@ def _side_probes(edge, face, ev, bounds, weight_modes):
     axis = 1-cross
     t, degree = knots[axis], degrees[axis]
     backward = last[axis] < first[axis]
-    if not ev.rational:
-        # Use the whole clamped side so ordinary knot insertion leaves
-        # the estimate unchanged. The actual samples follow the pcurve.
-        if (degree >= 2 and degrees[cross] >= 2 and start[cross] is not None
-                and start[cross] == end[cross] and {start[axis], end[axis]} == {0, -1}):
-            rows = ev.A.swapaxes(0, axis)
-            if start[cross] == -1:
-                rows = rows[:, ::-1]
-            if backward:
-                rows = rows[::-1]
-            yield from _polynomial_speed_probe(rows, degree, bounds[0], bounds[-1])
+    if not ev.rational and (degree < 2 or degrees[cross] < 2):
         return
     for uv, side in ((first, start), (last, end)):
         if side[axis] is None and not t[0] < uv[axis] < t[-1]:
             return
-    w = ev.A[:, :, 3].swapaxes(0, axis)
-    blend = None
+    rows = ev.A.swapaxes(0, axis)
+    blend = cut = None
     if start[cross] is None:
         # An interior trim needs both the cut row and its inward neighbour.
         # As in _edge_samples, a forward wire keeps the face on its left.
@@ -1652,10 +1650,29 @@ def _side_probes(edge, face, ev, bounds, weight_modes):
             return
         rev = BRepTools.OriEdgeInFace_s(edge, face) == TopAbs_REVERSED
         decreasing = backward ^ (axis == 1) ^ rev
-        idx, blend = _trim_basis(knots_cross, degrees[cross], x, decreasing)
-        w = w[:, idx]
+        if ev.rational:
+            idx, blend = _trim_basis(knots_cross, degrees[cross], x, decreasing)
+        else:
+            idx, basis, slope = _trim_basis(knots_cross, degrees[cross], x, decreasing,
+                                            with_slope=True)
+            cut = basis[0], slope
+        rows = rows[:, idx]
     else:
-        w = (w if start[cross] == 0 else w[:, ::-1])[:, :2]
+        rows = (rows if start[cross] == 0 else rows[:, ::-1])[:, :2]
+    if not ev.rational:
+        # Trimming changes the edge interval but leaves the polynomial
+        # and its peak in the original knot coordinates. Map only peaks
+        # on the retained trace, including when the edge runs backwards.
+        a, b = bounds[0], bounds[-1]
+        if {start[axis], end[axis]} == {0, -1}:
+            yield from _polynomial_speed_probe(rows[::-1] if backward else rows, degree, a, b, cut)
+        else:
+            for u in _polynomial_speed_probe(rows, degree, t[0], t[-1], cut):
+                fraction = (u-first[axis]) / (last[axis]-first[axis])
+                if 0 < fraction < 1:
+                    yield a + (b-a)*fraction
+        return
+    w = rows[:, :, 3]
     sites, root = _span_rule(max(ev.p, ev.q))
     s = root / (sites + 1)
 
