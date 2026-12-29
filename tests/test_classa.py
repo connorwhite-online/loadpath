@@ -583,6 +583,41 @@ def test_rational_speed_can_hide_an_interior_curvature_break():
         assert report["class"] == "none"
 
 
+def test_interior_weight_peak_hides_a_break_despite_equal_end_weights():
+    import tempfile
+    from scipy.optimize import brentq
+    from loadpath import step
+
+    # R1 = 5u(1-u)^4 / (1 + 630u²(1-u)^3). Along the join the
+    # transverse curvature is 2 R1. Its maximum in odds z = u/(1-u)
+    # solves 640z² + 20z³ + 15z⁴ + 4z⁵ = 1, at physical x = 1/5.
+    z = brentq(lambda z: z*z*(640 + z*(20 + z*(15 + 4*z))) - 1, 0., 1.)
+    u = z/(1+z)
+    peak = 10*u*(1-u)**4 / (1 + 630*u**2*(1-u)**3)
+    x, y = np.mgrid[0:1:6j, 0:1:3j]
+    w = np.broadcast_to(np.array([1., 1., 64., 1., 1., 1.])[:, None], x.shape)
+    for reverse in (False, True):
+        if reverse:
+            w = w[::-1]
+        h = np.zeros_like(x)
+        flat = SU.Surface(np.stack((x, y-1, h), -1), 5, 2, weights=w)
+        h[-2 if reverse else 1, -1] = 1.
+        bent = SU.Surface(np.stack((x, y, h), -1), 5, 2, weights=w)
+        pair = [flat, bent]
+        if reverse:
+            pair = [s.insert_knots(u=[.25, .75]) for s in pair]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "weight.step")
+            SU.write_step(_shell(pair), path, full_precision=True)
+            shell = step.read_step(path)
+        report = C.check(shell, target="A+", detail=True)
+        edge, = report["edges"]
+        assert edge["G1"] < 1e-10 and abs(edge["G2"] - peak) < 1e-12
+        assert edge["pointJump"] == [.8 if reverse else .2, 0., 0.]
+        assert edge["stripeJump"] > 1 and report["counts"]["fail"]["kink"] == 1
+        assert report["class"] == "none"
+
+
 def test_opposite_rational_speeds_hide_a_break_between_knots():
     import tempfile
     from loadpath import step
@@ -3539,6 +3574,7 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_single_span_quintic_break_survives_knot_insertion,
          test_rational_speed_cannot_hide_a_terminal_curvature_break,
          test_rational_speed_can_hide_an_interior_curvature_break,
+         test_interior_weight_peak_hides_a_break_despite_equal_end_weights,
          test_opposite_rational_speeds_hide_a_break_between_knots,
          test_degree_elevation_keeps_rational_curvature_peaks_after_step,
          test_elevated_weight_derivative_at_a_cut_next_to_a_knot,

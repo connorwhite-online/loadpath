@@ -318,6 +318,32 @@ seven on each knot cell, all 360 joins retained A+ at densities 12
 and 36. Default grading took 838 vs 863 ms. These are median CPU
 times over 24 and 12 alternating warm pairs with STEP already loaded.
 
+Equal end weights can hide a peak inside a single piece. When the
+active boundary weights both rise and fall, also probe the maxima
+of the rational Bernstein factors. With local parameter `s`, degree
+`p` and weight denominator `W`, solve
+`p*s + s*(1-s)*W'(s)/W(s) = i` for each interior index `i`.
+For a Bézier piece with positive weights, the left side is the mean
+control index and increases strictly from zero to `p`. Evaluating
+the denominator on the spline preserves these sites after simple
+knot insertion. These probes cannot bound the curvature of a general
+join, where several factors can contribute to the same peak.
+
+Split a quintic cell from each of the six Carrera windows. Give both
+halves weights `[1, 1, 8, 1, 1, 1]` along the join or their reverse.
+Move one pole two rows in from the join, testing both signs, a zero
+control and extra knots. Of 120 STEP cases, 12 false A grades became
+failures. Worst jump error against 8,192 independent OpenCascade
+samples per join fell from 0.03133 to 4.30e−7 stripes. Repeating with
+weight 64 kept all grades and both slow-tangent flags per case.
+On 512 analytic STEP joins, 48 false A+ grades became failures and
+all 256 below-limit controls retained A+.
+
+Against `73f11641`, the original 24 joins retained A+ at six densities.
+Default grading took 47.1 vs 49.3 ms for the six original windows and
+135.5 vs 157.2 ms for 24 modified pairs spanning both weights. These
+are median CPU times over 24 alternating warm pairs after STEP loading.
+
 When both faces are splines, also apply the rule to the intervals
 formed by the **combined** knot crossings, using the largest degree
 across both faces. Work in the shared edge parameter, since UV

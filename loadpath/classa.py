@@ -195,6 +195,8 @@ with known end and interior peaks, transverse speed changes on a uniform
 boundary and opposing weight progressions on split Carrera cells before
 and after knot insertion. Degree elevation is checked against analytic
 peaks and independent STEP derivatives on the same cells.
+Probes for weights that rise and fall within a piece are checked against
+analytic rational basis maxima and direct STEP derivatives on Carrera joins.
 Periodic span probes are checked on shifted seam crossings, a reopened
 quintic tube and trimmed periodic copies of the six Carrera windows.
 A narrow diagonal trim checks that a grid of isolated points cannot be
@@ -1381,6 +1383,39 @@ def _trim_basis(t, p, x, reverse, *, with_slope=False):
     return (active, rows, slope) if with_slope else (active, rows)
 
 
+def _turning_weight_modes(knots, degree, weights, start, end):
+    """Interior maxima of the rational Bernstein factors on a retained piece."""
+    # A geometric progression stays monotone even after knot insertion.
+    # Look for changes of direction among controls active on this piece.
+    lo, hi = sorted((start, end))
+    first = np.searchsorted(knots, lo, side="right") - degree - 1
+    last = np.searchsorted(knots, hi, side="left")
+    active = weights[first:last]
+    if not (np.any(active[1:] > active[:-1]) and np.any(active[1:] < active[:-1])):
+        return
+
+    from scipy.interpolate import BSpline
+    from scipy.optimize import brentq
+
+    # For a Bezier denominator W, stationarity of B_i^p(s)/W(s)
+    # gives p*s + s*(1-s)*W'(s)/W(s) = i. The left side is the
+    # weighted mean control index. Its derivative in log(s/(1-s))
+    # is the index variance, positive for positive weights. Evaluate
+    # W on the spline so inserting knots preserves the root. On a
+    # general multi-span piece these are only extra candidate sites.
+    W = BSpline.construct_fast(knots[first:last+degree+1], np.ascontiguousarray(active), degree)
+    width = end - start
+
+    def residual(s, i):
+        if s == 0. or s == 1.:
+            return degree*s - i
+        x = start + width*s
+        return degree*s - i + s*(1-s)*width*float(W(x, 1))/float(W(x))
+
+    for i in range(1, degree):
+        yield brentq(residual, 0., 1., args=(i,), xtol=np.finfo(float).eps)
+
+
 def _rational_side_probes(edge, face, ev, bounds):
     """Probe compressed ends and interior peaks on affine rational isoparametric joins."""
     from OCP.BRep import BRep_Tool
@@ -1494,9 +1529,12 @@ def _rational_side_probes(edge, face, ev, bounds):
     # its interior maxima x=i/degree. Use the ends of the entire trim
     # since knot insertion preserves their weights. For other profiles
     # these are extra samples only.
-    def modes(a, b, left, right):
+    def modes(a, b, left, right, *, piece=True):
         xa, wa, da = left
         xb, wb, db = right
+        if piece:
+            for s in _turning_weight_modes(t, degree, boundary_weights, xa, xb):
+                yield a + (b-a)*s
         if wa == wb:
             return
 
@@ -1521,22 +1559,23 @@ def _rational_side_probes(edge, face, ev, bounds):
 
     if degree <= 1:
         return
-    yield from modes(bounds[0], bounds[-1], *ends)
+    boundary_weights = w[:, 0] if blend is None else w @ blend[0]
 
     # At a knot of multiplicity p the two pieces share one control
     # row but can have independent weight progressions. They can even
     # cancel over the whole edge. Ignore lower multiplicities so ordinary
     # knot insertion inside a piece preserves these probes.
     interior = t[degree+1:-degree-1]
-    if len(interior) < degree:
-        return
-    # The last copy of each p-fold knot indexes the shared control
-    # row when counting interior knots from one.
-    cuts = np.flatnonzero(interior[degree-1:] == interior[:1-degree]) + degree
-    lo, hi = sorted((first[axis], last[axis]))
-    cuts = cuts[(lo < interior[cuts-1]) & (interior[cuts-1] < hi)]
-    if not len(cuts):
-        return
+    cuts = []
+    if len(interior) >= degree:
+        # The last copy of each p-fold knot indexes the shared control
+        # row when counting interior knots from one.
+        cuts = np.flatnonzero(interior[degree-1:] == interior[:1-degree]) + degree
+        lo, hi = sorted((first[axis], last[axis]))
+        cuts = cuts[(lo < interior[cuts-1]) & (interior[cuts-1] < hi)]
+    if len(cuts):
+        # Keep the original end-weight estimates across the whole trim.
+        yield from modes(bounds[0], bounds[-1], *ends, piece=False)
 
     a, left = bounds[0], ends[0]
     for i in cuts[::-1] if backward else cuts:
