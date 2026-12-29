@@ -221,6 +221,8 @@ checked on biquadratic graphs and reparameterized Carrera cells,
 including partial STEP edges and interior isoparametric cuts.
 Piecewise speed estimates are checked on opposing ramps across
 degree-fold knots and direct STEP derivatives on split Carrera cells.
+Interior speed minima assume a single dip per piece and are checked
+on sheared quadratic graphs and reparameterized Carrera STEP joins.
 Weight-aware probes are checked on full and trimmed rational STEP joins
 with known end and interior peaks. Tests cover curvature peaks shifted
 by transverse speed on uniform and varying boundaries and opposing weight
@@ -1626,6 +1628,51 @@ def _polynomial_speed_probe(poles, degree, a, b, cut=None):
         yield a + (b-a)*s
 
 
+def _speed_minimum(t, degree, poles, cut):
+    """Probe a dip in transverse speed on one clamped polynomial piece."""
+    from scipy.optimize import brentq
+
+    if cut is None:
+        trace = poles[:, 0] - poles[0, 0]
+        inward = poles[:, 1] - poles[:, 0]
+    else:
+        basis, slope = cut
+        trace = basis @ (poles - poles[0, 0])
+        inward = slope @ (poles - poles[:, :1])
+    work = np.empty((3, degree+1))
+
+    def rate(u):
+        # Project away shear along the tangent T. For V = D - k T,
+        # V is perpendicular to T, so k' drops out of (|V|²)' / 2.
+        first = _span_derivatives(t, degree, u, work)
+        active = slice(first, first+degree+1)
+        T, dT = work[1:] @ trace[active]
+        D, dD = work[:2] @ inward[active]
+        tt = T @ T
+        if not tt:
+            return 0., 0.
+        k = (D @ T) / tt
+        V = D - k*T
+        return V @ V, V @ (dD - k*dT)
+
+    a, b = t[degree], t[-degree-1]
+    h2, dh = rate(a)
+    if dh >= 0:
+        return
+    g2, dg = rate(b)
+    # Search when the slopes bracket a minimum and a tangent to |V|
+    # from either end reaches zero within the piece. Multiply by the
+    # end speed to avoid division. A shallow dip can still be missed.
+    if dg <= 0 or (h2 + (b-a)*dh > 0 and g2 - (b-a)*dg > 0):
+        return
+
+    def slope_at(s):
+        return rate((1-s)*a + s*b)[1]
+
+    s = brentq(slope_at, 0., 1., xtol=np.finfo(float).eps)
+    yield (1-s)*a + s*b
+
+
 def _shared_rows(t, degree):
     """Indices of the single control row shared across each p-fold knot."""
     interior = t[degree+1:-degree-1]
@@ -1721,17 +1768,20 @@ def _side_probes(edge, face, ev, bounds, weight_modes):
         # one-sided tangents. Keep whole-piece coordinates even when
         # a trim excludes the knot itself.
         cuts = _shared_rows(t, degree)
-        if len(cuts):
-            lo, hi = sorted((first[axis], last[axis]))
-            i = 0
-            for j in (*cuts, len(rows)-1):
-                left, right = t[degree+i], t[degree+j]
-                if left < hi and lo < right:
-                    for u in _polynomial_speed_probe(rows[i:j+1], degree, left, right, cut):
-                        if lo < u < hi:
-                            fraction = (u-first[axis]) / (last[axis]-first[axis])
-                            yield a + (b-a)*fraction
-                i = j
+        lo, hi = sorted((first[axis], last[axis]))
+        i = 0
+        for j in (*cuts, len(rows)-1):
+            left, right = t[degree+i], t[degree+j]
+            if left < hi and lo < right:
+                piece = rows[i:j+1]
+                sites = list(_speed_minimum(t[i:j+degree+2], degree, piece, cut))
+                if len(cuts):
+                    sites.extend(_polynomial_speed_probe(piece, degree, left, right, cut))
+                for u in sites:
+                    if lo < u < hi:
+                        fraction = (u-first[axis]) / (last[axis]-first[axis])
+                        yield a + (b-a)*fraction
+            i = j
         return
     w = rows[:, :, 3]
     sites, root = _span_rule(max(ev.p, ev.q))

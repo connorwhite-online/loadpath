@@ -895,6 +895,42 @@ def test_piecewise_polynomial_speed_at_a_double_knot_after_step():
                     assert edge["pointJump"] == [point, 0., 0.]
 
 
+def test_interior_polynomial_speed_minimum_after_step():
+    import tempfile
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace
+    from loadpath import step
+
+    # y=h(x)*v*(1-v)+v² with h=m+(x-c)². After removing the varying
+    # shear along the join, normal curvature is .18*m²/h² at v=0.
+    x, v = np.mgrid[0:1:3j, 0:1:3j]
+    flat = SU.Surface(np.stack((x, v-1, np.zeros_like(x)), -1), 2, 2)
+
+    def dip(c, m):
+        y, z = v.copy(), np.zeros_like(x)
+        y[:, 1] *= m + np.array([c*c, c*(c-1), (1-c)**2])
+        z[:, 2] = .09*m*m
+        return SU.Surface(np.stack((x + .5*x*v, y, z), -1), 2, 2)
+
+    bent = dip(13/32, 1/256)
+    split = bent.insert_knots(u=[.25, .75, .75])
+    # Near the end only the far tangent to h reaches zero on [0,1].
+    near = dip(1/64, 1/32)
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, "dip.step")
+        for patch, lo, peak in ((bent, 0., .41), (split, .125, .41),
+                                (split, .625, None), (near, 0., .02)):
+            faces = [BRepBuilderAPI_MakeFace(p.geom, lo, 1., 0., 1., 1e-7).Face()
+                     for p in (flat, patch)]
+            SU.write_step(_shell(faces), path, full_precision=True)
+            report = C.check(step.read_step(path), target="A", detail=True)
+            edge, = report["edges"]
+            assert edge["G1"] < 1e-10
+            assert report["pass"] == (peak is None)
+            if peak is not None:
+                assert abs(edge["G2"] - .18) < 1e-10
+                assert edge["pointJump"] == [peak, 0., 0.]
+
+
 def test_transverse_weights_use_distinct_roots_for_the_same_spline():
     # For W=1+15u the maxima of u(1-u)/W and u(1-u)/W² differ.
     t = np.r_[0., 0., 0., 1., 1., 1.]
@@ -4357,6 +4393,7 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_polynomial_transverse_speed_can_hide_a_curvature_break,
          test_trimmed_polynomial_join_keeps_only_the_retained_speed_peak,
          test_piecewise_polynomial_speed_at_a_double_knot_after_step,
+         test_interior_polynomial_speed_minimum_after_step,
          test_transverse_weights_use_distinct_roots_for_the_same_spline,
          test_transverse_weights_keep_boundary_probes_and_distinguish_both_rows,
          test_transverse_weights_shift_the_peak_on_a_geometric_boundary,

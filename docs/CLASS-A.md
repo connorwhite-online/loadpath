@@ -531,6 +531,32 @@ kept identical reports. For 24 positive full-edge edits at a 32-fold
 speed change without extra knots, median grading CPU time over 24
 warm rounds went from 222 to 231 ms and from 220 to 223 ms on repeat.
 
+**Interior dips in polynomial speed.** A smooth piece can slow down
+and speed up again between samples. Let T be the derivative along
+the join, D the inward derivative and V = D − k T the part normal to
+T in the tangent plane. Then `(|V|²)' / 2 = V · (D' − k T')` since
+`V · T = 0`. When the end slopes bracket a minimum and either end
+tangent to the speed reaches zero within the piece, solve for a
+stationary point. Probe it only inside the trim. This can miss
+shallow dips, multiple minima or a peak away from the minimum.
+
+On 792 analytic STEP joins with quadratic speed and shear, missed
+breaks fell from 162 to zero with all 540 controls accepted. On the
+six Carrera cells, set the minimum speed factor to 1/32 or 1/128
+at four interior locations and offset the third row. Of 1,440
+reopened pairs, detection rose from 312 to 384 of 384 over-limit
+edits. All 1,056 controls passed A. Three unedited reparameterized
+controls dropped from A+ to A. A separate 60-digit calculation on
+the reopened poles confirmed comb angles of 1.28° to 1.59° there.
+The original 24 joins retained identical A+ reports.
+
+With the minimum retained, the worst stripe jump discrepancy against
+8,192 independent OpenCascade samples and both endpoints fell from
+0.306 to 0.00000359 stripes. The 480 trims excluding the minimum
+kept identical samples. Against `b4562109`, median grading CPU time
+over 24 warm rounds rose from 883 to 919 ms for 24 positive full-edge
+edits at a speed ratio of 128 without extra knots.
+
 When both faces are splines, also apply the rule to the intervals
 formed by the **combined** knot crossings, using the largest degree
 across both faces. Work in the shared edge parameter, since UV
