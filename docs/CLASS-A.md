@@ -5120,6 +5120,30 @@ pairs rose from 346 to 412 ms without inserted knots and from 254 to
 340 ms with knots. The five original networks took 81 to 80 ms. All
 three paired timing intervals included zero change.
 
+**Straight trim loops beyond the knots.** If a wire consists of lines
+or two-pole splines and every pair of adjacent UV endpoints coincides,
+its corners and segment midpoints lie on the rim. Compare their signed
+heights and the inner rectangle with the same outer bounds. Count any
+numerical overshoot in the remaining diagonal uncertainty. Skip the
+kernel only when that uncertainty fits the existing budget. Bowed
+trims and gaps keep the preceding checks.
+
+Against `894ec72d`, this saved one of two kernel box calls on three
+of the 240 reopened Carrera pairs. Grading those three pairs took
+256 → 69 ms median CPU time over 24 alternating warm pairs after STEP
+import, then 152 → 32 ms on repeat. Sizing all 240 pairs took
+746 → 662 ms in the repeat. The six original networks showed no
+consistent speed change. The door size held. The two roof diagonal
+errors against the independent spline search rose from at most
+2.58e−10 to below 4.17e−9 mm.
+The maximum over all 240 stayed at 5.52e−8 mm. The separate OpenCascade
+D1 search still disagreed on 121 cases. All grades held, including
+the 96 over-limit failures and 24 A+ joins on the original networks.
+
+All 80 analytic saddle diagonals stayed within 1e−7 mm. On 64 saddles
+with unequal extensions, all 64 kernel estimates became unnecessary.
+All 16 controls with adjacent bowed edges retained the kernel.
+
 **Spline rows on rational trims.** Clamping a cut for the inward
 derivative and extracting Bernstein coefficients for the box both
 use short de Boor recurrences. With JIT, clamping overwrites rows

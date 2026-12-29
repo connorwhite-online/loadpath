@@ -170,6 +170,8 @@ Extended end spans are checked against direct polynomial evaluation and
 an independent homogeneous search on those cells after STEP transfer.
 Rim positions on unresolved overhangs are checked against exact extrema
 on knot-split planes and parabolic cylinders with bowed opposite edges.
+Straight trim loops beyond the end knots are checked on rational saddles
+with known corner extrema and the reopened Carrera roof and door cells.
 Local UV gap bounds are checked on sloping and bowed trims, diagonal
 corner gaps and reopened rational crops from the joined Carrera panels.
 Outer hulls and diagonal uncertainty are checked against a quadratic
@@ -2633,6 +2635,14 @@ def _rational_overhang(face, e, bounds, tol, extract, crop_box):
         if np.linalg.norm(gaps[:3] + gaps[3:]) <= tol:
             return best, e.origin, True
         if outline is not None:
+            # On a closed loop of straight UV segments the rim samples
+            # are attained without estimating a bow or bridging a gap.
+            # Charge any numerical overshoot against the same budget.
+            starts, stops, polygons = outline
+            if not polygons and starts == stops[-1:] + stops[:-1]:
+                remaining = np.abs(gaps - (rim - best))
+                if np.linalg.norm(remaining[:3] + remaining[3:]) <= tol:
+                    return rim, e.origin, True
             _crop_corner_gaps(e, outer, nets, best, gaps, outline)
     return _bounded_crop(face, e.origin, best, gaps, tol, crop_box, rim=rim)
 

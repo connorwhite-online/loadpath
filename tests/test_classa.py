@@ -2088,6 +2088,30 @@ def test_rational_overhang_excludes_an_unattained_outer_corner():
         np.testing.assert_allclose(box.upper[3:], [1000., peak, 2000.], atol=tol, rtol=0.)
 
 
+def test_rational_overhang_retains_the_saddle_corner():
+    from OCP.Precision import Precision
+    from loadpath import step
+
+    # On z=xy both coordinates at the shared trim corner reach b.
+    # The inset stops at (1,1,1), more than a diagonal tolerance short.
+    a, d = 500., C._UV_TOL/4
+    tol = Precision.Confusion_s()
+    b = (1+d)/(1-(a-1)*d)
+    expected = np.linalg.norm(np.array([b, b, b*b]) + 2*tol)
+    x, y = np.mgrid[0:1:2j, 0:1:2j]
+    for reverse in (False, True):
+        u = 1-x if reverse else x
+        surface = SU.Surface(np.stack((u, y, u*y), -1), 1, 1, weights=a**(2-u-y))
+        lo, hi = (-d, 1.) if reverse else (0., 1+d)
+        path = [(lo, 0.), (hi, 0.), (hi, 1+d), (lo, 1+d), (lo, 0.)]
+        for patch in (surface, surface.insert_knots(u=[.25, .75], v=[.5])):
+            face = _bezier_crop(patch.geom, zip(path, path[1:]))
+            assert step.shape_valid(face)
+            size = C._panel_size(face)
+            assert size is not None and abs(size - expected) < tol
+            assert size == C.part_size(C._CombFace(face))
+
+
 def _sloping_ridge_report(path):
     import tempfile
     from loadpath import step
@@ -4017,6 +4041,7 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_rational_overhang_bounds_each_side_separately,
          test_rational_overhang_recovers_a_peak_beyond_the_last_knot,
          test_rational_overhang_excludes_an_unattained_outer_corner,
+         test_rational_overhang_retains_the_saddle_corner,
          test_sloping_rational_crop_keeps_the_stripe_failure_after_step,
          test_refitted_rational_crop_keeps_the_stripe_failure_after_step,
          test_wide_rational_crop_bounds_a_peak_between_trim_knots,
