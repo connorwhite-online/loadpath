@@ -397,6 +397,38 @@ These are sampled checks. A peak outside a bracket or poorly
 modelled by both fits can still escape. The extra measurements
 share the existing recheck pass and can cost time on safe joins.
 
+### Stripe turns near a vertex
+
+A turn that grows towards a vertex has no interior maximum to fit.
+Use the two nearest sites to extrapolate `sin(1°)/sin(turn)` in
+`z = s/(1-s)`, where `s` is the edge parameter fraction from that
+end. For a common principal direction along the edge and same-sign
+transverse curvatures `a,b`, the maximum satisfies
+`sin(turn) = |b-a|/|b+a|` when visible. With constant `a` and a
+change `b-a` proportional to `(1+r*z)^(-p)`, the reciprocal sine is
+convex. Its secant can predict a crossing even when the join passes.
+If the extrapolated intercept lies strictly between zero and one,
+measure inside the predicted interval at the first Chebyshev root
+from the vertex, using the current sample count. Only the measured
+angle can fail the one-degree test.
+
+Against `c8176c70`, this caught 96 of 96 analytic STEP breaks at
+1.001° and 1.05°, up from 36. All 96 controls passed. On trims
+from the six Carrera windows, move just the first or last pole in
+the third row in either normal direction. At car scale the check
+caught 144 of 144 injected breaks, up from zero, starting with
+either 12 or 36 sites. OpenCascade derivatives at 8,192 interior
+sites per join confirmed the turns. Both STEP representations
+agreed. At 12 sites all 72 edits at 0.999° also needed a second
+pass and stayed below the limit. The 18 smooth pairs needed no
+extra sites.
+
+The predicted width can exceed the true width. At 12 sites the
+check still missed four of eight turns peaking at 1.0001° on
+polynomial graphs of degrees two through five. On one quartic
+the added site measured 0.99979° even though a closer interior
+point reached 1.00005°. Starting with 36 sites caught all eight.
+
 The first interior row also matters. On a clamped side the transverse
 derivative scales with the ratio of the interior and boundary weight
 sums. A fast increase in the interior sum can suppress the measured

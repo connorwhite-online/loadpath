@@ -240,6 +240,9 @@ A cubic between two flanking samples also suggests sites for asymmetric
 peaks. Checked on cubic graphs and curved STEP joins with edited poles.
 The same fits separately probe visible stripe angles, checked on analytic
 turns and against direct STEP derivatives at Carrera body scale.
+Near an end, extrapolate the reciprocal sine of the angle assuming
+a clamped change in transverse curvature. Checked on analytic STEP
+graphs and against direct derivatives on trimmed Carrera joins.
 For rational joins also fit in chord distance, assuming a locally
 fractional linear parameter map. Checked on reweighted STEP joins.
 Near-knot curvature peaks are checked on a widening strip and against
@@ -3913,7 +3916,7 @@ def edge_metrics(shape, samples=12, size=None, *, seams=False):
 
 
 def _rational_end_gap(end, other, a, b, u, v):
-    """Estimate the signed distance from an edge end to a one-stripe crossing."""
+    """Estimate the signed gap to a limit crossing from normalized samples."""
     # With weights r**i, the p-th root of a terminal basis is
     # 1/(1+r*z), z=s/(1-s) for inward edge fraction s. The reciprocal
     # root of the jump is then affine in z, even with unknown r.
@@ -3930,6 +3933,30 @@ def _rational_end_gap(end, other, a, b, u, v):
         return None
     crossing = za * (1 - (1-u)/drop)
     return (other-end) * (crossing/(1+crossing))
+
+
+def _end_turn_probes(t, turns, lo, hi):
+    """Suggest interior measurements for a visible turn near a vertex."""
+    from math import radians, sin
+
+    # With common edge curvature, zero twist and same-sign transverse
+    # curvatures a,b, the visible maximum has sin(turn) = |b-a|/|b+a|
+    # if unconstrained by visibility. For constant a and a clamped
+    # change b-a proportional to (1+r*z)^-p, the reciprocal sine is
+    # convex in z=s/(1-s). Extrapolating a secant back to the vertex
+    # can therefore predict a crossing too early. Measure close to
+    # the vertex using the outermost Chebyshev node of that interval.
+    limit = sin(radians(KINK_DEG))
+    for end, other, i, j in ((lo, hi, 0, 1), (hi, lo, -1, -2)):
+        if turns[i] <= turns[j]:
+            continue
+        u, v = sin(radians(turns[i]))/limit, sin(radians(turns[j]))/limit
+        gap = _rational_end_gap(end, other, float(t[i]), float(t[j]), u, v)
+        if gap is None:
+            continue
+        probe = end + gap * sin(np.pi / (4 * len(t)))**2
+        if min(end, t[i]) < probe < max(end, t[i]):
+            yield probe
 
 
 def _cubic_stripe_peak(a, b, left, lo, hi, right, limit, tried):
@@ -4117,6 +4144,7 @@ def _stripe_rechecks(S, jump, kink, points, ev, params):
             extra.extend(_interior_stripe_probes(ordered, turns, hi-lo, KINK_DEG))
             if xyz is not None:
                 extra.extend(_interior_stripe_probes(ordered, turns, hi-lo, KINK_DEG, points=xyz))
+            extra.extend(_end_turn_probes(ordered, turns, lo, hi))
         if extra:
             yield r, np.concatenate((t, list(dict.fromkeys(extra))))
 

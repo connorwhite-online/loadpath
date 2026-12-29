@@ -1960,6 +1960,52 @@ def test_visible_stripe_turn_between_passing_jump_samples():
         assert (rows[0]["stripeKink"] > 1) == (angle > 1)
 
 
+def test_visible_stripe_turn_near_either_end():
+    # The same diagonal operators as above, now with the curvature
+    # difference on a terminal basis. The peak is at the excluded end.
+    k = .5
+    lower = _graph(lambda x, y: k*(x*x + y*y)/2, 0., 1., -1., 0.)
+    for end in (0, 1):
+        for peak in (.999, 1.001):
+            sine = np.sin(np.radians(peak))
+            delta = 2*k*sine/(1-sine)
+
+            def height(x, y):
+                return (k*x*x + (k + delta*abs(1-end-x)**3)*y*y)/2
+
+            upper = _graph(height, 0., 1., 0., 1.)
+            pair = [lower, upper]
+            if end:
+                w = np.broadcast_to(4.**np.arange(3, -1, -1)[:, None], (4, 4))
+                pair = [SU.Surface(s.poles, weights=w) for s in pair]
+            rows, _ = C.edge_metrics(_shell(pair))
+            edge, = rows
+            assert edge["stripeJump"] < 1 and edge["G1"] < 1e-9
+            assert len(edge["points"]) == 12 and edge["stripeKink"] < peak
+            assert (edge["stripeKink"] > 1) == (peak > 1)
+
+
+def test_predicted_end_turn_cannot_fail_a_flat_peak():
+    # Fitting the two nearest angles to an end basis predicts a break
+    # beyond the last site. The true maximum stays below one degree.
+    from unittest.mock import patch
+
+    k = .5
+    sine = np.sin(np.radians(.999))
+    delta = 2*k*sine/(1-sine)
+    lower = _graph(lambda x, y: k*(x*x + y*y)/2, 0., 1., -1., 0.)
+    upper = _graph(lambda x, y: (k*x*x + (k + delta*(1-x*x))*y*y)/2, 0., 1., 0., 1.)
+    with patch.object(C, "_edge_samples", wraps=C._edge_samples) as sample:
+        rows, _ = C.edge_metrics(_shell([lower, upper]))
+    first, second = (call.kwargs["params"][0] for call in sample.call_args_list)
+    np.testing.assert_array_equal(second[:len(first)], first)
+    x = min(second)
+    assert 0 < x < min(first)
+    change = delta*(1-x*x)
+    expected = np.degrees(np.arcsin(change/(2*k + change)))
+    assert abs(rows[0]["stripeKink"] - expected) < 1e-9 and rows[0]["stripeKink"] < .999
+
+
 def test_predicted_stripe_turn_needs_a_measured_angle():
     # The flatter quartic profile makes a quadratic predict >1 degree.
     # Its actual peak between the two central sites is still below one.
@@ -5353,6 +5399,7 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_pcurve_overlap_only_cuts_at_interior_ends,
          test_nonlinear_pcurve_crosses_short_spans_after_step,
          test_curvature_break_and_the_stripe_kink_formula, test_visible_stripe_turn_between_passing_jump_samples,
+         test_visible_stripe_turn_near_either_end, test_predicted_end_turn_cannot_fail_a_flat_peak,
          test_predicted_stripe_turn_needs_a_measured_angle, test_stripe_kink_closed_form_matches_a_sweep,
          test_stripe_kink_visibility_per_site, test_stripe_kink_skips_only_wholly_hidden_blocks,
          test_packed_stripe_products_keep_precision_and_limiting_direction,
