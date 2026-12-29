@@ -344,6 +344,25 @@ Default grading took 47.1 vs 49.3 ms for the six original windows and
 135.5 vs 157.2 ms for 24 modified pairs spanning both weights. These
 are median CPU times over 24 alternating warm pairs after STEP loading.
 
+Each trial in the peak search needs both `W` and its slope. The compiled
+evaluator now finds their common knot span once and shares the basis
+calculation. Without JIT, the search still uses SciPy. Both paths
+matched all 10,231 reference roots bit for bit in a comparison that
+included reversed trims, repeated knots and multiple spans.
+
+To exercise the search without changing the Carrera geometry, split
+the six windows at their knots and multiply all four homogeneous
+coordinates of each cell by `F(u) F(v)`, where `F(t) = 1 + 2t(1-t)`.
+The factor cancels in XYZ but makes the weights rise and fall.
+After STEP readback, all 360 joins retained A+ at densities 12 and
+36. All 8,280 default probe rows matched `8c956c6c`. On two CPU cores
+tested separately, median warm grading time for the six networks
+went from 1,568 to 1,435 ms and from 648 to 548 ms. The median
+within-pair reduction was 15% on each core over 12 alternating pairs.
+Compiling the extra evaluator costs time on first use. With empty
+compiler caches, the first inspection of one modified hood pair
+took 5.73 vs 6.93 s of CPU time over four paired runs (medians).
+
 When both faces are splines, also apply the rule to the intervals
 formed by the **combined** knot crossings, using the largest degree
 across both faces. Work in the shared edge parameter, since UV

@@ -199,6 +199,8 @@ and after knot insertion. Degree elevation is checked against analytic
 peaks and independent STEP derivatives on the same cells.
 Probes for weights that rise and fall within a piece are checked against
 analytic rational basis maxima and direct STEP derivatives on Carrera joins.
+The shared weight value and slope evaluation is checked against SciPy
+at repeated knots and on clipped and reversed intervals.
 Periodic span probes are checked on shifted seam crossings, a reopened
 quintic tube and trimmed periodic copies of the six Carrera windows.
 A narrow diagonal trim checks that a grid of isolated points cannot be
@@ -1390,6 +1392,18 @@ def _trim_basis(t, p, x, reverse, *, with_slope=False):
     return (active, rows, slope) if with_slope else (active, rows)
 
 
+@njit(cache=True, error_model="numpy")
+def _weight_value_slope(knots, degree, weights, x, work):
+    """Contract the two active basis rows in the same order as a scalar spline."""
+    first = _span_derivatives(knots, degree, x, work)
+    value = slope = 0.
+    for j in range(degree + 1):
+        w = weights[first+j]
+        value += work[0, j] * w
+        slope += work[1, j] * w
+    return value, slope
+
+
 def _turning_weight_modes(knots, degree, weights, start, end):
     """Interior maxima of the rational Bernstein factors on a retained piece."""
     # A geometric progression stays monotone even after knot insertion.
@@ -1412,12 +1426,19 @@ def _turning_weight_modes(knots, degree, weights, start, end):
     # general multi-span piece these are only extra candidate sites.
     W = BSpline.construct_fast(knots[first:last+degree+1], np.ascontiguousarray(active), degree)
     width = end - start
+    # Every root search uses the same spline. Share the span search and
+    # degree p-1 basis between W and W' at each trial parameter.
+    work = np.empty((2, degree+1)) if hasattr(_weight_value_slope, "py_func") else None
 
     def residual(s, i):
         if s == 0. or s == 1.:
             return degree*s - i
         x = start + width*s
-        return degree*s - i + s*(1-s)*width*float(W(x, 1))/float(W(x))
+        if work is None:
+            value, slope = float(W(x)), float(W(x, 1))
+        else:
+            value, slope = _weight_value_slope(W.t, degree, W.c, x, work)
+        return degree*s - i + s*(1-s)*width*slope/value
 
     for i in range(1, degree):
         yield brentq(residual, 0., 1., args=(i,), xtol=np.finfo(float).eps)

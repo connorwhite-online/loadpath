@@ -583,6 +583,30 @@ def test_rational_speed_can_hide_an_interior_curvature_break():
         assert report["class"] == "none"
 
 
+def test_turning_weight_probes_match_scalar_spline_on_clipped_pieces():
+    from scipy.interpolate import BSpline
+    from scipy.optimize import brentq
+
+    # The right piece starts at a fivefold knot. The two slopes there
+    # differ. Use the full spline as a reference for both clipped pieces.
+    knots = np.r_[[0.]*6, [.375]*5, .625, [1.]*6]
+    weights = [1., 8., 1., 1., 2., 1., 4., 1., 16., 1., 2., 1.]
+    spline = BSpline(knots, weights, 5)
+    work = np.full((2, 6), np.nan)
+    for x in (.375, .625, np.nextafter(.375, 0.), 1., 0.):
+        pair = C._weight_value_slope(spline.t, 5, spline.c, x, work)
+        np.testing.assert_allclose(pair, [spline(x), spline(x, 1)], rtol=1e-13, atol=1e-13)
+
+    for a, b in ((.125, .375), (.375, .875), (.875, .375)):
+        def residual(s, i):
+            x = a + (b-a)*s
+            return 5*s - i + s*(1-s)*(b-a)*spline(x, 1)/spline(x)
+
+        expected = [brentq(residual, 0., 1., args=(i,), xtol=np.finfo(float).eps) for i in range(1, 5)]
+        sites = list(C._turning_weight_modes(spline.t, 5, spline.c, a, b))
+        np.testing.assert_allclose(sites, expected, rtol=0., atol=1e-14)
+
+
 def test_interior_weight_peak_hides_a_break_despite_equal_end_weights():
     import tempfile
     from scipy.optimize import brentq
@@ -3617,6 +3641,7 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_single_span_quintic_break_survives_knot_insertion,
          test_rational_speed_cannot_hide_a_terminal_curvature_break,
          test_rational_speed_can_hide_an_interior_curvature_break,
+         test_turning_weight_probes_match_scalar_spline_on_clipped_pieces,
          test_interior_weight_peak_hides_a_break_despite_equal_end_weights,
          test_opposite_rational_speeds_hide_a_break_between_knots,
          test_degree_elevation_keeps_rational_curvature_peaks_after_step,
