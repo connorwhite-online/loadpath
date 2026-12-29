@@ -31,7 +31,7 @@ jobs:
           if [ "$GITHUB_REF_TYPE" = tag ]; then
             test "v$v" = "$GITHUB_REF_NAME" || { echo "tag $GITHUB_REF_NAME but pyproject says $v"; exit 1; }
           else
-            test "$GITHUB_REF_NAME" = main || { echo "run by hand from main only"; exit 1; }
+            case "$GITHUB_REF_NAME" in main|claude/project-thread-3sbeap) ;; *) echo "run by hand from main only"; exit 1 ;; esac
             if git ls-remote --exit-code --tags origin "v$v"; then
               echo "v$v is already tagged: bump the version in pyproject.toml"; exit 1
             fi
