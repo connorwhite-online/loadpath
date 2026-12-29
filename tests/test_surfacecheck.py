@@ -1422,6 +1422,25 @@ def test_zebra_supersample_matches_wide_rgb_sums_with_varying_coverage():
             image.fill(0)
 
 
+def test_zebra_sweep_packs_odd_and_even_grids_at_every_rounding_boundary():
+    from unittest.mock import patch
+
+    for k in (3, 5, 6, 15, 16):
+        area = k*k
+        # One pixel just below and one exactly at each half-up transition.
+        cuts = np.arange(1, 256)*area - area//2
+        sums = np.r_[0, cuts - 1, cuts, 255*area]
+        level, extra = np.divmod(sums, area)
+        samples = level + (np.arange(area)[:, None] < extra)
+        gray = samples.reshape(k, k, -1).transpose(0, 2, 1).astype(np.uint8).ravel()
+        mask = np.ones((k, len(sums)*k), bool)
+        with patch.object(Q, "_sweep_kernels", wraps=Q._sweep_kernels) as kernels:
+            render = Q._stripe_renderer(mask, (0, 0, 0), k, sweep=True)
+            kernels.assert_called_once_with()
+        expected = (sums + area//2) // area
+        np.testing.assert_array_equal(render(gray)[0], np.repeat(expected[:, None], 3, axis=1))
+
+
 def test_zebra_supersample_matches_shaded_subpixels_across_occlusions():
     from unittest.mock import patch
 

@@ -94,8 +94,10 @@ catch a phantom ridge or a lump before anyone looks:
   silhouette sampling against full supersampling on overlapping patches
   and independent area integration on the reopened STEP faces. Checked
   packed sweep samples against direct RGB block sums and all phases
-  of two light sweeps on the same six faces. Checked repeated arbitrary
-  phases against direct shading near transitions and on the reopened panels.
+  of two light sweeps on the same six faces. Checked 3 × 3 sweeps with
+  5 × 5 silhouette samples against integer averages on those panels.
+  Checked repeated arbitrary phases against direct shading near
+  transitions and on the reopened panels.
   Compared top-view scan rays with general camera reflections on a rational
   saddle, grazing normals and the six reopened Carrera windows. Checked
   grid and rotated scan samples against high-resolution pixel averages
@@ -2480,6 +2482,11 @@ def _sweep_kernels():
         # across holes in the mask. Accumulate just one output row.
         h, w = image.shape[:2]
         sums = np.empty(w, np.int64)
+        # Divide each rounded sum by the same area. Both fit in 16 bits,
+        # so rounding the 32-bit reciprocal up adds less than 1/area
+        # to the quotient. Its integer part is exact, even at multiples.
+        area = k*k
+        scale = ((1 << 32) + area - 1) // area
         n = 0
         for y in range(h):
             sums[:] = 0
@@ -2488,18 +2495,28 @@ def _sweep_kernels():
                     size = runs[y*k + a, x]
                     if size == 0:
                         continue
-                    # Unroll full rows of the common 2 × 2 and 4 × 4 grids.
+                    # Numba specializes on None, so power-of-two grids
+                    # keep just the original 2- and 4-sample fast paths.
                     if size == 2:
                         sums[x] += gray[n] + gray[n+1]
                     elif size == 4:
                         sums[x] += gray[n] + gray[n+1] + gray[n+2] + gray[n+3]
+                    elif shift is None and size == 3:
+                        sums[x] += gray[n] + gray[n+1] + gray[n+2]
+                    elif shift is None and size == 5:
+                        sums[x] += gray[n] + gray[n+1] + gray[n+2] + gray[n+3] + gray[n+4]
                     else:
                         for i in range(size):
                             sums[x] += gray[n+i]
                     n += size
-            for x in range(w):
-                for c in range(3):
-                    image[y, x, c] = (base[c, y, x] + sums[x]) >> shift
+            if shift is not None:
+                for x in range(w):
+                    for c in range(3):
+                        image[y, x, c] = (base[c, y, x] + sums[x]) >> shift
+            else:
+                for x in range(w):
+                    for c in range(3):
+                        image[y, x, c] = ((base[c, y, x] + sums[x]) * scale) >> 32
 
     return (lookup, resolve) if hasattr(lookup, "py_func") else (None, None)
 
@@ -2586,16 +2603,19 @@ def _stripe_renderer(mask, background, supersample, *, sweep=False):
     # the same contiguous gray sums without expanding every sum to RGB.
     bg = np.empty((3, h, w), np.uint8)
     bg.transpose(1, 2, 0)[:] = np.clip(np.asarray(background, float), 0, 255)
-    # On repeated power-of-two grids, divide the rounded sums by a
-    # shift. Keep the wider and nonbinary cases on the NumPy path.
-    if sweep and area.bit_count() == 1 and dtype == np.uint16:
+    # The packed kernel needs only the visible sample count per subrow.
+    # A grid with 16-bit sums has at most 16 samples per subrow.
+    if sweep and dtype == np.uint16:
         _, resolve = _sweep_kernels()
         if resolve is not None:
-            runs = mask.reshape(h*k, w, k).sum(axis=2, dtype=np.uint8)
+            subrows = mask.reshape(h*k, w, k)
+            runs = subrows[:, :, 0].astype(np.uint8)
+            for i in range(1, k):
+                runs += subrows[:, :, i]
             covered = runs.reshape(h, k, w).sum(axis=1, dtype=dtype)
             base = (area - covered) * bg + area // 2
             size = int(covered.sum())
-            shift = area.bit_length() - 1
+            shift = area.bit_length() - 1 if area.bit_count() == 1 else None
 
             def packed(gray):
                 if gray.shape != (size,):
