@@ -236,7 +236,9 @@ A native plane contributes zero normal curvature to either model,
 checked on tangent spline joins against equivalent flat STEP patches.
 Between samples, a local quadratic fit suggests a probe only. Checked
 on analytic curvature peaks and third-row edits to reopened Carrera trims.
-The same fit separately probes visible stripe angles, checked on analytic
+A cubic between two flanking samples also suggests sites for asymmetric
+peaks. Checked on cubic graphs and curved STEP joins with edited poles.
+The same fits separately probe visible stripe angles, checked on analytic
 turns and against direct STEP derivatives at Carrera body scale.
 For rational joins also fit in chord distance, assuming a locally
 fractional linear parameter map. Checked on reweighted STEP joins.
@@ -3930,8 +3932,37 @@ def _rational_end_gap(end, other, a, b, u, v):
     return (other-end) * (crossing/(1+crossing))
 
 
+def _cubic_stripe_peak(a, b, left, lo, hi, right, limit, tried):
+    """Fraction of the middle gap at a predicted peak, or None."""
+    # Sites at -a, 0, 1, 1+b. The two local parabolas share a
+    # secant and differ only in the multiplier of z*(1-z).
+    m = hi-lo
+    u = ((lo-left)/a - m)/(1+a)
+    v = (m - (right-hi)/b)/(1+b)
+    if max(u, v) <= 4*(limit-max(lo, hi)):
+        return None
+    # Blend them linearly between the two outer sites to get the
+    # interpolating cubic lo + m*z + z*(1-z)*(h-c*z).
+    c = (u-v)/(1+a+b)
+    h = u-a*c
+    # Keep the quadratic probe. If the cubic also predicts a break
+    # there, no second measurement is needed in this gap.
+    if tried is not None and m*tried + tried*(1-tried)*(h-c*tried) > limit-lo:
+        return None
+    # Bernstein coefficients of its derivative. Require a bracketed
+    # maximum. Solve in z/(1-z) without subtracting similar roots.
+    d0, d1, d2 = m+h, m-c, m-h+c
+    if not d0 > 0 > d2:
+        return None
+    root = (d1*d1 - d0*d2)**.5
+    z = d0/(d0+root-d1) if d1 < 0 else (root+d1)/(root+d1-d2)
+    if m*z + z*(1-z)*(h-c*z) > limit-lo:
+        return z
+    return None
+
+
 def _interior_stripe_probes(t, values, span, limit=1., *, points=None):
-    """Vertices of local parabolas above a jump or angle limit, in edge order."""
+    """Predict interior peaks above a jump or angle limit."""
     resolution = np.finfo(float).eps * span
     widths = np.diff(t)
     if points is not None:
@@ -3948,7 +3979,8 @@ def _interior_stripe_probes(t, values, span, limit=1., *, points=None):
     # With nonnegative samples, the largest possible rise above a
     # sampled peak is on a flat step opposite a drop to zero. For
     # step widths h (flat) and k (drop), it is peak*h²/(4*k*(h+k)).
-    # Rule out the entire edge cheaply, even on a dense, noisy join.
+    # On its middle gap the cubic is a convex blend of the two
+    # flanking parabolas, so the same edge-wide bound applies.
     peak = values.max()
     if peak * widths.max() <= 4 * (limit - peak) * widths.min():
         return
@@ -3957,6 +3989,7 @@ def _interior_stripe_probes(t, values, span, limit=1., *, points=None):
     # to edge precision. Keep both measurements, but don't fit a
     # slope across that gap: it can amplify roundoff into a peak.
     change = np.diff(values)
+    tried = {}
     previous = None
     for i in np.flatnonzero((change[:-1] >= 0) & (change[1:] <= 0)) + 1:
         a, b, c = map(float, t[i-1:i+2])
@@ -3995,8 +4028,37 @@ def _interior_stripe_probes(t, values, span, limit=1., *, points=None):
         else:
             probe = b + offset*(c-a)
         if a < probe < c and probe != b and probe != previous:
+            if probe < b:
+                tried[i-1] = 1 + offset/x
+            else:
+                tried[i] = offset/y
             yield probe
             previous = probe
+
+    # A skewed peak can fall short in the parabola centred at the
+    # largest sample. Try the cubic only inside a gap with
+    # measurements on both flanks, never in either outer interval.
+    for i in np.flatnonzero((change[:-2] >= 0) & (change[2:] <= 0)) + 1:
+        p, lo, hi, q = map(float, t[i-1:i+3])
+        if min(lo-p, hi-lo, q-hi) <= resolution:
+            continue
+        before, width, after = map(float, widths[i-1:i+2])
+        if min(before, width, after) <= np.finfo(float).eps * (before+width+after):
+            continue
+        z = _cubic_stripe_peak(before/width, after/width, *map(float, values[i-1:i+3]),
+                               limit, tried.get(i))
+        if z is None:
+            continue
+        if points is not None:
+            # Infer the fractional linear map on the middle gap
+            # from each outer sample. Use the geometric mean so
+            # reversing the edge gives the reciprocal ratio.
+            left = (before/(before+width))*((hi-p)/(lo-p))
+            right = ((width+after)/after)*((q-hi)/(q-lo))
+            z = z/(z + (1-z)*(left*right)**.5)
+        probe = lo + (hi-lo)*z
+        if lo < probe < hi:
+            yield probe
 
 
 def _stripe_rechecks(S, jump, kink, points, ev, params):

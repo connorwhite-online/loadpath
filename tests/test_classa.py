@@ -656,6 +656,84 @@ def test_rational_interior_peak_follows_physical_chord_after_step():
                 np.testing.assert_array_equal(edge["pointJump"], [.5, 0., 0.])
 
 
+def test_asymmetric_stripe_break_after_step():
+    import tempfile
+    from loadpath import step
+
+    # J(X) = 23/27 + X²(1-X) peaks at 1 at X=2/3. Use degree five
+    # along the join so this is not a mode of the Bernstein basis.
+    x, y = np.meshgrid(np.linspace(0., 1., 6), [0., .5, 1.], indexing="ij")
+    i = np.arange(6)
+    profile = 23/27 + i*(i-1)/20 - i*(i-1)*(i-2)/60
+    for reverse in (False, True):
+        powers = i if reverse else i[::-1]
+        w = np.broadcast_to(8.**powers[:, None], x.shape)
+        z = np.zeros_like(x)
+        flat = SU.Surface(np.stack((x, y-1, z), -1), 5, 2, weights=w)
+        z[:, 2] = (profile[::-1] if reverse else profile)/2
+        bent = SU.Surface(np.stack((x, y, z), -1), 5, 2, weights=w)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "asymmetric.step")
+            SU.write_step(_shell([flat, bent]), path, full_precision=True)
+            shell = step.read_step(path)
+        for peak in (.999, 1.001):
+            rows, _ = C.edge_metrics(shell, size=peak*C.STRIPE_PITCH)
+            edge, = rows
+            assert edge["G0"] < 1e-9 and edge["G1"] < 1e-9
+            assert (edge["stripeJump"] > 1) == (peak > 1)
+            if peak > 1:
+                assert abs(edge["stripeJump"] - peak) < 1e-9
+                assert edge["pointJump"] == [.33 if reverse else .67, 0., 0.]
+
+
+def test_cubic_stripe_probe_stays_in_the_middle_gap():
+    # Unequal spacings, a shifted parameter and a non-unit angle limit.
+    x = np.array([.4, .6, .8, .95])
+    t = 5*x-2
+    levels = 2.002 * (23/27 + x*x*(1-x))
+    probes = C._interior_stripe_probes(t, levels, 5., limit=2.)
+    np.testing.assert_allclose(list(probes), [5*2/3-2], rtol=0, atol=1e-13)
+    # The outer two spans have only a one-sided stencil. A cubic
+    # through these samples overshoots there, outside the middle gap.
+    assert not list(C._interior_stripe_probes(t, np.array([.8, .8, 0., .8]), 5.))
+
+
+def test_asymmetric_stripe_peak_beyond_a_quadratic_probe():
+    # A parabola predicts a break at x=.523, where the actual jump is
+    # just .99981. The cubic peak in the same gap still needs a check.
+    def height(x, y):
+        return (1.0001 - (x-.54)**2*(1 + 1.5*(x-.54))) * y*y/2
+
+    flat = _graph(lambda x, y: 0., 0., 1., -1., 0.)
+    upper = _graph(height, 0., 1., 0., 1.)
+    rows, _ = C.edge_metrics(_shell([flat, upper]), samples=4, size=C.STRIPE_PITCH)
+    assert abs(rows[0]["stripeJump"] - 1.0001) < 1e-10
+    assert rows[0]["pointJump"] == [.54, 0., 0.]
+
+
+def test_cubic_stripe_prediction_needs_a_measured_break():
+    # At x=.2, .4, .6, .8 the quartic agrees with a cubic peaking
+    # at 1.001. At the proposed site the actual jump is below one.
+    from math import comb
+
+    def jump(x):
+        cubic = 1.001 - (x-.46)**2*(1 + 1.5*(x-.46))
+        return cubic - 2*(x-.2)*(x-.4)*(x-.6)*(x-.8)
+
+    t = np.linspace(0., 1., 5)
+    basis = np.array([comb(4, i)*t**i*(1-t)**(4-i) for i in range(5)]).T
+    x, y = np.meshgrid(1.2*t, [0., .5, 1.], indexing="ij")
+    z = np.zeros_like(x)
+    z[:, 2] = np.linalg.solve(basis, jump(1.2*t)/2)
+    upper = SU.Surface(np.stack((x, y, z), -1), 4, 2)
+    flat = _graph(lambda x, y: 0., 0., 1.2, -1., 0.)
+    rows, _ = C.edge_metrics(_shell([flat, upper]), samples=5, size=C.STRIPE_PITCH)
+    edge, = rows
+    assert len(edge["points"]) == 5 and edge["pointJump"] == [.46, 0., 0.]
+    assert abs(edge["stripeJump"] - jump(.46)) < 1e-10
+    assert edge["stripeJump"] < 1
+
+
 def test_chord_peak_uses_both_parameter_and_physical_spacing():
     # A quarter of the parameter span covers two fifths of the
     # straight edge. Its physical midpoint is at one third in t.
@@ -5225,6 +5303,10 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_predicted_end_crossing_needs_a_measured_break,
          test_confirm_a_stripe_peak_between_interior_samples,
          test_rational_interior_peak_follows_physical_chord_after_step,
+         test_asymmetric_stripe_break_after_step,
+         test_cubic_stripe_probe_stays_in_the_middle_gap,
+         test_asymmetric_stripe_peak_beyond_a_quadratic_probe,
+         test_cubic_stripe_prediction_needs_a_measured_break,
          test_chord_peak_uses_both_parameter_and_physical_spacing,
          test_interior_stripe_prediction_cannot_fail_a_flat_peak,
          test_native_plane_keeps_the_spline_end_check_after_step,

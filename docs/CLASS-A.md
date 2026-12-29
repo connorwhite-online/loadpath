@@ -362,6 +362,41 @@ joins and 108 clear breaks at 1.05° kept their decisions. At 36 sites
 both versions caught every turn above the limit. On the original
 networks all 24 joins retained A+ at six densities.
 
+### Asymmetric peaks between samples
+
+A three-point parabola can underestimate a skewed peak or predict a
+crossing at the wrong location. For four consecutive samples, blend
+the two overlapping parabolas linearly between the outer sites. This
+gives a cubic interpolant. Only use its middle interval, with rising
+and falling flanks and a derivative changing from positive to negative
+inside. If the cubic predicts a break at the existing quadratic probe,
+keep that probe alone. Otherwise also measure the cubic peak if it
+exceeds the limit. For a rational join, repeat in chord distance.
+Estimate the local fractional linear map from both outer sites and
+use the geometric mean of their ratios so reversing the join gives
+the reciprocal ratio.
+
+Against `8321d3b4`, the default check caught all 32 of the asymmetric
+Carrera breaks above, up from 28. On the same four curved cells,
+also interpolate a quartic profile
+`1 - ((U-c) (1+s (U-c)) / (1+|s|))²` at the six displacement sites.
+Use centres 1/4, 3/8, 5/8 and 3/4, skew ±1/2, weight ratios 1, 6,
+1/6, 12 and 1/12, and positive targets 0.9995 and 1.0005 stripes.
+Detection rose from 156 to 160 of 160. All 192 below-limit controls
+across both families passed. Independent OpenCascade derivatives
+at 8,192 other sites per reopened join confirmed each decision.
+All 380 earlier quadratic cases retained their grades.
+
+In a separate angle check, the two graphs have equal curvature
+along the join and a cubic difference across it. At four regular
+sites the checker caught 48 of 48 turns over one degree, up from
+28. At 12 sites it caught 48, up from 44. All 32 controls at
+0.999° passed. The curvature jump stayed below one stripe.
+
+These are sampled checks. A peak outside a bracket or poorly
+modelled by both fits can still escape. The extra measurements
+share the existing recheck pass and can cost time on safe joins.
+
 The first interior row also matters. On a clamped side the transverse
 derivative scales with the ratio of the interior and boundary weight
 sums. A fast increase in the interior sum can suppress the measured
