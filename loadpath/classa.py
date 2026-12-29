@@ -166,6 +166,8 @@ analytic STEP ridges, a single-span peak compressed near a corner and
 independent OpenCascade extrema on reparameterized sections.
 Rational rim overhangs are checked on bowed bilinear faces with known
 peak positions and reopened Carrera cells with varying transverse speed.
+Refitted trims that cross the knot range are checked on oscillating
+cubics and on opposing bowed rims after a second STEP transfer.
 Extended end spans are checked against direct polynomial evaluation and
 an independent homogeneous search on those cells after STEP transfer.
 Rim positions on unresolved overhangs are checked against exact extrema
@@ -2380,7 +2382,13 @@ def _crop_rectangles(face, bounds, *, include_hulls=False):
         a, b = a[n:], b[n:]
     lo, hi = np.reshape(bounds, (2, 2)).T
     if np.any(a < lo) or np.any(b > hi):
-        if not (extended or include_hulls) or np.any(lo-a > _UV_TOL) or np.any(b-hi > _UV_TOL):
+        if not (extended or include_hulls):
+            return None
+        # UVBounds can miss an excursion between the endpoints of a
+        # refitted spline. Only the rational overhang check can bound
+        # that excursion in space. Keep the endpoint and affine guards.
+        check = segments[:n] if include_hulls and not extended else segments
+        if np.any(lo-check > _UV_TOL) or np.any(check-hi > _UV_TOL):
             return None
         lo, hi = np.minimum(lo, a.min(axis=0)), np.maximum(hi, b.max(axis=0))
         bounds = lo[0], hi[0], lo[1], hi[1]
@@ -2674,6 +2682,7 @@ def _rational_overhang(face, e, bounds, tol, extract, crop_box):
         return None
     inner, outer = boxes
     rows, ends = [], []
+    wide = False
     for i, basis in ((0, e._Bu), (2, e._Bv)):
         t, p = basis.t, basis.k
         lo, hi = max(inner[i], t[p]), min(inner[i+1], t[-p-1])
@@ -2683,7 +2692,11 @@ def _rational_overhang(face, e, bounds, tol, extract, crop_box):
             return None
         left, right = lo - outer[i], outer[i+1] - hi
         if max(left, right) > _UV_TOL:
-            return None
+            # A refit can cross a support boundary and come back.
+            # Do not extend this check to wide cuts inside the support.
+            if outer[i] >= t[p] and outer[i+1] <= t[-p-1]:
+                return None
+            wide = True
         ends.append((lo, hi, min(hi, t[p+1])-lo, hi-max(lo, t[-p-2])))
         row = extract(basis, rational=True, interval=(lo, hi))
         if row is None:
@@ -2722,7 +2735,7 @@ def _rational_overhang(face, e, bounds, tol, extract, crop_box):
     if result is _KERNEL_RECTANGLE:
         return None
     best = result[0]
-    if budget > 0:
+    if budget > 0 and not wide:
         return best, e.origin, True
     # The tail test guarantees a positive denominator on the rim. A
     # bowed pcurve need not reach its control polygon. Use its refined
@@ -2732,6 +2745,16 @@ def _rational_overhang(face, e, bounds, tol, extract, crop_box):
     if tight is not None and all(outer[i] <= tight[i] <= lo and hi <= tight[i+1] <= outer[i+1]
                                  for i, (lo, hi, _, _) in zip((0, 2), ends)):
         outer = tight
+    elif wide:
+        return None
+    excursion = False
+    if wide:
+        # Beyond classifier roundoff require a refined enclosure and
+        # a curved trim. A control pole alone cannot establish a bow.
+        if outline is None or not outline[2]:
+            return None
+        excursion = max(e.umin-outer[0], outer[1]-e.umax,
+                        e.vmin-outer[2], outer[3]-e.vmax) > _UV_TOL
     strips = extensions(outer)
     gaps = tol + np.tile(padding, 2)
     # Split the span-pair axis back into U and V. Only these local
@@ -2745,11 +2768,12 @@ def _rational_overhang(face, e, bounds, tol, extract, crop_box):
         if np.linalg.norm(gaps[:3] + gaps[3:]) <= tol:
             return best, e.origin, True
         if outline is not None:
-            # On a closed loop of straight UV segments the rim samples
-            # are attained without estimating a bow or bridging a gap.
-            # Charge any numerical overshoot against the same budget.
+            # A closed loop needs no gap estimate. For a curved rim
+            # keep the kernel check within classifier roundoff. For a
+            # distinct excursion, charge the full remaining uncertainty
+            # including any numerical overshoot before using the rim.
             starts, stops, polygons = outline
-            if not polygons and starts == stops[-1:] + stops[:-1]:
+            if (not polygons or excursion) and starts == stops[-1:] + stops[:-1]:
                 remaining = np.abs(gaps - (rim - best))
                 if np.linalg.norm(remaining[:3] + remaining[3:]) <= tol:
                     return rim, e.origin, True

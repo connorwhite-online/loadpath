@@ -2097,6 +2097,49 @@ def test_rational_overhang_recovers_a_peak_beyond_the_last_knot():
     assert abs(C._panel_size(shell, crop_box=clipped) - expected) < tol
 
 
+def test_rational_overhang_bounds_an_oscillating_rim():
+    from OCP.Precision import Precision
+    from loadpath import step
+
+    # U(t) = 3*h*t*(1-t)*(1-2*t) on the left. Both endpoints and the
+    # midpoint lie at zero, but the curve reaches -h/sqrt(12).
+    h, tol = 2.**-24, Precision.Confusion_s()
+    p, q, r, s = (0., 0.), (1., 0.), (1., 1.), (0., 1.)
+    sides = ([p, q], [q, r], [r, s], [s, (h, 2/3), (-h, 1/3), p])
+    x, y = np.mgrid[0:1:2j, 0:1:2j]
+    patch = SU.Surface(np.stack((1000*x, y, 0*x), -1), 1, 1, weights=2.**x)
+    d = h/np.sqrt(12.)
+    reach = 2000*d/(1-d)  # X = 2000*U/(1+U)
+    expected = np.linalg.norm(np.array([1000+reach, 1., 0.])+2*tol)
+
+    for sheet in (patch, patch.insert_knots(u=[.25, .75])):
+        face = _bezier_crop(sheet.geom, sides)
+        assert step.shape_valid(face)
+        size = C._panel_size(face)
+        assert size is not None and abs(size - expected) < tol
+        assert C.part_size(C._CombFace(face)) == size
+
+    # On a tilted sheet the rim attains min X away from min Y.
+    # A box clipped at U = 0 must recover the reach in X alone.
+    tilted = SU.Surface(np.stack((1000*x, y, 1000*x+y), -1), 1, 1, weights=2.**x)
+    face = _bezier_crop(tilted.geom, sides)
+    assert step.shape_valid(face)
+
+    def clipped(f):
+        return -np.ones(3)*tol, np.array([1000., 1., 1001.])+tol
+
+    expected = np.linalg.norm(np.array([1000+reach, 1., 1001.])+2*tol)
+    assert C._panel_size(face) is None
+    assert abs(C._panel_size(face, crop_box=clipped) - expected) < tol
+
+    # Crossing a knot or losing the positive denominator bound must
+    # still defer the entire face to the kernel.
+    for knot in (h/2, 2*h):
+        face = _bezier_crop(patch.insert_knots(u=[knot]).geom, sides)
+        assert step.shape_valid(face)
+        assert C._panel_extrema(face, tol, crop_box=C._DEFER_CROP) is None
+
+
 def test_rational_overhang_excludes_an_unattained_outer_corner():
     from OCP.Precision import Precision
 
@@ -4097,6 +4140,7 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_rational_overhang_extends_only_the_terminal_polynomials,
          test_rational_overhang_bounds_each_side_separately,
          test_rational_overhang_recovers_a_peak_beyond_the_last_knot,
+         test_rational_overhang_bounds_an_oscillating_rim,
          test_rational_overhang_excludes_an_unattained_outer_corner,
          test_rational_overhang_bounds_an_edge_peak_between_corners,
          test_rational_overhang_retains_the_saddle_corner,

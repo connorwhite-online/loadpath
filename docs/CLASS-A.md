@@ -5200,6 +5200,35 @@ over 24 alternating warm pairs. An isolated 32-pair repeat measured
 165 to 193 ms, with a paired change of +5.6% and an interval spanning
 zero. The five original networks retained their grades and zebras.
 
+**Refitted rims outside the knots.** A STEP spline can leave the
+support and return between endpoints even when the reported UV bounds
+match the knots. For a nearly full rational face, keep the endpoint
+and gap checks but include the whole spline hull in the denominator
+test. A wider strip must cross a support boundary on that axis. Require
+the inner rectangle to retain both end spans and the refined rim box
+to enclose it. On a closed loop with a measured excursion beyond UV
+tolerance, skip the kernel only if the remaining width uncertainties
+fit the diagonal budget. Otherwise keep the constrained estimate.
+
+Against `ba42abb9`, repeat the ten rear transfers above. Across all
+four windows also transfer straight rims, one or two quadratic bows
+and the paired cubic bows, at ratios 16 across and 2 along. Use both
+axes, both fast ends and both knot choices, counting the six shared
+rear cases once. Search the reopened surfaces and trims independently
+of the sizing code. On the 122 additional cases, direct composition
+with the original charts agreed within 1.62e−11 mm. Transfer itself
+moved some extrema by up to 1.96e−6 mm.
+
+Across 132 faces, diagonal errors above 1e−7 mm fell from 16 to zero
+and boxes with any side above tolerance from 19 to one. The largest
+diagonal error fell from 6.55e−7 to 5.06e−8 mm. A rear maximum Y
+still missed by 1.37e−7 mm. Of 26 previously unconstrained cases, six
+skipped the kernel and 20 kept a bounded estimate. Median paired CPU
+time for sizing the four affected rear cases rose 24% over 24 warm
+pairs. For the other 22 it fell 26% over 16 pairs. A repeat measured
++18% and −16% respectively. Grading the five original networks showed
+no clear timing change. Their grades and zebra images matched.
+
 **Spline rows on rational trims.** Clamping a cut for the inward
 derivative and extracting Bernstein coefficients for the box both
 use short de Boor recurrences. With JIT, clamping overwrites rows
