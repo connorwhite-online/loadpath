@@ -130,6 +130,30 @@ one-stripe limit with or without a midpoint knot. All four smooth and
 16 sub-limit controls still pass. At 36 uniform samples the original
 check already caught these breaks.
 
+On a polynomial Bézier patch of degree two through four in both
+directions, check for a rapid drop in bending along a boundary.
+Write the boundary as `v = 0` with `u` increasing from the corner.
+The second differences across the first three rows are the Bernstein
+coefficients of `D = S_vv` up to a common factor. Call the first two
+coefficients `d` and `e`. With degree `p` along the join, the inward
+derivative at the corner is `p (e − d)` in the same units. If
+`d · (d + p (e − d)) < 0`, the tangent line to `|D|` reaches zero
+before the far end. Add the same Chebyshev inset at that end of
+the retained trace. Test both directions independently. This only
+selects samples. The grade still uses the actual normal curvature
+and can miss peaks, including breaks just above one stripe.
+
+Interpolate one cell from each of the six Carrera STEP windows at
+degrees two, three and four. Split at mid-V and offset a third-row
+end pole in either normal direction at either end. After STEP readback
+the default check caught 72 of 72 injected breaks, up from zero.
+The jump rose from 0.828–0.976 to 1.102–1.127 stripes, compared with
+1.140–1.145 from 8,192 independent OpenCascade samples plus both
+ends per join. All 18 smooth and 72 sub-limit controls kept their
+grades. Inserting a midpoint knot or using 36 regular samples already
+caught all 72 breaks. These are inspection fixtures, separate from
+the 24 joins on the original windows.
+
 On a rational spline, the weights can compress the same physical
 break into a much shorter parameter interval. For a straight,
 affinely parameterized UV trace along a constant-u or constant-v

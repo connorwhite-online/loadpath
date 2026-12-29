@@ -219,6 +219,10 @@ and the ends of split or high-degree joins. Checked on a STEP curvature
 jump between well-sampled spans, a smooth quintic tangent peak, end
 breaks before and after knot insertion, edited Carrera joins and nonlinear
 pcurves, including a C4 bump hidden inside one continuity interval.
+On lower-degree polynomial Bézier boundaries, a rapid drop in the
+transverse second derivative also suggests an end probe. Checked on
+quadratic through quartic graphs and against STEP derivatives on
+interpolants of Carrera cells with third-row edits.
 Near-knot curvature peaks are checked on a widening strip and against
 direct STEP derivatives on Carrera joins with varying transverse speed.
 Polynomial end probes assume affine transverse speed to suggest sites,
@@ -1758,6 +1762,22 @@ def _shared_rows(t, degree):
     return np.flatnonzero(interior[degree-1:] == interior[:1-degree]) + degree
 
 
+def _bend_probes(rows, a, b):
+    """Probe a rapidly decaying transverse second derivative at a Bézier end."""
+    # Up to a common factor, these are the Bernstein coefficients of
+    # D = S_vv along v = 0. A third-row end edit contributes (1-u)^p
+    # or u^p without touching the boundary or its tangent plane.
+    p, q = rows.shape[0]-1, rows.shape[1]-1
+    bend = (rows[:, 2] - rows[:, 1]) - (rows[:, 1] - rows[:, 0])
+    for d, neighbour, start, stop in ((bend[0], bend[1], a, b), (bend[-1], bend[-2], b, a)):
+        # The inward derivative is p (neighbour - d). If the tangent
+        # to |D| reaches zero inside the span, use the same inset as
+        # on a split join. Only the measured geometry sets the grade.
+        if d @ (d + p*(neighbour - d)) < 0:
+            sites, root = _span_rule(max(p, q))
+            yield start + (stop - start) * (root / (sites + 1))
+
+
 def _side_probes(edge, face, ev, bounds, weight_modes):
     """Probe compressed ends and interior peaks on affine isoparametric joins."""
     from OCP.BRep import BRep_Tool
@@ -1833,7 +1853,13 @@ def _side_probes(edge, face, ev, bounds, weight_modes):
             blend = basis
         rows = rows[:, idx]
     else:
-        rows = (rows if start[cross] == 0 else rows[:, ::-1])[:, :2]
+        if start[cross] != 0:
+            rows = rows[:, ::-1]
+        # Split and high-degree joins already get both end probes.
+        if (not ev.rational and len(bounds) == 2 and max(degrees) < max(_PANEL_DEGREES)
+                and rows.shape[:2] == (degree+1, degrees[cross]+1)):
+            yield from _bend_probes(rows[::-1] if backward else rows, *bounds)
+        rows = rows[:, :2]
     a, b = bounds[0], bounds[-1]
     if not ev.rational:
         # Trimming changes the edge interval but leaves the polynomial

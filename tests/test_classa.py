@@ -512,6 +512,24 @@ def test_single_span_quintic_break_survives_knot_insertion():
             np.testing.assert_allclose(row["points"][:, 0], np.arange(1, 13)/13)
 
 
+def test_low_degree_single_span_end_curvature():
+    # With x measured from the edited end the jump .2 (1-x)^p is below
+    # one stripe at x = 1/13, even for p = 2. Knot insertion is exact.
+    flat = SU.Surface([[[x, y, 0.] for y in (-1., 0.)] for x in (0., 1.)], 1, 1)
+    for p, end in [(2, 0), (3, -1), (4, 0)]:
+        x, y = np.meshgrid(np.linspace(0., 1., p+1), [0., .5, 1.], indexing="ij")
+        z = np.zeros_like(x)
+        z[end, 2] = .1
+        bent = SU.Surface(np.stack((x, y, z), axis=-1), p, 2)
+        n = p + 1 + p % 2
+        inset = (1 + np.polynomial.chebyshev.chebpts1(n)[0]) / (2*(n+1))
+        for patch, span in [(bent, 1.), (bent.insert_knots(u=[.5]), .5)]:
+            report = C.check(_shell([flat, patch]), detail=True, faces=False)
+            edge, = report["edges"]
+            assert edge["G1"] < 1e-10 and abs(edge["G2"] - .2*(1-inset*span)**p) < 1e-10
+            assert edge["stripeJump"] > 1 and report["counts"]["fail"]["kink"] == 1
+
+
 def test_rational_speed_cannot_hide_a_terminal_curvature_break():
     import tempfile
     from loadpath import step
@@ -4765,6 +4783,7 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_single_sample_near_a_knot_misses_the_tangent_peak,
          test_curvature_break_at_either_end_of_a_split_join,
          test_single_span_quintic_break_survives_knot_insertion,
+         test_low_degree_single_span_end_curvature,
          test_rational_speed_cannot_hide_a_terminal_curvature_break,
          test_rational_speed_can_hide_an_interior_curvature_break,
          test_turning_weight_probes_match_scalar_spline_on_clipped_pieces,
