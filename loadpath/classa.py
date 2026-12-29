@@ -227,7 +227,8 @@ including partial STEP edges and interior isoparametric cuts.
 Piecewise speed estimates are checked on opposing ramps across
 degree-fold knots and direct STEP derivatives on split Carrera cells.
 Interior speed minima assume a single dip per piece and are checked
-on sheared quadratic graphs and reparameterized Carrera STEP joins.
+on sheared polynomial and rational graphs and against independent STEP
+derivatives on reparameterized Carrera joins.
 Weight-aware probes are checked on full and trimmed rational STEP joins
 with known end and interior peaks. Tests cover curvature peaks shifted
 by transverse speed on uniform and varying boundaries and opposing weight
@@ -1634,15 +1635,20 @@ def _polynomial_speed_probe(poles, degree, a, b, cut=None):
 
 
 def _speed_minimum(t, degree, poles, cut):
-    """Probe a dip in transverse speed on one clamped polynomial piece."""
+    """Probe a dip in transverse speed on one clamped spline piece."""
     from scipy.optimize import brentq
 
-    if cut is None:
+    rational = poles.shape[-1] == 4
+    if rational and cut is None:
+        # The quotient derivative annihilates the boundary row. Keep
+        # just the neighbour so a much smaller weight survives.
+        trace, inward = poles[:, 0], poles[:, 1]
+    elif cut is None:
         trace = poles[:, 0] - poles[0, 0]
         inward = poles[:, 1] - poles[:, 0]
     else:
         basis, slope = cut
-        trace = basis @ (poles - poles[0, 0])
+        trace = basis @ (poles if rational else poles - poles[0, 0])
         inward = slope @ (poles - poles[:, :1])
     work = np.empty((3, degree+1))
 
@@ -1651,8 +1657,20 @@ def _speed_minimum(t, degree, poles, cut):
         # V is perpendicular to T, so k' drops out of (|V|²)' / 2.
         first = _span_derivatives(t, degree, u, work)
         active = slice(first, first+degree+1)
-        T, dT = work[1:] @ trace[active]
-        D, dD = work[:2] @ inward[active]
+        if rational:
+            # Differentiate the quotient at the trace, including the
+            # weight terms in both the second and mixed derivatives.
+            P, U, UU = work @ trace[active]
+            H, dH = work[:2] @ inward[active]
+            w = P[3]
+            point = P[:3] / w
+            T = (U[:3] - point*U[3]) / w
+            dT = (UU[:3] - point*UU[3] - 2*T*U[3]) / w
+            D = (H[:3] - point*H[3]) / w
+            dD = (dH[:3] - point*dH[3] - T*H[3] - D*U[3]) / w
+        else:
+            T, dT = work[1:] @ trace[active]
+            D, dD = work[:2] @ inward[active]
         tt = T @ T
         if not tt:
             return 0., 0.
@@ -1722,6 +1740,15 @@ def _side_probes(edge, face, ev, bounds, weight_modes):
         return ends
 
     first, last = c.Value(bounds[0]).Coord(), c.Value(bounds[-1]).Coord()
+    if isinstance(c, Geom2d_BSplineCurve):
+        # Evaluating a two-pole line at a STEP trim can round a
+        # constant coordinate by one ulp. Keep the varying coordinate
+        # from the actual edge interval, which may end inside the line.
+        p0, p1 = c.Pole(1).Coord(), c.Pole(2).Coord()
+        first, last = list(first), list(last)
+        for i in (0, 1):
+            if p0[i] == p1[i]:
+                first[i] = last[i] = p0[i]
     start, end = clamped_ends(first), clamped_ends(last)
     fixed = [i for i in (0, 1) if first[i] == last[i]]
     if not fixed:
@@ -1747,20 +1774,19 @@ def _side_probes(edge, face, ev, bounds, weight_modes):
             return
         rev = BRepTools.OriEdgeInFace_s(edge, face) == TopAbs_REVERSED
         decreasing = backward ^ (axis == 1) ^ rev
+        idx, basis, slope = _trim_basis(knots_cross, degrees[cross], x, decreasing,
+                                        with_slope=True)
+        cut = basis[0], slope
         if ev.rational:
-            idx, blend = _trim_basis(knots_cross, degrees[cross], x, decreasing)
-        else:
-            idx, basis, slope = _trim_basis(knots_cross, degrees[cross], x, decreasing,
-                                            with_slope=True)
-            cut = basis[0], slope
+            blend = basis
         rows = rows[:, idx]
     else:
         rows = (rows if start[cross] == 0 else rows[:, ::-1])[:, :2]
+    a, b = bounds[0], bounds[-1]
     if not ev.rational:
         # Trimming changes the edge interval but leaves the polynomial
         # and its peak in the original knot coordinates. Map only peaks
         # on the retained trace, including when the edge runs backwards.
-        a, b = bounds[0], bounds[-1]
         if {start[axis], end[axis]} == {0, -1}:
             yield from _polynomial_speed_probe(rows[::-1] if backward else rows, degree, a, b, cut)
         else:
@@ -1768,11 +1794,12 @@ def _side_probes(edge, face, ev, bounds, weight_modes):
                 fraction = (u-first[axis]) / (last[axis]-first[axis])
                 if 0 < fraction < 1:
                     yield a + (b-a)*fraction
+    cuts = _shared_rows(t, degree)
+    if degree >= 2 and degrees[cross] >= 2:
         # Opposing speed changes can cancel at the two ends. A p-fold
         # knot clamps each piece, so its adjacent rows give the two
         # one-sided tangents. Keep whole-piece coordinates even when
         # a trim excludes the knot itself.
-        cuts = _shared_rows(t, degree)
         lo, hi = sorted((first[axis], last[axis]))
         i = 0
         for j in (*cuts, len(rows)-1):
@@ -1780,13 +1807,14 @@ def _side_probes(edge, face, ev, bounds, weight_modes):
             if left < hi and lo < right:
                 piece = rows[i:j+1]
                 sites = list(_speed_minimum(t[i:j+degree+2], degree, piece, cut))
-                if len(cuts):
+                if len(cuts) and not ev.rational:
                     sites.extend(_polynomial_speed_probe(piece, degree, left, right, cut))
                 for u in sites:
                     if lo < u < hi:
                         fraction = (u-first[axis]) / (last[axis]-first[axis])
                         yield a + (b-a)*fraction
             i = j
+    if not ev.rational:
         return
     w = rows[:, :, 3]
     sites, root = _span_rule(max(ev.p, ev.q))
@@ -1880,7 +1908,6 @@ def _side_probes(edge, face, ev, bounds, weight_modes):
     # cancel over the whole edge. Ignore lower multiplicities so ordinary
     # knot insertion inside a piece preserves these probes.
     interior = t[degree+1:-degree-1]
-    cuts = _shared_rows(t, degree)
     if len(cuts):
         lo, hi = sorted((first[axis], last[axis]))
         cuts = cuts[(lo < interior[cuts-1]) & (interior[cuts-1] < hi)]

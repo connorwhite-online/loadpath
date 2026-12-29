@@ -931,6 +931,56 @@ def test_interior_polynomial_speed_minimum_after_step():
                 assert edge["pointJump"] == [peak, 0., 0.]
 
 
+def test_interior_rational_speed_minimum_after_step():
+    import tempfile
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace
+    from loadpath import step
+
+    # At t=0 the transverse speed after removing shear is H/W.
+    # Curvature is 2*A*W/H², so its maximum is near the speed minimum.
+    c, m = 13/32, 1/64
+    A = .086*m*m
+    slow = c + .5*m/(1 + np.sqrt(1 + .25*m))
+    peak = c + .5*m/(2 + np.sqrt(4 + .75*m))
+
+    def curvature(x):
+        return 2*A*(1 + .5*(x-c))/(m + (x-c)**2)**2
+
+    u, v = np.mgrid[0:1:4j, 0:1:3j]
+    flat = SU.Surface(np.stack((u, v-1, np.zeros_like(u)), -1), 3, 2)
+    # Cubic Bernstein coefficients of u², H=m+(u-c)² and W=1+.5*(u-c).
+    uu = u*(3*u-1)/2
+    H, W = m+c*c-2*c*u+uu, 1+.5*(u-c)
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, "rational-dip.step")
+        for cut, lo, hi in ((.5, .074, .861), (.5, .625, .861), (0., 0., 1.)):
+            # With x=u-t/2 and weight W+t/2, keep t >= 0. Reverse
+            # the trace so the constant cut can round by an ulp in STEP.
+            t = (v-cut)/(1-cut)
+            tt = np.array([1., -1., 1.] if cut else [0., 0., 1.])
+            weight = W + .5*t
+            x = u + .5*(uu-c*u) + .5*u*t - .5*(W*t + .5*tt)
+            y = H*t + (W+.5-H)*tt
+            net = np.stack((x, y, A*np.broadcast_to(tt, u.shape)), -1)
+            bent = SU.Surface(net/weight[:, :, None], 3, 2, weights=weight)
+            if not cut:
+                bent = bent.insert_knots(u=[.25, .75])
+            bent.geom.UReverse()
+            bent.geom.VReverse()
+            bent.geom.ExchangeUV()
+            faces = [BRepBuilderAPI_MakeFace(flat.geom, lo, hi, 0., 1., 1e-7).Face(),
+                     BRepBuilderAPI_MakeFace(bent.geom, 0., 1.-cut, 1.-hi, 1.-lo, 1e-7).Face()]
+            SU.write_step(_shell(faces), path, full_precision=True)
+            report = C.check(step.read_step(path), target="A", detail=True)
+            edge, = report["edges"]
+            assert report["counts"]["singularFaces"] == 0
+            assert edge["G1"] < 1e-10
+            assert report["pass"] == (lo > slow)
+            if lo < slow:
+                assert curvature(slow)-1e-10 <= edge["G2"] <= curvature(peak)+1e-10
+                assert edge["pointJump"] == [.41, 0., 0.]
+
+
 def test_transverse_weights_use_distinct_roots_for_the_same_spline():
     # For W=1+15u the maxima of u(1-u)/W and u(1-u)/W² differ.
     t = np.r_[0., 0., 0., 1., 1., 1.]
@@ -4493,6 +4543,7 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_trimmed_polynomial_join_keeps_only_the_retained_speed_peak,
          test_piecewise_polynomial_speed_at_a_double_knot_after_step,
          test_interior_polynomial_speed_minimum_after_step,
+         test_interior_rational_speed_minimum_after_step,
          test_transverse_weights_use_distinct_roots_for_the_same_spline,
          test_transverse_weights_keep_boundary_probes_and_distinguish_both_rows,
          test_transverse_weights_shift_the_peak_on_a_geometric_boundary,

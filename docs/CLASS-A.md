@@ -557,6 +557,37 @@ kept identical samples. Against `b4562109`, median grading CPU time
 over 24 warm rounds rose from 883 to 919 ms for 24 positive full-edge
 edits at a speed ratio of 128 without extra knots.
 
+**Interior dips on rational joins.** Weight peaks alone can miss a
+change in transverse speed. Apply the same speed test after taking
+the quotient derivatives of the homogeneous trace and inward row.
+At an interior cut use the inward derivative from the retained side.
+For a linear two-pole STEP trim, identical pole coordinates establish
+the fixed parameter even if evaluating one end rounds it by an ulp.
+Keep all existing probes. A speed minimum need not coincide with the
+curvature maximum, so this remains a sampling test.
+
+On 1,404 reopened rational graphs with transverse speed `H/W` and
+curvature `2 A W/H²`, detection rose from 172 to 432 of 432 breaks.
+All 972 controls passed A. The worst retained stripe jump error
+against the analytic extrema fell from 0.39621 to 0.000512 or less.
+
+On the 1,440 Carrera pairs above, reparameterize the edited side
+across the join by `v → rv/(1−v+rv)` with r = 2 or 1/2. This keeps
+the geometry while making the surface rational. Detection rose from
+312 to 384 of 384 breaks. All 1,056 controls passed A. Three unedited
+controls dropped from A+ to A, matching their polynomial grades.
+Independent 60-digit calculations on the reopened poles confirmed
+comb angles of 1.28° to 1.59° at the added sites. Each stress pair
+had one low-speed face flag and one graded join. The original 24
+Carrera joins kept identical A+ reports.
+
+The 480 trims excluding the dip kept identical samples. On the other
+960 pairs the worst stripe jump discrepancy against 8,192 OpenCascade
+samples and both endpoints fell from 0.306 to 0.00000581 stripes.
+Against `053a21d5`, grading 24 positive full-edge edits at a speed
+ratio of 128 without extra knots cost 276 ms before and 307 ms after
+at the median over 24 alternating warm rounds after STEP import.
+
 When both faces are splines, also apply the rule to the intervals
 formed by the **combined** knot crossings, using the largest degree
 across both faces. Work in the shared edge parameter, since UV
