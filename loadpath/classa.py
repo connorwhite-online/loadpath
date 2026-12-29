@@ -179,6 +179,8 @@ Projecting kernel bounds onto the inner and outer crop enclosures
 is checked on sloping rational planes and reopened Carrera trims.
 Narrow fallback intervals are checked against analytic corner and
 rim extrema on tilted planes and the imported Carrera edge curves.
+Pruning enclosed crop estimates is checked against eager evaluation
+on translated shells and sewn strips from the reopened Carrera panels.
 Stripe directions from packed shape operators are checked against
 matrix products, a signed-zero limit and the reopened Carrera joins.
 A closed face's seam is checked on both pcurves, tested on a clamped
@@ -265,6 +267,7 @@ visibility boundaries and individual directions on reopened Carrera joins.
 from __future__ import annotations
 
 import time
+from dataclasses import dataclass
 from functools import cache, cached_property
 
 import numpy as np
@@ -2357,14 +2360,23 @@ def _crop_corner_gaps(e, bounds, nets, best, gaps, rim):
             gaps[axis] = min(gaps[axis], max(0., cap))
 
 
-def _crop_kernel_bounds(face, e, lower, upper, tol, box):
-    """Project OCCT's six estimates onto the intervals that survived the cut."""
-    shape = face.face if isinstance(face, _CombFace) else face
-    lo, hi = box(shape)
-    # Undo AddOptimal's padding in the face's local frame. _panel_size
-    # restores it once, after taking maxima over neighbouring faces.
-    estimate = np.concatenate((e.origin-lo, hi-e.origin)) - tol
-    return np.clip(estimate, lower, upper), e.origin, True
+@dataclass
+class _CropBounds:
+    """Intervals for a kernel estimate, in the face's local frame."""
+    face: object
+    origin: np.ndarray
+    lower: np.ndarray
+    upper: np.ndarray
+
+    def estimate(self, tol, box):
+        lo, hi = box(self.face)
+        # Undo AddOptimal's padding here. _panel_size restores it once,
+        # after taking maxima over neighbouring faces.
+        values = np.concatenate((self.origin-lo, hi-self.origin)) - tol
+        return np.clip(values, self.lower, self.upper)
+
+
+_DEFER_CROP = object()
 
 
 def _rational_crop(face, e, bounds, rectangle, tol, extract, crop_box):
@@ -2437,7 +2449,11 @@ def _rational_crop(face, e, bounds, rectangle, tol, extract, crop_box):
                 return best, e.origin, True
             if crop_box is None:
                 return None
-            return _crop_kernel_bounds(face, e, best, best+gaps, tol, crop_box)
+            shape = face.face if isinstance(face, _CombFace) else face
+            crop = _CropBounds(shape, e.origin, best, best+gaps)
+            if crop_box is _DEFER_CROP:
+                return crop
+            return crop.estimate(tol, crop_box), e.origin, True
         # Within classifier roundoff keep the conservative inset test.
         if not wide and uncertainty > budget:
             best, _, _ = _crop_rim(face, e, best)
@@ -2452,7 +2468,8 @@ def _panel_extrema(face, tol, panel=None, extract=_bezier_spans, *, crop_box=Non
     could still change the box. A narrow knot span gets the same guarantee
     as a wide one, without a fine UV grid. A whole rectangle can use
     its own kernel box without discarding another face's resolved peak.
-    Supply crop_box to also allow kernel estimates on unresolved crops.
+    Supply crop_box to also allow kernel estimates on unresolved crops,
+    or _DEFER_CROP to return their intervals for shell sizing.
     """
     from OCP.BRep import BRep_Tool
     from OCP.BRepTools import BRepTools
@@ -2555,6 +2572,25 @@ def _panel_extrema(face, tol, panel=None, extract=_bezier_spans, *, crop_box=Non
     return _KERNEL_RECTANGLE if rectangle else None
 
 
+def _include_crops(crops, reference, best, tol, box):
+    """Ask OCCT only about cuts that can still extend the shell box."""
+    delta = np.array([crop.origin - reference for crop in crops])
+    offsets = np.concatenate((-delta, delta), axis=1)
+    reach = np.array([crop.upper for crop in crops]) + offsets
+    # As in booleans.box, visit the furthest candidate first on each
+    # side. One kernel evaluation settles all six sides of that face.
+    pending = np.ones(len(crops), bool)
+    for side in range(6):
+        for i in np.argsort(-reach[:, side]):
+            if reach[i, side] <= best[side]:
+                break
+            if pending[i]:
+                bounds = crops[i].estimate(tol, box)
+                best = np.maximum(best, bounds + offsets[i])
+                pending[i] = False
+    return best
+
+
 def _panel_size(shape, panels=(), *, crop_box=None):
     """Bound spline panels and their neighbours, or defer to OCCT."""
     from OCP.Precision import Precision
@@ -2590,6 +2626,8 @@ def _panel_size(shape, panels=(), *, crop_box=None):
     tol = Precision.Confusion_s()
     best = None
     other = []
+    crops = []
+    kernel = _DEFER_CROP if shell and crop_box is not None else crop_box
     trimmed = unsupported = False
     faces = children(shape) if shell else [shape]
     for i, f in enumerate(faces):
@@ -2598,10 +2636,17 @@ def _panel_size(shape, panels=(), *, crop_box=None):
         # Topology indexes distinct faces, while the shell iterator
         # visits every use. Require the same placement and orientation.
         panel = panels[i] if i < len(panels) and panels[i].face.IsEqual(f) else None
-        local = _panel_extrema(TopoDS.Face(f), tol, panel, extract, crop_box=crop_box)
+        local = _panel_extrema(TopoDS.Face(f), tol, panel, extract, crop_box=kernel)
         if local is None or local is _KERNEL_RECTANGLE:
             unsupported |= local is None
             other.append(f)
+            continue
+        if isinstance(local, _CropBounds):
+            # Keep the same reference even if the first face is deferred.
+            if best is None:
+                best, reference = np.full(6, -np.inf), local.origin
+            trimmed = True
+            crops.append(local)
             continue
         bounds, origin, cut = local
         trimmed |= cut
@@ -2629,6 +2674,8 @@ def _panel_size(shape, panels=(), *, crop_box=None):
                 builder.Add(group, f)
         lo, hi = box(group)
         best = np.maximum(best, np.concatenate((reference-lo, hi-reference)) - tol)
+    if crops:
+        best = _include_crops(crops, reference, best, tol, crop_box)
     # Match AddOptimal's expansion by the kernel confusion on both sides.
     return float(np.linalg.norm(best[:3] + best[3:] + 2 * tol))
 

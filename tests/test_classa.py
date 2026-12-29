@@ -1968,6 +1968,59 @@ def test_rational_crop_keeps_kernel_padding_local_in_a_shell():
         assert kernel.call_count == 1 and abs(size - expected) < tol
 
 
+def test_rational_crop_skips_enclosed_kernel_boxes_in_a_shell():
+    from unittest.mock import patch
+    from OCP.BRep import BRep_Builder
+    from OCP.Precision import Precision
+    from OCP.TopoDS import TopoDS_Shell
+    from loadpath import booleans
+
+    # Four strips of Z = X/2 + Y in different local frames. Every
+    # narrow cut needs OCCT alone, but the end strips set all six
+    # limits together. The middle two can at most tie the Y limits.
+    tol = Precision.Confusion_s()
+    origin = np.array([8192., -32768., 4096.])
+    x, y = np.mgrid[0:1:2j, 0:1:2j]
+    cuts = []
+    top = [.75, .75-2.**-30, .75, .75-2.**-30, .75]
+    for i in range(4):
+        poles = origin + 1024*np.stack((x+i, y, (x+i)/2+y), -1)
+        g = SU.Surface(poles, 1, 1, weights=1+x).geom
+        a, b, c, d = (0., .25), (1., .25), (1., top[i+1]), (0., top[i])
+        cuts.append(_bezier_crop(g, ([a, b], [b, c], [c, d], [d, a])))
+    faces = C._topology(_shell(cuts))[0]
+    assert len(faces) == 4 and all(C._panel_size(f) is None for f in faces)
+    expected = np.linalg.norm(1024*np.array([4., .5, 2.5]) + 2*tol)
+    for order in (faces, faces[2:]+faces[:2], faces[::-1]):
+        builder, shell = BRep_Builder(), TopoDS_Shell()
+        builder.MakeShell(shell)
+        for f in order:
+            builder.Add(shell, f)
+        with patch.object(booleans, "box", wraps=booleans.box) as kernel:
+            size = C.part_size(shell)
+        assert abs(size - expected) < tol
+        assert kernel.call_count == 2
+
+
+def test_rational_crop_rechecks_a_side_when_the_largest_hull_falls_short():
+    from OCP.Precision import Precision
+
+    tol = Precision.Confusion_s()
+    # The first two hulls overlap. The second crop sets the maximum
+    # even though its ceiling is lower. The third can only tie it.
+    calls = []
+
+    def box(i):
+        calls.append(i)
+        return np.full(3, -1.-tol), np.full(3, (2., 4., 4.)[i]+tol)
+
+    crops = [C._CropBounds(i, np.zeros(3), np.ones(6), np.array([1., 1., 1., h, h, h]))
+             for i, h in enumerate((6., 5., 4.))]
+    best = C._include_crops(crops, np.zeros(3), np.ones(6), tol, box)
+    np.testing.assert_array_equal(best, [1., 1., 1., 4., 4., 4.])
+    assert calls == [0, 1]
+
+
 def test_wide_rational_crop_bounds_a_peak_between_trim_knots():
     from OCP.Precision import Precision
 
@@ -3684,6 +3737,8 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_rational_crop_excludes_the_missing_corner_from_kernel_bounds,
          test_rational_crop_keeps_attained_rim_height_within_kernel_tolerance,
          test_rational_crop_keeps_kernel_padding_local_in_a_shell,
+         test_rational_crop_skips_enclosed_kernel_boxes_in_a_shell,
+         test_rational_crop_rechecks_a_side_when_the_largest_hull_falls_short,
          test_rational_crop_hull_keeps_the_upper_bound_after_subdivision,
          test_rational_crop_encloses_the_diagonal_and_samples_the_curved_rim,
          test_reversed_step_crop_keeps_the_analytic_stripe_scale,

@@ -4884,6 +4884,35 @@ over eight alternating pairs on one CPU, excluding STEP loading.
 The median paired increase was 1.7% overall and 0.8% on the 61
 fallbacks timed separately.
 
+**Enclosed cuts in a shell.** A trim can need a kernel estimate in
+isolation yet have no effect on the shell diagonal. Keep its six
+intervals in the local face frame until the other panels have been
+measured. Translate the upper bounds into the first panel's frame.
+For each signed axis, visit the remaining candidates in descending
+order of that bound. Stop on that axis when even the largest remaining
+bound cannot extend the box. A single kernel call supplies all six
+coordinates, clipped in the original local frame. This gives the same
+maxima as querying every cut, including when the highest control hull
+belongs to a face that falls short of a neighbour.
+
+Against `3458c7c4`, split each of the four reparameterized Carrera
+cells above into eight strips of equal U width from 1/8 to 7/8.
+Keep V ≥ 1/4 and alternate the top endpoints between 3/4 and
+3/4 − 2⁻³⁰. Sew at 1e-6 mm and reopen full-precision STEP. Both axis
+orders and both knot and weight layouts give 16 connected shells with
+112 joins. Individual crop box calls fell from 96 to 37 before export
+and 82 to 32 after readback. All shell sizes and all 16 reopened A+
+reports matched exactly apart from timing. Searching each imported
+boundary independently gave a worst diagonal error of 2.92e-8 mm.
+
+Over eight alternating warm pairs on one CPU excluding STEP loading,
+median sizing time for the 16 reopened shells fell from 1.274 to
+0.681 s. Grading at 12 samples with comb refinement to 36 fell from
+2.928 to 2.520 s. Median paired reductions were 45.7% and 17.9%.
+The benefit depends on having redundant kernel calls. A single face
+still uses its original fallback, and a shell whose cuts all set
+limits pays the ordering cost without saving a call.
+
 For oblique cuts, a coordinate can reach its extreme along a trim edge
 or inside a partly retained knot span. On clamped C1 polynomial panels
 of degree 3–5 with straight UV edges spanning the unit square in both
