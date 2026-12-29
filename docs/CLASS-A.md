@@ -616,6 +616,33 @@ warm rounds after STEP import. The median paired increase was 14.6%
 and 7.1% on a repeat. Neither run resolved a timing difference on
 the six original networks.
 
+**Closely spaced dips.** Two minima and a maximum can fall between
+successive sites. For a quartic transverse speed, its derivative is
+cubic even though the derivative of its square has degree seven.
+Interpolate the speed derivative at the existing sites with a cubic
+spline. Use its turning points to subdivide the search, retaining
+all previous probes. Check signs and solve for additional minima
+on the surface itself. Shallow dips can still escape the initial
+search and peak curvature can occur away from a speed minimum.
+
+On 616 analytic STEP pairs, missed breaks fell from 76 to zero out
+of 224, including the two misses above. All 392 controls passed A.
+On six split Carrera cells with speed ratios of 4,096 and 8,192,
+detection rose from 440 to 480 of 480 breaks in 1,440 reopened
+pairs. All 960 controls passed A. Trimming away the edited dip
+still left 96 cases above the limit at the new endpoint. Both
+builds caught those. Against 8,192 independent OpenCascade samples
+and both endpoints, the worst absolute jump error fell from 0.123
+to 0.041 stripes or less. A separate 60-digit evaluation of the
+reopened poles confirmed all 40 grade changes. The 24 original
+joins kept identical A+ reports.
+
+Against `b264a59b`, grading 24 positive full-edge edits at a speed
+ratio of 4,096 without extra knots took 200 ms before and 228 ms
+after at the median over 24 alternating warm rounds after STEP
+import. The paired increase was 14.2% and 13.3% on a repeat.
+Neither run resolved a difference on the six original networks.
+
 When both faces are splines, also apply the rule to the intervals
 formed by the **combined** knot crossings, using the largest degree
 across both faces. Work in the shared edge parameter, since UV

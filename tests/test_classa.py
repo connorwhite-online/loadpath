@@ -962,6 +962,38 @@ def test_two_speed_minima_on_one_step_join():
             assert edge["pointJump"] == [peak, 0., 0.]
 
 
+def test_two_speed_minima_in_one_sampling_interval_after_step():
+    import tempfile
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace
+    from loadpath import step
+
+    # Both minima of h = m + ((u-a)*(u-b))² and the maximum between
+    # them lie between 1/6 and 1/3. Only the dip at b breaks A.
+    a, b, m = 3/16, 9/32, 1/65536
+    # Multiply the quadratic in Bernstein form including binomial factors.
+    q = np.array([a*b, 2*a*b-a-b, (1-a)*(1-b)])
+    h = m + np.convolve(q, q)/[1, 4, 6, 4, 1]
+    u, v = np.mgrid[0:1:5j, 0:1:3j]
+    flat = SU.Surface(np.stack((u, v-1, np.zeros_like(u)), -1), 4, 2)
+    y, z = v.copy(), np.zeros_like(u)
+    y[:, 1] *= h
+    z[:, 2] = .3*m*m*u[:, 0]
+    bent = SU.Surface(np.stack((u + .5*v, y, z), -1), 4, 2)
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, "close-dips.step")
+        for hi, retained in ((1., b), ((a+b)/2, a)):
+            faces = [BRepBuilderAPI_MakeFace(p.geom, 0., hi, 0., 1., 1e-7).Face()
+                     for p in (flat, bent)]
+            SU.write_step(_shell(faces), path, full_precision=True)
+            report = C.check(step.read_step(path), target="A", detail=True)
+            edge, = report["edges"]
+            assert report["pass"] == (hi < b)
+            assert edge["G1"] < 1e-10
+            # Normal curvature at the retained dip is .6*m²*u/h².
+            assert edge["G2"] >= .6*retained - 1e-10
+            assert edge["pointJump"] == [round(retained, 2), 0., 0.]
+
+
 def test_interior_rational_speed_minimum_after_step():
     import tempfile
     from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace
@@ -4617,6 +4649,7 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_piecewise_polynomial_speed_at_a_double_knot_after_step,
          test_interior_polynomial_speed_minimum_after_step,
          test_two_speed_minima_on_one_step_join,
+         test_two_speed_minima_in_one_sampling_interval_after_step,
          test_interior_rational_speed_minimum_after_step,
          test_transverse_weights_use_distinct_roots_for_the_same_spline,
          test_transverse_weights_keep_boundary_probes_and_distinguish_both_rows,

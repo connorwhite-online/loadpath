@@ -226,10 +226,10 @@ checked on biquadratic graphs and reparameterized Carrera cells,
 including partial STEP edges and interior isoparametric cuts.
 Piecewise speed estimates are checked on opposing ramps across
 degree-fold knots and direct STEP derivatives on split Carrera cells.
-Interior speed probes assume distinct dips can be separated by
-sampled slopes. Checked on sheared polynomial and rational graphs
-and against independent STEP derivatives on reparameterized Carrera
-joins with one or two dips per piece.
+Interior speed probes use a cubic model of the speed derivative
+to separate nearby dips. Checked on sheared polynomial and rational
+graphs and against independent STEP derivatives on reparameterized
+Carrera joins with one or two dips per piece.
 Weight-aware probes are checked on full and trimmed rational STEP joins
 with known end and interior peaks. Tests cover curvature peaks shifted
 by transverse speed on uniform and varying boundaries and opposing weight
@@ -1637,6 +1637,8 @@ def _polynomial_speed_probe(poles, degree, a, b, cut=None):
 
 def _speed_minima(t, degree, poles, cut):
     """Probe dips in transverse speed on one clamped spline piece."""
+    from math import sqrt
+    from scipy.interpolate import CubicSpline
     from scipy.optimize import brentq
 
     rational = poles.shape[-1] == 4
@@ -1700,14 +1702,33 @@ def _speed_minima(t, degree, poles, cut):
     s = brentq(slope_at, 0., 1., xtol=tol)
     yield (1-s)*a + s*b
     sites, _ = _span_rule(degree)
-    left, prev = 0., dh
-    for i in range(1, sites+2):
-        right = i / (sites+1)
-        slope = dg if i == sites+1 else slope_at(right)
-        if prev < 0 <= slope and not left <= s <= right:
-            root = brentq(slope_at, left, right, xtol=tol)
-            yield (1-root)*a + root*b
-        left, prev = right, slope
+    roots = [s]
+
+    def minima(samples):
+        left, prev = samples[0]
+        for right, slope in samples[1:]:
+            if prev < 0 <= slope and not any(left <= r <= right for r in roots):
+                root = brentq(slope_at, left, right, xtol=tol)
+                roots.append(root)
+                yield (1-root)*a + root*b
+            left, prev = right, slope
+
+    grid = [i / (sites+1) for i in range(sites+2)]
+    rates = [(h2, dh)] + [rate((1-x)*a + x*b) for x in grid[1:-1]] + [(g2, dg)]
+    samples = [(x, d) for x, (_, d) in zip(grid, rates)]
+    yield from minima(samples)
+
+    # Two turns of the slope can fit between grid points. For quartic
+    # speed, (|V|)' is cubic even though (|V|²)' has degree seven.
+    # Use the interpolant only to suggest splits. Bracket and solve
+    # on the original surface, retaining every earlier root.
+    slopes = [d / sqrt(v) if v else 0. for v, d in rates]
+    if not np.isfinite(slopes).all():
+        return
+    turns = CubicSpline(grid, slopes).derivative().roots(extrapolate=False)
+    extra = [(x, slope_at(x)) for x in turns if 0 < x < 1]
+    if extra:
+        yield from minima(sorted(samples + extra))
 
 
 def _shared_rows(t, degree):
