@@ -4945,8 +4945,37 @@ edge can leave a narrow strip between a confirmed interior
 rectangle and the enclosing box. Bound the coordinate change across
 each strip using the derivative poles. Deduct it from the subdivision
 budget of `Confusion / sqrt(12)` per signed extremum, since each of
-three lengths uses two extrema. Cuts outside the support, holes and
-cuts that exhaust the budget still use OpenCascade.
+three lengths uses two extrema. For a small excursion outside the knot
+domain, intersect the interior rectangle with the support. At distance
+`d` beyond an end span, measured in widths of that span, the absolute
+Bernstein weights sum to `(1 + 2d)^p` for degree `p`. Multiply the
+derivative bound by both axes' factors, including at corners. Check the
+whole trim hull even if the reported UV bounds match the knots. Excursions
+beyond the classifier tolerance or half an end span, holes and cuts that
+exhaust the budget remain outside this shortcut. The grid still uses
+the exact trim.
+
+Against `08cfb901`, a 10 mm crown on a cubic with interior knots
+`0.25 + arange(5)/1024` and a quadratic upper trim bowed out by
+`2^-39` in V changed the reported diagonal from 130.0014 to 130.4317 mm.
+The same curvature break at the opposite end went from 0.998475 to
+1.001780 stripes. Across 128 reopened analytic STEP joins with both
+parameter orders and signs, all 64 false passes became kink failures.
+The other 64 retained A+.
+
+For a separate stress test, take the widest knot span in each direction
+on each of the 20 reopened Carrera `--joined --polish` faces. Normalize
+that patch, insert `p+2` U knots starting at 5/16 with spacing 1/1024
+and move the interior poles of the one fully localized row in Y by
+±1/8 of the smaller X or Z extent. Bow the top quadratic trim's middle
+pole out by `2^-42` in V. Against an independent search on each reopened
+span, five of these 40 edited patches exceeded 1e-7 mm diagonal error
+before and none after. Worst error fell from 0.8372 to 3.26e-9 mm.
+Sizing the 40 loaded faces took 571 vs 67 ms (median wall time over
+24 alternating warm pairs). On the five original shells the largest
+diagonal difference from the search rose from 2.03e-10 to 5.80e-9 mm.
+All seam grades, G0 through G3 measurements and zebra images stayed
+the same. The fitted surfaces did not change.
 
 On 30 analytic STEP crops, the worst diagonal error fell from 0.484 mm
 to below 7e-10 mm. A missed 10 mm crown had shortened the stripe scale

@@ -164,9 +164,9 @@ direct spline evaluation, analytic STEP ridges with reversed pcurves
 and OpenCascade extrema on split Carrera sections.
 Low-degree spans are checked on twisted rulings, biquadratic peaks
 and the same Carrera sections with linear and quadratic cross sections.
-Polynomial crops are checked against short-span STEP peaks and an
-independent extrema search on trimmed Carrera joins. Corner gaps are
-assumed to close within their endpoint boxes.
+Polynomial crops and small support overruns are checked against
+short-span STEP peaks and independent extrema searches on trimmed
+Carrera patches. Corner gaps are assumed to close within their endpoint boxes.
 Full and cropped positive-weight rational rectangles are checked against
 analytic STEP ridges, a single-span peak compressed near a corner and
 independent OpenCascade extrema on reparameterized sections.
@@ -2694,7 +2694,7 @@ def _span_nets(e, U, V):
 
 def _crop_rectangles(face, bounds, *, include_hulls=False):
     """Enclose STEP corner roundoff assuming each gap closes inside its endpoint box."""
-    from OCP.TopAbs import TopAbs_IN
+    from OCP.TopAbs import TopAbs_IN, TopAbs_OUT
     from OCP.TopoDS import TopoDS_Iterator
     from OCP.gp import gp_Pnt2d
     from .surfacing import _BASIS_CACHE_MAX_ENTRY
@@ -2704,8 +2704,8 @@ def _crop_rectangles(face, bounds, *, include_hulls=False):
     shape = face.face if isinstance(face, _CombFace) else face
     extended = boxes is None
     if extended:
-        # STEP can run an edge past its pcurve knots. Only the rational
-        # overhang path checks an extended polynomial hull in space.
+        # STEP can run an edge past its pcurve knots. Only extend a
+        # polynomial hull when the caller checks its drift in space.
         # Never cache this walk for grid classification.
         boxes = _spline_boxes(shape, limit, affine_extensions=True,
                               polynomial_extensions=include_hulls)
@@ -2733,8 +2733,8 @@ def _crop_rectangles(face, bounds, *, include_hulls=False):
         if not (extended or include_hulls):
             return None
         # UVBounds can miss an excursion between the endpoints of a
-        # refitted spline. Only the rational overhang check can bound
-        # that excursion in space. Keep the endpoint and affine guards.
+        # refitted spline. Keep the endpoint and affine guards even
+        # when the caller bounds the entire excursion in space.
         check = segments[:n] if include_hulls and not extended else segments
         if np.any(lo-check > _UV_TOL) or np.any(check-hi > _UV_TOL):
             return None
@@ -2751,7 +2751,10 @@ def _crop_rectangles(face, bounds, *, include_hulls=False):
     # No boundary enters this rectangle. Confirm its interior is kept.
     if np.any(upper-lower <= 2*_UV_TOL):
         return None
-    if _classifier(face).Perform(gp_Pnt2d(*((lower+upper)/2))) != TopAbs_IN:
+    classifier = _classifier(face)
+    if classifier.Perform(gp_Pnt2d(*((lower+upper)/2))) != TopAbs_IN:
+        return None
+    if include_hulls and classifier.PerformInfinitePoint() != TopAbs_OUT:
         return None
     return (lower[0], upper[0], lower[1], upper[1]), bounds
 
@@ -3281,10 +3284,9 @@ def _extend_end_spans(spans, left, right):
 def _rational_overhang(face, e, bounds, tol, extract, crop_box):
     """Bound a nearly full rectangle even if STEP puts a rim just outside the knots."""
     from math import expm1, log1p, sqrt
-    from OCP.TopAbs import TopAbs_OUT
 
     boxes = _crop_rectangles(face, bounds, include_hulls=True)
-    if boxes is None or _classifier(face).PerformInfinitePoint() != TopAbs_OUT:
+    if boxes is None:
         return None
     inner, outer = boxes
     rows, ends = [], []
@@ -3465,25 +3467,43 @@ def _rational_crop(face, e, bounds, rectangle, tol, extract, crop_box):
 
 def _polynomial_crop(face, e, bounds, rectangle, tol):
     """An attained rectangle and the remaining error per signed extremum."""
-    from OCP.TopAbs import TopAbs_OUT
 
     # Two extrema per axis contribute to the error in the diagonal.
     budget = tol / np.sqrt(12.)
     if rectangle:
-        return bounds, budget
-    boxes = _crop_rectangles(face, bounds)
-    if boxes is None or _classifier(face).PerformInfinitePoint() != TopAbs_OUT:
+        inner = outer = bounds
+    else:
+        boxes = _crop_rectangles(face, bounds, include_hulls=True)
+        if boxes is None:
+            return None
+        inner, outer = boxes
+    # STEP can put a side just outside the support, even when UVBounds
+    # agrees with the knots. Subdivide only the retained part inside.
+    inner = (max(inner[0], e.umin), min(inner[1], e.umax),
+             max(inner[2], e.vmin), min(inner[3], e.vmax))
+    if not (inner[0] < inner[1] and inner[2] < inner[3]):
         return None
-    inner, outer = boxes
-    if not (e.umin <= outer[0] and outer[1] <= e.umax
-            and e.vmin <= outer[2] and outer[3] <= e.vmax):
-        return None
+    growth = 1.
+    for i, basis in ((0, e._Bu), (2, e._Bv)):
+        t, p = basis.t, basis.k
+        left, right = t[p]-outer[i], outer[i+1]-t[-p-1]
+        if max(left, right) > 0:
+            # Bound the derivative hull on the extrapolated end spans.
+            # At distance d in span units the absolute Bernstein weights
+            # sum to (1+2d)^p, also enclosing the degree p-1 derivative.
+            # As in _knot_trim, stay within half a span so the
+            # amplification per degree is at most two.
+            first, last = t[p+1]-t[p], t[-p-1]-t[-p-2]
+            if (min(first, last) <= 0 or max(left, right) > _UV_TOL
+                    or left > first/2 or right > last/2):
+                return None
+            growth *= (1 + 2*max(left/first, right/last))**p
     # Project each retained point onto the inset. Charge the largest
     # possible loss in each direction before subdividing the inset.
     gaps = np.abs(np.subtract(outer, inner)).reshape(2, 2).max(axis=1)
     for axis, basis in enumerate((e._Bu, e._Bv)):
         if gaps[axis]:
-            budget -= _control_drift(e, axis, basis, gaps[axis])
+            budget -= growth * _control_drift(e, axis, basis, gaps[axis])
     return (inner, budget) if budget > 0 else None
 
 
@@ -3522,32 +3542,33 @@ def _panel_extrema(face, tol, panel=None, extract=_bezier_spans, *, crop_box=Non
         return None
     cells = lines = None
     rectangle = panel.rectangle if panel is not None else _uv_rectangle(face, *bounds)
-    if cropped and (domain[0] <= bounds[0] < bounds[1] <= domain[1]
-                    and domain[2] <= bounds[2] < bounds[3] <= domain[3]):
-        e = panel.evaluator if panel is not None else _BSplineFace(s)
-        if rational:
-            return _rational_crop(panel or face, e, bounds, rectangle, tol, extract, crop_box)
-        cut = _polynomial_crop(panel or face, e, bounds, rectangle, tol)
-        if cut is None:
-            return None
-        bounds, tol = cut
-        U = extract(e._Bu, rational=False, interval=bounds[:2])
-        V = extract(e._Bv, rational=False, interval=bounds[2:])
-        if U is None or V is None:
-            return None
-        return _polynomial_extrema(e, _span_nets(e, U, V), tol, trimmed=True)
-    if cropped and not rational:
-        return None
+    e = panel.evaluator if panel is not None else _BSplineFace(s)
     # Even when UVBounds matches the domain exactly, a refitted
-    # cubic rim can have poles a few ulps outside it.
+    # rim can have poles a few ulps outside it.
     if rational and (cropped or not rectangle):
+        if cropped and (domain[0] <= bounds[0] < bounds[1] <= domain[1]
+                        and domain[2] <= bounds[2] < bounds[3] <= domain[3]):
+            return _rational_crop(panel or face, e, bounds, rectangle, tol, extract, crop_box)
         if face.NbChildren() != 1 or any(abs(a-b) > _UV_TOL for a, b in zip(bounds, domain)):
             return None
-        e = panel.evaluator if panel is not None else _BSplineFace(s)
         return _rational_overhang(panel or face, e, bounds, tol, extract, crop_box)
+    if (cropped or not rectangle) and crop_box is not None and face.NbChildren() == 1:
+        cut = _polynomial_crop(panel or face, e, bounds, rectangle, tol)
+        if cut is not None:
+            inner, budget = cut
+            if spans == 1 and inner == domain:
+                nets = e.A.transpose(2, 0, 1)[:, None]
+            else:
+                U = extract(e._Bu, rational=False, interval=inner[:2])
+                V = extract(e._Bv, rational=False, interval=inner[2:])
+                if U is None or V is None:
+                    return None
+                nets = _span_nets(e, U, V)
+            return _polynomial_extrema(e, nets, budget, trimmed=True)
+    if cropped:
+        return None
     if not rectangle and (min(du, dv) < 3 or max(du, dv) > 5):
         return None
-    e = panel.evaluator if panel is not None else _BSplineFace(s)
     if rectangle:
         if spans == 1:
             # With just two knots per nonperiodic axis the poles already

@@ -2223,6 +2223,84 @@ def test_polynomial_crop_charges_trim_drift_in_spatial_units():
             assert size is None
 
 
+def test_polynomial_overhang_keeps_a_short_span_in_the_stripe_scale():
+    import tempfile
+    from OCP.Precision import Precision
+    from loadpath import step
+
+    # The cardinal cubic peaks at 2/3, the two middle V functions
+    # sum to 3v(1-v). A bowed top edge grows the Y range by 25h.
+    x, y = np.mgrid[0:100:9j, 0:50:4j]
+    z = np.zeros_like(x)
+    z[4, 1:3] = 20.
+    knots = np.r_[[0.]*4, .25 + np.arange(5)/1024, [1.]*4]
+    g = SU.Surface(np.stack((x, y, z), -1), uknots=knots).geom
+    a, b, c, d = (0., 0.), (1., 0.), (1., 1.), (0., 1.)
+    h = 2.**-38
+    face = _bezier_crop(g, ([a, b], [b, c], [c, (.5, 1+h), d], [d, a]))
+    # Losing the 10 mm peak would put this break below one stripe.
+    k = C.STRIPE_PITCH / 130.2
+    end = _graph(lambda x, y: -k/2 * (x-100)**2, 100, 120, 0, 50)
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, "overhang.step")
+        SU.write_step(_shell([face, end]), path, full_precision=True)
+        shell = step.read_step(path)
+    assert step.shape_valid(shell)
+    assert any(p.bounds[3] > 1. for p in C._Inspection(shell).panels)
+    tol = Precision.Confusion_s()
+    expected = np.linalg.norm(np.array([120., 50+25*h, 10+200*k]) + 2*tol)
+    report = C.check(shell, detail=True)
+    edge, = report["edges"]
+    assert abs(report["size"] - expected) < tol
+    assert report["size"] == C.part_size(shell)
+    assert abs(edge["G2"] - k) < 1e-12
+    assert abs(edge["stripeJump"] - expected/130.2) < 1e-9
+    assert report["class"] == "none" and report["counts"]["fail"]["kink"] == 1
+
+
+def test_polynomial_overhang_checks_spatial_drift_even_at_full_uv_bounds():
+    from OCP.Precision import Precision
+    from loadpath.booleans import box
+
+    tol = Precision.Confusion_s()
+    x, y = np.mgrid[0:1:2j, 0:1:2j]
+    # With the last corner inside, UVBounds still matches the knots.
+    # Neither sign of the offset should relax grid classification.
+    for h in (-C._UV_TOL/4, C._UV_TOL/4, 2*C._UV_TOL):
+        path = [(0., 0.), (1., 0.), (1., 1.), (0., 1+h), (0., 0.)]
+        for height in (1., 1000.):
+            g = SU.Surface(np.stack((x, height*y, 0*x), -1), 1, 1).geom
+            face = _bezier_crop(g, zip(path, path[1:]))
+            assert not C._CombFace(face).rectangle
+            size = C._panel_size(face, crop_box=box)
+            if height == 1. and abs(h) <= C._UV_TOL:
+                assert size is not None
+                expected = np.linalg.norm(np.array([1., 1+max(h, 0.), 0.]) + 2*tol)
+                assert abs(size - expected) < tol
+            else:
+                assert size is None
+
+
+def test_polynomial_overhang_accounts_for_growth_beyond_a_short_end_span():
+    from OCP.Precision import Precision
+    from loadpath.booleans import box
+
+    # On [0, 2h], Y = tol/16 * (1 - (1-v/(2h))^8). The derivative
+    # hull on the support predicts only tol/4 across h, but at -h
+    # the extrapolation adds more than tol to the diagonal.
+    tol = Precision.Confusion_s()
+    h = 2.**-32
+    x, y = np.mgrid[0:1:2j, 0:1:17j]
+    y[:, 1:9] = tol/16
+    knots = np.repeat([0., 2*h, 1.], [9, 8, 9])
+    g = SU.Surface(np.stack((x, y, 0*x), -1), 1, 8, vknots=knots).geom
+    path = [(0., -h), (1., -h), (1., 1.), (0., 1.), (0., -h)]
+    face = _bezier_crop(g, zip(path, path[1:]))
+    assert C._CombFace(face).rectangle
+    assert np.hypot(1., 1-g.Value(.5, -h).Y()) > np.sqrt(2.) + tol
+    assert C._panel_size(face, crop_box=box) is None
+
+
 def test_rational_crop_keeps_a_compressed_peak_in_the_stripe_scale():
     import tempfile
     from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace
@@ -4915,6 +4993,9 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_short_knot_spans_set_the_stripe_scale_at_a_distant_join,
          test_polynomial_crop_sets_the_stripe_scale_from_the_retained_peak,
          test_polynomial_crop_charges_trim_drift_in_spatial_units,
+         test_polynomial_overhang_keeps_a_short_span_in_the_stripe_scale,
+         test_polynomial_overhang_checks_spatial_drift_even_at_full_uv_bounds,
+         test_polynomial_overhang_accounts_for_growth_beyond_a_short_end_span,
          test_nearly_level_ridge_still_needs_both_directions,
          test_refined_shell_size_includes_extrema_in_both_local_frames,
          test_shell_grade_reads_each_spline_once_and_resamples_the_combs,
