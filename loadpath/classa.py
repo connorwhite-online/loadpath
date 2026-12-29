@@ -112,7 +112,8 @@ on skew and singular charts and on reopened Carrera joins.
 While screening one unchanged face, its evaluator and UV outline are
 shared across densities. Its UV classifier and validated trim boxes
 are reused with fresh queries at every density. Checked against separate
-grids on a perforated sheet and the reopened Carrera trims.
+grids on a perforated sheet, bowed spline trims with varying pole
+counts and the reopened Carrera trims.
 Sharing a classification along a clear run of a straight trim grid is
 checked against pointwise OCCT on diagonal cuts and the Carrera trials.
 Classifying a clear grid interior from one site is checked on a hole
@@ -2692,6 +2693,45 @@ def _span_nets(e, U, V):
     return P.reshape(dims, len(U) // a, a, len(V) // b, b).transpose(0, 1, 3, 2, 4).reshape(dims, -1, a, b)
 
 
+def _strip_boxes(segments, n, close):
+    """Keep each chord with its spline hull when every edge has one."""
+    # The walk appends sorted hulls in wire order. On a mixed wire
+    # retain all boxes separately because the hull indices need not match.
+    paired = len(segments) == 2*n
+    count = n if paired else len(segments)
+    # Store each axis contiguously for the side reductions. Fill the
+    # closing boxes directly, including the last-to-first junction.
+    lo, hi = np.empty((2, 2, count + (n if close else 0)))
+    start, end = segments[:count, 0].T, segments[:count, 1].T
+    for boxes, op, side in ((lo, np.minimum, 0), (hi, np.maximum, 1)):
+        op(start, end, out=boxes[:, :count])
+        if paired:
+            hulls = segments[n:, side].T
+            op(boxes[:, :n], hulls, out=boxes[:, :n])
+        if close:
+            op(end[:, :n-1], start[:, 1:n], out=boxes[:, count:-1])
+            op(end[:, n-1], start[:, 0], out=boxes[:, -1])
+    return lo, hi
+
+
+def _inset_strips(a, b, bounds):
+    """Inset every tied nearest side up to its deepest box, then step inside."""
+    u0, u1, v0, v1 = bounds
+    left, right = b[0]-u0, u1-a[0]
+    bottom, top = b[1]-v0, v1-a[1]
+    depth = np.minimum(left, right)
+    np.minimum(depth, bottom, out=depth)
+    np.minimum(depth, top, out=depth)
+    umin = np.where(left == depth, b[0], u0).max()
+    umax = np.where(right == depth, a[0], u1).min()
+    vmin = np.where(bottom == depth, b[1], v0).max()
+    vmax = np.where(top == depth, a[1], v1).min()
+    return (np.nextafter(umin, u1) if umin > u0 else umin,
+            np.nextafter(umax, u0) if umax < u1 else umax,
+            np.nextafter(vmin, v1) if vmin > v0 else vmin,
+            np.nextafter(vmax, v0) if vmax < v1 else vmax)
+
+
 def _crop_rectangles(face, bounds, *, include_hulls=False):
     """Enclose STEP corner roundoff assuming each gap closes inside its endpoint box."""
     from OCP.TopAbs import TopAbs_IN, TopAbs_OUT
@@ -2713,50 +2753,30 @@ def _crop_rectangles(face, bounds, *, include_hulls=False):
             return None
     segments, _, gap = boxes
     n = TopoDS_Iterator(shape).Value().NbChildren()
-    if np.any(gap):
-        # The single wire's ordered edges precede any spline hulls.
-        # Bound each closure locally, including the last to first.
-        edges = segments[:n]
-        bridges = np.stack((edges[:, 1], np.roll(edges[:, 0], -1, axis=0)), axis=1)
-        segments = np.concatenate((segments, bridges))
-    # Assign each boundary box to its closest side.
-    a, b = segments.min(axis=1), segments.max(axis=1)
-    if len(boxes[0]) == 2*n:
-        # Every edge has a spline hull in wire order. Assign each
-        # endpoint pair with its hull, or a bowed rim's chord can
-        # spuriously exclude the retained rectangle from the other side.
-        a[n:2*n] = np.minimum(a[:n], a[n:2*n])
-        b[n:2*n] = np.maximum(b[:n], b[n:2*n])
-        a, b = a[n:], b[n:]
-    lo, hi = np.reshape(bounds, (2, 2)).T
-    if np.any(a < lo) or np.any(b > hi):
+    a, b = _strip_boxes(segments, n, bool(gap[0] or gap[1]))
+    u0, u1, v0, v1 = bounds
+    if a[0].min() < u0 or b[0].max() > u1 or a[1].min() < v0 or b[1].max() > v1:
         if not (extended or include_hulls):
             return None
-        # UVBounds can miss an excursion between the endpoints of a
-        # refitted spline. Keep the endpoint and affine guards even
-        # when the caller bounds the entire excursion in space.
+        # UVBounds can miss a spline excursion between endpoints.
+        # Keep the endpoint and extension guards even when checking hulls in space.
+        lower, upper = np.reshape(bounds, (2, 2)).T
         check = segments[:n] if include_hulls and not extended else segments
-        if np.any(lo-check > _UV_TOL) or np.any(check-hi > _UV_TOL):
+        if np.any(lower-check > _UV_TOL) or np.any(check-upper > _UV_TOL):
             return None
-        lo, hi = np.minimum(lo, a.min(axis=0)), np.maximum(hi, b.max(axis=0))
-        bounds = lo[0], hi[0], lo[1], hi[1]
-    low_depth, high_depth = b-lo, hi-a
-    narrow = np.minimum(low_depth, high_depth).min(axis=1, keepdims=True)
-    # Stop just inside the deepest box assigned to each side. A gap
-    # already covered by a strip needs no additional inset.
-    lower = np.where(low_depth == narrow, b, lo).max(axis=0)
-    upper = np.where(high_depth == narrow, a, hi).min(axis=0)
-    np.nextafter(lower, hi, where=lower > lo, out=lower)
-    np.nextafter(upper, lo, where=upper < hi, out=upper)
+        lower = np.minimum(lower, a.min(axis=1))
+        upper = np.maximum(upper, b.max(axis=1))
+        bounds = lower[0], upper[0], lower[1], upper[1]
+    u0, u1, v0, v1 = _inset_strips(a, b, bounds)
     # No boundary enters this rectangle. Confirm its interior is kept.
-    if np.any(upper-lower <= 2*_UV_TOL):
+    if min(u1-u0, v1-v0) <= 2*_UV_TOL:
         return None
     classifier = _classifier(face)
-    if classifier.Perform(gp_Pnt2d(*((lower+upper)/2))) != TopAbs_IN:
+    if classifier.Perform(gp_Pnt2d((u0+u1)/2, (v0+v1)/2)) != TopAbs_IN:
         return None
     if include_hulls and classifier.PerformInfinitePoint() != TopAbs_OUT:
         return None
-    return (lower[0], upper[0], lower[1], upper[1]), bounds
+    return (u0, u1, v0, v1), bounds
 
 
 def _pcurve_spans(curve, a, b):
@@ -5003,14 +5023,7 @@ def _trim_boxes(face, samples, *, lines_only=False):
     if panel is not None and panel.trim_boxes is not None and samples >= panel.trim_boxes[0]:
         bounds = panel.trim_boxes[1]
         return None if lines_only and not bounds[1] else bounds
-    bounds = _spline_boxes(panel.face if panel is not None else face, samples, lines_only=lines_only)
-    if bounds is not None and panel is not None:
-        # For a straight outline the edge count is the only grid-size
-        # test. A spline hull also has a pole-count test, so retain the
-        # original budget for it. A smaller grid can still fall back.
-        segments, straight, _ = bounds
-        panel.trim_boxes = (2*len(segments)+1 if straight else samples), bounds
-    return bounds
+    return _spline_boxes(face, samples, lines_only=lines_only)
 
 
 def _spline_inside(face, uv, us, vs):
@@ -5041,13 +5054,17 @@ def _spline_boxes(face, samples, *, lines_only=False, affine_extensions=False,
     from OCP.TopExp import TopExp_Explorer
     from OCP.TopoDS import TopoDS
 
+    panel = face if isinstance(face, _CombFace) else None
+    if panel is not None:
+        face = panel.face
     wires = []
     it = TopExp_Explorer(face, TopAbs_WIRE)
     while it.More():
         wires.append(TopoDS.Wire(it.Current()))
         it.Next()
     # Avoid extracting two endpoints per edge on a smaller grid.
-    if not wires or len(wires) != face.NbChildren() or 2*sum(w.NbChildren() for w in wires) >= samples:
+    required = 2*sum(w.NbChildren() for w in wires) + 1
+    if not wires or len(wires) != face.NbChildren() or samples < required:
         return None
     segments, hulls = [], []
     gap = np.zeros(2)
@@ -5062,20 +5079,22 @@ def _spline_boxes(face, samples, *, lines_only=False, affine_extensions=False,
                 return None
             a, b = BRep_Tool.Range_s(edge, face)
             if isinstance(curve, Geom2d_BSplineCurve):
-                if lines_only or curve.IsPeriodic() or curve.IsRational() or curve.NbPoles() >= samples:
+                n_poles = curve.NbPoles()
+                required = max(required, n_poles + 1)
+                if lines_only or curve.IsPeriodic() or curve.IsRational() or samples < required:
                     return None
                 outside = a < curve.FirstParameter() or b > curve.LastParameter()
                 # A single affine span is enclosed by the endpoints
                 # below. Curved extensions need their own control hull.
-                if outside and polynomial_extensions and curve.NbPoles() > 2:
+                if outside and polynomial_extensions and n_poles > 2:
                     poles = _pcurve_spans(curve, a, b)
                     if poles is None:
                         return None
                 elif outside and not (affine_extensions and curve.Degree() == 1
-                                     and curve.NbPoles() == 2 and curve.NbKnots() == 2):
+                                     and n_poles == 2 and curve.NbKnots() == 2):
                     return None
                 else:
-                    poles = np.array([curve.Pole(i+1).Coord() for i in range(curve.NbPoles())])
+                    poles = np.array([curve.Pole(i+1).Coord() for i in range(n_poles)])
                 hulls.append((poles.min(axis=0), poles.max(axis=0)))
             if edge.Orientation() == TopAbs_REVERSED:
                 a, b = b, a
@@ -5087,43 +5106,62 @@ def _spline_boxes(face, samples, *, lines_only=False, affine_extensions=False,
         if not path or len(path) != wire.NbChildren():
             return None
         ends = np.asarray(path)
-        delta = np.abs(ends[:, 1] - np.roll(ends[:, 0], -1, axis=0))
+        # Close the loop once for the gap, perimeter and signed area.
+        starts = _wire_ring(ends[:, 0])
+        delta = np.abs(ends[:, 1] - starts[2:])
         gap = np.maximum(gap, delta.max(axis=0))
         if np.any(gap > _UV_TOL):
             return None
-        if len(hulls) == previous_hulls and not _resolved_line_loop(ends[:, 0]):
+        if len(hulls) == previous_hulls and not _resolved_line_loop(starts):
             return None
-        segments.extend(path)
-    segments.extend(hulls)
-    bounds = np.asarray(segments)
+        segments.append(ends)
+    if hulls:
+        segments.append(np.asarray(hulls))
+    bounds = segments[0] if len(segments) == 1 else np.concatenate(segments)
     if not np.isfinite(bounds).all():
         return None
     # Only the validated pcurves of this face can establish a straight
     # outline on readback. Keep the wider brackets for spline hulls
     # and for coordinates outside the unit panel domain.
     straight = not hulls and bounds.min() >= -_UV_TOL and bounds.max() <= 1 + _UV_TOL
-    return bounds, straight, gap
+    result = bounds, straight, gap
+    if panel is not None and not (affine_extensions or polynomial_extensions):
+        # A smaller grid can reuse this strict walk exactly when it
+        # could afford every endpoint and each individual spline hull.
+        # Keep the original budget for an out-of-domain line loop.
+        # It cannot be served as a cached lines_only result.
+        panel.trim_boxes = (required if straight or hulls else samples), result
+    return result
 
 
-def _resolved_line_loop(loop):
+def _wire_ring(loop):
+    """Pad once so previous and next wire vertices are contiguous slices."""
+    return np.concatenate((loop[-1:], loop, loop[:1]))
+
+
+def _resolved_line_loop(ring):
     """Can the classifier resolve the orientation of this straight wire?"""
     from OCP.Precision import Precision
-    from .surfacing import _signed_area
 
     # IntTools_FClass2d can switch the entire face to a different
     # classifier if even one UV polygon falls below SquareConfusion.
     # Allow for endpoint uncertainty around the perimeter as well.
     # An uncertain wire needs a pointwise check, even outside its box.
-    perimeter = np.abs(loop - np.roll(loop, 1, axis=0)).sum()
-    return abs(_signed_area(loop - loop[0])) > Precision.SquareConfusion_s() + 2 * _UV_TOL * perimeter
+    # Keep the closing edge first in the perimeter sum and last in
+    # the area sum, including for wires close to the resolution limit.
+    perimeter = np.abs(ring[1:-1] - ring[:-2]).sum()
+    x, y = (ring[1:] - ring[1]).T
+    area = .5 * float(np.sum(x[:-1] * y[1:] - x[1:] * y[:-1]))
+    return abs(area) > Precision.SquareConfusion_s() + 2 * _UV_TOL * perimeter
 
 
 def _panel_inside(face, uv, us, vs, loops):
     """Classify the straight UV segments just supplied to trim_panel."""
-    if not all(_resolved_line_loop(loop) for loop in loops):
+    rings = [_wire_ring(loop) for loop in loops]
+    if not all(_resolved_line_loop(ring) for ring in rings):
         return _inside(face, uv)
     start = np.concatenate(loops)
-    end = np.concatenate([np.roll(loop, -1, axis=0) for loop in loops])
+    end = np.concatenate([ring[2:] for ring in rings])
     return _line_runs(face, uv, us, vs, start, end)
 
 

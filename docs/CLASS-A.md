@@ -3357,13 +3357,19 @@ between UV endpoints, an incomplete wire walk or an unsupported curve
 falls back to pointwise classification. This keeps every derivative
 sample and the same curvature thresholds.
 
-A nested check now shares one OpenCascade classifier across the grids
-for one unchanged face. It can reuse validated trim boxes on an
-equal or denser grid. A smaller grid repeats the edge and pole count
-checks. Each grid still makes its own queries. Over the 163 reopened
-Carrera faces at grids 12, 36, 72 and 143, the median CPU time for this
-check fell from 19.40 to 16.69 seconds in four warm pairs, excluding
-STEP I/O. All 908,300 query positions and answers matched.
+A nested check shares one OpenCascade classifier across the grids
+for one unchanged face. For a spline trim or straight unit-square
+outline, a strict wire walk records the smallest grid budget that
+would admit its trim boxes. The number of grid sites must exceed
+both twice the total edge count and the largest pole count of any
+one trim spline. This lets a smaller grid reuse a sizing walk
+without relaxing either check. Extended curves used only for sizing
+cannot supply grid boxes. Each grid still makes its own queries.
+
+Sharing the classifier on 163 reopened Carrera faces at grids 12, 36,
+72 and 143 reduced median CPU time from 19.40 to 16.69 seconds in
+four warm pairs, excluding STEP I/O. All 908,300 query positions and
+answers matched.
 
 For a reopened face whose wires consist entirely of straight lines in
 the unit UV square, the grader uses the same interval checks as
@@ -5044,12 +5050,29 @@ without sharing the wrong control rows.
 
 STEP readback can leave small gaps at UV corners. For a single wire,
 assume each gap closes inside the box of its two endpoints, including
-the last edge back to the first. Assign each line, spline hull and gap
-box to its nearest side in UV. Inset each side independently just past
-its deepest assigned box. This covers diagonal gaps and counts a gap
-already inside a trim strip only once. Confirm the inner rectangle's
-centre is inside. For strips within classifier tolerance, use the
-conservative inset test below.
+the last edge back to the first. When every edge has a spline hull,
+combine each chord with its own hull in wire order. Keep the boxes
+separate on mixed wires. Write both the edge and gap bounds directly
+into arrays grouped by axis. Assign each box to every tied nearest
+side in UV. Inset each side independently just past its deepest
+assigned box. This covers diagonal gaps and counts a gap already
+inside a trim strip only once. Confirm the inner rectangle's centre
+is inside. For strips within classifier tolerance, use the conservative
+inset test below.
+
+Against `caab8f0b`, computing the inner and outer rectangles with hulls
+on the 16 trimmed faces of the five reopened Carrera `--joined --polish`
+windows took 5.49 → 4.05 ms of median CPU time per batch (24 alternating
+warm pairs, three batches per timing, fresh wire walks). On the 40 edited
+patches above, request the same rectangles and then classify grids of
+12, 36 and 72 per side on each unchanged face. The number of wire
+walks fell from 80 to 40. All 40,800 query sites matched and all
+264,960 grid decisions agreed with pointwise OpenCascade.
+
+Timing the entire sizing call on the five loaded shells gave a smaller
+gain. The first 24 pairs were inconclusive. A second block of 48 warm
+pairs took 29.87 → 27.14 ms of median CPU time per batch. Sizing the 40
+edited patches showed no clear change in either block.
 
 Subdivide both rectangles to half the spatial tolerance. On the inner
 rectangle use the six attained maxima. On the outer rectangle retain

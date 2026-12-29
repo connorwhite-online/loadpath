@@ -3315,6 +3315,52 @@ def test_rational_crop_encloses_the_diagonal_and_samples_the_curved_rim():
             assert size is not None and abs(size - expected) < tol/2
 
 
+def test_spline_trim_reuses_a_sizing_walk_within_the_grid_budget():
+    from unittest.mock import patch
+
+    g = _graph(lambda x, y: x*y, 0, 1, 0, 1).geom
+    a, b, c, d = (0., 0.), (1., 0.), (1., 1.), (0., 1.)
+    for poles in (3, 10):
+        rim = np.linspace(c, d, poles)
+        rim[1:-1, 1] = .875
+        face = _bezier_crop(g, [(a, b), (b, c), rim, (d, a)])
+        p = C._CombFace(face)
+        with patch.object(C, "_spline_boxes", wraps=C._spline_boxes) as walk:
+            assert C._crop_rectangles(p, p.bounds, include_hulls=True) is not None
+            boxes = p.trim_boxes[1]
+            original = boxes[0].copy()
+            # Exercise both limiting cases, eight endpoints and ten poles.
+            limit = max(8, poles) + 1
+            assert C._trim_boxes(p, limit) is boxes
+            assert C._trim_boxes(p, limit, lines_only=True) is None
+            for n in (36, 12):
+                u = np.linspace(0, 1, n)
+                uv = np.column_stack((np.repeat(u, n), np.tile(u, n)))
+                np.testing.assert_array_equal(C._spline_inside(p, uv, u, u), C._inside(face, uv))
+            assert walk.call_count == 1
+            assert C._trim_boxes(p, limit-1) is None
+            assert C._trim_boxes(p, limit) is boxes
+            np.testing.assert_array_equal(boxes[0], original)
+
+
+def test_spline_crop_insets_both_sides_at_a_tied_closing_gap():
+    g = _graph(lambda x, y: x*y, 0, 1, 0, 1).geom
+    gap = C._UV_TOL/2
+    a, b, c, d, e = (gap, 0.), (1., 0.), (1., 1.), (0., 1.), (0., gap)
+    p = C._CombFace(_bezier_crop(g, [(a, b), (b, c), (c, (.5, .875), d), (d, e)]))
+    boxes = C._trim_boxes(p, 16)
+    original = boxes[0].copy()
+    unit = (0., 1., 0., 1.)
+    inset = np.nextafter(gap, 1.)
+    expected = inset, 1., inset, np.nextafter(.875, 0.)
+    assert C._crop_rectangles(p, unit) == (expected, unit)
+    # A one-ulp overrun expands the outer rectangle only when permitted.
+    short = (*unit[:3], np.nextafter(1., 0.))
+    assert C._crop_rectangles(p, short) is None
+    assert C._crop_rectangles(p, short, include_hulls=True) == (expected, unit)
+    np.testing.assert_array_equal(boxes[0], original)
+
+
 def test_rational_crop_bounds_each_corner_gap_once():
     from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace
     from OCP.Precision import Precision
@@ -4986,6 +5032,8 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_rational_crop_encloses_the_diagonal_and_samples_the_curved_rim,
          test_reversed_step_crop_keeps_the_analytic_stripe_scale,
          test_extended_trim_needs_surface_support_and_a_spatial_bound,
+         test_spline_trim_reuses_a_sizing_walk_within_the_grid_budget,
+         test_spline_crop_insets_both_sides_at_a_tied_closing_gap,
          test_rational_crop_bounds_each_corner_gap_once,
          test_stripe_scale_uses_the_trimmed_panel, test_panel_box_resolves_interior_extrema_and_defers_trims,
          test_single_polynomial_span_keeps_competing_extrema_after_step,
