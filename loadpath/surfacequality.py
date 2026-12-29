@@ -101,6 +101,8 @@ catch a phantom ridge or a lump before anyone looks:
   interleaved periods with direct shading on those panels.
   Checked blockwise light projection and phase indexing against full
   arrays at the angle branch cut and on the six Carrera panels.
+  Checked single-frame stripe lookup against direct RGB shading at
+  gray transitions and on the same six reopened STEP windows.
   Compared top-view scan rays with general camera reflections on a rational
   saddle, grazing normals and the six reopened Carrera windows. Checked
   grid and rotated scan samples against high-resolution pixel averages
@@ -1231,7 +1233,7 @@ def zebra_surfaces(surfaces, camera, stripes=14, axis=None, n=(161, 161), backgr
     rays, render = _zebra_view(surfaces, camera, n, spline_normals, ray_steps, boundary_factor,
                                supersample, sample_pattern, edge_supersample, background)
     angles = _stripe_angles(rays, _stripe_axes(camera, axis))
-    return render(_stripe_gray(stripes * angles, phase))
+    return render(_stripe_still(angles, stripes, phase))
 
 
 def zebra_scan(surface, width, height, angles, stripes=14, *, phase=0., supersample=1,
@@ -1888,7 +1890,10 @@ def zebra_sweep(surfaces, camera, frames, stripes=14, axis=None, n=(161, 161),
                                sweep=frames > 1)
 
     def grays(light):
-        return _sweep_grays(stripes * _stripe_angles(rays, light), frames)
+        angles = _stripe_angles(rays, light)
+        if frames == 1:
+            return _stripe_period(partial(_stripe_still, angles, stripes), frames)
+        return _sweep_grays(stripes * angles, frames)
 
     return _sweep_images(grays, render, lights)
 
@@ -1945,6 +1950,8 @@ class ZebraView:
             repeat = True
         shade = _stripe_lookup(angles, stripes=stripes) if repeat else None
         self._index = (angles, key, shade)
+        if not repeat:
+            return partial(_stripe_still, angles, stripes)
         return shade if shade is not None else partial(_stripe_gray, stripes * angles)
 
     def image(self, stripes=14, axis=None, *, phase=0.):
@@ -2371,7 +2378,7 @@ def zebra_image(mesh, camera, stripes=14, axis=None, smooth=2, background=(255, 
 
 
 def _zebra_pixels(n, m, camera, stripes, axis, background, phase=0.):
-    return _stripe_frame(stripes * _reflection_angles(n, m, camera, axis), m, background, phase)
+    return _stripe_frame(_reflection_angles(n, m, camera, axis), m, background, phase, stripes=stripes)
 
 
 def _reflection_angles(n, m, camera, axis):
@@ -2475,6 +2482,38 @@ _PHASE_SCALE = _STRIPE_BINS / (2 * np.pi)
 
 def _stripe_shift(phase):
     return np.uint16(round(float(_stripe_phase(phase)) * _PHASE_SCALE) % _STRIPE_BINS)
+
+
+def _stripe_still(angles, stripes, phase):
+    """Shade one image without compiling a sweep kernel or retaining phase bins."""
+    from .surfacing import _BASIS_CACHE_MAX_ENTRY
+
+    if angles.size < _STRIPE_BINS or not isinstance(stripes, Real):
+        return _stripe_gray(stripes * angles, phase)
+
+    # Keep the pattern and its scaled copy local to a block. Scan bins
+    # have the same phase guard, but ambiguous bytes need RGB arithmetic.
+    shift = _stripe_shift(phase)
+    step = max(1, _BASIS_CACHE_MAX_ENTRY // (2 * angles.itemsize))
+    gray = np.empty(len(angles), np.uint8)
+    for start in range(0, len(angles), step):
+        part = slice(start, start + step)
+        pattern = stripes * angles[part]
+        bins = _scan_bins(pattern)
+        if bins is None:
+            gray[part] = _stripe_gray(pattern, phase)
+            continue
+        bins += shift
+        values = gray[part]
+        _stripe_table().take(bins, mode="clip", out=values)
+        if not values.any():
+            # The whole block falls on transitions. Skip the index array.
+            values[:] = _stripe_gray(pattern, phase)
+            continue
+        uncertain = np.flatnonzero(values == 0)
+        if uncertain.size:
+            values[uncertain] = _stripe_gray(pattern[uncertain], phase)
+    return gray
 
 
 @lru_cache(maxsize=1)
@@ -2702,8 +2741,8 @@ def _stripe_renderer(mask, background, supersample, *, sweep=False):
     return render
 
 
-def _stripe_frame(pattern, mask, background, phase):
-    return _stripe_rgb(_stripe_gray(pattern, phase), mask, background)
+def _stripe_frame(angles, mask, background, phase, *, stripes=1):
+    return _stripe_rgb(_stripe_still(angles, stripes, phase), mask, background)
 
 
 def _stripe_rgb(gray, mask, background):

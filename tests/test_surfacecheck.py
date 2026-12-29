@@ -1884,6 +1884,42 @@ def test_zebra_view_reuses_a_snapshot_for_stills_and_interleaved_sweeps():
             view.image(axis=(0., 0., 0.))
 
 
+def test_zebra_view_shades_a_new_density_in_blocks_without_compiling_or_rounding_edges():
+    from unittest.mock import patch
+    from loadpath import surfacing
+
+    cam = Camera(direction="top", width=256, height=256, ortho=1.)
+    panel = _Panel([[[x, y, 0.] for y in (-1., 1.)] for x in (-1., 1.)], 1, 1)
+    view = Q.ZebraView([panel], cam, n=(2, 2))
+    density, phase = -21.5, -.73
+    cuts = np.arcsin(np.arctanh((np.arange(41., 240.) - 140)/100)/6)
+    edges = (np.r_[cuts, np.pi - cuts] - phase) / density
+    angles = np.linspace(-np.pi, np.pi, len(view._rays))
+    probes = np.r_[edges, np.nextafter(edges, np.inf), np.nextafter(edges, -np.inf)]
+    angles[-len(probes):] = probes
+    angles.flags.writeable = False
+    # Include a final partial block and a density outside the lookup range.
+    block = len(angles) // 3
+    Q._stripe_table()
+    with patch.object(Q, "_stripe_angles", return_value=angles), \
+            patch.object(Q, "_sweep_kernels", side_effect=AssertionError), \
+            patch.object(surfacing, "_BASIS_CACHE_MAX_ENTRY", 2*block*angles.itemsize):
+        for count in (density, 2.**45):
+            expected = view._render(Q._stripe_gray(count * angles, phase))
+            with patch.object(Q, "_stripe_gray", wraps=Q._stripe_gray) as direct:
+                actual = view.image(count, phase=phase)
+            np.testing.assert_array_equal(actual, expected)
+            sizes = [call.args[0].size for call in direct.call_args_list]
+            assert 0 < max(sizes) <= block
+            assert (sum(sizes) < len(angles)) == (count == density)
+
+        # Every byte needs exact shading. Avoid gathering the entire block.
+        full = np.resize(edges, len(angles))
+        with patch.object(np, "flatnonzero", side_effect=AssertionError):
+            actual = Q._stripe_still(full, density, phase)
+        np.testing.assert_array_equal(actual, Q._stripe_gray(density * full, phase))
+
+
 def test_zebra_view_indexes_repeated_phases_without_moving_byte_transitions():
     from unittest.mock import patch
 
