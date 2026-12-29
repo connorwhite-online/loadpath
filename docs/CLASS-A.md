@@ -5673,6 +5673,41 @@ the other face bounds calculations, the 64 faces took 597 → 566 ms
 over 12 pairs. The median paired reduction was 6.0% before kernel
 sizing.
 
+**Sizing panels inside STEP compounds.** A detached panel inside a
+shell's box can change how STEP groups the faces. On two reopened
+compounds the generic box missed a crown, shrinking the diagonal
+used to grade reflections. Walking nested shells and compounds with
+their accumulated placements and orientations restores the rational
+stripe jump from 0.996204 to 1.008247 and the polynomial one from
+0.998475 to 1.001357. Both joins now fail as they do on the shells
+alone. The measured G2 jumps are unchanged. Any leaf other than a
+face defers the whole shape to OpenCascade.
+
+For a rational crop with a locally certified peak, raise the inset
+lower bound on that side. Ordinary rim samples cannot do this.
+Try the midpoint of each remaining interval, capped at its upper
+bound. Skip the kernel only if the rounded estimates lie within
+`tol / sqrt(12)` of both endpoints on all six sides. Even when six
+different faces set the extrema, each length can then change by at
+most twice that allowance, bounding the diagonal change by `tol`.
+
+Against `65939ee0`, repeat the rotation study with `Random(3605551275)`
+and tangential control pairs (9/32, 13/32) and (19/32, 23/32). Export
+and reopen the 64 cells. Wrap each readback in a nested compound
+with a flat panel spanning the middle third of its reference box
+in X and Y, one third up in Z. Against independent extrema on the
+reopened trims, diagonal errors above 1e−7 mm fell from 44 to one.
+The worst error fell from 3.50e−6 to 1.78e−7 mm. The remaining
+windshield case still uses the kernel. Every grouped size matched
+the corresponding standalone face after the change.
+
+Over six warm pairs alternating order by input and sweep, median CPU
+time for `part_size` fell from 10.79 to 2.72 s for the 64 compounds
+and from 8.69 to 1.83 s for the faces alone. Kernel calls fell from
+64 to nine in both batches. Sizing the five original joined windows
+wrapped as compounds cost more, 23.9 to 42.5 ms over 12 warm pairs.
+These timings exclude STEP reads and compound construction.
+
 **Spline rows on rational trims.** Clamping a cut for the inward
 derivative and extracting Bernstein coefficients for the box both
 use short de Boor recurrences. With JIT, clamping overwrites rows

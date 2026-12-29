@@ -2170,6 +2170,11 @@ def test_rational_crop_keeps_a_compressed_peak_in_the_stripe_scale():
         path = os.path.join(tmp, "crop.step")
         SU.write_step(_shell([crop, end]), path, full_precision=True)
         shell = step.read_step(path)
+        # A detached panel inside the box makes STEP wrap the shells in
+        # a compound. Missing the same crown would now give a false pass.
+        inside = _graph(lambda x, y: 4., 75., 80., 10., 15.)
+        SU.write_step([shell, inside], path, full_precision=True)
+        assembly = step.read_step(path)
     report = C.check(shell, detail=True)
     edge, = report["edges"]
     assert abs(report["size"] - expected) < tol
@@ -2177,6 +2182,38 @@ def test_rational_crop_keeps_a_compressed_peak_in_the_stripe_scale():
     assert edge["G1"] < 1e-10 and abs(edge["G2"] - k) < 1e-12
     assert abs(edge["stripeJump"] - expected*k/C.STRIPE_PITCH) < 1e-9
     assert report["class"] == "none" and report["counts"]["fail"]["kink"] == 1
+    grouped = C.check(assembly, detail=True)
+    assert abs(grouped["size"] - expected) < tol
+    assert grouped["class"] == "none" and grouped["counts"]["fail"]["kink"] == 1
+
+
+def test_nested_panel_compound_accumulates_locations_and_defers_mixed_shapes():
+    from OCP.BRep import BRep_Builder
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeVertex
+    from OCP.Precision import Precision
+    from OCP.TopLoc import TopLoc_Location
+    from OCP.TopoDS import TopoDS_Compound
+    from OCP.gp import gp_Pnt, gp_Trsf, gp_Vec
+    from loadpath.booleans import box
+
+    builder = BRep_Builder()
+    group, nested = TopoDS_Compound(), TopoDS_Compound()
+    builder.MakeCompound(group)
+    builder.MakeCompound(nested)
+    face = _graph(lambda x, y: 0., 0., 10., 0., 20.).face()
+    shift = gp_Trsf()
+    shift.SetTranslation(gp_Vec(3., 0., 5.))
+    loc = TopLoc_Location(shift)
+    builder.Add(group, face)
+    builder.Add(nested, face.Moved(loc))
+    builder.Add(group, nested.Moved(loc))
+    tol = Precision.Confusion_s()
+    expected = np.linalg.norm(np.array([16., 20., 10.]) + 2*tol)
+    assert abs(C._panel_size(group) - expected) < tol
+    builder.Add(group, BRepBuilderAPI_MakeVertex(gp_Pnt(100., 0., 0.)).Vertex())
+    assert C._panel_size(group, crop_box=box) is None
+    lo, hi = box(group)
+    assert C.part_size(group) == np.linalg.norm(hi-lo)
 
 
 def test_reversed_step_crop_keeps_the_analytic_stripe_scale():
@@ -2873,6 +2910,31 @@ def test_rational_crop_skips_enclosed_kernel_boxes_in_a_shell():
             size = C.part_size(shell)
         assert abs(size - expected) < tol
         assert kernel.call_count == 2
+
+
+def test_rational_crop_certified_peaks_share_the_diagonal_budget():
+    from unittest.mock import Mock
+    from OCP.Precision import Precision
+
+    tol = Precision.Confusion_s()
+    budget = tol / np.sqrt(12.)
+    lower = np.ones(6)
+    peaks = {3: 2.}
+    upper = np.ones(6) + budget
+    upper[3] += 1.
+    crop = C._CropBounds(None, np.zeros(3), lower, upper, peaks=peaks)
+    kernel = Mock(return_value=(-lower[:3]-tol, lower[3:]+tol))
+    mid = crop.estimate(tol, kernel)
+    kernel.assert_not_called()
+    assert np.all(upper - mid <= budget) and mid[3] >= peaks[3]
+    assert lower[3] == 1.
+
+    # Another face may supply every other side. A single unresolved
+    # interval must still ask the kernel, even if a rim sample reaches it.
+    upper[0] = 1. + 3*budget
+    crop.rim = upper.copy()
+    crop.estimate(tol, kernel)
+    kernel.assert_called_once()
 
 
 def test_rational_crop_rechecks_a_side_when_the_largest_hull_falls_short():
@@ -4681,6 +4743,7 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_oblique_size_and_combs_share_the_wire_but_resample,
          test_knot_trim_bounds_include_retained_interior_peaks_only, test_knot_trim_excludes_a_hole_but_defers_a_bowed_rim,
          test_rational_crop_keeps_a_compressed_peak_in_the_stripe_scale,
+         test_nested_panel_compound_accumulates_locations_and_defers_mixed_shapes,
          test_rational_crops_on_one_carrier_use_their_own_intervals,
          test_nearly_rectangular_rational_crop_needs_a_spatial_bound,
          test_rational_overhang_needs_a_spatial_bound,
@@ -4708,6 +4771,7 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_rational_crop_keeps_kernel_padding_local_in_a_shell,
          test_rational_crop_skips_enclosed_kernel_boxes_in_a_shell,
          test_rational_crop_rechecks_a_side_when_the_largest_hull_falls_short,
+         test_rational_crop_certified_peaks_share_the_diagonal_budget,
          test_bezier_bisection_keeps_scaled_ties_and_child_order,
          test_rational_crop_compacts_children_without_losing_discarded_caps,
          test_rational_crop_hull_keeps_the_upper_bound_after_subdivision,

@@ -3136,6 +3136,21 @@ class _CropBounds:
     peaks: dict[int, float] | None = None
 
     def estimate(self, tol, box):
+        floor = self.lower
+        if self.peaks:
+            # Locally certified peaks raise the floor even if AddOptimal
+            # misses the inset. Ordinary rim samples still need its check.
+            floor = self.lower.copy()
+            for axis, height in self.peaks.items():
+                floor[axis] = max(floor[axis], height)
+            # The midpoint minimises the worst error. Check both distances
+            # after rounding, including any overshoot of a computed cap.
+            # A shell can take its six extrema from six different faces.
+            mid = np.minimum(self.upper, floor + (self.upper - floor) / 2)
+            error = np.maximum(np.abs(mid - floor), self.upper - mid)
+            if error.max() <= tol / np.sqrt(12.):
+                return mid
+
         lo, hi = box(self.face)
         # Undo AddOptimal's padding here. _panel_size restores it once,
         # after taking maxima over neighbouring faces.
@@ -3146,12 +3161,7 @@ class _CropBounds:
             # covers the retained rectangle to within its own precision.
             # If it misses even that rectangle, keep the inner bound.
             np.maximum(values, self.rim, out=values, where=values + tol >= self.lower)
-        if self.peaks:
-            # A locally bounded peak is within its own signed budget
-            # even when the kernel missed the inset rectangle.
-            for axis, height in self.peaks.items():
-                values[axis] = max(values[axis], height)
-        return np.clip(values, self.lower, self.upper)
+        return np.clip(values, floor, self.upper)
 
 
 _DEFER_CROP = object()
@@ -3597,15 +3607,16 @@ def _include_crops(crops, reference, best, tol, box):
 def _panel_size(shape, panels=(), *, crop_box=None):
     """Bound spline panels and their neighbours, or defer to OCCT."""
     from OCP.Precision import Precision
-    from OCP.TopAbs import TopAbs_FACE, TopAbs_SHELL
+    from OCP.TopAbs import TopAbs_COMPOUND, TopAbs_FACE, TopAbs_SHELL
     from OCP.TopoDS import TopoDS, TopoDS_Iterator
     from .surfacing import _BASIS_CACHE_MAX_ENTRY
 
     # Both axes use identity coefficients. Share the extraction matrix
-    # across this shell only, including the costlier repeated-knot case.
+    # across this shape only, including the costlier repeated-knot case.
     rows = {}
     remaining = _BASIS_CACHE_MAX_ENTRY
-    shell = shape.ShapeType() == TopAbs_SHELL
+    groups = (TopAbs_SHELL, TopAbs_COMPOUND)
+    grouped = shape.ShapeType() in groups
 
     def extract(basis, *, rational, interval=None):
         nonlocal remaining
@@ -3614,29 +3625,40 @@ def _panel_size(shape, panels=(), *, crop_box=None):
             return rows[key]
         # A shell's stripe scale needs positions across the whole
         # rectangle. No common tangent is required at a span boundary.
-        matrix = _bezier_spans(basis, allow_c0=shell, rational=rational, interval=interval)
+        matrix = _bezier_spans(basis, allow_c0=grouped, rational=rational, interval=interval)
         if matrix is not None and matrix.nbytes + basis.t.nbytes <= remaining:
             rows[key] = matrix
             remaining -= matrix.nbytes + basis.t.nbytes
         return matrix
 
-    def children(shell):
-        it = TopoDS_Iterator(shell)
-        while it.More():
-            yield it.Value()
+    def children(group):
+        # STEP can wrap panels in nested compounds. Accumulate locations
+        # and orientations, and expose every leaf so a loose edge or
+        # solid still sends the entire shape to the kernel.
+        stack = [TopoDS_Iterator(group)]
+        while stack:
+            it = stack[-1]
+            if not it.More():
+                stack.pop()
+                continue
+            child = it.Value()
             it.Next()
+            if child.ShapeType() in groups:
+                stack.append(TopoDS_Iterator(child))
+            else:
+                yield child
 
     tol = Precision.Confusion_s()
     best = None
     other = []
     crops = []
-    kernel = _DEFER_CROP if shell and crop_box is not None else crop_box
+    kernel = _DEFER_CROP if grouped and crop_box is not None else crop_box
     trimmed = unsupported = False
-    faces = children(shape) if shell else [shape]
+    faces = children(shape) if grouped else [shape]
     for i, f in enumerate(faces):
         if f.ShapeType() != TopAbs_FACE:
             return None
-        # Topology indexes distinct faces, while the shell iterator
+        # Topology indexes distinct faces, while the shape iterator
         # visits every use. Require the same placement and orientation.
         panel = panels[i] if i < len(panels) and panels[i].face.IsEqual(f) else None
         local = _panel_extrema(TopoDS.Face(f), tol, panel, extract, crop_box=kernel)
