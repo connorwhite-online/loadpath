@@ -234,6 +234,8 @@ prediction only. Checked against analytic power laws and independent
 STEP derivatives on polynomial and reparameterized Carrera cells.
 A native plane contributes zero normal curvature to either model,
 checked on tangent spline joins against equivalent flat STEP patches.
+Between samples, a local quadratic fit suggests a probe only. Checked
+on analytic curvature peaks and third-row edits to reopened Carrera trims.
 Near-knot curvature peaks are checked on a widening strip and against
 direct STEP derivatives on Carrera joins with varying transverse speed.
 Polynomial end probes assume affine transverse speed to suggest sites,
@@ -3924,8 +3926,52 @@ def _rational_end_gap(end, other, a, b, u, v):
     return (other-end) * (crossing/(1+crossing))
 
 
-def _end_rechecks(S, jump, ev, params):
-    """Predict a possible one-stripe crossing, never a grade."""
+def _interior_jump_probes(t, jump, span):
+    """Vertices of local parabolas that exceed one stripe, in edge order."""
+    # With nonnegative samples, the largest possible rise above a
+    # sampled peak is on a flat step opposite a drop to zero. For
+    # step widths h (flat) and k (drop), it is peak*h²/(4*k*(h+k)).
+    # Rule out the entire edge cheaply, even on a dense, noisy join.
+    widths = np.diff(t)
+    peak = jump.max()
+    if peak * widths.max() <= 4 * (1 - peak) * widths.min():
+        return
+
+    # As in _span_probes, a knot and a regular site may coincide
+    # to edge precision. Keep both measurements, but don't fit a
+    # slope across that gap: it can amplify roundoff into a peak.
+    resolution = np.finfo(float).eps * span
+    change = np.diff(jump)
+    previous = None
+    for i in np.flatnonzero((change[:-1] >= 0) & (change[1:] <= 0)) + 1:
+        a, b, c = map(float, t[i-1:i+2])
+        if min(b-a, c-b) <= resolution:
+            continue
+        # Scale the two gaps to sum to one. In these coordinates
+        # the interpolant at offset s from b is
+        # jump[i] + ((L*y - R*x)*s - (L+R)*s²)/(x*y).
+        x, y = (b-a)/(c-a), (c-b)/(c-a)
+        L, R = float(change[i-1])*y, -float(change[i])*x
+        if L + R == 0:
+            continue
+        offset = (L*y - R*x) / (2*(L+R))
+        if (L+R)*offset**2 <= (1-float(jump[i]))*x*y:
+            continue
+        # Either end of a level step can predict its midpoint.
+        # Compute it from the same side so it rounds only one way.
+        if L == 0:
+            probe = a + (b-a)/2
+        elif R == 0:
+            probe = b + (c-b)/2
+        else:
+            probe = b + offset*(c-a)
+        if a < probe < c and probe != b and probe != previous:
+            yield probe
+            previous = probe
+
+
+def _jump_rechecks(S, jump, ev, params):
+    """Predict possible one-stripe crossings, never a grade."""
     from OCP.BRep import BRep_Tool
 
     for r, (_, edge, _, _, ids) in enumerate(S["edges"]):
@@ -3964,6 +4010,7 @@ def _end_rechecks(S, jump, ev, params):
             probe = end + gap/2
             if min(end, t[i]) < probe < max(end, t[i]):
                 extra.append(probe)
+        extra.extend(_interior_jump_probes(t[order], values[order], hi-lo))
         if extra:
             yield r, np.concatenate((t, extra))
 
@@ -3975,7 +4022,7 @@ def _edge_metrics(topology, samples, size, ev):
     params = _edge_parameters(edges, samples, ev)
     S = _edge_samples(topology, samples, ev, params=params)
     rows, info, jump = _measure_edges(S, size, ev)
-    retry = dict(_end_rechecks(S, jump, ev, params))
+    retry = dict(_jump_rechecks(S, jump, ev, params))
     if retry:
         # Revisit only the affected joins, keeping their old sites
         # and the comb reference of the entire original network.

@@ -183,7 +183,7 @@ On the same 162 trimmed Carrera pairs with the edits rescaled to
 0.999 and 1.001 stripes, the default check caught all 72 breaks
 at 1.001, up from zero. All 90 smooth or sub-limit cases kept their
 grades. Independent STEP derivatives confirmed each new measurement.
-Peaks away from the ends or with a different profile can still escape.
+The end model alone can miss peaks between interior sites.
 
 On a rational spline, the weights can compress the same physical
 break into a much shorter parameter interval. For a straight,
@@ -266,6 +266,39 @@ and edge grading, took 17% and 11% more CPU in two blocks of 16
 alternating warm pairs. Full grading of the five original shells
 changed by less than 0.4% in either block of 32 pairs (median
 paired changes).
+
+A peak can also lie between regular samples in the middle of a
+join. On joins eligible for the end checks, fit a parabola through
+each sampled local maximum and its two neighbours in edge parameter
+order. Use the actual spacing, including knot probes. Keep all
+measurements but skip fits across gaps within machine epsilon on
+the normalized edge. If a fit exceeds one stripe while the measured
+jumps all pass, include its peak in the same recheck. Two equal
+high samples can suggest the same midpoint. Measure it once. Only
+surface measurements count. A peak without a nearby sampled maximum
+or with a different profile can still escape.
+
+Against `ca74aab2`, this caught 72 of 72 analytic STEP breaks, up
+from 24. All 84 controls passed, including 12 flat-topped profiles
+where the quadratic predicted a break. On the six Carrera cell
+interpolants at degrees two through four, retain the middle eighth
+across the join. Offset the third row along a fixed normal with a
+quadratic profile peaking at one third, one half or two thirds of
+the join. Test both signs after STEP readback. At 12 regular sites
+the check caught all 108 injected 1.001-stripe breaks, up from zero.
+Each needed one additional measurement. The 108 controls at 0.999,
+18 smooth joins and 108 clear breaks at 1.05 kept their grades.
+The same decisions held after reversing and exchanging parameters
+on the trimmed face. At 36 sites both versions caught every break.
+Independent OpenCascade derivatives at 8,192 interior sites per join
+confirmed the peaks. These edits test inspection only. The original
+24 shared joins kept their A+ grades at all six densities.
+
+Grading 18 loaded midpoint breaks at 1.001 took 74.1 ms before and
+91.1 ms after, including the second pass on those joins. For the
+six unedited networks the batch medians were 46.6 and 46.1 ms.
+The median paired CPU changes were +21.2% and -0.7% respectively
+over 32 alternating warm pairs after STEP import.
 
 The first interior row also matters. On a clamped side the transverse
 derivative scales with the ratio of the interior and boundary weight

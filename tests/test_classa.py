@@ -600,6 +600,46 @@ def test_predicted_end_crossing_needs_a_measured_break():
     assert .999*(1-(1/13)**2) < rows[0]["stripeJump"] < .999
 
 
+def test_confirm_a_stripe_peak_between_interior_samples():
+    flat = _graph(lambda x, y: 0., 0., 1., -1., 0.)
+    for centre in (.5, .35):
+        # The jump peaks midway between two equal samples, or beside
+        # an inserted knot that makes the surrounding gaps unequal.
+        def height(x, y):
+            return (1 - ((x-centre)/(1-centre))**2) * y*y/2
+
+        bent = _graph(height, 0., 1., 0., 1.)
+        if centre != .5:
+            bent = bent.insert_knots(u=[.25])
+        rows, _ = C.edge_metrics(_shell([flat, bent]), size=1.001*C.STRIPE_PITCH)
+        edge, = rows
+        assert len(edge["points"]) == 12 and edge["G1"] < 1e-10
+        assert abs(edge["stripeJump"] - 1.001) < 1e-10
+        np.testing.assert_allclose(edge["pointJump"], [centre, 0., 0.], atol=1e-10)
+
+    # The two flanking triples must agree on a single midpoint.
+    t = np.array([.1, .2, .4, .6])
+    probes = C._interior_jump_probes(t, np.array([.9, .999, .999, .9]), 1.)
+    np.testing.assert_allclose(list(probes), [.3], rtol=0, atol=1e-15)
+
+    # On the windshield a knot and a regular site differ by one ulp.
+    t = np.array([1/3, np.nextafter(1/3, 1.), .34])
+    jump = np.array([.8, 1.4, 1.1]) * 1e-12
+    assert not list(C._interior_jump_probes(t, jump, 1.))
+
+
+def test_interior_stripe_prediction_cannot_fail_a_flat_peak():
+    # A parabola through three samples overshoots one stripe, but
+    # the actual curvature 1 - (2x-1)^4 never exceeds one.
+    flat = _graph(lambda x, y: 0., 0., 1., -1., 0.)
+    x, y = np.meshgrid(np.linspace(0., 1., 5), [0., .5, 1.], indexing="ij")
+    z = np.zeros_like(x)
+    z[1::2, 2] = 1.
+    bent = SU.Surface(np.stack((x, y, z), axis=-1), 4, 2)
+    rows, _ = C.edge_metrics(_shell([flat, bent]), size=.99995*C.STRIPE_PITCH)
+    assert abs(rows[0]["stripeJump"] - .99995) < 1e-10
+
+
 def test_native_plane_keeps_the_spline_end_check_after_step():
     import tempfile
     from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace
@@ -5090,6 +5130,8 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_end_curvature_at_a_transverse_step_trim,
          test_confirm_a_near_limit_jump_inside_the_join,
          test_predicted_end_crossing_needs_a_measured_break,
+         test_confirm_a_stripe_peak_between_interior_samples,
+         test_interior_stripe_prediction_cannot_fail_a_flat_peak,
          test_native_plane_keeps_the_spline_end_check_after_step,
          test_rational_join_confirms_a_marginal_jump_inside_either_end,
          test_rational_end_overshoot_is_checked_on_the_surface,
