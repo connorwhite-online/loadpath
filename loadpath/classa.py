@@ -2270,8 +2270,43 @@ def _quarter_nets(e, nets):
     return kids.transpose(0, 1, 3, 2, 4).reshape(-1, a, b)
 
 
+@njit(cache=True)
+def _concave_rows(nets):
+    """Reduce second differences in place of allocating two difference grids per axis."""
+    n, a, b = nets.shape
+    along_u = np.empty(n, dtype=np.bool_)
+    for k in range(n):
+        u = v = np.inf
+        for i in range(a):
+            for j in range(b):
+                x = nets[k, i, j]
+                # Match np.diff twice, including at nearly tied curvatures.
+                if i >= 2:
+                    y = nets[k, i-1, j]
+                    d = (x-y) - (y-nets[k, i-2, j])
+                    if not np.isfinite(d):
+                        return None
+                    u = min(u, d)
+                if j >= 2:
+                    y = nets[k, i, j-1]
+                    d = (x-y) - (y-nets[k, i, j-2])
+                    if not np.isfinite(d):
+                        return None
+                    v = min(v, d)
+        u *= (a-1)*(a-2)
+        v *= (b-1)*(b-2)
+        if not np.isfinite(u) or not np.isfinite(v):
+            return None
+        along_u[k] = u <= v
+    return along_u
+
+
 def _concave_u(e, nets):
     """Choose a split direction from the most negative second difference."""
+    if nets.dtype == np.float64 and _spline_row_jit():
+        along_u = _concave_rows(nets)
+        if along_u is not None:
+            return along_u
     u = e.p * (e.p-1) * np.diff(nets, n=2, axis=1).min(axis=(1, 2))
     v = e.q * (e.q-1) * np.diff(nets, n=2, axis=2).min(axis=(1, 2))
     return u <= v
@@ -2282,13 +2317,19 @@ def _bisect_nets(e, nets, *, along_u=None):
     a, b = e.p+1, e.q+1
     # A linear span attains both extrema at its ends. Split only
     # across the rulings, even when they twist from one end to the other.
-    if e.q == 1:
+    if min(e.p, e.q) == 1:
+        n_u = len(nets) if e.q == 1 else 0
+    else:
+        if along_u is None:
+            along_u = _concave_u(e, nets)
+        n_u = np.count_nonzero(along_u)
+    # Once all surviving spans split the same way, skip gathering and
+    # scattering an entire batch (twice for homogeneous coordinates).
+    if n_u == len(nets):
         return (_split_halves(e.p) @ nets).reshape(-1, a, b)
-    if e.p == 1:
+    if not n_u:
         both_v = nets @ _split_halves(e.q).T
         return both_v.reshape(-1, a, 2, b).swapaxes(1, 2).reshape(-1, a, b)
-    if along_u is None:
-        along_u = _concave_u(e, nets)
     kids = np.empty((len(nets), 2, a, b))
     kids[along_u] = (_split_halves(e.p) @ nets[along_u]).reshape(-1, 2, a, b)
     both_v = nets[~along_u] @ _split_halves(e.q).T

@@ -2829,6 +2829,28 @@ def test_rational_crop_keeps_a_second_peak_near_a_trimmed_corner():
     assert C._panel_size(face) is None
 
 
+def test_bezier_bisection_keeps_scaled_ties_and_child_order():
+    from types import SimpleNamespace
+
+    # U has degree two, V three. Both scaled second differences equal
+    # -6 on the middle patch. On the first, only the raw U bend is larger.
+    e = SimpleNamespace(p=2, q=3)
+    nets = np.zeros((3, 3, 4))
+    nets[:, 1, :] = np.array([1.25, 1.5, 1.75])[:, None]
+    nets[:, :, 1:3] += 1.
+    np.testing.assert_array_equal(C._concave_u(e, nets), [False, True, True])
+    expected = np.concatenate([
+        np.stack(np.split(nets[0] @ C._halves(e.q).T, 2, axis=1)),
+        (C._halves(e.p) @ nets[1:]).reshape(4, 3, 4)])
+    for group, children in [(nets, expected), (nets[:1], expected[:2]), (nets[1:], expected[2:])]:
+        np.testing.assert_array_equal(C._bisect_nets(e, group), children)
+
+    # Two first differences still tie here. Expanding a - 2b + c
+    # would instead round the first row's V difference below one.
+    square = np.array([[[0., 2.**-54, 1.], [0., 0., 1.], [1., 1., 2.]]])
+    assert C._concave_u(SimpleNamespace(p=2, q=2), square)[0]
+
+
 def test_rational_crop_hull_keeps_the_upper_bound_after_subdivision():
     from OCP.Precision import Precision
 
@@ -4527,6 +4549,7 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_rational_crop_keeps_kernel_padding_local_in_a_shell,
          test_rational_crop_skips_enclosed_kernel_boxes_in_a_shell,
          test_rational_crop_rechecks_a_side_when_the_largest_hull_falls_short,
+         test_bezier_bisection_keeps_scaled_ties_and_child_order,
          test_rational_crop_hull_keeps_the_upper_bound_after_subdivision,
          test_rational_crop_encloses_the_diagonal_and_samples_the_curved_rim,
          test_reversed_step_crop_keeps_the_analytic_stripe_scale,

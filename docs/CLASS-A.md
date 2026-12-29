@@ -5493,6 +5493,34 @@ the new helper with an empty cache took 2.95 CPU seconds in one
 fresh process after Numba startup. Loading it from cache in another
 took 7 ms. The original joined fits and grades bypass it.
 
+**Choosing the axis of subdivision.** For each active Bézier patch,
+scan the projected controls once for the minimum second difference
+in each direction. Subtract consecutive first differences before
+scaling each minimum by its degree times one less than its degree.
+This preserves the U tie break even when expanding the difference
+would change the rounding. With floating point traps, nonfinite
+differences or JIT disabled, use the original NumPy reductions.
+When all patches split the same way, multiply the whole batch by
+the subdivision matrix directly. For rational patches the numerator
+and weight still share one decision.
+
+Against `14c0b3bf`, repeat the preceding rotation experiment with
+`Random(2236067977)` and control pairs (5/32, 21/32) and (11/32, 27/32).
+Replay both calls to `_rational_extrema` per cell, one for attained
+values and one for enclosing bounds. All 128 results matched exactly.
+Median CPU time over 24 alternating warm pairs was 562 → 324 ms.
+The median paired reduction was 24%. The 64 stationary-knot cases
+and 64 random-knot cases above took 250 → 127 and 819 → 436 ms
+respectively, again with identical results. These times exclude trim
+refinement, kernel sizing and fitting.
+
+Including trim refinement, the 64 new cells took 1738 → 1505 ms
+before kernel sizing. Time both versions back to back on each face,
+alternating the order by face and sweep. Over 12 warm sweep pairs
+the median paired reduction was 15.6%. After Numba startup, the
+first direction scan took 2.20 CPU seconds with an empty cache and
+9 ms in a separate process with the populated cache.
+
 **Spline rows on rational trims.** Clamping a cut for the inward
 derivative and extracting Bernstein coefficients for the box both
 use short de Boor recurrences. With JIT, clamping overwrites rows
