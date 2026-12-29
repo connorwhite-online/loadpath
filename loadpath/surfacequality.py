@@ -78,6 +78,8 @@ catch a phantom ridge or a lump before anyone looks:
   Checked ray refinement against analytic graphs and independent height
   intersections on six reopened Carrera panels. Compared skipping frozen
   rays with full refinement on those panels and six closed STEP fixtures.
+  Compared reuse of visible patch evaluators across strips and silhouettes
+  with fresh evaluators on rational creases and six closed Carrera STEP fixtures.
   Checked perimeter tessellation against analytic silhouettes and the
   same intersections.
   Checked subpixel coverage against a cut mirror, overlapping patches,
@@ -1118,11 +1120,45 @@ def _ray_normals(ev, uv, pixels, camera, limits, steps, offsets=None):
     return _zebra_normals(da, db)
 
 
-def _visible_normals(patches, visible, params, *, camera=None, pixels=None, ray_steps=0, offsets=None):
-    """Evaluate only the front patch at each visible sample, grouped by patch."""
+def _zebra_evaluators(camera, ray_steps):
+    """Prepare each visible spline in the original eye frame, within one view."""
     from .classa import _BSplineFace
     from .surfacing import _BASIS_CACHE_MAX_ENTRY
 
+    cache = {}
+    remaining = _BASIS_CACHE_MAX_ENTRY
+
+    def prepare(surface):
+        nonlocal remaining
+        # The projection holds every surface alive across both passes.
+        # Supersampling changes the sensor scale but never the eye.
+        key = id(surface)
+        if key in cache:
+            return cache[key]
+        ev = _BSplineFace.from_surface(surface)
+        limits = ()
+        if ray_steps:
+            ev.origin -= camera.position
+            limits = tuple(_zebra_knots(surface, axis)[1:] for axis in ("u", "v"))
+        block = max(1, _BASIS_CACHE_MAX_ENTRY // max(ev.A[0].nbytes, ev.A[:, 0].nbytes))
+        # Count the translated net, both identity bases and any crease
+        # arrays. A single large face can exceed the entire budget.
+        size = ev.A.nbytes + ev.origin.nbytes + ev._Bu.c.nbytes + ev._Bv.c.nbytes
+        size += sum(crease.nbytes for crease, _ in limits)
+        entry = ev, limits, block
+        if size <= remaining:
+            cache[key] = entry
+            remaining -= size
+        return entry
+
+    return prepare
+
+
+def _visible_normals(patches, visible, params, *, camera=None, pixels=None, ray_steps=0, offsets=None,
+                     prepare=None):
+    """Evaluate only the front patch at each visible sample, grouped by patch."""
+    if prepare is None:
+        prepare = _zebra_evaluators(camera, ray_steps)
     kernel = None if ray_steps else _spline_normal_kernel()
     ends = np.cumsum([count for _, count in patches])
     ids = np.searchsorted(ends, visible, side="right")
@@ -1142,11 +1178,7 @@ def _visible_normals(patches, visible, params, *, camera=None, pixels=None, ray_
             continue
         # Keep the homogeneous quotient rule for rational patches and bound
         # the largest basis contraction for high-resolution views.
-        ev = _BSplineFace.from_surface(surface)
-        if ray_steps:
-            ev.origin -= camera.position
-            limits = [_zebra_knots(surface, axis)[1:] for axis in ("u", "v")]
-        block = max(1, _BASIS_CACHE_MAX_ENTRY // max(ev.A[0].nbytes, ev.A[:, 0].nbytes))
+        ev, limits, block = prepare(surface)
         for offset in range(start, end, block):
             live = order[offset:min(offset + block, end)]
             if ray_steps:
@@ -2181,9 +2213,10 @@ def _project_zebra(surfaces, camera, n, spline_normals, ray_steps, boundary_fact
         raise ValueError("expected one projected point per zebra vertex")
     F, face_map = _zebra_topology(meshes, offset)
     del meshes, layouts, triangles
-    uv_map = None
+    uv_map = prepare = None
     if spline_normals:
         values, uv_map = _zebra_parameters(samples)
+        prepare = _zebra_evaluators(camera, ray_steps)
 
     scale = 1
 
@@ -2205,13 +2238,13 @@ def _project_zebra(surfaces, camera, n, spline_normals, ray_steps, boundary_fact
             if reuse:
                 scale = k
         return _raster_rays(screen, F, values, patches, camera, spline_normals, ray_steps,
-                            k, sample_pattern, edge, uv_map, face_map)
+                            k, sample_pattern, edge, uv_map, face_map, prepare)
 
     return sample
 
 
 def _raster_rays(S, F, samples, patches, camera, spline_normals, ray_steps, k, sample_pattern, edge,
-                 uv_map, face_map):
+                 uv_map, face_map, prepare):
     from copy import copy
     from .raster import _raster
     from .surfacing import _BASIS_CACHE_MAX_ENTRY
@@ -2266,7 +2299,8 @@ def _raster_rays(S, F, samples, patches, camera, spline_normals, ray_steps, k, s
                                uv_map=uv_map, face_map=face_map)
         if spline_normals:
             values = _visible_normals(patches, owners[covered], values, camera=camera,
-                                      pixels=pixels, ray_steps=int(ray_steps), offsets=offsets)
+                                      pixels=pixels, ray_steps=int(ray_steps), offsets=offsets,
+                                      prepare=prepare)
         return _reflected_rays(values, covered, camera, normalize=True, offsets=offsets,
                                first_row=start, sensor=sensor)
 

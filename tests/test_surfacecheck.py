@@ -1467,6 +1467,49 @@ def test_zebra_row_batches_keep_global_rays_and_visibility():
         np.testing.assert_allclose(actual, rays, atol=1e-14, rtol=0.)
 
 
+def test_zebra_visible_splines_are_prepared_once_across_strips_and_edges():
+    from unittest.mock import patch
+    from loadpath import classa, surfacing
+
+    # A rational crease crosses the silhouette. The duplicate behind
+    # it never wins a sample and should never need an evaluator.
+    poles = np.array([[[x, y, .15*abs(y)] for y in (-1., 0., 1.)] for x in (-1., 1.)])
+    panels = [_Panel(poles - [0., 0., z], 1, 1, weights=[[1., 2., 1.]]*2) for z in (0., 1.)]
+    options = dict(n=(5, 7), spline_normals=True, supersample=2,
+                   edge_supersample=3, sample_pattern="rotated")
+    build = classa._BSplineFace.from_surface
+    prepare = Q._zebra_evaluators
+
+    def fresh(camera, steps):
+        return lambda surface: prepare(camera, steps)(surface)
+
+    with patch.object(surfacing, "_BASIS_CACHE_MAX_ENTRY", 3*38*3*8):
+        for steps, height in [(0, 3.), (2, 3.), (2, 4.)]:
+            cam = Camera(width=19, height=23, direction="top", position=(0., 0., height), fov=50.)
+            with patch.object(Q, "_zebra_evaluators", fresh), \
+                    patch.object(classa._BSplineFace, "from_surface", wraps=build) as calls:
+                ref = Q.ZebraView(panels, cam, ray_steps=steps, **options)
+            assert calls.call_count > 2
+            with patch.object(classa._BSplineFace, "from_surface", wraps=build) as calls:
+                view = Q.ZebraView(panels, cam, ray_steps=steps, **options)
+            calls.assert_called_once_with(panels[0])
+            np.testing.assert_array_equal(view._rays, ref._rays)
+
+
+def test_zebra_visible_splines_share_one_storage_budget():
+    from unittest.mock import patch
+    from loadpath import surfacing
+
+    poles = np.array([[[x, y, 0.] for y in (0., 1.)] for x in (0., 1.)])
+    a, b = _Panel(poles, 1, 1), _Panel(poles + 1., 1, 1)
+    # Room for both nets, but just one with its origin and identity bases.
+    with patch.object(surfacing, "_BASIS_CACHE_MAX_ENTRY", 2*poles.nbytes):
+        prepare = Q._zebra_evaluators(None, 0)
+        first, other = prepare(a), prepare(b)
+        assert prepare(a)[0] is first[0]
+        assert prepare(b)[0] is not other[0]
+
+
 def test_zebra_final_pass_scales_from_original_projection():
     from unittest.mock import patch
     from loadpath import raster
