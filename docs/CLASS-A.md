@@ -5722,6 +5722,38 @@ and from 8.69 to 1.83 s for the faces alone. Kernel calls fell from
 wrapped as compounds cost more, 23.9 to 42.5 ms over 12 warm pairs.
 These timings exclude STEP reads and compound construction.
 
+**Edges that extend past their trim knots.** On the remaining
+windshield case above, the edge ends at 0.9999999976389046. Its
+cubic UV curve ends at 0.9999999976389045. Even that one-float
+difference put the edge outside the guarantee of the pole hull.
+Adding just the endpoint can still miss a peak on the extension.
+
+For rational overhang sizing, extract the overlapping Bézier spans
+and extend the terminal polynomials by de Casteljau. Use these spans
+for both the outer box and the refined rim search. At distance `d`
+in retained span widths the absolute Bernstein weights sum to
+`(1+2d)^p`. Limit amplification of pole errors to one bit. Defer
+if the sum exceeds two or there is no overlap. The UV closure,
+surface weight and spatial uncertainty checks still apply. Grid
+classification never reuses this extended box.
+
+Against `9bc45237`, repeating the 64 transfers above reduced the
+windshield diagonal error from 1.78e−7 to 4.81e−9 mm and its worst
+side error from 4.18e−7 to 7.80e−9 mm. The other 63 sizes matched.
+Median CPU time for that face fell from 519 to 11 ms over 24 warm
+pairs. For all 64 faces, alternating order by face and sweep over
+eight pairs gave 1.78 → 1.59 s excluding STEP reads.
+
+Repeat with `Random(4123105625)` and tangential control pairs
+(21/64, 31/64) and (33/64, 43/64). All 64 reopened sizes matched
+and timing showed no clear change. On separate copies advance the
+upper parameter of each curved edge one float toward infinity.
+This put 59 ends outside the knots. Recompute reference extrema
+on the altered curves. Composition with the original polynomial
+charts agreed within 1.81e−11 mm. Of 64 valid copies, side misses
+above 1e−7 mm fell from 40 to zero and diagonal misses from 28 to
+zero. Seven diagonal errors increased by at most 7.47e−9 mm.
+
 **Spline rows on rational trims.** Clamping a cut for the inward
 derivative and extracting Bernstein coefficients for the box both
 use short de Boor recurrences. With JIT, clamping overwrites rows

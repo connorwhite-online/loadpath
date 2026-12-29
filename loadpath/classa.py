@@ -2661,10 +2661,11 @@ def _crop_rectangles(face, bounds, *, include_hulls=False):
     shape = face.face if isinstance(face, _CombFace) else face
     extended = boxes is None
     if extended:
-        # A reversed STEP side can run past a linear spline's knots.
-        # UVBounds can miss the actual endpoints. Include them in the
-        # outer bound without caching this walk for grid classification.
-        boxes = _spline_boxes(shape, limit, affine_extensions=True)
+        # STEP can run an edge past its pcurve knots. Only the rational
+        # overhang path checks an extended polynomial hull in space.
+        # Never cache this walk for grid classification.
+        boxes = _spline_boxes(shape, limit, affine_extensions=True,
+                              polynomial_extensions=include_hulls)
         if boxes is None:
             return None
     segments, _, gap = boxes
@@ -2712,12 +2713,9 @@ def _crop_rectangles(face, bounds, *, include_hulls=False):
     return (lower[0], upper[0], lower[1], upper[1]), bounds
 
 
-def _pcurve_extrema(curve, a, b):
-    """Return attained interior UV sites, a tight box and clipped Bezier spans.
-
-    A STEP fit can oscillate between knots. Discard a span only if
-    its whole control hull lies inside the box of attained points.
-    """
+def _pcurve_spans(curve, a, b):
+    """Extract a polynomial trim over its full edge range, including STEP overruns."""
+    from math import expm1, log
     from scipy.interpolate import BSpline
     from .surfacing import _BASIS_CACHE_MAX_ENTRY
 
@@ -2725,10 +2723,40 @@ def _pcurve_extrema(curve, a, b):
     n = curve.NbPoles()
     if not a < b or n * (p+1)**2 * 8 > _BASIS_CACHE_MAX_ENTRY:
         return None
+    t = _arr(curve.KnotSequence())
+    lo, hi = max(a, t[p]), min(b, t[-p-1])
+    if not lo < hi:
+        return None
     poles = np.array([curve.Pole(i+1).Coord() for i in range(n)])
-    basis = BSpline(_arr(curve.KnotSequence()), poles, p)
-    spans = _bezier_spans(basis, interval=(a, b))
+    spans = _bezier_spans(BSpline(t, poles, p), interval=(lo, hi))
     if spans is None or not len(spans):
+        return None
+    if a < lo or b > hi:
+        # Measure each extension in widths of its retained end span.
+        # At distance d the absolute Bernstein weights sum to (1+2d)^p.
+        # Limit amplification of pole errors to one bit.
+        limit = expm1(log(2.) / p) / 2
+        left = (lo-a)/(min(hi, t[p+1])-lo) if a < lo else 0.
+        right = (b-hi)/(hi-max(lo, t[-p-2])) if b > hi else 0.
+        if max(left, right) > limit:
+            return None
+        _extend_end_spans(spans.reshape(-1, p+1, 2), left, right)
+        if not np.isfinite(spans).all():
+            return None
+    return spans
+
+
+def _pcurve_extrema(curve, a, b):
+    """Return attained interior UV sites, a tight box and clipped Bezier spans.
+
+    A STEP fit can oscillate between knots. Discard a span only if
+    its whole control hull lies inside the box of attained points.
+    """
+    from .surfacing import _BASIS_CACHE_MAX_ENTRY
+
+    p = curve.Degree()
+    spans = _pcurve_spans(curve, a, b)
+    if spans is None:
         return None
     nets = spans.reshape(-1, p+1, 2)
     ends = nets[[0, -1], [0, -1]]
@@ -4931,7 +4959,8 @@ def _spline_inside(face, uv, us, vs):
     return classify(face, uv, us, vs, segments[:, 0], segments[:, 1])
 
 
-def _spline_boxes(face, samples, *, lines_only=False, affine_extensions=False):
+def _spline_boxes(face, samples, *, lines_only=False, affine_extensions=False,
+                  polynomial_extensions=False):
     """Bound the UV trims of a nonperiodic spline, or request a pointwise test.
 
     A line lies in its endpoint box and a polynomial B-spline in its
@@ -4971,13 +5000,18 @@ def _spline_boxes(face, samples, *, lines_only=False, affine_extensions=False):
             if isinstance(curve, Geom2d_BSplineCurve):
                 if lines_only or curve.IsPeriodic() or curve.IsRational() or curve.NbPoles() >= samples:
                     return None
-                if a < curve.FirstParameter() or b > curve.LastParameter():
-                    # Beyond the hull a single affine span is still
-                    # enclosed by the two evaluated endpoints below.
-                    if not (affine_extensions and curve.Degree() == 1
-                            and curve.NbPoles() == 2 and curve.NbKnots() == 2):
+                outside = a < curve.FirstParameter() or b > curve.LastParameter()
+                # A single affine span is enclosed by the endpoints
+                # below. Curved extensions need their own control hull.
+                if outside and polynomial_extensions and curve.NbPoles() > 2:
+                    poles = _pcurve_spans(curve, a, b)
+                    if poles is None:
                         return None
-                poles = np.array([curve.Pole(i+1).Coord() for i in range(curve.NbPoles())])
+                elif outside and not (affine_extensions and curve.Degree() == 1
+                                     and curve.NbPoles() == 2 and curve.NbKnots() == 2):
+                    return None
+                else:
+                    poles = np.array([curve.Pole(i+1).Coord() for i in range(curve.NbPoles())])
                 hulls.append((poles.min(axis=0), poles.max(axis=0)))
             if edge.Orientation() == TopAbs_REVERSED:
                 a, b = b, a

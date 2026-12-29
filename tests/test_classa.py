@@ -2365,6 +2365,55 @@ def _bezier_crop(g, sides):
     return face
 
 
+def test_extended_trim_bounds_a_peak_beyond_the_pcurve_knots():
+    from OCP.Geom2d import Geom2d_BSplineCurve
+    from OCP.OCP.collections import Array1_gp_Pnt2d
+    from OCP.gp import gp_Pnt2d
+
+    # y = t*(17/8-t) peaks at 17/16. Neither the original control
+    # hull nor the extended edge endpoints reach above 9/8.
+    points = [(0., 0.), (.5, 17/16), (1., 9/8)]
+    for a, b, order in [(1/8, 9/8, points), (-1/8, 7/8, points[::-1])]:
+        poles = Array1_gp_Pnt2d(1, 3)
+        for i, xy in enumerate(order, 1):
+            poles.SetValue(i, gp_Pnt2d(*xy))
+        curve = Geom2d_BSplineCurve(poles, SU._arr1([0., 1.]), SU._arr1([3, 3], "int"), 2)
+        sites, (_, upper), _ = C._pcurve_extrema(curve, a, b)
+        assert abs(upper[1] - (17/16)**2) < 1e-14
+        assert abs(sites[:, 1].max() - upper[1]) < 1e-14
+        assert C._pcurve_extrema(curve, 1., 2.) is None
+        assert C._pcurve_extrema(curve, 0., 1.25) is None
+
+
+def test_rational_overhang_includes_a_refitted_cubic_past_its_last_knot():
+    from OCP.BRep import BRep_Builder, BRep_Tool
+    from OCP.Precision import Precision
+    from loadpath import step
+
+    # STEP can put the edge end one float beyond the last knot.
+    # v = 1 + 3*h*t²*(1-t) reaches 1 + 4*h/9 at t = 2/3.
+    h, length, weight = 2.**-32, 1000., 128.
+    x, y = np.mgrid[0:1:2j, 0:1:2j]
+    patch = SU.Surface(np.stack((x, length*y, 0*x), -1), 1, 1, weights=weight**(1-y))
+    p, q, r, s = (0., 0.), (1., 0.), (1., 1.), (0., 1.)
+    face = _bezier_crop(patch.geom, ([p, q], [q, r], [r, (2/3, 1.), (1/3, 1+h), s], [s, p]))
+    edge = next(e for e in SU.boundary_edges(face)
+                if BRep_Tool.CurveOnSurface_s(e, face, 0., 0.).Degree() == 3)
+    BRep_Builder().Range(edge, face, 0., np.nextafter(1., 2.))
+    assert step.shape_valid(face)
+    tol = Precision.Confusion_s()
+    peak = length*(1+4*h/9)/(1-(weight-1)*4*h/9)
+    expected = np.linalg.norm(np.array([1., peak, 0.]) + 2*tol)
+
+    def clipped(f):
+        return np.zeros(3)-tol, np.array([1., length, 0.])+tol
+
+    panel = C._CombFace(face)
+    size = C._panel_size(face, [panel], crop_box=clipped)
+    assert size is not None and abs(size - expected) < tol
+    assert panel.trim_boxes is None and C._trim_boxes(panel, 36**2) is None
+
+
 def test_rational_overhang_needs_a_spatial_bound():
     from unittest.mock import patch as mock_patch
     from OCP.Precision import Precision
@@ -4767,6 +4816,8 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_nested_panel_compound_accumulates_locations_and_defers_mixed_shapes,
          test_rational_crops_on_one_carrier_use_their_own_intervals,
          test_nearly_rectangular_rational_crop_needs_a_spatial_bound,
+         test_extended_trim_bounds_a_peak_beyond_the_pcurve_knots,
+         test_rational_overhang_includes_a_refitted_cubic_past_its_last_knot,
          test_rational_overhang_needs_a_spatial_bound,
          test_rational_overhang_extends_only_the_terminal_polynomials,
          test_rational_overhang_bounds_each_side_separately,
