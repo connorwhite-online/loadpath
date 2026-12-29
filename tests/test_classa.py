@@ -2581,6 +2581,25 @@ def test_rational_overhang_strip_ranges_match_closed_hulls():
     assert C._rim_strip_caps(rows, arcs, low, high, left, right, width) is None
 
 
+def test_rational_overhang_prunes_strips_and_arcs_in_order():
+    # A tied strip drops out. Arcs can span a gap, hit just a dropped
+    # strip, or miss all strips even when every strip survives.
+    caps = np.array([0., 2., 1., 3., 0.])
+    first = np.array([0, 3, 2, 1, 5, 0])
+    stop = np.array([1, 4, 3, 2, 5, 5])
+    i = np.arange(len(caps))[:, None]
+    meets = (first <= i) & (i < stop)
+    for excess in (-1., 1., 3.):
+        rows = np.arange(45.).reshape(5, 3, 3)
+        lo, hi = np.arange(5.), np.arange(5.) + .5
+        arcs = np.arange(48.).reshape(6, 4, 2)
+        keep = caps > excess
+        expected = rows[keep], lo[keep], hi[keep], arcs[meets[keep].any(axis=0)]
+        n, m = C._prune_rim(rows, lo, hi, caps, first, stop, arcs, excess)
+        for got, want in zip((rows[:n], lo[:n], hi[:n], arcs[:m]), expected):
+            np.testing.assert_array_equal(got, want)
+
+
 def test_rational_overhang_compares_separated_edge_peaks():
     from OCP.Precision import Precision
     from loadpath import step
@@ -4641,6 +4660,7 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_rational_overhang_bounds_a_peak_above_the_inner_rectangle,
          test_rational_overhang_locates_a_peak_inside_an_oscillating_trim,
          test_rational_overhang_strip_ranges_match_closed_hulls,
+         test_rational_overhang_prunes_strips_and_arcs_in_order,
          test_rational_overhang_compares_separated_edge_peaks,
          test_rational_overhang_retains_the_saddle_corner,
          test_sloping_rational_crop_keeps_the_stripe_failure_after_step,

@@ -5607,6 +5607,45 @@ over 24 warm pairs. The full face bounds, including trim refinement,
 took 2521 → 2424 ms over 12 pairs. That difference was inconclusive
 under variable CPU load. All measured bounds and sizes matched.
 
+**Pruning trim strips and arcs.** After sampling the trim midpoints,
+keep each strip whose cap strictly exceeds the attained excess. Count
+survivors at every boundary in the original strip order. Keep an arc
+only when the counts at the two ends of its strip range differ. Both
+passes move survivors forward in the fresh subdivision buffers. This
+preserves gaps and shared endpoints without copying whole arrays at
+each split. A shorter view can retain the allocation until the next
+split. The workspace checks and dense NumPy fallback are unchanged.
+
+Against `b264a59b`, repeat the rotation study with `Random(3316624790)`
+and tangential control pairs (11/32, 17/32) and (15/32, 21/32).
+The cubic's tangential speed reaches its minimum at 5/14 or 9/14
+before the rational map. On 64 cells, replay the 82 calls to
+`_rim_peak` over 24 alternating warm pairs. Median CPU time fell
+from 230 to 157 ms per batch. The median paired reduction was 29%.
+The stationary-knot and random-knot sets above took 278 → 193 and
+465 → 318 ms for 80 and 81 calls respectively. All 193 certified
+heights and 50 deferrals matched. After Numba startup, the first
+call cost 1.24 CPU seconds with an empty cache and 9 ms in another
+process with a populated cache. The five original joined windows
+bypass this search.
+
+Export and reopen the 64 new cells at full precision. Compute fresh
+references on their actual trim curves. Composing the reopened UV
+traces with the rotated polynomial chart agreed with direct spline
+evaluation within 1.80e−11 mm. OpenCascade D1 gave side differences
+above 1e−7 mm on 20 faces. Putting the steep edge first on a copy
+reduced the largest sampled D1 position discrepancy from 2.79e−6
+to 1.83e−12 mm. Both revisions kept all side errors below 8.27e−8 mm
+against the spline reference.
+
+Whole-batch timings on these readbacks were noisy. With the other
+benchmarks idle, pair calls on each input and alternate the order by
+input and sweep. The 82 peak searches took 125 → 101 ms over 24
+warm pairs, with identical heights and fallback decisions. Including
+the other face bounds calculations, the 64 faces took 597 → 566 ms
+over 12 pairs. The median paired reduction was 6.0% before kernel
+sizing.
+
 **Spline rows on rational trims.** Clamping a cut for the inward
 derivative and extracting Bernstein coefficients for the box both
 use short de Boor recurrences. With JIT, clamping overwrites rows

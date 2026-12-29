@@ -2885,6 +2885,36 @@ def _rim_strip_caps(rows, arcs, low, high, left, right, width):
     return lo, hi, caps, first, stop
 
 
+@njit(cache=True)
+def _prune_rim(rows, lo, hi, caps, first, stop, arcs, excess):
+    """Compact the fresh subdivision buffers in order, writing only behind the read head."""
+    counts = np.empty(len(rows)+1, np.intp)
+    counts[0] = 0
+    n = 0
+    for i in range(len(rows)):
+        if caps[i] > excess:
+            if n != i:
+                lo[n], hi[n] = lo[i], hi[i]
+                for j in range(rows.shape[1]):
+                    for c in range(3):
+                        rows[n, j, c] = rows[i, j, c]
+            n += 1
+        counts[i+1] = n
+    if not n:
+        return 0, 0
+
+    # The prefix count changes across an arc's range iff a strip survives.
+    m = 0
+    for i in range(len(arcs)):
+        if counts[stop[i]] > counts[first[i]]:
+            if m != i:
+                for j in range(arcs.shape[1]):
+                    for c in range(2):
+                        arcs[m, j, c] = arcs[i, j, c]
+            m += 1
+    return n, m
+
+
 def _rim_peak(e, rows, normal, lo, hi, on_u, outline, axis, base, height):
     """Pair local edge bounds with attained heights along an oscillating trim."""
     from .surfacing import _BASIS_CACHE_MAX_ENTRY
@@ -2960,17 +2990,16 @@ def _rim_peak(e, rows, normal, lo, hi, on_u, outline, axis, base, height):
         height = max(height, heights.max(initial=-np.inf))
         # Q already charges the budget. Each discarded strip remains
         # covered by the attained height plus that allowance.
-        keep = caps > height - base
-        if not keep.any():
-            return height
-        rows, lo, hi = rows[keep], lo[keep], hi[keep]
         if sparse:
-            # A prefix count changes across a slice iff some strip survives.
-            counts = np.empty(len(keep)+1, np.intp)
-            counts[0] = 0
-            np.cumsum(keep, out=counts[1:])
-            arcs = arcs[counts[stop] > counts[first]]
+            n, m = _prune_rim(rows, lo, hi, caps, first, stop, arcs, height - base)
+            if not n:
+                return height
+            rows, lo, hi, arcs = rows[:n], lo[:n], hi[:n], arcs[:m]
         else:
+            keep = caps > height - base
+            if not keep.any():
+                return height
+            rows, lo, hi = rows[keep], lo[keep], hi[keep]
             arcs = arcs[meets[keep, :len(arcs)].any(axis=0)]
     return None
 
