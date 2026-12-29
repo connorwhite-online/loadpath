@@ -1499,6 +1499,8 @@ def test_zebra_ray_steps_stop_at_a_crease():
 
 
 def test_zebra_ray_steps_reject_a_reversed_projection_per_pixel():
+    from unittest.mock import patch
+
     from loadpath.classa import _BSplineFace
 
     # Viewed along -Z, the graph y = z² folds at v = .5, where z = 0.
@@ -1516,6 +1518,18 @@ def test_zebra_ray_steps_reject_a_reversed_projection_per_pixel():
     z = np.array([.2, 0., .4 - (.4**2 - .05)/.8])
     expected = np.column_stack((np.zeros(3), -np.ones(3), 2*z))
     np.testing.assert_allclose(normals, expected / np.linalg.norm(expected, axis=1)[:, None], atol=1e-14)
+
+    # Model a batch that shrinks below the local evaluator's cutoff.
+    # Neither frozen ray may be retried or pick up a rejected tangent.
+    with patch.object(ev, "_local_pairs", side_effect=lambda size, order: size > 1), \
+            patch.object(ev, "_local_derivs", wraps=ev._local_derivs) as evaluate:
+        with np.errstate(divide="raise", invalid="raise"):
+            refined = Q._ray_normals(ev, uv, np.array([53, 54, 45]), cam, [(np.empty(0), False)]*2, 3)
+        assert [len(call.args[0]) for call in evaluate.call_args_list] == [3, 3, 1, 1]
+    for _ in range(2):
+        z[2] -= (z[2]**2 - .05) / (2*z[2])
+    expected[:, 2] = 2*z
+    np.testing.assert_allclose(refined, expected / np.linalg.norm(expected, axis=1)[:, None], atol=1e-14)
 
 
 def test_zebra_visible_normals_at_knots_and_periodic_seams():

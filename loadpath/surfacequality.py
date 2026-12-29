@@ -66,8 +66,10 @@ catch a phantom ridge or a lump before anyone looks:
   and six reopened Carrera windows. Checked camera projection and
   interpolated normals on a distant mirror and translated Carrera patches.
   Checked ray refinement against analytic graphs and independent height
-  intersections on six reopened Carrera panels. Checked perimeter
-  tessellation against analytic silhouettes and the same intersections.
+  intersections on six reopened Carrera panels. Compared skipping frozen
+  rays with full refinement on those panels and six closed STEP fixtures.
+  Checked perimeter tessellation against analytic silhouettes and the
+  same intersections.
   Checked subpixel coverage against a cut mirror, overlapping patches,
   full RGB block averages and higher-resolution renders of the reopened panels.
   Checked rotated sample locations against selected high-resolution rays
@@ -950,14 +952,26 @@ def _ray_normals(ev, uv, pixels, camera, limits, steps, offsets=None):
     # exactly on a knot. Smooth knot lines can be crossed freely.
     lo, hi = np.empty_like(uv), np.empty_like(uv)
     for k, (crease, seam) in enumerate(limits):
-        side = np.searchsorted(crease, uv[:, k], side="right")
         end = np.nextafter(1., 0.) if seam else 1.
+        if not len(crease):
+            lo[:, k], hi[:, k] = 0., end
+            continue
+        side = np.searchsorted(crease, uv[:, k], side="right")
         lo[:, k] = np.r_[0., crease][side]
         hi[:, k] = np.r_[np.nextafter(crease, 0.), end][side]
 
+    subset = None
     for step in range(steps + 1):
-        d = ev.derivs(uv, order=1)
-        p, a, b = d[0, 0], d[1, 0], d[0, 1]
+        if subset is None:
+            d = ev.derivs(uv, order=1)
+            p, a, b = d[0, 0], d[1, 0], d[0, 1]
+        else:
+            # The live set can shrink below the dense evaluator's cutoff.
+            # Keep both the original spline arithmetic and the full row
+            # layout for camera dot products, which can round differently
+            # on a shorter batch. Frozen rows cannot re-enter the solve.
+            d = ev._local_derivs(*uv[subset].T, order=1)
+            p[subset], a[subset], b[subset] = d[0, 0], d[1, 0], d[0, 1]
         depth = p @ camera.forward
         r, s = project(p)
         if not camera.perspective:
@@ -971,16 +985,23 @@ def _ray_normals(ev, uv, pixels, camera, limits, steps, offsets=None):
         # Freeze each ray independently at its last improvement. A
         # projected fold can make the next step singular or reverse it.
         if step == 0:
-            best, da, db = error, a, b
+            da, db = a, b
             facing = np.sign(det)
             live = (depth > 0.) & (det != 0.)
         else:
             live &= (depth > 0.) & (np.sign(det) == facing) & (error < best)
-            np.copyto(best, error, where=live)
-            np.copyto(da, a, where=live[:, None])
-            np.copyto(db, b, where=live[:, None])
+            if live.all():
+                da, db = a, b
+            else:
+                # Keep the last accepted tangents separate from the
+                # trial buffers before reusing them on the next step.
+                np.copyto(da, a, where=live[:, None])
+                np.copyto(db, b, where=live[:, None])
+                if step < steps and ev._local_pairs(len(uv), 1):
+                    subset = np.flatnonzero(live)
         if step == steps or not live.any():
             break
+        best = error
         delta = np.column_stack((r*yv - s*xv, s*xu - r*yu))
         delta[~live] = 0.
         np.divide(delta, det[:, None], out=delta, where=live[:, None])

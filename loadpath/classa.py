@@ -721,28 +721,33 @@ class _BSplineFace:
         return (self._end_spans and workspace > _BASIS_CACHE_MAX_ENTRY
                 and hasattr(_fill_paired, "py_func"))
 
+    def _local_derivs(self, u, v, order, left=None):
+        """Keep local spline arithmetic on a subset of an existing paired batch."""
+        u, v = self._parameters(u, v, left)
+        values = _paired_derivatives(self.A, self.tu, self.tv, u, v, order)
+        return self._euclidean(dict(zip(_DERIV, values)))
+
     def _derivs(self, u, v, left, grid, order):
         # Distances need positions, reflections need first derivatives.
         # Curvature needs order two, curvature rates need order three.
         if order not in (0, 1, 2, 3):
             raise ValueError("derivative order must be 0 through 3")
+        if not grid and self._local_pairs(u.size, order):
+            return self._local_derivs(u, v, order, left)
+        from .surfacing import _BASIS_CACHE_MAX_ENTRY
+
         keys = _DERIV[:(order + 1) * (order + 2) // 2]
         u, v = self._parameters(u, v, left)
         c = self.A.shape[2]
-        if not grid and self._local_pairs(u.size, order):
-            raw = dict(zip(keys, _paired_derivatives(self.A, self.tu, self.tv, u, v, order)))
+        limit = _BASIS_CACHE_MAX_ENTRY if grid or self._cache_pairs else 0
+        X, Bv = self._tensor_factors(u, v, order, limit)
+        if grid:
+            raw = {(a, b): (Bv[b] @ X[a]).reshape(-1, c) for a, b in keys}
+        elif (c == 3 and self._end_spans and u.ndim == v.ndim == 1 and len(u) == len(v)
+              and hasattr(_paired_xyz, "py_func")):
+            raw = {(a, b): _paired_xyz(Bv[b], X[a]) for a, b in keys}
         else:
-            from .surfacing import _BASIS_CACHE_MAX_ENTRY
-
-            limit = _BASIS_CACHE_MAX_ENTRY if grid or self._cache_pairs else 0
-            X, Bv = self._tensor_factors(u, v, order, limit)
-            if grid:
-                raw = {(a, b): (Bv[b] @ X[a]).reshape(-1, c) for a, b in keys}
-            elif (c == 3 and self._end_spans and u.ndim == v.ndim == 1 and len(u) == len(v)
-                  and hasattr(_paired_xyz, "py_func")):
-                raw = {(a, b): _paired_xyz(Bv[b], X[a]) for a, b in keys}
-            else:
-                raw = {(a, b): np.einsum("kj,kjc->kc", Bv[b], X[a]) for a, b in keys}
+            raw = {(a, b): np.einsum("kj,kjc->kc", Bv[b], X[a]) for a, b in keys}
         return self._euclidean(raw)
 
     def _euclidean(self, raw):
