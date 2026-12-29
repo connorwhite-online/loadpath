@@ -236,6 +236,8 @@ A native plane contributes zero normal curvature to either model,
 checked on tangent spline joins against equivalent flat STEP patches.
 Between samples, a local quadratic fit suggests a probe only. Checked
 on analytic curvature peaks and third-row edits to reopened Carrera trims.
+For rational joins also fit in chord distance, assuming a locally
+fractional linear parameter map. Checked on reweighted STEP joins.
 Near-knot curvature peaks are checked on a widening strip and against
 direct STEP derivatives on Carrera joins with varying transverse speed.
 Polynomial end probes assume affine transverse speed to suggest sites,
@@ -3926,13 +3928,25 @@ def _rational_end_gap(end, other, a, b, u, v):
     return (other-end) * (crossing/(1+crossing))
 
 
-def _interior_jump_probes(t, jump, span):
+def _interior_jump_probes(t, jump, span, *, points=None):
     """Vertices of local parabolas that exceed one stripe, in edge order."""
+    resolution = np.finfo(float).eps * span
+    widths = np.diff(t)
+    if points is not None:
+        # A rational mode and a knot probe can round to adjacent floats.
+        # Keep every measurement for grading and the parameter fit, but
+        # use just the first of each such run for the chord fit.
+        if widths.min() <= resolution:
+            keep = np.r_[True, widths > resolution]
+            t, jump, points = t[keep], jump[keep], points[keep]
+            if len(t) < 3:
+                return
+        widths = np.hypot.reduce(np.diff(points, axis=0), axis=1)
+
     # With nonnegative samples, the largest possible rise above a
     # sampled peak is on a flat step opposite a drop to zero. For
     # step widths h (flat) and k (drop), it is peak*h²/(4*k*(h+k)).
     # Rule out the entire edge cheaply, even on a dense, noisy join.
-    widths = np.diff(t)
     peak = jump.max()
     if peak * widths.max() <= 4 * (1 - peak) * widths.min():
         return
@@ -3940,7 +3954,6 @@ def _interior_jump_probes(t, jump, span):
     # As in _span_probes, a knot and a regular site may coincide
     # to edge precision. Keep both measurements, but don't fit a
     # slope across that gap: it can amplify roundoff into a peak.
-    resolution = np.finfo(float).eps * span
     change = np.diff(jump)
     previous = None
     for i in np.flatnonzero((change[:-1] >= 0) & (change[1:] <= 0)) + 1:
@@ -3950,16 +3963,30 @@ def _interior_jump_probes(t, jump, span):
         # Scale the two gaps to sum to one. In these coordinates
         # the interpolant at offset s from b is
         # jump[i] + ((L*y - R*x)*s - (L+R)*s²)/(x*y).
-        x, y = (b-a)/(c-a), (c-b)/(c-a)
+        if points is None:
+            x, y = (b-a)/(c-a), (c-b)/(c-a)
+        else:
+            h, k = map(float, widths[i-1:i+1])
+            if min(h, k) <= np.finfo(float).eps * (h+k):
+                continue
+            x, y = h/(h+k), k/(h+k)
         L, R = float(change[i-1])*y, -float(change[i])*x
         if L + R == 0:
             continue
         offset = (L*y - R*x) / (2*(L+R))
         if (L+R)*offset**2 <= (1-float(jump[i]))*x*y:
             continue
-        # Either end of a level step can predict its midpoint.
-        # Compute it from the same side so it rounds only one way.
-        if L == 0:
+        if points is not None:
+            # On a straight span with geometric weights, chord fraction
+            # z and parameter fraction u satisfy z/(1-z) = r*u/(1-u).
+            # Infer r at b, then invert at z=x+offset. On other spans
+            # this only locates a candidate for actual measurement.
+            left = (x+offset)*y*((b-a)/(c-a))
+            right = (y-offset)*x*((c-b)/(c-a))
+            probe = a + (c-a)*(left/(left+right))
+        elif L == 0:
+            # Either end of a level step can predict its midpoint.
+            # Compute it from the same side so it rounds only one way.
             probe = a + (b-a)/2
         elif R == 0:
             probe = b + (c-b)/2
@@ -3970,12 +3997,13 @@ def _interior_jump_probes(t, jump, span):
             previous = probe
 
 
-def _jump_rechecks(S, jump, ev, params):
+def _jump_rechecks(S, jump, points, ev, params):
     """Predict possible one-stripe crossings, never a grade."""
     from OCP.BRep import BRep_Tool
 
     for r, (_, edge, _, _, ids) in enumerate(S["edges"]):
-        values = jump[S["offsets"][r]:S["offsets"][r+1]]
+        sites = slice(S["offsets"][r], S["offsets"][r+1])
+        values = jump[sites]
         if len(values) < 2 or not 0 < values.max() <= 1:
             continue
         # A native plane has zero normal curvature in every direction.
@@ -4010,7 +4038,11 @@ def _jump_rechecks(S, jump, ev, params):
             probe = end + gap/2
             if min(end, t[i]) < probe < max(end, t[i]):
                 extra.append(probe)
-        extra.extend(_interior_jump_probes(t[order], values[order], hi-lo))
+        ordered, jumps = t[order], values[order]
+        extra.extend(_interior_jump_probes(ordered, jumps, hi-lo))
+        if rational and len(t) >= 3:
+            extra.extend(_interior_jump_probes(ordered, jumps, hi-lo, points=points[sites][order]))
+            extra = list(dict.fromkeys(extra))
         if extra:
             yield r, np.concatenate((t, extra))
 
@@ -4021,14 +4053,14 @@ def _edge_metrics(topology, samples, size, ev):
         return [], {"faces": faces, "open": nopen, "size": size, "evalFaces": 0}
     params = _edge_parameters(edges, samples, ev)
     S = _edge_samples(topology, samples, ev, params=params)
-    rows, info, jump = _measure_edges(S, size, ev)
-    retry = dict(_jump_rechecks(S, jump, ev, params))
+    rows, info, jump, points = _measure_edges(S, size, ev)
+    retry = dict(_jump_rechecks(S, jump, points, ev, params))
     if retry:
         # Revisit only the affected joins, keeping their old sites
         # and the comb reference of the entire original network.
         subset = faces, [edges[i] for i in retry], nopen
         refined = _edge_samples(subset, samples, ev, params=list(retry.values()))
-        updated, _, _ = _measure_edges(refined, size, ev, info["kref"])
+        updated, _, _, _ = _measure_edges(refined, size, ev, info["kref"])
         for i, row in zip(retry, updated):
             rows[i] = row
     return rows, info
@@ -4092,7 +4124,7 @@ def _measure_edges(S, size, ev, kref=None):
                      "point": peak(g1), "centre": pts.mean(0).tolist(),
                      "normal": (nm / max(np.linalg.norm(nm), 1e-30)).tolist(), "points": pts,
                      "pointGap": peak(g0), "pointKink": peak(kink), "pointJump": peak(g2), "pointComb": peak(combk)})
-    return rows, {"faces": faces, "open": S["open"], "size": size, "evalFaces": len(ev), "kref": kref}, jump
+    return rows, {"faces": faces, "open": S["open"], "size": size, "evalFaces": len(ev), "kref": kref}, jump, P
 
 
 # ---- faces: the comb of every iso-curve -------------------------------------

@@ -300,6 +300,44 @@ six unedited networks the batch medians were 46.6 and 46.1 ms.
 The median paired CPU changes were +21.2% and -0.7% respectively
 over 32 alternating warm pairs after STEP import.
 
+A rational change of parameter can move the sampled maximum even
+when the physical join stays fixed. For example, on the tangent
+graph `z = 4 h x (1-x) y²`, the jump at `y=0` peaks at `x=0.5`.
+With weights `r^i` on both surfaces this point is at `u=1/(1+r)`.
+Fitting a parabola in `u` can miss the peak altogether.
+
+On rational joins, also fit the parabola using the two 3D chord
+lengths between the three samples. On a straight edge with evenly
+spaced Bézier poles and geometric weights, the chord fraction `z`
+and the parameter fraction `u` within any such triple satisfy
+`z/(1-z) = R u/(1-u)`. Infer `R` from the middle sample and invert
+at the predicted peak. Use one representative for edge parameters
+within machine epsilon of the normalized span in this fit. Keep
+all earlier samples and predictions. On curved edges the mapping
+is approximate. Only the measured jump at a probe can fail a join.
+
+Against `365620b7` this caught 72 of 72 analytic 1.001-stripe
+breaks after STEP readback, up from 39. All 144 controls retained
+their grades. On each passing Carrera window, split the widest
+knot cell of the first face at mid-V and retain the middle quarter
+across the join. Interpolate third-row normal displacements at six
+evenly spaced U sites for a quadratic jump peaking at one third,
+one half or two thirds. Test both signs at weight ratios 1, 4,
+1/4, 16 and 1/16. The default check caught 120 of 120 marginal
+breaks, up from 58. Independent OpenCascade derivatives at 8,192
+interior sites per join confirmed all 62 corrections. The 260 smooth,
+0.999 and 1.1 stripe controls kept identical reports.
+
+This is a sampling check. On a separate set of asymmetric cubic
+profiles both versions caught 28 of 32 marginal breaks and passed
+all 32 below-limit controls. Both missed the peak at 0.683 of the
+original span with a weight ratio of 1/8 on all four panels.
+For the 120 quadratic marginal joins, 62 needed a new measurement
+pass and 31 added a point to an existing pass. Two blocks of 12
+alternating warm pairs took 21.0% and 11.6% more CPU by median
+paired change, including part sizing and edge checks. Grading the
+five original shells changed by -0.1% and +0.5% over 32 pairs each.
+
 The first interior row also matters. On a clamped side the transverse
 derivative scales with the ratio of the interior and boundary weight
 sums. A fast increase in the interior sum can suppress the measured

@@ -628,6 +628,53 @@ def test_confirm_a_stripe_peak_between_interior_samples():
     assert not list(C._interior_jump_probes(t, jump, 1.))
 
 
+def test_rational_interior_peak_follows_physical_chord_after_step():
+    import tempfile
+    from loadpath import step
+
+    # The normal curvature at y=0 is 4X(1-X), where geometric
+    # weights give X=r*u/(1-u+r*u). The physical maximum stays at
+    # X=.5 even when the edge parameter of that point moves.
+    x, y = np.meshgrid(np.linspace(0., 1., 4), [0., .5, 1.], indexing="ij")
+    for r in (1., 4., .25):
+        w = np.broadcast_to(r**np.arange(4)[:, None], x.shape)
+        z = np.zeros_like(x)
+        flat = SU.Surface(np.stack((x, y-1, z), -1), 3, 2, weights=w)
+        z[1:3, 2] = 2/3
+        bent = SU.Surface(np.stack((x, y, z), -1), 3, 2, weights=w)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "chord.step")
+            SU.write_step(_shell([flat, bent]), path, full_precision=True)
+            shell = step.read_step(path)
+        for peak in (.999, 1.001):
+            rows, _ = C.edge_metrics(shell, size=peak*C.STRIPE_PITCH)
+            edge, = rows
+            assert edge["G0"] < 1e-10 and edge["G1"] < 1e-10
+            assert (edge["stripeJump"] > 1) == (peak > 1)
+            if peak > 1:
+                assert abs(edge["stripeJump"] - peak) < 1e-10
+                np.testing.assert_array_equal(edge["pointJump"], [.5, 0., 0.])
+
+
+def test_chord_peak_uses_both_parameter_and_physical_spacing():
+    # A quarter of the parameter span covers two fifths of the
+    # straight edge. Its physical midpoint is at one third in t.
+    t = np.array([-3., -1., 5.])
+    jump = np.array([0., 4*.4*.6*1.001, 0.])
+    xyz = np.zeros((3, 3))
+    xyz[:, 0] = [0., 2., 5.]
+    for indices in ([0, 1, 2], [0, 1, 1, 2]):
+        # A second probe one ulp from the peak must not obscure it.
+        sites = t[indices]
+        if len(sites) == 4:
+            sites[2] = np.nextafter(sites[1], sites[3])
+        probes = C._interior_jump_probes(sites, jump[indices], 8., points=xyz[indices])
+        np.testing.assert_allclose(list(probes), [-3 + 8/3], rtol=0, atol=1e-14)
+    for x in (0., 5., 1.e-18):
+        xyz[1, 0] = x
+        assert not list(C._interior_jump_probes(t, jump, 8., points=xyz))
+
+
 def test_interior_stripe_prediction_cannot_fail_a_flat_peak():
     # A parabola through three samples overshoots one stripe, but
     # the actual curvature 1 - (2x-1)^4 never exceeds one.
@@ -5131,6 +5178,8 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_confirm_a_near_limit_jump_inside_the_join,
          test_predicted_end_crossing_needs_a_measured_break,
          test_confirm_a_stripe_peak_between_interior_samples,
+         test_rational_interior_peak_follows_physical_chord_after_step,
+         test_chord_peak_uses_both_parameter_and_physical_spacing,
          test_interior_stripe_prediction_cannot_fail_a_flat_peak,
          test_native_plane_keeps_the_spline_end_check_after_step,
          test_rational_join_confirms_a_marginal_jump_inside_either_end,
