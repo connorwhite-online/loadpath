@@ -806,6 +806,51 @@ def test_transverse_weights_use_distinct_roots_for_the_same_spline():
     assert abs(interior - 1/17) < 1e-14
 
 
+def test_transverse_weights_keep_boundary_probes_and_distinguish_both_rows():
+    # A=1+c*u. With a constant inward sum, curvature follows
+    # u*(1-u)*A, while the boundary factor follows u*(1-u)/A.
+    t = np.repeat([0., 1.], 3)
+    memo = {}
+    for c in (3., 8.):
+        w = 1 + c*np.array([0., .5, 1.])
+        peak = (c-1 + np.sqrt((c-1)**2 + 3*c))/(3*c)
+        for a, b in ((0., 1.), (1., 0.)):
+            def sites(inward):
+                return C._rational_weight_modes(t, 2, w, a, b, memo, inward=inward)
+
+            boundary, = sites(None)
+            assert sites(2*w) == (boundary,)
+            keep, extra = sites(np.ones(3))
+            assert keep == boundary
+            assert abs(a + (b-a)*extra - peak) < 1e-14
+
+
+def test_transverse_weights_shift_the_peak_on_a_geometric_boundary():
+    import tempfile
+    from loadpath import step
+
+    # At v=0 the boundary sum A=(1+u)² gives x=2u/(1+u). The next
+    # row has B=(1+u)(1+31u)/4, so y_v=B/A. The curvature jump is
+    # 4h*u*(1-u)*A/B². Its peak h/2 occurs at u=1/33, x=1/17.
+    x, y = np.mgrid[0:1:3j, 0:1:3j]
+    z = np.zeros_like(x)
+    w = np.broadcast_to([1., 2., 4.], x.shape).T.copy()
+    flat = SU.Surface(np.stack((x, y-1, z), -1), 2, 2, weights=w.copy())
+    w[:, 1] = np.array([1., 17., 64.])/4
+    w[:, 2] = 1.
+    z[1, 2] = .36
+    bent = SU.Surface(np.stack((x, y, z), -1), 2, 2, weights=w)
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, "mixed.step")
+        for face in (bent, bent.insert_knots(u=[.25, .75])):
+            SU.write_step(_shell([flat, face]), path, full_precision=True)
+            report = C.check(step.read_step(path), detail=True)
+            edge, = report["edges"]
+            assert edge["G1"] < 1e-10 and abs(edge["G2"] - .18) < 1e-10
+            assert edge["pointJump"] == [round(1/17, 2), 0., 0.]
+            assert edge["stripeJump"] > 1 and report["class"] == "none"
+
+
 def test_transverse_weights_shift_the_interior_curvature_peak():
     import tempfile
     from loadpath import step
@@ -3805,6 +3850,8 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_elevated_weight_derivative_at_a_cut_next_to_a_knot,
          test_rational_speed_on_a_partial_interior_join,
          test_transverse_weights_use_distinct_roots_for_the_same_spline,
+         test_transverse_weights_keep_boundary_probes_and_distinguish_both_rows,
+         test_transverse_weights_shift_the_peak_on_a_geometric_boundary,
          test_transverse_weights_shift_the_interior_curvature_peak,
          test_transverse_weights_can_hide_a_break_on_a_uniform_boundary,
          test_rational_interior_trim,

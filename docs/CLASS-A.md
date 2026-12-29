@@ -425,6 +425,41 @@ Default grading took 39.4 vs 40.1 ms for the six windows and 109.1 vs
 over 24 alternating warm pairs after STEP loading). Each edited join
 gained nine probes.
 
+**Varying weights on both rows.** Let `A` be the boundary weight sum
+and `W` the first inward sum. If transverse speed scales as `W/A`, a
+normal edit two rows in contributes a curvature term proportional to
+`B_i^p A/W²`. Probe the roots of
+`p s + s (1−s) (2 W′/W − A′/A) = i` in the directed trim coordinate
+`s`. Keep the original boundary probes even when the new ones differ.
+Proportional rows give the original sites. A geometric progression on
+the boundary alone does not imply proportional rows. The two sums
+share one basis evaluation, and the cache distinguishes both rows.
+For general profiles the search brackets one root per interior index
+and can miss other extrema.
+
+Against `3292d191`, 72 false A grades became failures on 640 analytic
+STEP pairs with affine sums. All 320 below-limit grades stayed A.
+For the four passing `--joined --polish` Carrera windows, split the
+widest knot cell of the first face halfway across V. Use the transverse
+map above on the second half with `R` of 4 and 8, multiplying all
+homogeneous coordinates by `1+u` in the direction of increasing speed.
+This leaves XYZ unchanged before editing. Move the second pole from
+the slow end two rows in along the original normal, targeting 0.95
+and 1.05 stripes with both signs. Include both directions, a smooth
+control and versions with knots inserted at 1/4 and 3/4.
+
+On 160 reopened pairs, 16 false A grades became failures. All 64
+breaks were detected and all 96 controls retained their grades.
+Worst jump error against 8,192 independent OpenCascade samples per
+join fell from 0.14446 to 3.6e−7 stripes. On the edited hood the
+measured peak moved from 35.0 to 21.8 mm along the join, raising the
+jump from 0.935 to 1.050 stripes. The extra nine or ten sites cost
+time. Over 24 alternating warm pairs on one CPU, median wall time
+for 16 positive over-limit edits rose from 189 to 214 ms without
+extra knots and from 153 to 163 ms with them. Timing was noisy.
+All five original windows retained identical grading reports apart
+from timing, including the wiper control which still fails the fit.
+
 When both faces are splines, also apply the rule to the intervals
 formed by the **combined** knot crossings, using the largest degree
 across both faces. Work in the shared edge parameter, since UV

@@ -198,10 +198,10 @@ Near-knot curvature peaks are checked on a widening strip and against
 direct STEP derivatives on Carrera joins with varying transverse speed.
 Weight-aware probes are checked on full and trimmed rational STEP joins
 with known end and interior peaks. Tests cover curvature peaks shifted
-by transverse speed on a uniform boundary and opposing weight progressions
-on split Carrera cells before and after knot insertion. Degree elevation
-is checked against analytic peaks and independent STEP derivatives on
-the same cells.
+by transverse speed on uniform and varying boundaries and opposing weight
+progressions on split Carrera cells before and after knot insertion.
+Degree elevation is checked against analytic peaks and independent
+STEP derivatives on the same cells.
 Probes for monotone and nonmonotone weights are checked against analytic
 rational basis maxima and direct STEP derivatives on edited Carrera joins.
 Sharing the roots of identical weight functions within an inspection is
@@ -1427,10 +1427,9 @@ def _trim_basis(t, p, x, reverse, *, with_slope=False):
     return (active, rows, slope) if with_slope else (active, rows)
 
 
-@njit(cache=True, error_model="numpy")
-def _weight_value_slope(knots, degree, weights, x, work):
+@njit(cache=True, inline="always")
+def _contract_weights(first, degree, weights, work):
     """Contract the two active basis rows in the same order as a scalar spline."""
-    first = _span_derivatives(knots, degree, x, work)
     value = slope = 0.
     for j in range(degree + 1):
         w = weights[first+j]
@@ -1439,35 +1438,58 @@ def _weight_value_slope(knots, degree, weights, x, work):
     return value, slope
 
 
+@njit(cache=True, error_model="numpy")
+def _weight_value_slope(knots, degree, weights, x, work):
+    first = _span_derivatives(knots, degree, x, work)
+    return _contract_weights(first, degree, weights, work)
+
+
+@njit(cache=True, error_model="numpy")
+def _mixed_log_slope(knots, degree, inward, boundary, x, work):
+    """Evaluate the log derivative of W²/A with a single basis calculation."""
+    first = _span_derivatives(knots, degree, x, work)
+    w, dw = _contract_weights(first, degree, inward, work)
+    a, da = _contract_weights(first, degree, boundary, work)
+    return 2*dw/w - da/a
+
+
 def _rational_weight_modes(knots, degree, weights, start, end, memo=None, *, inward=None):
     """Candidate peaks of boundary position or transverse curvature on a retained piece."""
     lo, hi = sorted((start, end))
     first = np.searchsorted(knots, lo, side="right") - degree - 1
     last = np.searchsorted(knots, hi, side="left")
     active = weights[first:last]
-    squared = np.all(active[1:] == active[:-1])
-    if squared:
-        # With constant boundary weights, transverse speed can still
-        # scale with the first inward weight sum W. A normal edit two
-        # rows in then contributes B_i/W² to transverse curvature.
-        if inward is None:
-            return ()
-        active = inward[first:last]
-        if np.all(active[1:] == active[:-1]):
-            return ()
-    elif (len(active) == degree + 1 and knots[first+1] == knots[first+degree]
-          and knots[last] == knots[last+degree-1]
-          and np.all(active[1:] / active[:-1] == active[1] / active[0])):
+    local = knots[first:last+degree+1]
+    constant = np.all(active[1:] == active[:-1])
+    roots = ()
+    if not constant:
         # The end-weight formula covers a geometric boundary progression
-        # on a Bezier span, including a subinterval. After knot insertion
-        # the active controls need not be Bezier coefficients.
-        return ()
+        # only on a Bezier span. It says nothing about transverse speed.
+        geometric = (len(active) == degree + 1 and knots[first+1] == knots[first+degree]
+                     and knots[last] == knots[last+degree-1]
+                     and np.all(active[1:] / active[:-1] == active[1] / active[0]))
+        if not geometric:
+            roots = _weight_roots(local, degree, active, start, end, memo)
+    if inward is None:
+        return roots
+    inner = inward[first:last]
+    if constant:
+        if np.all(inner[1:] == inner[:-1]):
+            return roots
+    elif np.array_equal(inner / inner.max(), active / active.max()):
+        # Proportional rows have the same peaks as the boundary.
+        return roots
+    return roots + _weight_roots(local, degree, inner, start, end, memo,
+                                 squared=True, boundary=None if constant else active)
 
-    # Adjacent faces often share the same weight function. Reuse
-    # only the roots, with the exact local knots and directed trim.
-    knots = knots[first:last+degree+1]
+
+def _weight_roots(knots, degree, active, start, end, memo, *, squared=False, boundary=None):
+    """Stationary sites for a single Bernstein factor on the directed trim."""
+    # Adjacent faces often share the boundary but have different inward
+    # rows. Cache each root family with just the functions it depends on.
     if memo is not None:
-        key = degree, start, end, squared, knots.tobytes(), active.tobytes()
+        key = (degree, start, end, squared, knots.tobytes(), active.tobytes(),
+               None if boundary is None else boundary.tobytes())
         if key in memo:
             return memo[key]
 
@@ -1478,10 +1500,16 @@ def _rational_weight_modes(knots, degree, weights, start, end, memo=None, *, inw
     # gives p*s + s*(1-s)*W'(s)/W(s) = i. The left side is the
     # weighted mean control index. Its derivative in log(s/(1-s))
     # is the index variance, positive for positive weights. Evaluate
-    # W on the spline so inserting knots preserves the root. For W²
-    # double the log derivative. That root is unique for affine W,
-    # but general weights or multiple spans can have other extrema.
+    # W on the spline so inserting knots preserves the root.
+    #
+    # With boundary sum A and inward sum W, transverse speed can
+    # scale as W/A. A normal edit two rows in then contributes
+    # B_i^p * A/W² to curvature. Use the log derivative of W²/A.
+    # For constant A and affine W the peak is unique. General
+    # profiles can have other extrema, so these are probes only.
     W = BSpline.construct_fast(knots, np.ascontiguousarray(active), degree)
+    if boundary is not None:
+        A = BSpline.construct_fast(knots, np.ascontiguousarray(boundary), degree)
     width = end - start
     # Every root search uses the same spline. Share the span search and
     # degree p-1 basis between W and W' at each trial parameter.
@@ -1491,6 +1519,12 @@ def _rational_weight_modes(knots, degree, weights, start, end, memo=None, *, inw
         if s == 0. or s == 1.:
             return degree*s - i
         x = start + width*s
+        if boundary is not None:
+            if work is None:
+                rate = 2*float(W(x, 1))/float(W(x)) - float(A(x, 1))/float(A(x))
+            else:
+                rate = _mixed_log_slope(W.t, degree, W.c, A.c, x, work)
+            return degree*s - i + s*(1-s)*width*rate
         if work is None:
             value, slope = float(W(x)), float(W(x, 1))
         else:
