@@ -1,0 +1,54 @@
+name: publish-mcp
+
+# Lists server.json's version in the MCP registry
+# (io.github.connorwhite-online/loadpath) using GitHub's own sign-in (OIDC):
+# no token and no device code. Runs after publish.yml uploads to PyPI, or by
+# hand (Actions > publish-mcp > Run workflow) with no PyPI upload, for example
+# to list a version that is already on PyPI. It waits until PyPI serves the
+# version, because the registry checks the package.
+
+on:
+  workflow_run:
+    workflows: [publish]
+    types: [completed]
+  workflow_dispatch:
+
+jobs:
+  registry:
+    # after a publish run, only when that run succeeded
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      id-token: write   # registry sign-in (OIDC)
+      contents: read
+    env:
+      MCP_PUBLISHER_VERSION: v1.8.28
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+      - name: Wait for PyPI to serve the version
+        run: |
+          v=$(python3 -c "import json;print(json.load(open('server.json'))['packages'][0]['version'])")
+          for i in $(seq 1 40); do
+            curl -sf "https://pypi.org/pypi/loadpath/$v/json" > /dev/null && { echo "PyPI has $v"; exit 0; }
+            sleep 15
+          done
+          echo "PyPI does not serve loadpath $v"; exit 1
+      - uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
+      - name: Download and verify mcp-publisher
+        run: |
+          set -euo pipefail
+          archive="mcp-publisher_linux_amd64.tar.gz"
+          base_url="https://github.com/modelcontextprotocol/registry/releases/download/${MCP_PUBLISHER_VERSION}"
+          curl --fail --location --silent --show-error --output "$archive" "$base_url/$archive"
+          curl --fail --location --silent --show-error --output "$archive.sigstore.json" "$base_url/$archive.sigstore.json"
+          cosign verify-blob \
+            --bundle "$archive.sigstore.json" \
+            --certificate-identity "https://github.com/modelcontextprotocol/registry/.github/workflows/release.yml@refs/tags/${MCP_PUBLISHER_VERSION}" \
+            --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+            "$archive"
+          tar xzf "$archive" mcp-publisher
+      - run: ./mcp-publisher login github-oidc
+      - run: ./mcp-publisher publish
