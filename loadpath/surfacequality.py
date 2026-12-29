@@ -1705,13 +1705,13 @@ def _scan_bilinear(rays, cols, period, offsets):
         yield cols, out
 
 
-def _scan_cross(a, b):
+def _scan_cross(a, b, *, out=None):
     # Spline tangents are contiguous per coordinate. Pack XYZ together
     # for the length reduction to keep the rounding of _zebra_normals.
     ax, ay, az = np.moveaxis(a, -1, 0)
     bx, by, bz = np.moveaxis(b, -1, 0)
     xyz = ay*bz - az*by, az*bx - ax*bz, ax*by - ay*bx
-    packed = np.stack(xyz, axis=-1).reshape(-1, 3)
+    packed = np.stack(xyz, axis=-1, out=out).reshape(-1, 3)
     return xyz, packed, _normal_lengths(packed)
 
 
@@ -2019,6 +2019,24 @@ def _outside_zebra_view(poles, camera, origin):
     return False
 
 
+def _zebra_grid_normals(surface, standard, a, b, out):
+    """Write one derivative grid into its slice of the vertex table."""
+    if not standard:
+        normals = _zebra_normals(surface.derivative(a, b, du=1), surface.derivative(a, b, dv=1))
+        if len(normals) != len(out):
+            raise ValueError("expected one value per vertex")
+        out[:] = normals
+        return
+
+    # Tangents may use each patch's own origin. Keep one-sided
+    # derivative parameters distinct from the position grid.
+    Bu = {i: surface._basis("u", a, i) for i in (0, 1)}
+    Bv = {i: surface._basis("v", b, i) for i in (0, 1)}
+    d = surface._partials(Bu, Bv, values=_normal_poles(surface), order=1)
+    _, normals, length = _scan_cross(d[1, 0], d[0, 1], out=out.reshape(len(a), len(b), 3))
+    normals /= length[:, None]
+
+
 def _project_zebra_grids(grids, camera, origin):
     """Pack native grids straight into the storage for their projected triples."""
     from .surfacing import _BASIS_CACHE_MAX_ENTRY
@@ -2099,7 +2117,7 @@ def _project_zebra(surfaces, camera, n, spline_normals, ray_steps, boundary_fact
             and (camera.focal if camera.perspective else camera.ortho) > 0):
         x, y, z = camera.project(anchors - origin, origin=origin).T
         check_hull = (z <= 0) | (x < 0) | (x > camera.width) | (y < 0) | (y > camera.height)
-    points, samples, meshes, patches = [], [], [], []
+    plan, meshes, patches, samples = [], [], [], []
     layouts = {}
     offset = 0
     for surface, standard, check in zip(surfaces, native, check_hull):
@@ -2107,27 +2125,31 @@ def _project_zebra(surfaces, camera, n, spline_normals, ray_steps, boundary_fact
             continue
         grids, triangles = _zebra_mesh(surface, n, int(boundary_factor), layouts)
         meshes.append((offset, triangles))
+        plan.append((surface, standard, grids))
+        offset += sum(len(u)*len(v) for u, v, _, _ in grids)
         if spline_normals:
             patches.append((surface, sum(map(len, triangles))))
             samples.append([(a, b) for _, _, a, b in grids])
+
+    # The layout fixes every vertex offset, including crease duplicates
+    # and boundary fans. Avoid holding all patch normals a second time
+    # while concatenating them for interpolation.
+    points = []
+    if not spline_normals:
+        values = np.empty((offset, 3))
+    start = 0
+    for surface, standard, grids in plan:
         for u, v, a, b in grids:
             if origin is None:
                 points.append(surface(u, v).reshape(-1, 3))
             else:
                 points.append((surface, u, v))
-            offset += len(u) * len(v)
             if spline_normals:
                 continue
-            if standard:
-                # Tangents may use each patch's own origin. Keep one-sided
-                # derivative parameters distinct from the position grid.
-                Bu = {i: surface._basis("u", a, i) for i in (0, 1)}
-                Bv = {i: surface._basis("v", b, i) for i in (0, 1)}
-                d = surface._partials(Bu, Bv, values=_normal_poles(surface), order=1)
-                samples.append(_zebra_normals(d[1, 0], d[0, 1]))
-                del d
-            else:
-                samples.append(_zebra_normals(surface.derivative(a, b, du=1), surface.derivative(a, b, dv=1)))
+            stop = start + len(u) * len(v)
+            _zebra_grid_normals(surface, standard, a, b, values[start:stop])
+            start = stop
+    del plan
     if not points:
         def blank(k, edge=None, *, final=False):
             return np.empty((0, 3)), np.zeros((camera.height*k, camera.width*k), bool)
@@ -2147,7 +2169,9 @@ def _project_zebra(surfaces, camera, n, spline_normals, ray_steps, boundary_fact
         raise ValueError("expected one projected point per zebra vertex")
     F, face_map = _zebra_topology(meshes, offset)
     del meshes, layouts, triangles
-    values, uv_map = _zebra_parameters(samples) if spline_normals else (np.concatenate(samples), None)
+    uv_map = None
+    if spline_normals:
+        values, uv_map = _zebra_parameters(samples)
 
     scale = 1
 

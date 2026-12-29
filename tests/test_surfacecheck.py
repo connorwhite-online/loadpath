@@ -163,6 +163,42 @@ def test_zebra_shares_only_matching_derivative_grids_across_creased_patches():
         np.testing.assert_array_equal(rays, Q.ZebraView(panels, cam, **opts)._rays)
 
 
+def test_zebra_packs_grid_normals_into_the_interpolation_table():
+    from unittest.mock import patch
+
+    # A rational fold and its two boundary fans need different derivative
+    # sites from the flat patch. Preserve both sides of the repeated knot.
+    poles = [[[x, y, x*abs(y)/4] for y in (-1., 0., 1.)] for x in (-1., 0.)]
+    fold = dict(vknots=[0., 0., .43, 1., 1.], weights=[[1., .75, 1.], [1., 1.5, 1.]])
+    panels = [_Panel(poles, 1, 1, **fold), _Panel([[[x, y, 0.] for y in (-1., 1.)] for x in (0., 1.)], 1, 1)]
+    expected = []
+    for panel, settings in zip(panels, (fold, {})):
+        local = _Panel(Q._normal_poles(panel), 1, 1, **settings)
+        grids, _ = Q._zebra_mesh(panel, (7, 9), 3, {})
+        for _, _, a, b in grids:
+            expected.append(Q._zebra_normals(local.derivative(a, b, du=1), local.derivative(a, b, dv=1)))
+
+    camera = Camera(direction="top", width=31, height=27)
+    with patch.object(Q, "_scan_cross", wraps=Q._scan_cross) as cross, patch.object(Q, "_raster_rays") as draw:
+        sample = Q._project_zebra(panels, camera, (7, 9), False, 0, 3, 1, "grid")
+        sample(1)
+    values = draw.call_args.args[2]
+    np.testing.assert_array_equal(values, np.concatenate(expected))
+    assert cross.call_count == len(expected)
+    for call in cross.call_args_list:
+        assert np.shares_memory(values, call.kwargs["out"])
+
+
+def test_zebra_custom_derivative_cannot_broadcast_one_normal_across_a_grid():
+    class ShortGrid(_Panel):
+        def derivative(self, *args, **kwargs):
+            return super().derivative(*args, **kwargs)[:1, :1]
+
+    panel = ShortGrid([[[x, y, 0.] for y in (0., 1.)] for x in (0., 1.)], 1, 1)
+    with np.testing.assert_raises_regex(ValueError, "one value per vertex"):
+        Q.zebra_surface(panel, Camera(direction="top", width=9, height=9), n=(3, 3))
+
+
 def test_zebra_boundary_fans_preserve_crease_sides_and_patch_indices():
     cam = Camera(direction="top", width=48, height=48, ortho=2.)
     flat = _Panel([[[x, y, 0.] for y in (-1., 1.)] for x in (-1., 0.)], 1, 1)
