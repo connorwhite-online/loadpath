@@ -992,6 +992,24 @@ def test_zebra_camera_projection_preserves_depth_on_both_sides_of_the_eye():
         assert screen.flags.c_contiguous and not np.shares_memory(screen, points)
 
 
+def test_zebra_camera_reuses_only_private_vertices_after_framing():
+    origin = np.array([2.**34, -2.**33, 2.**32])
+    points = np.array([[1., 2., -3.], [-3., 2., 0.], [1., -1., 2.], [-1., 2., 4.]])
+    points.setflags(write=False)
+    for lens in ({}, dict(position=origin + [0., 0., 1.], fov=48.)):
+        reference = Camera(direction="top", width=31, height=19, **lens)
+        expected = reference.project(points, origin=origin)
+        assert not np.shares_memory(expected, points)
+        for order in ("C", "F"):
+            camera = Camera(direction="top", width=31, height=19, **lens)
+            vertices = points.copy(order=order)
+            screen = camera._project(vertices, origin, reuse=True)
+            assert np.shares_memory(screen, vertices) and screen.flags.c_contiguous
+            np.testing.assert_array_equal(screen, expected)
+            np.testing.assert_array_equal(camera.position, reference.position)
+            assert camera.ortho == reference.ortho
+
+
 def test_zebra_camera_translation_preserves_rational_seams_and_sweep():
     # Two rational patches share a sharp edge. All pole and camera
     # differences remain exact after shifting the whole scene.
@@ -1289,6 +1307,48 @@ def test_zebra_row_batches_keep_global_rays_and_visibility():
         assert max(call.args[1].shape[0] for call in reflect.call_args_list) <= 5
         np.testing.assert_array_equal(covered, mask)
         np.testing.assert_allclose(actual, rays, atol=1e-14, rtol=0.)
+
+
+def test_zebra_final_pass_scales_from_original_projection():
+    from unittest.mock import patch
+    from loadpath import raster
+
+    panel = _Panel([[[x, y, .1*x*y] for y in (-.7, .7)] for x in (-.7, .7)], 1, 1)
+    cam = Camera(direction="top", width=17, height=15, ortho=2.)
+    sample = Q._project_zebra([panel], cam, (4, 5), True, 0, 2, 3, "rotated", 5)
+    draw = raster._raster
+    buffers, snapshots = [], []
+
+    def record(screen, *args, **kwargs):
+        buffers.append(screen)
+        snapshots.append(screen.copy())
+        draw(screen, *args, **kwargs)
+
+    with patch.object(raster, "_raster", record):
+        sample(1)
+        sample(3)
+        sample(5, (np.array([7]), np.array([8])), final=True)
+    assert not np.shares_memory(buffers[0], buffers[1])
+    assert np.shares_memory(buffers[0], buffers[2])
+    for k, screen in zip((3, 5), snapshots[1:]):
+        np.testing.assert_array_equal(screen, snapshots[0] * (k, k, 1))
+    with np.testing.assert_raises_regex(RuntimeError, "consumed"):
+        sample(1)
+
+
+def test_zebra_custom_camera_can_return_readonly_screen_coordinates():
+    class ReadOnlyCamera(Camera):
+        def project(self, points):
+            screen = super().project(points)
+            screen.setflags(write=False)
+            return screen
+
+    panel = _Panel([[[x, y, .25*x*y] for y in (0., 1.)] for x in (0., 1.)], 1, 1)
+    lens = dict(direction="top", width=17, height=15, ortho=2.)
+    opts = dict(n=(4, 5), supersample=3, edge_supersample=5, sample_pattern="rotated")
+    expected = Q.zebra_surface(panel, Camera(**lens), **opts)
+    actual = Q.zebra_surface(panel, ReadOnlyCamera(**lens), **opts)
+    np.testing.assert_array_equal(actual, expected)
 
 
 def test_zebra_rejects_incomplete_projection_before_indexing_vertices():

@@ -32,6 +32,8 @@ catch a phantom ridge or a lump before anyone looks:
   fixtures and the six open panels, including refined boundary fans.
   Compared shared derivative grids with expanded parameters on creases,
   refined rims and the same Carrera panels and fixtures.
+  Checked vertex buffer reuse against separate projections on those views,
+  including rotated silhouette samples and two supersampled passes.
   `zebra_scan` and `zebra_scan_frames` for several light angles on an
   affine XY scan, checked on a translated mirror, a scaled rational
   saddle and six reopened Carrera windows. Checked nearly vertical
@@ -1908,7 +1910,7 @@ def _surface_rays(surfaces, camera, n, spline_normals, ray_steps, boundary_facto
                   sample_pattern="grid"):
     sample = _project_zebra(surfaces, camera, n, spline_normals, ray_steps, boundary_factor,
                             supersample, sample_pattern)
-    return sample(supersample)
+    return sample(supersample, final=True)
 
 
 def _silhouette_pixels(mask, k):
@@ -1928,7 +1930,7 @@ def _zebra_view(surfaces, camera, n, spline_normals, ray_steps, boundary_factor,
                 supersample, sample_pattern, edge_supersample, background, *, sweep=False):
     sample = _project_zebra(surfaces, camera, n, spline_normals, ray_steps, boundary_factor,
                             supersample, sample_pattern, edge_supersample)
-    rays, mask = sample(supersample)
+    rays, mask = sample(supersample, final=edge_supersample is None)
     render = _stripe_renderer(mask, background, supersample, sweep=sweep)
     if edge_supersample is None:
         return rays, render
@@ -1937,7 +1939,7 @@ def _zebra_view(surfaces, camera, n, spline_normals, ray_steps, boundary_factor,
     y, x = np.nonzero(edge)
     if not len(y):
         return rays, render
-    extra, coverage = sample(edge_supersample, (y, x))
+    extra, coverage = sample(edge_supersample, (y, x), final=True)
     # Each tile resolves to one pixel in a single-column RGB image.
     bg = np.broadcast_to(background, edge.shape + (3,))[y, x, None]
     fine = _stripe_renderer(coverage, bg, edge_supersample, sweep=sweep)
@@ -2049,7 +2051,7 @@ def _project_zebra(surfaces, camera, n, spline_normals, ray_steps, boundary_fact
             else:
                 samples.append(_zebra_normals(surface.derivative(a, b, du=1), surface.derivative(a, b, dv=1)))
     if not points:
-        def blank(k, edge=None):
+        def blank(k, edge=None, *, final=False):
             return np.empty((0, 3)), np.zeros((camera.height*k, camera.width*k), bool)
         return blank
 
@@ -2058,7 +2060,9 @@ def _project_zebra(surfaces, camera, n, spline_normals, ray_steps, boundary_fact
     # Release the separate grids before the camera allocates its workspace.
     vertices = np.concatenate(points)
     del points
-    S = camera.project(vertices) if origin is None else camera.project(vertices, origin=origin)
+    # Only the native path owns its complete vertex buffer. A custom
+    # projection can return a read-only view or retain its output.
+    S = camera.project(vertices) if origin is None else camera._project(vertices, origin, reuse=True)
     # The compiled rasterizer reads indices without bounds checks.
     if S.shape != (offset, 3):
         raise ValueError("expected one projected point per zebra vertex")
@@ -2067,9 +2071,21 @@ def _project_zebra(surfaces, camera, n, spline_normals, ray_steps, boundary_fact
     del blocks, layouts, triangles
     values, uv_map = _zebra_parameters(samples) if spline_normals else (np.concatenate(samples), None)
 
-    def sample(k, edge=None):
-        return _raster_rays(S, F, values, patches, camera, spline_normals, ray_steps,
-                            int(k), sample_pattern, edge, uv_map)
+    def sample(k, edge=None, *, final=False):
+        nonlocal S
+        if S is None:
+            raise RuntimeError("zebra projection already consumed")
+        screen = S
+        if final:
+            S = None
+        # Both passes scale from the original coordinates. Dividing a
+        # rounded first pass back down can change visibility at a tie.
+        k = int(k)
+        if k > 1:
+            out = screen if final and origin is not None else None
+            screen = np.multiply(screen, (k, k, 1), out=out)
+        return _raster_rays(screen, F, values, patches, camera, spline_normals, ray_steps,
+                            k, sample_pattern, edge, uv_map)
 
     return sample
 
@@ -2081,9 +2097,7 @@ def _raster_rays(S, F, samples, patches, camera, spline_normals, ray_steps, k, s
 
     offsets = None
     if k > 1:
-        # Frame once at the requested size. Scale screen coordinates and
-        # the inverse projection together, keeping depth and field of view.
-        S = S * (k, k, 1)
+        # Match the scaled screen coordinates without changing the original camera.
         camera = copy(camera)
         camera.width *= k
         camera.height *= k

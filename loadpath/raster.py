@@ -15,6 +15,8 @@ were checked against expanded triangles on those six panels and
 six closed Carrera fixtures, including the sparse silhouette pass.
 Camera workspace reuse was checked against the previous projection
 on those patches and against analytic depths across the eye plane.
+In-place projection of private zebra grids was checked against the
+public projection on distant, automatically framed and fixed views.
 Sparse triangle group rejection was checked against the full traversal
 on clipped overlaps, refined panel boundaries and six Carrera fixtures.
 
@@ -123,10 +125,16 @@ class Camera:
         if not self.frame and self.position is not None:
             return self
         P = np.asarray(points, float).reshape(-1, 3)
-        u, v = P @ self.right, P @ self.up
-        cu, cv = 0.5 * (u.min() + u.max()), 0.5 * (v.min() + v.max())
+
+        def extent(axis):
+            # Keep just one projected coordinate per point while framing.
+            values = P @ axis
+            lo, hi = values.min(), values.max()
+            return 0.5 * (lo + hi), hi - lo
+
+        (cu, w), (cv, h) = extent(self.right), extent(self.up)
         if self.frame:
-            self.ortho = margin * max(np.ptp(u), np.ptp(v) * self.width / self.height, 1e-6)
+            self.ortho = margin * max(w, h * self.width / self.height, 1e-6)
             self.frame = False
         back = float((P @ self.forward).min()) - 10.0
         self._centre = cu * self.right + cv * self.up + back * self.forward
@@ -140,10 +148,15 @@ class Camera:
         Subtract it in the local frame to retain subpixel offsets on small
         patches far from the world origin.
         """
+        return self._project(P, origin, reuse=False)
+
+    def _project(self, P, origin, *, reuse):
+        """Only reuse a private vertex buffer after framing is complete."""
         P = np.asarray(P, float).reshape(-1, 3)
         if self.frame or self.position is None:
             self.fit(P if origin is None else P + origin)
-        d = P - (self.position if origin is None else self.position - origin)
+        eye = self.position if origin is None else self.position - origin
+        d = np.subtract(P, eye, out=P if reuse else None)
         x, y, z = d @ self.right, d @ self.up, d @ self.forward
         # The dot products have finished reading the eye-relative points.
         # Reuse their private storage in memory order. Spline grids can
