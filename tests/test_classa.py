@@ -530,6 +530,44 @@ def test_low_degree_single_span_end_curvature():
             assert edge["stripeJump"] > 1 and report["counts"]["fail"]["kink"] == 1
 
 
+def test_end_curvature_at_a_transverse_step_trim():
+    import tempfile
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace
+    from loadpath import step
+
+    # At y = 2v-1 = 0 the retained side has z = .1 (1-x)^3 y².
+    # At a simple quadratic knot the discarded side can be flat.
+    flat = SU.Surface([[[x, y, 0.] for y in (-1., 0.)] for x in (0., 1.)], 1, 1)
+    inset = (1 + np.polynomial.chebyshev.chebpts1(5)[0]) / 12
+    for mode in ("interior", "knot", "boundary"):
+        split = mode == "knot"
+        ys = [-1., -.5, .5, 1.] if split else [-1., 0., 1.]
+        poles = np.array([[[x, y, 0.] for y in ys] for x in np.linspace(0., 1., 4)])
+        poles[0, :, 2] = [0., 0., 0., .1] if split else [.1, -.1, .1]
+        knots = [0.]*3 + ([.5] if split else []) + [1.]*3
+        g = SU.Surface(poles, 3, 2, vknots=knots).geom
+        bounds = (0., 1., .5, 1.)
+        if mode == "boundary":
+            # The same join with the support cut back to the face.
+            # A transverse knot leaves unequal derivative knot widths.
+            g.Segment(*bounds)
+            g = SU.Surface.from_geom(g).insert_knots(v=[.25]).geom
+            bounds = (0., 1., 0., 1.)
+        if split:
+            g.UReverse()
+            g.VReverse()
+            g.ExchangeUV()
+            bounds = (0., .5, 0., 1.)
+        face = BRepBuilderAPI_MakeFace(g, *bounds, 1e-7).Face()
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "cut.step")
+            SU.write_step(_shell([flat, face]), path, full_precision=True)
+            report = C.check(step.read_step(path), detail=True, faces=False)
+        edge, = report["edges"]
+        assert edge["G1"] < 1e-10 and abs(edge["G2"] - .2*(1-inset)**3) < 1e-10
+        assert edge["stripeJump"] > 1 and report["counts"]["fail"]["kink"] == 1
+
+
 def test_rational_speed_cannot_hide_a_terminal_curvature_break():
     import tempfile
     from loadpath import step
@@ -4784,6 +4822,7 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_curvature_break_at_either_end_of_a_split_join,
          test_single_span_quintic_break_survives_knot_insertion,
          test_low_degree_single_span_end_curvature,
+         test_end_curvature_at_a_transverse_step_trim,
          test_rational_speed_cannot_hide_a_terminal_curvature_break,
          test_rational_speed_can_hide_an_interior_curvature_break,
          test_turning_weight_probes_match_scalar_spline_on_clipped_pieces,

@@ -222,7 +222,9 @@ pcurves, including a C4 bump hidden inside one continuity interval.
 On lower-degree polynomial Bézier boundaries, a rapid drop in the
 transverse second derivative also suggests an end probe. Checked on
 quadratic through quartic graphs and against STEP derivatives on
-interpolants of Carrera cells with third-row edits.
+interpolants of Carrera cells with third-row edits. Transverse trims
+use the retained span, checked on a one-sided quadratic knot and
+against STEP readback of the same Carrera joins on extended supports.
 Near-knot curvature peaks are checked on a widening strip and against
 direct STEP derivatives on Carrera joins with varying transverse speed.
 Polynomial end probes assume affine transverse speed to suggest sites,
@@ -1762,19 +1764,18 @@ def _shared_rows(t, degree):
     return np.flatnonzero(interior[degree-1:] == interior[:1-degree]) + degree
 
 
-def _bend_probes(rows, a, b):
+def _bend_probes(bend, degree, a, b):
     """Probe a rapidly decaying transverse second derivative at a Bézier end."""
-    # Up to a common factor, these are the Bernstein coefficients of
-    # D = S_vv along v = 0. A third-row end edit contributes (1-u)^p
+    # Up to a common factor, bend holds the Bernstein coefficients of
+    # D = S_vv along the join. A third-row end edit contributes (1-u)^p
     # or u^p without touching the boundary or its tangent plane.
-    p, q = rows.shape[0]-1, rows.shape[1]-1
-    bend = (rows[:, 2] - rows[:, 1]) - (rows[:, 1] - rows[:, 0])
+    p = len(bend) - 1
     for d, neighbour, start, stop in ((bend[0], bend[1], a, b), (bend[-1], bend[-2], b, a)):
         # The inward derivative is p (neighbour - d). If the tangent
         # to |D| reaches zero inside the span, use the same inset as
         # on a split join. Only the measured geometry sets the grade.
         if d @ (d + p*(neighbour - d)) < 0:
-            sites, root = _span_rule(max(p, q))
+            sites, root = _span_rule(degree)
             yield start + (stop - start) * (root / (sites + 1))
 
 
@@ -1852,13 +1853,29 @@ def _side_probes(edge, face, ev, bounds, weight_modes):
         if ev.rational:
             blend = basis
         rows = rows[:, idx]
-    else:
-        if start[cross] != 0:
-            rows = rows[:, ::-1]
-        # Split and high-degree joins already get both end probes.
-        if (not ev.rational and len(bounds) == 2 and max(degrees) < max(_PANEL_DEGREES)
-                and rows.shape[:2] == (degree+1, degrees[cross]+1)):
-            yield from _bend_probes(rows[::-1] if backward else rows, *bounds)
+    elif start[cross] != 0:
+        rows = rows[:, ::-1]
+
+    # Only the direction along the join needs to be a single Bézier
+    # span. Split and high-degree joins already get both end probes.
+    if (not ev.rational and len(bounds) == 2 and max(degrees) < max(_PANEL_DEGREES)
+            and len(rows) == degree+1):
+        q = degrees[cross]
+        if cut is None:
+            # Scale the second pole step by the ratio of the first
+            # two derivative knot widths (one on a Bézier patch).
+            v = knots[cross] if start[cross] == 0 else knots[cross][::-1]
+            ratio = (v[q+1] - v[0]) / (v[q+2] - v[0])
+            bend = ratio * (rows[:, 2] - rows[:, 1]) - (rows[:, 1] - rows[:, 0])
+        else:
+            # Keep only the span selected by _trim_basis. At a knot
+            # the opposite side can have a different second derivative.
+            local = knots_cross[idx.start:idx.stop+q+1]
+            basis2 = np.empty((3, q+1))
+            _span_derivatives(local, q, x, basis2)
+            bend = basis2[2] @ (rows - rows[:, :1])
+        yield from _bend_probes(bend[::-1] if backward else bend, max(degrees), *bounds)
+    if cut is None:
         rows = rows[:, :2]
     a, b = bounds[0], bounds[-1]
     if not ev.rational:

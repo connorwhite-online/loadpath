@@ -130,11 +130,13 @@ one-stripe limit with or without a midpoint knot. All four smooth and
 16 sub-limit controls still pass. At 36 uniform samples the original
 check already caught these breaks.
 
-On a polynomial Bézier patch of degree two through four in both
-directions, check for a rapid drop in bending along a boundary.
-Write the boundary as `v = 0` with `u` increasing from the corner.
-The second differences across the first three rows are the Bernstein
-coefficients of `D = S_vv` up to a common factor. Call the first two
+On a polynomial patch of degree two through four in both directions,
+check for a rapid drop in bending along a straight isoparametric
+trace. Only the direction along the join needs to be a single Bézier
+span. Write the trace as `v = constant` with `u` increasing from
+the corner. On a Bézier boundary the second differences across
+the first three rows are the Bernstein coefficients of `D = S_vv`
+up to a common factor. Call the first two
 coefficients `d` and `e`. With degree `p` along the join, the inward
 derivative at the corner is `p (e − d)` in the same units. If
 `d · (d + p (e − d)) < 0`, the tangent line to `|D|` reaches zero
@@ -142,6 +144,12 @@ before the far end. Add the same Chebyshev inset at that end of
 the retained trace. Test both directions independently. This only
 selects samples. The grade still uses the actual normal curvature
 and can miss peaks, including breaks just above one stripe.
+
+At an interior trim, evaluate the second derivative of the transverse
+basis on the retained span. At a knot the discarded side can be flat
+while the retained side bends. At a clamped boundary with transverse
+knots, scale the second pole step by the ratio of the first to the
+second derivative knot width before differencing the two steps.
 
 Interpolate one cell from each of the six Carrera STEP windows at
 degrees two, three and four. Split at mid-V and offset a third-row
@@ -153,6 +161,12 @@ ends per join. All 18 smooth and 72 sub-limit controls kept their
 grades. Inserting a midpoint knot or using 36 regular samples already
 caught all 72 breaks. These are inspection fixtures, separate from
 the 24 joins on the original windows.
+
+Extend the second patch of each pair and trim it back to the same
+join. This used to hide all 72 breaks again. Probing the retained
+side caught all 72 after STEP readback, both with and without an
+inserted transverse knot at the trim. All 90 controls kept their
+grades. These counts describe the same 162 shapes in each representation.
 
 On a rational spline, the weights can compress the same physical
 break into a much shorter parameter interval. For a straight,
