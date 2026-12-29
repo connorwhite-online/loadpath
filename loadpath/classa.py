@@ -161,6 +161,9 @@ direct spline evaluation, analytic STEP ridges with reversed pcurves
 and OpenCascade extrema on split Carrera sections.
 Low-degree spans are checked on twisted rulings, biquadratic peaks
 and the same Carrera sections with linear and quadratic cross sections.
+Polynomial crops are checked against short-span STEP peaks and an
+independent extrema search on trimmed Carrera joins. Corner gaps are
+assumed to close within their endpoint boxes.
 Full and cropped positive-weight rational rectangles are checked against
 analytic STEP ridges, a single-span peak compressed near a corner and
 independent OpenCascade extrema on reparameterized sections.
@@ -2075,6 +2078,16 @@ def _bezier_spans(basis, *, allow_c0=False, rational=False, interval=None):
     return np.stack(left + right[::-1], axis=1).reshape(-1, B.shape[1])
 
 
+def _control_drift(e, axis, basis, delta):
+    """Bound each coordinate change using the polynomial derivative poles."""
+    p, t = basis.k, basis.t
+    width = t[p+1:-1] - t[1:-p-1]
+    if np.any(width <= 0):
+        return np.inf
+    diff = np.diff(e.A, axis=axis).swapaxes(0, axis)
+    return delta * p * np.max(np.abs(diff) / width[:, None, None])
+
+
 def _knot_trim(face, e, tol):
     """Return retained knot cells and the remaining spatial error budget.
 
@@ -2102,16 +2115,10 @@ def _knot_trim(face, e, tol):
             return None
         indices.append(i)
         if delta:
-            # First derivative poles are scaled forward differences.
-            p, t = basis.k, basis.t
-            width = t[p+1:-1] - t[1:-p-1]
-            if np.any(width <= 0):
-                return None
-            diff = np.diff(e.A, axis=axis).swapaxes(0, axis)
-            drift += delta * p * np.max(np.abs(diff) / width[:, None, None])
+            drift += _control_drift(e, axis, basis, delta)
             # Just outside the support, absolute Bernstein weights sum
             # to (1 + 2*overshoot/span)**p instead of one.
-            growth *= (1 + 2 * delta / span)**p
+            growth *= (1 + 2 * delta / span)**basis.k
     tol -= drift * growth
     i, j = indices
     if not tol > 0 or np.any((i[:, 0] == i[:, 1]) == (j[:, 0] == j[:, 1])):
@@ -2886,6 +2893,30 @@ def _rational_crop(face, e, bounds, rectangle, tol, extract, crop_box):
     return best, e.origin, True
 
 
+def _polynomial_crop(face, e, bounds, rectangle, tol):
+    """An attained rectangle and the remaining error per signed extremum."""
+    from OCP.TopAbs import TopAbs_OUT
+
+    # Two extrema per axis contribute to the error in the diagonal.
+    budget = tol / np.sqrt(12.)
+    if rectangle:
+        return bounds, budget
+    boxes = _crop_rectangles(face, bounds)
+    if boxes is None or _classifier(face).PerformInfinitePoint() != TopAbs_OUT:
+        return None
+    inner, outer = boxes
+    if not (e.umin <= outer[0] and outer[1] <= e.umax
+            and e.vmin <= outer[2] and outer[3] <= e.vmax):
+        return None
+    # Project each retained point onto the inset. Charge the largest
+    # possible loss in each direction before subdividing the inset.
+    gaps = np.abs(np.subtract(outer, inner)).reshape(2, 2).max(axis=1)
+    for axis, basis in enumerate((e._Bu, e._Bv)):
+        if gaps[axis]:
+            budget -= _control_drift(e, axis, basis, gaps[axis])
+    return (inner, budget) if budget > 0 else None
+
+
 def _panel_extrema(face, tol, panel=None, extract=_bezier_spans, *, crop_box=None):
     """Attained maxima of -x, -y, -z, x, y, z on a retained spline face.
 
@@ -2894,8 +2925,9 @@ def _panel_extrema(face, tol, panel=None, extract=_bezier_spans, *, crop_box=Non
     could still change the box. A narrow knot span gets the same guarantee
     as a wide one, without a fine UV grid. A whole rectangle can use
     its own kernel box without discarding another face's resolved peak.
-    Supply crop_box to also allow kernel estimates on unresolved crops,
-    or _DEFER_CROP to return their intervals for shell sizing.
+    With a kernel fallback (crop_box), also resolve polynomial crops
+    and constrain unresolved rational ones. Use _DEFER_CROP to return
+    the latter's intervals for shell sizing.
     """
     from OCP.BRep import BRep_Tool
     from OCP.BRepTools import BRepTools
@@ -2916,14 +2948,26 @@ def _panel_extrema(face, tol, panel=None, extract=_bezier_spans, *, crop_box=Non
     bounds = panel.bounds if panel is not None else BRepTools.UVBounds_s(face)
     domain = s.Bounds()
     cropped = bounds != domain
-    if cropped and (not rational or face.NbChildren() != 1):
+    if cropped and (face.NbChildren() != 1 or (not rational and crop_box is None)):
         return None
     cells = lines = None
     rectangle = panel.rectangle if panel is not None else _uv_rectangle(face, *bounds)
     if cropped and (domain[0] <= bounds[0] < bounds[1] <= domain[1]
                     and domain[2] <= bounds[2] < bounds[3] <= domain[3]):
         e = panel.evaluator if panel is not None else _BSplineFace(s)
-        return _rational_crop(panel or face, e, bounds, rectangle, tol, extract, crop_box)
+        if rational:
+            return _rational_crop(panel or face, e, bounds, rectangle, tol, extract, crop_box)
+        cut = _polynomial_crop(panel or face, e, bounds, rectangle, tol)
+        if cut is None:
+            return None
+        bounds, tol = cut
+        U = extract(e._Bu, rational=False, interval=bounds[:2])
+        V = extract(e._Bv, rational=False, interval=bounds[2:])
+        if U is None or V is None:
+            return None
+        return _polynomial_extrema(e, _span_nets(e, U, V), tol, trimmed=True)
+    if cropped and not rational:
+        return None
     # Even when UVBounds matches the domain exactly, a refitted
     # cubic rim can have poles a few ulps outside it.
     if rational and (cropped or not rectangle):
@@ -2978,6 +3022,13 @@ def _panel_extrema(face, tol, panel=None, extract=_bezier_spans, *, crop_box=Non
         nets = nets[:, cells]
     if lines is not None:
         return _polygon_extrema(panel or face, e, nets, lines, gap, tol)
+    return _polynomial_extrema(e, nets, tol, trimmed=cells is not None)
+
+
+def _polynomial_extrema(e, nets, tol, *, trimmed):
+    """Bound polynomial patches by subdivision, keeping only attained peaks."""
+    from .surfacing import _BASIS_CACHE_MAX_ENTRY
+
     roots = np.concatenate((-nets, nets))
     best = roots[:, :, ::e.p, ::e.q].max(axis=(1, 2, 3))
     # Quartering duplicates a long ridge on every round. If the children
@@ -2985,14 +3036,14 @@ def _panel_extrema(face, tol, panel=None, extract=_bezier_spans, *, crop_box=Non
     # original spans, bisecting across the ridge.
     # For ruled and quadratic panels start with directional bisection.
     splits = ((_bisect_nets, 2),)
-    if min(du, dv) >= 3:
+    if min(e.p, e.q) >= 3:
         splits = ((_quarter_nets, 4),) + splits
     for split, branches in splits:
         axis, patch = np.where(roots.max(axis=(2, 3)) > best[:, None] + tol)
         nets = roots[axis, patch]
         for _ in range(np.finfo(float).nmant):
             if not len(nets):
-                return best, e.origin, cells is not None
+                return best, e.origin, trimmed
             if branches * nets.nbytes > _BASIS_CACHE_MAX_ENTRY:
                 break
             kids = split(e, nets)
@@ -3000,7 +3051,7 @@ def _panel_extrema(face, tol, panel=None, extract=_bezier_spans, *, crop_box=Non
             np.maximum.at(best, axis, kids[:, ::e.p, ::e.q].max(axis=(1, 2)))
             keep = kids.max(axis=(1, 2)) > best[axis] + tol
             axis, nets = axis[keep], kids[keep]
-    return _KERNEL_RECTANGLE if rectangle else None
+    return None if trimmed else _KERNEL_RECTANGLE
 
 
 def _include_crops(crops, reference, best, tol, box):

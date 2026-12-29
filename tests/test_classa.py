@@ -1852,6 +1852,62 @@ def test_bezier_extraction_captures_degree_five_terms_in_short_spans():
                 np.testing.assert_allclose(bernstein @ coefficients, basis(a + x[:, 0] * (b - a)), atol=1e-12)
 
 
+def test_polynomial_crop_sets_the_stripe_scale_from_the_retained_peak():
+    import tempfile
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace
+    from OCP.Precision import Precision
+    from loadpath import step
+
+    # The central cubic reaches 2/3 on the middle knot. Multiplying
+    # by 60v(1-v) gives a 10 mm crown at v=1/2 and 7.5 mm at v=3/4.
+    x, y = np.mgrid[0:100:9j, 0:50:3j]
+    z = np.zeros_like(x)
+    z[4, 1] = 30.
+    knots = np.r_[[0.]*4, .25 + np.arange(5)/1024, [1.]*4]
+    g = SU.Surface(np.stack((x, y, z), -1), 3, 2, uknots=knots).geom
+    tol = Precision.Confusion_s()
+    for lo, height in ((.125, 10.), (.75, 7.5)):
+        face = BRepBuilderAPI_MakeFace(g, 0., 1., lo, .875, tol).Face()
+        expected = np.linalg.norm(np.array([100., 50*(.875-lo), height]) + 2*tol)
+        assert abs(C.part_size(face) - expected) < tol
+
+    # Missing the crown reduces the shell diagonal below 126 mm and
+    # hides a curvature break at the far end of the same panel.
+    crop = BRepBuilderAPI_MakeFace(g, 0., 1., .125, .875, tol).Face()
+    k = C.STRIPE_PITCH / 126
+    end = _graph(lambda x, y: -k/2 * (x-100)**2, 100, 120, 6.25, 43.75)
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, "crown.step")
+        SU.write_step(_shell([crop, end]), path, full_precision=True)
+        shell = step.read_step(path)
+    report = C.check(shell, detail=True)
+    edge, = report["edges"]
+    expected = np.linalg.norm(np.array([120., 37.5, 10. + 200*k]) + 2*tol)
+    assert abs(report["size"] - expected) < tol
+    assert report["size"] == C.part_size(shell)
+    assert edge["G1"] < 1e-10 and abs(edge["G2"] - k) < 1e-12
+    assert abs(edge["stripeJump"] - expected/126) < 1e-9
+    assert report["class"] == "none" and report["counts"]["fail"]["kink"] == 1
+
+
+def test_polynomial_crop_charges_trim_drift_in_spatial_units():
+    from OCP.Precision import Precision
+    from loadpath.booleans import box
+
+    tol = Precision.Confusion_s()
+    x, y = np.mgrid[0:1:2j, 0:1:2j]
+    path = [(0., .25), (1., .25), (1., .75-tol/8), (0., .75), (0., .25)]
+    for height in (1., 1000.):
+        g = SU.Surface(np.stack((x, height*y, x*0), -1), 1, 1).geom
+        face = _bezier_crop(g, zip(path, path[1:]))
+        assert not C._CombFace(face).rectangle
+        size = C._panel_size(face, crop_box=box)
+        if height == 1.:
+            assert abs(size - np.linalg.norm(np.array([1., .5, 0.]) + 2*tol)) < tol
+        else:
+            assert size is None
+
+
 def test_rational_crop_keeps_a_compressed_peak_in_the_stripe_scale():
     import tempfile
     from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace
@@ -4227,6 +4283,8 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_rational_crop_bounds_each_corner_gap_once,
          test_stripe_scale_uses_the_trimmed_panel, test_panel_box_resolves_interior_extrema_and_defers_trims,
          test_short_knot_spans_set_the_stripe_scale_at_a_distant_join,
+         test_polynomial_crop_sets_the_stripe_scale_from_the_retained_peak,
+         test_polynomial_crop_charges_trim_drift_in_spatial_units,
          test_nearly_level_ridge_still_needs_both_directions,
          test_refined_shell_size_includes_extrema_in_both_local_frames,
          test_shell_grade_reads_each_spline_once_and_resamples_the_combs,

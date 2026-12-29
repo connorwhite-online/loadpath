@@ -4722,6 +4722,30 @@ Against `e62c27ee`, sizing the 24 loaded sections took 948.6 vs
 grading of the original six windows took 75.5 vs 74.1 ms. All 24
 joins kept identical reports at six densities.
 
+On a rectangular cut through a clamped polynomial B-spline, restrict
+each Bernstein extraction to the retained interval. A refitted STEP
+edge can leave a narrow strip between a confirmed interior
+rectangle and the enclosing box. Bound the coordinate change across
+each strip using the derivative poles. Deduct it from the subdivision
+budget of `Confusion / sqrt(12)` per signed extremum, since each of
+three lengths uses two extrema. Cuts outside the support, holes and
+cuts that exhaust the budget still use OpenCascade.
+
+On 30 analytic STEP crops, the worst diagonal error fell from 0.484 mm
+to below 7e-10 mm. A missed 10 mm crown had shortened the stripe scale
+at a distant join. All 16 crowned variants went from a false A+ at
+0.9978 stripes to a failure at 1.0014, with identical G2. All 16 flat
+controls retained A+.
+
+Against `d9ad3e31`, the 480 trimmed Carrera pairs above retained their
+grades, probe sites and G0 through G3. The largest diagonal discrepancy
+against an independent spline search rose from 5.44e-9 to 1.85e-8 mm,
+within the 1e-7 mm tolerance. The original 24 joins retained identical
+reports at six densities. On 24 positive edits with a 32-fold speed
+change, grading the loaded STEP shells took 738 vs 198 ms and 3,185 vs
+257 ms with extra knots (median CPU time over 24 alternating warm pairs).
+On 24 simple bilinear crops, grading took 22.8 vs 27.0 ms.
+
 On full clamped rational B-spline rectangles, split the weighted
 coordinates and weights together. Positive weights keep the surface
 in the hull of the projected controls. Compare that hull with attained
