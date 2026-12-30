@@ -6888,9 +6888,8 @@ The plane projection of a query can miss its triangle. Clipping the
 barycentric weights of that projection can move the reading along
 the edge, differently for different vertex orders. Interpolate the
 normal and shape operator at the closest point on the triangle instead.
-The compiled search already returns it. Without Numba, selection by
-nearest centroid remains approximate, with a separate projection onto
-the selected triangle. Signed offsets still measure distance off its plane.
+Both searches return this point. Signed offsets still measure distance
+off the selected triangle's plane.
 
 For example, take vertices (0,0,0), (2,0,0), (1,1,0) mm and normals
 (−0.6,0,0.8), (0.6,0,0.8), (0,0,1). The nearest point to (0.5,−0.5,0.25)
@@ -6917,6 +6916,45 @@ the paired time change for reference checks at 72 was +3.9% (95%
 interval −7.0% to +11.9%). On the first hood face, passing only the
 curvature callback at 211 cost 8.8% more paired time. With Numba
 unavailable the direct reference at 72 cost 8.4% more.
+
+### Finding the closest reference facet without the compiled grid
+
+With JIT disabled or the grid unavailable, `MeshForm` uses centroid
+trees grouped by triangle size. The distance to the nearest centroid
+is an upper bound on distance to the mesh. A facet that can improve
+that bound has its centroid within the bound plus the greatest
+centroid-to-corner distance in its group. Project onto all such
+candidates in batches and keep the closest, breaking exact ties by
+face index. The extra trees are built only on first use. The compiled
+grid retains its existing cell order for ties.
+
+Against `4c6068ab`, force `closestjit.available()` false and repeat the
+independent projection check above with seed 4206. Across 262,144 sites
+the maximum closest-point error fell from 1.199 mm to 4.69 × 10⁻¹³ mm.
+Maximum directional curvature error fell from 3.47 × 10⁻⁴ to
+4.97 × 10⁻¹⁷/mm. Three triangle IDs differed from the independent
+calculation, all on shared roof edges. The largest signed plane offset
+difference there was 1.26 × 10⁻⁵ mm.
+
+Repeat the five-cycle roof check at grid 101 with amplitudes from
+33 to 35 µm in 0.05 µm steps. At 33.90 µm the centroid shortcut
+falsely flagged a 1.000413° turn. The new search read 0.998740°
+and matched all 41 decisions from a separate libigl tree with plane
+and segment projection. The 33.95 µm case still failed at 1.000213°.
+
+Time warm reference checks on the first hood face at grid 72 with one
+logical CPU and one BLAS thread. The table gives median wall times
+across pairs with alternating execution order.
+
+| Configuration | Pairs | Before → after, ms |
+|---|---:|---:|
+| Grid forced unavailable | 16 | 30.01 → 89.68 |
+| `NUMBA_DISABLE_JIT=1` | 8 | 1086.84 → 106.93 |
+| Normal compiled grid | 16 | 21.64 → 20.46 |
+
+Checking every possible winner costs more than selecting a single
+centroid. With JIT disabled the previous version interpreted the grid
+loops in Python. The compiled timing interval included zero change.
 
 ### Measuring ripple along a reference section
 

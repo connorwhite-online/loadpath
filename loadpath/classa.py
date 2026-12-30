@@ -340,6 +340,8 @@ Blocked mesh shape operators are checked against whole-mesh solves
 on shared and collapsed triangles and the full Carrera assembly.
 Mesh curvature at a closest edge or vertex is checked on a skew triangle
 in cyclic orders and against projected points on the Carrera reference meshes.
+The uncompiled triangle search is checked on long cylinder strips and
+against independent plane and segment projections on the Carrera windows.
 The streaming ripple scan is checked against known crossings and the
 array calculation on gapped sections and reopened Carrera windows.
 Full rectangular comb reports are checked against individual walks on
@@ -7145,19 +7147,104 @@ class MeshForm:
         fn /= np.maximum(np.linalg.norm(fn, axis=1, keepdims=True), 1e-300)
         return np.einsum("ij,ij->i", X - C, fn)
 
+    @cached_property
+    def _reach_trees(self):
+        """Group by centroid reach as in sharp.mesh_distance. One large
+        triangle must not widen the search over every small facet."""
+        from scipy.spatial import cKDTree
+
+        centres = self.tree.data
+        reach = np.zeros(len(centres))
+        for k in range(3):
+            r = self.V[self.F[:, k]] - centres
+            np.maximum(reach, _dot(r, r), out=reach)
+        reach = np.sqrt(reach)
+        bins = np.frexp(reach)[1]
+        trees = []
+        for key in np.unique(bins):
+            faces = np.flatnonzero(bins == key)
+            tree = self.tree if len(faces) == len(centres) else cKDTree(centres[faces])
+            trees.append((tree, faces, reach[faces].max()))
+        return trees
+
+    def _project(self, X, t):
+        from .fields import _closest_on_triangles
+
+        a, b, c = self.V[self.F[t]].transpose(1, 0, 2)
+        foot = _closest_on_triangles(X, a, b, c)
+        # A repeated corner can give a zero-length edge a 0/0 parameter.
+        # A collapsed triangle is its longest segment, possibly a point.
+        bad = ~np.isfinite(foot).all(axis=1)
+        if bad.any():
+            p = self.V[self.F[t[bad]]]
+            edges = np.roll(p, -1, axis=1) - p
+            lengths = _dot(edges, edges)
+            ix = np.arange(len(p)), lengths.argmax(axis=1)
+            v, start, d = edges[ix], p[ix], lengths[ix]
+            s = _dot(X[bad] - start, v) / np.where(d > 0, d, 1.)
+            foot[bad] = start + np.clip(s, 0., 1.)[:, None]*v
+        return foot
+
+    def _candidates(self, X, upper):
+        """Yield query and facet IDs together, sorted by query then facet within a block."""
+        from .surfacing import _probe_block_size
+
+        # Projection holds three corners, a query, five differences,
+        # six dot products, three minors and the resulting point per pair.
+        block = _probe_block_size((10*3 + 6 + 3) * X.itemsize)
+        for tree, faces, reach in self._reach_trees:
+            # The ball enclosing the corners encloses the whole facet.
+            # A closer facet's centroid must be within upper + reach.
+            with np.errstate(under="ignore"):  # one outward ULP even at zero reach
+                radius = np.nextafter(upper + reach, np.inf)
+            counts = tree.query_ball_point(X, radius, return_length=True)
+            rows = np.flatnonzero(counts)
+            ends = np.cumsum(counts[rows])
+            first = 0
+            while first < len(rows):
+                base = ends[first-1] if first else 0
+                stop = max(first+1, ends.searchsorted(base + block, side="right"))
+                sites = rows[first:stop]
+                hits = tree.query_ball_point(X[sites], radius[sites], return_sorted=True)
+                first = stop
+                if counts[sites[0]] > block:  # one site fills several blocks
+                    for j in range(0, len(hits[0]), block):
+                        t = faces[hits[0][j:j+block]]
+                        yield np.full_like(t, sites[0]), t
+                else:
+                    yield np.repeat(sites, counts[sites]), faces[np.concatenate(hits)]
+
+    def _nearest_numpy(self, X):
+        """Exact triangle selection without the compiled grid."""
+        # A centroid is on its triangle, giving an initial upper bound.
+        upper, best = self.tree.query(X)
+        closest = np.empty(X.shape)
+        dist2 = np.full(len(X), np.inf)
+        for q, t in self._candidates(X, upper):
+            points = X[q]
+            foot = self._project(points, t)
+            v = points - foot
+            d = _dot(v, v)
+            # Break ties by face index even across blocks and size groups.
+            better = (d < dist2[q]) | ((d == dist2[q]) & (t < best[q]))
+            np.minimum.at(dist2, q, d)
+            take = np.flatnonzero(better & (d == dist2[q]))
+            if len(take):
+                take = take[np.r_[True, np.diff(q[take]) != 0]]
+                closest[q[take]], best[q[take]] = foot[take], t[take]
+        if not np.isfinite(dist2).all():
+            raise ValueError("no finite closest point on the reference mesh")
+        return closest, best
+
     def _nearest(self, X):
         """Closest points on the mesh and their triangles, exact (closestjit.Grid, as
         `brep._closest`): the triangle with the nearest centroid is not the closest on a CAD
         tessellation's slivers (0.25 mm off at p99 on the Flipper One's 0.13 mm facets, up to
         4.7 mm), and its plane then reads a shape that is not there."""
+        from numba import config
         from . import closestjit
-        if not closestjit.available():
-            from .fields import _closest_on_triangles
-            # Without Numba only triangle selection is approximate. The
-            # centroid cannot stand in for the interpolation point.
-            t = self.tree.query(X)[1]
-            a, b, c = self.V[self.F[t]].transpose(1, 0, 2)
-            return _closest_on_triangles(X, a, b, c), t
+        if config.DISABLE_JIT or not closestjit.available():
+            return self._nearest_numpy(X)
         if self._grid is None:
             from .brep import _reps
             tri = self.V[self.F]

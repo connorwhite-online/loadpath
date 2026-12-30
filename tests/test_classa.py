@@ -5628,6 +5628,34 @@ def test_mesh_form_interpolates_at_the_closest_point_on_a_skew_edge():
                 np.testing.assert_array_equal(offsets, points[:, 2])
 
 
+def test_mesh_form_fallback_searches_past_nearby_centroids():
+    from unittest.mock import patch
+    from loadpath import closestjit
+
+    # The sliver wins despite every small triangle having a nearer centre.
+    # The second query is equidistant from copies in different blocks.
+    small = np.array([[0., 0., 1.], [1., 0., 1.], [.5, 1., 1.]])
+    sliver = np.array([[0., 0., 0.], [2., 0., 0.], [100., 1., 0.]])
+    segment = np.array([[0., 0., -2.], [2., 0., -2.], [2., 0., -2.]])
+    V = np.vstack([small]*7 + [sliver, segment])
+    mesh = C.MeshForm(V, np.arange(len(V)).reshape(-1, 3))
+    X = np.array([[.5, -.5, .25], [.5, .25, 1.25], [1., -.5, -2.]])
+    with patch.object(closestjit, "available", return_value=False), \
+            patch.object(SU, "_probe_block_size", return_value=3), \
+            patch.object(mesh, "_project", wraps=mesh._project) as project:
+        feet, ids = mesh._nearest(X)
+        np.testing.assert_array_equal(ids, [7, 0, 8])
+        np.testing.assert_allclose(feet, [[.5, 0., 0.], [.5, .25, 1.], [1., 0., -2.]])
+        np.testing.assert_array_equal(mesh.offset(X[::-1]), [0., .25, .25])
+        assert max(len(call.args[0]) for call in project.call_args_list) <= 3
+
+    point = C.MeshForm(np.zeros((1, 3)), [[0, 0, 0]])
+    with np.errstate(all="raise"):
+        feet, ids = point._nearest_numpy(np.zeros((1, 3)))
+    np.testing.assert_array_equal(feet, np.zeros((1, 3)))
+    np.testing.assert_array_equal(ids, [0])
+
+
 def test_mesh_form_reads_a_sphere_and_a_cylinder():
     # a sphere: 1/R along every direction; a cylinder: cos^2 of the angle to the section, over R
     u, v = np.meshgrid(np.linspace(0.3, 2.8, 90), np.linspace(0, 2 * np.pi, 180), indexing="ij")
@@ -6714,6 +6742,7 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_mesh_form_batches_keep_shared_vertex_weights,
          test_mesh_form_dense_field_keeps_corner_weights_and_directions,
          test_mesh_form_interpolates_at_the_closest_point_on_a_skew_edge,
+         test_mesh_form_fallback_searches_past_nearby_centroids,
          test_trimmed_comb_callbacks_keep_the_full_tangent_grid, test_mesh_comb_samples_once_per_face_grid,
          test_ripple_crossings_and_visibility_limits, test_ripple_keeps_the_first_tied_half_wave,
          test_ripple_reuses_the_directional_section_lengths, test_trimmed_comb_checks_speeds_across_empty_strips,
@@ -6803,6 +6832,9 @@ def test_a_ripple_shorter_than_the_reference_can_carry_is_not_read():
 
 
 def test_a_reference_reads_its_closest_triangle_not_its_nearest_centroid():
+    from unittest.mock import patch
+    from loadpath import closestjit
+
     # a cylinder of long strips (a CAD tessellation's slivers): a point on a strip near its end is nearer
     # the centroid of the strip beside it than its own, whose plane then reads it off the surface
     a = np.linspace(0, np.pi / 2, 9)
@@ -6816,3 +6848,8 @@ def test_a_reference_reads_its_closest_triangle_not_its_nearest_centroid():
     w = rng.dirichlet([1, 1, 1], 200)
     X = np.einsum("tk,tkj->tj", w, V[F[t]])
     assert np.abs(form.offset(X)).max() < 1e-9
+    with patch.object(closestjit, "available", return_value=False):
+        feet, ids = form._nearest(X)
+        np.testing.assert_array_equal(ids, t)
+        np.testing.assert_allclose(feet, X, rtol=0., atol=1e-9)
+        assert np.abs(form.offset(X)).max() < 1e-9
