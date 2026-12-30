@@ -3776,7 +3776,7 @@ def _search(study: Study, on_progress, should_stop, fallback: bool, prefetch: _T
 
         band = contact_band(study, domain)     # the checks' own, so the limit is held on the material they judge
         # The polish reads the cell corners by default: on the shared reading it held the check
-        # better over a long stride (docs/CONVERGENCE.md, cause 7) but its hooks came out at 35.1,
+        # better over a long stride (docs/development-notes/CONVERGENCE.md, cause 7) but its hooks came out at 35.1,
         # 35.5 and 35.7 g in three runs against 33.4 g on the corners (main 5ebc087).
         # LOADPATH_POLISH_READ=average puts it on the shared reading.
         polish_radius = optimizer_radius(study, domain) if os.environ.get("LOADPATH_POLISH_READ") == "average" \
@@ -4130,7 +4130,7 @@ def _search(study: Study, on_progress, should_stop, fallback: bool, prefetch: _T
                             # corner reading it over-constrained (wall bracket 34.7 g against 30.6 g,
                             # motor mount 29.3 against 27.8 g on parts the check passes without it);
                             # on the shared reading 31.3 and 27.9 g, within noise of the parts made
-                            # without it (docs/CONVERGENCE.md, cause 7). LOADPATH_BOND_CONSTRAINED=0
+                            # without it (docs/development-notes/CONVERGENCE.md, cause 7). LOADPATH_BOND_CONSTRAINED=0
                             # leaves it to the check (and the polish).
                             bond=_layer_bond_limit(study)
                             if optimizer_radius(study, domain) and os.environ.get("LOADPATH_BOND_CONSTRAINED") != "0"

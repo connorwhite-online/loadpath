@@ -155,7 +155,7 @@ class _Averaged:
     it. Holding a limit on them, the printed hook's check fell from 2.56 to
     2.04 over 120 iterations while the optimizer's own reading held. On the
     averaged reading the optimizer holds what the voxel and tetrahedral
-    checks judge (docs/CONVERGENCE.md).
+    checks judge (docs/development-notes/CONVERGENCE.md).
 
     The material is sampled as verify._MaterialAverage samples it: each
     cell's own stress at its eight quarter points while the ball is under

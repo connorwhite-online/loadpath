@@ -42,7 +42,7 @@ slack), deflection <= limit, one body, no intrusion. Mass is the delivered part'
 
 ## Noise
 
-`LOADPATH_JITTER=<seed>` (docs/CONVERGENCE.md) restarts the search from a design 1e-9 away. Scatter of each
+`LOADPATH_JITTER=<seed>` (docs/development-notes/CONVERGENCE.md) restarts the search from a design 1e-9 away. Scatter of each
 arm per part = spread over seeds 1-3 where run; earlier notes treat <5% mass differences as noise.
 
 ## What would count

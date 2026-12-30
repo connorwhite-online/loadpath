@@ -4,7 +4,7 @@ for nonlinear._Pardiso where direct.DirectSolver needs one: `Accelerate.availabl
 `Accelerate(k)` factors, `.solve(b)` takes (n,) or (n, m) and gives the same shape.
 
 Without it direct.py stays on SuperLU up to its size and the iterative solvers above it.
-Why this exists: docs/SPEED-LOG.md (the iMac's first 124k-cell outcome took 40 min on
+Why this exists: docs/development-notes/SPEED-LOG.md (the iMac's first 124k-cell outcome took 40 min on
 AMG-CG where the cloud's PARDISO path took 93 s). cholespy (CHOLMOD) was tried as a
 portable choice and is 2-30x slower than SuperLU/PARDISO here: not used.
 """

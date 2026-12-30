@@ -74,7 +74,7 @@ Not more tools. In order of weight:
   every time, and an edit reports what changed so it cannot drift silently from a cold run. Not built: stable
   IDs beyond named faces, for assemblies and drawings.
 - **Drawings and tolerances.** Fits, GD&T and dimensions a shop can build from. Not built.
-- **Speed.** Most runs take minutes; agents iterate in seconds. See [SPEED-LOG.md](SPEED-LOG.md).
+- **Speed.** Most runs take minutes; agents iterate in seconds. See [SPEED-LOG.md](development-notes/SPEED-LOG.md).
 
 ## How ground truth is acquired
 

@@ -1,6 +1,6 @@
 # A slicer in the FDM loop
 
-Finding #2 and #3 of the [assumption audit](assumption-audit.md): mass was the
+Finding #2 and #3 of the [assumption audit](development-notes/assumption-audit.md): mass was the
 cost loadpath minimized, and infill was something you either meshed as a
 lattice or left to the slicer's default. For an FDM user the cost is hours on
 the printer, and the slicer already knows how to print a part sparse inside.

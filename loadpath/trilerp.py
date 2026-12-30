@@ -5,7 +5,7 @@ fieldjit._tri does (that one is checked against scipy bit for bit), cast
 to the grid's dtype as map_coordinates hands it back. The signed-distance
 shapes (shapes.MeshShape, Sweep, enclosure._GridShape) sample a few
 million points per grid; map_coordinates was a quarter of their time
-(2026-12-03 speed push, docs/SPEED-LOG.md).
+(2026-12-03 speed push, docs/development-notes/SPEED-LOG.md).
 
 `sample` falls back to scipy without numba, for an integer or a
 non-3-D grid, or with LOADPATH_TRILERP=scipy.

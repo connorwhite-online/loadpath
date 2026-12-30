@@ -95,7 +95,7 @@ def overhang_eps(beta: float) -> float:
     design's own, not how far along its schedule a run is: the coarse
     warm-up that stops at beta 4 is as grey at its end as any design at
     beta 4, and with the full-sharp rule there two warm-ups a rounding
-    error apart handed over starts 0.1% apart (docs/CONVERGENCE.md)."""
+    error apart handed over starts 0.1% apart (docs/development-notes/CONVERGENCE.md)."""
     return float(min(_EPS * (_BETA_SHARP / max(float(beta), 1e-9)) ** 2, _EPS_WIDEST))
 
 

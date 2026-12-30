@@ -917,7 +917,7 @@ class SimpOptions:
     beta_schedule: tuple | None = None
     move: float = 0.2
     # Measure each step's length from how the gradient changed along the last
-    # one (see the loop and docs/CONVERGENCE.md), and keep the printed-part
+    # one (see the loop and docs/development-notes/CONVERGENCE.md), and keep the printed-part
     # overhang rule only as sharp as the projection. False: the fixed limits
     # (move, then move / 2 past beta 4) the benchmarks' reference codes use.
     adaptive_move: bool = True
@@ -929,7 +929,7 @@ class SimpOptions:
     # second solve and delivered hooks 0.5% apart in mass. At 1e-4 they stay
     # within 1e-8 until the sharpest stage and deliver within 0.13%, for a
     # tenth more time; tighter than that buys nothing the sharpest stage
-    # does not undo (docs/CONVERGENCE.md). adaptive_rtol loosens the early
+    # does not undo (docs/development-notes/CONVERGENCE.md). adaptive_rtol loosens the early
     # stages 10x and 3x, as before.
     solve_rtol: float = 1e-4
     adaptive_rtol: bool = False
@@ -939,7 +939,7 @@ class SimpOptions:
     # iterations bought under 0.2%". (With fixed limits a projected design
     # chatters at the limit and the compliance flickers and drifts up, so
     # the same test fired on whichever iteration the flicker happened to
-    # cross it: docs/CONVERGENCE.md.)
+    # cross it: docs/development-notes/CONVERGENCE.md.)
     stall_rtol: float = 2e-3
     stall_window: int = 6
     # The part is held by a stiffness limit (a deflection, a clearance, a
@@ -1694,7 +1694,7 @@ def _optimize_run(domain: Domain, nu: float, opts: SimpOptions, on_iter, should_
         # design, seeded by the variable's value. It stands in for what
         # another machine, thread count or library build does to the last
         # bits; runs with different seeds show how far a study's answer
-        # moves for no reason (docs/CONVERGENCE.md).
+        # moves for no reason (docs/development-notes/CONVERGENCE.md).
         # "<seed>:<size>" sets another size, e.g. 3:1e-15 for last-bit noise.
         seed, _, size = jit.partition(":")
         x = np.clip(x * (1.0 + float(size or 1e-9) * np.random.default_rng(int(seed)).standard_normal(n)), 0.0, 1.0)
@@ -2263,7 +2263,7 @@ def _optimize_run(domain: Domain, nu: float, opts: SimpOptions, on_iter, should_
             # minimum at t = a / (a - b) of that step. t < 1 says the step
             # overshot (b > 0: the far side of the valley), and the limit
             # shrinks to what was measured; t > 1 lets it grow, a fifth at a
-            # time, back toward opts.move. See docs/CONVERGENCE.md.
+            # time, back toward opts.move. See docs/development-notes/CONVERGENCE.md.
             if step_prev is not None:
                 dxp, gp, lam_p = step_prev
                 a_s = float(gp @ dxp)

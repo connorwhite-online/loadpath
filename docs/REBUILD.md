@@ -273,7 +273,7 @@ before/after renders from one camera.
 
 ## 6. Benchmarks and what to claim
 
-bench/rebuild.py (not written), on the eval suite's studies (never `evals/heldout`), results to `docs/SPEED-LOG.md`. Per study:
+bench/rebuild.py (not written), on the eval suite's studies (never `evals/heldout`), results to `docs/development-notes/SPEED-LOG.md`. Per study:
 a base run, then each edit as (a) a rebuild and (b) a cold `run` of the edited study, same box, same cell budgets.
 Edits: none; safety factor target; strength; E; all loads times 1.5; one load turned 15 degrees; a hole moved by its
 diameter; an exterior edit; a load case added.

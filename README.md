@@ -18,7 +18,7 @@ a pass/fail report.
 </tr>
 <tr>
 <td align="center" colspan="2"><sub>A robot-arm wrist link as delivered (left) and its stress from a fresh analysis
-(right, blue low to red high). MJF nylon, 40.2 g, safety factor 5.8.</sub></td>
+(right, blue low to red high). MJF nylon, 40.2 g as rendered on 2026-11-03. The current eval of this part delivers 35.0 g at safety factor 2.8 (goal 2.0) under the stricter strength check.</sub></td>
 </tr>
 </table>
 
@@ -67,7 +67,7 @@ Everything runs on your machine.
 
 - **A part file**: STL, 3MF or STEP, watertight, with bores and bolt holes cut to fit.
 - **A report**: mass, safety factor, deflection, thinnest wall, and whether every hole, mount and clearance came through.
-- **A check you can trust**: the delivered mesh is analysed again, independently of the optimizer.
+- **A second analysis**: the delivered mesh is re-analysed on its own, separately from the optimizer. Results are simulated, not yet checked against printed parts ([docs/VALIDATION.md](docs/VALIDATION.md)).
 - **Process rules**: FDM, SLS, MJF, resin, metal printing, casting and milling.
 
 ## What it can do
@@ -93,18 +93,18 @@ Parts from the eval suite, each re-analysed on the delivered mesh. Blue arrows a
 
 <table>
 <tr>
-<td align="center" valign="top"><img src="docs/images/cases/arm-link.png" width="250"><br><b>arm link</b><br><sub>55.3 g · safety factor 8.9</sub></td>
-<td align="center" valign="top"><img src="docs/images/cases/bell-crank.png" width="250"><br><b>bell crank</b><br><sub>23.4 g · safety factor 3.2</sub></td>
-<td align="center" valign="top"><img src="docs/images/cases/printed-hook.png" width="250"><br><b>printed hook</b><br><sub>24.2 g · safety factor 2.7</sub></td>
+<td align="center" valign="top"><img src="docs/images/cases/arm-link.png" width="250"><br><b>arm link</b><br><sub>55.3 g</sub></td>
+<td align="center" valign="top"><img src="docs/images/cases/bell-crank.png" width="250"><br><b>bell crank</b><br><sub>23.4 g</sub></td>
+<td align="center" valign="top"><img src="docs/images/cases/printed-hook.png" width="250"><br><b>printed hook</b><br><sub>24.2 g</sub></td>
 </tr>
 <tr>
-<td align="center" valign="top"><img src="docs/images/cases/robot-upper-arm.png" width="250"><br><b>robot upper arm</b><br><sub>207.7 g · safety factor 7.3</sub></td>
-<td align="center" valign="top"><img src="docs/images/cases/robot-wrist-yoke.png" width="250"><br><b>robot wrist yoke</b><br><sub>17.3 g · safety factor 3.9</sub></td>
-<td align="center" valign="top"><img src="docs/images/cases/mbb-beam.png" width="250"><br><b>mbb beam</b><br><sub>13.8 g · safety factor 1.5</sub></td>
+<td align="center" valign="top"><img src="docs/images/cases/robot-upper-arm.png" width="250"><br><b>robot upper arm</b><br><sub>207.7 g</sub></td>
+<td align="center" valign="top"><img src="docs/images/cases/robot-wrist-yoke.png" width="250"><br><b>robot wrist yoke</b><br><sub>17.3 g</sub></td>
+<td align="center" valign="top"><img src="docs/images/cases/mbb-beam.png" width="250"><br><b>mbb beam</b><br><sub>13.8 g</sub></td>
 </tr>
 </table>
 
-<sub>Rendered 2026-11-03 from `6c97b57` by `python docs/gallery.py`.</sub>
+<sub>Rendered 2026-11-03 from `6c97b57` by `python docs/gallery.py`. Safety factors are left off the cards. Masses and safety factors have moved since these images were rendered (for example the printed hook is now 34 g, designed for its print layers, and the strength check since 0.1.8 reads bending beside supports); the current rows are in `loadpath/evals/baselines/full.json`.</sub>
 
 <!-- gallery:end -->
 
@@ -112,6 +112,7 @@ Parts from the eval suite, each re-analysed on the delivered mesh. Blue arrows a
 
 - [Everything in detail](docs/CAPABILITIES.md): every feature, speed, case studies, limits, CLI and Python.
 - [Quickstart](docs/quickstart.md) and [tutorials](docs/tutorials/): from install to a checked part.
+- [Documentation index](docs/README.md): every topic page, grouped.
 - [For agents](docs/agents.md): connecting the MCP server and the loop. The agent's own guide is [loadpath/SKILL.md](loadpath/SKILL.md).
 - [Vision and gaps](docs/VISION.md): where Class-A surfacing, editing and validation stand, and what is not done.
 - [How much to trust it](docs/VALIDATION.md): what each model has been checked against. Results are simulated.

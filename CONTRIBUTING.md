@@ -6,6 +6,7 @@ Issues and pull requests are welcome. loadpath is a library for agents, so the m
 
 ```bash
 pip install -e ".[render,mcp,crosscheck]"
+pip install pytest
 python3 -m pytest tests/test_X.py     # run the tests near your change; CI runs the rest
 ```
 

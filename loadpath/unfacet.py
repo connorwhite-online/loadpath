@@ -15,7 +15,7 @@ chords just the same, and go back onto those first (`bowed`): a skin held to the
 mouse's three shells the chords' middles then lie 0.0049, 0.0070 and 0.0016 mm RMS off the designer's edges in place of
 0.0115, 0.0114 and 0.0022. The rest was checked against the designer's own surfaces of that mouse's cover and top shell,
 over 1 mm from any edge: the skins' median error in direction goes from 0.20 to 0.10 degrees and in place from 0.012 to
-0.007 mm RMS (docs/TRUTH-EVALS.md); and against a sphere's in tests/test_creasedread.py. Tried and worse: a quadric through each point's two rings in place of the cotangent
+0.007 mm RMS (docs/development-notes/TRUTH-EVALS.md); and against a sphere's in tests/test_creasedread.py. Tried and worse: a quadric through each point's two rings in place of the cotangent
 mean curvature (0.17 degrees), and one vote a facet in place of one a point (0.06 mm off at p99).
 """
 from __future__ import annotations

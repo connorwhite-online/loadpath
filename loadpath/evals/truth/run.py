@@ -61,7 +61,7 @@ def key_for(case, manifest, cache=None):
     from . import answerkey
 
     truth = answerkey.truth_mesh(step)
-    if case.get("noisy"):                    # a real generator's mesh, registered to the STEP (docs/TRUTH-EVALS.md)
+    if case.get("noisy"):                    # a real generator's mesh, registered to the STEP (docs/development-notes/TRUTH-EVALS.md)
         noisy = trimesh.load(os.path.expanduser(case["noisy"]), force="mesh")
         return noisy, truth, {"level": "real", "generator": case.get("generator")}
     if os.path.exists(stem + ".noisy.stl"):

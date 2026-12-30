@@ -1,7 +1,7 @@
 """Factor + solve of a hex8 stiffness matrix on each direct backend this machine has,
 against AMG-preconditioned CG (the path a machine without PARDISO runs above SuperLU's
 size). Prints seconds per backend and size. `python bench/direct_backends.py [nx ny nz ...]`
-(sizes as nx,ny,nz triples; default 3 sizes). Speed push, docs/SPEED-LOG.md."""
+(sizes as nx,ny,nz triples; default 3 sizes). Speed push, docs/development-notes/SPEED-LOG.md."""
 import sys
 import time
 

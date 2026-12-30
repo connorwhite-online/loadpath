@@ -1236,7 +1236,7 @@ def test_optimize_is_reproducible():
 def test_sharp_stage_settles_instead_of_chattering():
     """At the sharpest projection a fixed move limit is past the stable step:
     the design flickered between two states and compliance climbed about 1%
-    an iteration (docs/CONVERGENCE.md). The step now follows the measured
+    an iteration (docs/development-notes/CONVERGENCE.md). The step now follows the measured
     curvature along the last step, so compliance at the last stage falls, and
     the volume lands on the target to rounding rather than to 1e-4."""
     s = study_from_dict(LUG)

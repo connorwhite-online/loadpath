@@ -8,7 +8,7 @@ A band that bends tighter than one spline net over its whole region could follow
 shortest line that parts it from the calm ground, and that line evened out along the surface. Flat regions become planes;
 the rest is meshed evenly, finer where it is narrow or tightly curved. A mesh whose walls run through each other is cut
 down to the solid it encloses first. Checked against that mouse's three shells, among them the button cover, all long
-rounded slots, and two domes that meet in a rim (docs/TRUTH-EVALS.md).
+rounded slots, and two domes that meet in a rim (docs/development-notes/TRUTH-EVALS.md).
 """
 from __future__ import annotations
 

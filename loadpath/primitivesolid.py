@@ -15,7 +15,7 @@ usual route runs.
 Assumes the blends of a noisy mesh are few: a shape that is mostly freeform is a cage's job (`SHARE`). A clean one cut
 along its creases (`creasedread`) may be all blends; there, joins that the mesh runs smoothly across are fitted smooth
 (`Shell.settle`). Checked against the SO-ARM101 arms and a boxy pod, on jittered copies, three shells of the Ploopy
-mouse and, for `_eased`, an Amazing Hand wrist (docs/TRUTH-EVALS.md).
+mouse and, for `_eased`, an Amazing Hand wrist (docs/development-notes/TRUTH-EVALS.md).
 """
 from collections import Counter, defaultdict
 from pathlib import Path

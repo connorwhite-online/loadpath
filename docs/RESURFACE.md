@@ -1266,7 +1266,7 @@ loop, which is the melted mesh's own floor.
 A part made of flats and cylinders is no longer laid with a cage: `primitiveread.py` reads its surfaces off the mesh and
 `primitivesolid.py` builds the solid from them, with exact lines and circles where they meet and one spline face per
 blend. A shape that is not made of them (the mouse, a creased freeform shell) is declined. Numbers:
-[TRUTH-EVALS.md](TRUTH-EVALS.md).
+[TRUTH-EVALS.md](development-notes/TRUTH-EVALS.md).
 
 ## Clean shells with creases (2026-12-23)
 

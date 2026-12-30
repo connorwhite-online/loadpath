@@ -1,5 +1,5 @@
 name: Ground-truth evals
-# One runner, every case with a known answer (docs/TRUTH-EVALS.md). `fast` is offline and takes about
+# One runner, every case with a known answer (docs/development-notes/TRUTH-EVALS.md). `fast` is offline and takes about
 # a minute; `full` downloads the licence-clean sources (cached by sha256) and runs each case in its own process.
 on:
   workflow_dispatch:

@@ -252,8 +252,6 @@ def _short_caption(row):
     bits = []
     if b.get("mass") is not None:
         bits.append(f"{b['mass']:.1f} g")
-    if b.get("safetyFactor") is not None:
-        bits.append(f"safety factor {b['safetyFactor']:.1f}")
     return " · ".join(bits) if row.get("pass") else " · ".join(bits + ["**fail**"])
 
 
@@ -305,7 +303,11 @@ def write_docs(rows, evals):
               _grid([(img("cases", f"{r['case']}.png"),
                       f"<b>{r['case'].replace('-', ' ')}</b><br><sub>{_short_caption(r)}</sub>")
                      for r in picks], width=250)]
-    readme += ["", f"<sub>{_stamp(evals)}</sub>", "", END]
+    readme += ["", f"<sub>{_stamp(evals)} Safety factors are left off the cards: they are in "
+               f"[GALLERY.md](docs/GALLERY.md). Masses and safety factors have moved since these images were rendered "
+               f"(for example the printed hook is now 34 g, designed for its print layers, and the strength check "
+               f"since 0.1.8 reads bending beside supports); the current rows are in "
+               f"`loadpath/evals/baselines/full.json`.</sub>", "", END]
 
     with open(README) as fh:
         text = fh.read()
@@ -319,7 +321,8 @@ def write_docs(rows, evals):
     with open(README, "w") as fh:
         fh.write(text)
 
-    g = ["# Gallery", "", _stamp(evals), "", "Regenerate with the commands at the top of "
+    g = ["# Gallery", "", _stamp(evals), "", "**Numbers here predate later fixes** (process-aware masses, the 0.1.8 strength check); current rows are in `loadpath/evals/baselines/full.json`. "
+         "Regenerate with the commands at the top of "
          "[`gallery.py`](gallery.py). Stress maps colour worst-case von Mises stress against the part's "
          "own 98th percentile, to show the load paths, on the shape bent by the worst load case, "
          "exaggerated; the margin against the material is the SF. \"Under envelope\" compares each part "

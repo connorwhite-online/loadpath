@@ -4,7 +4,7 @@ Every number loadpath reports rests on a material card (Young's modulus,
 strength, density) and the process's across-layer factors. Those come from
 datasheets. A given printer, filament and slicer profile move all of them,
 and nothing in the evals is a physical measurement (finding #4 in
-[assumption-audit.md](assumption-audit.md)). `loadpath/calibration.py`
+[assumption-audit.md](development-notes/assumption-audit.md)). `loadpath/calibration.py`
 closes that loop with coupons you can test at home and a fit that writes a
 calibrated card.
 

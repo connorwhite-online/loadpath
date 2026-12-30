@@ -15,7 +15,7 @@ masses inside noise).
 ### Speed (run time, end to end)
 
 Measure: wall seconds of a whole case on a stated box, before and after, with the design identical
-(`python -m loadpath.evals.run`, log in [SPEED-LOG.md](SPEED-LOG.md)).
+(`python -m loadpath.evals.run`, log in [SPEED-LOG.md](development-notes/SPEED-LOG.md)).
 
 Measured so far, and only this: the arm-link-driven case on a Mac 3179 s to 523 s (6x), of which the confirming
 check went 2710 s to 40 s (68x); enclosure-smart-button 2520 s to 469 s (5.4x); a 4K lit render from 4.4-6.5 s to
@@ -47,7 +47,7 @@ outcome plus the confirm is ~80 s).
 ### Performance (what comes out)
 
 Measures: mass at the goal safety factor; first-try pass rate on the held-out set (rules in its README); truth-eval
-error against real designer CAD (`python -m loadpath.evals.truth.run`, [TRUTH-EVALS.md](TRUTH-EVALS.md)); Class-A
+error against real designer CAD (`python -m loadpath.evals.truth.run`, [TRUTH-EVALS.md](development-notes/TRUTH-EVALS.md)); Class-A
 extrema counts (`loadpath resurface` check).
 
 Open, in order of weight:
@@ -55,7 +55,7 @@ Open, in order of weight:
 1. **Physical proof.** Nothing is validated against a broken part. Calibration coupons exist
    ([CALIBRATION.md](CALIBRATION.md)); they need printing and breaking. (gap 13)
 2. **One suite, run on every commit.** Real designer parts with answer keys across surfacing, strength, fit and
-   printability. The truth suite is the base; extend it, do not start another. ([TRUTH-EVALS.md](TRUTH-EVALS.md),
+   printability. The truth suite is the base; extend it, do not start another. ([TRUTH-EVALS.md](development-notes/TRUTH-EVALS.md),
    [VISION.md](VISION.md))
 3. **Class-A highlight ripple.** Every car face and most bench faces still fail the extrema count; the fair-ribbon
    and fitting work reduces it but does not remove it. ([VISION.md](VISION.md), [CLASS-A.md](CLASS-A.md))
@@ -117,7 +117,7 @@ ordinary parts on, not only optimized ones? Checked against the repo on 2026-12-
 STEP (`subd.py` and its layout, crease and G2 modules), fits (`fits.py`), checks on every build. In order of weight:
 
 1. **Rounded corners and very lumpy parts.** Parts of flats and cylinders keep their edges since 2026-12-22
-   (`primitiveread.py`, `primitivesolid.py`; [TRUTH-EVALS.md](TRUTH-EVALS.md)): at the lumps read off a real generated mesh the
+   (`primitiveread.py`, `primitivesolid.py`; [TRUTH-EVALS.md](development-notes/TRUTH-EVALS.md)): at the lumps read off a real generated mesh the
    SO-ARM101 arms land 0.037-0.040 and 0.044 mm from the STEP (input 0.042, 0.047; the cage 0.092, 0.106) in 80-140 s, on every
    jittered copy tried. Left, in order: (a) the blend faces ripple where a round turns a corner. These are
    tori, 5% of the arms' area: read them as a third kind of surface (cutting roundings out as strips, as item 2 does, needs a
@@ -126,7 +126,7 @@ STEP (`subd.py` and its layout, crease and G2 modules), fits (`fits.py`), checks
    lumps to be told apart; (c) time: 60 s was the target, and reading and repair rounds take most of it. Flipper One still
    fails; base, wrist and rotation are ungraded.
 2. **Creased organic shells, what is left.** Clean ones export as a valid STEP since 2026-12-23 (`creasedread.py`; numbers in
-   [TRUTH-EVALS.md](TRUTH-EVALS.md)): all three Ploopy mouse shells are cut along their own sharp lines and along the edges of
+   [TRUTH-EVALS.md](development-notes/TRUTH-EVALS.md)): all three Ploopy mouse shells are cut along their own sharp lines and along the edges of
    their roundings, a trimmed face a region, no cage. Long roundings went into ordinary spline faces once cut out as strips; no
    rolling-ball surface was needed. Their waves, seen only in zebra stripes, are mostly gone (causes in
    TRUTH-EVALS). Open, in order: (a) time, 210-750 s on 4 shared cores, most of it fitting and repair rounds; (b) skins

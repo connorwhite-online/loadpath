@@ -14,7 +14,7 @@ library is:
 > it is on the list below.
 
 This page is one full pass of that rule over the library (2026-11-10). It
-builds on [the assumption audit](assumption-audit.md), which asked "what
+builds on [the assumption audit](development-notes/assumption-audit.md), which asked "what
 would be 10x better?" of every stage; this one asks a narrower question of
 every default, boundary condition, convenient shape and check: **is this
 what happens to a real part?** Findings are ranked by how much they distort
