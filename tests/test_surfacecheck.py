@@ -636,6 +636,49 @@ def test_zebra_scan_samples_match_selected_full_resolution_pixels():
                 assert not np.shares_memory(images[0], images[-1])
 
 
+def test_zebra_hammersley_selects_the_same_fine_rays_in_scan_and_projected_views():
+    import trimesh
+
+    # Independent screen-space oracle. Reverse the *whole* fine column
+    # into a row and flip its low bits, then average those shaded pixels.
+    w, h = 9, 8
+
+    def resolve(image, k):
+        n = k*k
+        blocks = image.reshape(h, n, w, n, -1).transpose(0, 2, 1, 3, 4)
+        x = np.arange(n)
+        y = [int(bin(i)[2:].zfill(n.bit_length()-1)[::-1], 2) ^ (k-1) for i in x]
+        samples = blocks[:, :, y, x]
+        return (samples.sum(axis=2) + n//2) // n
+
+    panel = _Panel([[[x, y, x*y/3] for y in (-.7, .7)] for x in (-.9, .9)], 1, 1)
+    for k in (2, 4):
+        high, = Q.zebra_scan(panel, w*k*k, h*k*k, [35.], 144)
+        opts = dict(supersample=np.int64(k), sample_pattern="hammersley", crop=(1, 2, w, h))
+        grid = Q.ZebraGrid(panel, w, h, **opts)
+        scan, = grid.images([35.], 144)
+        np.testing.assert_array_equal(scan, resolve(high, k)[2:, 1:, 0])
+
+    lens = dict(direction="top", position=(0., 0., 3.), fov=46.)
+    cam = Camera(width=w, height=h, **lens)
+    fine = Camera(width=w*16, height=h*16, **lens)
+    mesh = trimesh.creation.icosphere(subdivisions=1, radius=.8)
+    for draw, obj, opts in [(Q.zebra_surface, panel, dict(n=(4, 5), ray_steps=2)),
+                            (Q.zebra_image, mesh, dict(smooth=0))]:
+        expected = resolve(draw(obj, fine, 37, **opts), 4)
+        actual = draw(obj, cam, 37, supersample=4, sample_pattern="hammersley", **opts)
+        np.testing.assert_array_equal(actual, expected)
+
+
+def test_zebra_hammersley_requires_binary_factors_before_sampling():
+    with np.testing.assert_raises_regex(ValueError, "power of two"):
+        Q.zebra_scan(None, 2, 3, [0.], supersample=3, sample_pattern="hammersley")
+    with np.testing.assert_raises_regex(ValueError, "power of two"):
+        Q.zebra_surface(None, None, supersample=2, edge_supersample=6, sample_pattern="hammersley")
+    with np.testing.assert_raises_regex(ValueError, "power of two"):
+        Q.zebra_image(None, None, supersample=5, sample_pattern="hammersley")
+
+
 def test_zebra_scan_interpolates_directions_across_the_angle_cut():
     from unittest.mock import patch
 
@@ -691,6 +734,12 @@ def test_zebra_scan_interpolation_resolves_narrow_bands_with_four_normals():
     four, = Q.zebra_scan(panel, w, h, [0.], supersample=2, **opts)
     preview, = Q.zebra_scan(panel, w, h, [0.], supersample=4, interpolate_rays=True, **opts)
     assert np.mean((preview-reference)**2) < np.mean((four-reference)**2)
+
+    # At the same 16 shades per pixel, rearranging the subpixel positions
+    # reduces aliasing further on this mirror.
+    shifted, = Q.zebra_scan(panel, w, h, [0.], stripes, supersample=4,
+                            sample_pattern="hammersley", interpolate_rays=True)
+    assert np.mean((shifted-reference)**2) < np.mean((preview-reference)**2)
 
 
 def test_zebra_scan_interpolation_keeps_direct_samples_on_creases_and_steep_pixels():

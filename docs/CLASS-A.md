@@ -8296,6 +8296,26 @@ is shaded separately before averaging the four grayscale bytes and
 rounding half up. A factor of k costs k² rays per pixel, including in
 the frame cache. The default still samples each pixel centre once.
 
+For narrow stripes, try `supersample=4, sample_pattern="hammersley"`.
+This places one ray in each cell of a 4 × 4 grid. Reversing the bits
+of the row and column indices changes the offsets within the cells
+while keeping one ray in each of the 16 fine rows and columns.
+Use powers of two for `supersample` and, in projected views, for
+`edge_supersample` if set. At factors 1 and 2 the pattern matches
+`"rotated"`.
+
+On the six reopened Carrera STEP windows, mean absolute error against
+a 32 × 32 regular grid fell from 0.353 to 0.220 gray levels at 16 rays
+and from 0.154 to 0.051 at 64 rays compared with `"rotated"`. Each of
+the 36 views improved at both factors. These 320 × 160 UV scans used
+direct normals, view direction (−0.4, 0, −1), 360 stripes, phase 0.25 rad
+and lights at 0°, 35°, 45°, 90°, 125° and 135°. Median time per
+six-light batch changed by less than 1% at each factor on one CPU.
+With wider bands the gain was smaller. In a top view with 90 stripes,
+16 rays and a 24 × 24 reference, 19 of 24 panel and light combinations
+improved. Check a suspected break at higher density or with a different
+pattern before attributing it to the surface.
+
 For a faster preview of narrow bands on a smooth patch, try
 `supersample=4, sample_pattern="rotated", interpolate_rays=True`.
 All three scan functions support this option. At factors above two,
