@@ -843,6 +843,13 @@ class Shell(Shape):
             return d
         return self._sdf(p)
 
+    def __getstate__(self):
+        # the kept read-only-grid answer (`sdf`) holds a weakref, which does not pickle (the
+        # design step sends shapes to worker processes and checkpoints), and is only a cache
+        state = dict(self.__dict__)
+        state.pop("_sdf_memo", None)
+        return state
+
     def _sdf(self, p):
         d = np.maximum(self.outer.sdf(p), -self.inner.sdf(p))
         return d if self.clip is None else np.maximum(d, self.clip.sdf(p))
