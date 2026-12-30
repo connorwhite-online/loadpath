@@ -5139,6 +5139,23 @@ def test_unit_cubic_rows_keep_the_span_recurrence_at_both_ends():
         np.testing.assert_allclose(full, [basis(.37, d) for d in range(4)], atol=1e-14)
 
 
+def test_compressed_bezier_keeps_the_general_span_weights():
+    from scipy.interpolate import BSpline
+
+    for p in (1, 4, 5, 20):
+        for lo, hi in ((0., 1.), (-.13, .87), (-2., 1.3)):
+            t = np.repeat([lo, hi], p+1)
+            u = np.array([hi, lo-.1, np.nextafter(hi, lo), .31, hi+.2, lo])
+            # The outer two knots never enter the recurrence. Moving them
+            # selects the general path without changing any active weight.
+            general = np.r_[lo-1, t[1:-1], hi+1]
+            a, b = [C._compressed_basis(BSpline(knots, np.eye(p+1), p), u)
+                    for knots in (t, general)]
+            np.testing.assert_array_equal(a.indptr, b.indptr)
+            np.testing.assert_array_equal(a.indices, b.indices)
+            np.testing.assert_array_equal(a.data, b.data)
+
+
 def test_dense_basis_rows_match_scipy_on_both_sides_and_outside_the_chart():
     knots = np.r_[[0.]*6, .13, [.6]*5, [1.]*6]
     ev = C._BSplineFace.from_surface(SU.Surface(np.zeros((12, 4, 3)), 5, 2, uknots=knots))
@@ -6763,6 +6780,7 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_collapsed_rational_sphere_has_a_flat_comb_to_its_pole, test_partial_derivatives_for_deviations_and_reflections, test_a_periodic_seam_is_not_an_open_edge, test_closed_face_grades_both_sides_of_its_step_seam,
          test_local_span_search_includes_both_outer_spans_and_repeated_knots,
          test_unit_cubic_rows_keep_the_span_recurrence_at_both_ends,
+         test_compressed_bezier_keeps_the_general_span_weights,
          test_dense_basis_rows_match_scipy_on_both_sides_and_outside_the_chart,
          test_matching_spline_axes_reuse_validation_but_keep_independent_coefficients,
          test_identity_basis_respects_cache_budget_and_strided_input,

@@ -301,6 +301,8 @@ are checked on a smooth parabolic cylinder and against extended
 precision normal sections of compressed Carrera cells. Along-edge
 blending is checked on an analytic graph with a rotating tangent
 plane and against the stored coefficients of reopened STEP joins.
+Single-span Bezier weights are checked against the general recurrence
+on unit and shifted intervals, including extrapolated sites.
 The compiled selection of slow sites is checked against NumPy at
 both clamped ends and on reopened STEP joins with uneven speeds. Locally removing
 tangential acceleration and jerk is checked against analytic rates on
@@ -2350,6 +2352,28 @@ def _compressed_rows(x, first, second, lo, hi, start, stop, factor):
     return rows[:a], rows[b:][::-1]
 
 
+def _compressed_bezier(t, p, u):
+    """Cox-de Boor on one clamped span, with sites contiguous at each degree."""
+    lo, hi = np.longdouble(t[p]), np.longdouble(t[p+1])
+    x = u.astype(np.longdouble)
+    left, right, width = x-lo, hi-x, hi-lo
+    weights = np.empty((p+1, len(u)), np.longdouble)
+    work = np.empty_like(weights)
+    weights[0] = 1
+    for k in range(1, p+1):
+        # Every denominator is the same. Keep division before multiplication
+        # for non-unit spans so the rounding matches the general recurrence.
+        v = weights[:k]
+        if width != 1:
+            v /= width
+        np.multiply(left, v, out=work[1:k+1])
+        work[0] = 0
+        v *= right
+        work[:k] += v
+        weights, work = work, weights
+    return weights.T
+
+
 def _compressed_basis(along, u):
     """Blend the clamped pole differences in their working precision."""
     from scipy.interpolate import BSpline
@@ -2361,9 +2385,15 @@ def _compressed_basis(along, u):
     if np.finfo(np.longdouble).eps == np.finfo(float).eps or not np.isfinite(u).all():
         return BSpline.design_matrix(u, t, p, extrapolate=True)
 
+    n = len(t)-p-1
+    indptr = np.arange(len(u)+1)*(p+1)
+    if n == p+1 and t[0] == t[p] and t[n] == t[-1]:
+        weights = _compressed_bezier(t, p, u)
+        indices = np.tile(np.arange(n), len(u))
+        return csr_array((weights.ravel(), indices, indptr), shape=weights.shape)
+
     # As in _span_derivatives, search only interior knots. Each row
     # starts at span-p, even when extrapolating from an outer span.
-    n = len(t)-p-1
     first = np.searchsorted(t[p+1:n], u, side="right")[:, None]
     knots = t[first + np.arange(1, 2*p+1)].astype(np.longdouble)
     x = u.astype(np.longdouble)[:, None]
@@ -2378,7 +2408,6 @@ def _compressed_basis(along, u):
         weights[:, 0] = 0
         weights[:, :k] += (hi-x)*v
     indices = first + np.arange(p+1)
-    indptr = np.arange(len(u)+1)*(p+1)
     return csr_array((weights.ravel(), indices.ravel(), indptr), shape=(len(u), n))
 
 
