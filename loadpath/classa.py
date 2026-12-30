@@ -302,6 +302,8 @@ Reusing grid basis rows on a fixed polynomial graph is checked against
 fresh OpenCascade faces on changing height nets and the Carrera trials.
 Paired basis reuse during backtracking is checked against fresh evaluators
 on moving polynomial nets and the disjoint Carrera trims.
+Reusing validated identity splines assumes identical knot bytes, degree
+and pole count. Checked on reopened Carrera joins and repeated knots.
 Dense basis rows share one span per site and are checked against SciPy
 identity splines at repeated knots, both limits and extrapolated sites.
 Dense polynomial v sums are checked against NumPy contractions on
@@ -340,10 +342,12 @@ from __future__ import annotations
 
 import time
 from dataclasses import dataclass
-from functools import cache, cached_property
+from functools import cache, cached_property, lru_cache
 
 import numpy as np
 from numba import njit
+
+from .surfacing import _PANEL_LAYOUTS
 
 STRIPE_PITCH = 2.0 * np.pi / 16.0      # rad of reflected direction between stripes (zebra_image sheets)
 COMB_HEIGHT = 0.05                     # the comb's tallest tooth, as a share of the part size (Alias auto-scale)
@@ -637,6 +641,32 @@ def _paired_xyz(B, X):
     return out
 
 
+# Both axes of the same panel layouts as the fitting cache. Keep the
+# combined knot keys and coefficient templates within one matrix budget.
+_BASIS_AXES = 2 * _PANEL_LAYOUTS
+
+
+@lru_cache(maxsize=_BASIS_AXES, typed=True)
+def _identity_template(knots, degree, count):
+    """Validate a layout once with SciPy. Never expose the cached array."""
+    from scipy.interpolate import BSpline
+
+    return BSpline(np.frombuffer(knots), np.eye(count), degree).c
+
+
+def _identity_basis(knots, degree, count):
+    from scipy.interpolate import BSpline
+    from .surfacing import _BASIS_CACHE_MAX_ENTRY
+
+    size = knots.nbytes + count**2 * np.dtype(float).itemsize
+    if knots.ndim != 1 or knots.dtype != float or size * _BASIS_AXES > _BASIS_CACHE_MAX_ENTRY:
+        return BSpline(knots, np.eye(count), degree)
+    # construct_fast requires contiguous doubles. Give each evaluator
+    # its own spline and coefficients, even when both axes match.
+    coeff = _identity_template(knots.tobytes(), degree, count)
+    return BSpline.construct_fast(np.ascontiguousarray(knots), coeff.copy(), degree)
+
+
 class _BSplineFace:
     """Derivatives up to order 3 of a (rational, periodic or not) B-spline
     surface at many (u, v) at once. Tensor grids reuse whole basis rows.
@@ -681,7 +711,6 @@ class _BSplineFace:
         return obj
 
     def _set_net(self, P, w, *, cache_grid=False, cache_pairs=False):
-        from scipy.interpolate import BSpline
         self._grid_rows = {} if cache_grid or cache_pairs else None
         self._cache_pairs = cache_pairs
         self._grid_bytes = 0
@@ -701,8 +730,8 @@ class _BSplineFace:
         # first or last span. Let SciPy handle degenerate end spans.
         self._end_spans = (self.umin < self.tu[self.p+1] and self.tu[nu-1] < self.umax
                            and self.vmin < self.tv[self.q+1] and self.tv[nv-1] < self.vmax)
-        self._Bu = BSpline(self.tu, np.eye(nu), self.p, extrapolate=True)
-        self._Bv = BSpline(self.tv, np.eye(nv), self.q, extrapolate=True)
+        self._Bu = _identity_basis(self.tu, self.p, nu)
+        self._Bv = _identity_basis(self.tv, self.q, nv)
 
     def _replace_polynomial_poles(self, poles):
         """Move a finite polynomial net in the same basis, including its local origin."""

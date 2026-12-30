@@ -4213,6 +4213,51 @@ def test_dense_basis_rows_match_scipy_on_both_sides_and_outside_the_chart():
                     np.testing.assert_array_equal(rows[a], expected)
 
 
+def test_matching_spline_axes_reuse_validation_but_keep_independent_coefficients():
+    from unittest.mock import patch
+    from scipy.interpolate import BSpline
+
+    knots = np.r_[[0.]*4, .3, .3, [1.]*4]
+
+    def panel():
+        surface = SU.Surface(np.zeros((6, 6, 3)), uknots=knots, vknots=knots)
+        return C._BSplineFace.from_surface(surface)
+
+    first = panel()
+    first._Bu.c[0, 0] = 0.
+    first._Bu.t[4] = .2
+    with patch.object(BSpline, "__init__", side_effect=AssertionError("revalidated matching knots")):
+        second = panel()
+    for basis in (first._Bv, second._Bu, second._Bv):
+        np.testing.assert_array_equal(basis.c, np.eye(6))
+        np.testing.assert_array_equal(basis.t, knots)
+    # One ULP at the repeated knot is enough to invalidate this axis.
+    bad = knots.copy()
+    bad[4] = np.nextafter(bad[5], 1.)
+    with np.testing.assert_raises(ValueError):
+        C._identity_basis(bad, 3, 6)
+    with np.testing.assert_raises(ValueError):
+        C._identity_basis(knots, 3, 5)
+
+
+def test_identity_basis_respects_cache_budget_and_strided_input():
+    from unittest.mock import patch
+    from scipy.interpolate import BSpline
+
+    knots = np.repeat([0., .4, 1.], [4, 2, 4])
+    strided = np.column_stack((knots, -knots))[:, 0]
+    ref = BSpline(knots, np.eye(6), 3)
+    t = np.array([-.1, .4, .8, 1.])
+    for budget in (0, SU._BASIS_CACHE_MAX_ENTRY):
+        with patch.object(SU, "_BASIS_CACHE_MAX_ENTRY", budget):
+            before = C._identity_template.cache_info()
+            basis = C._identity_basis(strided, 3, 6)
+            if not budget:
+                assert C._identity_template.cache_info() == before
+        for order in range(4):
+            np.testing.assert_array_equal(basis(t, order), ref(t, order))
+
+
 def test_grid_basis_reuse_respects_sides_orders_and_the_shared_byte_limit():
     from unittest.mock import patch
 
@@ -5538,6 +5583,8 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_local_span_search_includes_both_outer_spans_and_repeated_knots,
          test_unit_cubic_rows_keep_the_span_recurrence_at_both_ends,
          test_dense_basis_rows_match_scipy_on_both_sides_and_outside_the_chart,
+         test_matching_spline_axes_reuse_validation_but_keep_independent_coefficients,
+         test_identity_basis_respects_cache_budget_and_strided_input,
          test_grid_basis_reuse_respects_sides_orders_and_the_shared_byte_limit,
          test_paired_rows_survive_pole_changes_but_not_changes_of_site_or_side,
          test_rational_quotient_matches_numpy_on_paired_sites_and_grids,
