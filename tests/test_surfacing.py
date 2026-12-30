@@ -1019,6 +1019,46 @@ def test_triangle_normal_area_certifies_a_ruled_cubic_without_splitting():
     assert result["areaSamples"] == 0
 
 
+def test_triangle_normal_area_tightens_near_the_interpolated_cut():
+    from loadpath.panelerror import triangle_normal_peak
+
+    # z' = u² crosses 1/4 at u = 1/2, leaving a similar triangle
+    # with a quarter of the area. The corner interpolant crosses at
+    # u = 1/4. The uniform Taylor radius alone gives an upper bound of 1.
+    u, v = np.meshgrid(np.linspace(0, 1, 4), [0., 1.], indexing="ij")
+    z = np.broadcast_to(np.array([0., 0., 0., 1/3])[:, None], u.shape)
+    face = S.Surface(np.stack((u, v, z), axis=-1), 3, 1).face()
+    uv = np.array([[0., 0.], [1., 0.], [0., 1.]])
+    xyz = np.column_stack((uv, np.zeros(3)))
+    limit = np.degrees(np.arctan(.25))
+    for order in ([0, 1, 2], [1, 2, 0], [2, 0, 1]):
+        result = triangle_normal_peak(face, xyz, [order], uv, .001, limit_deg=limit, area_precision=.55)
+        row, = result["overLimit"]
+        assert row["lowerFraction"] <= .25 <= row["upperFraction"] <= row["lowerFraction"] + .55
+        assert result["areaSamples"] == 0
+
+
+def test_triangle_normal_area_uses_the_nearest_corner_on_an_uncut_cell():
+    from loadpath.panelerror import _normal_area
+
+    # z' = 1/8 + u + u² always exceeds 1/16. A Taylor bound centred
+    # on either minimum is exact there and costs 1 at the far end.
+    uv = np.array([[0., 0.], [1., 0.], [0., 1.]])
+
+    def normals(sites):
+        u = sites[:, 0]
+        return np.column_stack((-(.125 + u + u*u), np.zeros(len(u)), np.ones(len(u))))
+
+    cells = np.column_stack((uv, normals(uv)))[None]
+    source = np.array([[0., 0., 1.]])
+    curvature = np.array([[2., 0.]])
+    limit = np.arctan(1/16)
+    for direction, angle, exact in [(source, limit, 1.), (-source, np.pi-limit, 0.)]:
+        lo, hi, samples = _normal_area(cells, direction, curvature, normals, angle, .001)
+        assert lo[0] == hi[0] == exact
+        assert samples == 0
+
+
 def test_triangle_normal_area_bisects_the_first_fastest_edge():
     from loadpath.panelerror import _area_edges
 

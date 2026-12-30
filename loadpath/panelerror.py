@@ -56,6 +56,10 @@ uninterrupted integration of the bilinear saddle and full restarts
 on all six Carrera windows. The enclosing circle and shared corner
 clearances for peak angles were checked against analytic interior
 maxima and OpenCascade samples on those same windows.
+Area bounds centred on the estimated threshold crossing were checked
+on ruled cubics, reversed normals and the six reopened Carrera trims.
+Component-wise NumPy projections were compared with the original
+vector reductions on those same area refinements.
 """
 import numpy as np
 from numba import config, njit
@@ -815,17 +819,27 @@ def _normal_terms(cells, source, curvature, *, transverse=False, ids=None):
     # Replay exceptional arithmetic under NumPy's error policy.
     if ids is not None:
         source, curvature = source[ids], curvature[ids]
-    n = cells[:, :, 2:]
-    dot = (n * source[:, None]).sum(axis=2)
-    cross = np.cross(n, source[:, None])
-    sine = np.linalg.norm(cross, axis=2)
-    vectors = cross if transverse else n
-    axis = vectors.mean(axis=1)
-    length = np.hypot.reduce(axis, axis=1) if transverse else np.linalg.norm(axis, axis=1)
-    axis /= np.where(length > 0, length, 1.)[:, None]
-    projection = (vectors * axis[:, None]).sum(axis=2)
-    edges = cells[:, :, :2] - cells[:, [1, 2, 0], :2]
-    q = (edges**2 * curvature[:, None]).sum(axis=2)
+    # Keep the three-term reductions in corner order without forming
+    # a full product tensor for each projection.
+    u, v, x, y, z = np.moveaxis(cells, 2, 0)
+    a, b, c = source.T[:, :, None]
+    dot = 0. + x*a + y*b + z*c
+    dx, dy, dz = y*c-z*b, z*a-x*c, x*b-y*a
+    sine = np.sqrt(dx*dx + dy*dy + dz*dz)
+    if transverse:
+        x, y, z = dx, dy, dz
+
+    def mean(t):
+        return (0. + t[:, 0] + t[:, 1] + t[:, 2])/3
+
+    i, j, k = mean(x), mean(y), mean(z)
+    length = np.hypot(np.hypot(i, j), k) if transverse else np.sqrt(i*i + j*j + k*k)
+    length = np.where(length > 0, length, 1.)
+    projection = 0. + x*(i/length)[:, None] + y*(j/length)[:, None] + z*(k/length)[:, None]
+    cu, cv = curvature.T[:, :, None]
+    du = u - u[:, [1, 2, 0]]
+    dv = v - v[:, [1, 2, 0]]
+    q = du*du*cu + dv*dv*cv
     return dot, sine, projection, q
 
 
@@ -1023,8 +1037,33 @@ def _clip_fraction(a, b, c):
     return 1 - (a/(a-b)) * (a/(a-c))
 
 
+@njit(inline="always")
+def _area_centre(cell, h):
+    """Choose a centre near the zero contour of the signed corner field."""
+    a, b, c = h
+    if min(a, b, c) < 0 < max(a, b, c):
+        # Find the lone sign and intersect both incident edges.
+        if (a > 0) == (b > 0):
+            i = 2
+        elif (a > 0) == (c > 0):
+            i = 1
+        else:
+            i = 0
+        j, k = (i+1) % 3, (i+2) % 3
+        s, t = .5*h[i]/(h[i]-h[j]), .5*h[i]/(h[i]-h[k])
+        u, v = cell[i, 0], cell[i, 1]
+        u += s*(cell[j, 0]-u) + t*(cell[k, 0]-u)
+        v += s*(cell[j, 1]-v) + t*(cell[k, 1]-v)
+    else:
+        i = 0 if abs(a) <= abs(b) else 1
+        if abs(c) < abs(h[i]):
+            i = 2
+        u, v = cell[i, 0], cell[i, 1]
+    return u, v
+
+
 @njit(cache=True, boundscheck=True)
-def _fill_area_fractions(hull, transverse, projection, q, cosine, lo, hi):
+def _fill_area_fractions(hull, transverse, projection, q, cosine, lo, hi, geometry):
     """Bound and clip both fields together without gathering arrays of corners."""
     low, high = np.empty(3), np.empty(3)
     for i in range(len(q)):
@@ -1036,28 +1075,87 @@ def _fill_area_fractions(hull, transverse, projection, q, cosine, lo, hi):
             plane = h + cosine * (projection[i, j] - transverse[i, j])
             if not (np.isfinite(h) and np.isfinite(plane)):
                 return False
-            low[j] = min(h, plane) - radius
-            high[j] = max(h, plane) + radius
-        lo[i] = _clip_fraction(low[0], low[1], low[2])
-        hi[i] = _clip_fraction(high[0], high[1], high[2])
+            low[j] = min(h, plane)
+            high[j] = max(h, plane)
+        lo[i] = _clip_fraction(low[0]-radius, low[1]-radius, low[2]-radius)
+        hi[i] = _clip_fraction(high[0]+radius, high[1]+radius, high[2]+radius)
         if not (np.isfinite(lo[i]) and np.isfinite(hi[i])):
             return False
+        if geometry is None or lo[i] == hi[i] or radius == 0.:
+            continue
+        cells, ids, curvature = geometry
+        cell = cells[i]
+        u, v = _area_centre(cell, hull[i])
+        cu, cv = curvature[ids[i]]
+        for j in range(3):
+            du, dv = cell[j, 0]-u, cell[j, 1]-v
+            error = (du*du*cu + dv*dv*cv)/2
+            low[j] -= error
+            high[j] += error
+        lower = _clip_fraction(low[0], low[1], low[2])
+        upper = _clip_fraction(high[0], high[1], high[2])
+        # Keep the uniform result if the extra cuts fail or rounding
+        # leaves disjoint intervals. Never retire a negative gap.
+        if lower <= hi[i] and upper >= lo[i] and lower <= upper:
+            lo[i] = max(lo[i], lower)
+            hi[i] = min(hi[i], upper)
     return True
 
 
-def _area_fractions(hull, transverse, projection, q, cosine):
-    """Clip both fields using the same Taylor remainder as the peak bound."""
+def _area_fractions(hull, transverse, projection, q, cosine, geometry=None):
+    """Intersect the uniform bounds with a second pair of affine cuts.
+
+    In curvature-scaled UV the Taylor remainder is bounded by half
+    the weighted variance. For any centre P, half the weighted mean
+    squared distance to P exceeds that bound by half the squared
+    distance from the evaluation point to P. The mean is affine in
+    the barycentric weights and tight near P. Use the midpoint of the
+    interpolated zero contour or the corner closest to the limit.
+    The choice only affects tightness, never the validity of the cut.
+    """
     if not config.DISABLE_JIT and np.geterr()["under"] == "ignore":
         lo, hi = np.empty((2, len(q)))
-        if _fill_area_fractions(hull, transverse, projection, q, cosine, lo, hi):
+        if _fill_area_fractions(hull, transverse, projection, q, cosine, lo, hi, geometry):
             return lo, hi
 
     # Replay exceptional arithmetic under NumPy's error policy.
     radius = _normal_radii(q)
     plane = hull + cosine * (projection - transverse)
-    lo = _positive_fraction(np.minimum(hull, plane) - radius[:, None])
-    hi = _positive_fraction(np.maximum(hull, plane) + radius[:, None])
+    low, high = np.minimum(hull, plane), np.maximum(hull, plane)
+    lo = _positive_fraction(low - radius[:, None])
+    hi = _positive_fraction(high + radius[:, None])
+    if geometry is not None:
+        _tighten_area(*geometry, hull, low, high, lo, hi)
     return lo, hi
+
+
+def _tighten_area(cells, ids, curvature, hull, low, high, lo, hi):
+    """NumPy replay of the local cuts on cells with unresolved area."""
+    rows = np.flatnonzero(hi > lo)
+    if not len(rows):
+        return
+    uv, h = cells[rows, :, :2], hull[rows]
+    centre = uv[np.arange(len(rows)), np.abs(h).argmin(axis=1)]
+    x, y, z = h.T
+    cut = np.flatnonzero(((x < 0) | (y < 0) | (z < 0)) & ((x > 0) | (y > 0) | (z > 0)))
+    a, b, c = (h[cut] > 0).T
+    i = np.where(a == b, 2, np.where(a == c, 1, 0))
+    j, k = (i+1) % 3, (i+2) % 3
+    v = h[cut, i]
+    s = (.5*v/(v-h[cut, j]))[:, None]
+    t = (.5*v/(v-h[cut, k]))[:, None]
+    p = uv[cut, i]
+    centre[cut] = p + (s*(uv[cut, j]-p) + t*(uv[cut, k]-p))
+    cu, cv = curvature[ids[rows]].T
+    du = uv[:, :, 0] - centre[:, 0, None]
+    dv = uv[:, :, 1] - centre[:, 1, None]
+    error = (du*du*cu[:, None] + dv*dv*cv[:, None])/2
+    cuts = np.concatenate((low[rows] - error, high[rows] + error))
+    lower, upper = _positive_fraction(cuts).reshape(2, -1)
+    lower = np.maximum(lo[rows], lower)
+    upper = np.minimum(hi[rows], upper)
+    keep = lower <= upper
+    lo[rows[keep]], hi[rows[keep]] = lower[keep], upper[keep]
 
 
 def _positive_fraction(values):
@@ -1158,7 +1256,7 @@ def _normal_area(cells, source, curvature, normals, limit, precision):
             # projection axis and error bounds depend on the new cell.
             n = len(cells)//2
             hull[:n, 1] = hull[n:, 0] = _area_field(dot[:n, 1], transverse[:n, 1], limit)
-        lo, hi = _area_fractions(hull, transverse, projection, q, cosine)
+        lo, hi = _area_fractions(hull, transverse, projection, q, cosine, (cells, ids, curvature))
 
         # Every bisection halves source area. Refine only cells that
         # contribute uncertainty to an unfinished original triangle.
