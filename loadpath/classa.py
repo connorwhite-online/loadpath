@@ -114,6 +114,8 @@ on skew and singular charts and on reopened Carrera joins.
 The fused edge frame assumes XYZ rows and retains NumPy's order of
 products and sums. Checked on reversed and skew charts and Carrera
 stripe peaks after STEP readback.
+Edge maxima use the first tied site in probe order. Checked against
+per-edge NumPy reductions on uneven runs and reopened Carrera joins.
 While screening one unchanged face, its evaluator and UV outline are
 shared across densities. Its UV classifier and validated trim boxes
 are reused with fresh queries at every density. Checked against separate
@@ -4689,16 +4691,17 @@ def _visibility_probes(t, jumps, operators, speed, visible, *, degree=None, turn
         yield from _distance_probes(t, speed, i, fractions)
 
 
-def _stripe_rechecks(S, ev, params, jump, kink, points, operators, speed, visible):
+def _stripe_rechecks(S, ev, params, jump, kink, points, operators, speed, visible, locations):
     """Predict possible stripe limit crossings, never a grade."""
     from OCP.BRep import BRep_Tool
 
     for r, (_, edge, _, _, ids) in enumerate(S["edges"]):
         sites = slice(S["offsets"][r], S["offsets"][r+1])
         values, angles = jump[sites], kink[sites]
-        if len(values) < 2 or not values.max() <= 1:
+        peak_jump = jump[locations["stripeJump"][r]]
+        if len(values) < 2 or peak_jump > 1:
             continue
-        peak_angle = angles.max()
+        peak_angle = kink[locations["stripeKink"][r]]
         check_angle = 0 < peak_angle <= KINK_DEG
         if not check_angle and not values.any():
             continue
@@ -4747,11 +4750,14 @@ def _stripe_rechecks(S, ev, params, jump, kink, points, operators, speed, visibl
             if xyz is not None:
                 extra.extend(_interior_stripe_probes(ordered, turns, hi-lo, KINK_DEG, points=xyz))
             extra.extend(_end_turn_probes(ordered, turns, lo, hi))
-            ordered_ops = (W[sites][order] for W in operators)
-            extra.extend(_visibility_probes(ordered, jumps, ordered_ops, speed[sites][order], visible,
-                                            degree=p, turns=turns, span=hi-lo, points=xyz,
-                                            ends=(lo, hi)))
-        elif peak_angle == 0 and len(sides) == 2 and len(t) >= 3 and jumps.max() > _minimum_kink_jump():
+            # Every site borders a gap. If the largest jump cannot qualify
+            # either endpoint, no gap enters the visibility search.
+            if peak_jump > _minimum_kink_jump():
+                ordered_ops = (W[sites][order] for W in operators)
+                extra.extend(_visibility_probes(ordered, jumps, ordered_ops, speed[sites][order], visible,
+                                                degree=p, turns=turns, span=hi-lo, points=xyz,
+                                                ends=(lo, hi)))
+        elif peak_angle == 0 and len(sides) == 2 and len(t) >= 3 and peak_jump > _minimum_kink_jump():
             ordered_ops = (W[sites][order] for W in operators)
             extra.extend(_hidden_stripe_probes(ordered, ordered_ops, visible, hi-lo, xyz,
                                                speed[sites][order], degree=p, ends=(lo, hi)))
@@ -4806,6 +4812,50 @@ def _edge_frame(su, sv, bu, bv, pa, pb, duv, sgn):
     return nA, nB, T, speed, gap, sine, cosine
 
 
+@njit(cache=True)
+def _edge_peak_sites(offsets, fields):
+    """Validate in report order and locate each edge's first maximum."""
+    sites = np.empty((len(fields), len(offsets) - 1), np.intp)
+    for j, values in enumerate(fields):
+        for r in range(len(offsets) - 1):
+            start, stop = offsets[r], offsets[r + 1]
+            if start == stop:
+                raise ValueError("No samples on an edge")
+            peak, best = values[start], start
+            for i in range(start, stop):
+                if not np.isfinite(values[i]):
+                    return sites, j, r
+                if values[i] > peak:
+                    peak, best = values[i], i
+            sites[j, r] = best
+    return sites, -1, -1
+
+
+def _edge_locations(offsets, edges, fields):
+    # Packed face derivatives give homogeneous double arrays. Keep NumPy
+    # reductions without JIT or if e.g. an extended-precision size promotes
+    # just the jump and comb fields.
+    packed = hasattr(_edge_peak_sites, "py_func")
+    for name, values in fields.items():
+        if values.ndim != 1 or len(values) != offsets[-1]:
+            raise ValueError(f"Expected one {name} value per edge sample")
+        packed = packed and values.dtype == np.float64 and values.flags.c_contiguous
+    if packed:
+        sites, bad, edge = _edge_peak_sites(offsets, tuple(fields.values()))
+        if bad >= 0:
+            raise ValueError(f"Non-finite {tuple(fields)[bad]} at edge {edges[edge][0]}")
+        return dict(zip(fields, sites))
+
+    locations = {}
+    for name, values in fields.items():
+        invalid = np.flatnonzero(~np.isfinite(values))
+        if invalid.size:
+            edge = edges[np.searchsorted(offsets, invalid[0], side="right") - 1][0]
+            raise ValueError(f"Non-finite {name} at edge {edge}")
+        locations[name] = [a + np.argmax(values[a:b]) for a, b in zip(offsets, offsets[1:])]
+    return locations
+
+
 def _measure_edges(S, size, ev, kref=None, *, params=None):
     faces, edges = S["faces"], S["edges"]
     DA, DB = _derivs_for(S, ev, 0), _derivs_for(S, ev, 1)
@@ -4857,33 +4907,39 @@ def _measure_edges(S, size, ev, kref=None, *, params=None):
     scale = COMB_HEIGHT * size / kref
     combk = np.degrees(np.abs(np.arctan(scale * a["k3"]) - np.arctan(scale * b["k3"])))
     jump = g2 * size / STRIPE_PITCH
-    for metric, values in (("G0", g0), ("G1", g1), ("G2", g2), ("G2rel", g2rel), ("G2share", share),
-                           ("G3", g3), ("stripeKink", kink), ("stripeJump", jump), ("combKink", combk)):
-        invalid = np.flatnonzero(~np.isfinite(values))
-        if invalid.size:
-            edge = edges[np.searchsorted(S["offsets"], invalid[0], side="right") - 1][0]
-            raise ValueError(f"Non-finite {metric} at edge {edge}")
-    P = DA[(0, 0)]
-    rows = []
-    sm = S["samples"]
-    for r, (idx, e, fa, fb, ids) in enumerate(edges):
-        s = slice(S["offsets"][r], S["offsets"][r + 1])
-        pts = P[s][:sm]
-        nm = nA[s][:sm].mean(0)
-
-        def peak(values):
-            return np.round(P[s][np.argmax(values[s])], 2).tolist()
-
-        rows.append({"edge": idx, "faces": sorted(ids), "G0": float(g0[s].max()), "G1": float(g1[s].max()),
-                     "G2": float(g2[s].max()), "G2rel": float(g2rel[s].max()), "G2share": float(share[s].max()),
-                     "G3": float(g3[s].max()), "stripeOffset": float(2.0 * g1[s].max()),
-                     "stripeKink": float(kink[s].max()), "stripeJump": float(jump[s].max()), "combKink": float(combk[s].max()),
-                     "point": peak(g1), "centre": pts.mean(0).tolist(),
-                     "normal": (nm / max(np.linalg.norm(nm), 1e-30)).tolist(), "points": pts,
-                     "pointGap": peak(g0), "pointKink": peak(kink), "pointJump": peak(g2), "pointComb": peak(combk)})
+    fields = {"G0": g0, "G1": g1, "G2": g2, "G2rel": g2rel, "G2share": share, "G3": g3,
+              "stripeKink": kink, "stripeJump": jump, "combKink": combk}
+    locations = _edge_locations(S["offsets"], edges, fields)
+    P = DA[0, 0]
     retry = {}
     if params is not None:
-        retry = dict(_stripe_rechecks(S, ev, params, jump, kink, P, (WA, WB), speed, visible))
+        retry = dict(_stripe_rechecks(S, ev, params, jump, kink, P, (WA, WB), speed, visible, locations))
+
+    # Retries replace the entire row, including its original sites.
+    # The jump marker follows G2 even if scaling to stripe units ties.
+    rows = [None] * len(edges)
+    sm = S["samples"]
+    for r, (idx, _, _, _, ids) in enumerate(edges):
+        if r in retry:
+            continue
+        start = S["offsets"][r]
+        regular = slice(start, start + sm)
+        pts = P[regular]
+        nm = nA[regular].mean(0)
+
+        def peak(name):
+            return float(fields[name][locations[name][r]])
+
+        marks = [locations[k][r] for k in ("G1", "G0", "stripeKink", "G2", "combKink")]
+        point, gap, turn, change, comb = np.round(P[marks], 2).tolist()
+        angle = peak("G1")
+        rows[r] = {"edge": idx, "faces": sorted(ids), "G0": peak("G0"), "G1": angle,
+                   "G2": peak("G2"), "G2rel": peak("G2rel"), "G2share": peak("G2share"),
+                   "G3": peak("G3"), "stripeOffset": 2.0 * angle, "stripeKink": peak("stripeKink"),
+                   "stripeJump": peak("stripeJump"), "combKink": peak("combKink"),
+                   "point": point, "centre": pts.mean(0).tolist(),
+                   "normal": (nm / max(np.linalg.norm(nm), 1e-30)).tolist(), "points": pts,
+                   "pointGap": gap, "pointKink": turn, "pointJump": change, "pointComb": comb}
     return rows, {"faces": faces, "open": S["open"], "size": size, "evalFaces": len(ev), "kref": kref}, retry
 
 

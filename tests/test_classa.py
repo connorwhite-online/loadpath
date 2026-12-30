@@ -97,6 +97,30 @@ def test_edge_geometry_preserves_normal_orientation_speed_and_gap():
         assert x.tobytes() == y.tobytes()
 
 
+def test_edge_peak_sites_keep_first_ties_and_diagnostic_order():
+    # Ragged runs include singletons and ties between a regular sample
+    # and an appended probe. Marker coordinates need absolute indices.
+    offsets = np.array([0, 3, 4, 9])
+    edges = [(17,), (5,), (31,)]
+    for dtype in (np.float64, np.float32):
+        fields = {"G0": np.array([2, 3, 3, 4, 0, 0, 0, 0, 0], dtype=dtype),
+                  "G3": np.array([4, 3, 2, 1, 3, 7, 2, 7, 6], dtype=dtype)}
+        sites = C._edge_locations(offsets, edges, fields)
+        for key, values in fields.items():
+            expected = [a + np.argmax(values[a:b]) for a, b in zip(offsets, offsets[1:])]
+            np.testing.assert_array_equal(sites[key], expected)
+
+        with np.testing.assert_raises_regex(ValueError, "one G0 value per edge sample"):
+            C._edge_locations(offsets, edges, {"G0": fields["G0"][:-1]})
+
+        # Report the first bad metric even if a later metric failed on
+        # an earlier edge. A non-winning sample must still be checked.
+        fields["G0"][-1] = np.nan
+        fields["G3"][0] = np.inf
+        with np.testing.assert_raises_regex(ValueError, "Non-finite G0 at edge 31"):
+            C._edge_locations(offsets, edges, fields)
+
+
 def test_edge_frame_defers_overflow_to_numpy():
     from unittest.mock import patch
 
@@ -5953,6 +5977,7 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_skew_parameters_preserve_section_curvature_and_rate, test_comb_kink_is_the_angle_between_both_slopes,
          test_normal_sections_share_tangents_across_directions,
          test_edge_geometry_preserves_normal_orientation_speed_and_gap, test_edge_frame_defers_overflow_to_numpy,
+         test_edge_peak_sites_keep_first_ties_and_diagnostic_order,
          test_seam_sections_match_numpy_on_reversed_skew_and_singular_frames,
          test_edge_derivatives_keep_face_order_and_trim_limits,
          test_dense_section_projections_match_individual_directions,

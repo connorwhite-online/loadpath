@@ -1369,6 +1369,37 @@ at what OpenCascade does; it is 4x faster than the loop it replaced and does
 the work OpenCascade does not (about 0.6 s per thousand edges for the
 edge numbers, 1.3 s per thousand edges with the face combs and the grade).
 
+### Finding seam peaks during validation
+
+For each of the nine edge metrics, scan the contiguous sample runs in
+report order. Check every value for finiteness and record the absolute
+index of each run's first maximum. This preserves the first failing
+metric and edge, including for probes appended after the regular grid.
+Reuse the indices for marker locations and for deciding which visibility
+crossings to search. The jump marker still follows unscaled G2. Build
+the report for a rechecked edge only after its second pass.
+
+Against `f07a3059`, reopen the five joined polish windows and run
+`edge_metrics` at 12 and 36 samples per edge. For a denser network,
+divide each face of the four accepted windows into thirds in each
+parameter, sew at 1e-6 mm and reopen full-precision STEP. All 240
+joins retained A+ at both densities. All edge rows, markers and
+probe locations matched on the 1,068 edited pairs above.
+
+Replay validation, nine maxima and five marker indices on the captured
+arrays, including rechecks. Median wall time fell from 1.64 to 0.28 ms
+on the original windows (2,086 sites) and from 14.86 to 2.01 ms on
+the denser networks (14,460 sites). These are 48 alternating warm
+pairs on one logical CPU, with five replays per original measurement.
+The paired savings were 83.8% and 84.9% respectively.
+
+For whole edge inspections, 32 warm pairs gave inconclusive changes
+on both networks (95% intervals −15.8% to +8.2% and −13.2% to +6.0%,
+resampling adjacent opposite-order pairs together). With Numba already
+initialized, one first call to the peak routine took 642 ms with an
+empty compiler cache and 6.9 ms from disk in a fresh process. The new
+loop is most useful for repeated inspections.
+
 ### Evaluating stripe directions together
 
 For each seam site, `stripe_kink` tests 16 fixed directions and up to
