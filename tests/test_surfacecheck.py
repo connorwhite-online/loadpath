@@ -1026,6 +1026,21 @@ def test_zebra_scan_wide_sums_and_invalid_sampling():
                 scan(panel, 2, 1, [0.], supersample=bad)
 
 
+def test_zebra_scan_reuses_packed_cross_products_for_normal_planes():
+    from unittest.mock import patch
+
+    # Non-contiguous tangent grids must stay intact for other views.
+    rng = np.random.default_rng(27)
+    a, b = rng.normal(size=(2, 13, 17, 3))[:, ::-1, ::2]
+    a.flags.writeable = b.flags.writeable = False
+    expected = Q._zebra_normals(a, b)
+    cross = Q._scan_cross(a, b)
+    with patch.object(Q, "_scan_cross", return_value=cross):
+        normals = Q._scan_normals(a, b)
+    assert normals.flags.c_contiguous and np.shares_memory(normals, cross[1])
+    np.testing.assert_array_equal(normals.T.view(np.uint64), expected.view(np.uint64))
+
+
 def test_zebra_scan_preserves_camera_rays_and_gray_transitions():
     cam = Camera(direction="top")
     u, v = np.mgrid[:3, :2]

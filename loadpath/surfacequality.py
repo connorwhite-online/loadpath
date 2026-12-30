@@ -58,7 +58,9 @@ catch a phantom ridge or a lump before anyone looks:
   grids on those panels and direct sampling on creases and steep slopes.
   `ZebraGrid` and `zebra_scan_views` share analytic normals across views. Checked
   against fresh scans, rigidly rotated control nets and independent STEP
-  normals on six reopened Carrera panels. Compared strip-local sums
+  normals on six reopened Carrera panels. Checked packed buffer reuse
+  against camera normals on those faces and strided tangent grids.
+  Compared strip-local sums
   with full-frame accumulation on those panels and a rational saddle,
   including rotated subpixels, narrow crops and final partial strips.
   Checked tilted phase sweeps against repeated grid images and
@@ -1789,9 +1791,12 @@ def _scan_cross(a, b, *, out=None):
 
 def _scan_normals(a, b):
     """Keep each component contiguous for repeated camera transforms."""
-    xyz, _, length = _scan_cross(a, b)
-    normals = np.stack(xyz).reshape(3, -1)
-    normals /= length
+    xyz, packed, length = _scan_cross(a, b)
+    # Once the length reduction has read the packed triples, reuse their
+    # storage for the normalized planes. The source components are separate.
+    normals = packed.reshape(3, -1)
+    for component, row in zip(xyz, normals):
+        np.divide(component.ravel(), length, out=row)
     return normals
 
 
