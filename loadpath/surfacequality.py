@@ -63,6 +63,8 @@ catch a phantom ridge or a lump before anyone looks:
   grazing roof view that releases its unused corner samples.
   Checked on-demand spline rows for shifted samples against full
   basis tables on the six windows and a cropped rational spline.
+  Checked single-row and single-column scans against full grids at
+  grazing views of a periodic cylinder and the reopened STEP windows.
   `ZebraGrid` and `zebra_scan_views` share analytic normals across views. Checked
   against fresh scans, rigidly rotated control nets and independent STEP
   normals on six reopened Carrera panels. Checked packed buffer reuse
@@ -1425,7 +1427,11 @@ def _scan_basis(camera):
 def _scan_reflect(normals, basis):
     # Work in camera coordinates so the strip axes and atan2 cut match
     # a top scan of the rigidly rotated surface.
-    rays = basis @ normals
+    # Keep the matrix product for a one-pixel crop too, as in _scan_geometry.
+    if normals.shape[1] == 1:
+        rays = (basis @ normals.repeat(2, axis=1))[:, :1]
+    else:
+        rays = basis @ normals
     rays *= -2. * rays[2]
     np.subtract(0., rays[:2], out=rays[:2])
     np.subtract(-1., rays[2], out=rays[2])
@@ -1829,7 +1835,18 @@ def _scan_geometry(surface, width, height, supersample, sample_pattern, crop, ev
                 yield i*k + strata[k-1-j], j*k + strata[i]
 
     def sample(cols, x, y):
-        grid = surface._partials(Bu(x, cols), Bv(y), values=poles, order=1)
+        u, v = Bu(x, cols), Bv(y)
+        nu, nv = cols.stop - cols.start, shape[0]
+        # A singleton switches the spline products to matrix-vector
+        # arithmetic. Its rounding can flip a grazing ray across the
+        # atan2 cut. Repeat the same site without probing outside a crop.
+        if nu == 1:
+            u = {d: rows.repeat(2, axis=0) for d, rows in u.items()}
+        if nv == 1:
+            v = {d: rows.repeat(2, axis=0) for d, rows in v.items()}
+        grid = surface._partials(u, v, values=poles, order=1)
+        if nu == 1 or nv == 1:
+            return evaluate(grid[1, 0][:nu, :nv], grid[0, 1][:nu, :nv])
         return evaluate(grid[1, 0], grid[0, 1])
 
     def strips():

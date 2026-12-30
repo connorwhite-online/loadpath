@@ -933,6 +933,55 @@ def test_zebra_scan_crop_keeps_full_frame_sample_positions():
                 np.testing.assert_array_equal(list(frames), np.array(sweep)[:, rows, cols])
 
 
+def test_zebra_scan_single_column_tail_keeps_grazing_stripes():
+    from unittest.mock import patch
+    from loadpath import surfacing
+
+    # Viewed along the cylinder, reflections lie on the atan2 cut.
+    # A fractional stripe count makes a change of side visible.
+    u, v = np.mgrid[:7, :3]
+    theta = 2*np.pi*u/7
+    panel = _Panel(np.stack((np.cos(theta), np.sin(theta), v), axis=2), 3, 2, uperiodic=True)
+    args = panel, 81, 43, [35., 90.], 90.5
+    opts = dict(supersample=4, sample_pattern="hammersley")
+    box = (9, 5, 72, 34)
+    full = np.array(Q.zebra_scan(*args, crop=box, **opts))
+    with patch.object(surfacing, "_BASIS_CACHE_MAX_ENTRY", 31*29*3*8):
+        strips = Q.zebra_scan(*args, crop=box, **opts)
+    np.testing.assert_array_equal(strips, full)
+    column = Q.zebra_scan(*args, crop=(71, 5, 72, 34), **opts)
+    np.testing.assert_array_equal(column, full[:, :, -1:])
+
+
+def test_zebra_scan_singleton_crops_keep_spline_tangents():
+    u, v = np.mgrid[:4, :5]
+    panel = _Panel(np.stack((u, v, u*v/3), axis=2), 3, 3, weights=1. + u + v)
+
+    def tangents(crop):
+        def capture(a, b):
+            return np.stack((a, b))
+
+        blocks, _, _ = Q._scan_geometry(panel, 11, 7, 1, "grid", crop, capture)
+        return next(blocks)[1]
+
+    full = tangents(None)
+    for box in [(3, 0, 4, 7), (0, 2, 11, 3), (3, 2, 4, 3)]:
+        left, top, right, bottom = box
+        expected = full[:, left:right, 7-bottom:7-top]
+        np.testing.assert_array_equal(tangents(box), expected)
+
+
+def test_zebra_scan_one_pixel_keeps_oblique_reflection():
+    camera = Camera(direction=(.24, -.37, -1.), up=(.15, 1., .08))
+    basis = Q._scan_basis(camera)
+    normals = np.array([[1., 2., 3.], [-2., 1., 1.], [1., -1., 2.]])
+    normals /= np.linalg.norm(normals, axis=0)
+    full = Q._scan_reflect(normals, basis)
+    for i in range(normals.shape[1]):
+        pixel = Q._scan_reflect(normals[:, i:i+1].copy(), basis)
+        np.testing.assert_array_equal(pixel, full[i:i+1])
+
+
 def test_zebra_scan_crop_visits_only_the_requested_rectangle():
     from unittest.mock import patch
 
