@@ -7,7 +7,9 @@ _closest_on_triangles over k copies of every point) builds a dozen
 Grid traversal is checked against all triangles on flats and slivers,
 including a closest-point tie resolved by cell order. Batched filings
 are checked against the whole grid on mixed facets and the Carrera
-assembly. Without numba, brep._closest falls back to numpy.
+assembly. Triangle bounds are checked on rounded edges, a tie spanning
+cells and the reopened Carrera windows against the unpruned search.
+Without numba, brep._closest falls back to numpy.
 """
 from __future__ import annotations
 
@@ -91,7 +93,7 @@ def closest_k(P, tri, cand):
 
 if _nb is not None:
     @_nb.njit(cache=True, nogil=True, parallel=True)
-    def _grid_closest(P, tri, lo, cell, dims, start, items, delta, max_ring, out, best, done):
+    def _grid_closest(P, tri, bounds, lo, cell, dims, start, items, delta, max_ring, out, best, done):
         n = P.shape[0]
         nx, ny, nz = dims[0], dims[1], dims[2]
         for i in _nb.prange(n):
@@ -126,6 +128,13 @@ if _nb is not None:
                                 if seen[slot] == t:
                                     continue
                                 seen[slot] = t
+                                # Bound the whole triangle. Skipping a distant cell
+                                # could defer its first visit past a tied neighbour.
+                                dx = max(bounds[t, 0] - px, 0., px - bounds[t, 3])
+                                dy = max(bounds[t, 1] - py, 0., py - bounds[t, 4])
+                                dz = max(bounds[t, 2] - pz, 0., pz - bounds[t, 5])
+                                if dx * dx + dy * dy + dz * dz > dmin:
+                                    continue
                                 qx, qy, qz = _one(px, py, pz, tri[t, 0, 0], tri[t, 0, 1], tri[t, 0, 2],
                                                   tri[t, 1, 0], tri[t, 1, 1], tri[t, 1, 2],
                                                   tri[t, 2, 0], tri[t, 2, 1], tri[t, 2, 2])
@@ -165,6 +174,25 @@ class Grid:
         np.cumsum(self.start, out=self.start)
         np.remainder(key, len(tri), out=key)
         self.items = key
+        self.bounds = self._triangle_bounds(hi)
+
+    def _triangle_bounds(self, hi):
+        from .surfacing import _probe_block_size, _probe_blocks
+
+        # One float32 spacing at the mesh scale covers rounding to nearest
+        # plus the much smaller float64 error in reconstructing an edge or
+        # face point. An axis outside float32 range cannot reject a facet.
+        info = np.finfo(np.float32)
+        scale = np.maximum(-self.lo, hi)
+        pad = np.where(scale > info.max, np.inf, np.maximum(scale * info.eps, info.tiny))
+        bounds = np.empty((len(self.tri), 6), np.float32)
+        block = _probe_block_size(2 * 3 * self.tri.itemsize)
+        with np.errstate(over="ignore", under="ignore"):
+            for rows in _probe_blocks(len(self.tri), block):
+                a, b, c = self.tri[rows].transpose(1, 0, 2)
+                bounds[rows, :3] = np.minimum(np.minimum(a, b), c) - pad
+                bounds[rows, 3:] = np.maximum(np.maximum(a, b), c) + pad
+        return bounds
 
     def _keys(self, R, owner, first):
         ijk = np.minimum(np.floor((R - self.lo) / self.cell).astype(np.int64), self.dims - 1)
@@ -201,6 +229,6 @@ class Grid:
         out = np.empty_like(P)
         best = np.zeros(len(P), np.int64)
         done = np.zeros(len(P), np.bool_)
-        _grid_closest(P, self.tri, self.lo, self.cell, self.dims, self.start, self.items, self.delta, int(max_ring),
-                      out, best, done)
+        _grid_closest(P, self.tri, self.bounds, self.lo, self.cell, self.dims, self.start, self.items,
+                      self.delta, int(max_ring), out, best, done)
         return out, best, done

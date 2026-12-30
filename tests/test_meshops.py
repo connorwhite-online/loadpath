@@ -240,3 +240,53 @@ def test_closest_grid_batches_preserve_cell_membership_and_ties(monkeypatch):
         np.testing.assert_array_equal(q[done], ref[done])
         assert done[0] and ids[0] == 0
         assert done[-1] == (rings == 64)
+
+
+def test_closest_bounds_keep_rounded_edge_points_and_first_cell_ties():
+    from loadpath import closestjit
+
+    # The second edge reconstructs x as 1 + (b - 1) = 0. Its computed
+    # foot wins, though x lies just outside the triangle's exact box.
+    b = 2.**-55
+    P = np.array([[0., -.75*b, 0.]])
+    tri = np.array([[[0., -.75*b, .875*b], [1., -.75*b, .875*b], [0., 1., .875*b]],
+                    [[1., -2., 0.], [b, 0., 0.], [1., 0., 0.]]])
+    grid = closestjit.Grid(tri, 4.)
+    q, ids, done = grid.closest(P)
+    ref, expected = closestjit.closest_k(P, tri, np.array([[0, 1]]))
+    assert done[0] and ids[0] == expected[0] == 1
+    np.testing.assert_array_equal(q, ref)
+
+    # The long triangle's first filing is far from the query. Its later
+    # filing shares a cell with face 1, which would win if we skipped it.
+    def small(x):
+        return [[x, 1.9375, 0.], [x, 1.96875, 0.], [x, 1.9375, .03125]]
+
+    tri = np.array([small(1.8125), small(2.), [[2., 0., 0.], [2., 2., 0.], [2., 2., .125]],
+                    [[0., 0., 0.], [.1, 0., 0.], [0., .1, 0.]]])
+    grid = closestjit.Grid(tri, 1.)
+    P = np.array([[1.9375, 1.9375, 0.]])
+    for radius, face in [(0, 0), (1, 2)]:
+        q, ids, done = grid.closest(P, max_ring=radius)
+        assert done[0] == (radius == 1) and ids[0] == face
+        np.testing.assert_array_equal(q[0], tri[face, 0] if radius == 0 else [2., 1.9375, 0.])
+
+
+def test_closest_bounds_round_outward_on_either_side_of_a_float32_value():
+    from loadpath import closestjit
+
+    # Rounding both planes to x=1 would reject the second, exact hit.
+    wall = np.array([[0., 0., 0.], [0., 1., 0.], [0., 0., 1.]])
+    for x, delta in [(1. - 2.**-26, [2.**-28, 0., 0.]),
+                     (1. + 2.**-26, [2.**-28, 0., 0.]),
+                     (2.**130, [0., .125, 0.])]:  # beyond the stored bounds' range
+        P = np.array([[x, 0., 0.]])
+        tri = np.stack([wall + P + delta, wall + P])
+        with np.errstate(over="raise"):
+            grid = closestjit.Grid(tri, 4.)
+            q, ids, done = grid.closest(P)
+        assert grid.bounds.dtype == np.float32
+        assert np.all(grid.bounds[:, :3] <= tri.min(axis=1))
+        assert np.all(grid.bounds[:, 3:] >= tri.max(axis=1))
+        assert done[0] and ids[0] == 1
+        np.testing.assert_array_equal(q, P)

@@ -6886,6 +6886,44 @@ matched, along with the triangle IDs and closest points at 16,384
 fresh uniform UV sites per reopened face (seed 4207). The standard
 joined fit does not build this index.
 
+### Skipping distant reference triangles
+
+The compiled grid stores six float32 bounds per triangle (14.94 MiB
+for the Carrera assembly). They expand outwards before conversion.
+Skip a projection only when the distance to the whole triangle's box
+already exceeds the best distance. A long triangle's first cell may
+be far from the answer. Keeping that first visit preserves the face
+chosen at ties. Projections and distance comparisons stay in float64.
+
+Against `25ca846c`, repeat the first and cached lookups above on the
+same sites (seed 7207). Also repeat the 16 grid 72 face inspections
+with the four grids already built. For lookup alone, replay the 82,944
+queries recorded from these inspections. Times are medians on one CPU.
+Percentages are medians of within-pair changes, with the same paired
+bootstrap as above.
+
+| Work | Pairs | Before → after, ms | Paired change (95% interval) |
+|---|---:|---:|---:|
+| Full GLB, cached lookup | 32 | 189.7 → 107.0 | -45.0% (-51.6% to -41.0%) |
+| Four windows, cached lookup | 48 | 50.6 → 39.0 | -19.6% (-31.5% to -9.7%) |
+| Lookup only, 16 STEP faces | 32 | 90.2 → 56.6 | -35.5% (-40.1% to -31.5%) |
+| Four windows, cached inspection | 24 | 402.0 → 398.1 | -2.6% (-8.7% to +10.0%) |
+| Full GLB, first lookup | 12 | 2740.8 → 2785.6 | +0.3% (-1.5% to +3.8%) |
+| Four windows, first lookup | 20 | 237.9 → 252.7 | -0.2% (-6.6% to +3.3%) |
+| Four windows, first inspection | 16 | 639.2 → 593.7 | -5.1% (-17.6% to +3.9%) |
+
+The timing intervals for complete inspections span zero. The bounds
+raised peak traced allocation across the four first inspections from
+21.77 to 24.79 MiB. Full GLB first lookup peaked at 113.96 MiB in
+both versions, with retained allocations rising from 87.61 to
+102.55 MiB.
+
+In separate runs count calls to `closestjit._one` inside the grid
+search. They fell from 2,977,940 to 108,531 on the full GLB and from
+3,823,617 to 363,427 on the 16 face inspections. All 384 reference
+reports matched. At 16,384 independent uniform UV sites per face
+(seed 4208), closest points and triangle IDs matched exactly.
+
 ### Interpolating dense mesh references
 
 When the temporary arrays for interpolation would exceed the 2 MiB
