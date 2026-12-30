@@ -328,6 +328,7 @@ class Outcome:
             **({"bucklingFactor": r["bucklingFactor"]} if r.get("bucklingFactor") is not None else {}),
             **({"confirm": r["confirm"]} if "confirm" in r else {}),
             **({"calibration": r["calibration"]} if "calibration" in r else {}),
+            **({"notConfirmed": True} if r.get("notConfirmed") else {}),
             **({"tetCheck": r["tetCheck"]} if "tetCheck" in r else {}),
             "cases": r.get("cases"),
             "minMember": r.get("minMember"),
@@ -4509,6 +4510,13 @@ def _search(study: Study, on_progress, should_stop, fallback: bool, prefetch: _T
                 # their calibrated reading, for the record
                 for i, q in enumerate(outcomes):
                     if i not in confirmed_ok:
+                        if q.passes:
+                            # read as passing but never tet-confirmed (a lighter part was delivered first):
+                            # say so, rather than leave a bare "failed"
+                            q.report["notConfirmed"] = True
+                            q.report.setdefault("warnings", []).append(
+                                "not confirmed on the tetrahedral mesh (a lighter outcome was delivered "
+                                "first); its safety factor is the calibrated estimate, not a failure")
                         q.passes = False
                 best = min(confirmed_ok, key=lambda i: _weigh(outcomes[i].report)) if confirmed_ok else None
             else:
