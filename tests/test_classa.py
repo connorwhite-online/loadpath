@@ -1361,6 +1361,49 @@ def test_transverse_rate_removes_shear_and_weight_derivatives():
     assert C._transverse_rate(trace, inward) == (25., 4.)
 
 
+def test_compressed_join_preserves_a_smooth_parabolic_section():
+    # Both patches lie on z=x/4+y/2+y²/128. Above y=0 the parameter
+    # y=6(v²+h*v*(1-v)) has small speed but large acceleration at v=0.
+    def panel(y, square):
+        poles = [[[12*i, a, 3*i+a/2+b/128] for a, b in zip(y, square)] for i in range(2)]
+        return SU.Surface(np.array(poles), 1, len(y)-1)
+
+    h = 1/512
+    lower = panel([-6., -3., 0.], [36., 0., 0.])
+    upper = panel([0., 1.5*h, 1+2*h, 3+1.5*h, 6.], [0., 0., 6*h*h, 18*h, 36.])
+    report = C.check(_shell([lower, upper]), target="A+", detail=True)
+    edge, = report["edges"]
+    assert edge["combKink"] < 1 and report["class"] == "A+"
+
+
+def test_transverse_speed_minimum_after_an_initial_rise():
+    import tempfile
+    from loadpath import step
+
+    # At v=0 the speed across the join is 100*h(u), where
+    # h=m+(u-.5)²*(u+.125). Its slope is positive at both ends.
+    # The normal curvature .002*m²/h² peaks between regular samples.
+    m = 1/1024
+    h = m + np.convolve([.25, -.5, .25], [.125, 1.125]) / [1, 3, 3, 1]
+    u, v = np.mgrid[0:1:4j, 0:1:3j]
+    z = np.zeros_like(u)
+    flat = SU.Surface(100*np.stack((u, 2*(v-1), z), -1), 3, 2)
+    z[:, 2] = .1*m*m
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, "rise.step")
+        for speed in (h, h[::-1]):
+            bent = SU.Surface(100*np.stack((u, v*speed[:, None], z), -1), 3, 2)
+            SU.write_step(_shell([flat, bent]), path, full_precision=True)
+            shell = step.read_step(path)
+            report = C.check(shell, target="A+", detail=True)
+            edge, = report["edges"]
+            assert edge["G1"] < 1e-10 and abs(edge["G2"] - .002) < 1e-12
+            assert edge["pointJump"] == [50., 0., 0.]
+            row, = C.edge_metrics(shell)[0]
+            np.testing.assert_allclose(row["points"][:, 0], 100*np.arange(1, 13)/13)
+            assert edge["stripeJump"] > 1 and report["counts"]["fail"]["kink"] == 1
+
+
 def test_two_speed_minima_on_one_step_join():
     import tempfile
     from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace
@@ -6455,6 +6498,8 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_piecewise_polynomial_speed_at_a_double_knot_after_step,
          test_interior_polynomial_speed_minimum_after_step,
          test_transverse_rate_removes_shear_and_weight_derivatives,
+         test_compressed_join_preserves_a_smooth_parabolic_section,
+         test_transverse_speed_minimum_after_an_initial_rise,
          test_two_speed_minima_on_one_step_join,
          test_two_speed_minima_in_one_sampling_interval_after_step,
          test_interior_rational_speed_minimum_after_step,

@@ -295,7 +295,10 @@ degree-fold knots and direct STEP derivatives on split Carrera cells.
 Interior speed probes use a cubic model of the speed derivative
 to separate nearby dips. Checked on sheared polynomial and rational
 graphs and against independent STEP derivatives on reparameterized
-Carrera joins with one or two dips per piece. Compiled transverse
+Carrera joins with one or two dips per piece, including a minimum
+after an initial rise in speed. Clamped derivatives at low speeds
+are checked on a smooth parabolic cylinder and against extended
+precision normal sections of compressed Carrera cells. Compiled transverse
 rates are checked against NumPy on sheared and weighted traces and
 by replaying the probe locations and grades on those STEP pairs.
 Weight-aware probes are checked on full and trimmed rational STEP joins
@@ -1839,13 +1842,11 @@ def _speed_minima(t, degree, poles, cut):
 
     a, b = t[degree], t[-degree-1]
     h2, dh = rate(a)
-    if dh >= 0:
-        return
     g2, dg = rate(b)
-    # Search when the slopes bracket a minimum and a tangent to |V|
-    # from either end reaches zero within the piece. Multiply by the
-    # end speed to avoid division. A shallow dip can still be missed.
-    if dg <= 0 or (h2 + (b-a)*dh > 0 and g2 - (b-a)*dg > 0):
+    # A tangent to |V| from either end reaching zero inside the piece
+    # suggests a deep dip. An intervening maximum can give both ends
+    # the same slope sign. A shallow dip can still be missed.
+    if not ((dh < 0 and h2 + (b-a)*dh <= 0) or (dg > 0 and g2 - (b-a)*dg <= 0)):
         return
 
     # Defer compilation until a piece needs more than the end checks.
@@ -1855,14 +1856,16 @@ def _speed_minima(t, degree, poles, cut):
     def slope_at(s):
         return rate((1-s)*a + s*b)[1]
 
-    # Keep the whole-piece probe. It can land on just one dip, or
-    # even on the maximum between two dips. Use the degree-based
-    # sites to bracket other negative-to-positive slope changes.
+    # Keep the whole-piece probe when bracketed. It can land on
+    # just one dip, or even on the maximum between two dips. Always
+    # check the degree-based sites for local brackets.
     tol = np.finfo(float).eps
-    s = brentq(slope_at, 0., 1., xtol=tol)
-    yield (1-s)*a + s*b
+    roots = []
+    if dh < 0 < dg:
+        s = brentq(slope_at, 0., 1., xtol=tol)
+        roots.append(s)
+        yield (1-s)*a + s*b
     sites, _ = _span_rule(degree)
-    roots = [s]
 
     def minima(samples):
         left, prev = samples[0]
@@ -2309,6 +2312,56 @@ def _evaluators(faces, need):
     return ev
 
 
+def _compressed_partials(face, ev, uv, left, D):
+    """Differentiate clamped rows before blending along a slow spline edge."""
+    from OCP.BRep import BRep_Tool
+    from scipy.interpolate import BSpline
+
+    if ev.wrap is not None or not ev._end_spans:
+        return
+    for axis, (cross, along) in enumerate(((ev._Bu, ev._Bv), (ev._Bv, ev._Bu))):
+        t, p = cross.t, cross.k
+        if p < 2 or t[0] != t[p] or t[-1] != t[-p-1]:
+            continue
+        # For speed h and order-one acceleration on a unit span, a
+        # tangent error e tilts the normal by O(e/h), perturbing normal
+        # curvature by O(e/h³) and its arclength rate by O(e/h⁵).
+        # Switch arithmetic when this can cost half the mantissa.
+        first, second = D[1-axis, axis], D[2-2*axis, 2*axis]
+        speed = np.max(np.abs(first), axis=1)
+        accel = np.max(np.abs(second), axis=1)
+        for end, span in ((0, t[p+1]-t[0]), (-1, t[-1]-t[-p-2])):
+            rows = np.flatnonzero((uv[:, axis] == t[end]) &
+                                  (accel*span > np.finfo(float).eps**(-1/10)*speed))
+            if not len(rows):
+                continue
+            # Constant weights along each of the first three rows
+            # let the quotient rule commute with the along-edge blend.
+            net = ev.A.swapaxes(0, axis)
+            step = 1 if end == 0 else -1
+            w1 = w2 = 1.
+            if ev.rational:
+                w = net[::step][:3, :, 3]
+                if not np.all(w == w[:, :1]):
+                    continue
+                w1, w2 = w[1:, 0] / w[0, 0]
+            # Get the original poles. Even translating the entire net
+            # by one corner can round away part of a small pole step.
+            g = BRep_Tool.Surface_s(face)
+            start = 1 if end == 0 else len(net)
+            poles = np.array([[g.Pole(i, j).Coord() if axis == 0 else g.Pole(j, i).Coord()
+                               for j in range(1, net.shape[1]+1)]
+                              for i in (start, start+step, start+2*step)])
+            a, b = poles[1:] - poles[0]
+            slope = step*p/span
+            c1, c2 = cross(t[end], 2)[::step][1:3]
+            d = slope*w1*a
+            dd = c1*w1*a + c2*w2*b - 2*slope*(w1-1)*d
+            u = ev._parameters(*uv[rows].T, left[rows])[1-axis]
+            values = BSpline(along.t, np.stack((d, dd), axis=1), along.k)(u)
+            first[rows], second[rows] = values[:, 0], values[:, 1]
+
+
 def _derivs_for(S, ev, side):
     """Derivatives of every sample on one side, evaluated per face in batch."""
     ids = S["fid"][:, side]
@@ -2334,6 +2387,8 @@ def _derivs_for(S, ev, side):
         uv = S["UV"][side][rows]
         D = (evaluator.derivs(uv, S["left"][side][rows]) if isinstance(evaluator, _BSplineFace)
              else evaluator.derivs(uv))
+        if isinstance(evaluator, _BSplineFace) and "faces" in S:
+            _compressed_partials(S["faces"][face], evaluator, uv, S["left"][side][rows], D)
         for key in _DERIV:
             out[key][rows] = D[key]
     return out
