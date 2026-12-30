@@ -1,7 +1,7 @@
 {
   "name": "loadpath",
   "description": "Agent-driven generative design for printed parts (loadpath MCP server, installed on demand with uvx) and the ship-documentation skill (renders, assembly guide, wiring, BOM).",
-  "version": "0.1.8",
+  "version": "0.1.9",
   "author": {
     "name": "Connor White"
   },
