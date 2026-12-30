@@ -6813,6 +6813,42 @@ Against a smooth mesh of the original roof cell, both versions passed
 a 10 µm, five-cycle sine perturbation and flagged 100 µm after STEP
 readback at grids 72, 101 and 143.
 
+### Curvature at the edge of a reference triangle
+
+The plane projection of a query can miss its triangle. Clipping the
+barycentric weights of that projection can move the reading along
+the edge, differently for different vertex orders. Interpolate the
+normal and shape operator at the closest point on the triangle instead.
+The compiled search already returns it. Without Numba, selection by
+nearest centroid remains approximate, with a separate projection onto
+the selected triangle. Signed offsets still measure distance off its plane.
+
+For example, take vertices (0,0,0), (2,0,0), (1,1,0) mm and normals
+(−0.6,0,0.8), (0.6,0,0.8), (0,0,1). The nearest point to (0.5,−0.5,0.25)
+is (0.5,0,0). Its weights are (0.75,0.25,0). Projecting the X tangent
+gives curvature 0.6 × 0.8² / (0.3² + 0.8²) = 0.526027/mm in all three
+cyclic orders. At `7599b6e4` the readings ranged from 0.384 to 0.600/mm.
+
+On the four first-hit meshes above, draw 16,384 independent uniform UV
+pairs per reopened polynomial face (NumPy PCG64 seed 4202, window and
+STEP face order). Use OpenCascade D1 for positions and both tangents.
+For an independent check, project onto candidate planes by SVD and
+minimize over the three segments when outside. Include all centroids
+within the nearest vertex distance plus the largest triangle radius
+about its centroid. Compare both directional readings with the vertex
+fields interpolated at this independently determined closest point.
+
+Only 18 of 262,144 sites landed on edges. The maximum interpolation
+error fell from 7.69 × 10⁻⁸ to 4.64 × 10⁻¹⁷/mm. The ordinary STEP
+exports and zebra views were unchanged. These measurements check field
+interpolation given the mesh normals.
+
+The change targets accuracy. Over 16 alternating warm pairs as above,
+the paired time change for reference checks at 72 was +3.9% (95%
+interval −7.0% to +11.9%). On the first hood face, passing only the
+curvature callback at 211 cost 8.8% more paired time. With Numba
+unavailable the direct reference at 72 cost 8.4% more.
+
 ### Evaluating dense spline rows for curvature checks
 
 On a tensor grid or a small batch of paired sites, find the knot

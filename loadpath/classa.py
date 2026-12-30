@@ -324,6 +324,8 @@ Batching open stretches between trim gaps is checked against individual
 walks on split ripples, flat rests and the disjoint Carrera panels.
 Sharing a mesh projection across directions is checked against independent
 curvature and offset calls on notched patches and reopened Carrera cells.
+Mesh curvature at a closest edge or vertex is checked on a skew triangle
+in cyclic orders and against projected points on the Carrera reference meshes.
 Full rectangular comb reports are checked against individual walks on
 analytic graphs and the reopened joined Carrera windows.
 Open-grid screening counts are checked against full section walks at
@@ -6694,7 +6696,7 @@ class MeshForm:
     mesh with exact normals (a subdivision limit mesh with its limit
     normals) gives its surface's curvature to the facet's size; the
     operators are averaged to the vertices by area and read linearly over
-    the triangle selected by `_nearest`. Checked
+    the triangle selected by `_nearest` at its closest point. Checked
     on a sphere (1/R every way) and a cylinder (cos^2 of the angle to the
     section, over R): tests/test_classa.py."""
 
@@ -6746,20 +6748,22 @@ class MeshForm:
         """Normal curvature along the unit `tangents` at `points` (1/mm;
         a sphere with outward normals reads +1/R)."""
         X = np.asarray(points, float).reshape(-1, 3)
-        return self._field(X, self._nearest(X)[1])(tangents)
+        return self._field(*self._nearest(X))(tangents)
 
     def _sample(self, points, need_offset):
         """Resolve one face grid for both families of combs."""
         X = np.asarray(points, float).reshape(-1, 3)
         closest, t = self._nearest(X)
         offsets = self._offset(X, closest, t) if need_offset else None
-        return self._field(X, t), offsets
+        return self._field(closest, t), offsets
 
-    def _field(self, X, t):
+    def _field(self, closest, t):
         """Interpolate once per site. Only the tangent projection depends on direction."""
         p0, p1, p2 = (self.V[self.F[t, k]] for k in range(3))
-        # barycentric weights of the point's projection on its triangle, clipped to it
-        v0, v1, v2 = p1 - p0, p2 - p0, X - p0
+        # The plane projection can lie outside the triangle. Clipping
+        # its weights would move the foot along a skew edge and make it
+        # depend on vertex order. Clip only for roundoff at the true foot.
+        v0, v1, v2 = p1 - p0, p2 - p0, closest - p0
         d00, d01, d11 = (v0 * v0).sum(1), (v0 * v1).sum(1), (v1 * v1).sum(1)
         d20, d21 = (v2 * v0).sum(1), (v2 * v1).sum(1)
         den = np.maximum(d00 * d11 - d01 * d01, 1e-300)
@@ -6798,8 +6802,12 @@ class MeshForm:
         4.7 mm), and its plane then reads a shape that is not there."""
         from . import closestjit
         if not closestjit.available():
+            from .fields import _closest_on_triangles
+            # Without Numba only triangle selection is approximate. The
+            # centroid cannot stand in for the interpolation point.
             t = self.tree.query(X)[1]
-            return self.V[self.F[t]].mean(axis=1), t
+            a, b, c = self.V[self.F[t]].transpose(1, 0, 2)
+            return _closest_on_triangles(X, a, b, c), t
         if self._grid is None:
             from .brep import _reps
             tri = self.V[self.F]

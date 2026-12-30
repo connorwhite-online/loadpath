@@ -5404,6 +5404,30 @@ def _graph_mesh(f, n=120):
     return V, np.r_[np.c_[a, b, c], np.c_[a, c, d]], N
 
 
+def test_mesh_form_interpolates_at_the_closest_point_on_a_skew_edge():
+    from unittest.mock import patch
+    from loadpath import closestjit
+
+    # The planar projections land outside AB, beyond A and inside ABC.
+    # On AB the foot (.5, 0, 0) has weights (.75, .25, 0), whereas
+    # clipping the planar weights can give (.5, .5, 0) in this order.
+    vertices = [[0., 0., 0.], [2., 0., 0.], [1., 1., 0.]]
+    normals = [[-.6, 0., .8], [.6, 0., .8], [0., 0., 1.]]
+    points = np.array([[.5, -.5, .25], [-.125, -.5, -.25], [.5, .25, .5]])
+    tangents = np.tile([1., 0., 0.], (3, 1))
+    # Sxx = .6, Sxy = Syy = 0. Projecting the x tangent onto
+    # the plane normal to (nx, 0, nz) gives k = .6 nz²/(nx² + nz²).
+    expected = .6 * np.array([.8**2 / (.3**2 + .8**2), .8**2, .85**2 / (.3**2 + .85**2)])
+    for compiled in (closestjit.available(), False):
+        with patch.object(closestjit, "available", return_value=compiled):
+            for order in ([0, 1, 2], [1, 2, 0], [2, 0, 1]):
+                mesh = C.MeshForm(vertices, [order], normals)
+                np.testing.assert_allclose(mesh(points, tangents), expected, rtol=1e-11)
+                field, offsets = mesh._sample(points, need_offset=True)
+                np.testing.assert_allclose(field(tangents), expected, rtol=1e-11)
+                np.testing.assert_array_equal(offsets, points[:, 2])
+
+
 def test_mesh_form_reads_a_sphere_and_a_cylinder():
     # a sphere: 1/R along every direction; a cylinder: cos^2 of the angle to the section, over R
     u, v = np.meshgrid(np.linspace(0.3, 2.8, 90), np.linspace(0, 2 * np.pi, 180), indexing="ij")
@@ -6452,6 +6476,7 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_imported_spline_grid_uses_whole_trim_hulls, test_spline_grid_defers_a_wire_with_a_uv_gap,
          test_isolated_hits_on_a_diagonal_trim_are_not_a_comb,
          test_trimmed_rate_peak_and_energy_exclude_the_leading_corner,
+         test_mesh_form_interpolates_at_the_closest_point_on_a_skew_edge,
          test_trimmed_comb_callbacks_keep_the_full_tangent_grid, test_mesh_comb_samples_once_per_face_grid,
          test_ripple_reuses_the_directional_section_lengths, test_trimmed_comb_checks_speeds_across_empty_strips,
          test_trimmed_comb_skips_only_exterior_samples, test_trimmed_comb_fast_path_matches_directional_checks,
