@@ -190,6 +190,8 @@ Extended end spans are checked against direct polynomial evaluation and
 an independent homogeneous search on those cells after STEP transfer.
 Rim positions on unresolved overhangs are checked against exact extrema
 on knot-split planes and parabolic cylinders with bowed opposite edges.
+Fallback edge bounds are checked on narrow cubic spans, including
+transformed instances and reopened STEP panels.
 Edge peak bounds are checked on tilted parabolas and against independent
 signed extrema on reopened Carrera cells with quadratic and cubic trims.
 Positive excess above the inset box is checked on rational parabolas
@@ -4002,39 +4004,111 @@ def _include_crops(crops, reference, best, tol, box):
     return best
 
 
-def _fallback_box(shape):
-    """Keep the reach of 3D spline trims when OCCT clips the face to its knots."""
+def _rim_span_box(curve, first, last, tol, spans):
+    """Add attained positions on a multi-span 3D B-spline edge."""
+    from scipy.interpolate import BSpline
+    from .surfacing import _BASIS_CACHE_MAX_ENTRY
+
+    p, n = curve.Degree(), curve.NbPoles()
+    if n * (p+1)**2 * 8 > _BASIS_CACHE_MAX_ENTRY:
+        return
+    # A whole-edge search can step over an entire short knot span.
+    # Restrict to the edge range and work on each span in [0, 1].
+    poles = np.array([curve.Pole(i+1).Coord() for i in range(n)])
+    origin = poles[0]
+    # Read individual weights. The array returned by Weights() can
+    # alias storage owned by the curve in the Python bindings.
+    w = np.array([curve.Weight(i+1) for i in range(n)]) if curve.IsRational() else np.ones(n)
+    ctrl = np.column_stack(((poles-origin)*w[:, None], w))
+    basis = BSpline(_arr(curve.KnotSequence()), ctrl, p)
+    rows = _bezier_spans(basis, interval=(first, last))
+    if rows is None or not np.isfinite(rows).all() or np.any(rows[:, 3] <= 0):
+        return
+    nets = rows.reshape(-1, p+1, 4)
+    lo, hi = np.full(3, np.inf), np.full(3, -np.inf)
+    for _ in range(np.finfo(float).nmant):
+        # Positive weights enclose each arc in its projected hull.
+        # Only its two endpoints are known to be on the curve.
+        xyz = nets[:, :, :3] / nets[:, :, 3:]
+        ends = xyz[:, ::p]
+        lo = np.minimum(lo, ends.min(axis=(0, 1)))
+        hi = np.maximum(hi, ends.max(axis=(0, 1)))
+        keep = ((xyz < lo-tol) | (xyz > hi+tol)).any(axis=(1, 2))
+        nets = nets[keep]
+        if not len(nets) or 2 * nets.nbytes > _BASIS_CACHE_MAX_ENTRY:
+            break
+        nets = (_split_halves(p) @ nets).reshape(-1, p+1, 4)
+    spans.Update(*(origin+lo), *(origin+hi))
+
+
+def _bound_rim(face, body, rim, spans, tol):
+    """Check the 3D trims of a spline face independently of its pcurves."""
     from OCP.BRep import BRep_Tool
     from OCP.BRepBndLib import BRepBndLib
     from OCP.Bnd import Bnd_Box
+    from OCP.Geom import Geom_BSplineCurve
+    from OCP.TopAbs import TopAbs_EDGE
+    from OCP.TopExp import TopExp_Explorer
+    from OCP.TopoDS import TopoDS
+
+    edges = TopExp_Explorer(face, TopAbs_EDGE)
+    while edges.More():
+        edge = TopoDS.Edge(edges.Current())
+        edges.Next()
+        curve = BRep_Tool.Curve_s(edge, 0., 0.)
+        if isinstance(curve, Geom_BSplineCurve) and not curve.IsPeriodic():
+            first, last = BRep_Tool.Range_s(edge)
+            if curve.FirstParameter() <= first < last <= curve.LastParameter():
+                # Even the kernel's coarse curve box can miss short
+                # spans. Test the poles themselves, with one tolerance
+                # to spare beyond the expansion of the final bounds.
+                hull = Bnd_Box()
+                for i in range(curve.NbPoles()):
+                    hull.Add(curve.Pole(i+1))
+                hull.Enlarge(2*tol)
+                if body.Contains(hull.CornerMin()) and body.Contains(hull.CornerMax()):
+                    continue
+                if curve.NbKnots() > 2:
+                    # Budget for both ends of all three dimensions.
+                    _rim_span_box(curve, first, last, tol / np.sqrt(12.), spans)
+        BRepBndLib.AddOptimal_s(edge, rim, False, False)
+
+
+def _fallback_box(shape):
+    """Keep the reach of 3D spline trims when OCCT clips the face to its knots."""
+    from OCP.BRep import BRep_Tool
+    from OCP.Bnd import Bnd_Box
     from OCP.Geom import Geom_BSplineSurface
     from OCP.Precision import Precision
-    from OCP.TopAbs import TopAbs_FACE, TopAbs_WIRE
+    from OCP.TopAbs import TopAbs_FACE
     from OCP.TopExp import TopExp_Explorer
     from OCP.TopoDS import TopoDS
     from .booleans import box
 
     lo, hi = box(shape)
     # STEP can refit the pcurve back to the support while retaining the
-    # longer 3D edge. Bound whole wires independently, since even an
+    # longer 3D edge. Bound the edges independently, since even an
     # extremum between two vertices can change stripe visibility.
-    rim = Bnd_Box()
+    tol = Precision.Confusion_s()
+    body, rim, spans = Bnd_Box(), Bnd_Box(), Bnd_Box()
+    body.Update(*lo, *hi)
     faces = TopExp_Explorer(shape, TopAbs_FACE)
     while faces.More():
         face = TopoDS.Face(faces.Current())
         if isinstance(BRep_Tool.Surface_s(face), Geom_BSplineSurface):
-            wires = TopExp_Explorer(face, TopAbs_WIRE)
-            while wires.More():
-                BRepBndLib.AddOptimal_s(wires.Current(), rim, False, False)
-                wires.Next()
+            _bound_rim(face, body, rim, spans, tol)
         faces.Next()
-    if rim.IsVoid() or rim.IsOpen():
-        return lo, hi
-    low = np.minimum(lo, rim.CornerMin().Coord())
-    high = np.maximum(hi, rim.CornerMax().Coord())
+    # Edge bounds already include the kernel confusion. Apply it to
+    # the attained positions separately so it is counted only once.
+    spans.Enlarge(tol)
+    low, high = lo, hi
+    for bounds in (rim, spans):
+        if not bounds.IsVoid() and not bounds.IsOpen():
+            low = np.minimum(low, bounds.CornerMin().Coord())
+            high = np.maximum(high, bounds.CornerMax().Coord())
     # Preserve the face estimate across roundoff. The norm of the
     # added widths bounds the change in diagonal, even in a shell.
-    if np.linalg.norm((lo-low) + (high-hi)) <= Precision.Confusion_s():
+    if np.linalg.norm((lo-low) + (high-hi)) <= tol:
         return lo, hi
     return low, high
 

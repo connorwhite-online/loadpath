@@ -3203,6 +3203,74 @@ def test_polynomial_crop_charges_trim_drift_in_spatial_units():
             assert size is None
 
 
+def test_short_rim_span_exposes_a_stripe_break_after_step():
+    import tempfile
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace
+    from OCP.Precision import Precision
+    from loadpath import step
+
+    # The middle span rises to 36t(1-t) in its own parameter.
+    # An oblique cut away from the ridge puts sizing on the kernel path.
+    x, y = np.mgrid[0:10, 0:2]
+    z = np.zeros_like(x)
+    z[4:6] = 12
+    knots = np.repeat([0., .375, .375 + 2.**-19, 1.], [4, 3, 3, 4])
+    panel = SU.Surface(np.stack((x, 2*y, z), -1), 3, 1, uknots=knots)
+    tol = Precision.Confusion_s()
+    # Edges ending at u=.25 still reference the full 3D spline.
+    # The cropped face stops at x=2, before the ridge starts.
+    crop = BRepBuilderAPI_MakeFace(panel.geom, 0., .25, 0., 1., tol).Face()
+    lo, hi = C._fallback_box(crop)
+    np.testing.assert_allclose(hi-lo, np.array([2., 2., 0.]) + 2*tol, rtol=0., atol=tol)
+
+    panel.sample_uv = np.array([[0., 0.], [1., 0.], [1., 1.], [.125, 1.], [0., .5]])
+    face = SU.trim_panel(panel, np.array([[0, 1, 2], [0, 2, 3], [0, 3, 4]]))
+    k = C.STRIPE_PITCH / 12
+    end = _graph(lambda x, y: -k*(x-9)**2/2, 9., 11., 0., 2.)
+    shell = _shell([face, end])
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, "ridge.step")
+        SU.write_step(shell, path, full_precision=True)
+        reopened = step.read_step(path)
+    expected = np.linalg.norm(np.array([11., 2., 9. + 2*k]) + 2*tol)
+    for shape in (shell, reopened):
+        report = C.check(shape, target="A+", samples=12, grid=17, detail=True)
+        edge, = report["edges"]
+        assert abs(report["size"] - expected) < tol
+        assert report["size"] == C.part_size(shape)
+        assert abs(edge["G2"] - k) < 1e-12
+        assert abs(edge["stripeJump"] - expected/12) < 1e-9
+        assert report["class"] == "none" and report["counts"]["fail"]["kink"] == 1
+
+
+def test_enclosed_endpoints_cannot_hide_a_short_rim_span():
+    from OCP.BRep import BRep_Builder
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
+    from OCP.Precision import Precision
+    from OCP.TopoDS import TopoDS_Compound
+    from OCP.gp import gp_Pnt
+
+    # The blocks' combined box encloses all edge endpoints. The weights
+    # reparameterize the middle span by t = 2u/(1+u). Its height
+    # 90t(1-t)^2 reaches 40/3 at t=1/3, well above both blocks.
+    x, y = np.mgrid[0:10, 0:2]
+    z = np.zeros_like(x)
+    z[4] = 30
+    weights = np.ones_like(x, dtype=float)
+    weights[3:7] = np.array([1., 2., 4., 8.])[:, None]
+    knots = np.repeat([0., .375, .375 + 2.**-30, 1.], [4, 3, 3, 4])
+    panel = SU.Surface(np.stack((x, 2*y, z), -1), 3, 1, uknots=knots, weights=weights)
+    builder, group = BRep_Builder(), TopoDS_Compound()
+    builder.MakeCompound(group)
+    builder.Add(group, panel.face())
+    for left in (-2., 10.):
+        block = BRepPrimAPI_MakeBox(gp_Pnt(left, -1., -2.), gp_Pnt(left+1, 3., 1.))
+        builder.Add(group, block.Shape())
+    tol = Precision.Confusion_s()
+    _, hi = C._fallback_box(group)
+    assert abs(hi[2] - (40/3 + tol)) < tol
+
+
 def test_fallback_keeps_a_step_rim_past_the_support_in_the_stripe_scale():
     import tempfile
     from OCP.Precision import Precision
@@ -6233,6 +6301,8 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_short_knot_spans_set_the_stripe_scale_at_a_distant_join,
          test_polynomial_crop_sets_the_stripe_scale_from_the_retained_peak,
          test_polynomial_crop_charges_trim_drift_in_spatial_units,
+         test_short_rim_span_exposes_a_stripe_break_after_step,
+         test_enclosed_endpoints_cannot_hide_a_short_rim_span,
          test_fallback_keeps_a_step_rim_past_the_support_in_the_stripe_scale,
          test_fallback_keeps_an_edge_peak_between_vertices_beside_a_resolved_trim,
          test_polynomial_overhang_keeps_a_short_span_in_the_stripe_scale,
