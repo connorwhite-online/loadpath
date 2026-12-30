@@ -777,6 +777,36 @@ def test_scattered_projection_rechecks_appended_contacts_and_discards_a_divergen
         assert not path
 
 
+def test_scattered_projection_counts_shared_rows_once_at_the_cache_limit(monkeypatch):
+    eye, free, path = np.eye(6), np.zeros(6), []
+    z = np.arange(7., 1., -1.)
+    # Three pivots. Each saves a height vector, one new signed row,
+    # reduced Q and R, right hand sides and multipliers.
+    budget = sum(6 + 6 + 6*k + k*k + 2*k for k in (1, 2, 3)) * eye.itemsize
+    args = free, z[:5], 1., lambda p: p[:5], eye.__getitem__, eye
+    monkeypatch.setattr(S, "_BASIS_CACHE_MAX_ENTRY", budget - 1)
+    S._project_heights(*args, path=path)
+    assert len(path) == 2
+    monkeypatch.setattr(S, "_BASIS_CACHE_MAX_ENTRY", budget)
+    S._project_heights(*args, path=path)
+    assert len(path) == 3
+    arrays = {id(a): a.nbytes for s in path
+              for a in (s.h, *s.rows, *s.factors, s.rhs, s.weights)}
+    assert sum(arrays.values()) == path[-1].size == budget
+
+    # Resume at the end of the saved prefix with another sample.
+    visited = []
+
+    def sample(i):
+        visited.append(i)
+        return eye[i]
+
+    h, rms = S._project_heights(free, z, 1., lambda p: p, sample, eye, path=path)
+    fresh, error = S._project_heights(free, z, 1., lambda p: p, eye.__getitem__, eye)
+    np.testing.assert_array_equal(h, fresh)
+    assert rms == error and visited == [3, 4, 5]
+
+
 def test_scattered_projection_replays_a_release_but_recomputes_the_final_contact():
     # Adding site 2 releases site 1 before 3 becomes binding. Keep the
     # reduced active set, including its multipliers, for the second solve.

@@ -47,6 +47,8 @@ does:
   Replaying projection steps after appending triangle witnesses was
   checked against fresh solves on six Carrera windows and on active
   sets with releases, ties and a changed worst sample.
+  Shared constraint rows checked at the cache limit and against the
+  full projection history with and without wavelength weighting.
   Wavelength-weighted fourth derivatives checked on a mixed quartic,
   a rippled crown and six Carrera panels through STEP readback.
   The extra trim energy for dense refits is checked on a polynomial
@@ -2842,7 +2844,9 @@ def _project_heights(h0, z, peak, evaluate, row, modes, *, path=None):
         if step != len(path) or abs(err[i]) <= peak:
             return
         size = (path[-1].size if path else 0) + sum(a.nbytes for a in factors)
-        size += h.nbytes + n * (rows[-1].nbytes + rhs.itemsize + weights.itemsize)
+        # The list copies share immutable signed rows. Each pivot adds
+        # at most one new row, even when it releases several contacts.
+        size += h.nbytes + rows[-1].nbytes + n * (rhs.itemsize + weights.itemsize)
         if size <= _BASIS_CACHE_MAX_ENTRY:
             path.append(_ProjectionStep(key, ids.copy(), rows.copy(), rhs[:n].copy(),
                                         weights[:n].copy(), factors, h, size))
@@ -2850,6 +2854,7 @@ def _project_heights(h0, z, peak, evaluate, row, modes, *, path=None):
     # A site can leave the active set as a neighbour becomes binding.
     # Bound the number of pivots by the number of samples.
     i = np.argmax(np.abs(err))
+    resume = None
     for step in range(len(z) + 1):
         if abs(err[i]) <= peak:
             return h, np.sqrt(np.mean(err**2))
@@ -2868,12 +2873,18 @@ def _project_heights(h0, z, peak, evaluate, row, modes, *, path=None):
                     # Only predict a further violation. A final or
                     # ambiguous trial still needs fresh QR.
                     if abs(errors[j]) > peak and j not in saved.ids:
-                        ids, rows = saved.ids.copy(), saved.rows.copy()
-                        n = len(ids)
-                        rhs[:n], weights[:n] = saved.rhs, saved.weights
-                        factors, h, err, i = saved.factors, saved.h, errors, j
+                        resume = saved
+                        ids, h, err, i = saved.ids, saved.h, errors, j
                         continue
                 del path[step:]
+        # Replay only reads the active indices. Restore mutable state
+        # once, at the last matching pivot before the solve continues.
+        if resume is not None:
+            ids, rows = resume.ids.copy(), resume.rows.copy()
+            n = len(ids)
+            rhs[:n], weights[:n] = resume.rhs, resume.weights
+            factors = resume.factors
+            resume = None
         ids.append(i)
         rows.append(sign * (row(i) @ modes))
         n = len(ids)
