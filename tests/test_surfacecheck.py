@@ -742,6 +742,48 @@ def test_zebra_scan_interpolation_resolves_narrow_bands_with_four_normals():
     assert np.mean((shifted-reference)**2) < np.mean((preview-reference)**2)
 
 
+def test_zebra_scan_smooth_preview_uses_only_the_two_ends_per_axis():
+    from unittest.mock import patch
+    from loadpath import surfacing
+
+    u, v = np.mgrid[:2, :2]
+    panel = _Panel(np.stack((u, v, u*v/5), axis=2), 1, 1)
+    # A cropped scan split into three strips, including a one-column tail.
+    for k, pattern in ((5, "grid"), (5, "rotated"), (8, "hammersley")):
+        opts = dict(supersample=k, sample_pattern=pattern, interpolate_rays=True)
+        full, = Q.zebra_scan(panel, 13, 9, [35.], 180, **opts)
+        with patch.object(surfacing, "_BASIS_CACHE_MAX_ENTRY", 3*3*5*8), \
+                patch.object(panel, "_basis", wraps=panel._basis) as basis:
+            crop, = Q.zebra_scan(panel, 13, 9, [35.], 180, crop=(2, 1, 9, 6), **opts)
+        np.testing.assert_array_equal(crop, full[1:6, 2:9])
+        # Two sites per pixel for each of the basis and its derivative.
+        assert sum(len(call.args[1]) for call in basis.call_args_list) == 2*2*(7+5)
+
+
+def test_zebra_scan_preview_restricts_direct_samples_to_the_steep_span():
+    from unittest.mock import patch
+    from loadpath import surfacing
+
+    # z = 2u²/3 reflects below horizontal for u > 3/4. Only the last
+    # quarter needs direct sampling. Force that region into a later strip.
+    panel = _Panel([[[x, y, z] for y in (0., 1.)] for x, z in [(0., 0.), (.5, 0.), (1., 2/3)]], 2, 1)
+    opts = dict(supersample=4, sample_pattern="hammersley")
+    for w in (4, 8, 12):
+        args = panel, w, 5, [35.], 180
+        exact, = Q.zebra_scan(*args, **opts)
+        smooth, = Q.zebra_scan(*args, interpolate_rays=True, crop=(0, 0, 3*w//4, 5), **opts)
+        with patch.object(surfacing, "_BASIS_CACHE_MAX_ENTRY", (w//2)*3*5*8), \
+                patch.object(Q, "_scan_rays", wraps=Q._scan_rays) as rays:
+            image, = Q.zebra_scan(*args, interpolate_rays=True, **opts)
+        np.testing.assert_array_equal(image[:, :3*w//4], smooth)
+        np.testing.assert_array_equal(image[:, 3*w//4:], exact[:, 3*w//4:])
+        widths = [call.args[0].shape[0] for call in rays.call_args_list]
+        # Retain matrix arithmetic even for a single steep column.
+        assert widths == [w//2]*8 + [max(2, w//4)]*16
+        steep, = Q.zebra_scan(*args, interpolate_rays=True, crop=(3*w//4, 0, w, 5), **opts)
+        np.testing.assert_array_equal(steep, exact[:, 3*w//4:])
+
+
 def test_zebra_scan_interpolation_keeps_direct_samples_on_creases_and_steep_pixels():
     fold = _Panel([[[x, y, z] for y, z in [(0., .1), (.73, 0.), (1., .1)]]
                    for x in (0., 1.)], 1, 1, vknots=[0., 0., .73, 1., 1.])

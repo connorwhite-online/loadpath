@@ -8362,6 +8362,15 @@ or downwards. Elsewhere, interpolation can miss a small ripple or a
 singular normal. Confirm details with the default
 `interpolate_rays=False` at the same sampling density or higher.
 
+For smooth previews the spline basis initially covers just the two
+extreme subpixel positions per axis. The renderer adds interior samples
+over the columns spanning steep pixels in each strip. On the tilted
+320 × 160 Carrera windshield above with 8 × 8 Hammersley sampling,
+only 22 columns needed this pass. The preview evaluated 430,080 normals
+instead of 3,481,600. Peak traced allocation for a 35° still fell from
+17.6 to 10.0 MiB. All six previews matched the previous renderer byte
+for byte. The saving depends on where the steep pixels lie.
+
 For perspective views or overlapping patches, use
 [`zebra_sweep`](FREEFORM.md#porsche-911-carrera-4s-zebra-comparison)
 with a fixed camera. Pass `axes` as a sequence of world-space directions

@@ -56,6 +56,8 @@ catch a phantom ridge or a lump before anyone looks:
   six panels, including cropped scans and moving lights.
   Compared optional per-pixel ray interpolation with dense subpixel
   grids on those panels and direct sampling on creases and steep slopes.
+  Checked the compact corner bases and restricted direct sampling
+  against full-strip rays on the six windows, including grazing views.
   `ZebraGrid` and `zebra_scan_views` share analytic normals across views. Checked
   against fresh scans, rigidly rotated control nets and independent STEP
   normals on six reopened Carrera panels. Checked packed buffer reuse
@@ -1738,6 +1740,38 @@ def _scan_lights(angles, stripes):
     return zip(up, side)
 
 
+def _scan_axis(surface, axis, start, stop, size, period, preview):
+    """Select spline rows for one subpixel offset across a cropped axis."""
+    def basis(first, last, stride=1):
+        # Index the full subpixel grid before normalizing, even for a crop.
+        t = (np.arange(first, last, stride) + .5) / (size*period)
+        return {d: surface._basis(axis, t, d) for d in (0, 1)}
+
+    if not preview:
+        full = basis(start*period, stop*period)
+
+        def direct(offset, cols=slice(None)):
+            return {d: b[offset::period][cols] for d, b in full.items()}
+
+        return direct
+
+    # Keep just the two ends for smooth previews. Batch interior rows
+    # only for the current steep span in u, sharing v across all strips.
+    ends = {i: basis(start*period + i, stop*period, period) for i in (0, period-1)}
+
+    @lru_cache(maxsize=1)
+    def interior(lo, hi):
+        return basis((start+lo)*period, (start+hi)*period)
+
+    def select(offset, cols=slice(0, stop-start)):
+        if offset in ends:
+            return {d: b[cols] for d, b in ends[offset].items()}
+        rows = interior(cols.start, cols.stop)
+        return {d: b[offset::period] for d, b in rows.items()}
+
+    return select
+
+
 def _scan_geometry(surface, width, height, supersample, sample_pattern, crop, evaluate,
                    interpolate_rays=False):
     from .surfacing import _BASIS_CACHE_MAX_ENTRY
@@ -1752,14 +1786,12 @@ def _scan_geometry(surface, width, height, supersample, sample_pattern, crop, ev
     # k² offsets on a k² × k² grid without evaluating the other rays.
     strata = _zebra_strata(k, sample_pattern)
     period = k*k if strata is not None else k
-    # Index the full subpixel grid before normalizing. Image rows run
-    # downwards, so start v at the bottom of the crop and reverse on write.
-    u = (np.arange(left*period, right*period) + .5) / (width*period)
-    v = (np.arange((height-bottom)*period, (height-top)*period) + .5) / (height*period)
-    Bu = {i: surface._basis("u", u, i) for i in (0, 1)}
-    Bv = {i: surface._basis("v", v, i) for i in (0, 1)}
+    preview = interpolate_rays and k > 2 and _scan_smooth(surface)
+    # Image rows run downwards. Start v at the bottom and reverse on write.
+    Bu = _scan_axis(surface, "u", left, right, width, period, preview)
+    Bv = _scan_axis(surface, "v", height-bottom, height-top, height, period, preview)
     poles = _normal_poles(surface)
-    step = max(1, _BASIS_CACHE_MAX_ENTRY // (3 * shape[0] * v.itemsize))
+    step = max(1, _BASIS_CACHE_MAX_ENTRY // (3 * shape[0] * np.dtype(float).itemsize))
 
     def offsets():
         for index in range(k*k):
@@ -1771,9 +1803,7 @@ def _scan_geometry(surface, width, height, supersample, sample_pattern, crop, ev
                 yield i*k + strata[k-1-j], j*k + strata[i]
 
     def sample(cols, x, y):
-        U = {d: b[x::period][cols] for d, b in Bu.items()}
-        V = {d: b[y::period] for d, b in Bv.items()}
-        grid = surface._partials(U, V, values=poles, order=1)
+        grid = surface._partials(Bu(x, cols), Bv(y), values=poles, order=1)
         return evaluate(grid[1, 0], grid[0, 1])
 
     def strips():
@@ -1781,7 +1811,7 @@ def _scan_geometry(surface, width, height, supersample, sample_pattern, crop, ev
             yield slice(start, min(start + step, shape[1]))
 
     def blocks():
-        if interpolate_rays and k > 2 and _scan_smooth(surface):
+        if preview:
             for cols in strips():
                 yield from _scan_bilinear(sample, cols, period, offsets())
         else:
@@ -1811,9 +1841,25 @@ def _scan_bilinear(rays, cols, period, offsets):
     # Positive z keeps every blend away from the horizontal light axis.
     # Decide per pixel, so cropping does not change the fallback.
     steep = np.flatnonzero(np.any(corners[:, :, 2] <= 0, axis=0))
+    if 0 < steep.size < corners.shape[1]:
+        # Samples are packed in column order. Keep the full v grid and
+        # restrict direct evaluations to the columns spanning steep pixels.
+        width = cols.stop - cols.start
+        height = corners.shape[1] // width
+        first, last = steep[0] // height, steep[-1] // height
+        if first == last and width > 1:
+            # A single row of u bases would switch the spline products
+            # from matrix to vector arithmetic and round differently.
+            first = max(0, first-1)
+            last = first+1
+        direct = slice(cols.start + first, cols.start + last + 1)
+        local = steep - first*height if first else steep
     for x, y in offsets:
         if x in ends and y in ends:
             yield cols, corners[2*(y != 0) + (x != 0)]
+            continue
+        if steep.size == corners.shape[1]:
+            yield cols, rays(cols, x, y)
             continue
         # A common scale cancels between the two projected components.
         # Interpolating angles instead would cross the branch cut.
@@ -1821,7 +1867,7 @@ def _scan_bilinear(rays, cols, period, offsets):
         weights = [(1-u)*(1-v), u*(1-v), (1-u)*v, u*v]
         out = np.einsum("i,ijk->jk", weights, corners)
         if steep.size:
-            out[steep] = rays(cols, x, y)[steep]
+            out[steep] = rays(direct, x, y)[local]
         yield cols, out
 
 
