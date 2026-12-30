@@ -401,6 +401,8 @@ Batching stripe directions is checked against a dense sweep, analytic
 visibility boundaries and individual directions on reopened Carrera joins.
 Compiled rest splits were checked against the original arclength walk
 on reopened Carrera panels and unequal legs at the angular threshold.
+Combined form and reference checks were tested with known ripples
+on a reopened Carrera roof cell.
 """
 from __future__ import annotations
 
@@ -5550,7 +5552,9 @@ def face_metrics(shape, grid=12, size=None, info=None, form=None, reference=None
     no new constant, and at L = 40 mm the line sits at 18 um, between the
     10 um ripple that passes the flat rule and the 50 um that fails it.
     "ripple" reports the worst half-wave {um, mm, deg}. "wiggle" is then
-    the reference verdict; "simple" keeps the flat-limit verdict (a
+    the reference verdict. With both inputs, "addedExtrema" describes
+    the form difference on the reported curve without changing that
+    verdict. "simple" keeps the flat-limit verdict (a
     designer-simple score: at most one bump and one dip per open curve)."""
     if info is not None:
         faces, size = info["faces"], size or info["size"]
@@ -6205,7 +6209,10 @@ def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None, form=None,
                     lim = max(lim, ref_count)
                     if rip[0] >= eps:
                         lim = min(lim, count - 1)      # a visible ripple fails the curve whatever its count
-                lim += max(count - added, 0)
+                else:
+                    # A form can explain the turns of an ordinary comb.
+                    # It cannot waive either independent reference test.
+                    lim += max(count - added, 0)
                 if (count - lim, count) > rep[:2]:
                     # The middle turn in the original grid, including wrapped trims.
                     marker = None
@@ -6226,9 +6233,10 @@ def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None, form=None,
             xyz = point(i) if point is not None else D[0, 0][i]
             return np.round(xyz, 2).tolist()
 
+        allowance = max(int(ext) - added, 0) if reference is None else 0
         out.append({"face": fi, "kmax": kmax, "rate": float(rate), "cvEnergy": float(cv),
                     "extrema": int(ext), "closed": loop,
-                    "extremaLimit": (EXTREMA_CLOSED if loop else EXTREMA_OPEN) + max(int(ext) - added, 0),
+                    "extremaLimit": (EXTREMA_CLOSED if loop else EXTREMA_OPEN) + allowance,
                     "singular": any(masked.values()), "maskedSamples": masked, "combSections": sections,
                     "inflections": int(infl_max), "wiggle": bool(excess > 0),
                     **({"addedExtrema": int(added)} if form is not None else {}),

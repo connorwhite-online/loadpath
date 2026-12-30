@@ -7029,6 +7029,26 @@ Checking every possible winner costs more than selecting a single
 centroid. With JIT disabled the previous version interpreted the grid
 loops in Python. The compiled timing interval included zero change.
 
+### Checking a face with both a form and a reference
+
+With both inputs, the reference sets the verdict. The form still
+supplies `addedExtrema` on the reported curve. Previously, the checker
+added an allowance for the turns explained by the form after applying
+the reference tests. A form following the defect could therefore
+cancel even a visible ripple.
+
+Against `c99bfd78`, repeat the five-cycle Carrera roof control above.
+Use a 173 × 173 mesh of the smooth cell as `reference` and another
+of the reopened test cell itself as `form`, both with surface normals.
+At grids 72, 101 and 143 the smooth and 10 µm cells still pass. The
+100 µm cell now fails at all three grids. It previously passed all
+three despite measured turns of 2.908°, 2.947° and 2.949°.
+
+At grid 101 the 33.90 µm cell still passes at 0.998740° and the
+33.95 µm cell now fails at 1.000213°. The 1° limit is unchanged.
+All 384 single-input face reports on the four accepted windows
+matched exactly.
+
 ### Counting turns between flat stretches
 
 For open sections keep the turn list in the compiled walk until it

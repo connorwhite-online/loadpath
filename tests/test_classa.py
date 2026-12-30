@@ -5764,6 +5764,31 @@ def test_a_face_may_turn_as_often_as_the_form_it_follows():
     assert rep["counts"]["wiggleFaces"] == 0 and rep["worst"]["wiggle"]["value"] <= rep["worst"]["wiggle"]["limit"], rep
 
 
+def test_a_matching_form_cannot_hide_a_reference_failure():
+    def sine(x):
+        return .03 * np.sin(3 * np.pi * x)
+
+    def flat(points, tangents):
+        return np.zeros(len(points))
+
+    flat.offset = lambda points: points[:, 2]
+    form = C.MeshForm(*_graph_mesh(sine))
+    face = SU.Surface(np.array([[[x, y, sine(x)] for y in np.linspace(0, 1, 6)]
+                                for x in np.linspace(0, 1, 40)])).face()
+    # The form alone passes. The flat reference still sees
+    # the ripple, and even below its noise floor sees an extra turn.
+    assert not C.face_metrics(face, 24, form=form)[0]["wiggle"]
+    for noise in (0., 1.):
+        flat.noise = noise
+        ref, = C.face_metrics(face, 24, reference=flat)
+        both, = C.face_metrics(face, 24, form=form, reference=flat)
+        assert ref["wiggle"] and (ref["ripple"]["deg"] >= C.KINK_DEG) == (flat.noise == 0.)
+        assert both["wiggle"]
+        assert both.pop("addedExtrema") <= C.EXTREMA_OPEN
+        assert both == ref
+        assert not C.check(face, grid=24, form=form, reference=flat)["pass"]
+
+
 def test_a_long_panel_keeps_its_transverse_comb_in_either_knot_scale():
     # Stretch the ripple along its straight generators. A narrow strip still
     # has the same transverse curvature, even if its long axis uses [0, 1].
@@ -6812,6 +6837,7 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_zebra_spline_evaluator_wraps_rational_poles,
          test_a_jump_is_marked_where_the_curvature_break_peaks,
          test_a_ripple_is_a_wiggle_and_a_bowl_is_not, test_two_rounded_corners_with_a_flat_between_are_form_not_a_wiggle,
+         test_a_matching_form_cannot_hide_a_reference_failure,
          test_a_long_panel_keeps_its_transverse_comb_in_either_knot_scale,
          test_open_comb_rest_uses_cumulative_stations_and_keeps_first_tie,
          test_open_comb_batch_matches_trimmed_sections, test_open_comb_peak_preserves_rests_and_angular_threshold,
