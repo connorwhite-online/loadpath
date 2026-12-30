@@ -1545,6 +1545,29 @@ def test_zebra_stripe_table_matches_direct_shading_and_guards_every_transition()
     assert sum(call.args[0].size for call in direct.call_args_list) <= runs
 
 
+def test_zebra_frame_table_guards_half_bin_ties_on_both_sides_of_zero():
+    # An integer shift leaves one ambiguous bin per byte crossing.
+    # At exactly half a bin the crossings at 0 and pi need both neighbours.
+    bins = Q._STRIPE_BINS
+    scale = Q._PHASE_SCALE
+    _, table = Q._stripe_frame_table(0.)
+    levels = Q._stripe_gray(np.arange(bins) / scale, 0.)
+    assert np.count_nonzero(table == 0) == np.count_nonzero(levels != np.roll(levels, 1))
+    shift, half = Q._stripe_frame_table(.5 / scale)
+    assert shift == 0 and not half[[-1, 0, bins//2-1, bins//2]].any()
+
+    # Stress the rounding allowance at both extremes of the int32 path.
+    # Every source sample lies on a bin boundary or one float away.
+    edge = (np.iinfo(np.int32).max - .5 - np.arange(bins)) / scale
+    for a in (edge, -edge):
+        source = np.r_[np.nextafter(a, -np.inf), a, np.nextafter(a, np.inf)]
+        shade = Q._stripe_lookup(source)
+        for phase in (0., .5 / scale, -.5 / scale, 1.5 / scale, -.314):
+            expected = Q._stripe_gray(source, phase)
+            np.testing.assert_array_equal(shade(phase), expected)
+            np.testing.assert_array_equal(Q._stripe_still(source, 1., phase), expected)
+
+
 def test_zebra_sweep_reuses_only_constant_gray_intervals():
     from unittest.mock import patch
     from loadpath import surfacing

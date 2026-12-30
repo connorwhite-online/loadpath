@@ -116,7 +116,9 @@ catch a phantom ridge or a lump before anyone looks:
   Checked blockwise light projection and phase indexing against full
   arrays at the angle branch cut and on the six Carrera panels.
   Checked single-frame stripe lookup against direct RGB shading at
-  gray transitions and on the same six reopened STEP windows.
+  gray transitions and on the same six reopened STEP windows. Compared
+  phase-specific guards with direct shading at half-bin ties, near the
+  signed index limits and on the Carrera mesh and six STEP windows.
   Compared span-based RGB sweeps against masked images on the Carrera
   mesh, six reopened STEP windows and silhouettes with holes.
   Checked supersampled spans against dense subrow counts on those
@@ -2671,6 +2673,7 @@ def _stripe_gray(pattern, phase):
 # signals an uncertain byte (the stripe itself ranges from 40 to 239).
 _STRIPE_BINS = np.iinfo(np.uint16).max + 1
 _PHASE_SCALE = _STRIPE_BINS / (2 * np.pi)
+_PHASE_ROUNDOFF = 4 * np.finfo(float).eps
 
 
 def _stripe_shift(phase):
@@ -2684,9 +2687,9 @@ def _stripe_still(angles, stripes, phase):
     if angles.size < _STRIPE_BINS or not isinstance(stripes, Real):
         return _stripe_gray(stripes * angles, phase)
 
-    # Keep the pattern and its scaled copy local to a block. Scan bins
-    # have the same phase guard, but ambiguous bytes need RGB arithmetic.
-    shift = _stripe_shift(phase)
+    # Reuse one guard table across blocks. _scan_bins only indexes
+    # patterns within the signed 32-bit range of this table.
+    shift, table = _stripe_frame_table(phase)
     step = max(1, _BASIS_CACHE_MAX_ENTRY // (2 * angles.itemsize))
     gray = np.empty(len(angles), np.uint8)
     for start in range(0, len(angles), step):
@@ -2698,7 +2701,7 @@ def _stripe_still(angles, stripes, phase):
             continue
         bins += shift
         values = gray[part]
-        _stripe_table().take(bins, mode="clip", out=values)
+        table.take(bins, mode="clip", out=values)
         if not values.any():
             # The whole block falls on transitions. Skip the index array.
             values[:] = _stripe_gray(pattern, phase)
@@ -2710,7 +2713,7 @@ def _stripe_still(angles, stripes, phase):
 
 
 @lru_cache(maxsize=1)
-def _stripe_table():
+def _stripe_intervals():
     # Invert 140 + 100*tanh(6*sin(theta)) at each byte boundary.
     # A rising crossing includes equality. A falling one changes byte
     # strictly after the crossing, including at the half turn.
@@ -2721,12 +2724,37 @@ def _stripe_table():
     starts = np.sort(starts % _STRIPE_BINS)  # Level 140 starts at zero.
     lengths = np.diff(starts, append=_STRIPE_BINS)
     gray = _stripe_gray((starts + lengths // 2) / _PHASE_SCALE, 0.)
-    table = np.repeat(gray, lengths)
+    return np.repeat(gray, lengths), starts, np.concatenate((rising, falling))
+
+
+@lru_cache(maxsize=1)
+def _stripe_table():
+    levels, starts, _ = _stripe_intervals()
+    table = levels.copy()
     # Guard both sides of each change, including the wrap. Allow half
     # a bin per rounded phase plus one for floating-point error.
     for offset in (-2, -1, 0, 1):
         table[(starts + offset) % _STRIPE_BINS] = 0
     return table
+
+
+def _stripe_frame_table(phase):
+    """Guard just the source bins that can straddle a byte change at this phase."""
+    scaled = float(_stripe_phase(phase)) * _PHASE_SCALE
+    shift = round(scaled)
+    levels, _, crossings = _stripe_intervals()
+    table = levels.copy()
+    # For residual d in [-.5, .5], bin b covers b + d +/- .5. This
+    # includes b itself, so its byte is safe unless the interval contains
+    # a crossing. Guard the nearest bin to each crossing minus d, or both
+    # neighbours at a tie. Negative indices wrap across zero.
+    edges = crossings - (scaled - shift)
+    # Same four-error allowance as _stripe_lookup, now bounded by the
+    # signed 32-bit range of the unwrapped source bins.
+    error = _PHASE_ROUNDOFF * np.iinfo(np.int32).max
+    table[np.rint(edges - error).astype(np.intp)] = 0
+    table[np.rint(edges + error).astype(np.intp)] = 0
+    return np.uint16(shift % _STRIPE_BINS), table
 
 
 @lru_cache(maxsize=1)
@@ -2800,7 +2828,7 @@ def _stripe_lookup(source, *, stripes=None):
     # Budget one bin for roundoff in converting radians to bins and
     # adding the phase (at most four float64 rounding errors). Avoid
     # building the table for a single frame or a short pattern.
-    limit = 1 / (4 * np.finfo(float).eps * _PHASE_SCALE)
+    limit = 1 / (_PHASE_ROUNDOFF * _PHASE_SCALE)
     if source.size < _STRIPE_BINS or source.dtype != np.float64:
         return None
     # A view supplies angles instead of phases. Scaling the two extrema
@@ -2831,14 +2859,18 @@ def _stripe_lookup(source, *, stripes=None):
         np.rint(scaled, out=scaled)
         bins[part] = scaled.astype(kind)
         del scaled
-    table = _stripe_table()
+    # Larger unwrapped phases still need the full two-bin guard.
+    wide = _stripe_table() if kind == np.int64 else None
     lookup, _ = _sweep_kernels()
     # A view already owns the angles. Avoid keeping another float per ray
     # or sharing mutable index scratch between concurrent requests.
     scratch = np.empty(min(step, len(bins)), np.intp) if lookup is not None and stripes is None else None
 
     def shade(phase):
-        shift = _stripe_shift(phase)
+        if wide is None:
+            shift, table = _stripe_frame_table(phase)
+        else:
+            shift, table = _stripe_shift(phase), wide
         gray = np.empty(len(bins), np.uint8)
         indices = scratch
         if lookup is not None and indices is None:
