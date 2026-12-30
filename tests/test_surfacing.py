@@ -588,6 +588,63 @@ def test_scattered_panel_fairing_spends_only_the_requested_error():
         S.fit_scattered_panel(np.arange(30).reshape(10, 3), rms_tolerance=.05)
 
 
+def test_scattered_ripple_energy_counts_mixed_fourth_derivatives_in_physical_units():
+    # Quintic Bernstein coefficients of x^2 y^2 on a 2 by 3 rectangle.
+    # The squared jerk is 48(x^2 + y^2). All six permutations of xxyy
+    # contribute 4^2 to the fourth-order term, weighted by (pi/2pi)^2.
+    i, j = np.mgrid[:6, :6]
+    h = (2**2 * i*(i-1)/20 * 3**2 * j*(j-1)/20).ravel()
+    E = S._scattered_energy(6, 6, 2., 3., np.pi)
+    expected = 2 * 3 * (16 * (2**2 + 3**2) + 6 * 4**2 / 4)
+    np.testing.assert_allclose(h @ E @ h, expected, rtol=1e-12)
+
+
+def test_scattered_ripple_wavelength_reduces_short_waves_at_fixed_rms():
+    from unittest.mock import patch
+    from loadpath import classa, panelerror
+
+    x, y = np.meshgrid(np.linspace(-20, 20, 21), np.linspace(-10, 10, 13))
+    z = .3*np.cos(x/4) + .04*np.cos(2*np.pi*x/8) + y*y/500
+    p = np.column_stack((x.ravel(), y.ravel(), z.ravel()))
+    base = S.fit_scattered_panel(p, .05)
+    smooth = S.fit_scattered_panel(p, .05, ripple_wavelength=8.)
+    assert "rippleWavelength" not in base.fit and smooth.fit["rippleWavelength"] == 8.
+    assert .05 - 1e-8 < smooth.fit["rmsDeviation"] <= .05
+    centre, axes, _, _, sx, sy, _ = base._scattered
+    E = S._scattered_energy(10, 10, sx, sy, 8.) - S._scattered_energy(10, 10, sx, sy, None)
+
+    def fourth(s):
+        h = ((s.poles - centre) @ axes[2]).ravel()
+        return h @ E @ h
+
+    assert fourth(smooth) < fourth(base)
+    # Either principal axis can reverse on scaling. Compare at the
+    # original sample sites, including the reweighted refinement.
+    with patch.object(S, "_BASIS_CACHE_MAX_ENTRY", 0):
+        scaled = S.fit_scattered_panel(1000*p, 50., ripple_wavelength=8000.)
+
+    def sites(s):
+        return classa._face_eval(s.face()).derivs(s.sample_uv, order=0)[0, 0]
+
+    np.testing.assert_allclose(sites(scaled)/1000, sites(smooth), atol=1e-8, rtol=0)
+    trial = next(S.scattered_refinements(p, smooth))
+    large = next(S.scattered_refinements(1000*p, scaled))
+    np.testing.assert_allclose(sites(large)/1000, sites(trial), atol=1e-8, rtol=0)
+
+    # The unconstrained peak exceeds the RMS budget. Project both fits
+    # onto the same whole-triangle bound, keeping the wavelength penalty.
+    i = np.arange(x.size).reshape(x.shape)[:-1, :-1].ravel()
+    faces = (i[:, None, None] + [[0, 1, 21], [21, 1, 22]]).reshape(-1, 3)
+    limits = dict(max_deviation=.05, peak_method="project", triangles=faces, triangle_precision=.0001)
+    capped = S.fit_scattered_panel(p, .05, ripple_wavelength=8., **limits)
+    assert fourth(capped) < fourth(S.fit_scattered_panel(p, .05, **limits))
+    assert panelerror.triangle_peak(capped.face(), p, faces, capped.sample_uv, .00005)["upper"] <= .05
+
+    for invalid in (0., -1., np.nan, np.inf):
+        with np.testing.assert_raises_regex(ValueError, "ripple_wavelength"):
+            S.fit_scattered_panel(p, .05, ripple_wavelength=invalid)
+
+
 def test_scattered_panel_peak_cap_checks_every_sample():
     from loadpath import classa
 

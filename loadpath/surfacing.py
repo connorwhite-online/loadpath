@@ -47,6 +47,8 @@ does:
   Replaying projection steps after appending triangle witnesses was
   checked against fresh solves on six Carrera windows and on active
   sets with releases, ties and a changed worst sample.
+  Wavelength-weighted fourth derivatives checked on a mixed quartic,
+  a rippled crown and six Carrera panels through STEP readback.
   The extra trim energy for dense refits is checked on a polynomial
   graph and the disjoint Carrera trims. Reuse of uniform energy
   terms is checked against fresh products on mixed-size grids and
@@ -470,7 +472,8 @@ class _UniformEnergyTerms:
 _uniform_energy_term = _UniformEnergyTerms()
 
 
-def _energy(nu, nv, udeg, vdeg, up, vp, energy="bending", su=1.0, sv=1.0, *, dense=False, knots=(None, None)):
+def _energy(nu, nv, udeg, vdeg, up, vp, energy="bending", su=1.0, sv=1.0, *,
+            dense=False, knots=(None, None), fourth=0.):
     """The surface map's fairness energy as a quadratic form (sparse by default) in the
     poles (nu*nv square), integrated over the patch in real lengths (the u
     side `su` mm long, the v side `sv`):
@@ -483,6 +486,8 @@ def _energy(nu, nv, udeg, vdeg, up, vp, energy="bending", su=1.0, sv=1.0, *, den
       allow, so a sweep leaves a flat plateau with curvature growing from
       zero and reflections flow through without a bend.
     - (wb, wj): both, weighted (jerk in mm^2 against bending).
+    - On smooth quintics, fourth adds the squared norm of the fourth
+      derivatives with this weight in mm^2 relative to unit jerk.
     """
     from scipy import sparse
 
@@ -493,7 +498,7 @@ def _energy(nu, nv, udeg, vdeg, up, vp, energy="bending", su=1.0, sv=1.0, *, den
         U, V = _gram(nu, udeg, up, a, a, knots[0]), _gram(nv, vdeg, vp, b, b, knots[1])
         return np.kron(U.toarray(), V.toarray()) if dense else sparse.kron(U, V)
 
-    return _fairness_matrix(gram, nu * nv, energy, su, sv, packed=dense)
+    return _fairness_matrix(gram, nu * nv, energy, su, sv, packed=dense, fourth=fourth)
 
 
 def _energy_weights(energy):
@@ -501,10 +506,10 @@ def _energy_weights(energy):
     return wb, wj
 
 
-def _energy_terms(energy, su, sv):
+def _energy_terms(energy, su, sv, *, fourth=0.):
     from math import comb
     wb, wj = _energy_weights(energy)
-    for order, weight in ((2, wb), (3, wj)):
+    for order, weight in ((2, wb), (3, wj), (4, fourth)):
         if weight:
             for a in range(order, -1, -1):
                 b = order - a
@@ -512,10 +517,10 @@ def _energy_terms(energy, su, sv):
                 yield a, b, c
 
 
-def _fairness_matrix(gram, n, energy, su, sv, *, packed=False):
+def _fairness_matrix(gram, n, energy, su, sv, *, packed=False, fourth=0.):
     from scipy import sparse
     E = 0. if packed else sparse.csr_matrix((n, n))
-    for a, b, c in _energy_terms(energy, su, sv):
+    for a, b, c in _energy_terms(energy, su, sv, fourth=fourth):
         E = E + c * gram(a, b)
     return E if packed else E.tocsr()
 
@@ -3003,7 +3008,7 @@ def _trim_jerk(nu, nv, u, v, sx, sy, faces):
 
 
 def fit_scattered_panel(points, rms_tolerance, poles=(10, 10), *, max_deviation=None, peak_method="backoff",
-                        triangles=None, triangle_precision=None):
+                        triangles=None, triangle_precision=None, ripple_wavelength=None):
     """Quintic support surface for scattered samples of one shallow panel.
 
     Assume a single height over the principal plane, with equal confidence
@@ -3011,6 +3016,11 @@ def fit_scattered_panel(points, rms_tolerance, poles=(10, 10), *, max_deviation=
     RMS height error of at most `rms_tolerance` (same units as the points). Returns
     the untrimmed rectangle in the original frame. The budget applies at
     the samples, not to extrapolated corners or a folded sheet.
+    To suppress short ripples, set `ripple_wavelength` in the same units
+    as the points. This adds squared fourth derivatives, weighted so
+    the two energies contribute equally for a sinusoid of that wavelength.
+    Shorter waves cost more relative to jerk. Check the curvature comb
+    and vertex errors again, as both can change within the same budget.
     With `max_deviation`, 'backoff' reduces smoothing along the same
     path and needs a feasible least-squares endpoint when backing off.
     'project' constrains individual heights in the fairing metric and
@@ -3023,11 +3033,18 @@ def fit_scattered_panel(points, rms_tolerance, poles=(10, 10), *, max_deviation=
     """
     return _fit_scattered_panel(points, rms_tolerance, poles, max_deviation=max_deviation,
                                 peak_method=peak_method, triangles=triangles,
-                                triangle_precision=triangle_precision)
+                                triangle_precision=triangle_precision, ripple_wavelength=ripple_wavelength)
+
+
+def _scattered_energy(nu, nv, sx, sy, wavelength, *, dense=True):
+    # A plane wave of wave number k pays k^6 in jerk and k^8 in the
+    # fourth derivatives. The mixed terms make this independent of angle.
+    fourth = 0. if wavelength is None else (wavelength / (2 * np.pi))**2
+    return _energy(nu, nv, 5, 5, False, False, "jerk", sx, sy, dense=dense, fourth=fourth)
 
 
 def _fit_scattered_panel(points, rms_tolerance, poles, *, max_deviation, peak_method,
-                         triangles=None, triangle_precision=None, trim=None):
+                         triangles=None, triangle_precision=None, trim=None, ripple_wavelength=None):
     """Use trim only for the refit's objective and triangles only for peak constraints."""
     from scipy.linalg import eigh
     from scipy.optimize import brentq
@@ -3038,6 +3055,10 @@ def _fit_scattered_panel(points, rms_tolerance, poles, *, max_deviation, peak_me
         raise ValueError("fit_scattered_panel needs at least six finite 3D points")
     if peak_method not in ("backoff", "project"):
         raise ValueError("peak_method must be 'backoff' or 'project'")
+    if ripple_wavelength is not None:
+        ripple_wavelength = float(ripple_wavelength)
+        if not np.isfinite(ripple_wavelength) or ripple_wavelength <= 0:
+            raise ValueError("ripple_wavelength must be positive and finite")
     _check_peak(max_deviation)
     if triangles is not None or triangle_precision is not None:
         from . import panelerror
@@ -3064,7 +3085,7 @@ def _fit_scattered_panel(points, rms_tolerance, poles, *, max_deviation, peak_me
         Bu, Bv = basis(nu, 5, False, u), basis(nv, 5, False, v)
         R = _panel_rows(Bu, Bv)
         A = R.T @ R
-        E = _energy(nu, nv, 5, 5, False, False, "jerk", sx, sy, dense=True)
+        E = _scattered_energy(nu, nv, sx, sy, ripple_wavelength)
     elif 4 * n <= rows:
         # Many samples on a small net: the four square forms (A, E,
         # A+E, modes) fit together, but the design matrix does not.
@@ -3079,11 +3100,11 @@ def _fit_scattered_panel(points, rms_tolerance, poles, *, max_deviation, peak_me
             rhs += block.T @ z[sl]
             del block
         R = None
-        E = _energy(nu, nv, 5, 5, False, False, "jerk", sx, sy, dense=True)
+        E = _scattered_energy(nu, nv, sx, sy, ripple_wavelength)
     else:
         R = _rowbasis(nu, nv, 5, u, v)
         A = (R.T @ R).toarray()
-        E = _energy(nu, nv, 5, 5, False, False, "jerk", sx, sy).toarray()
+        E = _scattered_energy(nu, nv, sx, sy, ripple_wavelength, dense=False).toarray()
     if trim is not None:
         # Count the visible part once more. Keep the full rectangle
         # term so unsampled corners still have a well-defined solution.
@@ -3202,6 +3223,8 @@ def _fit_scattered_panel(points, rms_tolerance, poles, *, max_deviation, peak_me
     d = np.abs(evaluate(heights) - z)
     s.fit = {"maxDeviation": float(d.max()), "meanDeviation": float(d.mean()),
              "rmsDeviation": float(np.sqrt(np.mean(d**2))), "rmsTolerance": float(rms_tolerance), "poles": [nu, nv]}
+    if ripple_wavelength is not None:
+        s.fit["rippleWavelength"] = ripple_wavelength
     if max_deviation is not None and peak_method == "project":
         s.fit["peakMethod"] = peak_method
     return _record_peak(s, max_deviation)
@@ -3213,7 +3236,7 @@ def scattered_refinements(points, base):
     Supply the original points in the original order. A single reweighted
     solve adds a squared residual weight to each observation (one IRLS
     step toward a fourth-power loss), with unit extra weight at the RMS.
-    Halve the original jerk penalty to allow a closer fit. Try the whole
+    Halve the original fairing penalty to allow a closer fit. Try the whole
     move, then halve it back towards the original until the improvement
     is lost to roundoff. No candidate may increase the actual vertex RMS.
     Recheck the full triangle constraint if the base supplied one.
@@ -3250,7 +3273,7 @@ def scattered_refinements(points, base):
             V = basis(nv, 5, False, uv[sl, 1])
             yield sl, _panel_rows(U, V)
 
-    A = (penalty / 2) * _energy(nu, nv, 5, 5, False, False, "jerk", sx, sy, dense=True)
+    A = (penalty / 2) * _scattered_energy(nu, nv, sx, sy, base.fit.get("rippleWavelength"))
     b = np.zeros(n)
     residual = np.empty_like(z)
     for sl, R in rows():
