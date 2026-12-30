@@ -1639,10 +1639,13 @@ class _MeshPeak(_HeightPeak):
         def heights(h):
             return np.concatenate((evaluate(h), extra @ h))
 
+        # Each retry appends one constraint with the same free net and
+        # fit metric. A new smoothing weight starts a separate path.
+        path = []
         for _ in range(h0.size):
             extra = np.asarray(self.rows).reshape(-1, h0.size)
             values = np.concatenate((self.z, self.values))
-            h, _ = _project_heights(h0, values, self.target, heights, sample, modes)
+            h, _ = _project_heights(h0, values, self.target, heights, sample, modes, path=path)
             if not self.add_violation(h):
                 return h, np.sqrt(np.mean((evaluate(h) - self.z)**2))
         raise ValueError("could not project the peak over the panel triangles")

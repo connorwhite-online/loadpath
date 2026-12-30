@@ -689,6 +689,59 @@ def test_scattered_projection_drops_two_contacts_before_expanding_the_orthogonal
     np.testing.assert_allclose(rms, np.sqrt(np.mean((expected - z)**2)), rtol=0, atol=1e-14)
 
 
+def test_scattered_projection_rechecks_appended_contacts_and_discards_a_divergent_path():
+    from unittest.mock import patch
+
+    eye = np.eye(6)
+    z = np.array([5., 4., 3., 2., 4., -6.])
+    path = []
+
+    def check(n, expected):
+        rows = []
+
+        def sample(i):
+            rows.append(i)
+            return eye[i]
+
+        args = np.zeros(6), z[:n], 1., lambda p: p[:n]
+        h, rms = S._project_heights(*args, sample, eye, path=path)
+        fresh, error = S._project_heights(*args, eye.__getitem__, eye)
+        np.testing.assert_array_equal(h, fresh)
+        assert rms == error and rows == expected
+
+    check(4, [0, 1, 2, 3])
+    # The new site ties the second. Keep its predecessor, then change
+    # course before the old third pivot. An opposite peak wins outright.
+    check(5, [4, 2, 3])
+    check(6, [5, 0, 1, 4, 2, 3])
+    path.clear()
+    with patch.object(S, "_BASIS_CACHE_MAX_ENTRY", 0):
+        check(4, [0, 1, 2, 3])
+        assert not path
+
+
+def test_scattered_projection_replays_a_release_but_recomputes_the_final_contact():
+    # Adding site 2 releases site 1 before 3 becomes binding. Keep the
+    # reduced active set, including its multipliers, for the second solve.
+    modes = np.eye(5)
+    modes[2] = [0., .5, .25, 0., 0.]
+    modes[3, 2] = .5
+    target = 1 - np.sqrt(np.finfo(float).eps)
+    z = np.array([1 + target, .5 + target, .375 + target, -target, .1 + target])
+    eye, free, path = np.eye(5), np.zeros(5), []
+    S._project_heights(free, z[:4], 1., lambda p: p[:4], eye.__getitem__, modes, path=path)
+    visited = []
+
+    def sample(i):
+        visited.append(i)
+        return eye[i]
+
+    h, rms = S._project_heights(free, z, 1., lambda p: p, sample, modes, path=path)
+    fresh, error = S._project_heights(free, z, 1., lambda p: p, eye.__getitem__, modes)
+    np.testing.assert_array_equal(h, fresh)
+    assert rms == error and visited == [3, 4]
+
+
 def test_scattered_projection_refreshes_the_last_qr_even_within_the_peak():
     from scipy.linalg import qr_insert
     from unittest.mock import patch

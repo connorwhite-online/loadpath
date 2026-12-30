@@ -44,6 +44,9 @@ does:
   multiplier releases and fresh QR on the joined Carrera panels.
   Deferring the orthogonal factor was checked against full QR on
   scattered samples, the joined windows and disjoint Carrera trims.
+  Replaying projection steps after appending triangle witnesses was
+  checked against fresh solves on six Carrera windows and on active
+  sets with releases, ties and a changed worst sample.
   The extra trim energy for dense refits is checked on a polynomial
   graph and the disjoint Carrera trims. Reuse of uniform energy
   terms is checked against fresh products on mixed-size grids and
@@ -2785,10 +2788,17 @@ def fit_panel(points, rms_tolerance, poles=(12, 12), *, degree=3, max_deviation=
     return _record_peak(s, max_deviation)
 
 
-def _project_heights(h0, z, peak, evaluate, row, modes):
+_ProjectionStep = namedtuple("_ProjectionStep", "key ids rows rhs weights factors h size")
+
+
+def _project_heights(h0, z, peak, evaluate, row, modes, *, path=None):
     """Constrain scalar heights in the fit metric. For h = h0 - modes @ d
     the excess penalised objective is proportional to d.T @ d. A signed
-    row per active sample gives an exact linear constraint on d."""
+    row per active sample gives an exact linear constraint on d.
+
+    A path belongs to one fixed h0, peak and modes. Only append samples
+    between calls. Keep the original sample order and recheck every trial.
+    """
     from scipy.linalg import qr_insert
     from scipy.linalg.lapack import dgeqrf, dgeqrf_lwork, dorgqr, dtrtrs
 
@@ -2817,24 +2827,52 @@ def _project_heights(h0, z, peak, evaluate, row, modes):
             raise ValueError("cannot resolve max_deviation multipliers")
         return candidate, y
 
-    def trial(q, y):
-        heights = h0 - modes @ (q @ y)
+    def worst_error(heights):
         errors = evaluate(heights) - z
-        return heights, errors, np.argmax(np.abs(errors))
+        return errors, np.argmax(np.abs(errors))
+
+    def remember():
+        # Cache a prefix only. Never keep a final answer. The QR factors
+        # and signed rows are read-only on subsequent insertions.
+        if step != len(path) or abs(err[i]) <= peak:
+            return
+        size = (path[-1].size if path else 0) + sum(a.nbytes for a in factors)
+        size += h.nbytes + n * (rows[-1].nbytes + rhs.itemsize + weights.itemsize)
+        if size <= _BASIS_CACHE_MAX_ENTRY:
+            path.append(_ProjectionStep(key, ids.copy(), rows.copy(), rhs[:n].copy(),
+                                        weights[:n].copy(), factors, h, size))
 
     # A site can leave the active set as a neighbour becomes binding.
     # Bound the number of pivots by the number of samples.
     i = np.argmax(np.abs(err))
-    for _ in range(len(z) + 1):
+    for step in range(len(z) + 1):
         if abs(err[i]) <= peak:
             return h, np.sqrt(np.mean(err**2))
         if i in ids or len(ids) == len(h0):
             break
         sign = np.sign(err[i])
+        value = sign * start[i] - target
+        if path is not None:
+            # Appending a row can change the rounding of the starting
+            # matrix product. Match the actual right hand side as well.
+            key = i, sign, value
+            if step < len(path):
+                saved = path[step]
+                if saved.key == key:
+                    errors, j = worst_error(saved.h)
+                    # Only predict a further violation. A final or
+                    # ambiguous trial still needs fresh QR.
+                    if abs(errors[j]) > peak and j not in saved.ids:
+                        ids, rows = saved.ids.copy(), saved.rows.copy()
+                        n = len(ids)
+                        rhs[:n], weights[:n] = saved.rhs, saved.weights
+                        factors, h, err, i = saved.factors, saved.h, errors, j
+                        continue
+                del path[step:]
         ids.append(i)
         rows.append(sign * (row(i) @ modes))
         n = len(ids)
-        rhs[n-1] = sign * start[i] - target
+        rhs[n-1] = value
         weights[n-1] = 0.
 
         # An added sample appends one column to the transposed system.
@@ -2846,11 +2884,16 @@ def _project_heights(h0, z, peak, evaluate, row, modes):
                 factors = qr_insert(*factors, rows[-1], n-1, which="col", rcond=margin)
                 candidate, y = multipliers(factors[1])
                 if candidate.min() >= 0:
-                    proposal, errors, j = trial(factors[0], y)
+                    proposal = h0 - modes @ (factors[0] @ y)
+                    errors, j = worst_error(proposal)
                     if abs(errors[j]) > peak and j not in ids:
                         weights[:n] = candidate
                         h, err, i = proposal, errors, j
+                        if path is not None:
+                            remember()
                         continue
+                    # An appended sample could change this rejection.
+                    path = None
             except (ValueError, np.linalg.LinAlgError):
                 pass
 
@@ -2877,8 +2920,11 @@ def _project_heights(h0, z, peak, evaluate, row, modes):
                 # Keep the row-major product order of NumPy's reduced QR.
                 q = np.ascontiguousarray(q)
                 factors = q, r
-                h, err, i = trial(q, y)
+                h = h0 - modes @ (q @ y)
+                err, i = worst_error(h)
                 weights[:n] = candidate
+                if path is not None:
+                    remember()
                 break
             # Only advance until the first active multiplier reaches zero.
             neg = np.flatnonzero(candidate < 0)
