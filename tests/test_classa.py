@@ -5487,6 +5487,28 @@ def _graph_mesh(f, n=120):
     return V, np.r_[np.c_[a, b, c], np.c_[a, c, d]], N
 
 
+def test_mesh_form_batches_keep_shared_vertex_weights():
+    from unittest.mock import patch
+
+    # An uneven fan shares the centre in different corners across
+    # batches. Include a collapsed triangle and an unused vertex.
+    t = np.arange(12) * np.pi / 6
+    V = np.vstack(([0., 0., 0.], np.c_[2*np.cos(t), np.sin(t), .3*np.cos(3*t)], [0., 0., 1.]))
+    F = np.array([np.roll([0, i+1, (i+1) % 12 + 1], i % 3) for i in range(12)] + [[1, 1, 2]])
+    lengths = np.linalg.norm(V[F] - np.roll(V[F], 1, axis=1), axis=2)
+    for N in (None, V + [.2, -.1, 1.]):
+        whole = C.MeshForm(V, F, N)
+        with patch.object(SU, "_probe_block_size", return_value=4), \
+                patch.object(np.linalg, "solve", wraps=np.linalg.solve) as solve:
+            mesh = C.MeshForm(V, F, N)
+        assert [len(call.args[0]) for call in solve.call_args_list] == [4, 4, 5]
+        assert mesh.resolution == np.median(lengths)
+        np.testing.assert_array_equal(mesh.tree.data, V[F].mean(axis=1))
+        np.testing.assert_array_equal(mesh.N, whole.N)
+        np.testing.assert_array_equal(mesh.S, whole.S)
+        np.testing.assert_array_equal(mesh.S[-1], np.zeros((3, 3)))
+
+
 def test_mesh_form_interpolates_at_the_closest_point_on_a_skew_edge():
     from unittest.mock import patch
     from loadpath import closestjit
@@ -6591,6 +6613,7 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_imported_spline_grid_uses_whole_trim_hulls, test_spline_grid_defers_a_wire_with_a_uv_gap,
          test_isolated_hits_on_a_diagonal_trim_are_not_a_comb,
          test_trimmed_rate_peak_and_energy_exclude_the_leading_corner,
+         test_mesh_form_batches_keep_shared_vertex_weights,
          test_mesh_form_interpolates_at_the_closest_point_on_a_skew_edge,
          test_trimmed_comb_callbacks_keep_the_full_tangent_grid, test_mesh_comb_samples_once_per_face_grid,
          test_ripple_crossings_and_visibility_limits, test_ripple_keeps_the_first_tied_half_wave,

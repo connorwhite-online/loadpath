@@ -329,6 +329,8 @@ Batching open stretches between trim gaps is checked against individual
 walks on split ripples, flat rests and the disjoint Carrera panels.
 Sharing a mesh projection across directions is checked against independent
 curvature and offset calls on notched patches and reopened Carrera cells.
+Blocked mesh shape operators are checked against whole-mesh solves
+on shared and collapsed triangles and the full Carrera assembly.
 Mesh curvature at a closest edge or vertex is checked on a skew triangle
 in cyclic orders and against projected points on the Carrera reference meshes.
 The streaming ripple scan is checked against known crossings and the
@@ -6841,6 +6843,8 @@ class MeshForm:
 
     def __init__(self, V, F, N=None):
         from scipy.spatial import cKDTree
+        from .surfacing import _probe_block_size, _probe_blocks
+
         V = np.asarray(V, float)
         F = np.asarray(F, np.int64)
         if N is None:
@@ -6848,40 +6852,71 @@ class MeshForm:
             N = np.zeros_like(V)
             for k in range(3):
                 np.add.at(N, F[:, k], fn)
-        N = np.asarray(N, float)
-        N = N / np.maximum(np.linalg.norm(N, axis=1, keepdims=True), 1e-300)
-        e = np.stack([V[F[:, 2]] - V[F[:, 1]], V[F[:, 0]] - V[F[:, 2]], V[F[:, 1]] - V[F[:, 0]]], 1)
-        dn = np.stack([N[F[:, 2]] - N[F[:, 1]], N[F[:, 0]] - N[F[:, 2]], N[F[:, 1]] - N[F[:, 0]]], 1)
+            del fn
+        N = _unit(np.asarray(N, float))
+
+        # Bound the six-row fit and its three normal equations, each
+        # with three coefficients and a right-hand side per triangle.
+        block = _probe_block_size((6 + 3) * (3 + 1) * V.itemsize)
+        weighted = np.empty((len(F), 7))
+        lengths = np.empty((len(F), 3))
+        centres = np.empty((len(F), 3))
+        for rows in _probe_blocks(len(F), block):
+            faces = F[rows]
+            weighted[rows], lengths[rows], centres[rows] = self._facet_data(V[faces], N[faces])
+
+        # A crest needs three vertices. Take the median over all
+        # three edges per triangle, including repeats across batches.
+        self.resolution = float(np.median(lengths, overwrite_input=True))
+        del lengths
+        # Keep corner-major summation order at shared vertices, even
+        # when their incident triangles fall in different batches.
+        total = np.zeros((len(V), 7))
+        for k in range(3):
+            np.add.at(total, F[:, k], weighted)
+        del weighted
+        total[:, :6] /= np.maximum(total[:, 6:], 1e-300)
+        self.S = np.take(total, [[0, 1, 2], [1, 3, 4], [2, 4, 5]], axis=1)
+        self.V, self.F, self.N = V, F, N
+        self.tree = cKDTree(centres)
+        self._grid = None
+
+    @staticmethod
+    def _facet_data(points, normals):
+        """Area-weighted shape operators, edge lengths and centroids for one batch."""
+        p, q, r = points.transpose(1, 0, 2)
+        e = np.stack([r - q, p - r, q - p], 1)
         fn = np.cross(e[:, 2], -e[:, 1])
-        fn /= np.maximum(np.linalg.norm(fn, axis=1, keepdims=True), 1e-300)
-        a = e[:, 2] / np.maximum(np.linalg.norm(e[:, 2], axis=1, keepdims=True), 1e-300)
+        twice_area = np.linalg.norm(fn, axis=1)
+        fn /= np.maximum(twice_area[:, None], 1e-300)
+        lengths = np.linalg.norm(e, axis=2)
+        a = e[:, 2] / np.maximum(lengths[:, 2, None], 1e-300)
         b = np.cross(fn, a)
+        # Release the solve workspace before expanding to world coordinates.
+        L, M, Nn = MeshForm._fit_shape_operator(e, normals, a, b)
+        # The ambient tensor is symmetric. Store xx, xy, xz, yy, yz, zz
+        # and their common area weight for a single scatter per corner.
+        i, j = np.triu_indices(3)
+        ai, aj, bi, bj = a[:, i], a[:, j], b[:, i], b[:, j]
+        S = (L[:, None] * (ai * aj) + M[:, None] * (ai * bj + aj * bi)
+             + Nn[:, None] * (bi * bj))
+        area = 0.5 * twice_area[:, None]
+        return np.column_stack((area * S, area)), lengths, points.mean(axis=1)
+
+    @staticmethod
+    def _fit_shape_operator(e, normals, a, b):
+        """Fit the three independent coefficients in the local tangent frame."""
+        u, v, w = normals.transpose(1, 0, 2)
+        dn = np.stack([w - v, u - w, v - u], 1)
         eu, ev = np.einsum("tkj,tj->tk", e, a), np.einsum("tkj,tj->tk", e, b)
         du, dv = np.einsum("tkj,tj->tk", dn, a), np.einsum("tkj,tj->tk", dn, b)
         # II = [[L, M], [M, N]] with II (eu, ev) = (du, dv) on all three edges: six rows, three unknowns
-        A = np.zeros((len(F), 6, 3))
+        A = np.zeros((len(e), 6, 3))
         A[:, :3, 0], A[:, :3, 1] = eu, ev
         A[:, 3:, 1], A[:, 3:, 2] = eu, ev
         y = np.concatenate([du, dv], 1)
         AtA = np.einsum("tki,tkj->tij", A, A) + 1e-12 * np.eye(3)
-        L, M, Nn = np.linalg.solve(AtA, np.einsum("tki,tk->ti", A, y)[..., None])[..., 0].T
-        # as a 3 x 3 tensor in space, averaged to the vertices by area and read back linearly over the
-        # triangle a point falls in: a comb of the form, not a staircase of its facets
-        ab = np.einsum("ti,tj->tij", a, b)
-        S3 = (L[:, None, None] * np.einsum("ti,tj->tij", a, a) + M[:, None, None] * (ab + ab.transpose(0, 2, 1))
-              + Nn[:, None, None] * np.einsum("ti,tj->tij", b, b))
-        area = 0.5 * np.linalg.norm(np.cross(e[:, 2], -e[:, 1]), axis=1)
-        Sv = np.zeros((len(V), 3, 3))
-        w = np.zeros(len(V))
-        for k in range(3):
-            np.add.at(Sv, F[:, k], area[:, None, None] * S3)
-            np.add.at(w, F[:, k], area)
-        self.S = Sv / np.maximum(w, 1e-300)[:, None, None]
-        self.V, self.F, self.N = V, F, N
-        self.tree = cKDTree(V[F].mean(axis=1))
-        # the shortest shape the mesh can carry: a crest needs three vertices, so a half-wave spans two edges
-        self.resolution = float(np.median(np.linalg.norm(e, axis=2)))
-        self._grid = None
+        return np.linalg.solve(AtA, np.einsum("tki,tk->ti", A, y)[..., None])[..., 0].T
 
     def __call__(self, points, tangents):
         """Normal curvature along the unit `tangents` at `points` (1/mm;

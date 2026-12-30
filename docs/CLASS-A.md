@@ -6813,6 +6813,44 @@ Against a smooth mesh of the original roof cell, both versions passed
 a 10 µm, five-cycle sine perturbation and flagged 100 µm after STEP
 readback at grids 72, 101 and 143.
 
+### Constructing the reference mesh in batches
+
+`MeshForm` fits curvature in batches by least squares, using six
+equations per triangle.
+It stores the six independent entries of the area-weighted symmetric
+tensor and the area. At shared vertices it still adds all first corners
+before all second and third corners to preserve rounding. The median
+edge length still includes duplicate edges and spans the entire mesh.
+The solve workspace is bounded. The per-face and vertex arrays still
+grow with mesh size.
+
+Against `54c618d3`, load the pinned GLB with
+`trimesh.load_scene(path, process=False, skip_materials=True).to_mesh()`.
+Time `MeshForm(V, F)` on all 652,660 triangles with vertex positions
+already scaled to mm and normals inferred. Also construct the four
+first-hit meshes above, keeping them all live. For the inspection
+row construct each mesh and immediately run the grid 72 reference
+check, including the first nearest-triangle lookup. The small mesh
+uses the first 32 × 32 roof sites and their 1,922 triangles.
+
+| Work | Pairs | Median wall ms | Peak traced MiB |
+|---|---:|---:|---:|
+| Full GLB mesh | 12 | 2378.3 → 2164.7 | 625.14 → 79.67 |
+| Four reference meshes | 16 | 367.1 → 389.5 | 38.03 → 14.34 |
+| Setup and inspection, 16 faces | 16 | 1094.0 → 1088.1 | 30.62 → 20.54 |
+| Small roof mesh | 32 | 5.8 → 5.5 | 1.83 → 1.79 |
+
+Use alternating warm pairs and separate allocation tracing as above.
+For the full mesh, paired wall time fell by 11.7% (95% interval
+6.0–18.5%, resampling adjacent opposite-order pairs together).
+All three smaller workloads used less peak memory. Their paired
+timing intervals included zero.
+Whole-process peak resident memory including imports and input
+arrays was 773 → 235 MiB (median of two fresh Linux processes per
+version). All vertex normals, shape tensors, triangle centroids and
+resolutions matched exactly, as did the 384 reopened face reports.
+The ordinary joined fit skips reference mesh construction.
+
 ### Curvature at the edge of a reference triangle
 
 The plane projection of a query can miss its triangle. Clipping the
