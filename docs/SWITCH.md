@@ -191,8 +191,7 @@ opening, bears the switch on the closed flap and holds a clearance per
 board part (below). On the exact skin the coarse tier gives 10 and 10 of
 14 in 6.9 cm^3 (1114 s), and the full tier 10 and 10 in 7.06 cm^3.
 Every `loadpath switch` report carries the read-back (`deliveredForceGf`,
-`deliveredInWindow`, `deliveredHold`). A shareable comparison sheet:
-https://claude.ai/artifact/DevY83gMUWnygXPb2Jkm5v.
+`deliveredInWindow`, `deliveredHold`).
 
 ## From the designer's handoff
 

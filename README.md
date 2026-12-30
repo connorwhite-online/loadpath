@@ -10,6 +10,7 @@ Describe the part. loadpath grows it from the loads, cuts its mounts and holes
 exactly, checks it with a fresh analysis, and hands back a printable file with
 a pass/fail report.
 
+<!-- hero: a 16:9 hero image goes here when it is ready -->
 <table>
 <tr>
 <td align="center" width="50%"><img src="docs/images/cases/robot-wrist-link-mjf-part.png" height="380"></td>
@@ -88,7 +89,7 @@ load-aware shapes, checked and ready to make.
 
 ## Examples
 
-Parts from the eval suite (15/15 pass on a fresh analysis of the delivered mesh). Blue arrows are loads, red is space to keep clear. Simulated results: every view, stress map and number is in [docs/GALLERY.md](docs/GALLERY.md).
+Parts from the eval suite, each re-analysed on the delivered mesh. Blue arrows are loads, red is space to keep clear. Simulated results: every view, stress map and number is in [docs/GALLERY.md](docs/GALLERY.md).
 
 <table>
 <tr>
@@ -115,6 +116,10 @@ Parts from the eval suite (15/15 pass on a fresh analysis of the delivered mesh)
 - [Vision and gaps](docs/VISION.md): where Class-A surfacing, editing and validation stand, and what is not done.
 - [How much to trust it](docs/VALIDATION.md): what each model has been checked against. Results are simulated.
 - [Study reference](loadpath/README.md): every study field and the report.
+
+## Contributing
+
+Bug reports and ideas are welcome as [issues](https://github.com/connorwhite-online/loadpath/issues). See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 

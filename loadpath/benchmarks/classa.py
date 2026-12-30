@@ -34,8 +34,8 @@ from .. import surfacequality as Q
 from .. import surfacing as S
 
 DEFAULT_STEPS = [
-    "/mnt/project-files/surface/faster/pebble-new.step",
-    "/mnt/project-files/surface/inplace/arm-link-inplace.step",
+    "(working files, not in this repo)",
+    "(working files, not in this repo)",
 ]
 
 

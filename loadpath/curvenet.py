@@ -42,7 +42,7 @@ circle through the section across the cut.
 Checked against: a rounded box with known edges and a crisp crease
 (tests/test_curvenet.py), and the CarConcept body (cuts trace the arch
 flares in pairs, the sill, roof, hood and fascia edges; image
-/mnt/project-files/resurface/curvenet/car-fairness-cuts.png).
+(working files, not in this repo)).
 
 Assumed: the planes are the principal axes of the mesh (a car's or
 product's body axes), one every `spacing` (default the part's size / 120,

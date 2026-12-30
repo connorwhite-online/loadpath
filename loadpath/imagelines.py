@@ -61,7 +61,7 @@ the form `resurface(mesh, lines=...)` takes ({"points", "kind", "radius",
 
 Checked against: a synthetic block with one crisp edge and one filleted edge
 (tests/test_imagelines.py) and the Tripo truck's four renders (see the
-report in /mnt/project-files/resurface/imagelines/).
+report in (working files, not in this repo)).
 """
 from __future__ import annotations
 

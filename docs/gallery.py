@@ -299,7 +299,7 @@ def write_docs(rows, evals):
     picks = [by_name[n] for n in README_PICKS if n in by_name] or cases[:2 * COLS]
     hx = [(n, cap) for n, cap, *_ in HEATX if exist("heatx", f"{n}.png")]
     readme = [START, "", "## Examples", "",
-              f"Parts from the eval suite ({passed}/{len(rows)} pass on a fresh analysis of the delivered mesh). "
+              f"Parts from the eval suite, each re-analysed on the delivered mesh. "
               f"Blue arrows are loads, red is space to keep clear. Simulated results: every view, stress map "
               f"and number is in [docs/GALLERY.md](docs/GALLERY.md).", "",
               _grid([(img("cases", f"{r['case']}.png"),

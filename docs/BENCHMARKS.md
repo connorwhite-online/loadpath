@@ -710,7 +710,7 @@ vertices beside a crease moved onto the crease. Numba, about a second,
 bit-for-bit repeatable, and it needs nothing beyond loadpath's own
 dependencies, so a plain `pip install loadpath` gets the tet confirm.
 
-Delivered eval parts (old STLs, /mnt/project-files/evals/full-crosscheck),
+Delivered eval parts (old STLs, (working files, not in this repo)),
 same element size, 4 cloud cores. "Converged" is stuffing at 0.6x the
 edge (4-5x the tets), within about 1% of the next refinement.
 

@@ -6,3 +6,4 @@ dist/
 evals-out/
 loadpath-out/
 .venv/
+*.whl

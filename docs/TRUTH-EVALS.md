@@ -28,7 +28,7 @@ sha256 differs (a moved upstream file is a new answer key; re-pin on purpose wit
 licence allows public use are in the manifest by name (`publicOk`). Pending, not fetched: Framework Laptop 16
 (CC-BY-4.0, two zips, format unopened) and OpenArm (CERN-OHL-S, Google Drive). Stealthburner is downloadable but
 has no case until its fan duct is split from the 1.4M-triangle assembly. Licences ruled out and why:
-`/mnt/project-files/eval-sourcing/SHORTLIST.md`.
+(working files, not in this repo).
 
 ## What a surfacing case does
 
@@ -56,7 +56,7 @@ This gives a real generator's error against a perfect key.
    three-quarter) from the STEP with any renderer; flat grey shading is enough, same framing, white background.
 2. Upload the views to Tripo or Vizcom, download the mesh (GLB or OBJ). Keep the generator's name, version and
    date.
-3. Put the mesh and the 4 views in `/mnt/project-files/resurface/tripo/<source-id>/` (or any folder).
+3. Put the mesh and the 4 views in (working files, not in this repo)<source-id>/` (or any folder).
 4. Register the mesh onto the STEP in millimetres: the generator has no real scale or pose. Scale to the
    manifest's `realSizeMm`, then ICP (`trimesh.registration.mesh_other`) and save the registered mesh.
 5. Add a case with `"source": "<id>", "kinds": ["surfacing"], "noisy": "<registered mesh path>", "generator":
@@ -176,7 +176,7 @@ table: weighing neighbours that lean to one normal by their width (top shell wor
 
 `loadpath surface-check` counts, first version, now and the designer's own: wavy faces 85, 57, 8 (top shell), 35, 37, 0 (part 4), 49,
 39, 15 (cover); joins that miss in place 162, 134, 40; 29, 73, 13; 116, 98, 53. None has a class, the designer's included.
-Part 4's rise is its new flats, which meet more neighbours. Pictures: `/mnt/project-files/creased-shells/zebra/`, the refit in `refit2/` beside it.
+Part 4's rise is its new flats, which meet more neighbours. Pictures: (working files, not in this repo), the refit in `refit2/` beside it.
 
 The cover is measured against the solid its mesh encloses: the designer's own runs through itself along one slot.
 
@@ -193,7 +193,7 @@ verify took 70 s at 5.9k cells and the whole `--tier fast` run had not finished 
 performance target, not a pass/fail result, until a run is logged here.
 
 `voron-umbilical-mount-chain` (Voron Trident cable mount, 3.0 N from an assumed 0.15 kg bundle at 10 m/s^2 plus
-gravity): first recorded run 2026-12-22 (coarse tier, 4-core cloud box, log and row in `/mnt/project-files/truth-runs/`): PASS in 1424 s, safety factor 7.33 (goal 2.0), buckling 53, mass 1.26 g (-93.6% of the part), 2.4% volume fraction, min member 1.09 mm. The optimizer itself took 1.0 s of those 1424 s: about 215 s before the first optimize line, an `outcome` stage from 582 s to 1398 s, and a tet confirm 990-1329 s. A first attempt stopped at 15 min had no result because the stage log did not exist yet. The part is
+gravity): first recorded run 2026-12-22 (coarse tier, 4-core cloud box, log and row in (working files, not in this repo)): PASS in 1424 s, safety factor 7.33 (goal 2.0), buckling 53, mass 1.26 g (-93.6% of the part), 2.4% volume fraction, min member 1.09 mm. The optimizer itself took 1.0 s of those 1424 s: about 215 s before the first optimize line, an `outcome` stage from 582 s to 1398 s, and a tet confirm 990-1329 s. A first attempt stopped at 15 min had no result because the stage log did not exist yet. The part is
 22 x 37 x 77 mm. The first attempt failed at once because `cadimport` wrote a non-watertight keep for bolts a
 washer-diameter apart; fixed in the same commit (`test_washers_on_tangent_bolts_leave_a_closed_keep`). The Voron PSU mount
 (STL) and the Duck stand have no case: their loads (PSU mass, duck mass) are not stated in the repos, so a number
@@ -248,16 +248,16 @@ It closes and warns; that body is 0.4% under the volume OpenCascade reports for 
 
 ## Loaded-case first results (coarse tier, 4-core 16 GB cloud box, 2026-12-22)
 
-Cases with an `import` block; logs and rows in `/mnt/project-files/truth-runs/`. One case at a time: two at once ran the box out of memory and killed a worker.
+Cases with an `import` block; logs and rows in (working files, not in this repo). One case at a time: two at once ran the box out of memory and killed a worker.
 
 | case | load and source | result | s |
 |---|---|---|---|
 | voron-umbilical-mount-chain | 3.0 N, assumed 0.15 kg bundle at 10 m/s^2 + g | pass, SF 7.33, 1.26 g (-93.6%) | 1424 |
 | so101-rotation-pitch-stall | STS3215 stall 2.94 N.m as a moment about the lift joint axis (part Z, from the repo's URDF) on the lift servo's four screws (face-0-mount); held at the pan horn bolts (face-3-mount) | pass on the fixed import, SF 34 at 77.5 g (-9%); on the way SF 27-37 at 75% fill. The optimizer ran 0 s in the delivered row (it delivered the near-solid design space), so mass is NOT lean: not checked why. Pairing of the two faces is read from hole sizes, not an assembly STEP; the held/loaded swap was not run (one case at a time, 22 min). Needs LOADPATH_WORKERS=1 on the 16 GB box (default pool ran out of memory) | 1350 |
 
-Rotation/pitch near-solid delivery, read from the stage log (`/mnt/project-files/truth-runs/rotation-nearly-solid/`): the search's outcomes at 30% and 39% fill read SF 8 to 35 (about 25 to 35 g) and the constrained stage reached 8.07 g at SF 2.45, buckling 5.09, yet the delivered part is the 77.5 g block (iterations 0). Which candidate fails the pick (a process check, a tet confirmation, or the choice rule) is for the speed thread's search; the row now shows mass against the solid block so this cannot read as a clean pass.
+Rotation/pitch near-solid delivery, read from the stage log ((working files, not in this repo)): the search's outcomes at 30% and 39% fill read SF 8 to 35 (about 25 to 35 g) and the constrained stage reached 8.07 g at SF 2.45, buckling 5.09, yet the delivered part is the 77.5 g block (iterations 0). Which candidate fails the pick (a process check, a tet confirmation, or the choice rule) is for the speed thread's search; the row now shows mass against the solid block so this cannot read as a clean pass.
 | voron-uhp-mount-psu-weight | 2.30 N = half of 0.468 kg x g (UHP-200R-24 listing) at the far end | SF 0.0 was the runner's fault: the load patch (a 6 mm box at the far corner) holds ~1/3 of its volume as material, and the optimizer removed it at some fills. The patch is now a preserved region. Rerun: every outcome SF 6.1 to 10.6 (1.23 g at 18% fill, SF 6.11), no 0.0; the run still hits the 1800 s box limit before the method stage ends (speed thread's job) | 1800 |
 | so-arm-base-mount-stall | 109.5 N = stall torque over the 26.86 mm lever | no clean result: killed by out-of-memory at 2346 s; the search had settled near 7.9 g (20% fill) at SF 2.0 | 2346 |
-| so101-wrist-roll-pitch-stall | STS3215 stall 2.94 N.m both directions at the horn bolts, reacted by the servo body in its pocket as a push-only seat plus the servo screws held (servo body placed from the URDF poses) | goal set from the real bracket: drawn part (35.4 g, PLA) reads SF 1.308 under this model, so the goal is 1.30 (was 2.0; fixed before the run). One run, coarse tier, 1 worker: stopped at the 1750 s limit with no row. Search outcomes: 30% fill SF 0.50, 60% 0.76, 70% 0.91, full 1.31 (35.4 g, tet-confirmed margin 1.11); the constrained stage was not reached. So no lighter part was found: the drawn bracket sits at its own limit in this load model. Rerun 2026-12-25 (main 5c96a665): the servo seat now bears on its whole pocket wall (3,589 nodes, was 52 at the bosses); the solid reads 1.285 on the optimizer grid and about 1.22 on the tet mesh, under the 1.30 goal, and the optimized designs read about 0.26 at 30-70% at a 1.2 mm lip beside the pocket near (17, 12, 4.5). Trying the constrained method after a failed search (`LOADPATH_CONSTRAINED_ON_FAIL=1`) took 689 s to 9,293 s and found no passing part (best 12.3 g, SF 0.71). Kept as an honest failure: design space and goal unchanged. Log in `/mnt/project-files/truth-runs/wrist-pushonly/` | 1750 |
+| so101-wrist-roll-pitch-stall | STS3215 stall 2.94 N.m both directions at the horn bolts, reacted by the servo body in its pocket as a push-only seat plus the servo screws held (servo body placed from the URDF poses) | goal set from the real bracket: drawn part (35.4 g, PLA) reads SF 1.308 under this model, so the goal is 1.30 (was 2.0; fixed before the run). One run, coarse tier, 1 worker: stopped at the 1750 s limit with no row. Search outcomes: 30% fill SF 0.50, 60% 0.76, 70% 0.91, full 1.31 (35.4 g, tet-confirmed margin 1.11); the constrained stage was not reached. So no lighter part was found: the drawn bracket sits at its own limit in this load model. Rerun 2026-12-25 (main 5c96a665): the servo seat now bears on its whole pocket wall (3,589 nodes, was 52 at the bosses); the solid reads 1.285 on the optimizer grid and about 1.22 on the tet mesh, under the 1.30 goal, and the optimized designs read about 0.26 at 30-70% at a 1.2 mm lip beside the pocket near (17, 12, 4.5). Trying the constrained method after a failed search (`LOADPATH_CONSTRAINED_ON_FAIL=1`) took 689 s to 9,293 s and found no passing part (best 12.3 g, SF 0.71). Kept as an honest failure: design space and goal unchanged. Log in (working files, not in this repo) | 1750 |
 
 `tip` loads (voron-uhp, wrist roll/pitch) are placed by the runner: the load lands on the design-space vertex farthest from the support face and acts along the part's thinnest axis, F = T / lever.

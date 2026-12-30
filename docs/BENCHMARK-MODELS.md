@@ -105,7 +105,7 @@ Searched for more of this class (a designed shell plus real parts) and found onl
 
 ### Dream Recorder as an enclosure case (2026-12-22)
 
-Build it: `python -m loadpath.evals.truth.dream_recorder DIR`, then `loadpath enclosure DIR/brief-pi-cradle.json --quick --run` (module docstring lists every source and assumption). Files of the first run, six-view renders and briefs: `/mnt/project-files/enclosure-dream-recorder/`.
+Build it: `python -m loadpath.evals.truth.dream_recorder DIR`, then `loadpath enclosure DIR/brief-pi-cradle.json --quick --run` (module docstring lists every source and assumption). Files of the first run, six-view renders and briefs: (working files, not in this repo).
 
 - **Assembly:** the front shell mirrored onto the back's rim (z = 0), 229 x 97 x 66 mm. Front cavity 209 x 74 mm holds Waveshare's 208 x 69.8 mm display; the back's own cavity mouth is 165.8 x 73 mm.
 - **Exterior:** the two shells' outer skin sealed at 0.6 mm (genus 0, closed). Against the original surfaces: median 0.13 mm, p99 1.88 mm, max 2.87 mm, 4% of points over 1 mm; the deviation is the grille holes, the 6 mm slots and the seam gaps bridged over. Six views of original and exterior match in form. The published back and front STLs show dark patches in the render (bad normals or crossing facets, though both read watertight).

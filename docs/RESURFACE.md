@@ -1647,7 +1647,7 @@ polyline; segments that follow each other along a region's side fitted as one cu
 sides share it; opposite sides may hold different segment counts). A side may only run straight through its
 T-points: one that turns there by more than the crease angle (10 degrees) is no one G1 curve, and the region
 is left out. On the 2026-12-14 networks that is most of each body (turn over 10 mm chords; per-region lists
-`/mnt/project-files/resurface/curvenet/side-turns-*.json`):
+(working files, not in this repo)):
 
 | network | regions | regions with a side turning > 10 / > 45 degrees | share of their area | laid | s |
 |---|---|---|---|---|---|
@@ -1696,7 +1696,7 @@ cuts that repeat on 4 neighbouring planes are a line, and each line is faired th
 | Tripo truck body (0.17 mm = 2.58 sigma) | 302 | 156 (156) | 33 |
 | Porsche Mission X skin (0.025 mm) | 354 | 194 (194) | 33 |
 
-Pictures: /mnt/project-files/resurface/curvenet/. On the car the lines are the arch flares (in pairs, one at
+Pictures: (working files, not in this repo) On the car the lines are the arch flares (in pairs, one at
 each edge of the flare's round), sill, roof and hood edges and fascia edges; on the truck also the belt line,
 window frames and the spare wheel.
 
@@ -1710,7 +1710,7 @@ patch layout, so each face is skinned between faired curves.
 on along its tangent for at most the line's own length, dangling ends pruned, regions with several boundary
 loops cut between them) and `linenet.to_json` gives four corners per region (the sharpest-turning
 junctions; the rest stay T-junctions on the sides): car 97 regions, truck 79, Porsche 107, ~15 s
-(/mnt/project-files/resurface/curvenet/network-*.json). Fitting each closed region of the car as one
+((working files, not in this repo)). Fitting each closed region of the car as one
 band-faired height field: median ~10 extrema at a 0.4 mm band, ~5 at 1 mm (18-26 on the layout faces):
 better, not a pass. The fits sit on the band over most of their samples, so the sealed skin's lumps,
 not the lines, now set the count; the strips between paired lines (the rounds) are their own thin regions.
@@ -1749,7 +1749,7 @@ position (`exterior.load_mesh`), so a glTF's or an OBJ's UV and normal splits ar
 ## Not there yet
 
 - Alias-editable Class A (a few hundred untrimmed patches on the character lines, G2, accuracy gate) is tracked in [issue #64](https://github.com/connorwhite-online/loadpath/issues/64).
-- REAL MESHES (2026-12-12, /mnt/project-files/resurface/real/, seven free artist meshes wrapped to one skin): the
+- REAL MESHES (2026-12-12, (working files, not in this repo), seven free artist meshes wrapped to one skin): the
   one genus-0 mesh, a water bottle, gives a valid 30-face solid but 2.4 mm RMS (8.9 max) off its mesh in 99 s: the
   box cage search stops at 52 quads when the next loop's fit folds on the waist and cap steps, with the form
   error still 1.9 mm against a 0.1 mm tolerance. The other six are not genus 0 after the wrap (open cabins,

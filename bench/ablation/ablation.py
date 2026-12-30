@@ -27,7 +27,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
-PY = "/home/user/lpenv/bin/python"
+PY = os.environ.get("ABLATION_PYTHON", sys.executable)
 
 KEEP_B = {"AGENTS.md", "CLAUDE.md", "README.md", "docs/agents.md", "loadpath/SKILL.md", "loadpath/README.md",
           "skills/loadpath/SKILL.md"}

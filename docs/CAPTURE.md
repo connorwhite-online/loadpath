@@ -64,7 +64,7 @@ for the datasheet's rating (`retention`).
 
 ## Touch-Mic
 
-The rebuilt Touch-Mic body (`/mnt/project-files/capture/touch-mic/`):
+The rebuilt Touch-Mic body ((working files, not in this repo)):
 
 - **As built**, the board slides forward into the port. The body cannot stand
   behind the socket, so the push-in can only be held by a block on the flap

@@ -1,7 +1,8 @@
 """Runs the independent solver over the shelf-bracket results of both arms, one
 requirement change at a time, and collects its safety factors."""
 import json, subprocess, sys
-R="/mnt/project-files/survive/runs"
+import os
+R=os.environ.get("SURVIVE_RUNS","runs")
 PLA=dict(E=2300,nu=0.36,strength=51); AL=dict(E=68900,nu=0.33,strength=276)
 base=dict(fac=0.015,screws=[[20,0,2.25],[100,0,2.25]],bore_len=8.5,load_box=[[0,115,-8],[150,120,8]],force=[0,-78.48,0],**PLA)
 spec={"baseline":base,

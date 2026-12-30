@@ -1344,7 +1344,7 @@ editing graph stays unchanged.
 
 `python -m loadpath.benchmarks.classa [--out DIR] [step ...]` (about 40 s)
 writes `classa-benchmark.json`; the pictures are in
-`/mnt/project-files/surface/class-a/checks/`. Measured on a shared 4-core
+(working files, not in this repo). Measured on a shared 4-core
 machine, so seconds are indicative.
 
 ### Speed and agreement, 12 samples per edge
