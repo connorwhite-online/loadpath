@@ -48,6 +48,8 @@ catch a phantom ridge or a lump before anyone looks:
   bands along a fixed reflection field, checked on a tilted crease
   and against direct shading on the same six windows. Checked cached
   scan phase indices on both sides of every stripe byte transition.
+  Checked packed sweep phases against direct shading around every
+  byte boundary and on the six reopened Carrera windows.
   Compared compiled scan sweeps with direct shading on a rational
   saddle and six reopened Carrera networks, including interpolated rays.
   Checked cropped scans against full frames on a rational saddle
@@ -1380,30 +1382,34 @@ def zebra_scan_frames(surface, width, height, angles, stripes=14, *, phase=0., s
 
 
 def zebra_scan_sweep(surface, width, height, angle, frames, stripes=14, *, supersample=1,
-                     sample_pattern="grid", crop=None, interpolate_rays=False, camera=None):
+                     sample_pattern="grid", crop=None, interpolate_rays=False, camera=None,
+                     compact=False):
     """Slide the stripes one period at a fixed scan angle in degrees.
 
     Yield independent grayscale zebra_scan images at phases 2πi/frames,
-    starting at zero and omitting the duplicate endpoint. Keep one phase
-    per subpixel so a stripe edge can cross a feature hidden inside a band
-    without recomputing the reflection or changing the light direction.
-    Repeated frames can also cache a uint16 index per sample.
+    starting at zero and omitting the duplicate endpoint. Project each
+    subpixel once. Repeated frames can cache a uint16 index per sample.
+    Set compact=True to trade extra lookup work for a smaller cache.
+    On large scans, eligible strips retain exact phases only for samples
+    near a grayscale threshold at one or more requested offsets.
     Long sweeps can compile the same lookup as RGB views on first use.
     Short sweeps reuse it only when warm.
     Camera, crop and ray interpolation match zebra_scan. Interpolation
-    reduces spline evaluations but still stores every subpixel phase.
+    reduces spline evaluations without changing the sampling grid.
     """
     _check_sweep_frames(frames)
     lights, blocks, shape, area = _scan_setup(surface, width, height, [angle], stripes,
                                               supersample, sample_pattern, crop, interpolate_rays, camera)
-    return _scan_sweep(blocks, next(lights), shape, area, frames, stripes)
+    return _scan_sweep(blocks, next(lights), shape, area, frames, stripes, compact)
 
 
-def _scan_sweep(blocks, light, shape, area, frames, stripes):
+def _scan_sweep(blocks, light, shape, area, frames, stripes, compact):
+    if not isinstance(compact, (bool, np.bool_)):
+        raise ValueError("compact must be a boolean")
     # Release each strip of rays after projection. Keep unrounded phases
     # for exact shading near byte transitions, before subpixel averaging.
     phases = ((cols, stripes * _stripe_angles(rays, light)) for cols, rays in blocks)
-    indexed = _scan_patterns(phases, index=frames > 1)
+    indexed = _scan_patterns(phases, index=frames > 1, frames=frames if compact else None)
     return _scan_period(indexed, shape, area, frames)
 
 
@@ -1479,15 +1485,17 @@ class ZebraGrid:
         lights = _scan_lights(angles, stripes)
         return _scan_images(lights, blocks, self._shape, self._area, stripes, phase)
 
-    def sweep(self, angle, frames, stripes=14, *, camera=None):
+    def sweep(self, angle, frames, stripes=14, *, camera=None, compact=False):
         """Slide stripes one period as in zebra_scan_sweep, reusing this grid's normals.
 
         As in images, measure angle in degrees from camera right toward up.
         Project each sample once, then shade one independent frame at a time.
+        compact=True reduces the sweep cache where possible, leaving the
+        stored grid normals intact.
         """
         _check_sweep_frames(frames)
         light = next(_scan_lights([angle], stripes))
-        return _scan_sweep(self._rays(camera), light, self._shape, self._area, frames, stripes)
+        return _scan_sweep(self._rays(camera), light, self._shape, self._area, frames, stripes, compact)
 
     def _rays(self, camera):
         from .raster import Camera
@@ -1572,17 +1580,49 @@ class ZebraScan:
         return _scan_period(indexed, self._shape, self._area, frames, stripes)
 
 
-def _scan_patterns(strips, stripes=None, *, index=True):
+def _scan_guard(frames):
+    # Bound setup even for arbitrarily long lazy sweeps. Stop when
+    # there are as many candidate crossings as bins in a full turn.
+    _, _, crossings = _stripe_intervals()
+    if int(frames) * len(crossings) >= _STRIPE_BINS:
+        return None
+    guard = np.zeros(_STRIPE_BINS, bool)
+    for shift, table in _stripe_period(_stripe_frame_table, frames):
+        # Undo the uint16 shift to mark the original source bins.
+        guard |= np.roll(table, -int(shift)) == 0
+    return guard
+
+
+def _scan_pack(source, bins, guard):
+    # Retain a direct offset into the exact phases for guarded samples.
+    # Other offsets are never read by any frame in this period.
+    positions = np.flatnonzero(guard.take(bins, mode="clip"))
+    dtype = np.min_scalar_type(positions.size)
+    if bins.size * dtype.itemsize + positions.size * source.itemsize >= source.nbytes:
+        return source
+    offsets = np.empty(bins.size, dtype)
+    offsets[positions] = np.arange(positions.size, dtype=dtype)
+    return offsets, source[positions]
+
+
+def _scan_patterns(strips, stripes=None, *, index=True, frames=None):
     patterns = []
+    guard = None
     size = samples = 0
     for cols, source in strips:
         bins = None
         if index and source.size >= _SCAN_MIN_SAMPLES:
             bins = _scan_bins(source if stripes is None else stripes * source)
-        patterns.append((cols, source, bins))
         if bins is not None:
             size = max(size, bins.size)
+            # Only a fixed sweep that has reached the frame-specific
+            # table size can discard phases. Keep earlier strips intact.
+            if frames is not None and samples < _STRIPE_BINS <= samples + bins.size:
+                guard = _scan_guard(frames)
+            if guard is not None:
+                source = _scan_pack(source, bins, guard)
             samples += bins.size
+        patterns.append((cols, source, bins))
     return patterns, size, samples
 
 
@@ -1630,8 +1670,8 @@ def _scan_frame_samples(indexed, phase, scratch, stripes):
 def _scan_period(indexed, shape, area, frames, stripes=None):
     _, size, samples = indexed
     scratch = _scan_scratch(size, samples * int(frames))
-    return (_scan_frame(indexed, shape, area, 2 * np.pi * i / frames, scratch, stripes)
-            for i in range(frames))
+    shade = partial(_scan_frame, indexed, shape, area, scratch=scratch, stripes=stripes)
+    return _stripe_period(shade, frames)
 
 
 def _check_zebra_sampling(supersample, sample_pattern):
@@ -2048,8 +2088,12 @@ def _scan_transitions(pattern, gray, uncertain, phase, stripes=None):
     # at their original phases before accumulating subpixel samples.
     if not uncertain.size:
         return gray
-    full = uncertain.size == pattern.size
-    source = pattern if full else pattern[uncertain]
+    full = uncertain.size == gray.size
+    if isinstance(pattern, tuple):
+        offsets, exact = pattern
+        source = exact[offsets[uncertain]]
+    else:
+        source = pattern if full else pattern[uncertain]
     values = _scan_values(source, stripes, phase)
     if full:
         return _scan_direct(values)

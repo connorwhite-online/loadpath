@@ -1242,6 +1242,54 @@ def test_zebra_scan_sweep_indexes_each_strip_once():
         np.testing.assert_array_equal(frame, still)
 
 
+def test_zebra_scan_sweep_packs_only_possible_transitions():
+    # Seven fractional shifts, with both sides of every byte boundary
+    # mixed into a full revolution of unambiguous and guarded bins.
+    frames = np.int64(7)
+    phases = 2*np.pi*np.arange(frames)/frames
+    up = np.arcsin(np.arctanh((np.arange(41., 240.)-140)/100)/6)
+    edges = (np.r_[up, np.pi-up] - phases[:, None]).ravel()
+    source = np.r_[np.arange(Q._STRIPE_BINS)/Q._PHASE_SCALE, edges,
+                   np.nextafter(edges, -np.inf), np.nextafter(edges, np.inf)]
+    cols = slice(0, source.size)
+    indexed = Q._scan_patterns([(cols, source)], frames=frames)
+    (_, (offsets, exact), _), = indexed[0]
+    assert offsets.nbytes + exact.nbytes < source.nbytes
+    images = Q._scan_period(indexed, (1, source.size), 1, frames)
+    for phase, image in zip(phases, images, strict=True):
+        np.testing.assert_array_equal(image[0], Q._scan_direct(source + phase))
+
+    # Every phase is needed at the first frame. Packing would cost more.
+    dense = np.resize(np.r_[up, np.pi-up], source.size)
+    indexed = Q._scan_patterns([(cols, dense)], frames=frames)
+    assert indexed[0][0][1] is dense
+
+
+def test_zebra_scan_compact_sweeps_use_the_requested_period_only():
+    from unittest.mock import patch
+
+    u, v = np.mgrid[:2, :2]
+    panel = _Panel(np.stack((u, v, 2*u*v), axis=2), 1, 1)
+    args = panel, 129, 128
+    opts = dict(supersample=2, sample_pattern="rotated")
+    grid = Q.ZebraGrid(*args, **opts)
+    with patch.object(Q, "_scan_guard", wraps=Q._scan_guard) as guard:
+        expected = list(Q.zebra_scan_sweep(*args, 35., 5, 90.5, **opts))
+        guard.assert_not_called()
+        # Only the final offset takes this scan over the frame table size.
+        sweep = Q.zebra_scan_sweep(*args, 35., 5, 90.5, compact=True, **opts)
+        assert guard.call_count == 1
+        other = grid.sweep(35., 5, 90.5, compact=True)
+        assert guard.call_count == 2
+        for a, b, c in zip(expected, sweep, other, strict=True):
+            np.testing.assert_array_equal(a, b)
+            np.testing.assert_array_equal(a, c)
+    with np.testing.assert_raises_regex(ValueError, "compact"):
+        grid.sweep(35., 5, compact="False")
+    # A lazy sweep must not traverse an unbounded schedule at setup.
+    assert Q._scan_guard(np.int64(2**62)) is None
+
+
 def test_zebra_scan_sweep_shares_scratch_across_mixed_strips():
     from unittest.mock import patch
     from loadpath import surfacing

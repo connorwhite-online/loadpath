@@ -8506,6 +8506,21 @@ the original phase for exact shading near stripe transitions. To reproduce
 frame i (counting from zero), pass `phase=2*np.pi*i/36` in radians to
 `zebra_scan` or `zebra_scan_frames` with the same light and sampling.
 
+If memory limits the resolution of a sweep, pass `compact=True` to
+`zebra_scan_sweep` or `grid.sweep`. This adds work to find which samples
+might change gray level within their table bin at any requested phase.
+Only those samples need the original float64 phase on a packed strip.
+Packing starts at the strip that brings the scan to 65,536 indexed
+samples. Sweeps of 165 frames or more skip packing to bound setup work.
+Each strip keeps its original phases if packing would take as much space.
+Grid normals stay intact. Consume one frame at a time to avoid storing
+the output sequence.
+
+On the reopened Carrera windshield, a 24-frame sweep at 1920 × 1080
+retained 37.0 MiB of traced allocations with packing and 79.9 MiB by
+default. All 24 grayscale frames matched byte for byte at a 35° light
+angle, 90.5 stripes and four rotated samples per pixel.
+
 To follow a feature in a tilted view, keep the camera and light fixed
 while a stripe edge passes over it. With the grid and camera above, use
 `grid.sweep(35, 16, stripes=144, camera=camera)`. It projects the stored
