@@ -97,6 +97,30 @@ def test_edge_geometry_preserves_normal_orientation_speed_and_gap():
         assert x.tobytes() == y.tobytes()
 
 
+def test_edge_peak_sites_keep_first_ties_and_diagnostic_order():
+    # Ragged runs include singletons and ties between a regular sample
+    # and an appended probe. Marker coordinates need absolute indices.
+    offsets = np.array([0, 3, 4, 9])
+    edges = [(17,), (5,), (31,)]
+    for dtype in (np.float64, np.float32):
+        fields = {"G0": np.array([2, 3, 3, 4, 0, 0, 0, 0, 0], dtype=dtype),
+                  "G3": np.array([4, 3, 2, 1, 3, 7, 2, 7, 6], dtype=dtype)}
+        sites = C._edge_locations(offsets, edges, fields)
+        for key, values in fields.items():
+            expected = [a + np.argmax(values[a:b]) for a, b in zip(offsets, offsets[1:])]
+            np.testing.assert_array_equal(sites[key], expected)
+
+        with np.testing.assert_raises_regex(ValueError, "one G0 value per edge sample"):
+            C._edge_locations(offsets, edges, {"G0": fields["G0"][:-1]})
+
+        # Report the first bad metric even if a later metric failed on
+        # an earlier edge. A non-winning sample must still be checked.
+        fields["G0"][-1] = np.nan
+        fields["G3"][0] = np.inf
+        with np.testing.assert_raises_regex(ValueError, "Non-finite G0 at edge 31"):
+            C._edge_locations(offsets, edges, fields)
+
+
 def test_edge_frame_defers_overflow_to_numpy():
     from unittest.mock import patch
 
@@ -2486,6 +2510,27 @@ def test_stripe_kink_skips_only_wholly_hidden_blocks():
         search.assert_called_once()
 
 
+def test_stripe_visibility_roots_keep_each_side_and_its_principal_axes():
+    # A rank-one operator of eigenvalue 25 has |W gamma| = 25 |cos(psi - top)|.
+    # The two sides have distinct axes. At the last site neither side
+    # reaches the level, but their principal directions still exist.
+    a = np.tile([9., 12., 16.], (3, 1))
+    b = np.tile([16., -12., 9.], (3, 1))
+    visible = np.array([15., 25., 26.])
+    for dtype in (np.float64, np.float32):
+        directions = C._stripe_directions(a, b.astype(dtype), visible**2)
+        for start, axis in [(6, np.arctan2(4., 3.)), (10, np.arctan2(-3., 4.))]:
+            plus, minus, top, other = directions[start:start+4]
+            assert top.dtype == (a.dtype if start == 6 else dtype)
+            # One ulp at pi covers rounding the phase and adding a quarter turn.
+            tol = np.spacing(top.dtype.type(np.pi))
+            np.testing.assert_allclose(top, axis, atol=tol, rtol=0)
+            np.testing.assert_allclose(other, axis + np.pi / 2, atol=tol, rtol=0)
+            for root, sign in [(plus, 1), (minus, -1)]:
+                np.testing.assert_allclose(root, [axis + sign * np.arccos(15/25), axis, 0.],
+                                           atol=tol, rtol=0)
+
+
 def test_packed_stripe_products_keep_precision_and_limiting_direction():
     rng = np.random.default_rng(42)
     for dtype in (np.float64, np.float32, np.float16):
@@ -2811,6 +2856,31 @@ def test_oblique_trim_rejects_monotone_spans_before_building_a_grid():
     grid.assert_not_called()
 
 
+def test_shell_skips_only_enclosed_oblique_trims():
+    from unittest.mock import patch
+    from OCP.BRep import BRep_Builder
+    from OCP.Precision import Precision
+    from OCP.TopoDS import TopoDS_Compound
+
+    # The first cut spans [-1, 2] in X and Y and [-2, 4] in Z. Only
+    # the third panel extends it, at a stationary point off the rim.
+    outer = _graph(lambda x, y: 2*x, -1, 2, -1, 2)
+    outer.sample_uv = np.array([[0, 0], [1, 0], [1, .25], [.25, 1], [0, 1]])
+    frame = SU.trim_panel(outer, np.array([[0, 1, 2], [0, 2, 3], [0, 3, 4]]))
+    inner = _oblique_quintic(lambda u, v: u + v, 0.)
+    crown = _oblique_quintic(lambda u, v: 6 - (u-.3)**2 - (v-.4)**2, 0.)
+    builder, group = BRep_Builder(), TopoDS_Compound()
+    builder.MakeCompound(group)
+    for face in (frame, inner, crown):
+        builder.Add(group, face)
+    tol = Precision.Confusion_s()
+    expected = np.linalg.norm(np.array([3., 3., 8.]) + 2*tol)
+    with patch.object(C, "_rim_extrema", wraps=C._rim_extrema) as rim:
+        size = C.part_size(group)
+    assert abs(size - expected) < tol and size == C._Inspection(group).size
+    assert rim.call_count == 2
+
+
 def test_oblique_trim_keeps_a_stationary_knot_on_a_steep_graph():
     from OCP.Precision import Precision
 
@@ -3131,6 +3201,61 @@ def test_polynomial_crop_charges_trim_drift_in_spatial_units():
             assert abs(size - np.linalg.norm(np.array([1., .5, 0.]) + 2*tol)) < tol
         else:
             assert size is None
+
+
+def test_fallback_keeps_a_step_rim_past_the_support_in_the_stripe_scale():
+    import tempfile
+    from OCP.Precision import Precision
+    from loadpath import step
+
+    # A triangular panel extends past the last knot opposite its join
+    # with a parabola. Clipping the tip hides a one-stripe break.
+    height, h = 10000., 2.**-16
+    panel = _graph(lambda x, y: 0., 0., 100., 0., height)
+    panel.sample_uv = np.array([[0., 0.], [1., 0.], [0., 1+h]])
+    face = SU.trim_panel(panel, np.array([[0, 1, 2]]))
+    k = C.STRIPE_PITCH / np.hypot(100., 100. + height*(1+h/2))
+    side = _graph(lambda x, y: k*y**2/2, 0., 100., -100., 0.)
+    shell = _shell([side, face])
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, "tip.step")
+        SU.write_step(shell, path, full_precision=True)
+        reopened = step.read_step(path)
+    tol = Precision.Confusion_s()
+    expected = np.linalg.norm(np.array([100., 100. + height*(1+h), 5000*k]) + 2*tol)
+    for shape in (shell, reopened):
+        report = C.check(shape, target="A+", samples=12, grid=17, detail=True)
+        edge, = report["edges"]
+        assert abs(report["size"] - expected) < tol
+        assert report["size"] == C.part_size(shape)
+        assert abs(edge["G2"] - k) < 1e-12
+        assert abs(edge["stripeJump"] - k*expected/C.STRIPE_PITCH) < 1e-9
+        assert report["class"] == "none" and report["counts"]["fail"]["kink"] == 1
+
+
+def test_fallback_keeps_an_edge_peak_between_vertices_beside_a_resolved_trim():
+    from OCP.BRep import BRep_Builder
+    from OCP.Precision import Precision
+    from OCP.TopoDS import TopoDS_Compound
+
+    # On the slanted top edge Y = height*(1 + h*(1-u) + u*(1-u)/32).
+    # The 3D curve reaches its maximum at u = .5 - 16h.
+    height, h = 10000., 2.**-16
+    u, v = np.mgrid[0:1:4j, 0:1:4j]
+    y = height * (v + np.array([0., 1., 1., 0.])[:, None]/96)
+    panel = SU.Surface(np.stack((48*u, y, 24*(v-u)), -1))
+    panel.sample_uv = np.array([[0., 0.], [1., 0.], [1., 1.], [0., 1+h]])
+    face = SU.trim_panel(panel, np.array([[0, 1, 2], [0, 2, 3]]))
+    builder, group = BRep_Builder(), TopoDS_Compound()
+    builder.MakeCompound(group)
+    builder.Add(group, _oblique_quintic(lambda x, y: x+y, 0.))
+    builder.Add(group, face)
+    tol = Precision.Confusion_s()
+    r = .5 - 16*h
+    peak = height * (1 + h*(1-r) + r*(1-r)/32)
+    expected = np.linalg.norm(np.array([48., peak, 24*(2+h)]) + 2*tol)
+    for shape in (face, group):
+        assert abs(C.part_size(shape) - expected) < tol
 
 
 def test_polynomial_overhang_keeps_a_short_span_in_the_stripe_scale():
@@ -5907,6 +6032,7 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_skew_parameters_preserve_section_curvature_and_rate, test_comb_kink_is_the_angle_between_both_slopes,
          test_normal_sections_share_tangents_across_directions,
          test_edge_geometry_preserves_normal_orientation_speed_and_gap, test_edge_frame_defers_overflow_to_numpy,
+         test_edge_peak_sites_keep_first_ties_and_diagnostic_order,
          test_seam_sections_match_numpy_on_reversed_skew_and_singular_frames,
          test_edge_derivatives_keep_face_order_and_trim_limits,
          test_dense_section_projections_match_individual_directions,
@@ -5989,12 +6115,14 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_visibility_probe_needs_resolved_parameters, test_predicted_end_turn_cannot_fail_a_flat_peak,
          test_predicted_stripe_turn_needs_a_measured_angle, test_stripe_kink_closed_form_matches_a_sweep,
          test_stripe_kink_visibility_per_site, test_stripe_kink_skips_only_wholly_hidden_blocks,
+         test_stripe_visibility_roots_keep_each_side_and_its_principal_axes,
          test_packed_stripe_products_keep_precision_and_limiting_direction,
          test_discarded_corner_cannot_change_stripe_scale_on_a_mixed_shell,
          test_rim_bisection_keeps_both_orders_at_the_workspace_limit,
          test_oblique_trim_resolves_edge_and_interior_extrema, test_oblique_trim_keeps_a_peak_in_a_partly_cut_span,
          test_stationary_mask_keeps_tolerance_ties_in_both_directions,
          test_oblique_trim_rejects_monotone_spans_before_building_a_grid,
+         test_shell_skips_only_enclosed_oblique_trims,
          test_oblique_trim_keeps_a_stationary_knot_on_a_steep_graph, test_oblique_hole_excludes_the_stationary_point,
          test_oblique_trim_moves_a_stationary_point_across_a_slanted_edge,
          test_standalone_size_walks_each_oblique_wire_once, test_oblique_size_and_combs_share_the_wire_but_resample,
@@ -6047,6 +6175,8 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_short_knot_spans_set_the_stripe_scale_at_a_distant_join,
          test_polynomial_crop_sets_the_stripe_scale_from_the_retained_peak,
          test_polynomial_crop_charges_trim_drift_in_spatial_units,
+         test_fallback_keeps_a_step_rim_past_the_support_in_the_stripe_scale,
+         test_fallback_keeps_an_edge_peak_between_vertices_beside_a_resolved_trim,
          test_polynomial_overhang_keeps_a_short_span_in_the_stripe_scale,
          test_polynomial_overhang_checks_spatial_drift_even_at_full_uv_bounds,
          test_polynomial_overhang_accounts_for_growth_beyond_a_short_end_span,

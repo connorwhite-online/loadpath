@@ -389,6 +389,15 @@ def test_undercut_is_split_into_forced_by_keep_outs_and_grown():
     assert abs(a["undercutVolume"] - (a["undercutForced"] + a["undercutGrown"])) < 1e-6
 
 
+def test_an_outcome_never_tet_confirmed_says_so_not_failed():
+    """A passing outcome the search never confirmed (a lighter one was delivered) is reported as
+    not confirmed in its summary, not as a bare failure."""
+    from loadpath.study import Outcome
+
+    o = Outcome(0.3, None, {"notConfirmed": True, "mass": 1.0}, {}, {}, passes=False)
+    assert o.summary().get("notConfirmed") is True
+
+
 TESTS = [
     test_access_filter_gradient,
     test_machinable_access_tool_and_floors,
@@ -403,6 +412,7 @@ TESTS = [
     test_machining_report_reach_and_time,
     test_unmachinable_voids_filled_on_delivery,
     test_reach_reads_the_same_on_every_design_grid,
+    test_an_outcome_never_tet_confirmed_says_so_not_failed,
     test_undercut_is_split_into_forced_by_keep_outs_and_grown,
     test_profile_closure_makes_a_one_axis_milled_part_reachable_by_construction,
 ]

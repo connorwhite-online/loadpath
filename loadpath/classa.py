@@ -40,9 +40,11 @@ G_b - G_a = -(k_b - k_a) gamma_d d, and the kink is the angle between
 W_a gamma and W_b gamma. Over every gamma that angle is the arctangent of a
 ratio of two quadratic forms in gamma; its stationary points are the roots
 of one more quadratic form, so the worst kink is found by evaluating the
-angle at those two directions plus the axes (`stripe_kink`; a brute-force
-sweep agrees in the test). A stripe is only seen where the next one is
-within the part: the gradient |G| must reach one stripe pitch (2 pi / 16,
+angle there, at cross-product zeros, on visibility boundaries and
+along the principal axes. The four batched quadratics in `stripe_kink`
+were checked against separate solves and a dense angular sweep.
+A stripe is only seen where the next one is within the part: the
+gradient |G| must reach one stripe pitch (2 pi / 16,
 the pitch of surfacequality.zebra_image's sheets) over the part's size, so a
 direction whose gradient on either side is under that does not count
 (near-flat or one-directional curvature shows no stripe to kink). A stripe
@@ -112,6 +114,8 @@ on skew and singular charts and on reopened Carrera joins.
 The fused edge frame assumes XYZ rows and retains NumPy's order of
 products and sums. Checked on reversed and skew charts and Carrera
 stripe peaks after STEP readback.
+Edge maxima use the first tied site in probe order. Checked against
+per-edge NumPy reductions on uneven runs and reopened Carrera joins.
 While screening one unchanged face, its evaluator and UV outline are
 shared across densities. Its UV classifier and validated trim boxes
 are reused with fresh queries at every density. Checked against separate
@@ -1174,14 +1178,16 @@ def local(D, n, T):
 
 
 def _roots(a11, a12, a22, level=0.0):
-    """psi in [0, pi) with a11 cos^2 + a12 cos sin + a22 sin^2 = level (two roots; 0 where there is none)."""
-    Rr = 0.5 * np.sqrt((a11 - a22) ** 2 + a12 ** 2)
-    phi = np.arctan2(a12, a11 - a22)
+    """Two angles with a11 cos² + a12 cos sin + a22 sin² = level
+    (zero if absent) and the phase of the double-angle harmonic."""
+    delta = a11 - a22
+    Rr = 0.5 * np.sqrt(delta ** 2 + a12 ** 2)
+    phi = np.arctan2(a12, delta)
     with np.errstate(invalid="ignore", divide="ignore"):
         r = (level - 0.5 * (a11 + a22)) / np.where(Rr > 0, Rr, 1.0)
     ok = (Rr > 0) & (np.abs(r) <= 1.0 + 1e-12)
     ac = np.arccos(np.clip(r, -1, 1))
-    return [np.where(ok, 0.5 * (phi + sg * ac), 0.0) for sg in (1.0, -1.0)]
+    return np.where(ok, 0.5 * (phi + ac), 0.0), np.where(ok, 0.5 * (phi - ac), 0.0), phi
 
 
 def _stripe_product(A, B):
@@ -1222,16 +1228,30 @@ def _stripe_directions(WA, WB, vis2):
     a11 = c11*d12 - c12*d11
     a22 = c12*d22 - c22*d12
     a12 = (c11*d22 + c12*d12) - (c12*d12 + c22*d11)
-    cand = []
-    for psi in _roots(a11, a12, a22):
-        cand += [psi, psi + np.pi / 2]
-    cand += _roots(c11, 2.0*c12, c22)
-    for W in (WA, WB):
-        # |W gamma|^2 = gamma^T W^T W gamma.
+
+    # Solve the stationary, cross-zero and two visibility equations
+    # together. The phase of |W gamma|^2 also gives its principal axes.
+    def visibility(W):
         tt, td, _, dd = _stripe_product(W, W)
-        cand += _roots(tt, 2.0*td, dd, vis2)
-        top = 0.5 * np.arctan2(2.0*td, tt - dd)
-        cand += [top, top + np.pi / 2]
+        return tt, 2.0*td, dd
+
+    forms = [(a11, a12, a22), (c11, 2.0*c12, c22), visibility(WA), visibility(WB)]
+    if WA.dtype == WB.dtype == np.float64:
+        level = np.empty((len(forms), len(WA)))
+        level[:2] = 0.0
+        level[2:] = vis2
+        xx, xy, yy = map(np.asarray, zip(*forms))
+        roots = zip(*_roots(xx, xy, yy, level))
+    else:
+        # Stacking would promote lower precision visibility equations
+        # before evaluating their radii and phases.
+        roots = (_roots(*form, level) for form, level in zip(forms, (0., 0., vis2, vis2)))
+
+    (p, q, _), (cross1, cross2, _), left, right = roots
+    cand = [p, p + np.pi / 2, q, q + np.pi / 2, cross1, cross2]
+    for first, second, phase in (left, right):
+        top = 0.5 * phase
+        cand += [first, second, top, top + np.pi / 2]
     return cand
 
 
@@ -2706,7 +2726,30 @@ def _stationary_mask(nets, tol):
     return keep
 
 
-def _polygon_extrema(face, e, nets, lines, gap, tol):
+_ENCLOSED = object()
+
+
+def _enclosed_trim(face, e, nets, tol, reference, best):
+    """Can neither this trim nor its kernel fallback extend the shell box?"""
+    from OCP.Bnd import Bnd_Box
+    from OCP.BRepBndLib import BRepBndLib
+
+    # The drift test has already bounded any excursion off the support
+    # by tol. Compare in the same local frame as the shell reduction.
+    delta = e.origin - reference
+    if not (np.all(-nets.min(axis=(1, 2, 3)) - delta + tol < best[:3]) and
+            np.all(nets.max(axis=(1, 2, 3)) + delta + tol < best[3:])):
+        return False
+    # Subdivision could run out of workspace. Require the same outer
+    # box as booleans.box would use for such a face, ignoring any mesh.
+    box = Bnd_Box()
+    BRepBndLib.Add_s(face.face if isinstance(face, _CombFace) else face, box, False)
+    return (not box.IsVoid() and not box.IsOpen() and
+            np.all(reference - box.CornerMin().Coord() < best[:3]) and
+            np.all(box.CornerMax().Coord() - reference < best[3:]))
+
+
+def _polygon_extrema(face, e, nets, lines, gap, tol, *, shell=None):
     """A C1 panel reaches each extremum on the rim or at a stationary point."""
     from .surfacing import _BASIS_CACHE_MAX_ENTRY
 
@@ -2727,9 +2770,12 @@ def _polygon_extrema(face, e, nets, lines, gap, tol):
     clipped = np.clip(lines, 0., 1.)
     du, dv = gap + np.max(np.abs(lines - clipped), axis=(0, 1))
     drift = du * np.abs(U).max() + dv * np.abs(V).max()
+    budget = tol
     tol -= drift * (1 + 2*du/hu.min())**e.p * (1 + 2*dv/hv.min())**e.q
     if not tol > 0:
         return None
+    if shell is not None and _enclosed_trim(face, e, nets, budget, *shell):
+        return _ENCLOSED
 
     def peak(d):
         return np.abs(d).max(axis=(1, 2, 3))
@@ -3735,7 +3781,7 @@ def _polynomial_crop(face, e, bounds, rectangle, tol):
     return (inner, budget) if budget > 0 else None
 
 
-def _panel_extrema(face, tol, panel=None, extract=_bezier_spans, *, crop_box=None):
+def _panel_extrema(face, tol, panel=None, extract=_bezier_spans, *, crop_box=None, shell=None):
     """Attained maxima of -x, -y, -z, x, y, z on a retained spline face.
 
     A Bezier patch's corners give an attained lower bound on its maximum
@@ -3745,7 +3791,8 @@ def _panel_extrema(face, tol, panel=None, extract=_bezier_spans, *, crop_box=Non
     its own kernel box without discarding another face's resolved peak.
     With a kernel fallback (crop_box), also resolve polynomial crops
     and constrain unresolved rational ones. Use _DEFER_CROP to return
-    the latter's intervals for shell sizing.
+    the latter's intervals for shell sizing. With an existing shell
+    box, an oblique trim strictly inside it may return _ENCLOSED.
     """
     from OCP.BRep import BRep_Tool
     from OCP.BRepTools import BRepTools
@@ -3854,7 +3901,7 @@ def _panel_extrema(face, tol, panel=None, extract=_bezier_spans, *, crop_box=Non
     if cells is not None:
         nets = nets[:, cells]
     if lines is not None:
-        return _polygon_extrema(panel or face, e, nets, lines, gap, tol)
+        return _polygon_extrema(panel or face, e, nets, lines, gap, tol, shell=shell)
     return _polynomial_extrema(e, nets, tol, trimmed=cells is not None)
 
 
@@ -3954,6 +4001,43 @@ def _include_crops(crops, reference, best, tol, box):
     return best
 
 
+def _fallback_box(shape):
+    """Keep the reach of 3D spline trims when OCCT clips the face to its knots."""
+    from OCP.BRep import BRep_Tool
+    from OCP.BRepBndLib import BRepBndLib
+    from OCP.Bnd import Bnd_Box
+    from OCP.Geom import Geom_BSplineSurface
+    from OCP.Precision import Precision
+    from OCP.TopAbs import TopAbs_FACE, TopAbs_WIRE
+    from OCP.TopExp import TopExp_Explorer
+    from OCP.TopoDS import TopoDS
+    from .booleans import box
+
+    lo, hi = box(shape)
+    # STEP can refit the pcurve back to the support while retaining the
+    # longer 3D edge. Bound whole wires independently, since even an
+    # extremum between two vertices can change stripe visibility.
+    rim = Bnd_Box()
+    faces = TopExp_Explorer(shape, TopAbs_FACE)
+    while faces.More():
+        face = TopoDS.Face(faces.Current())
+        if isinstance(BRep_Tool.Surface_s(face), Geom_BSplineSurface):
+            wires = TopExp_Explorer(face, TopAbs_WIRE)
+            while wires.More():
+                BRepBndLib.AddOptimal_s(wires.Current(), rim, False, False)
+                wires.Next()
+        faces.Next()
+    if rim.IsVoid() or rim.IsOpen():
+        return lo, hi
+    low = np.minimum(lo, rim.CornerMin().Coord())
+    high = np.maximum(hi, rim.CornerMax().Coord())
+    # Preserve the face estimate across roundoff. The norm of the
+    # added widths bounds the change in diagonal, even in a shell.
+    if np.linalg.norm((lo-low) + (high-hi)) <= Precision.Confusion_s():
+        return lo, hi
+    return low, high
+
+
 def _panel_size(shape, panels=(), *, crop_box=None):
     """Bound spline panels and their neighbours, or defer to OCCT."""
     from OCP.Precision import Precision
@@ -4011,7 +4095,12 @@ def _panel_size(shape, panels=(), *, crop_box=None):
         # Topology indexes distinct faces, while the shape iterator
         # visits every use. Require the same placement and orientation.
         panel = panels[i] if i < len(panels) and panels[i].face.IsEqual(f) else None
-        local = _panel_extrema(TopoDS.Face(f), tol, panel, extract, crop_box=kernel)
+        # Until a cut is resolved, even an enclosed trim can decide
+        # whether unsupported neighbours defer the entire shape to OCCT.
+        shell = (reference, best) if trimmed else None
+        local = _panel_extrema(TopoDS.Face(f), tol, panel, extract, crop_box=kernel, shell=shell)
+        if local is _ENCLOSED:
+            continue
         if local is None or local is _KERNEL_RECTANGLE:
             unsupported |= local is None
             other.append(f)
@@ -4037,7 +4126,6 @@ def _panel_size(shape, panels=(), *, crop_box=None):
     # Keep resolved cuts and short-span peaks when a neighbour uses
     # the kernel box. Its bounds already include the confusion.
     if other:
-        from .booleans import box
         # Let box prune neighbours whose pole hulls cannot set a bound.
         group = other[0]
         if len(other) > 1:
@@ -4047,7 +4135,7 @@ def _panel_size(shape, panels=(), *, crop_box=None):
             builder.MakeCompound(group)
             for f in other:
                 builder.Add(group, f)
-        lo, hi = box(group)
+        lo, hi = _fallback_box(group)
         best = np.maximum(best, np.concatenate((reference-lo, hi-reference)) - tol)
     if crops:
         best = _include_crops(crops, reference, best, tol, crop_box)
@@ -4069,7 +4157,7 @@ def part_size(shape):
         return size
     # The pole hull of trimmed splines, or a triangulation cached by
     # rendering, should not set stripe visibility. Use the kernel box.
-    lo, hi = box(shape)
+    lo, hi = _fallback_box(shape)
     return float(np.linalg.norm(hi - lo))
 
 
@@ -4639,16 +4727,17 @@ def _visibility_probes(t, jumps, operators, speed, visible, *, degree=None, turn
         yield from _distance_probes(t, speed, i, fractions)
 
 
-def _stripe_rechecks(S, ev, params, jump, kink, points, operators, speed, visible):
+def _stripe_rechecks(S, ev, params, jump, kink, points, operators, speed, visible, locations):
     """Predict possible stripe limit crossings, never a grade."""
     from OCP.BRep import BRep_Tool
 
     for r, (_, edge, _, _, ids) in enumerate(S["edges"]):
         sites = slice(S["offsets"][r], S["offsets"][r+1])
         values, angles = jump[sites], kink[sites]
-        if len(values) < 2 or not values.max() <= 1:
+        peak_jump = jump[locations["stripeJump"][r]]
+        if len(values) < 2 or peak_jump > 1:
             continue
-        peak_angle = angles.max()
+        peak_angle = kink[locations["stripeKink"][r]]
         check_angle = 0 < peak_angle <= KINK_DEG
         if not check_angle and not values.any():
             continue
@@ -4697,11 +4786,14 @@ def _stripe_rechecks(S, ev, params, jump, kink, points, operators, speed, visibl
             if xyz is not None:
                 extra.extend(_interior_stripe_probes(ordered, turns, hi-lo, KINK_DEG, points=xyz))
             extra.extend(_end_turn_probes(ordered, turns, lo, hi))
-            ordered_ops = (W[sites][order] for W in operators)
-            extra.extend(_visibility_probes(ordered, jumps, ordered_ops, speed[sites][order], visible,
-                                            degree=p, turns=turns, span=hi-lo, points=xyz,
-                                            ends=(lo, hi)))
-        elif peak_angle == 0 and len(sides) == 2 and len(t) >= 3 and jumps.max() > _minimum_kink_jump():
+            # Every site borders a gap. If the largest jump cannot qualify
+            # either endpoint, no gap enters the visibility search.
+            if peak_jump > _minimum_kink_jump():
+                ordered_ops = (W[sites][order] for W in operators)
+                extra.extend(_visibility_probes(ordered, jumps, ordered_ops, speed[sites][order], visible,
+                                                degree=p, turns=turns, span=hi-lo, points=xyz,
+                                                ends=(lo, hi)))
+        elif peak_angle == 0 and len(sides) == 2 and len(t) >= 3 and peak_jump > _minimum_kink_jump():
             ordered_ops = (W[sites][order] for W in operators)
             extra.extend(_hidden_stripe_probes(ordered, ordered_ops, visible, hi-lo, xyz,
                                                speed[sites][order], degree=p, ends=(lo, hi)))
@@ -4756,6 +4848,50 @@ def _edge_frame(su, sv, bu, bv, pa, pb, duv, sgn):
     return nA, nB, T, speed, gap, sine, cosine
 
 
+@njit(cache=True)
+def _edge_peak_sites(offsets, fields):
+    """Validate in report order and locate each edge's first maximum."""
+    sites = np.empty((len(fields), len(offsets) - 1), np.intp)
+    for j, values in enumerate(fields):
+        for r in range(len(offsets) - 1):
+            start, stop = offsets[r], offsets[r + 1]
+            if start == stop:
+                raise ValueError("No samples on an edge")
+            peak, best = values[start], start
+            for i in range(start, stop):
+                if not np.isfinite(values[i]):
+                    return sites, j, r
+                if values[i] > peak:
+                    peak, best = values[i], i
+            sites[j, r] = best
+    return sites, -1, -1
+
+
+def _edge_locations(offsets, edges, fields):
+    # Packed face derivatives give homogeneous double arrays. Keep NumPy
+    # reductions without JIT or if e.g. an extended-precision size promotes
+    # just the jump and comb fields.
+    packed = hasattr(_edge_peak_sites, "py_func")
+    for name, values in fields.items():
+        if values.ndim != 1 or len(values) != offsets[-1]:
+            raise ValueError(f"Expected one {name} value per edge sample")
+        packed = packed and values.dtype == np.float64 and values.flags.c_contiguous
+    if packed:
+        sites, bad, edge = _edge_peak_sites(offsets, tuple(fields.values()))
+        if bad >= 0:
+            raise ValueError(f"Non-finite {tuple(fields)[bad]} at edge {edges[edge][0]}")
+        return dict(zip(fields, sites))
+
+    locations = {}
+    for name, values in fields.items():
+        invalid = np.flatnonzero(~np.isfinite(values))
+        if invalid.size:
+            edge = edges[np.searchsorted(offsets, invalid[0], side="right") - 1][0]
+            raise ValueError(f"Non-finite {name} at edge {edge}")
+        locations[name] = [a + np.argmax(values[a:b]) for a, b in zip(offsets, offsets[1:])]
+    return locations
+
+
 def _measure_edges(S, size, ev, kref=None, *, params=None):
     faces, edges = S["faces"], S["edges"]
     DA, DB = _derivs_for(S, ev, 0), _derivs_for(S, ev, 1)
@@ -4807,33 +4943,39 @@ def _measure_edges(S, size, ev, kref=None, *, params=None):
     scale = COMB_HEIGHT * size / kref
     combk = np.degrees(np.abs(np.arctan(scale * a["k3"]) - np.arctan(scale * b["k3"])))
     jump = g2 * size / STRIPE_PITCH
-    for metric, values in (("G0", g0), ("G1", g1), ("G2", g2), ("G2rel", g2rel), ("G2share", share),
-                           ("G3", g3), ("stripeKink", kink), ("stripeJump", jump), ("combKink", combk)):
-        invalid = np.flatnonzero(~np.isfinite(values))
-        if invalid.size:
-            edge = edges[np.searchsorted(S["offsets"], invalid[0], side="right") - 1][0]
-            raise ValueError(f"Non-finite {metric} at edge {edge}")
-    P = DA[(0, 0)]
-    rows = []
-    sm = S["samples"]
-    for r, (idx, e, fa, fb, ids) in enumerate(edges):
-        s = slice(S["offsets"][r], S["offsets"][r + 1])
-        pts = P[s][:sm]
-        nm = nA[s][:sm].mean(0)
-
-        def peak(values):
-            return np.round(P[s][np.argmax(values[s])], 2).tolist()
-
-        rows.append({"edge": idx, "faces": sorted(ids), "G0": float(g0[s].max()), "G1": float(g1[s].max()),
-                     "G2": float(g2[s].max()), "G2rel": float(g2rel[s].max()), "G2share": float(share[s].max()),
-                     "G3": float(g3[s].max()), "stripeOffset": float(2.0 * g1[s].max()),
-                     "stripeKink": float(kink[s].max()), "stripeJump": float(jump[s].max()), "combKink": float(combk[s].max()),
-                     "point": peak(g1), "centre": pts.mean(0).tolist(),
-                     "normal": (nm / max(np.linalg.norm(nm), 1e-30)).tolist(), "points": pts,
-                     "pointGap": peak(g0), "pointKink": peak(kink), "pointJump": peak(g2), "pointComb": peak(combk)})
+    fields = {"G0": g0, "G1": g1, "G2": g2, "G2rel": g2rel, "G2share": share, "G3": g3,
+              "stripeKink": kink, "stripeJump": jump, "combKink": combk}
+    locations = _edge_locations(S["offsets"], edges, fields)
+    P = DA[0, 0]
     retry = {}
     if params is not None:
-        retry = dict(_stripe_rechecks(S, ev, params, jump, kink, P, (WA, WB), speed, visible))
+        retry = dict(_stripe_rechecks(S, ev, params, jump, kink, P, (WA, WB), speed, visible, locations))
+
+    # Retries replace the entire row, including its original sites.
+    # The jump marker follows G2 even if scaling to stripe units ties.
+    rows = [None] * len(edges)
+    sm = S["samples"]
+    for r, (idx, _, _, _, ids) in enumerate(edges):
+        if r in retry:
+            continue
+        start = S["offsets"][r]
+        regular = slice(start, start + sm)
+        pts = P[regular]
+        nm = nA[regular].mean(0)
+
+        def peak(name):
+            return float(fields[name][locations[name][r]])
+
+        marks = [locations[k][r] for k in ("G1", "G0", "stripeKink", "G2", "combKink")]
+        point, gap, turn, change, comb = np.round(P[marks], 2).tolist()
+        angle = peak("G1")
+        rows[r] = {"edge": idx, "faces": sorted(ids), "G0": peak("G0"), "G1": angle,
+                   "G2": peak("G2"), "G2rel": peak("G2rel"), "G2share": peak("G2share"),
+                   "G3": peak("G3"), "stripeOffset": 2.0 * angle, "stripeKink": peak("stripeKink"),
+                   "stripeJump": peak("stripeJump"), "combKink": peak("combKink"),
+                   "point": point, "centre": pts.mean(0).tolist(),
+                   "normal": (nm / max(np.linalg.norm(nm), 1e-30)).tolist(), "points": pts,
+                   "pointGap": gap, "pointKink": turn, "pointJump": change, "pointComb": comb}
     return rows, {"faces": faces, "open": S["open"], "size": size, "evalFaces": len(ev), "kref": kref}, retry
 
 

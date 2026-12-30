@@ -1369,6 +1369,37 @@ at what OpenCascade does; it is 4x faster than the loop it replaced and does
 the work OpenCascade does not (about 0.6 s per thousand edges for the
 edge numbers, 1.3 s per thousand edges with the face combs and the grade).
 
+### Finding seam peaks during validation
+
+For each of the nine edge metrics, scan the contiguous sample runs in
+report order. Check every value for finiteness and record the absolute
+index of each run's first maximum. This preserves the first failing
+metric and edge, including for probes appended after the regular grid.
+Reuse the indices for marker locations and for deciding which visibility
+crossings to search. The jump marker still follows unscaled G2. Build
+the report for a rechecked edge only after its second pass.
+
+Against `f07a3059`, reopen the five joined polish windows and run
+`edge_metrics` at 12 and 36 samples per edge. For a denser network,
+divide each face of the four accepted windows into thirds in each
+parameter, sew at 1e-6 mm and reopen full-precision STEP. All 240
+joins retained A+ at both densities. All edge rows, markers and
+probe locations matched on the 1,068 edited pairs above.
+
+Replay validation, nine maxima and five marker indices on the captured
+arrays, including rechecks. Median wall time fell from 1.64 to 0.28 ms
+on the original windows (2,086 sites) and from 14.86 to 2.01 ms on
+the denser networks (14,460 sites). These are 48 alternating warm
+pairs on one logical CPU, with five replays per original measurement.
+The paired savings were 83.8% and 84.9% respectively.
+
+For whole edge inspections, 32 warm pairs gave inconclusive changes
+on both networks (95% intervals −15.8% to +8.2% and −13.2% to +6.0%,
+resampling adjacent opposite-order pairs together). With Numba already
+initialized, one first call to the peak routine took 642 ms with an
+empty compiler cache and 6.9 ms from disk in a fresh process. The new
+loop is most useful for repeated inspections.
+
 ### Evaluating stripe directions together
 
 For each seam site, `stripe_kink` tests 16 fixed directions and up to
@@ -1460,6 +1491,29 @@ edited pairs in both STEP representations. Median CPU savings on the
 warm pairs on one core after import, resampling adjacent pairs together).
 Mixed blocks still pay for the bound. Grading the six original networks
 was inconclusive at 48.82 → 49.05 ms. All 24 joins retained A+.
+
+### Solving four stripe equations together
+
+For each block of double-precision seam sites, solve the stationary
+angle equation, the zero cross product and the two visibility boundaries
+in one array operation. For a directional quadratic with coefficients
+`a, b, c` on `cos², cos sin, sin²`, the double-angle phase is
+`atan2(b, a−c)`. Half that phase gives the direction of maximum gradient
+for each visibility equation, even when its level has no crossing.
+Reuse it for both principal axes. Keep separate solves for other
+precisions so stacking cannot promote a radius near the cutoff.
+
+Against `cb3b51f4`, replay every `stripe_kink` call from the five
+reopened joined polish windows at the eight densities above, including
+rechecks. All 32,946 angles matched bit for bit. At 12 and 36 samples
+per edge together (12 calls, 2,086 sites), median wall time fell from
+9.98 to 8.06 ms. The median paired reduction was 18.7% (95% bootstrap
+interval 13.6–23.3%). At all eight densities it fell from 79.50 to
+69.27 ms, a paired reduction of 10.3% (6.0–15.5%). Both series used
+48 alternating warm pairs on one logical CPU with one BLAS thread,
+resampling adjacent opposite-order pairs together. These timings cover
+only the stripe search. All 60 inspection reports and all 45 zebra
+image checks matched. The wiper crop still failed the distance check.
 
 ### Single-direction seam sections
 
@@ -8178,6 +8232,24 @@ fine = scan.image(stripes=360, phase=0.25)
 frames = scan.sweep(36, stripes=360)
 ```
 
+If you already have a `ZebraGrid`, select a view and light on that grid
+to reuse its normals. The snapshot inherits the crop and subpixel
+pattern. It projects the normals once and keeps only the resulting
+angles, so you can release the grid or use it for another view.
+
+```python
+scan = surfacequality.ZebraScan.from_grid(grid, 35, camera=camera)
+broad = scan.image(stripes=90)
+fine = scan.image(stripes=360, phase=0.25)
+```
+
+On the six reopened Carrera panels with the 320 × 160 rotated grid
+and tilted camera above, snapshot setup took 12.5 ms from existing
+grids and 53.6 ms from the surfaces. Building grids first brought
+the total to 53.4 ms, so use the surface constructor for a single
+view from scratch. Times sum the per-panel medians of 12 interleaved
+trials on one logical CPU.
+
 The light angle is in degrees and the phase is in radians. Each still
 and frame is an independent grayscale image. The snapshot keeps one
 float64 angle per subpixel, about 1 MiB for this crop. Rebuild it after
@@ -8254,6 +8326,26 @@ The regular `"grid"` pattern uses two positions on each axis. Each ray
 is shaded separately before averaging the four grayscale bytes and
 rounding half up. A factor of k costs k² rays per pixel, including in
 the frame cache. The default still samples each pixel centre once.
+
+For narrow stripes, try `supersample=4, sample_pattern="hammersley"`.
+This places one ray in each cell of a 4 × 4 grid. Reversing the bits
+of the row and column indices changes the offsets within the cells
+while keeping one ray in each of the 16 fine rows and columns.
+Use powers of two for `supersample` and, in projected views, for
+`edge_supersample` if set. At factors 1 and 2 the pattern matches
+`"rotated"`.
+
+On the six reopened Carrera STEP windows, mean absolute error against
+a 32 × 32 regular grid fell from 0.353 to 0.220 gray levels at 16 rays
+and from 0.154 to 0.051 at 64 rays compared with `"rotated"`. Each of
+the 36 views improved at both factors. These 320 × 160 UV scans used
+direct normals, view direction (−0.4, 0, −1), 360 stripes, phase 0.25 rad
+and lights at 0°, 35°, 45°, 90°, 125° and 135°. Median time per
+six-light batch changed by less than 1% at each factor on one CPU.
+With wider bands the gain was smaller. In a top view with 90 stripes,
+16 rays and a 24 × 24 reference, 19 of 24 panel and light combinations
+improved. Check a suspected break at higher density or with a different
+pattern before attributing it to the surface.
 
 For a faster preview of narrow bands on a smooth patch, try
 `supersample=4, sample_pattern="rotated", interpolate_rays=True`.

@@ -68,6 +68,8 @@ catch a phantom ridge or a lump before anyone looks:
   `ZebraScan` keeps one light fixed while changing stripe density
   and phase. Checked cached angles against fresh scans of those six
   faces and a rational saddle, including interleaved sweeps.
+  Compared snapshots from `ZebraGrid` with direct scans on the same
+  faces, including tilted views and cropped, rotated sampling.
   Checked shared indices against direct shading of interleaved sweeps
   and stills on a rational saddle and the reopened Carrera windows.
   Compared repeated stills with fresh scans at arbitrary phases on
@@ -132,8 +134,11 @@ catch a phantom ridge or a lump before anyone looks:
   grid and rotated scan samples against high-resolution pixel averages
   on a rational saddle and those six windows. Checked scan shading
   against direct evaluation around every byte transition and on the
-  reopened panels with both subpixel layouts. Checked the stripe table
-  and its transition guards against direct shading at all 65,536 phases.
+  reopened panels with grid and rotated samples. Compared shifted
+  Hammersley samples with selected fine rays in UV and perspective
+  views and with dense grid averages on the six Carrera STEP windows.
+  Checked the stripe table and its transition guards against direct
+  shading at all 65,536 phases.
 """
 from __future__ import annotations
 
@@ -823,7 +828,7 @@ def zebra_surface(surface, camera, stripes=14, axis=None, n=(161, 161), backgrou
     in zebra_surfaces. Set boundary_factor to subdivide the perimeter
     for visibility. The optional phase shifts the pattern in radians.
     supersample sets the number of samples per pixel along each axis.
-    See zebra_surfaces for the optional rotated sample pattern and
+    See zebra_surfaces for rotated and Hammersley patterns and
     edge_supersample for denser silhouette sampling."""
     return zebra_surfaces([surface], camera, stripes, axis, n, background,
                           spline_normals=spline_normals, phase=phase, ray_steps=ray_steps,
@@ -1248,8 +1253,11 @@ def zebra_surfaces(surfaces, camera, stripes=14, axis=None, n=(161, 161), backgr
     background at silhouettes. This multiplies the ray count by k².
     The default sample_pattern="grid" uses subpixel centres. "rotated"
     spreads the same rays over k² distinct rows and columns for finer
-    coverage of nearly horizontal and vertical edges. Both patterns
-    sample the pixel centre at k=1.
+    coverage of nearly horizontal and vertical edges. "hammersley"
+    uses bit-reversed shifts on those rows and columns to reduce
+    aliasing of narrow bands. It requires powers of two for both k
+    and any edge_supersample. All patterns coincide at k=1. The two
+    shifted patterns also coincide at k=2.
 
     Set edge_supersample to an integer larger than k to replace pixels
     touching a surface/background transition with a denser square of
@@ -1282,8 +1290,9 @@ def zebra_scan(surface, width, height, angles, stripes=14, *, phase=0., supersam
 
     The default samples pixel centres. Set supersample=k to average k²
     shaded bytes per pixel, rounding half up. As in zebra_surfaces, use
-    sample_pattern="rotated" to spread these samples over k² distinct
-    rows and columns instead of the regular k × k grid.
+    sample_pattern="rotated" or "hammersley" to spread these samples
+    over k² distinct rows and columns. For narrow bands, try
+    "hammersley" at k=4 or 8. This layout requires a power of two.
     For a smooth preview with k > 2, interpolate_rays=True shades the
     same subpixel positions with directions interpolated from four
     spline evaluations per pixel. This can miss small features and
@@ -1448,6 +1457,8 @@ class ZebraGrid:
     up. There is no visibility test or foreshortening. For a projected
     view of overlapping patches, use zebra_surfaces. For a fixed batch
     of views without retaining the normals, use zebra_scan_views.
+    Once a view and strip angle are chosen, use ZebraScan.from_grid
+    to vary stripe density and phase without projecting the normals again.
     """
 
     def __init__(self, surface, width, height, *, supersample=1, sample_pattern="grid", crop=None):
@@ -1499,9 +1510,25 @@ class ZebraScan:
 
     def __init__(self, surface, width, height, angle, *, supersample=1, sample_pattern="grid",
                  crop=None, interpolate_rays=False, camera=None):
-        lights, blocks, self._shape, self._area = _scan_setup(
+        lights, blocks, shape, area = _scan_setup(
             surface, width, height, [angle], 1, supersample, sample_pattern, crop, interpolate_rays, camera)
-        light = next(lights)
+        self._set_scan(blocks, next(lights), shape, area)
+
+    @classmethod
+    def from_grid(cls, grid, angle, *, camera=None):
+        """Project an existing ZebraGrid once for repeated stills and sweeps.
+
+        Use the grid's crop and subpixel samples. As in ZebraGrid.images,
+        angle is in degrees from camera right toward up. The default is a
+        top view. The snapshot stores its angles independently of the grid.
+        """
+        light = next(_scan_lights([angle], 1))
+        scan = cls.__new__(cls)
+        scan._set_scan(grid._rays(camera), light, grid._shape, grid._area)
+        return scan
+
+    def _set_scan(self, blocks, light, shape, area):
+        self._shape, self._area = shape, area
         # Keep signed angles before scaling or wrapping. A fractional
         # stripe count can distinguish opposite sides of the atan2 cut.
         self._angles = [(cols, _stripe_angles(rays, light)) for cols, rays in blocks]
@@ -1607,8 +1634,25 @@ def _check_zebra_sampling(supersample, sample_pattern):
     if (isinstance(supersample, (bool, np.bool_)) or not isinstance(supersample, (int, np.integer))
             or supersample < 1):
         raise ValueError("supersample must be a positive integer")
-    if not isinstance(sample_pattern, str) or sample_pattern not in ("grid", "rotated"):
-        raise ValueError("sample_pattern must be 'grid' or 'rotated'")
+    if not isinstance(sample_pattern, str) or sample_pattern not in ("grid", "rotated", "hammersley"):
+        raise ValueError("sample_pattern must be 'grid', 'rotated' or 'hammersley'")
+    k = int(supersample)
+    if sample_pattern == "hammersley" and k & (k-1):
+        raise ValueError("Hammersley sampling requires a power of two for supersample and edge_supersample")
+
+
+def _zebra_strata(k, sample_pattern):
+    """Fine horizontal shift index per subrow, also mirrored vertically per column."""
+    if sample_pattern == "grid" or k == 1:
+        return None
+    if sample_pattern == "rotated":
+        return range(k)
+    # With k = 2**m, reverse the m bits of each cell index. In screen
+    # order this pairs fine column x with reverse_2m(x) XOR (k-1), a
+    # digitally shifted Hammersley set. Every dyadic rectangle of area
+    # 1/k² contains one sample, including every k × k lattice cell.
+    bits = k.bit_length() - 1
+    return [int(f"{i:0{bits}b}"[::-1], 2) for i in range(k)]
 
 
 def _stripe_sum_dtype(area):
@@ -1704,10 +1748,10 @@ def _scan_geometry(surface, width, height, supersample, sample_pattern, crop, ev
     _check_zebra_sampling(supersample, sample_pattern)
     k = int(supersample)
 
-    # One tensor grid per subpixel offset. A rotated lattice selects
+    # One tensor grid per subpixel offset. Both shifted patterns select
     # k² offsets on a k² × k² grid without evaluating the other rays.
-    rotated = sample_pattern == "rotated"
-    period = k*k if rotated else k
+    strata = _zebra_strata(k, sample_pattern)
+    period = k*k if strata is not None else k
     # Index the full subpixel grid before normalizing. Image rows run
     # downwards, so start v at the bottom of the crop and reverse on write.
     u = (np.arange(left*period, right*period) + .5) / (width*period)
@@ -1720,9 +1764,11 @@ def _scan_geometry(surface, width, height, supersample, sample_pattern, crop, ev
     def offsets():
         for index in range(k*k):
             j, i = divmod(index, k)
-            # Rotate by atan(1/k). In scan coordinates v increases
-            # upwards, opposite the camera's row index.
-            yield (i*k + (k-1-j), j*k + i) if rotated else (i, j)
+            # v increases upwards, opposite the camera's row index.
+            if strata is None:
+                yield i, j
+            else:
+                yield i*k + strata[k-1-j], j*k + strata[i]
 
     def sample(cols, x, y):
         U = {d: b[x::period][cols] for d, b in Bu.items()}
@@ -1919,7 +1965,7 @@ def zebra_sweep(surfaces, camera, frames, stripes=14, axis=None, n=(161, 161),
     boundary_factor subdivides the perimeter for visibility and ray_steps
     refines the spline parameters once for the entire sweep. With
     supersample=k, reuse k × k rays per pixel across phases and lights.
-    sample_pattern selects the same grid or rotated layout as zebra_surfaces.
+    sample_pattern and its factor requirements are as in zebra_surfaces.
     Optional edge_supersample reuses the finer silhouette rays as well.
     """
     lights = _sweep_lights(camera, frames, axis, axes)
@@ -1963,7 +2009,7 @@ class ZebraView:
                   supersample=1, sample_pattern="grid"):
         """Prepare a fixed view with the framing and normal smoothing of zebra_image.
 
-        Rasterize once using the same grid or rotated samples as zebra_image.
+        Rasterize once using the same sample patterns as zebra_image.
         Rebuild after editing the mesh, camera, smoothing count, sampling
         or background. For one still use zebra_image.
         """
@@ -2221,6 +2267,8 @@ def _project_zebra(surfaces, camera, n, spline_normals, ray_steps, boundary_fact
             isinstance(edge_supersample, (bool, np.bool_))
             or not isinstance(edge_supersample, (int, np.integer)) or edge_supersample <= supersample):
         raise ValueError("edge_supersample must be an integer larger than supersample")
+    if edge_supersample is not None:
+        _check_zebra_sampling(edge_supersample, sample_pattern)
     if (isinstance(ray_steps, (bool, np.bool_)) or not isinstance(ray_steps, (int, np.integer))
             or ray_steps < 0):
         raise ValueError("ray_steps must be a nonnegative integer")
@@ -2360,12 +2408,11 @@ def _zebra_sensor(camera, k):
 
 
 def _zebra_offsets(camera, k, sample_pattern):
-    if k > 1 and sample_pattern == "rotated":
-        # Rotate the square lattice by atan(1/k) and scale to put
-        # one ray in each 1/k² strip along both axes. Repeat the
-        # shifts every pixel, keeping each ray inside its own cell.
-        return (np.arange(max(camera.width, camera.height)*k) % k + .5) / k - .5
-    return None
+    strata = _zebra_strata(k, sample_pattern)
+    if strata is None:
+        return None
+    # Repeat the shifts every pixel, keeping each ray in its own cell.
+    return np.tile((np.asarray(strata) + .5) / k - .5, max(camera.width, camera.height))
 
 
 def _raster_rays(S, F, samples, patches, camera, spline_normals, ray_steps, k, sample_pattern, edge,
@@ -2531,8 +2578,9 @@ def zebra_image(mesh, camera, stripes=14, axis=None, smooth=2, background=(255, 
     curvature break, kink at a tangent break, and wobble over a lump.
     The optional phase shifts the pattern in radians. The default shades
     pixel centres. supersample=k averages k × k shaded samples per pixel,
-    including background at silhouettes. sample_pattern="rotated" spreads
-    those samples over k² distinct rows and columns as in zebra_surfaces.
+    including background at silhouettes. As in zebra_surfaces, use
+    sample_pattern="rotated" or "hammersley" (power-of-two k) for
+    k² distinct rows and columns.
     For repeated stills or sweeps at this camera use ZebraView.from_mesh."""
     normals, mask, sensor, offsets = _mesh_zebra_normals(mesh, camera, smooth, supersample, sample_pattern)
     return _zebra_pixels(normals, mask, sensor, stripes, axis, background, phase,

@@ -167,6 +167,10 @@ reading sits 5 to 19% above the voxel reading it steers on (one trial read 30% b
 limit (sf x kb / t) falls to 0.35 of the goal in some runs, which is its internal scaling, not the part (the delivered
 parts read 6.1 and 9.3 against 2.5), so it is not a fault but it hides what the optimizer is holding.
 
+## Volume-fraction floor for parts with little drawn material (2026-12-30, option)
+
+The search stops at a fixed `_VF_MIN` of 2% of the design space and says so (`governedBy: volumeFraction floor`). On the shelf milled-6061 study that floor equals the drawn material (preserved cells about 54 g, delivered 51 g), so nothing lighter exists. A limit set by the preserved volume would matter only for parts whose drawn material is under 2% of the space; it changes every run, so test it on the eval table first (no case newly failing or heavier, report run time).
+
 ## Keeping it current
 
 - Close an item by deleting it here and recording the result in the document that holds its evidence (the gap

@@ -489,6 +489,45 @@ def test_zebra_grid_sweep_projects_each_strip_once_in_the_selected_view():
                 assert project.call_count == 4*3  # Four offsets, two strips and a tail.
 
 
+def test_zebra_scan_from_grid_projects_once_and_keeps_an_independent_snapshot():
+    from unittest.mock import patch
+    from loadpath import surfacing
+
+    u, v = np.mgrid[:3, :2]
+    panel = _Panel(np.stack((u, v, 3*u*v), axis=2), 2, 1,
+                   weights=[[1., 1.], [2., 2.], [3., 3.]])
+    cam = Camera(direction=(.24, -.37, -1.), up=(.15, 1., .08))
+    args = panel, 13, 11
+    opts = dict(crop=(2, 1, 11, 8), supersample=2, sample_pattern="rotated")
+    # Two full strips and a one-column tail at each of four offsets.
+    with patch.object(surfacing, "_BASIS_CACHE_MAX_ENTRY", 4*3*7*8):
+        grid = Q.ZebraGrid(*args, **opts)
+        expected = [Q.ZebraScan(*args, angle, camera=c, **opts)
+                    for angle, c in [(90., None), (35., cam)]]
+        with patch.object(panel, "_partials", side_effect=AssertionError), \
+                patch.object(Q, "_stripe_angles", wraps=Q._stripe_angles) as project:
+            top = Q.ZebraScan.from_grid(grid, 90.)
+            tilted = Q.ZebraScan.from_grid(grid, 35., camera=cam)
+            cam.up[:] = 0.
+            for _, normals in grid._normals:
+                normals.fill(0.)
+            for scan, ref in zip((top, tilted), expected, strict=True):
+                frames = scan.sweep(5, 10.5)
+                np.testing.assert_array_equal(scan.image(90, phase=-.23), ref.image(90, phase=-.23))
+                np.testing.assert_array_equal(list(frames), list(ref.sweep(5, 10.5)))
+            assert project.call_count == 2*4*3
+
+
+def test_zebra_scan_from_grid_rejects_invalid_lights_and_perspective():
+    u, v = np.mgrid[:2, :2]
+    grid = Q.ZebraGrid(_Panel(np.stack((u, v, u*v), axis=2), 1, 1), 7, 5)
+    with np.testing.assert_raises_regex(ValueError, "angle"):
+        Q.ZebraScan.from_grid(grid, np.nan)
+    cam = Camera(position=(0., 0., 2.), look_at=(0., 0., 0.), fov=45.)
+    with np.testing.assert_raises_regex(ValueError, "orthographic"):
+        Q.ZebraScan.from_grid(grid, 35., camera=cam)
+
+
 def test_zebra_scan_tilt_matches_rotating_the_control_net():
     u, v = np.mgrid[:2, :2]
     panel = _Panel(np.stack((u, v, u*v/2), axis=2), 1, 1)
@@ -597,6 +636,49 @@ def test_zebra_scan_samples_match_selected_full_resolution_pixels():
                 assert not np.shares_memory(images[0], images[-1])
 
 
+def test_zebra_hammersley_selects_the_same_fine_rays_in_scan_and_projected_views():
+    import trimesh
+
+    # Independent screen-space oracle. Reverse the *whole* fine column
+    # into a row and flip its low bits, then average those shaded pixels.
+    w, h = 9, 8
+
+    def resolve(image, k):
+        n = k*k
+        blocks = image.reshape(h, n, w, n, -1).transpose(0, 2, 1, 3, 4)
+        x = np.arange(n)
+        y = [int(bin(i)[2:].zfill(n.bit_length()-1)[::-1], 2) ^ (k-1) for i in x]
+        samples = blocks[:, :, y, x]
+        return (samples.sum(axis=2) + n//2) // n
+
+    panel = _Panel([[[x, y, x*y/3] for y in (-.7, .7)] for x in (-.9, .9)], 1, 1)
+    for k in (2, 4):
+        high, = Q.zebra_scan(panel, w*k*k, h*k*k, [35.], 144)
+        opts = dict(supersample=np.int64(k), sample_pattern="hammersley", crop=(1, 2, w, h))
+        grid = Q.ZebraGrid(panel, w, h, **opts)
+        scan, = grid.images([35.], 144)
+        np.testing.assert_array_equal(scan, resolve(high, k)[2:, 1:, 0])
+
+    lens = dict(direction="top", position=(0., 0., 3.), fov=46.)
+    cam = Camera(width=w, height=h, **lens)
+    fine = Camera(width=w*16, height=h*16, **lens)
+    mesh = trimesh.creation.icosphere(subdivisions=1, radius=.8)
+    for draw, obj, opts in [(Q.zebra_surface, panel, dict(n=(4, 5), ray_steps=2)),
+                            (Q.zebra_image, mesh, dict(smooth=0))]:
+        expected = resolve(draw(obj, fine, 37, **opts), 4)
+        actual = draw(obj, cam, 37, supersample=4, sample_pattern="hammersley", **opts)
+        np.testing.assert_array_equal(actual, expected)
+
+
+def test_zebra_hammersley_requires_binary_factors_before_sampling():
+    with np.testing.assert_raises_regex(ValueError, "power of two"):
+        Q.zebra_scan(None, 2, 3, [0.], supersample=3, sample_pattern="hammersley")
+    with np.testing.assert_raises_regex(ValueError, "power of two"):
+        Q.zebra_surface(None, None, supersample=2, edge_supersample=6, sample_pattern="hammersley")
+    with np.testing.assert_raises_regex(ValueError, "power of two"):
+        Q.zebra_image(None, None, supersample=5, sample_pattern="hammersley")
+
+
 def test_zebra_scan_interpolates_directions_across_the_angle_cut():
     from unittest.mock import patch
 
@@ -652,6 +734,12 @@ def test_zebra_scan_interpolation_resolves_narrow_bands_with_four_normals():
     four, = Q.zebra_scan(panel, w, h, [0.], supersample=2, **opts)
     preview, = Q.zebra_scan(panel, w, h, [0.], supersample=4, interpolate_rays=True, **opts)
     assert np.mean((preview-reference)**2) < np.mean((four-reference)**2)
+
+    # At the same 16 shades per pixel, rearranging the subpixel positions
+    # reduces aliasing further on this mirror.
+    shifted, = Q.zebra_scan(panel, w, h, [0.], stripes, supersample=4,
+                            sample_pattern="hammersley", interpolate_rays=True)
+    assert np.mean((shifted-reference)**2) < np.mean((preview-reference)**2)
 
 
 def test_zebra_scan_interpolation_keeps_direct_samples_on_creases_and_steep_pixels():
