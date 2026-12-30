@@ -1858,6 +1858,44 @@ def test_zebra_subpixel_bounds_skip_empty_cells_and_keep_tolerated_edges():
                 np.testing.assert_array_equal(actual, expected)
 
 
+def test_zebra_wide_rows_skip_empty_columns_and_keep_tolerated_edges():
+    from loadpath.raster import _raster, _scan_bounds, _scan_edges
+
+    # A narrow diagonal across the sensor needs only a few columns per row.
+    edges = _scan_edges((0., 0., 2., 96., 16., 4., 92., 16., 3.), 64., .25)
+    # Across y in [8.25, 8.75], the edges span x in [47.4375, 52.5].
+    # Only columns 47 through 52 can sample inside that interval.
+    assert _scan_bounds(edges, 8, 0, 95) == (47, 52)
+
+    width, height = 96, 18
+    for k in (1, 2, 3):
+        offsets = (np.arange(width) % k + .5) / k - .5 if k > 1 else None
+        # Place an edge just past each sample, cycling through a, b, c
+        # and reversing winding. The opposite weight is -5e-10.
+        triangles = []
+        for n in range(6):
+            j, i = 3*n + 1, 47
+            x = i + .5 + (offsets[j] if k > 1 else 0.)
+            y = j + .5 - (offsets[i] if k > 1 else 0.)
+            sign = 1 if n % 2 else -1
+            edge = x + sign * 3.2e-8
+            tri = [[x + sign*64, y, 4.], [edge, y-1., 2.], [edge, y+1., 3.]]
+            triangles.append(np.roll(tri, n % 3, axis=0))
+        # Overlap with a clipped diagonal behind the probes. Include a
+        # duplicate for depth ties and a nearly horizontal edge.
+        triangles.append([[-4., 0., 8.], [100., 17., 9.], [94., 17. + 1e-14, 7.]])
+        vertices = np.asarray(triangles).reshape(-1, 3)
+        faces = np.vstack([np.arange(len(vertices)).reshape(-1, 3), [0, 1, 2]])
+        for perspective in (False, True):
+            full = np.full((height, width), np.inf), np.full((height, width), -1)
+            indexed = np.full_like(full[0], np.inf), np.full_like(full[1], -1)
+            _raster(vertices[faces], width, height, *full, perspective, offsets)
+            _raster(vertices, width, height, *indexed, perspective, offsets, faces=faces)
+            np.testing.assert_array_equal(full[1][1::3, 47], np.arange(6))
+            for expected, actual in zip(full, indexed):
+                np.testing.assert_array_equal(actual, expected)
+
+
 def test_zebra_sparse_tiles_preserve_dense_depth_and_triangle_order():
     from loadpath.raster import _raster
 

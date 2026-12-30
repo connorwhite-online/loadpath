@@ -25,6 +25,8 @@ Repeated patch layouts were checked against global triangle indices
 on depth ties, sparse tiles and the same six reopened STEP fixtures.
 Tighter dense zebra bounds were checked against the original inclusive
 boxes on rotated samples, grazing edges and the Carrera fixtures.
+Row clipping was checked against box traversal for depth and triangle
+ownership on full Carrera mesh views with regular and rotated samples.
 
 A camera in a spec:
 
@@ -381,6 +383,59 @@ def _sample_bounds(xmin, xmax, ymin, ymax, den, margin):
             int(math.floor(ymin)), int(math.ceil(ymax)))
 
 
+@njit(inline="always")
+def _scan_edge(x0, y0, x1, y1, den, slack, margin):
+    """Conservative column limit from one edge, relative to cell centres."""
+    dy = y0 - y1
+    if dy == 0.:
+        return 0., 0., 0., 0
+    slope = (x0 - x1) / dy
+    # The sample can move by .5 - margin in either coordinate. Enclose
+    # that square even when rotated samples change height across a row.
+    pad = slack / abs(dy) + (.5 - margin) * (1. + abs(slope)) + 4 * _EPS * abs(x1)
+    if not math.isfinite(slope) or not math.isfinite(pad):
+        return 0., 0., 0., 0
+    if (dy > 0.) == (den > 0.):
+        return x1 - .5 - pad, y1, slope, 1
+    return x1 - .5 + pad, y1, slope, -1
+
+
+@njit(inline="always")
+def _scan_edges(corners, den, margin):
+    x0, y0, z0, x1, y1, z1, x2, y2, z2 = corners
+    # A tolerated negative weight extends an edge by _EDGE_TOL * |den|
+    # in determinant units. As in _sample_bounds, each determinant costs
+    # at most 16 eps d². Allow for den, a, b, the subtraction for c and
+    # evaluating the edge line. Leave the final barycentric test intact.
+    d = max(1., max(x0, x1, x2) - min(x0, x1, x2), max(y0, y1, y2) - min(y0, y1, y2))
+    slack = _EDGE_TOL * abs(den) + 128 * _EPS * d*d
+    return (_scan_edge(x1, y1, x2, y2, den, slack, margin),
+            _scan_edge(x2, y2, x0, y0, den, slack, margin),
+            _scan_edge(x0, y0, x1, y1, den, slack, margin))
+
+
+@njit(inline="always")
+def _scan_bounds(edges, row, ia, ib):
+    left, right = float(ia), float(ib)
+    for x, y, slope, side in edges:
+        at = x + (row + .5 - y) * slope
+        if side > 0:
+            left = max(left, at)
+        elif side < 0:
+            right = min(right, at)
+    if left > right:
+        return 1, 0
+    return int(math.ceil(left)), int(math.floor(right))
+
+
+@njit
+def _raster_wide(corners, den, t, depth, owner, perspective, offsets, ia, ib, ja, jb, margin):
+    edges = _scan_edges(corners, den, margin)
+    for j in range(ja, jb + 1):
+        lo, hi = _scan_bounds(edges, j, ia, ib)
+        _raster_box(corners, den, t, depth, owner, perspective, offsets, lo, hi, j, j, 0, 0)
+
+
 @njit
 def _raster_range(vertices, faces, start, stop, W, H, depth, owner, perspective, offsets, tiles, base, margin):
     for t in range(start, stop):
@@ -406,6 +461,12 @@ def _raster_range(vertices, faces, start, stop, W, H, depth, owner, perspective,
             z0, z1, z2 = 1.0 / z0, 1.0 / z1, 1.0 / z2
         corners = x0, y0, z0, x1, y1, z1, x2, y2, z2
         if tiles is None:
+            # On Carrera meshes the three edge limits paid for themselves
+            # from eight columns across, on both regular and rotated grids.
+            if margin > 0. and ib - ia + 1 >= 8:
+                _raster_wide(corners, den, base + t, depth, owner, perspective, offsets,
+                             ia, ib, ja, jb, margin)
+                continue
             _raster_box(corners, den, base + t, depth, owner, perspective, offsets, ia, ib, ja, jb, 0, 0)
             continue
 
