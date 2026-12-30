@@ -247,6 +247,9 @@ For changing stripe visibility, interpolate signed principal curvatures
 in distance along the join. Sample on either side of each predicted
 crossing as for a sparse spline span. Checked on analytic saddles and
 against independent light sweeps on reweighted Carrera trims.
+If no sampled turn is visible, fit the smaller of the two peak
+gradient magnitudes along the join. Checked on analytic graphs and
+on STEP trims from the Carrera with a short interval of visibility.
 For rational joins also fit in chord distance, assuming a locally
 fractional linear parameter map. Checked on reweighted STEP joins.
 Near-knot curvature peaks are checked on a widening strip and against
@@ -4038,7 +4041,7 @@ def _cubic_stripe_peak(a, b, left, lo, hi, right, limit, tried):
 
 
 def _interior_stripe_probes(t, values, span, limit=1., *, points=None):
-    """Predict interior peaks above a jump or angle limit."""
+    """Predict interior peaks above a jump, angle or visibility limit."""
     resolution = np.finfo(float).eps * span
     widths = np.diff(t)
     if points is not None:
@@ -4137,15 +4140,37 @@ def _interior_stripe_probes(t, values, span, limit=1., *, points=None):
             yield probe
 
 
-def _visibility_probes(t, jumps, operators, speed, visible, *, degree=None, turns=None):
-    """Locate changes in which light directions can show a stripe."""
-    from math import radians, sin, sqrt
+def _minimum_kink_jump():
+    from math import radians, sin
 
     # Two visible gradients at angle theta differ by at least
     # 2*visible*sin(theta/2). At G1 only the transverse curvature
-    # differs. Use the sampled jumps to screen the linear model.
-    minimum = 2 * sin(radians(KINK_DEG) / 2)
-    eligible = np.maximum(jumps[:-1], jumps[1:]) > minimum
+    # differs. Use the sampled jumps to screen the predictions.
+    return 2 * sin(radians(KINK_DEG) / 2)
+
+
+def _hidden_stripe_probes(t, operators, visible, span, points):
+    """Look for a stripe visible only between samples."""
+    def radius(W):
+        # Largest absolute principal curvature, i.e. max |W gamma|.
+        a, b, d = W.T
+        return np.abs((a + d) / 2) + np.hypot((a - d) / 2, b)
+
+    # Both gradients must reach the cutoff for the same light.
+    # Their separate maxima only bound that common visibility.
+    left, right = map(radius, operators)
+    bound = np.minimum(left, right)
+    if bound.max() <= visible:
+        yield from _interior_stripe_probes(t, bound, span, visible)
+        if points is not None:
+            yield from _interior_stripe_probes(t, bound, span, visible, points=points)
+
+
+def _visibility_probes(t, jumps, operators, speed, visible, *, degree=None, turns=None):
+    """Locate changes in which light directions can show a stripe."""
+    from math import sqrt
+
+    eligible = np.maximum(jumps[:-1], jumps[1:]) > _minimum_kink_jump()
     if not eligible.any():
         return
     cuts = {}
@@ -4206,7 +4231,8 @@ def _stripe_rechecks(S, ev, params, jump, kink, points, operators, speed, visibl
         values, angles = jump[sites], kink[sites]
         if len(values) < 2 or not values.max() <= 1:
             continue
-        check_angle = 0 < angles.max() <= KINK_DEG
+        peak_angle = angles.max()
+        check_angle = 0 < peak_angle <= KINK_DEG
         if not check_angle and not values.any():
             continue
         # A native plane has zero normal curvature in every direction.
@@ -4257,6 +4283,9 @@ def _stripe_rechecks(S, ev, params, jump, kink, points, operators, speed, visibl
             ordered_ops = (W[sites][order] for W in operators)
             extra.extend(_visibility_probes(ordered, jumps, ordered_ops, speed[sites][order], visible,
                                             degree=p, turns=turns))
+        elif peak_angle == 0 and len(sides) == 2 and len(t) >= 3 and jumps.max() > _minimum_kink_jump():
+            ordered_ops = (W[sites][order] for W in operators)
+            extra.extend(_hidden_stripe_probes(ordered, ordered_ops, visible, hi-lo, xyz))
         if extra:
             yield r, np.concatenate((t, list(dict.fromkeys(extra))))
 

@@ -1977,6 +1977,54 @@ def test_stripe_turn_across_visibility_transition():
         assert (edge["stripeKink"] > 1) == (delta == .01)
 
 
+def test_stripe_visible_only_between_samples():
+    # z=(x² ± d y²)/2 gives TT=(1+x²)^(-3/2), below v even at the
+    # two nearest sites x=±1/26. At x=0 the limiting light reaches
+    # v on both sides with tan²(psi)=(1-v²)/(v²-d²).
+    v = .998
+    for angle in (.999, 1.001):
+        h = np.tan(np.radians(angle/2))
+        d = v*h / np.sqrt(1-v*v + h*h)
+        lower = _graph(lambda x, y: (x*x - d*y*y)/2, -.5, .5, -1., 0.)
+        upper = _graph(lambda x, y: (x*x + d*y*y)/2, -.5, .5, 0., 1.)
+        rows, _ = C.edge_metrics(_shell([lower, upper]), size=C.STRIPE_PITCH/v)
+        edge, = rows
+        assert edge["stripeJump"] < 1 and len(edge["points"]) == 12
+        assert abs(edge["stripeKink"] - angle) < 1e-8
+
+
+def test_stripe_visibility_peak_on_one_side_of_a_join():
+    # Near x=0 only the lower face hides the stripe. Its transverse curvature
+    # peaks at x=0, off the regular grid and off the gap midpoint.
+    a, d, v = .22, .2505, .25
+
+    def sheet(offset, y0):
+        return _graph(lambda x, y: (a*x*x + (d+offset-x*x)*y*y)/2, -.51, .49, y0, y0+1.)
+
+    t = np.sqrt((v*v-a*a)/(d*d-v*v))
+    for delta in (.04, .06):
+        angle = np.degrees(np.arctan((d+delta)*t/a) - np.arctan(d*t/a))
+        shape = _shell([sheet(0., -1.), sheet(delta, 0.)])
+        edge, = C.edge_metrics(shape, size=C.STRIPE_PITCH/v)[0]
+        assert (edge["stripeKink"] > 1) == (delta == .06)
+        assert abs(edge["stripeKink"] - angle) < .001
+
+
+def test_hidden_stripe_probes_follow_mixed_curvature_in_distance():
+    # At distance x=4t/(1+3t), the eigenvalues on the limiting side
+    # are ±rho. The first peak is missed by a fit in t alone. For the
+    # second, a probe exactly at the cutoff still borders a visible gap.
+    t = np.array([0., .2, 1.])
+    x = np.array([0., .5, 1.])
+    points = np.column_stack((x, x*0, x*0))
+    for c, peak in ((.28, 1.001), (.375, 1.015625)):
+        rho = peak - (x-c)**2
+        left = np.column_stack((x*0, rho, x*0))
+        right = left + [0., 0., .1]
+        sites = list(C._hidden_stripe_probes(t, (left, right), 1., 1., points))
+        assert any(abs(u - c/(4-3*c)) < 1e-12 for u in sites)
+
+
 def test_stripe_peak_between_visibility_crossings():
     # At x=0 the operators are diag(k, ±d). The limiting light has
     # tan²(psi) = (k²-v²)/(v²-d²) and the turn is 2 atan(d tan(psi)/k).
@@ -5544,6 +5592,8 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_pcurve_overlap_only_cuts_at_interior_ends,
          test_nonlinear_pcurve_crosses_short_spans_after_step,
          test_curvature_break_and_the_stripe_kink_formula, test_visible_stripe_turn_between_passing_jump_samples,
+         test_stripe_visible_only_between_samples, test_stripe_visibility_peak_on_one_side_of_a_join,
+         test_hidden_stripe_probes_follow_mixed_curvature_in_distance,
          test_stripe_turn_across_visibility_transition, test_stripe_peak_between_visibility_crossings,
          test_visibility_probes_follow_rational_edge_speed, test_visibility_refinement_straddles_a_sampled_peak,
          test_visible_stripe_turn_near_either_end, test_narrow_stripe_turn_near_vertex,

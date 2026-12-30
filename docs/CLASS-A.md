@@ -504,6 +504,41 @@ turns of 0.85°, 0.925° and 0.999° and ratios of 1.5 and 5.
 Both versions caught all eight breaks and passed all 280 controls
 at both densities. The unedited STEP grades were unchanged.
 
+### Stripes hidden at every initial sample
+
+Two spline faces can show a stripe only in a short interval between
+samples. A zero turn everywhere on the grid gives no angle peak to
+fit. Instead, on each side take the largest absolute principal
+curvature `ρ = max |W γ|` over unit directions. Both gradients must
+reach the visibility threshold `v` for the same light. The smaller
+of the two radii therefore bounds their common visibility from above.
+
+If every sampled turn is zero and this bound never exceeds `v`,
+look for an interior peak above `v` with the existing quadratic and
+cubic fits. For rational joins also fit in chord distance. Use the
+same transverse jump screen as for visibility crossings. The bound
+can overestimate visibility because the principal directions can
+differ. Only the measured turn at a new site can fail the check.
+
+Against `683f27ca`, use the widest quintic span and widest transverse
+span of each of the 16 faces of the four passing joined windows.
+Bisect across the span and retain the middle quarter as above.
+Set `v` from the unedited trim pair's diagonal. At the six Greville
+stations prescribe a principal curvature
+`k = v (1 ± 0.0001 − (u−c)²)`, with `c` at 0.37 or 0.5. Solve
+`dd = k − Td²/(k−TT)` for the transverse curvature. Move the third
+pole rows to realize this value on one side and add 0.1 or 0.6
+times `v` on the other. Use successive weight ratios 1, 3 and 1/3.
+The targets at the design stations do not determine the grade.
+
+Independent STEP derivatives at 8,192 other positions per pair found
+60 one-degree breaks among 384 cases. Detection rose from 48 to 60
+at 12 samples and from 56 to 60 at 36, with all 324 controls clear.
+At 12 samples 256 pairs needed a second pass, up from zero. Using
+each edited pair's own diagonal gave the same decisions. The 700
+earlier Carrera cases retained every probe and result. A join with
+an already visible but underestimated turn can still miss the limit.
+
 The first interior row also matters. On a clamped side the transverse
 derivative scales with the ratio of the interior and boundary weight
 sums. A fast increase in the interior sum can suppress the measured
