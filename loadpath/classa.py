@@ -240,9 +240,9 @@ A cubic between two flanking samples also suggests sites for asymmetric
 peaks. Checked on cubic graphs and curved STEP joins with edited poles.
 The same fits separately probe visible stripe angles, checked on analytic
 turns and against direct STEP derivatives at Carrera body scale.
-Near an end, extrapolate the reciprocal sine of the angle assuming
-a clamped change in transverse curvature. Checked on analytic STEP
-graphs and against direct derivatives on trimmed Carrera joins.
+Near an end, probe for a clamped change in transverse curvature and
+for square-root motion of a stripe visibility boundary. Checked on
+analytic STEP graphs and against direct derivatives on trimmed Carrera joins.
 For rational joins also fit in chord distance, assuming a locally
 fractional linear parameter map. Checked on reweighted STEP joins.
 Near-knot curvature peaks are checked on a widening strip and against
@@ -3937,7 +3937,7 @@ def _rational_end_gap(end, other, a, b, u, v):
 
 def _end_turn_probes(t, turns, lo, hi):
     """Suggest interior measurements for a visible turn near a vertex."""
-    from math import radians, sin
+    from math import copysign, radians, sin, sqrt
 
     # With common edge curvature, zero twist and same-sign transverse
     # curvatures a,b, the visible maximum has sin(turn) = |b-a|/|b+a|
@@ -3947,16 +3947,32 @@ def _end_turn_probes(t, turns, lo, hi):
     # can therefore predict a crossing too early. Measure close to
     # the vertex using the outermost Chebyshev node of that interval.
     limit = sin(radians(KINK_DEG))
+    node = sin(np.pi / (4 * len(t)))**2
     for end, other, i, j in ((lo, hi, 0, 1), (hi, lo, -1, -2)):
-        if turns[i] <= turns[j]:
+        if turns[i] <= turns[j] or t[i] == t[j]:
             continue
         u, v = sin(radians(turns[i]))/limit, sin(radians(turns[j]))/limit
         gap = _rational_end_gap(end, other, float(t[i]), float(t[j]), u, v)
-        if gap is None:
+        if gap is not None:
+            probe = end + gap * node
+            if min(end, t[i]) < probe < max(end, t[i]):
+                yield probe
+
+        # At a double root of |W gamma|² = visible² the limiting light
+        # direction can vary as the square root of distance along the
+        # edge. Fit the turn in that coordinate too, and map its first
+        # Chebyshev node back to the edge before measuring.
+        # Nearly coincident knot and weight probes give no reliable slope.
+        if abs(t[i] - t[j]) <= np.finfo(float).eps * (hi - lo):
             continue
-        probe = end + gap * sin(np.pi / (4 * len(t)))**2
-        if min(end, t[i]) < probe < max(end, t[i]):
-            yield probe
+        a, b = sqrt(abs(t[i] - end)), sqrt(abs(t[j] - end))
+        drop = float(turns[i] - turns[j])
+        margin = (KINK_DEG - float(turns[i])) * (b - a)
+        if a < b and margin < drop * a:
+            width = a - margin / drop
+            probe = end + copysign((node * width)**2, other-end)
+            if min(end, t[i]) < probe < max(end, t[i]):
+                yield probe
 
 
 def _cubic_stripe_peak(a, b, left, lo, hi, right, limit, tried):

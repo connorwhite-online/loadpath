@@ -423,11 +423,29 @@ agreed. At 12 sites all 72 edits at 0.999° also needed a second
 pass and stayed below the limit. The 18 smooth pairs needed no
 extra sites.
 
-The predicted width can exceed the true width. At 12 sites the
-check still missed four of eight turns peaking at 1.0001° on
-polynomial graphs of degrees two through five. On one quartic
-the added site measured 0.99979° even though a closer interior
-point reached 1.00005°. Starting with 36 sites caught all eight.
+The secant can put that probe outside a narrow break. The visible
+maximum can also follow a moving boundary of the light directions.
+At a double root of `|W γ|² = visible²`, a first-order change along
+the edge can move the boundary by the square root of that change.
+Fit the two nearest turns separately against the square root of
+parameter distance from the vertex. If the line crosses the limit
+before the first site, take the first Chebyshev root in that
+coordinate and square it to recover the inward distance. Skip this
+fit for sites separated by at most machine epsilon times the edge
+parameter range. Keep every previous probe and measure the new
+site in the same recheck, strictly inside the edge.
+
+Against `41f0ef57`, this caught all eight 1.0001° polynomial turns
+of degrees two through five at 12 sites, up from four. On 156
+reopened STEP pairs from the roof, hood, windshield and rear window,
+change one terminal pole in the third row or leave the join smooth.
+Use three weight progressions per shape and the full car diagonal
+for visibility. Independent OpenCascade derivatives at 8,192
+interior sites per pair found 102 breaks. Detection rose from 93
+to 100 at 12 sites and from 94 to 102 at 36. All 54 controls
+stayed clear. At 12 sites the recheck ran on 130 pairs, up from
+99. Two hood edits with sub-limit ends still missed an interior
+peak around 1.15°. The unedited Carrera grades were unchanged.
 
 The first interior row also matters. On a clamped side the transverse
 derivative scales with the ratio of the interior and boundary weight

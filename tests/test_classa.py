@@ -1985,6 +1985,36 @@ def test_visible_stripe_turn_near_either_end():
             assert (edge["stripeKink"] > 1) == (peak > 1)
 
 
+def test_narrow_stripe_turn_near_vertex():
+    # At the vertex transverse curvatures are proportional to k and k + delta.
+    # The reciprocal-sine secant overestimates the cubic break width
+    # and misses the crossing entirely for the quadratic profile.
+    k = .5
+    lower = _graph(lambda x, y: k*(x*x + y*y)/2, 0., 1., -1., 0.)
+    for end, profile in ((0, lambda s: (1-s)**3), (1, lambda s: 1-s+s*s/2)):
+        for peak in (.9999, 1.0001):
+            sine = np.sin(np.radians(peak))
+            delta = 2*k*sine/(1-sine)
+
+            def height(x, y):
+                return (k*x*x + (k + delta*profile(abs(x-end)))*y*y)/2
+
+            upper = _graph(height, 0., 1., 0., 1.)
+            rows, _ = C.edge_metrics(_shell([lower, upper]))
+            edge, = rows
+            assert len(edge["points"]) == 12 and edge["stripeJump"] < 1
+            assert edge["stripeKink"] < peak
+            assert (edge["stripeKink"] > 1) == (peak > 1)
+
+
+def test_visibility_probe_needs_resolved_parameters():
+    # Coincident span probes rounded apart on a STEP join can turn
+    # roundoff in an almost zero angle into a steep apparent slope.
+    x = 1.e-4
+    t = np.array([x, x + np.finfo(float).eps, .5])
+    assert not list(C._end_turn_probes(t, np.array([4.e-9, 3.99e-9, 0.]), 0., 1.))
+
+
 def test_predicted_end_turn_cannot_fail_a_flat_peak():
     # Fitting the two nearest angles to an end basis predicts a break
     # beyond the last site. The true maximum stays below one degree.
@@ -5399,7 +5429,8 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_pcurve_overlap_only_cuts_at_interior_ends,
          test_nonlinear_pcurve_crosses_short_spans_after_step,
          test_curvature_break_and_the_stripe_kink_formula, test_visible_stripe_turn_between_passing_jump_samples,
-         test_visible_stripe_turn_near_either_end, test_predicted_end_turn_cannot_fail_a_flat_peak,
+         test_visible_stripe_turn_near_either_end, test_narrow_stripe_turn_near_vertex,
+         test_visibility_probe_needs_resolved_parameters, test_predicted_end_turn_cannot_fail_a_flat_peak,
          test_predicted_stripe_turn_needs_a_measured_angle, test_stripe_kink_closed_form_matches_a_sweep,
          test_stripe_kink_visibility_per_site, test_stripe_kink_skips_only_wholly_hidden_blocks,
          test_packed_stripe_products_keep_precision_and_limiting_direction,
