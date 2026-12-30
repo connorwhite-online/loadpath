@@ -53,7 +53,9 @@ Component bounds for the area pass were checked on a polynomial
 height field, on rotated patches and against OpenCascade derivatives
 on the same six panels. Resuming deferred splits was checked against
 uninterrupted integration of the bilinear saddle and full restarts
-on all six Carrera windows.
+on all six Carrera windows. The enclosing circle and shared corner
+clearances for peak angles were checked against analytic interior
+maxima and OpenCascade samples on those same windows.
 """
 import numpy as np
 from numba import config, njit
@@ -832,6 +834,66 @@ def _constant_normals(n, curvature):
     return ~curvature.any(axis=1) & (n[:, 1:] == n[:, :1]).all(axis=(1, 2))
 
 
+@njit(inline="always")
+def _normal_radius(a, b, c):
+    if not (np.isfinite(a) and np.isfinite(b) and np.isfinite(c)):
+        return np.nan
+    x, y, z = _ordered3(a, b, c)
+    t = x - (z-y)
+    return z/8 if t <= 0 else z/(8 - 2*(t/x)*(t/y))
+
+
+@njit(cache=True, boundscheck=True)
+def _fill_normal_radii(q, radius):
+    for i in range(len(q)):
+        radius[i] = _normal_radius(q[i, 0], q[i, 1], q[i, 2])
+
+
+def _normal_radii(q):
+    """Bound the Taylor remainder using all three squared edge lengths.
+
+    After scaling UV by the square roots of the two curvature bounds,
+    q holds the squared edge lengths. The Taylor sum in _normal_enclosure
+    is half the weighted variance of these three vertices, so it is at
+    most half the squared radius of their smallest enclosing circle.
+    For sorted lengths squared x <= y <= z, a diameter suffices if
+    x+y <= z. Otherwise use the circumcircle and the cosine rule at the
+    largest angle. Both ratios below are at most one, even on thin cells.
+    """
+    if not config.DISABLE_JIT and np.geterr()["under"] == "ignore":
+        radius = np.empty(len(q))
+        _fill_normal_radii(q, radius)
+        return radius
+
+    x, y, z = np.sort(q, axis=1).T
+    t = x - (z-y)
+    radius = z/8
+    acute = t > 0
+    u = t[acute]
+    radius[acute] = z[acute]/(8 - 2*(u/x[acute])*(u/y[acute]))
+    return radius
+
+
+@njit(cache=True, boundscheck=True)
+def _cap_normal_cells(n, active, sines, q, upper, target):
+    """Check the three edges in place, keeping NumPy's angle differences and sines."""
+    margin, root = np.empty(3), np.empty(3)
+    for i, row in enumerate(active):
+        for j in range(3):
+            x, y, z = n[row, j]
+            margin[j] = np.sqrt(x*x + y*y + z*z) * sines[i, j]
+            if not np.isfinite(margin[j]):
+                return False
+            root[j] = np.sqrt(margin[j])
+        for j in range(3):
+            k = (j + 1) % 3
+            if margin[j] + margin[k] + root[j]*root[k] < q[row, j]/2:
+                break
+        else:
+            upper[row] = target
+    return True
+
+
 def _normal_enclosure(cells, source, curvature, best, limit=None):
     """Angles at the corners and a bound over each complete UV triangle."""
     n = cells[:, :, 2:]
@@ -842,8 +904,7 @@ def _normal_enclosure(cells, source, curvature, best, limit=None):
 
     # Taylor expansion at a barycentric point bounds the distance from
     # N to the linear interpolant by sum_{i<j} w_i w_j Q(p_i-p_j)/2.
-    # The three products sum to at most 1/3. Split the longest Q edge.
-    radius = q.max(axis=1)/6
+    radius = _normal_radii(q)
     # Projection on a common axis bounds the length of every convex
     # combination from below. Only retire cells that also exclude N=0.
     floor = projection.min(axis=1)
@@ -876,13 +937,22 @@ def _normal_enclosure(cells, source, curvature, best, limit=None):
         raise ValueError("non-finite normal angle")
 
     # Centre an acute cone on each facet normal, containing all corners.
-    # In the quadratic Bernstein basis (Ni+Nj)/2 has weight 2 wi wj,
-    # so a ball of radius Qij/4 covers that edge's Taylor term. In a
-    # convex cone the midpoint clearance is at least the mean of the
-    # endpoint clearances. If all three balls fit, N stays in the cone.
+    # Convexity gives the interpolant clearance at least sum(w_i m_i)
+    # for corner clearances m_i. Multiply by sum(w_i) = 1 and share
+    # each diagonal term w_i² m_i equally between its two edges. On
+    # edge ij the two halves contribute at least w_i w_j sqrt(m_i m_j)
+    # by AM-GM, in addition to w_i w_j (m_i + m_j).
     def cap(active, target):
-        margin = np.linalg.norm(n[active], axis=2) * np.sin(target - angles[active])
-        fits = (margin + margin[:, [1, 2, 0]] >= q[active]/2).all(axis=1)
+        if not active.size:
+            return
+        sines = np.sin(target - angles[active])
+        if not config.DISABLE_JIT and np.geterr()["under"] == "ignore":
+            if _cap_normal_cells(n, active, sines, q, upper, target):
+                return
+        margin = np.linalg.norm(n[active], axis=2) * sines
+        root = np.sqrt(margin)
+        reach = margin + margin[:, [1, 2, 0]] + root * root[:, [1, 2, 0]]
+        fits = (reach >= q[active]/2).all(axis=1)
         upper[active[fits & np.isfinite(margin).all(axis=1)]] = target
 
     peak = max(best, angles.max())
@@ -958,11 +1028,9 @@ def _fill_area_fractions(hull, transverse, projection, q, cosine, lo, hi):
     """Bound and clip both fields together without gathering arrays of corners."""
     low, high = np.empty(3), np.empty(3)
     for i in range(len(q)):
-        x, y, z = _ordered3(q[i, 0], q[i, 1], q[i, 2])
-        if not (np.isfinite(x) and np.isfinite(y) and np.isfinite(z)):
+        radius = _normal_radius(q[i, 0], q[i, 1], q[i, 2])
+        if not np.isfinite(radius):
             return False
-        t = x - (z-y)
-        radius = z/8 if t <= 0 else z/(8 - 2*(t/x)*(t/y))
         for j in range(3):
             h = hull[i, j]
             plane = h + cosine * (projection[i, j] - transverse[i, j])
@@ -978,28 +1046,14 @@ def _fill_area_fractions(hull, transverse, projection, q, cosine, lo, hi):
 
 
 def _area_fractions(hull, transverse, projection, q, cosine):
-    """Clip using the sharp uniform Taylor remainder for these three edges.
-
-    After scaling UV by the square roots of the two curvature bounds,
-    q holds the squared edge lengths. The Taylor sum in _normal_enclosure
-    is half the weighted variance of these three vertices, so it is at
-    most half the squared radius of their smallest enclosing circle.
-    For sorted lengths squared x <= y <= z, a diameter suffices if
-    x+y <= z. Otherwise use the circumcircle and the cosine rule at the
-    largest angle. Both ratios below are at most one, even on thin cells.
-    """
+    """Clip both fields using the same Taylor remainder as the peak bound."""
     if not config.DISABLE_JIT and np.geterr()["under"] == "ignore":
         lo, hi = np.empty((2, len(q)))
         if _fill_area_fractions(hull, transverse, projection, q, cosine, lo, hi):
             return lo, hi
 
     # Replay exceptional arithmetic under NumPy's error policy.
-    x, y, z = np.sort(q, axis=1).T
-    t = x - (z-y)
-    radius = z/8
-    acute = t > 0
-    u = t[acute]
-    radius[acute] = z[acute]/(8 - 2*(u/x[acute])*(u/y[acute]))
+    radius = _normal_radii(q)
     plane = hull + cosine * (projection - transverse)
     lo = _positive_fraction(np.minimum(hull, plane) - radius[:, None])
     hi = _positive_fraction(np.maximum(hull, plane) + radius[:, None])

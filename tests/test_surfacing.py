@@ -850,6 +850,53 @@ def test_triangle_normal_peak_can_certify_a_corner_but_keeps_a_nearby_turn():
     assert peak["lowerDeg"] <= exact <= peak["upperDeg"] <= peak["lowerDeg"] + .001
 
 
+def test_triangle_normal_peak_uses_the_enclosing_circle_for_flat_corner_slopes():
+    from loadpath.panelerror import triangle_normal_peak
+
+    # z' = 2u(1-u). The curvature-scaled triangle collapses to a
+    # segment, with Taylor radius 4/8. The normal length floor is 1.
+    u, v = np.meshgrid(np.linspace(0, 1, 4), [0., 1.], indexing="ij")
+    z = np.broadcast_to(np.array([0., 0., 1/3, 1/3])[:, None], u.shape)
+    face = S.Surface(np.stack((u, v, z), axis=-1), 3, 1).face()
+    uv = np.array([[0., 0.], [1., 0.], [0., 1.]])
+    xyz = np.column_stack((uv, np.zeros(3)))
+    peak = triangle_normal_peak(face, xyz, [[0, 1, 2]], uv, 31.)
+    assert peak["samples"] == 3
+    assert peak["lowerDeg"] <= np.degrees(np.arctan(.5)) <= peak["upperDeg"]
+    np.testing.assert_allclose(peak["upperDeg"], 30.)
+
+
+def test_triangle_normal_peak_shares_corner_clearance_without_hiding_an_interior_peak():
+    from loadpath.panelerror import _normal_enclosure
+
+    # z' = 3/4 + 3u/8 - u². The peak at u = 3/16 exceeds both
+    # endpoint slopes. The endpoint clearances alone sum to less
+    # than Q/2 = 1 on each sloping edge of the 45 degree cone.
+    cells = np.array([[[0., 0., -.75, 0., 1.], [1., 0., -.125, 0., 1.], [0., 1., -.75, 0., 1.]]])
+    source = np.array([[0., 0., 1.]])
+    curvature = np.array([[2., 0.]])
+    exact = np.arctan(.75 + (3/16)**2)
+    for target in (np.pi/4, np.radians(38.)):
+        angles, upper, _ = _normal_enclosure(cells, source, curvature, np.pi, target)
+        assert angles.max() < exact <= upper[0]
+        if target > exact:
+            assert upper[0] <= target
+
+
+def test_triangle_normal_peak_cannot_spend_each_corner_margin_twice():
+    from loadpath.panelerror import _normal_enclosure
+
+    # N = (1/2 - 3r²/2, 0, 1), r measured from the centre of a unit
+    # equilateral triangle. At the corners r² = 1/3. Giving each edge
+    # both full diagonal terms would falsely cap the centre at asin(.4).
+    cells = np.array([[[0., 0., 0., 0., 1.], [1., 0., 0., 0., 1.], [.5, np.sqrt(.75), 0., 0., 1.]]])
+    source = np.array([[0., 0., 1.]])
+    curvature = np.array([[3., 3.]])
+    angles, upper, _ = _normal_enclosure(cells, source, curvature, np.pi, np.arcsin(.4))
+    assert angles.max() == 0.
+    assert upper[0] >= np.arctan(.5)
+
+
 def test_triangle_normal_probes_keep_distinct_sites_and_knot_sides():
     from unittest.mock import patch
     from loadpath import classa, panelerror
