@@ -20,6 +20,8 @@ dependencies = [
   "rtree>=1.0",
   # compiled kernels for meshing big lattices (selfx.py, meshops.py, struts.py); each has a numpy fallback
   "numba>=0.59",
+  # profilemill.py (milled parts closed level by level in exact 2D) runs in every milling run; 0.1.8 imported it without declaring it
+  "shapely>=2.0",
 ]
 keywords = ["topology optimization", "generative design", "3d printing", "fea", "cad"]
 classifiers = [

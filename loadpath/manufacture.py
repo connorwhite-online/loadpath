@@ -576,6 +576,19 @@ def _reach_read(study, mesh, access, design_pitch: float, shift: float):
     return float(unreach.sum() * rp ** 3), float(hidden.sum() * rp ** 3)
 
 
+def _second_setup(solid, access, pitch: float, forced) -> dict:
+    """The one other side that cuts most of the undercut the drawn keep-outs force."""
+    best = {"direction": None, "reaches": 0.0}
+    for d in [(a, sg) for a in range(3) for sg in (1, -1)]:
+        if d in access.directions:
+            continue
+        blocked = machinable(solid, Access(access.kind, [d]), pitch)
+        share = 1.0 - float((blocked & forced).sum()) / max(int(forced.sum()), 1)
+        if share > best["reaches"]:
+            best = {"direction": _label(d), "reaches": share}
+    return best
+
+
 def report(study, domain, mesh) -> dict:
     """What the delivered mesh does against the study's manufacturing
     constraints. Milling reach and undercut are read on the reach grid
@@ -617,7 +630,13 @@ def report(study, domain, mesh) -> dict:
         out["access"] = access.summary() | {
             "undercutVolume": float(hidden.sum() * v),
             "undercutInKeepOuts": float((hidden & keep).sum() * v),
+            # what the drawn keep-outs force (a driver's tunnel along x, a side bore) against what the
+            # grown shape adds: only the second is the part's to fix
+            "undercutForced": float((hidden & keep).sum() * v),
+            "undercutGrown": float((hidden & ~keep).sum() * v),
         }
+        if access.kind == "milling" and (hidden & keep).any():
+            out["access"]["secondSetup"] = _second_setup(rsolid, access, rp, hidden & keep)
         if access.kind == "casting":
             out["draft"] = draft_report(study, mesh, access, domain.pitch,
                                         center=lo + 0.5 * np.asarray(domain.dims) * domain.pitch)
@@ -638,6 +657,18 @@ def report(study, domain, mesh) -> dict:
         pres = domain.full_grid(domain.preserve.astype(float)) > 0.5
         out["maxMember"] = {"limit": mx, "measured": member_thickness(solid, pres, domain.pitch)}
     warn = list((out.get("machining") or {}).get("warnings", []))
+    acc_out = out.get("access") or {}
+    if access is not None and access.kind == "milling":
+        noise = 25.0 * (out["machining"]["reachPitch"] ** 3)      # a 3 x 3 x 3 block of cells: the grid's own slivers
+        if acc_out.get("undercutGrown", 0.0) > noise:
+            warn.append(f"{acc_out['undercutGrown']:.0f} mm^3 of the grown shape is undercut for the cutter "
+                        f"({', '.join(_label(d) for d in access.directions)} only): this part is not machinable in this setup")
+        if acc_out.get("undercutForced", 0.0) > noise:
+            sec = acc_out.get("secondSetup") or {}
+            where = (f"; they need a second setup from {sec['direction']} (it reaches {sec['reaches']:.0%} of them)"
+                     if sec.get("direction") else "")
+            warn.append(f"{acc_out['undercutForced']:.0f} mm^3 of the drawn keep-outs (screw-driver tunnels, side bores) "
+                        f"cannot be cut from {', '.join(_label(d) for d in access.directions)}{where}")
     d = out.get("draft")
     if d and d["required"] > 0 and d["underDraftedArea"] > 0.02 * max(d["wallArea"], 1.0):
         warn.append(f"{d['underDraftedArea']:.0f} mm^2 of wall ({d['underDraftedShare']:.0%}) has less than "

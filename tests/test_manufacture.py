@@ -361,6 +361,34 @@ def test_profile_closure_makes_a_one_axis_milled_part_reachable_by_construction(
     assert not profilemill.applies(two)
 
 
+def test_undercut_is_split_into_forced_by_keep_outs_and_grown():
+    """A driver tunnel along x under a +z-only part is undercut the drawn keep-out
+    forces; the report says so, names the second setup, and does not count it
+    against the grown shape (the shelf run's 6632 mm^3 was 99.9% this)."""
+    import trimesh
+
+    from loadpath.manufacture import report
+
+    s = study_from_dict({**BEAM, "designSpace": {"type": "box", "min": [0, 0, 0], "max": [60, 40, 15]},
+                         "supports": [{"shape": {"type": "box", "min": [-1, -1, -1], "max": [0.01, 41, 16]}}],
+                         "loads": [{"shape": {"type": "box", "min": [59, -1, -1], "max": [61, 41, 16]},
+                                    "force": [0, 0, -100]}],
+                         "keepOut": [{"id": "driver", "shape": {"type": "cylinder", "center": [30, 20, 7.5],
+                                                                   "axis": "x", "length": 70, "r": 4.5}}],
+                         "milling": {"axes": 3, "directions": ["+z"], "toolDiameter": 6}})
+    block = trimesh.creation.box(extents=[60, 40, 15]); block.apply_translation([30, 20, 7.5])
+    tunnel = trimesh.creation.cylinder(radius=4.5, height=70, sections=48)
+    tunnel.apply_transform(trimesh.transformations.rotation_matrix(np.pi / 2, [0, 1, 0]))
+    tunnel.apply_translation([30, 20, 7.5])
+    part = block.difference(tunnel)
+    r = report(s, build_domain(s, pitch=3.0), part)
+    a = r["access"]
+    assert a["undercutForced"] > 2500 and a["undercutGrown"] < 25 * r["machining"]["reachPitch"] ** 3, a
+    assert a["secondSetup"]["direction"] in ("+x", "-x") and a["secondSetup"]["reaches"] > 0.95, a
+    assert any("second setup" in w for w in r["warnings"]), r["warnings"]
+    assert abs(a["undercutVolume"] - (a["undercutForced"] + a["undercutGrown"])) < 1e-6
+
+
 TESTS = [
     test_access_filter_gradient,
     test_machinable_access_tool_and_floors,
@@ -375,6 +403,7 @@ TESTS = [
     test_machining_report_reach_and_time,
     test_unmachinable_voids_filled_on_delivery,
     test_reach_reads_the_same_on_every_design_grid,
+    test_undercut_is_split_into_forced_by_keep_outs_and_grown,
     test_profile_closure_makes_a_one_axis_milled_part_reachable_by_construction,
 ]
 
