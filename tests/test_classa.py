@@ -2832,6 +2832,31 @@ def test_oblique_trim_rejects_monotone_spans_before_building_a_grid():
     grid.assert_not_called()
 
 
+def test_shell_skips_only_enclosed_oblique_trims():
+    from unittest.mock import patch
+    from OCP.BRep import BRep_Builder
+    from OCP.Precision import Precision
+    from OCP.TopoDS import TopoDS_Compound
+
+    # The first cut spans [-1, 2] in X and Y and [-2, 4] in Z. Only
+    # the third panel extends it, at a stationary point off the rim.
+    outer = _graph(lambda x, y: 2*x, -1, 2, -1, 2)
+    outer.sample_uv = np.array([[0, 0], [1, 0], [1, .25], [.25, 1], [0, 1]])
+    frame = SU.trim_panel(outer, np.array([[0, 1, 2], [0, 2, 3], [0, 3, 4]]))
+    inner = _oblique_quintic(lambda u, v: u + v, 0.)
+    crown = _oblique_quintic(lambda u, v: 6 - (u-.3)**2 - (v-.4)**2, 0.)
+    builder, group = BRep_Builder(), TopoDS_Compound()
+    builder.MakeCompound(group)
+    for face in (frame, inner, crown):
+        builder.Add(group, face)
+    tol = Precision.Confusion_s()
+    expected = np.linalg.norm(np.array([3., 3., 8.]) + 2*tol)
+    with patch.object(C, "_rim_extrema", wraps=C._rim_extrema) as rim:
+        size = C.part_size(group)
+    assert abs(size - expected) < tol and size == C._Inspection(group).size
+    assert rim.call_count == 2
+
+
 def test_oblique_trim_keeps_a_stationary_knot_on_a_steep_graph():
     from OCP.Precision import Precision
 
@@ -6017,6 +6042,7 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_oblique_trim_resolves_edge_and_interior_extrema, test_oblique_trim_keeps_a_peak_in_a_partly_cut_span,
          test_stationary_mask_keeps_tolerance_ties_in_both_directions,
          test_oblique_trim_rejects_monotone_spans_before_building_a_grid,
+         test_shell_skips_only_enclosed_oblique_trims,
          test_oblique_trim_keeps_a_stationary_knot_on_a_steep_graph, test_oblique_hole_excludes_the_stationary_point,
          test_oblique_trim_moves_a_stationary_point_across_a_slanted_edge,
          test_standalone_size_walks_each_oblique_wire_once, test_oblique_size_and_combs_share_the_wire_but_resample,

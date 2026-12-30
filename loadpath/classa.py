@@ -2724,7 +2724,30 @@ def _stationary_mask(nets, tol):
     return keep
 
 
-def _polygon_extrema(face, e, nets, lines, gap, tol):
+_ENCLOSED = object()
+
+
+def _enclosed_trim(face, e, nets, tol, reference, best):
+    """Can neither this trim nor its kernel fallback extend the shell box?"""
+    from OCP.Bnd import Bnd_Box
+    from OCP.BRepBndLib import BRepBndLib
+
+    # The drift test has already bounded any excursion off the support
+    # by tol. Compare in the same local frame as the shell reduction.
+    delta = e.origin - reference
+    if not (np.all(-nets.min(axis=(1, 2, 3)) - delta + tol < best[:3]) and
+            np.all(nets.max(axis=(1, 2, 3)) + delta + tol < best[3:])):
+        return False
+    # Subdivision could run out of workspace. Require the same outer
+    # box as booleans.box would use for such a face, ignoring any mesh.
+    box = Bnd_Box()
+    BRepBndLib.Add_s(face.face if isinstance(face, _CombFace) else face, box, False)
+    return (not box.IsVoid() and not box.IsOpen() and
+            np.all(reference - box.CornerMin().Coord() < best[:3]) and
+            np.all(box.CornerMax().Coord() - reference < best[3:]))
+
+
+def _polygon_extrema(face, e, nets, lines, gap, tol, *, shell=None):
     """A C1 panel reaches each extremum on the rim or at a stationary point."""
     from .surfacing import _BASIS_CACHE_MAX_ENTRY
 
@@ -2745,9 +2768,12 @@ def _polygon_extrema(face, e, nets, lines, gap, tol):
     clipped = np.clip(lines, 0., 1.)
     du, dv = gap + np.max(np.abs(lines - clipped), axis=(0, 1))
     drift = du * np.abs(U).max() + dv * np.abs(V).max()
+    budget = tol
     tol -= drift * (1 + 2*du/hu.min())**e.p * (1 + 2*dv/hv.min())**e.q
     if not tol > 0:
         return None
+    if shell is not None and _enclosed_trim(face, e, nets, budget, *shell):
+        return _ENCLOSED
 
     def peak(d):
         return np.abs(d).max(axis=(1, 2, 3))
@@ -3753,7 +3779,7 @@ def _polynomial_crop(face, e, bounds, rectangle, tol):
     return (inner, budget) if budget > 0 else None
 
 
-def _panel_extrema(face, tol, panel=None, extract=_bezier_spans, *, crop_box=None):
+def _panel_extrema(face, tol, panel=None, extract=_bezier_spans, *, crop_box=None, shell=None):
     """Attained maxima of -x, -y, -z, x, y, z on a retained spline face.
 
     A Bezier patch's corners give an attained lower bound on its maximum
@@ -3763,7 +3789,8 @@ def _panel_extrema(face, tol, panel=None, extract=_bezier_spans, *, crop_box=Non
     its own kernel box without discarding another face's resolved peak.
     With a kernel fallback (crop_box), also resolve polynomial crops
     and constrain unresolved rational ones. Use _DEFER_CROP to return
-    the latter's intervals for shell sizing.
+    the latter's intervals for shell sizing. With an existing shell
+    box, an oblique trim strictly inside it may return _ENCLOSED.
     """
     from OCP.BRep import BRep_Tool
     from OCP.BRepTools import BRepTools
@@ -3872,7 +3899,7 @@ def _panel_extrema(face, tol, panel=None, extract=_bezier_spans, *, crop_box=Non
     if cells is not None:
         nets = nets[:, cells]
     if lines is not None:
-        return _polygon_extrema(panel or face, e, nets, lines, gap, tol)
+        return _polygon_extrema(panel or face, e, nets, lines, gap, tol, shell=shell)
     return _polynomial_extrema(e, nets, tol, trimmed=cells is not None)
 
 
@@ -4029,7 +4056,12 @@ def _panel_size(shape, panels=(), *, crop_box=None):
         # Topology indexes distinct faces, while the shape iterator
         # visits every use. Require the same placement and orientation.
         panel = panels[i] if i < len(panels) and panels[i].face.IsEqual(f) else None
-        local = _panel_extrema(TopoDS.Face(f), tol, panel, extract, crop_box=kernel)
+        # Until a cut is resolved, even an enclosed trim can decide
+        # whether unsupported neighbours defer the entire shape to OCCT.
+        shell = (reference, best) if trimmed else None
+        local = _panel_extrema(TopoDS.Face(f), tol, panel, extract, crop_box=kernel, shell=shell)
+        if local is _ENCLOSED:
+            continue
         if local is None or local is _KERNEL_RECTANGLE:
             unsupported |= local is None
             other.append(f)
