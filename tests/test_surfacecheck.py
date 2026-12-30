@@ -1673,6 +1673,44 @@ def test_zebra_supersample_strips_keep_packed_order_across_empty_rows():
                 render(gray[:-1])
 
 
+def test_zebra_sweep_spans_follow_each_sensor_row_and_restart_each_frame():
+    from unittest.mock import patch
+
+    h, w = 5, 73
+    for k in (2, 3, 4, 5, 16):
+        mask = np.zeros((h*k, w*k), bool)
+        mask[:k] = True
+        # Same total on both sides, but the visible subrow changes.
+        mask[k, :21*k] = True
+        mask[2*k-1, 21*k:] = True
+        mask[3*k:, 1:-1] = True
+        mask[4*k:, ::k] = False
+        mask = mask[:, ::-1]
+        gray = np.arange(mask.sum(), dtype=np.uint8)
+        with patch.object(Q, "_stripe_subrow_kernel", wraps=Q._stripe_subrow_kernel) as kernel:
+            render = Q._stripe_renderer(mask, (-1., 73.5, 300.), k, sweep=True)
+            if Q._sweep_kernels()[1] is not None:
+                kernel.assert_called_once_with()
+            for values in (gray, gray[::-1], gray):
+                full = np.empty((*mask.shape, 3), np.uint8)
+                full[:] = (0, 73, 255)
+                full[mask] = values[:, None]
+                sums = full.reshape(h, k, w, k, 3).sum(axis=(1, 3), dtype=np.int64)
+                image = render(values)
+                np.testing.assert_array_equal(image, (sums + k*k//2) // (k*k))
+                image.fill(0)
+            with np.testing.assert_raises_regex(ValueError, "visible sample"):
+                render(gray[:-1])
+
+        # Alternating whole pixels would expand the count table.
+        mask[:] = (np.arange(w*k) // k) % 2 == 0
+        with patch.object(Q, "_stripe_subrow_kernel") as kernel:
+            render = Q._stripe_renderer(mask, (0, 0, 0), k, sweep=True)
+            image = render(np.full(mask.sum(), 255, np.uint8))
+            kernel.assert_not_called()
+            np.testing.assert_array_equal(image[..., 0], mask[::k, ::k] * 255)
+
+
 def test_zebra_sweep_packs_odd_and_even_grids_at_every_rounding_boundary():
     from unittest.mock import patch
 

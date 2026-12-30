@@ -119,6 +119,8 @@ catch a phantom ridge or a lump before anyone looks:
   gray transitions and on the same six reopened STEP windows.
   Compared span-based RGB sweeps against masked images on the Carrera
   mesh, six reopened STEP windows and silhouettes with holes.
+  Checked supersampled spans against dense subrow counts on those
+  views with grid and rotated samples.
   Compared top-view scan rays with general camera reflections on a rational
   saddle, grazing normals and the six reopened Carrera windows. Checked
   grid and rotated scan samples against high-resolution pixel averages
@@ -2952,6 +2954,97 @@ def _stripe_spans(mask, background):
     return render
 
 
+@lru_cache(maxsize=1)
+def _stripe_subrow_kernel():
+    from .raster import njit
+
+    @njit(cache=True)
+    def resolve(gray, ends, counts, starts, base, w, rgb):
+        # Each sensor row has its own cursor into the packed samples.
+        # Keep these local so simultaneous sweeps can share the view.
+        pos = starts.copy()
+        sums = np.empty(w, np.int32)
+        k = counts.shape[1]
+        area = k*k
+        scale = ((1 << 32) + area - 1) // area  # exact as in _sweep_kernels
+        lo = 0
+        for t, hi in enumerate(ends):
+            row = (lo // w)*k
+            width = hi - lo
+            sums[:width] = 0
+            for j in range(k):
+                size = counts[t, j]
+                if size == 0:
+                    continue
+                values = gray[pos[row+j]:]
+                pos[row+j] += width * size
+                # Constant strides let the compiler sum adjacent pixels
+                # together on the common 2x2, 3x3 and 4x4 grids.
+                if size == 2:
+                    for i in range(width):
+                        sums[i] += values[2*i] + values[2*i+1]
+                elif size == 3:
+                    for i in range(width):
+                        sums[i] += values[3*i] + values[3*i+1] + values[3*i+2]
+                elif size == 4:
+                    for i in range(width):
+                        sums[i] += values[4*i] + values[4*i+1] + values[4*i+2] + values[4*i+3]
+                else:
+                    for i in range(width):
+                        total = 0
+                        for a in range(size):
+                            total += values[size*i+a]
+                        sums[i] += total
+            r, g, b = base[t]
+            pixels = rgb[3*lo:3*hi]
+            for i in range(width):
+                pixels[3*i] = ((sums[i] + r) * scale) >> 32
+                pixels[3*i+1] = ((sums[i] + g) * scale) >> 32
+                pixels[3*i+2] = ((sums[i] + b) * scale) >> 32
+            lo = hi
+
+    return resolve
+
+
+def _stripe_subrow_spans(runs, color, k):
+    """Group pixels with equal visible counts in *each* sensor subrow."""
+    h, w = runs.shape[0] // k, runs.shape[1]
+    if not runs.size or color.shape != (3,):
+        return None
+    changes = np.zeros((h, w), bool)
+    for j in range(k):
+        row = runs[j::k]
+        changes[:, :-1] |= row[:, 1:] != row[:, :-1]
+    changes[:, -1] = True  # a span cannot cross an output row
+    # Short spans cost more to decode. Require the change bitmap and
+    # span table together to fit in the space used by the dense counts.
+    index_bytes = np.dtype(np.intp).itemsize
+    per_span = index_bytes + k + 3*np.dtype(np.uint16).itemsize
+    table_bytes = np.count_nonzero(changes)*per_span + h*k*index_bytes
+    if changes.nbytes + table_bytes >= runs.nbytes:
+        return None
+
+    ends = np.flatnonzero(changes)
+    y, x = np.divmod(ends, w)
+    counts = runs.reshape(h, k, w)[y, :, x]
+    ends += 1
+    covered = counts.sum(axis=1, dtype=np.uint16)
+    base = (k*k - covered[:, None]) * color.astype(np.uint8) + k*k//2
+    totals = runs.sum(axis=1, dtype=np.intp)
+    starts = totals.cumsum() - totals
+    size = int(totals.sum())
+    resolve = _stripe_subrow_kernel()
+
+    def render(gray):
+        if gray.shape != (size,):
+            raise ValueError("expected one stripe value per visible sample")
+        image = np.empty((h, w, 3), np.uint8)
+        resolve(gray, ends, counts, starts, base, w, image.ravel())
+        return image
+
+    return render
+
+
 def _stripe_renderer(mask, background, supersample, *, sweep=False):
     """Resolve shaded samples, preserving distinct normals across creases."""
     k = int(supersample)
@@ -2971,12 +3064,16 @@ def _stripe_renderer(mask, background, supersample, *, sweep=False):
     if sweep and dtype == np.uint16:
         _, resolve = _sweep_kernels()
         if resolve is not None:
-            bg = np.empty((3, h, w), np.uint8)
-            bg.transpose(1, 2, 0)[:] = color
             subrows = mask.reshape(h*k, w, k)
             runs = subrows[:, :, 0].astype(np.uint8)
             for i in range(1, k):
                 runs += subrows[:, :, i]
+            if mask.dtype == np.bool_:
+                spans = _stripe_subrow_spans(runs, color, k)
+                if spans is not None:
+                    return spans
+            bg = np.empty((3, h, w), np.uint8)
+            bg.transpose(1, 2, 0)[:] = color
             covered = runs.reshape(h, k, w).sum(axis=1, dtype=dtype)
             base = (area - covered) * bg + area // 2
             size = int(covered.sum())
