@@ -5967,6 +5967,35 @@ def test_mesh_comb_samples_once_per_face_grid():
         assert offset.call_count == 2
 
 
+def test_ripple_crossings_and_visibility_limits():
+    # Orthogonal to 1, s, s² on unit steps. Only the three-sample crest
+    # between 15/8 and 33/8 qualifies, despite the taller one-sample dips.
+    off = np.array([3., -7., 1., 6., 1., -7., 3.])
+    seg = np.ones(6)
+    peak = C._ripple(None, seg, offset=off)
+    np.testing.assert_allclose(peak, (16 * np.pi**2 / 3, 6., 4.5))
+    # Two trapezoidal integrals give off + 26*s - 3, the same residual.
+    dk = np.array([0., 64., -56., 36., -56., 64., 0.])
+    np.testing.assert_allclose(C._ripple(dk, seg), peak)
+    _, amp, L = peak
+    assert C._ripple(None, seg, offset=off, floor=amp) == (0., 0., 0.)
+    assert C._ripple(None, seg, offset=off, floor=np.nextafter(amp, 0.), shortest=L/2) == peak
+    assert C._ripple(None, seg, offset=off, shortest=np.nextafter(L/2, np.inf)) == (0., 0., 0.)
+    split = np.r_[off, np.nan, 2 * off]
+    np.testing.assert_allclose(C._ripple(None, np.ones(14), offset=split), (2 * peak[0], 2 * amp, L))
+    split[3::8] = np.nan
+    assert C._ripple(None, np.ones(14), offset=split) == (0., 0., 0.)
+
+
+def test_ripple_keeps_the_first_tied_half_wave():
+    # The zero sample doesn't split the first crest. At s = 3 the
+    # amplitude and wavelength both double, leaving the turn unchanged.
+    s = np.array([0., 1., 2., 5., 6., 9.])
+    r = np.array([1., 0., 1., -2., -2., -2.])
+    assert C._ripple_peak(s, r, 0., 0.)[1:] == (1., 6.)
+    assert C._ripple_peak(s[-1] - s[::-1], r[::-1], 0., 0.)[1:] == (2., 12.)
+
+
 def test_ripple_reuses_the_directional_section_lengths():
     from unittest.mock import patch
 
@@ -6524,6 +6553,7 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_trimmed_rate_peak_and_energy_exclude_the_leading_corner,
          test_mesh_form_interpolates_at_the_closest_point_on_a_skew_edge,
          test_trimmed_comb_callbacks_keep_the_full_tangent_grid, test_mesh_comb_samples_once_per_face_grid,
+         test_ripple_crossings_and_visibility_limits, test_ripple_keeps_the_first_tied_half_wave,
          test_ripple_reuses_the_directional_section_lengths, test_trimmed_comb_checks_speeds_across_empty_strips,
          test_trimmed_comb_skips_only_exterior_samples, test_trimmed_comb_fast_path_matches_directional_checks,
          test_notch_discards_curvature_and_rate_outside_the_face, test_notch_preserves_the_knot_limit_along_the_cut,

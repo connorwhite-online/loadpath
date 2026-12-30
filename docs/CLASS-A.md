@@ -6849,6 +6849,37 @@ interval −7.0% to +11.9%). On the first hood face, passing only the
 curvature callback at 211 cost 8.8% more paired time. With Numba
 unavailable the direct reference at 72 cost 8.4% more.
 
+### Measuring ripple along a reference section
+
+For each uninterrupted section, fit the same quadratic in arclength
+to the signed offset or twice-integrated curvature difference. Scan
+the residuals once, tracking the peak amplitude between crossings.
+Interpolate a crossing only for adjacent samples of opposite sign.
+An exact zero leaves the wave intact. Ties keep the first wave.
+A trim gap restarts the fit.
+
+Against `d0d2e6e1`, use the four STEP windows, first-hit meshes and
+16 alternating warm pairs described above. At grid 72 the 16 faces
+give 2,304 sections. Median wall times in ms exclude JIT startup.
+
+| Reference supplied to `face_metrics` | Grid 12 | Grid 72 | Grid 211, first hood face only |
+|---|---:|---:|---:|
+| `reference=mesh` | 147.7 → 93.5 | 703.5 → 468.4 | 168.3 → 116.7 |
+| `reference=mesh.__call__` | — | 959.4 → 614.9 | 205.4 → 164.2 |
+
+At grid 72 the direct comparison saved 34.6% in paired wall time
+(95% interval 29.8–40.5%, resampling adjacent opposite-order pairs).
+Replaying just the 2,304 calls to `_ripple` from the direct comparison
+took 390.4 → 95.2 ms. Peak traced allocation for the whole check
+stayed near 3.72 MiB.
+
+All 384 face reports across the original and rational charts matched
+exactly. The roof controls still passed at 10 µm and failed at 100 µm.
+The standard joined fit and grades without a reference made zero
+calls to the scan. The five-window batch including one GLB decode
+took 1.11 → 1.19 s (12 pairs, paired change +15.9%, 95% interval
+−0.2% to +19.6%).
+
 ### Evaluating dense spline rows for curvature checks
 
 On a tensor grid or a small batch of paired sites, find the knot

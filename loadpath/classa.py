@@ -328,6 +328,8 @@ Sharing a mesh projection across directions is checked against independent
 curvature and offset calls on notched patches and reopened Carrera cells.
 Mesh curvature at a closest edge or vertex is checked on a skew triangle
 in cyclic orders and against projected points on the Carrera reference meshes.
+The streaming ripple scan is checked against known crossings and the
+array calculation on gapped sections and reopened Carrera windows.
 Full rectangular comb reports are checked against individual walks on
 analytic graphs and the reopened joined Carrera windows.
 Open-grid screening counts are checked against full section walks at
@@ -5970,6 +5972,31 @@ def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None, form=None,
     return out
 
 
+@njit(cache=True)
+def _ripple_peak(s, r, floor, shortest):
+    """Read the detrended half-waves in order, keeping the first worst turn."""
+    best = (0.0, 0.0, 0.0)
+    start, left, amp = 0, s[0], abs(r[0])
+    for j in range(1, len(r) + 1):
+        if j == len(r):
+            right = s[-1]
+        elif r[j - 1] < 0 < r[j] or r[j - 1] > 0 > r[j]:
+            # Strict sign change only. Interpolate in arclength so the
+            # half-wave isn't shortened by a sample at every crossing.
+            right = s[j - 1] + (s[j] - s[j - 1]) * r[j - 1] / (r[j - 1] - r[j])
+        else:
+            amp = max(amp, abs(r[j]))
+            continue
+        if j - start >= 3 and not (amp <= floor or right - left < shortest):
+            L = 2.0 * float(right - left)
+            turn = 4.0 * np.pi ** 2 * float(amp) / L
+            if turn > best[0]:
+                best = (turn, float(amp), L)
+        if j < len(r):
+            start, left, amp = j, right, abs(r[j])
+    return best
+
+
 def _ripple(dk, seg, floor=0.0, offset=None, shortest=0.0):
     """The worst visible half-wave of the shape a comb difference dk (1/mm,
     at samples spaced seg mm; NaN where unused) adds along one iso-curve:
@@ -5985,33 +6012,34 @@ def _ripple(dk, seg, floor=0.0, offset=None, shortest=0.0):
     directly in place of the twice-integrated dk."""
     best = (0.0, 0.0, 0.0)
     ok = ~np.isnan(dk if offset is None else offset)
-    edges = np.flatnonzero(np.diff(np.r_[0, ok.astype(int), 0]))
-    for a, b in zip(edges[::2], edges[1::2]):
+    if ok.all():
+        runs = ((0, len(ok)),)
+    else:
+        edges = np.flatnonzero(np.diff(ok, prepend=False, append=False))
+        runs = zip(edges[::2], edges[1::2])
+    for a, b in runs:
         if b - a < 5:
             continue
         ds = seg[a:b - 1]
-        s = np.r_[0.0, np.cumsum(ds)]
+        # Build the same quadratic fit in place for each uninterrupted run.
+        A = np.empty((b - a, 3))
+        A[:, 0] = 1.0
+        s = A[:, 1]
+        s[0] = 0.0
+        np.cumsum(ds, out=s[1:])
+        np.multiply(s, s, out=A[:, 2])
         if offset is None:
             k = dk[a:b]
-            th = np.r_[0.0, np.cumsum(0.5 * (k[1:] + k[:-1]) * ds)]   # the turn the face adds
-            d = np.r_[0.0, np.cumsum(0.5 * (th[1:] + th[:-1]) * ds)]  # the offset it adds
+            th, d = np.empty(b - a), np.empty(b - a)
+            th[0] = d[0] = 0.0
+            np.cumsum(0.5 * (k[1:] + k[:-1]) * ds, out=th[1:])    # the turn the face adds
+            np.cumsum(0.5 * (th[1:] + th[:-1]) * ds, out=d[1:])  # the offset it adds
         else:
             d = offset[a:b]
-        A = np.c_[np.ones_like(s), s, s * s]
         r = d - A @ np.linalg.lstsq(A, d, rcond=None)[0]
-        cut = np.flatnonzero(np.sign(r[1:]) * np.sign(r[:-1]) < 0) + 1
-        # where r crosses zero between samples (linear), so a half-wave's length is not short by a sample
-        x = s[cut - 1] + (s[cut] - s[cut - 1]) * r[cut - 1] / (r[cut - 1] - r[cut])
-        x0, x1 = np.r_[s[0], x], np.r_[x, s[-1]]
-        for i, j, a0, a1 in zip(np.r_[0, cut], np.r_[cut, len(r)], x0, x1):
-            if j - i < 3:
-                continue
-            amp, L = float(np.abs(r[i:j]).max()), 2.0 * float(a1 - a0)
-            if amp <= floor or L / 2.0 < shortest:
-                continue
-            turn = 4.0 * np.pi ** 2 * amp / L
-            if turn > best[0]:
-                best = (turn, amp, L)
+        peak = _ripple_peak(s, r, floor, shortest)
+        if peak[0] > best[0]:
+            best = peak
     return best
 
 
