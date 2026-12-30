@@ -193,7 +193,9 @@ on knot-split planes and parabolic cylinders with bowed opposite edges.
 Fallback edge bounds are checked on narrow cubic spans, including
 transformed instances and reopened STEP panels. Trim envelopes are
 checked against oblique cuts with known extrema and a sewn curvature
-jump on either side of the stripe limit after STEP transfer.
+jump on either side of the stripe limit after STEP transfer. Vertex
+bridges are checked on refitted STEP trims against analytic peaks
+and on bowed gaps that leave the common vertex tolerance.
 Edge peak bounds are checked on tilted parabolas and against independent
 signed extrema on reopened Carrera cells with quadratic and cubic trims.
 Positive excess above the inset box is checked on rational parabolas
@@ -4080,6 +4082,66 @@ def _bound_rim(face, body, rim, spans, tol):
         BRepBndLib.AddOptimal_s(edge, rim, False, False)
 
 
+def _trim_bridge(panel, bounds, incoming, outgoing, a, b):
+    """Can two UV ends connect on the surface inside their common vertex tolerance?"""
+    from OCP.BRep import BRep_Tool
+    from OCP.Precision import Precision
+    from OCP.TopAbs import TopAbs_REVERSED
+    from OCP.TopExp import TopExp
+
+    vertex = TopExp.LastVertex_s(incoming, True)
+    if vertex.IsNull() or not vertex.IsSame(TopExp.FirstVertex_s(outgoing, True)):
+        return False
+    centre = BRep_Tool.Pnt_s(vertex)
+    tol = Precision.Confusion_s()
+    # Require the actual oriented 3D edges to meet at kernel precision.
+    # A STEP vertex tolerance alone can hide an open physical wire.
+    for edge, last in ((incoming, True), (outgoing, False)):
+        curve = BRep_Tool.Curve_s(edge, 0., 0.)
+        if curve is None:
+            return False
+        lo, hi = BRep_Tool.Range_s(edge)
+        t = hi if last != (edge.Orientation() == TopAbs_REVERSED) else lo
+        if not curve.Value(t).Distance(centre) <= tol:
+            return False
+
+    lo, hi = np.reshape(bounds, (2, 2)).T
+    uv = (np.array([a, b]) - lo) / (hi-lo)
+    return _vertex_path(panel, uv, centre.Coord(), BRep_Tool.Tolerance_s(vertex))
+
+
+def _vertex_path(panel, uv, centre, radius):
+    """Certify the entire straight UV connector inside the 3D vertex ball."""
+    from math import comb
+    from OCP.Precision import Precision
+
+    if not np.isfinite(uv).all():
+        return False
+    # Restrict to one knot cell. The envelope also checks polynomial
+    # growth when a terminal span extends past the support.
+    rows, active = [], []
+    p, q = panel.udeg, panel.vdeg
+    for (t, degree), x in zip(((panel.uknots, p), (panel.vknots, q)), uv.T):
+        interior = t[degree+1:-degree-1]
+        i = np.searchsorted(interior, x.min(), side="right")
+        if i < len(interior) and x.max() > interior[i]:
+            return False
+        active.append(slice(i, i+degree+1))
+        rows.append(_bernstein_weights_numpy(t, degree, np.array([i+degree]), x[:, None])[0])
+
+    # Both axes advance at the same parameter. Products of Bernstein
+    # basis functions contribute to a single coefficient of degree p+q.
+    net = panel.poles[tuple(active)] - centre
+    patch = np.einsum("ia,jb,abc->ijc", rows[0], rows[1], net)
+    poles = np.zeros((p+q+1, 3))
+    for i in range(p+1):
+        for j in range(q+1):
+            poles[i+j] += patch[i, j] * (comb(p, i)*comb(q, j)/comb(p+q, i+j))
+    # At least one pcurve must still reach the physical corner.
+    d = np.linalg.norm(poles, axis=1)
+    return d.max() <= radius and min(d[0], d[-1]) <= Precision.Confusion_s()
+
+
 def _trim_envelope(face, s, tol):
     """Outer XYZ limits from a polynomial face and the hull of its UV trim."""
     from OCP.TopAbs import TopAbs_OUT
@@ -4108,7 +4170,7 @@ def _trim_envelope(face, s, tol):
 
     # An affine function reaches its extrema on the outline. Keep paired
     # UV coordinates: independent U and V limits can restore a cut corner.
-    uv = _spline_boxes(face, _BASIS_CACHE_MAX_ENTRY // (3*8), controls=True)
+    uv = _spline_boxes(face, _BASIS_CACHE_MAX_ENTRY // (3*8), envelope=panel)
     if uv is None or _classifier(face).PerformInfinitePoint() != TopAbs_OUT:
         return None
     lo, hi = np.reshape(s.Bounds(), (2, 2)).T
@@ -6300,7 +6362,7 @@ def _spline_inside(face, uv, us, vs):
 
 
 def _spline_boxes(face, samples, *, lines_only=False, affine_extensions=False,
-                  polynomial_extensions=False, controls=False):
+                  polynomial_extensions=False, envelope=None):
     """Bound the UV trims of a nonperiodic spline, or request a pointwise test.
 
     A line lies in its endpoint box and a polynomial B-spline in its
@@ -6308,8 +6370,9 @@ def _spline_boxes(face, samples, *, lines_only=False, affine_extensions=False,
     wire order and UV closure independently of any source mesh. A shared
     3D vertex can bridge a UV gap larger than the classifier tolerance.
     Return the largest gap on each axis for spatial error accounting.
-    For a trim enclosure return the control points themselves, with
-    each endpoint gap closed inside its box, without caching the walk.
+    Only the outer envelope can use a wider, physically verified
+    bridge. It retains all four gap corners and the paired control
+    points. This result cannot classify UV sites and is never cached.
     Checked against pointwise OCCT on reimported Carrera panels.
     """
     from OCP.BRep import BRep_Tool
@@ -6334,7 +6397,7 @@ def _spline_boxes(face, samples, *, lines_only=False, affine_extensions=False,
     segments, hulls = [], []
     gap = np.zeros(2)
     for wire in wires:
-        path = []
+        path, edges = [], []
         previous_hulls = len(hulls)
         walk = BRepTools_WireExplorer(wire)
         while walk.More():
@@ -6360,7 +6423,7 @@ def _spline_boxes(face, samples, *, lines_only=False, affine_extensions=False,
                     return None
                 else:
                     poles = np.array([curve.Pole(i+1).Coord() for i in range(n_poles)])
-                if controls:
+                if envelope is not None:
                     required += len(poles)
                     if required > samples:
                         return None
@@ -6372,6 +6435,8 @@ def _spline_boxes(face, samples, *, lines_only=False, affine_extensions=False,
             elif edge.Orientation() != TopAbs_FORWARD:
                 return None
             path.append((curve.Value(a).Coord(), curve.Value(b).Coord()))
+            if envelope is not None:
+                edges.append(edge)
             walk.Next()
         # WireExplorer can stop before covering every edge.
         if not path or len(path) != wire.NbChildren():
@@ -6382,11 +6447,17 @@ def _spline_boxes(face, samples, *, lines_only=False, affine_extensions=False,
         delta = np.abs(ends[:, 1] - starts[2:])
         gap = np.maximum(gap, delta.max(axis=0))
         if np.any(gap > _UV_TOL):
-            return None
+            if envelope is None or not BRep_Tool.IsClosed_s(wire):
+                return None
+            bounds = BRep_Tool.Surface_s(face).Bounds()
+            for i in np.flatnonzero((delta > _UV_TOL).any(axis=1)):
+                j = (i+1) % len(path)
+                if not _trim_bridge(envelope, bounds, edges[i], edges[j], ends[i, 1], ends[j, 0]):
+                    return None
         if len(hulls) == previous_hulls and not _resolved_line_loop(starts):
             return None
         segments.append(ends)
-    if controls:
+    if envelope is not None:
         for ends in segments:
             hulls.append(ends.reshape(-1, 2))
             if gap.any():

@@ -3203,6 +3203,50 @@ def test_polynomial_crop_charges_trim_drift_in_spatial_units():
             assert size is None
 
 
+def test_trim_envelope_bounds_a_refitted_step_gap_without_closing_the_classifier():
+    import tempfile
+    from OCP.Precision import Precision
+    from loadpath import step
+
+    # STEP refits the sloped left edge near the top corner. The two
+    # pcurves disagree there, but their 3D edges meet at the same vertex.
+    w, h, a = 256., 2.**-16, .125
+    s, t = np.mgrid[0:1:4j, 0:1:4j]
+    y = w*(t + np.array([0., 1., 1., 0.])[:, None]/96)
+    panel = SU.Surface(np.stack((48*s, y, 24*(t-s)), -1))
+    panel.sample_uv = np.array([[0., 0.], [1., 0.], [1., 1.], [a, 1+h]])
+    face = SU.trim_panel(panel, np.array([[0, 1, 2], [0, 2, 3]]))
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, "refit.step")
+        SU.write_step(face, path, full_precision=True)
+        reopened = step.read_step(path)
+    assert step.shape_valid(reopened)
+    trimmed, = C._topology(reopened)[0]
+    assert C._trim_boxes(trimmed, 4096) is None
+    # Y peaks on the top trim. Z peaks at its left end.
+    q = (1 - 32*h/(1-a))/2
+    ymax = w*(1 + h*(1-q)/(1-a) + q*(1-q)/32)
+    tol = Precision.Confusion_s()
+    expected = np.linalg.norm(np.array([48., ymax, 24*(2+h-a)]) + 2*tol)
+    for shape in (face, reopened):
+        assert abs(C.part_size(shape) - expected) < tol
+    assert C._trim_boxes(trimmed, 4096) is None
+
+
+def test_vertex_path_rejects_a_bow_between_coincident_trim_ends():
+    from OCP.Precision import Precision
+
+    # Both ends coincide with the vertex to kernel precision. The
+    # diagonal between them leaves its tolerance ball at the midpoint.
+    tol = Precision.Confusion_s()
+    u, v = np.mgrid[0:1:4j, 0:1:4j]
+    uv = np.array([[0., 0.], [1., 1.]])
+    for height in (0., 2*tol):
+        z = height*np.array([0., 4/3, 4/3, 0.])[:, None] + 0*v
+        panel = SU.Surface(np.stack((u*tol/2, v*tol/2, z), -1))
+        assert bool(C._vertex_path(panel, uv, np.zeros(3), tol)) == (height == 0.)
+
+
 def test_oblique_trim_excludes_the_support_corner_after_step():
     import tempfile
     from OCP.Precision import Precision
@@ -6421,6 +6465,8 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_short_knot_spans_set_the_stripe_scale_at_a_distant_join,
          test_polynomial_crop_sets_the_stripe_scale_from_the_retained_peak,
          test_polynomial_crop_charges_trim_drift_in_spatial_units,
+         test_trim_envelope_bounds_a_refitted_step_gap_without_closing_the_classifier,
+         test_vertex_path_rejects_a_bow_between_coincident_trim_ends,
          test_oblique_trim_excludes_the_support_corner_after_step,
          test_short_rim_span_exposes_a_stripe_break_after_step,
          test_enclosed_endpoints_cannot_hide_a_short_rim_span,
