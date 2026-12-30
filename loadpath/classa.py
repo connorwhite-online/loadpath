@@ -303,6 +303,8 @@ blending is checked on an analytic graph with a rotating tangent
 plane and against the stored coefficients of reopened STEP joins.
 Single-span Bezier weights are checked against the general recurrence
 on unit and shifted intervals, including extrapolated sites.
+Mixed derivatives of the transverse pole differences are checked on
+a sheared biquadratic and against normal sections of reopened STEP joins.
 The compiled selection of slow sites is checked against NumPy at
 both clamped ends and on reopened STEP joins with uneven speeds. Locally removing
 tangential acceleration and jerk is checked against analytic rates on
@@ -2357,7 +2359,7 @@ def _compressed_rows(x, first, second, lo, hi, start, stop, factor):
     return rows[:a], rows[b:][::-1]
 
 
-def _compressed_bezier(t, p, u):
+def _compressed_bezier(t, p, u, rates):
     """Cox-de Boor on one clamped span, with sites contiguous at each degree."""
     lo, hi = np.longdouble(t[p]), np.longdouble(t[p+1])
     x = u.astype(np.longdouble)
@@ -2371,6 +2373,8 @@ def _compressed_bezier(t, p, u):
         v = weights[:k]
         if width != 1:
             v /= width
+        if k == p and rates is not None:
+            np.multiply(p, v, out=rates.T)
         np.multiply(left, v, out=work[1:k+1])
         work[0] = 0
         v *= right
@@ -2379,8 +2383,13 @@ def _compressed_bezier(t, p, u):
     return weights.T
 
 
-def _compressed_basis(along, u):
-    """Blend the clamped pole differences in their working precision."""
+def _compressed_basis(along, u, *, rates=None):
+    """Blend clamped pole differences and optionally fill derivative weights.
+
+    The final Cox-de Boor step uses exactly the p active weights needed
+    for the derivative spline, including division by their knot widths.
+    Multiply by p and apply to adjacent differences along the edge.
+    """
     from scipy.interpolate import BSpline
     from scipy.sparse import csr_array
 
@@ -2388,12 +2397,17 @@ def _compressed_basis(along, u):
     # tangent enough to produce a spurious third-order break.
     t, p = along.t, along.k
     if np.finfo(np.longdouble).eps == np.finfo(float).eps or not np.isfinite(u).all():
-        return BSpline.design_matrix(u, t, p, extrapolate=True)
+        basis = BSpline.design_matrix(u, t, p, extrapolate=True)
+        if rates is not None:
+            lower = BSpline.design_matrix(u, t[1:-1], p-1, extrapolate=True)
+            i = lower.indices
+            rates[:] = (p * lower.data / (t[i+p+1] - t[i+1])).reshape(len(u), p)
+        return basis
 
     n = len(t)-p-1
     indptr = np.arange(len(u)+1)*(p+1)
     if n == p+1 and t[0] == t[p] and t[n] == t[-1]:
-        weights = _compressed_bezier(t, p, u)
+        weights = _compressed_bezier(t, p, u, rates)
         indices = np.tile(np.arange(n), len(u))
         return csr_array((weights.ravel(), indices, indptr), shape=weights.shape)
 
@@ -2409,11 +2423,46 @@ def _compressed_basis(along, u):
         # Both knots straddle the chosen nonempty span, even at repeats.
         lo, hi = knots[:, p-k:p], knots[:, p:p+k]
         v = weights[:, :k] / (hi-lo)
+        if k == p and rates is not None:
+            np.multiply(p, v, out=rates)
         weights[:, 1:k+1] = (x-lo)*v
         weights[:, 0] = 0
         weights[:, :k] += (hi-x)*v
     indices = first + np.arange(p+1)
     return csr_array((weights.ravel(), indices.ravel(), indptr), shape=(len(u), n))
+
+
+def _compressed_blends(along, u, weights):
+    """Value and first derivative of a curve sharing the edge weights."""
+    from scipy.sparse import csr_array
+
+    p = along.k
+    rates = np.empty((len(u), p), np.longdouble)
+    basis = _compressed_basis(along, u, rates=rates)
+    # Removing one knot at each end preserves each row's first index.
+    indices = basis.indices.reshape(len(u), p+1)[:, :p].ravel()
+    lower = csr_array((rates.ravel(), indices, np.arange(len(u)+1)*p),
+                      shape=(len(u), basis.shape[1]-1))
+    if weights is not None:
+        basis.data *= weights[basis.indices]
+        total = np.asarray(basis.sum(axis=1)).reshape(-1, 1)
+        basis.data /= np.repeat(total, np.diff(basis.indptr))
+        w = weights[:, None]
+        dw = lower @ np.diff(w, axis=0)
+
+    def blend(values):
+        if np.all(values == values[0]):
+            return np.broadcast_to(values[0], (len(u), 3))
+        return basis @ values
+
+    def rate(values, blended):
+        if np.all(values == values[0]):
+            return 0.
+        if weights is None:
+            return lower @ np.diff(values, axis=0)
+        return (lower @ np.diff(w*values, axis=0) - dw*blended) / total
+
+    return blend, rate
 
 
 def _compressed_partials(face, ev, uv, left, D):
@@ -2478,15 +2527,7 @@ def _compressed_partials(face, ev, uv, left, D):
             d = slope*w1*delta[0]
             dd = c1*w1*delta[0] + c2*w2*delta[1] - 2*dw*d
             u = ev._parameters(*uv[rows].T, left[rows])[1-axis]
-            basis = _compressed_basis(along, u)
-            if ev.rational:
-                basis.data *= w[0, basis.indices]
-                basis.data /= np.repeat(np.asarray(basis.sum(axis=1)).ravel(), np.diff(basis.indptr))
-
-            def blend(values):
-                if np.all(values == values[0]):
-                    return np.broadcast_to(values[0], (len(rows), 3))
-                return basis @ values
+            blend, rate = _compressed_blends(along, u, w[0] if ev.rational else None)
 
             third = D[3-3*axis, 3*axis]
             if p == 2 or n == 4:
@@ -2526,13 +2567,13 @@ def _compressed_partials(face, ev, uv, left, D):
             r = ratio(jerk)
             first[rows], second[rows] = velocity, reduced
             third[rows] = jerk - r*velocity
-            # Constant derivative curves have zero along-edge derivatives.
+            # Subtracting two nearly coincident rows after differentiating
+            # the entire surface loses bits that q then amplifies.
+            mixed = rate(d, velocity)
+            D[1, 1][rows] = mixed
+            D[2-axis, 1+axis][rows] = rate(dd, acceleration) - q*mixed
             if np.all(d == d[0]):
-                D[1, 1][rows] = 0
                 D[1+axis, 2-axis][rows] = 0
-            if np.all(dd == dd[0]):
-                D[2-axis, 1+axis][rows] = 0
-            D[2-axis, 1+axis][rows] -= q*D[1, 1][rows]
 
 
 def _derivs_for(S, ev, side):

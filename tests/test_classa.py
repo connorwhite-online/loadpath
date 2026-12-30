@@ -1377,6 +1377,34 @@ def test_compressed_rows_keep_strict_limits_and_order_at_both_ends():
     assert C._compressed_rows(x, first, second, 0., 1., .5, 2., 2.) is None
 
 
+def test_compressed_mixed_derivatives_preserve_a_sheared_graph():
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace
+
+    # S = (t + y/2, y, 2t + t²y), y = hv + (1-h)v². At v=0,
+    # Suv.z = 2h t t' and Suvv = 2(1-h)/h * Suv. The latter must
+    # cancel in the reduced chart even when the pole steps are tiny.
+    h = 1/1024
+    a = np.arange(3)[:, None]/2
+    y = np.broadcast_to([0., h/2, 1.], (3, 3))
+    poles = np.stack((a+y/2, y, 2*a+np.array([0., 0., 1.])[:, None]*y), -1)
+    u = np.array([1/3, .5, 2/3])
+    for r in (1., 2.):
+        # Weights 1,r,r² replace u by t = ru/(1-u+ru).
+        w = np.broadcast_to(r**np.arange(3)[:, None], y.shape)
+        patch = SU.Surface(poles, 2, 2, weights=None if r == 1 else w)
+        if r == 1:
+            patch = patch.insert_knots(u=[.5])
+        face = BRepBuilderAPI_MakeFace(patch.geom, 1.e-7).Face()
+        ev = C._face_eval(face)
+        uv = np.column_stack((u, np.zeros_like(u)))
+        left = np.zeros_like(uv, bool)
+        D = ev.derivs(uv, left)
+        C._compressed_partials(face, ev, uv, left, D)
+        expected = 2*h*r*r*u/(1-u+r*u)**3
+        np.testing.assert_allclose(D[1, 1][:, 2], expected, rtol=1.e-14)
+        np.testing.assert_allclose(D[1, 2], 0., atol=1.e-14)
+
+
 def test_compressed_join_preserves_a_smooth_parabolic_section():
     # Both patches lie on z=x/4+y/2+y²/128. Above y=0 the parameter
     # y=6(v²+h*v*(1-v)) has small speed but large acceleration at v=0.
@@ -5164,6 +5192,8 @@ def test_dense_basis_rows_match_scipy_on_both_sides_and_outside_the_chart():
         extended = C._compressed_basis(basis, sites).toarray()
         expected = SU._coxdeboor(basis.t.astype(np.longdouble), basis.k, sites.astype(np.longdouble))
         np.testing.assert_allclose(extended, expected, atol=0, rtol=16*np.finfo(np.longdouble).eps)
+        blend, rate = C._compressed_blends(basis, sites, None)
+        np.testing.assert_allclose(rate(basis.c, blend(basis.c)), basis(sites, 1), rtol=1.e-13, atol=1.e-14)
         for order in range(4):
             for t in (sites, np.r_[sites, np.nan]):
                 rows = ev._basis_rows(basis, t, order, 0)
@@ -6689,6 +6719,7 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_interior_polynomial_speed_minimum_after_step,
          test_transverse_rate_removes_shear_and_weight_derivatives,
          test_compressed_rows_keep_strict_limits_and_order_at_both_ends,
+         test_compressed_mixed_derivatives_preserve_a_sheared_graph,
          test_compressed_join_preserves_a_smooth_parabolic_section,
          test_compressed_join_with_rotating_tangent_plane,
          test_slow_opposing_charts_resolve_both_sides_of_the_comb_limit,
