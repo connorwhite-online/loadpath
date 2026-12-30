@@ -1392,6 +1392,39 @@ def test_compressed_join_preserves_a_smooth_parabolic_section():
     assert edge["combKink"] < 1 and report["class"] == "A+"
 
 
+def test_compressed_join_with_rotating_tangent_plane():
+    # z = (3/4 + x/16)y + y²/128, x = 12u. Above the seam, y =
+    # 6(v²+h v(1-v)), h = m + 3(3u-1)²/16. At the minimum near 1/3
+    # the transverse pole steps cancel. Adding 9m³ v³(1-v)/512
+    # changes k' there by 1/8192, just over one degree on this part.
+    def patch(sign, h, edit=0.):
+        # Products in degree-four Bernstein form along the seam.
+        h = h * np.array([1., 2., 1.])
+        scale = np.array([1., 4., 6., 4., 1.])
+        a = np.linspace(.75, 1.5, 5)
+        b = np.convolve(h, [1., 2., 1.]) / scale
+        ab = np.convolve(h, [.75, 2.25, 1.5]) / scale
+        zero, one = np.zeros(5), np.ones(5)
+        x = np.broadcast_to(np.arange(5)[:, None]*3., (5, 5))
+        y = sign*np.column_stack((zero, 1.5*b, one+2*b, 3+1.5*b, 6*one))
+        z = sign*np.column_stack((zero, 1.5*ab, a+2*ab, 3*a+1.5*ab, 6*a))
+        z += np.column_stack((zero, zero, 6*np.convolve(h, h)/scale, 18*b, 36*one))/128
+        z[:, 3] += edit/4
+        return SU.Surface(np.stack((x, y, z), -1), 4, 4)
+
+    lower = patch(-1, 1.)
+    speeds = [1/512]
+    if np.finfo(np.longdouble).eps < np.finfo(float).eps:
+        speeds.append(1/1024)
+    for m in speeds:
+        for edit in (0., 9*m**3/512):
+            upper = patch(1, m + np.array([1., -2., 4.])*3/16, edit)
+            report = C.check(_shell([lower, upper]), target="A+", detail=True)
+            edge, = report["edges"]
+            assert (edge["combKink"] > 1) == bool(edit)
+            assert report["class"] == ("A" if edit else "A+")
+
+
 def test_slow_opposing_charts_resolve_both_sides_of_the_comb_limit():
     # y = ±6(v²+h*v*(1-v)), x = 12u ± y/4. The normal section is
     # (15y/16 + y²/128 + delta*v³*(1-v))/(5/4) against y. At y=0 its
@@ -5111,6 +5144,9 @@ def test_dense_basis_rows_match_scipy_on_both_sides_and_outside_the_chart():
     ev = C._BSplineFace.from_surface(SU.Surface(np.zeros((12, 4, 3)), 5, 2, uknots=knots))
     sites = np.array([1., .6, -.02, .13, 1.04, np.nextafter(.6, 0.), 0., .23])
     for basis in (ev._Bu, ev._Bv):
+        extended = C._compressed_basis(basis, sites).toarray()
+        expected = SU._coxdeboor(basis.t.astype(np.longdouble), basis.k, sites.astype(np.longdouble))
+        np.testing.assert_allclose(extended, expected, atol=0, rtol=16*np.finfo(np.longdouble).eps)
         for order in range(4):
             for t in (sites, np.r_[sites, np.nan]):
                 rows = ev._basis_rows(basis, t, order, 0)
@@ -6596,6 +6632,7 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_transverse_rate_removes_shear_and_weight_derivatives,
          test_compressed_rows_keep_strict_limits_and_order_at_both_ends,
          test_compressed_join_preserves_a_smooth_parabolic_section,
+         test_compressed_join_with_rotating_tangent_plane,
          test_slow_opposing_charts_resolve_both_sides_of_the_comb_limit,
          test_transverse_speed_minimum_after_an_initial_rise,
          test_two_speed_minima_on_one_step_join,

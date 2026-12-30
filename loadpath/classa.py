@@ -298,9 +298,11 @@ graphs and against independent STEP derivatives on reparameterized
 Carrera joins with one or two dips per piece, including a minimum
 after an initial rise in speed. Clamped derivatives at low speeds
 are checked on a smooth parabolic cylinder and against extended
-precision normal sections of compressed Carrera cells. The compiled
-selection of slow sites is checked against NumPy at both clamped
-ends and on reopened STEP joins with uneven speeds. Locally removing
+precision normal sections of compressed Carrera cells. Along-edge
+blending is checked on an analytic graph with a rotating tangent
+plane and against the stored coefficients of reopened STEP joins.
+The compiled selection of slow sites is checked against NumPy at
+both clamped ends and on reopened STEP joins with uneven speeds. Locally removing
 tangential acceleration and jerk is checked against analytic rates on
 opposing charts, including weighted and reversed STEP joins. Compiled transverse
 rates are checked against NumPy on sheared and weighted traces and
@@ -2348,10 +2350,41 @@ def _compressed_rows(x, first, second, lo, hi, start, stop, factor):
     return rows[:a], rows[b:][::-1]
 
 
+def _compressed_basis(along, u):
+    """Blend the clamped pole differences in their working precision."""
+    from scipy.interpolate import BSpline
+    from scipy.sparse import csr_array
+
+    # Rounding the weights to double before cancellation can tilt the slow
+    # tangent enough to produce a spurious third-order break.
+    t, p = along.t, along.k
+    if np.finfo(np.longdouble).eps == np.finfo(float).eps or not np.isfinite(u).all():
+        return BSpline.design_matrix(u, t, p, extrapolate=True)
+
+    # As in _span_derivatives, search only interior knots. Each row
+    # starts at span-p, even when extrapolating from an outer span.
+    n = len(t)-p-1
+    first = np.searchsorted(t[p+1:n], u, side="right")[:, None]
+    knots = t[first + np.arange(1, 2*p+1)].astype(np.longdouble)
+    x = u.astype(np.longdouble)[:, None]
+    weights = np.empty((len(u), p+1), np.longdouble)
+    weights[:, 0] = 1
+    for k in range(1, p+1):
+        # Each old basis function contributes to two adjacent columns.
+        # Both knots straddle the chosen nonempty span, even at repeats.
+        lo, hi = knots[:, p-k:p], knots[:, p:p+k]
+        v = weights[:, :k] / (hi-lo)
+        weights[:, 1:k+1] = (x-lo)*v
+        weights[:, 0] = 0
+        weights[:, :k] += (hi-x)*v
+    indices = first + np.arange(p+1)
+    indptr = np.arange(len(u)+1)*(p+1)
+    return csr_array((weights.ravel(), indices.ravel(), indptr), shape=(len(u), n))
+
+
 def _compressed_partials(face, ev, uv, left, D):
     """Choose local transverse coordinates for stable clamped edge sections."""
     from OCP.BRep import BRep_Tool
-    from scipy.interpolate import BSpline
 
     if ev.wrap is not None or not ev._end_spans:
         return
@@ -2411,9 +2444,8 @@ def _compressed_partials(face, ev, uv, left, D):
             d = slope*w1*delta[0]
             dd = c1*w1*delta[0] + c2*w2*delta[1] - 2*dw*d
             u = ev._parameters(*uv[rows].T, left[rows])[1-axis]
-            basis = BSpline.design_matrix(u, along.t, along.k, extrapolate=True)
+            basis = _compressed_basis(along, u)
             if ev.rational:
-                basis = basis.astype(np.longdouble)
                 basis.data *= w[0, basis.indices]
                 basis.data /= np.repeat(np.asarray(basis.sum(axis=1)).ravel(), np.diff(basis.indptr))
 
