@@ -2664,6 +2664,48 @@ def _rim_extrema(e, lines, second, tol):
     return None
 
 
+@njit(cache=True)
+def _stationary_rows(nets, tol):
+    """Test both derivative hulls without materializing the difference grids."""
+    n, a, b = nets.shape
+    keep = np.empty(n, np.bool_)
+    for k in range(n):
+        umin = vmin = np.inf
+        umax = vmax = -np.inf
+        for i in range(a):
+            for j in range(b):
+                x = nets[k, i, j]
+                if i:
+                    du = x - nets[k, i-1, j]
+                    if not np.isfinite(du):
+                        return None
+                    umin, umax = min(umin, du), max(umax, du)
+                if j:
+                    dv = x - nets[k, i, j-1]
+                    if not np.isfinite(dv):
+                        return None
+                    vmin, vmax = min(vmin, dv), max(vmax, dv)
+        keep[k] = umin <= tol and umax >= -tol and vmin <= tol and vmax >= -tol
+    return keep
+
+
+def _stationary_mask(nets, tol):
+    """Keep near-zero differences on either side of a stationary knot or split."""
+    if nets.dtype == np.float64 and _spline_row_jit():
+        keep = _stationary_rows(nets, tol)
+        if keep is not None:
+            return keep
+
+    def possible(rows, dim):
+        d = np.diff(rows, axis=dim)
+        return (d.min(axis=(1, 2)) <= tol) & (d.max(axis=(1, 2)) >= -tol)
+
+    # Preserve NumPy diagnostics, including skipping V for rows rejected in U.
+    keep = possible(nets, 1)
+    keep[keep] = possible(nets[keep], 2)
+    return keep
+
+
 def _polygon_extrema(face, e, nets, lines, gap, tol):
     """A C1 panel reaches each extremum on the rim or at a stationary point."""
     from .surfacing import _BASIS_CACHE_MAX_ENTRY
@@ -2704,25 +2746,25 @@ def _polygon_extrema(face, e, nets, lines, gap, tol):
     if not len(axis):
         return best, e.origin, True
     nets = nets[axis, patch]
-    grid = np.stack(np.meshgrid(u, v, indexing='ij'), axis=-1)
-    lo = grid[:-1, :-1].reshape(-1, 2)[patch]
-    hi = grid[1:, 1:].reshape(-1, 2)[patch]
-    start, end = lines.transpose(1, 0, 2)
-    normal = (end-start)[:, ::-1] * [-1., 1.]
-    offset = (normal * start).sum(axis=1)
-    lower, upper = np.minimum(start, end), np.maximum(start, end)
-    classifier = None
+    classifier = hi = None
     for _ in range(np.finfo(float).nmant):
-        # Both derivative hulls must contain zero. Keep near-zero
-        # differences on either side of a stationary knot or split.
-        for dim in (1, 2):
-            d = np.diff(nets, axis=dim)
-            keep = (d.min(axis=(1, 2)) <= tol) & (d.max(axis=(1, 2)) >= -tol)
-            nets, axis, lo, hi = nets[keep], axis[keep], lo[keep], hi[keep]
-        if not len(nets):
+        keep = _stationary_mask(nets, tol)
+        if not keep.any():
             return best, e.origin, True
+        nets, axis = nets[keep], axis[keep]
         if len(nets) * len(lines) * 8 > _BASIS_CACHE_MAX_ENTRY:
             break
+        if hi is None:
+            # Only surviving spans need a UV box. V varies fastest in _span_nets.
+            i, j = divmod(patch[keep], len(v)-1)
+            lo = np.column_stack((u[i], v[j]))
+            hi = np.column_stack((u[i+1], v[j+1]))
+            start, end = lines.transpose(1, 0, 2)
+            normal = (end-start)[:, ::-1] * [-1., 1.]
+            offset = (normal * start).sum(axis=1)
+            lower, upper = np.minimum(start, end), np.maximum(start, end)
+        else:
+            lo, hi = lo[keep], hi[keep]
         # Separating axes for segment vs rectangle are u, v and the
         # segment normal. Only classify whole cells clear of every wire.
         mid = (lo+hi)/2

@@ -2780,6 +2780,37 @@ def test_oblique_trim_keeps_a_peak_in_a_partly_cut_span():
         assert abs(C.part_size(face) - expected) < tol
 
 
+def test_stationary_mask_keeps_tolerance_ties_in_both_directions():
+    from OCP.Precision import Precision
+
+    tol = Precision.Confusion_s()
+    # Only the first difference can bring the hull within reach of zero.
+    edge = np.array([0., tol, 1., 2.])
+    beyond = edge.copy()
+    beyond[1] = np.nextafter(tol, np.inf)
+    rows = np.array([edge, beyond, -edge, -beyond])
+    nets = np.repeat(rows[:, :, None], 6, axis=2)
+    for batch in (nets, nets.transpose(0, 2, 1)):
+        expected = [True, False, True, False]
+        np.testing.assert_array_equal(C._stationary_mask(batch, tol), expected)
+        with np.errstate(over="raise"):
+            np.testing.assert_array_equal(C._stationary_mask(batch, tol), expected)
+
+
+def test_oblique_trim_rejects_monotone_spans_before_building_a_grid():
+    from unittest.mock import patch
+    from OCP.Precision import Precision
+
+    # The high corner lies beyond the diagonal cut. The maximum on the
+    # retained part is on the cut, and neither derivative vanishes.
+    face = _oblique_quintic(lambda u, v: u+v, 0.)
+    tol = Precision.Confusion_s()
+    with patch.object(np, "meshgrid", wraps=np.meshgrid) as grid:
+        bounds, origin, trimmed = C._panel_extrema(face, tol)
+    assert trimmed and abs(bounds[5] + origin[2] - 1.23) < tol
+    grid.assert_not_called()
+
+
 def test_oblique_trim_keeps_a_stationary_knot_on_a_steep_graph():
     from OCP.Precision import Precision
 
@@ -5962,6 +5993,8 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_discarded_corner_cannot_change_stripe_scale_on_a_mixed_shell,
          test_rim_bisection_keeps_both_orders_at_the_workspace_limit,
          test_oblique_trim_resolves_edge_and_interior_extrema, test_oblique_trim_keeps_a_peak_in_a_partly_cut_span,
+         test_stationary_mask_keeps_tolerance_ties_in_both_directions,
+         test_oblique_trim_rejects_monotone_spans_before_building_a_grid,
          test_oblique_trim_keeps_a_stationary_knot_on_a_steep_graph, test_oblique_hole_excludes_the_stationary_point,
          test_oblique_trim_moves_a_stationary_point_across_a_slanted_edge,
          test_standalone_size_walks_each_oblique_wire_once, test_oblique_size_and_combs_share_the_wire_but_resample,
