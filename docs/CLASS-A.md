@@ -447,6 +447,37 @@ stayed clear. At 12 sites the recheck ran on 130 pairs, up from
 99. Two hood edits with sub-limit ends still missed an interior
 peak around 1.15°. The unedited Carrera grades were unchanged.
 
+### Stripe turns where visibility changes
+
+The largest turn can occur between two falling angle samples.
+For a shape operator `W`, the extreme lengths of `W γ` over unit
+directions are the magnitudes of its principal curvatures. Track
+the **signed** curvatures on each side. A curvature can cross both
+`−v` and `+v` in one interval even if its magnitude looks constant
+at the two samples, where `v` is the stripe pitch divided by part size.
+At either crossing the range of visible directions can change.
+
+Interpolate each crossing in distance along the join. Convert a
+distance fraction `z` to a parameter fraction
+`z / (z + (1−z) sqrt(speed_left / speed_right))`. This is exact
+for a fractional linear distance map. At G1, two visible gradients
+separated by angle `θ` need a transverse curvature jump of at least
+`2 v sin(θ/2)`. Skip this prediction if both sampled jumps are too
+small for a one-degree break. These assumptions only select probes.
+The existing recheck measures the actual surfaces at each site.
+
+Against `e41ba7a2`, the two missed hood joins above now measure
+1.131° and 1.133° at 12 sites. All 102 breaks were detected at
+both densities. On the same four windows, repeat the third-row
+edits at both ends in both directions with vertex turns of 0.7°,
+0.88°, 0.97° and 0.995° and successive weight ratios of 2, 3, 6
+and 8 from the edited end. Independent STEP derivatives at 8,192
+other sites per join found 24 interior breaks in these 256 pairs.
+Detection rose from 0 to 21 at 12 sites and from 8 to 20 at 36.
+All 232 safe pairs stayed clear. Missed peaks ranged from 1.015°
+to 1.017°. The two grids use different sites, so a denser run
+can still miss a peak found at the lower density.
+
 The first interior row also matters. On a clamped side the transverse
 derivative scales with the ratio of the interior and boundary weight
 sums. A fast increase in the interior sum can suppress the measured

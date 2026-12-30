@@ -1960,6 +1960,37 @@ def test_visible_stripe_turn_between_passing_jump_samples():
         assert (rows[0]["stripeKink"] > 1) == (angle > 1)
 
 
+def test_stripe_turn_across_visibility_transition():
+    # Along y=0 the transverse curvatures (10x ± delta/2)/sqrt(1+x²/4)
+    # change sign between x = ±1/26. Both have magnitude above the
+    # visibility threshold there. Near x=.025 their magnitudes reach
+    # the threshold and the visible turn can exceed one degree.
+    def sheet(offset, y0):
+        return _graph(lambda x, y: (.5*x*x + (10*x + offset)*y*y)/2, -.5, .5, y0, y0+1.)
+
+    for delta in (.004, .01):
+        shape = _shell([sheet(-delta/2, -1.), sheet(delta/2, 0.)])
+        rows, _ = C.edge_metrics(shape, size=4*C.STRIPE_PITCH)
+        edge, = rows
+        assert edge["G1"] < 1e-9 and edge["stripeJump"] < 1
+        assert len(edge["points"]) == 12
+        assert (edge["stripeKink"] > 1) == (delta == .01)
+
+
+def test_visibility_probes_follow_rational_edge_speed():
+    # In distance x = 4t/(1+3t) the smaller curvature 4x-2 crosses
+    # the two visibility limits at x=1/4 and x=3/4. The magnitudes
+    # at both endpoints are identical.
+    t = np.array([0., 1.])
+    speed = np.array([4., .25])
+    W = np.array([[3., 0., -2.], [3., 0., 2.]])
+    jumps = np.full(2, .04)
+    forward = list(C._visibility_probes(t, jumps, [W], speed, 1.))
+    reverse = list(C._visibility_probes(t, jumps, [W[::-1]], speed[::-1], 1.))
+    np.testing.assert_allclose(sorted(forward), [1/13, 3/7])
+    np.testing.assert_allclose(sorted(1-u for u in reverse), [1/13, 3/7])
+
+
 def test_visible_stripe_turn_near_either_end():
     # The same diagonal operators as above, now with the curvature
     # difference on a terminal basis. The peak is at the excluded end.
@@ -5429,6 +5460,7 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_pcurve_overlap_only_cuts_at_interior_ends,
          test_nonlinear_pcurve_crosses_short_spans_after_step,
          test_curvature_break_and_the_stripe_kink_formula, test_visible_stripe_turn_between_passing_jump_samples,
+         test_stripe_turn_across_visibility_transition, test_visibility_probes_follow_rational_edge_speed,
          test_visible_stripe_turn_near_either_end, test_narrow_stripe_turn_near_vertex,
          test_visibility_probe_needs_resolved_parameters, test_predicted_end_turn_cannot_fail_a_flat_peak,
          test_predicted_stripe_turn_needs_a_measured_angle, test_stripe_kink_closed_form_matches_a_sweep,

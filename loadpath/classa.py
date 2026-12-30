@@ -243,6 +243,9 @@ turns and against direct STEP derivatives at Carrera body scale.
 Near an end, probe for a clamped change in transverse curvature and
 for square-root motion of a stripe visibility boundary. Checked on
 analytic STEP graphs and against direct derivatives on trimmed Carrera joins.
+For changing stripe visibility, interpolate signed principal curvatures
+in distance along the join. Checked on a saddle crossing and against
+independent light sweeps on reweighted Carrera trims.
 For rational joins also fit in chord distance, assuming a locally
 fractional linear parameter map. Checked on reweighted STEP joins.
 Near-knot curvature peaks are checked on a widening strip and against
@@ -4104,7 +4107,41 @@ def _interior_stripe_probes(t, values, span, limit=1., *, points=None):
             yield probe
 
 
-def _stripe_rechecks(S, jump, kink, points, ev, params):
+def _visibility_probes(t, jumps, operators, speed, visible):
+    """Locate changes in which light directions can show a stripe."""
+    from math import radians, sin, sqrt
+
+    # Two visible gradients at angle theta differ by at least
+    # 2*visible*sin(theta/2). At G1 only the transverse curvature
+    # differs. Use the sampled jumps to screen the linear model.
+    minimum = 2 * sin(radians(KINK_DEG) / 2)
+    eligible = np.maximum(jumps[:-1], jumps[1:]) > minimum
+    if not eligible.any():
+        return
+    for W in operators:
+        # The extrema of |W gamma| over unit directions are the
+        # magnitudes of the principal curvatures. Keep their signs:
+        # a single interval can cross both -visible and +visible.
+        a, b, d = W.T
+        mean = (a + d) / 2
+        radius = np.hypot((a - d) / 2, b)
+        for k in (mean - radius, mean + radius):
+            for limit in (-visible, visible):
+                low = k < limit
+                for i in np.flatnonzero(eligible & (low[:-1] != low[1:])):
+                    z = (limit - k[i]) / (k[i+1] - k[i])
+                    # For fractional linear reparameterization, the
+                    # speed ratio is the square of the weight ratio.
+                    # Invert the distance fraction z in this gap.
+                    left = z * sqrt(speed[i+1])
+                    right = (1-z) * sqrt(speed[i])
+                    if left > 0 and right > 0:
+                        probe = t[i] + (t[i+1] - t[i]) * (left / (left + right))
+                        if t[i] < probe < t[i+1]:
+                            yield probe
+
+
+def _stripe_rechecks(S, ev, params, jump, kink, points, operators, speed, visible):
     """Predict possible stripe limit crossings, never a grade."""
     from OCP.BRep import BRep_Tool
 
@@ -4161,6 +4198,8 @@ def _stripe_rechecks(S, jump, kink, points, ev, params):
             if xyz is not None:
                 extra.extend(_interior_stripe_probes(ordered, turns, hi-lo, KINK_DEG, points=xyz))
             extra.extend(_end_turn_probes(ordered, turns, lo, hi))
+            ordered_ops = (W[sites][order] for W in operators)
+            extra.extend(_visibility_probes(ordered, jumps, ordered_ops, speed[sites][order], visible))
         if extra:
             yield r, np.concatenate((t, list(dict.fromkeys(extra))))
 
@@ -4171,27 +4210,28 @@ def _edge_metrics(topology, samples, size, ev):
         return [], {"faces": faces, "open": nopen, "size": size, "evalFaces": 0}
     params = _edge_parameters(edges, samples, ev)
     S = _edge_samples(topology, samples, ev, params=params)
-    rows, info, jump, kink, points = _measure_edges(S, size, ev)
-    retry = dict(_stripe_rechecks(S, jump, kink, points, ev, params))
+    rows, info, retry = _measure_edges(S, size, ev, params=params)
     if retry:
         # Revisit only the affected joins, keeping their old sites
         # and the comb reference of the entire original network.
         subset = faces, [edges[i] for i in retry], nopen
         refined = _edge_samples(subset, samples, ev, params=list(retry.values()))
-        updated, _, _, _, _ = _measure_edges(refined, size, ev, info["kref"])
+        updated, _, _ = _measure_edges(refined, size, ev, info["kref"])
         for i, row in zip(retry, updated):
             rows[i] = row
     return rows, info
 
 
-def _measure_edges(S, size, ev, kref=None):
+def _measure_edges(S, size, ev, kref=None, *, params=None):
     faces, edges = S["faces"], S["edges"]
     DA, DB = _derivs_for(S, ev, 0), _derivs_for(S, ev, 1)
     nA = _unit(np.cross(DA[(1, 0)], DA[(0, 1)])) * S["sgn"][:, :1]
     nB = _unit(np.cross(DB[(1, 0)], DB[(0, 1)])) * S["sgn"][:, 1:]
     flip = _dot(nA, nB) < 0
     nB = np.where(flip[:, None], -nB, nB)
-    T = _unit(DA[(1, 0)] * S["DUV"][:, :1] + DA[(0, 1)] * S["DUV"][:, 1:])
+    tangent = DA[(1, 0)] * S["DUV"][:, :1] + DA[(0, 1)] * S["DUV"][:, 1:]
+    speed = np.linalg.norm(tangent, axis=1)
+    T = tangent / np.maximum(speed[:, None], 1e-300)
     a, b = local(DA, nA, T), local(DB, nB, T)
     # With no normal or projected tangent, d = n x T vanishes. Both
     # atan2(0, 0) and the curvature along d would then read as zero.
@@ -4209,7 +4249,8 @@ def _measure_edges(S, size, ev, kref=None):
     g3 = np.abs(a["k3"] - b["k3"])
     WA = np.stack([a["TT"], a["Td"], a["dd"]], -1)
     WB = np.stack([b["TT"], b["Td"], b["dd"]], -1)
-    kink = stripe_kink(WA, WB, STRIPE_PITCH / size)
+    visible = STRIPE_PITCH / size
+    kink = stripe_kink(WA, WB, visible)
     # Local probes must not change the comb reference or the join centre.
     if kref is None:
         kref = max(float(np.percentile(np.maximum(np.abs(ka), np.abs(kb))[S["regular"]], 99)), 1e-12)
@@ -4242,7 +4283,10 @@ def _measure_edges(S, size, ev, kref=None):
                      "point": peak(g1), "centre": pts.mean(0).tolist(),
                      "normal": (nm / max(np.linalg.norm(nm), 1e-30)).tolist(), "points": pts,
                      "pointGap": peak(g0), "pointKink": peak(kink), "pointJump": peak(g2), "pointComb": peak(combk)})
-    return rows, {"faces": faces, "open": S["open"], "size": size, "evalFaces": len(ev), "kref": kref}, jump, kink, P
+    retry = {}
+    if params is not None:
+        retry = dict(_stripe_rechecks(S, ev, params, jump, kink, P, (WA, WB), speed, visible))
+    return rows, {"faces": faces, "open": S["open"], "size": size, "evalFaces": len(ev), "kref": kref}, retry
 
 
 # ---- faces: the comb of every iso-curve -------------------------------------
