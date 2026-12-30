@@ -10,6 +10,8 @@ Shared weights for direction and spacing are checked against independent
 control reductions and both losses on the reopened Carrera faces.
 Reusing reference bounds is checked against fresh searches and both
 continuous fit losses on all six Carrera panels.
+Rate chord bounds are checked on parallel rates, interior extrema and
+against the original subdivision on six reopened Carrera STEP windows.
 """
 from math import comb
 
@@ -137,13 +139,33 @@ def _visit(x, y, start, width, sign, margin, best, upper, lights):
 
 
 @njit(cache=True)
+def _chord_cap(ae, be, al, bl, floor, ceiling, k):
+    """Bound B - A by the change between rate chords plus two errors."""
+    a0, a1 = np.sqrt(ae[0, k]), np.sqrt(ae[1, k])
+    b0, b1 = np.sqrt(be[0, k]), np.sqrt(be[1, k])
+    # For a rate R and its endpoint chord C, the chord of R² exceeds
+    # C² by t(1-t)(R1-R0)². This helps the reference lower bound.
+    # Charge the candidate the largest possible excess, at t = 1/2.
+    # Divide the squared errors by lower bounds on R+C.
+    da, db = al[k] + min(a0, a1), bl[k] + min(b0, b1)
+    if da <= 0 or db <= 0:
+        return np.inf
+    dip = max(0., -floor[k])/da
+    rise = (max(0., ceiling[k]) + (.5*(b1-b0))**2)/db
+    return max(b0-a0, b1-a1) + dip + rise
+
+
+@njit(cache=True)
 def _compare(bounds, y, start, width, sign, margin, best, upper, lights):
     al, ah, ae, ai, floor = bounds
     b = _squares(y)
     bl, bh, be, bi = _envelope(b)
+    behind = True
     for end in range(2):
         for k in range(2):
             change = np.sqrt(be[end, k]) - np.sqrt(ae[end, k])
+            if change >= best[k] - margin:
+                behind = False
             if change > best[k]:
                 t = start + end*width
                 lights[k, 0], lights[k, 1] = sign*t, 1-t
@@ -164,8 +186,23 @@ def _compare(bounds, y, start, width, sign, margin, best, upper, lights):
         den = ah[k] + bh[k] if delta[k] < 0 else al[k] + bl[k]
         if den > 0:
             cap[k] = np.minimum(cap[k], delta[k]/den)
-        if not cap[k] <= best[k] + margin:
+
+    if not (cap[0] <= best[0] + margin and cap[1] <= best[1] + margin):
+        # Subtracting two nearly parallel rate chords can be sharper
+        # than bounding the squared difference and the sum separately.
+        # Only skip a split if both rates trail their witnesses by the
+        # full margin. Keep the original search near either winner.
+        if not behind:
             return ai, bi
+        own = _residual_bound(b, bi, be, False)
+        if own is None:
+            return ai, bi
+        for k in range(2):
+            if cap[k] < best[k] - margin:
+                continue
+            cap[k] = _chord_cap(ae, be, al, bl, floor, own, k)
+            if not cap[k] < best[k] - margin:
+                return ai, bi
     # Only a leaf contributes to the final upper bounds.
     for k in range(2):
         upper[k] = max(upper[k], cap[k])

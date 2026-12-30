@@ -1163,6 +1163,47 @@ def test_zebra_change_checks_residuals_only_on_resolved_arcs():
             _visit(*args)
 
 
+def test_zebra_change_skips_only_dominated_rate_chords():
+    from loadpath.zebradelta import _visit
+
+    # Unit weights and a constant spacing rate. Even though the
+    # direction rates rise in parallel, bounding their squared difference
+    # and the sum separately gives 5/3 for a constant change of one.
+    i = np.arange(7)
+    t = i/6
+    a = np.zeros((1, 7, 6))
+    a[0, :, 0] = 1+t
+    a[0, :, 2] = a[0, :, 4] = a[0, :, 5] = 1.
+    b = a.copy()
+    b[0, :, 0] = 2+t
+    best = np.array([1.25, .25])
+    upper = best.copy()
+    lights = np.zeros((2, 2))
+
+    def visit():
+        return _visit(a, b, 0., 1., 1, 1e-9, best, upper, lights)
+
+    assert visit() is None
+    np.testing.assert_array_equal(upper, [1.25, .25])
+    np.testing.assert_array_equal(lights, 0.)
+
+    # The degree-six coefficients of t(1-t) are i(6-i)/30. The
+    # candidate stays below the chord of its square, yet rises above
+    # the chord of its rate. The change at the centre is -7.9625.
+    a[0, :, 0] = 10+t
+    b[0, :, 0] = 2+t+.15*i*(6-i)/30
+    best[0] = -7.97
+    assert visit() is not None
+
+    # The reference can also dip below its rate chord. Its norm is
+    # sqrt(1+(t-.5)²), so a change below .9 at both ends reaches one.
+    a[0, :, 0] = 1.
+    a[0, :, 1] = t-.5
+    b[0, :, 0] = 2.
+    best[0] = .95
+    assert visit() is not None
+
+
 def test_zebra_change_only_counts_bounds_on_final_arcs():
     from loadpath.zebradelta import _visit
 
