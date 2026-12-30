@@ -257,6 +257,16 @@ def _surface_distance(fine, step, level=0.5, reach=None):
     return np.where(band, lin, np.where(inside, -dist, dist))
 
 
+def _offset_distance(fine, step, level=0.5):
+    """Signed distance to the `level` surface that stays smooth away from it. A fillet or a cut puts the new
+    surface several mm from the body's, where _field_distance's cell staircase (about 0.1 mm rms) shows as a row
+    of beads 10x the size it leaves on the surface itself (tilted bar, 2 mm radius: 0.09-0.12 mm at 1-4 mm out vs
+    0.009). The sub-cell distance, smoothed over a cell outside a cell's band of the surface, leaves 0.01-0.04."""
+    d = _surface_distance(fine, step, level)
+    wgt = np.clip((np.abs(d) - step) / step, 0.0, 1.0)
+    return d + wgt * (ndimage.gaussian_filter(d, 1.0) - d)
+
+
 def _hold_members(fine, step, min_member, level=0.5, floor=MEMBER_FLOOR, tol=OPEN_TOL):
     """The field with every member at least `min_member` across, or gone.
 
@@ -1038,7 +1048,7 @@ def _soft_cut(fine, dk, keep, step, level, sdfs, bearing, pitch, design=(), env=
     near = dk < FILLET_KMAX
     if not near.any():
         return fine
-    dm = _field_distance(fine, step, level)
+    dm = _offset_distance(fine, step, level)
     depth = np.clip(-dm, 0.0, None)
     rad = int(np.ceil(4.0 / step))
     # the thickness of the member ending at the rim, read just outside the cut
@@ -1072,7 +1082,12 @@ def _soft_cut(fine, dk, keep, step, level, sdfs, bearing, pitch, design=(), env=
     if keep is not None:
         # flush into a drawn face: the carried field stands, the exact cut ends it
         cut = keep * fine + (1.0 - keep) * cut
-    return np.where(near, np.minimum(fine, cut), fine)
+    # only where the cut moved the surface: elsewhere `cut` is the body's own distance read back as density (the
+    # distance transform's cell staircase), and the min() with the smooth field rectifies that noise into a
+    # row of inward notches on every member within FILLET_KMAX of a keep-out (robot upper arm 2026-12-30)
+    w_ = np.clip((du - dm) / (0.5 * step), 0.0, 1.0)      # half a cell: below it the move is the transform's noise
+    w_ = ndimage.gaussian_filter(w_, 1.0)
+    return np.where(near, fine + w_ * (cut - fine), fine)
 
 
 def _clear_free_faces(du, dm, preserve, pts, step, inset, level=0.5, design=()):
@@ -1177,6 +1192,12 @@ def _isosurface(domain: Domain, xphys: np.ndarray, o: ReconstructOptions, keep_o
     # hook's wall face). Two cells of that, then one of void so marching
     # cubes still closes the surface.
     padded = np.pad(grid, pad)
+    if design:
+        # Material that lies on the design space's wall runs on through it (edge replicated, then cut at the wall by
+        # the envelope below), as it does at a flush shape. Zero padding put a step from solid to void at the wall:
+        # the cubic upsampling rings across it at a two-cell period and the smoothing beads the face
+        # (robot upper arm 2026-12-30: rails 0.2-5 mm from the x = +-50 wall, ~2.5 mm beads, gone with this).
+        padded = np.pad(np.pad(grid, pad - 1, mode="edge"), 1)
     if flush:
         edge = np.pad(np.pad(grid, pad - 1, mode="edge"), 1)
         idx = np.stack(np.meshgrid(*[np.arange(n) for n in padded.shape], indexing="ij"), -1).reshape(-1, 3)
@@ -1269,7 +1290,7 @@ def _isosurface(domain: Domain, xphys: np.ndarray, o: ReconstructOptions, keep_o
         sd = sdfs.min(preserve).reshape(fine.shape)
         k = o.blend / 1.2 * G2_SCALE
         inset = DRAWN_INSET * step if DRAWN_CARRY else 0.0
-        dm = _field_distance(fine, step, o.level)
+        dm = _offset_distance(fine, step, o.level)
         if DRAWN_CARRY and FILLET_SHARE > 0:
             k = _stress_sized_k(dm, step, k, sd)
         du = _g2_union(dm, sd + inset, k)
@@ -1285,10 +1306,19 @@ def _isosurface(domain: Domain, xphys: np.ndarray, o: ReconstructOptions, keep_o
             # well clear of the drawn face (at half the inset it lay 0.3 mm
             # under it and showed through as a striped seam)
             filleted[sd < -(inset + 2.0 * step)] = 0.0
+            # and only where the union moved the surface: elsewhere it is the body's own distance, and reading
+            # that back as density (a distance transform's cell staircase) then taking the max with the smooth
+            # field it came from rectifies the noise into a row of outward spikes on every member
+            # (robot upper arm 2026-12-30: ~2 cell period beading on all rails)
+            # (weighted by how far it moved it, over half a cell: a distance transform is good to about a
+            # quarter cell, so a smaller move is that noise and stays out)
+            moved = ndimage.gaussian_filter(np.clip((dm - du) / (0.5 * step), 0.0, 1.0), 1.0)
+            moved[sd < -(inset + 2.0 * step)] = 0.0
+            filleted = fine + moved * (np.where(sd < -(inset + 2.0 * step), fine, filleted) - fine)
         if design:
             # after the boundary rounding, and never past the boundary itself
             filleted = np.minimum(filleted, env.reshape(fine.shape))
-        fine = np.maximum(fine, filleted)
+        fine = filleted if DRAWN_CARRY else np.maximum(fine, filleted)
     if skin and o.fillet and o.skin_fillet and o.skin_fillet > 0:
         # Blend the organic body into the skin as well: every rib, wall and
         # mount meets the exterior's inside with a fillet of about
@@ -1323,6 +1353,12 @@ def _isosurface(domain: Domain, xphys: np.ndarray, o: ReconstructOptions, keep_o
         # the re-distance is exact only to the grid's cells: smooth it over a
         # cell, or its staircase lands just outside the body as ridges
         closed = ndimage.gaussian_filter(np.clip(o.level - (d2 + o.close) / (4.0 * step), 0.0, 1.0), 1.0)
+        # only where closing really filled something (a pocket more than a cell or two deep): on a flat or convex
+        # surface it returns the body to within the distance transform's cell, and max() of two near-equal fields
+        # rectifies that noise into outward spikes
+        added = ndimage.binary_opening((d2 + o.close < 0) & (fine < o.level))
+        wc = ndimage.gaussian_filter(ndimage.binary_dilation(added, iterations=2).astype(float), 1.0)
+        closed = fine + wc * (closed - fine)
         if design:
             closed = np.minimum(closed, env.reshape(fine.shape))
         fine = np.maximum(fine, closed)

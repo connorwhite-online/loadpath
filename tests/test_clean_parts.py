@@ -273,3 +273,26 @@ def test_a_grid_too_coarse_for_the_minimum_member_is_called_a_draft():
     assert warn and warn[0].startswith("DRAFT"), warn
     assert "resolution.pitch to 1.5mm" in warn[0] and "x the run time" in warn[0], warn[0]
     assert not [w for w in build_domain(study, pitch=1.5).warnings if "minMember" in w]
+
+
+def test_material_lying_on_the_design_space_wall_reaches_it():
+    """A rail on the design space's wall is meshed out to the wall, not a cell's quarter short of it: zero padding
+    put a solid-to-void step at the wall, so the face sat 0.28 mm off it (and the cubic upsampling beaded it, the
+    robot upper arm's 2.5 mm rail beads). Edge-replicated padding, cut at the wall by the envelope, keeps it on."""
+    from loadpath.reconstruct import reconstruct
+
+    def box(lo, hi):
+        return {"type": "box", "min": lo, "max": hi}
+    s = study_from_dict({
+        "name": "rail", "designSpace": [box([0, 0, 0], [60, 12, 12])],
+        "supports": [{"shape": box([-1, -1, -1], [0.01, 13, 13]), "fix": "xyz"}],
+        "loadCases": [{"name": "a", "loads": [{"shape": box([59.99, -1, -1], [61, 13, 13]), "force": [0, 0, -50]}]}],
+        "material": "pa12", "goal": {"volumeFraction": 0.3}, "resolution": {"pitch": 1.5}, "minMember": 3.0})
+    d = build_domain(s)
+    c = d.origin + (d.mesh.elem_ijk + 0.5) * d.pitch
+    x = np.zeros(len(c))
+    x[(c[:, 1] > 7.4) & (c[:, 2] > 3) & (c[:, 2] < 9)] = 1.0              # 4.5 mm rail on the y = 12 wall
+    r = reconstruct(s, d, x)
+    v = np.asarray((r.mesh if hasattr(r, "mesh") else r[0]).vertices)
+    face = (v[:, 1] > 10.8) & (v[:, 0] > 12) & (v[:, 0] < 48) & (np.abs(v[:, 2] - 6) < 1.5)
+    assert 12.0 - np.median(v[face, 1]) < 0.15
