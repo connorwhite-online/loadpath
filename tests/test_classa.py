@@ -5807,6 +5807,22 @@ def test_two_rounded_corners_with_a_flat_between_are_form_not_a_wiggle():
     assert C._most_between_rests(k, ds, [1, 2, 3, 4, 5, 6, 7], 0.1) == 3      # rests at 2 and 4; bump, dip, bump after
 
 
+def test_open_comb_rest_uses_cumulative_stations_and_keeps_first_tie():
+    # Adding the shorter leg to station 3 rounds to 4. The dip at
+    # station 4 is exactly at the limit, even though this leg alone
+    # would split the two groups. One step below it splits the tie.
+    k = np.array([[0., 4., -3., 4., 1., 4., -3., 4., 0.]])
+    ds = np.ones_like(k)
+    ds[0, 3:5] = np.nextafter(1., 0.), 2.
+    for dip, expected in ((1., list(range(1, 8))), (np.nextafter(1., 0.), [1, 2, 3])):
+        k[0, 4] = dip
+        for strict in ("ignore", "raise"):
+            with np.errstate(under=strict):
+                rows = list(C._comb_sections(k, ds, np.array([False]), 1., True))
+                assert rows == [(0, False, expected, 0)]
+                assert C._open_comb_peak(k, ds, 1., bracket=True) == len(expected)
+
+
 def test_open_comb_batch_matches_trimmed_sections():
     # A rest between two teeth, a ripple, a constant and a turn right
     # at the angular threshold. Exercise both array strides of the grid.
@@ -6797,6 +6813,7 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_a_jump_is_marked_where_the_curvature_break_peaks,
          test_a_ripple_is_a_wiggle_and_a_bowl_is_not, test_two_rounded_corners_with_a_flat_between_are_form_not_a_wiggle,
          test_a_long_panel_keeps_its_transverse_comb_in_either_knot_scale,
+         test_open_comb_rest_uses_cumulative_stations_and_keeps_first_tie,
          test_open_comb_batch_matches_trimmed_sections, test_open_comb_peak_preserves_rests_and_angular_threshold,
          test_open_comb_screen_stops_only_after_a_confirmed_excess,
          test_fit_brackets_late_turns_without_changing_the_grade_walk,

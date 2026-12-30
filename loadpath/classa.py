@@ -399,6 +399,8 @@ Shared span probes are checked against analytic tangent and curvature
 breaks between staggered knots and edited copies of reopened Carrera panels.
 Batching stripe directions is checked against a dense sweep, analytic
 visibility boundaries and individual directions on reopened Carrera joins.
+Compiled rest splits were checked against the original arclength walk
+on reopened Carrera panels and unequal legs at the angular threshold.
 """
 from __future__ import annotations
 
@@ -408,6 +410,7 @@ from functools import cache, cached_property, lru_cache
 
 import numpy as np
 from numba import njit
+from numba.extending import register_jitable
 
 from .surfacing import _PANEL_LAYOUTS
 
@@ -6357,11 +6360,16 @@ def _inflection_mask(k, ds, eps):
     return changes & visible
 
 
-def _open_turns(k, ds, eps):
-    turns = _turns(k, ds, eps)
+def _open_turns(k, ds, eps, bracket=False):
+    turns = _turns(k, ds, eps, bracket)
     if len(turns) > EXTREMA_OPEN:
         return _turns_between_rests(k, ds, turns, eps)
     return turns
+
+
+# Keep the turn list inside the compiled walk through rest selection.
+# The Python entry point preserves NumPy diagnostics for strict callers.
+_compiled_open_turns = njit(cache=True)(_open_turns)
 
 
 @njit(cache=True)
@@ -6432,9 +6440,9 @@ def _open_comb_peak(K, seg, eps, *, bracket=False, stop_on_excess=False):
     K, ds, active = _open_rows(K, seg, eps)
     peak, revisit = _count_open_rows(K, ds, active, eps, EXTREMA_OPEN, bracket)
     # Equal counts can still put a rest in different places.
+    walk = _compiled_open_turns if revisit and _jit_errors_ok() else _open_turns
     for r, alternate in revisit:
-        turns = _turns(K[r], ds[r], eps, alternate)
-        peak = max(peak, _most_between_rests(K[r], ds[r], turns, eps))
+        peak = max(peak, len(walk(K[r], ds[r], eps, alternate)))
         if stop_on_excess and peak > EXTREMA_OPEN:
             break
     return peak
@@ -6490,7 +6498,7 @@ def _trimmed_comb_peak(K, seg, eps, checks_only):
     return sections, peak, row, marker, infl
 
 
-def _trimmed_open_sections(K, ds, eps, checks_only):
+def _trimmed_open_sections(K, ds, eps, checks_only, walk):
     """Walk contiguous slices between trim gaps or singular samples."""
     # False at both ends pairs each start with its exclusive stop in the
     # same row. A prefix count gives just the intervals inside each slice.
@@ -6502,7 +6510,7 @@ def _trimmed_open_sections(K, ds, eps, checks_only):
         if stop - start < 3:
             continue
         k, lengths = K[r, start:stop], ds[r, start:stop - 1]
-        turns = _open_turns(k, lengths, eps)
+        turns = walk(k, lengths, eps)
         # Only a nonempty result needs the original NumPy range test.
         # Keep its exact reduction order even at the angular threshold.
         if turns and not (k.max() - k.min()) * lengths.sum() >= eps:
@@ -6519,16 +6527,17 @@ def _comb_sections(K, seg, closed, eps, checks_only):
     Open trims stay in row order. A loop may wrap across the seam.
     """
     if not closed.any():
+        walk = _compiled_open_turns if _jit_errors_ok() else _open_turns
         if np.isnan(K).any():
             K = np.ascontiguousarray(K)
             ds = np.ascontiguousarray(seg[:, :-1])
-            yield from _trimmed_open_sections(K, ds, eps, checks_only)
+            yield from _trimmed_open_sections(K, ds, eps, checks_only, walk)
             return
         K, ds, active = _open_rows(K, seg, eps)
         if not checks_only:
             inflections = _inflection_mask(K, ds, eps).sum(axis=1)
-        for r, walk in enumerate(active):
-            turns = _open_turns(K[r], ds[r], eps) if walk else []
+        for r, enabled in enumerate(active):
+            turns = walk(K[r], ds[r], eps) if enabled else []
             yield r, False, turns, 0 if checks_only else int(inflections[r])
         return
 
@@ -7015,6 +7024,7 @@ def _turns_closed(k, ds, eps):
     return sorted(int(idx[t]) for t in _turns(k[idx], ds[idx[:-1]], eps) if n <= t < 2 * n)
 
 
+@register_jitable
 def _turns_between_rests(k, ds, turns, eps):
     """Return the turns on the stretch with the most, so the marker
     lands on the ripple even when there are other bumps after a flat.
@@ -7030,15 +7040,18 @@ def _turns_between_rests(k, ds, turns, eps):
     dips as far below zero as it rises above; a wobble on a round stays
     curved), so it is cut nowhere and counted whole. Not told apart:
     bumps that each return to straight (ribs on a flat) read as form."""
-    s = np.r_[0.0, np.cumsum(ds)][: len(k)]
-    best, start = [], 0
+    # Subtract stations accumulated from the origin. Summing each
+    # leg afresh can move a rest across the strict angular threshold.
+    s = np.concatenate((np.zeros(1), np.cumsum(ds)))
+    left = right = start = 0
     for j in range(1, len(turns) - 1):
         t = turns[j]
         if abs(k[t]) * min(s[t] - s[turns[j - 1]], s[turns[j + 1]] - s[t]) < eps:
-            if j - start > len(best):
-                best = turns[start:j]
+            if j - start > right - left:
+                left, right = start, j
             start = j + 1
-    return max(best, turns[start:], key=len)
+    # Slice only once and keep the first stretch on a tie.
+    return turns[start:] if len(turns) - start > right - left else turns[left:right]
 
 
 def _most_between_rests(k, ds, turns, eps):

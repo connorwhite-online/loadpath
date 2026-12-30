@@ -7029,6 +7029,33 @@ Checking every possible winner costs more than selecting a single
 centroid. With JIT disabled the previous version interpreted the grid
 loops in Python. The compiled timing interval included zero change.
 
+### Counting turns between flat stretches
+
+For open sections keep the turn list in the compiled walk until it
+has selected the group with the most turns between straight rests.
+Keep the first group on ties so the marker stays on the same ripple.
+Subtract cumulative arclengths measured from the origin. Summing
+each leg separately can move a dip across the strict rest threshold.
+This applies to complete and trimmed open grids and to both walks
+when replaying an excess during fitting.
+
+Against `5f18743c`, repeat the warm `face_metrics` comparison above
+on the 16 reopened faces with `reference=mesh`, one logical CPU and
+one BLAS thread. Over 20 alternating pairs, median wall time fell
+from 201.6 to 181.8 ms at grid 36 and from 376.8 to 341.6 ms at 72.
+The median paired saving at 72 was 7.6% (95% interval 3.0–11.9%,
+resampling adjacent opposite-order pairs). Replaying just the 64
+grids passed to `_comb_sections` at 72, with 2,304 sections each
+for faces and references, took 53.7 → 18.1 ms over 32 pairs.
+All 384 reference, curvature and form reports matched exactly.
+
+These timings exclude JIT compilation. In fresh processes with
+empty Numba caches, the first such walk took 1.42 → 3.07 s after
+imports (median of two processes per version). To repeat, use
+a 72 × 72 grid with each row repeating [0, 1, −1, 1, 0, 1, −1, 1, 0],
+unit steps and the usual 1° limit. The warm five-window joined
+export and A+ regrade both had timing intervals spanning zero.
+
 ### Measuring ripple along a reference section
 
 For each uninterrupted section, fit the same quadratic in arclength
