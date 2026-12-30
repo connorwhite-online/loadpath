@@ -298,7 +298,9 @@ graphs and against independent STEP derivatives on reparameterized
 Carrera joins with one or two dips per piece, including a minimum
 after an initial rise in speed. Clamped derivatives at low speeds
 are checked on a smooth parabolic cylinder and against extended
-precision normal sections of compressed Carrera cells. Compiled transverse
+precision normal sections of compressed Carrera cells. Locally removing
+tangential acceleration and jerk is checked against analytic rates on
+opposing charts, including weighted and reversed STEP joins. Compiled transverse
 rates are checked against NumPy on sheared and weighted traces and
 by replaying the probe locations and grades on those STEP pairs.
 Weight-aware probes are checked on full and trimmed rational STEP joins
@@ -2315,7 +2317,7 @@ def _evaluators(faces, need):
 
 
 def _compressed_partials(face, ev, uv, left, D):
-    """Differentiate clamped rows before blending along a slow spline edge."""
+    """Choose local transverse coordinates for stable clamped edge sections."""
     from OCP.BRep import BRep_Tool
     from scipy.interpolate import BSpline
 
@@ -2337,35 +2339,98 @@ def _compressed_partials(face, ev, uv, left, D):
                                   (accel*span > np.finfo(float).eps**(-1/10)*speed))
             if not len(rows):
                 continue
-            # Constant weights along each of the first three rows
-            # let the quotient rule commute with the along-edge blend.
+            # The first three rows must share an along-edge weight
+            # profile, up to a constant per row. Include the fourth
+            # when possible to difference the third derivative too.
             net = ev.A.swapaxes(0, axis)
             step = 1 if end == 0 else -1
-            w1 = w2 = 1.
+            n = min(4, p+1)
+            w1 = w2 = w3 = 1.
             if ev.rational:
-                w = net[::step][:3, :, 3]
-                if not np.all(w == w[:, :1]):
+                w = net[::step][:n, :, 3].astype(np.longdouble)
+                ratios = w[1:] / w[0]
+                if not np.all(ratios[:2] == ratios[:2, :1]):
                     continue
-                w1, w2 = w[1:, 0] / w[0, 0]
+                w1, w2 = ratios[:2, 0]
+                if n == 4:
+                    if np.all(ratios[2] == ratios[2, 0]):
+                        w3 = ratios[2, 0]
+                    else:
+                        n = 3
             # Get the original poles. Even translating the entire net
             # by one corner can round away part of a small pole step.
             g = BRep_Tool.Surface_s(face)
             start = 1 if end == 0 else len(net)
             poles = np.array([[g.Pole(i, j).Coord() if axis == 0 else g.Pole(j, i).Coord()
                                for j in range(1, net.shape[1]+1)]
-                              for i in (start, start+step, start+2*step)])
-            a, b = poles[1:] - poles[0]
+                              for i in range(start, start+n*step, step)], dtype=np.longdouble)
+            delta = poles[1:] - poles[0]
             slope = step*p/span
             c1, c2 = cross(t[end], 2)[::step][1:3]
-            d = slope*w1*a
-            dd = c1*w1*a + c2*w2*b - 2*slope*(w1-1)*d
+            dw = slope*(w1-1)
+            d = slope*w1*delta[0]
+            dd = c1*w1*delta[0] + c2*w2*delta[1] - 2*dw*d
             u = ev._parameters(*uv[rows].T, left[rows])[1-axis]
-            values = BSpline(along.t, np.stack((d, dd), axis=1), along.k)(u)
-            first[rows], second[rows] = values[:, 0], values[:, 1]
+            basis = BSpline.design_matrix(u, along.t, along.k, extrapolate=True)
+            if ev.rational:
+                basis = basis.astype(np.longdouble)
+                basis.data *= w[0, basis.indices]
+                basis.data /= np.repeat(np.asarray(basis.sum(axis=1)).ravel(), np.diff(basis.indptr))
+
+            def blend(values):
+                if np.all(values == values[0]):
+                    return np.broadcast_to(values[0], (len(rows), 3))
+                return basis @ values
+
+            third = D[3-3*axis, 3*axis]
+            if p == 2 or n == 4:
+                ddw = c1*(w1-1) + c2*(w2-1)
+                ddd = -3*(dw*dd + ddw*d)
+                if n == 4:
+                    a, b, c = cross(t[end], 3)[::step][1:4]
+                    ddd += a*w1*delta[0] + b*w2*delta[1] + c*w3*delta[2]
+                jerk = blend(ddd)
+            else:
+                jerk = third[rows]
+
+            # Reparameterize locally with derivatives (1, -q, 3q²-r).
+            # This preserves section geometry while removing the large
+            # tangential terms before division by powers of the speed.
+            velocity = blend(d)
+            idx = np.arange(len(rows)), np.argmax(np.abs(velocity), axis=1)
+            speed_at = velocity[idx]
+
+            def ratio(values):
+                return np.divide(values[idx], speed_at, out=np.zeros_like(speed_at),
+                                 where=speed_at != 0)[:, None]
+
+            acceleration = blend(dd)
+            q = ratio(acceleration)
+            reduced = acceleration - q*velocity
+            # Subtract a common tangent direction before blending too.
+            # The pivot residual restores its contribution if the tangent
+            # turns along the edge, and vanishes for a fixed direction.
+            i, k = np.unravel_index(np.abs(d).argmax(), d.shape)
+            if d[i, k]:
+                direction = d[i]/d[i, k]
+                transverse = blend(dd - dd[:, k, None]*direction)
+                drift = blend(d - d[:, k, None]*direction)
+                reduced = transverse - q*drift + reduced[:, k, None]*direction
+            jerk = jerk - 3*q*reduced
+            r = ratio(jerk)
+            first[rows], second[rows] = velocity, reduced
+            third[rows] = jerk - r*velocity
+            # Constant derivative curves have zero along-edge derivatives.
+            if np.all(d == d[0]):
+                D[1, 1][rows] = 0
+                D[1+axis, 2-axis][rows] = 0
+            if np.all(dd == dd[0]):
+                D[2-axis, 1+axis][rows] = 0
+            D[2-axis, 1+axis][rows] -= q*D[1, 1][rows]
 
 
 def _derivs_for(S, ev, side):
-    """Derivatives of every sample on one side, evaluated per face in batch."""
+    """Local section derivatives per face, preserving first-order UV directions."""
     ids = S["fid"][:, side]
     offsets = S["offsets"]
     # All probes of one edge have the same face on this side. Coalesce

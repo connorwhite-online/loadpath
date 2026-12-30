@@ -1376,6 +1376,26 @@ def test_compressed_join_preserves_a_smooth_parabolic_section():
     assert edge["combKink"] < 1 and report["class"] == "A+"
 
 
+def test_slow_opposing_charts_resolve_both_sides_of_the_comb_limit():
+    # y = ±6(v²+h*v*(1-v)), x = 12u ± y/4. The normal section is
+    # (15y/16 + y²/128 + delta*v³*(1-v))/(5/4) against y. At y=0 its
+    # curvature is .0064 and the cubic changes k' by ±n/900000.
+    h = 1/1024
+    for n in (-36, 38):
+        delta = n*2.**-43
+        faces = []
+        for sign in (-1, 1):
+            y = sign*np.array([0., 1.5*h, 1+2*h, 3+1.5*h, 6.])
+            x = np.array([0., 12.])[:, None] + sign*y/4
+            z = .75*x + 15*y/16 + np.array([0., 0., 6*h*h, 18*h, 36.])/128
+            z[:, 3] += delta/4
+            faces.append(SU.Surface(np.stack((x, np.broadcast_to(y, x.shape), z), -1), 1, 4))
+        report = C.check(_shell(faces), target="A+", detail=True)
+        edge, = report["edges"]
+        assert abs(edge["G3"] - 2*abs(n)/900000) < 1.e-7
+        assert report["class"] == ("A+" if n == -36 else "A")
+
+
 def test_transverse_speed_minimum_after_an_initial_rise():
     import tempfile
     from loadpath import step
@@ -6531,6 +6551,7 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_interior_polynomial_speed_minimum_after_step,
          test_transverse_rate_removes_shear_and_weight_derivatives,
          test_compressed_join_preserves_a_smooth_parabolic_section,
+         test_slow_opposing_charts_resolve_both_sides_of_the_comb_limit,
          test_transverse_speed_minimum_after_an_initial_rise,
          test_two_speed_minima_on_one_step_join,
          test_two_speed_minima_in_one_sampling_interval_after_step,
