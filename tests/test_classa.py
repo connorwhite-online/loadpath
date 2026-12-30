@@ -6334,6 +6334,37 @@ def test_mesh_comb_samples_once_per_face_grid():
         assert offset.call_count == 2
 
 
+def test_mirrored_mesh_comb_samples_each_side_once():
+    from unittest.mock import patch
+
+    class Separate(C.MirrorForm):
+        pass
+
+    face = _notched_face(_graph(lambda x, y: .02*x**3 - .01*x*y, 0, 1, 0, 1).geom)
+    mesh = C.MeshForm(*_graph_mesh(lambda x: .02*np.sin(4*np.pi*x), n=41))
+    plane = ([.47, .5, 0.], [1., 1., 0.])
+    mirror = C.MirrorForm(mesh, *plane, noise=.001)
+    separate = Separate(mesh, *plane, noise=.001)
+    for name, reads in (("form", 4), ("reference", 8)):
+        with patch.object(mesh, "_nearest", wraps=mesh._nearest) as lookup:
+            expected = C.face_metrics(face, grid=17, size=2., **{name: separate})
+            assert lookup.call_count == reads
+            lookup.reset_mock()
+            assert C.face_metrics(face, grid=17, size=2., **{name: mirror}) == expected
+            assert lookup.call_count == 2
+            left, right = (call.args[0] for call in lookup.call_args_list)
+            np.testing.assert_array_equal(right, mirror._flip(left, mirror.p))
+
+    # Instance overrides at either level still see both comb directions.
+    for obj, calls in ((mirror, 2), (mesh, 4)):
+        with patch.object(obj, "offset", wraps=obj.offset) as offset:
+            C.face_metrics(face, grid=17, size=2., reference=mirror)
+            assert offset.call_count == calls
+    with patch.object(mirror, "_flip", wraps=mirror._flip) as flip:
+        C.face_metrics(face, grid=17, size=2., reference=mirror)
+        assert flip.call_count == 6  # point, tangent and offset point per direction
+
+
 def test_ripple_crossings_and_visibility_limits():
     # Orthogonal to 1, s, s² on unit steps. Only the three-sample crest
     # between 15/8 and 33/8 qualifies, despite the taller one-sample dips.
@@ -6986,6 +7017,7 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_mesh_form_interpolates_at_the_closest_point_on_a_skew_edge,
          test_mesh_form_fallback_searches_past_nearby_centroids,
          test_trimmed_comb_callbacks_keep_the_full_tangent_grid, test_mesh_comb_samples_once_per_face_grid,
+         test_mirrored_mesh_comb_samples_each_side_once,
          test_ripple_crossings_and_visibility_limits, test_ripple_keeps_the_first_tied_half_wave,
          test_wrapped_ripple_follows_the_original_nonuniform_steps,
          test_reference_ripple_on_a_trimmed_cylinder_across_the_step_seam,

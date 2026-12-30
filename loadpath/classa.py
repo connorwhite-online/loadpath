@@ -409,6 +409,8 @@ Combined form and reference checks were tested with known ripples
 on a reopened Carrera roof cell.
 Reference ripples across a trim were checked against a seven-sample
 crest on a reopened STEP cylinder and shifted seams on a tire control.
+Shared mirror samples were checked against separate projections on
+a notched face and reopened Carrera panels in two parameterizations.
 """
 from __future__ import annotations
 
@@ -6119,6 +6121,15 @@ class _GridUV:
         return np.stack((self.us[i], self.vs[j]), axis=-1)
 
 
+def _can_share_mesh_samples(form):
+    """Only built-in projections can skip repeated callback invocations."""
+    if type(form) is MirrorForm:
+        if "offset" in vars(form) or "_flip" in vars(form):
+            return False
+        form = form.form
+    return type(form) is MeshForm and "offset" not in vars(form)
+
+
 def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None, form=None, reference=None,
                   bracket_turns=False):
     """Without a size, return only the checks needed to screen candidate faces.
@@ -6139,6 +6150,7 @@ def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None, form=None,
     # the field local to this face. Mixed and custom callbacks can have
     # side effects and still get every original call in order.
     mesh = form if reference is None else reference if form is None else None
+    share = _can_share_mesh_samples(mesh)
     for fi, face in enumerate(faces):
         panel = face if isinstance(face, _CombFace) else _CombFace(face)
         f, e = panel.face, panel.evaluator
@@ -6295,7 +6307,7 @@ def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None, form=None,
                         rep = (count - EXTREMA_OPEN, count, False, marker, count)
                     continue
             sections_ = _comb_sections(K, seg, closed, eps, checks_only)
-            if field is None and type(mesh) is MeshForm and "offset" not in vars(mesh):
+            if field is None and share:
                 field, offsets = mesh._sample(D[0, 0], reference is not None)
             added_ = None
             if form is not None:
@@ -6476,6 +6488,16 @@ class MirrorForm:
     def _flip(self, x, offset):
         x = np.asarray(x, float).reshape(-1, 3)
         return x - 2.0 * np.outer((x - offset) @ self.n, self.n)
+
+    def _sample(self, points, need_offset):
+        """Both combs use the same feet on each side of the mirror plane."""
+        direct, a = self.form._sample(points, need_offset)
+        reflected, b = self.form._sample(self._flip(points, self.p), need_offset)
+
+        def along(tangents):
+            return 0.5 * (direct(tangents) + reflected(self._flip(tangents, 0.0)))
+
+        return along, 0.5 * (a + b) if need_offset else None
 
     def offset(self, points):
         """Signed distance from the mirror-averaged surface (`MeshForm.offset`)."""

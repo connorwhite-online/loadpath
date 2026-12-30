@@ -6813,6 +6813,39 @@ Against a smooth mesh of the original roof cell, both versions passed
 a 10 µm, five-cycle sine perturbation and flagged 100 µm after STEP
 readback at grids 72, 101 and 143.
 
+### Sharing the two sides of a mirror comparison
+
+For a built-in `MirrorForm` over a built-in `MeshForm`, both curvature
+combs visit the same positions on each side of the plane. Find the
+closest triangles and interpolate the normals and curvature tensors
+once per side. Project each tangent separately, reflecting the vector
+about the origin and the position about the specified plane. A
+reference also reads signed offsets from those same triangles.
+This reduces grid searches per face from eight to two for a reference
+and from four to two for a form. Subclasses, custom offsets and mixed
+form and reference calls retain their separate evaluations.
+
+Repeat the four-window comparison above against `f19ec51d` with
+`mirror = classa.MirrorForm(mesh, [-15, 0, 0], [1, 0, 0])`. The
+plane bisects each window, keeping the reflected points inside the
+same reference mesh. The fit imposes no symmetry. Use 12 alternating
+warm pairs on one logical CPU with one BLAS thread. Median wall
+times for `reference=mirror` on 16 faces were 169.3 → 99.8 ms at
+grid 12, 489.5 → 250.9 ms at 36 and 1123.6 → 503.9 ms at 72.
+At 72 the median paired saving was 54.5% (95% interval 49.3–56.8%,
+resampling adjacent opposite-order pairs). Keeping both fields live
+raised peak traced memory from 2.27 to 2.82 MiB. Ordinary joined
+export does not use the mirror comparison.
+
+All 256 face reports matched exactly for both modes across the two
+parameterizations and grids 12, 36, 72 and 101. With no noise
+allowance, all 128 raw mirrored reference checks flagged ripple.
+For a controlled check, compare the roof cell with the 100 µm wave
+against two reflected copies of the smooth reference. At grid 101
+the peak turn was 2.947°. Putting the same wave on just the far copy
+gave 1.477° and on both copies gave 0.032°. Both revisions flagged
+only the first two cases at the existing 1° limit.
+
 ### Constructing the reference mesh in batches
 
 `MeshForm` fits curvature in batches by least squares, using six
