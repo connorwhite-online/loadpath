@@ -1086,7 +1086,8 @@ def _soft_cut(fine, dk, keep, step, level, sdfs, bearing, pitch, design=(), env=
     # distance transform's cell staircase), and the min() with the smooth field rectifies that noise into a
     # row of inward notches on every member within FILLET_KMAX of a keep-out (robot upper arm 2026-12-30)
     w_ = np.clip((du - dm) / (0.5 * step), 0.0, 1.0)      # half a cell: below it the move is the transform's noise
-    return np.where(near, fine + w_ * (np.minimum(fine, cut) - fine), fine)
+    w_ = ndimage.gaussian_filter(w_, 1.0)
+    return np.where(near, fine + w_ * (cut - fine), fine)
 
 
 def _clear_free_faces(du, dm, preserve, pts, step, inset, level=0.5, design=()):
@@ -1305,11 +1306,13 @@ def _isosurface(domain: Domain, xphys: np.ndarray, o: ReconstructOptions, keep_o
             # (robot upper arm 2026-12-30: ~2 cell period beading on all rails)
             # (weighted by how far it moved it, over half a cell: a distance transform is good to about a
             # quarter cell, so a smaller move is that noise and stays out)
-            filleted *= np.clip((dm - du) / (0.5 * step), 0.0, 1.0)
+            moved = ndimage.gaussian_filter(np.clip((dm - du) / (0.5 * step), 0.0, 1.0), 1.0)
+            moved[sd < -(inset + 2.0 * step)] = 0.0
+            filleted = fine + moved * (np.where(sd < -(inset + 2.0 * step), fine, filleted) - fine)
         if design:
             # after the boundary rounding, and never past the boundary itself
             filleted = np.minimum(filleted, env.reshape(fine.shape))
-        fine = np.maximum(fine, filleted)
+        fine = filleted if DRAWN_CARRY else np.maximum(fine, filleted)
     if skin and o.fillet and o.skin_fillet and o.skin_fillet > 0:
         # Blend the organic body into the skin as well: every rib, wall and
         # mount meets the exterior's inside with a fillet of about
@@ -1348,7 +1351,8 @@ def _isosurface(domain: Domain, xphys: np.ndarray, o: ReconstructOptions, keep_o
         # surface it returns the body to within the distance transform's cell, and max() of two near-equal fields
         # rectifies that noise into outward spikes
         added = ndimage.binary_opening((d2 + o.close < 0) & (fine < o.level))
-        closed = np.where(ndimage.binary_dilation(added, iterations=2), closed, 0.0)
+        wc = ndimage.gaussian_filter(ndimage.binary_dilation(added, iterations=2).astype(float), 1.0)
+        closed = fine + wc * (closed - fine)
         if design:
             closed = np.minimum(closed, env.reshape(fine.shape))
         fine = np.maximum(fine, closed)
