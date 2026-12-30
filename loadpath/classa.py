@@ -348,8 +348,9 @@ Sharing a mesh projection across directions is checked against independent
 curvature and offset calls on notched patches and reopened Carrera cells.
 Dense mesh interpolation is checked against known barycentric weights on
 a saddle and the array calculation on reopened Carrera cells.
-Blocked mesh shape operators are checked against whole-mesh solves
-on shared and collapsed triangles and the full Carrera assembly.
+Direct assembly of mesh shape operators and per-component vertex sums
+are checked against six-row solves on skew and collapsed triangles
+and against the original tensors on the full Carrera assembly.
 The batched reference grid is checked against whole-mesh filings on
 that assembly and on the four reopened Carrera reference windows.
 Mesh curvature at a closest edge or vertex is checked on a skew triangle
@@ -7283,6 +7284,17 @@ def _mesh_field_rows(V, F, N, operators, closest, t):
     return S, n
 
 
+def _add_at_corners(total, faces, values):
+    """Accumulate each component with a one-dimensional indexed add.
+
+    At shared vertices keep all first corners before second and third
+    corners, even when incident triangles span several batches.
+    """
+    for indices in faces.T:
+        for dest, src in zip(total.T, values.T, strict=True):
+            np.add.at(dest, indices, src)
+
+
 class MeshForm:
     """The normal curvature of a triangle mesh along given directions: the
     form a face is judged against (`face_metrics`). Each triangle's shape
@@ -7304,14 +7316,13 @@ class MeshForm:
         if N is None:
             fn = np.cross(V[F[:, 1]] - V[F[:, 0]], V[F[:, 2]] - V[F[:, 0]])
             N = np.zeros_like(V)
-            for k in range(3):
-                np.add.at(N, F[:, k], fn)
+            _add_at_corners(N, F, fn)
             del fn
         N = _unit(np.asarray(N, float))
 
-        # Bound the six-row fit and its three normal equations, each
-        # with three coefficients and a right-hand side per triangle.
-        block = _probe_block_size((6 + 3) * (3 + 1) * V.itemsize)
+        # Budget three normal differences, four triples of projections,
+        # the 3x3 Gram matrix, right-hand side and solution per triangle.
+        block = _probe_block_size((3*3 + 4*3 + 3*3 + 2*3) * V.itemsize)
         weighted = np.empty((len(F), 7))
         lengths = np.empty((len(F), 3))
         centres = np.empty((len(F), 3))
@@ -7323,11 +7334,8 @@ class MeshForm:
         # three edges per triangle, including repeats across batches.
         self.resolution = float(np.median(lengths, overwrite_input=True))
         del lengths
-        # Keep corner-major summation order at shared vertices, even
-        # when their incident triangles fall in different batches.
         total = np.zeros((len(V), 7))
-        for k in range(3):
-            np.add.at(total, F[:, k], weighted)
+        _add_at_corners(total, F, weighted)
         del weighted
         total[:, :6] /= np.maximum(total[:, 6:], 1e-300)
         self.S = np.take(total, [[0, 1, 2], [1, 3, 4], [2, 4, 5]], axis=1)
@@ -7349,7 +7357,7 @@ class MeshForm:
         # Release the solve workspace before expanding to world coordinates.
         L, M, Nn = MeshForm._fit_shape_operator(e, normals, a, b)
         # The ambient tensor is symmetric. Store xx, xy, xz, yy, yz, zz
-        # and their common area weight for a single scatter per corner.
+        # and their common area weight until the vertex sums are complete.
         i, j = np.triu_indices(3)
         ai, aj, bi, bj = a[:, i], a[:, j], b[:, i], b[:, j]
         S = (L[:, None] * (ai * aj) + M[:, None] * (ai * bj + aj * bi)
@@ -7364,13 +7372,20 @@ class MeshForm:
         dn = np.stack([w - v, u - w, v - u], 1)
         eu, ev = np.einsum("tkj,tj->tk", e, a), np.einsum("tkj,tj->tk", e, b)
         du, dv = np.einsum("tkj,tj->tk", dn, a), np.einsum("tkj,tj->tk", dn, b)
-        # II = [[L, M], [M, N]] with II (eu, ev) = (du, dv) on all three edges: six rows, three unknowns
-        A = np.zeros((len(e), 6, 3))
-        A[:, :3, 0], A[:, :3, 1] = eu, ev
-        A[:, 3:, 1], A[:, 3:, 2] = eu, ev
-        y = np.concatenate([du, dv], 1)
-        AtA = np.einsum("tki,tkj->tij", A, A) + 1e-12 * np.eye(3)
-        return np.linalg.solve(AtA, np.einsum("tki,tk->ti", A, y)[..., None])[..., 0].T
+        # The rows for (L, M, N) are [eu, ev, 0] followed by [0, eu, ev].
+        # Assemble their normal equations without storing the six-row matrix.
+        gram = np.zeros((len(e), 3, 3))
+        gram[:, 0, 0] = _dot(eu, eu)
+        gram[:, 1, 1] = gram[:, 2, 2] = _dot(ev, ev)
+        gram[:, 0, 1] = gram[:, 1, 0] = gram[:, 1, 2] = gram[:, 2, 1] = _dot(eu, ev)
+        rhs = np.column_stack((_dot(eu, du), _dot(ev, du), _dot(ev, dv)))
+        # Only M occurs in all six rows. Append the last three products
+        # in edge order to avoid rounding a second partial sum.
+        for k in range(3):
+            gram[:, 1, 1] += eu[:, k] * eu[:, k]
+            rhs[:, 1] += eu[:, k] * dv[:, k]
+        gram += 1e-12 * np.eye(3)
+        return np.linalg.solve(gram, rhs[..., None])[..., 0].T
 
     def __call__(self, points, tangents):
         """Normal curvature along the unit `tangents` at `points` (1/mm;

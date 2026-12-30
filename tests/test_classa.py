@@ -5703,6 +5703,52 @@ def _graph_mesh(f, n=120):
     return V, np.r_[np.c_[a, b, c], np.c_[a, c, d]], N
 
 
+def test_mesh_form_fit_matches_six_edge_equations():
+    # Mixed slopes, a sliver, a line and a point. Test the fit before
+    # area weighting can mask a problem on a collapsed triangle.
+    rng = np.random.default_rng(212)
+    points = rng.normal(size=(11, 3, 3))
+    points[:3] *= np.array([1e-7, 1e-6, 1e4])[:, None, None]
+    points[-3:] = [[[0., 0., 0.], [1., 0., 0.], [.25, 1e-8, 0.]],
+                   [[0., 0., 0.], [1., 0., 0.], [2., 0., 0.]],
+                   np.zeros((3, 3))]
+    normals = C._unit(rng.normal(size=points.shape))
+
+    def opposite_edges(p):
+        return np.roll(p, 1, axis=1) - np.roll(p, -1, axis=1)
+
+    e, dn = opposite_edges(points), opposite_edges(normals)
+    a = C._unit(e[:, 2])
+    b = np.cross(C._unit(np.cross(e[:, 2], -e[:, 1])), a)
+    eu, ev = (np.einsum("tkj,tj->tk", e, d) for d in (a, b))
+    du, dv = (np.einsum("tkj,tj->tk", dn, d) for d in (a, b))
+
+    # Original dense fit. The middle coefficient uses all six rows in order.
+    A = np.zeros((len(e), 6, 3))
+    A[:, :3, 0], A[:, :3, 1] = eu, ev
+    A[:, 3:, 1], A[:, 3:, 2] = eu, ev
+    gram = np.einsum("tki,tkj->tij", A, A) + 1e-12 * np.eye(3)
+    rhs = np.einsum("tki,tk->ti", A, np.column_stack((du, dv)))
+    expected = np.linalg.solve(gram, rhs[..., None])[..., 0].T
+    assert np.isfinite(expected).all()
+    for block in (1, 4, len(e)):
+        for i in range(0, len(e), block):
+            rows = slice(i, i + block)
+            got = C.MeshForm._fit_shape_operator(e[rows], normals[rows], a[rows], b[rows])
+            np.testing.assert_array_equal(got, expected[:, rows])
+
+
+def test_mesh_form_vertex_sums_keep_corner_order():
+    # At vertex 0 the two large values must cancel before the unit
+    # contribution. The last face contributes twice at vertex 2.
+    faces = np.array([[0, 1, 2], [1, 2, 0], [2, 0, 1], [1, 2, 2]])
+    values = np.array([[2.**54, 1.], [1., 2.], [-2.**54, 3.], [0., 4.]])
+    total = np.zeros((3, 2))
+    C._add_at_corners(total, faces, values)
+    np.testing.assert_array_equal(total[:, 1], [6., 10., 14.])
+    assert total[0, 0] == 1.
+
+
 def test_mesh_form_batches_keep_shared_vertex_weights():
     from unittest.mock import patch
 
@@ -7023,6 +7069,7 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_imported_spline_grid_uses_whole_trim_hulls, test_spline_grid_defers_a_wire_with_a_uv_gap,
          test_isolated_hits_on_a_diagonal_trim_are_not_a_comb,
          test_trimmed_rate_peak_and_energy_exclude_the_leading_corner,
+         test_mesh_form_fit_matches_six_edge_equations, test_mesh_form_vertex_sums_keep_corner_order,
          test_mesh_form_batches_keep_shared_vertex_weights,
          test_mesh_form_dense_field_keeps_corner_weights_and_directions,
          test_mesh_form_interpolates_at_the_closest_point_on_a_skew_edge,

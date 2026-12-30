@@ -6884,6 +6884,48 @@ version). All vertex normals, shape tensors, triangle centroids and
 resolutions matched exactly, as did the 384 reopened face reports.
 The ordinary joined fit skips reference mesh construction.
 
+### Assembling the curvature fit from edge projections
+
+In each triangle's tangent frame the shape operator has entries
+`[[L, M], [M, N]]`. Write u and v for the three projections of
+the edges onto the two frame axes. The six rows for L, M and N are
+`[u, v, 0]` followed by `[0, u, v]`. Build the normal equations from
+the three-edge products directly. Only the diagonal and right-hand
+side for M need six terms. Add their last three products in edge order
+because summing two rounded subtotals can change a fitted curvature.
+The solver, diagonal penalty and batch size are unchanged.
+
+For each corner, accumulate each component of the normals and
+area-weighted tensors with a one-dimensional indexed add. Each
+vertex still receives all first corners, then all second corners,
+then all third corners. This preserves rounding at shared vertices.
+
+Repeat the four construction measurements above against `d83f708d`.
+Use one logical CPU, one BLAS thread and alternating warm pairs.
+The paired change is the median of the within-pair time ratios minus
+one. The 95% intervals resample adjacent opposite-order pairs.
+
+| Work | Pairs | Median wall ms | Paired change | 95% interval |
+|---|---:|---:|---:|---:|
+| Full GLB mesh | 12 | 1970.7 → 1436.0 | -23.9% | -27.9% to -19.5% |
+| Four reference meshes | 16 | 437.8 → 286.5 | -29.2% | -31.6% to -21.3% |
+| Setup and inspection, 16 faces | 16 | 941.6 → 832.0 | -11.4% | -13.3% to -9.3% |
+| Small roof mesh | 32 | 7.0 → 5.3 | -27.7% | -39.5% to -16.4% |
+
+Peak traced memory on the full mesh stayed at 79.67 MiB. Ordinary
+joined export does not construct a reference. All 3,349,305 entries
+of the full mesh's vertex tensors, the vertex normals, centroids and
+median edge length matched exactly. So did 384 ordinary and 256
+mirrored face reports across both STEP parameterizations.
+
+As an independent check, sample 16,384 vertices without replacement
+from the assembly using NumPy's default generator with seed 5212.
+Use the same normals, solve each incident triangle by SVD with three
+extra rows of 1e−6 times the identity, then sum area-weighted tensors
+with a sparse incidence matrix. The largest Frobenius difference was
+1.03e−10 per mm on the assembly sample and 7.00e−18 per mm over all
+65,536 vertices on the four reference meshes.
+
 ### Indexing the reference triangles
 
 On its first compiled lookup, `MeshForm` now samples triangles in
