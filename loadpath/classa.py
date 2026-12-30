@@ -268,6 +268,9 @@ graphs with varying transverse curvature and reopened Carrera trims.
 Near the cutoff, expanding the turn about a principal direction
 predicts its displacement from the curvature peak. Checked on
 offset parabolic graphs and reweighted Carrera roof and hood joins.
+End gaps use the same affine coordinate and a secant estimate of
+the visibility cutoff. Checked on bicubic peaks near both vertices
+and on STEP trims with transverse curvature changes near the ends.
 Near-knot curvature peaks are checked on a widening strip and against
 direct STEP derivatives on Carrera joins with varying transverse speed.
 Polynomial end probes assume affine transverse speed to suggest sites,
@@ -4278,7 +4281,33 @@ def _stripe_light_terms(WA, WB):
     return jump*abs(cs), jump*abs(cc-ratio*(1-cc))/sqrt(1-ratio**2)
 
 
-def _affine_stripe_probes(t, bound, speed, visible, span, *, operators=(), turns=None):
+def _terminal_parameter(end, a, b, q0, q1, z):
+    """Map z affine intervals outward from a, strictly inside the edge."""
+    # Continue the same fractional linear map, stopping before a pole.
+    den = q0 + z*(q0-q1)
+    if den > 0:
+        t = a + (a-b)*(z*q1/den)
+        if min(end, a) < t < max(end, a):
+            return t
+
+
+def _terminal_cutoff_probe(end, first, second, limit, inset):
+    # The fitted peak can be beyond the vertex. For a convex inverse
+    # curvature power, the extrapolated secant is a lower bound. If
+    # it crosses the cutoff, try the outer Chebyshev node of the
+    # remaining interval, never the possibly singular vertex itself.
+    a, q0, left = first
+    b, q1, mid = second
+    if mid > left >= limit:
+        z = (left-limit)/(mid-left)
+        crossing = _terminal_parameter(end, a, b, q0, q1, z) if z else a
+        if crossing is not None:
+            probe = end + inset*(crossing-end)
+            if min(end, a) < probe < max(end, a):
+                yield probe
+
+
+def _affine_stripe_probes(t, bound, speed, visible, span, *, operators=(), turns=None, ends=None):
     """Locate curvature peaks and optionally collect nearby turn probes."""
     from math import hypot, sqrt
 
@@ -4292,7 +4321,8 @@ def _affine_stripe_probes(t, bound, speed, visible, span, *, operators=(), turns
         return
 
     # A sampled maximum at either end can still put the vertex
-    # inside the first or last gap. Never extrapolate past a sample.
+    # inside the first or last gap. Only extend a terminal triple
+    # when the caller supplies the actual edge limits.
     peaks = (bound[:-2] <= bound[1:-1]) & (bound[1:-1] >= bound[2:])
     peaks[0] |= bound[0] > bound[1]
     peaks[-1] |= bound[-1] > bound[-2]
@@ -4315,12 +4345,28 @@ def _affine_stripe_probes(t, bound, speed, visible, span, *, operators=(), turns
             continue
         offset = (L*y - R*x) / (2*(L+R))
         minimum = mid - (L+R)*offset**2/(x*y)
-        if not -x < offset < y or not 0 < minimum < limit:
+        first_gap = ends is not None and i == 1 and a-ends[0] > eps*span
+        last_gap = ends is not None and i == len(t)-2 and ends[1]-c > eps*span
+        if first_gap:
+            yield from _terminal_cutoff_probe(ends[0], (a, q0, left), (b, q1, mid), limit, ends[2])
+        if last_gap:
+            yield from _terminal_cutoff_probe(ends[1], (c, q2, right), (b, q1, mid), limit, ends[2])
+        if not 0 < minimum < limit:
+            continue
+        # The curvature peak itself can be beyond the edge while
+        # the strongest turn is back inside the sampled triple.
+        if offset <= -x and not first_gap:
+            continue
+        if offset >= y and not last_gap:
             continue
 
         def parameter(z):
             # Invert within either gap of the triple. A turn peak
             # can lie across the middle sample from the vertex.
+            if z < -x and first_gap:
+                return _terminal_parameter(ends[0], a, b, q0, q1, -z/x-1)
+            if z > y and last_gap:
+                return _terminal_parameter(ends[1], c, b, q2, q1, z/y-1)
             if z < 0:
                 lo, hi, left, right = a, b, (x+z)*q1, -z*q0
             else:
@@ -4348,7 +4394,7 @@ def _affine_stripe_probes(t, bound, speed, visible, span, *, operators=(), turns
         h = sqrt(1-(minimum/limit)**3)
         slope = width*((last[0]-first[0]) + h*(last[1]-first[1]))
         height = h*((y-offset)*first[1] + (x+offset)*last[1])
-        if slope and height:
+        if slope and height > 0:
             shift = width*(slope/hypot(slope, height))
             probe = parameter(offset + shift)
             if probe is not None and probe != vertex:
@@ -4423,7 +4469,7 @@ def _visibility_window_probes(t, bound, speed, visible, degree, peaks):
             yield from _distance_probes(t, speed, i, sites)
 
 
-def _visibility_peak_probes(t, bound, visible, span, points, speed, degree, operators=()):
+def _visibility_peak_probes(t, bound, visible, span, points, speed, degree, operators=(), ends=None):
     """Fit curvature through the cutoff where the turn drops to zero."""
     peaks = list(_interior_stripe_probes(t, bound, span, visible))
     if points is not None:
@@ -4432,17 +4478,43 @@ def _visibility_peak_probes(t, bound, visible, span, points, speed, degree, oper
     # displace the curvature peaks used to bracket the cutoff.
     turns = []
     if speed is not None:
-        peaks.extend(_affine_stripe_probes(t, bound, speed, visible, span, operators=operators, turns=turns))
+        if ends is not None:
+            ends = (*ends, _span_rule(degree)[1])
+        peaks.extend(_affine_stripe_probes(t, bound, speed, visible, span,
+                                           operators=operators, turns=turns, ends=ends))
     yield from peaks
     yield from turns
-    if peaks and degree is not None and speed is not None:
-        t, bound, speed = _stripe_fit_samples(t, bound, speed, span)
-        if len(t) >= 3:
-            yield from _visibility_window_probes(t, bound, speed, visible, degree, peaks)
+
+    if speed is None or degree is None or (not peaks and ends is None):
+        return
+    t, bound, speed, *operators = _stripe_fit_samples(t, bound, speed, span, *operators)
+    if len(t) < 3:
+        return
+    if peaks:
+        yield from _visibility_window_probes(t, bound, speed, visible, degree, peaks)
+
+    # On a long terminal gap the transverse curvature can overtake
+    # the normal curvature along the edge. The spectral radius then
+    # mixes two profiles. Fit the edge curvature itself as well,
+    # keeping the original visibility brackets intact.
+    if ends is not None and operators:
+        def switches(W):
+            along = abs(W[0, 0]) > abs(W[0, 2])
+            return along != (abs(W[1, 0]) > abs(W[1, 2])) or along != (abs(W[2, 0]) > abs(W[2, 2]))
+
+        lo, hi, inset = ends
+        triples = ((slice(3), (lo, t[2], inset)), (slice(-3, None), (t[-3], hi, inset)))
+        if len(t) == 3:
+            triples = ((slice(3), ends),)
+        for part, limits in triples:
+            A, B = (W[part] for W in operators)
+            if switches(A) or switches(B):
+                axial = np.minimum(np.abs(A[:, 0]), np.abs(B[:, 0]))
+                yield from _affine_stripe_probes(t[part], axial, speed[part], visible, span, ends=limits)
 
 
-def _hidden_stripe_probes(t, operators, visible, span, points, speed=None, *, degree=None):
-    """Look for a stripe visible only between samples."""
+def _hidden_stripe_probes(t, operators, visible, span, points, speed=None, *, degree=None, ends=None):
+    """Look for a stripe hidden at every sample."""
     def radius(W):
         # Largest absolute principal curvature, i.e. max |W gamma|.
         a, b, d = W.T
@@ -4454,11 +4526,11 @@ def _hidden_stripe_probes(t, operators, visible, span, points, speed=None, *, de
     left, right = map(radius, operators)
     bound = np.minimum(left, right)
     if bound.max() <= visible:
-        yield from _visibility_peak_probes(t, bound, visible, span, points, speed, degree, operators)
+        yield from _visibility_peak_probes(t, bound, visible, span, points, speed, degree, operators, ends)
 
 
 def _visibility_probes(t, jumps, operators, speed, visible, *, degree=None, turns=None,
-                       span=None, points=None):
+                       span=None, points=None, ends=None):
     """Locate changes in which light directions can show a stripe."""
 
     eligible = np.maximum(jumps[:-1], jumps[1:]) > _minimum_kink_jump()
@@ -4503,7 +4575,11 @@ def _visibility_probes(t, jumps, operators, speed, visible, *, degree=None, turn
         # that gap in the span rule without moving any earlier cuts.
         bound = np.minimum(*radii)
         if bound.min() <= visible < bound.max():
-            for probe in _visibility_peak_probes(t, bound, visible, span, points, speed, degree, operators):
+            for probe in _visibility_peak_probes(t, bound, visible, span, points, speed, degree, operators, ends):
+                if probe < t[0] or probe > t[-1]:
+                    if eligible[0 if probe < t[0] else -1]:
+                        yield probe
+                    continue
                 i = np.searchsorted(t, probe) - 1
                 if eligible[i]:
                     yield probe
@@ -4581,11 +4657,12 @@ def _stripe_rechecks(S, ev, params, jump, kink, points, operators, speed, visibl
             extra.extend(_end_turn_probes(ordered, turns, lo, hi))
             ordered_ops = (W[sites][order] for W in operators)
             extra.extend(_visibility_probes(ordered, jumps, ordered_ops, speed[sites][order], visible,
-                                            degree=p, turns=turns, span=hi-lo, points=xyz))
+                                            degree=p, turns=turns, span=hi-lo, points=xyz,
+                                            ends=(lo, hi)))
         elif peak_angle == 0 and len(sides) == 2 and len(t) >= 3 and jumps.max() > _minimum_kink_jump():
             ordered_ops = (W[sites][order] for W in operators)
             extra.extend(_hidden_stripe_probes(ordered, ordered_ops, visible, hi-lo, xyz,
-                                               speed[sites][order], degree=p))
+                                               speed[sites][order], degree=p, ends=(lo, hi)))
         if extra:
             yield r, np.concatenate((t, list(dict.fromkeys(extra))))
 

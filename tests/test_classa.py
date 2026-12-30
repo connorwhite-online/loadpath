@@ -2059,7 +2059,10 @@ def test_affine_stripe_peak_with_uneven_edge_speed():
     # gap. Test a wholly hidden peak and one with a visible shoulder.
     for c, width, v, ratio in ((.445, 3.25, .9997, 1.), (.19, 1., .9997, 5.),
                                (.81, 1., .9997, .2), (.27, 1., .999, 5.),
-                               (.125, 1., .99925, 4.), (.875, 1., .99925, .25)):
+                               (.125, 1., .99925, 4.), (.875, 1., .99925, .25),
+                               # The transverse curvature overtakes the edge
+                               # curvature within the outer three samples.
+                               (.0008*3.5, 3.5, .9996, 6.), (.983*3.5, 3.5, .9996, 1/6)):
         weights = np.broadcast_to(ratio**np.arange(4)[:, None], (4, 4))
         for angle in (1.0005, .9995):
             h = np.tan(np.radians(angle/2))
@@ -2119,6 +2122,60 @@ def test_hidden_stripe_turn_off_the_curvature_peak():
             assert edge["stripeJump"] < 1 and len(edge["points"]) == 12
             assert 0 < edge["stripeKink"] <= angle + 1e-8
             assert (edge["stripeKink"] > 1) == (angle > 1)
+
+
+def test_stripe_peak_in_an_unsampled_end_gap():
+    # The visible interval has radius 0.01633. At .005 the stripe is
+    # hidden even at 36 sites. At .985 one shoulder becomes visible.
+    v = .9996
+    for centre in (.005, .985):
+        for angle in (.999, 1.001):
+            pair = _offset_turn_pair(centre, 0., v, angle)
+            for samples in (12, 36):
+                edge, = C.edge_metrics(pair, samples=samples, size=C.STRIPE_PITCH/v)[0]
+                assert len(edge["points"]) == samples and edge["stripeJump"] < 1
+                assert abs(edge["stripeKink"] - angle) < 1e-8
+
+    # Varying transverse curvature moves the turn back onto the
+    # join even though the curvature vertex is beyond the edge.
+    for centre, peak in ((-.0004, .0045), (1.0004, -.0045)):
+        for angle in (.999, 1.001):
+            pair = _offset_turn_pair(centre, peak, .998, angle)
+            edge, = C.edge_metrics(pair, samples=12, size=C.STRIPE_PITCH/.998)[0]
+            assert 0 < edge["stripeKink"] <= angle + 1e-8
+            assert (edge["stripeKink"] > 1) == (angle > 1)
+
+    # With constant transverse curvature the maximum is at the
+    # open end. A secant predicts where the stripe disappears.
+    for angle in (.999, 1.04):
+        pair = _offset_turn_pair(-.001, 0., v, angle)
+        edge, = C.edge_metrics(pair, samples=12, size=C.STRIPE_PITCH/v)[0]
+        assert 0 < edge["stripeKink"] < angle
+        assert (edge["stripeKink"] > 1) == (angle > 1)
+
+
+def test_terminal_curvature_switch_with_coincident_probes():
+    # Count distinct sites. A transverse peak can mask either the
+    # middle or the last curvature of the first resolved triple.
+    t = np.array([.07, np.nextafter(.07, 1.), .14, .21, .28, .35])
+    speed = np.hypot(1., t-.005)
+    k = 1/speed**3
+    for i in (2, 3):
+        d = np.zeros_like(k)
+        d[i] = (1+k[i])/2
+        ops = tuple(np.column_stack((k, 0*d, sign*d)) for sign in (-1, 1))
+        probes = C._hidden_stripe_probes(t, ops, .9996, 1., None, speed, degree=3, ends=(0., 1.))
+        assert any(abs(u-.005) < 1e-12 for u in probes)
+
+
+def test_terminal_visibility_respects_the_open_edge():
+    # An outward step of one interval reaches a pole of the map.
+    # Neither it nor a continuation across the pole is usable.
+    for peak in (1., 2.):
+        assert C._terminal_parameter(0., .25, .5, 1., 2., peak) is None
+    # The peak maps exactly to a vertex. Leave it out on both ends.
+    for end, a, b in ((0., .25, .5), (1., .75, .5)):
+        assert C._terminal_parameter(end, a, b, 1., 1., 1.) is None
 
 
 def test_stripe_maximum_between_visibility_probes():
@@ -5889,6 +5946,8 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_stripe_visible_only_between_samples, test_partly_visible_stripe_peak_between_samples,
          test_affine_stripe_peak_with_uneven_edge_speed, test_affine_stripe_probes_stay_inside_the_samples,
          test_hidden_stripe_turn_off_the_curvature_peak, test_visibility_window_in_distance,
+         test_terminal_curvature_switch_with_coincident_probes,
+         test_stripe_peak_in_an_unsampled_end_gap, test_terminal_visibility_respects_the_open_edge,
          test_stripe_maximum_between_visibility_probes, test_stripe_light_terms_on_a_rotated_saddle,
          test_visibility_window_with_coincident_sites,
          test_visibility_peak_and_strongest_turn_in_same_gap, test_stripe_visibility_peak_on_one_side_of_a_join,

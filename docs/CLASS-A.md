@@ -700,6 +700,52 @@ same roof edit with weight ratios 4 and 1/4, peaking at 1.000236°.
 Both versions caught all 594 at 36 samples. All 90 controls stayed
 clear. The one-degree limit is unchanged.
 
+### A visible stripe before the first sample
+
+A sampled maximum at the first or last site can hide a turn in the
+gap to the vertex. Continue the three-site affine fit above into
+that gap. For the outermost two sites `a,b` in inward order, let
+`q = sqrt(speed) K^(1/6)`. One unit of outward distance in the fit
+is the affine length of the interval from `a` to `b`. At distance
+`z`, the fractional linear inverse gives
+
+```text
+t = a + (a−b) z q₁ / (q₀ + z (q₀−q₁))
+```
+
+Require a positive denominator and a site strictly between `a` and
+the vertex. Check the curvature maximum and the shifted turn
+separately. Even a maximum beyond the edge can put the turn inside.
+For a convex inverse curvature power, the continued secant through
+the two outer samples lies below the curve. If that line reaches
+the visibility cutoff in the gap, try the outer Chebyshev node of
+the remaining interval toward the vertex. If the larger absolute
+normal curvature switches between the edge and transverse directions
+in the outer triple, also fit the smaller absolute edge curvature of
+the two sides. These are sampling models. The original derivative
+checks, open endpoints and single recheck still apply.
+
+Against `47c8f451`, repeat the 360 scaled bicubic pairs above with
+centres 0.0008, 0.005, 0.017, 0.983, 0.995 and 0.9992. Detection
+rose from 156 to 240 of 240 breaks at 12 samples and from 162 to
+240 at 36. All 120 controls stayed clear.
+
+For the Carrera edits above, use these two sets of inputs with the
+unedited trim diagonal. Counts include three parameterizations per
+edit. The independent check uses 8,192 shifted sites on each reopened
+STEP join. Both densities gave the same counts.
+
+| Centres | Margins | Targets (degrees) | Weight ratios | Breaks detected before → after | Controls clear |
+|---|---|---|---|---|---|
+| 0.0005, 0.002 and their reflections | 0.00002, 0.0002 | 0.98, 1.0005, 1.02 | 1, 4, 1/4 | 80 → 96 of 96 | 72 |
+| 0.0009, 0.004 and their reflections | 0.000045, 0.0008 | 0.985, 1.001, 1.01 | 1, 3, 1/3 | 136 → 144 of 144 | 72 |
+
+At 12 samples, 214 of the 384 joins needed a recheck, up from
+178. Total sites rose from 15,634 to 15,792. Using each edited
+pair's own diagonal instead changes the visible light range.
+Detection then rose from 244 to 270 of 270 breaks with 114 controls
+clear. A finite set of probes can still miss narrow turns.
+
 The first interior row also matters. On a clamped side the transverse
 derivative scales with the ratio of the interior and boundary weight
 sums. A fast increase in the interior sum can suppress the measured
