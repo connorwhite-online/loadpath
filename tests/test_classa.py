@@ -1407,6 +1407,24 @@ def test_projected_steps_keep_small_offsets_across_repeated_knots():
     np.testing.assert_array_equal(project(1-2.**-32, 0), [[0., 2.**-64, 0.]])
 
 
+def test_projected_steps_prepare_once_per_span():
+    from scipy.interpolate import BSpline
+    from unittest.mock import patch
+
+    # A Bezier span followed by two unequal B-spline spans. The
+    # Greville abscissae reproduce u, even one float from a knot.
+    t = [-.375]*5 + [.125]*4 + [.75] + [2.25]*5
+    basis = BSpline(t, np.eye(10), 4)
+    poles = np.zeros((3, 10, 3))
+    poles[1, :, 0] = 1.
+    poles[2, :, 1] = [sum(t[i+1:i+5])/4 for i in range(10)]
+    with patch.object(C, "_integer_basis", wraps=C._integer_basis) as prepare:
+        project = C._projected_steps(basis, poles, None)
+        for u in (-.375, 0., np.nextafter(.125, 0.), .125, .5, .75, 1., 2.25):
+            np.testing.assert_array_equal(project(u, 0), [[0., u, 0.]])
+        assert prepare.call_count == 3
+
+
 def test_compressed_mixed_derivatives_preserve_a_sheared_graph():
     from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace
 
@@ -6903,6 +6921,7 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_transverse_rate_removes_shear_and_weight_derivatives,
          test_compressed_rows_keep_strict_limits_and_order_at_both_ends,
          test_projected_steps_keep_small_offsets_across_repeated_knots,
+         test_projected_steps_prepare_once_per_span,
          test_compressed_mixed_derivatives_preserve_a_sheared_graph,
          test_compressed_join_preserves_a_smooth_parabolic_section,
          test_compressed_join_with_rotating_tangent_plane,

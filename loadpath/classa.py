@@ -307,6 +307,8 @@ Mixed derivatives of the transverse pole differences are checked on
 a sheared biquadratic and against normal sections of reopened STEP joins.
 Projecting nearly parallel pole steps before rounding is checked on
 reversed and reweighted graphs and compressed Carrera STEP joins.
+Integer span weights are checked against rational de Boor evaluation
+with shifted, repeated and nonuniform knots.
 Cancellation within the velocity blend is checked on rotating tangent
 planes with analytic curvature rates on both sides of the comb limit.
 The compiled selection of slow sites is checked against NumPy at
@@ -2474,38 +2476,62 @@ def _compressed_blends(along, u, weights):
     return blend, rate
 
 
-def _integer_basis(p, active, u):
-    """Cox-de Boor weights up to a common integer factor on one span."""
+def _integer_basis(p, active):
+    """Prepare Cox-de Boor weights up to a common integer factor on one span."""
     from math import comb, lcm
     from .stripefield import _integers
 
-    x, *knots = _integers([u, *active])
-    if knots[0] == knots[p-1] and knots[p] == knots[-1]:
-        a, b = x-knots[0], knots[-1]-x
-        basis = [comb(p, k)*a**k*b**(p-k) for k in range(p+1)]
+    scale, *knots = _integers([1., *active])
+    bezier = knots[0] == knots[p-1] and knots[p] == knots[-1]
+    if bezier:
+        factors = [comb(p, k) for k in range(p+1)]
     else:
-        basis = [1]
+        # All sites use the same widths. Clearing their denominators
+        # once per level leaves just integer linear factors in u.
+        levels = []
         for k in range(1, p+1):
-            # As in _compressed_basis, each width spans the active interval.
             lo, hi = knots[p-k:p], knots[p:p+k]
-            widths = [b-a for a, b in zip(lo, hi)]
-            common = lcm(*widths)
-            new = [0]*(k+1)
-            for r, value in enumerate(basis):
-                v = value*(common//widths[r])
-                new[r] += (hi[r]-x)*v
-                new[r+1] += (x-lo[r])*v
-            basis = new
+            common = lcm(*(b-a for a, b in zip(lo, hi)))
+            levels.append([(a, b, common//(b-a)) for a, b in zip(lo, hi)])
 
-    # Mixed signed and unsigned integer ranges can infer float64.
-    return np.asarray(basis, dtype=object)
+    def evaluate(u):
+        x, d = u.as_integer_ratio()
+        # Align the site and cached knots without rounding either.
+        common = lcm(scale, d)
+        x *= common//d
+        h = common//scale
+        if bezier:
+            a, b = x-knots[0]*h, knots[-1]*h-x
+            # Build all powers from the two ends, including at a zero base.
+            row = [1]
+            for _ in range(p):
+                row.append(row[-1]*a)
+            power = 1
+            for k in range(p-1, -1, -1):
+                power *= b
+                row[k] *= factors[k]*power
+            return row
+
+        row = [1]
+        for level in levels:
+            new = [0]*(len(row)+1)
+            for r, (lo, hi, factor) in enumerate(level):
+                v = row[r]*factor
+                new[r] += (hi*h-x)*v
+                new[r+1] += (x-lo*h)*v
+            row = new
+        return row
+
+    return evaluate
 
 
 def _projected_steps(along, poles, weights):
     """Blend pole steps and remove the first step's direction before rounding."""
+    from bisect import bisect_right
     from .stripefield import _integers
 
     p, t = along.k, along.t
+    interior = t[p+1:-p-1]
 
     @lru_cache(1)
     def support(i):
@@ -2516,23 +2542,24 @@ def _projected_steps(along, poles, weights):
         values = _integers([1., *net.ravel()])
         xyz = values[1:].reshape(net.shape)
         w = None if weights is None else _integers(weights[block])
-        return xyz[1:] - xyz[0], values[0], w
+        evaluate = _integer_basis(p, t[i+1:i+2*p+1])
+        return xyz[1:] - xyz[0], values[0], w, evaluate
 
     def project(u, pivot):
-        i = np.searchsorted(t[p+1:-p-1], u, side="right")
-        steps, scale, w = support(i)
-        basis = _integer_basis(p, t[i+1:i+2*p+1], u)
+        steps, scale, w, evaluate = support(bisect_right(interior, u))
+        # Mixed signed and unsigned integer ranges can infer float64.
+        basis = np.asarray(evaluate(u), dtype=object)
         if w is not None:
             basis *= w
         # For each offset B compute B - A*(B[pivot]/A[pivot]) as
         # integer minors. The first step A and B share a weight sum.
-        offsets = basis @ steps
-        first, rest = offsets[0], offsets[1:]
-        denom = first[pivot]*sum(basis)*scale
+        first, *rest = (basis @ steps).tolist()
+        a = first[pivot]
+        denom = a*sum(basis)*scale
         if not denom:
             return None
-        minors = first[pivot]*rest - rest[:, pivot, None]*first
-        return np.asarray(minors/denom, dtype=np.longdouble)
+        return np.asarray([[(a*b - row[pivot]*f)/denom for f, b in zip(first, row)]
+                           for row in rest], dtype=np.longdouble)
 
     return project
 
