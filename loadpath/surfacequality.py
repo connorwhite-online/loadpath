@@ -53,7 +53,9 @@ catch a phantom ridge or a lump before anyone looks:
   Checked cropped scans against full frames on a rational saddle
   and the six reopened Carrera panels, including rotated samples.
   Checked scan-order subpixel sums against row-major images on the
-  six panels, including cropped scans and moving lights.
+  six panels, including cropped scans and moving lights. Checked strip
+  sums in cached stills, rotations and sweeps against full-frame sums
+  on the same windows, including short final strips.
   Compared optional per-pixel ray interpolation with dense subpixel
   grids on those panels and direct sampling on creases and steep slopes.
   Checked the compact corner bases and restricted direct sampling
@@ -1330,12 +1332,8 @@ def _scan_images(lights, blocks, shape, area, stripes, phase, *, bases=None):
     offset = 0
     for cols, vectors in blocks:
         if targets is None:
-            # The first strip is the widest. Keep separate byte images
-            # only if shrinking each accumulator saves more than a byte
-            # per pixel. Without supersampling the target is the output.
-            size = shape
-            if area > 1 and (shape[1] - cols.stop) * _stripe_sum_dtype(area).itemsize > shape[1]:
-                size = shape[0], cols.stop
+            size = _scan_sum_shape(shape, area, cols.stop)
+            if size != shape:
                 images = [[np.empty(shape, np.uint8) for _ in lights] for _ in cameras]
             targets = [[_scan_buffer(size, area) for _ in lights] for _ in cameras]
         region = cols if images is None else slice(0, cols.stop - cols.start)
@@ -1350,10 +1348,7 @@ def _scan_images(lights, blocks, shape, area, stripes, phase, *, bases=None):
         if offset == area:
             for view, buffers in zip(images, targets):
                 for image, buffer in zip(view, buffers):
-                    sums = buffer[:, region]
-                    sums //= area
-                    image[:, cols] = sums
-                    sums.fill(area // 2)
+                    _scan_resolve(image, cols, buffer[:, region], area)
             offset = 0
 
     if images is None:
@@ -1381,13 +1376,7 @@ def zebra_scan_frames(surface, width, height, angles, stripes=14, *, phase=0., s
     # so both paths use the same dot products at every pixel.
     strips = list(blocks)
 
-    def render(light):
-        image = _scan_buffer(shape, area)
-        for cols, rays in strips:
-            _scan_strip(image, cols, rays, light, stripes, phase)
-        return _scan_finish(image, area)
-
-    return (render(light) for light in lights)
+    return (_scan_images([light], strips, shape, area, stripes, phase)[0] for light in lights)
 
 
 def zebra_scan_sweep(surface, width, height, angle, frames, stripes=14, *, supersample=1,
@@ -1570,10 +1559,8 @@ class ZebraScan:
             _, size, _ = indexed
             return _scan_frame(indexed, self._shape, self._area, phase, _scan_scratch(size), stripes)
 
-        image = _scan_buffer(self._shape, self._area)
-        for cols, angles in self._angles:
-            _scan_samples(image, cols, _scan_shades(angles, stripes, phase))
-        return _scan_finish(image, self._area)
+        samples = ((cols, _scan_shades(angles, stripes, phase)) for cols, angles in self._angles)
+        return _scan_accumulate(samples, self._shape, self._area)
 
     def sweep(self, frames, stripes=14):
         """Slide the bands one period as in zebra_scan_sweep."""
@@ -1611,8 +1598,12 @@ def _scan_scratch(size, samples=0):
 def _scan_frame(indexed, shape, area, phase, scratch, stripes=None):
     # A standalone sweep owns scaled phases. A snapshot keeps angles
     # and only multiplies the samples that need exact shading.
+    samples = _scan_frame_samples(indexed, phase, scratch, stripes)
+    return _scan_accumulate(samples, shape, area)
+
+
+def _scan_frame_samples(indexed, phase, scratch, stripes):
     patterns, _, samples = indexed
-    image = _scan_buffer(shape, area)
     # A normalized float16 phase can round to the float16 value of
     # 2π. Wrap in double precision to keep the still's actual offset.
     # On the Carrera scans a fresh table paid off by 64k indexed
@@ -1632,8 +1623,8 @@ def _scan_frame(indexed, shape, area, phase, scratch, stripes=None):
             gray = values[:bins.size]
             count = lookup(bins, shift, table, gray, indices)
             gray = _scan_transitions(source, gray, indices[:count], phase, stripes)
-        _scan_samples(image, cols, gray)
-    return _scan_finish(image, area)
+        yield cols, gray
+        del gray
 
 
 def _scan_period(indexed, shape, area, frames, stripes=None):
@@ -1671,6 +1662,43 @@ def _zebra_strata(k, sample_pattern):
 def _stripe_sum_dtype(area):
     # One byte per sample, plus the half-up rounding offset.
     return np.min_scalar_type(np.iinfo(np.uint8).max * area + area // 2)
+
+
+def _scan_sum_shape(shape, area, width):
+    # The first strip is the widest. Keep a separate byte image only if
+    # shrinking the accumulator saves more than a byte per pixel.
+    if area > 1 and (shape[1] - width) * _stripe_sum_dtype(area).itemsize > shape[1]:
+        return shape[0], width
+    return shape
+
+
+def _scan_resolve(image, cols, sums, area):
+    sums //= area
+    image[:, cols] = sums
+    sums.fill(area // 2)
+
+
+def _scan_accumulate(samples, shape, area):
+    # Cached strips retain the geometry order, with all subpixel offsets
+    # for one column range together. Consume each gray strip before the
+    # next lookup reuses its scratch buffer.
+    buffer = image = None
+    offset = 0
+    for cols, gray in samples:
+        if buffer is None:
+            size = _scan_sum_shape(shape, area, cols.stop)
+            buffer = _scan_buffer(size, area)
+            if size != shape:
+                image = np.empty(shape, np.uint8)
+        region = cols if image is None else slice(0, cols.stop - cols.start)
+        _scan_samples(buffer, region, gray)
+        del gray  # Release the previous strip before shading the next one.
+        if image is not None:
+            offset += 1
+            if offset == area:
+                _scan_resolve(image, cols, buffer[:, region], area)
+                offset = 0
+    return _scan_finish(buffer, area) if image is None else image
 
 
 def _scan_buffer(shape, area):

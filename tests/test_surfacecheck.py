@@ -381,6 +381,53 @@ def test_zebra_scan_reuses_strip_sums_across_offsets_and_a_short_tail():
     assert all(image.flags.c_contiguous and image.dtype == np.uint8 for view in images for image in view)
 
 
+def test_zebra_scan_cached_frames_reuse_strip_sums_and_keep_independent_outputs():
+    from unittest.mock import patch
+    from loadpath import surfacing
+
+    u, v = np.mgrid[:3, :2]
+    panel = _Panel(np.stack((u, v, u*v/3), axis=2), 2, 1)
+    args = panel, 13, 11
+    opts = dict(crop=(2, 1, 11, 8), supersample=3, sample_pattern="rotated")
+    expected = Q.zebra_scan(*args, [35., 90.], 10.5, **opts)
+    # Two four-column strips plus a one-column tail. Each frame should
+    # allocate only one strip of wide sums, even on the first still.
+    with patch.object(surfacing, "_BASIS_CACHE_MAX_ENTRY", 4*3*7*8):
+        scan = Q.ZebraScan(*args, 35., **opts)
+        rotation = Q.zebra_scan_frames(*args, [35., 90.], 10.5, **opts)
+        sweep = Q.zebra_scan_sweep(*args, 35., 3, 10.5, **opts)
+        with patch.object(Q, "_scan_buffer", wraps=Q._scan_buffer) as allocate:
+            images = [scan.image(10.5), scan.image(10.5), next(scan.sweep(3, 10.5)),
+                      next(sweep), *rotation]
+        assert [call.args[0] for call in allocate.call_args_list] == [(7, 4)] * len(images)
+    for image, reference in zip(images, [expected[0]]*4 + expected, strict=True):
+        assert image.flags.c_contiguous and image.dtype == np.uint8
+        np.testing.assert_array_equal(image, reference)
+        image.fill(0)
+
+
+def test_zebra_scan_releases_uncached_gray_strips_before_shading_more():
+    from unittest.mock import patch
+    from weakref import ref
+
+    panel = _Panel([[[x, y, x*y] for y in (0., 1.)] for x in (0., 1.)], 1, 1)
+    scan = Q.ZebraScan(panel, 5, 7, 35., supersample=2)
+    shade = Q._scan_shades
+    strips = []
+
+    def check(*args):
+        assert not strips or strips[-1]() is None
+        gray = shade(*args)
+        strips.append(ref(gray))
+        return gray
+
+    with patch.object(Q, "_scan_shades", check):
+        still = scan.image()
+        sweep = next(scan.sweep(2))
+    assert len(strips) == 2*4
+    np.testing.assert_array_equal(still, sweep)
+
+
 def test_zebra_scan_keeps_full_sums_when_a_strip_would_cost_more():
     from unittest.mock import patch
     from loadpath import surfacing
