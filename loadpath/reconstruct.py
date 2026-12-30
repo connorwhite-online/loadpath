@@ -257,6 +257,16 @@ def _surface_distance(fine, step, level=0.5, reach=None):
     return np.where(band, lin, np.where(inside, -dist, dist))
 
 
+def _offset_distance(fine, step, level=0.5):
+    """Signed distance to the `level` surface that stays smooth away from it. A fillet or a cut puts the new
+    surface several mm from the body's, where _field_distance's cell staircase (about 0.1 mm rms) shows as a row
+    of beads 10x the size it leaves on the surface itself (tilted bar, 2 mm radius: 0.09-0.12 mm at 1-4 mm out vs
+    0.009). The sub-cell distance, smoothed over a cell outside a cell's band of the surface, leaves 0.01-0.04."""
+    d = _surface_distance(fine, step, level)
+    wgt = np.clip((np.abs(d) - step) / step, 0.0, 1.0)
+    return d + wgt * (ndimage.gaussian_filter(d, 1.0) - d)
+
+
 def _hold_members(fine, step, min_member, level=0.5, floor=MEMBER_FLOOR, tol=OPEN_TOL):
     """The field with every member at least `min_member` across, or gone.
 
@@ -1038,7 +1048,7 @@ def _soft_cut(fine, dk, keep, step, level, sdfs, bearing, pitch, design=(), env=
     near = dk < FILLET_KMAX
     if not near.any():
         return fine
-    dm = _field_distance(fine, step, level)
+    dm = _offset_distance(fine, step, level)
     depth = np.clip(-dm, 0.0, None)
     rad = int(np.ceil(4.0 / step))
     # the thickness of the member ending at the rim, read just outside the cut
@@ -1075,7 +1085,8 @@ def _soft_cut(fine, dk, keep, step, level, sdfs, bearing, pitch, design=(), env=
     # only where the cut moved the surface: elsewhere `cut` is the body's own distance read back as density (the
     # distance transform's cell staircase), and the min() with the smooth field rectifies that noise into a
     # row of inward notches on every member within FILLET_KMAX of a keep-out (robot upper arm 2026-12-30)
-    return np.where(near & (du > dm + 1e-6), np.minimum(fine, cut), fine)
+    w_ = np.clip((du - dm) / (0.5 * step), 0.0, 1.0)      # half a cell: below it the move is the transform's noise
+    return np.where(near, fine + w_ * (np.minimum(fine, cut) - fine), fine)
 
 
 def _clear_free_faces(du, dm, preserve, pts, step, inset, level=0.5, design=()):
@@ -1272,7 +1283,7 @@ def _isosurface(domain: Domain, xphys: np.ndarray, o: ReconstructOptions, keep_o
         sd = sdfs.min(preserve).reshape(fine.shape)
         k = o.blend / 1.2 * G2_SCALE
         inset = DRAWN_INSET * step if DRAWN_CARRY else 0.0
-        dm = _field_distance(fine, step, o.level)
+        dm = _offset_distance(fine, step, o.level)
         if DRAWN_CARRY and FILLET_SHARE > 0:
             k = _stress_sized_k(dm, step, k, sd)
         du = _g2_union(dm, sd + inset, k)
@@ -1292,7 +1303,9 @@ def _isosurface(domain: Domain, xphys: np.ndarray, o: ReconstructOptions, keep_o
             # that back as density (a distance transform's cell staircase) then taking the max with the smooth
             # field it came from rectifies the noise into a row of outward spikes on every member
             # (robot upper arm 2026-12-30: ~2 cell period beading on all rails)
-            filleted[du >= dm - 1e-6] = 0.0
+            # (weighted by how far it moved it, over half a cell: a distance transform is good to about a
+            # quarter cell, so a smaller move is that noise and stays out)
+            filleted *= np.clip((dm - du) / (0.5 * step), 0.0, 1.0)
         if design:
             # after the boundary rounding, and never past the boundary itself
             filleted = np.minimum(filleted, env.reshape(fine.shape))
