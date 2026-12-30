@@ -2486,6 +2486,27 @@ def test_stripe_kink_skips_only_wholly_hidden_blocks():
         search.assert_called_once()
 
 
+def test_stripe_visibility_roots_keep_each_side_and_its_principal_axes():
+    # A rank-one operator of eigenvalue 25 has |W gamma| = 25 |cos(psi - top)|.
+    # The two sides have distinct axes. At the last site neither side
+    # reaches the level, but their principal directions still exist.
+    a = np.tile([9., 12., 16.], (3, 1))
+    b = np.tile([16., -12., 9.], (3, 1))
+    visible = np.array([15., 25., 26.])
+    for dtype in (np.float64, np.float32):
+        directions = C._stripe_directions(a, b.astype(dtype), visible**2)
+        for start, axis in [(6, np.arctan2(4., 3.)), (10, np.arctan2(-3., 4.))]:
+            plus, minus, top, other = directions[start:start+4]
+            assert top.dtype == (a.dtype if start == 6 else dtype)
+            # One ulp at pi covers rounding the phase and adding a quarter turn.
+            tol = np.spacing(top.dtype.type(np.pi))
+            np.testing.assert_allclose(top, axis, atol=tol, rtol=0)
+            np.testing.assert_allclose(other, axis + np.pi / 2, atol=tol, rtol=0)
+            for root, sign in [(plus, 1), (minus, -1)]:
+                np.testing.assert_allclose(root, [axis + sign * np.arccos(15/25), axis, 0.],
+                                           atol=tol, rtol=0)
+
+
 def test_packed_stripe_products_keep_precision_and_limiting_direction():
     rng = np.random.default_rng(42)
     for dtype in (np.float64, np.float32, np.float16):
@@ -5989,6 +6010,7 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_visibility_probe_needs_resolved_parameters, test_predicted_end_turn_cannot_fail_a_flat_peak,
          test_predicted_stripe_turn_needs_a_measured_angle, test_stripe_kink_closed_form_matches_a_sweep,
          test_stripe_kink_visibility_per_site, test_stripe_kink_skips_only_wholly_hidden_blocks,
+         test_stripe_visibility_roots_keep_each_side_and_its_principal_axes,
          test_packed_stripe_products_keep_precision_and_limiting_direction,
          test_discarded_corner_cannot_change_stripe_scale_on_a_mixed_shell,
          test_rim_bisection_keeps_both_orders_at_the_workspace_limit,

@@ -40,9 +40,11 @@ G_b - G_a = -(k_b - k_a) gamma_d d, and the kink is the angle between
 W_a gamma and W_b gamma. Over every gamma that angle is the arctangent of a
 ratio of two quadratic forms in gamma; its stationary points are the roots
 of one more quadratic form, so the worst kink is found by evaluating the
-angle at those two directions plus the axes (`stripe_kink`; a brute-force
-sweep agrees in the test). A stripe is only seen where the next one is
-within the part: the gradient |G| must reach one stripe pitch (2 pi / 16,
+angle there, at cross-product zeros, on visibility boundaries and
+along the principal axes. The four batched quadratics in `stripe_kink`
+were checked against separate solves and a dense angular sweep.
+A stripe is only seen where the next one is within the part: the
+gradient |G| must reach one stripe pitch (2 pi / 16,
 the pitch of surfacequality.zebra_image's sheets) over the part's size, so a
 direction whose gradient on either side is under that does not count
 (near-flat or one-directional curvature shows no stripe to kink). A stripe
@@ -1174,14 +1176,16 @@ def local(D, n, T):
 
 
 def _roots(a11, a12, a22, level=0.0):
-    """psi in [0, pi) with a11 cos^2 + a12 cos sin + a22 sin^2 = level (two roots; 0 where there is none)."""
-    Rr = 0.5 * np.sqrt((a11 - a22) ** 2 + a12 ** 2)
-    phi = np.arctan2(a12, a11 - a22)
+    """Two angles with a11 cos² + a12 cos sin + a22 sin² = level
+    (zero if absent) and the phase of the double-angle harmonic."""
+    delta = a11 - a22
+    Rr = 0.5 * np.sqrt(delta ** 2 + a12 ** 2)
+    phi = np.arctan2(a12, delta)
     with np.errstate(invalid="ignore", divide="ignore"):
         r = (level - 0.5 * (a11 + a22)) / np.where(Rr > 0, Rr, 1.0)
     ok = (Rr > 0) & (np.abs(r) <= 1.0 + 1e-12)
     ac = np.arccos(np.clip(r, -1, 1))
-    return [np.where(ok, 0.5 * (phi + sg * ac), 0.0) for sg in (1.0, -1.0)]
+    return np.where(ok, 0.5 * (phi + ac), 0.0), np.where(ok, 0.5 * (phi - ac), 0.0), phi
 
 
 def _stripe_product(A, B):
@@ -1222,16 +1226,30 @@ def _stripe_directions(WA, WB, vis2):
     a11 = c11*d12 - c12*d11
     a22 = c12*d22 - c22*d12
     a12 = (c11*d22 + c12*d12) - (c12*d12 + c22*d11)
-    cand = []
-    for psi in _roots(a11, a12, a22):
-        cand += [psi, psi + np.pi / 2]
-    cand += _roots(c11, 2.0*c12, c22)
-    for W in (WA, WB):
-        # |W gamma|^2 = gamma^T W^T W gamma.
+
+    # Solve the stationary, cross-zero and two visibility equations
+    # together. The phase of |W gamma|^2 also gives its principal axes.
+    def visibility(W):
         tt, td, _, dd = _stripe_product(W, W)
-        cand += _roots(tt, 2.0*td, dd, vis2)
-        top = 0.5 * np.arctan2(2.0*td, tt - dd)
-        cand += [top, top + np.pi / 2]
+        return tt, 2.0*td, dd
+
+    forms = [(a11, a12, a22), (c11, 2.0*c12, c22), visibility(WA), visibility(WB)]
+    if WA.dtype == WB.dtype == np.float64:
+        level = np.empty((len(forms), len(WA)))
+        level[:2] = 0.0
+        level[2:] = vis2
+        xx, xy, yy = map(np.asarray, zip(*forms))
+        roots = zip(*_roots(xx, xy, yy, level))
+    else:
+        # Stacking would promote lower precision visibility equations
+        # before evaluating their radii and phases.
+        roots = (_roots(*form, level) for form, level in zip(forms, (0., 0., vis2, vis2)))
+
+    (p, q, _), (cross1, cross2, _), left, right = roots
+    cand = [p, p + np.pi / 2, q, q + np.pi / 2, cross1, cross2]
+    for first, second, phase in (left, right):
+        top = 0.5 * phase
+        cand += [first, second, top, top + np.pi / 2]
     return cand
 
 

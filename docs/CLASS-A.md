@@ -1461,6 +1461,29 @@ warm pairs on one core after import, resampling adjacent pairs together).
 Mixed blocks still pay for the bound. Grading the six original networks
 was inconclusive at 48.82 → 49.05 ms. All 24 joins retained A+.
 
+### Solving four stripe equations together
+
+For each block of double-precision seam sites, solve the stationary
+angle equation, the zero cross product and the two visibility boundaries
+in one array operation. For a directional quadratic with coefficients
+`a, b, c` on `cos², cos sin, sin²`, the double-angle phase is
+`atan2(b, a−c)`. Half that phase gives the direction of maximum gradient
+for each visibility equation, even when its level has no crossing.
+Reuse it for both principal axes. Keep separate solves for other
+precisions so stacking cannot promote a radius near the cutoff.
+
+Against `cb3b51f4`, replay every `stripe_kink` call from the five
+reopened joined polish windows at the eight densities above, including
+rechecks. All 32,946 angles matched bit for bit. At 12 and 36 samples
+per edge together (12 calls, 2,086 sites), median wall time fell from
+9.98 to 8.06 ms. The median paired reduction was 18.7% (95% bootstrap
+interval 13.6–23.3%). At all eight densities it fell from 79.50 to
+69.27 ms, a paired reduction of 10.3% (6.0–15.5%). Both series used
+48 alternating warm pairs on one logical CPU with one BLAS thread,
+resampling adjacent opposite-order pairs together. These timings cover
+only the stripe search. All 60 inspection reports and all 45 zebra
+image checks matched. The wiper crop still failed the distance check.
+
 ### Single-direction seam sections
 
 Each side of a seam has one tangent per site. For contiguous float64
