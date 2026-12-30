@@ -5286,6 +5286,23 @@ def test_trimmed_comb_skips_only_exterior_samples():
         keep[i] = False
 
 
+def test_trimmed_rate_peak_and_energy_exclude_the_leading_corner():
+    from unittest.mock import patch
+
+    # On z = y³ the peak rate at y = 0 survives at just one grid site.
+    # The cut also removes nearly half the terms from the mean square.
+    panel = _graph(lambda x, y: y**3, 0, 1, 0, 1)
+    panel.sample_uv = np.array([[1., 0.], [1., 1.], [0., 1.]])
+    face = SU.trim_panel(panel, np.array([[0, 1, 2]]))
+    with patch.object(C, "_regular_comb_grid", None):
+        expected, = C.face_metrics(face, grid=17, size=2.)
+    with patch.object(np, "nanmean", wraps=np.nanmean) as mean:
+        actual, = C.face_metrics(face, grid=17, size=2.)
+    assert actual == expected and actual["point"] == [1., 0., 0.]
+    if hasattr(C._regular_comb_grid, "py_func") and np.geterr()["under"] == "ignore":
+        mean.assert_not_called()
+
+
 def test_trimmed_comb_callbacks_keep_the_full_tangent_grid():
     face = _notched_face(_graph(lambda x, y: .02*x**3, 0, 1, 0, 1).geom)
 
@@ -5808,6 +5825,7 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_comb_grid_agrees_with_individual_samples,
          test_imported_spline_grid_uses_whole_trim_hulls, test_spline_grid_defers_a_wire_with_a_uv_gap,
          test_isolated_hits_on_a_diagonal_trim_are_not_a_comb,
+         test_trimmed_rate_peak_and_energy_exclude_the_leading_corner,
          test_trimmed_comb_callbacks_keep_the_full_tangent_grid, test_trimmed_comb_checks_speeds_across_empty_strips,
          test_trimmed_comb_skips_only_exterior_samples, test_trimmed_comb_fast_path_matches_directional_checks,
          test_notch_discards_curvature_and_rate_outside_the_face, test_notch_preserves_the_knot_limit_along_the_cut,

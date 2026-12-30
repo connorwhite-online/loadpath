@@ -5016,13 +5016,10 @@ def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None, form=None,
             D = e.derivs(uv)
         if combs is None:
             shared = _comb_normal(np.cross(D[1, 0], D[0, 1]))
-        # The regular kernel checks finiteness. Even on an imported trim
-        # the classifier can retain every sample of this particular grid.
-        unmasked = combs is not None and kept == inside.size
-        if unmasked:
-            maximum, argmax, mean = np.max, np.argmax, np.mean
-        else:
-            maximum, argmax, mean = np.nanmax, np.nanargmax, np.nanmean
+        # Only the regular kernel guarantees finite rates at all kept sites.
+        trimmed = combs is not None and kept < inside.size
+        exterior = ~inside if trimmed and (not checks_only or mask is None) else None
+        maximum = np.max if combs is not None and not trimmed else np.nanmax
         masked = {}
         sections = {"u": 0, "v": 0}
         infl_max, rate, cv, wpt, kmax = 0, 0.0, 0.0, 0, 0.0
@@ -5035,8 +5032,8 @@ def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None, form=None,
             if combs is not None:
                 sp, kn = combs[ax]
                 # Callback grids still need their exterior masked here.
-                if not unmasked and mask is None:
-                    kn[~inside] = np.nan
+                if exterior is not None and mask is None:
+                    kn[exterior] = np.nan
                 masked[tag] = 0
             else:
                 Saa = D[(2, 0)] if tag == "u" else D[(0, 2)]
@@ -5082,18 +5079,23 @@ def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None, form=None,
             if not checks_only:
                 if combs is not None:
                     dk = rates[ax]
-                    if not unmasked and mask is None:
-                        dk[~inside] = np.nan
+                    if exterior is not None:
+                        # Keep NaN breaks in kn, but zero the private rates
+                        # as nanmean would. Only a positive peak wins a marker.
+                        dk[exterior] = 0.
                 else:
                     Saaa = D[(3, 0)] if tag == "u" else D[(0, 3)]
                     dk_da = (_dot(Saaa, n) + _dot(Saa, dn)) / Ea - kn * 2.0 * _dot(Sa, Saa) / Ea
                     dk = dk_da / np.sqrt(Ea)
                 kmax = max(kmax, float(maximum(np.abs(kn))))
                 np.abs(dk, out=dk)  # private rate grid, only magnitudes are reported
-                r_ = maximum(dk) * size * size
+                peak = dk.max() if combs is not None else np.nanmax(dk)
+                r_ = peak * size * size
                 if r_ > rate:
-                    rate, wpt = float(r_), int(argmax(dk))
-                cv = max(cv, size ** 4 * float(mean(dk ** 2)))
+                    rate = float(r_)
+                    wpt = int(dk.argmax() if combs is not None else np.nanargmax(dk))
+                energy = (dk ** 2).sum() / kept if combs is not None else np.nanmean(dk ** 2)
+                cv = max(cv, size ** 4 * float(energy))
             seg = SP * h
             # A complete open row is one uninterrupted stretch. Use the
             # same first winning turn and inflection counts as for trims.
