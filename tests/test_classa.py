@@ -2609,6 +2609,29 @@ def test_oblique_size_and_combs_share_the_wire_but_resample():
     assert C._trim_boxes(cached, 10) is None
 
 
+def test_trim_insertion_shares_layout_but_rechecks_poles_and_continuity():
+    from unittest.mock import patch
+    from OCP.Precision import Precision
+
+    # The notch follows the two C0 knots. Its high point is at
+    # (1, .5) or (.5, 1), even when the height changes.
+    def sheet(height):
+        s = _graph(lambda u, v: height*(u + v), 0, 1, 0, 1)
+        return s.insert_knots(u=[.25] + [.5]*3, v=[.5]*3 + [.75])
+
+    tol = Precision.Confusion_s()
+    first, second = sheet(1.), sheet(2.)
+    size = C._panel_size(_notched_face(first.geom))
+    assert abs(size - np.linalg.norm(np.array([1., 1., 1.5]) + 2*tol)) < tol
+    with patch.object(C, "_insert_spans", side_effect=AssertionError("repeated insertion")):
+        size = C._panel_size(_notched_face(second.geom))
+        assert abs(size - np.linalg.norm(np.array([1., 1., 3.]) + 2*tol)) < tol
+        # An oblique cut on the very same surface still needs C1.
+        second.sample_uv = np.array([[0, 0], [1, 0], [1, .25], [.25, 1], [0, 1]])
+        oblique = SU.trim_panel(second, np.array([[0, 1, 2], [0, 2, 3], [0, 3, 4]]))
+        assert C._panel_size(oblique) is None
+
+
 def test_knot_trim_bounds_include_retained_interior_peaks_only():
     from OCP.Precision import Precision
 
@@ -5647,6 +5670,7 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_oblique_trim_keeps_a_stationary_knot_on_a_steep_graph, test_oblique_hole_excludes_the_stationary_point,
          test_oblique_trim_moves_a_stationary_point_across_a_slanted_edge,
          test_oblique_size_and_combs_share_the_wire_but_resample,
+         test_trim_insertion_shares_layout_but_rechecks_poles_and_continuity,
          test_knot_trim_bounds_include_retained_interior_peaks_only, test_knot_trim_excludes_a_hole_but_defers_a_bowed_rim,
          test_rational_crop_keeps_a_compressed_peak_in_the_stripe_scale,
          test_nested_panel_compound_accumulates_locations_and_defers_mixed_shapes,

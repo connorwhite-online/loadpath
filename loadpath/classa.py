@@ -163,6 +163,9 @@ Directional subdivision is checked on a full-width ridge before and
 after knot insertion and on a shallow transverse trough.
 Shared Bézier extraction is checked on repeated quartic and quintic
 knots, a sewn STEP ridge and the reopened Carrera windows.
+Trimmed polynomial panels with identical degree and knot bytes share
+only the insertion matrix. Checked on moving peaks and reopened
+Carrera cuts with different outlines.
 Bernstein extraction at C0 knots and higher degrees is checked against
 direct spline evaluation, analytic STEP ridges with reversed pcurves
 and OpenCascade extrema on split Carrera sections.
@@ -2476,6 +2479,17 @@ def _insert_spans(basis, t, counts):
     return basis.c[rows.ravel()]
 
 
+@lru_cache(maxsize=_BASIS_AXES)
+def _trim_span_template(knots, degree):
+    """Knot insertion on an identity basis, independent of poles and trim."""
+    full = np.frombuffer(knots)
+    basis = _identity_basis(full, degree, len(full) - degree - 1)
+    t, counts = np.unique(full, return_counts=True)
+    rows = _insert_spans(basis, t, counts)
+    rows.flags.writeable = False
+    return rows
+
+
 def _quarter_nets(e, nets):
     """Bisect each scalar patch in U and V, with V varying fastest."""
     a, b = e.p+1, e.q+1
@@ -3715,7 +3729,15 @@ def _panel_extrema(face, tol, panel=None, extract=_bezier_spans, *, crop_box=Non
             p = basis.k
             if m[0] != p+1 or m[-1] != p+1 or np.any(m[1:-1] > p - continuity):
                 return None
-            rows.append(_insert_spans(basis, t, m))
+            # The trim decides the continuity requirement afresh. Only
+            # the two identity axes feed insertion, never the face net.
+            # Bound all retained keys and matrices by one matrix budget.
+            entries = (len(t)-1) * (p+1) * basis.c.shape[1]
+            size = basis.t.nbytes + entries * basis.c.itemsize
+            if len(t) > 2 and size * _BASIS_AXES <= _BASIS_CACHE_MAX_ENTRY:
+                rows.append(_trim_span_template(basis.t.tobytes(), p))
+            else:
+                rows.append(_insert_spans(basis, t, m))
         U, V = rows
     nets = _span_nets(e, U, V)
     if rational:
