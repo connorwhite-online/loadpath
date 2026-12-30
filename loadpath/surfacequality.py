@@ -85,6 +85,8 @@ catch a phantom ridge or a lump before anyone looks:
   and on duplicate, collapsed and non-manifold triangles.
   Checked blocked mesh reflection angles against full-frame reflection
   on the Carrera, sparse masks and oblique perspective views.
+  Compared ZebraView.from_mesh stills and crossing light sweeps with
+  separate zebra_image calls on the Carrera and its six source windows.
   Checked ray refinement against analytic graphs and independent height
   intersections on six reopened Carrera panels. Compared skipping frozen
   rays with full refinement on those panels and six closed STEP fixtures.
@@ -1911,9 +1913,10 @@ def zebra_sweep(surfaces, camera, frames, stripes=14, axis=None, n=(161, 161),
 
 
 class ZebraView:
-    """Snapshot untrimmed patches for repeated zebra inspection.
+    """Snapshot untrimmed patches or a triangle mesh for repeated zebra inspection.
 
-    Use the visibility and sampling options of zebra_surfaces. Change
+    Use the visibility and sampling options of zebra_surfaces for patches
+    or construct a mesh view with ZebraView.from_mesh. Change
     stripe density, phase or world-space light direction without tracing
     new rays. Build a new view for changes to geometry, camera, background
     or sampling. In addition to coverage, keep three float64 ray components
@@ -1926,11 +1929,29 @@ class ZebraView:
     def __init__(self, surfaces, camera, n=(161, 161), background=(255, 255, 255), *,
                  spline_normals=False, ray_steps=0, boundary_factor=1, supersample=1,
                  sample_pattern="grid", edge_supersample=None):
-        from types import SimpleNamespace
-
-        self._rays, self._render = _zebra_view(
+        rays, render = _zebra_view(
             surfaces, camera, n, spline_normals, ray_steps, boundary_factor,
             supersample, sample_pattern, edge_supersample, np.array(background, copy=True), sweep=True)
+        self._set_view(camera, rays, render)
+
+    @classmethod
+    def from_mesh(cls, mesh, camera, *, smooth=2, background=(255, 255, 255)):
+        """Prepare a fixed view with the framing and normal smoothing of zebra_image.
+
+        Rasterize once at pixel centres. Rebuild after editing the mesh,
+        camera, smoothing count or background. For one still use zebra_image.
+        """
+        normals, mask = _mesh_zebra_normals(mesh, camera, smooth)
+        rays = _mesh_reflections(normals, mask, camera)
+        render = _stripe_renderer(mask, np.array(background, copy=True), 1)
+        view = cls.__new__(cls)
+        view._set_view(camera, rays, render)
+        return view
+
+    def _set_view(self, camera, rays, render):
+        from types import SimpleNamespace
+
+        self._rays, self._render = rays, render
         self._camera = SimpleNamespace(up=camera.up.copy(), right=camera.right.copy())
         self._last = None
         self._index = None
@@ -2435,17 +2456,22 @@ def _mesh_zebra_samples(mesh, camera, normals):
     return _pixel_values(screen, faces, owner, normals, camera.perspective), owner >= 0
 
 
+def _mesh_zebra_normals(mesh, camera, smooth):
+    normals = np.asarray(mesh.vertex_normals, float)
+    if smooth:
+        normals = _smooth(_zebra_adjacency(mesh), normals, smooth)
+    return _mesh_zebra_samples(mesh, camera, normals)
+
+
 def zebra_image(mesh, camera, stripes=14, axis=None, smooth=2, background=(255, 255, 255), *, phase=0.):
     """Zebra stripes (H, W, 3 uint8): the reflection of a row of parallel
     strip lights, as a car designer's studio shows them. The lights run
     along `axis` (world, default the camera's right), so the stripes cross
     the form; they stay smooth over a G2 surface, bend sharply at a
     curvature break, kink at a tangent break, and wobble over a lump.
-    The optional phase shifts the pattern in radians."""
-    N = np.asarray(mesh.vertex_normals, float)
-    if smooth:
-        N = _smooth(_zebra_adjacency(mesh), N, smooth)
-    normals, mask = _mesh_zebra_samples(mesh, camera, N)
+    The optional phase shifts the pattern in radians. For repeated
+    stills or sweeps at this camera use ZebraView.from_mesh."""
+    normals, mask = _mesh_zebra_normals(mesh, camera, smooth)
     return _zebra_pixels(normals, mask, camera, stripes, axis, background, phase)
 
 
@@ -2454,25 +2480,33 @@ def _zebra_pixels(n, m, camera, stripes, axis, background, phase=0.):
 
 
 def _reflection_angles(n, m, camera, axis):
+    return _mesh_reflections(n, m, camera, _stripe_axes(camera, axis))
+
+
+def _mesh_reflections(n, m, camera, axes=None):
+    """Project a still to angles or consume the private normal buffer for a view."""
     from .surfacing import _probe_blocks
 
-    axes = _stripe_axes(camera, axis)
     step = _stripe_block_size(np.dtype(float).itemsize)
     # Orthographic views already share a single incident direction.
     if not camera.perspective or len(n) <= step:
-        return _stripe_angles(_reflected_rays(n, m, camera, normalize=True), axes)
+        rays = _reflected_rays(n, m, camera, normalize=True)
+        return rays if axes is None else _stripe_angles(rays, axes)
 
-    # Mesh stills only need the angles. Reflect in the same packed blocks
-    # used for projection so no full-frame XYZ rays are retained. Recover
-    # perspective sensor coordinates in mask order, even across row gaps.
+    # Recover sensor coordinates in mask order, even across row gaps.
+    # The interpolated normals are private to this draw. A view replaces
+    # each finished block with its rays, while a still keeps only angles.
     pixels = np.flatnonzero(m)
-    angles = np.empty(len(n))
+    out = n if axes is None else np.empty(len(n))
     for block in _probe_blocks(len(n), step):
         sensor = np.divmod(pixels[block], m.shape[1])
         rays = _reflected_rays(n[block], None, camera, normalize=True, sensor=sensor)
-        _project_stripe_angles(rays, axes, angles[block])
+        if axes is None:
+            out[block] = rays
+        else:
+            _project_stripe_angles(rays, axes, out[block])
         del rays, sensor
-    return angles
+    return out
 
 
 def _reflected_rays(n, m, camera, *, normalize=False, offsets=None, first_row=0, sensor=None):

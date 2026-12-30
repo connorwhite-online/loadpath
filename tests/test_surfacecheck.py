@@ -2020,6 +2020,43 @@ def test_zebra_sweep_perspective_and_phase_wrap():
             Q.zebra_surfaces(panels, cam, phase=bad, **options)
 
 
+def test_mesh_zebra_view_matches_stills_after_source_edits_and_rasterizes_once():
+    from copy import deepcopy
+    from unittest.mock import patch
+    import trimesh
+    from loadpath import surfacing
+
+    for lens, smooth in ((dict(direction="top"), 0),
+                         (dict(position=(1., 2., 4.), look_at=(0., 0., 0.), fov=48.), 2)):
+        mesh = trimesh.creation.icosphere(subdivisions=1)
+        cam = Camera(width=39, height=31, **lens)
+        bg = np.array([13, 17, 29])
+        axes = [cam.right.copy(), cam.up + .2*cam.right]
+
+        def still(stripes, axis, phase):
+            return Q.zebra_image(mesh, deepcopy(cam), stripes, axis, smooth, bg, phase=phase)
+
+        expected = [still(10.5, axis, 2*np.pi*i/3) for axis in axes for i in range(3)]
+        detail = still(37, None, -.7)
+        assert not np.array_equal(expected[0], expected[3])
+        # Force perspective rays through multiple blocks, including row gaps.
+        with patch.object(surfacing, "_BASIS_CACHE_MAX_ENTRY", 32*4*8), \
+                patch.object(Q, "_mesh_zebra_samples", wraps=Q._mesh_zebra_samples) as sample, \
+                patch.object(Q, "_smooth", wraps=Q._smooth) as smoothing:
+            view = Q.ZebraView.from_mesh(mesh, cam, smooth=smooth, background=bg)
+            mesh.vertices[:] = 0.
+            bg[:] = 0
+            cam.up[:] = cam.right[:] = 0.
+            sweep = view.sweep(3, stripes=10.5, axes=axes)
+            first = next(sweep)
+            np.testing.assert_array_equal(first, expected[0])
+            first.fill(0)
+            np.testing.assert_array_equal(view.image(37, phase=-.7), detail)
+            np.testing.assert_array_equal(list(sweep), expected[1:])
+            np.testing.assert_array_equal(view.image(10.5), expected[0])
+            assert sample.call_count == 1 and smoothing.call_count == int(bool(smooth))
+
+
 def test_zebra_view_reuses_a_snapshot_for_stills_and_interleaved_sweeps():
     from unittest.mock import patch
 
