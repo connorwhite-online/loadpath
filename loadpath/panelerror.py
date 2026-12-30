@@ -23,6 +23,9 @@ Direct subdivision into child cells was checked against the original
 midpoints and witnesses on these trims, rational patches and segments.
 First-maximum selection during corner and midpoint copies was checked
 against NumPy for scalar and XYZ deviations on the same inputs.
+Sharing corner margins across deviation bounds was checked on a
+quadratic with an interior maximum, on projection contacts and against
+the original peak search on six reopened Carrera STEP windows.
 Normal bounds on polynomial panels were checked against analytic slopes
 and independent OpenCascade derivatives on the reopened Carrera trims.
 The angular cone test was checked on a monotone cubic, a nearby slope
@@ -305,22 +308,46 @@ def _box_reducer(width, x, y, nx, ny):
     return traverse
 
 
-def _split_edges(cells, offset, ids, curvature, finer, best, precision, retired, work=None):
-    """Select edges in source order, returning views into the selection buffer."""
+def _split_edges(cells, offset, ids, curvature, finer, best, precision, retired, work=None, *, prune=False):
+    """Select edges in source order. Only prune when no local contacts are needed."""
     if work is None:
         work = np.empty((2, len(ids)), dtype=np.intp)
     elif work.ndim != 2 or work.shape[0] != 2 or work.shape[1] < len(ids):
         raise ValueError("invalid edge selection buffer")
-    count, retired = _fill_edges(cells, offset, ids, curvature, finer, best, precision, retired, work)
+    count, retired = _fill_edges(cells, offset, ids, curvature, finer, best, precision, retired, work, prune)
     return work[0, :count], work[1, :count], retired
 
 
+@njit(inline="always")
+def _below_peak(cell, offset, edges, best, roots):
+    """Can the diagonal Bernstein terms cover all positive edge excesses?"""
+    # Corner i contributes w_i² (best - |error_i|) to the clearance.
+    # Share it only among incident edges exceeding best. By AM-GM the
+    # two shares on edge ij cover at least 2 w_i w_j roots[i] roots[j].
+    # A segment has just edge 0 and two unused zero coefficients.
+    for i in range(len(cell)):
+        count = int(edges[i] > best) + int(edges[(i+2) % 3] > best)
+        if count:
+            square = 0.
+            for a in range(offset, cell.shape[1]):
+                square += cell[i, a]**2
+            margin = best - np.sqrt(square)
+            if not margin > 0:
+                return False
+            roots[i] = np.sqrt(margin/count)
+    for i in range(3):
+        if edges[i] > best and not edges[i] - best < roots[i]*roots[(i+1) % 3]:
+            return False
+    return True
+
+
 @njit(cache=True)
-def _fill_edges(cells, offset, ids, curvature, finer, best, precision, retired, work):
+def _fill_edges(cells, offset, ids, curvature, finer, best, precision, retired, work, prune):
     """Compile only the numerical loop. NumPy owns the output arrays."""
     if not np.isfinite(best):
         raise ValueError("non-finite triangle bound")
     count = 0
+    edges, roots = np.zeros(3, dtype=cells.dtype), np.empty(3, dtype=cells.dtype)
     for i, owner in enumerate(ids):
         # Taylor-expand at the unknown maximizer. The linear terms cancel
         # on taking the barycentric average. The remaining error is bounded
@@ -345,6 +372,8 @@ def _fill_edges(cells, offset, ids, curvature, finer, best, precision, retired, 
             edge = base + (du*du*curvature[owner, 0] + dv*dv*curvature[owner, 1])/4
             if not np.isfinite(edge):
                 raise ValueError("non-finite triangle bound")
+            if prune:
+                edges[j] = edge
             if edge > upper:  # first edge wins ties
                 upper, choice = edge, j
             if len(finer):
@@ -354,6 +383,9 @@ def _fill_edges(cells, offset, ids, curvature, finer, best, precision, retired, 
                 tight = max(tight, local)
         if len(finer) and tight < best:
             # All vertex coefficients are already bounded by best.
+            upper = best
+        # Tighten even a cell within precision before recording its bound.
+        if prune and upper > best and _below_peak(cells[i], offset, edges, best, roots):
             upper = best
         if upper > best + precision:
             work[0, count] = i
@@ -530,7 +562,8 @@ def _bound(U, V, net, uv, points, triangles, precision, *, limit=None, boxes=Non
         # often enough to exceed the previous capacity.
         if work is None or work.shape[1] < len(ids):
             work = np.empty((2, len(ids)), dtype=np.intp)
-        rows, k, retired = _split_edges(cells, offset, ids, curvature, finer, best, precision, retired, work)
+        rows, k, retired = _split_edges(cells, offset, ids, curvature, finer, best, precision, retired,
+                                       work, prune=on_midpoints is None)
         if not len(rows):
             return best, max(best, retired), int(owner), witness, samples
         # Fail closed before allocating children for a broad, flat ridge.

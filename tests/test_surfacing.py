@@ -824,6 +824,39 @@ def test_triangle_peak_encloses_an_interior_maximum_and_ignores_unused_points():
         triangle_peak(face, xyz, triangles, uv, 0)
 
 
+def test_triangle_peak_shares_corner_margins_and_keeps_projection_contacts():
+    from loadpath.panelerror import _grid_peak, triangle_peak
+
+    # z = u(1-u) + v(1-v). A small second triangle supplies a known
+    # error at (1, 1). The first triangle interpolates all three corners.
+    u, v = np.meshgrid([0., .5, 1.], [0., .5, 1.], indexing="ij")
+    z = .5*(u == .5) + .5*(v == .5)
+    surface = S.Surface(np.stack((u, v, z), axis=-1), 2, 2)
+    faces = np.array([[0, 1, 2], [3, 4, 5]])
+
+    def check(corner, best):
+        uv = np.array([[0., 0.], [1., 0.], corner, [1., 1.], [.875, 1.], [1., .875]])
+        xyz = np.column_stack((uv, (uv*(1-uv)).sum(axis=1)))
+        xyz[3, 2] -= best
+        return triangle_peak(surface.face(), xyz, faces, uv, 1e-6), np.column_stack((uv, xyz))
+
+    # The hypotenuse coefficient is 1 but the actual maximum is .5.
+    # A correction pass still needs that midpoint to constrain the fit.
+    peak, vertices = check([0., 1.], .6)
+    assert peak["samples"] == 6 and peak["lower"] == peak["upper"] == .6
+    # Keep the same bound even if a coarse request already permits
+    # retiring the triangle with its loose coefficient of 1.
+    coarse = triangle_peak(surface.face(), vertices[:, 2:], faces, vertices[:, :2], .45)
+    assert coarse == peak
+    _, hits = _grid_peak(surface, vertices, faces, 1e-6, .45)
+    np.testing.assert_allclose(hits, [[.5, .5, .5, .5, 0.]])
+
+    # On an equilateral triangle every edge peaks at .25. Spending the
+    # full margin on both incident edges would miss the centre at 1/3.
+    peak, _ = check([.5, np.sqrt(3)/2], .3)
+    assert peak["triangle"] == 0 and peak["lower"] <= 1/3 <= peak["upper"]
+
+
 def test_triangle_normal_peak_can_certify_a_corner_but_keeps_a_nearby_turn():
     from loadpath.panelerror import triangle_normal_peak
 
