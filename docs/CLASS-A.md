@@ -6851,6 +6851,37 @@ version). All vertex normals, shape tensors, triangle centroids and
 resolutions matched exactly, as did the 384 reopened face reports.
 The ordinary joined fit skips reference mesh construction.
 
+### Interpolating dense mesh references
+
+When the temporary arrays for interpolation would exceed the 2 MiB
+basis cache entry limit, `MeshForm` reads each triangle's three corners
+directly. It retains the interpolated tensor and unit normal for both
+comb directions. The array calculation remains available for smaller
+grids, disabled JIT, floating-point traps and nonfinite results.
+
+Against `adf2e788`, repeat the four-window comparison above on the same
+reopened shells and first-hit meshes. For interpolation alone, record
+the closest points and triangle indices from each reference call, then
+time `mesh._field(closest, t)` once per face, releasing the result before
+the next face. Use 32 alternating warm pairs for interpolation and 16 for
+complete checks, one logical CPU, one BLAS thread and separate allocation
+tracing. The table gives median wall times and peak traced allocations.
+
+| Work | Faces | Grid | Before → after, ms | Peak MiB |
+|---|---:|---:|---:|---:|
+| Interpolate | 16 | 36 | 16.77 → 16.42 | 0.63 → 0.63 |
+| Interpolate | 16 | 72 | 52.80 → 6.45 | 2.50 → 0.48 |
+| Interpolate, first hood face | 1 | 211 | 19.34 → 1.74 | 21.40 → 4.08 |
+| Form | 16 | 72 | 334.17 → 289.98 | 3.62 → 1.87 |
+| Reference with signed offsets | 16 | 72 | 467.42 → 419.92 | 3.72 → 2.18 |
+
+The complete grid 72 reference check saved 11.7% in paired wall time
+(95% interval 7.2–19.7%, resampling adjacent opposite-order pairs).
+The first dense call with an empty Numba cache took 1.27 s on one roof
+face, so a single inspection can be slower. All 384 face reports matched.
+At 4,096 independent random UV sites per original face, every tensor
+and normal component matched the array calculation exactly.
+
 ### Curvature at the edge of a reference triangle
 
 The plane projection of a query can miss its triangle. Clipping the

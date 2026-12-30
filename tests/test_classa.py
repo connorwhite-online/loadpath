@@ -5552,6 +5552,38 @@ def test_mesh_form_batches_keep_shared_vertex_weights():
         np.testing.assert_array_equal(mesh.S[-1], np.zeros((3, 3)))
 
 
+def test_mesh_form_dense_field_keeps_corner_weights_and_directions():
+    from unittest.mock import patch
+
+    # A saddle with known normals. Mix corners, a shared edge and
+    # interiors of both triangles, revisiting one site in both combs.
+    x, y = np.array([[0., 2., 2., 0.], [0., 0., 1., 1.]])
+    V = np.c_[x, y, (x*x + x*y - y*y)/8]
+    mesh = C.MeshForm(V, [[0, 1, 2], [2, 3, 0]], np.c_[-2*x-y, 2*y-x, np.full(4, 8.)])
+    t = np.array([1, 0, 1, 0, 0, 1])
+    weights = np.array([[1., 0., 0.], [.25, 0., .75], [.75, 0., .25],
+                        [.125, .5, .375], [0., 1., 0.], [.5, .25, .25]])
+    closest = np.einsum("ij,ijk->ik", weights, V[mesh.F[t]])
+    original = mesh._field(closest, t)
+    compiled = hasattr(C._mesh_field_rows, "py_func")
+    with patch.object(SU, "_BASIS_CACHE_MAX_ENTRY", 0), \
+            patch.object(C, "_mesh_field_rows", wraps=C._mesh_field_rows) as kernel:
+        field = mesh._field(closest, t)
+        assert kernel.call_count == int(compiled)
+        with np.errstate(invalid="raise"):
+            guarded = mesh._field(closest, t)
+        for T in (np.array([1., -.5, .25]), V[[2, 1, 0, 3, 1, 2]][::-1]):
+            got = field(T)
+            np.testing.assert_array_equal(got, original(T))
+            np.testing.assert_array_equal(got, guarded(T))
+            for value, d, w, face in zip(got, np.broadcast_to(T, closest.shape), weights, mesh.F[t]):
+                n = w @ mesh.N[face]
+                p = d - (d @ n) * n / (n @ n)
+                op = sum(a * mesh.S[j] for a, j in zip(w, face))
+                np.testing.assert_allclose(value, (p @ op @ p) / max(p @ p, 1e-300), atol=1e-14)
+        assert kernel.call_count == int(compiled)
+
+
 def test_mesh_form_interpolates_at_the_closest_point_on_a_skew_edge():
     from unittest.mock import patch
     from loadpath import closestjit
@@ -6659,6 +6691,7 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_isolated_hits_on_a_diagonal_trim_are_not_a_comb,
          test_trimmed_rate_peak_and_energy_exclude_the_leading_corner,
          test_mesh_form_batches_keep_shared_vertex_weights,
+         test_mesh_form_dense_field_keeps_corner_weights_and_directions,
          test_mesh_form_interpolates_at_the_closest_point_on_a_skew_edge,
          test_trimmed_comb_callbacks_keep_the_full_tangent_grid, test_mesh_comb_samples_once_per_face_grid,
          test_ripple_crossings_and_visibility_limits, test_ripple_keeps_the_first_tied_half_wave,

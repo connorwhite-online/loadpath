@@ -332,6 +332,8 @@ Batching open stretches between trim gaps is checked against individual
 walks on split ripples, flat rests and the disjoint Carrera panels.
 Sharing a mesh projection across directions is checked against independent
 curvature and offset calls on notched patches and reopened Carrera cells.
+Dense mesh interpolation is checked against known barycentric weights on
+a saddle and the array calculation on reopened Carrera cells.
 Blocked mesh shape operators are checked against whole-mesh solves
 on shared and collapsed triangles and the full Carrera assembly.
 Mesh curvature at a closest edge or vertex is checked on a skew triangle
@@ -6884,6 +6886,45 @@ def _significant_extrema(k, ds, eps):
 
 # ---- the grade ---------------------------------------------------------------
 
+@njit(cache=True, inline="always")
+def _delta3(q, p):
+    return q[0]-p[0], q[1]-p[1], q[2]-p[2]
+
+
+@njit(cache=True, error_model="numpy", boundscheck=True)
+def _mesh_field_rows(V, F, N, operators, closest, t):
+    """Read the three corners in place, keeping only the field shared by both combs."""
+    S = np.empty((len(t), 3, 3))
+    n = np.empty((len(t), 3))
+    for i in range(len(t)):
+        a, b, c = F[t[i]]
+        p = V[a]
+        u, v, w = _delta3(V[b], p), _delta3(V[c], p), _delta3(closest[i], p)
+        d00, d01, d11 = _dot3(u, u), _dot3(u, v), _dot3(v, v)
+        d20, d21 = _dot3(w, u), _dot3(w, v)
+        den = max(d00*d11 - d01*d01, 1e-300)
+        wb, wc = (d11*d20 - d01*d21) / den, (d00*d21 - d01*d20) / den
+        if not (np.isfinite(den) and np.isfinite(wb) and np.isfinite(wc)):
+            return None
+        # Match the array calculation's clipping and summation order.
+        wb, wc = min(max(wb, 0.), 1.), min(max(wc, 0.), 1.)
+        wa = min(max(1. - wb - wc, 0.), 1.)
+        total = wa + wb + wc
+        wa, wb, wc = wa / total, wb / total, wc / total
+        for j in range(3):
+            n[i, j] = wa*N[a, j] + wb*N[b, j] + wc*N[c, j]
+            for k in range(3):
+                S[i, j, k] = wa*operators[a, j, k] + wb*operators[b, j, k] + wc*operators[c, j, k]
+                if not np.isfinite(S[i, j, k]):
+                    return None
+        length = max(np.sqrt(_dot3(n[i], n[i])), 1e-300)
+        if not np.isfinite(length):
+            return None
+        for j in range(3):
+            n[i, j] /= length
+    return S, n
+
+
 class MeshForm:
     """The normal curvature of a triangle mesh along given directions: the
     form a face is judged against (`face_metrics`). Each triangle's shape
@@ -6986,8 +7027,18 @@ class MeshForm:
         offsets = self._offset(X, closest, t) if need_offset else None
         return self._field(closest, t), offsets
 
-    def _field(self, closest, t):
-        """Interpolate once per site. Only the tangent projection depends on direction."""
+    def _interpolate(self, closest, t):
+        from .surfacing import _BASIS_CACHE_MAX_ENTRY
+
+        # At the operator gather the array path holds six XYZ vectors,
+        # six Gram scalars, three weights and three 3x3 tensors per site.
+        scratch = (6*3 + 6 + 3 + 3*9) * closest.itemsize * len(t)
+        if (scratch > _BASIS_CACHE_MAX_ENTRY and hasattr(_mesh_field_rows, "py_func")
+                and _jit_errors_ok()):
+            field = _mesh_field_rows(self.V, self.F, self.N, self.S, closest, t)
+            if field is not None:
+                return field
+
         p0, p1, p2 = (self.V[self.F[t, k]] for k in range(3))
         # The plane projection can lie outside the triangle. Clipping
         # its weights would move the foot along a skew edge and make it
@@ -7002,6 +7053,11 @@ class MeshForm:
         S = np.einsum("tk,tkij->tij", wb, self.S[self.F[t]])
         n = np.einsum("tk,tkj->tj", wb, self.N[self.F[t]])
         n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-300)
+        return S, n
+
+    def _field(self, closest, t):
+        """Interpolate once per site. Only the tangent projection depends on direction."""
+        S, n = self._interpolate(closest, t)
 
         def along(tangents):
             T = np.asarray(tangents, float).reshape(-1, 3)
