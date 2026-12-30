@@ -1072,7 +1072,10 @@ def _soft_cut(fine, dk, keep, step, level, sdfs, bearing, pitch, design=(), env=
     if keep is not None:
         # flush into a drawn face: the carried field stands, the exact cut ends it
         cut = keep * fine + (1.0 - keep) * cut
-    return np.where(near, np.minimum(fine, cut), fine)
+    # only where the cut moved the surface: elsewhere `cut` is the body's own distance read back as density (the
+    # distance transform's cell staircase), and the min() with the smooth field rectifies that noise into a
+    # row of inward notches on every member within FILLET_KMAX of a keep-out (robot upper arm 2026-12-30)
+    return np.where(near & (du > dm + 1e-6), np.minimum(fine, cut), fine)
 
 
 def _clear_free_faces(du, dm, preserve, pts, step, inset, level=0.5, design=()):
@@ -1285,6 +1288,11 @@ def _isosurface(domain: Domain, xphys: np.ndarray, o: ReconstructOptions, keep_o
             # well clear of the drawn face (at half the inset it lay 0.3 mm
             # under it and showed through as a striped seam)
             filleted[sd < -(inset + 2.0 * step)] = 0.0
+            # and only where the union moved the surface: elsewhere it is the body's own distance, and reading
+            # that back as density (a distance transform's cell staircase) then taking the max with the smooth
+            # field it came from rectifies the noise into a row of outward spikes on every member
+            # (robot upper arm 2026-12-30: ~2 cell period beading on all rails)
+            filleted[du >= dm - 1e-6] = 0.0
         if design:
             # after the boundary rounding, and never past the boundary itself
             filleted = np.minimum(filleted, env.reshape(fine.shape))
@@ -1323,6 +1331,11 @@ def _isosurface(domain: Domain, xphys: np.ndarray, o: ReconstructOptions, keep_o
         # the re-distance is exact only to the grid's cells: smooth it over a
         # cell, or its staircase lands just outside the body as ridges
         closed = ndimage.gaussian_filter(np.clip(o.level - (d2 + o.close) / (4.0 * step), 0.0, 1.0), 1.0)
+        # only where closing really filled something (a pocket more than a cell or two deep): on a flat or convex
+        # surface it returns the body to within the distance transform's cell, and max() of two near-equal fields
+        # rectifies that noise into outward spikes
+        added = ndimage.binary_opening((d2 + o.close < 0) & (fine < o.level))
+        closed = np.where(ndimage.binary_dilation(added, iterations=2), closed, 0.0)
         if design:
             closed = np.minimum(closed, env.reshape(fine.shape))
         fine = np.maximum(fine, closed)
