@@ -1361,6 +1361,22 @@ def test_transverse_rate_removes_shear_and_weight_derivatives():
     assert C._transverse_rate(trace, inward) == (25., 4.)
 
 
+def test_compressed_rows_keep_strict_limits_and_order_at_both_ends():
+    # Unequal spans. The left product is exactly the limit at 4,
+    # and the right one at 1. Interleave both ends with an interior peak.
+    x = np.array([1., 0., .5, 1., 0., 1., 0.])
+    first = np.zeros((len(x), 3))
+    first[:, 1] = -1.
+    second = np.zeros_like(first)
+    second[:, 2] = [-2., 4., 20., 1., -5., np.nextafter(1., 2.), np.nextafter(4., 5.)]
+    left, right = C._compressed_rows(x, first, second, 0., 1., .5, 2., 2.)
+    np.testing.assert_array_equal(left, [4, 6])
+    np.testing.assert_array_equal(right, [0, 5])
+    # A NaN in a different component must still request NumPy replay.
+    second[2, 1] = np.nan
+    assert C._compressed_rows(x, first, second, 0., 1., .5, 2., 2.) is None
+
+
 def test_compressed_join_preserves_a_smooth_parabolic_section():
     # Both patches lie on z=x/4+y/2+y²/128. Above y=0 the parameter
     # y=6(v²+h*v*(1-v)) has small speed but large acceleration at v=0.
@@ -6578,6 +6594,7 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_piecewise_polynomial_speed_at_a_double_knot_after_step,
          test_interior_polynomial_speed_minimum_after_step,
          test_transverse_rate_removes_shear_and_weight_derivatives,
+         test_compressed_rows_keep_strict_limits_and_order_at_both_ends,
          test_compressed_join_preserves_a_smooth_parabolic_section,
          test_slow_opposing_charts_resolve_both_sides_of_the_comb_limit,
          test_transverse_speed_minimum_after_an_initial_rise,

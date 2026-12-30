@@ -298,7 +298,9 @@ graphs and against independent STEP derivatives on reparameterized
 Carrera joins with one or two dips per piece, including a minimum
 after an initial rise in speed. Clamped derivatives at low speeds
 are checked on a smooth parabolic cylinder and against extended
-precision normal sections of compressed Carrera cells. Locally removing
+precision normal sections of compressed Carrera cells. The compiled
+selection of slow sites is checked against NumPy at both clamped
+ends and on reopened STEP joins with uneven speeds. Locally removing
 tangential acceleration and jerk is checked against analytic rates on
 opposing charts, including weighted and reversed STEP joins. Compiled transverse
 rates are checked against NumPy on sheared and weighted traces and
@@ -2318,6 +2320,32 @@ def _evaluators(faces, need):
     return ev
 
 
+@njit(cache=True)
+def _compressed_rows(x, first, second, lo, hi, start, stop, factor):
+    """Find slow samples at both clamped ends in one pass, in input order."""
+    # The ends are distinct, so one index per sample suffices. Fill
+    # from both ends and reverse the second selection on return.
+    rows = np.empty(len(x), np.intp)
+    a, b = 0, len(x)
+    for i in range(len(x)):
+        f, s = first[i], second[i]
+        speed = np.maximum(np.maximum(abs(f[0]), abs(f[1])), abs(f[2]))
+        accel = np.maximum(np.maximum(abs(s[0]), abs(s[1])), abs(s[2]))
+        limit = factor*speed
+        left, right = accel*start, accel*stop
+        # Match NumPy's NaN propagation and replay exceptional arithmetic
+        # there, even when the site itself is away from the boundary.
+        if not (np.isfinite(limit) and np.isfinite(left) and np.isfinite(right)):
+            return None
+        if x[i] == lo and left > limit:
+            rows[a] = i
+            a += 1
+        elif x[i] == hi and right > limit:
+            b -= 1
+            rows[b] = i
+    return rows[:a], rows[b:][::-1]
+
+
 def _compressed_partials(face, ev, uv, left, D):
     """Choose local transverse coordinates for stable clamped edge sections."""
     from OCP.BRep import BRep_Tool
@@ -2325,6 +2353,8 @@ def _compressed_partials(face, ev, uv, left, D):
 
     if ev.wrap is not None or not ev._end_spans:
         return
+    compiled = hasattr(_compressed_rows, "py_func") and _jit_errors_ok()
+    factor = np.finfo(float).eps**(-1/10)
     for axis, (cross, along) in enumerate(((ev._Bu, ev._Bv), (ev._Bv, ev._Bu))):
         t, p = cross.t, cross.k
         if p < 2 or t[0] != t[p] or t[-1] != t[-p-1]:
@@ -2334,11 +2364,17 @@ def _compressed_partials(face, ev, uv, left, D):
         # curvature by O(e/h³) and its arclength rate by O(e/h⁵).
         # Switch arithmetic when this can cost half the mantissa.
         first, second = D[1-axis, axis], D[2-2*axis, 2*axis]
-        speed = np.max(np.abs(first), axis=1)
-        accel = np.max(np.abs(second), axis=1)
-        for end, span in ((0, t[p+1]-t[0]), (-1, t[-1]-t[-p-2])):
-            rows = np.flatnonzero((uv[:, axis] == t[end]) &
-                                  (accel*span > np.finfo(float).eps**(-1/10)*speed))
+        first_span, last_span = t[p+1]-t[0], t[-1]-t[-p-2]
+        x = uv[:, axis]
+        selected = None
+        if compiled:
+            selected = _compressed_rows(x, first, second, t[0], t[-1], first_span, last_span, factor)
+        if selected is None:
+            speed = np.max(np.abs(first), axis=1)
+            accel = np.max(np.abs(second), axis=1)
+            selected = (np.flatnonzero((x == t[0]) & (accel*first_span > factor*speed)),
+                        np.flatnonzero((x == t[-1]) & (accel*last_span > factor*speed)))
+        for end, span, rows in ((0, first_span, selected[0]), (-1, last_span, selected[1])):
             if not len(rows):
                 continue
             # The first three rows must share an along-edge weight
