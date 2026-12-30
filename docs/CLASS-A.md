@@ -6717,6 +6717,58 @@ windows with one mesh load, fitting, export and checks took 601.4 vs
 596.3 ms wall time over 48 warm pairs. The 95% bootstrap interval for
 the change (−5.3% to +1.4%) includes zero.
 
+### Dense rational curvature reports
+
+On a dense NURBS grid the checker now evaluates all ten homogeneous
+derivatives through order three in strips of complete V rows. Divide
+out the weights before applying one-sided trim derivatives. Keep the
+scalar comb fields and section ends, then replay the V product and
+division for each marker. The strip buffers share the existing 2 MiB
+budget, with at least one row. The scalar fields still scale with area.
+
+A change of parameters can give regular curves a large speed range.
+For either type of spline, test speeds across the entire retained grid
+in each direction. If the maximum gives too loose an upper bound,
+use the actual median of retained speeds. Poles and slow sites still
+trigger the full directional check. Inspect both outer strips first on
+rational faces so a collapsed end can trigger it before the interior.
+
+Against `dc813ab9`, use the four passing [joined polish windows](RESURFACE.md).
+Reparameterize each face on the unit square with
+`x = rt / (1 + (r−1)t)`, using r = 2 in U and 1/2 in V. Map the knots
+by the inverse. For degree p, multiply the weight of pole i by the
+product of `1 + (r−1)t` at transformed knots i+1 through i+p on each
+axis. Sew at 1e-6 mm, write full-precision STEP and reopen. On 4,096
+independent random sites per face the largest position difference
+from the original was below 7e-12 mm. All 32 detailed A+ reports at
+the eight grids above with 36 edge samples matched apart from time.
+On a separate 97 × 89 grid on each face, shift the unit indices by
+(√5−1)/2 and √2−1 respectively before dividing by each axis count.
+Using OpenCascade D3 and the Weingarten equations gave differences
+below 2e-15/mm in curvature and 1e-16/mm² in its arclength derivative.
+
+Time `classa.face_metrics(shape, grid=n)` across all four reopened
+shells, including sizing. These are median wall times over 24 warm
+pairs alternating order on one logical CPU with single-threaded BLAS.
+Peak allocations use one separate `tracemalloc` run per version and
+exclude untracked native memory.
+
+| n | Before → after, ms | Peak MiB |
+|---:|---:|---:|
+| 72 | 103 → 105 | 4.0 → 4.0 |
+| 101 | 171 → 95 | 7.7 → 3.2 |
+| 211 | 581 → 238 | 33.0 → 6.3 |
+| 389 | 2,367 → 934 | 111.2 → 15.7 |
+
+At grid 389 the paired wall time saving was 58.9% (95% interval
+57.0–64.8%, resampling adjacent opposite-order pairs together).
+At 72 the homogeneous products still fit the budget. Neither that
+timing nor the original polynomial windows at 389 showed a clear
+change. With milder ratios of 1.25 and 0.8 at grid 211, the four
+rational windows took 385 → 225 ms. On a single 12 mm radius rational
+sphere octant at 211, the extra checks before the pole fallback
+raised median time from 47.8 to 50.0 ms (5.2% paired increase).
+
 ### Evaluating dense spline rows for curvature checks
 
 On a tensor grid or a small batch of paired sites, find the knot

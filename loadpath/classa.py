@@ -132,7 +132,8 @@ full derivatives on collapsed patches and the reopened Carrera panels.
 Skipping the exterior of a regular curvature grid is checked against
 directional frames on a steep notched spline and reopened Carrera trims.
 Stripwise curvature reports are checked against whole grids on translated
-patches and the reopened Carrera panels, including the marker locations.
+patches and reopened Carrera panels, including rational reparameterizations
+and the marker locations.
 The optional second turn walk for fitting is checked against a subdivided
 comb and the reopened Carrera glass. It does not enter reported grades.
 Its confirmation indices were checked on overlapping reversal intervals,
@@ -913,13 +914,11 @@ class _BSplineFace:
         if not self.rational:
             raw[0, 0] += self.origin
             return raw
-        if len(raw) == len(_DERIV):
+        if len(raw) == len(_DERIV) and _jit_errors_ok():
             from .surfacing import _grid_quotient_kernel
 
-            errors = np.geterr()
             quotient = _grid_quotient_kernel()
-            if (quotient is not None and errors["under"] == "ignore"
-                    and set(errors.values()) <= {"warn", "ignore"}):
+            if quotient is not None:
                 # The surface kernel takes channels first, V order varying
                 # fastest. Keep contiguous XYZ for the comb kernels and
                 # leave raw intact for NumPy diagnostics on overflow.
@@ -941,6 +940,12 @@ class _BSplineFace:
             out[(a, b)] = num / w[(0, 0)][:, None]
         out[0, 0] += self.origin
         return out
+
+
+def _jit_errors_ok():
+    """Keep NumPy's diagnostics for callers trapping floating point errors."""
+    errors = np.geterr()
+    return errors["under"] == "ignore" and set(errors.values()) <= {"warn", "ignore"}
 
 
 class _AdaptorFace:
@@ -1577,11 +1582,7 @@ def _clamp_rows(local, p, x, rows, slope):
 
 
 def _spline_row_jit():
-    """Keep NumPy's diagnostics for callers trapping floating point errors."""
-    if not hasattr(_clamp_rows, "py_func"):
-        return False
-    errors = np.geterr()
-    return errors["under"] == "ignore" and set(errors.values()) <= {"warn", "ignore"}
+    return hasattr(_clamp_rows, "py_func") and _jit_errors_ok()
 
 
 def _trim_basis(t, p, x, reverse, *, with_slope=False):
@@ -5159,6 +5160,8 @@ def _regular_comb_grid(u, v, uu, vv, du2, dv2, confusion2, singular, rates=None,
     before projecting. A last-bit difference can change a turn at the limit.
     For a full report, rates supplies Suv, Suuu, Svvv and two output
     arrays for dk/ds. Only use those arrays when the grid passes.
+    A strip passes singular=None to defer the speed ratio test until
+    the caller has all retained speeds for each direction.
     """
     def dot(a, b):
         return a[0]*b[0] + a[1]*b[1] + a[2]*b[2]
@@ -5210,11 +5213,12 @@ def _regular_comb_grid(u, v, uu, vv, du2, dv2, confusion2, singular, rates=None,
     # One retained speed above confusion rules out collapse of that
     # whole boundary in _comb_frame. An entirely discarded boundary
     # needs no limiting normal. Bound each retained median from above
-    # by its maximum and defer uncertain cases to the full calculation.
+    # by its maximum, except when the caller checks speeds across strips.
     if not (umin*du2 > confusion2 and vmin*dv2 > confusion2
-            and np.isfinite(umax*du2) and np.isfinite(vmax*dv2)
-            and np.sqrt(umin) >= singular*np.sqrt(umax)
-            and np.sqrt(vmin) >= singular*np.sqrt(vmax)):
+            and np.isfinite(umax*du2) and np.isfinite(vmax*dv2)):
+        return None
+    if singular is not None and not (np.sqrt(umin) >= singular*np.sqrt(umax)
+                                     and np.sqrt(vmin) >= singular*np.sqrt(vmax)):
         return None
     return (su, ku), (sv, kv)
 
@@ -5326,20 +5330,31 @@ def _screen_grid(e, us, vs, *, need_positions=False, combs_only=False, trim=None
 
 
 def _strip_report(e, us, vs, gap, bend, trim=None, inside=None):
-    """Keep scalar comb grids and section ends for a dense polynomial report."""
+    """Keep scalar comb grids and section ends for a dense spline report."""
     from OCP.Precision import Precision
     from .surfacing import _BASIS_CACHE_MAX_ENTRY
 
     m, n = len(us), len(vs)
-    # Keep the whole-grid path while its five temporary derivative
-    # arrays (three quadratics and two pure cubics) fit the budget.
-    row_bytes = n * 3 * e.A.itemsize
-    if e.rational or 5 * m * row_bytes <= _BASIS_CACHE_MAX_ENTRY:
-        return None
-    # Include positions and tangents in the strip buffer. Split only
-    # the batch axis to preserve the rounding of each V product.
-    orders = [key for key in _DERIV if key not in ((2, 1), (1, 2))]
-    step = max(1, _BASIS_CACHE_MAX_ENTRY // (len(orders) * row_bytes))
+    # A polynomial grid needs five temporary XYZ derivatives. A rational
+    # grid holds all ten homogeneous products until the quotient finishes.
+    row_bytes = n * e.A.itemsize
+    if e.rational:
+        if len(_DERIV) * 4 * m * row_bytes <= _BASIS_CACHE_MAX_ENTRY:
+            return None
+        from .surfacing import _grid_quotient_kernel
+
+        quotient = _grid_quotient_kernel()
+        if quotient is None or not _jit_errors_ok():
+            return None
+        orders = _DERIV
+        channels = 4 + 3  # homogeneous inputs plus separate Cartesian results
+    else:
+        if 5 * 3 * m * row_bytes <= _BASIS_CACHE_MAX_ENTRY:
+            return None
+        orders = [key for key in _DERIV if key not in ((2, 1), (1, 2))]
+        channels = 3
+    # Split only the batch axis to preserve the rounding of each V product.
+    step = max(1, _BASIS_CACHE_MAX_ENTRY // (len(orders) * channels * row_bytes))
     u, v = e._parameters(us, vs, None)
     X, Bv = e._tensor_factors(u, v, 3, _BASIS_CACHE_MAX_ENTRY)
     du2, dv2 = (us[-1]-us[0])**2, (vs[-1]-vs[0])**2
@@ -5349,12 +5364,30 @@ def _strip_report(e, us, vs, gap, bend, trim=None, inside=None):
     pu, tu = np.empty((2, n, 2, 3))
     pv, tv = np.empty((2, m, 2, 3))
     work = np.empty((len(orders), step, n, 3))
-    for start in range(0, m, step):
+    starts = range(0, m, step)
+    if e.rational:
+        from itertools import chain
+
+        raw = np.empty((len(orders), step, n, 4))
+        keys = sorted(range(len(orders)), key=orders.__getitem__)
+        # A pole at either U end requires the full directional frame.
+        # Check both before dividing out weights across the interior.
+        if len(starts) > 2:
+            starts = chain((0, starts[-1]), starts[1:-1])
+    for start in starts:
         stop = min(start + step, m)
         sites = slice(start*n, stop*n)
         rows = work[:, :stop-start]
-        for block, (a, b) in zip(rows, orders):
+        products = raw[:, :stop-start] if e.rational else rows
+        for block, (a, b) in zip(products, orders):
             np.matmul(Bv[b], X[a][start:stop], out=block)
+        if e.rational:
+            # Keep the local frame until closure. Replay the whole grid
+            # for NumPy diagnostics if any quotient failed, even off trim.
+            quotient(tuple(products[i].reshape(-1, 4).T for i in keys),
+                     tuple(rows[i].reshape(-1, 3).T for i in keys))
+            if not np.isfinite(rows).all():
+                return None
         if trim is not None:
             idx, values = trim
             lo, hi = np.searchsorted(idx, [sites.start, sites.stop])
@@ -5368,26 +5401,37 @@ def _strip_report(e, us, vs, gap, bend, trim=None, inside=None):
         if stop == m:
             pu[:, 1], tu[:, 1] = p[-1], su[-1]
         pv[start:stop], tv[start:stop] = p[:, [0, -1]], sv[:, [0, -1]]
-        _, a, b, aa, ab, bb, aaa, bbb = rows.reshape(len(orders), -1, 3)
-        part = _regular_comb_grid(a, b, aa, bb, du2, dv2, confusion2, SINGULAR,
+        jets = rows.reshape(len(orders), -1, 3)
+        a, b, aa, ab, bb, aaa = jets[1:7]
+        bbb = jets[-1]
+        part = _regular_comb_grid(a, b, aa, bb, du2, dv2, confusion2, None,
                                   (ab, aaa, bbb, rates[0][sites], rates[1][sites]),
                                   None if inside is None else inside[sites])
         if part is None:
             return None
         for (sp, k), (speed, curvature) in zip(combs, part):
             sp[sites], k[sites] = speed, curvature
-    # Each strip can pass separately while speeds across the entire
-    # grid still require the median and pole checks.
-    # A strip may be empty, but the full grid has retained samples.
-    if any(np.nanmin(sp) < SINGULAR*np.nanmax(sp) for sp, _ in combs):
-        return None
+    # The singularity test uses the median of all retained speeds on
+    # this axis. A strip median can be higher or lower. Only compute
+    # the whole-face median if the maximum cannot certify every site.
+    for sp, _ in combs:
+        slowest = np.nanmin(sp)
+        if slowest < SINGULAR*np.nanmax(sp):
+            if not _jit_errors_ok():
+                return None
+            median = np.median(sp if inside is None else sp[inside])
+            if slowest < SINGULAR*median:
+                return None
     closed = _closed(pu + e.origin, tu, gap, bend), _closed(pv + e.origin, tv, gap, bend)
     V, P = Bv[0], X[0]
 
     def point(index):
         # Replay a full V row for each winning marker to keep rounding.
         i, j = divmod(index, n)
-        return (V @ P[i:i+1])[0, j] + e.origin
+        p = (V @ P[i:i+1])[0, j]
+        if e.rational:
+            p = p[:3] / p[3]
+        return p + e.origin
 
     return combs, rates, closed, point
 

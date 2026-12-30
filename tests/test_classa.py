@@ -4622,6 +4622,64 @@ def test_report_strips_match_full_rates_closure_and_markers():
         assert C.face_metrics(face, grid=17, size=3.) == full
 
 
+def test_rational_report_strips_preserve_knot_limits_and_markers():
+    from unittest.mock import patch
+
+    # x = 2u/(1+u) has a fourfold speed range but no singular sites.
+    panel = _graph(lambda x, y: .08*x*x*y - .03*y**3, 0, 1, 0, 1)
+    weights = np.broadcast_to(2.**np.arange(4)[:, None], (4, 4))
+    s = SU.Surface(panel.poles + [2.**16, -350., -2.**18], weights=weights)
+    s = s.insert_knots(u=[.5], v=[.5])
+    # The far corner contributes third derivatives on the cut only
+    # from the exterior. Apply the one-sided limits after the quotient.
+    poles = s.poles.copy()
+    poles[-1, -1, 2] += 1.
+    face = _notched_face(s.with_poles(poles).geom)
+    t = np.linspace(0., 1., 17)
+    full, = C.face_metrics(face, grid=len(t), size=2.)
+    assert not full["singular"]
+    # Four rows per strip, one row in the last.
+    budget = 4 * len(t) * len(C._DERIV) * (4 + 3) * t.itemsize
+    with patch.object(SU, "_BASIS_CACHE_MAX_ENTRY", budget):
+        if SU._grid_quotient_kernel() is None:
+            assert C.face_metrics(face, grid=len(t), size=2.) == [full]
+            return
+        with patch.object(C, "_report_grid", side_effect=AssertionError("unexpected full grid")):
+            assert C.face_metrics(face, grid=len(t), size=2.) == [full]
+        e = C._BSplineFace.from_surface(s)
+        u = t[:13]
+        _, _, _, point = C._strip_report(e, u, t, .001, .1)
+        positions = e.grid_derivs(u, t)[0, 0]
+        for i in (0, 4*len(t)-1, 4*len(t), len(positions)-1):
+            np.testing.assert_array_equal(point(i), positions[i])
+        with np.errstate(over="raise"):
+            assert C._strip_report(e, u, t, .001, .1) is None
+
+        # A collapsed last parallel needs the full frame. Check both
+        # ends before computing any interior strip's quotient.
+        poles[-1] = poles[-1, 0]
+        collapsed = C._BSplineFace.from_surface(s.with_poles(poles))
+        with patch.object(C, "_regular_comb_grid", wraps=C._regular_comb_grid) as block:
+            assert C._strip_report(collapsed, t, t, .001, .1) is None
+            assert block.call_count == 2
+
+
+def test_report_strips_use_only_retained_speeds_for_the_median():
+    from unittest.mock import patch
+
+    # dx/du = .35 + 1.3u. The slow end passes at the full median
+    # of 1, but fails when most retained samples are near the fast end.
+    x, y = np.meshgrid([0., .175, 1.], [0., 1.], indexing="ij")
+    e = C._BSplineFace.from_surface(SU.Surface(np.stack((x, y, 0*x), axis=-1), 2, 1))
+    t = np.linspace(0., 1., 17)
+    keep = np.repeat((t == 0.) | (t >= .75), len(t))
+    with patch.object(SU, "_BASIS_CACHE_MAX_ENTRY", 4 * len(t) * 8 * 3 * t.itemsize):
+        assert C._strip_report(e, t, t, .001, .1) is not None
+        assert C._strip_report(e, t, t, .001, .1, inside=keep) is None
+        with np.errstate(invalid="raise"):
+            assert C._strip_report(e, t, t, .001, .1) is None
+
+
 def test_report_strips_defer_slow_axes_and_a_collapsed_last_row():
     from unittest.mock import patch
 
@@ -6190,6 +6248,8 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_regular_comb_rates_match_the_directional_frames,
          test_polynomial_comb_grid_preserves_endpoints_and_pole_limits,
          test_report_strips_match_full_rates_closure_and_markers,
+         test_rational_report_strips_preserve_knot_limits_and_markers,
+         test_report_strips_use_only_retained_speeds_for_the_median,
          test_report_strips_defer_slow_axes_and_a_collapsed_last_row,
          test_regular_comb_grid_defers_uncertain_speeds_and_poles,
          test_collapsed_rational_sphere_has_a_flat_comb_to_its_pole, test_partial_derivatives_for_deviations_and_reflections, test_a_periodic_seam_is_not_an_open_edge, test_closed_face_grades_both_sides_of_its_step_seam,
