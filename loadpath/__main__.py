@@ -449,6 +449,10 @@ def _making_summary(m: dict) -> dict:
     a = m.get("access")
     if a:
         out["undercutVolume"] = a["undercutVolume"] - a["undercutInKeepOuts"]
+        # the part the drawn keep-outs force (tunnels, side bores) is reported beside it, never dropped
+        out["undercutForcedByKeepOuts"] = a.get("undercutForced", a["undercutInKeepOuts"])
+        if a.get("secondSetup"):
+            out["secondSetup"] = a["secondSetup"]
     d = m.get("draft")
     if d:
         out["draft"] = {k: d.get(k) for k in ("required", "underDraftedArea", "underDraftedShare", "p5Draft",
