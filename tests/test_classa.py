@@ -2091,6 +2091,69 @@ def test_affine_stripe_probes_stay_inside_the_samples():
     assert not list(C._affine_stripe_probes(t, np.zeros_like(t), speed, 1., 1.))
 
 
+def test_hidden_stripe_turn_off_the_curvature_peak():
+    # z=(x² ± A(x)y²)/2. With u=1+x², tan²(turn/2) on the visible
+    # interval is A²(1-v²u³)/(v²u-A²). Choose A and its slope so the
+    # maximum is at c, while the curvature peaks at zero. The samples
+    # at ±1/26 hide the stripe for the higher visibility threshold.
+    assert .995 < (1+(1/26)**2)**(-1.5) < .998
+    for c in (-1/156, 1/156):
+        u = 1+c*c
+        for v, angle in ((.998, .995), (.998, 1.005), (.995, 1.0005)):
+            h = np.tan(np.radians(angle/2))
+            f = 1-v*v*u**3+h*h
+            d = v*h*np.sqrt(u/f)
+            slope = c*(1/u+3*v*v*u*u/f)
+
+            def height(x, y):
+                return d*(1+slope*(x-c))*y*y
+
+            lower = _graph(lambda x, y: (x*x-height(x, y))/2, -.5, .5, -1., 0.)
+            upper = _graph(lambda x, y: (x*x+height(x, y))/2, -.5, .5, 0., 1.)
+            edge, = C.edge_metrics(_shell([lower, upper]), samples=12, size=C.STRIPE_PITCH/v)[0]
+            assert edge["stripeJump"] < 1 and len(edge["points"]) == 12
+            assert 0 < edge["stripeKink"] <= angle + 1e-8
+            assert (edge["stripeKink"] > 1) == (angle > 1)
+
+
+def test_visibility_window_in_distance():
+    # The visible interval of 1 + w² - (x-c)² is c ± w.
+    # Keep its shoulders in distance under reversal and unequal weights.
+    x = np.array([0., .15, .3, .7, .85, 1.])
+    c, w = .46, .08
+    bound = 1 + w*w - (x-c)**2
+    count, inset = C._span_rule(4)
+    for r in (1., 4., .25):
+        t = x/(r*(1-x)+x)
+        speed = r/(1+(r-1)*t)**2
+        peak = c/(r*(1-c)+c)
+        for u, k, v, p in ((t, bound, speed, peak), (1-t[::-1], bound[::-1], speed[::-1], 1-peak)):
+            sites = np.array(list(C._visibility_window_probes(u, k, v, 1., 4, [p, p])))
+            if u is not t:
+                sites = 1-sites
+            z = r*sites/(1+(r-1)*sites)
+            offsets = np.sort(z-c)
+            assert len(z) == 2*(count+1)
+            np.testing.assert_allclose(offsets, -offsets[::-1], atol=1e-12)
+            assert abs(offsets[-1] - w*(1-inset)) < 1e-12
+        t[1] = t[0]
+        assert not list(C._visibility_window_probes(t, bound, speed, 1., 4, [peak]))
+
+
+def test_visibility_window_with_coincident_sites():
+    # A nearly repeated site on the flank must not suppress either
+    # shoulder of a peak between two different sites.
+    t = np.array([0., .1, .2, .4, .6, .8, 1.])
+
+    def probes(x):
+        k = 1.001 - (x-.5)**2
+        return list(C._visibility_peak_probes(x, k, 1., 1., None, np.ones_like(x), 5))
+
+    base = probes(t)
+    assert min(base) < .48 < .52 < max(base)
+    assert set(base) <= set(probes(np.insert(t, 3, np.nextafter(.2, 1.))))
+
+
 def test_visibility_peak_and_strongest_turn_in_same_gap():
     # On z=(x² ± .0295(1+1.5x)y²)/2, visibility peaks at x=0 but
     # the growing transverse jump puts a break farther into the gap.
@@ -5753,6 +5816,8 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_curvature_break_and_the_stripe_kink_formula, test_visible_stripe_turn_between_passing_jump_samples,
          test_stripe_visible_only_between_samples, test_partly_visible_stripe_peak_between_samples,
          test_affine_stripe_peak_with_uneven_edge_speed, test_affine_stripe_probes_stay_inside_the_samples,
+         test_hidden_stripe_turn_off_the_curvature_peak, test_visibility_window_in_distance,
+         test_visibility_window_with_coincident_sites,
          test_visibility_peak_and_strongest_turn_in_same_gap, test_stripe_visibility_peak_on_one_side_of_a_join,
          test_hidden_stripe_probes_follow_mixed_curvature_in_distance,
          test_stripe_turn_across_visibility_transition, test_stripe_peak_between_visibility_crossings,

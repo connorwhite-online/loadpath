@@ -613,6 +613,46 @@ clear. At 12 samples the mean absolute peak error fell from
 0.016328° to 0.016325°, using 24,185 sites instead of 23,861.
 A visibility peak can still be offset from the worst turn.
 
+### Stripe turns away from the curvature peak
+
+When the jump or mixed curvature varies along a join, a stripe can
+turn most sharply just before it disappears. For each gap with a
+predicted visibility peak, estimate distance from the geometric
+mean of endpoint speeds on each neighbouring interval. Interpolate
+the common visibility bound in that distance using `p+1` consecutive
+sites around the gap, rounded up to an even count when available,
+for the larger spline degree `p`. Merge sites coincident to edge precision
+only for the fit.
+
+Use the peak proposal with the largest positive fitted margin.
+On either side, stop at a bracketed cutoff or the gap endpoint.
+Apply the sparse span rule on each side, including the outer
+Chebyshev node near each end. Keep all earlier sites. Only actual
+surface derivatives enter the grade, in the same single recheck.
+
+Against `2a39399a` on the 684 reopened Carrera pairs above, the
+12-sample check caught 564 of 564 breaks, up from 548. Mean absolute
+peak error against the independent 8,192-site check fell from
+0.016325° to 0.014546°. The same 324 joins needed a second pass,
+with 29,369 total sites across the set, up from 24,185. At 36
+samples the count rose from 562 to 564 breaks and from 41,565 to
+45,661 sites. All 120 controls stayed clear at both densities.
+
+This remains a sampled test. For example, on
+`z = (x² ± A(x)y²)/2` with linear `A`, set `u = 1+x²`. Within the
+visible interval, when `|A|/sqrt(u) < v`, the squared tangent of
+half the turn is `A²(1−v²u³)/(v²u−A²)`. The maximum can lie
+between probes even with an accurate cutoff.
+
+For a separate check, take `−c ≤ x ≤ 1−c` with `c` at 0.43, 0.5
+and 0.57. Use `v` of 0.9964 and 0.998 and weight ratios 1, 3 and
+1/3. Choose the value and slope of `A` as in
+`test_hidden_stripe_turn_off_the_curvature_peak` for turns of
+0.995°, 1.001° and 1.005° stationary at `x = ±0.0045` or `±0.0056`.
+On these 216 STEP pairs detection rose from 88 to 136 of 144 at 12
+samples and from 126 to 136 at 36. All eight misses at each
+density were 1.001° turns. The 72 controls stayed clear.
+
 The first interior row also matters. On a clamped side the transverse
 derivative scales with the ratio of the interior and boundary weight
 sums. A fast increase in the interior sum can suppress the measured
