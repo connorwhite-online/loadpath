@@ -3203,6 +3203,61 @@ def test_polynomial_crop_charges_trim_drift_in_spatial_units():
             assert size is None
 
 
+def test_fallback_keeps_a_step_rim_past_the_support_in_the_stripe_scale():
+    import tempfile
+    from OCP.Precision import Precision
+    from loadpath import step
+
+    # A triangular panel extends past the last knot opposite its join
+    # with a parabola. Clipping the tip hides a one-stripe break.
+    height, h = 10000., 2.**-16
+    panel = _graph(lambda x, y: 0., 0., 100., 0., height)
+    panel.sample_uv = np.array([[0., 0.], [1., 0.], [0., 1+h]])
+    face = SU.trim_panel(panel, np.array([[0, 1, 2]]))
+    k = C.STRIPE_PITCH / np.hypot(100., 100. + height*(1+h/2))
+    side = _graph(lambda x, y: k*y**2/2, 0., 100., -100., 0.)
+    shell = _shell([side, face])
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, "tip.step")
+        SU.write_step(shell, path, full_precision=True)
+        reopened = step.read_step(path)
+    tol = Precision.Confusion_s()
+    expected = np.linalg.norm(np.array([100., 100. + height*(1+h), 5000*k]) + 2*tol)
+    for shape in (shell, reopened):
+        report = C.check(shape, target="A+", samples=12, grid=17, detail=True)
+        edge, = report["edges"]
+        assert abs(report["size"] - expected) < tol
+        assert report["size"] == C.part_size(shape)
+        assert abs(edge["G2"] - k) < 1e-12
+        assert abs(edge["stripeJump"] - k*expected/C.STRIPE_PITCH) < 1e-9
+        assert report["class"] == "none" and report["counts"]["fail"]["kink"] == 1
+
+
+def test_fallback_keeps_an_edge_peak_between_vertices_beside_a_resolved_trim():
+    from OCP.BRep import BRep_Builder
+    from OCP.Precision import Precision
+    from OCP.TopoDS import TopoDS_Compound
+
+    # On the slanted top edge Y = height*(1 + h*(1-u) + u*(1-u)/32).
+    # The 3D curve reaches its maximum at u = .5 - 16h.
+    height, h = 10000., 2.**-16
+    u, v = np.mgrid[0:1:4j, 0:1:4j]
+    y = height * (v + np.array([0., 1., 1., 0.])[:, None]/96)
+    panel = SU.Surface(np.stack((48*u, y, 24*(v-u)), -1))
+    panel.sample_uv = np.array([[0., 0.], [1., 0.], [1., 1.], [0., 1+h]])
+    face = SU.trim_panel(panel, np.array([[0, 1, 2], [0, 2, 3]]))
+    builder, group = BRep_Builder(), TopoDS_Compound()
+    builder.MakeCompound(group)
+    builder.Add(group, _oblique_quintic(lambda x, y: x+y, 0.))
+    builder.Add(group, face)
+    tol = Precision.Confusion_s()
+    r = .5 - 16*h
+    peak = height * (1 + h*(1-r) + r*(1-r)/32)
+    expected = np.linalg.norm(np.array([48., peak, 24*(2+h)]) + 2*tol)
+    for shape in (face, group):
+        assert abs(C.part_size(shape) - expected) < tol
+
+
 def test_polynomial_overhang_keeps_a_short_span_in_the_stripe_scale():
     import tempfile
     from OCP.Precision import Precision
@@ -6120,6 +6175,8 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_short_knot_spans_set_the_stripe_scale_at_a_distant_join,
          test_polynomial_crop_sets_the_stripe_scale_from_the_retained_peak,
          test_polynomial_crop_charges_trim_drift_in_spatial_units,
+         test_fallback_keeps_a_step_rim_past_the_support_in_the_stripe_scale,
+         test_fallback_keeps_an_edge_peak_between_vertices_beside_a_resolved_trim,
          test_polynomial_overhang_keeps_a_short_span_in_the_stripe_scale,
          test_polynomial_overhang_checks_spatial_drift_even_at_full_uv_bounds,
          test_polynomial_overhang_accounts_for_growth_beyond_a_short_end_span,

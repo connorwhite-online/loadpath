@@ -4001,6 +4001,43 @@ def _include_crops(crops, reference, best, tol, box):
     return best
 
 
+def _fallback_box(shape):
+    """Keep the reach of 3D spline trims when OCCT clips the face to its knots."""
+    from OCP.BRep import BRep_Tool
+    from OCP.BRepBndLib import BRepBndLib
+    from OCP.Bnd import Bnd_Box
+    from OCP.Geom import Geom_BSplineSurface
+    from OCP.Precision import Precision
+    from OCP.TopAbs import TopAbs_FACE, TopAbs_WIRE
+    from OCP.TopExp import TopExp_Explorer
+    from OCP.TopoDS import TopoDS
+    from .booleans import box
+
+    lo, hi = box(shape)
+    # STEP can refit the pcurve back to the support while retaining the
+    # longer 3D edge. Bound whole wires independently, since even an
+    # extremum between two vertices can change stripe visibility.
+    rim = Bnd_Box()
+    faces = TopExp_Explorer(shape, TopAbs_FACE)
+    while faces.More():
+        face = TopoDS.Face(faces.Current())
+        if isinstance(BRep_Tool.Surface_s(face), Geom_BSplineSurface):
+            wires = TopExp_Explorer(face, TopAbs_WIRE)
+            while wires.More():
+                BRepBndLib.AddOptimal_s(wires.Current(), rim, False, False)
+                wires.Next()
+        faces.Next()
+    if rim.IsVoid() or rim.IsOpen():
+        return lo, hi
+    low = np.minimum(lo, rim.CornerMin().Coord())
+    high = np.maximum(hi, rim.CornerMax().Coord())
+    # Preserve the face estimate across roundoff. The norm of the
+    # added widths bounds the change in diagonal, even in a shell.
+    if np.linalg.norm((lo-low) + (high-hi)) <= Precision.Confusion_s():
+        return lo, hi
+    return low, high
+
+
 def _panel_size(shape, panels=(), *, crop_box=None):
     """Bound spline panels and their neighbours, or defer to OCCT."""
     from OCP.Precision import Precision
@@ -4089,7 +4126,6 @@ def _panel_size(shape, panels=(), *, crop_box=None):
     # Keep resolved cuts and short-span peaks when a neighbour uses
     # the kernel box. Its bounds already include the confusion.
     if other:
-        from .booleans import box
         # Let box prune neighbours whose pole hulls cannot set a bound.
         group = other[0]
         if len(other) > 1:
@@ -4099,7 +4135,7 @@ def _panel_size(shape, panels=(), *, crop_box=None):
             builder.MakeCompound(group)
             for f in other:
                 builder.Add(group, f)
-        lo, hi = box(group)
+        lo, hi = _fallback_box(group)
         best = np.maximum(best, np.concatenate((reference-lo, hi-reference)) - tol)
     if crops:
         best = _include_crops(crops, reference, best, tol, crop_box)
@@ -4121,7 +4157,7 @@ def part_size(shape):
         return size
     # The pole hull of trimmed splines, or a triangulation cached by
     # rendering, should not set stripe visibility. Use the kernel box.
-    lo, hi = box(shape)
+    lo, hi = _fallback_box(shape)
     return float(np.linalg.norm(hi - lo))
 
 
