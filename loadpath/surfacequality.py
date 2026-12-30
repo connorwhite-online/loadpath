@@ -117,6 +117,8 @@ catch a phantom ridge or a lump before anyone looks:
   arrays at the angle branch cut and on the six Carrera panels.
   Checked single-frame stripe lookup against direct RGB shading at
   gray transitions and on the same six reopened STEP windows.
+  Compared span-based RGB sweeps against masked images on the Carrera
+  mesh, six reopened STEP windows and silhouettes with holes.
   Compared top-view scan rays with general camera reflections on a rational
   saddle, grazing normals and the six reopened Carrera windows. Checked
   grid and rotated scan samples against high-resolution pixel averages
@@ -2878,10 +2880,86 @@ def _stripe_totals(values, k, dtype):
     return sums
 
 
+@lru_cache(maxsize=1)
+def _stripe_span_kernel():
+    from .raster import njit
+
+    @njit(cache=True)
+    def fill(gray, ends, visible, color, rgb):
+        r, g, b = color
+        lo = n = 0
+        for hi in ends:
+            # Flat slices give the compiler contiguous triples with no
+            # mask branch or coordinate calculation inside either loop.
+            pixels = rgb[3*lo:3*hi]
+            size = hi - lo
+            if visible:
+                values = gray[n:]
+                for i in range(size):
+                    v = values[i]
+                    pixels[3*i] = v
+                    pixels[3*i+1] = v
+                    pixels[3*i+2] = v
+                n += size
+            else:
+                for i in range(size):
+                    pixels[3*i] = r
+                    pixels[3*i+1] = g
+                    pixels[3*i+2] = b
+            visible = not visible
+            lo = hi
+
+    return fill if hasattr(fill, "py_func") else None
+
+
+def _stripe_spans(mask, background):
+    """Cache alternating background and visible runs in packed ray order."""
+    if not mask.size or mask.dtype != np.bool_ or np.shape(background) != (3,):
+        return None
+    fill = _stripe_span_kernel()
+    if fill is None:
+        return None
+    flat = mask.ravel()
+    changes = np.empty(flat.size, bool)
+    np.not_equal(flat[1:], flat[:-1], out=changes[:-1])
+    changes[-1] = True
+    # Even a finely perforated mesh should cost no more to keep than
+    # the original mask. Check before allocating an index per span.
+    if np.count_nonzero(changes) * np.dtype(np.intp).itemsize >= mask.nbytes:
+        return None
+    ends = np.flatnonzero(changes)
+    ends += 1
+    visible = flat[0]
+    size = np.count_nonzero(flat)
+    shape = mask.shape + (3,)
+    color = np.clip(np.asarray(background, float), 0, 255).astype(np.uint8)
+    # A new view may only render one still. Defer cold compilation until
+    # the second frame and release the original mask after the first.
+    first = None if fill.signatures else mask
+
+    def render(gray):
+        nonlocal first
+        if gray.shape != (size,):
+            raise ValueError("expected one stripe value per visible sample")
+        initial = first
+        if initial is not None:
+            first = None
+            return _stripe_rgb(gray, initial, color)
+        image = np.empty(shape, np.uint8)
+        fill(gray, ends, visible, color, image.ravel())
+        return image
+
+    return render
+
+
 def _stripe_renderer(mask, background, supersample, *, sweep=False):
     """Resolve shaded samples, preserving distinct normals across creases."""
     k = int(supersample)
     if k == 1:
+        if sweep:
+            spans = _stripe_spans(mask, background)
+            if spans is not None:
+                return spans
         return lambda gray: _stripe_rgb(gray, mask, background)
 
     h, w = mask.shape[0] // k, mask.shape[1] // k

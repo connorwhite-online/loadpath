@@ -1481,6 +1481,52 @@ def test_zebra_rgb_preserves_quantization_and_mask_order():
     assert np.all(empty == [0, 127, 255])
 
 
+def test_zebra_sweep_reuses_rgb_spans_across_rows_and_holes():
+    from unittest.mock import patch
+
+    # Run boundaries can straddle row ends. Cover both starting colours,
+    # a strided mask, and empty and fully visible images.
+    mask = np.zeros((6, 19), bool)
+    mask[1:5] = True
+    mask[2, 9] = False
+    bg = (-1., 73.5, 300.)
+    for visible in (mask[:, ::-1], ~mask, np.ones_like(mask), np.zeros_like(mask)):
+        gray = np.arange(visible.sum(), dtype=np.uint8)
+        render = Q._stripe_renderer(visible, bg, 1, sweep=True)
+        for values in (gray, gray[::-1], gray):
+            expected = np.empty((*mask.shape, 3), np.uint8)
+            expected[:] = (0, 73, 255)
+            expected[visible] = values[:, None]
+            image = render(values)
+            np.testing.assert_array_equal(image, expected)
+            assert image.flags.c_contiguous
+            image.fill(0)
+
+    # A checkerboard costs more as run ends than as a mask. Keep the
+    # NumPy path here, as for one-off stills and per-pixel backgrounds.
+    check = np.indices(mask.shape).sum(axis=0) % 2 == 0
+    with patch.object(Q, "_stripe_rgb", wraps=Q._stripe_rgb) as direct:
+        for visible, color, sweep in [(check, bg, True), (mask, bg, False), (mask, expected, True)]:
+            render = Q._stripe_renderer(visible, color, 1, sweep=sweep)
+            render(np.zeros(visible.sum(), np.uint8))
+            render(np.ones(visible.sum(), np.uint8))
+        assert direct.call_count == 6
+
+    # One still from a fresh view must not compile the sweep kernel.
+    with patch.object(Q, "_stripe_span_kernel") as kernel:
+        fill = kernel.return_value
+        fill.signatures = []
+        render = Q._stripe_renderer(mask, bg, 1, sweep=True)
+        gray = np.zeros(mask.sum(), np.uint8)
+        render(gray)
+        fill.assert_not_called()
+        with np.testing.assert_raises_regex(ValueError, "visible sample"):
+            render(gray[:-1])
+        render(gray)
+        fill.assert_called_once()
+        assert fill.call_args.args[1].nbytes < mask.nbytes
+
+
 def test_zebra_stripe_table_matches_direct_shading_and_guards_every_transition():
     from unittest.mock import patch
 
