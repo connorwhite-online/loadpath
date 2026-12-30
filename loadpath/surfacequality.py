@@ -68,6 +68,8 @@ catch a phantom ridge or a lump before anyone looks:
   `ZebraScan` keeps one light fixed while changing stripe density
   and phase. Checked cached angles against fresh scans of those six
   faces and a rational saddle, including interleaved sweeps.
+  Compared snapshots from `ZebraGrid` with direct scans on the same
+  faces, including tilted views and cropped, rotated sampling.
   Checked shared indices against direct shading of interleaved sweeps
   and stills on a rational saddle and the reopened Carrera windows.
   Compared repeated stills with fresh scans at arbitrary phases on
@@ -1448,6 +1450,8 @@ class ZebraGrid:
     up. There is no visibility test or foreshortening. For a projected
     view of overlapping patches, use zebra_surfaces. For a fixed batch
     of views without retaining the normals, use zebra_scan_views.
+    Once a view and strip angle are chosen, use ZebraScan.from_grid
+    to vary stripe density and phase without projecting the normals again.
     """
 
     def __init__(self, surface, width, height, *, supersample=1, sample_pattern="grid", crop=None):
@@ -1499,9 +1503,25 @@ class ZebraScan:
 
     def __init__(self, surface, width, height, angle, *, supersample=1, sample_pattern="grid",
                  crop=None, interpolate_rays=False, camera=None):
-        lights, blocks, self._shape, self._area = _scan_setup(
+        lights, blocks, shape, area = _scan_setup(
             surface, width, height, [angle], 1, supersample, sample_pattern, crop, interpolate_rays, camera)
-        light = next(lights)
+        self._set_scan(blocks, next(lights), shape, area)
+
+    @classmethod
+    def from_grid(cls, grid, angle, *, camera=None):
+        """Project an existing ZebraGrid once for repeated stills and sweeps.
+
+        Use the grid's crop and subpixel samples. As in ZebraGrid.images,
+        angle is in degrees from camera right toward up. The default is a
+        top view. The snapshot stores its angles independently of the grid.
+        """
+        light = next(_scan_lights([angle], 1))
+        scan = cls.__new__(cls)
+        scan._set_scan(grid._rays(camera), light, grid._shape, grid._area)
+        return scan
+
+    def _set_scan(self, blocks, light, shape, area):
+        self._shape, self._area = shape, area
         # Keep signed angles before scaling or wrapping. A fractional
         # stripe count can distinguish opposite sides of the atan2 cut.
         self._angles = [(cols, _stripe_angles(rays, light)) for cols, rays in blocks]

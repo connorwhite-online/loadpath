@@ -8201,6 +8201,24 @@ fine = scan.image(stripes=360, phase=0.25)
 frames = scan.sweep(36, stripes=360)
 ```
 
+If you already have a `ZebraGrid`, select a view and light on that grid
+to reuse its normals. The snapshot inherits the crop and subpixel
+pattern. It projects the normals once and keeps only the resulting
+angles, so you can release the grid or use it for another view.
+
+```python
+scan = surfacequality.ZebraScan.from_grid(grid, 35, camera=camera)
+broad = scan.image(stripes=90)
+fine = scan.image(stripes=360, phase=0.25)
+```
+
+On the six reopened Carrera panels with the 320 × 160 rotated grid
+and tilted camera above, snapshot setup took 12.5 ms from existing
+grids and 53.6 ms from the surfaces. Building grids first brought
+the total to 53.4 ms, so use the surface constructor for a single
+view from scratch. Times sum the per-panel medians of 12 interleaved
+trials on one logical CPU.
+
 The light angle is in degrees and the phase is in radians. Each still
 and frame is an independent grayscale image. The snapshot keeps one
 float64 angle per subpixel, about 1 MiB for this crop. Rebuild it after
