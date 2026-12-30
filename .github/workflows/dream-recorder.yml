@@ -11,6 +11,9 @@ on:
       every:
         description: "Seconds between py-spy stack dumps"
         default: "180"
+      probe:
+        description: "1 = also read each search part at coarser verify settings and log it (measurement only)"
+        default: "0"
       limit_gb:
         description: "Kill the run above this resident size (GB), after dumping its stack"
         default: "9"
@@ -50,6 +53,7 @@ jobs:
           BRIEF: ${{ inputs.brief }}
           LIMIT_GB: ${{ inputs.limit_gb }}
           LOADPATH_DIAG: "1"
+          LOADPATH_COARSE_PROBE: ${{ inputs.probe }}
           MINUTES: ${{ inputs.minutes }}
           EVERY: ${{ inputs.every }}
         run: |
