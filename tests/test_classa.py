@@ -2033,6 +2033,47 @@ def test_stripe_visible_only_between_samples():
         assert abs(edge["stripeKink"] - angle) < 1e-8
 
 
+def test_partly_visible_stripe_peak_between_samples():
+    # Same diagonal operators as above, shifted so some regular sites
+    # see a turn. It vanishes at the visibility boundary, but TT is
+    # smooth through it and peaks at x=0. Reweighting changes only u.
+    for c, v, ratio, samples in ((.3, .99975, 1., 12), (.45, .998, 3., 12),
+                                  (.45, .998, 1., 36)):
+        for angle in (.999, 1.001):
+            h = np.tan(np.radians(angle/2))
+            d = v*h / np.sqrt(1-v*v + h*h)
+            lower = _graph(lambda x, y: (x*x - d*y*y)/2, -c, 1-c, -1., 0.)
+            upper = _graph(lambda x, y: (x*x + d*y*y)/2, -c, 1-c, 0., 1.)
+            pair = [lower, upper]
+            if ratio != 1:
+                weights = np.broadcast_to(ratio**np.arange(4)[:, None], (4, 4))
+                pair = [SU.Surface(s.poles, weights=weights) for s in pair]
+            edge, = C.edge_metrics(_shell(pair), samples=samples, size=C.STRIPE_PITCH/v)[0]
+            assert edge["stripeJump"] < 1 and len(edge["points"]) == samples
+            assert (edge["stripeKink"] > 1) == (angle > 1)
+            assert 0 < edge["stripeKink"] <= angle + 1e-8
+
+
+def test_visibility_peak_and_strongest_turn_in_same_gap():
+    # On z=(x² ± .0295(1+1.5x)y²)/2, visibility peaks at x=0 but
+    # the growing transverse jump puts a break farther into the gap.
+    v = .96
+
+    def section(x):
+        f = np.sqrt(1+x*x)
+        k, d = 1/f**3, .0295*(1+1.5*x)/f
+        slope = d * np.sqrt(np.maximum(0., 1-(v/k)**2)/(v*v-d*d))
+        return k, d, 2*np.degrees(np.arctan(slope))
+
+    x = .09*np.arange(-3, 4) - .01
+    k, d, turns = section(x)
+    assert turns.max() < 1 and section(0.)[2] < 1 < section(.035)[2]
+    pair = [np.column_stack((k, x*0, sign*d)) for sign in (-1, 1)]
+    probes = C._visibility_probes(x, 2*d/v, pair, np.sqrt(1+x*x), v,
+                                   degree=3, turns=turns, span=.72)
+    assert section(np.array(list(probes)))[2].max() > 1
+
+
 def test_stripe_visibility_peak_on_one_side_of_a_join():
     # Near x=0 only the lower face hides the stripe. Its transverse curvature
     # peaks at x=0, off the regular grid and off the gap midpoint.
@@ -5656,7 +5697,8 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_pcurve_overlap_only_cuts_at_interior_ends,
          test_nonlinear_pcurve_crosses_short_spans_after_step,
          test_curvature_break_and_the_stripe_kink_formula, test_visible_stripe_turn_between_passing_jump_samples,
-         test_stripe_visible_only_between_samples, test_stripe_visibility_peak_on_one_side_of_a_join,
+         test_stripe_visible_only_between_samples, test_partly_visible_stripe_peak_between_samples,
+         test_visibility_peak_and_strongest_turn_in_same_gap, test_stripe_visibility_peak_on_one_side_of_a_join,
          test_hidden_stripe_probes_follow_mixed_curvature_in_distance,
          test_stripe_turn_across_visibility_transition, test_stripe_peak_between_visibility_crossings,
          test_visibility_probes_follow_rational_edge_speed, test_visibility_refinement_straddles_a_sampled_peak,

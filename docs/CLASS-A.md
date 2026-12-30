@@ -539,6 +539,38 @@ each edited pair's own diagonal gave the same decisions. The 700
 earlier Carrera cases retained every probe and result. A join with
 an already visible but underestimated turn can still miss the limit.
 
+### Stripes visible at only some samples
+
+The measured turn can drop to zero at a visibility cutoff while
+the principal curvatures stay smooth. On joins already selected
+for a visibility crossing recheck, fit the bound if some samples
+exceed the cutoff and others do not. Measure the predicted peak
+in that same recheck. The strongest turn can be offset from the
+peak, so also apply the sparse span rule to the
+gap containing it. Keep the transverse jump screen and all prior
+sites, including any cuts already inside that gap.
+
+For a repeatable check against `614b5364`, use the same spans and
+weights as above. Set `k/v = 1 + m − (u−c)²` with `m` at 0.001 or
+0.006 and `c` at 0.4 or 0.6. At `c`, take a limiting light `γ`
+with transverse component `w` and unit vector `(x,y) = Wγ/v`.
+Adding `j v` to the transverse curvature gives
+`tan θ = |x j w| / (1 + y j w)`. For each target of 0.97°, 1.001°
+or 1.05°, take the smallest positive `j < 0.95` with `y w > 0`.
+Of 192 designs, 30 on the roof and 36 on the hood admit such a
+jump. Export each in three parameterizations. The peak can occur
+away from `c`.
+
+Independent STEP derivatives at 8,192 other positions per pair
+found 147 breaks and 51 controls. With the unedited trim diagonal,
+detection at 12 samples rose from 143 to 147 with all controls
+clear. The four additional detections cover three roof edits.
+Final sites rose from 6,116 to 6,501 with the same 69 joins
+rechecked. With each edited pair's own diagonal, detection rose
+from 145 to 147. Both versions caught all 147 at 36 samples.
+Strong reparameterization or jumps too small to trigger a
+crossing recheck can still hide a peak.
+
 The first interior row also matters. On a clamped side the transverse
 derivative scales with the ratio of the interior and boundary weight
 sums. A fast increase in the interior sum can suppress the measured
