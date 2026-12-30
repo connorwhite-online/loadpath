@@ -320,6 +320,8 @@ Trimmed combs and curvature rates are checked on a notched patch and
 the reopened disjoint Carrera faces.
 Batching open stretches between trim gaps is checked against individual
 walks on split ripples, flat rests and the disjoint Carrera panels.
+Sharing a mesh projection across directions is checked against independent
+curvature and offset calls on notched patches and reopened Carrera cells.
 Full rectangular comb reports are checked against individual walks on
 analytic graphs and the reopened joined Carrera windows.
 Open-grid screening counts are checked against full section walks at
@@ -5585,6 +5587,10 @@ def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None, form=None,
     g = grid
     if not isinstance(g, (int, np.integer)) or g < 3:
         raise ValueError("comb grid needs at least three points per axis")
+    # The built-in mesh sees identical points in both directions. Keep
+    # the field local to this face. Mixed and custom callbacks can have
+    # side effects and still get every original call in order.
+    mesh = form if reference is None else reference if form is None else None
     for fi, face in enumerate(faces):
         panel = face if isinstance(face, _CombFace) else _CombFace(face)
         f, e = panel.face, panel.evaluator
@@ -5654,6 +5660,7 @@ def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None, form=None,
         rep = (-EXTREMA_OPEN, 0, False, None, 0)       # the iso-curve furthest over its limit: (excess, extrema, closed, turn, added)
         simple = False                                 # an iso-curve over the flat limit (`reference` mode)
         worst_ripple, ref_rep = (0.0, 0.0, 0.0), 0     # (turn rad, amplitude mm, wavelength mm); reference extrema of the reported curve
+        field = offsets = None
         for tag, a, width in (("u", (1, 0), v1 - v0), ("v", (0, 1), u1 - u0)):
             Sa = D[a] if D is not None else None
             ax = 0 if tag == "u" else 1
@@ -5724,6 +5731,8 @@ def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None, form=None,
                     wpt = int(dk.argmax() if combs is not None else np.nanargmax(dk))
                 energy = (dk ** 2).sum() / kept if combs is not None else np.nanmean(dk ** 2)
                 cv = max(cv, size ** 4 * float(energy))
+            # All walks and ripple tests read the same directional lengths.
+            # Rebuilding this grid for each row would cost cubic work.
             seg = SP * h
             # A complete open row is one uninterrupted stretch. Use the
             # same first winning turn and inflection counts as for trims.
@@ -5738,32 +5747,37 @@ def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None, form=None,
                         rep = (count - EXTREMA_OPEN, count, False, marker, count)
                     continue
             sections_ = _comb_sections(K, seg, closed, eps, checks_only)
+            if field is None and type(mesh) is MeshForm and "offset" not in vars(mesh):
+                field, offsets = mesh._sample(D[0, 0], reference is not None)
             added_ = None
             if form is not None:
                 # the turns of the face's comb less the form's: what the face adds to the form (the form's
                 # normals may face the other way: its sign is matched row by row)
                 tu = Sa / np.maximum(sp, 1e-300)[:, None]
-                KF = np.moveaxis(np.asarray(form(D[0, 0], tu), float).reshape(g, g), ax, -1)
+                values = field(tu) if field is not None else form(D[0, 0], tu)
+                KF = np.moveaxis(np.asarray(values, float).reshape(g, g), ax, -1)
                 sgn = np.where(np.nansum(K * KF, axis=1) >= 0, 1.0, -1.0)[:, None]
-                added_ = _comb_sections(K - sgn * KF, SP * h, closed, eps, True)
+                added_ = _comb_sections(K - sgn * KF, seg, closed, eps, True)
             ref_, ripple_ = None, None
             if reference is not None:
                 tu = Sa / np.maximum(sp, 1e-300)[:, None]
-                KR = np.moveaxis(np.asarray(reference(D[0, 0], tu), float).reshape(g, g), ax, -1)
+                values = field(tu) if field is not None else reference(D[0, 0], tu)
+                KR = np.moveaxis(np.asarray(values, float).reshape(g, g), ax, -1)
                 KR = np.where(np.isnan(K), np.nan, KR)
                 KR = np.where(np.nansum(K * KR, axis=1) >= 0, 1.0, -1.0)[:, None] * KR
-                ref_ = _comb_sections(KR, SP * h, closed, eps, True)
+                ref_ = _comb_sections(KR, seg, closed, eps, True)
                 floor = float(getattr(reference, "noise", 0.0))
                 shortest = 2.0 * float(getattr(reference, "resolution", 0.0))
                 if hasattr(reference, "offset"):
                     # what the face adds, read as its distance off the reference: a point comb aliases a
                     # crisp edge narrower than the samples, which twice integrated reads as metres
-                    off = np.asarray(reference.offset(D[0, 0]), float).reshape(g, g)
+                    values = offsets if offsets is not None else reference.offset(D[0, 0])
+                    off = np.asarray(values, float).reshape(g, g)
                     off = np.where(np.isnan(K), np.nan, np.moveaxis(off, ax, -1))
-                    ripple_ = [_ripple(None, (SP * h)[r], floor, offset=off[r], shortest=shortest)
+                    ripple_ = [_ripple(None, seg[r], floor, offset=off[r], shortest=shortest)
                                for r in range(len(K))]
                 else:
-                    ripple_ = [_ripple(K[r] - KR[r], (SP * h)[r], floor, shortest=shortest) for r in range(len(K))]
+                    ripple_ = [_ripple(K[r] - KR[r], seg[r], floor, shortest=shortest) for r in range(len(K))]
             for r, loop, turns, inflections in sections_:
                 sections[tag] += 1
                 infl_max = max(infl_max, inflections)
@@ -5789,6 +5803,7 @@ def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None, form=None,
                     rep = (count - lim, count, bool(loop), marker, added)
                     if ref_ is not None:
                         ref_rep = ref_count
+        del field, offsets
         excess, ext, loop, wig_at, added = rep
         if checks_only:
             out.append({"singular": any(masked.values()), "combSections": sections, "wiggle": bool(excess > 0),
@@ -6585,7 +6600,7 @@ class MeshForm:
     mesh with exact normals (a subdivision limit mesh with its limit
     normals) gives its surface's curvature to the facet's size; the
     operators are averaged to the vertices by area and read linearly over
-    the triangle (nearest centroid) a point projects into. Checked
+    the triangle selected by `_nearest`. Checked
     on a sphere (1/R every way) and a cylinder (cos^2 of the angle to the
     section, over R): tests/test_classa.py."""
 
@@ -6637,8 +6652,17 @@ class MeshForm:
         """Normal curvature along the unit `tangents` at `points` (1/mm;
         a sphere with outward normals reads +1/R)."""
         X = np.asarray(points, float).reshape(-1, 3)
-        T = np.asarray(tangents, float).reshape(-1, 3)
-        t = self._nearest(X)[1]
+        return self._field(X, self._nearest(X)[1])(tangents)
+
+    def _sample(self, points, need_offset):
+        """Resolve one face grid for both families of combs."""
+        X = np.asarray(points, float).reshape(-1, 3)
+        closest, t = self._nearest(X)
+        offsets = self._offset(X, closest, t) if need_offset else None
+        return self._field(X, t), offsets
+
+    def _field(self, X, t):
+        """Interpolate once per site. Only the tangent projection depends on direction."""
         p0, p1, p2 = (self.V[self.F[t, k]] for k in range(3))
         # barycentric weights of the point's projection on its triangle, clipped to it
         v0, v1, v2 = p1 - p0, p2 - p0, X - p0
@@ -6651,15 +6675,21 @@ class MeshForm:
         S = np.einsum("tk,tkij->tij", wb, self.S[self.F[t]])
         n = np.einsum("tk,tkj->tj", wb, self.N[self.F[t]])
         n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-300)
-        Tt = T - np.einsum("ij,ij->i", T, n)[:, None] * n
-        return np.einsum("ti,tij,tj->t", Tt, S, Tt) / np.maximum((Tt * Tt).sum(1), 1e-300)
+
+        def along(tangents):
+            T = np.asarray(tangents, float).reshape(-1, 3)
+            Tt = T - np.einsum("ij,ij->i", T, n)[:, None] * n
+            return np.einsum("ti,tij,tj->t", Tt, S, Tt) / np.maximum((Tt * Tt).sum(1), 1e-300)
+
+        return along
 
     def offset(self, points):
         """Signed distance (mm, along the mesh normals) from the mesh to
-        `points`: off the plane of the triangle with the nearest centroid,
-        which on a mesh finer than the shapes read is the distance itself."""
+        `points`, measured off the plane of the triangle selected by `_nearest`."""
         X = np.asarray(points, float).reshape(-1, 3)
-        C, t = self._nearest(X)
+        return self._offset(X, *self._nearest(X))
+
+    def _offset(self, X, C, t):
         p0, p1, p2 = (self.V[self.F[t, k]] for k in range(3))
         fn = np.cross(p1 - p0, p2 - p0)
         n = self.N[self.F[t]].sum(1)

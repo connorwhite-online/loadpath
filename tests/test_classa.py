@@ -5829,6 +5829,60 @@ def test_trimmed_comb_callbacks_keep_the_full_tangent_grid():
             assert actual[key] == baseline[key]
 
 
+def test_mesh_comb_samples_once_per_face_grid():
+    from unittest.mock import patch
+
+    # A subclass follows the ordinary callback path, looking up the
+    # triangles independently for each direction and each offset.
+    class Separate(C.MeshForm):
+        pass
+
+    data = _graph_mesh(lambda x: .02*np.sin(4*np.pi*x), n=41)
+    mesh, separate = C.MeshForm(*data), Separate(*data)
+    face = _notched_face(_graph(lambda x, y: .02*x**3 - .01*x*y, 0, 1, 0, 1).geom)
+    for name, reads in (("form", 2), ("reference", 4)):
+        for grid, size in ((17, 2.), (23, None)):
+            with patch.object(separate, "_nearest", wraps=separate._nearest) as lookup:
+                expected = C._comb_metrics(face, grid, [face], size=size, **{name: separate})
+                assert lookup.call_count == reads
+            with patch.object(mesh, "_nearest", wraps=mesh._nearest) as lookup:
+                actual = C._comb_metrics(face, grid, [face], size=size, **{name: mesh})
+                assert lookup.call_count == 1
+                assert lookup.call_args.args[0].shape == (grid**2, 3)
+            assert actual == expected
+
+    # A caller can supply its own offset even on a stock mesh.
+    with patch.object(mesh, "offset", wraps=mesh.offset) as offset:
+        C.face_metrics(face, grid=17, size=2., reference=mesh)
+        assert offset.call_count == 2
+
+
+def test_ripple_reuses_the_directional_section_lengths():
+    from unittest.mock import patch
+
+    face = _notched_face(_graph(lambda x, y: .2*x**3 - .1*x*y**2, 0, 1, 0, 1).geom)
+
+    def flat(points, tangents):
+        return np.zeros(len(points))
+
+    for direct in (False, True):
+        if direct:
+            flat.offset = lambda points: points[:, 2]
+        with patch.object(C, "_comb_sections", wraps=C._comb_sections) as walks, \
+                patch.object(C, "_ripple", wraps=C._ripple) as ripples:
+            C.face_metrics(face, grid=17, size=2., form=flat, reference=flat)
+        assert walks.call_count == 6 and ripples.call_count == 34
+        for axis in (0, 1):
+            lengths = walks.call_args_list[3*axis].args[1]
+            assert np.ptp(lengths) > 0
+            for walk in walks.call_args_list[3*axis+1:3*axis+3]:
+                assert walk.args[1] is lengths
+            for r, call in enumerate(ripples.call_args_list[17*axis:17*(axis+1)]):
+                assert ("offset" in call.kwargs) == direct
+                assert np.shares_memory(call.args[1], lengths)
+                np.testing.assert_array_equal(call.args[1], lengths[r])
+
+
 def test_trimmed_comb_checks_speeds_across_empty_strips():
     from unittest.mock import patch
 
@@ -6355,7 +6409,8 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_imported_spline_grid_uses_whole_trim_hulls, test_spline_grid_defers_a_wire_with_a_uv_gap,
          test_isolated_hits_on_a_diagonal_trim_are_not_a_comb,
          test_trimmed_rate_peak_and_energy_exclude_the_leading_corner,
-         test_trimmed_comb_callbacks_keep_the_full_tangent_grid, test_trimmed_comb_checks_speeds_across_empty_strips,
+         test_trimmed_comb_callbacks_keep_the_full_tangent_grid, test_mesh_comb_samples_once_per_face_grid,
+         test_ripple_reuses_the_directional_section_lengths, test_trimmed_comb_checks_speeds_across_empty_strips,
          test_trimmed_comb_skips_only_exterior_samples, test_trimmed_comb_fast_path_matches_directional_checks,
          test_notch_discards_curvature_and_rate_outside_the_face, test_notch_preserves_the_knot_limit_along_the_cut,
          test_notch_extension_cannot_hide_a_curvature_turn,

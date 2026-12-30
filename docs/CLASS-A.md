@@ -6769,6 +6769,50 @@ rational windows took 385 → 225 ms. On a single 12 mm radius rational
 sphere octant at 211, the extra checks before the pole fallback
 raised median time from 47.8 to 50.0 ms (5.2% paired increase).
 
+### Comparing curvature to a mesh
+
+A single built-in `MeshForm` sees the same positions along both
+families of curves. Resolve the triangles once per face grid and
+interpolate their normals and curvature tensors once. Project each
+unit tangent separately. For a reference, read the signed offsets
+from the same triangles. Subclasses, custom offsets and mixed callbacks
+keep separate calls. All paths can read each section's arclength
+steps from one grid per direction, avoiding a grid product per row.
+
+Against `8e777fc5`, reopen the four passing Carrera `--joined --polish`
+windows in [RESURFACE.md](RESURFACE.md). For each window, extend each
+side by 0.25 mm and take the first hits from +Y on 128 × 128 evenly
+spaced sites including both ends. Split each cell along the diagonal
+of increasing X and Z, wind towards +Y and construct `MeshForm(V, F)`.
+These auxiliary meshes use separate sites and never enter the fit.
+
+Time `classa.face_metrics(shape, grid=n, size=size, reference=mesh)`
+or pass `form=mesh` instead. Supply the shell size and warm the index
+before timing. These are median wall times over 16 alternating warm
+pairs on one logical CPU with a single BLAS thread. Peak allocations
+use a separate `tracemalloc` run and exclude untracked native memory.
+
+| Comparison | Faces | n | Before → after, ms | Peak MiB |
+|---|---:|---:|---:|---:|
+| Reference | 16 | 12 | 168.3 → 142.3 | 0.17 → 0.17 |
+| Form | 16 | 72 | 437.1 → 275.3 | 3.39 → 3.62 |
+| Reference | 16 | 72 | 1082.2 → 790.1 | 3.44 → 3.72 |
+| Reference, first hood face | 1 | 211 | 298.4 → 171.1 | 28.97 → 28.59 |
+
+At n = 72, reference checks saved 28.1% in paired wall time
+(95% interval 24.0–35.2%, resampling adjacent opposite-order pairs).
+The field stays live through the second direction. This can raise
+peak memory. The ordinary joined fit does not use this comparison.
+
+All 384 face reports matched exactly across the original and rational
+charts described above at grids 12, 36, 72 and 101, including a third
+case passing just `mesh.__call__` for curvature-only integration.
+The unsmoothed reference with no noise allowance still flags ripple
+on all 16 faces at 101. The standard A+ grade uses no such reference.
+Against a smooth mesh of the original roof cell, both versions passed
+a 10 µm, five-cycle sine perturbation and flagged 100 µm after STEP
+readback at grids 72, 101 and 143.
+
 ### Evaluating dense spline rows for curvature checks
 
 On a tensor grid or a small batch of paired sites, find the knot
