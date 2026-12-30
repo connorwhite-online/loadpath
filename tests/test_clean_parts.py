@@ -261,3 +261,15 @@ def test_a_thin_wall_cell_is_not_lost_material():
     assert mesh_fidelity(d, d.walls.astype(float), far) is None            # only wall cells: nothing to lose
     xp = np.ones(d.n_elem)
     assert mesh_fidelity(d, xp, far)["lostSolidCells"] == 1.0              # the rest is still counted
+
+
+def test_a_grid_too_coarse_for_the_minimum_member_is_called_a_draft():
+    """2026-12-30: the robot upper arm at 2.78 mm cells with minMember 3 mm beaded and tore its ring lip; the
+    warning now says DRAFT, the cell size that resolves the member and the rough extra time."""
+    raw = copy.deepcopy(BAR)
+    raw["minMember"] = 3.0
+    study = study_from_dict(raw)
+    warn = [w for w in build_domain(study, pitch=2.8).warnings if "minMember" in w]
+    assert warn and warn[0].startswith("DRAFT"), warn
+    assert "resolution.pitch to 1.5mm" in warn[0] and "x the run time" in warn[0], warn[0]
+    assert not [w for w in build_domain(study, pitch=1.5).warnings if "minMember" in w]

@@ -1687,10 +1687,17 @@ def _build_domain(study: Study, pitch: float, cut_walls: bool = False) -> Domain
     # the printer can make, not a member the design needs, and at a first-look
     # resolution it would warn on every powder or FDM study.
     if study.min_member is not None and study.min_member < 1.5 * pitch and study.raw.get("minMember") is not None:
+        # two cells per member is what a clean truss needed (robot upper arm 2026-12-30, minMember 3 mm: at
+        # 2.78 mm cells the rails beaded and the ring lip tore; at 1.5 mm it came out clean and 22 g lighter);
+        # cost grows about pitch^-3.4 (66k -> 360k cells took 409 s -> 3322 s on that part, 8x for 1.9x finer)
+        need = study.min_member / 2.0
+        slower = (pitch / need) ** 3.4
         warnings.append(
-            f"minMember {study.min_member:g}mm is under 1.5 cells of this {pitch:.2f}mm grid ({1.5 * pitch:.2f}mm); "
-            "members that thin cannot be resolved. Raise resolution.maxElements or set resolution.pitch "
-            "(raising minMember coarsens the default pitch, which follows it).")
+            f"DRAFT: minMember {study.min_member:g}mm is under 1.5 cells of this {pitch:.2f}mm grid ({1.5 * pitch:.2f}mm); "
+            "members that thin cannot be resolved, so the surface keeps the grid's staircase and rims may tear. "
+            f"To resolve them set resolution.pitch to {need:.2g}mm (two cells per member): about {slower:.0f}x the "
+            "run time. Raising resolution.maxElements does the same. (Raising minMember coarsens the default "
+            "pitch, which follows it.)")
 
     if study.max_member is not None and study.max_member < 3.0 * pitch:
         warnings.append(
