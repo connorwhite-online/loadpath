@@ -939,6 +939,30 @@ def test_zebra_scan_sweep_shares_scratch_across_mixed_strips():
                 np.testing.assert_array_equal(other, direct)
 
 
+def test_zebra_scan_shares_one_phase_table_across_strips_and_offsets():
+    from unittest.mock import patch
+    from loadpath import surfacing
+
+    u, v = np.mgrid[:3, :2]
+    panel = _Panel(np.stack((u, v, .1*u*v), axis=2), 2, 1)
+    phases = (.5/Q._PHASE_SCALE, -.5/Q._PHASE_SCALE, np.float16(-.0001), .31)
+    # Four 64 x 64 strips at four offsets reach 65536 indexed samples.
+    # Each final column stays on the direct path.
+    opts = dict(supersample=2, sample_pattern="rotated")
+    with patch.object(surfacing, "_BASIS_CACHE_MAX_ENTRY", 64*3*64*8):
+        with patch.object(Q, "_scan_bins", return_value=None):
+            direct = [Q.zebra_scan(panel, 257, 64, [35.], 90.5, phase=p, **opts)[0]
+                      for p in phases]
+        scan = Q.ZebraScan(panel, 257, 64, 35., **opts)
+        scan.image(90.5)  # Next still at this density will reuse indices.
+        with patch.object(Q, "_stripe_frame_table", wraps=Q._stripe_frame_table) as build:
+            for p, expected in zip(phases, direct, strict=True):
+                np.testing.assert_array_equal(scan.image(90.5, phase=p), expected)
+            assert build.call_count == len(phases)
+            list(Q.zebra_scan_sweep(panel, 64, 64, 35., 3))
+            assert build.call_count == len(phases)
+
+
 def test_zebra_scan_sweep_skips_cold_lookup_for_short_sequences():
     from unittest.mock import Mock, patch
 
@@ -1054,6 +1078,17 @@ def test_zebra_scan_lookup_keeps_quantization_across_turns():
         with np.errstate(invalid="raise"):
             actual = Q._scan_gray(p.copy())
         np.testing.assert_array_equal(actual, (140 + 100*np.tanh(6*np.sin(p))).astype(np.uint8))
+
+
+def test_zebra_scan_preshifted_strip_rechecks_one_bin_per_byte_transition():
+    from unittest.mock import patch
+
+    phase = np.arange(Q._STRIPE_BINS) / Q._PHASE_SCALE
+    expected = (140 + 100*np.tanh(6*np.sin(phase))).astype(np.uint8)
+    changes = np.count_nonzero(expected != np.roll(expected, 1))
+    with patch.object(Q, "_scan_direct", wraps=Q._scan_direct) as direct:
+        np.testing.assert_array_equal(Q._scan_gray(phase), expected)
+        assert sum(call.args[0].size for call in direct.call_args_list) == changes
 
 
 def test_zebra_scan_frames_reject_a_singular_final_strip():

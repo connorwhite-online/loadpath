@@ -70,6 +70,8 @@ catch a phantom ridge or a lump before anyone looks:
   and stills on a rational saddle and the reopened Carrera windows.
   Compared repeated stills with fresh scans at arbitrary phases on
   those panels and on both sides of every gray-level transition.
+  Checked phase-specific scan tables against direct shading at half-bin
+  shifts and on the six reopened faces with grid and rotated samples.
   `zebra_image` / `curvature_image` and `quality_sheet` on a mesh, from
   any camera (raster.Camera). Reflections checked on a flat mirror, a
   crease and overlapping panels. Local spline normals checked against full
@@ -1523,8 +1525,8 @@ class ZebraScan:
         _check_scan_stripes(stripes)
         indexed = self._index(stripes, repeat=False)
         if indexed is not None:
-            patterns, size = indexed
-            return _scan_frame(patterns, self._shape, self._area, phase, _scan_scratch(size), stripes)
+            _, size, _ = indexed
+            return _scan_frame(indexed, self._shape, self._area, phase, _scan_scratch(size), stripes)
 
         image = _scan_buffer(self._shape, self._area)
         for cols, angles in self._angles:
@@ -1543,7 +1545,7 @@ class ZebraScan:
 
 def _scan_patterns(strips, stripes=None, *, index=True):
     patterns = []
-    size = 0
+    size = samples = 0
     for cols, source in strips:
         bins = None
         if index and source.size >= _SCAN_MIN_SAMPLES:
@@ -1551,7 +1553,8 @@ def _scan_patterns(strips, stripes=None, *, index=True):
         patterns.append((cols, source, bins))
         if bins is not None:
             size = max(size, bins.size)
-    return patterns, size
+            samples += bins.size
+    return patterns, size, samples
 
 
 def _scan_scratch(size, samples=0):
@@ -1563,32 +1566,38 @@ def _scan_scratch(size, samples=0):
     return lookup, np.empty(size, np.uint8), np.empty(size, np.intp)
 
 
-def _scan_frame(patterns, shape, area, phase, scratch, stripes=None):
+def _scan_frame(indexed, shape, area, phase, scratch, stripes=None):
     # A standalone sweep owns scaled phases. A snapshot keeps angles
     # and only multiplies the samples that need exact shading.
+    patterns, _, samples = indexed
     image = _scan_buffer(shape, area)
     # A normalized float16 phase can round to the float16 value of
     # 2π. Wrap in double precision to keep the still's actual offset.
-    shift = _stripe_shift(float(phase))
+    # On the Carrera scans a fresh table paid off by 64k indexed
+    # samples, counting all strips and subpixel offsets together.
+    if samples >= _STRIPE_BINS:
+        shift, table = _stripe_frame_table(float(phase))
+    else:
+        shift = _stripe_shift(float(phase))
+        table = _stripe_table() if samples else None
     for cols, source, bins in patterns:
         if bins is None:
             gray = _scan_shades(source, stripes, phase)
         elif scratch is None:
-            gray = _scan_lookup(source, bins + shift, phase, stripes)
+            gray = _scan_lookup(source, bins + shift, phase, stripes, table=table)
         else:
             lookup, values, indices = scratch
             gray = values[:bins.size]
-            count = lookup(bins, shift, _stripe_table(), gray, indices)
+            count = lookup(bins, shift, table, gray, indices)
             gray = _scan_transitions(source, gray, indices[:count], phase, stripes)
         _scan_samples(image, cols, gray)
     return _scan_finish(image, area)
 
 
 def _scan_period(indexed, shape, area, frames, stripes=None):
-    patterns, size = indexed
-    samples = sum(bins.size for _, _, bins in patterns if bins is not None)
+    _, size, samples = indexed
     scratch = _scan_scratch(size, samples * int(frames))
-    return (_scan_frame(patterns, shape, area, 2 * np.pi * i / frames, scratch, stripes)
+    return (_scan_frame(indexed, shape, area, 2 * np.pi * i / frames, scratch, stripes)
             for i in range(frames))
 
 
@@ -1826,8 +1835,7 @@ def _scan_bins(values):
             or not (-limit < values.min() < values.max() < limit)):
         return None
 
-    # Half a bin here and half for the sweep shift leave one bin
-    # for float64 roundoff inside the table's two-bin guard.
+    # The signed range bounds roundoff for _stripe_frame_table.
     scaled = values * _PHASE_SCALE
     np.rint(scaled, out=scaled)
     return scaled.astype(np.int32).astype(np.uint16)
@@ -1838,12 +1846,15 @@ def _scan_gray(values):
     bins = _scan_bins(values)
     if bins is None:
         return _scan_direct(values)
-    return _scan_lookup(values, bins, 0.)
+    # The phase is already included, so every strip can use the same table.
+    return _scan_lookup(values, bins, 0., table=_stripe_table(centered=True))
 
 
-def _scan_lookup(pattern, bins, phase, stripes=None):
+def _scan_lookup(pattern, bins, phase, stripes=None, *, table=None):
     # uint16 addition already wrapped the indices into the table.
-    gray = _stripe_table().take(bins, mode="clip")
+    if table is None:
+        table = _stripe_table()
+    gray = table.take(bins, mode="clip")
     return _scan_transitions(pattern, gray, np.flatnonzero(gray == 0), phase, stripes)
 
 
@@ -2727,8 +2738,10 @@ def _stripe_intervals():
     return np.repeat(gray, lengths), starts, np.concatenate((rising, falling))
 
 
-@lru_cache(maxsize=1)
-def _stripe_table():
+@lru_cache(maxsize=2)
+def _stripe_table(*, centered=False):
+    if centered:
+        return _stripe_frame_table(0.)[1]
     levels, starts, _ = _stripe_intervals()
     table = levels.copy()
     # Guard both sides of each change, including the wrap. Allow half
