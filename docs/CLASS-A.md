@@ -7107,6 +7107,45 @@ calls to the scan. The five-window batch including one GLB decode
 took 1.11 → 1.19 s (12 pairs, paired change +15.9%, 95% interval
 −0.2% to +19.6%).
 
+### Following a trimmed reference section across a seam
+
+On a closed iso-curve the last sample repeats the first. When a trim
+leaves a strip across that seam, the two ends of the array belong to
+one physical section. Use the curvature comb's run order starting
+after a gap. Count the seam site once and take each outgoing step
+from its original station. Both integrations and the quadratic fit
+now continue across the seam and restart at gaps. Open sections and
+complete loops keep their previous treatment.
+
+To reproduce the seven-site case, run
+`python -m pytest tests/test_classa.py -k 'wrapped_ripple or trimmed_cylinder_across'`.
+The reopened cylinder has a crest of 6 µm over a 4.5 mm wavelength.
+Cutting it at the parameter seam left two groups of four samples,
+each below the five needed for a fit. Both reference methods now
+recover the expected 3.016° turn.
+
+For a larger control, fit a circle to alternate vertices of the
+pinned Carrera's +X rear tire midplane ring (`Cylinder.000_2`).
+Radius was 328.4633 mm, with 0.0358 mm radial RMS on the other 30
+vertices. Use a cylinder of that radius and half-width w = 33.76 mm
+with a slot leaving ±21° about +Y for |x| < 0.995w, measuring x from
+the ring. The slot and reference signal are synthetic. Use offset
+`A cos(10θ) (1 − (x/w)²)` with θ in radians from +Y, or its second
+derivative in circumferential arclength for the curvature difference.
+Reopen the STEP face at seven seam angles from −18° to +18° in 6°
+steps on a 61 × 61 grid. At A = 0.30 mm, detections rose from 4/14
+on `d2f44ec7` to 14/14 at the same 1° limit. The turns were 1.507°
+from offsets and 1.239° from sampled curvature. All 28 checks at
+A = 0 and 0.05 mm passed.
+
+For the centered seam, median face inspection took 34.2 → 36.5 ms
+from offsets and 35.0 → 37.8 ms from curvature (20 warm alternating
+pairs on one CPU). The paired curvature cost rose 10.3% (95% interval
++1.9% to +33.7%). The interval for offsets included zero. All 384
+ordinary panel reference reports above matched. Five-window joined
+export took 1.098 → 1.026 s (12 pairs, paired change −2.2%, interval
+−10.1% to +5.6%).
+
 ### Evaluating dense spline rows for curvature checks
 
 On a tensor grid or a small batch of paired sites, find the knot

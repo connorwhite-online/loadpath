@@ -405,6 +405,8 @@ Compiled rest splits were checked against the original arclength walk
 on reopened Carrera panels and unequal legs at the angular threshold.
 Combined form and reference checks were tested with known ripples
 on a reopened Carrera roof cell.
+Reference ripples across a trim were checked against a seven-sample
+crest on a reopened STEP cylinder and shifted seams on a tire control.
 """
 from __future__ import annotations
 
@@ -6231,10 +6233,11 @@ def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None, form=None,
                     values = offsets if offsets is not None else reference.offset(D[0, 0])
                     off = np.asarray(values, float).reshape(g, g)
                     off = np.where(np.isnan(K), np.nan, np.moveaxis(off, ax, -1))
-                    ripple_ = [_ripple(None, seg[r], floor, offset=off[r], shortest=shortest)
+                    ripple_ = [_ripple(None, seg[r], floor, offset=off[r], shortest=shortest, closed=closed[r])
                                for r in range(len(K))]
                 else:
-                    ripple_ = [_ripple(K[r] - KR[r], seg[r], floor, shortest=shortest) for r in range(len(K))]
+                    ripple_ = [_ripple(K[r] - KR[r], seg[r], floor, shortest=shortest, closed=closed[r])
+                               for r in range(len(K))]
             for r, loop, turns, inflections in sections_:
                 sections[tag] += 1
                 infl_max = max(infl_max, inflections)
@@ -6314,7 +6317,7 @@ def _ripple_peak(s, r, floor, shortest):
     return best
 
 
-def _ripple(dk, seg, floor=0.0, offset=None, shortest=0.0):
+def _ripple(dk, seg, floor=0.0, offset=None, shortest=0.0, *, closed=False):
     """The worst visible half-wave of the shape a comb difference dk (1/mm,
     at samples spaced seg mm; NaN where unused) adds along one iso-curve:
     (turn 4 pi^2 a / L in rad, amplitude a mm, wavelength L mm), over each
@@ -6328,31 +6331,36 @@ def _ripple(dk, seg, floor=0.0, offset=None, shortest=0.0):
     (mm at the samples) the face's distance off the reference is read
     directly in place of the twice-integrated dk."""
     best = (0.0, 0.0, 0.0)
-    ok = ~np.isnan(dk if offset is None else offset)
+    values = dk if offset is None else offset
+    ok = ~np.isnan(values)
     if ok.all():
-        runs = ((0, len(ok)),)
+        runs = ((values, seg[:len(values) - 1]),)
+    elif closed:
+        # A gap cuts the ring, the parameter seam does not. Follow the
+        # comb's sample order, dropping the duplicate endpoint. Each
+        # interval uses the outgoing length at its original start site.
+        runs = ((values[idx], seg[idx[:-1]]) for idx, _ in _stretches(ok, True))
     else:
         edges = np.flatnonzero(np.diff(ok, prepend=False, append=False))
-        runs = zip(edges[::2], edges[1::2])
-    for a, b in runs:
-        if b - a < 5:
+        runs = ((values[a:b], seg[a:b - 1]) for a, b in zip(edges[::2], edges[1::2]))
+    for row, ds in runs:
+        n = len(row)
+        if n < 5:
             continue
-        ds = seg[a:b - 1]
         # Build the same quadratic fit in place for each uninterrupted run.
-        A = np.empty((b - a, 3))
+        A = np.empty((n, 3))
         A[:, 0] = 1.0
         s = A[:, 1]
         s[0] = 0.0
         np.cumsum(ds, out=s[1:])
         np.multiply(s, s, out=A[:, 2])
         if offset is None:
-            k = dk[a:b]
-            th, d = np.empty(b - a), np.empty(b - a)
+            th, d = np.empty(n), np.empty(n)
             th[0] = d[0] = 0.0
-            np.cumsum(0.5 * (k[1:] + k[:-1]) * ds, out=th[1:])    # the turn the face adds
+            np.cumsum(0.5 * (row[1:] + row[:-1]) * ds, out=th[1:])    # the turn the face adds
             np.cumsum(0.5 * (th[1:] + th[:-1]) * ds, out=d[1:])  # the offset it adds
         else:
-            d = offset[a:b]
+            d = row
         r = d - A @ np.linalg.lstsq(A, d, rcond=None)[0]
         peak = _ripple_peak(s, r, floor, shortest)
         if peak[0] > best[0]:

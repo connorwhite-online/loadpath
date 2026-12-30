@@ -6311,6 +6311,58 @@ def test_ripple_crossings_and_visibility_limits():
     assert C._ripple(None, np.ones(14), offset=split) == (0., 0., 0.)
 
 
+def test_wrapped_ripple_follows_the_original_nonuniform_steps():
+    off = np.array([3., -7., 1., 6., 1., -7., 3.])
+    ds = np.array([.9, 1.1, .8, 1.2, .85, 1.15])
+    peak = C._ripple(None, ds, offset=off)
+    assert peak[0] > 0
+    # The first three intervals run up to the duplicate endpoint.
+    # No length across the missing samples should enter the fit.
+    wrapped = np.r_[off[3:], np.nan, np.nan, off[:4]]
+    steps = np.r_[ds[3:], np.nan, np.nan, np.nan, ds[:3]]
+    assert C._ripple(None, steps, offset=wrapped) == (0., 0., 0.)
+    assert C._ripple(None, steps, offset=wrapped, closed=True) == peak
+    wrapped[0] = wrapped[-1] = np.nan
+    assert C._ripple(None, steps, offset=wrapped, closed=True) == (0., 0., 0.)
+
+
+def test_reference_ripple_on_a_trimmed_cylinder_across_the_step_seam():
+    import tempfile
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace
+    from OCP.Geom import Geom_CylindricalSurface
+    from OCP.gp import gp_Ax3
+
+    # Unit arc steps. The hole leaves sites 9,10,11,0,1,2,3 on each
+    # interior ring. Each half alone is too short to see the crest.
+    h = np.pi / 6
+    g = Geom_CylindricalSurface(gp_Ax3(), 1/h)
+    maker = BRepBuilderAPI_MakeFace(g, 0., 2*np.pi, -1., 1., 1e-7)
+    hole = [(3.5*h, -.9), (3.5*h, .9), (8.5*h, .9), (8.5*h, -.9), (3.5*h, -.9)]
+    maker.Add(SU.wire_of(SU._edge_on(g, np.linspace(a, b, 4), False) for a, b in zip(hole, hole[1:])))
+
+    # The two profiles from test_ripple_crossings_and_visibility_limits,
+    # scaled to microns and tapered quadratically to zero on the rims.
+    def profile(points, values):
+        x, y, z = points.T
+        i = np.rint(np.abs(np.arctan2(y, x))/h).astype(int)
+        return .001*(1-z*z) * np.take(values, i)
+
+    def reference(points, tangents):
+        return (h + profile(points, [36, -56, 64, 0, 0, 0, 0])) * (1 - tangents[:, 2]**2)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, "tube.step")
+        SU.write_step(maker.Face(), path)
+        for direct in (False, True):
+            if direct:
+                reference.offset = lambda p: profile(p, [6, 1, -7, 3, 0, 0, 0])
+            report = C.check_file(path, grid=13, reference=reference, detail=True)
+            m, = report["faceMetrics"]
+            r = m["ripple"]
+            np.testing.assert_allclose([r["um"], r["mm"], r["deg"]], [6., 4.5, np.degrees(.016*np.pi**2/3)])
+            assert m["simple"] and m["wiggle"] and not report["pass"], m
+
+
 def test_ripple_keeps_the_first_tied_half_wave():
     # The zero sample doesn't split the first crest. At s = 3 the
     # amplitude and wavelength both double, leaving the turn unchanged.
@@ -6891,6 +6943,8 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_mesh_form_fallback_searches_past_nearby_centroids,
          test_trimmed_comb_callbacks_keep_the_full_tangent_grid, test_mesh_comb_samples_once_per_face_grid,
          test_ripple_crossings_and_visibility_limits, test_ripple_keeps_the_first_tied_half_wave,
+         test_wrapped_ripple_follows_the_original_nonuniform_steps,
+         test_reference_ripple_on_a_trimmed_cylinder_across_the_step_seam,
          test_ripple_reuses_the_directional_section_lengths, test_trimmed_comb_checks_speeds_across_empty_strips,
          test_trimmed_comb_skips_only_exterior_samples, test_trimmed_comb_fast_path_matches_directional_checks,
          test_notch_discards_curvature_and_rate_outside_the_face, test_notch_preserves_the_knot_limit_along_the_cut,
