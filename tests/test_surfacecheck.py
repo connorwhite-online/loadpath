@@ -1395,15 +1395,19 @@ def test_mesh_zebra_keeps_separate_custom_camera_projections():
     class CustomCamera(Camera):
         def project(self, points):
             calls.append(len(points))
-            return super().project(points)
+            screen = super().project(points)
+            screen.flags.writeable = False
+            return screen
 
     vertices = np.array([[-1., -1., 0.], [1., -1., 0.], [1., 1., 0.], [-1., 1., 0.]])
     mesh = SimpleNamespace(vertices=vertices, faces=np.array([[0, 1, 2], [0, 2, 3]]),
                            face_normals=np.zeros((2, 3)), vertex_normals=np.tile([0., 0., 1.], (4, 1)))
     settings = dict(direction="top", width=13, height=11)
-    image = Q.zebra_image(mesh, CustomCamera(**settings), smooth=0)
-    assert calls == [6, 4]
-    np.testing.assert_array_equal(image, Q.zebra_image(mesh, Camera(**settings), smooth=0))
+    for sampling in ({}, dict(supersample=2, sample_pattern="rotated")):
+        calls.clear()
+        image = Q.zebra_image(mesh, CustomCamera(**settings), smooth=0, **sampling)
+        assert calls == [6, 4]
+        np.testing.assert_array_equal(image, Q.zebra_image(mesh, Camera(**settings), smooth=0, **sampling))
 
 
 def test_mesh_zebra_reflects_packed_blocks_at_the_original_sensor_pixels():
@@ -2018,6 +2022,56 @@ def test_zebra_sweep_perspective_and_phase_wrap():
     for bad in (np.inf, np.nan, [0., 1.]):
         with np.testing.assert_raises_regex(ValueError, "phase"):
             Q.zebra_surfaces(panels, cam, phase=bad, **options)
+
+
+def test_mesh_zebra_supersampling_matches_dense_stills_and_preserves_framing():
+    from copy import copy
+    from unittest.mock import patch
+    import trimesh
+    from loadpath import surfacing
+
+    # The small foreground sphere covers part of the larger one. Subpixels
+    # in one output pixel can see both surfaces or miss the mesh entirely.
+    near = trimesh.creation.icosphere(subdivisions=1, radius=.36)
+    near.apply_translation((.22, .25, 1.1))
+    mesh = trimesh.util.concatenate([trimesh.creation.icosphere(subdivisions=1), near])
+    w, h = 21, 17
+    bg = np.arange(h*w*3, dtype=np.uint8).reshape(h, w, 3)
+    for k, pattern, lens in [(2, "grid", {}), (2, "rotated", {}),
+                              (3, "grid", dict(position=(.3, .1, 4.), fov=48.)),
+                              (2, "rotated", dict(position=(.3, .1, 4.), fov=48.))]:
+        cam = Camera(direction="top", width=w, height=h, **lens)
+        factor = k if pattern == "grid" else k*k
+        high = Camera(direction="top", width=w*factor, height=h*factor, **lens)
+        axes = [cam.up + .2*cam.right, cam.right]
+        opts = dict(smooth=1, background=bg, supersample=np.int64(k), sample_pattern=pattern)
+        # Split the perspective rays across blocks, including partially covered rows.
+        with patch.object(surfacing, "_BASIS_CACHE_MAX_ENTRY", 32*4*8):
+            view = Q.ZebraView.from_mesh(mesh, cam, **opts)
+            still = Q.zebra_image(mesh, copy(cam), 23.5, axes[0], **opts)
+        high_bg = bg.repeat(factor, axis=0).repeat(factor, axis=1)
+        for n, image in enumerate(view.sweep(2, 23.5, axes=axes)):
+            ref = Q.zebra_image(mesh, high, 23.5, axes[n//2], 1, high_bg, phase=np.pi*(n%2))
+            pixels = ref.reshape(h, factor, w, factor, 3).transpose(0, 2, 1, 3, 4)
+            if pattern == "rotated":
+                j, i = np.divmod(np.arange(k*k), k)
+                pixels = pixels[:, :, j*k + k-1-i, i*k + j]
+            total = pixels.reshape(h, w, k*k, 3).sum(axis=2)
+            np.testing.assert_array_equal(image, (total + k*k//2) // (k*k))
+            if n == 0:
+                np.testing.assert_array_equal(still, image)
+                np.testing.assert_array_equal(view.image(23.5, axes[0]), image)
+        assert (cam.width, cam.height) == (w, h)
+        assert cam.ortho == high.ortho and (not lens or np.isclose(cam.focal*factor, high.focal))
+
+
+def test_mesh_zebra_validates_sampling_before_accessing_geometry():
+    for draw in (Q.zebra_image, Q.ZebraView.from_mesh):
+        for bad in (True, 0, 1.5):
+            with np.testing.assert_raises_regex(ValueError, "supersample"):
+                draw(None, None, supersample=bad)
+        with np.testing.assert_raises_regex(ValueError, "sample_pattern"):
+            draw(None, None, sample_pattern="random")
 
 
 def test_mesh_zebra_view_matches_stills_after_source_edits_and_rasterizes_once():

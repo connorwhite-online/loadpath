@@ -220,12 +220,12 @@ Build a new view after changing the patches, camera, sampling or
 background. For a single sweep, `zebra_sweep` can free the rays earlier.
 
 For a triangle mesh, prepare the same controls with `ZebraView.from_mesh`.
-It uses the pixel centres and vertex normals of `zebra_image`. The default
+It uses the same sampling and vertex normals as `zebra_image`. The default
 two smoothing passes run once when building the view. Set `smooth=0` to
 inspect the original vertex normals.
 
 ```python
-view = surfacequality.ZebraView.from_mesh(mesh, camera, smooth=0)
+view = surfacequality.ZebraView.from_mesh(mesh, camera, smooth=0, supersample=2)
 still = view.image(stripes=24, phase=0.3)
 frames = view.sweep(24, stripes=24, axes=[camera.right, camera.up])
 ```
@@ -234,8 +234,9 @@ Rebuild the view after editing the mesh or changing the smoothing count.
 For a single mesh still, `zebra_image` avoids storing rays for later use.
 
 When fine stripes flicker or break into steps, try `supersample=2` on
-`zebra_surface`, `zebra_surfaces` or `zebra_sweep`. The default is one
-ray at the pixel centre. A value of 2 shades a 2 × 2 grid per pixel and
+`zebra_image` or `ZebraView.from_mesh` for meshes, or on `zebra_surface`,
+`zebra_surfaces` or `zebra_sweep` for patches. The default is one ray at
+the pixel centre. A value of 2 shades a 2 × 2 grid per pixel and
 averages the resulting RGB bytes, including the background at silhouettes.
 The output size and camera framing stay fixed. A sweep shares the sample
 rays across lights and frames. Ray count and sample storage grow with the

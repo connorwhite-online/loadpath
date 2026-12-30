@@ -87,6 +87,8 @@ catch a phantom ridge or a lump before anyone looks:
   on the Carrera, sparse masks and oblique perspective views.
   Compared ZebraView.from_mesh stills and crossing light sweeps with
   separate zebra_image calls on the Carrera and its six source windows.
+  Checked grid and rotated mesh samples against selected rays from dense
+  renders of overlapping spheres, the Carrera and those source windows.
   Checked ray refinement against analytic graphs and independent height
   intersections on six reopened Carrera panels. Compared skipping frozen
   rays with full refinement on those panels and six closed STEP fixtures.
@@ -1935,15 +1937,18 @@ class ZebraView:
         self._set_view(camera, rays, render)
 
     @classmethod
-    def from_mesh(cls, mesh, camera, *, smooth=2, background=(255, 255, 255)):
+    def from_mesh(cls, mesh, camera, *, smooth=2, background=(255, 255, 255),
+                  supersample=1, sample_pattern="grid"):
         """Prepare a fixed view with the framing and normal smoothing of zebra_image.
 
-        Rasterize once at pixel centres. Rebuild after editing the mesh,
-        camera, smoothing count or background. For one still use zebra_image.
+        Rasterize once using the same grid or rotated samples as zebra_image.
+        Rebuild after editing the mesh, camera, smoothing count, sampling
+        or background. For one still use zebra_image.
         """
-        normals, mask = _mesh_zebra_normals(mesh, camera, smooth)
-        rays = _mesh_reflections(normals, mask, camera)
-        render = _stripe_renderer(mask, np.array(background, copy=True), 1)
+        normals, mask, sensor, offsets = _mesh_zebra_normals(mesh, camera, smooth, supersample, sample_pattern)
+        rays = _mesh_reflections(normals, mask, sensor, offsets=offsets)
+        del normals
+        render = _stripe_renderer(mask, np.array(background, copy=True), supersample, sweep=True)
         view = cls.__new__(cls)
         view._set_view(camera, rays, render)
         return view
@@ -2318,25 +2323,36 @@ def _project_zebra(surfaces, camera, n, spline_normals, ray_steps, boundary_fact
     return sample
 
 
+def _zebra_sensor(camera, k):
+    """Match the scaled screen coordinates without resizing the original camera."""
+    from copy import copy
+
+    if k == 1:
+        return camera
+    sensor = copy(camera)
+    sensor.width *= k
+    sensor.height *= k
+    if sensor.perspective:
+        sensor.focal *= k
+    return sensor
+
+
+def _zebra_offsets(camera, k, sample_pattern):
+    if k > 1 and sample_pattern == "rotated":
+        # Rotate the square lattice by atan(1/k) and scale to put
+        # one ray in each 1/k² strip along both axes. Repeat the
+        # shifts every pixel, keeping each ray inside its own cell.
+        return (np.arange(max(camera.width, camera.height)*k) % k + .5) / k - .5
+    return None
+
+
 def _raster_rays(S, F, samples, patches, camera, spline_normals, ray_steps, k, sample_pattern, edge,
                  uv_map, face_map, prepare):
-    from copy import copy
     from .raster import _raster
     from .surfacing import _BASIS_CACHE_MAX_ENTRY
 
-    offsets = None
-    if k > 1:
-        # Match the scaled screen coordinates without changing the original camera.
-        camera = copy(camera)
-        camera.width *= k
-        camera.height *= k
-        if camera.perspective:
-            camera.focal *= k
-        if sample_pattern == "rotated":
-            # Rotate the square lattice by atan(1/k) and scale to put
-            # one ray in each 1/k² strip along both axes. Repeat the
-            # shifts every pixel, keeping each ray inside its own cell.
-            offsets = (np.arange(max(camera.width, camera.height)) % k + .5) / k - .5
+    offsets = _zebra_offsets(camera, k, sample_pattern)
+    camera = _zebra_sensor(camera, k)
     shape = camera.height, camera.width
     tiles = None
     if edge is not None:
@@ -2421,20 +2437,12 @@ def _zebra_adjacency(mesh):
     return graph
 
 
-def _mesh_zebra_samples(mesh, camera, normals):
-    """Rasterize and interpolate from one projection, without clay shading buffers."""
-    from .raster import Camera, _raster, render
+def _mesh_zebra_samples(mesh, camera, normals, *, k=1, offsets=None):
+    """Rasterize and interpolate without clay shading buffers."""
+    from .raster import Camera, _raster
 
     vertices = np.asarray(mesh.vertices, float)
     faces = np.asarray(mesh.faces)
-    # Custom projections may depend on the entire input. Preserve their
-    # separate calls for expanded triangle corners and vertex attributes.
-    # Different memory orders can also round the two projections differently.
-    if (type(camera) is not Camera or getattr(camera.project, "__func__", None) is not Camera.project
-            or getattr(camera.fit, "__func__", None) is not Camera.fit or not vertices.flags.c_contiguous):
-        r = render(mesh, camera)
-        return _pixel_interp(mesh, r, normals, packed=True), r["mask"]
-
     # The compiled rasterizer reads indices without bounds checks.
     if (vertices.ndim != 2 or vertices.shape[1] != 3 or faces.ndim != 2
             or faces.shape[1] != 3 or faces.dtype.kind not in "iu"):
@@ -2442,55 +2450,90 @@ def _mesh_zebra_samples(mesh, camera, normals):
     if faces.size and (int(faces.min()) < -len(vertices) or int(faces.max()) >= len(vertices)):
         raise IndexError("triangle vertex index out of range")
     faces = np.ascontiguousarray(faces, np.intp)
+    # Custom projections may depend on the entire input. Preserve separate
+    # calls for triangle corners and vertex attributes in that case.
+    shared = (type(camera) is Camera and getattr(camera.project, "__func__", None) is Camera.project
+              and getattr(camera.fit, "__func__", None) is Camera.fit and vertices.flags.c_contiguous)
+    points = vertices if shared else vertices[faces].reshape(-1, 3)
     if camera.frame or camera.position is None:
-        # Only referenced vertices contributed to the expanded bounds.
-        used = np.zeros(len(vertices), bool)
-        used[faces] = True
-        camera.fit(vertices if used.all() else vertices[used])
-    screen = camera.project(vertices)
-    shape = camera.height, camera.width
-    depth = np.full(shape, np.inf)
-    owner = np.full(shape, -1, np.int64)
-    _raster(screen, camera.width, camera.height, depth, owner, camera.perspective, faces=faces)
+        # Fit the original camera to the referenced vertices before scaling.
+        bounds = points
+        if shared:
+            used = np.zeros(len(vertices), bool)
+            used[faces] = True
+            if not used.all():
+                bounds = vertices[used]
+        camera.fit(bounds)
+        del bounds
+
+    def project(points):
+        screen = camera.project(points)
+        if screen.shape != points.shape:
+            raise ValueError("expected one projected point per mesh vertex")
+        if k > 1:
+            # Only the native projection returns a private writable buffer.
+            screen = np.multiply(screen, (k, k, 1), out=screen if shared else None)
+        return screen
+
+    screen = project(points)
+    del points
+    height, width = camera.height*k, camera.width*k
+    depth = np.full((height, width), np.inf)
+    owner = np.full((height, width), -1, np.int64)
+    if shared:
+        _raster(screen, width, height, depth, owner, camera.perspective, offsets, faces=faces)
+    else:
+        _raster(screen.reshape(-1, 3, 3), width, height, depth, owner, camera.perspective, offsets)
+        screen = project(vertices)
     del depth
-    return _pixel_values(screen, faces, owner, normals, camera.perspective), owner >= 0
+    return _pixel_values(screen, faces, owner, normals, camera.perspective, offsets=offsets), owner >= 0
 
 
-def _mesh_zebra_normals(mesh, camera, smooth):
+def _mesh_zebra_normals(mesh, camera, smooth, supersample, sample_pattern):
+    _check_zebra_sampling(supersample, sample_pattern)
+    k = int(supersample)
+    offsets = _zebra_offsets(camera, k, sample_pattern)
     normals = np.asarray(mesh.vertex_normals, float)
     if smooth:
         normals = _smooth(_zebra_adjacency(mesh), normals, smooth)
-    return _mesh_zebra_samples(mesh, camera, normals)
+    values, mask = _mesh_zebra_samples(mesh, camera, normals, k=k, offsets=offsets)
+    return values, mask, _zebra_sensor(camera, k), offsets
 
 
-def zebra_image(mesh, camera, stripes=14, axis=None, smooth=2, background=(255, 255, 255), *, phase=0.):
+def zebra_image(mesh, camera, stripes=14, axis=None, smooth=2, background=(255, 255, 255), *, phase=0.,
+                supersample=1, sample_pattern="grid"):
     """Zebra stripes (H, W, 3 uint8): the reflection of a row of parallel
     strip lights, as a car designer's studio shows them. The lights run
     along `axis` (world, default the camera's right), so the stripes cross
     the form; they stay smooth over a G2 surface, bend sharply at a
     curvature break, kink at a tangent break, and wobble over a lump.
-    The optional phase shifts the pattern in radians. For repeated
-    stills or sweeps at this camera use ZebraView.from_mesh."""
-    normals, mask = _mesh_zebra_normals(mesh, camera, smooth)
-    return _zebra_pixels(normals, mask, camera, stripes, axis, background, phase)
+    The optional phase shifts the pattern in radians. The default shades
+    pixel centres. supersample=k averages k × k shaded samples per pixel,
+    including background at silhouettes. sample_pattern="rotated" spreads
+    those samples over k² distinct rows and columns as in zebra_surfaces.
+    For repeated stills or sweeps at this camera use ZebraView.from_mesh."""
+    normals, mask, sensor, offsets = _mesh_zebra_normals(mesh, camera, smooth, supersample, sample_pattern)
+    return _zebra_pixels(normals, mask, sensor, stripes, axis, background, phase,
+                         supersample=supersample, offsets=offsets)
 
 
-def _zebra_pixels(n, m, camera, stripes, axis, background, phase=0.):
-    return _stripe_frame(_reflection_angles(n, m, camera, axis), m, background, phase, stripes=stripes)
+def _zebra_pixels(n, m, camera, stripes, axis, background, phase=0., *, supersample=1, offsets=None):
+    angles = _reflection_angles(n, m, camera, axis, offsets=offsets)
+    return _stripe_frame(angles, m, background, phase, stripes=stripes, supersample=supersample)
 
 
-def _reflection_angles(n, m, camera, axis):
-    return _mesh_reflections(n, m, camera, _stripe_axes(camera, axis))
+def _reflection_angles(n, m, camera, axis, *, offsets=None):
+    return _mesh_reflections(n, m, camera, _stripe_axes(camera, axis), offsets=offsets)
 
 
-def _mesh_reflections(n, m, camera, axes=None):
+def _mesh_reflections(n, m, camera, axes=None, *, offsets=None):
     """Project a still to angles or consume the private normal buffer for a view."""
     from .surfacing import _probe_blocks
 
     step = _stripe_block_size(np.dtype(float).itemsize)
     # Orthographic views already share a single incident direction.
     if not camera.perspective or len(n) <= step:
-        rays = _reflected_rays(n, m, camera, normalize=True)
+        rays = _reflected_rays(n, m, camera, normalize=True, offsets=offsets)
         return rays if axes is None else _stripe_angles(rays, axes)
 
     # Recover sensor coordinates in mask order, even across row gaps.
@@ -2500,7 +2543,7 @@ def _mesh_reflections(n, m, camera, axes=None):
     out = n if axes is None else np.empty(len(n))
     for block in _probe_blocks(len(n), step):
         sensor = np.divmod(pixels[block], m.shape[1])
-        rays = _reflected_rays(n[block], None, camera, normalize=True, sensor=sensor)
+        rays = _reflected_rays(n[block], None, camera, normalize=True, offsets=offsets, sensor=sensor)
         if axes is None:
             out[block] = rays
         else:
@@ -2922,8 +2965,9 @@ def _stripe_renderer(mask, background, supersample, *, sweep=False):
     return render
 
 
-def _stripe_frame(angles, mask, background, phase, *, stripes=1):
-    return _stripe_rgb(_stripe_still(angles, stripes, phase), mask, background)
+def _stripe_frame(angles, mask, background, phase, *, stripes=1, supersample=1):
+    render = _stripe_renderer(mask, background, supersample)
+    return render(_stripe_still(angles, stripes, phase))
 
 
 def _stripe_rgb(gray, mask, background):
