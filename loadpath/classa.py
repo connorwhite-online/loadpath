@@ -151,6 +151,9 @@ separate inspections on a moving peak and the reopened Carrera trims.
 Sharing shell evaluators across sizing, edges and successive comb grids
 is checked against independent reports on a split paraboloid and the
 reopened joined Carrera windows.
+Within one grade, spline compounds can also share each placed face's
+geometry. Checked against separate grid walks on reversed, nested
+panels and the reopened Carrera body.
 Oblique trim sizing is checked against analytic edge and interior extrema
 and independent OCCT derivatives on reopened Carrera panels.
 At a trim bound on a B-spline knot, each face takes its own side's derivatives,
@@ -4259,19 +4262,40 @@ def _fallback_box(shape):
     return low, high
 
 
+def _panel_leaves(group):
+    from OCP.TopAbs import TopAbs_COMPOUND, TopAbs_SHELL
+    from OCP.TopoDS import TopoDS_Iterator
+
+    groups = (TopAbs_SHELL, TopAbs_COMPOUND)
+    # STEP can wrap panels in nested compounds. Accumulate locations
+    # and orientations, and expose every leaf so a loose edge or
+    # solid still sends the entire shape to the kernel.
+    stack = [TopoDS_Iterator(group)]
+    while stack:
+        it = stack[-1]
+        if not it.More():
+            stack.pop()
+            continue
+        child = it.Value()
+        it.Next()
+        if child.ShapeType() in groups:
+            stack.append(TopoDS_Iterator(child))
+        else:
+            yield child
+
+
 def _panel_size(shape, panels=(), *, crop_box=None):
     """Bound spline panels and their neighbours, or defer to OCCT."""
     from OCP.Precision import Precision
     from OCP.TopAbs import TopAbs_COMPOUND, TopAbs_FACE, TopAbs_SHELL
-    from OCP.TopoDS import TopoDS, TopoDS_Iterator
+    from OCP.TopoDS import TopoDS
     from .surfacing import _BASIS_CACHE_MAX_ENTRY
 
     # Both axes use identity coefficients. Share the extraction matrix
     # across this shape only, including the costlier repeated-knot case.
     rows = {}
     remaining = _BASIS_CACHE_MAX_ENTRY
-    groups = (TopAbs_SHELL, TopAbs_COMPOUND)
-    grouped = shape.ShapeType() in groups
+    grouped = shape.ShapeType() in (TopAbs_SHELL, TopAbs_COMPOUND)
 
     def extract(basis, *, rational, interval=None):
         nonlocal remaining
@@ -4286,30 +4310,13 @@ def _panel_size(shape, panels=(), *, crop_box=None):
             remaining -= matrix.nbytes + basis.t.nbytes
         return matrix
 
-    def children(group):
-        # STEP can wrap panels in nested compounds. Accumulate locations
-        # and orientations, and expose every leaf so a loose edge or
-        # solid still sends the entire shape to the kernel.
-        stack = [TopoDS_Iterator(group)]
-        while stack:
-            it = stack[-1]
-            if not it.More():
-                stack.pop()
-                continue
-            child = it.Value()
-            it.Next()
-            if child.ShapeType() in groups:
-                stack.append(TopoDS_Iterator(child))
-            else:
-                yield child
-
     tol = Precision.Confusion_s()
     best = None
     other = []
     crops = []
     kernel = _DEFER_CROP if grouped and crop_box is not None else crop_box
     trimmed = unsupported = False
-    faces = children(shape) if grouped else [shape]
+    faces = _panel_leaves(shape) if grouped else [shape]
     for i, f in enumerate(faces):
         if f.ShapeType() != TopAbs_FACE:
             return None
@@ -5354,6 +5361,39 @@ def _single_panel(shape):
     from .surfacequality import _as_face
     face = _as_face(shape)
     return _CombFace(TopoDS.Face(face)) if face.ShapeType() == TopAbs_FACE else None
+
+
+def _share_compound_panels(shape):
+    """Keep spline arrays for one grade only if they fit one basis budget."""
+    from OCP.BRep import BRep_Tool
+    from OCP.Geom import Geom_BSplineSurface
+    from OCP.TopAbs import TopAbs_FACE
+    from OCP.TopoDS import TopoDS, TopoDS_Iterator
+    from .surfacing import _BASIS_CACHE_MAX_ENTRY
+
+    remaining = _BASIS_CACHE_MAX_ENTRY
+    for child in _panel_leaves(shape):
+        if child.ShapeType() != TopAbs_FACE:
+            return False
+        s = BRep_Tool.Surface_s(TopoDS.Face(child))
+        if not isinstance(s, Geom_BSplineSurface) or s.IsUPeriodic() or s.IsVPeriodic():
+            return False
+        # Count each placed use, including both identity bases, knots,
+        # the origin and up to four homogeneous coordinates per pole.
+        u, v = s.NbUPoles(), s.NbVPoles()
+        knots = u + s.UDegree() + 1 + v + s.VDegree() + 1
+        entries = u*u + v*v + knots + 3 + 4*u*v
+        # A strict trim walk can retain a UV gap and, per edge, two
+        # endpoints plus two corners of the pcurve's pole bounds.
+        wires = TopoDS_Iterator(child)
+        entries += 2
+        while wires.More():
+            entries += 8 * wires.Value().NbChildren()
+            wires.Next()
+        remaining -= 8 * entries
+        if remaining < 0:
+            return False
+    return True
 
 
 class _Inspection:
@@ -6955,13 +6995,15 @@ def check(shape, target="A", crease_deg=10.0, creases=None, samples=12, grid=12,
     count is judged (`face_metrics`); `reference`: the surface the faces
     are judged against extremum for extremum, plus visible ripple
     (`face_metrics`)."""
-    from OCP.TopAbs import TopAbs_SHELL
+    from OCP.TopAbs import TopAbs_COMPOUND, TopAbs_SHELL
     from OCP.TopoDS import TopoDS_Shape
     t0 = time.perf_counter()
-    # A shell grade already reads the joined faces for its edges.
-    # Keep them through the combs, without retaining a whole assembly.
-    if faces and isinstance(shape, TopoDS_Shape) and shape.ShapeType() == TopAbs_SHELL:
-        shape = _Inspection(shape)
+    # STEP may wrap separate panels or sewn shells in a compound.
+    # Keep mixed and oversized assemblies on the per-face path.
+    if faces and isinstance(shape, TopoDS_Shape):
+        kind = shape.ShapeType()
+        if kind == TopAbs_SHELL or (kind == TopAbs_COMPOUND and _share_compound_panels(shape)):
+            shape = _Inspection(shape)
     if isinstance(shape, _Inspection):
         # Keep the raw topology for oriented pcurves. Each grade still
         # measures its own edge samples, span probes and face grids.

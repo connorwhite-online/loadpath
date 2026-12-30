@@ -2980,6 +2980,45 @@ def test_oblique_size_and_combs_share_the_wire_but_resample():
     assert C._trim_boxes(cached, 10) is None
 
 
+def test_compound_reuses_each_placed_trim_but_resamples_both_grids():
+    from unittest.mock import patch
+    from OCP.BRep import BRep_Builder
+    from OCP.TopLoc import TopLoc_Location
+    from OCP.TopoDS import TopoDS_Compound
+    from OCP.gp import gp_Trsf, gp_Vec
+
+    # Two placements of one cut bowl, the second reversed in a nested group.
+    panel = _graph(lambda u, v: (u-.31)**2 + (v-.43)**2, 0, 1, 0, 1)
+    panel.sample_uv = np.array([[0, 0], [1, 0], [1, .25], [.25, 1], [0, 1]])
+    face = SU.trim_panel(panel, np.array([[0, 1, 2], [0, 2, 3], [0, 3, 4]]))
+    builder = BRep_Builder()
+    group, nested = TopoDS_Compound(), TopoDS_Compound()
+    builder.MakeCompound(group)
+    builder.MakeCompound(nested)
+    builder.Add(group, face)
+    builder.Add(nested, face.Reversed())
+    shift = gp_Trsf()
+    shift.SetTranslation(gp_Vec(3., 0., 5.))
+    builder.Add(group, nested.Moved(TopLoc_Location(shift)))
+
+    size = C.part_size(group)
+    expected = C.face_metrics(group, grid=24, size=size)
+    with patch.object(C, "_spline_boxes", wraps=C._spline_boxes) as walks, \
+            patch.object(C, "_spline_inside", wraps=C._spline_inside) as grids:
+        report = C.check(group, grid=12, refine_grid=24, detail=True)
+    assert report["size"] == size and report["faceMetrics"] == expected
+    assert walks.call_count == 2
+    assert [len(c.args[1]) for c in grids.call_args_list] == [12**2, 12**2, 24**2, 24**2]
+
+    # A smaller workspace must still give the same grade one panel at a time.
+    with patch.object(SU, "_BASIS_CACHE_MAX_ENTRY", 2048):
+        assert C._share_compound_panels(nested) and not C._share_compound_panels(group)
+        streamed = C.check(group, grid=12, refine_grid=24, detail=True)
+    for r in (report, streamed):
+        del r["seconds"]
+    assert report == streamed
+
+
 def test_trim_insertion_shares_layout_but_rechecks_poles_and_continuity():
     from unittest.mock import patch
     from OCP.Precision import Precision
@@ -6448,6 +6487,7 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_trim_insertion_shares_layout_but_rechecks_poles_and_continuity,
          test_knot_trim_bounds_include_retained_interior_peaks_only, test_knot_trim_excludes_a_hole_but_defers_a_bowed_rim,
          test_rational_crop_keeps_a_compressed_peak_in_the_stripe_scale,
+         test_compound_reuses_each_placed_trim_but_resamples_both_grids,
          test_nested_panel_compound_accumulates_locations_and_defers_mixed_shapes,
          test_rational_crops_on_one_carrier_use_their_own_intervals,
          test_nearly_rectangular_rational_crop_needs_a_spatial_bound,
