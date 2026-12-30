@@ -340,6 +340,8 @@ Dense mesh interpolation is checked against known barycentric weights on
 a saddle and the array calculation on reopened Carrera cells.
 Blocked mesh shape operators are checked against whole-mesh solves
 on shared and collapsed triangles and the full Carrera assembly.
+The batched reference grid is checked against whole-mesh filings on
+that assembly and on the four reopened Carrera reference windows.
 Mesh curvature at a closest edge or vertex is checked on a skew triangle
 in cyclic orders and against projected points on the Carrera reference meshes.
 The uncompiled triangle search is checked on long cylinder strips and
@@ -7282,11 +7284,10 @@ class MeshForm:
         if config.DISABLE_JIT or not closestjit.available():
             return self._nearest_numpy(X)
         if self._grid is None:
-            from .brep import _reps
             tri = self.V[self.F]
             size = np.ptp(tri.reshape(-1, 3), axis=0)
             cell = max(self.resolution, float(np.prod(np.maximum(size, 1e-9)) / 4e6) ** (1 / 3), 1e-6)
-            self._grid = closestjit.Grid(tri, cell, _reps(tri, 0.5 * cell))
+            self._grid = closestjit.Grid(tri, cell)
         C, t, done = self._grid.closest(X)
         far = np.flatnonzero(~done)
         if len(far):

@@ -206,3 +206,37 @@ def test_closest_files_a_fine_meshes_triangles_by_four_points_and_stays_exact():
     q, _ = _closest(m, P, edge=2 * s)
     cp, _ = closestjit.closest_k(P, tri, np.broadcast_to(np.arange(len(tri)), (len(P), len(tri))))
     assert np.abs(np.linalg.norm(P - q, axis=1) - np.linalg.norm(P - cp, axis=1)).max() < 1e-9
+
+
+def test_closest_grid_batches_preserve_cell_membership_and_ties(monkeypatch):
+    from unittest.mock import patch
+
+    from loadpath import brep, closestjit, surfacing
+
+    # Centroid, four halves, lattice, sliver. Repeat the first facet in
+    # another batch and leave a lone tail. The repeated facet must lose.
+    tri = np.array([[[0, 0, 0], [.2, 0, 0], [0, .2, 0]],
+                    [[1, 1, 1], [2, 1, 1], [1, 2, 1]],
+                    [[-3, 0, 2], [6, 0, 2], [0, 5, 2]],
+                    [[-4, 3, 0], [8, 3, 0], [1, 3.001, 0]]])
+    tri = tri[[0, 1, 2, 0, 3]]
+    R, owner = brep._reps(tri, .5)
+    whole = closestjit.Grid(tri, 1., (R, owner))
+    monkeypatch.setattr(surfacing, "_probe_block_size", lambda size: 2)
+    with patch.object(brep, "_reps", wraps=brep._reps) as sample:
+        grid = closestjit.Grid(tri, 1.)
+    assert max(len(call.args[0]) for call in sample.call_args_list) == 3
+    ijk = np.minimum(np.floor(R - grid.lo).astype(int), grid.dims - 1)
+    cell = np.ravel_multi_index(ijk.T, grid.dims)
+    keys = np.unique(cell * len(tri) + owner)
+    np.testing.assert_array_equal(grid.items, keys % len(tri))
+    np.testing.assert_array_equal(np.diff(grid.start), np.bincount(keys // len(tri), minlength=grid.start.size - 1))
+    P = np.array([[.05, .05, .1], [1.1, 1.2, .8], [0, 2, 2.1], [7, 3, .1], [16, 5, -4]])
+    for rings in (1, 64):
+        q, ids, done = grid.closest(P, max_ring=rings)
+        ref, expected, exact = whole.closest(P, max_ring=rings)
+        np.testing.assert_array_equal(done, exact)
+        np.testing.assert_array_equal(ids, expected)
+        np.testing.assert_array_equal(q[done], ref[done])
+        assert done[0] and ids[0] == 0
+        assert done[-1] == (rings == 64)

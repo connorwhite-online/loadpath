@@ -118,26 +118,28 @@ def _reps(tri, s):
     triangles no longer than s gives (L / s)^2."""
     # a triangle within s of its centroid is that one point
     cen = tri.mean(axis=1)
-    small = np.linalg.norm(tri - cen[:, None], axis=2).max(axis=1) <= s
+    radius = np.linalg.norm(tri - cen[:, None], axis=2).max(axis=1)
+    small = radius <= s
     if small.all():
         return cen, np.arange(len(tri))
-    big = np.flatnonzero(~small)
-    R, t = _reps(tri[big], s) if small.any() else (None, None)
     if small.any():
+        big = np.flatnonzero(~small)
+        R, t = _reps(tri[big], s)
         return np.vstack([cen[small], R]), np.concatenate([np.flatnonzero(small), big[t]])
     # a triangle within 2 s of its centroid: its four halves (cut through
     # the side midpoints, each the triangle at half size) are within s of
     # theirs, so four points do where the lattice below lays a dozen (a
     # limit mesh's triangles are all of this size: its grid, rebuilt at
     # every deviation reading, was a third of a surfacing run)
-    half = np.linalg.norm(tri - cen[:, None], axis=2).max(axis=1) <= 2.0 * s
+    half = radius <= 2.0 * s
     if half.any():
-        hv = tri[half]
+        all_half = half.all()
+        hv = tri if all_half else tri[half]
         mid = 0.5 * (hv + np.roll(hv, -1, axis=1))                       # midpoints of sides 01, 12, 20
         four = np.concatenate([(hv[:, k] + mid[:, k] + mid[:, k - 1])[:, None] / 3.0 for k in range(3)]
                               + [mid.mean(axis=1)[:, None]], axis=1)      # (n, 4, 3)
         Rh, th = four.reshape(-1, 3), np.repeat(np.flatnonzero(half), 4)
-        if half.all():
+        if all_half:
             return Rh, th
         rest = np.flatnonzero(~half)
         R, t = _reps(tri[rest], s)
@@ -201,7 +203,7 @@ def _closest(mesh, P, edge=0.5, k=16):
         nrm /= np.maximum(np.linalg.norm(nrm, axis=1, keepdims=True), 1e-300)
         size = np.ptp(tri.reshape(-1, 3), axis=0)
         cell = max(float(edge), float(np.prod(np.maximum(size, 1e-9)) / 4e6) ** (1 / 3), 1e-6)
-        grid = closestjit.Grid(tri, cell, _reps(tri, 0.5 * cell)) if closestjit.available() else None
+        grid = closestjit.Grid(tri, cell) if closestjit.available() else None
         cache = (edge, tri, nrm, grid)
         mesh._loadpath_closest = cache
     _, tri, nrm, grid = cache

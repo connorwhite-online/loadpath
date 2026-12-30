@@ -5,8 +5,9 @@ k candidate triangles in one pass (Ericson, Real-Time Collision Detection
 _closest_on_triangles over k copies of every point) builds a dozen
 (N k, 3) temporaries per call; here nothing but the answer is written.
 Grid traversal is checked against all triangles on flats and slivers,
-including a closest-point tie resolved by cell order. None of it when
-numba is missing: brep._closest falls back to numpy.
+including a closest-point tie resolved by cell order. Batched filings
+are checked against the whole grid on mixed facets and the Carrera
+assembly. Without numba, brep._closest falls back to numpy.
 """
 from __future__ import annotations
 
@@ -151,23 +152,48 @@ class Grid:
     them no farther than cell / 2 from any of their points (`brep._reps`):
     a sliver goes into the cells along it, not into its bounding box."""
 
-    def __init__(self, tri, cell, reps):
-        R, owner = reps
+    def __init__(self, tri, cell, reps=None):
         self.tri = np.ascontiguousarray(tri, np.float64)
         self.cell = float(cell)
         self.lo = tri.reshape(-1, 3).min(0) - 1e-9
         hi = tri.reshape(-1, 3).max(0)
         self.dims = np.maximum(np.ceil((hi - self.lo) / cell).astype(np.int64), 1)
-        ijk = np.minimum(np.floor((R - self.lo) / cell).astype(np.int64), self.dims - 1)
-        cid = (ijk[:, 0] * self.dims[1] + ijk[:, 1]) * self.dims[2] + ijk[:, 2]
-        key = np.unique(cid * len(tri) + owner)
-        cid, it = key // len(tri), key % len(tri)
-        ncell = int(np.prod(self.dims))
-        self.start = np.zeros(ncell + 1, np.int64)
-        np.add.at(self.start, cid + 1, 1)
-        self.start = np.cumsum(self.start)
-        self.items = it.astype(np.int64)
         self.delta = 0.5 * self.cell
+        key = self._batched_keys() if reps is None else self._keys(*reps, 0)
+        self.start = np.zeros(int(np.prod(self.dims)) + 1, np.int64)
+        np.add.at(self.start, key // len(tri) + 1, 1)
+        np.cumsum(self.start, out=self.start)
+        np.remainder(key, len(tri), out=key)
+        self.items = key
+
+    def _keys(self, R, owner, first):
+        ijk = np.minimum(np.floor((R - self.lo) / self.cell).astype(np.int64), self.dims - 1)
+        cid = (ijk[:, 0] * self.dims[1] + ijk[:, 1]) * self.dims[2] + ijk[:, 2]
+        key = cid * len(self.tri) + owner + first
+        # Sort the private integer buffer in place. Many representatives
+        # of a long triangle can land in the same cell.
+        key.sort()
+        keep = np.empty(len(key), bool)
+        keep[:1] = True
+        np.not_equal(key[1:], key[:-1], out=keep[1:])
+        return key[keep]
+
+    def _batched_keys(self):
+        from .brep import _reps
+        from .surfacing import _probe_block_size, _probe_blocks
+
+        # Budget four representatives per ordinary facet (XYZ, owner, ijk,
+        # cell). Long facets can still need a much larger lattice.
+        block = _probe_block_size(4 * (3 + 1 + 3 + 1) * self.tri.itemsize)
+        parts = [self._keys(*_reps(self.tri[rows], self.delta), rows.start)
+                 for rows in _probe_blocks(len(self.tri), block)]
+        if len(parts) == 1:
+            return parts[0]
+        # Owners are disjoint across batches. Sorting restores cell order
+        # and increasing face index in each cell, including distance ties.
+        key = np.concatenate(parts)
+        key.sort()
+        return key
 
     def closest(self, P, max_ring=64):
         """(points, triangle index, exact flag) for each of P."""

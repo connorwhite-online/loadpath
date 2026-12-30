@@ -6851,6 +6851,41 @@ version). All vertex normals, shape tensors, triangle centroids and
 resolutions matched exactly, as did the 384 reopened face reports.
 The ordinary joined fit skips reference mesh construction.
 
+### Indexing the reference triangles
+
+On its first compiled lookup, `MeshForm` now samples triangles in
+batches. Each batch keeps one entry per cell and global face index.
+Face indices are disjoint across batches, so a final sort restores
+the previous traversal order even at ties. The batch size budgets
+for the four centroids of a subdivided triangle. Large triangles can
+still require much larger lattices. The finished index is unchanged.
+
+Against `f21b8766`, use the full assembly and four first-hit meshes
+above. Construct the meshes before timing. Per mesh, use a fresh
+`np.random.default_rng(7207)` to choose 4,096 facet centroids without
+replacement and add independent Gaussian noise (σ = 0.1 mm per axis).
+Time `mesh._nearest` on those sites. For inspection, run the grid 72
+reference check on the 16 accepted faces instead. Clear only
+`mesh._grid` before each first lookup or inspection. Keep all four
+window meshes live. Alternate order on one CPU after warmup, with
+separate allocation tracing as above.
+
+| Work | Pairs | Median wall ms | Peak traced MiB |
+|---|---:|---:|---:|
+| Full GLB, first lookup | 12 | 4701.3 → 2942.0 | 843.56 → 113.96 |
+| Four windows, first lookup | 20 | 281.0 → 245.0 | 30.02 → 20.41 |
+| Four windows, first inspection | 16 | 641.8 → 632.2 | 30.34 → 21.77 |
+| Four windows, cached lookup | 32 | 38.7 → 42.8 | 0.51 → 0.51 |
+
+The full assembly saved 36.0% in paired wall time (95% interval
+27.7–39.6%, resampling adjacent opposite-order pairs together).
+First inspections saved 4.8% (0.6–10.2%). Cached queries measured
+7.5% slower with an interval spanning zero (−6.3% to +14.6%).
+All 1,566,570 entries matched in order. All 384 reference reports
+matched, along with the triangle IDs and closest points at 16,384
+fresh uniform UV sites per reopened face (seed 4207). The standard
+joined fit does not build this index.
+
 ### Interpolating dense mesh references
 
 When the temporary arrays for interpolation would exceed the 2 MiB
