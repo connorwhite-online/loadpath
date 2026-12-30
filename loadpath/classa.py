@@ -3718,6 +3718,11 @@ def _panel_extrema(face, tol, panel=None, extract=_bezier_spans, *, crop_box=Non
     entries = max(max(a, b) * max(s.NbUPoles(), s.NbVPoles()) ** 2, 6 * a * b * spans)
     if entries * 8 > _BASIS_CACHE_MAX_ENTRY:
         return None
+    if panel is None and not rational and crop_box is not None and face.NbChildren() == 1:
+        # A failed rectangular inset can still supply the validated wire
+        # and classifier for knot and oblique trims. As in a full grade,
+        # share them only within this face and query each new site.
+        panel = _CombFace(face, evaluator=_BSplineFace(s))
     bounds = panel.bounds if panel is not None else BRepTools.UVBounds_s(face)
     domain = s.Bounds()
     cropped = bounds != domain

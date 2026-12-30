@@ -2777,6 +2777,25 @@ def test_oblique_trim_moves_a_stationary_point_across_a_slanted_edge():
             np.testing.assert_allclose(origin + bounds[3:], [1., 1., f(0, 0)], rtol=0, atol=tol)
 
 
+def test_standalone_size_walks_each_oblique_wire_once():
+    from unittest.mock import patch
+    from OCP.Precision import Precision
+
+    # Two trims of the same bowl. Only the second keeps its minimum.
+    panel = _graph(lambda u, v: (u-.75)**2 + (v-.75)**2, 0, 1, 0, 1)
+    triangles = np.array([[0, 1, 2], [0, 2, 3], [0, 3, 4]])
+    tol = Precision.Confusion_s()
+    for s in (.25, .75):
+        panel.sample_uv = np.array([[0, 0], [1, 0], [1, s], [s, 1], [0, 1]])
+        face = SU.trim_panel(panel, triangles)
+        # The discarded minimum projects onto u + v = 1 + s.
+        height = 2*.75**2 - max(.5-s, 0.)**2/2
+        expected = np.linalg.norm(np.array([1., 1., height]) + 2*tol)
+        with patch.object(C, "_spline_boxes", wraps=C._spline_boxes) as walk:
+            assert abs(C.part_size(face) - expected) < tol
+        walk.assert_called_once()
+
+
 def test_oblique_size_and_combs_share_the_wire_but_resample():
     from unittest.mock import patch
 
@@ -5886,7 +5905,7 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_oblique_trim_resolves_edge_and_interior_extrema, test_oblique_trim_keeps_a_peak_in_a_partly_cut_span,
          test_oblique_trim_keeps_a_stationary_knot_on_a_steep_graph, test_oblique_hole_excludes_the_stationary_point,
          test_oblique_trim_moves_a_stationary_point_across_a_slanted_edge,
-         test_oblique_size_and_combs_share_the_wire_but_resample,
+         test_standalone_size_walks_each_oblique_wire_once, test_oblique_size_and_combs_share_the_wire_but_resample,
          test_trim_insertion_shares_layout_but_rechecks_poles_and_continuity,
          test_knot_trim_bounds_include_retained_interior_peaks_only, test_knot_trim_excludes_a_hole_but_defers_a_bowed_rim,
          test_rational_crop_keeps_a_compressed_peak_in_the_stripe_scale,
