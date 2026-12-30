@@ -109,6 +109,9 @@ Fused section projections are checked against individual directions on
 mixed jets and the vectorized calculation on six reopened Carrera patches.
 Single-direction seam frames and projections are checked against NumPy
 on skew and singular charts and on reopened Carrera joins.
+The fused edge frame assumes XYZ rows and retains NumPy's order of
+products and sums. Checked on reversed and skew charts and Carrera
+stripe peaks after STEP readback.
 While screening one unchanged face, its evaluator and UV outline are
 shared across densities. Its UV classifier and validated trim boxes
 are reused with fresh queries at every density. Checked against separate
@@ -1031,36 +1034,40 @@ def _unit(a):
     return a / np.maximum(np.linalg.norm(a, axis=-1, keepdims=True), 1e-300)
 
 
+@njit(cache=True, inline="always")
+def _dot3(a, b):
+    return a[0]*b[0] + a[1]*b[1] + a[2]*b[2]
+
+
+@njit(cache=True, inline="always")
+def _cross3(a, b):
+    return a[1]*b[2] - a[2]*b[1], a[2]*b[0] - a[0]*b[2], a[0]*b[1] - a[1]*b[0]
+
+
 @njit(cache=True, error_model="numpy")
 def _section_frame(su, sv, normal, tangent):
     """Project one edge direction per site and resolve both section axes."""
-    def dot(a, b):
-        return a[0]*b[0] + a[1]*b[1] + a[2]*b[2]
-
-    def cross(a, b):
-        return a[1]*b[2] - a[2]*b[1], a[2]*b[0] - a[0]*b[2], a[0]*b[1] - a[1]*b[0]
-
     T, d = np.empty_like(tangent), np.empty_like(tangent)
     x, y, u, v = np.empty((4, len(T)))
     for i in range(len(T)):
         n, t = normal[i], tangent[i]
-        s = dot(t, n)
+        s = _dot3(t, n)
         p = t[0]-s*n[0], t[1]-s*n[1], t[2]-s*n[2]
-        length = max(np.sqrt(dot(p, p)), 1e-300)
+        length = max(np.sqrt(_dot3(p, p)), 1e-300)
         along = p[0]/length, p[1]/length, p[2]/length
-        across = cross(n, along)
+        across = _cross3(n, along)
         T[i, 0], T[i, 1], T[i, 2] = along
         d[i, 0], d[i, 1], d[i, 2] = across
         # As in _dual_frame, use the unoriented area even on a reversed
         # face. A Gram determinant can vanish on a regular skew chart.
-        area = cross(su[i], sv[i])
-        g = max(dot(area, area), 1e-300)
+        area = _cross3(su[i], sv[i])
+        g = max(_dot3(area, area), 1e-300)
         if not (np.isfinite(length) and np.isfinite(g)):
             return None
         r = area[0]/g, area[1]/g, area[2]/g
-        du, dv = cross(sv[i], r), cross(r, su[i])
-        x[i], y[i] = dot(du, along), dot(dv, along)
-        u[i], v[i] = dot(du, across), dot(dv, across)
+        du, dv = _cross3(sv[i], r), _cross3(r, su[i])
+        x[i], y[i] = _dot3(du, along), _dot3(dv, along)
+        u[i], v[i] = _dot3(du, across), _dot3(dv, across)
     # A single row in the direction sweep used by _section_projections.
     return T, d, (x[None], y[None]), (u[None], v[None])
 
@@ -4308,16 +4315,56 @@ def _edge_metrics(topology, samples, size, ev):
     return rows, info
 
 
+@njit(cache=True, error_model="numpy")
+def _edge_frame(su, sv, bu, bv, pa, pb, duv, sgn):
+    """Both oriented normals, edge tangent and continuity inputs in one pass."""
+    nA, nB, T = np.empty_like(su), np.empty_like(su), np.empty_like(su)
+    speed, gap, sine, cosine = np.empty((4, len(su)))
+    for i in range(len(su)):
+        a, b = _cross3(su[i], sv[i]), _cross3(bu[i], bv[i])
+        la, lb = np.sqrt(_dot3(a, a)), np.sqrt(_dot3(b, b))
+        dx = pa[i, 0] - pb[i, 0], pa[i, 1] - pb[i, 1], pa[i, 2] - pb[i, 2]
+        gap[i] = np.sqrt(_dot3(dx, dx))
+        for k in range(3):
+            nA[i, k] = a[k] / max(la, 1e-300) * sgn[i, 0]
+            nB[i, k] = b[k] / max(lb, 1e-300) * sgn[i, 1]
+            T[i, k] = su[i, k]*duv[i, 0] + sv[i, k]*duv[i, 1]
+        speed[i] = np.sqrt(_dot3(T[i], T[i]))
+        if not (np.isfinite(la) and np.isfinite(lb) and np.isfinite(speed[i]) and np.isfinite(gap[i])):
+            return None
+        dot = _dot3(nA[i], nB[i])
+        for k in range(3):
+            T[i, k] /= max(speed[i], 1e-300)
+            if dot < 0:
+                nB[i, k] = -nB[i, k]
+        cross = _cross3(nA[i], nB[i])
+        sine[i], cosine[i] = np.sqrt(_dot3(cross, cross)), abs(dot)
+        if not (np.isfinite(sine[i]) and np.isfinite(cosine[i])):
+            return None
+    return nA, nB, T, speed, gap, sine, cosine
+
+
 def _measure_edges(S, size, ev, kref=None, *, params=None):
     faces, edges = S["faces"], S["edges"]
     DA, DB = _derivs_for(S, ev, 0), _derivs_for(S, ev, 1)
-    nA = _unit(np.cross(DA[(1, 0)], DA[(0, 1)])) * S["sgn"][:, :1]
-    nB = _unit(np.cross(DB[(1, 0)], DB[(0, 1)])) * S["sgn"][:, 1:]
-    flip = _dot(nA, nB) < 0
-    nB = np.where(flip[:, None], -nB, nB)
-    tangent = DA[(1, 0)] * S["DUV"][:, :1] + DA[(0, 1)] * S["DUV"][:, 1:]
-    speed = np.linalg.norm(tangent, axis=1)
-    T = tangent / np.maximum(speed[:, None], 1e-300)
+    # _derivs_for packs both sides into contiguous XYZ rows. Keep
+    # exceptional arithmetic and strict error handling in NumPy.
+    frame = None
+    errors = np.geterr()
+    if (hasattr(_edge_frame, "py_func") and errors["under"] == "ignore"
+            and set(errors.values()) <= {"warn", "ignore"}):
+        frame = _edge_frame(DA[1, 0], DA[0, 1], DB[1, 0], DB[0, 1],
+                            DA[0, 0], DB[0, 0], S["DUV"], S["sgn"])
+    if frame is None:
+        nA = _unit(np.cross(DA[(1, 0)], DA[(0, 1)])) * S["sgn"][:, :1]
+        nB = _unit(np.cross(DB[(1, 0)], DB[(0, 1)])) * S["sgn"][:, 1:]
+        flip = _dot(nA, nB) < 0
+        nB = np.where(flip[:, None], -nB, nB)
+        tangent = DA[(1, 0)] * S["DUV"][:, :1] + DA[(0, 1)] * S["DUV"][:, 1:]
+        speed = np.linalg.norm(tangent, axis=1)
+        T = tangent / np.maximum(speed[:, None], 1e-300)
+    else:
+        nA, nB, T, speed, g0, sine, cosine = frame
     a, b = local(DA, nA, T), local(DB, nB, T)
     # With no normal or projected tangent, d = n x T vanishes. Both
     # atan2(0, 0) and the curvature along d would then read as zero.
@@ -4325,8 +4372,11 @@ def _measure_edges(S, size, ev, kref=None, *, params=None):
     if singular.size:
         edge = edges[np.searchsorted(S["offsets"], singular[0], side="right") - 1][0]
         raise ValueError(f"Singular cross-section at edge {edge}")
-    g0 = np.linalg.norm(DA[(0, 0)] - DB[(0, 0)], axis=1)
-    g1 = np.degrees(np.arctan2(np.linalg.norm(np.cross(nA, nB), axis=1), np.abs(_dot(nA, nB))))
+    if frame is None:
+        # Diagnose singular sections before any gap or angle overflow.
+        g0 = np.linalg.norm(DA[0, 0] - DB[0, 0], axis=1)
+        sine, cosine = np.linalg.norm(np.cross(nA, nB), axis=1), np.abs(_dot(nA, nB))
+    g1 = np.degrees(np.arctan2(sine, cosine))
     ka, kb = a["dd"], b["dd"]
     g2 = np.abs(ka - kb)
     g2rel = g2 / np.maximum(np.abs(ka) + np.abs(kb), 1e-300)

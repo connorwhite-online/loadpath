@@ -76,6 +76,46 @@ def test_normal_sections_share_tangents_across_directions():
         np.testing.assert_array_equal(paneltrim._section_rates(D), expected)
 
 
+def test_edge_geometry_preserves_normal_orientation_speed_and_gap():
+    rng = np.random.default_rng(175)
+    n = 37
+    su, sv, bu, bv, pa, pb = rng.normal(size=(6, n, 3))
+    duv = rng.normal(size=(n, 2))
+    sgn = rng.choice([-1., 1.], (n, 2))
+    sv[0] = su[0] + 1e-10*sv[0]
+    bu[1] = 0.
+    duv[2] = 0.
+    pb[3] = pa[3]
+    a = C._unit(np.cross(su, sv)) * sgn[:, :1]
+    b = C._unit(np.cross(bu, bv)) * sgn[:, 1:]
+    b[C._dot(a, b) < 0] *= -1
+    t = su*duv[:, :1] + sv*duv[:, 1:]
+    expected = (a, b, C._unit(t), np.linalg.norm(t, axis=1), np.linalg.norm(pa-pb, axis=1),
+                np.linalg.norm(np.cross(a, b), axis=1), np.abs(C._dot(a, b)))
+    actual = C._edge_frame(su, sv, bu, bv, pa, pb, duv, sgn)
+    for x, y in zip(expected, actual, strict=True):
+        assert x.tobytes() == y.tobytes()
+
+
+def test_edge_frame_defers_overflow_to_numpy():
+    from unittest.mock import patch
+
+    # A singular section must be diagnosed before a huge gap value
+    # elsewhere in the batch can overflow the squared distance.
+    a = {k: np.zeros((2, 3)) for k in C._DERIV}
+    a[1, 0][:, 0] = 1.
+    a[0, 1][1, 1] = 1.
+    b = dict(a)
+    b[0, 0] = np.array([[0., 0., 0.], [1e200, 0., 0.]])
+    s = dict(faces=[], edges=[(7,)], offsets=[0, 2], DUV=np.ones((2, 2)), sgn=np.ones((2, 2)))
+    with np.errstate(over="ignore"):
+        assert C._edge_frame(a[1, 0], a[0, 1], b[1, 0], b[0, 1],
+                             a[0, 0], b[0, 0], s["DUV"], s["sgn"]) is None
+    with np.errstate(over="raise"), patch.object(C, "_derivs_for", side_effect=[a, b]):
+        with np.testing.assert_raises_regex(ValueError, "Singular cross-section at edge 7"):
+            C._measure_edges(s, 1., {})
+
+
 def test_seam_sections_match_numpy_on_reversed_skew_and_singular_frames():
     from unittest.mock import patch
 
@@ -5525,6 +5565,7 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_singular_seam_cannot_pass,
          test_skew_parameters_preserve_section_curvature_and_rate, test_comb_kink_is_the_angle_between_both_slopes,
          test_normal_sections_share_tangents_across_directions,
+         test_edge_geometry_preserves_normal_orientation_speed_and_gap, test_edge_frame_defers_overflow_to_numpy,
          test_seam_sections_match_numpy_on_reversed_skew_and_singular_frames,
          test_edge_derivatives_keep_face_order_and_trim_limits,
          test_dense_section_projections_match_individual_directions,
