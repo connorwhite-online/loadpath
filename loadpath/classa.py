@@ -244,8 +244,9 @@ Near an end, probe for a clamped change in transverse curvature and
 for square-root motion of a stripe visibility boundary. Checked on
 analytic STEP graphs and against direct derivatives on trimmed Carrera joins.
 For changing stripe visibility, interpolate signed principal curvatures
-in distance along the join. Checked on a saddle crossing and against
-independent light sweeps on reweighted Carrera trims.
+in distance along the join. Sample on either side of each predicted
+crossing as for a sparse spline span. Checked on analytic saddles and
+against independent light sweeps on reweighted Carrera trims.
 For rational joins also fit in chord distance, assuming a locally
 fractional linear parameter map. Checked on reweighted STEP joins.
 Near-knot curvature peaks are checked on a widening strip and against
@@ -4136,7 +4137,7 @@ def _interior_stripe_probes(t, values, span, limit=1., *, points=None):
             yield probe
 
 
-def _visibility_probes(t, jumps, operators, speed, visible):
+def _visibility_probes(t, jumps, operators, speed, visible, *, degree=None, turns=None):
     """Locate changes in which light directions can show a stripe."""
     from math import radians, sin, sqrt
 
@@ -4147,6 +4148,7 @@ def _visibility_probes(t, jumps, operators, speed, visible):
     eligible = np.maximum(jumps[:-1], jumps[1:]) > minimum
     if not eligible.any():
         return
+    cuts = {}
     for W in operators:
         # The extrema of |W gamma| over unit directions are the
         # magnitudes of the principal curvatures. Keep their signs:
@@ -4155,19 +4157,44 @@ def _visibility_probes(t, jumps, operators, speed, visible):
         mean = (a + d) / 2
         radius = np.hypot((a - d) / 2, b)
         for k in (mean - radius, mean + radius):
+            lo = np.minimum(k[:-1], k[1:])
+            hi = np.maximum(k[:-1], k[1:])
             for limit in (-visible, visible):
-                low = k < limit
-                for i in np.flatnonzero(eligible & (low[:-1] != low[1:])):
+                for i in np.flatnonzero(eligible & (lo <= limit) & (hi >= limit) & (lo < hi)):
+                    # A crossing right at a sample still borders a gap.
+                    events = cuts.setdefault(i, set())
                     z = (limit - k[i]) / (k[i+1] - k[i])
-                    # For fractional linear reparameterization, the
-                    # speed ratio is the square of the weight ratio.
-                    # Invert the distance fraction z in this gap.
-                    left = z * sqrt(speed[i+1])
-                    right = (1-z) * sqrt(speed[i])
-                    if left > 0 and right > 0:
-                        probe = t[i] + (t[i+1] - t[i]) * (left / (left + right))
-                        if t[i] < probe < t[i+1]:
-                            yield probe
+                    if 0 < z < 1:
+                        events.add(z)
+
+    if not cuts:
+        return
+    if turns is not None:
+        # A sampled maximum next to a crossing can peak in either
+        # adjacent gap. Extend once, only across that shared sample.
+        for i in list(cuts):
+            for j, other in ((i, i-1), (i+1, i+1)):
+                if 0 < j < len(t)-1 and eligible[other] and turns[j-1] <= turns[j] >= turns[j+1]:
+                    cuts.setdefault(other, set())
+
+    count = _span_rule(degree)[0] if degree is not None else 0
+    for i, events in cuts.items():
+        # The limiting light can keep turning past a crossing. Treat
+        # the cuts as knots and sample each open piece in distance.
+        fractions = sorted(events)
+        if count:
+            bounds = [0., *fractions, 1.]
+            for a, b in zip(bounds, bounds[1:]):
+                fractions.extend(a + (b-a)*j/(count+1) for j in range(1, count+1))
+        # For fractional linear reparameterization, the speed ratio
+        # is the square of the weight ratio. Invert each fraction.
+        sa, sb = sqrt(speed[i]), sqrt(speed[i+1])
+        for z in fractions:
+            left, right = z * sb, (1-z) * sa
+            if left > 0 and right > 0:
+                probe = t[i] + (t[i+1] - t[i]) * (left / (left + right))
+                if t[i] < probe < t[i+1]:
+                    yield probe
 
 
 def _stripe_rechecks(S, ev, params, jump, kink, points, operators, speed, visible):
@@ -4228,7 +4255,8 @@ def _stripe_rechecks(S, ev, params, jump, kink, points, operators, speed, visibl
                 extra.extend(_interior_stripe_probes(ordered, turns, hi-lo, KINK_DEG, points=xyz))
             extra.extend(_end_turn_probes(ordered, turns, lo, hi))
             ordered_ops = (W[sites][order] for W in operators)
-            extra.extend(_visibility_probes(ordered, jumps, ordered_ops, speed[sites][order], visible))
+            extra.extend(_visibility_probes(ordered, jumps, ordered_ops, speed[sites][order], visible,
+                                            degree=p, turns=turns))
         if extra:
             yield r, np.concatenate((t, list(dict.fromkeys(extra))))
 

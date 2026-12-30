@@ -1977,6 +1977,25 @@ def test_stripe_turn_across_visibility_transition():
         assert (edge["stripeKink"] > 1) == (delta == .01)
 
 
+def test_stripe_peak_between_visibility_crossings():
+    # At x=0 the operators are diag(k, ±d). The limiting light has
+    # tan²(psi) = (k²-v²)/(v²-d²) and the turn is 2 atan(d tan(psi)/k).
+    # Sampling only the visibility crossings misses the peak between them.
+    k, v = .5, .25
+
+    def sheet(offset, y0):
+        return _graph(lambda x, y: (k*x*x + (10*x + offset)*y*y)/2, -.5, .5, y0, y0+1.)
+
+    for angle in (.999, 1.001):
+        h = np.tan(np.radians(angle/2))
+        d = k*v*h / np.sqrt(k*k - v*v + (k*h)**2)
+        shape = _shell([sheet(-d, -1.), sheet(d, 0.)])
+        rows, _ = C.edge_metrics(shape, size=C.STRIPE_PITCH/v)
+        edge, = rows
+        assert edge["G1"] < 1e-9 and edge["stripeJump"] < 1
+        assert abs(edge["stripeKink"] - angle) < 1e-8
+
+
 def test_visibility_probes_follow_rational_edge_speed():
     # In distance x = 4t/(1+3t) the smaller curvature 4x-2 crosses
     # the two visibility limits at x=1/4 and x=3/4. The magnitudes
@@ -1989,6 +2008,26 @@ def test_visibility_probes_follow_rational_edge_speed():
     reverse = list(C._visibility_probes(t, jumps, [W[::-1]], speed[::-1], 1.))
     np.testing.assert_allclose(sorted(forward), [1/13, 3/7])
     np.testing.assert_allclose(sorted(1-u for u in reverse), [1/13, 3/7])
+
+
+def test_visibility_refinement_straddles_a_sampled_peak():
+    # The curvature reaches the cutoff at the first site. A peak
+    # sampled at the second site can lie in either of the first two
+    # gaps. A level run beyond it must not propagate the refinement.
+    t = np.arange(4.)
+    W = np.array([[3., 0., 1.]] + [[3., 0., .5]]*3)
+    turns = np.array([.5, .9, .9, .9])
+    # Speed ratios of 16 and 1/16 put the distance midpoints at
+    # parameter fractions 1/5 and 4/5 in the two gaps.
+    speed = np.array([4., .25, 4., .25])
+    for direction in (1, -1):
+        probes = C._visibility_probes(t, np.full(4, .04), [W[::direction]], speed[::direction], 1.,
+                                      degree=3, turns=turns[::direction])
+        sites = np.array(list(probes))
+        if direction < 0:
+            sites = 3 - sites
+        assert np.all((0 < sites) & (sites < 2))
+        assert np.any(np.isclose(sites, .2)) and np.any(np.isclose(sites, 1.8))
 
 
 def test_visible_stripe_turn_near_either_end():
@@ -5505,7 +5544,8 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_pcurve_overlap_only_cuts_at_interior_ends,
          test_nonlinear_pcurve_crosses_short_spans_after_step,
          test_curvature_break_and_the_stripe_kink_formula, test_visible_stripe_turn_between_passing_jump_samples,
-         test_stripe_turn_across_visibility_transition, test_visibility_probes_follow_rational_edge_speed,
+         test_stripe_turn_across_visibility_transition, test_stripe_peak_between_visibility_crossings,
+         test_visibility_probes_follow_rational_edge_speed, test_visibility_refinement_straddles_a_sampled_peak,
          test_visible_stripe_turn_near_either_end, test_narrow_stripe_turn_near_vertex,
          test_visibility_probe_needs_resolved_parameters, test_predicted_end_turn_cannot_fail_a_flat_peak,
          test_predicted_stripe_turn_needs_a_measured_angle, test_stripe_kink_closed_form_matches_a_sweep,

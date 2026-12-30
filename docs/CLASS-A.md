@@ -478,6 +478,32 @@ All 232 safe pairs stayed clear. Missed peaks ranged from 1.015°
 to 1.017°. The two grids use different sites, so a denser run
 can still miss a peak found at the lower density.
 
+The limiting light can continue to turn past a crossing. For example,
+when the shape operators are `diag(k, ±d)` with `k > v > d > 0`,
+both gradients reach visibility at
+`tan² ψ = (k²−v²)/(v²−d²)`. Their turn there is
+`2 atan(d |tan ψ|/k)`. On a saddle where the transverse curvatures
+change sign, this can exceed one degree **between** crossings.
+
+Keep the predicted crossings from both faces and use them to split
+each affected gap in distance. Sample each piece as for a sparse
+spline span, with at least degree plus one interior points, rounded
+up to include the midpoint. If a sampled local maximum borders the
+gap, also sample the gap across that maximum when its jumps pass
+the same screen. Extend only once. All sites go into the existing
+recheck. The prediction still needs a visible turn somewhere on
+the join and can miss a stripe hidden at every initial sample.
+
+Against `e234de28`, the 256-pair sweep above went from 21 to 24
+of 24 detected breaks at 12 sites and from 20 to 24 at 36. All
+232 controls stayed clear. The 156 earlier pairs retained every
+decision. Together they used 9,065 distinct sites at the default
+density, up from 7,931, with the same 220 joins rechecked. On the
+other three faces of each window, repeat the edits with vertex
+turns of 0.85°, 0.925° and 0.999° and ratios of 1.5 and 5.
+Both versions caught all eight breaks and passed all 280 controls
+at both densities. The unedited STEP grades were unchanged.
+
 The first interior row also matters. On a clamped side the transverse
 derivative scales with the ratio of the interior and boundary weight
 sums. A fast increase in the interior sum can suppress the measured
