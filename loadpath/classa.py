@@ -307,6 +307,8 @@ Mixed derivatives of the transverse pole differences are checked on
 a sheared biquadratic and against normal sections of reopened STEP joins.
 Projecting nearly parallel pole steps before rounding is checked on
 reversed and reweighted graphs and compressed Carrera STEP joins.
+Cancellation within the velocity blend is checked on rotating tangent
+planes with analytic curvature rates on both sides of the comb limit.
 The compiled selection of slow sites is checked against NumPy at
 both clamped ends and on reopened STEP joins with uneven speeds. Locally removing
 tangential acceleration and jerk is checked against analytic rates on
@@ -2642,6 +2644,15 @@ def _compressed_partials(face, ev, uv, left, D):
             suspect = np.abs(scaled) > limit
             if ev.rational:
                 suspect |= np.abs(scaled + 2*step*(w1-1)) > w1*limit
+            # Opposing pole steps can cancel even at moderate q. The
+            # difference between blending magnitudes and taking the
+            # magnitude after blending measures the cancelled terms.
+            # q multiplies their roundoff in the reduced acceleration.
+            # Switch when this can cost half the available digits of
+            # a dot product with along.k + 1 active weights.
+            cancelled = np.max(blend(np.abs(d)) - np.abs(velocity), axis=1)
+            precision = (along.k+1)*np.finfo(np.longdouble).eps
+            suspect |= np.abs(q[:, 0])*cancelled*np.sqrt(precision) > np.max(np.abs(reduced), axis=1)
             if suspect.any():
                 project = _projected_steps(along, poles, weights)
                 jerk = jerk.copy()

@@ -1495,6 +1495,17 @@ def test_compressed_join_with_rotating_tangent_plane():
             assert (edge["combKink"] > 1) == bool(edit)
             assert report["class"] == ("A" if edit else "A+")
 
+    # With both parameters reversed, the cubic changes k' by
+    # n/(4096*144) at u=1/3. The comb angles are 0.988° and 1.005°.
+    m = 1/2048
+    for n, grade in ((-60, "A+"), (61, "A")):
+        upper = patch(1, m + np.array([1., -2., 4.])*3/16, n*m**3/4096)
+        faces = [SU.Surface(f.poles[::-1, ::-1].copy(), 4, 4) for f in (lower, upper)]
+        report = C.check(_shell(faces), target="A+", detail=True)
+        edge, = report["edges"]
+        assert (edge["combKink"] > 1) == (grade == "A")
+        assert report["class"] == grade
+
 
 def test_slow_opposing_charts_resolve_both_sides_of_the_comb_limit():
     # y = ±6(v²+h*v*(1-v)), x = 12u ± y/4. The normal section is
