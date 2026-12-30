@@ -305,6 +305,8 @@ Single-span Bezier weights are checked against the general recurrence
 on unit and shifted intervals, including extrapolated sites.
 Mixed derivatives of the transverse pole differences are checked on
 a sheared biquadratic and against normal sections of reopened STEP joins.
+Projecting nearly parallel pole steps before rounding is checked on
+reversed and reweighted graphs and compressed Carrera STEP joins.
 The compiled selection of slow sites is checked against NumPy at
 both clamped ends and on reopened STEP joins with uneven speeds. Locally removing
 tangential acceleration and jerk is checked against analytic rates on
@@ -2467,6 +2469,69 @@ def _compressed_blends(along, u, weights):
     return blend, rate
 
 
+def _integer_basis(p, active, u):
+    """Cox-de Boor weights up to a common integer factor on one span."""
+    from math import comb, lcm
+    from .stripefield import _integers
+
+    x, *knots = _integers([u, *active])
+    if knots[0] == knots[p-1] and knots[p] == knots[-1]:
+        a, b = x-knots[0], knots[-1]-x
+        basis = [comb(p, k)*a**k*b**(p-k) for k in range(p+1)]
+    else:
+        basis = [1]
+        for k in range(1, p+1):
+            # As in _compressed_basis, each width spans the active interval.
+            lo, hi = knots[p-k:p], knots[p:p+k]
+            widths = [b-a for a, b in zip(lo, hi)]
+            common = lcm(*widths)
+            new = [0]*(k+1)
+            for r, value in enumerate(basis):
+                v = value*(common//widths[r])
+                new[r] += (hi[r]-x)*v
+                new[r+1] += (x-lo[r])*v
+            basis = new
+
+    # Mixed signed and unsigned integer ranges can infer float64.
+    return np.asarray(basis, dtype=object)
+
+
+def _projected_steps(along, poles, weights):
+    """Blend pole steps and remove the first step's direction before rounding."""
+    from .stripefield import _integers
+
+    p, t = along.k, along.t
+
+    @lru_cache(1)
+    def support(i):
+        # Adjacent sites often use the same net. Include a unit
+        # coordinate to recover its length scale after clearing denominators.
+        block = slice(i, i+p+1)
+        net = poles[:, block]
+        values = _integers([1., *net.ravel()])
+        xyz = values[1:].reshape(net.shape)
+        w = None if weights is None else _integers(weights[block])
+        return xyz[1:] - xyz[0], values[0], w
+
+    def project(u, pivot):
+        i = np.searchsorted(t[p+1:-p-1], u, side="right")
+        steps, scale, w = support(i)
+        basis = _integer_basis(p, t[i+1:i+2*p+1], u)
+        if w is not None:
+            basis *= w
+        # For each offset B compute B - A*(B[pivot]/A[pivot]) as
+        # integer minors. The first step A and B share a weight sum.
+        offsets = basis @ steps
+        first, rest = offsets[0], offsets[1:]
+        denom = first[pivot]*sum(basis)*scale
+        if not denom:
+            return None
+        minors = first[pivot]*rest - rest[:, pivot, None]*first
+        return np.asarray(minors/denom, dtype=np.longdouble)
+
+    return project
+
+
 def _compressed_partials(face, ev, uv, left, D):
     """Choose local transverse coordinates for stable clamped edge sections."""
     from OCP.BRep import BRep_Tool
@@ -2529,7 +2594,8 @@ def _compressed_partials(face, ev, uv, left, D):
             d = slope*w1*delta[0]
             dd = c1*w1*delta[0] + c2*w2*delta[1] - 2*dw*d
             u = ev._parameters(*uv[rows].T, left[rows])[1-axis]
-            blend, rate = _compressed_blends(along, u, w[0] if ev.rational else None)
+            weights = w[0] if ev.rational else None
+            blend, rate = _compressed_blends(along, u, weights)
 
             third = D[3-3*axis, 3*axis]
             if p == 2 or n == 4:
@@ -2565,6 +2631,29 @@ def _compressed_partials(face, ev, uv, left, D):
                 transverse = blend(dd - dd[:, k, None]*direction)
                 drift = blend(d - d[:, k, None]*direction)
                 reduced = transverse - q*drift + reduced[:, k, None]*direction
+            # At extreme compression the h^-5 amplification above can
+            # exhaust even the working precision. Also check compression
+            # before any local geometric reweighting. On a unit span
+            # r*t/(1+(r-1)*t) takes q to r*q - 2*(r-1).
+            scaled = q[:, 0]*span
+            limit = np.finfo(np.longdouble).eps**(-1/5)
+            suspect = np.abs(scaled) > limit
+            if ev.rational:
+                suspect |= np.abs(scaled + 2*step*(w1-1)) > w1*limit
+            if suspect.any():
+                project = _projected_steps(along, poles, weights)
+                jerk = jerk.copy()
+                for j in np.flatnonzero(suspect):
+                    offsets = project(u[j], idx[1][j])
+                    if offsets is None:
+                        continue
+                    # The first pole step projects to zero, including
+                    # the terms in d from the rational quotient rule.
+                    reduced[j] = c2*w2*offsets[0]
+                    if n == 4:
+                        jerk[j] = b*w2*offsets[0] + c*w3*offsets[1] - 3*dw*reduced[j]
+                    elif p == 2:
+                        jerk[j] = -3*dw*reduced[j]
             jerk = jerk - 3*q*reduced
             r = ratio(jerk)
             first[rows], second[rows] = velocity, reduced

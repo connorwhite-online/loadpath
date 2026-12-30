@@ -1377,6 +1377,36 @@ def test_compressed_rows_keep_strict_limits_and_order_at_both_ends():
     assert C._compressed_rows(x, first, second, 0., 1., .5, 2., 2.) is None
 
 
+def test_projected_steps_keep_small_offsets_across_repeated_knots():
+    from scipy.interpolate import BSpline
+
+    t = [-2., -2., -2., 0., 0., 1., 4., 4., 4.]
+    basis = BSpline(t, np.eye(6), 2)
+    w = np.array([1., 2., 3., 1., 2., 1.])
+    poles = np.zeros((3, 6, 3))
+    poles[1, :, 0] = 1.
+    poles[1, :, 1] = np.arange(6)
+    poles[2] = 3*poles[1]
+    # Only the offset from the triple step should survive projection.
+    offset = np.arange(1., 7.)*2.**-47
+    poles[2, :, 1] += offset
+    project = C._projected_steps(basis, poles, w)
+    for u in (-2., -.25, 0., .25, 1., 3., 4.):
+        row = basis(u)*w
+        expected = (row @ offset)/row.sum()
+        projected, = project(u, 0)
+        np.testing.assert_allclose(projected, [0., expected, 0.], rtol=1.e-14, atol=0.)
+
+    # The last Bernstein numerator fits uint64 but not int64. Rounding
+    # before projection erases the first pole's entire contribution.
+    basis = BSpline([0., 0., 0., 1., 1., 1.], np.eye(3), 2)
+    poles = poles[:, :3].copy()
+    poles[2] = 3*poles[1]
+    poles[2, 0, 1] += 1.
+    project = C._projected_steps(basis, poles, None)
+    np.testing.assert_array_equal(project(1-2.**-32, 0), [[0., 2.**-64, 0.]])
+
+
 def test_compressed_mixed_derivatives_preserve_a_sheared_graph():
     from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace
 
@@ -1448,6 +1478,19 @@ def test_compressed_join_with_rotating_tangent_plane():
         for edit in (0., 9*m**3/512):
             upper = patch(1, m + np.array([1., -2., 4.])*3/16, edit)
             report = C.check(_shell([lower, upper]), target="A+", detail=True)
+            edge, = report["edges"]
+            assert (edge["combKink"] > 1) == bool(edit)
+            assert report["class"] == ("A" if edit else "A+")
+
+    # Reversing the edge and slowing the transverse coordinate again
+    # with geometric weights must preserve both the graph and the break.
+    m = 1/4096
+    weights = np.broadcast_to(.5**np.arange(5), (5, 5))
+    for edit in (0., -9*m**3/512):
+        upper = patch(1, m + np.array([1., -2., 4.])*3/16, edit)
+        for step, w in ((1, None), (-1, weights)):
+            faces = [SU.Surface(f.poles[::step].copy(), 4, 4, weights=w) for f in (lower, upper)]
+            report = C.check(_shell(faces), target="A+", detail=True)
             edge, = report["edges"]
             assert (edge["combKink"] > 1) == bool(edit)
             assert report["class"] == ("A" if edit else "A+")
@@ -6771,6 +6814,7 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_interior_polynomial_speed_minimum_after_step,
          test_transverse_rate_removes_shear_and_weight_derivatives,
          test_compressed_rows_keep_strict_limits_and_order_at_both_ends,
+         test_projected_steps_keep_small_offsets_across_repeated_knots,
          test_compressed_mixed_derivatives_preserve_a_sheared_graph,
          test_compressed_join_preserves_a_smooth_parabolic_section,
          test_compressed_join_with_rotating_tangent_plane,
