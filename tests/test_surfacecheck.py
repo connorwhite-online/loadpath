@@ -742,6 +742,54 @@ def test_zebra_scan_interpolation_resolves_narrow_bands_with_four_normals():
     assert np.mean((shifted-reference)**2) < np.mean((preview-reference)**2)
 
 
+def test_zebra_scan_streams_oversized_shifted_rows_without_filling_the_basis_cache():
+    from unittest.mock import patch
+    from loadpath import surfacing
+
+    u, v = np.mgrid[:3, :3]
+    panel = _Panel(np.stack((u, v, u*v/3), axis=2), 2, 2, weights=1. + u + v)
+    opts = dict(crop=(3, 2, 12, 9), supersample=4, sample_pattern="hammersley")
+    args = panel, 15, 13, [35., 90.], 23.5
+    expected = Q.zebra_scan(*args, **opts)
+    # One strip fits, but the 16 fine offsets together exceed the
+    # matrix budget on both axes. Each row is used exactly once.
+    with patch.object(surfacing, "_BASIS_CACHE_MAX_ENTRY", 9*7*3*8), \
+            patch.object(surfacing, "_BASIS_CACHE", {}) as cache, \
+            patch.object(surfacing, "_open_basis", wraps=surfacing._open_basis) as rows:
+        actual = Q.zebra_scan(*args, **opts)
+        assert not cache
+        assert [len(call.args[2]) for call in rows.call_args_list] == [9, 7]*16
+    np.testing.assert_array_equal(actual, expected)
+
+
+def test_zebra_scan_streams_only_u_across_strips_and_respects_custom_bases():
+    from unittest.mock import patch
+    from loadpath import surfacing
+
+    u, v = np.mgrid[:4, :3]
+    panel = _Panel(np.stack((u, v, u*v), axis=2), 2, 2, weights=1. + v + u,
+                   uknots=[0., 0., 0., .37, 1., 1., 1.])
+
+    def rays(preview):
+        blocks, _, _ = Q._scan_geometry(panel, 15, 13, 4, "rotated", (3, 2, 12, 9),
+                                        Q._scan_rays, preview)
+        return np.concatenate([r for _, r in blocks]).view(np.uint64)
+
+    # A custom basis takes the full-table path on the same strip layout.
+    with patch.object(surfacing, "_BASIS_CACHE_MAX_ENTRY", 4*7*3*8):
+        for preview in (False, True):
+            with patch.object(panel, "_basis", wraps=panel._basis) as custom:
+                expected = rays(preview)
+                assert custom.called
+            with patch.object(surfacing, "_open_basis", wraps=surfacing._open_basis) as rows:
+                np.testing.assert_array_equal(rays(preview), expected)
+            if not preview:
+                # Three u strips, including a one-column tail. The v basis
+                # and its derivative are each computed once for all strips.
+                sizes = [len(call.args[2]) for call in rows.call_args_list]
+                assert sizes == [7*16]*2 + [4]*32 + [1]*16
+
+
 def test_zebra_scan_smooth_preview_uses_only_the_two_ends_per_axis():
     from unittest.mock import patch
     from loadpath import surfacing

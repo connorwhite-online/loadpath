@@ -61,6 +61,8 @@ catch a phantom ridge or a lump before anyone looks:
   Compared masked copies of steep rays with indexed replacement on
   the same windows, including tilted crops, partial strips and a
   grazing roof view that releases its unused corner samples.
+  Checked on-demand spline rows for shifted samples against full
+  basis tables on the six windows and a cropped rational spline.
   `ZebraGrid` and `zebra_scan_views` share analytic normals across views. Checked
   against fresh scans, rigidly rotated control nets and independent STEP
   normals on six reopened Carrera panels. Checked packed buffer reuse
@@ -1743,14 +1745,28 @@ def _scan_lights(angles, stripes):
     return zip(up, side)
 
 
-def _scan_axis(surface, axis, start, stop, size, period, preview):
+def _scan_axis(surface, axis, start, stop, size, period, preview, *, single_use):
     """Select spline rows for one subpixel offset across a cropped axis."""
-    def basis(first, last, stride=1):
+    from .surfacing import Surface, _BASIS_CACHE_MAX_ENTRY, _open_basis
+
+    def sites(first, last, stride=1):
         # Index the full subpixel grid before normalizing, even for a crop.
-        t = (np.arange(first, last, stride) + .5) / (size*period)
+        return (np.arange(first, last, stride) + .5) / (size*period)
+
+    def basis(first, last, stride=1):
+        t = sites(first, last, stride)
         return {d: surface._basis(axis, t, d) for d in (0, 1)}
 
-    if not preview:
+    # A shifted grid visits each fine row once per strip. If the full
+    # matrix would miss the cache, evaluate just the requested rows and
+    # keep these one-use slices out of the shared fitting cache as well.
+    stream = False
+    if single_use and getattr(surface._basis, "__func__", None) is Surface._basis:
+        knots, degree, periodic = surface._axis(axis)
+        n = surface.poles.shape[0 if axis == "u" else 1]
+        stream = not periodic and (stop-start)*period*n*np.dtype(float).itemsize > _BASIS_CACHE_MAX_ENTRY
+
+    if not preview and not stream:
         full = basis(start*period, stop*period)
 
         def direct(offset, cols=slice(None)):
@@ -1758,9 +1774,10 @@ def _scan_axis(surface, axis, start, stop, size, period, preview):
 
         return direct
 
-    # Keep just the two ends for smooth previews. Batch interior rows
-    # only for the current steep span in u, sharing v across all strips.
-    ends = {i: basis(start*period + i, stop*period, period) for i in (0, period-1)}
+    # Smooth previews reuse the two ends for the corner probes.
+    ends = {}
+    if preview:
+        ends = {i: basis(start*period + i, stop*period, period) for i in (0, period-1)}
 
     @lru_cache(maxsize=1)
     def interior(lo, hi):
@@ -1769,6 +1786,10 @@ def _scan_axis(surface, axis, start, stop, size, period, preview):
     def select(offset, cols=slice(0, stop-start)):
         if offset in ends:
             return {d: b[cols] for d, b in ends[offset].items()}
+        if stream:
+            t = sites((start+cols.start)*period + offset, (start+cols.stop)*period, period)
+            values, slopes = _open_basis(knots, degree, t, 1, through=True)
+            return {0: values, 1: slopes}
         rows = interior(cols.start, cols.stop)
         return {d: b[offset::period] for d, b in rows.items()}
 
@@ -1791,10 +1812,12 @@ def _scan_geometry(surface, width, height, supersample, sample_pattern, crop, ev
     period = k*k if strata is not None else k
     preview = interpolate_rays and k > 2 and _scan_smooth(surface)
     # Image rows run downwards. Start v at the bottom and reverse on write.
-    Bu = _scan_axis(surface, "u", left, right, width, period, preview)
-    Bv = _scan_axis(surface, "v", height-bottom, height-top, height, period, preview)
-    poles = _normal_poles(surface)
     step = max(1, _BASIS_CACHE_MAX_ENTRY // (3 * shape[0] * np.dtype(float).itemsize))
+    # Strips partition u, but every strip reuses the same v rows.
+    Bu = _scan_axis(surface, "u", left, right, width, period, preview, single_use=strata is not None)
+    Bv = _scan_axis(surface, "v", height-bottom, height-top, height, period, preview,
+                    single_use=strata is not None and shape[1] <= step)
+    poles = _normal_poles(surface)
 
     def offsets():
         for index in range(k*k):
