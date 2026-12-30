@@ -1406,6 +1406,32 @@ def test_mesh_zebra_keeps_separate_custom_camera_projections():
     np.testing.assert_array_equal(image, Q.zebra_image(mesh, Camera(**settings), smooth=0))
 
 
+def test_mesh_zebra_reflects_packed_blocks_at_the_original_sensor_pixels():
+    from unittest.mock import patch
+    from loadpath import surfacing
+
+    # Strided coverage, missing rows and a lone sample after two blocks.
+    mask = np.zeros((17, 19), bool).T
+    mask[::4, 1::2] = True
+    mask[1::4, 2::3] = True
+    assert mask.sum() == 65
+    normals = np.random.default_rng(142).normal(size=(65, 3))
+    normals[31:34] = [[0., -0., 0.], [0., 0., 1e-13], [-1., 0., 0.]]
+    normals.flags.writeable = mask.flags.writeable = False
+    for lens in (dict(ortho=4.), dict(fov=47.)):
+        cam = Camera(position=(1., 2., 3.), look_at=(0., 0., 0.), width=17, height=19, **lens)
+        axis = cam.up + .25*cam.right
+        rays = Q._reflected_rays(normals, mask, cam, normalize=True)
+        up, side = Q._stripe_axes(cam, axis)
+        expected = np.arctan2(rays @ up, rays @ side)
+        with patch.object(surfacing, "_BASIS_CACHE_MAX_ENTRY", 32*4*rays.itemsize), \
+                patch.object(Q, "_reflected_rays", wraps=Q._reflected_rays) as reflect:
+            actual = Q._reflection_angles(normals, mask, cam, axis)
+        sizes = [len(call.args[0]) for call in reflect.call_args_list]
+        assert sizes == ([32, 33] if cam.perspective else [65])
+        assert actual.tobytes() == expected.tobytes()
+
+
 def test_zebra_reflections_keep_xyz_rounding_and_read_only_normals():
     # Signed zeros can choose opposite sides of the atan2 cut. Include
     # vanishing interpolants and both sides of the normalization floor.

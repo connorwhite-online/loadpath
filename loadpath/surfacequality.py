@@ -83,6 +83,8 @@ catch a phantom ridge or a lump before anyone looks:
   Carrera, overlapping faces and meshes with unused vertices.
   Compared zebra smoothing with the unique-edge graph on the Carrera
   and on duplicate, collapsed and non-manifold triangles.
+  Checked blocked mesh reflection angles against full-frame reflection
+  on the Carrera, sparse masks and oblique perspective views.
   Checked ray refinement against analytic graphs and independent height
   intersections on six reopened Carrera panels. Compared skipping frozen
   rays with full refinement on those panels and six closed STEP fixtures.
@@ -2452,7 +2454,25 @@ def _zebra_pixels(n, m, camera, stripes, axis, background, phase=0.):
 
 
 def _reflection_angles(n, m, camera, axis):
-    return _stripe_angles(_reflected_rays(n, m, camera, normalize=True), _stripe_axes(camera, axis))
+    from .surfacing import _probe_blocks
+
+    axes = _stripe_axes(camera, axis)
+    step = _stripe_block_size(np.dtype(float).itemsize)
+    # Orthographic views already share a single incident direction.
+    if not camera.perspective or len(n) <= step:
+        return _stripe_angles(_reflected_rays(n, m, camera, normalize=True), axes)
+
+    # Mesh stills only need the angles. Reflect in the same packed blocks
+    # used for projection so no full-frame XYZ rays are retained. Recover
+    # perspective sensor coordinates in mask order, even across row gaps.
+    pixels = np.flatnonzero(m)
+    angles = np.empty(len(n))
+    for block in _probe_blocks(len(n), step):
+        sensor = np.divmod(pixels[block], m.shape[1])
+        rays = _reflected_rays(n[block], None, camera, normalize=True, sensor=sensor)
+        _project_stripe_angles(rays, axes, angles[block])
+        del rays, sensor
+    return angles
 
 
 def _reflected_rays(n, m, camera, *, normalize=False, offsets=None, first_row=0, sensor=None):
@@ -2517,29 +2537,32 @@ def _stripe_axes(camera, axis):
     return up.astype(float), side
 
 
-def _stripe_angles(refl, axes):
+def _stripe_block_size(itemsize):
     from .surfacing import _BASIS_CACHE_MAX_ENTRY
 
-    up, side = axes
     # Keep the XYZ rays and one side projection local to a block.
     # The up projection can go straight into the final angles.
-    step = max(2, _BASIS_CACHE_MAX_ENTRY // (4 * refl.itemsize))
+    return max(2, _BASIS_CACHE_MAX_ENTRY // (4 * itemsize))
+
+
+def _project_stripe_angles(rays, axes, out):
+    up, side = axes
+    np.matmul(rays, up, out=out)
+    np.arctan2(out, rays @ side, out=out)
+
+
+def _stripe_angles(refl, axes):
+    from .surfacing import _probe_blocks
+
+    up, side = axes
+    step = _stripe_block_size(refl.itemsize)
     if len(refl) <= step:
         angles = refl @ up
         return np.arctan2(angles, refl @ side, out=angles)
 
     angles = np.empty(len(refl), dtype=np.result_type(refl, up, side))
-    start = 0
-    while start < len(refl):
-        stop = start + step
-        # A singleton tail can select a differently rounded vector dot
-        # instead of the matrix-vector product used for the other rays.
-        if stop == len(refl) - 1:
-            stop += 1
-        rays, out = refl[start:stop], angles[start:stop]
-        np.matmul(rays, up, out=out)
-        np.arctan2(out, rays @ side, out=out)
-        start = stop
+    for block in _probe_blocks(len(refl), step):
+        _project_stripe_angles(refl[block], axes, angles[block])
     return angles
 
 
