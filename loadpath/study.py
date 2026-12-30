@@ -856,6 +856,7 @@ def design_at(study: Study, domain: Domain, radius: float, vf: float, x0=None, b
     _sound(report, mesh)
     if res.warp:
         report["warp"] = res.warp
+    _coarse_probe(study, domain, mesh, note)
     o.report = report
     o.voxel_sf = report.get("safetyFactor")
     m = _margin(study, report)
@@ -929,6 +930,25 @@ def optimizer_radius(study: Study, domain: Domain) -> float | None:
     from .crosscheck import stress_radius
 
     return float(stress_radius(study, domain.pitch)[0])
+
+
+def _coarse_probe(study: Study, domain: Domain, mesh, emit) -> None:
+    """Measurement only (LOADPATH_COARSE_PROBE=1, off otherwise): read a search part again at
+    coarser verify settings and log the safety factors and seconds, to see what a cheaper
+    search-only reading would save and how far it strays. Changes no result."""
+    if os.environ.get("LOADPATH_COARSE_PROBE") != "1":
+        return
+    for name, kw in (("search", {}), ("norefine", {"refine": 0}),
+                     ("coarse15", {"refine": 0, "max_pitch": 1.5 * domain.pitch, "max_cells": 18000}),
+                     ("coarse2", {"refine": 0, "max_pitch": 2.0 * domain.pitch, "max_cells": 7500})):
+        t = time.time()
+        try:
+            r = verify_part(study, mesh, min_pitch=0.5 * domain.pitch, contact_band=contact_band(study, domain),
+                            **{"max_pitch": domain.pitch, **kw}, shell_cells=SEARCH_SHELL_CELLS, allow_bodies=COUNTED)
+            sf = r.get("safetyFactor")
+        except (RuntimeError, ValueError):
+            sf = None
+        emit({"stage": "coarse-probe", "variant": name, "sf": sf, "seconds": round(time.time() - t, 1)})
 
 
 def contact_band(study: Study, domain: "Domain | float") -> float:
@@ -3277,6 +3297,7 @@ def _search(study: Study, on_progress, should_stop, fallback: bool, prefetch: _T
             mat = study.material
             report = {"mass": float(mesh.volume) * mat.density / 1000.0, "safetyFactor": 0.0,
                       "cases": [], "warnings": [f"verification failed: {exc}"]}
+        _coarse_probe(study, domain, mesh, emit)
         if report.get("cases"):
             mesh, rinfo, report = _round_hotspots(
                 study, domain, xphys if xlevel is None else xlevel, mesh, rinfo, report,
