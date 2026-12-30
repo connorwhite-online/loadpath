@@ -3203,6 +3203,48 @@ def test_polynomial_crop_charges_trim_drift_in_spatial_units():
             assert size is None
 
 
+def test_oblique_trim_excludes_the_support_corner_after_step():
+    import tempfile
+    from OCP.Precision import Precision
+    from loadpath import step
+
+    # At the top left, Z = 6*(1+h-a). The untrimmed (0,1)
+    # corner at Z = 6 makes the one-stripe check fail spuriously.
+    w, h, a = 2048., 2.**-16, .125
+    s, t = np.mgrid[0:1:4j, 0:1:4j]
+    ss = np.array([0., 0., 1/3, 1.])[:, None]
+    panel = SU.Surface(np.stack((48*s, w*(t+(s-ss)/32), 6*(t-s)), -1))
+    panel.sample_uv = np.array([[0., 0.], [1., 0.], [1., 1.], [a, 1+h]])
+    face = SU.trim_panel(panel, np.array([[0, 1, 2], [0, 2, 3]]))
+    # Join a parabola at s=1. Shift the transverse tangent along
+    # the join to make its Y component zero. In that frame the
+    # left profile has second derivative 12/32 in Z.
+    tangent = np.array([0., w, 6.])
+    normal = np.cross([48., 0., -6*31/32], tangent / np.linalg.norm(tangent))
+    k = C.STRIPE_PITCH / 2064.931
+    acc = 12/32 + k*np.linalg.norm(normal)**3/normal[2]
+    z = 6*(t-1) - 1.5*31/32*s + acc*ss/32
+    side = SU.Surface(np.stack((48+12*s, w*t, z), -1))
+    shell = _shell([face, side.face()])
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, "corner.step")
+        SU.write_step(shell, path, full_precision=True)
+        reopened = step.read_step(path)
+    # The top trim peaks between vertices. The far end of the side sets min Z.
+    q = (1 - 32*h/(1-a))/2
+    ymax = w*(1 + h*(1-q)/(1-a) + q*(1-q)/32)
+    tol = Precision.Confusion_s()
+    expected = np.linalg.norm(np.array([60., ymax, 6*(1+h-a)-z[-1, 0]]) + 2*tol)
+    for shape in (shell, reopened):
+        report = C.check(shape, target="A+", samples=12, grid=18, detail=True)
+        edge, = report["edges"]
+        assert abs(report["size"] - expected) < tol
+        assert report["size"] == C.part_size(shape)
+        assert abs(edge["G2"] - k) < 1e-12
+        assert abs(edge["stripeJump"] - expected/2064.931) < 1e-9
+        assert report["class"] == "A+"
+
+
 def test_short_rim_span_exposes_a_stripe_break_after_step():
     import tempfile
     from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace
@@ -6355,6 +6397,7 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_short_knot_spans_set_the_stripe_scale_at_a_distant_join,
          test_polynomial_crop_sets_the_stripe_scale_from_the_retained_peak,
          test_polynomial_crop_charges_trim_drift_in_spatial_units,
+         test_oblique_trim_excludes_the_support_corner_after_step,
          test_short_rim_span_exposes_a_stripe_break_after_step,
          test_enclosed_endpoints_cannot_hide_a_short_rim_span,
          test_fallback_keeps_a_step_rim_past_the_support_in_the_stripe_scale,

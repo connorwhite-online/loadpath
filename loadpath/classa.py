@@ -191,7 +191,9 @@ an independent homogeneous search on those cells after STEP transfer.
 Rim positions on unresolved overhangs are checked against exact extrema
 on knot-split planes and parabolic cylinders with bowed opposite edges.
 Fallback edge bounds are checked on narrow cubic spans, including
-transformed instances and reopened STEP panels.
+transformed instances and reopened STEP panels. Trim envelopes are
+checked against oblique cuts with known extrema and a sewn curvature
+jump on either side of the stripe limit after STEP transfer.
 Edge peak bounds are checked on tilted parabolas and against independent
 signed extrema on reopened Carrera cells with quadratic and cubic trims.
 Positive excess above the inset box is checked on rational parabolas
@@ -4076,13 +4078,62 @@ def _bound_rim(face, body, rim, spans, tol):
         BRepBndLib.AddOptimal_s(edge, rim, False, False)
 
 
+def _trim_envelope(face, s, tol):
+    """Outer XYZ limits from a polynomial face and the hull of its UV trim."""
+    from OCP.TopAbs import TopAbs_OUT
+    from .surfacing import Surface, _BASIS_CACHE_MAX_ENTRY
+
+    if (face.NbChildren() != 1 or s.IsUPeriodic() or s.IsVPeriodic()
+            or s.IsURational() or s.IsVRational()
+            or s.NbUPoles() * s.NbVPoles() * 3 * 8 > _BASIS_CACHE_MAX_ENTRY):
+        return None
+    try:
+        panel = Surface.from_geom(s)
+    except ValueError:  # unclamped or unresolved knots after normalization
+        return None
+
+    # Subtract the affine part at the Greville sites, leaving a spline
+    # in the same basis. Its pole magnitudes bound all interior peaks.
+    origin = panel.poles[0, 0]
+    net = panel.poles - origin
+    u, v = net[-1, 0], net[0, -1]
+    residual = net - panel.greville("u")[:, None, None]*u - panel.greville("v")[:, None]*v
+    error = np.abs(residual).max(axis=(0, 1))
+    # Only look for a discarded corner when at least one coordinate
+    # is affine to kernel precision and slopes along both axes.
+    if not np.any((error <= tol) & (np.abs(u) > tol) & (np.abs(v) > tol)):
+        return None
+
+    # An affine function reaches its extrema on the outline. Keep paired
+    # UV coordinates: independent U and V limits can restore a cut corner.
+    uv = _spline_boxes(face, _BASIS_CACHE_MAX_ENTRY // (3*8), controls=True)
+    if uv is None or _classifier(face).PerformInfinitePoint() != TopAbs_OUT:
+        return None
+    lo, hi = np.reshape(s.Bounds(), (2, 2)).T
+    uv = (uv-lo) / (hi-lo)
+    # Absolute Bernstein weights over an extended end span sum to
+    # (1+2d)^p. Limit their combined amplification to one bit.
+    growth = 1.
+    for i, (t, p) in enumerate(((panel.uknots, panel.udeg), (panel.vknots, panel.vdeg))):
+        d = max(0., -uv[:, i].min()/t[p+1], (uv[:, i].max()-1)/(1-t[-p-2]))
+        if d > .5:
+            return None
+        growth *= (1+2*d)**p
+    if not growth <= 2.:
+        return None
+
+    pad = growth * error + tol
+    xyz = uv @ np.stack((u, v))
+    return origin + xyz.min(axis=0) - pad, origin + xyz.max(axis=0) + pad
+
+
 def _fallback_box(shape):
     """Keep the reach of 3D spline trims when OCCT clips the face to its knots."""
     from OCP.BRep import BRep_Tool
     from OCP.Bnd import Bnd_Box
     from OCP.Geom import Geom_BSplineSurface
     from OCP.Precision import Precision
-    from OCP.TopAbs import TopAbs_FACE
+    from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE, TopAbs_VERTEX
     from OCP.TopExp import TopExp_Explorer
     from OCP.TopoDS import TopoDS
     from .booleans import box
@@ -4093,13 +4144,40 @@ def _fallback_box(shape):
     # extremum between two vertices can change stripe visibility.
     tol = Precision.Confusion_s()
     body, rim, spans = Bnd_Box(), Bnd_Box(), Bnd_Box()
-    body.Update(*lo, *hi)
+    splines, others = [], []
+    envelope = Bnd_Box()
     faces = TopExp_Explorer(shape, TopAbs_FACE)
     while faces.More():
         face = TopoDS.Face(faces.Current())
-        if isinstance(BRep_Tool.Surface_s(face), Geom_BSplineSurface):
-            _bound_rim(face, body, rim, spans, tol)
+        s = BRep_Tool.Surface_s(face)
+        limits = None
+        if isinstance(s, Geom_BSplineSurface):
+            splines.append(face)
+            limits = _trim_envelope(face, s, tol)
+        if limits is None:
+            others.append(face)
+        else:
+            envelope.Update(*limits[0], *limits[1])
         faces.Next()
+    # Preserve the kernel bounds of every neighbour. Check the actual
+    # 3D rims against the tighter box too, since STEP can refit a pcurve.
+    # A face envelope cannot account for free edges or isolated vertices.
+    if (not envelope.IsVoid()
+            and not TopExp_Explorer(shape, TopAbs_EDGE, TopAbs_FACE).More()
+            and not TopExp_Explorer(shape, TopAbs_VERTEX, TopAbs_EDGE).More()):
+        lower = np.asarray(envelope.CornerMin().Coord())
+        upper = np.asarray(envelope.CornerMax().Coord())
+        for face in others:
+            if not (np.any(lower > lo+tol) or np.any(upper < hi-tol)):
+                break
+            a, b = box(face)
+            lower, upper = np.minimum(lower, a), np.maximum(upper, b)
+        if np.all(lower <= hi) and np.all(upper >= lo):
+            lo = np.where(lower > lo+tol, lower, lo)
+            hi = np.where(upper < hi-tol, upper, hi)
+    body.Update(*lo, *hi)
+    for face in splines:
+        _bound_rim(face, body, rim, spans, tol)
     # Edge bounds already include the kernel confusion. Apply it to
     # the attained positions separately so it is counted only once.
     spans.Enlarge(tol)
@@ -6220,7 +6298,7 @@ def _spline_inside(face, uv, us, vs):
 
 
 def _spline_boxes(face, samples, *, lines_only=False, affine_extensions=False,
-                  polynomial_extensions=False):
+                  polynomial_extensions=False, controls=False):
     """Bound the UV trims of a nonperiodic spline, or request a pointwise test.
 
     A line lies in its endpoint box and a polynomial B-spline in its
@@ -6228,6 +6306,8 @@ def _spline_boxes(face, samples, *, lines_only=False, affine_extensions=False,
     wire order and UV closure independently of any source mesh. A shared
     3D vertex can bridge a UV gap larger than the classifier tolerance.
     Return the largest gap on each axis for spatial error accounting.
+    For a trim enclosure return the control points themselves, with
+    each endpoint gap closed inside its box, without caching the walk.
     Checked against pointwise OCCT on reimported Carrera panels.
     """
     from OCP.BRep import BRep_Tool
@@ -6278,7 +6358,13 @@ def _spline_boxes(face, samples, *, lines_only=False, affine_extensions=False,
                     return None
                 else:
                     poles = np.array([curve.Pole(i+1).Coord() for i in range(n_poles)])
-                hulls.append((poles.min(axis=0), poles.max(axis=0)))
+                if controls:
+                    required += len(poles)
+                    if required > samples:
+                        return None
+                    hulls.append(poles)
+                else:
+                    hulls.append((poles.min(axis=0), poles.max(axis=0)))
             if edge.Orientation() == TopAbs_REVERSED:
                 a, b = b, a
             elif edge.Orientation() != TopAbs_FORWARD:
@@ -6298,6 +6384,14 @@ def _spline_boxes(face, samples, *, lines_only=False, affine_extensions=False,
         if len(hulls) == previous_hulls and not _resolved_line_loop(starts):
             return None
         segments.append(ends)
+    if controls:
+        for ends in segments:
+            hulls.append(ends.reshape(-1, 2))
+            if gap.any():
+                x, y = np.roll(ends[:, 1], 1, axis=0).T
+                hulls.extend((np.column_stack((x, ends[:, 0, 1])), np.column_stack((ends[:, 0, 0], y))))
+        points = np.vstack(hulls)
+        return points if np.isfinite(points).all() else None
     if hulls:
         segments.append(np.asarray(hulls))
     bounds = segments[0] if len(segments) == 1 else np.concatenate(segments)
