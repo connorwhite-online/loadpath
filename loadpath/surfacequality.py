@@ -58,6 +58,9 @@ catch a phantom ridge or a lump before anyone looks:
   grids on those panels and direct sampling on creases and steep slopes.
   Checked the compact corner bases and restricted direct sampling
   against full-strip rays on the six windows, including grazing views.
+  Compared masked copies of steep rays with indexed replacement on
+  the same windows, including tilted crops, partial strips and a
+  grazing roof view that releases its unused corner samples.
   `ZebraGrid` and `zebra_scan_views` share analytic normals across views. Checked
   against fresh scans, rigidly rotated control nets and independent STEP
   normals on six reopened Carrera panels. Checked packed buffer reuse
@@ -1813,7 +1816,7 @@ def _scan_geometry(surface, width, height, supersample, sample_pattern, crop, ev
     def blocks():
         if preview:
             for cols in strips():
-                yield from _scan_bilinear(sample, cols, period, offsets())
+                yield from _scan_bilinear(sample, cols, period, offsets(), shifted=strata is not None)
         else:
             # Finish every subpixel offset of a strip together so a
             # batch needs wide integer sums only for these columns.
@@ -1834,31 +1837,41 @@ def _scan_smooth(surface):
     return True
 
 
-def _scan_bilinear(rays, cols, period, offsets):
+def _scan_bilinear(rays, cols, period, offsets, *, shifted=False):
     """Blend the extreme subpixel rays within each pixel, before atan2."""
     ends = (0, period-1)
-    corners = np.stack([rays(cols, x, y) for y in ends for x in ends])
+    corners = [rays(cols, x, y) for y in ends for x in ends]
     # Positive z keeps every blend away from the horizontal light axis.
     # Decide per pixel, so cropping does not change the fallback.
-    steep = np.flatnonzero(np.any(corners[:, :, 2] <= 0, axis=0))
-    if 0 < steep.size < corners.shape[1]:
+    steep = np.logical_or.reduce([corner[:, 2] <= 0 for corner in corners])
+    count = np.count_nonzero(steep)
+    if count == steep.size:
+        # Only the regular grid revisits the four corners. On a fully
+        # steep strip the shifted patterns need no corner rays after this.
+        if shifted:
+            corners.clear()
+    else:
+        corners = np.stack(corners)
+    if 0 < count < steep.size:
         # Samples are packed in column order. Keep the full v grid and
         # restrict direct evaluations to the columns spanning steep pixels.
         width = cols.stop - cols.start
-        height = corners.shape[1] // width
-        first, last = steep[0] // height, steep[-1] // height
+        height = steep.size // width
+        active = np.flatnonzero(steep.reshape(width, height).any(axis=1))
+        first, last = active[0], active[-1]
         if first == last and width > 1:
             # A single row of u bases would switch the spline products
             # from matrix to vector arithmetic and round differently.
             first = max(0, first-1)
             last = first+1
         direct = slice(cols.start + first, cols.start + last + 1)
-        local = steep - first*height if first else steep
+        span = slice(first*height, (last+1)*height)
+        mask = steep[span]
     for x, y in offsets:
-        if x in ends and y in ends:
+        if not shifted and x in ends and y in ends:
             yield cols, corners[2*(y != 0) + (x != 0)]
             continue
-        if steep.size == corners.shape[1]:
+        if count == steep.size:
             yield cols, rays(cols, x, y)
             continue
         # A common scale cancels between the two projected components.
@@ -1866,9 +1879,16 @@ def _scan_bilinear(rays, cols, period, offsets):
         u, v = x / (period-1), y / (period-1)
         weights = [(1-u)*(1-v), u*(1-v), (1-u)*v, u*v]
         out = np.einsum("i,ijk->jk", weights, corners)
-        if steep.size:
-            out[steep] = rays(direct, x, y)[local]
+        if count:
+            _scan_copy_steep(out[span], rays(direct, x, y), mask)
         yield cols, out
+
+
+def _scan_copy_steep(target, exact, mask):
+    # Tilted rays are contiguous per coordinate. Copy each plane without
+    # gathering temporary XYZ rows. Release the direct rays before yielding.
+    for dst, src in zip(target.T, exact.T):
+        np.copyto(dst, src, where=mask)
 
 
 def _scan_cross(a, b, *, out=None):

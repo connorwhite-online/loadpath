@@ -784,6 +784,60 @@ def test_zebra_scan_preview_restricts_direct_samples_to_the_steep_span():
         np.testing.assert_array_equal(steep, exact[:, 3*w//4:])
 
 
+def test_zebra_scan_preview_masks_partial_columns_and_releases_direct_rays():
+    from weakref import ref
+
+    # Five columns of four rays. Only one corner reaches the horizon
+    # in each flagged pixel, with a clean column between the two groups.
+    cols = slice(7, 12)
+    corners = np.ones((4, 20, 3))
+    corners[0, 5, 2] = 0.
+    corners[3, [12, 15], 2] = -1.
+    direct = -np.arange(60.).reshape(20, 3)
+    expected = corners.mean(axis=0)
+    expected[[5, 12, 15]] = direct[[5, 12, 15]]
+
+    for order in ("C", "F"):
+        seen = []
+
+        def rays(part, x, y):
+            if (x, y) == (1, 1):
+                assert part == slice(8, 11)
+                values = direct[4:16].copy(order=order)
+                seen.append(ref(values))
+                return values
+            assert part == cols
+            return corners[y + x//2].copy(order=order)
+
+        blocks = Q._scan_bilinear(rays, cols, 3, [(1, 1)])
+        region, actual = next(blocks)
+        assert region == cols and len(seen) == 1 and seen[0]() is None
+        np.testing.assert_array_equal(actual, expected)
+
+
+def test_zebra_scan_fully_steep_strip_keeps_only_reusable_corners():
+    from weakref import ref
+
+    panel = _Panel([[[x, y, 2*x] for y in (0., 1.)] for x in (0., 1.)], 1, 1)
+    for pattern in ("grid", "rotated", "hammersley"):
+        seen = []
+
+        def evaluate(a, b):
+            rays = Q._scan_rays(a, b)
+            assert np.all(rays[:, 2] < 0)
+            seen.append(ref(rays))
+            return rays
+
+        blocks, _, _ = Q._scan_geometry(panel, 5, 3, 4, pattern, None, evaluate, True)
+        _, first = next(blocks)
+        if pattern == "grid":
+            assert first is seen[0]()
+        else:
+            assert all(corner() is None for corner in seen[:4])
+        assert all(np.array_equal(first, rays) for _, rays in blocks)
+        assert len(seen) == (16 if pattern == "grid" else 20)
+
+
 def test_zebra_scan_interpolation_keeps_direct_samples_on_creases_and_steep_pixels():
     fold = _Panel([[[x, y, z] for y, z in [(0., .1), (.73, 0.), (1., .1)]]
                    for x in (0., 1.)], 1, 1, vknots=[0., 0., .73, 1., 1.])
