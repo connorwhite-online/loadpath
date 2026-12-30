@@ -265,6 +265,9 @@ sections and edited Carrera STEP joins.
 The strongest turn can lie away from this peak. Estimate the
 visible interval from a local polynomial in distance, checked on
 graphs with varying transverse curvature and reopened Carrera trims.
+Near the cutoff, expanding the turn about a principal direction
+predicts its displacement from the curvature peak. Checked on
+offset parabolic graphs and reweighted Carrera roof and hood joins.
 Near-knot curvature peaks are checked on a widening strip and against
 direct STEP derivatives on Carrera joins with varying transverse speed.
 Polynomial end probes assume affine transverse speed to suggest sites,
@@ -4234,27 +4237,52 @@ def _minimum_kink_jump():
     return 2 * sin(radians(KINK_DEG) / 2)
 
 
-def _stripe_fit_samples(t, bound, speed, span):
+def _stripe_fit_samples(t, bound, speed, span, *operators):
     # Mode and knot probes can coincide to edge precision. Keep every
     # site for grading but use just the first of each run for fitting.
     gaps = np.diff(t)
     resolution = np.finfo(float).eps * span
     if np.any(gaps <= resolution):
         keep = np.r_[True, gaps > resolution]
-        return t[keep], bound[keep], speed[keep]
-    return t, bound, speed
+        return t[keep], bound[keep], speed[keep], *(W[keep] for W in operators)
+    return t, bound, speed, *operators
 
 
-def _affine_stripe_probes(t, bound, speed, visible, span):
-    """Locate a curvature maximum assuming a parabolic normal section."""
-    from math import sqrt
+def _stripe_light_terms(WA, WB):
+    """Coefficients of visibility times turn near the limiting principal direction."""
+    from math import copysign, hypot, sqrt
+
+    def principal(W):
+        a, b, d = map(float, W)
+        m = (a+d)/2
+        r = copysign(hypot((a-d)/2, b), m)
+        return m+r, m-r, a, b
+
+    k, l, a, b = min(principal(WA), principal(WB), key=lambda row: abs(row[0]))
+    if abs(k) <= abs(l):
+        return None
+    # At G1 the gradient difference is (0, jump*gamma_y). For a
+    # small jump the turn is jump*|gamma_y (W gamma)_x|/|W gamma|².
+    # Near the cutoff |W gamma| ≈ |k| ≈ visible. Rotate gamma from
+    # the principal direction (c,s) by phi. Then gamma_y (W gamma)_x/k
+    # starts at cs with slope c²-(l/k)s². Either sign of phi is
+    # possible up to |sin(phi)| = sqrt(1-(visible/k)²)/sqrt(1-(l/k)²).
+    jump = abs(float(WA[2])-float(WB[2]))
+    cs, cc = b/(k-l), (a-l)/(k-l)
+    ratio = l/k
+    return jump*abs(cs), jump*abs(cc-ratio*(1-cc))/sqrt(1-ratio**2)
+
+
+def _affine_stripe_probes(t, bound, speed, visible, span, *, operators=(), turns=None):
+    """Locate curvature peaks and optionally collect nearby turn probes."""
+    from math import hypot, sqrt
 
     # For z = a*x²/2, K = |a|/(1+a²*x²)^(3/2). Thus K^(-2/3)
     # is quadratic in x and K^(1/3) ds is proportional to |dx|.
     # If x is fractional linear in t, its increment on a gap is
     # exactly the gap times the geometric mean of its end speeds.
     eps = np.finfo(float).eps
-    t, bound, speed = _stripe_fit_samples(t, bound, speed, span)
+    t, bound, speed, *operators = _stripe_fit_samples(t, bound, speed, span, *operators)
     if len(t) < 3:
         return
 
@@ -4281,17 +4309,45 @@ def _affine_stripe_probes(t, bound, speed, visible, span):
         if L+R <= 0:
             continue
         offset = (L*y - R*x) / (2*(L+R))
-        if not -x < offset < y or not 0 < mid - (L+R)*offset**2/(x*y) < limit:
+        minimum = mid - (L+R)*offset**2/(x*y)
+        if not -x < offset < y or not 0 < minimum < limit:
             continue
-        # Invert the fractional linear map within the selected gap.
-        if offset < 0:
-            lo, hi, left, right = a, b, (x+offset)*q1, -offset*q0
-        else:
-            lo, hi, left, right = b, c, offset*q2, (y-offset)*q1
-        if left > 0 and right > 0:
-            probe = lo + (hi-lo)*(left/(left+right))
-            if lo < probe < hi:
-                yield probe
+
+        def parameter(z):
+            # Invert within either gap of the triple. A turn peak
+            # can lie across the middle sample from the vertex.
+            if z < 0:
+                lo, hi, left, right = a, b, (x+z)*q1, -z*q0
+            else:
+                lo, hi, left, right = b, c, z*q2, (y-z)*q1
+            if left > 0 and right > 0:
+                probe = lo + (hi-lo)*(left/(left+right))
+                if lo < probe < hi:
+                    return probe
+
+        vertex = parameter(offset)
+        if vertex is not None:
+            yield vertex
+        if not operators or turns is None:
+            continue
+        A, B = operators
+        first = _stripe_light_terms(A[i-1], B[i-1])
+        last = _stripe_light_terms(A[i+1], B[i+1])
+        if first is None or last is None:
+            continue
+        # In units of the fitted half-width, approximate the visible
+        # light cone by h*sqrt(1-u²). Linearize the two coefficients
+        # across the triple. Keep their slopes at u=0 and the circular
+        # term, giving slope*u + height*sqrt(1-u²).
+        width = sqrt((limit-minimum)*x*y/(L+R))
+        h = sqrt(1-(minimum/limit)**3)
+        slope = width*((last[0]-first[0]) + h*(last[1]-first[1]))
+        height = h*((y-offset)*first[1] + (x+offset)*last[1])
+        if slope and height:
+            shift = width*(slope/hypot(slope, height))
+            probe = parameter(offset + shift)
+            if probe is not None and probe != vertex:
+                turns.append(probe)
 
 
 def _distance_probes(t, speed, i, fractions):
@@ -4362,14 +4418,18 @@ def _visibility_window_probes(t, bound, speed, visible, degree, peaks):
             yield from _distance_probes(t, speed, i, sites)
 
 
-def _visibility_peak_probes(t, bound, visible, span, points, speed, degree):
+def _visibility_peak_probes(t, bound, visible, span, points, speed, degree, operators=()):
     """Fit curvature through the cutoff where the turn drops to zero."""
     peaks = list(_interior_stripe_probes(t, bound, span, visible))
     if points is not None:
         peaks.extend(_interior_stripe_probes(t, bound, span, visible, points=points))
+    # Turn estimates are extra measurements only. They must not
+    # displace the curvature peaks used to bracket the cutoff.
+    turns = []
     if speed is not None:
-        peaks.extend(_affine_stripe_probes(t, bound, speed, visible, span))
+        peaks.extend(_affine_stripe_probes(t, bound, speed, visible, span, operators=operators, turns=turns))
     yield from peaks
+    yield from turns
     if peaks and degree is not None and speed is not None:
         t, bound, speed = _stripe_fit_samples(t, bound, speed, span)
         if len(t) >= 3:
@@ -4385,10 +4445,11 @@ def _hidden_stripe_probes(t, operators, visible, span, points, speed=None, *, de
 
     # Both gradients must reach the cutoff for the same light.
     # Their separate maxima only bound that common visibility.
+    operators = tuple(operators)
     left, right = map(radius, operators)
     bound = np.minimum(left, right)
     if bound.max() <= visible:
-        yield from _visibility_peak_probes(t, bound, visible, span, points, speed, degree)
+        yield from _visibility_peak_probes(t, bound, visible, span, points, speed, degree, operators)
 
 
 def _visibility_probes(t, jumps, operators, speed, visible, *, degree=None, turns=None,
@@ -4400,6 +4461,7 @@ def _visibility_probes(t, jumps, operators, speed, visible, *, degree=None, turn
         return
     cuts = {}
     radii = []
+    operators = tuple(operators)
     for W in operators:
         # The extrema of |W gamma| over unit directions are the
         # magnitudes of the principal curvatures. Keep their signs:
@@ -4436,7 +4498,7 @@ def _visibility_probes(t, jumps, operators, speed, visible, *, degree=None, turn
         # that gap in the span rule without moving any earlier cuts.
         bound = np.minimum(*radii)
         if bound.min() <= visible < bound.max():
-            for probe in _visibility_peak_probes(t, bound, visible, span, points, speed, degree):
+            for probe in _visibility_peak_probes(t, bound, visible, span, points, speed, degree, operators):
                 i = np.searchsorted(t, probe) - 1
                 if eligible[i]:
                     yield probe

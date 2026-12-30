@@ -653,6 +653,53 @@ On these 216 STEP pairs detection rose from 88 to 136 of 144 at 12
 samples and from 126 to 136 at 36. All eight misses at each
 density were 1.001° turns. The 72 controls stayed clear.
 
+### A turn maximum between visibility probes
+
+The curvature vertex and the strongest turn can even lie on opposite
+sides of a regular sample. Use the whole three-site affine fit above
+to predict an additional measurement. Keep the curvature vertex and
+all earlier probes in the same recheck.
+
+At G1, if the transverse curvature changes by `J`, the two stripe
+gradients differ only in their transverse components, by `J γ_y` up
+to sign. For a small jump and light direction `γ`, the turn in
+radians is approximately `|J γ_y (Wγ)_x| / |Wγ|²`. Take the side
+with smaller spectral radius. Write its principal curvatures as
+`k,l`, with `|k| > |l|`, and the direction of `k` as `(c,s)`.
+Turning the light by a small angle `φ` from that axis gives
+
+```text
+γ_y (Wγ)_x / k ≈ cs + (c² − (l/k)s²) φ
+|sin φ| ≤ sqrt(1 − (v/k)²) / sqrt(1 − (l/k)²)
+```
+
+Near the visibility cutoff `v`, approximate `|Wγ|` and `|k|` by
+`v` in the turn scale. Estimate the constant and angular terms at
+both ends of the triple, taking the larger turn over the two light
+directions. In units of the fitted half-width, call the displacement
+from the vertex `u`. Approximate the angular range by its value at
+the vertex times `sqrt(1−u²)`. Keeping the slope `m` of the two
+terms at the vertex and the angular term's height `h` gives the
+profile `constant + m u + h sqrt(1−u²)`. Its maximum is at
+`u = m / hypot(m,h)`. Skip the shift for equal principal magnitudes
+or a zero height or slope. This local approximation can be poor
+for a broad visible interval or a change of limiting side. Only
+the measured angle on the actual join determines the grade.
+
+Against `9b9f27e3`, the 216 varying-curvature pairs above gave 144
+of 144 detections at both 12 and 36 samples, up from 136 at each.
+All 72 controls stayed clear. On the 684 edited Carrera pairs at
+the fixed reference size the 12-sample mean absolute peak error
+fell from 0.014546° to 0.014470°. The same 324 joins were rechecked,
+with 29,721 total sites across the set, up from 29,369.
+
+Using each edited STEP pair's own diagonal changes the visibility
+cutoff. An independent 4,096-site check found 594 breaks. At 12
+samples, detection rose from 592 to 594. Both recoveries were the
+same roof edit with weight ratios 4 and 1/4, peaking at 1.000236°.
+Both versions caught all 594 at 36 samples. All 90 controls stayed
+clear. The one-degree limit is unchanged.
+
 The first interior row also matters. On a clamped side the transverse
 derivative scales with the ratio of the interior and boundary weight
 sums. A fast increase in the interior sum can suppress the measured
