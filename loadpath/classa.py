@@ -2578,6 +2578,40 @@ def _rim_points(e, uv):
     return points[:, :3] / points[:, 3:] if e.rational else points
 
 
+@njit(cache=True)
+def _bisect_rim(a, b, x, y, pad, lo, hi, tol, limit):
+    """Gather only live edges, in left-half then right-half order."""
+    live = np.empty(len(a), np.intp)
+    n = 0
+    for i in range(len(a)):
+        keep = False
+        for j in range(3):
+            mid = (x[i, j] + y[i, j]) / 2
+            upper, lower = mid + pad[i, j], mid - pad[i, j]
+            if not (np.isfinite(upper) and np.isfinite(lower)):
+                return None
+            if upper > hi[j] + tol or lower < lo[j] - tol:
+                keep = True
+        if keep:
+            live[n] = i
+            n += 1
+    if n > limit:
+        return None
+
+    u, v = np.empty((2, 2*n, 2))
+    p, q, error = np.empty((3, 2*n, 3))
+    for k in range(n):
+        i = live[k]
+        for j in range(2):
+            u[k, j], v[n+k, j] = a[i, j], b[i, j]
+            v[k, j] = u[n+k, j] = (a[i, j] + b[i, j]) / 2
+        for j in range(3):
+            # The caller evaluates the shared midpoint for q[k] and p[n+k].
+            p[k, j], q[n+k, j] = x[i, j], y[i, j]
+            error[k, j] = error[n+k, j] = pad[i, j] / 4
+    return u, v, p, q, error
+
+
 def _rim_extrema(e, lines, second, tol):
     """Enclose all six extrema along straight UV edges, including across knots."""
     from .surfacing import _BASIS_CACHE_MAX_ENTRY
@@ -2592,12 +2626,27 @@ def _rim_extrema(e, lines, second, tol):
     values = _rim_points(e, uv)
     lo, hi = values.min(axis=0), values.max(axis=0)
     x, y = values[::2], values[1::2]
+    limit = _BASIS_CACHE_MAX_ENTRY // (2 * max(e.A.shape[0], 3*e.A.shape[1]) * 8)
+    compact = _spline_row_jit()
+    if compact:
+        # Match the child layout once so the first level needs no separate compilation.
+        a, b, x, y = map(np.ascontiguousarray, (a, b, x, y))
     for _ in range(np.finfo(float).nmant):
+        children = _bisect_rim(a, b, x, y, pad, lo, hi, tol, limit) if compact else None
+        if children is not None:
+            a, b, x, y, pad = children
+            n = len(a) // 2
+            if not n:
+                return np.r_[-lo, hi]
+            z = _rim_points(e, b[:n])
+            y[:n] = x[n:] = z
+            lo, hi = np.minimum(lo, z.min(axis=0)), np.maximum(hi, z.max(axis=0))
+            continue
         middle = (x+y)/2
         keep = np.any((middle + pad > hi + tol) | (middle - pad < lo - tol), axis=1)
         if not keep.any():
             return np.r_[-lo, hi]
-        if 2*keep.sum() * max(e.A.shape[0], 3*e.A.shape[1]) * 8 > _BASIS_CACHE_MAX_ENTRY:
+        if keep.sum() > limit:
             break
         a, b, x, y = a[keep], b[keep], x[keep], y[keep]
         c = (a+b)/2

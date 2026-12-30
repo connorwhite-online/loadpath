@@ -2639,6 +2639,31 @@ def _oblique_quintic(f, extension):
     return SU.trim_panel(panel, np.array([[0, 1, 2], [0, 2, 3], [0, 3, 4]]))
 
 
+def test_rim_bisection_keeps_both_orders_at_the_workspace_limit():
+    from unittest.mock import patch
+    from OCP.Precision import Precision
+
+    # Both slanted edges reach the minimum at u = 3/8, in opposite
+    # halves. The straight connector needs no subdivision.
+    e = C._BSplineFace.from_surface(_graph(lambda u, v: (u-.375)**2, 0, 1, 0, 1))
+    lines = np.array([[[0., 0.], [1., .25]], [[1., .25], [1., 1.]], [[1., 1.], [0., .75]]])
+    second = np.zeros((3, 3))
+    second[0, 2] = 2.
+    tol = Precision.Confusion_s()
+    budget = 4 * max(e.A.shape[0], 3*e.A.shape[1]) * 8
+    with patch.object(SU, "_BASIS_CACHE_MAX_ENTRY", budget - 1):
+        assert C._rim_extrema(e, lines, second, tol) is None
+    with patch.object(SU, "_BASIS_CACHE_MAX_ENTRY", budget):
+        with np.errstate(under="raise"):
+            expected = C._rim_extrema(e, lines, second, tol)
+        with patch.object(np, "vstack", wraps=np.vstack) as stack:
+            actual = C._rim_extrema(e, lines, second, tol)
+    np.testing.assert_array_equal(actual, expected)
+    assert abs(e.origin[2] - actual[2]) < tol
+    if C._spline_row_jit():
+        stack.assert_not_called()
+
+
 def test_oblique_trim_resolves_edge_and_interior_extrema():
     from OCP.Precision import Precision
 
@@ -5828,6 +5853,7 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_stripe_kink_visibility_per_site, test_stripe_kink_skips_only_wholly_hidden_blocks,
          test_packed_stripe_products_keep_precision_and_limiting_direction,
          test_discarded_corner_cannot_change_stripe_scale_on_a_mixed_shell,
+         test_rim_bisection_keeps_both_orders_at_the_workspace_limit,
          test_oblique_trim_resolves_edge_and_interior_extrema, test_oblique_trim_keeps_a_peak_in_a_partly_cut_span,
          test_oblique_trim_keeps_a_stationary_knot_on_a_steep_graph, test_oblique_hole_excludes_the_stationary_point,
          test_oblique_trim_moves_a_stationary_point_across_a_slanted_edge,
