@@ -259,6 +259,9 @@ stay smooth where the turn cuts off. Checked on shifted analytic
 graphs and Carrera STEP trims with a short interval of visibility.
 For rational joins also fit in chord distance, assuming a locally
 fractional linear parameter map. Checked on reweighted STEP joins.
+For both polynomial and rational splines, a parabolic normal section
+suggests a fit in affine arc length, checked on shifted analytic
+sections and edited Carrera STEP joins.
 Near-knot curvature peaks are checked on a widening strip and against
 direct STEP derivatives on Carrera joins with varying transverse speed.
 Polynomial end probes assume affine transverse speed to suggest sites,
@@ -4179,14 +4182,68 @@ def _minimum_kink_jump():
     return 2 * sin(radians(KINK_DEG) / 2)
 
 
-def _visibility_peak_probes(t, bound, visible, span, points):
+def _affine_stripe_probes(t, bound, speed, visible, span):
+    """Locate a curvature maximum assuming a parabolic normal section."""
+    from math import sqrt
+
+    # For z = a*x²/2, K = |a|/(1+a²*x²)^(3/2). Thus K^(-2/3)
+    # is quadratic in x and K^(1/3) ds is proportional to |dx|.
+    # If x is fractional linear in t, its increment on a gap is
+    # exactly the gap times the geometric mean of its end speeds.
+    eps = np.finfo(float).eps
+    gaps = np.diff(t)
+    if np.any(gaps <= eps * span):
+        keep = np.r_[True, gaps > eps * span]
+        t, bound, speed = t[keep], bound[keep], speed[keep]
+    if len(t) < 3:
+        return
+
+    # A sampled maximum at either end can still put the vertex
+    # inside the first or last gap. Never extrapolate past a sample.
+    peaks = (bound[:-2] <= bound[1:-1]) & (bound[1:-1] >= bound[2:])
+    peaks[0] |= bound[0] > bound[1]
+    peaks[-1] |= bound[-1] > bound[-2]
+    for i in np.flatnonzero(peaks) + 1:
+        a, b, c = map(float, t[i-1:i+2])
+        k = tuple(map(float, bound[i-1:i+2]))
+        v = tuple(map(float, speed[i-1:i+2]))
+        if min(k) <= 0 or min(v) <= 0:
+            continue
+        q0, q1, q2 = (sqrt(s) * r**(1/6) for s, r in zip(v, k))
+        # Cancel the common q1 and normalize both widths together.
+        h, w = (b-a)/(c-a)*q0, (c-b)/(c-a)*q2
+        if min(h, w) <= eps * (h+w):
+            continue
+        x, y = h/(h+w), w/(h+w)
+        scale = min(*k, visible)
+        left, mid, right, limit = ((scale/z)**(2/3) for z in (*k, visible))
+        L, R = (left-mid)*y, (right-mid)*x
+        if L+R <= 0:
+            continue
+        offset = (L*y - R*x) / (2*(L+R))
+        if not -x < offset < y or not 0 < mid - (L+R)*offset**2/(x*y) < limit:
+            continue
+        # Invert the fractional linear map within the selected gap.
+        if offset < 0:
+            lo, hi, left, right = a, b, (x+offset)*q1, -offset*q0
+        else:
+            lo, hi, left, right = b, c, offset*q2, (y-offset)*q1
+        if left > 0 and right > 0:
+            probe = lo + (hi-lo)*(left/(left+right))
+            if lo < probe < hi:
+                yield probe
+
+
+def _visibility_peak_probes(t, bound, visible, span, points, speed):
     """Fit curvature through the cutoff where the turn drops to zero."""
     yield from _interior_stripe_probes(t, bound, span, visible)
     if points is not None:
         yield from _interior_stripe_probes(t, bound, span, visible, points=points)
+    if speed is not None:
+        yield from _affine_stripe_probes(t, bound, speed, visible, span)
 
 
-def _hidden_stripe_probes(t, operators, visible, span, points):
+def _hidden_stripe_probes(t, operators, visible, span, points, speed=None):
     """Look for a stripe visible only between samples."""
     def radius(W):
         # Largest absolute principal curvature, i.e. max |W gamma|.
@@ -4198,7 +4255,7 @@ def _hidden_stripe_probes(t, operators, visible, span, points):
     left, right = map(radius, operators)
     bound = np.minimum(left, right)
     if bound.max() <= visible:
-        yield from _visibility_peak_probes(t, bound, visible, span, points)
+        yield from _visibility_peak_probes(t, bound, visible, span, points, speed)
 
 
 def _visibility_probes(t, jumps, operators, speed, visible, *, degree=None, turns=None,
@@ -4247,7 +4304,7 @@ def _visibility_probes(t, jumps, operators, speed, visible, *, degree=None, turn
         # that gap in the span rule without moving any earlier cuts.
         bound = np.minimum(*radii)
         if bound.min() <= visible < bound.max():
-            for probe in _visibility_peak_probes(t, bound, visible, span, points):
+            for probe in _visibility_peak_probes(t, bound, visible, span, points, speed):
                 i = np.searchsorted(t, probe) - 1
                 if eligible[i]:
                     yield probe
@@ -4336,7 +4393,7 @@ def _stripe_rechecks(S, ev, params, jump, kink, points, operators, speed, visibl
                                             degree=p, turns=turns, span=hi-lo, points=xyz))
         elif peak_angle == 0 and len(sides) == 2 and len(t) >= 3 and jumps.max() > _minimum_kink_jump():
             ordered_ops = (W[sites][order] for W in operators)
-            extra.extend(_hidden_stripe_probes(ordered, ordered_ops, visible, hi-lo, xyz))
+            extra.extend(_hidden_stripe_probes(ordered, ordered_ops, visible, hi-lo, xyz, speed[sites][order]))
         if extra:
             yield r, np.concatenate((t, list(dict.fromkeys(extra))))
 

@@ -2054,6 +2054,43 @@ def test_partly_visible_stripe_peak_between_samples():
             assert 0 < edge["stripeKink"] <= angle + 1e-8
 
 
+def test_affine_stripe_peak_with_uneven_edge_speed():
+    # The vertex of the parabolic section can lie in the first or last
+    # gap. Test a wholly hidden peak and one with a visible shoulder.
+    for c, width, v, ratio in ((.445, 3.25, .9997, 1.), (.19, 1., .9997, 5.),
+                               (.81, 1., .9997, .2), (.27, 1., .999, 5.),
+                               (.125, 1., .99925, 4.), (.875, 1., .99925, .25)):
+        weights = np.broadcast_to(ratio**np.arange(4)[:, None], (4, 4))
+        for angle in (1.0005, .9995):
+            h = np.tan(np.radians(angle/2))
+            d = v*h / np.sqrt(1-v*v + h*h)
+            lower = _graph(lambda x, y: (x*x - d*y*y)/2, -c, width-c, -1., 0.)
+            upper = _graph(lambda x, y: (x*x + d*y*y)/2, -c, width-c, 0., 1.)
+            pair = [lower, upper]
+            if ratio != 1:
+                pair = [SU.Surface(s.poles, weights=weights) for s in pair]
+            edge, = C.edge_metrics(_shell(pair), samples=12, size=C.STRIPE_PITCH/v)[0]
+            assert edge["stripeJump"] < 1 and len(edge["points"]) == 12
+            assert (edge["stripeKink"] > 1) == (angle > 1)
+            assert abs(edge["stripeKink"] - angle) < 1e-8
+
+
+def test_affine_stripe_probes_stay_inside_the_samples():
+    # With K=2/(1+4x²)^(3/2), the first sample can be largest
+    # whether or not x=0 is inside the interval. Repeat one site.
+    t = np.array([3., 3., 3.5, 4.])
+    for vertex in (2.9, 3.1, 3.9, 4.1):
+        speed = np.hypot(1., 2*(t-vertex))
+        k = 2/speed**3
+        probes = list(C._affine_stripe_probes(t, k, speed, 1.99, 1.))
+        if t[0] < vertex < t[-1]:
+            probe, = probes
+            assert abs(probe - vertex) < 1e-12
+        else:
+            assert not probes
+    assert not list(C._affine_stripe_probes(t, np.zeros_like(t), speed, 1., 1.))
+
+
 def test_visibility_peak_and_strongest_turn_in_same_gap():
     # On z=(x² ± .0295(1+1.5x)y²)/2, visibility peaks at x=0 but
     # the growing transverse jump puts a break farther into the gap.
@@ -5715,6 +5752,7 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_nonlinear_pcurve_crosses_short_spans_after_step,
          test_curvature_break_and_the_stripe_kink_formula, test_visible_stripe_turn_between_passing_jump_samples,
          test_stripe_visible_only_between_samples, test_partly_visible_stripe_peak_between_samples,
+         test_affine_stripe_peak_with_uneven_edge_speed, test_affine_stripe_probes_stay_inside_the_samples,
          test_visibility_peak_and_strongest_turn_in_same_gap, test_stripe_visibility_peak_on_one_side_of_a_join,
          test_hidden_stripe_probes_follow_mixed_curvature_in_distance,
          test_stripe_turn_across_visibility_transition, test_stripe_peak_between_visibility_crossings,

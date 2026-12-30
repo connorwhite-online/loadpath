@@ -571,6 +571,48 @@ from 145 to 147. Both versions caught all 147 at 36 samples.
 Strong reparameterization or jumps too small to trigger a
 crossing recheck can still hide a peak.
 
+### Narrow peaks on unevenly spaced joins
+
+A local fit to the curvature can miss the visibility cutoff when
+the peak lies near the end of a wide gap. For a parabolic normal
+section `z = a x²/2`, the curvature is `K = |a|/(1+a²x²)^(3/2)`.
+Thus `K^(-2/3)` is quadratic in `x` and the affine arc length
+element `K^(1/3) ds` is proportional to `|dx|`. If `x` is fractional
+linear in the edge parameter, its speed varies as the inverse
+square of a linear function. The mean speed across a gap then
+equals the geometric mean of its endpoint speeds.
+
+Use the common visibility bound above as a local estimate of `K`.
+Fit the inverse power at three samples around a maximum, including
+the first or last three for an end maximum. Only probe a positive
+minimum inside the sampled interval that predicts visibility.
+Keep every earlier site. On a general join the limiting curvature
+may be transverse to the edge or switch sides. The fit only suggests
+a location to measure the actual turn.
+
+Against `8c605fb1`, use bicubic graphs `z = (x² ± d y²)/2` with
+`x = w(u−c)`, `0 ≤ u ≤ 1`, joined at `y = 0`. Set
+`h = tan(θ/2)`, `d = v h / sqrt(1−v²+h²)` for a maximum turn
+of `θ`. Use widths 1.75 and 3.5 with uniform geometry scales 10
+and 0.25 respectively, scaling the inspection size by the same
+factor. Combine centres 0.085, 0.216, 0.346, 0.582, 0.767 and
+0.915 with `v` of 0.9986 and 0.9996, angles 0.9998°, 1.0002°
+and 1.0125°, and successive weight ratios 1, 2.5, 0.4, 6 and 1/6.
+Across these 360 reopened STEP pairs detection rose from 98 to
+240 of 240 breaks at 12 samples and from 195 to 240 at 36.
+All 120 controls stayed clear.
+
+Repeat the preceding Carrera edit with centres 0.18, 0.31, 0.69
+and 0.82, margins 0.0003, 0.0018 and 0.004, targets 0.98°,
+1.0005° and 1.02°, and weight ratios 1, 4 and 1/4. Set the jump
+at the specified centre before solving at the six Greville sites.
+Of 576 designs, 228 admit a jump in range. On their 684 STEP pairs,
+the independent 8,192-site check found 564 breaks. Both versions
+caught 548 at 12 samples and 562 at 36, with all 120 controls
+clear. At 12 samples the mean absolute peak error fell from
+0.016328° to 0.016325°, using 24,185 sites instead of 23,861.
+A visibility peak can still be offset from the worst turn.
+
 The first interior row also matters. On a clamped side the transverse
 derivative scales with the ratio of the interior and boundary weight
 sums. A fast increase in the interior sum can suppress the measured
