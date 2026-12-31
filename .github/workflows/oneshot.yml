@@ -1,0 +1,65 @@
+# One render to a finished product (loadpath/evals/oneshot, docs/ONESHOT.md): the picture, what came out of it, its score and
+# pictures of it taken apart, as one artifact a product. One job a product: two side by side do not fit a 16 GB box.
+name: One render to product
+
+on:
+  workflow_dispatch:
+    inputs:
+      products:
+        description: "Product names as a JSON list (python -m loadpath.evals.oneshot lists them)"
+        default: '["tinywatch", "multisensor", "omi", "ubo"]'
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  # the shared limit on long hand-started runs (.github/scripts/heavy_gate.sh)
+  slot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      - run: bash .github/scripts/heavy_gate.sh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          EVENT: ${{ github.event_name }}
+  product:
+    needs: slot
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        name: ${{ fromJSON(inputs.products) }}
+    env:
+      NAME: ${{ matrix.name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - run: pip install -e '.[render,step,surface,exterior,crosscheck]'
+      - name: From the picture to the product
+        run: |
+          mkdir -p out
+          timeout 13500 python -m loadpath.evals.oneshot "$NAME" out --dims > oneshot.log 2>&1 || true
+          mv oneshot.log out/
+          tail -n 15 out/oneshot.log
+          test -f out/result/score.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: oneshot-${{ matrix.name }}
+          path: |
+            out
+            !out/maker

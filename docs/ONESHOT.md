@@ -10,6 +10,9 @@ python -m loadpath.evals.oneshot NAME OUT --exterior   # the outside alone, abou
 python -m loadpath.evals.oneshot NAME OUT --dims       # the brief gives width and height as well as the length
 ```
 
+Each run writes `OUT/result/look.png`: the render, the result from the same camera, taken apart, and each half looked into. The
+`One render to product` workflow runs one product a runner; two side by side do not fit 16 GB.
+
 The products are openly licensed designs with their makers' own components (the set in [INTERIOR-REVIEWS](INTERIOR-REVIEWS.md)). The
 maker's housing is rendered once, and the result is scored against that housing, which loadpath never sees. Two more products are held
 out: `python -m loadpath.evals.heldout.oneshot`, never tuned on.

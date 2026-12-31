@@ -101,7 +101,7 @@ Twenty agents cannot share a run of 32 jobs and 75 to 95 minutes per push: the n
 
 GitHub gives the repo 20 runner slots in all; main's `tests` run needs most of them to give every commit a verdict.
 Hand-started long runs (`evals`, `Ground-truth evals`, `Compare product surfacing`, `Dream Recorder enclosure memory`,
-`Seated tet check`, `Profile a truth case`, `trace a case`, `Run a study`, `Change benchmark`) share **at most 4 runs at a time**. Each starts
+`Seated tet check`, `Profile a truth case`, `trace a case`, `Run a study`, `Change benchmark`, `One render to product`) share **at most 4 runs at a time**. Each starts
 with a `slot` job (`.github/scripts/heavy_gate.sh`) that fails within seconds if 4 older long runs are still going, and
 its log lists them with their links. So: a failed `slot` job means it is not your turn, not that your change is bad.
 To queue: comment `QUEUE: <workflow> <issue number> <hours it will take>` on the board, then dispatch when the gate

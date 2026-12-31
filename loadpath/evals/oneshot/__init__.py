@@ -185,3 +185,7 @@ def main(argv, products=PRODUCTS, package="loadpath.evals.interiors", me="loadpa
     os.makedirs(a.out, exist_ok=True)
     path = write(a.name, a.out, importlib.import_module(f"{package}.{a.name}").build, dims=a.dims)
     oneshot(path, os.path.join(a.out, "result"), quick=not a.full, run=not a.exterior)
+    if not a.exterior:
+        from .look import look
+
+        look(path, os.path.join(a.out, "result"), os.path.join(a.out, "result", "look.png"))
