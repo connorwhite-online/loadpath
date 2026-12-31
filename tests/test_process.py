@@ -78,6 +78,17 @@ def test_thin_walls():
     assert rb["walls"]["ok"] is False and rb["walls"]["judgedWallMm"] < 0.8, rb["walls"]
 
 
+def test_a_rib_drawn_at_the_minimum_itself_forms():
+    """A 0.8 mm rib under a 0.8 mm dome reads 0.48 on 0.32 mm cells: a pendant's halves were failed for 96 mm^3 of
+    sound wall (#168). The part's own surface settles it; the same rib at 0.5 mm still fails."""
+    s = lambda r: trimesh.creation.icosphere(4, r)
+    dome = trimesh.boolean.difference([s(12.0), s(11.2)]).slice_plane([0, 0, 7.2], [0, 0, 1], cap=True)
+    for right, ok in ((-2.2, True), (-2.5, False)):
+        part = trimesh.boolean.union([dome, _box((-3.0, -3.0, 7.0), (right, 3.03, 10.8))])
+        w = check_process(part, "mjf", slicer=False)["walls"]
+        assert w["ok"] is ok, (right, w)
+
+
 def test_a_wall_running_through_the_search_box_is_not_thin():
     """The thin-wall reading works in a box round each cluster of thin
     cells. A 2 mm ring running out through that box's face read as a wall

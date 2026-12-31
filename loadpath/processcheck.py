@@ -488,7 +488,12 @@ def check_process(part, process="sls", build=None, material=None, pitch: float |
         rep["materialize"] = ref
         warnings.extend(ref["warnings"])
 
-    rep["walls"] = _walls(solid, p, origin, card["minWall"], rot, drawn, keep_points=keep_points)
+    sdf = None
+    if not is_field and getattr(part, "is_watertight", False):
+        # a curved wall drawn at the minimum itself reads up to a cell thinner on the grid: the surface settles it
+        from .shapes import MeshShape
+        sdf = MeshShape(part).exact_sdf
+    rep["walls"] = _walls(solid, p, origin, card["minWall"], rot, drawn, keep_points=keep_points, sdf=sdf)
     if rep["walls"]["ok"] is False:
         u = rep["walls"]["unformed"][0]
         who = sorted({d for x in rep["walls"]["unformed"] for d in x.get("drawn", [])})
