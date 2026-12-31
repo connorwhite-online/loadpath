@@ -283,3 +283,18 @@ def test_a_push_on_a_slice_thinner_than_the_grid_is_not_lost():
     it = Interior(study_from_dict(raw), 1.2, 1.2, cell=2.4)
     it.prepare(it.crossed(it.layout(pitch=18.0)))
     assert np.allclose(it.F[:, 0].reshape(-1, 3).sum(0), [3.0, 0, 20.0 - 60.0])
+
+
+def test_a_moulded_wall_beside_the_pull_lets_go_of_the_core():
+    d = _tray(material="abs", casting={"draw": "+z", "sides": 1, "draft": 1.0})
+    d.pop("process")
+    st = study_from_dict(d)
+    m = making(st)
+    it = Interior(st, m["wall"], m["width"], cell=2 * m["wall"], pull=m["pull"], side=m["side"], draft=m["draft"])
+    it.prepare(it.crossed(it.layout(pitch=9.0)))
+    mesh = solid(it, Ribs(m["wall"], m["width"], it.planes, [0.6] * len(it.planes)), fillet=m["fillet"], pitch=0.25)[0]
+    c, n, area = mesh.triangles_center, mesh.face_normals, mesh.area_faces
+    beside = (c[:, 2] > 3) & (c[:, 2] < 12) & (np.abs(n[:, 2]) < 0.3) & (np.abs(c[:, 0]) < 29.9) & (np.abs(c[:, 1]) < 17.9)
+    lean = np.degrees(np.arcsin(n[beside, 2]))
+    assert np.average(lean, weights=area[beside]) > 0.9
+    assert area[beside][lean < 0.5].sum() < 0.1 * area[beside].sum()

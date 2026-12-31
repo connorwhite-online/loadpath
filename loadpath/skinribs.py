@@ -1077,6 +1077,11 @@ def solid(it: Interior, ribs: Ribs, pitch: float = 0.3, fillet: float | None = N
         """> 0 in the room, < 0 in the part."""
         D = -np.asarray(ext.sdf(P))
         f = D - wall
+        if it.slope:
+            # the core slides off the walls beside the pull as well: they thicken by the draft toward the floor,
+            # which the wall model leaves out (0.19 mm at the foot of an 11 mm wall at 1 degree)
+            up = it.side * ((it.box[1] if it.side > 0 else it.box[0])[it.pull] - P[:, it.pull])
+            f = f - it.slope * np.maximum(up, 0.0) * (1.0 - np.abs(lattice(it.grad[..., it.pull], P)))
         reach = lattice(it.reach, P)
         carry = lattice(most, P)
         f = np.maximum(f, -lattice(np.minimum(it.cut, 9.0), P))       # a thicker wall stays open at the ports
