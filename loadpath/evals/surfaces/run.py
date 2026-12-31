@@ -55,10 +55,10 @@ def evaluate(case):
     raise ValueError(f"Unknown surface case: {case}")
 
 
-def view_results(names):
-    """Bodies from side and top pictures, then with the front one as well."""
+def view_results(names, inked=()):
+    """Bodies from side and top pictures, then with the front one as well, and from line drawings."""
     from ...viewfit import body_from_views
-    from .views import form, pictures
+    from .views import drawing, form, pictures
 
     with TemporaryDirectory() as folder:
         for name in names:
@@ -68,11 +68,15 @@ def view_results(names):
                 path = str(Path(folder) / f"{name}{tag}.step")
                 body_from_views(drawn["side"], drawn["top"], path, length=mesh.extents[2], front=front)
                 yield f"views-{name}-{tag}", grade(path)
+        for name in inked:
+            drawn, path = drawing(name), str(Path(folder) / f"{name}.step")
+            body_from_views(drawn["side"], drawn["top"], path, length=120., front=drawn["front"])
+            yield f"views-{name}-ink", grade(path)
 
 
 def results(case):
     if case.stem == "views":
-        yield from view_results(json.loads(case.read_text(encoding="utf-8"))["forms"])
+        yield from view_results(**{"names" if k == "forms" else k: v for k, v in json.loads(case.read_text(encoding="utf-8")).items()})
         return
     if case.stem == "skins":
         from .skins import build as skins

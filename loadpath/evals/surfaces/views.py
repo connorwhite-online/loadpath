@@ -4,7 +4,8 @@
 `grip` is a handheld body made of superellipses whose upper and lower halves
 differ, on spline rails: not a form viewfit can write down exactly. `mouse`,
 `remote` and `bottle` are the bench forms of benchmarks/generated.py. The
-last two have flat ends with corners, outside what viewfit claims."""
+last two have flat ends with corners. `sketch` draws a known form in ink with the
+faults of a hand drawing; `block` and `wedge` are such forms."""
 import numpy as np
 
 from ... import raster
@@ -74,3 +75,53 @@ def off(path, mesh, n=20000):
     a, b = (trimesh.sample.sample_surface(m, n, seed=0)[0] for m in (got, mesh))
     d = np.r_[closest_point(mesh, a)[1], closest_point(got, b)[1]]
     return {"rms": float(np.sqrt((d ** 2).mean())), "p99": float(np.percentile(d, 99)), "max": float(d.max())}
+
+
+def rounded(corners):
+    """A closed polygon from (x, y, radius) corners, counter-clockwise."""
+    out = []
+    for i, (x, y, r) in enumerate(corners):
+        at, a, b = (np.array(c[:2], float) for c in (corners[i], corners[i - 1], corners[(i + 1) % len(corners)]))
+        if not r:
+            out.append(at[None])
+            continue
+        u, v = (a - at) / np.linalg.norm(a - at), (b - at) / np.linalg.norm(b - at)
+        h = np.arccos(u @ v) / 2
+        p, q = at + u * r / np.tan(h), at + v * r / np.tan(h)
+        c = at + (u + v) / np.linalg.norm(u + v) * r / np.sin(h)
+        t, w = np.linspace(0, 1, 24)[:, None], np.pi - 2 * h
+        out.append(c + (np.sin((1 - t) * w) * (p - c) + np.sin(t * w) * (q - c)) / np.sin(w))
+    return np.vstack(out)
+
+
+def sketch(outline, lines=(), px=8, wobble=1.2, tilt=1., stroke=5, seed=0):
+    """An outline and open lines (mm, centred) in black ink as a hand would: a pen
+    that drifts by `wobble` px RMS over some 50 px, on a sheet `tilt` degrees askew."""
+    from PIL import Image, ImageDraw
+    from scipy.ndimage import gaussian_filter1d
+
+    rng = np.random.default_rng(seed)
+    w, h = (np.ptp(outline, axis=0) * px + 120).astype(int)
+    im = Image.new("RGB", (int(w), int(h)), "white")
+    pen, a = ImageDraw.Draw(im), np.radians(tilt)
+    turn = np.array([[np.cos(a), np.sin(a)], [-np.sin(a), np.cos(a)]])
+    for P in (np.vstack([outline, outline[:1]]), *map(np.asarray, lines)):
+        s = np.r_[0, np.cumsum(np.linalg.norm(np.diff(P, axis=0), axis=1))]
+        t = np.linspace(0, s[-1], max(8, int(s[-1] * px / 4)))
+        drift = gaussian_filter1d(rng.normal(size=(len(t), 2)), 12, axis=0, mode="wrap")
+        q = np.column_stack([np.interp(t, s, P[:, k]) for k in (0, 1)]) @ turn * px + drift * wobble / drift.std()
+        pen.line([tuple(x) for x in q * [1, -1] + [w / 2, h / 2]], fill="black", width=stroke, joint="curve")
+    return np.array(im)
+
+
+def drawing(name, **pen):
+    """Side, top and front line drawings of `block` (one radius all over) or `wedge` (a sharp
+    ridge across, round ends, a seam all round), 120 x 60 x 30 mm."""
+    def box(w, h, r):
+        return [(-w, -h, r), (w, -h, r), (w, h, r), (-w, h, r)]
+    if name == "block":
+        shapes = {"side": (box(60, 15, 8), ()), "top": (box(60, 30, 8), ()), "front": (box(30, 15, 8), ())}
+    else:
+        shapes = {"side": ([(-60, -15, 0), (60, -15, 0), (60, 5, 6), (10, 15, 0), (-60, -3, 6)], [[(-60, -10), (60, -10)]]),
+                  "top": (box(60, 30, 8), [[(10, -30), (10, 30)]]), "front": (box(30, 15, 0), [[(-30, -10), (30, -10)]])}
+    return {n: sketch(rounded(c), lines, seed=k, **pen) for k, (n, (c, lines)) in enumerate(shapes.items())}

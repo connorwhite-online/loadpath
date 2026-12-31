@@ -13,13 +13,13 @@ What the pictures are taken to be (all of it stated in the report):
 
 - orthographic views on a plain background, long axis level: side = length
   across, height up; top = length across the same way round; front = width
-  across, height up. A top view drawn end for end cannot be told from the
-  right one: the two share nothing but the length. Perspective shows only as
+  across, height up. A shaded top view drawn end for end cannot be told from the
+  right one: the two share nothing but the length. In line drawings the lines across both can tell (`viewmatch`). Perspective shows only as
   a miss (`views`, in px).
 - the body mirrors left to right. The top and front outlines are tested for
   it and refused beyond the tolerance.
-- one skin with no corner. A corner in an outline cannot be met and shows as
-  a miss.
+- one skin with no corner. With a front view, outlines that have corners go to
+  `body_with_edges` instead: walls that meet in the edges the views show.
 
 The body is one closed form on (phi end to end, theta round the section):
 
@@ -37,18 +37,17 @@ exactly: a full Fourier series of a closed curve.
 The coefficients minimise third derivatives (a jerk, so a plain egg costs
 least) subject to the outlines: the smoothing is raised until the outlines
 are missed by the tolerance, never tuned to a shape. The front outline is one
-curve for the whole length, so it can only set one section shape (d, e, g are
-single (d_m and e_m are
-single numbers, smoothed by the same rule); without it they are zero, an ellipse.
-One e_m serves x and y: their difference only slides points along the section. it they are zero, an ellipse. Both are assumptions
-and named so in the report.
+curve for the whole length, so it can only set one section shape: d_m and e_m
+are single numbers, smoothed by the same rule. Without it they are zero, an
+ellipse. Both are assumptions and named so in the report. One e_m serves x and
+y: their difference only slides points along the section.
 
 A front view also measures the other two: its scale comes from the width, so
 its height is an independent reading (`crossCheck`).
 """
 import numpy as np
 
-__all__ = ["body_from_views", "fit_views", "Body", "read_view"]
+__all__ = ["body_from_views", "body_with_edges", "fit_views", "Body", "read_view"]
 
 TURNS = np.linspace(-np.pi / 2, np.pi / 2, 61)      # half a section, the other half mirrors
 
@@ -312,10 +311,93 @@ def body_faces(body, tolerance=1e-3):
     return faces, miss
 
 
-def body_from_views(side, top, out, *, length, front=None, tolerance_px=None):
+def _line_art(view):
+    from . import drawingview
+    if isinstance(view, (list, np.ndarray)) and np.ndim(view) == 2:
+        return False                             # a trace or a mask
+    return drawingview._ink(drawingview._pixels(view)) is not None
+
+
+def _turned_round(view):
+    from .drawingview import _pixels
+    a = view if isinstance(view, list) else _pixels(view)
+    if np.ndim(a) == 2 and np.shape(a)[1] == 2:
+        return -np.asarray(a, float)
+    return np.asarray(a)[::-1, ::-1]
+
+
+def body_with_edges(side, top, front, out, *, length, detail=None):
+    """Three views to a solid with sharp edges where the outlines have sharp
+    corners and blends where they are drawn round (`drawingview` reads, `drawnbody` builds).
+    The limit is twice what each drawing resolves (`View.error`), since outline and fit both carry it.
+
+    Raises ValueError when the views contradict each other: a top view that only matches turned round,
+    or front and side heights further apart than the smallest detail kept."""
+    from scipy.spatial import cKDTree
+    from . import booleans, classa, viewmatch, drawnbody
+    from .drawingview import DETAIL, _spaced, read
+    from .step import read_step
+    from .surfacing import write_step
+
+    def one(view, kind):
+        traced = isinstance(view, (list, np.ndarray)) and np.ndim(view) == 2 and np.shape(view)[1] == 2
+        return read(None if traced else view, kind, outline=view if traced else None, detail=detail)
+
+    length = float(length)
+    views = {"side": one(side, "side"), "top": one(top, "top"), "front": one(front, "front")}
+    size = {n: np.ptp(v.outline, axis=0) for n, v in views.items()}
+    width, height = length * size["top"][1] / size["top"][0], length * size["side"][1] / size["side"][0]
+    seen = width * size["front"][1] / size["front"][0]
+    cross = {"heightSideMm": float(height), "heightFrontMm": float(seen), "limitMm": float(height * (detail or DETAIL))}
+    cross["agree"] = bool(abs(seen - height) <= cross["limitMm"])
+    if not cross["agree"]:
+        raise ValueError(f"the views disagree: {height:.2f} mm high from the side, {seen:.2f} mm from the front"
+                         + (" (small raised details left out)" if any(v.details for v in views.values()) else ""))
+    round_, lines = None, []
+    if views["side"].ink is not None and views["front"].ink is not None:
+        lines = [h * height for h in viewmatch.level_lines(views["side"], views["front"])]
+    if views["side"].ink is not None and views["top"].ink is not None:
+        round_ = viewmatch.end_for_end(views["side"], views["top"])
+        if round_["verdict"] == "turned round":
+            raise ValueError("the top view is drawn the other way round from the side view: the lines across both match only when it is "
+                             f"turned end for end ({round_['turned']:.2f} against {round_['asDrawn']:.2f} as drawn, chance {round_['chance']:.2f})")
+
+    solid, built = drawnbody.build(views["side"], views["top"], views["front"], length)
+    write_step(solid, str(out))
+    back = read_step(str(out))
+    quality = classa.check(back, detail=True)
+    closed = quality["counts"]["openEdges"] == 0 and booleans.is_valid(back)
+    box = {"side": (length, height), "top": (length, width), "front": (width, height)}
+    scale = {n: size[n] / box[n] for n in views}
+    rows = {}
+    for n, P in drawnbody.silhouettes(back).items():
+        o = views[n].outline
+        Q = _spaced(o - (o.min(0) + o.max(0)) / 2, 0.5)
+        P = _spaced(P * scale[n], 0.5)
+        d = np.r_[cKDTree(P).query(Q)[0], cKDTree(Q).query(P)[0]]
+        k = 1 / scale[n][0]
+        rows[n] = {"p99Mm": float(np.percentile(d, 99) * k), "rmsPx": float(np.sqrt((d ** 2).mean())), "p99Px": float(np.percentile(d, 99)),
+                   "maxPx": float(d.max()), "mmPerPixel": float(k), "limitPx": 2 * views[n].error, "strokePx": views[n].stroke,
+                   "tiltDeg": views[n].tilt, "lopsidedPx": views[n].lopsided, "leftOut": views[n].details}
+    met = all(r["p99Px"] <= r["limitPx"] for r in rows.values())
+    return {"step": str(out), "ok": bool(met and closed), "closed": bool(closed), "route": "edges", "views": rows,
+            "limitPx": max(r["limitPx"] for r in rows.values()), "limitMm": max(r["limitPx"] * r["mmPerPixel"] for r in rows.values()),
+            "sizeMm": built["sizeMm"], "edges": built["edges"], "blends": built["blends"],
+            "whyNotContinuous": built.get("whyNotContinuous"), "leftSharp": built.get("leftSharp", []), "faces": quality["counts"]["faces"],
+            "crossCheck": cross, "topView": round_, "linesRoundMm": lines, "innerLines": viewmatch.confirm(back, views, scale), "quality": quality, "body": None,
+            "assumed": ["orthographic views", "left-right mirror symmetry",
+                        "each wall is the sum of the two outlines that show it edge-on",
+                        "details smaller than a twentieth of a view are left out"]}
+
+
+def body_from_views(side, top, out, *, length, front=None, tolerance_px=None, turn_top=False):
     """Side, top and optionally front picture (path, array, mask or (n, 2)
     pixel trace) to a closed STEP. Returns a report; `ok` needs a valid solid
-    that meets every outline, `quality` is the Class-A grade beside it."""
+    that meets every outline, `quality` is the Class-A grade beside it.
+
+    With a front view, line drawings go to `body_with_edges`, and so do pictures
+    it follows closer than one smooth skin does. `turn_top`: the top view is
+    drawn end for end, turn it round."""
     from . import classa
     from .step import read_step
     from .surfacing import sew_solid, write_step
@@ -325,6 +407,14 @@ def body_from_views(side, top, out, *, length, front=None, tolerance_px=None):
     if not np.isfinite(length) or length <= 0:
         raise ValueError("length must be a positive finite dimension in mm")
     px = UNCERT_PX if tolerance_px is None else float(tolerance_px)
+
+    if turn_top:
+        top = _turned_round(top)
+    drawn = [_line_art(v) for v in (side, top) + (() if front is None else (front,))]
+    if any(drawn):
+        if front is None:
+            raise ValueError("a line drawing needs a front view as well: without it nothing says which corners run lengthwise")
+        return body_with_edges(side, top, front, out, length=length)
 
     def read(view):
         a = view if isinstance(view, (list, np.ndarray)) else None
@@ -355,6 +445,14 @@ def body_from_views(side, top, out, *, length, front=None, tolerance_px=None):
             raise ValueError(f"the views disagree: {a:.2f} mm high from the side, {b:.2f} mm from the front")
 
     body, miss = fit_views(mm["side"], mm["top"], mm.get("front"), tolerance=tol)
+    if front is not None:
+        # the same pictures as a body with edges: kept if it follows them closer than one smooth skin
+        try:
+            edged = body_with_edges(side, top, front, out, length=length)
+        except (ValueError, RuntimeError):
+            edged = None                         # an outline with no walls to it: smooth is right
+        if edged and edged["ok"] and max(v["p99Mm"] for v in edged["views"].values()) < max(np.percentile(v, 99) for v in miss.values()):
+            return edged
     faces, spline = body_faces(body, tolerance=min(tol / 20, 1e-3 * length / 100))
     solid = sew_solid(faces)
     write_step(solid, str(out))

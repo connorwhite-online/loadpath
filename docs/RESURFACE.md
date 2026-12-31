@@ -1221,14 +1221,51 @@ distance to the form, mm RMS (p99). `outline-step` was given the true depth and 
 `python -m loadpath.evals.surfaces.run views` grades the first two. The remote and the bottle
 were not used to shape the method: their sharp rims come out rounded, and the ripple this costs fails the extrema count.
 
+### Edges and line drawings
+
+With a front view, the outlines are also read as walls that meet in edges (`body_with_edges`), and that body is
+kept when it follows the pictures closer than one smooth skin. A line drawing always goes this way.
+
+- `drawingview.py` finds the ink outline, turns a skew sheet level, and splits the outline into lines and
+  arcs with no angle chosen by hand. A corner tighter than half a stroke is sharp, a rounder one has a radius.
+  Feet, buttons, cords and grooves under a twentieth of the view are left out and listed (`leftOut`).
+- `drawnbody.py` makes each wall the sum of the two outlines that show it edge-on, lets the walls cut each other, and blends
+  the edges drawn round: curvature continuous where one radius closes, rolling balls where unlike radii meet.
+- `viewmatch.py` uses the lines inside the views. Lines right across the side and top views say whether
+  the top view is drawn end for end (refused; `--turn-top` turns it). Lines round the body count only when the side and front views
+  both have them (`linesRoundMm`). Sharp edges of the solid are looked up in the ink (`innerLines`). These lines check the body; they do not shape it.
+
+The remote above goes from 0.39 (1.74) to 0.02 (0.06) mm this way. It has unlike radii, so it is still not Class A.
+
+Published drawings, read 2026-12-31: nine US design patents with side, top and front views, at 300 dpi.
+The version before this refused all nine. "Miss" is p99 between the drawn and the solid's outline, px, with the limit (two half strokes).
+The first three shaped the method. The other six were run along the way without adjusting to them, except that
+D281,776 exposed a bug (steps left out one after another) that is now fixed.
+
+| Design patent | Result | Miss side / top / front (limit) |
+| --- | --- | --- |
+| [D283,818](https://patents.google.com/patent/USD283818S/en) mouse, 1986 | solid | 3.4 (6) / 2.5 (7) / 4.4 (7) |
+| [D269,127](https://patents.google.com/patent/USD269127S/en) soap bar, 1983 | solid, Class A | 3.4 (8) / 3.7 (5) / 1.8 (9) |
+| [D284,284](https://patents.google.com/patent/USD284284S/en) mouse, 1986 | refused: heights differ 11 % once small parts are left out | |
+| [D278,060](https://patents.google.com/patent/USD278060S/en) pocket computer, 1985 | solid, Class A apart from its drawn edges | 2.1 (6) / 1.4 (7) / 4.2 (6) |
+| [D280,725](https://patents.google.com/patent/USD280725S/en) cursor, 1985 | built, reported as missing the drawing | 27.7 (4) / 38.2 (5) / 38.2 (8) |
+| [D288,930](https://patents.google.com/patent/USD288930S/en) mouse with a dome, 1987 | refused: heights differ 8 % | |
+| [D281,776](https://patents.google.com/patent/USD281776S/en) switch with a dome, 1985 | refused: dome still lost with the left-out steps, so heights differ | |
+| [D280,452](https://patents.google.com/patent/USD280452S/en) hand vacuum, 1985 | refused: comes to a point | |
+| [D189,373](https://patents.google.com/patent/USD189373S/en) bottle, 1960 | refused: round section | |
+
+Whether the top view is the right way round was decided for four of the nine, all four correctly as judged by eye; D280,725 has its buttons at opposite ends in the two
+views and came out undetermined, just short of the bar.
+
 Limits, in the order they will bite:
 
-- One skin. A corner in an outline is rounded within the tolerance; a real edge needs a split this does not make.
-- Only outlines are used. Lines drawn inside a view are ignored: a line in the side view and one in the top view
-  that overlap in length always make some 3D curve, so two views cannot confirm a match. It takes a third.
-- One section shape for the whole length, scaled. Two views alone assume an ellipse, which is where the mouse's 2.8 mm goes.
-- A top view drawn end for end cannot be told from the right one, and still grades A.
-- Every number above is on rendered pictures, not on a designer's drawing.
+- Boxes with walls. Domes on a base, round sections, handles and forms that come to a point are refused. A
+  round body drawn in ink has no route yet; as a shaded picture it goes to the smooth skin.
+- The edge route needs a front view. A shaded picture without one still gives one smooth skin.
+- Unlike radii at one corner are rolling balls, so a highlight kinks there.
+- One section shape for the whole length on the smooth route. Two views alone assume an ellipse, which is where the mouse's 2.8 mm goes.
+- A shaded top view drawn end for end cannot be told from the right one, and still grades A.
+- These drawings are inked by draughtsmen. The rougher hand is simulated only (`evals/surfaces/views.py`, `sketch`): 1.2 px of drift, 1 degree askew.
 
 ## Inspection and exact circles
 

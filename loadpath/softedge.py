@@ -106,11 +106,12 @@ def _attempt(shape, seeds, radius, v0, n_solids):
     """(result or None, why) for one fillet of `seeds` (edge list) on `shape`."""
     from OCP.BRepFilletAPI import BRepFilletAPI_MakeFillet
     mk = BRepFilletAPI_MakeFillet(shape)
-    for e in seeds:
-        if isinstance(radius, (tuple, list)):
-            mk.Add(float(radius[0]), float(radius[1]), e)
+    for k, e in enumerate(seeds):
+        r = radius[k] if isinstance(radius, dict) else radius
+        if isinstance(r, (tuple, list)):
+            mk.Add(float(r[0]), float(r[1]), e)
         else:
-            mk.Add(float(radius), e)
+            mk.Add(float(r), e)
     mk.Build()
     if not mk.IsDone():
         return None, "OpenCascade could not build the blend"
@@ -143,6 +144,8 @@ def _worker(address, key, path):
         idx, radius, out = job
         if out == "crash":                                # test hook: die like OpenCascade does
             os._exit(139)
+        if isinstance(radius, dict):
+            radius = {k: radius[i] for k, i in enumerate(idx)}
         try:
             res, why = _attempt(shape, [edges[i] for i in idx], radius, v0, n)
             if res is not None and out:
@@ -194,7 +197,8 @@ class _Guard:
 
 
 def soften(shape, edges="all", radius=1.0, *, timeout=TIMEOUT, _crash_on=None):
-    """Round `edges` of `shape` by `radius` mm (or (start, end)). Returns
+    """Round `edges` of `shape` by `radius` mm (or (start, end), or a dict of
+    either by `edge_list` index, all laid at once so that corners of unlike radii close). Returns
     (shape, report); the shape is the input again if nothing could be done."""
     from OCP.BRep import BRep_Builder
     from OCP.BRepTools import BRepTools

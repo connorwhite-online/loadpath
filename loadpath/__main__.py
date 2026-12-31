@@ -1118,12 +1118,13 @@ def main(argv=None):
     ol.add_argument("--length", required=True, type=float, help="length on the dominant image axis, mm")
     ol.add_argument("--depth", required=True, type=float, help="assumed maximum thickness normal to the image, mm")
     ol.add_argument("--out", required=True, help="output STEP file")
-    vs = sub.add_parser("views-step", help="side and top concept pictures (and a front one) to one smooth closed body, "
-                                           "no mesh and no depth to supply")
+    vs = sub.add_parser("views-step", help="side and top concept pictures (and a front one) to one closed body, no mesh and no "
+                                           "depth to supply; line drawings keep the edges they show")
     vs.add_argument("side", help="length across, height up, on a plain background")
     vs.add_argument("top", help="length across the same way round as the side view, width up")
     vs.add_argument("--front", help="width across, height up: sets the section shape, else it is an ellipse")
     vs.add_argument("--length", required=True, type=float, help="the product's length, mm")
+    vs.add_argument("--turn-top", action="store_true", help="the top view is drawn end for end: turn it round")
     vs.add_argument("--out", required=True, help="output STEP file")
     rs = sub.add_parser("resurface", help="AI-generated mesh in (Tripo, Meshy), a few faired patches out: symmetry, "
                                           "feature lines and surface families are read from the mesh, a sparse "
@@ -2966,7 +2967,7 @@ def _views_step(args):
 
     try:
         with _surface_stdout():
-            report = body_from_views(args.side, args.top, args.out, length=args.length, front=args.front)
+            report = body_from_views(args.side, args.top, args.out, length=args.length, front=args.front, turn_top=args.turn_top)
     except (ValueError, RuntimeError, OSError) as e:
         print(json.dumps(dict(ok=False, error=str(e))))
         return 2
