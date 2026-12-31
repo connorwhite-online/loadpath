@@ -625,7 +625,8 @@ def place(exterior, components: list, *, skin: float = 1.0, openings=None, fixed
                     # the same for every state and orientation, until the openings' ways are read finer
                     key = ("through", *g.through, bool(shared.get("fine")))
                     if key not in shared:
-                        shared[key] = np.minimum(_through_room(op_shapes, g.through, P, e), obst).reshape(G.n)
+                        # (short by 4 cells is as short as `slack` counts)
+                        shared[key] = np.minimum(_through_room(op_shapes, g.through, P, e, 5.0 * G.h), obst).reshape(G.n)
                     room = np.maximum(room, np.minimum(shared[key], occ_state))
                 rooms[where] = (room, {})
             if lr is not None and lr["kind"] == "under":
@@ -1432,16 +1433,27 @@ class _Rim:
         return out
 
 
-def _through_room(op_shapes: dict, through, pts, e):
+def _through_room(op_shapes: dict, through, pts, e, pad: float | None = None):
     """Room for a part that looks or stands out of the openings `through`:
     in them, on out along them, and outside the exterior past their mouths
-    (not in another opening's pocket, which is outside it too)."""
+    (not in another opening's pocket, which is outside it too). `pad`: a point
+    that many mm or more outside an opening's way reads as -pad there, unasked:
+    a cavity's ten million cells, of which ten sockets' ways hold a few in a hundred."""
     e = np.asarray(e, float)
     r = np.full(len(pts), -np.inf)
     for o in through:
         v = op_shapes[o]
         r = np.maximum(r, e if v.get("plane") is None else np.minimum(e, pts @ v["axis"] - v["plane"]))
-        r = np.maximum(r, np.maximum(-op_shapes[o]["region"].sdf(pts), -op_shapes[o]["throat"].sdf(pts)))
+        for way in (v["region"], v["throat"]):
+            if pad is None:
+                r = np.maximum(r, -way.sdf(pts))
+                continue
+            lo, hi = way.bounds()
+            near = np.ones(len(pts), bool)
+            for k in range(3):
+                near &= (pts[:, k] > lo[k] - pad) & (pts[:, k] < hi[k] + pad)
+            r = np.maximum(r, -float(pad))
+            r[near] = np.maximum(r[near], -way.sdf(pts[near]))
     return r
 
 
