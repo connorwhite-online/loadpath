@@ -1177,7 +1177,7 @@ _BUILD_SIM = {"anyOf": [
                    "peel (ABS/ASA/PETG...), sls/mjf differential shrink; optionally a pre-distorted STL."}
 
 _EXPLORE_METHODS = ["unrestricted", "fdm", "sls", "mjf", "sla", "dlp", "jetting", "volumetric", "lpbf", "cast", "milled-2.5axis",
-                    "milled-3axis", "milled-5axis"]
+                    "milled-3axis", "milled-5axis", "moulded", "sheet"]
 _PROCESS_KINDS = ["fdm", "sls", "mjf", "sla", "dlp", "volumetric", "jetting", "lpbf"]
 _PROCESS = {"anyOf": [
     {"enum": _PROCESS_KINDS + ["none"]},
@@ -2543,7 +2543,7 @@ STUDY_SCHEMA = {
                                      "description": "parts ordered: tooling and set-ups are spread over them"},
                         "rank": {"enum": ["mass", "cost", "leadTime"], "description": "ranking order (default mass)"},
                         "draw": {"type": "string", "pattern": "^[+-]?[xyz]$",
-                                 "description": "cast: the mold's draw (default the design space's thinnest axis)"},
+                                 "description": "cast, moulded: the mold's draw (default the design space's thinnest axis)"},
                         "castSides": {"enum": [1, 2]},
                         "millingDirections": {"type": "array", "minItems": 1,
                                               "items": {"type": "string", "pattern": "^[+-]?[xyz]$"},
@@ -2557,8 +2557,13 @@ STUDY_SCHEMA = {
                                       "description": "screen: also refine this many of the top-ranked (default 2)"},
                         "shareDesigns": {"type": "boolean", "description": "routes of one method reuse each "
                                                                            "other's designs (default true)"},
-                        "costs": {"type": "object", "description": "override costing.RATES: {method family: "
-                                                                   "{rate: value}}, materialPrice: {material: $/kg}"}},
+                        "sheet": {"type": "object", "description": "sheet: fields of the bent sheet spec to use in "
+                                                                   "place of the ones read off the study "
+                                                                   "(docs/SHEETMETAL.md)"},
+                        "costs": {"anyOf": [{"const": "overseas"}, {"type": "object"}],
+                                  "description": "override costing.RATES: {method family: {rate: value}}, "
+                                                 "materialPrice: {material: $/kg}; or 'overseas': moulds and sheet "
+                                                 "at an overseas shop's prices"}},
                     "additionalProperties": False,
                     "description": "`loadpath explore`: solve the study once per manufacturing method and "
                                    "material, with cost and lead time, ranked (explore.py). `run` ignores it."},

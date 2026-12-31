@@ -1413,7 +1413,7 @@ def main(argv=None):
     co.add_argument("--verify", help="comma-separated mm grids for the delivered mesh's temperatures")
     co.add_argument("--base-dir")
     ex = sub.add_parser("explore", help="one study, an outcome per manufacturing method and material (fdm, sls, "
-                                        "mjf, sla, lpbf, cast, milled...): mass, safety factor, cost and lead "
+                                        "mjf, sla, lpbf, cast, milled, moulded, sheet...): mass, safety factor, cost and lead "
                                         "time, ranked, with Pareto fronts")
     ex.add_argument("study")
     ex.add_argument("--out", default="loadpath-explore")

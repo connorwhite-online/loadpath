@@ -656,11 +656,17 @@ milled-3axis (6061-T6, cut from both ends of the thinnest axis). Each route
 is a full verified run in its own folder; the report ranks them (`rank`:
 mass, cost or leadTime), names the lightest, cheapest and fastest passing
 route (`picks`), the Pareto fronts (`pareto.massCost`, `costLeadTime`) and
-which route is cheapest at 1, 10, 100 and 1000 parts (`crossover`). Narrow
+which route is cheapest at 1 to 100000 parts (`crossover`), with the quantity
+it changes at (`cheapestFrom`). Add `moulded` and `sheet` to the methods when
+the user talks of hundreds of parts or more: an injection moulding and a bent
+sheet part, each designed by its own tool from the same loads
+([docs/EXPLORE.md](../docs/EXPLORE.md)); a study one of them cannot make is
+listed under `skipped` with the reason. Narrow
 or widen it with `explore.methods`, `explore.materials` (each runs on every
 method its card makes) or explicit `explore.routes`; `quantity` spreads
 tooling and set-ups. `unitCost` and `leadDays` are service-bureau estimates
-(costing.py, about +-50%): say so, and offer a real quote for the route the
+(costing.py, about +-50%, US prices; `"costs": "overseas"` for moulds and
+sheet bought abroad): say so, and offer a real quote for the route the
 user picks. `--plan` lists the routes without running them. It costs about
 one study per route (routes of one method share designs), so start with the
 methods that are plausible for the user.

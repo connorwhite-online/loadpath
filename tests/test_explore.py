@@ -98,6 +98,94 @@ def test_cost_model_shape():
     assert xo[0]["route"] == "lpbf" and xo[1]["route"] == "cast"
 
 
+# published prices the cost model is held to, and how far off it is allowed to be (costing.py's docstring says which of
+# them it was fitted to)
+def _moulded(resin, grams, quantity=10000, rates=None, envelope=453.6, slides=0):
+    # SSG's housing: 140 x 90 x 36 mm, 2.2 mm wall
+    return costing.estimate("moulded", resin, geometry=FLAT, mass=grams, quantity=quantity, rates=rates,
+                            moulding={"wall": 2.2, "projectedCm2": 126.0, "envelopeCm3": envelope, "slides": slides})
+
+
+FLAT = {"volume": 1.0, "extent": [1, 1, 1], "surface": 1.0, "box": 1.0, "height": 1.0}
+
+
+def test_moulded_cost_against_published_prices():
+    quoted = {"pp": (66, 0.50), "abs": (76, 0.62), "pc": (87, 0.76), "pom": (102, 0.77), "pa66": (83, 0.78),
+              "pa66-gf30": (99, 0.89)}
+    for resin, (grams, price) in quoted.items():
+        e = _moulded(resin, grams)
+        assert 0.68 < sum(e["breakdown"].values()) / price < 1.05, (resin, e["breakdown"])
+    # its mould, and a UK broker's two (18.9 and 1610 cm^3, GBP at 1.35)
+    assert abs(_moulded("abs", 76)["fixedCost"] / 17029 - 1) < 0.25
+    for envelope, pounds in ((18.9, 3816), (1610, 11232)):
+        e = _moulded("abs", 10, 1, costing.OVERSEAS, envelope)
+        assert abs((e["fixedCost"] - 285) / (1.35 * pounds) - 1) < 0.1, e["fixedCost"]
+    # conduction: twice the wall, four times the wait; ABS near the 1.7 s/mm^2 DFMA gives
+    assert abs(costing.cooling("abs", 4.0) / costing.cooling("abs", 2.0) - 4) < 1e-9
+    assert 1.5 < costing.cooling("abs", 1.0) < 2.1
+
+
+def test_sheet_cost_against_published_prices():
+    def unit(material, grams, q, area, cut, holes, bends, rates=None):
+        return costing.estimate("sheet", material, geometry=FLAT, mass=grams, quantity=q, rates=rates,
+                                blank={"areaCm2": area, "cutMm": cut, "insideCuts": holes, "bends": bends})["unitCost"]
+    # SendCutSend's galvanised bracket, not among the parts the rates were fitted to (its inserts are in the price)
+    for q, price in ((1, 38.04), (100, 9.80)):
+        assert abs(unit("crs", 246, q, 209, 720, 10, 1) / price - 1) < 0.15
+    # Komacut's 200 x 120 x 2 mm blank with 0, 1, 2 and 4 bends
+    komacut = {0: (22.71, 1.71, 0.79, 0.74), 1: (30.00, 2.86, 1.60, 1.50), 2: (30.82, 3.50, 2.14, 2.03),
+               4: (32.23, 4.30, 2.80, 2.67)}
+    for bends, prices in komacut.items():
+        for q, price in zip((1, 25, 500, 2500), prices):
+            assert abs(unit("crs", 377, q, 240, 722, 4, bends, costing.OVERSEAS) / price - 1) < 0.10, (bends, q)
+
+
+def test_cheapest_route_changes_at_the_right_quantity():
+    rows = [{"route": "a", "fixedCost": 0, "orderCost": 10}, {"route": "b", "fixedCost": 100, "orderCost": 105},
+            {"route": "never", "fixedCost": 90000, "orderCost": 90004}, {"route": "c", "fixedCost": 10000, "orderCost": 10001}]
+    got = costing.switches(rows)
+    assert [(r["from"], r["route"]) for r in got] == [(1, "a"), (21, "b"), (2476, "c")]
+    cheapest = lambda q: min(rows, key=lambda r: r["fixedCost"] + q * (r["orderCost"] - r["fixedCost"]))["route"]
+    for r, before in zip(got[1:], got):
+        assert cheapest(r["from"]) == r["route"] and cheapest(r["from"] - 1) == before["route"]
+
+
+def test_moulded_and_sheet_routes_say_what_they_cannot_make():
+    motor = json.loads((ROOT / "examples/explore/motor-bracket.json").read_text())
+    assert not [x for x in lint(motor, "study") if x["level"] == "error"]
+    p = plan(motor, {"methods": ["moulded", "sheet"]}, str(ROOT))
+    assert [r["id"] for r in p["routes"]] == ["sheet-5052-h32", "sheet-crs"]
+    assert [s["method"] for s in p["skipped"]] == ["moulded"] and "pilot" in p["skipped"][0]["why"]
+    crank = json.loads((ROOT / "loadpath/evals/cases/bell-crank.json").read_text())
+    p = plan(crank, {"methods": ["moulded", "sheet"]}, str(ROOT))
+    assert [r["id"] for r in p["routes"]] == ["moulded-pa66-gf30"]
+    assert "one thickness" in p["skipped"][0]["why"]
+    shelf = json.loads((ROOT / "loadpath/evals/cases/wall-bracket.json").read_text())
+    p = plan(shelf, {"methods": ["mjf", "sheet"]}, str(ROOT))
+    assert "acts on a face" in p["skipped"][0]["why"]
+
+
+def test_study_reads_as_a_sheet_spec():
+    from loadpath.routes import sheet
+
+    motor = json.loads((ROOT / "examples/explore/motor-bracket.json").read_text())
+    s = sheet(motor, "crs")
+    at = {m["id"]: m for m in s["mounts"]}
+    # the motor's screws are bolted to the motor (y = 5), the base's to what the part stands on (z = 0)
+    assert at["m3-a"]["at"] == [15.5, 5.0, 50.5] and at["m3-a"]["normal"] == [0, 1, 0]
+    assert at["m4-b"]["at"] == [-15.0, 35.0, 0.0] and at["m4-b"]["normal"] == [0, 0, -1]
+    assert s["supports"] == ["m4-a", "m4-b"] and s["bodies"][0]["mounts"] == ["m3-a", "m3-b", "m3-c", "m3-d"]
+    assert s["cutouts"] == [{"at": [0.0, 5.0, 35.0], "diameter": 23.0}]
+    # both ways the study can be stood on its head give the same reading
+    flip = json.loads(json.dumps(motor))
+    for k in flip["keepOut"] + flip["preserve"]:
+        if "p0" in k["shape"]:
+            k["shape"]["p0"], k["shape"]["p1"] = k["shape"]["p1"], k["shape"]["p0"]
+    assert sheet(flip, "crs") == s
+    got = sheet(motor, "crs", {"backed": True, "safetyFactor": 2.0})
+    assert got["backed"] and got["safetyFactor"] == 2.0
+
+
 def test_explore_end_to_end_tiny():
     with tempfile.TemporaryDirectory() as tmp:
         sp = os.path.join(tmp, "tiny.json")

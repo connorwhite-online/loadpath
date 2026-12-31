@@ -642,7 +642,7 @@ def _explore_status(d, r):
     routes = [{k: x[k] for k in keep if x.get(k) is not None} for x in r.get("routes") or []]
     info = {"status": "done", "kind": "explore", "quantity": r.get("quantity"), "rank": r.get("rank"),
             "ranking": r.get("ranking"), "picks": r.get("picks"), "pareto": r.get("pareto"),
-            "crossover": r.get("crossover"), "routes": routes, "skipped": r.get("skipped"),
+            "crossover": r.get("crossover"), "cheapestFrom": r.get("cheapestFrom"), "routes": routes, "skipped": r.get("skipped"),
             "notes": r.get("notes"), "report": os.path.join(d, "out", "report.json"),
             "next": "Show the user the ranking and picks with the renders; every route's folder holds its own "
                     "report.json, STL and render. Costs are estimates: offer a real quote (a print service the "
@@ -1609,7 +1609,7 @@ def build_server():
                          rank: str | None = None, screen: bool | None = None) -> dict:
         """Like Fusion's generative outcomes: solve one study for each manufacturing method and material
         (methods: fdm, sls, mjf, sla, dlp, jetting, volumetric, lpbf, cast, milled-2.5axis, milled-3axis,
-        milled-5axis; default fdm, mjf, sla, lpbf, cast, milled-3axis, each in its usual material) and
+        milled-5axis, moulded, sheet; default fdm, mjf, sla, lpbf, cast, milled-3axis, each in its usual material) and
         rank them by mass, cost or leadTime with Pareto fronts. Each route is a full verified run plus a
         cost and lead-time estimate at `quantity` parts. screen=true runs every route coarse first and the
         full runs only for the Pareto fronts and top of the ranking. Starts a job; poll loadpath_status."""

@@ -35,6 +35,12 @@ Methods and what each one sets on the study (`METHODS`):
                  of the thinnest axis (two set-ups), 5 axes from all six
                  sides; toolDiameter 6 mm unless given.
 
+  moulded, sheet
+                 not the optimizer: moulded.py draws and sizes an injection
+                 moulding, sheetmetal.py a bent sheet part, from the same loads
+                 and goal (routes.py). A study one of them cannot make is
+                 listed under `skipped` with the reason.
+
 A route's material comes from the library and must be made that way (its
 card's `processes`: `loadpath materials`); `materials` narrows or widens the
 defaults (`DEFAULT_MATERIALS`), `routes` names pairs outright. Each route is
@@ -62,7 +68,8 @@ Each route then gets costing.estimate (unit cost at `quantity`, machine
 hours, lead time) from its delivered part. Ranked by `rank` (mass, cost or
 leadTime; passing routes first), with Pareto fronts on mass-cost and
 cost-lead time among the passing, and the cheapest route at each quantity
-(`crossover`): where a cast part's tooling stops mattering.
+(`crossover`) with the quantity it changes at (`cheapestFrom`): where a cast
+part's tooling, or a mould, has paid for itself.
 """
 from __future__ import annotations
 
@@ -92,10 +99,16 @@ METHODS = {
     "milled-2.5axis": {"milling": 2.5, "family": "milled"},
     "milled-3axis": {"milling": 3, "family": "milled"},
     "milled-5axis": {"milling": 5, "family": "milled"},
+    "moulded": {"family": "moulded"},
+    "sheet": {"family": "sheet"},
 }
+# drawn and sized by their own designers (routes.py), not by the optimizer
+DRAWN = ("moulded", "sheet")
 _METHOD_ALIASES = {"milled": "milled-3axis", "milling": "milled-3axis", "cnc": "milled-3axis",
                    "3axis": "milled-3axis", "5axis": "milled-5axis", "2.5axis": "milled-2.5axis",
-                   "casting": "cast", "die-cast": "cast", "dmls": "lpbf", "slm": "lpbf", "polyjet": "jetting"}
+                   "casting": "cast", "die-cast": "cast", "dmls": "lpbf", "slm": "lpbf", "polyjet": "jetting",
+                   "molded": "moulded", "injection-moulded": "moulded", "injection-molded": "moulded",
+                   "sheet-metal": "sheet"}
 # the default spread: one route per family a desktop-robot part is made by
 DEFAULT_METHODS = ("fdm", "mjf", "sla", "lpbf", "cast", "milled-3axis")
 # each method's materials when the explore names none
@@ -103,6 +116,7 @@ DEFAULT_MATERIALS = {
     "unrestricted": (), "fdm": ("petg",), "sls": ("pa12",), "mjf": ("pa12",), "sla": ("resin-tough",), "dlp": ("resin-tough",),
     "jetting": ("vero",), "volumetric": ("resin",), "lpbf": ("alsi10mg",), "cast": ("a356-t6",),
     "milled-2.5axis": ("6061-t6",), "milled-3axis": ("6061-t6",), "milled-5axis": ("6061-t6",),
+    "moulded": ("pa66-gf30",), "sheet": ("5052-h32", "crs"),
 }
 RANKS = ("mass", "cost", "leadTime")
 TOOL_DIAMETER = 6.0
@@ -127,6 +141,9 @@ def _method(name) -> str:
 def _makes(material: str, method: str) -> bool:
     """Is `material` (a library name or alias) made by `method`?"""
     from .materials import material_from_spec
+    if method in DRAWN:
+        from .routes import card
+        return card(material, method) is not None
     try:
         m = material_from_spec(material)
     except ValueError:
@@ -146,8 +163,12 @@ def _makes(material: str, method: str) -> bool:
     return fam in procs
 
 
-def _canonical(material) -> str:
+def _canonical(material, method=None) -> str:
     from .materials import material_from_spec
+    if method in DRAWN:
+        from .routes import card
+        made = card(material, method)
+        return made if isinstance(made, str) else str(made["name"])
     return material_from_spec(material).name if isinstance(material, str) else str(material.get("name", "custom"))
 
 
@@ -161,7 +182,15 @@ def _thin_axis(study: dict, base_dir) -> str:
 
 def _route_study(study: dict, method: str, material, opts: dict, thin: str) -> dict:
     spec = METHODS[method]
-    rid = f"{method}-{_canonical(material)}"
+    rid = f"{method}-{_canonical(material, method)}"
+    if method in DRAWN:
+        d = {k: copy.deepcopy(v) for k, v in study.items() if k not in ("explore", "materials")}
+        d["name"] = f"{study.get('name', 'part')}-{rid}"
+        d["material"] = material
+        own = {k: opts[k] for k in ("draw", "castSides", "sheet") if k in opts}
+        if own:
+            d["explore"] = own
+        return {"id": rid, "method": method, "material": _canonical(material, method), "study": d}
     if spec["family"] is None:
         d = {k: copy.deepcopy(v) for k, v in study.items() if k not in ("explore", "material", "materials")}
         d["name"] = f"{study.get('name', 'part')}-{rid}"
@@ -220,7 +249,7 @@ def plan(study: dict, explore_opts: dict | None = None, base_dir=None) -> dict:
         pairs = []
         for m in methods:
             if mats:
-                fit = [x for x in mats if not isinstance(x, str) or _makes(x, m)]
+                fit = [x for x in mats if (m not in DRAWN and not isinstance(x, str)) or _makes(x, m)]
                 if not fit:
                     skipped.append({"method": m, "why": f"none of {mats} is made by {m}" + (
                         f"; its default is {DEFAULT_MATERIALS[m][0]}" if DEFAULT_MATERIALS[m] else "")})
@@ -232,9 +261,16 @@ def plan(study: dict, explore_opts: dict | None = None, base_dir=None) -> dict:
                 pairs += [(m, x) for x in DEFAULT_MATERIALS[m]]
     seen = set()
     for m, mat in pairs:
-        if isinstance(mat, str) and not _makes(mat, m):
+        if (isinstance(mat, str) or m in DRAWN) and not _makes(mat, m):
             skipped.append({"method": m, "material": mat, "why": f"{mat} is not made by {m} (its card's processes)"})
             continue
+        if m in DRAWN:
+            from .routes import why_not
+            why = why_not(study, m, mat, opts, base_dir)
+            if why:
+                if not any(x["method"] == m and x["why"] == why for x in skipped):
+                    skipped.append({"method": m, "why": why})
+                continue
         r = _route_study(study, m, mat, opts, thin)
         if r["id"] in seen:
             continue
@@ -258,7 +294,8 @@ def _run_route(route: dict, folder: str, base_dir: str, quick: bool, env: dict, 
     """`loadpath run` the route's study in folder/<id>; its report.json."""
     rdir = os.path.join(folder, route["id"])
     out = os.path.join(rdir, "out")
-    if quick and "confirm" not in (route["study"].get("goal") or {}):
+    drawn = route["method"] in DRAWN
+    if quick and not drawn and "confirm" not in (route["study"].get("goal") or {}):
         # a first look: the body-fitted cross-check costs minutes per outcome
         # (20 min a pick on the arm link's coarse grid), the voxel reading errs safe
         route = {**route, "study": {**route["study"], "goal": {**(route["study"].get("goal") or {}),
@@ -277,14 +314,17 @@ def _run_route(route: dict, folder: str, base_dir: str, quick: bool, env: dict, 
     with open(path, "w") as fh:
         json.dump(route["study"], fh, indent=1)
     argv = [sys.executable, "-m", "loadpath", "run", path, "--out", out, "--viewer", "none", "--base-dir", base_dir]
-    if quick:
+    if drawn:                       # one search, whatever the grid: `quick` has nothing to make coarser
+        argv = [sys.executable, "-m", "loadpath.routes", path, "--method", route["method"], "--out", out,
+                "--base-dir", base_dir]
+    elif quick:
         argv.append("--quick")
     _emit(progress, {"stage": "route", "route": route["id"], "state": "running"})
     t0 = time.time()
     with open(os.path.join(rdir, "run.log"), "wb") as log:
         code = subprocess.call(argv, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, env=env)
     secs = time.time() - t0
-    if code != 0 or not os.path.exists(rep_path):
+    if (code != 0 and not (drawn and code == 1)) or not os.path.exists(rep_path):
         tail = open(os.path.join(rdir, "run.log"), errors="replace").read().strip().splitlines()[-6:]
         _emit(progress, {"stage": "route", "route": route["id"], "state": "failed", "seconds": round(secs)})
         return {"report": None, "error": "\n".join(tail) or f"exit {code}", "seconds": secs, "dir": out}
@@ -317,7 +357,7 @@ def _row(route: dict, res: dict, quantity: int, rates: dict | None) -> dict:
     outs = rep.get("outcomes") or []
     if dv.get("outcome") is not None and dv["outcome"] < len(outs) and outs[dv["outcome"]].get("margin"):
         row["margin"] = outs[dv["outcome"]]["margin"]
-    for k in ("stl", "render"):
+    for k in ("stl", "step", "render"):
         if dv.get(k):
             row[k] = os.path.join(res["dir"], os.path.basename(dv[k]))
     warns = dv.get("warnings") or []
@@ -345,7 +385,8 @@ def _row(route: dict, res: dict, quantity: int, rates: dict | None) -> dict:
                              build=build, milling_sides=sides, milling_axes=mill.get("axes", 3),
                              print_seconds=secs, rates=rates,
                              machining=((best.get("manufacturing") or {}).get("machining")
-                                        if isinstance(best, dict) else None))
+                                        if isinstance(best, dict) else None),
+                             **(dv.get("costing") or {}))
         row["cost"] = c
         row["unitCost"] = c["unitCost"]
         row["leadDays"] = c["leadDays"]
@@ -377,6 +418,8 @@ def explore(study: dict, out_dir: str, explore_opts: dict | None = None, base_di
         raise ValueError(f"explore.rank is one of {', '.join(RANKS)}")
     quantity = int(opts.get("quantity", 1))
     rates = opts.get("costs")
+    if rates == "overseas":
+        rates = costing.OVERSEAS
     base_dir = os.path.abspath(base_dir or os.getcwd())
     p = plan(study, explore_opts, base_dir)
     routes = p["routes"]
@@ -467,6 +510,7 @@ def explore(study: dict, out_dir: str, explore_opts: dict | None = None, base_di
                    "costLeadTime": _front(passing, "unitCost", "leadDays"),
                    "massLeadTime": _front(passing, "mass", "leadDays")},
         "crossover": costing.crossover(q1),
+        "cheapestFrom": costing.switches(q1),
         "routes": order,
         "skipped": p["skipped"],
         **({"screen": screened} if screened else {}),
@@ -502,4 +546,8 @@ def table(summary: dict) -> str:
     if pk:
         lines.append("")
         lines.append("; ".join(f"{k}: {v}" for k, v in pk.items()))
+    if summary.get("cheapestFrom"):
+        lines += ["", "cheapest: " + ", ".join(f"{r['route']} from {r['from']}" for r in summary["cheapestFrom"])]
+    for r in summary.get("skipped") or ():
+        lines += ["", f"not made by {r['method']}: {r['why']}"]
     return "\n".join(lines)

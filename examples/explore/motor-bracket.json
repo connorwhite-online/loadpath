@@ -1,0 +1,459 @@
+{
+ "name": "motor-bracket",
+ "description": "The motor-mount eval's NEMA 17 bracket under the belt load of examples/sheetmetal/motor-bracket.json: 28 N at the motor's four screws, up, down and sideways, safety factor 1.5. The same study for every way of making it; the motor body and the screwdriver's way to the base screws stay clear.",
+ "designSpace": [
+  {
+   "type": "box",
+   "min": [
+    -25,
+    0,
+    0
+   ],
+   "max": [
+    25,
+    50,
+    62
+   ]
+  }
+ ],
+ "preserve": [
+  {
+   "id": "pad-a",
+   "shape": {
+    "type": "cylinder",
+    "p0": [
+     15.5,
+     0,
+     50.5
+    ],
+    "p1": [
+     15.5,
+     5,
+     50.5
+    ],
+    "r": 4.5
+   }
+  },
+  {
+   "id": "pad-b",
+   "shape": {
+    "type": "cylinder",
+    "p0": [
+     -15.5,
+     0,
+     50.5
+    ],
+    "p1": [
+     -15.5,
+     5,
+     50.5
+    ],
+    "r": 4.5
+   }
+  },
+  {
+   "id": "pad-c",
+   "shape": {
+    "type": "cylinder",
+    "p0": [
+     15.5,
+     0,
+     19.5
+    ],
+    "p1": [
+     15.5,
+     5,
+     19.5
+    ],
+    "r": 4.5
+   }
+  },
+  {
+   "id": "pad-d",
+   "shape": {
+    "type": "cylinder",
+    "p0": [
+     -15.5,
+     0,
+     19.5
+    ],
+    "p1": [
+     -15.5,
+     5,
+     19.5
+    ],
+    "r": 4.5
+   }
+  },
+  {
+   "id": "pilot-ring",
+   "shape": {
+    "type": "cylinder",
+    "p0": [
+     0,
+     0,
+     35
+    ],
+    "p1": [
+     0,
+     5,
+     35
+    ],
+    "r": 14.5,
+    "rInner": 11.5
+   }
+  },
+  {
+   "id": "boss-a",
+   "shape": {
+    "type": "cylinder",
+    "p0": [
+     15,
+     35,
+     0
+    ],
+    "p1": [
+     15,
+     35,
+     5
+    ],
+    "r": 6
+   }
+  },
+  {
+   "id": "boss-b",
+   "shape": {
+    "type": "cylinder",
+    "p0": [
+     -15,
+     35,
+     0
+    ],
+    "p1": [
+     -15,
+     35,
+     5
+    ],
+    "r": 6
+   }
+  }
+ ],
+ "keepOut": [
+  {
+   "id": "pilot",
+   "shape": {
+    "type": "cylinder",
+    "center": [
+     0,
+     2.5,
+     35
+    ],
+    "axis": "y",
+    "length": 20,
+    "r": 11.5
+   }
+  },
+  {
+   "id": "m3-a",
+   "shape": {
+    "type": "cylinder",
+    "center": [
+     15.5,
+     2.5,
+     50.5
+    ],
+    "axis": "y",
+    "length": 20,
+    "r": 1.7
+   }
+  },
+  {
+   "id": "m3-b",
+   "shape": {
+    "type": "cylinder",
+    "center": [
+     -15.5,
+     2.5,
+     50.5
+    ],
+    "axis": "y",
+    "length": 20,
+    "r": 1.7
+   }
+  },
+  {
+   "id": "m3-c",
+   "shape": {
+    "type": "cylinder",
+    "center": [
+     15.5,
+     2.5,
+     19.5
+    ],
+    "axis": "y",
+    "length": 20,
+    "r": 1.7
+   }
+  },
+  {
+   "id": "m3-d",
+   "shape": {
+    "type": "cylinder",
+    "center": [
+     -15.5,
+     2.5,
+     19.5
+    ],
+    "axis": "y",
+    "length": 20,
+    "r": 1.7
+   }
+  },
+  {
+   "id": "m4-a",
+   "shape": {
+    "type": "cylinder",
+    "center": [
+     15,
+     35,
+     2.5
+    ],
+    "axis": "z",
+    "length": 20,
+    "r": 2.2
+   }
+  },
+  {
+   "id": "m4-b",
+   "shape": {
+    "type": "cylinder",
+    "center": [
+     -15,
+     35,
+     2.5
+    ],
+    "axis": "z",
+    "length": 20,
+    "r": 2.2
+   }
+  },
+  {
+   "id": "motor-body",
+   "shape": {
+    "type": "box",
+    "min": [
+     -21.15,
+     5.01,
+     13.85
+    ],
+    "max": [
+     21.15,
+     53.01,
+     56.15
+    ]
+   }
+  },
+  {
+   "id": "access-a",
+   "shape": {
+    "type": "cylinder",
+    "p0": [
+     15,
+     35,
+     5
+    ],
+    "p1": [
+     15,
+     35,
+     62
+    ],
+    "r": 4.5
+   }
+  },
+  {
+   "id": "access-b",
+   "shape": {
+    "type": "cylinder",
+    "p0": [
+     -15,
+     35,
+     5
+    ],
+    "p1": [
+     -15,
+     35,
+     62
+    ],
+    "r": 4.5
+   }
+  }
+ ],
+ "supports": [
+  {
+   "region": "m4-a"
+  },
+  {
+   "region": "m4-b"
+  },
+  {
+   "shape": {
+    "type": "cylinder",
+    "p0": [
+     15,
+     35,
+     -1
+    ],
+    "p1": [
+     15,
+     35,
+     0.3
+    ],
+    "r": 6
+   },
+   "fix": "z"
+  },
+  {
+   "shape": {
+    "type": "cylinder",
+    "p0": [
+     -15,
+     35,
+     -1
+    ],
+    "p1": [
+     -15,
+     35,
+     0.3
+    ],
+    "r": 6
+   },
+   "fix": "z"
+  }
+ ],
+ "loadCases": [
+  {
+   "name": "belt-side",
+   "loads": [
+    {
+     "region": "m3-a",
+     "force": [
+      7,
+      0,
+      0
+     ]
+    },
+    {
+     "region": "m3-b",
+     "force": [
+      7,
+      0,
+      0
+     ]
+    },
+    {
+     "region": "m3-c",
+     "force": [
+      7,
+      0,
+      0
+     ]
+    },
+    {
+     "region": "m3-d",
+     "force": [
+      7,
+      0,
+      0
+     ]
+    }
+   ]
+  },
+  {
+   "name": "belt-up",
+   "loads": [
+    {
+     "region": "m3-a",
+     "force": [
+      0,
+      0,
+      7
+     ]
+    },
+    {
+     "region": "m3-b",
+     "force": [
+      0,
+      0,
+      7
+     ]
+    },
+    {
+     "region": "m3-c",
+     "force": [
+      0,
+      0,
+      7
+     ]
+    },
+    {
+     "region": "m3-d",
+     "force": [
+      0,
+      0,
+      7
+     ]
+    }
+   ]
+  },
+  {
+   "name": "belt-down",
+   "loads": [
+    {
+     "region": "m3-a",
+     "force": [
+      0,
+      0,
+      -7
+     ]
+    },
+    {
+     "region": "m3-b",
+     "force": [
+      0,
+      0,
+      -7
+     ]
+    },
+    {
+     "region": "m3-c",
+     "force": [
+      0,
+      0,
+      -7
+     ]
+    },
+    {
+     "region": "m3-d",
+     "force": [
+      0,
+      0,
+      -7
+     ]
+    }
+   ]
+  }
+ ],
+ "material": "petg",
+ "goal": {
+  "safetyFactor": 1.5,
+  "maxDeflection": 0.5,
+  "volumeFraction": 0.3
+ },
+ "minMember": 3.0,
+ "symmetry": [
+  "x"
+ ],
+ "resolution": {
+  "maxElements": 45000
+ }
+}
