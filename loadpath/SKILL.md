@@ -355,6 +355,9 @@ write a pass yourself or change a limit after seeing a result.
    `python -m loadpath.dfm_process part.step --process machining|moulding|sheet
    --material NAME` judges the finished STEP (corner radii, reach, draft,
    undercuts, ribs, bends, holes), each finding with its source.
+   To design a moulded part instead of checking one, `python -m
+   loadpath.moulded study.json --resin NAME --pull z` draws a lever or a
+   ribbed cover from the study's loads (docs/MOULDED.md).
    To design a bent sheet part from its screws and loads (gauge, flanges, beads,
    flat pattern DXF): `python -m loadpath.sheetmetal spec.json --out out/`
    (docs/SHEETMETAL.md).

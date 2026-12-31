@@ -191,6 +191,7 @@ class _Face:
         self.sign = -1.0 if face.Orientation() == TopAbs_REVERSED else 1.0
         self.area, self.links = 0.0, []
         self.P = self.N = np.zeros((0, 3))
+        self.flat = None
         kind = a.GetType()
         self.kind = {GeomAbs_Plane: "plane", GeomAbs_Cylinder: "cylinder"}.get(kind, "other")
         if self.kind == "cylinder":
@@ -300,8 +301,13 @@ class _Solid:
             pick = np.searchsorted(np.cumsum(w) / w.sum(), (np.arange(SAMPLES) + 0.5) / SAMPLES).clip(0, len(w) - 1)
             b = rng.dirichlet((2.0, 2.0, 2.0), SAMPLES)      # away from the triangle's rim
             Q = [f.at(*(bi @ uv[T[k]])) for k, bi in zip(pick, b)]
+            good = [q[0] is not None for q in Q]
             Q = [q for q in Q if q[0] is not None]
             if Q:
+                n = np.cross(X[:, 1] - X[:, 0], X[:, 2] - X[:, 0])[pick] / w[pick][:, None]
+                n, on = n[good], np.einsum("ij,ijk->ik", b, X[pick])[good]
+                n *= np.where(np.einsum("ij,ij->i", n, [q[1] for q in Q]) < 0, -1.0, 1.0)[:, None]
+                f.flat = on, n
                 f.P, f.N = np.array([q[0] for q in Q]), np.array([q[1] for q in Q])
 
     def _edges(self):
@@ -386,11 +392,21 @@ class _Solid:
                 ok[k[side < half * (1 - SAME) - 2 * self.tol]] = False
         return np.where(ok, t + step, np.nan), np.where(ok, self.owner[hit], -1)
 
-    def sees(self, P, N, d):
-        """Whether a tool or a mould half leaves each point in a straight line along d."""
+    def sees(self, P, N, d, flat=None):
+        """Whether a tool or a mould half leaves each point in a straight line along d. `flat`: the points on the
+        mesh's facets that P was lifted from, and the facets' normals."""
         ok = N @ d >= -LEVEL
         t, _ = self.cast(P[ok] + 4 * self.tol * N[ok], d)
+        if flat is not None:
+            # a point of the exact surface can lie just inside the facets of a small fillet, whose own wall then stops
+            # the ray at once: ask such a point again from the facet it was lifted off. Facets turn 0.2 rad at most
+            # from one to the next, so one `tol` off the surface is met within about tol / 0.2^2
+            again = np.flatnonzero(ok)[t < 25 * self.tol]
         ok[ok] = np.isinf(t)
+        if flat is not None and len(again):
+            Q, n = flat[0][again], flat[1][again]
+            t, _ = self.cast(Q + 4 * self.tol * n, d)
+            ok[again] = np.isinf(t) & (n @ d >= -LEVEL)
         return ok
 
 
@@ -609,7 +625,7 @@ def _thin(solid, faces):
 
 def _trapped(solid, f, pull):
     """Per sample: neither half of the mould can leave it in a straight line."""
-    return ~(solid.sees(f.P, f.N, pull) | solid.sees(f.P, f.N, -pull))
+    return ~(solid.sees(f.P, f.N, pull, f.flat) | solid.sees(f.P, f.N, -pull, f.flat))
 
 
 def _moulding(solid, material, pull, finish):
@@ -718,13 +734,13 @@ def _ribs(solid, walls):
     """{(side, other side): the flat it stands on} for walls that rise from one flat on both sides, taller than
     they are thick (a lower one is a pad: the wall rule reads it). The edge of a box is not one: outside, its wall
     runs on past the floor."""
-    out = {}
+    found = {}
     for i, (t, far) in walls.items():
         if not (far >= 0).any():
             continue
         j = int(np.bincount(far[far >= 0]).argmax())
         key = (min(i, j), max(i, j))
-        if key in out:
+        if key in found:
             continue
         f, g = solid.faces[i], solid.faces[j]
         thick = float(np.nanmedian(t))
@@ -741,8 +757,10 @@ def _ribs(solid, walls):
             for q in b:
                 fq = solid.faces[q]
                 if p == q or (n @ fq.N[0] > 1 - 1e-6 and abs((fp.P[0] - fq.P[0]) @ n) < 4 * solid.tol):
-                    out.setdefault(key, p)
-    return out
+                    found.setdefault(key, []).append(p)
+    # where two ribs cross, each also rises from the other's side: the wall they both stand on is the one that sinks
+    ribs = {i for key in found for i in key}
+    return {key: next(p for p in on if p not in ribs) for key, on in found.items() if any(p not in ribs for p in on)}
 
 
 # ---- sheet -------------------------------------------------------------------------

@@ -313,3 +313,14 @@ def test_real_sheet_parts_measure_the_thickness_their_maker_lists():
         assert r["thickness"] == t and len(r["bends"]) == bends, i
         assert "not-sheet" not in r["counts"]
         assert r["makeable"] == (i != 13)                                 # M03: 2.5 mm holes in 3 mm plate
+
+
+def test_a_point_just_inside_its_own_facet_is_not_trapped():
+    """An exact point of a small fillet can lie inside the facets drawn over it (a moulded bell crank read 0.46 mm2 of
+    undercut that way); one with real material over it stays trapped."""
+    solid = dfm._Solid(bd.Box(10, 10, 10))
+    up = np.array([0.0, 0.0, 1.0])
+    flat = np.array([[1.0, 2.0, 5.0], [1.0, 2.0, 1.0]]), np.array([up, up])
+    P = flat[0] - 8 * solid.tol * up
+    assert solid.sees(P, flat[1], up).tolist() == [False, False]
+    assert solid.sees(P, flat[1], up, flat).tolist() == [True, False]
