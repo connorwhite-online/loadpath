@@ -4,6 +4,7 @@ import os
 import tempfile
 
 import numpy as np
+import pytest
 import trimesh
 
 from loadpath.evals.truth import answerkey, fetch, grade, run
@@ -108,3 +109,28 @@ if __name__ == "__main__":
     test_grade_gates_a_result_worse_than_its_input_and_regressions_are_listed()
     test_a_sealed_result_is_graded_against_the_truth_sealed_the_same_way()
     print("ok")
+
+
+def test_dream_recorder_closes_unmirrored_and_grades_what_a_rebuild_moved():
+    from loadpath.evals.truth import dream_recorder as dr
+
+    # a front with a tab at one corner only: closing it must keep its handedness (it was once mirrored in z)
+    front = trimesh.util.concatenate([trimesh.creation.box(bounds=[[0, 60, 0], [220, 160, 10.66]]),
+                                      trimesh.creation.box(bounds=[[5, 65, 10.66], [11, 67, 14.46]])])
+    f = dr.assembled(front)
+    assert f.volume > 0 and f.bounds[1][2] == pytest.approx(3.8) and f.bounds[0][2] == pytest.approx(-10.66)
+
+    def shell(z0, z1, wall):
+        hollow = trimesh.creation.box(bounds=[[wall, 60 + wall, z0 + (wall if z0 < 0 else -1)],
+                                              [220 - wall, 160 - wall, z1 + (1 if z0 < 0 else -wall)]])
+        return trimesh.boolean.difference([trimesh.creation.box(bounds=[[0, 60, z0], [220, 160, z1]]), hollow], engine="manifold")
+
+    ref = shell(0, 51, 2.0), shell(-10.66, 0, 1.9)
+    same = dr.grade(*ref, *ref, n=2000)
+    assert max(v["max"] for v in same["outside"].values()) < 1e-6
+    assert all(v < 1e-6 for side in same["clash"].values() for v in side.values())
+    # a thinner wall is not a different exterior, a shell 0.5 mm shorter is, and a front 1 mm thicker meets the glass
+    thin = dr.grade(shell(0, 50.5, 1.0), shell(-10.66, 0, 3.0), *ref, n=2000)
+    assert thin["outside"]["back"]["max"] == pytest.approx(0.5, abs=1e-6)
+    assert thin["outside"]["front"]["max"] < 1e-6
+    assert thin["clash"]["front"]["display"] == pytest.approx(1.0, abs=0.05)

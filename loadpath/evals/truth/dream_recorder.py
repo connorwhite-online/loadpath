@@ -11,16 +11,76 @@ decimated: `clean_exterior`); the FUNCTION is the parts list (Pi 5 + cooler, 7.9
 use (a bedside device that is handled and dropped); loadpath builds the interior, and the result is compared with the
 original's printed shells on mass, six views and exterior deviation. Only the surface is taken from the original.
 
-Sources of every number: display 208 x 69.8 mm from Waveshare's 3D drawing STEP, 9.8 mm with PCB from its wiki FAQ;
-Pi 5 85 x 56 mm, holes 58 x 49 mm at 3.5 mm from the edges (Raspberry Pi's mechanical drawing), 17.7 mm tall measured off
-that drawing's side view at 1:1; stand-offs 15 mm and the Pi on the display's back from the assembly guide (steps 13-15).
-ASSUMED: masses (Pi 5 + cooler 0.05 kg, display 0.19 kg, front 0.09 kg), a 200 g drop on every face, the Pi centred.
+How it goes together (`FRONT`, `DISPLAY`, `PI`, `PORTS`; read 2026-12-31 by placing the makers' STEP files in the shells): the front
+is slid 10.66 mm down its own z, not mirrored, until its rim meets the back's and its 15 tabs (5.80 mm wide, 3.80 tall)
+stand in the back's 15 slots (6.07 wide, 3.77 deep), a press fit. The display's glass lies on the front's pocket floor; the Pi stands on 15 mm
+stand-offs on the display's 58 x 49 mm bosses, turned half round, off centre. The published openings confirm it: the
+cooler's fan falls 0.2 mm from the axis of the fan duct and the USB-C socket under the cable outlet. (Until then the
+front was mirrored here, tabs outward, and the Pi centred: 66 mm tall instead of 61.3, the Pi 27 mm from its place.)
+
+Sources of every number: display, 208 x 69.8 mm glass, 7.8 mm to the LCD's back, bosses 14 mm above the glass: Waveshare's 3D
+drawing STEP. Pi 5 board, ports and holes: Raspberry Pi's STEP; top of the cooler: Waveshare's outline drawing.
+Stand-offs 15 mm and the Pi on the display's back: assembly guide (steps 13-15).
+ASSUMED: masses (Pi 5 + cooler 0.085 kg, display 0.19 kg, front 0.09 kg), a 200 g drop on every face.
+
+`grade(back, front)` scores somebody's own pair of shells against the published pair: `python -m
+loadpath.evals.truth.dream_recorder --grade back.stl front.stl` (z up out of the back, parting plane at z = 0).
 """
 import json
 import os
 import sys
 
 import numpy as np
+
+FRONT = (0.0, 0.0, -10.66)                              # added to the published front to close it on the published back
+DISPLAY = ((6.3, 75.67, -8.66), (214.3, 145.47, -0.86))   # glass and LCD; its circuit board and bosses reach z = 5.34
+PI = ((54.75, 80.67, 18.89), (143.25, 138.3, 34.74))     # board, pins, cooler
+PORTS = ((54.75, 80.67, 18.89), (76.4, 138.3, 37.87))      # its USB and Ethernet sockets, taller than the cooler
+
+
+def assembled(front):
+    """The published front moved onto the published back (a copy)."""
+    f = front.copy()
+    f.apply_translation(FRONT)
+    return f
+
+
+def exposed(mesh, points, normals, rays=48, open_=0.5):
+    """Which surface points look out into the open: at least `open_` of the directions over the surface leave without
+    meeting the mesh. Half: a face on a convex
+    outside sees out all round, the wall of a hole or slot at most the half of its view that points up it, a point inside
+    only what the grille and slots let through."""
+    import igl
+
+    shut = igl.ambient_occlusion(np.asarray(mesh.vertices, float), np.asarray(mesh.faces, np.int32),
+                                 np.asarray(points, float), np.asarray(normals, float), rays)
+    return 1.0 - np.asarray(shut).ravel() >= open_
+
+
+def grade(back, front, ref_back, ref_front, n=20000):
+    """A rebuilt pair of shells, assembled, against the published pair, assembled (all trimesh, mm). `outside`: distance
+    from the published outer surface to the rebuilt one, per shell (it cannot see a face the published pair lacks);
+    `clash`: how deep the display, the Pi and the other shell reach into each shell, 0 when nothing touches;
+    `cm3`: solid volumes. No pass mark: these are the numbers to compare entries by."""
+    import igl
+    import trimesh
+
+    A = lambda m: (np.asarray(m.vertices, float), np.asarray(m.faces, np.int32))
+    gap = lambda P, m: np.sqrt(igl.point_mesh_squared_distance(np.asarray(P, float), *A(m))[0])
+
+    def deep(P, m):
+        w = np.asarray(igl.fast_winding_number(*A(m), np.asarray(P, float))) > 0.5
+        return float(gap(P[w], m).max()) if w.any() else 0.0
+
+    whole, out = trimesh.util.concatenate([ref_back, ref_front]), {"outside": {}, "clash": {}, "cm3": {}}
+    parts = {k: trimesh.creation.box(bounds=b).sample(n, seed=0) for k, b in (("display", DISPLAY), ("pi", PI), ("ports", PORTS))}
+    for name, ours, ref, other in (("back", back, ref_back, front), ("front", front, ref_front, back)):
+        P, f = ref.sample(n, return_index=True, seed=0)
+        d = gap(P[exposed(whole, P, ref.face_normals[f])], ours)
+        out["outside"][name] = {"median": float(np.median(d)), "p99": float(np.percentile(d, 99)), "max": float(d.max())}
+        out["clash"][name] = {**{k: deep(Q, ours) for k, Q in parts.items()}, "other shell": deep(other.sample(n, seed=0), ours)}
+        out["cm3"][name] = {"ours": float(ours.volume / 1e3), "published": float(ref.volume / 1e3)}
+    return out
 
 
 def bridged_openings(union, sealed, pitch=0.6, ball=3.0, min_mm3=20.0, max_span=100.0):
@@ -93,14 +153,8 @@ def build(out):
     import trimesh
 
     from ... import envelope
-    from . import fetch
 
-    man = fetch.load_manifest()
-    get = lambda i: trimesh.load(fetch.fetch(next(s for s in man["sources"] if s["id"] == i))[0])
-    front, back = get("dream-recorder-front"), get("dream-recorder-back")
-    front.apply_transform(np.diag([1, 1, -1, 1]))          # the front's rim mates on the back's z = 0 plane, screen face at z = -14.5
-    if front.volume < 0:
-        front.invert()
+    back, front = published()
     union = trimesh.boolean.union([front, back], engine="manifold")
     sealed, rep = envelope.seal_mesh(union.vertices, union.faces, pitch=0.6)
     M = lambda t: mf.Manifold(mf.Mesh(vert_properties=np.asarray(t.vertices, np.float32), tri_verts=np.asarray(t.faces, np.uint32)))
@@ -124,16 +178,14 @@ def build(out):
     for j, h in enumerate(holes):
         h.export(os.path.join(out, f"opening-{j}.stl"))
     front.export(os.path.join(out, "front-door.stl"))
-    cx, cy = 110.0, 111.75                                   # the front cavity's centre (section of the front shell)
-    box([cx - 104, cy - 34.9, -12.7], [cx + 104, cy + 34.9, -2.9]).export(os.path.join(out, "display.stl"))
-    z0 = -2.9 + 15.0
-    box([cx - 42.5, cy - 28, z0], [cx + 42.5, cy + 28, z0 + 17.7]).export(os.path.join(out, "pi5-with-cooler.stl"))
-    brief = {"name": "dream-recorder", "description": "Dream Recorder, brief to build: LOOK = the published exterior cleaned of its subD construction (sealed, openings declared, decimated); FUNCTION = hold a 7.9 in display, a Pi 5 with cooler and the front door, and survive a 200 g bedside drop; build the interior and compare with the original shells (about 443 g back, 105 g front).", "exterior": "exterior-with-mouth.stl", "skin": 2.0,
+    box(*DISPLAY).export(os.path.join(out, "display.stl"))
+    trimesh.boolean.union([box(*PI), box(*PORTS)], engine="manifold").export(os.path.join(out, "pi5-with-cooler.stl"))
+    brief = {"name": "dream-recorder", "description": "Dream Recorder, brief to build: LOOK = the published exterior cleaned of its subD construction (sealed, openings declared, decimated); FUNCTION = hold a 7.9 in display, a Pi 5 with cooler and the front door, and survive a 200 g bedside drop; build the interior and compare with the original shells (443 g and 105 g if printed solid; 142 g and 65 g by the designers' own G-code at 15% infill, supports left out).", "exterior": "exterior-with-mouth.stl", "skin": 2.0,
              "openings": [{"id": "front", "shape": "mouth.stl", "inward": "+z"}] +
                          [{"id": f"opening-{j}", "shape": f"opening-{j}.stl"} for j in range(len(holes))],
              "components": [
                  {"id": "display", "shape": "display.stl", "place": "given", "external": True, "mount": False, "mass": 0.19},
-                 {"id": "pi", "shape": "pi5-with-cooler.stl", "place": "given", "mass": 0.05, "watts": 8.0,
+                 {"id": "pi", "shape": "pi5-with-cooler.stl", "place": "given", "mass": 0.085, "watts": 8.0,
                   "mount": {"type": "cradle", "side": "+z"}},
                  {"id": "front", "shape": "front-door.stl", "place": "given", "external": True, "mount": False, "mass": 0.09}],
              "assembly": ["pi", "display", "front"], "rest": "-z",
@@ -144,5 +196,21 @@ def build(out):
     return rep
 
 
+def published():
+    """(back, front) as published, assembled."""
+    import trimesh
+
+    from . import fetch
+
+    src = {x["id"]: x for x in fetch.load_manifest()["sources"]}
+    get = lambda i: trimesh.load(fetch.fetch(src[i])[0])
+    return get("dream-recorder-back"), assembled(get("dream-recorder-front"))
+
+
 if __name__ == "__main__":
-    print(build(sys.argv[1] if len(sys.argv) > 1 else "dream-recorder-case"))
+    if sys.argv[1:2] == ["--grade"]:
+        import trimesh
+
+        print(json.dumps(grade(*[trimesh.load(p) for p in sys.argv[2:4]], *published()), indent=1))
+    else:
+        print(build(sys.argv[1] if len(sys.argv) > 1 else "dream-recorder-case"))
