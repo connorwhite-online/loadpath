@@ -70,6 +70,7 @@ CLEAR = 0.3
 # mm a rib reaches under a part. Fabs keep copper 0.25 to 0.5 mm off a board's
 # edge and parts sit further in, so 1.5 mm bears on bare board.
 BEAR = 1.5
+FRICTION = 0.2                      # a part on its printed stops; nylon on dry metal, as elsewhere here
 _KNOCK_G = 5.0                      # a product with no drop load is still handled (enclosure's rattle.g default)
 
 
@@ -221,28 +222,41 @@ def _on(edge, s):
 # what a rigid part puts on features that only push
 
 
-def reactions(contacts: list, force, at, moment=None) -> dict:
+def reactions(contacts: list, force, at, moment=None, mu: float = 0.0) -> dict:
     """Non-negative pushes of the contacts on a rigid part that balance
     `force` acting at `at` (and a `moment`, N mm). contacts: [{p, d}], d the way each one stops the
     part from moving (it pushes back along -d). {"f": [N], "left": the share
-    of the force and moment nothing balances}."""
+    of the force and moment nothing balances, "push": [the force each one takes, a vector]}.
+
+    mu: friction. Whether a part is stopped is asked without it; what its
+    stops carry is not: a round board's ribs all point at its middle, and
+    3.6 N mm that would turn it came out as 100 N on each of three of them,
+    wedged against each other, where 0.6 N and friction hold it."""
     from scipy.optimize import nnls
 
     F = np.asarray(force, float)
     T = np.zeros(3) if moment is None else np.asarray(moment, float)
     f0 = float(np.linalg.norm(F)) or float(np.linalg.norm(T)) / 10.0
     if not contacts or f0 <= 0:
-        return {"f": np.zeros(len(contacts)), "left": 1.0 if f0 > 0 else 0.0}
+        return {"f": np.zeros(len(contacts)), "left": 1.0 if f0 > 0 else 0.0, "push": np.zeros((len(contacts), 3))}
     at = np.asarray(at, float)
     X = np.array([c["p"] for c in contacts], float) - at
     D = -np.array([c["d"] for c in contacts], float)
+    n = len(contacts)
+    if mu > 0:
+        # the friction cone as its four corners, square to the push
+        a = np.cross(D, np.eye(3)[np.argmin(np.abs(D), axis=1)])
+        a /= np.linalg.norm(a, axis=1, keepdims=True)
+        b = np.cross(D, a)
+        X, D = np.tile(X, (4, 1)), np.concatenate([D + mu * t for t in (a, -a, b, -b)])
     ell = max(float(np.sqrt((X ** 2).sum(axis=1).mean())), 1.0)
     A = np.vstack([D.T, np.cross(X, D).T / ell])
     b = np.concatenate([-F, -T / ell]) / f0
     # a whisper of regularization shares a load evenly between equals
     eps = 1e-3
-    f, _ = nnls(np.vstack([A, eps * np.eye(len(contacts))]), np.concatenate([b, np.zeros(len(contacts))]))
-    return {"f": f * f0, "left": float(np.linalg.norm(A @ f - b))}
+    f, _ = nnls(np.vstack([A, eps * np.eye(len(D))]), np.concatenate([b, np.zeros(len(D))]))
+    return {"f": f.reshape(-1, n).sum(axis=0) * f0, "left": float(np.linalg.norm(A @ f - b)),
+            "push": -(f[:, None] * D).reshape(-1, n, 3).sum(axis=0) * f0}
 
 
 # ---------------------------------------------------------------------------
@@ -943,7 +957,7 @@ def _size_ribs(job, view, part, feats, loads):
         cs = [(i, c) for i, f in enumerate(feats) for c in _rib_contacts(view, f)]
         peak = {i: {"seat": 0.0, "stop": 0.0} for i in range(len(feats))}
         for _nm, F, at in loads:
-            r = reactions([c for _, c in cs], F, at)
+            r = reactions([c for _, c in cs], F, at, mu=FRICTION)
             for (i, c), x in zip(cs, r["f"]):
                 peak[i][c["what"]] = max(peak[i][c["what"]], float(x))
         moved = False
@@ -1725,8 +1739,8 @@ def _report(job, part, feats, drop, why, home, warnings):
                 extra[name] = [{"by": f"held:{part.held}", "gap": 0.0}]
     left, peak = {}, {id(f): 0.0 for f in feats}
     for nm, F, at in loads:
-        r = reactions([c for _, c in cs], F, at)
-        left[nm] = round(r["left"], 3)
+        left[nm] = round(reactions([c for _, c in cs], F, at)["left"], 3)
+        r = reactions([c for _, c in cs], F, at, mu=FRICTION)
         for (f, _c), x in zip(cs, r["f"]):
             if f is not None:
                 peak[id(f)] = max(peak[id(f)], float(x))
@@ -1928,10 +1942,10 @@ def into_study(study: dict, result: dict, out_dir: str, home: dict, trim: dict |
                     rows_ += given.get(pid, []) if turn == 0 else \
                         [{"region": f"mount-{pid}", "force": _r(F, 3), "at": _r(part.com, 3)}]
                     continue
-                for (f, c), x in zip(cs, got["f"]):
+                got = reactions([c for _, c in cs], F, part.com, M, mu=FRICTION)
+                for (f, c), x, push in zip(cs, got["f"], got["push"]):
                     if x < 0.01 * max(size, 1e-3):
                         continue
-                    push = float(x) * np.asarray(c["d"], float)
                     if f is not None:
                         rid = name.get((pid, f["shell"]), f"mount-{pid}")
                         rows_.append({"region": rid, "shape": _box_on({**c, "f": f}, job.views[f["shell"]]),

@@ -43,6 +43,20 @@ def test_reactions_are_a_beams_and_only_push():
     assert mounts.reactions(up, [0, 0, -8.0], [15.0, 0, 0])["left"] > 0.05
 
 
+def test_a_round_boards_ribs_do_not_wedge_it():
+    """Four stops round a disc, two 1 degree off its middle: a small turn is a few newtons with friction, not hundreds."""
+    way = [math.radians(a) for a in (0.0, 90.0, 180.0, 270.0)]
+    ribs = [{"p": [10 * math.cos(a), 10 * math.sin(a), 0], "d": [math.cos(a + e), math.sin(a + e), 0]}
+            for a, e in zip(way, (0.0175, 0.0, 0.0175, 0.0))]
+    turn = [0, 0, 4.0]
+    assert max(mounts.reactions(ribs, [0, 0, 0], [0, 0, 0], turn)["f"]) > 10
+    r = mounts.reactions(ribs, [0, 0, 0], [0, 0, 0], turn, mu=0.2)
+    assert max(r["f"]) < 1.0 and r["left"] < 0.02
+    X = np.array([c["p"] for c in ribs], float)
+    assert np.cross(X, r["push"]).sum(axis=0) == pytest.approx(turn, abs=0.1)
+    assert np.abs(r["push"].sum(axis=0)).max() < 0.05
+
+
 def test_play_is_the_chain_between_the_two_stops_shared():
     h = HOLES["sls"]
     dim = h["tol"] + h.get("tolPerMm", 0.0) * 40
