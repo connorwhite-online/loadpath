@@ -1,0 +1,75 @@
+"""The `fit` block of `interior.json`: six questions asked of every part (docs/FIT.md).
+
+A measure's row answers a question when it carries `fit` (in, seats, held, linesUp, room, closes), `part`, and `case`: `worst` when it was
+read at the limits of the tolerances, `drawn` when only as drawn, `declared` when it repeats what the product file says. `tag` gives
+the older measures' rows these three; a newer check sets them itself. The answer is `fail` if any row fails, `undecided` if any could not be read
+or none was read better than as drawn or declared, `marginal` if any row warns (it is known, and some of the products made will not
+fit; the row gives the `share` where it can), else `pass`: a drawn size that fits is not yet a promise.
+
+`n/a` is an answer only where the question cannot apply: a part that no opening or mate is named for has nothing to line up with,
+one without a connector needs no plug's room, and only a housing part can close.
+"""
+from __future__ import annotations
+
+QUESTIONS = ("in", "seats", "held", "linesUp", "room", "closes")
+_NEEDS = {"in": "a way in read at the worst sizes", "closes": "a closing read at the worst sizes, with its fastening found in the solids",
+          "room": "the plug that mates with it (`mates`) and its way on", "linesUp": "an opening that can be read",
+          "seats": "a reading of its seat", "held": "a reading of its stops"}
+
+
+def tag(measure: dict, printed, ids) -> None:
+    """`fit`, `part` and `case` on the rows of the measures that came before them."""
+    by = sorted(ids, key=len, reverse=True)
+    for r in measure["rows"]:
+        if "fit" in r:
+            continue
+        s, m = str(r["subject"] or ""), measure["id"]
+        part = next((i for i in by if s == i or s.startswith((i + " ", i + ":"))), None)
+        if part is None or r["verdict"] == "info":
+            continue
+        q, case = {"holding": ("held", "worst"), "clearance": ("seats", "worst"), "openings": ("linesUp", "worst"),
+                   "seams": ("closes", "drawn"), "assembly": ("in", "drawn")}.get(m, (None, None))
+        if s.endswith("stays shut"):
+            q, case = "closes", "declared" if part in printed else "drawn"
+        elif s.endswith("plug reach"):
+            q = "room"
+        if q:
+            r.update(fit=q, part=part, case=case)
+
+
+def block(measures, printed, groups, components) -> dict:
+    """The `fit` block, from tagged rows. `groups`: the components that move on their own; `components`: id -> its product entry."""
+    rows: dict = {}
+    for m in measures:
+        for r in m["rows"]:
+            if r.get("fit"):
+                rows.setdefault((r["part"], r["fit"]), []).append(r)
+    parts, needs = {}, []
+    for i in [*printed, *components]:
+        d = components.get(i) or {}
+        ask = {"in": i in groups or len(printed) > 1 and i in printed, "seats": i in groups, "held": i in groups,
+               "linesUp": bool((d.get("alignTo") or {}).get("opening")), "room": bool(d.get("mates") or d.get("connector")),
+               "closes": len(printed) > 1 and i in printed}
+        parts[i] = {}
+        for q in QUESTIONS:
+            got = rows.get((i, q), [])
+            v = [r["verdict"] for r in got]
+            if "fail" in v:
+                a = "fail"
+            elif not got:
+                a = "undecided" if ask[q] else "n/a"
+            else:
+                a = "undecided" if "unmeasured" in v or not any(r.get("case") == "worst" for r in got) else \
+                    "marginal" if "warn" in v else "pass"
+            parts[i][q] = a
+            if a == "undecided":
+                why = next((r["why"] for r in got if r["verdict"] == "unmeasured"), None)
+                needs.append(f"{i}: {q}: {why or _NEEDS[q]}")
+    # the part everything else goes into has no way in of its own: the others' rows are its answer
+    if len(printed) > 1:
+        still = [i for i in printed if (i, "in") not in rows]
+        for i in still:
+            parts[i]["in"] = "n/a"
+            needs = [n for n in needs if not n.startswith(f"{i}: in:")]
+    every = [a for p in parts.values() for a in p.values()]
+    return {"verdict": next((a for a in ("fail", "undecided", "marginal") if a in every), "pass"), "parts": parts, "needs": needs}

@@ -42,7 +42,10 @@ questions says so with `fit` (the question), `part` and `case` (`worst` or `draw
         "needs": ["board: room: the plug of J2 (give `mates` with its size)"]}
 ```
 
-`verdict` is `fail` if any answer is, else `undecided` if any is, else `pass`. `n/a` is only for a question that cannot apply (a battery has no
+An answer is `pass`, `marginal` (known, and some of the products made will not fit: a row that warns, with the `share` where it can be given),
+`undecided` or `fail`. `verdict` is `fail` if any answer is, else `undecided`, else `marginal`, else `pass`. A question read only as drawn or as
+declared is `undecided` until a check reads it at its worst. The block does not decide the score's own `ok` yet; it will when the pieces of
+[#239](https://github.com/connorwhite-online/loadpath/issues/239) are in. `n/a` is only for a question that cannot apply (a battery has no
 opening) and its row says why.
 
 New optional fields of the product file, so that a fit can be asked about. All are mm in the closed product's frame:
@@ -84,20 +87,23 @@ Some faults are kept back from whoever mends the checks, so that a check is not 
 
 ## What is true today
 
-First count, 2026-12-31, on box assemblies with closed-form gaps (PA12 by SLS, a routed board; and a cap held by a bead, PETG by FDM):
+`python -m loadpath.evals.fits` puts 25 faults into two good assemblies, one at a time: a board in a screwed box (PA12 by SLS) and a cell in a
+snapped one (PETG by FDM), every gap drawn. 2026-12-31, before any of the pieces of [#239](https://github.com/connorwhite-online/loadpath/issues/239):
 
-| question | faults put in | caught | missed |
-|---|---|---|---|
-| `in` | 2 | 1 | a ledge all round, 0.3 mm smaller than the board: read as "comes out: +z" |
-| `seats` | 3 | 3 | |
-| `held` | 2 | 2 | |
-| `linesUp` | 4 | 4 | |
-| `closes` | 5 | 0 | a lip 0.3 mm into the wall; a lip with 0.1 mm of room; a snap with no hook; a snap 4 mm from its groove; a screw with no hole |
-| worst-case size of a seat | 1 | 1 | |
-| `room` | | | cannot be asked yet: inner plugs, cable bends, drivers |
-| mechanical fits and moving parts | | | cannot be asked yet |
+| question | faults | caught | undecided | missed |
+|---|---|---|---|---|
+| `in` | 4 | 2 | 2 | 0 |
+| `seats` | 5 | 5 | 0 | 0 |
+| `held` | 2 | 2 | 0 | 0 |
+| `linesUp` | 4 | 4 | 0 | 0 |
+| `room` | 1 | 0 | 1 | 0 |
+| `closes` | 9 | 0 | 9 | 0 |
+| all | 25 | 13 | 12 | 0 |
 
-So 11 of 17 are caught, and every miss but one is in how the product closes. A pass today does not promise that the halves meet.
+None is missed only because the `fit` block now says `undecided` where a question was read as drawn or as declared. The score itself (`ok`) does
+not use the block yet and passes a lid whose lip stands 0.3 mm in the wall, a snap with no bead and screws with no holes: its first count was 11 of 17 caught, 6 passed.
+A ledge all round has to be about 0.5 mm smaller than the board to be seen; one 0.3 mm smaller is not. Mechanical fits and moving parts cannot be asked about yet.
 
-False alarms: on the multisensor, TinyWATCH and Omi, two fit readings fail, both for a USB-C socket set 1.3 and 1.9 mm behind its
-wall in an opening smaller than the largest plug USB-IF allows. Both stand: a thin plug works, the largest does not.
+False alarms: none on the two good assemblies. On makers' products one answer each fails on the multisensor (of 11) and TinyWATCH (of 24) and none on
+Omi (of 32): a USB-C socket set 1.3 and 1.9 mm behind its wall in an opening smaller than the largest plug USB-IF allows. Both stand: a thin plug works, the
+largest does not. Undecided there: 5, 10 and 14 answers.

@@ -1380,9 +1380,10 @@ def _said(short) -> str:
 
 
 def grade(product: dict, base_dir: str | None = None, pictures: str | None = None, h: float = 0.2,
-          on_progress=None) -> dict:
+          on_progress=None, fit_only: bool = False) -> dict:
     """The report (docs/INTERIOR.md). `pictures`: a folder for the section
-    pictures; `h`: the columns' spacing, mm."""
+    pictures; `h`: the columns' spacing, mm; `fit_only`: just the measures that
+    answer docs/FIT.md's six questions."""
     say = on_progress or (lambda *a: None)
     r = _Reading(product, base_dir, h)
     acc = r.accuracy()
@@ -1390,10 +1391,17 @@ def grade(product: dict, base_dir: str | None = None, pictures: str | None = Non
     travel = {g: r.travel(g) for g in r.groups}
     from .waysin import assembly
     ms = [_holding(r, travel), _clearance(r, travel), _openings(r), assembly(r, travel)]
-    say({"stage": "interior", "message": "walls"}, None)
     from . import interiorstandard as std
-    ms += [std.pieces(r), std.seams(r), _walls(r), std.lumps(r), std.smooth(r), std.shelves(r), std.slots(r), std.teeth(r), std.press(r, travel), std.posts(r), std.wiring(r), std.service(r), _space(r),
-           _making(r), _material(r)]
+    from .fitreport import block, tag
+    ms += [std.pieces(r), std.seams(r), std.wiring(r)]
+    if not fit_only:
+        say({"stage": "interior", "message": "walls"}, None)
+        ms += [_walls(r), std.lumps(r), std.smooth(r), std.shelves(r), std.slots(r), std.teeth(r), std.press(r, travel), std.posts(r), std.service(r), _space(r),
+               _making(r), _material(r)]
+    printed = [b.id for b in r.parts]
+    for m in ms:
+        tag(m, printed, [*printed, *r.comps])
+    fit = block(ms, printed, list(r.groups), {i: b.d for i, b in r.comps.items()})
     pics = []
     if pictures:
         from .interiorsections import section_pictures
@@ -1405,7 +1413,7 @@ def grade(product: dict, base_dir: str | None = None, pictures: str | None = Non
     un = [m["id"] for m in ms if m["verdict"] == "unmeasured"]
     judged = sum(m["judged"] for m in ms)
     return {"format": FORMAT, "name": product.get("name"), "ok": not fails and not un,
-            "mustPass": {"ok": not short, "measures": list(MUST), "fails": short},
+            "fit": fit, "mustPass": {"ok": not short, "measures": list(MUST), "fails": short},
             "summary": ((f"NOT A WORKING PRODUCT: {_said(short)}. " if short else "") + f"{judged - len(fails)} of {judged} readings pass"
                         + (f"; {len(fails)} fail in {', '.join(dict.fromkeys(f[0] for f in fails))}" if fails else "")
                         + (f"; not measured: {', '.join(un)}" if un else "")),
