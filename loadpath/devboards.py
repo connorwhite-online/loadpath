@@ -665,4 +665,23 @@ def _board_part(b, opts, solid):
                             connector=c["type"], use="reach" if c["type"] == "microsd" else "plug",
                             source=Figure(c["type"], "assumed", "the footprint's width and height; the shell's own section is not in the board file "
                                                                "(portopenings.outline has the standard's)")))
-    return Part(id=os.path.splitext(src)[0], name=src, kind="pcb", solid=mesh, figures=F, mouths=mouths, component={"kicad": opts})
+    return Part(id=os.path.splitext(src)[0], name=src, kind="pcb", solid=mesh, figures=F, mouths=mouths, component={"kicad": opts}, mates=_board_mates(b, src))
+
+
+def _board_mates(b, src) -> list:
+    """The 2.54 mm headers and sockets another board goes onto or into, by KiCad's own names for them; pin 1 is pad 1."""
+    out = []
+    for p in b["parts"]:
+        m = re.search(r"(PinHeader|PinSocket)_\d+x\d+_P2\.54mm_Vertical", p["footprint"])
+        pads = {q["num"]: q["at"] for q in p["pads"] if q["num"].isdigit()}
+        if not m or len(pads) < 4:
+            continue
+        up, male = p["side"] == "top", m.group(1) == "PinHeader"
+        face = p["z"][0] if up else p["z"][1]                              # the board's own, which its insulator stands on
+        z = face + (1 if up else -1) * (HEADER["insulator"] if male else p["height"])
+        pins = {k: [round(q[0], 4), round(q[1], 4), round(z, 4)] for k, q in pads.items()}
+        how = f"a 2.54 mm pin header's insulator, {HEADER['insulator']} mm (kicad.py)" if male else f"{p['ref']} stands {p['height']:g} mm ({p['heightFrom']})"
+        P = np.array(list(pins.values()))
+        out.append(Mate(p["ref"], "header", "+z" if up else "-z", np.round((P.min(axis=0) + P.max(axis=0)) / 2, 4).tolist(), male, list(pins.values()), pins.get("1"),
+                        Figure(HEADER["insulator"] if male else p["height"], "assumed" if male or p["heightFrom"] == "assumed" else "cad", f"{src}: {how}")))
+    return out

@@ -344,6 +344,16 @@ def _bodies(say, res, rows):
     return out
 
 
+def _stacked(say, parts, rows, lines, mesh):
+    """(parts, what was put on what): the boards whose lines say they plug onto another one, there (boardstack.py)."""
+    lib = _piece("boardstack")
+    if lib is None:
+        return parts, []
+    text = {pid: _get(li, "text") or _get(li, "name", "") for r, li in zip(rows, lines) for pid in r["became"]}
+    ask = lambda id, what, why, q, offer, basis: say.ask(id, what, why, q, True, offer, basis)[1]
+    return lib.stack(parts, text, np.ptp(mesh.bounds, axis=0), ask)
+
+
 def _too_big(say, parts, mesh, skin):
     """Parts no turn fits inside the form's own box, less its walls: said now, not after the layout search."""
     room = np.sort(np.ptp(mesh.bounds, axis=0) - 2 * (skin or 0.0))
@@ -500,7 +510,7 @@ def make_brief(form, bom, out_dir, use=None, material=None, process=None, base_d
         res = lib.resolve(lines, base_dir=base_dir, providers=_providers(lines, base_dir, notes), **way)
     rows = _line_rows(lines)
     _whole_list(say, res)
-    parts = _bodies(say, res, rows)
+    parts, stacks = _stacked(say, _bodies(say, res, rows), rows, lines, mesh)
     _too_big(say, parts, mesh, skin)
     pairs, holes, op_rep = _openings(say, parts, path, mesh, notes)
 
@@ -542,7 +552,7 @@ def make_brief(form, bom, out_dir, use=None, material=None, process=None, base_d
                 notes.append(f"{p.id}: sits on {p.on}, where is not known")
         if p.on in by:
             c["installedOn"] = p.on
-            say.put(at + "installedOn", Figure(p.on, "given", "the list or the board's own file"))
+            say.put(at + "installedOn", p.figures.get("stacked") or Figure(p.on, "given", "the list or the board's own file"))
         else:
             c["place"] = "auto"
         for k in (*FIGURES, "margin"):                       # a figure nobody asked about can be told all the same: board.margin=0.1
@@ -601,9 +611,9 @@ def make_brief(form, bom, out_dir, use=None, material=None, process=None, base_d
                 say.put(f"components.{who}.alignTo", Figure(f"the middle of its {m.face} side", "assumed", "only the side was said, not where on it") if _said(m) else
                         Figure(m.face, "cad", "its mouth, and the opening of the form it fits"), f"{by[pid].name}: what sits on the middle of {o['id']}")
             else:
-                comp[r].setdefault("through", [])
-                comp[r]["through"] += [o["id"]] if o["id"] not in comp[r]["through"] else []
-                say.put(f"components.{r}.through", Figure(None, "cad", "its other mouths, each at an opening of the form"))
+                comp[pid].setdefault("through", [])
+                comp[pid]["through"] += [o["id"]] if o["id"] not in comp[pid]["through"] else []
+                say.put(f"components.{pid}.through", Figure(None, "cad", "its other mouths, each at an opening of the form"))
             if m.use == "plug" and m.connector in CONNECTORS:
                 plugs.append({"component": who, "type": m.connector, **({} if k == 0 else {"out": o["face"]})})
                 say.put(f"loads.connector.{who}", Figure(m.connector, "standard", CONNECTORS[m.connector]["source"]))
@@ -626,7 +636,7 @@ def make_brief(form, bom, out_dir, use=None, material=None, process=None, base_d
               "lines": rows, "skipped": [list(x) for x in getattr(lines, "skipped", [])], "parts": [{"id": p.id, "name": p.name, "kind": p.kind, "size": None if _size(p) is None else np.round(_size(p), 2).tolist(),
                                         **({"on": p.on} if p.on else {}), "figures": {k: dataclasses.asdict(f) for k, f in p.figures.items()},
                                         "mouths": [{"id": m.id, "face": m.face, "use": m.use, "connector": m.connector} for m in p.mouths]} for p in parts],
-              "assumed": say.assumed, "missing": say.missing, "openings": op_rep, "sources": say.sources, "notes": notes,
+              "stacks": stacks, "assumed": say.assumed, "missing": say.missing, "openings": op_rep, "sources": say.sources, "notes": notes,
               **({"lint": problems} if problems else {}), **({"brief": "product.brief.json"} if brief is not None else {})}
     if say.unused():
         raise ValueError(f"nothing asked for {', '.join(say.unused())}; the questions are {', '.join(sorted(say.known)) or 'none'}")
@@ -677,6 +687,7 @@ def describe(report: dict) -> str:
     rest = [(t, w) for _, t, w in report.get("skipped", []) if t.strip(" |-:") and "header" not in w]
     if rest:
         out.append(f"  {len(rest)} rows are not parts: " + "; ".join(f"{t} ({w})" for t, w in rest[:6]))
+    out += [f"Plugged together: {r['part']} on {r['on']} by {', '.join(a for a, _ in r['by'])}, {r['height']}" for r in report.get("stacks") or [] if r.get("on")]
     if report["assumed"]:
         out.append(f"Assumed, {len(report['assumed'])}:")
         out += list(dict.fromkeys(f"  {a['what']} = {a['value']}: {a['from']}" for a in report["assumed"]))
