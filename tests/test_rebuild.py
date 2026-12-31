@@ -264,7 +264,8 @@ def test_step_only_where_the_grid_stands():
 
 def test_search_starts_from_the_seed():
     """The search itself (study._search) on a small lug: seeded, its first part is warm from the previous
-    design at the fraction the seed's margin points at, and the seed's fraction is one end of its bracket."""
+    design at the fraction the seed's margin points at, and the seed's fraction is one end of its bracket. The
+    previous part with the edit drawn in is read before that; holding with idle material, it does not stop the search."""
     import os
 
     import numpy as np
@@ -296,15 +297,17 @@ def test_search_starts_from_the_seed():
         runs, S._MAX_SEARCH_RUNS = S._MAX_SEARCH_RUNS, 1
         os.environ[rb.SEED_ENV] = seed
         os.environ["LOADPATH_BOUND"] = "0"      # (not the solid block's reading: one part is what this test reads)
+        carried, rb.Seed.carried = rb.Seed.carried, lambda self: (0.5, self.x, np.ones(dom.n_elem), None)   # a full plate
         try:
             r = S.run_study(study_from_dict({**copy.deepcopy(lug), "resolution": {},
                                              "goal": {"safetyFactor": 3.0, "volumeFraction": 0.6, "confirm": "voxel"}}))
         finally:
             del os.environ[rb.SEED_ENV], os.environ["LOADPATH_BOUND"]
-            S._MAX_SEARCH_RUNS = runs
+            S._MAX_SEARCH_RUNS, rb.Seed.carried = runs, carried
     info = r.domain["rebuildSeed"]
     assert info["used"] and r.domain["pitch"] == dom.pitch and r.domain["cells"] == dom.n_elem   # the seed's grid
-    q = r.outcomes[0]
+    first, q = r.outcomes
+    assert first.optimizer["carried"] and first.passes and first.grid is not None
     assert abs(q.volume_fraction - 0.3 * rb.AIM / 0.8) < 1e-9 and q.report["start"].startswith("warm from the previous design")
     assert q.report.get("margin") is not None          # read by the search's own check, as any part
 

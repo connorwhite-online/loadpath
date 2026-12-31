@@ -3406,6 +3406,12 @@ def _search(study: Study, on_progress, should_stop, fallback: bool, prefetch: _T
         seed.started(o.report["start"])
         return o
 
+    def heavier(o: Outcome) -> bool:
+        """Whether `o`, the previous part with the edit drawn in, holds over 10% more material (the bracket the search
+        closes to) than that part did: a moved hole leaves its old boss behind, which carries nothing (0.86 g against
+        0.67 g on voron-uhp-mount). It is delivered only if the search from it finds nothing lighter."""
+        return o.volume_fraction > 1.1 * seed.vf
+
     # the fractions at which the search switched the one-piece hold on
     piece_switch: list[float] = []
 
@@ -4232,8 +4238,8 @@ def _search(study: Study, on_progress, should_stop, fallback: bool, prefetch: _T
                 if lo is not None and np.isfinite(lo) and lo > 0:
                     kb = float(np.clip(lo / r["bucklingFactor"], 0.5 * kb, 2.0 * kb))
             ratio = min(v for v in (rs, rd, rb) if v is not None)
-            if o.optimizer.get("carried") and not o.passes:
-                continue    # weak where the edit cut it, which says nothing of the limit scale
+            if o.optimizer.get("carried") and (not o.passes or heavier(o)):
+                continue    # weak where the edit cut it, or with idle material: no word on the limit scale
             # (what goal.method auto weighs against the search's part: _out_of_reach)
             emit({"reading": "constrained", "mass": _weigh(r), "ratio": float(ratio)})   # (no stage: not a step of the run)
             if ratio >= 1.0:
@@ -4334,16 +4340,21 @@ def _search(study: Study, on_progress, should_stop, fallback: bool, prefetch: _T
                                seconds=time.time() - t0,
                                warnings=list(domain.warnings) + ([q.report["bound"]["note"]] if q is not None else []))
         pieces: list[float] = []
+        spare = None      # (vf, margin) of the previous part with the edit drawn in, when it passes with idle material
         for _ in range(_MAX_SEARCH_RUNS + len(carry_over)):     # (the carried part is a read, not a run)
             if should_stop is not None and should_stop() or no_room():
                 break
             o = carried_part() or run_one(vf)
             outcomes.append(o)
             m = o.report["margin"]
-            if o.optimizer.get("carried") and not o.passes:
-                # weak where the edit cut it, which says nothing of the fraction: on from the mapped start
+            if o.optimizer.get("carried") and (not o.passes or heavier(o)):
+                # weak where the edit cut it, or with idle material, which says nothing of the fraction: on from the
+                # mapped start
+                spare = (vf, m) if o.passes else None
                 vf = seed.first_fraction(_VF_MIN, _VF_MAX)
                 continue
+            if m < 1.0 and hi_pass is None and spare is not None and spare[0] > vf:
+                hi_pass = spare
             if m < 1.0 and hi_pass is None and not solid["tried"] and (lo_fail is not None or vf >= _VF_MAX - 1e-9):
                 # the second part in a row to fail with none passing yet
                 envelope_bound()
@@ -4374,7 +4385,7 @@ def _search(study: Study, on_progress, should_stop, fallback: bool, prefetch: _T
             # 222 g where ~0.066 would have passed lighter)
             if hi_pass and lo_fail and hi_pass[0] - lo_fail[0] < max(0.005, 0.1 * hi_pass[0]):
                 break
-            if hi_pass and 1.0 <= hi_pass[1] < 1.12:
+            if hi_pass and hi_pass is not spare and 1.0 <= hi_pass[1] < 1.12:
                 break   # passing with under 12% to spare: close enough
             if hi_pass and lo_fail:
                 # Bracketed: bisect. The margin is not smooth in the volume

@@ -59,6 +59,9 @@ Changed 2026-12-31 (#134), because most moved features still ran cold, or worse 
   update is not delivered heavier than the old part needed to be; when it fails it is dropped without moving the search's
   bracket, since it is weak where the edit cut it. The so-arm base mount with its hole moved (quick) came back at 24.3 g
   before and at 10.5 g now, in 48 s; its first design, 10.5 g, took 43 min.
+  When it holds over 10% more material than the previous part did (a moved hole leaves its old boss behind), it is only
+  a fallback: the search runs from it and the lighter part is delivered. voron-uhp-mount at full resolution, move-hole:
+  0.63 g at SF 2.10 in 2 min, where stopping at that part gave 0.86 g and a fresh run 0.66 g.
 - **Kept only if it fits.** Before the strength read, the previous part is laid on the edited study's keep-outs, design
   space and preserved geometry (`rebuild.misfit`, 1 mm3 beyond what it already missed). Before, a part with its hole in
   the old place was kept when its margin was in the band. An edit the keep check does not read (milling, say) no longer
