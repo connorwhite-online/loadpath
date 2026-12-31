@@ -548,15 +548,7 @@ def enclosure(brief: dict, base_dir: str | None, out_dir: str, on_progress=None)
             o["inward"] = _axis_name(v)
         o.setdefault("depth", round(t_skin + 0.2, 3))
         ops.append(o)
-        # a part aligned to the opening is centred on the port the exterior
-        # draws there, not on the opening's box (spec.drawn_aperture)
-        from .spec import _leg_direction, drawn_aperture
-        ap = drawn_aperture(exterior, osh, _leg_direction(o["inward"], f"openings[{j}].inward"), float(o["depth"]))
-        op_place.append({"id": oid, "shape": ap if ap is not None else osh, "inward": o["inward"],
-                         "depth": float(o["depth"])})
-    if ops:
-        sk["openings"] = list(sk.get("openings") or []) + ops
-    _, skin_shape = _skin(sk, [exterior])
+        op_place.append({"id": oid, "inward": o["inward"], "depth": float(o["depth"])})
 
     fixed, preserve = [], []
     for i, f in enumerate(b.get("fixed") or []):
@@ -590,6 +582,24 @@ def enclosure(brief: dict, base_dir: str | None, out_dir: str, on_progress=None)
                          float(ab.get("thickness", 1.6))]
         comps.append(c)
     byid = {c["id"]: c for c in comps}
+
+    # an opening the exterior does not draw is the shape of the part in it (portshape.py)
+    from .portshape import follow_parts
+    from .spec import _leg_direction, drawn_aperture
+    named = [{**o, "id": p["id"]} for o, p in zip(ops, op_place)]
+    plugs = {q.get("component"): q.get("type", "usb-c") for q in _listify((b.get("loads") or {}).get("connector"))}
+    open_rows, open_warn = follow_parts(named, [{"connector": plugs.get(c["id"]), **c} for c in comps], exterior, t_skin, cad,
+                                        fixed=fixed, split=b.get("split"), material=b.get("material", "pa12"), process=b.get("process"))
+    b = {**b, "openings": named} if named else b
+    for j, (o, p, n) in enumerate(zip(ops, op_place, named)):
+        o["shape"], osh = n["shape"], shape_from_spec(n["shape"])
+        # a part aligned to the opening is centred on the port the exterior
+        # draws there, not on the opening's box (spec.drawn_aperture)
+        ap = drawn_aperture(exterior, osh, _leg_direction(o["inward"], f"openings[{j}].inward"), float(o["depth"]))
+        p["shape"] = ap if ap is not None else osh
+    if ops:
+        sk["openings"] = list(sk.get("openings") or []) + ops
+    _, skin_shape = _skin(sk, [exterior])
 
     # 1. placement
     pl_opts = dict(b.get("placement") or {})
@@ -769,7 +779,7 @@ def enclosure(brief: dict, base_dir: str | None, out_dir: str, on_progress=None)
         if not blocked:
             break
     lay, mounts, paths, blocked, mwarn, sk, skin_shape = chosen
-    warnings = list(mwarn)
+    warnings = open_warn + list(mwarn)
     for k in blocked:
         warnings.append(f"{k}: no clear way in, in up to four straight legs"
                         + (f" or turning up to {tilt_of(k)['max']:g}°" if tilt_of(k) else "")
@@ -1217,6 +1227,7 @@ def enclosure(brief: dict, base_dir: str | None, out_dir: str, on_progress=None)
                              **({kk: v[kk] for kk in ("type", "screws") if kk in v})} for k, v in mounts.items()},
               **({"holding": {k: mounting[k] for k in ("parts", "features")}} if mounting and "parts" in mounting else {}),
               **({"boards": boards} if boards else {}),
+              **({"openings": open_rows} if open_rows else {}),
               "loadCases": [c["name"] for c in cases], "supports": supports, **({"use": use_why} if use else {}),
               **({"handoff": handoff_report} if handoff_report else {}),
               **({"wires": wires_report} if wires_report is not None else {}),

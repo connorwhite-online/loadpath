@@ -33,6 +33,17 @@ the components and what the product has to survive:
 }
 ```
 
+An opening says where the exterior opens. If the designer drew the port, it is
+cut exactly as drawn. If the wall there is whole and the opening is a plain
+box, the hole is the outline of the part in it, with the gap its fit needs all
+round (`portshape.py`): a USB-C port has round ends though a box was asked, and a
+round button gets a round hole. An opening given its own shape keeps it, and the
+short way to give one is a slot:
+`{"type": "slot", "center": [0, -28, 1.5], "axis": "y", "size": [9.9, 4.1], "length": 4}`.
+`openings` in `enclosure.json` says for each what was asked, what was cut, which
+part it followed and why; a square port drawn for a round plug, and a hole cut
+wider than asked, are warnings.
+
 A board can be its KiCad file instead of an STL and a mass:
 `{"id": "board", "kicad": {"file": "board.kicad_pcb", "connectors": {"J1":
 {"opening": "usb-port"}}}}` reads the outline, every part's height and
