@@ -827,8 +827,11 @@ def design_heat_exchanger(hx: HeatExchangerSpec, fluid_meshes: bool = False, gri
     xb = hx.exterior_blend
     walls = [plenums[0] - np.float32(hx.shell + step), plenums[1] - np.float32(hx.shell + step), d - np.float32(hx.shell)]
     need = walls[0]
+    # the floor is joined tighter than the outside: its fillet is the wall at the pressure that
+    # needs it (a round of a shell or so), the outside's wider blend only where that holds metal
+    xn = min(xb, 1.5 * hx.shell)
     for w in walls[1:]:
-        need = _blend_outside(need, w, xb) if xb > 0 else np.minimum(need, w)
+        need = _blend_outside(need, w, xn) if xn > 0 else np.minimum(need, w)
     d_body = np.maximum(d_body, need)
     del walls, need
     grid = np.maximum(d_body, -np.minimum(fluid[0], fluid[1])).reshape(dims)
