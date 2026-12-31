@@ -75,7 +75,7 @@ RIBBED = 1 + 0.6 * 3 / (2 + 0.6)     # 1.69: ribs 0.6 of the wall thick, 3 walls
 IDLE = 1.0                  # % of a part a hollow could take out: a choice (the puck 7.4, ten makers' parts 0 to 0.04)
 PRESS = 10.0                # N: SOURCES "press"
 PLASTIC = ("fdm", "sls", "mjf", "sla", "dlp", "moulding")
-LUMPY = 15.0                # % of the inner face of a wall: a choice (six makers' parts 0 to 8, seven lumpy ones 27 to 52)
+LUMPY = 15.0                # % of the inner face of a wall: a choice (six makers' parts 0 to 8, a tray with filleted ribs 0 to 8, seven lumpy ones 21 to 45)
 BEND = (0.02, 0.1)          # 1/mm: 0.02 strays 0.25 mm in 10 mm, what a printed face can be out; past 0.1 it is a blend
 STAND = 3.0                 # thicknesses a rib may stand: SOURCES "ribs"
 SHUT = 10.0                 # % of a drawn slot that may be filled, past the process's accuracy at its edge: a choice (makers 0 to 6)
@@ -227,19 +227,20 @@ def lumps(r) -> dict:
 
 
 def _nearest(p, mesh, n=60000):
-    """(mm, point) of the closest place on `mesh` to each p: exact on the
+    """(mm, point, normal there) of the closest place on `mesh` to each p: exact on the
     triangles of the 6 nearest of `n` surface samples."""
     import trimesh
     from scipy.spatial import cKDTree
     q, f = trimesh.sample.sample_surface(mesh, n, seed=2)
     near = cKDTree(q).query(p, k=6)[1]
-    best, at = np.full(len(p), np.inf), np.zeros((len(p), 3))
+    best, at, n = np.full(len(p), np.inf), np.zeros((len(p), 3)), np.zeros((len(p), 3))
     for j in range(6):
         c = trimesh.triangles.closest_point(mesh.triangles[f[near[:, j]]], p)
         d = np.linalg.norm(c - p, axis=1)
         new = d < best
         best, at = np.where(new, d, best), np.where(new[:, None], c, at)
-    return best, at
+        n = np.where(new[:, None], mesh.face_normals[f[near[:, j]]], n)
+    return best, at, n
 
 
 def _bends(mesh, ext, reach=1.5, n=1500):
@@ -249,10 +250,10 @@ def _bends(mesh, ext, reach=1.5, n=1500):
     from scipy.spatial import cKDTree
     p, f = trimesh.sample.sample_surface(mesh, int(np.clip(12 * mesh.area, 40000, 150000)), seed=0)
     N = mesh.face_normals[f]
-    t, at = _nearest(p, ext)
+    t, at, out_n = _nearest(p, ext)
     own = cKDTree(p)
     q = t > 0.4                                         # not the outside itself
-    p, N, t, at = p[q], N[q], t[q], at[q]
+    p, N, t, at, out_n = p[q], N[q], t[q], at[q], out_n[q]
     faces = np.einsum("ij,ij->i", N, p - at) > 0.7 * t  # its back is to the outside ...
     i = np.flatnonzero(faces)
     i = i[own.query(at[i])[0] < 0.6]                    # ... and that outside is this part's own
@@ -266,6 +267,11 @@ def _bends(mesh, ext, reach=1.5, n=1500):
         up = d @ N[a]
         ok = (N[q] @ N[a] > 0.8) & (np.abs(up) < 0.6 * reach)
         if ok.sum() < 14:
+            continue
+        # a blend at a rib's foot tilts further across the patch than a gentle bend and the outside's own can
+        tilt = np.arccos(np.clip(N[q] @ N[a], -1, 1))
+        most = 2 * BEND[1] * reach + np.arccos(np.clip(out_n[q] @ out_n[a], -1, 1)).max()
+        if ((tilt > most) & (tilt < 1.2)).mean() > 0.02:
             continue
         e1 = np.cross(N[a], np.eye(3)[int(np.argmin(np.abs(N[a])))])
         e1 /= np.linalg.norm(e1)

@@ -255,3 +255,15 @@ def test_what_makes_it_a_product_is_said_first_and_nothing_offsets_it():
     assert good["mustPass"] == {"ok": True, "measures": ["holding", "pieces", "seams", "assembly"], "fails": []}
     assert not bad["mustPass"]["ok"] and bad["mustPass"]["fails"][0]["measure"] == "assembly"
     assert bad["summary"].startswith("NOT A WORKING PRODUCT: lid does not go together or stay shut.")
+
+
+def test_the_fillets_at_the_feet_of_drawn_ribs_are_not_lumps():
+    # a flat 2 mm wall, 1.2 mm ribs every 8 mm, 0.5 mm fillets: it read 22 % while a patch could take in half a fillet
+    import numpy as np
+    sh = pytest.importorskip("shapely")
+    ribs = sh.unary_union([sh.box(x - 0.6, 0, x + 0.6, 8) for x in np.arange(-24, 25, 8)])
+    void = sh.box(-32, 2, 32, 30).difference(ribs).buffer(-0.5, quad_segs=12).buffer(0.5, quad_segs=12)
+    part = trimesh.creation.extrude_polygon(sh.box(-34, 0, 34, 14).difference(void), 56)
+    part.apply_translation([0, 0, -28])
+    k = std._bends(part, trimesh.creation.box(bounds=[[-34, 0, -28], [34, 14, 28]]))[1]
+    assert len(k) > 300 and 100 * ((k > std.BEND[0]) & (k < std.BEND[1])).mean() < 0.7 * std.LUMPY
