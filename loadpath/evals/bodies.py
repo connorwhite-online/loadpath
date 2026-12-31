@@ -162,7 +162,7 @@ def _openings(raw, base, exterior, product, brief):
     return out
 
 
-def _pockets(enc, halves):
+def _pockets(enc, halves, base):
     """[(half, {"id", "tool", "inward", "at"})]: the room each snap hook drops into, in the half it is cut in."""
     import trimesh
 
@@ -172,7 +172,7 @@ def _pockets(enc, halves):
     for s in split.get("snapsGeometry") or []:
         home = "base" if at.get(s["id"], {}).get("hookOn") == "cover" else "cover"
         if "room" in s and s["id"] in at and home in halves:
-            m = shape_from_spec(s["room"]).to_manifold().to_mesh()
+            m = shape_from_spec(s["room"], base).to_manifold().to_mesh()
             out.append((home, {"id": s["id"], "tool": trimesh.Trimesh(m.vert_properties[:, :3], m.tri_verts), "at": at[s["id"]]["at"]["xyz".index(n[-1])],
                                "inward": ("+" if (n[0] == "-") == (home == "base") else "-") + n[-1]}))
     return out
@@ -326,7 +326,7 @@ def score(d: str, pictures: bool = True, like: dict | None = None) -> dict:
     exterior, both = interior._mesh_of(product["exterior"], d), trimesh.util.concatenate(list(parts.values()))
     skin = brief.get("skin", 1.0)
     skin = float(skin.get("thickness", 1.0)) if isinstance(skin, dict) else float(skin)
-    ops, pockets = _openings(raw["whole"], d, exterior, product, brief), _pockets(enc, parts)
+    ops, pockets = _openings(raw["whole"], d, exterior, product, brief), _pockets(enc, parts, d)
     missing = [f"no {h} was delivered" for h in want if h not in parts]
     row.update(delivered=sorted(parts), gates={}, detail={})
     g, seen = row["gates"], row["detail"]
