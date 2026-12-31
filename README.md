@@ -51,43 +51,35 @@ Everything runs on your machine.
 
 Each picture is a result from this repo; detail is in [CAPABILITIES.md](docs/CAPABILITIES.md) and the [gallery](docs/GALLERY.md). "Simulated" means not yet tested on a made part ([VALIDATION.md](docs/VALIDATION.md)).
 
-<p align="center"><img src="docs/images/stress/robot-wrist-link-mjf.png" width="340"></p>
+<p align="center"><img src="docs/images/readme/upper-arm.jpg" width="640"></p>
 
-**Strength at the lowest weight** *(simulated)*. A robot-arm wrist link grown from its loads. Image from 2026-11-03; today's eval delivers 35.0 g at safety factor 2.8.
+**Strength at the lowest weight** *(simulated)*. A robot-arm upper link grown from its loads. Bearing seats and bolt holes are cut exactly.
 
-<p align="center"><img src="docs/images/fields/arm-link-sandwich.png" width="640"></p>
+<p align="center"><img src="docs/images/impact/isolator-feet.png" width="640"></p>
 
-**Lattices and graded infill** *(simulated)*. Gyroid and strut lattices graded by stress.
-
-<p align="center"><img src="docs/images/heatx/box-crossflow.png" width="640"></p>
-
-**Heat and flow** *(simulated)*. Gyroid heat exchangers and cold plates, flow and heat solved.
+**Lattices, impact and vibration** *(simulated)*. Stress-graded gyroid feet and crush lattices sized to a drop.
 
 <p align="center"><img src="docs/images/enclosure/sensor-puck.png" width="640"></p>
 
 **Products around real components** *(simulated)*. The designer's exterior stays; loadpath places the board and designs the interior for drops, feel and heat.
 
-<p align="center"><img src="docs/images/manufacturing/arm-link.png" width="640"></p>
-
-**One part, several processes** *(simulated)*. One link printed, die-cast and 3-axis milled, with estimated cost.
-
 <p align="center"><img src="docs/images/casting-metal.png" width="640"></p>
 
-**Casting, poured before it is made** *(simulated)*. Shrinkage and risers solved in the mold.
+**Casting, poured before it is made** *(simulated)*. Shrinkage and risers solved in the mold. Milling reach and cost are estimated the same way.
 
-<p align="center"><img src="docs/images/joints/library-joints.png" width="640"></p>
+<p align="center"><img src="docs/images/joints/library-joints.png" width="520"></p>
 
 **Printed joints and snaps** *(simulated)*. Print-in-place hinges, threads and snaps.
 
-<p align="center"><img src="docs/images/impact/isolator-feet.png" width="640"></p>
+<p align="center"><img src="docs/images/readme/drawing-so101.png" width="640"></p>
 
-**Impact and vibration** *(simulated)*. Crushable lattices and isolator feet.
+**Dimensioned drawings from a STEP** *(new)*. Datums, sections, hole callouts and a title block, on the SO-ARM101 under-arm part by TheRobotStudio (Apache-2.0).
 
 <p align="center"><img src="docs/images/scan/handlebar-mount.png" width="640"></p>
 
 **Start from what you have** *(new)*. A scan, STEP, KiCad board or URDF becomes the design space.
 
-<p align="center"><img src="docs/images/wires/handheld.png" width="640"></p>
+<p align="center"><img src="docs/images/wires/handheld.png" width="420"></p>
 
 **Cables and wires** *(new)*. Bend radius and strain checked along the route.
 
@@ -98,7 +90,6 @@ Each picture is a result from this repo; detail is in [CAPABILITIES.md](docs/CAP
 <p align="center"><img src="docs/images/benchmarks/porsche.png" width="640"></p>
 
 **Surfacing, with grades** *(early work)*. Zebra checks on Porsche 911 panels (model by Karol Miklas via PlayCanvas, CC BY-SA 4.0; no affiliation). The left column fails its grade.
-
 
 Also: [drawings and assembly guides](docs/SHIP-DOCS.md), [tolerances](docs/TOLERANCES.md), [propellers](docs/PROPELLERS.md), [physics](docs/PHYSICS.md), [multi-material](docs/MULTIMATERIAL.md).
 
