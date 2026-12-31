@@ -123,9 +123,19 @@ still `undecided`: its clamping screws are not in the file, and M8 in 12.6 mm of
 at a time from the drawn pose, meets a neighbour near the end of five joints (the last 1 to 5 degrees of shoulder and lift, 7 of the elbow, 10 of the gripper, a 0.3 mm graze
 at -115 degrees of wrist roll) and comes within 0.2 mm on the sixth; in the drawn pose its servos stand up to 0.2 mm into their pockets. The limits in the file are wider than the parts.
 
-False alarms: none on the good assemblies. On makers' products one answer each fails on the multisensor (of 13) and TinyWATCH (of 25) and none on
-Omi (of 33): a USB-C socket set 1.3 and 1.9 mm behind its wall in an opening smaller than the largest plug USB-IF allows. Both stand: a thin plug works, the
-largest does not. Undecided there: 6, 8 and 14 answers.
+False alarms: none on the good assemblies. On three makers' products (72 answers; 28 were undecided at the first count, 5 are now) three answers fail and all stand:
+
+| product | answers | fail | undecided |
+|---|---|---|---|
+| room multisensor | 13 | 1: its USB-C socket sits 1.3 mm behind the wall | 3 |
+| TinyWATCH S3 | 26 | 2: its USB-C socket sits 1.9 mm behind the wall; its back has 0.20 mm of room in all | 1 |
+| Omi | 33 | 0 | 1 |
+
+A thin USB-C plug works in both openings, the largest one USB-IF allows does not. The back is explained under closing, below. Nobody has measured a
+built one of these three against the reading, so "stands" means the drawing cannot meet the limit, not that a user has seen it fail.
+
+A second set of 11 faults in another assembly (a PETG box by FDM) is kept out of the repo, and the checks' authors have not seen it: 10 caught, 1 undecided, 0 passed
+(2026-12-31, at 326b44eb). It is there to show that the checks do not only know the faults they were written against.
 
 Screws on makers' products, found from the holes alone: TinyWATCH's 2, Omi's 3, the multisensor speaker's 4 and Ubo's cover's 4. All are marginal,
 none fails: their holes are drawn close to the screw, and printing closes them. One screw answer fails and stands: the Pi 3 case's file puts the Pi 0.45 mm to
