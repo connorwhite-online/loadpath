@@ -310,6 +310,27 @@ def test_a_bar_round_a_corner_keeps_its_post():
         assert post > 0.95 * B["height"] * B["width"], (side, tab, post)
 
 
+def test_a_strap_over_a_window_has_straight_edges():
+    """Traced on the grid with its outline, a pendant's strap had a scalloped top and corners cut by up to 0.15 mm."""
+    from loadpath import shells
+    from loadpath.shapes import manifold_from_trimesh
+    ext, _ = shells._exterior({"designSpace": {"type": "cylinder", "center": [0, 0, 5], "axis": [0, 0, 1], "r": 12, "length": 10}, "skin": 0.8}, None)
+    cut, t, c = shells._Cut([0, 0, 1.0], 5.0), 0.8, 0.15
+    B = {"ends": 2, "a": 0.55, "width": 0.8, "tooth": 2.0, "toothHeight": 0.8, "height": 0.9, "from": c, "under": 1.3, "top": 2.2,
+         "catch": 0.3, "flex": 0.0, "corner": 0.4, "foot": 0.8, "stiff": True}
+    o, u, w, _s, _total = shells._site_frames(ext, cut, t)
+    i = int(np.argmax(o[:, 1]))
+    f = shells._Frame(o[i], u[i], w[i], cut.n)
+    got = shells._bar_meshes(ext, cut, t, c, f, B, 1, 1.5)
+    hook = manifold_from_trimesh(got["hook"])
+    middle = hook.slice(5.0 + B["under"] + 0.5 * B["height"]).area()
+    assert abs(hook.slice(5.0 + B["top"] - 0.01).area() / middle - 1.0) < 0.01       # as thick at its top edge
+    # and its window is as wide at the foot as halfway up, to its two posts
+    post = [hook.slice(5.0 + z).area() for z in (0.2, 0.5 * B["under"])]
+    assert abs(post[0] / post[1] - 1.0) < 0.01 and abs(post[1] / (2.0 * B["height"] * B["width"]) - 1.0) < 0.15, post
+    assert all(m.is_watertight for m in got.values())
+
+
 def test_a_bar_round_a_corner_is_as_long_as_it_was_sized():
     """Measured along the tooth's tangent, a 5 mm bar round a corner was drawn some 9 mm long, and the room sensor's
     read 0.39 of what it was sized for; and its bend puts the pull beside its root, which twists it."""
