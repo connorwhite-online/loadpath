@@ -51,9 +51,10 @@ def section_pictures(r, travel: dict, folder: str) -> list[dict]:
     from matplotlib.backends.backend_agg import FigureCanvasAgg
     from matplotlib.figure import Figure
     os.makedirs(folder, exist_ok=True)
-    out = []
-    for g, ids in r.groups.items():
-        mid = r.comps[g].mesh.bounds.mean(axis=0)
+    by_group = {g: {} for g in r.groups}
+    groups = [(g, ids, i) for g, ids in r.groups.items() for i in ids]
+    for g, ids, subject in groups:
+        mid = r.comps[subject].mesh.bounds.mean(axis=0)
         limit = r.fit(g)[1]
         size = r.hi - r.lo + 6.0
         wide = np.array([size[0], size[0], size[1]])               # one scale across the three
@@ -71,7 +72,7 @@ def section_pictures(r, travel: dict, folder: str) -> list[dict]:
                 mine = o.id in ids and o.role == "component"
                 _fill(ax, _loops(o.mesh, k, mid[k]), _PLASTIC if o.role == "part" else _SUBJECT if mine else _NEIGHBOUR,
                       3 if mine else 2)
-            lo, hi = r.comps[g].mesh.bounds
+            lo, hi = r.comps[subject].mesh.bounds
             for j, along in ((0, a), (1, b)):
                 for s, end in ((-1, lo), (1, hi)):
                     t = travel[g][("+" if s > 0 else "-") + "xyz"[along]]
@@ -91,10 +92,17 @@ def section_pictures(r, travel: dict, folder: str) -> list[dict]:
             ax.set_title(f"cut at {'xyz'[k]} = {mid[k]:.1f} mm", fontsize=10)
             ax.set_xlabel("xyz"[a])
             ax.set_ylabel("xyz"[b])
-        fig.suptitle(f"{r.p.get('name') or 'product'}: {' + '.join(ids)}   (mm it can slide before it meets something; "
+        label = subject if subject == g else f"{subject} on {g}"
+        fig.suptitle(f"{r.p.get('name') or 'product'}: {label}   (mm the group can slide before it meets something; "
                      f"red: over {limit:.2f})", fontsize=12)
         fig.tight_layout()
-        p = os.path.join(folder, f"{g}.png")
+        if os.path.basename(subject) != subject:
+            raise ValueError("component ids cannot include directory separators")
+        p = os.path.join(folder, f"{subject}.png")
         fig.savefig(p)
-        out.append({"subject": g, "path": p, "planes": {"xyz"[k]: round(float(mid[k]), 3) for k in range(3)}})
-    return out
+        picture = {"subject": subject, "path": p, "planes": {"xyz"[k]: round(float(mid[k]), 3) for k in range(3)}}
+        if subject == g:
+            by_group[g].update(picture)
+        else:
+            by_group[g].setdefault("installed", []).append(picture)
+    return list(by_group.values())

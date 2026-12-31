@@ -135,3 +135,41 @@ def test_a_picture_per_component(tmp_path):
     rep = grade(tray(), pictures=str(tmp_path))
     assert [x["subject"] for x in rep["pictures"]] == ["board"]
     assert (tmp_path / "board.png").stat().st_size > 10_000
+    installed = rep["pictures"][0]["installed"]
+    assert [x["subject"] for x in installed] == ["port"]
+    assert (tmp_path / "port.png").stat().st_size > 10_000
+    assert installed[0]["planes"]["z"] == pytest.approx(9.1)
+
+
+def test_support_volume_requires_a_design_limit_to_fail(good):
+    from loadpath.interior import _Reading, _making
+
+    assert row(good, "making", "shell")["value"] == 0
+    product = tray(lid=False)
+    shell = product["parts"][0]
+    shell.update(process="fdm", material="pla", build="-z")
+    result = _making(_Reading(product, None))["rows"][0]
+    assert result["value"] > 0 and result["verdict"] == "info"
+    shell["supportFree"] = True
+    required = _making(_Reading(product, None))["rows"][0]
+    assert required["verdict"] == "fail" and required["limit"] == {"max": 0}
+
+
+def test_no_material_credit_until_both_designs_meet_strength(tmp_path, monkeypatch):
+    from loadpath import verify
+    from loadpath.interior import _Reading, _material
+
+    product = tray(lid=False)
+    shape = {"type": "box", "min": [0, 0, 0], "max": [60, 40, 20]}
+    study = dict(designSpace=shape, material="pa12", goal={"safetyFactor": 2},
+                 supports=[dict(shape=dict(shape, max=[1, 40, 20]))],
+                 loadCases=[dict(name="push", loads=[dict(shape=dict(shape, min=[59, 0, 0]), force=[0, 0, -10])])])
+    (tmp_path / "study.json").write_text(json.dumps(study))
+    product["conventional"] = dict(shape=tm(box((60, 40, 20), (0, 0, 0))), study="study.json")
+    reading = _Reading(product, str(tmp_path))
+    factors = iter([3, 1, 3, 2])
+    monkeypatch.setattr(verify, "verify_part", lambda *a, **kw: {"safetyFactor": next(factors)})
+    low = _material(reading)["rows"][0]
+    assert low["verdict"] == "fail" and low["ratio"] is None
+    high = _material(reading)["rows"][0]
+    assert high["verdict"] == "pass" and 0 < high["ratio"] < 1

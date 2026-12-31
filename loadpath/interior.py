@@ -41,7 +41,8 @@ protect it from mechanical stress (SOURCES "pouch").
 A measure that could not be read says `unmeasured` and why; it never passes.
 A figure with no sourced or derived limit is reported as `info`, with no
 verdict. Checked in tests/test_interior.py against boxes whose play, offset,
-wall and way out are known in closed form.
+wall and way out are known in closed form. Support and pull checks use
+printcheck and dfm_process. Checked the shared study on identical beams.
 
 Assumed: straight slides along the product's axes; turning is not read yet.
 """
@@ -61,6 +62,10 @@ AXES = ("-x", "+x", "-y", "+y", "-z", "+z")
 TOUCH = 0.05             # mm, enclosure.py's tolerance for one body in another
 
 SOURCES = {
+    "making": {"what": "support volume (zero if supportFree requested), or mould release limits by finish",
+               "from": "loadpath.printcheck, processcheck.RULES, dfm_process.LIMITS and TEXTURE_DRAFT"},
+    "strength": {"what": "no more material than the reference with both meeting the study safety factor",
+                 "from": "product.conventional and loadpath.verify.verify_part on the same study"},
     "process": {"what": "a printed face is where it was drawn to within the process's accuracy (+- mm)",
                 "from": "loadpath.dfm_reference (Materialize, per material and process)"},
     "component": {"what": "a routed board outline is +-0.2 mm; taken for any component whose `tolerance` is not given",
@@ -742,7 +747,8 @@ def _way_out(r: _Reading, x, others):
 
 def _walls(r: _Reading) -> dict:
     """Thickness where a wall faces an axis squarely, by surface area."""
-    from .processcheck import RULES, rules_for
+    from .processcheck import RULES, rules_for, _choose_pitch, _grid, _walls as forming_ball
+    from .dfm_reference import limits
     rows = []
     for b in r.parts:
         ts, ws, ats = [], [], []
@@ -776,13 +782,19 @@ def _walls(r: _Reading) -> dict:
                                                                                   "90": round(q90, 2)}))
         pr = b.d.get("process")
         pr = pr.get("type") if isinstance(pr, dict) else pr
-        if pr in RULES:
-            from .processcheck import check_process
-            mat = b.d.get("material")
-            mat = mat.get("name") if isinstance(mat, dict) else mat
-            pc = check_process(b.mesh, pr, material=mat, slicer=False)
-            w = pc["walls"]
-            need = rules_for(pr, mat)["minWall"]
+        mat = b.d.get("material")
+        mat = mat.get("name") if isinstance(mat, dict) else mat
+        ref = limits(pr, mat) if pr else None
+        if pr in RULES or ref:
+            if pr in RULES:
+                from .processcheck import check_process
+                w = check_process(b.mesh, pr, material=mat, slicer=False)["walls"]
+                need = rules_for(pr, mat)["minWall"]
+            else:
+                need = ref["minWall"]
+                pitch = _choose_pitch(b.mesh.extents, need)
+                grid, origin = _grid(b.mesh, np.eye(3), None, pitch)
+                w = forming_ball(grid, pitch, origin, need)
             if w["ok"] is None:
                 rows.append(_row(f"{b.id}: thinnest wall", None, "unmeasured", "the grid could not resolve the minimum"))
             else:
@@ -792,7 +804,88 @@ def _walls(r: _Reading) -> dict:
                                  fix="thicken it to the minimum"))
         else:
             rows.append(_row(f"{b.id}: thinnest wall", None, "unmeasured", f"no wall reading for {pr} here yet"))
-    return _measure("walls", "Walls the process can make, and how even they are", rows, ("wall",))
+    return _measure("walls", "Walls the process can make, and how even they are", rows, ("wall", "process"))
+
+
+def _making(r: _Reading) -> dict:
+    """Support demand at the stated orientation, or pull and draft on exact CAD."""
+    from .am import parse_build_direction
+    from .printcheck import check_print
+    from .processcheck import POWDER, rules_for
+
+    rows = []
+    for b in r.parts:
+        pr, mat = b.d.get("process"), b.d.get("material")
+        pr = pr.get("type") if isinstance(pr, dict) else pr
+        mat = mat.get("name") if isinstance(mat, dict) else mat
+        if pr in POWDER:
+            rows.append(_row(b.id, 0., "info", rules_for(pr, mat)["note"], unit="mm^3"))
+        elif pr in ("fdm", "sla", "dlp", "lpbf"):
+            build = b.d.get("build", "+z")
+            result = check_print(b.mesh, parse_build_direction(build), process=pr, material=mat)
+            required = b.d.get("supportFree", False)
+            verdict = ("pass" if result["supportFree"] else "fail") if required else "info"
+            rows.append(_row(b.id, result["supportVolume"], verdict, f"support volume building along {build}",
+                             unit="mm^3", limit={"max": 0} if required else None,
+                             fix="reorient the part or split the overhang"))
+        elif pr == "moulding":
+            from .dfm_process import check
+            path = b.d["shape"]
+            if isinstance(path, dict):
+                path = path.get("path")
+            if not isinstance(path, str) or not path.lower().endswith((".step", ".stp")):
+                rows.append(_row(b.id, None, "unmeasured", "supply a STEP solid to measure draft"))
+                continue
+            report = check(os.path.join(r.base or ".", path), pr, mat, pull=b.d.get("pull"),
+                           finish=b.d.get("finish", "smooth"))
+            findings = [f for f in report["findings"] if f["rule"] in ("draft", "draft-per-depth", "undercut")]
+            count = sum(f["severity"] == "limit" for f in findings)
+            rows.append(_row(b.id, count, "fail" if count else "warn" if findings else "pass",
+                             "mould release along the pull", unit="limit violations", limit={"max": 0},
+                             findings=findings, sources=report["sources"], pull=report["pull"], fix="draft the walls or change the pull"))
+        else:
+            rows.append(_row(b.id, None, "unmeasured", f"no support or draft model for {pr}"))
+    return _measure("making", "Supports or mould release", rows, ("making",))
+
+
+def _material(r: _Reading) -> dict:
+    """Require the same verified strength target before crediting a volume saving."""
+    volume = sum(abs(float(b.mesh.volume)) for b in r.parts)
+    ref = r.p.get("conventional")
+    title = "Housing material at the required strength"
+    if not ref:
+        return _measure("material", title, [_row("housing", volume, "info", "printed volume only; supply a "
+                                                "conventional shell and a common study to compare", unit="mm^3")],
+                        ("strength",))
+    if len(r.parts) != 1:
+        return _measure("material", title, [_row("housing", None, "unmeasured",
+                                                "the study must apply to one solid per design", unit="mm^3")],
+                        ("strength",))
+    from .domain import choose_pitch
+    from .spec import study_from_dict
+    from .study import contact_band
+    from .verify import verify_part
+
+    path = os.path.join(r.base or ".", ref["study"])
+    with open(path) as fh:
+        study = study_from_dict(json.load(fh), base_dir=os.path.dirname(os.path.abspath(path)))
+    target = study.goal.safety_factor if study.goal else None
+    if not study.load_cases or not target:
+        raise ValueError("a material comparison needs load cases and a safety factor goal")
+    other = _mesh_of(ref["shape"], r.base)
+    baseline = abs(float(other.volume))
+    if not baseline or not other.is_volume or not r.parts[0].mesh.is_volume:
+        raise ValueError("compare closed, outward-facing housing solids")
+    band = contact_band(study, choose_pitch(study))
+    factors = [verify_part(study, mesh, contact_band=band).get("safetyFactor") for mesh in (r.parts[0].mesh, other)]
+    matched = all(x is not None and x >= target for x in factors)
+    row = _row("housing", volume, "pass" if matched and volume <= baseline else "fail",
+               "both meet the strength target" if matched else "strength target missed; ratio withheld",
+               unit="mm^3", limit={"max": baseline, "minSafetyFactor": target},
+               safetyFactors=dict(zip(("housing", "conventional"), factors)),
+               ratio=volume / baseline if matched else None,
+               fix="reduce housing volume" if matched else "meet the same strength goal on both designs")
+    return _measure("material", title, [row], ("strength",))
 
 
 def _space(r: _Reading) -> dict:
@@ -837,7 +930,7 @@ def grade(product: dict, base_dir: str | None = None, pictures: str | None = Non
     travel = {g: r.travel(g) for g in r.groups}
     ms = [_holding(r, travel), _clearance(r, travel), _openings(r), _assembly(r, travel)]
     say({"stage": "interior", "message": "walls"}, None)
-    ms += [_walls(r), _space(r)]
+    ms += [_walls(r), _space(r), _making(r), _material(r)]
     pics = []
     if pictures:
         from .interiorsections import section_pictures

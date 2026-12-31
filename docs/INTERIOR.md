@@ -86,7 +86,33 @@ Here it fails, and the sections show why:
   board, the battery and the motor, so parts at the large end do not go in.
 - The USB port itself is lined up: 0.1 mm off its opening's middle.
 
-## Not read yet
+## Manufacturing and material
 
-Turning in place, supports and draft, the plug's reach and overmould, and
-the plastic used against a plain shell of equal strength.
+The `making` measure gives support volume in mm³. SLS and MJF need no supports.
+For FDM, SLA, DLP and LPBF the slicer uses each part's `build` direction
+(default `"+z"`). Set `"supportFree": true` on a part to require zero supports.
+Otherwise the figure is a cost estimate with no pass limit. For `"process": "moulding"`
+supply a STEP file. The draft and undercut findings carry the DFM rule, measured
+value and limit. Optional `pull` is a three-vector and `finish` defaults to smooth.
+
+The `material` row gives the volume of the housing parts in mm³. To compare a
+single housing against a conventional shell, add this field to the product file.
+
+```json
+"conventional": {"shape": "shell.stl", "study": "loads.json"}
+```
+
+Both solids must use the same assembly frame. The verifier applies the study's
+material, loads, supports and contact band to both. The comparison fails and
+withholds the volume ratio if either misses the safety factor goal. Otherwise
+the housing must use no more material than the reference. This compares designs
+at a common minimum strength. Their ultimate failure loads can differ.
+
+For each moving group, `pictures[].installed` lists extra sections through
+attached components. Arrows show the whole group's travel. On the 52.73 g
+first quick puck candidate, four group pictures become five component views
+including the socket. The same ten of 23 judged readings fail before and after
+adding these measurements. The SLS support volume is zero and the housing
+uses 52,210 mm³. No conventional shell was supplied for that run.
+
+Turning in place, plug reach and overmould still need separate checks.
