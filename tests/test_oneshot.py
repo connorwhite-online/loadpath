@@ -79,6 +79,20 @@ def test_a_port_gives_way_to_the_part_behind_it_within_the_pictures_error():
     assert oneshot._give(brief, [port], said, [0, 0, 20]) is None                    # 0.94 mm is more than three sigmas
 
 
+def test_the_bodys_corners_give_way_to_a_board_within_the_pictures_error():
+    from types import SimpleNamespace
+
+    from loadpath.oneview import FORM, Slab
+    slab = Slab({**dict.fromkeys(FORM, 0.0), "b": 0.9, "h": 1.3, "corner": 0.3, "top": 0.3, "bottom": 0.3}, half=31.0)
+    fit, ext = SimpleNamespace(slab=slab, sigma={"corner": 0.02}), {"form": {"corner": [0.3, 0.02]}}
+    said = lambda d, at: f'{{"message": "NOT PLACED b: b does not fit: where it comes closest, b is {d} mm short of its 0.1 mm clearance to the skin at {at}"}}'
+    far = lambda: float((slab.grid(24, 24)[0][:, :2] @ [2 ** -0.5, 2 ** -0.5]).max())
+    was = far()
+    assert not oneshot._give_corner(fit, ext, said(0.02, [30.1, 0.0, 27.4]))         # a flat side is no corner
+    assert oneshot._give_corner(fit, ext, said(0.02, [29.6, 24.4, 27.4])) and np.isclose(far() - was, 0.07, atol=0.01)
+    assert not oneshot._give_corner(fit, ext, said(2.0, [29.6, 24.4, 27.4])) and np.isclose(far() - was, 0.07, atol=0.01)
+
+
 def test_halves_nothing_holds_get_screws_where_the_picture_cannot_see(tmp_path):
     """The run is stopped once its layout is written without a joint, and left alone when it has one or the brief decided."""
     import json

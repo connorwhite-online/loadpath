@@ -592,6 +592,18 @@ def measure(socket, parts: dict, loads: list, ground: str, max_shift: float = 0.
             "maxShift": max_shift}
 
 
+def _exact(shape, width: float) -> None:
+    """A mesh's distances (or those of the mesh a sweep moves) off its own faces within `width` mm. Read from which grid cells it fills they
+    step half a cell, and the face drawn from them came out in terraces with a jagged edge (the sensor puck's port)."""
+    from .shapes import MeshShape, Sweep
+    for s in [*(getattr(shape, "shapes", None) or []), *([shape.base] if getattr(shape, "base", None) is not None else [])]:
+        _exact(s, width)
+    if isinstance(shape, Sweep):
+        shape._grid = None
+    elif isinstance(shape, MeshShape):
+        shape.exact_band(width)
+
+
 def bearing_pad(socket, d, gap: float, thickness: float, within=None, avoid=(), step: float = 0.1, corners=()):
     """The face that takes a force along d: the slab between the socket
     moved `gap` and moved `gap + thickness` along d (so it follows the
@@ -604,6 +616,8 @@ def bearing_pad(socket, d, gap: float, thickness: float, within=None, avoid=(), 
     rounded socket each end where its side turns away, and between them the
     wall was open (two slits inside the sensor puck's port)."""
     d = _unit(d)
+    for q in (socket, *avoid):
+        _exact(q, gap + thickness + 2 * step)
     lo, hi = socket.bounds()
     ways = [d, *(_unit(c) for c in corners)]
     lo, hi = (np.min([lo, *(lo + (gap + thickness) * w for w in ways)], axis=0) - 3 * step,
@@ -623,6 +637,7 @@ def bearing_pad(socket, d, gap: float, thickness: float, within=None, avoid=(), 
     if corners:                                          # a socket's shell is hollow: its hull is what turns the corner
         from .shapes import MeshShape, trimesh_from_manifold
         solid = MeshShape(trimesh_from_manifold(socket.to_manifold().hull()))
+        _exact(solid, gap + thickness + 2 * step)
         far = np.linspace(0.0, gap + thickness, max(2, int(math.ceil((gap + thickness) / 0.6)) + 1))[1:]
         for c in ways[1:]:                               # the quarter turn between the two
             for a in np.linspace(0.0, 0.5 * np.pi, max(4, int(math.ceil((gap + thickness) * 0.5 * np.pi / (4 * step)))) + 1):

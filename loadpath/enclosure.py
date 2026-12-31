@@ -2596,16 +2596,18 @@ def check_delivered(study_path: str, design_dir: str, quick: bool = False, on_pr
         # 0.8 mm from its load, and 3.2 at the run's 1.6 mm, as its design
         # was judged; every check of a part judges the same material)
         from .study import contact_band
-        vr = verify_part(study, mesh, max_cells=cells, contact_band=contact_band(study, choose_pitch(study)))
+        # ribs on an even wall were read on tetrahedra of this very solid, elements under the wall's thickness, every load case; a
+        # grid has a cell or two through such a wall and reads about half (issue 171). It took minutes a half and more memory than a 16 GB
+        # machine has, for a number nothing used
+        tets = rep is not None and rep.get("format") == "loadpath.structure/1" and rep.get("safetyFactor") is not None
+        vr = verify_part(study, mesh, max_cells=cells, contact_band=contact_band(study, choose_pitch(study)), geometry_only=tets)
         sf = study.goal.safety_factor if study.goal is not None else None
         out["verify"] = {k: vr[k] for k in ("safetyFactor", "keepOutIntrusion", "outsideDesignSpace",
                                             "preserveMissing", "bodies", "bucklingFactor", "thermal", "cases",
                                             "cutCells", "analysisPitch") if k in vr}
         smin = vr.get("safetyFactor")
-        if rep is not None and rep.get("format") == "loadpath.structure/1" and rep.get("safetyFactor") is not None:
-            # ribs on an even wall were read on tetrahedra of this very solid, elements under the wall's
-            # thickness; the grid has a cell or two through such a wall and reads about half (issue 171)
-            out["verify"].update(gridSafetyFactor=smin, safetyFactor=rep["safetyFactor"], reading="tetrahedra")
+        if tets:
+            out["verify"].update(safetyFactor=rep["safetyFactor"], reading="tetrahedra", buckling="not read")
             smin = rep["safetyFactor"]
         elif smin is not None:
             # a part `run` read on tetrahedra is judged on them here too: they average the stress over the material's

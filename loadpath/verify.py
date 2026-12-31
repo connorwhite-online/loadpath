@@ -2382,9 +2382,9 @@ def verify_part(study: Study, mesh, *args, **kwargs) -> dict:
 def _verify_part(study: Study, mesh, max_cells: int = 60_000, min_pitch: float | None = None,
                  contact_band: float | None = None, refine: int = 3, fields: bool = False,
                  fractional: bool = False, cut_cells: bool | None = None, max_pitch: float | None = None,
-                 shell_cells: float | None = None) -> dict:
+                 shell_cells: float | None = None, geometry_only: bool = False) -> dict:
     """Analyze a finished part (trimesh) against the study. Returns a JSON-able
-    report. `contact_band` (mm) is how far from applied loads and supports
+    report. `geometry_only` stops before the load cases, for a part whose strength was read elsewhere. `contact_band` (mm) is how far from applied loads and supports
     stress is left out of the peak; it defaults to 1.5 analysis cells, and the
     study runner sets it to the optimization cell size so the excluded band
     does not shrink toward zero as the analysis grid gets finer (a clamped
@@ -2557,6 +2557,8 @@ def _verify_part(study: Study, mesh, max_cells: int = 60_000, min_pitch: float |
 
     from .pools import SerialExecutor, pool
 
+    if geometry_only:
+        return geometry(report, mesh)
     pre_keys, pre_warn = list(report), len(report.get("warnings", []))
     # (pool: a thread only where numba's layer takes two threads' kernels at once)
     _geo_pool = pool(2, thread_name_prefix="loadpath-geometry")

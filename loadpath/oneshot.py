@@ -100,14 +100,18 @@ def _shown(brief, base, marks):
         shape = unary_union(cuts)
         if shape.geom_type != "Polygon" or shape.is_empty:       # several stems: no one outline
             continue
-        lo, hi = np.array(shape.bounds[:2]), np.array(shape.bounds[2:])
-        gap = max(side_gap(c, np.ptp(m.bounds, 0), brief.get("material"), brief.get("process"))[0][k] for k in flat)
-        slack = (np.array(o["size"]) - (hi - lo)) / 2 - gap
-        if slack.min() >= 0 and slack.max() > 3 * o["sigma"]:
-            continue
-        rim = np.array(shape.buffer(gap, quad_segs=24).exterior.coords) - (lo + hi) / 2
-        o.update(outline=rim.tolist(), follows={"part": c["id"], "gapMm": round(gap, 2), "from": "the part's own outline", "read": np.round(o["size"], 2).tolist()},
-                 size=np.ptp(rim, 0).tolist())
+        _round(o, c, shape, max(side_gap(c, np.ptp(m.bounds, 0), brief.get("material"), brief.get("process"))[0][k] for k in flat))
+
+
+def _round(o, c, shape, gap):
+    """Opening `o` as `shape`, the outline of the part `c` standing in it, with `gap` round it; left as read where the part is well inside it."""
+    lo, hi = np.array(shape.bounds[:2]), np.array(shape.bounds[2:])
+    slack = (np.array(o["size"]) - (hi - lo)) / 2 - gap
+    if slack.min() >= 0 and slack.max() > 3 * o["sigma"]:
+        return
+    rim = np.array(shape.buffer(gap, quad_segs=24).exterior.coords) - (lo + hi) / 2
+    o.update(outline=rim.tolist(), follows={"part": c["id"], "gapMm": round(gap, 2), "from": "the part's own outline", "read": np.round(o["size"], 2).tolist()},
+             size=np.ptp(rim, 0).tolist())
 
 
 def _flat_top(brief, base):
@@ -181,19 +185,26 @@ def _follow(brief, base, marks):
 
 
 def _onto(wanted, by, load, t, brief):
-    """Each opening in `wanted` onto the part (k, laid at t) that stands out of it."""
+    """Each opening in `wanted` onto the part (k, laid at t) that stands out of it, and round it where that fills it (`_round`): a room sensor's
+    lens hole, read 0.03 mm too narrow, kept its whole board out."""
+    from shapely.geometry import Polygon
+    from shapely.ops import unary_union
+
+    from .interiorfits import side_gap
+
     for k, o in wanted:
         m = by[o]
         bx, side = "xyz".index(m["face"][1]), 1 if m["face"][0] == "+" else -1
         flat = [q for q in range(3) if q != bx]
         here, solid = np.array(m["centre"])[flat], load(k)
+        ways = []
         for deep in np.linspace(0.1, brief.get("skin", 1.6), 5):          # a lens may stop short of the outside, but not of the skin's inside
             cut = solid.section(np.eye(3)[bx], np.eye(3)[bx] * (m["centre"][bx] - deep * side - t[bx]))
             near = [q for q in (cut.discrete if cut is not None else [])      # one part may stand out of several openings at once
                     if (np.abs((q.min(0) + q.max(0))[flat] / 2 + t[flat] - here) <= np.array(m["size"]) / 2 + 3 * m["sigma"]).all()]
-            if near:
-                break
-        if not near:
+            ways.append(near)
+        near = next((n for n in ways if n), None)
+        if near is None:
             continue                                         # it looks out through it from further in: the picture's reading stands
         at = np.vstack(near)
         move = (at.min(0) + at.max(0))[flat] / 2 + t[flat] - here
@@ -201,6 +212,9 @@ def _onto(wanted, by, load, t, brief):
         if m["moved"]["ok"]:
             for q, v in zip(flat, move):
                 m["centre"][q] += float(v)
+            shape = unary_union([Polygon(q[:, flat]).buffer(0) for n in ways for q in n if len(q) > 3])
+            if shape.geom_type == "Polygon" and not shape.is_empty and not {"follows", "holes", "told"} & set(m):
+                _round(m, k, shape, max(side_gap(k, np.ptp(solid.bounds, 0), brief.get("material"), brief.get("process"))[0][q] for q in flat))
 
 
 def cut_openings(body, brief, found, out):
@@ -252,6 +266,48 @@ def _give(brief, found, log, mid):
         a["centre"][k] += float(step)
         a["gave"] = gone.round(3).tolist()
         return {a["id"]: a["gave"]}
+
+
+def _give_corner(fit, ext, log):
+    """When a part is short of the skin in one of the body's four upright corners, the picture's reading of how round they are is what gives: a corner's
+    radius is read to half a millimetre, 0.2 mm at its middle, and a room sensor's board has 0.1 mm there. They get sharper by what the part is short, within three
+    sigmas in all. True when `fit` changed."""
+    import re
+
+    slab, at = fit.slab, None
+    if slab.turned:
+        return False
+    legs, half = slab._legs()[0], np.array([1.0, slab.q["b"]])
+    for d, spot in re.findall(r"is ([\d.]+) mm short of its [\d.]+ mm clearance to the skin at \[([^]]+)\]", " ".join(re.findall(r"NOT PLACED [^\s:]+: (.*?)\"", log))):
+        x = np.array([float(v) for v in spot.split(",")][:2]) / slab.half
+        i = {(1, 1): 0, (-1, 1): 1, (-1, -1): 2, (1, -1): 3}[tuple(np.where(x >= 0, 1, -1))]
+        if (np.abs(x) > half - legs[i]).all() and (at is None or float(d) > at[0]):
+            at = float(d), i
+    if at is None:
+        return False
+    out = np.array([[1, 1], [-1, 1], [-1, -1], [1, -1]])[at[1]] / np.sqrt(2)
+
+    def reach(c):
+        slab.q["corner"] = c
+        return float((slab.grid(24, 24)[0][:, :2] @ out).max())
+
+    was, sigma = slab.q["corner"], float(fit.sigma["corner"])
+    first = ext.get("cornerGave", {}).get("read", was)
+    rate = (reach(was - sigma) - reach(was)) / sigma
+    now = was - (at[0] + 0.05) / rate if rate > 0 else -np.inf
+    slab.q["corner"] = float(now) if first - now <= 3 * sigma and now > 0.01 else was
+    if slab.q["corner"] == was:
+        return False
+    ext["cornerGave"] = {"read": float(first), "now": float(now), "sigmas": round((first - now) / sigma, 2)}
+    ext["form"]["corner"][0] = float(now)
+    return True
+
+
+def _write_body(fit, body, out):
+    body.export(os.path.join(out, "body.stl"))
+    fit.write_step(os.path.join(out, "exterior.step"))
+    V, F, seen, sd = fit.skin()
+    np.savez(os.path.join(out, "skin.npz"), V=V, F=F, seen=seen, sd=sd)
 
 
 def seam_split(fit, body, pixels):
@@ -382,10 +438,7 @@ def exterior_from_picture(brief, base, out):
         body, drawn = _groove(fit, body, image, brief["seam"], read)
         seam = {"seam": {**read, **ring, **drawn}}
     openings = cut_openings(body, brief, found, out)
-    body.export(os.path.join(out, "body.stl"))
-    fit.write_step(os.path.join(out, "exterior.step"))
-    V, F, seen, sd = fit.skin()
-    np.savez(os.path.join(out, "skin.npz"), V=V, F=F, seen=seen, sd=sd)
+    _write_body(fit, body, out)
     return fit, openings, {**fit.report(), "openings": found, **seam}
 
 
@@ -470,10 +523,16 @@ def oneshot(brief_path, out, quick=False, run=True, log=print):
                         json.dump(what, fh, indent=1, default=float)
                 continue
             with open(os.path.join(out, "enclosure.log")) as fh:
-                gave = _give(brief, ext["openings"], fh.read(), body.bounds.mean(0))
-            if not gave:
-                break
-            log(f"a part does not fit behind its opening; moved, within the picture's error: {gave}")
+                said = fh.read()
+            if not brief.get("seam") and _give_corner(fit, ext, said):          # a groove is cut into the body it was read on
+                body = fit.slab.faired().mesh(32)
+                _write_body(fit, body, out)
+                log(f"a part does not fit in the body's corner; its radius, within the picture's error: {ext['cornerGave']}")
+            else:
+                gave = _give(brief, ext["openings"], said, body.bounds.mean(0))
+                if not gave:
+                    break
+                log(f"a part does not fit behind its opening; moved, within the picture's error: {gave}")
             _follow(brief, base, ext["openings"])
             cut_openings(body, brief, ext["openings"], out)
             with open(os.path.join(out, "exterior.json"), "w") as fh:

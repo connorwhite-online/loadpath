@@ -175,6 +175,22 @@ def test_a_board_looks_out_of_a_second_opening():
     assert room == pytest.approx(c["lens"]["roomToSkin"], abs=0.05) and room > 0
 
 
+def test_a_lens_with_little_room_in_its_round_hole_fits():
+    """Read off a swept hole's grid its wall came up to 0.1 mm too near, and a lens with 0.2 mm a side was refused."""
+    import trimesh
+
+    from loadpath.shapes import MeshShape
+    case = MeshShape(trimesh.creation.box((60, 50, 40)))
+    hole = trimesh.creation.cylinder(10.4, 6, sections=256).apply_translation([3, 0, 20])
+    o = {"shape": MeshShape(hole), "inward": "-z", "reach": 2.0}
+    placement._faces_exact(o["shape"])
+    placement._mouth(o, case, np.zeros(3))
+    a = np.linspace(0, 2 * np.pi, 180)
+    p = np.vstack([np.c_[3 + 10.2 * np.cos(a), 10.2 * np.sin(a), np.full(180, z)] for z in (16.5, 19.0, 19.9)])
+    room = placement._through_room({"eye": o}, ["eye"], p, case.sdf(p))
+    assert np.allclose(room, 0.2, atol=0.02)
+
+
 def test_a_row_of_slots_given_as_one_opening_stays_a_row():
     """Read as one, the slot a micron off its hole was taken for the only drawn port, and the others came back closed.
     And the wall between two slots, its corners on both, is the exterior's own, not a cut wall."""

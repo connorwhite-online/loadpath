@@ -1095,14 +1095,15 @@ class Sweep(Shape):
             dims = np.ceil((cn.max(axis=0) + 8 * pitch - org) / pitch).astype(int)
             ax = [org[i] + (np.arange(dims[i]) + 0.5) * pitch for i in range(3)]
             P = np.stack(np.meshgrid(*ax, indexing="ij"), -1).reshape(-1, 3) @ Q
-            solid = np.pad((self.base.sdf(P) <= 0).reshape(tuple(dims)), [(0, n), (0, 0), (0, 0)])
+            value = np.pad(self.base.sdf(P).reshape(tuple(dims)), [(0, n), (0, 0), (0, 0)], constant_values=np.inf)
+            solid = value <= 0
             c = np.cumsum(solid.astype(np.int32), axis=0)
             c = np.concatenate([np.zeros_like(c[:1]), c], axis=0)
             idx = np.arange(solid.shape[0])
             swept = (c[idx + 1] - c[np.maximum(idx - n, 0)]) > 0
             d = (ndimage.distance_transform_edt(~swept) - ndimage.distance_transform_edt(swept)) * pitch
             d -= 0.5 * pitch * np.sign(d)
-            self._grid = (d, org, pitch)
+            self._grid = (self._levelled(d, value, 0, n, 1, pitch), org, pitch)
             self._frame = Q
             return
         k = int(np.argmax(np.abs(self.direction)))
@@ -1111,6 +1112,7 @@ class Sweep(Shape):
         sg = 1 if self.direction[k] > 0 else -1
         pad[k] = (0, n) if sg > 0 else (n, 0)
         solid = np.pad(solid, pad)
+        value = np.pad(dist, pad, constant_values=np.inf)
         org = origin.astype(float).copy() + off
         if sg < 0:
             org[k] -= n * pitch
@@ -1127,7 +1129,22 @@ class Sweep(Shape):
         swept = (np.take(c, hi_i, axis=k) - np.take(c, lo_i, axis=k)) > 0
         d = (ndimage.distance_transform_edt(~swept) - ndimage.distance_transform_edt(swept)) * pitch
         d -= 0.5 * pitch * np.sign(d)
-        self._grid = (d, org, pitch)
+        self._grid = (self._levelled(d, value, k, n, sg, pitch), org, pitch)
+
+    @staticmethod
+    def _levelled(d, value, k, n, sg, pitch):
+        """`d`, counted from which cells are in the sweep, with the base's own distances within two cells of the surface: the least over its
+        copies along axis k. Counted cells put a round wall in steps, up to a cell off: a lens hole read 0.1 mm too narrow, and the wall a
+        socket bears on came out in terraces."""
+        from scipy import ndimage
+        near = np.abs(d) <= 2.0 * pitch
+        # the window [i - n, i] for a motion up the axis, [i, i + n] down it
+        size = n + 1
+        least = ndimage.minimum_filter1d(value, size, axis=k, mode="constant", cval=np.inf,
+                                         origin=(size - 1) // 2 if sg > 0 else -(size // 2))
+        near &= np.isfinite(least) & (np.sign(least) == np.sign(d))
+        d[near] = least[near]
+        return d
 
     def sdf(self, p):
         p = np.asarray(p, float)

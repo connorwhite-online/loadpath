@@ -48,6 +48,8 @@ the interior (`loadpath interior`), and whether the process can make each half (
   round that connector's shell with one gap all round, whatever the picture has, and the report says so (`follows`).
 - **A window is its glass.** An opening a part stands in (a watch's glass, a button) takes that part's own outline and the fit's gap when the
   picture's reading is too small for the part or no bigger than it can tell (3 sigma a side).
+- **What gives when a part does not fit.** The outside is known exactly only where a size was given. The opening a part stands out of takes its outline
+  too, and the body's corners get sharper by what a board is short there, within three sigmas of the picture's reading. More than that is refused.
 - **How the halves are held.** Snaps come first. Where none fits, screws go in from the underside, which no picture of the product shows. A brief
   that names `split.screws`, or sets it to false, is left alone.
 

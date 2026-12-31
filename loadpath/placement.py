@@ -726,6 +726,12 @@ def place(exterior, components: list, *, skin: float = 1.0, openings=None, fixed
                 for sh in [*given_shapes.values(), *(x for y in groups for x in y.shapes())]:
                     _faces_exact(sh)
                 _faces_exact(exterior, float(skin) + 1.0)
+                from .shapes import Sweep
+                for o in op_shapes.values():
+                    _faces_exact(o["shape"])
+                    for way in ("region", "throat"):
+                        if isinstance(o[way], Sweep):
+                            o[way]._grid = None          # read again off the exact one
             if rimmed > 1:
                 # the room to swell was assumed, not given: rather less of it,
                 # said in the report, than no place for the cell at all
