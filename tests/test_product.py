@@ -198,6 +198,16 @@ def test_a_cells_assumed_growth_is_left_to_enclosure_and_its_makers_is_written(w
     assert world([cell("assumed")], **kw, answers={"cell.growth": "0.3"})[0]["components"][0]["growth"] == 0.3
 
 
+def test_a_cell_the_list_calls_round_is_a_disc_not_a_block(world):
+    cell = Part("cell", "Cell D16 x H6.1", "pouch-cell", solid=_box([-8, -8, -3], [8, 8, 3]), figures={"size": CAD, "mass": Figure(0.003, "assumed", "2 g/cm3")})
+    line = _line(1, cell.name)
+    line.round = True
+    brief, rep = world([cell], lines=[line])
+    m = trimesh.load(world.out / brief["components"][0]["shape"], force="mesh")
+    assert m.volume == pytest.approx(np.pi * 64 * 6, rel=0.01) and np.allclose(m.extents, [16, 16, 6], atol=0.01)
+    assert brief["components"][0]["mass"] == pytest.approx(0.003 * np.pi / 4) and evalbom.unsaid(brief, rep) == []
+
+
 def test_what_the_list_says_fastens_a_part_or_closes_the_case_is_in_the_brief(world):
     said = lambda n, name, text, role="place", thread=None: SimpleNamespace(**{**vars(_line(n, name, role)), "text": text}, thread=thread)  # noqa: E731
     shown = Part("glass", "Display", "display", figures={"size": Figure([20, 20, 2], SAID), "mass": Figure(0.004, SAID)})

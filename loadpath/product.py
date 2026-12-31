@@ -285,7 +285,7 @@ def _wall(say, material, process):
 
 def _line_rows(lines):
     return [{"n": _get(li, "n", i + 1), "name": _get(li, "name", ""), "role": _get(li, "role", "unknown"), "why": _get(li, "why", ""),
-             "quantity": _get(li, "quantity", 1), "says": _get(li, "text", ""), "became": [], **{k: _get(li, k) for k in ("apart", "within", "size") if _get(li, k)}} for i, li in enumerate(lines)]
+             "quantity": _get(li, "quantity", 1), "says": _get(li, "text", ""), "round": bool(_get(li, "round", False)), "became": [], **{k: _get(li, k) for k in ("apart", "within", "size") if _get(li, k)}} for i, li in enumerate(lines)]
 
 
 def _line_of(part, rows):
@@ -298,6 +298,19 @@ def _fastened(text) -> str | None:
     """What the list says fastens a part: "taped into the front", "adhesive back", "glued in"; None where it says nothing."""
     t = str(text or "").lower()
     return "glue" if re.search(r"\b(?:glued|bonded|epoxied)\b", t) else "tape" if re.search(r"\b(?:taped|self-adhesive|(?:adhesive|tape|sticky)[ -]back(?:ed|ing)?|stuck|sticks)\b", t) else None
+
+
+def _turned(p, row) -> None:
+    """A cell whose line says it is round (D16 x H6.1) is a disc: a finder that knows cells by their size alone draws it as a block, whose corners a
+    round housing has no room for."""
+    s = _size(p)
+    if not row.get("round") or s is None or p.mouths or abs(s[0] - s[1]) > 0.01 or p.solid is not None and abs(_mesh(p.solid).volume) < 0.98 * np.prod(s):
+        return
+    import trimesh
+    p.solid = trimesh.creation.cylinder(radius=0.5 * s[0], height=s[2], sections=96)
+    m = p.figures.get("mass")
+    if m is not None and m.kind == "assumed":                 # it was reckoned from the block
+        p.figures["mass"] = Figure(round(m.value * np.pi / 4, 9), "assumed", m.ref + "; as a disc, which the list says it is")
 
 
 _HOUSING = r"(back|bottom|base|underside|lid|top|cover|front|case|housing|enclosure|shell|halves)"
@@ -394,6 +407,7 @@ def _bodies(say, res, rows, use=None, material=None, process=None, shell=0.0):
         row = _line_of(p, rows) if p.on is None else None
         if row is not None:
             row["became"].append(pid)
+            _turned(q, row)
             how = _fastened(row["says"])
             if how and "held" not in q.component:
                 q.component["held"], q.figures["held"] = how, Figure(how, "given", f"row {row['n']}: {row['says'][:80]}")
