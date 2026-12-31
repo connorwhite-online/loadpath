@@ -87,11 +87,8 @@ def _tet_mesh(mesh, size, order=1, mesher=None):
     raise RuntimeError(f"could not tetrahedralize the part: {last}")
 
 
-def _drop_crumbs(pts, tets, size):
-    """The mesh without bits that hang on it by a corner or an edge and are smaller than two elements across: what is left of a
-    sliver thinner than the lattice sees. Such a bit turns freely about where it hangs, so the stiffness is singular: a pendant's
-    half with two of them (24 tets each, 0.3 mm3) was unsolved after 900 iterations and 20 minutes, and solved in 22 and 6 s without them. A bigger one
-    is the part's, not the mesh's, and stays."""
+def _pieces(pts, tets):
+    """How many pieces the tetrahedra are in, joined through shared faces (an edge or a corner is a hinge), and each one's."""
     import scipy.sparse as sp
     from scipy.sparse.csgraph import connected_components
 
@@ -100,7 +97,15 @@ def _drop_crumbs(pts, tets, size):
     key = (f[:, 0] * len(pts) + f[:, 1]) * len(pts) + f[:, 2]
     o = np.argsort(key, kind="stable")
     i = np.flatnonzero(key[o][1:] == key[o][:-1])
-    n, piece = connected_components(sp.coo_matrix((np.ones(len(i), np.int8), (o[i] // 4, o[i + 1] // 4)), shape=(len(tets),) * 2), False)
+    return connected_components(sp.coo_matrix((np.ones(len(i), np.int8), (o[i] // 4, o[i + 1] // 4)), shape=(len(tets),) * 2), False)
+
+
+def _drop_crumbs(pts, tets, size):
+    """The mesh without bits that hang on it by a corner or an edge and are smaller than two elements across: what is left of a
+    sliver thinner than the lattice sees. Such a bit turns freely about where it hangs, so the stiffness is singular: a pendant's
+    half with two of them (24 tets each, 0.3 mm3) was unsolved after 900 iterations and 20 minutes, and solved in 22 and 6 s without them. A bigger one
+    is the part's, not the mesh's, and stays."""
+    n, piece = _pieces(pts, tets)
     if n == 1:
         return pts, tets
     x = pts[tets]
@@ -725,6 +730,19 @@ def _load_vectors(study, pts, surf, tol, faces=None, spreads=None, inserts=None,
                 raise ValueError(f"load in case {case.name!r} touches no surface node of the part"
                                  + (f" (on {ld.region!r})" if ld.region else ""))
             nodes_all.append(nodes)
+            if getattr(ld, "mate", None) is not None:
+                # through a stiff body: the whole wrench on whatever the part put there (mate.py)
+                from .mate import Mated
+
+                part, along = Mated.of(study, ld).forces(pts[nodes], share)
+                f[nodes] += part
+                if along is not None:
+                    basis = [np.zeros((len(pts), 3)) for _ in range(3)]
+                    for b, one in zip(basis, along):
+                        b[nodes] = one
+                    spread = (basis, ld.force / np.linalg.norm(ld.force),
+                              -1.0 if ld.direction == "any" else float(np.cos(np.radians(ld.cone))))
+                continue
             force = np.asarray(ld.force, float)
             if getattr(ld, "direction", None) is not None and np.any(force):
                 # as domain.py: the uncertain force spread evenly, one array per axis
@@ -1354,6 +1372,7 @@ def _solver(nodes, conn, E, nu, fixed_dof, springs, n_vertices, edges, lowrank=N
             return out
     del a1
     mv = op.mv
+    from .study import _available_bytes
     if lowrank is not None:
         # the operator is the stiffness with the patches' springs exactly:
         # the matrix's lumped ones out, the rank-one ones in (rows on held
@@ -1387,15 +1406,20 @@ def _solver(nodes, conn, E, nu, fixed_dof, springs, n_vertices, edges, lowrank=N
         return x
 
     def solve(loads):
-        out = []
-        for b0 in range(0, len(loads), _BATCH):
-            fs = []
-            for _n, f, _ in loads[b0:b0 + _BATCH]:
+        out, b0 = [], 0
+        while b0 < len(loads):
+            # as many columns at once as half of what is free now holds: each comes out as a CG of its own would give it
+            free = _available_bytes()
+            wide = int(np.clip(0.5 * free / (_VECTORS * 8 * len(qd)), 1, _BATCH)) if free else _BATCH
+            some = loads[b0:b0 + wide]
+            b0 += len(some)
+            b = np.empty((len(qd), len(some)))
+            for j, (_n, f, _) in enumerate(some):
                 fn = np.zeros((n, 3))
                 fn[: len(f)] = f
-                fs.append(np.where(free_mask, fn.ravel(), 0.0)[qd])
+                b[:, j] = np.where(free_mask, fn.ravel(), 0.0)[qd]
             # 1e-7 is six digits of stress; 1e-9 cost a third more iterations
-            x, _its = tetsolve.cg(np.ascontiguousarray(np.stack(fs, axis=1)), precond, mv, rtol=1e-7, maxiter=2000)
+            x, _its = tetsolve.cg(b, precond, mv, rtol=1e-7, maxiter=2000)
             for j in range(x.shape[1]):
                 u = np.empty(3 * n)
                 u[qd] = x[:, j]
@@ -1413,8 +1437,10 @@ def _solver(nodes, conn, E, nu, fixed_dof, springs, n_vertices, edges, lowrank=N
     return SimpleNamespace(solve=solve, close=close)
 
 
-# load columns the CG takes at once (each column is five vectors of the mesh's dofs)
+# load columns the CG takes at once, at most, and the vectors of the mesh's dofs each one holds there with its
+# preconditioner (measured: a puck half of 0.8 mm walls, 2.3M dofs, went from 5.2 to 9.2 GB on 16)
 _BATCH = 16
+_VECTORS = 14
 
 
 def _exact_springs(lump, lowrank, held_q, qd, n):
@@ -2083,6 +2109,21 @@ def _left(before: float, after: float, ratio: float) -> float:
     return abs(after - before) / max(abs(after), 1e-30) / (ratio * ratio - 1.0)
 
 
+def _whole_size(mesh, size: float) -> float | None:
+    """The first of the finer element sizes that fits the memory and whose mesh is one piece, where the one at `size` is
+    in several; None where that one is whole too, or none is. A sound 0.67 g mount fell into 5119 and 2603 elements at
+    1.0 mm, was one piece at 0.8, 0.67 and 0.5 mm, and failed the whole search as a loose part."""
+    if _pieces(*_tet_mesh(mesh, size))[0] == 1:
+        return None
+    for f in _FINER:
+        h = f * size
+        if fit_size(float(mesh.volume), h) > h * 1.0001:
+            return None
+        if _pieces(*_tet_mesh(mesh, h))[0] == 1:
+            return h
+    return None
+
+
 def settle(study: Study, mesh, first: dict, contact_band: float | None = None) -> dict:
     """`first` (a crosscheck result) read again on finer elements until its safety factor has settled (SETTLED), when
     it is under REFINE_BELOW times the goal; a failing one too, since one bad element can fail a good part (a truss
@@ -2107,8 +2148,18 @@ def settle(study: Study, mesh, first: dict, contact_band: float | None = None) -
         return first
     # moving further than it is long: a piece hangs loose, and finer elements only take longer to say so (a cast motor
     # bracket at 0.00007 of its goal: 17 minutes in the finer solve, not finished)
-    moved = max((c["deflection"] for c in first.get("cases", ())), default=0.0)
-    if moved and moved > float(np.max(mesh.extents)):
+    base = first["elementSize"]
+
+    def loose(read):
+        moved = max((c["deflection"] for c in read.get("cases", ())), default=0.0)
+        return moved > 0.0 and moved > float(np.max(mesh.extents))
+
+    if loose(first):
+        # unless it is the mesh that came apart, at a neck the lattice is too coarse for: read where it holds together
+        whole = _whole_size(mesh, base)
+        if whole:
+            first = crosscheck(study, mesh, size=whole, contact_band=contact_band)
+    if loose(first):
         return {**first, "convergence": {"settled": False, "left": None, "stopped": "the part being loose: it moves "
                                          "further than its own size", "read": first["safetyFactor"],
                                          "readings": [{"elementSize": first["elementSize"],
@@ -2122,12 +2173,14 @@ def settle(study: Study, mesh, first: dict, contact_band: float | None = None) -
     for f in _FINER:
         if f == _FINER[-1] and not flips():
             break
-        h = f * first["elementSize"]
+        h = f * base
+        if h > 0.999 * first["elementSize"]:
+            continue
         if fit_size(float(mesh.volume), h) > h * 1.0001:
             stopped = "the memory budget (LOADPATH_TET_MEMORY, GB)"
-            if len(reads) > 1:
+            if len(reads) > 1 or first["elementSize"] < base:  # (the coarser mesh is the one that came apart)
                 break
-            h = first["elementSize"] / f
+            h = base / f
         try:
             out = crosscheck(study, mesh, size=h, contact_band=contact_band)
         except Exception as exc:  # noqa: BLE001 - the readings there are stand, unsettled, and say why

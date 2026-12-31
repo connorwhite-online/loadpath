@@ -151,6 +151,22 @@ def test_a_slender_part_takes_no_more_iterations(monkeypatch):
     assert max(its) <= 20
 
 
+def test_little_free_memory_takes_fewer_cases_at_once(monkeypatch):
+    """Seventeen cases at once took 4 GB on a puck half of 0.8 mm walls, and the machine stopped it."""
+    from loadpath import study, tetsolve
+
+    nodes, conn, edges, nv, fixed, loads = _cantilever()
+    loads = [loads[i % len(loads)] for i in range(5)]
+    us = cc._solve(nodes, conn, 2000.0, 0.35, fixed, None, loads, nv, edges)
+    wide, cg = [], tetsolve.cg
+    monkeypatch.setattr(tetsolve, "cg", lambda B, *a, **k: wide.append(B.shape[1]) or cg(B, *a, **k))
+    # room for two columns, half of what is free
+    monkeypatch.setattr(study, "_available_bytes", lambda: 2.5 * 2 * cc._VECTORS * 8 * int((~fixed).sum()))
+    got = cc._solve(nodes, conn, 2000.0, 0.35, fixed, None, loads, nv, edges)
+    assert wide == [2, 2, 1]
+    assert all(np.linalg.norm(a - b) <= 1e-6 * np.linalg.norm(b) for a, b in zip(got, us))
+
+
 def test_a_solve_repeats_to_the_bit():
     nodes, conn, edges, nv, fixed, loads = _cantilever()
     a = cc._solve(nodes, conn, 2000.0, 0.35, fixed, None, loads, nv, edges)

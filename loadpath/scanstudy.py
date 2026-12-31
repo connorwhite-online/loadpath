@@ -19,8 +19,13 @@ clearances and fits from what the scan measured.
   or says the scan cannot hold it (measure the bar and give `known`).
   A bar that runs to the edge of the scan runs on through the design space;
 - each **face** the part bears on (a fitted plane: the light's top, a wall)
-  as a pad, `pad` mm thick, over the face's footprint, set off the face by
-  its own one-sided band; the face's solid side kept out;
+  as room for contact over the face's footprint, set off the face by its own
+  one-sided band; the face's solid side kept out. The load comes through the
+  scanned body, which is stiff (`mate`, mate.py), so the part meets the face
+  where its load path wants to and not over the whole of it. A 2 mm plate over
+  the footprint was drawn here until 2026-12-31, and stood proud of the body
+  at every corner no load needed. `pad` mm draws it still, for a face that has
+  to be whole (a gasket's);
 - each **bore** in the object (an insert, a socket) kept open along its
   axis out through the design space, so a screw or a shaft still goes in;
 - supports and loads on those, by feature id.
@@ -36,6 +41,7 @@ import os
 
 import numpy as np
 
+from .mate import FACE_FILM, TAPE
 from .scan import Scan, reconstruct, z_value
 
 __all__ = ["draft_around", "object_clearance", "known_dimensions", "scan_to_study", "parse_reference"]
@@ -185,8 +191,36 @@ def _box_of(points, grow):
     return lo, hi
 
 
+def _over_face(f, height):
+    """The space over a fitted face's footprint, `height` mm up from it."""
+    import trimesh
+
+    from .shapes import manifold_from_trimesh
+    n, c = np.asarray(f["normal"], float), np.asarray(f["center"], float)
+    e1, e2 = (np.asarray(a, float) for a in f["axes"])
+    (u0, v0), (u1, v1) = f["extent"]
+    box = trimesh.creation.box(extents=[u1 - u0, v1 - v0, height])
+    T = np.eye(4)
+    T[:3, :3] = np.stack([e1, e2, n], 1)
+    T[:3, 3] = c + e1 * 0.5 * (u0 + u1) + e2 * 0.5 * (v0 + v1) + n * (0.5 * height - 0.05)
+    box.apply_transform(T)
+    return manifold_from_trimesh(box)
+
+
+def _stands_proud(scan, f, height) -> bool:
+    """Whether the scan measured anything on the face, past its band and noise
+    (5 sigma: none of 1e6 points of a flat face) and under `height`."""
+    d = scan.points - np.asarray(f["center"], float)
+    u, v = (d @ np.asarray(a, float) for a in f["axes"])
+    h = d @ np.asarray(f["normal"], float)
+    (u0, v0), (u1, v1) = f["extent"]
+    e = float(np.median(scan.spacing))          # the footprint's rim is known to a point spacing
+    low = max(f.get("_off", 0.0), 5.0 * f.get("rms", 0.0))
+    return bool(np.any((u > u0 + e) & (u < u1 - e) & (v > v0 + e) & (v < v1 - e) & (h > low) & (h < height)))
+
+
 def draft_around(scan: Scan, feats: dict, out_dir: str, *, support=None, loads=None, name: str | None = None,
-                 material: str = "pa12", process: str | None = "sls", grow: float = 15.0, pad: float = 2.0,
+                 material: str = "pa12", process: str | None = "sls", grow: float = 15.0, pad: float = 0.0,
                  bar_fit: str = "slip", known=None, safety_factor: float = 2.0, mesh_info=None,
                  space=None, keep_object: bool = True, clamp: str | None = None, carry: dict | None = None,
                  mu: float | None = None, bolt: bool = True, grip=None, free_pitch: float | None = None) -> dict:
@@ -300,6 +334,7 @@ def draft_around(scan: Scan, feats: dict, out_dir: str, *, support=None, loads=N
     reach = float(np.linalg.norm(hi - lo))
 
     keep_out, preserve = [], []
+    faces, into = {}, {}          # per plane: where its load or support acts, and the way into the scanned body
     clearance = None
     # ---- bars: fitted cylinders with the measured band
     bar_ids, spans = [], {}
@@ -395,11 +430,17 @@ def draft_around(scan: Scan, feats: dict, out_dir: str, *, support=None, loads=N
         if holes is not None:
             off = z1 * math.hypot(f["sigma"]["total"], 0.5 * holes["tol"]) + \
                 max(0.0, -0.25 * (holes["bias"] + holes["biasAcross"]))
-        pad_c = c + n * (off + 0.5 * pad)
-        preserve.append({"id": f"{f['id']}-pad", "shape": {
-            "type": "box", "center": (pad_c + e1 * 0.5 * (u0 + u1) + e2 * 0.5 * (v0 + v1)).round(4).tolist(),
-            "size": [round(u1 - u0, 3), round(v1 - v0, 3), round(pad, 3)],
-            "axes": [e1.round(6).tolist(), e2.round(6).tolist()]}})
+        mid = c + e1 * 0.5 * (u0 + u1) + e2 * 0.5 * (v0 + v1) + n * off
+        thick = pad if pad > 0 else FACE_FILM
+        slab = {"type": "box", "center": (mid + n * (0.5 * pad)).round(4).tolist(),
+                "size": [round(u1 - u0, 3), round(v1 - v0, 3), round(thick, 3)],
+                "axes": [e1.round(6).tolist(), e2.round(6).tolist()]}
+        if pad > 0:
+            preserve.append({"id": f"{f['id']}-pad", "shape": slab})
+            faces[f["id"]] = {"region": f"{f['id']}-pad"}
+        else:
+            faces[f["id"]] = {"shape": slab}
+        into[f["id"]] = (-n).round(6).tolist()
         # the face's own side: the object (or the wall) is there
         depth = reach
         back = c - n * (0.5 * depth)
@@ -473,19 +514,7 @@ def draft_around(scan: Scan, feats: dict, out_dir: str, *, support=None, loads=N
             if f["type"] != "plane":
                 continue
             # the face the part bears on: its own pad and band decide there
-            n = np.asarray(f["normal"], float)
-            c = np.asarray(f["center"], float)
-            e1, e2 = (np.asarray(a) for a in f["axes"])
-            (u0, v0), (u1, v1) = f["extent"]
-            t = f.get("_off", 0.0) + pad + 2 * margin
-            ctr = c + e1 * 0.5 * (u0 + u1) + e2 * 0.5 * (v0 + v1) + n * (0.5 * t - 0.05)
-            R = np.stack([e1, e2, n], 1)
-            box = trimesh.creation.box(extents=[u1 - u0, v1 - v0, t])
-            T = np.eye(4)
-            T[:3, :3] = R
-            T[:3, 3] = ctr
-            box.apply_transform(T)
-            m = m - manifold_from_trimesh(box)
+            m = m - _over_face(f, f.get("_off", 0.0) + pad + 2 * margin)
         obj = _closed(trimesh_from_manifold(m))
         if len(obj.faces):
             path = os.path.join(out_dir, f"{stem}-unseen.stl")
@@ -516,6 +545,15 @@ def draft_around(scan: Scan, feats: dict, out_dir: str, *, support=None, loads=N
             # the measured band) decides the clearance round it
             rr = f["r"] + f["rBand"] + float(np.max(U)) + 1.0
             m = m - Cylinder(p0, p1, rr, 0.0).to_manifold()
+        for f in feats.get("planes", []):
+            # the same for a face the part meets: its fitted plane and band
+            # decide. The mesh swells by the scan's gap over a hole the
+            # scanner could not see into, which bit a crater out of the
+            # contact face. A face with something measured standing on it
+            # keeps the mesh.
+            top = f.get("_off", 0.0) + float(np.max(U))
+            if f["id"] in used and not _stands_proud(scan, f, top):
+                m = m - _over_face(f, top)
         obj = _closed(trimesh_from_manifold(m))
         if len(obj.faces):
             path = os.path.join(out_dir, f"{stem}-object-clear.stl")
@@ -529,20 +567,24 @@ def draft_around(scan: Scan, feats: dict, out_dir: str, *, support=None, loads=N
     region = {}
     for k in used:
         f = byid[k]
-        region[k] = f["id"] if f["type"] == "cylinder" else f"{f['id']}-pad"
+        region[k] = {"region": f["id"]} if f["type"] == "cylinder" else faces[f["id"]]
     study = {"name": stem,
              "description": f"Drafted by `loadpath scan` round {os.path.basename(scan.path or 'a scan')}: "
                             f"clearances from the scan's measured uncertainty at {scan.confidence:.0%} "
                             f"({scan.device.get('name') or 'no device'}) and the process's scatter.",
              "designSpace": design, "preserve": preserve, "keepOut": keep_out, "material": material,
              "goal": {"safetyFactor": safety_factor},
-             "supports": [{"region": region[k]} for k in sup],
+             "supports": [dict(region[k]) for k in sup],
              "loadCases": [{"name": c["name"], "loads": [
-                 {"region": region[x["feature"]], **{kk: vv for kk, vv in x.items() if kk != "feature"},
+                 {**region[x["feature"]], **{kk: vv for kk, vv in x.items() if kk != "feature"},
+                  **({"mate": into[x["feature"]], "mateStrength": TAPE} if x["feature"] in into and pad <= 0 else {}),
                   **({"distribution": "bearing"} if byid[x["feature"]]["type"] == "cylinder" and "at" not in x
                      else {})} for x in c["loads"]]} for c in cases]}
     if fasteners:
         study["fasteners"] = fasteners
+    if any("mateStrength" in ld for c in study["loadCases"] for ld in c["loads"]):
+        todo.append(f"the object is taken to be held on by structural foam tape ({TAPE:g} MPa): give the load's "
+                    "mateStrength for glue, or leave it out where screws hold it")
     if process:
         study["process"] = process
     path = os.path.join(out_dir, f"{stem}.study.json")
@@ -592,7 +634,7 @@ def parse_reference(items) -> list:
 
 def scan_to_study(path, out_dir=None, *, device=None, units=None, scale=None, up=None, crop=None, keep="all",
                   reference=None, known=None, support=None, loads=None, material="pa12", process="sls",
-                  grow=15.0, confidence=0.95, bar_fit="slip", max_points=300_000, pad=2.0, brief=None,
+                  grow=15.0, confidence=0.95, bar_fit="slip", max_points=300_000, pad=0.0, brief=None,
                   families=None, reference_objects=("card",), clamp=None, mu=None) -> dict:
     """The whole path: read and measure the scan, fit its features, fix its
     scale (references given, else a card or named coin found in the scan),

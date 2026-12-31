@@ -1430,12 +1430,34 @@ def _said(short) -> str:
     return "; ".join(f"{', '.join(dict.fromkeys(filter(None, v))) or k} {MUST[k]}" for k, v in by.items())
 
 
+def _mechanism(product, base_dir, ask=None) -> dict:
+    """What turns or sits in a bore (mechfit.py), as a measure. In a product with components the other questions are the older measures'."""
+    from .mechfit import grade as mechanism
+    p = {**product, "parts": [*product["parts"], *(product.get("components") or [])]}
+    got = mechanism(p, base_dir, ask=ask)
+    return {**_measure("mechanism", "Shafts, bearings and joints fit and move", got["rows"], ()), "order": got["order"], "fit": got["fit"]}
+
+
+def _mechanism_report(product, base_dir) -> dict:
+    """The report of an assembly with no electronics in it. It is `ok` when every question has an answer and none is `fail`."""
+    m = _mechanism(product, base_dir)
+    fit = m.pop("fit")
+    fails = [{"measure": "mechanism", "subject": q["subject"], "why": q["why"]} for q in m["rows"] if q["verdict"] == "fail"]
+    return {"format": FORMAT, "name": product.get("name"), "ok": fit["verdict"] in ("pass", "marginal"), "fit": fit,
+            "mustPass": {"ok": not fails, "measures": ["mechanism"], "fails": fails},
+            "summary": f"fit and assembly: {fit['verdict']}; {m['passed']} of {m['judged']} readings pass"
+                       + "".join(f"; {q['subject']}: {q['why']}" for q in fails[:3]),
+            "passed": m["passed"], "judged": m["judged"], "measures": [m], "sources": {}, "pictures": []}
+
+
 def grade(product: dict, base_dir: str | None = None, pictures: str | None = None, h: float = 0.2,
           on_progress=None, fit_only: bool = False) -> dict:
     """The report (docs/INTERIOR.md). `pictures`: a folder for the section
     pictures; `h`: the columns' spacing, mm; `fit_only`: just the measures that
     answer docs/FIT.md's six questions."""
     say = on_progress or (lambda *a: None)
+    if (product.get("fits") or product.get("moves")) and not product.get("components"):
+        return _mechanism_report(product, base_dir)
     r = _Reading(product, base_dir, h)
     acc = r.accuracy()
     say({"stage": "interior", "message": "how far each component can move"}, None)
@@ -1450,6 +1472,10 @@ def grade(product: dict, base_dir: str | None = None, pictures: str | None = Non
         say({"stage": "interior", "message": "walls"}, None)
         ms += [_walls(r), std.lumps(r), std.smooth(r), std.shelves(r), std.slots(r), std.teeth(r), std.press(r, travel), std.posts(r), std.service(r), _space(r),
                _making(r), _material(r)]
+    if product.get("fits") or product.get("moves"):
+        m = _mechanism(product, base_dir, ("linesUp", "moves"))
+        m.pop("fit")
+        ms.append(m)
     printed = [b.id for b in r.parts]
     for m in ms:
         tag(m, printed, [*printed, *r.comps])

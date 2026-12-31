@@ -1,14 +1,17 @@
-"""python -m loadpath.evals.fits [NAME ...] [--products PRODUCT.json ...] [--out FILE.json]"""
+"""python -m loadpath.evals.fits [NAME ...] [--mechanisms] [--products PRODUCT.json ...] [--out FILE.json]"""
 import argparse
 import json
 
-from . import RESULTS, alarms, run
+from . import RESULTS, alarms, mechanisms, run
 
 a = argparse.ArgumentParser(prog="python -m loadpath.evals.fits", description=__doc__)
 a.add_argument("names", nargs="*", help="assemblies and faults to run (default: all)")
 a.add_argument("--products", nargs="*", default=[], help="makers' product files to read for false alarms")
+a.add_argument("--mechanisms", action="store_true", help="the published mechanisms too (some 5 minutes)")
 a.add_argument("--out", help="write the result here")
 o = a.parse_args()
+if o.mechanisms:
+    mechanisms()
 
 
 def say(r):

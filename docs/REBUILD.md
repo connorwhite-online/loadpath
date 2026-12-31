@@ -131,27 +131,30 @@ Median 2.3 min warm against 7.0 cold; 2.0 to 5.4 times faster change by change, 
 cold on four of the eight, at the most 6% heavier, and 12 to 51% lighter elsewhere, because quick's cold ladder stops after three parts with margin
 left and the warm search starts below it. At full resolution that gap is gone.
 
-The same at full resolution (`--full`, 52865f1, 2026-12-31, one run each on 4 cores; voron-uhp-mount on a cloud box,
+The same at full resolution (`--full`, 73d2f34, 2026-12-31, one run each on 4 cores; voron-uhp-mount on a cloud box,
 voron-umbilical on a GitHub runner; every rebuild was warm). SF is the run's own, confirmed on tets; in brackets the benchmark's
-validator on voxels, the lower of 120k and 200k cells (5a21f85; 40k cells where marked *):
+validator on voxels, the lower of 120k and 200k cells:
 
 | Part | Change | Warm min | g | SF | Cold min | g | SF |
 |---|---|---|---|---|---|---|---|
-| voron-uhp-mount-psu-weight | move-hole | 1.8 | 0.63 | 2.08 (1.97) | 5.3 | 0.66 | 2.90 (2.73) |
-| voron-uhp-mount-psu-weight | stretch-10 | 3.2 | 0.66 | 2.22 (2.37) | 6.7 | 0.68 | 2.99 (2.61) |
-| voron-uhp-mount-psu-weight | material-abs | 2.2 | 0.55 | 2.10 (1.80) | 3.0 | 0.58 | 2.49 (2.10) |
-| voron-uhp-mount-psu-weight | load-side | 1.7 | 0.66 | 2.03 (1.88) | 6.5 | 0.68 | 2.80 (2.31) |
-| voron-umbilical-mount-chain | move-hole | 1.0 | 1.08 | 6.54 (7.31*) | 4.7 | 1.09 | 6.85 (7.30*) |
-| voron-umbilical-mount-chain | stretch-10 | 1.3 | 1.12 | 7.60 (7.07*) | 9.2 | 1.12 | 7.60 (7.07*) |
-| voron-umbilical-mount-chain | material-abs | 1.1 | 0.94 | 7.02 (8.92*) | 15.1 | 0.94 | 8.14 (9.18*) |
-| voron-umbilical-mount-chain | load-side | 4.6 | 1.47 | 2.08 (1.68) | 15.6 | 1.54 | 2.53 (2.22) |
+| voron-uhp-mount-psu-weight | move-hole | 1.4 | 0.64 | 2.21 (2.10) | 6.4 | 0.67 | 2.95 (2.66) |
+| voron-uhp-mount-psu-weight | stretch-10 | 3.9 | 0.65 | 2.24 (2.21) | 6.2 | 0.65 | 2.11 (1.90) |
+| voron-uhp-mount-psu-weight | material-abs | 3.8 | 0.59 | 2.35 (2.16) | 3.6 | 0.58 | 3.34 (2.91) |
+| voron-uhp-mount-psu-weight | load-side | 1.7 | 0.68 | 2.22 (2.10) | 5.9 | 0.71 | 2.61 (2.10) |
+| voron-umbilical-mount-chain | move-hole | 1.3 | 1.08 | 6.54 (7.84) | 5.6 | 1.09 | 6.85 (7.39) |
+| voron-umbilical-mount-chain | stretch-10 | 1.6 | 1.12 | 7.60 (6.00) | 8.9 | 1.12 | 7.60 (6.00) |
+| voron-umbilical-mount-chain | material-abs | 1.3 | 0.94 | 7.05 (9.06) | 3.2 | no part | |
+| voron-umbilical-mount-chain | load-side | 5.5 | 1.51 | 2.10 (1.94) | 12.2 | 1.53 | 2.49 (2.16) |
 
-Median 1.8 min warm against 6.6 cold; 1.4 to 14 times faster change by change. Mass is equal to 5% lighter than cold. Part of that
-is margin: the warm search ends nearer the target, and four of the eight warm parts read 2 to 16% under 2.0 on the validator.
-Refined, the two checks close in on each other: move-hole 2.07 on 0.35 mm tets, 1.99 on 0.13 mm voxels; material-abs 2.01
-and 2.04. load-side stays short on both (1.93 and 1.83), so a pick 1 to 3% over the target on the run's own mesh can be under it.
-A full run on one box repeats itself to the milligram (voron-uhp-mount's baseline and four cold changes, run twice), so the spread
-here is between starts, not between repeats.
+Before 73d2f34 four of the eight warm parts read 2 to 16% under 2.0 on the validator, because a pick was accepted on one mesh with
+its reading still moving. The final check now refines a near-target pass until what is left to move cannot turn it into a fail: one
+warm part is 3% under (umbilical load-side), and one cold one 5% (uhp stretch-10; finer tets read it 2.11 at 0.4 mm and 2.13 at
+0.35). It adds up to 1.6 min to a warm rebuild that ends near its target (uhp material-abs 2.2 to 3.8), and nothing beyond the
+spread between runs where the pass is clear.
+
+The cold run without a part read a candidate as loose on 1.0 mm tets (0.0096 of the goal), which ended its search. The likely cause, seen on a
+sound one-piece uhp candidate, is the mesh parting at a neck its lattice is too coarse for; such a part is now read at the first
+finer size where the mesh is whole (crosscheck._whole_size).
 
 `load-x2` was not run. `amazinghand-proximal-stall` cannot price a warm start: its baseline run finds no part that passes. The robot-arm parts at full resolution are not measured here (#133).
 

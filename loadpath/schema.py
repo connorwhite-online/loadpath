@@ -392,6 +392,20 @@ _LOAD = {
                                         "floor a product lands on) pushes with this net force, hardest where the "
                                         "part is stiff behind the face; structure \"ribs\" solves for that, and "
                                         "every other reading spreads it evenly"},
+        "mateStrength": {**_POS, "description":
+                         "MPa: what the joint between the part and the `mate` body takes (a structural foam tape 0.48, "
+                         "an epoxy by its data sheet). The checks read the contact the finished part gives and hold "
+                         "the joint to the goal's safety factor. Default: as strong as the part, as if screwed or "
+                         "clamped"},
+        "mate": {"anyOf": [{"type": "string", "pattern": "^[+-]?[xyz]$"}, _VEC3],
+                 "description": "The way from the part into the stiff bought body this load comes through (a "
+                                "light hung under a mount: '-z'; a motor on a flange). The region is then room "
+                                "for contact: the optimizer decides how much of the face the part meets and "
+                                "where, and the checks put the whole force and its moment on what it built. Name a "
+                                "preserved pad (it becomes room too) or give the face as a thin inline shape, keep "
+                                "the body out, and preserve only the bosses its bolts need. Leave it out when the "
+                                "whole face must be there (a gasket, a spread load): the force then lands evenly on "
+                                "all of it."},
         "pressure": {"type": "number",
                      "description": "MPa gauge (1 bar = 0.1 MPa) inside the keepOut named by 'region' (the fluid's "
                                     "volume), on every wall lining it; negative is a vacuum. A study whose only "

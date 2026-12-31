@@ -1297,7 +1297,8 @@ class _Rim:
     def bead(self, exterior, step=0.25):
         """The beads themselves, one closed mesh an opening: what of the skin is further than its thickness from the
         exterior's outer faces. Drawn on a `step` mm grid of exact distances, so it leaves the wall whole to a few
-        hundredths of a millimetre."""
+        hundredths of a millimetre. It runs two steps out into the opening, where there is nothing to cut: ended on the
+        opening's own wall, the corner the grid rounds was the rim (a pendant's, ragged by 0.07 mm)."""
         import trimesh
         from skimage import measure
         out = []
@@ -1310,10 +1311,10 @@ class _Rim:
             P = np.stack(np.meshgrid(*ax, indexing="ij"), -1).reshape(-1, 3)
             e = exterior.sdf(P)
             v = np.full(len(P), 1.0)
-            i = np.flatnonzero((e < 2 * step) & (e > -self.skin - 2 * step) & (g.sdf(P) < self.skin + 1.0))
+            i = np.flatnonzero((e < 4 * step) & (e > -self.skin - 2 * step) & (g.sdf(P) < self.skin + 1.0))
             if not len(i):
                 continue
-            v[i] = np.maximum(self.skin + 0.02 - self.outer(P[i]), e[i])
+            v[i] = np.maximum(self.skin + 0.02 - self.outer(P[i]), e[i] - 2 * step)
             # past the skin's own depth it is cavity: cut there too, or a film of it stays
             j = np.flatnonzero((e <= -self.skin - 2 * step) & (g.sdf(P) < self.skin + 1.0))
             v[j] = -step

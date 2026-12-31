@@ -281,6 +281,20 @@ def test_a_pocket_in_a_thickened_wall_is_cut_as_drawn():
     assert not mesh.contains([[-24.0, 5.6, 6.5], [-24.0, 5.3, 6.5]]).any()
 
 
+def test_the_wall_is_level_right_up_to_an_opening():
+    # traced on the grid, the wall drooped over its last cell before a pendant's round opening, more here and less there
+    raw = _tray()
+    raw["skin"]["openings"].append({"shape": {"type": "cylinder", "p0": [18, 0, -1], "p1": [18, 0, 4], "r": 5.0},
+                                    "inward": "+z", "depth": 1.2})
+    it = Interior(study_from_dict(raw), 1.2, 1.2, cell=2.4)
+    it.prepare([])
+    for wall in (1.2, 2.0):                              # as drawn, and thicker than the opening is deep
+        mesh, _ = solid(it, Ribs(wall, 1.2, [], []), pitch=0.36)
+        a = np.linspace(0, 2 * np.pi, 40, endpoint=False)
+        near, gone = (np.c_[18 + r * np.cos(a), r * np.sin(a), np.full(40, wall - 0.04)] for r in (5.05, 4.95))
+        assert mesh.is_watertight and mesh.contains(near).all() and not mesh.contains(gone).any()
+
+
 def test_where_no_plain_shell_holds_the_strongest_is_read_in_the_solid():
     it = Interior(study_from_dict(_tray(1e4)), 1.2, 1.2, cell=2.4)
     r = baseline(it, pitches=(18.0,), walls=(1.0, 2.0), steps=1)

@@ -63,17 +63,17 @@ JOBS = [
          note="Not on the README until the judging thread passes the interior; it needs a proper cutaway render, not this script's."),
     dict(id="examples-impact", tier="examples", minutes=10, cmd=f"{PY} examples/impact/knock_pad.py --out knock-out/ && {PY} examples/isolator/mount.py --out isolator-out/",
          outputs=["docs/images/impact/*"], verified=False, note="end-stop.json designs: examples/impact/end_stop.py."),
-    dict(id="examples-cooling", tier="examples", minutes=None, cmd=f"{PY} examples/cooling/handheld.py --out hh-out && {PY} examples/cooling/render.py",
+    dict(id="examples-cooling", tier="examples", minutes=None, cmd=f"{PY} examples/cooling/handheld.py --out hh-out && {PY} examples/cooling/render.py hh-out/handheld.png \"loadpath=hh-out/handheld.stl\"",
          outputs=["docs/images/cooling/*", "docs/images/capabilities/handheld.jpg"], verified=False, note="see each script's usage line"),
-    dict(id="examples-feel", tier="examples", minutes=None, cmd=f"{PY} examples/feel/soft_top.py --out soft-top-out && {PY} examples/feel/render.py",
+    dict(id="examples-feel", tier="examples", minutes=None, cmd=f"{PY} examples/feel/soft_top.py --out soft-top-out && {PY} examples/feel/render.py soft-top-out/soft-top.png \"loadpath=soft-top-out/soft-top.stl\"",
          outputs=["docs/images/feel/*", "docs/images/capabilities/soft-top.jpg", "docs/images/capabilities/mic-cradle.jpg"], verified=False, note=""),
-    dict(id="examples-switch", tier="examples", minutes=None, cmd=f"{PY} examples/switch/touch_pad.py --out touch-pad-out && {PY} examples/switch/render.py",
+    dict(id="examples-switch", tier="examples", minutes=None, cmd=f"{PY} examples/switch/touch_pad.py --out touch-pad-out && {PY} examples/switch/render.py touch-pad-out/touch-pad.png \"loadpath=touch-pad-out/touch-pad-body.stl\"",
          outputs=["docs/images/switch/*", "docs/images/capabilities/touch-pad.jpg"], verified=False, note=""),
-    dict(id="examples-mechanism", tier="examples", minutes=None, cmd=f"{PY} examples/mechanism/curling_finger.py && {PY} examples/mechanism/tendon_grip_render.py",
+    dict(id="examples-mechanism", tier="examples", minutes=None, cmd=f"{PY} examples/mechanism/curling_finger.py && {PY} examples/mechanism/tendon_grip.py && {PY} examples/mechanism/tendon_grip_render.py",
          outputs=["docs/images/mechanism/*"], verified=False, note=""),
     dict(id="examples-stock", tier="examples", minutes=None,
-         cmd=f"{PY} examples/stock/render.py examples/stock/tube-arm.json out/tube-arm.stl docs/images/stock/tube-arm", outputs=["docs/images/stock/*"],
-         verified=False, note="needs out/tube-arm.stl from `loadpath stock`"),
+         cmd=f"{PY} -m loadpath run examples/stock/tube-arm.json --out stock-out/ && {PY} examples/stock/render.py examples/stock/tube-arm.json stock-out/best.stl docs/images/stock/tube-arm", outputs=["docs/images/stock/*"],
+         verified=False, note="a full run of the study, then the renders from its best.stl"),
     dict(id="examples-shells", tier="examples", minutes=None, cmd=f"{PY} examples/shells/handheld.py --out /tmp/handheld",
          outputs=["docs/images/shells/*", "docs/images/shroud/*"], verified=False, note=""),
     dict(id="examples-bike-hook", tier="examples", minutes=None, cmd=f"{PY} examples/readme/bike-hook/render.py", outputs=["docs/images/readme/bike-hook.png"],
@@ -90,7 +90,7 @@ JOBS = [
          outputs=["docs/images/*.png", "docs/images/*.jpg", "docs/images/*.svg", "docs/images/multimaterial-*", "docs/images/readme/evaluation.svg",
                   "docs/images/readme/bug-*", "docs/images/loadpath-logo*"], verified=False,
          note="Top-level pictures (casting, multimaterial, moulded, explore, logo, antenna s11): each from its own bench/ or examples/ script; "
-              "casting-metal.png is still a plain-box picture and a candidate for a real cast part."),
+              "casting-metal.png is still a plain-box picture; a real cast part (arm link, `loadpath cast part.stl --process sand --alloy a356`, ~2 min) is waiting for a smoothed regeneration of the part, the old draft is too rough for the page."),
 ]
 
 

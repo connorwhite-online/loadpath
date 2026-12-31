@@ -1626,6 +1626,7 @@ def _lip_snaps(ext, C, t, frames, s, total, comps, S, defl, allow, seam, o, stud
     stay stiff and the other half's wall rides over them (`_wall_snaps`)."""
     lip = split.get("lip") if isinstance(split.get("lip"), dict) else {}
     w, best = max(min_member, float(lip.get("width") or 0.0)), None
+    S = {**S, "lipRoot": float(lip.get("root", 1.5))}
     if gives:
         return _lip_snaps_of(w, w, ext, C, t, frames, s, total, comps, S, 0.0, allow, seam, o, study, pkind, build,
                              min_member, margin, base_dir, wanted, gives)
@@ -1646,6 +1647,7 @@ def _lip_snaps_of(w, foot, ext, C, t, frames, s, total, comps, S, defl, allow, s
     it holds."""
     from .failure import material_length
     from .joints import FRICTION, _material, _strengths
+    from .verify import STRESS_ALLOWANCE
     from .printcheck import BRIDGE_SPAN
     from .shapes import shape_from_spec
     if not C.planar:
@@ -1695,6 +1697,7 @@ def _lip_snaps_of(w, foot, ext, C, t, frames, s, total, comps, S, defl, allow, s
         if B["top"] + c > levels[-1]:
             return ok
         at, u0s = [], []
+        root, own = S.get("lipRoot", 1.5), prof[:, 0]
         for i in range(m):
             js = every[i]
             if not np.isfinite(lean[js]).all() or float((normals[js] @ normals[i]).min()) < 0.7:
@@ -1704,6 +1707,11 @@ def _lip_snaps_of(w, foot, ext, C, t, frames, s, total, comps, S, defl, allow, s
                 turn = float(np.arccos(np.clip(normals[js[0]] @ normals[js[-1]], -1, 1)))
                 if 2.0 / 3.0 * defl * turn / (len(js) * 0.5) > allow["strain"] - B["strain"]:
                     continue
+            # where the other half leans in over it, it stands in from its own wall on the lip's root: a ledge that its pull
+            # bends. (Behind the rims of a roof's slots a board box's stood 5 mm in, among the pins)
+            out = float(lean[js].max() - own[i])
+            if out > 0 and 6.0 * STRESS_ALLOWANCE * B["strength"] * (out + c + 0.5 * w) > st["inPlane"] * (tab[1] - tab[0]) * root ** 2:
+                continue
             at.append(i)
             u0s.append(float(lean[js].max()) + c)
         # every site that is left read at once, the cheapest question first
@@ -1743,6 +1751,13 @@ def _lip_snaps_of(w, foot, ext, C, t, frames, s, total, comps, S, defl, allow, s
                 continue
             P = P[good]
             good = clear(shape_, P, margin)
+            i, u0 = keep(good)
+            if not len(i):
+                continue
+            P = P[good]
+            # nor does a part stand in that root, and cut the bar from its wall
+            under = pts(sub, np.linspace(own[i], u0 + w, 4, axis=1), [-0.5 * root])
+            good = clear(shape_, under, 0.0)
             i, u0 = keep(good)
             if not len(i):
                 continue
@@ -1874,8 +1889,12 @@ def _wall_snaps(gives, ext, C, t, frames, S, allow, seam, o, study, st, goal, w,
         give = read_at = None
         try:
             for k in range(max(2, wanted), max(2, wanted) + 3):
-                row = None
-                for force in (1.0, 1.5, 2.2):
+                row, need = None, None
+                for more in (None, 1.0, 1.15, 1.4):
+                    # (first the lowest strap there could be, to see where one goes and what the best sets of those ask of a tooth)
+                    force = 1.0 if more is None else more * need
+                    if more == 1.0 and force <= 1.0:
+                        continue
                     B = _bar(S, k, force * seam["force"], goal, st, allow["strain"], w, min_member, 2, stiff=True)
                     tab = _bar_span(B, c, 1)[0]
                     ok = np.flatnonzero(sites(B, 1, on))
@@ -1889,36 +1908,43 @@ def _wall_snaps(gives, ext, C, t, frames, S, allow, seam, o, study, st, goal, w,
                     if read_at is None:
                         # how the half gives is read once, at sites all along what is free: 16 rank them well enough
                         read_at = ok[np.unique(np.linspace(0, len(ok) - 1, min(len(ok), 16)).round().astype(int))]
-                    free = np.flatnonzero(np.isin(read_at, ok))
-                    some = read_at[free]
-
-                    def apart(pick):
-                        at = np.sort(s[some[pick]])
-                        return float(np.min(np.diff(np.r_[at, at[0] + total]))) >= tab[1] - tab[0] + 2 * c
-
-                    def held(pick):
-                        return _seam_row(seam, [frames[some[j]].o for j in pick], [float(holds[some[j]]) for j in pick], C.n, o, study)
-                    if give is None:
-                        # (solving it takes half a minute: not where no set of them could be chosen however it gives)
-                        if not any(apart(q) and can_open([frames[some[j]].u for j in q]) and held(q)["ok"]
-                                   for q in map(list, itertools.combinations(range(len(some)), k))):
+                    if need is None:
+                        # every set that may open the half evenly, with what a drop asks of each tooth: neither turns on the strap
+                        sets = []
+                        for q in itertools.combinations(np.flatnonzero(np.isin(read_at, ok)).tolist(), k):
+                            some = read_at[list(q)]
+                            if can_open([frames[x].u for x in some]):
+                                got = _seam_row(seam, [frames[x].o for x in some], [float(holds[x]) for x in some], C.n, o, study)
+                                if "most" in got:
+                                    sets.append((list(q), got["most"]))
+                        if not sets:
                             tried.append(f"{outer}: no {k} teeth where the lip has room would hold the seam and open it evenly")
+                            break
+                        need = k * min(x for _q, x in sets) / seam["force"]
+                    fit = {}
+                    for q, _most in sets:
+                        some = read_at[q]
+                        at = np.sort(s[some])
+                        if not np.isin(some, ok).all() or float(np.min(np.diff(np.r_[at, at[0] + total]))) < tab[1] - tab[0] + 2 * c:
                             continue
+                        got = _seam_row(seam, [frames[x].o for x in some], [float(holds[x]) for x in some], C.n, o, study)
+                        if got["ok"]:
+                            fit[tuple(q)] = got
+                    if not fit:
+                        # (the half is solved only for a set that holds: it takes half a minute)
+                        tried.append(f"{outer}: {k} teeth, none of the sets on a {B['top']:.1f} mm strap holds the seam")
+                        continue
+                    if give is None:
                         give = Give(bare_half(ext, C, outer, t, holes), n, t, allow["E"], nu)
                         A = give.spread([tooth(i) for i in read_at])
                         if A is None:
                             break
-                    row = None
-                    for pick in easiest(A[np.ix_(free, free)], [frames[i].u for i in some], k):
-                        if not apart(pick):
-                            continue
-                        got = held(pick)
-                        if row is None or got["safetyFactor"] > row["safetyFactor"]:
-                            row, chosen = got, pick
-                        if row["ok"]:
-                            break
-                    if row and row["ok"]:
+                    best_sets = easiest(A, [frames[i].u for i in read_at], k, among=list(fit))
+                    if best_sets:
+                        chosen, some = best_sets[0], read_at
+                        row = fit[tuple(chosen)]
                         break
+                    tried.append(f"{outer}: {k} teeth, none of the sets that hold the seam opens the half evenly")
                 if not row or not row["ok"]:
                     continue
                 mine = [tooth(some[j]) for j in chosen]

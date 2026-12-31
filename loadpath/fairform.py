@@ -22,13 +22,14 @@ solved for again round it.
 Checked 2026-12-31: a slab and a rod tilted off a one-cell-stepped grid (slab
 0.14 cell of dimples to 0.001, normals 7.7 to 0.0 degrees; rod radius -2%),
 and four eval parts re-meshed from one saved field each, before and after:
-safety factor bell crank 8.98 to 8.86, arm link 7.83 to 7.75, motor mount 6.48
-to 6.05, printed hook 3.30 to 3.12, mass within 2.5%. And two with struts one
-to two cells thick: gripper finger 2.50 to 2.40, sensor mount 1.90 to 1.92
-(2.17 and 1.50 to 1.68 when the averaging went by the cell and not by the
-strut: it pinched them where they run into something wider). Assumed: a
+safety factor bell crank 8.98 to 9.52, arm link 7.83 to 8.02, motor mount 6.48
+to 5.95, printed hook 3.30 to 3.01 (both at a drawn face, a screw's seat and
+the hook's bearing edge), mass within 2.5%. And two with struts one to two
+cells thick: gripper finger 2.50 to 2.34, sensor mount 1.90 to 1.80 (2.15 and
+1.66 when the averaging went by the cell and not by the strut: it pinched them
+where they run into something wider). Assumed: a
 member's thickness is read off the mesh (`half_thickness`), which on a strut
-that thin reads up to a fifth low, so it is smoothed less than it could be.
+that thin reads up to a fifth low.
 """
 from __future__ import annotations
 
@@ -138,7 +139,7 @@ def half_thickness(V, F, most, rounds=8):
     return r
 
 
-def fair(V, F, free, length, band, rounds=6, flat=None, onto=None, within=(), start=None, half=None):
+def fair(V, F, free, length, band, rounds=6, flat=None, onto=None, within=(), start=None):
     """The fairest surface near (V, F): `free` in 0..1 per vertex (0: stays),
     `length` mm the curvature is averaged over, `band` mm it may move.
     Vertices `flat` go to their place in `onto` (`flats`). What would pass out
@@ -162,12 +163,8 @@ def fair(V, F, free, length, band, rounds=6, flat=None, onto=None, within=(), st
     near, wide = _averaging(K, m, length), _averaging(K, m, WIDE * length)
     ht = free * near(h) + (1 - free) * h
     # The anchor: a ripple `length` long is let go, a form several times longer
-    # is kept. And on a strut of radius r it outweighs 1/r^4, which is what the
-    # curvature term makes of a change of the radius: lighter, the averaged
-    # curvature sets the radius, and the saddles at a strut's ends pinch it.
+    # is kept.
     w = (1.0 / (2.0 * length)) ** 2
-    if half is not None:
-        w = np.maximum(w, 1.0 / half ** 2)
     held = free <= 0 if flat is None else (free <= 0) | flat
     hold = np.where(held, 1e8, w ** 2 * (1.0 + 1e3 * (1 - free) ** 2))
     more = np.ones(len(x0))
@@ -323,9 +320,9 @@ def fair_iso(iso, pitch, shapes=(), unsmooth=None, within=()):
     # 1.2 cells thick: safety factor 2.20 to 1.60).
     half = np.maximum(half_thickness(v0, f, 3.0 * pitch), 0.25 * pitch)
     length, band = np.minimum(length, half), np.minimum(band, THIN * half)
-    v = fair(v0, f, free, length, band, rounds=2, within=within, half=half)
+    v = fair(v0, f, free, length, band, rounds=2, within=within)
     flat, onto = flats(v, f, free, pitch, BAND * pitch)
-    v = fair(v0, f, free, length, band, rounds=4, flat=flat, onto=onto, within=within, start=v, half=half)
+    v = fair(v0, f, free, length, band, rounds=4, flat=flat, onto=onto, within=within, start=v)
     if not np.isfinite(v).all():
         return
     iso.vertices = v

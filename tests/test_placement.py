@@ -225,7 +225,8 @@ def test_a_row_of_slots_given_as_one_opening_stays_a_row():
     assert abs(rim.room(beside, ext.sdf(beside))[0] - 0.2) < 0.02
     # what comes off so that a part can slide past them: the beads behind the wall, and none of the wall
     bead, = rim.bead(ext)
-    assert bead.is_watertight and bead.bounds[0][0] > 0.97
+    cuts = trimesh.boolean.intersection([bead, ext.mesh], engine="manifold")       # it runs on into the open slots
+    assert bead.is_watertight and cuts.bounds[0][0] > 0.97 and bead.volume < 2.5 * cuts.volume
     assert bead.contains([[1.3, ys[3] + 1.2, 6.0]])[0] and not bead.contains([[0.9, ys[3] + 1.5, 6.0]])[0]
 
 
