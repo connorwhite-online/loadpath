@@ -284,8 +284,9 @@ def test_loads_follow_from_where_a_product_is_used():
     assert pull == pytest.approx(0.981) and {w["case"] for w in why} == {"lift", "drop"}
     out, _, pull = loads_of_use({"place": "hand"}, {"connector": {"component": "usb"}}, 0.1, (60, 40, 20), 2)
     assert pull == 20.0 and out["drop"]["height"] == 1.0 and 100 < out["drop"]["g"] < 1000
-    # on a wall its mount, not a hand, holds it while the plug comes out
-    assert loads_of_use({"place": "wall"}, {"connector": {"component": "usb"}}, 0.1, (60, 40, 20), 2)[2] == pytest.approx(0.981)
+    # on a wall its mount, not a grip, holds it while the plug comes out; a hand still takes it by its cover (#208)
+    out, _, pull = loads_of_use({"place": "wall"}, {"connector": {"component": "usb"}}, 0.1, (60, 40, 20), 2)
+    assert out["squeeze"][0]["force"] == round(grip(0.981), 2) and pull == 20.0
     given = {"g": 80}
     assert loads_of_use({"place": "worn"}, {"drop": given}, 0.1, (60, 40, 20), 2)[0]["drop"] is given
 
