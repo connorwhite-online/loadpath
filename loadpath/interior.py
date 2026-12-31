@@ -1461,7 +1461,7 @@ def grade(product: dict, base_dir: str | None = None, pictures: str | None = Non
     ms = [_holding(r, travel), _clearance(r, travel), _openings(r), _assembly(r, travel)]
     say({"stage": "interior", "message": "walls"}, None)
     from . import interiorstandard as std
-    ms += [std.pieces(r), _walls(r), std.lumps(r), std.press(r, travel), std.wiring(r), std.service(r), _space(r),
+    ms += [std.pieces(r), std.seams(r), _walls(r), std.lumps(r), std.press(r, travel), std.wiring(r), std.service(r), _space(r),
            _making(r), _material(r)]
     pics = []
     if pictures:

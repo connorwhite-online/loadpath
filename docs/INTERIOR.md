@@ -77,6 +77,7 @@ under the same `format`.
 | `openings` | plug reach: how far the port's face is inside the surface | USB-IF: 0.2 mm, at most 0.45, or an opening the largest overmould fits |
 | `assembly` | taken apart by straight pulls, the given way in, up to three slides and a pull, or a tilt and a slide; a declared snap may flex past its undercut if a beam as long as the part could; what closes the product is fastened | it fits |
 | `pieces` | bodies in each part; the rest is read on the largest | 1 |
+| `seams` | each printed part against the others: how far it slides before a lip, tongue or groove stops it | within 2 x the two faces' accuracy, every way but the one it comes off; screws may do it instead |
 | `walls` | the thinnest wall the process can form; spread of thickness | the process's minimum wall; a filament skin flat on the bed, 0.5 mm |
 | `lumps` | printed: the share of a part that hollows could take out and leave 2 mm all round. Moulded: the largest ball that fits, against the wall | printed 1%; moulded 1.25 of the wall |
 | `material` | plastic divided by the outside it covers, for the whole and for each part | whole 2 mm, part 3 mm; with `wall` given, no more than 1.69 of it either |
@@ -190,9 +191,9 @@ the same way with the same limits (2026-12-31):
 |---|---|---|---|
 | sensor puck, `loadpath enclosure` | 25 of 37 | 2.14 mm, of 1.2 mm walls | loose board, battery and motor; no play in three seats; open door; a 13 mm solid lump, 7% of the part; too much plastic |
 | smartwatch back, `loadpath enclosure` before #173 | | 2.39 mm, of 1.2 mm walls | solid slab: 10.7 g for the maker's 3.3 g; hollows would take out 7% |
-| multisensor (FDM, snap fit) | 30 of 31 | 1.84 mm | USB-C face 1.3 mm deep in a 9.6 x 3.6 mm opening |
-| TinyWATCH S3 (FDM, screws and a hook) | 52 of 53 | 1.08 mm | USB-C face 1.9 mm deep in a 10.2 x 4.6 mm opening |
-| Omi pendant (milled cups round a resin frame) | 58 of 60 | 1.41 mm | a 0.1 mm fin beside the magnet pockets, too thin to mill; 0.36 mm walls in the resin frame, where 0.6 mm is the minimum; draft and supports of the milled cups are not read |
+| multisensor (FDM, snap fit) | 31 of 32 | 1.84 mm | USB-C face 1.3 mm deep in a 9.6 x 3.6 mm opening |
+| TinyWATCH S3 (FDM, screws and a hook) | 53 of 54 | 1.08 mm | USB-C face 1.9 mm deep in a 10.2 x 4.6 mm opening |
+| Omi pendant (milled cups round a resin frame) | 60 of 62 | 1.41 mm | a 0.1 mm fin beside the magnet pockets, too thin to mill; 0.36 mm walls in the resin frame, where 0.6 mm is the minimum; draft and supports of the milled cups are not read |
 | Ubo Pod (milled frame, printed cover) | not scored in full | 1.69 mm | material, lumps and walls of the printed parts pass |
 
 The makers' products hold every component; the puck holds none. Reading them

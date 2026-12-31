@@ -7,6 +7,8 @@ behind it. `interior.grade` runs these on the same columns as its own.
 
 - `pieces`: every part is one body. A part with crumbs beside it fails, and
   the rest of the report reads its largest body.
+- `seams`: each printed part is stopped, within what two printed faces can be
+  out, every way but the one it comes off; screws may do it instead.
 - `material`: plastic spread over the outside it covers, mm. The reference is
   a plain shell of the wall the guides call rigid, or, where the product says
   the `wall` it is drawn with, that wall ribbed as densely as the guides
@@ -137,6 +139,39 @@ def pieces(r) -> dict:
                          "the largest here; the rest of this report is of the largest body",
                          unit="bodies", limit={"max": 1}, at=q[0][1] if q else None, fix="join it or leave it out"))
     return _measure("pieces", "Each part is one piece", rows, ("geometry",))
+
+
+def seams(r) -> dict:
+    """Each printed part located on the others: a lip, a tongue or a groove
+    that reaches past the seam stops it sliding along the seam."""
+    from .interior import AXES, _gaps, _held, _measure, _row, union
+    title = "The halves locate each other"
+    if len(r.parts) < 2:
+        return _measure("seams", title, [_row(r.parts[0].id, None, "info", "one part, no seam")], ())
+    base = max(r.parts, key=lambda b: abs(float(b.mesh.volume)))
+    top = 2 * math.hypot(r.accuracy()[0], r.accuracy()[0])         # two printed faces, each out by the process
+    rows = []
+    for b in r.parts:
+        if b is base:
+            continue
+        slides = {}
+        for n, d in enumerate(AXES):
+            k = n // 2
+            gap = _gaps(r.cols(b.id, k).inner(), union([r.cols(o.id, k) for o in r.parts if o is not b]), 1 if n % 2 else -1)
+            slides[d] = float(gap.min(initial=np.inf))
+        # one way is how it comes off; `assembly` asks what keeps it from going
+        loose = sorted((d for d in AXES if slides[d] > top), key=lambda d: slides[d])
+        off = max(loose, key=lambda d: slides[d], default=None)
+        loose = [d for d in loose if d != off]
+        by = _held(b) or _held(base)
+        said = ", ".join(f"{d} " + (f"{slides[d]:.1f} mm" if math.isfinite(slides[d]) else "free") for d in loose)
+        v = "pass" if not loose else "pass" if by == "screw" else "fail"
+        rows.append(_row(b.id, 5 - len(loose), v, "another printed part stops it every way but the one it comes off" if not loose
+                         else f"no printed part stops it sliding {said}" + ("; its screws do" if by == "screw" else ""),
+                         unit="directions", limit={"min": 5, "within": round(top, 3)},
+                         slides={d: round(x, 3) if math.isfinite(x) else None for d, x in slides.items()},
+                         fix="a lip or a tongue that reaches past the seam into the other part"))
+    return _measure("seams", title, rows, ("process", "geometry"))
 
 
 def lumps(r) -> dict:

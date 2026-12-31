@@ -172,3 +172,16 @@ def test_the_support_row_takes_the_best_way_up_unless_build_says():
     assert said() == "fail"
     p["parts"][0]["shape"] = tm(box((60, 40, 20), (0, 0, 0)) - box((56, 36, 20), (2, 2, 2)))
     assert said() == "pass"
+
+
+@pytest.mark.parametrize("lip, held, verdict", [(True, "snap", "pass"), (False, "snap", "fail"), (False, "screw", "pass")])
+def test_halves_that_only_touch_do_not_locate_each_other(lip, held, verdict):
+    low, high = shell(2) - box((60, 40, 10), (0, 0, 10)), shell(2) - box((60, 40, 10), (0, 0, 0))
+    if lip:
+        high += box((56, 36, 5), (2, 2, 7)) - box((53, 33, 5), (3.5, 3.5, 7)) - (box((60, 40, 3), (0, 0, 7)) - box((55.2, 35.2, 3), (2.4, 2.4, 7)))
+    p = product(low, [BLOCK])
+    p["parts"].append({"id": "lid", "shape": tm(high), "process": "sls", "material": "pa12", "held": held})
+    r = std.seams(_Reading(p, None))["rows"][0]
+    assert r["verdict"] == verdict and r["value"] == (5 if lip else 1)
+    if lip:
+        assert r["slides"]["+x"] == pytest.approx(0.4, abs=1e-3)

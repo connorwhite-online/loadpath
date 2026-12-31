@@ -48,6 +48,8 @@ def tray(play=0.5, offset=0.0, lid=True, held="snap", ribs=True, solid=False):
     if lid:
         top = box((60, 40, 1.5), (0, 0, 20)) + box((29, 20, 20 - b[2] - 1.6 - 3 - play), (b[0] + 1, b[1], b[2] + 4.6 + play))
         top += box((29, 20, 3.5), (b[0] + 1, b[1], b[2] + 1.6 + play))  # a post down to the board, clear of its port
+        # a lip into the tray, 0.4 mm clear of its walls
+        top += box((56.2, 36.2, 1.5), (1.9, 1.9, 18.5)) - box((53.2, 33.2, 1.5), (3.4, 3.4, 18.5))
         if not solid:
             top -= box((25, 16, 30), (b[0] + 3, b[1] + 2, b[2] + 3.6 + play))      # hollow, open at the top
         out["parts"].append({"id": "lid", "shape": tm(top), "process": "sls", "material": "pa12",
