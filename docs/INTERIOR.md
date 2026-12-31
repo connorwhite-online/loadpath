@@ -203,11 +203,11 @@ the same way with the same limits (2026-12-31):
 
 | product | pass | plastic over the outside | what fails |
 |---|---|---|---|
-| sensor puck, `loadpath enclosure` | 25 of 37 | 2.14 mm, of 1.2 mm walls | loose board, battery and motor; no play in three seats; open door; a 13 mm solid lump, 7% of the part; too much plastic |
+| sensor puck, `loadpath enclosure` | 27 of 41 | 2.14 mm, of 1.2 mm walls | loose board, battery and motor; no play in three seats; open door; a 13 mm solid lump, 7% of the part; too much plastic; 42% of its inner wall lumpy |
 | smartwatch back, `loadpath enclosure` before #173 | | 2.39 mm, of 1.2 mm walls | solid slab: 10.7 g for the maker's 3.3 g; hollows would take out 7% |
-| multisensor (FDM, snap fit) | 31 of 32 | 1.84 mm | USB-C face 1.3 mm deep in a 9.6 x 3.6 mm opening |
-| TinyWATCH S3 (FDM, screws and a hook) | 53 of 54 | 1.08 mm | USB-C face 1.9 mm deep in a 10.2 x 4.6 mm opening |
-| Omi pendant (milled cups round a resin frame) | 60 of 62 | 1.41 mm | a 0.1 mm fin beside the magnet pockets, too thin to mill; 0.36 mm walls in the resin frame, where 0.6 mm is the minimum; draft and supports of the milled cups are not read |
+| multisensor (FDM, snap fit) | 36 of 37 | 1.84 mm | USB-C face 1.3 mm deep in a 9.6 x 3.6 mm opening |
+| TinyWATCH S3 (FDM, screws and a hook) | 58 of 59 | 1.08 mm | USB-C face 1.9 mm deep in a 10.2 x 4.6 mm opening |
+| Omi pendant (milled cups round a resin frame) | 65 of 67 | 1.41 mm | a 0.1 mm fin beside the magnet pockets, too thin to mill; 0.36 mm walls in the resin frame, where 0.6 mm is the minimum; draft and supports of the milled cups are not read |
 | Ubo Pod (milled frame, printed cover) | not scored in full | 1.69 mm | material, lumps and walls of the printed parts pass |
 
 The makers' products hold every component; the puck holds none. Reading them
