@@ -378,6 +378,11 @@ def test_a_bars_post_is_sized_across_the_layers():
     (_, slit), v = shells._bar_span(stout, 0.25, 1), hook.vertices
     up, depth = v[:, 2] > 10.5, 18.8 - 0.25 - v[:, 1]
     assert abs(depth[up & (v[:, 0] > slit[1] + 0.3)].max() - 1.95) < 0.1 and abs(depth[up & (v[:, 0] < slit[1] - 0.3)].max() - 1.0) < 0.1
+    # its slit ends round: at a square end the same bar's root took half as much again (38.7 against 26.0 MPa)
+    from loadpath.shapes import MeshShape
+    x, z = slit[1] + stout["under"] * np.array([-0.15, -0.5]), 10.0 + stout["under"] * np.array([0.85, 0.5])
+    corner, open_ = MeshShape(hook).exact_sdf(np.stack([x, np.full(2, 18.05), z], 1)) < 0
+    assert corner and not open_
 
 
 def test_a_shallow_lid_still_shows_its_wall():

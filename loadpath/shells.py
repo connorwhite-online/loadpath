@@ -1880,12 +1880,21 @@ def _bar_meshes(ext, cut, t, c, f, B, side, root, step=0.15, span=None) -> dict 
         feet = np.maximum(slit[0] - al, al - slit[1])
         if B["ends"] == 1:
             feet = al - slit[1] if side > 0 else slit[0] - al
-        thick = np.where(feet > 0, w + B["foot"] - B["width"], w)
+        thick = w + np.clip(feet, 0.0, B["foot"] - B["width"])
     else:
         thick = w
     solid = np.maximum.reduce([np.where(ss > 0, d + (t - 0.3), np.maximum(e, d + t + c)), -(e + thick), up - top, -root - up,
                                between(al, *tab), near])
-    tab_f = np.maximum(solid, -np.maximum(between(al, *slit), between(up, 0.0, B["under"])))
+    # The slit ends round, as far as it is high: at a square end the bar's
+    # root took 38.7 MPa where the bending and twist it is sized for are 24
+    # (a room sensor's, 5 N on 0.2 mm cells), and tetrahedra read the same.
+    round_ = 0.9 * B["under"]
+    ends = [e for e, there in ((slit[0] - al, B["ends"] == 2 or side < 0), (al - slit[1], B["ends"] == 2 or side > 0)) if there]
+    slit_f = np.maximum(between(al, *slit), between(up, 0.0, B["under"]))
+    for e_ in ends:
+        qx, qy = e_ + round_, up - B["under"] + round_
+        slit_f = np.where((qx > 0) & (qy > 0), np.maximum(slit_f, np.hypot(qx, qy) - round_), slit_f)
+    tab_f = np.maximum(solid, -slit_f)
     out = np.clip((up - B["from"]) * B["catch"] / max(B["toothHeight"] - 0.4, 1e-6), 0.0, B["catch"])
     tooth_f = np.maximum.reduce([-(e + out), d + t - 0.3, between(up, B["from"], B["from"] + B["toothHeight"]),
                                  between(al, -0.5 * B["tooth"], 0.5 * B["tooth"]), near])
