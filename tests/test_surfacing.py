@@ -1415,6 +1415,43 @@ def test_triangle_normal_differences_match_successive_u_then_v_differences():
         np.testing.assert_array_equal(xyz, components)
 
 
+def test_triangle_normal_products_match_numpy_for_mixed_degrees():
+    from loadpath import classa, panelerror
+
+    # One small span box and one full grid. The linear axis has no
+    # second or third partials. Exercise both U and V as that axis.
+    uv = np.array([[.15, .4], [.16, .39], [.17, .41], [0., 0.], [1., 0.], [0., 1.]])
+    faces = np.arange(6).reshape(2, 3)
+    rng = np.random.default_rng(71)
+    for p, q in [(1, 3), (5, 1), (4, 5)]:
+        surface = S.Surface(rng.normal(size=(p+1, q+1, 3)), p, q)
+        surface = surface.insert_knots(u=[.12, .69] if p > 1 else [], v=[.32] if q > 1 else [])
+        ev = classa._BSplineFace.from_surface(surface)
+        for finer in (False, True):
+            with np.errstate(under="raise"):
+                reference = panelerror._normal_second_bounds(ev, uv, faces, finer=finer)
+            for n in (1, 2):
+                bounds = panelerror._normal_second_bounds(ev, uv, faces[:n], finer=finer)
+                np.testing.assert_array_equal(bounds, reference[:n])
+
+
+def test_triangle_normal_products_replay_overflow_before_component_minimum():
+    from loadpath import classa, panelerror
+
+    # z = h(u³ + v). The norm product for Suuu × Sv overflows, but
+    # the large parallel Z components drop out of the component bound.
+    u, v = np.meshgrid(np.linspace(0, 1, 4), [0., 1.], indexing="ij")
+    net = np.stack((u, v, 7e153*((u == 1) + v)), axis=-1)
+    ev = classa._BSplineFace.from_surface(S.Surface(net, 3, 1))
+    uv = np.array([[0., 0.], [1., 0.], [0., 1.]])
+    faces = np.array([[0, 1, 2]])
+    with np.errstate(over="raise"), np.testing.assert_raises(FloatingPointError):
+        panelerror._normal_second_bounds(ev, uv, faces, finer=True)
+    with np.errstate(over="ignore"):
+        bounds = panelerror._normal_second_bounds(ev, uv, faces, finer=True)
+    assert np.isfinite(bounds).all()
+
+
 def test_triangle_normal_area_keeps_orthogonal_terms_on_a_height_patch():
     from loadpath import classa, panelerror
 

@@ -76,6 +76,8 @@ Selective quarter-span normal bounds were checked on a trimmed quintic,
 a cubic with tightly spaced knots and the disjoint Carrera STEP faces.
 Matching subdivision depth to the peak workload was checked against
 analytic quintic slopes, a translated cubic and OpenCascade normals.
+Cell-wise product bounds were compared with NumPy on unequal spans,
+low-degree patches and the reopened disjoint Carrera panels.
 """
 import numpy as np
 from numba import config, njit
@@ -703,6 +705,58 @@ def _split_derivatives(d, levels):
     return d
 
 
+@register_jitable
+def _cross_bound(a, b, c):
+    # Bound the norm and, during refinement, each absolute component.
+    if c == 0:
+        return a[0]*b[0]
+    j, k = c%3 + 1, (c+1)%3 + 1
+    return a[j]*b[k] + a[k]*b[j]
+
+
+@register_jitable
+def _normal_product_rule(d, c):
+    """Bound Nuu, Nuv, Nvv for N = Su × Sv. The Suv × Suv term vanishes."""
+    su, sv = d[1, 0], d[0, 1]
+    uu, uv, vv = d[2, 0], d[1, 1], d[0, 2]
+    uuv, uvv = d[2, 1], d[1, 2]
+    a = _cross_bound(d[3, 0], sv, c) + 2*_cross_bound(uu, uv, c) + _cross_bound(su, uuv, c)
+    b = _cross_bound(uuv, sv, c) + _cross_bound(uu, vv, c) + _cross_bound(su, uvv, c)
+    h = _cross_bound(uvv, sv, c) + 2*_cross_bound(uv, vv, c) + _cross_bound(su, d[0, 3], c)
+    return a, b, h
+
+
+@njit(cache=True, error_model="numpy")
+def _normal_products(peaks, p, q, du, dv, sparse):
+    """Scale all nine differences and combine them one Bezier cell at a time."""
+    channels, _, _, count = peaks.shape
+    sums = np.empty((channels, 3, count))
+    d = np.zeros((4, 4, channels))
+    for i in range(count):
+        # Sparse widths have already been gathered by span pair.
+        u = du[i if sparse else i//len(dv)]
+        v = dv[i if sparse else i%len(dv)]
+        for a in range(min(p, 3)+1):
+            for b in range(min(q, 3-a)+1):
+                if a == b == 0:
+                    continue
+                for c in range(channels):
+                    x = peaks[c, a, b, i]
+                    if c == 0:
+                        x = np.sqrt(x)
+                    # Preserve the order of the NumPy scaling operations.
+                    for j in range(a):
+                        x *= (p-j)/u
+                    for j in range(b):
+                        x *= (q-j)/v
+                    if not np.isfinite(x):
+                        return None
+                    d[a, b, c] = x
+        for c in range(channels):
+            sums[c, 0, i], sums[c, 1, i], sums[c, 2, i] = _normal_product_rule(d, c)
+    return sums
+
+
 def _normal_second_bounds(ev, uv, triangles, *, finer=False, extra=0):
     """Bound second derivatives of the unnormalized normal Su × Sv."""
     for basis in (ev._Bu, ev._Bv):
@@ -751,61 +805,45 @@ def _normal_second_bounds(ev, uv, triangles, *, finer=False, extra=0):
         cells = cells[:, i, j]
         du, dv = du[i, 0], dv[0, j]
 
-    peaks = None
+    sums = None
+    channels = 4 if finer else 1
     if not extra and not config.DISABLE_JIT and cells.dtype == np.float64 and np.geterr()["under"] == "ignore":
         # Keep a singleton V axis for the sparse list of span pairs.
         grid = cells if indices is None else cells[:, :, None]
         # Only pay for component bounds during refinement.
-        peaks = np.zeros((4 if finer else 1, 4, 4, *grid.shape[1:3]))
+        peaks = np.zeros((channels, 4, 4, *grid.shape[1:3]))
         _normal_differences(grid, peaks[0], peaks[1:] if finer else None)
-        peaks = peaks.reshape(*peaks.shape[:3], *cells.shape[1:-2])
-        if not np.isfinite(peaks).all():
-            peaks = None  # Replay exceptional arithmetic under NumPy's error policy.
+        sums = _normal_products(peaks.reshape(channels, 4, 4, -1), ev.p, ev.q,
+                                du.ravel(), dv.ravel(), indices is not None)
+        if sums is not None and np.isfinite(sums).all():
+            sums = sums.reshape(channels, 3, *cells.shape[1:-2])
+        else:
+            sums = None  # Replay exceptional arithmetic under NumPy's error policy.
 
     def magnitude(i, j):
         if i > ev.p or j > ev.q:
-            return np.zeros((4, *np.broadcast_shapes(du.shape, dv.shape))) if finer else 0.
-        if peaks is None:
-            d = np.diff(np.diff(cells, i, axis=-2), j, axis=-1)
-            if extra:
-                d = _split_derivatives(d, extra)
-            norm = np.linalg.norm(d, axis=0).max(axis=(-2, -1))
-            peak = np.stack((norm, *np.abs(d).max(axis=(-2, -1)))) if finer else norm
-        else:
-            peak = peaks[:, i, j]
-            np.sqrt(peak[0], out=peak[0])
-            if not finer:
-                peak = peak[0]
+            return np.zeros((channels, *np.broadcast_shapes(du.shape, dv.shape)))
+        d = np.diff(np.diff(cells, i, axis=-2), j, axis=-1)
+        if extra:
+            d = _split_derivatives(d, extra)
+        norm = np.linalg.norm(d, axis=0).max(axis=(-2, -1))
+        peak = np.stack((norm, *np.abs(d).max(axis=(-2, -1)))) if finer else norm[None]
         for k in range(i):
             peak *= (ev.p-k)/du
         for k in range(j):
             peak *= (ev.q-k)/dv
         return peak
 
-    def cross(a, b):
-        # A derivative is in the convex hull of its Bezier controls.
-        # Bound both the length and each component of a cross product.
-        if not finer:
-            return a*b
-        n, x, y, z = a
-        m, r, s, t = b
-        return np.stack((n*m, y*t+z*s, z*r+x*t, x*s+y*r))
-
-    def length(bounds):
-        # On a height patch parallel higher derivatives cross to zero.
-        # On a rotated patch the original product of norms may be tighter.
-        if not finer:
-            return bounds
-        n, x, y, z = bounds
-        return np.minimum(n, np.hypot(np.hypot(x, y), z))
-
-    su, sv = magnitude(1, 0), magnitude(0, 1)
-    uu, mixed, vv = magnitude(2, 0), magnitude(1, 1), magnitude(0, 2)
-    uuv, uvv = magnitude(2, 1), magnitude(1, 2)
-    # Product rule. In Nuv the Suv × Suv term vanishes.
-    a = length(cross(magnitude(3, 0), sv) + 2*cross(uu, mixed) + cross(su, uuv))
-    b = length(cross(uuv, sv) + cross(uu, vv) + cross(su, uvv))
-    c = length(cross(uvv, sv) + 2*cross(mixed, vv) + cross(su, magnitude(0, 3)))
+    if sums is None:
+        derivatives = {(i, j): magnitude(i, j) for i in range(4) for j in range(4-i) if i+j}
+        sums = np.array([_normal_product_rule(derivatives, c) for c in range(channels)])
+    # Keep NumPy's hypot rounding. On a height patch parallel higher
+    # derivatives cross to zero. On a rotated patch the norms may win.
+    norm = sums[0]
+    if finer:
+        x, y, z = sums[1:]
+        norm = np.minimum(norm, np.hypot(np.hypot(x, y), z))
+    a, b, c = norm
     # 2 |du dv| <= du² + dv² gives a diagonal quadratic bound Q.
     bounds = np.stack((a+b, c+b), axis=-1)
     if indices is not None:
