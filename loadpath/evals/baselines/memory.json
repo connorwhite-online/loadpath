@@ -86,7 +86,14 @@
    "allowedGB": 5.39,
    "stopped": "it held 15.4 GB and the box had 0.5 GB left",
    "oneAtATime": true,
-   "commit": "5bb53e3c"
+   "commit": "5bb53e3c",
+   "fits": [
+    {
+     "set": "expect.brief.resolution.pitch=1.5",
+     "peakGB": 13.01,
+     "pass": false
+    }
+   ]
   },
   "enclosure-tool-grip": {
    "peakGB": 3.34,
