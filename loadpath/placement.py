@@ -641,8 +641,11 @@ def place(exterior, components: list, *, skin: float = 1.0, openings=None, fixed
                 on, short_, free_ = seen[mg]
                 # more part than room left: nowhere
                 ks = np.argwhere(on.of(A) < 0.5) if np.count_nonzero(A) <= free_ else np.zeros((0, 3), int)
-                fits[where, mg, as_] = (ks, np.maximum(short_.of(A)[tuple(ks.T)], 0.0) if slack and len(ks) else 0.0)
-            ks, short = fits[where, mg, as_]
+                # (to a millionth: the transforms' own rounding is not to say which of two like positions comes first)
+                fits[where, mg, as_] = [ks, np.round(np.maximum(short_.of(A)[tuple(ks.T)], 0.0), 6)
+                                        if slack and len(ks) else 0.0, None, None]
+            fit = fits[where, mg, as_]
+            ks, short = fit[:2]
             if len(ks) == 0:
                 continue
             # pivot position for offset k: cell j=0 of A on cavity cell k
@@ -650,7 +653,9 @@ def place(exterior, components: list, *, skin: float = 1.0, openings=None, fixed
             com = T + R @ g.com
             cost = w_center * np.linalg.norm(com - cav_centre, axis=1) + short
             if all_runs is not None:
-                cost = cost + costs.grid(g, V, T, G.lo, G.h, wall_runs, all_runs, held, not seated)
+                if fit[2] is None or not np.allclose(V, fit[2], rtol=0, atol=1e-9):
+                    fit[2:] = V, costs.grid(g, V, T, G.lo, G.h, wall_runs, all_runs, held, not seated)
+                cost = cost + fit[3]
                 before = placed["__moment__"]
                 cost = cost + costs.spin(before + costs.mass[g.id] * (com - costs.centre)) - costs.spin(before)
             for m, c in g.rules:
@@ -1298,12 +1303,13 @@ def _body(mesh):
             d = np.asarray(MeshShape.sdf(self, p))
             dist, origin, pitch = self._grid
             lo, hi = origin + 0.5 * pitch, origin + (np.asarray(dist.shape) - 0.5) * pitch
-            q = np.clip(p, lo + 1e-6, hi - 1e-6)
-            w = np.linalg.norm(p - q, axis=1)
-            i = np.flatnonzero((w > 0) & (w < 1.0))
-            if len(i):
+            i = np.flatnonzero(((p < lo + 1e-6) | (p > hi - 1e-6)).any(axis=1))
+            q = np.clip(p[i], lo + 1e-6, hi - 1e-6)
+            w = np.linalg.norm(p[i] - q, axis=1)
+            k = np.flatnonzero((w > 0) & (w < 1.0))
+            if len(k):
                 d = d.copy()
-                d[i] = np.maximum(d[i], np.asarray(MeshShape.sdf(self, q[i])) - w[i] - 1e-6)
+                d[i[k]] = np.maximum(d[i[k]], np.asarray(MeshShape.sdf(self, q[k])) - w[k] - 1e-6)
             return d
     return _Body(mesh)
 

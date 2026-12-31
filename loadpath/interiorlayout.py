@@ -72,7 +72,7 @@ def _runs(blocked: np.ndarray, h: float) -> list:
         for i in range(n - 1, -1, -1):
             run = np.where(B[i], 0.0, run + 1.0).astype(np.float32)
             hi[i] = run
-        out.append([np.moveaxis(lo, 0, a) * h - 0.5 * h, np.moveaxis(hi, 0, a) * h - 0.5 * h])
+        out.append([np.ascontiguousarray(np.moveaxis(v, 0, a) * h - 0.5 * h) for v in (lo, hi)])
     return out
 
 
@@ -135,16 +135,23 @@ class Costs:
         held: axes something else already sets."""
         n = np.asarray(wall_runs[0][0].shape)
         gaps_w, gaps_a = np.zeros((len(T), 3, 2)), np.zeros((len(T), 3, 2))
+        step, cells = (n[1] * n[2], n[2], 1), {}
+
+        def cell(b, v):
+            """Along axis b, how far into the grid's cells the point v mm off each of T lies. The points of the
+            part's six faces share five of each axis between them."""
+            if (b, v) not in cells:
+                cells[b, v] = np.clip(np.floor((T[:, b] + v - lo0[b]) / h).astype(np.intp), 0, n[b] - 1) * step[b]
+            return cells[b, v]
         for a in range(3):
             if a in held and not carry:
                 continue
             for s in (0, 1):
                 w, r = [], []
                 for q in _face_points(V, a, s):
-                    ix = np.clip(np.floor((T + q - lo0) / h).astype(int), 0, n - 1)
-                    ix = (ix[:, 0], ix[:, 1], ix[:, 2])
-                    w.append(wall_runs[a][s][ix])
-                    r.append(all_runs[a][s][ix])
+                    ix = cell(0, q[0]) + cell(1, q[1]) + cell(2, q[2])
+                    w.append(wall_runs[a][s].reshape(-1)[ix])
+                    r.append(all_runs[a][s].reshape(-1)[ix])
                 gaps_w[:, a, s] = np.mean(w, axis=0)
                 gaps_a[:, a, s] = np.min(r, axis=0)
         return self.of_gaps(g, gaps_w, gaps_a, held, carry)
