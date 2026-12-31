@@ -182,8 +182,11 @@ Every joint sits inside the skin.
   coupons) replaces it. The hooks
   hang from whichever half has straight wall for them. Where the wall
   curves in below the cut, the hook steps in and its ledge and root reach
-  out to the wall. The other half keeps clear the room the beam bends
-  into, the barb's path and its landing. `split.json` gives each snap's
+  out to the wall. Over its root the hook has a foot as wide as itself,
+  sloping into the wall at 45 degrees (lower where a part is in the way).
+  The other half keeps clear the room the beam bends into, the barb's path
+  and its landing: a pocket cut as drawn, with square corners, wider by
+  0.5 mm over the lip's depth and closing at 45 degrees below it. `split.json` gives each snap's
   strain, the push it takes to close, and what holds it: a square return
   holds until something breaks, and `returnAngle` below 90 degrees lets
   it part at `pull`.

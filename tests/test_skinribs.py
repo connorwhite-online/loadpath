@@ -220,6 +220,28 @@ def test_a_half_is_open_at_the_parting_face_and_keeps_its_lip():
     assert phi.sum() * it.model.dv == pytest.approx(mesh.volume, rel=0.05)
 
 
+def test_a_pocket_in_a_thickened_wall_is_cut_as_drawn():
+    # behind the study's 1.2 mm skin, in a wall sized to 2.4: read off the cells, a puck's six snap pockets came out torn
+    raw = _tray()
+    lo, hi = np.array([-28.77, -5.0, 4.0]), np.array([-20.0, 5.0, 9.0])
+    raw["keepOut"].append({"id": "snap-room", "bore": False, "shape": {"type": "box", "min": lo.tolist(), "max": hi.tolist()}})
+    it = Interior(study_from_dict(raw), 1.2, 1.2, cell=2.4)
+    # a rib that the pocket would take 0.9 mm of the width of leaves no fin beside it
+    plane = (1, 5.3)
+    it.prepare([plane])
+    mesh, _ = solid(it, Ribs(2.4, 1.2, [plane], [6.0]), pitch=0.36)
+    assert mesh.is_watertight
+    y, z = (q.ravel() for q in np.meshgrid([lo[1], hi[1]], [4.5, 6.5, 8.5]))
+    wall = np.full(len(y), -28.0)
+    off = 0.05 * np.sign(y)
+    assert mesh.contains(np.c_[wall, y + off, z]).all() and not mesh.contains(np.c_[wall, y - off, z]).any()
+    y = np.linspace(-4.5, 4.5, 7)
+    for edge, side in ((lo[2], -1), (hi[2], 1)):
+        assert mesh.contains(np.c_[np.full(7, -28.0), y, np.full(7, edge + 0.05 * side)]).all()
+        assert not mesh.contains(np.c_[np.full(7, -28.0), y, np.full(7, edge - 0.05 * side)]).any()
+    assert not mesh.contains([[-24.0, 5.6, 6.5], [-24.0, 5.3, 6.5]]).any()
+
+
 def test_where_no_plain_shell_holds_the_strongest_is_read_in_the_solid():
     it = Interior(study_from_dict(_tray(1e4)), 1.2, 1.2, cell=2.4)
     r = baseline(it, pitches=(18.0,), walls=(1.0, 2.0), steps=1)

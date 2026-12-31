@@ -1130,7 +1130,7 @@ def _snap_geometry(S: dict, wall: dict | None = None):
          # two pieces in a mesh boolean
          "beam": ((y + c + sh, y + c + t + sh), (-b / 2, b / 2), (-0.5 * root, L + 0.3)),
          "barb": ((c + sh, y + c + t + sh), (-b / 2, b / 2), (L, L + hb)),
-         "ledge": ((w.get("ledge", 0.0) - an, y + sh), (-b / 2 - 1.0, b / 2 + 1.0),
+         "ledge": ((w.get("ledge", 0.0) - an, y + sh), (-b / 2 - c, b / 2 + c),
                    (L - hl - S["play"], L - S["play"])),
          # the other half keeps clear: above the ledge, beside it (where the
          # barb passes, bent in), and the barb's landing under it
@@ -1256,7 +1256,35 @@ def _wall_profile(ext, f, t, S_levels, reach=4.0, step=0.05):
     return np.where(inside.any(axis=1), U[first], np.inf)
 
 
-def _snap_shapes(f: _Frame, S: dict, wall: dict | None = None) -> dict:
+def _foot(f: _Frame, root, ext, t, clear) -> list:
+    """A foot as wide as the hook over its root, sloping at 45 degrees from
+    the beam's inner face to the middle of the skin, which it follows where
+    the wall curves in: the root's flat top alone left the arm's join to
+    whatever ribs grew beside it (a puck's six arms ended in splinters).
+    Lower where a part is in its way (`clear`: points -> bool)."""
+    (_u0, u1), ws, (s0, _s1) = root
+    up = np.arange(0.0, 12.0, 0.2)
+    mids = [_wall_profile(ext, _Frame(f.p(0.0, w, 0.0), f.u, f.w, f.n), 0.5 * t, s0 - up) for w in ws]
+    for most in np.arange(u1 + t, 0.4, -0.4):
+        pts = []
+        for w, mid in zip(ws, mids):
+            on = (up <= most) & (mid <= u1 - up)             # under the slope, on the skin
+            if not on[0]:
+                return []
+            k = int(np.argmin(on)) if not on.all() else len(up)
+            pts += [f.p(np.append(mid[:k], [mid[0], u1, u1, max(u1 - up[k - 1], mid[k - 1])]), w,
+                        np.append(s0 - up[:k], [s0 + 0.1, s0 + 0.1, s0, s0 - up[k - 1]]))]    # (0.1 mm into the root: touching stays two)
+        pts = np.vstack(pts)
+        if clear is None or clear(pts):
+            return [{"type": "hull", "points": [_r(q, 4) for q in pts]}]
+    return []
+
+
+def _snap_shapes(f: _Frame, S: dict, wall: dict | None = None, ext=None, t: float = 0.0, clear=None) -> dict:
+    """The hook, the ledge and the room of one snap as study shapes. Over
+    its root the hook has a foot (`_foot`). The room is wider by the 0.5 mm
+    the lip already stands off as deep as the lip's root goes, and narrows
+    at 45 degrees below it: the hook's way in."""
     g = _snap_geometry(S, wall)
     A, N = g["lead"]
     nw = N[0] * f.u - N[1] * f.n           # (U, S) -> world (S runs along -n)
@@ -1267,8 +1295,14 @@ def _snap_shapes(f: _Frame, S: dict, wall: dict | None = None) -> dict:
     _ = tw
     barb = {"type": "intersect", "shapes": [f.box(*g["barb"]), cut]}
     hook = {"type": "union", "shapes": [f.box(*g["root"]), f.box(*g["beam"]), barb]}
-    rooms = {"type": "union", "shapes": [f.box(*g["roomAbove"]), f.box(*g["roomBeside"]),
-                                         f.box(*g["roomBelow"])]}
+    if ext is not None:
+        hook["shapes"] += _foot(f, g["root"], ext, t, clear)
+    (a0, a1), (b0, b1), (_top, low) = g["roomAbove"]
+    m, d = 0.5, S["mouth"]
+    mouth = np.vstack([f.p(np.array([a0, a1, a1, a0]), np.array([b0 - m, b0 - m, b1 + m, b1 + m]), q) for q in (-0.2, d)]
+                      + [f.p(np.array([a0, a1, a1, a0]), np.array([b0, b0, b1, b1]), d + m)])
+    rooms = {"type": "union", "shapes": [f.box((a0, a1), (b0, b1), (-0.2, low)), f.box(*g["roomBeside"]),
+                                         f.box(*g["roomBelow"]), {"type": "hull", "points": [_r(q, 4) for q in mouth]}]}
     return {"hook": hook, "ledge": f.box(*g["ledge"]), "room": rooms, "geom": g}
 
 
@@ -2161,7 +2195,8 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
             L = float(sv.get("length", max(L_req, 4.0)))
             S = {"target": c_target, "least": max(catch["rss"], 0.0), "thickness": tb, "width": b, "undercut": y, "clearance": c_fit, "length": L, "leadAngle": lead,
                  "ledge": float(sv.get("ledge", max(1.5, min_member))), "root": float(sv.get("root", 2.0)),
-                 "anchor": max(0.3, min(1.0, t - 0.3)), "play": 0.05, "room": float(sv.get("room", 0.5))}
+                 "anchor": max(0.3, min(1.0, t - 0.3)), "play": 0.05, "room": float(sv.get("room", 0.5)),
+                 "mouth": float((split.get("lip") or {}).get("root", 1.5)) if split.get("lip", {}) not in (False, None) else 0.0}
             g0 = _snap_geometry(S)
 
             def feasible(fr, max_shift):
@@ -2310,7 +2345,8 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
                 calc = {**calc, **{k: None if calc[k] is None else calc[k] * allow["pushFactor"]
                                    for k in ("push", "pull")}}
             for j, i in enumerate(pick):
-                sh = _snap_shapes(snap_frames[i], S, snap_walls[i])
+                sh = _snap_shapes(snap_frames[i], S, snap_walls[i],
+                                  ext, t, lambda q: _comp_clear(comps, q, margin))
                 snaps.append({"id": f"snap-{j + 1}", "site": int(i), "at": _r(frames[i].o, 3), "hookOn": best_side,
                               "inward": _r(frames[i].u, 4), "shapes": sh, "n": snap_frames[i].n,
                               "shift": round(snap_walls[i]["shift"], 3)})

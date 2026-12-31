@@ -272,9 +272,11 @@ class Interior:
         # between two rooms closer than a rib is wide there is no rib, only a sliver no process makes: what a rib's
         # width does not fit into is left empty (an opening by half of it, given a sub-cell's play)
         fits = keep >= self.clearance + 0.5 * self.width
+        self.tight = np.full(shape, 9.0)
         if fits.any() and not fits.all():
             tight = distance_transform_edt(~fits, sampling=self.w) - 0.5 * self.width - self.w
-            keep = np.where(keep > 0, np.minimum(keep, np.maximum(self.clearance - tight, 0.0)), keep)
+            self.tight = np.where(keep > 0, np.minimum(9.0, np.maximum(self.clearance - tight, 0.0)), 0.0)
+            keep = np.where(keep > 0, np.minimum(keep, self.tight), keep)
         self.keep, self.taken, self.bore = keep, taken, bore
         self.drawn = min(float(raw.get("thickness") or wall), self.wall0)
         self.spare = np.minimum(np.minimum(bore, np.maximum(keep, self.drawn - self.depth)), self.region)
@@ -1038,6 +1040,16 @@ def size(it: Interior, wall: float | None = None, wall_max: float | None = None,
             "worst": float(max(np.max(np.array(r["stress"]) * factor), np.max(r["gap"]) / gap_share)), "history": hist, "basis": basis, "x": x}
 
 
+def _near(shape, P, reach: float):
+    """`shape`'s distance at P, read only within `reach` of its box; at least `reach` elsewhere."""
+    lo, hi = (np.asarray(q, float) for q in shape.bounds())
+    q = np.nonzero(np.all((P > lo - reach) & (P < hi + reach), 1))[0]
+    out = np.full(len(P), float(reach))
+    if len(q):
+        out[q] = np.minimum(reach, shape.sdf(P[q]))
+    return out
+
+
 def solid(it: Interior, ribs: Ribs, pitch: float = 0.3, fillet: float | None = None):
     """The part (trimesh): the exterior itself, less its openings, less the room inside.
 
@@ -1049,7 +1061,7 @@ def solid(it: Interior, ribs: Ribs, pitch: float = 0.3, fillet: float | None = N
     import trimesh
 
     from .narrowband import narrowband_mc
-    from .shapes import closed_in_file, manifold_from_trimesh, trimesh_from_manifold
+    from .shapes import MeshShape, Sweep, closed_in_file, manifold_from_trimesh, trimesh_from_manifold
     from .sharp import exact_manifold
 
     st, wall, b = it.study, ribs.wall, ribs.width
@@ -1106,6 +1118,18 @@ def solid(it: Interior, ribs: Ribs, pitch: float = 0.3, fillet: float | None = N
         return lambda P: at(P[:, o])
     leaves = {(a, c): leaf(a, c, z, cs, held) for a, c, z, cs, held in active}
 
+    # what stands in a room's way ends on the room as drawn, not on the cells the model reads it by: a rib met a lip's
+    # room in a ragged edge, and a snap's pocket came out torn in a wall sized thicker than the study's skin. A pocket
+    # that lies behind that skin keeps its corners too: it is cut as a solid, below
+    def behind(k):
+        return not k.bore and not isinstance(k.shape, (MeshShape, Sweep)) and bool(
+            (-np.asarray(ext.sdf(np.asarray(trimesh_from_manifold(exact_manifold(k.shape)).vertices))) > it.drawn - 0.02).all())
+    exact = [k for k in st.keep_out if behind(k)]
+    rooms = [k.shape for k in st.keep_out if k not in exact]
+
+    def nearest(shapes, P, reach):
+        return np.minimum.reduce([np.full(len(P), reach)] + [_near(sh, P, reach) for sh in shapes])
+
     def field(P):
         """> 0 in the room, < 0 in the part."""
         D = -np.asarray(ext.sdf(P))
@@ -1126,8 +1150,14 @@ def solid(it: Interior, ribs: Ribs, pitch: float = 0.3, fillet: float | None = N
             side = np.abs(P[near, a] - c) - 0.5 * it.breadth(P[near])
             top = tops(P[near], f[near], a, c, z, cs, held, reach[near], carry[near])
             top = np.maximum(top, leaves[a, c](P[near]))
+            if exact:
+                # a rib that such a room takes part of the width of ends there: what it left was a fin beside the pocket
+                on = P[near].copy()
+                on[:, a] = c
+                top = np.maximum(top, 0.5 * b - nearest([k.shape for k in exact], on, 0.5 * b + 2 * r + 0.5))
             g[near] = np.minimum(g[near], -_blend(-side, -top, 0.35 * b))
-        g = np.maximum(g, np.maximum(it.clearance - lattice(np.minimum(it.keep, 9.0), P),
+        room = nearest(rooms, P, it.clearance + 2 * r + 0.5)
+        g = np.maximum(g, np.maximum(it.clearance - np.minimum(room, lattice(it.tight, P)),
                                      -lattice(np.minimum(it.cut, 9.0), P)))
         m = np.full(len(P), 1e3)
         for sh in mounts:
@@ -1139,7 +1169,7 @@ def solid(it: Interior, ribs: Ribs, pitch: float = 0.3, fillet: float | None = N
         # a rounding apart and leave films between them that an STL cannot hold
         out = _blend(_blend(f, g, 2 * r), m + 0.01, 2 * r)
         # the parts' rooms and ways in clear what is designed, behind the study's own skin
-        out = np.maximum(out, np.minimum(-lattice(np.minimum(it.keep, 9.0), P), D - it.drawn))
+        out = np.maximum(out, np.minimum(-room, D - it.drawn))
         return np.maximum(-out, 0.4 * wall - D)              # the room: outside the part, inside the skin
 
     def reached(P0, dims, step):
@@ -1181,7 +1211,7 @@ def solid(it: Interior, ribs: Ribs, pitch: float = 0.3, fillet: float | None = N
     def joined(shapes):
         return m3d.Manifold.batch_boolean([exact_manifold(q) for q in shapes], m3d.OpType.Add) if shapes else m3d.Manifold()
     half = exact_manifold(it.half)
-    part = half - meshed(field) - joined(it.skin_only)
+    part = half - meshed(field) - joined(it.skin_only) - joined([k.shape for k in exact])
     # what is drawn goes in as drawn, less what cuts it: flats and edges the field rounds to its own grid, and the
     # lip or press rib that stands out past the parting face
     if mounts:
