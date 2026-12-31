@@ -225,6 +225,23 @@ def test_a_lines_own_file(tmp_path):
     assert any(m["what"] == "file" and "speaker.step" in m["ask"] for m in r["missing"]) and speaker.solid is None
 
 
+def test_a_gasket_for_the_speaker_is_no_speaker():
+    from loadpath import partlib
+    gasket, speaker = read_bom("TPU gasket for the speaker\nspeaker\n")
+    assert partlib.find(gasket) is None and partlib.find(speaker).missing
+
+
+def test_a_lines_own_step_file(tmp_path):
+    pytest.importorskip("OCP")
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
+    from OCP.STEPControl import STEPControl_AsIs, STEPControl_Writer
+    w = STEPControl_Writer()
+    w.Transfer(BRepPrimAPI_MakeBox(30.0, 20.0, 4.0).Shape(), STEPControl_AsIs)
+    w.Write(str(tmp_path / "board.step"))
+    (board,) = resolve(read_bom("Item,Qty,File\nMain board,1,board.step\n"), base_dir=tmp_path, providers=[])["parts"]
+    assert board.solid.extents == pytest.approx([30, 20, 4])
+
+
 if __name__ == "__main__":
     for name in LISTS:
         s = score(name)

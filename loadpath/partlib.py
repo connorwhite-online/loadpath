@@ -61,6 +61,10 @@ _SIZE3 = re.compile(r"(?<![\d.])(\d+(?:\.\d+)?)\s*(?:MM)?\s*[X×*]\s*(\d+(?:\.\d
 _SIZE2 = re.compile(r"(?<![\d.X×*])[ØD]?\s*(\d+(?:\.\d+)?)\s*(?:MM)?\s*[X×*]\s*(\d+(?:\.\d+)?)(?![\d.])(?!\s*(?:MM)?\s*[X×*]\s*\d)", re.I)
 
 
+# what the list's reader found the line's own noun to be (bom.Line.kind), where that is nothing kept here: a "gasket for the speaker" is no speaker
+NOT_HERE = frozenset({"filter", "foot", "mechanism", "optic", "tag", "pogo", "antenna", "adapter", "knob", "jack", "camera"})
+
+
 # ------------------------------------------------------------------ the data
 @lru_cache(maxsize=1)
 def _data() -> dict:
@@ -633,7 +637,7 @@ def find(line) -> Part | None:
 
     `line` has name, text, mpn, maker, refs, size, mass, file (bom.Line). A part that is only half named comes back with `missing`
     and the question, and nothing to place unless its shape is known anyway (a USB-C socket's mouth is the standard's)."""
-    if getattr(line, "file", None):
+    if getattr(line, "file", None) or getattr(line, "kind", None) in NOT_HERE:
         return None
     text = _text(line)
     for look in (_named, _usb, _switch, _motor, _magnet, _cell, _unnamed):

@@ -1166,8 +1166,12 @@ def _own(line, base_dir):
         elif not re.search(r"\.(stl|obj|ply|off|3mf|step|stp)$", path, re.I):
             part.missing.append({"what": "file", "why": f"{line.file} is not a file of a solid", "ask": f"an STL or STEP of {line.name!r}?"})
         else:
-            from .exterior import load_mesh
-            part.solid = load_mesh(path)
+            if path.lower().endswith((".step", ".stp")):
+                from .cadimport import load_part
+                part.solid = load_part(path, 0.05).mesh
+            else:
+                from .exterior import load_mesh
+                part.solid = load_mesh(path)
             part.figures["size"] = Figure([round(float(v), 3) for v in part.solid.extents], "cad", os.path.basename(path))
     if part.solid is None and line.size:
         if line.round:
