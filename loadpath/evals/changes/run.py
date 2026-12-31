@@ -2,11 +2,12 @@
 
     python -m loadpath.evals.changes.run --list
     python -m loadpath.evals.changes.run PART [PART ...] [--changes move-hole,stretch-10] [--arms cad-edit,loadpath]
-                                         [--full] [--out DIR] [--timeout MIN] [--redo ARM]
+                                         [--repeat N] [--full] [--out DIR] [--timeout MIN] [--redo ARM]
     python -m loadpath.evals.changes.run PART --arms cad-agent --prep      # folders + PROMPT.md, to drive by hand
     python -m loadpath.evals.changes.run PART --arms cad-agent --score     # judge what was left in them
 
-Parts are the loaded cases of evals/truth/manifest.json. Arms (each makes a baseline part, then one part per change):
+Parts are the loaded cases of evals/truth/manifest.json and those of cases.py; the ones held out there need --held-out.
+--repeat N does every loadpath run N times, its baseline too, and the table shows the spread. Arms (each makes a baseline part, then one part per change):
 
     cad-edit        plain CAD with no engineering: the designer's part with the same edit made to it (hole moved,
                     length stretched), nothing resized. The floor: what a change costs if nobody re-checks strength.
@@ -16,7 +17,8 @@ Parts are the loaded cases of evals/truth/manifest.json. Arms (each makes a base
                     (the prompt on stdin); needs a signed-in agent
 
 An arm only leaves a part.stl. A separate process, which never sees which arm made it, re-reads that file under the
-changed study (briefs.score) and says pass or fail; an arm's own claim is recorded beside it (`claims`), never used.
+changed study (briefs.score) and says pass or fail against the whole safety factor asked for. A part whose only fault
+is a safety factor between NEAR and all of it fails too, counted apart as a near miss; an arm's own claim is recorded beside it (`claims`), never used.
 Minutes and peak memory are the arm's, not the validator's. Finished rows are kept in DIR and not run again.
 """
 from __future__ import annotations
@@ -33,7 +35,9 @@ import threading
 import time
 
 from . import edits, prompts
+from .cases import CASES, HELD_OUT
 
+NEAR = 0.9            # a near miss reaches this share of the safety factor: briefs.SF_SLACK, where the other evals pass a part
 ARMS = ("cad-edit", "loadpath", "loadpath-cold", "cad-agent", "loadpath-agent")
 AGENTS = ("cad-agent", "loadpath-agent")
 AGENT_CMD = "claude -p --output-format json --max-turns 150 --allowedTools Bash Read Write Edit Glob Grep mcp__loadpath"
@@ -97,7 +101,7 @@ def _kill(p):
 # ---------------------------------------------------------------------------------------------------- validating
 def judge(study_path, stl):
     """Pass or fail of one delivered part under one study, by loadpath's verifier (briefs.score: one body, inside
-    the envelope, keep-outs clear, interfaces present, 0.9 x the safety factor in every case)."""
+    the envelope, keep-outs clear, interfaces present), and by the whole safety factor in every case (strict)."""
     from .. import briefs
 
     study = json.load(open(study_path))
@@ -105,9 +109,19 @@ def judge(study_path, stl):
     # an arm gets no mass limit: heavy is reported, not failed. (1.05: the unedited part is the whole envelope.)
     want = {"safetyFactor": study["goal"].get("safetyFactor", 2.0), "maxSolidFraction": 1.05}
     briefs.ASSETS = here                 # where briefs.gold_study resolves mesh paths; this process scores one part
-    row = briefs.score({"id": study["name"], "gold": study, "pass": want}, stl)
+    row = strict(briefs.score({"id": study["name"], "gold": study, "pass": want}, stl), want["safetyFactor"])
     if os.path.exists(stl):
         row["fingerprint"] = _sha(stl)
+    return row
+
+
+def strict(row, goal):
+    """briefs.score passes a part at NEAR x `goal`, because an agent's grid differs from the scorer's. Here the goal is
+    the goal: a case below it fails the part, and `nearMiss` says that this is all that is wrong with it."""
+    low = [c for c in row.get("cases") or [] if NEAR * goal <= c["safetyFactor"] < goal]
+    row["goal"], row["nearMiss"] = goal, bool(low) and not row["failures"]
+    row["failures"] = row["failures"] + [f"SF {c['safetyFactor']:.3f} < {goal} in '{c['name']}'" for c in low]
+    row["pass"] = not row["failures"]
     return row
 
 
@@ -262,14 +276,27 @@ def write_studies(case, manifest, root, changes):
 
 
 def run_part(case, manifest, a):
-    root = os.path.join(a.out, case["id"])
-    os.makedirs(root, exist_ok=True)
-    said = write_studies(case, manifest, root, a.changes)
+    """Every run of one part. Run 1 lives in DIR/<part>, run k in DIR/<part>/run<k> with the same study files: its
+    rebuilds start from its own baseline, so the spread is that of the whole chain."""
+    first = os.path.join(a.out, case["id"])
+    os.makedirs(first, exist_ok=True)
+    said = write_studies(case, manifest, first, a.changes)
     rows = []
-    for arm in a.arms:
+    for k in range(1, a.repeat + 1):
+        root = first if k == 1 else os.path.join(first, f"run{k}")
+        if k > 1:
+            shutil.copytree(os.path.join(first, "studies"), os.path.join(root, "studies"), dirs_exist_ok=True)
+        # the CAD edit is arithmetic: a second one is the same file
+        rows += _run_once(case, root, said, [x for x in a.arms if k == 1 or x != "cad-edit"], k, a)
+    return rows
+
+
+def _run_once(case, root, said, arms, k, a):
+    rows = []
+    for arm in arms:
         for change in ["baseline"] + list(a.changes):
             if "notApplicable" in said.get(change, {}):
-                rows.append({"part": case["id"], "arm": arm, "change": change, "na": said[change]["notApplicable"]})
+                rows.append({"part": case["id"], "arm": arm, "change": change, "run": k, "na": said[change]["notApplicable"]})
                 continue
             work = os.path.join(root, arm, change)
             done = os.path.join(work, "row.json")
@@ -288,8 +315,8 @@ def run_part(case, manifest, a):
                 print("prepared", work)
                 continue
             v = _validate(os.path.join(root, "studies", change + ".json"), work)
-            row = {"part": case["id"], "arm": arm, "change": change, "mode": mode, "code": _code(), **m, **{k: v.get(k) for k in (
-                "pass", "mass", "safetyFactor", "failures", "cases", "keepOutIntrusion", "preserveMissing", "fingerprint")}}
+            row = {"part": case["id"], "arm": arm, "change": change, "run": k, "mode": mode, "code": _code(), **m, **{k: v.get(k) for k in (
+                "pass", "nearMiss", "goal", "mass", "safetyFactor", "failures", "cases", "keepOutIntrusion", "preserveMissing", "fingerprint")}}
             json.dump(row, open(done, "w"), indent=1)
             rows.append(row)
             print(_line(row), flush=True)
@@ -308,6 +335,10 @@ def _num(v, fmt):
     return "" if v is None else format(v, fmt)
 
 
+def _word(r):
+    return "pass" if r["pass"] else "near miss" if r.get("nearMiss") else "FAIL"
+
+
 def _line(r):
     if r.get("na"):
         return f"| {r['part']} | {r['change']} | {r['arm']} | n/a | | | | | | {r['na']} |"
@@ -322,7 +353,7 @@ def _line(r):
     if r.get("note"):
         notes += "; " + r["note"]
     s = r.get("seconds")
-    return (f"| {r['part']} | {r['change']} | {r['arm']} | {'pass' if r['pass'] else 'FAIL'} | {_num(r.get('mass'), '.1f')} | "
+    return (f"| {r['part']} | {r['change']} | {r['arm']} | {_word(r)} | {_num(r.get('mass'), '.1f')} | "
             f"{_num(r.get('safetyFactor'), '.2f')} | {_num(s and s / 60, '.1f')} | {_num(r.get('peakGB'), '.1f')} | "
             f"{r.get('tier', '')} | {notes.strip('; ')} |")
 
@@ -338,17 +369,36 @@ def out_of_reach(rows):
             and any(f.startswith("SF ") for f in r.get("failures") or [])}
 
 
+def _range(values, fmt):
+    v = [x for x in values if x is not None]
+    return "" if not v else format(v[0], fmt) if min(v) == max(v) else f"{min(v):{fmt}} to {max(v):{fmt}}"
+
+
+def spread(rows):
+    """One line per part, change and arm that ran more than once: least to most over the runs."""
+    runs = {}
+    for r in rows:
+        if not r.get("na"):
+            runs.setdefault((r["part"], r["change"], r["arm"]), []).append(r)
+    lines = [f"| {p} | {c} | {arm} | {_share(g)} | {sum(bool(r.get('nearMiss')) for r in g)} | "
+             f"{_range([r.get('mass') for r in g], '.1f')} | {_range([r.get('safetyFactor') for r in g], '.2f')} | "
+             f"{_range([r['seconds'] / 60 if r.get('seconds') is not None else None for r in g], '.1f')} |"
+             for (p, c, arm), g in runs.items() if len(g) > 1]
+    return (["", "Over repeated runs, least to most:", "", "| part | change | arm | passed | near misses | mass g | SF | min |",
+             "|---|---|---|---|---|---|---|---|"] + lines) if lines else []
+
+
 def table(rows):
     hard = out_of_reach(rows)
     lines = ["| part | change | arm | validator | mass g | SF | min | peak GB | tier | notes |",
              "|---|---|---|---|---|---|---|---|---|---|"]
-    lines += [_line(r) for r in rows]
+    lines += [_line(r) for r in rows] + spread(rows)
     if hard:
         lines += ["", "Even the solid envelope is too weak for: "
                   + ", ".join(f"{p} {c} (SF {sf:.2f})" for (p, c), sf in hard.items())
                   + ". Those rows count as failed below; the second number leaves them out."]
-    lines += ["", "| arm | changes passed | median min per change | worst min | worst peak GB | mass against cad-edit |",
-              "|---|---|---|---|---|---|"]
+    lines += ["", "| arm | changes passed | near misses | median min per change | worst min | worst peak GB | mass against cad-edit |",
+              "|---|---|---|---|---|---|---|"]
     ref = {(r["part"], r["change"]): r for r in rows if r["arm"] == "cad-edit" and r.get("pass")}
     for arm in dict.fromkeys(r["arm"] for r in rows):
         ch = [r for r in rows if r["arm"] == arm and r["change"] != "baseline" and not r.get("na")]
@@ -359,6 +409,7 @@ def table(rows):
         # only where both parts pass: a light part that breaks is not lighter
         rel = [r["mass"] / ref[k]["mass"] for r in ch if r["pass"] and (k := (r["part"], r["change"])) in ref]
         lines.append(f"| {arm} | {_share(ch)}{', ' + _share([r for r in ch if (r['part'], r['change']) not in hard]) if hard else ''} | "
+                     f"{sum(bool(r.get('nearMiss')) for r in ch)} | "
                      f"{_num(statistics.median(sec) if sec else None, '.1f')} | {_num(max(sec, default=None), '.1f')} | "
                      f"{_num(max(gb, default=None), '.1f')} | "
                      + (f"{statistics.median(rel):.2f}x (median of {len(rel)})" if rel else "") + " |")
@@ -371,6 +422,8 @@ def main(argv=None):
     ap.add_argument("--list", action="store_true", help="the parts, and the changes")
     ap.add_argument("--changes", default=",".join(edits.CHANGES))
     ap.add_argument("--arms", default="cad-edit,loadpath")
+    ap.add_argument("--repeat", type=int, default=1, metavar="N", help="do every loadpath run N times, for the spread")
+    ap.add_argument("--held-out", action="store_true", help="allow the held-out parts: to report, never to shape a fix")
     ap.add_argument("--full", action="store_true", help="full grids (hours per part); default is loadpath's --quick")
     ap.add_argument("--out", default="changes-out")
     ap.add_argument("--timeout", type=float, default=90, help="minutes per part made")
@@ -388,9 +441,9 @@ def main(argv=None):
     from ..truth import fetch
 
     m = fetch.load_manifest()
-    cases = {c["id"]: c for c in m["cases"] if c.get("import") and not c.get("blocked")}
+    cases = {c["id"]: c for c in m["cases"] + CASES if c.get("import") and not c.get("blocked")}
     if a.list:
-        print("\n".join(cases), "\n\nchanges:", ", ".join(edits.CHANGES), "\narms:", ", ".join(ARMS))
+        print("\n".join(c + ("   (held out)" if c in HELD_OUT else "") for c in cases), "\n\nchanges:", ", ".join(edits.CHANGES), "\narms:", ", ".join(ARMS))
         return 0
     a.changes, a.arms, a.redo = ([x for x in v.split(",") if x] for v in (a.changes, a.arms, a.redo))
     for what, given, known in (("part", a.parts, cases), ("change", a.changes, edits.CHANGES),
@@ -400,6 +453,9 @@ def main(argv=None):
             ap.error(f"unknown {what}: {', '.join(bad)} (known: {', '.join(known)})")
     if not a.parts:
         ap.error("name a part (--list prints them)")
+    kept = [p for p in a.parts if p in HELD_OUT]
+    if kept and not a.held_out:
+        ap.error(f"held out: {', '.join(kept)} (cases.py says why; --held-out runs them to report a result)")
     a.out = os.path.abspath(a.out)
     rows = [r for p in a.parts for r in run_part(cases[p], m, a)]
     if a.prep:

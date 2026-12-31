@@ -8,18 +8,24 @@ pip install -e ".[render,crosscheck,step]"
 python -m loadpath.evals.changes.run --list
 python -m loadpath.evals.changes.run so-arm-base-mount-stall            # all changes, plain CAD against loadpath
 python -m loadpath.evals.changes.run so-arm-base-mount-stall --changes move-hole --arms loadpath,loadpath-cold
+python -m loadpath.evals.changes.run so101-under-arm-stall --repeat 3   # the spread from run to run
 ```
 
-- **Parts**: the loaded cases of `evals/truth/manifest.json`, pinned CAD with loads derived from physics.
+- **Parts**: the loaded cases of `evals/truth/manifest.json` and those in `cases.py`, pinned CAD with loads derived from
+  physics. Two are held out (`HELD_OUT` in `cases.py`): run them with `--held-out` to report, never to shape a fix.
 - **Changes** (`edits.py`): `load-x2`, `load-side`, `material-abs`, `move-hole`, `stretch-10`. Rules, not per-part
   definitions: a hole moves by its own diameter, the length grows 10%. A change a part cannot take says why (n/a).
 - **Arms**: `cad-edit` is the designer's part with the same edit made in CAD and nothing resized, the floor a
   tool has to beat. `loadpath` rebuilds from its own baseline; `loadpath-cold` starts over, so the two together price a warm
   start. `cad-agent` and `loadpath-agent` put a signed-in agent on the prompts in `prompts.py`; `--prep` and `--score`
   do the same with an agent you drive yourself.
-- **Verdict**: a separate process reads only `part.stl` and the changed study. An arm's own claim is shown when it
+- **Verdict**: a separate process reads only `part.stl` and the changed study. A pass needs the whole safety factor; a
+  part whose only fault is reaching 90 to 100% of it fails as a near miss, counted in its own column. An arm's own claim is shown when it
   disagrees, never used. Mass is reported, not judged: `cad-edit` usually passes when the designer left margin, so
   compare mass on the rows where both pass.
+- **Repeats**: `--repeat N` makes every loadpath run N times, its baseline too, and shows least to most.
+- **Full resolution**: `--full` takes hours a part. The `Change benchmark` workflow runs it on GitHub (queue first, see
+  docs/SWARM.md).
 - **Cost**: wall minutes and the largest resident memory summed over the arm's process tree. Run one part at a
   time on an idle box and quote the box. `DIR/results.md` is the table; finished rows are kept, `--redo ARM` repeats them.
 
@@ -30,6 +36,7 @@ What to distrust:
 - The envelope is the original part, so loadpath can only remove material from it: no arm may grow a rib outside.
 - `load-side` on a case loaded by a servo's torque turns that torque about another axis, which stands for a knock, not
   for something the servo can do.
+- No part here is milled or cast: the validator would also need a limit on what the cutter cannot reach.
 - `--quick` (the default) is loadpath's coarse grid. Compare quick with quick.
 - These cases are in the open; do not tune the library to a row here, and never edit a change to get a pass.
 
@@ -46,8 +53,8 @@ What to distrust:
 | load-side | 56.4, 3.20 | 10.5, 1.99, 0.2 min | 12.4, 1.97, 16.5 min |
 | load-x2 | fails, 1.60 | no part | no part |
 
-- Passed: 4 of 5 for every arm. The fifth, load-x2, is too much for the envelope filled solid. A pass needs 0.9 of the target
-  (1.8 here), so four of the eight loadpath passes sit just under 2.
+- Passed at the full safety factor of 2: cad-edit 4 of 5, rebuild 2 of 5 with 2 near misses, cold 2 of 5 with 2 near misses.
+  The fifth, load-x2, is too much for the envelope filled solid.
 - Peak memory: rebuild 4.8 GB, cold 7.9 GB.
 - Before 307a6563 rebuild passed 1 of 5: it kept a part whose hole was in the old place, and crashed on a study that
   names its process as a string.

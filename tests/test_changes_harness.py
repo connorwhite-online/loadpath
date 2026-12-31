@@ -97,6 +97,8 @@ def test_loads_and_material(plate):
     f = np.array(side[1]["loads"][0]["force"])
     assert len(side) == 2 and np.linalg.norm(f) == pytest.approx(np.hypot(30, 10)) and abs(f[1]) == 30
     assert edits.apply("material-abs", study, d)[0]["material"] == "abs"
+    metal = edits.apply("material-abs", dict(study, material="alsi10mg", process="lpbf"), d)[0]
+    assert (metal["material"], metal["process"]) == ("abs", "fdm")
 
 
 def test_the_validator_decides_not_the_arm(plate, tmp_path):
@@ -112,7 +114,7 @@ def test_the_validator_decides_not_the_arm(plate, tmp_path):
     row = {"part": "plate", "arm": "loadpath", "change": "move-hole", "seconds": 60.0, "peakGB": 1.0,
            "claims": {"passes": True}, **{k: v.get(k) for k in ("pass", "mass", "safetyFactor", "failures")}}
     assert "FAIL" in run._line(row) and "itself says pass" in run._line(row)
-    assert "| loadpath | 0/1 | 1.0 | 1.0 | 1.0 |" in run.table([row])
+    assert "| loadpath | 0/1 | 0 | 1.0 | 1.0 | 1.0 |" in run.table([row])
 
 
 def test_a_change_the_solid_envelope_cannot_take_is_counted_apart():
@@ -121,6 +123,38 @@ def test_a_change_the_solid_envelope_cannot_take_is_counted_apart():
     t = run.table([row("cad-edit", "load-x2", False, ["SF 1.60 < 2.0 in 'a'"]), row("cad-edit", "move-hole", True),
                    row("loadpath", "load-x2", False, ["no part.stl"]), row("loadpath", "move-hole", True)])
     assert "too weak for: p load-x2 (SF 1.60)" in t and "| loadpath | 1/2, 1/1 |" in t
+
+
+def test_a_pass_needs_the_whole_safety_factor_and_a_near_miss_is_counted_apart():
+    def row(sf, *why):
+        return dict(run.strict({"cases": [{"name": "a", "safetyFactor": 3.0}, {"name": "b", "safetyFactor": sf}],
+                                "failures": list(why)}, 2.0), part="p", arm="loadpath", change="stretch-10", safetyFactor=sf)
+    ok, near, low, other = row(2.0), row(1.996), row(1.5, "SF 1.50 < 2.0 in 'b'"), row(1.9, "2 bodies")
+    assert [r["pass"] for r in (ok, near, low, other)] == [True, False, False, False]
+    assert [r["nearMiss"] for r in (ok, near, low, other)] == [False, True, False, False]
+    assert near["failures"] == ["SF 1.996 < 2.0 in 'b'"] and "| near miss |" in run._line(near)
+    assert "| loadpath | 1/4 | 1 |" in run.table([ok, near, low, other])
+
+
+def test_repeats_show_the_spread_and_count_every_run():
+    rows = [{"part": "p", "arm": "loadpath", "change": "move-hole", "run": k, "pass": ok, "nearMiss": not ok, "mass": m,
+             "safetyFactor": sf, "seconds": 60.0 * k} for k, ok, m, sf in ((1, True, 10.0, 2.1), (2, False, 12.5, 1.95))]
+    t = run.table(rows)
+    assert "| p | move-hole | loadpath | 1/2 | 1 | 10.0 to 12.5 | 1.95 to 2.10 | 1.0 to 2.0 |" in t
+    assert "| loadpath | 1/2 | 1 |" in t and "repeated" not in run.table(rows[:1])
+
+
+def test_held_out_parts_need_the_flag_and_every_part_says_where_its_load_comes_from(capsys):
+    from loadpath.evals.changes.cases import CASES, HELD_OUT
+    from loadpath.evals.truth import fetch
+
+    m = fetch.load_manifest()
+    known = {c["id"] for c in m["cases"] if c.get("import")}
+    assert known.isdisjoint(c["id"] for c in CASES) and set(HELD_OUT) <= known | {c["id"] for c in CASES}
+    assert all(c["source"] in {s["id"] for s in m["sources"]} and "ASSUMED" in c["physics"] for c in CASES)
+    with pytest.raises(SystemExit):
+        run.main([HELD_OUT[0]])
+    assert "--held-out" in capsys.readouterr().err
 
 
 def test_a_kept_part_speaks_through_rebuild_json(tmp_path):

@@ -5,7 +5,8 @@ chosen per part, so a new part from the truth manifest gets the same changes wit
 
     load-x2       every force and moment doubles
     load-side     one more load case: the first case's loads turned 90 degrees about the axis they act across
-    material-abs  the part is made of ABS instead (it sits somewhere hot; weaker in the layer plane than PLA and PETG)
+    material-abs  the part is made of ABS instead (it sits somewhere hot; weaker in the layer plane than PLA and PETG);
+                 a sintered or metal part then becomes a filament print
     move-hole     one hole, with its bore wall and washer seat, moves sideways by its diameter
     stretch-10    the part is 10% longer; holes, seats and pads keep their size and the material between them stretches
 
@@ -101,7 +102,10 @@ def load_side(study, folder, tag):
 def material_abs(study, folder, tag):
     if study.get("material") == "abs":
         raise NotApplicable("already ABS")
-    study["material"] = "abs"
+    had = study.get("process")
+    study["material"], study["process"] = "abs", "fdm"
+    if had not in (None, "fdm"):            # ABS is only in the library as a filament
+        return study, "Make it by filament printing in ABS instead."
     return study, "Print it in ABS instead: it now sits somewhere hot."
 
 

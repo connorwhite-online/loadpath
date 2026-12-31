@@ -1,0 +1,92 @@
+name: Change benchmark
+# loadpath/evals/changes on a runner: parts whose requirements change, one after the other in one job so that minutes and
+# memory are not shared. A part at full resolution takes hours: name one or two parts per run.
+on:
+  workflow_dispatch:
+    inputs:
+      parts:
+        description: "Part ids, space separated (python -m loadpath.evals.changes.run --list)"
+        default: so-arm-base-mount-stall
+      arms:
+        default: cad-edit,loadpath
+      changes:
+        description: "Comma separated (blank: all)"
+        default: ""
+      repeat:
+        description: "Times each loadpath run is made"
+        default: "1"
+      full:
+        description: "Full resolution (else --quick)"
+        type: boolean
+        default: true
+      held_out:
+        description: "Allow held-out parts (to report, never to shape a fix)"
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  # the shared limit on long hand-started runs (.github/scripts/heavy_gate.sh)
+  slot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      - run: bash .github/scripts/heavy_gate.sh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          EVENT: ${{ github.event_name }}
+  changes:
+    needs: slot
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    env:
+      LOADPATH_TRUTH_CACHE: ${{ github.workspace }}/.truth-cache
+      PARTS: ${{ inputs.parts }}
+      ARMS: ${{ inputs.arms }}
+      CHANGES: ${{ inputs.changes }}
+      REPEAT: ${{ inputs.repeat }}
+      FULL: ${{ inputs.full && '--full' || '' }}
+      HELD: ${{ inputs.held_out && '--held-out' || '' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - uses: actions/cache@v4
+        with:
+          path: .truth-cache
+          key: truth-${{ hashFiles('loadpath/evals/truth/manifest.json') }}
+      - run: pip install -e '.[render,step,crosscheck]'
+      # its own limit, under the job's: a run that is cut off still uploads the rows it finished
+      - name: Run the parts
+        timeout-minutes: 335
+        run: |
+          python -m loadpath.evals.changes.run $PARTS --arms "$ARMS" ${CHANGES:+--changes "$CHANGES"} --repeat "$REPEAT" \
+            $FULL $HELD --timeout 240 --out changes-out | tee changes.log
+      - name: Table
+        if: always()
+        run: cat changes-out/results.md >> "$GITHUB_STEP_SUMMARY" || grep '^|' changes.log >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: change-benchmark
+          path: |
+            changes.log
+            changes-out/results.*
+            changes-out/**/row.json
+            changes-out/**/part.stl
+            changes-out/**/log.txt
+            changes-out/**/rebuild.json
