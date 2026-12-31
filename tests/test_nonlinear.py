@@ -228,7 +228,7 @@ def test_large_mesh_path_follows_a_perfect_column():
 
 
 def test_pardiso_takes_the_same_path_as_superlu():
-    # Above DIRECT_MAX_DOF, with pypardiso installed, the Newton steps and
+    # Above PARDISO_MIN_DOF, with pypardiso installed, the Newton steps and
     # the stability check factor with PARDISO (direct, so the perfect
     # column still walks off its unstable branch; no imperfection seeded).
     # Forced here on the small bar: the same elastica, the same buckled
@@ -240,14 +240,16 @@ def test_pardiso_takes_the_same_path_as_superlu():
     m, fixed, tip = bar()
     pcr = linear_buckling(m, NU, E, fixed, tip_vector(m, tip, 0, -1.0), n_modes=1).factors[0]
     loads = [tip_vector(m, tip, 1, 2.0 * E * I / L ** 2), tip_vector(m, tip, 0, -1.2 * pcr)]
-    ref = [solve_nonlinear(m, NU, E, fixed, f, steps=10) for f in loads]
-    keep = nl.DIRECT_MAX_DOF
-    nl.DIRECT_MAX_DOF = 0
+    keep = nl.PARDISO_MIN_DOF
     try:
+        nl.PARDISO_MIN_DOF = nl.PARDISO_MAX_DOF
+        assert not nl._Linear(m).pardiso and nl._Linear(m).direct
+        ref = [solve_nonlinear(m, NU, E, fixed, f, steps=10) for f in loads]
+        nl.PARDISO_MIN_DOF = 0
         assert nl._Linear(m).pardiso
         got = [solve_nonlinear(m, NU, E, fixed, f, steps=10) for f in loads]
     finally:
-        nl.DIRECT_MAX_DOF = keep
+        nl.PARDISO_MIN_DOF = keep
     for a, b in zip(ref, got):
         assert b.converged and "imperfection" not in b.message, b.message
         assert np.abs(a.u - b.u).max() <= 1e-6 * np.abs(a.u).max(), np.abs(a.u - b.u).max()

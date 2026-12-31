@@ -76,6 +76,11 @@ DIRECT_MAX_DOF = 30_000
 # AMG), and a direct factor also gives the stability check shift-invert
 # and the branch switch (walk_off), which CG cannot do.
 PARDISO_MAX_DOF = 400_000
+# and from this size: a hex8 bar's tangent, factored and solved once on a
+# 4-core box: 384 dofs 1.4 ms SuperLU, 2.2 PARDISO; 1,500 dofs 8.5 and 5.6;
+# 4,900 dofs 109 and 23; 26,000 dofs 3,860 and 199 (symmetric or not, both
+# to 1e-13).
+PARDISO_MIN_DOF = 1_500
 # Step control. A step that converged in at most GROW_NEWTON iterations
 # (assemblies, the converged one included) lets the next one grow 1.5x.
 # A retry with line search (after plain Newton failed a contact step) that
@@ -772,13 +777,13 @@ class _Pardiso:
 
 class _Linear:
     """Direct factorization for small and medium problems (SuperLU, and
-    PARDISO above DIRECT_MAX_DOF up to PARDISO_MAX_DOF when installed), CG +
+    PARDISO from PARDISO_MIN_DOF to PARDISO_MAX_DOF when installed), CG +
     AMG above (the hierarchy is reused across Newton iterations until it
     goes stale)."""
 
     def __init__(self, mesh):
         n = mesh.n_dof
-        self.pardiso = DIRECT_MAX_DOF < n <= PARDISO_MAX_DOF and _have_pardiso()
+        self.pardiso = PARDISO_MIN_DOF < n <= PARDISO_MAX_DOF and _have_pardiso()
         self.direct = n <= DIRECT_MAX_DOF or self.pardiso
         self.iter = None if self.direct else Solver(mesh, rtol=1e-9, maxiter=2000)
 
