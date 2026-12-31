@@ -7129,6 +7129,62 @@ edge length and then 1.5 times the volume-based spacing. All
 unreferenced vertex. The 384 ordinary and 256 mirrored reference
 reports also matched, as did the reopened STEP zebra images.
 
+### Storage for cell offsets and face IDs
+
+Sort the combined cell and face keys in signed 64-bit integers.
+On the Carrera assembly the largest key is 2,610,287,495,459.
+Divide once to recover the cell number and the remainder (the
+face ID). Reuse the key buffer for cell numbers. Store the face
+IDs and cumulative cell offsets in signed 32-bit integers only
+when both the largest possible ID and the final offset fit.
+All intermediate counts are nonnegative and bounded by that
+offset. A partial set of representatives can still refer to the
+last face. Larger grids use 64-bit storage for both arrays.
+The returned face indices remain 64-bit.
+
+For the full GLB, 4,023,097 offsets and 1,566,570 IDs take
+42.65 → 21.32 MiB. Including triangle coordinates and bounds,
+the grid arrays take 102.40 → 81.08 MiB. Across the four window
+grids the corresponding totals are 22.55 → 17.18 MiB. These are
+array sizes, excluding temporary buffers and Python objects.
+
+Repeat the indexing comparison against `62b58827`. For the first
+two rows, take the sorted distinct keys and time only the split,
+count and cumulative sum. Copy inputs before timing and check
+the offsets and face order afterwards. For the remaining rows,
+run the first and cached calls above (seed 7207, 4,096 sites per
+mesh or 16 faces at grid 72). Alternate order on one logical CPU
+after JIT warmup. Report the median paired percentage change and
+95% intervals from 10,000 bootstrap samples of opposite-order pairs.
+
+| Work | Pairs | Median wall ms | Paired change | 95% interval |
+|---|---:|---:|---:|---:|
+| Full GLB, cell tables only | 48 | 19.55 → 15.19 | -25.7% | -28.6% to -20.5% |
+| Four windows, cell tables only | 48 | 2.47 → 2.03 | -17.4% | -20.2% to -7.8% |
+| Full GLB, first lookup | 12 | 841.42 → 825.32 | -1.7% | -5.4% to +3.6% |
+| Four windows, first lookup | 20 | 102.54 → 92.22 | -10.2% | -14.0% to +5.2% |
+| Four windows, first inspection | 16 | 379.15 → 409.34 | +2.6% | -13.8% to +13.6% |
+| Full GLB, cached lookup | 32 | 95.86 → 92.93 | -5.0% | -8.5% to -4.0% |
+| Four windows, cached lookup | 32 | 32.14 → 26.78 | -14.9% | -18.5% to -5.3% |
+| Four windows, cached inspection | 24 | 323.57 → 312.21 | +1.2% | -5.4% to +10.0% |
+
+Peak traced allocation on the first full lookup was
+102.91 → 81.59 MiB. In two additional pairs with empty Numba
+caches, the first lookup including compilation took
+11.82 → 12.99 s, excluding imports and mesh construction.
+This small sample is indicative. Ordinary joined export does
+not construct a reference grid.
+
+All ordered entries matched the baseline. An independent sort
+by cell and face also reproduced the index on four synthetic
+meshes. The 533 queries agreed at three ring limits, including
+ties and a face ID above 65,535. On the Carrera, 87,024 assembly
+and 4,096 exterior probes preserved positions and face IDs.
+The 384 ordinary and 256 mirrored reference reports and the
+reopened STEP zebra images matched. The shifted 768 × 768 grid
+and 200,000 independent random rays per window (seed 219)
+showed no change in position or normal.
+
 ### Skipping distant reference triangles
 
 The compiled grid stores six float32 bounds per triangle (14.94 MiB

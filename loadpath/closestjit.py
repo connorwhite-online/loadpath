@@ -10,6 +10,8 @@ are checked against the whole grid on mixed facets and the Carrera
 assembly, including sample coordinates, owners and cell order.
 Shuffled duplicate filings and centroids rounded below the grid origin
 are checked against the expected cell offsets and ordered face lists.
+Compact offsets and face IDs are checked against 64-bit grids on
+the Carrera and at ties, and across the signed 32-bit face ID limit.
 Grid sizing and per-axis bounds are checked against explicit cells
 on flat meshes and the original boxes on the full Carrera assembly.
 Triangle bounds are checked on rounded edges, a tie spanning cells
@@ -105,6 +107,21 @@ def _unique_runs(key):
     keep[:1] = True
     np.not_equal(key[1:], key[:-1], out=keep[1:])
     return key[keep]
+
+
+def _cell_index(key, cells, faces):
+    """Consume sorted int64 keys and return cell offsets and ordered face IDs."""
+    # The last offset counts all filings. Even a sparse subset of
+    # representatives can refer to the last face of the mesh.
+    dtype = np.int32 if max(len(key), faces - 1) <= np.iinfo(np.int32).max else np.int64
+    items = np.empty(len(key), dtype)
+    # Only the remainder is a face ID. Keep the quotient and all
+    # indexing arithmetic wide, reusing the private key buffer.
+    np.divmod(key, faces, out=(key, items))
+    start = np.zeros(cells + 1, dtype)
+    np.add.at(start[1:], key, dtype(1))
+    np.cumsum(start, dtype=dtype, out=start)
+    return start, items
 
 
 # The dot-product minors subtract quantities of order length**4 to
@@ -398,11 +415,8 @@ class Grid:
         self.dims = np.maximum(np.ceil((hi - self.lo) / cell).astype(np.int64), 1)
         self.delta = 0.5 * self.cell
         key = self._batched_keys() if reps is None else self._keys(*reps, 0)
-        self.start = np.zeros(int(np.prod(self.dims)) + 1, np.int64)
-        np.add.at(self.start, key // len(tri) + 1, 1)
-        np.cumsum(self.start, out=self.start)
-        np.remainder(key, len(tri), out=key)
-        self.items = key
+        self.start, self.items = _cell_index(key, int(np.prod(self.dims)), len(tri))
+        del key
         # Rounding the query and a representative into cells can put
         # them two rings apart even at a separation below one cell.
         # Allow one float32 spacing across the grid as for the triangle

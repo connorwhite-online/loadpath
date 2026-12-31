@@ -371,6 +371,21 @@ def test_closest_grid_clamps_a_centroid_rounded_below_the_first_cell():
     np.testing.assert_array_equal(q[0], [x, .0625, .0625])
 
 
+def test_closest_grid_compacts_only_after_splitting_wide_keys():
+    from loadpath import closestjit
+
+    # A sparse set of representatives can have a large face ID but
+    # only three entries. Both encodings exceed 32 bits in cell 2.
+    limit = np.iinfo(np.int32).max
+    for last, dtype in [(limit, np.int32), (limit + 1, np.int64)]:
+        faces = last + 1
+        keys = np.array([last, 2*faces, 2*faces + last], np.int64)
+        start, items = closestjit._cell_index(keys, 4, faces)
+        assert start.dtype == items.dtype == dtype
+        np.testing.assert_array_equal(start, [0, 1, 1, 3, 3])
+        np.testing.assert_array_equal(items, [last, 0, last])
+
+
 def test_closest_grid_keeps_sorted_unique_faces_with_shuffled_representatives():
     from loadpath import closestjit
 
@@ -380,6 +395,7 @@ def test_closest_grid_keeps_sorted_unique_faces_with_shuffled_representatives():
     points = np.array([[x, 0., 0.] for x in [2., 2., 0., 0., 2., 0., 2., 0., 2.]])
     owner = np.array([3, 3, 2, 0, 1, 2, 3, 0, 0])
     grid = closestjit.Grid(tri, 1., (points, owner))
+    assert grid.start.dtype == grid.items.dtype == np.int32
     np.testing.assert_array_equal(grid.start, [0, 2, 2, 5])
     np.testing.assert_array_equal(grid.items, [0, 2, 0, 1, 3])
 
