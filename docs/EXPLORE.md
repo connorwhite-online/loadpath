@@ -57,7 +57,12 @@ prices are good to about 20%, so read it as somewhere from 600 to 900.
 
 A milled part is cut from the fewest sides that also open every bore. The motor bracket cut from the thinnest axis alone
 needed four set-ups and a 6 mm cutter standing out 7.9 of its diameters, and weighed 27.5 g; cut along its motor bores it
-needs three, and no cutter stands out more than 3.5.
+needs three, and no cutter stands out more than 3.5. Over half of the old part, 5.7 of 10.2 cm³, was metal the
+cutter could not reach from those two sides.
+
+The 6.76 is read on 1.5 mm elements. On 1.0, 0.7 and 0.5 mm it reads 6.2, 5.8 and 3.8: the peak sits in the sharp inside
+corner where the arm meets the motor's flat, which has no radius, so it keeps rising. Along the arm stress settles (28 to
+30 MPa of 240), and so does the sag, 0.14 mm of the 0.5 allowed.
 
 ## How far to trust the prices
 
