@@ -41,6 +41,7 @@ import time
 from dataclasses import dataclass, field
 
 import numpy as np
+import scipy.sparse as sp
 
 from .wallfem import SUB, WallModel
 
@@ -453,7 +454,7 @@ class Interior:
             q = tile == t
             v = np.zeros(w.shape)
             v[on[q], sub[q]] = 1.0
-            units.append(self.model.load(v, n))
+            units.append(sp.csc_matrix(self.model.load(v, n)[:, None]))
             centres.append(P[q][:, across].mean(0))
             a, b = blo.copy(), bhi.copy()
             at = np.array([key // cut[1], key % cut[1]])
@@ -462,7 +463,7 @@ class Interior:
             boxes.append(Box(a, b))
         # held to the even push's force and the point it goes through
         fit = np.vstack([np.ones(len(kind)), (np.array(centres) - lo[across]).T])
-        return {"unit": np.stack(units, 1), "fit": fit, "sum": size * (fit @ share), "even": size * share, "n": n,
+        return {"unit": sp.hstack(units, format="csc"), "fit": fit, "sum": size * (fit @ share), "even": size * share, "n": n,
                 "boxes": boxes}
 
     def landed(self, pushes):
@@ -481,15 +482,15 @@ class Interior:
     def _floor(self, again, u):
         """Displacements with every hard floor's push where the part meets it: tile forces p >= 0 with the
         given resultant, the face staying on one plane wherever it is pushed (least complementary energy).
-        Returns them, `held(c, v)`, which puts the same contact into another right-hand side's displacements
-        (the adjoint's), and the push on each tile."""
+        Returns them, `held(v)`, which puts the same contact into other right-hand sides' displacements (the
+        adjoint's, two a case), and the push on each tile."""
         kept = {}
         u = u.copy()
         for c, flats in enumerate(self.flats):
             if not flats:
                 continue
-            T = np.hstack([f["unit"] for f in flats])
-            U = again(T)
+            T = sp.hstack([f["unit"] for f in flats], format="csc")
+            U = again(T.toarray())
             ends = np.cumsum([0] + [f["unit"].shape[1] for f in flats])
             A = np.zeros((3 * len(flats), T.shape[1]))
             for i, f in enumerate(flats):
@@ -499,15 +500,17 @@ class Interior:
             C = 0.5 * (C + C.T)
             p, on = _push(C, T.T @ u[:, c], A, b, np.concatenate([f["even"] for f in flats]))
             u[:, c] += U @ p
-            kept[c] = (T, U, C, A, on, [p[ends[i]:ends[i + 1]] for i in range(len(flats))])
+            kept[c] = (T, C, A, on, [p[ends[i]:ends[i + 1]] for i in range(len(flats))])
 
-        def held(c, v):
-            if c not in kept:
+        def held(v):
+            if not kept:
                 return v
-            T, U, C, A, on, _ = kept[c]
-            q = np.stack([_tied(C, T.T @ v[:, k], A, np.zeros(len(A)), on) for k in range(v.shape[1])], 1)
-            return v + U @ q
-        return u, held, [kept[c][5] if c in kept else [] for c in range(len(self.flats))]
+            f = np.zeros_like(v)
+            for c, (T, C, A, on, _) in kept.items():
+                for k in (2 * c, 2 * c + 1):
+                    f[:, k] = T @ _tied(C, T.T @ v[:, k], A, np.zeros(len(A)), on)
+            return v + again(f)
+        return u, held, [kept[c][4] if c in kept else [] for c in range(len(self.flats))]
 
     # ---- the design on the grid
 
@@ -753,8 +756,7 @@ class Interior:
             return fs, fn.ravel(), direct.reshape(phi.shape), (pn, scale, tu * tot_u ** (1 / power)), tu
         with ThreadPoolExecutor(_WORKERS) as pool:
             ends = list(pool.map(norms, range(len(adj))))
-            lam = again(np.stack([f for e in ends for f in e[:2]], 1))
-            lam = np.hstack([held(c, lam[:, 2 * c:2 * c + 2]) for c in range(len(adj))])
+            lam = held(again(np.stack([f for e in ends for f in e[:2]], 1)))
 
             def slopes(c):
                 work = m.energy(u[:, c], lam[:, 2 * c:2 * c + 2])
