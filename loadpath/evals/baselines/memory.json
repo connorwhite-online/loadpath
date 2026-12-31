@@ -1,10 +1,40 @@
 {
  "truth-full": {
+  "arm-link": {
+   "peakGB": 4.32,
+   "seconds": 301,
+   "allowedGB": 10.27,
+   "commit": "072c1680"
+  },
   "so-arm-base-mount-stall": {
    "peakGB": 5.22,
    "seconds": 1842,
    "allowedGB": 14.76,
    "commit": "2b28189"
+  },
+  "so101-under-arm": {
+   "peakGB": 4.59,
+   "seconds": 224,
+   "allowedGB": 13.45,
+   "commit": "072c1680"
+  },
+  "so101-upper-arm": {
+   "peakGB": 4.71,
+   "seconds": 261,
+   "allowedGB": 13.45,
+   "commit": "072c1680"
+  },
+  "synthetic-mouse": {
+   "peakGB": 3.41,
+   "seconds": 51,
+   "allowedGB": 11.24,
+   "commit": "072c1680"
+  },
+  "synthetic-remote": {
+   "peakGB": 1.19,
+   "seconds": 53,
+   "allowedGB": 11.2,
+   "commit": "072c1680"
   },
   "syringepump-carriage-stall": {
    "peakGB": 11.65,
