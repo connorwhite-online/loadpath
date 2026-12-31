@@ -119,18 +119,21 @@ def test_saved_results_match_the_tables():
 
 def test_saved_results_documented_bands():
     """The numbers docs/VALIDATION.md quotes from the saved run: the
-    homogenized specimen check reads 0.78-1.06x the resolved designed
-    geometry; against the tests it reads too stiff on all but one specimen
-    and its first-yield strength under the measurement on all but one."""
+    homogenized specimen check reads 0.89-1.16x the resolved designed
+    geometry, 6% off at the median (12% before FACE_CUT, whose fit moved
+    these numbers); against the tests it reads too stiff on all but three
+    specimens, and read as designed its first yield is over the measurement
+    on the PLA Schwarz P and the two SLS octets only."""
     if not RESULTS.exists():
         return
     saved = json.loads(RESULTS.read_text())
     hom_res = [v["homogenized"]["E"] / v["resolved"]["E"] for v in saved.values() if "resolved" in v]
-    assert len(hom_res) >= 30 and 0.78 < min(hom_res) and max(hom_res) < 1.06
+    assert len(hom_res) >= 30 and 0.85 < min(hom_res) and max(hom_res) < 1.2
+    assert np.median(np.exp(np.abs(np.log(hom_res)))) < 1.08
     e = [v["homogenized"]["E"] / v["measured"]["E"] for v in saved.values()]
-    y = [v["homogenized"]["firstYield"] / v["measured"]["strength"] for v in saved.values()]
+    y = {k: v["homogenized"]["firstYield"] / v["measured"]["strength"] for k, v in saved.items()}
     assert sum(r < 1.0 for r in e) <= 3 and max(e) < 4.5
-    assert sum(r > 1.0 for r in y) <= 1
+    assert {k for k, r in y.items() if r > 1.0} <= {"shev-fdm-primitive", "aa-octet-11", "aa-octet-25"}
 
 
 if __name__ == "__main__":

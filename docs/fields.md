@@ -652,13 +652,13 @@ surface reads combined and hydrostatic stress states the scalar factor
 missed.
 
 **As printed.** All of the above is the designed geometry, which reads
-1.0-4.1x stiffer than printed lattices measured in 33 published compression
+0.8-4.4x as stiff as printed lattices measured in 33 published compression
 tests ([VALIDATION.md](VALIDATION.md#as-printed-lattice-stiffness)). When the
 study names a process, the check multiplies the lattice's stiffness by an
 as-printed factor fitted to those tests (`lattice_print.print_factor`: FDM,
-SLS/MJF or resin, strut or sheet, density; about 0.65 for an FDM gyroid,
-0.4 for FDM struts, 0.93 for SLS sheets). Sheets, as for free faces, read
-wall stress from the larger strain; struts from the stress they carry
+SLS/MJF or resin, strut or sheet, density; about 0.60 for an FDM gyroid,
+0.38 for FDM struts, 0.84 for SLS sheets). Sheets, as for free faces, read
+wall stress from the larger strain; struts mostly from the stress they carry
 (`lattice_print.STRAIN_SHARE`, [VALIDATION.md](VALIDATION.md#strength-of-printed-lattices)). `process.latticeStiffness` (a number or
 `"designed"`) or a calibrated card's measured lattice factor replaces it;
 `as_printed=False` turns it off. The report's `latticePrint` gives the

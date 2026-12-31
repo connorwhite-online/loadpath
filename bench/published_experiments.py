@@ -47,6 +47,7 @@ from loadpath.validation import (geometry_key, load_experiments, measured, speci
                                  table_prediction)
 
 PLATE = 2.0
+QUICK_CELLS = 8000
 
 
 def specimen_check(spec, mat, cells, knockdown=None, as_printed=False):
@@ -151,6 +152,10 @@ def main():
         hom, rep = specimen_check(spec, mat, a.cells)
         row["homogenized"] = hom | {"cells": rep["analysisCells"], "pitch": rep["analysisPitch"],
                                     "latticeExposed": rep["latticeExposed"], "mass": rep["mass"]}
+        # the same check on a grid a test can afford: tests/test_lattice_print.py reads it again and fails when the
+        # library has moved since these results, and so the factor fitted to them, were written
+        quick, _ = specimen_check(spec, mat, QUICK_CELLS)
+        row["quick"] = {"E": quick["E"], "firstYield": quick["firstYield"], "cells": QUICK_CELLS}
         hom0, _ = specimen_check(spec, mat, a.cells, knockdown=0.0)
         row["homogenizedNoKnockdown"] = hom0
         # the resolved solve is linear in E and strength: one solve per

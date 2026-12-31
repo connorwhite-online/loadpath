@@ -50,7 +50,7 @@
     35,
     35
    ],
-   "factorHeldOut": 0.39838093783263284,
+   "factorHeldOut": 0.3636935217189703,
    "measured": {
     "modulus": {
      "value": 63.43,
@@ -84,7 +84,7 @@
     35,
     35
    ],
-   "factorHeldOut": 0.48133708218079496,
+   "factorHeldOut": 0.43878129314664327,
    "measured": {
     "modulus": {
      "value": 15.48,
@@ -118,7 +118,7 @@
     35,
     35
    ],
-   "factorHeldOut": 0.4237737317837731,
+   "factorHeldOut": 0.38639303919332235,
    "measured": {
     "modulus": {
      "value": 19.65,
@@ -152,7 +152,7 @@
     35,
     35
    ],
-   "factorHeldOut": 0.5359283446617957,
+   "factorHeldOut": 0.4879601821784069,
    "measured": {
     "modulus": {
      "value": 4.49,
@@ -186,7 +186,7 @@
     35,
     35
    ],
-   "factorHeldOut": 0.3554581342620173,
+   "factorHeldOut": 0.3254364818915237,
    "measured": {
     "modulus": {
      "value": 89.62,
@@ -220,7 +220,7 @@
     35,
     35
    ],
-   "factorHeldOut": 0.39906862362473183,
+   "factorHeldOut": 0.36524345610701364,
    "measured": {
     "modulus": {
      "value": 42.27,
@@ -254,7 +254,7 @@
     35,
     35
    ],
-   "factorHeldOut": 0.3495131211748726,
+   "factorHeldOut": 0.319721746377137,
    "measured": {
     "modulus": {
      "value": 57.57,
@@ -288,7 +288,7 @@
     35,
     35
    ],
-   "factorHeldOut": 0.41485794856408725,
+   "factorHeldOut": 0.37921181287890643,
    "measured": {
     "modulus": {
      "value": 18.21,
@@ -322,7 +322,7 @@
     35,
     35
    ],
-   "factorHeldOut": 0.39695672084321937,
+   "factorHeldOut": 0.3623927829866441,
    "measured": {
     "modulus": {
      "value": 60.42,
@@ -356,7 +356,7 @@
     35,
     35
    ],
-   "factorHeldOut": 0.455716475306607,
+   "factorHeldOut": 0.41542498333552225,
    "measured": {
     "modulus": {
      "value": 20.39,
@@ -390,7 +390,7 @@
     35,
     35
    ],
-   "factorHeldOut": 0.41875039381095897,
+   "factorHeldOut": 0.38181187571690584,
    "measured": {
     "modulus": {
      "value": 21.19,
@@ -424,7 +424,7 @@
     35,
     35
    ],
-   "factorHeldOut": 0.5649723522327011,
+   "factorHeldOut": 0.5144026410297632,
    "measured": {
     "modulus": {
      "value": 3.05,
@@ -458,7 +458,7 @@
     35,
     35
    ],
-   "factorHeldOut": 0.3275869407058996,
+   "factorHeldOut": 0.29991859500565066,
    "measured": {
     "modulus": {
      "value": 130.66,
@@ -492,7 +492,7 @@
     35,
     35
    ],
-   "factorHeldOut": 0.40214261405161195,
+   "factorHeldOut": 0.36805643354196604,
    "measured": {
     "modulus": {
      "value": 33.72,
@@ -526,7 +526,7 @@
     35,
     35
    ],
-   "factorHeldOut": 0.34266766012658245,
+   "factorHeldOut": 0.31345796407201876,
    "measured": {
     "modulus": {
      "value": 59.83,
@@ -560,7 +560,7 @@
     35,
     35
    ],
-   "factorHeldOut": 0.4036559680574074,
+   "factorHeldOut": 0.368971354651168,
    "measured": {
     "modulus": {
      "value": 25.6,

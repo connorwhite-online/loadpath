@@ -5,7 +5,7 @@ compression tests.
 
 Checked against 33 printed lattices (validation.py,
 data/published_experiments.json), loadpath's homogenized check reads the
-designed geometry 1.0-4.1x stiffer than the prints measured (median 1.68x
+designed geometry 0.8-4.4x as stiff as the prints measured (median 1.85x
 either way), and its resolved voxel solve agrees with the homogenized one, so
 the gap is the print, not the model: walls and struts thinner and rougher
 than drawn, porous, stair-stepped, weakly bonded, and (in the tests) modulus
@@ -24,15 +24,15 @@ modulus ratio over all 33 specimens, results in
 bench/results/lattice-print-fit.json):
 
     process group  exp(a)   from
-    fdm            1.54     Shevchenko 2023 (PLA sheets), Guerra Silva 2021 (ABS, PC struts)
-    sls            1.08     Shevchenko 2023 (PA12 sheets), Abou-Ali 2022 (PA11 sheets and struts)
-    resin          1.33     Shevchenko 2023 (LCD resin sheets)
-    strut cells    x1.58
-    density        x1.34 per e-fold of rho / 0.2
+    fdm            1.68     Shevchenko 2023 (PLA sheets), Guerra Silva 2021 (ABS, PC struts)
+    sls            1.19     Shevchenko 2023 (PA12 sheets), Abou-Ali 2022 (PA11 sheets and struts)
+    resin          1.48     Shevchenko 2023 (LCD resin sheets)
+    strut cells    x1.59
+    density        x1.33 per e-fold of rho / 0.2
 
 Held out (each specimen predicted from a fit to the other 32), the median
-error in modulus falls from 1.68x to 1.23x (worst 4.12x to 2.04x); leaving
-out a whole paper, its specimens read a median 0.92-1.17x of the measurement. Per-cell-type terms (Schwarz P,
+error in modulus falls from 1.85x to 1.24x (worst 4.43x to 2.05x); leaving
+out a whole paper, its specimens read a median 0.86-1.24x of the measurement. Per-cell-type terms (Schwarz P,
 Kelvin, octet) did not improve the held-out error and are not used.
 
 Process groups: mjf is read as sls (no MJF lattice tests found), sla and dlp
@@ -41,14 +41,14 @@ here: their factor is None and the check reads the designed geometry, with
 a note.
 
 Strength: a sheet print fails at about the strain its design predicts for
-first yield, not the stress (the PLA Schwarz P lattice that broke at 0.84x
+first yield, not the stress (the PLA Schwarz P lattice that broke at 0.75x
 its predicted first-yield stress is 2.4x softer than the same geometry in
 SLS PA12 and failed at the same strain), so for sheets the homogenized
 check reads wall stress from the strain the softer lattice takes. Strut
-lattices read from the macro stress they carry: their first yield was safe
-that way on every strut specimen, and the strain reading made FDM strut
-lattices 2.5x more conservative than they need (STRAIN_SHARE). Held out,
-first yield is under the measured strength on all 33 specimens.
+lattices read mostly from the macro stress they carry, with 0.3 of the
+strain reading, the least that brings the SLS octets under their measured
+yield (STRAIN_SHARE). Held out, first yield is under the measured strength
+on all 33 specimens; each share rests on one paper (see its comment).
 
 A calibrated card (calibration.py, gyroid coupon L-GY) that measured its own
 lattice stiffness factor replaces this fit; so does a study's
@@ -63,9 +63,9 @@ __all__ = ["STRAIN_SHARE", "strain_share", "PRINT_FIT", "PROCESS_GROUP", "print_
 # bench/lattice_print_fit.py writes these (tests/test_lattice_print.py checks
 # they match a refit of bench/results/published-experiments.json)
 PRINT_FIT = {
-    "intercept": {"fdm": 0.43111, "sls": 0.07451, "resin": 0.2811},
-    "strut": 0.45728,
-    "densitySlope": 0.29423,
+    "intercept": {"fdm": 0.51671, "sls": 0.1698, "resin": 0.38973},
+    "strut": 0.46199,
+    "densitySlope": 0.28787,
     "rhoRef": 0.2,
     "rhoRange": [0.1, 0.4],
 }
@@ -75,16 +75,18 @@ PRINT_FIT = {
 # 0 = from the stress it carries. Chosen per family as the least value that
 # keeps every published specimen's first-yield reading under its measured
 # strength, then held out a paper at a time (bench/lattice_print_fit.py):
-# - sheets 1: the FDM PLA Schwarz P lattice needs it (1.19x at 0, 0.82x at
+# - sheets 1: the FDM PLA Schwarz P lattice needs 0.8 (1.34x at 0, 0.85x at
 #   1). With Shevchenko 2023 held out the rest of the data asks for 0, and
-#   that paper's PLA P then reads 1.19x, so the sheet value rests on one
+#   that paper's PLA P then reads 1.34x, so the sheet value rests on one
 #   paper and the physical reading (the PLA print failed at the strain its
 #   design yields at, 2.4x softer than the same geometry in SLS);
-# - struts 0: safe on all 20 strut specimens (0.18-0.91x), and with either
-#   strut paper held out the other still asks for 0 and reads safe on it
-#   (Abou-Ali 0.65-0.91x, Guerra Silva 0.18-0.78x). At 1 the FDM strut
-#   lattices read 0.07-0.41x of their plateau.
-STRAIN_SHARE = {"sheet": 1.0, "strut": 0.0}
+# - struts 0.3: the SLS PA11 octets need it (1.05x and 1.00x at 0, 0.92x and
+#   0.84x at 0.3; their resolved design reads 1.09-1.15x, so the print is
+#   weaker than its design, not misread). It rests on one paper too: with
+#   Abou-Ali held out Guerra Silva's sixteen ask for 0, and the octets then
+#   read 1.05x. It was 0 until the bare-face model changed (FACE_CUT) and the
+#   fit was made again, 2026-12-31.
+STRAIN_SHARE = {"sheet": 1.0, "strut": 0.3}
 
 PROCESS_GROUP = {"fdm": "fdm", "sls": "sls", "mjf": "sls", "sla": "resin", "dlp": "resin"}
 

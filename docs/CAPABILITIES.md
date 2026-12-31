@@ -337,7 +337,7 @@ In short:
   equal material on three of their textbook problems, stiffer on the fourth.
 - **Printed lattices match published tests**: against 33 published
   compression tests of printed lattices, the stiffness check has a median
-  error of 1.23x (held out) and the strength check stays under the measured
+  error of 1.24x (held out) and the strength check stays under the measured
   value on all 33.
 - **Propellers match published tests**: thrust and power within 14% RMS
   of static tests of 3D-printed propellers (2, 3 and 4 blades, 5 and 9 in).

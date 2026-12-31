@@ -4,17 +4,17 @@
   {
    "quantity": "modulus",
    "tests": 9,
-   "median": 1.139,
-   "lowest": 0.706,
-   "highest": 1.41,
+   "median": 1.053,
+   "lowest": 0.643,
+   "highest": 1.291,
    "unsafe": 0
   },
   {
    "quantity": "strength",
    "tests": 9,
-   "median": 0.57,
-   "lowest": 0.414,
-   "highest": 0.925,
+   "median": 0.519,
+   "lowest": 0.384,
+   "highest": 0.854,
    "unsafe": 0
   }
  ],
@@ -25,8 +25,8 @@
    "quantity": "modulus",
    "unit": "MPa",
    "measured": 62.8,
-   "predicted": 44.36,
-   "ratio": 0.706,
+   "predicted": 40.39,
+   "ratio": 0.643,
    "unsafe": false
   },
   {
@@ -35,8 +35,8 @@
    "quantity": "strength",
    "unit": "MPa",
    "measured": 2.67,
-   "predicted": 1.522,
-   "ratio": 0.57,
+   "predicted": 1.386,
+   "ratio": 0.519,
    "unsafe": false
   },
   {
@@ -45,8 +45,8 @@
    "quantity": "modulus",
    "unit": "MPa",
    "measured": 105.4,
-   "predicted": 148.6,
-   "ratio": 1.41,
+   "predicted": 136.0,
+   "ratio": 1.291,
    "unsafe": false
   },
   {
@@ -55,8 +55,8 @@
    "quantity": "strength",
    "unit": "MPa",
    "measured": 5.9,
-   "predicted": 3.672,
-   "ratio": 0.622,
+   "predicted": 3.362,
+   "ratio": 0.57,
    "unsafe": false
   },
   {
@@ -65,8 +65,8 @@
    "quantity": "modulus",
    "unit": "MPa",
    "measured": 68.9,
-   "predicted": 89.96,
-   "ratio": 1.306,
+   "predicted": 82.09,
+   "ratio": 1.191,
    "unsafe": false
   },
   {
@@ -75,8 +75,8 @@
    "quantity": "strength",
    "unit": "MPa",
    "measured": 3.1,
-   "predicted": 2.568,
-   "ratio": 0.829,
+   "predicted": 2.344,
+   "ratio": 0.756,
    "unsafe": false
   },
   {
@@ -85,8 +85,8 @@
    "quantity": "modulus",
    "unit": "MPa",
    "measured": 38.3,
-   "predicted": 49.11,
-   "ratio": 1.282,
+   "predicted": 45.31,
+   "ratio": 1.183,
    "unsafe": false
   },
   {
@@ -95,8 +95,8 @@
    "quantity": "strength",
    "unit": "MPa",
    "measured": 1.72,
-   "predicted": 1.591,
-   "ratio": 0.925,
+   "predicted": 1.468,
+   "ratio": 0.854,
    "unsafe": false
   },
   {
@@ -105,8 +105,8 @@
    "quantity": "modulus",
    "unit": "MPa",
    "measured": 134.1,
-   "predicted": 143.9,
-   "ratio": 1.073,
+   "predicted": 133.6,
+   "ratio": 0.996,
    "unsafe": false
   },
   {
@@ -115,8 +115,8 @@
    "quantity": "strength",
    "unit": "MPa",
    "measured": 8.13,
-   "predicted": 3.362,
-   "ratio": 0.414,
+   "predicted": 3.119,
+   "ratio": 0.384,
    "unsafe": false
   },
   {
@@ -125,8 +125,8 @@
    "quantity": "modulus",
    "unit": "MPa",
    "measured": 79.2,
-   "predicted": 90.22,
-   "ratio": 1.139,
+   "predicted": 83.42,
+   "ratio": 1.053,
    "unsafe": false
   },
   {
@@ -135,8 +135,8 @@
    "quantity": "strength",
    "unit": "MPa",
    "measured": 4.73,
-   "predicted": 2.435,
-   "ratio": 0.515,
+   "predicted": 2.251,
+   "ratio": 0.476,
    "unsafe": false
   },
   {
@@ -145,8 +145,8 @@
    "quantity": "modulus",
    "unit": "MPa",
    "measured": 31.3,
-   "predicted": 41.28,
-   "ratio": 1.319,
+   "predicted": 36.99,
+   "ratio": 1.182,
    "unsafe": false
   },
   {
@@ -155,8 +155,8 @@
    "quantity": "strength",
    "unit": "MPa",
    "measured": 1.86,
-   "predicted": 1.411,
-   "ratio": 0.758,
+   "predicted": 1.264,
+   "ratio": 0.679,
    "unsafe": false
   },
   {
@@ -165,8 +165,8 @@
    "quantity": "modulus",
    "unit": "MPa",
    "measured": 113.9,
-   "predicted": 114.2,
-   "ratio": 1.003,
+   "predicted": 103.0,
+   "ratio": 0.904,
    "unsafe": false
   },
   {
@@ -175,8 +175,8 @@
    "quantity": "strength",
    "unit": "MPa",
    "measured": 6.4,
-   "predicted": 2.809,
-   "ratio": 0.439,
+   "predicted": 2.532,
+   "ratio": 0.396,
    "unsafe": false
   },
   {
@@ -185,8 +185,8 @@
    "quantity": "modulus",
    "unit": "MPa",
    "measured": 68.4,
-   "predicted": 71.94,
-   "ratio": 1.052,
+   "predicted": 64.65,
+   "ratio": 0.945,
    "unsafe": false
   },
   {
@@ -195,8 +195,8 @@
    "quantity": "strength",
    "unit": "MPa",
    "measured": 3.88,
-   "predicted": 2.045,
-   "ratio": 0.527,
+   "predicted": 1.838,
+   "ratio": 0.474,
    "unsafe": false
   }
  ],

@@ -1150,13 +1150,13 @@ far more material, or for something no interior can do.
   low density, or FDM (`"aspect": [1, 1, 1.5]` BCC prints unsupported; the
   field report's `lattices` block gives the bridging strut length).
 - Printed lattices are softer than their design (33 published compression
-  tests: 1.0-4.1x). Name the study's `process` and the homogenized check
+  tests: up to 4.4x). Name the study's `process` and the homogenized check
   reads the print: an as-printed stiffness factor per process (FDM, SLS/MJF,
   resin), strut or sheet cell and density, fitted to those tests and held
-  out (median error 1.23x, worst 2x; report `latticePrint`). FDM gyroid at
-  rho 0.2 reads 0.65 of the design, FDM struts ~0.4, SLS ~0.93. Its
+  out (median error 1.24x, worst 2x; report `latticePrint`). FDM gyroid at
+  rho 0.2 reads 0.60 of the design, FDM struts ~0.4, SLS ~0.84. Its
   first-yield reading then sits under every measured strength (sheets
-  read strain-based, struts from the stress they carry). It also
+  read strain-based, struts mostly from the stress they carry). It also
   checks wall and strut buckling (`cases[].bucklingFactor`, `governs`).
   Still say a lattice part's deflection is +-20% (2x at worst) unless the
   material is calibrated on the printed gyroid coupon, whose measured

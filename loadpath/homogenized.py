@@ -364,7 +364,7 @@ def homogenized_check(doc, study, node=None, base_dir=None, cells: int = 30_000,
     if kp is not None:
         knock = knock * kp
         # sheets: wall stress from the softer lattice's strain (scale 1);
-        # struts: from the stress it carries (scale k). lattice_print.STRAIN_SHARE
+        # struts: mostly from the stress it carries (scale k^0.7). lattice_print.STRAIN_SHARE
         from .lattice_print import strain_share
 
         share = strain_share(kind)
@@ -572,13 +572,13 @@ def _print_stiffness(study, kind, rho, as_printed):
         return const(val, "process.latticeStiffness or the material's calibrated lattice coupon")
     if proc is None:
         return None, {"factor": None, "basis": "designed geometry (the study names no process)",
-                      "note": "no process given: the lattice is read as designed; printed lattices tested 1.0-4.1x "
+                      "note": "no process given: the lattice is read as designed; printed lattices tested up to 4.4x "
                               "softer (docs/VALIDATION.md). Name the process for the as-printed reading."}
     k = print_factor(proc.kind, kind, rho)
     if k is None:
         return None, {"factor": None, "basis": f"designed geometry (no printed-lattice tests for {proc.kind})",
                       "note": f"no published lattice tests for {proc.kind}: the lattice is read as designed, and "
-                              "polymer prints tested 1.0-4.1x softer than designed. Calibrate on a printed coupon."}
+                              "polymer prints tested up to 4.4x softer than designed. Calibrate on a printed coupon."}
     g = process_group(proc.kind)
     return k, {"factor": [float(k.min()), float(k.max())], "group": g, "sources": SOURCES[g],
                "basis": f"published compression tests ({g}{'' if g == proc.kind else ' data, for ' + proc.kind}; "

@@ -22,7 +22,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "bench"))
 
-from loadpath.lattice_print import PRINT_FIT, fit, fit_rows, print_factor  # noqa: E402
+from loadpath.lattice_print import PRINT_FIT, fit, fit_rows, print_factor, strain_share  # noqa: E402
 
 RESULTS = ROOT / "bench" / "results" / "published-experiments.json"
 FIT = ROOT / "bench" / "results" / "lattice-print-fit.json"
@@ -37,9 +37,9 @@ def test_shipped_fit_matches_the_data():
 
 
 def test_held_out_bands():
-    """docs/VALIDATION.md: designed geometry median error 1.68x (worst
-    4.1x); with the factor, held out one at a time, 1.23x (worst 2.04x);
-    each paper held out reads a median 0.9-1.2x; as-printed first yield is
+    """docs/VALIDATION.md: designed geometry median error 1.85x (worst
+    4.4x); with the factor, held out one at a time, 1.24x (worst 2.05x);
+    each paper held out reads a median 0.86-1.24x; as-printed first yield is
     under every measured strength."""
     import lattice_print_fit
 
@@ -51,12 +51,17 @@ def test_held_out_bands():
         assert 0.85 < s["median"] < 1.25, src
     assert res["strength"]["designed"]["max"] > 1.1           # the PLA Schwarz P miss
     assert res["strength"]["asPrintedHeldOut"]["max"] < 0.95
-    # struts: the stress reading holds with either strut paper held out
-    st = res["strainShare"]["strut"]
-    assert st["shipped"] == 0.0 and all(v["share"] == 0.0 and v["max"] < 0.95 for v in st["sourceOut"].values())
-    # FDM struts: tighter than the strain reading's 0.07-0.41x
+    # neither family ships less strain reading than the data ask for
+    share = res["strainShare"]
+    assert all(s["shipped"] >= s["chosen"] - 1e-9 for s in share.values())
+    # the documented weakness: without Abou-Ali nothing asks struts for it,
+    # and its octets then read just over their yield
+    out = share["strut"]["sourceOut"]
+    assert out["abouali2022"]["share"] == 0.0 and 1.0 < out["abouali2022"]["max"] < 1.1
+    assert out["guerrasilva2021"]["max"] < 0.95
+    # FDM struts: 0.14-0.66x, the cost of the octets' share (0.19 on stress alone)
     fdm_struts = [p["asPrintedFirstYieldHeldOut"] for p in res["specimens"].values() if p["source"] == "guerrasilva2021"]
-    assert min(fdm_struts) > 0.15 and max(fdm_struts) < 0.8
+    assert min(fdm_struts) > 0.13 and max(fdm_struts) < 0.8
 
 
 def test_factor_by_process():
@@ -64,14 +69,45 @@ def test_factor_by_process():
     mjf = print_factor("mjf", "gyroid", 0.2)[0]
     fdm_sheet = print_factor("fdm", "gyroid", 0.2)[0]
     fdm_strut = print_factor("fdm", "kelvin", 0.2)[0]
-    assert sls == mjf and 0.85 < sls <= 1.0
-    assert 0.6 < fdm_sheet < 0.7
-    assert 0.35 < fdm_strut < 0.45
+    # at rho 0.2 the density term is nothing: the group's own factor
+    a = PRINT_FIT["intercept"]
+    assert sls == mjf and np.isclose(sls, np.exp(-a["sls"]))
+    assert np.isclose(fdm_sheet, np.exp(-a["fdm"]))
+    assert np.isclose(fdm_strut, np.exp(-a["fdm"] - PRINT_FIT["strut"]))
+    assert fdm_strut < fdm_sheet < sls < 1.0
     assert print_factor("dlp", "diamond", 0.2)[0] == print_factor("sla", "diamond", 0.2)[0]
     # denser lattices are the more over-read; capped at the designed stiffness
     assert print_factor("fdm", "gyroid", 0.35)[0] < fdm_sheet
     assert print_factor("sls", "gyroid", 0.05)[0] == 1.0
     assert print_factor("lpbf", "gyroid", 0.2) is None and print_factor(None, "gyroid", 0.2) is None
+
+
+def _rho(sid):
+    from loadpath.validation import load_experiments
+
+    return next(s for s in load_experiments()["specimens"] if s["id"] == sid)["lattice"]["rho"]
+
+
+# one per family the bare-face model treats apart (homogenized.FACE_CUT)
+@pytest.mark.parametrize("sid", ["shev-sls-gyroid", "aa-octet-11", "aa-kelvin-14"])
+def test_the_fit_is_of_todays_lattice_model(sid):
+    """PRINT_FIT and STRAIN_SHARE correct the homogenized check as it read
+    the 33 specimens when they were fitted. A change to that check moves the
+    readings and leaves the fit stale (it did once: FACE_CUT raised them
+    7-14%, unnoticed). If this fails and the change is meant, rerun
+    bench/published_experiments.py, then bench/lattice_print_fit.py, ship
+    its PRINT_FIT and shares, then the --as-printed-only rows."""
+    import published_experiments as bench
+    from loadpath.validation import load_experiments
+
+    d = load_experiments()
+    s = next(x for x in d["specimens"] if x["id"] == sid)
+    now, _ = bench.specimen_check(s, d["materials"][s["material"]], bench.QUICK_CELLS)
+    saved = json.loads(RESULTS.read_text())[sid]["quick"]
+    assert saved["cells"] == bench.QUICK_CELLS
+    for key in ("E", "firstYield"):
+        assert np.isclose(now[key], saved[key], rtol=0.01), (
+            f"{sid} {key}: {now[key]:.4g} now, {saved[key]:.4g} when the print factor was fitted; refit (see docstring)")
 
 
 def _specimen(sid="shev-fdm-primitive", process=None):
@@ -95,7 +131,8 @@ def test_homogenized_check_reads_the_print():
     doc, st = _specimen(process={"type": "fdm"})
     r = homogenized_check(doc, st, cells=8000, contact_band=10.0, buckling=False)
     k = r["latticePrint"]["factor"][0]
-    assert r["latticePrint"]["group"] == "fdm" and 0.6 < k < 0.75
+    assert r["latticePrint"]["group"] == "fdm"
+    assert np.isclose(k, print_factor("fdm", "primitive", _rho("shev-fdm-primitive"))[0], rtol=0.02)
     c0, c1 = base["cases"][0], r["cases"][0]
     # a lattice between platens: the lattice softens by k (platens do not)
     assert 0.85 / k < c1["deflection"] / c0["deflection"] < 1.0 / k
@@ -168,7 +205,7 @@ def test_bench_as_printed_rows():
     assert b.min() > 1.0
 
 
-def test_struts_read_the_stress_they_carry():
+def test_struts_read_mostly_the_stress_they_carry():
     from loadpath.homogenized import homogenized_check
 
     doc, st = _specimen("aa-kelvin-14")
@@ -179,4 +216,6 @@ def test_struts_read_the_stress_they_carry():
     assert k < 0.8
     c0, c1 = base["cases"][0], r["cases"][0]
     assert c1["deflection"] / c0["deflection"] > 0.85 / k
-    assert 0.9 < c1["peakStress"] / c0["peakStress"] < 1.1
+    # 1/k of extra strain, STRAIN_SHARE of it read as wall stress
+    want = k ** -strain_share("kelvin")
+    assert abs(c1["peakStress"] / c0["peakStress"] / want - 1) < 0.1
