@@ -1831,6 +1831,52 @@ def test_triangle_normal_area_checks_final_cuts_before_rejecting_an_oversized_fa
         _normal_area(*args)
 
 
+def test_triangle_normal_area_samples_curved_quarters_within_the_working_set():
+    from unittest.mock import patch
+    from loadpath.panelerror import _normal_area
+
+    # On z = 3u³ - 3u² + 9u the slope is 8 + (3u-1)². By similarity
+    # the strip |3u-1| <= 1/64 occupies 1/72 of this triangle. Interpolated
+    # midpoints alone leave a gap above .001 at this batch size.
+    uv = np.array([[0., 0.], [1., 0.], [0., 1.]])
+    batches = []
+
+    def normals(x):
+        batches.append(len(x))
+        return np.column_stack((-(8 + (3*x[:, 0]-1)**2), np.zeros(len(x)), np.ones(len(x))))
+
+    cells = np.column_stack((uv, normals(uv)))[None]
+    source = np.array([[0., 0., 1.]])
+    angle = np.arctan(8 + 1/64**2)
+    capacity = 264
+    for direction, limit, exact in ((source, angle, 71/72), (-source, np.pi-angle, 1/72)):
+        batches.clear()
+        with patch.object(S, "_BASIS_CACHE_MAX_ENTRY", capacity*cells[0].nbytes):
+            lo, hi, samples = _normal_area(cells, direction, np.array([[18., 0.]]), normals, limit, .001)
+        assert max(batches) <= capacity and sum(batches) == samples
+        assert lo[0] <= exact <= hi[0] <= lo[0] + .001
+
+
+def test_triangle_normal_area_rejects_collapsed_quarters():
+    from unittest.mock import patch
+    from loadpath.panelerror import _normal_area
+
+    # Midpoints rounding to an endpoint give unequal child areas.
+    # Equal weights would report an upper bound below the exact 7/8.
+    h = 4*np.spacing(.5)
+    uv = np.array([[.5, 0.], [.5+h, 0.], [.5, 1.]])
+
+    def normals(sites):
+        x = (sites[:, 0]-.5)/h
+        return np.column_stack((-(2+(x-.5)**2), np.zeros(len(x)), np.ones(len(x))))
+
+    cells = np.column_stack((uv, normals(uv)))[None]
+    with patch.object(S, "_BASIS_CACHE_MAX_ENTRY", 4*cells[0].nbytes), \
+            np.testing.assert_raises_regex(ValueError, "working set"):
+        _normal_area(cells, np.array([[0., 0., 1.]]), np.array([[2/h**2, 0.]]),
+                     normals, np.arctan(2+1/256), .2)
+
+
 def test_triangle_normal_area_evaluates_only_new_corners_after_bisection():
     from unittest.mock import patch
     from loadpath import panelerror
