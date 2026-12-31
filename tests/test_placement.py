@@ -6,7 +6,7 @@ import pytest
 
 m3d = pytest.importorskip("manifold3d")
 
-from loadpath import interiorlayout, placement
+from loadpath import placement
 from loadpath.shapes import MeshShape, trimesh_from_manifold
 
 
@@ -27,10 +27,17 @@ def _place(ext, comps, **kw):
     return r["best"]
 
 
-def test_clearance_is_the_tolerances_root_sum_square():
-    need, why = interiorlayout.clearance(0.4, "pa12", "sls")
-    assert need == pytest.approx(0.5) and "0.3" in why and "0.4" in why
-    assert interiorlayout.clearance(None, "pa12", {"type": "sls"})[0] == pytest.approx(0.361, abs=1e-3)
+def test_a_pouch_cell_keeps_more_room_along_its_length_than_through_it():
+    """Half the seat's play a side (interiorfits.side_gap): 0.52 mm along the
+    cell, 0.21 through it. It fits a cavity 0.55 mm longer each end, and not
+    one 0.45 longer."""
+    cell = {"id": "cell", "kind": "pouch-cell", "size": [40, 24, 6], "growth": 0.0, "mass": 0.02, "rotate": "none"}
+    fits = placement.place(_solid(_box((43.1, 32, 14))), [cell], skin=1.0, pitch=0.7, material="pa12", process="sls")
+    assert not fits["blocked"], fits["blocked"]
+    need = fits["best"]["components"]["cell"]["clearance"]
+    assert need["alongOwnAxes"] == pytest.approx([0.52, 0.29, 0.21], abs=0.01) and need["need"] == min(need["alongOwnAxes"])
+    tight = placement.place(_solid(_box((42.9, 32, 14))), [cell], skin=1.0, pitch=0.7, material="pa12", process="sls")
+    assert "cell" in tight["blocked"]
 
 
 def test_a_part_no_rule_holds_sits_on_a_wall_and_evenly_across():
@@ -40,7 +47,7 @@ def test_a_part_no_rule_holds_sits_on_a_wall_and_evenly_across():
     c = lay["components"]["slab"]
     assert np.allclose(c["centre"][:2], 0.0, atol=0.1)
     seat = 9.0 - 3.0 - abs(c["centre"][2])
-    assert 0.33 <= seat < 1.4          # the clearance, within a grid cell
+    assert 0.15 <= seat < 1.2          # the clearance, within a grid cell
     w = c["why"]["x"]
     assert w["-"]["gap"] == pytest.approx(14.0, abs=0.15) and w["+"]["gap"] == pytest.approx(14.0, abs=0.15)
     assert w["-"]["to"] == "skin" and "evenly" in w["set"]

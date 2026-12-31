@@ -49,10 +49,10 @@ def rounded_box(size, r, seg=48):
                                     for x in (-sx, sx) for y in (-sy, sy) for z in (-sz, sz)])
 
 
-def write(out, door=False):
+def write(out, door=False, length=84.0):
     import manifold3d as m3d
     os.makedirs(out, exist_ok=True)
-    L, W, H = 84.0, 56.0, 24.0
+    L, W, H = float(length), 56.0, 24.0
     ext = rounded_box((L, W, H), 9.0)
     # the USB-C port: a slot through the -y end
     # (each opening is drawn just through the 1.2 mm skin: a deeper cut would
@@ -116,10 +116,11 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default="puck-out")
     ap.add_argument("--door", action="store_true", help="one piece, everything in through a battery door")
+    ap.add_argument("--length", type=float, default=84.0, help="mm of the exterior: the same corners, width and port")
     ap.add_argument("--run", action="store_true")
     ap.add_argument("--quick", action="store_true")
     a = ap.parse_args()
-    brief = write(a.out, door=a.door)
+    brief = write(a.out, door=a.door, length=a.length)
     cmd = [sys.executable, "-m", "loadpath", "enclosure", brief, "--out", os.path.join(a.out, "enclosure")] + \
         (["--run"] if a.run else []) + (["--quick"] if a.quick else [])
     sys.exit(subprocess.call(cmd))

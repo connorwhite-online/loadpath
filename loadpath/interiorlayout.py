@@ -2,10 +2,8 @@
 What a good interior layout is, in millimetres: the needs and costs
 placement.py places by, and the reasons it gives.
 
-**Clearance has a source** (`clearance`). The play a bought part needs in a
-printed seat so it goes in with both at their tolerances: the root sum square
-of the process's accuracy (dfm_reference) and the part's own, the same floor
-`loadpath interior` grades by. A pouch cell also grows: "up to 10%
+**Clearance has a source** (interiorfits.side_gap): each side of a part gets
+half the play its seat needs to take it with both at their tolerances. A pouch cell also grows: "up to 10%
 thicker" over its life, and the compartment has to allow for it (Jauch,
 White Paper: Guide to the Design of Lithium Polymer Batteries, 02-2019,
 checked 2026-12-31). That growth is reserved on the side away from the face
@@ -37,33 +35,13 @@ exterior is only ever reported on, never changed.
 """
 from __future__ import annotations
 
-import math
-
 import numpy as np
 
-__all__ = ["clearance", "swelling", "Costs", "explain", "spare", "travel"]
+__all__ = ["swelling", "Costs", "explain", "spare", "travel"]
 
 POUCH_SWELL = 0.10          # of thickness over life (Jauch 02-2019, above)
 _DENSITY = 2.0e-6           # kg/mm3 where no mass is given, ranking only
 _XYZ = "xyz"
-
-
-def clearance(tolerance=None, material=None, process=None) -> tuple[float, str]:
-    """(mm, where it comes from) a part keeps off a printed wall. tolerance:
-    +- mm on its own outline (default a routed board's, interior.SOURCES)."""
-    from .dfm_reference import material_entry
-    part = 0.2 if tolerance is None else float(tolerance)
-    kind = str(process.get("type", "") if isinstance(process, dict) else process or "").lower()
-    mat = material.get("name") if isinstance(material, dict) else material
-    e = material_entry(mat, kind) if mat and kind else None
-    if not e or not e.get("accuracy"):
-        return 0.5, "0.5 mm default: no published accuracy for this material and process"
-    wall = float(e["accuracy"])
-    if wall > 1.0:
-        # a flexible card's figure is what a soft part may be out by lying
-        # free; round a part it gives
-        return 0.5, f"0.5 mm default: {mat} is soft and gives round a part (its own figure is +-{wall:g} mm)"
-    return round(math.hypot(wall, part), 3), f"rss of the wall's +-{wall:g} mm ({mat} by {kind}) and the part's +-{part:g} mm"
 
 
 def swelling(c: dict, size) -> tuple[int, float] | None:
@@ -241,7 +219,8 @@ def facing(meshes, n: int = 700):
 def explain(lay: dict, byid: dict, room_of: dict, needs: dict, settled: dict, reach: float) -> None:
     """Write `why` on every placed component: per axis what set it, and the
     gap each way with what stands there. room_of: {obstacle id: callable}
-    (the skin and every component); needs: {group: (mm, source)}."""
+    (the skin and every component); needs: {group: (mm, source[, mm along each
+    of its own axes, where they differ])}."""
     comps = lay["components"]
     for cid, rec in comps.items():
         g = rec["group"]
@@ -264,7 +243,8 @@ def explain(lay: dict, byid: dict, room_of: dict, needs: dict, settled: dict, re
             row["set"] = settled.get(g, {}).get(_XYZ[a], "evenly between what is each side")
             why[_XYZ[a]] = row
         rec["why"] = why
-        rec["clearance"] = {"need": round(needs[g][0], 3), "source": needs[g][1]}
+        rec["clearance"] = {"need": round(needs[g][0], 3), "source": needs[g][1],
+                            **({"alongOwnAxes": needs[g][2]} if len(needs[g]) > 2 else {})}
 
 
 def spare(lay: dict, cavity: np.ndarray, room: np.ndarray, outer: np.ndarray, openings: dict, skin: float, lo0, h: float,
@@ -292,7 +272,8 @@ def spare(lay: dict, cavity: np.ndarray, room: np.ndarray, outer: np.ndarray, op
         ix = ix[np.all((ix >= 0) & (ix < n), axis=1)]
         ix = ix[outer[ix[:, 0], ix[:, 1], ix[:, 2]]]
         if len(ix):
-            pts.append((tuple(ix.T), skin + needs.get(lay["components"][cid]["group"], (0.5,))[0]))
+            n_ = needs.get(lay["components"][cid]["group"], (0.5, ""))
+            pts.append((tuple(ix.T), skin + (max(n_[2]) if len(n_) > 2 else n_[0])))
     inward, stops = {}, {}
     for a in range(3):
         for s, sg in ((0, "-"), (1, "+")):

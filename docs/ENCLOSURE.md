@@ -67,7 +67,7 @@ zero is a fit. Among the fits the rules choose:
 | `watts`, `maxTemp` | a hot part kept off a part with a temperature limit, and hot parts apart (`placement.heat`) |
 | `placement.centerOfMass` | the layout's centre of mass toward a point, or low along an axis |
 | `kind: "pouch-cell"`, `growth` | room for the cell to swell, on the side away from where it is held, kept clear of other parts and of plastic: its maker's figure, or 10% of its thickness ("they can grow up to 10% thicker", [Jauch, Guide to the Design of Lithium Polymer Batteries](https://www.jauch.com/downloadfile/5c8fa8421814625c73ecb3a6beacac920/white_paper_guide_to_the_design_of_lipo_batteries_02-2019_en.pdf), checked 2026-12-31) |
-| `margin`, `tolerance` | the room kept round a part: `margin` if given, else the root sum square of the process's accuracy and the part's own (0.36 mm for a routed board in PA12 by SLS), the floor [INTERIOR.md](INTERIOR.md) grades by |
+| `margin`, `tolerance` | the room kept on each side of a part: `margin` if given, else half the play its seat needs for the process's accuracy and the part's own ([TOLERANCES.md](TOLERANCES.md)): 0.18 mm for a routed board in PA12 by SLS; for a pouch cell 0.52 mm along it, 0.29 across and 0.21 through, `clearance.alongOwnAxes` in the report |
 
 **When a part has less play than a grid cell**, the grid only proposes and
 exact distances decide: the part is slid, a small step at a time, to where
@@ -106,7 +106,8 @@ samples of the part's surface: the room reported per part
 the exterior has to spare. On the sensor puck:
 
 ```json
-"battery": {"clearance": {"need": 0.361, "source": "rss of the wall's +-0.3 mm (pa12 by sls) and the part's +-0.2 mm"},
+"battery": {"clearance": {"need": 0.212, "source": "half the seat's play by RSS: pa12 by sls, +-0.3 mm; ...",
+                          "alongOwnAxes": [0.522, 0.292, 0.212]},
             "growth": 0.6,
             "why": {"x": {"-": {"gap": 3.5, "to": "skin"}, "+": {"gap": 3.5, "to": "skin"},
                           "set": "evenly between what is each side"}, "...": {}}},

@@ -44,7 +44,7 @@ placed before what they share the room with).
 A rule that lines a part up with an opening or a press point outranks the
 others: `against` used to push a board sideways off the window its LED looks
 out of (a remote's sat 1.1 mm off it). The clearance each part keeps comes
-from the process and the part (interiorlayout.clearance) unless the brief
+from the process and the part (interiorfits.side_gap) unless the brief
 gives one, and a pouch cell's swelling is reserved.
 
 Nothing here changes the exterior. A part that fits nowhere is reported
@@ -201,6 +201,7 @@ class _Group:
         self.rots = rot
         self.margin = margin
         self.through = sorted({o for _, c in rules for o in c.get("through") or []})   # openings it stands out of
+        self.more = None                       # mm of clearance over `margin` along each kit axis, or None
         self.swellAsked = None                 # mm of room to swell it could not have in full
         self.fine = None                       # mm: room under this is read off the exterior's faces
         self.rim = None                        # a _Rim when it needs the room of an opening's bead
@@ -240,9 +241,18 @@ class _Group:
             return [np.zeros(3), -s * np.asarray(held)]
         return [0.5 * s * u, -0.5 * s * u]
 
+    def kept(self, R):
+        """The shifts whose copies cover the room kept for the group: its cell
+        grown, and on the axes that need more clearance than `margin`, more."""
+        out = self.swollen(R)
+        if self.more is not None:
+            U = np.asarray(R)
+            out = out + [sg * m * U[:, a] for a, m in enumerate(self.more) if m > 0 for sg in (1.0, -1.0)]
+        return out
+
     def room_sdf(self, R, t, p):
-        """sdf, with the room its cell swells into."""
-        return np.minimum.reduce([self.sdf(R, t + s, p) for s in self.swollen(R)])
+        """sdf, with the room kept for it."""
+        return np.minimum.reduce([self.sdf(R, t + s, p) for s in self.kept(R)])
 
     def member_verts(self, m):
         return np.asarray(self.meshes[m].vertices) - self.pivot
@@ -275,7 +285,8 @@ def place(exterior, components: list, *, skin: float = 1.0, openings=None, fixed
     matrix maps a component's own (kit) coordinates into the product's."""
     from scipy.signal import fftconvolve
 
-    from .interiorlayout import Costs, _runs, clearance, swelling
+    from .interiorfits import side_gap
+    from .interiorlayout import Costs, _runs, swelling
 
     t0 = time.time()
     rules = rules or {}
@@ -371,14 +382,25 @@ def place(exterior, components: list, *, skin: float = 1.0, openings=None, fixed
             given.append(cid)
             continue
         rot = rotations(c.get("rotate", "any"))
+        sides = None
         if c.get("margin") is not None:
             needs[cid] = (float(c["margin"]), f"{cid}.margin in the brief")
         elif margin is not None:
             needs[cid] = (float(margin), "placement.margin in the brief")
         else:
-            needs[cid] = clearance(max((byid[m]["tolerance"] for m in mem if byid[m].get("tolerance") is not None),
-                                       default=None), material, process)
+            tol = max((byid[m]["tolerance"] for m in mem if byid[m].get("tolerance") is not None), default=None)
+            sides, src = side_gap({**c, **({"tolerance": tol} if tol is not None else {})},
+                                  np.ptp(np.asarray(meshes[cid].bounds), axis=0), material, process)
+            needs[cid] = (max(sides), src)
         g = _Group(cid, mem, meshes, masses, rl, rot, needs[cid][0])
+        if sides is not None and max(sides) - min(sides) > 0.02 and not any(
+                rc.get(rr) is not None for _, rc in rl for rr in ("alignTo", "under")):
+            # a pouch cell's length varies more than its thickness: the least
+            # all round, and the rest along the axes that need it (a part on
+            # a line keeps the most all round: a shift would take it off its line)
+            g.margin = min(sides)
+            g.more = np.asarray(sides) - g.margin
+            needs[cid] = (g.margin, src, [round(v, 3) for v in sides])
         sw = swelling(c, np.ptp(np.asarray(meshes[cid].bounds), axis=0))
         if sw is not None:
             g.swell = (*sw, _axis_vec(c["against"]) if c.get("against") is not None else None)
@@ -518,7 +540,7 @@ def place(exterior, components: list, *, skin: float = 1.0, openings=None, fixed
             blocked = room < mg - slack
             # the part's own cells: a grid aligned with the cavity's
             V = g.verts @ R.T
-            V = np.vstack([V + s for s in g.swollen(R)])
+            V = np.vstack([V + s for s in g.kept(R)])
             vlo, vhi = V.min(axis=0), V.max(axis=0)
             na = np.ceil((vhi - vlo) / G.h).astype(int) + 2
             if np.any(na > np.asarray(G.n)):
@@ -644,7 +666,7 @@ def place(exterior, components: list, *, skin: float = 1.0, openings=None, fixed
                   **{k: (lambda p, gg=gb_all[k], RT=RT: gg.room_sdf(*RT, p)) for k, RT in s["poses"].items()}}
         for m in g.members:
             p = (_dense(g.meshes[m], 0.6) - g.pivot) @ R.T
-            p = np.vstack([p + v for v in g.swollen(R)]) + t
+            p = np.vstack([p + v for v in g.kept(R)]) + t
             skin_room = _exact_room(p, exterior, skin, op_shapes, [], {}, [], opening,
                                     (lr["recess"] if opening is not None else 0.3) - g.margin, sl, g.through, g.rim, g.fine)
             i = int(np.argmin(skin_room))
@@ -868,7 +890,7 @@ def _settle(s, gb, free, costs, heat, byid, meshes, exterior, skin, op_shapes, f
             def wall(p, g=g):
                 return _exact_room(p, exterior, skin, op_shapes, fixed, {}, [], through=g.through, rim=g.rim)
             full = np.vstack([_dense(g.meshes[m], 0.6) - g.pivot for m in g.members]) @ R.T
-            full = np.vstack([full + sh for sh in g.swollen(R)])
+            full = np.vstack([full + sh for sh in g.kept(R)])
 
             def _clear(t, move, room=room, full=full, need=g.margin):
                 """As much of the move as keeps every point its clearance."""
@@ -900,7 +922,7 @@ def _settle(s, gb, free, costs, heat, byid, meshes, exterior, skin, op_shapes, f
                 # no seat asked for: the nearest wall is what holds it
                 walls = {(a, sg): slide(sg * np.eye(3)[a], still, wall) for a in range(3) for sg in (-1.0, 1.0)}
                 a, sg = min(walls, key=walls.get)
-                step = slide(sg * np.eye(3)[a], g.swollen(R))
+                step = slide(sg * np.eye(3)[a], g.kept(R))
                 if not near or step >= walls[a, sg] - 0.05:
                     seat = a
                     why[k] = {"xyz"[a]: f"toward the nearest wall ({_axis_name(sg * np.eye(3)[a])}), which holds it"}
@@ -911,7 +933,7 @@ def _settle(s, gb, free, costs, heat, byid, meshes, exterior, skin, op_shapes, f
                 if a == seat:
                     continue
                 e = np.eye(3)[a]
-                lo, hi = slide(-e, g.swollen(R)), slide(e, g.swollen(R))
+                lo, hi = slide(-e, g.kept(R)), slide(e, g.kept(R))
                 if lo + hi < 0.05:
                     continue
                 x = np.unique(np.concatenate([np.linspace(-lo, hi, 81), [0.0, 0.5 * (hi - lo)]]))
@@ -1327,7 +1349,7 @@ def _exact_room(pts, exterior, skin, op_shapes, fixed, given_shapes, others, ope
 def _group_points(g, R):
     """Dense points of the group turned by R, its cell's room to swell included."""
     v = np.vstack([_dense(g.meshes[m], 0.6) for m in g.members]) - g.pivot
-    return np.vstack([v @ R.T + s for s in g.swollen(R)])
+    return np.vstack([v @ R.T + s for s in g.kept(R)])
 
 
 def _refine(g, R, t, lr, G, exterior, skin, op_shapes, fixed, given_shapes, poses, groups_by_id, rules_g, measure=False):
