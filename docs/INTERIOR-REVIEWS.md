@@ -135,6 +135,11 @@ The snap where the outer wall gives (ec25f35b) came of that.
 
 ## 2026-12-31, the pendant shuts (ec25f35b, a67837ab, 068755ae)
 
+**Not buildable as laid out, found after this was written.** The maker's cell is soldered to the board: its two tabs run down as stiff
+0.4 mm pins into two holes. The brief had left the two free, and loadpath turned the board 90 degrees under the cell, so the pins
+miss by about 9 mm. No reading saw it, and neither did I. The brief now places the two as one. What follows holds for the
+walls, the closure and the edges, not for the layout.
+
 ![the maker's pendant and loadpath's, the same cut](images/interiors/pendant-31dec4-long.png)
 
 | | housing | parts | closes | weakest load |
