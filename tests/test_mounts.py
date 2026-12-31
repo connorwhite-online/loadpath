@@ -717,3 +717,28 @@ def test_a_board_whose_edges_are_taken_is_held_by_posts_on_its_bare_middle(monke
     monkeypatch.setattr(mounts, "_under", lambda *a: False)
     was = held()[1]["parts"]["board"]
     assert was["open"] or was["unbalanced"]
+
+
+def test_a_motor_on_edge_by_a_round_wall_gets_a_flat_to_lean_on():
+    """A pendant's motor, its flat 0.7 to 0.9 mm off the round of the side wall and a step in that flat: only ribs at one end
+    stopped it, and it swung. The pad is flat, the fit's play off it, and takes it every way it was free."""
+    import trimesh
+    from loadpath.shapes import MeshShape, manifold_from_trimesh, trimesh_from_manifold
+    ext = MeshShape(trimesh.creation.cylinder(13.0, 18.0, sections=128))
+    up, down = np.array([0.0, 0.0, 1.0]), np.array([0.0, 0.0, -1.0])
+    # its flat out at x 10.5, a thinner end 1 mm behind it; the cell's corner of the board fills the other side
+    solid = manifold_from_trimesh(_box([8.4, -2.5, -1.5], [10.5, 2.5, 5.0])) - manifold_from_trimesh(_box([9.5, -3, -2], [11, 3, -0.4]))
+    parts = [mounts.Part("board", _box([-8.1, -7, -7], [8.1, 7, 5.0]), mass=0.005, legs=[(up, None)], kind="part"),
+             mounts.Part("motor", trimesh_from_manifold(solid), mass=0.0004, legs=[(down, None)], order=1, kind="motor")]
+    for p in parts:
+        p.com = p.mesh.bounds.mean(axis=0)
+
+    def wall(sg):
+        return lambda p: np.maximum.reduce([(d := ext.sdf(p)), -0.8 - d, sg * np.asarray(p, float).reshape(-1, 3)[:, 2]])
+    sh = [mounts.Shell("base", up, wall(1.0), home={"board"}), mounts.Shell("cover", down, wall(-1.0), home={"motor"})]
+    job = mounts._Job(ext, parts, sh, 0.8, "pa12", "mjf", None, 0.8, 1.5)
+    pad = mounts._side_pad(job, job.views["cover"], parts[1])
+    assert pad and pad["solid"].min_gap(solid, 3.0) == pytest.approx(pad["gap"]["drawn"], abs=0.02)
+    assert all(c["d"] @ [1, 0, 0] > 0.99 for c in pad["contacts"]) and pad["solid"].volume() > 1.0
+    moulded = mounts._Job(ext, parts, sh, 0.8, "abs", "moulding", None, 0.8, 1.5)
+    assert mounts._side_pad(moulded, moulded.views["cover"], parts[1]) is None

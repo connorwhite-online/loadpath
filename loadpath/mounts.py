@@ -2132,6 +2132,73 @@ def _land(job, view, part, drop) -> dict | None:
             "solid": man.transform(np.hstack([view.R.T, np.zeros((3, 1))]))}
 
 
+def _side_pad(job, view, part) -> dict | None:
+    """A pad on the side wall behind a flat face that stands along it (a coin motor on its edge, 0.5 to 0.9 mm off a
+    pendant's round wall): the wall's own curve met the motor on one line, and it swung about that. The pad is all of that
+    face its half has wall behind and nothing else in front of, flat, the fit's play off the part. None further off than two
+    walls (assumed: past that it is a post), or where the process sinks over it or cannot draw it (moulding)."""
+    import manifold3d as m3d
+    import shapely
+    import shapely.geometry as sg
+    from scipy.ndimage import binary_opening, label
+    from shapely.ops import unary_union
+    if job.process == "moulding":
+        return None
+    best, h = None, 0.2
+    # each flat by itself: a motor's leads leave it on a step, a second flat that faces the same way
+    F = np.round(part.mesh.face_normals, 2)
+    F = np.column_stack([F, np.round((part.mesh.triangles_center * F).sum(axis=1), 1)])
+    for key in np.unique(F[np.abs(F[:, :3] @ view.up) < 0.1], axis=0):
+        n = key[:3] / np.linalg.norm(key[:3])
+        u = np.cross(view.up, n)
+        u /= np.linalg.norm(u)
+        R = np.stack([u, np.cross(n, u), n])                     # local = R world
+        T = part.mesh.triangles[(F == key).all(axis=1)] @ R.T
+        level = float(T[:, :, 2].max())
+        face = unary_union([sg.Polygon(t[:, :2]) for t in T])
+        if face.area < (3 * job.t) ** 2:
+            continue
+        a, b, c, d = face.bounds
+        G = np.stack(np.meshgrid(np.arange(a, c + h, h), np.arange(b, d + h, h), indexing="ij"), -1)
+        q = G.reshape(-1, 2)
+        gap = job.gap(part, n, float(np.ptp(part.mesh.vertices @ n)))
+        ts = np.arange(0.0, 2.0 * job.skin + 0.05, 0.1)
+        W = np.column_stack([np.repeat(q, len(ts), axis=0), level + np.tile(ts, len(q))]) @ R
+        wall = (view.read(view.solid, view.local(W)) < 0.0).reshape(len(q), -1)
+        far = np.where(wall.any(axis=1), ts[np.argmax(wall, axis=1)], np.inf)
+        near = (view.read(view.others(part.id), view.local(W)) < CLEAR).reshape(len(q), -1) & (ts[None, :] <= far[:, None])
+        on = shapely.contains_xy(face, q[:, 0], q[:, 1]) & np.isfinite(far) & (far >= gap["drawn"]) & ~near.any(axis=1)
+        on &= ~view.shell.loses(W).reshape(len(q), -1)[:, ts <= gap["drawn"] + 0.1].any(axis=1)
+        w = max(int(math.ceil(0.5 * job.t / h)), 1)              # no narrower than the process forms
+        ball = np.hypot(*np.mgrid[-w:w + 1, -w:w + 1]) <= w
+        tag, _n = label(binary_opening(np.pad(on.reshape(G.shape[:2]), w), ball)[w:-w, w:-w])
+        size = np.bincount(tag.ravel())
+        size[0] = 0
+        if size.any() and (best is None or size.max() > best[0]):
+            cells = tag == size.argmax()
+            best = (size.max(), G[cells], R, level, float(far.reshape(cells.shape)[cells].max()), gap)
+    if best is None:
+        return None
+    _s, at, R, level, deep, gap = best
+    e, g = 0.5 * h, gap["drawn"]
+    # (each cell a hair wide of its own, or rounding leaves slits between them)
+    area = unary_union([sg.box(x - e, y - e, x + e, y + e).buffer(1e-3) for x, y in at]).buffer(-e).buffer(e).simplify(0.1 * h)
+    if area.geom_type != "Polygon":
+        return None
+    ring = np.asarray(sg.polygon.orient(area, 1.0).exterior.coords)[:-1]
+    man = m3d.Manifold.extrude(m3d.CrossSection([ring]), deep - g + 0.3).translate((0.0, 0.0, level + g))
+    rim = np.vstack([np.column_stack([at, np.full(len(at), level + z)]) for z in (g, 0.5 * (g + deep), deep)]) @ R
+    L = view.local(rim)
+    lo, hi = L.min(axis=0), L.max(axis=0)
+    w, c = 0.5 * float(hi[0] - lo[0]), at - at.mean(axis=0)
+    return {"part": part.id, "shell": view.shell.id, "kind": "pad", "p": 0.5 * (lo + hi)[:2], "n": np.array([1.0, 0.0]),
+            "poly": np.array([[-w, lo[2]], [w, lo[2]], [w, hi[2]], [-w, hi[2]]]), "width": float(hi[1] - lo[1]), "t": 2 * w, "w": 2 * w,
+            "H": deep - g, "gap": gap, "pts": rim, "checks": [],
+            "contacts": [{"p": np.append(at[int(np.argmax(c @ np.array([x, y])))], level) @ R, "d": R[2], "what": "stop",
+                          "half": (0.5 * job.t,) * 3} for x in (-1, 1) for y in (-1, 1)],
+            "solid": man.transform(np.hstack([R.T, np.zeros((3, 1))]))}
+
+
 def _pocket(job, view, part, bond) -> dict | None:
     """The one rim round a part glued to the wall it goes in toward: its own outline, the fit's gap wider, a wall thick,
     standing on that wall. The glue carries the part, so the rim only says where it goes and keeps it there while the
@@ -2488,6 +2555,17 @@ def _place(job, parts, shells, drop):
             # had a cell on its other side and no room for a rib there). Tape on the face that lies against the wall
             p.taped, said = True, []
             r = _report(job, p, mine, drop, why[p.id], home_of[p.id], said)
+        elif (r["unbalanced"] or r["open"]) and p.kind == "motor" and not p.held and not p.taped and not home_of[p.id].front:
+            pad = _side_pad(job, job.views[home_of[p.id].id], p)
+            if pad:
+                was, now = p.contacts, []
+                r2 = _report(job, p, mine + [pad], drop, why[p.id], home_of[p.id], now)
+                if (len(r2["open"]), sum(r2["unbalanced"].values())) < (len(r["open"]), sum(r["unbalanced"].values())):
+                    r, said = r2, now
+                    feats.append(pad)
+                    job.fixed_pts[pad["shell"]] = np.vstack([job.fixed_pts.get(pad["shell"], np.zeros((0, 3))), pad["pts"]])
+                else:
+                    p.contacts = was
         if (r["unbalanced"] or r["open"]) and not p.held and not p.taped and p.kind != "motor" and p.kind not in CELLS \
                 and _under(job, p, feats, shells, drop, add, [c for _f, c in p.contacts]):
             mine, said = [f for f in feats if f["part"] == p.id], []
