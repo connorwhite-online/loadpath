@@ -295,7 +295,7 @@ def line(suite: str, label: str, limit: float | None = None, case: str | None = 
     e = estimate(suite, case)
     if e is None:
         return f"{label}  peak not measured"
-    peak = f"over {e.get('allowedGB', e['peakGB'])} GB (stopped)" if e.get("stopped") else f"peak {e['peakGB']} GB"
+    peak = f"over {max(e['peakGB'], e.get('allowedGB') or 0.0)} GB (stopped)" if e.get("stopped") else f"peak {e['peakGB']} GB"
     if e.get("unfinished"):
         peak = f"at least {e['peakGB']} GB (run cut off)"
     why = refusal(suite, case, limit)
@@ -306,14 +306,19 @@ def line(suite: str, label: str, limit: float | None = None, case: str | None = 
 
 def record(suite: str, rows: list, path: str | None = None, commit: str | None = None) -> dict:
     """Write the `memory` of finished `rows` into the record (evals/baselines/memory.json), replacing the same
-    cases. A row run with --set goes under its case's "fits", if it finished. A row refused, skipped or cut short by a crash measured nothing and leaves the old figure."""
+    cases. A row run with --set goes under its case's "fits", if it finished. A row refused, skipped or cut short by a crash
+    measured nothing and leaves the old figure. A row of another tier than `suite` is an error: the desk hub's coarse
+    12.7 GB once stood as its full tier's, which had been stopped at 14.9."""
     path = path or RECORDS
     book = records(path)
     table = book.setdefault(suite, {})
     for r in rows:
         m = r.get("memory")
-        if not m or r.get("refused") or r.get("skipped") or "died" in m:
+        if (not m or r.get("refused") or r.get("skipped") or "died" in m
+                or (r.get("error") and "stopped" not in m and "unfinished" not in m)):
             continue
+        if r.get("tier") not in (None, suite.removeprefix("truth-")):
+            raise ValueError(f"{r['case']} ran on the {r['tier']} tier, not {suite}")
         old = table.get(r["case"]) or {}
         if r.get("set"):
             if old and "stopped" not in m and "unfinished" not in m and not r.get("error"):

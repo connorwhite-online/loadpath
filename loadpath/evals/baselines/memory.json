@@ -56,11 +56,45 @@
    "allowedGB": 13.45,
    "commit": "b1a9a9b"
   },
+  "enclosure-band-pod": {
+   "peakGB": 5.7,
+   "seconds": 357,
+   "allowedGB": 14.6,
+   "commit": "5bb53e3c"
+  },
   "enclosure-desk-hub": {
-   "peakGB": 12.67,
-   "seconds": 1074,
-   "allowedGB": 14.65,
-   "commit": "8907ab8"
+   "peakGB": 14.88,
+   "seconds": 1128,
+   "allowedGB": 5.57,
+   "stopped": "it held 14.9 GB and the box had 0.5 GB left",
+   "oneAtATime": true,
+   "commit": "5bb53e3c"
+  },
+  "enclosure-remote": {
+   "peakGB": 9.96,
+   "seconds": 1723,
+   "allowedGB": 14.53,
+   "commit": "5bb53e3c"
+  },
+  "enclosure-smart-button": {
+   "peakGB": 7.42,
+   "seconds": 335,
+   "allowedGB": 14.7,
+   "commit": "5bb53e3c"
+  },
+  "enclosure-speaker": {
+   "peakGB": 15.4,
+   "seconds": 938,
+   "allowedGB": 5.39,
+   "stopped": "it held 15.4 GB and the box had 0.5 GB left",
+   "oneAtATime": true,
+   "commit": "5bb53e3c"
+  },
+  "enclosure-tool-grip": {
+   "peakGB": 3.34,
+   "seconds": 120,
+   "allowedGB": 15.0,
+   "commit": "5bb53e3c"
   },
   "intercooler-pod-core": {
    "peakGB": 13.18,
@@ -87,12 +121,71 @@
    "allowedGB": 13.46,
    "commit": "b1a9a9b"
   },
+  "printed-hook": {
+   "peakGB": 9.92,
+   "seconds": 1294,
+   "allowedGB": 5.5,
+   "oneAtATime": true,
+   "commit": "5bb53e3c"
+  },
+  "robot-turret": {
+   "peakGB": 15.24,
+   "seconds": 3392,
+   "allowedGB": 10.51,
+   "stopped": "it held 15.2 GB and the box had 0.4 GB left",
+   "oneAtATime": true,
+   "commit": "5bb53e3c"
+  },
+  "robot-upper-arm": {
+   "peakGB": 10.1,
+   "seconds": 498,
+   "allowedGB": 14.63,
+   "commit": "5bb53e3c"
+  },
+  "robot-upper-arm-fine": {
+   "peakGB": 12.57,
+   "seconds": 3959,
+   "allowedGB": 14.64,
+   "commit": "5bb53e3c"
+  },
+  "robot-wrist-link-mjf": {
+   "peakGB": 7.1,
+   "seconds": 465,
+   "allowedGB": 14.57,
+   "commit": "5bb53e3c"
+  },
+  "robot-wrist-yoke": {
+   "peakGB": 5.79,
+   "seconds": 1704,
+   "allowedGB": 14.58,
+   "commit": "5bb53e3c"
+  },
   "wall-bracket-fasteners": {
    "peakGB": 11.43,
    "seconds": 2419,
    "allowedGB": 13.45,
    "unfinished": true,
    "commit": "b1a9a9b"
+  }
+ },
+ "coarse": {
+  "enclosure-desk-hub": {
+   "peakGB": 12.67,
+   "seconds": 1074,
+   "allowedGB": 14.65,
+   "commit": "8907ab87"
+  },
+  "enclosure-remote": {
+   "peakGB": 10.24,
+   "seconds": 1791,
+   "allowedGB": 14.62,
+   "commit": "8907ab87"
+  },
+  "enclosure-tool-grip": {
+   "peakGB": 14.79,
+   "seconds": 1825,
+   "allowedGB": 14.57,
+   "commit": "8907ab87"
   }
  }
 }

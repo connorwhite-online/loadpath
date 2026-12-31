@@ -5,6 +5,8 @@ import os
 import subprocess
 import sys
 
+import pytest
+
 from loadpath import membudget as mb
 from loadpath.evals import run as ev
 
@@ -121,3 +123,10 @@ def test_a_refused_case_is_a_row_not_a_run(tmp_path, monkeypatch):
     assert rows[0]["refused"] and not rows[0]["pass"]
     assert ev._refused([f], "full", 7e9) == {}
     assert ev._case_bytes(f, "full") == 6.0e9
+
+
+def test_a_crash_or_another_tier_is_not_recorded(tmp_path):
+    p, mem = str(tmp_path / "book.json"), {"peakGB": 2.5}
+    assert mb.record("full", [{"case": "speaker", "tier": "full", "error": "KeyError: 'face'", "memory": mem}], p) == {"full": {}}
+    with pytest.raises(ValueError, match="coarse"):
+        mb.record("full", [{"case": "hub", "tier": "coarse", "memory": mem}], p)
