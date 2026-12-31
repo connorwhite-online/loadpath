@@ -211,11 +211,11 @@ def hollowed(solid, section, views, scale, length, turned):
                 if rim is None:
                     raise ValueError(f"the section shows a hollow from {mouth[0] / s + length / 2:.0f} to {mouth[1] / s + length / 2:.0f} mm along the length, but the top view "
                                      "has no closed line there: how wide it is is not drawn")
-                tool = booleans.common(tool, _prism(_described(rim, views["top"], "top"), s, "zx", 3 * length,
-                                                    float(rim[:, 0].min() + rim[:, 0].max()) / 2 / s))[0]
+                tool = booleans.sure(booleans.common(tool, _prism(_described(rim, views["top"], "top"), s, "zx", 3 * length,
+                                                    float(rim[:, 0].min() + rim[:, 0].max()) / 2 / s)))
             else:
                 raise ValueError("a hollow that opens at an end or is closed all round needs a turned body: no view shows how wide it is")
-        solid = booleans.solids(booleans.cut(solid, tool)[0])[0]
+        solid = booleans.solids(booleans.sure(booleans.cut(solid, tool)))[0]
         report.append({"open": hollow["open"], "fromMm": float(P[:, 0].min() / k + length / 2) if hollow["open"] != "left" else 0.,
                        "deepMm": None if deep is None else float((np.ptp(section.box, axis=0)[1] / 2 - deep) / k)})
     return solid, {"hollows": report, "removedMm3": float(before - booleans.volume(solid))}

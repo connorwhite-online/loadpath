@@ -1267,7 +1267,7 @@ round; with no other view to speak for an oval it is taken as a circle, like any
 | [D283,793](https://patents.google.com/patent/USD283793S/en) shaker, 1986, two views | solid, Class A | 1.1 (5) / - / 0.7 (5) |
 | [D283,773](https://patents.google.com/patent/USD283773S/en) stemmed glass, 1986, two views | solid outside only; one seam on the stem 0.002 mm open, so no grade | 3.7 (5) / - / 2.5 (4) |
 | [D286,967](https://patents.google.com/patent/USD286967S/en) covered mug, 1986, two views | solid with its handle, Class A | 3.7 (5) / - / 1.7 (4) |
-| [D270,602](https://patents.google.com/patent/USD270602S/en) jug, 1983, two views and a section | solid with handle and spout, hollow, Class A; the handle is solid though its section draws a channel | 3.9 (6) / - / 3.4 (5) |
+| [D270,602](https://patents.google.com/patent/USD270602S/en) jug, 1983, two views and a section | solid with handle and spout, hollow (walls and floor 4 mm), Class A; handle and spout are solid though the section draws both open | 3.9 (6) / - / 3.4 (5) |
 | [D279,948](https://patents.google.com/patent/USD279948S/en) mug, 1985, two views | solid with its slotted handle; the handle's arc has one extremum too many for Class A; the slot runs on through the arc's ends | 2.1 (7) / - / 3.4 (5) |
 | [D280,452](https://patents.google.com/patent/USD280452S/en) hand vacuum, 1985 | solid; rolling balls, one corner rough, one edge left sharp | 1.5 (4) / 2.9 (4) / 2.5 (4) |
 | [D283,818](https://patents.google.com/patent/USD283818S/en) mouse, 1986 | solid; rolling balls | 3.6 (6) / 2.5 (7) / 3.9 (7) |
@@ -1282,7 +1282,7 @@ round; with no other view to speak for an oval it is taken as a circle, like any
 
 So no published drawing of a dome has been built yet; the dome is checked on a known form only (39.9 mm wide for 40, 9.9 high for 10).
 A mug drawn in simulated ink comes back with its handle and spout within 0.3 mm in reach and width, volume within 2.5 %.
-Hollows too: a cup and a dish drawn in simulated ink come back Class A, wall volume within 2 %. D270,602's is a published one. D283,868 has a section too, but it is broken short and is refused.
+Hollows too: a cup and a dish drawn in simulated ink come back Class A, wall volume within 2 %. D270,602's is a published one (until the evening of 2026-12-31 this page called it hollow when it was not: the cut had silently done nothing, which `booleans` now catches). D283,868 has a section too, but it is broken short and is refused.
 
 Whether the top view is the right way round was decided for four of the first nine, all four correctly as judged by eye; D280,725 has its buttons at opposite ends in the two
 views and came out undetermined, just short of the bar.

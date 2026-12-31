@@ -364,7 +364,7 @@ def raised(views, whole, scale):
         back.SetTranslation(gp_Vec(0, float(lift), float(along)))
         body = BRepBuilderAPI_Transform(BRepBuilderAPI_Transform(body, up, True).Shape(), move, True).Shape()
         solid = BRepBuilderAPI_Transform(solid, back, True).Shape()
-        return booleans.solids(booleans.fuse(solid, body)[0])[0]
+        return booleans.solids(booleans.sure(booleans.fuse(solid, body)))[0]
 
     rest = {}
     for n in ("side", "top", "front"):

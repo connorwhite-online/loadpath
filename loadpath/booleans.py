@@ -16,7 +16,9 @@ what came out, and return the result with a short report instead of raising:
 A result is accepted only if it is valid, has the expected number of solids
 (`expect_solids`, default 1; None skips), has a volume that fits the operation
 (fuse between the larger input and the sum, cut at most `a`, common at most
-the smaller), and a later boolean still works on it (a probe slice through
+the smaller), does not claim that two shapes which overlap never met (OpenCascade
+returned a jug uncut, and valid, when the tool ended flush with its rim; points inside
+both decide), and a later boolean still works on it (a probe slice through
 the middle: the two halves' volumes must add to the whole). Strategies are
 tried in order until one is accepted: plain, fuzzy values 1e-6..1e-3 of the
 part size, then ShapeFix on copies of the inputs. When none is, the shape
@@ -189,7 +191,29 @@ def _probe(shape, vol):
         return False
 
 
-def _accept(op, res, va, vb, expect_solids, fast=False, vtol=0.02):
+def _shared(a, b, n=6):
+    """Volume two solids share, from points on an n x n x n grid over the overlap of their boxes: coarse, and never near nothing for a real overlap."""
+    from OCP.BRepClass3d import BRepClass3d_SolidClassifier
+    from OCP.gp import gp_Pnt
+    from OCP.TopAbs import TopAbs_IN
+    (la, ha), (lb, hb) = box(a), box(b)
+    lo, hi = np.maximum(la, lb), np.minimum(ha, hb)
+    if (hi <= lo).any():
+        return 0.0
+    at = (np.arange(n) + 0.5) / n
+    P = lo + np.stack(np.meshgrid(at, at, at, indexing="ij"), -1).reshape(-1, 3) * (hi - lo)
+    for s in (a, b):
+        cl, inside = BRepClass3d_SolidClassifier(_shape(s)), []
+        for q in P:
+            cl.Perform(gp_Pnt(*map(float, q)), 1e-7)
+            inside.append(cl.State() == TopAbs_IN)
+        P = P[np.array(inside, bool)]
+        if not len(P):
+            return 0.0
+    return float(len(P) / n ** 3 * np.prod(hi - lo))
+
+
+def _accept(op, res, va, vb, expect_solids, fast=False, vtol=0.02, shared=None):
     """(ok, why, volume) for a boolean's result."""
     if res is None or res.IsNull():
         return False, "no result", 0.0
@@ -205,6 +229,9 @@ def _accept(op, res, va, vb, expect_solids, fast=False, vtol=0.02):
               "common": (0.0, min(va, vb))}[op]
     if not (lo - tol <= v <= hi + tol):
         return False, f"volume {v:.4g} outside [{lo:.4g}, {hi:.4g}]", v
+    apart = {"fuse": va + vb - v, "cut": va - v, "common": v}[op]     # what the result says the two share
+    if shared is not None and apart <= tol and shared() > 2 * tol:
+        return False, "it says the two shapes never meet, and they overlap", v
     if v > 0 and n and not fast and not _probe(res, v):
         return False, "a later boolean fails on it", v
     return True, "ok", v
@@ -228,7 +255,13 @@ def _one(op, a, b, expect_solids, keep_largest=False, fast=False, deadline=None)
         + [("healed inputs", 0.0, True), ("healed inputs, fuzzy 1e-5", 1e-5 * sz, True)]
     if fast:
         plan = [("plain", 0.0, False), ("fuzzy 1e-05", 1e-5 * sz, False)]
-    tries = []
+    tries, known = [], []
+
+    def shared():
+        if not known:
+            known.append(_shared(a, b))
+        return known[0]
+
     for name, fz, heal in plan:
         if deadline is not None and time.time() > deadline:
             tries.append({"strategy": name, "ok": False, "why": "time budget used up"})
@@ -241,7 +274,7 @@ def _one(op, a, b, expect_solids, keep_largest=False, fast=False, deadline=None)
             dropped = []
             if keep_largest and res is not None and not res.IsNull() and len(solids(res)) > 1:
                 res, dropped = _largest(res)                  # a sliver the cut split off is dropped, not fatal
-            ok, why, v = _accept(op, res, va, vb, expect_solids, fast, vtol)
+            ok, why, v = _accept(op, res, va, vb, expect_solids, fast, vtol, shared)
         except Exception as e:                # OpenCascade raises on some bad input
             res, ok, why, v = None, False, f"{type(e).__name__}: {e}", 0.0
         tries.append({"strategy": name, "ok": ok, "why": why})
@@ -289,6 +322,14 @@ def cut(a, b, expect_solids=1, keep_largest=False, fast=False, budget=None):
     (the dropped volumes are in each step's `dropped`) instead of skipping the
     step for "2 solids"; it works the same on fuse and common."""
     return _apply("cut", a, b, expect_solids, keep_largest, fast, budget)
+
+
+def sure(made):
+    """The shape of a `(shape, report)`, for a caller that cannot go on without the step: raises where it was skipped."""
+    shape, report = made
+    if not report["ok"]:
+        raise RuntimeError(f"{report['operation']} failed: {report['failed']}")
+    return shape
 
 
 def cut_together(a, tools, expect_solids=1):

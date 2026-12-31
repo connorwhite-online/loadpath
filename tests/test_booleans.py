@@ -108,6 +108,24 @@ def test_inset_shrinks_a_box_and_refuses_a_collapse():
     assert not rep["ok"] and abs(B.volume(t) - 1200.0) < 1.0        # unchanged
 
 
+def test_a_cut_that_did_nothing_is_not_taken(monkeypatch):
+    """OpenCascade returned a jug whole, valid and with one solid, when the tool for its inside ended flush with its rim."""
+    a, b = box(0, 0, 0, 10, 10, 10), box(1, 1, 1, 8, 8, 9)
+    run, calls = B._run, []
+
+    def lazy(op, x, y, fuzzy):
+        calls.append(op)
+        return x if len(calls) == 1 else run(op, x, y, fuzzy)
+
+    monkeypatch.setattr(B, "_run", lazy)
+    s, rep = B.cut(a, b)
+    assert rep["ok"] and abs(B.volume(s) - (1000 - 576)) < 1
+    assert "never meet" in rep["steps"][0]["attempts"][0]["why"]
+    monkeypatch.setattr(B, "_run", lambda op, x, y, fuzzy: x if op == "cut" else run(op, x, y, fuzzy))
+    with pytest.raises(RuntimeError, match="never meet"):
+        B.sure(B.cut(a, b))
+
+
 def test_fast_mode_and_budget():
     a, b = box(0, 0, 0, 10, 10, 10), box(5, 5, 5, 10, 10, 10)
     s, rep = B.fuse(a, b, fast=True)

@@ -295,6 +295,7 @@ def arms(solid, found, length):
     kf = k / found["ratio"]
     body = found["bodyPolygon"]
     middle = (body.bounds[0] + body.bounds[2]) / 2 / k
+    ends = [float(q[2]) for q in booleans.box(solid)]                # as built, which the described profile leaves a hair off as drawn
     report = []
     for name in ("up", "down"):
         if name not in found:
@@ -315,7 +316,6 @@ def arms(solid, found, length):
         tip = shapely.intersection(plan, box(-r, sign * high - 2 * F.error, r, sign * high + 2 * F.error))
         plan = shapely.union_all([plan] + [affinity.translate(tip, 0, sign * d) for d in np.arange(1, 8 * F.error)])
         reach, across = 0.75 * length, 1.5 * half / kf                  # past both ends, and past the arm's own width
-        long = (body.bounds[2] - body.bounds[0]) / k
         before = booleans.volume(solid)
         lo = hi = 2 * length
         for sign in _flush(a["side"], body, S.error):
@@ -323,17 +323,17 @@ def arms(solid, found, length):
             edge = side.bounds[0] if sign < 0 else side.bounds[2]
             strip = shapely.intersection(side, box(edge - 4 * S.error, -1e6, edge + 4 * S.error, 1e6))
             side = shapely.union_all([side] + [affinity.translate(strip, sign * d) for d in np.arange(1, 8 * S.error)])
-            lo, hi = (long / 2, hi) if sign < 0 else (lo, long / 2)
+            lo, hi = (-ends[0], hi) if sign < 0 else (lo, ends[1])
         tool = _moved(_tool(side, S, k, "zy", across), -middle)
         if a["hole"] is not None:
             hole = a["hole"]
             if hole.distance(body) <= 2 * S.error + S.stroke:           # one line for both: the hole's floor is the body
                 hole = _rooted(hole, body, deep * found["ratio"] + 8 * S.error, 2 * S.error + S.stroke)
-            tool = booleans.cut(tool, _moved(_tool(hole, S, k, "zy", across), -middle))[0]
-        tool = booleans.common(tool, _tool(plan, F, kf, "xy", reach, "front"))[0]
+            tool = booleans.sure(booleans.cut(tool, _moved(_tool(hole, S, k, "zy", across), -middle)))
+        tool = booleans.sure(booleans.common(tool, _tool(plan, F, kf, "xy", reach, "front")))
         if min(lo, hi) < 2 * length:
-            tool = booleans.common(tool, BRepPrimAPI_MakeBox(gp_Pnt(-2 * length, -2 * length, -lo), gp_Pnt(2 * length, 2 * length, hi)).Shape())[0]
-        whole = booleans.solids(booleans.fuse(solid, tool)[0])
+            tool = booleans.sure(booleans.common(tool, BRepPrimAPI_MakeBox(gp_Pnt(-2 * length, -2 * length, -lo), gp_Pnt(2 * length, 2 * length, hi)).Shape()))
+        whole = booleans.solids(booleans.sure(booleans.fuse(solid, tool)))
         if len(whole) != 1 or booleans.volume(whole[0]) <= before * (1 + 1e-6):
             raise RuntimeError("the arm did not join the body")
         solid = whole[0]
