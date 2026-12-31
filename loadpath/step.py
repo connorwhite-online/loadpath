@@ -689,10 +689,48 @@ def _on_float32(mesh):
     return trimesh.Trimesh(V, np.asarray(mesh.faces), process=False)
 
 
+PLANE_AREA = 1.0      # mm2: a mesh's flat at least this large stays on its own plane through decimation
+
+
+def _on_its_planes(full, coarse, tol=2e-3):
+    """`coarse`, a decimation of `full`, with every vertex that lies on one of `full`'s flat faces put exactly on it. Quadric
+    decimation solves for each vertex, and on a flat face that system is singular across the plane's own directions: vertices came
+    out up to a micron or two off the plane (15% of those on a plate's face), so no two facets there shared a plane and one drawn
+    face was written as 183 STEP faces. `tol` is how far the solve strays, not a snapping distance: nothing further off moves."""
+    from scipy.spatial import cKDTree
+
+    N, A, V = np.asarray(full.face_normals), np.asarray(full.area_faces), np.asarray(full.vertices)
+    d = np.einsum("ij,ij->i", N, V[full.faces[:, 0]])
+    key, inv = np.unique(np.round(np.c_[N * 1e4, d * 1e4]).astype(np.int64), axis=0, return_inverse=True)
+    inv = np.asarray(inv).ravel()
+    area = np.bincount(inv, A)
+    W = np.array(coarse.vertices, float)
+    big = np.flatnonzero(area >= PLANE_AREA)
+    big = big[np.argsort(-area[big])]
+    if not len(big):
+        return coarse
+    reach = 2.0 * float(np.sqrt(full.area / max(len(full.faces), 1)))
+    for g in big:
+        f = np.flatnonzero(inv == g)
+        n = (A[f][:, None] * N[f]).sum(0)
+        n /= np.linalg.norm(n)
+        at = float(np.average(np.einsum("ij,ij->i", V[full.faces[f, 0]], n[None]), weights=A[f]))
+        k = np.flatnonzero(np.abs(W @ n - at) < tol)
+        if not len(k):
+            continue
+        k = k[cKDTree(V[np.unique(full.faces[f])]).query(W[k], distance_upper_bound=reach)[0] < reach]
+        W[k] -= (W[k] @ n - at)[:, None] * n
+    out = coarse.copy()
+    out.vertices = W
+    return out if out.is_watertight and abs(out.volume - coarse.volume) <= 1e-3 * abs(coarse.volume) else coarse
+
+
 def _organic_facets(plan, budget, faces, notes):
     """An organic leaf's mesh at its share of the facet budget."""
     m = _on_float32(plan.mesh)
     d = _decimate(m, budget.get(id(plan), faces))
+    if d is not m:
+        d = _on_its_planes(m, d)
     if len(d.faces) < len(m.faces):
         notes.append({"leaf": ",".join(plan.names) or "organic", "faces": len(m.faces),
                       "stepFaces": len(d.faces), "deviation": _deviation(m, d)})

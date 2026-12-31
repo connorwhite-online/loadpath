@@ -1080,6 +1080,35 @@ def _soft_cut(fine, dk, keep, step, level, sdfs, bearing, pitch, design=(), env=
     return np.where(near, np.minimum(fine, cut), fine)
 
 
+SEAT_PLANES = os.environ.get("LOADPATH_SEAT_PLANES", "1") != "0"
+
+
+def _seat_planes(design, held):
+    """The faces of the design space's box that are mating planes: at least two separate `held` shapes (kept regions, supports,
+    loads) end flat on them. What the part is mounted to there touches all of them, so the body between them is part of the same
+    face. Returns [(axis, sign)]; a design space of anything but one box has none.
+
+    A box face that no flat, or only one, lies on is where the space happened to end, and material there keeps its rounded end
+    (_isosurface): flattening every face cut the motor mount's organic sides off square (986 to 2704 mm2 of sawn-off face)."""
+    from .shapes import Box
+
+    if len(design) != 1 or not isinstance(design[0], Box):
+        return []
+    out = []
+    for a in range(3):
+        for sign, at in ((-1, design[0].lo[a]), (1, design[0].hi[a])):
+            on = [sh for sh in held if any(n[a] * sign > 1 - 1e-9 and abs(p[a] - at) < 1e-3 for p, n, _ in _flat_faces(sh))]
+            apart = [sh for i, sh in enumerate(on) if not any(_overlap(sh, o) for o in on[:i])]
+            if len(apart) > 1:
+                out.append((a, sign))
+    return out
+
+
+def _overlap(a, b):
+    (alo, ahi), (blo, bhi) = a.bounds(), b.bounds()
+    return bool(np.all(np.asarray(alo) < np.asarray(bhi)) and np.all(np.asarray(blo) < np.asarray(ahi)))
+
+
 def _clear_free_faces(du, dm, preserve, pts, step, inset, level=0.5, design=()):
     """Keep a drawn shape's flat faces that no member stands on clear of the
     fillet: a boss's end face is a seat (a washer, a screw head, a mating
@@ -1188,6 +1217,16 @@ def _isosurface(domain: Domain, xphys: np.ndarray, o: ReconstructOptions, keep_o
         centers = domain.origin + (idx - pad + 0.5) * domain.pitch
         near = (_grid_min_sdf(flush, padded.shape, domain.pitch, centers) < 1.5 * domain.pitch).reshape(padded.shape)
         padded = np.where(near, edge, padded)
+    seats = _seat_planes(design, [*flush, *preserve]) if SEAT_PLANES and draft is None and o.fillet else []
+    if seats:
+        # A mating plane is one face: the body runs on through all of it, as it does beside each thing held there, and the exact
+        # trim cuts it. (Run on only within the blend's reach of each boss, a mounting face came out on two levels: exact round
+        # the bosses, a fifth of a cell short between them, with ramps from one to the other. Issue #221.)
+        edge = np.pad(np.pad(grid, pad - 1, mode="edge"), 1)
+        for a, sign in seats:
+            past = [slice(None)] * 3
+            past[a] = slice(0, pad) if sign < 0 else slice(-pad, None)
+            padded[tuple(past)] = np.maximum(padded[tuple(past)], edge[tuple(past)])
     grid = padded
     # Cubic upsampling: linear interpolation of a voxel field leaves the
     # staircase in the isosurface as faceted terraces.
@@ -1236,7 +1275,24 @@ def _isosurface(domain: Domain, xphys: np.ndarray, o: ReconstructOptions, keep_o
         # (A multiplicative fade, tried first, thinned every member lying on
         # a boundary face by half a cell: the arm link's flange plates went
         # from 3.4 to 1.5 mm and failed the member check.)
-        sd = sdfs.min(design)
+        space = design
+        for a, sign in seats:
+            # what stands half a cell inside the plane is what meets it: a surface that wavers through the plane there leaves
+            # pits in the face
+            at = design[0].lo[a] if sign < 0 else design[0].hi[a]
+            i = int(round((at - sign * 0.5 * domain.pitch - origin[a]) / step))
+            n, one, past = fine.shape[a], [slice(None)] * 3, [slice(None)] * 3
+            one[a], past[a] = slice(i, i + 1), slice(0, i) if sign < 0 else slice(i + 1, n)
+            fine[tuple(past)] = fine[tuple(one)]
+        if seats:
+            # (its rounding is at the space's other faces; past a mating plane there is no end to round off to)
+            from .shapes import Box
+
+            lo, hi = design[0].lo.copy(), design[0].hi.copy()
+            for a, sign in seats:
+                (lo if sign < 0 else hi)[a] += sign * 2.0 * pad * domain.pitch
+            space = [Box(lo, hi)]
+        sd = sdfs.min(space)
         env = np.clip(0.5 - sd / (2.0 * domain.pitch), 0.0, 1.0)
         if flush:
             near = sdfs.min(flush) < 1.5 * domain.pitch

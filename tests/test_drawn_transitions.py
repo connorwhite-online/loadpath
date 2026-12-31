@@ -160,3 +160,26 @@ def test_keep_out_rims_are_rounded_to_the_member_and_bearing_rims_only_broken():
     for z in (1.0, 2.0, 3.0, 4.0, 5.0):
         assert abs(bore(mesh, z) - bore(hard, z)) < 0.1, (z, bore(mesh, z), bore(hard, z))
     assert 0.0 < hard.volume - mesh.volume < 0.02 * hard.volume
+
+
+def test_a_mounting_plane_is_one_face_all_of_it():
+    """Two bosses end flat on z = 0 and z = 6: what mounts there touches both, so the plate between them is on those planes too
+    (issue #221: it lay 0.2 mm low between the bosses). The plate's sides, where nothing seats, keep their rounded ends."""
+    from loadpath.reconstruct import _seat_planes
+
+    q = dict(PLATE, keepOut=PLATE["keepOut"][:1], preserve=[
+        {"id": f"boss{i}", "shape": {"type": "cylinder", "center": [x, 0, 3], "axis": "z", "length": 6, "r": 5}} for i, x in enumerate((-18, 18))])
+    st = study_from_dict(q)
+    held = [r.shape for r in st.preserve]
+    assert _seat_planes(list(st.design_space), held) == [(2, -1), (2, 1)]
+    assert _seat_planes(list(st.design_space), held[:1]) == []
+    d = build_domain(st)
+    mesh, info = reconstruct(st, d, np.ones(d.mesh.n_elem))
+    assert info["watertight"] and info["bodies"] == 1
+    c, n, a = mesh.triangles_center, mesh.face_normals, mesh.area_faces
+    mid = (np.abs(c[:, 0]) < 20) & (np.abs(c[:, 1]) < 12)
+    for sign, z in ((1, 6.0), (-1, 0.0)):
+        face = mid & (sign * n[:, 2] > 0.9)
+        assert np.abs(c[face, 2] - z).max() < 1e-5 and a[face].sum() > 900
+    side = (n[:, 1] > 0.99) & (np.abs(c[:, 0]) < 4)
+    assert np.median(c[side, 1]) < 15.0 - 0.05

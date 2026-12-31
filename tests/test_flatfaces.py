@@ -63,3 +63,18 @@ def test_a_drawn_recess_and_a_rounded_rim_are_left_alone():
         return np.sqrt(r * r - t * t) - r
     top, = _top(_slab(rim))
     assert top["ok"] and top["flatness"] < 0.01
+
+
+def test_a_flat_face_stays_one_plane_through_decimation():
+    """STEP export's decimation left a sixth of a flat face's vertices a micron off it, and one face became 183 (issue #221)."""
+    from loadpath.step import _decimate, _on_float32, _on_its_planes
+
+    def z(x, y):
+        return 3.0 * np.exp(-((x - 30) ** 2 + (y - 15) ** 2) / 20.0) * ((x - 30) ** 2 + (y - 15) ** 2 < 64)
+    full = _on_float32(_slab(z))
+    coarse = _decimate(full, 4000)
+    out = _on_its_planes(full, coarse)
+    assert len(out.faces) == len(coarse.faces) < len(full.faces) and out.is_watertight
+    near = np.abs(np.asarray(coarse.vertices)[:, 2]) < 1e-3
+    assert np.abs(np.asarray(out.vertices)[near, 2]).max() < 1e-9
+    assert np.abs(np.asarray(out.vertices) - np.asarray(coarse.vertices)).max() < 2e-3
