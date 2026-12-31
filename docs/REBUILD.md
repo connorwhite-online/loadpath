@@ -131,27 +131,25 @@ Median 2.3 min warm against 7.0 cold; 2.0 to 5.4 times faster change by change, 
 cold on four of the eight, at the most 6% heavier, and 12 to 51% lighter elsewhere, because quick's cold ladder stops after three parts with margin
 left and the warm search starts below it. At full resolution that gap is gone.
 
-The same at full resolution (`--full`, 2026-12-31, one run each on 4 cores; voron-uhp-mount at 91bacf1 on a cloud box, voron-umbilical at
-a009acb on a GitHub runner; every rebuild was warm). SF is the run's own, confirmed on tets (umbilical: its margin times
-the goal of 2); the benchmark's validator reads voxels and its number is in brackets:
+The same at full resolution (`--full`, 52865f1, 2026-12-31, one run each on 4 cores; voron-uhp-mount on a cloud box,
+voron-umbilical on a GitHub runner; every rebuild was warm). SF is the run's own, confirmed on tets; in brackets the benchmark's
+validator on voxels, the lower of 120k and 200k cells (5a21f85; 40k cells where marked *):
 
 | Part | Change | Warm min | g | SF | Cold min | g | SF |
 |---|---|---|---|---|---|---|---|
-| voron-uhp-mount-psu-weight | move-hole | 2.0 | 0.63 | 2.10 (1.83) | 5.6 | 0.66 | 2.90 (2.49) |
-| voron-uhp-mount-psu-weight | stretch-10 | 4.2 | 0.64 | 2.05 (1.68) | 6.5 | 0.65 | 2.04 (1.77) |
-| voron-uhp-mount-psu-weight | material-abs | 2.2 | 0.59 | 2.85 (2.60) | 3.1 | 0.58 | 2.49 (2.09) |
-| voron-uhp-mount-psu-weight | load-side | 1.6 | 0.67 | 2.06 (1.78) | 6.5 | 0.68 | 2.80 (2.19) |
-| voron-umbilical-mount-chain | move-hole | 1.1 | 1.08 | 6.55 (7.27) | 13.1 | 1.09 | 6.86 (7.28) |
-| voron-umbilical-mount-chain | stretch-10 | 1.6 | 1.12 | 7.61 (7.05) | 10.9 | 1.12 | 7.61 (7.05) |
-| voron-umbilical-mount-chain | material-abs | 1.5 | 0.94 | 5.63 (8.69) | 12.6 | 0.94 | 7.86 (9.03) |
-| voron-umbilical-mount-chain | load-side | 3.1 | 1.57 | 2.08 (1.84) | 10.5 | 1.53 | 2.68 (2.15) |
+| voron-uhp-mount-psu-weight | move-hole | 1.8 | 0.63 | 2.08 (1.97) | 5.3 | 0.66 | 2.90 (2.73) |
+| voron-uhp-mount-psu-weight | stretch-10 | 3.2 | 0.66 | 2.22 (2.37) | 6.7 | 0.68 | 2.99 (2.61) |
+| voron-uhp-mount-psu-weight | material-abs | 2.2 | 0.55 | 2.10 (1.80) | 3.0 | 0.58 | 2.49 (2.10) |
+| voron-uhp-mount-psu-weight | load-side | 1.7 | 0.66 | 2.03 (1.88) | 6.5 | 0.68 | 2.80 (2.31) |
+| voron-umbilical-mount-chain | move-hole | 1.0 | 1.08 | 6.54 (7.31*) | 4.7 | 1.09 | 6.85 (7.30*) |
+| voron-umbilical-mount-chain | stretch-10 | 1.3 | 1.12 | 7.60 (7.07*) | 9.2 | 1.12 | 7.60 (7.07*) |
+| voron-umbilical-mount-chain | material-abs | 1.1 | 0.94 | 7.02 (8.92*) | 15.1 | 0.94 | 8.14 (9.18*) |
+| voron-umbilical-mount-chain | load-side | 4.6 | 1.47 | 2.08 (1.68) | 15.6 | 1.54 | 2.53 (2.22) |
 
-Median 1.8 min warm against 8.5 cold; 1.4 to 12 times faster change by change. Mass is 5% lighter to 3% heavier than cold.
-Every run passes its own check. The voxel validator fails four of the warm parts and one of the cold ones under
-2.0: the warm search ends nearer the target (2.05 to 2.10), where the two readings disagree about the verdict. Which reading is right is open (#133).
-The tet reading is probably high here: found on another part of the benchmark, `crosscheck` also clamps the walls of the
-screw-head clearance, which no screw grips, and these parts are held by the same kind of region. Not measured on them. So take
-the table for warm against cold, which share the check, not for the grams a safe part needs; to be rerun when that is fixed.
+Median 1.8 min warm against 6.6 cold; 1.4 to 14 times faster change by change. Mass is equal to 5% lighter than cold. Part of that
+is margin: the warm search ends nearer the target, and four of the eight warm parts read 2 to 16% under 2.0 on the validator.
+Refined, the two checks close in on each other: move-hole 2.07 on 0.35 mm tets, 1.99 on 0.13 mm voxels; material-abs 2.01
+and 2.04. load-side stays short on both (1.93 and 1.83), so a pick 1 to 3% over the target on the run's own mesh can be under it.
 A full run on one box repeats itself to the milligram (voron-uhp-mount's baseline and four cold changes, run twice), so the spread
 here is between starts, not between repeats.
 
