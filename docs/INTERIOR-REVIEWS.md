@@ -6,6 +6,7 @@ Written before reading the score ([INTERIOR.md](INTERIOR.md)); where the two dis
 ```
 python -m loadpath.evals.interiors NAME OUT_DIR              # the brief, the parts, the maker's interior
 python -m loadpath.evals.interiors NAME OUT_DIR --as-built   # components fixed where the maker put them
+python -m loadpath.evals.interiors.cutaway OUT.png y=8 + "title|parts.stl,..|components.stl,.." ...   # same cut, same camera
 ```
 
 | product | size, mm | maker's housing | share of the volume it fills | maker's own score |

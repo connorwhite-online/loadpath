@@ -32,3 +32,10 @@ def test_the_outside_is_solid_and_a_hollow_one_is_refused():
     assert I.outer([shell], [plug], pitch=0.5).volume == pytest.approx(3200, rel=0.03)
     with pytest.raises(ValueError, match="hollow"):
         I.outer([shell], [], pitch=0.5)
+
+
+def test_a_cutaway_parts_the_cut_face_from_the_rest():
+    from loadpath.evals.interiors.cutaway import half
+    tray = I.box([0, 0, 0], [20, 16, 10]).difference(I.box([2, 2, 2], [18, 14, 11]))
+    face, rest = half(tray, 1, 8.0, 1.0)
+    assert face.area == pytest.approx(20 * 10 - 16 * 8) and rest.bounds[0][1] == pytest.approx(8.0)

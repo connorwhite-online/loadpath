@@ -3,4 +3,4 @@ rule in loadpath/evals/heldout). Their sources are pinned here, not in the share
 
     python -m loadpath.evals.heldout.interiors NAME OUT_DIR [--as-built]
 """
-PRODUCTS = ("dock",)
+PRODUCTS = ("dock", "passport")

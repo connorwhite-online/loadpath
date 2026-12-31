@@ -43,7 +43,8 @@ def build():
     for k in ("button-left", "button-low"):
         if caps[k].volume < 0:
             caps[k].invert()
-    window = box([-16.4, -20.4, -2.4], [16.7, 19.0, 1.0])           # the front's own opening, sectioned at z = -1
+    window = window_fill(front, gap=0.0, thick=3.4)                 # the front's own opening, rounded corners and all
+    window.apply_translation([0, 0, 1.0])
     display = window_fill(front)
     for k, m in caps.items():                                       # as drawn a cap overlaps its switch by 0.15 mm (preload); the board sits 0.25 mm to the left
         m.apply_translation([0.35 if k == "button-right" else -0.1, 0, 0])
