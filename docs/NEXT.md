@@ -48,6 +48,14 @@ rounded corners, creased shells, Class-A cars) are kept as reserve pieces R1 to 
 **F6. Function parts with no route today.** [#143](https://github.com/connorwhite-online/loadpath/issues/143) snap fits and living hinges by strain; [#144](https://github.com/connorwhite-online/loadpath/issues/144) ducts from
 their ports; [#145](https://github.com/connorwhite-online/loadpath/issues/145) shafts, springs, gears and welds. Reserve: R9 material choice, R11 beams on several supports.
 
+**Status, 2026-12-31 evening (0.1.11 released).** Landed and closed: F1.2 to F1.4 (#127 to #129), F2.1 (#130), F3.2 and F3.3
+(#134, #135), all of F4 (#136 to #138, then #182 bent sheet and #188 drawings from the F4.5 and F4.6 pieces), F5.1, F5.3 and F5.4
+(#139, #141, #142) and all of F6 (#143 to #145). Still open: F1.1 (#126, the harness the other F1 pieces use), F2.2 and F2.3
+(#131, #132), F3.1 (#133, the change benchmark; its causes so far are screw-hole clamping, fixed in 9eb8e816, and a final
+check on too coarse a mesh, #212), F5.2 (#140). Added since: F7 interiors (#164, #186 closed) and F8 render in, product out
+(#187). New small pieces: #210 (what moved the lug's tet reading), #211 (macos job cancelled in full runs), #212 (finer
+final check). Keep this paragraph to what is open; the closed pieces' evidence is in each issue and commit.
+
 Leave out for now: more optimizer iteration speed (measured 1.4x at most, below), editor and viewer polish (the suite is
 a library for agents), further parity rows against other tools (all rows covered; depth is the gap), and any new
 representation or language until it beats today's loadpath on changes it was not built around.
