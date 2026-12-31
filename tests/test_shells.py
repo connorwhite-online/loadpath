@@ -352,6 +352,15 @@ def test_a_bars_post_is_sized_across_the_layers():
     flat, side = (shells._bar(S, 4, 20.0, 1.5, {**st, "post": q}, 0.0306, 1.0, 1.0, 1) for q in (23.0, 47.0))
     assert min(flat["strength"], side["strength"]) >= 0.999 * 7.5 and flat["post"] > 1.3 * side["post"]
     assert shells._bar_carries({**flat, "post": flat["height"]}, {**st, "post": 23.0}, 2.0)[1] < 3.0
+    # a stouter one asks for less of the seam (the room sensor's found no place at all), and is drawn as thick as it is read
+    stout = shells._bar(S, 4, 20.0, 1.5, {**st, "post": 23.0}, 0.0306, 1.0, 1.0, 1, foot=1.95)
+    assert stout["strength"] >= 0.999 * 7.5 and stout["post"] < 0.8 * flat["post"]
+    ext, _ = shells._exterior({"designSpace": {"type": "box", "min": [-30, -20, 0], "max": [30, 20, 20]}, "skin": 1.2}, None)
+    f = shells._Frame(np.array([0.0, 18.8, 10.0]), np.array([0.0, -1.0, 0.0]), np.array([1.0, 0.0, 0.0]), np.array([0.0, 0.0, 1.0]))
+    hook = shells._bar_meshes(ext, shells._Cut([0, 0, 1.0], 10.0), 1.2, 0.25, f, stout, 1, 1.5)["hook"]
+    (_, slit), v = shells._bar_span(stout, 0.25, 1), hook.vertices
+    up, depth = v[:, 2] > 10.5, 18.8 - 0.25 - v[:, 1]
+    assert abs(depth[up & (v[:, 0] > slit[1] + 0.3)].max() - 1.95) < 0.1 and abs(depth[up & (v[:, 0] < slit[1] - 0.3)].max() - 1.0) < 0.1
 
 
 def test_a_shallow_lid_still_shows_its_wall():

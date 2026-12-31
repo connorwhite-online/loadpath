@@ -1517,7 +1517,7 @@ def _field_mesh(F, cut, U, V, Sx):
 
 
 def _bar(S: dict, k: float, force: float, goal: float, st: dict, strain: float, w: float, min_member: float,
-         ends: int, h: float | None = None) -> dict:
+         ends: int, h: float | None = None, foot: float | None = None) -> dict:
     """A snap that bends along the wall instead of into the depth: a stretch
     of the lip stands free over a slit, and a tooth on the cover's wall
     snaps into the slit under it. Closing pushes the bar inward by the
@@ -1532,6 +1532,7 @@ def _bar(S: dict, k: float, force: float, goal: float, st: dict, strain: float, 
     longer arm, to its own middle, the twist as bending across the wall, and
     the pull itself: it is as long along the wall as that asks (as long as
     the bar is high, it read 30.7 MPa on tetrahedra beside a bar at 28).
+    foot: how thick through the wall the post is, the bar's own by default.
     h: the bar's height, by default what `force` shared by k asks. The
     strength is what the checks allow (their STRESS_ALLOWANCE): without it a bar sized to a lid's 1.5 read 1.30 on its own snap load.
     Against that lid: 33.3 MPa here, 33.8 on cut cells, 29.5 on tetrahedra
@@ -1545,7 +1546,7 @@ def _bar(S: dict, k: float, force: float, goal: float, st: dict, strain: float, 
     tau = allow / math.sqrt(3.0)
     tooth = min(tau * b * ht / 1.5, allow * b * ht ** 2 / 6.0 / (c + 0.5 * catch))
 
-    part = {"ends": ends, "a": a, "width": w, "tooth": b}
+    part = {"ends": ends, "a": a, "width": w, "tooth": b, "foot": max(foot or w, w)}
 
     def holds(h_):
         return min(float(_bar_carries({**part, "height": h_}, st, 0.5 * w)[0]), tooth)
@@ -1557,7 +1558,7 @@ def _bar(S: dict, k: float, force: float, goal: float, st: dict, strain: float, 
     while _bar_carries({**part, "height": h, "post": post}, st, 0.5 * w)[1] < holds(h):
         post += 0.1
     lift = c + ht + S["play"]
-    return {"ends": ends, "a": a, "width": w, "tooth": b, "toothHeight": ht, "height": h, "post": post, "from": c, "under": lift,
+    return {**part, "toothHeight": ht, "height": h, "post": post, "from": c, "under": lift,
             "top": lift + h, "catch": catch, "strength": holds(h), "strain": strain / 1.21, "flex": y,
             "by": "the tooth's root" if holds(h) >= tooth - 1e-9 else "the bar bent by the catch"}
 
@@ -1576,14 +1577,35 @@ def _bar_carries(B: dict, st: dict, beside) -> tuple:
     # bent in its own plane and twisted, together (von Mises)
     bend, twist = 6.0 * arm / (w * h ** 2), beside / ends / (0.25 * h * w ** 2)
     # the post: bent in the wall's plane and across it, and pulled
-    post = 6.0 * (arm + 0.5 * p / ends) / (w * p ** 2) + 6.0 * beside / ends / (p * w ** 2) + 1.0 / (ends * w * p)
+    q = B.get("foot") or w
+    post = 6.0 * (arm + 0.5 * p / ends) / (q * p ** 2) + 6.0 * (beside + 0.5 * (q - w)) / ends / (p * q ** 2) + 1.0 / (ends * q * p)
     return allow / np.sqrt(bend ** 2 + 3.0 * twist ** 2), st.get("post", st["inPlane"]) / STRESS_ALLOWANCE / post
 
 
 def _lip_snaps(ext, C, t, frames, s, total, comps, S, defl, allow, seam, o, study, pkind, build, min_member, margin,
                split, base_dir, wanted) -> dict | None:
     """The fewest, lowest lip snaps (`_bar`) that hold the seam in a drop:
-    {"bar", "side", "sites", "row"}, or None where none fits."""
+    {"bar", "side", "sites", "row"}, or None where none fits. Where a post as
+    thin as its bar takes more of the seam than a crowded product has free, a
+    stouter one: it does not bend out of the tooth's way as the bar does, so
+    it may be as thick as the room the bar needs for that."""
+    lip = split.get("lip") if isinstance(split.get("lip"), dict) else {}
+    w, best = max(min_member, float(lip.get("width") or 0.0)), None
+    for more in (0.0, 0.5, 1.0):
+        got = _lip_snaps_of(w, w + more * defl, ext, C, t, frames, s, total, comps, S, defl, allow, seam, o, study, pkind, build,
+                            min_member, margin, base_dir, wanted)
+        if got and (best is None or got["key"] < best["key"]):
+            best = got
+        if best and best["row"]["ok"]:
+            break
+    return best
+
+
+def _lip_snaps_of(w, foot, ext, C, t, frames, s, total, comps, S, defl, allow, seam, o, study, pkind, build, min_member, margin,
+                  base_dir, wanted) -> dict | None:
+    """`_lip_snaps` with bars `w` thick on posts `foot` thick. Where no bar
+    that holds finds its sites, the strongest that does is given with what
+    it holds."""
     from .joints import FRICTION, _material, _strengths
     from .printcheck import BRIDGE_SPAN
     from .shapes import shape_from_spec
@@ -1593,7 +1615,6 @@ def _lip_snaps(ext, C, t, frames, s, total, comps, S, defl, allow, seam, o, stud
     st = _strengths(_material(mat[0] if isinstance(mat, list) else mat), pkind)
     goal = float((study.get("goal") or {}).get("safetyFactor") or 2.0)
     c, m = S["clearance"], len(frames)
-    w = max(min_member, float((split.get("lip") or {}).get("width") or 0.0) if isinstance(split.get("lip"), dict) else 0.0)
     ds = total / m
     skin = study.get("skin") if isinstance(study.get("skin"), dict) else {}
     holes = [shape_from_spec(q["shape"] if "shape" in q else q, base_dir) for q in skin.get("openings") or []]
@@ -1623,6 +1644,9 @@ def _lip_snaps(ext, C, t, frames, s, total, comps, S, defl, allow, seam, o, stud
         n, _up, _fr, way, prof = halves[on]
         tab, _slit = _bar_span(B, c, side)
         every = line.station(np.arange(m), way * np.arange(tab[0] - c, tab[1] + c + 0.5, 0.5))
+        far = 0.5 * B["tooth"] + B["a"]
+        along_ = np.arange(tab[0] - c, tab[1] + c + 0.5, 0.5)
+        feet = every[:, ((np.abs(along_) if B["ends"] == 2 else side * along_) > far) & (along_ > tab[0]) & (along_ < tab[1])]
         teeth = line.station(np.arange(m), np.linspace(-0.5, 0.5, 3) * (B["tooth"] + 1.0))
         low = levels <= B["top"] + c + 0.25
         lean = np.maximum(np.max(prof[:, low], axis=1), 0.0)
@@ -1670,7 +1694,8 @@ def _lip_snaps(ext, C, t, frames, s, total, comps, S, defl, allow, seam, o, stud
             grid = lambda: np.linspace(u0, u0 + w, 3, axis=1)
             shape_ = [q["shape"] for q in comps]
             P = np.concatenate([pts(sub, grid(), np.linspace(0.0, B["top"], 5)),
-                                pts(sub, (u0 + w + defl)[:, None], np.linspace(B["under"], B["top"], 3))], axis=1)
+                                pts(sub, (u0 + w + defl)[:, None], np.linspace(B["under"], B["top"], 3)),
+                                pts(feet, (u0 + B["foot"])[:, None], np.linspace(0.0, B["top"], 4))], axis=1)
             good = ~(np.asarray(ext.sdf(P.reshape(-1, 3))).reshape(len(P), -1) > -t).any(axis=1)
             i, u0 = keep(good)
             if not len(i):
@@ -1688,7 +1713,8 @@ def _lip_snaps(ext, C, t, frames, s, total, comps, S, defl, allow, seam, o, stud
                 continue
             T = T[good]
             # past what goes in after it, it stands unbent
-            still = pts(sub, grid(), np.linspace(0.0, B["top"], 5))
+            still = np.concatenate([pts(sub, grid(), np.linspace(0.0, B["top"], 5)),
+                                    pts(feet, (u0 + B["foot"])[:, None], np.linspace(0.0, B["top"], 4))], axis=1)
             tabs = (still - O[i][:, None]) @ n > -1e-6
             up_, by = np.ones(T.shape[:2], bool), run[:, None, None, None] * n
             sweep = np.concatenate([still - by, T + by], axis=2).transpose(1, 0, 2, 3).reshape(len(i), -1, 3)
@@ -1699,24 +1725,28 @@ def _lip_snaps(ext, C, t, frames, s, total, comps, S, defl, allow, seam, o, stud
     best = None
     for on, (ends, side) in ((q, e) for q in halves for e in ((2, 1), (1, 1), (1, -1))):
         for k in range(max(2, wanted), max(2, wanted) + 7):
-            B = _bar(S, k, seam["force"], goal, st, allow["strain"], w, min_member, ends)
-            tab, _ = _bar_span(B, c, side)
-            if k * (tab[1] - tab[0] + 2 * c) > total:
-                break
-            ok = sites(B, side, on)
-            holds = twisted(B, side, on)
-            pick = _spread(ok & (holds >= B["strength"]), s, total, k, [], 0.0) or _spread(ok, s, total, k, [], 0.0)
-            if pick is None and ok.any():
-                # not evenly, but as far apart as they come
-                pick = [int(np.flatnonzero(ok)[0])]
-                while len(pick) < k:
-                    away = np.min([np.minimum(np.abs(s - s[j]), total - np.abs(s - s[j])) for j in pick], axis=0)
-                    away[~ok] = -1.0
-                    pick.append(int(np.argmax(away)))
+            for share in (1.0, 0.85, 0.7, 0.55):
+                B = _bar(S, k, share * seam["force"], goal, st, allow["strain"], w, min_member, ends, foot=foot)
+                tab, _ = _bar_span(B, c, side)
+                pick = None
+                if k * (tab[1] - tab[0] + 2 * c) > total:
+                    continue
+                ok = sites(B, side, on)
+                holds = twisted(B, side, on)
+                pick = _spread(ok & (holds >= 0.999 * B["strength"]), s, total, k, [], 0.0) or _spread(ok, s, total, k, [], 0.0)
+                if pick is None and ok.any():
+                    # not evenly, but as far apart as they come
+                    pick = [int(np.flatnonzero(ok)[0])]
+                    while len(pick) < k:
+                        away = np.min([np.minimum(np.abs(s - s[j]), total - np.abs(s - s[j])) for j in pick], axis=0)
+                        away[~ok] = -1.0
+                        pick.append(int(np.argmax(away)))
+                if pick:
+                    a_ = np.sort(s[pick])
+                    if len(a_) < 2 or float(np.min(np.diff(np.r_[a_, a_[0] + total]))) >= tab[1] - tab[0] + 2 * c:
+                        break
+                    pick = None
             if not pick:
-                continue
-            a_ = np.sort(s[pick])
-            if len(a_) > 1 and float(np.min(np.diff(np.r_[a_, a_[0] + total]))) < tab[1] - tab[0] + 2 * c:
                 continue
             row = _seam_row(seam, [frames[i].o for i in pick], [float(holds[i]) for i in pick], C.n, o, study)
             for _again in range(3):
@@ -1726,7 +1756,7 @@ def _lip_snaps(ext, C, t, frames, s, total, comps, S, defl, allow, seam, o, stud
                 # factor (read off the bar as made, whose height is a round step over what was asked: scaled from the
                 # force asked, twelve bars on a box stopped at 1.498 of 1.5), less what the row's two decimals may hide;
                 # again where a bend's twist, which a higher bar carries less well, is what gives
-                B2 = _bar(S, k, k * B["strength"] / max(row["safetyFactor"] - 0.005, 0.01), goal, st, allow["strain"], w, min_member, ends)
+                B2 = _bar(S, k, k * B["strength"] / max(row["safetyFactor"] - 0.005, 0.01), goal, st, allow["strain"], w, min_member, ends, foot=foot)
                 if not sites(B2, side, on)[pick].all():
                     break
                 more = twisted(B2, side, on)
@@ -1736,7 +1766,7 @@ def _lip_snaps(ext, C, t, frames, s, total, comps, S, defl, allow, seam, o, stud
                 B, row = B2, row2
             slit = _bar_span(B, c, side)[1]
             prop = flat and (ends == 1 or slit[1] - slit[0] > BRIDGE_SPAN["fdm"])
-            key = (not row["ok"], -min(row["safetyFactor"], goal), prop, k, B["top"])
+            key = (not row["ok"], -min(row["safetyFactor"], goal), prop, k, B["top"], foot)
             if best is None or key < best[0]:
                 best = (key, {"bar": B, "side": side, "sites": [int(i) for i in pick], "row": row, "allow": allow,
                               "support": prop, "on": on,
@@ -1746,7 +1776,7 @@ def _lip_snaps(ext, C, t, frames, s, total, comps, S, defl, allow, seam, o, stud
                 break
     if best is None:
         return None
-    got = best[1]
+    got = {**best[1], "key": best[0]}
     B = got["bar"]
     # the push that rides the tooth past one bar
     a, h = B["a"], B["height"]
@@ -1841,7 +1871,15 @@ def _bar_meshes(ext, cut, t, c, f, B, side, root, step=0.15, span=None) -> dict 
     eu, ev = (cut.point(np.array([a]), np.array([b]), np.zeros(1))[0] - o_ for a, b in ((1.0, 0.0), (0.0, 1.0)))
     faces = -(gu * float(eu @ f.u) + gv * float(ev @ f.u)) / np.maximum(np.hypot(gu, gv), 1e-6)
     near = np.where((faces < 0.6)[:, :, None], np.maximum(near, step), near)
-    solid = np.maximum.reduce([np.where(ss > 0, d + (t - 0.3), np.maximum(e, d + t + c)), -(e + w), up - top, -root - up,
+    if B.get("foot", 0.0) > B["width"]:
+        # (its post, past the slit's end)
+        feet = np.maximum(slit[0] - al, al - slit[1])
+        if B["ends"] == 1:
+            feet = al - slit[1] if side > 0 else slit[0] - al
+        thick = np.where(feet > 0, w + B["foot"] - B["width"], w)
+    else:
+        thick = w
+    solid = np.maximum.reduce([np.where(ss > 0, d + (t - 0.3), np.maximum(e, d + t + c)), -(e + thick), up - top, -root - up,
                                between(al, *tab), near])
     tab_f = np.maximum(solid, -np.maximum(between(al, *slit), between(up, 0.0, B["under"])))
     out = np.clip((up - B["from"]) * B["catch"] / max(B["toothHeight"] - 0.4, 1e-6), 0.0, B["catch"])
