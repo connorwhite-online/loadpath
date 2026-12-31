@@ -465,11 +465,15 @@ class Interior:
                     d[near] = shape.sdf(P[near])
                 elif len(near):
                     # a layout asks for the same shapes at the same points as the last one did
-                    seen = self._sdfs.setdefault(k, (shape, np.full(self.depth.size, np.nan, np.float32)))[1]
-                    new = near[np.isnan(seen[where[near]])]
+                    # (kept by point, not on the whole grid: a thousand grids of a puck's patches held 3 GB)
+                    _, ids, had = self._sdfs.get(k, (shape, np.zeros(0, np.int64), np.zeros(0, np.float32)))
+                    new = near[~np.isin(where[near], ids)]
                     if len(new):
-                        seen[where[new]] = shape.sdf(P[new])
-                    d[near] = seen[where[near]]
+                        ids, had = np.r_[ids, where[new]], np.r_[had, np.asarray(shape.sdf(P[new]), np.float32)]
+                        by = np.argsort(ids)
+                        ids, had = ids[by], had[by]
+                        self._sdfs[k] = shape, ids, had
+                    d[near] = had[np.searchsorted(ids, where[near])]
                 d = d.reshape(solid.shape)
                 w = (d <= 0) & solid
                 if not w.any():
@@ -1608,10 +1612,13 @@ def structure(study, design: str = "sized", pitch: float | None = None, rounds: 
         if loose:
             raise ValueError("the thinnest wall this process makes is %g mm, and less than that holds: " % wall
                              + "; ".join(f"{q['id']} at {q['at']}" for q in loose))
-        tets = _confirm(it.landed(r["floor"]), mesh, size=0.75 * min(wall, width))
+        study_ = it.landed(r["floor"])
+        if design == "baseline":
+            it.model = it.bases = it.laid = None            # the tetrahedra take most of a machine: the model makes room
+        tets = _confirm(study_, mesh, size=0.75 * min(wall, width))
         mass = float(mesh.volume) * study.material.density * 1e-3
         row = {"round": k, "mass": mass, "modelMass": r["mass"], "safetyFactor": tets["safetyFactor"], "wall": r["ribs"].wall,
-               "use": np.round(tets["use"], 3).tolist(), "model": np.round(np.array(r["stress"]), 3).tolist(),
+               "use": np.round(tets["use"], 3).tolist(), "moved": round(float(tets["moved"]), 3), "model": np.round(np.array(r["stress"]), 3).tolist(),
                "at": [np.round(c["peakAt"], 1).tolist() for c in tets["cases"]],
                "seconds": round(time.time() - t0, 1)}
         log.append(row)
@@ -1722,6 +1729,7 @@ def design(study_path: str, out_dir: str, plain_dir: str, rounds: int = 5, on_pr
             return
         worst = e["at"][int(np.argmax(e["use"]))] if e.get("use") else ""
         done = (f"round {e['round'] + 1}: {e['mass']:.2f} g, safety factor {e['safetyFactor']:.2f} on tetrahedra at {worst}"
+                + (f", moves {e['moved']:.2f} times what it may" if e.get("moved", 0.0) > 1.0 else "")
                 if "safetyFactor" in e else e["message"] if "message" in e else "sizing ribs: " + ", ".join(
                     f"{k} {v:.3g}" for k, v in e.items() if isinstance(v, (int, float)) and k != "round"))
         on_progress(dict(e, stage="design", message=done), None)
