@@ -63,7 +63,11 @@
     "exteriorBlend": {
       "type": "number",
       "minimum": 0,
-      "description": "mm, fillet radius where the outside of the core, headers and ports meet (default 0: sharp); only adds material outside, the fluid spaces stay as designed"
+      "description": "mm, size of the curvature-continuous fillet where the outside of the core, headers and ports meet (default 3 shells, the round that eases a pressure wall's junction stress; 0: sharp); only adds material outside, the fluid spaces stay as designed"
+    },
+    "fair": {
+      "type": "boolean",
+      "description": "fair the skin where fillets and the core meet (default true): relaxes curvature steps the marching grid leaves, keeps the sheets, ceilings and port ends fixed"
     },
     "phase": {
       "type": "array",

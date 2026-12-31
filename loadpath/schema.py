@@ -2709,6 +2709,9 @@ HEAT_EXCHANGER_SCHEMA = {
                                          "headers and ports meet (default 3 shells, the round that eases a "
                                          "pressure wall's junction stress; 0: sharp); only adds material "
                                          "outside, the fluid spaces stay as designed"},
+        "fair": {"type": "boolean",
+                 "description": "fair the skin where fillets and the core meet (default true): relaxes curvature "
+                                "steps the marching grid leaves, keeps the sheets, ceilings and port ends fixed"},
         "phase": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3,
                   "description": "mm: shift the TPMS against the core's low corner, which moves where the core's "
                                  "faces cut the channels (a partial channel at an edge starves)"},
