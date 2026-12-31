@@ -42,7 +42,8 @@ def test_a_product_is_held_to_the_wall_it_is_drawn_with():
 def test_the_plain_shell_sized_for_the_same_loads_is_read_where_one_was_written():
     p = product(shell(1.5), [BLOCK])
     v = abs(p["parts"][0]["shape"].volume)
-    for base, verdict in (({"ok": True, "volume": 1.1 * v}, "pass"), ({"ok": True, "volume": 0.9 * v}, "warn"),
+    for base, verdict in (({"ok": True, "volume": 1.1 * v}, "pass"), ({"ok": True, "volume": 0.9 * v}, "fail"),
+                          ({"ok": True, "volume": (1 - 1e-7) * v}, "pass"),
                           ({"ok": False, "volume": v}, "info")):
         p["parts"][0]["baseline"] = base
         assert std.spread(_Reading(p, None))[-1]["verdict"] == verdict

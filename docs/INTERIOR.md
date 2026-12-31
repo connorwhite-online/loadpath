@@ -138,7 +138,7 @@ A design heavier than the material limit can still pass with a reason: give
 `conventional` (below), and a plain shell that needs as much for the same
 loads turns the fail into a warning. `python -m loadpath.skinribs
 HALF.study.json --out conventional[-half]` in the enclosure folder sizes such a
-shell; the report compares each part with it and warns when it is heavier.
+shell; the report compares each part with it and fails one that is heavier.
 
 ## The shared cases can only get better
 

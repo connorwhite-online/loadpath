@@ -125,8 +125,9 @@ def spread(r) -> list[dict]:
 
 def _plain(r) -> list[dict]:
     """Rows: each part against the plain ribbed shell skinribs.py sized for
-    the same loads, where one was written. A warning, not a fail, until a
-    baseline has been confirmed on tetrahedra (its author's word, 2026-12-31)."""
+    the same loads, where one was written. Heavier fails: such a shell holds
+    on tetrahedra too (67 mm puck, 16.7 g, safety factor 1.70 and 2.65 for a goal
+    of 1.5, 2026-12-31; its drop load, a 2 ms half sine, is assumed)."""
     from .interior import _row
     rows = []
     for b in r.parts:
@@ -137,7 +138,8 @@ def _plain(r) -> list[dict]:
         if not q.get("ok") or base <= 0:
             rows.append(_row(f"{b.id}: against a plain shell", None, "info", "no plain shell was found that holds the loads"))
             continue
-        rows.append(_row(f"{b.id}: against a plain shell", v / base, "pass" if v <= base else "warn",
+        # an STL rounds: the plain shell itself reads 1 + 3e-8
+        rows.append(_row(f"{b.id}: against a plain shell", v / base, "pass" if v <= 1.001 * base else "fail",
                          f"{v / 1000:.1f} cm^3; a plain ribbed shell sized for the same loads takes {base / 1000:.1f}",
                          unit="of the plain shell", limit={"max": 1.0}, fix="it should beat the plain design"))
     return rows
