@@ -88,6 +88,23 @@ if nb is not None:
             i, j = c * size, min((c + 1) * size, n)
             _grid_sdf_few(G, P[i:j], origin, pitch, shift, lo, hi, least, out[i:j])
 
+    @nb.njit(cache=True, nogil=True)
+    def _past_grid(G, P, origin, pitch, shift, lo, hi, least, a, b, reach, slip, out):
+        n, m = P.shape[0], 0
+        at, w, Q = np.empty(n, np.int64), np.empty(n), np.empty((n, 3))
+        for p in range(n):
+            for c in range(3):
+                Q[m, c] = min(max(P[p, c], a[c]), b[c])
+            u, v, t = P[p, 0] - Q[m, 0], P[p, 1] - Q[m, 1], P[p, 2] - Q[m, 2]
+            w[m] = np.sqrt(u * u + v * v + t * t)
+            if 0.0 < w[m] < reach:
+                at[m] = p
+                m += 1
+        edge = np.empty(m)
+        _grid_sdf_few(G, Q[:m], origin, pitch, shift, lo, hi, least, edge)
+        for q in range(m):
+            out[at[q]] = max(out[at[q]], edge[q] - w[q] - slip)
+
     @nb.njit(cache=True, nogil=True, parallel=True)
     def _bilinear(F, U, V, u0, v0, step, out):
         """F[m] (each a height grid) at the plane coordinates U, V into out[m]."""
@@ -132,6 +149,17 @@ def grid_sdf(G, p, origin, pitch, shift, lo, hi, least):
     read(G, np.ascontiguousarray(p) if few else p, np.asarray(origin, float), float(pitch), float(shift),
          np.asarray(lo, float), np.asarray(hi, float), float(least), out)
     return out
+
+
+def past_grid(d, G, p, origin, pitch, shift, lo, hi, least, reach, slip):
+    """d (grid_sdf at p) raised, in place, at the points up to `reach` past
+    the grid's outer samples (`slip` mm in from them): the value there less
+    the way from there and `slip`, where that is more."""
+    n = np.asarray(G.shape)
+    a, b = origin + shift * pitch, origin + (n - 1 + shift) * pitch
+    _past_grid(G, np.ascontiguousarray(p), np.asarray(origin, float), float(pitch), float(shift), np.asarray(lo, float),
+               np.asarray(hi, float), float(least), a + slip, b - slip, float(reach), float(slip), d)
+    return d
 
 
 def bilinear(fields, u, v, origin, step):

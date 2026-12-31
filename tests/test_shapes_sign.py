@@ -236,3 +236,21 @@ def test_a_band_of_exact_distances_needs_no_libigl(monkeypatch):
     true = np.where(b.max(1) < 0, np.maximum(out, r), out)
     clear = (b.max(1) < 0) | (r < -0.2)        # over the hole's mouth neither formula is the distance
     assert clear.sum() > 1000 and np.abs(got[pick] - true)[clear].max() < 0.005
+
+
+def test_a_part_is_read_the_same_past_its_grid_a_few_points_at_a_time(monkeypatch):
+    """placement._body: the compiled read of a few points is the plain one, bit for bit, inside, near and far."""
+    import trimesh
+
+    from loadpath import trilerp
+    from loadpath.placement import _body
+    b = _body(trimesh.creation.box((3.0, 2.0, 1.0)))
+    p = np.random.default_rng(3).uniform(-3, 3, (4000, 3))
+    got = b.sdf(p)
+    monkeypatch.setattr(trilerp, "MANY", 1)
+    assert np.array_equal(got, b.sdf(p))
+    # and it is close to the box's own distance out to where the grid's box alone gave 0.07 for 0.26
+    q = np.abs(p) - [1.5, 1.0, 0.5]
+    true = np.linalg.norm(np.maximum(q, 0), axis=1) + np.minimum(q.max(axis=1), 0)
+    near = true < 0.8
+    assert np.abs(got - true)[near].max() < 0.1

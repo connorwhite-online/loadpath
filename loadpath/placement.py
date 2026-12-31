@@ -1295,13 +1295,22 @@ def _body(mesh):
     distance to the box, at least those four cells: 0.07 mm at the corner
     of a 3 mm magnet that is 0.26 mm away. The grid's own value at its edge,
     less the way from there, bounds it closer."""
+    from . import trilerp
     from .shapes import MeshShape
 
     class _Body(MeshShape):
+        def bounds(self):
+            # asked at every read, and trimesh checks its whole mesh for changes each time
+            if self._box is None:
+                self._box = MeshShape.bounds(self)
+            return self._box
+
         def sdf(self, p):
             p = np.asarray(p, float).reshape(-1, 3)
             d = np.asarray(MeshShape.sdf(self, p))
             dist, origin, pitch = self._grid
+            if trilerp.many(p, dist, 1) and len(p) < trilerp.MANY:
+                return trilerp.past_grid(d, dist, p, origin, pitch, 0.5, *self.bounds(), 4 * pitch, 1.0, 1e-6)
             lo, hi = origin + 0.5 * pitch, origin + (np.asarray(dist.shape) - 0.5) * pitch
             i = np.flatnonzero(((p < lo + 1e-6) | (p > hi - 1e-6)).any(axis=1))
             q = np.clip(p[i], lo + 1e-6, hi - 1e-6)
@@ -1311,6 +1320,7 @@ def _body(mesh):
                 d = d.copy()
                 d[i[k]] = np.maximum(d[i[k]], np.asarray(MeshShape.sdf(self, q[k])) - w[k] - 1e-6)
             return d
+    _Body._box = None
     return _Body(mesh)
 
 
