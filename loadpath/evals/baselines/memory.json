@@ -63,12 +63,10 @@
    "commit": "5bb53e3c"
   },
   "enclosure-desk-hub": {
-   "peakGB": 14.88,
-   "seconds": 1128,
-   "allowedGB": 5.57,
-   "stopped": "it held 14.9 GB and the box had 0.5 GB left",
+   "peakGB": 7.21,
+   "seconds": 507,
    "oneAtATime": true,
-   "commit": "5bb53e3c"
+   "commit": "3e012af7"
   },
   "enclosure-remote": {
    "peakGB": 9.96,
@@ -173,17 +171,29 @@
   }
  },
  "coarse": {
+  "enclosure-band-pod": {
+   "peakGB": 3.61,
+   "seconds": 272,
+   "allowedGB": 14.62,
+   "commit": "3e012af7"
+  },
   "enclosure-desk-hub": {
-   "peakGB": 12.67,
-   "seconds": 1074,
-   "allowedGB": 14.65,
-   "commit": "8907ab87"
+   "peakGB": 6.73,
+   "seconds": 555,
+   "allowedGB": 14.7,
+   "commit": "3e012af7"
   },
   "enclosure-remote": {
    "peakGB": 10.24,
    "seconds": 1791,
    "allowedGB": 14.62,
    "commit": "8907ab87"
+  },
+  "enclosure-smart-button": {
+   "peakGB": 6.77,
+   "seconds": 426,
+   "allowedGB": 15.04,
+   "commit": "3e012af7"
   },
   "enclosure-tool-grip": {
    "peakGB": 14.79,
