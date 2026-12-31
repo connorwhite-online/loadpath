@@ -83,10 +83,11 @@ model, and the whole product held at one 6 mm spot, which took every twist (a wa
 
 | product | plastic, and the maker's | score, and the maker's | better | still wrong, by eye | issue |
 |---|---|---|---|---|---|
-| pendant | 1.59 cm³, 2.34 cm³ | 63 of 73, 65 of 67 | two lip snaps hold the lid (weakest 1.59, in the pull); the lower half reads as a drawn part: clean lip, two thin ribs | a crowd of ribs round each glued magnet, where the maker has a pocket; the cell rests on foam over the chips; the board has 0.05 mm to the wall | #205, #206 |
+| pendant | 1.59 cm³, 2.34 cm³ | 65 of 73, 65 of 67 | two lip snaps hold the lid (weakest 1.59, in the pull); the lower half reads as a drawn part: clean lip, two thin ribs | a crowd of ribs round each glued magnet, where the maker has a pocket; the cell rests on foam over the chips; the board has 0.05 mm to the wall | #205, #206 |
 
 ![pendant, along](images/interiors/pendant-31dec2-long.png)
 ![pendant, both halves from inside](images/interiors/pendant-31dec-inside.png)
 
 The score was wrong once: it failed 96 mm³ of wall at 0.48 mm that a ray reads at 0.80 to 0.82. It now asks the part's own
-surface (ea084b21). It never sees the 0.7 mm foam pad the design plans under the cell.
+surface (ea084b21). It also never saw the 0.7 mm foam pad the design plans under the cell; a pad under a hard-cased cell is now a
+warning and a part to buy (4587b12f).
