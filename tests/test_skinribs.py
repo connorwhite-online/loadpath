@@ -74,6 +74,21 @@ def test_a_post_on_the_wall_gets_no_web_unless_a_load_asks(tray):
     assert it.holding
 
 
+def test_two_walls_closer_than_a_rib_is_wide_are_one():
+    """Powder stays in a slot a rib could not stand in (#214): 0.6 mm between two stops is filled, 2 mm is left."""
+    from loadpath.shapes import manifold_from_trimesh
+    d = _tray(keepOut=[])
+    slab = lambda x, w: {"id": f"mount-{x}", "shape": {"type": "box", "min": [x, -5, 0.2], "max": [x + w, 5, 8]}}   # noqa: E731
+    d["preserve"] = [slab(-10, 1.2), slab(-8.2, 1.2), slab(8, 1.2), slab(11.2, 1.2)]
+    d["loadCases"][0]["loads"][0]["region"] = "mount--10"
+    it = Interior(study_from_dict(d), 1.2, 1.2, cell=2.4)
+    it.prepare(it.crossed(it.layout(pitch=18.0), None))
+    m = manifold_from_trimesh(solid(it, Ribs(1.2, 1.2, it.planes, [0.0] * len(it.planes)), pitch=0.36)[0])
+    import manifold3d as mf
+    share = lambda x, w: (m ^ mf.Manifold.cube((w, 8, 3)).translate((x, -4, 3.5))).volume() / (w * 24)   # noqa: E731
+    assert share(-8.8, 0.6) > 0.95 and share(9.2, 2.0) < 0.05
+
+
 def test_the_solid_is_what_the_model_weighed(tray):
     z = [np.full(b["n"], 0.6) for b in tray.bases]
     phi = tray.fill(1.2, z, tray.bases)[0]

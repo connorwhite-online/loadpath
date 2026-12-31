@@ -43,7 +43,7 @@ from dataclasses import dataclass, field
 import numpy as np
 import scipy.sparse as sp
 from scipy.interpolate import RegularGridInterpolator
-from scipy.ndimage import distance_transform_edt, grey_dilation, grey_erosion, label
+from scipy.ndimage import distance_transform_edt, gaussian_filter, grey_dilation, grey_erosion, label, uniform_filter
 
 from .wallfem import SUB, WallModel
 
@@ -388,7 +388,9 @@ class Interior:
         # came out in steps of half a millimetre, and the web's edge with it
         away = np.moveaxis(d, best[2], 0)[::best[3]]
         away = np.moveaxis(np.minimum.accumulate(away, axis=0)[::best[3]], 0, best[2])
-        self.webs[mid] = np.maximum(full - np.maximum(away, 0.0), 0.0).astype(np.float32)
+        # (read cell by cell, a sloped stop's edge falls between two of them in turn: the web's own came out in teeth
+        # of a cell, 0.5 mm on a puck's cover, #214)
+        self.webs[mid] = gaussian_filter(np.maximum(full - np.maximum(away, 0.0), 0.0), 1.0).astype(np.float32)
         self.reach = np.maximum(self.reach, self.webs[mid])
         return best[2]
 
@@ -1253,16 +1255,51 @@ def solid(it: Interior, ribs: Ribs, pitch: float = 0.3, fillet: float | None = N
         at = RegularGridInterpolator(ax, -q, bounds_error=False, fill_value=9.0)
         return lambda P: np.maximum(field(P), at(P))
 
+    def joined_up(P0, dims, step):
+        """`field` less every slot a ball as wide as a rib does not go into: two of a part's own walls stand a rib's
+        width apart or are one (a web 0.6 mm beside a puck's stop kept powder between them, #214). A component's room
+        stays clear."""
+        ax = [P0[i] + step * np.arange(dims[i]) for i in range(3)]
+        rad, n = 0.5 * b, 4
+
+        def read(ix):
+            P = np.stack([ax[i][ix[i]] for i in range(3)], -1)
+            q = np.concatenate([-field(P[i:i + 200000]) for i in range(0, len(P), 200000)])
+            past = (np.asarray(ext.sdf(P)) > 0) | (lattice(np.minimum(it.region, 9.0), P) < 0)
+            return np.where(past, 9.0, np.clip(q, -9.0, 9.0))
+        # by blocks of 4 steps: only one with a face near enough to matter is read in full
+        mid = [np.minimum(np.arange(0, d, n) + n // 2, d - 1) for d in dims]
+        rough = read([q.ravel() for q in np.meshgrid(*mid, indexing="ij")]).reshape([len(q) for q in mid])
+        near = np.abs(rough) < 2.5 * n * step * 3 ** 0.5 / 2 + 2 * rad
+        spread = np.ix_(*[np.arange(d) // n for d in dims])
+        q, near = rough[spread], near[spread]
+        ix = np.nonzero(near)
+        q[ix] = read(ix)
+        k = np.arange(-int(rad / step) - 1, int(rad / step) + 2)
+        off = np.sqrt(sum(g ** 2 for g in np.meshgrid(k, k, k))) * step - rad
+        ball = dict(footprint=off < step, structure=-np.maximum(off, 0.0), mode="nearest")
+        fill = -grey_dilation(grey_erosion(q, **ball), **ball)
+        # what the ball leaves along a corner is 0.21 of its radius squared across, 0.05 b^2, and keeps the fillet it
+        # has (rounded so everywhere, a ribbed tray took 5 % more than it was weighed at); a slot is where it leaves
+        # half a cube of the rib's width within the width about
+        left = np.clip(np.minimum(fill, q) / step + 0.5, 0.0, 1.0) * ((fill > 0) & (q > 0))
+        slot = (left > 0) & (uniform_filter(left, wide := 2 * int(round(b / step)) + 1, mode="constant") * (wide * step) ** 3 > 0.5 * b ** 3)
+        if not slot.any():
+            return field
+        fill = np.minimum(fill, 2 * rad - distance_transform_edt(~slot) * step)
+        at = RegularGridInterpolator(ax, fill, bounds_error=False, fill_value=-9.0)
+        return lambda P: np.maximum(field(P), np.minimum(at(P), nearest(rooms, P, 1.0)))
+
     # the room runs a few steps out past the half's own faces, so the parting face is the half's exact one: a
     # room that ended on it left hundreds of flakes of no thickness there
     lo, hi = it.box
 
-    def meshed(f):
+    def meshed():
         for tries in range(5):
             # marching cubes now and then pinches two sheets together at a node; the grid is moved a little
             step = pitch * (1.0 - 0.037 * tries)
             dims = np.ceil((hi - lo) / step).astype(int) + 7
-            V, F, _ = narrowband_mc(reached(lo - 3 * step, dims, step) if it.one_way else f, lo - 3 * step, dims, step, lipschitz=2.5)
+            V, F, _ = narrowband_mc((reached if it.one_way else joined_up)(lo - 3 * step, dims, step), lo - 3 * step, dims, step, lipschitz=2.5)
             room = trimesh.Trimesh(V, F, process=False)
             if room.volume < 0:
                 room.invert()
@@ -1275,7 +1312,7 @@ def solid(it: Interior, ribs: Ribs, pitch: float = 0.3, fillet: float | None = N
     def joined(shapes):
         return m3d.Manifold.batch_boolean([exact_manifold(q) for q in shapes], m3d.OpType.Add) if shapes else m3d.Manifold()
     half = exact_manifold(it.half)
-    part = half - meshed(field) - joined(it.skin_only) - joined([k.shape for k in exact])
+    part = half - meshed() - joined(it.skin_only) - joined([k.shape for k in exact])
     # what is drawn goes in as drawn, less what cuts it: flats and edges the field rounds to its own grid, and the
     # lip or press rib that stands out past the parting face
     if mounts:
@@ -1325,14 +1362,14 @@ def baseline(it: Interior, factor=None, pitches=(8.0, 12.0, 18.0, 27.0), walls=(
             on_progress(tried[-1])
         return worst, mass, r
 
-    def weighs(wall):
-        """The bare wall's mass, g, without solving for it."""
-        if (pitch, every, round(wall, 6), 0.0) in known:
-            return known[pitch, every, round(wall, 6), 0.0]["volume"] * it.material.density * 1e-3
+    def weighs(wall, height=0.0):
+        """The mass, g, without solving for it."""
+        if (pitch, every, round(wall, 6), round(height, 6)) in known:
+            return known[pitch, every, round(wall, 6), round(height, 6)]["volume"] * it.material.density * 1e-3
         if it.laid != (pitch, every):
             it.prepare(it.crossed(it.layout(pitch=pitch), every))
             it.laid = (pitch, every)
-        return float(it.fill(wall, [0.0] * len(it.planes), it.bases)[0].sum()) * it.model.dv * it.material.density * 1e-3
+        return float(it.fill(wall, [min(height, it.cap(p)) for p in it.planes], it.bases)[0].sum()) * it.model.dv * it.material.density * 1e-3
     grids = sorted({max(p, apart) for p in pitches})
     for pitch, every in [(p, e) for p in grids for e in (None, False, True)]:
         if best is None:
@@ -1346,13 +1383,24 @@ def baseline(it: Interior, factor=None, pitches=(8.0, 12.0, 18.0, 27.0), walls=(
             wall = it.wall0 * f
             if best is not None and weighs(wall) >= best["mass"]:
                 break                                   # thicker is heavier still
+            top = it.most
+            if best is not None and weighs(wall, top) > best["mass"]:
+                # ribs as high as what is already found leaves mass for: where those do not hold, nothing here is
+                # lighter, and one solve says so (a puck's half went through ten combinations at six each)
+                a, top = 0.0, it.most
+                for _ in range(steps):
+                    m_ = 0.5 * (a + top)
+                    a, top = (a, m_) if weighs(wall, m_) > best["mass"] else (m_, top)
+                top = a
+                if read(wall, top)[0] > 1.0:
+                    continue
             worst, mass, r = read(wall, 0.0)
             lo, hi = 0.0, None
             if worst > 1.0:
-                worst, mass, r = read(wall, it.most)
+                worst, mass, r = read(wall, top)
                 if worst > 1.0:
                     continue
-                hi = it.most
+                hi = top
                 for _ in range(steps):
                     mid = 0.5 * (lo + hi)
                     w2, m2, r2 = read(wall, mid)
