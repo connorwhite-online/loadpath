@@ -335,6 +335,7 @@ def body_with_edges(side, top, front, out, *, length, detail=None, section=None)
 
     Raises ValueError when the views contradict each other: a top view that only matches turned round,
     or front and side heights further apart than the smallest detail kept."""
+    from dataclasses import replace
     from . import drawnarm, drawnbody, drawnhollow, drawnround, viewmatch
     from .drawingview import DETAIL, read
 
@@ -403,6 +404,8 @@ def body_with_edges(side, top, front, out, *, length, detail=None, section=None)
     whole = {n: one(v, n, 0) for n, v in (("side", side), ("front", front))} if views["front"].joints else None
     part = whole and drawnround.raised(views, whole, scale)
     plain, stand = (part[0], part[1]) if part else (views, None)
+    if part:
+        views = {n: replace(v, outline=part[2].get(n, v.outline)) for n, v in views.items()}
 
     def build(**how):
         solid, built = drawnbody.build(plain["side"], plain["top"], plain["front"], length, **how)
@@ -425,7 +428,7 @@ def body_with_edges(side, top, front, out, *, length, detail=None, section=None)
             solid, built, held, sides = *other, again, "scaled"
         else:
             held = _held(solid, views, scale, out)
-    return {**held, "route": "edges", **_told(built), **found, "sides": sides, "raised": part[2] if part else None, "hollow": hollows,
+    return {**held, "route": "edges", **_told(built), **found, "sides": sides, "raised": part[3] if part else None, "hollow": hollows,
             "assumed": ["orthographic views", "left-right mirror symmetry",
                         "each wall is the sum of the two outlines that show it edge-on" if sides == "sum"
                         else "the sides narrow in proportion to the width; every other wall is the sum of the two outlines that show it edge-on",

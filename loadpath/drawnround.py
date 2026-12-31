@@ -295,13 +295,16 @@ def raised(views, whole, scale):
     Side and front view both have to show it between inside corners, and the top view has to
     show its circle (or ellipse) in ink where those two put it. `views` are the views as read, `whole` the side
     and front views with every small detail kept, `scale` px per mm by view (x, y).
-    Returns (the views of the body without it, a maker of the part, report) or None when no such part is drawn;
+    Returns (the views of the body without it, a maker of the part, the outlines of both together by view, report) or None when no such part is drawn;
     raises ValueError when side and front contradict each other about it."""
     import copy
+    from shapely.geometry import Polygon
+    from shapely.geometry.polygon import orient
     from .drawingview import View, described
     if views["top"].ink is None:
         return None
     cut = {n: _hump(views[n]) for n in ("side", "front")}
+    fine = _hump(whole["front"])
     if None in cut.values():
         return None
     middle = {n: views[n].box.mean(0) for n in views}
@@ -310,17 +313,21 @@ def raised(views, whole, scale):
     slack = 2 * sum(views[n].error / scale[n][1] for n in cut)
     span = {n: P[0][0, 0] - P[0][-1, 0] for n, P in mm.items()}
     centre = float(mm["side"][0][[0, -1], 0].mean())
-    # its foot in the top view: length across, width up
+    # its foot in the top view, or what overhangs it: length across, width up
     t = np.linspace(0, 2 * np.pi, 361)
-    ring = np.column_stack([centre + span["side"] / 2 * np.cos(t), span["front"] / 2 * np.sin(t)])
+    wide = {n: np.ptp(P[0][:, 0]) for n, P in mm.items()}
+    ring = np.column_stack([centre + wide["side"] / 2 * np.cos(t), wide["front"] / 2 * np.sin(t)])
     top = views["top"]
     hits = []
     for grow in np.linspace(0.7, 1.3, 61):
         P = (ring - [centre, 0]) * grow + [centre, 0]
         hits.append(float((top.near_ink(P * scale["top"] + middle["top"]) <= top.error).mean()))
     hits = np.array(hits)
-    close = np.abs(np.linspace(0.7, 1.3, 61) - 1) <= slack / min(span.values())
-    if hits[close].max() <= 0.5 or hits[close].max() <= np.median(hits) + 0.25:
+    close = np.abs(np.linspace(0.7, 1.3, 61) - 1) <= slack / min(wide.values())
+    # a flared neck is drawn as many rings, so other sizes say nothing about chance; the same ring set aside does
+    half = np.ptp(ring[:, 0]) / 2
+    chance = max(float((top.near_ink((ring + [d, 0]) * scale["top"] + middle["top"]) <= top.error).mean()) for d in (-half, half))
+    if hits[close].max() <= 0.5 or hits[close].max() <= chance + 0.25:
         return None
     if abs(foot["side"] - foot["front"]) > slack:
         raise ValueError(f"the views disagree about the raised part: it stands at {foot['side']:.2f} mm above the middle from the side, {foot['front']:.2f} mm from the front")
@@ -329,14 +336,13 @@ def raised(views, whole, scale):
         raise ValueError(f"the views disagree about the raised part: {high['side']:.2f} mm high from the side, {high['front']:.2f} mm from the front")
 
     # the front view is drawn about the middle plane, so it gives the profile, with its small rings
-    fine = _hump(whole["front"])
     source = whole["front"] if fine else views["front"]
     P = (fine or cut["front"])[0]
     lying = View(np.column_stack([P[:, 1], -P[:, 0]]), stroke=source.stroke)
     described(lying, "top")
     k = float(scale["front"][1])
     profile = _profile(lying, 1 / k)
-    base = min(c[:, 0].min() for c, _ in profile)
+    base, crest = min(c[:, 0].min() for c, _ in profile), max(c[:, 0].max() for c, _ in profile)      # set by its top: with its rings its foot may lie elsewhere
 
     def make(solid, built):
         """Fuse the part to the finished body, which comes centred on its own extents; both end up about the whole's."""
@@ -348,12 +354,13 @@ def raised(views, whole, scale):
         end = keep[-1][0][-1]
         deep = end[0] - built["sizeMm"][1] / 4
         down = [(np.linspace(end, [deep, end[1]], 6), True), (np.linspace([deep, end[1]], [deep, 0.], 6), True)]
-        body = _revolved(keep + down, (1., span["side"] / span["front"]))
+        oval = wide["side"] / wide["front"] if abs(wide["side"] - wide["front"]) > slack else 1.
+        body = _revolved(keep + down, (1., oval))
         up, move, back = gp_Trsf(), gp_Trsf(), gp_Trsf()
         up.SetRotation(gp_Ax1(gp_Pnt(0, 0, 0), gp_Dir(1, 0, 0)), -np.pi / 2)                      # z to y
         shift = {n: ((cut[n][1].min(0) + cut[n][1].max(0)) / 2 - middle[n]) / scale[n] for n in cut}      # the body's middle in the whole
         lift, along = np.mean([s[1] for s in shift.values()]), shift["side"][0]
-        move.SetTranslation(gp_Vec(0, float(np.mean(list(foot.values())) - base), centre))
+        move.SetTranslation(gp_Vec(0, float(np.mean([foot[n] + high[n] for n in foot]) - crest), centre))
         back.SetTranslation(gp_Vec(0, float(lift), float(along)))
         body = BRepBuilderAPI_Transform(BRepBuilderAPI_Transform(body, up, True).Shape(), move, True).Shape()
         solid = BRepBuilderAPI_Transform(solid, back, True).Shape()
@@ -365,4 +372,13 @@ def raised(views, whole, scale):
         if n in cut:
             rest[n].outline = cut[n][1]
             described(rest[n], n)
-    return rest, make, {"atMm": centre, "footMm": [span["front"], span["side"]], "highMm": high["front"], "inkFound": float(hits[close].max())}
+    # the part is made with its rings and its waist, so it is held against them too
+    drawn = {}
+    for n in cut:
+        full = _hump(whole[n]) if fine else None
+        if full:
+            P = full[0] - whole[n].box.mean(0) + middle[n]
+            both, gap = Polygon(cut[n][1]).buffer(0).union(Polygon(P).buffer(0)), views[n].error
+            both = both.buffer(gap, join_style="mitre").buffer(-gap, join_style="mitre")
+            drawn[n] = np.asarray(orient(max(getattr(both, "geoms", [both]), key=lambda g: g.area), 1).exterior.coords)[:-1]
+    return rest, make, drawn, {"atMm": centre, "footMm": [span["front"], span["side"]], "highMm": high["front"], "inkFound": float(hits[close].max())}

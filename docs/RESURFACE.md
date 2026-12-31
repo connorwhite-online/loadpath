@@ -1255,7 +1255,7 @@ The remote above goes from 0.39 (1.74) to 0.02 (0.06) mm this way. It has unlike
 Published drawings, read 2026-12-31: nineteen US design patents at 300 dpi, all printed before March 1989.
 "Miss" is p99 between the drawn and the solid's outline, px, with the limit (two half strokes). The first version of this route built three.
 D283,868, D283,856 and D189,373 shaped the round route, D280,452 the pointed one, D286,967, D270,602 and D279,948 the arms, D283,818, D269,127 and D278,060 the walls. The rest were run
-without adjusting to them, except that D281,776 exposed a bug (steps left out one after another) and D283,793 a limit taken on the wrong side of a circle. D283,773's plan is 3 % out of
+without adjusting to them, except that D281,776 exposed a bug (steps left out one after another) D283,795 an arc read as a rounding, and D283,793 a limit taken on the wrong side of a circle. D283,773's plan is 3 % out of
 round; with no other view to speak for an oval it is taken as a circle, like any two views that differ by less than 5 % (`crossCheck`).
 
 | Design patent | Result | Miss side / top / front (limit) |
@@ -1273,8 +1273,8 @@ round; with no other view to speak for an oval it is taken as a circle, like any
 | [D283,818](https://patents.google.com/patent/USD283818S/en) mouse, 1986 | solid; rolling balls | 3.6 (6) / 2.5 (7) / 3.9 (7) |
 | [D269,127](https://patents.google.com/patent/USD269127S/en) soap bar, 1983 | solid, Class A | 2.3 (8) / 2.6 (5) / 2.1 (9) |
 | [D278,060](https://patents.google.com/patent/USD278060S/en) pocket computer, 1985 | solid, Class A apart from its drawn edges | 2.5 (6) / 1.1 (7) / 4.6 (6) |
-| [D280,725](https://patents.google.com/patent/USD280725S/en) cursor, 1985 | built, reported as missing the drawing | 28.6 (4) / 39.0 (5) / 38.4 (8) |
-| [D283,795](https://patents.google.com/patent/USD283795S/en) flask, 1986 | built, reported as missing the drawing: the neck flares into the shoulder and is not found as a part of its own | 209 (10) / 198 (16) / 90 (10) |
+| [D280,725](https://patents.google.com/patent/USD280725S/en) cursor, 1985 | built, reported as missing the drawing: three unlike radii meet at its corners | 28.6 (4) / 39.0 (5) / 38.4 (8) |
+| [D283,795](https://patents.google.com/patent/USD283795S/en) flask, 1986 | solid, Class A; its neck is turned, the clip on the cap comes out as part of it, and the shoulder shows faint facets where the drawn lines change slope | 8.5 (10) / 10.4 (16) / 5.4 (10) |
 | [D284,284](https://patents.google.com/patent/USD284284S/en) mouse, 1986 | refused: heights differ 11 % once small parts are left out | |
 | [D288,930](https://patents.google.com/patent/USD288930S/en) mouse with a dome, 1987 | refused: heights differ 8 %; the base agrees, the dome is drawn about 16 mm high from the side and 14 from the front | |
 | [D266,730](https://patents.google.com/patent/USD266730S/en) teapot, 1982 | refused: spout and handle cover the curved body on both sides | |

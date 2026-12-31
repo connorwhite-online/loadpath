@@ -67,3 +67,13 @@ def test_contradicting_views_are_refused(wedge, tmp_path):
     # and nothing is claimed where nothing crosses the length
     block = [drawingview.read(im, k) for k, im in views.drawing("block").items()]
     assert viewmatch.end_for_end(*block[:2])["verdict"] == "undetermined"
+
+
+def test_an_arc_that_ends_in_a_corner_is_a_side():
+    """The foot of a flask, px: walls curve in on a radius of 480 and meet the base at a corner of 40 degrees, no rounding of 90."""
+    t = np.radians(np.linspace(0, -50, 80))
+    foot = np.column_stack([-240 + 480 * np.cos(t), 480 * np.sin(t)])
+    half = np.vstack([foot[::-1], [[240, 700]]])
+    pieces, joints = drawingview.describe(np.vstack([half, half[::-1] * [-1, 1]]), 2.5)
+    assert [p.radius for p in pieces if p.centre is not None] == pytest.approx([480, 480], abs=5)
+    assert sorted(abs(j.turn) for j in joints if j.radius == 0) == pytest.approx([40, 40, 90, 90], abs=1)

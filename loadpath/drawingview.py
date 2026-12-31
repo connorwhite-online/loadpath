@@ -308,6 +308,14 @@ def _scatter(pieces):
     return float(np.sqrt(var * run))
 
 
+def _rounding(P, at, inward, t0, t1, half, r):
+    """Distance of points from a corner at `at` rounded by a tangent arc of radius r; the sides run along t0 and t1, `half` the turn between them."""
+    d = P - (at + inward * r / np.cos(half))
+    beside = [np.abs((P - at) @ np.array([-t[1], t[0]])) for t in (t0, t1)]
+    spread = np.abs(np.arctan2(d @ np.array([-inward[1], inward[0]]), d @ -inward)) < half
+    return np.where(spread, np.abs(np.hypot(*d.T) - r), np.minimum(*beside))
+
+
 def describe(outline, error, raw=False):
     """Pieces and joints of a closed outline. An arc shorter than its longer
     neighbour, turning the corner between them, becomes a rounded joint: its
@@ -348,6 +356,11 @@ def describe(outline, error, raw=False):
         # most of the turn is the arc's own, on its own side, and the corner it stands for is close by
         if (abs(turn) > SHARP_DEGREES and np.sign(turn) == np.sign(p.radius) and np.abs(ends).sum() < abs(turn) / 2
                 and np.linalg.norm(at - near) < p.length):
+            # an arc that ends in a corner of its own is a side, not a rounding: the rounding would leave the drawn line
+            t0, t1, half = pieces[i].tangent(at), pieces[j].tangent(at), np.radians(abs(turn)) / 2
+            inward = (t1 - t0) / np.linalg.norm(t1 - t0)
+            if np.abs(ends).max() > SHARP_DEGREES and _rounding(p.points, at, inward, t0, t1, half, abs(p.radius)).max() > 4 * tolerance:
+                continue
             keep[k] = False
             radius[j] = abs(p.radius)
     # A corner a few strokes across can read as a chamfer or as a loose arc. Lay
@@ -366,10 +379,7 @@ def describe(outline, error, raw=False):
         gap = np.linalg.norm(p.points - at, axis=1).min()
         r = gap / (1 / np.cos(turn / 2) - 1)
         inward = (t1 - t0) / np.linalg.norm(t1 - t0)
-        d = p.points - (at + inward * r / np.cos(turn / 2))
-        beside = [np.abs((p.points - at) @ np.array([-t[1], t[0]])) for t in (t0, t1)]
-        spread = np.abs(np.arctan2(d @ np.array([-inward[1], inward[0]]), d @ -inward)) < abs(turn) / 2
-        miss = np.where(spread, np.abs(np.hypot(*d.T) - r), np.minimum(*beside))
+        miss = _rounding(p.points, at, inward, t0, t1, abs(turn) / 2, r)
         if (miss ** 2).mean() < (p.distance(p.points) ** 2).mean() or np.abs(miss).max() < tolerance:
             keep[k] = False
             radius[j] = r
