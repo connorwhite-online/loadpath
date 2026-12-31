@@ -782,21 +782,47 @@ class _Analysis:
                 self._last = (k, fd, solver)
                 self.last_solver = mode
                 return out
-        stiff, holder = self._full_system()
-        if mode == "direct":
-            from . import direct
+        out, self.last_iters, self.last_solver = self._solve_full(e, loads, us, mode, rtol)
+        self.last_cells = mesh.n_elem
+        return out
 
-            if mesh.n_dof > direct.large_dofs():
-                mode = "amg"
-        solver = self._solver(holder, mesh, mode, rtol)
+    def _solve_full(self, e, loads, us, mode, rtol):
+        """The whole grid, void at E_MIN: (displacements, iterations, solver).
+
+        A "direct" that reaches this for a grid over direct.large_dofs() is a
+        design whose live cells alone were singular (a hinge). Its limb hangs
+        on the void, which AMG-CG crawls through: a wrist yoke at 2.4%, 369k
+        dofs, three cases, a slice under its loads emptied, 240 s, against 13
+        with a factorization (4-core cloud box, the same compliances; on
+        another cut the multigrid took 52), and the adjoints that follow take
+        the same factor. So one is tried up to
+        direct.rescue_dofs(), and one refused for its size or its residual
+        costs this design AMG-CG, not the rest of the run its factorizations."""
+        from . import direct
+
+        mesh = self.domain.mesh
+        self._last = None            # (its factor goes before another is sized)
+        stiff, holder = self._full_system()
         k = stiff.assemble(e)
         if self._springs is not None:
             k = (k + self._springs).tocsr()
-        out = solver.solve_many(k, list(loads), list(us))
-        self.last_iters, self.last_cells = solver.last_iters, mesh.n_elem
+        out = None
+        if mode == "direct" and mesh.n_dof > direct.large_dofs():
+            mode = "amg"
+            if mesh.n_dof <= direct.rescue_dofs():
+                # (made for this design alone: a factor of gigabytes)
+                solver = direct.DirectSolver(mesh.node_ijk)
+                solver.share = direct.MANY_RHS_SHARE    # (4 GB on that yoke, against twenty times the wait)
+                try:
+                    out = solver.solve_many(k, list(loads))
+                    mode = "direct"
+                except (RuntimeError, MemoryError):
+                    solver.invalidate()
+        if out is None:
+            solver = self._solver(holder, mesh, mode, rtol)
+            out = solver.solve_many(k, list(loads), us)
         self._last = (k, None, solver)
-        self.last_solver = mode
-        return out
+        return out, solver.last_iters, mode
 
     def _solve_mg(self, e, alive, us, rtol, loads):
         """The multigrid path: the same reduction (cells below ALIVE and
@@ -858,22 +884,12 @@ class _Analysis:
             self._sub = None
             from . import direct
 
-            stiff, holder = self._full_system()
-            mesh = self.domain.mesh
-            mode = "direct" if isinstance(solver, direct.DirectSolver) and self._direct_ok \
-                and mesh.n_dof <= direct.large_dofs() else "amg"
-            k = stiff.assemble(self._last_e)
-            if self._springs is not None:
-                k = (k + self._springs).tocsr()
+            mode = "direct" if isinstance(solver, direct.DirectSolver) and self._direct_ok else "amg"
             try:
-                solver = self._solver(holder, mesh, mode, self.rtol)
-                out = solver.solve_many(k, list(rhss), x0s)
+                return self._solve_full(self._last_e, rhss, x0s, mode, self.rtol)[0]
             except MemoryError:       # (see solve)
                 self._direct_ok = False
-                solver = self._solver(holder, mesh, "amg", self.rtol)
-                out = solver.solve_many(k, list(rhss), x0s)
-            self._last = (k, None, solver)
-            return out
+                return self._solve_full(self._last_e, rhss, x0s, "amg", self.rtol)[0]
         out = []
         for v in sub:
             u = np.zeros(n_dof)

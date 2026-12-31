@@ -473,6 +473,37 @@ def test_slow_multigrid_hands_over():
     assert abs(got.compliance - ref.compliance) < 2e-3 * ref.compliance, (got.compliance, ref.compliance)
 
 
+def test_a_hinged_design_is_factored_on_the_whole_grid():
+    """A design whose limb hangs on the void is solved on the whole grid. A
+    factorization takes it, and its adjoints, on a grid over large_dofs()
+    too, where AMG-CG crawls; refused, AMG-CG takes this design and the run
+    keeps its factorizations. All three agree."""
+    from loadpath import direct, simp
+
+    st, dom, _ = _mbb()
+    mesh = dom.mesh
+    xp = np.ones(mesh.n_elem)
+    ax = int(np.argmax(mesh.elem_ijk.max(axis=0)))
+    at = mesh.elem_ijk[:, ax]
+    xp[at == at.max() // 2] = 1e-3                 # the slice across the beam emptied
+    e = np.where(xp > simp.ALIVE, 1.0, 1e-4)
+    f = np.asarray(dom.loads[0])
+    got = {}
+    for name, env in (("factor", {}), ("refused", {"LOADPATH_FACTOR_BUDGET_GB": "1e-6"})):
+        a = simp._Analysis(dom, st.elastic(design=True), 1e-8)
+        a._mg_ok = False
+        # (too big for the ordinary route, small enough for the rescue)
+        with _env(LOADPATH_SOLVER="direct", LOADPATH_DIRECT_DOFS=f"10,{mesh.n_dof - 3}", **env):
+            u = a._solve(e, xp, [None] * len(dom.loads))[0]
+            adj = a.resolve([f])[0]
+        got[name] = a.last_solver
+        assert a._direct_ok and a.last_cells == mesh.n_elem
+        assert np.allclose(u, adj, rtol=0, atol=1e-5 * np.abs(u).max())
+        got[name + "_c"] = float(f @ u)
+    assert got["factor"] == ("direct" if direct.backend() else "amg") and got["refused"] == "amg", got
+    assert abs(got["factor_c"] - got["refused_c"]) < 1e-5 * got["factor_c"], got
+
+
 def test_stalled_multigrid_answer_is_not_kept():
     """Past the multigrid's own stall limit its answer is in doubt: that
     design is solved again by the solver the run goes on with."""
