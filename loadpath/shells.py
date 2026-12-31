@@ -1534,12 +1534,19 @@ def _lip_snaps(ext, C, t, frames, s, total, comps, S, defl, allow, seam, o, stud
         halves[on] = (nn, up, fr, 1 if (fr[1 % m].o - fr[0].o) @ fr[0].w > 0 else -1,      # which way s runs along w
                       np.array([_wall_profile(ext, f, t, levels) for f in up]))
     S = {**S, "deflection": defl}
+    line = _BarLine(O, normals, c, w)
+
+    def twisted(B, side, on):
+        """What the bar holds at every site: past a corner the tooth pulls
+        beside the line of the bar's root, and twists it."""
+        arm = np.maximum(line.arm(B, halves[on][3] * side), 0.5 * w) / B["ends"]
+        return np.minimum(B["strength"], st["inPlane"] / math.sqrt(3.0) * 0.25 * B["height"] * w ** 2 / arm)
 
     def sites(B, side, on):
         n, _up, _fr, way, prof = halves[on]
         tab, _slit = _bar_span(B, c, side)
-        idx = [int(round(way * q / ds)) for q in np.arange(tab[0] - c, tab[1] + c + 0.5, 0.5)]
-        teeth = [int(round(q / ds)) for q in np.linspace(-0.5, 0.5, 3) * (B["tooth"] + 1.0)]
+        every = line.station(np.arange(m), way * np.arange(tab[0] - c, tab[1] + c + 0.5, 0.5))
+        teeth = line.station(np.arange(m), np.linspace(-0.5, 0.5, 3) * (B["tooth"] + 1.0))
         low = levels <= B["top"] + c + 0.25
         lean = np.maximum(np.max(prof[:, low], axis=1), 0.0)
         ok = np.zeros(m, bool)
@@ -1547,7 +1554,7 @@ def _lip_snaps(ext, C, t, frames, s, total, comps, S, defl, allow, seam, o, stud
             return ok
         at, u0s = [], []
         for i in range(m):
-            js = [(i + q) % m for q in idx]
+            js = every[i]
             if not np.isfinite(lean[js]).all() or float((normals[js] @ normals[i]).min()) < 0.7:
                 continue                        # past 45 degrees of a corner a bar no longer bends along the wall
             if B["ends"] == 2:
@@ -1562,8 +1569,8 @@ def _lip_snaps(ext, C, t, frames, s, total, comps, S, defl, allow, seam, o, stud
             i, u0 = np.array(at, int)[few], np.array(u0s)[few]
 
             def pts(along, U, H):
-                """(sites, points, 3): stations `along` from each site, at every pair of U (per site) and H."""
-                j = (i[:, None] + np.asarray(along, int)) % m
+                """(sites, points, 3): the frames `along` each site, at every pair of U (per site) and H."""
+                j = along[i]
                 g = O[j][:, :, None, None] + U[:, None, :, None, None] * normals[j][:, :, None, None] \
                     + np.asarray(H, float)[:, None] * n
                 return g.reshape(len(i), -1, 3)
@@ -1581,7 +1588,7 @@ def _lip_snaps(ext, C, t, frames, s, total, comps, S, defl, allow, seam, o, stud
 
             def keep(good):
                 return i[good], u0[good]
-            sub = idx[::2]
+            sub = every[:, ::2]
             # (it bends in only over its slit; below that it is the lip)
             grid = lambda: np.linspace(u0, u0 + w, 3, axis=1)
             shape_ = [q["shape"] for q in comps]
@@ -1620,7 +1627,8 @@ def _lip_snaps(ext, C, t, frames, s, total, comps, S, defl, allow, seam, o, stud
             if k * (tab[1] - tab[0] + 2 * c) > total:
                 break
             ok = sites(B, side, on)
-            pick = _spread(ok, s, total, k, [], 0.0)
+            holds = twisted(B, side, on)
+            pick = _spread(ok & (holds >= B["strength"]), s, total, k, [], 0.0) or _spread(ok, s, total, k, [], 0.0)
             if pick is None and ok.any():
                 # not evenly, but as far apart as they come
                 pick = [int(np.flatnonzero(ok)[0])]
@@ -1633,12 +1641,13 @@ def _lip_snaps(ext, C, t, frames, s, total, comps, S, defl, allow, seam, o, stud
             a_ = np.sort(s[pick])
             if len(a_) > 1 and float(np.min(np.diff(np.r_[a_, a_[0] + total]))) < tab[1] - tab[0] + 2 * c:
                 continue
-            row = _seam_row(seam, [frames[i].o for i in pick], [B["strength"]] * k, C.n, o, study)
+            row = _seam_row(seam, [frames[i].o for i in pick], [float(holds[i]) for i in pick], C.n, o, study)
             if row["safetyFactor"] > 0 and not row["ok"]:
                 # uneven sites: the one with the most of the load sets the bar's height
                 B2 = _bar(S, k, seam["force"] * goal / row["safetyFactor"], goal, st, allow["strain"], w, min_member, ends)
                 if sites(B2, side, on)[pick].all():
-                    row2 = _seam_row(seam, [frames[i].o for i in pick], [B2["strength"]] * k, C.n, o, study)
+                    more = twisted(B2, side, on)
+                    row2 = _seam_row(seam, [frames[i].o for i in pick], [float(more[i]) for i in pick], C.n, o, study)
                     if row2["safetyFactor"] > row["safetyFactor"]:
                         B, row = B2, row2
             slit = _bar_span(B, c, side)[1]
@@ -1647,7 +1656,8 @@ def _lip_snaps(ext, C, t, frames, s, total, comps, S, defl, allow, seam, o, stud
             if best is None or key < best[0]:
                 best = (key, {"bar": B, "side": side, "sites": [int(i) for i in pick], "row": row, "allow": allow,
                               "support": prop, "on": on,
-                              "frames": [halves[on][2][i] for i in pick]})
+                              "frames": [halves[on][2][i] for i in pick],
+                              "spans": [line.span(_bar_span(B, c, side), i, halves[on][3], halves[on][2][i].w) for i in pick]})
             if row["ok"]:
                 break
     if best is None:
@@ -1674,10 +1684,49 @@ def _bar_span(B: dict, c: float, side: int) -> tuple:
     return (tab, slit) if side > 0 else ((-tab[1], -tab[0]), (-slit[1], -slit[0]))
 
 
-def _bar_meshes(ext, cut, t, c, f, B, side, root, step=0.15) -> dict | None:
+class _BarLine:
+    """The middle line of a bar round the seam, whose frames stand on the
+    wall's inner face. It lies inside them, so
+    round a corner it is shorter than the wall outside it, and a tangent
+    from the tooth is shorter still: lengths are counted along the line."""
+
+    def __init__(self, O, normals, c, w):
+        self.O, self.normals, self.m = O, normals, len(O)
+        self.edge = O + c * normals                        # the bar's outer edge, where the tooth bears
+        self.mid = O + (c + 0.5 * w) * normals
+        ahead = np.roll(O, -1, axis=0) - O
+        ahead /= np.maximum(np.linalg.norm(ahead, axis=1, keepdims=True), 1e-9)
+        step = np.einsum("ij,ij->i", np.roll(self.mid, -1, axis=0) - self.mid, ahead)
+        self.s = np.r_[0.0, np.cumsum(np.maximum(step, 1e-6))]
+
+    def station(self, i, q):
+        """Which frame stands `q` along the line from each site i: (sites, stations)."""
+        at = (self.s[np.asarray(i, int)][:, None] + np.asarray(q, float)) % self.s[-1]
+        return np.searchsorted(0.5 * (self.s[1:] + self.s[:-1]), at) % self.m
+
+    def arm(self, B, way):
+        """How far the pull on the tooth passes from the line of the bar's
+        root (held at both ends: from the chord between them), at every site."""
+        far, every = 0.5 * B["tooth"] + B["a"], np.arange(self.m)
+        roots = [self.station(every, [e * far])[:, 0] for e in ((way,) if B["ends"] == 1 else (-1, 1))]
+        side = self.normals[roots[0]] if B["ends"] == 1 else self.normals
+        return np.abs(np.einsum("ij,ij->i", self.edge - np.mean([self.mid[r] for r in roots], axis=0), side))
+
+    def span(self, spans, i, way, w):
+        """Lengths along the line from site i, as they lie on the tangent w there."""
+        out = []
+        for two in spans:
+            j = self.station([i], way * np.array(two))[0]
+            along = way * ((self.s[j] - self.s[i] + 0.5 * self.s[-1]) % self.s[-1] - 0.5 * self.s[-1])
+            out.append(tuple(float(q) for q in np.array(two) - along + (self.mid[j] - self.O[i]) @ w))
+        return tuple(out)
+
+
+def _bar_meshes(ext, cut, t, c, f, B, side, root, step=0.15, span=None) -> dict | None:
     """The tab (the base's), the tooth (the cover's) and the room the cover
-    keeps clear round the tab, following the wall as the lip does."""
-    tab, slit = _bar_span(B, c, side)
+    keeps clear round the tab, following the wall as the lip does.
+    span: the tab and its slit along f.w, where the wall turns under them."""
+    tab, slit = span or _bar_span(B, c, side)
     r = max(abs(tab[0]), abs(tab[1])) + c + 1.0
     (u0, u1), (v0, v1), _ = cut.footprint(ext, pad=2 * step)
     U, V = np.arange(u0, u1 + step, step), np.arange(v0, v1 + step, step)
@@ -2478,7 +2527,7 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
                     taken = [i for i in taken if i not in {sn["site"] for sn in snaps}]
                     snaps = [{"id": f"snap-{j + 1}", "site": int(i), "at": _r(frames[i].o, 3), "hookOn": got["on"],
                               "inward": _r(frames[i].u, 4), "n": -got["frames"][j].n, "bar": B, "side": got["side"],
-                              "frame": got["frames"][j], "shapes": None}
+                              "frame": got["frames"][j], "span": got["spans"][j], "shapes": None}
                              for j, i in enumerate(got["sites"])]
                     taken += got["sites"]
                     wanted = max(len(screws), len(snaps))
@@ -2560,7 +2609,7 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
     if bar:
         for sn in snaps:
             f = sn["frame"]
-            got = _bar_meshes(ext, C if sn["hookOn"] == "base" else C.flipped(), t, c_fit, f, bar, sn["side"], 1.5)
+            got = _bar_meshes(ext, C if sn["hookOn"] == "base" else C.flipped(), t, c_fit, f, bar, sn["side"], 1.5, span=sn.get("span"))
             if got is None:
                 raise ValueError(f"split: {sn['id']} came out empty; leave the lip snaps out (split.snaps.form \"hook\") or move the cut")
             sn["shapes"] = {}
@@ -2591,7 +2640,7 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
             along_ = (-half, half)
             if bar:
                 # (the tab runs into the lip at its posts, by a little)
-                tab_, _slit = _bar_span(bar, c_fit, sn["side"])
+                tab_, _slit = sn.get("span") or _bar_span(bar, c_fit, sn["side"])
                 post = -0.3 if sn["hookOn"] == "base" else c_fit
                 free = c_fit if bar["ends"] == 1 else post
                 f = sn["frame"]

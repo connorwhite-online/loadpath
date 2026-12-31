@@ -259,6 +259,30 @@ def test_a_bar_round_a_corner_keeps_its_post():
         assert post > 0.95 * B["height"] * B["width"], (side, tab, post)
 
 
+def test_a_bar_round_a_corner_is_as_long_as_it_was_sized():
+    """Measured along the tooth's tangent, a 5 mm bar round a corner was drawn some 9 mm long, and the room sensor's
+    read 0.39 of what it was sized for; and its bend puts the pull beside its root, which twists it."""
+    from loadpath import shells
+    from loadpath.shapes import manifold_from_trimesh
+    st = {"designSpace": {"type": "box", "center": [0, 0, 10], "size": [60, 60, 20], "radius": 8.0}, "skin": 1.0}
+    ext, _ = shells._exterior(st, None)
+    cut, t, c = shells._Cut([0, 0, 1.0], 10.0), 1.0, 0.25
+    B = {"ends": 1, "a": 8.0, "width": 1.0, "tooth": 2.0, "toothHeight": 1.0, "height": 2.9, "from": c, "under": 2.0,
+         "top": 4.9, "catch": 0.6, "flex": 0.95}
+    o, u, w, s, _total = shells._site_frames(ext, cut, t)
+    line = shells._BarLine(o, u, c, B["width"])
+    way = 1 if (o[1] - o[0]) @ w[0] > 0 else -1
+    for turned, i in ((True, int(np.argmax(o[:, 0] + o[:, 1]))), (False, int(np.argmin(np.abs(o[:, 1]))))):
+        f = shells._Frame(o[i], u[i], w[i], cut.n)
+        for side in (1, -1):
+            tab, slit = shells._bar_span(B, c, side)
+            got = shells._bar_meshes(ext, cut, t, c, f, B, side, 1.5, span=line.span((tab, slit), i, way, f.w))
+            bar = manifold_from_trimesh(got["hook"]).slice(10.0 + 3.5).area() / B["width"]       # the whole bar, over its slit
+            assert abs(bar - (tab[1] - tab[0])) < 0.8, (side, bar, tab)
+            arm = line.arm(B, way * side)[i]
+            assert arm > 1.0 if turned else abs(arm - 0.5 * B["width"]) < 0.01, (side, arm)
+
+
 def test_a_shallow_lid_still_shows_its_wall():
     """Under a flat lid 1.4 mm deep the nearest skin at the seam is the lid itself, not the wall: the bar came out empty
     and stopped the run (#179)."""
@@ -289,7 +313,8 @@ def test_verify_snap_on_cut_cells():
 
 
 TESTS = [test_snap_numbers, test_oriented_box, test_split_given_cut_with_snaps, test_screws_and_holes,
-         test_search_avoids_and_tall_parts, test_lip_snaps_close_and_catch, test_a_shallow_lid_still_shows_its_wall,
+         test_search_avoids_and_tall_parts, test_lip_snaps_close_and_catch, test_a_bar_round_a_corner_is_as_long_as_it_was_sized,
+         test_a_shallow_lid_still_shows_its_wall,
          test_verify_snap_on_cut_cells]
 
 def _box_outline(a):
