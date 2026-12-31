@@ -416,19 +416,25 @@ def test_a_case_on_the_other_half_comes_through_the_seam():
         {"shape": {"type": "box", "min": [-31, -21, 18.0], "max": [31, 21, 20.5]}, "force": [0, 0, -98.1]}]},
         {"name": "press", "loads": [
             {"shape": {"type": "sphere", "center": [15, 8, 20], "r": 3}, "force": [0, 0, -40]},
-            {"shape": {"type": "box", "min": [-31, -21, -0.5], "max": [31, 21, 1.0]}, "force": [0, 0, 40]}]}]
+            {"shape": {"type": "box", "min": [-31, -21, -0.5], "max": [31, 21, 1.0]}, "force": [0, 0, 40]}]},
+        {"name": "pinch", "loads": [
+            {"shape": {"type": "sphere", "center": [-30, 0, 11.0], "r": 5}, "force": [30, 0, 0]},
+            {"shape": {"type": "sphere", "center": [30, 0, 11.0], "r": 5}, "force": [-30, 0, 0]}]}]
     r = apply_split(st, {"normal": "+z", "at": 12.0, "snaps": {"count": 4}}, out_dir=out, base_dir=_DIR)
     for side in ("base", "cover"):
         lc = [c for c in r["studies"][side]["loadCases"] if c["name"] == "drop+z"][0]
         F = sum((_load_force(ld) for ld in lc["loads"]), np.zeros(3))
         assert np.linalg.norm(F) < 1e-6, (side, lc["loads"])
-    # a local press comes in on the rim near it, not over the whole rim,
-    # so its moment comes across too
+    # a press comes in with its moment: the rim's force and couple go through the point that was pressed
     press = [c for c in r["studies"]["base"]["loadCases"] if c["name"] == "press"][0]
-    patch = [ld for ld in press["loads"] if ld["shape"].get("type") == "intersect"]
+    patch = [ld for ld in press["loads"] if ld.get("region") == "skin"]
     assert len(patch) == 1, press["loads"]
-    c = patch[0]["shape"]["shapes"][1]["center"]
-    assert abs(c[0] - 15) < 1e-6 and abs(c[1] - 8) < 1e-6 and abs(c[2] - 12.0) < 1e-6, c
+    assert np.allclose(patch[0]["force"], [0, 0, -40]) and np.allclose(patch[0]["moment"], np.cross([15, 8, 0], [0, 0, -40]), atol=2)
+    # a pinch across the seam is shared by the skin each half has under it, and nothing of it crosses
+    got = [[ld for ld in c["loads"]] for sd in ("base", "cover") for c in r["studies"][sd]["loadCases"] if c["name"] == "pinch"]
+    each = [[ld["force"][0] for ld in lds if "moment" not in ld] for lds in got]
+    assert np.allclose(np.sum(each, 0), [30, -30], atol=1e-5) and np.all(np.abs(each) > 5), each
+    assert all(np.linalg.norm(ld.get("force", [0])) < 0.5 for lds in got for ld in lds if "moment" in ld), got
     # and only where the walls meet: a slab across the open middle was pinned solid (issue 173)
     assert patch[0]["region"] == "skin", patch
     from loadpath.shapes import shape_from_spec

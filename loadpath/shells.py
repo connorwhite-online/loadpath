@@ -1589,48 +1589,29 @@ def _region_side(spec, cut, base_dir):
     return "cover" if up > 0.95 else "base" if up < 0.05 else "both"
 
 
-def _rim_patch(rim: dict, ld: dict, study: dict, cut, ext, base_dir) -> dict:
-    """The stretch of a half's rim a load on the other half comes in
-    through: the rim within a sphere round the load's point (projected onto
-    a flat cut), grown until it holds material; a load spread wider than
-    half the part (a drop's floor) comes in over the whole rim."""
+def _share(ld: dict, side: str, halves: dict, study: dict, ext, base_dir) -> tuple:
+    """How much of a load bearing on both halves is this one's: the part of the skin it covers that is this
+    half's (an even pressure). Returns (share, where this half's acts, where the rest does)."""
     from .shapes import shape_from_spec
-    spec = None
-    if ld.get("shape") is not None:
-        spec = ld["shape"]
-    elif ld.get("region") is not None:
-        for p in list(study.get("preserve") or []) + list(study.get("keepOut") or []):
-            if p.get("id") == ld["region"]:
-                spec = p.get("shape")
-                break
+    at = _acts_at(ld, study, ext, base_dir)
+    if ld.get("shape") is None or ld.get("region") not in (None, "skin"):
+        return 1.0, at, at
     try:
-        lo, hi = shape_from_spec(spec, base_dir).bounds()
+        P = _samples(shape_from_spec(ld["shape"], base_dir), 0.5, 20000)
     except Exception:  # noqa: BLE001
-        return rim
-    elo, ehi = ext.bounds()
-    if np.max(hi - lo) > 0.5 * np.max(ehi - elo):
-        return rim
-    at = np.asarray(ld.get("at"), float) if ld.get("at") is not None else 0.5 * (lo + hi)
-    if cut.axis is not None and cut.planar:
-        at = at.copy()
-        at[cut.axis[0]] = cut.at
-    r = max(12.0, 0.5 * float(np.max(hi - lo)))
-    band = shape_from_spec(rim, base_dir)
-    sk_ = study.get("skin")
-    t_ = float(sk_["thickness"] if isinstance(sk_, dict) else sk_ or 1.0)
-    for _ in range(8):
-        patch = {"type": "intersect", "shapes": [copy.deepcopy(rim),
-                                                   {"type": "sphere", "center": _r(at), "r": round(r, 3)}]}
-        try:
-            P = _samples(shape_from_spec(patch, base_dir), 0.5, 2000)
-        except Exception:  # noqa: BLE001
-            P = np.zeros((0, 3))
-        # on the wall itself: a patch over the open middle of the rim held no material
-        E = ext.sdf(P) if len(P) else np.zeros(0)
-        if len(P) and ((np.maximum(E, band.sdf(P)) <= 0) & (E >= -t_)).sum() >= 20:
-            return patch
-        r *= 1.6
-    return rim
+        return 1.0, at, at
+    sk = study.get("skin")
+    t = float(sk["thickness"] if isinstance(sk, dict) else sk or 1.0)
+    e = ext.sdf(P)
+    P = P[(e <= 0) & (e >= -t)]
+    here = halves[side].sdf(P) <= 0 if len(P) else np.zeros(0, bool)
+    there = halves["cover" if side == "base" else "base"].sdf(P) <= 0 if len(P) else here
+    n, m = int(here.sum()), int((there & ~here).sum())
+    if not n or not m:
+        return 1.0, at, at
+    if ld.get("at") is not None:
+        return n / (n + m), at, at
+    return n / (n + m), P[here].mean(0), P[there & ~here].mean(0)
 
 
 def _load_force(ld) -> np.ndarray:
@@ -2411,34 +2392,34 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
         for lc in study.get("loadCases") or []:
             all_loads = lc.get("loads") or []
             mine = [mine_target(ld) for ld in all_loads]
-            loads = [copy.deepcopy(ld) for ld, m in zip(all_loads, mine) if m]
+            shares = [_share(ld, side, halves, study, ext, base_dir) if m else (0.0, None, _acts_at(ld, study, ext, base_dir))
+                      for ld, m in zip(all_loads, mine)]
+            loads = []
+            for ld, (part, _, _) in zip(all_loads, shares):
+                if part > 0:
+                    loads.append(copy.deepcopy(ld))
+                    if part < 1:
+                        loads[-1]["force"] = _r(part * _load_force(ld), 6)
             if loads:
-                # what the case puts on the other half comes into this one
-                # through the seam: a drop onto the cover's face pushes the
-                # base's components' weight back through the rim, where it
-                # had only the support to react on (the tool grip's base read
-                # 0.21 on a 3 mm support sphere carrying 300 N)
-                # Each comes in on the stretch of rim nearest where it acts,
-                # so the moment comes across too: a squeeze on the cover's
-                # face put at the whole rim's middle twisted the tool grip's
-                # base about its one support (compliance 3e7 vs 500)
+                # what the case leaves unbalanced on the other half comes into this one through the seam, force and
+                # moment, all round the wall: a drop onto the cover's face pushes the base's components' weight back
+                # through the rim, where it had only the support to react on (the tool grip's base read 0.21 on a
+                # 3 mm support sphere carrying 300 N), and a push off the middle twists it (283 N mm on a watch's
+                # back). What the other half balances by itself stays there: a pinch across the seam is each half's
+                # own share of it, so both halves together carry the case once. Assumed: the other half is stiff
+                # enough to spread it; one half is never read as a spring under the other.
                 rim_here = rim_here if rim_here is not None else _rim(ext, C, side)
-                couple = np.zeros(3)
-                for ld, m in zip(all_loads, mine):
-                    F = _load_force(ld)
-                    if m or np.linalg.norm(F) <= 1e-9:
-                        continue
-                    patch = _rim_patch(rim_here, ld, study, C, ext, base_dir)
-                    loads.append({**_on_wall(patch, h), "force": _r(F, 6)})
-                    at, on = _acts_at(ld, study, ext, base_dir), _acts_at(_on_wall(patch, h), study, ext, base_dir)
+                on = _acts_at(_on_wall(rim_here, h), study, ext, base_dir)
+                net, couple = np.zeros(3), np.zeros(3)
+                for ld, (part, _, at) in zip(all_loads, shares):
+                    F = (1.0 - part) * _load_force(ld)
+                    net += F
                     if at is not None and on is not None:
                         couple += np.cross(at - on, F)
-                    couple += np.asarray(ld.get("moment") or [0.0] * 3, float)
-                if np.linalg.norm(couple) > 1e-6:
-                    # the rest of the moment about the seam: the wall's joint carries it all round. Without it the
-                    # half hung on the small patch that holds its study still: a watch's back read 0.89 of 1.5
-                    # there, 316 N mm with the plug levered sideways, and 2 or more everywhere else
-                    loads.append({**_on_wall(rim_here, h), "moment": _r(couple, 4)})
+                    couple += (1.0 - part) * np.asarray(ld.get("moment") or [0.0] * 3, float)
+                through = {k: _r(v, 6) for k, v in (("force", net), ("moment", couple)) if np.linalg.norm(v) > 1e-6}
+                if through:
+                    loads.append({**_on_wall(rim_here, h), **through})
                 lcs.append({**copy.deepcopy(lc), "loads": loads})
         if not sup:
             if side == "base":
@@ -2455,10 +2436,17 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
             for lc in study.get("loadCases") or []:
                 if lc.get("name") in have:
                     continue
-                F = sum((_load_force(ld) for ld in lc.get("loads") or []), np.zeros(3))
+                F, M = np.zeros(3), np.zeros(3)
+                on = _acts_at(_on_wall(rim, h), study, ext, base_dir)
+                for ld in lc.get("loads") or []:
+                    f, at = _load_force(ld), _acts_at(ld, study, ext, base_dir)
+                    F += f
+                    M += np.asarray(ld.get("moment") or [0.0] * 3, float)
+                    if at is not None and on is not None:
+                        M += np.cross(at - on, f)
                 if np.linalg.norm(F) > 0:
                     lcs.append({"name": f"{lc.get('name', 'case')}-through-seam",
-                                "loads": [{**_on_wall(rim, h), "force": _r(F, 6)}]})
+                                "loads": [{**_on_wall(rim, h), "force": _r(F, 6), "moment": _r(M, 6)}]})
                     transferred.append(lc.get("name"))
         if joint_loads:
             lcs.append({"name": "snap-pull", "loads": joint_loads})
