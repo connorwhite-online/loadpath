@@ -2447,6 +2447,17 @@ def _child(job_path: str):
         json.dump(_jsonable(out), fh, default=float)
 
 
+def _headline(out: dict) -> tuple[bool, str]:
+    """(ok, one sentence) of checks.json: what failed, the interior included."""
+    bad = [f"{k}: {v.get('error') or v.get('summary') or 'failed'}" for k, v in out["parts"].items() if not v.get("ok")]
+    if not out["retention"]["ok"]:
+        bad.append(f"not every part is held once closed{': ' + out['retention']['error'] if out['retention'].get('error') else ''}")
+    i = out["interior"]
+    if not i["ok"]:
+        bad.append(f"INTERIOR FAILS the standard: {i.get('error') or i['summary']}")
+    return not bad, "passes, the interior standard included: " + i["summary"] if not bad else "not done. " + "; ".join(bad)
+
+
 def design_and_check(r: dict, out_dir: str, pitches=None, iterations=None, time_limit: float | None = None,
                      quick: bool = False, nonlinear: bool | None = None, on_progress=None) -> dict:
     """Design what run_enclosure wrote and check it as delivered. `r` is
@@ -2456,7 +2467,8 @@ def design_and_check(r: dict, out_dir: str, pitches=None, iterations=None, time_
     `run` for strength and stiffness. A split exterior is two studies, base
     and cover, each designed and checked on its own. Writes
     <out>/design[-half]/ and <out>/checks.json; returns {parts: {half:
-    checks}, ok}."""
+    checks}, retention, interior, summary, ok}: `ok` needs the interior
+    standard (docs/INTERIOR.md) as well as every part's own checks."""
     from .__main__ import _jsonable
 
     halves = dict(r.get("split") or {}) or {"whole": r["studyPath"]}
@@ -2500,15 +2512,17 @@ def design_and_check(r: dict, out_dir: str, pitches=None, iterations=None, time_
     except Exception as exc:                          # a check that cannot run has not passed
         out["retention"] = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
     out["ok"] = bool(out["ok"] and out["retention"]["ok"])
-    # how good the inside is (interior.py): reported beside `ok`, not part of it yet. It fails every product this
-    # designs today, and the layout, mounting and structure work it asks for is under way (issue 165)
+    # the interior standard (interior.py, docs/INTERIOR.md): strong and untouched outside is not done until the inside
+    # passes too, and what fails is said first
     try:
         from .interior import run_interior
         rep = run_interior(out_dir, on_progress=on_progress)
         out["interior"] = {k: rep[k] for k in ("ok", "summary", "passed", "judged")}
+        out["interior"]["fails"] = {m["id"]: n for m in rep["measures"] if (n := m["judged"] - m["passed"])}
         out["interior"]["report"] = os.path.join(out_dir, "interior.json")
     except Exception as exc:                          # noqa: BLE001 - a report that cannot be read says so
         out["interior"] = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
+    out["ok"], out["summary"] = _headline(out)
     with open(os.path.join(out_dir, "checks.json"), "w") as fh:
         json.dump(_jsonable(out), fh, indent=1, default=float)
     return out

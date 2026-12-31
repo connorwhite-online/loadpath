@@ -1,4 +1,8 @@
-# Grading the inside of a product
+# The interior standard
+
+An enclosure is done when its inside passes this, as well as every strength
+check. `enclosure --run` grades it, and a product that fails says so first:
+`"ok": false, "summary": "not done. INTERIOR FAILS the standard: ..."`.
 
 `loadpath interior` reads a finished product, the printed parts and the
 bodies of what goes in them, and says how good the inside is: whether every
@@ -16,8 +20,8 @@ It writes `interior.json` and, in `sections/`, a picture per component: the
 product cut on three planes through its middle, with how far the component
 can slide each way before something stops it (red where it is not located).
 Exit code 0 when everything passes, 1 when something fails, 2 when the
-product cannot be read. `enclosure --run` runs it too and puts the summary
-under `interior` in `checks.json`; it is not part of that file's `ok` yet.
+product cannot be read. `enclosure --run` runs it too: the result is under
+`interior` in `checks.json`, and that file's `ok` needs it.
 
 ## The product file
 
@@ -41,6 +45,12 @@ component comes away with the printed part it lies on; name another with
 `installedOn`. `connector: "usb-c"` says which plug a port takes (read from
 the id when it says USB-C). A part whose
 material and process have no published accuracy needs `accuracy` (+- mm).
+
+Three more fields sharpen the reading. `wires`, `[{"from": "cell", "to":
+"board", "diameter": 2}]`, says what has to be wired (an enclosure's own
+`wires` are read). `wall` is the wall the product is drawn with, mm (an
+enclosure's `skin`). `press`, `[{"face": "+z", "force": 30}]`, is a push the
+case takes in use, N. A part's `build` (`"-z"`) says which way it is printed.
 
 ## The report
 
@@ -66,7 +76,13 @@ under the same `format`.
 | `openings` | the port's face against the opening in front of it: centring, room round it (round its mouth when it stands behind the wall), share covered | floor |
 | `openings` | plug reach: how far the port's face is inside the surface | USB-IF: 0.2 mm, at most 0.45, or an opening the largest overmould fits |
 | `assembly` | taken apart by straight pulls, the given way in, up to three slides and a pull, or a tilt and a slide; a declared snap may flex past its undercut if a beam as long as the part could; what closes the product is fastened | it fits |
-| `walls` | the thinnest wall the process can form; spread of thickness | the process's minimum wall |
+| `pieces` | bodies in each part; the rest is read on the largest | 1 |
+| `walls` | the thinnest wall the process can form; spread of thickness | the process's minimum wall; a filament skin flat on the bed, 0.5 mm |
+| `lumps` | printed: the share of a part that hollows could take out and leave 2 mm all round. Moulded: the largest ball that fits, against the wall | printed 1%; moulded 1.25 of the wall |
+| `material` | plastic divided by the outside it covers, for the whole and for each part | whole 2 mm, part 3 mm; with `wall` given, no more than 1.69 of it either |
+| `press` | a push on each unbacked stretch of outer wall, as a clamped plate, against the gap behind it and the part's own play | nothing behind is squeezed at 10 N, or at `press` |
+| `wiring` | the widest wire that gets from one part to the other through the space left | the wire's own width; a pouch cell with no `wires` needs a pair of AWG 28 leads |
+| `service` | what has to come off before the battery does | nothing glued; glue on the cell itself warns |
 | `space` | how much of the cavity is filled, how far off centre the contents are, plastic | none: `info` |
 
 `floor` is the play a seat needs so the part goes in when both come out at
@@ -76,6 +92,45 @@ component's. PA12 by SLS (+-0.3 mm) and a routed board (+-0.2 mm) give
 A seat drawn with that play can come out with twice it; more than that is
 a loose part, not a tolerance. Every source, with the date it was read, is
 in `loadpath.interior.SOURCES` and in each report.
+
+## Where each limit comes from
+
+| limit | value | source (read 2026-12-31) |
+|---|---|---|
+| play across a seat | floor to 2 x floor | derived; Formlabs' 0.2 to 0.4 mm for SLS faces that mate agrees |
+| USB-C face inside the wall | 0.2 mm, at most 0.45 | USB-IF compliance document 1.2, pages 46 and 59 |
+| thinnest wall | by process and material | `processcheck.RULES`, Materialize's table (`dfm_reference`); milled: Hubs, 0.5 mm metal, 1.0 mm plastic |
+| skin flat on the bed | 0.5 mm | Prusa's own 0.4 mm nozzle profiles, `bottom_solid_min_thickness` |
+| rigid plain wall, whole product | 2 mm | Sculpteo, MJF PA12: 2 mm for rigidity |
+| thickest plain wall, one part | 3 mm | Materialise, SLS PA12: 2 to 3 mm for a hollowed model |
+| most plastic on a drawn wall | 1.69 x wall | derived from the ribbing rules: ribs 0.6 of the wall, 3 walls tall, 2 apart (HLH Rapid) |
+| moulded wall variation | 25%; over 15% warns | Plastics Technology: 25% amorphous, 15% semi-crystalline |
+| battery removal | no heat or solvent | Regulation (EU) 2023/1542, article 11, from 18 February 2027 |
+| push on the case | 10 N | the lightest steady force of IEC 62368-1, annex T |
+| wall under a push | w = F R² / 16 pi D | Roark, clamped round plate |
+
+Choices, not sources, and marked as such in the code: play under a third of
+the floor fails; a hollow has to save 1% of a part before its absence fails;
+10 N stands for a fingertip; the nylon walls stand for every plastic. Some
+sources were read as search extracts rather than whole pages; `SOURCES` in
+`interior.py` and `interiorstandard.py` says which.
+
+The limits were set with the products below in view, so those are not a test
+of them. A maker's part that fails is looked at, and either the reading is
+wrong and is fixed, or the fail stands: no limit moves to let a product pass.
+
+A design heavier than the material limit can still pass with a reason: give
+`conventional` (below), and a plain shell that needs as much for the same
+loads turns the fail into a warning. `python -m loadpath.skinribs
+HALF.study.json --out conventional[-half]` in the enclosure folder sizes such a
+shell; the report compares each part with it and warns when it is heavier.
+
+## The shared cases can only get better
+
+Each enclosure case (`loadpath/evals/cases/enclosure-*.json`) carries, under
+`expect.coarse.interior`, how many readings fail in each measure today. A case
+fails if any measure fails more. A measure that is not named may not fail at
+all. Lower a number when a fix lands and never raise one; `{}` is the goal.
 
 ## What it says of the sensor puck
 
@@ -128,20 +183,26 @@ and suction cups in a resin vat (`processcheck`).
 Three products that people build, from their makers' own CAD, read
 the same way with the same limits (2026-12-31):
 
-| product | pass | what fails |
-|---|---|---|
-| sensor puck, `loadpath enclosure` | 16 of 26 | loose board, battery and motor; no play in three seats; open door |
-| multisensor (FDM, snap fit) | 14 of 16 | USB-C face 1.3 mm deep in a 9.6 x 3.6 mm opening; the 0.5 mm skin left over the light pipe |
-| TinyWATCH S3 (FDM, screws and a hook) | 36 of 37 | USB-C face 1.9 mm deep in a 10.2 x 4.6 mm opening |
-| Omi pendant (milled cups round a resin frame) | 50 of 51 | 0.36 mm walls in the resin frame, where 0.6 mm is the minimum; draft and supports of the milled cups are not read |
+| product | pass | plastic over the outside | what fails |
+|---|---|---|---|
+| sensor puck, `loadpath enclosure` | 25 of 37 | 2.14 mm, of 1.2 mm walls | loose board, battery and motor; no play in three seats; open door; a 13 mm solid lump, 7% of the part; too much plastic |
+| smartwatch back, `loadpath enclosure` before #173 | | 2.39 mm, of 1.2 mm walls | solid slab: 10.7 g for the maker's 3.3 g; hollows would take out 7% |
+| multisensor (FDM, snap fit) | 28 of 29 | 1.84 mm | USB-C face 1.3 mm deep in a 9.6 x 3.6 mm opening |
+| TinyWATCH S3 (FDM, screws and a hook) | 50 of 51 | 1.08 mm | USB-C face 1.9 mm deep in a 10.2 x 4.6 mm opening |
+| Omi pendant (milled cups round a resin frame) | 57 of 59 | 1.41 mm | a 0.1 mm fin beside the magnet pockets, too thin to mill; 0.36 mm walls in the resin frame, where 0.6 mm is the minimum; draft and supports of the milled cups are not read |
+| Ubo Pod (milled frame, printed cover) | not scored in full | 1.69 mm | material, lumps and walls of the printed parts pass |
 
-All three hold every component; the puck holds none. Reading them found faults
-in this check too: a hooked cover, a snap, caps eased by hand, a board drawn
-0.01 mm into its ledge, and a port behind the wall were each failed wrongly,
-and each was fixed by reading more of the geometry, with a test.
+The makers' products hold every component; the puck holds none. Reading them
+found faults in this check too: a hooked cover, a snap, caps eased by hand, a
+board drawn 0.01 mm into its ledge, a port behind the wall, and a 0.5 mm
+glowing skin printed flat on the bed were each failed wrongly, and each was
+fixed by reading more of the geometry, with a test. The deep USB sockets stay
+fails: a plug with the largest allowed overmould stops at the wall.
 
 ## Not read yet
 
-Strain in a snap's own hook, turning and sliding at once, and an FDM skin
-that lies flat on the bed: the multisensor's 0.5 mm one is meant to glow and
-prints, but no published minimum for such a skin was found, so it fails.
+Strain in a snap's own hook, turning and sliding at once, the bend a lead
+needs (`wires.py` lays an enclosure's own), draft on milled parts, and any
+material limit for metal.
+The skin is never cut: the exterior is the designer's, and a part through
+it fails the check instead.

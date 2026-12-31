@@ -267,11 +267,12 @@ it fails the check instead.
 
 ## How good is the inside?
 
-Strength and an untouched exterior do not make a good interior. After a
-`--run`, `interior.json` grades it: every part held six ways, room for
-tolerances, ports lined up, the way in on the delivered part, what keeps it
-shut, with a section picture through each component
-([INTERIOR.md](INTERIOR.md)). The puck below fails it, for reasons the
+Strength and an untouched exterior do not make a good interior. `--run` holds
+the product to the interior standard, and is not `ok` until it passes: every
+part held six ways, room for tolerances, ports lined up, the way in on the
+delivered part, what keeps it shut, no solid lumps or needless plastic, room
+for the wires, a battery that can be changed, with a section picture through
+each component ([INTERIOR.md](INTERIOR.md)). The puck below fails it, for reasons the
 sections show.
 
 ## Parts that only go in at a tilt

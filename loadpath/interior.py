@@ -73,10 +73,13 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
+from .interiorstandard import SOURCES as STANDARD
+
 __all__ = ["SOURCES", "FORMAT", "Columns", "grade", "load_product", "product_from_enclosure", "run_interior"]
 
 FORMAT = "loadpath.interior/1"
 AXES = ("-x", "+x", "-y", "+y", "-z", "+z")
+BED_SKIN = 0.5           # mm: SOURCES "bed"
 TOUCH = 0.05             # mm, enclosure.py's tolerance for one body in another
 
 SOURCES = {
@@ -106,7 +109,13 @@ SOURCES = {
               "from": "https://www.usb.org/sites/default/files/USB_Type-C_Compliance_Document_rev_1_2.pdf; datum A to "
                       "mouth from https://github.com/dudgeon/count-fidget/issues/4 citing the specification's figure 3-1",
               "read": "2026-12-31"},
-    "wall": {"what": "minimum wall of the process and material", "from": "loadpath.processcheck.RULES"},
+    "wall": {"what": "minimum wall of the process and material",
+             "from": "loadpath.processcheck.RULES, dfm_reference.limits; milled: dfm_process.LIMITS (Hubs, feasible)"},
+    "bed": {"what": "a filament skin laid flat on the bed is formed from 0.5 mm, the least bottom shell of Prusa's 0.4 mm "
+                    "nozzle profiles (bottom_solid_min_thickness); only where `build` says which face is down",
+            "from": "https://files.prusa3d.com/wp-content/uploads/repository/PrusaSlicer-settings-master/live/PrusaResearch/"
+                    "1.4.0.ini", "read": "2026-12-31"},
+    **STANDARD,
     "geometry": {"what": "a part goes in or comes out only along a path it fits through", "from": "geometry"},
 }
 
@@ -360,6 +369,27 @@ def _mesh_of(shape, base_dir):
     return sh.mesh if getattr(sh, "mesh", None) is not None else trimesh_from_manifold(exact_manifold(sh))
 
 
+def _main_body(mesh):
+    """(the largest body with its hollows, [(mm^3, centre) of the pieces not
+    joined to it]). A shell drawn into the largest one is joined to it."""
+    import trimesh
+    if not mesh.is_watertight:
+        return mesh, []
+    bits = sorted(mesh.split(only_watertight=False), key=lambda q: -float(q.volume))
+    if len(bits) < 2 or bits[1].volume <= 0:
+        return mesh, []
+    keep, loose = [bits[0]] + [q for q in bits if q.volume <= 0], []
+    main = trimesh.util.concatenate(keep) if len(keep) > 1 else keep[0]
+    for q in bits[1:]:
+        if q.volume <= 0:
+            continue
+        if not main.contains(q.vertices[:: max(1, len(q.vertices) // 200)]).any():
+            loose.append((float(q.volume), [round(float(x), 1) for x in q.bounds.mean(axis=0)]))
+        else:
+            keep.append(q)
+    return trimesh.util.concatenate(keep) if len(keep) > 1 else main, loose
+
+
 def load_product(path: str) -> tuple[dict, str]:
     """A product file, or the folder `loadpath enclosure --run` wrote."""
     if os.path.isdir(path):
@@ -392,8 +422,11 @@ def product_from_enclosure(out_dir: str, parts: dict | None = None) -> dict:
                 if stl and os.path.exists(stl):
                     parts["shell" + half] = stl
     for pid, p in parts.items():
+        # the plain shell skinribs.py sized for this half, if one was written
+        plain = os.path.join(out_dir, pid.replace("shell", "conventional", 1), "conventional.json")
         found.append({"id": pid, "shape": os.path.abspath(p), "process": study.get("process"),
-                      "material": study.get("material")})
+                      "material": study.get("material"),
+                      **({"baseline": json.load(open(plain))} if os.path.exists(plain) else {})})
     if not found:
         raise ValueError(f"{out_dir}: no delivered part (run `loadpath enclosure ... --run`)")
     plugs = (brief.get("loads") or {}).get("connector") or []
@@ -412,8 +445,17 @@ def product_from_enclosure(out_dir: str, parts: dict | None = None) -> dict:
     given = brief.get("openings") or []
     ops = [{"id": (given[i].get("id") if i < len(given) and isinstance(given[i], dict) else None) or f"opening-{i}",
             **{a: o[a] for a in ("shape", "inward") if a in o}} for i, o in enumerate(sk.get("openings") or [])]
+    pushes = (brief.get("loads") or {}).get("press") or []
+    wires = [{**w, "from": _wire_end(w.get("from")), "to": _wire_end(w.get("to"))} for w in brief.get("wires") or []]
     return {"name": study["name"], "exterior": study.get("designSpace"), "parts": found, "components": comps,
-            "openings": ops, "assembly": brief.get("assembly")}
+            "openings": ops, "assembly": brief.get("assembly"), "wires": wires,
+            **({"wall": brief["skin"]} if isinstance(brief.get("skin"), (int, float)) and brief["skin"] else {}),
+            "press": [{"face": q.get("face", "+z"), "force": q["force"]}
+                      for q in (pushes if isinstance(pushes, list) else [pushes])]}
+
+
+def _wire_end(e):
+    return (e.get("component") or e.get("part") or e.get("body")) if isinstance(e, dict) else e
 
 
 def _kind(c: dict) -> tuple[str | None, str | None]:
@@ -447,6 +489,9 @@ class _Reading:
         self.p = product
         self.base = base_dir
         self.parts = [_Body(x["id"], _mesh_of(x["shape"], base_dir), "part", x) for x in product.get("parts") or []]
+        self.loose = {}                                   # {part: [(mm^3, where)]}: what is not joined to it
+        for b in self.parts:
+            b.mesh, self.loose[b.id] = _main_body(b.mesh)
         comps = {x["id"]: _Body(x["id"], _mesh_of(x["shape"], base_dir), "component", x)
                  for x in product.get("components") or []}
         if not self.parts or not comps:
@@ -924,10 +969,10 @@ def _plug(name, b, recess, window, acc) -> dict:
                 **({"assumed": said} if said else {}))
 
 
-def _assembly(r: _Reading, travel) -> dict:
-    """Taken apart one body at a time until only the largest printed part is
-    left. What is taped or glued to a part comes away with it, then off it."""
-    keep = max(r.parts, key=lambda b: abs(float(b.mesh.volume))).id
+def _carried(r: _Reading, keep):
+    """What comes off as one: ([bodies but `keep`, a part with what is taped
+    or glued to it as one], {part: its body's name}, {part: [components]},
+    {component: (part, why)})."""
     left = r.solids(but=(keep,))
     load, said = {}, {}
     for g in r.groups:
@@ -940,6 +985,14 @@ def _assembly(r: _Reading, travel) -> dict:
         full[on] = f"{on} with {', '.join(gs)}"
         r.loaded[full[on]] = [on] + [i for g in gs for i in r.groups[g]]
         left = [full[on] if x == on else x for x in left if x not in gs]
+    return left, full, load, said
+
+
+def _assembly(r: _Reading, travel) -> dict:
+    """Taken apart one body at a time until only the largest printed part is
+    left. What is taped or glued to a part comes away with it, then off it."""
+    keep = max(r.parts, key=lambda b: abs(float(b.mesh.volume))).id
+    left, full, load, said = _carried(r, keep)
     bare = {v: k for k, v in full.items()}
     steps, closed = [], {}
 
@@ -1147,6 +1200,21 @@ def _say_leg(w) -> str:
     return f"{w['length']:g} mm {to}" if w.get("length") is not None else to
 
 
+def _on_the_bed(r: _Reading, b, pts) -> bool:
+    """Is this piece skin printed flat on the bed? The minimum wall is lines
+    side by side; such a skin is layers, one on another (SOURCES "bed")."""
+    said = b.d.get("build")
+    if said not in AXES:
+        return False
+    k, up = "xyz".index(said[1]), said[0] == "+"
+    c = r.cols(b.id, k)
+    u0, v0, h, nu, nv = r.frame[k]
+    i = np.rint((pts[:, (k + 1) % 3] - u0) / h).astype(int) * nv + np.rint((pts[:, (k + 2) % 3] - v0) / h).astype(int)
+    lo, hi = c.across(i, pts[:, k])
+    foot = lo - c.lo.min() if up else c.hi.max() - hi
+    return float(((foot <= TOUCH) & (hi - lo >= BED_SKIN - 1e-3)).mean()) > 0.9
+
+
 def _walls(r: _Reading) -> dict:
     """Thickness where a wall faces an axis squarely, by surface area."""
     from .processcheck import RULES, rules_for, _choose_pitch, _grid, _walls as forming_ball
@@ -1188,6 +1256,10 @@ def _walls(r: _Reading) -> dict:
         mat = b.d.get("material")
         mat = mat.get("name") if isinstance(mat, dict) else mat
         ref = limits(pr, mat) if pr else None
+        if pr in ("machining", "milling", "cnc"):
+            from .dfm_process import LIMITS, RESIN_WALLS
+            ref = {"minWall": LIMITS["machining"]["wall-plastic" if str(mat).lower() in RESIN_WALLS else "wall-metal"][1]}
+        skin = False
         if pr in RULES or ref:
             if pr in RULES:
                 w = r.making(b)["walls"]
@@ -1196,19 +1268,26 @@ def _walls(r: _Reading) -> dict:
                 need = ref["minWall"]
                 pitch = _choose_pitch(b.mesh.extents, need)
                 grid, origin = _grid(b.mesh, np.eye(3), None, pitch)
-                w = forming_ball(grid, pitch, origin, need,
+                w = forming_ball(grid, pitch, origin, need, keep_points=True,
                                  sdf=MeshShape(b.mesh).exact_sdf if b.mesh.is_watertight else None)
+                bad = w.get("unformed") or []
+                left = [u for u in bad if not (pr == "fdm" and _on_the_bed(r, b, u["_points"]))]
+                if len(left) < len(bad):
+                    w.update(unformed=left, ok=not left, unformedVolumeMm3=sum(u["volumeMm3"] for u in left))
+                    w["judgedWallMm"], skin = min((u["wallMm"] for u in left), default=need), True
             if w["ok"] is None:
                 rows.append(_row(f"{b.id}: thinnest wall", None, "unmeasured", "the grid could not resolve the minimum"))
             else:
                 rows.append(_row(f"{b.id}: thinnest wall", w.get("judgedWallMm"), "pass" if w["ok"] else "fail",
-                                 f"{pr} forms walls from {need:g} mm" if w["ok"] else
+                                 f"{pr} forms walls from {need:g} mm" + (
+                                     f"; skin flat on the bed is layers, formed from {BED_SKIN:g}" if skin else "")
+                                 if w["ok"] else
                                  f"{w['unformedVolumeMm3']:.1f} mm^3 too thin to form, "
                                  f"the largest piece at {w['unformed'][0]['at']}", limit={"min": need},
                                  fix="thicken it to the minimum"))
         else:
             rows.append(_row(f"{b.id}: thinnest wall", None, "unmeasured", f"no wall reading for {pr} here yet"))
-    return _measure("walls", "Walls the process can make, and how even they are", rows, ("wall", "process"))
+    return _measure("walls", "Walls the process can make, and how even they are", rows, ("wall", "process", "bed"))
 
 
 def _making(r: _Reading) -> dict:
@@ -1278,17 +1357,19 @@ def _making(r: _Reading) -> dict:
 
 def _material(r: _Reading) -> dict:
     """Require the same verified strength target before crediting a volume saving."""
+    from .interiorstandard import spread
     volume = sum(abs(float(b.mesh.volume)) for b in r.parts)
     ref = r.p.get("conventional")
     title = "Housing material at the required strength"
+    over = spread(r)
     if not ref:
-        return _measure("material", title, [_row("housing", volume, "info", "printed volume only; supply a "
-                                                "conventional shell and a common study to compare", unit="mm^3")],
-                        ("strength",))
+        return _measure("material", title, over + [_row(
+            "housing", volume, "info", "printed volume; give `conventional`, a shell and a common study, to compare at "
+                                       "equal strength", unit="mm^3")], ("shell", "ribs"))
     if len(r.parts) != 1:
-        return _measure("material", title, [_row("housing", None, "unmeasured",
+        return _measure("material", title, over + [_row("housing", None, "unmeasured",
                                                 "the study must apply to one solid per design", unit="mm^3")],
-                        ("strength",))
+                        ("shell", "ribs", "strength"))
     from .domain import choose_pitch
     from .spec import study_from_dict
     from .study import contact_band
@@ -1313,7 +1394,12 @@ def _material(r: _Reading) -> dict:
                safetyFactors=dict(zip(("housing", "conventional"), factors)),
                ratio=volume / baseline if matched else None,
                fix="reduce housing volume" if matched else "meet the same strength goal on both designs")
-    return _measure("material", title, [row], ("strength",))
+    if row["verdict"] == "pass":
+        # a plain shell of the same strength needs as much: the loads ask for it, not the drawing
+        for q in over:
+            if q["verdict"] == "fail":
+                q["verdict"], q["why"] = "warn", q["why"] + "; a plain shell as strong needs as much"
+    return _measure("material", title, over + [row], ("shell", "ribs", "strength"))
 
 
 def _space(r: _Reading) -> dict:
@@ -1362,7 +1448,9 @@ def grade(product: dict, base_dir: str | None = None, pictures: str | None = Non
     travel = {g: r.travel(g) for g in r.groups}
     ms = [_holding(r, travel), _clearance(r, travel), _openings(r), _assembly(r, travel)]
     say({"stage": "interior", "message": "walls"}, None)
-    ms += [_walls(r), _space(r), _making(r), _material(r)]
+    from . import interiorstandard as std
+    ms += [std.pieces(r), _walls(r), std.lumps(r), std.press(r, travel), std.wiring(r), std.service(r), _space(r),
+           _making(r), _material(r)]
     pics = []
     if pictures:
         from .interiorsections import section_pictures

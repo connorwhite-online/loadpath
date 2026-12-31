@@ -410,15 +410,22 @@ def _md(rows):
             + _md_spread(rows))
 
 
+def _interior_cell(i):
+    if not i or i.get("error"):
+        return "-"
+    return f"{'pass' if i['ok'] else 'FAIL'} {i['passed']}/{i['judged']}"
+
+
 def _md_enclosure(rows):
     """Products from the outside in: one row per product, the checks that
     passed out of those run."""
     lines = ["Products from the outside in (loadpath enclosure)", "",
-             "| Product | Pass | Checks passed | Parts | Mass g | Worst SF | Exterior untouched | Time s | Failed checks |",
-             "| --- | --- | --- | --- | --- | --- | --- | --- | --- |"]
+             "| Product | Pass | Checks passed | Parts | Mass g | Worst SF | Exterior untouched | Interior | Time s | "
+             "Failed checks |",
+             "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |"]
     for r in rows:
         if r.get("skipped"):
-            lines.append(f"| {r['case']} | skipped | - | - | - | - | - | 0 | {r['skipped']} |")
+            lines.append(f"| {r['case']} | skipped | - | - | - | - | - | - | 0 | {r['skipped']} |")
             continue
         cs = r.get("checks") or []
         parts = r.get("parts") or {}
@@ -433,6 +440,7 @@ def _md_enclosure(rows):
         lines.append(f"| {r['case']} | {'yes' if r.get('pass') else 'NO'} | {sum(c['pass'] for c in cs)}/{len(cs)} | "
                      f"{', '.join(parts) or '-'} | {'-' if mass is None else f'{mass:.1f}'} | "
                      f"{'-' if not sfs else f'{min(sfs):.2f}'} | {'-' if ext is None else ('yes' if ext else 'NO')} | "
+                     f"{_interior_cell(r.get('interior'))} | "
                      f"{r.get('seconds', 0):.0f} | {failed} |")
     return "\n".join(lines) + "\n"
 
@@ -674,6 +682,20 @@ def run_switch_case(raw: dict, base: str, out: str, tier: str = "full") -> dict:
     return _jsonable(row)
 
 
+def interior_checks(got: dict, base: dict | None) -> list:
+    """The interior standard on a shared case, as a ratchet: `base` holds how
+    many readings fail in each measure today, and no measure may fail more.
+    A measure `base` does not name may not fail at all, so {} asks for a pass.
+    Lower a number when a fix lands; never raise one. None: not read yet."""
+    if got.get("error"):
+        return [("interior graded", False, "==", True)]
+    if base is None:
+        return []
+    fails = got.get("fails") or {}
+    return [(f"interior {k}: readings that fail", int(fails.get(k, 0)), "<=", int(base.get(k, 0)))
+            for k in sorted(set(fails) | set(base))]
+
+
 def run_enclosure_case(raw: dict, base: str, out: str, tier: str = "full") -> dict:
     """A product from its outside in (`loadpath enclosure --run`): the case's
     `enclosure` is {"product": name} (products.py writes its exterior, parts
@@ -689,7 +711,8 @@ def run_enclosure_case(raw: dict, base: str, out: str, tier: str = "full") -> di
     part must turn at least this much on its way in), maxKeepOutIntrusion
     (mm^3, default 1), maxPathsIntoSkin (mm^3, default 0.05), maxMass (g,
     all parts), maxSeconds; designTargets (default true: switch/feel/cooling
-    passes). expect.coarse: brief (keys merged into the brief: a coarser
+    passes); interior ({measure: readings that fail today}: see
+    interior_checks). expect.coarse: brief (keys merged into the brief: a coarser
     resolution), pitches and iterations (switch/feel/cooling), timeLimit
     (minutes, `run`), and its own min/max limits."""
     from ..__main__ import _jsonable
@@ -724,6 +747,7 @@ def run_enclosure_case(raw: dict, base: str, out: str, tier: str = "full") -> di
             # not `run --quick`: it coarsens the grid past the brief's own
             # (a 1.4 mm skin on 2.4 mm cells reads as nothing)
             expect = {**expect, **{k: v for k, v in co.items() if k.startswith(("min", "max"))}}
+            expect["interior"] = co.get("interior")
         brief_run = os.path.join(os.path.dirname(brief_path), f"{name}.{tier}.brief.json")
         with open(brief_run, "w") as fh:
             json.dump(brief, fh, indent=1)
@@ -793,6 +817,8 @@ def run_enclosure_case(raw: dict, base: str, out: str, tier: str = "full") -> di
                 checks.append((f"switch/feel/cooling targets{tag}", bool(dr["passes"]), "==", True))
         row["best"] = {"mass": round(mass, 2), "placed": placed, "blocked": blocked}
         row["seconds"] = time.time() - t0
+        row["interior"] = res["interior"]
+        checks += interior_checks(res["interior"], expect.get("interior"))
         checks += [("mass g", mass, "<=", expect.get("maxMass")),
                    ("seconds", row["seconds"], "<=", expect.get("maxSeconds") if tier == "full" else None)]
         ok = True

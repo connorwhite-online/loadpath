@@ -24,17 +24,19 @@ def tm(man):
     return trimesh.Trimesh(np.asarray(m.vert_properties)[:, :3], np.asarray(m.tri_verts), process=False)
 
 
-def tray(play=0.5, offset=0.0, lid=True, held="snap", ribs=True):
-    """A 60 x 40 x 20 box, 2 mm walls, open at the top; a 30 x 20 x 1.6 board on a floor pad, `play` mm across
+def tray(play=0.5, offset=0.0, lid=True, held="snap", ribs=True, solid=False):
+    """A 60 x 40 x 20 box, 1.5 mm walls, open at the top; a 30 x 20 x 1.6 board on a floor pad, `play` mm across
     each pair of ribs, its port `offset` mm off the opening's middle in y."""
-    shell = box((60, 40, 20), (0, 0, 0)) - box((56, 36, 20), (2, 2, 2))
+    shell = box((60, 40, 20), (0, 0, 0)) - box((57, 37, 20), (1.5, 1.5, 1.5))
     b = np.array([4.0, 10.0, 6.0])           # the board's low corner
-    shell += box((30, 20, 4), (b[0], b[1], 2))                          # the pad under it
+    shell += box((30, 20, 4.5), (b[0], b[1], 1.5))                          # the pad under it
+    if not solid:
+        shell -= box((26, 16, 4), (b[0] + 2, b[1] + 2, 0))              # hollow from below
     if ribs:
         h = play / 2
-        shell += box((2, 20, 8), (b[0] + 30 + h, b[1], 2))              # behind it in x
-        shell += box((2, 20, 8), (b[0] - h - 2 + 0.0, b[1], 2))
-        shell += box((30, 2, 8), (b[0], b[1] - h - 2, 2)) + box((30, 2, 8), (b[0], b[1] + 20 + h, 2))
+        shell += box((1.5, 20, 8.5), (b[0] + 30 + h, b[1], 1.5))              # behind it in x
+        shell += box((1.5, 20, 8.5), (b[0] - h - 1.5, b[1], 1.5))
+        shell += box((30, 1.5, 8.5), (b[0], b[1] - h - 1.5, 1.5)) + box((30, 1.5, 8.5), (b[0], b[1] + 20 + h, 1.5))
     port = box((2, 9, 3), (b[0] - 2, b[1] + 5.5 + offset, b[2] + 1.6))
     shell -= box((5, 11, 5), (-1, b[1] + 4.5, b[2] + 0.6))
     out = {"name": "tray", "exterior": tm(box((60, 40, 22), (0, 0, 0))),
@@ -44,8 +46,10 @@ def tray(play=0.5, offset=0.0, lid=True, held="snap", ribs=True):
                            "alignTo": {"opening": "usb"}}],
            "openings": [{"id": "usb", "inward": "+x"}]}
     if lid:
-        top = box((60, 40, 2), (0, 0, 20)) + box((29, 20, 20 - b[2] - 1.6 - 3 - play), (b[0] + 1, b[1], b[2] + 4.6 + play))
+        top = box((60, 40, 1.5), (0, 0, 20)) + box((29, 20, 20 - b[2] - 1.6 - 3 - play), (b[0] + 1, b[1], b[2] + 4.6 + play))
         top += box((29, 20, 3.5), (b[0] + 1, b[1], b[2] + 1.6 + play))  # a post down to the board, clear of its port
+        if not solid:
+            top -= box((25, 16, 30), (b[0] + 3, b[1] + 2, b[2] + 3.6 + play))      # hollow, open at the top
         out["parts"].append({"id": "lid", "shape": tm(top), "process": "sls", "material": "pa12",
                              **({"held": held} if held else {})})
     return out
@@ -170,9 +174,9 @@ def test_no_material_credit_until_both_designs_meet_strength(tmp_path, monkeypat
     reading = _Reading(product, str(tmp_path))
     factors = iter([3, 1, 3, 2])
     monkeypatch.setattr(verify, "verify_part", lambda *a, **kw: {"safetyFactor": next(factors)})
-    low = _material(reading)["rows"][0]
+    low = _material(reading)["rows"][-1]
     assert low["verdict"] == "fail" and low["ratio"] is None
-    high = _material(reading)["rows"][0]
+    high = _material(reading)["rows"][-1]
     assert high["verdict"] == "pass" and 0 < high["ratio"] < 1
 
 
@@ -215,7 +219,7 @@ def test_a_port_too_deep_for_a_small_opening_stops_the_plug_at_the_wall():
 def hooked(tongue=2.0, held="screw"):
     """A lid over a box, its tongue `tongue` mm under a ledge along one edge: it tips up at the other edge, slides back."""
     base = box((40, 30, 20), (0, 0, 0)) - box((36, 26, 19), (2, 2, 2)) + box((6, 30, 3), (0, 0, 22)) + \
-        box((2, 30, 4), (0, 0, 20)) + (box((42, 34, 21), (0, -2, 0)) - box((40.4, 30.4, 30), (-0.2, -0.2, -1)))
+        box((2, 30, 4), (0, 0, 20)) + (box((42, 34, 21), (0, -2, 0)) - box((40.4, 30.4, 30), (-0.2, -0.2, 1)))
     lid = box((34 + tongue, 30, 1.6), (6 - tongue, 0, 20.1))             # a 1 mm lip round the other three edges
     coin = m3d.Manifold.cylinder(3, 5, circular_segments=24).translate((20, 15, 2))
     return {"name": "hooked", "parts": [

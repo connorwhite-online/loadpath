@@ -1,0 +1,414 @@
+"""
+The rest of the interior standard (docs/INTERIOR.md): what an engineer asks
+of an enclosure after its parts fit. Is there several times too much plastic
+in it, is any of it a solid lump, can the wires get from one part to the
+next, can the cell be changed, and does a push on the wall squeeze what is
+behind it. `interior.grade` runs these on the same columns as its own.
+
+- `pieces`: every part is one body. A part with crumbs beside it fails, and
+  the rest of the report reads its largest body.
+- `material`: plastic spread over the outside it covers, mm. The reference is
+  a plain shell of the wall the guides call rigid, or, where the product says
+  the `wall` it is drawn with, that wall ribbed as densely as the guides
+  allow, if that is less. More than that needs a load case to justify it, and
+  `conventional` (interior.py) is how to give one. Seats and bosses have to
+  come out of the same budget. Checked on four shipped products: 1.08, 1.41, 1.69 and 1.84 mm for the
+  whole, 2.73 for the heaviest single part.
+- `lumps`: plastic so far inside a part that a hollow could take its place
+  and still leave a rigid wall all round (a core c of the thickness adds only
+  c^3 of the bending stiffness: a third adds 4%). A moulded lump sinks: there
+  the largest ball that fits is held to the wall.
+- `wiring`: a ball as wide as the wires rolled through the space that is
+  left, on a grid. It says a route exists, not that the lead bends that way:
+  wires.py lays real cables, and an enclosure with `wires` runs it.
+- `service`: the bodies that stand in a cell's way out, and whether one of
+  them is glued.
+- `press`: a push at the middle of each stretch of outer wall with nothing
+  behind it, read as a clamped round plate (Roark: w = F R^2 / 16 pi D at
+  the centre). Curvature stiffens a real wall, so this reads high there.
+
+Assumed: the outside belongs to whichever part is nearest it; a cell with no
+`wires` said has a pair of AWG 28 leads to the largest other part.
+"""
+from __future__ import annotations
+
+import math
+
+import numpy as np
+
+SOURCES = {
+    "shell": {"what": "a rigid MJF PA12 wall is 2 mm; the wall of a hollowed SLS PA12 model is 2 to 3 mm. A whole product "
+                      "is held to the first, a single part to the second. Read for nylon, taken for every plastic",
+              "from": "https://www.sculpteo.com/en/materials/jet-fusion-material/jet-fusion-pa12-material/ (search extract); "
+                      "https://www.materialise.com/en/academy/industrial/design-am/pa12s", "read": "2026-12-31"},
+    "ribs": {"what": "ribs are at most 0.6 of the wall thick and 3 walls tall, and stand at least 2 walls apart, so the most "
+                     "plastic a ribbed wall can hold is 1.69 of the plain one",
+             "from": "https://hlhrapid.com/knowledge/rib-design-guide-injection-moulding/ (search extract)",
+             "read": "2026-12-31"},
+    "sink": {"what": "moulded walls vary by at most 25% (amorphous resins; 15% for semi-crystalline ones, which warns)",
+             "from": "https://www.ptonline.com/columns/injection-moldingthe-importance-of-nominal-wall-for-lightweighting-"
+                     "molded-parts (search extract)", "read": "2026-12-31"},
+    "battery": {"what": "from 18 February 2027 the user must be able to take a portable battery out with tools anyone can "
+                        "buy, without heat or solvents to take the product apart",
+                "from": "Regulation (EU) 2023/1542, article 11; guidance https://eur-lex.europa.eu/eli/C/2025/214/oj/eng "
+                        "(search extract)", "read": "2026-12-31"},
+    "press": {"what": "10 N, the lightest steady force of IEC 62368-1 (T.2), unless the product's own `press` is given. "
+                      "Taking it for a fingertip on the case is a choice",
+              "from": "IEC 62368-1 annex T, as listed in published test reports", "read": "2026-12-31"},
+    "plate": {"what": "deflection of a clamped round plate under a push at its centre", "from": "Roark, flat circular plates"},
+}
+RIGID, THICK = 2.0, 3.0     # mm: SOURCES "shell"
+RIBBED = 1 + 0.6 * 3 / (2 + 0.6)     # 1.69: ribs 0.6 of the wall thick, 3 walls tall, 2 walls apart (SOURCES "ribs")
+IDLE = 1.0                  # % of a part a hollow could take out: a choice (the puck 7.4, ten makers' parts 0 to 0.04)
+PRESS = 10.0                # N: SOURCES "press"
+PLASTIC = ("fdm", "sls", "mjf", "sla", "dlp", "moulding")
+SOFT = 200.0                # MPa: rubber-like (TPU 95A is about 30 to 70); such a wall is meant to give
+
+
+def _of(b, key, sub):
+    v = b.d.get(key)
+    return v.get(sub) if isinstance(v, dict) else v
+
+
+def spread(r) -> list[dict]:
+    """Rows: plastic over the outside area, whole and by part."""
+    import trimesh
+    from scipy.spatial import cKDTree
+    from .interior import _mesh_of, _row
+    if r.p.get("exterior") is None:
+        return [_row("plastic over the outside", None, "info", "no `exterior` given to spread it over")]
+    if any(_of(b, "process", "type") not in PLASTIC for b in r.parts):
+        return [_row("plastic over the outside", None, "info", "not all plastic; no published wall to hold metal to")]
+    ext = _mesh_of(r.p["exterior"], r.base)
+    vol = [abs(float(b.mesh.volume)) for b in r.parts]
+    near = np.array([cKDTree(trimesh.sample.sample_surface(b.mesh, 40000, seed=1)[0]).query(
+        trimesh.sample.sample_surface(ext, 10000, seed=0)[0])[0] for b in r.parts]).argmin(axis=0)
+    area = [float((near == i).mean() * ext.area) for i in range(len(r.parts))]
+    # a drawn wall says how thick this product means to be: that wall, ribbed as densely as the guides allow
+    wall = r.p.get("wall")
+    top = [min(x, RIBBED * float(wall)) if wall else x for x in (RIGID, THICK)]
+    than = [f"a {wall:g} mm wall ribbed as densely as moulding guides allow is {x:.2f}" if x < y else z for x, y, z in zip(
+        top, (RIGID, THICK), (f"a rigid plain shell is {RIGID:g}", f"published walls stop at {THICK:g}"))]
+    fix = "hollow what is solid and hold parts on ribs, or show with `conventional` that a plain shell needs as much"
+    t = sum(vol) / float(ext.area)
+    rows = [_row("all of it", t, "pass" if t <= top[0] else "fail", f"{sum(vol) / 1000:.1f} cm^3 is a {t:.2f} mm skin "
+                 f"over the whole outside; {than[0]}", limit={"max": round(top[0], 3)}, fix=fix)]
+    for b, v, a in zip(r.parts, vol, area):
+        if len(vol) == 1:
+            break
+        if a < 0.02 * ext.area:
+            rows.append(_row(b.id, None, "info", f"{v / 1000:.1f} cm^3, inside: it covers none of the outside"))
+            continue
+        t = v / a
+        rows.append(_row(b.id, t, "pass" if t <= min(RIGID, top[1]) else "warn" if t <= top[1] else "fail",
+                         f"{v / 1000:.1f} cm^3 is a {t:.2f} mm skin over the outside it covers; {than[1]}",
+                         limit={"max": round(top[1], 3)}, fix=fix))
+    return rows + _plain(r)
+
+
+def _plain(r) -> list[dict]:
+    """Rows: each part against the plain ribbed shell skinribs.py sized for
+    the same loads, where one was written. A warning, not a fail, until a
+    baseline has been confirmed on tetrahedra (its author's word, 2026-12-31)."""
+    from .interior import _row
+    rows = []
+    for b in r.parts:
+        q = b.d.get("baseline")
+        if not q:
+            continue
+        v, base = abs(float(b.mesh.volume)), float(q.get("volume") or 0.0)
+        if not q.get("ok") or base <= 0:
+            rows.append(_row(f"{b.id}: against a plain shell", None, "info", "no plain shell was found that holds the loads"))
+            continue
+        rows.append(_row(f"{b.id}: against a plain shell", v / base, "pass" if v <= base else "warn",
+                         f"{v / 1000:.1f} cm^3; a plain ribbed shell sized for the same loads takes {base / 1000:.1f}",
+                         unit="of the plain shell", limit={"max": 1.0}, fix="it should beat the plain design"))
+    return rows
+
+
+def pieces(r) -> dict:
+    """Every part in one body; the rest of the report is of the largest."""
+    from .interior import _measure, _row
+    rows = []
+    for b in r.parts:
+        q = r.loose[b.id]
+        rows.append(_row(b.id, 1 + len(q), "fail" if q else "pass", "one body" if not q else
+                         f"{len(q)} loose piece{'s' if len(q) > 1 else ''} beside it, {sum(v for v, _ in q):.1f} mm^3 in all, "
+                         "the largest here; the rest of this report is of the largest body",
+                         unit="bodies", limit={"max": 1}, at=q[0][1] if q else None, fix="join it or leave it out"))
+    return _measure("pieces", "Each part is one piece", rows, ("geometry",))
+
+
+def lumps(r) -> dict:
+    """The largest ball inside each part."""
+    from scipy import ndimage
+    from .interior import _measure, _row
+    from .processcheck import _grid
+    rows = []
+    for b in r.parts:
+        pr = _of(b, "process", "type")
+        h = float(np.clip(np.ptp(b.mesh.bounds, axis=0).max() / 250, 0.2, 0.5))
+        grid, origin = _grid(b.mesh, np.eye(3), None, h)
+        d = ndimage.distance_transform_edt(np.pad(grid, 1))[1:-1, 1:-1, 1:-1] * h
+        i = np.unravel_index(int(d.argmax()), d.shape)
+        ball, at = max(2 * float(d[i]) - h, 0.0), [round(float(x), 1) for x in np.asarray(origin) + np.array(i) * h]
+        if pr == "moulding":
+            wall = _typical(r, b)
+            if wall is None:
+                rows.append(_row(b.id, ball, "unmeasured", "no flat wall to compare the thickest place with", at=at))
+                continue
+            v = "pass" if ball <= 1.15 * wall + h else "warn" if ball <= 1.25 * wall + h else "fail"
+            rows.append(_row(b.id, ball, v, f"the thickest place takes a {ball:.1f} mm ball; the wall is {wall:.2f} mm",
+                             limit={"max": round(1.25 * wall, 2)}, at=at, fix="core it out so it cools with the wall"))
+        elif pr in PLASTIC:
+            # what a hollow leaving RIGID of wall all round, and itself no narrower than a wall, would take out
+            seed = d - 0.5 * h >= 1.5 * RIGID
+            back = 0.0
+            if seed.any():
+                back = float(((ndimage.distance_transform_edt(~seed) * h <= 0.5 * RIGID) & (d - 0.5 * h >= RIGID)).sum()) * h ** 3
+            share = 100 * back / abs(float(b.mesh.volume))
+            rows.append(_row(b.id, share, "pass" if share <= IDLE else "fail",
+                             f"thickest place takes a {ball:.1f} mm ball; hollows inside {RIGID:g} mm walls would take out "
+                             f"{back / 1000:.2f} cm^3", unit="% of the part", limit={"max": IDLE}, at=at, ball=round(ball, 2),
+                             fix="hollow it to walls and ribs"))
+        else:
+            rows.append(_row(b.id, ball, "info", "thickest place; no limit for metal", at=at))
+    return _measure("lumps", "No solid lumps", rows, ("shell", "sink"))
+
+
+def _typical(r, b):
+    """Median thickness where the part's two faces are flat, mm."""
+    t = [c.hi - c.lo for c in (r.cols(b.id, k) for k in range(3))]
+    t = [x[_flat(c)] for x, c in zip(t, (r.cols(b.id, k) for k in range(3)))]
+    t = np.concatenate(t)
+    return float(np.median(t)) if len(t) else None
+
+
+def _flat(c):
+    q = np.ones(len(c.cell), bool)
+    for end in (c.lo, c.hi):
+        g = np.full(c.nu * c.nv, np.nan)
+        g[c.cell] = end
+        g = g.reshape(c.nu, c.nv)
+        s = np.maximum(np.abs(np.roll(g, 1, 0) - g), np.abs(np.roll(g, 1, 1) - g)).ravel()[c.cell]
+        q &= s <= 0.25 * c.h
+    return q
+
+
+def _filled(c, step, z0, nz):
+    """The columns `c` as a grid of cells `step` columns wide."""
+    p = c.h * step
+    i, j = c.cell // c.nv, c.cell % c.nv
+    q = (i % step == 0) & (j % step == 0)
+    nu, nv = (c.nu + step - 1) // step, (c.nv + step - 1) // step
+    a = np.clip(np.ceil((c.lo[q] - z0) / p), 0, nz).astype(int)
+    b = np.clip(np.floor((c.hi[q] - z0) / p) + 1, 0, nz).astype(int)
+    d = np.zeros((nu, nv, nz + 1), np.int32)
+    np.add.at(d, (i[q] // step, j[q] // step, a), 1)
+    np.add.at(d, (i[q] // step, j[q] // step, np.maximum(a, b)), -1)
+    return np.cumsum(d, axis=2)[:, :, :nz] > 0
+
+
+def _wires(r):
+    """[(id, from, to or None for any, mm across, assumed)]."""
+    from .wires import cable
+    out = []
+    for i, w in enumerate(r.p.get("wires") or []):
+        ends = [e.get("body") or e.get("component") if isinstance(e, dict) else e for e in (w.get("from"), w.get("to"))]
+        d = w.get("diameter")
+        if d is None:
+            k = cable(w["cable"])
+            d = getattr(k, "od", None) or getattr(k, "thickness", None) or 1.0
+        out.append((w.get("id") or f"wire-{i}", ends[0], ends[1], float(d), None))
+    said = {e for w in out for e in w[1:3]}
+    for g, ids in r.groups.items():
+        if r.kind[g] == "pouch-cell" and not said & set(ids):
+            out.append((f"{g} leads", g, None, 2 * float(cable("awg28-pvc").od),
+                        "a pair of AWG 28 leads; say `wires` to change that"))
+    return out
+
+
+def wiring(r) -> dict:
+    """Is there a way through for each lead?"""
+    from scipy import ndimage
+    from .interior import Columns, _measure, _mesh_of, _row
+    title = "Room for the wires"
+    wires = _wires(r)
+    if not wires:
+        return _measure("wiring", title, [_row("wires", None, "info", "none said (`wires`), and no pouch cell")], ())
+    if r.p.get("exterior") is None:
+        return _measure("wiring", title, [_row("wires", None, "info", "no `exterior`, so inside and outside are one space")], ())
+    root = {i: g for g, ids in r.groups.items() for i in ids}
+    # five cells across the thinnest wire, or 250 along the product where that is coarser
+    step = max(1, int(min(w[3] for w in wires) / 5 / r.h), int(round(float(np.ptp([r.lo, r.hi], axis=0).max()) / 250 / r.h)))
+    p, z0 = r.h * step, r.lo[2] - 2 * r.h
+    nz = int(math.ceil((r.hi[2] - z0) / p)) + 2
+    free = _filled(Columns.of(_mesh_of(r.p["exterior"], r.base), 2, r.frame), step, z0, nz)
+    for x in r.solids():
+        free &= ~_filled(r.cols(x, 2), step, z0, nz)
+    room = ndimage.distance_transform_edt(np.pad(free, 1))[1:-1, 1:-1, 1:-1] * p
+    away = {g: ndimage.distance_transform_edt(~_filled(r.cols(g, 2), step, z0, nz)) * p for g in r.groups}
+    rows = []
+    for name, a, b, d, assumed in wires:
+        ga = root.get(a)
+        gb = [root[b]] if b in root else sorted(
+            (g for g in r.groups if g != ga and not r.comps[g].d.get("external")),
+            key=lambda g: -abs(sum(float(r.comps[i].mesh.volume) for i in r.groups[g])))[:1] if b is None else []
+        if ga is None or not gb:
+            rows.append(_row(name, None, "info" if b is None else "unmeasured", f"no parts called {a} and {b or 'another'}"))
+            continue
+        if gb == [ga]:
+            rows.append(_row(name, None, "info", f"both ends are on {ga}"))
+            continue
+
+        def through(w):
+            lab, _ = ndimage.label(room >= 0.5 * w)
+            touch = {g: set(np.unique(lab[(lab > 0) & (away[g] <= 0.5 * w + 2 * p)])) for g in [ga] + gb}
+            return any(touch[ga] & touch[g] for g in gb)
+        ok = through(d)
+        best = next((w for w in np.arange(6.0, 0.0, -0.5) if through(w)), 0.0) if not ok or d < 6 else d
+        rows.append(_row(name, float(best), "pass" if ok else "fail",
+                         f"{d:.1f} mm of wire {'gets' if ok else 'does not get'} from {ga} to {' or '.join(gb)}; the widest "
+                         f"that does is about {best:g}", limit={"min": round(d, 2)}, fix="open a channel past what is between them",
+                         **({"assumed": assumed} if assumed else {})))
+    return _measure("wiring", title, rows, ("geometry",))
+
+
+def service(r) -> dict:
+    """What stands between the user and a cell, taking off what is not glued."""
+    from .interior import _carried, _declared, _held, _measure, _row, _snap_way, _slid_way, _way_out
+    title = "The battery can be changed"
+    cells = [g for g in r.groups if r.kind[g] and "cell" in r.kind[g]]
+    if not cells:
+        return _measure("service", title, [_row("battery", None, "info", "none found; say `kind` if there is one")], ())
+    printed = {b.id: b for b in r.parts}
+    base = max(r.parts, key=lambda b: abs(float(b.mesh.volume))).id
+    bodies, full, _, said = _carried(r, base)
+    bare = {v: k for k, v in full.items()}
+
+    def glued(x):
+        x = bare.get(x, x)
+        return (_held(printed[x]) if x in printed else _declared(r, x)) == "glue"
+
+    def comes(x, left, slide=False):
+        o = [y for y in left if y != x] + [base]
+        return bool(_way_out(r, x, o) or _snap_way(r, x, o) or (slide and _slid_way(r, x, o)))
+
+    def reach(g, may):
+        """What comes off, in order, until `g` does; None when it never does."""
+        left, off = list(bodies), []
+        while not comes(g, left, True):
+            x = next((x for x in left if x != g and may(x) and comes(x, left)), None)
+            if x is None:
+                return None
+            left.remove(x)
+            off.append(x)
+        # without what never had to come off
+        for x in list(off):
+            left, ok = list(bodies), True
+            for y in [y for y in off if y != x] + [g]:
+                ok = ok and comes(y, left, y == g)
+                left.remove(y)
+            if ok:
+                off.remove(x)
+        return off
+    rows = []
+    for g in cells:
+        by = _declared(r, g)
+        g_ = full[said[g][0]] if g in said else g      # it comes off with the part it is stuck to
+        ways = [reach(g_, lambda x: not glued(x)), reach(g_, lambda x: True)]
+        opened = [] if g_ == g else [g_]
+        stuck = [bare.get(x, x) for x in (ways[1] or []) + opened if glued(x)]
+        if ways[0] is not None and not any(glued(x) for x in opened):
+            need = [bare.get(x, x) for x in ways[0] + opened]
+            rows.append(_row(g, len(need), "warn" if by == "glue" else "pass", (
+                f"after {', '.join(need)}" if need else "straight out") + ("; it is glued in itself" if by == "glue" else ""),
+                unit="parts", limit={"max": "no glued part"}, fix="hold it with a strap or a pull-tab tape"))
+        else:
+            rows.append(_row(g, None, "fail", f"only by undoing glue ({', '.join(stuck)}), which takes heat or solvent"
+                             if stuck else "no way out found with straight pulls, snaps and slides", unit="parts",
+                             limit={"max": "no glued part"}, fix="close it with a screw or a snap, or give the cell a door"))
+    return _measure("service", title, rows, ("battery", "geometry"))
+
+
+def _outer(r, k, side):
+    """(the stretch of printed wall that is the outside in each column, the
+    rest of the printed material), seen from `side` of axis k."""
+    from .interior import Columns, _mesh_of, union
+    parts = union([r.cols(b.id, k) for b in r.parts])
+    e = Columns.of(_mesh_of(r.p["exterior"], r.base), k, r.frame)
+
+    def last(c):
+        new = c.cell[1:] != c.cell[:-1]
+        return np.r_[new, True] if side > 0 else np.r_[True, new]
+    top = np.full(e.nu * e.nv, np.inf)
+    q = last(e)
+    top[e.cell[q]] = (e.hi if side > 0 else e.lo)[q]
+    q = last(parts)
+    s, rest = parts.take(q), parts.take(~q)
+    on = np.abs((s.hi if side > 0 else s.lo) - top[s.cell]) < 0.3
+    return s.take(on), rest
+
+
+def press(r, travel) -> dict:
+    """A push on the outer wall must not squeeze what is behind it."""
+    from scipy import ndimage
+    from .interior import AXES, _gaps, _measure, _row
+    from .materials import MATERIALS
+    title = "A push on the case does not reach the parts"
+    if r.p.get("exterior") is None:
+        return _measure("press", title, [_row("case", None, "info", "no `exterior` given")], ())
+    mats = [MATERIALS.get(str(_of(b, "material", "name")).lower()) for b in r.parts]
+    if any(m is None for m in mats):
+        return _measure("press", title, [_row("case", None, "unmeasured", "a part's material is not in the library")], ())
+    m = min(mats, key=lambda x: x.E)
+    if m.E < SOFT:
+        return _measure("press", title, [_row("case", None, "info", f"{m.name} is soft; it is meant to give (see `feel`)")], ())
+    asked = {}
+    for q in r.p.get("press") or []:
+        asked[q.get("face", "+z")] = max(asked.get(q.get("face", "+z"), 0.0), float(q["force"]))
+    rows = []
+    for n, face in enumerate(AXES):
+        k, side = n // 2, 1 if n % 2 else -1
+        F = max(PRESS, asked.get(face, 0.0))
+        s, rest = _outer(r, k, side)
+        t = s.hi - s.lo
+        gap = _gaps(s, rest, -side)
+        inner = [g for g in r.groups if not r.comps[g].d.get("external")]
+        room = np.full(len(s.cell), np.inf)          # how far the wall can go before it squeezes something
+        hit, who = np.full(len(s.cell), np.inf), np.full(len(s.cell), -1)
+        back = AXES[2 * k + (0 if side > 0 else 1)]
+        for i, g in enumerate(inner):
+            x = _gaps(s, r.cols(g, k), -side)
+            hit = np.minimum(hit, x)
+            y = x + travel[g][back]["gap"]
+            who, room = np.where(y < room, i, who), np.minimum(y, room)
+        # nothing holding the wall from behind; a wall seen end-on is no wall to press
+        free = (np.minimum(gap, hit) > 0.05) & (t <= 2 * THICK)
+        mask = np.zeros(s.nu * s.nv, bool)
+        mask[s.cell[free]] = True
+        d = ndimage.distance_transform_edt(np.pad(mask.reshape(s.nu, s.nv), 1))[1:-1, 1:-1] * s.h
+        R = float(d.max())
+        if R < 3.0:                                  # a stretch smaller than a fingertip
+            continue
+        i, j = np.unravel_index(int(d.argmax()), d.shape)
+        rho = np.hypot(s.cell // s.nv - i, s.cell % s.nv - j) * s.h / R
+        q = free & (rho < 1.0)
+        th = float(np.median(t[q]))
+        w0 = F * R ** 2 * 12 * (1 - m.nu ** 2) / (16 * math.pi * m.E * th ** 3)
+        z = np.maximum(rho[q], 1e-6) ** 2
+        w = w0 * (1 - z + z * np.log(z))
+        over = w - room[q]
+        c = int(np.argmax(over))
+        bad = over[c] > 0
+        at = s.at(int(s.cell[q][c]), float((s.hi if side > 0 else s.lo)[q][c]))
+        touch = bool((w > hit[q]).any())
+        rows.append(_row(f"{face} face", w0, "fail" if bad else "pass",
+                         f"{F:g} N moves {2 * R:.0f} mm of {th:.1f} mm wall {w0:.2f} mm" + (
+                             f", which squeezes {inner[who[q][c]]}" if bad else
+                             ", on to a part that has room to move" if touch else ", short of what is behind it"),
+                         limit={"max": round(float(room[q][c]), 3)} if np.isfinite(room[q][c]) else None, at=at,
+                         fix="rib the wall, thicken it, or leave more room behind it"))
+    if not rows:
+        rows = [_row("case", None, "info", "every stretch of wall is backed up or narrower than a fingertip")]
+    return _measure("press", title, rows, ("press", "plate"))
