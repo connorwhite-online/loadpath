@@ -1068,6 +1068,72 @@ _SWEEP_FLAT = 1e-3
 # float32 at its window (6 crossing faces); 1e-4 cleared it, 0.0005 mm3 moved
 _SLIVER = 1e-4
 _SWEEP_PRISMS = 20_000
+_SWEPT = weakref.WeakKeyDictionary()      # each sweep's solid, once: every shell drawn round a part asks for it
+
+
+def _swept_patches(V, F, d, L):
+    """(solids, faces left): the faces `F`, all facing along `d`, swept by `L` patch by patch as solids: the patch where it ends, itself
+    turned over where it starts, and a wall along its rim. A patch that lies over itself seen along `d` is no solid that way:
+    it is halved until none does, and what is down to one face comes back. It does not where its rims, seen
+    so, neither cross nor touch and only one of them runs round outside: how many layers lie over a point is how many rims go
+    round it, holes counted off. A Raspberry Pi's sockets as their makers draw them, 410,000 triangles, took 15 minutes one prism at a time."""
+    import manifold3d as m3d
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+
+    Q = np.asarray(V @ np.linalg.svd(np.asarray(d, float)[None])[2].T)    # along the motion, and two axes across it
+    solids, group, alone = [], np.zeros(len(F), np.int64), []
+    while len(F):
+        E = np.stack([F, np.roll(F, -1, axis=1)], -1).reshape(-1, 2)      # a -> b, three a face in turn
+        of = np.repeat(np.arange(len(F)), 3)
+        key, back = E[:, 0] * len(V) + E[:, 1], E[:, 1] * len(V) + E[:, 0]
+        order = np.argsort(key)
+        at = order[np.minimum(np.searchsorted(key[order], back), len(key) - 1)]
+        met = (key[at] == back) & (group[of] == group[of[at]])            # the face over this edge is in the patch too
+        k, label = connected_components(coo_matrix((np.ones(met.sum()), (of[met], of[at[met]])), shape=(len(F),) * 2), directed=False)
+        rim = np.flatnonzero(~met)
+        rim = rim[np.argsort(label[of[rim]], kind="stable")]
+        faces = np.split(np.argsort(label, kind="stable"), np.cumsum(np.bincount(label))[:-1])
+        rims = np.split(rim, np.cumsum(np.bincount(label[of[rim]], minlength=k))[:-1])
+        again, half = [], []
+        for f, r in zip(faces, rims):
+            if len(f) == 1:
+                alone.append(F[f])
+                continue
+            ids, T = np.unique(F[f], return_inverse=True)
+            T, W, n = T.reshape(-1, 3), np.searchsorted(ids, E[r]), len(ids)
+            if _one_layer(W, Q[ids][:, 1:]):
+                a, b = W.T
+                m = m3d.Manifold(m3d.Mesh64(np.vstack([V[ids], V[ids] + L]), np.vstack(
+                    [T[:, ::-1], T + n, np.c_[b + n, a + n, a], np.c_[b + n, a, b]]).astype(np.uint64)))
+                if m.status() == m3d.Error.NoError and not m.is_empty():
+                    solids.append(m)
+                    continue
+            c = Q[F[f]].mean(1)
+            c = c[:, np.argmax(np.ptp(c, axis=0))]
+            again.append(f)
+            half.append(2 * len(half) + (np.argsort(np.argsort(c)) >= len(f) // 2))
+        F, group = (F[np.concatenate(again)], np.concatenate(half)) if again else (F[:0], group[:0])
+    return solids, np.concatenate(alone) if alone else F
+
+
+def _one_layer(W, view):
+    """Whether the rims (segments a -> b of the points `view`) are one outer loop and holes, and meet only where one segment runs into the next."""
+    from shapely import MultiLineString
+    after = dict(zip(W[:, 0].tolist(), W[:, 1].tolist()))
+    if len(after) < len(W):                                               # it touches itself at a corner
+        return False
+    loops = []
+    while after:
+        a, b = after.popitem()
+        loop = [a, b]
+        while loop[-1] in after:
+            loop.append(after.pop(loop[-1]))
+        loops.append(view[loop])
+    area = np.array([np.sum(q[:-1, 0] * q[1:, 1] - q[1:, 0] * q[:-1, 1]) for q in (p - p[0] for p in loops)])
+    if (area * np.sign(area.sum()) > 0).sum() != 1:
+        return False
+    return bool(MultiLineString(loops).is_simple)
 
 
 class Sweep(Shape):
@@ -1217,6 +1283,11 @@ class Sweep(Shape):
         return np.minimum(lo, lo + end), np.maximum(hi, hi + end)
 
     def to_manifold(self):
+        if self not in _SWEPT:
+            _SWEPT[self] = self._swept()
+        return _SWEPT[self]
+
+    def _swept(self):
         import manifold3d as m3d
         base = self.base.to_manifold()
         if _convex(self.base):
@@ -1226,7 +1297,8 @@ class Sweep(Shape):
                     for a, b in zip(self.offsets[:-1], self.offsets[1:])]
             return m3d.Manifold.batch_boolean(mans, m3d.OpType.Add) if len(mans) > 1 else mans[0]
         mesh = base.to_mesh()
-        tri = np.asarray(mesh.vert_properties, float)[:, :3][np.asarray(mesh.tri_verts, np.int64)]
+        V, F = np.asarray(mesh.vert_properties, float)[:, :3], np.asarray(mesh.tri_verts, np.int64)
+        tri = V[F]
         # exact for any solid: where it starts, where it ends, and the prism
         # each boundary triangle facing the motion sweeps. A point of the
         # sweep in neither copy lies on a segment along the motion that
@@ -1242,14 +1314,16 @@ class Sweep(Shape):
         # its faces cross the wall's and the union folds (132 crossing faces
         # at a scanner's USB-C opening). A triangle whose prism is thinner
         # than _SWEEP_FLAT mm adds nothing the two copies do not.
-        front = tri[n @ self.direction > max(_SWEEP_FLAT / max(self.length, 1e-9), 1e-9)
-                    * np.linalg.norm(n, axis=1).clip(1e-30)]
-        mans = [base, base.translate(tuple(L))]
-        for i in range(0, len(front), _SWEEP_PRISMS):
+        front = F[n @ self.direction > max(_SWEEP_FLAT / max(self.length, 1e-9), 1e-9)
+                  * np.linalg.norm(n, axis=1).clip(1e-30)]
+        whole, loose = _swept_patches(V, front, self.direction, L)
+        mans = [base, base.translate(tuple(L))] + whole
+        loose = V[loose]
+        for i in range(0, max(len(loose), 1), _SWEEP_PRISMS):
             # in batches, so a dense mesh's union stays within memory
-            prisms = [m3d.Manifold.hull_points(np.vstack([t, t + L])) for t in front[i:i + _SWEEP_PRISMS]]
+            prisms = [m3d.Manifold.hull_points(np.vstack([t, t + L])) for t in loose[i:i + _SWEEP_PRISMS]]
             mans = [m3d.Manifold.batch_boolean(mans + prisms, m3d.OpType.Add)]
-        out = m3d.Manifold.batch_boolean(mans, m3d.OpType.Add) if len(mans) > 1 else mans[0]
+        out = mans[0]
         # the prisms' joins leave slivers an STL's float32 folds through each
         # other (13 crossing faces on a swept USB-C port): collapse edges
         # under _SLIVER (0.1 um), which moves no surface

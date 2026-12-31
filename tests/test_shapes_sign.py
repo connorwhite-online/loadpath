@@ -254,3 +254,14 @@ def test_a_part_is_read_the_same_past_its_grid_a_few_points_at_a_time(monkeypatc
     true = np.linalg.norm(np.maximum(q, 0), axis=1) + np.minimum(q.max(axis=1), 0)
     near = true < 0.8
     assert np.abs(got - true)[near].max() < 0.1
+
+
+def test_a_dense_mesh_is_swept_once_and_true_to_its_volume():
+    """A Raspberry Pi's sockets in 410,000 triangles took 15 minutes a sweep, again for every shell drawn round them."""
+    import trimesh
+
+    from loadpath.shapes import MeshShape, Sweep
+    ball = trimesh.creation.icosphere(5, 2.0)
+    s = Sweep(MeshShape(trimesh.util.concatenate([ball, ball.copy().apply_translation([0, 6, 0])])), [1, 0, 0.3], 5.0)
+    got = s.to_manifold()
+    assert abs(got.volume() / (2 * np.pi * (4 * 5 + 32 / 3)) - 1) < 0.005 and s.to_manifold() is got

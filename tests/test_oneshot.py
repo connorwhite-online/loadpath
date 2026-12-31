@@ -136,6 +136,10 @@ def test_halves_nothing_holds_get_screws_where_the_picture_cannot_see(tmp_path):
     assert run({"normal": "auto", "screws": False}, 0) == (None, 0)
     assert run({"normal": "auto"}, 0, {"board": {}})[0] == "blocked"                 # the outside may give first
     assert run({"normal": "auto"}, 6, {"board": {}}, gives=False) == (None, 0)
+    log = tmp_path / "enclosure.log"                                                # the log says so before the layout is written
+    log.write_text('{"stage": "growth", "message": "How much larger the form would have to be"}\n')
+    proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(3)"], start_new_session=True)
+    assert oneshot._wait(proc, str(tmp_path / "none.json"), {}, time.time(), True, str(log)) == "blocked" and proc.returncode != 0
 
 
 def test_a_filament_half_is_judged_by_the_support_a_tool_can_reach():

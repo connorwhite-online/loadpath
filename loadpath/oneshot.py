@@ -494,11 +494,12 @@ def _json(path):
         return None
 
 
-def _wait(proc, layout, brief, t0, gives=False):
+def _wait(proc, layout, brief, t0, gives=False, said=None):
     """Wait for `proc`, unless its layout finds nothing that holds the halves together. A screw needs a hole in the outside, which `enclosure`
     leaves to a designer. The underside is never in the picture, so a hole there goes against nothing the picture shows: then the run is
     stopped before the long part and the screws to ask for are returned. With `gives` it is also stopped when a part has no place ("blocked"),
-    for the outside to give where the picture leaves it open. A brief that says anything about `screws` is left as it is."""
+    for the outside to give where the picture leaves it open; its log (`said`) tells first, with the words on how much bigger the form would have to
+    be, minutes before the closure is worked out round what was placed. A brief that says anything about `screws` is left as it is."""
     import signal
 
     free = "screws" not in (brief.get("split") or {"screws": 0})
@@ -508,6 +509,14 @@ def _wait(proc, layout, brief, t0, gives=False):
             proc.wait(2)
         except subprocess.TimeoutExpired:
             pass
+        if look and gives and said and os.path.exists(said):
+            with open(said) as fh:
+                refused = '"stage": "growth"' in fh.read()
+            if refused:
+                with contextlib.suppress(ProcessLookupError):
+                    os.killpg(proc.pid, signal.SIGTERM)
+                proc.wait()
+                return "blocked"
         if not look or not os.path.exists(layout) or os.path.getmtime(layout) < t0:
             continue
         try:
@@ -564,7 +573,7 @@ def oneshot(brief_path, out, quick=False, run=True, log=print):
         while True:
             with open(os.path.join(out, "enclosure.log"), "w") as fh:
                 proc = subprocess.Popen(cmd, stdout=fh, stderr=subprocess.STDOUT, start_new_session=True)
-                screws = _wait(proc, os.path.join(out, "product", "enclosure.json"), inner, time.time(), gives)
+                screws = _wait(proc, os.path.join(out, "product", "enclosure.json"), inner, time.time(), gives, os.path.join(out, "enclosure.log"))
                 code = proc.returncode
             if isinstance(screws, dict) and (ext.get("seam") or {}).get("cutAt") == "to":
                 _cut_at(ext["seam"], "from")
