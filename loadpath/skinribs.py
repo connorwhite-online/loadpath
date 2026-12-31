@@ -387,6 +387,7 @@ class Interior:
         solid = self.at(skin | ((self.mount < 0) & (self.taken > 0)))
         P = m.points().reshape(-1, 3)
         memo, pad, on_skin = {}, self.band + self.h, self.at(skin)
+        drawn = {id(q.shape) for q in list(st.preserve) + list(st.keep_out)}
         where = self.at(np.arange(self.depth.size).reshape(self.depth.shape)).ravel()
 
         def weight(shape):
@@ -409,7 +410,10 @@ class Interior:
                 w = (d <= 0) & solid
                 if not w.any():
                     w = (d <= d[solid].min() + self.w) & solid
-                memo[k] = (d, w.astype(float))
+                out = (d, w.astype(float))
+                if k not in drawn:
+                    return out                     # a load's own patch is asked for once: 542 of them held 5 GB
+                memo[k] = out
             return memo[k]
         F = []
         self.flats = []
