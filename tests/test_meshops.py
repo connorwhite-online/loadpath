@@ -477,6 +477,25 @@ def test_closest_grid_compacts_only_after_splitting_wide_keys():
         np.testing.assert_array_equal(items, [last, 0, last])
 
 
+def test_closest_grid_compacts_adjacent_keys_before_sorting():
+    from loadpath import closestjit
+
+    # The first key is zero. The two cells for face zero differ
+    # by 2**32 in the packed key, and a run can recur after a gap.
+    faces = 2**32
+    points = np.zeros((8, 3))
+    points[2:5, 2] = 1.
+    owner = np.array([0, 0, 0, 0, faces - 1, 0, 0, 0], np.int64)
+    for size, expected in [(0, []), (1, [0]), (8, [0, faces, 2*faces - 1, 0])]:
+        keys = closestjit._cell_key_runs(points[:size], owner[:size], 0, np.zeros(3),
+                                         1., np.array([1, 1, 2]), faces)
+        np.testing.assert_array_equal(keys, expected)
+        keys.sort(kind="stable")
+        compact = closestjit._unique_runs(keys)
+        np.testing.assert_array_equal(compact, sorted(set(expected)))
+        assert not np.shares_memory(keys, compact)
+
+
 def test_closest_grid_keeps_sorted_unique_faces_with_shuffled_representatives():
     from loadpath import closestjit
 

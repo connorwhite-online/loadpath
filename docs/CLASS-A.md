@@ -7289,6 +7289,63 @@ matched. On five STEP windows the shifted 768 × 768 grid and 200,000
 random rays per window (seed 221) gave identical positions and normals.
 The wiper control still failed deviation at 14.85 mm p99.
 
+### Compacting repeated keys while sampling the reference grid
+
+Adjacent samples of one triangle often land in the same cell.
+Keep the last packed cell and face key while computing the next.
+A repeat rewrites the same slot. Sort the resulting prefix, then
+compact again to catch repeats from different lattice rows and
+edges. Copy only the distinct keys from each batch so the full
+sample buffers can be released before the final sort.
+
+Against `059c6216`, repeat the paired lookups above (seed 7207)
+on one CPU with a warm JIT. For the first two rows, prepare
+`brep._reps` once per block of up to 4,096 faces, then time
+`Grid._keys` on those same arrays across all batches. Include
+both reductions and the local stable sort. The first lookup also
+includes sampling, merging batches and querying 4,096 points per
+mesh. Inspect all four joined windows at grid 72, including the
+windshield that failed the distance check. Report the median of
+within-pair changes. For the intervals, resample adjacent pairs
+of opposite order 10,000 times.
+
+| Work | Pairs | Median wall ms | Paired change | 95% interval |
+|---|---:|---:|---:|---:|
+| Full GLB, batch keys | 24 | 203.76 → 172.20 | -19.7% | -29.3% to -8.6% |
+| Four windows, batch keys | 24 | 11.45 → 10.31 | -9.5% | -18.7% to -6.9% |
+| Full GLB, first lookup | 12 | 605.32 → 556.89 | -5.5% | -13.4% to -2.4% |
+| Full GLB, first lookup repeat | 48 | 533.64 → 499.79 | -4.8% | -12.5% to +1.6% |
+| Full GLB, cached lookup | 32 | 96.84 → 102.01 | +2.0% | -7.0% to +11.6% |
+| Four windows, first lookup | 20 | 53.25 → 57.53 | -2.7% | -7.0% to +5.2% |
+| Four windows, first inspection | 16 | 377.84 → 382.19 | +4.4% | -7.2% to +10.1% |
+| Four windows, cached lookup | 32 | 32.43 → 37.74 | +14.2% | -2.3% to +23.0% |
+| Four windows, cached inspection | 24 | 348.79 → 320.18 | -9.6% | -14.9% to +7.7% |
+| Four windows, cached inspection repeat | 48 | 341.54 → 344.92 | -3.2% | -9.9% to +2.6% |
+
+Both batch measurements improved. The 48-pair repeat of the
+full lookup was 4.8% faster within pairs, but its interval includes
+zero. The intervals for cached queries also include zero.
+Peak traced allocation for the largest batch (344,263 samples)
+was 4508.6 → 3347.6 KiB including the returned keys. The full first
+lookup peaked at 81.58 → 81.58 MiB. With empty compiler caches,
+two pairs took 16.12 → 15.52 s including compilation, excluding
+imports and mesh construction. Two pairs give little evidence on
+startup cost. Cached queries and joined export skip this step.
+
+On the full GLB all 5,636,299 samples, 3,079,727 runs, 1,566,570
+ordered entries and 87,024 closest points and face IDs matched.
+Five reopened joined windows gave identical positions and normals
+on the shifted 768 × 768 grid and 200,000 independent random rays
+per window (seed 222). All four zebra images matched byte for byte.
+
+Both `--joined --polish` runs exited 1. The roof, hood and rear
+passed. The wiper control failed as expected. The windshield kept
+its A+ grade on the four reopened faces but missed the 0.5 mm
+accuracy gate at 0.6553 mm p99 on 7,008 staggered rays. On the
+uncut 13 × 21 blend at fraction 1/32, the adaptive check measured
+a 0.678° bump at 81 stations and 1.130° at 129. That exceeds 1°
+before polishing. No candidate passed, leaving the 7 × 8 fit.
+
 ### Skipping distant reference triangles
 
 The compiled grid stores six float32 bounds per triangle (14.94 MiB

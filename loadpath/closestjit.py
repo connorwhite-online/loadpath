@@ -8,6 +8,8 @@ Grid traversal is checked against all triangles on flats and slivers,
 including a closest-point tie resolved by cell order. Batched filings
 are checked against the whole grid on mixed facets and the Carrera
 assembly, including sample coordinates, owners and cell order.
+Run compaction is checked against the unfiltered keys on every
+Carrera sample and on shuffled, repeated and wide face IDs.
 Centroids and radii are checked against NumPy at both sampling
 thresholds and on every triangle in the Carrera assembly.
 Lattice frames are checked against the NumPy construction on the
@@ -169,25 +171,36 @@ def _fill_lattice(faces, frame, points, owner):
     return j
 
 
-def _cell_keys(points, owner, first, lo, cell, dims, faces):
-    """Flatten the XYZ cell and global face in a single integer per sample."""
+def _cell_key_runs(points, owner, first, lo, cell, dims, faces):
+    """Emit one packed cell and face key per consecutive run of samples."""
     key = np.empty(len(points), np.int64)
+    n = previous = 0
     for i in range(len(points)):
         cid = 0
         for k in range(3):
             index = int(np.floor((points[i, k] - lo[k]) / cell))
             # Even a centroid can round below lo at large translations.
             cid = cid * dims[k] + min(max(index, 0), dims[k] - 1)
-        key[i] = cid * faces + owner[i] + first
-    return key
+        value = cid * faces + owner[i] + first
+        # An adjacent repeat rewrites the last key. Keep nonadjacent
+        # repeats until sorting brings them together.
+        n += (i == 0) | (value != previous)
+        key[n - 1] = value
+        previous = value
+    return key[:n]
 
 
 def _unique_runs(key):
-    """Keep one key per consecutive run, including the first."""
-    keep = np.empty(len(key), bool)
-    keep[:1] = True
-    np.not_equal(key[1:], key[:-1], out=keep[1:])
-    return key[keep]
+    """Compact the private sort buffer and retain only the distinct prefix."""
+    n = previous = 0
+    for i in range(len(key)):
+        value = key[i]
+        n += (i == 0) | (value != previous)
+        key[n - 1] = value
+        previous = value
+    # The batches stay live until the final sort. A view would pin
+    # one int64 per sample, including every discarded repeat.
+    return key[:n].copy()
 
 
 def _cell_index(key, cells, faces):
@@ -293,7 +306,8 @@ if _nb is not None:
     _lattice_axes = _nb.njit(cache=True, nogil=True, boundscheck=True)(_lattice_axes)
     _fill_halves = _nb.njit(cache=True, nogil=True, boundscheck=True)(_fill_halves)
     _fill_lattice = _nb.njit(cache=True, nogil=True, boundscheck=True)(_fill_lattice)
-    _cell_keys = _nb.njit(cache=True, nogil=True, boundscheck=True)(_cell_keys)
+    _cell_key_runs = _nb.njit(cache=True, nogil=True, boundscheck=True)(_cell_key_runs)
+    _unique_runs = _nb.njit(cache=True, nogil=True, boundscheck=True)(_unique_runs)
 
     @_nb.njit(cache=True, nogil=True, inline="always")
     def _one(px, py, pz, ax, ay, az, bx, by, bz, cx, cy, cz):
@@ -535,7 +549,7 @@ class Grid:
     def _keys(self, R, owner, first):
         # Adjacent lattice sites often share a cell and owner. Shorten
         # the sort, then merge repeats from other rows and sides.
-        key = _unique_runs(_cell_keys(R, owner, first, self.lo, self.cell, self.dims, len(self.tri)))
+        key = _cell_key_runs(R, owner, first, self.lo, self.cell, self.dims, len(self.tri))
         key.sort(kind="stable")
         return _unique_runs(key)
 
