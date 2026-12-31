@@ -78,7 +78,7 @@
    "peakGB": 9.08,
    "seconds": 1061,
    "allowedGB": 13.63,
-   "workers": 1,
+   "oneAtATime": true,
    "commit": "37a69e64"
   },
   "motor-mount": {

@@ -99,16 +99,17 @@ def _side_by_side(path, out, tier="full", critic=None, spread=False):
 
 
 def test_a_stopped_case_runs_again_one_search_at_a_time(tmp_path, monkeypatch):
-    monkeypatch.delenv("LOADPATH_WORKERS", raising=False)
+    for k in mb._ALONE:
+        monkeypatch.delenv(k, raising=False)
     monkeypatch.setattr(mb, "RECORDS", str(tmp_path / "memory.json"))
     row = ev._measured(_side_by_side, "beam.json", str(tmp_path), "full", None, False, 0.9e9)
-    assert row["pass"] and row["memory"]["workers"] == 1 and "stopped" not in row["memory"]
-    assert "LOADPATH_WORKERS" not in os.environ
+    assert row["pass"] and row["memory"]["oneAtATime"] and "stopped" not in row["memory"]
+    assert not set(mb._ALONE) & set(os.environ)
     # the record starts it that way next time: no first attempt over the limit
     mb.record("full", [{**row, "case": "beam"}])
     seen = []
-    mb.measured("full", "beam", lambda: (seen.append(os.environ.get("LOADPATH_WORKERS")), {"peakGB": 1.0}))
-    assert seen == ["1"]
+    mb.measured("full", "beam", lambda: (seen.append({k: os.environ.get(k) for k in mb._ALONE}), {"peakGB": 1.0}))
+    assert seen == [mb._ALONE]
 
 
 def test_a_refused_case_is_a_row_not_a_run(tmp_path, monkeypatch):

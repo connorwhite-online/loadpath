@@ -14,8 +14,8 @@ tier after 2 h 46 min on the 14 GB cloud box). Here a case runs in a child proce
 - **stopped**: a case that outgrows the box anyway is stopped by its parent just before the kernel would do it, and
   its row says so, with the peak it had reached.
 
-- **run again**: a case stopped while it ran its searches side by side runs once more with one at a time
-  (`one_at_a_time`, LOADPATH_WORKERS=1: the same parts, later), and the record remembers to start it that way.
+- **run again**: a case stopped for memory runs once more with one thing at a time, no searches side by side and no
+  check in the background (`one_at_a_time`: the same parts, later), and the record remembers to start it that way.
 
 Nothing here changes what a case computes.
 
@@ -100,37 +100,42 @@ def free_bytes() -> float | None:
     return _available_bytes() if os.path.exists("/proc/meminfo") else None
 
 
+# order, not design: independent searches one after another (study._workers) and no tet check in the background of
+# the search (study._TetPrefetch)
+_ALONE = {"LOADPATH_WORKERS": "1", "LOADPATH_TET_PREFETCH": "0"}
+
+
 @contextlib.contextmanager
 def one_at_a_time(on: bool = True):
-    """What starts inside runs its independent searches one after another (study._workers). The search sizes how many
-    run together from an estimate (study._search_bytes: 1 GB for the tet check) that the mbb beam's three pitch starts
-    passed: 13.1 GB together, stopped on the 14 GB box (2026-12-31)."""
-    old = os.environ.get("LOADPATH_WORKERS")
+    """What starts inside runs one thing at a time (_ALONE). On the 14 GB box (2026-12-31) the mbb beam's three pitch
+    starts held 13.1 GB together, and the robot turret's background tet check 10.3 GB beside its search's 2.8."""
+    old = {k: os.environ.get(k) for k in _ALONE}
     if on:
-        os.environ["LOADPATH_WORKERS"] = "1"
+        os.environ.update(_ALONE)
     try:
         yield
     finally:
-        if on:
-            os.environ.pop("LOADPATH_WORKERS")
-            if old is not None:
-                os.environ["LOADPATH_WORKERS"] = old
+        for k, v in old.items() if on else ():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
 
 
 def measured(suite: str, case: str, once) -> tuple:
-    """(value, memory) of `once()` (a run and its `watch`), run again one search at a time when it was stopped for
+    """(value, memory) of `once()` (a run and its `watch`), run again one thing at a time when it was stopped for
     memory with several going; straight away so when the record says it needs that."""
-    alone = os.environ.get("LOADPATH_WORKERS") == "1"
-    known = (estimate(suite, case) or {}).get("workers") == 1
+    alone = all(os.environ.get(k) == v for k, v in _ALONE.items())
+    known = bool((estimate(suite, case) or {}).get("oneAtATime"))
     with one_at_a_time(known and not alone):
         got, mem = once()
     if known and not alone:
-        mem["workers"] = 1
+        mem["oneAtATime"] = True
     elif "stopped" in mem and not alone:
         print(json.dumps({"stage": "oneAtATime", "case": case, "stopped": mem["stopped"]}), flush=True)
         with one_at_a_time():
             got, mem = once()
-        mem["workers"] = 1
+        mem["oneAtATime"] = True
     return got, mem
 
 
@@ -144,15 +149,16 @@ def allowed(limit: float | None = None) -> float | None:
 # --- measuring and stopping ----------------------------------------------------------------------------------------
 
 def _stop(tree: list[int]) -> None:
+    held, before = sum(_resident(p) for p in tree), free_bytes()
     for p in tree:
         try:
             os.kill(p, signal.SIGKILL)
         except OSError:
             pass
-    # several GB take the kernel a while to hand back: what runs next must not read the box as full (a retry was
-    # started with 3.5 GB "free" on an idle 14 GB box)
+    # several GB take the kernel a while to hand back, after the process itself reads empty: what runs next must not
+    # take the box as full (a retry was started with 3.5 GB "free" on an idle 14 GB box)
     end = time.time() + 30.0
-    while time.time() < end and any(_resident(p) for p in tree):
+    while before is not None and time.time() < end and (free_bytes() or 0.0) < before + 0.9 * held:
         time.sleep(0.05)
 
 
@@ -315,7 +321,7 @@ def record(suite: str, rows: list, path: str | None = None, commit: str | None =
                     {"set": r["set"], "peakGB": m["peakGB"], "pass": bool(r.get("pass"))}]
             continue
         table[r["case"]] = {"peakGB": m["peakGB"], "seconds": round(float(r.get("seconds") or 0.0)),
-                            **{k: m[k] for k in ("allowedGB", "stopped", "unfinished", "workers") if k in m},
+                            **{k: m[k] for k in ("allowedGB", "stopped", "unfinished", "oneAtATime") if k in m},
                             **({"commit": commit} if commit else {}),
                             **({"fits": old["fits"]} if old.get("fits") else {})}
     book[suite] = dict(sorted(table.items()))
