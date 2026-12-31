@@ -329,7 +329,7 @@ class Seed:
         return self.x, f"warm from the previous design ({self.vf:.4f})"
 
     def carried(self) -> tuple | None:
-        """(x, xphys, level) of the previous part with the edit drawn into it (warmmap.Mapped.carried): the first
+        """(vf, x, xphys, level) of the previous part with the edit drawn into it (warmmap.Mapped.carried): the first
         part the search reads, at the price of one mesh and one check. When it holds, nothing heavier is delivered:
         the so-arm base mount's moved hole came back at 24.3 g from the optimizer's start where 9.7 g of the
         previous part already held. None when there is no such part, or its margin is known to fail."""
@@ -338,7 +338,16 @@ class Seed:
         if self.carry.get("read") and self.margin < ACCEPT_LO:
             return None
         got = self.mapped.carried(*self.made)
-        return None if got is None else (self.x, *got)
+        if got is None:
+            return None
+        import numpy as np
+
+        # its fraction, by what the edit added to the previous part or took from it
+        free = ~np.asarray(self.mapped.domain.preserve, bool)
+        k = 1 if got[1] is not None else 0          # the field the part is meshed from: its solid cells, before and now
+        was = np.asarray(self.made[k])[~np.asarray(self.mapped.old["pres"], bool)] > 0.5
+        vf = self.vf * (got[k][free] > 0.5).sum() / max(was.sum(), 1)
+        return (float(min(vf, 1.0)), self.x, *got)
 
     def limits(self) -> tuple[float, float | None] | None:
         """(t, kb) of the constrained run that made the previous design, or None when a fraction search did."""

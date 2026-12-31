@@ -213,6 +213,9 @@ def test_the_carried_part_is_the_old_one_with_the_edit_drawn_in():
     assert level is None and (got[d1.preserve] == 1.0).all()
     kept = ~m.reset & ~d1.preserve
     assert np.array_equal(got[kept] > 0.5, m.x[kept] > 0.5)
+    # the hole that moved away is plugged: no cell of the old bore stays void beside solid old walls
+    old_void = ~np.isfinite(m.x) & ~d1.preserve
+    assert old_void.any() and got[old_void].mean() > 0.5
     assert m.carried(np.zeros_like(x), None) is None        # nothing left to stand on
 
 
@@ -222,7 +225,7 @@ def test_a_part_known_to_fail_is_not_carried():
     with tempfile.TemporaryDirectory() as t:
         weak, fine = (_seed(t, d, d, x, margin=m, carry={"read": True}) for m in (0.8, 1.5))
     weak.made = fine.made = (x, None)
-    assert weak.carried() is None and len(fine.carried()) == 3
+    assert weak.carried() is None and len(fine.carried()) == 4 and abs(fine.carried()[0] - fine.vf) < 1e-6
 
 
 def test_a_margin_read_under_the_edit_sets_the_first_fraction():

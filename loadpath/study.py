@@ -3397,9 +3397,9 @@ def _search(study: Study, on_progress, should_stop, fallback: bool, prefetch: _T
         """That part, meshed and checked; None when there is none or it does not mesh."""
         if not carry_over:
             return None
-        x, xphys, level = carry_over.pop()
+        vf, x, xphys, level = carry_over.pop()
         try:
-            o = attempt(seed.vf, None, None, made=(x, xphys, {**_CARRIED_OPT, **opt}, level))
+            o = attempt(vf, None, None, made=(x, xphys, {**_CARRIED_OPT, **opt}, level))
         except (RuntimeError, ValueError):
             return None
         o.report["start"] = "the previous part with the edit drawn in"
@@ -4289,7 +4289,7 @@ def _search(study: Study, on_progress, should_stop, fallback: bool, prefetch: _T
             # the previous part, read under this study, is one end of the
             # bracket already, and the fraction its margin points at is
             # where to start (the previous run's own margin-fraction slope)
-            vf = seed.vf if carry_over else seed.first_fraction(_VF_MIN, _VF_MAX)
+            vf = carry_over[0][0] if carry_over else seed.first_fraction(_VF_MIN, _VF_MAX)
             lo_fail, hi_pass = seed.bracket()
             emit({"stage": "rebuild", "volumeFraction": vf, "reason": seed.why})
         # The envelope's own limit (bound_note): asked once a search is

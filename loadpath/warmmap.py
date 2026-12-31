@@ -211,12 +211,19 @@ class Mapped:
 
     def carried(self, *fields) -> tuple | None:
         """The previous part itself with the edit drawn into it: each of its finished fields (densities, the field it
-        was meshed from) on the new cells, void where there was no design space, solid where the edit preserves.
-        No optimizing: the part a designer would get by moving the hole and leaving the rest. None when a load then
-        stands on no piece a support holds."""
+        was meshed from) on the new cells, solid where the edit preserves. Room the previous part never had goes on
+        from its nearest old cell: the hole that moved away is plugged where its wall was solid, a member that ended at
+        the old envelope runs on to the new one. No optimizing: the part a designer would get by moving the hole and
+        leaving the rest. None when a load then stands on no piece a support holds."""
         pres = np.asarray(self.domain.preserve, bool)
-        out = [None if f is None else np.where(pres, 1.0, np.clip(np.nan_to_num(resample(self.old, f, self.domain)), 0, 1))
-               for f in fields]
+        ijk = self.domain.mesh.elem_ijk
+        near = ndimage.distance_transform_edt(~_full(self.domain.dims, ijk, np.isfinite(self.x), False),
+                                              return_distances=False, return_indices=True)
+
+        def on_new(f):
+            x = np.nan_to_num(_full(self.domain.dims, ijk, resample(self.old, f, self.domain), 0.0))
+            return np.where(pres, 1.0, np.clip(x[tuple(near)][tuple(ijk.T)], 0, 1))
+        out = [None if f is None else on_new(f) for f in fields]
         return None if loose_loads(self.domain, (out[-1] if out[-1] is not None else out[0]) > 0.5) else tuple(out)
 
     def summary(self) -> dict:
