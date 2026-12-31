@@ -165,6 +165,7 @@ jobs:
               tests/test_lattice_tensors.py tests/test_lattice_print.py tests/test_struts.py tests/test_cores.py
               tests/test_hex8_im.py
           - group: study           # ~22 min there
+            extras: ",exterior"      # a mesh's distances exact near its faces, which the tight fits of test_placement.py need
             files: >-
               tests/test_ci_groups.py tests/test_recall.py tests/test_escape.py tests/test_contact.py
               tests/test_fields.py tests/test_directions.py tests/test_binding.py tests/test_agent_path.py
