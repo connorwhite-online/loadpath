@@ -32,7 +32,7 @@ def drawn_check(study, mesh) -> dict:
     from .verify import _preserve_missing, drawn_kept
 
     part = manifold_from_trimesh(mesh)
-    rows, kept = [], []
+    rows, kept = [], {}
     for r in study.preserve:
         try:
             # less the keep-outs that cut it (a bore; for all but the skin,
@@ -44,14 +44,17 @@ def drawn_check(study, mesh) -> dict:
         v = float(p.volume())
         if v <= 1e-6:
             continue
-        kept.append(p)
+        kept[r.id] = p
         miss = float(_preserve_missing(p, part, mesh))
         share = miss / v
         rows.append({"id": r.id, "volume": round(v, 3), "missing": round(miss, 3),
                      "missingShare": round(share, 4), "ok": bool(share <= MISSING_SHARE)})
     from .featureshape import of_study
     import manifold3d as m3d
-    shapes = of_study(study, part, m3d.Manifold.batch_boolean(kept, m3d.OpType.Add) if kept else None)
+
+    def joined(ids):
+        return m3d.Manifold.batch_boolean([kept[i] for i in ids], m3d.OpType.Add) if ids else None
+    shapes = of_study(study, part, joined(list(kept)), joined([i for i in kept if i != "skin"]))
     return {"regions": rows, "features": shapes, "ok": all(r.get("ok", True) is not False for r in rows + shapes)}
 
 

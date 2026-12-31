@@ -283,12 +283,14 @@ def _exterior(ext):
     return MeshShape(ext) if hasattr(ext, "faces") else None
 
 
-def openings(parts: dict, given: list, exterior, accuracy: float | None, within=None, cutter: float = 0.0) -> list[dict]:
+def openings(parts: dict, given: list, exterior, accuracy: float | None, within=None, cutter: float = 0.0,
+             fittings=None) -> list[dict]:
     """Every opening of a skin, body by body: [{"id", "ok", "drawn", "bodies", "lost": [at, ..], "outline", **read()}], the worst
     body's reading. `given`: [{"id", "shape": a Shape or trimesh, "inward", "depth"}]; `exterior`: the solid outside, a trimesh or MeshShape
     ("drawn": it draws the opening itself); None where it is not known: then the opening's own shape is what is meant and a torn
     mouth cannot be told from a curved face, so only what is missing at every depth counts. `within`: the half of it (a Manifold) that
-    `parts` are to fill, where they are not the whole."""
+    `parts` are to fill, where they are not the whole. `fittings`: what the study itself draws besides the skin (a rail's lip in an
+    underside opening), which may stand in one."""
     import manifold3d as m3d
     from .shapes import MeshShape, manifold_from_trimesh, sweep, trimesh_from_manifold
     from .sharp import exact_manifold
@@ -315,6 +317,7 @@ def openings(parts: dict, given: list, exterior, accuracy: float | None, within=
         got = []
         for b, c, drawn in own:
             hole = (b + c) - skin if skin is not None else c
+            hole = hole - fittings if fittings is not None else hole
             solid = skin
             if skin is None:                              # all round the hole, as far as it is looked at
                 lo, hi = np.asarray(c.bounding_box()[:3]), np.asarray(c.bounding_box()[3:])
@@ -371,8 +374,9 @@ def bores(study, part, kept=None, accuracy: float | None = None, cutter: float =
     return rows
 
 
-def of_study(study, part, kept=None) -> list[dict]:
-    """The openings of a study's skin and its bores in the delivered `part` (a Manifold), for drawncheck.drawn_check."""
+def of_study(study, part, kept=None, fittings=None) -> list[dict]:
+    """The openings of a study's skin and its bores in the delivered `part` (a Manifold), for drawncheck.drawn_check. `kept`: all
+    that is drawn (verify.drawn_kept); `fittings`: the same without the skin."""
     from .printtolerance import accuracy
     from .shapes import MeshShape, shape_from_spec
     from .profilemill import MARGIN
@@ -390,7 +394,8 @@ def of_study(study, part, kept=None) -> list[dict]:
         ext = whole if isinstance(whole, MeshShape) else MeshShape(trimesh_from_manifold(exact_manifold(whole)))
         given = [{"id": o.get("id") or f"opening-{i}", "inward": o.get("inward", "+z"), "depth": o.get("depth"),
                   "shape": shape_from_spec(o["shape"], base)} for i, o in enumerate(sk["openings"])]
-        rows = openings({"part": part}, given, ext, acc, within=exact_manifold(ds[0]) if whole is not ds[0] else None, cutter=cutter)
+        rows = openings({"part": part}, given, ext, acc, within=exact_manifold(ds[0]) if whole is not ds[0] else None, cutter=cutter,
+                        fittings=fittings)
         for r in rows:
             r.pop("cut", None)
     return rows + bores(study, part, kept, acc, cutter)

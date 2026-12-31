@@ -104,6 +104,13 @@ def test_a_milled_corner_has_its_cutters_radius():
     assert not got[0]["ok"] and got[0]["worst"] == pytest.approx(1 - 1 / math.sqrt(2), abs=0.005) and got[1]["ok"]
 
 
+def test_what_the_study_draws_in_its_opening_may_stand_there_and_nothing_else():
+    lip = box((-8, -3, 1.5), (8, -1.0, 3))
+    for drawn, ok in ((lip, True), (None, False)):
+        r = fs.openings({"case": (CASE - PORT) + lip}, [{"id": "usb", "shape": tm(PORT), "inward": "+z", "depth": 1.0}], tm(OUT), 0.3, fittings=drawn)
+        assert r[0]["ok"] is ok
+
+
 def test_each_slot_of_a_row_is_read():
     row = [slot(8, 1.6).translate((0, y, 0)) for y in (-6, -2, 2, 6)]
     cut = lambda q: CASE - m3d.Manifold.batch_boolean(q, m3d.OpType.Add)              # noqa: E731
