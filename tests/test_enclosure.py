@@ -303,6 +303,15 @@ def test_loads_follow_from_where_a_product_is_used():
     assert not [x for x in r["report"]["lint"] if x["level"] == "error"]
 
 
+def test_a_plan_with_a_part_left_out_is_not_designed(tmp_path):
+    from loadpath.enclosure import design_and_check
+    r = {"studyPath": "none.json", "split": {"base": "b.json", "cover": "c.json"},
+         "report": {"placement": {"blocked": {"pi": {"reason": "0.69 mm short of its clearance"}}}}}
+    out = design_and_check(r, str(tmp_path))                      # neither study is even there to read
+    assert not out["ok"] and not out["finished"] and "pi: 0.69 mm short" in out["summary"]
+    assert set(out["parts"]) == {"base", "cover"} and json.load(open(tmp_path / "checks.json"))["ok"] is False
+
+
 def test_enclosure_study():
     """The study: the exterior as skin, every placed part a keep-out with a
     checked way in, a mount for each massed part clear of the other paths,

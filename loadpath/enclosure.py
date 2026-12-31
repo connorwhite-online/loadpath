@@ -2847,10 +2847,21 @@ def design_and_check(r: dict, out_dir: str, pitches=None, iterations=None, time_
     and cover, each designed and checked on its own. Writes
     <out>/design[-half]/ and <out>/checks.json; returns {parts: {half:
     checks}, retention, interior, summary, ok}: `ok` needs the interior
-    standard (docs/INTERIOR.md) as well as every part's own checks; `finished` needs a clean surface too (`surface`)."""
+    standard (docs/INTERIOR.md) as well as every part's own checks; `finished` needs a clean surface too (`surface`).
+    A plan with a component that found no place is not designed: an empty Raspberry Pi case took 18 minutes, and every
+    number on it passed."""
     from .__main__ import _jsonable
 
     halves = dict(r.get("split") or {}) or {"whole": r["studyPath"]}
+    if lost := (r["report"].get("placement") or {}).get("blocked"):
+        why = "not designed, a component has no place inside: " + "; ".join(
+            f"{k}: {v.get('reason', 'not placed')}" for k, v in lost.items())
+        out = {"ok": False, "finished": False, "summary": why, "parts": {h: {"ok": False, "error": why} for h in halves},
+               "retention": {"ok": False, "error": why}, "interior": {"ok": False, "error": why},
+               "surface": {"ok": None, "checks": {"surface": "not read: nothing designed"}, "findings": [], "notRead": [], "seconds": 0.0}}
+        with open(os.path.join(out_dir, "checks.json"), "w") as fh:
+            json.dump(_jsonable(out), fh, indent=1, default=float)
+        return out
     parts = {}
     for half, sp in halves.items():
         raw = json.load(open(sp))
