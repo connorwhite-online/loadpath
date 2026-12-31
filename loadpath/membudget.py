@@ -171,7 +171,7 @@ def watch(pid: int, running, limit: float | None = None, case: str | None = None
     the reason when it had to be ended: its tree passed `limit` bytes, or the box had RESERVE_BYTES left.
     With `case` and `out`, out/<case>.memory.json holds the peak so far as a row `record` reads: a run cut off by its
     own time limit (a hosted runner's 4 h) still says what the case needs at least."""
-    room = allowed(limit)
+    room, start = allowed(limit), free_bytes()
     result = {"peakGB": 0.0, **({"allowedGB": round(room / 1e9, 2)} if room else {})}
     every = EVERY if os.path.isdir("/proc/self/task") else 1.0
     peak, noted, t0 = 0.0, 0.0, time.time()
@@ -193,6 +193,11 @@ def watch(pid: int, running, limit: float | None = None, case: str | None = None
             why = f"it held {held / 1e9:.1f} GB, over the {limit / 1e9:.1f} GB allowed"
         elif left is not None and left < RESERVE_BYTES:
             why = f"it held {held / 1e9:.1f} GB and the box had {left / 1e9:.1f} GB left"
+            others = (start or left) - left - held
+            if others > RESERVE_BYTES:
+                # what else started on the box since: the stop says nothing about this case (`record` leaves it out)
+                result["othersGB"] = round(others / 1e9, 2)
+                why += f"; others on it took {others / 1e9:.1f} GB meanwhile"
         if why:
             _stop(tree)
             result["stopped"] = why
@@ -311,14 +316,15 @@ def line(suite: str, label: str, limit: float | None = None, case: str | None = 
 def record(suite: str, rows: list, path: str | None = None, commit: str | None = None) -> dict:
     """Write the `memory` of finished `rows` into the record (evals/baselines/memory.json), replacing the same
     cases. A row run with --set goes under its case's "fits", if it finished. A row refused, skipped or cut short by a crash
-    measured nothing and leaves the old figure. A row of another tier than `suite` is an error: the desk hub's coarse
-    12.7 GB once stood as its full tier's, which had been stopped at 14.9."""
+    measured nothing and leaves the old figure, as does one stopped because others filled the box.
+    A row of another tier than `suite` is an error: the desk hub's coarse 12.7 GB once stood as its full tier's, which
+    had been stopped at 14.9."""
     path = path or RECORDS
     book = records(path)
     table = book.setdefault(suite, {})
     for r in rows:
         m = r.get("memory")
-        if (not m or r.get("refused") or r.get("skipped") or "died" in m
+        if (not m or r.get("refused") or r.get("skipped") or "died" in m or "othersGB" in m
                 or (r.get("error") and "stopped" not in m and "unfinished" not in m)):
             continue
         if r.get("tier") not in (None, suite.removeprefix("truth-")):

@@ -130,3 +130,12 @@ def test_a_crash_or_another_tier_is_not_recorded(tmp_path):
     assert mb.record("full", [{"case": "speaker", "tier": "full", "error": "KeyError: 'face'", "memory": mem}], p) == {"full": {}}
     with pytest.raises(ValueError, match="coarse"):
         mb.record("full", [{"case": "hub", "tier": "coarse", "memory": mem}], p)
+
+
+def test_a_box_filled_by_others_is_not_the_cases_peak(tmp_path, monkeypatch):
+    free = iter([9e9, 9e9])                                  # `allowed` and the start; then another program's 8.6 GB
+    monkeypatch.setattr(mb, "free_bytes", lambda: next(free, 0.4e9))
+    monkeypatch.setattr(mb, "_stop", lambda tree: None)
+    mem = mb.watch(os.getpid(), lambda: True)
+    assert mem["othersGB"] > 7 and "others on it" in mem["stopped"]
+    assert mb.record("full", [{"case": "small", "memory": mem}], str(tmp_path / "b.json")) == {"full": {}}
