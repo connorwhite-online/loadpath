@@ -85,6 +85,26 @@ def test_shapes_that_share_an_operand_read_it_once():
             assert np.array_equal(got[id(s)], s.sdf(g))
 
 
+def test_the_same_mesh_read_twice_builds_one_grid():
+    """A study's skin is read from its file once per region cut from it (reconstruct's flush faces)."""
+    import trimesh
+
+    from loadpath.shapes import MeshShape, sdf_each
+
+    p = np.random.default_rng(0).uniform(-6, 6, (300, 3))
+    ball = trimesh.creation.icosphere(2, 4.9)
+    a, b, wide, other = MeshShape(ball), MeshShape(ball.copy()), MeshShape(ball.copy()), MeshShape(ball.copy())
+    wide.exact_band(1.0)
+    other.mesh.vertices[0] *= 1.1
+    alone = b.sdf(p)
+    b._grid = None
+    first = a.sdf(p)
+    assert np.array_equal(b.sdf(p), first) and np.array_equal(first, alone) and b._grid is a._grid
+    for s in (wide, other):                            # another distance, another mesh: a grid of its own
+        assert not np.array_equal(s.sdf(p), first)
+    assert len(list(sdf_each([a, b, wide, other], p))) == 3
+
+
 def test_the_compiled_reads_give_the_numpy_ones_bit_for_bit(monkeypatch):
     import trimesh
 
@@ -111,4 +131,5 @@ if __name__ == "__main__":
     test_a_shell_keeps_its_answer_for_a_read_only_grid_only()
     test_an_inside_out_mesh_is_still_the_solid_it_encloses()
     test_shapes_that_share_an_operand_read_it_once()
-    print("all 4 passed")
+    test_the_same_mesh_read_twice_builds_one_grid()
+    print("all 5 passed")

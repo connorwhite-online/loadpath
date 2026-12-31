@@ -387,6 +387,7 @@ class MeshShape(Shape):
 
     kind = "mesh"
     _GRID_CELLS = 160
+    _GRIDS = weakref.WeakValueDictionary()             # what the grid is made of: a live shape that built it
 
     def __init__(self, mesh, path=None):
         import trimesh
@@ -405,10 +406,22 @@ class MeshShape(Shape):
         self._grid = None
         self._band = 0.0
 
+    def _grid_key(self):
+        """Equal for two shapes only if their grid, and so their sdf, is the same: the mesh's own contents."""
+        return ("mesh", hash(self.mesh), len(self.mesh.vertices), len(self.mesh.faces), self._GRID_CELLS, self._band)
+
     def _build_grid(self):
         from scipy import ndimage
         from .verify import voxelize
 
+        # a study names its skin once per region cut from it, each read from the file as its own shape: the tool
+        # grip built the same grid five times a reconstruction
+        key = self._grid_key()
+        twin = self._GRIDS.get(key)
+        grid = None if twin is None else twin._grid
+        if grid is not None and twin._grid_key() == key:
+            self._grid = grid
+            return
         pitch = float(np.max(self.mesh.extents)) / self._GRID_CELLS
         solid, origin = voxelize(self.mesh, pitch)
         pad = 4
@@ -419,6 +432,7 @@ class MeshShape(Shape):
         if self._band:
             dist = self._exact_band(dist, origin, pitch, self._band)
         self._grid = (dist, origin, pitch)
+        self._GRIDS[key] = self
 
     def _exact_band(self, dist, origin, pitch, width):
         """The grid's distances within `width` mm of the surface made exact
@@ -892,9 +906,11 @@ class Shell(Shape):
 
 def _read_key(shape):
     """Equal for two shapes only if their sdf is the same: the same object, or
-    the same box, union, intersect or subtract of such."""
+    the same box, mesh, union, intersect or subtract of such."""
     if type(shape) is Box:
         return ("box", shape.lo.tobytes(), shape.hi.tobytes())
+    if type(shape) is MeshShape:
+        return shape._grid_key()
     if type(shape) in (Boolean, Union):
         return (shape.kind, *(_read_key(s) for s in _operands(shape)))
     return id(shape)
