@@ -25,11 +25,13 @@ on:
 # "tests / verdict". Read that, not the run, to know if a main commit is
 # green. (A run per commit instead would queue ~32 jobs per push: a burst
 # of 9 pushes on 2026-11-24 would have held the runners for hours.)
-# A run started by hand (the full run a release needs) is its own group: it is pinned to the commit it
-# was started on, and a later push must not replace it while it waits.
+# A run started by hand (the full run a release needs) is pinned to the commit it was started on, so a later push must not
+# replace it while it waits: it has its own group, and only one runs at a time beside main's (two full runs at once, each
+# 35 jobs, starve both of the 20 runner slots; on 2026-12-31 a main run took 86 minutes beside a hand run and a pull
+# request run). A newer push to a pull request cancels the older run of it, which nobody reads once the new one starts.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}${{ github.event_name == 'workflow_dispatch' && format('-{0}', github.run_id) || '' }}
-  cancel-in-progress: false
+  group: ${{ github.workflow }}-${{ github.ref }}${{ github.event_name == 'workflow_dispatch' && '-manual' || '' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   # Which jobs this change needs (.github/scripts/ci_plan.py): about twenty agents push to main, and a full run per
