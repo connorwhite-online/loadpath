@@ -211,8 +211,7 @@
                         },
                         "recess": {
                           "type": "number",
-                          "minimum": 0,
-                          "description": "mm short of the exterior (default 0.3)"
+                          "description": "mm short of the exterior (default 0.3); negative: it stands that far out"
                         },
                         "out": {
                           "anyOf": [

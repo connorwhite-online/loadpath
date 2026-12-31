@@ -34,7 +34,9 @@ search (the best few layouts kept at each step), so an early greedy choice
 that boxes a later part in can be undone. Every position found on the grid
 is then pushed the rest of the way along its rule, and checked with exact
 distances on dense samples of the part: the clearance reported is measured,
-not the grid's. The best layouts are then settled between the solids: each
+not the grid's. A part with less play than a cell has no zero on the grid:
+there the grid proposes and exact distances decide (`_ease`), and a refusal
+says what is short, against what, and by how much. The best layouts are then settled between the solids: each
 part, with all the others in, slid along the axes no rule holds to where
 those costs are least (parts go in one at a time, so the first ones were
 placed before what they share the room with).
@@ -198,18 +200,21 @@ class _Group:
         self.rules = rules                     # list of (member id, rule dict)
         self.rots = rot
         self.margin = margin
+        self.through = sorted({o for _, c in rules for o in c.get("through") or []})   # openings it stands out of
+        self.swellAsked = None                 # mm of room to swell it could not have in full
+        self.fine = None                       # mm: room under this is read off the exterior's faces
+        self.rim = None                        # a _Rim when it needs the room of an opening's bead
         self.swell = None                      # (kit axis, mm, the way it is held) or None
         self.volume = float(sum(abs(meshes[m].volume) for m in members))
         self._shapes = None
 
     def shapes(self):
-        from .shapes import MeshShape
         if self._shapes is None:
             out = []
             for m in self.members:
                 mm = self.meshes[m].copy()
                 mm.apply_translation(-self.pivot)
-                sh = MeshShape(mm)
+                sh = _body(mm)
                 sh._GRID_CELLS = 160
                 out.append(sh)
             self._shapes = out
@@ -311,7 +316,16 @@ def place(exterior, components: list, *, skin: float = 1.0, openings=None, fixed
     ext_len = np.asarray(hi) - np.asarray(lo)
     if pitch is None:
         pitch = float(np.clip((np.prod(ext_len) / 1.2e6) ** (1 / 3), 0.3, 2.0))
-    G = _Grid(lo, hi, pitch)
+    glo, ghi = np.array(lo, float), np.array(hi, float)
+    for cid, c in byid.items():
+        # a part that stands out of an opening may reach past the exterior there
+        for o in openings:
+            if o.get("id") in (c.get("through") or []):
+                olo, ohi = (np.asarray(v, float) for v in o["shape"].bounds())
+                a = -_axis_vec(o["inward"]) if o.get("inward") else _snap(0.5 * (olo + ohi) - 0.5 * (glo + ghi))
+                far = float(max(np.ptp(np.asarray(meshes[m].bounds), axis=0).max() for m in meshes))
+                glo, ghi = np.minimum(glo, lo + far * np.minimum(a, 0)), np.maximum(ghi, hi + far * np.maximum(a, 0))
+    G = _Grid(glo, ghi, pitch)
     P = G.points()
     if on_progress:
         on_progress({"stage": "placement", "message": f"cavity grid {G.n} at {pitch:.2f} mm"})
@@ -373,9 +387,8 @@ def place(exterior, components: list, *, skin: float = 1.0, openings=None, fixed
     occ0 = np.full(len(P), np.inf)
     given_shapes = {}
     for cid in given:
-        from .shapes import MeshShape
         for m in members(cid):
-            sh = MeshShape(meshes[m])
+            sh = _body(meshes[m])
             given_shapes[m] = sh
             occ0 = np.minimum(occ0, sh.sdf(P))
     occ0 = occ0.reshape(G.n)
@@ -442,7 +455,8 @@ def place(exterior, components: list, *, skin: float = 1.0, openings=None, fixed
                                   f"{_axis_name(face)} out of opening {oid}")
                 fp = R @ _face_point(g.member_verts(m), face)
                 return {"member": m, "kind": "alignTo", "fp": fp, "axis": out, "p0": oc, "opening": oid,
-                        "recess": float(a.get("recess", 0.3))}, None
+                        "recess": float(a.get("recess", 0.3)),
+                        "fit": min(_OPENING_FIT, float(c["margin"])) if c.get("margin") is not None else _OPENING_FIT}, None
             if c.get("under") is not None:
                 u = c["under"]
                 d = _axis_vec(u.get("direction", "-z"))
@@ -466,9 +480,12 @@ def place(exterior, components: list, *, skin: float = 1.0, openings=None, fixed
                 seat = True
         return ax, seat
 
-    def candidates(g, orientations, occ_state, placed, K, per_rot=4):
+    def candidates(g, orientations, occ_state, placed, K, per_rot=4, slack=0.0):
         """Up to K (cost, R, t, info) for group g given the room left, at most
-        per_rot of them in any one orientation."""
+        per_rot of them in any one orientation. slack: mm short of its
+        clearance a cell may read and still be proposed, those least short
+        first: a part with less play than a cell is found by the exact room
+        (`_ease`), not by the grid."""
         out = []
         held, seated = held_axes(g)
         all_runs = _runs(np.minimum(room_base, occ_state) <= 0, G.h) if len(held) < 3 else None
@@ -483,15 +500,22 @@ def place(exterior, components: list, *, skin: float = 1.0, openings=None, fixed
                 # held a margin off them it never got in (a scanner's socket
                 # sat 11.75 mm behind its port, 0.3 asked). Half a cell more
                 # on the grid; the exact refine holds the fit.
-                sl = mg - _OPENING_FIT + 0.5 * G.h
+                sl = mg - lr["fit"] + 0.5 * G.h
                 room = np.minimum(np.maximum(room_base, opening_room(lr["opening"], lr["recess"] - mg + sl) + sl),
                                   occ_state)
             else:
                 room = np.minimum(room_base, occ_state)
+            if g.rim is not None:
+                if "rim" not in shared:
+                    shared["rim"] = np.minimum(g.rim.room(P, e), obst).reshape(G.n)
+                room = np.maximum(room, np.minimum(shared["rim"], occ_state))
+            if g.through:
+                room = np.maximum(room, np.minimum(np.minimum(_through_room(op_shapes, g.through, P, e), obst)
+                                                   .reshape(G.n), occ_state))
             if lr is not None and lr["kind"] == "under":
                 # the switch's actuator keeps `gap` off the skin; the rest of it the margin
                 mg = min(mg, lr["gap"])
-            blocked = room < mg
+            blocked = room < mg - slack
             # the part's own cells: a grid aligned with the cavity's
             V = g.verts @ R.T
             V = np.vstack([V + s for s in g.swollen(R)])
@@ -509,10 +533,14 @@ def place(exterior, components: list, *, skin: float = 1.0, openings=None, fixed
             ks = np.argwhere(C < 0.5)
             if len(ks) == 0:
                 continue
+            short = 0.0
+            if slack:
+                D = fftconvolve(np.clip(mg - room, 0.0, 4.0 * G.h), A[::-1, ::-1, ::-1].astype(np.float64), mode="valid")
+                short = np.maximum(D[tuple(ks.T)], 0.0)
             # pivot position for offset k: cell j=0 of A on cavity cell k
             T = (G.lo + 0.5 * G.h) + ks * G.h - (o_c + 0.5 * G.h)
             com = T + R @ g.com
-            cost = w_center * np.linalg.norm(com - cav_centre, axis=1)
+            cost = w_center * np.linalg.norm(com - cav_centre, axis=1) + short
             if all_runs is not None:
                 cost = cost + costs.grid(g, V, T, G.lo, G.h, wall_runs, all_runs, held, not seated)
                 before = placed["__moment__"]
@@ -580,6 +608,64 @@ def place(exterior, components: list, *, skin: float = 1.0, openings=None, fixed
         return np.minimum(occ, g.room_sdf(R, t, P).reshape(G.n))
 
     gb_all = {x.id: x for x in groups}
+    shared = {}
+    rim = _Rim(exterior, skin, op_shapes) if op_shapes and groups else None
+    for g in groups:
+        # a part at its own opening may use the bead round it from the start
+        if rim is not None and rim.near and any(c.get("alignTo") is not None for _, c in g.rules):
+            g.rim = rim
+
+    def closest(g, orientations, s):
+        """Why g fits nowhere: from the positions least short of room, the
+        one that comes nearest, which part of it is short there, by how
+        much, and against what."""
+        placed = {**s["centres"], "__mass__": s["mass"], "__com__": s["com"], "__moment__": s["moment"],
+                  "__half__": s["halves"]}
+        if quick is not None:
+            placed["__tf__"] = _member_tf(s["poses"], gb_all, given_shapes)
+        best = None
+        tries = [(R, t, lr) for _, _, R, t, lr in candidates(g, orientations, s["occ"], placed, 6, 2, np.inf)]
+        if not tries:
+            # lined up, it reaches off the grid: read it where its line puts it
+            tries = [(R, lr["p0"] - lr["fp"], lr) for _, R, lr in orientations if lr is not None]
+        for R, t, lr in tries:
+            t, w = _refine(g, R, t, lr, G, exterior, skin, op_shapes, fixed, given_shapes, s["poses"], gb_all, g.rules,
+                           measure=True)
+            if best is None or w > best[0]:
+                best = (w, R, t, lr)
+        if best is None:
+            return {"reason": f"{g.id} is longer than the exterior in every rotation allowed"
+                    if orientations else "no rotation allowed", "volume": round(g.volume, 1)}
+        w, R, t, lr = best
+        rows = []
+        opening = lr["opening"] if lr is not None and lr["kind"] == "alignTo" else None
+        sl = g.margin - lr["fit"] if opening is not None else 0.0
+        things = {**{f"the {k} (fixed)": sh.sdf for k, sh in fixed}, **{k: sh.sdf for k, sh in given_shapes.items()},
+                  **{k: (lambda p, gg=gb_all[k], RT=RT: gg.room_sdf(*RT, p)) for k, RT in s["poses"].items()}}
+        for m in g.members:
+            p = (_dense(g.meshes[m], 0.6) - g.pivot) @ R.T
+            p = np.vstack([p + v for v in g.swollen(R)]) + t
+            skin_room = _exact_room(p, exterior, skin, op_shapes, [], {}, [], opening,
+                                    (lr["recess"] if opening is not None else 0.3) - g.margin, sl, g.through, g.rim, g.fine)
+            i = int(np.argmin(skin_room))
+            e_ = float(exterior.sdf(p[i:i + 1])[0])
+            where = "the skin"
+            for oid, o in op_shapes.items():
+                if o["region"].sdf(p[i:i + 1])[0] <= 0 or o["throat"].sdf(p[i:i + 1])[0] <= 0:
+                    where = f"the mouth of opening {oid}" + (
+                        "" if oid == opening or oid in g.through else
+                        f" (it stands {max(e_, 0.0):.1f} mm out there; if that is meant, give {m} \"through\": [\"{oid}\"])")
+            rows.append((float(skin_room[i]), m, where, p[i]))
+            for k, f in things.items():
+                r = f(p)
+                rows.append((float(r.min()), m, k, p[int(np.argmin(r))]))
+        rows = sorted((r for r in rows if r[0] < g.margin - 1e-3), key=lambda r: r[0])[:3]
+        short = [{"part": m, "against": k, "short": round(g.margin - r, 2), "at": np.round(q, 1).tolist()}
+                 for r, m, k, q in rows]
+        return {"reason": f"{g.id} does not fit: where it comes closest, " + "; ".join(
+                    f"{x['part']} is {x['short']:.2f} mm short of its {g.margin:g} mm clearance to {x['against']} at {x['at']}"
+                    for x in short), "short": short, "closest": np.round(t - R @ g.pivot, 3).tolist(),
+                "volume": round(g.volume, 1)}
     denied = []
     states = [{"cost": 0.0, "occ": occ0, "poses": {}, "centres": {}, "halves": {}, "mass": 0.0, "com": np.zeros(3),
                "moment": costs.given}]
@@ -601,7 +687,41 @@ def place(exterior, components: list, *, skin: float = 1.0, openings=None, fixed
         # exact distances, or for its way in), eight times as many: a strong
         # cost term (heat) ranks the tight corners first, and those are the
         # ones that fail the exact check
-        for widen in (1, 8, 64):
+        # and last, positions the grid reads as up to a cell too tight (the
+        # nearest cell to where a part fits is at most half a cell's
+        # diagonal off it, and counts points 0.15 of a cell outside it)
+        unwired = 0
+        for widen, slack, rimmed in ((1, 0.0, 0), (8, 0.0, 0), (64, 0.0, 0), (4, 1.02 * G.h, 0), (4, 1.02 * G.h, 1),
+                                     (4, 1.02 * G.h, 2), (4, 1.02 * G.h, 3)):
+            if slack and g.id in denied:
+                break               # it fits; what it lacks is a way in
+            if slack:
+                g.fine = g.margin + 0.02
+            if slack and not shared.get("fine"):
+                # a fit this tight is under the error of a mesh's distance
+                # grid (half a cell): read it off the faces from here on
+                shared["fine"] = True
+                for sh in [*given_shapes.values(), *(x for y in groups for x in y.shapes())]:
+                    _faces_exact(sh)
+                _faces_exact(exterior, float(skin) + 1.0)
+            if rimmed > 1:
+                # the room to swell was assumed, not given: rather less of it,
+                # said in the report, than no place for the cell at all
+                if g.swell is None or byid[g.id].get("growth") is not None:
+                    break
+                k, sw, held = g.swell
+                short = max((x["short"] for x in closest(g, orientations, states[0]).get("short") or []), default=sw)
+                left = round(sw - 2.0 * short - 0.02, 3) if rimmed == 2 else 0.0
+                if rimmed == 2 and left <= 0:
+                    continue
+                g.swellAsked = max(sw, g.swellAsked or 0.0)
+                g.swell = (k, left, held) if left > 0 else None
+            if rimmed == 1:
+                # and then into the bead the skin has round each opening,
+                # which the enclosure takes away where a part needs it
+                if rim is None or g.rim is not None or not rim.near:
+                    continue
+                g.rim = rim
             nxt = []
             for s in states:
                 placed = dict(s["centres"])
@@ -611,16 +731,16 @@ def place(exterior, components: list, *, skin: float = 1.0, openings=None, fixed
                 placed["__half__"] = s["halves"]
                 if quick is not None:
                     placed["__tf__"] = _member_tf(s["poses"], gb_all, given_shapes)
-                cands = candidates(g, orientations, s["occ"], placed, max(3 * beam, 6) * widen, 4 * widen)
+                cands = candidates(g, orientations, s["occ"], placed, max(3 * beam, 6) * widen, 4 * widen, slack)
                 if not cands:
                     continue
                 for cost, ri, R, t, lr in cands:
                     nxt.append((s, cost, R, t, lr))
             if not nxt:
-                break
+                new_states = []
+                continue
             nxt.sort(key=lambda x: x[0]["cost"] + x[1])
             new_states = []
-            unwired = 0
             gbid = {x.id: x for x in groups}
 
             def admit(s, cost, R, t, occ=None, poses=None):
@@ -687,17 +807,13 @@ def place(exterior, components: list, *, skin: float = 1.0, openings=None, fixed
             new_states = new_states[:beam]
             if new_states:
                 break
-        if not nxt:
-            blocked[g.id] = _closest(g, np.minimum(room_base, states[0]["occ"]), G, P)
-            continue
         if not new_states and unwired and g.id not in denied:
             blocked[g.id] = {"reason": "fits, but its cables cannot be laid from any position tried (too short, "
                                        "or bent past their radius)", "volume": round(g.volume, 1)}
             continue
         if not new_states:
-            why = "no position it fits that it can also be assembled into" if g.id in denied else \
-                "fits on the grid only, not on exact distances"
-            blocked[g.id] = {"reason": why, "volume": round(g.volume, 1)}
+            blocked[g.id] = {"reason": "no position it fits that it can also be assembled into",
+                             "volume": round(g.volume, 1)} if g.id in denied else closest(g, orientations, states[0])
             continue
         states = new_states
 
@@ -746,11 +862,11 @@ def _settle(s, gb, free, costs, heat, byid, meshes, exterior, skin, op_shapes, f
             others = [(lambda p, gg=gb[j], RR=RT[0], tt=RT[1]: gg.room_sdf(RR, tt, p)) for j, RT in poses.items()
                       if j != k]
 
-            def room(p, others=others):
-                return _exact_room(p, exterior, skin, op_shapes, fixed, given_shapes, others)
+            def room(p, others=others, g=g):
+                return _exact_room(p, exterior, skin, op_shapes, fixed, given_shapes, others, through=g.through, rim=g.rim)
 
-            def wall(p):
-                return _exact_room(p, exterior, skin, op_shapes, fixed, {}, [])
+            def wall(p, g=g):
+                return _exact_room(p, exterior, skin, op_shapes, fixed, {}, [], through=g.through, rim=g.rim)
             full = np.vstack([_dense(g.meshes[m], 0.6) - g.pivot for m in g.members]) @ R.T
             full = np.vstack([full + sh for sh in g.swollen(R)])
 
@@ -852,7 +968,6 @@ def _report(lay, gb, byid, op_shapes, exterior, skin, needs, costs, room_base, c
             occ0, why) -> None:
     """Why each part sits where it does, and what of the exterior is spare."""
     from .interiorlayout import explain, spare
-    from .shapes import MeshShape
     settled, ports = {}, set()
     lay_c = lay["components"]
     for gid in poses:
@@ -877,20 +992,28 @@ def _report(lay, gb, byid, op_shapes, exterior, skin, needs, costs, room_base, c
                 if c.get("against") is not None:
                     by["xyz"[int(np.argmax(np.abs(_axis_vec(c["against"]))))]] = f"pushed to {c['against']}, as asked"
         settled[gid] = by
-    room_of = {m: MeshShape(v).sdf for m, v in lay["meshes"].items()}
+    room_of = {m: _body(v).sdf for m, v in lay["meshes"].items()}
     ops = list(op_shapes.values())
+    through = sorted({o for k in poses for o in gb[k].through})
+    rims = [gb[k].rim for k in poses if gb[k].rim is not None][:1]      # one exterior, one rim
 
     def wall(p):
         e = exterior.sdf(p)
         r = -(e + skin)
         for o in ops:
             r = np.maximum(r, -o["region"].sdf(p))
+        if through:
+            r = np.maximum(r, _through_room(op_shapes, through, p, e))
+        for rim in rims:
+            r = np.maximum(r, rim.room(p, e))
         return r
     span = float(np.max(np.ptp(np.asarray(exterior.bounds()), axis=0)))
     explain(lay, byid, {"skin": wall, **room_of}, needs, settled, span)
     occ = occ0
     for k, (R, t) in poses.items():
         occ = stamp(occ, gb[k], R, t)
+        if gb[k].swellAsked:
+            lay["components"][k]["growthAsked"] = round(gb[k].swellAsked, 3)
         if gb[k].swell is not None:
             lay["components"][k]["growth"] = round(gb[k].swell[1], 3)
             lay["components"][k]["growthShifts"] = [np.round(v, 3).tolist() for v in gb[k].swollen(R) if np.any(v)]
@@ -988,11 +1111,6 @@ def _snap(v):
     return d
 
 
-def _closest(g, room, G, P):
-    return {"reason": "no orientation fits anywhere in the room left", "volume": round(g.volume, 1),
-            "largestRoom": round(float(room.max()), 2)}
-
-
 def _pbounds(g, R, t):
     V = g.verts @ R.T + t
     return V.min(axis=0), V.max(axis=0)
@@ -1012,6 +1130,8 @@ def _mouth(o: dict, exterior, centre) -> None:
     # study's skin.openings do (swept `depth` inward)
     depth = float(o.get("depth") or 0.0) + float(o.get("reach") or 0.0)
     o["region"] = sweep(sh, -a, depth) if depth > 0 else sh
+    # ... and on out of it, for a part that stands out there (`through`)
+    o["throat"] = sweep(sh, a, float(np.linalg.norm(ohi - olo) + np.ptp(np.asarray(exterior.bounds()), axis=0).max()))
     o["plane"] = None
     m = getattr(exterior, "mesh", None)
     if m is None:
@@ -1036,17 +1156,165 @@ def _opening_room(o: dict, pts, e, recess: float):
     return np.minimum(r, -(e + float(recess)))
 
 
-def _exact_room(pts, exterior, skin, op_shapes, fixed, given_shapes, others, opening=None, recess=0.3, slack=0.0):
+def _body(mesh):
+    """A part's mesh as a shape whose distance holds just outside its grid
+    too. Past the four cells round its box a MeshShape answers with the
+    distance to the box, at least those four cells: 0.07 mm at the corner
+    of a 3 mm magnet that is 0.26 mm away. The grid's own value at its edge,
+    less the way from there, bounds it closer."""
+    from .shapes import MeshShape
+
+    class _Body(MeshShape):
+        def sdf(self, p):
+            p = np.asarray(p, float).reshape(-1, 3)
+            d = np.asarray(MeshShape.sdf(self, p))
+            dist, origin, pitch = self._grid
+            lo, hi = origin + 0.5 * pitch, origin + (np.asarray(dist.shape) - 0.5) * pitch
+            q = np.clip(p, lo + 1e-6, hi - 1e-6)
+            w = np.linalg.norm(p - q, axis=1)
+            i = np.flatnonzero((w > 0) & (w < 1.0))
+            if len(i):
+                d = d.copy()
+                d[i] = np.maximum(d[i], np.asarray(MeshShape.sdf(self, q[i])) - w[i] - 1e-6)
+            return d
+    return _Body(mesh)
+
+
+def _faces_exact(sh, width: float | None = None) -> None:
+    """A mesh's distances exact within three of its grid's cells (or `width` mm), where
+    libigl is installed to do it in a second or two; else as they are. Read
+    between the grid's nodes a point in a corner still comes out up to a
+    third of a cell too near, never too far (`_exact_room`, `exact`)."""
+    try:
+        import igl  # noqa: F401
+    except ImportError:
+        return
+    if getattr(sh, "mesh", None) is not None:
+        sh.exact_band(width or 3.0 * float(np.max(sh.mesh.extents)) / sh._GRID_CELLS)
+
+
+class _Rim:
+    """The bead inside the skin round each opening, as room.
+
+    The skin follows every face of the exterior, an opening's cut walls
+    included, so it stands a skin thickness proud of the cavity wall all
+    round the hole. No maker's case has it (a room sensor's board sits
+    0.2 mm inside where it would be), and it is not the wall: the wall is
+    what lies within a skin thickness of the exterior's outer faces. `room`
+    measures from those alone, near openings no deeper than the skin; a
+    longer passage keeps the lining it needs as its wall."""
+
+    def __init__(self, exterior, skin, op_shapes):
+        from .shapes import MeshShape
+        self.skin, self.near, self.mesh = float(skin), [], None
+        m = getattr(exterior, "mesh", None)
+        if m is None or not isinstance(exterior, MeshShape):
+            return
+        F = np.asarray(m.faces)
+        drop = np.zeros(len(F), bool)
+        cut = {}
+        for o, v in op_shapes.items():
+            cut[o] = (v["shape"].sdf(np.asarray(m.vertices)) < 0.05)[F].all(axis=1)
+            drop |= cut[o]
+        if not drop.any() or drop.all():
+            return
+        self.mesh = (np.asarray(m.vertices, float), F[~drop].astype(np.int64))
+        for o, f in cut.items():
+            if f.any() and self.outer(m.vertices[np.unique(F[f])]).max() <= self.skin + 0.5:
+                self.near.append(op_shapes[o]["region"])
+
+    def outer(self, p):
+        """mm to the exterior's outer faces."""
+        try:
+            import igl
+            return np.sqrt(np.maximum(igl.point_mesh_squared_distance(np.asarray(p, float), *self.mesh)[0], 0.0))
+        except ImportError:
+            import trimesh
+            return trimesh.proximity.closest_point(trimesh.Trimesh(*self.mesh, process=False), p)[1]
+
+    def room(self, pts, e):
+        out = np.full(len(pts), -np.inf)
+        for g in self.near:
+            i = np.flatnonzero((np.asarray(e) < 0) & (np.asarray(e) > -2.0 * self.skin - 1.0) & (out == -np.inf))
+            i = i[g.sdf(pts[i]) < self.skin + 1.0]
+            if len(i):
+                out[i] = self.outer(pts[i]) - self.skin
+        return out
+
+
+def _through_room(op_shapes: dict, through, pts, e):
+    """Room for a part that looks or stands out of the openings `through`:
+    in them, on out along them, and outside the exterior past their mouths
+    (not in another opening's pocket, which is outside it too)."""
+    e = np.asarray(e, float)
+    r = np.full(len(pts), -np.inf)
+    for o in through:
+        v = op_shapes[o]
+        r = np.maximum(r, e if v.get("plane") is None else np.minimum(e, pts @ v["axis"] - v["plane"]))
+        r = np.maximum(r, np.maximum(-op_shapes[o]["region"].sdf(pts), -op_shapes[o]["throat"].sdf(pts)))
+    return r
+
+
+def _ease(room, pts, t, need: float, B, reach: float):
+    """The pose near `t` with the most room, stopping at `need`: (t, its
+    room). A grid can only propose where a part goes when the part has less
+    play than a cell. `room(points)` is exact; B's rows are the directions the part
+    may slide. Each step is the small move that raises the least room most,
+    from the gradients at the nearest points (a linear programme), kept
+    only when the exact room of every point says so."""
+    from scipy.optimize import linprog
+    t0 = t = np.asarray(t, float)
+    r = room(pts + t)
+    w, trust, k = float(r.min()), 0.5 * reach, len(B)
+    for _ in range(40):
+        if w >= need or trust < 0.004:
+            break
+        i = np.flatnonzero(r < min(w, need) + 2.0 * trust)
+        if len(i) > 500:
+            i = i[np.argpartition(r[i], 500)[:500]]
+        q = pts[i] + t
+        J = np.column_stack([(room(q + 0.01 * b) - room(q - 0.01 * b)) / 0.02 for b in B])
+        off = (t - t0) @ B.T
+        lp = linprog(np.r_[np.zeros(k), -1.0], A_ub=np.column_stack([-J, np.ones(len(i))]), b_ub=r[i],
+                     bounds=[(max(-trust, -reach - o), min(trust, reach - o)) for o in off] + [(None, need + 0.02)])
+        if lp.status != 0:
+            break
+        t1 = t + lp.x[:k] @ B
+        r1 = room(pts + t1)
+        if float(r1.min()) > w + 1e-4:
+            gain = float(r1.min()) - w
+            t, r, w = t1, r1, float(r1.min())
+            trust *= 1.5 if gain > 0.5 * trust else 1.0
+        else:
+            trust *= 0.4
+    return t, w
+
+
+def _exact_room(pts, exterior, skin, op_shapes, fixed, given_shapes, others, opening=None, recess=0.3, slack=0.0,
+                through=(), rim=None, exact=None):
     """Exact room (mm) at points: off the cavity wall, fixed geometry, given
     parts and other placed parts; an opening adds room inside it (`opening`,
     the part's own, `slack` mm more: what it may come closer to its walls
-    than to anything else)."""
+    than to anything else; `through`, those it may stand out of; rim: a _Rim, the bead round
+    each opening counted as room; exact: mm of room under which the skin's
+    distance is read off the exterior's faces, not its grid, which in a
+    corner between nodes comes out up to a third of a cell too near)."""
     e = exterior.sdf(pts)
+    if exact is not None and getattr(exterior, "mesh", None) is not None:
+        cell = float(np.max(exterior.mesh.extents)) / exterior._GRID_CELLS
+        i = np.flatnonzero((-(e + skin) < exact) & (-(e + skin) > exact - cell))
+        if len(i):
+            e = np.array(e, float)
+            e[i] = exterior.exact_sdf(np.asarray(pts, float)[i], grid_sign=e[i])
     r = -(e + skin)
     for o in op_shapes.values():
         r = np.maximum(r, _opening_room(o, pts, e, 0.3))
     if opening is not None:
         r = np.maximum(r, _opening_room(op_shapes[opening], pts, e, recess + slack) + slack)
+    if through:
+        r = np.maximum(r, _through_room(op_shapes, through, pts, e))
+    if rim is not None:
+        r = np.maximum(r, rim.room(pts, e))
     for _, sh in fixed:
         r = np.minimum(r, sh.sdf(pts))
     for sh in given_shapes.values():
@@ -1056,26 +1324,32 @@ def _exact_room(pts, exterior, skin, op_shapes, fixed, given_shapes, others, ope
     return r
 
 
-def _refine(g, R, t, lr, G, exterior, skin, op_shapes, fixed, given_shapes, poses, groups_by_id, rules_g):
+def _group_points(g, R):
+    """Dense points of the group turned by R, its cell's room to swell included."""
+    v = np.vstack([_dense(g.meshes[m], 0.6) for m in g.members]) - g.pivot
+    return np.vstack([v @ R.T + s for s in g.swollen(R)])
+
+
+def _refine(g, R, t, lr, G, exterior, skin, op_shapes, fixed, given_shapes, poses, groups_by_id, rules_g, measure=False):
     """Snap a line rule's face onto its line, then push along the rule's
     direction as far as the exact room allows (up to a grid cell)."""
-    pts0 = None
-    for m in g.members:
-        v = _dense(g.meshes[m], 0.6) - g.pivot
-        if g.swell is not None:
-            v = np.vstack([v + s @ R for s in g.swollen(R)])
-        pts0 = v if pts0 is None else np.vstack([pts0, v])
+    pts0 = _group_points(g, R)
     others = [(lambda p, gg=groups_by_id[k], RR=RT[0], tt=RT[1]: gg.room_sdf(RR, tt, p)) for k, RT in poses.items()]
     opening = lr["opening"] if lr is not None and lr["kind"] == "alignTo" else None
     recess = lr["recess"] if lr is not None and lr["kind"] == "alignTo" else 0.3
     mg = g.margin
 
-    sl = mg - _OPENING_FIT if opening is not None else 0.0
+    sl = mg - lr["fit"] if opening is not None else 0.0
+
+    def room(p):
+        return _exact_room(p, exterior, skin, op_shapes, fixed, given_shapes, others, opening, recess - mg, sl, g.through, g.rim,
+                           g.fine)
+
+    few = pts0[::max(len(pts0) // 1500, 1)]
 
     def ok(tt):
-        r = _exact_room(pts0 @ R.T + tt, exterior, skin, op_shapes, fixed, given_shapes, others, opening,
-                        recess - mg, sl)
-        return float(r.min()) >= mg - 1e-6
+        # most poses asked about are out, and a few points already say so
+        return float(room(few + tt).min()) >= mg - 1e-6 and float(room(pts0 + tt).min()) >= mg - 1e-6
 
     t = np.asarray(t, float)
     if lr is not None:
@@ -1088,6 +1362,8 @@ def _refine(g, R, t, lr, G, exterior, skin, op_shapes, fixed, given_shapes, pose
             if ok(t - lat - back * lr["axis"]):
                 t = t - lat - back * lr["axis"]
                 break
+        else:
+            t = t - lat
     pushes = []
     if lr is not None:
         pushes.append(lr["axis"])
@@ -1096,18 +1372,21 @@ def _refine(g, R, t, lr, G, exterior, skin, op_shapes, fixed, given_shapes, pose
         if c.get("against") is not None and lr is None:
             pushes.append(_axis_vec(c["against"]))
     if not ok(t):
-        # the grid is half a cell out at most: look round it on exact distances
-        best = None
-        js = np.array([-0.5, -0.25, 0.0, 0.25, 0.5]) * G.h
-        for dx in js:
-            for dy in js:
-                for dz in js:
-                    dd = np.array([dx, dy, dz])
-                    if (best is None or np.linalg.norm(dd) < np.linalg.norm(best)) and ok(t + dd):
-                        best = dd
-        if best is None:
+        # the grid is about a cell out: the exact room says which way, for a
+        # part a rule lines up along its line, and off it (reported, and
+        # warned of) only when that finds nothing
+        w = -np.inf
+        if lr is not None:
+            t, w = _ease(room, pts0, t, mg, np.atleast_2d(lr["axis"]), 2.0 * G.h)
+        if w < mg - 1e-3 and not (measure and lr is not None):
+            t, w = _ease(room, pts0, t, mg, np.eye(3), 2.0 * G.h if lr is None else 0.75 * G.h)
+        if measure:
+            return t, w
+        if w < mg - 1e-3:
             return t, False
-        t = t + best
+        mg = min(mg, w)
+    if measure:
+        return t, mg
     for i, d in enumerate(pushes):
         # into its opening as far as the exact room allows: the recess
         # stops it (the grid may have left it short of the opening's mouth)
@@ -1120,6 +1399,21 @@ def _refine(g, R, t, lr, G, exterior, skin, op_shapes, fixed, given_shapes, pose
             else:
                 step *= 0.5
     return t, True
+
+
+def _least(sh, pts, d, most: float = 2.0) -> float:
+    """The least of distances d (sh.sdf at pts), read off the mesh's own
+    faces at the points a cell of its grid could have misjudged: between
+    nodes the grid reads up to a third of a cell too near at an edge, enough
+    to report a gap under the clearance the part really has. Gaps over
+    `most` mm stay as the grid reads them."""
+    low = float(d.min())
+    if low > most or getattr(sh, "mesh", None) is None:
+        return low
+    i = np.flatnonzero(d < low + float(np.max(sh.mesh.extents)) / sh._GRID_CELLS)
+    if len(i) > 2000:
+        i = i[np.argpartition(d[i], 2000)[:2000]]
+    return float(sh.exact_sdf(pts[i], grid_sign=d[i]).min())
 
 
 def _layout(s, gb, byid, meshes, given, exterior, skin, op_shapes, fixed, given_shapes, members):
@@ -1138,13 +1432,12 @@ def _layout(s, gb, byid, meshes, given, exterior, skin, op_shapes, fixed, given_
             out[m] = {"group": gid, "rotation": np.eye(3).tolist(), "translation": [0.0, 0.0, 0.0],
                       "matrix": np.eye(4).tolist(), "auto": False}
     # measured room per component: to the cavity wall and to every other part
-    from .shapes import MeshShape
     placed = {}
     for m, rec in out.items():
         mm = meshes[m].copy()
         mm.apply_transform(np.asarray(rec["matrix"]))
         placed[m] = mm
-    shapes = {m: MeshShape(mm) for m, mm in placed.items()}
+    shapes = {m: _body(mm) for m, mm in placed.items()}
     for m, rec in out.items():
         pts = _dense(placed[m], 0.5)
         wall = -(exterior.sdf(pts) + skin)
@@ -1152,14 +1445,34 @@ def _layout(s, gb, byid, meshes, given, exterior, skin, op_shapes, fixed, given_
         inside_op = np.zeros(len(pts), bool)
         for o in op_shapes.values():
             inside_op |= o.get("region", o["shape"]).sdf(pts) <= 0
+        if gb.get(rec["group"]) is not None and gb[rec["group"]].through:
+            inside_op |= _through_room(op_shapes, gb[rec["group"]].through, pts, exterior.sdf(pts)) >= 0
+        g_ = rec["group"]
+        rim = gb[g_].rim if gb.get(g_) is not None else None
+        if rim is not None:
+            w_ = rim.room(pts, exterior.sdf(pts))
+            # where the bead stands nearer than the part's clearance: what
+            # the enclosure takes off it, and the box that happens in
+            i = np.flatnonzero(~inside_op & (wall < gb[g_].margin) & (w_ > wall + 0.02))
+            if len(i):
+                rec["intoRim"] = {"mm": round(float(gb[g_].margin - wall[i].min()), 3), "clearance": gb[g_].margin,
+                                  "box": [np.round(pts[i].min(axis=0), 3).tolist(), np.round(pts[i].max(axis=0), 3).tolist()]}
+            wall = np.maximum(wall, w_)
         wall_room = float(wall[~inside_op].min()) if (~inside_op).any() else float("inf")
+        if wall_room < 2.0 and getattr(exterior, "mesh", None) is not None:
+            # as _least, for the skin, less what the bead gives
+            i = np.flatnonzero(~inside_op & (wall < wall_room + float(np.max(exterior.mesh.extents))
+                                             / exterior._GRID_CELLS))
+            i = i if len(i) <= 2000 else i[np.argpartition(wall[i], 2000)[:2000]]
+            w_ = -(exterior.exact_sdf(pts[i]) + skin)
+            wall_room = float((w_ if rim is None else np.maximum(w_, rim.room(pts[i], -(w_ + skin)))).min())
         outside = float(exterior.sdf(pts).max())
         nb = {}
         g = rec["group"]
         for n, sh in shapes.items():
             if n == m or out[n]["group"] == g:
                 continue
-            nb[n] = float(sh.sdf(pts).min())
+            nb[n] = _least(sh, pts, sh.sdf(pts))
         fx = {fid: float(sh.sdf(pts).min()) for fid, sh in fixed}
         lo, hi = placed[m].bounds
         rec.update({"bounds": [np.round(lo, 3).tolist(), np.round(hi, 3).tolist()],

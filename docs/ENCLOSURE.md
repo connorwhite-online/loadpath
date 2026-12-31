@@ -58,7 +58,8 @@ zero is a fit. Among the fits the rules choose:
 | rule | what it does |
 |---|---|
 | `against: "-z"` | pushed to that side of the cavity: a battery on the floor |
-| `alignTo: {opening, face, recess}` | that face of the part out through the opening, on its axis, `recess` mm short of the exterior: a connector in its port, centred by its mating face (what stands within 0.3 mm of its front, not its bounding box) on the port the exterior draws there |
+| `alignTo: {opening, face, recess}` | that face of the part out through the opening, on its axis, `recess` mm short of the exterior: a connector in its port, centred by its mating face (what stands within 0.3 mm of its front, not its bounding box) on the port the exterior draws there; a negative `recess` stands it that far out |
+| `through: [openings]` | other openings the same part stands out of or looks through: a board with its USB-C in one wall and a lens in the roof |
 | `under: {at, direction, gap}` | that face on the line through `at`, `gap` under the skin: a switch under the spot a finger presses |
 | `near: [ids]` | close to other parts |
 | `ports` and `wires` | the cables between parts, laid as elastic rods for each candidate position: one whose cable is too short or bent past its radius is not a position ([WIRES.md](WIRES.md)) |
@@ -67,6 +68,15 @@ zero is a fit. Among the fits the rules choose:
 | `placement.centerOfMass` | the layout's centre of mass toward a point, or low along an axis |
 | `kind: "pouch-cell"`, `growth` | room for the cell to swell, on the side away from where it is held, kept clear of other parts and of plastic: its maker's figure, or 10% of its thickness ("they can grow up to 10% thicker", [Jauch, Guide to the Design of Lithium Polymer Batteries](https://www.jauch.com/downloadfile/5c8fa8421814625c73ecb3a6beacac920/white_paper_guide_to_the_design_of_lipo_batteries_02-2019_en.pdf), checked 2026-12-31) |
 | `margin`, `tolerance` | the room kept round a part: `margin` if given, else the root sum square of the process's accuracy and the part's own (0.36 mm for a routed board in PA12 by SLS), the floor [INTERIOR.md](INTERIOR.md) grades by |
+
+**When a part has less play than a grid cell**, the grid only proposes and
+exact distances decide: the part is slid, a small step at a time, to where
+its least gap is largest. If that is still short, room is given up in this
+order, and each step is reported: the bead the skin leaves round an opening
+is cut back where the part needs it (`intoRim`), then a cell's assumed
+swelling is reduced (`growthAsked`, with a warning). Clearance is never
+given up. A part that still does not fit is refused by name, with what it
+meets and the missing distance (`blocked[id].short`).
 
 An opening or a press point outranks the rest: a part lined up with one
 stays on its line, and `against` no longer slides it off.

@@ -264,6 +264,39 @@ def _r(v, n=4):
     return np.round(np.asarray(v, float), n).tolist()
 
 
+def _rim_relief(lay, byid, cad) -> list:
+    """skin.openings that take the skin's bead round an opening off where a
+    part needs that room (placement._Rim): the part there, grown by its
+    clearance, or by no more than its fit if it is the part that reaches
+    into the opening. The wall itself is a clearance away from it or more,
+    so the exterior and the wall behind it keep their shape."""
+    import manifold3d as m3d
+
+    from .placement import _OPENING_FIT
+    from .shapes import MeshShape, grow, manifold_from_trimesh, trimesh_from_manifold
+    out = []
+    for cid, rec in lay["components"].items():
+        r = rec.get("intoRim")
+        if not r:
+            continue
+        c = float(r["clearance"])
+        if byid[cid].get("alignTo"):
+            c = min(c, _OPENING_FIT)
+        lo, hi = (np.asarray(v, float) + s * (c + 1.0) for v, s in zip(r["box"], (-1.0, 1.0)))
+        m = manifold_from_trimesh(lay["meshes"][cid]) ^ m3d.Manifold.cube(tuple(hi - lo)).translate(tuple(lo))
+        if m.volume() <= 1e-6:
+            continue
+        if c > 0:
+            m = grow(MeshShape(trimesh_from_manifold(m)), c)
+            m._CELLS = 100
+            # without the slivers a level set leaves, which an STL's single
+            # precision would weld into holes
+            m = m.to_manifold().simplify(0.2 * c)
+        p = _write_mesh(trimesh_from_manifold(m), os.path.join(cad, f"{cid}-relief.stl"))
+        out.append({"shape": {"type": "mesh", "path": os.path.abspath(p)}})
+    return out
+
+
 def _write_mesh(mesh, path):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     mesh.export(path)
@@ -640,15 +673,24 @@ def enclosure(brief: dict, base_dir: str | None, out_dir: str, on_progress=None)
     # block no path; the first layout every component can go into wins
     tried = []
     chosen = None
+    sk0 = sk
     a_order = [o for o in order if not byid[o].get("external")]
     for li, lay in enumerate(pr["layouts"][:2]):
         comp_shapes = {cid: _GridShape(MeshShape(m)) for cid, m in lay["meshes"].items()}
+        relief = _rim_relief(lay, byid, os.path.join(cad, f"layout{li}"))
+        if relief:
+            sk = {**sk0, "openings": list(sk0.get("openings") or []) + relief}
+            _, skin_shape = _skin(sk, [exterior])
+            skin_grid = _GridShape(skin_shape)
+        elif sk is not sk0:
+            sk, (_, skin_shape) = sk0, _skin(sk0, [exterior])
+            skin_grid = _GridShape(skin_shape)
         if split:
             paths = {o: {"insertFrom": None, "how": "split: set by shells.apply_split"} for o in a_order
                      if not byid[o].get("installedOn")}
             mounts, mwarn = _mounts(comps, byid, root, lay, {}, comp_shapes, exterior, ext_spec, min_member, t_skin,
                                     cad=os.path.join(cad, f"layout{li}"))
-            chosen = (lay, mounts, paths, [], mwarn)
+            chosen = (lay, mounts, paths, [], mwarn, sk, skin_shape)
             break
         paths = _paths(a_order, byid, root, comp_shapes, lay, [("skin", skin_grid)] + fixed_grids, [], (lo, hi),
                        tol, on_progress, tilt_of)
@@ -663,10 +705,10 @@ def enclosure(brief: dict, base_dir: str | None, out_dir: str, on_progress=None)
         blocked = [k for k, v in paths.items() if v.get("insertFrom") is None]
         tried.append({"layout": li, "cost": lay["cost"], "blocked": blocked})
         if chosen is None or len(blocked) < len(chosen[3]):
-            chosen = (lay, mounts, paths, blocked, mwarn)
+            chosen = (lay, mounts, paths, blocked, mwarn, sk, skin_shape)
         if not blocked:
             break
-    lay, mounts, paths, blocked, mwarn = chosen
+    lay, mounts, paths, blocked, mwarn, sk, skin_shape = chosen
     warnings = list(mwarn)
     for k in blocked:
         warnings.append(f"{k}: no clear way in, in up to four straight legs"
@@ -1035,6 +1077,10 @@ def enclosure(brief: dict, base_dir: str | None, out_dir: str, on_progress=None)
             if abs(d_) > OPENING_OFF:
                 warnings.append(f"{k}: sits {abs(d_):.2f} mm off the middle of opening {port['opening']} in {a_}: "
                                 "something in the way holds it off")
+        if v.get("growthAsked", 0.0) > v.get("growth", 0.0) + 1e-3:
+            warnings.append(f"{k}: {v.get('growth', 0.0):.2f} mm left for the cell to swell, {v['growthAsked']:.2f} "
+                            "wanted: the exterior has no more. Ask the cell's maker how far it grows, or give it "
+                            "a thinner cell")
         tight = {a_: g_ for a_, g_ in (port.get("gapEachSide") or {}).items() if g_ < 0}
         if tight:
             warnings.append(f"{k}: wider than its opening {port['opening']} by "

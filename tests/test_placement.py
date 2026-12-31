@@ -114,3 +114,46 @@ def test_a_beam_keeps_different_layouts():
                         pitch=1.0)
     a, b = (np.asarray(x["components"]["slab"]["matrix"]) for x in r["layouts"][:2])
     assert np.abs(a - b).max() > 0.4
+
+
+def test_a_part_with_less_play_than_a_cell_still_goes_in():
+    """0.15 mm of play all round, 0.1 asked, on 0.7 mm cells: the grid cannot
+    see it, the exact distances can."""
+    lay = _place(_box((40, 30, 20)), [{"id": "slab", "size": [37.7, 27.7, 17.7], "mass": 0.03, "rotate": "none"}],
+                 margin=0.1, pitch=0.7)
+    lo, hi = (np.asarray(v) for v in lay["components"]["slab"]["bounds"])
+    assert np.all(lo >= [-18.9, -13.9, -8.9]) and np.all(hi <= [18.9, 13.9, 8.9])
+
+
+def test_a_refusal_names_the_part_what_it_meets_and_by_how_much():
+    post = {"id": "post", "shape": {"type": "box", "min": [8, -14, -9], "max": [19, 14, 9]}, "place": "given"}
+    slab = {"id": "slab", "size": [26.6, 20, 10], "mass": 0.03, "rotate": "none"}
+    r = placement.place(_solid(_box((40, 30, 20))), [post, slab], skin=1.0, margin=0.3, pitch=0.7)
+    short = r["blocked"]["slab"]["short"]             # 27 mm between the wall and the post, 27.2 needed
+    assert {x["against"] for x in short} == {"post", "the skin"} and all(x["part"] == "slab" for x in short)
+    assert sum(x["short"] for x in short) == pytest.approx(0.2, abs=0.06)
+    assert "short of its 0.3 mm clearance to post" in r["blocked"]["slab"]["reason"]
+
+
+def test_a_board_looks_out_of_a_second_opening():
+    """A USB-C in one wall and a lens 5 mm out through the roof.
+    The connector leads the board by 3.5 mm: the port's pocket is 2 deep, and the
+    skin behind it (1) and the clearance (0.3) keep the board that far back."""
+    port, eye = _box((3, 10, 5), (-19.5, 0, 0)), _box((8, 8, 3), (5, 0, 9.5))
+    ext = _solid(_box((40, 30, 20)) - port - eye)
+    comps = [{"id": "board", "size": [30, 20, 2], "mass": 0.01, "rotate": "none"},
+             {"id": "usbc", "size": [8, 9, 3], "center": [-14.5, 0, 0], "installedOn": "board",
+              "alignTo": {"opening": "port", "face": "-x", "recess": 0.3}},
+             {"id": "lens", "size": [7, 7, 14], "center": [6.2, 0, 8], "installedOn": "board"}]
+    ops = [{"id": "port", "shape": _solid(port), "inward": "+x", "depth": 1.2},
+           {"id": "eye", "shape": _solid(eye), "inward": "-z", "depth": 1.2}]
+    r = placement.place(ext, comps, skin=1.0, margin=0.3, pitch=0.5, openings=[dict(o) for o in ops])
+    assert '"through": ["eye"]' in r["blocked"]["board"]["reason"]
+    comps[2]["through"] = ["eye"]
+    r = placement.place(ext, comps, skin=1.0, margin=0.3, pitch=0.5, openings=ops)
+    assert not r["blocked"], r["blocked"]
+    lay = r["best"]
+    c = lay["components"]
+    assert c["lens"]["bounds"][1][2] == pytest.approx(15.0, abs=0.1) and c["lens"]["beyondExterior"] > 4.5
+    assert max(abs(v) for v in c["usbc"]["port"]["offset"].values()) < 0.02
+    assert c["usbc"]["recess"] == pytest.approx(0.3, abs=0.1)

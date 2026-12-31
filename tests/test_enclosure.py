@@ -316,7 +316,12 @@ def test_enclosure_study():
     spin = [ld for ld in drop if "force" in ld and "region" in ld and "shape" not in ld]
     assert spin and all("at" in ld for ld in spin), drop
     assert st["thermal"]["heat"] == [{"region": "board", "watts": 0.2}]
-    assert st["skin"]["thickness"] == 1.0 and len(st["skin"]["openings"]) == 2
+    # the exterior's two openings, and what the board takes off the bead inside
+    # the port so its connector gets as far out as asked: that much, no more
+    ops = [os.path.basename(o["shape"]["path"]) for o in st["skin"]["openings"]]
+    assert st["skin"]["thickness"] == 1.0 and ops[2:] == ["board-relief.stl"], ops
+    where = rep["placement"]["components"]
+    assert 0 < where["board"]["intoRim"]["mm"] < 0.5 and abs(where["conn"]["recess"] - 0.3) < 0.02, where
     assert os.path.exists(os.path.join(out, "cad", "battery.stl"))
     # no way in notches the skin: the keep-outs are cut from everything
     notch = paths_into_skin(st, out)

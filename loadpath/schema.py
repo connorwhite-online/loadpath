@@ -3634,7 +3634,8 @@ _KICAD = {"anyOf": [{"type": "string", "description": "the .kicad_pcb file"}, {"
     "masses": {**_REF_MAP, "description": "g, by reference (over the volume estimate)"},
     "connectors": {"type": "object", "additionalProperties": {"type": "object", "properties": {
         "opening": {"type": "string", "description": "the exterior opening it faces out through (alignTo)"},
-        "recess": {"type": "number", "minimum": 0, "description": "mm short of the exterior (default 0.3)"},
+        "recess": {"type": "number", "description": "mm short of the exterior (default 0.3); negative: "
+                                                             "it stands that far out"},
         "out": {**_SIGNED_AXIS, "description": "which way it faces on the board, when the board cannot say"},
         "type": {"enum": ["usb-c", "usb-a", "usb-micro-b"], "description": "the plug, when the footprint name "
                                                                          "does not say"},
@@ -3703,7 +3704,8 @@ ENCLOSURE_SCHEMA = {
             "against": {**_AXIS, "description": "pushed to that side of the cavity (a battery on the floor)"},
             "alignTo": {"type": "object", "properties": {
                 "opening": {"type": "string"}, "face": _AXIS,
-                "recess": {"type": "number", "minimum": 0, "description": "mm short of the exterior (default 0.3)"}},
+                "recess": {"type": "number", "description": "mm short of the exterior (default 0.3); negative: "
+                                                             "it stands that far out"}},
                 "required": ["opening"], "additionalProperties": False,
                 "description": "its face (in its own frame) out through an opening, on the opening's axis"},
             "under": {"type": "object", "properties": {
@@ -3713,6 +3715,8 @@ ENCLOSURE_SCHEMA = {
                 "description": "its face on the line through `at` along `direction` (the press), `gap` under "
                                "the skin (a switch under a press point)"},
             "near": {"type": "array", "items": {"type": "string"}, "description": "components to keep it close to"},
+            "through": {"type": "array", "items": {"type": "string"}, "description":
+                        "openings it stands out of besides the one in alignTo (a lens, a knob, a light pipe on a board)"},
             "margin": {"type": "number", "minimum": 0, "description": "mm of room kept round it (default "
                                                                       "placement.margin, else from tolerances)"},
             "installedOn": {"type": "string", "description": "fitted to another component first and placed and "

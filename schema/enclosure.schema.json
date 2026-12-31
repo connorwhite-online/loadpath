@@ -516,8 +516,7 @@
               },
               "recess": {
                 "type": "number",
-                "minimum": 0,
-                "description": "mm short of the exterior (default 0.3)"
+                "description": "mm short of the exterior (default 0.3); negative: it stands that far out"
               }
             },
             "required": [
@@ -562,6 +561,13 @@
               "type": "string"
             },
             "description": "components to keep it close to"
+          },
+          "through": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "openings it stands out of besides the one in alignTo (a lens, a knob, a light pipe on a board)"
           },
           "margin": {
             "type": "number",
@@ -782,8 +788,7 @@
                         },
                         "recess": {
                           "type": "number",
-                          "minimum": 0,
-                          "description": "mm short of the exterior (default 0.3)"
+                          "description": "mm short of the exterior (default 0.3); negative: it stands that far out"
                         },
                         "out": {
                           "anyOf": [

@@ -49,7 +49,8 @@ def build():
         "openings": [{"id": "port", "shape": "port.stl", "inward": "+y"}, {"id": "eye", "shape": "eye.stl", "inward": "-z"},
                      {"id": "pipe", "shape": "pipe.stl", "inward": "-z"}, {"id": "rear", "shape": "rear.stl", "inward": "+z"}],
         "components": [
-            {"id": "board", "shape": "board.stl", "mass": 0.038, "watts": 1.0, "rotate": "none", "margin": 0.1},
+            {"id": "board", "shape": "board.stl", "mass": 0.038, "watts": 1.0, "rotate": "none", "margin": 0.1,
+             "through": ["eye", "pipe"]},
             {"id": "usbc", "shape": "usbc.stl", "installedOn": "board", "mass": 0.001, "margin": 0.1,
              "alignTo": {"opening": "port", "face": "-y", "recess": 1.3}},
             {"id": "speaker", "shape": "speaker.stl", "installedOn": "board", "mass": 0.009, "margin": 0.1},
