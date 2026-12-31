@@ -47,15 +47,12 @@ jobs:
             printf '%s' "$SHA_INPUT" | grep -Eq '^[0-9a-f]{40}$' || { echo "sha must be 40 lowercase hex characters"; exit 1; }
             git cat-file -e "$SHA_INPUT^{commit}" || { echo "no such commit"; exit 1; }
             git merge-base --is-ancestor "$SHA_INPUT" origin/main || { echo "$SHA_INPUT is not on main's history"; exit 1; }
-            ok=$(gh api "repos/$REPO/actions/runs?head_sha=$SHA_INPUT&per_page=100" \
-              --jq '[.workflow_runs[]|select(.name=="tests" and .status=="completed" and .conclusion=="success")]|length')
-            # a run replaced while queued leaves no run of its own; the "tests / verdict" status then
-            # says whether the later run that covered the commit passed, so a release needs no pause in pushes
-            if [ "${ok:-0}" -lt 1 ]; then
-              ok=$(gh api "repos/$REPO/commits/$SHA_INPUT/statuses?per_page=100" \
-                --jq '[.[]|select(.context=="tests / verdict")][0].state // ""')
-              test "$ok" = success || { echo "no successful tests run or 'tests / verdict' status for $SHA_INPUT"; exit 1; }
-            fi
+            # a release needs the whole suite: the status "tests / full" that a run of every group sets on its
+            # commit (Actions > tests > Run workflow with `full` ticked, on main at that commit; the nightly run
+            # sets it on the head it saw). Pushes during a release are fine: the commit is pinned.
+            ok=$(gh api "repos/$REPO/commits/$SHA_INPUT/statuses?per_page=100" \
+              --jq '[.[]|select(.context=="tests / full")][0].state // ""')
+            test "$ok" = success || { echo "no successful full test run for $SHA_INPUT (run tests with full ticked on it first)"; exit 1; }
             sha="$SHA_INPUT"
             git checkout --detach "$sha"
           fi

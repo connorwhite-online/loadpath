@@ -83,13 +83,18 @@ For everyone:
 
 ## What CI runs for a push
 
-Today every push to main runs the whole suite (32 jobs, 75 to 95 minutes), and a newer push replaces a run still
-waiting, so read the verdict status, not the run (above). A selective plan (only the test groups a change reaches,
-a nightly full run, and a `tests / full` status for releases) is being added in pull request #160; until it lands:
+Twenty agents cannot share a run of 32 jobs and 75 to 95 minutes per push: the next push replaces it first. So:
 
-- Run the tests nearest your change yourself before you push; CI is the backstop, not the first check.
-- **Releases:** run `publish` by hand with `sha` set to a commit whose `tests / verdict` status is green. The commit is
-  pinned, so pushes to main during a release are fine and nobody pauses.
+- **A push or pull request runs the test groups its change can reach** (`.github/scripts/ci_plan.py`): the modules that
+  import a changed module, and those that import them, and the test files that import any of those. A changed file the
+  script cannot place (data, packaging, workflow) runs everything. Tutorials run when a core module (CLI, MCP server,
+  study, spec, quick, schema) or a tutorial changes.
+- **A full run (every group, every tutorial) runs nightly** and by hand (Actions, `tests`, Run workflow, tick `full`).
+  It sets the status `tests / full` on its commit. What a selected run cannot see (a module reached by a string name, an
+  effect more than two imports away) shows up there the next morning, with the range of commits to look in.
+- A change that touches a module many others import (verify, fem, the study loop) reaches most groups; that is correct.
+- **Releases** need `tests / full` green on the commit: run `tests` with `full` ticked on main, then run `publish` with
+  that commit's `sha`. The commit is pinned, so pushes to main during a release are fine and nobody pauses.
 
 ## Untrusted text
 
