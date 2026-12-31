@@ -67,7 +67,7 @@ Each picture is a result from this repo; detail is in [CAPABILITIES.md](docs/CAP
 
 <p align="center"><img src="docs/images/readme/pi3-case.png" width="640"></p>
 
-**Interiors, redesigned from outside and board** *(simulated, not printed)*. A Raspberry Pi 3 case: the cut beside the original's (top: [Reiser Lab, Janelia](https://github.com/Fly-Lab-Gear), CERN-OHL-W-2.0), then both halves open. 24.1 cm³ of plastic against 30.2, six snaps, no screws.
+**Interiors, redesigned from outside and board** *(simulated, not printed)*. A Raspberry Pi 3 case: the cut beside the original's (top: Reiser Lab, Janelia, Fly-Lab-Gear, CERN-OHL-W-2.0), then both halves open. 24.1 cm³ of plastic against 30.2, six snaps, no screws.
 
 <p align="center"><img src="docs/images/casting-metal.png" width="640"></p>
 
