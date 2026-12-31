@@ -1,0 +1,524 @@
+{
+ "_what": "What each list's lines are, read by hand from the maker's own documents on 2026-12-31. `rest` is the role of every line not named in `lines`; `has` are words that name one line. `is`: the maker's parts (file names in the interiors folder) the line stands for; `each`: one of them is one piece of the line. `given`: what the person says beside the list, the same as the hand-written brief so the two plans compare.",
+ "tinywatch": {
+  "list": "tinywatch.md",
+  "from": "The seller's page for revision P10, https://www.lectronz.com/products/tinywatch-s3 (what is in the box, the 502530 cell they tried, two M2 screws, three buttons, a haptic motor with adhesive), and the case folder of github.com/TinyWATCH-S3/3D-Case-Models at a68a7dfb, read 2026-12-31. The wording is ours. The cell is the maker's; our hand-written brief has a smaller one (402025).",
+  "files": {
+   "TinyWatch_S3_P10.step": "tinywatch-pcb-step"
+  },
+  "given": {
+   "use": "worn",
+   "material": "petg",
+   "process": "fdm"
+  },
+  "rest": "unknown",
+  "lines": [
+   {
+    "has": "TinyWATCH S3 PCB",
+    "role": "place",
+    "is": [
+     "board",
+     "usbc"
+    ]
+   },
+   {
+    "has": "ST7789",
+    "role": "place",
+    "is": [
+     "display"
+    ]
+   },
+   {
+    "has": "502530",
+    "role": "place",
+    "size": [
+     5.0,
+     25.0,
+     30.0
+    ]
+   },
+   {
+    "has": "Haptic motor",
+    "role": "place"
+   },
+   {
+    "has": "Case front",
+    "role": "printed"
+   },
+   {
+    "has": "Case back",
+    "role": "printed"
+   },
+   {
+    "has": "Case button",
+    "role": [
+     "printed",
+     "place"
+    ]
+   },
+   {
+    "has": "M2 screw",
+    "role": "fastener"
+   },
+   {
+    "has": "Watch band",
+    "role": [
+     "unknown",
+     "consumable"
+    ]
+   }
+  ],
+  "openings": {
+   "window": [
+    "ST7789"
+   ],
+   "port": [
+    "TinyWATCH S3 PCB"
+   ],
+   "hole-right": [
+    "TinyWATCH S3 PCB",
+    "Case button"
+   ],
+   "hole-left": [
+    "TinyWATCH S3 PCB",
+    "Case button"
+   ],
+   "hole-low": [
+    "TinyWATCH S3 PCB",
+    "Case button"
+   ]
+  }
+ },
+ "multisensor": {
+  "list": "multisensor.csv",
+  "from": "The first 45 lines are the maker's own pcb/ESPHome-Indoor-Muiti-Sensor-BOM.csv, word for word with a File column added, github.com/mikelawrence/esphome-indoor-multi-sensor-hardware at 243d313a (CERN-OHL-P-2.0). The last ten are what enclosure/README.md and pcb/README.md there name beside it: the board file, the SEN66 and its cable, the printed parts, screws and gaskets. Read 2026-12-31.",
+  "files": {
+   "ESPHome-Indoor-Multi-Sensor.kicad_pcb": {
+    "id": "esphome-multisensor-kicad",
+    "url": "https://raw.githubusercontent.com/mikelawrence/esphome-indoor-multi-sensor-hardware/243d313abb0f47a7e564dfbe05cc77ee934c1392/pcb/ESPHome-Indoor-Multi-Sensor.kicad_pcb",
+    "sha256": "ab24d3e0eefd7d2a5498584e802a4bef9546ae47412b91cd16d1634c029676c8"
+   }
+  },
+  "given": {
+   "use": "wall",
+   "material": "petg",
+   "process": "fdm"
+  },
+  "rest": "on-board",
+  "lines": [
+   {
+    "has": "CMS-251437",
+    "role": [
+     "on-board",
+     "place"
+    ]
+   },
+   {
+    "has": "Assembled board",
+    "role": "place",
+    "is": [
+     "board",
+     "usbc"
+    ]
+   },
+   {
+    "has": "SEN66 Sensirion",
+    "role": "place",
+    "is": [
+     "air-sensor"
+    ]
+   },
+   {
+    "has": "SEN66 cable",
+    "role": "cable"
+   },
+   {
+    "has": "Speaker enclosure 3D",
+    "role": [
+     "printed",
+     "place"
+    ]
+   },
+   {
+    "has": "M2x6mm",
+    "role": "fastener"
+   },
+   {
+    "has": "Gaskets",
+    "role": [
+     "consumable",
+     "printed"
+    ]
+   },
+   {
+    "has": "Front body",
+    "role": "printed"
+   },
+   {
+    "has": "Back body 3D",
+    "role": "printed"
+   },
+   {
+    "has": "Corner mount",
+    "role": "printed"
+   },
+   {
+    "has": "M3 wood screw",
+    "role": "fastener"
+   }
+  ],
+  "openings": {
+   "port": [
+    "Assembled board",
+    "1332645"
+   ],
+   "eye": [
+    "Assembled board",
+    "EKMC1603111"
+   ],
+   "pipe": [
+    "Assembled board",
+    "NeoPixel_THT"
+   ],
+   "rear": [
+    "SEN66 Sensirion"
+   ]
+  }
+ },
+ "omi": {
+  "list": "omi.csv",
+  "from": "The maker's own omi/hardware/consumer/bom/omi-bom.csv, unchanged (sha256 01b27487... is the one in their README), github.com/BasedHardware/omi at 8c9eed07 (MIT). It also lists the charger, a second product. Read 2026-12-31.",
+  "files": {},
+  "given": {
+   "use": "worn",
+   "material": "pa12",
+   "process": "mjf"
+  },
+  "rest": "on-board",
+  "lines": [
+   {
+    "has": "102991914",
+    "role": "unknown"
+   },
+   {
+    "has": "202004235",
+    "role": "place",
+    "is": [
+     "board"
+    ]
+   },
+   {
+    "has": "319016327",
+    "role": [
+     "unknown",
+     "on-board"
+    ]
+   },
+   {
+    "has": "114993689",
+    "role": "unknown"
+   },
+   {
+    "has": "322101051",
+    "role": [
+     "consumable",
+     "unknown"
+    ]
+   },
+   {
+    "has": "202004256",
+    "role": [
+     "on-board",
+     "unknown"
+    ]
+   },
+   {
+    "has": "319016304",
+    "role": [
+     "on-board",
+     "unknown"
+    ]
+   },
+   {
+    "has": "202004257",
+    "role": [
+     "place",
+     "on-board",
+     "cable"
+    ]
+   },
+   {
+    "has": "323040920",
+    "role": "place",
+    "is": [
+     "contact"
+    ]
+   },
+   {
+    "has": "319016329",
+    "role": [
+     "on-board",
+     "unknown"
+    ]
+   },
+   {
+    "has": "203001260",
+    "role": "unknown"
+   },
+   {
+    "has": "323050581",
+    "role": "printed"
+   },
+   {
+    "has": "322991494",
+    "role": [
+     "consumable",
+     "unknown"
+    ]
+   },
+   {
+    "has": "327160930",
+    "role": "consumable"
+   },
+   {
+    "has": "326020842",
+    "role": "fastener"
+   },
+   {
+    "has": "323020666",
+    "role": "place",
+    "is": [
+     "magnet-0",
+     "magnet-1",
+     "magnet-2",
+     "magnet-3"
+    ],
+    "each": true
+   },
+   {
+    "has": "322081192",
+    "role": "place",
+    "is": [
+     "light"
+    ]
+   },
+   {
+    "has": "401040192",
+    "role": "consumable"
+   },
+   {
+    "has": "327160931",
+    "role": "consumable"
+   },
+   {
+    "has": "323050582",
+    "role": "printed"
+   },
+   {
+    "has": "322081191",
+    "role": "printed"
+   },
+   {
+    "has": "401040231",
+    "role": "consumable"
+   },
+   {
+    "has": "313020340",
+    "role": "place",
+    "is": [
+     "battery"
+    ]
+   },
+   {
+    "has": "316040251",
+    "role": "place",
+    "is": [
+     "motor"
+    ]
+   },
+   {
+    "has": "328060165",
+    "role": [
+     "unknown",
+     "consumable"
+    ]
+   },
+   {
+    "has": "322101050",
+    "role": [
+     "printed",
+     "unknown",
+     "consumable"
+    ]
+   }
+  ],
+  "openings": {
+   "pad": [
+    "323040920"
+   ],
+   "eye": [
+    "322081192"
+   ]
+  }
+ },
+ "ubo": {
+  "list": "ubo.csv",
+  "from": "The table of parts in the README of github.com/ubopod/ubo-mechanical at 225c9d7b (Ubo Pod, Raspberry Pi 4 generation), with what each board carries from github.com/ubopod/ubo-pcb at 5acee5a7; the wording of the notes is ours. They give no screws. Read 2026-12-31.",
+  "files": {
+   "top-pcb-v10.step": "ubo-top-pcb-step",
+   "side-pcb-v9.step": "ubo-side-pcb-step"
+  },
+  "given": {
+   "use": "table",
+   "material": "pa12",
+   "process": "mjf"
+  },
+  "rest": "unknown",
+  "lines": [
+   {
+    "has": "Raspberry Pi 4",
+    "role": "place",
+    "is": [
+     "pi"
+    ]
+   },
+   {
+    "has": "Top PCB",
+    "role": "place",
+    "is": [
+     "face"
+    ]
+   },
+   {
+    "has": "Side PCB",
+    "role": "place",
+    "is": [
+     "side"
+    ]
+   },
+   {
+    "has": "CNC + anodized",
+    "role": "printed"
+   },
+   {
+    "has": "Bottom cover",
+    "role": "printed"
+   },
+   {
+    "has": "Silicone keypad",
+    "role": [
+     "place",
+     "printed"
+    ]
+   },
+   {
+    "has": "RGB LED ring",
+    "role": [
+     "printed",
+     "place"
+    ]
+   },
+   {
+    "has": "Front veneer",
+    "role": [
+     "printed",
+     "consumable",
+     "unknown"
+    ]
+   }
+  ],
+  "openings": {
+   "ethernet": [
+    "Raspberry Pi 4"
+   ],
+   "usb-a": [
+    "Raspberry Pi 4"
+   ],
+   "usb-b": [
+    "Raspberry Pi 4"
+   ],
+   "usb-c": [
+    "Side PCB"
+   ],
+   "usb-d": [
+    "Side PCB"
+   ],
+   "hdmi": [
+    "Side PCB"
+   ],
+   "audio": [
+    "Side PCB"
+   ],
+   "jack": [
+    "Side PCB"
+   ],
+   "card": [
+    "Side PCB"
+   ],
+   "front": [
+    "Top PCB"
+   ]
+  }
+ },
+ "neardap": {
+  "list": "neardap.md",
+  "from": "The README of github.com/jjh686/Near-DAP-Enclosure at 83b5f7f4 (MIT): the board's name and its three sizes, two rows of 15 pins, the slim base and lid in PETG, a 3.6 mm cable tie. Our English for their Chinese. They give no height. Read 2026-12-31.",
+  "files": {},
+  "given": {
+   "use": "pocket",
+   "material": "petg",
+   "process": "fdm"
+  },
+  "rest": "unknown",
+  "lines": [
+   {
+    "has": "E528H-WS63",
+    "role": "place",
+    "is": [
+     "board",
+     "usbc"
+    ]
+   },
+   {
+    "has": "15-pin header",
+    "role": "on-board"
+   },
+   {
+    "has": "Base, slim",
+    "role": "printed"
+   },
+   {
+    "has": "Lid 1 3D",
+    "role": "printed"
+   },
+   {
+    "has": "Cable tie",
+    "role": [
+     "cable",
+     "fastener",
+     "consumable"
+    ]
+   }
+  ],
+  "openings": {
+   "port": [
+    "E528H-WS63"
+   ],
+   "pins-left": [
+    "E528H-WS63"
+   ],
+   "pins-right": [
+    "E528H-WS63"
+   ],
+   "light": [
+    "E528H-WS63"
+   ],
+   "reset": [
+    "E528H-WS63"
+   ],
+   "boot": [
+    "E528H-WS63"
+   ]
+  }
+ }
+}
