@@ -289,3 +289,5 @@ Open: the all-balls neck candidate in the first pinch round still reads a whole 
    confirm 117 s alone -> 39 s with two tutorials running beside it, SF 9.9135 and 9.9128. Full runs take this path too.
 3. The print-tolerance reading (tets on the thinned part) ran after a voxel confirm, where it has no tetrahedral reading to
    compare with: 113 s of the second job for a ratio of two methods. It now needs a tet confirm, as its schema says.
+
+All three: 755 s (12.6 min) on this box, the delivered part the same as with the first alone (31.94 g, SF 9.9135).
