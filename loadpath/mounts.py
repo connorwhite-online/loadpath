@@ -1569,7 +1569,9 @@ def _cross(f, a, b) -> float:
 
 def _side_use(job, view, f, arms) -> float:
     """The worst stress over strength of a post with `arms` ({way: length}, plates `f["t"]` thick up to a 45 degree slope
-    from its tip) under SIDE_PUSH at the tip, over every way it can come from and every height: a cantilever."""
+    from its tip) under SIDE_PUSH at the tip, over every way it can come from and every height: a cantilever. Where its
+    outward arm runs into the side wall (`_wall_behind`), the wall is the plate across it, as wide each side as 45
+    degrees from where they meet."""
     a, b, foot, tip = _side_section(f)
     t, c0, strong = f["t"], _cross(f, a, b), job.allow(view.up) * job.sf
     worst = 0.0
@@ -1582,6 +1584,10 @@ def _side_use(job, view, f, arms) -> float:
             if L.get(k):
                 y = sorted((sg * 0.5 * t, sg * (0.5 * t + L[k])))
                 R.append((c0 - 0.5 * t, c0 + 0.5 * t, y[0], y[1]))
+        met = f.get("wall")
+        if met and arms.get("out", 0.0) >= met["gap"] - 1e-9 and d > met["gap"]:
+            w0 = b + met["gap"]
+            R.append((w0, w0 + job.skin, -0.5 * t - min(met["left"], d - met["gap"]), 0.5 * t + min(met["right"], d - met["gap"])))
         R = np.array(R)
         w, h = R[:, 1] - R[:, 0], R[:, 3] - R[:, 2]
         A, cx, cy = w * h, 0.5 * (R[:, 0] + R[:, 1]), 0.5 * (R[:, 2] + R[:, 3])
@@ -1594,6 +1600,27 @@ def _side_use(job, view, f, arms) -> float:
         g = np.linalg.solve(np.array([[Ixx, Ixy], [Ixy, Iyy]]), C.T)
         worst = max(worst, SIDE_PUSH * d * float(np.linalg.norm(g, axis=0).max()) / strong)
     return worst
+
+
+def _wall_behind(job, view, f, base, r0, floors, room, step) -> dict | None:
+    """The side wall a post's outward arm runs into: {gap: from the post's back to it, left, right: how far it goes on
+    each way at the height they meet}, or None."""
+    _a, _b, foot, tip = _side_section(f)
+    out = step * np.arange(1, len(floors) + 1)
+    at = np.nonzero((floors >= tip - out - 0.25) & (out <= min(room, tip - foot - step) + 1e-9))[0]
+    if not len(at):
+        return None
+    gap, tan = float(out[at[0]]), np.array([-f["n"][1], f["n"][0]])
+    y = np.arange(0.0, tip - foot - gap + 1e-9, step)
+    met = {"gap": gap}
+    for k, sg in (("left", -1.0), ("right", 1.0)):
+        ok = np.ones(len(y), bool)
+        for h in (0.1, 0.5, 1.0):
+            P = np.column_stack([base + (r0 + gap + 0.5 * job.skin) * f["n"] + sg * (0.5 * f["t"] + y)[:, None] * tan,
+                                 foot + h * (tip - gap - y - foot)])
+            ok &= (view.read(job.space.ext, P) > -job.skin - 0.1) & (view.read(view.solid, P) < 0) & ~view.shell.loses(view.world(P))
+        met[k] = step * max(int(np.argmin(np.append(ok, False))) - 1, 0)
+    return met
 
 
 def _stouter(job, view, part, f) -> dict | None:
@@ -1706,13 +1733,31 @@ def _brace(job, view, part, f, mates=(), last=False) -> dict | None:
                 n = on[0] + 1 + int(math.ceil((0.5 * t + 0.3) / step)) if len(on) else 0       # from half a wall off it to 0.3 mm into it
                 if n and step * n <= min(room[k], tip - foot):
                     hit[k] = step * float(n)
+        f["wall"] = met = _wall_behind(job, view, f, base, ways["out"][1], floors["out"], room["out"], step)
         plans = [_arms(job, view, f, ways, room, dict(arms))] + [_arms(job, view, f, ways, room, {**arms, k: L}) for k, L in hit.items()]
+        if met:
+            plans.append(_arms(job, view, f, ways, room, {**arms, "out": met["gap"]}))
         for _u, got in plans:                          # an arm that stops just short of a neighbour leaves a slot nothing cleans
             for k, L in hit.items():
                 if got[k] and got[k] < L <= got[k] + job.min_slot:
                     got[k] = L
         size = [t * sum(L * (tip - foot) - 0.5 * L ** 2 for L in got.values()) for _u, got in plans]
-        i = min(range(len(plans)), key=lambda i: (max(plans[i][0], 1.0), size[i]))
+        # side arms close in front of the wall leave a slot behind them that the fillets of both half fill, in lumps
+        tight = met is not None and met["gap"] + b - c0 - 0.5 * t < job.min_slot + job.skin
+        i = min(range(len(plans)), key=lambda i: (max(plans[i][0], 1.0), tight and bool(plans[i][1]["left"] or plans[i][1]["right"]),
+                                                  size[i]))
+        if tight and not last and job.process != "moulding" and (plans[i][1]["left"] or plans[i][1]["right"]):
+            t1 = 1.08 * t                              # one plate on to the wall, thicker, needs none
+            while t1 <= 2.5 * job.t:
+                g = _remade(job, view, part, f, f["w"], t1)
+                if g is not None and _side_use(job, view, {**g, "wall": met}, {**arms, "out": met["gap"]}) <= 1.0:
+                    was, h = job.fixed_pts.get(view.shell.id), {**f, **_drawn(view, part, g)}
+                    row = _brace(job, view, part, h, mates, last=True)
+                    if (row is None or row["pass"]) and not {"left", "right"} & set(h.get("arms") or {}):
+                        f.update(h)
+                        return row
+                    job.fixed_pts[view.shell.id] = was
+                t1 *= 1.08
         stout = _stouter(job, view, part, f)
         stub = min([L for L in plans[i][1].values() if L], default=0.0) < 1.5 * t       # (short arms only flute it)
         if stout and (plans[i][0] > 1.0 or stub or stout["solid"].volume() < f["solid"].volume() + size[i]):

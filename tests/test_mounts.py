@@ -443,6 +443,18 @@ def test_what_stands_free_takes_a_sideways_push():
     assert all(len(f["solid"].decompose()) == 1 for f in side)
 
 
+def test_a_post_close_to_the_wall_runs_into_it_with_no_slot_behind():
+    """Four ribs beside a Raspberry Pi had side arms 1.4 mm in front of the wall, and the fillets half filled the slot. The wall
+    is the plate across them; without it these stood free, thicker and at 1.07."""
+    _ext, r = _posted([mounts.Part("board", _box([-15.6, -15.6, 0], [15.6, 15.6, 1.6]), mass=0.01, kind="board")])
+    ribs = [f for f in r["features"] if f["kind"] == "rib"]
+    assert ribs and all(set(f["arms"]) == {"out"} and f["arms"]["out"] >= f["wall"]["gap"] and f["side"]["sf"] > 2 for f in ribs)
+    # met below its tip, the wall helps from there down: a push read above that sees the post alone
+    f, job = ribs[0], r["job"]
+    held, free = (mounts._side_use(job, job.views["base"], {**f, "wall": w}, {"out": f["arms"]["out"]}) for w in (f["wall"], None))
+    assert held < 0.5 * free
+
+
 def test_a_board_has_its_play_beside_its_solder_pins():
     """A ledge ran right up to a row of pins under the board: a Raspberry Pi had no play from side to side."""
     from loadpath.shapes import manifold_from_trimesh, trimesh_from_manifold
