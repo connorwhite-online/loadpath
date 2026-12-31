@@ -12,6 +12,13 @@
    "allowedGB": 12.8,
    "commit": "072c1680"
   },
+  "ploopy-mouse": {
+   "peakGB": 8.62,
+   "seconds": 367,
+   "allowedGB": 13.17,
+   "unfinished": true,
+   "commit": "072c1680"
+  },
   "so-arm-base-mount-stall": {
    "peakGB": 5.22,
    "seconds": 1842,
@@ -207,10 +214,11 @@
    "commit": "5bb53e3c"
   },
   "wall-bracket-fasteners": {
-   "peakGB": 13.71,
-   "seconds": 2924,
-   "allowedGB": 14.94,
-   "commit": "5bb53e3c"
+   "peakGB": 12.61,
+   "seconds": 2816,
+   "allowedGB": 13.44,
+   "oneAtATime": true,
+   "commit": "3d3ccc78"
   }
  },
  "coarse": {
