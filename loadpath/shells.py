@@ -3180,6 +3180,7 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
     # preserved there with the plug's force on it and its travel held to
     # the socket's maxShift, so the optimizer ties it into the shell
     pads = {"base": [], "cover": []}
+    gates = {"base": [], "cover": []}
     pad_cases = {"base": [], "cover": []}
     pad_limits = {"base": [], "cover": []}
     cap_report = {}
@@ -3195,6 +3196,7 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
                   for c_ in comps if c_["id"] != cid]
         pad_t = float(cap_v.get("padThickness", max(min_member, 1.0)))
         from .spec import _assembly_path, _leg_direction, skin_openings
+        gap = next((float(k["gap"]) for k in study.get("keepOut") or [] if k.get("id") == f"room-{cid}" and k.get("gap")), 0.0)
 
         def ways_in(sd):
             """The room of every part swept along its way into this half: what stands there is met on the way in."""
@@ -3203,12 +3205,32 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
                 way = ((cut.get("paths") or {}).get(c_["id"], {}).get("insertFrom") if where.get(c_["id"]) == sd else None
                        ) or C.name(1 if sd == "base" else -1)
                 room = shape_from_spec(rooms[f"room-{c_['id']}"], base_dir) if f"room-{c_['id']}" in rooms else c_["shape"]
+                if c_["id"] == cid and gap:
+                    # the socket's own faces bear on it: its room only across the way it goes
+                    last = way[-1] if isinstance(way, list) and not isinstance(way[-1], (int, float)) else way
+                    up = np.asarray(_leg_direction(last.get("toward", way) if isinstance(last, dict) else last, "insertFrom"), float)
+                    room = shape_from_spec({"type": "mesh", "path": _moved(room, gap * up, cad, f"way-{cid}-{sd}")}, out_dir)
                 out.append(_assembly_path(room, way, np.asarray(ext.bounds(), float), f"{c_['id']}: its way in"))
             return out
         clear = {sd: ways_in(sd) for sd in {r.get("by") for r in pl["loads"] if r["ok"]} & {"base", "cover"}}
         deep = [dict(q, depth=float(q["depth"]) + pad_t) for q in skin.get("openings") or []
                 if isinstance(q, dict) and q.get("depth") is not None]
         ports = skin_openings(deep, ext, base_dir)
+        # the hole its plug comes in by; a watch's window over the socket is none
+        own_port = []
+        for o, q in zip(deep, ports):
+            a = np.asarray(_leg_direction(o.get("inward", "+z"), "inward"), float)
+            if a @ np.asarray(P["out"], float) < -0.5 and _meets(sock, q, a):
+                own_port.append((o, q))
+        # the hole itself: a seam past its middle leaves it closing in over the socket's widest part on its way
+        # (0.18 mm a side on the sensor puck), so the wall gives way there as the faces do
+        mine = [(np.asarray(_leg_direction(o.get("inward", "+z"), "inward"), float), q) for o, q in own_port]
+        for sd in ("base", "cover") if mine else ():
+            own = (clear[sd] if sd in clear else ways_in(sd))[[c_["id"] for c_ in comps].index(cid)]
+            left = _through_wall(own, halves[sd], ext, mine, float(skin.get("thickness") or min_member))
+            if left is not None:
+                _write_closed(left, os.path.join(cad, f"gate-{cid}-{sd}.stl"), f"{cid}'s way through the wall")
+                gates[sd].append({"shape": {"type": "mesh", "path": f"cad/gate-{cid}-{sd}.stl"}})
         made, across = [], []
         for r in pl["loads"]:
             if not r["ok"] or r.get("abuse") or r.get("by") not in ("base", "cover"):
@@ -3227,7 +3249,7 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
                 return bearing_pad(sock, d, 0.0, pad_t + past, within=within, avoid=[P["plug"]] + others + ports + clear[sd],  # noqa: B023
                                    corners=beside)  # noqa: B023
             m = face(_Within(ext, halves[sd]))
-            end = _free_end(m, d, sock, deep, ports, float(r["force"]), pad_t, study)
+            end = _free_end(m, d, [o for o, _q in own_port], [q for _o, q in own_port], float(r["force"]), pad_t, study)
             if end is not None:
                 m = face(_Within(_Within(ext, halves[sd]), end))
             if m is None:
@@ -3250,10 +3272,10 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
         # them, clear of every part on its way in and of the other half's lip
         from .capture import port_collar
         for sd in ("base", "cover"):
-            for k, (o, q) in enumerate(zip(deep, ports)):
+            for k, (o, q) in enumerate(own_port):
                 a = np.asarray(_leg_direction(o.get("inward", "+z"), "inward"), float)
                 push = [d for s_, d in across if s_ == sd and abs(d @ a) < 0.5]
-                if not push or not _meets(sock, q, a):
+                if not push:
                     continue
                 off = list(clear[sd])
                 if lip:
@@ -3285,6 +3307,8 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
         sk = dict(skin)
         # the skin lines the whole exterior and stops at the cut
         sk["of"] = copy.deepcopy(ext_spec)
+        if gates[side]:
+            sk["openings"] = list(sk.get("openings") or []) + gates[side]
         h = {k: copy.deepcopy(v) for k, v in study.items()
              if k not in ("designSpace", "skin", "preserve", "keepOut", "supports", "loadCases", "fasteners",
                           "name", "description")}
@@ -3816,6 +3840,37 @@ class _Within:
         return np.maximum(self.a.sdf(X), self.b.sdf(X))
 
 
+def _moved(shape, v, cad: str, name: str) -> str:
+    """The path of `shape`'s mesh, moved by v."""
+    from .shapes import trimesh_from_manifold
+    path = os.path.join(cad, f"{name}.stl")
+    _write_closed(trimesh_from_manifold(shape.to_manifold().translate(tuple(float(q) for q in v))), path, name)
+    return path
+
+
+def _through_wall(way, half, ext, ports, thick: float):
+    """What a part's `way` in takes off this half's wall, `thick`, beside the `ports` it stands in, (inward, hole) each;
+    None for nothing. A sliver of less than a hundredth of a cubic millimetre is no wall."""
+    import manifold3d as m3d
+
+    from .shapes import trimesh_from_manifold
+    if not ports:
+        return None
+    m, out = way.to_manifold() ^ half.to_manifold(), []
+    for a, q in ports:
+        # no deeper than the hole is
+        out.append(m.trim_by_plane(tuple(-a), -float(np.max(np.asarray(q.bounds(), float) @ a))))
+    m = m3d.Manifold.batch_boolean(out, m3d.OpType.Add)
+    wall = m ^ ext.to_manifold()
+    for _a, q in ports:
+        wall = wall - q.to_manifold()
+    if wall.volume() <= 0.01:
+        return None
+    # (what of it is inside the shell takes nothing off)
+    P = np.vstack([trimesh_from_manifold(wall).triangles_center, trimesh_from_manifold(wall).sample(4000, seed=0)])
+    return trimesh_from_manifold(m) if (ext.sdf(P) > -thick + 0.05).any() else None
+
+
 class _Before:
     """What lies short of `end` along `a`."""
 
@@ -3826,7 +3881,7 @@ class _Before:
         return X @ self.a - self.end
 
 
-def _free_end(face, d, sock, openings, ports, force: float, thick: float, study) -> _Before | None:
+def _free_end(face, d, openings, ports, force: float, thick: float, study) -> _Before | None:
     """Where a socket's face that takes a push `d` across its port has to
     end: past the ring round the port nothing need stand behind it, so it is a
     cantilever, `h` high and `thick` thick, with the force spread along it. Its
@@ -3843,7 +3898,7 @@ def _free_end(face, d, sock, openings, ports, force: float, thick: float, study)
     s = min(st["inPlane"], st["across"]) / float((study.get("goal") or {}).get("safetyFactor") or 2.0)
     for o, q in zip(openings, ports):
         a = np.asarray(_leg_direction(o.get("inward", "+z"), "inward"), float)
-        if abs(d @ a) > 0.5 or not _meets(sock, q, a):
+        if abs(d @ a) > 0.5:
             continue
         up = np.cross(a, d)
         root = float(np.max(np.asarray(q.bounds(), float) @ a))

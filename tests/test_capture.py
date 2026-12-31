@@ -257,14 +257,31 @@ def test_a_face_past_the_port_ends_where_it_carries_the_push():
     from loadpath.joints import _material, _strengths
     from loadpath.shells import _free_end
     study = {"material": "PA12", "process": {"type": "SLS"}, "goal": {"safetyFactor": 1.5}}
-    sock, port = Box([-4, -8, 0], [4, 0, 3]), Box([-4.5, -1, -0.5], [4.5, 3, 3.5])
+    port = Box([-4.5, -1, -0.5], [4.5, 3, 3.5])
     face = trimesh.creation.box(bounds=[[4, -8, 0], [5, 0, 3]])
     o = [{"inward": "-y"}]
-    end = _free_end(face, np.array([1.0, 0, 0]), sock, o, [port], 60.0, 1.0, study)
+    end = _free_end(face, np.array([1.0, 0, 0]), o, [port], 60.0, 1.0, study)
     L = end.end - 1.0                                    # past the port's inner edge, y -1 = 1 along -y
     s = _strengths(_material("PA12"), "SLS")
     assert abs(3 * 60.0 * L / (3.0 * 1.0) - min(s["inPlane"], s["across"]) / 1.5) < 1e-6 and 0 < L < 7
-    assert _free_end(face, np.array([0, -1.0, 0]), sock, o, [port], 60.0, 1.0, study) is None
+    assert _free_end(face, np.array([0, -1.0, 0]), o, [port], 60.0, 1.0, study) is None
+
+
+def test_the_wall_opens_where_the_hole_closes_over_the_socket():
+    """A seam over the middle of a round hole: what goes in past it needs the hole as wide as it is, and no deeper than the wall."""
+    from loadpath.shapes import Cylinder
+    from loadpath.shells import _through_wall
+    ext, half = Box([-20, -10, -10], [20, 10, 10]), Box([-30, -30, -30], [30, 30, 3])
+    hole = Cylinder([0, -11, 0], [0, -7, 0], 4.0)                   # y -11 to -7, 5.3 wide at the seam
+    inward = np.array([0, 1.0, 0])
+    way = Box([-3.5, -12, -1], [3.5, 5, 40])
+    gate = _through_wall(way, half, ext, [(inward, hole)], 3.0)
+    assert gate is not None and gate.is_watertight
+    assert np.allclose(gate.bounds, [[-3.5, -12, -1], [3.5, -7, 3]])
+    assert _through_wall(Box([-2, -12, -1], [2, 5, 40]), half, ext, [(inward, hole)], 3.0) is None
+    assert _through_wall(way, half, ext, [], 3.0) is None
+    # behind the wall it takes nothing off
+    assert _through_wall(Box([-3.5, -6.9, -1], [3.5, 5, 40]), half, ext, [(inward, Cylinder([0, -11, 0], [0, -5, 0], 4.0))], 3.0) is None
 
 
 def test_the_port_is_the_opening_the_plug_goes_through():

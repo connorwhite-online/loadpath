@@ -3059,11 +3059,13 @@ def rooms(items: list, material, process, build, out_dir: str, ways: dict | None
         for cid, mesh in zip(it["members"], it["meshes"]):
             ext = float(np.max(np.ptp(mesh.vertices, axis=0)))
             g = play(holes, build, float(it.get("tol") or PART_TOL), ext, 2)["drawn"]
-            if it.get("fit") and it["fit"][0].get("worst") is not None and cid == it["id"]:
+            if it.get("fit") and it["fit"][0].get("worst") is not None:
                 # drawn wider by the process's bias, as the stops are, or a fillet that runs up to the room
-                # stands nearer the part than its stops do and takes their play
+                # stands nearer the part than its stops do and takes their play. What is fixed to a part moves
+                # with it: nearer it than the part's own stops takes their play too
                 bias = joint_tolerance(holes, build, np.array([0.0, 0.0, 1.0]), ext)["bias"]
-                g = max(r_["side"] for r_ in it["fit"]) + 0.5 * bias
+                seat = max(r_["side"] for r_ in it["fit"]) + 0.5 * bias
+                g = seat if cid == it["id"] else max(g, seat)
             m = _grown(mesh, g)
             path = os.path.join(out_dir, "cad", f"room-{cid}.stl")
             _save(m, path)
