@@ -30,6 +30,7 @@ import time
 
 import numpy as np
 
+from .meshops import unique_rows
 from .spec import Study
 from .verify import STRESS_ALLOWANCE
 
@@ -524,7 +525,7 @@ def _supports_on(study, pts, nodes, edges, surf, tol):
 def _boundary_faces(tets):
     """The mesh's boundary triangles: the faces only one tet owns."""
     f = np.sort(tets[:, [[1, 2, 3], [0, 2, 3], [0, 1, 3], [0, 1, 2]]].reshape(-1, 3), axis=1)
-    uniq, count = np.unique(f, axis=0, return_counts=True)
+    uniq, count = unique_rows(f, return_counts=True)
     return uniq[count == 1]
 
 
@@ -959,7 +960,7 @@ def _p2_mesh(pts, tets):
     vertices. Returns (nodes, conn10) with conn10 = 4 vertices + 6 edges in
     _EDGES order."""
     e = np.sort(tets[:, _EDGES].reshape(-1, 2), axis=1)
-    uniq, inv = np.unique(e, axis=0, return_inverse=True)
+    uniq, inv = unique_rows(e, return_inverse=True)
     mids = 0.5 * (pts[uniq[:, 0]] + pts[uniq[:, 1]])
     conn = np.hstack([tets, len(pts) + inv.reshape(-1, 6)])
     return np.vstack([pts, mids]), conn, uniq
@@ -1723,7 +1724,7 @@ def _inward(pts, tets, idx, radius):
     from scipy.spatial import cKDTree
 
     f = np.sort(tets[:, [[1, 2, 3], [0, 2, 3], [0, 1, 3], [0, 1, 2]]].reshape(-1, 3), axis=1)
-    _, first, count = np.unique(f, axis=0, return_index=True, return_counts=True)
+    _, first, count = unique_rows(f, return_index=True, return_counts=True)
     first = first[count == 1]
     faces, inside = f[first], pts[tets.ravel()[first]]      # (each face with the corner of its tet across from it)
     x = pts[faces]

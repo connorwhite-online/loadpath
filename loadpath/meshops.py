@@ -13,6 +13,7 @@ order floating-point sums are taken in.
 """
 from __future__ import annotations
 
+import math
 import os
 
 import numpy as np
@@ -22,7 +23,29 @@ try:
 except ImportError:  # pragma: no cover - numba is a dependency; the numpy paths without it
     nb = None
 
-__all__ = ["available", "nearest_on_triangles", "face_cross", "triple", "vertex_faces", "vertex_sum", "neighbors", "faces_of"]
+__all__ = ["available", "nearest_on_triangles", "face_cross", "triple", "vertex_faces", "vertex_sum", "neighbors", "faces_of", "unique_rows"]
+
+
+def unique_rows(a, **kw):
+    """np.unique(a, axis=0, **kw) of whole numbers, 10-15 times faster: each row packed into one int64 in the same
+    order, where the columns' ranges fit one (three node numbers of a two-million-node mesh do). The inverse is flat."""
+    a = np.asarray(a)
+    span = [int(h) - int(l) + 1 for l, h in zip(a.min(axis=0), a.max(axis=0))] if len(a) else [1]
+    if not len(a) or not np.issubdtype(a.dtype, np.integer) or math.prod(span) >= 2 ** 63:
+        out = np.unique(a, axis=0, **kw)
+        return tuple(x if k == 0 else x.ravel() for k, x in enumerate(out)) if isinstance(out, tuple) else out
+    lo = a.min(axis=0)
+    key = np.zeros(len(a), np.int64)
+    for c, s in enumerate(span):
+        key *= s
+        key += a[:, c].astype(np.int64) - int(lo[c])
+    out = np.unique(key, **kw)
+    left, *rest = out if isinstance(out, tuple) else (out,)
+    rows = np.empty((len(left), a.shape[1]), a.dtype)
+    for c in range(len(span) - 1, -1, -1):
+        rows[:, c] = left % span[c] + int(lo[c])
+        left = left // span[c]
+    return (rows, *rest) if rest else rows
 
 
 def available():

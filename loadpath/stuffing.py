@@ -36,6 +36,8 @@ from __future__ import annotations
 import numpy as np
 from numba import njit, prange
 
+from .meshops import unique_rows
+
 # warp limits as a fraction of the edge (the paper's: long edges are the
 # lattice's axis edges, short ones its body diagonals)
 ALPHA_LONG = 0.24999
@@ -841,7 +843,7 @@ def _snap_creases(pts, tets, on, v, f, L):
     t = np.concatenate([np.linspace(0.0, 1.0, n + 1) for n in k])
     samples = segs[seg_of, 0] + t[:, None] * (segs[seg_of, 1] - segs[seg_of, 0])
     faces = np.sort(np.concatenate([tets[:, [0, 1, 2]], tets[:, [0, 1, 3]], tets[:, [0, 2, 3]], tets[:, [1, 2, 3]]]), 1)
-    u, c = np.unique(faces, axis=0, return_counts=True)
+    u, c = unique_rows(faces, return_counts=True)
     skin = u[c == 1]
     edges = np.unique(np.sort(np.concatenate([skin[:, [0, 1]], skin[:, [1, 2]], skin[:, [0, 2]]]), 1), axis=0)
     lab = np.where(on >= 0, patch[np.maximum(on, 0)], -1)

@@ -33,6 +33,7 @@ from scipy import ndimage
 from .domain import boundary_conditions, gravity_force
 from .edtops import edt as _edt
 from .fem import HexMesh, Solver, Stiffness, von_mises
+from .meshops import unique_rows
 from .spec import Study
 
 __all__ = ["voxelize", "verify_part"]
@@ -287,7 +288,7 @@ class _MaterialAverage:
         if blk > 1 and len(xs):
             # blocks of blk^3 cells: one sample at the block's filled centroid
             key = np.floor((xs - xs.min(axis=0)) / (blk * pitch) + 1e-9).astype(np.int64)
-            _, gid = np.unique(key, axis=0, return_inverse=True)
+            _, gid = unique_rows(key, return_inverse=True)
             gid = np.asarray(gid).ravel()
             agg = sp.csr_matrix((w, (gid, np.arange(len(xs)))), shape=(int(gid.max()) + 1, len(xs)))
             wb = np.asarray(agg.sum(axis=1)).ravel()

@@ -57,6 +57,20 @@ def test_bookkeeping_matches_numpy(monkeypatch):
                 np.testing.assert_array_equal(x, y)
 
 
+def test_unique_rows_is_numpys_answer():
+    r = np.random.default_rng(0)
+    wide = r.integers(-2 ** 40, 2 ** 40, (50, 3))      # past one int64: numpy's own path
+    for a in (r.integers(-4, 5, (400, 3)), r.integers(0, 9, (400, 2)).astype(np.int32), np.r_[wide, wide],
+              r.integers(0, 3, (90, 3)) / 7.0, np.zeros((0, 3), int)):
+        for kw in ({}, {"return_inverse": True}, {"return_index": True, "return_counts": True}):
+            got, want = meshops.unique_rows(a, **kw), np.unique(a, axis=0, **kw)
+            if not kw:
+                got, want = (got,), (want,)
+            assert len(got) == len(want)
+            for g, w in zip(got, want):
+                assert g.dtype == w.dtype and np.array_equal(g, w.reshape(g.shape))
+
+
 def test_crossing_faces_matches_numpy(monkeypatch):
     """A relaxed mesh with folds unchecked: the compiled search finds the
     same crossing faces as the k-d tree one."""

@@ -270,7 +270,9 @@ class Wide:
         # (blocks of b cells; on a grid's own cell centres, b = 1 is the samples themselves)
         h = b * self.cell
         key = np.floor((self.xs - self.xs.min(axis=0)) / h + 1e-9).astype(np.int64)
-        _, gid = np.unique(key, axis=0, return_inverse=True)
+        from .meshops import unique_rows
+
+        _, gid = unique_rows(key, return_inverse=True)
         gid = np.asarray(gid).ravel()
         agg = sp.csr_matrix((self.w, (gid, np.arange(len(self.xs)))), shape=(int(gid.max()) + 1, len(self.xs)))
         wb = np.asarray(agg.sum(axis=1)).ravel()

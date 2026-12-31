@@ -1629,12 +1629,14 @@ def stl_weld(verts, faces):
     pairs; left in, they read as edges on four faces and no kernel takes the
     mesh back. A closed solid stays closed: every edge keeps as many faces
     one way as the other. Returns (vertices, faces)."""
+    from .meshops import unique_rows
+
     v, at = np.unique(np.asarray(verts, np.float32) + np.float32(0.0), axis=0, return_inverse=True)   # -0 is +0
     f = at.ravel()[np.asarray(faces, np.int64)]
     f = f[(f[:, 0] != f[:, 1]) & (f[:, 1] != f[:, 2]) & (f[:, 2] != f[:, 0])]
     if not len(f):
         return v.astype(float), f
-    corners, copy_of = np.unique(np.sort(f, axis=1), axis=0, return_inverse=True)
+    corners, copy_of = unique_rows(np.sort(f, axis=1), return_inverse=True)
     copy_of = copy_of.ravel()
     even = ((f[:, 0] < f[:, 1]).astype(int) + (f[:, 1] < f[:, 2]) + (f[:, 2] < f[:, 0])) == 2
     way = np.where(even, 1, -1)
