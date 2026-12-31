@@ -596,6 +596,30 @@ def _inside(ext, step=1.5):
     return P
 
 
+def skin_cells(ext, t: float) -> tuple:
+    """The exterior's skin, `t` thick, on a grid as coarse as it is thick: (middles (n, 3), the volume of skin in each cell, mm^3). A cell
+    counts by how much of its depth the skin fills, so a flat wall comes out exact however it falls on the grid;
+    counted in or out by its middle on a 2 mm grid it came to 1.2 to 1.5 times what it is, and every drop carried that
+    (#234). Checked against 30,000 random points measured exactly: 1.01 of it on a pocket case, 1.04 on the sensor
+    puck, 1.00 on a Raspberry Pi's case."""
+    got = getattr(ext, "_lp_skin", {})
+    if t in got:
+        return got[t]
+    lo, hi = (np.asarray(v, float) for v in ext.bounds())
+    h = max(t, float(np.max(hi - lo)) / 120.0)
+    ax = [np.arange(lo[i] - 0.5 * h, hi[i] + h, h) for i in range(3)]
+    P = np.stack(np.meshgrid(*ax, indexing="ij"), -1).reshape(-1, 3)
+    d = -np.asarray(ext.sdf(P), float)
+    share = np.clip(0.5 + d / h, 0.0, 1.0) - np.clip(0.5 + (d - t) / h, 0.0, 1.0)
+    on = share > 0
+    out = (P[on], share[on] * h ** 3)
+    try:
+        ext._lp_skin = got | {t: out}
+    except AttributeError:
+        pass
+    return out
+
+
 def _depths(ext, cut):
     if cut.axis is not None and cut.planar:
         lo, hi = ext.bounds()
@@ -1198,18 +1222,16 @@ def _seam_load(mounting, where, ext, t, study, C) -> dict | None:
     G = float(max(np.abs(v).max() for v in g))
     mat = study.get("material", "pa12")
     rho = float(getattr(material_from_spec(mat[0] if isinstance(mat, list) else mat), "density", 1.0) or 1.0)
-    m = ext.to_manifold()
-    wall = {}
-    for sd in ("base", "cover"):
-        from .shapes import shape_from_spec
-        # the skin's share by area: thin wall, area x thickness
-        h = m ^ shape_from_spec(C.half_spec(ext, sd)).to_manifold()
-        wall[sd] = float(h.surface_area()) * t * _KG_MM3(rho)
+    # each half's share of the skin. (Its surface times the thickness counted the parting face as wall: a dev board
+    # case's cover at 6.7 g, where its skin weighs 4.1 and its maker's lid 3.8, #207)
+    P, v = skin_cells(ext, t)
+    up = C.phi(P) > 0
+    wall = {sd: float(v[on].sum()) * _KG_MM3(rho) for sd, on in (("base", ~up), ("cover", up))}
     parts = {sd: sum(it["mass"] for it in mounting["items"] if where.get(it["id"], "base") == sd) for sd in wall}
     sd = min(wall, key=lambda q: wall[q] + parts[q])
     M = wall[sd] + parts[sd]
-    lo, hi = m.bounding_box()[:3], m.bounding_box()[3:]
-    com = wall[sd] * 0.5 * (np.asarray(lo) + np.asarray(hi)) + sum(
+    mine = up if sd == "cover" else ~up
+    com = wall[sd] * (v[mine] @ P[mine]) / max(v[mine].sum(), 1e-12) + sum(
         (it["mass"] * np.asarray(it["com"], float) for it in mounting["items"] if where.get(it["id"], "base") == sd), np.zeros(3))
     pull = float(mounting.get("pull") or 0.0)
     if pull > M * 9.81 * G:                      # held by one half, its plug pulled out of the other (useloads.py)

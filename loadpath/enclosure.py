@@ -1901,7 +1901,7 @@ def _drop_spin(pts, floor_force, at_floor, accel) -> list:
     return out
 
 
-def _shell_slices(exterior, t_skin: float, material, n: int = 8, h: float = 2.0) -> list:
+def _shell_slices(exterior, t_skin: float, material, n: int = 8) -> list:
     """The skin's mass as n slices across the exterior's longest axis:
     (mass kg, centre, box). A drop's floor stops the shell as well as the
     parts inside it, and the shell's mass is most of what resists the
@@ -1915,24 +1915,22 @@ def _shell_slices(exterior, t_skin: float, material, n: int = 8, h: float = 2.0)
         rho = material_from_spec(material).density * 1e-6   # kg/mm^3
     except (ValueError, TypeError, KeyError):
         return []
+    from .shells import skin_cells
     lo, hi = (np.asarray(v, float) for v in exterior.bounds())
-    h = max(h, float(np.max(hi - lo)) / 120.0)
-    ax = [np.arange(lo[i] + 0.5 * h, hi[i], h) for i in range(3)]
-    P = np.stack(np.meshgrid(*ax, indexing="ij"), -1).reshape(-1, 3)
-    sd = exterior.sdf(P)
-    P = P[(sd <= 0) & (sd > -t_skin)]
+    P, V = skin_cells(exterior, t_skin)
     if not len(P):
         return []
     k = int(np.argmax(hi - lo))
     edges = np.linspace(lo[k], hi[k], n + 1)
     out = []
     for a, c in zip(edges[:-1], edges[1:]):
-        Q = P[(P[:, k] >= a) & (P[:, k] < c)]
-        if not len(Q):
+        # (a cell whose middle lies just outside counts with the end it is at)
+        on = (P[:, k] >= (a if a > lo[k] else -np.inf)) & (P[:, k] < (c if c < hi[k] else np.inf))
+        if not on.any():
             continue
         blo, bhi = lo - 1.0, hi + 1.0
         blo[k], bhi[k] = a, c
-        out.append((float(len(Q) * h ** 3 * rho), Q.mean(axis=0),
+        out.append((float(V[on].sum() * rho), V[on] @ P[on] / V[on].sum(),
                     {"type": "box", "min": _r(blo), "max": _r(bhi)}))
     return out
 

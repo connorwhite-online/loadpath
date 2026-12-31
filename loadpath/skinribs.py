@@ -1742,7 +1742,7 @@ def structure(study, design: str = "sized", pitch: float | None = None, rounds: 
                                                                           best["safetyFactor"]):
             best = {"ok": ok, "mass": mass, "safetyFactor": tets["safetyFactor"], "cases": tets["cases"], "mesh": mesh,
                     "ribs": r["ribs"], "lost": lost, "sets": reasons(it, make, r, tets["use"]), "gap": r["gap"], "pitch": r.get("pitch", pitch),
-                    "height": r.get("height")}
+                    "height": r.get("height"), "holding": dict(it.holding)}
         if ok and design == "baseline" and not r.get("height") and r["ribs"].wall < 1.001 * wall:
             break                                           # the thinnest wall there is, bare, holds
         # what the model missed on this solid, case by case; a case far from its limit keeps the factor it had
@@ -1767,7 +1767,8 @@ def write(study_path: str, out_dir: str, design: str = "baseline", on_progress=N
 
     {"format": "loadpath.structure/1", "design", "study": its name, "ok": the solid meets the goal,
      "mass": g, "volume": mm^3, "wall", "ribWidth", "ribPitch": mm, "ribHeight": mm (baseline; null when
-     sized), "atLeastWall": the wall is the thinnest the process makes, "safetyFactor": read on tetrahedra, "goal", "includes", "cases", "rounds", "roomUsed", "wallFrom", "sets", "stl", "seconds"}
+     sized), "atLeastWall": the wall is the thinnest the process makes, "safetyFactor": read on tetrahedra, "goal", "includes", "cases", "rounds", "roomUsed", "wallFrom", "sets", "planes": where the ribs and webs stand (`height` mm over the wall, null where sized along
+     the rib; `holds`: the mounts a web in it runs to), "stl", "seconds"}
 
     The solid is the whole printed part: skin, ribs, the study's mounts as they are drawn and, where a load needs
     them or a mount does not reach the wall, webs to it. A lip, a boss or a snap is in it where the study preserves one."""
@@ -1797,7 +1798,10 @@ def write(study_path: str, out_dir: str, design: str = "baseline", on_progress=N
            # the most of the room between wall and component any case takes up; past 1 they touch
            "roomUsed": float(max(r["gap"])), "cases": r["cases"], "rounds": r["rounds"],
            # what sets each zone's thickness (`reasons`); "used": the share of its limit its worst case takes there
-           "wallFrom": r["make"]["wallFrom"], "sets": r["sets"], "stl": FILES[design] + ".stl", "seconds": r["seconds"]}
+           "wallFrom": r["make"]["wallFrom"], "sets": r["sets"],
+           "planes": [{"axis": a, "at": round(float(c), 4), "height": float(h) if np.ndim(h) == 0 else None,
+                       "holds": sorted(r["holding"].get((a, round(c, 3)), ()))} for (a, c), h in zip(r["ribs"].planes, r["ribs"].heights)],
+           "stl": FILES[design] + ".stl", "seconds": r["seconds"]}
     with open(stem + ".json", "w") as fh:
         json.dump(out, fh, indent=1, default=float)
     return out
