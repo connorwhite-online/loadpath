@@ -158,6 +158,15 @@ surfaces, where the skin bends gently and over 1 mm from any edge: the angle bet
 | part 4, 14,030 facets, mostly flat | 174 | 0.012 | 0.050 | 0.25 | 238 | 0.00, 0.00 deg | 0.0024 |
 | button cover, long slots with rounded edges | 154 | 0.015 | 0.049 | 0.22 | 700 | 0.20, 0.69 deg | 0.0124 |
 
+**Clean shell read time (#148).** On a four-core Xeon Platinum 8573C cloud quota, the three
+MousePlasticParts bodies (zero-based indices 2, 3, 4 from `cadimport._bodies` at default tolerance)
+ran concurrently, each pinned to one CPU. After `canonical` and `untangled`, mean seconds in
+`creasedread.read` with imports warm (new, old, old, new against 20a3f766) went from 64.6 to 54.2,
+92.0 to 80.1 and 108.9 to 86.1. Times varied substantially between runs. Sorting edge pairs once,
+computing each region width once per split pass and reusing the CAD projection tree left points,
+triangles, labels, held vertices and facet sizes byte-identical on every run. The 145, 105 and 194
+regions entering the fitter exclude later repair splits. These times exclude fitting and grading.
+
 The same day's first version had 243, 133 and 154 faces with the same distances to the mesh, and passed on those. In zebra
 stripes beside the designer's, same camera, it was visibly wavy everywhere: 0.21, 0.00 and 0.24 degrees at the median, 1.33,
 0.35 and 1.16 at p90. **Distance does not see waves; look at the stripes.** What made them, each found in the stripes:

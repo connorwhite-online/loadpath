@@ -32,13 +32,18 @@ class _Mesh:
 
     def __init__(self, V, F, N, c=None, want=None, facet=None, shallow=()):
         self.V, self.F, self.N, self.c, self.want = V, F, N, c, want
-        e = np.sort(np.stack([F, np.roll(F, -1, 1)], 2).reshape(-1, 2), 1).astype(np.int64)
-        u, self.inv = np.unique(e[:, 0] * len(V) + e[:, 1], return_inverse=True)
-        self.u = np.stack([u // len(V), u % len(V)], 1)
-        by = np.argsort(self.inv.ravel(), kind="stable")
-        if len(by) != 2 * len(self.u):
+        # A closed mesh has two sides per edge. One stable sort gives both
+        # the incident faces in input order and the inverse edge numbering.
+        a, b = F.ravel().astype(np.int64, copy=False), np.roll(F, -1, 1).ravel()
+        key = np.minimum(a, b) * len(V) + np.maximum(a, b)
+        by = np.argsort(key, kind="stable")
+        u = key[by[::2]]
+        if len(by) % 2 or np.any(u != key[by[1::2]]) or np.any(u[1:] == u[:-1]):
             raise ValueError("the mesh is not closed")
-        self.f = (by // 3).reshape(-1, 2)                                   # the two faces at each edge
+        self.u = np.stack([u // len(V), u % len(V)], 1)
+        self.inv = np.empty_like(by)
+        self.inv[by.reshape(-1, 2)] = np.arange(len(u))[:, None]
+        self.f = (by // 3).reshape(-1, 2)
         self.angle = np.arccos(np.clip((N[self.f[:, 0]] * N[self.f[:, 1]]).sum(1), -1, 1))
         self.length = np.linalg.norm(V[self.u[:, 0]] - V[self.u[:, 1]], axis=1)
         self.inv = self.inv.reshape(-1, 3)
@@ -415,8 +420,9 @@ def read(mesh, progress=None):
 
     def limit(m):
         k, sh = m.c[m.f], m.sharp(theta)
-        local = np.minimum(size(m)[k].min(1), m.want[m.u].min(1))
-        return np.where((k[:, 0] != k[:, 1]) | sh, 1.5 * local, 2 * size(m)[k].min(1))
+        width = size(m)[k].min(1)
+        local = np.minimum(width, m.want[m.u].min(1))
+        return np.where((k[:, 0] != k[:, 1]) | sh, 1.5 * local, 2 * width)
 
     m = _split(_regions(m, sharp), limit, bend)
     sharp = m.sharp(theta)
@@ -428,8 +434,13 @@ def read(mesh, progress=None):
     h = size(m)
     if progress:
         progress(f"creases: {len(h)} regions cut at {np.degrees(theta):.0f} deg, {int(cut.sum() - sharp.sum())} edges run on")
+
+    # All smoothing passes project onto the same immutable CAD facets.
+    tree = igl.AABB()
+    tree.init(V0, F0)
+
     def skin(X):
-        return igl.point_mesh_squared_distance(np.asarray(X, float), V0, F0)[2]
+        return tree.squared_distance(V0, F0, np.asarray(X, float))[2]
 
     got = _meshed(m, h, theta, fine, skin)
     V, held = got["points"], got["held"]

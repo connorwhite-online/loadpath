@@ -1,5 +1,6 @@
 """Clean shells with sharp lines cut along them (creasedread) and rebuilt a face a region (primitivesolid)."""
 import numpy as np
+import pytest
 import shapely
 import trimesh
 
@@ -35,6 +36,21 @@ def _lens(faces=40):
 
 def _mesh(m):
     return D._Mesh(np.asarray(m.vertices, float), np.asarray(m.faces).astype(np.int64), np.asarray(m.face_normals, float))
+
+
+def test_edge_pairs_follow_face_order_and_reject_a_missing_side():
+    mesh = trimesh.creation.icosphere(subdivisions=1)
+    m = _mesh(mesh)
+    sides = np.stack([m.F, np.roll(m.F, -1, axis=1)], axis=2)
+    np.testing.assert_array_equal(m.u[m.inv], np.sort(sides, axis=2))
+    assert (m.f[:, 0] < m.f[:, 1]).all()
+    assert (m.inv[m.f] == np.arange(len(m.u))[:, None, None]).any(axis=2).all()
+
+    # Duplicating a face in place of another keeps the total edge count
+    # but leaves one side missing on some edges and three on others.
+    mesh.faces[0] = mesh.faces[-1]
+    with pytest.raises(ValueError, match="not closed"):
+        _mesh(mesh)
 
 
 def test_two_domes_meet_in_one_exact_rim(tmp_path):
