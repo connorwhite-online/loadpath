@@ -644,7 +644,7 @@ def _edges(out, prod, stl, enc):
             continue
         home = "base" if at[s["id"]]["hookOn"] == "cover" else "cover"
         if home in halves:
-            m = shape_from_spec(s["room"]).to_manifold().to_mesh()
+            m = shape_from_spec(s["room"], prod).to_manifold().to_mesh()
             into = ("+" if (n[0] == "-") == (home == "base") else "-") + n[-1]
             found += rims(halves[home], [], [{"id": s["id"], "tool": trimesh.Trimesh(m.vert_properties[:, :3], m.tri_verts), "inward": into,
                                               "at": at[s["id"]]["at"]["xyz".index(n[-1])]}])["rims"]
