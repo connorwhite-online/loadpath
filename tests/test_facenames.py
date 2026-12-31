@@ -132,6 +132,17 @@ def test_each_hole_of_a_union_and_the_envelope_have_their_own_names():
     assert d["survive"]["named"] == d["survive"]["namedTotal"] and not d["new"] and "gone" not in d["references"].values()
 
 
+def test_holes_cut_out_of_a_union_are_told_apart():
+    # an imported bolt pattern: four cylinders less the pads they end on (evals/changes, so-arm-base-mount-stall)
+    from loadpath.explaindiff import _path_of
+    case = copy.deepcopy(PLATE)
+    holes = case["keepOut"][0]["shape"]
+    case["keepOut"][0]["shape"] = {"type": "subtract", "shapes": [holes, {"type": "box", "min": [0, 0, -9], "max": [60, 30, -8]}]}
+    names = [r["name"] for r in fn._regions(study_from_dict(case)) if r["kind"] == "keepOut"]
+    assert names == ["keepOut/screws[0.0]", "keepOut/screws[0.1]"]
+    assert _path_of(names[1]) == "keepOut[screws].shape.shapes[0].shapes[1]"
+
+
 def test_a_flat_keeps_its_name_when_the_body_grows_flush():
     flush, apart = _plate(PLATE), _plate(PLATE, flush=False)
     assert flush["aliases"]["preserve/pad:top"] == ["envelope:top"] and "preserve/pad:top" in apart["faces"]
@@ -141,7 +152,7 @@ def test_a_flat_keeps_its_name_when_the_body_grows_flush():
 
 
 TESTS = [test_each_hole_of_a_union_and_the_envelope_have_their_own_names,
-         test_a_flat_keeps_its_name_when_the_body_grows_flush, test_names_come_from_study_ids_not_indices, test_step_file_carries_the_names,
+         test_holes_cut_out_of_a_union_are_told_apart, test_a_flat_keeps_its_name_when_the_body_grows_flush, test_names_come_from_study_ids_not_indices, test_step_file_carries_the_names,
          test_diff_moved_resized_gone_new, test_rebuild_record_reads_two_sidecars]
 
 if __name__ == "__main__":

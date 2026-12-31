@@ -299,6 +299,8 @@ grown    near/bosses[0] 88.28 mm3
 ```
 
 `required: false` means no check asks for the change: the search landed elsewhere, or (`thinned`) it saves mass.
+`leaner` says what the part weighs with all of its growth taken back when it still holds the loads: the base mount of
+`evals/changes` with its hole moved went from 10.5 to 24.3 g in quick mode, and none of the growth was needed.
 Cost: two to `zones + 3` verifies; in a rebuild no new one starts once they have taken as long as the rebuild did, and
 the zones left say `because: null`.
 

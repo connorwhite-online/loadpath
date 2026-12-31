@@ -26,6 +26,9 @@ Features, named as facenames.py names faces:
 `grown` zones that can each go alone but not together carry their joint failure,
 with `jointly` naming the others: the load is shared.
 
+`leaner`: when the part passes with every `grown` zone taken back at once, what it
+weighs and reads then. The search left that much on the table.
+
 `inputs` are the changed study paths that can reach the check (studydiff.impact),
 not a finding of which of several did it: with one edit it is that edit.
 
@@ -250,9 +253,13 @@ def explain(old: dict, new: dict, mesh_old, mesh_new, read=None, base_old=None, 
     if grown and read is not None:
         now = _reading(read, B, st_b, trimesh_from_manifold, p)
         extra = B - A
-        without = lambda zs: _reading(read, B - (extra ^ _join([z["_man"] for z in zs])), st_b, trimesh_from_manifold,
-                                      p)
-        every = _failing(without(grown), now, changes)
+        less = lambda zs: B - (extra ^ _join([z["_man"] for z in zs]))
+        without = lambda zs: _reading(read, less(zs), st_b, trimesh_from_manifold, p)
+        bare = without(grown)
+        every = _failing(bare, now, changes)
+        if all(c["margin"] >= 1.0 for c in bare):
+            # none of it is needed, not even together: a lighter part that holds the loads is already known
+            out["leaner"] = {"mass": _r(float(less(grown).volume()) * rho), "checks": bare}
         n, late = 2, lambda: seconds is not None and time.time() - t0 > seconds
         for z in grown:
             z["because"] = every
@@ -415,4 +422,7 @@ def summary(d: dict) -> list[str]:
             if b["inputs"] != d["inputsChanged"]:
                 why += f"; from {', '.join(b['inputs'])}"
         out.append(f"{f['status']:<8} {f['feature']} {size}\n         {why}")
+    if d.get("leaner"):
+        out.append(f"leaner   with all of the growth taken back the part still holds its loads: {d['leaner']['mass']} g "
+                   f"against {d['mass']['after']} g")
     return out

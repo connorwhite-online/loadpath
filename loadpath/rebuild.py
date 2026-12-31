@@ -1005,12 +1005,13 @@ def explain_runs(prev_out: str, out: str, analyse: bool = True, seconds: float |
         raise ValueError(f"{prev_out if pa is None else out} holds no study")
     old, new = _json(pa), _json(pb)
     part_a, part_b = _best_part(prev_out)[0], _best_part(out)[0]
+    base_a, base_b = _prev_base(prev_out, os.path.dirname(pa)), _prev_base(out, os.path.dirname(pb))
 
     def read(mesh):
-        got = verify_under(new, part_b, os.path.dirname(pb), mesh=mesh)
+        got = verify_under(new, part_b, base_b, mesh=mesh)
         return got["study"], got["report"]
     return explain(old, new, trimesh.load(part_a, force="mesh"), trimesh.load(part_b, force="mesh"),
-                   read=read if analyse else None, base_old=os.path.dirname(pa), base_new=os.path.dirname(pb),
+                   read=read if analyse else None, base_old=base_a, base_new=base_b,
                    seconds=seconds)
 
 

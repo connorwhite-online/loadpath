@@ -65,9 +65,13 @@ def sidecar_path(step_path: str) -> str:
 
 
 def leaves(shape, name: str, at: str = "") -> list:
-    """[(name, shape)]: a union's shapes one by one, `name[i]` (`name[i.j]` nested), else the shape itself."""
-    from .shapes import Union
+    """[(name, shape)]: a union's shapes one by one, `name[i]` (`name[i.j]` nested), else the shape itself. A
+    subtraction from a union (four holes less the pads they end on) is each of them less the rest: `name[0.i]`."""
+    from .shapes import Boolean, Union
 
+    if isinstance(shape, Boolean) and shape.kind == "subtract" and isinstance(shape.parts[0], Union):
+        return [(nm, Boolean("subtract", [sub, *shape.parts[1:]]))
+                for nm, sub in leaves(shape.parts[0], name, f"{at}.0" if at else "0")]
     if not isinstance(shape, Union):
         return [(f"{name}[{at}]" if at else name, shape)]
     return [x for i, sub in enumerate(shape.shapes) for x in leaves(sub, name, f"{at}.{i}" if at else str(i))]

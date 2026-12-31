@@ -208,6 +208,40 @@ def test_shared_growth_says_so_and_a_cut_bar_names_the_case():
     assert j["near/pin[0]"] and "near/pin[1]" in j["near/pin[0]"], j
 
 
+def test_two_runs_of_a_study_kept_in_another_folder():
+    """The base-mount case of evals/changes: OUT/study.json is a copy, its mesh files are beside the original."""
+    import tempfile
+
+    from loadpath.explaindiff import summary
+    from loadpath.rebuild import INPUTS_FILE, explain_runs
+    from loadpath.shapes import shape_from_spec, trimesh_from_manifold
+
+    with tempfile.TemporaryDirectory() as d:
+        src = Path(d) / "studies"
+        src.mkdir()
+        for name, hole, height, load in (("a", 10.0, 14, 100), ("b", 30.0, 14, 100)):
+            study, mesh = _bar(height, load, hole)
+            trimesh_from_manifold(shape_from_spec(study["preserve"][0]["shape"]).to_manifold()).export(src / "tip.stl")
+            study["preserve"][0]["shape"] = {"type": "mesh", "path": "tip.stl"}
+            out = Path(d) / name
+            out.mkdir()
+            mesh.export(out / "best.stl")
+            (out / "study.json").write_text(json.dumps(study))
+            (out / INPUTS_FILE).write_text(json.dumps({"baseDir": str(src), "files": {}}))
+            (out / "report.json").write_text(json.dumps({"best": 0, "outcomes": [{"stl": "best.stl", "mass": 1.0}]}))
+        got = explain_runs(str(Path(d) / "a"), str(Path(d) / "b"), analyse=False)
+    assert [f["feature"] for f in got["features"]] == ["keepOut/pin[0]"], got["features"]
+    assert any("keepOutIntrusion" in line for line in summary(got))
+
+
+def test_growth_nothing_needs_names_the_leaner_part():
+    a, b = _bar(12, 30), _bar(14, 30)            # 30 N needs under 8 mm: the extra 2 mm are for nothing
+    b[0]["minMember"] = a[0]["minMember"] = 1.5  # so 1 mm a side is a change the grid resolves
+    d, f = _explained(a, b)
+    assert f and all(x["required"] is False for x in f.values()), f
+    assert abs(d["leaner"]["mass"] - d["mass"]["before"]) < 0.05 * d["mass"]["before"] and d["leaner"]["mass"] < d["mass"]["after"]
+
+
 def test_checks_are_the_margins_terms():
     from loadpath.explaindiff import checks
     from loadpath.spec import study_from_dict
