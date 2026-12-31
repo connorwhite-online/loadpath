@@ -9,7 +9,26 @@ on:
         description: "study JSON path in the repo"
         default: loadpath/evals/cases/robot-wrist-link-mjf.json
 jobs:
+  # the shared limit on long hand-started runs (.github/scripts/heavy_gate.sh)
+  slot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      - run: bash .github/scripts/heavy_gate.sh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          EVENT: ${{ github.event_name }}
   run:
+    needs: slot
     runs-on: ubuntu-latest
     timeout-minutes: 300
     steps:

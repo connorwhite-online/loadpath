@@ -20,7 +20,26 @@ on:
 permissions:
   contents: read
 jobs:
+  # the shared limit on long hand-started runs (.github/scripts/heavy_gate.sh)
+  slot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      - run: bash .github/scripts/heavy_gate.sh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          EVENT: ${{ github.event_name }}
   design:
+    needs: slot
     runs-on: ubuntu-latest
     timeout-minutes: 180
     steps:
