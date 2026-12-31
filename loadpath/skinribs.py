@@ -1372,6 +1372,8 @@ def baseline(it: Interior, factor=None, pitches=(8.0, 12.0, 18.0, 27.0), walls=(
         return float(it.fill(wall, [min(height, it.cap(p)) for p in it.planes], it.bases)[0].sum()) * it.model.dv * it.material.density * 1e-3
     grids = sorted({max(p, apart) for p in pitches})
     for pitch, every in [(p, e) for p in grids for e in (None, False, True)]:
+        if best is not None and best["pitch"] < grids[max(grids.index(pitch) - 1, 0)]:
+            break                                           # the last step apart gained nothing: nor will the next
         if best is None:
             if pitch > grids[0]:
                 break                                       # the closest ribs did not hold: fewer will not
