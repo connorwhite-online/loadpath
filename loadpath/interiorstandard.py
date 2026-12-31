@@ -271,6 +271,7 @@ def _bends(mesh, ext, reach=1.5, n=1500):
     if len(i) < 500:
         return np.zeros((0, 3)), np.zeros(0)
     i = np.random.default_rng(0).choice(i, min(n, len(i)), replace=False)
+    lean = np.arccos(np.clip(-np.einsum("ij,ij->i", N, out_n), -1, 1))
     tree, keep, out = cKDTree(p), [], []
     for a in i:
         q = np.array(tree.query_ball_point(p[a], reach))
@@ -283,6 +284,10 @@ def _bends(mesh, ext, reach=1.5, n=1500):
         tilt = np.arccos(np.clip(N[q] @ N[a], -1, 1))
         most = 2 * BEND[1] * reach + np.arccos(np.clip(out_n[q] @ out_n[a], -1, 1)).max()
         if ((tilt > most) & (tilt < 1.2)).mean() > 0.02:
+            continue
+        # so does the rounding inside a sharp outside edge, where the outside turns all at once and excuses any tilt:
+        # there the face leans off its own outside (a plain tray's 0.6 mm corners read 10.5% lumpy, #179)
+        if ((np.abs(lean[q] - lean[a]) > 2 * BEND[1] * reach) & (tilt < 1.2)).mean() > 0.02:
             continue
         e1 = np.cross(N[a], np.eye(3)[int(np.argmin(np.abs(N[a])))])
         e1 /= np.linalg.norm(e1)

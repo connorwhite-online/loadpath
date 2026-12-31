@@ -270,6 +270,20 @@ def test_the_fillets_at_the_feet_of_drawn_ribs_are_not_lumps():
     assert len(k) > 300 and 100 * ((k > std.BEND[0]) & (k < std.BEND[1])).mean() < 0.7 * std.LUMPY
 
 
+def test_the_rounding_inside_a_sharp_edge_is_not_a_lump():
+    """A plain square tray whose inner corners are rounded 0.6 mm read 10.5% lumpy, of the 15 allowed (#179)."""
+    import numpy as np
+    import manifold3d as m3d
+    from loadpath.shapes import trimesh_from_manifold
+    lo, hi, r = np.array([-28.8, -18.8, 1.2]), np.array([28.8, 18.8, 20.0]), 0.6
+    ball = m3d.Manifold.sphere(r, 32)
+    room = m3d.Manifold.batch_hull([ball.translate([x, y, z]) for x in (lo[0] + r, hi[0] - r)
+                                    for y in (lo[1] + r, hi[1] - r) for z in (lo[2] + r, hi[2] - r)])
+    tray = trimesh_from_manifold(m3d.Manifold.cube([60, 40, 7.6]).translate([-30, -20, 0]) - room)
+    k = std._bends(tray, trimesh.creation.box(bounds=[[-30, -20, 0], [30, 20, 9]]))[1]
+    assert len(k) > 300 and 100 * np.mean((k > std.BEND[0]) & (k < std.BEND[1])) < 1.0
+
+
 @pytest.mark.parametrize("wave, lumpy", [(0.0, False), (0.3, True)])
 def test_the_flats_of_a_meshed_round_wall_are_not_lumps(wave, lumpy):
     # a round 2 mm wall of 21 mm bore in 0.6 mm flats, each corner up to 0.03 mm out: 22 % while the flats counted
