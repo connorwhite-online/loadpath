@@ -638,7 +638,7 @@ Not every part is printed. Leave `process` out and say how it is made:
   Every void must be reachable by a cutter coming straight in from a listed
   side; slots and inside corners narrower than the cutter are filled.
   `manufacturing.machining` gives tool reach (`toolUnreachableVolume`),
-  setups and a rough time and cost (`minutes`, `cost`); quote them when asked
+  pits and steps (`roughEdges`, mm: near 0 on a clean part), setups and a rough time and cost (`minutes`, `cost`); quote them when asked
   how long it takes. `milling.rates` overrides the shop rates.
 - **Material**: use a wrought or cast card, not an AM one: `6061-t6`,
   `7075-t6`, `a356-t6` (cast), `304` (`loadpath materials` lists them with

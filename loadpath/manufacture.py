@@ -517,6 +517,41 @@ def member_thickness(solid: np.ndarray, preserved: np.ndarray, pitch: float) -> 
     return float(max(2.0 * d[ok].max() - 1.0, 1.0) * pitch)
 
 
+ROUGH_BALL = 1.0          # mm: hard edges are counted within this distance of each other
+ROUGH_ANGLE = 30.0        # deg: two facets that meet at more than this make a hard edge
+ROUGH_TIMES = 2.0         # a clean corner of three edges has 1.5 times the length of one edge through the ball
+
+
+def rough_edges(mesh) -> float:
+    """Length (mm) of hard edges crowded together: pits, steps and torn rims, not drawn corners.
+
+    One edge through a ball of radius R has 2 R of length in it, and a corner of
+    three has 3 R; a surface built of small boxes has many times that. An edge
+    counts where the ball round it holds more than ROUGH_TIMES 2 R. The milled bell
+    crank read 1377 mm with its void filled by boxes and 4 as cutterfield leaves it."""
+    from scipy.spatial import cKDTree
+
+    from .profilemill import FILM
+
+    # a step under FILM is within the tolerance the face is cut to (two drawn faces 0.01 mm apart, a boolean's sliver)
+    longest = np.linalg.norm(np.diff(mesh.triangles[:, [0, 1, 2, 0]], axis=1), axis=2).max(axis=1)
+    tall = 2.0 * mesh.area_faces > FILM * longest
+    hard = (mesh.face_adjacency_angles > np.radians(ROUGH_ANGLE)) & tall[mesh.face_adjacency].all(axis=1)
+    if not hard.any():
+        return 0.0
+    ends = np.asarray(mesh.vertices)[mesh.face_adjacency_edges[hard]]
+    length = np.linalg.norm(ends[:, 1] - ends[:, 0], axis=1)
+    n = np.maximum(np.ceil(length / (0.25 * ROUGH_BALL)).astype(int), 1)
+    own = np.repeat(np.arange(len(n)), n)
+    t = (np.arange(len(own)) - np.repeat(np.cumsum(n) - n, n) + 0.5) / n[own]
+    pts = ends[own, 0] + t[:, None] * (ends[own, 1] - ends[own, 0])
+    w = length[own] / n[own]
+    tree = cKDTree(pts)
+    near = tree.sparse_distance_matrix(tree, ROUGH_BALL, output_type="coo_matrix")
+    around = np.bincount(near.row, weights=w[near.col], minlength=len(pts))
+    return float(w[around > ROUGH_TIMES * 2.0 * ROUGH_BALL].sum())
+
+
 # --- report ---------------------------------------------------------------
 
 REACH_CELLS = 10          # cells across a milling tool's radius on the reach grid
@@ -642,6 +677,7 @@ def report(study, domain, mesh) -> dict:
                                         center=lo + 0.5 * np.asarray(domain.dims) * domain.pitch)
         else:
             out["machining"] = machining_report(study, mesh, rsolid, access, rp, keep, rlo)
+            out["machining"]["roughEdges"] = rough_edges(mesh)
             out["machining"]["reachPitch"] = float(rp)
             # The fill closes what one grid sees; sub-cell crescents it leaves
             # read differently on a grid offset by a fraction of a cell. The

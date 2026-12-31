@@ -329,8 +329,8 @@ def test_profile_closure_makes_a_one_axis_milled_part_reachable_by_construction(
     """Parts milled from one side are closed level by level in exact 2D
     (profilemill): the same block as the reach test, a slot too narrow for the
     cutter and a pocket with sharp corners, reads under the 100 mm^3 limit on
-    every offset grid after, only gains material, and the slot is filled. A
-    study with two directions keeps the voxel path."""
+    every offset grid after, only gains material, and the slot is filled. It serves
+    2.5-axis studies; cutterfield the rest."""
     import manifold3d as m3d
     import trimesh
 
@@ -442,3 +442,48 @@ def main():
 
 if __name__ == "__main__":
     main()
+
+
+def test_a_milled_surface_is_the_cutters_not_a_pile_of_boxes():
+    """Issue #201: the void a cutter cannot reach is closed on a distance field before meshing (cutterfield). A slot
+    narrower than the cutter closes, a pocket's corners come out at its radius, a round bar across the axis is left as
+    it was, and no pits or steps are left, where the box fill of the same bars leaves a surface of them."""
+    import manifold3d as m3d
+    import trimesh
+
+    from loadpath import cutterfield
+    from loadpath.manufacture import report, rough_edges
+    from loadpath.reconstruct import _fill_unmachinable
+    from loadpath.shapes import manifold_from_trimesh, trimesh_from_manifold
+
+    def study(dirs, tool, box):
+        return study_from_dict({**BEAM, "designSpace": {"type": "box", "min": [0, 0, 0], "max": box},
+                                "supports": [{"shape": {"type": "box", "min": [-1, -1, -1], "max": [0.01, 41, 16]}}],
+                                "loads": [{"shape": {"type": "box", "min": [box[0] - 1, -1, -1], "max": [61, 41, 16]},
+                                           "force": [0, 0, -100]}],
+                                "milling": {"axes": 3, "directions": dirs, "toolDiameter": tool}})
+
+    s = study(["+z", "-z"], 10, [60, 40, 15])
+    block = trimesh.creation.box(extents=[60, 40, 15]); block.apply_translation([30, 20, 7.5])
+    slot = trimesh.creation.box(extents=[4, 30, 10]); slot.apply_translation([10, 20, 12.5])
+    pocket = trimesh.creation.box(extents=[30, 30, 10]); pocket.apply_translation([40, 20, 12.5])
+    part = manifold_from_trimesh(block.difference(slot).difference(pocket))
+    out, info = cutterfield.closure(part, None, s, 1.5, 3.0)
+    r = info["radius"]
+    expect = 4 * 30 * 7.5 + 4 * 7.5 * r * r * (1 - np.pi / 4)     # the slot, and four corners at the cutter's radius
+    # (and the foot of each closed wall rounded by a fraction of a 0.5 mm grid cell: 190 mm of it)
+    assert abs(out.volume() - part.volume() - expect) < 190 * info["pitch"] ** 2, (out.volume() - part.volume(), expect)
+    mesh = trimesh_from_manifold(out)
+    assert report(s, build_domain(s, pitch=3.0), mesh)["machining"]["toolUnreachableVolume"] < 100
+
+    # two bars crossing at a slant, seen from both sides: only the crotches are closed
+    s = study(["+z", "-z"], 6, [40, 30, 12])
+    bar = m3d.Manifold.cylinder(44, 2.5, 2.5, 64, center=True).rotate([0, 82, 0])
+    part = (bar.rotate([0, 0, 25]) + bar.rotate([0, 0, -25])).translate([20, 15, 6])
+    out, _ = cutterfield.closure(part, None, s, 1.5, 3.0)
+    boxed, _ = _fill_unmachinable(part, s, build_domain(s, pitch=1.5), m3d.Manifold.cube([200] * 3, True))
+    ratio = (out.volume() - part.volume()) / (boxed.volume() - part.volume())
+    assert 1.0 < ratio < 1.5 * cutterfield.MARGIN ** 2, ratio      # a crotch's fill goes as the cutter's radius squared
+    rough = [rough_edges(trimesh_from_manifold(m)) for m in (part, boxed, out)]
+    assert rough[1] > 100 and rough[2] < 0.1 * rough[1], rough
+    assert rough_edges(block) == 0.0                              # clean corners are not rough

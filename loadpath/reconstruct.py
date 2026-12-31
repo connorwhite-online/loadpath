@@ -1510,7 +1510,7 @@ def _flat_faces(shape):
     return out
 
 
-def _snap_to_flat_faces(mesh, preserve, reach: float, spread: float):
+def _snap_to_flat_faces(mesh, preserve, reach: float, spread: float, proud: float = 0.0):
     """Move the organic surface onto a preserved shape's flat face where it
     runs alongside it within `reach` (mm), facing the same way.
 
@@ -1522,7 +1522,8 @@ def _snap_to_flat_faces(mesh, preserve, reach: float, spread: float):
     that face where the fillet had bulged past it). On the face's own
     footprint the surface goes onto the face's plane; past its edge the move
     eases off over `spread` mm, so the body rises from the face's rim in a
-    slope instead of a step."""
+    slope instead of a step. Up to `proud` mm outside the plane is taken as lying
+    on it."""
     v = np.asarray(mesh.vertices, float).copy()
     vn = np.asarray(mesh.vertex_normals, float)
     moved = False
@@ -1532,7 +1533,7 @@ def _snap_to_flat_faces(mesh, preserve, reach: float, spread: float):
             # only ever out onto the plane, adding material: moving a surface
             # in onto it thins whatever stands on the face (the motor mount's
             # web over a bolt boss: SF 3.35 -> 2.73)
-            cand = (s < 0) & (s > -reach) & (vn @ n > np.cos(np.radians(35.0)))
+            cand = (s < proud) & (s != 0) & (s > -reach) & (vn @ n > np.cos(np.radians(35.0)))
             if not cand.any():
                 continue
             i = np.nonzero(cand)[0]
@@ -1699,7 +1700,7 @@ def _fill_pinches(part, rounds: int = 6, clip=None, keep_out=None, hold=None):
 
     def ball(q, r, block=False):
         b = m3d.Manifold.cube((2 * r, 2 * r, 2 * r), True).rotate((17.0, 31.0, 43.0)) if block \
-            else m3d.Manifold.sphere(r, 12)
+            else m3d.Manifold.sphere(r, 48)
         return b.translate(tuple(map(float, q)))
 
     def cut(part, balls):
@@ -2447,7 +2448,7 @@ def _bridge_loose(part, kept, min_member: float, clip=None):
         cands.sort(key=lambda c: c[0])
         bar, joined = None, None
         for _, q, p in cands[:60]:
-            c = m3d.Manifold.batch_hull([m3d.Manifold.sphere(r, 12).translate(tuple(map(float, x))) for x in (p, q)])
+            c = m3d.Manifold.batch_hull([m3d.Manifold.sphere(r, 48).translate(tuple(map(float, x))) for x in (p, q)])
             if clip is not None:
                 # only what stands in the envelope, outside every keep-out, is built (the bar's ends are in the
                 # bodies it joins, which may stand outside it: a preserved ring)
@@ -2657,11 +2658,15 @@ def _reconstruct(study: Study, domain: Domain, xphys: np.ndarray, opts: Reconstr
         import copy
         o = copy.copy(o)
         o.axial_debias = bool((getattr(study, "raw", None) or {}).get("resolution", {}).get("keepThinMembers", False))
-    if o.axial and getattr(study, "access", None) is not None:
-        # A cast or milled part's field is already shaped for its draw or
-        # cutter directions, and averaging it along a member's tilted axis
-        # leans those walls into undercuts: the cast arm link went from
-        # 141 to 630 mm^3 of undercut (limit 150) with it on.
+    from . import cutterfield
+
+    if o.axial and getattr(study, "access", None) is not None and not cutterfield.applies(study):
+        # A cast part's field is already shaped for its draw, and averaging
+        # it along a member's tilted axis leans those walls into undercuts:
+        # the cast arm link went from 141 to 630 mm^3 of undercut (limit
+        # 150) with it on. A milled part is shaped to its cutter after this
+        # (cutterfield), so its struts are smoothed like any other's: left
+        # out, the grid's staircase stood on them as ripples (issue #201).
         import copy
         o = copy.copy(o)
         o.axial = False
@@ -2839,8 +2844,21 @@ def _reconstruct(study: Study, domain: Domain, xphys: np.ndarray, opts: Reconstr
     if acc is not None and acc.kind == "milling":
         from . import profilemill
 
-        if profilemill.applies(study):
-            # one axis, one side: stack of exact 2D levels, corners opened to
+        if cutterfield.applies(study):
+            # shaped untrimmed, so the design space and the drawn shapes
+            # still cut and stand exactly
+            before = part.volume()
+            shaped, pinfo = cutterfield.closure(organic_raw, pres if study.preserve else None, study,
+                                                 float(domain.pitch), o.blend)
+            part = shaped ^ envelope
+            if clear_ko:
+                part = part - ck
+            if study.preserve:
+                part = part + pres
+            filled = max(float(part.volume() - before), 0.0)
+            info["cutterShaped"] = pinfo
+        elif profilemill.applies(study):
+            # 2.5-axis from one side: stack of exact 2D levels, corners opened to
             # the cutter, so reach holds by construction on any grid
             part, filled, pinfo = profilemill.closure(part, study, envelope)
             info["profileMilled"] = pinfo

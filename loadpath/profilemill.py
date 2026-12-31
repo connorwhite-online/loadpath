@@ -31,7 +31,9 @@ left out, and neighbouring levels whose fills differ by less become one wall
 unreachable on its worst grid, where the films had filled all but 16, and
 the limit is 100).
 
-Only for access along one axis and one direction; `applies` says whether a
+Used for 2.5-axis parts; every other milled part is shaped by `cutterfield`,
+whose slopes come out smooth where these levels are terraces. Only for access
+along one axis and one direction; `applies` says whether a
 study qualifies, and the caller keeps the voxel path (and its honest
 reading) for the rest."""
 from __future__ import annotations
