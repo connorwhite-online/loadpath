@@ -9,7 +9,10 @@ screws through the board hold board, cell and frame together; the lower cup snap
 
 Assumed: cell 3 g, board 1 g, motor 0.4 g, magnets 0.16 g each (7.5 g/cm^3); 500 g drops (a pendant on a hard floor). Mill +-0.05 mm (ISO 2768-f).
 The brief says what the maker glues (charging contact, magnets, light); everything else loadpath has to hold.
-Left out: the silicone band, the charging flex, the cell's wires, the acoustic meshes, and the board's six spring pins (they touch the
+The cell's two tabs run down as 0.4 mm pins, 2 mm long, into two holes of the board, (-6.7, 6.5) and (-6.1, 6.6) as built: it is
+soldered there, so the two are placed as one (the brief left them free until 2026-12-31, and a board turned 90 degrees under
+its cell read 82 of 88). The motor's leads are not drawn, and nothing here says where they land.
+Left out: the silicone band, the charging flex, those pins, the acoustic meshes, and the board's six spring pins (they touch the
 floor by design). The brief asks for the same outside in two printed nylon halves that also do the frame's work: `loadpath enclosure`
 designs printed parts only (2026-12-31).
 """
@@ -49,7 +52,7 @@ def build():
             {"id": "board", "shape": "board.stl", "mass": 0.001, "watts": 0.1, "rotate": "z", "margin": 0.1},
             {"id": "light", "shape": "light.stl", "installedOn": "board", "mass": 0.0001, "margin": 0.05, "held": "glue",
              "alignTo": {"opening": "eye", "face": "-z", "recess": 0.0}},
-            {"id": "battery", "shape": "battery.stl", "kind": "coin-cell", "mass": 0.003, "rotate": "z", "against": "+z", "margin": 0.1},
+            {"id": "battery", "shape": "battery.stl", "kind": "coin-cell", "mass": 0.003, "installedOn": "board", "margin": 0.1},
             {"id": "motor", "shape": "motor.stl", "mass": 0.0004, "rotate": "z", "margin": 0.1}],
         "split": {"normal": "z", "search": "flat"},
         "rest": "-z",
