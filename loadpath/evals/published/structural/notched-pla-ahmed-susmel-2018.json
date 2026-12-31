@@ -1,0 +1,335 @@
+{
+ "id": "notched-pla-ahmed-susmel-2018",
+ "family": "notched strength",
+ "title": "Notched FDM PLA plates in tension and three-point bending",
+ "source": {
+  "cite": "Ahmed & Susmel, A material length scale-based methodology to assess static strength of notched additively manufactured polylactide (PLA), Fatigue Fract. Eng. Mater. Struct. 41 (2018) 2071-2098",
+  "doi": "10.1111/ffe.12746",
+  "url": "https://eprints.whiterose.ac.uk/id/eprint/123322/",
+  "licence": "accepted manuscript, all rights reserved (White Rose): numbers quoted, nothing copied",
+  "opened": "2026-12-31"
+ },
+ "model": "notched-plate",
+ "assumed": [
+  "nu 0.36 (loadpath's pla card; the paper gives none)",
+  "the tension specimens were gripped over 20 mm at each end (Fig. 4f shows grips, no length)",
+  "rollers and loading nose touch over 1 mm",
+  "nominal dimensions (measured ones are within 4%)"
+ ],
+ "notUsed": [
+  "Table 2, crack-like notches (root radius 0: no first-failure stress to read)"
+ ],
+ "common": {
+  "material": {
+   "name": "pla",
+   "base": "pla",
+   "E": 3479,
+   "strength": 42.9
+  },
+  "measuredMaterial": "E and UTS are the same lab's plain specimens averaged over every printing angle, as the authors use them (stated in their 2019 paper, eprints.whiterose.ac.uk/id/eprint/138308; strength also in this one, section 8)",
+  "print": "Ultimaker 2 Extended+, 100% infill, +-45 deg lines, 0.1 mm layers, one 0.4 mm shell, printed flat",
+  "calibration": "loadpath reads printed PLA over 4.6 mm (failure.FRACTURE_LENGTH), a length these authors set on the r = 0.5 U-notches in tension alone (section 8, Fig. 16a); the other eleven shapes did not set it"
+ },
+ "specimens": [
+  {
+   "id": "u-r0.5-tension",
+   "role": "calibration",
+   "loading": "tension",
+   "length": 91,
+   "width": 25,
+   "thickness": 4,
+   "depth": 5,
+   "root": 0.5,
+   "angle": 0,
+   "grip": 20,
+   "measured": {
+    "failureLoad": {
+     "value": 2946,
+     "unit": "N",
+     "errs": "low",
+     "n": 9,
+     "sd": 211,
+     "min": 2713.0,
+     "max": 3234.0,
+     "from": "Table 3; Fig. 3a",
+     "note": "means at printing angle 0, 30, 45 deg: 3221, 2833, 2784"
+    }
+   }
+  },
+  {
+   "id": "u-r1-tension",
+   "role": "test",
+   "loading": "tension",
+   "length": 92,
+   "width": 25,
+   "thickness": 4,
+   "depth": 5,
+   "root": 1,
+   "angle": 0,
+   "grip": 20,
+   "measured": {
+    "failureLoad": {
+     "value": 3261,
+     "unit": "N",
+     "errs": "low",
+     "n": 9,
+     "sd": 64,
+     "min": 3174.0,
+     "max": 3355.0,
+     "from": "Table 3; Fig. 3b",
+     "note": "means at printing angle 0, 30, 45 deg: 3331, 3265, 3187"
+    }
+   }
+  },
+  {
+   "id": "u-r3-tension",
+   "role": "test",
+   "loading": "tension",
+   "length": 96,
+   "width": 25,
+   "thickness": 4,
+   "depth": 5,
+   "root": 3,
+   "angle": 0,
+   "grip": 20,
+   "measured": {
+    "failureLoad": {
+     "value": 3144,
+     "unit": "N",
+     "errs": "low",
+     "n": 9,
+     "sd": 197,
+     "min": 2706.0,
+     "max": 3330.0,
+     "from": "Table 3; Fig. 3c",
+     "note": "means at printing angle 0, 30, 45 deg: 3310, 2930, 3191"
+    }
+   }
+  },
+  {
+   "id": "open-r0.5-tension",
+   "role": "test",
+   "loading": "tension",
+   "length": 75,
+   "width": 25,
+   "thickness": 4,
+   "depth": 5,
+   "root": 0.5,
+   "angle": 135,
+   "grip": 20,
+   "measured": {
+    "failureLoad": {
+     "value": 3114,
+     "unit": "N",
+     "errs": "low",
+     "n": 9,
+     "sd": 170,
+     "min": 2858.0,
+     "max": 3329.0,
+     "from": "Table 4; Fig. 3d",
+     "note": "means at printing angle 0, 30, 45 deg: 3319, 3078, 2944"
+    }
+   }
+  },
+  {
+   "id": "open-r1-tension",
+   "role": "test",
+   "loading": "tension",
+   "length": 75,
+   "width": 25,
+   "thickness": 4,
+   "depth": 5,
+   "root": 1,
+   "angle": 135,
+   "grip": 20,
+   "measured": {
+    "failureLoad": {
+     "value": 2770,
+     "unit": "N",
+     "errs": "low",
+     "n": 9,
+     "sd": 190,
+     "min": 2472.0,
+     "max": 3031.0,
+     "from": "Table 4; Fig. 3e",
+     "note": "means at printing angle 0, 30, 45 deg: 2790, 2635, 2886"
+    }
+   }
+  },
+  {
+   "id": "open-r3-tension",
+   "role": "test",
+   "loading": "tension",
+   "length": 75,
+   "width": 25,
+   "thickness": 4,
+   "depth": 5,
+   "root": 3,
+   "angle": 135,
+   "grip": 20,
+   "measured": {
+    "failureLoad": {
+     "value": 3090,
+     "unit": "N",
+     "errs": "low",
+     "n": 9,
+     "sd": 162,
+     "min": 2826.0,
+     "max": 3297.0,
+     "from": "Table 4; Fig. 3f",
+     "note": "means at printing angle 0, 30, 45 deg: 3236, 3135, 2898"
+    }
+   }
+  },
+  {
+   "id": "v30-r0.05-bend",
+   "role": "test",
+   "loading": "bend",
+   "length": 60,
+   "width": 25,
+   "thickness": 4,
+   "depth": 10,
+   "root": 0.05,
+   "angle": 30,
+   "span": 50,
+   "measured": {
+    "failureLoad": {
+     "value": 925,
+     "unit": "N",
+     "errs": "low",
+     "n": 8,
+     "sd": 99,
+     "min": 810.0,
+     "max": 1063.0,
+     "from": "Table 5; Fig. 3g",
+     "note": "means at printing angle 0, 30, 45 deg: 1040, 828, 875"
+    }
+   }
+  },
+  {
+   "id": "u-r1-bend",
+   "role": "test",
+   "loading": "bend",
+   "length": 60,
+   "width": 25,
+   "thickness": 4,
+   "depth": 10,
+   "root": 1,
+   "angle": 0,
+   "span": 50,
+   "measured": {
+    "failureLoad": {
+     "value": 928,
+     "unit": "N",
+     "errs": "low",
+     "n": 9,
+     "sd": 111,
+     "min": 803.0,
+     "max": 1096.0,
+     "from": "Table 5; Fig. 3h",
+     "note": "means at printing angle 0, 30, 45 deg: 1067, 827, 890"
+    }
+   }
+  },
+  {
+   "id": "u-r3-bend",
+   "role": "test",
+   "loading": "bend",
+   "length": 60,
+   "width": 25,
+   "thickness": 4,
+   "depth": 10,
+   "root": 3,
+   "angle": 0,
+   "span": 50,
+   "measured": {
+    "failureLoad": {
+     "value": 986,
+     "unit": "N",
+     "errs": "low",
+     "n": 8,
+     "sd": 127,
+     "min": 873.0,
+     "max": 1144.0,
+     "from": "Table 5; Fig. 3i",
+     "note": "means at printing angle 0, 30, 45 deg: 1136, 874, 926"
+    }
+   }
+  },
+  {
+   "id": "open-r0.4-bend",
+   "role": "test",
+   "loading": "bend",
+   "length": 70,
+   "width": 25,
+   "thickness": 4,
+   "depth": 10,
+   "root": 0.4,
+   "angle": 135,
+   "span": 60,
+   "measured": {
+    "failureLoad": {
+     "value": 801,
+     "unit": "N",
+     "errs": "low",
+     "n": 9,
+     "sd": 158,
+     "min": 640.0,
+     "max": 1015.0,
+     "from": "Table 6; Fig. 3k",
+     "note": "means at printing angle 0, 30, 45 deg: 1000, 754, 649"
+    }
+   }
+  },
+  {
+   "id": "open-r1-bend",
+   "role": "test",
+   "loading": "bend",
+   "length": 70,
+   "width": 25,
+   "thickness": 4,
+   "depth": 10,
+   "root": 1,
+   "angle": 135,
+   "span": 60,
+   "measured": {
+    "failureLoad": {
+     "value": 754,
+     "unit": "N",
+     "errs": "low",
+     "n": 9,
+     "sd": 132,
+     "min": 636.0,
+     "max": 939.0,
+     "from": "Table 6; Fig. 3l",
+     "note": "means at printing angle 0, 30, 45 deg: 927, 693, 642"
+    }
+   }
+  },
+  {
+   "id": "open-r3-bend",
+   "role": "test",
+   "loading": "bend",
+   "length": 70,
+   "width": 25,
+   "thickness": 4,
+   "depth": 10,
+   "root": 3,
+   "angle": 135,
+   "span": 60,
+   "measured": {
+    "failureLoad": {
+     "value": 788,
+     "unit": "N",
+     "errs": "low",
+     "n": 9,
+     "sd": 87,
+     "min": 692.0,
+     "max": 907.0,
+     "from": "Table 6; Fig. 3m",
+     "note": "means at printing angle 0, 30, 45 deg: 899, 722, 744"
+    }
+   }
+  }
+ ]
+}

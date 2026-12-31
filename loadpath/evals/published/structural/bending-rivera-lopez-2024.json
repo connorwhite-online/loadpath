@@ -1,0 +1,171 @@
+{
+ "id": "bending-rivera-lopez-2024",
+ "family": "three-point bending",
+ "title": "ISO 178 bending of PLA bars printed flat at five nozzle temperatures",
+ "source": {
+  "cite": "Rivera-López, Laz Pavón, Cabello Correa & Hernández Molina, Effects of Nozzle Temperature on Mechanical Properties of Polylactic Acid Specimens Fabricated by Fused Deposition Modeling, Polymers 16 (2024) 1867",
+  "doi": "10.3390/polym16131867",
+  "url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC11243908/",
+  "licence": "CC BY 4.0",
+  "opened": "2026-12-31"
+ },
+ "model": "three-point-bend",
+ "common": {
+  "length": 80,
+  "width": 10,
+  "thickness": 4,
+  "span": 64
+ },
+ "assumed": [
+  "rollers touch over 1 mm",
+  "strength and modulus from the same paper's flat tension bars at the same temperature",
+  "nu from loadpath's pla card"
+ ],
+ "specimens": [
+  {
+   "id": "180C-flat",
+   "role": "test",
+   "printed": "flat",
+   "material": {
+    "name": "pla",
+    "base": "pla",
+    "E": 3220.46,
+    "strength": 45.5
+   },
+   "measured": {
+    "flexuralStrength": {
+     "value": 80.2,
+     "unit": "MPa",
+     "errs": "low",
+     "n": 6,
+     "sd": 2.5,
+     "from": "Table 4"
+    },
+    "flexuralModulus": {
+     "value": 2434.41,
+     "unit": "MPa",
+     "errs": "none",
+     "n": 6,
+     "sd": 167.22,
+     "from": "Table 4"
+    }
+   }
+  },
+  {
+   "id": "200C-flat",
+   "role": "test",
+   "printed": "flat",
+   "material": {
+    "name": "pla",
+    "base": "pla",
+    "E": 3495.12,
+    "strength": 58.65
+   },
+   "measured": {
+    "flexuralStrength": {
+     "value": 83.8,
+     "unit": "MPa",
+     "errs": "low",
+     "n": 6,
+     "sd": 1.9,
+     "from": "Table 4"
+    },
+    "flexuralModulus": {
+     "value": 2459.1,
+     "unit": "MPa",
+     "errs": "none",
+     "n": 6,
+     "sd": 57.15,
+     "from": "Table 4"
+    }
+   }
+  },
+  {
+   "id": "220C-flat",
+   "role": "test",
+   "printed": "flat",
+   "material": {
+    "name": "pla",
+    "base": "pla",
+    "E": 3660.66,
+    "strength": 57.64
+   },
+   "measured": {
+    "flexuralStrength": {
+     "value": 86.7,
+     "unit": "MPa",
+     "errs": "low",
+     "n": 6,
+     "sd": 3.5,
+     "from": "Table 4"
+    },
+    "flexuralModulus": {
+     "value": 2354.8,
+     "unit": "MPa",
+     "errs": "none",
+     "n": 6,
+     "sd": 179.49,
+     "from": "Table 4"
+    }
+   }
+  },
+  {
+   "id": "240C-flat",
+   "role": "test",
+   "printed": "flat",
+   "material": {
+    "name": "pla",
+    "base": "pla",
+    "E": 3714.28,
+    "strength": 57.02
+   },
+   "measured": {
+    "flexuralStrength": {
+     "value": 88.0,
+     "unit": "MPa",
+     "errs": "low",
+     "n": 6,
+     "sd": 1.8,
+     "from": "Table 4"
+    },
+    "flexuralModulus": {
+     "value": 2329.86,
+     "unit": "MPa",
+     "errs": "none",
+     "n": 6,
+     "sd": 53.88,
+     "from": "Table 4"
+    }
+   }
+  },
+  {
+   "id": "260C-flat",
+   "role": "test",
+   "printed": "flat",
+   "material": {
+    "name": "pla",
+    "base": "pla",
+    "E": 3332.62,
+    "strength": 51.71
+   },
+   "measured": {
+    "flexuralStrength": {
+     "value": 92.8,
+     "unit": "MPa",
+     "errs": "low",
+     "n": 6,
+     "sd": 1.8,
+     "from": "Table 4"
+    },
+    "flexuralModulus": {
+     "value": 2479.02,
+     "unit": "MPa",
+     "errs": "none",
+     "n": 6,
+     "sd": 77.33,
+     "from": "Table 4"
+    }
+   }
+  }
+ ]
+}

@@ -1,0 +1,166 @@
+{
+ "id": "layer-bond-rivera-lopez-2024",
+ "family": "layer-bond tension",
+ "title": "PLA bars printed upright at five nozzle temperatures, pulled across their layers",
+ "source": {
+  "cite": "Rivera-López, Laz Pavón, Cabello Correa & Hernández Molina, Effects of Nozzle Temperature on Mechanical Properties of Polylactic Acid Specimens Fabricated by Fused Deposition Modeling, Polymers 16 (2024) 1867",
+  "doi": "10.3390/polym16131867",
+  "url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC11243908/",
+  "licence": "CC BY 4.0",
+  "opened": "2026-12-31"
+ },
+ "model": "tension-bar",
+ "assumed": [
+  "the pull is on a plain 10 x 4 mm bar (a dumbbell's gauge length)",
+  "Poisson's ratio from loadpath's card of the same plastic (PET and rPET as PETG)",
+  "the flat bar's strength and modulus at the same temperature are the in-plane material; the bond is loadpath's FDM default (0.6)",
+  "loadpath does not know the nozzle temperature"
+ ],
+ "specimens": [
+  {
+   "id": "180C",
+   "role": "test",
+   "printed": "upright",
+   "material": {
+    "name": "pla",
+    "base": "pla",
+    "E": 3220.46,
+    "strength": 45.5
+   },
+   "measured": {
+    "tensileStrength": {
+     "value": 18.86,
+     "unit": "MPa",
+     "errs": "low",
+     "n": 6,
+     "sd": 1.88,
+     "from": "Table 3"
+    },
+    "tensileModulus": {
+     "value": 3095.08,
+     "unit": "MPa",
+     "errs": "none",
+     "n": 6,
+     "sd": 87.49,
+     "from": "Table 3"
+    }
+   }
+  },
+  {
+   "id": "200C",
+   "role": "test",
+   "printed": "upright",
+   "material": {
+    "name": "pla",
+    "base": "pla",
+    "E": 3495.12,
+    "strength": 58.65
+   },
+   "measured": {
+    "tensileStrength": {
+     "value": 29.11,
+     "unit": "MPa",
+     "errs": "low",
+     "n": 6,
+     "sd": 0.79,
+     "from": "Table 3"
+    },
+    "tensileModulus": {
+     "value": 3233.96,
+     "unit": "MPa",
+     "errs": "none",
+     "n": 6,
+     "sd": 97.17,
+     "from": "Table 3"
+    }
+   }
+  },
+  {
+   "id": "220C",
+   "role": "test",
+   "printed": "upright",
+   "material": {
+    "name": "pla",
+    "base": "pla",
+    "E": 3660.66,
+    "strength": 57.64
+   },
+   "measured": {
+    "tensileStrength": {
+     "value": 32.73,
+     "unit": "MPa",
+     "errs": "low",
+     "n": 6,
+     "sd": 1.74,
+     "from": "Table 3"
+    },
+    "tensileModulus": {
+     "value": 2970.5,
+     "unit": "MPa",
+     "errs": "none",
+     "n": 6,
+     "sd": 170.15,
+     "from": "Table 3"
+    }
+   }
+  },
+  {
+   "id": "240C",
+   "role": "test",
+   "printed": "upright",
+   "material": {
+    "name": "pla",
+    "base": "pla",
+    "E": 3714.28,
+    "strength": 57.02
+   },
+   "measured": {
+    "tensileStrength": {
+     "value": 35.74,
+     "unit": "MPa",
+     "errs": "low",
+     "n": 6,
+     "sd": 1.74,
+     "from": "Table 3"
+    },
+    "tensileModulus": {
+     "value": 3245.0,
+     "unit": "MPa",
+     "errs": "none",
+     "n": 6,
+     "sd": 112.52,
+     "from": "Table 3"
+    }
+   }
+  },
+  {
+   "id": "260C",
+   "role": "test",
+   "printed": "upright",
+   "material": {
+    "name": "pla",
+    "base": "pla",
+    "E": 3332.62,
+    "strength": 51.71
+   },
+   "measured": {
+    "tensileStrength": {
+     "value": 35.3,
+     "unit": "MPa",
+     "errs": "low",
+     "n": 6,
+     "sd": 2.9,
+     "from": "Table 3"
+    },
+    "tensileModulus": {
+     "value": 3161.1,
+     "unit": "MPa",
+     "errs": "none",
+     "n": 6,
+     "sd": 117.89,
+     "from": "Table 3"
+    }
+   }
+  }
+ ]
+}
