@@ -38,3 +38,26 @@ def test_a_usb_port_is_drawn_round_its_socket_even_where_the_picture_is_square(t
     tool = oneshot._prism(port, 1.6, None, 0.0)
     a, b = port["size"]
     assert abs(tool.volume / np.ptp(tool.bounds[:, 1]) - (a * b - (1 - np.pi / 4) * b * b)) < 0.1             # round ends, not corners
+
+
+def test_a_window_is_its_glass(tmp_path):
+    """An opening the picture gives smaller than the part standing in it takes that part's outline, corners and all, and the fit's gap;
+    one with room to spare round its part stays as read."""
+    import trimesh
+    from shapely.geometry import box
+
+    from loadpath.oneshot import _shown
+
+    glass = trimesh.creation.extrude_polygon(box(-20, -15, 20, 15).difference(box(18, 13, 21, 16)), 1.8)
+    glass.export(tmp_path / "glass.stl")
+    brief = {"skin": 1.2, "material": "petg", "process": "fdm",
+             "components": [{"id": "glass", "shape": "glass.stl", "mass": 0.01, "alignTo": {"opening": "window", "face": "+z", "recess": 0.0}}]}
+    read = {"id": "window", "face": "+z", "centre": [0, 0, 12.0], "size": [39.6, 28.7], "sigma": 0.2}
+    tight, loose = dict(read), {**read, "size": [44.0, 34.0]}
+    _shown(brief, str(tmp_path), [tight])
+    _shown(brief, str(tmp_path), [loose])
+    gap = tight["follows"]["gapMm"]
+    assert 0.1 <= gap <= 0.5 and np.allclose(tight["size"], [40 + 2 * gap, 30 + 2 * gap], atol=0.02)
+    from shapely.geometry import Polygon
+    assert not Polygon(tight["outline"]).contains(box(19, 14, 19.5, 14.5)), "the glass's cut corner is lost"
+    assert "follows" not in loose and loose["size"] == [44.0, 34.0]

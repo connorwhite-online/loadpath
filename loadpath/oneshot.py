@@ -25,6 +25,7 @@ corrected by hand on the way: `corrections` in the brief lists what a person had
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import subprocess
@@ -70,6 +71,43 @@ def _plugs(brief, base, marks):
         rim = np.array(shell.buffer(gap, quad_segs=24).exterior.coords) - (lo + hi) / 2
         o.update(outline=rim.tolist(), size=np.ptp(rim, 0).tolist(),
                  follows={"part": c["id"], "connector": kind, "gapMm": round(gap, 2), "from": "the part's own shell" if drawn else "a round-ended slot of its size: the part is drawn as a box"})
+
+
+def _shown(brief, base, marks):
+    """An opening read from the picture that a part stands in (a watch's glass, a button) is that part's own outline with the fit's gap round
+    it. The picture gives the opening to about a millimetre and the glass its corners exactly; one read 1.3 mm short of its glass
+    pushed the glass under the skin and left no room for anything below it. Taken where the part is too big for the reading, which cannot be since
+    it is there, or fills it as closely as the picture can tell (3 sigma a side); a part well inside its opening leaves the reading as it is."""
+    import trimesh
+    from shapely.geometry import Polygon
+    from shapely.ops import unary_union
+
+    from .interiorfits import side_gap
+
+    by, skin = {m["id"]: m for m in marks if not {"lost", "holes", "told", "follows"} & set(m)}, brief.get("skin", 1.6)
+    for c in brief["components"]:
+        to = c.get("alignTo") or {}
+        o, deep = by.get(to.get("opening")), to.get("recess", 0.3)
+        if o is None or not isinstance(c.get("shape"), str) or c.get("rotate", "none") != "none" or to.get("face", o["face"]) != o["face"] or deep >= skin:
+            continue
+        m = trimesh.load(os.path.join(base, c["shape"]), force="mesh")
+        ax, side = "xyz".index(o["face"][1]), int(o["face"][0] == "+")
+        flat, out = [k for k in range(3) if k != ax], 1 if side else -1
+        cuts = []
+        for d in np.linspace(max(deep, 0.0), skin, 6)[:-1] + 0.05 - deep:                       # below the part's own face, through the skin
+            cut = m.section(np.eye(3)[ax], np.eye(3)[ax] * (m.bounds[side][ax] - out * d))
+            cuts += [Polygon(q[:, flat]).buffer(0) for q in (cut.discrete if cut is not None else []) if len(q) > 3]
+        shape = unary_union(cuts)
+        if shape.geom_type != "Polygon" or shape.is_empty:       # several stems: no one outline
+            continue
+        lo, hi = np.array(shape.bounds[:2]), np.array(shape.bounds[2:])
+        gap = max(side_gap(c, np.ptp(m.bounds, 0), brief.get("material"), brief.get("process"))[0][k] for k in flat)
+        slack = (np.array(o["size"]) - (hi - lo)) / 2 - gap
+        if slack.min() >= 0 and slack.max() > 3 * o["sigma"]:
+            continue
+        rim = np.array(shape.buffer(gap, quad_segs=24).exterior.coords) - (lo + hi) / 2
+        o.update(outline=rim.tolist(), follows={"part": c["id"], "gapMm": round(gap, 2), "from": "the part's own outline", "read": np.round(o["size"], 2).tolist()},
+                 size=np.ptp(rim, 0).tolist())
 
 
 def _prism(patch, skin, half_extent, round_=0.0):
@@ -321,6 +359,7 @@ def exterior_from_picture(brief, base, out):
             found[-1]["holes"] = [{**h, "off": [0.0 if k == ax else v for k, v in enumerate(h["off"])]} for h in twin["holes"]]
     _follow(brief, base, found)
     _plugs(brief, base, found)
+    _shown(brief, base, found)
     seam = {}
     if brief.get("seam"):
         ring, read = seam_split(fit, body, brief["seam"])
@@ -363,7 +402,8 @@ def _wait(proc, layout, brief, t0):
             continue
         free = False
         if cut and not cut.get("screws") and not (cut.get("snaps") or {}).get("count"):
-            os.killpg(proc.pid, signal.SIGTERM)                  # the run and the solvers it started
+            with contextlib.suppress(ProcessLookupError):        # it may have ended by itself in the meantime
+                os.killpg(proc.pid, signal.SIGTERM)              # the run and the solvers it started
             proc.wait()
             return {"from": "-z", "why": "screws from the underside, which the picture does not show"}
     return None
@@ -516,7 +556,7 @@ def score(out, brief, clock=None, base="."):
     apart = [o["id"] for o in ports if not (o.get("moved") or {}).get("ok", True)]
     rows["openings"] = {"ok": not gone and not apart, "value": f"{len(ports) + len(named) - len(gone)} of {len(ports) + len(named)} openings"
                         + (f", {told} of them told" if told else "")
-                        + "".join(f", {o['id']} drawn round the {o['follows']['connector']} socket" for o in ports if o.get("follows")) + (f"; not in the picture or not on a face: {', '.join(gone)}" if gone else "")
+                        + "".join(f", {o['id']} drawn round the {o['follows'].get('connector') or o['follows']['part']}{' socket' if 'connector' in o['follows'] else ''}" for o in ports if o.get("follows")) + (f"; not in the picture or not on a face: {', '.join(gone)}" if gone else "")
                         + (f"; not where the part that shows in it would be: {', '.join(apart)}" if apart else "")}
     n = len(brief["components"])
     at = ((enc.get("placement") or {}).get("components") or {})
