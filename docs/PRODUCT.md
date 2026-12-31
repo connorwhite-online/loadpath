@@ -15,9 +15,10 @@ the size on the line. A board can be its `.kicad_pcb` or a STEP of it with its p
 It prints a short list and writes the same to `out/product.json`:
 
 - what each line became, or why it is not a part to place (a screw, a resistor on a board, tape);
-- **Assumed**: every figure nobody gave or published, with what it was taken from;
-- **Needed before it can be placed**: each missing thing with its question, and sometimes an offer;
-- which opening each port shows in, which openings nothing on the list shows in, and which are proposed. A proposed opening is never cut unasked.
+- which opening each port shows in, and which ports have no hole. A hole is never cut unasked;
+- **Assumed**: every figure nobody gave or published, with what it was taken from. Sources are shortened on screen and whole in `product.json`, where the
+  assumptions that change nothing in the brief are too (the report gives their count);
+- **Needed first**, last on the page: each missing thing as one question, with what is taken if you accept it unanswered (`else`).
 
 If something needed is missing it stops there with exit code 2. Answer by name, or take an offer by name; there is no way to take all of
 them unread:
@@ -32,12 +33,25 @@ python -m loadpath product form.stl parts.csv --use hand --out out/ --answer boa
 | `PART.size` | mm, and grams if known (`12x12x3, 1.5`), or `none` if it is not inside | leave it out |
 | `PART.mass` | grams | its body at 2 g/cm³, kicad.py's estimate for a moulded package |
 | `PART.MOUTH.opening` | a side and a place on it, `-y@0,3.2`, or `none` | where the board's other ports put it, else closed in |
-| `OPENING.shows` | a part and its side, `board:-y`, or `air` | air |
+| `OPENING.shows` | a part and its side, `board:-y` or `board:top`, or `air`; asked once for each side of the form | air |
 
 A figure nobody asked about can be told the same way: `mass` (g), `watts`, `maxTemp` (C), `growth`, `tolerance` and `margin` (mm), as `board.margin=0.1`.
 
 With nothing needed missing, `out/product.brief.json` is a brief like any other: read it, change it, run it again. `--run` hands it to
 `loadpath enclosure --run`. Over MCP the same is `loadpath_product`.
+
+**What it does not ask.** Only what changes where a part goes, whether it holds or whether it reaches its opening. The rest is taken and listed under
+the name it can still be answered by (`--answer filter.size=6x4x0.1`):
+
+| taken | when |
+|---|---|
+| a sheet is not placed | it is thinner than the room left each side of a part anyway (interiorfits.py): a 0.1 mm dust filter against 0.2 mm |
+| a mass, at 2 g/cm³ | even as solid steel a fall would push it with less than the 10 N its holder must stand anyway (mounts.py), and all masses taken so are together under 2% of the known whole (interiorlayout.py) |
+| openings are the screws' | round, at least two, as many as the list has of one screw, between its clearance hole and the way for its head (fasteners.py) |
+| rows of slots are for air | nothing on the list works through them (a speaker, a microphone, a sensor, a fan); if something does, the question helps but holds nothing up |
+| a line is no part to place | the list shows it: a second product with its own board and feet, a heading with a row number, a strap, rubber feet, a gasket with no size, a flexible circuit, a veneer |
+
+A part that takes room and has no size is always asked about.
 
 ## What it decides, and from what
 
@@ -61,13 +75,13 @@ this was written, nothing in loadpath read a list, so every column was zero:
 
 | product | list lines sorted right | parts found | worst size error on an axis | openings given to the right part | questions that stop it |
 |---|---|---|---|---|---|
-| TinyWATCH S3 | 9 of 9 | 3 of 4 | 0.01 mm | 5 of 5 | 5 |
-| room multisensor | 54 of 55 | 2 of 2 | 14.5 mm | 4 of 4 | 5 |
-| Omi pendant | 84 of 88 | 4 of 6 | 1.7 mm | 0 of 2 | 13 |
-| Ubo Pod | 6 of 8 | 2 of 3 | 8.6 mm | 6 of 10 | 10 |
-| Near-DAP case | 5 of 5 | 1 of 1 | 10.5 mm | 6 of 6 | 5 |
+| TinyWATCH S3 | 9 of 9 | 3 of 4 | 0.01 mm | 5 of 5 | 3 |
+| room multisensor | 54 of 55 | 2 of 2 | 14.5 mm | 4 of 4 | 3 |
+| Omi pendant | 84 of 88 | 4 of 6 | 1.7 mm | 0 of 2 | 4 |
+| Ubo Pod | 6 of 8 | 2 of 3 | 8.6 mm | 6 of 10 | 7 |
+| Near-DAP case | 5 of 5 | 1 of 1 | 10.5 mm | 6 of 6 | 3 |
 
-The parts and openings are counted after the questions are answered. From the form and the list alone it is 9 of 16 parts and 11 of 27 openings.
+The questions were 5, 5, 15, 10 and 5 until the same day (#248). The parts and openings are counted after the questions are answered. From the form and the list alone it is 9 of 16 parts and 11 of 27 openings.
 
 Each question was answered from the maker's documents where they do, else what was offered was accepted, and both are in `answers.json`; three sizes there (the
 watch's display, the multisensor's air sensor, no maker's figure read) are the ones our own interior cases assume. Every figure in all five briefs had its source.

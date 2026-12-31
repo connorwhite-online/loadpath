@@ -227,6 +227,119 @@ def test_four_of_a_thing_are_asked_about_once(world):
     assert rep["ready"] and [c["mass"] for c in brief["components"]] == [0.0002] * 4
 
 
+def _hole(id, x, y, d=None, w=None, **k):
+    a = np.linspace(0, 2 * np.pi, 48, endpoint=False)
+    loop = np.c_[np.cos(a), np.sin(a)] * d / 2 if d else np.array([[-1, -1], [1, -1], [1, 1], [-1, 1]]) * np.array(w) / 2
+    return {"id": id, "face": id[:2], "centre": [x, y, 10 if id[0] == "+" else -10], "outline": loop.tolist(), **k}
+
+
+def test_a_side_is_asked_about_once_and_one_opening_can_be_told_apart(world):
+    kw = dict(lines=[_line(1, "Main board")], idle=[_hole("+z1", 0, 0, 10), _hole("+z2", 8, 9, 4), _hole("+z3", -8, 9, w=(3, 5)), _hole("-z1", 0, 0, 6)])
+    _, rep = world([_board()], **kw)
+    ms = {m["id"]: m for m in rep["missing"]}
+    assert set(ms) == {"zmax1.shows", "zmin1.shows"} and all(m["blocks"] for m in ms.values())
+    assert all(i in ms["zmax1.shows"]["ask"] for i in ("zmax1", "zmax2", "zmax3"))
+    brief, rep = world([_board()], **kw, answers={"zmax1.shows": "board:top", "zmax3.shows": "air"}, accept=["zmin1.shows"])
+    seen = {o for o in [brief["components"][0].get("alignTo", {}).get("opening"), *brief["components"][0].get("through", [])] if o}
+    assert rep["ready"] and seen == {"zmax1", "zmax2"} and {r["openings"][0]: r["shows"] for r in rep["openings"]["idle"]}["zmax3"] == "air"
+    _, rep = world([_board()], **kw, answers={"zmax2.shows": "board:top"})                       # telling one leaves the others asked about
+    assert {m["id"] for m in rep["missing"]} == {"zmin1.shows", "zmax1.shows"} and not any("zmax2" in m["ask"] for m in rep["missing"])
+
+
+def test_openings_as_many_as_the_screws_are_theirs_unless_somebody_says_otherwise(world):
+    screws = lambda n, d: _line(2, "Screw", "fastener", n, kind="screw", thread=[d, 6.0])
+    two = [_hole("-z1", -10, 0, 4.6), _hole("-z2", 10, 0, 4.6)]
+    _, rep = world([_board()], lines=[_line(1, "Main board"), screws(2, 2.0)], idle=two)
+    assert rep["ready"] and any(a["id"] == "zmin1.shows" and "screws" in a["value"] for a in rep["assumed"])
+    brief, rep = world([_board()], lines=[_line(1, "Main board"), screws(2, 2.0)], idle=two, answers={"zmin1.shows": "board:-z"})
+    assert brief["components"][0].get("alignTo", {}).get("opening") == "zmin1" and not any(a["id"] == "zmin1.shows" for a in rep["assumed"])
+    for lines, holes in ((screws(3, 2.0), two), (screws(2, 5.0), two), (screws(2, 2.0), [_hole("-z1", -10, 0, w=(4.6, 4.6)), _hole("-z2", 10, 0, w=(4.6, 4.6))]), (screws(1, 2.0), two[:1])):
+        _, rep = world([_board()], lines=[_line(1, "Main board"), lines], idle=holes)          # another count, too thick a screw, square holes, one alone
+        assert [m["id"] for m in rep["missing"]] == ["zmin1.shows"] and not rep["ready"]
+
+
+def test_slots_are_for_air_unless_a_part_works_through_them_and_nothing_waits_for_it(world):
+    slots = [_hole(f"{f}{i}", 3 * i, 0, w=(1, 8), group=f"{f} grille 1", kind="grille") for f in ("+z", "-z") for i in range(1, 5)]
+    _, rep = world([_board()], lines=[_line(1, "Main board")], idle=slots)
+    assert rep["ready"] and not rep["missing"] and {a["id"] for a in rep["assumed"]} >= {"zmax1.shows", "zmin1.shows"}
+    horn = Part("speaker", "Speaker", "speaker", solid=_box([-5, -5, -2], [5, 5, 2]), figures={"size": CAD, "mass": Figure(0.003, SAID)})
+    _, rep = world([horn], lines=[_line(1, "Speaker")], idle=slots)
+    assert rep["ready"] and [(m["id"], m["blocks"]) for m in rep["missing"]] == [("zmax1.shows", False)]
+    brief, rep = world([horn], lines=[_line(1, "Speaker")], idle=slots, answers={"zmin1.shows": "speaker:bottom"})
+    assert brief["components"][0]["alignTo"] == {"opening": "zmin1", "face": "-z"}
+
+
+def test_a_mass_is_taken_only_where_neither_its_holder_nor_the_total_can_tell(world):
+    lens = lambda d: Part("lens", "Lens", "optic", figures={"size": Figure([d, d, 2.0], SAID)})
+    kw = dict(lines=[_line(1, "Main board"), _line(2, "Lens")])
+    light = 4.0 * 4.0 * 2.0 * product.FILL * 1e-6
+    brief, rep = world([_board(0.02), lens(4.0)], **kw)
+    row = next(a for a in rep["assumed"] if a["id"] == "components.lens.mass")
+    assert rep["ready"] and row["value"] == pytest.approx(light) and "%" in row["from"] and " N" in row["from"] and evalbom.unsaid(brief, rep) == []
+    _, rep = world([_board(0.02), lens(12.0)], **kw)                                             # as steel, a fall throws it harder than its holder must stand
+    assert [m["id"] for m in rep["missing"]] == ["lens.mass"]
+    _, rep = world([_board(0.001), lens(4.0)], lines=[kw["lines"][0], _line(2, "Lens", quantity=8)])        # eight of them are not lost in so light a product
+    assert [m["id"] for m in rep["missing"]] == ["lens.mass"]
+    brief, rep = world([_board(0.02), lens(4.0)], **kw, answers={"lens.mass": "0.5"})
+    assert next(c for c in brief["components"] if c["id"] == "lens")["mass"] == 0.0005
+
+
+def test_a_sheet_thinner_than_the_room_round_a_part_is_said_and_not_placed(world):
+    sheet = lambda t: Part("filter", "Dust filter", "filter", figures={"size": Figure([6, 4, t], SAID), "mass": Figure(1e-5, SAID)})
+    kw = dict(lines=[_line(1, "Main board"), _line(2, "Dust filter")])
+    brief, rep = world([_board(), sheet(0.1)], **kw)
+    assert rep["ready"] and "filter" not in {c["id"] for c in brief["components"]} and any(a["id"] == "filter.size" and a["value"] == "not placed" for a in rep["assumed"])
+    brief, _ = world([_board(), sheet(0.1)], **kw, answers={"filter.size": "6x4x0.1"})
+    assert "filter" in {c["id"] for c in brief["components"]}
+    brief, _ = world([_board(), sheet(0.6)], **kw)
+    assert "filter" in {c["id"] for c in brief["components"]}
+
+
+def test_what_the_list_shows_to_need_no_place_is_listed_and_can_still_be_placed(world):
+    lines = [_line(1, "Main board"), _line(2, "Strap", "unknown", apart="it goes on the outside")]
+    _, rep = world([_board()], lines=lines)
+    row = next(a for a in rep["assumed"] if a["id"] == "strap.size")
+    assert rep["ready"] and row["from"] == "it goes on the outside" and "strap.size" in product.describe(rep)
+    brief, rep = world([_board()], lines=lines, answers={"strap.size": "10x5x2, 1"})
+    assert {c["id"] for c in brief["components"]} == {"board", "strap"} and not any(a["id"] == "strap.size" for a in rep["assumed"])
+
+
+def test_two_sockets_of_one_kind_with_no_hole_are_one_question_with_both_places(world):
+    part = _board()
+    part.mouths = [Mouth(f"hdmi-{k}", "-x", [-15, 5.0 * k, 3], SLOT, "hdmi-d", source=CAD) for k in (0, 1)]
+    at = lambda x: [{"face": "-y", "centre": [x, -30, 0]}]
+    kw = dict(lines=[_line(1, "Main board")], proposed=[{"part": "board", "mouth": "hdmi-0", "outline": SLOT, "faces": at(-2.5)}, {"part": "board", "mouth": "hdmi-1", "outline": SLOT, "faces": at(2.5)}])
+    _, rep = world([part], **kw)
+    assert [m["id"] for m in rep["missing"]] == ["board.hdmi-0.opening"] and "-y@2.5,0" in product.describe(rep) and "-y@-2.5,0" in product.describe(rep)
+    brief, rep = world([part], **kw, answers={"board.hdmi-0.opening": "none"})
+    assert rep["ready"] and brief["openings"] == []
+    brief, rep = world([part], **kw, accept=["board.hdmi-0.opening"])
+    assert rep["ready"] and np.allclose(sorted(trimesh.load(world.out / o["shape"], force="mesh").bounds.mean(0)[0] for o in brief["openings"]), [-2.5, 2.5], atol=1e-3)
+
+
+def test_a_part_whose_size_was_told_is_not_asked_about_again(world):
+    part = Part("board-1", "Xiao", "dev-board", missing=[{"what": "which board", "why": "several", "ask": "Which one is it?"}])
+    _, rep = world([part], lines=[_line(1, "Xiao")], use=None, answers={"board-1.size": "21x17x3, 2"}, accept=["use"])
+    assert rep["ready"] and not rep["missing"]
+    said = product.describe(rep)
+    assert said.count("held and dropped") == 1, "what was accepted is said once"
+
+
+def test_a_size_that_is_no_size_is_refused_with_the_way_to_say_it(world):
+    with pytest.raises(ValueError, match="on the part's own line"):
+        world([], lines=[_line(1, "Display")], answers={"display.size": "ST7789"})
+
+
+def test_the_report_has_every_question_last_one_line_each_and_no_address(world):
+    part = _board()
+    part.figures["mass"] = Figure(0.006, "assumed", "what its sheet says; " + "and so on " * 30 + "https://example.com/a (read 2026-12-31)")
+    _, rep = world([part], lines=[*BOARD["lines"], _line(4, "Buzzer thing"), _line(5, "Gizmo", "unknown")], matched=BOARD["matched"])
+    said = product.describe(rep).splitlines()
+    at = [next(i for i, s in enumerate(said) if s.strip().startswith(m["id"] + ":")) for m in rep["missing"] if m["blocks"]]
+    assert max(at) - min(at) == len(at) - 1 and not any(s.startswith(("Assumed", "What shows")) for s in said[min(at):])
+    assert "http" not in "\n".join(said) and any("http" in a["from"] for a in rep["assumed"])
+
+
 def test_the_evals_lists_and_answers_fit_each_other():
     a = evalbom.answers()
     for name in evalbom.PRODUCTS:
