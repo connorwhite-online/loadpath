@@ -1317,14 +1317,72 @@ def _thin_spots(hm, solid, origin, pitch, vm, body, peak, radius, taken, count=3
     return out
 
 
-# Buckling is read on a grid of at most this many cells. The eigensolver
+# Buckling is read on a grid of about this many cells' volume. The eigensolver
 # factors the stiffness once and solves with it every iteration, so the cost
-# grows fast with size: the 23 g wall bracket took 11 s at 5k cells, 17 s at
-# 21k and 144 s at 71k (5.7 GB). The coarse grid reads low, the safe side:
-# 1.44 / 1.54 / 1.37 at 5k / 11k / 21k cells against 1.81-1.83 at 42-71k.
-# The search verifies every outcome, so this is per outcome: at 20k cells
-# the arm link and turret spent 37-52 s each.
+# grows fast with size, and the search verifies every outcome.
 BUCKLING_CELLS = 12_000
+# A wall thinner than its cells is read once more, finer, when what the grid
+# leaves unsure decides whether the part passes: at most this many cells.
+BUCKLING_FINE_CELLS = 40_000
+# What a cut trilinear cell adds to the bending stiffness of a wall t thick
+# that crosses the grid at an angle, at most: 1 + LOCKING q (h / t)^2, with
+# q = 4 (nx^2 ny^2 + ny^2 nz^2 + nz^2 nx^2) of its normal n, 0 for a wall square
+# to the grid and 1 at 45 degrees. Clamped strips against Euler's load, 0.7-2
+# cells thick in seven directions: 0.0-1.24 (tests/test_buckling_check.py).
+LOCKING = 1.25
+
+
+def _wall_samples(mesh, count=4000):
+    """Points spread over a part's surface with the thickness under each and
+    q of its normal (see LOCKING): (tree, thickness, q), or None. The
+    thickness is a ray's straight in to a surface that faces its own, as
+    surface_thickness reads it."""
+    import trimesh
+    from scipy.spatial import cKDTree
+
+    m = trimesh.Trimesh(np.array(mesh.vertices, float), np.array(mesh.faces), process=True)
+    m.update_faces(m.nondegenerate_faces())
+    pts, fi = trimesh.sample.sample_surface(m, count, seed=0)
+    n = m.face_normals[fi]
+    start = pts - 1e-3 * n
+    got = [m.ray.intersects_location(start[k:k + 500], -n[k:k + 500], multiple_hits=False)
+           for k in range(0, len(start), 500)]
+    ri = np.concatenate([g[1] + 500 * k for k, g in enumerate(got)]).astype(int)
+    if not len(ri):
+        return None
+    loc = np.concatenate([np.reshape(g[0], (-1, 3)) for g in got])
+    out = m.face_normals[np.concatenate([g[2] for g in got]).astype(int)]
+    ok = np.einsum("ij,ij->i", n[ri], out) < _FACING
+    ri, loc = ri[ok], loc[ok]
+    if not len(ri):
+        return None
+    s = n[ri] ** 2
+    q = 4.0 * (s[:, 0] * s[:, 1] + s[:, 1] * s[:, 2] + s[:, 2] * s[:, 0])
+    return cKDTree(pts[ri]), np.linalg.norm(loc - start[ri], axis=1), q
+
+
+def _grid_excess(walls, sub, cut, nu, mode):
+    """How much stiffer than the part its grid can be in a buckling mode
+    (>= 1): each element's strain energy in the mode over what the wall there
+    would hold, a wall on whole cells rounded up to them, one on cut cells
+    locked (LOCKING). A load factor over this is one the part has."""
+    if walls is None:
+        return 1.0
+    tree, thick, q = walls
+    h = sub.pitch
+    ue = mode[sub.edof]
+    if cut is None:
+        from .fem import hex8_ke
+
+        en = np.einsum("ei,ij,ej->e", ue, hex8_ke(nu), ue)
+    else:
+        en = np.einsum("ei,ij,ej->e", ue, cut.ke_full, ue)
+        c = cut.cut_index
+        en[c] = np.einsum("ei,eij,ej->e", ue[c], cut.ke_cut, ue[c])
+    at = tree.query(sub.origin + (sub.elem_ijk + 0.5) * h)[1]
+    cells = np.maximum(thick[at], 1e-6) / h
+    over = np.maximum(np.ceil(cells - 0.02) / cells, 1.0) ** 3 if cut is None else 1.0 + LOCKING * q[at] / cells ** 2
+    return float(en.sum() / (en / over).sum())
 
 
 def _uniform_pull(mesh, fixed, force):
@@ -1357,6 +1415,38 @@ def _uniform_pull(mesh, fixed, force):
 
 def _buckling(study: Study, mesh, vol: float, pitch: float, contact_band: float | None,
               directions: list) -> dict | None:
+    """The part's linear buckling (_buckling_on) on a grid of BUCKLING_CELLS.
+    Read again on a finer one, down to BUCKLING_FINE_CELLS, when the factor falls
+    short of the goal's safety factor only for what the first grid leaves
+    unsure. What is reported is the factor the part has at least; a case the
+    last grid still leaves unsure says so (`unresolved`)."""
+    whole = getattr(study, "stock", None)
+    walls = _wall_samples(mesh)
+    if whole:
+        # with its bought members (stock.py): their stiffness is in bc.springs; their own buckling
+        # (column, wall) is read in closed form from what they carry (stock.assess)
+        from .stock import assembly_mesh
+        mesh = assembly_mesh(study, mesh)
+        vol = float(mesh.volume)
+    pb = max(pitch, (vol / BUCKLING_CELLS) ** (1.0 / 3.0))
+    t0 = time.time()
+    goal = study.goal.safety_factor or 0.0
+    while True:
+        out = _buckling_on(study, mesh, pb, contact_band, directions, walls)
+        if out is None:
+            return None
+        unsure = [c for c in out["cases"] if c["factor"] is not None and c["factor"] < goal <= c["gridFactor"]]
+        # the next grid: 1.5x finer, its cells growing as the square (a wall) to the cube (a solid)
+        if not unsure or out["cells"] * 1.5 ** 2.5 > BUCKLING_FINE_CELLS:
+            break
+        pb /= 1.5
+    for c in unsure:
+        c["unresolved"] = True
+    out["seconds"] = time.time() - t0
+    return out
+
+
+def _buckling_on(study: Study, mesh, pb: float, contact_band: float | None, directions: list, walls) -> dict | None:
     """The part's linear buckling load factor per load case: the multiple of
     the case's loads at which a perfect version of it buckles (nonlinear.
     linear_buckling, incompatible-mode hex8: a column one cell thick reads
@@ -1364,21 +1454,27 @@ def _buckling(study: Study, mesh, vol: float, pitch: float, contact_band: float 
     the goal's safety factor is the margin asked of it. Gravity counts; heat
     does not; the material is read isotropic (a layered process's softer
     across-layer stiffness is not in it). `directions` are the cases' worst force directions from the
-    stress check (None for a fixed force). None when nothing holds the part."""
+    stress check (None for a fixed force). None when nothing holds the part.
+
+    The grid's cells carry the share of them the part fills (cutcell.ShareGrid),
+    so a wall keeps its thickness: whole cells made a 1.24 mm wall 1.47 mm
+    thick and read a printed tube at 2.35x its measured buckling load
+    (docs/VALIDATION.md). Whole cells stay under a pressure (its wetted nodes
+    are the staircase's) and with bought members. `gridFactor` is the grid's own answer, `factor`
+    that over _grid_excess."""
+    from .cutcell import ShareGrid
     from .directions import expand
     from .nonlinear import linear_buckling, solid_submesh
 
     t0 = time.time()
     mat = study.material
-    if getattr(study, "stock", None):
-        # with its bought members (stock.py): their stiffness is in bc.springs; their own buckling
-        # (column, wall) is read in closed form from what they carry (stock.assess)
-        from .stock import assembly_mesh
-        mesh = assembly_mesh(study, mesh)
-        vol = float(mesh.volume)
-    pb = max(pitch, (vol / BUCKLING_CELLS) ** (1.0 / 3.0))
-    solid, origin = voxelize(mesh, pb)
-    hm = HexMesh(np.argwhere(solid), pb, origin)
+    cut = None
+    if getattr(study, "stock", None) or any(ld.pressure for case in study.load_cases for ld in case.loads):
+        solid, origin = voxelize(mesh, pb)
+        hm = HexMesh(np.argwhere(solid), pb, origin)
+    else:
+        cut = ShareGrid(mesh, pb, mat.nu)
+        solid, origin, hm = cut.solid, cut.origin, cut.mesh
     hm.stock_elastic = mat.nu
     bc = boundary_conditions(study, hm, check_loads=False, tol_floor=0.5 * (contact_band or 0.0) + 0.5 * pb)
     if not bc.fixed.any() and not bc.pinned and not bc.seats:
@@ -1393,10 +1489,12 @@ def _buckling(study: Study, mesh, vol: float, pitch: float, contact_band: float 
     held_lbl = np.unique(lbl[tuple(ijk[bc.support_nodes[hm.enode].any(axis=1)].T)])
     keep_el = np.isin(lbl[tuple(ijk.T)], held_lbl)
     if not keep_el.all():
-        hm = HexMesh(ijk[keep_el], pb, origin)
+        if cut is not None:
+            cut = cut.restrict(keep_el)
+        hm = HexMesh(ijk[keep_el], pb, origin) if cut is None else cut.mesh
         hm.stock_elastic = mat.nu
         bc = boundary_conditions(study, hm, check_loads=False, tol_floor=0.5 * (contact_band or 0.0) + 0.5 * pb)
-    fg = gravity_force(hm, np.ones(hm.n_elem), bc.gravity, bc.fixed) if bc.gravity is not None else None
+    fg = gravity_force(hm, np.ones(hm.n_elem) if cut is None else cut.fill, bc.gravity, bc.fixed) if bc.gravity is not None else None
     spreads = bc.spreads or [None] * len(study.load_cases)
     rhs, layout = expand(bc.loads, spreads, fg)
     forces = []
@@ -1418,9 +1516,14 @@ def _buckling(study: Study, mesh, vol: float, pitch: float, contact_band: float 
         hold[(3 * np.asarray(s_[0])[:, None] + np.arange(3)).ravel()] = True      # a seat holds its piece
     sub, el, _, vecs = solid_submesh(hm, np.ones(hm.n_elem, bool), hold, [bc.fixed.astype(float)] + forces)
     fixed, forces = vecs[0] > 0.5, vecs[1:]
+    if cut is not None:
+        cut = cut.restrict(np.isin(np.arange(hm.n_elem), el))
+        sub = cut.mesh
     loaded = [i for i, f in enumerate(forces) if np.any(f)]
     cases = [{"name": c.name, "factor": None} for c in study.load_cases]
-    if sub.n_elem and springs is None and not bc.seats and not getattr(study, "stock", None):
+    # (part-filled cells take a whole cell's share of the load, so there the pull is not quite uniform)
+    if sub.n_elem and springs is None and not bc.seats and not getattr(study, "stock", None) \
+            and not (cut is not None and cut.cut.any()):
         loaded = [i for i in loaded if not _uniform_pull(sub, fixed, forces[i])]
     if sub.n_elem and loaded:
         ks = None
@@ -1455,7 +1558,7 @@ def _buckling(study: Study, mesh, vol: float, pitch: float, contact_band: float 
                     kc = lin if ks is None else (ks if lin is None else (ks + lin).tocsr())
                     try:
                         res += linear_buckling(sub, mat.nu, mat.E, fixed, [forces[i]], n_modes=1, springs=kc,
-                                               direct_max_dof=10 ** 6, tol=1e-5, rough_above=rough)
+                                               direct_max_dof=10 ** 6, tol=1e-5, rough_above=rough, cut=cut)
                     except (RuntimeError, ValueError, ArithmeticError) as exc:
                         cases[i]["error"] = str(exc)
                         res.append(None)
@@ -1463,7 +1566,7 @@ def _buckling(study: Study, mesh, vol: float, pitch: float, contact_band: float 
                 loaded, res = [p[0] for p in pairs], [p[1] for p in pairs]
             else:
                 res = linear_buckling(sub, mat.nu, mat.E, fixed, [forces[i] for i in loaded], n_modes=1,
-                                      springs=ks, direct_max_dof=10 ** 6, tol=1e-5, rough_above=rough)
+                                      springs=ks, direct_max_dof=10 ** 6, tol=1e-5, rough_above=rough, cut=cut)
         except (RuntimeError, ValueError, ArithmeticError) as exc:
             for i in loaded:
                 cases[i]["error"] = str(exc)
@@ -1472,7 +1575,8 @@ def _buckling(study: Study, mesh, vol: float, pitch: float, contact_band: float 
             lam = float(r.factors[0])
             if np.isfinite(lam):
                 mode = r.modes[0].reshape(-1, 3)
-                cases[i].update(factor=lam, modeAt=sub.node_xyz[int(np.argmax(np.linalg.norm(mode, axis=1)))].tolist())
+                cases[i].update(factor=lam / _grid_excess(walls, sub, cut, mat.nu, r.modes[0]), gridFactor=lam,
+                                modeAt=sub.node_xyz[int(np.argmax(np.linalg.norm(mode, axis=1)))].tolist())
     got = [c["factor"] for c in cases if c["factor"] is not None]
     return {"factor": min(got) if got else None, "cases": cases, "pitch": pb,
             "cells": int(hm.n_elem), "seconds": time.time() - t0}
@@ -3122,7 +3226,10 @@ def _verify_part(study: Study, mesh, max_cells: int = 60_000, min_pitch: float |
                         f"{worst['name']}: buckles at {bk['factor']:.2f}x its loads (linear buckling), under "
                         f"the safety factor {goal_sf:g}; the mode is largest near "
                         f"({', '.join(f'{v:.1f}' for v in worst.get('modeAt', []))}). Thicken or brace the "
-                        "slender member carrying compression there.")
+                        "slender member carrying compression there." + (
+                            f" Its walls are too thin for the check's grid ({bk['pitch']:.2g} mm): the grid itself "
+                            f"reads {worst['gridFactor']:.2f}x, which is not a load to rely on."
+                            if worst.get("unresolved") else ""))
     if env is not None and len(env):
         # how evenly the material is worked: mean von Mises over the near
         # peak (99.9th percentile, so one singular node does not set it).

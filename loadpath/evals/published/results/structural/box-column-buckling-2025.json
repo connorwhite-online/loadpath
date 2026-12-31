@@ -4,10 +4,10 @@
   {
    "quantity": "bucklingLoad",
    "tests": 3,
-   "median": 1.392,
-   "lowest": 0.958,
-   "highest": 2.354,
-   "unsafe": 2
+   "median": 0.958,
+   "lowest": 0.659,
+   "highest": 1.622,
+   "unsafe": 1
   }
  ],
  "rows": [
@@ -17,8 +17,8 @@
    "quantity": "bucklingLoad",
    "unit": "N",
    "measured": 1175,
-   "predicted": 2766.0,
-   "ratio": 2.354,
+   "predicted": 1906.0,
+   "ratio": 1.622,
    "unsafe": true
   },
   {
@@ -27,8 +27,8 @@
    "quantity": "bucklingLoad",
    "unit": "N",
    "measured": 1910,
-   "predicted": 1830.0,
-   "ratio": 0.958,
+   "predicted": 1260.0,
+   "ratio": 0.659,
    "unsafe": false
   },
   {
@@ -37,9 +37,9 @@
    "quantity": "bucklingLoad",
    "unit": "N",
    "measured": 1315,
-   "predicted": 1830.0,
-   "ratio": 1.392,
-   "unsafe": true
+   "predicted": 1260.0,
+   "ratio": 0.958,
+   "unsafe": false
   }
  ],
  "errors": [],

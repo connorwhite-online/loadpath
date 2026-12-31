@@ -590,12 +590,24 @@ def scan_voxelize(mesh, pitch, origin, dims, chunk=200_000):
     decides them, but found by rasterizing each triangle onto the cell
     columns it covers instead of casting a ray per column: the sub-cell grid
     has 16x the columns, and per-ray queries took 20 s of a 100 s verify."""
-    tri = np.asarray(mesh.triangles, float)
     dims = np.asarray(dims, int)
     jit = pitch * 1e-4
     # column centres, with verify.voxelize's jitter off exact edges
-    ox = origin[0] + 0.5 * pitch + 0.37 * jit
-    oy = origin[1] + 0.5 * pitch + 0.61 * jit
+    cl, za, zb = _spans(mesh, pitch, origin[0] + 0.5 * pitch + 0.37 * jit, origin[1] + 0.5 * pitch + 0.61 * jit,
+                        dims, chunk)
+    zc0 = origin[2] + 0.5 * pitch
+    ka = np.clip(np.floor((za - zc0) / pitch) + 1, 0, dims[2]).astype(np.int64)   # first centre > za
+    kb = np.clip(np.ceil((zb - zc0) / pitch), 0, dims[2]).astype(np.int64)        # first centre >= zb
+    diff = np.zeros((dims[0] * dims[1], dims[2] + 1), np.int32)
+    np.add.at(diff, (cl, ka), 1)
+    np.add.at(diff, (cl, kb), -1)
+    return (np.cumsum(diff, axis=1)[:, :-1] > 0).reshape(dims)
+
+
+def _spans(mesh, pitch, ox, oy, dims, chunk=200_000):
+    """What a closed mesh fills of each column along z through (ox + i pitch,
+    oy + j pitch): (column i * dims[1] + j, from z, to z), one row a stretch."""
+    tri = np.asarray(mesh.triangles, float)
     i0 = np.clip(np.ceil((tri[:, :, 0].min(1) - ox) / pitch), 0, dims[0]).astype(np.int64)
     i1 = np.clip(np.floor((tri[:, :, 0].max(1) - ox) / pitch) + 1, 0, dims[0]).astype(np.int64)
     j0 = np.clip(np.ceil((tri[:, :, 1].min(1) - oy) / pitch), 0, dims[1]).astype(np.int64)
@@ -630,9 +642,8 @@ def scan_voxelize(mesh, pitch, origin, dims, chunk=200_000):
         cols.append((ii * dims[1] + jj)[hit])
         zs.append(z[hit])
         sg.append(np.sign(d)[hit])
-    solid = np.zeros(dims, bool)
     if not cols:
-        return solid
+        return np.zeros(0, np.int64), np.zeros(0), np.zeros(0)
     col = np.concatenate(cols)
     z = np.concatenate(zs)
     sgn = np.concatenate(sg)
@@ -653,14 +664,26 @@ def scan_voxelize(mesh, pitch, origin, dims, chunk=200_000):
     # an odd count drops its last hit (verify.voxelize does the same)
     keep = rank < (n_in[run] // 2) * 2
     col, z, rank = col[keep], z[keep], rank[keep]
-    za, zb, cl = z[rank % 2 == 0], z[rank % 2 == 1], col[rank % 2 == 0]
-    zc0 = origin[2] + 0.5 * pitch
-    ka = np.clip(np.floor((za - zc0) / pitch) + 1, 0, dims[2]).astype(np.int64)   # first centre > za
-    kb = np.clip(np.ceil((zb - zc0) / pitch), 0, dims[2]).astype(np.int64)        # first centre >= zb
-    diff = np.zeros((dims[0] * dims[1], dims[2] + 1), np.int32)
-    np.add.at(diff, (cl, ka), 1)
-    np.add.at(diff, (cl, kb), -1)
-    return (np.cumsum(diff, axis=1)[:, :-1] > 0).reshape(dims)
+    return col[rank % 2 == 0], z[rank % 2 == 0], z[rank % 2 == 1]
+
+
+def subcell_shares(mesh, pitch, origin, dims, rays=3):
+    """The share (0-1) of each cell a closed mesh fills: along z exactly, over
+    rays x rays columns a cell whose x are all different and whose y are too,
+    so a face square to x or y is placed to 1 / rays^2 of a cell."""
+    dims = np.asarray(dims, int)
+    out = np.zeros((dims[0] * dims[1], dims[2] + 1))
+    for i in range(rays):
+        for j in range(rays):
+            cl, za, zb = _spans(mesh, pitch, origin[0] + pitch * (i + (j + 0.5) / rays) / rays,
+                                origin[1] + pitch * (j + (i + 0.5) / rays) / rays, dims)
+            # the running length filled below each cell's floor, differenced: a stretch ends inside a cell
+            for z, s in ((za, 1.0), (zb, -1.0)):
+                q = np.clip((z - origin[2]) / pitch, 0.0, dims[2])
+                k = np.minimum(q.astype(np.int64), dims[2] - 1)
+                np.add.at(out, (cl, k), s * (1.0 - (q - k)))
+                np.add.at(out, (cl, k + 1), s * (q - k))
+    return np.clip(np.cumsum(out, axis=1)[:, :-1] / rays ** 2, 0.0, 1.0).reshape(dims)
 
 
 def cut_from_mesh(mesh, pitch, nu, box=None, n=SUB, min_fill=MIN_FILL):
@@ -671,3 +694,32 @@ def cut_from_mesh(mesh, pitch, nu, box=None, n=SUB, min_fill=MIN_FILL):
     origin = lo - 0.5 * (dims * pitch - (hi - lo))
     fine = scan_voxelize(mesh, pitch / n, origin, dims * n)
     return CutGrid(fine, n, origin, pitch, nu, min_fill=min_fill)
+
+
+class ShareGrid(CutGrid):
+    """The cut-cell stiffness of a closed trimesh with each sub-cell weighted by
+    the share of it the part fills, where CutGrid's are in or out. Bending goes
+    as thickness cubed, and in-or-out sub-cells round a wall one cell thick by up
+    to a quarter: twice its stiffness. Eight sub-cells an edge: at four, where
+    in its sub-cell a part share sits still moved a wall's bending 1.4x. For stiffness only (buckling): CutGrid's
+    stress reading takes whole sub-cells."""
+
+    def __init__(self, mesh, pitch, nu, n=2 * SUB, min_fill=MIN_FILL):
+        lo, hi = np.asarray(mesh.bounds, float)
+        dims = np.maximum(np.ceil((hi - lo) / pitch - 1e-6).astype(int), 1)
+        self.n, self.pitch, self.nu = n, float(pitch), nu
+        self.origin = lo - 0.5 * (dims * pitch - (hi - lo))
+        s = subcell_shares(mesh, pitch / n, self.origin, dims * n)
+        s = s.reshape(dims[0], n, dims[1], n, dims[2], n).transpose(0, 2, 4, 1, 3, 5).reshape(*dims, n ** 3)
+        fill = s.mean(axis=3)
+        keep = fill >= min_fill
+        self.solid = keep
+        self.mesh = HexMesh(np.argwhere(keep), self.pitch, self.origin)
+        self.fill, self.ind = fill[keep], s[keep]
+        self.cut = self.fill < 1.0 - 1e-6
+        self.cut_index = np.nonzero(self.cut)[0]
+        self.rule = SubcellRule(nu, n)
+        ke, self.r_cut, self.mbar_cut = self.rule.matrices(self.ind[self.cut_index])
+        self.ke_cut = ke * self.pitch
+        ke, self.r_full = _hex8_parts(nu, "im")
+        self.ke_full = ke * self.pitch

@@ -53,8 +53,8 @@ certified strength.
 | Strength at a notch in a printed plate | Matched published experiment | 12 shapes, solid PLA (Ahmed and Susmel 2018). In tension the predicted break is 0.79-0.90x the measured one on the five shapes that did not set the 4.6 mm reading length; the one that did reads 0.47x, on a false layer-bond peak where the check's grid cannot resolve its 1 mm slot. In bending 0.52-0.57x on six ([below](#printed-specimens-against-published-tests)). |
 | Bending of printed bars | Matched published experiment | 22 flexural tests of printed PLA, ABS, PET and PETG bars, solid, given the same print's tensile strength: strength 0.32-0.90x the measured, never over; modulus 0.85-1.50x ([below](#printed-specimens-against-published-tests)). |
 | Layered (printed) stiffness and layer bond in tension | Matched published experiment, **two unsafe** | 11 bars pulled across their layers, read with the cards' layer-bond strength: 0.45-1.16x the measured strength. BASF's ABS (1.14x) and recycled PET (1.16x) broke below the prediction. Modulus across layers 0.88-1.14x. Interlayer shear is not checked separately and has no published match here ([below](#printed-specimens-against-published-tests)). |
-| Buckling of a slender printed strut | Matched published experiment | Five bowed struts (Harvey, Virgin and Tehrani): 0.78-0.94x the measured load ([below](#printed-specimens-against-published-tests)). |
-| Buckling of a thin printed wall | Matched published experiment, **unsafe** | Three square tubes with a 1.24 mm wall (Baranovskyi et al. 2025): 0.96x, 1.39x and 2.35x the measured load. Do not rely on `bucklingFactor` for a wall thinner than its grid cell ([below](#printed-specimens-against-published-tests)). |
+| Buckling of a slender printed strut | Matched published experiment, perfect-part load | Five bowed struts (Harvey, Virgin and Tehrani): 0.92-1.09x the measured load. The factor is a perfect part's, so real ones can fall a little under it ([below](#printed-specimens-against-published-tests)). |
+| Buckling of a thin printed wall | Matched published experiment, **one unsafe** | Three square tubes with a 1.24 mm wall (Baranovskyi et al. 2025), with the cards' stiffness since the paper gives none: 0.66x, 0.96x and 1.62x the measured load. Until 2026-12-31 the check rounded a thin wall up to its grid's cells and read 0.96x, 1.39x and 2.35x. Now 1-12% over the plate formula ([below](#printed-specimens-against-published-tests)). |
 | Material cards | Measured data (datasheets) | Every value cites its datasheet (`loadpath materials`). Datasheet values describe the manufacturer's test bars, not your printer. |
 | Snap fits and living hinges by strain | Simulation only, cross-checked solver | Cantilever, annular, torsion and web formulas match the handbook's worked examples or textbook shell and bar theory, and loadpath's large-deflection solver within 5% (a barbed hook on its block within 10%) (`tests/test_snapfit.py`). No printed snap has been measured. |
 | Fatigue of printed plastics | Matched published experiment | Stress promised over stress measured at the same life ([below](#fatigue-creep-and-warp-against-published-tests)). Not fitted: PLA 0.20-0.30, ABS 0.25-0.47, ASA 0.29-0.58, PC-ABS 0.51-0.70, printed nylon 0.34-0.84, sintered PA12 0.34-0.88 at 20 C and 0.75-1.12 at 40 C. **PC has a curve fitted to its only open test and nothing to check it on.** Load across the layers is untested. |
@@ -261,8 +261,8 @@ was used by its authors to set a length loadpath uses, and is counted apart.
 | The same bars, modulus | 6 | 0.98 | 0.88-1.14 | |
 | PLA pulled across layers at five nozzle temperatures, strength (Rivera-López et al. 2024) | 5 | 0.49 | 0.45-0.86 | 0 |
 | The same bars, modulus | 5 | 0.92 | 0.88-1.05 | |
-| Bowed struts, buckling load ([Harvey, Virgin and Tehrani](https://par.nsf.gov/servlets/purl/10108017)) | 5 | 0.84 | 0.78-0.94 | 0 |
-| Square tubes, wall buckling load ([Baranovskyi et al. 2025](https://pmc.ncbi.nlm.nih.gov/articles/PMC12297988/)) | 3 | 1.39 | 0.96-2.35 | 2 |
+| Bowed struts, buckling load ([Harvey, Virgin and Tehrani](https://par.nsf.gov/servlets/purl/10108017)) | 5 | 1.02 | 0.92-1.09 | 3 |
+| Square tubes, wall buckling load ([Baranovskyi et al. 2025](https://pmc.ncbi.nlm.nih.gov/articles/PMC12297988/)) | 3 | 0.96 | 0.66-1.62 | 1 |
 
 What the misses say:
 
@@ -270,15 +270,24 @@ What the misses say:
   The cards' value is 1.14x and 1.16x what BASF measured on ABS and recycled
   PET, and half of what Rivera-López's PLA reached from 220 °C up. A study
   that matters should state its own measured `interlayer`.
-- **A thin wall's buckling load can be read far too high.** The buckling
-  search runs on at most 12,000 cells (`verify.BUCKLING_CELLS`). On these
-  tubes a cell is 1.47 mm, the 1.24 mm wall is modelled that thick, and a
-  plate's buckling load goes with the cube of its thickness. On cells of
-  exactly one wall (1.24 mm) the PLA tube reads 1653 N against 2766 N, near
-  the plate formula's 1697 N; the test measured 1175 N, so about 1.4x is left
-  even then. The source gives no modulus, so the cards' was used, and a real
-  wall starts out less than flat. Two cells through the wall read 4849 N, so
-  a finer grid alone is not the fix.
+- **A buckling factor is a perfect part's, and a thin wall falls short of it.**
+  The PLA tube buckled at 1175 N and reads 1906 N. The check itself is not
+  what is off: it reads 1712 N on a finer grid (63,000 cells) and the plate
+  formula gives 1697 N. The paper gives no modulus, so the cards' was used,
+  and a printed wall starts out less than flat. The three slender struts over
+  1 are 2-9% over. The study's `safetyFactor` is the margin that has to cover
+  this; ask 2 or more of a thin wall in compression.
+- **What was wrong before 2026-12-31.** The check rounded walls to whole
+  cells of its grid, and a plate's buckling load goes with its thickness
+  cubed, so a wall thinner than a cell read up to several times too high (the
+  PLA tube 2.35x). Thicker parts were off by less, either way: a 12 mm plate
+  on 1.6 mm cells read 3.46 and reads 2.73. Cells now carry the share of them the part fills. A wall
+  that crosses the grid at an angle still reads stiff on few cells (2.2x at
+  45 degrees, one cell thick), so `bucklingFactor` takes off the most the
+  grid can add where the part buckles, reads again on a finer grid when that
+  decides, and says so when even that grid cannot tell. Buckling factors
+  published from earlier runs (the 6.7 in [ENCLOSURE.md](ENCLOSURE.md) among
+  them) were read the old way and need a new run before anyone relies on them.
 - **A slot about as wide as a grid cell or two can read a false layer-bond
   peak.** The 0.5 mm-root notch is a 1 mm slot on a 0.65 mm grid. The check
   reports 12.4 MPa of layer tension on the slot's free side, 3 mm from the

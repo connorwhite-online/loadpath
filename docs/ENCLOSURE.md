@@ -351,7 +351,7 @@ on 130,703 cut cells at 0.42 mm, not on the optimizer's grid, and
 | drops -z / +z / -x / +x / -y / +y, cut cells | 2.7 / 4.8 / 3.6 / 3.6 / 3.8 / 3.4 |
 | drops -z / +z / -x / +x / -y / +y, tets | 6.3 / 5.3 / 4.2 / 4.3 / 5.6 / 5.8 |
 | squeeze-y: cut cells / tets | 1.9 / 5.2 |
-| buckling factor | 6.7 |
+| buckling factor | 6.7 (read before 2026-12-31, when walls were rounded to whole cells; not rerun, see [VALIDATION.md](VALIDATION.md#printed-specimens-against-published-tests)) |
 
 The two readings agree that every case passes, but not on the margins.
 They are furthest apart on the squeeze, whose load goes in through small

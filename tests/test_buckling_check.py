@@ -2,6 +2,7 @@
 (study._margin): a slender column's load factor against Euler, and a part
 strong enough but not stable enough fails its safety factor."""
 import numpy as np
+import pytest
 
 from loadpath.shapes import Box, trimesh_from_manifold
 from loadpath.spec import study_from_dict
@@ -90,3 +91,55 @@ def test_tensile_column_skips_eigensolve(monkeypatch):
     s, mesh = _column_model(-50.0)
     report = _buckling(s, mesh, mesh.volume, 0.5, None, [None])
     assert report["cases"] == [{"name": "press", "factor": None}]
+
+
+def _strip(t, turn, length=16.0, b=6.0):
+    """A clamped-free strip on 1 mm cells, turned about y: the grid's own load over Euler's, and over what
+    _grid_excess takes off."""
+    import trimesh
+
+    from loadpath.cutcell import ShareGrid
+    from loadpath.nonlinear import linear_buckling
+    from loadpath.verify import _grid_excess, _wall_samples
+
+    m = trimesh.creation.box(extents=[t, b, length])
+    m.apply_translation([0, 0, length / 2])
+    m.apply_transform(trimesh.transformations.rotation_matrix(np.radians(turn), [0, 1, 0]))
+    m.apply_translation([0.13, 0.29, 0.41])
+    g = ShareGrid(m, 1.0, 0.3)
+    d = np.array([np.sin(np.radians(turn)), 0, np.cos(np.radians(turn))])
+    s = (g.mesh.node_xyz - [0.13, 0.29, 0.41]) @ d
+    top = np.flatnonzero(s > length - 0.8)
+    w = np.zeros(g.mesh.n_nodes)
+    np.add.at(w, g.mesh.enode.ravel(), np.repeat(g.fill, 8))
+    f = np.zeros((g.mesh.n_nodes, 3))
+    f[top] = -w[top, None] / w[top].sum() * d
+    r = linear_buckling(g.mesh, 0.3, E, np.repeat(s < 0.3, 3), f.ravel(), n_modes=1, direct_max_dof=10 ** 6,
+                        tol=1e-5, cut=g)
+    euler = np.pi ** 2 * E * (b * t ** 3 / 12) / (4 * length ** 2)
+    grid = r.factors[0] / euler
+    return grid, grid / _grid_excess(_wall_samples(m), g.mesh, g, 0.3, r.modes[0])
+
+
+@pytest.mark.parametrize("t", [0.7, 1.24])
+def test_a_wall_square_to_the_grid_keeps_its_thickness(t):
+    # whole cells round it to one cell or two: 2.9x and 0.5-4x of Euler's load
+    grid, least = _strip(t, 0.0)
+    assert 0.9 < least <= grid < 1.12
+
+
+@pytest.mark.parametrize("t, turn", [(1.0, 20.0), (1.0, 45.0), (2.0, 45.0)])
+def test_a_wall_across_the_grid_is_never_read_over_its_load(t, turn):
+    grid, least = _strip(t, turn)
+    assert grid > 1.1                       # the cells lock: what the correction is for
+    assert 0.6 < least < 1.05
+
+
+def test_whole_cells_take_off_what_they_rounded_a_wall_up_by():
+    from loadpath.fem import HexMesh
+    from loadpath.verify import _grid_excess, _wall_samples
+
+    m = trimesh_from_manifold(Box([0, 0, 0], [0.8, 10, 10]).to_manifold())
+    sub = HexMesh(np.argwhere(np.ones((1, 10, 10), bool)), 1.0, np.zeros(3))
+    mode = np.random.default_rng(0).standard_normal(sub.n_dof)
+    assert abs(_grid_excess(_wall_samples(m), sub, None, 0.3, mode) - 1.25 ** 3) < 0.02

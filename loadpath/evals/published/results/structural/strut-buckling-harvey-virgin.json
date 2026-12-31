@@ -4,10 +4,10 @@
   {
    "quantity": "bucklingLoad",
    "tests": 5,
-   "median": 0.837,
-   "lowest": 0.776,
-   "highest": 0.939,
-   "unsafe": 0
+   "median": 1.019,
+   "lowest": 0.919,
+   "highest": 1.092,
+   "unsafe": 3
   }
  ],
  "rows": [
@@ -17,9 +17,9 @@
    "quantity": "bucklingLoad",
    "unit": "N",
    "measured": 5.5,
-   "predicted": 5.091,
-   "ratio": 0.926,
-   "unsafe": false
+   "predicted": 5.604,
+   "ratio": 1.019,
+   "unsafe": true
   },
   {
    "specimen": "bow-2.5pct",
@@ -27,9 +27,9 @@
    "quantity": "bucklingLoad",
    "unit": "N",
    "measured": 5.1,
-   "predicted": 4.791,
-   "ratio": 0.939,
-   "unsafe": false
+   "predicted": 5.568,
+   "ratio": 1.092,
+   "unsafe": true
   },
   {
    "specimen": "bow-5pct",
@@ -37,9 +37,9 @@
    "quantity": "bucklingLoad",
    "unit": "N",
    "measured": 5.3,
-   "predicted": 4.333,
-   "ratio": 0.818,
-   "unsafe": false
+   "predicted": 5.504,
+   "ratio": 1.038,
+   "unsafe": true
   },
   {
    "specimen": "bow-10pct",
@@ -47,8 +47,8 @@
    "quantity": "bucklingLoad",
    "unit": "N",
    "measured": 5.3,
-   "predicted": 4.113,
-   "ratio": 0.776,
+   "predicted": 5.131,
+   "ratio": 0.968,
    "unsafe": false
   },
   {
@@ -57,8 +57,8 @@
    "quantity": "bucklingLoad",
    "unit": "N",
    "measured": 5.2,
-   "predicted": 4.352,
-   "ratio": 0.837,
+   "predicted": 4.777,
+   "ratio": 0.919,
    "unsafe": false
   }
  ],

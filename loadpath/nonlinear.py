@@ -1342,7 +1342,36 @@ class BucklingResult:
     u: np.ndarray              # the linear displacement under the reference load
 
 
-def _geometric(stiff, u, mod, nu):
+def _geometric_cut(stiff, data, u, mod, nu, cut):
+    """_geometric over a cutcell grid's cut cells, added to `data`: integrated
+    over the share of each cell the part fills, the bubbles' gradients less
+    their mean over that share as the cell's stiffness takes them."""
+    mesh = stiff.mesh
+    h = mesh.pitch
+    pts = np.asarray(cut.rule.centers)
+    grads = np.stack([np.vstack([_dn(*p), np.diag(-4.0 * p)]) for p in pts])      # (n^3, 11, 3)
+    for s in range(0, len(cut.cut_index), _CHUNK):
+        el = cut.cut_index[s:s + _CHUNK]
+        m = len(el)
+        w = cut.ind[el] / len(pts)                                               # (m, n^3)
+        t = np.concatenate([np.broadcast_to(np.eye(24), (m, 24, 24)), cut.r_cut[s:s + m]], axis=1)
+        ux = (t @ u[mesh.edof[el]].reshape(m, 24, 1)).reshape(m, 11, 3)
+        mean = np.einsum("mq,qaj->maj", w[:, :], grads[:, 8:]) / w.sum(1)[:, None, None]
+        kq = np.zeros((m, 11, 11))
+        for q in range(len(pts)):
+            on = np.flatnonzero(w[:, q] > 0)
+            if not len(on):
+                continue
+            g = np.broadcast_to(grads[q], (len(on), 11, 3)).copy()
+            g[:, 8:] -= mean[on]
+            grad = np.einsum("mai,maj->mij", ux[on], g) / h
+            sig = _linear_stress(0.5 * (grad + grad.transpose(0, 2, 1)), nu) * (mod[el[on]] * w[on, q])[:, None, None]
+            kq[on] += h * (g @ sig @ g.transpose(0, 2, 1))
+        kg = np.einsum("mab,ij->maibj", kq, _I3).reshape(m, 33, 33)
+        stiff.add_elements(data, t.transpose(0, 2, 1) @ kg @ t, el)
+
+
+def _geometric(stiff, u, mod, nu, cut=None):
     """Geometric stiffness of the linear stresses in displacement u (fixed
     dofs cleared, zero on their diagonal). With the incompatible-mode
     element the bubbles carry their linear amplitudes (R u) both in the
@@ -1355,8 +1384,11 @@ def _geometric(stiff, u, mod, nu):
         r = _hex8_parts(nu, "im")[1]                       # (9, 24): amplitudes 3*mode + component
         t = np.vstack([np.eye(24), r])                     # (33, 24)
     data = np.zeros(stiff.nnz)
-    for s in range(0, mesh.n_elem, _CHUNK):
-        el = np.arange(s, min(s + _CHUNK, mesh.n_elem))
+    whole = np.arange(mesh.n_elem) if cut is None else np.flatnonzero(~cut.cut)
+    if cut is not None:
+        _geometric_cut(stiff, data, u, mod, nu, cut)
+    for s in range(0, len(whole), _CHUNK):
+        el = whole[s:s + _CHUNK]
         m = len(el)
         ue = u[mesh.edof[el]].reshape(m, 24)
         ux = (ue @ t.T if im else ue).reshape(m, n, 3)
@@ -1375,7 +1407,8 @@ def _geometric(stiff, u, mod, nu):
 
 def linear_buckling(mesh: HexMesh, nu: float, modulus, fixed: np.ndarray, force,
                     n_modes: int = 3, springs=None, element: str | None = None,
-                    direct_max_dof: int | None = None, tol: float = 1e-8, rough_above: float | None = None):
+                    direct_max_dof: int | None = None, tol: float = 1e-8, rough_above: float | None = None,
+                    cut=None):
     """Smallest positive load factors lambda at which lambda * force buckles
     the part (linear eigenvalue buckling: exact for a perfect column, an
     upper bound for real parts with imperfections; take a margin of 2-3 on
@@ -1387,14 +1420,16 @@ def linear_buckling(mesh: HexMesh, nu: float, modulus, fixed: np.ndarray, force,
     direct, 144 s CG + AMG). A list of forces returns a list of results,
     all on the one factorization. `tol` is the eigensolver's relative
     tolerance; a first factor over `rough_above` (a load case that is
-    nowhere near buckling) is returned good to about a percent instead."""
+    nowhere near buckling) is returned good to about a percent instead.
+    `cut` (a cutcell grid on `mesh`) gives the cells the part's surface
+    crosses the stiffness of what the part fills of them."""
     mod = np.broadcast_to(np.asarray(modulus, float), (mesh.n_elem,)).copy()
     # solve_nonlinear's element (incompatible modes by default), so the load
     # factor and the post-buckling path it seeds are one model's; the plain
     # hex8 shear-locks, which put the load of a column one / two cells thick
     # 54% / 14% above Euler's (incompatible modes: within 0.3%)
-    stiff = Stiffness(mesh, nu, fixed, element=element)
-    k = stiff.assemble(mod)
+    stiff = Stiffness(mesh, nu, fixed, element=element if cut is None else "im")
+    k = stiff.assemble(mod) if cut is None else cut.assemble(stiff, mod)
     if springs is not None:
         if sp.issparse(springs):
             free = sp.diags((~np.asarray(fixed, bool)).astype(float))
@@ -1421,7 +1456,7 @@ def linear_buckling(mesh: HexMesh, nu: float, modulus, fixed: np.ndarray, force,
         f = np.asarray(fv, float).copy()
         f[np.asarray(fixed, bool)] = 0.0
         u = kinv(f)
-        kg = _geometric(stiff, u, mod, nu)
+        kg = _geometric(stiff, u, mod, nu, cut)
         # K phi = lambda (-Kg) phi  <=>  (-Kg) phi = (1 / lambda) K phi: the
         # largest positive 1/lambda are the smallest positive buckling loads.
         mu = vec = None
