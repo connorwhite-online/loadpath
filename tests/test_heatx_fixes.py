@@ -235,3 +235,25 @@ def test_box_radius_rounds_every_edge_exactly():
     assert abs(s.sdf(np.array([[0.0, 0.0, 0.0]]))[0] - 5 * (np.sqrt(3) - 1)) < 1e-9
     with pytest.raises(ValueError):
         shape_from_spec({"type": "box", "min": [0, 0, 0], "max": [40, 30, 8], "radius": 5})
+
+
+def test_seal_rounding_preserves_planes_and_protects_the_opposite_passage():
+    from loadpath.heatx import _round_seals
+
+    # A planar wall, a one-sample notch cut into one passage, and the
+    # same notch far inside the core. Distances are negative inside fluid.
+    step, wall, cap = .25, 1., 2.
+    x, z = np.mgrid[-3:3:step, -5:2:step]
+    front = x.copy()
+    front[12, 12] += step
+    front[12, 2] += step
+    for separation in (wall, 3 * wall):
+        fields = [front.copy().ravel(), (separation - x).ravel()]
+        _round_seals(fields, z.ravel(), z.shape, step, cap, wall, wall)
+        face = fields[0].reshape(z.shape)
+        assert face[12, 2] == step
+        assert face[12, 22] == pytest.approx(0.)
+        if separation == wall:
+            assert face[12, 12] == step
+        else:
+            assert 0 < face[12, 12] < step

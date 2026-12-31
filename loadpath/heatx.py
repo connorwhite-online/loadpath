@@ -644,6 +644,10 @@ def design_heat_exchanger(hx: HeatExchangerSpec, fluid_meshes: bool = False, gri
     else:
         fluid = sharp
     del sharp
+    # FDM bridges the rounded mouths. Keep the other process profiles:
+    # in LPBF the same operation flattened the self-supporting roofs.
+    if blend > 0 and hx.process == "fdm":
+        _round_seals(fluid, d, dims, step, cap, hx.wall, blend)
     if hx.exterior_blend > 0:
         # the outside blends where core, headers and ports meet: the fillets only add
         # material outside the sharp union, so the fluid spaces are untouched
@@ -763,6 +767,36 @@ def _shaping_up(hx):
     if hx.build is None or not needs_shaping(hx.process):
         return None
     return _unit(hx.build)
+
+
+def _round_seals(fluid, d, dims, step, cap, wall, blend):
+    """Round the clipped ends of channels in the seal band, in place.
+
+    At a tangency, cutting a sheet at either the core or its inset leaves
+    a knife edge. Average the *joined* void distances over at most half
+    a wall. Cover a wall either side of the seal and fade over the next
+    wall. As at the bellmouth, only expand a void where the other
+    passage leaves a wall plus one grid step. Check on the gallery cylinder and on straight seal planes.
+    """
+    weight = np.clip(2 - np.maximum(d, -cap - d) / wall, 0., 1.)
+    sigma = min(blend, wall / 2) / step
+    active = weight > 0
+    w = weight[active]
+    for f, field in enumerate(fluid):
+        target = ndimage.gaussian_filter(field.reshape(dims), sigma).ravel()[active]
+        original = field[active]
+        lower = np.minimum(original, wall + step - fluid[1 - f][active])
+        # A curvature flow shrinks the mouths. Offset the level set by
+        # the smallest distance that restores their original grid volume.
+        # A sample can cross zero only where the wall constraint permits it.
+        eligible = original + w * (lower - original) < 0
+        count = np.count_nonzero(original < 0)
+        if count:
+            crossings = (target - original + original / w)[eligible]
+            offset = max(0., np.partition(crossings, count - 1)[count - 1])
+            target -= offset
+        field[active] = original + w * (np.maximum(target, lower) - original)
+
 
 
 def _vault(d, ell, cap, R, rise=1.0, rho=np.inf):
