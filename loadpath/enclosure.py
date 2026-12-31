@@ -2316,6 +2316,10 @@ def run_enclosure(brief_path: str, out_dir: str, base_dir: str | None = None, on
                 json.dump(hs, open(hp, "w"), indent=1)
                 r["split"][half] = hp
             r["report"]["split"] = sr["report"]
+            seam = sr["report"].get("seam") or {}
+            if seam.get("ok") is False:
+                # a case that falls open is not a design, whatever its halves pass
+                r["report"]["warnings"].insert(0, "the halves come apart in a drop: " + seam["why"])
             _halves_order(r["report"], r.get("brief", brief), study, out_dir)
     loose = [c["id"] for c in r.get("brief", brief).get("components") or [] if c.get("external") and not c.get("held")
              and not c.get("installedOn") and c.get("shape") is not None]

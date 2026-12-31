@@ -1262,7 +1262,7 @@ def _latch(job, view, part, p, n, b, back=None):
     under = float(lo_e[0])
     g = job.gap(part, view.world([n[0], n[1], 0.0]), 40.0)
     gd = g["drawn"]
-    tooth = min(max(1.0, g["face"] + 0.6), float(hi_e[0]) - under)
+    tooth = min(max(1.0, 0.5 * g["printed"] + 0.6), float(hi_e[0]) - under)
     below = CLEAR + 0.2                                  # the finger's top under the part's slide
     y = tooth + 0.1
     best = None
@@ -1814,7 +1814,7 @@ def into_study(study: dict, result: dict, out_dir: str, home: dict, trim: dict |
         if man.volume() < 0.5:
             continue
         rid = f"mount-{pid}" if home[pid] == sid else f"mount-{pid}-press"
-        trimesh_from_manifold(man).export(os.path.join(cad, f"{rid}.stl"))
+        _save(trimesh_from_manifold(man), os.path.join(cad, f"{rid}.stl"))
         drawn[rid] = {"id": rid, "shape": {"type": "mesh", "path": os.path.abspath(os.path.join(cad, f"{rid}.stl"))}}
         half_of[rid] = sid
     held = {p for p in home if f"mount-{p}" in drawn}
@@ -1898,6 +1898,14 @@ def is_room(kid, parts) -> bool:
     return k.startswith("room-") or any(k == f"{p}-growth" or k.startswith(f"{p}-growth-") for p in parts)
 
 
+def _save(mesh, path: str):
+    from .shapes import closed_in_file
+    m = closed_in_file(mesh)
+    if m is None:
+        raise ValueError(f"{path}: came out as an open mesh, so nothing can be designed round it")
+    m.export(path)
+
+
 def rooms(items: list, material, process, build, out_dir: str, ways: dict | None = None) -> list:
     """Keep-outs that keep the designed material a fit away from each part
     (the features drawn above stand at their own gaps, inside these):
@@ -1916,7 +1924,7 @@ def rooms(items: list, material, process, build, out_dir: str, ways: dict | None
                 g = max(r_["side"] for r_ in it["fit"])
             m = _grown(mesh, g)
             path = os.path.join(out_dir, "cad", f"room-{cid}.stl")
-            m.export(path)
+            _save(m, path)
             way = (ways or {}).get(cid)
             out.append({"id": f"room-{cid}", "shape": {"type": "mesh", "path": os.path.abspath(path)},
                         "bore": False, "cutsPreserve": False, "gap": round(g, 3),

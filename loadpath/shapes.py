@@ -1678,3 +1678,18 @@ def trimesh_from_manifold(man):
     verts = np.asarray(mesh.vert_properties, float)[:, :3]
     faces = np.asarray(mesh.tri_verts, np.int64)
     return trimesh.Trimesh(verts, faces, process=False)
+
+
+def closed_in_file(mesh):
+    """The mesh as it can be written to an STL and read back closed, or None
+    where it is torn. STL keeps single precision, and a sliver whose corners
+    meet once rounded leaves an edge with four faces."""
+    import trimesh
+    for tol in (0.0, 0.01, 0.03):
+        try:
+            m = trimesh_from_manifold(manifold_from_trimesh(mesh).simplify(tol)) if tol else mesh
+        except ValueError:                           # torn, not a sliver
+            return None
+        if trimesh.Trimesh(np.asarray(m.vertices, np.float32), m.faces, process=True).is_watertight:
+            return m
+    return None
