@@ -109,6 +109,7 @@ def test_dipole():
     radiation resistance is 73 ohm (the textbook half-wave value, and what
     NEC-2 gives: 2.347 GHz, 72 ohm for this wire), and with no loss in the
     model every watt the port accepts must cross the box round it."""
+    from loadpath import antenna as A
     L, d, pad, npml = 0.060, 0.001, 0.030, 8
     x = _ext(rf.graded_lines([(-d, d), (0, d), (d, d)], 0.006, -pad, pad), npml)
     z = _ext(rf.graded_lines([(-L / 2, d), (0, d), (L / 2, d)], 0.006, -L / 2 - pad, L / 2 + pad), npml)
@@ -128,9 +129,12 @@ def test_dipole():
     assert abs(fr - 2.347e9) / 2.347e9 < 0.025, fr
     assert abs(R - 73.0) < 5.0, R
     assert np.all(np.abs(eff - 1.0) < 0.01), (eff.min(), eff.max())
+    # the -10 dB bandwidth in 73 ohm: NEC-2 (radius 0.23 mm, 61 segments) gives 2219 to 2502 MHz, 282 wide
+    g = 20 * np.log10(np.abs((zin - 73.0) / (zin + 73.0)))
+    lo, hi = A._crossings(f, g, -10.0)[:2]
+    assert abs((hi - lo) / 282e6 - 1) < 0.05, (lo, hi)
     # the far field from the box: a half-wave dipole's pattern (Balanis eq.
     # 4-64) and 2.15 dBi, and the power in it equals the power through the box
-    from loadpath import antenna as A
     pt = A.pattern(sim, out)
     th = pt["theta"][:, 0]
     for i, r in enumerate(pt["byFrequency"]):

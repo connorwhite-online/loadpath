@@ -153,11 +153,30 @@ peak's width at half height for the patch on 5.4 mm of air. What to take from it
 
 - **Resonance can be trusted to about 2%**, on FR-4 whose permittivity the source states. Going from 0.5 to 0.3 mm cells moves the
   inverted-F by -1.5% (2.377 GHz at 0.3 mm) and the dipole by -0.6%.
-- **Bandwidth of a wide antenna reads too wide.** The dipole's extra third stays with a finer grid (731 MHz) and with
-  half the loss (697 MHz), so it is not either; the connector and cable, which are not modelled, are unproven suspects.
+- **Bandwidth can read up to about a third too wide**, so the report carries `coversBandIfNarrower`: whether the band
+  is still covered if the solved width shrinks by the worst case here. The cause is narrowed down, not proven; see below.
 - **The disc's match between its dips is wrong.** The solve rises to -7.5 dB near 3 GHz where the measured curve stays
   just under -10, so the band breaks there. A finer grid or a plate four times as thick does not close it.
 - Peak resistance reads 3 to 11% high on the first three patches and 21% on the one over 15.8 mm of air.
+
+**Where the extra bandwidth comes from** (2026-12-31; tried on the dipole and the inverted-F only, one change at a time):
+
+| suspect | dipole, 735 MHz solved, 550 measured |
+|---|---|
+| cells 0.5 to 0.3 mm; outer boundary twice as far; open air at 2 mm | 731; 735; 733 |
+| no dielectric loss at all | 661 (the board does have loss) |
+| permittivity 4.0 or 4.8 for the stated 4.4 | 746, 708 |
+| the via and the cross strip moved within what the drawing allows | 726 to 749 |
+| the port's own 0.2 nH and 0.04 pF (fitted on a plain 50 ohm line) removed | 705 |
+| a 60 or 150 mm cable on the ground | 685, 743 |
+| the port's share removed, and 0.2 pF where the connector meets the line | 566 |
+
+The solver itself is not the cause: against NEC-2 a 60 mm wire dipole reads 273 MHz for 282, a 6 mm strip dipole 497 for
+469, and the patches above are within 6% of their measurements. The dipole's authors get about 560 MHz from their own
+simulation without a connector, so a difference in how the two models read the drawing is not ruled out; they blame the
+coax-to-microstrip joint for their own mismatch at 4 GHz. On the inverted-F a cable leaving the board's face gives 317 to
+393 MHz by length and side and one along the board 454 to 458, round the 378 measured; TI does not say how it was
+connected. A fraction of a picofarad at a joint is not something to guess, so nothing was added to the model.
 
 The inverted-F used to be reported here as not coming out (2.78 GHz on a made-up 50 mm ground). The note was measured on
 TI's CC2430DB, whose board files are public, and on that board it does. With two AA cells as metal boxes behind the

@@ -516,6 +516,20 @@ def small_antenna(scene, out, q_inductor=40.0):
             "portResistanceAgrees": [bool(abs(p - t) <= 0.25 * max(t, 1e-9)) for p, t in zip(rp, tot)]}
 
 
+# solved / measured -10 dB bandwidth of the worst published antenna (the Votis 2010 dipole, 735 / 550 MHz; TI's inverted-F
+# 1.19, a probe-fed patch 1.03: evals/published/rf). The solver agrees with NEC-2 within 6% on plain dipoles; what is
+# left is most likely the connector and cable of the measurement, which a brief does not hold (docs/ANTENNA.md)
+BANDWIDTH_READS_WIDE = 1.34
+
+
+def _bandwidth(a, b, fr, lo, hi):
+    """A band a..b round the dip at fr, and whether it still covers lo..hi if it is as much too wide as the worst case."""
+    k = 1.0 / BANDWIDTH_READS_WIDE
+    return {"from": round(a / 1e6, 1), "to": round(b / 1e6, 1), "width": round((b - a) / 1e6, 1),
+            "coversBand": bool(a <= lo and b >= hi),
+            "coversBandIfNarrower": bool(fr - k * (fr - a) <= lo and fr + k * (b - fr) >= hi)}
+
+
 def summarize(scene, out, n_sweep=None):
     """The numbers a designer reads, from a finished run."""
     f, s11 = out["freqs"], out["s11"]
@@ -542,15 +556,16 @@ def summarize(scene, out, n_sweep=None):
             above = [v for v in c if v >= fr]
             if below and above:
                 a, b = max(below), min(above)
-                res["bandwidth"][name] = {"from": round(a / 1e6, 1), "to": round(b / 1e6, 1),
-                                          "width": round((b - a) / 1e6, 1),
-                                          "coversBand": bool(a <= lo and b >= hi)}
+                res["bandwidth"][name] = _bandwidth(a, b, fr, lo, hi)
             else:
                 res["bandwidth"][name] = {"note": "wider than the sweep on one side",
                                           "coversBand": bool((not below or max(below) <= lo)
                                                              and (not above or min(above) >= hi))}
         else:
             res["bandwidth"][name] = None
+    if any(res["bandwidth"].values()):
+        res["bandwidth"]["accuracy"] = ("can read up to about a third too wide against a measurement on a cable (34% on a "
+                                        "dipole, 19% on an inverted-F, 3% on a patch); coversBandIfNarrower allows for it")
     for label_, fq in (("bandLow", lo), ("bandCenter", 0.5 * (lo + hi)), ("bandHigh", hi)):
         zr = np.interp(fq, f, out["z"].real)
         zi = np.interp(fq, f, out["z"].imag)

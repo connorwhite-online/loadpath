@@ -321,6 +321,13 @@ def test_matching_network():
     assert len(wide["gain"]) == len(f)
 
 
+def test_a_bandwidth_says_if_it_holds_when_it_reads_too_wide():
+    wide = A._bandwidth(2200e6, 2700e6, 2440e6, 2400e6, 2483.5e6)
+    assert wide["coversBand"] and wide["coversBandIfNarrower"] and wide["width"] == 500
+    tight = A._bandwidth(2395e6, 2490e6, 2440e6, 2400e6, 2483.5e6)
+    assert tight["coversBand"] and not tight["coversBandIfNarrower"]
+
+
 def test_conductors_are_labelled():
     """Two plates a gap apart are two conductors; a wire across the gap
     makes them one."""
