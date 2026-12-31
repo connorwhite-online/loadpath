@@ -1061,6 +1061,7 @@ def solid(it: Interior, ribs: Ribs, pitch: float = 0.3, fillet: float | None = N
     import trimesh
 
     from .narrowband import narrowband_mc
+    from .processcheck import rules_for
     from .shapes import MeshShape, Sweep, closed_in_file, manifold_from_trimesh, trimesh_from_manifold
     from .sharp import exact_manifold
 
@@ -1135,6 +1136,7 @@ def solid(it: Interior, ribs: Ribs, pitch: float = 0.3, fillet: float | None = N
     exact = [k for k in st.keep_out if behind(k)]
     rooms = [k.shape for k in st.keep_out if k not in exact]
 
+    slit = float(rules_for(st.process).get("minClearance", 0.0)) if st.process is not None else 0.0
     # what stands in such a pocket (a snap's ledge) keeps its own edges: a fillet round it was cut off at the pocket's
     # sides and left spurs there
     def inside(sh):
@@ -1184,7 +1186,13 @@ def solid(it: Interior, ribs: Ribs, pitch: float = 0.3, fillet: float | None = N
                 m[q] = np.minimum(m[q], sh.sdf(P[q]))
         # the drawn shapes go in themselves, below; here they stop 0.01 mm short, or their faces and the field's lie
         # a rounding apart and leave films between them that an STL cannot hold
-        out = _blend(_blend(f, g, 2 * r), m + 0.01, 2 * r)
+        # (the fillet round what is drawn fades out toward a room and the parting face: cut off flat there, it ended in
+        # sharp tips beside a cover's hooks)
+        fade = np.clip(2.0 * np.minimum(np.minimum(room, lattice(np.minimum(it.region, 9.0), P)),
+                                        nearest([k.shape for k in exact], P, r + 0.5)), 1e-3, 2 * r)
+        out = _blend(_blend(f, g, 2 * r), m + 0.01, fade)
+        # a slit between a rib and what is drawn beside it that the process cannot keep open is closed
+        out = np.minimum(out, np.maximum(np.maximum(g, m) - slit, g + m - slit * fade / (2 * r)))
         # the parts' rooms and ways in clear what is designed, behind the study's own skin
         out = np.maximum(out, np.minimum(-room, D - it.drawn))
         return np.maximum(-out, 0.4 * wall - D)              # the room: outside the part, inside the skin
