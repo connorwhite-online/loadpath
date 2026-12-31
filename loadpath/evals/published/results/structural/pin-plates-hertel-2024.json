@@ -1,0 +1,171 @@
+{
+ "dataset": "pin-plates-hertel-2024",
+ "summary": [
+  {
+   "quantity": "failureLoad",
+   "tests": 6,
+   "median": 0.733,
+   "lowest": 0.641,
+   "highest": 0.988,
+   "unsafe": 0
+  }
+ ],
+ "rows": [
+  {
+   "specimen": "hertel-0-70",
+   "role": "test",
+   "quantity": "failureLoad",
+   "unit": "N",
+   "measured": 1328,
+   "predicted": 892.5,
+   "ratio": 0.672,
+   "unsafe": false
+  },
+  {
+   "specimen": "hertel-0-45",
+   "role": "test",
+   "quantity": "failureLoad",
+   "unit": "N",
+   "measured": 1376,
+   "predicted": 882.3,
+   "ratio": 0.641,
+   "unsafe": false
+  },
+  {
+   "specimen": "hertel-0-32.5",
+   "role": "test",
+   "quantity": "failureLoad",
+   "unit": "N",
+   "measured": 1240,
+   "predicted": 865.9,
+   "ratio": 0.698,
+   "unsafe": false
+  },
+  {
+   "specimen": "hertel-0-12.5",
+   "role": "test",
+   "quantity": "failureLoad",
+   "unit": "N",
+   "measured": 848,
+   "predicted": 837.7,
+   "ratio": 0.988,
+   "unsafe": false
+  },
+  {
+   "specimen": "hertel-45-70",
+   "role": "test",
+   "quantity": "failureLoad",
+   "unit": "N",
+   "measured": 1100,
+   "predicted": 892.5,
+   "ratio": 0.811,
+   "unsafe": false
+  },
+  {
+   "specimen": "hertel-45-32.5",
+   "role": "test",
+   "quantity": "failureLoad",
+   "unit": "N",
+   "measured": 1128,
+   "predicted": 865.9,
+   "ratio": 0.768,
+   "unsafe": false
+  },
+  {
+   "specimen": "hertel-90-70",
+   "role": "calibration",
+   "quantity": "failureLoad",
+   "unit": "N",
+   "measured": 628,
+   "predicted": 618.0,
+   "ratio": 0.984,
+   "unsafe": false
+  },
+  {
+   "specimen": "hertel-90-12.5",
+   "role": "calibration",
+   "quantity": "failureLoad",
+   "unit": "N",
+   "measured": 644,
+   "predicted": 607.7,
+   "ratio": 0.944,
+   "unsafe": false
+  }
+ ],
+ "errors": [],
+ "unmatched": [],
+ "detail": {
+  "hertel-0-70": {
+   "limitedBy": "in-plane",
+   "at": [
+    70.0,
+    2.92,
+    -1.3
+   ],
+   "pitch": 0.65
+  },
+  "hertel-0-45": {
+   "limitedBy": "in-plane",
+   "at": [
+    96.0,
+    2.92,
+    -1.3
+   ],
+   "pitch": 0.65
+  },
+  "hertel-0-32.5": {
+   "limitedBy": "in-plane",
+   "at": [
+    108.35,
+    2.92,
+    -1.3
+   ],
+   "pitch": 0.65
+  },
+  "hertel-0-12.5": {
+   "limitedBy": "in-plane",
+   "at": [
+    128.5,
+    2.92,
+    -1.3
+   ],
+   "pitch": 0.65
+  },
+  "hertel-45-70": {
+   "limitedBy": "in-plane",
+   "at": [
+    70.0,
+    2.92,
+    -1.3
+   ],
+   "pitch": 0.65
+  },
+  "hertel-45-32.5": {
+   "limitedBy": "in-plane",
+   "at": [
+    108.35,
+    2.92,
+    -1.3
+   ],
+   "pitch": 0.65
+  },
+  "hertel-90-70": {
+   "limitedBy": "raster lines",
+   "at": [
+    70.0,
+    2.92,
+    -1.3
+   ],
+   "pitch": 0.65
+  },
+  "hertel-90-12.5": {
+   "limitedBy": "raster lines",
+   "at": [
+    128.5,
+    2.92,
+    -1.3
+   ],
+   "pitch": 0.65
+  }
+ }
+}

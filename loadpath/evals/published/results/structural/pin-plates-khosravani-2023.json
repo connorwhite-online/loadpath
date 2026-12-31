@@ -1,0 +1,171 @@
+{
+ "dataset": "pin-plates-khosravani-2023",
+ "summary": [
+  {
+   "quantity": "failureLoad",
+   "tests": 5,
+   "median": 0.595,
+   "lowest": 0.527,
+   "highest": 0.928,
+   "unsafe": 0
+  }
+ ],
+ "rows": [
+  {
+   "specimen": "khos-pla-12",
+   "role": "test",
+   "quantity": "failureLoad",
+   "unit": "N",
+   "measured": 3595,
+   "predicted": 3338.0,
+   "ratio": 0.928,
+   "unsafe": false
+  },
+  {
+   "specimen": "khos-pla-6",
+   "role": "calibration",
+   "quantity": "failureLoad",
+   "unit": "N",
+   "measured": 3218,
+   "predicted": 3142.0,
+   "ratio": 0.976,
+   "unsafe": false
+  },
+  {
+   "specimen": "khos-pla-4",
+   "role": "calibration",
+   "quantity": "failureLoad",
+   "unit": "N",
+   "measured": 2850,
+   "predicted": 2862.0,
+   "ratio": 1.004,
+   "unsafe": true
+  },
+  {
+   "specimen": "khos-pla-3",
+   "role": "calibration",
+   "quantity": "failureLoad",
+   "unit": "N",
+   "measured": 2761,
+   "predicted": 2286.0,
+   "ratio": 0.828,
+   "unsafe": false
+  },
+  {
+   "specimen": "khos-abs-12",
+   "role": "test",
+   "quantity": "failureLoad",
+   "unit": "N",
+   "measured": 3646,
+   "predicted": 2032.0,
+   "ratio": 0.557,
+   "unsafe": false
+  },
+  {
+   "specimen": "khos-abs-6",
+   "role": "test",
+   "quantity": "failureLoad",
+   "unit": "N",
+   "measured": 3521,
+   "predicted": 2096.0,
+   "ratio": 0.595,
+   "unsafe": false
+  },
+  {
+   "specimen": "khos-abs-4",
+   "role": "test",
+   "quantity": "failureLoad",
+   "unit": "N",
+   "measured": 3081,
+   "predicted": 1874.0,
+   "ratio": 0.608,
+   "unsafe": false
+  },
+  {
+   "specimen": "khos-abs-3",
+   "role": "test",
+   "quantity": "failureLoad",
+   "unit": "N",
+   "measured": 2833,
+   "predicted": 1492.0,
+   "ratio": 0.527,
+   "unsafe": false
+  }
+ ],
+ "errors": [],
+ "unmatched": [],
+ "detail": {
+  "khos-pla-12": {
+   "limitedBy": "in-plane",
+   "at": [
+    118.15,
+    5.14,
+    2.57
+   ],
+   "pitch": 0.734
+  },
+  "khos-pla-6": {
+   "limitedBy": "in-plane",
+   "at": [
+    118.08,
+    1.85,
+    -2.58
+   ],
+   "pitch": 0.738
+  },
+  "khos-pla-4": {
+   "limitedBy": "in-plane",
+   "at": [
+    117.4,
+    1.11,
+    -2.59
+   ],
+   "pitch": 0.739
+  },
+  "khos-pla-3": {
+   "limitedBy": "in-plane",
+   "at": [
+    119.64,
+    -0.37,
+    0.37
+   ],
+   "pitch": 0.74
+  },
+  "khos-abs-12": {
+   "limitedBy": "in-plane",
+   "at": [
+    118.15,
+    5.14,
+    -0.37
+   ],
+   "pitch": 0.734
+  },
+  "khos-abs-6": {
+   "limitedBy": "in-plane",
+   "at": [
+    118.08,
+    1.85,
+    -2.58
+   ],
+   "pitch": 0.738
+  },
+  "khos-abs-4": {
+   "limitedBy": "in-plane",
+   "at": [
+    117.4,
+    1.11,
+    -2.59
+   ],
+   "pitch": 0.739
+  },
+  "khos-abs-3": {
+   "limitedBy": "in-plane",
+   "at": [
+    119.64,
+    -0.37,
+    0.37
+   ],
+   "pitch": 0.74
+  }
+ }
+}

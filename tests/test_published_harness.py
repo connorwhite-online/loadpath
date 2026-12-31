@@ -83,3 +83,24 @@ def test_the_committed_readings_cover_every_dataset():
         rows = json.loads((results / "structural" / f"{d['id']}.json").read_text())["rows"]
         want = {(s["id"], q): m["value"] for s in d["specimens"] if not s.get("unmatched") for q, m in s["measured"].items()}
         assert {(r["specimen"], r["quantity"]): r["measured"] for r in rows} == want, d["id"]
+
+
+def test_the_older_experiments_are_the_same_measurements_here():
+    """The pin plates and lattices also live in loadpath/data, which the fits and other tests read."""
+    import json
+    from pathlib import Path
+
+    from loadpath.validation import load_experiments, measured
+
+    data = Path(schema.__file__).parents[2] / "data"
+    here = {s["id"]: s for p in schema.paths("structural") for s in schema.load(p)["specimens"]}
+    pins = json.loads((data / "published_joints.json").read_text())["specimens"]
+    lattices = load_experiments()["specimens"]
+    assert (len(pins), len(lattices)) == (16, 33)
+    for s in pins:
+        assert here[s["id"]]["measured"]["failureLoad"]["value"] == s["failureLoad"]
+        assert all(here[s["id"]][k] == s[k] for k in ("L", "W", "t", "D", "hole", "grip"))
+    for s in lattices:
+        m, got = measured(s), here[s["id"]]["measured"]
+        assert abs(got["modulus"]["value"] - m["E"]) < 1e-3 and abs(got["strength"]["value"] - m["strength"]) < 1e-3
+        assert here[s["id"]]["lattice"] == s["lattice"]

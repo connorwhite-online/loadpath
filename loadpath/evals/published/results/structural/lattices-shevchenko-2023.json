@@ -1,0 +1,206 @@
+{
+ "dataset": "lattices-shevchenko-2023",
+ "summary": [
+  {
+   "quantity": "modulus",
+   "tests": 9,
+   "median": 1.139,
+   "lowest": 0.706,
+   "highest": 1.41,
+   "unsafe": 0
+  },
+  {
+   "quantity": "strength",
+   "tests": 9,
+   "median": 0.57,
+   "lowest": 0.414,
+   "highest": 0.925,
+   "unsafe": 0
+  }
+ ],
+ "rows": [
+  {
+   "specimen": "shev-sls-primitive",
+   "role": "test",
+   "quantity": "modulus",
+   "unit": "MPa",
+   "measured": 62.8,
+   "predicted": 44.36,
+   "ratio": 0.706,
+   "unsafe": false
+  },
+  {
+   "specimen": "shev-sls-primitive",
+   "role": "test",
+   "quantity": "strength",
+   "unit": "MPa",
+   "measured": 2.67,
+   "predicted": 1.522,
+   "ratio": 0.57,
+   "unsafe": false
+  },
+  {
+   "specimen": "shev-sls-diamond",
+   "role": "test",
+   "quantity": "modulus",
+   "unit": "MPa",
+   "measured": 105.4,
+   "predicted": 148.6,
+   "ratio": 1.41,
+   "unsafe": false
+  },
+  {
+   "specimen": "shev-sls-diamond",
+   "role": "test",
+   "quantity": "strength",
+   "unit": "MPa",
+   "measured": 5.9,
+   "predicted": 3.672,
+   "ratio": 0.622,
+   "unsafe": false
+  },
+  {
+   "specimen": "shev-sls-gyroid",
+   "role": "test",
+   "quantity": "modulus",
+   "unit": "MPa",
+   "measured": 68.9,
+   "predicted": 89.96,
+   "ratio": 1.306,
+   "unsafe": false
+  },
+  {
+   "specimen": "shev-sls-gyroid",
+   "role": "test",
+   "quantity": "strength",
+   "unit": "MPa",
+   "measured": 3.1,
+   "predicted": 2.568,
+   "ratio": 0.829,
+   "unsafe": false
+  },
+  {
+   "specimen": "shev-fdm-primitive",
+   "role": "test",
+   "quantity": "modulus",
+   "unit": "MPa",
+   "measured": 38.3,
+   "predicted": 49.11,
+   "ratio": 1.282,
+   "unsafe": false
+  },
+  {
+   "specimen": "shev-fdm-primitive",
+   "role": "test",
+   "quantity": "strength",
+   "unit": "MPa",
+   "measured": 1.72,
+   "predicted": 1.591,
+   "ratio": 0.925,
+   "unsafe": false
+  },
+  {
+   "specimen": "shev-fdm-diamond",
+   "role": "test",
+   "quantity": "modulus",
+   "unit": "MPa",
+   "measured": 134.1,
+   "predicted": 143.9,
+   "ratio": 1.073,
+   "unsafe": false
+  },
+  {
+   "specimen": "shev-fdm-diamond",
+   "role": "test",
+   "quantity": "strength",
+   "unit": "MPa",
+   "measured": 8.13,
+   "predicted": 3.362,
+   "ratio": 0.414,
+   "unsafe": false
+  },
+  {
+   "specimen": "shev-fdm-gyroid",
+   "role": "test",
+   "quantity": "modulus",
+   "unit": "MPa",
+   "measured": 79.2,
+   "predicted": 90.22,
+   "ratio": 1.139,
+   "unsafe": false
+  },
+  {
+   "specimen": "shev-fdm-gyroid",
+   "role": "test",
+   "quantity": "strength",
+   "unit": "MPa",
+   "measured": 4.73,
+   "predicted": 2.435,
+   "ratio": 0.515,
+   "unsafe": false
+  },
+  {
+   "specimen": "shev-lcd-primitive",
+   "role": "test",
+   "quantity": "modulus",
+   "unit": "MPa",
+   "measured": 31.3,
+   "predicted": 41.28,
+   "ratio": 1.319,
+   "unsafe": false
+  },
+  {
+   "specimen": "shev-lcd-primitive",
+   "role": "test",
+   "quantity": "strength",
+   "unit": "MPa",
+   "measured": 1.86,
+   "predicted": 1.411,
+   "ratio": 0.758,
+   "unsafe": false
+  },
+  {
+   "specimen": "shev-lcd-diamond",
+   "role": "test",
+   "quantity": "modulus",
+   "unit": "MPa",
+   "measured": 113.9,
+   "predicted": 114.2,
+   "ratio": 1.003,
+   "unsafe": false
+  },
+  {
+   "specimen": "shev-lcd-diamond",
+   "role": "test",
+   "quantity": "strength",
+   "unit": "MPa",
+   "measured": 6.4,
+   "predicted": 2.809,
+   "ratio": 0.439,
+   "unsafe": false
+  },
+  {
+   "specimen": "shev-lcd-gyroid",
+   "role": "test",
+   "quantity": "modulus",
+   "unit": "MPa",
+   "measured": 68.4,
+   "predicted": 71.94,
+   "ratio": 1.052,
+   "unsafe": false
+  },
+  {
+   "specimen": "shev-lcd-gyroid",
+   "role": "test",
+   "quantity": "strength",
+   "unit": "MPa",
+   "measured": 3.88,
+   "predicted": 2.045,
+   "ratio": 0.527,
+   "unsafe": false
+  }
+ ],
+ "errors": [],
+ "unmatched": [],
+ "detail": {}
+}

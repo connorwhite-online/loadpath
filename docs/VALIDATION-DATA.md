@@ -11,7 +11,8 @@ source, record its citation and licence in the dataset file, and say which value
 dataset stays "Simulation only".
 
 ## Already matched (see VALIDATION.md)
-Printed plates pulled through a pin (16 published tests), printed lattices (33 published compression tests), one measured
+Printed plates pulled through a pin (16 published tests) and printed lattices (33 published compression tests), both
+also datasets of the harness, one measured
 patch antenna (Sheen et al. 1990), NIST AM-Bench measurements named in VALIDATION.md. Notched plates, bars in bending,
 bars pulled across layers, bowed struts and thin-walled tubes, 53 printed specimens
 ([results](VALIDATION.md#printed-specimens-against-published-tests)).

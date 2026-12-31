@@ -1,0 +1,346 @@
+{
+ "dataset": "lattices-guerra-silva-2021",
+ "summary": [
+  {
+   "quantity": "modulus",
+   "tests": 16,
+   "median": 1.028,
+   "lowest": 0.672,
+   "highest": 2.261,
+   "unsafe": 0
+  },
+  {
+   "quantity": "strength",
+   "tests": 16,
+   "median": 0.411,
+   "lowest": 0.192,
+   "highest": 0.859,
+   "unsafe": 0
+  }
+ ],
+ "rows": [
+  {
+   "specimen": "gs-001",
+   "role": "test",
+   "quantity": "modulus",
+   "unit": "MPa",
+   "measured": 63.43,
+   "predicted": 45.86,
+   "ratio": 0.723,
+   "unsafe": false
+  },
+  {
+   "specimen": "gs-001",
+   "role": "test",
+   "quantity": "strength",
+   "unit": "MPa",
+   "measured": 4.17,
+   "predicted": 0.7995,
+   "ratio": 0.192,
+   "unsafe": false
+  },
+  {
+   "specimen": "gs-002",
+   "role": "test",
+   "quantity": "modulus",
+   "unit": "MPa",
+   "measured": 15.48,
+   "predicted": 16.12,
+   "ratio": 1.041,
+   "unsafe": false
+  },
+  {
+   "specimen": "gs-002",
+   "role": "test",
+   "quantity": "strength",
+   "unit": "MPa",
+   "measured": 1.0,
+   "predicted": 0.2748,
+   "ratio": 0.275,
+   "unsafe": false
+  },
+  {
+   "specimen": "gs-003",
+   "role": "test",
+   "quantity": "modulus",
+   "unit": "MPa",
+   "measured": 19.65,
+   "predicted": 19.95,
+   "ratio": 1.015,
+   "unsafe": false
+  },
+  {
+   "specimen": "gs-003",
+   "role": "test",
+   "quantity": "strength",
+   "unit": "MPa",
+   "measured": 1.1,
+   "predicted": 0.4187,
+   "ratio": 0.381,
+   "unsafe": false
+  },
+  {
+   "specimen": "gs-004",
+   "role": "test",
+   "quantity": "modulus",
+   "unit": "MPa",
+   "measured": 4.49,
+   "predicted": 7.283,
+   "ratio": 1.622,
+   "unsafe": false
+  },
+  {
+   "specimen": "gs-004",
+   "role": "test",
+   "quantity": "strength",
+   "unit": "MPa",
+   "measured": 0.28,
+   "predicted": 0.1107,
+   "ratio": 0.395,
+   "unsafe": false
+  },
+  {
+   "specimen": "gs-005",
+   "role": "test",
+   "quantity": "modulus",
+   "unit": "MPa",
+   "measured": 89.62,
+   "predicted": 141.5,
+   "ratio": 1.579,
+   "unsafe": false
+  },
+  {
+   "specimen": "gs-005",
+   "role": "test",
+   "quantity": "strength",
+   "unit": "MPa",
+   "measured": 7.82,
+   "predicted": 2.568,
+   "ratio": 0.328,
+   "unsafe": false
+  },
+  {
+   "specimen": "gs-006",
+   "role": "test",
+   "quantity": "modulus",
+   "unit": "MPa",
+   "measured": 42.27,
+   "predicted": 58.27,
+   "ratio": 1.378,
+   "unsafe": false
+  },
+  {
+   "specimen": "gs-006",
+   "role": "test",
+   "quantity": "strength",
+   "unit": "MPa",
+   "measured": 2.68,
+   "predicted": 0.9988,
+   "ratio": 0.373,
+   "unsafe": false
+  },
+  {
+   "specimen": "gs-007",
+   "role": "test",
+   "quantity": "modulus",
+   "unit": "MPa",
+   "measured": 57.57,
+   "predicted": 66.47,
+   "ratio": 1.155,
+   "unsafe": false
+  },
+  {
+   "specimen": "gs-007",
+   "role": "test",
+   "quantity": "strength",
+   "unit": "MPa",
+   "measured": 3.08,
+   "predicted": 1.317,
+   "ratio": 0.428,
+   "unsafe": false
+  },
+  {
+   "specimen": "gs-008",
+   "role": "test",
+   "quantity": "modulus",
+   "unit": "MPa",
+   "measured": 18.21,
+   "predicted": 24.54,
+   "ratio": 1.348,
+   "unsafe": false
+  },
+  {
+   "specimen": "gs-008",
+   "role": "test",
+   "quantity": "strength",
+   "unit": "MPa",
+   "measured": 1.11,
+   "predicted": 0.5234,
+   "ratio": 0.472,
+   "unsafe": false
+  },
+  {
+   "specimen": "gs-009",
+   "role": "test",
+   "quantity": "modulus",
+   "unit": "MPa",
+   "measured": 60.42,
+   "predicted": 41.05,
+   "ratio": 0.679,
+   "unsafe": false
+  },
+  {
+   "specimen": "gs-009",
+   "role": "test",
+   "quantity": "strength",
+   "unit": "MPa",
+   "measured": 4.79,
+   "predicted": 1.706,
+   "ratio": 0.356,
+   "unsafe": false
+  },
+  {
+   "specimen": "gs-010",
+   "role": "test",
+   "quantity": "modulus",
+   "unit": "MPa",
+   "measured": 20.39,
+   "predicted": 13.71,
+   "ratio": 0.672,
+   "unsafe": false
+  },
+  {
+   "specimen": "gs-010",
+   "role": "test",
+   "quantity": "strength",
+   "unit": "MPa",
+   "measured": 1.52,
+   "predicted": 0.5863,
+   "ratio": 0.386,
+   "unsafe": false
+  },
+  {
+   "specimen": "gs-011",
+   "role": "test",
+   "quantity": "modulus",
+   "unit": "MPa",
+   "measured": 21.19,
+   "predicted": 17.71,
+   "ratio": 0.836,
+   "unsafe": false
+  },
+  {
+   "specimen": "gs-011",
+   "role": "test",
+   "quantity": "strength",
+   "unit": "MPa",
+   "measured": 1.55,
+   "predicted": 0.8933,
+   "ratio": 0.576,
+   "unsafe": false
+  },
+  {
+   "specimen": "gs-012",
+   "role": "test",
+   "quantity": "modulus",
+   "unit": "MPa",
+   "measured": 3.05,
+   "predicted": 6.895,
+   "ratio": 2.261,
+   "unsafe": false
+  },
+  {
+   "specimen": "gs-012",
+   "role": "test",
+   "quantity": "strength",
+   "unit": "MPa",
+   "measured": 0.29,
+   "predicted": 0.2362,
+   "ratio": 0.814,
+   "unsafe": false
+  },
+  {
+   "specimen": "gs-013",
+   "role": "test",
+   "quantity": "modulus",
+   "unit": "MPa",
+   "measured": 130.66,
+   "predicted": 117.1,
+   "ratio": 0.897,
+   "unsafe": false
+  },
+  {
+   "specimen": "gs-013",
+   "role": "test",
+   "quantity": "strength",
+   "unit": "MPa",
+   "measured": 12.84,
+   "predicted": 5.482,
+   "ratio": 0.427,
+   "unsafe": false
+  },
+  {
+   "specimen": "gs-014",
+   "role": "test",
+   "quantity": "modulus",
+   "unit": "MPa",
+   "measured": 33.72,
+   "predicted": 52.74,
+   "ratio": 1.564,
+   "unsafe": false
+  },
+  {
+   "specimen": "gs-014",
+   "role": "test",
+   "quantity": "strength",
+   "unit": "MPa",
+   "measured": 2.48,
+   "predicted": 2.13,
+   "ratio": 0.859,
+   "unsafe": false
+  },
+  {
+   "specimen": "gs-015",
+   "role": "test",
+   "quantity": "modulus",
+   "unit": "MPa",
+   "measured": 59.83,
+   "predicted": 58.54,
+   "ratio": 0.978,
+   "unsafe": false
+  },
+  {
+   "specimen": "gs-015",
+   "role": "test",
+   "quantity": "strength",
+   "unit": "MPa",
+   "measured": 3.88,
+   "predicted": 2.811,
+   "ratio": 0.724,
+   "unsafe": false
+  },
+  {
+   "specimen": "gs-016",
+   "role": "test",
+   "quantity": "modulus",
+   "unit": "MPa",
+   "measured": 25.6,
+   "predicted": 21.45,
+   "ratio": 0.838,
+   "unsafe": false
+  },
+  {
+   "specimen": "gs-016",
+   "role": "test",
+   "quantity": "strength",
+   "unit": "MPa",
+   "measured": 1.54,
+   "predicted": 1.117,
+   "ratio": 0.725,
+   "unsafe": false
+  }
+ ],
+ "errors": [],
+ "unmatched": [],
+ "detail": {}
+}

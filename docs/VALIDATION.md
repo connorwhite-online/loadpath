@@ -49,7 +49,7 @@ certified strength.
 | Thermal conduction and expansion | Analytic | Conduction exact to solver tolerance; bimetal curvature within 2.5% of Timoshenko (`tests/test_thermal.py`). |
 | The delivered part's safety factor | Cross-checked | Every safety-factor search confirms its pick on a tetrahedral (P2) mesh of the delivered STL. On the same tet mesh, CalculiX and loadpath's native P2 solver agree within 0.1% on the governing peak, and to 3-4 digits for layered (anisotropic) studies. The voxel check reads 24-49% higher peak stress than the tet check on the motor mount and bell crank, so voxel-only numbers err safe. The tet mesh (isosurface stuffing) is deterministic: the same part reads the same every run. |
 | The tet safety factor holds as the elements shrink | Convergence | Delivered parts at 1.5, 1.0 and 0.75 mm elements (PA12, stress averaged over 0.86 mm): wrist yoke 2.28, 2.58, 2.54; truss beam 1.21, 1.39, 1.37; another whose first mesh read a false peak 0.29, 0.90, 0.91; motor mount 7.81, 7.11 (1.5 and 1.0); printed hook 2.64, 2.61; bell crank 4.25, 4.26 (1.25 and 0.84). One had not settled: the calibration wrist yoke, 2.10, 2.35, 2.20, at the edge of a support's band. So a part within 1.4 times its goal is read again until it settles to 5%, and one that does not is counted lower and says so (`crosscheck.settle`, `tests/test_seat_refine.py`; 2026-12-27). Refining only near the governing spots saved nothing: the beam's took 169k elements against 160k for 1.0 mm throughout. The band beside contacts is one thinnest member wide whatever the element (the turret's two-element band moved its factor from 2.66 to 2.18 on its own; held at 3 mm it read 2.66 and 2.65); inside it the section's pull and bending are still read. |
-| Strength at a pinned or bolted hole (a bearing load through a pin or shaft) | Matched published experiment | 16 published tests of printed PLA and ABS plates pulled through a steel pin: the first-failure reading is under the measured break on all 16, 0.28-0.76x on the voxel check and 0.21-0.82x on the tet check, read at the hole's side (where the net-tension specimens broke) or on the face the pin bears on. Before 2026-11-25 the stress at the bore was left out of the reading, and on four specimens that read 1.29-1.42x the measured break: unsafe ([below](#printed-plates-pulled-through-a-pin)). |
+| Strength at a pinned or bolted hole (a bearing load through a pin or shaft) | Matched published experiment | 16 published tests of printed PLA and ABS plates pulled through a steel pin: the first-failure reading is under the measured break on all 16, 0.53-1.00x on the voxel check today (five rows set a constant; 0.28-0.76x before 2026-12-01) and 0.21-0.82x on the tet check as saved in November, read at the hole's side (where the net-tension specimens broke) or on the face the pin bears on. Before 2026-11-25 the stress at the bore was left out of the reading, and on four specimens that read 1.29-1.42x the measured break: unsafe ([below](#printed-plates-pulled-through-a-pin)). |
 | Strength at a notch in a printed plate | Matched published experiment | 12 shapes, solid PLA (Ahmed and Susmel 2018). In tension the predicted break is 0.79-0.90x the measured one on the five shapes that did not set the 4.6 mm reading length; the one that did reads 0.47x, on a false layer-bond peak where the check's grid cannot resolve its 1 mm slot. In bending 0.52-0.57x on six ([below](#printed-specimens-against-published-tests)). |
 | Bending of printed bars | Matched published experiment | 22 flexural tests of printed PLA, ABS, PET and PETG bars, solid, given the same print's tensile strength: strength 0.32-0.90x the measured, never over; modulus 0.85-1.50x ([below](#printed-specimens-against-published-tests)). |
 | Layered (printed) stiffness and layer bond in tension | Matched published experiment, **two unsafe** | 11 bars pulled across their layers, read with the cards' layer-bond strength: 0.45-1.16x the measured strength. BASF's ABS (1.14x) and recycled PET (1.16x) broke below the prediction. Modulus across layers 0.88-1.14x. Interlayer shear is not checked separately and has no published match here ([below](#printed-specimens-against-published-tests)). |
@@ -80,7 +80,7 @@ certified strength.
 | Lattice orientation optimization (`orient`, `loadpath lattice-orient`) | Cross-checked (against resolved geometry): **gains refuted without a skin** | Homogenized, skinless lattice bars read 7-23% lighter turned (`bench/lattice_orient_mass.py`). At full resolution (0.15 mm voxels, `bench/lattice_orient_confirm.py`) every one reverses: at its thinner wall the turned bar's peak is 3.2x (BCCz, claimed -23%), 2.2x (cubic in twist, -15%) and 1.3x (octet pull, -7%) the as-laid bar's; the skinless BCCz L-bracket (`bench/lattice_zones_mass.py`, claimed -41% at equal SF, -51% at equal stiffness) comes out 1.97x the peak and 2.26x the compliance (0.2 mm). Cause: the free-surface knockdown reads square-cut cells at a bare face 1.5-2.8x conservative on the peak and bias-cut (turned) cells 0.8-1.1x, so the comparison favours turning. So the optimizers (`lattice-orient`, zones, `lattice-grade --orient`) keep bare-faced cells as laid by default and report `guard`; `--confirm resolved` checks a turn at full resolution (`resolved.resolved_check`) and keeps it only if it holds. One turn has held: a graded skinless cubic deep beam turned 45 degrees, within 4% of resolved (`bench/results/lattice-seams-deep-beam.json`). The bare-face knockdown now follows the cut angle per cell family (`homogenized.FACE_CUT`, fitted on 18 resolved skinless designs, worst peak under-read 0.31x to 0.91x); re-optimized on it, an octet bar's turn (-5%) held at full resolution (peak 0.91x as laid) and the guard is lifted for octet only, while a BCCz L-bracket's (-40%) was again refuted (3.4x weaker). Under a skin the optimizer leaves the cells as laid anyway. |
 | Lattice wall grading (`loadpath lattice-grade`, density grid) | Simulation only | Fully stressed sizing to a target SF on the homogenized check: 25% (L-bracket) and 10% (deep beam) lighter than a uniform 2 mm wall under a 1 mm skin; 17-48% skinless (`bench/lattice_grade_mass.py`). Resolved check (0.2 mm voxels) of the graded skinned deep beam: compliance 2-6% above the homogenized reading, peak 12.5 MPa against 18.8-22.0 (conservative); the skinless rows are unconfirmed (see orientation row). Sizing-grid dependence: 8k-cell sizing read SF 0.161 on 8k cells, 0.144 on 30k. |
 | Printed lattice stiffness (33 published compression tests) | Matched published experiment (fitted, held out) | Read as designed, the homogenized check is 1.0-4.1x stiffer than the prints (median error 1.68x). The as-printed factor (`lattice_print.py`, default whenever the study names a process) is fitted to the same 33 tests by process group, strut or sheet, and density; held out one specimen at a time the median error is 1.23x (worst 2.04x), and with a whole paper held out its specimens read a median 0.92-1.17x of the measurement ([below](#as-printed-lattice-stiffness)). |
-| Printed lattice strength (first yield) | Matched published experiment | With the as-printed factor the first-yield reading is under the measured first peak, plateau or yield on all 33 specimens (0.18-0.92x, factor held out). Read as designed it was under on 32 and over on FDM PLA Schwarz P (1.19x). Sheet prints fail at about the strain the design predicts for first yield, so sheets read wall stress from the strain of the softer lattice; strut lattices read from the stress they carry, a rule chosen and held out a paper at a time ([below](#strength-of-printed-lattices)). |
+| Printed lattice strength (first yield) | Matched published experiment, **two just over** | Read by today's library: 0.19-1.05x, two sintered octets over ([current readings](#printed-specimens-against-published-tests)). In the run the factor was fitted on: with the as-printed factor the first-yield reading is under the measured first peak, plateau or yield on all 33 specimens (0.18-0.92x, factor held out). Read as designed it was under on 32 and over on FDM PLA Schwarz P (1.19x). Sheet prints fail at about the strain the design predicts for first yield, so sheets read wall stress from the strain of the softer lattice; strut lattices read from the stress they carry, a rule chosen and held out a paper at a time ([below](#strength-of-printed-lattices)). |
 | Lattice wall and strut buckling | Analytic (unit cell), not tested | Periodic unit-cell eigenvalue buckling (`lattice_buckling.py`): a simple cubic strut cell reads Euler's clamped column within 2% on one cell and the pinned column on a 2-cell block. The homogenized check compares each lattice cell's largest compressive macro stress with half its walls' perfect buckling stress at the as-printed stiffness. On all 33 tests it reads at least 1.1x above first yield (perfect TPMS sheets at rho 0.15-0.3 buckle at 1.5-8x the solid's yield strain), so the knockdown of one half is a margin, not a fit. |
 | Lattice crush and impact | Simulation only | Elastic-compensation collapse of a unit cell, fitted within 6% of its own solves (`impact.CRUSH_DATA`); Gibson-Ashby densification. Not tested. |
 | Exact bores and interfaces | Analytic | Keep-outs and preserved shapes are cut with exact mesh booleans; intrusion and loss are measured on every delivered part and are zero to rounding. |
@@ -240,15 +240,16 @@ printed optimized part.
 ## Printed specimens against published tests
 
 Checked 2026-12-31 with `python -m loadpath.evals.published.run structural`:
-seven datasets, 53 specimens. Each JSON file in
+twelve datasets, 102 specimens. Each JSON file in
 `loadpath/evals/published/structural/` holds a paper's or data sheet's
 geometry, material and measurements, what had to be assumed and which rows
 were left out; the readings are in `loadpath/evals/published/results/`.
 Every specimen goes through the check `loadpath verify` runs, at its default
 grid. Predicted over measured, so above 1 is the unsafe side for a strength
 or a buckling load. The reported safety factor holds back a further 1.15,
-which is not counted here. Nothing was fitted to these tests; one specimen
-was used by its authors to set a length loadpath uses, and is counted apart.
+which is not counted here. Nothing was fitted to the test rows. A row that set a constant of loadpath's
+(one notch, five pin plates) is calibration and counted apart. Each lattice
+is read with the as-printed stiffness factor fitted without it.
 
 | Dataset | Tests | Median | Range | Unsafe |
 | --- | --- | --- | --- | --- |
@@ -262,6 +263,14 @@ was used by its authors to set a length loadpath uses, and is counted apart.
 | PLA pulled across layers at five nozzle temperatures, strength (Rivera-López et al. 2024) | 5 | 0.49 | 0.45-0.86 | 0 |
 | The same bars, modulus | 5 | 0.92 | 0.88-1.05 | |
 | Bowed struts, buckling load ([Harvey, Virgin and Tehrani](https://par.nsf.gov/servlets/purl/10108017)) | 5 | 1.02 | 0.92-1.09 | 3 |
+| PLA strips pulled through a pin, breaking load ([Hertel et al. 2024](https://pmc.ncbi.nlm.nih.gov/articles/PMC11595828/)) | 6, and 2 calibration | 0.73 | 0.64-0.99 | 0 |
+| PLA and ABS plates pulled through a pin, breaking load ([Khosravani et al. 2023](https://pmc.ncbi.nlm.nih.gov/articles/PMC10097255/)) | 5, and 3 calibration | 0.59 | 0.53-0.93 | 0 |
+| Sheet lattices squeezed, strength ([Shevchenko et al. 2023](https://pmc.ncbi.nlm.nih.gov/articles/PMC10398688/)) | 9 | 0.57 | 0.41-0.93 | 0 |
+| The same lattices, modulus | 9 | 1.14 | 0.71-1.41 | |
+| Strut lattices squeezed, strength ([Guerra Silva et al. 2021](https://pmc.ncbi.nlm.nih.gov/articles/PMC8002545/)) | 16 | 0.41 | 0.19-0.86 | 0 |
+| The same lattices, modulus | 16 | 1.03 | 0.67-2.26 | |
+| Sintered lattices squeezed, strength ([Abou-Ali et al. 2022](https://pmc.ncbi.nlm.nih.gov/articles/PMC9658147/)) | 8 | 0.76 | 0.48-1.05 | 2 |
+| The same lattices, modulus | 8 | 1.06 | 0.83-1.75 | |
 | Square tubes, wall buckling load ([Baranovskyi et al. 2025](https://pmc.ncbi.nlm.nih.gov/articles/PMC12297988/)) | 3 | 0.96 | 0.66-1.62 | 1 |
 
 What the misses say:
@@ -299,6 +308,15 @@ What the misses say:
   strength of 98 MPa beside the 34.7 MPa tensile one the study is given.
 - **Rivera-López's bars are softer in bending than in tension.** The paper's
   own flexural modulus is about 30% under its tensile one, which is the 1.32x.
+
+- **The lattice results saved before 2026-12-31 no longer describe the
+  library.** The stiffness a lattice loses at a bare face now depends on how
+  the face cuts it (`homogenized.FACE_CUT`), but the as-printed factor was
+  fitted, and its results saved, with the earlier single value (0.5, which
+  still reproduces them exactly). Today's check reads all 33 lattices 7
+  to 14% stiffer than the sections below say, and two sintered octets at 1.05x
+  and 1.01x their yield, where the saved run had none over. The factor needs
+  a refit.
 
 Not covered: interlayer shear, infill below 100%, creep and temperature.
 

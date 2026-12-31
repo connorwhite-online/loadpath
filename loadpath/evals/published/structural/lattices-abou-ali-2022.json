@@ -1,0 +1,288 @@
+{
+ "id": "lattices-abou-ali-2022",
+ "family": "lattice compression",
+ "title": "Laser-sintered lattices squeezed flat",
+ "source": {
+  "cite": "Abou-Ali AM, Lee DW, Abu Al-Rub RK. On the Effect of Lattice Topology on Mechanical Properties of SLS Additively Manufactured Sheet-, Ligament-, and Strut-Based Polymeric Metamaterials. Polymers 14(21):4583, 2022.",
+  "doi": "10.3390/polym14214583",
+  "url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC9658147/",
+  "licence": "CC BY 4.0",
+  "opened": "2026-11-02"
+ },
+ "model": "lattice-cube",
+ "assumed": [
+  "2 mm rigid platens bonded to the lattice, the top one held sideways",
+  "solid modulus and strength from a data sheet, not the print"
+ ],
+ "common": {
+  "materials": {
+   "abouali-pa11-sls": {
+    "E": 1560.0,
+    "strength": 48.0,
+    "nu": 0.4,
+    "density": 0.99,
+    "basis": "EOS PA 1102 black datasheet (x/y, ISO 527)"
+   }
+  },
+  "notes": "40 mm cubes, 5x5x5 cells of 8 mm, SLS PA 1102 black (polyamide 11, EOS Formiga P110, 80 um layers), 0.001/s. Only power-law fits over the measured relative density are published, so each 'measured' value here is the paper's fit evaluated at its measured RD (two specimens per point); the solid modulus is the EOS datasheet's (1560 MPa x/y, ISO 527), strength 48 MPa. Sheet lattices weighed 1.4-2.9x their designed density (sintered powder stuck to the large surface): loadpath models the designed geometry.",
+  "heldOut": "the as-printed stiffness factor (lattice_print.py) was fitted to these 33 tests; factorHeldOut is that fit without the row's own specimen (bench/lattice_print_fit.py). Which stress a sheet or a strut wall is read from was chosen on these tests too"
+ },
+ "specimens": [
+  {
+   "id": "aa-sheet-gyroid-10",
+   "role": "test",
+   "material": "abouali-pa11-sls",
+   "process": "SLS PA11",
+   "lattice": {
+    "type": "gyroid",
+    "cell": 8.0,
+    "rho": 0.104
+   },
+   "size": [
+    40,
+    40,
+    40
+   ],
+   "factorHeldOut": 1.0,
+   "measured": {
+    "modulus": {
+     "value": 52.0489,
+     "unit": "MPa",
+     "errs": "none",
+     "from": "Table 5: power-law fit at the measured density"
+    },
+    "strength": {
+     "value": 1.5836,
+     "unit": "MPa",
+     "errs": "low",
+     "from": "Table 5: power-law fit at the measured density",
+     "note": "yield (fit)"
+    }
+   }
+  },
+  {
+   "id": "aa-sheet-gyroid-18",
+   "role": "test",
+   "material": "abouali-pa11-sls",
+   "process": "SLS PA11",
+   "lattice": {
+    "type": "gyroid",
+    "cell": 8.0,
+    "rho": 0.182
+   },
+   "size": [
+    40,
+    40,
+    40
+   ],
+   "factorHeldOut": 0.9679871775759543,
+   "measured": {
+    "modulus": {
+     "value": 73.7724,
+     "unit": "MPa",
+     "errs": "none",
+     "from": "Table 5: power-law fit at the measured density"
+    },
+    "strength": {
+     "value": 2.1944,
+     "unit": "MPa",
+     "errs": "low",
+     "from": "Table 5: power-law fit at the measured density",
+     "note": "yield (fit)"
+    }
+   }
+  },
+  {
+   "id": "aa-sheet-diamond-13",
+   "role": "test",
+   "material": "abouali-pa11-sls",
+   "process": "SLS PA11",
+   "lattice": {
+    "type": "diamond",
+    "cell": 8.0,
+    "rho": 0.126
+   },
+   "size": [
+    40,
+    40,
+    40
+   ],
+   "factorHeldOut": 1.0,
+   "measured": {
+    "modulus": {
+     "value": 86.5665,
+     "unit": "MPa",
+     "errs": "none",
+     "from": "Table 5: power-law fit at the measured density"
+    },
+    "strength": {
+     "value": 2.4996,
+     "unit": "MPa",
+     "errs": "low",
+     "from": "Table 5: power-law fit at the measured density",
+     "note": "yield (fit)"
+    }
+   }
+  },
+  {
+   "id": "aa-sheet-diamond-21",
+   "role": "test",
+   "material": "abouali-pa11-sls",
+   "process": "SLS PA11",
+   "lattice": {
+    "type": "diamond",
+    "cell": 8.0,
+    "rho": 0.209
+   },
+   "size": [
+    40,
+    40,
+    40
+   ],
+   "factorHeldOut": 0.9265427182553492,
+   "measured": {
+    "modulus": {
+     "value": 100.8477,
+     "unit": "MPa",
+     "errs": "none",
+     "from": "Table 5: power-law fit at the measured density"
+    },
+    "strength": {
+     "value": 3.4062,
+     "unit": "MPa",
+     "errs": "low",
+     "from": "Table 5: power-law fit at the measured density",
+     "note": "yield (fit)"
+    }
+   }
+  },
+  {
+   "id": "aa-octet-11",
+   "role": "test",
+   "material": "abouali-pa11-sls",
+   "process": "SLS PA11",
+   "lattice": {
+    "type": "octet",
+    "cell": 8.0,
+    "rho": 0.114
+   },
+   "size": [
+    40,
+    40,
+    40
+   ],
+   "factorHeldOut": 0.7231311759004839,
+   "measured": {
+    "modulus": {
+     "value": 16.2487,
+     "unit": "MPa",
+     "errs": "none",
+     "from": "Table 5: power-law fit at the measured density"
+    },
+    "strength": {
+     "value": 0.6436,
+     "unit": "MPa",
+     "errs": "low",
+     "from": "Table 5: power-law fit at the measured density",
+     "note": "yield (fit)"
+    }
+   }
+  },
+  {
+   "id": "aa-octet-25",
+   "role": "test",
+   "material": "abouali-pa11-sls",
+   "process": "SLS PA11",
+   "lattice": {
+    "type": "octet",
+    "cell": 8.0,
+    "rho": 0.25
+   },
+   "size": [
+    40,
+    40,
+    40
+   ],
+   "factorHeldOut": 0.5996152434141196,
+   "measured": {
+    "modulus": {
+     "value": 31.1231,
+     "unit": "MPa",
+     "errs": "none",
+     "from": "Table 5: power-law fit at the measured density"
+    },
+    "strength": {
+     "value": 1.4313,
+     "unit": "MPa",
+     "errs": "low",
+     "from": "Table 5: power-law fit at the measured density",
+     "note": "yield (fit)"
+    }
+   }
+  },
+  {
+   "id": "aa-kelvin-14",
+   "role": "test",
+   "material": "abouali-pa11-sls",
+   "process": "SLS PA11",
+   "lattice": {
+    "type": "kelvin",
+    "cell": 8.0,
+    "rho": 0.14
+   },
+   "size": [
+    40,
+    40,
+    40
+   ],
+   "factorHeldOut": 0.6280573650947538,
+   "measured": {
+    "modulus": {
+     "value": 25.0818,
+     "unit": "MPa",
+     "errs": "none",
+     "from": "Table 5: power-law fit at the measured density"
+    },
+    "strength": {
+     "value": 0.7655,
+     "unit": "MPa",
+     "errs": "low",
+     "from": "Table 5: power-law fit at the measured density",
+     "note": "yield (fit)"
+    }
+   }
+  },
+  {
+   "id": "aa-kelvin-25",
+   "role": "test",
+   "material": "abouali-pa11-sls",
+   "process": "SLS PA11",
+   "lattice": {
+    "type": "kelvin",
+    "cell": 8.0,
+    "rho": 0.247
+   },
+   "size": [
+    40,
+    40,
+    40
+   ],
+   "factorHeldOut": 0.5204531519676251,
+   "measured": {
+    "modulus": {
+     "value": 74.7071,
+     "unit": "MPa",
+     "errs": "none",
+     "from": "Table 5: power-law fit at the measured density"
+    },
+    "strength": {
+     "value": 2.491,
+     "unit": "MPa",
+     "errs": "low",
+     "from": "Table 5: power-law fit at the measured density",
+     "note": "yield (fit)"
+    }
+   }
+  }
+ ]
+}

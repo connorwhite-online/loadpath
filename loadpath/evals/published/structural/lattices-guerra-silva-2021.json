@@ -1,0 +1,583 @@
+{
+ "id": "lattices-guerra-silva-2021",
+ "family": "lattice compression",
+ "title": "Printed strut lattices squeezed flat",
+ "source": {
+  "cite": "Guerra Silva R, Salinas Estay C, Morales Pavez G, Zahr Vinuela J, Torres MJ. Influence of Geometric and Manufacturing Parameters on the Compressive Behavior of 3D Printed Polymer Lattice Structures. Materials 14(6):1462, 2021.",
+  "doi": "10.3390/ma14061462",
+  "url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC8002545/",
+  "licence": "CC BY 4.0",
+  "opened": "2026-11-02"
+ },
+ "model": "lattice-cube",
+ "assumed": [
+  "2 mm rigid platens bonded to the lattice, the top one held sideways",
+  "solid modulus and strength from a data sheet, not the print"
+ ],
+ "common": {
+  "materials": {
+   "guerrasilva-abs": {
+    "E": 2180.0,
+    "strength": 30.0,
+    "nu": 0.35,
+    "density": 1.195,
+    "basis": "filament datasheet (paper's Table 2)"
+   },
+   "guerrasilva-pc": {
+    "E": 1958.0,
+    "strength": 64.0,
+    "nu": 0.37,
+    "density": 1.2,
+    "basis": "filament datasheet (paper's Table 2)"
+   }
+  },
+  "notes": "35 mm cubes, FDM (UP mini 2, 0.4 mm nozzle, raft, no supports) in ABS and PC; truncated-octahedron (Kelvin) and cubic diamond strut cells, 5 or 7 mm cells, 1.0 or 1.5 mm round struts, 0.15 or 0.25 mm layers; two specimens each, ASTM D1621, 2 mm/min, crosshead strain. Solid modulus and strength are filament datasheet values, not printed coupons. Strength reported is the plateau stress, not first yield.",
+  "heldOut": "the as-printed stiffness factor (lattice_print.py) was fitted to these 33 tests; factorHeldOut is that fit without the row's own specimen (bench/lattice_print_fit.py). Which stress a sheet or a strut wall is read from was chosen on these tests too"
+ },
+ "specimens": [
+  {
+   "id": "gs-001",
+   "role": "test",
+   "material": "guerrasilva-abs",
+   "process": "FDM ABS 0.25 mm",
+   "lattice": {
+    "type": "kelvin",
+    "cell": 5.0,
+    "diameter": 1.0
+   },
+   "size": [
+    35,
+    35,
+    35
+   ],
+   "factorHeldOut": 0.39838093783263284,
+   "measured": {
+    "modulus": {
+     "value": 63.43,
+     "unit": "MPa",
+     "errs": "none",
+     "sd": 4.72,
+     "from": "Tables 3 and 5"
+    },
+    "strength": {
+     "value": 4.17,
+     "unit": "MPa",
+     "errs": "low",
+     "sd": 0.03,
+     "from": "Tables 3 and 5",
+     "note": "plateau"
+    }
+   }
+  },
+  {
+   "id": "gs-002",
+   "role": "test",
+   "material": "guerrasilva-abs",
+   "process": "FDM ABS 0.15 mm",
+   "lattice": {
+    "type": "kelvin",
+    "cell": 7.0,
+    "diameter": 1.0
+   },
+   "size": [
+    35,
+    35,
+    35
+   ],
+   "factorHeldOut": 0.48133708218079496,
+   "measured": {
+    "modulus": {
+     "value": 15.48,
+     "unit": "MPa",
+     "errs": "none",
+     "sd": 0.3,
+     "from": "Tables 3 and 5"
+    },
+    "strength": {
+     "value": 1.0,
+     "unit": "MPa",
+     "errs": "low",
+     "sd": 0.05,
+     "from": "Tables 3 and 5",
+     "note": "plateau"
+    }
+   }
+  },
+  {
+   "id": "gs-003",
+   "role": "test",
+   "material": "guerrasilva-abs",
+   "process": "FDM ABS 0.15 mm",
+   "lattice": {
+    "type": "diamond-strut",
+    "cell": 5.0,
+    "diameter": 1.0
+   },
+   "size": [
+    35,
+    35,
+    35
+   ],
+   "factorHeldOut": 0.4237737317837731,
+   "measured": {
+    "modulus": {
+     "value": 19.65,
+     "unit": "MPa",
+     "errs": "none",
+     "sd": 2.33,
+     "from": "Tables 3 and 5"
+    },
+    "strength": {
+     "value": 1.1,
+     "unit": "MPa",
+     "errs": "low",
+     "sd": 0.01,
+     "from": "Tables 3 and 5",
+     "note": "plateau"
+    }
+   }
+  },
+  {
+   "id": "gs-004",
+   "role": "test",
+   "material": "guerrasilva-abs",
+   "process": "FDM ABS 0.25 mm",
+   "lattice": {
+    "type": "diamond-strut",
+    "cell": 7.0,
+    "diameter": 1.0
+   },
+   "size": [
+    35,
+    35,
+    35
+   ],
+   "factorHeldOut": 0.5359283446617957,
+   "measured": {
+    "modulus": {
+     "value": 4.49,
+     "unit": "MPa",
+     "errs": "none",
+     "sd": 0.1,
+     "from": "Tables 3 and 5"
+    },
+    "strength": {
+     "value": 0.28,
+     "unit": "MPa",
+     "errs": "low",
+     "sd": 0.02,
+     "from": "Tables 3 and 5",
+     "note": "plateau"
+    }
+   }
+  },
+  {
+   "id": "gs-005",
+   "role": "test",
+   "material": "guerrasilva-abs",
+   "process": "FDM ABS 0.15 mm",
+   "lattice": {
+    "type": "kelvin",
+    "cell": 5.0,
+    "diameter": 1.5
+   },
+   "size": [
+    35,
+    35,
+    35
+   ],
+   "factorHeldOut": 0.3554581342620173,
+   "measured": {
+    "modulus": {
+     "value": 89.62,
+     "unit": "MPa",
+     "errs": "none",
+     "sd": 0.66,
+     "from": "Tables 3 and 5"
+    },
+    "strength": {
+     "value": 7.82,
+     "unit": "MPa",
+     "errs": "low",
+     "sd": 0.21,
+     "from": "Tables 3 and 5",
+     "note": "plateau"
+    }
+   }
+  },
+  {
+   "id": "gs-006",
+   "role": "test",
+   "material": "guerrasilva-abs",
+   "process": "FDM ABS 0.25 mm",
+   "lattice": {
+    "type": "kelvin",
+    "cell": 7.0,
+    "diameter": 1.5
+   },
+   "size": [
+    35,
+    35,
+    35
+   ],
+   "factorHeldOut": 0.39906862362473183,
+   "measured": {
+    "modulus": {
+     "value": 42.27,
+     "unit": "MPa",
+     "errs": "none",
+     "sd": 1.34,
+     "from": "Tables 3 and 5"
+    },
+    "strength": {
+     "value": 2.68,
+     "unit": "MPa",
+     "errs": "low",
+     "sd": 0.03,
+     "from": "Tables 3 and 5",
+     "note": "plateau"
+    }
+   }
+  },
+  {
+   "id": "gs-007",
+   "role": "test",
+   "material": "guerrasilva-abs",
+   "process": "FDM ABS 0.25 mm",
+   "lattice": {
+    "type": "diamond-strut",
+    "cell": 5.0,
+    "diameter": 1.5
+   },
+   "size": [
+    35,
+    35,
+    35
+   ],
+   "factorHeldOut": 0.3495131211748726,
+   "measured": {
+    "modulus": {
+     "value": 57.57,
+     "unit": "MPa",
+     "errs": "none",
+     "sd": 3.0,
+     "from": "Tables 3 and 5"
+    },
+    "strength": {
+     "value": 3.08,
+     "unit": "MPa",
+     "errs": "low",
+     "sd": 0.02,
+     "from": "Tables 3 and 5",
+     "note": "plateau"
+    }
+   }
+  },
+  {
+   "id": "gs-008",
+   "role": "test",
+   "material": "guerrasilva-abs",
+   "process": "FDM ABS 0.15 mm",
+   "lattice": {
+    "type": "diamond-strut",
+    "cell": 7.0,
+    "diameter": 1.5
+   },
+   "size": [
+    35,
+    35,
+    35
+   ],
+   "factorHeldOut": 0.41485794856408725,
+   "measured": {
+    "modulus": {
+     "value": 18.21,
+     "unit": "MPa",
+     "errs": "none",
+     "sd": 2.47,
+     "from": "Tables 3 and 5"
+    },
+    "strength": {
+     "value": 1.11,
+     "unit": "MPa",
+     "errs": "low",
+     "sd": 0.01,
+     "from": "Tables 3 and 5",
+     "note": "plateau"
+    }
+   }
+  },
+  {
+   "id": "gs-009",
+   "role": "test",
+   "material": "guerrasilva-pc",
+   "process": "FDM PC 0.15 mm",
+   "lattice": {
+    "type": "kelvin",
+    "cell": 5.0,
+    "diameter": 1.0
+   },
+   "size": [
+    35,
+    35,
+    35
+   ],
+   "factorHeldOut": 0.39695672084321937,
+   "measured": {
+    "modulus": {
+     "value": 60.42,
+     "unit": "MPa",
+     "errs": "none",
+     "sd": 4.55,
+     "from": "Tables 3 and 5"
+    },
+    "strength": {
+     "value": 4.79,
+     "unit": "MPa",
+     "errs": "low",
+     "sd": 0.03,
+     "from": "Tables 3 and 5",
+     "note": "plateau"
+    }
+   }
+  },
+  {
+   "id": "gs-010",
+   "role": "test",
+   "material": "guerrasilva-pc",
+   "process": "FDM PC 0.25 mm",
+   "lattice": {
+    "type": "kelvin",
+    "cell": 7.0,
+    "diameter": 1.0
+   },
+   "size": [
+    35,
+    35,
+    35
+   ],
+   "factorHeldOut": 0.455716475306607,
+   "measured": {
+    "modulus": {
+     "value": 20.39,
+     "unit": "MPa",
+     "errs": "none",
+     "sd": 2.48,
+     "from": "Tables 3 and 5"
+    },
+    "strength": {
+     "value": 1.52,
+     "unit": "MPa",
+     "errs": "low",
+     "sd": 0.03,
+     "from": "Tables 3 and 5",
+     "note": "plateau"
+    }
+   }
+  },
+  {
+   "id": "gs-011",
+   "role": "test",
+   "material": "guerrasilva-pc",
+   "process": "FDM PC 0.25 mm",
+   "lattice": {
+    "type": "diamond-strut",
+    "cell": 5.0,
+    "diameter": 1.0
+   },
+   "size": [
+    35,
+    35,
+    35
+   ],
+   "factorHeldOut": 0.41875039381095897,
+   "measured": {
+    "modulus": {
+     "value": 21.19,
+     "unit": "MPa",
+     "errs": "none",
+     "sd": 1.39,
+     "from": "Tables 3 and 5"
+    },
+    "strength": {
+     "value": 1.55,
+     "unit": "MPa",
+     "errs": "low",
+     "sd": 0.07,
+     "from": "Tables 3 and 5",
+     "note": "plateau"
+    }
+   }
+  },
+  {
+   "id": "gs-012",
+   "role": "test",
+   "material": "guerrasilva-pc",
+   "process": "FDM PC 0.15 mm",
+   "lattice": {
+    "type": "diamond-strut",
+    "cell": 7.0,
+    "diameter": 1.0
+   },
+   "size": [
+    35,
+    35,
+    35
+   ],
+   "factorHeldOut": 0.5649723522327011,
+   "measured": {
+    "modulus": {
+     "value": 3.05,
+     "unit": "MPa",
+     "errs": "none",
+     "sd": 1.02,
+     "from": "Tables 3 and 5"
+    },
+    "strength": {
+     "value": 0.29,
+     "unit": "MPa",
+     "errs": "low",
+     "sd": 0.01,
+     "from": "Tables 3 and 5",
+     "note": "plateau"
+    }
+   }
+  },
+  {
+   "id": "gs-013",
+   "role": "test",
+   "material": "guerrasilva-pc",
+   "process": "FDM PC 0.25 mm",
+   "lattice": {
+    "type": "kelvin",
+    "cell": 5.0,
+    "diameter": 1.5
+   },
+   "size": [
+    35,
+    35,
+    35
+   ],
+   "factorHeldOut": 0.3275869407058996,
+   "measured": {
+    "modulus": {
+     "value": 130.66,
+     "unit": "MPa",
+     "errs": "none",
+     "sd": 0.22,
+     "from": "Tables 3 and 5"
+    },
+    "strength": {
+     "value": 12.84,
+     "unit": "MPa",
+     "errs": "low",
+     "sd": 0.13,
+     "from": "Tables 3 and 5",
+     "note": "plateau"
+    }
+   }
+  },
+  {
+   "id": "gs-014",
+   "role": "test",
+   "material": "guerrasilva-pc",
+   "process": "FDM PC 0.15 mm",
+   "lattice": {
+    "type": "kelvin",
+    "cell": 7.0,
+    "diameter": 1.5
+   },
+   "size": [
+    35,
+    35,
+    35
+   ],
+   "factorHeldOut": 0.40214261405161195,
+   "measured": {
+    "modulus": {
+     "value": 33.72,
+     "unit": "MPa",
+     "errs": "none",
+     "sd": 1.9,
+     "from": "Tables 3 and 5"
+    },
+    "strength": {
+     "value": 2.48,
+     "unit": "MPa",
+     "errs": "low",
+     "sd": 0.93,
+     "from": "Tables 3 and 5",
+     "note": "plateau"
+    }
+   }
+  },
+  {
+   "id": "gs-015",
+   "role": "test",
+   "material": "guerrasilva-pc",
+   "process": "FDM PC 0.15 mm",
+   "lattice": {
+    "type": "diamond-strut",
+    "cell": 5.0,
+    "diameter": 1.5
+   },
+   "size": [
+    35,
+    35,
+    35
+   ],
+   "factorHeldOut": 0.34266766012658245,
+   "measured": {
+    "modulus": {
+     "value": 59.83,
+     "unit": "MPa",
+     "errs": "none",
+     "sd": 0.68,
+     "from": "Tables 3 and 5"
+    },
+    "strength": {
+     "value": 3.88,
+     "unit": "MPa",
+     "errs": "low",
+     "sd": 0.06,
+     "from": "Tables 3 and 5",
+     "note": "plateau"
+    }
+   }
+  },
+  {
+   "id": "gs-016",
+   "role": "test",
+   "material": "guerrasilva-pc",
+   "process": "FDM PC 0.25 mm",
+   "lattice": {
+    "type": "diamond-strut",
+    "cell": 7.0,
+    "diameter": 1.5
+   },
+   "size": [
+    35,
+    35,
+    35
+   ],
+   "factorHeldOut": 0.4036559680574074,
+   "measured": {
+    "modulus": {
+     "value": 25.6,
+     "unit": "MPa",
+     "errs": "none",
+     "sd": 4.62,
+     "from": "Tables 3 and 5"
+    },
+    "strength": {
+     "value": 1.54,
+     "unit": "MPa",
+     "errs": "low",
+     "sd": 0.01,
+     "from": "Tables 3 and 5",
+     "note": "plateau"
+    }
+   }
+  }
+ ]
+}

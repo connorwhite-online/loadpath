@@ -1,0 +1,185 @@
+{
+ "id": "pin-plates-khosravani-2023",
+ "family": "pin-loaded hole",
+ "title": "Printed PLA and ABS double-shear plates pulled through a pin",
+ "source": {
+  "cite": "Khosravani, Sadeghian, Ayatollahi & Reinicke, On the Pin-Bearing Strength of Additively Manufactured Polymer Parts, Polymers 15 (2023) 1660",
+  "doi": "10.3390/polym15071660",
+  "url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC10097255/",
+  "licence": "CC BY 4.0",
+  "opened": "2026-11-25"
+ },
+ "model": "pin-plate",
+ "assumed": [
+  "loadpath's cards for both plastics (the paper only plots its own coupons)",
+  "length 135 mm and a 40 mm grip, from ASTM D5961",
+  "the fixture's light clamping of the hole is left out"
+ ],
+ "common": {
+  "calibration": "the reading under a pin is held to the pin's radius (reading.py) because the 3-6 mm PLA plates read 1.5-1.7x without that",
+  "print": "0.25 mm layers, 0.42 mm lines, 2 contours, 100% infill at +-45 deg",
+  "geometry": "ASTM D5961 double-shear plate: W = 36, e = 18 (hole centre to the end), h = 5 (from Table 3's bearing strengths); D = 12, 6, 4, 3 for W/D = 3, 6, 9, 12. Length 135 mm and a 40 mm grip assumed from the standard (they do not change the stress at the hole). The pin was lightly clamped by the fixture's plates, which the authors note raises the bearing load"
+ },
+ "specimens": [
+  {
+   "id": "khos-pla-12",
+   "role": "test",
+   "L": 135,
+   "W": 36,
+   "t": 5,
+   "D": 12,
+   "hole": 18,
+   "grip": 40,
+   "material": "pla",
+   "measured": {
+    "failureLoad": {
+     "value": 3595,
+     "unit": "N",
+     "errs": "low",
+     "from": "Table 2: maximum load",
+     "note": "broke by net tension"
+    }
+   }
+  },
+  {
+   "id": "khos-pla-6",
+   "role": "calibration",
+   "L": 135,
+   "W": 36,
+   "t": 5,
+   "D": 6,
+   "hole": 18,
+   "grip": 40,
+   "material": "pla",
+   "measured": {
+    "failureLoad": {
+     "value": 3218,
+     "unit": "N",
+     "errs": "low",
+     "from": "Table 2: maximum load",
+     "note": "broke by bearing"
+    }
+   }
+  },
+  {
+   "id": "khos-pla-4",
+   "role": "calibration",
+   "L": 135,
+   "W": 36,
+   "t": 5,
+   "D": 4,
+   "hole": 18,
+   "grip": 40,
+   "material": "pla",
+   "measured": {
+    "failureLoad": {
+     "value": 2850,
+     "unit": "N",
+     "errs": "low",
+     "from": "Table 2: maximum load",
+     "note": "broke by bearing"
+    }
+   }
+  },
+  {
+   "id": "khos-pla-3",
+   "role": "calibration",
+   "L": 135,
+   "W": 36,
+   "t": 5,
+   "D": 3,
+   "hole": 18,
+   "grip": 40,
+   "material": "pla",
+   "measured": {
+    "failureLoad": {
+     "value": 2761,
+     "unit": "N",
+     "errs": "low",
+     "from": "Table 2: maximum load",
+     "note": "broke by bearing"
+    }
+   }
+  },
+  {
+   "id": "khos-abs-12",
+   "role": "test",
+   "L": 135,
+   "W": 36,
+   "t": 5,
+   "D": 12,
+   "hole": 18,
+   "grip": 40,
+   "material": "abs",
+   "measured": {
+    "failureLoad": {
+     "value": 3646,
+     "unit": "N",
+     "errs": "low",
+     "from": "Table 2: maximum load",
+     "note": "broke by cleavage"
+    }
+   }
+  },
+  {
+   "id": "khos-abs-6",
+   "role": "test",
+   "L": 135,
+   "W": 36,
+   "t": 5,
+   "D": 6,
+   "hole": 18,
+   "grip": 40,
+   "material": "abs",
+   "measured": {
+    "failureLoad": {
+     "value": 3521,
+     "unit": "N",
+     "errs": "low",
+     "from": "Table 2: maximum load",
+     "note": "broke by cleavage"
+    }
+   }
+  },
+  {
+   "id": "khos-abs-4",
+   "role": "test",
+   "L": 135,
+   "W": 36,
+   "t": 5,
+   "D": 4,
+   "hole": 18,
+   "grip": 40,
+   "material": "abs",
+   "measured": {
+    "failureLoad": {
+     "value": 3081,
+     "unit": "N",
+     "errs": "low",
+     "from": "Table 2: maximum load",
+     "note": "broke by bearing"
+    }
+   }
+  },
+  {
+   "id": "khos-abs-3",
+   "role": "test",
+   "L": 135,
+   "W": 36,
+   "t": 5,
+   "D": 3,
+   "hole": 18,
+   "grip": 40,
+   "material": "abs",
+   "measured": {
+    "failureLoad": {
+     "value": 2833,
+     "unit": "N",
+     "errs": "low",
+     "from": "Table 2: maximum load",
+     "note": "broke by bearing"
+    }
+   }
+  }
+ ]
+}

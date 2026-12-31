@@ -1,0 +1,361 @@
+{
+ "id": "lattices-shevchenko-2023",
+ "family": "lattice compression",
+ "title": "Printed sheet lattices squeezed flat",
+ "source": {
+  "cite": "Shevchenko V, Balabanov S, Sychov M, Karimova L. Prediction of Cellular Structure Mechanical Properties with the Geometry of Triply Periodic Minimal Surfaces (TPMS). ACS Omega 8(30):26895, 2023.",
+  "doi": "10.1021/acsomega.3c01631",
+  "url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC10398688/",
+  "licence": "CC BY 4.0",
+  "opened": "2026-11-02"
+ },
+ "model": "lattice-cube",
+ "assumed": [
+  "2 mm rigid platens bonded to the lattice, the top one held sideways",
+  "the lattice phase at the faces"
+ ],
+ "common": {
+  "materials": {
+   "shevchenko-pa12-sls": {
+    "E": 1260.0,
+    "strength": 57.3,
+    "nu": 0.38,
+    "density": 1.01,
+    "basis": "measured in compression by the same lab (Table 1)"
+   },
+   "shevchenko-pla-fdm": {
+    "E": 1832.0,
+    "strength": 78.7,
+    "nu": 0.35,
+    "density": 1.21,
+    "basis": "measured in compression by the same lab (Table 1)"
+   },
+   "shevchenko-resin-lcd": {
+    "E": 1287.0,
+    "strength": 58.3,
+    "nu": 0.4,
+    "density": 1.18,
+    "basis": "measured in compression by the same lab (Table 1)"
+   }
+  },
+  "notes": "30 mm cubes, 3x3x3 sheet cells (10 mm), 0.8 mm wall; SLS PA2200 (EOS Formiga P110, 0.1 mm layers), FDM PLA (Anet A6, 0.2 mm layers), LCD urethane-acrylate resin (Anycubic Photon S, 0.05 mm). ISO 604, 5 mm/min, along the build axis; modulus from the stress-strain curve (crosshead strain, no extensometer). Solid modulus and strength measured in compression by the same lab, so the material card is the paper's own. Strength is the first peak (sigma_B). Lattice phase at the faces not stated.",
+  "heldOut": "the as-printed stiffness factor (lattice_print.py) was fitted to these 33 tests; factorHeldOut is that fit without the row's own specimen (bench/lattice_print_fit.py). Which stress a sheet or a strut wall is read from was chosen on these tests too"
+ },
+ "specimens": [
+  {
+   "id": "shev-sls-primitive",
+   "role": "test",
+   "material": "shevchenko-pa12-sls",
+   "process": "SLS PA12",
+   "lattice": {
+    "type": "schwarz-p",
+    "cell": 10.0,
+    "rho": 0.18,
+    "wall": 0.8
+   },
+   "size": [
+    30,
+    30,
+    30
+   ],
+   "factorHeldOut": 0.9075886096841248,
+   "measured": {
+    "modulus": {
+     "value": 62.8,
+     "unit": "MPa",
+     "errs": "none",
+     "sd": 3.2,
+     "from": "Tables 3-5"
+    },
+    "strength": {
+     "value": 2.67,
+     "unit": "MPa",
+     "errs": "low",
+     "sd": 0.12,
+     "from": "Tables 3-5",
+     "note": "first peak"
+    }
+   }
+  },
+  {
+   "id": "shev-sls-diamond",
+   "role": "test",
+   "material": "shevchenko-pa12-sls",
+   "process": "SLS PA12",
+   "lattice": {
+    "type": "diamond",
+    "cell": 10.0,
+    "rho": 0.33,
+    "wall": 0.8
+   },
+   "size": [
+    30,
+    30,
+    30
+   ],
+   "factorHeldOut": 0.8353551429422278,
+   "measured": {
+    "modulus": {
+     "value": 105.4,
+     "unit": "MPa",
+     "errs": "none",
+     "sd": 4.1,
+     "from": "Tables 3-5"
+    },
+    "strength": {
+     "value": 5.9,
+     "unit": "MPa",
+     "errs": "low",
+     "sd": 0.19,
+     "from": "Tables 3-5",
+     "note": "first peak"
+    }
+   }
+  },
+  {
+   "id": "shev-sls-gyroid",
+   "role": "test",
+   "material": "shevchenko-pa12-sls",
+   "process": "SLS PA12",
+   "lattice": {
+    "type": "gyroid",
+    "cell": 10.0,
+    "rho": 0.24,
+    "wall": 0.8
+   },
+   "size": [
+    30,
+    30,
+    30
+   ],
+   "factorHeldOut": 0.8977741799436538,
+   "measured": {
+    "modulus": {
+     "value": 68.9,
+     "unit": "MPa",
+     "errs": "none",
+     "sd": 3.7,
+     "from": "Tables 3-5"
+    },
+    "strength": {
+     "value": 3.1,
+     "unit": "MPa",
+     "errs": "low",
+     "sd": 0.15,
+     "from": "Tables 3-5",
+     "note": "first peak"
+    }
+   }
+  },
+  {
+   "id": "shev-fdm-primitive",
+   "role": "test",
+   "material": "shevchenko-pla-fdm",
+   "process": "FDM PLA",
+   "lattice": {
+    "type": "schwarz-p",
+    "cell": 10.0,
+    "rho": 0.18,
+    "wall": 0.8
+   },
+   "size": [
+    30,
+    30,
+    30
+   ],
+   "factorHeldOut": 0.689375754330759,
+   "measured": {
+    "modulus": {
+     "value": 38.3,
+     "unit": "MPa",
+     "errs": "none",
+     "sd": 2.1,
+     "from": "Tables 3-5"
+    },
+    "strength": {
+     "value": 1.72,
+     "unit": "MPa",
+     "errs": "low",
+     "sd": 0.15,
+     "from": "Tables 3-5",
+     "note": "first peak"
+    }
+   }
+  },
+  {
+   "id": "shev-fdm-diamond",
+   "role": "test",
+   "material": "shevchenko-pla-fdm",
+   "process": "FDM PLA",
+   "lattice": {
+    "type": "diamond",
+    "cell": 10.0,
+    "rho": 0.33,
+    "wall": 0.8
+   },
+   "size": [
+    30,
+    30,
+    30
+   ],
+   "factorHeldOut": 0.5558048559781231,
+   "measured": {
+    "modulus": {
+     "value": 134.1,
+     "unit": "MPa",
+     "errs": "none",
+     "sd": 4.2,
+     "from": "Tables 3-5"
+    },
+    "strength": {
+     "value": 8.13,
+     "unit": "MPa",
+     "errs": "low",
+     "sd": 0.21,
+     "from": "Tables 3-5",
+     "note": "first peak"
+    }
+   }
+  },
+  {
+   "id": "shev-fdm-gyroid",
+   "role": "test",
+   "material": "shevchenko-pla-fdm",
+   "process": "FDM PLA",
+   "lattice": {
+    "type": "gyroid",
+    "cell": 10.0,
+    "rho": 0.24,
+    "wall": 0.8
+   },
+   "size": [
+    30,
+    30,
+    30
+   ],
+   "factorHeldOut": 0.6181552685122329,
+   "measured": {
+    "modulus": {
+     "value": 79.2,
+     "unit": "MPa",
+     "errs": "none",
+     "sd": 2.2,
+     "from": "Tables 3-5"
+    },
+    "strength": {
+     "value": 4.73,
+     "unit": "MPa",
+     "errs": "low",
+     "sd": 0.16,
+     "from": "Tables 3-5",
+     "note": "first peak"
+    }
+   }
+  },
+  {
+   "id": "shev-lcd-primitive",
+   "role": "test",
+   "material": "shevchenko-resin-lcd",
+   "process": "LCD resin",
+   "lattice": {
+    "type": "schwarz-p",
+    "cell": 10.0,
+    "rho": 0.18,
+    "wall": 0.8
+   },
+   "size": [
+    30,
+    30,
+    30
+   ],
+   "factorHeldOut": 0.826115172997652,
+   "measured": {
+    "modulus": {
+     "value": 31.3,
+     "unit": "MPa",
+     "errs": "none",
+     "sd": 0.8,
+     "from": "Tables 3-5"
+    },
+    "strength": {
+     "value": 1.86,
+     "unit": "MPa",
+     "errs": "low",
+     "sd": 0.07,
+     "from": "Tables 3-5",
+     "note": "first peak"
+    }
+   }
+  },
+  {
+   "id": "shev-lcd-diamond",
+   "role": "test",
+   "material": "shevchenko-resin-lcd",
+   "process": "LCD resin",
+   "lattice": {
+    "type": "diamond",
+    "cell": 10.0,
+    "rho": 0.33,
+    "wall": 0.8
+   },
+   "size": [
+    30,
+    30,
+    30
+   ],
+   "factorHeldOut": 0.6274069869884138,
+   "measured": {
+    "modulus": {
+     "value": 113.9,
+     "unit": "MPa",
+     "errs": "none",
+     "sd": 2.1,
+     "from": "Tables 3-5"
+    },
+    "strength": {
+     "value": 6.4,
+     "unit": "MPa",
+     "errs": "low",
+     "sd": 0.11,
+     "from": "Tables 3-5",
+     "note": "first peak"
+    }
+   }
+  },
+  {
+   "id": "shev-lcd-gyroid",
+   "role": "test",
+   "material": "shevchenko-resin-lcd",
+   "process": "LCD resin",
+   "lattice": {
+    "type": "gyroid",
+    "cell": 10.0,
+    "rho": 0.24,
+    "wall": 0.8
+   },
+   "size": [
+    30,
+    30,
+    30
+   ],
+   "factorHeldOut": 0.7014878050181922,
+   "measured": {
+    "modulus": {
+     "value": 68.4,
+     "unit": "MPa",
+     "errs": "none",
+     "sd": 0.9,
+     "from": "Tables 3-5"
+    },
+    "strength": {
+     "value": 3.88,
+     "unit": "MPa",
+     "errs": "low",
+     "sd": 0.06,
+     "from": "Tables 3-5",
+     "note": "first peak"
+    }
+   }
+  }
+ ]
+}

@@ -1,0 +1,186 @@
+{
+ "dataset": "lattices-abou-ali-2022",
+ "summary": [
+  {
+   "quantity": "modulus",
+   "tests": 8,
+   "median": 1.059,
+   "lowest": 0.826,
+   "highest": 1.754,
+   "unsafe": 0
+  },
+  {
+   "quantity": "strength",
+   "tests": 8,
+   "median": 0.755,
+   "lowest": 0.48,
+   "highest": 1.049,
+   "unsafe": 2
+  }
+ ],
+ "rows": [
+  {
+   "specimen": "aa-sheet-gyroid-10",
+   "role": "test",
+   "quantity": "modulus",
+   "unit": "MPa",
+   "measured": 52.0489,
+   "predicted": 48.92,
+   "ratio": 0.94,
+   "unsafe": false
+  },
+  {
+   "specimen": "aa-sheet-gyroid-10",
+   "role": "test",
+   "quantity": "strength",
+   "unit": "MPa",
+   "measured": 1.5836,
+   "predicted": 1.039,
+   "ratio": 0.656,
+   "unsafe": false
+  },
+  {
+   "specimen": "aa-sheet-gyroid-18",
+   "role": "test",
+   "quantity": "modulus",
+   "unit": "MPa",
+   "measured": 73.7724,
+   "predicted": 89.25,
+   "ratio": 1.21,
+   "unsafe": false
+  },
+  {
+   "specimen": "aa-sheet-gyroid-18",
+   "role": "test",
+   "quantity": "strength",
+   "unit": "MPa",
+   "measured": 2.1944,
+   "predicted": 1.773,
+   "ratio": 0.808,
+   "unsafe": false
+  },
+  {
+   "specimen": "aa-sheet-diamond-13",
+   "role": "test",
+   "quantity": "modulus",
+   "unit": "MPa",
+   "measured": 86.5665,
+   "predicted": 71.65,
+   "ratio": 0.828,
+   "unsafe": false
+  },
+  {
+   "specimen": "aa-sheet-diamond-13",
+   "role": "test",
+   "quantity": "strength",
+   "unit": "MPa",
+   "measured": 2.4996,
+   "predicted": 1.201,
+   "ratio": 0.48,
+   "unsafe": false
+  },
+  {
+   "specimen": "aa-sheet-diamond-21",
+   "role": "test",
+   "quantity": "modulus",
+   "unit": "MPa",
+   "measured": 100.8477,
+   "predicted": 118.8,
+   "ratio": 1.178,
+   "unsafe": false
+  },
+  {
+   "specimen": "aa-sheet-diamond-21",
+   "role": "test",
+   "quantity": "strength",
+   "unit": "MPa",
+   "measured": 3.4062,
+   "predicted": 2.139,
+   "ratio": 0.628,
+   "unsafe": false
+  },
+  {
+   "specimen": "aa-octet-11",
+   "role": "test",
+   "quantity": "modulus",
+   "unit": "MPa",
+   "measured": 16.2487,
+   "predicted": 22.93,
+   "ratio": 1.411,
+   "unsafe": false
+  },
+  {
+   "specimen": "aa-octet-11",
+   "role": "test",
+   "quantity": "strength",
+   "unit": "MPa",
+   "measured": 0.6436,
+   "predicted": 0.6748,
+   "ratio": 1.049,
+   "unsafe": true
+  },
+  {
+   "specimen": "aa-octet-25",
+   "role": "test",
+   "quantity": "modulus",
+   "unit": "MPa",
+   "measured": 31.1231,
+   "predicted": 54.59,
+   "ratio": 1.754,
+   "unsafe": false
+  },
+  {
+   "specimen": "aa-octet-25",
+   "role": "test",
+   "quantity": "strength",
+   "unit": "MPa",
+   "measured": 1.4313,
+   "predicted": 1.447,
+   "ratio": 1.011,
+   "unsafe": true
+  },
+  {
+   "specimen": "aa-kelvin-14",
+   "role": "test",
+   "quantity": "modulus",
+   "unit": "MPa",
+   "measured": 25.0818,
+   "predicted": 22.48,
+   "ratio": 0.896,
+   "unsafe": false
+  },
+  {
+   "specimen": "aa-kelvin-14",
+   "role": "test",
+   "quantity": "strength",
+   "unit": "MPa",
+   "measured": 0.7655,
+   "predicted": 0.6077,
+   "ratio": 0.794,
+   "unsafe": false
+  },
+  {
+   "specimen": "aa-kelvin-25",
+   "role": "test",
+   "quantity": "modulus",
+   "unit": "MPa",
+   "measured": 74.7071,
+   "predicted": 61.68,
+   "ratio": 0.826,
+   "unsafe": false
+  },
+  {
+   "specimen": "aa-kelvin-25",
+   "role": "test",
+   "quantity": "strength",
+   "unit": "MPa",
+   "measured": 2.491,
+   "predicted": 1.784,
+   "ratio": 0.716,
+   "unsafe": false
+  }
+ ],
+ "errors": [],
+ "unmatched": [],
+ "detail": {}
+}

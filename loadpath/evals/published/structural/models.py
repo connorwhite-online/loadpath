@@ -202,5 +202,48 @@ def box_column(d, s):
     return {"bucklingLoad": P * r["buckles"], **_detail(r)}
 
 
+# ---- pins in holes and printed lattices ---------------------------------------------------------------------------
+
+def pin_plate(d, s):
+    """A flat printed plate held at one end and pulled through a steel pin in a hole near the other; the breaking
+    load, N. The pin only pushes (`"distribution": "bearing"`, insert.py)."""
+    from shapely.geometry import Point, box
+    import trimesh
+
+    L, W, t, D = (float(s[k]) for k in ("L", "W", "t", "D"))
+    xh = L - float(s["hole"])
+    mesh = trimesh.creation.extrude_polygon(box(0, -W / 2, L, W / 2).difference(Point(xh, 0).buffer(D / 2, 32)), t)
+    mesh.apply_translation([0, 0, -t / 2])
+    F = 1000.0
+    process = {"type": "fdm", "buildDirection": "+z"}
+    if str(s.get("raster")) in ("0", "90"):      # lines along the load or across it; +-45 has no one direction
+        process["rasterDirection"] = {"0": "+x", "90": "+y"}[str(s["raster"])]
+    study = _study(s["id"], [0, -W / 2, -t / 2], [L, W / 2, t / 2],
+                   [{"shape": _box([-0.5, -W / 2 - 0.5, -t / 2 - 0.5], [s["grip"], W / 2 + 0.5, t / 2 + 0.5]),
+                     "fix": "all"}],
+                   {"region": "hole", "force": [F, 0, 0], "distribution": "bearing"},
+                   s.get("material") or d["common"]["material"], process)
+    study["keepOut"] = [{"id": "hole", "shape": {"type": "cylinder", "center": [xh, 0, 0], "axis": "z", "length": t,
+                                                 "r": D / 2}}]
+    r = read(study, mesh)
+    return {"failureLoad": F * r["fails"], **_detail(r)}
+
+
+def lattice_cube(d, s):
+    """A cube of printed lattice squeezed between platens (validation.specimen_model), read by the homogenized check
+    with the as-printed stiffness factor fitted without this specimen: modulus and the stress at first yield, MPa."""
+    from loadpath.homogenized import homogenized_check
+    from loadpath.spec import study_from_dict
+    from loadpath.validation import specimen_model
+
+    mat, plate = d["common"]["materials"][s["material"]], 2.0
+    doc, study, area, height = specimen_model(s, mat, plate=plate)
+    c = homogenized_check(doc, study_from_dict(study), cells=60_000, contact_band=float(s["lattice"]["cell"]),
+                          as_printed=float(s["factorHeldOut"]))["cases"][0]
+    stress = abs(study["loadCases"][0]["loads"][0]["force"][2]) / area
+    squeeze = c["deflection"] - stress * plate / mat["E"]        # less the top platen's own
+    return {"modulus": stress * height / squeeze, "strength": mat["strength"] * stress / c["peakStress"]}
+
+
 MODELS = {"tension-bar": tension_bar, "three-point-bend": three_point_bend, "notched-plate": notched_plate,
-          "strut": strut, "box-column": box_column}
+          "strut": strut, "box-column": box_column, "pin-plate": pin_plate, "lattice-cube": lattice_cube}

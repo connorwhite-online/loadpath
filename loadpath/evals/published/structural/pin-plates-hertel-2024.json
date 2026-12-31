@@ -1,0 +1,192 @@
+{
+ "id": "pin-plates-hertel-2024",
+ "family": "pin-loaded hole",
+ "title": "Printed PLA strips pulled through a steel pin",
+ "source": {
+  "cite": "Hertel, Kwon & Sachau, Cyclic Fatigue Failure of Perforated 3D-Printed Polylactide (PLA) Specimens by Inserted Pin Loading, Materials 17 (2024) 5394",
+  "doi": "10.3390/ma17225394",
+  "url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC11595828/",
+  "licence": "CC BY 4.0",
+  "opened": "2026-11-25"
+ },
+ "model": "pin-plate",
+ "assumed": [
+  "the pin fits the hole (the test had 0.35 mm clearance)",
+  "the raster of the coupons that gave the strength is not stated"
+ ],
+ "common": {
+  "material": {
+   "name": "pla",
+   "base": "pla",
+   "E": 2919,
+   "nu": 0.375,
+   "strength": 44.0
+  },
+  "measuredMaterial": "four tensile coupons in the same lab (Table 4); the raster of the coupons is not stated",
+  "calibration": "failure.RASTER_ACROSS, the strength across the printed lines (0.7 of along), was set on the two 90 degree rows",
+  "print": "UltiMaker S5, 0.4 mm nozzle, 0.2 mm layers, 0.35 mm lines, 100% infill at 110% flow, no walls",
+  "geometry": "140 x 20 x 2 mm strip, gripped over 20 mm at one end; 6.35 mm hole drilled after printing at `hole` mm from the pin-loaded end; 6.0 mm steel pin (0.35 mm clearance)"
+ },
+ "specimens": [
+  {
+   "id": "hertel-0-70",
+   "role": "test",
+   "L": 140,
+   "W": 20,
+   "t": 2,
+   "D": 6.35,
+   "hole": 70,
+   "grip": 20,
+   "raster": "0",
+   "measured": {
+    "failureLoad": {
+     "value": 1328,
+     "unit": "N",
+     "errs": "low",
+     "from": "Table 5: failure stress over the gross section",
+     "note": "broke by net tension"
+    }
+   }
+  },
+  {
+   "id": "hertel-0-45",
+   "role": "test",
+   "L": 140,
+   "W": 20,
+   "t": 2,
+   "D": 6.35,
+   "hole": 45,
+   "grip": 20,
+   "raster": "0",
+   "measured": {
+    "failureLoad": {
+     "value": 1376,
+     "unit": "N",
+     "errs": "low",
+     "from": "Table 5: failure stress over the gross section",
+     "note": "broke by net tension"
+    }
+   }
+  },
+  {
+   "id": "hertel-0-32.5",
+   "role": "test",
+   "L": 140,
+   "W": 20,
+   "t": 2,
+   "D": 6.35,
+   "hole": 32.5,
+   "grip": 20,
+   "raster": "0",
+   "measured": {
+    "failureLoad": {
+     "value": 1240,
+     "unit": "N",
+     "errs": "low",
+     "from": "Table 5: failure stress over the gross section",
+     "note": "broke by net tension or shear-out"
+    }
+   }
+  },
+  {
+   "id": "hertel-0-12.5",
+   "role": "test",
+   "L": 140,
+   "W": 20,
+   "t": 2,
+   "D": 6.35,
+   "hole": 12.5,
+   "grip": 20,
+   "raster": "0",
+   "measured": {
+    "failureLoad": {
+     "value": 848,
+     "unit": "N",
+     "errs": "low",
+     "from": "Table 5: failure stress over the gross section",
+     "note": "broke by bearing"
+    }
+   }
+  },
+  {
+   "id": "hertel-45-70",
+   "role": "test",
+   "L": 140,
+   "W": 20,
+   "t": 2,
+   "D": 6.35,
+   "hole": 70,
+   "grip": 20,
+   "raster": "+-45",
+   "measured": {
+    "failureLoad": {
+     "value": 1100,
+     "unit": "N",
+     "errs": "low",
+     "from": "Table 5: failure stress over the gross section",
+     "note": "broke by net tension"
+    }
+   }
+  },
+  {
+   "id": "hertel-45-32.5",
+   "role": "test",
+   "L": 140,
+   "W": 20,
+   "t": 2,
+   "D": 6.35,
+   "hole": 32.5,
+   "grip": 20,
+   "raster": "+-45",
+   "measured": {
+    "failureLoad": {
+     "value": 1128,
+     "unit": "N",
+     "errs": "low",
+     "from": "Table 5: failure stress over the gross section",
+     "note": "broke by net tension"
+    }
+   }
+  },
+  {
+   "id": "hertel-90-70",
+   "role": "calibration",
+   "L": 140,
+   "W": 20,
+   "t": 2,
+   "D": 6.35,
+   "hole": 70,
+   "grip": 20,
+   "raster": "90",
+   "measured": {
+    "failureLoad": {
+     "value": 628,
+     "unit": "N",
+     "errs": "low",
+     "from": "Table 5: failure stress over the gross section",
+     "note": "broke by between lines"
+    }
+   }
+  },
+  {
+   "id": "hertel-90-12.5",
+   "role": "calibration",
+   "L": 140,
+   "W": 20,
+   "t": 2,
+   "D": 6.35,
+   "hole": 12.5,
+   "grip": 20,
+   "raster": "90",
+   "measured": {
+    "failureLoad": {
+     "value": 644,
+     "unit": "N",
+     "errs": "low",
+     "from": "Table 5: failure stress over the gross section",
+     "note": "broke by between lines"
+    }
+   }
+  }
+ ]
+}
