@@ -378,6 +378,20 @@ def test_a_web_reaches_the_wall_behind_slots():
     assert part.contains([[c, 0.0, z] for c in webs for z in (2.0, 3.0, 4.0)]).all()
 
 
+def test_a_slat_between_drawn_slots_is_as_deep_as_the_wall():
+    """Slots the exterior is already drawn with are no outside: 0.6 mm from one at every depth, a slat came out two
+    walls thick."""
+    raw = _tray()
+    slots = [{"type": "box", "min": [c - 0.9, -5, -1], "max": [c + 0.9, 5, 1.3]} for c in (-3.0, 0.0, 3.0)]
+    raw["designSpace"] = {"type": "subtract", "shapes": [raw["designSpace"], *slots]}
+    raw["skin"]["openings"] += [{"shape": {"type": "union", "shapes": slots}, "inward": "+z", "depth": 1.4}]
+    it = Interior(study_from_dict(raw), 1.2, 1.2, cell=2.4)
+    z = np.array([0.3, 0.9, 1.5, 2.5])
+    assert np.allclose(it.under(np.c_[np.full(4, 1.5), np.zeros(4), z]), z, atol=0.03)
+    part, _ = solid(it, Ribs(1.2, 1.2, [], []), pitch=0.4)
+    assert part.contains([[1.5, 3.0, 1.0], [1.5, 3.0, 1.5]]).tolist() == [True, False]
+
+
 def test_a_hard_floor_pushes_where_the_shell_is_stiff():
     raw = _tray()
     raw["loadCases"][0]["loads"].append({"shape": {"type": "box", "min": [-31, -19, -0.5], "max": [31, 19, 1.0]},

@@ -284,6 +284,16 @@ def test_the_wall_opens_where_the_hole_closes_over_the_socket():
     assert _through_wall(Box([-3.5, -6.9, -1], [3.5, 5, 40]), half, ext, [(inward, Cylinder([0, -11, 0], [0, -5, 0], 4.0))], 3.0) is None
 
 
+def test_a_push_into_the_board_is_the_boards():
+    """The socket stands on it already: a face of the shell past the board meets nothing until the board has bent."""
+    parts = [{"id": "cover", "room": {"up": 9.0}},
+             {"id": "board", "carrier": True, "leave": "-z", "joints": "none", "room": {"up": 9.0}}]
+    push = [{"name": "up", "force": 8.0, "d": [0, 0, 1.0]}]
+    assert plan(push, [0, 0, -1.0], parts, "cover")["loads"][0]["by"] == "board"
+    parts[1]["room"]["up"] = 0.0
+    assert plan(push, [0, 0, -1.0], parts, "cover")["loads"][0]["by"] == "cover"
+
+
 def test_the_port_is_the_opening_the_plug_goes_through():
     """Air slots over a port reach down beside the socket (a room sensor's); no ring is drawn round them."""
     from loadpath.shells import _meets

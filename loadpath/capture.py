@@ -302,8 +302,11 @@ def plan(loads: list, socket_leave, parts: list, ground: str, max_shift: float =
             gap = g0 + hg + press_play * fits
             cand = {"by": p["id"], "face": k, "gap": round(gap, 4), "held": how, "fits": fits}
             # prefer no play, then the fewest press fits in series (each one
-            # a fit the print has to hold), then the ground part itself
-            key = (gap > max_shift + 1e-9, fits, gap, p["id"] != ground)
+            # a fit the print has to hold), then the board the socket already
+            # stands on, then the ground part itself. A face past the board
+            # only meets it once the board has bent through its room (a room
+            # sensor's hood, 0.5 mm over a board with the socket under it)
+            key = (gap > max_shift + 1e-9, fits, gap, not p.get("carrier"), p["id"] != ground)
             if best is None or key < best[0]:
                 best = (key, cand)
         F = float(ld["force"])
