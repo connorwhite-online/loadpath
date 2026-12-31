@@ -104,3 +104,24 @@ def test_a_loose_part_is_not_read_again(monkeypatch):
     first = {"safetyFactor": 7e-5, "elementSize": 1.5, "cases": [{"name": "push", "deflection": 400.0}]}
     got = crosscheck.settle(study, trimesh.creation.box((50, 50, 60)), first)
     assert got["safetyFactor"] == 7e-5 and "loose" in got["convergence"]["stopped"] and not got["convergence"]["settled"]
+
+
+def test_a_part_the_coarse_mesh_took_apart_is_read_where_it_is_whole(monkeypatch):
+    # two blocks on a 0.9 mm neck: two pieces at 1.5 mm elements, one at 1.0 mm
+    import trimesh
+    from trimesh.creation import box
+    from trimesh.transformations import translation_matrix as at
+
+    part = trimesh.boolean.union([box((10, 10, 10)), box((10, 10, 10), at((13, 0, 0))),
+                                  box((6, 0.9, 0.9), at((6.5, 0.37, 0.41)))], engine="manifold")
+    calls = []
+
+    def read(study, mesh, size=None, **k):
+        calls.append(size)
+        return {"safetyFactor": 2.5, "elementSize": size, "cases": [{"name": "push", "deflection": 0.1}]}
+
+    monkeypatch.setattr(crosscheck, "crosscheck", read)
+    study = SimpleNamespace(goal=SimpleNamespace(safety_factor=2.0))
+    first = {"safetyFactor": 7e-5, "elementSize": 1.5, "cases": [{"name": "push", "deflection": 400.0}]}
+    got = crosscheck.settle(study, part, first)
+    assert calls == pytest.approx([1.0, 0.75]) and got["safetyFactor"] == 2.5 and got["convergence"]["settled"]
