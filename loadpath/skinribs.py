@@ -164,7 +164,7 @@ class Interior:
 
     def __init__(self, study, wall: float, width: float, cell: float | None = None, sub: int = SUB,
                  clearance: float = 0.3, pull: int | None = None, control: float = 6.0, side: int = 1,
-                 draft: float = 0.0, apart: float = 0.0):
+                 draft: float = 0.0, apart: float = 0.0, exit: float = 0.0):
         from .crosscheck import reading_radius
         from .shapes import shape_from_spec
         from .spec import skin_openings
@@ -174,6 +174,7 @@ class Interior:
         t0 = time.time()
         self.study, self.wall0, self.width, self.clearance = study, float(wall), float(width), float(clearance)
         self.apart = float(apart)              # clear room two ribs leave between them (`making`)
+        self.exit = float(exit)                # the mouth a pocket needs, or its powder stays
         mat = study.material
         self.material = mat
         self.limit = mat.strength / (study.goal.safety_factor * STRESS_ALLOWANCE)
@@ -268,7 +269,7 @@ class Interior:
         self.mount = np.minimum.reduce(list(self.mounts.values())) if self.mounts else np.full(shape, 1e3)
         self.grad = np.stack(np.gradient(self.depth, self.w), -1)
         self.grad /= np.maximum(np.linalg.norm(self.grad, axis=-1, keepdims=True), 1e-9)
-        self.tall = tallest_rib(width, self.limit, mat.E, mat.nu)
+        self.caps, self.most = {}, tallest_rib(width, self.limit, mat.E, mat.nu)
         self._shadows()
         self.control, self.holding, self.laid = control, {}, None
         self.band = contact_band(study, study.pitch or 0.5 * self.w)
@@ -312,7 +313,7 @@ class Interior:
     def _shadows(self):
         """Room between a mount and the wall it is nearest: where a web may
         run the whole way. `reach` is how high a rib may be at each point."""
-        self.reach = np.full(self.depth.shape, self.tall)
+        self.reach = np.full(self.depth.shape, self.most)
         self.webs = {}                  # per mount: how high a web that carries it stands
         self.standing = {}
         for mid, d in self.mounts.items():
@@ -555,7 +556,7 @@ class Interior:
 
     def layout(self, axes=None, pitch: float = 6.0):
         """Candidate rib planes across `axes` (the two that contain the pull), `pitch` apart, centred. None
-        stands nearer a side wall than `apart`: the slot between would keep its powder."""
+        stands nearer a side wall than `apart`."""
         axes = [a for a in range(3) if a != self.pull] if axes is None else axes
         out = []
         for a in axes:
@@ -571,10 +572,9 @@ class Interior:
         always reach it: a mount on one web tips, and one no rib need reach floats. `every`: all the planes
         that cross a mount do.
 
-        Two planes stand `apart` or more clear of each other, so what is loose between them gets out (or a
-        cutter in): the smallest mounts, which leave least choice, place their webs first, the larger use
-        those where they can, and a plane that holds nothing gives way to a web beside it, or to a pocket it
-        would close."""
+        Two planes stand `apart` or more clear of each other, as ribs should (and a cutter gets
+        in): the smallest mounts, which leave least choice, place their webs first, the larger use
+        those where they can, and a plane that holds nothing gives way to a web beside it. Then `opened`."""
         out = [(a, self.beside(a, c)) for a, c in planes]
         self.holding = {}
         step = self.apart + self.width if self.apart else 0.0
@@ -605,8 +605,7 @@ class Interior:
                 self.holding.setdefault((a, round(near, 3)), set()).add(mid)
                 out = [(b, c) for b, c in out if b != a or abs(c - near) >= step or c == near
                        or (b, round(c, 3)) in self.holding]
-        while self.apart and (shut := self.shutting(out)) is not None:
-            out.remove(shut)
+        out = self.opened(out)
         if every:
             for _, mid, _, lo, hi in spans:
                 for b, c in out:
@@ -626,7 +625,7 @@ class Interior:
                 P[:, a] = c + f * self.width
                 at = ((P - self.lo) / self.w - 0.5).T
                 k, d, m = (map_coordinates(np.minimum(v, 9.0), at, order=1, mode="nearest") for v in (self.keep, self.depth, self.mount))
-                on.append((k, (d > 0) & (d < self.wall0 + self.tall) & (m > 0)))
+                on.append((k, (d > 0) & (d < self.wall0 + self.most) & (m > 0)))
             (k0, r0), (k1, r1) = on
             return int((r0 & r1 & ((k0 > self.clearance) != (k1 > self.clearance))).sum())
         reach = self.width + self.clearance
@@ -635,29 +634,63 @@ class Interior:
         # a round part shaves every plane somewhere: a plane moves only for a place that spares it most of that
         return c if min(n) > 0.5 * n[0] else float(c + shift[int(np.argmin(n))])
 
-    def shutting(self, planes):
-        """The plane that holds nothing and most closes a pocket whose powder a ball of the exit's size cannot
-        leave by, or None. The ribs are taken as high as they may be."""
-        from scipy.ndimage import distance_transform_edt, label
-        pad, r = int(np.ceil(self.apart / self.w)) + 2, 0.5 * self.apart
-        near = [np.abs(self.ax[a] - c) < 0.5 * self.width for a, c in planes]
-        can = (self.depth < self.wall0 + self.reach) & (self.keep > self.clearance) & (self.region > 0)
-        ribs = [can & k.reshape([-1 if i == a else 1 for i in range(3)]) for (a, _), k in zip(planes, near)]
+    def opened(self, planes):
+        """`planes`, with every pocket its ribs would shut opened: a ball of the exit's size has to get out of
+        wherever it fits, or powder stays. The ribs round such a pocket stand no higher than lets it out (`caps`,
+        mm by plane), and one that could then hardly stand is left out unless it holds a mount. What the wall, the
+        mounts and their webs shut by themselves is not a rib's doing."""
+        from scipy.ndimage import label
+        self.caps = {}
+        if not self.exit:
+            return planes
+        pad, r = int(np.ceil(self.exit / self.w)) + 2, 0.5 * self.exit
+        ball = 4.0 / 3.0 * np.pi * r ** 3 / self.w ** 3
         part = (((self.depth < self.wall0) & (self.spare > 0)) | (self.mount < 0)) & (self.cut > 0) & (self.depth > 0)
+        can = (self.keep > self.clearance) & (self.region > 0) & (self.cut > 0)
+        slab, webs = [], [self.web(p) for p in planes]
+        for (a, c), web in zip(planes, webs):
+            slab.append(can & (np.abs(self.ax[a] - c) < 0.5 * self.width).reshape([-1 if i == a else 1 for i in range(3)]))
+            if web is not None:
+                part = part | (slab[-1] & (self.depth < self.wall0 + web))
 
-        def held(solid):
-            """Where such a ball's middle can be but not get out from."""
-            d = distance_transform_edt(~np.pad(solid, pad)) * self.w
-            lab, _ = label(d >= r + 0.5 * self.w)
-            free = distance_transform_edt(lab != lab[0, 0, 0]) * self.w <= r + self.w
-            return ((d >= r) & ~free)[(slice(pad, -pad),) * 3]
-        shut = held(np.logical_or.reduce([part, *ribs]))
-        if not shut.any():
-            return None
-        by = distance_transform_edt(~shut) * self.w <= r + self.w
-        loose = [(int((q & by).sum()), p) for p, q in zip(planes, ribs) if (p[0], round(p[1], 3)) not in self.holding]
-        n, plane = max(loose, default=(0, None), key=lambda x: x[0])
-        return plane if n else None
+        def held(high):
+            """Where such a ball's middle can be but not get out from, with the ribs `high`."""
+            solid = part.copy()
+            for q, h in zip(slab, high):
+                solid |= q & (self.depth < self.wall0 + h)
+            # (a face lies half a sub-cell before the middle of the first solid one)
+            lab, _ = label(distance_transform_edt(~np.pad(solid, pad)) * self.w >= r + 0.5 * self.w)
+            return ((lab > 0) & (lab != lab[0, 0, 0]))[(slice(pad, -pad),) * 3]
+        own = held([0.0] * len(planes))
+
+        def shut(high):
+            """... in a pocket where two balls of powder or more stay (processcheck._escapes draws the same line)."""
+            q = held(high) & ~own
+            if q.any():
+                d, near = distance_transform_edt(~q, return_indices=True)
+                lab = label(q)[0]
+                n = np.bincount(lab[tuple(i[d * self.w <= r] for i in near)], minlength=lab.max() + 1)
+                n[0] = 0
+                q = (n >= 2 * ball)[lab]
+            return q
+        high = [self.most] * len(planes)
+        while (q := shut(high)).any():
+            by = distance_transform_edt(~q) * self.w <= r + 1.5 * self.w
+            near = [i for i, s in enumerate(slab) if high[i] and (s & by & (self.depth < self.wall0 + high[i])).any()]
+            if not near:
+                break
+            lo, hi = 0.0, max(high[i] for i in near)
+            while hi - lo > self.w:
+                mid = 0.5 * (lo + hi)
+                still = (shut([min(h, mid) if i in near else h for i, h in enumerate(high)]) & by).any()
+                lo, hi = (lo, mid) if still else (mid, hi)
+            high = [(min(h, lo) if lo > self.w else 0.0) if i in near else h for i, h in enumerate(high)]
+        self.caps = {(a, round(c, 3)): h for (a, c), h in zip(planes, high)}
+        return [p for p, h, web in zip(planes, high, webs) if h or web is not None]
+
+    def cap(self, plane):
+        """The most the rib in `plane` may stand off the wall, its webs apart (`opened`)."""
+        return self.caps.get((plane[0], round(plane[1], 3)), self.most)
 
     def web(self, plane):
         """How high the webs in `plane` stand, on the lattice; None where it holds no mount."""
@@ -684,7 +717,8 @@ class Interior:
             q = P.reshape(-1, 3)[idx]
             cs = self.controls(a)
             col, wt = _spline(q, a, cs)
-            out.append({"idx": idx, "share": share.ravel()[idx], "depth": D.ravel()[idx], "reach": R.ravel()[idx],
+            out.append({"idx": idx, "share": share.ravel()[idx], "depth": D.ravel()[idx],
+                        "reach": np.minimum(R.ravel()[idx], max(self.cap((a, c)), 1e-3)) if self.exit else R.ravel()[idx],
                         "web": np.zeros(len(idx)) if W is None else self.at(W).ravel()[idx],
                         "col": col, "wt": wt, "n": len(cs[0]) * len(cs[1]), "shape": (len(cs[0]), len(cs[1]))})
         return out
@@ -996,29 +1030,64 @@ def solid(it: Interior, ribs: Ribs, pitch: float = 0.3, fillet: float | None = N
         return map_coordinates(a, c, order=order, mode="nearest")
     active = [(a, c, z, it.controls(a), it.web((a, c))) for (a, c), z in zip(ribs.planes, ribs.heights)]
 
+    def tops(P, f, a, c, z, cs, held, reach, carry):
+        """How far points P stand over the top of the rib in one plane (> 0: over it)."""
+        if np.ndim(z) == 0:
+            H = np.full(len(P), float(z))
+        else:
+            col, wt = _spline(P, a, cs)
+            H, _ = _standing((z.ravel()[col] * wt).sum(1) * (np.minimum(reach, max(it.cap((a, c)), 1e-3)) if it.exit else reach), b)
+        if held is not None:
+            web = lattice(held, P)
+            H = -_blend(-H, -web, np.clip(np.maximum(H, web), 1e-6, 2 * b))
+        top = f - H
+        top = np.where(H < 0.05, np.maximum(top, 0.5), top)
+        return np.maximum(top, it.leaning(lattice(it.grad[..., a], P), carry))
+
+    most = np.maximum.reduce(list(it.webs.values())) if it.webs else np.zeros(it.depth.shape)
+
+    def leaf(a, c, z, cs, held):
+        """How deep a point lies (> 0) in what of this rib its own width does not fit into: the leaf left standing
+        past a room that cuts it off from the wall, 0.4 mm by 8 beside the puck's hooks. None is drawn."""
+        from scipy.interpolate import RegularGridInterpolator
+        from scipy.ndimage import binary_opening, distance_transform_edt, label
+        o, t = [i for i in range(3) if i != a], 0.25 * b
+        ax = [np.arange(it.box[0][i] - 1.0, it.box[1][i] + 1.0 + t, t) for i in o]
+        P = np.zeros((len(ax[0]) * len(ax[1]), 3))
+        P[:, a], P[:, o[0]], P[:, o[1]] = c, *(q.ravel() for q in np.meshgrid(*ax, indexing="ij"))
+        f = -np.asarray(ext.sdf(P)) - wall
+        rib = (tops(P, f, a, c, z, cs, held, lattice(it.reach, P), lattice(most, P)) < 0) & (f > 0) & \
+            (lattice(np.minimum(it.keep, 9.0), P) > it.clearance) & (lattice(np.minimum(it.cut, 9.0), P) > 0)
+        rest = (f <= 0) | (lattice(np.minimum(it.mount, 9.0), P) < 0) | (lattice(np.minimum(it.region, 9.0), P) < 0)
+        rib, rest = (q.reshape(len(ax[0]), len(ax[1])) for q in (rib & ~rest, rest))
+        k = np.arange(-2, 3)                                       # a disc as wide as the rib, less a step
+        disc = np.hypot(*np.meshgrid(k, k)) * t <= 0.5 * b - 0.25 * t
+        lab, n = label(rib & ~binary_opening(np.pad(rib | rest, 3, mode="edge"), disc)[3:-3, 3:-3], np.ones((3, 3)))
+        big = np.bincount(lab.ravel(), minlength=n + 1) * t * t > 0.25 * b * b       # not a corner's rounding
+        big[0] = False
+        gone = big[lab]
+        if not gone.any():
+            return lambda P: np.full(len(P), -9.0)
+        d = np.where(gone, distance_transform_edt(gone) - 0.5, 0.5 - distance_transform_edt(~gone)) * t
+        at = RegularGridInterpolator(ax, d + 0.5 * t, bounds_error=False, fill_value=-9.0)
+        return lambda P: at(P[:, o])
+    leaves = {(a, c): leaf(a, c, z, cs, held) for a, c, z, cs, held in active}
+
     def field(P):
         """> 0 in the room, < 0 in the part."""
         D = -np.asarray(ext.sdf(P))
         f = D - wall
         reach = lattice(it.reach, P)
-        carry = lattice(np.maximum.reduce(list(it.webs.values())), P) if it.webs else np.zeros(len(P))
+        carry = lattice(most, P)
         f = np.maximum(f, -lattice(np.minimum(it.cut, 9.0), P))       # a thicker wall stays open at the ports
         g = np.full(len(P), 1e3)
         for a, c, z, cs, held in active:
             near = np.nonzero((np.abs(P[:, a] - c) < 0.5 * b + 2 * r + 0.5) & (f < reach + 2 * r + 0.5))[0]
             if not len(near):
                 continue
-            col, wt = _spline(P[near], a, cs)
-            if np.ndim(z) == 0:
-                H = np.full(len(near), float(z))
-            else:
-                H, _ = _standing((z.ravel()[col] * wt).sum(1) * reach[near], b)
-            if held is not None:
-                web = lattice(held, P[near])
-                H = -_blend(-H, -web, np.clip(np.maximum(H, web), 1e-6, 2 * b))
-            side, top = np.abs(P[near, a] - c) - 0.5 * it.breadth(P[near]), f[near] - H
-            top = np.where(H < 0.05, np.maximum(top, 0.5), top)
-            top = np.maximum(top, it.leaning(lattice(it.grad[..., a], P[near]), carry[near]))
+            side = np.abs(P[near, a] - c) - 0.5 * it.breadth(P[near])
+            top = tops(P[near], f[near], a, c, z, cs, held, reach[near], carry[near])
+            top = np.maximum(top, leaves[a, c](P[near]))
             g[near] = np.minimum(g[near], -_blend(-side, -top, 0.35 * b))
         g = np.maximum(g, np.maximum(it.clearance - lattice(np.minimum(it.keep, 9.0), P),
                                      -lattice(np.minimum(it.cut, 9.0), P)))
@@ -1091,8 +1160,9 @@ def baseline(it: Interior, factor=None, pitches=(8.0, 12.0, 18.0, 27.0), walls=(
             if it.laid != key[:2]:
                 it.prepare(it.crossed(it.layout(pitch=pitch), every))
                 it.laid = key[:2]
-            r = it.read(wall, [height] * len(it.bases), it.bases, grads=False)
-            known[key] = {k: r[k] for k in ("volume", "stress", "gap", "floor")} | {"planes": it.planes, "holding": it.holding}
+            r = it.read(wall, [min(height, it.cap(p)) for p in it.planes], it.bases, grads=False)
+            known[key] = {k: r[k] for k in ("volume", "stress", "gap", "floor")} | {"planes": it.planes, "holding": it.holding,
+                                                                                    "caps": [it.cap(p) for p in it.planes]}
         r = known[key]
         worst = float(max(max(np.array(r["stress"]) * factor), max(r["gap"]) / gap_share))
         mass = r["volume"] * it.material.density * 1e-3
@@ -1112,10 +1182,10 @@ def baseline(it: Interior, factor=None, pitches=(8.0, 12.0, 18.0, 27.0), walls=(
                 break                                   # thicker is heavier still
             lo, hi = 0.0, None
             if worst > 1.0:
-                worst, mass, r = read(wall, it.tall)
+                worst, mass, r = read(wall, it.most)
                 if worst > 1.0:
                     continue
-                hi = it.tall
+                hi = it.most
                 for _ in range(steps):
                     mid = 0.5 * (lo + hi)
                     w2, m2, r2 = read(wall, mid)
@@ -1126,14 +1196,14 @@ def baseline(it: Interior, factor=None, pitches=(8.0, 12.0, 18.0, 27.0), walls=(
             if best is None or mass < best["mass"]:
                 best = {"mass": mass, "volume": r["volume"], "pitch": pitch, "height": hi or 0.0, "holding": r["holding"],
                         "stress": r["stress"], "gap": r["gap"], "floor": r["floor"],
-                        "ribs": Ribs(wall, it.width, list(r["planes"]), [float(hi or 0.0)] * len(r["planes"]))}
+                        "ribs": Ribs(wall, it.width, list(r["planes"]), [min(float(hi or 0.0), h) for h in r["caps"]])}
     if best is None:
         # none holds by the model, which errs by a third either way at a mount's corner: the strongest, for the
         # solid itself to say
         worst, r, wall, height, pitch = strongest
         best = {"mass": r["volume"] * it.material.density * 1e-3, "volume": r["volume"], "pitch": pitch, "height": height,
                 "holding": r["holding"], "stress": r["stress"], "gap": r["gap"], "floor": r["floor"], "short": worst,
-                "ribs": Ribs(wall, it.width, list(r["planes"]), [height] * len(r["planes"]))}
+                "ribs": Ribs(wall, it.width, list(r["planes"]), [min(height, h) for h in r["caps"]])}
     return best | {"tried": tried}
 
 
@@ -1152,7 +1222,7 @@ def making(study, wall: float | None = None) -> dict:
         skin = raw.get("skin")
         skin = float(skin["thickness"] if isinstance(skin, dict) else skin or least or 1.2)
     out = {"wall": max(skin, least), "wallMax": None, "width": None, "draft": 0.0, "pull": None, "side": 1,
-           "fillet": None, "apart": 0.0}
+           "fillet": None, "apart": 0.0, "exit": 0.0}
     if access is not None and access.kind == "casting":
         k = RESIN_NAMES.get(study.material.name, study.material.name)
         lo, hi = RESIN_WALLS.get("nylon" if k.startswith("pa") else k, (skin, 2 * skin))
@@ -1174,11 +1244,13 @@ def making(study, wall: float | None = None) -> dict:
             thin = float(limits(kind, study.material.name)["minWall"])
         except (KeyError, ValueError):
             thin = 0.8
-        # loose powder, or resin, leaves a slot only where the slot is as wide as an exit has to be
+        # ribs stand two walls apart (interiorstandard.SOURCES "ribs"); a slot open along its length lets loose
+        # powder or resin go at that, and a pocket only through a mouth as wide as an exit has to be
         from .processcheck import RULES as CARDS
         from .processcheck import rules_for
         room = float(rules_for(study.process, study.material).get("escapeHole") or 0.0) if kind in CARDS else 0.0
-        out.update(process=kind, wall=max(skin, thin, least), width=max(least, thin), apart=room)
+        out.update(process=kind, wall=max(skin, thin, least), width=max(least, thin), exit=room)
+        out["apart"] = 2.0 * out["wall"]
     out["wallMax"] = max(out["wallMax"] or 2.0 * out["wall"], out["wall"])
     return out
 
@@ -1213,7 +1285,7 @@ def structure(study, design: str = "sized", pitch: float | None = None, rounds: 
     make = making(study)
     wall, width = make["wall"], make["width"]
     it = Interior(study, wall, width, cell=cell or 2.0 * wall, pull=make["pull"], side=make["side"], draft=make["draft"],
-                  apart=make["apart"])
+                  apart=make["apart"], exit=make["exit"])
     pitch = max(pitch or 8.0 * width, make["apart"] + width)
     if design != "baseline":
         it.prepare(it.crossed(it.layout(pitch=pitch)))

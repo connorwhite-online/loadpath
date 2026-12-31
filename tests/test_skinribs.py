@@ -102,46 +102,56 @@ def test_making_follows_the_process():
     assert (m["pull"], m["side"]) == (2, 1)
 
 
-def test_ribs_leave_room_between_them_for_the_powder_to_leave():
+def test_ribs_stand_apart_and_off_the_side_walls():
     from loadpath.processcheck import RULES
 
-    # a small ledge between two grid planes, and a wall 3 mm from another: the puck's ledges kept 599 mm^3 in
+    # a small ledge between two grid planes: the puck's webs stood 1.7 mm from grid ribs that were there already
     raw = _tray()
     raw["preserve"].append({"id": "ledge", "shape": {"type": "box", "min": [11, 16, 5], "max": [19, 17.5, 6.5]}})
     st = study_from_dict(raw)
-    apart = making(st)["apart"]
-    assert apart == RULES["sls"]["escapeHole"]
-    it = Interior(st, 1.2, 1.2, cell=2.4, apart=apart)
-    for pitch in (6.5, 8.0, 12.0):
+    m = making(st)
+    assert m["apart"] == 2 * m["wall"] and m["exit"] == RULES["sls"]["escapeHole"]
+    it = Interior(st, 1.2, 1.2, cell=2.4, apart=m["apart"])
+    for pitch in (4.0, 8.0, 12.0):
         planes = it.crossed(it.layout(pitch=pitch))
         for a, half in ((0, 30.0), (1, 18.0)):
             at = np.sort([c for b, c in planes if b == a])
-            assert np.all(np.diff(at) - 1.2 >= apart - 1e-6), (pitch, a, at)
-            assert np.abs(at).max() + 0.6 + apart <= half - 1.2 + 1e-6
+            assert np.all(np.diff(at) - 1.2 >= m["apart"] - 1e-6), (pitch, a, at)
+        assert max(abs(c) for b, c in it.layout(pitch=pitch) if b == 1) + 0.6 + m["apart"] <= 18 - 1.2 + 1e-6
         held = {m for ids in it.holding.values() for m in ids}
         assert {"mount-part", "ledge"} <= held and {k for k in it.holding} <= {(b, round(c, 3)) for b, c in planes}
 
 
 def test_a_rib_steps_off_the_face_that_would_shave_it():
     # the part's side is at x = 6: a rib at 6.2 would be 1.2 mm wide under it and 0.5 beside it
-    it = Interior(study_from_dict(_tray()), 1.2, 1.2, cell=2.4, apart=4.0)
+    it = Interior(study_from_dict(_tray()), 1.2, 1.2, cell=2.4)
     c = it.beside(0, 6.2)
     assert abs(c - 6.0 - it.clearance) >= 0.6 - 0.15 and abs(c - 6.2) <= 1.5        # all beside it or all under it
     assert it.beside(0, 15.0) == 15.0 and it.beside(0, 0.0) == 0.0           # clear of it, or square across it
 
 
-def test_a_rib_that_closes_a_pocket_is_left_out():
+def test_ribs_shut_no_pocket():
     # a rim 4 mm in over the corner: with a rib each way the corner's cell is 7.2 mm wide below and 3.2 at its mouth
     raw = _tray()
     raw["preserve"].append({"id": "rim", "shape": {"type": "subtract", "shapes": [
         {"type": "box", "min": [-28.8, -16.8, 11], "max": [28.8, 16.8, 12.8]},
         {"type": "box", "min": [-24.8, -12.8, 10], "max": [24.8, 12.8, 14]}]}})
-    it = Interior(study_from_dict(raw), 1.2, 1.2, cell=2.4, apart=4.0)
-    it.holding = {}
-    it.reach = np.full_like(it.reach, 12.0)
     planes = [(0, 0.0), (0, 21.0), (1, 9.0)]
-    assert it.shutting(planes[:1]) is None
-    assert it.shutting(planes) in planes[1:]
+
+    def opened(raw, planes, most):
+        it = Interior(study_from_dict(raw), 1.2, 1.2, cell=2.4, exit=4.0)
+        it.holding, it.webs, it.most = {}, {}, most
+        left = it.opened(planes)
+        return left, [round(it.cap(p), 2) for p in left]
+    # up to the rim they shut it, low ones leave room over them; the plane in the middle alone shuts nothing
+    assert opened(raw, planes[:1], 9.8) == (planes[:1], [9.8])
+    assert opened(raw, planes, 2.0) == (planes, [2.0] * 3)
+    left, high = opened(raw, planes, 9.8)
+    assert left and (len(left) < 3 or min(high) < 9.8)
+    assert opened(raw, left, max(min(high), 0.1))[0] == left
+    # a tray that is shut before there is a rib in it loses none to that
+    raw["preserve"].append({"id": "lid", "shape": {"type": "box", "min": [-28.8, -16.8, 11], "max": [28.8, 16.8, 12.8]}})
+    assert opened(raw, planes, 9.8) == (planes, [9.8] * 3)
 
 
 def test_loads_the_wall_model_cannot_read_are_left_to_the_search():
