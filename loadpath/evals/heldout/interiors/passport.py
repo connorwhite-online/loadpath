@@ -121,6 +121,17 @@ def _closed(m, reach=0.15):
     return k
 
 
+def _clear(a, others, gap=0.25):
+    """`a` less every place it runs into `others`, each opened by `gap`: where a part is drawn as its outline box or a
+    pin's hole is not in the board's outline, the wall that is really there decides."""
+    k = _manifold(a)
+    for o in others:
+        for q in (k ^ _manifold(o)).decompose():
+            b = np.array(q.bounding_box())
+            k -= _manifold(box(b[:3] - gap, b[3:] + gap))
+    return sound(max(k.decompose(), key=lambda q: q.volume()))
+
+
 def _stl(key, lo):
     import trimesh
     m = trimesh.load(_file(key), file_type="stl")
@@ -143,8 +154,8 @@ def build():
     parts = _boxes(_file("main-eda"), _file("main-bot"), 1.5)
     main = [slab(affinity.translate(_outline(_file("main-profile")), *xy), 1.1, 1.9)]
     main += [box([x0 + xy[0], y0 + xy[1], 1.1 - h], [x1 + xy[0], y1 + xy[1], 1.15]) for x0, y0, x1, y1, h, _ in parts]
-    main = _manifold(union(main + [box([-13.6, 7.6, 1.8], [13.6, 43.4, 5.3])]))     # the display on its foam, as large as its window
-    main = sound(main - _manifold(spacer) - _manifold(front))   # a part drawn over its pocket's wall loses to it; the front's two pins get holes
+    main = union(main + [box([-13.6, 7.6, 1.8], [13.6, 43.4, 5.3])])                # the display on its foam, as large as its window
+    main = _clear(main, [spacer, front])
     camera = union([box([-5.7, 33.2, -3.5], [5.7, 42.1, -1.9]), box([-4.25, 32.65, -12.6], [4.25, 41.15, -3.4]),
                     box([-5.5, 32.0, -2.0], [5.5, 38.3, -0.45])])
     cells = {f"cell-{k}": trimesh.creation.cylinder(5.15, segment=[[x, -22.15, -7.9], [x, 22.15, -7.9]], sections=64)
@@ -175,8 +186,7 @@ def build():
                        "two AAA cells between their holders, and the camera at its hole. The cells must come out for a change.",
         "exterior": "exterior.stl", "skin": 1.0,
         "openings": [{"id": k, "shape": k + ".stl", "inward": side(k)} for k in plugs],
-        "components": [{"id": k, "shape": k + ".stl", "mass": mass[k], "rotate": "none", "margin": 0.2,
-                        **({"installedOn": "main"} if k == "camera" else {})} for k in comps],
+        "components": [{"id": k, "shape": k + ".stl", "mass": mass[k], "rotate": "none", "margin": 0.2} for k in comps],
         "split": {"normal": "z", "search": "flat"}, "rest": "-z",
         "loads": {"drop": {"g": 300, "faces": ["-z", "+z", "-x", "+x", "-y", "+y"]}},
         "material": "pa12", "process": "mjf", "minMember": 0.8, "goal": {"safetyFactor": 1.5}, "resolution": {"pitch": 0.5}}
@@ -186,7 +196,7 @@ def build():
         "parts": [{"id": "front", "shape": "front.stl", **metal}, {"id": "rear", "shape": "rear.stl", **metal, "held": "screw"},
                   {"id": "spacer", "shape": "spacer.stl", **metal}, {"id": "cover", "shape": "cover.stl", **metal, "held": "magnet"}],
         "components": [{"id": k, "shape": f"../{k}.stl", "mass": mass[k],
-                        **({"installedOn": "main"} if k == "camera" else {}),
+                        **({"held": "plug"} if k == "camera" else {}),
                         **({"held": "screw"} if k.startswith("holder") else {})} for k in comps],
         "openings": []}
     return brief, {"exterior": ext, **plugs, **comps}, {"front": front, "rear": rear, "spacer": spacer, "cover": cover}, product
