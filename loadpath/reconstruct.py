@@ -23,6 +23,7 @@ from scipy import ndimage
 
 from .domain import Domain
 from .edtops import edt
+from .mate import HeldFace, carry_to_face, mated_faces, rolled_rim
 from .shapes import _SLIVER, manifold_from_trimesh, stl_weld, trimesh_from_manifold
 from .spec import Study
 
@@ -197,6 +198,7 @@ def _field_distance(fine, step, level=0.5):
     return d
 
 
+STUBS = True          # take out the struts that end in nothing (stubs.py)
 SWEEPS = 3            # face-neighbour passes of _surface_distance's closest-point sweep
 MEMBER_FLOOR = 0.67   # share of minMember: thinner members go, thicker ones are built out to minMember
 OPEN_TOL = 0.25       # cells: how far past the part's surface _open and _thicken read it
@@ -1164,10 +1166,7 @@ def _drawn_carried(grid, domain: Domain, preserve):
 
 
 def _isosurface(domain: Domain, xphys: np.ndarray, o: ReconstructOptions, keep_out=(), min_member=None,
-                flush=(), preserve=(), design=(), draft=None, skin=(), bearing=()):
-    import trimesh
-    from skimage.measure import marching_cubes
-
+                flush=(), preserve=(), design=(), draft=None, skin=(), bearing=(), mates=(), settle=None):
     grid = domain.full_grid(xphys)
     if preserve and o.fillet and o.blend > 0 and DRAWN_CARRY:
         grid = _drawn_carried(grid, domain, preserve)
@@ -1188,6 +1187,10 @@ def _isosurface(domain: Domain, xphys: np.ndarray, o: ReconstructOptions, keep_o
         centers = domain.origin + (idx - pad + 0.5) * domain.pitch
         near = (_grid_min_sdf(flush, padded.shape, domain.pitch, centers) < 1.5 * domain.pitch).reshape(padded.shape)
         padded = np.where(near, edge, padded)
+    if mates:
+        # a face a body sits on: the contact runs on to it, and the exact cut ends it there (mate.py)
+        active = np.pad(domain.full_grid(np.ones(domain.mesh.n_elem)) > 0, pad)
+        padded = carry_to_face(padded, active, domain.origin - pad * domain.pitch, domain.pitch, mates)
     grid = padded
     # Cubic upsampling: linear interpolation of a voxel field leaves the
     # staircase in the isosurface as faceted terraces.
@@ -1342,7 +1345,11 @@ def _isosurface(domain: Domain, xphys: np.ndarray, o: ReconstructOptions, keep_o
             if r > 0:
                 fine = _round_near(fine, origin, step, at, float(r), o.level,
                                    env.reshape(fine.shape) if design else None)
-    parting = None
+    if STUBS:
+        from .stubs import prune
+
+        fine, _ = prune(domain, fine, o.level, pad, o.upsample)
+    parting = settled = None
     if draft is not None:
         # Draft for a cast or molded part (manufacture.drafted_distance):
         # every wall leans in by the draft angle going away from the
@@ -1364,13 +1371,23 @@ def _isosurface(domain: Domain, xphys: np.ndarray, o: ReconstructOptions, keep_o
         else:
             p_idx = None
         dist = _field_distance(fine, step, o.level)
+        if settle is not None and inside.any():
+            # The surface is smoothed before the walls are leaned, not after:
+            # smoothing rounds the ledge where a section steps in just past
+            # the parting plane down across it, leaning those walls the wrong
+            # way for the other mold half. The lean then starts from the
+            # smooth surface's own distance.
+            settled = _meshed(np.pad(fine, 1), origin - step, step, o.level, min_member)
+            settle(settled)
+            dist = _distance_to(settled, dist, origin, step)
         # built DRAFT_MARGIN steeper than asked: meshing reads a wall's
         # draft up to about half a degree shallow (manufacture.DRAFT_MARGIN),
         # more on coarse cells
         angle = angle + DRAFT_MARGIN * max(1.0, step / DRAFT_MARGIN_STEP)
         dd = drafted_distance(dist, a, sgn, sides, p_idx, step, angle)
         width = 2.0 * step
-        fine = np.maximum(fine, np.clip(o.level - dd / (2.0 * width), 0.0, 1.0))
+        leaned = np.clip(o.level - dd / (2.0 * width), 0.0, 1.0)
+        fine = np.maximum(fine, leaned) if settled is None else leaned
         if design:
             # The design space is a hard limit, so where the part runs
             # along its walls the draft leans in from them instead (the
@@ -1397,14 +1414,22 @@ def _isosurface(domain: Domain, xphys: np.ndarray, o: ReconstructOptions, keep_o
         d = sdfs.min(keep_out)
         fade = np.clip(d / clearance, 0.0, 1.0)
         keep = None
-        if preserve and o.fillet and o.blend > 0:
+        if (preserve or mates) and o.fillet and o.blend > 0:
             # ...except beside preserved geometry: a pad that bears on a
             # keep-out (a motor face) ends exactly at it, and the faded
             # material round it ended a clearance short, leaving the pad's
             # end standing proud in a step all round (the motor mount's
             # pads and pilot ring). There the exact subtract does the cut.
-            dp = sdfs.min(preserve)
-            keep = np.clip(2.0 - dp / o.blend, 0.0, 1.0)
+            keep = np.clip(2.0 - sdfs.min(preserve) / o.blend, 0.0, 1.0) if preserve else np.zeros(d.shape)
+            if mates:
+                # So does the contact with a body a load comes through, and it
+                # ends at the face's edge in a round of `blend` (two cells, or
+                # the field cannot hold it): past it the
+                # body rounds off itself, and material run on there wrapped it
+                # in a torn lip.
+                past = rolled_rim(sdfs.pts, fine.shape, step, mates, max(float(o.blend), 2.0 * step), d)
+                over = np.isfinite(past)
+                keep = np.where(over, 1.0, keep)
             fade = np.maximum(fade, keep)
             # For the exact subtract to cut cleanly the material has to run
             # on through the keep-out's face, and the field does not: no
@@ -1425,8 +1450,11 @@ def _isosurface(domain: Domain, xphys: np.ndarray, o: ReconstructOptions, keep_o
                 through = ndimage.gaussian_filter(fine[tuple(idx)], 1.0)
                 w = (keep * (d > -3.0 * domain.pitch)).reshape(fine.shape) * band
                 fine = w * through + (1.0 - w) * fine
+            if mates:
+                rim = np.where(over, np.clip(o.level - past / (4.0 * step), 0.0, 1.0), 1.0)
+                fine = np.minimum(fine, rim.reshape(fine.shape))
         if SOFT_CUT and o.fillet and getattr(o, "soft_cut", True):
-            fine = _soft_cut(fine, d.reshape(fine.shape), keep.reshape(fine.shape) if preserve and o.blend > 0
+            fine = _soft_cut(fine, d.reshape(fine.shape), keep.reshape(fine.shape) if keep is not None
                              else None, step, o.level, sdfs, bearing, domain.pitch, design,
                              env.reshape(fine.shape) if design else None)
         else:
@@ -1446,6 +1474,17 @@ def _isosurface(domain: Domain, xphys: np.ndarray, o: ReconstructOptions, keep_o
     # nothing.
     fine = np.pad(fine, 1)
     origin = origin - step
+    mesh = _meshed(fine, origin, step, o.level, min_member if parting is None else None)
+    if parting is not None:
+        mesh.metadata["parting"] = parting
+    return mesh
+
+
+def _meshed(fine, origin, step, level, min_member=None):
+    """The `level` surface of a field on a grid whose outer layer is void."""
+    import trimesh
+    from skimage.measure import marching_cubes
+
     # A node sitting exactly on the level puts the surface's crossings on all
     # its edges at the node itself: triangles of no area that merge into
     # edges shared by four faces, which manifold3d refuses. Rare in a
@@ -1458,17 +1497,15 @@ def _isosurface(domain: Domain, xphys: np.ndarray, o: ReconstructOptions, keep_o
     # link: 2,964 such triangles where its interior met the skin, 1,887 open
     # edges, at a guard of 1e-6). At 1e-3 the surface moves well under a
     # thousandth of a cell.
-    on = np.abs(fine - o.level) < 1e-3
+    on = np.abs(fine - level) < 1e-3
     if on.any():
-        fine = np.where(on, o.level - 1e-3, fine)
-    verts, faces, _, _ = marching_cubes(fine, o.level, spacing=(step, step, step))
+        fine = np.where(on, level - 1e-3, fine)
+    verts, faces, _, _ = marching_cubes(fine, level, spacing=(step, step, step))
     verts = verts + origin
     mesh = trimesh.Trimesh(verts, faces[:, ::-1], process=True)
     if mesh.volume < 0:
         mesh.invert()
-    if parting is not None:
-        mesh.metadata["parting"] = parting
-    if min_member and parting is None:
+    if min_member:
         # Each vertex's member half-thickness (mm) on this field, before the
         # mesh is smoothed: the deepest point inside within reach of it.
         # _smooth_surface holds members to the minimum with it. Read on the
@@ -1477,13 +1514,24 @@ def _isosurface(domain: Domain, xphys: np.ndarray, o: ReconstructOptions, keep_o
         # radius), which let the smoothing take an SLS rod (minMember 1.6)
         # to 1.3 mm.
         reach = int(np.ceil(0.5 * float(min_member) / step)) + 1
-        depth = np.clip(-_surface_distance(fine, step, o.level, reach=0.5 * float(min_member) + 2.0 * step),
+        depth = np.clip(-_surface_distance(fine, step, level, reach=0.5 * float(min_member) + 2.0 * step),
                         0.0, None)
         half = ndimage.maximum_filter(depth, size=2 * reach + 1)
         ijk = np.rint((np.asarray(mesh.vertices) - origin) / step).astype(int)
         ijk = np.clip(ijk, 0, np.array(fine.shape) - 1)
         mesh.metadata["halfThickness"] = half[ijk[:, 0], ijk[:, 1], ijk[:, 2]]
     return mesh
+
+
+def _distance_to(mesh, dist, origin, step):
+    """`dist` (signed distance on a grid, to a surface near `mesh`), read off `mesh`
+    itself wherever it matters to a surface: within four cells."""
+    from .fields import MeshField
+
+    near = np.argwhere(np.abs(dist) < 4.0 * step)
+    out = dist.copy()
+    out[tuple(near.T)] = MeshField(mesh, pitch=step, band=6.0 * step)(origin + near * step)
+    return out
 
 
 def _flat_faces(shape):
@@ -2751,6 +2799,20 @@ def _reconstruct(study: Study, domain: Domain, xphys: np.ndarray, opts: Reconstr
         centre = domain.origin + 0.5 * np.asarray(domain.dims) * domain.pitch
         draft = (acc.draw[0], acc.draw[1], len(acc.directions), acc.draft, symmetric_parting(study, acc, centre))
     xphys, bridged = _bridge_pieces(domain, xphys, o.level)
+
+    def smooth(iso):
+        keep_thin = bool((getattr(study, "raw", None) or {}).get("resolution", {}).get("keepThinMembers", False))
+        _smooth_surface(iso, domain, xphys, o.taubin_iterations, keep_thin, min_member=study.min_member,
+                        unsmooth=o.unsmooth, keep_out=[r.shape for r in study.keep_out])
+        if o.fair:
+            from .fairform import fair_iso
+
+            fair_iso(iso, domain.pitch, [r.shape for r in list(study.preserve) + list(study.keep_out)]
+                     + [HeldFace(f, 2.0 * domain.pitch) for f in mated_faces(study)],
+                     unsmooth=o.unsmooth, within=list(study.design_space) + [r.shape for r in study.preserve])
+
+    # a drafted cast part is smoothed on the way (_isosurface), before its walls are leaned
+    settle = smooth if draft is not None and o.taubin_iterations and o.fair else None
     # The field is filleted and run on into preserved shapes (below), but not
     # into the design space's skin: it wraps the whole exterior, so a 3 mm
     # fillet to it lines every inside corner, and the run-on near it fills
@@ -2761,7 +2823,7 @@ def _reconstruct(study: Study, domain: Domain, xphys: np.ndarray, opts: Reconstr
         iso = _isosurface(domain, xphys, o, [r.shape for r in study.keep_out], study.min_member,
                           flush=flush, preserve=inner, design=list(study.design_space),
                           draft=draft, skin=[r.shape for r in study.preserve if r.id == "skin"],
-                          bearing=_bearing_shapes(study))
+                          bearing=_bearing_shapes(study), mates=mated_faces(study), settle=settle)
     except ValueError as exc:
         # Nothing designed, but preserved geometry to deliver: a fixed
         # exterior whose bare skin already meets every target (a touch
@@ -2775,20 +2837,15 @@ def _reconstruct(study: Study, domain: Domain, xphys: np.ndarray, opts: Reconstr
         info["bridged"] = bridged
     if iso is None:
         pass
-    elif o.taubin_iterations and draft is None:
-        # (not on a drafted cast part: smoothing rounds the ledge where a
-        # section steps in just past the parting plane down across it,
-        # leaning those walls the wrong way for the other mold half; its
-        # field was smoothed before the draft and meshes clean without)
-        keep_thin = bool((getattr(study, "raw", None) or {}).get("resolution", {}).get("keepThinMembers", False))
-        _smooth_surface(iso, domain, xphys, o.taubin_iterations, keep_thin, min_member=study.min_member,
-                        unsmooth=o.unsmooth, keep_out=[r.shape for r in study.keep_out])
-        if o.fair:
-            from .fairform import fair_iso
+    elif draft is not None:
+        if settle is not None:
+            from .fairform import lay_edges
 
             info["faired"] = True
-            fair_iso(iso, domain.pitch, [r.shape for r in list(study.preserve) + list(study.keep_out)],
-                     unsmooth=o.unsmooth, within=list(study.design_space) + [r.shape for r in study.preserve])
+            iso.faces = lay_edges(np.asarray(iso.vertices), iso.faces)
+    elif o.taubin_iterations:
+        smooth(iso)
+        info["faired"] = o.fair
     if iso is not None and study.preserve and o.fillet and o.blend > 0:
         _snap_to_flat_faces(iso, [r.shape for r in study.preserve], domain.pitch / o.upsample, o.blend)
     if iso is None:

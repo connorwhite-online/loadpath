@@ -9,9 +9,14 @@ headers on each other, and the cover's posts in the frame with no overlap. The f
 As built: the frame is an extrusion milled for ports, with card slots for the boards; the cover's four posts take the
 screws and its louvres let the Pi breathe. The three boards plug into each other and go in as one stack.
 
+How the ring stays on is not published, and its solid has nothing to snap by: four plain posts in holes (2026-12-31).
+
 Assumed: boards 46 g (Pi), 35 g and 45 g; Pi 5 W, side board 1 W; 300 g drops. Left out: board parts whose hull is under
 30 mm^3, the speaker holes and louvres, the keypad and display, which sit on the front board outside the brief's shell. The
 maker's frame is aluminium; the brief asks for the same outside in two nylon halves (`loadpath enclosure` prints only).
+
+The brief's wall is 1.6 mm and its room 0.1: the maker's boards touch the inside of a 2.0 mm wall at the ports, and one of the side
+board's sockets stands 1.77 mm inside the outside. With 2.0 and 0.3, as the brief first said, no place existed (2026-12-31).
 """
 from __future__ import annotations
 
@@ -69,13 +74,13 @@ def build():
         "name": "ubo",
         "description": "A desktop computer case to print in nylon: keep the outside, hold a Raspberry Pi with its two boards "
                        "plugged on, every port at its hole, room for air, and open it to change the Pi.",
-        "exterior": "exterior.stl", "skin": 2.0,
+        "exterior": "exterior.stl", "skin": 1.6,
         "openings": [*[{"id": k, "shape": k + ".stl", "inward": "-x"} for k in PORTS], {"id": "front", "shape": "front.stl", "inward": "+z"}],
         "components": [
-            {"id": "pi", "shape": "pi.stl", "mass": 0.046, "watts": 5.0, "rotate": "none", "margin": 0.3,
+            {"id": "pi", "shape": "pi.stl", "mass": 0.046, "watts": 5.0, "rotate": "none", "margin": 0.1,
              "through": [*PORTS, "front"]},          # the stack's nine jacks each at its own hole, not one centred on it
-            {"id": "side", "shape": "side.stl", "installedOn": "pi", "mass": 0.035, "watts": 1.0, "margin": 0.3},
-            {"id": "face", "shape": "face.stl", "installedOn": "pi", "mass": 0.045, "margin": 0.3}],
+            {"id": "side", "shape": "side.stl", "installedOn": "pi", "mass": 0.035, "watts": 1.0, "margin": 0.1},
+            {"id": "face", "shape": "face.stl", "installedOn": "pi", "mass": 0.045, "margin": 0.1}],
         "split": {"normal": "z", "search": "flat"},
         "rest": "+z",
         "loads": {"use": {"place": "table"}},
@@ -84,7 +89,7 @@ def build():
         "name": "ubo-original", "exterior": "../exterior.stl",
         "parts": [{"id": "case", "shape": "case.stl", "process": "milling", "material": "6061-t6", "accuracy": 0.1},
                   {"id": "cover", "shape": "cover.stl", "process": "fdm", "material": "abs", "held": "screw", "build": "-z"},
-                  {"id": "ring", "shape": "ring.stl", "process": "fdm", "material": "petg", "held": "snap", "build": "+z"}],
+                  {"id": "ring", "shape": "ring.stl", "process": "fdm", "material": "petg", "held": "unknown", "build": "+z"}],
         "components": [
             {"id": "pi", "shape": "../pi.stl", "mass": 0.046, "alignTo": {"opening": "ethernet"}},
             {"id": "side", "shape": "../side.stl", "installedOn": "pi", "mass": 0.035},

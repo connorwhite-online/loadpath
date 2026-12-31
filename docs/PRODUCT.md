@@ -1,0 +1,99 @@
+# A form and a parts list in, a design out
+
+A person has the outside of a product and a list of what goes in it. `loadpath product` turns the two into an ordinary brief for
+[`loadpath enclosure`](ENCLOSURE.md), and says first what it had to assume and what it does not know.
+
+```
+python -m loadpath product form.stl parts.csv --use hand --material pa12 --process sls --out out/
+```
+
+The form is the outside alone, a closed mesh or STEP, with its openings cut in it. The list is what the person has: CSV, TSV, a Markdown
+table, JSON, KiCad's BOM export. A line's part comes from its maker's figures, the board's own file, the CAD in a `File` column or
+the size on the line. A board can be its `.kicad_pcb` or a STEP of it with its parts on: its ports are read from the file
+([boardstep.py](../loadpath/boardstep.py)), so they are matched to the form's openings.
+
+It prints a short list and writes the same to `out/product.json`:
+
+- what each line became, or why it is not a part to place (a screw, a resistor on a board, tape);
+- **Assumed**: every figure nobody gave or published, with what it was taken from;
+- **Needed before it can be placed**: each missing thing with its question, and sometimes an offer;
+- which opening each port shows in, which openings nothing on the list shows in, and which are proposed. A proposed opening is never cut unasked.
+
+If something needed is missing it stops there with exit code 2. Answer by name, or take an offer by name; there is no way to take all of
+them unread:
+
+```
+python -m loadpath product form.stl parts.csv --use hand --out out/ --answer board.size=25.4x38.1x1.6 --accept board.mass
+```
+
+| question | answer | what is offered |
+|---|---|---|
+| `use` | table, wall, hand, pocket, worn | hand |
+| `PART.size` | mm, and grams if known (`12x12x3, 1.5`), or `none` if it is not inside | leave it out |
+| `PART.mass` | grams | its body at 2 g/cm³, kicad.py's estimate for a moulded package |
+| `PART.MOUTH.opening` | a side and a place on it, `-y@0,3.2`, or `none` | where the board's other ports put it, else closed in |
+| `OPENING.shows` | a part and its side, `board:-y`, or `air` | air |
+
+A figure nobody asked about can be told the same way: `mass` (g), `watts`, `maxTemp` (C), `growth`, `tolerance` and `margin` (mm), as `board.margin=0.1`.
+
+With nothing needed missing, `out/product.brief.json` is a brief like any other: read it, change it, run it again. `--run` hands it to
+`loadpath enclosure --run`. Over MCP the same is `loadpath_product`.
+
+## What it decides, and from what
+
+| in the brief | from |
+|---|---|
+| wall (`skin`) | the thinnest the process makes (dfm_reference.py); `enclosure` thickens it where a load asks |
+| loads | `loads.use` ([useloads.py](../loadpath/useloads.py)) and each plug's own standard ([connectors.py](../loadpath/connectors.py)). No squeeze or press is invented |
+| which way a board goes in | its ports: of the 24 quarter turns, those that bring every port to its own opening. Two ports usually leave one, one port leaves two |
+| where a part sits | its ports; with none, `enclosure`'s own rules |
+| the split | searched by `enclosure` |
+| which side is down | assumed: the form's -z |
+
+Every figure in the brief has a row under `sources` in `product.json`: `datasheet`, `standard`, `code` (read out of the part's name by a stated
+rule), `given`, `cad` or `assumed` ([partrecord.py](../loadpath/partrecord.py)).
+
+## How well it works
+
+`python -m loadpath.evals.bom OUT [NAME ...] [--plan]` gives it five published products: the form, and the parts list their maker published or
+the parts their maker's documents name ([evals/bom](../loadpath/evals/bom)). What comes out is held against the maker's own CAD. On 2026-12-31, before
+this was written, nothing in loadpath read a list, so every column was zero:
+
+| product | list lines sorted right | parts found | worst size error on an axis | openings given to the right part | questions that stop it |
+|---|---|---|---|---|---|
+| TinyWATCH S3 | 9 of 9 | 3 of 4 | 0.01 mm | 5 of 5 | 5 |
+| room multisensor | 54 of 55 | 2 of 2 | 14.5 mm | 4 of 4 | 5 |
+| Omi pendant | 84 of 88 | 4 of 6 | 1.7 mm | 0 of 2 | 15 |
+| Ubo Pod | 6 of 8 | 2 of 3 | 8.6 mm | 6 of 10 | 10 |
+| Near-DAP case | 5 of 5 | 1 of 1 | 10.5 mm | 6 of 6 | 5 |
+
+The parts and openings are counted after the questions are answered. From the form and the list alone it is 9 of 16 parts and 11 of 27 openings.
+
+Each question was answered from the maker's documents where they do, else what was offered was accepted, and both are in `answers.json`; three sizes there (the
+watch's display, the multisensor's air sensor, no maker's figure read) are the ones our own interior cases assume. Every figure in all five briefs had its source.
+The large size errors are what a list cannot hold: the multisensor's board file has no radar or carbon monoxide module on it, the Near-DAP board's documents
+give no height for its headers, and the Omi's motor is bigger in its CAD than on its own list. For the Ubo's side board the 8.6 mm is the other way round: our
+interior case trims it, and the size read here is the whole file's.
+
+Planned with `loadpath enclosure` (no `--run`; 4 cores, 15 GB, one at a time) beside our hand-written briefs for the same products, which have the makers'
+parts and margins chosen by hand:
+
+| product | brief made here | hand-written brief |
+|---|---|---|
+| TinyWATCH S3 | board refused, 0.03 mm short of its clearance; with `board.margin=0.1`, as in the hand-written brief, it goes in, but the 502530 cell is 0.37 mm short and the display 0.31 | all placed, every part held, with a cell 1 mm thinner |
+| room multisensor | both parts placed; the halves come apart in a drop, the air sensor is free one way, 3 ribs short of their margin | all placed; 2 board stops short of their margin |
+| Omi pendant | 7 of 10 pieces placed, without its main board (its list has no size for it) | all placed; the halves come apart in a drop |
+| Ubo Pod | both boards placed, without the Raspberry Pi 4 (not a board devboards.py has) | the Pi with its boards does not fit |
+| Near-DAP case | bare board placed; the halves come apart in a drop | placed; the halves come apart in a drop |
+
+These were run with a one-line fix in placement.py that is not part of this change: without it the hand-written multisensor brief and the watch's second try stop
+with an IndexError.
+So a list alone makes a sound brief for each of the five, and a finished product for none of them yet. No part designed from such a brief has been run through
+`--run` or printed.
+
+## What it does not do
+
+- It does not know where a magnet or a motor should sit unless something on the list or the form says so: it goes where the interior has least to carry.
+- One port alone does not say which way up its board is. `enclosure` tries both and keeps whichever layout costs less by its own measure; give a second port, or the brief's `rotate`.
+- A plug with no published force in connectors.py (HDMI, Ethernet, an audio jack) loads nothing, and the report says so.
+- Wires, antennas and heat limits have to be added to the brief by hand ([WIRES.md](WIRES.md), [ANTENNA.md](ANTENNA.md)).

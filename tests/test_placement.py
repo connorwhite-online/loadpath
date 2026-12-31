@@ -28,16 +28,18 @@ def _place(ext, comps, **kw):
 
 
 def test_a_pouch_cell_keeps_more_room_along_its_length_than_through_it():
-    """Half the seat's play a side (interiorfits.side_gap): 0.52 mm along the
-    cell, 0.21 through it. It fits a cavity 0.55 mm longer each end, and not
-    one 0.45 longer."""
+    """Half the seat's play a side (interiorfits.side_gap). By RSS 0.52 mm along
+    the cell and 0.21 through it: it fits a cavity 0.55 mm longer each end, and
+    not one 0.45 longer. At the worst sizes, which is what a new layout asks
+    for first, 0.65 and 0.30: it fits 0.70 longer each end, and not 0.55."""
     cell = {"id": "cell", "kind": "pouch-cell", "size": [40, 24, 6], "growth": 0.0, "mass": 0.02, "rotate": "none"}
-    fits = placement.place(_solid(_box((43.1, 32, 14))), [cell], skin=1.0, pitch=0.7, material="pa12", process="sls")
-    assert not fits["blocked"], fits["blocked"]
-    need = fits["best"]["components"]["cell"]["clearance"]
-    assert need["alongOwnAxes"] == pytest.approx([0.52, 0.29, 0.21], abs=0.01) and need["need"] == min(need["alongOwnAxes"])
-    tight = placement.place(_solid(_box((42.9, 32, 14))), [cell], skin=1.0, pitch=0.7, material="pa12", process="sls")
-    assert "cell" in tight["blocked"]
+    for seats, fits, tight, sides in (("rss", 43.1, 42.9, [0.52, 0.29, 0.21]), ("worst", 43.4, 43.1, [0.65, 0.40, 0.30])):
+        kw = dict(skin=1.0, pitch=0.7, material="pa12", process="sls", seats=seats)
+        r = placement.place(_solid(_box((fits, 32, 14))), [cell], **kw)
+        assert not r["blocked"], r["blocked"]
+        need = r["best"]["components"]["cell"]["clearance"]
+        assert need["alongOwnAxes"] == pytest.approx(sides, abs=0.01) and need["need"] == min(need["alongOwnAxes"])
+        assert "cell" in placement.place(_solid(_box((tight, 32, 14))), [cell], **kw)["blocked"]
 
 
 def test_a_part_no_rule_holds_sits_on_a_wall_and_evenly_across():
@@ -142,6 +144,18 @@ def test_a_refusal_names_the_part_what_it_meets_and_by_how_much():
     assert "short of its 0.3 mm clearance to post" in r["blocked"]["slab"]["reason"]
 
 
+def test_what_a_part_at_its_opening_carries_is_read_short_there_not_deep_inside():
+    """A contact in the roof carries a magnet that a groove round the outside leaves no room for. 3 mm down it is only 0.2 mm short."""
+    pad = _box((8.4, 8.4, 3), (0, 0, 9.5))
+    ring = _box((40, 40, 1.5), (0, 0, 5.75)) - _box((20, 20, 1.5), (0, 0, 5.75))
+    ext = _solid(_box((30, 30, 10.3), (0, 0, 4.85)) - ring - pad)
+    comps = [{"id": "contact", "size": [8, 8, 2], "mass": 0.001, "rotate": "none", "alignTo": {"opening": "pad", "face": "+z", "recess": 0.0}},
+             {"id": "magnet", "size": [2, 2, 3], "center": [11, 0, -3], "installedOn": "contact"}]
+    r = placement.place(ext, comps, skin=1.0, margin=0.3, pitch=0.5, openings=[{"id": "pad", "shape": _solid(pad), "inward": "-z", "depth": 1.2}])
+    miss = r["blocked"]["contact"]["short"][0]
+    assert miss["part"] == "magnet" and miss["at"][2] > 5.0 and miss["short"] > 1.0
+
+
 def test_a_board_looks_out_of_a_second_opening():
     """A USB-C in one wall and a lens 5 mm out through the roof.
     The connector leads the board by 3.5 mm: the port's pocket is 2 deep, and the
@@ -225,7 +239,8 @@ def test_a_row_of_slots_given_as_one_opening_stays_a_row():
     assert abs(rim.room(beside, ext.sdf(beside))[0] - 0.2) < 0.02
     # what comes off so that a part can slide past them: the beads behind the wall, and none of the wall
     bead, = rim.bead(ext)
-    assert bead.is_watertight and bead.bounds[0][0] > 0.97
+    cuts = trimesh.boolean.intersection([bead, ext.mesh], engine="manifold")       # it runs on into the open slots
+    assert bead.is_watertight and cuts.bounds[0][0] > 0.97 and bead.volume < 2.5 * cuts.volume
     assert bead.contains([[1.3, ys[3] + 1.2, 6.0]])[0] and not bead.contains([[0.9, ys[3] + 1.5, 6.0]])[0]
 
 

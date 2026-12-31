@@ -392,6 +392,20 @@ _LOAD = {
                                         "floor a product lands on) pushes with this net force, hardest where the "
                                         "part is stiff behind the face; structure \"ribs\" solves for that, and "
                                         "every other reading spreads it evenly"},
+        "mateStrength": {**_POS, "description":
+                         "MPa: what the joint between the part and the `mate` body takes (a structural foam tape 0.48, "
+                         "an epoxy by its data sheet). The checks read the contact the finished part gives and hold "
+                         "the joint to the goal's safety factor. Default: as strong as the part, as if screwed or "
+                         "clamped"},
+        "mate": {"anyOf": [{"type": "string", "pattern": "^[+-]?[xyz]$"}, _VEC3],
+                 "description": "The way from the part into the stiff bought body this load comes through (a "
+                                "light hung under a mount: '-z'; a motor on a flange). The region is then room "
+                                "for contact: the optimizer decides how much of the face the part meets and "
+                                "where, and the checks put the whole force and its moment on what it built. Name a "
+                                "preserved pad (it becomes room too) or give the face as a thin inline shape, keep "
+                                "the body out, and preserve only the bosses its bolts need. Leave it out when the "
+                                "whole face must be there (a gasket, a spread load): the force then lands evenly on "
+                                "all of it."},
         "pressure": {"type": "number",
                      "description": "MPa gauge (1 bar = 0.1 MPa) inside the keepOut named by 'region' (the fluid's "
                                     "volume), on every wall lining it; negative is a vacuum. A study whose only "
@@ -3670,8 +3684,10 @@ _KICAD = {"anyOf": [{"type": "string", "description": "the .kicad_pcb file"}, {"
         "recess": {"type": "number", "description": "mm short of the exterior (default 0.3); negative: "
                                                              "it stands that far out"},
         "out": {**_SIGNED_AXIS, "description": "which way it faces on the board, when the board cannot say"},
-        "type": {"enum": ["usb-c", "usb-a", "usb-micro-b"], "description": "the plug, when the footprint name "
-                                                                         "does not say"},
+        "type": {"enum": ["usb-c", "usb-a", "usb-micro-b", "usb-mini-b", "usb-b", "hdmi-a", "hdmi-c", "hdmi-d", "audio-3.5",
+                          "barrel", "microsd"],
+                 "description": "the socket, when the footprint name does not say (plug loads are known for the first three; "
+                                "the others need insert and withdraw)"},
         "plugLoads": {"type": "boolean", "description": "write its plug loads (loads.connector) when aligned "
                                                         "to an opening and typed (default true)"},
         "insert": _POS, "withdraw": _POS, "side": {"type": "object"}, "lever": _POS, "abuse": {"type": "boolean"},

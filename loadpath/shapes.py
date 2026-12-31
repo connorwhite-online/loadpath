@@ -477,7 +477,9 @@ class MeshShape(Shape):
         idx = np.argwhere(band)
         pts = origin + (idx + 0.5) * pitch
         coarse = dist[band]
-        exact = self.exact_sdf(pts, grid_sign=coarse, cell=pitch)
+        exact = self._band_by_faces(band, pts, coarse, origin, pitch, width)
+        if exact is None:
+            exact = self.exact_sdf(pts, grid_sign=coarse, cell=pitch)
         out = dist.copy()
         out[band] = exact
         try:
@@ -486,6 +488,23 @@ class MeshShape(Shape):
         except OSError:
             pass
         return out
+
+    def _band_by_faces(self, band, pts, coarse, origin, pitch, width):
+        """`exact_sdf` at a band of the grid's own nodes without libigl, compiled: trimesh's closest_point took minutes there, so
+        callers left the band out and their distances half a cell off. None where libigl is there to do it, or numba is not."""
+        from . import trilerp
+        try:
+            import igl  # noqa: F401
+            return None
+        except ImportError:
+            if trilerp.nb is None:
+                return None
+        d, face, foot = trilerp.near_faces(self.mesh.vertices, self.mesh.faces, origin, pitch, band, width + 2.0 * pitch)
+        sign = np.sign(coarse)
+        near = (face >= 0) & (np.minimum(np.abs(coarse), d) < 1.5 * pitch)
+        if near.any():
+            sign[near] = self._side(pts[near], foot[near], face[near])
+        return np.where(face >= 0, sign * d, coarse)
 
     def exact_band(self, width: float, out: float = 0.0):
         """Ask for exact distances within `width` mm of the surface (an
@@ -1777,10 +1796,15 @@ def _parted(mesh, by=0.005):
     twin = np.unique(cKDTree(V).query_pairs(2e-5, output_type="ndarray"))
     if not len(twin):
         return None
-    for i in twin:
-        near = np.unique(F[(F == i).any(1)])
-        d = mesh.vertices[near[near != i]].mean(0) - mesh.vertices[i]
-        V[i] += by * d / max(np.linalg.norm(d), 1e-9)
+    # the neighbours of all of them in one pass over the faces (a scan of the mesh for each took minutes on a room sensor's cover)
+    which = np.full(len(V), -1)
+    which[twin] = np.arange(len(twin))
+    pairs = np.vstack([F[:, [i, j]] for i in range(3) for j in range(3) if i != j])
+    pairs = np.unique(pairs[which[pairs[:, 0]] >= 0], axis=0)
+    at, near = which[pairs[:, 0]], V[pairs[:, 1]]
+    n = np.maximum(np.bincount(at, minlength=len(twin)), 1)
+    d = np.stack([np.bincount(at, near[:, k], minlength=len(twin)) / n for k in range(3)], 1) - V[twin]
+    V[twin] += by * d / np.maximum(np.linalg.norm(d, axis=1), 1e-9)[:, None]
     out = trimesh.Trimesh(V, F, process=False)
     try:
         manifold_from_trimesh(out)

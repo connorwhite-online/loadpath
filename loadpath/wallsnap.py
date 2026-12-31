@@ -154,19 +154,33 @@ class Give:
 
 
 
-def easiest(A, ways, k: int, most: int = 40) -> list:
+ASIDE = 0.2                 # of all the teeth push with, what may be over to one side
+
+
+def can_open(ways) -> bool:
+    """Whether teeth that push along `ways` can balance as `easiest` asks,
+    whatever each pushes with: the shares, all positive, that leave least over."""
+    from scipy.optimize import nnls
+    U = np.asarray(ways, float)
+    # (the row of ones, heavy, makes them shares of one)
+    f = nnls(np.vstack([U.T, np.full(len(U), 1e3)]), np.r_[np.zeros(U.shape[1]), 1e3])[0]
+    return float(np.linalg.norm(f @ U)) < ASIDE * f.sum() + 1e-6
+
+
+def easiest(A, ways, k: int, most: int = 40, among=None) -> list:
     """Which k of the sites `A` (`Give.spread`) was read at open the half
     with the least push, best first: lists of indices. `ways`: each one's
     inward normal. Teeth on one side only push the half aside until its other
-    side rests on the lip: the pushes of a set that opens it balance."""
+    side rests on the lip: the pushes of a set that opens it balance.
+    among: the sets to choose from (all of them)."""
     if len(A) < k:
         return []
     A = 0.5 * (A + A.T)
-    sets = np.array(list(itertools.combinations(range(len(A)), k)))
+    sets = np.array(list(itertools.combinations(range(len(A)), k)) if among is None else among)
     sets = sets[:: len(sets) // 60_000 + 1]
     f = np.linalg.solve(A[sets[:, :, None], sets[:, None, :]], np.ones((len(sets), k, 1)))[..., 0]
     net = np.linalg.norm(np.einsum("si,sij->sj", f, np.asarray(ways, float)[sets]), axis=1)
-    dear = np.where((f > 0).all(1) & (net < 0.2 * np.abs(f).sum(1)), f.max(1), np.inf)
+    dear = np.where((f > 0).all(1) & (net < ASIDE * np.abs(f).sum(1)), f.max(1), np.inf)
     return [sets[j].tolist() for j in np.argsort(dear, kind="stable")[:most] if np.isfinite(dear[j])]
 
 

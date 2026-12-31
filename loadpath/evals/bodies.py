@@ -31,8 +31,9 @@ is part of the exterior. A USB-C plug is a slot with round ends, so an opening f
 (`cornersMm`): that fails where loadpath chose the shape, and is only said where the exterior has a square port drawn. Issue 225
 brings the library's own reading of this, which replaces it.
 
-Checked on 2026-12-31 on a wall with exact, square-for-round, wide and part-closed holes (tests/test_bodies.py), and by eye against the
-close-ups of the products in the baseline on issue 232.
+Checked on 2026-12-31 on a wall with exact, square-for-round, wide and part-closed holes (tests/test_bodies.py), and
+on 23 openings of four makers' own housings (evals/interiors): 17 read under 0.03 mm; the other six are where the maker's hole is rounder or
+smaller than our brief draws it. By eye against the close-ups of the baseline on issue 232.
 """
 from __future__ import annotations
 
@@ -76,14 +77,14 @@ def outline(part, cut, exterior, inward: str, skin: float) -> dict | None:
     from scipy.ndimage import maximum_filter1d, median_filter
     from shapely.geometry import Polygon
 
-    from ..enclosure import _signed_distance
     from ..transitions import _Rays
 
-    ax = "xyz".index(inward[1])
-    flat = [k for k in range(3) if k != ax]
-    rays, rows = _Rays(part), []
+    ax, sign = "xyz".index(inward[1]), 1.0 if inward[0] == "+" else -1.0
+    flat, into = [k for k in range(3) if k != ax], np.eye(3)[ax] * sign
+    rays, outside, rows = _Rays(part), _Rays(exterior), []
     lo, hi = cut.bounds[:, ax]
-    for z in np.arange(lo + 0.3 * skin, hi, 0.3 * skin):
+    start = (lo if sign > 0 else hi) - 0.5 * sign
+    for z in np.arange(lo + 0.1 * skin, hi, 0.2 * skin):
         sec = cut.section(np.eye(3)[ax], np.eye(3)[ax] * z)
         for loop in (sec.discrete if sec is not None else []):
             p = Polygon(np.asarray(loop)[:, flat])
@@ -97,8 +98,10 @@ def outline(part, cut, exterior, inward: str, skin: float) -> dict | None:
             back = min(1.0, 0.8 * p.area / ring.length)                         # never past the middle of a slot
             P, N = np.full((len(s), 3), z), np.zeros((len(s), 3))
             P[:, flat], N[:, flat] = (a + b) / 2, n
-            d = _signed_distance(exterior, P + 0.15 * N)
-            real = (d < 0) & (d > -0.9 * skin)                                    # the exterior has its wall here
+            Q = P + 0.15 * N
+            Q[:, ax] = start
+            under = np.abs(z - start) - outside(Q, np.tile(into, (len(Q), 1)))[0]
+            real = (under > 0.05) & (under < 0.9 * skin)                          # the wall under the exterior is here
             far, inside = rays(P - back * N, N)
             v = np.where(inside, -back, np.minimum(far - back, REACH))
             level = median_filter(v, RUN, mode="wrap")
@@ -298,7 +301,6 @@ def score(d: str, pictures: bool = True, like: dict | None = None) -> dict:
     from ..drawncheck import drawn_check
     from ..enclosure import delivered_surface
     from ..spec import study_from_dict
-    from ..step import read_step
     from ..surfaceread import _step
 
     d = os.path.abspath(d)
@@ -329,14 +331,19 @@ def score(d: str, pictures: bool = True, like: dict | None = None) -> dict:
     row.update(delivered=sorted(parts), gates={}, detail={})
     g, seen = row["gates"], row["detail"]
 
-    ins = interior.grade(product, d)
+    try:
+        ins, no = interior.grade(product, d), []
+    except ValueError as exc:                                  # an inside that cannot be read leaves the rest of the row to be read
+        ins, no = {"measures": [], "mustPass": {"measures": [], "fails": []}, "passed": 0, "judged": 0}, [f"the interior ({exc})"]
     of = {m["id"]: m for m in ins["measures"]}
+    pieces = [(q["verdict"] != "fail", f"{q['subject']}: {q['why']}") for q in of["pieces"]["rows"]] if "pieces" in of else \
+        [(m.body_count == 1, f"{h}: {m.body_count} bodies") for h, m in parts.items()]
 
     top = delivered_surface({h: path(h) for h in parts}, path("whole"), d)
     say = lambda f: (False, f"{f.get('part', '') + ' ' if f.get('part') else ''}{f['where']}: {f['what']}, {f['why']}")          # noqa: E731
     bare, torn = ([say(f) for f in top["findings"] if (f["what"] == "bare plate") is k] for k in (True, False))
     unread = missing + [f"{k} ({v})" for k, v in top["checks"].items() if v.startswith("not read")]
-    g["ragged"] = _gate([(q["verdict"] != "fail", f"{q['subject']}: {q['why']}") for q in of["pieces"]["rows"]] + torn, unread)
+    g["ragged"] = _gate(pieces + torn, unread)
     g["joints"] = _gate(bare + [(True, "")] * any(v == "clean" or v.endswith("found") for k, v in top["checks"].items() if k.startswith("joints")),
                         [u for u in unread if not u.startswith(("opening", "snap"))])
     seen["surface"] = {k: top[k] for k in ("checks", "findings")}
@@ -346,7 +353,7 @@ def score(d: str, pictures: bool = True, like: dict | None = None) -> dict:
         if not found:
             unread.append(f"no STEP of the {h} was delivered")
             continue
-        found, some = _step(read_step(found[0]))
+        found, some = _step(found[0])
         rows += [(False, f"{h} {f['where']}: {f['what']} {f['why']}") for f in found] or [(True, "")] * some
         if not some:
             unread.append(f"the {h}'s STEP is facets, with no face to grade")
@@ -382,7 +389,7 @@ def score(d: str, pictures: bool = True, like: dict | None = None) -> dict:
     rows = [(False, f"{k}: {q['subject']}: {q['why']}") for k, q in fails] + [(True, "")] * (ins["judged"] - len(fails))
     if "ok" in ret:
         rows.append((ret["ok"], ret.get("error") or f"falls out: {', '.join(map(str, ret.get('failed') or []))}"))
-    g["inside"] = _gate(rows, missing + [m["id"] for m in ins["measures"] if m["verdict"] == "unmeasured"] + ([] if "ok" in ret else ["retention"]))
+    g["inside"] = _gate(rows, missing + no + [m["id"] for m in ins["measures"] if m["verdict"] == "unmeasured"] + ([] if "ok" in ret else ["retention"]))
     g["inside"].update(must=[f"{q['subject']} {interior.MUST[q['measure']]}" for q in ins["mustPass"]["fails"]], passed=ins["passed"], judged=ins["judged"])
     seen["interior"] = {m["id"]: [m["passed"], m["judged"]] for m in ins["measures"]}
 
@@ -409,7 +416,7 @@ def score(d: str, pictures: bool = True, like: dict | None = None) -> dict:
     row["overPlain"] = round(row["plasticGrams"] / sum(p["mass"] for p in plain), 2) if not missing and all(p and p.get("ok") for p in plain) else None
     own = _maker(d)
     row["overMaker"] = round(cm3 / own, 2) if own and not missing else None
-    full = next((q["value"] for q in of["space"]["rows"] if q["subject"] == "cavity filled by components"), None)
+    full = next((q["value"] for q in of.get("space", {"rows": []})["rows"] if q["subject"] == "cavity filled by components"), None)
     whole = abs(exterior.volume) / 1000
     row["emptyCm3"], row["cavityCm3"] = (None, None) if full is None or missing else (round((1 - full) * (whole - cm3), 1), round(whole - cm3, 1))
 
@@ -490,7 +497,7 @@ def main(argv=None) -> int:
         except Exception as exc:  # noqa: BLE001 - one body that cannot be read is a row that says so, not the end of the table
             import traceback
             traceback.print_exc()
-            rows.append({"product": os.path.basename(os.path.dirname(d)), "folder": d, "finished": False, "first": "not read", "gates": {},
+            rows.append({"product": _json(os.path.join(d, "brief.json")).get("name") or os.path.basename(d), "folder": d, "finished": False, "first": "not read", "gates": {},
                          "why": f"{type(exc).__name__}: {exc}"})
         print(f"read {rows[-1]['product']}", file=sys.stderr, flush=True)
     if not rows:

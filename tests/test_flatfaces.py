@@ -1,0 +1,65 @@
+# ci-group: study
+"""One drawn plane comes out as one plane (issue #221): the reading, on surfaces whose answer is known."""
+import numpy as np
+import pytest
+import trimesh
+
+from loadpath.flatfaces import flat_faces
+
+
+def _slab(z, size=(40.0, 30.0), n=(161, 121)):
+    """A closed block 5 mm thick whose top is the height z(x, y)."""
+    x, y = np.meshgrid(np.linspace(0, size[0], n[0]), np.linspace(0, size[1], n[1]), indexing="ij")
+    k = np.arange(x.size).reshape(x.shape)
+    a, b, c, d = k[:-1, :-1].ravel(), k[1:, :-1].ravel(), k[1:, 1:].ravel(), k[:-1, 1:].ravel()
+    top = np.r_[np.c_[a, b, c], np.c_[a, c, d]]
+    ring = np.r_[k[:, 0], k[-1, 1:], k[-2::-1, -1], k[0, -2:0:-1]]
+    nxt, m = np.roll(ring, -1), x.size
+    side = np.r_[np.c_[ring, ring + m, nxt], np.c_[nxt, ring + m, nxt + m]]
+    V = np.r_[np.c_[x.ravel(), y.ravel(), z(x, y).ravel()], np.c_[x.ravel(), y.ravel(), np.full(m, -5.0)]]
+    mesh = trimesh.Trimesh(V, np.r_[top, top[:, ::-1] + m, side], process=False)
+    assert mesh.is_watertight and mesh.volume > 0
+    return mesh
+
+
+def _top(mesh):
+    return [f for f in flat_faces(mesh)["flats"] if f["normal"][2] > 0.9]
+
+
+def test_a_flat_top_is_one_plane():
+    rep = flat_faces(_slab(lambda x, y: 0 * x))
+    assert rep["ok"] and rep["flatArea"] == pytest.approx(2 * 40 * 30 + 2 * 5 * (40 + 30), rel=1e-3)
+    assert all(f["pieces"] == 1 and f["flatness"] < 1e-6 for f in rep["flats"])
+
+
+def test_two_levels_joined_by_a_ramp_are_a_patchwork():
+    # the face of issue #221: 0.2 mm low away from the held end, a 2 mm ramp between
+    rep = flat_faces(_slab(lambda x, y: -0.2 * np.clip((x - 18.0) / 2.0, 0, 1)))
+    assert not rep["ok"]
+    w = rep["worst"]
+    assert w["normal"][2] > 0.99 and w["area"] == pytest.approx(1200, rel=0.01)
+    assert w["flatness"] == pytest.approx(0.2, abs=0.02) and w["step"] > 0.05 and abs(w["stepAt"][0] - 19.0) < 3.0
+
+
+def test_ripples_of_two_hundredths_are_found():
+    top, = _top(_slab(lambda x, y: 0.01 * np.sin(1.5 * x)))
+    assert not top["ok"] and top["step"] == pytest.approx(0.02, abs=0.006) and top["flatness"] == pytest.approx(0.02, abs=0.002)
+
+
+def test_a_crown_is_not_a_patchwork_nor_is_a_shallow_taper():
+    crown = _top(_slab(lambda x, y: -((x - 20) ** 2 + (y - 15) ** 2) / 6000.0))
+    assert crown and crown[0]["ok"] and crown[0]["flatness"] > 0.05
+    taper = _top(_slab(lambda x, y: -np.tan(np.radians(1.5)) * np.maximum(x - 30.0, 0)))
+    assert taper and all(f["ok"] for f in taper)
+
+
+def test_a_drawn_recess_and_a_rounded_rim_are_left_alone():
+    recess = _slab(lambda x, y: np.where((np.abs(x - 20) < 8) & (np.abs(y - 15) < 6), -0.3, 0.0), n=(401, 61))
+    assert all(f["ok"] for f in _top(recess))
+
+    def rim(x, y, r=6.0):
+        d = np.minimum(np.minimum(x, 40 - x), np.minimum(y, 30 - y))
+        t = np.clip(r - d - 4.0, 0, None)                # the last 2 mm fall away on a 6 mm radius
+        return np.sqrt(r * r - t * t) - r
+    top, = _top(_slab(rim))
+    assert top["ok"] and top["flatness"] < 0.01

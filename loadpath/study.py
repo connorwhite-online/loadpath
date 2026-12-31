@@ -34,6 +34,7 @@ import numpy as np
 from .integrity import COUNTED   # outcomes in pieces are counted (report["bodies"]) and failed here
 from .domain import Domain, build_domain, cell_cap
 from .manufacture import report as manufacturing_report
+from .mate import mated_loads
 from .reconstruct import ReconstructOptions, reconstruct
 from .simp import SimpOptions, filter_radius, optimize
 from .spec import Study
@@ -352,6 +353,7 @@ class Outcome:
             **({"fuses": r["fuses"]} if r.get("fuses") else {}),
             # stress-sized junction rounds kept on this part (_round_hotspots)
             **({"rounds": r["rounds"]} if r.get("rounds") else {}),
+            **({"contacts": r["contacts"]} if r.get("contacts") else {}),   # loads through a body: the joint (mate.py)
             # bought members (stock.py): the members and joints as checked, and what the assembly weighs
             **({"stock": r["stock"], "printedBodies": r.get("printedBodies"), "stockMass": r.get("stockMass"),
                 "assemblyMass": r.get("assemblyMass")} if "stock" in r else {}),
@@ -526,6 +528,8 @@ def _margin(study: Study, report: dict) -> float | None:
             # bought members and their joints hold the safety factor too (stock.assess): a tube that
             # buckles, a bond that shears or a clamp that slips fails the assembly
             ms.append(st["margin"])
+        # the joints to the bodies loads come through, on the contact the part gives them (mate.contacts)
+        ms.extend(r["safetyFactor"] / g.safety_factor for r in report.get("contacts") or [])
     dur = report.get("durability") if _durability_drives(study) else None
     if g.max_deflection is not None:
         worst = max((c["deflection"] for c in report["cases"]), default=float("inf"))
@@ -2164,13 +2168,16 @@ _CONSTRAINED_ON_FAIL = os.environ.get("LOADPATH_CONSTRAINED_ON_FAIL", "0") == "1
 
 
 def _constrained_applies(study: Study) -> bool:
+    # Not with a load through a body (mate.py): no limit reads the stress at a contact, so to this method contact is
+    # free, and it held a bike light on two fingertips. The search prices it by stiffness: a small foot tips.
     goal = study.goal
     return (goal.safety_factor is not None or goal.max_deflection is not None) \
         and study.gravity is None and not _durability_drives(study) and not goal.clearances \
         and study.access is None and study.max_member is None and not study.inertia_relief \
         and not any(getattr(c, "impact", None) is not None for c in study.load_cases) \
         and not any(ld.direction for c in study.load_cases for ld in c.loads) \
-        and not any(getattr(c, "safety_factor", None) for c in study.load_cases)
+        and not any(getattr(c, "safety_factor", None) for c in study.load_cases) \
+        and not mated_loads(study)
 
 
 def _run_auto(study: Study, on_progress=None, should_stop=None, search=None) -> StudyResult:

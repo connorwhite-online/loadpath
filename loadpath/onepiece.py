@@ -224,16 +224,18 @@ def handled(domain, min_member: float) -> OnePiece | None:
     # what holds the part is gone in this state; a thin wall's or a bought
     # member's stiffness (the rest of `springs`) is still the part's own
     springs = domain.springs
-    pins = getattr(domain, "pin_springs", None)
-    if springs is not None and pins is not None:
-        springs = (springs - pins).tocsr()
-        springs.eliminate_zeros()
-        if springs.nnz == 0:
-            springs = None
+    # (and so is the body a load comes through, mate.py: the part has to hold together without it)
+    for gone in (getattr(domain, "pin_springs", None), getattr(domain, "mate_springs", None)):
+        if springs is not None and gone is not None:
+            springs = (springs - gone).tocsr()
+            springs.data[np.abs(springs.data) < 1e-9 * np.abs(gone.data).max(initial=0.0)] = 0.0
+            springs.eliminate_zeros()
+            if springs.nnz == 0:
+                springs = None
     hd = dataclasses.replace(
         domain, fixed=fixed, loads=loads, case_names=["handled-x", "handled-y", "handled-z"],
         case_weights=[1.0, 1.0, 1.0], support_nodes=on_held, load_nodes=on_others, springs=springs,
-        pin_springs=None, seats=[], gravity=None, spreads=[], thermal=None, warp=None, raw_loads=None,
+        pin_springs=None, mate_springs=None, seats=[], gravity=None, spreads=[], thermal=None, warp=None, raw_loads=None,
         carried=None, bodies=[], inertial_cases=[], impacts=[], modal=None, blockage=None, feeding=None,
         center_of_mass=None)
     # a round bar of the minimum member from the held group to each other one

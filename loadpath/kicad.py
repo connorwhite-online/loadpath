@@ -59,8 +59,11 @@ What is read, and where each number comes from (every part says, in
   references). Which way each faces: out over the board edge it overhangs
   or sits within `edgeReach` (2 mm) of, else up off its face for vertical
   ones, else from its contacts toward the far side of its body (flagged
-  as a guess). USB-C, USB-A and micro-B are typed, so their plug loads
-  (connectors.py) are written when the connector is aligned to an opening.
+  as a guess). A socket a person plugs into from outside is typed by its
+  footprint's name or value (`_SOCKETS`: USB, HDMI, 3.5 mm audio, barrel,
+  microSD); USB-C, USB-A and micro-B have plug loads (connectors.py),
+  written when the connector is aligned to an opening. What mates inside a
+  product (a lead's JST, a U.FL) has no type.
 - **heat**: a board file has no power numbers. A footprint field `Power`
   (W or mW; also `Pd`, `Dissipation`, `Watts`) and `MaxTemp` (C), or the
   brief's `power` and `maxTemp` maps by reference, make a part a heat
@@ -331,6 +334,8 @@ _HEIGHTS = [
      r"|^kibuzzard|^MountingEquipment", 0.0, "no body (hole, fiducial, test point, jumper)"),
     (r"(^|[_:])(SSOP|SOIC|SOP|TSSOP|MSOP|QFN|DFN|LQFP)[-_].*?_\d+(?:\.\d+)?x\d+(?:\.\d+)?x(\d+(?:\.\d+)?)mm",
      "name", "the package's height in its name"),
+    (r"(?i)\d(?:\.\d+)?X\d+(?:\.\d+)?X(\d+(?:\.\d+)?)MM$", "name", "length x width x height at the end of its name"),
+    (r"(^|[_:])CP_EIA-\d{4}-(\d{2})", "tenths", "tantalum case: its EIA code ends in its height in tenths of a mm"),
     (r"(^|[_:])CP_Elec_\d+(?:\.\d+)?x(\d+(?:\.\d+)?)", "name", "can diameter x height in its name"),
     (r"_Axial_.*?_D(\d+(?:\.\d+)?)mm.*_Horizontal", "name", "an axial body laid flat: its diameter, in its name"),
     (r"(^|[_:])D_DO-35_.*Horizontal", 2.28, "DO-35 (DO-204AH) body diameter max, laid flat"),
@@ -365,8 +370,11 @@ _HEIGHTS = [
     (r"(^|[_:])LED_0603", 0.80, "0603 chip LED"),
     (r"(^|[_:])LED_0805", 1.10, "0805 chip LED"),
     (r"(^|[_:])C_(\d{4})_\d{4}Metric", "chipC", "MLCC maximum thickness for its size"),
+    (r"(^|[_:])C(\d{4})$", "chipC", "MLCC maximum thickness for its size"),
     (r"(^|[_:])R_(\d{4})_\d{4}Metric", "chipR", "thick-film chip resistor thickness for its size"),
+    (r"(^|[_:])R(\d{4})$", "chipR", "thick-film chip resistor thickness for its size"),
     (r"(^|[_:])L_(\d{4})_\d{4}Metric", "chipL", "multilayer chip inductor thickness for its size"),
+    (r"(^|[_:])L(\d{4})$", "chipL", "multilayer chip inductor thickness for its size"),
     (r"(^|[_:])(PinHeader|PinSocket)_\d+x\d+_P2\.54mm_Vertical", 8.50,
      "2.54 mm header/socket: 2.5 mm insulator + 6 mm pin"),
     (r"(^|[_:])(PinHeader|PinSocket)_\d+x\d+_P2\.54mm_Horizontal", 2.54 + 0.2,
@@ -395,7 +403,7 @@ def _family(fp: str, ref: str) -> str:
     n = fp.split(":")[-1]
     lib = fp.split(":")[0] if ":" in fp else ""
     if re.match(r"(Connector|TerminalBlock)", lib) or re.match(r"(USB|JST|PinHeader|PinSocket|Molex|Hirose|XT\d|"
-                                                                  r"DSUB|TerminalBlock|Altech|BarrelJack)", n):
+                                                                  r"DSUB|TerminalBlock|Altech|BarrelJack)", n) or _connector_type(n):
         return "connector"
     if re.match(r"Package_", lib) or re.match(r"(DIP|SOIC|SSOP|TSSOP|QFN|DFN|LQFP|TQFP|PQFP|PLCC|BGA|SOT|TO-)", n):
         return "ic"
@@ -426,6 +434,8 @@ def _name_height(fp: str):
             continue
         if h == "name":
             return float(m.groups()[-1]), why
+        if h == "tenths":
+            return round(0.1 * float(m.groups()[-1]), 3), why
         if h in ("chipC", "chipR", "chipL"):
             tab = {"chipC": _CHIP_C, "chipR": _CHIP_R, "chipL": _CHIP_L}[h]
             code = m.group(2)
@@ -436,14 +446,34 @@ def _name_height(fp: str):
     return None, None
 
 
-def _connector_type(fp: str):
-    n = fp.split(":")[-1]
-    if re.search(r"USB_C_Receptacle", n):
-        return "usb-c"
-    if re.search(r"USB_Micro-B", n):
-        return "usb-micro-b"
-    if re.search(r"USB_A_", n) and "Plug" not in n:
-        return "usb-a"
+# what a product shows of a board: the sockets a person plugs into from outside, by the words of KiCad's own footprints, of the common
+# libraries' and of parts lists. A lead's socket (JST SH, PH, XH, ZH), a coaxial antenna socket (U.FL, IPEX, MHF) and a board-to-board
+# one mate inside the product, and are never one of these. The names are portopenings' for their outlines.
+_SOCKETS = [
+    ("usb-c", r"USB[ _-]?(\d\.\d[ _-]?)?(TYPE[ _-]?)?C\b|USB_C_|(^|HRO[ _-])TYPE[ _-]?C(?![a-z])|USB-?C-|USB4(085|105|110|125|135|200|215)\b"),
+    ("usb-micro-b", r"USB[ _-]?(B[ _-])?MICRO|MICRO[ _-]?(USB|B\b)"),
+    ("usb-mini-b", r"USB[ _-]?(B[ _-])?MINI|MINI[ _-]?USB"),
+    ("usb-a", r"USB[ _-]?(\d\.\d[ _-]?)?(TYPE[ _-]?)?A\b|USB_A_"),
+    ("usb-b", r"USB[ _-]?(\d\.\d[ _-]?)?(TYPE[ _-]?)?B\b|USB_B_"),
+    ("hdmi-c", r"HDMI[ _-]?(MINI|C\b|C_)|MINI[ _-]?HDMI"),
+    ("hdmi-d", r"HDMI[ _-]?(MICRO|D\b|D_)|MICRO[ _-]?HDMI"),
+    ("hdmi-a", r"HDMI"),
+    ("audio-3.5", r"JACK_3\.5|3\.5 ?MM (STEREO |AUDIO |HEADPHONE |TRRS? )*JACK|HEADPHONE JACK|\bPJ-?3\d\d"),
+    ("barrel", r"BARREL[ _-]?JACK|DC[ _-]?(POWER )?JACK|\bDC-?00\d|\bPJ-?102"),
+    ("microsd", r"MICRO[ _-]?SD|\bTF[ _-](CARD|SOCKET|PUSH|SMD|\d{3})"),
+]
+_NOT_SOCKETS = r"PLUG|CABLE|ADAPTER|BREAKOUT|CHARGER|\bESD|\bTVS|CONTROLLER|\bIC\b|JST|U\.FL|IPEX|MHF"
+
+
+def _connector_type(*names):
+    """The kind of outside socket the first of these names that says one says, or None: a footprint's name, then its value or a parts list's words."""
+    for fp in names:
+        n = str(fp or "").split(":")[-1]
+        if re.search(_NOT_SOCKETS, n, re.I):
+            continue
+        for kind, pat in _SOCKETS:
+            if re.search(pat, n, re.I):
+                return kind
     return None
 
 
@@ -653,7 +683,8 @@ def read_board(path, *, models=None, heights=None, power=None, max_temp=None, ma
                copper_fill: float = 0.5, connectors=None, use_models: bool = True) -> dict:
     """Read a .kicad_pcb. See the module docstring. heights, power, max_temp,
     masses: {reference: value} (mm, W, C, g) over what the file says;
-    connectors: {reference: {out}} to say which way one faces; models:
+    connectors: {reference: {out, type}} to say which way one faces, or that
+    a part is a socket of that kind (`_SOCKETS`) where its name does not; models:
     folders to look for 3D models in.
 
     Returns {file, thickness, size [x, y, t], outline [[x, y]], cutouts,
@@ -740,7 +771,7 @@ def read_board(path, *, models=None, heights=None, power=None, max_temp=None, ma
     parts, holes = [], []
     for fp in fps:
         parts_or_hole = _footprint(fp, to_board, t, bdir, models, heights, power, max_temp, masses,
-                                   default_height, lead_protrusion, use_models, warnings, (outer, cut))
+                                   default_height, lead_protrusion, use_models, warnings, (outer, cut), conn_over)
         if parts_or_hole is None:
             continue
         kind, rec = parts_or_hole
@@ -812,7 +843,7 @@ def _props(fp):
 
 
 def _footprint(fp, to_board, t, bdir, models, heights, power, max_temp, masses, default_height,
-               lead_protrusion, use_models, warnings, board_plan=None):
+               lead_protrusion, use_models, warnings, board_plan=None, conn_over=None):
     name = str(fp[1])
     lname = name.split(":")[-1]
     at = _one(fp, "at")
@@ -958,7 +989,8 @@ def _footprint(fp, to_board, t, bdir, models, heights, power, max_temp, masses, 
         height, h_from = float(default_height), "assumed"
     if height <= 0 and hull is None:
         return None
-    fam = _family(name, ref)
+    told = ((conn_over or {}).get(ref) or {}).get("type")
+    fam = "connector" if told else _family(name, ref)
 
     # body volume, mass
     a_plan = abs(_area(plan_b))
@@ -1017,7 +1049,7 @@ def _footprint(fp, to_board, t, bdir, models, heights, power, max_temp, masses, 
                                                                               [-.6, .6])])), 4).tolist(),
                         "z": [-lead_protrusion, 0.0] if side == "top" else [t, t + lead_protrusion]}
     if fam == "connector":
-        rec["connector"] = {"type": _connector_type(name)}
+        rec["connector"] = {"type": told or _connector_type(name, pr.get("Value"))}
     return "part", rec
 
 
@@ -1242,7 +1274,12 @@ def enclosure_components(spec: dict, base_dir: str | None, out_dir: str):
                                  "faces is not along an axis of the board; give out")
             c["alignTo"] = {"opening": m["opening"], "face": cn["out"], "recess": float(m.get("recess", 0.3))}
             typ = m.get("type") or cn.get("type")
-            if typ and m.get("plugLoads", True):
+            from .connectors import CONNECTORS
+            known = typ in CONNECTORS or ("insert" in m and "withdraw" in m)
+            if typ and m.get("plugLoads", True) and not known:
+                board["warnings"].append(f"{p['ref']}: a {typ} socket's plug forces are not known here, so its opening gets no plug "
+                                         f"loads (give kicad.connectors.{p['ref']}.insert and .withdraw, N)")
+            if typ and m.get("plugLoads", True) and known:
                 ld = {"component": cid, "type": typ}
                 for k in ("insert", "withdraw", "side", "lever", "abuse", "wrench", "maxShift"):
                     if k in m:

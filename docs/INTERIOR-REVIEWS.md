@@ -132,3 +132,25 @@ So a bar in a half printed flat is now sized for the bond between its layers too
 
 **The pendant and the dev board case** had no place for a snap that bends inward: it needs about 2 mm beside the board, and they have 1.7 or less.
 The snap where the outer wall gives (ec25f35b) came of that.
+
+## 2026-12-31, the pendant shuts (ec25f35b, a67837ab, 068755ae)
+
+**Not buildable as laid out, found after this was written.** The maker's cell is soldered to the board: its two tabs run down as stiff
+0.4 mm pins into two holes. The brief had left the two free, and loadpath turned the board 90 degrees under the cell, so the pins
+miss by about 9 mm. No reading saw it, and neither did I. The brief now places the two as one. What follows holds for the
+walls, the closure and the edges, not for the layout.
+
+![the maker's pendant and loadpath's, the same cut](images/interiors/pendant-31dec4-long.png)
+
+| | housing | parts | closes | weakest load |
+|---|---|---|---|---|
+| the maker's | 2.34 cm³ | 3 | snap and glue | not read |
+| loadpath's, nylon | 1.54 cm³ | 2 | two teeth in windows in the lip, the outer wall gives: 2.3 of 1.5 | 12.7 of 1.5, the snap pull |
+
+By eye, before the score: one even 0.8 mm wall, ribs only where they stop the cell, a whole ring round each magnet but for the
+side the cell passes, and nothing that does no work. Two faults, both edges traced on a grid that rounds a sharp corner:
+the lip's top was ragged by 0.1 mm (cut flat since 492639df), and the wall drooped over the last cell before an opening
+(level since 068755ae; this pendant's round opening keeps 0.07 mm from the mesh that trims its skin).
+
+The score, 82 of 88: five misses are the light, which has 0.08 mm round it in its hole, as the maker drew it. The sixth, a lumpy
+wall on the cover, is wrong: the wall there is flat to 0.02 mm, and what it flags is the line where a flat seat meets the dome.

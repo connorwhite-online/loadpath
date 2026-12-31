@@ -109,8 +109,8 @@ the exterior has to spare. On the sensor puck as it was first drawn
 (84 mm long, one piece with a battery door):
 
 ```json
-"battery": {"clearance": {"need": 0.212, "source": "half the seat's play by RSS: pa12 by sls, +-0.3 mm; ...",
-                          "alongOwnAxes": [0.522, 0.292, 0.212]},
+"battery": {"clearance": {"need": 0.3, "source": "half the seat's play at the worst sizes, or as near as its rattle allows: pa12 by sls, +-0.3 mm; ...",
+                          "alongOwnAxes": [0.65, 0.4, 0.3]},
             "growth": 0.6,
             "why": {"x": {"-": {"gap": 3.5, "to": "skin"}, "+": {"gap": 3.5, "to": "skin"},
                           "set": "evenly between what is each side"}, "...": {}}},

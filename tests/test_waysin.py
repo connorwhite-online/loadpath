@@ -1,0 +1,92 @@
+# ci-group: study
+"""loadpath.waysin on boxes whose way out is a known amount wider or narrower than the part."""
+import math
+
+import numpy as np
+import pytest
+
+from loadpath.interior import _Reading
+from loadpath.interiorfits import _closes
+from loadpath.waysin import _need, _room, _shut_in, assembly
+
+trimesh = pytest.importorskip("trimesh")
+m3d = pytest.importorskip("manifold3d")
+
+ACC, TOL = 0.3, 0.2                          # PA12 by SLS, a routed board
+
+
+def box(size, lo):
+    return m3d.Manifold.cube(size).translate(tuple(lo))
+
+
+def tm(man):
+    m = man.to_mesh()
+    return trimesh.Trimesh(np.asarray(m.vert_properties)[:, :3], np.asarray(m.tri_verts), process=False)
+
+
+def well(over, sides="xy", seat=1.0, depth=0.8):
+    """A 30 x 20 x 1.6 board with `seat` mm of play in a tray, under a ledge that leaves `over` mm more than the board
+    (less than nothing: it overlaps) across `sides`."""
+    s = seat / 2
+    tray = box((40, 30, 9), (-5, -5, -2)) - box((30 + seat, 20 + seat, 20), (-s, -s, 0))
+    w, d = (over / 2 if a in sides else s for a in "xy")
+    tray += box((40, 30, depth), (-5, -5, 4)) - box((30 + 2 * w, 20 + 2 * d, 5), (-w, -d, 3))
+    return _Reading({"parts": [{"id": "tray", "shape": tm(tray), "process": "sls", "material": "pa12"}],
+                     "components": [{"id": "board", "tolerance": TOL, "shape": tm(box((30, 20, 1.6), (0, 0, 0)))}]}, None)
+
+
+@pytest.mark.parametrize("over", [-0.3, -0.1, 0.1, 0.3, 0.8])
+def test_the_room_on_the_way_is_the_gap_less_the_part(over):
+    r = well(over)
+    q = _room(r, "board", ["tray"], ["+z"])
+    assert q["play"] == pytest.approx(over, abs=1e-4) and q["seat"] == pytest.approx(1.0, abs=1e-4)
+    # two sizes add: the board's tolerance, the tray's accuracy, and what printing closes
+    assert q["floor"] == pytest.approx(math.hypot(TOL, ACC))
+    assert q["need"] == pytest.approx(TOL + ACC + _closes(r, "tray", 30.0, gap=0))
+
+
+@pytest.mark.parametrize("narrow", [0.1, 0.3, 0.6, 1.0])
+@pytest.mark.parametrize("sides", ["x", "xy"])
+def test_a_way_narrower_than_the_worst_sizes_never_passes(narrow, sides):
+    need = _need(well(1.0), "board", 0, ("tray",))[1]
+    q = next(x for x in assembly(well(need - narrow, sides, seat=need + 0.3), None)["rows"] if x["subject"] == "board")
+    left = need - narrow
+    assert q["verdict"] == ("unmeasured" if left < -0.05 else "fail" if left < math.hypot(TOL, ACC) else "warn") and q["part"] == "board" and q["fit"] == "in", q
+    assert "tray" in q["why"] and q["room"]["play"] == pytest.approx(need - narrow, abs=1e-3)
+
+
+def test_a_way_as_wide_as_the_worst_sizes_passes():
+    need = _need(well(1.0), "board", 0, ("tray",))[1]
+    q = assembly(well(need + 0.02, seat=need + 0.3), None)["rows"][0]
+    assert (q["verdict"], q["case"]) == ("pass", "worst"), q
+
+
+def test_a_tight_seat_is_the_seats_own_row():
+    q = assembly(well(0.3, seat=0.3), None)["rows"][0]
+    assert (q["verdict"], q["case"]) == ("pass", "worst") and "in its seat" in q["why"], q
+
+
+def test_a_wider_way_is_taken_over_a_nearer_narrow_one():
+    # straight up is 0.2 mm wider than the board; a slot in one side is 2 mm wider
+    r = well(0.2, seat=2.0)
+    side = box((40, 30, 9), (-5, -5, -2)) - box((32, 22, 20), (-1, -1, 0)) - box((20, 22, 4), (20, -1, 0)) + \
+        box((40, 30, 0.8), (-5, -5, 4)) - box((30.2, 20.2, 5), (-0.1, -0.1, 3))
+    r = _Reading({"parts": [{"id": "tray", "shape": tm(side), "process": "sls", "material": "pa12"}],
+                  "components": [{"id": "board", "shape": tm(box((30, 20, 1.6), (0, 0, 0.5)))}]}, None)
+    q = assembly(r, None)["rows"][0]
+    assert q["verdict"] == "pass" and "+x" in q["why"], q
+
+
+def test_shut_in_is_said_only_where_it_is_shown():
+    board = box((30, 20, 1.6), (0, 0, 0))
+
+    def r(shell):
+        return _Reading({"parts": [{"id": "case", "shape": tm(shell), "process": "sls", "material": "pa12"}],
+                         "components": [{"id": "board", "shape": tm(board)}]}, None)
+    case = box((40, 30, 16), (-5, -5, -5)) - box((34, 24, 10), (-2, -2, -2))
+    assert "ball" in _shut_in(r(case), "board", ["case"])
+    # a 6 x 4 mm hole: no board goes through it, but a 1.6 mm ball does
+    assert _shut_in(r(case - box((20, 6, 4), (25, 5, 0))), "board", ["case"]) is None
+    # clamped with 0.2 mm all round, the same hole at its end
+    snug = box((40, 30, 12), (-5, -5, -5)) - box((30.2, 20.2, 1.8), (-0.1, -0.1, -0.1)) - box((20, 6, 1.4), (25, 5, 0.1))
+    assert "stopped" in _shut_in(r(snug), "board", ["case"])

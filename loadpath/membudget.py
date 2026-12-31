@@ -17,6 +17,12 @@ tier after 2 h 46 min on the 14 GB cloud box). Here a case runs in a child proce
 - **run again**: a case stopped for memory runs once more with one thing at a time, no searches side by side and no
   check in the background (`one_at_a_time`: the same work, later), and the record remembers to start it that way.
 
+`loadpath run` is watched the same way (`guard`), and since it keeps checkpoints it goes on from the last one instead
+of starting over. Before its start only the certain is refused: a grid whose first solve alone is over the free memory
+(`grid_refusal`). study._run_bytes stays advice (`loadpath check` prints it), as many runs peak far under it. The grid
+is never made coarser on its own: that is a weaker answer, so the refusal names the setting and leaves it to the caller.
+Where free memory cannot be read (macOS, which swaps instead of killing) a run is watched only with --memory-limit.
+
 Nothing here changes what a case computes. Two runs can still part ways: the solver factors a matrix or iterates by the
 memory free at that moment (direct.factor_budget), equal to its tolerance and not to the last digit. The robot turret
 gave the same nine parts to every digit printed with its tet check in the background and in turn, and then another
@@ -166,9 +172,10 @@ def _stop(tree: list[int]) -> None:
         time.sleep(0.05)
 
 
-def watch(pid: int, running, limit: float | None = None, case: str | None = None, out: str | None = None) -> dict:
+def watch(pid: int, running, limit: float | None = None, case: str | None = None, out: str | None = None,
+          reserve: float = RESERVE_BYTES) -> dict:
     """Follow `pid` until `running()` is false: {"peakGB", "allowedGB" (`allowed`, at the start)}, and "stopped" with
-    the reason when it had to be ended: its tree passed `limit` bytes, or the box had RESERVE_BYTES left.
+    the reason when it had to be ended: its tree passed `limit` bytes, or the box had `reserve` bytes left.
     With `case` and `out`, out/<case>.memory.json holds the peak so far as a row `record` reads: a run cut off by its
     own time limit (a hosted runner's 4 h) still says what the case needs at least."""
     room, start = allowed(limit), free_bytes()
@@ -191,7 +198,7 @@ def watch(pid: int, running, limit: float | None = None, case: str | None = None
         why = None
         if limit is not None and held > limit:
             why = f"it held {held / 1e9:.1f} GB, over the {limit / 1e9:.1f} GB allowed"
-        elif left is not None and left < RESERVE_BYTES:
+        elif left is not None and left < reserve:
             why = f"it held {held / 1e9:.1f} GB and the box had {left / 1e9:.1f} GB left"
             others = (start or left) - left - held
             if others > RESERVE_BYTES:
@@ -210,6 +217,7 @@ def watch(pid: int, running, limit: float | None = None, case: str | None = None
 
 
 def _child(fn, args, conn):
+    os.environ["LOADPATH_GUARD"] = "0"  # this process is the watcher: a `loadpath run` inside needs none of its own
     conn.send(fn(*args))
     conn.close()
 
@@ -255,6 +263,117 @@ def failure(mem: dict) -> str:
     code = mem.get("died")
     how = "killed, most likely by the kernel for memory" if code == -signal.SIGKILL else f"exit code {code}"
     return f"worker process died ({how}); peak {mem['peakGB']:.1f} GB"
+
+
+# --- a plain `loadpath run` ------------------------------------------------------------------------------------------
+
+# What one elastic solve on the design grid holds, per cell: the shelf bracket in its first optimizer iteration held
+# 4.82 GB on 562k cells and 1.84 GB on 56k (2026-12-31, one search, minMember off). The least of them and rounded
+# down, so it refuses only what cannot start; everything after the first solve takes more.
+GRID_CELL_BYTES = 8e3
+
+
+def grid_refusal(cells: int, pitch: float, limit: float | None = None) -> str | None:
+    """Why a run on `cells` design cells of `pitch` mm cannot even make its first solve in the memory there is."""
+    room, need = allowed(limit), GRID_CELL_BYTES * cells
+    if room is None or need <= room:
+        return None
+    # cells go with 1 / pitch^3
+    least = pitch * (need / max(room, 1.0)) ** (1.0 / 3.0)
+    return (f"refused before the start: the design grid has {cells} cells at pitch {pitch:.3g} mm, its first solve alone "
+            f"needs at least {need / 1e9:.1f} GB and {room / 1e9:.1f} GB can be used here. A coarser grid "
+            f"(resolution.pitch well over {least:.2g}, or a lower resolution.maxElements) is a coarser answer, so that "
+            "is yours to choose; a machine with more memory keeps this one. --ignore-memory runs it anyway, watched")
+
+
+def _last_words(out: str, why: str, peak: float, pid: int) -> None:
+    """Write the end a stopped run could not write itself: status.json, and the reason as `run`'s own output."""
+    path = os.path.join(out, "status.json")
+    try:
+        with open(path) as fh:
+            st = json.load(fh)
+    except (OSError, ValueError):
+        st = {}
+    st.update(state="failed", pid=pid, error=why, peakGB=peak)
+    if os.path.isdir(out):
+        with open(path + ".tmp", "w") as fh:
+            json.dump(st, fh)
+        os.replace(path + ".tmp", path)
+    print(json.dumps({"ok": False, "error": why}), flush=True)
+
+
+def guard(argv: list) -> int | None:
+    """`loadpath run ...` in a child process this one watches: its exit code, or None when there is nothing to watch
+    by (the caller then runs it itself). A run stopped for memory, or killed by the kernel, goes on once from its
+    checkpoint with one thing at a time; stopped again, it ends as failed with the reason in OUT/status.json."""
+    import argparse
+
+    if os.environ.get("LOADPATH_GUARD") == "0":
+        return None
+    ap = argparse.ArgumentParser(add_help=False)
+    ap.add_argument("--out", default="loadpath-out")
+    ap.add_argument("--resume")
+    ap.add_argument("--memory-limit", type=float)
+    ap.add_argument("--no-checkpoint", action="store_true")
+    ap.add_argument("-h", "--help", action="store_true")
+    a = ap.parse_known_args(argv)[0]
+    limit = a.memory_limit * 1e9 if a.memory_limit else None
+    if a.help or (limit is None and free_bytes() is None):
+        return None
+    out = os.path.abspath(a.resume or a.out)
+    t0, me = time.time(), os.getpid()
+    env = dict(os.environ, LOADPATH_GUARD="0", LOADPATH_RUN_PID=str(me), LOADPATH_RUN_STARTED=str(t0))
+    child, ended = None, False
+
+    def pass_on(signum, _frame):
+        nonlocal ended
+        ended = True
+        if child is not None:
+            child.send_signal(signum)
+
+    for sig in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(sig, pass_on)
+    # (Ctrl-C reaches the child from the terminal itself: here it must only not end the watching)
+    signal.signal(signal.SIGINT, (lambda *_: None) if os.isatty(0) else pass_on)
+
+    # (stopped a little earlier than a watcher outside would, evals.changes.run: that one cannot go on from here)
+    def once(args, extra):
+        nonlocal child
+        child = subprocess.Popen([sys.executable, "-m", "loadpath", *args], env={**env, **extra},
+                                 preexec_fn=_end_with_parent if sys.platform.startswith("linux") else None)
+        mem = watch(child.pid, lambda: child.poll() is None, limit, reserve=1.4 * RESERVE_BYTES)
+        code = child.wait()
+        if "stopped" not in mem and code == -signal.SIGKILL:
+            mem["stopped"] = f"it was killed, most likely by the kernel for memory, after holding {mem['peakGB']:.1f} GB"
+        return code, mem
+
+    code, mem = once(argv, {})
+    peak = mem["peakGB"]
+    if "stopped" in mem and not ended and any(os.environ.get(k) != v for k, v in _ALONE.items()):
+        saved = os.path.join(out, "checkpoint", "run.json")
+        # (one written since the start: an older run's in the same folder is another study's)
+        go_on = a.resume or (not a.no_checkpoint and os.path.exists(saved) and os.path.getmtime(saved) >= t0 - 1.0)
+        print(json.dumps({"stage": "oneAtATime", "message": f"stopped for memory: {mem['stopped']}. "
+                          + ("Going on from the last checkpoint" if go_on else "Starting again")
+                          + " with one thing at a time"}), file=sys.stderr, flush=True)
+        code, mem = once(argv if a.resume or not go_on else ["run", "--resume", out], _ALONE)
+        peak = max(peak, mem["peakGB"])
+    if "stopped" in mem and not ended:
+        kept = "" if not os.path.isdir(os.path.join(out, "checkpoint", "calls")) else (f" What it finished is kept: `loadpath run --resume {out}` goes on from there "
+                                           "with more memory free or on a larger machine.")
+        found = "" if not os.path.isdir(os.path.join(out, "partial")) else (
+            f" Parts found so far are in {os.path.join(out, 'partial')} (`loadpath status {out}` names the best).")
+        _last_words(out, f"stopped for memory, with one thing at a time: {mem['stopped']}.{kept}{found} A larger "
+                         "resolution.pitch needs less and is a coarser answer", peak, me)
+        return 1
+    return 128 - code if code < 0 else code
+
+
+def _end_with_parent():
+    """In the child, before it starts: gone when its watcher is killed outright, which passes nothing on."""
+    import ctypes
+
+    ctypes.CDLL(None).prctl(1, signal.SIGKILL)      # PR_SET_PDEATHSIG
 
 
 # --- estimating and refusing ---------------------------------------------------------------------------------------

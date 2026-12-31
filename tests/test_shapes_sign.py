@@ -1,5 +1,7 @@
 """MeshShape._side: the pseudo-normal sign agrees with the exact winding number (speed push). Not with trimesh's
 `contains`: Embree casts in single precision and misjudged points up to 3e-6 mm from the surface, in 1 run in 50."""
+import sys
+
 import numpy as np
 import pytest
 import trimesh
@@ -199,3 +201,29 @@ def test_exact_distance_knows_the_inside_of_a_wall_thinner_than_the_grid():
     assert (s.exact_sdf(mid, grid_sign=far, cell=1.0) < -0.3).all()
     assert (s.exact_sdf(outer.vertices * 1.005) > 0.3).all() and (s.exact_sdf(outer.vertices * 0.985) > 0.3).all()
     assert s._trees(igl)[2] is s._trees(igl)[2]
+
+
+def test_a_band_of_exact_distances_needs_no_libigl(monkeypatch):
+    """Without libigl the band was left out, and a hole's wall read 0.035 mm off with nothing said."""
+    import trimesh
+
+    from loadpath import trilerp
+    from loadpath.shapes import MeshShape
+    if trilerp.nb is None:
+        pytest.skip("numba not installed")
+    box = trimesh.creation.box((20, 14, 8))
+    hole = trimesh.creation.cylinder(3.2, 10, sections=96).apply_translation([2, 1, 0])
+    s = MeshShape(trimesh.boolean.difference([box, hole], engine="manifold"))
+    dist, origin, pitch = s._ready_grid()
+    band = np.abs(dist) <= 1.0
+    pts = origin + (np.argwhere(band) + 0.5) * pitch
+    monkeypatch.setitem(sys.modules, "igl", None)
+    got = s._band_by_faces(band, pts, dist[band], origin, pitch, 1.0)
+    pick = np.linspace(0, len(pts) - 1, 1500).astype(int)
+    q = pts[pick]
+    r = 3.2 - np.hypot(q[:, 0] - 2, q[:, 1] - 1)                          # in the hole: positive
+    b = np.abs(q) - [10, 7, 4]
+    out = np.linalg.norm(np.maximum(b, 0), axis=1) + np.minimum(b.max(1), 0)
+    true = np.where(b.max(1) < 0, np.maximum(out, r), out)
+    clear = (b.max(1) < 0) | (r < -0.2)        # over the hole's mouth neither formula is the distance
+    assert clear.sum() > 1000 and np.abs(got[pick] - true)[clear].max() < 0.005

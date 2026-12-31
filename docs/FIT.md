@@ -58,20 +58,23 @@ New optional fields of the product file, so that a fit can be asked about. All a
  "moves": [{"part": "arm", "about": "+z", "at": [0, 0, 0], "range": [-90, 90]}]}
 ```
 
+For mechanisms (`python -m loadpath.mechfit PRODUCT.json`): `kind` (`bearing`, `screw`), `tolerance`, `ground` and `endPlay` on a part, `play` in place of `class`, `with` for
+the parts a joint carries, `ask` for the questions the file can answer, and `process: {"type": "fdm", "holeBias": -0.13, "holeTolerance": 0.03}` for a printer whose test hole was measured.
+
 ## What each check cannot see
 
 | check | blind to |
 |---|---|
-| `assembly` | an overlap thinner than its 0.2 mm grid (a ledge 0.15 mm over each edge of a board reads as open); tolerances (sizes are as drawn); turning while sliding; tilts past 45 degrees or about more than 25 pivots; soft parts and cables; whether hands can hold the part on that path |
-| `assembly`, stays shut | whether the snap it is told of exists |
+| `assembly` | a way in it does not find: three slides and a pull, tilts to 45 degrees about 25 pivots, or turning while sliding on a 0.4 mm grid (it then says `unmeasured`, and names the nearest way and what stops it); a corner that overlaps by the same small amount along both axes; what stands closer than 0.2 mm together along the way; soft parts and cables; whether hands can hold the part on that path |
 | `assembly`, screws ([fastened.py](../loadpath/fastened.py)) | whether they are enough, or all along one edge; slots and holes under 200 degrees round; a countersunk head as such; a loose nut; screws other than M1 to M10 unless `diameter` says so. Where no size is given it asks whether *some* metric screw works |
 | `clearance` | one made part inside another: it reads components only |
 | `holding` | friction and glue; a hold that only exists while the cover is on is not told apart from one that is there during assembly |
 | `openings` | tolerances past a root sum square of two; an opening the brief never mentions; the board's tilt in its seat |
-| `seams` | how much a lip overlaps the wall it should enter, and whether it still enters once printed |
-| `wiring` | connectors inside the product, their plugs, the bend of a stiff lead, a cable pinched as the halves close |
+| `seams`, closing ([closing.py](../loadpath/closing.py)) | friction and the push it takes to close; parts turned as they close; a snap that catches over 5 mm wide or 5 mm away; creep of a hook left bent; whether a soft part squeezes in. A soft part drawn into another, and a hook it cannot tell, are `unmeasured` |
+| `wiring` | two leads in each other's way, where a lead's spare length goes, the hand behind the fingers, plugs that go on at a slant; a lead within two grid cells of its passage (0.4 to 0.8 mm) is undecided |
 | `interiorfits` | the play of the lip between halves, a screw's clearance hole, tilt |
-| all | mechanical fits (shaft in bearing, pin in bore, bolt against its thread), parts that move, fingers, creep, warping |
+| `mechfit` (shafts, bearings, screws and joints with no enclosure round them) | threads as threads (a screw is a cylinder); ways in that turn or tilt; two joints moving at once; whether anything stops a turn; a catch narrower than its 0.1 mm grid; a printed press, until a test hole says what the printer does |
+| all | fingers, creep, warping |
 
 ## How reliable the checks are
 
@@ -88,28 +91,50 @@ Some faults are kept back from whoever mends the checks, so that a check is not 
 
 ## What is true today
 
-`python -m loadpath.evals.fits` puts 28 faults into two good assemblies, one at a time: a board in a screwed box (PA12 by SLS) and a cell in a
-snapped one (PETG by FDM), every gap drawn. 2026-12-31, with the fastenings of [#241](https://github.com/connorwhite-online/loadpath/issues/241) in
-(before any piece of [#239](https://github.com/connorwhite-online/loadpath/issues/239): 13 of 25 caught, 12 undecided):
+`python -m loadpath.evals.fits` puts 35 faults into three good assemblies, one at a time: a board in a screwed box (PA12 by SLS) and a cell in a
+snapped one (PETG by FDM), and a board wired to a cell, every gap drawn. 2026-12-31, with the fastenings of [#241](https://github.com/connorwhite-online/loadpath/issues/241),
+the closing of [#242](https://github.com/connorwhite-online/loadpath/issues/242) and the plugs and leads of [#244](https://github.com/connorwhite-online/loadpath/issues/244) in (before any piece of [#239](https://github.com/connorwhite-online/loadpath/issues/239): 13 of 25 caught, 12 undecided):
 
 | question | faults | caught | marginal | undecided | missed |
 |---|---|---|---|---|---|
-| `in` | 4 | 2 | 0 | 2 | 0 |
+| `in` | 4 | 1 | 0 | 3 | 0 |
 | `seats` | 5 | 5 | 0 | 0 | 0 |
 | `held` | 2 | 2 | 0 | 0 | 0 |
 | `linesUp` | 4 | 4 | 0 | 0 | 0 |
-| `room` | 2 | 1 | 0 | 1 | 0 |
-| `closes` | 11 | 5 | 3 | 3 | 0 |
-| all | 28 | 19 | 3 | 6 | 0 |
+| `room` | 8 | 8 | 0 | 0 | 0 |
+| `closes` | 12 | 12 | 0 | 0 | 0 |
+| all | 35 | 32 | 0 | 3 | 0 |
 
-None is missed only because the `fit` block now says `undecided` where a question was read as drawn or as declared. The score itself (`ok`) does
-not use the block yet and passes a lid whose lip stands 0.3 mm in the wall, and a snap with no bead; screws with no holes now fail it. Its first count was 11 of 17 caught, 6 passed.
-A ledge all round has to be about 0.5 mm smaller than the board to be seen; one 0.3 mm smaller is not. Mechanical fits and moving parts cannot be asked about yet.
+None is missed only because the `fit` block now says `undecided` where a question was read as drawn or as declared. Its first count was 11 of 17 caught, 6 passed.
 
-False alarms: none on the two good assemblies. On makers' products one answer each fails on the multisensor (of 13) and TinyWATCH (of 25) and none on
+**Ways in** are read at the worst sizes since [#240](https://github.com/connorwhite-online/loadpath/issues/240). A way 0.1 to 1 mm narrower than they take never passes
+(tests/test_waysin.py): it warns, fails, or, where the part overlaps as drawn, is undecided and says by how much and where. The three faults undecided above are of that last kind:
+no way was found, and none was shown to be impossible. No maker's product fails. TinyWATCH's board (0.26 mm into its case at the USB socket on a straight pull) and the Ubo Pod's Pi are
+undecided, and TinyWATCH's back warns. The reading takes about a second on Omi, the multisensor and the NearDAP, 45 s on TinyWATCH and about 7 minutes on the Ubo Pod.
+
+**Shafts, bearings and joints** ([mechfit.py](../loadpath/mechfit.py), `python -m loadpath.evals.fits --mechanisms`, 2026-12-31; `loadpath interior` reads a product with `fits` or `moves` this way): seven faults in two published
+mechanisms, all caught, no false alarm on the sound versions. Open BVM's planetary gearbox (24 parts): a shaft 0.05 mm over its bearing's bore, a loose
+bearing with nothing under it, a screw 4 mm too long (2 mm still clears there), a bearing left till its carrier is on, a hex bar nothing stops. SO-ARM101 (22 bodies): a post and a
+peg met only part of the way round. More faults are in tests/test_mechfit.py on a mechanism made for it, among them a shoulder that slips through its bearing, a screw that never reaches its thread and an arm that touches in the last 19 degrees of its turn.
+
+As their makers publish them, both fail, and each reading was checked by the volume the two solids share. The gearbox's file has the hex bar 485 mm3 into the second gear
+module, whose middle is a copy of the first one's D-shaped bore, and the round motor shaft 4 mm3 into the first: the sound version mends both and opens the motor's pilot by 0.4 mm. It is
+still `undecided`: its clamping screws are not in the file, and M8 in 12.6 mm of plastic is under the 15.7 mm that holds the screw's full strength. SO-ARM101, turned through its URDF's limits one joint
+at a time from the drawn pose, meets a neighbour near the end of five joints (the last 1 to 5 degrees of shoulder and lift, 7 of the elbow, 10 of the gripper, a 0.3 mm graze
+at -115 degrees of wrist roll) and comes within 0.2 mm on the sixth; in the drawn pose its servos stand up to 0.2 mm into their pockets. The limits in the file are wider than the parts.
+
+False alarms: none on the good assemblies. On makers' products one answer each fails on the multisensor (of 13) and TinyWATCH (of 25) and none on
 Omi (of 33): a USB-C socket set 1.3 and 1.9 mm behind its wall in an opening smaller than the largest plug USB-IF allows. Both stand: a thin plug works, the
 largest does not. Undecided there: 6, 8 and 14 answers.
 
 Screws on makers' products, found from the holes alone: TinyWATCH's 2, Omi's 3, the multisensor speaker's 4 and Ubo's cover's 4. All are marginal,
 none fails: their holes are drawn close to the screw, and printing closes them. One screw answer fails and stands: the Pi 3 case's file puts the Pi 0.45 mm to
 the side of its four posts, to centre it in the socket holes, and an M2.5 has 0.13 mm to give in the Pi's holes. Both cannot be true of one built case.
+
+`room` asked of leads those makers fit (sizes assumed): the multisensor's air-sensor plug and its lead and TinyWATCH's cell lead pass; Omi's cell and
+motor leads and TinyWATCH's display flat are undecided, too close for the 0.2 mm grid. None fails. A U.FL, flat-cable or Qwiic socket has not been tried on a maker's product.
+
+Closing on products people build. The snaps of the multisensor, Near-DAP, Omi and loadpath's own two split shells are all found, 2 to 5 catches 0.36 to
+0.83 mm deep, and none fails. Two parts fail along one way across and stand, at the +-0.3 mm we have to assume for desktop FDM: the Pi 3 case's
+plate has 0.48 mm of room in its hood, and 17% of pairs jam (3% on a printer that holds +-0.15); TinyWATCH's back has 0.20 mm between the case's walls,
+about what a printed gap closes by, so half need easing on either printer. Ubo's light ring has no catch at all; its maker does not say how it is held, so it is no longer declared a snap.

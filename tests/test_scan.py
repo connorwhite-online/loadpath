@@ -14,6 +14,7 @@ import traceback
 from pathlib import Path
 
 import numpy as np
+import trimesh
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -185,6 +186,15 @@ def test_draft_round_the_object_checks():
     # the clearance is the scan's and the process's, not a fixed margin: Artec + SLS about 0.3-0.6 mm
     c = r["clearance"]["clearance"]["median"]
     assert 0.25 < c < 0.7, r["clearance"]
+    # the light hands its load over where the part meets it: room on the face, no plate, and nothing
+    # of the swollen mesh standing on it (a crater round the insert's hole, 2026-12-31)
+    assert not any("pad" in p["id"] for p in st["preserve"]), st["preserve"]
+    ld = st["loadCases"][0]["loads"][0]
+    assert np.dot(ld["mate"], top["normal"]) < -0.99, ld
+    v = trimesh.load(os.path.join(out, ko["object"]["shape"]["path"])).vertices - ld["shape"]["center"]
+    (e1, e2), half = np.array(ld["shape"]["axes"]), np.array(ld["shape"]["size"]) / 2 - 0.5
+    on = (abs(v @ e1) < half[0]) & (abs(v @ e2) < half[1])
+    assert on.any() and (v[on] @ top["normal"]).max() < 0.1
     chk = check_study(st, out)
     assert chk["ok"], chk
 

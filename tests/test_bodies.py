@@ -50,6 +50,12 @@ def test_a_lump_in_an_opening_is_read_as_standing_in_it_and_a_seam_is_not_read()
     assert bodies.outline(split, slot, wall, "+y", 2.0)["worst"] < 0.03
 
 
+def test_only_the_skin_is_read_where_the_exterior_has_a_pocket_drawn_deeper_than_it():
+    block, slot = _box(40, 20, 20), _slot(9, 3.2, 14.0).apply_translation([0, -10, 0])       # 7 mm into a solid exterior
+    shell = _cut(block, _box(36, 16, 16), slot)                                              # delivered 2 mm thick
+    assert bodies.outline(shell, slot, _cut(block, slot), "+y", 2.0)["worst"] < 0.03
+
+
 def test_corners_say_how_square_a_port_is():
     assert bodies.corners(_slot(9, 3.2), "+y") < 0.02
     assert bodies.corners(_box(12, 5, 5), "+y") == pytest.approx(2.5 * (np.sqrt(2) - 1), abs=0.02)

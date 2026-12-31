@@ -270,6 +270,12 @@ def test_draft_applied_on_delivery():
     # draft only adds: 4 deg (3 asked + the build margin) on 2-3 mm members up to 12 mm off
     # the parting plane is a lot of them
     assert v0 < v1 < 1.35 * v0, out
+    # and the smooth surface is what is leaned, not the grid's steps
+    from loadpath import unevenness
+    from loadpath.reconstruct import ReconstructOptions
+    stepped, _ = reconstruct(s, d, res.xphys, ReconstructOptions(fair=False))
+    member = s.min_member or 2.0 * d.pitch
+    assert info["surface"]["unevenness"] < 0.8 * unevenness.read(s, stepped, member)["unevenness"]
 
 
 def test_machining_report_reach_and_time():

@@ -93,6 +93,14 @@ def test_the_bodys_corners_give_way_to_a_board_within_the_pictures_error():
     assert not oneshot._give_corner(fit, ext, said(2.0, [29.6, 24.4, 27.4])) and np.isclose(far() - was, 0.07, atol=0.01)
 
 
+def test_a_groove_gets_shallower_for_the_part_behind_it():
+    ext = {"seam": {"axis": "z", "groove": {"from": 5.2, "to": 6.5, "depth": 1.3}}}
+    said = lambda d, z: f'{{"message": "NOT PLACED m: m does not fit: where it comes closest, m is {d} mm short of its 0.1 mm clearance to the skin at [7.9, 8.0, {z}]"}}'
+    assert not oneshot._give_groove(ext, said(0.5, 9.0), 0.8, 0.25)                  # away from the groove
+    assert not oneshot._give_groove(ext, said(1.1, 6.9), 0.8, 0.25)                  # what is left would be no groove
+    assert oneshot._give_groove(ext, said(0.5, 6.9), 0.8, 0.25) and ext["seam"]["groove"]["depth"] == 0.78
+
+
 def test_halves_nothing_holds_get_screws_where_the_picture_cannot_see(tmp_path):
     """The run is stopped once its layout is written without a joint, and left alone when it has one or the brief decided."""
     import json
@@ -101,13 +109,24 @@ def test_halves_nothing_holds_get_screws_where_the_picture_cannot_see(tmp_path):
     import time
     layout = tmp_path / "enclosure.json"
 
-    def run(split, count):
+    def run(split, count, blocked=None, gives=True):
         t0 = time.time() - 1
-        layout.write_text(json.dumps({"split": {"screws": [], "snaps": {"count": count}}}))
+        layout.write_text(json.dumps({"placement": {"blocked": blocked or {}}, "split": {"screws": [], "snaps": {"count": count}}}))
         proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(3)"], start_new_session=True)
-        return oneshot._wait(proc, str(layout), {"split": split}, t0), proc.returncode
+        return oneshot._wait(proc, str(layout), {"split": split}, t0, gives), proc.returncode
 
     got, code = run({"normal": "auto"}, 0)
     assert got["from"] == "-z" and code != 0
     assert run({"normal": "auto"}, 6) == (None, 0)
     assert run({"normal": "auto", "screws": False}, 0) == (None, 0)
+    assert run({"normal": "auto"}, 0, {"board": {}})[0] == "blocked"                 # the outside may give first
+    assert run({"normal": "auto"}, 6, {"board": {}}, gives=False) == (None, 0)
+
+
+def test_a_filament_half_is_judged_by_the_support_a_tool_can_reach():
+    import trimesh
+    box = lambda size, z=0.0: trimesh.creation.box(size, trimesh.transformations.translation_matrix([0, 0, z]))
+    cup = trimesh.boolean.difference([box([30, 30, 12]), box([26, 26, 12], 2.0)], engine="manifold")
+    sealed = trimesh.boolean.difference([box([40, 40, 40]), box([34, 34, 34])], engine="manifold")
+    assert oneshot._layers(cup, "fdm", "petg")["ok"]
+    assert not oneshot._layers(sealed, "fdm", "petg")["ok"]

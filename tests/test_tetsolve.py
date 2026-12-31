@@ -151,6 +151,22 @@ def test_a_slender_part_takes_no_more_iterations(monkeypatch):
     assert max(its) <= 20
 
 
+def test_little_free_memory_takes_fewer_cases_at_once(monkeypatch):
+    """Seventeen cases at once took 4 GB on a puck half of 0.8 mm walls, and the machine stopped it."""
+    from loadpath import study, tetsolve
+
+    nodes, conn, edges, nv, fixed, loads = _cantilever()
+    loads = [loads[i % len(loads)] for i in range(5)]
+    us = cc._solve(nodes, conn, 2000.0, 0.35, fixed, None, loads, nv, edges)
+    wide, cg = [], tetsolve.cg
+    monkeypatch.setattr(tetsolve, "cg", lambda B, *a, **k: wide.append(B.shape[1]) or cg(B, *a, **k))
+    # room for two columns, half of what is free
+    monkeypatch.setattr(study, "_available_bytes", lambda: 2.5 * 2 * cc._VECTORS * 8 * int((~fixed).sum()))
+    got = cc._solve(nodes, conn, 2000.0, 0.35, fixed, None, loads, nv, edges)
+    assert wide == [2, 2, 1]
+    assert all(np.linalg.norm(a - b) <= 1e-6 * np.linalg.norm(b) for a, b in zip(got, us))
+
+
 def test_a_solve_repeats_to_the_bit():
     nodes, conn, edges, nv, fixed, loads = _cantilever()
     a = cc._solve(nodes, conn, 2000.0, 0.35, fixed, None, loads, nv, edges)
@@ -210,3 +226,15 @@ def test_a_crumb_hanging_by_a_corner_is_left_out():
     new = np.insert(np.arange(len(P), 2 * len(P) - 1), at, at)
     P2, T2 = _drop_crumbs(twin, np.vstack([T, new[T]]), 1.5)
     assert len(T2) == 2 * len(T)
+
+
+def test_a_loaded_piece_nothing_holds_is_named():
+    """A web on a 0.2 mm hood came off in the mesh, and the solve ran 20 minutes on its singular stiffness."""
+    a, ta = _block((3, 3, 3))
+    pts, tets = np.vstack([a, a + [10.0, 0, 0]]), np.vstack([ta, ta + len(a)])
+    held, f = np.flatnonzero(pts[:, 0] == 0.0), np.zeros_like(pts)
+    f[1] = 1.0
+    cc._all_held(pts, tets, held, [("pull", f, None)], 1.0)
+    f[-1] = 1.0
+    with pytest.raises(ValueError, match="nothing holds it under pull"):
+        cc._all_held(pts, tets, held, [("pull", f, None)], 1.0)

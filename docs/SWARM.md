@@ -98,6 +98,10 @@ Twenty agents cannot share a run of 32 jobs and 75 to 95 minutes per push: the n
 - A change that touches a module many others import (verify, fem, the study loop) reaches most groups; that is correct.
 - **Releases** need `tests / full` green on the commit: run `tests` with `full` ticked on main, then run `publish` with
   that commit's `sha`. The commit is pinned, so pushes to main during a release are fine and nobody pauses.
+- **Do not start a full run by hand while main has one running or waiting**, and do not open a pull request just to get
+  one: a full run is 35 jobs and the repo has 20 runner slots, so two at once make both slow (main's run took 86 minutes
+  on 2026-12-31 beside a hand run and a pull request's). Main's own run, which covers every push, and the nightly are
+  the full runs. Only a release starts one by hand; it queues behind other hand runs, one at a time.
 
 ## Long runs on GitHub: a shared limit of 4
 

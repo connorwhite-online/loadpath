@@ -94,7 +94,7 @@ def test_a_stop_that_crushes_passes_its_load_to_the_next():
     assert r["f"][1] < 0.1 and r["f"].sum() == pytest.approx(9.0, rel=0.01) and r["left"] < 0.01
 
 
-def _held(lost=None, ports=(), top=-3.4, floor=-7.4):
+def _held(lost=None, ports=(), top=-3.4, floor=-7.4, cuts=()):
     """A 50 x 34 x 18 mm box cut at mid height, 1.2 mm walls: a battery on
     the floor under a board, both into the base. `lost`: the height below
     which the seam takes the cover's features off. `ports`: its openings.
@@ -114,8 +114,8 @@ def _held(lost=None, ports=(), top=-3.4, floor=-7.4):
              mounts.Part("board", _box([-16, -11, 0], [16, 11, 1.6]), mass=0.01, legs=up, order=1, kind="board")]
     for p in parts:
         p.com = p.mesh.bounds.mean(axis=0)
-    sh = [mounts.Shell("base", np.array([0, 0, 1.0]), Wall(1.0).sdf, home={"battery", "board"}, ports=list(ports)),
-          mounts.Shell("cover", np.array([0, 0, -1.0]), Wall(-1.0).sdf, ports=list(ports),
+    sh = [mounts.Shell("base", np.array([0, 0, 1.0]), Wall(1.0).sdf, home={"battery", "board"}, ports=list(ports), cuts=list(cuts)),
+          mounts.Shell("cover", np.array([0, 0, -1.0]), Wall(-1.0).sdf, ports=list(ports), cuts=list(cuts),
                        keep=None if lost is None else lambda p: lost - np.asarray(p, float).reshape(-1, 3)[:, 2])]
     drop = {f: 300.0 for f in ("-x", "+x", "-y", "+y", "-z", "+z")}
     return parts, mounts.hold(ext, parts, sh, 1.2, "pa12", "sls", None, 1.0, 1.5, drop)
@@ -336,6 +336,16 @@ def test_ribs_stand_clear_of_the_ports_and_the_board_still_sits():
         assert all((m ^ manifold_from_trimesh(q)).volume() < 0.05 for q in slots), k
 
 
+def test_nothing_is_drawn_where_a_plugs_slot_is_cut():
+    """A dev board's posts stood in its USB slot, which a part fills and so is no port, and were cut off their roof."""
+    from loadpath.shapes import MeshShape, manifold_from_trimesh
+    slot = _box([-16, -18, -2], [-6, -9.2, 7])
+    free, (_parts, r) = _held()[1], _held(cuts=[MeshShape(slot)])
+    assert any((m ^ manifold_from_trimesh(slot)).volume() > 1.0 for m in free["meshes"].values())
+    assert all((m ^ manifold_from_trimesh(slot)).volume() < 0.05 for m in r["meshes"].values())
+    assert not r["parts"]["board"]["open"] and not r["parts"]["board"]["unbalanced"], r["warnings"]
+
+
 def test_a_stop_stands_beside_the_air_slots_not_on_the_bar_between_two():
     """2 mm bars between slots: a room sensor's plug pushed its board's stops through them."""
     from types import SimpleNamespace as N
@@ -443,6 +453,27 @@ def test_what_stands_free_takes_a_sideways_push():
     assert all(len(f["solid"].decompose()) == 1 for f in side)
 
 
+def test_a_post_close_to_the_wall_runs_into_it_with_no_slot_behind():
+    """Four ribs beside a Raspberry Pi had side arms 1.4 mm in front of the wall, and the fillets half filled the slot. The wall
+    is the plate across them; without it these stood free, thicker and at 1.07."""
+    _ext, r = _posted([mounts.Part("board", _box([-15.6, -15.6, 0], [15.6, 15.6, 1.6]), mass=0.01, kind="board")])
+    ribs = [f for f in r["features"] if f["kind"] == "rib"]
+    assert ribs and all(set(f["arms"]) == {"out"} and f["arms"]["out"] >= f["wall"]["gap"] and f["side"]["sf"] > 2 for f in ribs)
+    # met below its tip, the wall helps from there down: a push read above that sees the post alone
+    f, job = ribs[0], r["job"]
+    held, free = (mounts._side_use(job, job.views["base"], {**f, "wall": w}, {"out": f["arms"]["out"]}) for w in (f["wall"], None))
+    assert held < 0.5 * free
+
+
+def test_a_part_near_one_wall_has_its_play_at_the_other_side():
+    """0.1 mm off the far wall, as a Raspberry Pi in its maker's case: the stop across from it leaves what that side does not."""
+    free, near = (_posted([mounts.Part("board", _box([-14, -14 + d, 0], [14, 14 + d, 1.6]), mass=0.01, kind="board")])[1]
+                  for d in (0.0, 4.7))                                        # the wall is at 18.8
+    gap = lambda r, s: [f["gap"]["drawn"] for f in r["features"] if f["kind"] == "rib" and f["n"] @ [0, s] > 0.9]   # noqa: E731
+    each = gap(free, 1)[0]
+    assert gap(near, -1) == pytest.approx([2 * each - 0.1] * len(gap(near, -1)), abs=0.06) and gap(near, -1)
+
+
 def test_a_board_has_its_play_beside_its_solder_pins():
     """A ledge ran right up to a row of pins under the board: a Raspberry Pi had no play from side to side."""
     from loadpath.shapes import manifold_from_trimesh, trimesh_from_manifold
@@ -457,6 +488,28 @@ def test_a_board_has_its_play_beside_its_solder_pins():
     for d in ([1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0]):
         there = manifold_from_trimesh(mesh).translate([move * v for v in d])
         assert (solid ^ there).volume() < 0.01, d
+
+
+@pytest.mark.parametrize("broken, dropped", [(1, True), (9, False)])
+def test_a_peg_that_would_snap_off_is_left_out_where_the_others_hold(monkeypatch, broken, dropped):
+    """A Raspberry Pi's fifth peg broke at 0.06 of the knock, and four that take it held the board. With no other to do its
+    work a weak one stays, and the plan says so."""
+    board = mounts.Part("board", _box([-14, -14, -1], [14, 14, 0.6]), mass=0.004, kind="board")
+    brace, weak = mounts._brace, []
+
+    def snaps(job, view, part, f, *a, **k):
+        row = brace(job, view, part, f, *a, **k)
+        if row and f["kind"] == "press" and len(weak) < broken:
+            weak.append(f["at_s"] if "at_s" in f else 0)
+            return {**row, "sf": 0.06, "pass": False}
+        return row
+    monkeypatch.setattr(mounts, "_brace", snaps)
+    _ext, r = _posted([board])
+    m = r["parts"]["board"]
+    left = [f for f in r["features"] if f["kind"] == "press"]
+    assert len(weak) >= 1 and all(f["side"]["pass"] for f in left if f.get("side")) == dropped
+    assert left and not m["open"] and not m["unbalanced"] and any("break off" in w for w in r["warnings"]) != dropped
+    assert m["stops"]["+z"][0]["count"] == len(left)
 
 
 def test_a_cell_under_a_board_is_taped_down_with_no_peg_or_foam_on_it():
@@ -607,3 +660,60 @@ def test_the_steps_put_the_tape_down_before_the_cell_goes_in():
     _halves_order(r, {"components": [{"id": "cell"}]}, {"keepOut": [{"id": "cell", "shape": box}]}, ".")
     text = [s["text"] for s in r["assembly"]["steps"]]
     assert "tape" in text[0] and "80 mm²" in text[0] and any("cell" in t and "Hold" in t for t in text[1:])
+
+
+def test_a_part_nothing_can_stop_is_tried_in_the_other_half(tmp_path):
+    # a board in the half its bulk lies in, its components facing the lid: the lid has no bare spot to press, the other half's roof seats it
+    from loadpath.enclosure import _split_that_holds
+    calls = []
+
+    def split_as(holds_in):
+        def apply(study, split, parts, out_dir, base_dir, mounting):
+            where = split.get("componentsIn") or {"board": "base", "usb": "base", "cell": "base"}
+            calls.append((where, split.get("at")))
+            (tmp_path / "cad" / "lip.txt").write_text(where["board"])
+            return {"report": {"cut": {"kind": "plane", "normal": "+z", "at": 6.0, "ok": True}, "seam": {"ok": True},
+                               "assembly": {"componentsIn": where}, "warnings": [],
+                               "holding": {"parts": {"board": {"open": [] if where["board"] == holds_in else ["+z"]}, "cell": {"open": []}}}}}
+        return apply
+    (tmp_path / "cad").mkdir()
+    parts = [{"id": "board"}, {"id": "usb", "installedOn": "board"}, {"id": "cell"}]
+    r = _split_that_holds(split_as("cover"), {}, {}, parts, str(tmp_path), None)["report"]
+    assert r["assembly"]["componentsIn"] == {"board": "cover", "usb": "cover", "cell": "base"} and calls[-1][1] == 6.0
+    # where neither half holds it, the first stands, its files with it
+    r = _split_that_holds(split_as("neither"), {}, {}, parts, str(tmp_path), None)["report"]
+    assert r["assembly"]["componentsIn"]["board"] == "base" and "tried in the other half" in r["warnings"][-1]
+    assert (tmp_path / "cad" / "lip.txt").read_text() == "base" and not (tmp_path / "cad.first").exists()
+    # and a brief that says which half is held to
+    calls.clear()
+    _split_that_holds(split_as("cover"), {}, {"componentsIn": {"board": "base", "usb": "base", "cell": "base"}}, parts, str(tmp_path), None)
+    assert len(calls) == 1
+
+
+def test_a_board_whose_edges_are_taken_is_held_by_posts_on_its_bare_middle(monkeypatch):
+    """A development board: header strips along both long edges, its radio hanging over the far end. Each half reached it at one
+    end only, so it could tip between them."""
+    from loadpath.shapes import MeshShape, manifold_from_trimesh, trimesh_from_manifold
+    ext = MeshShape(_box([-25, -17, -9], [25, 17, 9]))
+
+    def wall(sg):
+        return lambda p: np.maximum.reduce([ext.sdf(p), -1.2 - ext.sdf(p), sg * np.asarray(p, float).reshape(-1, 3)[:, 2]])
+    solid = manifold_from_trimesh(_box([-20, -13, 0], [16, 13, 1.6]))
+    for q in (_box([-20, 10.5, 1.5], [16, 13, 6]), _box([-20, -13, 1.5], [16, -10.5, 6]), _box([-2, -9, 1.5], [21, 9, 2.4])):
+        solid = solid + manifold_from_trimesh(q)
+
+    def held():
+        b = mounts.Part("board", trimesh_from_manifold(solid), mass=0.01, legs=[(np.array([0.0, 0.0, 1.0]), None)], kind="board")
+        b.com = b.mesh.bounds.mean(axis=0)
+        sh = [mounts.Shell("base", np.array([0, 0, 1.0]), wall(1.0), home={"board"}), mounts.Shell("cover", np.array([0, 0, -1.0]), wall(-1.0))]
+        return b, mounts.hold(ext, [b], sh, 1.2, "pa12", "sls", None, 1.0, 1.5, {f: 300.0 for f in ("-x", "+x", "-y", "+y", "-z", "+z")})
+    b, r = held()
+    row = r["parts"]["board"]
+    assert not row["open"] and not row["unbalanced"] and row["minSafety"] >= 1.5 - 1e-6, (row, r["warnings"])
+    # each presses on the board itself, not on a strip or the radio, and touches neither
+    for f in (f for f in r["features"] if f["kind"] == "press" and f["shell"] == "cover"):
+        assert f["s"] == pytest.approx(-1.6, abs=0.06)
+    assert all((m ^ solid).volume() < 0.01 for m in r["meshes"].values())
+    monkeypatch.setattr(mounts, "_under", lambda *a: False)
+    was = held()[1]["parts"]["board"]
+    assert was["open"] or was["unbalanced"]

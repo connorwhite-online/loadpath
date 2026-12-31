@@ -139,3 +139,47 @@ def test_a_box_filled_by_others_is_not_the_cases_peak(tmp_path, monkeypatch):
     mem = mb.watch(os.getpid(), lambda: True)
     assert mem["othersGB"] > 7 and "others on it" in mem["stopped"]
     assert mb.record("full", [{"case": "small", "memory": mem}], str(tmp_path / "b.json")) == {"full": {}}
+
+
+def _guarded(monkeypatch, tmp_path, stops, *flags):
+    """guard() on stand-in children: each writes the checkpoint a run would; `stops` says which are stopped."""
+    out, seen, real = tmp_path / "out", [], subprocess.Popen
+
+    def popen(cmd, env=None, **kw):
+        seen.append((cmd[3:], {k: env.get(k) for k in mb._ALONE}, env["LOADPATH_RUN_STARTED"]))
+        (out / "checkpoint" / "calls").mkdir(parents=True, exist_ok=True)
+        (out / "checkpoint" / "run.json").write_text("{}")
+        return real([sys.executable, "-c", "pass"], env=env)
+
+    monkeypatch.setattr(mb.subprocess, "Popen", popen)
+    monkeypatch.setattr(mb, "watch", lambda pid, running, limit, **kw:
+                        {"peakGB": 3.0, **({"stopped": "it held 3.0 GB"} if stops.pop(0) else {})})
+    monkeypatch.setattr(mb.signal, "signal", lambda *a: None)
+    for k in (*mb._ALONE, "LOADPATH_GUARD"):
+        monkeypatch.delenv(k, raising=False)
+    return mb.guard(["run", "s.json", "--out", str(out), *flags]), seen, out
+
+
+def test_a_stopped_run_goes_on_from_its_checkpoint_one_thing_at_a_time(monkeypatch, tmp_path):
+    code, seen, out = _guarded(monkeypatch, tmp_path, [True, False])
+    assert code == 0 and len(seen) == 2
+    assert seen[0][0][:2] == ["run", "s.json"] and set(seen[0][1].values()) == {None}
+    assert seen[1][0] == ["run", "--resume", str(out)] and seen[1][1] == mb._ALONE
+    assert seen[0][2] == seen[1][2]                 # one clock: --time-limit does not start over
+
+
+def test_a_run_stopped_twice_ends_with_the_reason(monkeypatch, tmp_path, capsys):
+    code, seen, out = _guarded(monkeypatch, tmp_path, [True, True])
+    st = json.loads((out / "status.json").read_text())
+    assert code == 1 and st["state"] == "failed" and "it held 3.0 GB" in st["error"] and "--resume" in st["error"]
+    assert json.loads(capsys.readouterr().out)["error"] == st["error"]
+    # without checkpoints there is nothing to go on from: it starts again
+    _, seen, _ = _guarded(monkeypatch, tmp_path, [True, False], "--no-checkpoint")
+    assert seen[1][0][:2] == ["run", "s.json"]
+
+
+def test_only_a_grid_that_cannot_start_is_refused(monkeypatch):
+    monkeypatch.setattr(mb, "free_bytes", lambda: 14e9)
+    assert mb.grid_refusal(150_000, 1.0) is None    # study._run_bytes plans 8.9 GB for it; many such runs fit
+    assert "resolution.pitch" in mb.grid_refusal(3_000_000, 0.5)
+    assert mb.grid_refusal(150_000, 1.0, limit=1e9)

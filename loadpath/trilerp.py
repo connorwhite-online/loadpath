@@ -151,3 +151,84 @@ def sample(G, coords):
     out = np.empty(X.shape[0], np.float64)
     _sample(G, X, Y, Z, out)
     return out.astype(G.dtype, copy=False)
+
+
+if nb is not None:
+    @nb.njit(cache=True, nogil=True)
+    def _to_face(px, py, pz, A, B, C, out):
+        """The point of triangle ABC nearest to p, into out; its distance squared (Ericson, Real-Time Collision Detection, 5.1.5)."""
+        abx, aby, abz = B[0] - A[0], B[1] - A[1], B[2] - A[2]
+        acx, acy, acz = C[0] - A[0], C[1] - A[1], C[2] - A[2]
+        apx, apy, apz = px - A[0], py - A[1], pz - A[2]
+        d1, d2 = abx * apx + aby * apy + abz * apz, acx * apx + acy * apy + acz * apz
+        bpx, bpy, bpz = px - B[0], py - B[1], pz - B[2]
+        d3, d4 = abx * bpx + aby * bpy + abz * bpz, acx * bpx + acy * bpy + acz * bpz
+        cpx, cpy, cpz = px - C[0], py - C[1], pz - C[2]
+        d5, d6 = abx * cpx + aby * cpy + abz * cpz, acx * cpx + acy * cpy + acz * cpz
+        va, vb, vc = d3 * d6 - d5 * d4, d5 * d2 - d1 * d6, d1 * d4 - d3 * d2
+        if d1 <= 0 and d2 <= 0:
+            v, w = 0.0, 0.0
+        elif d3 >= 0 and d4 <= d3:
+            v, w = 1.0, 0.0
+        elif d6 >= 0 and d5 <= d6:
+            v, w = 0.0, 1.0
+        elif vc <= 0 and d1 >= 0 and d3 <= 0:
+            v, w = d1 / (d1 - d3), 0.0
+        elif vb <= 0 and d2 >= 0 and d6 <= 0:
+            v, w = 0.0, d2 / (d2 - d6)
+        elif va <= 0 and d4 - d3 >= 0 and d5 - d6 >= 0:
+            w = (d4 - d3) / ((d4 - d3) + (d5 - d6))
+            v = 1.0 - w
+        else:
+            t = va + vb + vc
+            if t == 0.0:                                    # a needle: its corners are its neighbours' too
+                v, w = 0.0, 0.0
+            else:
+                v, w = vb / t, vc / t
+        out[0], out[1], out[2] = A[0] + v * abx + w * acx, A[1] + v * aby + w * acy, A[2] + v * abz + w * acz
+        return (px - out[0]) ** 2 + (py - out[1]) ** 2 + (pz - out[2]) ** 2
+
+    @nb.njit(cache=True, nogil=True, parallel=True)
+    def _near_faces(V, F, origin, pitch, reach, want, d2, face, foot):
+        n0, n1, n2 = want.shape
+        jobs = min(n0, 64)
+        for job in nb.prange(jobs):
+            a, b = job * n0 // jobs, (job + 1) * n0 // jobs
+            lo, hi, q = np.empty(3), np.empty(3), np.empty(3)
+            for f in range(F.shape[0]):
+                A, B, C = V[F[f, 0]], V[F[f, 1]], V[F[f, 2]]
+                for k in range(3):
+                    lo[k], hi[k] = min(A[k], B[k], C[k]), max(A[k], B[k], C[k])
+                i0 = max(a, int(np.ceil((lo[0] - reach - origin[0]) / pitch - 0.5)))
+                i1 = min(b - 1, int(np.floor((hi[0] + reach - origin[0]) / pitch - 0.5)))
+                if i1 < i0:
+                    continue
+                j0 = max(0, int(np.ceil((lo[1] - reach - origin[1]) / pitch - 0.5)))
+                j1 = min(n1 - 1, int(np.floor((hi[1] + reach - origin[1]) / pitch - 0.5)))
+                k0 = max(0, int(np.ceil((lo[2] - reach - origin[2]) / pitch - 0.5)))
+                k1 = min(n2 - 1, int(np.floor((hi[2] + reach - origin[2]) / pitch - 0.5)))
+                for i in range(i0, i1 + 1):
+                    x = origin[0] + (i + 0.5) * pitch
+                    bx = max(lo[0] - x, x - hi[0], 0.0) ** 2
+                    for j in range(j0, j1 + 1):
+                        y = origin[1] + (j + 0.5) * pitch
+                        by = bx + max(lo[1] - y, y - hi[1], 0.0) ** 2
+                        for k in range(k0, k1 + 1):
+                            z = origin[2] + (k + 0.5) * pitch
+                            if not want[i, j, k] or by + max(lo[2] - z, z - hi[2], 0.0) ** 2 >= d2[i, j, k]:
+                                continue
+                            d = _to_face(x, y, z, A, B, C, q)
+                            if d < d2[i, j, k]:
+                                d2[i, j, k], face[i, j, k] = d, f
+                                foot[i, j, k, 0], foot[i, j, k, 1], foot[i, j, k, 2] = q[0], q[1], q[2]
+
+
+def near_faces(V, F, origin, pitch, want, reach):
+    """For the nodes `want` of a grid: distance to the nearest face of a mesh, that face and the point on it, exact up to `reach` mm
+    (infinite past it). libigl's answer where it is not installed: each face looks at the nodes round it."""
+    d2 = np.where(want, float(reach) ** 2 * (1 + 1e-12), 0.0)
+    face, foot = np.full(want.shape, -1, np.int64), np.empty((*want.shape, 3))
+    _near_faces(np.ascontiguousarray(V, float), np.ascontiguousarray(F, np.int64), np.asarray(origin, float), float(pitch), float(reach),
+                np.ascontiguousarray(want), d2, face, foot)
+    face, foot = face[want], foot[want]
+    return np.where(face >= 0, np.sqrt(d2[want]), np.inf), face, foot

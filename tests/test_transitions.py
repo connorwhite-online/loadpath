@@ -70,6 +70,14 @@ def test_bare_plate_is_judged_by_what_it_carries():
     assert heavy["barePlates"][0]["carries"] == pytest.approx(2 * np.sqrt(_study().material.strength / (6 * p)), abs=0.06)
 
 
+def test_a_shell_is_no_plate():
+    # an enclosure's skin is the body itself: a 24 mm2 strip of a Raspberry Pi case's was read as a pad 48 mm past it
+    study = _study(force=-2000.0)
+    study.preserve[0].id = "skin"
+    r = transitions(study, _part(_box([0, 0, 1], [10, 30, 20])))["regions"][0]
+    assert r["ok"] and not r["barePlates"], r
+
+
 def test_nothing_kept_passes():
     assert transitions(_study(preserve=False), _box([0, 0, 0], [30, 30, 20]))["ok"]
 

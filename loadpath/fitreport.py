@@ -43,7 +43,8 @@ def block(measures, printed, groups, components) -> dict:
     for m in measures:
         for r in m["rows"]:
             if r.get("fit"):
-                rows.setdefault((r["part"], r["fit"]), []).append(r)
+                for i in {r["part"], r.get("with", r["part"])}:             # two parts that close on each other: both have the answer
+                    rows.setdefault((i, r["fit"]), []).append(r)
     parts, needs = {}, []
     for i in [*printed, *components]:
         d = components.get(i) or {}

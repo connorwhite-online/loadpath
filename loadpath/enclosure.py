@@ -51,6 +51,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import time
 
 import numpy as np
@@ -647,23 +648,33 @@ def enclosure(brief: dict, base_dir: str | None, out_dir: str, on_progress=None)
         judge = both_judges(judge, aj)
     aware = pl_opts.get("assemblyAware", True) and not split
 
-    def lay_out(turning):
+    def lay_out(turning, seats="worst"):
         return place(exterior, comps, skin=t_skin, openings=op_place, fixed=fixed + parts_out, rules=pl_opts,
                      judge=judge,
                      pitch=pl_opts.get("pitch"), beam=int(pl_opts.get("beam", 3)),
                      margin=pl_opts.get("margin"), on_progress=on_progress,
-                     material=b.get("material", "pa12"), process=b.get("process"),
+                     material=b.get("material", "pa12"), process=b.get("process"), seats=seats,
                      access=(lambda *a: access(*a, turning=turning)) if aware else None)
 
     # straight ways in first: a layout every part slides into is the one
     # to have. Only when some part has no place it can slide into are
     # positions it must be turned to reach let in
     pr = lay_out(False)
+    seats = "worst"
+    if pr["best"] is None or pr["blocked"]:
+        # no room for seats that fit at the worst sizes: by root sum square before a part is left out
+        again = lay_out(False, "rss")
+        if again["best"] is not None and (pr["best"] is None or len(again["blocked"]) < len(pr["blocked"])):
+            pr, seats = again, "rss"
     retry = any(not failure.get("orientationConflict") for failure in pr["blocked"].values())
     if aware and (pr["best"] is None or retry) and any(tilt_of(c["id"]) for c in comps):
         if on_progress:
             on_progress({"stage": "placement", "message": "no layout by straight slides: letting parts turn"})
-        again = lay_out(True)
+        again = lay_out(True, seats)
+        if seats == "worst" and (again["best"] is None or again["blocked"]):
+            last = lay_out(True, "rss")
+            if last["best"] is not None and (again["best"] is None or len(last["blocked"]) < len(again["blocked"])):
+                again = last
         if again["best"] is not None and (pr["best"] is None or len(again["blocked"]) < len(pr["blocked"])):
             pr = again
     if pr["best"] is None:
@@ -1200,6 +1211,9 @@ def _mounting_items(todo, comps, byid, root, lay, paths, mounts, material=None, 
         cid = c["id"]
         if c.get("installedOn") or cid not in lay["meshes"]:
             continue
+        # what the layout left between what stands each side of it caps the play of its seat
+        ends = [[((lay["components"][cid].get("why") or {}).get(a) or {}).get(q) or {} for q in "-+"] for a in "xyz"]
+        room = [None if any(e.get("gap") is None for e in ee) else sum(float(e["gap"]) for e in ee) for ee in ends]
         mem = [cid] + [m for m in byid if m != cid and root(m) == cid and m in lay["meshes"]]
         w = np.array([float(byid[m].get("mass") or 0.0) for m in mem])
         cs = np.array([lay["components"][m]["centre"] for m in mem], float)
@@ -1210,7 +1224,7 @@ def _mounting_items(todo, comps, byid, root, lay, paths, mounts, material=None, 
               "tol": float(c.get("tolerance") or PART_TOL), "growth": c.get("growth"),
               "held": held.get("by") if isinstance(held, dict) else held,
               "legs": _legs_of((paths.get(cid) or {}).get("insertFrom")) or None,
-              "fit": seat_play(c, np.ptp(lay["meshes"][cid].vertices, axis=0), material, process),
+              "fit": seat_play(c, np.ptp(lay["meshes"][cid].vertices, axis=0), material, process, room=room),
               "external": bool(c.get("external")), "holds": cid in todo}
         (out if cid in todo else others).append(it)
     return out, others
@@ -2405,7 +2419,7 @@ def run_enclosure(brief_path: str, out_dir: str, base_dir: str | None = None, on
                 split = {**split, "assembly": brief["assembly"]}
             if "milling" in study:
                 split = {**split, "search": "flat"}
-            sr = apply_split(study, split, parts, out_dir=out_dir, base_dir=out_dir, mounting=r["mounting"])
+            sr = _split_that_holds(apply_split, study, split, parts, out_dir, r["mounting"])
             r["split"] = {}
             if r["mounting"]:
                 study = sr["whole"]                # with what holds the parts in it, as the halves have it
@@ -2444,6 +2458,51 @@ def run_enclosure(brief_path: str, out_dir: str, base_dir: str | None = None, on
     r["study"] = study
     r["studyPath"] = sp
     return r
+
+
+def _split_that_holds(apply_split, study: dict, split: dict, parts: list, out_dir: str, mounting: dict | None) -> dict:
+    """apply_split, and where nothing drawn stops a part in the half it was put in, once more with that part (and what is mounted on
+    it) carried in the other half of the same flat cut, kept if nothing is loose then and the halves still hold. The search picks a
+    part's half from where most of it lies, before any stop is drawn: a board whose own components faced the cover had no bare spot
+    for the cover to press, while the cover's roof could seat it and the base press its bare back."""
+    def run(sp):
+        # (it notes on each item what holds it: every run gets its own)
+        own = {**mounting, "items": [dict(it) for it in mounting["items"]]} if mounting and "items" in mounting else mounting
+        return apply_split(study, sp, parts, out_dir=out_dir, base_dir=out_dir, mounting=own)
+
+    def loose(rep):
+        return {b for b, v in ((rep.get("holding") or {}).get("parts") or {}).items() if v.get("open")}
+    first = run(split)
+    rep = first["report"]
+    cut, where = rep.get("cut") or {}, (rep.get("assembly") or {}).get("componentsIn") or {}
+    swap = loose(rep)
+    if not swap or cut.get("kind") != "plane" or cut.get("at") is None or (rep.get("seam") or {}).get("ok") is False:
+        return first
+    on = {p["id"]: p.get("installedOn") for p in parts}
+    while more := {b for b, a in on.items() if a in swap} - swap:
+        swap |= more
+    if swap & set(split.get("componentsIn") or {}) or not swap <= set(where):
+        return first                               # the brief says which half
+    other = {b: ("cover" if h == "base" else "base") if b in swap else h for b, h in where.items()}
+    cad, keep = os.path.join(out_dir, "cad"), os.path.join(out_dir, "cad.first")
+    shutil.rmtree(keep, ignore_errors=True)
+    shutil.copytree(cad, keep)
+    try:
+        second = run({**split, "normal": cut["normal"], "at": cut["at"], "componentsIn": other})
+    except ValueError as e:                        # no way in from that side
+        second, why = None, str(e)
+    if second is not None:
+        r2 = second["report"]
+        if (r2.get("cut") or {}).get("ok") is not False and (r2.get("seam") or {}).get("ok") is not False and not loose(r2):
+            shutil.rmtree(keep)
+            r2.setdefault("warnings", []).append(f"{', '.join(sorted(swap))}: carried in the other half than the cut search chose, "
+                                                 "where nothing could stop it")
+            return second
+        why = "it does not hold there either"
+    shutil.rmtree(cad)
+    os.replace(keep, cad)
+    rep.setdefault("warnings", []).append(f"{', '.join(sorted(swap))}: tried in the other half too: {why}")
+    return first
 
 
 def _holds(report: dict) -> dict:
@@ -2847,10 +2906,21 @@ def design_and_check(r: dict, out_dir: str, pitches=None, iterations=None, time_
     and cover, each designed and checked on its own. Writes
     <out>/design[-half]/ and <out>/checks.json; returns {parts: {half:
     checks}, retention, interior, summary, ok}: `ok` needs the interior
-    standard (docs/INTERIOR.md) as well as every part's own checks; `finished` needs a clean surface too (`surface`)."""
+    standard (docs/INTERIOR.md) as well as every part's own checks; `finished` needs a clean surface too (`surface`).
+    A plan with a component that found no place is not designed: an empty Raspberry Pi case took 18 minutes, and every
+    number on it passed."""
     from .__main__ import _jsonable
 
     halves = dict(r.get("split") or {}) or {"whole": r["studyPath"]}
+    if lost := (r["report"].get("placement") or {}).get("blocked"):
+        why = "not designed, a component has no place inside: " + "; ".join(
+            f"{k}: {v.get('reason', 'not placed')}" for k, v in lost.items())
+        out = {"ok": False, "finished": False, "summary": why, "parts": {h: {"ok": False, "error": why} for h in halves},
+               "retention": {"ok": False, "error": why}, "interior": {"ok": False, "error": why},
+               "surface": {"ok": None, "checks": {"surface": "not read: nothing designed"}, "findings": [], "notRead": [], "seconds": 0.0}}
+        with open(os.path.join(out_dir, "checks.json"), "w") as fh:
+            json.dump(_jsonable(out), fh, indent=1, default=float)
+        return out
     parts = {}
     for half, sp in halves.items():
         raw = json.load(open(sp))

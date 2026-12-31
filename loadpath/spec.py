@@ -135,6 +135,13 @@ class Load:
     # optimizer and verification design for the worst one (directions.py).
     direction: str | None = None
     cone: float | None = None
+    # Unit vector from the part into the stiff body this load comes through
+    # (a light hung under a mount, a motor on its flange), or None: the
+    # force is spread evenly over the region whatever is behind it. The
+    # body carries the force to wherever the part meets it, so the region
+    # is room for contact, not a face the part has to fill (mate.py).
+    mate: np.ndarray | None = None
+    mate_strength: float | None = None      # MPa: what holds the body on (glue, tape); None: as strong as the part
 
 
 @dataclass
@@ -1874,6 +1881,8 @@ def study_from_dict(d: dict, base_dir: str | None = None) -> Study:
     d = _expand_planar(d)
     from .fits import expand_fits
     d = expand_fits(d)
+    from .mate import expand_mates
+    d = expand_mates(d, base_dir)
     if d.get("shroud") not in (None, False):
         # a generated exterior (shroud.py): the envelope becomes the design
         # space and its skin is preserved, so the rest parses as skin-and-rib
@@ -2026,7 +2035,13 @@ def study_from_dict(d: dict, base_dir: str | None = None) -> Study:
             if spread and not np.any(f):
                 raise ValueError(f"{label}: direction 'any' or a cone needs a force (its size and, for a cone, "
                                  "its axis)")
-            loads.append(Load(region, shape, f, m, dist, direction=spread, cone=cone))
+            mate = None
+            if ld.get("mate") is not None:
+                from .mate import parse_mate
+
+                mate = parse_mate(ld, label, region in {r.id for r in keep_out}, dist, spread or cone)
+            loads.append(Load(region, shape, f, m, dist, direction=spread, cone=cone, mate=mate,
+                              mate_strength=ld.get("mateStrength") if mate is not None else None))
         if not loads and not c.get("_clamp"):
             # (fasteners.py's preload case is the screws' clamp alone when their seats carry it)
             raise ValueError(f"loadCases[{ci}] has no loads")
@@ -2322,6 +2337,11 @@ def study_from_dict(d: dict, base_dir: str | None = None) -> Study:
         st.multi_material = parse_multimaterial(d["multiMaterial"], st, base_dir)
         if "material" not in d:
             st.material = st.materials[0] = st.multi_material.materials[0]
+    for block in ("multiMaterial", "switch"):
+        # their optimizers hold each load where it was put: a contact that moves with the design is not in them
+        if d.get(block) is not None and any(ld.mate is not None for c in st.load_cases for ld in c.loads):
+            raise ValueError(f"loads[].mate does not work with {block}: its optimizer keeps every load where it is "
+                             "drawn. Leave mate out, and preserve the face the load acts on")
     # mesh paths in blocks read later (switch.output.bearsOn, switch.clearance)
     st.base_dir = base_dir
     # a load or support given a region and a shape acts on the region's

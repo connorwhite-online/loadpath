@@ -94,3 +94,66 @@ def test_a_chip_is_named_and_a_smooth_form_is_not():
     m.metadata["generatedSurface"] = read(study, m, 3.0)
     found, read_ = surfaceread._ragged(m)
     assert read_ and np.linalg.norm(np.array(found[0]["at"]) - [0, 0, 9]) < 2.5
+
+
+def test_a_thin_strut_is_not_pinched_at_its_ends():
+    from skimage.measure import marching_cubes
+
+    h = 0.25
+    g = np.stack(np.meshgrid(*[np.arange(-n, n + h / 2, h) for n in (9, 4, 4)], indexing="ij"), -1)
+    strut = np.hypot(g[..., 1], g[..., 2]) - 0.7                       # 1.4 cells thick
+    ends = np.min([np.linalg.norm(g - [x, 0, 0], axis=-1) - 3.0 for x in (-5.5, 5.5)], axis=0)
+    d = np.where(np.abs(g[..., 0]) < 5.5, np.minimum(strut, ends), ends)
+    v, f, _, _ = marching_cubes(d, 0.0, spacing=(h, h, h))
+    m = trimesh.Trimesh(v - [9, 4, 4], f[:, ::-1])
+    if m.volume < 0:
+        m.invert()
+    v = np.asarray(m.vertices).copy()
+    waist = np.abs(v[:, 0]) < 2.0
+    half = fairform.half_thickness(v, np.asarray(m.faces), 5.0)
+    # the mesh's own steps make a strut this thin read low, never high
+    assert half[waist] == pytest.approx(0.65, abs=0.12) and np.median(half[np.abs(v[:, 0]) > 5.5]) > 2.5
+    before = np.hypot(v[waist, 1], v[waist, 2]).min()
+    fairform.fair_iso(m, 1.0)
+    after = np.asarray(m.vertices)
+    assert np.hypot(after[waist, 1], after[waist, 2]).min() > 0.93 * before
+
+
+def test_the_wavy_edge_of_a_thin_plate_is_smoothed_along_it():
+    from skimage.measure import marching_cubes
+
+    h = 0.25
+    g = np.stack(np.meshgrid(np.arange(-9, 9.1, h), np.arange(-6, 6.1, h), np.arange(-2, 2.1, h), indexing="ij"), -1)
+    edge = g[..., 1] - 0.15 * np.sin(2 * np.pi * g[..., 0] / 3.0)              # three cells a wave, one cell thick
+    q = np.stack([np.maximum(edge, -4.0 - g[..., 1]), np.abs(g[..., 0]) - 8.0, np.abs(g[..., 2]) - 0.5], -1) + 0.4
+    d = np.linalg.norm(np.maximum(q, 0), axis=-1) + np.minimum(q.max(-1), 0) - 0.4
+    v, f, _, _ = marching_cubes(d, 0.0, spacing=(h, h, h))
+    m = trimesh.Trimesh(v - [9, 6, 2], f[:, ::-1])
+    if m.volume < 0:
+        m.invert()
+    v, volume = np.asarray(m.vertices).copy(), m.volume
+    rim = (np.abs(v[:, 0]) < 5) & (np.abs(v[:, 2]) < 0.1) & (v[:, 1] > -1)
+    fairform.fair_iso(m, 1.0)
+    after = np.asarray(m.vertices)
+    assert after[rim, 1].std() < 0.65 * v[rim, 1].std()      # 0.54; 0.83 smoothed by the plate's thickness alone
+    assert m.volume == pytest.approx(volume, rel=0.02)
+
+
+def test_edges_are_turned_to_run_along_a_ridge():
+    from skimage.measure import marching_cubes
+
+    g = np.stack(np.meshgrid(*[np.arange(-8.0, 9.0)] * 3, indexing="ij"), -1)
+    k = np.array([2.0, 1.0, 0.0]) / 5 ** 0.5
+    x = np.clip(g @ k, -4, 4)
+    v, f, _, _ = marching_cubes(np.linalg.norm(g - x[..., None] * k, axis=-1) - 2.0, 0.0)      # a rod two cells in radius
+    before = trimesh.Trimesh(v, f, process=False)
+    after = trimesh.Trimesh(v, fairform.lay_edges(v, f), process=False)
+    assert after.is_watertight and after.is_winding_consistent and np.array_equal(after.vertices, v)
+
+    def off(m):    # degrees the faces are off the rod's own surface
+        c = m.triangles_center - 8.0
+        r = c - np.clip(c @ k, -4, 4)[:, None] * k
+        a = np.degrees(np.arccos(np.clip(np.abs(np.einsum("ij,ij->i", m.face_normals, r)) / np.linalg.norm(r, axis=1), 0, 1)))
+        return np.average(a, weights=m.area_faces), np.percentile(a[m.area_faces > 0.05], 95)
+
+    assert off(after)[0] < 0.85 * off(before)[0] and off(after)[1] < off(before)[1], (off(before), off(after))

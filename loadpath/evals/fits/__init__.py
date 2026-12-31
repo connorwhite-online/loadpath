@@ -19,7 +19,7 @@ from typing import Callable
 import numpy as np
 
 RESULTS = ("caught", "marginal", "undecided", "missed")
-MORE: tuple = ()                                    # modules beside this one with their own GOOD and FAULTS
+MORE = ("plugs",)                                    # modules beside this one with their own GOOD and FAULTS
 
 BOARD = np.array([10.0, 11.0, 6.0])                 # low corner of the 30 x 20 x 1.6 board
 SEAT = 0.5                                          # play across each pair of stops
@@ -54,7 +54,8 @@ def mesh(man):
 
 def _product(name, parts, comps, **more) -> dict:
     return {"name": name, "parts": [{**p, "shape": mesh(p["shape"])} for p in parts],
-            "components": [{**c, "shape": mesh(c["shape"])} for c in comps], **more}
+            "components": [{**c, "shape": mesh(c["shape"])} for c in comps],
+            **{k: mesh(v) if k == "exterior" else v for k, v in more.items()}}
 
 
 def tray(play=SEAT, grown=(0, 0, 0), port=(0, 0, 0), opening=True, shell=None, lid=None, lip=0.4, holes=(0, 0), hole=2.9, length=8.0,
@@ -86,7 +87,7 @@ def tray(play=SEAT, grown=(0, 0, 0), port=(0, 0, 0), opening=True, shell=None, l
     t = _edit(t, lid)
     g = np.asarray(grown, float)
     dx, dy, dz = port
-    usb = box((8.4, 9, 3), (x - 8.4 + dx, y + 5.5 + dy, z + 1.6 + dz))
+    usb = box((8.0, 9, 3), (x - 8.0 + dx, y + 5.5 + dy, z + 1.6 + dz))
     return _product("tray", [
         {"id": "shell", "shape": s, "process": "sls", "material": "pa12"},
         {"id": "lid", "shape": t, "process": "sls", "material": "pa12", "held": {"by": "screw", "screws": [
@@ -103,18 +104,26 @@ def _edit(solid, change):
     return solid
 
 
-def cap(bead=0.6, up=0.0, skirt=0.2) -> dict:
-    """A cap of PETG by FDM over a box, held by a bead `bead` mm high all round that sits in a groove; a cell of 6 mm in a
-    pocket with a post above it. `up`: the bead moved up from its groove; `skirt`: the cap's room round the box."""
-    s = 1.0
+def cap(bead=0.6, up=0.0, skirt=0.3, round_=False) -> dict:
+    """A cap of PETG by FDM over a box, held by a bead `bead` mm high and 10 mm long in the middle of each long side, in a groove
+    round the box; a cell of 6 mm in a pocket with a post above it. `up`: the bead moved up from its groove; `skirt`: the cap's room
+    round the box; `round_`: the bead unbroken all round.
+
+    A side of the cap is a strip 42.6 mm long and 1.0 thick held at its corners: pushed out 0.6 in the middle it strains
+    12 y t / L^2 = 0.4%, where PETG is allowed 3.1 (snapfit.py). Unbroken, the bead would have to push the corners out too, which do not bend."""
+    s, z = 1.0, 4.2                                                                    # the groove's depth; the skirt's low end
     plug = box((40, 30, 20), (0, 0, 0)) - box((37.6, 27.6, 20), (1.2, 1.2, 1.2)) + box((13.4, 13.4, 9), (13.3, 8.3, 0)) - \
         rod(10.4, 10, (20, 15, 1.2))
-    plug += box((40, 30, 4), (0, 0, 9)) - box((36, 26, 4), (2, 2, 9))                 # a thicker band to groove
-    plug -= box((42, 32, 2), (-1, -1, 10)) - box((40 - 2 * s, 30 - 2 * s, 2), (s, s, 10))
-    top = box((44, 34, 13), (-2, -2, 9)) - box((40 + 2 * skirt, 30 + 2 * skirt, 11.2 + 1), (-skirt, -skirt, 8))
+    plug += box((40, 30, 4), (0, 0, z)) - box((36, 26, 4), (2, 2, z))
+    plug -= box((42, 32, 2), (-1, -1, z + 1)) - box((40 - 2 * s, 30 - 2 * s, 2), (s, s, z + 1))        # a thicker band to groove
+    o = skirt + 1.0
+    top = box((40 + 2 * o, 30 + 2 * o, 22 - z), (-o, -o, z)) - box((40 + 2 * skirt, 30 + 2 * skirt, 17), (-skirt, -skirt, 3.2))
     top += box((6, 6, 20.6 - 7.6), (17, 12, 7.6))
-    if bead:
-        top += box((41, 31, 1.2), (-.5, -.5, 10.4 + up)) - box((40 - 2 * bead, 30 - 2 * bead, 2), (bead, bead, 10 + up))
+    if bead and round_:
+        top += box((41, 31, 1.2), (-.5, -.5, z + 1.4 + up)) - box((40 - 2 * bead, 30 - 2 * bead, 2), (bead, bead, z + 1 + up))
+    elif bead:
+        for y0 in (-skirt - 0.1, 30 - bead):
+            top += box((10, bead + skirt + 0.1, 1.2), (15, y0, z + 1.4 + up))
     return _product("cap", [{"id": "box", "shape": plug, "process": "fdm", "material": "petg"},
                             {"id": "cap", "shape": top, "process": "fdm", "material": "petg", "held": "snap"}],
                     [{"id": "coin", "shape": rod(10, 6, (20, 15, 1.2)), "mass": 0.001}])
@@ -129,7 +138,8 @@ def ledge(short, rise=0.2):
 
 x, y, z = BOARD
 NO_POST = [(-1, box((40, 30, 17.9), (x - 2, y - 2, 0)))]
-GOOD = {"tray": tray, "cap": cap}
+PLUG = {"toward": "+x", "size": [9, 9.5, 3.8], "cable": 4}          # goes through the opening with 0.6 mm all round
+GOOD = {"tray": tray, "tray with its plug": lambda: tray(mates=PLUG), "cap": cap}
 FAULTS = {
     "a plate over the board": Fault("in", "board", None, lambda: tray(lid=NO_POST, shell=[
         (1, box((57, 39, 1.5), (1.5, 1.5, 12)) - box((10, 10, 3), (20, 16, 11)))]), issue=240),
@@ -145,12 +155,13 @@ FAULTS = {
     "no opening cut": Fault("linesUp", "port", None, lambda: tray(opening=False), clash=True),
     "a rib 1 mm before the port": Fault("room", "port", 1.0, lambda: tray(
         shell=[(1, box((1.5, 13, 9), (-3, y + 3.5, z)) + box((3, 13, 1.5), (-3, y + 3.5, z - 1.5)))],
-        mates={"toward": "+x", "size": [9, 11, 6], "cable": 4}), issue=244),
+        mates=PLUG), issue=244),
     **{f"lip {d:g} into the wall": Fault("closes", "lid", d, lambda d=d: tray(lip=-d), clash=True, issue=242) for d in (0.05, 0.3)},
     "lip with 0.1 of room": Fault("closes", "lid", 0.1, lambda: tray(lip=0.1), issue=242),
     "a snap with no bead": Fault("closes", "cap", None, lambda: cap(bead=0), issue=242),
     "a snap's bead 0.1 high": Fault("closes", "cap", 0.1, lambda: cap(bead=0.1), issue=242),
     "a snap's bead 1.2 above its groove": Fault("closes", "cap", 1.2, lambda: cap(up=1.2), clash=True, issue=242),
+    "a bead all round square corners": Fault("closes", "cap", None, lambda: cap(round_=True), issue=242),
     "screws with no hole in the lid": Fault("closes", "lid", None, lambda: tray(hole=0), issue=241),
     "screw holes 1 mm off their bosses": Fault("closes", "lid", 1.0, lambda: tray(holes=(1.0, 0)), issue=241),
     "screw holes 0.3 off their bosses": Fault("closes", "lid", 0.1, lambda: tray(holes=(0.3, 0)), issue=241),
@@ -163,6 +174,16 @@ for _m in MORE:
     _m = importlib.import_module(f"{__name__}.{_m}")
     GOOD.update(_m.GOOD)
     FAULTS.update(_m.FAULTS)
+
+
+MECHANISMS = ("openbvm", "so101")                   # published machines, in GOOD and FAULTS after `mechanisms()`: minutes, and a download
+
+
+def mechanisms() -> None:
+    for n in MECHANISMS:
+        m = importlib.import_module(f"{__name__}.{n}")
+        GOOD.update(m.GOOD)
+        FAULTS.update(m.FAULTS)
 
 
 def answer(report: dict, part: str, question: str) -> str:

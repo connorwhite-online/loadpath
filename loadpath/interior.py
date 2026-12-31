@@ -458,7 +458,8 @@ def product_from_enclosure(out_dir: str, parts: dict | None = None) -> dict:
     ops = [{"id": (given[i].get("id") if i < len(given) and isinstance(given[i], dict) else None) or f"opening-{i}",
             **{a: o[a] for a in ("shape", "inward") if a in o}} for i, o in enumerate(sk.get("openings") or [])]
     pushes = (brief.get("loads") or {}).get("press") or []
-    wires = [{**w, "from": _wire_end(w.get("from")), "to": _wire_end(w.get("to"))} for w in brief.get("wires") or []]
+    placed = _placed(out_dir) if brief.get("wires") else {}
+    wires = [{**w, **{k: _wire_end(w.get(k), said, placed) for k in ("from", "to")}} for w in brief.get("wires") or []]
     return {"name": study["name"], "exterior": study.get("designSpace"), "parts": found, "components": comps,
             "openings": ops, "assembly": brief.get("assembly"), "wires": wires,
             **({"wall": brief["skin"]} if isinstance(brief.get("skin"), (int, float)) and brief["skin"] else {}),
@@ -503,8 +504,27 @@ def _pads(plan: dict) -> dict:
             for d, v in (plan.get("stops") or {}).items() for q in v if str(q.get("by")).startswith("pad:")}
 
 
-def _wire_end(e):
-    return (e.get("component") or e.get("part") or e.get("body")) if isinstance(e, dict) else e
+def _placed(out_dir) -> dict:
+    """{component: (rotation, translation)} the placement gave it."""
+    p = os.path.join(out_dir, "enclosure.json")
+    got = ((json.load(open(p)).get("placement") or {}).get("components") or {}) if os.path.exists(p) else {}
+    m = {i: np.asarray(c["matrix"], float) for i, c in got.items() if c.get("matrix")}
+    return {i: (q[:3, :3], q[:3, 3]) for i, q in m.items()}
+
+
+def _wire_end(e, comps, placed):
+    """A brief's wire end ("board.J1", or a port in the product's frame) as {component?, at, direction}: where the lead leaves
+    in the placed product. Only the component when its port or its place is not known: the lead may then leave it anywhere."""
+    from .wires import _port_world
+    if isinstance(e, dict):
+        name = e.get("component") or e.get("part") or e.get("body")
+        return {**({"component": name} if name else {}), **{k: e[k] for k in ("at", "direction") if k in e}}
+    name = str(e).partition(".")[0]
+    try:
+        q = _port_world(e, comps, placed)
+    except ValueError:
+        q = None
+    return {"component": name, **({k: [float(x) for x in q[k]] for k in ("at", "direction")} if q else {})}
 
 
 def _kind(c: dict) -> tuple[str | None, str | None]:
@@ -619,23 +639,21 @@ class _Reading:
                                              material=mat.get("name") if isinstance(mat, dict) else mat)
         return self._made[b.id]
 
-    def accuracy(self) -> tuple[float, str]:
+    def accuracy_of(self, b) -> tuple[float, str]:
         from .dfm_reference import material_entry
-        worst = None
-        for b in self.parts:
-            pr, mat = b.d.get("process"), b.d.get("material")
-            pr = pr.get("type") if isinstance(pr, dict) else pr
-            mat = mat.get("name") if isinstance(mat, dict) else mat
-            if b.d.get("accuracy") is not None:
-                a, w = float(b.d["accuracy"]), f"{b.id}: +-{b.d['accuracy']} mm, given"
-            else:
-                e = material_entry(mat, pr)
-                if e is None:
-                    raise ValueError(f"part {b.id}: no published accuracy for {mat} by {pr}; give `accuracy` (+- mm)")
-                a, w = float(e["accuracy"]), f"{mat} by {pr}: +-{e['accuracy']} mm"
-            if worst is None or a > worst[0]:
-                worst = (a, w)
-        return worst
+        pr, mat = b.d.get("process"), b.d.get("material")
+        pr = pr.get("type") if isinstance(pr, dict) else pr
+        mat = mat.get("name") if isinstance(mat, dict) else mat
+        if b.d.get("accuracy") is not None:
+            return float(b.d["accuracy"]), f"{b.id}: +-{b.d['accuracy']} mm, given"
+        e = material_entry(mat, pr)
+        if e is None:
+            raise ValueError(f"part {b.id}: no published accuracy for {mat} by {pr}; give `accuracy` (+- mm)")
+        return float(e["accuracy"]), f"{mat} by {pr}: +-{e['accuracy']} mm"
+
+    def accuracy(self) -> tuple[float, str]:
+        """The least accurate part's."""
+        return max((self.accuracy_of(b) for b in self.parts), key=lambda q: q[0])
 
     def fit(self, g) -> tuple[float, float]:
         tol = max(float(self.comps[i].d.get("tolerance", 0.2)) for i in self.groups[g])
@@ -822,6 +840,30 @@ def _over(centre, c: Columns, cells) -> bool | None:
     return bool(np.diff(np.r_[t, t[0] + 2 * math.pi]).max() < math.pi)
 
 
+def _hung(r: _Reading) -> list:
+    """A component on a lighter one (`installedOn`) with no stop of its own some way: the joint between them, not the housing,
+    stops it in a drop. The group moves as one piece everywhere else here, so nothing else would say so (a 3 g cell on two
+    0.4 mm pins of a 1 g board). `leans`' rule for what may be a stop; how strong the joint is is not read, so it warns."""
+    rows = []
+    for g, ids in r.groups.items():
+        for i in ids:
+            d = r.comps[i].d
+            on = r.comps.get(d.get("installedOn"))
+            if i == g or on is None or d.get("held") or not (d.get("mass") and on.d.get("mass")) or d["mass"] <= on.d["mass"]:
+                continue
+            top, bare = r.fit(g)[1], []
+            for k in range(3):
+                c = Columns.of(r.comps[i].mesh, k, r.frame).inner()
+                for side in (-1, 1):
+                    if min((_gaps(c, r.cols(b.id, k), side).min(initial=math.inf) for b in r.parts), default=math.inf) > top:
+                        bare.append(("+" if side > 0 else "-") + "xyz"[k])
+            if bare:
+                rows.append(_row(i, 6 - len(bare), "warn", f"{1000 * d['mass']:.1f} g on {on.id}, which weighs {1000 * on.d['mass']:.1f}: "
+                                 f"toward {', '.join(bare)} only the joint between them stops it", unit="directions",
+                                 limit={"min": 6, "within": round(top, 3)}, fix="give it stops of its own, or name what joins them (`held`)"))
+    return rows
+
+
 def _holding(r: _Reading, travel) -> dict:
     held, how = {(g, d) for g in r.groups if _declared(r, g) for d in AXES}, {}
     parts = {b.id for b in r.parts}
@@ -915,6 +957,7 @@ def _holding(r: _Reading, travel) -> dict:
                          + ", ".join(free + loose), directions=dirs,
                          turns={t: "round" if q is None else "free" if q == math.inf else round(q, 2)
                                 for t, q in turns.items()}, **({"declared": dec} if dec else {})))
+    rows += _hung(r)
     return _measure("holding", "Every component located and held in all six directions", rows,
                     ("fit", "process", "component", "pouch", "statics"))
 
@@ -1430,19 +1473,41 @@ def _said(short) -> str:
     return "; ".join(f"{', '.join(dict.fromkeys(filter(None, v))) or k} {MUST[k]}" for k, v in by.items())
 
 
+def _mechanism(product, base_dir, ask=None) -> dict:
+    """What turns or sits in a bore (mechfit.py), as a measure. In a product with components the other questions are the older measures'."""
+    from .mechfit import grade as mechanism
+    p = {**product, "parts": [*product["parts"], *(product.get("components") or [])]}
+    got = mechanism(p, base_dir, ask=ask)
+    return {**_measure("mechanism", "Shafts, bearings and joints fit and move", got["rows"], ()), "order": got["order"], "fit": got["fit"]}
+
+
+def _mechanism_report(product, base_dir) -> dict:
+    """The report of an assembly with no electronics in it. It is `ok` when every question has an answer and none is `fail`."""
+    m = _mechanism(product, base_dir)
+    fit = m.pop("fit")
+    fails = [{"measure": "mechanism", "subject": q["subject"], "why": q["why"]} for q in m["rows"] if q["verdict"] == "fail"]
+    return {"format": FORMAT, "name": product.get("name"), "ok": fit["verdict"] in ("pass", "marginal"), "fit": fit,
+            "mustPass": {"ok": not fails, "measures": ["mechanism"], "fails": fails},
+            "summary": f"fit and assembly: {fit['verdict']}; {m['passed']} of {m['judged']} readings pass"
+                       + "".join(f"; {q['subject']}: {q['why']}" for q in fails[:3]),
+            "passed": m["passed"], "judged": m["judged"], "measures": [m], "sources": {}, "pictures": []}
+
+
 def grade(product: dict, base_dir: str | None = None, pictures: str | None = None, h: float = 0.2,
           on_progress=None, fit_only: bool = False) -> dict:
     """The report (docs/INTERIOR.md). `pictures`: a folder for the section
     pictures; `h`: the columns' spacing, mm; `fit_only`: just the measures that
     answer docs/FIT.md's six questions."""
     say = on_progress or (lambda *a: None)
+    if (product.get("fits") or product.get("moves")) and not product.get("components"):
+        return _mechanism_report(product, base_dir)
     r = _Reading(product, base_dir, h)
     acc = r.accuracy()
     say({"stage": "interior", "message": "how far each component can move"}, None)
     travel = {g: r.travel(g) for g in r.groups}
     from .waysin import assembly
     ms = [_holding(r, travel), _clearance(r, travel), _openings(r, travel), assembly(r, travel)]
-    say({"stage": "interior", "message": "walls"}, None)
+    r.order = ms[3]["order"]                        # plugroom.py: what is there when a plug goes on
     from . import interiorstandard as std
     from .fitreport import block, tag
     ms += [std.pieces(r), std.seams(r), std.wiring(r)]
@@ -1450,6 +1515,10 @@ def grade(product: dict, base_dir: str | None = None, pictures: str | None = Non
         say({"stage": "interior", "message": "walls"}, None)
         ms += [_walls(r), std.lumps(r), std.smooth(r), std.shelves(r), std.slots(r), std.teeth(r), std.press(r, travel), std.posts(r), std.service(r), _space(r),
                _making(r), _material(r)]
+    if product.get("fits") or product.get("moves"):
+        m = _mechanism(product, base_dir, ("linesUp", "moves"))
+        m.pop("fit")
+        ms.append(m)
     printed = [b.id for b in r.parts]
     for m in ms:
         tag(m, printed, [*printed, *r.comps])

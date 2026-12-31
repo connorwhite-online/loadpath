@@ -1,0 +1,627 @@
+"""Boards named on a parts list: a development board by its name, and a list that comes with its .kicad_pcb.
+
+    find(line)                      # "XIAO ESP32S3" -> the board: outline, holes, ports, buttons, what stands on it
+    on_board(lines, "x.kicad_pcb")  # which lines are soldered to that board, and what they say that its file does not
+
+A name on a list is worth a board only if it is that board's. `find` holds the boards whose makers publish their shape (`data/devboards.json`;
+every record says which file or drawing and where it is), and answers with one only when every word of the name is spoken for: "XIAO ESP32S3
+Sense" is another board than "XIAO ESP32S3", and "a XIAO" is a dozen. Those come back with nothing to place and a question in `missing`.
+What is not a development board's name at all is None, for the next to look at.
+
+A record's frame is the board's own: the middle of its outline, z = 0 its underside, +z the face its maker calls the top. Its solid is the
+laminate with its holes, a box for each part, and for each connector and button slices of the maker's own model, so a USB-C shell stays round.
+The mouths are the shell's sections there; a lead's socket (JST) mates inside a product and is a `port`, not a mouth. What the maker does not publish
+(a drawing has no heights; a KiCad file has no shapes) is taken from the nearest thing published and listed as assumed.
+
+Checked, by tools/devboards_from_cad.py --check, against the makers' own files (21 STEP models of Adafruit's and Arduino's): the numbers are in
+tests/test_devboards.py. A model is not the board: against the 13 sizes Adafruit measures and prints, its models are up to 0.8 mm short along the
+USB and 0.9 mm thin (no leads under the board). Where they differ by more than 0.3 mm the part says so in `missing`.
+
+`on_board` matches by reference and nothing else, because a value ("10k") is on a board fifty times. A line whose package or connector is not the
+one its reference has on the board is a list and a board that disagree: it is reported and nothing is taken from it.
+"""
+from __future__ import annotations
+
+import json
+import math
+import os
+import re
+from functools import lru_cache
+
+import numpy as np
+
+from .partrecord import Figure, Mouth, Part
+
+__all__ = ["boards", "find", "on_board", "OnBoard", "part_of", "solid_of"]
+
+FR4, COPPER = 1850.0, 8960.0          # kg/m3, as kicad.py weighs a board
+HEADER = {"insulator": 2.5, "pin": 6.0, "wide": 2.54, "square": 0.64, "tail": 1.5}      # mm, 2.54 mm pin header: kicad._HEIGHTS, IPC-A-610 leads
+
+# what each kind of port is to someone outside the product; the rest take a lead inside it
+_USE = {"usb-c": "plug", "usb-micro-b": "plug", "usb-a": "plug", "hdmi-c": "plug", "hdmi-a": "plug", "audio-3.5": "plug", "barrel": "plug",
+        "microsd": "reach", "button": "press"}
+
+
+@lru_cache(maxsize=1)
+def boards() -> dict:
+    """{id: record} of every board known, as in data/devboards.json."""
+    with open(os.path.join(os.path.dirname(__file__), "data", "devboards.json"), encoding="utf-8") as f:
+        return json.load(f)["boards"]
+
+
+# ------------------------------------------------------------------ the name
+# the words that make each board itself, written as `_words` writes them. Every other word in a name has to be harmless, one of these boards'
+# `also`, or a question.
+_KEYS = {
+    "xiao-esp32s3": ("xiao esp32s3", ""), "xiao-nrf52840": ("xiao nrf52840", "nrf"),
+    "qt-py-samd21": ("qt py samd21", "samd21e18"), "qt-py-rp2040": ("qt py rp2040", ""), "qt-py-esp32-s2": ("qt py esp32s2", ""),
+    "qt-py-esp32-c3": ("qt py esp32c3", ""), "qt-py-esp32-s3": ("qt py esp32s3", ""), "kb2040": ("kb2040", "rp2040 kee boar driver"),
+    "feather-rp2040": ("feather rp2040", ""), "feather-rp2350": ("feather rp2350", "hstx"), "feather-esp32-s2": ("feather esp32s2", ""),
+    "feather-esp32-s3": ("feather esp32s3", ""), "feather-esp32-v2": ("feather esp32 v2", "huzzah huzzah32"),
+    "feather-esp32-s3-tft": ("feather esp32s3 tft", ""), "feather-esp32-s3-reverse-tft": ("feather esp32s3 tft reverse", ""),
+    "feather-m4-express": ("feather m4 express", "atsamd51 samd51"), "feather-m0-express": ("feather m0 express", "atsamd21 samd21"),
+    "huzzah32": ("huzzah32", "esp32 feather"), "itsybitsy-rp2040": ("itsybitsy rp2040", ""),
+    "itsybitsy-nrf52840": ("itsybitsy nrf52840", "express"), "itsybitsy-m4": ("itsybitsy m4", "express atsamd51 samd51"),
+    "nano-esp32": ("nano esp32", "esp32s3"), "nano-r4": ("nano r4", "ra4m1"), "pico-2-w": ("pico 2 w", "rp2350"),
+    "pi-zero-2-w": ("pi zero 2 w", "rp3a0"), "esp32-s3-devkitc-1": ("esp32s3 devkitc1", "wroom1 wroom")}
+_MAKERS = {"Seeed Studio": "seeed seeedstudio studio", "Adafruit": "adafruit industries", "Arduino": "arduino", "Raspberry Pi": "raspberry pi",
+           "Espressif": "espressif systems"}
+_HARMLESS = set("board boards dev development module microcontroller mcu wifi wi fi ble bluetooth lora the a an with and by of iot main controller genuine "
+                "official original new series flash psram no low power tiny compact stemma qwiic usb c usbc type 1x x1 pcs pc qty wireless".split())
+_HARMLESS_LIKE = re.compile(r"^(\d+mb|n\d+(r\d+v?)?|dual|core)$")
+# words that are harmless on most boards and name another one here: the 4 MB flash and 2 MB PSRAM S3 boards are Adafruit's 5477 and 5700
+# (titles read at adafruit.com/product/5477 and /5700, 2026-12-31), and whether theirs is the same laminate is not published
+_OTHERS = {"feather-esp32-s3": {"4mb", "2mb"}, "qt-py-esp32-s3": {"4mb", "2mb"}}
+# a family's name alone: enough to know a board is meant, not which
+_FAMILIES = [("xiao",), ("qt", "py"), ("feather",), ("itsybitsy",), ("pi", "zero"), ("pi", "pico"), ("raspberry", "pi"), ("raspberry", "pico"), ("pico", "2"),
+             ("pico", "w"), ("nano", "arduino"), ("nano", "esp32"), ("nano", "33"), ("arduino",), ("huzzah32",), ("kb2040",)]
+_CHIP_BOARD = re.compile(r"^(esp32\w*|rp2040|rp2350|nrf52840)$")
+# what is made for a board and is not one
+_FOR_ONE = set("case cable camera hat phat bonnet shield wing featherwing bff cowbell picowbell expansion heatsink cooler display screen adapter charger supply "
+               "psu screw screws standoff standoffs antenna battery cell stand holder mount bracket sticker enclosure socket sockets book "
+               "card sdcard hub breakout grove base carrier terminal".split())
+_HEADERS = re.compile(r"\b(?P<no>without|no|un-?soldered|loose)?\s*(?:with|w/|and|incl\.?|including)?\s*(?:pre-?|male |pin |soldered )*"
+                      r"(?:headers?|pre-?soldered)(?: pins?)?(?: (?P<after>not )?(?:soldered|fitted|installed))?\b", re.I)
+
+
+def _words(text) -> list:
+    """A name's words, the ways of writing one chip or one board made the same."""
+    s = str(text or "").lower().replace("®", " ").replace("™", " ")
+    for pat, to in ((r"stemma[\s\-_]*qt(\s*/?\s*qwiic)?", "stemma"), (r"esp32[\s\-_]*([schp]\d)\b", r"esp32\1"), (r"esp32[\s\-_]*([schp]\d)(?=[\s\-_])", r"esp32\1"),
+                    (r"dev[\s\-_]*kit[\s\-_]*([cm])[\s\-_]*(\d)(?![.\d])", r"devkit\1\2 "), (r"\bqt[\s\-_]*py", "qt py"), (r"itsy[\s\-_]*bitsy", "itsybitsy"),
+                    (r"\brpi\b|raspberrypi", "raspberry pi"), (r"\braspi\b", "raspberry pi"), (r"wroom[\s\-_]*(\d)", r"wroom\1"), (r"huzzah[\s\-_]*32", "huzzah32"),
+                    (r"\b(pico|zero|pi)(\d)", r"\1 \2"), (r"\b(\d)(wh?)\b", r"\1 \2"), (r"nrf[\s\-_]*52840", "nrf52840"), (r"\b(rp|kb)[\s\-_]+(\d{4})", r"\1\2"),
+                    (r"\bnano[\s\-_]*r4\b", "nano r4"), (r"\b(\d+)\s*(mb|m)(it|yte)?\b", r"\1mb"), (r"\bw\.?fl\b", "wfl"), (r"\bu\.?fl\b", "ufl")):
+        s = re.sub(pat, to, s)
+    return re.findall(r"v\d+(?:\.\d+)*|[a-z0-9]+(?:\.\d+)?", s)
+
+
+def _headers(text):
+    """True or False as the line says pin headers are on the board or not, None when it says nothing."""
+    for m in _HEADERS.finditer(str(text or "")):
+        return not (m.group("no") or m.group("after"))
+    return None
+
+
+def _candidates(words) -> list:
+    """The boards whose family the words name."""
+    w = set(words)
+    out = []
+    for k, (key, _) in _KEYS.items():
+        q = key.split()
+        if q[0] in w and (q[0] != "pi" or "zero" in w) and (q[0] != "qt" or "py" in w):
+            out.append(k)
+    return out
+
+
+def _line(line, key, default=None):
+    return line.get(key, default) if isinstance(line, dict) else getattr(line, key, default)
+
+
+def find(line) -> Part | None:
+    """The development board a line names, as a Part; a Part with nothing to place and a question in `missing` when the name is nearly one or
+    covers several; None when the line names no such board."""
+    name, text = str(_line(line, "name") or ""), str(_line(line, "text") or "")
+    mpn, maker = str(_line(line, "mpn") or "").strip(), str(_line(line, "maker") or "")
+    by_number = _numbered(mpn, f"{maker} {name} {text}") or _numbered(name, maker)
+    saw = None
+    for where in (name, mpn, text if not name else ""):
+        if not where:
+            continue
+        # one stretch of the name between brackets, commas and dashes says the board; the rest may describe it
+        whole = _words(_HEADERS.sub(" ", where.split(" for ")[0]))
+        parts = [_words(q) for q in re.split(r"[()\[\],;:/|]|\s[-\u2013\u2014]+\s", _HEADERS.sub(" ", where.split(" for ")[0]))]
+        for words in (whole, *parts):
+            got = _named(words, [w for q in parts if q is not words for w in q] if words is not whole else [], maker)
+            if got is None:
+                continue
+            if got[0] == "board":
+                if by_number and by_number != got[1]:
+                    return _ask(line, [got[1], by_number], f"the name is the {boards()[got[1]]['name']}'s and the number {mpn or name} the {boards()[by_number]['name']}'s")
+                other = _foreign(mpn, got[1])
+                if other:
+                    return _ask(line, [got[1]], f"the {boards()[got[1]]['name']} known here is {_number_words(got[1])}, and the line's number is {other}")
+                return part_of(got[1], line)
+            if got[2].startswith("\u201c") or not set(whole) & _FOR_ONE:                 # a bare family name beside "heatsink" is what the heatsink fits
+                saw = saw or got
+    if by_number:
+        return part_of(by_number, line)
+    return _ask(line, saw[1], saw[2]) if saw else None
+
+
+def _named(words, beside, maker):
+    """("board", id), ("ask", ids, why) or None for one stretch of a name; `beside` is the rest of the name's words."""
+    w = set(words)
+    if not w or w & _FOR_ONE:
+        return None
+    fits = [k for k, (key, _) in _KEYS.items() if set(key.split()) <= w]
+    fits = [k for k in fits if not any(set(_KEYS[k][0].split()) < set(_KEYS[j][0].split()) for j in fits)]
+    if len(fits) == 1:
+        k = fits[0]
+        rec = boards()[k]
+        own = set(_KEYS[k][0].split()) | set(_KEYS[k][1].split()) | set(_MAKERS[rec["maker"]].split()) | {n.lower() for n in rec["numbers"]}
+        if rec.get("version"):
+            own.add(rec["version"])
+        left = [x for x in words if x in _OTHERS.get(k, ()) or (x not in own and x not in _HARMLESS and not _HARMLESS_LIKE.match(x))]
+        # beside the name: only what other boards are told apart by
+        apart = {x for key, _ in _KEYS.values() for x in key.split()} | {"sense", "plus", "wh", "can", "sense2", "mini", "pro", "max"}
+        left += [x for x in beside if x in _OTHERS.get(k, ()) or (x in apart and x not in own)]
+        if not left:
+            return "board", k
+        return "ask", [k], f"\u201c{' '.join(left)}\u201d is not in the name of the {rec['name']}, and may make it another board"
+    if len(fits) > 1:
+        return "ask", fits, "the name fits more than one board"
+    fam = any(set(f) <= w for f in _FAMILIES) or any(re.match(r"devkit[cm]\d?$", x) for x in w)
+    chip = any(_CHIP_BOARD.match(x) for x in w) and (w & {"board", "development", "dev", "devkit", "devkitc", "devkitm", "kit", "supermini", "mini", "nodemcu"})
+    if fam or chip:
+        near = _candidates(words)
+        return "ask", near, ("the name covers several boards of different sizes" if len(near) > 1 else
+                             f"its size and ports are not known here{'; of that family only one board is' if near else ''}")
+    return None
+
+
+def _numbered(s, beside):
+    """The board a maker's own number is, where the text is just that number. Four digits are Adafruit's only where the line says Adafruit."""
+    if re.match(r"^\d{4}$", str(s or "").strip()) and "adafruit" not in beside.lower():
+        return None
+    s = re.sub(r"^(ADA|adafruit)[\s\-#:]*", "", str(s or "").strip(), flags=re.I)
+    return next((k for k, r in boards().items() if s and s.upper() in r["numbers"]), None)
+
+
+def _number_words(k):
+    n = boards()[k]["numbers"]
+    return "number " + " or ".join(n) if n else "listed with no number"
+
+
+def _foreign(mpn, k):
+    """The line's number when it is one of that maker's and not this board's."""
+    rec = boards()[k]
+    pat = {"Adafruit": r"(?:ADA|adafruit)?[\s\-#:]*(\d{3,4})$", "Arduino": r"(A[BKS]X\d{5})$", "Seeed Studio": r"(\d{9})$"}.get(rec["maker"])
+    m = re.match(pat, mpn, re.I) if pat and mpn else None
+    return m.group(1) if m and rec["numbers"] and m.group(1).upper() not in rec["numbers"] else None
+
+
+def _ask(line, ids, why):
+    known = [boards()[k]["name"] for k in ids]
+    name = str(_line(line, "name") or _line(line, "text") or "")
+    ask = (f"Is it the {known[0]}?" if len(known) == 1 else f"Which one is it: {', '.join(known[:-1])} or {known[-1]}?" if known else "Which board is it?")
+    ask += (" If it is another, give" if known else " Give its full name, or") + " its STEP file, its .kicad_pcb, or its size."
+    return Part(id=f"board-{_line(line, 'n', 1)}", name=name, kind="dev-board", missing=[{"what": "which board", "why": why, "ask": ask}])
+
+
+# ------------------------------------------------------------------ the board as a part
+def _section(q, segs=24):
+    """A record's section as points: [u0, v0, u1, v1, r] or the points themselves."""
+    if isinstance(q[0], list):
+        return np.asarray(q, float)
+    a, b, c, d, r = q
+    r = min(r, (c - a) / 2, (d - b) / 2)
+    if r <= 1e-6:
+        return np.array([[a, b], [c, b], [c, d], [a, d]], float)
+    out = []
+    for cx, cy, t0 in ((c - r, b + r, -90), (c - r, d - r, 0), (a + r, d - r, 90), (a + r, b + r, 180)):
+        t = np.radians(np.linspace(t0, t0 + 90, segs + 1))
+        out.append(np.column_stack([cx + r * np.cos(t), cy + r * np.sin(t)]))
+    q = np.vstack(out)
+    return q[np.linalg.norm(q - np.roll(q, 1, axis=0), axis=1) > 1e-6]
+
+
+def _slab(axis, lo, hi, section):
+    """A section stood from lo to hi along an axis; its u and v are the other two axes in x, y, z order."""
+    import manifold3d as m3d
+
+    from .m3dcompat import cross_section
+    q = _section(section)
+    if 0.5 * float(np.dot(q[:, 0], np.roll(q[:, 1], -1)) - np.dot(q[:, 1], np.roll(q[:, 0], -1))) < 0:
+        q = q[::-1]
+    m = m3d.Manifold.extrude(cross_section([q], "positive"), float(hi - lo)).translate((0.0, 0.0, float(lo)))
+    k = "xyz".index(axis)
+    if k == 2:
+        return m
+    u, v = [i for i in range(3) if i != k]
+    T = np.zeros((3, 4))
+    T[u, 0] = T[v, 1] = T[k, 2] = 1.0
+    return m.transform(T)
+
+
+def _pin_rows(rec):
+    """The rows a header goes in: long ones that are not on the edge."""
+    (w, h), rows = rec["size"][:2], rec.get("rows") or []
+    inner = [r for r in rows if abs(abs(r[0]) - w / 2) > 0.2 and abs(abs(r[1]) - h / 2) > 0.2]
+    most = max((r[4] for r in inner), default=0)
+    return [r for r in inner if r[4] >= 0.6 * most]
+
+
+def _foot(rec, slab):
+    """What solders a slab that stands on the board, or up to 0.1 mm off it, to the laminate: a block inside the slab's middle. Two solids that only
+    touch along a face are two bodies."""
+    import manifold3d as m3d
+    axis, lo, hi, sec = slab
+    q, t = _section(sec), rec["size"][2]
+    (u0, v0), (u1, v1) = q.min(0), q.max(0)
+    box = {"x": (lo, u0, v0, hi, u1, v1), "y": (u0, lo, v0, u1, hi, v1), "z": (u0, v0, lo, u1, v1, hi)}[axis]
+    a, b = np.array(box[:3], float), np.array(box[3:], float)
+    w = np.array(rec["size"][:2]) / 2 - 0.1
+    a[:2], b[:2] = np.maximum(a[:2], -w), np.minimum(b[:2], w)
+    if (b[:2] - a[:2] < 0.2).any():
+        return []
+    if t - 0.02 < a[2] < t + 0.1:
+        z = (t - 0.05, a[2] + 0.05)
+    elif -0.1 < b[2] < 0.02:
+        z = (b[2] - 0.05, 0.05)
+    else:
+        return []
+    mid, d = 0.5 * (a + b), 0.4 * (b - a)
+    return [m3d.Manifold.cube((d[0], d[1], z[1] - z[0])).translate((mid[0] - d[0] / 2, mid[1] - d[1] / 2, z[0]))]
+
+
+def solid_of(rec, headers: bool = False):
+    """A record as one manifold: laminate with its holes, parts, ports, and pin headers under it when `headers`."""
+    import manifold3d as m3d
+    t = rec["size"][2]
+    lam = _slab("z", 0.0, t, rec["outline"])
+    for c in rec.get("cutouts") or []:
+        lam = lam - _slab("z", -1.0, t + 1.0, c)
+    for x, y, d in rec["holes"]:
+        lam = lam - m3d.Manifold.cylinder(t + 2.0, d / 2, circular_segments=48).translate((x, y, -1.0))
+    bodies = [lam]
+    for q in rec["parts"]:
+        a, b = np.array(q[:3], float), np.array(q[3:6], float)
+        if t < a[2] < t + 0.1:                      # models leave a paste's thickness under a part: soldered, it stands on the board
+            a[2] = t
+        if -0.1 < b[2] < 0.0:
+            b[2] = 0.0
+        bodies.append(m3d.Manifold.cube(tuple(b - a)).translate(tuple(a)))
+    for p in rec["ports"]:
+        bodies += [_slab(*s) for s in p["body"]] + [f for s in p["body"] for f in _foot(rec, s)]
+    if headers:
+        H = HEADER
+        for x, y, dx, dy, n, _ in _pin_rows(rec):
+            for i in range(n):
+                c = (x + dx * i, y + dy * i)
+                bodies.append(m3d.Manifold.cube((H["square"], H["square"], H["pin"] + H["insulator"] + t + H["tail"])).translate(
+                    (c[0] - H["square"] / 2, c[1] - H["square"] / 2, -H["pin"] - H["insulator"])))
+            w = H["wide"]
+            bodies.append(m3d.Manifold.cube((abs(dx) * (n - 1) + w, abs(dy) * (n - 1) + w, H["insulator"])).translate(
+                (x - w / 2, y - w / 2, -H["insulator"])))
+    return m3d.Manifold.batch_boolean([b for b in bodies if b.volume() > 0], m3d.OpType.Add)
+
+
+def _estimated_mass(rec, headers):
+    """kg: the laminate as kicad.py weighs one (four 35 um copper layers half filled), parts at a moulded package's 2.0 g/cm3, sockets at 1.2."""
+    from shapely.geometry import Polygon
+    t = rec["size"][2]
+    area = Polygon(_section(rec["outline"])).area - sum(math.pi / 4 * d * d for _, _, d in rec["holes"])
+    cu = 4 * 0.035
+    g = area * ((t - cu) * FR4 + cu * COPPER * 0.5) * 1e-6
+    g += sum(float(np.prod(np.array(q[3:6]) - np.array(q[:3]))) for q in rec["parts"]) * 2.0e-3
+    g += sum(max(_slab(*s).volume(), 0) for p in rec["ports"] for s in p["body"]) * 1.2e-3
+    if headers:
+        g += sum(r[4] for r in _pin_rows(rec)) * (HEADER["wide"] ** 2 * HEADER["insulator"] * 1.4e-3 + 11.5 * HEADER["square"] ** 2 * 8.5e-3)
+    return g * 1e-3
+
+
+def part_of(board_id: str, line=None) -> Part:
+    """A known board as a Part. What the line itself gives (mass, headers) wins over the record."""
+    import trimesh
+
+    from .fasteners import METRIC
+    rec = boards()[board_id]
+    said = " ".join(str(_line(line, k) or "") for k in ("name", "text")) if line is not None else ""
+    assumed = rec.get("assumed") or {}
+    kind, src = rec["from"], f"{rec['source']} (read {rec['read']})"
+    t = rec["size"][2]
+    fit = _headers(said)
+    headers = bool(rec.get("fitted")) if fit is None else fit
+    m = solid_of(rec, headers).to_mesh()
+    solid = trimesh.Trimesh(np.asarray(m.vert_properties)[:, :3], np.asarray(m.tri_verts), process=False)
+    lo, hi = solid.bounds
+    F = {"size": Figure(np.round(hi - lo, 2).tolist(), kind, src),
+         "board": Figure(rec["size"][:2], kind, src),
+         "thickness": Figure(t, "assumed", assumed["thickness"]) if "thickness" in assumed else Figure(t, kind, src),
+         "holes": Figure([{"at": h[:2], "drill": h[2]} for h in rec["holes"]], kind, src),
+         "above": Figure(round(float(hi[2] - t), 2), kind, src), "below": Figure(round(float(-lo[2]), 2), kind, src)}
+    tall = next((v for k, v in assumed.items() if k in ("part heights", "usb-micro-b height", "usb-c height")), None)
+    if tall:
+        F["above"] = Figure(F["above"].value, "assumed", tall)
+    if "hole diameter" in assumed:
+        F["holes"] = Figure(F["holes"].value, "assumed", assumed["hole diameter"])
+    given = _line(line, "mass") if line is not None else None
+    if given:
+        F["mass"] = Figure(float(given), "given", "the parts list")
+    elif rec.get("mass"):
+        F["mass"] = Figure(round(rec["mass"][0] * 1e-3, 6), "datasheet", f"{rec['mass'][1]} (read {rec['read']})")
+        if headers:
+            F["mass"] = Figure(round(F["mass"].value + _estimated_mass(rec, True) - _estimated_mass(rec, False), 6), "assumed",
+                               f"{rec['mass'][0]} g without headers, {rec['mass'][1]}, and the headers' volume")
+    else:
+        F["mass"] = Figure(round(_estimated_mass(rec, headers), 6), "assumed", "its laminate's and parts' volumes at 1.85 g/cm3 (and copper), 2.0 and 1.2: "
+                           "its maker publishes no mass; on 14 of the 15 boards here that have one this reads 0.80 to 1.11 of it, on the other 1.46")
+    how = (f"2.54 mm pin headers under the board: {HEADER['insulator']} mm insulator, {HEADER['pin']} mm pin; the maker's own are not drawn")
+    if fit is None and rec.get("fitted"):
+        F["headers"] = Figure("fitted", "assumed", f"the maker sells it with {rec['fitted']}; {how}")
+    elif fit is None:
+        F["headers"] = Figure("none", "assumed", "the line does not say pin headers are soldered on; 'with headers' puts them under the board")
+    else:
+        F["headers"] = Figure("fitted" if fit else "none", "given", f"the parts list{'; ' + how if fit else ''}")
+    if rec.get("version"):
+        F["version"] = (Figure(rec["version"], "given", "the parts list") if rec["version"] in _words(said) else
+                        Figure(rec["version"], "assumed", f"the line gives no version; this is the {rec['version']} drawing's shape"))
+    if rec.get("keepOut"):
+        F["keepOut"] = Figure(rec["keepOut"], kind, src)
+    mouths, ports = [], []
+    for p in rec["ports"]:
+        a = assumed.get(f"{p['kind']} height") or (assumed.get("buttons") or assumed.get("part heights") if p["kind"] == "button" else None)
+        if p["kind"] in _USE:
+            mouths.append(Mouth(id=p["id"], face=p["face"], centre=list(p["at"]), outline=np.round(_section(p["mouth"]), 4).tolist(),
+                                connector=None if p["kind"] == "button" else p["kind"], use=_USE[p["kind"]],
+                                source=Figure(p["kind"], "assumed", a) if a else Figure(p["kind"], kind, src)))
+        if p["kind"] != "button":
+            ports.append({"id": p["id"], "at": list(p["at"]), "direction": p["face"]})
+    for i, q in enumerate([q for q in rec["parts"] if len(q) > 6 and q[6] == "screen"]):
+        up = q[5] > t
+        w, h = q[3] - q[0], q[4] - q[1]
+        mouths.append(Mouth(id="screen" + (f"-{i + 1}" if i else ""), face="+z" if up else "-z",
+                            centre=[round((q[0] + q[3]) / 2, 3), round((q[1] + q[4]) / 2, 3), q[5] if up else q[2]],
+                            outline=[[-w / 2, -h / 2], [w / 2, -h / 2], [w / 2, h / 2], [-w / 2, h / 2]], use="look",
+                            source=Figure("screen", "assumed", f"the whole glass; the lit area inside it is not in {rec['source']}")))
+    comp = {}
+    screws = [(h, max((k for k in METRIC if float(k[1:]) < h[2] - 0.05), key=lambda k: float(k[1:]), default=None)) for h in rec["holes"]]
+    if any(s for _, s in screws):
+        comp["mount"] = {"type": "holes", "thickness": t, "holes": [{"at": h[:2], "screw": s, "pad": 0.0, "drill": h[2], "ref": f"H{i + 1}"}
+                                                                    for i, (h, s) in enumerate(screws) if s]}
+    if ports:
+        comp["ports"] = ports
+    size = np.round(hi - lo, 2)
+    short = []
+    if rec.get("measured") and not headers:
+        L, W, H, at = rec["measured"]
+        F["measured"] = Figure([L, W, H], "datasheet", f"{at} (read {rec['read']}): longest, across, thick, over everything on it")
+        ours = (max(size[:2]), min(size[:2]), size[2])
+        short = [(n, m, float(q)) for n, m, q in zip(("long", "wide", "thick"), (L, W, H), ours) if m - q > 0.3]
+    missing = [{"what": "holes" if k == "holes" else k, "why": v, "ask": "Give the holes' places and size if screws are to go through them."}
+               for k, v in (rec.get("says") or {}).items()]
+    missing += [{"what": "a part of the board", "why": v, "ask": "Give its size and height if it stands above the USB socket."} for v in rec.get("missing") or []]
+    missing += [{"what": f"{m - q:.1f} mm of how {n} it is", "why": f"its maker measures {m:g} mm over everything and its maker's model is {q:g}: "
+                 + ("the leads under the board are not drawn" if n == "thick" else "the USB socket stands further out than drawn, or is measured with its lip"),
+                 "ask": "Measure how far " + ("the leads stand out under the board." if n == "thick" else "the USB socket stands past the board's edge.")} for n, m, q in short]
+    told = {f.ref for f in F.values()} | {m.source.ref for m in mouths}
+    F.update({k: Figure("taken as said", "assumed", v) for k, v in assumed.items() if v not in told})
+    return Part(id=board_id, name=str(_line(line, "name") or rec["name"]) if line is not None else rec["name"], kind="dev-board", solid=solid,
+                figures=F, mouths=mouths, component=comp, missing=missing)
+
+
+# ------------------------------------------------------------------ a list beside its board
+class OnBoard(list):
+    """The lines that are on the board, in the list's order, with
+
+    part: the board as a Part; `component` is an enclosure component's `kicad` entry, with what the list settled
+    matched: [{"n", "name", "refs"}]; settled: [{"ref", "what", "value", "was", "from"}], each thing the list told that the file did not
+    list_only, board_only: references on one side only, {"ref": line name or footprint}
+    conflicts: [{"ref", "list", "board"}], a line and a footprint that cannot be the same part: nothing was taken from the line
+    not_fitted: references the list says are left off; before, after: {"heights assumed", "masses estimated", "sockets untyped"} counts."""
+    part: Part | None = None
+
+    def __init__(self, lines=()):
+        super().__init__(lines)
+        self.matched, self.settled, self.conflicts, self.not_fitted = [], [], [], []
+        self.list_only, self.board_only, self.before, self.after = {}, {}, {}, {}
+
+
+_REF = re.compile(r"^([A-Za-z_]+)(\d+)$")
+_CHIP = re.compile(r"(?<!\d)(01005|0201|0402|0603|0805|1206|1210|1812|2010|2512)(?!\d)")
+_DNP = re.compile(r"\b(DNP|DNF|DNI|do not (?:populate|place|fit)|not (?:fitted|populated|placed)|no[- ]?pop)\b", re.I)
+
+
+# a list of the whole product numbers its own rows (H1 a standoff, W1 a cable), and those numbers can be references on the board too
+_LOOSE = re.compile(r"\b(screws?|bolts?|nuts?|standoffs?|spacers?|washers?|foot|feet|fan|heat ?sinks?|cables?|jumper wires?|wires|batter(y|ies)|lipo|li-?po|"
+                    r"18650|enclosure|housing|case|tape|magnets?|lens|knobs?|keycaps?|power supply|psu|sticker|filament)\b", re.I)
+_SOLDERED = re.compile(r"holder|connector|clip|header|socket|receptacle|terminal|charg|control|driver|monitor|protect|\bic\b|\bsm[dt]\b|jst|\bpads?\b", re.I)
+
+
+def _refs(line) -> list:
+    """A line's references, ranges (R1-R4) spelled out."""
+    raw = _line(line, "refs") or []
+    if isinstance(raw, str):
+        raw = re.split(r"[,;\s]+", raw)
+    out = []
+    for r in raw:
+        r = str(r).strip()
+        m = re.match(r"^([A-Za-z_]+)(\d+)\s*(?:-|\u2013|\.\.)\s*([A-Za-z_]*)(\d+)$", r)
+        if m and m.group(3) in ("", m.group(1)) and 0 < int(m.group(4)) - int(m.group(2)) < 500:
+            out += [f"{m.group(1)}{i}" for i in range(int(m.group(2)), int(m.group(4)) + 1)]
+        elif r:
+            out.append(r)
+    return list(dict.fromkeys(out))
+
+
+def _board_refs(path) -> dict:
+    """{reference: footprint name} of everything on a board, holes and test points too."""
+    from .kicad import _all, _props, parse_sexpr
+    with open(path, encoding="utf-8", errors="ignore") as f:
+        root = parse_sexpr(f.read())
+    out = {}
+    for fp in _all(root, "footprint") + _all(root, "module"):
+        out.setdefault(str(_props(fp).get("Reference", "?")), str(fp[1]))
+    return out
+
+
+def _line_height(line, ref):
+    """(mm, where from) a line gives for one part's height, or None: said in words, in its size, or by its package's name."""
+    from .kicad import _name_height
+    text = " ".join(str(_line(line, k) or "") for k in ("name", "text", "mpn"))
+    m = (re.search(r"\b(?:height|H)\s*[=:]?\s*(\d+(?:\.\d+)?)\s*mm\b", text, re.I) or re.search(r"(?<![\d.])(\d+(?:\.\d+)?)\s*mm\s*(?:H\b|high\b|tall\b|height\b)", text, re.I))
+    if m:
+        return float(m.group(1)), "the list's words"
+    size = _line(line, "size")
+    if size and len(size) == 3 and all(size):
+        return float(size[2]), "the list's size"
+    for w in re.split(r"[\s,;|]+", text):
+        if re.search(r"\d[_\-x]|[_\-]", w):
+            h, why = _name_height(w)
+            if h:
+                return float(h), f"package {w}: {why}"
+    chip, kind = _CHIP.search(text), {"C": "C", "R": "R", "L": "L", "FB": "L"}.get((_REF.match(ref) or [0, ""])[1])
+    if chip and kind and chip.group(1) != "01005":
+        code = chip.group(1)
+        from .kicad import _CHIP_C, _CHIP_L, _CHIP_R
+        h = {"C": _CHIP_C, "R": _CHIP_R, "L": _CHIP_L}[kind].get(code)
+        if h:
+            return h, f"package {code}: the size's largest thickness"
+    return None
+
+
+def _disagree(line, part_or_name, value=""):
+    """Why a line cannot be the footprint its reference names, or None: a chip of another size, a socket of another kind."""
+    from .kicad import _connector_type
+    text = " ".join(str(_line(line, k) or "") for k in ("name", "text", "mpn"))
+    fp = str(part_or_name).split(":")[-1]
+    a, b = set(_CHIP.findall(text)), set(_CHIP.findall(re.sub(r"_\d{4}Metric", "", fp)))
+    if len(a) == 1 and len(b) == 1 and a != b:
+        return next(iter(a)), next(iter(b))
+    ka, kb = _connector_type(_line(line, "name"), _line(line, "mpn")), _connector_type(fp)
+    if ka and kb and ka != kb:
+        return ka, kb
+    return None
+
+
+def on_board(lines, board, known=None, base_dir=None):
+    """(on, off): the lines soldered to a board, as an OnBoard, and the rest, for a parts list beside its .kicad_pcb.
+
+    board: the file, or a brief's `kicad` entry ({file, models, ...}), whose own figures win. known: line -> Part or None, for what a part number
+    tells (default: partlib's, where it is there). A line's `mass` is one piece's."""
+    from .kicad import _connector_type, _kicad_opts, board_manifold, load_board
+    if known is None:
+        try:
+            from .partlib import find as known
+        except ImportError:
+            known = lambda _line: None
+    opts = _kicad_opts({"kicad": board if isinstance(board, dict) else str(board)})
+    if base_dir and not os.path.isabs(opts["file"]):
+        opts["file"] = os.path.join(base_dir, opts["file"])
+    first = load_board({"kicad": opts})
+    refs, by = _board_refs(opts["file"]), {p["ref"]: p for p in first["parts"]}
+    on, off, taken = OnBoard(), [], {}
+    heights, masses, conns = {}, {}, {}
+    for line in lines:
+        mine = _refs(line)
+        hit = [r for r in mine if r in refs]
+        if not hit:
+            off.append(line)
+            on.list_only.update({r: str(_line(line, "name") or "") for r in mine})
+            continue
+        words = str(_line(line, "name") or "")
+        if _LOOSE.search(words) and not _SOLDERED.search(words):
+            off.append(line)
+            on.conflicts += [{"ref": r, "list": f"{words}: nothing that is soldered, so it is not that part and is still to place", "board": refs[r]}
+                             for r in hit if not re.search(r"MountingHole", refs[r])]
+            continue
+        on.list_only.update({r: words for r in mine if r not in refs})
+        on.append(line)
+        on.matched.append({"n": _line(line, "n"), "name": _line(line, "name"), "refs": hit})
+        if _DNP.search(" ".join(str(_line(line, k) or "") for k in ("name", "text"))):
+            on.not_fitted += hit
+            continue
+        told, asked = None, False
+        for r in hit:
+            if r in taken:
+                on.conflicts.append({"ref": r, "list": f"lines {taken[r]} and {_line(line, 'n')} both have it", "board": refs[r]})
+                continue
+            taken[r] = _line(line, "n")
+            bad = _disagree(line, refs[r])
+            if bad:
+                on.conflicts.append({"ref": r, "list": bad[0], "board": f"{bad[1]} ({refs[r]})"})
+                continue
+            p = by.get(r)
+            if p is None:
+                continue
+            needs = p["heightFrom"] == "assumed" or p["massFrom"].startswith("estimate") or (p["family"] == "connector" and not p["connector"]["type"])
+            if needs and not asked:
+                asked, told = True, known(line)
+            fig = told.figures if told is not None else {}
+            if p["heightFrom"] == "assumed":
+                h = _line_height(line, r)
+                if h is None and "size" in fig and fig["size"].kind != "assumed" and len(fig["size"].value) == 3:
+                    h = float(fig["size"].value[2]), fig["size"].ref or fig["size"].kind
+                if h:
+                    heights[r] = h[0]
+                    on.settled.append({"ref": r, "what": "height", "value": h[0], "was": p["height"], "from": h[1]})
+            if p["massFrom"].startswith("estimate"):
+                g = (float(_line(line, "mass")) * 1e3, "the parts list") if _line(line, "mass") else (
+                    (fig["mass"].value * 1e3, fig["mass"].ref) if "mass" in fig and fig["mass"].kind != "assumed" else None)
+                if g:
+                    masses[r] = g[0]
+                    on.settled.append({"ref": r, "what": "mass", "value": round(g[0] * 1e-3, 7), "was": p["mass"], "from": g[1]})
+            sock = _connector_type(_line(line, "name"), _line(line, "mpn"), _line(line, "text")) if re.match(r"^(J|P|CN|X|K|CON|USB|SD|H)", r) else None
+            sock = sock or (told.mouths[0].connector if told is not None and told.mouths else None)
+            if sock and not (p.get("connector") or {}).get("type"):
+                conns[r] = {"type": sock}
+                on.settled.append({"ref": r, "what": "socket", "value": sock, "was": None, "from": "the parts list"})
+    bare = re.compile(r"MountingHole|Fiducial|TestPoint|TP[-_]|Jumper|Logo|NetTie|Symbol", re.I)
+    on.board_only = {r: f for r, f in refs.items() if r not in taken and r not in on.not_fitted and r in by and not bare.search(f)}
+    opts["heights"] = {**heights, **(opts.get("heights") or {})}
+    opts["masses"] = {**masses, **(opts.get("masses") or {})}
+    opts["connectors"] = {r: {**conns.get(r, {}), **(opts.get("connectors") or {}).get(r, {})} for r in {**conns, **(opts.get("connectors") or {})}}
+    opts = {k: v for k, v in opts.items() if v not in ({}, None)}
+    after = load_board({"kicad": opts}) if heights or masses or conns else first
+    on.before, on.after = _unknowns(first), _unknowns(after)
+    on.part = _board_part(after, opts, board_manifold)
+    return on, off
+
+
+def _unknowns(b):
+    return {"heights assumed": sum(p["heightFrom"] == "assumed" for p in b["parts"]),
+            "masses estimated": sum(p["massFrom"].startswith("estimate") for p in b["parts"]),
+            "sockets untyped": sum(p["family"] == "connector" and not p["connector"]["type"] for p in b["parts"])}
+
+
+def _board_part(b, opts, solid):
+    import trimesh
+    m = solid(b).to_mesh()
+    mesh = trimesh.Trimesh(np.asarray(m.vert_properties)[:, :3], np.asarray(m.tri_verts), process=False)
+    src = os.path.basename(b["file"])
+    guess = [p["ref"] for p in b["parts"] if p["heightFrom"] == "assumed"]
+    F = {"size": Figure(np.round(np.ptp(mesh.bounds, axis=0), 2).tolist(), "cad", src), "board": Figure(b["size"][:2], "cad", src),
+         "thickness": Figure(b["thickness"], "cad", f"{src}, {b['thicknessFrom']}"),
+         "mass": Figure(round(b["mass"] + sum(p["mass"] for p in b["parts"]), 6), "assumed",
+                        "the laminate and each part's volume at its kind's density (docs/KICAD.md), less those with a mass of their own")}
+    if guess:
+        F["heights"] = Figure(guess, "assumed", "3 mm each: no model, no Height field, no package known by name, and the list gives none")
+    mouths = []
+    for p in b["parts"]:
+        c = p.get("connector") or {}
+        if not c.get("type") or not isinstance(c.get("out"), str):
+            continue
+        k = "xyz".index(c["out"][1])
+        u, v = [i for i in range(3) if i != k]
+        P = np.column_stack([np.asarray(p["plan"], float), np.zeros(len(p["plan"]))])
+        lo, hi = P.min(0), P.max(0)
+        lo[2], hi[2] = p["z"]
+        a, z = (hi[u] - lo[u]) / 2, (hi[v] - lo[v]) / 2
+        cen = (lo + hi) / 2
+        cen[k] = c["mouth"][k]
+        mouths.append(Mouth(id=p["ref"], face=c["out"], centre=np.round(cen, 4).tolist(), outline=np.round([[-a, -z], [a, -z], [a, z], [-a, z]], 4).tolist(),
+                            connector=c["type"], use="reach" if c["type"] == "microsd" else "plug",
+                            source=Figure(c["type"], "assumed", "the footprint's width and height; the shell's own section is not in the board file "
+                                                               "(portopenings.outline has the standard's)")))
+    return Part(id=os.path.splitext(src)[0], name=src, kind="pcb", solid=mesh, figures=F, mouths=mouths, component={"kicad": opts})

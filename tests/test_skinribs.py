@@ -66,10 +66,11 @@ def test_a_post_on_the_wall_gets_no_web_unless_a_load_asks(tray):
     assert set().union(*tray.holding.values()) == {"mount-part"}
     tray.crossed(tray.layout(pitch=9.0))
     d = _tray()
-    d["preserve"][0]["shape"]["min"][2] = 0.2
-    it = Interior(study_from_dict(d), 1.2, 1.2, cell=2.4)
-    it.crossed(it.layout(pitch=9.0), None)
-    assert not it.holding
+    for into in (0.2, 1.0):                              # 1 mm into the wall, and 0.2: less than a cell
+        d["preserve"][0]["shape"]["min"][2] = into
+        it = Interior(study_from_dict(d), 1.2, 1.2, cell=2.4)
+        it.crossed(it.layout(pitch=9.0), None)
+        assert not it.holding
     it.crossed(it.layout(pitch=9.0))
     assert it.holding
 
@@ -279,6 +280,44 @@ def test_a_pocket_in_a_thickened_wall_is_cut_as_drawn():
         assert mesh.contains(np.c_[np.full(7, -28.0), y, np.full(7, edge + 0.05 * side)]).all()
         assert not mesh.contains(np.c_[np.full(7, -28.0), y, np.full(7, edge - 0.05 * side)]).any()
     assert not mesh.contains([[-24.0, 5.6, 6.5], [-24.0, 5.3, 6.5]]).any()
+
+
+def test_the_wall_is_level_right_up_to_an_opening():
+    # traced on the grid, the wall drooped over its last cell before a pendant's round opening, more here and less there
+    raw = _tray()
+    raw["skin"]["openings"].append({"shape": {"type": "cylinder", "p0": [18, 0, -1], "p1": [18, 0, 4], "r": 5.0},
+                                    "inward": "+z", "depth": 1.2})
+    it = Interior(study_from_dict(raw), 1.2, 1.2, cell=2.4)
+    it.prepare([])
+    for wall in (1.2, 2.0):                              # as drawn, and thicker than the opening is deep
+        mesh, _ = solid(it, Ribs(wall, 1.2, [], []), pitch=0.36)
+        a = np.linspace(0, 2 * np.pi, 40, endpoint=False)
+        near, gone = (np.c_[18 + r * np.cos(a), r * np.sin(a), np.full(40, wall - 0.04)] for r in (5.05, 4.95))
+        assert mesh.is_watertight and mesh.contains(near).all() and not mesh.contains(gone).any()
+
+
+def test_an_opening_that_runs_on_leaves_the_skin_it_does_not_name():
+    # a socket's notch through the end wall and the floor behind it: past its drawn depth it goes through a thicker
+    # wall, and the floor further in stays whole
+    raw = _tray()
+    raw["skin"]["openings"].append({"shape": {"type": "box", "min": [24, -5, -1], "max": [31, 5, 8]}, "inward": "-x", "depth": 1.4})
+    it = Interior(study_from_dict(raw), 1.2, 1.2, cell=2.4)
+    it.prepare([])
+    mesh, _ = solid(it, Ribs(1.2, 1.2, [], []), pitch=0.36)
+    assert mesh.is_watertight
+    assert mesh.contains([[22.4, 0.0, z] for z in (0.1, 0.6, 1.1)]).all()
+    assert not mesh.contains([[22.8, 0.0, 0.6], [26.0, 0.0, 0.6], [29.5, 0.0, 4.0]]).any()
+
+
+def test_a_floor_with_no_rib_on_it_is_one_plane():
+    # ribs of no height still pulled the wall up by 0.03 mm under them, in stripes across a Raspberry Pi case's floor
+    it = Interior(study_from_dict(_tray()), 1.5, 1.2, cell=2.4)
+    it.prepare(it.layout(pitch=18.0))
+    mesh, _ = solid(it, Ribs(1.5, 1.2, it.planes, [0.0] * len(it.planes)), pitch=0.36)
+    c, n = mesh.triangles_center, mesh.face_normals
+    floor = (n[:, 2] > 0.99) & (np.abs(c[:, 2] - 1.5) < 0.2) & (np.abs(c[:, 0]) < 25) & (np.abs(c[:, 1]) < 13)
+    near = floor & (np.hypot(c[:, 0], c[:, 1]) > 10)             # clear of the mount's fillet
+    assert near.any() and np.ptp(c[near][:, 2]) < 0.01
 
 
 def test_where_no_plain_shell_holds_the_strongest_is_read_in_the_solid():

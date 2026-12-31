@@ -45,7 +45,7 @@ def main():
     part = trimesh.load(a.part, force="mesh")
     lo, hi = part.bounds
     c = 0.5 * (lo + hi)
-    span = float(np.max(hi - lo)) * 1.45
+    span = max(float(np.max(hi - lo)) * 1.45, float(np.max(np.ptp(obj.vertices, axis=0))) * 0.72)      # the bar in view too
     sc = Scene(a.title, panel_size=(640, 520))
     p1 = sc.panel("the scan: points", view=(22, -60), center=c, span=span)
     p1.mesh(pts, color=(0.25, 0.45, 0.85), crease=10)

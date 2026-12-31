@@ -89,7 +89,14 @@ write a pass yourself or change a limit after seeing a result.
    rest from the first) make partial shapes: a half ring is a tube
    intersected with a box, a ring with a gap a tube minus a box. Preserve only the interface itself, never a box round a component:
    a preserved slab is a slab in the result, and the optimizer has nothing
-   to design there.
+   to design there. That goes for a flat face a bought body sits on too (a
+   light under its mount, a motor on a flange): give its load `"mate": "-z"`,
+   the way from the part into the body, with the body kept out, and the
+   optimizer decides how much of the face to meet and where. Glued or taped
+   on, say what the joint takes (`mateStrength`, MPa; foam tape 0.48): it
+   sets how much contact is enough. Preserve the
+   whole face only when all of it has work to do (a gasket), and the bosses
+   the screws need on their own.
    A bearing seat narrower than the part: the seat (its OD, its width) is a
    keep-out and the region the load or support acts on, a narrower keep-out
    runs through for the shaft or inner race, and the preserved ring covers
@@ -462,7 +469,11 @@ write a pass yourself or change a limit after seeing a result.
    `OUT/checkpoint` at no cost, the one it was in goes on from its last
    checkpoint (every 8 iterations), and the result is the one the
    uninterrupted run would have delivered, to the bit. Relaunch it detached,
-   as the first time.
+   as the first time. A run that would fill the memory is stopped before
+   the machine is, and goes on by itself from its checkpoint with one thing
+   at a time (`--memory-limit GB` sets a lower cap); if that does not fit
+   either it ends `failed` with the reason. It never coarsens the grid for
+   you: a larger `resolution.pitch` needs less memory and is a coarser answer.
    Progress is JSON lines on stderr. A `safetyFactor` goal runs several
    optimizations plus a fine re-check of the pick: at 20k cells on one core
    expect 10-30 minutes (a fixed `volumeFraction` is a few minutes).

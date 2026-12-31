@@ -92,6 +92,17 @@ def _tube(p0, p1, r, r_inner=0.0):
     return out
 
 
+def _box_bounds(b: dict):
+    """An inline box's bounds: min and max, or center and size, turned by axes or not."""
+    if "min" in b:
+        return np.asarray(b["min"], float), np.asarray(b["max"], float)
+    c, ext = np.asarray(b["center"], float), 0.5 * np.asarray(b["size"], float)
+    if b.get("axes") is not None:
+        e1, e2 = (np.asarray(x, float) / np.linalg.norm(x) for x in b["axes"])
+        ext = np.abs(np.stack([e1, e2, np.cross(e1, e2)], 1)) @ ext
+    return c - ext, c + ext
+
+
 def _exit_distance(d: dict, p, direction) -> float:
     """How far from p along `direction` the ray leaves the bounding box of
     the design space's boxes (0 when it has none)."""
@@ -99,22 +110,7 @@ def _exit_distance(d: dict, p, direction) -> float:
     boxes = [s for s in (ds if isinstance(ds, list) else [ds]) if isinstance(s, dict) and s.get("type") == "box"]
     if not boxes:
         return 0.0
-    los, his = [], []
-    for b in boxes:
-        if "min" in b:
-            los.append(b["min"])
-            his.append(b["max"])
-            continue
-        # center + size, turned by axes or not: the box's own bounding box
-        c, sz = np.asarray(b["center"], float), 0.5 * np.asarray(b["size"], float)
-        if b.get("axes") is not None:
-            e1, e2 = (np.asarray(x, float) / np.linalg.norm(x) for x in b["axes"])
-            R = np.stack([e1, e2, np.cross(e1, e2)], 1)
-            ext = np.abs(R) @ sz
-        else:
-            ext = sz
-        los.append(c - ext)
-        his.append(c + ext)
+    los, his = zip(*(_box_bounds(b) for b in boxes))
     lo = np.min(los, axis=0)
     hi = np.max(his, axis=0)
     p, u = np.asarray(p, float), np.asarray(direction, float)
@@ -207,7 +203,7 @@ def _seat_slabs(d: dict, fs) -> None:
         sh = sp.get("shape") if isinstance(sp, dict) else None
         if not isinstance(sh, dict) or sh.get("type") != "box" or sp.get("push") is not None or sp.get("fix") == "pin":
             continue
-        slo, shi = np.asarray(sh["min"], float), np.asarray(sh["max"], float)
+        slo, shi = _box_bounds(sh)
         size = np.minimum(shi, hi) - np.maximum(slo, lo)
         thin = int(np.argmin(size))
         fix = sp.get("fix", "all")

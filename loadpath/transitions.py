@@ -189,6 +189,8 @@ def _plates(study, kept, face, part, seed=0):
         if len(b) * each < t * t or not len(c):          # all covered, or a plate held only by its edges, which this rule does not size
             continue
         r = study.preserve[np.bincount(rid[k]).argmax()]
+        if r.id == "skin":                               # a shell is the body, held all round: not a pad standing out past one
+            continue
         p = _pressure(study, r, nn, area)
         d, far = cKDTree(P[c]).query(P[b])[0], None
         if p > 0:

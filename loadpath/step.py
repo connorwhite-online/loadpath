@@ -2263,7 +2263,9 @@ def read_step(path):
 
 def shape_to_trimesh(shape, deflection=0.002, angle=0.05, chunk=2000):
     """Triangulate an OpenCascade shape finely (chord `deflection` mm) into a
-    trimesh: how to measure a B-rep with the mesh tools."""
+    trimesh: how to measure a B-rep with the mesh tools. Its
+    metadata["brepFace"] is the B-rep face each triangle lies on (in
+    TopExp_Explorer's order)."""
     import trimesh
     from OCP.BRep import BRep_Builder, BRep_Tool
     from OCP.BRepMesh import BRepMesh_IncrementalMesh
@@ -2281,7 +2283,7 @@ def shape_to_trimesh(shape, deflection=0.002, angle=0.05, chunk=2000):
     while ex.More():
         faces.append(TopoDS.Face(ex.Current()))
         ex.Next()
-    V, F = [], []
+    V, F, of = [], [], []
     off = 0
     bb = BRep_Builder()
     for c0 in range(0, len(faces), chunk):
@@ -2290,7 +2292,7 @@ def shape_to_trimesh(shape, deflection=0.002, angle=0.05, chunk=2000):
         for f in faces[c0:c0 + chunk]:
             bb.Add(comp, f)
         BRepMesh_IncrementalMesh(comp, deflection, False, angle, True)
-        for f in faces[c0:c0 + chunk]:
+        for k, f in enumerate(faces[c0:c0 + chunk], c0):
             loc = TopLoc_Location()
             tri = BRep_Tool.Triangulation_s(f, loc)
             if tri is None:
@@ -2308,9 +2310,11 @@ def shape_to_trimesh(shape, deflection=0.002, angle=0.05, chunk=2000):
                 t = t[:, [0, 2, 1]]
             V.append(v)
             F.append(t - 1 + off)
+            of.append(np.full(nt, k))
             off += nn
         BRepTools.Clean_s(comp)
     m = trimesh.Trimesh(np.concatenate(V) if V else np.zeros((0, 3)),
                         np.concatenate(F) if F else np.zeros((0, 3), np.int64), process=True)
     m.merge_vertices(digits_vertex=6)
+    m.metadata["brepFace"] = np.concatenate(of) if of else np.zeros(0, np.int64)
     return m

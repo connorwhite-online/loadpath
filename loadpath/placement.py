@@ -260,7 +260,7 @@ class _Group:
 
 def place(exterior, components: list, *, skin: float = 1.0, openings=None, fixed=None, rules: dict | None = None,
           base_dir=None, pitch: float | None = None, beam: int = 3, margin: float | None = None,
-          on_progress=None, access=None, judge=None, material=None, process=None) -> dict:
+          on_progress=None, access=None, judge=None, material=None, process=None, seats="worst") -> dict:
     """Place components inside an exterior. See the module docstring.
 
     exterior: a Shape (closed). components: [{id, shape | size, mass?,
@@ -278,7 +278,8 @@ def place(exterior, components: list, *, skin: float = 1.0, openings=None, fixed
     (wires.placement_judge lays each cable between the parts placed so far,
     so a layout that cannot be wired is dropped, and a shorter, easier
     harness is preferred). rules.heat: see `_heat_cost`. margin: mm every
-    part keeps, or None: from `material`, `process` and each part's size.
+    part keeps, or None: from `material`, `process` and each part's size,
+    for `seats` that fit at the "worst" sizes or by "rss" (interiorfits.side_gap).
 
     Returns {placements: {id: {rotation, translation, matrix, ...}},
     groups, layout cost, clearance per component, blocked, seconds}. The
@@ -390,7 +391,7 @@ def place(exterior, components: list, *, skin: float = 1.0, openings=None, fixed
         else:
             tol = max((byid[m]["tolerance"] for m in mem if byid[m].get("tolerance") is not None), default=None)
             sides, src = side_gap({**c, **({"tolerance": tol} if tol is not None else {})},
-                                  np.ptp(np.asarray(meshes[cid].bounds), axis=0), material, process)
+                                  np.ptp(np.asarray(meshes[cid].bounds), axis=0), material, process, goal=seats)
             needs[cid] = (max(sides), src)
         g = _Group(cid, mem, meshes, masses, rl, rot, needs[cid][0])
         if sides is not None and max(sides) - min(sides) > 0.02 and not any(
@@ -680,6 +681,18 @@ def place(exterior, components: list, *, skin: float = 1.0, openings=None, fixed
         sl = g.margin - lr["fit"] if opening is not None else 0.0
         things = {**{f"the {k} (fixed)": sh.sdf for k, sh in fixed}, **{k: sh.sdf for k, sh in given_shapes.items()},
                   **{k: (lambda p, gg=gb_all[k], RT=RT: gg.room_sdf(*RT, p)) for k, RT in s["poses"].items()}}
+        if opening is not None and len(g.members) > 1:
+            # what it carries is short of room up at the opening, where it belongs, not at the depth where it all but fits: a
+            # pendant's magnets were read 4.5 mm down, under the lid they sit in
+            own = (_dense(g.meshes[lr["member"]], 0.6) - g.pivot) @ R.T
+            fits = lambda tt: float(_exact_room(own + tt, exterior, skin, op_shapes, [], {}, [], opening, lr["recess"] - g.margin,
+                                                sl, g.through, g.rim, g.fine).min()) >= g.margin - 1e-6
+            step = 4 * G.h if fits(t) else 0.0
+            while step > 0.02:
+                if fits(t + step * lr["axis"]) and (t + lr["fp"] - lr["p0"]) @ lr["axis"] < 30 * G.h:
+                    t = t + step * lr["axis"]
+                else:
+                    step *= 0.5
         for m in g.members:
             p = (_dense(g.meshes[m], 0.6) - g.pivot) @ R.T
             p = np.vstack([p + v for v in g.kept(R)]) + t
@@ -1227,14 +1240,9 @@ def _body(mesh):
 
 
 def _faces_exact(sh, width: float | None = None) -> None:
-    """A mesh's distances exact within three of its grid's cells (or `width` mm), where
-    libigl is installed to do it in a second or two; else as they are. Read
+    """A mesh's distances exact within three of its grid's cells (or `width` mm). Read
     between the grid's nodes a point in a corner still comes out up to a
     third of a cell too near, never too far (`_exact_room`, `exact`)."""
-    try:
-        import igl  # noqa: F401
-    except ImportError:
-        return
     if getattr(sh, "mesh", None) is not None:
         sh.exact_band(width or 3.0 * float(np.max(sh.mesh.extents)) / sh._GRID_CELLS)
 
@@ -1297,7 +1305,8 @@ class _Rim:
     def bead(self, exterior, step=0.25):
         """The beads themselves, one closed mesh an opening: what of the skin is further than its thickness from the
         exterior's outer faces. Drawn on a `step` mm grid of exact distances, so it leaves the wall whole to a few
-        hundredths of a millimetre."""
+        hundredths of a millimetre. It runs two steps out into the opening, where there is nothing to cut: ended on the
+        opening's own wall, the corner the grid rounds was the rim (a pendant's, ragged by 0.07 mm)."""
         import trimesh
         from skimage import measure
         out = []
@@ -1310,10 +1319,10 @@ class _Rim:
             P = np.stack(np.meshgrid(*ax, indexing="ij"), -1).reshape(-1, 3)
             e = exterior.sdf(P)
             v = np.full(len(P), 1.0)
-            i = np.flatnonzero((e < 2 * step) & (e > -self.skin - 2 * step) & (g.sdf(P) < self.skin + 1.0))
+            i = np.flatnonzero((e < 4 * step) & (e > -self.skin - 2 * step) & (g.sdf(P) < self.skin + 1.0))
             if not len(i):
                 continue
-            v[i] = np.maximum(self.skin + 0.02 - self.outer(P[i]), e[i])
+            v[i] = np.maximum(self.skin + 0.02 - self.outer(P[i]), e[i] - 2 * step)
             # past the skin's own depth it is cavity: cut there too, or a film of it stays
             j = np.flatnonzero((e <= -self.skin - 2 * step) & (g.sdf(P) < self.skin + 1.0))
             v[j] = -step

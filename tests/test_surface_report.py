@@ -17,7 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from loadpath import mcp_server  # noqa: E402
 from loadpath.delivery import NOT_FINISHED, delivery  # noqa: E402
-from loadpath.surfaceread import finished, product, read  # noqa: E402
+from loadpath.surfaceread import finished, product, read, sentences  # noqa: E402
 from test_transitions import _box, _part, _study  # noqa: E402
 
 
@@ -35,7 +35,7 @@ def _delivered(surface, passes=True):
 def test_a_torn_joint_is_named_with_its_place_and_the_part_is_not_finished():
     s = read(_study(), _torn())
     f = s["findings"][0]
-    assert s["ok"] is False and s["checks"]["joints"] == "1 found", s
+    assert s["ok"] is False and s["checks"] == {"joints": "1 found", "flats": "clean"}, s
     assert f["what"] == "ragged edge" and f["where"] == "pad" and 0 <= f["at"][0] <= 30 and f["at"][2] == pytest.approx(2, abs=0.1), f
     d = _delivered(s)
     assert d["passes"] is True and d["finished"] is False and d["surface"] == s        # strong, and said not to be done
@@ -43,10 +43,18 @@ def test_a_torn_joint_is_named_with_its_place_and_the_part_is_not_finished():
     assert d["makeIt"].startswith(NOT_FINISHED)
 
 
+def test_many_faults_of_one_place_are_one_warning():
+    f = {"part": "cover", "check": "joints", "what": "bare plate", "where": "mount-battery", "at": [1.0, 2.0, 3.0], "why": "thin"}
+    b = {"ok": False, "checks": {}, "findings": [f] * 8 + [{**f, "where": f"mount-{i}"} for i in range(9)]}
+    said = sentences(b)
+    assert said[0] == "surface: bare plate at cover 'mount-battery' near [1.0, 2.0, 3.0]: thin, and 7 more like it there", said
+    assert len(said) == 7 and said[-1].startswith("surface: 4 more places"), said
+
+
 def test_a_drawn_joint_is_finished():
     s = read(_study(), _part(_box([0, 0, 1], [30, 30, 20])))
     d = _delivered(s)
-    assert s["ok"] is True and s["checks"] == {"joints": "clean"} and d["finished"] is True and s["notRead"]
+    assert s["ok"] is True and s["checks"] == {"joints": "clean", "flats": "clean"} and d["finished"] is True and s["notRead"]
     assert not [w for w in d["warnings"] if w.startswith("surface")] and not d["makeIt"].startswith(NOT_FINISHED)
     assert _delivered(s, passes=False)["finished"] is False
 
@@ -62,12 +70,35 @@ def test_a_missing_package_is_not_read_and_not_clean(monkeypatch):
     assert finished(True, None) is None
 
 
-def test_a_step_is_graded_only_where_it_has_faces_fitted_to_it():
+def test_a_face_in_two_planes_is_a_patchwork():
+    lid = trimesh.boolean.union([_box([0, 0, 0], [30, 30, 2.0]), _box([0, 0, 0], [15, 30, 2.1])], engine="manifold")
+    V = lid.vertices.copy()
+    V[(np.abs(V[:, 0] - 15) < 0.01) & (V[:, 2] > 2.05), 0] -= 1.0              # a shallow ramp between them, as ours come out
+    s = read(_study(preserve=False), trimesh.Trimesh(V, lid.faces))
+    assert s["checks"]["flats"] == "1 found" and s["ok"] is False, s
+    assert s["findings"][0]["what"] == "patchwork" and 13 < s["findings"][0]["at"][0] < 16, s
+
+
+def test_a_step_is_graded_as_surface_check_grades_it(tmp_path, monkeypatch):
     pytest.importorskip("OCP")
     from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
 
-    s = read(_study(), _part(_box([0, 0, 1], [30, 30, 20])), step=BRepPrimAPI_MakeBox(10.0, 10.0, 10.0).Shape())
-    assert s["ok"] is True and s["checks"]["step"] == "nothing to read", s
+    from loadpath import classa, step
+
+    f = str(tmp_path / "box.step")
+    step.write_step(BRepPrimAPI_MakeBox(10.0, 10.0, 10.0).Shape(), f)
+    st, part = _study(), _part(_box([0, 0, 1], [30, 30, 20]))
+    s = read(st, part, step=f)
+    assert s["ok"] is True and s["checks"]["step"] == "nothing to read", s      # facets: read on the mesh
+    monkeypatch.setattr(step, "_faces_report", lambda *a: {"smoothArea": 1.0})
+    monkeypatch.setattr(classa, "check_file", lambda p: {
+        "failures": [{"metric": "G1", "value": 0.4, "unit": "deg", "limit": 0.1, "edge": 7, "faces": [1, 2], "point": [1, 2, 3]},
+                     {"metric": "wiggle", "value": 5, "unit": "extrema", "limit": 3, "face": 4, "point": [4, 5, 6]},
+                     {"metric": "flat", "value": 0.1, "unit": "mm", "limit": 0.01, "point": [7, 8, 9], "pieces": 3, "flatness": 0.1, "area": 90.0}],
+        "faceWiggle": {"failures": [{"face": 4, "from": [4, 5, 6], "heightUm": 12.0, "turnDeg": 2.0}]}})
+    s = read(st, part, step=f)
+    assert [(x["what"], x["where"], x["at"][0]) for x in s["findings"]] == [
+        ("G1", "STEP edge 7 (faces 1-2)", 1), ("wiggle", "STEP face 4", 4), ("patchwork", "flat face of 90 mm2", 7), ("ripple", "STEP face 4", 4)], s
 
 
 def _half(lo, hi, back):
