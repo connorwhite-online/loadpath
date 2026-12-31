@@ -178,6 +178,27 @@ def box(lo, hi):
     return trimesh.creation.box(bounds=[lo, hi])
 
 
+def mouth(maker, axis, at, lo, hi, a, b):
+    """The maker's own hole: what their case leaves open at `at` along the axis, inside a window (lo to hi in the other two),
+    from a to b. Drawn as boxes, the vents came out with square ends and stopped short of the side walls they run down."""
+    import trimesh
+    from shapely.geometry import box as window
+    from shapely.ops import unary_union
+    k = "xyz".index(axis)
+    i, j = [q for q in range(3) if q != k]
+    T = np.eye(4)[[i, j, k, 3]]                                          # to (i, j, k): a plane with the axis up
+    T[2, 3] = -at
+    cut = lambda m: unary_union(m.section(plane_normal=np.eye(3)[k], plane_origin=at * np.eye(3)[k]).to_2D(to_2D=T)[0].polygons_full)
+    left = window(*lo, *hi).intersection(cut(maker.convex_hull)).difference(cut(maker)).buffer(-0.15, join_style="mitre").buffer(0.15, join_style="mitre").simplify(0.005)   # a gap where two parts meet is no hole
+    hole = max(getattr(left, "geoms", [left]), key=lambda q: q.area)
+    m = trimesh.creation.extrude_polygon(hole, b - a)
+    m.apply_translation([0, 0, a - at])
+    m.apply_transform(np.linalg.inv(T))
+    if m.volume < 0:
+        m.invert()
+    return m
+
+
 def _manifold(m):
     import manifold3d as m3
     return m3.Manifold(m3.Mesh(np.asarray(m.vertices, np.float32), np.asarray(m.faces, np.uint32)))
@@ -206,6 +227,44 @@ def sound(k):
 def minus(a, *cuts):
     import manifold3d as m3
     return sound(_manifold(a) - m3.Manifold.batch_boolean([_manifold(c) for c in cuts], m3.OpType.Add))
+
+
+def outside_kept(out: str, depth: float = 0.5, off: float = 0.15, around: float = 2.0) -> dict:
+    """{opening: {"shut": mm^2, "opened": mm^2}}: how far the brief's holes differ from the maker's, for a product written
+    to `out`. Read `depth` under the outside within `around` of each opening: plastic the brief leaves where the maker's
+    parts are open, and a hole where the maker has plastic, both only more than `off` from the maker's edge.
+
+    A finished part is judged against its brief, so a hole drawn wrong in the brief passes every reading there: the Pi 3
+    case went into the README with square vents that stopped short of the maker's round ones (2026-12-31)."""
+    import glob
+
+    import trimesh
+
+    from ...shapes import MeshShape
+    load = lambda f: trimesh.load(os.path.join(out, f), force="mesh")
+    with open(glob.glob(os.path.join(out, "*.brief.json"))[0]) as fh:
+        brief = json.load(fh)
+    with open(os.path.join(out, "original", "product.json")) as fh:
+        parts = json.load(fh)["parts"]
+    skin, holes = load(brief["exterior"]), {o["id"]: load(o["shape"]) for o in brief["openings"]}
+    asked = MeshShape(minus(skin, *holes.values()))
+    # a product whose outside is already sunk where a hole starts: read from the closed outside, holes filled to its hull
+    hull = _manifold(skin.convex_hull)
+    whole = sound(_manifold(union([skin, *holes.values()])) ^ hull)
+    maker = MeshShape(sound(_manifold(union([load(os.path.join("original", q["shape"])) for q in parts]))))
+    r = {}
+    for k, h in holes.items():
+        ax = np.vstack([np.eye(3), -np.eye(3)])                  # the skin round this hole alone, a point per 0.04 mm^2
+        patch = trimesh.intersections.slice_mesh_plane(whole, ax, np.vstack([[h.bounds[0] - around] * 3, [h.bounds[1] + around] * 3]))
+        n = int(patch.area / 0.04)
+        P, f = trimesh.sample.sample_surface(patch, n, seed=1)
+        P = P - depth * patch.face_normals[f]
+        P = P[MeshShape(h).exact_sdf(P) < around]
+        a, m = asked.exact_sdf(P), maker.exact_sdf(P)
+        each = patch.area / n
+        r[k] = {"shut": round(float(((a < 0) & (m > off)).sum() * each), 2),
+                "opened": round(float(((a > 0) & (m < -off)).sum() * each), 2)}
+    return r
 
 
 def write(name: str, out: str, as_built: bool = False, build=None) -> str:

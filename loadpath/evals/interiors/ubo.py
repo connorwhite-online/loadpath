@@ -24,9 +24,9 @@ from __future__ import annotations
 
 import numpy as np
 
-from . import _manifold, board_body, box, minus, solids, source, union
+from . import _manifold, board_body, box, minus, mouth, solids, source, union
 
-PORTS = {   # the frame's own port outlines in its +x wall, y then z
+PORTS = {   # where each port hole is in the frame's +x wall, y then z; the outline itself is read off the frame
     "ethernet": (-24.3, -11.4, -13.0, -2.3), "usb-a": (-5.8, 7.7, -17.4, -2.7), "usb-b": (12.2, 25.6, -17.4, -2.7),
     "usb-c": (38.1, 43.4, -20.0, -5.2), "usb-d": (49.9, 55.3, -20.0, -5.2), "hdmi": (57.1, 71.7, -5.6, 0.7),
     "audio": (29.2, 35.0, -8.4, -2.6), "jack": (67.3, 71.8, -0.3, 4.2), "card": (74.3, 77.5, -12.6, -3.7)}
@@ -65,8 +65,8 @@ def build():
         part[k] = board_body(ms, [0, 0, 1], 0.5, 0.1) if k in big else union(ms)
         if k in big:                                                    # crumbs the collapsing cut loose
             part[k] = max(part[k].split(only_watertight=False), key=lambda m: abs(m.volume))
-    holes = {k: box([46.6, a, c], [50.0, b, d]) for k, (a, b, c, d) in PORTS.items()}
-    front = box([-43.0, -33.0, -29.0], [41.0, 83.0, -25.2])
+    holes = {k: mouth(part["case"], "x", 48.2, (a - 0.3, c - 0.3), (b + 0.3, d + 0.3), 46.6, 50.0) for k, (a, b, c, d) in PORTS.items()}
+    front = mouth(part["ring"], "z", -26.0, (-48.0, -38.0), (46.0, 88.0), -29.0, -25.2)        # the ring's own window
     body = union([part["case"], part["cover"], part["ring"]]).convex_hull
     face = _manifold(part["top-pcb"]).trim_by_plane([0, 0, 1.0], -26.8).to_mesh()         # its display and keys end flush in the window
     part["top-pcb"] = trimesh.Trimesh(face.vert_properties[:, :3], face.tri_verts)
