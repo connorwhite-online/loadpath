@@ -75,6 +75,8 @@ Open, in order of weight (the budget is in SPEED-LOG.md, "A budget for 100x"):
 1. **Find stalls on more parts.** The large factors so far (68x confirm, 26x Mac solver, 5x SDF sign) were stalls,
    not general speed. Sweep the shared benchmark set with solver timing events and fix any solve over 100 s or
    300 CG iterations. The 24-case sweep (suite-79774ad on the iMac branch) found one more (wrist-link-mjf, fixed).
+   Swept again on 2026-12-31 (#132, [table](development-notes/SPEED-LOG.md#stall-hunt-over-the-shared-set-2026-12-31-issue-132)):
+   `bench/stalls.py`, or the evals workflow with `stalls` ticked. Left: the MJF wrist link's tet solve (160 iterations).
 2. **Candidate screen**: reduce arm-link-driven wall time without rejecting the lightest passing fraction.
    Warm starts from above preserve order but one-point calibration misses the pass on both grids ([measurements](development-notes/SPEED-LOG.md#candidate-screen-on-the-driven-arm-158-2026-12-31)).
    Parallel outcomes on idle cores have a projected 1.3-1.8x gain.

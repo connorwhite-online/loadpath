@@ -359,9 +359,52 @@ the whole table: the `evals` workflow with `stalls` ticked. Box for the numbers 
 | multigrid setup, padded node blocks, 15M entries | 24.7 s | 2.1 s | bit for bit |
 | row sorts in the strength and mesh checks, 600k rows | 1.21 s | 0.08 s | bit for bit |
 | wall-bracket-fasteners, final tet check, 1.79M dofs x 16 loads (one solve) | 138 s, 24 iterations | 59 s, 24 iterations | every mass and safety factor printed the same to 7 digits or more |
+| large deflection on 20,898 dofs: SuperLU below 30,000, now PARDISO from 1,500 | 34.2 s | 13.0 s | tip displacement as printed |
+| constrained search, a design whose limb hangs on the void: AMG-CG on the whole grid, 369k dofs x 3 cases (made from the wrist yoke) | 240 s, 400 iterations, then a factor | 13 s, factored at once | compliances as printed |
+| arm-link-sandwich, the whole case: element matrices by einsum (20,000 cells 1.75 s, now 0.34) and the uncompiled lattice operator (2.7x) | 447 s | 227 s | mass and safety factor as printed; kernels to 1e-15 |
 
 wall-bracket-fasteners as a whole, to its third tet verdict: 2,208 s before, 1,242 s after (tests of mine ran beside the
 first ten minutes or so of the before run); solves over 100 s: 3 before, none after.
+
+The whole set, GitHub hosted runner (4 vCPU, 16 GB), full tier, main at 5bb53e3c (so before the last three rows above),
+run 52948862455. Stages are the three largest, wall seconds:
+
+| case | wall s | result | stages, s | slowest solve |
+| --- | ---: | --- | --- | --- |
+| arm-link-cast | 357 | pass, 67.00 g, SF 22.21 | verify 136, optimize 98, tet check 45 | tet cg 1179960, 21it, 24 s |
+| arm-link-driven | 491 | pass, 45.50 g, SF 14.37 | optimize 235, verify 179, reconstruct 55 | factor 621807, 0it, 26 s |
+| arm-link-sandwich | 546 | pass, 41.89 g, SF 6.18 | other 443, verify 103 | factor 435933, 0it, 17 s |
+| arm-link | 212 | pass, 54.25 g, SF 19.01 | tet check 60, verify 47, optimize 33 | tet cg 1009764, 19it, 20 s |
+| bell-crank | 596 | pass, 21.86 g, SF 4.16 | verify 213, optimize (constrained) 114, optimize 74 | mg 192687, 9it, 8 s |
+| enclosure-band-pod | 359 | pass, 3.73 g | optimize (switch) 245, enclosure (rest) 23, reconstruct 19 | - |
+| enclosure-desk-hub | 1130 | FAIL, out of memory | optimize 388, reconstruct 233, verify 203 | factor 385179, 0it, 12 s |
+| enclosure-remote | 1725 | FAIL, 39.85 g | optimize 652, reconstruct 618, verify 351 | factor 444558, 0it, 11 s |
+| enclosure-smart-button | 338 | pass, 6.07 g | verify 81, optimize (switch) 45, check (switch) 45 | mg 1570647, 37it, 28 s |
+| enclosure-speaker | 941 | FAIL, out of memory | assembly paths 267, enclosure (rest) 229, optimize (switch) 158 | - |
+| enclosure-tool-grip | 123 | FAIL, 0.00 g | split 43, enclosure (rest) 22, domain 18 | - |
+| intercooler-pod-core | 218 | pass | heat exchanger 215 | - |
+| lpbf-intercooler-core | 24 | pass | heat exchanger 22, other 2 | - |
+| mbb-beam | 1156 | pass, 15.71 g, SF 1.62 | verify 686, optimize 202, reconstruct 137 | factor 581868, 0it, 47 s |
+| motor-mount | 336 | pass, 27.23 g, SF 4.16 | verify 96, tet check 72, reconstruct 47 | tet cg 433929, 18it, 12 s |
+| printed-hook | 1940 | pass, 32.92 g, SF 2.55 | verify 725, tet check 563, optimize 337 | tet cg 1895577, 18it, 41 s |
+| robot-turret | 3395 | FAIL, out of memory | tet check 1153, verify 1113, optimize (constrained) 435 | tet cg 2305257, 22it, 98 s |
+| robot-upper-arm-fine | 3985 | pass, 160.51 g, SF 6.66 | optimize 3089, tet check 443, verify 220 | tet cg 3683472, 22it, 195 s |
+| robot-upper-arm | 511 | pass, 189.42 g, SF 9.39 | verify 230, optimize 103, tet check 80 | tet cg 2632596, 22it, 38 s |
+| robot-wrist-link-mjf | 480 | pass, 35.65 g, SF 4.87 | verify 175, optimize 110, tet check 91 | tet cg 707157, 160it, 69 s |
+| robot-wrist-yoke | 1716 | pass, 11.74 g, SF 2.32 | optimize (constrained) 781, reconstruct 338, verify 332 | cg 397404, 293it, 122 s |
+| wall-bracket-fasteners | 2934 | pass, 32.15 g, SF 2.59 | tet check 1406, optimize (constrained) 678, verify 411 | tet cg 1789398, 23it, 54 s |
+| wall-bracket | 1170 | pass, 29.16 g, SF 2.60 | verify 350, tet check 244, optimize (constrained) 218 | tet cg 1845552, 17it, 13 s |
+
+- Every part that finished passes, as on 2026-12-28 (run 52334003320), and weighs within 3.2% of it. `baselines/full.json`
+  is older than that: it has the MBB beam at 10.28 g, which 12-28 already read at 15.72.
+- Solves over the limits: the wrist yoke's (122 s; fixed since, not re-run on GitHub: here the yoke takes another path and
+  does not meet it); two tet solves of the fine upper arm at 3.1M and 3.7M dofs (165 and 195 s in 22-23 iterations, with
+  the search's own solves running beside them; 2.4M dofs took 50 s with nothing beside it); two multigrid solves that ran
+  past 300 iterations in 3 and 31 s before the run handed over to another solver.
+- Not a stall by the limits, worth a look: the MJF wrist link's tet solve takes 160 iterations where the others take 16-26.
+- Speaker and desk hub outgrow 16 GB, and so did the turret in its constrained stage (#131 has the memory). Tool grip and
+  remote stop at a load that touches no material, not at a solver. touch-mic-pad and touch-mic-feel were skipped there.
+- The two public truth cases (4-core cloud box): so101-under-arm 251 s, synthetic-mouse 51 s, both pass, no stall.
 
 Tried and left out: a block CG for the 16 columns (20 iterations for 21); the coarse factor in single precision (a
 200:6:3 bar: 54 iterations for 17); what the coarse solve leaves taken in single (a 1000:2:1 bar: 52 for 32).
