@@ -331,6 +331,47 @@ def test_closest_grid_batches_preserve_cell_membership_and_ties(monkeypatch):
         assert done[-1] == (rings == 64)
 
 
+def test_closest_grid_keeps_roundoff_at_the_next_ring_in_play():
+    from loadpath import closestjit
+
+    # The anchor puts the grid origin at -16. The query falls just
+    # below cell 16, but the thin face's centroid rounds into cell 17.
+    # Even a strict comparison with half a cell can stop too early.
+    eps = np.finfo(float).eps
+    p, tip, h = -5*eps, .5 - 8*eps, 2.**-20
+    P = np.array([[p, 0., 0.]])
+    for k, winner in [(0, 0), (2, 1), (4, 1)]:
+        # The point is closer, tied, then farther. Only on an exact
+        # distance tie should the usable normal break the tie.
+        x = -.5 - k*eps
+        tri = np.array([[[x, 0., 0.]] * 3,
+                        [[tip, 0., 0.], [tip + .75, -h, 0.], [tip + .75, h, 0.]],
+                        [[-16. + 1e-9, 0., 0.]] * 3])
+        grid = closestjit.Grid(tri, 1.)
+        q, ids, done = grid.closest(P, max_ring=1)
+        if done[0]:
+            assert ids[0] == winner
+        q, ids, done = grid.closest(P)
+        assert done[0] and ids[0] == winner
+        np.testing.assert_array_equal(q[0], tri[winner, 0])
+
+
+def test_closest_grid_certifies_a_clipped_search_above_a_plane():
+    from loadpath import closestjit
+
+    # Along the normal every triangle is 16 cells away. The unseen
+    # cells must *also* move sideways. The central foot is unique.
+    wall = np.array([[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]])
+    tri = np.stack([wall, wall - [20., 0., 0.], wall + [20., 0., 0.]])
+    P = np.array([[.25, .25, -16.], [.25, .25, 16.]])
+    for origin in (0., 2.**36):
+        grid = closestjit.Grid(tri + origin, 1.)
+        q, ids, done = grid.closest(P + origin, max_ring=1)
+        assert done.all()
+        np.testing.assert_array_equal(ids, 0)
+        np.testing.assert_array_equal(q - origin, [[.25, .25, 0.]] * 2)
+
+
 def test_closest_bounds_keep_rounded_edge_points_and_first_cell_ties():
     from loadpath import closestjit
 

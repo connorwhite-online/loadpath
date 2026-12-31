@@ -7174,6 +7174,62 @@ reopened STEP geometry, zebra images and all 640 ordinary and mirrored
 reference reports. The window containing the wipers still failed
 the deviation check.
 
+### Completing a reference grid search
+
+At a cell boundary rounding can put a query and a triangle's centroid
+two cells apart even when their separation is just below one cell.
+A triangle reaching half a cell from its centroid can then beat a
+candidate at half a cell. The old ring test could also miss an exact
+tie where only the unseen face supplies an offset normal.
+
+Keep the filing radius and visit order. Expand only the search bound
+for rounding at the grid and world scales. Require a strict distance
+advantage before stopping. After the cheap ring test, consider each
+axis on which unseen cells remain. Any unseen facet's closest point
+has a representative beyond at least one such side. Subtract the
+filing reach from the distance to that side. Combine this axial gap
+with the minimum distances to the mesh box on the other two axes.
+The smallest of these bounds covers all unseen facets. In particular,
+a probe above a flat sheet need not search a lateral distance equal to
+its height above the sheet.
+
+Against `63c7e9f4`, repeat the rounded boundary fixture in
+`tests/test_meshops.py` for all six axis permutations, scale the
+geometry and cell by powers of two from −5 to 5, keep the grid origin
+at −16 cells and vary the point's displacement from 0 to 5 machine
+epsilons in cell units. The baseline declared 264 of 396 cases
+complete with the wrong winner, including 66 exact ties. The updated
+search requests another ring in all 396 and returns every expected
+winner. The cases deliberately target the numerical boundary. They do
+not estimate how often it occurs on a car.
+
+On the four Carrera reference meshes above, reset
+`np.random.default_rng(3216)` per window and draw 512 XYZ points
+uniformly in its bounding box. Set the first half's Y to the minimum
+minus eight cells, and the remainder's Y to the maximum plus eight
+cells. Within twelve rings the search completed 278 → 544 of 2,048
+queries. The closest points matched exhaustive projection within
+7.2 × 10⁻¹⁵ mm. Repeat at one cell outside the box. All 4,096 final
+points and triangle IDs matched the baseline. Distances agreed with
+libigl within 5.7 × 10⁻¹⁴ mm. No grades or fitting samples changed.
+
+Repeat the warm timing above. For the two extra workloads use the
+same box sampling procedure with seed 2216 and 256 sites per window.
+
+| Work | Pairs | Median wall ms | Paired change (95% interval) |
+|---|---:|---:|---:|
+| Full GLB | 32 | 105.8 → 104.5 | +4.3% (−0.9% to +17.1%) |
+| Four windows | 48 | 39.0 → 40.4 | +6.2% (−2.7% to +18.9%) |
+| Inspect 16 faces at grid 72 | 24 | 398.0 → 362.6 | −9.5% (−12.5% to −1.4%) |
+| One cell outside | 24 | 148.6 → 153.4 | +6.8% (−4.4% to +26.3%) |
+| Eight cells outside | 24 | 277.6 → 298.4 | +0.8% (−14.4% to +14.9%) |
+
+Fewer rings did not consistently save wall time. Only the inspection
+interval excludes zero. Two separate cold-start pairs including
+compilation and grid construction took 13.0 → 16.0 s with other
+checks running on the host. All 384 ordinary and 256 mirrored
+reference reports still matched on the reopened windows.
+
 ### Interpolating dense mesh references
 
 When the temporary arrays for interpolation would exceed the 2 MiB

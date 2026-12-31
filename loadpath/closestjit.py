@@ -10,6 +10,8 @@ are checked against the whole grid on mixed facets and the Carrera
 assembly, including sample coordinates, owners and cell order.
 Triangle bounds are checked on rounded edges, a tie spanning cells
 and the reopened Carrera windows against the unpruned search.
+Ring termination is checked at a rounded cell boundary, on both sides
+of a flat mesh and against exhaustive projections on the Carrera.
 Repeated corners are checked against segment projections in every
 corner order and on collapsed facets of the Carrera assembly. Exact
 distance ties prefer a face with a normal, then keep visit order.
@@ -272,8 +274,20 @@ def closest_k(P, tri, cand):
 
 
 if _nb is not None:
+    @_nb.njit(cache=True, inline="always")
+    def _unseen_gap(x, origin, i, n, ring, cell, reach):
+        """Distance along one axis to a filing outside the visited block,
+        less the maximum reach of that filing. Expand the boundary before
+        subtracting the query, which may be arbitrarily far from the grid."""
+        gap = np.inf
+        if i > ring:
+            gap = x - (origin + (i - ring) * cell + reach)
+        if i + ring + 1 < n:
+            gap = min(gap, (origin + (i + ring + 1) * cell - reach) - x)
+        return max(0., gap)
+
     @_nb.njit(cache=True, nogil=True, parallel=True)
-    def _grid_closest(P, tri, bounds, lo, cell, dims, start, items, delta, max_ring, out, best, done):
+    def _grid_closest(P, tri, bounds, lo, cell, dims, start, items, reach, box, max_ring, out, best, done):
         n = P.shape[0]
         nx, ny, nz = dims[0], dims[1], dims[2]
         for i in _nb.prange(n):
@@ -323,15 +337,28 @@ if _nb is not None:
                                     dmin = d
                                     out[i, 0], out[i, 1], out[i, 2] = qx, qy, qz
                                     best[i] = t
-                # every cell R + 1 or more away is at least R cells' width
-                # from the point; a triangle there has all its points
-                # within delta of its cells
-                lb = R * cell - delta
-                if lb > 0.0 and dmin <= lb * lb:
+                if R == 0 or dmin == np.inf:
+                    continue
+                # Every unseen filing is beyond at least one open side.
+                # First try the cheap bound common to all six sides.
+                lb = R * cell - reach
+                if lb > 0. and dmin < lb * lb:
                     ok = True
                     break
-                if R >= nx and R >= ny and R >= nz:
-                    ok = dmin < np.inf
+                # The closest point also lies in the mesh box. Combine
+                # the gap on each possible separating axis with the box
+                # gaps on the other two. A clipped side contributes no
+                # unseen cells. Keep ties in play for a better normal.
+                ux = _unseen_gap(px, lo[0], ci, nx, R, cell, reach)
+                uy = _unseen_gap(py, lo[1], cj, ny, R, cell, reach)
+                uz = _unseen_gap(pz, lo[2], ck, nz, R, cell, reach)
+                dx = max(box[0, 0] - px, 0., px - box[1, 0])
+                dy = max(box[0, 1] - py, 0., py - box[1, 1])
+                dz = max(box[0, 2] - pz, 0., pz - box[1, 2])
+                if dmin < min(ux*ux + dy*dy + dz*dz,
+                              dx*dx + uy*uy + dz*dz,
+                              dx*dx + dy*dy + uz*uz):
+                    ok = True
                     break
             done[i] = ok
 
@@ -354,6 +381,17 @@ class Grid:
         np.cumsum(self.start, out=self.start)
         np.remainder(key, len(tri), out=key)
         self.items = key
+        # Rounding the query and a representative into cells can put
+        # them two rings apart even at a separation below one cell.
+        # Allow one float32 spacing across the grid as for the triangle
+        # bounds. Translations enter in float64: budget four operations
+        # at each endpoint (midpoint, two sums and centroid division).
+        # Only relax the stopping bound, never the sampling.
+        span = self.cell * self.dims.max()
+        scale = max(np.max(-self.lo), np.max(hi))
+        pad = np.finfo(np.float32).eps * span + 8 * np.finfo(float).eps * scale
+        self._reach = self.delta + pad
+        self._box = np.stack([self.lo - pad, hi + pad])
         self.bounds = self._triangle_bounds(hi)
 
     def _triangle_bounds(self, hi):
@@ -408,5 +446,5 @@ class Grid:
         best = np.zeros(len(P), np.int64)
         done = np.zeros(len(P), np.bool_)
         _grid_closest(P, self.tri, self.bounds, self.lo, self.cell, self.dims, self.start, self.items,
-                      self.delta, int(max_ring), out, best, done)
+                      self._reach, self._box, int(max_ring), out, best, done)
         return out, best, done
