@@ -1205,7 +1205,13 @@ def _drawn_level(grid, domain: Domain, preserve):
     What is left ragged is mostly a member running out thin on a boss's flush face."""
     idx = np.stack(np.meshgrid(*[np.arange(n) for n in grid.shape], indexing="ij"), -1).reshape(-1, 3)
     sd = _min_sdf(preserve, domain.origin + (idx + 0.5) * domain.pitch).reshape(grid.shape)
-    return np.where(sd < 0.25 * domain.pitch, np.clip(0.5 - DRAWN_SINK - sd / domain.pitch, 0.0, 1.0), grid)
+    drawn = sd < 0.25 * domain.pitch
+    out = np.where(drawn, np.clip(0.5 - DRAWN_SINK - sd / domain.pitch, 0.0, 1.0), grid)
+    # A cell centred just outside the face that a member arrives through keeps the member (the most a cell further out beside it holds):
+    # lowered with the rest, it necked the member at the boss (one bell crank field: SF 3.3 to 1.4)
+    p = np.pad(np.where(drawn, 0.0, grid), 1)
+    beside = np.max([p[2:, 1:-1, 1:-1], p[:-2, 1:-1, 1:-1], p[1:-1, 2:, 1:-1], p[1:-1, :-2, 1:-1], p[1:-1, 1:-1, 2:], p[1:-1, 1:-1, :-2]], axis=0)
+    return np.where(drawn & (sd > 0.0), np.maximum(out, np.minimum(grid, beside)), out)
 
 
 def _isosurface(domain: Domain, xphys: np.ndarray, o: ReconstructOptions, keep_out=(), min_member=None,
