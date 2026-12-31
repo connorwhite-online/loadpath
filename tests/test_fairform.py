@@ -137,3 +137,23 @@ def test_the_wavy_edge_of_a_thin_plate_is_smoothed_along_it():
     after = np.asarray(m.vertices)
     assert after[rim, 1].std() < 0.65 * v[rim, 1].std()      # 0.54; 0.83 smoothed by the plate's thickness alone
     assert m.volume == pytest.approx(volume, rel=0.02)
+
+
+def test_edges_are_turned_to_run_along_a_ridge():
+    from skimage.measure import marching_cubes
+
+    g = np.stack(np.meshgrid(*[np.arange(-8.0, 9.0)] * 3, indexing="ij"), -1)
+    k = np.array([2.0, 1.0, 0.0]) / 5 ** 0.5
+    x = np.clip(g @ k, -4, 4)
+    v, f, _, _ = marching_cubes(np.linalg.norm(g - x[..., None] * k, axis=-1) - 2.0, 0.0)      # a rod two cells in radius
+    before = trimesh.Trimesh(v, f, process=False)
+    after = trimesh.Trimesh(v, fairform.lay_edges(v, f), process=False)
+    assert after.is_watertight and after.is_winding_consistent and np.array_equal(after.vertices, v)
+
+    def off(m):    # degrees the faces are off the rod's own surface
+        c = m.triangles_center - 8.0
+        r = c - np.clip(c @ k, -4, 4)[:, None] * k
+        a = np.degrees(np.arccos(np.clip(np.abs(np.einsum("ij,ij->i", m.face_normals, r)) / np.linalg.norm(r, axis=1), 0, 1)))
+        return np.average(a, weights=m.area_faces), np.percentile(a[m.area_faces > 0.05], 95)
+
+    assert off(after)[0] < 0.85 * off(before)[0] and off(after)[1] < off(before)[1], (off(before), off(after))

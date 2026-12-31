@@ -399,3 +399,55 @@ def fair_iso(iso, pitch, shapes=(), unsmooth=None, within=()):
         return
     iso.vertices = v
     _unfold_smoothing(iso, v0, _umbrella(iso))
+
+
+
+def lay_edges(V, F, rounds=20):
+    """The faces with their edges turned to run the way the surface bends least:
+    of a quad's two diagonals, the one its end normals say stays closer to the
+    surface. Marching cubes lays them by its table, and over a rib's round top,
+    a few cells across, those that run over the ridge stand out as teeth.
+    No vertex moves."""
+    F, n = np.array(F), normals(V, F)
+    m = len(V)
+
+    def rise(a, b):
+        return np.abs(np.einsum("ij,ij->i", n[a] - n[b], V[a] - V[b]))
+
+    for _ in range(rounds):
+        he = np.concatenate([F[:, [0, 1, 2]], F[:, [1, 2, 0]], F[:, [2, 0, 1]]])      # edge a b, opposite c
+        face = np.tile(np.arange(len(F)), 3)
+        key = he[:, 0].astype(np.int64) * m + he[:, 1]
+        order = np.argsort(key)
+        back = np.searchsorted(key, he[:, 1].astype(np.int64) * m + he[:, 0], sorter=order).clip(max=len(key) - 1)
+        twin = order[back]
+        ok = (he[:, 0] < he[:, 1]) & (key[twin] == he[:, 1].astype(np.int64) * m + he[:, 0])
+        e = np.flatnonzero(ok)
+        a, b, c, d = he[e, 0], he[e, 1], he[e, 2], he[twin[e], 2]
+        gain = rise(a, b) - rise(c, d)
+        # only a turn that leaves two good triangles, both facing the surface's way
+        up = n[a] + n[b] + n[c] + n[d]
+        t1, t2 = np.cross(V[a] - V[c], V[d] - V[c]), np.cross(V[d] - V[c], V[b] - V[c])
+        t1, t2 = np.einsum("ij,ij->i", t1, up), np.einsum("ij,ij->i", t2, up)
+        q = ((V[a] - V[b]) ** 2).sum(1)
+        size = np.linalg.norm(up, axis=1) * np.maximum(q, ((V[c] - V[d]) ** 2).sum(1))
+        good = (gain > 1e-3 * np.sqrt(q)) & (np.minimum(t1, t2) > 0.2 * size)
+        lo, hi = np.minimum(c, d).astype(np.int64), np.maximum(c, d)
+        good &= ~np.isin(lo * m + hi, key) & ~np.isin(hi.astype(np.int64) * m + lo, key)
+        pick = np.flatnonzero(good)
+        if not len(pick):
+            break
+        # one turn a face, and one a vertex pair, the best first
+        pick = pick[np.argsort(-gain[pick], kind="stable")]
+        f1, f2 = face[e[pick]], face[twin[e[pick]]]
+        rank = np.arange(len(pick))
+        first = np.full(len(F), len(pick))
+        np.minimum.at(first, f1, rank)
+        np.minimum.at(first, f2, rank)
+        keep = (first[f1] == rank) & (first[f2] == rank)
+        _, once = np.unique((lo * m + hi)[pick[keep]], return_index=True)
+        k = pick[keep][once]
+        f1, f2 = face[e[k]], face[twin[e[k]]]
+        F[f1] = np.stack([a[k], d[k], c[k]], 1)
+        F[f2] = np.stack([d[k], b[k], c[k]], 1)
+    return F
