@@ -53,7 +53,7 @@ warnings. Fix every warning you can before you run.
 loadpath run bracket.json --out out/
 ```
 
-A few minutes. Progress streams to stderr as JSON lines. `out/` gets one STL
+This is the slowest step: tens of minutes for the shelf bracket on a 4-core machine with the default install (a clean-install run was past 35 minutes with `loadpath[mcp]`, where the log says "no PARDISO"). `pip install "loadpath[fast]"` adds the faster direct solvers (PARDISO on x86-64, Accelerate on Apple Silicon); add `[crosscheck]` for the independent tet check. Progress streams to stderr as JSON lines. `out/` gets one STL
 and one render per outcome, `report.json`, and `viewer.html`: open it in a
 browser to orbit the part, colour it by stress or safety factor, animate the
 deformation, cut it open and replay the optimization (`--viewer all` for every
