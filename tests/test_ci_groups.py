@@ -36,8 +36,32 @@ def _listed():
     return out
 
 
+def _marked():
+    """{file name: group} for tests/*.py with a `# ci-group: NAME` line in its first 20 lines (a file joins a
+    group there instead of by an edit to tests.yml, so agents adding tests at once do not collide)."""
+    out = {}
+    for p in (ROOT / "tests").glob("*.py"):
+        for line in p.read_text().splitlines()[:20]:
+            m = re.fullmatch(r"# ci-group: (\w+)\s*", line)
+            if m:
+                out[p.name] = m.group(1)
+    return out
+
+
+def _groups():
+    return set(re.findall(r"^\s*- group: (\w+)", (WORKFLOWS / "tests.yml").read_text(), re.M))
+
+
+def test_a_marked_file_names_a_real_group_and_is_not_also_listed():
+    listed, marked = _listed(), _marked()
+    bad = {f: g for f, g in marked.items() if g not in _groups()}
+    assert not bad, f"`# ci-group:` names a group tests.yml does not have: {bad}"
+    both = sorted(f for f in marked if f in listed)
+    assert not both, f"named by `# ci-group:` and listed in a workflow, so it would run twice: {both}"
+
+
 def test_every_test_file_is_in_a_ci_group():
-    listed = _listed()
+    listed = {**_listed(), **{f: [("marker", "ci-group")] for f in _marked()}}
     files = sorted(p.name for p in (ROOT / "tests").glob("*.py") if p.name not in NOT_TESTS)
     missing = [f for f in files if f not in listed]
     assert not missing, ("in no CI group (add each to a group in .github/workflows/tests.yml that stays "
@@ -71,7 +95,7 @@ def test_a_file_runs_in_one_group_only():
     assert not twice, f"listed in more than one group: {twice}"
 
 
-TESTS = [test_every_test_file_is_in_a_ci_group, test_every_test_in_a_file_is_run,
+TESTS = [test_a_marked_file_names_a_real_group_and_is_not_also_listed, test_every_test_file_is_in_a_ci_group, test_every_test_in_a_file_is_run,
          test_a_file_runs_in_one_group_only]
 
 

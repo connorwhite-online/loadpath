@@ -13,25 +13,57 @@ Question (2026-12-31): which areas, worked in what order, move loadpath toward a
 manufactured part, not only printed ones? This ranks the lists below by what stands between a user and a part they
 can trust. Measured facts are marked; the ranking is judgement.
 
-1. **Proof against broken parts.** Nothing predicted has met a measurement: the structural checks (calibration
-   coupons not yet printed), the antenna solver (no network-analyser trace yet, [ANTENNA.md](ANTENNA.md)), the flow
-   solver (Reynolds number capped, reference unresolved) and the thermal model. Every other claim rests on this one.
-   Measure: rows of predicted against measured, by physics. Cheapest first: print and break the coupons.
-2. **Speed and memory on whole jobs.** Measured, on a first change benchmark of 3 real parts: loadpath met 6 of 9
-   requirement changes and plain CAD code 5 of 10; loadpath's parts were lighter where both passed, but runs took
-   10 to 85 minutes against 0 to 20 and ran out of memory 5 times (benchmark thread; the harness is not in the repo
-   yet, so re-run before quoting). A suite that loses on time loses the user even when it wins on mass. Measure:
-   wall time and peak memory per change, same pass rate.
-3. **Changing a design, not regenerating it.** The benchmark above is the test: move a hole, change a load or a
-   material and get a small, explained diff. Open items are the warm start, local surface refit and stable IDs
-   (Performance item 9). Measure: share of changes that pass, and minutes per change.
-4. **A shop can build from it.** Drawings, GD&T, tolerance stack-up (gap 14a) and the DFM rules of milling, moulding
-   and sheet work (gap 14c) are not built; the library says how to print a part and not when to make it another
-   way. Measure: a part from the truth suite dimensioned and toleranced to a shop's checklist.
-5. **Crisp real inputs and Class-A surfaces.** Rounded corners, creased shells and highlight ripple (kernel items
-   1 to 3). They decide whether a designer's exterior survives a trip through the suite.
-6. **Breadth of function parts.** Snap fits by strain, ducts from ports, gears, springs, welds and shafts, linkages,
-   and a material chosen by performance index (gaps 12, 14b, 14d, 14e). Each is a common request with no route.
+Each item has an id, a measure, where to start, a check and an eval. Claim and landing rules: [SWARM.md](SWARM.md).
+Eval ids are those of `python -m loadpath.evals.truth.run --list`; coverage by industry and process is the table in
+[BENCHMARK-MODELS.md](BENCHMARK-MODELS.md). Where an item says "none yet", writing that eval is its first piece.
+
+**F1. Proof against broken parts.** Nothing predicted has met a measurement: the structural checks (calibration
+coupons not yet printed), the antenna solver (no network-analyser trace yet, [ANTENNA.md](ANTENNA.md)), the flow
+solver (Reynolds number capped, reference unresolved) and the thermal model. Every other claim rests on this one.
+- Measure: rows of predicted against measured, by physics.
+- Start: [CALIBRATION.md](CALIBRATION.md) (print and break the coupons), [VALIDATION.md](VALIDATION.md), `loadpath/calibration.py`.
+- Check: the kit writes `predictions.json`; each broken coupon is a row against it (CALIBRATION.md).
+- Eval: none yet (needs measured data; published experiments are in `tests/test_published_experiments.py`).
+
+**F2. Speed and memory on whole jobs.** Measured, on a first change benchmark of 3 real parts: loadpath met 6 of 9
+requirement changes and plain CAD code 5 of 10; loadpath's parts were lighter where both passed, but runs took
+10 to 85 minutes against 0 to 20 and ran out of memory 5 times (benchmark thread; the harness is not in the repo
+yet, so re-run before quoting). A suite that loses on time loses the user even when it wins on mass.
+- Measure: wall seconds and peak memory per case, same pass rate and masses inside noise.
+- Start: the Speed list below, [SPEED-LOG.md](development-notes/SPEED-LOG.md); memory kills are named in GENERAL-DESIGN gap 12k.
+- Check: `python -m loadpath.evals.run <case>` before and after, on a stated box.
+- Eval: the slowest fast-tier truth cases (`--list`), and the enclosure cases named in Speed item 3.
+
+**F3. Changing a design, not regenerating it.** The benchmark above is the test: move a hole, change a load or a
+material and get a small, explained diff.
+- Measure: share of changes that pass, and minutes per change.
+- Start: [REBUILD.md](REBUILD.md), `loadpath/studydiff.py`, `loadpath/warmmap.py`; Performance item 9 below.
+- Check: `tests/test_rebuild.py`, `tests/test_survive_changes.py`; `loadpath/evals/survive` holds change cases.
+- Eval: `loadpath/evals/survive` (not part of the truth list).
+
+**F4. A shop can build from it.** Drawings, GD&T, tolerance stack-up (gap 14a) and the DFM rules of milling,
+moulding and sheet work (gap 14c) are not built; the library says how to print a part and not when to make it
+another way.
+- Measure: one truth-suite part dimensioned and toleranced to a shop's checklist; DFM checks per process, each with a
+  source for its limit.
+- Start: `loadpath/fits.py`, `loadpath/dfm_reference.py`, GENERAL-DESIGN.md gaps 14a and 14c.
+- Check: new tests beside each rule; a machined and a moulded part from the shared set run through it.
+- Eval: none yet (needs a machined and a moulded case in the coverage table).
+
+**F5. Crisp real inputs and Class-A surfaces.** Rounded corners, creased shells and highlight ripple (kernel items
+1 to 3 below). They decide whether a designer's exterior survives a trip through the suite.
+- Measure: distance to the answer-key STEP (mm) and the Class-A extrema count, per case, in the truth baseline.
+- Start: [TRUTH-EVALS.md](development-notes/TRUTH-EVALS.md), [CLASS-A.md](CLASS-A.md), `loadpath/primitiveread.py`, `loadpath/creasedread.py`.
+- Check: `python -m loadpath.evals.truth.run <case> --gate regressions`.
+- Eval: the surfacing cases in `--list` (SO-ARM101 links, the mouse shells).
+
+**F6. Breadth of function parts.** Snap fits by strain, ducts from ports, gears, springs, welds and shafts, linkages,
+and a material chosen by performance index (gaps 12, 14b, 14d, 14e). Each is a common request with no route.
+- Measure: a part of that kind designed from a sentence and passing its own check; first-try pass rate on the
+  held-out set does not fall.
+- Start: GENERAL-DESIGN.md gaps 12 and 14b to 14e; `loadpath/hardware.py`, `loadpath/handcalc.py`.
+- Check: a test beside the new rule, then the whole eval table.
+- Eval: none yet for most (add a real part per kind to the coverage table first).
 
 Leave out for now: more optimizer iteration speed (measured 1.4x at most, above), editor and viewer polish
 (the suite is a library for agents), further parity rows against other tools (all rows covered; depth is the

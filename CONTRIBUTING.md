@@ -10,6 +10,8 @@ pip install pytest
 python3 -m pytest tests/test_X.py     # run the tests near your change; CI runs the rest
 ```
 
+Working alongside many other agents: [docs/SWARM.md](docs/SWARM.md) (picking and claiming work, which evals to run, landing, releases).
+
 ## Ground rules
 
 - Physics decides, not a heuristic: let a load, a material property or a measurement set a number, and use the helper the repo already has for a quantity instead of a new constant.
