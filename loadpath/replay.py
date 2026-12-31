@@ -21,9 +21,14 @@ exported part. What is drawn, and what was assumed:
   step, from the optimizer's cells to the finished mesh) reads as motion
   and not as a jump. In-between frames are drawing, not solutions; each
   carries the numbers of the recorded state nearest to it.
+
+Drawing it takes 10 to 30 s, and most runs are never watched. So a run only
+saves its recording (save, OUT/playback.npz), and `loadpath replay OUT`
+(into_page) draws it into the run's viewer.html when somebody wants it.
 """
 from __future__ import annotations
 
+import json
 import os
 from concurrent.futures import ThreadPoolExecutor
 
@@ -273,15 +278,30 @@ def payload(study, recorder, outcomes=None, target=None, part=None, frames=FRAME
     """The viewer's `history`, or None when there is nothing to play.
     `outcomes[target]` is the finished part it ends on, `part` its index
     among the viewer's parts."""
-    from .domain import build_domain
-    from .viewer import _clean, _mesh
-
-    runs = attempts(recorder)
-    if not runs:
+    keys, info = states(recorder, outcomes, target)
+    domain = _domain_of(study, keys)
+    if domain is None:
         return None
-    domain = build_domain(study)
-    if any(len(f["x"]) != domain.n_elem for r in runs for f in r["frames"]):
-        return None   # recorded on another grid (a different resolution): nothing to place it on
+    return draw(study, domain, keys, info, outcomes[target].mesh if outcomes and target is not None else None,
+                part, frames, faces)
+
+
+def _domain_of(study, keys, pitch=None):
+    """The grid the states were recorded on, or None (another resolution, or nothing recorded)."""
+    from .domain import build_domain
+
+    cells = {len(f["x"]) for _, f in keys}
+    for kw in ({}, {"cut_walls": True}):   # `run` optimizes thin drawn walls as cut cells, on a coarser grid
+        if len(cells) == 1:
+            domain = build_domain(study, pitch=pitch, **kw)
+            if domain.n_elem in cells:
+                return domain
+    return None
+
+
+def states(recorder, outcomes=None, target=None):
+    """The recorded states to play, [(run, frame)], and {"runs", "skipped"}."""
+    runs = attempts(recorder)
     show = list(range(len(runs)))
     if outcomes and target is not None:
         show = chain(outcomes, runs, target)
@@ -292,9 +312,15 @@ def payload(study, recorder, outcomes=None, target=None, part=None, frames=FRAME
     for n, i in enumerate(show):
         fr = runs[i]["frames"]
         settled = [f for f in fr if (f["beta"] or 0) > (fr[0]["beta"] or 0)]
-        keys += [(n, f) for f in (settled if n and settled else fr)]
+        keys += [(n, {**f, "volumeFraction": runs[i]["volumeFraction"]}) for f in (settled if n and settled else fr)]
+    return keys, {"runs": len(show), "skipped": len(runs) - len(show)}
+
+
+def draw(study, domain, keys, info, finished=None, part=None, frames=FRAMES, faces=FACES):
+    """The viewer's `history` of these states, ending on the `finished` mesh."""
+    from .viewer import _clean, _mesh
+
     canvas = _Canvas(study, domain)
-    finished = outcomes[target].mesh if outcomes and target is not None else None
     end = canvas.of_mesh(finished) if finished is not None else None
 
     # each state's field once, for the pace (how much changes from state to state) and the drawing;
@@ -326,7 +352,7 @@ def payload(study, recorder, outcomes=None, target=None, part=None, frames=FRAME
 
     def record(k, mesh, **more):
         n, f = keys[k]
-        return _clean({"run": n, "volumeFraction": runs[show[n]]["volumeFraction"],
+        return _clean({"run": n, "volumeFraction": f["volumeFraction"],
                        "iteration": f["iteration"], "compliance": f["compliance"], "volume": f["volume"],
                        "beta": f["beta"], "mesh": None if mesh is None else _mesh(mesh, quantize=True)[0], **more})
 
@@ -347,4 +373,52 @@ def payload(study, recorder, outcomes=None, target=None, part=None, frames=FRAME
         out.append(record(last, canvas.mesh((1 - w) * prev + w * end, faces), finishing=True))
     if end is not None and part is not None:
         out[-1]["part"] = part
-    return {"runs": len(show), "skipped": len(runs) - len(show), "frames": out}
+    return {**info, "frames": out}
+
+
+_NUMBERS = ("iteration", "compliance", "volume", "beta", "volumeFraction")
+
+
+def save(path, raw, base_dir, recorder, outcomes, target, part, stl, pitch):
+    """Keep what `loadpath replay` needs to draw the playback later: the
+    study, the states it shows (densities to 1/255, enough to draw), and the
+    finished part's STL, named beside the file. None when nothing was recorded."""
+    keys, info = states(recorder, outcomes, target)
+    if not keys or len({len(f["x"]) for _, f in keys}) != 1:
+        return None
+    x = np.stack([np.round(np.clip(np.asarray(f["x"], np.float32), 0, 1) * 255).astype(np.uint8) for _, f in keys])
+    meta = {**info, "study": raw, "baseDir": os.path.abspath(base_dir), "pitch": pitch, "part": part, "stl": stl,
+            "states": [[n, *(None if f[k] is None else float(f[k]) for k in _NUMBERS)] for n, f in keys]}
+    np.savez_compressed(path, x=x, meta=np.array(json.dumps(meta)))
+    return path
+
+
+def into_page(out):
+    """Draw the playback a run saved in `out` into its viewer.html. The page's path."""
+    import trimesh
+
+    from .spec import study_from_dict
+
+    page, kept = os.path.join(out, "viewer.html"), os.path.join(out, "playback.npz")
+    for p in (page, kept):
+        if not os.path.exists(p):
+            raise ValueError(f"no {p}: `loadpath run` writes it, unless it is told --viewer none")
+    with np.load(kept) as z:
+        meta, x = json.loads(str(z["meta"])), z["x"].astype(np.float32) / 255
+    keys = [(int(s[0]), {**dict(zip(_NUMBERS, s[1:])), "iteration": int(s[1]), "x": xi})
+            for s, xi in zip(meta["states"], x)]
+    study = study_from_dict(meta["study"], base_dir=meta["baseDir"])
+    domain = _domain_of(study, keys, meta["pitch"])
+    if domain is None:
+        raise ValueError(f"{kept} was recorded on another grid than its study gives now")
+    finished = trimesh.load(os.path.join(out, meta["stl"]), force="mesh")
+    history = draw(study, domain, keys, {k: meta[k] for k in ("runs", "skipped")}, finished, meta["part"])
+    with open(page) as fh:
+        text = fh.read()
+    head, rest = text.split('id="loadpath-data">', 1)
+    data, tail = rest.split("</script>", 1)
+    data = json.dumps({**json.loads(data), "history": history}, separators=(",", ":")).replace("</", "<\\/")
+    with open(page + ".part", "w") as fh:
+        fh.write(head + 'id="loadpath-data">' + data + "</script>" + tail)
+    os.replace(page + ".part", page)
+    return page

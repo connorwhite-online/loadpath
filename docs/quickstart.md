@@ -80,8 +80,8 @@ loadpath run arm.json --out out/
 The full run of the shelf-bracket example took 41 minutes on that machine with `[fast]` (18.7 g, safety factor 3.17 confirmed on a tet mesh, goal 3.0, against a 30.3 g draft); I have not timed the arm link's full run. The run peaked near 13.6 GB of the 15 GB available, and an earlier attempt on the same machine was killed for lack of memory, so give a full run 16 GB or more and nothing else heavy beside it. I did not time a full run without `[fast]` to the end (it was past 30 minutes when I stopped it). `[fast]` adds PARDISO on x86-64 (Linux, Windows, Intel Mac) and Accelerate on Apple Silicon; the wheels exist for those platforms but I ran only Linux, and the code falls back to SuperLU or CG where they are missing. Add `[crosscheck]` for the independent tet check. Progress streams to stderr as JSON lines. `out/` gets one STL
 and one render per outcome, `report.json`, and `viewer.html`: open it in a
 browser to orbit the part, colour it by stress or safety factor, animate the
-deformation, cut it open and replay the optimization (`--viewer all` for every
-outcome, `--viewer none` to skip it).
+deformation and cut it open (`--viewer all` for every outcome, `--viewer none`
+to skip it). `loadpath replay out` adds a playback of the optimization to it.
 
 ## 5. Read the report before trusting the part
 

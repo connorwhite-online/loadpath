@@ -101,3 +101,27 @@ def test_a_strut_of_single_cells_stays_in_one_piece():
     x = np.where(d.preserve | ((i[:, 1] == step + 2) & (i[:, 2] == step + 2)), 1.0, 0.0)
     c = replay._Canvas(study_from_dict(BAR), d)
     assert len(c.mesh(c.of_density(x)).split(only_watertight=False)) == 1
+
+
+def test_a_run_records_and_replay_draws_it_later(tmp_path):
+    """`run` leaves the playback undrawn; `loadpath replay OUT` puts it in the page, ending on the finished part."""
+    import json
+    import re
+
+    from loadpath.__main__ import main
+
+    study = tmp_path / "study.json"
+    study.write_text(json.dumps({**BAR, "maxIterations": 12, "material": "pa12", "process": "sls", "goal": {**BAR["goal"], "confirm": "voxel"}}))
+    out = tmp_path / "out"
+
+    def data():
+        return json.loads(re.search(r'id="loadpath-data">(.*?)</script>', (out / "viewer.html").read_text(), re.S).group(1))
+
+    assert main(["run", str(study), "--out", str(out), "--no-render", "--no-bundle"]) == 0
+    before = data()
+    assert before["history"] is None and before["recorded"]
+    assert main(["replay", str(out)]) == 0
+    after = data()
+    assert after["parts"] == before["parts"]
+    assert after["history"]["frames"][-1]["part"] == 0 and len(after["history"]["frames"]) > 8
+    assert main(["replay", str(tmp_path)]) == 2

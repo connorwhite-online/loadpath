@@ -566,6 +566,10 @@ if (H) {
   $("tl").max = H.frames.length - 1;
   $("hist-toggle").onclick = () => setHistory(!S.history);
 }
+else if (DATA.recorded) {
+  $("sec-history").hidden = false; $("hist-toggle").hidden = true;
+  $("hist-note").textContent = "The optimization was recorded. To watch it here, run `loadpath replay` on this page's folder, then reload.";
+}
 function setHistory(on) {
   S.history = on; S.playing = false;
   $("hist-toggle").textContent = on ? "Back to the result" : "Play the optimization";

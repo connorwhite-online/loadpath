@@ -59,7 +59,8 @@ The server lists its tools, parameters and descriptions itself (MCP `tools/list`
    region and a point to look at. Say so to the user instead of calling it done.
    Hand the user the `viewer` page: one HTML file where they can orbit the
    part, colour it by stress, safety factor or displacement, animate the
-   deformation, cut it open and replay the optimization.
+   deformation and cut it open. `loadpath replay OUT` adds the optimization's
+   playback to it (10 to 30 s), when the user wants to watch it.
    **The validator decides, you never do.** Whether a part passes is the
    report's reading, not yours: don't write "passes" or "SF 2.1" from your own
    estimate, don't raise a limit, shorten a lever or loosen a goal after seeing

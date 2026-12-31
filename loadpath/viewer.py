@@ -184,6 +184,7 @@ class Viewer:
         self.overlays: list[dict] = []
         self.arrows: list[dict] = []
         self.history = None
+        self.recorded = False
         self.notes: list[str] = []
 
     def add_part(self, name, mesh, fields=None, strength=None, allowance=1.0, target_sf=None,
@@ -274,7 +275,7 @@ class Viewer:
 
     def to_dict(self) -> dict:
         return _clean({"version": 1, "title": self.title, "subtitle": self.subtitle, "parts": self.parts,
-                       "overlays": self.overlays, "arrows": self.arrows, "history": self.history,
+                       "overlays": self.overlays, "arrows": self.arrows, "history": self.history, "recorded": self.recorded,
                        "notes": self.notes, "created": time.strftime("%Y-%m-%d %H:%M")})
 
     def html(self, standalone: bool = True) -> str:
@@ -333,13 +334,14 @@ def verify_kwargs(result) -> dict:
 
 def study_viewer(result, path=None, history: HistoryRecorder | None = None, outcomes="best",
                  baseline=None, baseline_name="original", fields=True, title=None, max_faces=80_000,
-                 standalone=True, verified=None):
+                 standalone=True, verified=None, recorded=False):
     """A viewer for a StudyResult. `outcomes` is "best", "all" or a list of
     indices; each becomes a selectable part. `fields` verifies each again
     with stress fields (a few seconds to a minute a part: it is the same
     analysis the study ran). `baseline` (a trimesh or a mesh file) is the
     part this replaces, verified under the same loads, to compare against.
-    `history` is a HistoryRecorder the study ran with. `verified`: {outcome
+    `history` is a HistoryRecorder the study ran with, drawn now (10 to 30 s);
+    `recorded` says on the page that `loadpath replay` can add it later. `verified`: {outcome
     index: verify_part(..., fields=True) report} already made (the run's
     results bundle), not made again, and shown even with `fields` off. Returns the HTML, and writes it to
     `path` when given."""
@@ -380,6 +382,7 @@ def study_viewer(result, path=None, history: HistoryRecorder | None = None, outc
         v.add_part(baseline_name, bm, rep["fields"] if rep else None, mat.strength, STRESS_ALLOWANCE,
                    study.goal.safety_factor, st, max_faces=max_faces, kind="baseline")
     v.add_study_context(study)
+    v.recorded = recorded
     if history is not None:
         from .replay import payload
 

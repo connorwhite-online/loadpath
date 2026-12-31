@@ -44,8 +44,9 @@ _QUICK_NOTE = ("LOADPATH_QUICK is set in the server's environment: a coarse grid
                "look; masses and safety factors move by a few to tens of percent). Restart the server without it "
                "for the part to print.")
 _VIEWER_NOTE = ("An interactive 3D page for the user: orbit the part, colour it by stress, safety factor or "
-                "displacement, animate the deformation, cut it open, replay the optimization. Give them the path "
-                "(or open it in a browser); it is one self-contained HTML file.")
+                "displacement, animate the deformation, cut it open. Give them the path "
+                "(or open it in a browser); it is one self-contained HTML file. To let them watch the optimization "
+                "too, run `loadpath replay` on the folder it is in first (10 to 30 s).")
 
 
 

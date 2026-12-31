@@ -30,6 +30,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import shlex
 import shutil
 import sys
 import time
@@ -902,6 +903,9 @@ def main(argv=None):
     rm.add_argument("--out", default="loadpath-remesh")
     rm.add_argument("--base-dir", help="folder relative mesh paths resolve against (default: the study's)")
     rm.add_argument("--no-verify", action="store_true", help="mesh only: skip the stress check")
+    rp = sub.add_parser("replay", help="add the optimization's playback to a run's viewer.html (10 to 30 s; `run` "
+                                       "only records it)")
+    rp.add_argument("out", help="the run's OUT folder")
     rb = sub.add_parser("rebuild", help="old name of `edit` on a study folder or surface output (docs/REBUILD.md)")
     rb.add_argument("prev", help="the previous run's OUT folder")
     rb.add_argument("study", nargs="?", help="the edited study JSON (or give --set)")
@@ -1967,6 +1971,15 @@ def main(argv=None):
             print(fh.read())
         return 0
 
+    if args.cmd == "replay":
+        from .replay import into_page
+        try:
+            print(json.dumps({"ok": True, "viewer": into_page(args.out)}))
+        except (OSError, ValueError) as exc:
+            print(json.dumps({"ok": False, "error": str(exc)}))
+            return 2
+        return 0
+
     raw = _load(args.study)
     base = args.base_dir or os.path.dirname(os.path.abspath(args.study))
     if args.cmd == "check":
@@ -2177,8 +2190,17 @@ def main(argv=None):
                 summary.setdefault("warnings", []).append(
                     "viewer shows parts without stress fields: the time limit was reached "
                     "(`loadpath bundle study.json part.stl` makes them)")
-            study_viewer(result, html, history=rec, outcomes=args.viewer, verified=verified, fields=not late)
+            # recorded, not drawn: most runs are never watched (`loadpath replay OUT` draws it)
+            from .replay import save
+            shown = _viewer_indices(result, args.viewer)
+            bi = result.best if result.best in shown else shown[0]
+            base = args.base_dir or os.path.dirname(os.path.abspath(args.study))
+            kept = save(os.path.join(args.out, "playback.npz"), raw, base, rec, result.outcomes, bi, shown.index(bi),
+                        stems[bi] + ".stl", (summary.get("domain") or {}).get("pitch"))
+            study_viewer(result, html, outcomes=args.viewer, verified=verified, fields=not late, recorded=bool(kept))
             summary["viewer"] = html
+            if kept:
+                summary["replay"] = f"loadpath replay {shlex.quote(args.out)}"
         except Exception as exc:  # noqa: BLE001 - the parts and report matter more than the page
             summary.setdefault("warnings", []).append(f"viewer not written: {exc}")
     from .delivery import delivered, delivery
