@@ -92,3 +92,19 @@ if __name__ == "__main__":
     test_camera_override_background_and_repeatability()
     test_docpack_hero_is_rendered_in_process()
     print("ok")
+
+
+def test_a_square_edge_stays_square_where_a_round_joins_its_two_faces_elsewhere():
+    """Grouped by any path of gentle steps, the top and the wall of a half-rounded block shared their normals at the square edge too."""
+    import trimesh
+
+    from loadpath.fastrender import _creased
+    a = np.linspace(0, np.pi / 2, 10)
+    round_ = np.c_[8 + 2 * np.sin(a), 8 + 2 * np.cos(a)]                        # its outline, seen from above: one corner round, three square
+    from shapely.geometry import Polygon
+    m = trimesh.creation.extrude_polygon(Polygon([(0, 0), *round_[::-1], (0, 10)]), 5.0)
+    V, F, N = _creased(np.asarray(m.vertices), np.asarray(m.faces))
+    fn = np.cross(V[F[:, 1]] - V[F[:, 0]], V[F[:, 2]] - V[F[:, 0]])
+    fn /= np.linalg.norm(fn, axis=1, keepdims=True)
+    lean = np.degrees(np.arccos(np.clip((N[F] * fn[:, None]).sum(2), -1, 1)))
+    assert lean.max() < 12 and lean.max() > 2                                   # smooth round the round, and no further

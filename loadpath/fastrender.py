@@ -54,23 +54,43 @@ def _parts(meshes):
 
     if hasattr(meshes, "faces"):
         meshes = [(meshes, CLAY)]
-    vs, fs, cs, off = [], [], [], 0
+    vs, fs, cs, ns, off = [], [], [], [], 0
     for item in meshes:
         m, col = item if isinstance(item, tuple) else (item, CLAY)
-        sm = trimesh.graph.smooth_shade(m, angle=np.radians(40))   # creased normals, like render3d
-        vs.append(np.asarray(sm.vertices, np.float64))
-        fs.append(np.asarray(sm.faces, np.int32) + off)
-        cs.append(np.broadcast_to(np.asarray(col, float), (len(sm.vertices), 3)))
-        off += len(sm.vertices)
-    return np.concatenate(vs), np.concatenate(fs), np.concatenate(cs), meshes
+        m = trimesh.Trimesh(m.vertices, m.faces, process=False)
+        m.merge_vertices(merge_tex=True, merge_norm=True)
+        v, f, n = _creased(np.asarray(m.vertices, np.float64), np.asarray(m.faces, np.int64))
+        vs.append(v)
+        ns.append(n)
+        fs.append(f.astype(np.int32) + off)
+        cs.append(np.broadcast_to(np.asarray(col, float), (len(v), 3)))
+        off += len(v)
+    return np.concatenate(vs), np.concatenate(fs), np.concatenate(cs), np.concatenate(ns)
 
 
-def _vertex_normals(V, F):
-    fn = np.cross(V[F[:, 1]] - V[F[:, 0]], V[F[:, 2]] - V[F[:, 0]])
-    vn = np.zeros_like(V)
-    for k in range(3):
-        np.add.at(vn, F[:, k], fn)
-    return vn / (np.linalg.norm(vn, axis=1, keepdims=True) + 1e-30)
+def _creased(V, F, angle=40.0):
+    """(vertices, faces, vertex normals), a vertex once for each normal it has. A face's corner is smoothed with the faces round it that lie within `angle` of
+    that face, each by its corner's angle. Grouping faces by any path of gentle steps between them instead put a top face and the wall
+    under it in one group, because they join through a round somewhere else: their square edge was drawn as a wavy round one."""
+    e = [V[F[:, (k + 1) % 3]] - V[F[:, k]] for k in range(3)]
+    fn = np.cross(e[0], -e[2])
+    fn /= np.linalg.norm(fn, axis=1, keepdims=True) + 1e-30
+    unit = [x / (np.linalg.norm(x, axis=1, keepdims=True) + 1e-30) for x in e]
+    wide = np.stack([np.arccos(np.clip(-(unit[k] * unit[k - 1]).sum(1), -1, 1)) for k in range(3)], 1).ravel()
+    at, face = F.ravel(), np.repeat(np.arange(len(F)), 3)
+    order = np.argsort(at, kind="stable")
+    count = np.bincount(at, minlength=len(V))
+    first = np.concatenate([[0], np.cumsum(count)[:-1]])
+    out = np.zeros((len(at), 3))
+    for k in range(int(count.max(initial=0))):                   # the k-th face round each corner's vertex
+        c = np.flatnonzero(count[at] > k)
+        other = order[first[at[c]] + k]
+        near = (fn[face[c]] * fn[face[other]]).sum(1) > np.cos(np.radians(angle))
+        out[c[near]] += fn[face[other[near]]] * wide[other[near], None]
+    size = np.linalg.norm(out, axis=1, keepdims=True)
+    out = np.where(size > 1e-12, out / np.maximum(size, 1e-12), fn[face])
+    _, one, back = np.unique(np.column_stack([at, np.round(out * 1e4).astype(np.int64)]), axis=0, return_index=True, return_inverse=True)
+    return V[at[one]], back.reshape(-1, 3), out[one]
 
 
 def render(meshes, path, size=(3840, 2160), view=(24, -58), fov=20.0, quality="final", ao_samples=None, shadow_samples=None,
@@ -89,8 +109,7 @@ def render(meshes, path, size=(3840, 2160), view=(24, -58), fov=20.0, quality="f
 
     threads = threads or os.cpu_count() or 1
     W, H = size
-    V, F, C, _ = _parts(meshes)
-    VN = _vertex_normals(V, F)
+    V, F, C, VN = _parts(meshes)
     scene = rs.EmbreeScene()
     mc.TriangleMesh(scene, V.astype(np.float32), F)
     lo, hi = V.min(0), V.max(0)
