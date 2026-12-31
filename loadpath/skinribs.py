@@ -43,7 +43,7 @@ from dataclasses import dataclass, field
 import numpy as np
 import scipy.sparse as sp
 from scipy.interpolate import RegularGridInterpolator
-from scipy.ndimage import distance_transform_edt, grey_dilation, grey_erosion
+from scipy.ndimage import distance_transform_edt, grey_dilation, grey_erosion, label
 
 from .wallfem import SUB, WallModel
 
@@ -351,9 +351,13 @@ class Interior:
         run the whole way. `reach` is how high a rib may be at each point."""
         self.reach = np.full(self.depth.shape, self.most)
         self.webs = {}                  # per mount: how high a web that carries it stands
-        self.standing, self.tied = {}, {}
+        self.standing, self.tied, self.rooted = {}, {}, set()
         for mid, d in self.mounts.items():
             self._webbed(mid, d)
+            # one that runs into the wall itself, every piece of it, needs a web only where a load says so
+            lab, n = label(d < 0, np.ones((3, 3, 3)))
+            if n and len(np.unique(lab[(d < 0) & (self.depth > 0) & (self.depth < self.wall0)])) == n:
+                self.rooted.add(mid)
 
     def _webbed(self, mid, d, piece: bool = False):
         """The web that would carry the mount (or the piece of one) at distance d: its height, under `mid`. The way
@@ -624,10 +628,10 @@ class Interior:
             out += [(a, mid + i * pitch) for i in range(-k, k + 1)]
         return out
 
-    def crossed(self, planes, every: bool = False):
+    def crossed(self, planes, every: bool | None = False):
         """`planes`, with two near the ends of each mount's longer side picked (or added) to be webs that
         always reach it: a mount on one web tips, and one no rib need reach floats. `every`: all the planes
-        that cross a mount do.
+        that cross a mount do; None: only the mounts that do not stand on the wall by themselves get theirs.
 
         Two planes stand `apart` or more clear of each other, as ribs should (and a cutter gets
         in): the smallest mounts, which leave least choice, place their webs first, the larger use
@@ -637,7 +641,7 @@ class Interior:
         step = self.apart + self.width if self.apart else 0.0
         spans = []
         for mid in self.mounts:
-            if mid not in self.webs:
+            if mid not in self.webs or every is None and mid in self.rooted:
                 continue
             idx = np.argwhere(self.mounts[mid] < 0)
             lo, hi = self.lo + self.w * idx.min(0), self.lo + self.w * (idx.max(0) + 1)
@@ -1289,8 +1293,8 @@ def solid(it: Interior, ribs: Ribs, pitch: float = 0.3, fillet: float | None = N
 
 def baseline(it: Interior, factor=None, pitches=(8.0, 12.0, 18.0, 27.0), walls=(1.0, 1.2, 1.4, 1.7, 2.0), steps: int = 4,
              gap_share: float = np.inf, apart: float = 0.0, known: dict | None = None, on_progress=None) -> dict:
-    """The plain design an engineer starts from: one wall, a square grid of ribs of one height, webs
-    under the mounts; the lightest over pitch, height and wall that meets the limits `size` meets, read
+    """The plain design an engineer starts from: one wall, a square grid of ribs of one height, the mounts on
+    their own feet or with webs under them; the lightest over pitch, height and wall that meets the limits `size` meets, read
     by the same model; where none does, the strongest, with `short` how far over it is. `known` keeps what
     has been read, so asking
     again with another `factor` solves only what is new."""
@@ -1312,7 +1316,7 @@ def baseline(it: Interior, factor=None, pitches=(8.0, 12.0, 18.0, 27.0), walls=(
         r = known[key]
         worst = float(max(max(np.array(r["stress"]) * factor), max(r["gap"]) / gap_share))
         mass = r["volume"] * it.material.density * 1e-3
-        tried.append({"wall": wall, "pitch": pitch, "webs": "all" if every else "two", "height": height,
+        tried.append({"wall": wall, "pitch": pitch, "webs": {None: "none", False: "two", True: "all"}[every], "height": height,
                       "mass": mass, "worst": worst})
         nonlocal strongest
         if strongest is None or worst < strongest[0]:
@@ -1330,7 +1334,7 @@ def baseline(it: Interior, factor=None, pitches=(8.0, 12.0, 18.0, 27.0), walls=(
             it.laid = (pitch, every)
         return float(it.fill(wall, [0.0] * len(it.planes), it.bases)[0].sum()) * it.model.dv * it.material.density * 1e-3
     grids = sorted({max(p, apart) for p in pitches})
-    for pitch, every in [(p, e) for p in grids for e in (False, True)]:
+    for pitch, every in [(p, e) for p in grids for e in (None, False, True)]:
         if best is None:
             if pitch > grids[0]:
                 break                                       # the closest ribs did not hold: fewer will not
@@ -1594,8 +1598,8 @@ def write(study_path: str, out_dir: str, design: str = "baseline", on_progress=N
      "mass": g, "volume": mm^3, "wall", "ribWidth", "ribPitch": mm, "ribHeight": mm (baseline; null when
      sized), "atLeastWall": the wall is the thinnest the process makes, "safetyFactor": read on tetrahedra, "goal", "includes", "cases", "rounds", "roomUsed", "wallFrom", "sets", "stl", "seconds"}
 
-    The solid is the whole printed part: skin, ribs, the study's mounts as they are drawn and two webs to
-    each. A lip, a boss or a snap is in it where the study preserves one."""
+    The solid is the whole printed part: skin, ribs, the study's mounts as they are drawn and, where a load needs
+    them or a mount does not reach the wall, webs to it. A lip, a boss or a snap is in it where the study preserves one."""
     import json
 
     from .spec import study_from_dict

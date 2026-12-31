@@ -60,6 +60,20 @@ def test_a_half_that_holds_nothing_is_read_too():
     assert 0 < r["stress"][0] < 9 and r["gap"] == [0.0]
 
 
+def test_a_post_on_the_wall_gets_no_web_unless_a_load_asks(tray):
+    """A pad in the air has to have webs; one that stands on the floor is tried without."""
+    tray.crossed(tray.layout(pitch=9.0), None)
+    assert set().union(*tray.holding.values()) == {"mount-part"}
+    tray.crossed(tray.layout(pitch=9.0))
+    d = _tray()
+    d["preserve"][0]["shape"]["min"][2] = 0.2
+    it = Interior(study_from_dict(d), 1.2, 1.2, cell=2.4)
+    it.crossed(it.layout(pitch=9.0), None)
+    assert not it.holding
+    it.crossed(it.layout(pitch=9.0))
+    assert it.holding
+
+
 def test_the_solid_is_what_the_model_weighed(tray):
     z = [np.full(b["n"], 0.6) for b in tray.bases]
     phi = tray.fill(1.2, z, tray.bases)[0]
