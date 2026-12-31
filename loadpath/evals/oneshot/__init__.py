@@ -128,6 +128,12 @@ def write(name: str, out: str, build=None, view=None, dims=False) -> str:
             continue
         X, r = _mouth(load(os.path.join(src, o["shape"])).apply_transform(T), face, truth.bounds)
         marks.append({"id": o["id"], "face": face, "corners": px(X).round(1).tolist(), "round": round(r, 2)})
+        if load(os.path.join(src, o["shape"])).body_count > 1:           # a grille: the person marks its area, the picture has the slots
+            marks[-1]["holes"] = True
+    for u in unseen:                                                     # "the same grille on the other side", as a person would say it
+        over = [m["id"] for m in marks if m.get("holes") and m["face"] == ("-" if u["face"][0] == "+" else "+") + u["face"][1]]
+        if over and load(os.path.join(src, next(o["shape"] for o in openings if o["id"] == u["id"]))).body_count > 1:
+            u["like"] = over[0]
     mouths = {o["id"]: (o, load(os.path.join(src, o["shape"]))) for o in openings}
     outside = load(os.path.join(src, b["exterior"])).bounds
     for c in b["components"]:

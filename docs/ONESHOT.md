@@ -19,9 +19,10 @@ out: `python -m loadpath.evals.heldout.oneshot`, never tuned on.
 
 ## The score
 
-Nine questions, each answered by the grader that already answers it: the picture from the same camera (`reference`), the surface
+Ten questions, each answered by the grader that answers it: the picture from the same camera (`reference`), the lines inside the picture that
+the result lacks (`picturedetail`, drawn red in `missing-lines.png`), the surface
 (`classa`), the openings, every part placed, every part held (`retention`), the halves joined and possible to put together, strength,
-the interior (`loadpath interior`), and whether the process can make each half (`processcheck`). A product is finished only with all nine.
+the interior (`loadpath interior`), and whether the process can make each half (`processcheck`). A product is finished only with all ten.
 `corrections` counts what a person changed after the first try.
 
 ## What a picture does not hold
@@ -36,6 +37,9 @@ the interior (`loadpath interior`), and whether the process can make each half (
 
 - **Grooves and other small relief.** The form is one smooth block or turned body. A line round the product can be marked (`seam`): the halves
   part there, but no groove is drawn.
+- **Whether a hole goes through.** Small holes and slots are read from the picture (`picturedetail.holes`) and all are cut through the skin, so a
+  screw's recess becomes a hole. Read 2026-12-31: the room sensor's slats 2.0 to 2.5 mm wide (maker's 2.0) and 0.3 to 0.8 short, the Ubo's
+  1.5 mm speaker holes 1.5 x 2.1 on a face seen at a slant.
 
 ## Outside, 2026-12-31
 
@@ -57,4 +61,7 @@ A large p95 is a shape the form cannot draw: the room sensor's back is chamfered
 |---|---|---|---|
 | 2026-12-31 | sensor puck, our own render, view given | 4 of 8 | Joint across the top face, back half nearly solid, front half at 0.53 of its drop load, cannot be put together |
 | 2026-12-31 | the same, main 620a758f | 3 of 8 | Joint round the side and a real tray for the base; the cover's study is refused, so there is no cover |
-| 2026-12-31 | omi, all three sizes given, main 62a83a55, 28 min | 5 of 9 | First whole one. Nothing locks the lid on; the cell leans on the board's chips; the board has no play in its seat; ragged ends on some ribs; the groove round the maker's pendant is not there, which no row notices because the outline does not show it |
+| 2026-12-31 | omi, all three sizes given, main 62a83a55, 28 min | 5 of 9 | First whole one. Nothing locks the lid on; the cell leans on the board's chips; the board has no play in its seat; ragged ends on some ribs; the groove round the maker's pendant is not there (the `detail` row, added since, fails it) |
+| 2026-12-31 | sensor puck, same render, main 449cc980, 41 min | 5 of 9 | It closes, on six snaps. Ribs do not hold the base (1.31 of 1.5), so the general optimizer drew it: a nearly solid rim, 1.10 of 1.5, a 0.48 mm sliver. The motor can slide 4.5 mm down onto the board |
+
+The rows above were scored out of nine, before `detail`.

@@ -12,9 +12,10 @@ The brief is an enclosure brief (docs/ENCLOSURE.md) with a picture where the ext
 `marks` are the openings, four corners each in the picture's pixels, clockwise or not: what an agent that can see points at (loadpath
 has no vision model). A mark may say which `face` it is on ("+x"): a product looks the same from behind, so without it
 the front is a guess, and parts that may not turn (`rotate: none`) need it right. `seam` is a line the picture shows round the product, some
-pixels along it: a designer put the joint there, so the halves part there too. `round` is the corner radius as a share of the short side (1 for a slot). `unseen` lists openings the
+pixels along it: a designer put the joint there, so the halves part there too. `round` is the corner radius as a share of the short side (1 for a slot).
+A mark with `holes` is the area of a grille: its slots are read from the picture. Small openings nobody marked are read too, unless the brief says `"holes": false`. `unseen` lists openings the
 product has and the picture does not show. One that is described, {"id", "face": "-z", "size": [w, h], "at": [from the face's middle], "round"} (mm, along the
-face's two axes in x, y, z order), is cut as told and counted as told; one that is only named is missing from the result and counts against it. `view` is optional. The rest is
+face's two axes in x, y, z order), is cut as told and counted as told, and `like` names a set of holes on the opposite face that it repeats; one that is only named is missing from the result and counts against it. `view` is optional. The rest is
 passed on as it stands.
 
 What happens: the picture becomes a surfaced exterior (`oneview`), each mark becomes an opening through the skin, `loadpath enclosure`
@@ -33,7 +34,7 @@ import numpy as np
 
 __all__ = ["oneshot", "exterior_from_picture", "score"]
 
-OWN = ("picture", "scale", "marks", "view", "seam", "corrections", "truth", "mask", "unseen")
+OWN = ("picture", "scale", "marks", "view", "seam", "corrections", "truth", "mask", "unseen", "holes")
 
 
 def _prism(patch, skin, half_extent, round_=0.0):
@@ -122,8 +123,12 @@ def cut_openings(body, brief, found, out):
     for p in found:
         if "lost" in p:
             continue
-        tool = _prism(p, brief.get("skin", 1.6), None, rounds[p["id"]])
-        whole = whole - solid(tool)
+        skin, tool = brief.get("skin", 1.6), None
+        for h in p.get("holes") or [{"off": [0, 0, 0], "size": p["size"], "round": rounds[p["id"]]}]:
+            one = solid(_prism({**p, "centre": np.add(p["centre"], h["off"]), "size": h["size"]}, skin, None, h["round"]))
+            tool = one if tool is None else tool + one
+        whole, r = whole - tool, tool.to_mesh()
+        tool = trimesh.Trimesh(r.vert_properties[:, :3], r.tri_verts)
         tool.export(os.path.join(out, p["id"] + ".stl"))
         openings.append({"id": p["id"], "shape": p["id"] + ".stl", "inward": ("-" if p["face"][0] == "+" else "+") + p["face"][1]})
     r = whole.to_mesh()
@@ -171,6 +176,39 @@ def seam_split(fit, body, pixels):
     return {"points": ring.round(3).tolist()}, {"axis": "xyz"[ax], "at": round(at, 2), "sigma": round(float(spread[ax]), 2)}
 
 
+def _holes(fit, image, marks):
+    """The small openings nobody marked, one opening a face (`holes+z`), and those inside a mark that says it is a set of `holes` (a grille),
+    under the mark's id. Every one is cut through the skin: a picture does not tell a screw's recess from a hole."""
+    from PIL import Image, ImageDraw
+
+    from .picturedetail import holes
+
+    im = Image.open(image).convert("RGB")
+
+    def area(some, wide):
+        m = Image.new("L", im.size)
+        for q in some:
+            ImageDraw.Draw(m).polygon([tuple(p) for p in q["corners"]], fill=255, outline=255, width=wide)
+        return np.asarray(m) > 0
+
+    sets = {m["id"]: holes(fit, im, within=area([m], 9), skip=area([q for q in marks if not q.get("holes")], 9)) for m in marks if m.get("holes")}
+    for h in holes(fit, im, skip=area(marks, 9)):
+        sets.setdefault("holes" + h["face"], []).append(h)
+    out = {}
+    for k, hs in sets.items():
+        if hs:
+            face = max({h["face"] for h in hs}, key=lambda f: sum(h["face"] == f for h in hs))
+            hs = [h for h in hs if h["face"] == face]
+            flat = [q for q in range(3) if q != "xyz".index(face[1])]
+            C, S = np.array([h["centre"] for h in hs]), np.array([h["size"] for h in hs])
+            lo, hi = (C[:, flat] - S / 2).min(0), (C[:, flat] + S / 2).max(0)
+            c = C.mean(0)
+            c[flat] = (lo + hi) / 2
+            out[k] = {"id": k, "face": face, "centre": c.tolist(), "size": (hi - lo).tolist(), "sigma": float(np.median([h["sigma"] for h in hs])), "centredOn": [],
+                      "holes": [{"off": (np.array(h["centre"]) - c).tolist(), "size": h["size"], "round": h["round"]} for h in hs]}
+    return out
+
+
 def exterior_from_picture(brief, base, out):
     """Writes exterior.step, exterior.stl (openings cut) and one STL per opening. Returns (fit, openings, report)."""
     from .oneview import fit_picture
@@ -193,7 +231,11 @@ def exterior_from_picture(brief, base, out):
     for m in sorted((m for m in marks if m.get("face")), key=lambda m: m["face"][1] == "z")[:1]:
         fit.face(m["corners"], m["face"])
     body = fit.slab.faired().mesh(32)
+    holes = _holes(fit, image, marks) if brief.get("holes", True) else {}
     for m in marks:
+        if m["id"] in holes:
+            found.append(holes.pop(m["id"]))
+            continue
         try:
             p = fit.patch(m["corners"])
         except ValueError as exc:                                # said and scored, not guessed at
@@ -205,6 +247,7 @@ def exterior_from_picture(brief, base, out):
             if k != ax and abs(p["centre"][k]) <= 2 * p["sigma"]:
                 p["centre"][k], _ = 0.0, snapped.append("xy"[k])
         found.append({"id": m["id"], **p, "centredOn": snapped})
+    found += holes.values()
     told = [m for m in brief.get("unseen", []) if isinstance(m, dict)]
     for m in told:
         ax, side = "xyz".index(m["face"][1]), int(m["face"][0] == "+")
@@ -212,6 +255,9 @@ def exterior_from_picture(brief, base, out):
         c[[k for k in range(3) if k != ax]] += m.get("at", [0.0, 0.0])
         c[ax] = body.bounds[side][ax]
         found.append({"id": m["id"], "face": m["face"], "centre": c.tolist(), "size": list(m["size"]), "sigma": 0.0, "centredOn": [], "told": True})
+        twin = next((f for f in found if f["id"] == m.get("like") and f.get("holes") and f["face"][1] == m["face"][1]), None)
+        if twin:                                                 # the same set of holes on the other side, seen through the body
+            found[-1]["holes"] = [{**h, "off": [0.0 if k == ax else v for k, v in enumerate(h["off"])]} for h in twin["holes"]]
     _follow(brief, base, found)
     openings = cut_openings(body, brief, found, out)
     body.export(os.path.join(out, "body.stl"))
@@ -303,11 +349,13 @@ def score(out, brief, clock=None, base="."):
     """The scorecard, `score.json`: one row per question, each answered by the grader that already answers it.
 
     A row passes, fails or is `missing` (nothing was delivered to read), and `finished` needs all of them. Limits: the
-    picture's are `reference`'s own (85% of the outline on an edge, silhouettes 95% alike); a Class A grade; no safety factor under the
+    picture's are `reference`'s own (85% of the outline on an edge, silhouettes 95% alike); no line of the picture
+    left out (`picturedetail`); a Class A grade; no safety factor under the
     goal; `loadpath interior` without a failure; every half formed by its process; the halves joined."""
     import trimesh
 
     from . import classa, reference
+    from .picturedetail import missing
     from .step import read_step
 
     ext, rows = _json(os.path.join(out, "exterior.json")), {}
@@ -322,6 +370,11 @@ def score(out, brief, clock=None, base="."):
     pic = reference.score_image(shown, os.path.join(base, brief["picture"]), cam, out=os.path.join(out, "against-picture.png"), min_iou=reference.IOU)
     rows["picture"] = {"ok": pic["ok"], "value": f"{100 * pic['match']:.0f}% of the outline on the picture's edges, {pic['outline95']:.2f} mm p95"
                        + (f", silhouettes {100 * pic['iou']:.1f}% alike" if "iou" in pic else ""), "of": "delivered halves" if stl else "exterior only"}
+    cad = [os.path.join(prod, "cad", c["id"] + ".stl") for c in brief["components"]]
+    lines = missing([shown] + [trimesh.load(p, force="mesh") for p in cad if os.path.exists(p)], os.path.join(base, brief["picture"]), cam,
+                    out=os.path.join(out, "missing-lines.png"))
+    rows["detail"] = {"ok": lines["ok"], "value": f"{lines['missingMm']:.0f} mm of the picture's lines are not on the result, longest {lines['longestMm']:.0f}"
+                      if "missingMm" in lines else lines["error"]}
     q = classa.check(read_step(os.path.join(out, "exterior.step")))
     rows["surface"] = {"ok": q["class"] in ("A", "A+") and q["counts"]["openEdges"] == 0, "value": f"class {q['class']}, {q['counts']['faces']} faces"}
     ports = ext.get("openings", [])
