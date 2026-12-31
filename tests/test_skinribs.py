@@ -342,6 +342,29 @@ def test_what_comes_off_the_skin_leaves_a_drawn_rib_whole():
     assert mesh.contains([[-10.5, 14.5, 5.5]])[0] and not mesh.contains([[-6.0, 17.5, 5.5]])[0]
 
 
+def test_the_bead_round_an_opening_comes_off_flat(tmp_path):
+    """The skin follows an opening's own walls too; where a part needs that room it is taken off. A ridge 0.2 mm high
+    stood along its foot inside a pendant's cover: the grid the room was traced on stopped at the skin, short of the cut."""
+    import trimesh
+    body = trimesh.creation.box(bounds=[[-30, -18, 0], [30, 18, 14]])
+    hole = trimesh.creation.cylinder(radius=5.0, segment=[[18, 0, -1], [18, 0, 1.2]], sections=128)
+    inner = trimesh.creation.cylinder(radius=5.0, segment=[[18, 0, 1.19], [18, 0, 15]], sections=128)
+    bead = trimesh.creation.annulus(r_min=4.5, r_max=7.0, height=1.8, sections=128)
+    bead.apply_translation([18, 0, 1.2 + 0.9])
+    trimesh.boolean.difference([body, hole, inner], engine="manifold").export(tmp_path / "ext.stl")
+    bead.export(tmp_path / "bead.stl")
+    raw = _tray()
+    raw["designSpace"] = {"type": "mesh", "path": str(tmp_path / "ext.stl")}
+    raw["skin"]["openings"].append({"shape": {"type": "mesh", "path": str(tmp_path / "bead.stl")}})
+    it = Interior(study_from_dict(raw), 1.2, 1.2, cell=2.4)
+    it.prepare([])
+    mesh, _ = solid(it, Ribs(1.2, 1.2, [], []), pitch=0.36)
+    a, r = (q.ravel() for q in np.meshgrid(np.linspace(0, 2 * np.pi, 60), np.arange(5.1, 6.9, 0.1)))
+    P = np.c_[18 + r * np.cos(a), r * np.sin(a), np.full(len(a), 2.8)]
+    z = mesh.ray.intersects_location(P, np.tile([0, 0, -1.0], (len(P), 1)), multiple_hits=False)[0][:, 2]
+    assert len(z) == len(P) and np.abs(z - 1.2).max() < 0.04
+
+
 def test_a_web_reaches_the_wall_behind_slots():
     """The webs that tie a room sensor's hood to its slotted wall: what comes off the skin there (an opening with no
     depth) was cut 5 mm into the room behind it and took them, and one stood half behind a slot."""

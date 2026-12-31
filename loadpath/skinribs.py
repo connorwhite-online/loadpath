@@ -1274,6 +1274,10 @@ def solid(it: Interior, ribs: Ribs, pitch: float = 0.3, fillet: float | None = N
         # as the wall is thick, thinned it over the last of them. It counts from inside the port
         hung = lattice(it.lift, P)
         skin = np.maximum(f - hung * (1.0 - np.clip((-lattice(np.minimum(it.cut, 9.0), P) - pitch) / it.w, 0.0, 1.0)), opened(P))
+        # what comes off the skin alone is read as drawn, and on into the room behind it: off the cells, which stop where
+        # the skin does, a ridge 0.2 mm high stood along the foot of the bead a pendant's contact takes off
+        if it.skin_only:
+            skin = np.maximum(skin, -nearest([sh for sh, _ in it.skin_only], P, 1.0))
         f = np.maximum(f, opened(P))
         g = np.full(len(P), 1e3)
         for a, c, z, cs, held in active:
