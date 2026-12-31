@@ -1710,13 +1710,42 @@ def trimesh_from_manifold(man):
 def closed_in_file(mesh):
     """The mesh as it can be written to an STL and read back closed, or None
     where it is torn. STL keeps single precision, and a sliver whose corners
-    meet once rounded leaves an edge with four faces."""
+    meet once rounded leaves an edge with four faces. So does a solid that
+    touches itself at a point (a lip that thins out beside a slot): there each
+    of the two corners is drawn 0.005 mm back into its own side."""
     import trimesh
+
+    def sound(m):
+        return trimesh.Trimesh(np.asarray(m.vertices, np.float32), m.faces, process=True).is_watertight
     for tol in (0.0, 0.01, 0.03):
         try:
             m = trimesh_from_manifold(manifold_from_trimesh(mesh).simplify(tol)) if tol else mesh
         except ValueError:                           # torn, not a sliver
             return None
-        if trimesh.Trimesh(np.asarray(m.vertices, np.float32), m.faces, process=True).is_watertight:
+        if sound(m):
+            return m
+        m = _parted(m)
+        if m is not None and sound(m):
             return m
     return None
+
+
+def _parted(mesh, by=0.005):
+    """`mesh` with the corners that meet at one point, each its own vertex,
+    moved `by` toward the middle of their own neighbours."""
+    import trimesh
+    from scipy.spatial import cKDTree
+    V, F = np.array(mesh.vertices, float), np.asarray(mesh.faces)
+    twin = np.unique(cKDTree(V).query_pairs(2e-5, output_type="ndarray"))
+    if not len(twin):
+        return None
+    for i in twin:
+        near = np.unique(F[(F == i).any(1)])
+        d = mesh.vertices[near[near != i]].mean(0) - mesh.vertices[i]
+        V[i] += by * d / max(np.linalg.norm(d), 1e-9)
+    out = trimesh.Trimesh(V, F, process=False)
+    try:
+        manifold_from_trimesh(out)
+    except ValueError:
+        return None
+    return out

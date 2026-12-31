@@ -225,6 +225,18 @@ def test_a_lip_over_a_flat_back_stays_a_wall(tmp_path):
         shells._write_closed(torn, str(tmp_path / "lip.stl"), "the lip")
 
 
+def test_a_lip_that_touches_itself_at_an_edge_reads_back_closed(tmp_path):
+    """Two blocks of one solid meet along an edge: sound in double precision, four faces on an edge once a file rounds them."""
+    a, b = _box([0, 0, 0], [2, 2, 2]), _box([2 + 1e-7, 2 + 1e-7, 0], [4, 4, 2])
+    foot = _box([0, 0, -1], [4, 4, 0.5])
+    import trimesh
+    m = trimesh.boolean.union([a, b, foot], engine="manifold")
+    assert not trimesh.Trimesh(np.asarray(m.vertices, np.float32), m.faces, process=True).is_watertight
+    shells._write_closed(m, str(tmp_path / "lip.stl"), "the lip")
+    back = trimesh.load(tmp_path / "lip.stl")
+    assert back.is_watertight and back.volume == pytest.approx(m.volume, abs=0.05)
+
+
 @pytest.mark.parametrize("size", [(1.2, 6.0), (1.2, 1.4)])
 def test_a_rib_thinner_than_a_cell_is_still_there_on_the_grid(size):
     """Its middle on a cell boundary, a rib fills two cells by under a half
