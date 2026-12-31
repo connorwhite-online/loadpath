@@ -1168,6 +1168,18 @@ def enclosure(brief: dict, base_dir: str | None, out_dir: str, on_progress=None)
             if abs(d_) > OPENING_OFF:
                 warnings.append(f"{k}: sits {abs(d_):.2f} mm off the middle of opening {port['opening']} in {a_}: "
                                 "something in the way holds it off")
+        if v.get("askew") and v["group"] == k:
+            q, how = v["askew"], (mounts.get(k) or {}).get("type")
+            say = f"{k}: it fits only turned {q['degrees']:g} degrees about {q['about']}"
+            if how == "ribs":
+                # mounts.py stands every seat and press square to the way the shell opens
+                say += (f". A shell that opens along {q['about']} meets its faces square; opened any other way"
+                        if isinstance(q["about"], str) else ". Whichever way the shell opens") + \
+                    ", its ribs meet its faces on a slant, bear on an edge, and are sized as if those faces were level: " \
+                    "give it a mount of its own"
+            elif how != "holes":
+                say += ". What holds it was drawn for a part square to the product: check that it bears on its faces"
+            warnings.append(say)
         if v.get("growthAsked", 0.0) > v.get("growth", 0.0) + 1e-3:
             warnings.append(f"{k}: {v.get('growth', 0.0):.2f} mm left for the cell to swell, {v['growthAsked']:.2f} "
                             "wanted: the exterior has no more. Ask the cell's maker how far it grows, or give it "

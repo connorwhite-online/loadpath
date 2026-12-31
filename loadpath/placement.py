@@ -29,6 +29,10 @@ zero is a fit. Among the fits the rules pick:
 - the whole layout's centre of mass toward a target, or low along an axis
   (`placement.centerOfMass`).
 
+A part no quarter turn fits is tried at the turns the form gives
+(formturns.py): flat to its own large faces, along its cavity, and a little
+off those on exact distances.
+
 Groups go in one at a time, the most constrained first, as a small beam
 search (the best few layouts kept at each step), so an early greedy choice
 that boxes a later part in can be undone. Every position found on the grid
@@ -125,6 +129,31 @@ def rotations(spec) -> list:
     if isinstance(spec, list):
         return [np.asarray(R, float) for R in spec]
     raise ValueError(f"rotate is 'any', 'none', an axis ('x', 'y', 'z') or a list of matrices, got {spec!r}")
+
+
+def _form_turns(g, spec, orientations, exterior, cavity, op_shapes, h) -> tuple:
+    """(turns the form's faces give beyond the quarter turns in `orientations`, those its cavity gives, the axes the
+    part may be turned a little about or None): formturns.turns, or about one line only where the brief or a rule
+    holds the part on one."""
+    from . import formturns as F
+    tried, m = [R for _, R, _ in orientations], getattr(exterior, "mesh", None)
+    # what looks out of an opening with no line of its own would be turned away from it
+    if g.through or not (spec is True or isinstance(spec, str) and spec != "none"):
+        return [], [], None
+    solids = [g.meshes[x] for x in g.members]
+    line = next((lr for _, _, lr in orientations if lr is not None), None)
+    one = _AX.get(spec.lstrip("+-")) if isinstance(spec, str) else None
+    if line is None and one is None:
+        return (*F.turns(m, cavity, g.verts, solids, h, tried), np.eye(3))
+    axis = np.eye(3)[one] if one is not None else line["axis"]
+    if line is not None and abs(axis @ line["axis"]) < 1.0 - 1e-6:
+        return [], [], None
+    # a socket is square to its own opening's walls first, and to the form only in a round one
+    o = getattr(op_shapes[line["opening"]]["shape"], "mesh", None) if line is not None and line["kind"] == "alignTo" else None
+    dirs = F.walls(o, axis, h) if o is not None else []
+    if not dirs:
+        dirs = [f for f in F.flats(m, 0.5 * h) if f[0] >= F.rest(g.verts)] if m is not None else []
+    return F.about(axis, dirs, g.verts, solids, h, tried), [], axis[None] if line is None else None
 
 
 def component_mesh(c: dict, base_dir=None):
@@ -823,10 +852,12 @@ def place(exterior, components: list, *, skin: float = 1.0, openings=None, fixed
                 got.append(st)
         return got
 
-    def fill(order, snug=False, beam=beam, out=None):
+    def fill(order, snug=False, beam=beam, out=None, slant=None):
         """The groups put in one after another in this order: (the best few layouts, {what found no place: why}).
         snug: each against what is already in, not in the middle of its room; out: stop once this many have found
-        none (the layouts are None then: a try that can no longer beat what there is)."""
+        none (the layouts are None then: a try that can no longer beat what there is). slant: {part: the turns the
+        form gives it (`_form_turns`)} for those no quarter turn has a place for: flat to the form's faces first, then
+        along its cavity, then the nearest of them all turned a little."""
         denied = []
         for g in groups:
             g.rim, g.swell, g.swellAsked = asked[g.id]
@@ -858,10 +889,21 @@ def place(exterior, components: list, *, skin: float = 1.0, openings=None, fixed
             # diagonal off it, and counts points 0.15 of a cell outside it)
             unwired, tight = 0, None
             # put in snug, parts have no play left for the grid to see: from the start those a cell too tight
-            for widen, slack, rimmed in (*(((4, 1.02 * G.h, 0),) if snug else ((1, 0.0, 0), (8, 0.0, 0), (64, 0.0, 0))),
-                                         *((4, 1.02 * G.h, k) for k in range(1 if snug else 0, 4))):
+            rounds = (*(((4, 1.02 * G.h, 0, 0),) if snug else ((1, 0.0, 0, 0), (8, 0.0, 0, 0), (64, 0.0, 0, 0))),
+                      *((4, 1.02 * G.h, k, 0) for k in range(1 if snug else 0, 4)))
+            quarter, about = orientations, None
+            if slant and g.id in slant:
+                *extra, about = slant[g.id]
+                flat, along = ([(len(g.rots) + 1000 * j + i, R, line_rule(g, R)[0]) for i, R in enumerate(x)] for j, x in enumerate(extra))
+                rounds = (*((w, sl, 0, k) for k in (1, 2) for w, sl in ((1, 0.0), (8, 0.0), (4, 1.02 * G.h))), (4, 1.02 * G.h, 0, 3))
+            for widen, slack, rimmed, turned in rounds:
                 if slack and g.id in denied:
-                    break               # it fits; what it lacks is a way in
+                    continue            # it fits; what it lacks is a way in
+                if turned:
+                    orientations = (flat, along, quarter + flat + along if about is not None else [])[turned - 1]
+                    if not orientations:
+                        new_states = []
+                        continue
                 if slack:
                     g.fine = g.margin + 0.02
                 if slack and not shared.get("fine"):
@@ -904,8 +946,9 @@ def place(exterior, components: list, *, skin: float = 1.0, openings=None, fixed
                     placed["__half__"] = s["halves"]
                     if quick is not None:
                         placed["__tf__"] = _member_tf(s["poses"], gb_all, given_shapes)
-                    cands = candidates(g, orientations, s["occ"], placed, max(3 * beam, 6) * widen, 4 * widen, slack,
-                                       ranked.setdefault((si, slack, g.rim is not None, g.swell and g.swell[1]), {}),
+                    cands = candidates(g, orientations, s["occ"], placed, max(3 * beam, 6) * widen,
+                                       1 if turned == 3 else 4 * widen, slack,
+                                       ranked.setdefault((si, slack, turned, g.rim is not None, g.swell and g.swell[1]), {}),
                                        thin if snug else None)
                     if not cands:
                         continue
@@ -915,6 +958,9 @@ def place(exterior, components: list, *, skin: float = 1.0, openings=None, fixed
                     new_states = []
                     continue
                 nxt.sort(key=lambda x: x[0]["cost"] + x[1])
+                if turned == 3:
+                    nxt = [(s, cost, *_turned_in(g, R, t, G, exterior, skin, op_shapes, fixed, given_shapes, s["poses"], gb_all,
+                                                 about), lr) for s, cost, R, t, lr in nxt[:4 * beam]]
                 new_states = []
                 gbid = {x.id: x for x in groups}
 
@@ -1044,6 +1090,8 @@ def place(exterior, components: list, *, skin: float = 1.0, openings=None, fixed
                 new_states = new_states[:beam]
                 if new_states:
                     break
+            if slant and g.id in slant and not new_states:
+                orientations = quarter + flat + along
             if not new_states and tight and not snug:
                 # before it is left out: the others moved up for it, with all the room it asks for
                 kept = (g.rim, g.swell, g.swellAsked)
@@ -1084,6 +1132,23 @@ def place(exterior, components: list, *, skin: float = 1.0, openings=None, fixed
         if again:
             free_mm3 = float(np.count_nonzero(np.minimum(room_base, occ0) > 0)) * G.h ** 3 if not any(g.through for g in groups) else np.inf
             states, blocked = _search_again(fill, order, states, blocked, again, tries, beam, free_mm3, on_progress)
+    left_out = [k for k, v in blocked.items() if not v.get("orientationConflict") and "cables" not in v["reason"]]
+    if left_out:
+        # no quarter turn has a place for them, in any order tried: the turns the form gives
+        slant = {}
+        for k in left_out:
+            g = gb_all[k]
+            quarter = [(ri, R, lr) for ri, R in enumerate(g.rots) for lr, why in [line_rule(g, R)] if why is None]
+            x = _form_turns(g, byid[k].get("rotate", "any"), quarter, exterior, P[cav < 0], op_shapes, G.h)
+            if len(x[0]) or len(x[1]):
+                slant[k] = x
+        if slant:
+            if on_progress:
+                on_progress({"stage": "placement", "message": f"{', '.join(slant)}: no quarter turn fits, trying the form's own directions"})
+            got, left = fill(order, slant=slant)
+            if len(left) < len(blocked):
+                states, blocked = got, left
+    if states[0].get("took"):
         for g in groups:
             g.rim, g.swell, g.swellAsked = states[0]["took"][g.id]
 
@@ -1203,13 +1268,18 @@ def _settle(s, gb, free, costs, heat, byid, meshes, env, sweeps=3, only=None, wa
             full = np.vstack([_dense(g.meshes[m], 0.6) - g.pivot for m in g.members]) @ R.T
             full = np.vstack([full + sh for sh in g.kept(R)])
 
-            def _clear(t, move, room=room, full=full, need=g.margin):
+            # a part that rests on a slant gives up some clearance with every slide along an axis: there, none is let go
+            slant = _askew(R)[0] > 0.05
+
+            def _clear(t, move, room=room, full=full, need=g.margin, slant=slant):
                 """As much of the move as keeps every point its clearance."""
-                need = min(need - 0.02, float(room(full + t).min()) - 1e-3)
+                need = min(need - (0.0 if slant else 0.02), float(room(full + t).min()) - (1e-6 if slant else 1e-3))
                 while np.linalg.norm(move) > 0.02 and (float(room(full + t + move).min()) < need
                                                        or (way is not None and not way(t + move))):
                     move = 0.8 * move
-                return move if way is None or np.linalg.norm(move) > 0.02 else 0.0 * move
+                if way is not None and np.linalg.norm(move) <= 0.02 or slant and float(room(full + t + move).min()) < need:
+                    return 0.0 * move
+                return move
             q0, n0 = (pts[k][0] - g.pivot) @ R.T, pts[k][1] @ R.T
             seat = None
             near = [n_ for _, rc in g.rules for n_ in rc.get("near") or [] if n_ in centres]
@@ -1827,6 +1897,17 @@ def _group_points(g, R):
     return np.vstack([v @ R.T + s for s in g.kept(R)])
 
 
+def _turned_in(g, R, t, G, exterior, skin, op_shapes, fixed, given_shapes, poses, groups_by_id, about):
+    """The pose near (R, t) with the most room when the part may also turn a little about the rows of `about`."""
+    from .formturns import fit
+    others = [(lambda p, gg=groups_by_id[k], RT=RT: gg.room_sdf(*RT, p)) for k, RT in poses.items()]
+
+    def room(p):
+        return _exact_room(p, exterior, skin, op_shapes, fixed, given_shapes, others, None, 0.3 - g.margin, 0.0, g.through,
+                           g.rim, g.fine)
+    return fit(room, _group_points(g, R), R, t, g.margin, 2.0 * G.h, about)[:2]
+
+
 def _refine(g, R, t, lr, G, exterior, skin, op_shapes, fixed, given_shapes, poses, groups_by_id, rules_g, measure=False):
     """Snap a line rule's face onto its line, then push along the rule's
     direction as far as the exact room allows (up to a grid cell)."""
@@ -2020,6 +2101,16 @@ def _least(sh, pts, d, most: float = 2.0) -> float:
     return float(sh.exact_sdf(pts[i], grid_sign=d[i]).min())
 
 
+def _askew(R) -> tuple:
+    """(degrees a part is turned from the nearest quarter turn, what about: an axis by name, or a direction)."""
+    Q = np.asarray(R) @ max(_R24, key=lambda K: float(np.sum(R * K))).T
+    a = float(np.degrees(np.arccos(np.clip(0.5 * (np.trace(Q) - 1.0), -1.0, 1.0))))
+    v = np.array([Q[2, 1] - Q[1, 2], Q[0, 2] - Q[2, 0], Q[1, 0] - Q[0, 1]])
+    v = v / max(float(np.linalg.norm(v)), 1e-12)
+    k = int(np.argmax(np.abs(v)))
+    return a, "xyz"[k] if np.degrees(np.arccos(min(abs(float(v[k])), 1.0))) * np.sin(np.radians(a)) < 0.05 else np.round(v, 4).tolist()
+
+
 def _layout(s, gb, byid, meshes, given, exterior, skin, op_shapes, fixed, given_shapes, members):
     """A finished layout: each component's matrix, and its measured room."""
     out = {}
@@ -2029,8 +2120,11 @@ def _layout(s, gb, byid, meshes, given, exterior, skin, op_shapes, fixed, given_
         M[:3, :3] = R
         M[:3, 3] = t - R @ g.pivot
         for m in g.members:
-            out[m] = {"group": gid, "rotation": np.round(R, 6).tolist(), "translation": np.round(t - R @ g.pivot, 4)
-                      .tolist(), "matrix": np.round(M, 6).tolist(), "auto": True}
+            out[m] = {"group": gid, "rotation": np.round(R, 9).tolist(), "translation": np.round(t - R @ g.pivot, 4)
+                      .tolist(), "matrix": np.round(M, 9).tolist(), "auto": True}      # 6 places left a slant no rotation
+            off, about = _askew(R)
+            if off > 0.05:
+                out[m]["askew"] = {"degrees": round(off, 2), "about": about}
     for gid in given:
         for m in members(gid):
             out[m] = {"group": gid, "rotation": np.eye(3).tolist(), "translation": [0.0, 0.0, 0.0],

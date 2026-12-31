@@ -3748,7 +3748,8 @@ ENCLOSURE_SCHEMA = {
                                                                 "Default auto when it has size or any placement "
                                                                 "rule, given otherwise"},
             "rotate": {"anyOf": [{"enum": ["any", "none", "x", "y", "z"]}, {"type": "array"}],
-                       "description": "quarter turns it may take: any (24), about one axis (4), none"},
+                       "description": "quarter turns it may take: any (24), about one axis (4), none. Where none of them fits, "
+                                      "the turns the form itself gives, within the same limit"},
             "against": {**_AXIS, "description": "pushed to that side of the cavity (a battery on the floor)"},
             "alignTo": {"type": "object", "properties": {
                 "opening": {"type": "string"}, "face": _AXIS,

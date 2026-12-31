@@ -80,6 +80,18 @@ swelling is reduced (`growthAsked`, with a warning). Clearance is never
 given up. A part that still does not fit is refused by name, with what it
 meets and the missing distance (`blocked[id].short`).
 
+**When no quarter turn fits**, the turns the form itself gives are tried
+(`formturns.py`): the part flat to the form's own large faces, square to the
+edges where they meet, then along the cavity's long way, then the nearest of
+them all turned a little on exact distances. A wedge takes a cell along its
+slope that way. `rotate` still holds: `"none"` stays as drawn, an axis means
+turns about it alone. A socket is only turned about its opening's axis, to the
+opening's own flat walls. Such a part is reported (`askew`: degrees, and about
+what) with a warning, because ribs meet its faces square only when the shell
+opens along the axis it is turned about: opened another way they meet a slope,
+and their loads are figured as if it were level. A form square to its axes
+gives no such turn.
+
 An opening or a press point outranks the rest: a part lined up with one
 stays on its line, and `against` no longer slides it off.
 
