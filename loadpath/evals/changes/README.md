@@ -62,6 +62,10 @@ factors came out the same, minutes within 0.1.
 The designer's part with the same edit weighs 51 to 61 g (base mount) and 104 to 131 g (forearm).
 
 - `load-side` on the base mount kept the old part: its own reading passed it.
+- `syringepump-base-stall-metal` (AlSi10Mg, 1913813e, one run): 3 of 5 pass at 684 to 738 g against 814 to 872 g as drawn: move-hole
+  2.14 in 5.1 min, stretch-10 2.29 in 14.3 min, load-side 2.15 with the part kept. load-x2 gave no part although the
+  solid part passes at 2.54; in ABS even the solid part breaks. Peak memory 10.7 GB.
+- `so101-rotation-pitch-stall` has no loadpath row: its baseline took the 16 GB runner down, most likely out of memory.
 - The forearm is heavier than it needs to be: ABS, the weaker plastic, gives the lighter part, and `load-side` has twice the safety
   factor asked for.
 - `amazinghand-proximal-stall` has no answer for four of its six studies: the designer's solid part reads 1.80 as drawn. No

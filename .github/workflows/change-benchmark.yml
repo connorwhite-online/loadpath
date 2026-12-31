@@ -19,6 +19,9 @@ on:
         description: "Full resolution (else --quick)"
         type: boolean
         default: true
+      workers:
+        description: "LOADPATH_WORKERS (blank: loadpath decides; 1 for so101-rotation-pitch-stall, which took a 16 GB runner down)"
+        default: ""
       held_out:
         description: "Allow held-out parts (to report, never to shape a fix)"
         type: boolean
@@ -55,6 +58,7 @@ jobs:
       CHANGES: ${{ inputs.changes }}
       REPEAT: ${{ inputs.repeat }}
       FULL: ${{ inputs.full && '--full' || '' }}
+      WORKERS: ${{ inputs.workers }}
       HELD: ${{ inputs.held_out && '--held-out' || '' }}
     steps:
       - uses: actions/checkout@v4
@@ -74,6 +78,7 @@ jobs:
       - name: Run the parts
         timeout-minutes: 335
         run: |
+          if [ -n "$WORKERS" ]; then export LOADPATH_WORKERS="$WORKERS"; fi
           python -m loadpath.evals.changes.run $PARTS --arms "$ARMS" ${CHANGES:+--changes "$CHANGES"} --repeat "$REPEAT" \
             $FULL $HELD --timeout 240 --out changes-out | tee changes.log
       - name: Table
