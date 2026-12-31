@@ -149,6 +149,9 @@ the goal of 2); the benchmark's validator reads voxels and its number is in brac
 Median 1.8 min warm against 8.5 cold; 1.4 to 12 times faster change by change. Mass is 5% lighter to 3% heavier than cold.
 Every run passes its own check. The voxel validator fails four of the warm parts and one of the cold ones under
 2.0: the warm search ends nearer the target (2.05 to 2.10), where the two readings disagree about the verdict. Which reading is right is open (#133).
+The tet reading is probably high here: found on another part of the benchmark, `crosscheck` also clamps the walls of the
+screw-head clearance, which no screw grips, and these parts are held by the same kind of region. Not measured on them. So take
+the table for warm against cold, which share the check, not for the grams a safe part needs; to be rerun when that is fixed.
 A full run on one box repeats itself to the milligram (voron-uhp-mount's baseline and four cold changes, run twice), so the spread
 here is between starts, not between repeats.
 
