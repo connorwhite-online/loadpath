@@ -129,6 +129,32 @@ def test_a_hole_holds_where_a_boss_is_drawn_on_both_checks():
     assert abs(tet["cases"][0]["safetyFactor"] / vox["cases"][0]["safetyFactor"] - 1) < 0.15
 
 
+def test_the_scorer_still_reads_a_failure_right_beside_a_bolt(monkeypatch):
+    """The benchmark scorer leaves out stress within contact_band of a held bolt. A strip necked to 4 x 4 mm 0.5 mm
+    from its bolt hole, all of the neck inside that band, still reads its net section: 18.75 MPa by hand."""
+    from loadpath.evals import briefs
+    from loadpath.materials import MATERIALS
+    from loadpath.study import contact_band
+    from loadpath.verify import STRESS_ALLOWANCE
+
+    s = study_from_dict({
+        "name": "neck", "material": "pa12", "designSpace": [{"type": "box", "min": [0, 0, 0], "max": [40, 14, 4]}],
+        "preserve": [{"id": "tip", "shape": {"type": "box", "min": [36, 0, 0], "max": [40, 14, 4]}}],
+        "keepOut": [{"id": "hole", "shape": {"type": "cylinder", "p0": [7, 7, -1], "p1": [7, 7, 5], "r": 2.5}}],
+        "supports": [{"region": "hole"}], "loadCases": [{"name": "pull", "loads": [{"region": "tip", "force": [300, 0, 0]}]}],
+        "goal": {"safetyFactor": 2}})
+    assert contact_band(s, 0.0) >= 1.5          # the neck ends 1.5 mm from the hole
+    part = trimesh.creation.box(bounds=[[0, 0, 0], [40, 14, 4]]).difference(
+        trimesh.creation.cylinder(radius=2.5, segment=[[7, 7, -1], [7, 7, 5]], sections=48))
+    for y0, y1 in ((-1, 5), (9, 15)):
+        part = part.difference(trimesh.creation.box(bounds=[[10, y0, -1], [11, y1, 5]]))
+    monkeypatch.setattr(briefs, "gold_study", lambda brief: s)
+    monkeypatch.setattr(trimesh, "load", lambda *a, **k: part)
+    row = briefs.score({"id": "neck", "pass": {"safetyFactor": 2.0}}, __file__, max_cells=30_000)
+    by_hand = MATERIALS["pa12"].strength / (300 / 16 * STRESS_ALLOWANCE)
+    assert 0.8 * by_hand < row["safetyFactor"] < 1.05 * by_hand, (row, by_hand)
+
+
 def test_grids_are_sized_from_the_machine_not_from_free_memory(monkeypatch):
     monkeypatch.setattr(st, "_machine_bytes", lambda: 16e9)
     monkeypatch.setattr(st, "_own_bytes", lambda: 0.0)
