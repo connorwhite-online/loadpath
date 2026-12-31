@@ -359,6 +359,11 @@ def test_profile_closure_makes_a_one_axis_milled_part_reachable_by_construction(
     assert out.volume() >= part.volume() - 1e-6 and added >= 4 * 30 * 7.5 * 0.9, (added, info)
     two = study_from_dict({**BEAM, "milling": {"axes": 3, "directions": ["+z", "-z"], "toolDiameter": 10}})
     assert not profilemill.applies(two)
+    # a round wall the cutter reaches is left as it is: only its corners' facets differ from their opening, by films
+    # (they tiled the milled plate in 547k triangles, and the stretched one passed 6 GB)
+    boss = m3d.Manifold.cube([60, 40, 5]) + m3d.Manifold.cylinder(15, 9, 9, 48).translate([30, 20, 0])
+    out, added, info = profilemill.closure(boss, s, env)
+    assert out.num_tri() == boss.num_tri() and abs(added) < 1e-6, (out.num_tri(), boss.num_tri(), added, info)
 
 
 def test_undercut_is_split_into_forced_by_keep_outs_and_grown():

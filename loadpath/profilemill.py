@@ -20,6 +20,17 @@ keep-outs stay exact: the caller cuts the keep-outs and adds the drawn
 shapes after this, and the opening is allowed to fill a bore the cutter
 could not make, which the cut then restores.
 
+The profiles are cut from a faceted mesh, so nearly every wall comes back
+from the opening a few microns off itself. Filled as they stood, those films
+covered the part in sheets and pinches: a 100 x 60 x 15 mm plate of 30k
+triangles left with 547k and 19,686 pinched edges, and building the
+stretched plate passed 6 GB until the kernel stopped it. A strip of fill
+narrower than FILM is within the tolerance the wall is milled to, so it is
+left out, and neighbouring levels whose fills differ by less become one wall
+(65k triangles, 7 pinched edges; the same plate then reads 38 mm^3
+unreachable on its worst grid, where the films had filled all but 16, and
+the limit is 100).
+
 Only for access along one axis and one direction; `applies` says whether a
 study qualifies, and the caller keeps the voxel path (and its honest
 reading) for the rest."""
@@ -27,7 +38,10 @@ from __future__ import annotations
 
 import numpy as np
 
+from .tolstack import ISO_2768
+
 MARGIN = 1.3
+FILM = ISO_2768["f"][0]     # mm: the finest linear tolerance of a general milled drawing (ISO 2768-f, up to 6 mm)
 
 
 def applies(study) -> bool:
@@ -36,13 +50,11 @@ def applies(study) -> bool:
             and bool(acc.tool_radius))
 
 
-def closure(part, study, envelope, margin: float = MARGIN, dz: float | None = None):
+def closure(part, study, envelope, margin: float = MARGIN, dz: float | None = None, film: float = FILM):
     """(part with every level closed to the cutter, added volume mm^3, info)."""
     import manifold3d as m3d
     import trimesh
-    from shapely import affinity
-    from shapely.geometry import MultiPolygon, Polygon, box
-    from shapely.ops import unary_union
+    from shapely.geometry import Polygon, box
 
     from .shapes import manifold_from_trimesh, trimesh_from_manifold
 
@@ -87,24 +99,32 @@ def closure(part, study, envelope, margin: float = MARGIN, dz: float | None = No
             return a
         return a.buffer(-r, quad_segs=24).buffer(r, quad_segs=24)
 
+    def clean(a):
+        """No strip narrower than a film left, or added by leaving it."""
+        return a.buffer(-0.5 * film).buffer(0.5 * film)
+
     void_above = reach
-    prisms = []
-    added_levels = 0
+    levels = []                                      # [first, last, the fill between them]
     for k in order:
         mat = material(mids[k])
-        void = reach.difference(mat)
-        vk = opened(void.intersection(void_above))
-        void_above = vk
-        m2 = stock.difference(vk)                    # the level's material, closed
-        if m2.is_empty:
+        void_above = opened(reach.difference(mat).intersection(void_above))
+        solid = stock.difference(void_above)         # the level's material, closed
+        fill = clean(solid.difference(mat))
+        if fill.is_empty:
             continue
-        extra = m2.difference(mat)
-        if extra.area > 1e-6:
-            added_levels += 1
-        polys = list(m2.geoms) if isinstance(m2, MultiPolygon) else [m2]
-        z0, z1 = mids[k] - 0.5 * dz, mids[k] + 0.5 * dz
-        for p in polys:
-            if p.area < 1e-6:
+        # a film's width into the material, so the two fuse
+        fill = fill.buffer(film).intersection(solid).simplify(0.1 * film)
+        if levels and abs(levels[-1][1] - k) == 1:
+            both = levels[-1][2].union(fill)
+            if clean(both.difference(fill)).is_empty and clean(both.difference(levels[-1][2])).is_empty:
+                levels[-1][1:] = [k, both]           # one wall, not a step a film deep
+                continue
+        levels.append([k, k, fill])
+    prisms = []
+    for i, j, fill in levels:
+        z0, z1 = mids[min(i, j)] - 0.5 * dz, mids[max(i, j)] + 0.5 * dz
+        for p in getattr(fill, "geoms", [fill]):
+            if not isinstance(p, Polygon) or p.area < 1e-6:
                 continue
             solid = trimesh.creation.extrude_polygon(p, z1 - z0)   # in (u, v, w), w from 0
             vtx = np.zeros_like(solid.vertices)
@@ -115,11 +135,18 @@ def closure(part, study, envelope, margin: float = MARGIN, dz: float | None = No
             if (u, v, axis) not in ((0, 1, 2), (1, 2, 0), (2, 0, 1)):
                 faces = faces[:, ::-1]                # an odd permutation flips the handedness
             prisms.append(manifold_from_trimesh(trimesh.Trimesh(vtx, faces, process=True)))
+    added_levels = len(levels)
     if not prisms:
         return part, 0.0, {"levels": n, "levelsAdded": 0}
     # prisms of neighbouring levels share faces: grow each a hair along the axis so they fuse
     stack = m3d.Manifold.batch_boolean(prisms, m3d.OpType.Add)
     added = (stack ^ envelope)
     out = m3d.Manifold.batch_boolean([part, added], m3d.OpType.Add)
+    # air trapped behind a fill (decompose lists it as a body of negative
+    # volume): a milled part has no enclosed void
+    bodies = out.decompose()
+    solids = [b for b in bodies if b.volume() > 0]
+    if len(solids) != len(bodies):
+        out = solids[0] if len(solids) == 1 else m3d.Manifold.batch_boolean(solids, m3d.OpType.Add)
     return out, float(out.volume() - part.volume()), {"levels": n, "levelsAdded": added_levels,
                                                       "dz": dz, "radius": r}
