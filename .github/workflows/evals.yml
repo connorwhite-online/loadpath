@@ -27,6 +27,10 @@ on:
         description: "LOADPATH_SEARCH_MODEL: 0 = bisection, blank = the default"
         required: false
         default: ""
+      stalls:
+        description: "true: time every stage and solve (bench/stalls.py; one table per case, artifacts stalls-*)"
+        required: false
+        default: ""
   schedule:
     - cron: "0 6 * * 1"
 
@@ -102,7 +106,28 @@ jobs:
       # run); this job fails only when the case could not run at all
       - env:
           LOADPATH_SEARCH_MODEL: ${{ github.event.inputs.search_model }}
-        run: python -m loadpath.evals.run ${{ matrix.case }} --tier ${{ github.event.inputs.tier || 'full' }} ${{ github.event.inputs.spread == 'true' && '--spread' || '' }} --out evals-out || true
+          CASE: ${{ matrix.case }}
+          TIER: ${{ github.event.inputs.tier || 'full' }}
+          SPREAD: ${{ github.event.inputs.spread == 'true' && '--spread' || '' }}
+          STALLS: ${{ github.event.inputs.stalls }}
+        run: |
+          if [ "$STALLS" = true ]; then
+            python bench/stalls.py "$CASE" --tier "$TIER" --limit 225 --out stalls-out || true
+            cp -r "stalls-out/$CASE/out" evals-out
+          else
+            python -m loadpath.evals.run "$CASE" --tier "$TIER" $SPREAD --out evals-out || true
+          fi
+      - if: always() && github.event.inputs.stalls == 'true'
+        run: cat stalls-out/stalls.md >> "$GITHUB_STEP_SUMMARY" || true
+      - if: always() && github.event.inputs.stalls == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: stalls-${{ matrix.case }}
+          path: |
+            stalls-out/stalls.md
+            stalls-out/*/case.json
+            stalls-out/*/events/
+            stalls-out/*/run.log
       - run: test -f evals-out/scorecard.json
       - if: always()
         run: cat evals-out/scorecard.md >> "$GITHUB_STEP_SUMMARY" || true
