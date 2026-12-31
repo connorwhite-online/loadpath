@@ -253,20 +253,25 @@ if __name__ == "__main__":
 
 
 def test_a_face_past_the_port_ends_where_it_carries_the_push():
-    """Its root reads the strength over the goal, 3 F L / (h t^2), and a push along the port ends nothing."""
+    """Its root reads the strength over the goal, 3 F L / (h t^2), its end moves F L^3 / (8 E I), and a push along the port
+    ends nothing."""
     import trimesh
 
     from loadpath.joints import _material, _strengths
     from loadpath.shells import _free_end
     study = {"material": "PA12", "process": {"type": "SLS"}, "goal": {"safetyFactor": 1.5}}
-    port = Box([-4.5, -1, -0.5], [4.5, 3, 3.5])
+    port, o = Box([-4.5, -1, -0.5], [4.5, 3, 3.5]), [{"inward": "-y"}]
     face = trimesh.creation.box(bounds=[[4, -8, 0], [5, 0, 3]])
-    o = [{"inward": "-y"}]
-    end = _free_end(face, np.array([1.0, 0, 0]), o, [port], 60.0, 1.0, study)
-    L = end.end - 1.0                                    # past the port's inner edge, y -1 = 1 along -y
-    s = _strengths(_material("PA12"), "SLS")
+    x, mat = np.array([1.0, 0, 0]), _material("PA12")
+    s = _strengths(mat, "SLS")
+    L = _free_end(face, x, o, [port], 60.0, 9.0, study).end - 1.0                    # past the port's inner edge, 1 along -y
     assert abs(3 * 60.0 * L / (3.0 * 1.0) - min(s["inPlane"], s["across"]) / 1.5) < 1e-6 and 0 < L < 7
-    assert _free_end(face, np.array([0, -1.0, 0]), o, [port], 60.0, 1.0, study) is None
+    # two such legs share the push
+    legs = trimesh.util.concatenate([face, face.copy().apply_translation([0, 0, 5])])
+    assert abs(_free_end(legs, x, o, [port], 60.0, 9.0, study).end - 1.0 - 2 * L) < 1e-6
+    L = _free_end(face, x, o, [port], 5.0, 0.02, study).end - 1.0
+    assert abs(5.0 * L ** 3 / (8 * mat.E * 3.0 / 12.0) - 0.02) < 1e-6
+    assert _free_end(face, np.array([0, -1.0, 0]), o, [port], 60.0, 9.0, study) is None
 
 
 def test_the_wall_opens_where_the_hole_closes_over_the_socket():

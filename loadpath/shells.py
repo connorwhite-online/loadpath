@@ -3256,7 +3256,8 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
                 return _touching(bearing_pad(sock, d, 0.0, pad_t + past, within=within,  # noqa: B023
                                              avoid=[P["plug"]] + others + ports + clear[sd], corners=beside), sock, shift)  # noqa: B023
             m = face(_Within(ext, halves[sd]))
-            end = _free_end(m, d, [o for o, _q in own_port], [q for _o, q in own_port], float(r["force"]), pad_t, study)
+            end = _free_end(m, d, [o for o, _q in own_port], [q for _o, q in own_port], float(r["force"]),
+                            float(P["connector"].get("maxShift", 0.1)), study)
             if end is not None:
                 m = face(_Within(_Within(ext, halves[sd]), end))
             if m is None:
@@ -3888,29 +3889,46 @@ class _Before:
         return X @ self.a - self.end
 
 
-def _free_end(face, d, openings, ports, force: float, thick: float, study) -> _Before | None:
+def _free_end(face, d, openings, ports, force: float, travel: float, study) -> _Before | None:
     """Where a socket's face that takes a push `d` across its port has to
     end: past the ring round the port nothing need stand behind it, so it is a
-    cantilever, `h` high and `thick` thick, with the force spread along it. Its
-    root carries s = 3 F L / (h t^2), so L = h t^2 s / (3 F) at the strength
-    over the goal. On a watch front (20 N, 1.4 x 1 mm, PA12) faces 5 mm long
-    read 0.61 of a goal of 1.5; this gives them 0.7. None for a push along
-    the port, or a face that ends sooner."""
+    cantilever with the force spread along it. Of its section there, each piece
+    bending about its own middle (I in all, the furthest c from it), the root
+    carries s = F L c / (2 I) and the end moves F L^3 / (8 E I): L is the lesser
+    of what gives the strength over the goal and what gives the `travel` it may
+    have. On a watch front faces 5 mm long read 0.61 of a goal of 1.5, and one
+    of two legs a millimetre square moved 0.5 mm under 8 N where 0.1 is let.
+    None for a push along the port, or a face that ends sooner."""
     from .joints import _material, _strengths
     from .spec import _leg_direction
     if face is None:
         return None
     mat, pr = study.get("material"), study.get("process")
-    st = _strengths(_material(mat[0] if isinstance(mat, list) else mat), pr.get("type") if isinstance(pr, dict) else pr)
+    mat = _material(mat[0] if isinstance(mat, list) else mat)
+    st = _strengths(mat, pr.get("type") if isinstance(pr, dict) else pr)
     s = min(st["inPlane"], st["across"]) / float((study.get("goal") or {}).get("safetyFactor") or 2.0)
     for o, q in zip(openings, ports):
         a = np.asarray(_leg_direction(o.get("inward", "+z"), "inward"), float)
         if abs(d @ a) > 0.5:
             continue
-        up = np.cross(a, d)
         root = float(np.max(np.asarray(q.bounds(), float) @ a))
-        h = float(np.ptp(np.asarray(face.vertices) @ up))
-        L = h * thick ** 2 * s / (3.0 * force)
+        if float((np.asarray(face.vertices) @ a).max()) <= root:
+            continue
+        cut = face.section(plane_origin=(root + 1e-3) * a, plane_normal=a)
+        inertia, c = 0.0, 0.0
+        for loop in cut.discrete if cut is not None else ():
+            # (Green's theorem: the loop's area, centroid and second moment along d)
+            u, v = np.asarray(loop) @ d, np.asarray(loop) @ np.cross(a, d)
+            k = u[:-1] * v[1:] - u[1:] * v[:-1]
+            area = 0.5 * k.sum()
+            if abs(area) < 1e-6:
+                continue
+            mid = ((u[:-1] + u[1:]) * k).sum() / (6.0 * area)
+            inertia += abs(((u[:-1] ** 2 + u[:-1] * u[1:] + u[1:] ** 2) * k).sum() / 12.0 - area * mid ** 2)
+            c = max(c, float(np.abs(u - mid).max()))
+        if inertia <= 0.0:
+            continue
+        L = min(2.0 * inertia * s / (force * c), (8.0 * float(mat.E) * inertia * travel / force) ** (1.0 / 3.0))
         if float((np.asarray(face.vertices) @ a).max()) > root + L:
             return _Before(a, root + L)
     return None
