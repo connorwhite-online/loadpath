@@ -5,7 +5,7 @@
    "quantity": "resistance",
    "tests": 3,
    "median": 1.022,
-   "lowest": 0.919,
+   "lowest": 0.932,
    "highest": 1.201,
    "unsafe": 1
   },
@@ -13,7 +13,7 @@
    "quantity": "pressureDrop",
    "tests": 3,
    "median": 3.148,
-   "lowest": 1.75,
+   "lowest": 1.738,
    "highest": 4.076,
    "unsafe": 0
   }
@@ -25,8 +25,8 @@
    "quantity": "resistance",
    "unit": "K/W",
    "measured": 2.77,
-   "predicted": 2.546,
-   "ratio": 0.919,
+   "predicted": 2.582,
+   "ratio": 0.932,
    "unsafe": true
   },
   {
@@ -35,8 +35,8 @@
    "quantity": "pressureDrop",
    "unit": "Pa",
    "measured": 4.8,
-   "predicted": 8.398,
-   "ratio": 1.75,
+   "predicted": 8.342,
+   "ratio": 1.738,
    "unsafe": false
   },
   {
@@ -84,9 +84,23 @@
  "unmatched": [],
  "detail": {
   "2.3-m-s": {
-   "balance": 0.9999994105443013,
-   "reynoldsShare": 1.0,
-   "cell": 0.25
+   "balance": 1.0000000002173026,
+   "reynolds": 1271.4234234234236,
+   "solver": "laminar",
+   "grid": {
+    "cells": [
+     0.375,
+     0.25
+    ],
+    "dp": [
+     8.637173432277837,
+     8.361559277061472
+    ],
+    "left": -0.026369641937236857,
+    "settled": true,
+    "extrapolated": 8.14106795288838
+   },
+   "warnings": []
   },
   "6.4-m-s": {
    "balance": 0.9999992954432995,

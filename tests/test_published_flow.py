@@ -102,10 +102,10 @@ def test_the_docs_give_the_committed_ranges():
         return round(min(r), 2), round(max(r), 2)
 
     assert span("flow", "backward-step-armaly-1983", "reattachment") == (0.99, 1.05)
-    assert span("flow", "louvred-fin-achaichia-cowell-1988", "frictionFactor") == (0.63, 0.82)
-    assert span("flow", "louvred-fin-achaichia-cowell-1988", "stanton") == (1.23, 1.69)
-    assert span("heat", "ducted-sink-jonsson-moshfegh-2001", "resistance") == (0.92, 1.20)
-    assert span("heat", "ducted-sink-jonsson-moshfegh-2001", "pressureDrop") == (1.75, 4.08)
+    assert span("flow", "louvred-fin-achaichia-cowell-1988", "frictionFactor") == (0.63, 0.81)
+    assert span("flow", "louvred-fin-achaichia-cowell-1988", "stanton") == (1.18, 1.72)
+    assert span("heat", "ducted-sink-jonsson-moshfegh-2001", "resistance") == (0.93, 1.20)
+    assert span("heat", "ducted-sink-jonsson-moshfegh-2001", "pressureDrop") == (1.74, 4.08)
     assert span("heat", "finned-sink-still-air-mostafavi-2012", "baseRise") == (0.96, 1.88)
     assert span("heat", "finned-sink-still-air-kirincic-2025", "baseRise") == (0.97, 1.04)
 

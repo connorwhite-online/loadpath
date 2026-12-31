@@ -20,10 +20,10 @@
  },
  "assumed": [
   "read in the 2016 paper that plots the measurements, not in the 2001 paper",
-  "no air bypasses the sink and the plotted velocity is the duct's: how the 2016 paper models it",
+  "no air bypasses the sink and the plotted velocity is the duct's: how the 2016 paper models it. If it is the speed between the fins, the textbook drop at 2.3 m/s is 5.1 Pa and not 7.7 (4.8 measured), and loadpath's 5.5 and not 8.3; the 2001 paper could not be opened to tell",
   "resistance on the mean base temperature",
   "markers read off the plots, about 0.05 K/W and 1 Pa",
-  "0.25 mm cells, 20 across a passage: not converged. At 2.3 m/s the pressure drop reads 16 Pa on 0.5 mm cells and 8.4 Pa on these, and the run diverges at a smaller Smagorinsky constant than the default 0.17"
+  "cells halved or so until the pressure drop settles: it does at 2.3 m/s (laminar solver, 0.375 and 0.25 mm). The faster two are past Reynolds 2,300, run on the lattice at 0.25 mm, and have not settled"
  ],
  "notUsed": [
   "4.7 and 9.7 m/s, between the points run"

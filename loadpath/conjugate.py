@@ -55,7 +55,9 @@ def solve_heat(solid: np.ndarray, fluid: np.ndarray, velocity, h: float, k_solid
 
     Returns {"T": field (nan outside), "maxRise", "meanRise" (over the heated
     faces), "resistance" K/W (max), "meanResistance", "balance" (heat carried
-    out over power)}."""
+    out over power), "warnings" (louvres or thin interrupted fins along the flow)}."""
+    from .convection import interrupted_warning
+
     shape = solid.shape
     hm = h * 1e-3
     live = solid | fluid
@@ -147,7 +149,8 @@ def solve_heat(solid: np.ndarray, fluid: np.ndarray, velocity, h: float, k_solid
     tq = T[q]
     return {"T": T, "maxRise": float(tq.max()), "meanRise": float(tq.mean()),
             "resistance": float(tq.max() / power), "meanResistance": float(tq.mean() / power),
-            "balance": carried / power, "inletCells": int(ii.size)}
+            "balance": carried / power, "inletCells": int(ii.size),
+            "warnings": [w for w in [interrupted_warning(solid, flow_axis)] if w]}
 
 
 def _project(n, fa, fb, flux, ii, qi, io, qo):
@@ -206,16 +209,76 @@ def _solve(A, b):
     raise RuntimeError("conjugate heat solve did not converge")
 
 
-def duct_flow(fluid: np.ndarray, h: float, flow_lpm: float, medium="air", flow_axis: int = 0, **kw) -> dict:
-    """flow.network_flow through a duct whose inlet is the grid's low face
-    along `flow_axis` and outlet the high one (the fluid voxels there).
-    Returns the network_flow report with "velocity" (3, *shape) m/s on the
-    unpadded grid and "dp" Pa (inlet to outlet), and "wallEddyViscosity":
-    the eddy viscosity the turbulence model adds in the cells along the
-    walls over the fluid's own (the median). A laminar flow has none, so a
-    share that is not small means the walls are not resolved and the
-    pressure drop reads high; "warnings" then says so. Finer cells shrink
-    it: settled_duct_flow."""
+def duct_flow(fluid: np.ndarray, h: float, flow_lpm: float, medium="air", flow_axis: int = 0, solver: str = "auto",
+              **kw) -> dict:
+    """The flow through a duct whose inlet is the grid's low face along
+    `flow_axis` and outlet the high one (the fluid voxels there), from a plug.
+    Returns "velocity" (3, *shape) m/s on the grid, "pressure" Pa, "dp" Pa
+    (inlet to outlet), "reynolds" (`passage_reynolds`), "solver" and that
+    solver's own report.
+
+    solver "laminar": airflow.solve's steady finite volumes, for air at
+    25 C. It adds no viscosity of its own, so a laminar passage reads near its
+    answer on cells the lattice cannot use: the plate-fin sink of
+    evals/published at 2.3 m/s drops 8.4 Pa on 0.25 mm cells in both, and on
+    0.375 mm cells 8.7 Pa here against 13.4.
+    "lattice": flow.network_flow, for any Reynolds number. `kw` goes to it.
+    "wallEddyViscosity" is then the eddy viscosity its turbulence model adds
+    in the cells along the walls over the fluid's own (the median): where
+    that is not small the walls are not resolved, the pressure drop reads
+    high and "warnings" says so.
+    "auto": laminar for air under Reynolds LAMINAR with no `kw`, and the
+    lattice where that is not so or the laminar solve does not converge."""
+    if solver not in ("auto", "laminar", "lattice"):
+        raise ValueError("solver is 'auto', 'laminar' or 'lattice'")
+    fluid = np.asarray(fluid, bool)
+    re = passage_reynolds(fluid, h, flow_lpm, medium, flow_axis)
+    if solver == "laminar" or (solver == "auto" and medium == "air" and not kw and re < LAMINAR):
+        if medium != "air" or kw:
+            raise ValueError("the laminar solver takes air and none of network_flow's options")
+        rep = _laminar_duct(fluid, h, flow_lpm, flow_axis)
+        if rep["converged"] or solver == "laminar":
+            if not rep["converged"]:
+                rep["warnings"] = ["the laminar flow solve did not converge: do not use its pressure drop"]
+            return {**rep, "reynolds": re}
+    return {**_lattice_duct(fluid, h, flow_lpm, medium, flow_axis, **kw), "reynolds": re, "solver": "lattice"}
+
+
+# the Reynolds number under which flow in a passage stays laminar whatever disturbs it (the textbook value for a pipe)
+LAMINAR = 2300.0
+
+
+def passage_reynolds(fluid, h, flow_lpm, medium="air", flow_axis: int = 0) -> float:
+    """The highest Reynolds number of any cross-section, on its mean speed and four times its area over its perimeter."""
+    from .heatx_thermal import FLUIDS, Fluid
+
+    fl = medium if isinstance(medium, Fluid) else FLUIDS[medium]
+    f = np.moveaxis(np.asarray(fluid, bool), flow_axis, 0)
+    pad = np.pad(f, ((0, 0), (1, 1), (1, 1)))
+    per = sum((pad != np.roll(pad, 1, a)).sum((1, 2)) for a in (1, 2)) * h * 1e-3
+    if (per == 0).any():
+        raise ValueError("the duct is closed: a cross-section has no fluid")
+    return float(4.0 * flow_lpm / 6e4 * fl.rho / fl.mu / per.min())      # (Q / A) x (4 A / P) / nu
+
+
+def _laminar_duct(fluid, h, flow_lpm, ax):
+    from . import airflow
+
+    area = np.take(fluid, 0, axis=ax).sum() * (h * 1e-3) ** 2
+    name = "xyz"[ax]
+    sides = {n: "wall" for n in "xyz" if n != name}
+    sides.update({name + "-": {"kind": "inlet", "velocity": flow_lpm / 6e4 / area}, name + "+": "open"})
+    # relaxed as the published sink needed at Re 1,300: airflow's own 0.6, 0.8 blows up there and 0.6, 0.5 circles its answer
+    r = airflow.solve(~fluid, h, k=1.0, sides=sides, gravity=(0.0, 0.0, 0.0), film=25.0, relax=(0.4, 0.4, 1.0),
+                      max_iter=1500, verbose=False)
+    rep = {"solver": "laminar", "velocity": r.velocity, "pressure": np.where(fluid, r.p, 0.0), "steps": r.iterations,
+           "converged": bool(r.converged and np.isfinite(r.p[fluid]).all()), "voxel": h, "reScale": 1.0}
+    rep["dp"] = _dp(rep, fluid, ax)
+    return rep
+
+
+def _lattice_duct(fluid, h, flow_lpm, medium, flow_axis, **kw):
+    """flow.network_flow with a port over each end of the grid."""
     from .flow import network_flow
 
     shape = np.asarray(fluid.shape)
@@ -269,30 +332,47 @@ def _wall_eddy(velocity, fluid, h, medium, cs, re_scale=1.0):
     return float(2.0 * cs * cs * np.median(speed) * h * 1e-3 * fl.rho * re_scale / fl.mu)
 
 
-def settled_duct_flow(fluid_at, cells, flow_lpm: float, medium="air", flow_axis: int = 0, tol: float = 0.05, **kw) -> dict:
+def settled_duct_flow(fluid, h, flow_lpm: float, medium="air", flow_axis: int = 0, tol: float = 0.05,
+                      max_cells: float = 1.5e6, **kw) -> dict:
     """duct_flow on finer and finer cells until the pressure drop stops moving.
 
-    fluid_at: a function from a cell size (mm) to the fluid's voxel mask at it; cells: the sizes to try, coarse to fine.
-    Stops at the first grid whose pressure drop is within `tol` of the one before, and returns that grid's report with
-    "grid": {"cells", "dp" (one per grid run), "change" (the last), "settled"}. When no two agree it returns the finest,
-    "settled" is False and "warnings" gives the change: that pressure drop is not an answer yet."""
-    cells = sorted((float(c) for c in cells), reverse=True)
-    if len(cells) < 2:
-        raise ValueError("give at least two cell sizes: one grid cannot show that the answer has settled")
-    ran, drops, change = [], [], None
-    for h in cells:
-        rep = duct_flow(fluid_at(h), h, flow_lpm, medium, flow_axis, **kw)
-        ran.append(h)
+    fluid, h: a voxel mask and its cell size, halved each time (the same shape on finer cells); or a function from a cell
+    size (mm) to the mask at it, and the sizes to try.
+    Both solvers are second order in the cell, so what is left after two grids is their difference over (ratio^2 - 1);
+    stops when that is within `tol` of the pressure drop, or before a grid of more than `max_cells`. Returns the finest
+    grid's report with "grid": {"cells", "dp" (one per grid run), "left" (the share still to go), "extrapolated" (dp with
+    it taken off), "settled"}. When it does not settle "warnings" says so: that pressure drop is not an answer yet."""
+    if callable(fluid):
+        sizes, at = sorted((float(c) for c in h), reverse=True), fluid
+        if len(sizes) < 2:
+            raise ValueError("give at least two cell sizes: one grid cannot show that the answer has settled")
+    else:
+        base = np.asarray(fluid, bool)
+        sizes = [h / 2 ** i for i in range(8) if i == 0 or base.size * 8 ** i <= max_cells]
+
+        def at(c):
+            m = int(round(h / c))
+            return base.repeat(m, 0).repeat(m, 1).repeat(m, 2)
+    ran, drops, left = [], [], None
+    for c in sizes:
+        mask = at(c)
+        if ran and mask.size > max_cells:
+            break
+        rep = duct_flow(mask, c, flow_lpm, medium, flow_axis, **kw)
+        ran.append(c)
         drops.append(rep["dp"])
         if len(drops) > 1:
-            change = drops[-1] / drops[-2] - 1.0
-            if abs(change) <= tol:
+            left = (drops[-1] - drops[-2]) / ((ran[-2] / ran[-1]) ** 2 - 1.0) / abs(drops[-1])
+            if abs(left) <= tol:
                 break
-    settled = abs(change) <= tol
-    rep["grid"] = {"cells": ran, "dp": drops, "change": float(change), "settled": settled}
+    settled = left is not None and abs(left) <= tol
+    rep["grid"] = {"cells": ran, "dp": drops, "left": left, "settled": settled,
+                   "extrapolated": None if left is None else float(drops[-1] * (1.0 + left))}
     if not settled:
         rep.setdefault("warnings", []).append(
-            f"the pressure drop has not settled: it moved {change:+.0%} from {ran[-2]:g} to {ran[-1]:g} mm cells")
+            "the pressure drop has not settled: " + (
+                f"it moved from {drops[-2]:.3g} to {drops[-1]:.3g} Pa between {ran[-2]:g} and {ran[-1]:g} mm cells"
+                if left is not None else f"finer cells than {ran[-1]:g} mm would pass max_cells ({max_cells:.2g})"))
     return rep
 
 

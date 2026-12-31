@@ -49,20 +49,51 @@ def test_a_duct_says_when_its_grid_has_not_settled():
     assert abs(share - 2 * 0.17 ** 2 * 2.0 * 0.5e-3 * AIR.rho / AIR.mu) < 1e-9
     assert cj._wall_eddy(np.zeros((3,) + fluid.shape), fluid, 0.5, "air", 0.17) == 0.0
 
-    ran = []
+    def err(k):                                              # a second-order error on 5 Pa
+        return lambda mask, h, *a, **kw: {"dp": 5.0 * (1.0 + k * h * h), "cells": mask.size}
 
-    def coarse(limit):
-        def run(mask, h, *a, **k):
-            ran.append(h)
-            return {"dp": 5.0 * (1.0 + max(h - limit, 0.0))}
-        return run
+    with mock.patch.object(cj, "duct_flow", err(0.5)):
+        r = cj.settled_duct_flow(fluid, 1.0, 1.0)
+        assert r["grid"]["cells"] == [1.0, 0.5, 0.25] and r["grid"]["settled"] and "warnings" not in r
+        assert abs(r["grid"]["extrapolated"] - 5.0) < 1e-9 and r["cells"] == fluid.size * 64
+        r = cj.settled_duct_flow(fluid, 1.0, 1.0, max_cells=fluid.size * 8)
+        assert not r["grid"]["settled"] and "not settled" in r["warnings"][0]
+        r = cj.settled_duct_flow(lambda h: fluid, (0.5, 1.0), 1.0)
+        assert r["grid"]["cells"] == [1.0, 0.5]
 
-    with mock.patch.object(cj, "duct_flow", coarse(0.25)):
-        r = cj.settled_duct_flow(lambda h: None, (0.25, 1.0, 0.5, 0.125), 1.0)
-    assert ran == [1.0, 0.5, 0.25, 0.125] and r["grid"]["settled"] and "warnings" not in r
-    with mock.patch.object(cj, "duct_flow", coarse(0.0)):
-        r = cj.settled_duct_flow(lambda h: None, (1.0, 0.5), 1.0)
-    assert not r["grid"]["settled"] and "not settled" in r["warnings"][0]
+
+def test_a_laminar_duct_drops_what_the_exact_solution_says():
+    """Developed flow between walls 4 x 4 mm: f Re = 56.9 (Shah and London), read over the second half of the duct."""
+    from loadpath.conjugate import duct_flow
+
+    lpm = 0.05 * 16e-6 * 6e4                                 # 0.05 m/s, Re 13: developed within a millimetre or two
+    f_re = []
+    for n in (6, 9):
+        h = 4.0 / n
+        r = duct_flow(np.ones((5 * n, n, n), bool), h, lpm)
+        assert r["solver"] == "laminar" and r["converged"] and abs(r["reynolds"] - 0.05 * 4e-3 * AIR.rho / AIR.mu) < 1e-6
+        p = r["pressure"].mean((1, 2))
+        slope = (p[2 * n] - p[4 * n]) / 8e-3                 # two widths of the duct
+        f_re.append(slope * 2 * 4e-3 / (AIR.rho * 0.05 ** 2) * r["reynolds"])
+    settled = f_re[1] + (f_re[1] - f_re[0]) / (1.5 ** 2 - 1)  # second order in the cell, what settled_duct_flow assumes
+    assert abs(settled / 56.9 - 1) < 0.02, (f_re, settled)
+
+
+def test_louvres_and_strip_fins_are_named_and_plain_fins_are_not():
+    from loadpath.convection import interrupted_share, interrupted_warning
+
+    sink = np.zeros((60, 40, 20), bool)
+    sink[:, :, :4] = True
+    sink[:, ::10] = True
+    assert interrupted_share(sink) == 0.0
+    plate = sink[:, :, :4].copy()
+    plate[10:14, 10:14] = plate[40:44, 10:14] = False         # two mounting holes
+    assert interrupted_share(np.pad(plate, ((0, 0), (0, 0), (0, 9)))) == 0.0 and interrupted_warning(plate) is None
+    strips = sink.copy()
+    for i in range(8, 60, 10):
+        strips[i:i + 3, :, 4:] = False
+    assert interrupted_share(strips, 0) > 0.3 and "hopeful" in interrupted_warning(strips)
+    assert interrupted_share(strips, 1) == 0.0
 
 
 def test_conduction_bar_matches_fourier():

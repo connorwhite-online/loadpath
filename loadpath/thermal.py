@@ -1422,6 +1422,20 @@ class StudyHeat:
                          "height": height, "width": float(a * b / (2.0 * (a + b))),
                          "emissivity": self.natural.emissivity_for(mat)}
 
+    def convection_warnings(self, mat) -> list:
+        """What a report should say about the coefficients this heat solve stood on."""
+        from .convection import interrupted_warning
+
+        out = []
+        if self.natural is not None and (said := self.natural.warning(mat)):
+            out.append(said)
+        if (self.bc.face_h > 0).any():                       # some face gives heat to the air
+            solid = np.zeros(tuple(self.mesh.node_dims - 1), bool)
+            solid[tuple(self.mesh.elem_ijk.T)] = True
+            if said := interrupted_warning(solid):
+                out.append(said)
+        return out
+
     def _natural_update(self, theta) -> float:
         """Set each still-air face's coefficient from the temperatures just
         solved; returns the largest relative change."""

@@ -19,9 +19,9 @@
  },
  "assumed": [
   "flat fin before, between and after the louvre banks 3.1, 4.6 and 3.1 mm (Fig. 4)",
-  "plane flow between tubes: the tube walls, about 18% of the surface, add nothing to either number, so both should read low",
-  "the 0.05 mm fin is drawn 0.08 mm thick (two cells)",
-  "flow repeating along the stream, not entering from a plenum",
+  "plane flow between tubes: the tube walls, the louvres' closed ends and conduction along the copper are left out, and with them in St falls about 14% (models.louvred_surface)",
+  "the 0.05 mm fin is drawn 0.056 mm thick (two cells)",
+  "one pitch of the fin stack, repeating across the stream, from an even inlet to an open outlet; the paper takes off its entrance and exit losses, this keeps them",
   "curves read off a log-log plot by pixel, about 2%; the paper gives St 6.5% and f 15% at low Re, 3.5% and 5% at high"
  ],
  "notUsed": [

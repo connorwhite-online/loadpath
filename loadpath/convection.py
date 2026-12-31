@@ -40,7 +40,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
-__all__ = ["NaturalConvection", "air_properties", "natural_h", "radiation_h", "openness", "EMISSIVITY"]
+__all__ = ["NaturalConvection", "air_properties", "natural_h", "radiation_h", "openness", "interrupted_share",
+           "interrupted_warning", "EMISSIVITY"]
 
 SIGMA = 5.670374e-8     # W/(m^2 K^4)
 G = 9.80665             # m/s^2
@@ -125,6 +126,75 @@ _RING = np.array([np.sin(np.radians(20)) ** 2,
                   np.sin(np.radians(55)) ** 2 - np.sin(np.radians(20)) ** 2,
                   1.0 - np.sin(np.radians(55)) ** 2])
 _WEIGHT = np.concatenate([[_RING[0]], np.full(4, _RING[1] / 4), np.full(4, _RING[2] / 4)])
+
+
+def _runs(solid, axis):
+    """For every cell, along `axis`: a number for the unbroken run of one kind (solid or air) it is in, and by that number
+    each run's kind, length in cells (an air run that reaches the grid's edge is open: inf) and line."""
+    a = np.moveaxis(np.asarray(solid, bool), axis, -1)
+    n = a.shape[-1]
+    flat = a.reshape(-1, n)
+    start = np.ones_like(flat)
+    start[:, 1:] = flat[:, 1:] != flat[:, :-1]
+    run = np.cumsum(start.ravel()) - 1
+    at = np.nonzero(start.ravel())[0]
+    size = np.diff(np.append(at, flat.size)).astype(float)
+    kind = flat.ravel()[at]
+    edge = (at % n == 0) | ((at + size.astype(int)) % n == 0)
+    size[~kind & edge] = np.inf
+    return np.moveaxis(run.reshape(a.shape), -1, axis), kind, size, at // n
+
+
+def interrupted_share(solid, axis: int | None = None) -> float:
+    """The share of a voxel solid's exposed cells that belong to thin fins broken into strips along `axis` (the flow's; None:
+    the worst of the three): louvres, slit fins, strip fins, a plate full of slots.
+
+    A strip is thinner than it is long along the flow and than the air on both its sides, and a fin is broken when a line
+    along the flow meets at least four of them (a plate with a hole or two is not one). Each strip restarts the boundary layer and sits in the wake of the one
+    before, which no plate or channel formula describes."""
+    solid = np.asarray(solid, bool)
+    if axis is None:
+        return max(interrupted_share(solid, a) for a in range(3))
+    pad = np.pad(solid, 1)
+    exposed = np.zeros_like(pad)
+    for a in range(3):
+        exposed |= ~np.roll(pad, 1, a) | ~np.roll(pad, -1, a)
+    exposed = exposed[1:-1, 1:-1, 1:-1] & solid
+    if not exposed.any():
+        return 0.0
+    run, _, size, line = _runs(solid, axis)
+    along = size[run]
+    strip = np.zeros_like(solid)
+    for b in range(3):
+        if b == axis:
+            continue
+        rb, kind, sb, lb = _runs(solid, b)
+        open_ = np.where(kind, np.inf, sb)                    # a run with no air beside it stands at the grid's edge: open
+        same = lb[1:] == lb[:-1]
+        beside = np.full(len(sb), np.inf)
+        beside[1:] = np.where(same, open_[:-1], np.inf)
+        beside[:-1] = np.minimum(beside[:-1], np.where(same, open_[1:], np.inf))
+        strip |= solid & (sb[rb] < along) & (sb < beside)[rb]
+    # a run is a strip where most of it is one
+    of = np.bincount(run[solid], strip[solid], minlength=len(size)) > 0.5 * np.where(np.isfinite(size), size, 1.0)
+    many = np.bincount(line[of], minlength=line.max() + 1) >= 4
+    broken = solid & (of & many[line])[run]
+    return float((broken & exposed).sum() / exposed.sum())
+
+
+# past this share of the surface a report warns: a coefficient a third off (the published louvred fin reads 1.2 to 1.7x) on a
+# tenth of the surface moves the heat by the 3% the best of those measurements close to
+INTERRUPTED = 0.10
+
+
+def interrupted_warning(solid, axis: int | None = None) -> str | None:
+    """What a report says of a part with louvres or thin interrupted fins, or None."""
+    share = interrupted_share(solid, axis)
+    if share < INTERRUPTED:
+        return None
+    return (f"louvres or thin interrupted fins make up {share:.0%} of the surface: loadpath's heat transfer is not proven there "
+            "and errs on the hopeful side (a published louvred radiator fin reads 1.2 to 1.7 times the measured coefficient), "
+            "so the part may run hotter than this says. Test it, or leave that margin")
 
 
 def openness(solid: np.ndarray, cell: np.ndarray, normal: np.ndarray, pitch: float, reach: int | None = None):

@@ -69,34 +69,38 @@ def _sink_in_still_air(c, cell):
             "meanView": heat.convection["meanView"]}
 
 
-def ducted_sink(d, s, h=0.25, lead=4.0):
+def ducted_sink(d, s, cells=(0.375, 0.25), lead=4.0):
     """Thermal resistance (mean base rise over total heat) and pressure drop of a plate-fin sink that fills its duct.
 
-    One passage between two half fins, with `lead` mm of duct before and after. The flow solver has no repeating
-    sides, so the lead's sides are walls: a little extra friction."""
-    from loadpath.conjugate import duct_flow, solve_heat
+    One passage between two half fins, with `lead` mm of duct before and after, on `cells` mm until the pressure drop
+    settles. The flow solvers' ducts have no repeating sides, so the lead's sides are walls: a little extra friction."""
+    from loadpath.conjugate import settled_duct_flow, solve_heat
     from loadpath.heatx_thermal import FLUIDS
 
     c = d["common"]
-    n_len, n_lead, n_gap, n_half, n_fin, n_base = (int(round(v / h)) for v in (
-        c["length"], lead, c["spacing"], c["finThickness"] / 2, c["finHeight"], c["base"]))
-    ny = n_gap + 2 * n_half
-    air = np.zeros((n_len + 2 * n_lead, ny, n_base + n_fin), bool)
-    air[:, :, n_base:] = True
-    metal = np.zeros_like(air)
-    along = slice(n_lead, n_lead + n_len)
-    metal[along, :, :n_base] = True
-    metal[along, :n_half] = metal[along, ny - n_half:] = True
-    air &= ~metal
+
+    def passage(h):
+        n_len, n_lead, n_gap, n_half, n_fin = (int(round(v / h)) for v in (
+            c["length"], lead, c["spacing"], c["finThickness"] / 2, c["finHeight"]))
+        air = np.ones((n_len + 2 * n_lead, n_gap + 2 * n_half, n_fin), bool)
+        air[n_lead:n_lead + n_len, :n_half] = air[n_lead:n_lead + n_len, n_half + n_gap:] = False
+        return air
+
     lpm = s["velocity"] * (c["spacing"] + c["finThickness"]) * c["finHeight"] * 1e-6 * 6e4
-    r = duct_flow(air, h, lpm, "air", 0)
-    p = r["pressure"]
+    r = settled_duct_flow(passage, cells, lpm)
+    h, p = r["grid"]["cells"][-1], r["pressure"]
+    air, below = passage(h), int(round(c["base"] / h))
     drop = p[1][air[1]].mean() - p[-2][air[-2]].mean()
+    n_lead = int(round(lead / h))
+    pad = ((0, 0), (0, 0), (below, 0))
+    metal = np.pad(~air, pad, constant_values=True)
+    metal[:n_lead] = metal[len(metal) - n_lead:] = False
     base = np.zeros_like(metal)
-    base[along, :, 0] = True
-    q = solve_heat(metal, air, r["velocity"], h, c["conductivity"], FLUIDS["air"], base, 1.0, 0, project=True)
+    base[:, :, 0] = metal[:, :, 0]
+    q = solve_heat(metal, np.pad(air, pad), np.pad(r["velocity"], ((0, 0),) + pad), h, c["conductivity"], FLUIDS["air"],
+                   base, 1.0, 0, project=True)
     return {"resistance": q["meanResistance"] / c["fins"], "pressureDrop": float(drop), "balance": q["balance"],
-            "reynoldsShare": r.get("reScale"), "wallEddyViscosity": r["wallEddyViscosity"], "cell": h}
+            "reynolds": r["reynolds"], "solver": r["solver"], "grid": r["grid"], "warnings": r.get("warnings", [])}
 
 
 def road_temperatures(c, times, p=0.05):

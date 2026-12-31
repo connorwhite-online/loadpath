@@ -103,29 +103,33 @@ def louvred_fin(c, h):
     return ~solid[:, :, None]
 
 
-def louvred_surface(d, s, h=0.04):
+def louvred_surface(d, s, h=0.028):
     """Friction factor and Stanton number of a flat-tube louvred fin, on the paper's own definitions: hydraulic
-    diameter of the whole surface, velocity in the least free area.
+    diameter of the whole surface, velocity in the least free area, transfer units from one wall temperature and the
+    air's own rise (its hot water at 85 C, room air in).
 
-    The section is solved between tubes, so what the tube walls add (they are 18% of the surface) is left out of both
-    numbers: pressure drop and transfer units are the fins' alone over the paper's 4 L / dh."""
-    from loadpath.flow import cell_flow
+    The plane section between tubes, over the whole fin depth, on airflow.py's laminar solver. It leaves out the tube
+    walls, the louvres' closed ends and conduction along the copper: on 0.08 mm cells, over the first louvre bank, putting
+    them in took Stanton down 14% at Re 400 and 1,000 alike and moved friction +7 and +2%. The cell is near half the fin's
+    thickness because the thickness matters more than the grid: a 0.16 mm fin reads 3% apart on 0.08 and 0.04 mm cells,
+    and 0.16, 0.08 and 0.056 mm fins read St 0.0876, 0.0774 and 0.0746 at Re 400."""
+    from loadpath import airflow
+    from loadpath.convection import air_properties
 
     c = {**d["common"], **s}
-    fluid = louvred_fin(c, h)
-    F, t, dh = c["finPitch"], c["finThickness"], c["hydraulicDiameter"]
-    target = s["reynolds"]
-    drive = {"re": [target * 2 * (F - t) / dh]}
-    for heat in (False, False, True):                          # the drive is found without heat, a third of the cost
-        r = cell_flow(fluid, h, 0, pr=0.71, heat=heat, heating="axial", develop=2.0, passes=1.0, **drive)
-        p = r["points"][0]                                 # (a flow-through is the whole fin depth, not one small cell)
-        through = p["mach"] / 3 ** 0.5 * r["phi"] * F / (F - t)            # lattice velocity in the least free area
-        re = through * dh / h / p["nuLattice"]
-        # friction falls as about Re^-0.7 here, so the drive goes as Re^1.3
-        drive = {"forces": [p["force"] * (target / re) ** 1.3], "nu": p["nuLattice"]}
-    return {"frictionFactor": 2 * p["force"] * dh / h / 4 / through ** 2,  # force x length = pressure drop / density
-            "stanton": p["nu"] / (p["re"] * 0.71) * dh / r["dh"], "reynoldsRun": re, "converged": p["ok"],
-            "unsteadiness": p["unsteadiness"], "cell": h, "smagorinsky": r["cs"]}
+    solid = ~louvred_fin(c, h)
+    F, t, dh, hot, room, film = c["finPitch"], c["finThickness"], c["hydraulicDiameter"], 85.0, 25.0, 40.0
+    rho, _, _, mu = air_properties(film)
+    through = s["reynolds"] * float(mu / rho) / (dh * 1e-3)                  # m/s in the least free area
+    r = airflow.solve(solid, h, k=np.where(solid, 1e4, 0.027), fixed=(solid, hot), ambient=room, film=film,
+                      sides={"x-": {"kind": "inlet", "velocity": through * (F - t) / F}, "x+": "open", "y": "periodic",
+                             "z": "symmetry"}, gravity=(0.0, 0.0, 0.0), relax=(0.6, 0.6, 1.0), max_iter=2000, verbose=False)
+    first, last, out = ~solid[0], ~solid[-1], r.velocity[0][-1]
+    effect = float(((r.t[-1] - room) * out)[last].sum() / out[last].sum() / (hot - room))
+    drop = float(r.p[0][first].mean() - r.p[-1][last].mean())
+    lengths = 4.0 * c["finDepth"] / dh                                       # total area over least free area
+    return {"frictionFactor": drop / (0.5 * float(rho) * through ** 2) / lengths, "stanton": -np.log(1.0 - effect) / lengths,
+            "effectiveness": effect, "converged": r.converged, "passes": r.iterations, "cell": h}
 
 
 MODELS = {"bluff-body": bluff_body, "backward-step": backward_step, "louvred-surface": louvred_surface}

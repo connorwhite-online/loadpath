@@ -2605,7 +2605,7 @@ def _verify_part(study: Study, mesh, max_cells: int = 60_000, min_pitch: float |
                              "stressFree": heat.t_ref,
                              "heatIn": float(heat.bc.power),
                              **({"convection": heat.convection} if heat.convection is not None else {})}
-        if heat.natural is not None and (said := heat.natural.warning(mat)):
+        for said in heat.convection_warnings(mat):
             report.setdefault("warnings", []).append(said)
         cyc = heat.cycle_result
         if cyc is not None:
