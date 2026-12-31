@@ -639,23 +639,21 @@ class _Reading:
                                              material=mat.get("name") if isinstance(mat, dict) else mat)
         return self._made[b.id]
 
-    def accuracy(self) -> tuple[float, str]:
+    def accuracy_of(self, b) -> tuple[float, str]:
         from .dfm_reference import material_entry
-        worst = None
-        for b in self.parts:
-            pr, mat = b.d.get("process"), b.d.get("material")
-            pr = pr.get("type") if isinstance(pr, dict) else pr
-            mat = mat.get("name") if isinstance(mat, dict) else mat
-            if b.d.get("accuracy") is not None:
-                a, w = float(b.d["accuracy"]), f"{b.id}: +-{b.d['accuracy']} mm, given"
-            else:
-                e = material_entry(mat, pr)
-                if e is None:
-                    raise ValueError(f"part {b.id}: no published accuracy for {mat} by {pr}; give `accuracy` (+- mm)")
-                a, w = float(e["accuracy"]), f"{mat} by {pr}: +-{e['accuracy']} mm"
-            if worst is None or a > worst[0]:
-                worst = (a, w)
-        return worst
+        pr, mat = b.d.get("process"), b.d.get("material")
+        pr = pr.get("type") if isinstance(pr, dict) else pr
+        mat = mat.get("name") if isinstance(mat, dict) else mat
+        if b.d.get("accuracy") is not None:
+            return float(b.d["accuracy"]), f"{b.id}: +-{b.d['accuracy']} mm, given"
+        e = material_entry(mat, pr)
+        if e is None:
+            raise ValueError(f"part {b.id}: no published accuracy for {mat} by {pr}; give `accuracy` (+- mm)")
+        return float(e["accuracy"]), f"{mat} by {pr}: +-{e['accuracy']} mm"
+
+    def accuracy(self) -> tuple[float, str]:
+        """The least accurate part's."""
+        return max((self.accuracy_of(b) for b in self.parts), key=lambda q: q[0])
 
     def fit(self, g) -> tuple[float, float]:
         tol = max(float(self.comps[i].d.get("tolerance", 0.2)) for i in self.groups[g])

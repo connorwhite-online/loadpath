@@ -65,7 +65,7 @@ the parts a joint carries, `ask` for the questions the file can answer, and `pro
 
 | check | blind to |
 |---|---|
-| `assembly` | an overlap thinner than its 0.2 mm grid (a ledge 0.15 mm over each edge of a board reads as open); tolerances (sizes are as drawn); turning while sliding; tilts past 45 degrees or about more than 25 pivots; soft parts and cables; whether hands can hold the part on that path |
+| `assembly` | a way in it does not find: three slides and a pull, tilts to 45 degrees about 25 pivots, or turning while sliding on a 0.4 mm grid (it then says `unmeasured`, and names the nearest way and what stops it); a corner that overlaps by the same small amount along both axes; what stands closer than 0.2 mm together along the way; soft parts and cables; whether hands can hold the part on that path |
 | `assembly`, stays shut | whether the snap it is told of exists |
 | `assembly`, screws ([fastened.py](../loadpath/fastened.py)) | whether they are enough, or all along one edge; slots and holes under 200 degrees round; a countersunk head as such; a loose nut; screws other than M1 to M10 unless `diameter` says so. Where no size is given it asks whether *some* metric screw works |
 | `clearance` | one made part inside another: it reads components only |
@@ -98,17 +98,21 @@ the plugs and leads of [#244](https://github.com/connorwhite-online/loadpath/iss
 
 | question | faults | caught | marginal | undecided | missed |
 |---|---|---|---|---|---|
-| `in` | 4 | 2 | 0 | 2 | 0 |
+| `in` | 4 | 1 | 0 | 3 | 0 |
 | `seats` | 5 | 5 | 0 | 0 | 0 |
 | `held` | 2 | 2 | 0 | 0 | 0 |
 | `linesUp` | 4 | 4 | 0 | 0 | 0 |
 | `room` | 8 | 8 | 0 | 0 | 0 |
 | `closes` | 11 | 5 | 3 | 3 | 0 |
-| all | 34 | 26 | 3 | 5 | 0 |
+| all | 34 | 25 | 3 | 6 | 0 |
 
 None is missed only because the `fit` block now says `undecided` where a question was read as drawn or as declared. The score itself (`ok`) does
 not use the block yet and passes a lid whose lip stands 0.3 mm in the wall, and a snap with no bead; screws with no holes now fail it. Its first count was 11 of 17 caught, 6 passed.
-A ledge all round has to be about 0.5 mm smaller than the board to be seen; one 0.3 mm smaller is not.
+
+**Ways in** are read at the worst sizes since [#240](https://github.com/connorwhite-online/loadpath/issues/240). A way 0.1 to 1 mm narrower than they take never passes
+(tests/test_waysin.py): it warns, fails, or, where the part overlaps as drawn, is undecided and says by how much and where. The three faults undecided above are of that last kind:
+no way was found, and none was shown to be impossible. No maker's product fails. TinyWATCH's board (0.26 mm into its case at the USB socket on a straight pull) and the Ubo Pod's Pi are
+undecided, and TinyWATCH's back warns. The reading takes about a second on Omi, the multisensor and the NearDAP, 45 s on TinyWATCH and about 7 minutes on the Ubo Pod.
 
 **Shafts, bearings and joints** ([mechfit.py](../loadpath/mechfit.py), `python -m loadpath.evals.fits --mechanisms`, 2026-12-31; `loadpath interior` reads a product with `fits` or `moves` this way): seven faults in two published
 mechanisms, all caught, no false alarm on the sound versions. Open BVM's planetary gearbox (24 parts): a shaft 0.05 mm over its bearing's bore, a loose

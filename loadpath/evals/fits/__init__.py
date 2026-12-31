@@ -87,7 +87,7 @@ def tray(play=SEAT, grown=(0, 0, 0), port=(0, 0, 0), opening=True, shell=None, l
     t = _edit(t, lid)
     g = np.asarray(grown, float)
     dx, dy, dz = port
-    usb = box((8.4, 9, 3), (x - 8.4 + dx, y + 5.5 + dy, z + 1.6 + dz))
+    usb = box((8.0, 9, 3), (x - 8.0 + dx, y + 5.5 + dy, z + 1.6 + dz))
     return _product("tray", [
         {"id": "shell", "shape": s, "process": "sls", "material": "pa12"},
         {"id": "lid", "shape": t, "process": "sls", "material": "pa12", "held": {"by": "screw", "screws": [
