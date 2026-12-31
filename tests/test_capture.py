@@ -186,11 +186,12 @@ if __name__ == "__main__":
     sys.exit(1 if fails else 0)
 
 
-def test_the_hand_takes_the_plugs_lever_arm():
+def test_the_plugs_lever_arm_is_left_for_the_whole_outside():
+    """The hand's face pushes back evenly; the couple goes on the whole skin (test_enclosure, _held_by_hand)."""
     from loadpath.connectors import connector_cases
 
     hold = {"shape": {"type": "box", "min": [-10, -10, -1], "max": [10, 10, 0]}}
     cases, _ = connector_cases("usb-c", region="mount", mouth=[0, 0, 20], out=[0, 0, 1], hold=hold)
     for c in cases:
         plug, hand = c["loads"]
-        assert plug["at"] == hand["at"] and np.allclose(np.add(plug["force"], hand["force"]), 0.0)
+        assert "at" not in hand and np.allclose(np.add(plug["force"], hand["force"]), 0.0)

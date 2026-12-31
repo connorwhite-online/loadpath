@@ -1334,7 +1334,10 @@ def structure(study, design: str = "sized", pitch: float | None = None, rounds: 
         step = np.where(matters, new, factor)
         if ok and np.all(np.abs(step - factor)[matters] < 0.07 * factor[matters]):
             break
-        factor = step if k == 0 else np.sqrt(step * factor)
+        # halfway there each time, so it does not swing; but a case the solid fails is corrected in full and a little
+        # more: damped, the same solid came out again and a watch's back was given up at 1.44, and at 1.4999, of 1.5
+        damped = step if k == 0 else np.sqrt(step * factor)
+        factor = np.where(tets["use"] > 1.0, np.maximum(damped, 1.02 * step), damped)
     return best | {"make": make, "rounds": log, "seconds": round(time.time() - t0, 1), "interior": it}
 
 
