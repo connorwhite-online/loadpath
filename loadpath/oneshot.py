@@ -16,7 +16,8 @@ pixels along it: a designer put the joint there, so the halves part there too,
 in a groove as wide as the picture shows. `round` is the corner radius as a share of the short side (1 for a slot).
 A mark with `holes` is the area of a grille: its slots are read from the picture. Small openings nobody marked are read too, unless the brief says `"holes": false`. `unseen` lists openings the
 product has and the picture does not show. One that is described, {"id", "face": "-z", "size": [w, h], "at": [from the face's middle], "round"} (mm, along the
-face's two axes in x, y, z order), is cut as told and counted as told, and `like` names a set of holes on the opposite face that it repeats; one that is only named is missing from the result and counts against it. `view` is optional. The rest is
+face's two axes in x, y, z order), is cut as told (wider where the part that stands in it would not go in with
+the process's tolerance) and counted as told, and `like` names a set of holes on the opposite face that it repeats; one that is only named is missing from the result and counts against it. `view` is optional. The rest is
 passed on as it stands.
 
 What happens: the picture becomes a surfaced exterior (`oneview`), each mark becomes an opening through the skin, `loadpath enclosure`
@@ -84,7 +85,7 @@ def _shown(brief, base, marks):
 
     from .interiorfits import side_gap
 
-    by, skin = {m["id"]: m for m in marks if not {"lost", "holes", "told", "follows"} & set(m)}, brief.get("skin", 1.6)
+    by, skin = {m["id"]: m for m in marks if not {"lost", "holes", "follows"} & set(m)}, brief.get("skin", 1.6)
     for c in brief["components"]:
         to = c.get("alignTo") or {}
         o, deep = by.get(to.get("opening")), to.get("recess", 0.3)
@@ -107,6 +108,11 @@ def _round(o, c, shape, gap):
     """Opening `o` as `shape`, the outline of the part `c` standing in it, with `gap` round it; left as read where the part is well inside it."""
     lo, hi = np.array(shape.bounds[:2]), np.array(shape.bounds[2:])
     slack = (np.array(o["size"]) - (hi - lo)) / 2 - gap
+    if o.get("told"):                                            # no picture shows it: it keeps its form, and opens to the fit the process can hold
+        if slack.min() < -0.005:
+            o["opened"] = {"part": c["id"], "gapMm": round(gap, 2), "told": list(o["size"])}
+            o["size"] = [round(v - 2 * float(slack.min()), 3) for v in o["size"]]
+        return
     if slack.min() >= 0 and slack.max() > 3 * o["sigma"]:
         return
     rim = np.array(shape.buffer(gap, quad_segs=24).exterior.coords) - (lo + hi) / 2
@@ -530,6 +536,8 @@ def oneshot(brief_path, out, quick=False, run=True, log=print):
     brief, t0, clock = _json(brief_path), time.time(), {}
     fit, openings, ext = exterior_from_picture(brief, base, out)
     clock["exterior"] = time.time() - t0
+    for o in (o for o in ext["openings"] if o.get("opened")):
+        log(f"{o['id']}: opened from {o['opened']['told']} to {o['size']} mm, for {o['opened']['part']} to go in as {brief.get('process')} makes it")
     log(f"exterior {np.round(ext['sizeMm'], 1).tolist()} mm in {clock['exterior']:.0f} s")
     with open(os.path.join(out, "exterior.json"), "w") as fh:
         json.dump(ext, fh, indent=1, default=float)

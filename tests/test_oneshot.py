@@ -71,6 +71,21 @@ def test_openings_go_where_the_part_that_stands_out_of_them_puts_them(tmp_path):
     assert marks[3]["centre"][0] == 2 and "moved" not in marks[3]
 
 
+def test_a_hole_no_picture_shows_opens_to_the_fit_the_process_can_hold(tmp_path):
+    """A pendant's light pipe, 0.05 mm a side in its maker's milled hole, jammed in a third of the pairs printed in nylon."""
+    import trimesh
+    trimesh.creation.cylinder(0.75, 2.0, sections=64).export(tmp_path / "pipe.stl")
+    brief = {"components": [{"id": "pipe", "shape": "pipe.stl", "alignTo": {"opening": "eye", "face": "-z", "recess": 0.0}}],
+             "skin": 0.8, "material": "pa12", "process": "mjf"}
+    eye = lambda d: {"id": "eye", "face": "-z", "centre": [0, 0, 0], "size": [d, d], "sigma": 0.0, "told": True}
+    tight, wide = eye(1.6), eye(3.0)
+    oneshot._shown(brief, str(tmp_path), [tight])
+    oneshot._shown(brief, str(tmp_path), [wide])
+    from loadpath.interiorfits import seat_play
+    assert tight["size"][0] - 1.5 >= seat_play(brief["components"][0], [1.5, 1.5, 2.0], "pa12", "mjf")[0]["least"] - 0.01
+    assert tight["opened"]["told"] == [1.6, 1.6] and wide["size"] == [3.0, 3.0] and "opened" not in wide
+
+
 def test_a_port_gives_way_to_the_part_behind_it_within_the_pictures_error():
     brief = {"components": [{"id": "b", "place": "auto"}, {"id": "usb", "installedOn": "b", "alignTo": {"opening": "port"}}]}
     port = {"id": "port", "face": "+x", "centre": [30.0, 0.0, 26.0], "size": [9.0, 3.5], "sigma": 0.3, "centredOn": ["y"]}
