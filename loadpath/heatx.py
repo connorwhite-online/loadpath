@@ -61,7 +61,11 @@ every point in space through its nearest surface point. Then:
 - with `blend` (default a quarter cell), each plenum joins its channels by
   a smooth union, so every channel mouth opens as a rounded
   bellmouth instead of the sheet's square-cut end, never closer than a
-  wall to the other fluid.
+  wall to the other fluid;
+- at the core's surface and under its roofs, where a cut meets the sheet at
+  a grazing angle, no knife edge is left on either side (_round_slivers).
+  Checked against the flow itself (airflow.solve, a 24 mm cube core, port Re
+  100): the core's pressure drop is 1 to 5% over the sharp-ended one's.
 
 Built implicitly on one grid (distances in mm, negative = solid), meshed by
 marching cubes, then checked on that same grid: the fluid spaces are labeled,
@@ -90,6 +94,7 @@ __all__ = ["HeatExchangerSpec", "Zone", "design_heat_exchanger", "grid_plan", "h
            "zones_for"]
 
 _SQRT2 = np.sqrt(2.0)
+_SQRT2_F = np.float32(_SQRT2)
 # the design's peak memory: about this many bytes per grid point, plus the interpreter.
 # The design grid is float32 and the checks keep no full float64 fields: a 216 x 90 x 61 mm
 # intercooler core at 0.5 mm (37M points) peaked at 9.8 GB, 5M points at 1.6 GB (it was
@@ -311,6 +316,48 @@ def _grid_points(lo, dims, step, dtype=float):
     return out
 
 
+def _zone_edge(d, margin, lo, pitch):
+    """Where a zone ends on the core's surface: the line `margin` = 0 (> 0 in
+    the zone) as segments across the triangles of the surface d = 0. Returns
+    (segment starts, segment ends), or None if the zone has no edge."""
+    from skimage.measure import marching_cubes
+
+    v, f, _, _ = marching_cubes(d, 0.0)
+    m = ndimage.map_coordinates(margin, v.T, order=1, mode="nearest")
+    m = np.where(np.abs(m) < 1e-6, 1e-6, m)
+    f = f[(m[f] > 0).any(axis=1) & (m[f] < 0).any(axis=1)]
+    if not len(f):
+        return None
+    # each crossed triangle has one corner alone on its side: the line cuts that corner's two edges
+    neg = m[f] < 0
+    alone = np.where(neg.sum(axis=1) == 1, np.argmax(neg, axis=1), np.argmin(neg, axis=1))
+    i = np.arange(len(f))
+    a = f[i, alone]
+    ends = []
+    for other in (1, 2):
+        b = f[i, (alone + other) % 3]
+        t = m[a] / (m[a] - m[b])
+        ends.append(np.asarray(lo) + (v[a] + t[:, None] * (v[b] - v[a]) + 0.5) * pitch)
+    return ends
+
+
+def _to_edge(q, edge):
+    """Distance from the points q to the nearest of the edge's segments, and
+    the unit direction away from it."""
+    from scipy.spatial import cKDTree
+
+    a, b = edge
+    _, near = cKDTree(0.5 * (a + b)).query(q, k=min(6, len(a)))
+    near = near.reshape(len(q), -1)
+    ab = (b - a)[near]
+    t = np.einsum("ijk,ijk->ij", q[:, None] - a[near], ab) / np.maximum(np.einsum("ijk,ijk->ij", ab, ab), 1e-12)
+    off = q[:, None] - (a[near] + np.clip(t, 0.0, 1.0)[..., None] * ab)
+    dist = np.linalg.norm(off, axis=2)
+    j = np.argmin(dist, axis=1)
+    i = np.arange(len(q))
+    return dist[i, j], off[i, j] / np.maximum(dist[i, j], 1e-9)[:, None]
+
+
 def _surface_zones(hx, zones, pitch, lo, hi, up=None):
     """On a coarse grid: label the core's surface by zone and give every grid
     point its nearest surface point's lateral distance ℓ to each zone's edge
@@ -325,21 +372,48 @@ def _surface_zones(hx, zones, pitch, lo, hi, up=None):
     surf = np.abs(d) < 0.75 * pitch
     # the core's distance far from its surface, from its inside/outside on this grid: a mesh
     # core's own field is only good near its surface
-    inside = d < 0
-    far = (ndimage.distance_transform_edt(~inside) - ndimage.distance_transform_edt(inside)) * pitch
-    far -= 0.5 * pitch * np.sign(far)
+    # nearest surface point of every grid point: the nearest surface sample's foot on the
+    # surface, moved in its tangent plane to under the grid point. The sample alone would make
+    # everything built on it (this distance, the lateral one below) step from sample to sample
+    sp, sn = pts.reshape(*dims, 3)[surf], n[surf]
+    near = ndimage.distance_transform_edt(~surf, return_distances=False, return_indices=True)
+    order = np.full(dims, -1)
+    order[surf] = np.arange(len(sp))
+    order = order[near[0], near[1], near[2]]
+    foot = sp - d[surf][:, None] * sn
+    # (as far out as a plenum reaches, the nearest foot and not the nearest sample's: the
+    # samples lie to 3/4 of a pitch off the surface, the outer ones few and far apart)
+    from scipy.spatial import cKDTree
+
+    close = np.abs(d) < hx.header + hx.shell + 4.0 * pitch
+    order[close] = cKDTree(foot).query(pts[close.ravel()], workers=-1)[1]
+    del close
+    slip = pts.reshape(*dims, 3) - foot[order]
+    rise = np.einsum("...i,...i->...", slip, sn[order])
+    slip -= rise[..., None] * sn[order]
+    # a grid point farther aside than the samples lie apart is past a convex edge of the
+    # core, where no surface goes on: there the edge itself is the nearest
+    aside = np.linalg.norm(slip, axis=-1)
+    on = np.clip(2.0 - aside / pitch, 0.0, 1.0)
+    far = np.where(d < 0, -1.0, 1.0) * np.hypot(rise, (1.0 - on) * aside)
+    slip *= on[..., None]
+    del rise, aside, on
     # the direction off the core from every grid point (the gradient of the field the design
     # grid uses: the core's own near its surface, the far field beyond)
     g_far = np.stack(np.gradient(np.where(np.abs(far) > 3.0 * pitch, far, d), pitch), -1)
     g_far /= np.maximum(np.linalg.norm(g_far, axis=-1, keepdims=True), 1e-9)
-    sp, sn = pts.reshape(*dims, 3)[surf], n[surf]
     clo, chi = hx.core.bounds()
     score = np.full((len(sp), len(zones)), -np.inf)
+    # how far inside each of its zone's limits a surface point is (0 at the zone's edge), in
+    # units that need only be smooth: the edge is where the least of them crosses zero
+    limits = np.full((len(sp), len(zones)), np.inf)
     for k, z in enumerate(zones):
         s = sn @ z.direction
         ok = s >= z.min_cos
+        limits[:, k] = s - z.min_cos
         if up is not None and abs(float(z.direction @ up)) <= 0.6:
             ok &= sn @ up <= _MAX_UP
+            limits[:, k] = np.minimum(limits[:, k], _MAX_UP - sn @ up)
         if z.window is not None:
             ax, t0, t1 = z.window
             # the core's extent along the window axis, from its bounding box corners
@@ -348,13 +422,13 @@ def _surface_zones(hx, zones, pitch, lo, hi, up=None):
             proj_lo, proj_hi = corners.min(), corners.max()
             t = (sp @ ax - proj_lo) / (proj_hi - proj_lo)
             ok &= (t >= t0) & (t <= t1)
+            # (an open window end is no edge)
+            limits[:, k] = np.minimum(limits[:, k], np.minimum(t - t0 if t0 > 0 else np.inf, t1 - t if t1 < 1 else np.inf))
         score[ok, k] = s[ok]
     best = np.argmax(score, axis=1)
     assigned = np.isfinite(score[np.arange(len(sp)), best])
     lab = np.full(dims, -1)
     lab[surf] = np.where(assigned, best, -1)
-    # nearest surface point of every grid point
-    near = ndimage.distance_transform_edt(~surf, return_distances=False, return_indices=True)
     ell, slopes, info = [], [], []
     for k, z in enumerate(zones):
         zk = lab == k
@@ -365,7 +439,23 @@ def _surface_zones(hx, zones, pitch, lo, hi, up=None):
         inside = ndimage.distance_transform_edt(~(surf & ~zk)) * pitch
         outside = ndimage.distance_transform_edt(~zk) * pitch
         ls = np.where(zk, inside - 0.5 * pitch, -(outside - 0.5 * pitch))
-        lk = ls[near[0], near[1], near[2]]
+        margin = limits[:, k].copy()
+        for j in range(len(zones)):
+            if j != k:
+                rival = np.isfinite(score[:, j])
+                margin[rival] = np.minimum(margin[rival], (zones[k].direction @ sn[rival].T) - score[rival, j])
+        full = np.zeros(dims)
+        full[surf] = margin
+        full = full[near[0], near[1], near[2]]
+        edge = _zone_edge(d, full, lo, pitch)
+        if edge is None:
+            lk = ls[near[0], near[1], near[2]]
+        else:
+            away, grad = _to_edge(foot, edge)
+            sign = np.where(margin > 0, 1.0, -1.0)
+            away, grad = away * sign, grad * sign[:, None]
+            lk = away[order]
+            lk = lk + np.einsum("...i,...i->...", slip, grad[order])
         lk = ndimage.gaussian_filter(lk, 1.0)
         ell.append(lk)
         if up is not None:
@@ -542,13 +632,16 @@ def design_heat_exchanger(hx: HeatExchangerSpec, fluid_meshes: bool = False, gri
     for f in (0, 1):
         ks = [k for k, z in enumerate(zones) if z.fluid == f]
         side = g - half if f == 0 else -g - half          # > 0 inside this fluid's network
-        cap_f = cap
         if shape is not None:
             side = side - shape["close"][f]
-            cap_f = cap + shape["deep"][f]
         ell_f = np.max([ell[k] for k in ks], axis=0)
-        # open in the core, but sealed within `cap` of the surface outside this fluid's zones
-        void = np.maximum(-side, np.maximum(d, np.minimum(cap_f + d, -ell_f)))
+        # open in the core, but sealed within `cap` of the surface outside this fluid's zones,
+        # and under a zone's rim, which the plenum (held `cap` inside its zone) does not reach,
+        # behind a 45 degree funnel in to its foot: open to the surface there, the channels
+        # would end in a crevice under the plenum's wall
+        void = np.maximum(-side, np.maximum(d, np.minimum(cap + d, (np.float32(cap) - ell_f + d) / _SQRT2_F)))
+        if shape is not None:
+            void = np.maximum(void, shape["deep"][f])
         net, void = void, np.full_like(void, np.inf)       # plenums and bores gather in `void`
         for k in ks:
             zi = zinfo[k]
@@ -579,11 +672,13 @@ def design_heat_exchanger(hx: HeatExchangerSpec, fluid_meshes: bool = False, gri
                 # a plenum of even depth whose edges are round vaults from the core to the lid,
                 # a half circle over the zone's edge; over a top edge the vault rises to a round
                 # tip on tangent flanks where the process cannot build that round span (selfsupport)
-                rise = 1.0
+                # (elsewhere only the lid's side is round: a wall that stands square on the core
+                # leaves no wedge of metal between the plenum and the channels under it)
+                rise, foot = 1.0, 0.0
                 if up is not None:
                     top = ndimage.map_coordinates(top_grids[k], coords, order=1, mode="nearest", output=np.float32)
                     rise = 1.0 + (zi["vaultRise"] - 1.0) * top
-                    del top
+                    foot = top
                 # (d, ell) are the distance off the core and the lateral distance of the nearest
                 # surface point: over the zone a plane's own coordinates, but around a convex edge
                 # of the core polar ones (every point round the edge has the edge's ell), which
@@ -596,7 +691,7 @@ def design_heat_exchanger(hx: HeatExchangerSpec, fluid_meshes: bool = False, gri
                 d_z = np.where(out, d * cos_t, d)
                 ell_z = np.where(out, ell[k] - d * np.sqrt(1.0 - cos_t * cos_t), ell[k])
                 del cos_t, out
-                vault = _vault(d_z, ell_z, cap, 0.5 * zi["height"], rise, crown_radius(hx.process))
+                vault = _vault(d_z, ell_z, cap, 0.5 * zi["height"], rise, crown_radius(hx.process), foot)
                 del d_z, ell_z
                 void = np.minimum(void, vault)
                 body.append(vault - hx.shell)
@@ -625,7 +720,8 @@ def design_heat_exchanger(hx: HeatExchangerSpec, fluid_meshes: bool = False, gri
             del room
             side = (g - half if f == 0 else -g - half) - shape["close"][f] + fl
             ell_f = np.max([ell[k] for k, z in enumerate(zones) if z.fluid == f], axis=0)
-            flared = np.maximum(-side, np.maximum(d, np.minimum(cap + shape["deep"][f] + d, -ell_f)))
+            flared = np.maximum(-side, np.maximum(d, np.minimum(cap + d, (np.float32(cap) - ell_f + d) / _SQRT2_F)))
+            flared = np.maximum(flared, shape["deep"][f])
             fluid[f] = (np.minimum(fluid[f][0], flared), fluid[f][1])
             del side, flared, fl
     sharp = [np.minimum(net, void) for net, void in fluid]
@@ -644,10 +740,13 @@ def design_heat_exchanger(hx: HeatExchangerSpec, fluid_meshes: bool = False, gri
     else:
         fluid = sharp
     del sharp
-    # FDM bridges the rounded mouths. Keep the other process profiles:
-    # in LPBF the same operation flattened the self-supporting roofs.
-    if blend > 0 and hx.process == "fdm":
-        _round_seals(fluid, d, dims, step, cap, hx.wall, blend)
+    if blend > 0:
+        # FDM bridges the rounded mouths, and a powder process carries them. Not where a roof
+        # must hold itself up: in LPBF the same operation flattened the self-supporting roofs.
+        if hx.process == "fdm" or up is None:
+            _round_seals(fluid, d, dims, step, cap, hx.wall, blend)
+        _round_slivers(fluid, d, dims, step, hx.wall,
+                       cap + (0.45 * hx.cell / _CLOSE_SLOPE if shape is not None else hx.wall))
     if hx.exterior_blend > 0:
         # the outside blends where core, headers and ports meet: the fillets only add
         # material outside the sharp union, so the fluid spaces are untouched
@@ -769,6 +868,87 @@ def _shaping_up(hx):
     return _unit(hx.build)
 
 
+def _reach_of(field, step, reach, where):
+    """The distance (mm, signed as `field`) from the grid samples `where` to
+    the surface field = 0, good to a small part of a step, held at +-reach."""
+    from scipy.spatial import cKDTree
+
+    # the feet on the surface of the samples next to it
+    g = np.stack(np.gradient(field), -1)
+    near = np.zeros(field.shape, bool)
+    neg = field < 0
+    for a in range(3):
+        lo, hi = [slice(None)] * 3, [slice(None)] * 3
+        lo[a], hi[a] = slice(0, -1), slice(1, None)
+        cross = neg[tuple(lo)] != neg[tuple(hi)]
+        near[tuple(lo)] |= cross
+        near[tuple(hi)] |= cross
+    near &= ndimage.binary_dilation(where, iterations=int(np.ceil(reach / step)) + 1)
+    out = np.where(neg[where], -reach, reach).astype(np.float32)
+    if not near.any():
+        return out
+    at = np.argwhere(near)
+    g = g[near]
+    slip = field[near][:, None] * g / np.maximum(np.einsum("ij,ij->i", g, g), 1e-12)[:, None]
+    slip *= np.minimum(1.0, 1.0 / np.maximum(np.linalg.norm(slip, axis=1), 1e-9))[:, None]
+    dist, _ = cKDTree(at - slip).query(np.argwhere(where), distance_upper_bound=reach / step, workers=-1)
+    hit = np.isfinite(dist)
+    out[hit] = np.sign(out[hit]) * dist[hit] * step
+    return out
+
+
+def _opened(field, step, r, where):
+    """`field` at the samples `where` once everything a ball of radius r
+    cannot fit inside (field < 0) is gone; the rest keeps its surface."""
+    grown = ndimage.binary_dilation(where, iterations=int(np.ceil(2 * r / step)) + 1)
+    core = field.copy()
+    core[grown] = _reach_of(field, step, 3 * r, grown) + r
+    return _reach_of(core, step, 3 * r, where) - r
+
+
+# radius of the smallest ball a channel's end must hold, in walls: under half, so the sheet itself
+# passes, and small, since a wider one flattens the peaked roofs of powder-bed metal (0.5 failed
+# the closure test's flat-ceiling limit)
+_SLIVER = 0.3
+
+
+def _round_slivers(fluid, d, dims, step, wall, depth):
+    """Take the slivers off the channels' ends, in place: from `depth` inside
+    the core's surface to a wall outside it, no tongue of metal and no crevice
+    of fluid is left that a ball of radius _SLIVER walls cannot fit into.
+
+    A channel is cut at the core's surface, at its seal and along its roof,
+    and a gyroid meets any cut somewhere at a grazing angle: both sides end in
+    a knife edge there. The metal side goes first, only where the other fluid
+    stays a wall and a step away, then the fluid side, which gives back the volume it takes."""
+    band = ((d > -depth) & (d < wall)).reshape(dims)
+    for f in (0, 1):
+        v = fluid[f].reshape(dims)
+        other = fluid[1 - f].reshape(dims)
+        held = np.maximum(wall + step - other[band], d.reshape(dims)[band])
+        before = np.count_nonzero(v[band] < 0)
+        metal = _opened(-v, step, _SLIVER * wall, band)
+        v[band] = np.minimum(v[band], np.maximum(-metal, wall + step - other[band]))
+        clean = np.maximum(v[band], _opened(v, step, _SLIVER * wall, band))
+        # what the crevices held goes back to the channels they hung on: their ends and roofs
+        # move out by the least distance that restores the volume, a grid step at most, in the
+        # core only and never toward the other fluid
+        short = before - np.count_nonzero(clean < 0)
+        room = clean[(clean >= 0) & (held < 0)]
+        if short > 0 and len(room):
+            grow = min(float(np.partition(room, min(short, len(room)) - 1)[min(short, len(room)) - 1]), step)
+            clean = np.minimum(clean, np.maximum(clean - grow, held))
+        v[band] = clean
+        # a drop left behind where its crevice closed, no larger than that ball, goes too
+        pockets, n = ndimage.label(v < 0, np.ones((3, 3, 3), bool))
+        size = np.bincount(pockets.ravel(), minlength=n + 1) * step ** 3
+        drop = size < 4.0 / 3.0 * np.pi * wall ** 3
+        drop[0] = False
+        if drop.any():
+            drop = drop[pockets]
+            v[drop] = -v[drop]
+
+
 def _round_seals(fluid, d, dims, step, cap, wall, blend):
     """Round the clipped ends of channels in the seal band, in place.
 
@@ -799,19 +979,22 @@ def _round_seals(fluid, d, dims, step, cap, wall, blend):
 
 
 
-def _vault(d, ell, cap, R, rise=1.0, rho=np.inf):
+def _vault(d, ell, cap, R, rise=1.0, rho=np.inf, foot=1.0):
     """A plenum of depth 2R over its zone whose edges are round vaults: in the
     plane across an edge (x = d - R from the plenum's middle, y = how far past
     the vault's spring line toward the zone's edge), a half circle of radius R,
     or, rising R * rise over the spring line, tangent flanks to a round tip of
     radius rho (selfsupport.arch_sdf). The spring line sits R * rise in from
     the zone's edge less `cap`, so the vault's top never leaves the zone.
+    `foot` flattens the core's half of the arch: 1 a full half circle, 0 a wall
+    square to the core under a quarter circle.
     Near-distance (mm), < 0 inside."""
     x = d - np.float32(R)
+    slab = np.abs(x) - np.float32(R)
+    x = np.where(x < 0, x * foot, x)
     H = np.float32(R) * rise
     y = np.float32(cap) + H - ell
-    slab = np.abs(x) - np.float32(R)
-    arch = arch_sdf(x, np.maximum(y, 0.0), R, H, rho)
+    arch = np.maximum(arch_sdf(x, np.maximum(y, 0.0), R, H, rho), slab)
     return np.where(y > 0.0, arch, slab).astype(np.float32, copy=False)
 
 
@@ -904,35 +1087,70 @@ _CLOSE_FACE = 40.0
 _CLOSE_SLOPE = 1.0
 
 
+def _toward_face(d, dims, step, axis, ahead):
+    """The core's face that each grid point of the core meets going straight
+    along `axis` (forward if `ahead`): (depth under it (mm, square to the
+    face), how level it is (cos), the face's grid index), flat arrays; points
+    outside the core get depth 0 and level 0.
+
+    Not the nearest face: that one changes from the top to the side across the
+    planes that halve a core's corners, and a roof built on it breaks off there."""
+    v = np.moveaxis(d.reshape(dims), axis, -1)
+    v = v if ahead else v[..., ::-1]
+    n = v.shape[-1]
+    inside = v < 0
+    last = np.zeros(v.shape, bool)                       # the last sample inside, before the face
+    last[..., :-1] = inside[..., :-1] & ~inside[..., 1:]
+    at = np.where(last, np.arange(n, dtype=np.int32), np.int32(n - 1))
+    at = np.minimum.accumulate(at[..., ::-1], axis=-1)[..., ::-1]
+    here = np.take_along_axis(v, at, -1)
+    beyond = np.take_along_axis(v, np.minimum(at + 1, n - 1), -1)
+    cross = at + np.clip(-here / np.maximum(beyond - here, 1e-6), 0.0, 1.0)
+    # the field is a distance: its slope along the axis is how level the face is, read just
+    # inside it (across the face it could straddle an edge)
+    before = np.take_along_axis(v, np.maximum(at - 1, 0), -1)
+    level = np.where(inside, np.clip((here - before) / step, 0.0, 1.0), 0.0)
+    depth = np.where(inside, (cross - np.arange(n)) * step * level, 0.0)
+    index = np.moveaxis(np.arange(d.size, dtype=np.int64).reshape(dims), axis, -1)
+    index = np.take_along_axis(index if ahead else index[..., ::-1], at, -1)
+
+    def back(a):
+        return np.moveaxis(a if ahead else a[..., ::-1], -1, axis).ravel()
+
+    return back(depth).astype(np.float32), back(level).astype(np.float32), back(index)
+
+
 def _closure(hx, zones, ell, d, dims, step, up, cap):
     """How each fluid's network is reshaped for printing, per fluid:
     "close" (mm the fluid's side of the sheet is pushed back: under core
     surface that looks up and is not this fluid's zone, both networks close
     over 0.45 cell / slope before the sealing depth `cap`, so every channel
-    ends in a peaked roof, not on a flat skin); "deep" (mm added to `cap`:
-    under the other fluid's zone where it looks down, this fluid is sealed
-    deeper, to make room); "flare" (mm the fluid may open toward its own zone
+    ends in a peaked roof, not on a flat skin); "deep" (> 0
+    where this fluid is sealed over the other fluid's zone that looks down,
+    deeper than `cap`, to make room); "flare" (mm the fluid may open toward its own zone
     where that looks down, a plenum under the core, so what hangs between the
     mouths leans instead of ending flat; applied only a wall clear of the
     other fluid). Closing and sealing only add metal, so they can never open
     a leak."""
-    grad = np.gradient(d.reshape(dims), float(step))
-    nu = sum(float(up[i]) * grad[i] for i in range(3) if abs(up[i]) > 1e-9).ravel().astype(np.float32, copy=False)
-    del grad
     c = np.cos(np.radians(_CLOSE_FACE))
-    w_up = np.clip((nu - c) / 0.1, 0.0, 1.0)
-    w_dn = np.clip((-nu - c) / 0.1, 0.0, 1.0)
-    del nu
     reach = 0.45 * hx.cell / _CLOSE_SLOPE
-    close = _CLOSE_SLOPE * np.clip(reach + cap + d, 0.0, None) * w_up
-    flare_ramp = _CLOSE_SLOPE * np.clip(reach + d, 0.0, None) * w_dn
+    axis = int(np.argmax(np.abs(up)))
+    over = _toward_face(d, dims, step, axis, up[axis] > 0)
+    under = _toward_face(d, dims, step, axis, up[axis] < 0)
+    # in full where that face is also the nearest, fading to nothing at a side of the core, so
+    # the channels still open to a plenum there over its whole height
+    w_up, w_dn = (np.clip((face[1] - c) / 0.1, 0.0, 1.0) * np.clip(-d / np.maximum(face[0], 1e-3), 0.0, 1.0)
+                  for face in (over, under))
+    close = _CLOSE_SLOPE * np.clip(reach + cap - over[0], 0.0, None) * w_up
+    flare_ramp = _CLOSE_SLOPE * np.clip(reach - under[0], 0.0, None) * w_dn
     out = {"close": [], "deep": [None, None], "flare": []}
     for f in (0, 1):
         own = np.max([ell[k] for k, z in enumerate(zones) if z.fluid == f], axis=0)
-        inzone = np.clip(own / (2.0 * step) + 0.5, 0.0, 1.0)
-        out["close"].append((close * (1.0 - inzone)).astype(np.float32, copy=False))
-        out["flare"].append((flare_ramp * inzone).astype(np.float32, copy=False))
-        out["deep"][1 - f] = ((reach + hx.wall) * w_dn * inzone).astype(np.float32, copy=False)
+        up_in, dn_in = (np.clip(own[face[2]] / (2.0 * step) + 0.5, 0.0, 1.0) for face in (over, under))
+        out["close"].append((close * (1.0 - up_in)).astype(np.float32, copy=False))
+        out["flare"].append((flare_ramp * dn_in).astype(np.float32, copy=False))
+        out["deep"][1 - f] = np.where(
+            w_dn * dn_in > 0, (cap + reach + hx.wall) * w_dn * dn_in - under[0], -1e3).astype(np.float32, copy=False)
     return out
 
 

@@ -257,3 +257,33 @@ def test_seal_rounding_preserves_planes_and_protects_the_opposite_passage():
             assert face[12, 12] == step
         else:
             assert 0 < face[12, 12] < step
+
+
+@pytest.mark.parametrize("process", ["fdm", "sls"])
+def test_channels_end_without_slivers_where_the_headers_meet_the_core(process):
+    from loadpath.heatx import design_heat_exchanger, heat_exchanger_from_spec
+
+    hx = heat_exchanger_from_spec({"core": {"type": "box", "min": [0, 0, 0], "max": [24, 24, 24]}, "layout": "cross",
+                                   "axes": "xy", "cell": 8, "wall": 1.0, "header": 4, "portDiameter": 5,
+                                   "portLength": 3, "process": process})
+    hx.step = 0.4
+    mesh, rep = design_heat_exchanger(hx)
+    assert rep["isolated"] and rep["watertight"] and all(rep["connected"].values())
+    # edges folding back over 90 degrees at the core's surface: a knife edge, metal or fluid
+    at = mesh.vertices[mesh.face_adjacency_edges].mean(axis=1)
+    folds = (mesh.face_adjacency_angles > np.pi / 2) & (np.abs(hx.core.sdf(at)) < 4.0)
+    assert folds.sum() < 150, folds.sum()        # 49 and 81; before the ends were rounded 309 and 1276
+
+
+def test_a_roof_is_measured_from_the_face_above_it_not_the_nearest():
+    from loadpath.heatx import _toward_face
+
+    n, step = 20, 0.5
+    x, y, z = np.meshgrid(*[(np.arange(n) + 0.5) * step] * 3, indexing="ij")
+    d = np.max([2.0 - x, x - 8.0, 2.0 - y, y - 8.0, 2.0 - z, z - 8.0], axis=0)
+    depth, level, _ = _toward_face(d.ravel(), d.shape, step, 2, True)
+    inside = d.ravel() < 0
+    # a column a step in from the sides: near its foot a side is nearer, but the roof is no lower
+    column = inside & (np.minimum(np.minimum(x - 2, 8 - x), np.minimum(y - 2, 8 - y)).ravel() > step)
+    assert np.allclose(depth[column], (8.0 - z).ravel()[column], atol=1e-5) and np.allclose(level[column], 1.0)
+    assert not depth[~inside].any()
