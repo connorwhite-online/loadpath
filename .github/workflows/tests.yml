@@ -75,8 +75,12 @@ jobs:
             if [ -n "$base" ]; then out=$(python .github/scripts/ci_plan.py "$base" "$HEAD_SHA"); else out=$(python .github/scripts/ci_plan.py --full); fi
           elif [ "$EVENT" = push ] && [ "$GITHUB_REF" = refs/heads/main ]; then
             # the head of the newest earlier main run that ran to the end: every commit since is this run's
-            prev=$(gh api "repos/$REPO/actions/workflows/tests.yml/runs?branch=main&event=push&status=completed&per_page=30" \
-              --jq "[.workflow_runs[] | select(.id != $RUN_ID and (.conclusion == \"success\" or .conclusion == \"failure\"))][0].head_sha // \"\"" || echo "")
+            # (asked by status=success and status=failure: most runs are replaced, "cancelled", and 30 completed
+            # runs in a row can hold none that finished)
+            prev=$( { for st in success failure; do
+                gh api "repos/$REPO/actions/workflows/tests.yml/runs?branch=main&event=push&status=$st&per_page=5" \
+                  --jq ".workflow_runs[] | select(.id != $RUN_ID) | [.created_at, .head_sha] | @tsv"; done; } \
+              | sort | tail -1 | cut -f2 || echo "")
             if [ -n "$prev" ] && git cat-file -e "$prev^{commit}" 2>/dev/null; then
               out=$(python .github/scripts/ci_plan.py "$prev" "$SHA")
             else
@@ -414,8 +418,10 @@ jobs:
           # the head of the newest earlier main run that ran to the end
           shas=$SHA
           if [ "$EVENT" = push ]; then
-            prev=$(gh api "repos/$REPO/actions/workflows/tests.yml/runs?branch=main&event=push&status=completed&per_page=30" \
-              --jq "[.workflow_runs[] | select(.id != $RUN_ID and (.conclusion == \"success\" or .conclusion == \"failure\"))][0].head_sha // \"\"")
+            prev=$( { for st in success failure; do
+                gh api "repos/$REPO/actions/workflows/tests.yml/runs?branch=main&event=push&status=$st&per_page=5" \
+                  --jq ".workflow_runs[] | select(.id != $RUN_ID) | [.created_at, .head_sha] | @tsv"; done; } \
+              | sort | tail -1 | cut -f2)
             if [ -n "$prev" ] && [ "$prev" != "$SHA" ]; then
               cmp=$(gh api "repos/$REPO/compare/$prev...$SHA" --jq '.status + " " + ([.commits[].sha] | join(" "))' || echo "")
               # ahead: prev is an ancestor; anything else (a rewrite) covers this commit only
