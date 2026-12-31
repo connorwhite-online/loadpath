@@ -470,7 +470,7 @@ def test_still_air_finds_the_fin_spacing_a_fixed_coefficient_cannot():
     few, many = sink(6), sink(14)
     assert tmax(many, 8)["maxTemperature"] < tmax(few, 8)["maxTemperature"] - 3
     a, b = tmax(few, None), tmax(many, None)        # no convection named: still air
-    assert a["convection"]["model"] == "natural" and a["convection"]["emissivity"] == 0.25
+    assert a["convection"]["model"] == "natural" and a["convection"]["emissivity"] == 0.09
     assert b["maxTemperature"] > a["maxTemperature"] + 2, (a["maxTemperature"], b["maxTemperature"])
     assert b["convection"]["h"]["mean"] < 0.6 * a["convection"]["h"]["mean"]
     assert b["convection"]["meanView"] < a["convection"]["meanView"]

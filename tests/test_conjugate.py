@@ -37,6 +37,34 @@ def test_plug_flow_over_a_heated_plate_balances():
     assert r["maxRise"] > t_out
 
 
+def test_a_duct_says_when_its_grid_has_not_settled():
+    """The wall share is 2 cs^2 Re of one cell; refinement stops when two grids agree and says so when none do."""
+    from unittest import mock
+
+    from loadpath import conjugate as cj
+
+    fluid = np.ones((4, 6, 4), bool)
+    fluid[:, 0] = fluid[:, -1] = False
+    share = cj._wall_eddy(np.full((3,) + fluid.shape, 2.0 / 3 ** 0.5), fluid, 0.5, "air", 0.17)
+    assert abs(share - 2 * 0.17 ** 2 * 2.0 * 0.5e-3 * AIR.rho / AIR.mu) < 1e-9
+    assert cj._wall_eddy(np.zeros((3,) + fluid.shape), fluid, 0.5, "air", 0.17) == 0.0
+
+    ran = []
+
+    def coarse(limit):
+        def run(mask, h, *a, **k):
+            ran.append(h)
+            return {"dp": 5.0 * (1.0 + max(h - limit, 0.0))}
+        return run
+
+    with mock.patch.object(cj, "duct_flow", coarse(0.25)):
+        r = cj.settled_duct_flow(lambda h: None, (0.25, 1.0, 0.5, 0.125), 1.0)
+    assert ran == [1.0, 0.5, 0.25, 0.125] and r["grid"]["settled"] and "warnings" not in r
+    with mock.patch.object(cj, "duct_flow", coarse(0.0)):
+        r = cj.settled_duct_flow(lambda h: None, (1.0, 0.5), 1.0)
+    assert not r["grid"]["settled"] and "not settled" in r["warnings"][0]
+
+
 def test_conduction_bar_matches_fourier():
     """A metal bar heated at one end, cooled by a fast stream at the other:
     the bar's drop is P L / (k A) plus what the stream takes."""

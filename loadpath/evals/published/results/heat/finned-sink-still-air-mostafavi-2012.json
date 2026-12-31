@@ -4,10 +4,10 @@
   {
    "quantity": "baseRise",
    "tests": 24,
-   "median": 0.893,
-   "lowest": 0.72,
-   "highest": 1.339,
-   "unsafe": 21
+   "median": 1.179,
+   "lowest": 0.962,
+   "highest": 1.882,
+   "unsafe": 4
   }
  ],
  "rows": [
@@ -17,9 +17,9 @@
    "quantity": "baseRise",
    "unit": "K",
    "measured": 20.4,
-   "predicted": 17.95,
-   "ratio": 0.88,
-   "unsafe": true
+   "predicted": 22.85,
+   "ratio": 1.12,
+   "unsafe": false
   },
   {
    "specimen": "10-25-25.8W",
@@ -27,9 +27,9 @@
    "quantity": "baseRise",
    "unit": "K",
    "measured": 28.6,
-   "predicted": 25.67,
-   "ratio": 0.898,
-   "unsafe": true
+   "predicted": 32.51,
+   "ratio": 1.137,
+   "unsafe": false
   },
   {
    "specimen": "10-25-36.9W",
@@ -37,9 +37,9 @@
    "quantity": "baseRise",
    "unit": "K",
    "measured": 39.2,
-   "predicted": 33.49,
-   "ratio": 0.854,
-   "unsafe": true
+   "predicted": 43.52,
+   "ratio": 1.11,
+   "unsafe": false
   },
   {
    "specimen": "10-25-43.6W",
@@ -47,9 +47,9 @@
    "quantity": "baseRise",
    "unit": "K",
    "measured": 48.2,
-   "predicted": 38.36,
-   "ratio": 0.796,
-   "unsafe": true
+   "predicted": 49.45,
+   "ratio": 1.026,
+   "unsafe": false
   },
   {
    "specimen": "10-25-51.2W",
@@ -57,9 +57,9 @@
    "quantity": "baseRise",
    "unit": "K",
    "measured": 53.6,
-   "predicted": 43.68,
-   "ratio": 0.815,
-   "unsafe": true
+   "predicted": 56.05,
+   "ratio": 1.046,
+   "unsafe": false
   },
   {
    "specimen": "10-10-16.4W",
@@ -67,9 +67,9 @@
    "quantity": "baseRise",
    "unit": "K",
    "measured": 27.6,
-   "predicted": 26.52,
-   "ratio": 0.961,
-   "unsafe": true
+   "predicted": 36.84,
+   "ratio": 1.335,
+   "unsafe": false
   },
   {
    "specimen": "10-10-25.6W",
@@ -77,9 +77,9 @@
    "quantity": "baseRise",
    "unit": "K",
    "measured": 41,
-   "predicted": 38.39,
-   "ratio": 0.936,
-   "unsafe": true
+   "predicted": 52.03,
+   "ratio": 1.269,
+   "unsafe": false
   },
   {
    "specimen": "10-10-37W",
@@ -87,9 +87,9 @@
    "quantity": "baseRise",
    "unit": "K",
    "measured": 54,
-   "predicted": 51.35,
-   "ratio": 0.951,
-   "unsafe": true
+   "predicted": 69.62,
+   "ratio": 1.289,
+   "unsafe": false
   },
   {
    "specimen": "10-10-43.6W",
@@ -97,9 +97,9 @@
    "quantity": "baseRise",
    "unit": "K",
    "measured": 64.4,
-   "predicted": 58.73,
-   "ratio": 0.912,
-   "unsafe": true
+   "predicted": 77.95,
+   "ratio": 1.21,
+   "unsafe": false
   },
   {
    "specimen": "10-10-50.5W",
@@ -107,9 +107,9 @@
    "quantity": "baseRise",
    "unit": "K",
    "measured": 72.1,
-   "predicted": 66.16,
-   "ratio": 0.918,
-   "unsafe": true
+   "predicted": 87.88,
+   "ratio": 1.219,
+   "unsafe": false
   },
   {
    "specimen": "10-17-16.4W",
@@ -117,9 +117,9 @@
    "quantity": "baseRise",
    "unit": "K",
    "measured": 24,
-   "predicted": 21.12,
-   "ratio": 0.88,
-   "unsafe": true
+   "predicted": 27.81,
+   "ratio": 1.159,
+   "unsafe": false
   },
   {
    "specimen": "10-17-25.5W",
@@ -127,9 +127,9 @@
    "quantity": "baseRise",
    "unit": "K",
    "measured": 30,
-   "predicted": 29.57,
-   "ratio": 0.986,
-   "unsafe": true
+   "predicted": 39.71,
+   "ratio": 1.324,
+   "unsafe": false
   },
   {
    "specimen": "10-17-36.9W",
@@ -137,9 +137,9 @@
    "quantity": "baseRise",
    "unit": "K",
    "measured": 46.2,
-   "predicted": 39.89,
-   "ratio": 0.863,
-   "unsafe": true
+   "predicted": 52.87,
+   "ratio": 1.144,
+   "unsafe": false
   },
   {
    "specimen": "10-17-50.3W",
@@ -147,9 +147,9 @@
    "quantity": "baseRise",
    "unit": "K",
    "measured": 59.2,
-   "predicted": 51.41,
-   "ratio": 0.868,
-   "unsafe": true
+   "predicted": 67.46,
+   "ratio": 1.139,
+   "unsafe": false
   },
   {
    "specimen": "14-17-9.2W",
@@ -157,8 +157,8 @@
    "quantity": "baseRise",
    "unit": "K",
    "measured": 10.6,
-   "predicted": 14.19,
-   "ratio": 1.339,
+   "predicted": 19.95,
+   "ratio": 1.882,
    "unsafe": false
   },
   {
@@ -167,8 +167,8 @@
    "quantity": "baseRise",
    "unit": "K",
    "measured": 20,
-   "predicted": 23.0,
-   "ratio": 1.15,
+   "predicted": 31.51,
+   "ratio": 1.575,
    "unsafe": false
   },
   {
@@ -177,8 +177,8 @@
    "quantity": "baseRise",
    "unit": "K",
    "measured": 33,
-   "predicted": 33.72,
-   "ratio": 1.022,
+   "predicted": 44.75,
+   "ratio": 1.356,
    "unsafe": false
   },
   {
@@ -187,9 +187,9 @@
    "quantity": "baseRise",
    "unit": "K",
    "measured": 45.2,
-   "predicted": 44.81,
-   "ratio": 0.991,
-   "unsafe": true
+   "predicted": 60.14,
+   "ratio": 1.33,
+   "unsafe": false
   },
   {
    "specimen": "14-17-50.3W",
@@ -197,9 +197,9 @@
    "quantity": "baseRise",
    "unit": "K",
    "measured": 60.2,
-   "predicted": 57.96,
-   "ratio": 0.963,
-   "unsafe": true
+   "predicted": 76.0,
+   "ratio": 1.262,
+   "unsafe": false
   },
   {
    "specimen": "6-17-16.4W",
@@ -207,9 +207,9 @@
    "quantity": "baseRise",
    "unit": "K",
    "measured": 25.6,
-   "predicted": 22.76,
-   "ratio": 0.889,
-   "unsafe": true
+   "predicted": 30.69,
+   "ratio": 1.199,
+   "unsafe": false
   },
   {
    "specimen": "6-17-25.5W",
@@ -217,8 +217,8 @@
    "quantity": "baseRise",
    "unit": "K",
    "measured": 44,
-   "predicted": 31.66,
-   "ratio": 0.72,
+   "predicted": 42.31,
+   "ratio": 0.962,
    "unsafe": true
   },
   {
@@ -227,8 +227,8 @@
    "quantity": "baseRise",
    "unit": "K",
    "measured": 55.2,
-   "predicted": 41.7,
-   "ratio": 0.755,
+   "predicted": 54.95,
+   "ratio": 0.995,
    "unsafe": true
   },
   {
@@ -237,8 +237,8 @@
    "quantity": "baseRise",
    "unit": "K",
    "measured": 62.6,
-   "predicted": 47.24,
-   "ratio": 0.755,
+   "predicted": 61.15,
+   "ratio": 0.977,
    "unsafe": true
   },
   {
@@ -247,8 +247,8 @@
    "quantity": "baseRise",
    "unit": "K",
    "measured": 69.2,
-   "predicted": 53.25,
-   "ratio": 0.77,
+   "predicted": 68.09,
+   "ratio": 0.984,
    "unsafe": true
   }
  ],
@@ -256,100 +256,124 @@
  "unmatched": [],
  "detail": {
   "10-25-16.3W": {
-   "meanH": 5.645529338905096,
-   "meanView": 0.37124226644183644
+   "meanH": 4.33246492576841,
+   "meanView": 0.37124226644183644,
+   "baseRiseAtStatedEmissivity": 17.953543572571405
   },
   "10-25-25.8W": {
-   "meanH": 6.229254991847098,
-   "meanView": 0.37124226644183644
+   "meanH": 4.848234834993163,
+   "meanView": 0.37124226644183644,
+   "baseRiseAtStatedEmissivity": 25.67421875746932
   },
   "10-25-36.9W": {
-   "meanH": 6.68635218885596,
-   "meanView": 0.37124226644183644
+   "meanH": 5.2800495057765655,
+   "meanView": 0.37124226644183644,
+   "baseRiseAtStatedEmissivity": 33.489580793551866
   },
   "10-25-43.6W": {
-   "meanH": 6.921258243339507,
-   "meanView": 0.37124226644183644
+   "meanH": 5.478882117656299,
+   "meanView": 0.37124226644183644,
+   "baseRiseAtStatedEmissivity": 38.36056827403408
   },
   "10-25-51.2W": {
-   "meanH": 7.161892480435857,
-   "meanView": 0.37124226644183644
+   "meanH": 5.667233336009529,
+   "meanView": 0.37124226644183644,
+   "baseRiseAtStatedEmissivity": 43.67643636389551
   },
   "10-10-16.4W": {
-   "meanH": 7.186195598290147,
-   "meanView": 0.5111335914045513
+   "meanH": 5.274719074926785,
+   "meanView": 0.5111335914045513,
+   "baseRiseAtStatedEmissivity": 26.515912161789892
   },
   "10-10-25.6W": {
-   "meanH": 7.857923312698837,
-   "meanView": 0.5111335914045513
+   "meanH": 5.803926481037191,
+   "meanView": 0.5111335914045513,
+   "baseRiseAtStatedEmissivity": 38.39218235681145
   },
   "10-10-37W": {
-   "meanH": 8.483625619336037,
-   "meanView": 0.5111335914045513
+   "meanH": 6.252874297061691,
+   "meanView": 0.5111335914045513,
+   "baseRiseAtStatedEmissivity": 51.354233888897696
   },
   "10-10-43.6W": {
-   "meanH": 8.771425253685644,
-   "meanView": 0.5111335914045513
+   "meanH": 6.43928608141403,
+   "meanView": 0.5111335914045513,
+   "baseRiseAtStatedEmissivity": 58.72931536996124
   },
   "10-10-50.5W": {
-   "meanH": 9.050865955012386,
-   "meanView": 0.5111335914045513
+   "meanH": 6.635625309319002,
+   "meanView": 0.5111335914045513,
+   "baseRiseAtStatedEmissivity": 66.1640788855721
   },
   "10-17-16.4W": {
-   "meanH": 6.291044619036872,
-   "meanView": 0.4341728013173435
+   "meanH": 4.712648738531629,
+   "meanView": 0.4341728013173435,
+   "baseRiseAtStatedEmissivity": 21.123003188247033
   },
   "10-17-25.5W": {
-   "meanH": 6.864387059339774,
-   "meanView": 0.4341728013173435
+   "meanH": 5.238019018693226,
+   "meanView": 0.4341728013173435,
+   "baseRiseAtStatedEmissivity": 29.574576913947986
   },
   "10-17-36.9W": {
-   "meanH": 7.4144329427491025,
-   "meanView": 0.4341728013173435
+   "meanH": 5.669070876982916,
+   "meanView": 0.4341728013173435,
+   "baseRiseAtStatedEmissivity": 39.8880136504011
   },
   "10-17-50.3W": {
-   "meanH": 7.922306025729855,
-   "meanView": 0.4341728013173435
+   "meanH": 6.042765055124288,
+   "meanView": 0.4341728013173435,
+   "baseRiseAtStatedEmissivity": 51.409219956164364
   },
   "14-17-9.2W": {
-   "meanH": 6.333348083561487,
-   "meanView": 0.4818974482931999
+   "meanH": 4.6103711308444,
+   "meanView": 0.4818974482931999,
+   "baseRiseAtStatedEmissivity": 14.194299477494546
   },
   "14-17-16.4W": {
-   "meanH": 6.999817595613244,
-   "meanView": 0.4818974482931999
+   "meanH": 5.185500440469793,
+   "meanView": 0.4818974482931999,
+   "baseRiseAtStatedEmissivity": 22.999266153771416
   },
   "14-17-25.5W": {
-   "meanH": 7.59379411992417,
-   "meanView": 0.4818974482931999
+   "meanH": 5.665797075780149,
+   "meanView": 0.4818974482931999,
+   "baseRiseAtStatedEmissivity": 33.72215979448044
   },
   "14-17-36.9W": {
-   "meanH": 8.112696654420533,
-   "meanView": 0.4818974482931999
+   "meanH": 6.09130001613172,
+   "meanView": 0.4818974482931999,
+   "baseRiseAtStatedEmissivity": 44.81185411142127
   },
   "14-17-50.3W": {
-   "meanH": 8.644446460429611,
-   "meanView": 0.4818974482931999
+   "meanH": 6.443018225884326,
+   "meanView": 0.4818974482931999,
+   "baseRiseAtStatedEmissivity": 57.95932973658044
   },
   "6-17-16.4W": {
-   "meanH": 4.760359806749765,
-   "meanView": 0.3665366519412303
+   "meanH": 3.523851630351753,
+   "meanView": 0.3665366519412303,
+   "baseRiseAtStatedEmissivity": 22.762192091430883
   },
   "6-17-25.5W": {
-   "meanH": 5.329307004442807,
-   "meanView": 0.3665366519412303
+   "meanH": 4.060657257067105,
+   "meanView": 0.3665366519412303,
+   "baseRiseAtStatedEmissivity": 31.65543501622181
   },
   "6-17-36.9W": {
-   "meanH": 5.866629414239264,
-   "meanView": 0.3665366519412303
+   "meanH": 4.503059305295881,
+   "meanView": 0.3665366519412303,
+   "baseRiseAtStatedEmissivity": 41.704520726899126
   },
   "6-17-43.6W": {
-   "meanH": 6.126613439990349,
-   "meanView": 0.3665366519412303
+   "meanH": 4.685998725295737,
+   "meanView": 0.3665366519412303,
+   "baseRiseAtStatedEmissivity": 47.23973219972508
   },
   "6-17-50.3W": {
-   "meanH": 6.386537194539131,
-   "meanView": 0.3665366519412303
+   "meanH": 4.869920348807675,
+   "meanView": 0.3665366519412303,
+   "baseRiseAtStatedEmissivity": 53.24715805474587
   }
  }
 }

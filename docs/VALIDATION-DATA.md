@@ -27,7 +27,7 @@ bars pulled across layers, bowed struts and thin-walled tubes, 53 printed specim
 | Metals | allowables in MMPDS or the older MIL-HDBK-5J (public) for 6061, 7075, Ti-6Al-4V | material cards |
 
 ## Flow and heat (F1.2)
-Done (in `loadpath/evals/published/flow` and `heat`): step, sphere, cylinder, one louvred fin, plates, two heat sinks, a printed
+Done (in `loadpath/evals/published/flow` and `heat`): step, sphere, cylinder, one louvred fin, plates, three heat sinks, a printed
 ABS wall's cooling. Still wanted: Ahmed body, more exchanger surfaces, a turbulent case, a melt-pool model to run the AM-Bench tracks.
 
 | Physics | Candidate source (verify) | Matches |

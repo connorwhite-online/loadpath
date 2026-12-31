@@ -18,7 +18,7 @@ ways, and both depend on what the fixed number ignores:
 - Radiation. Every surface radiates to the room; linearized, h_r =
   eps sigma (Ts^2 + Ta^2)(Ts + Ta), about 5-6 W/(m^2 K) for a printed
   polymer (emissivity ~0.9) near room temperature and as much as the
-  convection. Bare aluminium (emissivity ~0.1) loses almost none of it,
+  convection. Bare aluminium (emissivity ~0.09) loses almost none of it,
   which is why a polymer and a metal part need different numbers.
 
 Both are choked between facing walls. Two fins closer than their boundary
@@ -45,8 +45,10 @@ __all__ = ["NaturalConvection", "air_properties", "natural_h", "radiation_h", "o
 SIGMA = 5.670374e-8     # W/(m^2 K^4)
 G = 9.80665             # m/s^2
 
-# total hemispherical emissivity near room temperature, by what the surface is
-EMISSIVITY = {"polymer": 0.90, "metal": 0.25, "anodized": 0.85}
+# total hemispherical emissivity near room temperature, by what the surface is. Bare metal is the machined aluminium
+# an infrared camera read 0.078 to 0.112 in Ahmadi's thesis (Simon Fraser University; mean 0.09): an oxidised or as-printed face
+# radiates more, so a part left at this default runs no hotter than read here for want of radiation
+EMISSIVITY = {"polymer": 0.90, "metal": 0.09, "anodized": 0.85}
 
 
 def air_properties(t_c, pressure: float = 1.01325):
@@ -179,7 +181,7 @@ def openness(solid: np.ndarray, cell: np.ndarray, normal: np.ndarray, pitch: flo
 class NaturalConvection:
     """A thermal block's `"convection": "natural"`: still air around the
     part. emissivity: the surface's (None: by the material, polymer 0.9,
-    bare metal 0.25); up: the direction opposing gravity."""
+    bare metal 0.09); up: the direction opposing gravity."""
     emissivity: float | None = None
     up: tuple = (0.0, 0.0, 1.0)
     pressure: float = 1.01325
@@ -187,5 +189,16 @@ class NaturalConvection:
     def emissivity_for(self, material) -> float:
         if self.emissivity is not None:
             return float(self.emissivity)
-        metal = getattr(material, "E", 0.0) > 20_000 or getattr(material, "density", 0.0) > 2.5
-        return EMISSIVITY["metal" if metal else "polymer"]
+        return EMISSIVITY["metal" if self._metal(material) else "polymer"]
+
+    @staticmethod
+    def _metal(material) -> bool:
+        return getattr(material, "E", 0.0) > 20_000 or getattr(material, "density", 0.0) > 2.5
+
+    def warning(self, material) -> str | None:
+        """What a report should say when a metal part's emissivity was assumed: it is the largest unknown there."""
+        if self.emissivity is not None or not self._metal(material):
+            return None
+        return (f"still air: no emissivity given, so bare metal ({EMISSIVITY['metal']}) is assumed. Anodized or painted it is "
+                "about 0.85 and the part runs cooler; set thermal.convection.emissivity only to what the surface is, since "
+                "0.8 on bare aluminium reads a published heat sink's rise as low as 0.72 of what was measured")

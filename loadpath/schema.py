@@ -987,7 +987,7 @@ _THERMAL = {
             {"type": "object", "description": "still air with its settings",
              "properties": {"type": {"const": "natural"},
                             "emissivity": {"type": "number", "exclusiveMinimum": 0, "maximum": 1,
-                                           "description": "the surface's (default 0.9 polymer, 0.25 bare metal)"},
+                                           "description": "the surface's (default 0.9 polymer, 0.09 bare metal)"},
                             "up": {"description": "the direction opposing gravity (default '+z')"},
                             "pressure": {**_POS, "description": "bar absolute (default 1.013)"}},
              "required": ["type"], "additionalProperties": False},

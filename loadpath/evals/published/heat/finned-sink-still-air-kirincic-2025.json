@@ -1,0 +1,72 @@
+{
+ "id": "finned-sink-still-air-kirincic-2025",
+ "family": "plate-fin heat sink, still air",
+ "title": "Vertical polished aluminium plate-fin sink in still air, heat measured by calorimetry",
+ "source": {
+  "cite": "Kirinčić, Fadiga & Delač, Influence of Fin Spacing and Fin Height in Passive Heat Sinks: Numerical Analysis with Experimental Comparison, Applied Sciences 15 (2025) 11410",
+  "doi": "10.3390/app152111410",
+  "url": "https://www.mdpi.com/2076-3417/15/21/11410",
+  "licence": "CC BY 4.0",
+  "opened": "2026-12-31"
+ },
+ "model": "finned-sink-still-air",
+ "common": {
+  "length": 100,
+  "width": 123,
+  "base": 6,
+  "finThickness": 3,
+  "finHeight": 30,
+  "spacing": 9,
+  "fins": 11,
+  "conductivity": 202.4,
+  "emissivity": 0.05
+ },
+ "assumed": [
+  "emissivity 0.05, which the paper states as approximate for its polished surface; not measured there",
+  "the base's edges are in the air"
+ ],
+ "specimens": [
+  {
+   "id": "5.74W",
+   "role": "test",
+   "watts": 5.74,
+   "ambient": 28.39,
+   "measured": {
+    "baseRise": {
+     "value": 13.91,
+     "unit": "K",
+     "errs": "high",
+     "from": "Table 5, base temperature less air"
+    }
+   }
+  },
+  {
+   "id": "9.47W",
+   "role": "test",
+   "watts": 9.47,
+   "ambient": 29.02,
+   "measured": {
+    "baseRise": {
+     "value": 20.98,
+     "unit": "K",
+     "errs": "high",
+     "from": "Table 5, base temperature less air"
+    }
+   }
+  },
+  {
+   "id": "14.51W",
+   "role": "test",
+   "watts": 14.51,
+   "ambient": 28.61,
+   "measured": {
+    "baseRise": {
+     "value": 31.19,
+     "unit": "K",
+     "errs": "high",
+     "from": "Table 5, base temperature less air"
+    }
+   }
+  }
+ ]
+}

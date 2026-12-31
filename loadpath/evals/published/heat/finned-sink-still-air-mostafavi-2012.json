@@ -15,10 +15,12 @@
   "finThickness": 2.5,
   "base": 10,
   "conductivity": 130,
-  "emissivity": 0.8
+  "emissivity": 0.09,
+  "statedEmissivity": 0.8
  },
  "assumed": [
-  "base plate 10 mm thick (not stated; in aluminium it moves nothing)",
+  "emissivity 0.09, not the 0.8 this thesis states: the thesis's own photographs (Figs 3-2, 3-5) show bare machined aluminium, and the next thesis from the same laboratory (Ahmadi, Simon Fraser University), whose five samples have the same fin counts, spacings and heights, measured 0.09 by infrared on its machined aluminium. That the samples are the very same ones is not stated. The rise at 0.8 is in the results as baseRiseAtStatedEmissivity, and reads 0.72 to 1.34x",
+  "base plate 10 mm thick with its edges in the air (not stated; at 3 mm the rise is 2 to 6% higher)",
   "fin thickness 2.5 mm, from the thesis's sample calculation",
   "no heat lost through the foam behind the base: the thesis takes the heater power as the heat"
  ],

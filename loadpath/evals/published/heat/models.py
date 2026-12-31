@@ -23,6 +23,15 @@ def vertical_plate(d, s):
 
 
 def finned_sink_still_air(d, s, cell=1.6):
+    """The sink at the dataset's emissivity, and at the one its source states where the dataset doubts that."""
+    out = _sink_in_still_air({**d["common"], **s}, cell)
+    if "statedEmissivity" in d["common"]:
+        said = _sink_in_still_air({**d["common"], **s, "emissivity": d["common"]["statedEmissivity"]}, cell)
+        out["baseRiseAtStatedEmissivity"] = said["baseRise"]
+    return out
+
+
+def _sink_in_still_air(c, cell):
     """Mean base temperature rise of a vertical finned plate heated evenly on its insulated back, in still air.
 
     The cell (near `cell` mm) divides the gap between fins exactly: the draught between fins goes as the gap to the
@@ -31,7 +40,6 @@ def finned_sink_still_air(d, s, cell=1.6):
     from loadpath.spec import study_from_dict
     from loadpath.thermal import StudyHeat
 
-    c = {**d["common"], **s}
     L, W, base, H, t, gap, n = (c[k] for k in ("length", "width", "base", "finHeight", "finThickness", "spacing", "fins"))
     n_gap = int(round(gap / cell))
     pitch = gap / n_gap
@@ -46,18 +54,18 @@ def finned_sink_still_air(d, s, cell=1.6):
     mesh = HexMesh(np.argwhere(solid), pitch, np.zeros(3))
     back = {"type": "box", "min": [-1, -1, -1], "max": [L + 1, W + 1, 0.01]}
     study = study_from_dict({
-        "name": s["id"], "designSpace": {"type": "box", "min": [0, 0, 0], "max": [L, W, base + H]},
+        "name": c["id"], "designSpace": {"type": "box", "min": [0, 0, 0], "max": [L, W, base + H]},
         "supports": [{"shape": back}], "loadCases": [{"name": "none", "loads": [{"shape": back, "force": [0, 0, -1]}]}],
         "material": "alsi10mg", "goal": {"volumeFraction": 0.5},
-        "thermal": {"ambient": s["ambient"], "conductivity": c["conductivity"], "expansion": False, "soften": False,
-                    "heat": [{"shape": back, "watts": s["watts"]}],
+        "thermal": {"ambient": c["ambient"], "conductivity": c["conductivity"], "expansion": False, "soften": False,
+                    "heat": [{"shape": back, "watts": c["watts"]}],
                     "convection": {"type": "natural", "emissivity": c["emissivity"], "up": "+x"}}})
     heat = StudyHeat(study, mesh, 0.3, np.zeros(mesh.n_dof, bool))
     heat.bc.face_h[heat.bc.faces.normal[:, 2] < -0.5] = 0.0           # the foam behind the base
     heat._natural_setup(study.material)
     heat.temperature()
     on_back = mesh.node_xyz[:, 2] < 1e-6
-    return {"baseRise": float(heat.t_node[on_back].mean() - s["ambient"]), "meanH": heat.convection["h"]["mean"],
+    return {"baseRise": float(heat.t_node[on_back].mean() - c["ambient"]), "meanH": heat.convection["h"]["mean"],
             "meanView": heat.convection["meanView"]}
 
 
@@ -88,7 +96,7 @@ def ducted_sink(d, s, h=0.25, lead=4.0):
     base[along, :, 0] = True
     q = solve_heat(metal, air, r["velocity"], h, c["conductivity"], FLUIDS["air"], base, 1.0, 0, project=True)
     return {"resistance": q["meanResistance"] / c["fins"], "pressureDrop": float(drop), "balance": q["balance"],
-            "reynoldsShare": r.get("reScale"), "cell": h}
+            "reynoldsShare": r.get("reScale"), "wallEddyViscosity": r["wallEddyViscosity"], "cell": h}
 
 
 def road_temperatures(c, times, p=0.05):

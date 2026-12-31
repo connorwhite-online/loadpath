@@ -1,0 +1,61 @@
+{
+ "dataset": "finned-sink-still-air-kirincic-2025",
+ "summary": [
+  {
+   "quantity": "baseRise",
+   "tests": 3,
+   "median": 1.031,
+   "lowest": 0.974,
+   "highest": 1.045,
+   "unsafe": 1
+  }
+ ],
+ "rows": [
+  {
+   "specimen": "5.74W",
+   "role": "test",
+   "quantity": "baseRise",
+   "unit": "K",
+   "measured": 13.91,
+   "predicted": 14.54,
+   "ratio": 1.045,
+   "unsafe": false
+  },
+  {
+   "specimen": "9.47W",
+   "role": "test",
+   "quantity": "baseRise",
+   "unit": "K",
+   "measured": 20.98,
+   "predicted": 21.63,
+   "ratio": 1.031,
+   "unsafe": false
+  },
+  {
+   "specimen": "14.51W",
+   "role": "test",
+   "quantity": "baseRise",
+   "unit": "K",
+   "measured": 31.19,
+   "predicted": 30.38,
+   "ratio": 0.974,
+   "unsafe": true
+  }
+ ],
+ "errors": [],
+ "unmatched": [],
+ "detail": {
+  "5.74W": {
+   "meanH": 4.82371813869335,
+   "meanView": 0.34531640509180844
+  },
+  "9.47W": {
+   "meanH": 5.330866406492753,
+   "meanView": 0.34531640509180844
+  },
+  "14.51W": {
+   "meanH": 5.808686518252258,
+   "meanView": 0.34531640509180844
+  }
+ }
+}

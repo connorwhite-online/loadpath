@@ -106,4 +106,16 @@ def test_the_docs_give_the_committed_ranges():
     assert span("flow", "louvred-fin-achaichia-cowell-1988", "stanton") == (1.23, 1.69)
     assert span("heat", "ducted-sink-jonsson-moshfegh-2001", "resistance") == (0.92, 1.20)
     assert span("heat", "ducted-sink-jonsson-moshfegh-2001", "pressureDrop") == (1.75, 4.08)
-    assert span("heat", "finned-sink-still-air-mostafavi-2012", "baseRise") == (0.72, 1.34)
+    assert span("heat", "finned-sink-still-air-mostafavi-2012", "baseRise") == (0.96, 1.88)
+    assert span("heat", "finned-sink-still-air-kirincic-2025", "baseRise") == (0.97, 1.04)
+
+
+def test_a_metal_part_in_still_air_says_its_emissivity_was_assumed():
+    from types import SimpleNamespace
+
+    from loadpath.convection import NaturalConvection
+
+    aluminium, plastic = SimpleNamespace(E=70e3, density=2.7), SimpleNamespace(E=2300.0, density=1.24)
+    assert "emissivity" in NaturalConvection().warning(aluminium)
+    assert NaturalConvection(0.85).warning(aluminium) is None and NaturalConvection().warning(plastic) is None
+    assert NaturalConvection().emissivity_for(aluminium) < 0.12

@@ -32,7 +32,7 @@ from __future__ import annotations
 import numpy as np
 import scipy.sparse as sp
 
-__all__ = ["solve_heat", "duct_flow", "at_pressure_drop"]
+__all__ = ["solve_heat", "duct_flow", "settled_duct_flow", "at_pressure_drop"]
 
 
 def solve_heat(solid: np.ndarray, fluid: np.ndarray, velocity, h: float, k_solid: float, fluid_props,
@@ -210,7 +210,12 @@ def duct_flow(fluid: np.ndarray, h: float, flow_lpm: float, medium="air", flow_a
     """flow.network_flow through a duct whose inlet is the grid's low face
     along `flow_axis` and outlet the high one (the fluid voxels there).
     Returns the network_flow report with "velocity" (3, *shape) m/s on the
-    unpadded grid and "dp" Pa (inlet to outlet)."""
+    unpadded grid and "dp" Pa (inlet to outlet), and "wallEddyViscosity":
+    the eddy viscosity the turbulence model adds in the cells along the
+    walls over the fluid's own (the median). A laminar flow has none, so a
+    share that is not small means the walls are not resolved and the
+    pressure drop reads high; "warnings" then says so. Finer cells shrink
+    it: settled_duct_flow."""
     from .flow import network_flow
 
     shape = np.asarray(fluid.shape)
@@ -233,6 +238,61 @@ def duct_flow(fluid: np.ndarray, h: float, flow_lpm: float, medium="air", flow_a
     rep["velocity"] = fld["velocity"][:, 1:-1, 1:-1, 1:-1]
     rep["pressure"] = fld["pressure"][1:-1, 1:-1, 1:-1]
     rep["dp"] = float(rep["totalPressureDrop"]) if "totalPressureDrop" in rep else _dp(rep, fluid, flow_axis)
+    share = rep["wallEddyViscosity"] = _wall_eddy(rep["velocity"], fluid, h, medium, kw.get("cs", 0.17), rep["reScale"])
+    if share > EDDY_SHARE:
+        rep.setdefault("warnings", []).append(
+            f"the flow is not resolved at {h:g} mm cells: at the walls the turbulence model adds {share:.0%} of the fluid's "
+            "own viscosity, so where the flow is laminar the pressure drop reads high; use finer cells")
+    return rep
+
+
+# the wall eddy viscosity past which duct_flow warns: wall friction scales with the viscosity there, and 5% is the
+# change in pressure drop at_pressure_drop and settled_duct_flow already accept
+EDDY_SHARE = 0.05
+
+
+def _wall_eddy(velocity, fluid, h, medium, cs, re_scale=1.0):
+    """Smagorinsky's (cs h)^2 |S| over the fluid's viscosity in the cells along a wall, whose shear is |u| over the half
+    cell to the wall: 2 cs^2 times the Reynolds number of one cell. The median over those cells."""
+    from .heatx_thermal import FLUIDS, Fluid
+
+    fl = medium if isinstance(medium, Fluid) else FLUIDS[medium]
+    pad = np.pad(fluid, 1, mode="edge")
+    wall = np.zeros_like(fluid)
+    for ax in range(3):
+        for d in (-1, 1):
+            wall |= ~np.roll(pad, d, ax)[1:-1, 1:-1, 1:-1]
+    wall &= fluid
+    if not wall.any():
+        return 0.0
+    speed = np.sqrt((np.asarray(velocity)[:, wall] ** 2).sum(0))
+    return float(2.0 * cs * cs * np.median(speed) * h * 1e-3 * fl.rho * re_scale / fl.mu)
+
+
+def settled_duct_flow(fluid_at, cells, flow_lpm: float, medium="air", flow_axis: int = 0, tol: float = 0.05, **kw) -> dict:
+    """duct_flow on finer and finer cells until the pressure drop stops moving.
+
+    fluid_at: a function from a cell size (mm) to the fluid's voxel mask at it; cells: the sizes to try, coarse to fine.
+    Stops at the first grid whose pressure drop is within `tol` of the one before, and returns that grid's report with
+    "grid": {"cells", "dp" (one per grid run), "change" (the last), "settled"}. When no two agree it returns the finest,
+    "settled" is False and "warnings" gives the change: that pressure drop is not an answer yet."""
+    cells = sorted((float(c) for c in cells), reverse=True)
+    if len(cells) < 2:
+        raise ValueError("give at least two cell sizes: one grid cannot show that the answer has settled")
+    ran, drops, change = [], [], None
+    for h in cells:
+        rep = duct_flow(fluid_at(h), h, flow_lpm, medium, flow_axis, **kw)
+        ran.append(h)
+        drops.append(rep["dp"])
+        if len(drops) > 1:
+            change = drops[-1] / drops[-2] - 1.0
+            if abs(change) <= tol:
+                break
+    settled = abs(change) <= tol
+    rep["grid"] = {"cells": ran, "dp": drops, "change": float(change), "settled": settled}
+    if not settled:
+        rep.setdefault("warnings", []).append(
+            f"the pressure drop has not settled: it moved {change:+.0%} from {ran[-2]:g} to {ran[-1]:g} mm cells")
     return rep
 
 

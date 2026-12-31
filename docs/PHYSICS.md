@@ -267,7 +267,8 @@ until the coefficients settle (two to four passes). A number or a list
 still fixes h for a fan, a liquid or a measured value.
 
 A 40 × 40 mm aluminium plate, 1.5 W into its underside, plate fins 20 mm
-tall, hottest point:
+tall, hottest point (read at emissivity 0.25, bare metal's default until 2026-12-31; at today's 0.09 the still-air
+column runs hotter):
 
 | Fins | Surface mm² | Fixed 8 W/(m² K) | Still air | Mean h | View of the room |
 | --- | --- | --- | --- | --- | --- |
@@ -536,7 +537,7 @@ it:
 | `compressionRatio` | 1.2 / 1.15 by family | a 10 mm cube or short cylinder, crushed flat in a vise with a kitchen scale or a bathroom scale under it | load at yield over the T-XY dog-bone's |
 | `process.interlayerShear` | `interlayer/√3` | a lap or notched shear coupon printed standing (two notches, loaded in tension, shears one layer plane) | failure load over the sheared area |
 | Fatigue curve for PETG, ABS, ASA | PLA's, scaled | the F-XY cantilever on a servo or a reciprocating saw | cycles to break at two stress levels |
-| Emissivity | 0.9 polymer, 0.25 bare metal | none needed for polymers; an IR thermometer against a contact probe for metal | ratio of readings |
+| Emissivity | 0.9 polymer, 0.09 bare metal | none needed for polymers; an IR thermometer against a contact probe for metal | ratio of readings |
 | Still-air h | the correlations | the heat-sink row above with a resistor and a thermocouple | hottest point, fins up and fins sideways |
 
 ## Using it
