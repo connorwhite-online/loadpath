@@ -78,3 +78,26 @@ def test_a_flat_face_stays_one_plane_through_decimation():
     near = np.abs(np.asarray(coarse.vertices)[:, 2]) < 1e-3
     assert np.abs(np.asarray(out.vertices)[near, 2]).max() < 1e-9
     assert np.abs(np.asarray(out.vertices) - np.asarray(coarse.vertices)).max() < 2e-3
+
+
+def test_free_edges_say_where_a_merge_tore_the_shell():
+    """What `step._unify` keeps as built before it merges the rest: a bore's sliver used to leave every flat of the part in facets."""
+    pytest.importorskip("OCP")
+    from OCP.BRep import BRep_Builder
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeCylinder
+    from OCP.TopAbs import TopAbs_FACE
+    from OCP.TopExp import TopExp_Explorer
+    from OCP.TopoDS import TopoDS_Compound
+
+    from loadpath.step import _free_edges
+
+    box = BRepPrimAPI_MakeBox(4.0, 5.0, 6.0).Shape()
+    assert _free_edges(box) == [] and _free_edges(BRepPrimAPI_MakeCylinder(2.0, 5.0).Shape()) == []
+    b, torn = BRep_Builder(), TopoDS_Compound()
+    b.MakeCompound(torn)
+    ex = TopExp_Explorer(box, TopAbs_FACE)
+    ex.Next()                                        # all but one face
+    while ex.More():
+        b.Add(torn, ex.Current())
+        ex.Next()
+    assert len(_free_edges(torn)) == 4

@@ -1859,6 +1859,24 @@ def _union_of(mans):
     return m3d.Manifold.batch_boolean(mans, m3d.OpType.Add)
 
 
+def _free_edges(shape):
+    """The edges of a shape that only one of its faces uses, once (none on a closed shell)."""
+    from OCP.BRep import BRep_Tool
+    from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE
+    from OCP.TopExp import TopExp
+    from OCP.TopoDS import TopoDS
+
+    from .surfacing import _edge_face_map
+
+    m, out = _edge_face_map(), []
+    TopExp.MapShapesAndAncestors_s(shape, TopAbs_EDGE, TopAbs_FACE, m)
+    for i in range(1, m.Extent() + 1):
+        e, uses = TopoDS.Edge(m.FindKey(i)), m.FindFromIndex(i)
+        if uses.Size() == 1 and not BRep_Tool.Degenerated_s(e) and not BRep_Tool.IsClosed_s(e, TopoDS.Face(uses.First())):
+            out.append(e)
+    return out
+
+
 def _same_plane(a, b):
     """Whether two planes (unit normal, offset) are one, either way up."""
     return bool(min(np.abs(a - b).max(), np.abs(a + b).max()) < 1e-4)
@@ -1913,10 +1931,17 @@ def _unify(shape, edges=True):
             yield TopoDS.Face(fe.Current())
             fe.Next()
 
-    def merged(skip):
+    def merged(skip, torn):
         work = BRepBuilderAPI_Copy(shape).Shape() if valid else shape
         u = ShapeUpgrade_UnifySameDomain(work, edges and not planes_only, True, False)
         u.SetLinearTolerance(1e-5)
+        if torn:
+            ee = TopExp_Explorer(work, TopAbs_EDGE)
+            while ee.More():
+                a, b = box(ee.Current())
+                if any((a <= hi + EDGE_TOL).all() and (b >= lo - EDGE_TOL).all() for lo, hi in torn):
+                    u.KeepShape(ee.Current())
+                ee.Next()
         for f in faces_of(work) if planes_only or skip else ():
             pl = plane(f)
             if (planes_only and pl is None) or (pl is not None and any(within(f, pl, q) for q in skip)):
@@ -1931,11 +1956,19 @@ def _unify(shape, edges=True):
     # a flat whose outline touches itself may not merge into a valid face
     # either way: that one then stays in facets, and the rest still merge
     for planes_only, skipping in ((False, False), (True, False), (False, True), (True, True)):
-        skip = []
+        skip, torn = [], []
         while True:
-            out = merged(skip)
+            out = merged(skip, torn)
             if not valid or BRepCheck_Analyzer(out).IsValid():
                 return out
+            if skipping and len(torn) < 200:
+                # A merge can tear the shell with every face in it sound (a bore's facet strip merged on the bore's side and not
+                # on the body's, a needle beside it dropped): the edges there stay as built, and the rest merges. One such
+                # place left every facet of a motor mount's mounting faces unmerged, 736 faces on one plane.
+                apart = [box(e) for e in _free_edges(out)]
+                if apart:
+                    torn += apart
+                    continue
             bad = [(plane(f), *box(f)) for f in faces_of(out) if not BRepCheck_Analyzer(f).IsValid()] if skipping else []
             bad = [q for q in bad if q[0] is not None]
             if not bad or len(skip) > 20:
