@@ -52,11 +52,11 @@ are the board's and which are estimates.
 | board mass | FR-4 (1850 kg/m³) for the dielectric, copper (8960 kg/m³) at `copperFill` of each layer (default 0.5) |
 | board conductivity | copper (390 W/(m K)) and FR-4 (0.8) in parallel by thickness: the in-plane value a cooling block spreads heat with |
 | part body | its 3D model when the file is found (STEP with the `step` extra, or VRML), placed exactly as KiCad's 3D viewer places it, its solids as modelled (each open sheet its own hull), less what is through the board; else its fab outline (else courtyard, else pads) stood up to its height |
-| part height | the brief's `heights`, else a `Height` field on the footprint, else the 3D model, else the package's standard maximum seated height read off its library name (JEDEC SOIC, SSOP, TSSOP, MSOP, QFN, QFP, PLCC, DIP, SOT, TO outlines; MLCC and chip-resistor thicknesses by size; axial bodies by diameter; 2.54 mm headers; USB-C, micro-B, USB-A, JST SH/PH/XH; ESP32 modules; `kicad._HEIGHTS` lists each with its source), else `defaultHeight` (3 mm), listed as assumed |
+| part height | the brief's `heights`, else a `Height` field on the footprint, else the 3D model, else the package's standard maximum seated height read off its library name (JEDEC SOIC, SSOP, TSSOP, MSOP, QFN, QFP, PLCC, DIP, SOT, TO outlines; MLCC and chip-resistor thicknesses by size; axial bodies by diameter; 2.54 mm headers; USB-C, micro-B, USB-A, JST SH/PH/XH; ESP32 modules; a size in millimetres or an EIA tantalum code the name ends in; `kicad._HEIGHTS` lists each with its source), else `defaultHeight` (3 mm), listed as assumed |
 | leads | through-hole pins stand `leadProtrusion` (1.5 mm; IPC-A-610 allows up to 2.5) out of the far face |
 | part mass | a `Mass` field (g), else body volume at its family's effective density (moulded ICs 2.0 g/cm³, MLCCs 5.5, resistors 3.5, electrolytics 1.25, connectors 1.2): estimates, labelled so |
 | mounting holes | MountingHole footprints (and a lone large drill on an H reference): centre, drill, copper pad, screw size (from the name, else the largest ISO size through the drill) |
-| connectors | Connector and TerminalBlock footprints and J/P references; which way each faces (below) |
+| connectors | Connector and TerminalBlock footprints and J/P references; which way each faces (below); an outside socket (USB-C, micro-B, mini-B, A, B, HDMI, 3.5 mm audio, barrel, microSD) is typed by its name or value |
 | heat | a `Power` field (W or mW; also `Pd`, `Dissipation`, `Watts`) and `MaxTemp`, or the brief's `power` and `maxTemp` maps. A board file carries no power numbers, so none are assumed: a board with none says so |
 
 Model files are looked for where KiCad looks (`${KICAD*_3DMODEL_DIR}`,
@@ -109,6 +109,20 @@ is what the stack model has), `above` and `below` (the tallest part or
 lead on each face) and `ports` (each connector's mouth and facing, in the
 board's frame), with `standoffs.count` from the mounting holes when the
 brief does not say. Anything the entry says itself wins.
+
+## A parts list beside the board
+
+Most open designs publish the board file and a parts list. `loadpath.devboards.on_board(lines, "x.kicad_pcb")` says which lines are
+soldered to that board, by reference and nothing else, so they are not placed a second time, and returns the rest. Where the board file
+has no height, mass or socket for a part, the line's is taken and named with its source; what the board says itself is not overruled.
+References on one side only are reported, and so is a line that cannot be the footprint its reference names (0402 against 0805, HDMI
+against USB-C, a fan on U2): nothing is taken from it.
+
+A development board has no board file to give, only a name. `loadpath.devboards.find(line)` knows 26 (`loadpath/data/devboards.json`:
+Adafruit QT Py, Feather, ItsyBitsy and KB2040, Arduino Nano ESP32 and R4, XIAO ESP32S3 and nRF52840, Raspberry Pi Pico 2 W and Zero 2 W,
+ESP32-S3-DevKitC-1), each measured on its maker's own CAD or drawing, which the record names. A name that is nearly one ("XIAO ESP32S3
+Sense") or covers several ("Pico") comes back as a question. `python tools/devboards_from_cad.py --steps DIR --check` measures the
+records against the makers' files again.
 
 ## A worked board
 

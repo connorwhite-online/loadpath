@@ -3683,8 +3683,10 @@ _KICAD = {"anyOf": [{"type": "string", "description": "the .kicad_pcb file"}, {"
         "recess": {"type": "number", "description": "mm short of the exterior (default 0.3); negative: "
                                                              "it stands that far out"},
         "out": {**_SIGNED_AXIS, "description": "which way it faces on the board, when the board cannot say"},
-        "type": {"enum": ["usb-c", "usb-a", "usb-micro-b"], "description": "the plug, when the footprint name "
-                                                                         "does not say"},
+        "type": {"enum": ["usb-c", "usb-a", "usb-micro-b", "usb-mini-b", "usb-b", "hdmi-a", "hdmi-c", "hdmi-d", "audio-3.5",
+                          "barrel", "microsd"],
+                 "description": "the socket, when the footprint name does not say (plug loads are known for the first three; "
+                                "the others need insert and withdraw)"},
         "plugLoads": {"type": "boolean", "description": "write its plug loads (loads.connector) when aligned "
                                                         "to an opening and typed (default true)"},
         "insert": _POS, "withdraw": _POS, "side": {"type": "object"}, "lever": _POS, "abuse": {"type": "boolean"},

@@ -236,9 +236,17 @@
                           "enum": [
                             "usb-c",
                             "usb-a",
-                            "usb-micro-b"
+                            "usb-micro-b",
+                            "usb-mini-b",
+                            "usb-b",
+                            "hdmi-a",
+                            "hdmi-c",
+                            "hdmi-d",
+                            "audio-3.5",
+                            "barrel",
+                            "microsd"
                           ],
-                          "description": "the plug, when the footprint name does not say"
+                          "description": "the socket, when the footprint name does not say (plug loads are known for the first three; the others need insert and withdraw)"
                         },
                         "plugLoads": {
                           "type": "boolean",
