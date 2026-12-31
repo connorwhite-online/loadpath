@@ -265,6 +265,34 @@ def test_closest_keeps_the_span_and_the_width_of_thin_facets():
             np.testing.assert_array_equal(foot, q)
 
 
+def test_closest_grid_classifies_rounded_radii_at_both_sampling_thresholds():
+    from loadpath import brep, closestjit
+
+    # sqrt(3) rounds down, so comparing squared distances with s*s
+    # would move both equality cases into the next sampling group.
+    face = np.array([[1., 1., 1.], [-1., -1., 0.], [0., 0., -1.]])
+    larger = face * np.nextafter(1., np.inf)
+    tri = np.array([face, larger, 2*face, 2*larger, face + 2.**35])
+    centers = tri.mean(axis=1)
+    radii = np.linalg.norm(tri - centers[:, None], axis=2).max(axis=1)
+    got, dist = closestjit.centroid_radii(tri)
+    np.testing.assert_array_equal(got, centers)
+    np.testing.assert_array_equal(dist, radii)
+    points, owner = brep._reps(tri, np.sqrt(3.))
+    np.testing.assert_array_equal(owner[:10], [0, 4, 1, 1, 1, 1, 2, 2, 2, 2])
+    assert len(owner) > 14 and np.all(owner[10:] == 3)
+    np.testing.assert_array_equal(points[:2], centers[[0, 4]])
+
+
+def test_closest_grid_preserves_numpy_errors_in_corner_distances():
+    from loadpath.brep import _reps
+
+    with np.errstate(over="raise", under="raise"), pytest.raises(FloatingPointError):
+        _reps(np.eye(3)[None] * 1e-200, 1.)
+    with np.errstate(over="raise", under="ignore"), pytest.raises(FloatingPointError):
+        _reps(np.eye(3)[None] * 1e200, 1.)
+
+
 def test_closest_grid_emits_mixed_samples_in_order():
     from loadpath.brep import _reps
 

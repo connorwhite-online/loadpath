@@ -118,11 +118,10 @@ def _reps(tri, s):
     and every side sampled at s), and the triangle each belongs to. A
     sliver L long gets about 2 L / s of them where splitting it into
     triangles no longer than s gives (L / s)^2."""
-    from .closestjit import _fill_halves, _fill_lattice
+    from .closestjit import _fill_halves, _fill_lattice, centroid_radii
 
     # Classify once and keep the original order within each group.
-    cen = tri.mean(axis=1)
-    radius = np.linalg.norm(tri - cen[:, None], axis=2).max(axis=1)
+    cen, radius = centroid_radii(tri)
     small = radius <= s
     if small.all():
         return cen, np.arange(len(tri))

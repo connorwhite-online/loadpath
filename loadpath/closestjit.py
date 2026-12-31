@@ -8,6 +8,8 @@ Grid traversal is checked against all triangles on flats and slivers,
 including a closest-point tie resolved by cell order. Batched filings
 are checked against the whole grid on mixed facets and the Carrera
 assembly, including sample coordinates, owners and cell order.
+Centroids and radii are checked against NumPy at both sampling
+thresholds and on every triangle in the Carrera assembly.
 Shuffled duplicate filings and centroids rounded below the grid origin
 are checked against the expected cell offsets and ordered face lists.
 Compact offsets and face IDs are checked against 64-bit grids on
@@ -37,6 +39,38 @@ except ImportError:  # pragma: no cover - numba is a dependency, kept optional
 
 def available() -> bool:
     return _nb is not None
+
+
+def _centroid_radii(tri):
+    """One pass over the corners, with the same reduction order as NumPy."""
+    centers = np.empty((len(tri), 3))
+    radii = np.empty(len(tri))
+    for i in range(len(tri)):
+        for d in range(3):
+            centers[i, d] = (0. + tri[i, 0, d] + tri[i, 1, d] + tri[i, 2, d]) / 3.
+        farthest = 0.
+        for j in range(3):
+            delta = _diff(tri[i, j], centers[i])
+            farthest = np.maximum(farthest, _dot(delta, delta))
+        if not np.isfinite(farthest):
+            return None
+        # Sqrt is monotone. Squaring the spacing instead can move a
+        # triangle across a sampling threshold by one rounding error.
+        radii[i] = np.sqrt(farthest)
+    return centers, radii
+
+
+def centroid_radii(tri):
+    """Centroid and maximum corner distance for each reference triangle."""
+    if (hasattr(_centroid_radii, "py_func") and type(tri) is np.ndarray
+            and tri.dtype == np.float64 and tri.shape[1:] == (3, 3) and len(tri)
+            and tri.flags.c_contiguous and tri.flags.aligned and np.geterr()["under"] == "ignore"):
+        result = _centroid_radii(tri)
+        if result is not None:
+            return result
+    # Replay exceptional arithmetic under the caller's NumPy error policy.
+    centers = tri.mean(axis=1)
+    return centers, np.linalg.norm(tri - centers[:, None], axis=2).max(axis=1)
 
 
 def _fill_halves(tri, faces, points, owner):
@@ -208,6 +242,7 @@ if _nb is not None:
     for _fn in (_diff, _dot, _cross, _base_weights, _thin_weights, _thin_point):
         _nb.extending.register_jitable(_fn)
 
+    _centroid_radii = _nb.njit(cache=True, nogil=True, boundscheck=True)(_centroid_radii)
     _fill_halves = _nb.njit(cache=True, nogil=True, boundscheck=True)(_fill_halves)
     _fill_lattice = _nb.njit(cache=True, nogil=True, boundscheck=True)(_fill_lattice)
     _cell_keys = _nb.njit(cache=True, nogil=True, boundscheck=True)(_cell_keys)

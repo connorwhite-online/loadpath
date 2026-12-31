@@ -7185,6 +7185,60 @@ reopened STEP zebra images matched. The shifted 768 × 768 grid
 and 200,000 independent random rays per window (seed 219)
 showed no change in position or normal.
 
+### Computing the sampling radius
+
+For each reference triangle, average the three corners and compute
+the largest squared distance to that centroid in the same pass.
+Taking the square root once gives the same radius as taking all
+three roots and picking the largest. Keep the comparison in mm.
+For example, the rounded square root of 3, squared again, is below
+3. Comparing squared distances could give a triangle four samples
+when the original test gave it one.
+
+The compiled path uses contiguous, aligned float64 triangles. Keep
+the NumPy calculation for other inputs, underflow checks and nonfinite
+results. On the Carrera, 299,152 triangles needed a single centroid,
+164,667 needed four and 188,841 needed a lattice. All 652,660 centroids
+and radii matched NumPy byte for byte. All 5,636,299 sites, their owners
+and the ordered cell entries matched `99d69a02`.
+
+Repeat the indexing benchmark above on one logical CPU (AMD EPYC 9V74,
+one BLAS thread). For the first two rows, time only the centroid and
+radius calculations over the same batches of up to 4,096 triangles.
+For lookup and inspection use 4,096 noisy sites per mesh (seed 7207)
+or 16 reopened faces at grid 72. Alternate order after JIT warmup.
+The paired change is the median of the time ratios minus one.
+Resample adjacent opposite-order pairs 10,000 times for the intervals.
+
+| Work | Pairs | Median wall ms | Paired change | 95% interval |
+|---|---:|---:|---:|---:|
+| Full GLB, centroids and radii | 24 | 163.09 → 8.91 | -95.0% | -95.3% to -94.4% |
+| Four windows, centroids and radii | 24 | 42.32 → 2.44 | -93.6% | -95.1% to -92.0% |
+| Full GLB, first lookup | 12 | 871.77 → 601.53 | -26.0% | -30.8% to -23.7% |
+| Four windows, first lookup | 20 | 85.67 → 52.32 | -42.2% | -47.6% to -32.7% |
+| Four windows, first inspection | 16 | 429.07 → 372.87 | -6.3% | -15.7% to -2.9% |
+| Full GLB, cached lookup | 32 | 102.51 → 101.16 | +0.9% | -0.8% to +14.4% |
+| Four windows, cached lookup | 32 | 29.92 → 31.15 | +9.5% | -2.1% to +12.8% |
+| Four windows, cached inspection | 24 | 327.21 → 327.52 | +1.4% | -4.0% to +7.3% |
+
+Peak traced allocation for the first 4,096 centroids and radii was
+864.8 → 129.0 KiB including the outputs. The full first lookup peaked
+at 81.59 → 81.59 MiB. In a separate comparison against `3e4750cf`
+with empty Numba caches the first lookup
+including compilation took 13.42 → 16.57 s across just two pairs,
+excluding imports and mesh construction. Cached queries and ordinary
+joined exports do not run the new loop.
+
+All 87,024 assembly queries preserved closest points and face IDs.
+The 384 ordinary and 256 mirrored inspection records matched. The
+five reopened STEP windows preserved positions and normals on the
+shifted 768 × 768 grid and 200,000 random rays per window (seed 220).
+The four passing windows kept their A+ joins and identical zebra
+images. The surface suite also graded all five networks A+ with
+the finer curvature combs and eight expected open edges (two per
+side of a 2 × 2 network). The wiper control still failed the mesh
+deviation check with a lattice p99 of 14.85 mm.
+
 ### Skipping distant reference triangles
 
 The compiled grid stores six float32 bounds per triangle (14.94 MiB
