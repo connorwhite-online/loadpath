@@ -57,9 +57,9 @@ Each picture is a result from this repo; detail is in [CAPABILITIES.md](docs/CAP
 
 **Strength at the lowest weight** *(simulated)*. A robot-arm upper link grown from its loads. Bearing seats and bolt holes are cut exactly.
 
-<p align="center"><img src="docs/images/readme/heat-exchanger.png" width="520"></p>
+<p align="center"><img src="docs/images/readme/heat-exchanger.png" width="300"></p>
 
-**Heat and flow** *(simulated)*. A two-fluid gyroid heat exchanger, shown whole and cut open. The fluids never touch.
+**Heat and flow** *(simulated)*. A two-fluid gyroid heat exchanger with its air and coolant kept apart inside (the cut-open view is held back until its manifold joints are clean).
 
 <p align="center"><img src="docs/images/impact/isolator-feet.png" width="640"></p>
 
