@@ -184,7 +184,9 @@ open needs sloped backs or screws.
 **4. It writes the loads.** `drop: {g, faces}` adds a case per face the
 product can land on: every part's mass at `g` toward that face, carried
 through the ribs that stop it that way (with the moment of its offset centre of mass), and the
-floor's equal and opposite reaction on that face of the exterior. `g` is
+floor's equal and opposite reaction on that face of the exterior. The floor
+is hard and flat (`distribution: "flat"`): the ribs of step 6 solve for
+where it pushes, which is where the shell is stiff behind the face. `g` is
 the design deceleration you choose (a few hundred for a hard-floor drop of
 a small rigid product; `loadpath feel` designs drop cushioning when the
 interior should soften the fall). `squeeze` presses two patches of the
@@ -244,8 +246,16 @@ on; `installedOn` says the same thing explicitly.
 `out/cad/` has every placed part as an STL in product coordinates and
 `out/enclosure.json` says how each value was found.
 
-**6. With `--run` it designs and checks it.** `run` designs for strength
-and stiffness (`switch` or `feel` when those blocks are there), then
+**6. With `--run` it designs and checks it.** A shell under plain forces
+becomes one even wall with a web under each mount and ribs only where the
+loads ask for them (`skinribs.py`): first the plain design an engineer
+starts from (one wall, one grid of ribs of one height), then ribs whose
+height follows the load, and the lighter one that holds is kept. The wall
+is never thinner than the process makes, rib width, draft and root fillets
+follow the process too, and every solid is read on tetrahedra before it
+counts. Where that cannot hold the loads, or the study has a `switch`,
+`feel` or thermal block or says `structure: "search"`, `run` designs the
+interior freely instead, and the output says why. Then
 `out/checks.json` reads the delivered part the way the designer and the
 engineer would:
 

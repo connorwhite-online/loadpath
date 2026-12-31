@@ -1554,6 +1554,31 @@ def _on_wall(spec, half):
     return {"region": "skin", "shape": spec} if half.get("skin") is not None else {"shape": spec}
 
 
+def _acts_at(ld: dict, study: dict, ext, base_dir) -> np.ndarray | None:
+    """The point a load's force goes through: `at` where it is given, else the middle of what it acts on (the
+    skin within its shape, a drawn region, or its shape)."""
+    from .shapes import shape_from_spec
+    if ld.get("at") is not None:
+        return np.asarray(ld["at"], float)
+    spec, skin = ld.get("shape"), ld.get("region") == "skin"
+    if spec is None:
+        spec = next((p.get("shape") for p in list(study.get("preserve") or []) + list(study.get("keepOut") or [])
+                     if p.get("id") == ld.get("region")), None)
+    if spec is None:
+        return None
+    try:
+        P = _samples(shape_from_spec(spec, base_dir), 0.5, 20000)
+    except Exception:  # noqa: BLE001
+        return None
+    if skin or ld.get("region") is None:
+        sk = study.get("skin")
+        t = float(sk["thickness"] if isinstance(sk, dict) else sk or 1.0)
+        e = ext.sdf(P)
+        on = (e <= 0) & (e >= -t)
+        P = P[on] if on.any() else P
+    return P.mean(axis=0) if len(P) else None
+
+
 def _region_side(spec, cut, base_dir):
     from .shapes import shape_from_spec
     try:
@@ -2398,12 +2423,22 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
                 # face put at the whole rim's middle twisted the tool grip's
                 # base about its one support (compliance 3e7 vs 500)
                 rim_here = rim_here if rim_here is not None else _rim(ext, C, side)
+                couple = np.zeros(3)
                 for ld, m in zip(all_loads, mine):
                     F = _load_force(ld)
                     if m or np.linalg.norm(F) <= 1e-9:
                         continue
-                    loads.append({**_on_wall(_rim_patch(rim_here, ld, study, C, ext, base_dir), h),
-                                  "force": _r(F, 6)})
+                    patch = _rim_patch(rim_here, ld, study, C, ext, base_dir)
+                    loads.append({**_on_wall(patch, h), "force": _r(F, 6)})
+                    at, on = _acts_at(ld, study, ext, base_dir), _acts_at(_on_wall(patch, h), study, ext, base_dir)
+                    if at is not None and on is not None:
+                        couple += np.cross(at - on, F)
+                    couple += np.asarray(ld.get("moment") or [0.0] * 3, float)
+                if np.linalg.norm(couple) > 1e-6:
+                    # the rest of the moment about the seam: the wall's joint carries it all round. Without it the
+                    # half hung on the small patch that holds its study still: a watch's back read 0.89 of 1.5
+                    # there, 316 N mm with the plug levered sideways, and 2 or more everywhere else
+                    loads.append({**_on_wall(rim_here, h), "moment": _r(couple, 4)})
                 lcs.append({**copy.deepcopy(lc), "loads": loads})
         if not sup:
             if side == "base":

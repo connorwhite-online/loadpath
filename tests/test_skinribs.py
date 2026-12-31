@@ -220,3 +220,12 @@ def test_a_hard_floor_pushes_where_the_shell_is_stiff():
         vals.append(r["pnorm"][0][0])
     slope = b["jac"][0, 1 + k] / b["pnorm"][0][1]
     assert (vals[0] - vals[1]) / 2e-3 == pytest.approx(slope, rel=0.03)
+
+
+def test_a_push_on_a_slice_thinner_than_the_grid_is_not_lost():
+    raw = _tray()
+    raw["loadCases"][0]["loads"].append({"region": "skin", "force": [3.0, 0, 20.0],
+                                         "shape": {"type": "box", "min": [-31, -19, 9.01], "max": [31, 19, 9.02]}})
+    it = Interior(study_from_dict(raw), 1.2, 1.2, cell=2.4)
+    it.prepare(it.crossed(it.layout(pitch=18.0)))
+    assert np.allclose(it.F[:, 0].reshape(-1, 3).sum(0), [3.0, 0, 20.0 - 60.0])

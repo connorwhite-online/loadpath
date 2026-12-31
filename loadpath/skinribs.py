@@ -42,6 +42,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 import scipy.sparse as sp
+from scipy.ndimage import distance_transform_edt
 
 from .wallfem import SUB, WallModel
 
@@ -176,6 +177,7 @@ class Interior:
         self.material = mat
         self.limit = mat.strength / (study.goal.safety_factor * STRESS_ALLOWANCE)
         self.h = float(cell or max(1.5 * wall, 1.8))
+        self._sdfs = {}
         self.sub, self.w = sub, self.h / sub
         raw = study.raw.get("skin") if isinstance(study.raw, dict) else None
         raw = raw if isinstance(raw, dict) else {"thickness": raw}
@@ -251,6 +253,12 @@ class Interior:
                 taken = np.minimum(taken, d)
             if k.cuts and k.bore:
                 bore = np.minimum(bore, d)
+        # between two rooms closer than a rib is wide there is no rib, only a sliver no process makes: what a rib's
+        # width does not fit into is left empty (an opening by half of it, given a sub-cell's play)
+        fits = keep >= self.clearance + 0.5 * self.width
+        if fits.any() and not fits.all():
+            tight = distance_transform_edt(~fits, sampling=self.w) - 0.5 * self.width - self.w
+            keep = np.where(keep > 0, np.minimum(keep, np.maximum(self.clearance - tight, 0.0)), keep)
         self.keep, self.taken, self.bore = keep, taken, bore
         self.drawn = min(float(raw.get("thickness") or wall), self.wall0)
         self.spare = np.minimum(np.minimum(bore, np.maximum(keep, self.drawn - self.depth)), self.region)
@@ -377,7 +385,8 @@ class Interior:
         skin = (self.depth > 0) & (self.depth < self.wall0) & (self.cut > 0) & (self.spare > 0)
         solid = self.at(skin | ((self.mount < 0) & (self.taken > 0)))
         P = m.points().reshape(-1, 3)
-        memo, pad = {}, self.band + self.h
+        memo, pad, on_skin = {}, self.band + self.h, self.at(skin)
+        where = self.at(np.arange(self.depth.size).reshape(self.depth.shape)).ravel()
 
         def weight(shape):
             k = id(shape)
@@ -386,8 +395,15 @@ class Interior:
                 near = np.nonzero(solid.ravel() & np.all((P > np.asarray(blo) - pad) &
                                                          (P < np.asarray(bhi) + pad), 1))[0]
                 d = np.full(len(P), 1e3)
-                if len(near):
+                if len(near) and shape.kind == "box":
                     d[near] = shape.sdf(P[near])
+                elif len(near):
+                    # a layout asks for the same shapes at the same points as the last one did
+                    seen = self._sdfs.setdefault(k, (shape, np.full(self.depth.size, np.nan, np.float32)))[1]
+                    new = near[np.isnan(seen[where[near]])]
+                    if len(new):
+                        seen[where[new]] = shape.sdf(P[new])
+                    d[near] = seen[where[near]]
                 d = d.reshape(solid.shape)
                 w = (d <= 0) & solid
                 if not w.any():
@@ -404,9 +420,15 @@ class Interior:
                 sh = st.region_shape(ld.region)[0] if ld.region is not None else None
                 if ld.region == "skin":
                     # the skin's own weight on a slice of it: a body force, not a contact
-                    w = self.at(skin).astype(float)
+                    w = on_skin
                     if ld.shape is not None:
-                        w = w * (weight(ld.shape)[0] <= 0)
+                        d = weight(ld.shape)[0]
+                        w = on_skin & (d <= 0)
+                        if not w.any():
+                            # a slice thinner than a sub-cell (the 0.4 mm of a seam's rim) acts on the nearest of it;
+                            # left out, a watch's back lost 20 N of the plug's push
+                            w = on_skin & (d <= d[on_skin].min() + self.w)
+                    w = w.astype(float)
                     f += m.load(w, ld.force, ld.moment)
                     continue
                 if sh is None or ld.shape is not None:
@@ -1239,7 +1261,8 @@ def design(study_path: str, out_dir: str, plain_dir: str, rounds: int = 5, on_pr
     def say(e):
         if on_progress is None:
             return
-        done = (f"round {e['round'] + 1}: {e['mass']:.2f} g, safety factor {e['safetyFactor']:.2f} on tetrahedra"
+        worst = e["at"][int(np.argmax(e["use"]))] if e.get("use") else ""
+        done = (f"round {e['round'] + 1}: {e['mass']:.2f} g, safety factor {e['safetyFactor']:.2f} on tetrahedra at {worst}"
                 if "safetyFactor" in e else "sizing ribs: " + ", ".join(
                     f"{k} {v:.3g}" for k, v in e.items() if isinstance(v, (int, float)) and k != "round"))
         on_progress(dict(e, stage="design", message=done), None)
