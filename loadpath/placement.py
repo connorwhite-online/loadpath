@@ -1167,7 +1167,7 @@ def _settle(s, gb, free, costs, heat, byid, meshes, exterior, skin, op_shapes, f
 
             def _clear(t, move, room=room, full=full, need=g.margin):
                 """As much of the move as keeps every point its clearance."""
-                need = min(need, float(room(full + t).min())) - 0.02
+                need = min(need - 0.02, float(room(full + t).min()) - 1e-3)
                 while np.linalg.norm(move) > 0.02 and float(room(full + t + move).min()) < need:
                     move = 0.8 * move
                 return move
