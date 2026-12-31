@@ -69,7 +69,7 @@ New optional fields of the product file, so that a fit can be asked about. All a
 | `holding` | friction and glue; a hold that only exists while the cover is on is not told apart from one that is there during assembly |
 | `openings` | tolerances past a root sum square of two; an opening the brief never mentions; the board's tilt in its seat |
 | `seams` | how much a lip overlaps the wall it should enter, and whether it still enters once printed |
-| `wiring` | connectors inside the product, their plugs, the bend of a stiff lead, a cable pinched as the halves close |
+| `wiring` | two leads in each other's way, where a lead's spare length goes, the hand behind the fingers, plugs that go on at a slant; a lead within two grid cells of its passage (0.4 to 0.8 mm) is undecided |
 | `interiorfits` | the play of the lip between halves, a screw's clearance hole, tilt |
 | all | mechanical fits (shaft in bearing, pin in bore, bolt against its thread), parts that move, fingers, creep, warping |
 
@@ -88,9 +88,9 @@ Some faults are kept back from whoever mends the checks, so that a check is not 
 
 ## What is true today
 
-`python -m loadpath.evals.fits` puts 28 faults into two good assemblies, one at a time: a board in a screwed box (PA12 by SLS) and a cell in a
-snapped one (PETG by FDM), every gap drawn. 2026-12-31, with the fastenings of [#241](https://github.com/connorwhite-online/loadpath/issues/241) in
-(before any piece of [#239](https://github.com/connorwhite-online/loadpath/issues/239): 13 of 25 caught, 12 undecided):
+`python -m loadpath.evals.fits` puts 34 faults into three good assemblies, one at a time: a board in a screwed box (PA12 by SLS) and a cell in a
+snapped one (PETG by FDM), and a board wired to a cell, every gap drawn. 2026-12-31, with the fastenings of [#241](https://github.com/connorwhite-online/loadpath/issues/241) and
+the plugs and leads of [#244](https://github.com/connorwhite-online/loadpath/issues/244) in (before any piece of [#239](https://github.com/connorwhite-online/loadpath/issues/239): 13 of 25 caught, 12 undecided):
 
 | question | faults | caught | marginal | undecided | missed |
 |---|---|---|---|---|---|
@@ -98,18 +98,21 @@ snapped one (PETG by FDM), every gap drawn. 2026-12-31, with the fastenings of [
 | `seats` | 5 | 5 | 0 | 0 | 0 |
 | `held` | 2 | 2 | 0 | 0 | 0 |
 | `linesUp` | 4 | 4 | 0 | 0 | 0 |
-| `room` | 2 | 1 | 0 | 1 | 0 |
+| `room` | 8 | 8 | 0 | 0 | 0 |
 | `closes` | 11 | 5 | 3 | 3 | 0 |
-| all | 28 | 19 | 3 | 6 | 0 |
+| all | 34 | 26 | 3 | 5 | 0 |
 
 None is missed only because the `fit` block now says `undecided` where a question was read as drawn or as declared. The score itself (`ok`) does
 not use the block yet and passes a lid whose lip stands 0.3 mm in the wall, and a snap with no bead; screws with no holes now fail it. Its first count was 11 of 17 caught, 6 passed.
 A ledge all round has to be about 0.5 mm smaller than the board to be seen; one 0.3 mm smaller is not. Mechanical fits and moving parts cannot be asked about yet.
 
-False alarms: none on the two good assemblies. On makers' products one answer each fails on the multisensor (of 13) and TinyWATCH (of 25) and none on
+False alarms: none on the good assemblies. On makers' products one answer each fails on the multisensor (of 13) and TinyWATCH (of 25) and none on
 Omi (of 33): a USB-C socket set 1.3 and 1.9 mm behind its wall in an opening smaller than the largest plug USB-IF allows. Both stand: a thin plug works, the
 largest does not. Undecided there: 6, 8 and 14 answers.
 
 Screws on makers' products, found from the holes alone: TinyWATCH's 2, Omi's 3, the multisensor speaker's 4 and Ubo's cover's 4. All are marginal,
 none fails: their holes are drawn close to the screw, and printing closes them. One screw answer fails and stands: the Pi 3 case's file puts the Pi 0.45 mm to
 the side of its four posts, to centre it in the socket holes, and an M2.5 has 0.13 mm to give in the Pi's holes. Both cannot be true of one built case.
+
+`room` asked of leads those makers fit (sizes assumed): the multisensor's air-sensor plug and its lead and TinyWATCH's cell lead pass; Omi's cell and
+motor leads and TinyWATCH's display flat are undecided, too close for the 0.2 mm grid. None fails. A U.FL, flat-cable or Qwiic socket has not been tried on a maker's product.

@@ -31,9 +31,9 @@ behind it. `interior.grade` runs these on the same columns as its own.
 - `openings: open`: each opening the brief drew is open through the
   housing, slot by slot. What fills it on purpose (a dome, a
   socket) is a component and does not count.
-- `wiring`: a ball as wide as the wires rolled through the space that is
-  left, on a grid. It says a route exists, not that the lead bends that way:
-  wires.py lays real cables, and an enclosure with `wires` runs it.
+- `wiring`: room for each plug inside, the fingers that put it on, and each
+  lead at its width and least bend (plugroom.py). wires.py lays real cables,
+  and an enclosure with `wires` runs it.
 - `service`: the bodies that stand in a cell's way out, and whether one of
   them is glued.
 - `press`: a push at the middle of each stretch of outer wall with nothing
@@ -64,6 +64,8 @@ import math
 
 import numpy as np
 
+from .plugroom import SOURCES as ROOM
+
 SOURCES = {
     "shell": {"what": "a rigid MJF PA12 wall is 2 mm; the wall of a hollowed SLS PA12 model is 2 to 3 mm. A whole product "
                       "is held to the first, a single part to the second. Read for nylon, taken for every plastic",
@@ -84,6 +86,7 @@ SOURCES = {
                       "Taking it for a fingertip on the case is a choice",
               "from": "IEC 62368-1 annex T, as listed in published test reports", "read": "2026-12-31"},
     "plate": {"what": "deflection of a clamped round plate under a push at its centre", "from": "Roark, flat circular plates"},
+    **ROOM,
 }
 RIGID, THICK = 2.0, 3.0     # mm: SOURCES "shell"
 RIBBED = 1 + 0.6 * 3 / (2 + 0.6)     # 1.69: ribs 0.6 of the wall thick, 3 walls tall, 2 walls apart (SOURCES "ribs")
@@ -511,49 +514,14 @@ def _wires(r):
 
 
 def wiring(r) -> dict:
-    """Is there a way through for each lead?"""
-    from scipy import ndimage
-    from .interior import Columns, _measure, _mesh_of, _row
-    title = "Room for the wires"
-    wires = _wires(r)
-    if not wires:
-        return _measure("wiring", title, [_row("wires", None, "info", "none said (`wires`), and no pouch cell")], ())
-    if r.p.get("exterior") is None:
-        return _measure("wiring", title, [_row("wires", None, "info", "no `exterior`, so inside and outside are one space")], ())
-    root = {i: g for g, ids in r.groups.items() for i in ids}
-    # five cells across the thinnest wire, or 250 along the product where that is coarser
-    step = max(1, int(min(w[3] for w in wires) / 5 / r.h), int(round(float(np.ptp([r.lo, r.hi], axis=0).max()) / 250 / r.h)))
-    p, z0 = r.h * step, r.lo[2] - 2 * r.h
-    nz = int(math.ceil((r.hi[2] - z0) / p)) + 2
-    free = _filled(Columns.of(_mesh_of(r.p["exterior"], r.base), 2, r.frame), step, z0, nz)
-    for x in r.solids():
-        free &= ~_filled(r.cols(x, 2), step, z0, nz)
-    room = ndimage.distance_transform_edt(np.pad(free, 1))[1:-1, 1:-1, 1:-1] * p
-    away = {g: ndimage.distance_transform_edt(~_filled(r.cols(g, 2), step, z0, nz)) * p for g in r.groups}
-    rows = []
-    for name, a, b, d, assumed in wires:
-        ga = root.get(a)
-        gb = [root[b]] if b in root else sorted(
-            (g for g in r.groups if g != ga and not r.comps[g].d.get("external")),
-            key=lambda g: -abs(sum(float(r.comps[i].mesh.volume) for i in r.groups[g])))[:1] if b is None else []
-        if ga is None or not gb:
-            rows.append(_row(name, None, "info" if b is None else "unmeasured", f"no parts called {a} and {b or 'another'}"))
-            continue
-        if gb == [ga]:
-            rows.append(_row(name, None, "info", f"both ends are on {ga}"))
-            continue
-
-        def through(w):
-            lab, _ = ndimage.label(room >= 0.5 * w)
-            touch = {g: set(np.unique(lab[(lab > 0) & (away[g] <= 0.5 * w + 2 * p)])) for g in [ga] + gb}
-            return any(touch[ga] & touch[g] for g in gb)
-        ok = through(d)
-        best = next((w for w in np.arange(6.0, 0.0, -0.5) if through(w)), 0.0) if not ok or d < 6 else d
-        rows.append(_row(name, float(best), "pass" if ok else "fail",
-                         f"{d:.1f} mm of wire {'gets' if ok else 'does not get'} from {ga} to {' or '.join(gb)}; the widest "
-                         f"that does is about {best:g}", limit={"min": round(d, 2)}, fix="open a channel past what is between them",
-                         **({"assumed": assumed} if assumed else {})))
-    return _measure("wiring", title, rows, ("geometry",))
+    """Room for each plug, the fingers on it, and each lead (plugroom.py)."""
+    from .interior import _measure, _row
+    from .plugroom import rows
+    title = "Room for plugs, cables and fingers"
+    got = rows(r, _wires(r))
+    if not got:
+        return _measure("wiring", title, [_row("wires", None, "info", "none said (`wires`, `mates`), and no pouch cell")], ())
+    return _measure("wiring", title, got, ("geometry", "finger", "bend", "jst-ph", "jst-sh", "u.fl", "ffc"))
 
 
 def service(r) -> dict:

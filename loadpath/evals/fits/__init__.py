@@ -19,7 +19,7 @@ from typing import Callable
 import numpy as np
 
 RESULTS = ("caught", "marginal", "undecided", "missed")
-MORE: tuple = ()                                    # modules beside this one with their own GOOD and FAULTS
+MORE = ("plugs",)                                    # modules beside this one with their own GOOD and FAULTS
 
 BOARD = np.array([10.0, 11.0, 6.0])                 # low corner of the 30 x 20 x 1.6 board
 SEAT = 0.5                                          # play across each pair of stops
@@ -54,7 +54,8 @@ def mesh(man):
 
 def _product(name, parts, comps, **more) -> dict:
     return {"name": name, "parts": [{**p, "shape": mesh(p["shape"])} for p in parts],
-            "components": [{**c, "shape": mesh(c["shape"])} for c in comps], **more}
+            "components": [{**c, "shape": mesh(c["shape"])} for c in comps],
+            **{k: mesh(v) if k == "exterior" else v for k, v in more.items()}}
 
 
 def tray(play=SEAT, grown=(0, 0, 0), port=(0, 0, 0), opening=True, shell=None, lid=None, lip=0.4, holes=(0, 0), hole=2.9, length=8.0,
@@ -129,7 +130,8 @@ def ledge(short, rise=0.2):
 
 x, y, z = BOARD
 NO_POST = [(-1, box((40, 30, 17.9), (x - 2, y - 2, 0)))]
-GOOD = {"tray": tray, "cap": cap}
+PLUG = {"toward": "+x", "size": [9, 9.5, 3.8], "cable": 4}          # goes through the opening with 0.6 mm all round
+GOOD = {"tray": tray, "tray with its plug": lambda: tray(mates=PLUG), "cap": cap}
 FAULTS = {
     "a plate over the board": Fault("in", "board", None, lambda: tray(lid=NO_POST, shell=[
         (1, box((57, 39, 1.5), (1.5, 1.5, 12)) - box((10, 10, 3), (20, 16, 11)))]), issue=240),
@@ -145,7 +147,7 @@ FAULTS = {
     "no opening cut": Fault("linesUp", "port", None, lambda: tray(opening=False), clash=True),
     "a rib 1 mm before the port": Fault("room", "port", 1.0, lambda: tray(
         shell=[(1, box((1.5, 13, 9), (-3, y + 3.5, z)) + box((3, 13, 1.5), (-3, y + 3.5, z - 1.5)))],
-        mates={"toward": "+x", "size": [9, 11, 6], "cable": 4}), issue=244),
+        mates=PLUG), issue=244),
     **{f"lip {d:g} into the wall": Fault("closes", "lid", d, lambda d=d: tray(lip=-d), clash=True, issue=242) for d in (0.05, 0.3)},
     "lip with 0.1 of room": Fault("closes", "lid", 0.1, lambda: tray(lip=0.1), issue=242),
     "a snap with no bead": Fault("closes", "cap", None, lambda: cap(bead=0), issue=242),

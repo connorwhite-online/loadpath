@@ -59,7 +59,11 @@ that is itself printed can give its `process` and `material`. A `snap` is still 
 
 Three more fields sharpen the reading. `wires`, `[{"from": "cell", "to":
 "board", "diameter": 2}]`, says what has to be wired (an enclosure's own
-`wires` are read). `wall` is the wall the product is drawn with, mm (an
+`wires` are read); `minBendRadius` and `length`, mm, sharpen it. A connector says what plugs into it with `mates`,
+`{"toward": "-x", "size": [6, 8, 5], "travel": 4, "cable": 2}`: `toward` is the way the plug goes on, `size` its extents
+along x, y and z where it stands out of the socket, `travel` how far it slides before it is off (left out: all of `size`), `cable` its width in mm or
+a cable of [WIRES.md](WIRES.md), `leaves` the way the cable goes if not straight back, `at` the middle of the socket's mouth if that is not
+the middle of its face. `family` (`jst-ph`, `jst-sh`, `qwiic`, `u.fl`, `ffc`), or that name in the id, gives the sizes. `wall` is the wall the product is drawn with, mm (an
 enclosure's `skin`). `press`, `[{"face": "+z", "force": 30}]`, is a push the
 case takes in use, N. A part's `build` (`"-z"`) says which way it is printed.
 
@@ -99,7 +103,7 @@ under the same `format`.
 | `slots` | powder-bed parts: air between two ribs of one part, narrower than the thinner of them and deeper than it is wide, with nothing in it; listed and not judged for other processes | none |
 | `teeth` | sharp edges that turn to and fro five times or more in a row by over 0.25 mm: steps of a grid | none |
 | `posts` | each peg, stub or short rib that stands free inside, pushed sideways at its tip as a cantilever | taller than 3 of its thickness, it must take 10 N; a warning where it may be a snap's own arm |
-| `wiring` | the widest wire that gets from one part to the other through the space left | the wire's own width; a pouch cell with no `wires` needs a pair of AWG 28 leads |
+| `wiring` | each plug inside: its place, its travel on and off when it is reachable, the fingers on it, its cable's bend; each lead: a route at its width and least bend with the product closed, away from what the last part sweeps ([plugroom.py](../loadpath/plugroom.py)) | nothing in the way at the worst sizes; a large finger (23 mm) each side, less warns; a pouch cell with no `wires` needs a pair of AWG 28 leads |
 | `service` | what has to come off before the battery does | nothing glued; glue on the cell itself warns |
 | `space` | how much of the cavity is filled, how far off centre the contents are, plastic | none: `info` |
 
@@ -235,8 +239,8 @@ fails: a plug with the largest allowed overmould stops at the wall.
 
 An opening cut wider than drawn (`exterior untouched` in the enclosure's own
 checks reads that), how far a seat's shelf gives under the part on it (the
-strength check loads it), whether air really passes a vent, strain in a snap's own hook, turning and sliding at once, the bend a lead
-needs (`wires.py` lays an enclosure's own), draft on milled parts, and any
+strength check loads it), whether air really passes a vent, strain in a snap's own hook, turning and sliding at once, two leads in
+each other's way (`wires.py` lays an enclosure's own), draft on milled parts, and any
 material limit for metal.
 The skin is never cut: the exterior is the designer's, and a part through
 it fails the check instead.

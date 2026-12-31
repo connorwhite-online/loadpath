@@ -1442,7 +1442,7 @@ def grade(product: dict, base_dir: str | None = None, pictures: str | None = Non
     travel = {g: r.travel(g) for g in r.groups}
     from .waysin import assembly
     ms = [_holding(r, travel), _clearance(r, travel), _openings(r, travel), assembly(r, travel)]
-    say({"stage": "interior", "message": "walls"}, None)
+    r.order = ms[3]["order"]                        # plugroom.py: what is there when a plug goes on
     from . import interiorstandard as std
     from .fitreport import block, tag
     ms += [std.pieces(r), std.seams(r), std.wiring(r)]
