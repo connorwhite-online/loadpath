@@ -58,6 +58,7 @@ certified strength.
 | Material cards | Measured data (datasheets) | Every value cites its datasheet (`loadpath materials`). Datasheet values describe the manufacturer's test bars, not your printer. |
 | Fatigue of printed plastics | Matched published experiment: safe for PLA, ABS, ASA and PC-ABS; **unsafe for PC and PA12** | Stress promised over stress measured at the same life, nothing fitted, five papers ([below](#fatigue-creep-and-warp-against-published-tests)): PLA 0.20-0.30, ABS 0.25-0.47, ASA 0.29-0.58, PC-ABS 0.51-0.70; printed PC up to 1.78, printed nylon 12 up to 1.44, sintered PA12 1.23-1.87. Load across the layers is untested. |
 | Creep of printed plastics | Matched published experiment: **reads low** for sintered PA12 and in the first hours | Total strain of sintered PA12 after 1000 h reads 0.57-0.81 of 16 measurements; tough PLA's creep after 1 h 0.18-0.22; PETG 1.8-2.8x at half its strength (safe) but 0.6x at 70% along the load. |
+| Snap fits and living hinges by strain | Simulation only, cross-checked solver | Cantilever, annular, torsion and web formulas match the handbook's worked examples or textbook shell and bar theory, and loadpath's large-deflection solver within 5% (a barbed hook on its block within 10%) (`tests/test_snapfit.py`). No printed snap has been measured. |
 
 ## Topology optimization
 

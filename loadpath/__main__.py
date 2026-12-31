@@ -1364,7 +1364,8 @@ def main(argv=None):
                                        "it fails, across the layers and at the process's tolerances "
                                        "(docs/JOINTS.md)")
     jnt.add_argument("entry", help="a joints entry as JSON or a JSON file: {type: thread | hinge | snap, ...} "
-                                   "(loadpath schema study, $.joints)")
+                                   "(loadpath schema study, $.joints), or a snap or web sized by strain: {type: "
+                                   "cantilever | annular | torsion | living-hinge, ...} (docs/JOINTS.md)")
     jnt.add_argument("--material", default="petg")
     jnt.add_argument("--process", default="fdm")
     jnt.add_argument("--step", help="write the joint's solids here as STEP and STL (needs build123d)")
@@ -3209,6 +3210,9 @@ def _joint(args):
         print(json.dumps({"ok": False, "error": str(exc) or type(exc).__name__}))
         return 2
     des.pop("strengths", None)
+    if args.step and des["type"] not in ("thread", "hinge", "snap"):
+        print(json.dumps({"ok": False, "error": f"--step draws threads, hinges and snaps; a {des['type']} is sized only"}))
+        return 2
     if args.step:
         from build123d import export_step, export_stl
 

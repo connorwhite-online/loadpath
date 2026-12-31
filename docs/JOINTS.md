@@ -92,6 +92,49 @@ allowable strain for the material and process (smaller when the beam
 bends across the layers). Checks: strain, beam tension, barb shear, the
 hold on the return face, and the push a thumb can give (50 N).
 
+## Snaps and living hinges sized by strain
+
+`loadpath.snapfit` sizes the joints whose load is a deflection. Four kinds, from
+Python or `loadpath joint`:
+
+```bash
+loadpath joint '{"type": "cantilever", "undercut": 0.8, "hold": 15, "ret": 45, "lengthDir": [1, 0, 0]}'
+loadpath joint '{"type": "annular", "d": 30, "undercut": 0.5, "hold": 20, "ret": 45}'
+loadpath joint '{"type": "torsion", "arm": 12, "undercut": 0.8, "hold": 5, "ret": 60}'
+loadpath joint '{"type": "living-hinge", "angle": 90, "width": 20, "cycles": 1000}' --material tpu95a
+```
+
+Each searches for the least material whose strain stays within the card's
+allowance (lower across layers, lower again for many `cycles`), and returns the
+push, the pull and every check. The annular one above fails, and says why: it
+takes 447 N to press evenly over its bead, against a thumb's 50. What it found that the handbook formulas miss:
+
+- **A short hook lets go sooner than the handbook says.** The pull acts at the
+  barb, off the beam's axis, so it bends the hook further open, and the return
+  face flattens as the tip turns. On the hook of a real enclosure (5.4 mm long,
+  0.85 thick) the handbook gives 9.5 N and the large-deflection solver 3.7 N;
+  `ride` gives 3.8 N.
+- **A ring snap at a tube's mouth is stiffer than the handbook's factor** by
+  40 to 50% (shell theory and the solver agree within 5%), and away from the
+  mouth its wall bends by more than the hoop strain the handbook checks.
+- **An elastic living hinge is long.** At 90 degrees a 1 mm web of TPU needs 26 mm. The
+  short webs of moulded polypropylene yield on their first fold, which this
+  does not model.
+
+`solve_hook` puts a hook cut out of any part's mesh through the solver:
+strain, push and pull with the root it really has.
+`examples/snapfit/neardap.py` uses it on that enclosure's lid and rebuilds the
+hooks in PETG, printed standing as before (allowed 1.84% across layers), all
+numbers from the solver:
+
+| Hook | Strain | Push | Pull |
+|---|---|---|---|
+| As drawn, 0.85 x 5.1 x 5.4 mm, lead 49 degrees | 2.64% | 18.2 N | 3.7 N |
+| Rebuilt, 1.0 x 5.75 x 6.15 mm, lead 30 degrees | 1.57% | 6.7 N | 4.9 N |
+
+In PLA neither passes: its allowance across layers is 1.04%. The solver is the only thing these are checked against so far: no
+printed snap has been measured.
+
 ## In a build
 
 A `joints` block in a build spec places one member of each joint:

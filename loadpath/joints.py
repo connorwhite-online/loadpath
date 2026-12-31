@@ -948,7 +948,12 @@ def design_joint(j: dict, material=None, process=None, build=None) -> dict:
                     L=j.get("L"), b=j.get("b"), lead=float(j.get("lead", 30.0)), ret=float(j.get("return", 90.0)),
                     length_dir=j.get("lengthDir", (0, 0, 1)), deflect_dir=j.get("deflectDir", (1, 0, 0)), build=b,
                     repeated=bool(j.get("repeated", False)), target=float(j.get("safety", SAFETY)))
-    raise ValueError(f"joint type is 'thread', 'hinge' or 'snap', got {kind!r}")
+    from .snapfit import KINDS, design
+
+    if kind in KINDS:
+        odd = {"type", "id", "material", "process", "build"}
+        return design(kind, mat, proc, b, **{k: v for k, v in j.items() if k not in odd})
+    raise ValueError(f"joint type is 'thread', 'hinge', 'snap', {', '.join(map(repr, KINDS))}, got {kind!r}")
 
 
 def check_joint(j: dict, measured: dict, material=None, process=None, build=None) -> dict:
