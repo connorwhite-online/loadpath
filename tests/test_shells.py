@@ -403,6 +403,25 @@ def test_a_bars_post_is_sized_across_the_layers():
     assert corner and not open_
 
 
+def test_snaps_at_corners_may_point_either_way():
+    """A board as wide as the box leaves room only at the corners, where a bar runs from the tooth into one straight wall:
+    at the next corner that is the other way round. All one way, two of a room sensor's four had no place."""
+    from loadpath import shells
+    from loadpath.shapes import shape_from_spec
+    ext, _ = shells._exterior({"designSpace": {"type": "box", "center": [0, 0, 12], "size": [46, 40, 24], "radius": 11.0}, "skin": 1.0}, None)
+    cut = shells._Cut([0, 0, 1.0], 12.0)
+    o, u, w, s, total = shells._site_frames(ext, cut, 1.0)
+    frames = [shells._Frame(*q, cut.n) for q in zip(o, u, w)]
+    board = {"id": "board", "shape": shape_from_spec({"type": "union", "shapes": [{"type": "box", "center": [0, 0, 15], "size": [43.4, 16, 2]},
+        {"type": "box", "center": [0, 0, 15], "size": [6, 37.4, 2]}]})}
+    S = {"deflection": 0.95, "undercut": 0.9, "target": 0.25, "clearance": 0.45, "least": 0.35, "leadAngle": 30.0, "play": 0.05}
+    allow = {"strain": 0.0306, "E": 1500.0, "strength": 47.0, "basis": ""}
+    seam = {"force": 10.0, "at": [0.0, 0.0, 12.0], "basis": "given"}
+    got = shells._lip_snaps_of(1.0, 1.95, ext, cut, 1.0, frames, s, total, [board], S, 0.95, allow, seam, o,
+                               {"material": "petg", "goal": {"safetyFactor": 1.5}}, "fdm", [0, 0, 1.0], 1.0, 0.2, None, 4)
+    assert got["row"]["ok"] and set(got["sides"]) == {1, -1}
+
+
 def test_a_shallow_lid_still_shows_its_wall():
     """Under a flat lid 1.4 mm deep the nearest skin at the seam is the lid itself, not the wall: the bar came out empty
     and stopped the run (#179)."""

@@ -1609,7 +1609,7 @@ def _bar_carries(B: dict, st: dict, beside) -> tuple:
 def _lip_snaps(ext, C, t, frames, s, total, comps, S, defl, allow, seam, o, study, pkind, build, min_member, margin,
                split, base_dir, wanted, gives: dict | None = None) -> dict | None:
     """The fewest, lowest lip snaps (`_bar`) that hold the seam in a drop:
-    {"bar", "side", "sites", "row"}, or None where none fits. Where a post as
+    {"bar", "sides", "sites", "row"}, or None where none fits. Where a post as
     thin as its bar takes more of the seam than a crowded product has free, a
     stouter one: it does not bend out of the tooth's way as the bar does, so
     it may be as thick as the room the bar needs for that. (A thicker bar did not help the room sensor: it is longer
@@ -1757,30 +1757,44 @@ def _lip_snaps_of(w, foot, ext, C, t, frames, s, total, comps, S, defl, allow, s
     if gives:
         return _wall_snaps(gives, ext, C, t, frames, S, allow, seam, o, study, st, goal, w, min_member, holes, halves, sites, twisted,
                            total, s, wanted, line)
+    def chosen(B, side, on, k):
+        """k of the sites with room for this bar, evenly round the seam, of those the ones that twist it least; and what it
+        holds at every site."""
+        if side:
+            ok, holds, sides = sites(B, side, on), twisted(B, side, on), np.full(m, side)
+        else:                                                                          # each to the side with room
+            two = [(sites(B, q, on), twisted(B, q, on)) for q in (1, -1)]
+            sides = np.where(np.where(two[0][0], two[0][1], -1.0) >= np.where(two[1][0], two[1][1], -1.0), 1, -1)
+            ok, holds = two[0][0] | two[1][0], np.where(sides > 0, two[0][1], two[1][1])
+        pick = None
+        for least in (0.999, 0.9, 0.8, 0.7, 0.6, 0.0):
+            pick = pick or _spread(ok & (holds >= least * B["strength"]), s, total, k, [], 0.0)
+        if pick is None and ok.any():
+            # not evenly, but as far apart as they come
+            pick = [int(np.flatnonzero(ok)[0])]
+            while len(pick) < k:
+                away = np.min([np.minimum(np.abs(s - s[j]), total - np.abs(s - s[j])) for j in pick], axis=0)
+                away[~ok] = -1.0
+                pick.append(int(np.argmax(away)))
+        if pick:
+            pick = sorted(pick, key=lambda i: s[i])
+            run_ = [sorted(halves[on][3] * q for q in _bar_span(B, c, int(sides[i]))[0]) for i in pick]
+            if len(pick) > 1 and any((s[j] - s[i]) % total < a_[1] - b_[0] + 2 * c
+                                     for i, j, a_, b_ in zip(pick, pick[1:] + pick[:1], run_, run_[1:] + run_[:1])):
+                pick = None
+        return pick, holds, sides
+
     best = None
-    for on, (ends, side) in ((q, e) for q in halves for e in ((2, 1), (1, 1), (1, -1))):
+    for on, (ends, side) in ((q, e) for q in halves for e in ((2, 1), (1, 1), (1, -1), (1, 0))):
         for k in range(max(2, wanted), max(2, wanted) + 7):
             for share in (1.0, 0.85, 0.7, 0.55):
                 B = _bar(S, k, share * seam["force"], goal, st, allow["strain"], w, min_member, ends, foot=foot)
-                tab, _ = _bar_span(B, c, side)
-                pick = None
+                tab, pick = _bar_span(B, c, 1)[0], None
                 if k * (tab[1] - tab[0] + 2 * c) > total:
                     continue
-                ok = sites(B, side, on)
-                holds = twisted(B, side, on)
-                pick = _spread(ok & (holds >= 0.999 * B["strength"]), s, total, k, [], 0.0) or _spread(ok, s, total, k, [], 0.0)
-                if pick is None and ok.any():
-                    # not evenly, but as far apart as they come
-                    pick = [int(np.flatnonzero(ok)[0])]
-                    while len(pick) < k:
-                        away = np.min([np.minimum(np.abs(s - s[j]), total - np.abs(s - s[j])) for j in pick], axis=0)
-                        away[~ok] = -1.0
-                        pick.append(int(np.argmax(away)))
+                pick, holds, sides = chosen(B, side, on, k)
                 if pick:
-                    a_ = np.sort(s[pick])
-                    if len(a_) < 2 or float(np.min(np.diff(np.r_[a_, a_[0] + total]))) >= tab[1] - tab[0] + 2 * c:
-                        break
-                    pick = None
+                    break
             if not pick:
                 continue
             row = _seam_row(seam, [frames[i].o for i in pick], [float(holds[i]) for i in pick], C.n, o, study)
@@ -1792,21 +1806,21 @@ def _lip_snaps_of(w, foot, ext, C, t, frames, s, total, comps, S, defl, allow, s
                 # force asked, twelve bars on a box stopped at 1.498 of 1.5), less what the row's two decimals may hide;
                 # again where a bend's twist, which a higher bar carries less well, is what gives
                 B2 = _bar(S, k, k * B["strength"] / max(row["safetyFactor"] - 0.005, 0.01), goal, st, allow["strain"], w, min_member, ends, foot=foot)
-                if not sites(B2, side, on)[pick].all():
+                pick2, more, sides2 = chosen(B2, side, on, k)       # (a higher bar may fit a millimetre along from the lower one)
+                if not pick2:
                     break
-                more = twisted(B2, side, on)
-                row2 = _seam_row(seam, [frames[i].o for i in pick], [float(more[i]) for i in pick], C.n, o, study)
+                row2 = _seam_row(seam, [frames[i].o for i in pick2], [float(more[i]) for i in pick2], C.n, o, study)
                 if row2["safetyFactor"] <= row["safetyFactor"]:
                     break
-                B, row = B2, row2
-            slit = _bar_span(B, c, side)[1]
+                B, row, pick, sides = B2, row2, pick2, sides2
+            slit = _bar_span(B, c, 1)[1]
             prop = flat and (ends == 1 or slit[1] - slit[0] > BRIDGE_SPAN["fdm"])
             key = (not row["ok"], -min(row["safetyFactor"], goal), prop, k, B["top"], foot)
             if best is None or key < best[0]:
-                best = (key, {"bar": B, "side": side, "sites": [int(i) for i in pick], "row": row, "allow": allow,
+                best = (key, {"bar": B, "sides": [int(sides[i]) for i in pick], "sites": [int(i) for i in pick], "row": row, "allow": allow,
                               "support": prop, "on": on,
                               "frames": [halves[on][2][i] for i in pick],
-                              "spans": [line.span(_bar_span(B, c, side), i, halves[on][3], halves[on][2][i].w) for i in pick]})
+                              "spans": [line.span(_bar_span(B, c, int(sides[i])), i, halves[on][3], halves[on][2][i].w) for i in pick]})
             if row["ok"]:
                 break
     if best is None:
@@ -1890,7 +1904,7 @@ def _wall_snaps(gives, ext, C, t, frames, S, allow, seam, o, study, st, goal, w,
                 if best is None or key < best[0]:
                     at = [int(some[j]) for j in chosen]
                     ta = math.tan(math.radians(S["leadAngle"]))
-                    best = (key, {"bar": B, "side": 1, "sites": at, "row": {**row, "snapBreaksAt": round(B["strength"], 1), "snapBreaksBy": B["by"]},
+                    best = (key, {"bar": B, "sides": [1] * len(at), "sites": at, "row": {**row, "snapBreaksAt": round(B["strength"], 1), "snapBreaksBy": B["by"]},
                                   "allow": allow, "support": False, "on": on, "frames": [halves[on][2][i] for i in at],
                                   "spans": [line.span(_bar_span(B, c, 1), i, way, halves[on][2][i].w) for i in at],
                                   "push": read["pushOut"] * (FRICTION + ta) / (1.0 - FRICTION * ta),
@@ -2801,7 +2815,7 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
                                         "(it is open on both sides), or use SLS or MJF")
                     taken = [i for i in taken if i not in {sn["site"] for sn in snaps}]
                     snaps = [{"id": f"snap-{j + 1}", "site": int(i), "at": _r(frames[i].o, 3), "hookOn": got["on"],
-                              "inward": _r(frames[i].u, 4), "n": -got["frames"][j].n, "bar": B, "side": got["side"],
+                              "inward": _r(frames[i].u, 4), "n": -got["frames"][j].n, "bar": B, "side": got["sides"][j],
                               "frame": got["frames"][j], "span": got["spans"][j], "shapes": None}
                              for j, i in enumerate(got["sites"])]
                     taken += got["sites"]
