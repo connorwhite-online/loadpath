@@ -165,10 +165,9 @@ def _pocket_moment(study, d, manifest, pm):
     return {"name": "stall", "loads": [{"shape": shape, **({"moment": pm["moment"]} if "moment" in pm else {})}]}
 
 
-def run_import_case(case, manifest, out, tier):
-    """A pinned CAD part as the design space (loadpath.cadimport) with loads written down in the case
-    ("physics" says how each number was derived), run like any eval case and checked against `expect`."""
-    from .. import run as evalrun
+def import_study(case, manifest, out):
+    """The study file of a pinned CAD part as the design space (loadpath.cadimport) with loads written down in the
+    case ("physics" says how each number was derived); its meshes land beside it. Also what evals.changes starts from."""
     from ... import cadimport
 
     src = next(s for s in manifest["sources"] if s["id"] == case["source"])
@@ -210,7 +209,14 @@ def run_import_case(case, manifest, out, tier):
     cpath = os.path.join(d, case["id"] + ".json")
     with open(cpath, "w") as fh:
         json.dump(study, fh)
-    row = evalrun.run_case(cpath, out, tier="coarse" if tier == "fast" else "full")
+    return cpath
+
+
+def run_import_case(case, manifest, out, tier):
+    """An imported part (import_study) run like any eval case and checked against `expect`."""
+    from .. import run as evalrun
+
+    row = evalrun.run_case(import_study(case, manifest, out), out, tier="coarse" if tier == "fast" else "full")
     checks = [dict(c, kind=KIND_OF_CHECK.get(c["check"], "other")) for c in row.get("checks", [])]
     return {"case": case["id"], "kind": "+".join(sorted({c["kind"] for c in checks})) or "strength",
             "pass": bool(row.get("pass")), "seconds": round(row.get("seconds", 0.0), 1), "checks": checks,

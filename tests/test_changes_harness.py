@@ -1,0 +1,139 @@
+"""The change benchmark's edits do what they say on a part with known answers, and an arm cannot pass itself.
+
+Run: `python3 -m pytest tests/test_changes_harness.py`
+"""
+# ci-group: study
+import json
+import sys
+
+import numpy as np
+import pytest
+import trimesh
+
+from loadpath.evals.changes import edits, prompts, run
+
+R, T, L = 2.5, 6.0, 60.0      # hole radius, plate thickness, plate length
+
+
+def _cyl(x, y, r, z0=0.0, z1=T):
+    return edits._solid({"type": "cylinder", "p0": [x, y, z0], "p1": [x, y, z1], "r": r})
+
+
+@pytest.fixture
+def plate(tmp_path):
+    """A 60 x 20 x 6 plate held at one hole and pushed at the other, written as cadimport writes a part."""
+    box = trimesh.creation.box(bounds=[[0, 0, 0], [L, 20, T]])
+    cut = lambda m, x: trimesh.boolean.difference([m, _cyl(x, 10, R, -1, T + 1)], engine="manifold")  # noqa: E731
+    cut(cut(box, 10), 50).export(tmp_path / "space.stl")
+    study = {"name": "plate", "designSpace": [{"type": "mesh", "path": "space.stl"}], "preserve": [], "keepOut": [],
+             "material": "pla", "process": "fdm", "goal": {"safetyFactor": 2.0}, "supports": [{"region": "a-hole"}],
+             "loadCases": [{"name": "pull", "loads": [{"region": "b-hole", "force": [30.0, 0.0, -10.0]}]}]}
+    for name, x in (("a", 10.0), ("b", 50.0)):
+        cut(_cyl(x, 10, 5.0), x).export(tmp_path / f"{name}-keep.stl")
+        study["preserve"].append({"id": f"{name}-keep", "shape": {"type": "mesh", "path": f"{name}-keep.stl"}})
+        study["keepOut"].append({"id": f"{name}-hole", "shape": {"type": "subtract", "shapes": [
+            {"type": "cylinder", "p0": [x, 10.0, -0.5], "p1": [x, 10.0, T + 0.5], "r": R},
+            {"type": "mesh", "path": f"{name}-keep.stl"}]}})
+    return study, str(tmp_path)
+
+
+def _hole(study, i):
+    return study["keepOut"][i]["shape"]["shapes"][0]
+
+
+def test_move_hole_moves_the_loaded_hole_by_its_diameter_and_closes_the_old_one(plate):
+    study, d = plate
+    before = json.dumps(study)
+    new, text = edits.apply("move-hole", study, d)
+    assert json.dumps(study) == before                      # the baseline study is not touched
+    old, now = np.array(_hole(study, 1)["p0"]), np.array(_hole(new, 1)["p0"])
+    assert np.linalg.norm(now - old) == pytest.approx(2 * R) and _hole(new, 0) == _hole(study, 0)
+    part, was = edits.space_mesh(new, d), edits.space_mesh(study, d)
+    assert part.is_watertight and part.body_count == 1
+    # the hole's volume is only moved, and the old axis is solid while the new one is air
+    assert part.volume == pytest.approx(was.volume, rel=2e-3)
+    mid = np.array([0, 0, T / 2])
+    assert part.contains([old * [1, 1, 0] + mid])[0] and not part.contains([now * [1, 1, 0] + mid])[0]
+    assert "5.0 mm" in text and new["preserve"][1]["shape"]["path"] == _path(new, 1)
+
+
+def _path(study, i):
+    return study["keepOut"][i]["shape"]["shapes"][1]["path"]
+
+
+def test_a_hole_with_a_pin_through_it_is_not_moved(plate):
+    study, d = plate
+    study["keepOut"].append({"id": "pin", "shape": {"type": "cylinder", "p0": [50, 10, -5], "p1": [50, 10, 12], "r": R}})
+    new, _ = edits.apply("move-hole", study, d)
+    assert _hole(new, 1) == _hole(study, 1) and _hole(new, 0) != _hole(study, 0)
+
+
+def test_stretch_lengthens_the_part_and_keeps_holes_round(plate):
+    study, d = plate
+    new, _ = edits.apply("stretch-10", study, d)
+    part = edits.space_mesh(new, d)
+    assert part.is_watertight and part.extents == pytest.approx([1.1 * L, 20, T], abs=1e-3)
+    gap = np.array(_hole(new, 1)["p0"]) - np.array(_hole(new, 0)["p0"])
+    assert 40 < gap[0] < 46 and _hole(new, 1)["r"] == R
+    # each seat is only moved: same volume, same size
+    for i in (0, 1):
+        a, b = (trimesh.load(f"{d}/{s['preserve'][i]['shape']['path']}") for s in (study, new))
+        assert b.volume == pytest.approx(a.volume, rel=1e-4) and b.extents == pytest.approx(a.extents, abs=1e-3)
+    ring = part.vertices[np.abs(np.linalg.norm(part.vertices[:, :2] - _hole(new, 1)["p0"][:2], axis=1) - R) < 0.02]
+    assert len(ring) >= 96
+
+
+def test_stretch_map_is_rigid_on_interfaces_and_refuses_a_part_with_no_gap():
+    f = edits.stretch_map([[2, 4], [6, 8]], 0.0, 10.0, 1.0)
+    x = np.array([0.0, 2, 4, 6, 8, 10])
+    assert np.diff(f(x))[[1, 3]] == pytest.approx(2.0) and f(x)[-1] == pytest.approx(11.0)
+    assert edits.stretch_map([[0, 9.5]], 0.0, 10.0, 1.0) is None
+
+
+def test_loads_and_material(plate):
+    study, d = plate
+    assert edits.apply("load-x2", study, d)[0]["loadCases"][0]["loads"][0]["force"] == [60.0, 0.0, -20.0]
+    side = edits.apply("load-side", study, d)[0]["loadCases"]
+    f = np.array(side[1]["loads"][0]["force"])
+    assert len(side) == 2 and np.linalg.norm(f) == pytest.approx(np.hypot(30, 10)) and abs(f[1]) == 30
+    assert edits.apply("material-abs", study, d)[0]["material"] == "abs"
+
+
+def test_the_validator_decides_not_the_arm(plate, tmp_path):
+    study, d = plate
+    work = tmp_path / "work"
+    work.mkdir()
+    path = tmp_path / "move-hole.json"
+    path.write_text(json.dumps(edits.apply("move-hole", study, d)[0]))
+    # the unchanged part under the changed study: its hole is in the wrong place, whatever its maker says
+    edits.space_mesh(study, d).export(work / "part.stl")
+    v = run._validate(str(path), str(work))
+    assert not v["pass"] and any("keep-outs" in f or "missing" in f for f in v["failures"])
+    row = {"part": "plate", "arm": "loadpath", "change": "move-hole", "seconds": 60.0, "peakGB": 1.0,
+           "claims": {"passes": True}, **{k: v.get(k) for k in ("pass", "mass", "safetyFactor", "failures")}}
+    assert "FAIL" in run._line(row) and "itself says pass" in run._line(row)
+    assert "| loadpath | 0/1 | 1.0 | 1.0 | 1.0 |" in run.table([row])
+
+
+def test_measured_counts_the_whole_process_tree_and_stops_at_the_limit(tmp_path):
+    child = "b = bytearray(300_000_000); import time; time.sleep(1.5)"
+    m = run.measured([sys.executable, "-c", f"import subprocess, sys; subprocess.run([sys.executable, '-c', {child!r}])"],
+                     str(tmp_path / "log"), 60, every=0.2)
+    assert m["status"] == "ok" and 0.28 < m["peakGB"] < 0.6
+    m = run.measured([sys.executable, "-c", "import time; time.sleep(60)"], str(tmp_path / "log"), 0.5)
+    assert m["status"].startswith("stopped") and m["seconds"] < 10
+
+
+def test_agent_prompts_carry_every_number_the_validator_uses(plate):
+    from loadpath.spec import study_from_dict
+
+    study, d = plate
+    mat = study_from_dict(study, base_dir=d).material
+    texts = [prompts.change(a, study, mat, "Every load doubles.") for a in run.AGENTS]
+    for t in texts:
+        assert "Safety factor 2 " in t and f"{mat.strength_z:g} MPa across layers" in t and '"b-hole"' in t
+    assert "Do not use or install loadpath" in " ".join(texts[0].split())
+
+
+if __name__ == "__main__":
+    sys.exit(pytest.main([__file__, "-q"]))
