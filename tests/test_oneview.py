@@ -1,0 +1,66 @@
+# ci-group: resurface
+"""oneview: one shaded perspective picture of a known body to a measured, closed exterior."""
+import numpy as np
+import pytest
+
+pytest.importorskip("OCP")
+pytest.importorskip("embreex")
+
+from loadpath import fastrender, oneview                  # noqa: E402
+
+VIEW = (30, -55)
+
+
+def _box(size, r, seg=48):
+    """A box with ball corners: circular rims, which the family's own blends only come close to."""
+    import trimesh
+    c = np.array(size) / 2 - r
+    pts = [trimesh.creation.uv_sphere(r, count=[seg, seg]).vertices + c * s for s in np.stack(np.meshgrid(*[[-1, 1]] * 3), -1).reshape(-1, 3)]
+    return trimesh.convex.convex_hull(np.vstack(pts))
+
+
+@pytest.fixture(scope="module")
+def fitted(tmp_path_factory):
+    size = (84.0, 56.0, 24.0)
+    f = tmp_path_factory.mktemp("oneview") / "p.png"
+    fastrender.render([(_box(size, 9.0), (.8, .79, .76))], str(f), size=(800, 600), view=VIEW, threads=2)      # its shadow falls on the ground
+    return size, oneview.fit_picture(str(f), scale={"size": size[0]}, view=VIEW)
+
+
+def test_size_read_from_one_picture(fitted):
+    size, fit = fitted
+    np.testing.assert_allclose(fit.report()["sizeMm"], size, atol=0.8)
+    assert fit.report()["outlinePx"]["p95"] < 2
+
+
+def test_what_the_picture_does_not_show_is_said(fitted):
+    rep = fitted[1].report()
+    assert 0.3 < rep["seenShare"] < 0.7 and any("far side" in a for a in rep["assumed"])
+
+
+def test_mark_becomes_a_rectangle_on_its_face(fitted):
+    size, fit = fitted
+    want = np.array([[-6, -28, 10], [6, -28, 10], [6, -28, 15], [-6, -28, 15.0]])
+    fr = fit.scene.frame(fit.x)
+    p = fit.patch(fit.scene.project(want / fit.slab.half, fr))
+    assert p["face"] == "-y"
+    np.testing.assert_allclose(p["size"], [12, 5], atol=0.3)
+
+
+def test_step_is_closed_and_smooth(fitted, tmp_path):
+    from loadpath import classa
+    from loadpath.step import read_step
+    q = classa.check(read_step(fitted[1].write_step(tmp_path / "x.step")))
+    assert q["counts"]["openEdges"] == 0 and q["class"] in ("A", "A+")
+
+
+def test_warped_solid_closes():
+    q = {k: oneview.RANGE[k][0] for k in oneview.FORM}
+    q.update(crownx=.1, crowny=.05, bowx=.05, taper=.1, corner=.5)
+    slab = oneview.Slab(q, 40).faired()
+    from OCP.BRepGProp import BRepGProp
+    from OCP.GProp import GProp_GProps
+    g = GProp_GProps()
+    BRepGProp.VolumeProperties_s(slab.solid(), g)
+    m = slab.mesh(24)
+    assert m.is_watertight and g.Mass() == pytest.approx(m.volume, rel=3e-3)
