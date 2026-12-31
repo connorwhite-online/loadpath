@@ -328,3 +328,16 @@ def test_a_cell_needs_room_to_swell_even_when_it_is_taped(room, verdict, tmp_pat
     from loadpath.interiorsections import _state
     good, word = _state("cell", "z", "+", m(r, "holding"), m(r, "clearance"))         # what the picture draws
     assert good == (verdict == "pass") and (word == " no room") == (verdict == "fail")
+
+
+def test_a_split_enclosures_own_hooks_are_known_and_read_as_drawn(tmp_path):
+    # the sensor puck's lid, six 6.82 x 1.2 mm hooks: it was failed for "no way out with nothing bent"
+    from loadpath.interior import _joint
+    said = lambda split: (tmp_path / "enclosure.json").write_text(json.dumps({"split": split})) and _joint(str(tmp_path))  # noqa: E731
+    assert said({"snaps": {"count": 6, "length": 6.82, "thickness": 1.2}}) == {"by": "snap", "length": 6.82, "thickness": 1.2}
+    assert said({"screws": [{"id": "screw-1"}], "snaps": None}) == {"by": "screw"}
+    assert said({"snaps": None, "screws": []}) is None and said(None) is None
+    # 1 mm past the ridge: 0.67 e L^2 / t is 3.3 mm for a hook 11 mm long, 0.4 mm for one of 4 mm
+    for long, verdict in ((11.0, "pass"), (4.0, "fail")):
+        p = ridged({"by": "snap", "length": long, "thickness": 1.2}, 1.0)
+        assert row(grade(p), "assembly", "cap")["verdict"] == verdict

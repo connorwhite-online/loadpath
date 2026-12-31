@@ -432,6 +432,10 @@ def product_from_enclosure(out_dir: str, parts: dict | None = None) -> dict:
                       **({"baseline": json.load(open(plain))} if os.path.exists(plain) else {})})
     if not found:
         raise ValueError(f"{out_dir}: no delivered part (run `loadpath enclosure ... --run`)")
+    how = _joint(out_dir)
+    for q in found:
+        if q["id"].endswith("-cover") and how:
+            q["held"] = how
     plugs = (brief.get("loads") or {}).get("connector") or []
     plugs = {c.get("component"): c.get("type") for c in (plugs if isinstance(plugs, list) else [plugs])}
     comps = []
@@ -455,6 +459,16 @@ def product_from_enclosure(out_dir: str, parts: dict | None = None) -> dict:
             **({"wall": brief["skin"]} if isinstance(brief.get("skin"), (int, float)) and brief["skin"] else {}),
             "press": [{"face": q.get("face", "+z"), "force": q["force"]}
                       for q in (pushes if isinstance(pushes, list) else [pushes])]}
+
+
+def _joint(out_dir) -> dict | None:
+    """What the split drew to close the halves, as a part's `held`."""
+    p = os.path.join(out_dir, "enclosure.json")
+    sp = (json.load(open(p)).get("split") or {}) if os.path.exists(p) else {}
+    if sp.get("screws"):
+        return {"by": "screw"}
+    sn = sp.get("snaps") or {}
+    return {"by": "snap", **{k: sn[k] for k in ("length", "thickness") if sn.get(k)}} if sn.get("count") else None
 
 
 def _wire_end(e):
@@ -1112,7 +1126,8 @@ def _snap_way(r: _Reading, x, others):
     undercut that catches it, when the part could flex that far: no more than a beam as
     long as the part is deep and as thin as the process allows would,
     y = 0.67 e L^2 / t (snapfit.cantilever's handbook form). That is the most
-    any hook on it could give; the strain in the real hook is not read here."""
+    any hook on it could give. A `held` that gives its hook's `length` and
+    `thickness`, as an enclosure's split does, is read as that beam."""
     from scipy import ndimage
 
     from .dfm_reference import limits
@@ -1129,7 +1144,11 @@ def _snap_way(r: _Reading, x, others):
         mat = mat.get("name") if isinstance(mat, dict) else mat
         lim = limits(pr)
         if lim is not None and (b in mine or not give):
-            give.append((allowable_strain(mat, pr)["strain"] / lim["minWall"], np.ptp(b.mesh.bounds, axis=0)))
+            e, h = allowable_strain(mat, pr)["strain"], b.d.get("held")
+            if isinstance(h, dict) and h.get("length") and h.get("thickness"):       # the hook as it was drawn
+                give = [(e / h["thickness"], np.full(3, h["length"]))]
+                break
+            give.append((e / lim["minWall"], np.ptp(b.mesh.bounds, axis=0)))
     if not give:
         return None
     best = None

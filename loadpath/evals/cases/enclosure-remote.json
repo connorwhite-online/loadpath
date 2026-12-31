@@ -16,9 +16,9 @@
    "timeLimit": 8,
    "interior": {
     "holding": 2,
-    "clearance": 3,
+    "clearance": 2,
     "openings": 2,
-    "assembly": 3,
+    "assembly": 1,
     "lumps": 1,
     "smooth": 2,
     "material": 3
