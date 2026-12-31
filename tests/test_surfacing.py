@@ -653,6 +653,46 @@ def test_scattered_tilt_retries_a_larger_net_and_rechecks_refinement():
     assert trial.fit["maxDeviation"] < s.fit["maxDeviation"]
 
 
+def test_scattered_tilt_retries_a_tighter_rectangle_without_changing_the_plane():
+    from scipy.spatial import Delaunay
+    from loadpath.panelerror import triangle_peak
+
+    # Extra points on the diagonal skew the principal axes. On z = y²/80
+    # the true rectangle only reaches |y| = 8, but the PCA corners go past 10.
+    x, y = np.meshgrid(np.arange(-10., 11., 2.), np.arange(-8., 9., 2.))
+    d = np.arange(-7., 8., 2.)
+    x, y = np.r_[x.ravel(), d], np.r_[y.ravel(), d]
+    triangles = Delaunay(np.column_stack((x, y))).simplices
+    frame = np.array([[1, 0, 0], [0, .8, .6], [0, -.6, .8]])
+    p = np.column_stack((x, y, y*y/80)) @ frame + [100, -20, 300]
+    with np.testing.assert_raises_regex(ValueError, "max_tilt_deg"):
+        S.fit_scattered_panel(p, .01, (6, 6), max_tilt_deg=13.)
+    s = S.fit_scattered_panel(p, .01, (6, 6), max_tilt_deg=13., max_poles=(7, 6),
+                              triangles=triangles, max_deviation=.02, triangle_precision=.0001)
+    assert s.fit["reoriented"] and s.fit["poles"] == [6, 6]
+    np.testing.assert_allclose(s._scattered[4:6], [20., 16.], rtol=0, atol=1e-12)
+    np.testing.assert_allclose(abs(s._scattered[1] @ frame.T), np.eye(3), atol=1e-12)
+    np.testing.assert_allclose(s.fit["tiltBoundDeg"], np.degrees(np.arctan(.2)), atol=1e-9, rtol=0)
+    np.testing.assert_allclose(s(*s.sample_uv.T, grid=False), p, rtol=0, atol=1e-10)
+    peak = triangle_peak(s.face(), p, triangles, s.sample_uv, .00001)
+    assert peak["upper"] <= .02
+    with np.testing.assert_raises_regex(ValueError, "max_tilt_deg"):
+        S.fit_scattered_panel(p, .01, (6, 6), max_tilt_deg=11., max_poles=(7, 6))
+
+
+def test_scattered_tilt_keeps_a_passing_principal_frame_without_a_box_search():
+    from unittest.mock import patch
+
+    x, y = np.meshgrid(np.arange(7.), np.arange(5.))
+    p = np.column_stack(((x + y).ravel(), y.ravel(), (.01*x*y).ravel()))
+    base = S.fit_scattered_panel(p, .01, (6, 6), max_tilt_deg=20.)
+    with patch.object(S, "_tight_panel_axes", side_effect=AssertionError):
+        trial = S.fit_scattered_panel(p, .01, (6, 6), max_tilt_deg=20., max_poles=(8, 8))
+    np.testing.assert_array_equal(trial.sample_uv, base.sample_uv)
+    np.testing.assert_array_equal(trial.poles, base.poles)
+    assert trial.fit == base.fit
+
+
 def test_scattered_ripple_energy_counts_mixed_fourth_derivatives_in_physical_units():
     # Quintic Bernstein coefficients of x^2 y^2 on a 2 by 3 rectangle.
     # The squared jerk is 48(x^2 + y^2). All six permutations of xxyy

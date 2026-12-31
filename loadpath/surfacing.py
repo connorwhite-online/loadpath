@@ -56,6 +56,8 @@ does:
   sparse Carrera samples and the same six reopened windows.
   Normal tilt across the support checked on a rotated quadratic,
   an interior ridge and sparse Carrera fits through STEP readback.
+  Retrying a tighter support in the same plane checked on a skew
+  sample distribution and the six Carrera windows.
   Shared constraint rows checked at the cache limit and against the
   full projection history with and without wavelength weighting.
   Wavelength-weighted fourth derivatives checked on a mixed quartic,
@@ -3145,7 +3147,11 @@ def fit_scattered_panel(points, rms_tolerance, poles=(10, 10), *, max_deviation=
     including corners outside a trim. It does not bound distances to
     unsampled geometry. With `max_poles=(mu, mv)`, retry rejected fits
     by adding one pole per direction up to each axis limit. Return the
-    first passing net. Without it, check only the requested net.
+    first passing net. If all fail, retry the same layouts along the
+    edges of the minimum-area rectangle enclosing the projected points,
+    long edge first, only if this reduces the support area. This can
+    avoid extrapolating into steep empty corners. The plane normal and
+    all limits stay fixed. Without `max_poles` check only the original net.
     Check the curvature comb again after adding poles. A lower tilt
     can still introduce more curvature reversals.
     `sample_uv` holds each sample's projected parameters for trim_panel.
@@ -3266,13 +3272,7 @@ def _fit_scattered_panel(points, rms_tolerance, poles, *, max_deviation, peak_me
     centre = P.mean(axis=0)
     _, _, axes = np.linalg.svd(P - centre, full_matrices=False)
     axes[2] = np.cross(axes[0], axes[1])
-    x, y, z = ((P - centre) @ axes.T).T
-    sx, sy = np.ptp(x), np.ptp(y)
-    if sy <= np.finfo(float).eps * sx:
-        raise ValueError("fit_scattered_panel needs samples spanning a plane")
-    u, v = (x - x.min()) / sx, (y - y.min()) / sy
-    if np.linalg.matrix_rank(np.column_stack([np.ones_like(u), u, v, u*u, u*v, v*v])) < 6:
-        raise ValueError("samples do not determine a quadratic panel")
+    frame, samples = _scattered_frame(P, centre, axes)
 
     if max_tilt_deg is not None:
         max_tilt_deg = float(max_tilt_deg)
@@ -3290,26 +3290,74 @@ def _fit_scattered_panel(points, rms_tolerance, poles, *, max_deviation, peak_me
         if mu < nu or mv < nv:
             raise ValueError("max_poles must allow the initial pole counts")
 
-    frame = centre, axes, x.min(), y.min(), sx, sy
-    while True:
-        try:
-            panel = _solve_scattered_net(P, frame, (u, v, z), (nu, nv), rms_tolerance,
-                                         max_deviation=max_deviation, peak_method=peak_method,
-                                         triangles=triangles, triangle_precision=triangle_precision,
-                                         trim=trim, ripple_wavelength=ripple_wavelength,
-                                         edge_jerk_width=edge_jerk_width)
-            if max_tilt_deg is not None:
-                _check_panel_tilt(panel, axes, max_tilt_deg)
-            return panel
-        except ValueError:
-            if nu == mu and nv == mv:
-                raise
-            nu, nv = min(nu + 1, mu), min(nv + 1, mv)
+    initial = nu, nv
+
+    def try_layouts(frame, samples):
+        nu, nv = initial
+        while True:
+            try:
+                panel = _solve_scattered_net(P, frame, samples, (nu, nv), rms_tolerance,
+                                             max_deviation=max_deviation, peak_method=peak_method,
+                                             triangles=triangles, triangle_precision=triangle_precision,
+                                             trim=trim, ripple_wavelength=ripple_wavelength,
+                                             edge_jerk_width=edge_jerk_width)
+                if max_tilt_deg is not None:
+                    _check_panel_tilt(panel, frame[1], max_tilt_deg)
+                return panel
+            except ValueError:
+                if nu == mu and nv == mv:
+                    raise
+                nu, nv = min(nu + 1, mu), min(nv + 1, mv)
+
+    try:
+        return try_layouts(frame, samples)
+    except ValueError:
+        if max_poles is None:
+            raise
+        rotated = _tight_panel_axes(P, centre, axes)
+        if rotated is None:
+            raise
+        tighter, samples = _scattered_frame(P, centre, rotated)
+        if np.prod(tighter[-2:]) >= np.prod(frame[-2:]):
+            raise
+    panel = try_layouts(tighter, samples)
+    panel.fit["reoriented"] = True
+    return panel
+
+
+def _scattered_frame(P, centre, axes):
+    x, y, z = ((P - centre) @ axes.T).T
+    sx, sy = np.ptp(x), np.ptp(y)
+    if sy <= np.finfo(float).eps * sx:
+        raise ValueError("fit_scattered_panel needs samples spanning a plane")
+    u, v = (x - x.min()) / sx, (y - y.min()) / sy
+    if np.linalg.matrix_rank(np.column_stack([np.ones_like(u), u, v, u*u, u*v, v*v])) < 6:
+        raise ValueError("samples do not determine a quadratic panel")
+    return (centre, axes, x.min(), y.min(), sx, sy), (u, v, z)
+
+
+def _tight_panel_axes(P, centre, axes):
+    from shapely import MultiPoint
+
+    # Keep the same height field and handedness. Only the in-plane
+    # knot directions and the extrapolation beyond the sample hull change.
+    xy = (P - centre) @ axes[:2].T
+    box = MultiPoint(xy / np.ptp(xy, axis=0).max()).minimum_rotated_rectangle
+    if box.geom_type != "Polygon":
+        return None
+    edges = np.diff(np.asarray(box.exterior.coords)[:3], axis=0)
+    lengths = np.linalg.norm(edges, axis=1)
+    i = lengths.argmax()
+    if not lengths[i] > 0:
+        return None
+    a, b = edges[i] / lengths[i]
+    u, v, normal = axes
+    return np.array([a*u + b*v, a*v - b*u, normal])
 
 
 def _solve_scattered_net(P, frame, samples, poles, rms_tolerance, *, max_deviation, peak_method,
                          triangles, triangle_precision, trim, ripple_wavelength, edge_jerk_width):
-    """Solve one pole layout in the original principal frame."""
+    """Solve one pole layout in the given frame of the principal plane."""
     from scipy.linalg import eigh
     from scipy.optimize import brentq
 
