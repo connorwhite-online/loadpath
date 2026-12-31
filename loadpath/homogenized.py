@@ -820,12 +820,16 @@ class _AnisoMG:
         self.last_iters = 0
 
     def apply(self, u):
+        from .mgops import aniso_apply
+
         hm = self.hm
         out = np.zeros(hm.n_dof)
         u = np.where(self.free, u, 0.0)
         for a in range(0, hm.n_elem, self.CHUNK):
             sl = slice(a, a + self.CHUNK)
             ed = hm.edof[sl]
+            if aniso_apply(ed, u, self.r[sl], self.c[sl], self.b, self.ba, self.w, out):
+                continue
             ue = u[ed]
             alpha = np.einsum("eij,ej->ei", self.r[sl], ue)
             eps = (ue @ self.b.T + alpha @ self.ba.T).reshape(-1, 8, 6)

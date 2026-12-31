@@ -62,6 +62,46 @@ if nb is not None:
     U = np.uint64
     BLOCK = 256        # cells per block in the product pass
 
+    @nb.njit(cache=True, parallel=True, nogil=True)
+    def _aniso_forces(ed, u, r, c, b, ba, w, fe):
+        # each cell's forces: strain at its eight points (nodes' and bubbles'),
+        # its own stiffness, back to the nodes
+        for e in nb.prange(ed.shape[0]):
+            ue = np.empty(24)
+            eps = np.zeros(48)
+            al = np.zeros(9)
+            f = np.zeros(24)
+            for j in range(24):
+                ue[j] = u[ed[e, j]]
+            for i in range(9):
+                t = 0.0
+                for j in range(24):
+                    t += r[e, i, j] * ue[j]
+                al[i] = t
+            for q in range(48):
+                t = 0.0
+                for j in range(24):
+                    t += b[q, j] * ue[j]
+                for i in range(9):
+                    t += ba[q, i] * al[i]
+                eps[q] = t
+            for g in range(8):
+                for i in range(6):
+                    t = 0.0
+                    for j in range(6):
+                        t += c[e, i, j] * eps[6 * g + j]
+                    t *= w
+                    for j in range(24):
+                        f[j] += b[6 * g + i, j] * t
+            for j in range(24):
+                fe[e, j] = f[j]
+
+    @nb.njit(cache=True, nogil=True)
+    def _aniso_scatter(ed, fe, out):
+        for e in range(ed.shape[0]):
+            for j in range(24):
+                out[ed[e, j]] += fe[e, j]
+
     @nb.njit(cache=True, inline="always")
     def _gather_block(uf, mf, base, off, c0, nb_, ubt):
         # ubt[i, c] = u at corner dof i of cell c0 + c: base[c] is the cell's
@@ -770,6 +810,19 @@ if nb is not None:
                         a = a + b
                     tmp[0] = a * (wx * wy * wz)
                     xf[ud, U(x), U(y), U(z)] += tmp[0] * m[ud, U(x), U(y), U(z)]
+
+
+def aniso_apply(ed, u, r, c, b, ba, w, out) -> bool:
+    """out += K u for cells (dofs `ed`, ne x 24) with a stiffness each:
+    elasticity `c` (ne, 6, 6), condensed bubbles `r` (ne, 9, 24), the strain
+    matrices at the eight points `b` (48, 24) and `ba` (48, 9), `w` a point's
+    volume. False without numba (the caller then does it with numpy)."""
+    if not available():
+        return False
+    fe = np.empty((len(ed), 24))
+    _aniso_forces(ed, u, r, c, b, ba, w, fe)
+    _aniso_scatter(ed, fe, out)
+    return True
 
 
 def coarse_residual(b, ax, m, cm, coarse_shape):

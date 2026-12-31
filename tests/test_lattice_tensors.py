@@ -50,6 +50,29 @@ def test_batched_elements_match_the_single_material_element():
             assert np.allclose(ke[1], 3 * hex8_ke(nu, el), atol=1e-13)
 
 
+def test_the_compiled_operator_is_numpys(monkeypatch):
+    """homogenized._AnisoMG.apply: the compiled pass over cells each with a
+    stiffness of its own gives the numpy path's forces."""
+    from types import SimpleNamespace
+
+    from loadpath.fem import HexMesh
+    from loadpath.homogenized import _AnisoMG
+
+    rng = np.random.default_rng(0)
+    ijk = np.stack(np.meshgrid(*[np.arange(8)] * 3, indexing="ij"), -1).reshape(-1, 3)
+    mesh = HexMesh(ijk, 1.3, np.zeros(3))
+    a = rng.normal(size=(mesh.n_elem, 6, 6))
+    fixed = np.zeros(mesh.n_dof, bool)
+    fixed[:90] = True
+    op = _AnisoMG(mesh, 0.3, 0.1 * a @ a.swapaxes(1, 2) + elastic_c(1.0, 0.3), SimpleNamespace(fixed=fixed), None,
+                  np.ones(mesh.n_elem), 1e-6, 10)
+    u = rng.normal(size=mesh.n_dof)
+    got = op.apply(u)
+    monkeypatch.setenv("LOADPATH_MGOPS", "numpy")
+    ref = op.apply(u)
+    assert np.abs(got - ref).max() < 1e-12 * np.abs(ref).max()
+
+
 def test_simple_cubic_cell_is_stiff_on_its_axes_and_soft_on_the_diagonal():
     """Analytic: thin axis rods carry a pull along their axis as the rod
     area does (E100 = rho/3 less the nodes), and bend off-axis, so E111 is
