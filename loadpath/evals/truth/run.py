@@ -26,6 +26,7 @@ import subprocess
 import sys
 import time
 
+from ... import membudget
 from . import fetch
 
 KIND_OF_CHECK = {"safetyFactor": "strength", "deflection": "strength", "buckling": "strength", "mass": "strength",
@@ -224,29 +225,50 @@ def run_case(case, manifest, out, tier):
     return run_surfacing(case, manifest, out)
 
 
-def _isolated(case_id, out, tier):
-    """One case in a fresh process (a surfacing run can hold several GB)."""
+def _raw(case, tier):
+    """What of a case sets its grid (membudget.fitting_field): the eval case's file, or a loaded import's study."""
+    if case.get("eval") or case.get("import"):
+        from .. import run as evalrun
+
+        if case.get("eval"):
+            with open(os.path.join(evalrun.HERE, "cases", case["eval"] + ".json")) as fh:
+                raw = json.load(fh)
+        else:
+            raw = {"resolution": {}}
+        return evalrun.apply_tier(raw, "coarse" if tier == "fast" else "full")
+    return {}
+
+
+def _isolated(case_id, out, tier, limit=None):
+    """One case in a fresh process (a surfacing run can hold several GB), its memory watched (membudget)."""
     p = os.path.join(out, case_id + ".row.json")
     t0 = time.time()
     log = os.path.join(out, case_id + ".log")      # stage lines as they happen: a killed run still says where it was
+    if os.path.exists(p):
+        os.remove(p)               # an earlier run's row must not stand in for this one's
     with open(log, "w") as lf:
-        subprocess.run([sys.executable, "-m", "loadpath.evals.truth.run", "--worker", case_id, "--out", out,
+        w = subprocess.Popen([sys.executable, "-m", "loadpath.evals.truth.run", "--worker", case_id, "--out", out,
                         "--tier", tier], stdout=lf, stderr=subprocess.STDOUT, text=True,
                        env=dict(os.environ, PYTHONUNBUFFERED="1"))
+        mem = membudget.watch(w.pid, lambda: w.poll() is None, limit)
+        w.wait()
     r = type("R", (), {"stdout": open(log).read(), "stderr": ""})
     if os.path.exists(p):
-        return json.load(open(p))
-    return {"case": case_id, "kind": "died", "pass": False, "seconds": round(time.time() - t0, 1),
-            "error": (r.stderr or r.stdout)[-600:], "checks": [], "metrics": {}}
+        return {**json.load(open(p)), "memory": mem}
+    if "stopped" not in mem:
+        mem["died"] = w.returncode
+    return {"case": case_id, "kind": "died", "pass": False, "seconds": round(time.time() - t0, 1), "memory": mem,
+            "error": membudget.failure(mem) + "; " + (r.stderr or r.stdout)[-600:], "checks": [], "metrics": {}}
 
 
 def table(rows):
-    lines = ["| case | pass | s | to truth rms (input) | p99 | faces | Class-A | notes |", "|---|---|---|---|---|---|---|---|"]
+    lines = ["| case | pass | s | peak GB | to truth rms (input) | p99 | faces | Class-A | notes |", "|---|---|---|---|---|---|---|---|---|"]
     for r in rows:
         m = r.get("metrics", {})
         ca = next((c for c in r["checks"] if c["check"] == "classA"), None)
+        gb = (r.get("memory") or {}).get("peakGB", "")
         if r["kind"] == "surfacing":
-            lines.append(f"| {r['case']} | {'pass' if r['pass'] else 'FAIL'} | {r['seconds']} | "
+            lines.append(f"| {r['case']} | {'pass' if r['pass'] else 'FAIL'} | {r['seconds']} | {gb} | "
                          f"{m.get('toTruthRms')} ({m.get('inputToTruthRms')}) | {m.get('toTruthP99')} | {m.get('faces')} | "
                          f"{'yes' if ca and ca['pass'] else 'no, ' + str(m.get('wiggleFaces')) + ' wiggle'} | |")
         else:
@@ -255,7 +277,7 @@ def table(rows):
                 # a pass that is nearly the whole solid block is not a design: show the mass against it
                 bad.append(f"{m['mass']:.1f} g, {100 * m['massReduction']:.0f}% under the solid block"
                            + (f"; method {r['choice'].get('method')}: {r['choice'].get('reason', '')}" if r.get("choice") else ""))
-            lines.append(f"| {r['case']} ({r['kind']}) | {'pass' if r['pass'] else 'FAIL'} | {r['seconds']} | | | | | "
+            lines.append(f"| {r['case']} ({r['kind']}) | {'pass' if r['pass'] else 'FAIL'} | {r['seconds']} | {gb} | | | | | "
                          f"{'; '.join(bad) or r.get('error', '')} |")
     return "\n".join(lines) + "\n"
 
@@ -283,6 +305,10 @@ def main(argv=None):
     ap.add_argument("--baseline")
     ap.add_argument("--gate", choices=["failures", "regressions"], default="failures")
     ap.add_argument("--list", action="store_true")
+    ap.add_argument("--memory-limit", type=float, metavar="GB",
+                    help="refuse or stop a case that needs more than this (default: what is free on this box)")
+    ap.add_argument("--ignore-memory", action="store_true",
+                    help="start cases whose recorded peak does not fit too (still stopped at the limit)")
     ap.add_argument("--worker", help=argparse.SUPPRESS)
     a = ap.parse_args(argv)
     m = fetch.load_manifest()
@@ -297,11 +323,17 @@ def main(argv=None):
         json.dump(row, open(os.path.join(a.out, case["id"] + ".row.json"), "w"), indent=1, default=str)
         return 0
     cases = _cases(m, a.cases, a.tier)
+    limit = a.memory_limit * 1e9 if a.memory_limit else None
     if a.list:
         for c in cases:
-            print(c["id"], "+".join(c["kinds"]), ",".join(c.get("tiers", [])))
+            print(membudget.line("truth-" + a.tier, " ".join((c["id"], "+".join(c["kinds"]), ",".join(c.get("tiers", [])))),
+                                 _raw(c, a.tier), limit, case=c["id"]))
         return 0
-    rows = [_isolated(c["id"], a.out, a.tier) for c in cases]
+    rows = []
+    for c in cases:
+        why = None if a.ignore_memory else membudget.refusal("truth-" + a.tier, c["id"], _raw(c, a.tier), limit)
+        rows.append({"case": c["id"], "kind": "refused", "refused": True, "pass": False, "seconds": 0.0, "checks": [],
+                     "metrics": {}, "error": why} if why else _isolated(c["id"], a.out, a.tier, limit))
     json.dump(rows, open(os.path.join(a.out, "results.json"), "w"), indent=1, default=str)
     md = table(rows)
     open(os.path.join(a.out, "results.md"), "w").write(md)

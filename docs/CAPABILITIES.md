@@ -479,6 +479,7 @@ python tests/test_tutorials.py                                    # every tutori
 python -m loadpath.evals.run --tier coarse --corpus 6 \
     --baseline loadpath/evals/baselines/coarse.json --gate regressions   # under 30 min
 python -m loadpath.evals.run --out evals-out/                     # full eval suite, hours
+python -m loadpath.evals.run --list                               # each case's recorded peak memory, and whether it fits this box
 python -m loadpath.benchmarks.run --out bench-out/                # top88 / top3d benchmarks
 python docs/gallery.py --evals evals-out/                         # refresh the Examples renders
 ```

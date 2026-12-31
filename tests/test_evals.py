@@ -151,7 +151,7 @@ def test_one_case_runs_on_the_whole_box():
     seen = []
     real, env = ev._run_isolated, dict(os.environ)
 
-    def fake(files, out, tier, critic_, jobs, spread):
+    def fake(files, out, tier, critic_, jobs, spread, limit=None):
         seen.append((len(files), jobs, os.environ.get("LOADPATH_THREADS"), os.environ.get("LOADPATH_WORKERS")))
         return []
     ev._run_isolated = fake

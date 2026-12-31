@@ -979,14 +979,21 @@ def _md_compare(rows, regress, improve):
     return "\n".join(lines) + "\n"
 
 
-def _case_bytes(path: str) -> float:
-    """Peak memory a case is expected to need (study._run_bytes by the most
-    cells it solves at once)."""
+def _case_name(f) -> str:
+    return f.get("name", "case") if isinstance(f, dict) else os.path.splitext(os.path.basename(f))[0]
+
+
+def _case_bytes(path, tier: str = "full") -> float:
+    """Peak memory a case is expected to need: the one recorded for it (membudget), else study._run_bytes by the
+    most cells it solves at once."""
+    from .. import membudget
     from ..spec import study_from_dict
     from ..study import _run_bytes, _study_cells
 
-    with open(path) as fh:
-        raw = json.load(fh)
+    seen = membudget.estimate(tier, _case_name(path))
+    if seen:
+        return max(seen["peakGB"], (seen.get("allowedGB") or 0.0) if seen.get("stopped") else 0.0) * 1e9
+    raw, base = _raw(path), HERE if isinstance(path, dict) else os.path.dirname(path)
     if "core" in raw:
         return _run_bytes(60_000)
     if "graph" in raw:
@@ -994,7 +1001,7 @@ def _case_bytes(path: str) -> float:
     if "enclosure" in raw:
         return float((raw.get("expect") or {}).get("peakBytes", 6e9))
     try:
-        return _run_bytes(_study_cells(study_from_dict(raw, base_dir=os.path.dirname(path))))
+        return _run_bytes(_study_cells(study_from_dict(raw, base_dir=base)))
     except Exception:  # noqa: BLE001 - it fails properly when run
         return _run_bytes(60_000)
 
@@ -1002,22 +1009,55 @@ def _case_bytes(path: str) -> float:
 def _died(f, tier, exc) -> dict:
     """The row of a case whose worker process died (killed for memory, a
     crash in native code): a failure of that case, not of the run."""
-    if isinstance(f, dict):
-        name = f.get("name", "case")
-    else:
-        name = os.path.splitext(os.path.basename(f))[0]
-    return {"case": name, "tier": tier, "pass": False, "skipped": False, "checks": [], "seconds": 0.0,
+    return {"case": _case_name(f), "tier": tier, "pass": False, "skipped": False, "checks": [], "seconds": 0.0,
             "error": f"worker process died ({type(exc).__name__}: {exc}); out of memory?"}
 
 
-def _run_isolated(files: list, out: str, tier: str = "full", critic=None, jobs: int = 1, spread=False) -> list:
+def _raw(f) -> dict:
+    if isinstance(f, dict):
+        return f
+    with open(f) as fh:
+        return json.load(fh)
+
+
+def _measured(fn, f, out, tier, critic, spread, limit=None) -> dict:
+    """The row of one case (`fn` is run_case) run in a process of its own that this one watches (membudget.run): with
+    its peak memory, and a row that says why when it outgrew the box."""
+    from .. import membudget
+
+    t0 = time.time()
+    row, mem = membudget.run(fn, f, out, tier, critic, spread, limit=limit)
+    if row is None:
+        row = {"case": _case_name(f), "tier": tier, "pass": False, "checks": [],
+               "seconds": time.time() - t0, "error": membudget.failure(mem)}
+        print(json.dumps({"stage": "caseDied", "case": row["case"], "error": row["error"]}), flush=True)
+    return {**row, "memory": mem}
+
+
+def _refused(files: list, tier: str, limit=None) -> dict:
+    """{position: row} of the cases whose recorded peak does not fit this box (membudget.refusal). Asked once, before
+    anything runs: what a neighbour holds later is not the box's size."""
+    from .. import membudget
+
+    rows = {}
+    for i, f in enumerate(files):
+        why = membudget.refusal(tier, _case_name(f), apply_tier(_raw(f), tier), limit)
+        if why:
+            print(json.dumps({"stage": "caseRefused", "case": _case_name(f), "error": why}), flush=True)
+            rows[i] = {"case": _case_name(f), "tier": tier, "pass": False, "refused": True, "checks": [],
+                       "seconds": 0.0, "error": why}
+    return rows
+
+
+def _run_isolated(files: list, out: str, tier: str = "full", critic=None, jobs: int = 1, spread=False,
+                  limit=None) -> list:
     """Run each case in a fresh spawned process, `jobs` at a time. In one
     long process the cases add up: a finished case leaves its peak behind
     (glibc keeps freed arenas and Python's allocator keeps its pools), the
     next case sits on top, and a full --jobs 1 run on the 15 GB cloud box
     was killed at ~14 GB on its seventh case although every case fits
-    alone. A worker that dies (out of memory) costs its own case: the pool
-    is rebuilt for the rest."""
+    alone. A case that dies or is stopped for memory costs its own row
+    (_measured); one stopped with others beside it runs again alone."""
     import multiprocessing as mp
     from concurrent.futures import ProcessPoolExecutor
     from concurrent.futures.process import BrokenProcessPool
@@ -1027,11 +1067,15 @@ def _run_isolated(files: list, out: str, tier: str = "full", critic=None, jobs: 
     todo = list(range(len(files)))
     while todo:
         ex = ProcessPoolExecutor(jobs, mp_context=mp.get_context("spawn"), max_tasks_per_child=1)
-        futs = {ex.submit(run_case, files[i], out, tier, critic, spread): i for i in todo}
+        futs = {ex.submit(_measured, run_case, files[i], out, tier, critic, spread, limit): i for i in todo}
         broken = False
         for fut, i in futs.items():
             try:
-                rows[i] = fut.result()
+                row = fut.result()
+                if jobs > 1 and {"stopped", "died"} & set(row["memory"]):
+                    broken = True
+                else:
+                    rows[i] = row
             except BrokenProcessPool as exc:
                 # one at a time, the case that died is the first without a
                 # result; with several running it could be any of them, so
@@ -1049,7 +1093,7 @@ def _run_isolated(files: list, out: str, tier: str = "full", critic=None, jobs: 
     return [rows[i] for i in range(len(files))]
 
 
-def _run_budgeted(files: list, out: str, tier: str = "full", critic=None, spread=False) -> list:
+def _run_budgeted(files: list, out: str, tier: str = "full", critic=None, spread=False, limit=None) -> list:
     """Run cases in processes, largest first, starting each only while the
     expected peaks of everything running fit in 80% of the memory available (the
     container's limit, when it has one)
@@ -1062,7 +1106,7 @@ def _run_budgeted(files: list, out: str, tier: str = "full", critic=None, spread
     from ..study import _available_bytes
 
     os.environ.setdefault("LOADPATH_WORKERS", "1")
-    need = {f: _case_bytes(f) for f in files}
+    need = {f: _case_bytes(f, tier) for f in files}
     budget = 0.8 * (_available_bytes() or 8e9)
     slots = max(1, os.cpu_count() or 1)
     queue = sorted(files, key=lambda f: -need[f])
@@ -1077,7 +1121,7 @@ def _run_budgeted(files: list, out: str, tier: str = "full", critic=None, spread
                 if len(running) >= slots:
                     break
                 if not running or used + need[f] <= budget:
-                    running[ex.submit(run_case, f, out, tier, critic, spread)] = f
+                    running[ex.submit(_measured, run_case, f, out, tier, critic, spread, limit)] = f
                     used += need[f]
                     queue.remove(f)
             done, _ = wait(running, return_when=FIRST_COMPLETED)
@@ -1140,12 +1184,26 @@ def main(argv=None):
     p.add_argument("--save-baseline", help="also write this run's scores (no traces) here, for --baseline")
     p.add_argument("--gate", choices=["failures", "regressions"], default="failures",
                    help="what the exit code counts")
+    p.add_argument("--list", action="store_true",
+                   help="print the cases with the peak memory recorded for the tier, and whether each fits now")
+    p.add_argument("--memory-limit", type=float, metavar="GB",
+                   help="refuse or stop a case that needs more than this (default: what is free on this box)")
+    p.add_argument("--ignore-memory", action="store_true",
+                   help="start cases whose recorded peak does not fit too (they are still stopped at the limit)")
     p.add_argument("--allow-voxel-confirm", action="store_true",
                    help="run although no tetrahedral mesher is installed (the safety-factor cases then "
                         "confirm on voxels and come out heavier than the baselines)")
     args = p.parse_args(argv)
     if args.merge:
         return _merge(args.merge, args.out, args.cases)
+    limit = args.memory_limit * 1e9 if args.memory_limit else None
+    if args.list:
+        from .. import membudget
+
+        for f in sorted(glob.glob(os.path.join(HERE, "cases", "*.json"))):
+            if not args.cases or _case_name(f) in args.cases:
+                print(membudget.line(args.tier, _case_name(f), apply_tier(_raw(f), args.tier), limit))
+        return 0
     from ..crosscheck import mesher_missing
 
     no_tets = mesher_missing()
@@ -1186,11 +1244,14 @@ def main(argv=None):
         # study an agent runs (the robot-arm upper arm, one box: 917 s
         # split, 786 s on every core, the same 186.1 g part).
         args.jobs = min(int(args.jobs), len(files))
+    refused = {} if args.ignore_memory else _refused(files, args.tier, limit)
+    order = [i for i in range(len(files)) if i not in refused]
+    todo = [files[i] for i in order]
     if args.jobs == "auto":
-        rows = _run_budgeted(files, args.out, args.tier, args.critic, args.spread)
+        rows = _run_budgeted(todo, args.out, args.tier, args.critic, args.spread, limit)
     elif os.environ.get("LOADPATH_EVAL_INPROCESS") == "1":
         # debugging: every case in this process (it accumulates; see _run_isolated)
-        rows = [run_case(f, args.out, args.tier, args.critic, args.spread) for f in files]
+        rows = [run_case(f, args.out, args.tier, args.critic, args.spread) for f in todo]
     else:
         if int(args.jobs) > 1:
             # One process per case; outcomes inside a case stay in that process.
@@ -1202,7 +1263,9 @@ def main(argv=None):
             # and the compiled kernels' threads split between the cases
             # (study._share_cores)
             os.environ.setdefault("LOADPATH_THREADS", str(max(1, (os.cpu_count() or 1) // int(args.jobs))))
-        rows = _run_isolated(files, args.out, args.tier, args.critic, int(args.jobs), args.spread)
+        rows = _run_isolated(todo, args.out, args.tier, args.critic, int(args.jobs), args.spread, limit)
+    by = {**dict(zip(order, rows)), **refused}
+    rows = [by[i] for i in sorted(by)]
     md = _md(rows)
     if no_tets:
         md = f"**No tet confirm** ({no_tets}): safety-factor cases confirmed on voxels; not comparable to the baselines.\n\n" + md
@@ -1217,7 +1280,7 @@ def main(argv=None):
         fh.write(md)
     if args.save_baseline:
         keep = ("case", "tier", "pass", "skipped", "best", "pareto", "checks", "seconds", "error", "spread",
-                "methodChoice", "process")
+                "methodChoice", "process", "memory")
         with open(args.save_baseline, "w") as fh:
             json.dump(_jsonable([{k: r[k] for k in keep if k in r} for r in rows]), fh, indent=1)
     print(md)

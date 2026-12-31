@@ -1,0 +1,80 @@
+"""Peak memory per eval case: measured from outside, refused before the start, stopped before the kernel (membudget)."""
+# ci-group: study
+import json
+import os
+import subprocess
+import sys
+
+import numpy as np
+
+from loadpath import membudget as mb
+from loadpath.evals import run as ev
+
+
+def _hold(mb_, how="here"):
+    """Touch `mb_` MB, here or in a process of its own, and return a row."""
+    code = f"import numpy as np, time; x = np.ones(int({mb_}e6 / 8)); time.sleep(0.6)"
+    if how == "child":
+        subprocess.run([sys.executable, "-c", code], check=True)
+    else:
+        exec(code, {})  # noqa: S102 - our own two lines
+    return {"case": "hold", "pass": True, "blob": "x" * 300_000}     # larger than a pipe's buffer
+
+
+def _exit(code):
+    os._exit(code)
+
+
+def _row(path, out, tier="full", critic=None, spread=False):
+    return _hold(1500 if "big" in path else 1)
+
+
+def test_peak_counts_what_the_case_started():
+    row, mem = mb.run(_hold, 400, "child")
+    assert row["pass"] and len(row["blob"]) == 300_000
+    # the array, and two interpreters under 0.4 GB each
+    assert 0.4 <= mem["peakGB"] <= 1.2, mem
+
+
+def test_a_case_over_the_limit_is_stopped_and_says_so():
+    row, mem = mb.run(_hold, 1500, limit=0.9e9)
+    assert row is None and 0.9 <= mem["peakGB"] < 1.7 and mem["allowedGB"] == 0.9
+    assert "stopped for memory" in mb.failure(mem) and "0.9 GB allowed" in mb.failure(mem)
+    row, mem = mb.run(_exit, 3)
+    assert row is None and mem["died"] == 3 and "exit code 3" in mb.failure(mem)
+
+
+def test_refusal_reads_the_record_and_names_the_field(tmp_path):
+    p = str(tmp_path / "memory.json")
+    rows = [{"case": "a", "seconds": 10, "memory": {"peakGB": 8.3, "allowedGB": 13.0}},
+            {"case": "b", "seconds": 10, "memory": {"peakGB": 12.9, "allowedGB": 13.0, "stopped": "it held 13 GB"}},
+            {"case": "crashed", "memory": {"peakGB": 1.0, "died": 1}}, {"case": "not run", "refused": True}]
+    book = mb.record("full", rows, p, "abc")
+    assert set(book["full"]) == {"a", "b"} and json.load(open(p)) == book
+    raw = {"designSpace": [], "resolution": {"maxElements": 80_000}}
+    assert mb.refusal("full", "a", raw, 8.4e9, book) is None
+    assert mb.refusal("full", "never measured", raw, 1e9, book) is None
+    why = mb.refusal("full", "a", raw, 4.3e9, book)
+    # half the memory above the interpreter's: 2^-(3/4) of the cells
+    assert "peaked at 8.3 GB" in why and f"resolution.maxElements: {int(80_000 * 0.5 ** 0.75)}" in why, why
+    # a stopped case showed a floor, not a peak: no better off on the same box
+    assert "outgrew 13.0 GB" in mb.refusal("full", "b", raw, 13.2e9, book)
+    # a pitch goes as the cube root of the cells, and never comes out finer
+    f = mb.fitting_field({"enclosure": {}, "expect": {"brief": {"resolution": {"pitch": 1.0}}}}, 8.3e9, 4.3e9)
+    assert np.isclose(float(f.split(": ")[1]), 0.5 ** -0.25, atol=0.011), f
+
+
+def test_evals_stop_the_big_case_and_keep_the_others(tmp_path):
+    rows = [ev._measured(_row, f, str(tmp_path), "coarse", None, False, 0.9e9) for f in ("small.json", "big.json")]
+    assert rows[0]["pass"] and rows[0]["memory"]["peakGB"] < 0.9
+    assert rows[1]["case"] == "big" and not rows[1]["pass"] and "stopped for memory" in rows[1]["error"]
+
+
+def test_a_refused_case_is_a_row_not_a_run(tmp_path, monkeypatch):
+    monkeypatch.setattr(mb, "RECORDS", str(tmp_path / "memory.json"))
+    mb.record("full", [{"case": "arm-link", "memory": {"peakGB": 6.0, "allowedGB": 13.0}}], commit="abc")
+    f = os.path.join(ev.HERE, "cases", "arm-link.json")
+    rows = ev._refused([f], "full", 3e9)
+    assert rows[0]["refused"] and not rows[0]["pass"] and "resolution." in rows[0]["error"]
+    assert ev._refused([f], "full", 7e9) == {}
+    assert ev._case_bytes(f, "full") == 6.0e9
