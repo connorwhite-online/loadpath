@@ -298,7 +298,6 @@ def score(d: str, pictures: bool = True, like: dict | None = None) -> dict:
     from ..drawncheck import drawn_check
     from ..enclosure import delivered_surface
     from ..spec import study_from_dict
-    from ..step import read_step
     from ..surfaceread import _step
 
     d = os.path.abspath(d)
@@ -346,7 +345,7 @@ def score(d: str, pictures: bool = True, like: dict | None = None) -> dict:
         if not found:
             unread.append(f"no STEP of the {h} was delivered")
             continue
-        found, some = _step(read_step(found[0]))
+        found, some = _step(found[0])
         rows += [(False, f"{h} {f['where']}: {f['what']} {f['why']}") for f in found] or [(True, "")] * some
         if not some:
             unread.append(f"the {h}'s STEP is facets, with no face to grade")

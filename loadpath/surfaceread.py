@@ -8,17 +8,19 @@ limit of its own:
 - openings, pockets: the rims of a product's ports and of what its snaps drop into (`rimcheck`), on the mesh;
 - ragged: the generated surface away from anything drawn, where it folds or pinches (`unevenness`, read by reconstruct as it
   makes the part; a mesh from elsewhere has its own edges, and nothing says which are meant);
-- step: the grade of a STEP with curved faces (`classa.check`, what `surface-check` prints), where the run wrote one.
-  A STEP of facets has nothing to grade: its joints are the mesh's.
+- flats: an area that reads as flat and is several planes (`flatfaces`), on the mesh;
+- step: the grade of a STEP with curved faces and its ripples (what `loadpath surface-check` prints), where the run wrote one.
+  A STEP of facets has nothing to grade: its joints and flats are the mesh's.
 
 The block is {"ok", "checks", "findings", "notRead", "seconds"}. `checks` says of each reading "clean", "N found", "nothing to read", or
 "not read: why"; `findings` is a list of {"check", "what", "where", "at", "why"}: `where` is a region, an opening or a STEP face or
 edge, `at` a point in mm to put a close-up on. `ok` is False with any finding, True when every check that applies was read and
 found nothing, and None when one could not be read (embreex missing, most often): unread is never clean.
 
-What none of them reads is in `notRead`, in every block, because the close-ups show it: on 2026-12-31 a motor mount read clean at
-every joint (worst 5% ragged) with two faceted stubs on its side posts, crumpled seams along its base, and streaks across its flat
-motor face. So `ok` True is "nothing found where it was read", and the close-ups still have to be opened.
+`notRead` says what the block did not look at, and there the close-ups have to be opened. `ragged` needs a part `reconstruct` has
+just made (on an STL read back, by `verify` or from an enclosure's half, nothing tells grown surface from drawn), and leaves out what
+runs near a keep-out or the edge of the design space. On 2026-12-31 a motor mount had two raw stubs there, on its side posts, with facets
+turning up to 115 degrees from one to the next, and no reading named them.
 
 A finding does not change whether a part `passes`, which stays its strength and its drawn geometry: on 2026-12-31 23 of 29 parts
 had one. What changes is that such a part is not called finished: `finished` in report.json's `deliver` and in checks.json is
@@ -28,8 +30,8 @@ from __future__ import annotations
 
 import time
 
-NOT_READ = ("facets, lumps and creases of the grown body away from a kept region or an opening",
-            "a face meant flat that came out as several planes")
+NOT_READ = ("facets, lumps and creases of the grown body away from a kept region or an opening",            # `ragged` had nothing to read
+            "facets, lumps and creases of the grown body within a member's thickness of a keep-out or the design space's edge")  # it had
 SHOWN = 6                # findings told one by one among the warnings; the block has them all
 
 
@@ -55,7 +57,8 @@ def _block(rows, t0, part=None) -> dict:
     said = {c: f"not read: {why}" if why else "nothing to read" if not some else f"{len(fs)} found" if fs else "clean"
             for c, fs, why, some in rows}
     unread = any(why for _, _, why, _ in rows)
-    return {"ok": False if found else None if unread else True, "checks": said, "findings": found, "notRead": list(NOT_READ),
+    return {"ok": False if found else None if unread else True, "checks": said, "findings": found,
+            "notRead": [NOT_READ[any(c.startswith("ragged") for c in said)]],
             "seconds": round(time.perf_counter() - t0, 2)}
 
 
@@ -99,34 +102,53 @@ def _ragged(mesh):
              "why": f"it turns {s['degrees']:.0f} degrees off the surface round it"} for s in got["spots"]], True
 
 
-def _step(shape):
-    from .classa import check
-    from .step import _faces_report
+def _flats(mesh):
+    from .flatfaces import flat_faces
 
-    if not _faces_report(shape, [])["smoothArea"]:
+    mesh = mesh.copy()
+    mesh.merge_vertices()
+    got = flat_faces(mesh)
+    return [_flat({**r, "point": r["stepAt"]}, got["limit"], "flats") for r in got["flats"] if not r["ok"]], bool(got["flats"])
+
+
+def _flat(r, limit, check):
+    return {"check": check, "what": "patchwork", "where": f"flat face of {r['area']:g} mm2", "at": _point(r["point"]),
+            "why": f"{r['pieces']} pieces up to {r.get('step', r.get('value')):.3g} mm off each other, {limit:g} allowed; "
+                   f"{r['flatness']:.3g} mm out of flat"}
+
+
+def _step(path):
+    """What `loadpath surface-check` says of the STEP file, with every failure's place."""
+    from .classa import check_file
+    from .step import _faces_report, read_step
+
+    if not _faces_report(read_step(path), [])["smoothArea"]:
         return [], False
-    out = []
-    for f in check(shape)["failures"]:
-        where = f"STEP face {f['face']}" if "face" in f else f"STEP edge {f['edge']} (faces {f['faces'][0]}-{f['faces'][1]})" \
-            if len(f.get("faces") or []) > 1 else f"STEP edge {f.get('edge')}"
-        num = f"{f['value']:.3g} {f.get('unit', '')}".strip() if isinstance(f.get("value"), (int, float)) else str(f.get("value"))
-        lim = f", {f['limit']:.3g} allowed" if isinstance(f.get("limit"), (int, float)) else ""
-        out.append({"check": "step", "what": str(f["metric"]), "where": where, "at": _point(f.get("point")), "why": num + lim})
+    rep, out = check_file(path), []
+    for f in rep["failures"]:
+        if f["metric"] == "flat":
+            out.append(_flat(f, f["limit"], "step"))
+            continue
+        where = f"STEP face {f['face']}" if "face" in f else f"STEP edge {f['edge']} (faces {f['faces'][0]}-{f['faces'][1]})"
+        out.append({"check": "step", "what": f["metric"], "where": where, "at": _point(f["point"]),
+                    "why": f"{f['value']:.3g} {f['unit']}, {f['limit']:.3g} allowed"})
+    for f in (rep.get("faceWiggle") or {}).get("failures") or []:
+        out.append({"check": "step", "what": "ripple", "where": f"STEP face {f['face']}", "at": _point(f["from"]),
+                    "why": f"a wave that repeats, {f['heightUm']:.3g} um high, turning {f['turnDeg']:.3g} deg"})
     return out, True
 
 
 def read(study, mesh, step=None, part=None) -> dict:
-    """The surface block of one part: `mesh` against its `study`, and `step`, the shape its STEP was written from. `part`: a name
+    """The surface block of one part: `mesh` against its `study`, and `step`, the path of its STEP file, if one was written. `part`: a name
     put on each finding, for a product of several."""
     t0 = time.perf_counter()
-    got, why = _tried(lambda: _joints(study, mesh))
-    rows = [("joints", *((got[0], None, got[1]) if got else (None, why, True)))]
-    found, some = _ragged(mesh)
-    if some:
-        rows.append(("ragged", found, None, some))
+    todo, rows = [("joints", lambda: _joints(study, mesh)), ("flats", lambda: _flats(mesh)), ("ragged", lambda: _ragged(mesh))], []
     if step is not None:
-        got, why = _tried(lambda: _step(step))
-        rows.append(("step", *((got[0], None, got[1]) if got else (None, why, True))))
+        todo.append(("step", lambda: _step(step)))
+    for name, what in todo:
+        got, why = _tried(what)
+        if name != "ragged" or why or got[1]:            # (a mesh nobody says was generated is under `notRead`)
+            rows.append((name, *((got[0], None, got[1]) if got else (None, why, True))))
     return _block(rows, t0, part)
 
 
@@ -164,9 +186,9 @@ def product(halves, exterior=None, openings=(), report=None, skin=1.6, base_dir=
     gone = [k for k, h in halves.items() if h is None]
     halves = {k: h for k, h in halves.items() if h is not None}
     parts = {k: read(st, m, part=None if one else k) for k, (st, m) in halves.items()}
-    rows = [("joints" if one else f"joints ({k})", b["findings"],
-             b["checks"]["joints"].partition("not read: ")[2] or None, b["checks"]["joints"] != "nothing to read")
-            for k, b in parts.items()] + [(f"joints ({k})", None, "it was not delivered", True) for k in gone]
+    rows = [(c if one else f"{c} ({k})", [f for f in b["findings"] if f["check"] == c], said.partition("not read: ")[2] or None,
+             said != "nothing to read") for k, b in parts.items() for c, said in b["checks"].items()]
+    rows += [(f"joints ({k})", None, "it was not delivered", True) for k in gone]
 
     def port(o):
         if not isinstance(o["inward"], str):             # (a slanted way in)
