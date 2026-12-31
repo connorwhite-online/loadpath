@@ -92,7 +92,9 @@ def check(study, outcome, contact_band: float | None) -> dict:
         return {"checked": False, "reason": source}
     if goal is None:
         return {"checked": False, "reason": "the goal has no safety factor to read it against"}
-    if not outcome.report.get("confirm"):
+    if (outcome.report.get("confirm") or {}).get("method") != "tet":
+        # a voxel confirm too: the thinned part is read on tets, and over a voxel reading the ratio would be the
+        # two methods' difference as much as the lost wall's
         return {"checked": False, "reason": "the delivered part has no tetrahedral reading to compare with (goal.confirm)"}
     move = 0.5 * acc
     base = {"accuracyMm": acc, "totalWidthMm": acc, "perSideMm": move, "source": source, "goal": goal}

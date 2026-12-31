@@ -1794,7 +1794,7 @@ def _print_tolerance(result: StudyResult, on_progress=None) -> StudyResult:
 
     if want is None:
         # asked for by nobody: only where it can be read, and quietly where it cannot
-        if not o.report.get("confirm") or result.study.goal.safety_factor is None \
+        if (o.report.get("confirm") or {}).get("method") != "tet" or result.study.goal.safety_factor is None \
                 or printtolerance.accuracy(result.study, (o.report.get("material") or {}).get("name"))[0] is None:
             return result
 

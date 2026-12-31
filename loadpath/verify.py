@@ -1222,7 +1222,7 @@ def _solve_cut(cg, nu, fixed, springs, e_mat, moduli, rhs, memo=None, lowrank=No
             k = (k + e_mat * springs).tocsr()
         stiff.cutgrid = cg
         if memo is not None:
-            memo.update(stiff=stiff, k=k, hm=hm)
+            memo.update(stiff=stiff, k=k, hm=hm, **_past_usual(hm))
             return stiff, _memo_solve(memo, rhs)
         us = direct.solve_many(k, rhs, hm.node_ijk, limit=direct.verify_dofs())
         if us is None:
@@ -1232,6 +1232,16 @@ def _solve_cut(cg, nu, fixed, springs, e_mat, moduli, rhs, memo=None, lowrank=No
     if memo is not None:
         memo.update(stiff=stiff, k=None, hm=hm)
     return stiff, stiff.solve_many(rhs)
+
+
+def _past_usual(hm) -> dict:
+    """The memo's `limit` for an assembled grid past direct.large_dofs() and under the multigrid's cells: a
+    factor up to direct.verify_dofs(), as a check without a memo gets. Without it a wrist link's 94k-cell
+    confirm (its ring's patches one CG each) took 117 s beside 17 s for one just under the size."""
+    from . import direct
+
+    lim = direct.verify_dofs()
+    return {"limit": lim} if direct.large_dofs() < hm.n_dof <= lim else {}
 
 
 def _memo_solve(memo, rhs):
@@ -1924,7 +1934,7 @@ def _solve_grid(study: Study, g, nu, moduli, rhs, memo=None):
     if bc.springs is not None:
         k = (k + mat.E * bc.springs).tocsr()
     if memo is not None:
-        memo.update(stiff=stiff, k=k, hm=hm)
+        memo.update(stiff=stiff, k=k, hm=hm, **_past_usual(hm))
         return stiff, _memo_solve(memo, rhs)
     # One factorization for every case where the grid is small enough for
     # it (direct.py). Past that, CG: 1e-6 is three-plus significant figures

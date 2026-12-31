@@ -277,3 +277,15 @@ Result (run 51456981560, 60 min cap): every outcome one body and valid, ladder 0
 SF 17.2 / 15.5 / 8.0; constrained 309 g SF 3.37 (t 1,880 s), 301 g SF 3.53 (t 2,618 s), 291 g SF 0.91 fails (t 3,287 s).
 Before: three fills, none verified, SF 0.0. Part after skin step 159k triangles in the delivered path; peak RSS 10.4 GB.
 Open: the all-balls neck candidate in the first pinch round still reads a whole 2M-triangle mesh.
+
+## Step 10: the agent-mcp tutorial, quick mode (issue #130), 4-core 2.1 GHz cloud box, 2026-12-31
+
+48 min (2853 s) on a CI runner. Three causes, found from py-spy samples and the jobs' progress.jsonl:
+1. The tutorials job installed no PARDISO (the READMEs tell a reader to install `fast`), so every check ran AMG-CG and
+   SuperLU. The first check of the solid block 68 -> 28 s, its SF 23.110584 both ways; the tutorial 1026 s here,
+   every expect.json bound met unchanged.
+2. A check with a memo (rings, seats) on an assembled grid past `direct.large_dofs()` (300k) and under the
+   multigrid's 100k cells was not given `direct.verify_dofs()`, so each ring patch was a CG of its own: the 94,519-cell
+   confirm 117 s alone -> 39 s with two tutorials running beside it, SF 9.9135 and 9.9128. Full runs take this path too.
+3. The print-tolerance reading (tets on the thinned part) ran after a voxel confirm, where it has no tetrahedral reading to
+   compare with: 113 s of the second job for a ratio of two methods. It now needs a tet confirm, as its schema says.

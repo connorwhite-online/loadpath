@@ -220,3 +220,26 @@ def test_check_grid_takes_one_factor_and_matches_the_multigrid(monkeypatch):
     for a, b in zip(us, mg_us):
         assert np.allclose(a, b, rtol=0, atol=1e-5 * np.abs(b).max())
     assert np.allclose(again[0], us[0], rtol=0, atol=1e-9 * np.abs(us[0]).max())
+
+
+def test_assembled_check_grid_past_the_usual_size_is_factored_with_a_memo(monkeypatch):
+    """Between direct.large_dofs() and the multigrid's cells a memo's check takes one factor too, not a CG a
+    right-hand side, and gives the CG's answer."""
+    from loadpath import direct, verify
+
+    if direct.backend() not in ("pardiso", "accelerate"):
+        pytest.skip("no PARDISO or Accelerate here")
+    cg = _block(cells=(12, 6, 4))
+    x = cg.mesh.node_xyz
+    fixed = np.repeat(x[:, 0] < 1e-9, 3)
+    f = np.zeros(cg.mesh.n_dof)
+    f[3 * np.nonzero(x[:, 0] > x[:, 0].max() - 1.5)[0] + 2] = -1.0
+    monkeypatch.setenv("LOADPATH_DIRECT_DOFS", "10,10")   # this small grid is past the usual size
+    memo = {}
+    us = verify._solve_cut(cg, NU, fixed, None, E, E, [f], memo)[1]
+    assert memo.get("ds") is not None and "cg" not in memo
+    monkeypatch.setenv("LOADPATH_VERIFY_DIRECT_DOFS", "0")
+    memo = {}
+    cgs = verify._solve_cut(cg, NU, fixed, None, E, E, [f], memo)[1]
+    assert memo.get("cg") is not None
+    assert np.allclose(us[0], cgs[0], rtol=0, atol=1e-4 * np.abs(us[0]).max())

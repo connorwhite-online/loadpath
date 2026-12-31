@@ -300,9 +300,9 @@ jobs:
     needs: plan
     if: needs.plan.outputs.tutorials == 'true'
     runs-on: ubuntu-latest
-    # agent-mcp took 58 of 60 minutes on 2026-12-31 (the longest job of a run that took 95): it has its own
-    # limit, so a slow runner does not fail it, and the slowest tutorials come first in the list so they
-    # start first. Measured: step-import 37 min, urdf-arm-link 25, the rest under 20.
+    # The slowest tutorials come first in the list so they start first. `fast` (PARDISO) is what the READMEs
+    # tell a reader to install: without it every check ran on iterative solves, and agent-mcp took 48-58 minutes
+    # on a runner (17 with it on a 4-core box, 2026-12-31).
     timeout-minutes: ${{ matrix.timeout || 60 }}
     strategy:
       fail-fast: false
@@ -318,7 +318,7 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-      - run: pip install -e ".[render,flow,mcp,step,exterior]"
+      - run: pip install -e ".[render,flow,mcp,step,exterior,fast]"
       - run: python tests/test_tutorials.py ${{ matrix.tutorial }} --keep "$RUNNER_TEMP/tutorial"
       # a failed tutorial's report, study and fields, small enough to keep: the
       # optimized part differs by CPU, so this is the only way to rebuild it
