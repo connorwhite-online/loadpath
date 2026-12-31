@@ -1,3 +1,4 @@
+"""Write one interior product's files: `python -m loadpath.evals.interiors NAME OUT_DIR [--as-built]`."""
 import sys
 
 from . import PRODUCTS, write

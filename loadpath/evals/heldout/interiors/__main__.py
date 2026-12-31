@@ -1,3 +1,4 @@
+"""Write one held-out interior product's files, as loadpath.evals.interiors does for its own."""
 import importlib
 import sys
 
