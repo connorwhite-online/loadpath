@@ -8,7 +8,7 @@
 set -euo pipefail
 LIMIT=${LIMIT:-4}
 if [ "${EVENT:-}" = push ]; then echo "push run: exempt"; exit 0; fi
-HEAVY=".github/workflows/evals.yml .github/workflows/truth.yml .github/workflows/product-surfaces.yml .github/workflows/dream-recorder.yml .github/workflows/seated-dofs.yml .github/workflows/profile-case.yml .github/workflows/trace-case.yml .github/workflows/run-study.yml .github/workflows/change-benchmark.yml"
+HEAVY=".github/workflows/evals.yml .github/workflows/truth.yml .github/workflows/product-surfaces.yml .github/workflows/dream-recorder.yml .github/workflows/seated-dofs.yml .github/workflows/profile-case.yml .github/workflows/trace-case.yml .github/workflows/run-study.yml .github/workflows/change-benchmark.yml .github/workflows/interiors.yml"
 rows=$(for st in in_progress queued pending waiting; do
   gh api "repos/$REPO/actions/runs?status=$st&per_page=100" \
     --jq '.workflow_runs[]|select(.event!="push")|[.id,(.path|split("@")[0]),.actor.login,.created_at,.html_url]|@tsv'

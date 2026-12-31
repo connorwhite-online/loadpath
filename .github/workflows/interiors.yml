@@ -1,0 +1,64 @@
+# The interior judging products (loadpath/evals/interiors): each drawn from its maker's own CAD, handed to
+# `loadpath enclosure --run`, and uploaded with its parts, report and score. One job a product: two of them side by side
+# do not fit a 16 GB box. A product whose interior fails still uploads; the job is red only when nothing was delivered.
+name: interiors
+
+on:
+  workflow_dispatch:
+    inputs:
+      products:
+        description: "Product names as a JSON list (python -m loadpath.evals.interiors lists them)"
+        default: '["tinywatch", "multisensor", "omi", "ubo"]'
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  # the shared limit on long hand-started runs (.github/scripts/heavy_gate.sh)
+  slot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      - run: bash .github/scripts/heavy_gate.sh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          EVENT: ${{ github.event_name }}
+  product:
+    needs: slot
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        name: ${{ fromJSON(inputs.products) }}
+    env:
+      NAME: ${{ matrix.name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - run: pip install -e '.[render,step,surface,exterior,crosscheck]'
+      - run: python -m loadpath.evals.interiors "$NAME" "$GITHUB_WORKSPACE/out"
+      - name: Design it
+        run: |
+          cd out
+          /usr/bin/time -v timeout 13500 python -m loadpath enclosure "$NAME.brief.json" --out enc --run > enc.log 2> enc.err || true
+          tail -c 3000 enc.log; tail -n 40 enc.err
+          test -n "$(find enc -name '*.stl' -path '*design*' -o -name '*.stl' -path '*conventional*' | head -1)"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: interior-${{ matrix.name }}
+          path: out
