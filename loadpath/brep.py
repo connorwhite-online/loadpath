@@ -295,6 +295,26 @@ def _shape_surfaces(shape, out):
     return out
 
 
+def drawn_cylinders(study):
+    """Every cylinder drawn in the study's kept and kept-out regions, however
+    deep in a union or a cut. A plan's exact leaves hold only the regions
+    that are exact shapes whole: screw holes less an imported pad's mesh
+    reach the part as that mesh's facets, and nothing said they were round
+    (the step-import tutorial's four M3 holes)."""
+    from .shapes import Boolean, Cylinder, Union
+
+    out, todo = [], [r.shape for r in (*study.preserve, *study.keep_out)]
+    while todo:
+        q = todo.pop()
+        if isinstance(q, Cylinder):
+            out.append(q)
+        elif isinstance(q, Boolean):
+            todo += q.parts
+        elif isinstance(q, Union):
+            todo += q.shapes
+    return out
+
+
 def surfaces(plan):
     """The exact surfaces of a CSG plan's exact leaves, one per distinct
     plane, cylinder or sphere (pieces of one plane share it)."""
@@ -650,9 +670,10 @@ def _fit(P, tol):
     return GeomAPI_PointsToBSpline(arr, 2, 5, GeomAbs_C2, tol).Curve()
 
 
-def smooth_brep(mesh, plan, patches=PATCHES, order=gpatch.D, progress=None):
+def smooth_brep(mesh, plan, patches=PATCHES, order=gpatch.D, progress=None, drawn=()):
     """The part as an OpenCascade solid: exact faces on the plan's planes,
-    cylinders and spheres, smooth B-spline patches elsewhere. Returns
+    cylinders and spheres and on the `drawn` shapes' cylinders, smooth
+    B-spline patches elsewhere. Returns
     (solid, report). Raises if the construction fails."""
     import time
 
@@ -676,6 +697,8 @@ def smooth_brep(mesh, plan, patches=PATCHES, order=gpatch.D, progress=None):
 
     t0 = time.time()
     surfs = surfaces(plan) if plan is not None else []
+    for q in drawn:                                 # their walls: an end is only where a hole was drawn to
+        surfs += [x for x in _shape_surfaces(q, []) if x.kind == "cylinder"]
     lab = label(mesh, surfs)
     keys = {}
     geo = {}

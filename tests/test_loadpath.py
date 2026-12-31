@@ -1591,7 +1591,7 @@ def test_reconstruct_smooths_the_staircase_off_a_tilted_member():
         res = med - np.polyval(np.polyfit(np.arange(len(med)), med, 1), np.arange(len(med)))
         return med.mean(), 0.5 * (np.percentile(res, 98) - np.percentile(res, 2))
 
-    r0, ripple0 = profile(reconstruct(s, d, x, ReconstructOptions(axial=False))[0])
+    r0, ripple0 = profile(reconstruct(s, d, x, ReconstructOptions(axial=False, fair=False))[0])
     r1, ripple1 = profile(reconstruct(s, d, x)[0])
     assert ripple0 > 0.25, ripple0             # the staircase is there without it
     assert ripple1 < 0.4 * ripple0, (ripple0, ripple1)

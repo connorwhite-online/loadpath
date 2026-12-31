@@ -841,7 +841,7 @@ def _plan_manifold(plan, budget, faces, notes):
     return m3d.Manifold.batch_boolean([_plan_manifold(k, budget, faces, notes) for k in plan.kids], kind)
 
 
-def _plan_on_mesh(plan, budget, faces, notes):
+def _plan_on_mesh(plan, budget, faces, notes, drawn=()):
     """A plan with an exact positive body (a box envelope, a drawn boss) as
     an OpenCascade solid built on its finished mesh, the way _cut_on_mesh
     builds a cut; None when a curved surface in it is not a cylinder, or the
@@ -859,7 +859,7 @@ def _plan_on_mesh(plan, budget, faces, notes):
         return None
     found = []
     try:
-        return _finished_solid(_plan_manifold(plan, budget, faces, found), exact, found, notes)
+        return _finished_solid(_plan_manifold(plan, budget, faces, found), [*exact, *drawn], found, notes)
     except RuntimeError as e:
         notes.append({"warning": f"exact faces on the finished mesh failed ({e}); built by OpenCascade instead"})
         return None
@@ -874,12 +874,13 @@ def _mesh_of(man):
     return trimesh.Trimesh(np.array(out.vertices, np.float64), np.array(out.faces, np.int64), process=False)
 
 
-def _build_normal(plan, budget, faces, notes):
-    """The OpenCascade shape of a plan in normal form (_normal), or None."""
+def _build_normal(plan, budget, faces, notes, drawn=()):
+    """The OpenCascade shape of a plan in normal form (_normal), or None.
+    What lies on the cylinders of the shapes `drawn` is exact too."""
     tried = []
     got = _normal(plan, budget, faces, tried)
     if got is None:
-        return _plan_on_mesh(plan, budget, faces, notes)
+        return _plan_on_mesh(plan, budget, faces, notes, drawn)
     if got[0].is_empty():
         return None
     notes.extend(tried)
@@ -890,11 +891,11 @@ def _build_normal(plan, budget, faces, notes):
     tools = [t for t in tools if (t[1] ^ body).volume() > 1e-9]
     if not tools:
         try:
-            return _finished_solid(body, [], notes, notes)
+            return _finished_solid(body, list(drawn), notes, notes)
         except RuntimeError:
             return _body_shape(body)
     try:
-        return _cut_on_mesh(body, tools, notes)
+        return _cut_on_mesh(body, tools, notes, drawn)
     except RuntimeError as e:
         notes.append({"warning": f"exact faces on the finished mesh failed ({e}); cut by OpenCascade instead"})
     return _cut_exact(body, [t[:2] for t in tools], notes)
@@ -905,7 +906,7 @@ WELD = 2e-3           # mm: edges the cut leaves shorter than this collapse (sli
 EDGE_TOL = 1e-3       # mm: a seam edge's chord against the cylinder (CHORD_TOL sag, welded)
 
 
-def _cut_on_mesh(body, tools, notes):
+def _cut_on_mesh(body, tools, notes, drawn=()):
     """The manifold `body` less the exact cutters `tools`, as an OpenCascade
     solid built from the finished mesh: no OpenCascade boolean at all.
 
@@ -940,7 +941,8 @@ def _cut_on_mesh(body, tools, notes):
             if abs(exact_manifold(t[2]).volume() - man.volume()) <= 1e-9 * max(man.volume(), 1.0):
                 man = fine
         cut.append(man)
-    return _finished_solid(body - m3d.Manifold.batch_boolean(cut, m3d.OpType.Add), [t[2] for t in tools], notes, notes)
+    return _finished_solid(body - m3d.Manifold.batch_boolean(cut, m3d.OpType.Add), [*(t[2] for t in tools), *drawn], notes,
+                           notes)
 
 
 def _finished_solid(part, exact, found, notes):
@@ -1695,7 +1697,7 @@ def _bezier_faces(shape):
     return out
 
 
-def _smooth_shape(part, plan, patches, notes, degree=None):
+def _smooth_shape(part, plan, patches, notes, degree=None, drawn=()):
     """surface="smooth": the finished mesh as a B-rep of smooth patches with
     its exact faces exact (brep.py), or None (and a note) when that does not
     come out a valid solid within 0.2% of the mesh's volume."""
@@ -1708,7 +1710,7 @@ def _smooth_shape(part, plan, patches, notes, degree=None):
     from .sharp import mesh_distance
 
     try:
-        solid, rep = smooth_brep(part, plan, patches, **({"order": int(degree)} if degree else {}))
+        solid, rep = smooth_brep(part, plan, patches, drawn=drawn, **({"order": int(degree)} if degree else {}))
         vol = _volume(solid)
         if not BRepCheck_Analyzer(solid).IsValid() or abs(vol - abs(part.volume)) > 2e-3 * abs(part.volume):
             raise RuntimeError(f"invalid or {abs(vol / abs(part.volume) - 1):.2%} off in volume")
@@ -1875,9 +1877,9 @@ def _unify(shape, edges=True):
             yield TopoDS.Face(fe.Current())
             fe.Next()
 
-    def merged(skip):
+    def merged(skip, edges):
         work = BRepBuilderAPI_Copy(shape).Shape() if valid else shape
-        u = ShapeUpgrade_UnifySameDomain(work, edges and not planes_only, True, False)
+        u = ShapeUpgrade_UnifySameDomain(work, edges, True, False)
         u.SetLinearTolerance(1e-5)
         for f in faces_of(work) if planes_only or skip else ():
             pl = plane(f)
@@ -1892,10 +1894,13 @@ def _unify(shape, edges=True):
     valid = BRepCheck_Analyzer(shape).IsValid()
     # a flat whose outline touches itself may not merge into a valid face
     # either way: that one then stays in facets, and the rest still merge
-    for planes_only, skipping in ((False, False), (True, False), (False, True), (True, True)):
+    # (first with the edges between them as they were: joining those is what
+    # a bore's rim along a drawn mesh's facets does not take)
+    for planes_only, skipping, join in dict.fromkeys(((False, False, edges), (False, False, False), (True, False, False),
+                                                      (False, True, edges), (True, True, False))):
         skip = []
         while True:
-            out = merged(skip)
+            out = merged(skip, join)
             if not valid or BRepCheck_Analyzer(out).IsValid():
                 return out
             bad = [(plane(f), *box(f)) for f in faces_of(out) if not BRepCheck_Analyzer(f).IsValid()] if skipping else []
@@ -1939,12 +1944,14 @@ def export_step(part, path, faces=DEFAULT_FACES, name=None, unify=True, check=Tr
 
     from OCP.BRepCheck import BRepCheck_Analyzer
 
+    from .brep import drawn_cylinders
     from .sharp import Exact, Op, Organic, _leaves
 
     t0 = time.time()
     plan = part if isinstance(part, (Op, Exact, Organic)) else plan_of(part)
     mesh_volume = None if isinstance(part, (Op, Exact, Organic)) else float(abs(part.volume))
     notes = []
+    drawn = drawn_cylinders(study) if study is not None and mesh_volume is not None else ()
     keep_with = None
     mesh_plan = plan
     if plan is None:
@@ -1957,11 +1964,11 @@ def export_step(part, path, faces=DEFAULT_FACES, name=None, unify=True, check=Tr
     if shape is not None:
         unify, surface = False, "fair"
     elif surface == "smooth":
-        shape = _smooth_shape(part, mesh_plan if mesh_volume is not None else None, patches, notes, degree)
+        shape = _smooth_shape(part, mesh_plan if mesh_volume is not None else None, patches, notes, degree, drawn)
     elif surface == "subd":
         shape = _subd_shape(plan, notes, tolerance)
     if shape is None:
-        shape = _build_normal(plan, budget, faces, notes)
+        shape = _build_normal(plan, budget, faces, notes, drawn)
         if shape is None:
             shapes, _ = _build(plan, budget, faces, notes)
             shape = _fuse_all(shapes) if len(shapes) > 1 else shapes[0]
