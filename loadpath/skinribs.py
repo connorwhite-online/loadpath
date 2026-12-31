@@ -1442,8 +1442,8 @@ def baseline(it: Interior, factor=None, pitches=(8.0, 12.0, 18.0, 27.0), walls=(
                 continue
         for f in walls:
             wall = it.wall0 * f
-            if best is not None and weighs(wall) >= best["mass"]:
-                break                                   # thicker is heavier still
+            if best is not None and weighs(wall) >= 0.99 * best["mass"]:
+                break                                   # thicker is heavier still, and under 1 % is not worth a solve
             top = it.most
             if best is not None and weighs(wall, top) > best["mass"]:
                 # ribs as high as what is already found leaves mass for: where those do not hold, nothing here is

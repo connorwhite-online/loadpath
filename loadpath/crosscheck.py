@@ -118,6 +118,27 @@ def _drop_crumbs(pts, tets, size):
     return pts[used], tets.reshape(-1, 4)
 
 
+def _all_held(pts, tets, held, loads, size):
+    """Raises ValueError where a load stands on a piece of the mesh that shares no node with one a support or a seat
+    holds: the solid joins there by less than an element sees. Its stiffness is singular, and the solve ran on for
+    20 minutes without an answer (a web on a 0.2 mm hood of a room sensor's cover)."""
+    import scipy.sparse as sp
+    from scipy.sparse.csgraph import connected_components
+
+    n, piece = connected_components(sp.coo_matrix(
+        (np.ones(3 * len(tets), np.int8), (np.repeat(tets[:, 0], 3), tets[:, 1:].ravel())), shape=(len(pts),) * 2), False)
+    if n == 1:
+        return
+    loose = np.setdiff1d(np.arange(n), piece[held])
+    for name, f, *_ in loads:
+        on = np.zeros(n)
+        np.maximum.at(on, piece[: len(f)], np.abs(f).max(axis=1))
+        for k in loose[on[loose] > 1e-9 * max(on.max(), 1e-300)]:
+            q = pts[piece == k]
+            raise ValueError(f"a piece {' x '.join(f'{x:.1f}' for x in np.ptp(q, axis=0))} mm at {np.round(q.mean(0), 1).tolist()} joins "
+                             f"the rest by less than a {size:g} mm element sees, and nothing holds it under {name}")
+
+
 # The stuffing lattice's edge, as a multiple of the element size asked for.
 # At 1 it makes ~1.25x fTetWild's tets at the same size, and reads the eval
 # parts as close to their converged (0.6x) meshes as fTetWild does (stuffing.py).
@@ -1939,6 +1960,7 @@ def crosscheck(study: Study, mesh, size: float | None = None, contact_band: floa
     nodes, conn, edges = _p2_mesh(pts, tets)
     fixed_dof, supports, pin_blocks, fixed_nodes = _supports_on(study, pts, nodes, edges, surf, tol)
     fixed_nodes = np.unique(np.concatenate(fixed_nodes))
+    _all_held(pts, tets, fixed_nodes, loads, size)
     contact = np.unique(np.concatenate([fixed_nodes] + banded))
     # Left out of the peak: within `band` of a region a load or a support is
     # applied over, measured to the region as drawn. (It was measured to the

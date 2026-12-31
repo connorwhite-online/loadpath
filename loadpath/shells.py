@@ -3103,7 +3103,7 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
                                   if q["ok"] and not q.get("abuse") and q.get("by") == sd)
                       if max(abs(e @ d), abs(e @ P["out"]), abs(d @ P["out"])) < 0.5]
             past = _overhang(sock, d, [q for o, q in zip(deep, ports) if abs(np.asarray(_leg_direction(
-                o.get("inward", "+z"), "inward"), float) @ d) < 0.5], pad_t)
+                o.get("inward", "+z"), "inward"), float) @ d) < 0.5], pad_t, others)
             m = bearing_pad(sock, d, 0.0, pad_t + past, within=_Within(ext, halves[sd]), avoid=[P["plug"]] + others + ports, corners=beside)
             if m is None:
                 warnings.append(f"capture {cid}: no room left for the {sd}'s face on the {r['d']} side "
@@ -3688,17 +3688,18 @@ class _Within:
         return np.maximum(self.a.sdf(X), self.b.sdf(X))
 
 
-def _overhang(sock, d, ports, most: float) -> float:
+def _overhang(sock, d, ports, most: float, over=()) -> float:
     """How far past the socket's face toward d its opening runs, mm; 0 where that is over `most`: a face that thick
-    stands wholly inside the opening there, and is no thicker for it."""
+    stands wholly inside the opening there, and is no thicker for it. So for the room of a part that lies `over` most
+    of that face: a board above its socket left 0.2 mm of a room sensor's 1.1 mm hood, and the web on it hung by that."""
     lo, hi = np.asarray(sock.bounds(), float)
     k = int(np.argmax(np.abs(d)))
     ax = [np.linspace(lo[i], hi[i], 25) for i in range(3)]
     ax[k] = np.array([hi[k] if d[k] > 0 else lo[k]])
     F = np.stack(np.meshgrid(*ax, indexing="ij"), -1).reshape(-1, 3)
     far = 0.0
-    for q in ports:
-        inside = [s for s in np.arange(0.0, most + 0.05, 0.05) if (q.sdf(F + s * d) < 0).any()]
+    for q, share in [(q, 0.0) for q in ports] + [(q, 0.5) for q in over]:
+        inside = [s for s in np.arange(0.0, most + 0.05, 0.05) if (q.sdf(F + s * d) < 0).mean() > share]
         if inside and inside[-1] < most:
             far = max(far, float(inside[-1]) + 0.05)
     return far
