@@ -187,6 +187,16 @@ Every joint sits inside the skin.
   strain, the push it takes to close, and what holds it: a square return
   holds until something breaks, and `returnAngle` below 90 degrees lets
   it part at `pull`.
+- **Lip snaps.** Where the parts leave no depth for a hook, or hooks do
+  not hold the halves in a drop, a stretch of the lip is cut free over a
+  slit instead. It bends inward along the wall, over a tooth on the other
+  half, and the tooth lands in the slit. One end free is a cantilever
+  (strain 1.5 w y / a^2), held at both ends an arch (3 w y / a^2, plus
+  what it shortens by). The drop's pull sets the bar's height. A 27 mm
+  pendant with 1.4 mm beside its board closes with two of them at 1.61
+  times the pull of a drop, by these formulas: no printed or meshed check
+  yet. `snaps.form` asks for `hook` or `lip`; `auto` uses lip snaps only
+  where hooks do not hold and no screw is allowed.
 - **Screw posts** need `screws.from`, the base's far face, which the
   designer allows holes through. Each post is a `fasteners` entry in each
   half. The base gets a clearance bore whose fit is drawn for the process

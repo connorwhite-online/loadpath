@@ -185,6 +185,37 @@ def test_parts_listed_top_down_still_go_in():
     assert not r["cut"]["ok"] and "cell" in r["cut"]["why"]          # an order somebody gave is held to
 
 
+def test_lip_snaps_close_and_catch():
+    """A stretch of the lip bends over a tooth instead of a hook reaching into
+    the depth. Closed, the two halves' solids never meet; lifted by the
+    clearance and the play the tooth bears on the bar over its catch; and the
+    bar has its bend free behind it."""
+    from loadpath import shells
+    from loadpath.shapes import shape_from_spec
+    out, split = tempfile.mkdtemp(), {"normal": "+z", "at": 12.0, "snaps": {"form": "lip", "count": 2}}
+    assert any("lip" in w for w in apply_split(product(), split, out_dir=out, base_dir=_DIR)["report"]["warnings"])  # (no drop)
+    drop, shells._seam_load = shells._seam_load, lambda *a: {"force": 20.0, "at": [0.0, 0.0, 16.0], "basis": "given"}
+    try:
+        r = apply_split(product(), split, out_dir=out, base_dir=_DIR)
+    finally:
+        shells._seam_load = drop
+    rep, sn = r["report"], r["report"]["snaps"]
+    assert sn["form"] == "lip" and sn["count"] == 2 and sn["strain"] <= sn["allowable"], sn
+    assert rep["seam"]["ok"], rep["seam"]
+    assert rep["lint"] == {"base": [], "cover": []}, rep["lint"]
+    on, other = sn["hookOn"], "cover" if sn["hookOn"] == "base" else "base"
+    half = {q: {p["id"]: p["shape"] for p in r["studies"][q]["preserve"]} for q in ("base", "cover")}
+    up = 1.0 if on == "base" else -1.0
+    for i in (1, 2):
+        hook, tooth = (shape_from_spec(half[q][f"snap-{i}-{k}"], out).to_manifold() for q, k in ((on, "hook"), (other, "ledge")))
+        assert (hook ^ tooth).volume() < 1e-3
+        lifted = tooth.translate((0, 0, up * (sn["catch"]["nominal"] + 0.5)))
+        assert (hook ^ lifted).volume() > 0.3 * sn["catch"]["nominal"] * sn["width"] * 0.3, "the tooth lifts out past the bar"
+    # on opposite sides, so neither edge of the lid is a hinge
+    a, b = (np.array(q["inward"]) for q in sn["sites"])
+    assert a @ b < 0, sn["sites"]
+
+
 def test_verify_snap_on_cut_cells():
     out = tempfile.mkdtemp()
     r = apply_split(product(), {"normal": "+z", "at": 12.0, "snaps": {"count": 2}, "lip": False},
@@ -201,7 +232,7 @@ def test_verify_snap_on_cut_cells():
 
 
 TESTS = [test_snap_numbers, test_oriented_box, test_split_given_cut_with_snaps, test_screws_and_holes,
-         test_search_avoids_and_tall_parts, test_verify_snap_on_cut_cells]
+         test_search_avoids_and_tall_parts, test_lip_snaps_close_and_catch, test_verify_snap_on_cut_cells]
 
 def _box_outline(a):
     """Where a ray from the box's centre at angle a leaves its 60 x 40 outline."""

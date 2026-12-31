@@ -3514,6 +3514,14 @@
                     }
                   ]
                 },
+                "form": {
+                  "enum": [
+                    "auto",
+                    "hook",
+                    "lip"
+                  ],
+                  "description": "hook: a beam down into the other half; lip: a stretch of the lip free over a slit, bending along the wall over a tooth, for products too shallow for hooks. auto (default): hooks, or lip snaps where hooks do not hold the seam in a drop"
+                },
                 "on": {
                   "enum": [
                     "auto",
