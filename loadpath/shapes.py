@@ -1777,10 +1777,15 @@ def _parted(mesh, by=0.005):
     twin = np.unique(cKDTree(V).query_pairs(2e-5, output_type="ndarray"))
     if not len(twin):
         return None
-    for i in twin:
-        near = np.unique(F[(F == i).any(1)])
-        d = mesh.vertices[near[near != i]].mean(0) - mesh.vertices[i]
-        V[i] += by * d / max(np.linalg.norm(d), 1e-9)
+    # the neighbours of all of them in one pass over the faces (a scan of the mesh for each took minutes on a room sensor's cover)
+    which = np.full(len(V), -1)
+    which[twin] = np.arange(len(twin))
+    pairs = np.vstack([F[:, [i, j]] for i in range(3) for j in range(3) if i != j])
+    pairs = np.unique(pairs[which[pairs[:, 0]] >= 0], axis=0)
+    at, near = which[pairs[:, 0]], V[pairs[:, 1]]
+    n = np.maximum(np.bincount(at, minlength=len(twin)), 1)
+    d = np.stack([np.bincount(at, near[:, k], minlength=len(twin)) / n for k in range(3)], 1) - V[twin]
+    V[twin] += by * d / np.maximum(np.linalg.norm(d, axis=1), 1e-9)[:, None]
     out = trimesh.Trimesh(V, F, process=False)
     try:
         manifold_from_trimesh(out)
