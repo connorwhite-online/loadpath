@@ -41,7 +41,11 @@ def line(name, n=1, **kw):
     ("ESP32-S3-DevKitC-1-N8R8", "esp32-s3-devkitc-1"), ("Raspberry Pi Zero 2 W", "pi-zero-2-w"), ("RPi Zero 2W with headers", "pi-zero-2-w"),
     ("Adafruit QT Py - SAMD21 Dev Board with STEMMA QT", "qt-py-samd21"), ("Adafruit ESP32-S3 TFT Feather - 4MB Flash, 2MB PSRAM, STEMMA QT", "feather-esp32-s3-tft"),
     ("Adafruit HUZZAH32 – ESP32 Feather Board", "huzzah32"), ("Adafruit ESP32 Feather V2", "feather-esp32-v2"), ("Arduino Nano ESP32", "nano-esp32"),
-    ("Raspberry Pi Zero 2 W (main board)", "pi-zero-2-w")])
+    ("Raspberry Pi Zero 2 W (main board)", "pi-zero-2-w"),
+    # the Raspberry Pi family, from its maker's drawings
+    ("Raspberry Pi 4 Model B", "pi-4b"), ("RPi 4B 4GB", "pi-4b"), ("Raspberry Pi 4", "pi-4b"), ("Raspberry Pi 4 Computer Model B, 8GB RAM", "pi-4b"),
+    ("Raspberry Pi 5", "pi-5"), ("Raspberry Pi 5 (8 GB)", "pi-5"), ("Raspberry Pi 3B+", "pi-3b-plus"), ("Raspberry Pi 3 Model B Plus", "pi-3b-plus"),
+    ("Raspberry Pi Pico", "pico"), ("Pico W", "pico-w"), ("Raspberry Pi Pico W", "pico-w"), ("Raspberry Pi Pico 2", "pico-2")])
 def test_a_board_by_its_name(name, board):
     p = devboards.find(line(name))
     assert p.id == board and p.placeable and p.kind == "dev-board"
@@ -49,8 +53,10 @@ def test_a_board_by_its_name(name, board):
 
 
 @pytest.mark.parametrize("name", [
-    "XIAO", "XIAO ESP32S3 Sense", "Seeed XIAO ESP32S3 Plus", "XIAO ESP32C3", "XIAO RP2040", "QT Py", "Raspberry Pi Pico", "Pico W", "Raspberry Pi Pico 2",
-    "Raspberry Pi Pico 2 WH", "Raspberry Pi 5", "Raspberry Pi Zero W", "ESP32-S3-DevKitM-1", "ESP32-S3-DevKitC-1U", "ESP32-S3-DevKitC-1 v1.0", "Feather M4 CAN Express",
+    "XIAO", "XIAO ESP32S3 Sense", "Seeed XIAO ESP32S3 Plus", "XIAO ESP32C3", "XIAO RP2040", "QT Py", "Raspberry Pi Pico, 2 pcs", "Raspberry Pi Pico WH",
+    "Raspberry Pi 3", "Raspberry Pi 3 Model B", "Raspberry Pi 3 Model A+", "Raspberry Pi 4 Model A", "Raspberry Pi 400", "Raspberry Pi Compute Module 4", "Orange Pi 5",
+    "Raspberry Pi 4 or 5", "Raspberry Pi 4 / Raspberry Pi 5",
+    "Raspberry Pi Pico 2 WH", "Raspberry Pi Zero W", "ESP32-S3-DevKitM-1", "ESP32-S3-DevKitC-1U", "ESP32-S3-DevKitC-1 v1.0", "Feather M4 CAN Express",
     "Adafruit Feather M4", "Arduino Nano", "Nano 33 BLE Sense", "ESP32 dev board", "ESP32-C3 SuperMini", "XIAO ESP32S3 / XIAO ESP32C3",
     "Adafruit ESP32-S3 Feather with 4MB Flash 2MB PSRAM"])
 def test_nearly_a_name_is_a_question_and_never_the_nearest_board(name):
@@ -59,7 +65,7 @@ def test_nearly_a_name_is_a_question_and_never_the_nearest_board(name):
     assert p.missing[0]["ask"].endswith("its size.") and p.missing[0]["why"]
 
 
-@pytest.mark.parametrize("name", ["LiPo 503035", "M3x8 screw", "USB-C receptacle", "Raspberry Pi Zero case", "Header for Pico 2 W", "FeatherWing OLED",
+@pytest.mark.parametrize("name", ["LiPo 503035", "M3x8 screw", "USB-C receptacle", "Raspberry Pi Zero case", "Header for Pico 2 W", "FeatherWing OLED", "Pico fuse 2A", "Raspberry Pi 4 case", "Raspberry Pi 5 Active Cooler",
                                   "ESP32-S3-WROOM-1", "Heatsink, Raspberry Pi", "Grove Base for XIAO", "", "0.96 inch OLED", "feather light foam"[8:]])
 def test_what_is_no_board_is_left_to_others(name):
     assert devboards.find(line(name)) is None
@@ -96,6 +102,28 @@ def test_every_record_is_whole():
                 assert m.centre[axis] * out > edge - 0.1, (k, m.id)                      # a plug gets to it past the edge
         for hole in rec["holes"]:
             assert abs(hole[0]) < w / 2 and abs(hole[1]) < h / 2
+
+
+def test_the_raspberry_pi_family_as_drawn():
+    at = lambda p, i: next(m for m in p.mouths if m.id == i).centre
+    p3, p4, p5 = (devboards.part_of(k) for k in ("pi-3b-plus", "pi-4b", "pi-5"))
+    # along the 85 mm edge from the end with the card, and up the short one from the edge with the power socket: the printed dimensions
+    assert [round(at(p4, i)[0] + 42.5, 2) for i in ("usb-c", "hdmi-d", "hdmi-d-2", "audio-3.5")] == [11.2, 26.0, 39.5, 54.0]
+    assert [round(at(p4, i)[1] + 28, 2) for i in ("rj45", "usb-a-stack", "usb-a-stack-2")] == [45.75, 27.0, 9.0]
+    assert [round(at(p5, i)[0] + 42.5, 2) for i in ("usb-c", "hdmi-d", "hdmi-d-2")] == [11.2, 25.8, 39.2]
+    assert [round(at(p5, i)[1] + 28, 2) for i in ("usb-a-stack", "usb-a-stack-2", "rj45")] == [47.0, 29.1, 10.2]
+    assert [round(at(p3, i)[0] + 42.5, 2) for i in ("usb-micro-b", "hdmi-a", "audio-3.5")] == [10.6, 32.0, 53.5]
+    for p in (p3, p4, p5):
+        m, = p.mates
+        assert len(m.pins) == 40 and m.male and m.face == "+z" and m.at == pytest.approx([-42.5 + 32.5, 28 - 3.5, 1.4 + 2.5])
+        assert m.pin1[:2] == pytest.approx([-42.5 + 32.5 - 9.5 * 2.54, 28 - 3.5 - 1.27])                    # the inner row, at the card's end
+        assert p.solid.bounds[1][2] == pytest.approx(1.4 + 16.0) and p.figures["thickness"].kind == "assumed"
+
+
+def test_a_pico_has_a_header_only_when_the_list_says_so():
+    assert not devboards.find(line("Raspberry Pi Pico W")).mates
+    m, = devboards.find(line("Raspberry Pi Pico W with headers")).mates
+    assert m.face == "-z" and len(m.pins) == 40 and m.pin1[:2] == [-8.89, 24.13]
 
 
 def test_a_usb_c_mouth_is_the_round_shell_and_not_its_box():

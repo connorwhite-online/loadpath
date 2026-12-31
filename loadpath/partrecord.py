@@ -20,7 +20,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-__all__ = ["Figure", "Mouth", "Part", "SOURCE_KINDS"]
+__all__ = ["Figure", "Mate", "Mouth", "Part", "SOURCE_KINDS"]
 
 SOURCE_KINDS = ("datasheet", "standard", "code", "given", "cad", "assumed")
 
@@ -56,6 +56,23 @@ class Mouth:
 
 
 @dataclass
+class Mate:
+    """Where a part goes onto another part: a pin header, the socket that takes one, a plug that goes into another board's port (boardstack.py).
+
+    at: the middle of the face that comes to rest on the other part's: the top of a header's insulator, a socket's open end, a plug's
+    front. pins: [x, y, z] of each contact there, for a header or its socket, in no order that means anything; pin1: the one that is
+    pin 1, or None where nothing says which end it is."""
+    id: str
+    kind: str                       # "header", or the connector: "usb-c", "hdmi-d"
+    face: str                       # the way it goes onto the other part, in the part's frame: "-z"
+    at: list
+    male: bool                      # pins or a plug; False for what takes them
+    pins: list = field(default_factory=list)
+    pin1: list | None = None
+    source: Figure | None = None
+
+
+@dataclass
 class Part:
     """A part to place, and what is known, assumed and missing about it."""
     id: str
@@ -67,6 +84,7 @@ class Part:
     component: dict = field(default_factory=dict)     # enclosure component keys it settles (kind, held, mount, ports, rotate)
     on: str | None = None           # id of the board it is soldered to; its solid is then in that board's frame
     missing: list = field(default_factory=list)       # [{"what", "why", "ask"}]
+    mates: list = field(default_factory=list)         # where it goes onto another part, or another onto it
 
     @property
     def assumed(self) -> list:
