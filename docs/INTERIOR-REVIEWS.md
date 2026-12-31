@@ -63,3 +63,17 @@ blocks. Two stops are cut off at the seam, below where the board they are for wo
 the halves.
 
 ![room sensor, the maker's above](images/interiors/room-sensor-ribs.png)
+
+## 2026-12-31, evening: parts glued, screwed and held as their makers do (749821a8)
+
+| product | plastic, and the maker's | score, and the maker's | better | still wrong, by eye | issue |
+|---|---|---|---|---|---|
+| pendant | 1.55 cm³, 2.34 cm³ | 62 of 77, 65 of 67 | both halves finished, an even 0.8 mm wall with a few ribs, safety 4.8 and 10.8 | nothing keeps the lid on (the maker's is a ring snap); the motor can swing; the cell stands on chips; two slender rib ends and pointed stumps | #199 |
+
+![pendant, along](images/interiors/pendant-31dec-long.png)
+![pendant, across](images/interiors/pendant-31dec-across.png)
+
+Eye and score agreed on every one of these. What the round before called weak ribs was mostly the reading, not the part:
+glue read as a couple on two rib tips (3,100 N), a round board wedged for want of friction, a rib missing a slice in the
+model, and the whole product held at one 6 mm spot, which took every twist (a watch's back: 0.75 of 1.5 at 7.7 g, 2.69 at
+5.1 g without it). When one spot fails and a thicker wall does not help, read the forces there before the wall.

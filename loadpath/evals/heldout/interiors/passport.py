@@ -187,7 +187,7 @@ def build():
         "exterior": "exterior.stl", "skin": 1.0,
         "openings": [{"id": k, "shape": k + ".stl", "inward": side(k)} for k in plugs],
         "components": [{"id": k, "shape": k + ".stl", "mass": mass[k], "rotate": "none", "margin": 0.2} for k in comps],
-        "split": {"normal": "z", "search": "flat"}, "rest": "-z",
+        "split": {"normal": "z", "search": "flat", "screws": {"from": "-z", "size": "M2"}}, "rest": "-z",      # the maker's go in from the back
         "loads": {"drop": {"g": 300, "faces": ["-z", "+z", "-x", "+x", "-y", "+y"]}},
         "material": "pa12", "process": "mjf", "minMember": 0.8, "goal": {"safetyFactor": 1.5}, "resolution": {"pitch": 0.5}}
     metal = {"process": "milling", "material": "6061-t6", "accuracy": 0.05}
