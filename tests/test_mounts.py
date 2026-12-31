@@ -178,6 +178,29 @@ def test_a_motor_over_a_board_with_no_room_for_a_hook_goes_on_tape():
     assert m["tape"]["on"] == "+z" and abs(m["tape"]["kPaPulled"] - 1000 * 5.886 / 78.5) < 8, m["tape"]
 
 
+def test_a_disc_with_a_cell_beside_it_is_taped_not_left_to_tip():
+    """Its ribs stand on one side of its middle, the cell on the other: stopped every way, and it still tips (a pendant's
+    motor swung 2.9 mm into its battery)."""
+    import trimesh
+    from loadpath.shapes import MeshShape
+    ext = MeshShape(_box([-25, -17, -9], [25, 17, 9]))
+    up, down = np.array([0.0, 0.0, 1.0]), np.array([0.0, 0.0, -1.0])
+    turn = trimesh.transformations.rotation_matrix(math.pi / 2, [0, 1, 0])
+    motor = trimesh.creation.cylinder(4.0, 2.7, transform=trimesh.transformations.translation_matrix([22.3, 0, 3.0]) @ turn)
+    parts = [mounts.Part("cell", _box([-12, -10, -4], [20.6, 10, 4]), mass=0.02, legs=[(-down, None)], kind="battery"),
+             mounts.Part("motor", motor, mass=0.001, legs=[(down, None)], order=1, kind="motor")]
+    for p in parts:
+        p.com = p.mesh.bounds.mean(axis=0)
+
+    def wall(sg):
+        return lambda p: np.maximum.reduce([(d := ext.sdf(p)), -1.2 - d, sg * np.asarray(p, float).reshape(-1, 3)[:, 2]])
+    sh = [mounts.Shell("base", up, wall(1.0), home={"cell"}), mounts.Shell("cover", down, wall(-1.0), home={"motor"})]
+    r = mounts.hold(ext, parts, sh, 1.2, "pa12", "sls", None, 0.8, 1.5, {f: 300.0 for f in ("-x", "+x", "-y", "+y", "-z", "+z")})
+    m = r["parts"]["motor"]
+    assert not m["open"] and not m["unbalanced"] and m["tape"]["on"] == "+x", (m, r["warnings"])
+    assert not any("motor" in w and "break off" in w for w in r["warnings"]), r["warnings"]
+
+
 def test_the_drawn_ribs_let_nothing_out_and_touch_only_their_seats(box):
     from loadpath.retention import body_from_mesh, nudge_check
     from loadpath.shapes import manifold_from_trimesh, trimesh_from_manifold

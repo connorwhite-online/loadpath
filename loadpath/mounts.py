@@ -1982,6 +1982,16 @@ def hold(exterior, parts: list, shells: list, skin: float, material, process: st
         if row:
             f["side"] = row
     for p in parts:
+        # a rib that would snap off, beside a part its tape holds, is better not drawn
+        off = [f for f in feats if f["part"] == p.id and f.get("side") and not f["side"]["pass"]]
+        if off and report.get(p.id, {}).get("tape"):
+            rest = [f for f in feats if f["part"] == p.id and not any(f is g for g in off)]
+            was, r = p.contacts, _report(job, p, rest, drop, {}, next(s for s in shells if _half(s.id) == report[p.id]["shell"]), [])
+            if r["open"] or r["unbalanced"]:
+                p.contacts = was
+            else:
+                report[p.id], feats = r, [f for f in feats if not any(f is g for g in off)]
+    for p in parts:
         weak = [f for f in feats if f["part"] == p.id and f.get("side") and not f["side"]["pass"]]
         if weak:
             warnings.append(f"{p.id}: {len(weak)} of what holds it would break off at {SIDE_PUSH:g} N sideways, with no room "
@@ -2145,8 +2155,21 @@ def _place(job, parts, shells, drop):
             # it goes on tape, the maker's own way for coin motors
             # (https://www.precisionmicrodrives.com/content/ab-006-mechanical-mounting-for-vibration-motors-to-pcbs/)
             p.taped = p.kind == "motor" and not kept()
-    report = {p.id: _report(job, p, [f for f in feats if f["part"] == p.id], drop, why[p.id], home_of[p.id], warnings)
-              for p in todo}
+    report = {}
+    for p in todo:
+        mine, said = [f for f in feats if f["part"] == p.id], []
+        r = _report(job, p, mine, drop, why[p.id], home_of[p.id], said)
+        if r["unbalanced"] and p.kind == "motor" and not p.held and not p.taped and _bond(job, p, home_of[p.id]):
+            # stopped every way, but by ribs that stand on one side of its middle: it tips off them (a pendant's disc
+            # had a cell on its other side and no room for a rib there). Tape on the face that lies against the wall
+            p.taped, said = True, []
+            r = _report(job, p, mine, drop, why[p.id], home_of[p.id], said)
+        report[p.id] = r
+        warnings += said
+        if r["unbalanced"] and not r["open"]:
+            worst = max(r["unbalanced"], key=r["unbalanced"].get)
+            warnings.append(f"{p.id}: what holds it stands on one side of its middle, so it tips in {worst} "
+                            f"({100 * r['unbalanced'][worst]:.0f}% of the load finds no stop). Declare what holds it (held: tape, screw, ...)")
     return feats, report, warnings
 
 
