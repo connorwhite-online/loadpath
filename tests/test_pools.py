@@ -35,6 +35,9 @@ def test_one_thread_means_serial(monkeypatch):
     assert isinstance(pools.pool(4), pools.SerialExecutor)
     monkeypatch.delenv("LOADPATH_THREADS")
     assert isinstance(pools.pool(1), pools.SerialExecutor)
+    monkeypatch.setenv("LOADPATH_POOL", "0")            # one task at a time, for memory
+    assert isinstance(pools.pool(4), pools.SerialExecutor)
+    monkeypatch.delenv("LOADPATH_POOL")
     want = ThreadPoolExecutor if pools.threadsafe() else pools.SerialExecutor
     with pools.pool(4) as ex:
         assert isinstance(ex, want)

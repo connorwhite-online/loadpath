@@ -100,15 +100,16 @@ def free_bytes() -> float | None:
     return _available_bytes() if os.path.exists("/proc/meminfo") else None
 
 
-# order, not design: independent searches one after another (study._workers) and no tet check in the background of
-# the search (study._TetPrefetch)
-_ALONE = {"LOADPATH_WORKERS": "1", "LOADPATH_TET_PREFETCH": "0"}
+# order, not design: independent searches one after another (study._workers), no tet check in the background of the
+# search (study._TetPrefetch), and a pool's tasks in turn (pools.pool: verify's buckling check beside its stress solve)
+_ALONE = {"LOADPATH_WORKERS": "1", "LOADPATH_TET_PREFETCH": "0", "LOADPATH_POOL": "0"}
 
 
 @contextlib.contextmanager
 def one_at_a_time(on: bool = True):
     """What starts inside runs one thing at a time (_ALONE). On the 14 GB box (2026-12-31) the mbb beam's three pitch
-    starts held 13.1 GB together, and the robot turret's background tet check 10.3 GB beside its search's 2.8."""
+    starts held 13.1 GB together, the robot turret's background tet check 10.3 GB beside its search's 2.8, and the speaker's last check (1.5 mm
+    grid) 13.5 with buckling beside the stress solve, 12.0 without."""
     old = {k: os.environ.get(k) for k in _ALONE}
     if on:
         os.environ.update(_ALONE)

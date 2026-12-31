@@ -18,7 +18,8 @@ same interface (submit, map, shutdown, `with`), same results, in order.
 Serial when:
 - numba's threading layer is workqueue,
 - LOADPATH_THREADS=1 (one thread means one thread, not one numba thread per
-  Python thread), or
+  Python thread),
+- LOADPATH_POOL=0 (tasks side by side hold their memory together; membudget.one_at_a_time), or
 - n <= 1.
 """
 from __future__ import annotations
@@ -103,8 +104,8 @@ class SerialExecutor(Executor):
 def pool(n: int, thread_name_prefix: str = "") -> Executor:
     """A ThreadPoolExecutor of n threads for tasks that call numba parallel
     kernels, or a SerialExecutor when threads would abort (workqueue), when
-    LOADPATH_THREADS=1, or when n <= 1."""
-    if n <= 1 or _one_thread() or not threadsafe():
+    LOADPATH_THREADS=1 or LOADPATH_POOL=0, or when n <= 1."""
+    if n <= 1 or _one_thread() or os.environ.get("LOADPATH_POOL") == "0" or not threadsafe():
         return SerialExecutor()
     return ThreadPoolExecutor(n, thread_name_prefix=thread_name_prefix)
 
