@@ -1124,6 +1124,73 @@ def _clear_free_faces(du, dm, preserve, pts, step, inset, level=0.5, design=()):
     return du.reshape(shape)
 
 
+# How far a drawn face stands out where the body covers it, in fine cells, and how fast it gets there from a cell inside the cover's edge (_cover).
+COVER_TOP = 1.0
+COVER_SLOPE = 0.7
+
+
+def _past_rims(sd, preserve, design, sdfs, step, reach, back=0.5):
+    """[(cells, the points under them, their shape, the face's normal)]: per drawn end face the design space ends at, the cells beside it
+    (within `reach` of its rim) that lie less than `back` steps under its plane or past it, and those points moved to `back` steps under."""
+    near, out = np.flatnonzero(sd.reshape(-1) < reach + 4.0 * step), []
+    for sh in preserve:
+        for at, n, lateral in _flat_faces(sh):
+            at, n = np.asarray(at, float), np.asarray(n, float)
+            if design and float(_min_sdf(design, (at + step * n)[None])[0]) <= 0:
+                continue                            # a face inside the design space is not cut flush: the fillet keeps its own edge there
+            p = sdfs.pts[near]
+            s = (p - at) @ n + back * step
+            k = s > 0
+            k[k] = lateral(p[k]) < reach
+            out.append((near[k], p[k] - s[k, None] * n, sh, n))
+    return out
+
+
+def _cells_at(pts, sdfs, shape, step):
+    ijk = np.clip(np.rint((pts - sdfs.origin) / step).astype(int), 0, np.array(shape) - 1)
+    return np.ravel_multi_index(tuple(ijk.T), shape)
+
+
+def _cover(du, sd, preserve, design, sdfs, step, r, inset):
+    """The drawn shapes' signed distance for the union with the body: their faces stand COVER_TOP cells out where the body covers them and
+    `inset` inside (where they add nothing) where they are bare, and run on past an end face the design space ends at.
+
+    A fillet runs out onto a drawn face almost side by side with it, so there a hundredth of a millimetre moves the cover's edge by half a
+    millimetre: it wandered, worst along a boss's rim, which it crossed back and forth (torn crescents up to a millimetre deep under a face a
+    washer sits on: 58% of the bell crank's pivot rim). So the cover's footprint on the drawn faces is settled first, with no gap in it that
+    has no room for a fillet of the blend's radius `r`: a strip left bare between the cover and the rim is covered when it is narrower than
+    `r`, and one between two members on the same boss when it is narrower than two of them. A face no member reaches stays bare and exact. The
+    cover then leaves the drawn face at an angle, never as a skin thinner than a cell."""
+    shape = du.shape
+    ext, past = sd.reshape(-1).copy(), np.zeros(sd.size, bool)
+    foot = np.arange(sd.size)                       # past a rim a cell takes what the cell under it, in the face's plane, has
+    for i, q, sh, _ in _past_rims(sd, preserve, design, sdfs, step, r):
+        ext[i] = np.minimum(ext[i], sh.sdf(q))
+        past[i] = True
+        foot[i] = _cells_at(q, sdfs, shape, step)
+    ext, past = ext.reshape(shape), past.reshape(shape)
+    band = (ext > 0) & (ext <= 1.2 * step)          # the cells lining the drawn faces
+    face = band & ~past
+    seen = face & (du < 0)
+    if not seen.any():
+        return ext + inset
+
+    def closed(on, r):                              # mm inside `on` closed by a ball of radius r, along the band
+        bare = band & (edt(~on) * step > r)
+        return edt(~bare) * step - r if bare.any() else np.full(shape, np.inf)
+
+    # to the rim, all that lies past it counted as covered; then between members, what lies past it counted where the face under it is
+    under = (band & (closed(seen | (band & past), 0.5 * r) > 0)).reshape(-1)[foot].reshape(shape) & band
+    into = closed(under, r)
+    reach = 2.0 * COVER_TOP * step
+    e = np.where(into > 0, np.minimum(into, reach), -np.minimum(edt(~seen) * step, reach))      # mm inside the footprint's edge
+    # smoothed along the face, then carried out from it
+    share = ndimage.gaussian_filter(face.astype(float), 1.5)
+    e = ndimage.gaussian_filter(np.where(face, e, 0.0), 1.5) / np.maximum(share, 1e-6)
+    e = e[tuple(edt(~face, return_distances=False, return_indices=True))].reshape(-1)[foot].reshape(shape)
+    return ext - np.clip(COVER_SLOPE * (e - step), -inset, COVER_TOP * step)
+
+
 def _drawn_level(grid, domain: Domain, preserve):
     """The field with each drawn shape at its own surface: cells in it, or whose centre is within a
     quarter cell outside, take the density that puts the 0.5 level DRAWN_SINK under the drawn face.
@@ -1255,6 +1322,7 @@ def _isosurface(domain: Domain, xphys: np.ndarray, o: ReconstructOptions, keep_o
         if FILLET_SHARE > 0:
             k = _stress_sized_k(dm, step, k, sd, (sdfs.min(design) < 0).reshape(fine.shape) if design else None)
         du = _g2_union(dm, sd + inset, k)
+        du = np.minimum(du, _g2_union(dm, _cover(du, sd, preserve, design, sdfs, step, o.blend, inset), k))
         du = _clear_free_faces(du, dm, preserve, sdfs.pts, step, inset, o.level, design)
         # back to density, over the same width the smoothing gave the field
         width = 2.0 * step
@@ -1361,6 +1429,14 @@ def _isosurface(domain: Domain, xphys: np.ndarray, o: ReconstructOptions, keep_o
             if held:
                 near = (sdfs.min(held) < 1.5 * domain.pitch).reshape(fine.shape)
                 env_d = np.where(near, -np.inf, env_d)
+            if preserve and o.fillet and o.blend > 0:
+                # beside a drawn boss's end face, square to the draw, the body runs on through the face's plane for the exact trim to
+                # cut: ended on the plane itself, the mesh wandered over it and left the rim in saw teeth
+                lean = env_d.reshape(-1)
+                for i, q, _, n in _past_rims(sdfs.min(preserve), preserve, design, sdfs, step, o.blend, back=2.0):
+                    if abs(n[a]) > 0.999:
+                        lean[i] = lean[_cells_at(q, sdfs, fine.shape, step)]
+                env_d = lean.reshape(fine.shape)
             fine = np.minimum(fine, np.clip(o.level - env_d / (2.0 * width), 0.0, 1.0))
     if keep_out:
         # Fade the field to zero at every keep-out surface. Smoothing and
