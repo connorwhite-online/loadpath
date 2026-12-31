@@ -15,6 +15,7 @@ python -m loadpath.evals.interiors.cutaway OUT.png y=8 + "title|parts.stl,..|com
 | `multisensor` room sensor | 55 x 62 x 40 | printed front and back, 35 g | 22% | 31 of 32 |
 | `omi` pendant | 25 round, 12 | two milled cups and a resin frame | 45% | 60 of 62 |
 | `ubo` Raspberry Pi computer | 99 x 130 x 51 | milled frame, printed cover and ring | | |
+| `neardap` development board case | 31 x 48 x 12 | printed base and lid, four snap legs, 10.3 g | 45% | 36 of 38 |
 
 The masses take PETG at 1.27 g/cm³. Sources, licences and every assumption are in each product's module.
 

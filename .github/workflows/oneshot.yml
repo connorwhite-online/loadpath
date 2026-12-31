@@ -7,7 +7,7 @@ on:
     inputs:
       products:
         description: "Product names as a JSON list (python -m loadpath.evals.oneshot lists them)"
-        default: '["tinywatch", "multisensor", "omi", "ubo"]'
+        default: '["tinywatch", "multisensor", "omi", "ubo", "neardap"]'
 
 permissions:
   contents: read

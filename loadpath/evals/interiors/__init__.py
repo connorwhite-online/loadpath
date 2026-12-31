@@ -16,7 +16,7 @@ import os
 
 import numpy as np
 
-PRODUCTS = ("tinywatch", "multisensor", "omi", "ubo")
+PRODUCTS = ("tinywatch", "multisensor", "omi", "ubo", "neardap")
 
 
 def source(source_id: str) -> str:

@@ -1755,6 +1755,56 @@
     36.1,
     37.0
    ]
+  },
+  {
+   "id": "neardap-base",
+   "name": "Near-DAP wireless debugger case, base",
+   "url": "https://raw.githubusercontent.com/jjh686/Near-DAP-Enclosure/83b5f7f4b72a48064863ab152d9a645b70a8ba47/stl/NearDAP_Base_Slim.STL",
+   "licence": "MIT",
+   "units": "mm",
+   "kind": "printed development board case",
+   "publicOk": true,
+   "sha256": "eccc1e90915e6c21ff97465432b73a96d7bed3c1875c1c8e1df36741ed85f39a",
+   "bytes": 31084,
+   "pinned": "2026-12-31",
+   "realSizeMm": [
+    31.2,
+    47.95,
+    9.6
+   ],
+   "note": "1 solids",
+   "industry": "electronics",
+   "process": [
+    "fdm"
+   ],
+   "physics": [
+    "enclosure"
+   ]
+  },
+  {
+   "id": "neardap-lid",
+   "name": "Near-DAP wireless debugger case, lid",
+   "url": "https://raw.githubusercontent.com/jjh686/Near-DAP-Enclosure/83b5f7f4b72a48064863ab152d9a645b70a8ba47/stl/NearDAP_Lid.STL",
+   "licence": "MIT",
+   "units": "mm",
+   "kind": "printed development board case",
+   "publicOk": true,
+   "sha256": "a04dba38062ed899f5f0cb4c8a960245c3c2577293dfbb620e62b72ead106bf2",
+   "bytes": 475184,
+   "pinned": "2026-12-31",
+   "realSizeMm": [
+    31.2,
+    47.95,
+    8.75
+   ],
+   "note": "1 solids",
+   "industry": "electronics",
+   "process": [
+    "fdm"
+   ],
+   "physics": [
+    "enclosure"
+   ]
   }
  ],
  "cases": [
