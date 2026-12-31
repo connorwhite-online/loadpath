@@ -358,6 +358,21 @@ def _to_edge(q, edge):
     return dist[i, j], off[i, j] / np.maximum(dist[i, j], 1e-9)[:, None]
 
 
+def _feet(core, foot, n, pitch, rounds=3):
+    """Points near the core's surface moved onto it, with the surface's normal
+    there. The normals come in from differences over the coarse grid, which
+    blur an edge of the core: a foot beside one starts off its face."""
+    e = 0.02 * pitch
+    for _ in range(rounds):
+        g = np.stack([core.sdf(foot + e * a) - core.sdf(foot - e * a) for a in np.eye(3)], -1) / (2.0 * e)
+        size = np.linalg.norm(g, axis=1)
+        sound = size > 0.5
+        n = np.where(sound[:, None], g / np.maximum(size, 1e-9)[:, None], n)
+        # (a mesh core's field can be poor: never move farther than the sample lay off)
+        foot = foot - np.clip(core.sdf(foot), -pitch, pitch)[:, None] * n
+    return foot, n
+
+
 def _surface_zones(hx, zones, pitch, lo, hi, up=None):
     """On a coarse grid: label the core's surface by zone and give every grid
     point its nearest surface point's lateral distance ℓ to each zone's edge
@@ -380,17 +395,16 @@ def _surface_zones(hx, zones, pitch, lo, hi, up=None):
     order = np.full(dims, -1)
     order[surf] = np.arange(len(sp))
     order = order[near[0], near[1], near[2]]
-    foot = sp - d[surf][:, None] * sn
+    foot, fn = _feet(hx.core, sp - d[surf][:, None] * sn, sn, pitch)
     # (as far out as a plenum reaches, the nearest foot and not the nearest sample's: the
     # samples lie to 3/4 of a pitch off the surface, the outer ones few and far apart)
     from scipy.spatial import cKDTree
 
     close = np.abs(d) < hx.header + hx.shell + 4.0 * pitch
     order[close] = cKDTree(foot).query(pts[close.ravel()], workers=-1)[1]
-    del close
     slip = pts.reshape(*dims, 3) - foot[order]
-    rise = np.einsum("...i,...i->...", slip, sn[order])
-    slip -= rise[..., None] * sn[order]
+    rise = np.einsum("...i,...i->...", slip, fn[order])
+    slip -= rise[..., None] * fn[order]
     # a grid point farther aside than the samples lie apart is past a convex edge of the
     # core, where no surface goes on: there the edge itself is the nearest
     aside = np.linalg.norm(slip, axis=-1)
@@ -398,6 +412,22 @@ def _surface_zones(hx, zones, pitch, lo, hi, up=None):
     far = np.where(d < 0, -1.0, 1.0) * np.hypot(rise, (1.0 - on) * aside)
     slip *= on[..., None]
     del rise, aside, on
+    # there, the nearest point itself: under the grid point in the foot's tangent plane, then back
+    # onto the surface (past an edge, that lands on the edge), again from there, the nearest kept
+    q, at, nq = pts[close.ravel()], foot[order[close]], fn[order[close]]
+    best_at, exact = at.copy(), np.linalg.norm(q - at, axis=1)
+    for _ in range(3):
+        off = q - at
+        off -= np.einsum("ij,ij->i", off, nq)[:, None] * nq
+        off *= np.minimum(1.0, pitch / np.maximum(np.linalg.norm(off, axis=1), 1e-9))[:, None]
+        at, nq = _feet(hx.core, at + off, nq, pitch, 1)
+        # (a foot still off the surface counts as that much farther)
+        now = np.linalg.norm(q - at, axis=1) + np.abs(hx.core.sdf(at))
+        better = now < exact
+        best_at[better], exact[better] = at[better], now[better]
+    slip[close] = best_at - foot[order[close]]
+    far[close] = np.where(d[close] < 0, -exact, exact)
+    del q, at, nq, off, now, better, best_at, exact, close
     # the direction off the core from every grid point (the gradient of the field the design
     # grid uses: the core's own near its surface, the far field beyond)
     g_far = np.stack(np.gradient(np.where(np.abs(far) > 3.0 * pitch, far, d), pitch), -1)
@@ -790,7 +820,8 @@ def design_heat_exchanger(hx: HeatExchangerSpec, fluid_meshes: bool = False, gri
     del walls, need
     grid = np.maximum(d_body, -np.minimum(fluid[0], fluid[1])).reshape(dims)
     if up is not None and hx.skirt:
-        grid = _skirt(grid, d_body.reshape(dims), int(np.argmax(np.abs(up))), step)
+        grid = _skirt(grid, d_body.reshape(dims), int(np.argmax(np.abs(up))), step, hx.shell,
+                      np.minimum(fluid[0], fluid[1]).reshape(dims))
 
     cleanouts, powder = [], None
     if hx.cleanouts > 0 or hx.process == "lpbf":
@@ -877,13 +908,14 @@ def _reach_of(field, step, reach, where):
     g = np.stack(np.gradient(field), -1)
     near = np.zeros(field.shape, bool)
     neg = field < 0
-    for a in range(3):
-        lo, hi = [slice(None)] * 3, [slice(None)] * 3
+    for a in range(field.ndim):
+        lo, hi = [slice(None)] * field.ndim, [slice(None)] * field.ndim
         lo[a], hi[a] = slice(0, -1), slice(1, None)
         cross = neg[tuple(lo)] != neg[tuple(hi)]
         near[tuple(lo)] |= cross
         near[tuple(hi)] |= cross
-    near &= ndimage.binary_dilation(where, iterations=int(np.ceil(reach / step)) + 1)
+    if not where.all():
+        near &= ndimage.binary_dilation(where, iterations=int(np.ceil(reach / step)) + 1)
     out = np.where(neg[where], -reach, reach).astype(np.float32)
     if not near.any():
         return out
@@ -891,9 +923,21 @@ def _reach_of(field, step, reach, where):
     g = g[near]
     slip = field[near][:, None] * g / np.maximum(np.einsum("ij,ij->i", g, g), 1e-12)[:, None]
     slip *= np.minimum(1.0, 1.0 / np.maximum(np.linalg.norm(slip, axis=1), 1e-9))[:, None]
-    dist, _ = cKDTree(at - slip).query(np.argwhere(where), distance_upper_bound=reach / step, workers=-1)
-    hit = np.isfinite(dist)
-    out[hit] = np.sign(out[hit]) * dist[hit] * step
+    # each foot stands for the patch of surface round it, a flat disc as wide as the feet lie
+    # apart: to the bare feet, a flat face would read bumpy a step or two away
+    foot = at - slip
+    g /= np.maximum(np.linalg.norm(g, axis=1), 1e-12)[:, None]
+    q = np.argwhere(where)
+    k = min(4, len(foot))
+    dist, idx = cKDTree(foot).query(q, k=k, distance_upper_bound=reach / step + 1.0, workers=-1)
+    dist, idx = dist.reshape(len(q), k), idx.reshape(len(q), k)
+    hit = np.isfinite(dist[:, 0])
+    idx = np.where(np.isfinite(dist), idx, idx[:, :1])[hit]
+    off = q[hit][:, None] - foot[idx]
+    rise = np.einsum("ijk,ijk->ij", off, g[idx])
+    aside = np.sqrt(np.maximum(np.einsum("ijk,ijk->ij", off, off) - rise * rise, 0.0))
+    near_by = np.hypot(rise, np.maximum(aside - 0.6, 0.0)).min(axis=1)
+    out[hit] = np.sign(out[hit]) * np.minimum(near_by * step, reach)
     return out
 
 
@@ -920,24 +964,20 @@ def _round_slivers(fluid, d, dims, step, wall, depth):
     A channel is cut at the core's surface, at its seal and along its roof,
     and a gyroid meets any cut somewhere at a grazing angle: both sides end in
     a knife edge there. The metal side goes first, only where the other fluid
-    stays a wall and a step away, then the fluid side, which gives back the volume it takes."""
+    stays a wall and half a step away (its true distance: held by the field's
+    near-distance, tongues stayed in steps along the mouths), then the fluid side."""
     band = ((d > -depth) & (d < wall)).reshape(dims)
     for f in (0, 1):
         v = fluid[f].reshape(dims)
         other = fluid[1 - f].reshape(dims)
-        held = np.maximum(wall + step - other[band], d.reshape(dims)[band])
-        before = np.count_nonzero(v[band] < 0)
+        was = v[band]
         metal = _opened(-v, step, _SLIVER * wall, band)
-        v[band] = np.minimum(v[band], np.maximum(-metal, wall + step - other[band]))
+        v[band] = np.minimum(v[band], np.maximum(-metal, wall + 0.5 * step - _reach_of(other, step, 3 * wall, band)))
         clean = np.maximum(v[band], _opened(v, step, _SLIVER * wall, band))
-        # what the crevices held goes back to the channels they hung on: their ends and roofs
-        # move out by the least distance that restores the volume, a grid step at most, in the
-        # core only and never toward the other fluid
-        short = before - np.count_nonzero(clean < 0)
-        room = clean[(clean >= 0) & (held < 0)]
-        if short > 0 and len(room):
-            grow = min(float(np.partition(room, min(short, len(room)) - 1)[min(short, len(room)) - 1]), step)
-            clean = np.minimum(clean, np.maximum(clean - grow, held))
+        # (measured only near the surface, held at a constant beyond: farther out the field it had
+        # says how far this fluid is, which the other one's turn asks)
+        away = clean > 1.5 * _SLIVER * wall
+        clean[away] = np.maximum(clean, was)[away]
         v[band] = clean
         # a drop left behind where its crevice closed, no larger than that ball, goes too
         pockets, n = ndimage.label(v < 0, np.ones((3, 3, 3), bool))
@@ -1407,31 +1447,51 @@ def _cleanouts(hx, zones, zinfo, grid, masks, d_body, d_core, lo, step, dims):
     return grid, out, powder
 
 
-def _skirt(grid, envelope, axis, step):
-    """Fill under the part's outside at 45 degrees, down to the bed: every
-    layer of the envelope is carried down one layer at a time, eroded by a
-    voxel, so whatever overhangs the outside (a rim, a horizontal cylinder's
-    underside) gets a chamfer or keel under it. Only outside the envelope:
-    plenums and channels keep their own shapes."""
-    m = np.moveaxis(envelope < 0, axis, -1)
-    k = m.copy()
-    cross = ndimage.generate_binary_structure(2, 1)
-    for i in range(k.shape[-1] - 2, -1, -1):
-        k[..., i] |= ndimage.binary_erosion(k[..., i + 1], cross)
-    filled = np.nonzero(m.any(axis=(0, 1)))[0]
-    k[..., :filled[0]] = False                     # nothing below the bed
-    sk = np.moveaxis(k & ~m, -1, axis)
-    if not sk.any():
+def _skirt(grid, envelope, axis, step, shell, voids):
+    """Fill under the part's outside at 45 degrees, down to the bed: each
+    layer of the envelope is carried down, drawn in by as much as it drops, so
+    whatever overhangs the outside (a rim, a horizontal cylinder's underside)
+    gets a chamfer or keel under it. It laps half the envelope's wall
+    `shell` (butted against it, a chamfer that grazes a round edge would fray)
+    and no further, and never into the fluids' spaces `voids` (a port's mouth
+    opens through that wall).
+
+    Carried as distances in the layer, not as filled voxels: those would draw
+    in by whole steps, faster along the grid than across it, and fray where two
+    chamfers meet at a corner."""
+    env = np.moveaxis(envelope, axis, -1)
+    solid = env < 0
+    layers = np.nonzero(solid.any(axis=(0, 1)))[0]
+    if not len(layers):
         return grid
-    # its signed distance, on the box around it
-    span = [np.nonzero(sk.any(axis=tuple(x for x in range(3) if x != ax)))[0] for ax in range(3)]
-    box = tuple(slice(max(n.min() - 3, 0), n.max() + 4) for n in span)
-    sub = sk[box]
-    d = (ndimage.distance_transform_edt(~sub) - ndimage.distance_transform_edt(sub)) * step
-    d += np.where(sub, 0.5 * step, -0.5 * step)
     out = grid.copy()
-    out[box] = np.minimum(out[box], d)
-    return out
+    top, bed = int(layers[-1]), int(layers[0])
+    # the bed, where the envelope's lowest point lies between two layers
+    low = np.moveaxis(out, axis, -1)
+    foot = 0.0
+    if bed > 0:
+        c = solid[..., bed]
+        a, b = env[..., bed][c], env[..., bed - 1][c]
+        foot = float((-a / np.maximum(b - a, 1e-6)).max())
+    everywhere = np.ones(solid.shape[:2], bool)
+    far = float(max(solid.shape[:2])) * step
+    k = np.full(solid.shape[:2], far, np.float32)
+    # (carried on past the bed and cut there after the smoothing, so the foot keeps its edge)
+    under = np.full(env.shape[-1], -np.float32(far), np.float32)
+    for i in range(top, max(bed - 7, 0) - 1, -1):
+        k = k + np.float32(step)
+        if solid[..., i].any():
+            k = np.minimum(k, _reach_of(env[..., i], step, far, everywhere).reshape(k.shape))
+        under[i] = max((bed - i) - min(foot, 1.0), i - top - 1.0) * step       # > 0 below the bed
+        low[..., i] = np.minimum(low[..., i], np.maximum(k / _SQRT2_F, -env[..., i] - np.float32(0.5 * shell)))
+    # its creases rounded over a step or so, to a step into the envelope's wall and no
+    # further (the lap stays shut), and nowhere into the part
+    added = ndimage.gaussian_filter(((out < 0) & (envelope > 0) & (grid > 0)).astype(np.float32), 2.0)
+    w = np.clip(4.0 * added, 0.0, 1.0) * np.clip(1.0 + envelope / step, 0.0, 1.0)
+    out += w * (ndimage.gaussian_filter(out, 1.5) - out)
+    shape = [1, 1, 1]
+    shape[axis] = -1
+    return np.minimum(grid, np.maximum(np.maximum(out, under.reshape(shape)), -voids))
 
 
 def _loft_planes(zi, cap, n_patch=700, n_rim=64):
@@ -1552,7 +1612,10 @@ def _check(hx, zones, zinfo, grid, side_a, d_body, d_core, dims, step, lo, cap, 
         ax = (p1 - p0) / np.linalg.norm(p1 - p0)
         q = p1 - ax * (0.5 * hx.port_length)
         ijk = np.clip(np.floor((q - lo) / step).astype(int), 0, np.asarray(dims) - 1)
-        ports[k] = (z.fluid, int(lbl[tuple(ijk)]))
+        # and nothing solid on the way out from there: a closed mouth leaves the port unconnected
+        way = q + np.arange(0.0, 0.5 * hx.port_length + 2.0 * step, 0.5 * step)[:, None] * ax
+        way = np.clip(np.floor((way - lo) / step).astype(int), 0, np.asarray(dims) - 1)
+        ports[k] = (z.fluid, 0 if solid[tuple(way.T)].any() else int(lbl[tuple(ijk)]))
     report = {"ports": {f"{names[z.fluid]}-{z.end}": ports[k][1] for k, z in enumerate(zones)}}
     a_lbls = {v for f, v in ports.values() if f == 0}
     b_lbls = {v for f, v in ports.values() if f == 1}

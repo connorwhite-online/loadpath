@@ -259,7 +259,7 @@ def test_seal_rounding_preserves_planes_and_protects_the_opposite_passage():
             assert 0 < face[12, 12] < step
 
 
-@pytest.mark.parametrize("process", ["fdm", "sls"])
+@pytest.mark.parametrize("process", ["fdm", "sls", "lpbf"])
 def test_channels_end_without_slivers_where_the_headers_meet_the_core(process):
     from loadpath.heatx import design_heat_exchanger, heat_exchanger_from_spec
 
@@ -272,7 +272,32 @@ def test_channels_end_without_slivers_where_the_headers_meet_the_core(process):
     # edges folding back over 90 degrees at the core's surface: a knife edge, metal or fluid
     at = mesh.vertices[mesh.face_adjacency_edges].mean(axis=1)
     folds = (mesh.face_adjacency_angles > np.pi / 2) & (np.abs(hx.core.sdf(at)) < 4.0)
-    assert folds.sum() < 150, folds.sum()        # 49 and 81; before the ends were rounded 309 and 1276
+    # 3, 10 and 9; 49, 81 and 197 while the other fluid's cut-off field held the rounding back
+    assert folds.sum() < 30, folds.sum()
+
+
+def test_the_distance_past_an_edge_of_the_core_is_exact(monkeypatch):
+    from loadpath import heatx
+
+    class Seen(Exception):
+        pass
+
+    def look(hx, zones, pitch, lo, hi, up=None):
+        _, _, far, lo, pitch, _ = zoned(hx, zones, pitch, lo, hi, up)
+        at = np.stack(np.meshgrid(*[lo[a] + (np.arange(n) + 0.5) * pitch for a, n in enumerate(far.shape)],
+                                  indexing="ij"), -1).reshape(-1, 3)
+        d = hx.core.sdf(at)                       # a box: its own distance is exact outside
+        near = (d > 0) & (d < hx.header + hx.shell)
+        raise Seen(np.abs(far.ravel() - d)[near].max() / pitch)
+
+    zoned = heatx._surface_zones
+    monkeypatch.setattr(heatx, "_surface_zones", look)
+    hx = heatx.heat_exchanger_from_spec({"core": {"type": "box", "min": [0, 0, 0], "max": [24, 24, 24]},
+                                         "layout": "cross", "axes": "xy", "cell": 8, "wall": 1.0, "header": 4,
+                                         "portDiameter": 5, "portLength": 3})
+    with pytest.raises(Seen) as seen:
+        heatx.design_heat_exchanger(hx)
+    assert seen.value.args[0] < 0.3               # of a grid step; header ends frayed at 0.38
 
 
 def test_a_roof_is_measured_from_the_face_above_it_not_the_nearest():
@@ -287,3 +312,18 @@ def test_a_roof_is_measured_from_the_face_above_it_not_the_nearest():
     column = inside & (np.minimum(np.minimum(x - 2, 8 - x), np.minimum(y - 2, 8 - y)).ravel() > step)
     assert np.allclose(depth[column], (8.0 - z).ravel()[column], atol=1e-5) and np.allclose(level[column], 1.0)
     assert not depth[~inside].any()
+
+
+def test_a_closed_port_mouth_reads_as_unconnected(monkeypatch):
+    from loadpath import heatx
+
+    spec = {"core": {"type": "box", "min": [0, 0, 0], "max": [24, 24, 24]}, "layout": "cross", "axes": "xy",
+            "cell": 8, "wall": 1.0, "header": 4, "portDiameter": 5, "portLength": 3}
+    hx = heatx.heat_exchanger_from_spec(spec)
+    assert hx.skirt
+    hx.step = 0.5
+    assert all(heatx.design_heat_exchanger(hx)[1]["connected"].values())
+    # a skirt let into the fluids' spaces puts a skin over every level port
+    skirt = heatx._skirt
+    monkeypatch.setattr(heatx, "_skirt", lambda *a: skirt(*a[:-1], np.full_like(a[-1], 1e3)))
+    assert not any(heatx.design_heat_exchanger(hx)[1]["connected"].values())
