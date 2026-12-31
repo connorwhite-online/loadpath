@@ -11437,6 +11437,8 @@ between samples unbounded. The default loss remains quadratic.
 Run `python -m loadpath.evals.surfaces.run` from the checkout with the surface
 extra. Each JSON in `loadpath/evals/surfaces/cases` selects a generator or
 names a STEP relative to the JSON file, e.g. `{"step": "housing.step"}`.
+A case also says how many open edges its design has (`"openEdges": 6`,
+default 0 for a closed solid). Any other count is class none.
 The grader sees only the exported STEP. Peaks exclude designated creases.
 A dash means no graded edge. Each column takes its own worst edge.
 
@@ -11449,7 +11451,8 @@ with one BLAS thread and warm caches).
 | G1 | 13/13 | 0.000393 | 0.04375 | 0.069574 | 180 | 27.364 | none |
 | G2 | 13/13 | 0.000393 | 0.04375 | 0.000239 | 7.904 | 0.095 | none |
 
-Both have zero open edges and four faces over the extrema limit.
+Both have zero open edges and five faces over the extrema limit
+(four on the default 12-station comb).
 The G2 build still exceeds the one-degree stripe kink limit.
 
 `tests/test_surface_suite.py` checks the same path on two sewn patches.
@@ -11458,3 +11461,21 @@ both curvature jumps (0.005 and 0.05 per mm) within 1e-9 in their units.
 It flagged the larger tilt and the larger curvature jump (a stripe ending).
 The flat control and both smaller changes passed. These examples check
 the implementation of the limits. Human visibility still needs independent evidence.
+
+The same test plants defects on a doubly curved sheet (100 x 80 mm, radii
+80 and 120 mm). Two of them used to read A+:
+
+- A 0.2 mm dent (5 mm sigma), a 0.05 mm dent (2 mm sigma) and a 0.1 mm wave
+  (15 mm long) all bend the zebra plainly. The comb's 12 stations step over
+  them. The suite reads each face at four stations per shortest knot span.
+  On 240 sheets with random local ripples, 222 over the limit, the fixed 12
+  missed 57 and four per span missed none, judged by 12 per span.
+  `loadpath surface-check` still takes 12 unless given `--grid`.
+- A gap too wide to sew (0.002 mm and up) leaves no shared edge to grade.
+  The suite now compares the open edges with the declared count.
+
+Known miss: a comb may have one bump and one dip, so a single raised bump
+of 0.1 mm (5 mm sigma) passes although it shows in zebra. A hollow of that
+sigma is flagged from 0.04 mm. Look at the zebra of any face that passes.
+The close-ups from `--sheet` shade triangle normals, so their stripes are
+jagged on smooth faces too. `surfacequality.zebra_scan` reads the spline.

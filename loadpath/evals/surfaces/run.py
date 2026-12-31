@@ -4,31 +4,84 @@ From the checkout with the surface extra, run python -m loadpath.evals.surfaces.
 Each cases/*.json names a STEP relative to that file ({"step": "part.step"})
 or builds the freeform example ({"pod": "G2"}). The filename stem is the id.
 A poor grade is a result. Missing geometry or an unreadable grade is an error.
+
+Two things the grade of the edges and a coarse comb cannot see are added here.
+- Cracks. Faces that do not meet share no edge, so there is nothing to grade
+  and a cracked sheet reads A+. A case says how many open edges its design
+  has ({"step": ..., "openEdges": 6}, default 0, a closed solid). Any other
+  count is no class.
+- Waves inside a face. classa's comb takes 12 stations across a face however
+  finely the face can bend. Each face is read again at SPAN_STATIONS per
+  shortest knot span: a spline cannot hold a wave finer than its knots.
+  Checked on 240 single-patch sheets with a random local ripple (periods of
+  2 to 6 spans, degree 3 and 5): against 12 stations per span, the fixed 12
+  missed 57 of the 222 over the limit, 4 per span missed none and flagged
+  one more. A 0.2 mm dent and a 0.1 mm wave that read A+ at 12 bend the
+  zebra plainly (tests/test_surface_suite.py plants both).
 """
 import argparse
 import json
+import math
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+import numpy as np
+
 from ... import classa, surfacing
+from ...step import read_step
 
 CASES = Path(__file__).with_name("cases")
 METRICS = ("G0", "G1", "G2", "G2rel", "stripeKink", "stripeJump")
+SPAN_STATIONS = 4
+COARSE = 12  # classa.check's own comb grid
 
 
-def grade(path):
-    report = classa.check_file(str(path), detail=True)
+def stations(panel):
+    """Comb stations per axis that put SPAN_STATIONS in the face's shortest knot span."""
+    count = COARSE
+    u0, u1, v0, v1 = panel.bounds
+    for knots, lo, hi in ((getattr(panel.evaluator, "tu", ()), u0, u1), (getattr(panel.evaluator, "tv", ()), v0, v1)):
+        breaks = np.unique(np.clip(knots, lo, hi)) if len(knots) else np.array([lo, hi])
+        spans = np.diff(breaks)
+        spans = spans[spans > 1e-9 * (hi - lo)]
+        if len(spans):
+            count = max(count, SPAN_STATIONS * math.ceil((hi - lo) / spans.min() - 1e-6) + 1)
+    return count
+
+
+def fine_combs(shape, size, count):
+    """`classa.face_metrics` of each face at its own `stations` (None where no comb can be read)."""
+    faces, _, _ = classa._topology(shape)
+    if len(faces) != count:
+        raise ValueError(f"{len(faces)} faces read against {count} graded")
+    out = []
+    for face in faces:
+        panel = classa._CombFace(face)
+        out.append(next(iter(classa.face_metrics(None, stations(panel), size, {"faces": [panel], "size": size})), None))
+    return out
+
+
+def grade(path, open_edges=0):
+    shape = read_step(str(path))
+    report = classa.check(shape, detail=True)
     creases = set(report["creases"])
     edges = [row for row in report["edges"] if row["edge"] not in creases]
     peaks = {key: max((row[key] for row in edges), default=None) for key in METRICS}
-    return {"class": report["class"], "counts": report["counts"], **peaks,
-            "extrema": [f["extrema"] for f in report["faceMetrics"]]}
+    # Keep what the coarse comb found: this reading may only add faces.
+    readings = list(zip(report["faceMetrics"], fine_combs(shape, report["size"], report["counts"]["faces"])))
+    wavy = [i for i, pair in enumerate(readings) if any(f["wiggle"] for f in pair if f)]
+    counts = {**report["counts"], "wiggleFaces": len(wavy), "openDeclared": open_edges}
+    counts["fail"] = {**counts["fail"], "wiggle": len(wavy), "open": abs(counts["openEdges"] - open_edges)}
+    ok = not wavy and counts["openEdges"] == open_edges
+    return {"class": report["class"] if ok else "none", "counts": counts, "wavy": wavy, **peaks,
+            "extrema": [max(f["extrema"] for f in pair if f) for pair in readings]}
 
 
 def evaluate(case):
     spec = json.loads(case.read_text(encoding="utf-8"))
+    open_edges = spec.pop("openEdges", 0)
     if spec.keys() == {"step"}:
-        return grade(case.parent / spec["step"])
+        return grade(case.parent / spec["step"], open_edges)
     if spec.keys() == {"pod"} and spec["pod"] in ("G1", "G2"):
         from examples.freeform import pod
 
@@ -36,7 +89,7 @@ def evaluate(case):
             path = Path(folder) / "pod.step"
             solid, _, _ = pod.build(spec["pod"])
             surfacing.write_step(solid, str(path))
-            return grade(path)
+            return grade(path, open_edges)
     raise ValueError(f"Unknown surface case: {case}")
 
 
@@ -46,11 +99,13 @@ def results(case):
         return
     from .curves import build
 
+    spec = json.loads(case.read_text(encoding="utf-8"))
+    open_edges = spec.pop("openEdges", 0)
     with TemporaryDirectory() as folder:
-        for name, faces in build(**json.loads(case.read_text(encoding="utf-8"))):
+        for name, faces in build(**spec):
             path = str(Path(folder) / f"{name}.step")
             surfacing.write_step(surfacing.sew(faces), path)
-            yield f"curves-{name}", grade(path)
+            yield f"curves-{name}", grade(path, open_edges)
 
 
 def main():
@@ -60,14 +115,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("case", nargs="?", choices=[case.stem for case in cases])
     selected = parser.parse_args().case
-    print("case class graded/shared open wiggleFaces extrema/face G0(mm) G1(deg) G2(1/mm) G2rel kink(deg) jump(stripes)")
+    print("case class graded/shared open/declared wavyFaces extrema/face G0(mm) G1(deg) G2(1/mm) G2rel kink(deg) jump(stripes)")
     for case in cases:
         if selected and case.stem != selected:
             continue
         for name, result in results(case):
             counts = result["counts"]
             print(name, result["class"], f"{counts['graded']}/{counts['edges']}",
-                  counts["openEdges"], counts["wiggleFaces"], ",".join(map(str, result["extrema"])),
+                  f"{counts['openEdges']}/{counts['openDeclared']}", counts["wiggleFaces"], ",".join(map(str, result["extrema"])),
                   *("-" if result[k] is None else f"{result[k]:.6g}" for k in METRICS), flush=True)
 
 

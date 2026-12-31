@@ -19,7 +19,7 @@ def test_known_break(tmp_path, angle, curvature, failure):
     path = tmp_path / "join.step"
     surfacing.write_step(mutations.join(angle, curvature), str(path))
     case = tmp_path / "join.json"
-    case.write_text(json.dumps({"step": path.name}))
+    case.write_text(json.dumps({"step": path.name, "openEdges": 6}))
     result = run.evaluate(case)
     counts = result["counts"]
     assert counts["graded"] == counts["edges"] == 1
@@ -43,3 +43,21 @@ def test_curve_network_after_step():
     assert fit["class"] in {"A", "A+"}
     assert max(fit["extrema"]) <= 1
     assert fit["G1"] < 1e-7 and fit["G2"] < 1e-9
+
+
+@pytest.mark.parametrize("defect, failure", [
+    (None, None),
+    (mutations.dent(.02, 5.), None),     # its curvature turns 0.6 degrees, under the 1 degree limit
+    (mutations.dent(.2, 5.), "wiggle"),  # these three bend the zebra and read A+ on 12 stations
+    (mutations.dent(.05, 2., (27.1, 3.3)), "wiggle"),
+    (mutations.wave(.1, 15.), "wiggle"),
+    (mutations.step(.0002), None),       # under the size-scaled G0 limit
+    (mutations.step(.0005), "G0"),
+    (mutations.step(.02), "open"),       # too wide to sew: no shared edge left to grade
+])
+def test_defect_on_a_doubly_curved_sheet(tmp_path, defect, failure):
+    path = tmp_path / "dome.step"
+    surfacing.write_step(mutations.dome(defect), str(path))
+    result = run.grade(path, open_edges=6)
+    assert {k for k, n in result["counts"]["fail"].items() if n} == ({failure} if failure else set())
+    assert (result["class"] == "none") == bool(failure)
