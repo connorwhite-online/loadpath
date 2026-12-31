@@ -184,6 +184,14 @@ def test_measured_counts_the_whole_process_tree_and_stops_at_the_limit(tmp_path)
     assert m["status"].startswith("stopped") and m["seconds"] < 10
 
 
+def test_a_run_is_stopped_before_the_box_is_out_of_memory(tmp_path, monkeypatch):
+    from loadpath import membudget
+
+    monkeypatch.setattr(membudget, "free_bytes", lambda: 1e8)
+    m = run.measured([sys.executable, "-c", "import time; time.sleep(60)"], str(tmp_path / "log"), 60)
+    assert m["status"] == "stopped: out of memory" and m["seconds"] < 10
+
+
 def test_agent_prompts_carry_every_number_the_validator_uses(plate):
     from loadpath.spec import study_from_dict
 

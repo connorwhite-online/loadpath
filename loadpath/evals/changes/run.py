@@ -67,20 +67,30 @@ def _tree_rss(root):
 def measured(cmd, log, timeout, cwd=None, stdin=None, env=None, every=0.5):
     """Run `cmd`; {seconds, peakGB, status}. peakGB is the largest sum over the process tree seen at `every` s (pages
     shared by forked workers count once per process, so it reads high, never low by more than a spike between reads)."""
-    t0, peak = time.time(), [0.0]
+    from ... import membudget
+
+    t0, peak, low = time.time(), [0.0], []
     with open(log, "w") as fh:
         p = subprocess.Popen(cmd, stdout=fh, stderr=subprocess.STDOUT, cwd=cwd, env=env, text=True,
                              stdin=subprocess.PIPE if stdin else subprocess.DEVNULL, start_new_session=True)
         stop = threading.Event()
 
         def watch():
-            while not stop.wait(every):
-                peak[0] = max(peak[0], _tree_rss(p.pid))
+            last = 0.0
+            while not stop.wait(min(every, membudget.EVERY)):
+                free = membudget.free_bytes()
+                if free is not None and free < membudget.RESERVE_BYTES:
+                    # before the kernel picks what to kill: a CI runner went down whole (so101-rotation-pitch-stall)
+                    low.append(free)
+                    _kill(p)
+                    return
+                if time.time() - last >= every:
+                    peak[0], last = max(peak[0], _tree_rss(p.pid)), time.time()
         w = threading.Thread(target=watch, daemon=True)
         w.start()
         try:
             p.communicate(stdin, timeout=timeout)
-            status = "ok" if p.returncode == 0 else ("killed (out of memory?)" if p.returncode in (-9, 137)
+            status = "ok" if p.returncode == 0 else "stopped: out of memory" if low else ("killed (out of memory?)" if p.returncode in (-9, 137)
                                                      else f"exit {p.returncode}")
         except subprocess.TimeoutExpired:
             _kill(p)
@@ -330,7 +340,8 @@ def _run_once(case, root, said, arms, k, a):
                 print("prepared", work)
                 continue
             v = _validate(os.path.join(root, "studies", change + ".json"), work)
-            row = {"part": case["id"], "arm": arm, "change": change, "run": k, "mode": mode, "code": _code(), **m, **{k: v.get(k) for k in (
+            row = {"part": case["id"], "arm": arm, "change": change, "run": k, "mode": mode, "code": _code(),
+                   "oneAtATime": a.one_at_a_time, **m, **{k: v.get(k) for k in (
                 "pass", "nearMiss", "goal", "mass", "safetyFactor", "readings", "failures", "cases", "keepOutIntrusion", "preserveMissing", "fingerprint")}}
             json.dump(row, open(done, "w"), indent=1)
             rows.append(row)
@@ -444,6 +455,8 @@ def main(argv=None):
     ap.add_argument("--held-out", action="store_true", help="allow the held-out parts: to report, never to shape a fix")
     ap.add_argument("--full", action="store_true", help="full grids (hours per part); default is loadpath's --quick")
     ap.add_argument("--out", default="changes-out")
+    ap.add_argument("--one-at-a-time", action="store_true",
+                    help="less memory, more minutes: nothing side by side inside a run (membudget.one_at_a_time)")
     ap.add_argument("--timeout", type=float, default=90, help="minutes per part made")
     ap.add_argument("--redo", default="", help="arms to run again although DIR holds their rows")
     ap.add_argument("--agent-cmd", default=AGENT_CMD)
@@ -476,7 +489,10 @@ def main(argv=None):
     if kept and not a.held_out:
         ap.error(f"held out: {', '.join(kept)} (cases.py says why; --held-out runs them to report a result)")
     a.out = os.path.abspath(a.out)
-    rows = [r for p in a.parts for r in run_part(cases[p], m, a)]
+    from ... import membudget
+
+    with membudget.one_at_a_time(a.one_at_a_time):
+        rows = [r for p in a.parts for r in run_part(cases[p], m, a)]
     if a.prep:
         return 0
     with open(os.path.join(a.out, "results.json"), "w") as fh:
