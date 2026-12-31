@@ -361,3 +361,32 @@ def test_the_way_in_a_design_gives_is_walked_with_its_turns(turn, clear):
                          "insertFrom": [{"turn": turn, "about": "-y", "at": [0, 0, 0]}, {"toward": [np.cos(a), 0, np.sin(a)]}]}]}
     way = _written_way(_Reading(p, None), "board", ["tray"])
     assert (way is not None) == clear and (not clear or way[0]["turn"] == 15.0)
+
+
+@pytest.mark.parametrize("kind, free, verdict", [("coin-cell", 0.7, "warn"), ("coin-cell", 0.4, "fail"), ("coin-cell", 2.0, "fail"),
+                                                 ("pouch-cell", 0.7, "fail"), ("coin-cell", None, "fail")])
+def test_a_planned_foam_pad_stops_a_hard_cell_and_is_a_warning(kind, free, verdict):
+    # a cell 0.5 mm over the board, held every other way: 0.7 mm foam is squeezed there, 0.4 never touches, 2.0 is crushed
+    p = tray(lid=False)
+    z = 7.6 + 0.5
+    seat = box((23, 17, 8), (6.5, 11.5, z + 0.5)) - box((20.3, 14.3, 4), (7.85, 12.85, z - 0.1))
+    p["parts"].append({"id": "lid", "shape": tm(seat + box((60, 40, 1.5), (0, 0, 20)) + box((8, 8, 5), (14, 16, 15.5))),
+                       "process": "sls", "material": "pa12", "held": "screw"})
+    cell = {"id": "cell", "kind": kind, "growth": 0.0, "mass": 0.003, "shape": tm(box((20, 14, 3.8), (8, 13, z)))}
+    if free:
+        cell["pads"] = {"-z": {"on": "board", "free": free, "area": 256, "kPa": 40.0}}
+    p["components"] = [dict(p["components"][0], held="screw"), cell]
+    r = row(grade(p), "holding", "cell")
+    assert r["verdict"] == verdict, r["why"]
+    assert ("part to buy" in r["why"] and "40 kPa" in r["why"]) == (verdict == "warn")
+
+
+@pytest.mark.parametrize("t, verdict", [(0.8, "pass"), (0.7, "fail")])
+def test_a_flat_wall_is_held_to_the_minimum_as_drawn(t, verdict):
+    # the ball on the grid gives a wall the benefit of a cell, so at this y 0.7 mm passed a 0.8 mm minimum
+    from loadpath.interior import _Reading, _walls
+    part = box((30, 30, 2), (0, 0, 0)) + box((30, t, 10), (0, 14.8, 2))
+    p = {"parts": [{"id": "part", "shape": tm(part), "process": "sls", "material": "pa12"}],
+         "components": [{"id": "block", "shape": tm(box((5, 5, 5), (2, 2, 2.5)))}]}
+    r = next(q for q in _walls(_Reading(p, None))["rows"] if q["subject"].endswith("thinnest wall"))
+    assert r["verdict"] == verdict and (verdict == "pass" or r["value"] == pytest.approx(0.7, abs=0.01))

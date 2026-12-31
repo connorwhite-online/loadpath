@@ -42,7 +42,8 @@ component. `held` is a fastening the geometry does not show (a screw, tape);
 it is taken as said and reported as `declared`. `insertFrom` is a way in
 with more than one leg, as an enclosure study writes it. A taped or glued
 component comes away with the printed part it lies on; name another with
-`installedOn`. `connector: "usb-c"` says which plug a port takes (read from
+`installedOn`. `pads` names the foam a cell rests on, by direction: `{"-z": {"on": "board", "free": 0.7, "area": 256, "kPa": 40}}`,
+mm free, mm^2 and kPa at a quarter squeeze; an enclosure's own plan is read. `connector: "usb-c"` says which plug a port takes (read from
 the id when it says USB-C). A part whose
 material and process have no published accuracy needs `accuracy` (+- mm).
 
@@ -71,7 +72,7 @@ under the same `format`.
 | measure | what is read | limit |
 |---|---|---|
 | `holding` | how far each turn about x, y and z moves its farthest point before a stop | 2 x floor held; later warns, never fails |
-| `holding` | each direction: how far the part slides before it meets a stop; a stop is a printed part, or a component itself held that way that is no lighter than what leans on it; nothing leans on a pouch cell, and a cell stands on no other part's chips | 2 x floor, plus a cell's `growth` |
+| `holding` | each direction: how far the part slides before it meets a stop; a stop is a printed part, or a component itself held that way that is no lighter than what leans on it; nothing leans on a pouch cell, and a cell stands on no other part's chips, but a foam pad the design plans there (`pads`) that is squeezed to between a third and all of its free thickness stops a hard cell, as a warning: it is a part to buy | 2 x floor, plus a cell's `growth` |
 | `clearance` | play across each pair of stops; depth of any part inside another | at least floor, plus a pouch cell's `growth` (10% of its thickness where not given), which tape or a clamp does not excuse; play that printing closes to under that warns (`closes`, mm); less warns with the share that jams, under floor / 3 fails (warns where a fastener pulls two parts onto it) |
 | `openings` | the port's face against the opening in front of it: centring, room round it (round its mouth when it stands behind the wall), share covered | floor |
 | `openings` | plug reach: how far the port's face is inside the surface | USB-IF: 0.2 mm, at most 0.45, or an opening the largest overmould fits |
@@ -79,7 +80,7 @@ under the same `format`.
 | `assembly` | taken apart by straight pulls, the given way in (walked with its turns), up to three slides and a pull, or a tilt and a slide; a declared snap may flex past its undercut if a beam as long as the part could; what closes the product is fastened | it fits |
 | `pieces` | bodies in each part; the rest is read on the largest | 1 |
 | `seams` | each printed part against the others: how far it slides before a lip, tongue or groove stops it | within 2 x the two faces' accuracy, every way but the one it comes off; screws may do it instead |
-| `walls` | the thinnest wall the process can form; spread of thickness | the process's minimum wall; a filament skin flat on the bed, 0.5 mm |
+| `walls` | the thinnest wall the process can form, and flat walls at their drawn thickness; spread of thickness | the process's minimum wall; a filament skin flat on the bed, 0.5 mm |
 | `lumps` | printed: the share of a part that hollows could take out and leave 2 mm all round. Moulded: the largest ball that fits, against the wall | printed 1%; moulded 1.25 of the wall |
 | `smooth` | the inner face of each outer wall: the share that neither runs straight nor follows the outside, bent gently (radius 10 to 50 mm) | 15% |
 | `shelves` | sheets across the way the product opens, farther than 3 of their thickness from what carries them, with nothing resting there | 1% of the part |

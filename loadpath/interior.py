@@ -438,16 +438,19 @@ def product_from_enclosure(out_dir: str, parts: dict | None = None) -> dict:
             q["held"] = how
     plugs = (brief.get("loads") or {}).get("connector") or []
     plugs = {c.get("component"): c.get("type") for c in (plugs if isinstance(plugs, list) else [plugs])}
-    comps, taped = [], _taped(out_dir)
+    comps, plans = [], _planned(out_dir)
     for k in study.get("keepOut") or []:
         c = said.get(k.get("id"), {} if not said else None)
         if c is None or not k.get("body"):
             continue
-        if k["id"] in taped:
+        plan = plans.get(k["id"]) or {}
+        if plan.get("tape"):                     # the design's own, where the brief says nothing
             c = {"held": "tape", **c}
+        pads = _pads(plan)
         comps.append({"id": k["id"], "shape": k["shape"],
                       **{a: c[a] for a in ("mass", "installedOn", "external", "alignTo", "held", "mount", "kind",
                                            "tolerance", "growth") if a in c},
+                      **({"pads": pads} if pads else {}),
                       **({"connector": plugs[k["id"]]} if k["id"] in plugs else {}),
                       **({"insertFrom": k["insertFrom"]} if k.get("insertFrom") is not None else {})})
     sk = study.get("skin") if isinstance(study.get("skin"), dict) else {}
@@ -473,12 +476,18 @@ def _joint(out_dir) -> dict | None:
     return {"by": "snap", **{k: sn[k] for k in ("length", "thickness") if sn.get(k)}} if sn.get("count") else None
 
 
-def _taped(out_dir) -> set:
-    """The components the design itself puts on tape (mounts.py), where the brief says nothing."""
+def _planned(out_dir) -> dict:
+    """What mounts.py planned to hold each component with: {id: record}."""
     p = os.path.join(out_dir, "enclosure.json")
     r = json.load(open(p)) if os.path.exists(p) else {}
     h = r.get("holding") or (r.get("split") or {}).get("holding") or {}
-    return {k for k, v in (h.get("parts") or {}).items() if v.get("tape")}
+    return h.get("parts") or {}
+
+
+def _pads(plan: dict) -> dict:
+    """{direction: pad} of the foam pads a component's plan stops it with."""
+    return {d: {"on": q["by"][4:], "free": q["freeThickness"], "area": q["area"], "kPa": q["kPaAtQuarterSqueeze"]}
+            for d, v in (plan.get("stops") or {}).items() for q in v if str(q.get("by")).startswith("pad:")}
 
 
 def _wire_end(e):
@@ -811,6 +820,17 @@ def _holding(r: _Reading, travel) -> dict:
         gr = r.growth(g)
         thin = int(np.argmin(np.ptp(r.comps[g].mesh.bounds, axis=0)))
         return top + (float(gr) if gr and "xyz".index(d[1]) == thin else 0.0)
+
+    def pad(g, d):
+        """The foam pad the design plans there, if it can work: it is squeezed, to no less than a third of its free
+        thickness, between a hard part and one that is held that way. A pouch cell has no hard face to press."""
+        q = (r.comps[g].d.get("pads") or {}).get(d)
+        o = next((x for x, ids in r.groups.items() if q and q["on"] in ids), None)
+        if o is None or "pouch-cell" in (r.kind.get(g), r.kind.get(o)) or (o, d) not in held:
+            return None
+        gap = travel[g][d]["each"].get(o, math.inf)
+        return (o, gap, q) if q["free"] / 3 <= gap < q["free"] else None
+    padded = {}
     more = True
     while more:                      # a component is a stop once it is stopped that way itself
         more = False
@@ -825,6 +845,11 @@ def _holding(r: _Reading, travel) -> dict:
                         how[g, d] = (o, gap)
                         more = True
                         break
+                else:
+                    if (q := pad(g, d)):
+                        held.add((g, d))
+                        how[g, d], padded[g, d] = q[:2], q[2]
+                        more = True
     rows = []
     for g in r.groups:
         dec = _declared(r, g)
@@ -835,7 +860,9 @@ def _holding(r: _Reading, travel) -> dict:
             if (g, d) in how:
                 o, gap = how[g, d]
                 dirs[d] = {"state": "held", "by": o, "gap": round(gap, 3)}
-                if not _over(c, t["_cols"], t["_touch"].get(o, np.zeros(0, int))):
+                if (g, d) in padded:
+                    dirs[d]["pad"] = padded[g, d]
+                elif not _over(c, t["_cols"], t["_touch"].get(o, np.zeros(0, int))):
                     dirs[d]["offCentre"] = True
             elif not math.isfinite(t["gap"]):
                 dirs[d] = {"state": "open", "by": None, "gap": None}
@@ -861,12 +888,19 @@ def _holding(r: _Reading, travel) -> dict:
         if loose:
             why += (f"; swings about {', '.join(loose)}: its far edge moves up to "
                     f"{max(turns[t] for t in loose):.1f} mm before a seat at its tolerance stops it")
+        foam = [d for d in AXES if (g, d) in padded]
+        for d in foam:
+            q = padded[g, d]
+            why += (f"; {d} only by a foam pad on {q['on']}, a part to buy: {q['free']:g} mm free, squeezed to "
+                    f"{how[g, d][1]:.1f}, {q['kPa']:g} kPa at a quarter squeeze over {q['area']:g} mm^2")
         if dec and (bad or loose or free):
             why += f". The brief says it is held by {dec}, which is taken as said"
         verdict = "pass" if dec or not (bad or loose or free) else "fail" if bad or free else "warn"
+        verdict = "warn" if foam and verdict == "pass" else verdict      # it holds, but a printed ledge needs no buying
         rows.append(_row(g, 6 - len(bad), verdict, why, unit="directions", limit={"min": 6, "within": round(r.fit(g)[1], 3)},
                          fix="add a stop (ledge, rib, boss, clip) or a declared fastening for: " + ", ".join(bad)
-                         if bad else "hold it at both ends: seats farther apart, against its turning about "
+                         if bad else "a printed ledge or rib in place of the pad" if foam and not (free or loose)
+                         else "hold it at both ends: seats farther apart, against its turning about "
                          + ", ".join(free + loose), directions=dirs,
                          turns={t: "round" if q is None else "free" if q == math.inf else round(q, 2)
                                 for t, q in turns.items()}, **({"declared": dec} if dec else {})))
@@ -1319,6 +1353,54 @@ def _on_the_bed(r: _Reading, b, pts) -> bool:
     return float(((foot <= TOUCH) & (hi - lo >= BED_SKIN - 1e-3)).mean()) > 0.9
 
 
+def _flat(c: Columns):
+    """Thickness of each stretch of `c` that is flat on both ends (its
+    neighbours' faces are at the same height to 14 degrees), else NaN."""
+    n, t = np.full(c.nu * c.nv, np.nan), c.hi - c.lo
+    for end in (c.lo, c.hi):
+        n[:] = np.nan
+        n[c.cell] = end
+        g = n.reshape(c.nu, c.nv)
+        s = np.maximum(np.abs(np.roll(g, 1, 0) - g), np.abs(np.roll(g, 1, 1) - g)).ravel()[c.cell]
+        t = np.where(s <= 0.25 * c.h, t, np.nan)
+    return t
+
+
+def _thin_flats(r: _Reading, b, need: float) -> list[tuple]:
+    """[(mm thick, mm^2, at)] of the flat walls square to an axis that are
+    drawn under the minimum `need`, thinnest first: wider than `need` both
+    ways, so not an edge. Their thickness is the drawn one (to TOUCH), where
+    the ball on the grid allows them a cell. A filament printer's minimum is
+    lines side by side, so a flat across its build is layers and is left to
+    the ball, as all are where `build` is not said."""
+    from scipy import ndimage
+    out, said = [], b.d.get("build")
+    if _process(b) == "fdm" and said not in AXES:
+        return out
+    for k in range(3):
+        if _process(b) == "fdm" and k == "xyz".index(said[1]):
+            continue
+        c = r.cols(b.id, k)
+        t = _flat(c)
+        i = np.flatnonzero(t < need - TOUCH)
+        m = np.zeros(c.nu * c.nv, bool)
+        m[c.cell[i]] = True
+        m = m.reshape(c.nu, c.nv)
+        lab, _ = ndimage.label(m)
+        wide = np.unique(lab[ndimage.distance_transform_edt(m) * c.h > 0.5 * need + c.h])
+        own = lab.ravel()[c.cell[i]]
+        for q in wide:
+            j = i[own == q]
+            pts = np.array([c.at(a, 0.5 * (lo + hi)) for a, lo, hi in zip(c.cell[j], c.lo[j], c.hi[j])])
+            out.append((float(np.median(t[j])), len(j) * c.h ** 2, pts[len(pts) // 2].tolist()))
+    return sorted(out)
+
+
+def _process(b):
+    pr = b.d.get("process")
+    return pr.get("type") if isinstance(pr, dict) else pr
+
+
 def _walls(r: _Reading) -> dict:
     """Thickness where a wall faces an axis squarely, by surface area."""
     from .processcheck import RULES, rules_for, _choose_pitch, _grid, _walls as forming_ball
@@ -1329,16 +1411,7 @@ def _walls(r: _Reading) -> dict:
         ts, ws, ats = [], [], []
         for k in range(3):
             c = r.cols(b.id, k)
-            n = np.full(c.nu * c.nv, np.nan)
-            one = np.bincount(c.cell, minlength=len(n))
-            # flat on both ends: the neighbours' faces are at the same height to 14 degrees
-            t = c.hi - c.lo
-            for end in (c.lo, c.hi):
-                n[:] = np.nan
-                n[c.cell] = end
-                g = n.reshape(c.nu, c.nv)
-                s = np.maximum(np.abs(np.roll(g, 1, 0) - g), np.abs(np.roll(g, 1, 1) - g)).ravel()[c.cell]
-                t = np.where((s <= 0.25 * c.h) & (one[c.cell] >= 1), t, np.nan)
+            t = _flat(c)
             q = np.isfinite(t)
             ts.append(t[q])
             ws.append(np.full(int(q.sum()), c.h ** 2))
@@ -1381,6 +1454,11 @@ def _walls(r: _Reading) -> dict:
                     w["judgedWallMm"], skin = min((u["wallMm"] for u in left), default=need), True
             if w["ok"] is None:
                 rows.append(_row(f"{b.id}: thinnest wall", None, "unmeasured", "the grid could not resolve the minimum"))
+            elif w["ok"] and (flat := _thin_flats(r, b, need)):
+                rows.append(_row(f"{b.id}: thinnest wall", flat[0][0], "fail",
+                                 f"{sum(q[1] for q in flat):.0f} mm^2 of flat wall drawn under the {need:g} mm {pr} forms, "
+                                 f"the thinnest {flat[0][0]:.2f} mm", at=flat[0][2], limit={"min": need},
+                                 fix="thicken it to the minimum"))
             else:
                 rows.append(_row(f"{b.id}: thinnest wall", w.get("judgedWallMm"), "pass" if w["ok"] else "fail",
                                  f"{pr} forms walls from {need:g} mm" + (
