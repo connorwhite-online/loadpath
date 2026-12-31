@@ -261,12 +261,23 @@ def hex8_ke_batch(c: np.ndarray, element: str | None = None):
     element = element or hex8_element()
     c = np.asarray(c, float)
     b, ba = _gauss_b()
-    cb = np.einsum("eij,gjk->egik", c, b)                    # (ne, 8, 6, 24)
-    kuu = 0.125 * np.einsum("gia,egib->eab", b, cb)
+    ne = len(c)
+
+    def stress(m):
+        """C m at the eight points, as one (ne, 48, n)."""
+        n = m.shape[2]
+        s = c @ m.transpose(1, 0, 2).reshape(6, 8 * n)
+        return s.reshape(ne, 6, 8, n).swapaxes(1, 2).reshape(ne, 48, n)
+
+    # (matrix products, not einsum: 20,000 cells 1.75 -> 0.34 s, the same to
+    # 1e-15; it was 40% of the sandwich arm link's run)
+    bt, bat = b.reshape(48, 24).T, ba.reshape(48, 9).T
+    cb = stress(b)
+    kuu = 0.125 * (bt @ cb)
     if element == "plain":
         return 0.5 * (kuu + np.swapaxes(kuu, 1, 2)), None
-    kua = 0.125 * np.einsum("egia,gib->eab", cb, ba)          # (ne, 24, 9)
-    kaa = 0.125 * np.einsum("gia,eij,gjb->eab", ba, c, ba)
+    kua = 0.125 * np.swapaxes(bat @ cb, 1, 2)                 # (ne, 24, 9)
+    kaa = 0.125 * (bat @ stress(ba))
     r = -np.linalg.solve(kaa, np.swapaxes(kua, 1, 2))         # (ne, 9, 24)
     ke = kuu + kua @ r
     return 0.5 * (ke + np.swapaxes(ke, 1, 2)), r
