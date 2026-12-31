@@ -11,7 +11,8 @@ The brief is an enclosure brief (docs/ENCLOSURE.md) with a picture where the ext
 
 `marks` are the openings, four corners each in the picture's pixels, clockwise or not: what an agent that can see points at (loadpath
 has no vision model). A mark may say which `face` it is on ("+x"): a product looks the same from behind, so without it
-the front is a guess, and parts that may not turn (`rotate: none`) need it right. `round` is the corner radius as a share of the short side (1 for a slot). `unseen` lists openings the
+the front is a guess, and parts that may not turn (`rotate: none`) need it right. `seam` is a line the picture shows round the product, some
+pixels along it: a designer put the joint there, so the halves part there too. `round` is the corner radius as a share of the short side (1 for a slot). `unseen` lists openings the
 product has and the picture does not show. One that is described, {"id", "face": "-z", "size": [w, h], "at": [from the face's middle], "round"} (mm, along the
 face's two axes in x, y, z order), is cut as told and counted as told; one that is only named is missing from the result and counts against it. `view` is optional. The rest is
 passed on as it stands.
@@ -32,7 +33,7 @@ import numpy as np
 
 __all__ = ["oneshot", "exterior_from_picture", "score"]
 
-OWN = ("picture", "scale", "marks", "view", "corrections", "truth", "mask", "unseen")
+OWN = ("picture", "scale", "marks", "view", "seam", "corrections", "truth", "mask", "unseen")
 
 
 def _prism(patch, skin, half_extent, round_=0.0):
@@ -157,6 +158,19 @@ def _give(brief, found, log, mid):
         return {a["id"]: a["gave"]}
 
 
+def seam_split(fit, body, pixels):
+    """The parting line a picture shows: the level, across the body axis they vary least along, that marked skin points lie on.
+    Returns the split's `seam` (points all round at that level) and what was read. The far side is taken to be the same."""
+    P, _ = fit.on_skin(pixels)
+    spread = P.std(0)
+    ax = int(np.argmin(spread))
+    at = float(np.median(P[:, ax]))
+    rim = np.vstack(body.section(np.eye(3)[ax], np.eye(3)[ax] * at).discrete)
+    a = np.arctan2(*(rim - rim.mean(0))[:, [k for k in range(3) if k != ax]].T)
+    ring = rim[[int(np.argmin(np.abs(a - q))) for q in np.linspace(-np.pi, np.pi, 24, endpoint=False)]]
+    return {"points": ring.round(3).tolist()}, {"axis": "xyz"[ax], "at": round(at, 2), "sigma": round(float(spread[ax]), 2)}
+
+
 def exterior_from_picture(brief, base, out):
     """Writes exterior.step, exterior.stl (openings cut) and one STL per opening. Returns (fit, openings, report)."""
     from .oneview import fit_picture
@@ -204,7 +218,11 @@ def exterior_from_picture(brief, base, out):
     fit.write_step(os.path.join(out, "exterior.step"))
     V, F, seen, sd = fit.skin()
     np.savez(os.path.join(out, "skin.npz"), V=V, F=F, seen=seen, sd=sd)
-    return fit, openings, {**fit.report(), "openings": found}
+    seam = {}
+    if brief.get("seam"):
+        ring, read = seam_split(fit, body, brief["seam"])
+        seam = {"seam": {**read, **ring}}
+    return fit, openings, {**fit.report(), "openings": found, **seam}
 
 
 def _json(path):
@@ -231,6 +249,8 @@ def oneshot(brief_path, out, quick=False, run=True, log=print):
     inner.update(exterior="exterior.stl", openings=openings + inner.get("openings", []))
     if inner.get("split") == {}:                                 # `enclosure` reads an empty split as none
         inner["split"] = {"normal": "auto"}
+    if ext.get("seam"):
+        inner["split"] = {**(inner.get("split") or {"normal": "auto"}), "seam": {"points": ext["seam"]["points"]}}
     lost = {o["id"] for o in ext["openings"] if o.get("lost")}
     for c in inner["components"]:
         if (c.get("alignTo") or {}).get("opening") in lost:

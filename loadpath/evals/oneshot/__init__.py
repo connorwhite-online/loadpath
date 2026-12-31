@@ -27,6 +27,7 @@ from .. import interiors
 
 PRODUCTS = interiors.PRODUCTS
 VIEW = {"tinywatch": (38, -60), "multisensor": (30, -58), "omi": (35, -60)}              # (elevation, azimuth), chosen once so that a port or a lens shows
+SEAM = {"omi": 6.0}                                  # mm up, the middle of the maker's 1 mm groove (lower cup ends at 5.5, upper starts at 6.5)
 SIZE, FOV = (1200, 900), 20.0
 TURN = np.array([[0.0, -1, 0, 0], [1, 0, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]])                # a quarter turn, x to y
 
@@ -155,6 +156,12 @@ def write(name: str, out: str, build=None, view=None, dims=False) -> str:
     b.pop("exterior")
     b.pop("split", None)
     b.update(picture="render.png", scale={"size": round(float(max(truth.extents[:2])), 2)}, marks=marks, unseen=unseen, truth="truth.stl", split={})
+    if name in SEAM:                                                     # what of the ring at that level faces the camera
+        z = truth.bounds[0][2] + SEAM[name]
+        ring = np.vstack(truth.convex_hull.section([0, 0, 1], [0, 0, z]).discrete)
+        out_ = (ring - truth.bounds.mean(0))[:, :2]
+        near = ring[out_ @ d[:2] / np.linalg.norm(d[:2]) > 0.5 * np.linalg.norm(out_, axis=1)]
+        b["seam"] = px(near[:: max(1, len(near) // 9)]).round(1).tolist()
     if dims:
         b["scale"].update(width=round(float(min(truth.extents[:2])), 2), height=round(float(truth.extents[2]), 2))
     path = os.path.join(out, name + ".oneshot.json")

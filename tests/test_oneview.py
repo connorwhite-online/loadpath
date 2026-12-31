@@ -56,6 +56,18 @@ def test_mark_becomes_a_rectangle_on_its_face(fitted):
         fit.face(uv, "-x")
 
 
+def test_a_line_round_the_product_is_where_it_parts(fitted):
+    """Pixels along a line 10 mm up, on the two sides the picture shows: the level they lie on, and points all the way round it."""
+    from loadpath.oneshot import seam_split
+    size, fit = fitted
+    want = np.array([[-30, -28, 10], [-10, -28, 10], [10, -28, 10], [30, -28, 10], [42, -10, 10], [42, 10, 10.0]])
+    body = fit.slab.faired().mesh(16)
+    ring, read = seam_split(fit, body, fit.scene.project(want / fit.slab.half, fit.scene.frame(fit.x)))
+    P = np.array(ring["points"])
+    assert read["axis"] == "z" and abs(read["at"] - 10) < 0.4 and np.ptp(P[:, 2]) < 1e-3
+    np.testing.assert_allclose(np.ptp(P[:, :2], axis=0), size[:2], atol=1)
+
+
 def test_step_is_closed_and_smooth(fitted, tmp_path):
     from loadpath import classa
     from loadpath.step import read_step

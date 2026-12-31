@@ -31,6 +31,9 @@ the interior (`loadpath interior`), and whether the process can make each half (
 - **Where an opening is, closely.** A corner marked to a pixel or two puts it within about a millimetre. A part that looks out of two openings
   knows the distance between them, so the second moves onto the part.
 
+- **Grooves and other small relief.** The form is one smooth block or turned body. A line round the product can be marked (`seam`): the halves
+  part there, but no groove is drawn.
+
 ## Outside, 2026-12-31
 
 Camera and light unknown, sizes in mm. "Median off" is the distance between the skin the picture shows and the maker's, p95 the
