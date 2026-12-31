@@ -148,6 +148,8 @@ def _room(r: _Reading, x, others, path) -> dict:
     (that is the seat's row in `clearance`), "most" when the way is narrower
     than that and still has the floor of a seat, and None when it has not."""
     if "past" in path[0]:
+        if "holds" in path[0]:                                     # its own hooks, bent at the worst sizes already (closing.py)
+            return {"holds": path[0]["holds"], "play": path[0]["gives"], "need": path[0]["needs"], "gives": path[0]["gives"]}
         # half the play a side: the hook has that much more to pass
         k, side = "xyz".index(path[0]["toward"][1]), 1 if path[0]["toward"][0] == "+" else -1
         by = [o for o in others if np.isfinite(_gaps(r.cols(x, k).inner(), r.cols(o, k), side)).any()]
@@ -345,6 +347,8 @@ def assembly(r: _Reading, travel) -> dict:
         d = _say_leg(closed[x][0])
         both = {b.id: _held(b) for b in r.parts}
         dec = fastened._by(r.comps[x].d) if x in r.groups else both[x] or both[keep]
+        if dec == "snap" and x not in r.groups and both[x] == "snap":
+            continue                                               # `seams` finds the snap itself, or says it is not there (closing.py)
         q = found.get(x) or (found.get(keep) if x not in r.groups else None)          # None: a snap, or nothing said
         rows.append(_row(f"{x}: stays shut", None, q["verdict"] if q else "pass" if dec else "fail",
                          f"held by {dec}: {q['why']}" if q else f"closed by {dec} (as declared)" if dec else
@@ -475,6 +479,11 @@ def _snap_way(r: _Reading, x, others, ok=lambda way: True):
     `thickness`, as an enclosure's split does, is read as that beam, and one
     that says how far it `gives` (a snap in a lip, solved on the half itself)
     is taken at that."""
+    if x not in r.groups and any(b.id == x and _held(b) == "snap" for b in r.parts):
+        from .closing import snap_way                              # its own hooks, as closing.py found and bent them
+        way = snap_way(r, x)
+        if way is not None:
+            return way if way and ok(way) else None
     from .dfm_reference import limits
     from .snapfit import allowable_strain
     printed = {b.id: b for b in r.parts}
@@ -629,7 +638,7 @@ def _say_leg(w) -> str:
     if isinstance(w, str):
         return w
     if "past" in w:
-        return f"{w['toward']} past its snaps ({w['past']:g} mm of undercut, as declared; their strain is not read)"
+        return f"{w['toward']} past its snaps ({w['past']:g} mm of undercut" + ("" if "holds" in w else ", as declared; their strain is not read") + ")"
     if "turn" in w:
         return f"a {w['turn']:g} degree turn about {w['about']}"
     to = w["toward"] if isinstance(w["toward"], str) else "[" + ", ".join(f"{q:.2g}" for q in w["toward"]) + "]"

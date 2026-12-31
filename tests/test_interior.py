@@ -50,6 +50,11 @@ def tray(play=0.5, offset=0.0, lid=True, held="snap", ribs=True, solid=False):
         top += box((29, 20, 3.5), (b[0] + 1, b[1], b[2] + 1.6 + play))  # a post down to the board, clear of its port
         # a lip into the tray, 0.4 mm clear of its walls
         top += box((56.2, 36.2, 1.5), (1.9, 1.9, 18.5)) - box((53.2, 33.2, 1.5), (3.4, 3.4, 18.5))
+        if held == "snap":                                             # a bead on each long side of it, 0.4 mm under the wall it snaps into
+            for y0, y1, g in ((1.1, 2.0, 0.9), (38.0, 38.9, 38.0)):
+                top += box((10, y1 - y0, 0.8), (25, y0, 18.5))
+                shell -= box((12, 1.1, 1.0), (24, g, 18.4))
+            out["parts"][0]["shape"] = tm(shell)
         if not solid:
             top -= box((25, 16, 30), (b[0] + 3, b[1] + 2, b[2] + 3.6 + play))      # hollow, open at the top
         out["parts"].append({"id": "lid", "shape": tm(top), "process": "sls", "material": "pa12",
@@ -254,7 +259,13 @@ def ridged(by, depth):
         "components": [{"id": "coin", "shape": tm(coin)}]}
 
 
-def test_a_declared_snap_flexes_past_its_undercut_and_a_screwed_part_does_not():
+@pytest.fixture
+def as_said(monkeypatch):
+    """The way out past a snap that closing.py could not read: by the beam the part could be, or what `held` says."""
+    monkeypatch.setattr("loadpath.closing.closing_rows", lambda r: [])
+
+
+def test_a_declared_snap_flexes_past_its_undercut_and_a_screwed_part_does_not(as_said):
     r = row(grade(ridged("snap", 1.0)), "assembly", "cap")
     assert r["verdict"] == "pass" and "past its snaps" in r["why"], r
     assert row(grade(ridged("screw", 1.0)), "assembly", "cap")["verdict"] == "fail"
@@ -296,14 +307,16 @@ def test_bars_drawn_at_the_minimum_wall_form_and_thinner_ones_do_not(bar, verdic
 
 def test_a_frame_behind_a_lid_is_shut_in_by_it():
     p = tray()
-    ring = box((56, 36, 2), (2, 2, 17)) - box((50, 30, 4), (5, 5, 16))
-    p["parts"].append({"id": "frame", "shape": tm(ring - box((32, 22, 4), (3, 9, 16))), "process": "sls",
+    ring = box((56, 36, 2), (2, 2, 16)) - box((50, 30, 4), (5, 5, 15))             # under the lid's lip
+    p["parts"].append({"id": "frame", "shape": tm(ring - box((32, 22, 4), (3, 9, 15))), "process": "sls",
                        "material": "pa12"})
-    subjects = [x["subject"] for x in m(grade(p), "assembly")["rows"]]
-    assert "frame" in subjects and "lid: stays shut" in subjects and "frame: stays shut" not in subjects
+    got = grade(p)
+    subjects = [x["subject"] for x in m(got, "assembly")["rows"]]
+    assert "frame" in subjects and "frame: stays shut" not in subjects
+    assert row(got, "seams", "lid: catch")["verdict"] != "fail"               # what keeps the lid shut is found, not taken as said
 
 
-def test_either_side_of_a_snap_may_be_the_one_that_flexes():
+def test_either_side_of_a_snap_may_be_the_one_that_flexes(as_said):
     p = ridged("snap", 1.0)
     p["parts"][1].update(process="milling", material="6061-t6", accuracy=0.05)
     r = row(grade(p), "assembly", "cap")
@@ -337,7 +350,7 @@ def test_a_cell_needs_room_to_swell_even_when_it_is_taped(room, verdict, tmp_pat
     assert good == (verdict != "fail") and (word == " no room") == (verdict == "fail")
 
 
-def test_a_split_enclosures_own_hooks_are_known_and_read_as_drawn(tmp_path):
+def test_a_split_enclosures_own_hooks_are_known_and_read_as_drawn(tmp_path, as_said):
     # the sensor puck's lid, six 6.82 x 1.2 mm hooks: it was failed for "no way out with nothing bent"
     from loadpath.interior import _joint
     said = lambda split: (tmp_path / "enclosure.json").write_text(json.dumps({"split": split})) and _joint(str(tmp_path))  # noqa: E731

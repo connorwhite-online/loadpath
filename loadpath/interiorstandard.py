@@ -207,7 +207,8 @@ def seams(r) -> dict:
                          unit="directions", limit={"min": 5, "within": round(top, 3)},
                          slides={d: round(x, 3) if math.isfinite(x) else None for d, x in slides.items()},
                          fix="a lip or a tongue that reaches past the seam into the other part"))
-    return _measure("seams", title, rows, ("process", "geometry"))
+    from .closing import closing_rows
+    return _measure("seams", title, rows + closing_rows(r), ("process", "geometry"))
 
 
 def lumps(r) -> dict:

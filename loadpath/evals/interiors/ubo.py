@@ -9,6 +9,8 @@ headers on each other, and the cover's posts in the frame with no overlap. The f
 As built: the frame is an extrusion milled for ports, with card slots for the boards; the cover's four posts take the
 screws and its louvres let the Pi breathe. The three boards plug into each other and go in as one stack.
 
+How the ring stays on is not published, and its solid has nothing to snap by: four plain posts in holes (2026-12-31).
+
 Assumed: boards 46 g (Pi), 35 g and 45 g; Pi 5 W, side board 1 W; 300 g drops. Left out: board parts whose hull is under
 30 mm^3, the speaker holes and louvres, the keypad and display, which sit on the front board outside the brief's shell. The
 maker's frame is aluminium; the brief asks for the same outside in two nylon halves (`loadpath enclosure` prints only).
@@ -87,7 +89,7 @@ def build():
         "name": "ubo-original", "exterior": "../exterior.stl",
         "parts": [{"id": "case", "shape": "case.stl", "process": "milling", "material": "6061-t6", "accuracy": 0.1},
                   {"id": "cover", "shape": "cover.stl", "process": "fdm", "material": "abs", "held": "screw", "build": "-z"},
-                  {"id": "ring", "shape": "ring.stl", "process": "fdm", "material": "petg", "held": "snap", "build": "+z"}],
+                  {"id": "ring", "shape": "ring.stl", "process": "fdm", "material": "petg", "held": "unknown", "build": "+z"}],
         "components": [
             {"id": "pi", "shape": "../pi.stl", "mass": 0.046, "alignTo": {"opening": "ethernet"}},
             {"id": "side", "shape": "../side.stl", "installedOn": "pi", "mass": 0.035},

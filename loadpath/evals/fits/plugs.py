@@ -22,6 +22,9 @@ def wired(shell=None, lid=None, notch=6.0, **lead) -> dict:
     s += box((18, 24, 6), (64, 13, 2)) - box((14.5, 20.5, 9), (65.75, 14.75, 2))                         # the cell's rail
     s += box((2, 46, 21.8), (54, 2, 2)) - box((4, notch, 8), (53, 25 - notch / 2, 17))
     t = box((90, 50, 2), (0, 0, 24)) + box((85, 45, 2), (2.5, 2.5, 22)) - box((81, 41, 2), (4.5, 4.5, 22)) - box((4, 50, 2), (53, 0, 22))
+    for y0, g in ((1.4, 1.2), (47.4, 48.0)):                                                             # a bead a side, 0.6 under the wall
+        t += box((10, 1.2, 1), (20, y0, 22.3))
+        s -= box((12, 0.8, 1.3), (19, g, 22.2))
     t += box((14, 14, 16.15), (14, 18, 7.85)) + box((10, 10, 13.5), (68, 20, 10.5))
     s, t = s + shell if shell is not None else s, t + lid if lid is not None else t
     return _product("wired", [{"id": "shell", "shape": s, "process": "sls", "material": "pa12"},
