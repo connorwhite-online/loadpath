@@ -164,3 +164,10 @@ def test_a_half_is_open_at_the_parting_face_and_keeps_its_lip():
     lip = 2 * (37.6 + 25.2) * 1.2 * 5
     assert mesh.volume == pytest.approx(walls + lip, rel=0.02)                     # plus the fillets
     assert phi.sum() * it.model.dv == pytest.approx(mesh.volume, rel=0.05)
+
+
+def test_where_no_plain_shell_holds_the_strongest_is_read_in_the_solid():
+    it = Interior(study_from_dict(_tray(1e4)), 1.2, 1.2, cell=2.4)
+    r = baseline(it, pitches=(18.0,), walls=(1.0, 2.0), steps=1)
+    assert r["short"] > 1 and r["short"] == min(t["worst"] for t in r["tried"])
+    assert r["ribs"].wall == 2.4

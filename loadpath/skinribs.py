@@ -839,11 +839,12 @@ def baseline(it: Interior, factor=None, pitches=(8.0, 12.0, 18.0, 27.0), walls=(
              gap_share: float = np.inf, apart: float = 0.0, known: dict | None = None, on_progress=None) -> dict:
     """The plain design an engineer starts from: one wall, a square grid of ribs of one height, webs
     under the mounts; the lightest over pitch, height and wall that meets the limits `size` meets, read
-    by the same model. Raises ValueError where none does. `known` keeps what has been read, so asking
+    by the same model; where none does, the strongest, with `short` how far over it is. `known` keeps what
+    has been read, so asking
     again with another `factor` solves only what is new."""
     factor = np.ones(len(it.names)) if factor is None else np.asarray(factor, float)
     known = {} if known is None else known
-    best = None
+    best = strongest = None
     tried = []
 
     def read(wall, height):
@@ -859,6 +860,9 @@ def baseline(it: Interior, factor=None, pitches=(8.0, 12.0, 18.0, 27.0), walls=(
         mass = r["volume"] * it.material.density * 1e-3
         tried.append({"wall": wall, "pitch": pitch, "webs": "all" if every else "two", "height": height,
                       "mass": mass, "worst": worst})
+        nonlocal strongest
+        if strongest is None or worst < strongest[0]:
+            strongest = (worst, r, wall, height, pitch)
         if on_progress:
             on_progress(tried[-1])
         return worst, mass, r
@@ -886,7 +890,12 @@ def baseline(it: Interior, factor=None, pitches=(8.0, 12.0, 18.0, 27.0), walls=(
                         "stress": r["stress"], "gap": r["gap"],
                         "ribs": Ribs(wall, it.width, list(r["planes"]), [float(hi or 0.0)] * len(r["planes"]))}
     if best is None:
-        raise ValueError("no uniform shell with a rib grid holds these loads up to twice the wall")
+        # none holds by the model, which errs by a third either way at a mount's corner: the strongest, for the
+        # solid itself to say
+        worst, r, wall, height, pitch = strongest
+        best = {"mass": r["volume"] * it.material.density * 1e-3, "volume": r["volume"], "pitch": pitch, "height": height,
+                "holding": r["holding"], "stress": r["stress"], "gap": r["gap"], "short": worst,
+                "ribs": Ribs(wall, it.width, list(r["planes"]), [height] * len(r["planes"]))}
     return best | {"tried": tried}
 
 
@@ -967,18 +976,17 @@ def structure(study, design: str = "sized", pitch: float | None = None, rounds: 
         it.prepare(it.crossed(it.layout(pitch=pitch)))
         axes = mirrored(it)
     factor = np.full(len(it.names), first)
-    best, known = None, {}
+    best, known, last = None, {}, None
     log = []
     for k in range(rounds):
         if design == "baseline":
             walls = [f for f in (1.0, 1.2, 1.4, 1.7, 2.0) if f * wall <= make["wallMax"]]
-            try:
-                r = baseline(it, factor=factor, known=known, walls=walls, apart=make["apart"] + width,
-                             on_progress=lambda e, k=k: say(dict(e, round=k)))
-            except ValueError:
-                if best is None:
-                    raise
-                break                                       # none left to try: the strongest so far is the answer
+            r = baseline(it, factor=factor, known=known, walls=walls, apart=make["apart"] + width,
+                         on_progress=lambda e, k=k: say(dict(e, round=k)))
+            same = (r["ribs"].wall, r.get("height"), r["pitch"], sorted(r["holding"]))
+            if same == last:
+                break                                       # the same solid again reads the same
+            last = same
         else:
             r = size(it, wall=wall, wall_max=make["wallMax"], factor=factor, symmetry=axes, iterations=iterations,
                      on_progress=lambda e, k=k: say(dict(e, round=k)))
