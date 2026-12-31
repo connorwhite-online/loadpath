@@ -521,6 +521,12 @@ def _seam_cut(ext, n_spec, points):
     k = int(np.argmax(np.abs(n)))
     axis = (k, 1 if n[k] > 0 else -1) if abs(n[k]) > 1 - 1e-9 else None
     cut = _Cut(n, 0.0, axis=axis)
+    if np.ptp(P @ n) < 0.01:
+        # a line all at one height is a flat cut, and gets the joints only a flat one takes: a pendant's lid had none,
+        # its joint being given as the points round its groove
+        c = _Cut.plane(n, float((P @ n).mean()))
+        c.kind, c.seam_points = "seam", P
+        return c
     o, st, nu, nv = _grid_for(cut, ext)
     # the line, closed, every quarter cell
     Q = np.vstack([P, P[:1]])
@@ -2936,7 +2942,7 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
                     if got and got["row"]["ok"]:
                         break
                 if form == "wall" and not (got and got.get("gives")):
-                    warnings.append("no snap over the outer wall fits (split.snaps.form \"wall\"): " + "; ".join(dict.fromkeys(gives["tried"])))
+                    warnings.append("no snap over the outer wall fits (split.snaps.form \"wall\"): " + "; ".join(dict.fromkeys(gives.get("tried") or ["the cut is not flat"])))
                 if not got and form == "lip":
                     warnings.append("no lip snap fits round this seam (split.snaps.form \"lip\"): hooks are drawn instead")
                 if got and (form in ("lip", "wall") or got["row"]["safetyFactor"] > seam_row["safetyFactor"]):

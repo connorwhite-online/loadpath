@@ -130,3 +130,11 @@ def test_a_filament_half_is_judged_by_the_support_a_tool_can_reach():
     sealed = trimesh.boolean.difference([box([40, 40, 40]), box([34, 34, 34])], engine="manifold")
     assert oneshot._layers(cup, "fdm", "petg")["ok"]
     assert not oneshot._layers(sealed, "fdm", "petg")["ok"]
+
+
+def test_a_grooved_body_is_cut_at_the_grooves_edge():
+    seam = {"axis": "z", "groove": {"from": 5.23, "to": 6.55, "depth": 0.6}, "points": [[12.0, 0.0, 5.9], [0.0, 12.0, 5.88]]}
+    oneshot._cut_at(seam, "to")
+    assert [p[2] for p in seam["points"]] == [6.552, 6.552] and seam["cutAt"] == "to"
+    oneshot._cut_at(seam, "from")
+    assert np.allclose([p[2] for p in seam["points"]], 5.228)

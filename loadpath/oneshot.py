@@ -339,6 +339,16 @@ def _groove(fit, body, image, pixels, read):
                                                            "depthIs": "assumed equal to the width"}}
 
 
+def _cut_at(seam, edge):
+    """Cut the body at one `edge` of its groove, not in the groove's middle: there the wall stands further out by the groove's depth on one side, and
+    what joins the halves has that room. In the middle a pendant had no place for a snap; at the edge it has two. (0.002 mm off the edge, so that
+    the cut and the groove's side are not one face.)"""
+    ax = "xyz".index(seam["axis"])
+    seam["cutAt"] = edge
+    for p in seam["points"]:
+        p[ax] = seam["groove"][edge] + (0.002 if edge == "to" else -0.002)
+
+
 def _ringed(body, ax, lo, hi, deep):
     """`body` with a groove all round it, square to axis `ax`."""
     import trimesh
@@ -463,6 +473,8 @@ def exterior_from_picture(brief, base, out):
         ring, read = seam_split(fit, body, brief["seam"])
         body, drawn = _groove(fit, body, image, brief["seam"], read)
         seam = {"seam": {**read, **ring, **drawn}}
+        if drawn:
+            _cut_at(seam["seam"], "to")
     openings = cut_openings(body, brief, found, out)
     _write_body(fit, body, out)
     return fit, openings, {**fit.report(), "openings": found, **seam}
@@ -546,6 +558,14 @@ def oneshot(brief_path, out, quick=False, run=True, log=print):
                 proc = subprocess.Popen(cmd, stdout=fh, stderr=subprocess.STDOUT, start_new_session=True)
                 screws = _wait(proc, os.path.join(out, "product", "enclosure.json"), inner, time.time(), gives)
                 code = proc.returncode
+            if isinstance(screws, dict) and (ext.get("seam") or {}).get("cutAt") == "to":
+                _cut_at(ext["seam"], "from")
+                inner["split"]["seam"] = {"points": ext["seam"]["points"]}
+                log("nothing holds the halves together cut at the groove's upper edge; now at its lower one")
+                for p, what in ((path, inner), (os.path.join(out, "exterior.json"), ext)):
+                    with open(p, "w") as fh:
+                        json.dump(what, fh, indent=1, default=float)
+                continue
             if isinstance(screws, dict):
                 ext["screws"] = screws
                 log(f"nothing else holds the halves together: {screws['why']}")

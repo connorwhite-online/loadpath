@@ -793,3 +793,18 @@ def test_a_lip_leaves_a_part_its_play():
     assert stays.volume() == pytest.approx(lip.volume() - 0.5 * 10 * 2.0) and past.volume() == pytest.approx(lip.volume() - 0.5 * 10 * 3.5)
     assert _off_parts(trimesh_from_manifold(lip), [(MeshShape(trimesh_from_manifold(box([-11, -11, -3], [11, 11, 3]))), False)],
                       [0, 0, 1.0], 1.0) is None
+
+
+def test_a_flat_line_drawn_on_the_exterior_is_a_flat_cut():
+    """Its points came off a picture, all at one height; as a curved cut it was offered no snap in the lip."""
+    import trimesh
+
+    from loadpath import shells
+    from loadpath.shapes import MeshShape
+    ext = MeshShape(trimesh.creation.cylinder(12.0, 10.0, sections=64))
+    a = np.linspace(0, 2 * np.pi, 24, endpoint=False)
+    ring = np.c_[12 * np.cos(a), 12 * np.sin(a), np.full(24, 1.5)]
+    cut = shells._seam_cut(ext, "auto", ring)
+    assert cut.planar and cut.kind == "seam" and np.isclose(cut.h0, 1.5) and np.isclose(cut.flipped().h0, -1.5)
+    ring[:, 2] += 0.5 * np.cos(a)
+    assert not shells._seam_cut(ext, "auto", ring).planar
