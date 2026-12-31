@@ -24,7 +24,7 @@ claude mcp add loadpath -- uvx --from "loadpath[mcp,fast]" loadpath mcp
 
 (`[mcp]` adds the MCP server and the renderer; `[fast]` adds the faster direct
 solvers, which cut a quick run from 812 s to 264 s on 4 cores; plain `loadpath`
-is the solver alone.) Everything runs on the person's machine. The agent then reads [SKILL.md](../loadpath/SKILL.md) and works out loads, fit and mounts itself.
+is the solver alone.) Everything runs on the person's machine. The agent then reads its guide (`loadpath guide` prints [SKILL.md](../loadpath/SKILL.md)) and works out loads, fit and mounts itself.
 
 ## 2. Start from an example
 
