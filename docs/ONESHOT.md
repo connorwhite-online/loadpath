@@ -58,12 +58,13 @@ distance 95% of it is within.
 
 | Product | True | Read, length given | Median off (p95), all three sizes given |
 |---|---|---|---|
-| tinywatch | 48.9 x 37.4 x 12.5 | 48.9 x 39.0 x 16.5 | 0.14 (0.63) |
-| multisensor | 62.2 x 55.0 x 40.4 | 62.2 x 51.6 x 35.1 | 0.01 (1.27) |
-| omi | 25.5 x 25.5 x 11.9 | 25.5 x 25.5 x 11.2 | 0.02 (0.17) |
-| ubo | 130.1 x 99.2 x 51.2 | 130.0 x 98.0 x 56.4 | 0.02 (2.15) |
+| tinywatch | 48.9 x 37.4 x 12.5 | 48.9 x 39.0 x 16.5 | 0.01 (0.31) |
+| multisensor | 62.2 x 55.0 x 40.4 | 62.2 x 51.6 x 35.1 | 0.01 (0.20) |
+| omi | 25.5 x 25.5 x 11.9 | 25.5 x 25.5 x 11.2 | 0.02 (0.16) |
+| ubo | 130.1 x 99.2 x 51.2 | 130.0 x 98.0 x 56.4 | 0.01 (0.91) |
 
-A large p95 is a shape the form cannot draw: the room sensor's back is chamfered, the Ubo's front slants.
+The last column is of 2026-12-31 with corners, rims and chamfers read side by side; before that it was 0.14 (0.63), 0.01 (1.27),
+0.02 (0.17) and 0.02 (2.15). The middle column is older. A large p95 is a shape the form cannot draw: the Ubo's front slants.
 
 ## Whole products
 

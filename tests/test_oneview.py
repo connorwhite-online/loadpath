@@ -108,3 +108,28 @@ def test_warped_solid_closes():
     BRepGProp.VolumeProperties_s(slab.solid(), g)
     m = slab.mesh(24)
     assert m.is_watertight and g.Mass() == pytest.approx(m.volume, rel=3e-3)
+
+
+def test_corners_and_rims_differ_side_to_side(tmp_path):
+    """Round front corners, a tight back and a foot chamfered on the long sides only, as on a speaker and a room sensor: the plan and the ends
+    have those sizes, and the solid closes, is the mesh, and stays class A (a chamfer has a face for each of its two bends)."""
+    import trimesh
+
+    from loadpath import classa
+    from loadpath.step import read_step
+
+    q = {k: v[0] for k, v in oneview.RANGE.items() if k in oneview.FORM}
+    q.update(b=.8, h=1.0, corner=.3, cornery=-.6, top=.3, bottom=1.0, rimease=.08, footx=-5.0)
+    s = oneview.Slab(q, 40.0)
+    corner, _, foot, cap = s._legs()
+    assert corner[0] == corner[1] and np.isclose(corner[2] / corner[0], 1.6 / .4)
+    lo = s.profile()[0][0]
+    assert lo[0] < 0.05 * foot and np.isclose(lo[2], min(foot, cap))                       # upright ends, sides cut back
+    solid = s.solid()
+    f = tmp_path / "s.step"
+    from loadpath.surfacing import write_step
+    write_step(solid, str(f))
+    got = classa.check(read_step(str(f)))
+    assert got["class"] in ("A", "A+") and got["counts"]["openEdges"] == 0 and got["counts"]["faces"] == 42
+    m = s.mesh(16)
+    assert isinstance(m, trimesh.Trimesh) and m.is_watertight and np.allclose(m.extents, [80, 64, 40], atol=1e-6)

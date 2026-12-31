@@ -9,7 +9,7 @@ picture together, so depth, width and height are all read off it.
     fit.write_step("exterior.step"); fit.report()
 
 The form (`Slab`) is what most handheld and desktop products are: a rounded plan drawn up a side profile with a rim at the
-top and the bottom. Every blend is a quintic whose curvature starts and ends at zero, and corner and rim are one tensor
+top and the bottom, whose corners may differ front to back and whose rims may differ on the two pairs of sides, round or chamfered. Every blend is a quintic whose curvature starts and ends at zero, and corner and rim are one tensor
 product, so its faces are exact polynomials that meet with continuous curvature (`_blend`). Crown, bowed sides and taper are smooth maps
 of the whole body, which keep that continuity. A body of revolution (a pendant, a knob) is fitted beside it with a true circle, and is
 taken when it explains the picture about as well with fewer numbers. Forms outside the family show as a miss (`outlinePx`, `shadeMiss`), never silently.
@@ -41,6 +41,7 @@ fitted here: tests/test_oneview.py.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from math import comb
 
 import numpy as np
 
@@ -57,8 +58,8 @@ CAMERA = ("az", "el", "roll", "cx", "cy", "size", "fov")
 RANGE = {"b": (.7, .05, 1., None), "h": (.5, .03, 4., None), "corner": (.6, .02, 1., .5), "top": (.6, .02, 2.5, .5), "bottom": (.6, .02, 2.5, .5),
          "draft": (0., -.3, .3, .1), "crownx": (0., 0., .5, .1), "crowny": (0., 0., .5, .1), "bowx": (0., 0., .3, .05),
          "bowy": (0., 0., .3, .05), "taper": (0., -.4, .4, .1),
-         "planease": (.33, .26, .4, .05), "rimease": (.33, .26, .4, .05),
-         "cornerx": (0., -.9, .9, .3), "cornery": (0., -.9, .9, .3), **{k: (0., -2.5, 1.5, .5) for k in RIMS},
+         "planease": (.33, .26, .4, .05), "rimease": (.33, .04, .4, .15),
+         "cornerx": (0., -.9, .9, .3), "cornery": (0., -.9, .9, .3), **{k: (0., -6., 1.5, .7) for k in RIMS},
          "az": (0., -np.inf, np.inf, None), "el": (.5, -.2, 1.5, None), "roll": (0., -.3, .3, .02), "cx": (0., -2, 2, None), "cy": (0., -2, 2, None),
          "size": (.8, .05, 5, None), "fov": (.4, .02, 1.4, .3)}
 
@@ -70,6 +71,9 @@ UNSEEN = 0.06                                                        # of the us
 ROUND = {"b": 1.0, "corner": 1.0, "bowx": 0.0, "bowy": 0.0, "taper": 0.0, "planease": 0.33, "cornerx": 0.0, "cornery": 0.0, **dict.fromkeys(RIMS, 0.0)}       # what a turned body has no say in
 
 
+CHAMFER = 0.2                                                        # an ease below this is a chamfer with soft ends, not a near arc
+
+
 def _blend(s=0.36):
     """Control points of a quarter blend as (along the first leg, along the second), distances from the sharp corner in
     units of its extent. Three points on each leg: no curvature at either end."""
@@ -77,7 +81,6 @@ def _blend(s=0.36):
 
 
 def _bernstein(t):
-    from math import comb
     t = np.asarray(t, float)[:, None]
     i = np.arange(6)
     return np.array([comb(5, k) for k in i]) * t ** i * (1 - t) ** (5 - i)
@@ -117,7 +120,11 @@ class Slab:
             lo[:, k] = B[:, 0] * min(bottom * 2 ** q[foot], cap) + d * lo[:, 1]
             hi[:, k] = d * hi[:, 1] + B[:, 1] * min(top * 2 ** q[head], cap)
         wall = lo[-1] + np.linspace(0, 1, 6)[:, None] * (hi[0] - lo[-1])
-        return [lo, wall, hi]
+        if q["rimease"] > CHAMFER:
+            return [lo, wall, hi]
+        # a chamfer bends at each of its two edges: a face for each, met at its middle, where it is flattest
+        half = np.array([np.r_[[comb(i, j) / 2 ** i for j in range(i + 1)], np.zeros(5 - i)] for i in range(6)])
+        return [half @ lo, half[::-1, ::-1] @ lo, wall, half @ hi, half[::-1, ::-1] @ hi]
 
     def plan(self, ix, iy):
         """Plan outline inset by ix on the +-x sides and iy on the +-y ones, linear in both: eight Bezier pieces (corner, side, ...), (8, 6, 2), starting at the +x side's top end."""
@@ -176,7 +183,7 @@ class Slab:
         q, (corner, top, bottom, _) = dict(self.q), self._legs()
         mid = lambda s: (16 - 25 * s) / 32                                   # of the extent, from the sharp corner, at half way
         room = min(1.0, q["b"])
-        p, r = max(q["planease"], ease), max(q["rimease"], ease)
+        p, r = max(q["planease"], ease), max(q["rimease"], ease) if q["rimease"] > CHAMFER else q["rimease"]
         longer = 1.0 if self.turned else mid(q["planease"]) / mid(p)
         top, bottom = (k * mid(q["rimease"]) / mid(r) for k in (top, bottom))
         cap = max(0.97 * min(corner.min() * longer, room) - abs(q["draft"]) * q["h"], 1e-3)
@@ -184,7 +191,7 @@ class Slab:
         return Slab(q, self.half, self.turned)
 
     def faces(self):
-        """Exact Bezier faces of the blends and walls, (24, 6, 6, 3) before the warps: `[k, i, j]` runs round the plan by i, up the
+        """Exact Bezier faces of the blends and walls, (24 or 40, 6, 6, 3) before the warps: `[k, i, j]` runs round the plan by i, up the
         profile by j."""
         out, P0, Px, Py = [], self.plan(0, 0), self.plan(1, 0), self.plan(0, 1)
         for prof in self.profile():
@@ -197,7 +204,7 @@ class Slab:
         return any(abs(self.q[k]) > 0 for k in ("crownx", "crowny", "bowx", "bowy", "taper"))
 
     def solid(self):
-        """The closed OpenCascade solid: 24 faces round the body and one over each end. Plain bodies are exact; a warped one is laid
+        """The closed OpenCascade solid: 24 faces round the body (40 with chamfers) and one over each end. Plain bodies are exact; a warped one is laid
         through the warped points on a finer net, shared along every edge."""
         from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace, BRepBuilderAPI_MakeWire
         from OCP.gp import gp_Dir, gp_Pln, gp_Pnt
@@ -225,12 +232,12 @@ class Slab:
         else:
             nets = nets * self.half
         faces = [Surface(P, 5, 5, uknots=kv, vknots=kv) for P in nets]
-        for ring, j, z in ((range(8), 0, 0.0), (range(16, 24), -1, self.q["h"])):
+        for ring, j, z in ((range(8), 0, 0.0), (range(len(nets) - 8, len(nets)), -1, self.q["h"])):
             wire = BRepBuilderAPI_MakeWire()
             for k in ring:
                 wire.Add(Curve(nets[k][:, j], 5, knots=kv).edge())
             if self.warped() and j:
-                e, _, ey = self.profile()[2][-1]
+                e, _, ey = self.profile()[-1][-1]
                 x, y = np.meshgrid((1 - e) * (2 * at - 1) * 1.02, (self.q["b"] - ey) * (2 * at - 1) * 1.02, indexing="ij")
                 top = Surface(through(self.warp(np.stack([x, y, np.full_like(x, z)], -1))), 5, 5, uknots=kv, vknots=kv)
                 f = BRepBuilderAPI_MakeFace(top.geom, wire.Wire(), True).Face()
