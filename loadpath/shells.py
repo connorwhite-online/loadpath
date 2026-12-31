@@ -1450,6 +1450,9 @@ def _field_mesh(F, cut, U, V, Sx):
     F[[0, -1], :, :] = F[:, [0, -1], :] = F[:, :, [0, -1]] = step
     if F.min() >= 0:
         return None
+    # a surface through a grid point gives several corners in one place, which are welded into an edge of four faces: a hundredth of a
+    # step outward, 0.0015 mm (the distance to a part that shaves the lip is in whole steps, and the puck's lip came out torn)
+    F[np.abs(F) < 0.01 * step] = 0.01 * step
     verts, faces, _, _ = measure.marching_cubes(F, 0.0, spacing=(step, step, step))
     world = cut.point(U[0] + verts[:, 0], V[0] + verts[:, 1], Sx[0] + verts[:, 2])
     mesh = trimesh.Trimesh(world, faces[:, ::-1], process=True)
@@ -2624,9 +2627,12 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
             # beside the port the opening is cut out of this face too: thick enough that a whole pad is left outside
             # it (0.5 of 1.2 mm was, on the sensor puck), and clear of its silhouette until that far past the
             # opening's end, where a film was left between two cuts
+            beside = [e for e in (np.asarray(_vec_of(q["d"]) if isinstance(q["d"], str) else q["d"], float) for q in pl["loads"]
+                                  if q["ok"] and not q.get("abuse") and q.get("by") == sd)
+                      if max(abs(e @ d), abs(e @ P["out"]), abs(d @ P["out"])) < 0.5]
             past = _overhang(sock, d, [q for o, q in zip(deep, ports) if abs(np.asarray(_leg_direction(
                 o.get("inward", "+z"), "inward"), float) @ d) < 0.5], pad_t)
-            m = bearing_pad(sock, d, 0.0, pad_t + past, within=_Within(ext, halves[sd]), avoid=[P["plug"]] + others + ports)
+            m = bearing_pad(sock, d, 0.0, pad_t + past, within=_Within(ext, halves[sd]), avoid=[P["plug"]] + others + ports, corners=beside)
             if m is None:
                 warnings.append(f"capture {cid}: no room left for the {sd}'s face on the {r['d']} side "
                                 f"({r['name']}); the plan said there was")

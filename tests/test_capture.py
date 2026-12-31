@@ -228,3 +228,21 @@ def test_the_plugs_lever_arm_is_left_for_the_whole_outside():
     for c in cases:
         plug, hand = c["loads"]
         assert "at" not in hand and np.allclose(np.add(plug["force"], hand["force"]), 0.0)
+
+
+def test_faces_on_two_sides_go_round_the_corner():
+    """A round-ended socket held under and beside: each face goes on round to the other as thick as it is, and none is a shell of specks
+    (the sensor puck's port had a slit between the two)."""
+    import trimesh
+    from shapely.geometry import LineString
+
+    from loadpath.shapes import MeshShape
+
+    slot = lambda r: LineString([(-2.9, 0), (2.9, 0)]).buffer(r)                                          # noqa: E731
+    sock = MeshShape(trimesh.creation.extrude_polygon(slot(1.6).difference(slot(1.3)), 6.0))              # hollow, its mouth along z
+    down, left = np.array([0, -1.0, 0]), np.array([-1.0, 0, 0])
+    pad = bearing_pad(sock, down, 0.0, 1.5, corners=[left])
+    assert pad.is_watertight and pad.body_count == 1
+    out = [np.array([-2.9, 0]) + (1.6 + 0.8) * np.array([-np.sin(a), -np.cos(a)]) for a in np.radians([0, 30, 45, 60, 90])]
+    assert pad.contains([[*q, 3.0] for q in out]).all()
+    assert not pad.contains([[4.5 + 0.8, 0, 3.0], [0, 0, 3.0]]).any()                                    # not where no face was asked, nor inside

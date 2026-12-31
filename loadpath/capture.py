@@ -592,19 +592,25 @@ def measure(socket, parts: dict, loads: list, ground: str, max_shift: float = 0.
             "maxShift": max_shift}
 
 
-def bearing_pad(socket, d, gap: float, thickness: float, within=None, avoid=(), step: float = 0.1):
+def bearing_pad(socket, d, gap: float, thickness: float, within=None, avoid=(), step: float = 0.1, corners=()):
     """The face that takes a force along d: the slab between the socket
     moved `gap` and moved `gap + thickness` along d (so it follows the
     socket's own shape on that side), kept inside `within` (the holding
     part's design space) and out of each `avoid` shape (the plug's path,
-    other components). A trimesh, or None when nothing is left."""
+    other components). A trimesh, or None when nothing is left.
+
+    corners: the directions beside d that the same part has a face on too.
+    The face goes round the corner to each, as thick there: two faces round a
+    rounded socket each end where its side turns away, and between them the
+    wall was open (two slits inside the sensor puck's port)."""
     import trimesh
     from skimage import measure as skm
 
     d = _unit(d)
     lo, hi = socket.bounds()
-    lo = np.minimum(lo, lo + (gap + thickness) * d) - 3 * step
-    hi = np.maximum(hi, hi + (gap + thickness) * d) + 3 * step
+    ways = [d, *(_unit(c) for c in corners)]
+    lo, hi = (np.min([lo, *(lo + (gap + thickness) * w for w in ways)], axis=0) - 3 * step,
+              np.max([hi, *(hi + (gap + thickness) * w for w in ways)], axis=0) + 3 * step)
     ax = [np.arange(lo[i], hi[i] + step, step) for i in range(3)]
     G = np.stack(np.meshgrid(*ax, indexing="ij"), -1).reshape(-1, 3)
     # distance to the socket swept from s0 to s1 along d, by sampling the
@@ -616,7 +622,16 @@ def bearing_pad(socket, d, gap: float, thickness: float, within=None, avoid=(), 
             f = np.minimum(f, socket.sdf(G - s * d))
         return f
     outer = swept(0.0, gap + thickness)
-    inner = swept(0.0, gap) if gap > 0 else socket.sdf(G)
+    solid = socket
+    if corners:                                          # a socket's shell is hollow: its hull is what turns the corner
+        from .shapes import MeshShape, trimesh_from_manifold
+        solid = MeshShape(trimesh_from_manifold(socket.to_manifold().hull()))
+        far = np.linspace(0.0, gap + thickness, max(2, int(math.ceil((gap + thickness) / 0.6)) + 1))[1:]
+        for c in ways[1:]:                               # the quarter turn between the two
+            for a in np.linspace(0.0, 0.5 * np.pi, max(4, int(math.ceil((gap + thickness) * 0.5 * np.pi / (4 * step)))) + 1):
+                for q in far if 0 < a < 1.57 else far[-1:]:
+                    outer = np.minimum(outer, solid.sdf(G - q * (math.cos(a) * d + math.sin(a) * c)))
+    inner = swept(0.0, gap) if gap > 0 else solid.sdf(G)
     f = np.maximum(outer, -inner)
     if within is not None:
         f = np.maximum(f, within.sdf(G))
