@@ -28,6 +28,17 @@ def test_a_step_is_clean_and_a_wandering_edge_is_not(back, ok):
     assert r["ok"] is ok and bool(r["worst"]["ragged"] == 0) is ok
 
 
+@pytest.mark.parametrize("lump", [False, True])
+def test_a_pocket_with_material_left_low_in_its_side_is_torn(lump):
+    import trimesh
+    room = trimesh.creation.box((8, 4, 10)).apply_translation([0, 0, -5])
+    wall = trimesh.creation.box((20, 12, 16)).apply_translation([0, 0, -8]).difference(room, engine="manifold")
+    if lump:
+        wall = wall.union(trimesh.creation.box((1, 4.1, 5)).apply_translation([3.6, 0, -6.5]), engine="manifold")
+    r = rims(wall, [], [{"id": "snap", "tool": room, "inward": "-z", "at": 0.0}])
+    assert r["ok"] is not lump
+
+
 def test_a_usb_port_is_drawn_round_its_socket_even_where_the_picture_is_square(tmp_path):
     import trimesh
     trimesh.creation.box((8.94, 7.3, 3.16)).export(tmp_path / "usbc.stl")

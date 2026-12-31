@@ -1135,6 +1135,15 @@ def solid(it: Interior, ribs: Ribs, pitch: float = 0.3, fillet: float | None = N
     exact = [k for k in st.keep_out if behind(k)]
     rooms = [k.shape for k in st.keep_out if k not in exact]
 
+    # what stands in such a pocket (a snap's ledge) keeps its own edges: a fillet round it was cut off at the pocket's
+    # sides and left spurs there
+    def inside(sh):
+        lo, hi = sh.bounds()
+        P = np.array(np.meshgrid(*np.c_[lo, hi])).reshape(3, -1).T
+        P = P[-np.asarray(ext.sdf(P)) > it.drawn]
+        return len(P) and any((_near(k.shape, P, 9.0) < 0.1).all() for k in exact)
+    filleted = [sh for sh in mounts if not inside(sh)]
+
     def nearest(shapes, P, reach):
         return np.minimum.reduce([np.full(len(P), reach)] + [_near(sh, P, reach) for sh in shapes])
 
@@ -1168,7 +1177,7 @@ def solid(it: Interior, ribs: Ribs, pitch: float = 0.3, fillet: float | None = N
         g = np.maximum(g, np.maximum(it.clearance - np.minimum(room, lattice(it.tight, P)),
                                      -lattice(np.minimum(it.cut, 9.0), P)))
         m = np.full(len(P), 1e3)
-        for sh in mounts:
+        for sh in filleted:
             lo, hi = sh.bounds()
             q = np.nonzero(np.all((P > np.asarray(lo) - 3) & (P < np.asarray(hi) + 3), 1))[0]
             if len(q):

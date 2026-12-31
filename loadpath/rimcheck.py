@@ -6,6 +6,9 @@ On a drawn edge the reading is level, or level but for a few steps where a rib o
 clean when the reading stays within the finest detail the process makes over a millimetre of the outline, and the check is the
 share of the outline that is not. A plain step costs nothing.
 
+A pocket's sides are read too: just inside its drawn faces (OFF) nothing may stand. Cut on a coarse grid, a puck's six pockets had
+material over 5 to 8% of their faces while their edges read as little as 1%; cut as drawn, 0.0%.
+
 Checked on 2026-12-31 by eye against close-ups. Drawn edges read 0: every opening of the makers' room sensor and pendant, and of our pendant.
 A puck whose base the general optimizer had filled read 3% at its port and 5 to 28% at its six pockets. One false alarm is known: TinyWATCH's own
 USB port reads 11%, because its slot runs through a wall that curves away, where thickness changes on a clean edge too.
@@ -72,6 +75,15 @@ def _wander(v):
     return 0.1 * sum(max(0, c - n - 2) for c in np.bincount(lab)[1:])        # a step is off level for just the window that sees it
 
 
+def _left(part, tool, axis, sign, at):
+    """The share of a pocket's drawn faces, below the joint, with material standing OFF inside them."""
+    import trimesh
+
+    P, f = trimesh.sample.sample_surface_even(tool, 2000, seed=0)
+    keep = sign * (P[:, axis] - at) > OFF
+    return float(part.contains((P - OFF * tool.face_normals[f])[keep]).mean()) if keep.any() else 0.0
+
+
 def rims(part, openings, pockets=(), skin=1.6) -> dict:
     """`part`: the delivered halves as one mesh, or one half. `openings`: [{"id", "tool": mesh, "inward": "-z", "at": level of the outside}];
     `pockets`: [{"id", "tool": mesh, "inward", "at": level of the joint}]. Returns {"ok", "rims": [{"id", "ragged", "ok"}], "worst"}."""
@@ -98,6 +110,9 @@ def rims(part, openings, pockets=(), skin=1.6) -> dict:
                 else:
                     bad += _wander(v)
             share = bad / (0.1 * size)
-            rows.append({"id": o["id"], "kind": kind, "outlineMm": round(0.1 * size, 1), "raggedMm": round(bad, 1), "ragged": round(float(share), 3), "ok": bool(share <= RAGGED)})
+            if kind == "pocket":
+                share = max(share, _left(part, o["tool"], ax, sign, o["at"]))
+            rows.append({"id": o["id"], "kind": kind, "outlineMm": round(0.1 * size, 1), "raggedMm": round(bad, 1),
+                         "ragged": round(float(share), 3), "ok": bool(share <= RAGGED)})
     rows.sort(key=lambda r: -r["ragged"])
     return {"ok": all(r["ok"] for r in rows), "rims": rows, "worst": rows[0] if rows else None, "limit": RAGGED}

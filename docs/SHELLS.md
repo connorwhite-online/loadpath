@@ -169,7 +169,8 @@ Every joint sits inside the skin.
   Its height is that width past the joints' play. `split.json` gives the
   load, the length that carries it and the safety factor. It is meshed on
   a 0.15 mm grid into `cad/lip.stl`, and the cover keeps `cad/lip-room.stl`
-  clear. The lip breaks wherever a snap, a screw post or a rib from the
+  clear. There is none where a part, or its way in, would leave it thinner
+  than the process prints. The lip breaks wherever a snap, a screw post or a rib from the
   cover sits. A lip that does not come out closed stops the split by name.
 - **Snaps.** A cantilever beam carries a barb with a lead-in and a square
   return, which springs under a ledge on the other half's inner wall. The
@@ -185,8 +186,8 @@ Every joint sits inside the skin.
   out to the wall. Over its root the hook has a foot as wide as itself,
   sloping into the wall at 45 degrees (lower where a part is in the way).
   The other half keeps clear the room the beam bends into, the barb's path
-  and its landing: a pocket cut as drawn, with square corners, wider by
-  0.5 mm over the lip's depth and closing at 45 degrees below it. `split.json` gives each snap's
+  and its landing: a pocket cut as drawn, with square corners, one width
+  with its ledge, out to where the lip ends. `split.json` gives each snap's
   strain, the push it takes to close, and what holds it: a square return
   holds until something breaks, and `returnAngle` below 90 degrees lets
   it part at `pull`.

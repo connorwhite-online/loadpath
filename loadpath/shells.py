@@ -1124,19 +1124,20 @@ def _snap_geometry(S: dict, wall: dict | None = None):
     m = S["room"]
     an = S["anchor"]
     reach = y + c + t + y + m + sh         # as deep inward as the beam bent in, plus room
+    side = (-b / 2 - c - S.get("mouth", 0.0), b / 2 + c + S.get("mouth", 0.0))       # one width all the way down, out to where the lip ends
     g = {"hb": hb, "shift": sh,
          "root": ((w.get("root", 0.0) - an, y + c + t + sh), (-b / 2, b / 2), (-root, 0.0)),
          # into the root and the barb a little: solids that only touch stay
          # two pieces in a mesh boolean
          "beam": ((y + c + sh, y + c + t + sh), (-b / 2, b / 2), (-0.5 * root, L + 0.3)),
          "barb": ((c + sh, y + c + t + sh), (-b / 2, b / 2), (L, L + hb)),
-         "ledge": ((w.get("ledge", 0.0) - an, y + sh), (-b / 2 - c, b / 2 + c),
+         "ledge": ((w.get("ledge", 0.0) - an, y + sh), side,
                    (L - hl - S["play"], L - S["play"])),
          # the other half keeps clear: above the ledge, beside it (where the
          # barb passes, bent in), and the barb's landing under it
-         "roomAbove": ((w.get("above", 0.0) + 0.05, reach), (-b / 2 - c, b / 2 + c), (0.0, L - hl - S["play"])),
-         "roomBeside": ((y + sh, reach), (-b / 2 - c, b / 2 + c), (L - hl - S["play"], L)),
-         "roomBelow": ((w.get("below", 0.0) + 0.05, reach), (-b / 2 - c, b / 2 + c), (L, L + hb + m))}
+         "roomAbove": ((w.get("above", 0.0) + 0.05, reach), side, (-0.2, L - hl - S["play"])),
+         "roomBeside": ((y + sh, reach), side, (L - hl - S["play"], L)),
+         "roomBelow": ((w.get("below", 0.0) + 0.05, reach), side, (L - S["play"], L + hb + m))}
     # the lead-in: a plane through the barb's tip corner and the land
     A = np.array([y + c + sh, L + hb])
     B = np.array([c + sh, L + hb - y / math.tan(a)])
@@ -1282,9 +1283,9 @@ def _foot(f: _Frame, root, ext, t, clear) -> list:
 
 def _snap_shapes(f: _Frame, S: dict, wall: dict | None = None, ext=None, t: float = 0.0, clear=None) -> dict:
     """The hook, the ledge and the room of one snap as study shapes. Over
-    its root the hook has a foot (`_foot`). The room is wider by the 0.5 mm
-    the lip already stands off as deep as the lip's root goes, and narrows
-    at 45 degrees below it: the hook's way in."""
+    its root the hook has a foot (`_foot`). The room and the ledge in it are one
+    width, out to the lip's own end: a room narrower than the gap in the lip
+    left chips of the lip's fillet at its corners."""
     g = _snap_geometry(S, wall)
     A, N = g["lead"]
     nw = N[0] * f.u - N[1] * f.n           # (U, S) -> world (S runs along -n)
@@ -1297,12 +1298,7 @@ def _snap_shapes(f: _Frame, S: dict, wall: dict | None = None, ext=None, t: floa
     hook = {"type": "union", "shapes": [f.box(*g["root"]), f.box(*g["beam"]), barb]}
     if ext is not None:
         hook["shapes"] += _foot(f, g["root"], ext, t, clear)
-    (a0, a1), (b0, b1), (_top, low) = g["roomAbove"]
-    m, d = 0.5, S["mouth"]
-    mouth = np.vstack([f.p(np.array([a0, a1, a1, a0]), np.array([b0 - m, b0 - m, b1 + m, b1 + m]), q) for q in (-0.2, d)]
-                      + [f.p(np.array([a0, a1, a1, a0]), np.array([b0, b0, b1, b1]), d + m)])
-    rooms = {"type": "union", "shapes": [f.box((a0, a1), (b0, b1), (-0.2, low)), f.box(*g["roomBeside"]),
-                                         f.box(*g["roomBelow"]), {"type": "hull", "points": [_r(q, 4) for q in mouth]}]}
+    rooms = {"type": "union", "shapes": [f.box(*g[k]) for k in ("roomAbove", "roomBeside", "roomBelow")]}
     return {"hook": hook, "ledge": f.box(*g["ledge"]), "room": rooms, "geom": g}
 
 
@@ -1367,7 +1363,8 @@ def _across(ext, cut, t, c, h, U, V):
     return np.where(D.ravel() < 0, -away, away).reshape(uu.shape)
 
 
-def _lip_mesh(ext, cut, t, c, w, h, root, gaps: list, room: bool, step=0.15, tall: float = 0.0):
+def _lip_mesh(ext, cut, t, c, w, h, root, gaps: list, room: bool, step=0.15, tall: float = 0.0,
+              bodies=(), least: float | None = None):
     """The lip (room=False: base preserve) or the room the cover keeps
     clear round it (room=True), as a closed mesh: a wall `w` thick that
     stands straight up along the lift just inside the cover's inner wall,
@@ -1377,7 +1374,13 @@ def _lip_mesh(ext, cut, t, c, w, h, root, gaps: list, room: bool, step=0.15, tal
     Its thickness is measured across the cut, from the narrowest outline
     the cover has over the lip's height. Measured from the nearest face
     instead, as it once was, it followed a flat back lying just beyond the
-    cut and became a 5 mm shelf (a 12.5 mm thick watch, #174)."""
+    cut and became a 5 mm shelf (a 12.5 mm thick watch, #174).
+
+    bodies: (shape, whether it goes in past the lip) of each part. Where one
+    leaves less than `least` of the thickness there is no lip: a cell's way
+    in had shaved a puck's to 0.3 mm along one side."""
+    from scipy.ndimage import distance_transform_edt
+
     from .shapes import shape_from_spec
 
     s0, s1 = (-(h + c), 0.05) if room else (-h, root)      # S: down into the base (S < 0 is the cover side)
@@ -1392,7 +1395,16 @@ def _lip_mesh(ext, cut, t, c, w, h, root, gaps: list, room: bool, step=0.15, tal
     across = _across(ext, cut, t, c, max(h, tall), U, V)
     if across is None:
         return None
-    uu = np.empty((len(U), len(V)))
+    thin = np.zeros(across.shape, bool)
+    band = np.argwhere((across < 0) & (across > -(least or w)))
+    P = cut.point(U[band[:, 0]], V[band[:, 1]], np.zeros(len(band)))
+    for sh, goes_in in bodies:
+        corners = np.array(np.meshgrid(*zip(*sh.bounds()))).reshape(3, -1).T
+        deep = float(np.max((P[:1] - corners) @ np.asarray(cut.n, float))) + 1.0 if goes_in and len(P) else root
+        for S in np.arange(-h, max(deep, root), 0.3):
+            q = cut.point(U[band[:, 0]], V[band[:, 1]], np.full(len(band), S))
+            thin[tuple(band[sh.sdf(q) < 0].T)] = True
+    off = distance_transform_edt(~thin) * step if thin.any() else np.full(across.shape, 1e3)
     rows = max(1, 2_000_000 // (len(V) * len(Sx)))
     for i0 in range(0, len(U), rows):
         uu, vv, ss = np.meshgrid(U[i0:i0 + rows], V, Sx, indexing="ij")
@@ -1407,6 +1419,7 @@ def _lip_mesh(ext, cut, t, c, w, h, root, gaps: list, room: bool, step=0.15, tal
             # piece with it
             f = np.maximum(np.where(S > 0, d + (t - 0.3), np.maximum(e, d + t + c)), -(e + w))
         f = np.maximum(f, np.maximum(s0 - S, S - s1))
+        f = np.maximum(f, w + (0.0 if room else c) - np.repeat(off[i0:i0 + rows].ravel(), len(Sx)))
         for gs in gap_shapes:
             glo_, ghi_ = gs.bounds()
             m_ = (f < 2 * step) & np.all((q >= glo_ - 2 * step) & (q <= ghi_ + 2 * step), axis=1)
@@ -2201,8 +2214,7 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
             L = float(sv.get("length", max(L_req, 4.0)))
             S = {"target": c_target, "least": max(catch["rss"], 0.0), "thickness": tb, "width": b, "undercut": y, "clearance": c_fit, "length": L, "leadAngle": lead,
                  "ledge": float(sv.get("ledge", max(1.5, min_member))), "root": float(sv.get("root", 2.0)),
-                 "anchor": max(0.3, min(1.0, t - 0.3)), "play": 0.05, "room": float(sv.get("room", 0.5)),
-                 "mouth": float((split.get("lip") or {}).get("root", 1.5)) if split.get("lip", {}) not in (False, None) else 0.0}
+                 "anchor": max(0.3, min(1.0, t - 0.3)), "play": 0.05, "room": float(sv.get("room", 0.5))}
             g0 = _snap_geometry(S)
 
             def feasible(fr, max_shift):
@@ -2351,7 +2363,12 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
                 calc = {**calc, **{k: None if calc[k] is None else calc[k] * allow["pushFactor"]
                                    for k in ("push", "pull")}}
             for j, i in enumerate(pick):
-                sh = _snap_shapes(snap_frames[i], S, snap_walls[i],
+                # the lip stands off 0.5 mm further (below): the pocket is as wide as that where the wall runs straight enough
+                f_, wide = snap_frames[i], {**S, "mouth": 0.5 if split.get("lip", {}) not in (False, None) else 0.0}
+                g_ = _snap_geometry(wide, snap_walls[i])
+                q_ = np.vstack([f_.box_points(*g_[k], k=4) for k in ("roomAbove", "roomBeside", "roomBelow", "ledge")])
+                fits_ = (ext.sdf(q_[:-64]) < -t + 0.05).all() and (ext.sdf(q_[-64:]) < -0.15).all() and _comp_clear(comps, q_, margin)
+                sh = _snap_shapes(f_, wide if fits_ else S, snap_walls[i],
                                   ext, t, lambda q: _comp_clear(comps, q, margin))
                 snaps.append({"id": f"snap-{j + 1}", "site": int(i), "at": _r(frames[i].o, 3), "hookOn": best_side,
                               "inward": _r(frames[i].u, 4), "shapes": sh, "n": snap_frames[i].n,
@@ -2529,8 +2546,9 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
             deep = 12.0 if not bar else max(12.0, max(map(abs, along_)) + t + bar["width"])      # (as `_bar_meshes`)
             gaps.append(f.box((-2.0, deep), along_, (-lh - 2, lroot + 2) if not bar else (-lh - 3, lh + 3)))
         tall = bar["top"] if bar and snaps[0]["hookOn"] == "base" else 0.0
-        m_lip = _lip_mesh(ext, C, t, c_fit, lw, lh, lroot, gaps, room=False, tall=tall)
-        m_room = _lip_mesh(ext, C, t, c_fit, lw, lh, lroot, gaps, room=True, tall=tall)
+        by = dict(tall=tall, bodies=[(q["shape"], where.get(q["id"], "base") == "base") for q in comps], least=min(lw, min_member))
+        m_lip = _lip_mesh(ext, C, t, c_fit, lw, lh, lroot, gaps, room=False, **by)
+        m_room = _lip_mesh(ext, C, t, c_fit, lw, lh, lroot, gaps, room=True, **by)
         if m_lip is None or m_room is None:
             warnings.append("the lip does not fit inside the wall at this cut; left off")
         else:

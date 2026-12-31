@@ -191,6 +191,20 @@ def test_parts_listed_top_down_still_go_in():
     assert not r["cut"]["ok"] and "cell" in r["cut"]["why"]          # an order somebody gave is held to
 
 
+def test_no_lip_where_a_part_leaves_it_too_thin():
+    from loadpath import shells
+    from loadpath.shapes import shape_from_spec
+    ext = shape_from_spec({"type": "box", "min": [-20, -15, -10], "max": [20, 15, 10]})
+    cut = shells._Cut([0, 0, 1], 0.0)
+    # a cell under the cut that goes in from above, 0.8 mm into the 1.2 mm lip along +x
+    lip = dict(t=1.6, c=0.3, w=1.2, h=1.5, root=1.5, gaps=[], room=False)
+    cell = shape_from_spec({"type": "box", "min": [5, -5, -8], "max": [17.7, 5, -3]})
+    whole, cleared = (shells._lip_mesh(ext, cut, **lip, bodies=b, least=1.2) for b in ((), [(cell, True)]))
+    at = [[17.95, 0, 0.8], [17.5, 0, 0.8], [17.5, 10, 0.8], [-17.5, 0, 0.8]]
+    assert whole.contains(at).tolist() == [True] * 4
+    assert cleared.contains(at).tolist() == [False, False, True, True]
+
+
 def test_lip_snaps_close_and_catch():
     """A stretch of the lip bends over a tooth instead of a hook reaching into
     the depth. Closed, the two halves' solids never meet; lifted by the
