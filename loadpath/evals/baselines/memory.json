@@ -38,11 +38,30 @@
    "allowedGB": 13.56,
    "commit": "b1a9a9b"
   },
+  "arm-link-driven": {
+   "peakGB": 8.99,
+   "seconds": 398,
+   "allowedGB": 13.45,
+   "commit": "b1a9a9b"
+  },
   "arm-link-sandwich": {
    "peakGB": 7.24,
    "seconds": 599,
    "allowedGB": 13.47,
    "commit": "b1a9a9b"
+  },
+  "bell-crank": {
+   "peakGB": 5.29,
+   "seconds": 700,
+   "allowedGB": 13.45,
+   "commit": "b1a9a9b"
+  },
+  "enclosure-desk-hub": {
+   "peakGB": 15.19,
+   "seconds": 2017,
+   "allowedGB": 14.56,
+   "stopped": "it held 15.2 GB and the box had 0.4 GB left",
+   "commit": "756935b2"
   },
   "intercooler-pod-core": {
    "peakGB": 13.18,
@@ -56,10 +75,24 @@
    "allowedGB": 13.49,
    "commit": "b1a9a9b"
   },
+  "mbb-beam": {
+   "peakGB": 9.08,
+   "seconds": 1061,
+   "allowedGB": 13.63,
+   "workers": 1,
+   "commit": "37a69e64"
+  },
   "motor-mount": {
    "peakGB": 4.16,
    "seconds": 293,
    "allowedGB": 13.46,
+   "commit": "b1a9a9b"
+  },
+  "wall-bracket-fasteners": {
+   "peakGB": 11.43,
+   "seconds": 2419,
+   "allowedGB": 13.45,
+   "unfinished": true,
    "commit": "b1a9a9b"
   }
  }
