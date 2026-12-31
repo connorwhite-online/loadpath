@@ -39,6 +39,7 @@ bars pulled across layers, bowed struts and thin-walled tubes, 53 printed specim
 | NASA turbulence modelling cases | NASA Turbulence Modeling Resource validation cases | solver sanity |
 
 ## Antennas (F1.3)
+Done 2026-12-31 with four sources (inverted-F, dipole, disc monopole, patches): [ANTENNA.md](ANTENNA.md#published-antennas). Still open: a monopole against ground size, a non-FR-4 board.
 | Physics | Candidate source (verify) | Matches |
 |---|---|---|
 | Inverted-F | published IFA with measured S11 (TI DN007 is a design note; find one with a trace) | resonance, bandwidth |

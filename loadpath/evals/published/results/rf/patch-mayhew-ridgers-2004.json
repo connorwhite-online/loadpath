@@ -1,0 +1,169 @@
+{
+ "dataset": "patch-mayhew-ridgers-2004",
+ "summary": [
+  {
+   "quantity": "resistancePeak",
+   "tests": 4,
+   "median": 0.993,
+   "lowest": 0.986,
+   "highest": 1.002,
+   "unsafe": 0
+  },
+  {
+   "quantity": "resistanceWidth",
+   "tests": 2,
+   "median": 0.957,
+   "lowest": 0.935,
+   "highest": 0.978,
+   "unsafe": 0
+  },
+  {
+   "quantity": "dip1",
+   "tests": 2,
+   "median": 0.994,
+   "lowest": 0.988,
+   "highest": 1.0,
+   "unsafe": 0
+  },
+  {
+   "quantity": "bandwidth",
+   "tests": 1,
+   "median": 1.032,
+   "lowest": 1.032,
+   "highest": 1.032,
+   "unsafe": 0
+  }
+ ],
+ "rows": [
+  {
+   "specimen": "on-fr4",
+   "role": "test",
+   "quantity": "resistancePeak",
+   "unit": "MHz",
+   "measured": 1434.9,
+   "predicted": 1417.0,
+   "ratio": 0.988,
+   "unsafe": false
+  },
+  {
+   "specimen": "on-fr4",
+   "role": "test",
+   "quantity": "resistanceWidth",
+   "unit": "MHz",
+   "measured": 39.1,
+   "predicted": 38.24,
+   "ratio": 0.978,
+   "unsafe": false
+  },
+  {
+   "specimen": "on-fr4",
+   "role": "test",
+   "quantity": "dip1",
+   "unit": "MHz",
+   "measured": 1437.4,
+   "predicted": 1420.0,
+   "ratio": 0.988,
+   "unsafe": false
+  },
+  {
+   "specimen": "on-fr4",
+   "role": "test",
+   "quantity": "bandwidth",
+   "unit": "MHz",
+   "measured": 22.3,
+   "predicted": 23.02,
+   "ratio": 1.032,
+   "unsafe": false
+  },
+  {
+   "specimen": "air-gap-5.4",
+   "role": "test",
+   "quantity": "resistancePeak",
+   "unit": "MHz",
+   "measured": 2052.9,
+   "predicted": 2057.0,
+   "ratio": 1.002,
+   "unsafe": false
+  },
+  {
+   "specimen": "air-gap-5.4",
+   "role": "test",
+   "quantity": "resistanceWidth",
+   "unit": "MHz",
+   "measured": 197,
+   "predicted": 184.3,
+   "ratio": 0.935,
+   "unsafe": false
+  },
+  {
+   "specimen": "air-gap-5.4",
+   "role": "test",
+   "quantity": "dip1",
+   "unit": "MHz",
+   "measured": 2115,
+   "predicted": 2115.0,
+   "ratio": 1.0,
+   "unsafe": false
+  },
+  {
+   "specimen": "air-gap-11.1",
+   "role": "test",
+   "quantity": "resistancePeak",
+   "unit": "MHz",
+   "measured": 1928,
+   "predicted": 1924.0,
+   "ratio": 0.998,
+   "unsafe": false
+  },
+  {
+   "specimen": "air-gap-15.8",
+   "role": "test",
+   "quantity": "resistancePeak",
+   "unit": "MHz",
+   "measured": 1872,
+   "predicted": 1846.0,
+   "ratio": 0.986,
+   "unsafe": false
+  }
+ ],
+ "errors": [],
+ "unmatched": [],
+ "detail": {
+  "on-fr4": {
+   "dipDepths": [
+    -22.1
+   ],
+   "bandLower": 1408.31,
+   "bandUpper": 1431.33,
+   "peakResistance": 43.7,
+   "cells": 1646568,
+   "smallestCell": 0.4
+  },
+  "air-gap-5.4": {
+   "dipDepths": [
+    -9.3
+   ],
+   "peakResistance": 71.7,
+   "cells": 1953792,
+   "smallestCell": 0.286
+  },
+  "air-gap-11.1": {
+   "dip1": 1980.92,
+   "dipDepths": [
+    -3.3
+   ],
+   "peakResistance": 87.5,
+   "cells": 2433024,
+   "smallestCell": 0.308
+  },
+  "air-gap-15.8": {
+   "dip1": 1885.9,
+   "dipDepths": [
+    -2.0
+   ],
+   "peakResistance": 126.7,
+   "cells": 2822700,
+   "smallestCell": 0.3
+  }
+ }
+}

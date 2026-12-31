@@ -131,15 +131,38 @@ The part-filled box is the one that matters most here: it is the test of
 how a plastic surface inside a cell is treated, which is every printed
 wall.
 
-One comparison did not come out, and is reported as such. The
-dimensioned inverted-F of TI's DN007 measures a -24 dB dip at 2.42 GHz on
-TI's board; the same copper on a 50 mm ground resonates near 2.78 GHz
-here, converged with the grid, and between 2.63 and 2.82 GHz as the
-ground's length and the board's width change. The note gives the
-antenna's dimensions but not the board's, and an inverted-F's ground is
-half the antenna, so this is a statement about what the note leaves out
-and not a validation either way. `ifa_ti_dn007()` is in the library as
-geometry, not as a reference result.
+### Published antennas
+
+`python -m loadpath.evals.published.run rf` solves seven antennas other people built and measured (17 minutes on 4
+cores, 0.5 to 2.8 million cells; one at a time with `--only`). Each dataset in `loadpath/evals/published/rf/` has the
+source, the measured numbers, the brief and every assumption; nothing was adjusted to a measurement, and the readings
+are in `loadpath/evals/published/results/rf/`. Checked 2026-12-31:
+
+| antenna | resonance measured | solved | bandwidth measured | solved |
+|---|---|---|---|---|
+| inverted-F, TI DN007 on its CC2430DB board | 2.423 GHz | 2.412 (-0.4%) | 378 MHz | 449 (+19%) |
+| printed dipole with a balun, FR-4, Votis 2010 | 2.45 GHz | 2.445 (-0.2%) | 550 MHz | 735 (**+34%**) |
+| copper disc monopole on a 100 x 10 mm plate, Chen 2006 | 2.38, 4.67, 9.06 GHz | 2.33, 4.67, 8.63 (-2.2%, -0.1%, -4.7%) | 2.16 to over 15 GHz | 2.18 to 2.53 GHz: **miss** |
+| 50 mm patch on 1.6 mm FR-4, Mayhew-Ridgers 2004 | 1.435 GHz | 1.417 (-1.2%) | 22.3 MHz | 23.0 (+3%) |
+| the same patch over 5.4 mm of air | 2.053 GHz | 2.057 (+0.2%) | 197 MHz | 184 (-6%) |
+| over 11.1 mm of air | 1.928 GHz | 1.924 (-0.2%) | - | - |
+| over 15.8 mm of air | 1.872 GHz | 1.846 (-1.4%) | - | - |
+
+Resonance is the reflection minimum, or the resistance peak for the patches; bandwidth is at -10 dB, or the resistance
+peak's width at half height for the patch on 5.4 mm of air. What to take from it:
+
+- **Resonance can be trusted to about 2%**, on FR-4 whose permittivity the source states. Going from 0.5 to 0.3 mm cells moves the
+  inverted-F by -1.5% (2.377 GHz at 0.3 mm) and the dipole by -0.6%.
+- **Bandwidth of a wide antenna reads too wide.** The dipole's extra third stays with a finer grid (731 MHz) and with
+  half the loss (697 MHz), so it is not either; the connector and cable, which are not modelled, are unproven suspects.
+- **The disc's match between its dips is wrong.** The solve rises to -7.5 dB near 3 GHz where the measured curve stays
+  just under -10, so the band breaks there. A finer grid or a plate four times as thick does not close it.
+- Peak resistance reads 3 to 11% high on the first three patches and 21% on the one over 15.8 mm of air.
+
+The inverted-F used to be reported here as not coming out (2.78 GHz on a made-up 50 mm ground). The note was measured on
+TI's CC2430DB, whose board files are public, and on that board it does. With two AA cells as metal boxes behind the
+board, which the note neither shows nor rules out, it reads 2.398 GHz. An inverted-F's ground is half the antenna:
+`ifa_ti_dn007()` is the copper alone, and its frequency depends on the board it is put on.
 
 ## Material data
 

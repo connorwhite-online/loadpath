@@ -1,0 +1,83 @@
+{
+ "id": "inverted-f-ti-dn007",
+ "family": "inverted-F antenna",
+ "title": "TI's 2.4 GHz inverted-F on the board it was measured on",
+ "source": {
+  "cite": "Texas Instruments, Design Note DN007, 2.4-GHz Inverted F Antenna, SWRU120D; board CC2430DB rev 1.3, design files SWRR034",
+  "url": "https://www.ti.com/lit/pdf/swru120",
+  "licence": "copyright Texas Instruments: dimensions and measured numbers quoted, no file copied",
+  "opened": "2026-12-31"
+ },
+ "model": "antenna",
+ "geometry": "the antenna's outline is the note's own Gerber, the board and its copper are the CC2430DB's (https://www.ti.com/lit/zip/swrr034), which the note says it was measured on; mm from the board's corner",
+ "assumed": [
+  "loss tangent 0.02 (the board's readme states permittivity 4.5 and 1.112 mm, no loss)",
+  "the four copper layers are joined by enough vias to be one ground: solid where the top layer is poured, the bottom layer alone under the opening round the feed",
+  "the matching parts' pads are left out and the port sits at the board's RF test pad, a 1.6 x 2.9 mm rectangle of the oval pad's area",
+  "nothing on the board: no battery holder, chips or pin headers (the note does not say what was fitted; two AA cells as metal boxes on the back are a separate run in docs/ANTENNA.md)"
+ ],
+ "notUsed": [
+  "the shoulder at 2.2 GHz: it touches -10 dB (10.0 to 10.2) without being a dip of its own, so the lower band edge is the crossing at 2.26 GHz"
+ ],
+ "specimens": [
+  {
+   "id": "cc2430db",
+   "role": "test",
+   "brief": {
+    "band": [2400, 2483.5],
+    "sweep": [1900, 3100],
+    "board": {
+     "size": [48.05, 98.17],
+     "thickness": 1.112,
+     "material": {
+      "base": "fr4",
+      "permittivity": 4.5,
+      "lossTangent": 0.02
+     },
+     "ground": [
+      [[0.5, 1.7], [47, 1.7], [47, 90.6], [17.05, 90.6], [17.05, 89.65], [29.15, 89.65], [29.15, 83.5], [10.3, 83.5], [10.3, 89.75], [13.05, 89.75], [13.05, 90.6], [0.5, 90.6]]
+     ],
+     "top": [
+      [[12.833, 90.489], [11.832, 90.489], [11.832, 91.49], [10.831, 91.49], [10.831, 90.489], [9.683, 90.489], [9.683, 91.531], [3.384, 91.556], [2.85, 91.556], [2.85, 97.5], [28.25, 97.5], [28.25, 96.489], [11.832, 96.489], [11.832, 94.49], [12.833, 94.49], [12.833, 93.489], [9.833, 93.489], [9.833, 94.49], [10.831, 94.49], [10.831, 95.491], [4.832, 95.491], [4.832, 92.623], [12.833, 92.623]],
+      [[13.391, 90.25], [13.848, 90.25], [13.848, 92.979], [12.928, 93.9], [12.605, 93.576], [13.391, 92.79]],
+      [[13.2, 87.3], [14.8, 87.3], [14.8, 90.25], [13.2, 90.25]]
+     ],
+     "bottom": [
+      [[0.5, 1.7], [47, 1.7], [47, 90.6], [0.5, 90.6]]
+     ]
+    },
+    "feed": {
+     "from": [14.0, 88.75, 0],
+     "to": [14.0, 88.75, 1.112]
+    }
+   },
+   "measured": {
+    "dip1": {
+     "value": 2423,
+     "unit": "MHz",
+     "errs": "none",
+     "from": "Fig. 2-8, read off the plot (-24.1 dB)"
+    },
+    "bandLower": {
+     "value": 2260,
+     "unit": "MHz",
+     "errs": "none",
+     "from": "Fig. 2-8, read off the plot"
+    },
+    "bandUpper": {
+     "value": 2638,
+     "unit": "MHz",
+     "errs": "none",
+     "from": "Fig. 2-8, read off the plot"
+    },
+    "bandwidth": {
+     "value": 378,
+     "unit": "MHz",
+     "errs": "none",
+     "from": "Fig. 2-8, read off the plot",
+     "note": "the text says more than 300 MHz"
+    }
+   }
+  }
+ ]
+}

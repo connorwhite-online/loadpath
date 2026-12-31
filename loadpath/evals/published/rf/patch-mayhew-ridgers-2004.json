@@ -1,0 +1,238 @@
+{
+ "id": "patch-mayhew-ridgers-2004",
+ "family": "patch antenna",
+ "title": "Probe-fed 50 mm square patches on FR-4, flat and lifted off the ground on an air gap",
+ "source": {
+  "cite": "Mayhew-Ridgers, Development and modelling of new wideband microstrip patch antennas with capacitive feed probes, PhD thesis, University of Pretoria, 2004, chapter 4",
+  "url": "https://repository.up.ac.za/server/api/core/bitstreams/d9cb7595-d566-4066-a81f-e693818a5164/content",
+  "licence": "copyright University of Pretoria: numbers quoted, nothing copied",
+  "opened": "2026-12-31"
+ },
+ "model": "antenna",
+ "assumed": [
+  "ground plane and board 150 x 150 mm (not stated for these four; the size the thesis uses for its other models)",
+  "the round probe is a square post of the same effective radius (side = 2a / 1.18), with the port in the 0.4 mm at its foot"
+ ],
+ "notUsed": [
+  "the 5 x 10 mm patches of Fig. 4.7: far below resonance, no frequency to compare",
+  "the width of the peak over 11.1 and 15.8 mm of air: the measured curves do not fall to half height"
+ ],
+ "specimens": [
+  {
+   "id": "on-fr4",
+   "role": "test",
+   "brief": {
+    "band": [1400, 1470],
+    "sweep": [1300, 1600],
+    "board": {
+     "size": [150, 150],
+     "thickness": 1.6,
+     "material": {
+      "base": "fr4",
+      "permittivity": 4.25,
+      "lossTangent": 0.02
+     },
+     "top": [
+      [[50, 50], [100, 50], [100, 100], [50, 100]]
+     ],
+     "bottom": [
+      [[0, 0], [150, 0], [150, 150], [0, 150]]
+     ]
+    },
+    "radiator": [
+     {
+      "name": "probe",
+      "metal": true,
+      "resolution": 0.5,
+      "box": [[84.45762711864407, 74.45762711864407, 0.4], [85.54237288135593, 75.54237288135593, 1.6]]
+     }
+    ],
+    "feed": {
+     "from": [85, 75, 0],
+     "to": [85, 75, 0.4],
+     "width": 1.085,
+     "across": "x"
+    }
+   },
+   "measured": {
+    "resistancePeak": {
+     "value": 1434.9,
+     "unit": "MHz",
+     "errs": "none",
+     "from": "Fig. 4.6(a), measured curve"
+    },
+    "resistanceWidth": {
+     "value": 39.1,
+     "unit": "MHz",
+     "errs": "none",
+     "from": "Fig. 4.6(a), measured curve"
+    },
+    "dip1": {
+     "value": 1437.4,
+     "unit": "MHz",
+     "errs": "none",
+     "from": "worked out from the measured impedance of Fig. 4.6(a), 50 ohm (-19.4 dB)"
+    },
+    "bandwidth": {
+     "value": 22.3,
+     "unit": "MHz",
+     "errs": "none",
+     "from": "worked out from the measured impedance of Fig. 4.6(a), 50 ohm"
+    }
+   }
+  },
+  {
+   "id": "air-gap-5.4",
+   "role": "test",
+   "brief": {
+    "band": [1960, 2170],
+    "sweep": [1550, 2300],
+    "board": {
+     "size": [150, 150],
+     "thickness": 1.6,
+     "material": {
+      "base": "fr4",
+      "permittivity": 4.25,
+      "lossTangent": 0.02
+     },
+     "top": [
+      [[50, 50], [100, 50], [100, 100], [50, 100]]
+     ]
+    },
+    "radiator": [
+     {
+      "name": "ground",
+      "metal": true,
+      "box": [[0, 0, -6.4], [150, 150, -5.4]]
+     },
+     {
+      "name": "probe",
+      "metal": true,
+      "resolution": 0.5,
+      "box": [[84.61864406779661, 74.61864406779661, -5.0], [85.38135593220339, 75.38135593220339, 1.6]]
+     }
+    ],
+    "feed": {
+     "from": [85, 75, -5.4],
+     "to": [85, 75, -5.0],
+     "width": 0.763,
+     "across": "x"
+    }
+   },
+   "measured": {
+    "resistancePeak": {
+     "value": 2052.9,
+     "unit": "MHz",
+     "errs": "none",
+     "from": "Fig. 4.6(b), measured curve"
+    },
+    "resistanceWidth": {
+     "value": 197,
+     "unit": "MHz",
+     "errs": "none",
+     "from": "Fig. 4.6(b), measured curve"
+    },
+    "dip1": {
+     "value": 2115,
+     "unit": "MHz",
+     "errs": "none",
+     "from": "worked out from the measured impedance of Fig. 4.6(b), 50 ohm (-9.1 dB: it never reaches -10)"
+    }
+   }
+  },
+  {
+   "id": "air-gap-11.1",
+   "role": "test",
+   "brief": {
+    "band": [1800, 2050],
+    "sweep": [1550, 2250],
+    "board": {
+     "size": [150, 150],
+     "thickness": 1.6,
+     "material": {
+      "base": "fr4",
+      "permittivity": 4.25,
+      "lossTangent": 0.02
+     },
+     "top": [
+      [[50, 50], [100, 50], [100, 100], [50, 100]]
+     ]
+    },
+    "radiator": [
+     {
+      "name": "ground",
+      "metal": true,
+      "box": [[0, 0, -12.1], [150, 150, -11.1]]
+     },
+     {
+      "name": "probe",
+      "metal": true,
+      "resolution": 0.5,
+      "box": [[84.61864406779661, 74.61864406779661, -10.7], [85.38135593220339, 75.38135593220339, 1.6]]
+     }
+    ],
+    "feed": {
+     "from": [85, 75, -11.1],
+     "to": [85, 75, -10.7],
+     "width": 0.763,
+     "across": "x"
+    }
+   },
+   "measured": {
+    "resistancePeak": {
+     "value": 1928,
+     "unit": "MHz",
+     "errs": "none",
+     "from": "Fig. 4.6(c), measured curve"
+    }
+   }
+  },
+  {
+   "id": "air-gap-15.8",
+   "role": "test",
+   "brief": {
+    "band": [1700, 2050],
+    "sweep": [1550, 2250],
+    "board": {
+     "size": [150, 150],
+     "thickness": 1.6,
+     "material": {
+      "base": "fr4",
+      "permittivity": 4.25,
+      "lossTangent": 0.02
+     },
+     "top": [
+      [[50, 50], [100, 50], [100, 100], [50, 100]]
+     ]
+    },
+    "radiator": [
+     {
+      "name": "ground",
+      "metal": true,
+      "box": [[0, 0, -16.8], [150, 150, -15.8]]
+     },
+     {
+      "name": "probe",
+      "metal": true,
+      "resolution": 0.5,
+      "box": [[84.61864406779661, 74.61864406779661, -15.4], [85.38135593220339, 75.38135593220339, 1.6]]
+     }
+    ],
+    "feed": {
+     "from": [85, 75, -15.8],
+     "to": [85, 75, -15.4],
+     "width": 0.763,
+     "across": "x"
+    }
+   },
+   "measured": {
+    "resistancePeak": {
+     "value": 1872,
+     "unit": "MHz",
+     "errs": "none",
+     "from": "Fig. 4.6(d), measured curve"
+    }
+   }
+  }
+ ]
+}

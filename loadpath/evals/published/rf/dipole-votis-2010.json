@@ -1,0 +1,94 @@
+{
+ "id": "dipole-votis-2010",
+ "family": "dipole antenna",
+ "title": "Printed half-wave dipole with a microstrip balun on FR-4",
+ "source": {
+  "cite": "Votis, Christofilakis & Kostarakis, Measurements of Balun and Gap Effects in a Dipole Antenna, Int. J. Communications, Network and System Sciences 3 (2010) 434-440",
+  "doi": "10.4236/ijcns.2010.35057",
+  "url": "https://www.scirp.org/html/1844.html",
+  "licence": "CC BY 4.0",
+  "opened": "2026-12-31"
+ },
+ "model": "antenna",
+ "assumed": [
+  "loss tangent 0.02 (the paper states permittivity 4.4 and 1.5 mm, no loss)",
+  "the board is 65 x 48 mm, read from the photograph",
+  "the balun's via is at the middle of the far strip, as the photograph shows: the printed length L5 = 3 mm would not reach it",
+  "the connector and cable are left out: the port is at the board's edge"
+ ],
+ "notUsed": [
+  "a second measured dip near 4 GHz, outside the band the antenna was drawn for"
+ ],
+ "specimens": [
+  {
+   "id": "no-offset",
+   "role": "test",
+   "brief": {
+    "band": [2200, 2750],
+    "sweep": [1500, 3500],
+    "board": {
+     "size": [65, 48],
+     "thickness": 1.5,
+     "material": {
+      "base": "fr4",
+      "permittivity": 4.4,
+      "lossTangent": 0.02
+     },
+     "bottom": [
+      [[24.0, 0], [41.0, 0], [41.0, 12], [24.0, 12]],
+      [[27.0, 12], [32.0, 12], [32.0, 28], [27.0, 28]],
+      [[33.0, 12], [38.0, 12], [38.0, 28], [33.0, 28]],
+      [[28.0, 28], [31.0, 28], [31.0, 31], [28.0, 31]],
+      [[34.0, 28], [37.0, 28], [37.0, 31], [34.0, 31]],
+      [[10.2, 31], [31.0, 31], [31.0, 37], [10.2, 37]],
+      [[34.0, 31], [54.8, 31], [54.8, 37], [34.0, 37]]
+     ],
+     "top": [
+      [[34.0, 0], [37.0, 0], [37.0, 32], [34.0, 32]],
+      [[28.0, 29], [34.0, 29], [34.0, 32], [28.0, 32]]
+     ]
+    },
+    "radiator": [
+     {
+      "name": "via",
+      "metal": true,
+      "box": [[29.18, 29.68, 0], [29.82, 30.32, 1.5]]
+     }
+    ],
+    "feed": {
+     "from": [35.5, 0, 0],
+     "to": [35.5, 0, 1.5],
+     "width": 3,
+     "across": "x"
+    }
+   },
+   "measured": {
+    "dip1": {
+     "value": 2450,
+     "unit": "MHz",
+     "errs": "none",
+     "from": "section 3 and Fig. 7, l = 0"
+    },
+    "bandLower": {
+     "value": 2200,
+     "unit": "MHz",
+     "errs": "none",
+     "from": "section 3"
+    },
+    "bandUpper": {
+     "value": 2750,
+     "unit": "MHz",
+     "errs": "none",
+     "from": "section 3"
+    },
+    "bandwidth": {
+     "value": 550,
+     "unit": "MHz",
+     "errs": "none",
+     "from": "section 3",
+     "note": "reading Fig. 7 gives 2.19 to 2.71 GHz, 520 MHz"
+    }
+   }
+  }
+ ]
+}

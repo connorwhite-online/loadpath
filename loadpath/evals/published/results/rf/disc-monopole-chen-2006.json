@@ -1,0 +1,109 @@
+{
+ "dataset": "disc-monopole-chen-2006",
+ "summary": [
+  {
+   "quantity": "dip1",
+   "tests": 1,
+   "median": 0.978,
+   "lowest": 0.978,
+   "highest": 0.978,
+   "unsafe": 0
+  },
+  {
+   "quantity": "dip2",
+   "tests": 1,
+   "median": 0.999,
+   "lowest": 0.999,
+   "highest": 0.999,
+   "unsafe": 0
+  },
+  {
+   "quantity": "dip3",
+   "tests": 1,
+   "median": 0.953,
+   "lowest": 0.953,
+   "highest": 0.953,
+   "unsafe": 0
+  },
+  {
+   "quantity": "bandLower",
+   "tests": 1,
+   "median": 1.009,
+   "lowest": 1.009,
+   "highest": 1.009,
+   "unsafe": 0
+  }
+ ],
+ "rows": [
+  {
+   "specimen": "ground-100x10",
+   "role": "test",
+   "quantity": "dip1",
+   "unit": "MHz",
+   "measured": 2380,
+   "predicted": 2327.0,
+   "ratio": 0.978,
+   "unsafe": false
+  },
+  {
+   "specimen": "ground-100x10",
+   "role": "test",
+   "quantity": "dip2",
+   "unit": "MHz",
+   "measured": 4670,
+   "predicted": 4665.0,
+   "ratio": 0.999,
+   "unsafe": false
+  },
+  {
+   "specimen": "ground-100x10",
+   "role": "test",
+   "quantity": "dip3",
+   "unit": "MHz",
+   "measured": 9060,
+   "predicted": 8634.0,
+   "ratio": 0.953,
+   "unsafe": false
+  },
+  {
+   "specimen": "ground-100x10",
+   "role": "test",
+   "quantity": "bandLower",
+   "unit": "MHz",
+   "measured": 2160,
+   "predicted": 2180.0,
+   "ratio": 1.009,
+   "unsafe": false
+  },
+  {
+   "specimen": "ground-100x10",
+   "role": "test",
+   "quantity": "bandwidth",
+   "unit": "MHz",
+   "measured": 8340,
+   "predicted": 352.2,
+   "ratio": 0.042,
+   "unsafe": false,
+   "bound": "atLeast",
+   "holds": false
+  }
+ ],
+ "errors": [],
+ "unmatched": [],
+ "detail": {
+  "ground-100x10": {
+   "dipDepths": [
+    -13.0,
+    -29.9,
+    -19.5
+   ],
+   "worstBetweenDips": -7.5,
+   "bandUpper": 2532.19,
+   "resistancePeak": 2511.78,
+   "peakResistance": 91.4,
+   "resistanceWidth": 540.94,
+   "cells": 2137044,
+   "smallestCell": 0.2
+  }
+ }
+}

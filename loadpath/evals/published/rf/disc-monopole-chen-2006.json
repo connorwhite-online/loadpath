@@ -1,0 +1,90 @@
+{
+ "id": "disc-monopole-chen-2006",
+ "family": "monopole on a ground plane",
+ "title": "Vertical copper disc monopole over a 100 x 10 mm ground plane",
+ "source": {
+  "cite": "Chen, Liang, Li & Chiau, UWB electric and magnetic monopole antennas, African J. Information and Communication Technology 2(1), 2006; disc thickness from J. Liang's thesis, Queen Mary, University of London, 2006",
+  "doi": "10.5130/ajict.v2i1.6",
+  "url": "https://epress.lib.uts.edu.au/journals/index.php/ajict/article/view/E1I2122006011/121",
+  "licence": "free to use with attribution in educational and non-commercial settings: numbers quoted, nothing copied",
+  "opened": "2026-12-31"
+ },
+ "model": "antenna",
+ "assumed": [
+  "the ground plate is 0.4 mm thick, like the disc (not stated)",
+  "the 50 ohm connector under the plate is left out: the port is the 0.7 mm gap between plate and disc",
+  "the copper grid is 0.4 mm, not the default 0.5: the disc is a 0.4 mm sheet, and coarser lines cannot hold both its faces"
+ ],
+ "notUsed": [
+  "the same disc over a 100 x 100 mm plate: measured, but no number is given in the text"
+ ],
+ "specimens": [
+  {
+   "id": "ground-100x10",
+   "role": "test",
+   "brief": {
+    "band": [2200, 10000],
+    "sweep": [1000, 10500],
+    "radiator": [
+     {
+      "name": "ground",
+      "metal": true,
+      "box": [[-50, -0.4, -5.0], [50, 0, 5.0]]
+     },
+     {
+      "name": "disc",
+      "metal": true,
+      "resolution": 0.5,
+      "prism": {
+       "outline": [[0.0, 0.7], [1.225, 0.76], [2.439, 0.94], [3.629, 1.238], [4.784, 1.652], [5.892, 2.176], [6.945, 2.807], [7.93, 3.537], [8.839, 4.361], [9.663, 5.27], [10.393, 6.255], [11.024, 7.308], [11.548, 8.416], [11.962, 9.571], [12.26, 10.761], [12.44, 11.975], [12.5, 13.2], [12.44, 14.425], [12.26, 15.639], [11.962, 16.829], [11.548, 17.984], [11.024, 19.092], [10.393, 20.145], [9.663, 21.13], [8.839, 22.039], [7.93, 22.863], [6.945, 23.593], [5.892, 24.224], [4.784, 24.748], [3.629, 25.162], [2.439, 25.46], [1.225, 25.64], [0.0, 25.7], [-1.225, 25.64], [-2.439, 25.46], [-3.629, 25.162], [-4.784, 24.748], [-5.892, 24.224], [-6.945, 23.593], [-7.93, 22.863], [-8.839, 22.039], [-9.663, 21.13], [-10.393, 20.145], [-11.024, 19.092], [-11.548, 17.984], [-11.962, 16.829], [-12.26, 15.639], [-12.44, 14.425], [-12.5, 13.2], [-12.44, 11.975], [-12.26, 10.761], [-11.962, 9.571], [-11.548, 8.416], [-11.024, 7.308], [-10.393, 6.255], [-9.663, 5.27], [-8.839, 4.361], [-7.93, 3.537], [-6.945, 2.807], [-5.892, 2.176], [-4.784, 1.652], [-3.629, 1.238], [-2.439, 0.94], [-1.225, 0.76]],
+       "from": -0.2,
+       "to": 0.2
+      }
+     }
+    ],
+    "feed": {
+     "from": [0, 0, 0],
+     "to": [0, 0.7, 0]
+    },
+    "resolution": {
+     "copper": 0.4,
+     "body": 1.0
+    }
+   },
+   "measured": {
+    "dip1": {
+     "value": 2380,
+     "unit": "MHz",
+     "errs": "none",
+     "from": "Fig. 3, read off the plot (-26 dB)"
+    },
+    "dip2": {
+     "value": 4670,
+     "unit": "MHz",
+     "errs": "none",
+     "from": "Fig. 3, read off the plot (-30 dB)"
+    },
+    "dip3": {
+     "value": 9060,
+     "unit": "MHz",
+     "errs": "none",
+     "from": "Fig. 3, read off the plot (-40 dB)"
+    },
+    "bandLower": {
+     "value": 2160,
+     "unit": "MHz",
+     "errs": "none",
+     "from": "section II.A, text"
+    },
+    "bandwidth": {
+     "value": 8340,
+     "unit": "MHz",
+     "errs": "none",
+     "from": "section II.A, text",
+     "bound": "atLeast",
+     "note": "below -10 dB from 2.16 to beyond 15 GHz; 8340 is the part inside the solved sweep, which stops at 10.5 GHz. The measured curve comes within 0.3 dB of the limit near 3.1 GHz"
+    }
+   }
+  }
+ ]
+}

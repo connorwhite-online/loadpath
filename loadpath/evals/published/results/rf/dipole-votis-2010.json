@@ -1,0 +1,93 @@
+{
+ "dataset": "dipole-votis-2010",
+ "summary": [
+  {
+   "quantity": "dip1",
+   "tests": 1,
+   "median": 0.998,
+   "lowest": 0.998,
+   "highest": 0.998,
+   "unsafe": 0
+  },
+  {
+   "quantity": "bandLower",
+   "tests": 1,
+   "median": 0.95,
+   "lowest": 0.95,
+   "highest": 0.95,
+   "unsafe": 0
+  },
+  {
+   "quantity": "bandUpper",
+   "tests": 1,
+   "median": 1.028,
+   "lowest": 1.028,
+   "highest": 1.028,
+   "unsafe": 0
+  },
+  {
+   "quantity": "bandwidth",
+   "tests": 1,
+   "median": 1.336,
+   "lowest": 1.336,
+   "highest": 1.336,
+   "unsafe": 0
+  }
+ ],
+ "rows": [
+  {
+   "specimen": "no-offset",
+   "role": "test",
+   "quantity": "dip1",
+   "unit": "MHz",
+   "measured": 2450,
+   "predicted": 2445.0,
+   "ratio": 0.998,
+   "unsafe": false
+  },
+  {
+   "specimen": "no-offset",
+   "role": "test",
+   "quantity": "bandLower",
+   "unit": "MHz",
+   "measured": 2200,
+   "predicted": 2091.0,
+   "ratio": 0.95,
+   "unsafe": false
+  },
+  {
+   "specimen": "no-offset",
+   "role": "test",
+   "quantity": "bandUpper",
+   "unit": "MHz",
+   "measured": 2750,
+   "predicted": 2826.0,
+   "ratio": 1.028,
+   "unsafe": false
+  },
+  {
+   "specimen": "no-offset",
+   "role": "test",
+   "quantity": "bandwidth",
+   "unit": "MHz",
+   "measured": 550,
+   "predicted": 735.0,
+   "ratio": 1.336,
+   "unsafe": false
+  }
+ ],
+ "errors": [],
+ "unmatched": [],
+ "detail": {
+  "no-offset": {
+   "dipDepths": [
+    -25.5
+   ],
+   "resistancePeak": 1905.58,
+   "peakResistance": 154.9,
+   "resistanceWidth": 230.46,
+   "cells": 527076,
+   "smallestCell": 0.303
+  }
+ }
+}

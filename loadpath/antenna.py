@@ -398,6 +398,11 @@ class Scene:
                 self.names.append(s["name"])
             idx = self.names.index(s["name"])
             if s["metal"]:
+                if s["prism"] is not None and not (f > 0.5).any():
+                    # its faces lost their grid lines to closer ones of higher rank; a radiator must not vanish unsaid
+                    raise ValueError(f"metal body {s['name']!r} is thinner than the grid can hold here (its faces are "
+                                     f"within {fine / 2:g} mm of other grid lines) and would be missing from the "
+                                     f"solve: use a finer grid (brief: resolution.copper)")
                 metal |= f > 0.5
                 label[f > 0.5] = idx
                 continue

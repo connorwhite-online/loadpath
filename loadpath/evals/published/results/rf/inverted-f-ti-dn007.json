@@ -1,0 +1,92 @@
+{
+ "dataset": "inverted-f-ti-dn007",
+ "summary": [
+  {
+   "quantity": "dip1",
+   "tests": 1,
+   "median": 0.996,
+   "lowest": 0.996,
+   "highest": 0.996,
+   "unsafe": 0
+  },
+  {
+   "quantity": "bandLower",
+   "tests": 1,
+   "median": 0.992,
+   "lowest": 0.992,
+   "highest": 0.992,
+   "unsafe": 0
+  },
+  {
+   "quantity": "bandUpper",
+   "tests": 1,
+   "median": 1.02,
+   "lowest": 1.02,
+   "highest": 1.02,
+   "unsafe": 0
+  },
+  {
+   "quantity": "bandwidth",
+   "tests": 1,
+   "median": 1.186,
+   "lowest": 1.186,
+   "highest": 1.186,
+   "unsafe": 0
+  }
+ ],
+ "rows": [
+  {
+   "specimen": "cc2430db",
+   "role": "test",
+   "quantity": "dip1",
+   "unit": "MHz",
+   "measured": 2423,
+   "predicted": 2412.0,
+   "ratio": 0.996,
+   "unsafe": false
+  },
+  {
+   "specimen": "cc2430db",
+   "role": "test",
+   "quantity": "bandLower",
+   "unit": "MHz",
+   "measured": 2260,
+   "predicted": 2241.0,
+   "ratio": 0.992,
+   "unsafe": false
+  },
+  {
+   "specimen": "cc2430db",
+   "role": "test",
+   "quantity": "bandUpper",
+   "unit": "MHz",
+   "measured": 2638,
+   "predicted": 2690.0,
+   "ratio": 1.02,
+   "unsafe": false
+  },
+  {
+   "specimen": "cc2430db",
+   "role": "test",
+   "quantity": "bandwidth",
+   "unit": "MHz",
+   "measured": 378,
+   "predicted": 448.5,
+   "ratio": 1.186,
+   "unsafe": false
+  }
+ ],
+ "errors": [],
+ "unmatched": [],
+ "detail": {
+  "cc2430db": {
+   "dipDepths": [
+    -35.7
+   ],
+   "resistancePeak": 3067.07,
+   "peakResistance": 216.8,
+   "cells": 759696,
+   "smallestCell": 0.253
+  }
+ }
+}
