@@ -120,6 +120,35 @@ def _hull_margin(pts2, com2):
     return float(-(hull.equations[:, :2] @ com2 + hull.equations[:, 2]).max())
 
 
+def _slanted(solid, held):
+    """The cells of `held` no line at 45 degrees gets out from either: under a ledge low in an open tray no line along an
+    axis does (walls round it, the ledge over it), and a pick held at a slant does. A line passes between two cells only
+    if every cell it could clip there is free, so the way is a cell wide."""
+    from itertools import product
+    if not held.any():
+        return held
+    free, held = np.pad(~solid, 1, constant_values=True), np.pad(held, 1)
+    core = (slice(1, -1),) * 2
+    for d in product((-1, 0, 1), repeat=3):
+        if np.abs(d).sum() < 2 or not held.any():
+            continue
+        # slab by slab from the side the line leaves by: a cell is open if the next one along is, and nothing beside is clipped
+        ax = int(np.flatnonzero(d)[-1])
+        across = [a for a in range(3) if a != ax]
+        F, H = np.moveaxis(free, ax, 0), np.moveaxis(held, ax, 0)
+        at = lambda S, u, v: S[1 + u:S.shape[0] - 1 + u, 1 + v:S.shape[1] - 1 + v]                                # noqa: E731
+        steps = [q for q in product(*[(0, v) if v else (0,) for v in d]) if any(q)]
+        n = len(F)
+        out = np.ones(F.shape[1:], bool)
+        for k in (range(n - 2, 0, -1) if d[ax] > 0 else range(1, n - 1)):
+            way = at(out, *(d[a] for a in across)).copy()
+            for q in steps:
+                way &= at(F[k + q[ax]], *(q[a] for a in across))
+            H[k][core] &= ~way
+            out[core] = way & F[k][core]
+    return held[1:-1, 1:-1, 1:-1]
+
+
 def check_print(mesh, direction, process: str = "fdm", pitch: float | None = None,
                 bridge_span: float | None = None, ledge: float = _LEDGE, material=None,
                 max_cells: int = 1_500_000, allow_bodies: int | None = 1, hidden: bool = False) -> dict:
@@ -206,6 +235,7 @@ def check_print(mesh, direction, process: str = "fdm", pitch: float | None = Non
             for way in (solid, np.flip(solid, ax)):
                 shut = np.logical_or.accumulate(way, axis=ax)
                 held &= shut if way is solid else np.flip(shut, ax)
+        held = _slanted(solid, held)
         out["supportHidden"] = float(held.sum() * a_cell * pitch)
     out["islands"] = n_islands
     out["islandArea"] = float(island_area)

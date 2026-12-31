@@ -163,6 +163,10 @@ def test_support_under_a_shelf_no_tool_reaches_fails_and_an_open_one_passes():
     side = shut - box((44, 10, 16), (-2, -5, 2))
     v = [check_print(tm(q), (2, 1), hidden=True)["supportHidden"] for q in (shut, side)]
     assert v[0] > 1000 and v[1] < 1.0
+    # a ledge low on the wall of an open tray: no line along an axis gets out from under it, one at a slant mostly does
+    tray = box((40, 40, 20), (0, 0, 0)) - box((36, 36, 20), (2, 2, 2)) + box((8, 6, 2), (16, 1, 10))
+    got = check_print(tm(tray), (2, 1), bridge_span=2.0, hidden=True)
+    assert got["supportHidden"] < 0.25 * got["supportVolume"]        # (what is left is its back corner, past 45 degrees)
 
 
 def test_the_support_row_takes_the_best_way_up_unless_build_says():

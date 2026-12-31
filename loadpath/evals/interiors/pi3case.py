@@ -9,6 +9,8 @@ Frame: the maker's bottom plate; x across (HDMI side +), y along (USB end +), z 
 As built: the Pi stands on four posts, 4 mm up, M2.5 screws through its own holes; the plate slides in two grooves.
 
 The maker's walls are 2.0 mm, but 1.5 at the USB end, where a 2.0 one runs into the board. A brief has one wall: 1.5.
+The Pi stands 0.45 toward the HDMI side of those posts, in the middle of the USB and Ethernet holes: on the posts its
+Ethernet socket touches one side of its hole, and 0.9 is left at the other.
 Margin 0.1: the maker leaves the board 0.1 to that wall (0.2 to their own), the USB shells 0.1 behind them in the roof.
 
 Assumed: Pi 45 g, 4 W; board 1.4 mm; the card goes in through its hole once the case is shut, so only its slot is drawn;
@@ -19,7 +21,7 @@ from __future__ import annotations
 
 from . import box, minus, source, union
 
-BOARD = (27.5, -42.2, 4.0)      # the drawing's corner (HDMI side, card end) and the board's underside, from the posts
+BOARD = (27.95, -42.2, 4.0)     # the drawing's corner (HDMI side, card end) and the board's underside, from the posts
 TOP = 1.4
 
 

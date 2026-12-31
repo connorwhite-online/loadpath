@@ -443,6 +443,22 @@ def test_what_stands_free_takes_a_sideways_push():
     assert all(len(f["solid"].decompose()) == 1 for f in side)
 
 
+def test_a_board_has_its_play_beside_its_solder_pins():
+    """A ledge ran right up to a row of pins under the board: a Raspberry Pi had no play from side to side."""
+    from loadpath.shapes import manifold_from_trimesh, trimesh_from_manifold
+    import manifold3d as m3d
+    pins = manifold_from_trimesh(_box([-13, -10, -2.5], [13, 10, 0]))        # 1 mm in from two edges
+    mesh = trimesh_from_manifold(manifold_from_trimesh(_box([-14, -14, -1], [14, 14, 0.6])) + pins)
+    _ext, r = _posted([mounts.Part("board", mesh, mass=0.004, kind="board")])
+    solid = m3d.Manifold.batch_boolean(list(r["meshes"].values()), m3d.OpType.Add)
+    ribs = [f for f in r["features"] if f["kind"] == "rib"]
+    assert not r["parts"]["board"]["open"] and all(not (f.get("arms") or {}).get("in") for f in ribs)
+    move = 0.9 * min(f["gap"]["drawn"] for f in ribs)
+    for d in ([1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0]):
+        there = manifold_from_trimesh(mesh).translate([move * v for v in d])
+        assert (solid ^ there).volume() < 0.01, d
+
+
 def test_a_cell_under_a_board_is_taped_down_with_no_peg_or_foam_on_it():
     cell = mounts.Part("cell", _box([-10, -10, -10.5], [10, 10, -6.5]), mass=0.02, kind="battery")
     board = mounts.Part("board", _box([-14, -14, -2], [14, 14, -0.4]), mass=0.004, kind="board", order=1)

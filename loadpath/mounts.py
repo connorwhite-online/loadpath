@@ -141,6 +141,7 @@ class Part:
     growth: float | None = None         # mm a cell swells through its thickness (default SWELL of it)
     pulls: list = field(default_factory=list)   # where screws pull on it: a ledge goes by each
     fit: list | None = None             # interiorfits.seat_play's rows, along x, y and z
+    solids: list | None = field(default=None, repr=False)      # its meshes as solids, made when first measured to (`_off`)
 
 
 @dataclass
@@ -659,6 +660,22 @@ def _bearing_reach(mesh, view, p, n, half):
     return float(min(0.2 * lvl[0] + BEAR, half)) if len(lvl) else None
 
 
+def _short_of_steps(mesh, view, p, n, e, t, gap):
+    """The reach `e` of a rib `t` thick, cut to stay `gap` beside anything that stands down from the face it bears on (a
+    board's solder tails), or None where too little is left. Drawn up to such a step the ledge touched it, and a
+    Raspberry Pi had no play that way, whatever its stops left."""
+    tan = np.array([-n[1], n[0]])
+    r = np.arange(0.05, e + gap + 0.05, 0.05)
+    for k in (-1.0, -0.5, 0.0, 0.5, 1.0):
+        H, _ = _heights(mesh, view, p - r[:, None] * n + k * (0.5 * t + gap) * tan)
+        level = np.nonzero(np.abs(np.diff(H)) < 0.05)[0]       # past the round of a cylinder's side, which is no step
+        if not len(level):
+            continue
+        down = np.nonzero(-np.diff(H[level[0]:]) > 0.2)[0]      # four times as steep as what it may bear on
+        if len(down):
+            e = min(e, float(r[level[0] + down[0]]) - gap)
+    return e if e > 2.0 * gap else None        # the part may move a gap off it and still bears
+
 def _rib(job, view, part, p, n, w, seat=True, t=None):
     """_rib_at with its stop up past the part's centre of mass, or, where
     something is in the way of that, 1 mm up the part's edge."""
@@ -683,6 +700,8 @@ def _rib_at(job, view, part, p, n, w, seat=True, t=None, low=False):
     ext_along = float(np.ptp(view.local(np.vstack([part.lo, part.hi])) @ np.array([n[0], n[1], 0.0])))
     g = job.gap(part, view.world([n[0], n[1], 0.0]), ext_along, halves=1 if part.id in view.shell.home or view.shell.id == "whole" else 2)
     gd = g["drawn"]
+    if e and not view.shell.front:
+        e = _short_of_steps(mesh, view, p, n, e, t, gd)
     # up to the part's centre of mass at least, so a side load does not tip
     # it over the stop, and never past the part's own edge
     stop = min(sb, sa + 1.0 if low else max(com + 0.5, sa + 1.0))
@@ -1205,6 +1224,14 @@ def _yielded(job, view, part, feats, loads, grown=0):
 # from the other half: press ribs
 
 
+def _off(part, solid, d: float) -> bool:
+    """Whether a drawn feature stands `d` mm off the part and all that rides on it, measured between the solids."""
+    from .shapes import manifold_from_trimesh
+    if part.solids is None:
+        part.solids = [manifold_from_trimesh(m) for m in (part.mesh, *part.riders)]
+    return solid is None or all(m.min_gap(solid, 1.1 * d) > d - 0.005 for m in part.solids if not m.is_empty())
+
+
 def _press(job, view, part, p, n, w, t=None, short=0.0):
     """A rib of the other half that comes down onto the part's edge at an
     outline point; `w` its depth inward. Its height is the gap short of the
@@ -1279,6 +1306,11 @@ def _press(job, view, part, p, n, w, t=None, short=0.0):
         poly = np.vstack([np.column_stack([r, hi]), [[r[-1], tie["to"]], [tie["out"], tie["to"]], [tie["out"], tie["from"]],
                           [r[-1], tie["from"]]], np.column_stack([r, lo])[::-1]])
         W = np.vstack([W, tie.pop("pts")])
+    # the grid reads what stands up from the part to about its own cell: a post stood 0.1 mm beside a Raspberry Pi's display socket
+    beside = job.gap(part, view.world([n[0], n[1], 0.0]), float(np.ptp(np.vstack([part.lo, part.hi]) @ view.world([n[0], n[1], 0.0]))),
+                     halves=2)["drawn"]
+    if not _off(part, _prism(view, p, n, poly, t), min(beside, room)):
+        return None, "something on the part"
     return {"kind": "press", "tie": tie, "part": part.id, "shell": view.shell.id, "p": p, "n": n, "w": w, "t": t, "width": t,
             "gap": {**g, "drawn": round(room, 3), "swell": round(room - short - g["drawn"], 3)}, "poly": poly, "pts": W,
             "H": float(np.mean(hi - f)), "s": float(np.mean(H))}, None
@@ -1466,11 +1498,17 @@ def _side_section(f):
     return out if out[3] - out[2] > 0.3 else None
 
 
+def _cross(f, a, b) -> float:
+    """Where across a post the plate of its side arms stands: in its middle, or, thicker than a rib is deep, no nearer the
+    part than the rib's own stop face."""
+    return max(0.5 * (a + b), a + 0.5 * f["t"]) if f["kind"] == "rib" else 0.5 * (a + b)
+
+
 def _side_use(job, view, f, arms) -> float:
     """The worst stress over strength of a post with `arms` ({way: length}, plates `f["t"]` thick up to a 45 degree slope
     from its tip) under SIDE_PUSH at the tip, over every way it can come from and every height: a cantilever."""
     a, b, foot, tip = _side_section(f)
-    t, c0, strong = f["t"], 0.5 * (a + b), job.allow(view.up) * job.sf
+    t, c0, strong = f["t"], _cross(f, a, b), job.allow(view.up) * job.sf
     worst = 0.0
     for d in np.linspace(0.25, 1.0, 7) * (tip - foot):
         L = {k: min(v, d) if v else 0.0 for k, v in arms.items()}
@@ -1561,7 +1599,7 @@ def _brace(job, view, part, f, mates=(), last=False) -> dict | None:
     if q is None:
         return None
     a, b, foot, tip = q
-    t, step, c0 = f["t"], 0.4, 0.5 * (a + b)
+    t, step, c0 = f["t"], 0.4, _cross(f, a, b)
     tan = np.array([-f["n"][1], f["n"][0]])
     ways = {"in": (-f["n"], c0 - a, 0.0), "out": (f["n"], b - c0, 0.0), "left": (-tan, 0.5 * t, 0.0), "right": (tan, 0.5 * t, 0.0)}
     arms = dict.fromkeys(ways, 0.0)
@@ -1595,6 +1633,8 @@ def _brace(job, view, part, f, mates=(), last=False) -> dict | None:
                     if len(job.moving):
                         bad |= _near(W, job.moving, 0.5)
                     good &= ~bad
+            if k == "in" and f["kind"] == "rib":
+                good[:] = False                        # its stop face stands at the part's gap: an arm there is in the gap
             room[k] = step * int(np.argmin(np.append(good, False)))
             floors[k] = fl
             if len(near):
