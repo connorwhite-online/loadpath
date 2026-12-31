@@ -118,7 +118,7 @@ def drawing(name, **pen):
     """Side, top and front line drawings of `block` (one radius all over) or `wedge` (a sharp
     ridge across, round ends, a seam all round) or `domed` (a box with a spherical cap on top), 120 x 60 x 30 mm; `chisel`, a
     box brought to an edge; `scooped`, a round bottle with a thumb scoop on both sides;
-    `cup` and `dish`, hollow, with a hatched `section`."""
+    `cup` and `dish`, hollow, with a hatched `section`; `mug`, a rod with a strap handle and a spout."""
     def box(w, h, r):
         return [(-w, -h, r), (w, -h, r), (w, h, r), (-w, h, r)]
     def cap(half, foot, high):
@@ -144,6 +144,15 @@ def drawing(name, **pen):
         hatch = [np.asarray(g.coords) for h in hatch for g in getattr(h, "geoms", [h]) if g.length > 1]
         shapes["section"] = wall, [np.vstack([hole, hole[:1]]), *hatch]
         return {n: sketch(c, lines, seed=k, **pen) for k, (n, (c, lines)) in enumerate(shapes.items())}
+    if name == "mug":                            # a 40 mm rod, 120 long; a handle 60 mm long that reaches 20 mm out, a spout 10 mm, both 12 mm wide
+        half = np.arcsin(6 / 20)
+        t = np.linspace(np.pi / 2 + half, 3 * np.pi / 2 - half, 61)
+        left = 20 * np.column_stack([np.cos(t), np.sin(t)])
+        around = np.vstack([[[-6, 40]], left, [[-6, -30], [6, -30]], left[::-1] * [-1, 1], [[6, 40]]])
+        side = np.array([[-60, -20], [40, -20], [60, -30], [60, 20], [30, 20], [30, 40], [-30, 40], [-30, 20], [-60, 20]], float)
+        up = np.array([0, 5])                                           # half way between their ends
+        return {"side": sketch(side - up, [np.array(P) - up for P in ([(-30, 20), (30, 20)], [(-25, 20), (-25, 35), (25, 35), (25, 20)], [(40, -20), (60, -20)])], **pen),
+                "front": sketch(around - up, seed=1, **pen)}
     if name == "scooped":                        # a 40 mm rod with a 16 mm neck and two flat thumb scoops, 120 mm long
         z = np.linspace(-40, 20, 121)
         floor = 12 + ((z + 10) / 30) ** 2 * 8                       # 8 mm deep in the middle, out at both ends

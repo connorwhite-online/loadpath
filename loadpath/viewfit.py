@@ -335,7 +335,7 @@ def body_with_edges(side, top, front, out, *, length, detail=None, section=None)
 
     Raises ValueError when the views contradict each other: a top view that only matches turned round,
     or front and side heights further apart than the smallest detail kept."""
-    from . import drawnbody, drawnhollow, drawnround, viewmatch
+    from . import drawnarm, drawnbody, drawnhollow, drawnround, viewmatch
     from .drawingview import DETAIL, read
 
     def one(view, kind, detail=detail):
@@ -345,6 +345,14 @@ def body_with_edges(side, top, front, out, *, length, detail=None, section=None)
     length = float(length)
     views = {"front": one(front, "front")}
     turned = drawnround.ellipse(views["front"]) is not None
+    if not turned and views["front"].ink is not None:
+        # a round body with a handle or a spout
+        made = drawnarm.body_with_arms(side, front, length, section)
+        if made:
+            solid, seen, scale, built, hollows = made
+            return {**_held(solid, seen, scale, out), "route": "turned", **_told(built), "scoops": [], "arms": built["arms"], "hollow": hollows,
+                    "assumed": ["orthographic views", "the body is round at every station", "the arms' sides are flat",
+                                "the widest closed area inside an arm is a through hole"]}
     if turned:
         # a turned body is symmetric in every long view, and a step in its profile is a ring, not a detail to leave out
         views["side"] = one(side, "top", 0 if detail is None else detail)
@@ -442,6 +450,8 @@ def _held(solid, views, scale, out):
     closed = quality["counts"]["openEdges"] == 0 and booleans.is_valid(back)
     rows = {}
     for n, P in drawnbody.silhouettes(back).items():
+        if n not in views:
+            continue
         o = views[n].outline
         Q = _spaced(o - views[n].box.mean(0), 0.5)
         P = _spaced(P * scale[n], 0.5)

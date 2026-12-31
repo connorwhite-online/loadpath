@@ -1238,7 +1238,12 @@ kept when it follows the pictures closer than one smooth skin. A line drawing al
   a scoop is cut, and the line drawn inside the other view sets how its floor runs across (`scoops`); with no such line the drawing is refused.
   A hollow floor cannot be told from a flat one this way, flat is assumed and reported. The same turning makes a round part that stands
   on a body (`raised`: a dome, a knob), when side and front both show it and the top view has its circle.
-- `drawnhollow.py` reads a hatched lengthwise section (`--section`): paper wider than the hatching's strips is air. On a turned body the hollow is
+- `drawnarm.py` takes a front view that is a circle with one or two arms sticking out: a handle, a spout. The side view of a turned body is
+  its own mirror image, so what has no image there is an arm. Each arm is its side shape run across, kept inside its front view's width. Assumed and
+  reported: flat sides, and a closed area inside an arm, clear of its rim, is a through hole. Under arms on both sides the body's full radius is
+  taken only if its line is drawn there. Arms not opposite each other, or drawn in one view only, are refused.
+- `drawnhollow.py` reads a hatched lengthwise section (`--section`): paper wider than the hatching's strips is air, and so are
+  the far longer strips between shading lines beside it. On a turned body the hollow is
   turned with it, on any other it runs straight across inside the rim line of the top view. A section without hatching, one broken short, and a rim the
   top view does not show are refused.
 - `viewmatch.py` uses the lines inside the views. Lines right across the side and top views say whether
@@ -1247,9 +1252,9 @@ kept when it follows the pictures closer than one smooth skin. A line drawing al
 
 The remote above goes from 0.39 (1.74) to 0.02 (0.06) mm this way. It has unlike radii, so it is still not Class A.
 
-Published drawings, read 2026-12-31: fifteen US design patents at 300 dpi, all printed before March 1989.
+Published drawings, read 2026-12-31: nineteen US design patents at 300 dpi, all printed before March 1989.
 "Miss" is p99 between the drawn and the solid's outline, px, with the limit (two half strokes). The first version of this route built three.
-D283,868, D283,856 and D189,373 shaped the round route, D280,452 the pointed one, D283,818, D269,127 and D278,060 the walls. The rest were run
+D283,868, D283,856 and D189,373 shaped the round route, D280,452 the pointed one, D286,967, D270,602 and D279,948 the arms, D283,818, D269,127 and D278,060 the walls. The rest were run
 without adjusting to them, except that D281,776 exposed a bug (steps left out one after another) and D283,793 a limit taken on the wrong side of a circle. D283,773's plan is 3 % out of
 round; with no other view to speak for an oval it is taken as a circle, like any two views that differ by less than 5 % (`crossCheck`).
 
@@ -1261,6 +1266,9 @@ round; with no other view to speak for an oval it is taken as a circle, like any
 | [D283,791](https://patents.google.com/patent/USD283791S/en) jar, 1986, two views | solid, Class A | 2.3 (5) / - / 1.4 (13) |
 | [D283,793](https://patents.google.com/patent/USD283793S/en) shaker, 1986, two views | solid, Class A | 1.1 (5) / - / 0.7 (5) |
 | [D283,773](https://patents.google.com/patent/USD283773S/en) stemmed glass, 1986, two views | solid outside only; one seam on the stem 0.002 mm open, so no grade | 3.7 (5) / - / 2.5 (4) |
+| [D286,967](https://patents.google.com/patent/USD286967S/en) covered mug, 1986, two views | solid with its handle, Class A | 3.7 (5) / - / 1.7 (4) |
+| [D270,602](https://patents.google.com/patent/USD270602S/en) jug, 1983, two views and a section | solid with handle and spout, hollow, Class A; the handle is solid though its section draws a channel | 3.9 (6) / - / 3.4 (5) |
+| [D279,948](https://patents.google.com/patent/USD279948S/en) mug, 1985, two views | solid with its slotted handle; the handle's arc has one extremum too many for Class A; the slot runs on through the arc's ends | 2.1 (7) / - / 3.4 (5) |
 | [D280,452](https://patents.google.com/patent/USD280452S/en) hand vacuum, 1985 | solid; rolling balls, one corner rough, one edge left sharp | 1.5 (4) / 2.9 (4) / 2.5 (4) |
 | [D283,818](https://patents.google.com/patent/USD283818S/en) mouse, 1986 | solid; rolling balls | 3.6 (6) / 2.5 (7) / 3.9 (7) |
 | [D269,127](https://patents.google.com/patent/USD269127S/en) soap bar, 1983 | solid, Class A | 2.3 (8) / 2.6 (5) / 2.1 (9) |
@@ -1269,17 +1277,20 @@ round; with no other view to speak for an oval it is taken as a circle, like any
 | [D283,795](https://patents.google.com/patent/USD283795S/en) flask, 1986 | built, reported as missing the drawing: the neck flares into the shoulder and is not found as a part of its own | 209 (10) / 198 (16) / 90 (10) |
 | [D284,284](https://patents.google.com/patent/USD284284S/en) mouse, 1986 | refused: heights differ 11 % once small parts are left out | |
 | [D288,930](https://patents.google.com/patent/USD288930S/en) mouse with a dome, 1987 | refused: heights differ 8 %; the base agrees, the dome is drawn about 16 mm high from the side and 14 from the front | |
+| [D266,730](https://patents.google.com/patent/USD266730S/en) teapot, 1982 | refused: spout and handle cover the curved body on both sides | |
 | [D281,776](https://patents.google.com/patent/USD281776S/en) switch with a dome, 1985 | refused: dome still lost with the left-out steps, so heights differ | |
 
 So no published drawing of a dome has been built yet; the dome is checked on a known form only (39.9 mm wide for 40, 9.9 high for 10).
-Hollows too: a cup and a dish drawn in simulated ink come back Class A, wall volume within 2 %. D283,868 has a section, but it is broken short and is refused.
+A mug drawn in simulated ink comes back with its handle and spout within 0.3 mm in reach and width, volume within 2.5 %.
+Hollows too: a cup and a dish drawn in simulated ink come back Class A, wall volume within 2 %. D270,602's is a published one. D283,868 has a section too, but it is broken short and is refused.
 
 Whether the top view is the right way round was decided for four of the first nine, all four correctly as judged by eye; D280,725 has its buttons at opposite ends in the two
 views and came out undetermined, just short of the bar.
 
 Limits, in the order they will bite:
 
-- Boxes with walls, turned bodies, and one round part on top. Handles, spouts, and round parts on an end or a side are not read.
+- Boxes with walls, turned bodies, and one round part on top, a handle and a spout on a round body. Round spouts and grips come out
+  with flat sides; arms on a body that is not round, and round parts on an end or a side, are not read.
 - A hollow needs the section view. Without one a soap dish comes out solid: its depth is in none of the three views. Walls across the length are taken as upright.
 - The edge route needs a front view. A shaded picture without one still gives one smooth skin.
 - Unlike radii at one corner are rolling balls, so a highlight kinks there.

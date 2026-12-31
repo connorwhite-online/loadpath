@@ -54,10 +54,17 @@ def cavities(section, side, limit):
         return []
     if len(strips) < 4 or hatched < 0.02:
         raise ValueError("the section view has no hatching: nothing says which side of its lines is solid")
-    # far edges seen beyond the cut cross the air as single lines; hatching is what separates it from the outside
+    # far edges and shading seen beyond the cut cross the air as single lines; hatching is what separates it from the outside.
+    # Shading leaves strips as narrow as hatching does, but far longer than the run of them
+    boxes = ndi.find_objects(cells)
+    span = np.array([max(b.stop - b.start for b in boxes[k - 1]) for k in strips], float)
+    shaded = [k for k, v in zip(strips, span) if v > 4 * np.median(span)]             # a gap in the pen line joins two or three of the short ones
     w = int(np.ceil(section.stroke)) + 1
-    air = ndi.binary_closing(np.pad(np.isin(cells, air), 3 * w), np.ones((2 * w + 1, 2 * w + 1)))[3 * w:-3 * w, 3 * w:-3 * w]
-    lab, n = ndi.label(air)
+    wide = np.isin(cells, air)
+    white = ndi.binary_closing(np.pad(np.isin(cells, air + shaded), 3 * w), np.ones((2 * w + 1, 2 * w + 1)))[3 * w:-3 * w, 3 * w:-3 * w]
+    lab, n = ndi.label(white)
+    kept = np.unique(lab[wide])
+    lab, n = ndi.label(np.isin(lab, kept[kept > 0]))
     out = []
     middle = section.box.mean(0)
     for k in range(1, n + 1):
@@ -117,7 +124,8 @@ def _described(P, view, kind):
 
 
 def _prism(view, scale, plane, reach, shift=0.):
-    """A loop's outline drawn straight through the body: `plane` (z, y) runs across x, (z, x) runs up y; `shift` mm along the length."""
+    """A loop's outline drawn straight through the body: `plane` (z, y) runs across x, (z, x) up y and (x, y) along z;
+    `shift` mm moves it along the length, or up for (x, y)."""
     from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeEdge, BRepBuilderAPI_MakeFace, BRepBuilderAPI_MakeWire
     from OCP.BRepPrimAPI import BRepPrimAPI_MakePrism
     from OCP.Geom import Geom_BezierCurve
@@ -130,7 +138,8 @@ def _prism(view, scale, plane, reach, shift=0.):
         if radius:
             S[i - 1][-1], blend, S[i][0] = _round(S[i - 1][-1], S[i][0], radius)
             S[i - 1].append(blend)
-    at = (lambda p: gp_Pnt(-reach, float(p[1]), float(p[0] + shift))) if plane == "zy" else (lambda p: gp_Pnt(float(p[1]), -reach, float(p[0] + shift)))
+    at = {"zy": lambda p: gp_Pnt(-reach, float(p[1]), float(p[0] + shift)), "zx": lambda p: gp_Pnt(float(p[1]), -reach, float(p[0] + shift)),
+          "xy": lambda p: gp_Pnt(float(p[0]), float(p[1] + shift), -reach)}[plane]
     wire = BRepBuilderAPI_MakeWire()
     for c in (c for s in S for c in s):
         t = c[-1] - c[0]
@@ -141,7 +150,7 @@ def _prism(view, scale, plane, reach, shift=0.):
         for i, p in enumerate(c):
             poles.SetValue(i + 1, at(p))
         wire.Add(BRepBuilderAPI_MakeEdge(Geom_BezierCurve(poles)).Edge())
-    along = gp_Vec(2 * reach, 0, 0) if plane == "zy" else gp_Vec(0, 2 * reach, 0)
+    along = {"zy": gp_Vec(2 * reach, 0, 0), "zx": gp_Vec(0, 2 * reach, 0), "xy": gp_Vec(0, 0, 2 * reach)}[plane]
     return BRepPrimAPI_MakePrism(BRepBuilderAPI_MakeFace(wire.Wire(), True).Face(), along).Shape()
 
 
@@ -212,9 +221,9 @@ def hollowed(solid, section, views, scale, length, turned):
     return solid, {"hollows": report, "removedMm3": float(before - booleans.volume(solid))}
 
 
-def _moved(shape, along):
+def _moved(shape, along, up=0.):
     from OCP.BRepBuilderAPI import BRepBuilderAPI_Transform
     from OCP.gp import gp_Trsf, gp_Vec
     t = gp_Trsf()
-    t.SetTranslation(gp_Vec(0, 0, float(along)))
+    t.SetTranslation(gp_Vec(0, float(up), float(along)))
     return BRepBuilderAPI_Transform(shape, t, True).Shape()

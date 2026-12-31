@@ -72,3 +72,23 @@ def test_section_that_does_not_say_what_is_solid_is_refused():
         drawnhollow.cavities(read(views.sketch(wall, [hole]), "top", detail=0), side, 0.05)
     with pytest.raises(ValueError, match="broken short"):
         drawnhollow.cavities(read(views.sketch(wall * [0.6, 1], [hole * [0.6, 1]]), "top", detail=0), side, 0.05)
+
+
+def test_handle_and_spout(tmp_path):
+    drawn = views.drawing("mug")
+    out = tmp_path / "m.step"
+    rep = viewfit.body_from_views(drawn["side"], None, out, length=120, front=drawn["front"])
+    assert rep["ok"] and rep["quality"]["class"].startswith("A")
+    handle, spout = (next(a for a in rep["arms"] if a["hole"] is h) for h in (True, False))
+    assert [handle["reachMm"], spout["reachMm"], handle["wideMm"], spout["wideMm"]] == pytest.approx([40, 30, 12, 12], abs=2 * rep["limitMm"])
+    under = 400 * np.arcsin(0.3) - 6 * np.sqrt(364)                     # between the straps' feet and the round body
+    truth = np.pi * 400 * 120 + 12 * (1200 - 750) + 12 * 100 + under * (10 + 20)
+    assert booleans.volume(read_step(str(out))) == pytest.approx(truth, rel=0.03)
+
+
+def test_arms_the_side_view_cannot_show_are_refused(tmp_path):
+    from shapely import box, union_all
+    from shapely.geometry import Point
+    round_the_corner = np.asarray(union_all([Point(0, 0).buffer(20), box(-6, 0, 6, 40), box(0, -6, 40, 6)]).exterior.coords)[:-1]
+    with pytest.raises(ValueError, match="degrees apart"):
+        viewfit.body_from_views(views.drawing("mug")["side"], None, tmp_path / "n.step", length=120, front=views.sketch(round_the_corner - 10))
