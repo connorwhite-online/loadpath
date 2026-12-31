@@ -69,9 +69,9 @@ Each picture is a result from this repo; detail is in [CAPABILITIES.md](docs/CAP
 
 **Casting, poured before it is made** *(simulated)*. Shrinkage and risers solved in the mold. Milling reach and cost are estimated the same way.
 
-<p align="center"><img src="docs/images/joints/library-joints.png" width="520"></p>
+<p align="center"><img src="docs/images/readme/duct.png" width="560"></p>
 
-**Printed joints and snaps** *(simulated)*. Print-in-place hinges, threads and snaps.
+**Ducts from their two ports** *(new, simulated)*. A round-to-rectangular air duct, 600 L/min, with its pressure loss (5.5 Pa) and print check. Bend losses are within 10% of published charts; no turbulent duct has been measured.
 
 <p align="center"><img src="docs/images/readme/drawing-so101.png" width="640"></p>
 
@@ -93,7 +93,7 @@ Each picture is a result from this repo; detail is in [CAPABILITIES.md](docs/CAP
 
 **Surfacing, with grades** *(early work)*. Zebra checks on Porsche 911 panels (model by Karol Miklas via PlayCanvas, CC BY-SA 4.0; no affiliation). The left column fails its grade.
 
-Also: [drawings and assembly guides](docs/SHIP-DOCS.md), [tolerances](docs/TOLERANCES.md), [propellers](docs/PROPELLERS.md), [physics](docs/PHYSICS.md), [multi-material](docs/MULTIMATERIAL.md).
+Also: printed hinges and snaps, [drawings and assembly guides](docs/SHIP-DOCS.md), [tolerances](docs/TOLERANCES.md), [propellers](docs/PROPELLERS.md), [physics](docs/PHYSICS.md), [multi-material](docs/MULTIMATERIAL.md).
 
 <!-- new capability tiles go here: one picture, one plain line, a status word -->
 
