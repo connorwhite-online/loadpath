@@ -1476,19 +1476,16 @@ def _skirt(grid, envelope, axis, step, shell, voids):
     everywhere = np.ones(solid.shape[:2], bool)
     far = float(max(solid.shape[:2])) * step
     k = np.full(solid.shape[:2], far, np.float32)
-    # (carried on past the bed and cut there after the smoothing, so the foot keeps its edge)
     under = np.full(env.shape[-1], -np.float32(far), np.float32)
-    for i in range(top, max(bed - 7, 0) - 1, -1):
+    for i in range(top, max(bed - 1, 0) - 1, -1):
         k = k + np.float32(step)
         if solid[..., i].any():
             k = np.minimum(k, _reach_of(env[..., i], step, far, everywhere).reshape(k.shape))
         under[i] = max((bed - i) - min(foot, 1.0), i - top - 1.0) * step       # > 0 below the bed
-        low[..., i] = np.minimum(low[..., i], np.maximum(k / _SQRT2_F, -env[..., i] - np.float32(0.5 * shell)))
-    # its creases rounded over a step or so, to a step into the envelope's wall and no
-    # further (the lap stays shut), and nowhere into the part
-    added = ndimage.gaussian_filter(((out < 0) & (envelope > 0) & (grid > 0)).astype(np.float32), 2.0)
-    w = np.clip(4.0 * added, 0.0, 1.0) * np.clip(1.0 + envelope / step, 0.0, 1.0)
-    out += w * (ndimage.gaussian_filter(out, 1.5) - out)
+        # its inside corners filled over a step or so, layer by layer: rounded in space, or its outside
+        # corners too, the chamfer would lean past its 45 degrees
+        fill = np.minimum(k, ndimage.gaussian_filter(k, 1.5))
+        low[..., i] = np.minimum(low[..., i], np.maximum(fill / _SQRT2_F, -env[..., i] - np.float32(0.5 * shell)))
     shape = [1, 1, 1]
     shape[axis] = -1
     return np.minimum(grid, np.maximum(np.maximum(out, under.reshape(shape)), -voids))
