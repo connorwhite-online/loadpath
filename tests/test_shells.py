@@ -384,6 +384,9 @@ def test_a_bars_post_is_sized_across_the_layers():
     flat, side = (shells._bar(S, 4, 20.0, 1.5, {**st, "post": q}, 0.0306, 1.0, 1.0, 1) for q in (23.0, 47.0))
     assert min(flat["strength"], side["strength"]) >= 0.999 * 7.5 and flat["post"] > 1.3 * side["post"]
     assert shells._bar_carries({**flat, "post": flat["height"]}, {**st, "post": 23.0}, 2.0)[1] < 3.0
+    # and the bar itself slides layer over layer where the pull twists it
+    slid = shells._bar_carries({**flat, "height": 3.3, "foot": 1.95, "post": 4.9, "a": 7.5}, {**st, "post": 23.0, "bond": 18.0, "length": 0.86}, 1.96)[0]
+    assert abs(slid - 18.0 / 1.15 * 5.0 / 14.2) < 0.6
     # a stouter one asks for less of the seam (the room sensor's found no place at all), and is drawn as thick as it is read
     stout = shells._bar(S, 4, 20.0, 1.5, {**st, "post": 23.0}, 0.0306, 1.0, 1.0, 1, foot=1.95)
     assert stout["strength"] >= 0.999 * 7.5 and stout["post"] < 0.8 * flat["post"]

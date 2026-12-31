@@ -1578,7 +1578,14 @@ def _bar_carries(B: dict, st: dict, beside) -> tuple:
     width, or what a bend in the wall makes it. st["post"]: what the material
     takes across the slit the post stands over, less than in its plane where
     the half prints flat, for it stands across the layers. (A room sensor's
-    2.9 mm post, 2 mm beside the pull: 1.7 N here, 2.4 on tetrahedra.)"""
+    2.9 mm post, 2 mm beside the pull: 1.7 N here, 2.4 on tetrahedra.)
+    st["bond"], where the layers lie flat under the bar: the twist and the
+    pull slide them over each other, and a third of the bending turns to
+    lift them where the slit's end is round. The twist's shear runs from one
+    face to the other, so it is read as the checks do, over st["length"] (a
+    half ball that deep has its middle 3/8 of it down). At 5 N the room
+    sensor's rounded bar: 13.7 MPa here, 14.7 on 0.2 mm cells, 14.2 on
+    tetrahedra, against a bond of 18."""
     from .verify import STRESS_ALLOWANCE
     allow, w, ends, h = st["inPlane"] / STRESS_ALLOWANCE, B["width"], B["ends"], B["height"]
     arm = B["a"] + 0.5 * B["tooth"] if ends == 1 else 0.25 * B["a"]
@@ -1592,7 +1599,11 @@ def _bar_carries(B: dict, st: dict, beside) -> tuple:
     # the post: bent in the wall's plane and across it, and pulled
     q = B.get("foot") or w
     post = 6.0 * (arm + 0.5 * p / ends) / (q * p ** 2) + 6.0 * (beside + 0.5 * (q - w)) / ends / (p * q ** 2) + 1.0 / (ends * q * p)
-    return allow / np.sqrt(bend ** 2 + 3.0 * twist ** 2), st.get("post", st["inPlane"]) / STRESS_ALLOWANCE / post
+    bar = allow / np.sqrt(bend ** 2 + 3.0 * twist ** 2)
+    if st.get("bond"):
+        slide = twist * max(1.0 - 0.75 * st.get("length", 0.0) / w, 0.25) + 1.5 / ends / (w * h)
+        bar = np.minimum(bar, st["bond"] / STRESS_ALLOWANCE / np.sqrt((bend / 3.0) ** 2 + 3.0 * slide ** 2))
+    return bar, st.get("post", st["inPlane"]) / STRESS_ALLOWANCE / post
 
 
 def _lip_snaps(ext, C, t, frames, s, total, comps, S, defl, allow, seam, o, study, pkind, build, min_member, margin,
@@ -1601,7 +1612,8 @@ def _lip_snaps(ext, C, t, frames, s, total, comps, S, defl, allow, seam, o, stud
     {"bar", "side", "sites", "row"}, or None where none fits. Where a post as
     thin as its bar takes more of the seam than a crowded product has free, a
     stouter one: it does not bend out of the tooth's way as the bar does, so
-    it may be as thick as the room the bar needs for that. gives: the bars
+    it may be as thick as the room the bar needs for that. (A thicker bar did not help the room sensor: it is longer
+    too, 1.17 at 1.25 mm against 1.28.) gives: the bars
     stay stiff and the other half's wall rides over them (`_wall_snaps`)."""
     lip = split.get("lip") if isinstance(split.get("lip"), dict) else {}
     w, best = max(min_member, float(lip.get("width") or 0.0)), None
@@ -1623,6 +1635,7 @@ def _lip_snaps_of(w, foot, ext, C, t, frames, s, total, comps, S, defl, allow, s
     """`_lip_snaps` with bars `w` thick on posts `foot` thick. Where no bar
     that holds finds its sites, the strongest that does is given with what
     it holds."""
+    from .failure import material_length
     from .joints import FRICTION, _material, _strengths
     from .printcheck import BRIDGE_SPAN
     from .shapes import shape_from_spec
@@ -1639,6 +1652,8 @@ def _lip_snaps_of(w, foot, ext, C, t, frames, s, total, comps, S, defl, allow, s
     # printed flat in filament, a bar held at both ends is a bridge; a long one, or one with a free end, needs a prop
     layered = build is None or abs(float(np.asarray(build) @ np.asarray(C.n, float))) > 0.7
     flat, st = pkind == "fdm" and layered, {**st, "post": min(st["inPlane"], st["across"] if layered else math.inf)}
+    if layered and st["across"] < st["inPlane"]:
+        st.update(bond=st["across"], length=material_length(_material(mat[0] if isinstance(mat, list) else mat))[0])
     levels = np.arange(0.0, 8.01, 0.25)
     normals, O = np.array([f.u for f in frames]), np.array([f.o for f in frames])
     # the bar may stand on either half; for the cover's the cut is looked at from the other side
