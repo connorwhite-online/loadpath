@@ -3714,14 +3714,15 @@ ENCLOSURE_SCHEMA = {
                                "the skin (a switch under a press point)"},
             "near": {"type": "array", "items": {"type": "string"}, "description": "components to keep it close to"},
             "margin": {"type": "number", "minimum": 0, "description": "mm of room kept round it (default "
-                                                                      "placement.margin)"},
+                                                                      "placement.margin, else from tolerances)"},
             "installedOn": {"type": "string", "description": "fitted to another component first and placed and "
                                                              "assembled with it; its CAD in that one's frame"},
             "kind": {"type": "string", "description": "what it is, for the interior report (docs/INTERIOR.md): "
                                                       "'pouch-cell' needs room to swell and never holds another part"},
             "tolerance": {**_POS, "description": "mm, +- its own outline (default 0.2, a routed board's), for the "
                                                  "interior report's fits"},
-            "growth": {**_POS, "description": "mm a cell may swell through its thickness over its life, from its maker"},
+            "growth": {**_POS, "description": "mm a cell may swell through its thickness over its life, from its maker (default for a "
+                                               "pouch-cell 10% of its thickness, reserved by placement)"},
             "held": {"anyOf": [{"enum": ["screw", "bolt", "rivet", "pin", "glue", "tape", "snap", "press-fit", "weld",
                                          "solder", "clamp", "magnet", "cable-tie", "installed-on", "cable"]},
                                {"type": "object", "properties": {"by": {"type": "string"}, "note": {"type": "string"}},
@@ -3763,11 +3764,14 @@ ENCLOSURE_SCHEMA = {
                                 "assembly.steps says it in numbered steps. false or 0: straight slides only"},
         "placement": {"type": "object", "properties": {
             "pitch": _POS, "beam": {"type": "integer", "minimum": 1, "maximum": 8},
-            "margin": {"type": "number", "minimum": 0, "description": "mm round every part (default 0.5)"},
+            "margin": {"type": "number", "minimum": 0, "description": "mm round every part (default: the root sum "
+                                                                      "square of the process's accuracy and the "
+                                                                      "part's `tolerance`)"},
             "centerOfMass": {"type": "object", "properties": {
                 "target": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3},
                 "low": _AXIS, "weight": _POS}, "additionalProperties": False},
-            "centerWeight": {"type": "number", "minimum": 0},
+            "centerWeight": {"type": "number", "minimum": 0, "description": "mm of cost per mm from the cavity's middle "
+                                                                            "(default 0: balance and even gaps place it)"},
             "assemblyAware": {"type": "boolean", "description": "keep only positions each part can still be "
                                                                 "assembled into (default true)"}},
             "additionalProperties": False},

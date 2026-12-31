@@ -65,6 +65,25 @@ zero is a fit. Among the fits the rules choose:
 | `antenna`, `rf` | a board's antenna (its copper and feed): every candidate layout is priced by what the wall and the other parts do to its port, from the bare board's solved fields, and the chosen layout is solved in full; `rf` says what each other part is to a radio wave (metal by default) ([ANTENNA.md](ANTENNA.md)) |
 | `watts`, `maxTemp` | a hot part kept off a part with a temperature limit, and hot parts apart (`placement.heat`) |
 | `placement.centerOfMass` | the layout's centre of mass toward a point, or low along an axis |
+| `kind: "pouch-cell"`, `growth` | room for the cell to swell, on the side away from where it is held, kept clear of other parts and of plastic: its maker's figure, or 10% of its thickness ("they can grow up to 10% thicker", [Jauch, Guide to the Design of Lithium Polymer Batteries](https://www.jauch.com/downloadfile/5c8fa8421814625c73ecb3a6beacac920/white_paper_guide_to_the_design_of_lipo_batteries_02-2019_en.pdf), checked 2026-12-31) |
+| `margin`, `tolerance` | the room kept round a part: `margin` if given, else the root sum square of the process's accuracy and the part's own (0.36 mm for a routed board in PA12 by SLS), the floor [INTERIOR.md](INTERIOR.md) grades by |
+
+An opening or a press point outranks the rest: a part lined up with one
+stays on its line, and `against` no longer slides it off.
+
+**Where no rule says**, a part goes where the interior has least to carry.
+Three lengths in mm, each a lever arm in a landing, are added up
+(`interiorlayout.py` has the derivations):
+
+- *carry*: the gap to the nearest wall that can hold it, by its share of the mass;
+- *even*: how far it is off the middle of its room, squared, over half that
+  room: one long rib and one short one weigh more than two equal ones;
+- *spin*: the product's centre of mass off the exterior's centre, squared,
+  over the exterior's radius of gyration: what of a landing goes into spin.
+
+Parts go in one at a time, so the best layouts are settled at the end: each
+part slides to where those are least with all the others in, and the result
+is kept only if everything can still be assembled.
 
 The parts go in one at a time, the most constrained first, as a beam
 search that keeps the best few layouts, so an early choice that boxes a
@@ -72,6 +91,24 @@ later part in can be undone. Each position the grid finds is pushed the
 rest of the way along its rule and checked on exact distances at dense
 samples of the part's surface: the room reported per part
 (`roomToSkin`, `roomToParts`) is measured, not the grid's.
+
+`enclosure.json` says why each part is where it is, axis by axis, and what
+the exterior has to spare. On the sensor puck:
+
+```json
+"battery": {"clearance": {"need": 0.361, "source": "rss of the wall's +-0.3 mm (pa12 by sls) and the part's +-0.2 mm"},
+            "growth": 0.6,
+            "why": {"x": {"-": {"gap": 3.5, "to": "skin"}, "+": {"gap": 3.5, "to": "skin"},
+                          "set": "evenly between what is each side"}, "...": {}}},
+"usbc": {"port": {"opening": "usb-port", "offset": {"x": 0.0, "z": 0.0}, "gapEachSide": {"x": 1.5, "z": 0.9}}}
+```
+
+`spare` is how full the cavity is, how far each side of the exterior could
+come in before its wall met a part's clearance, which opening it would cut
+into first, and the largest ball of empty space. The puck's parts fill 16%
+of it. Each end could come in 14.6 mm, but reaches the battery door after
+8.6, so with that door the puck could be about 17 mm shorter. That is for
+the designer to act on or not: nothing here changes the exterior.
 
 **2. It keeps only what can be assembled.** A layout nobody can put
 together is no layout. In the `assembly` order, a position is kept only

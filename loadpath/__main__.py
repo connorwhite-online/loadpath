@@ -3152,8 +3152,11 @@ def _enclosure(args):
         return 2
     rep = r["report"]
     out = {"ok": not rep["lint"], "study": r["studyPath"], "report": os.path.join(args.out, "enclosure.json"),
-           "placement": {k: {"centre": v["centre"], "roomToSkin": v["roomToSkin"], "auto": v["auto"]}
+           "placement": {k: {"centre": v["centre"], "roomToSkin": v["roomToSkin"], "auto": v["auto"],
+                             **({"why": {a: w["set"] for a, w in v["why"].items()}}
+                                if isinstance((v.get("why") or {}).get("x"), dict) else {})}
                          for k, v in rep["placement"]["components"].items()},
+           "spare": rep["placement"].get("spare"),
            "assembly": {k: v.get("insertFrom") for k, v in rep["assembly"]["components"].items()},
            "steps": [f"{s['n']}. {s['text']}" for s in rep["assembly"].get("steps") or []],
            "loadCases": rep["loadCases"], "warnings": rep["warnings"],

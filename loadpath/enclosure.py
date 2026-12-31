@@ -66,6 +66,9 @@ _FACES = ["-z", "+z", "-x", "+x", "-y", "+y"]
 SURROUND_MM = 10.0
 # mm an aligned part may sit off its asked recess before the report says so
 RECESS_TOL = 0.5
+# mm an aligned part's face may sit off its opening's middle before the
+# report says so (half the +-0.2 mm of a routed board)
+OPENING_OFF = 0.1
 # mm: a landing patch narrower than twice this across an axis is left the
 # face's whole width there (a part landing on an edge)
 LANDING_MIN_HALF = 2.0
@@ -505,17 +508,9 @@ def enclosure(brief: dict, base_dir: str | None, out_dir: str, on_progress=None)
         fixed geometry and the parts that go in before it?"""
         if byid[gid].get("external") or (byid[gid].get("fixed") and byid[gid].get("insertFrom")):
             return True
-        earlier = [v[0] for k, v in placed.items() if rank.get(k, 1e9) < rank.get(gid, 1e9)]
-        cuts = [sdf] + [v[0] for v in placed.values()]
-
-        def obstacles(p):
-            c = np.min([fn(p) for fn in cuts], axis=0)
-            o = np.full(len(p), np.inf)
-            for _, sh in [("skin", skin_grid)] + fixed_grids:
-                o = np.minimum(o, np.maximum(sh.sdf(p), -c))
-            for fn in earlier:
-                o = np.minimum(o, fn(p))
-            return o
+        earlier = [v for k, v in placed.items() if rank.get(k, 1e9) < rank.get(gid, 1e9)]
+        obstacles = _Obstacles([skin_grid.sdf] + [sh.sdf for _, sh in fixed_grids],
+                               [(sdf, bounds), *placed.values()], earlier)
         hint = byid[gid].get("insertFrom") if isinstance(byid[gid].get("insertFrom"), str) else None
         return _way_in(sdf, bounds, None, obstacles, (lo, hi), float(byid[gid].get("pathTolerance", tol)),
                        hint, tilt_of(gid, quick=True) if turning else None)["insertFrom"] is not None
@@ -549,7 +544,8 @@ def enclosure(brief: dict, base_dir: str | None, out_dir: str, on_progress=None)
         return place(exterior, comps, skin=t_skin, openings=op_place, fixed=fixed + parts_out, rules=pl_opts,
                      judge=judge,
                      pitch=pl_opts.get("pitch"), beam=int(pl_opts.get("beam", 3)),
-                     margin=float(pl_opts.get("margin", 0.5)), on_progress=on_progress,
+                     margin=pl_opts.get("margin"), on_progress=on_progress,
+                     material=b.get("material", "pa12"), process=b.get("process"),
                      access=(lambda *a: access(*a, turning=turning)) if aware else None)
 
     # straight ways in first: a layout every part slides into is the one
@@ -622,6 +618,12 @@ def enclosure(brief: dict, base_dir: str | None, out_dir: str, on_progress=None)
     for k, v in pr["blocked"].items():
         warnings.append(f"{k}: no place found inside the exterior ({v['reason']})")
 
+    # what the layout reserved for a cell to grow is the brief's from here
+    # on: kept clear of plastic, and what the interior report grades by
+    grows = {k: v["growth"] for k, v in lay["components"].items() if v.get("growth")}
+    b = {**b, "components": [{**c, "growth": grows[c["id"]]} if c.get("id") in grows else c
+                             for c in b.get("components") or []]}
+
     # write the placed components
     comp_specs = {}
     for cid, m in lay["meshes"].items():
@@ -639,6 +641,14 @@ def enclosure(brief: dict, base_dir: str | None, out_dir: str, on_progress=None)
         if ins is not None and not c.get("external"):
             k["insertFrom"] = ins
         keep.append(k)
+    for cid in grows:
+        # the room a pouch cell swells into: no designed material there
+        for j, sh_ in enumerate(lay["components"][cid]["growthShifts"]):
+            m = lay["meshes"][cid].copy()
+            m.apply_translation(sh_)
+            p = _write_mesh(m, os.path.join(cad, f"{cid}-grown-{j}.stl"))
+            keep.append({"id": f"{cid}-growth" + (f"-{j}" if j else ""), "bore": False,
+                         "shape": {"type": "mesh", "path": os.path.abspath(p)}})
     keep += [{k_: v_ for k_, v_ in k.items() if k_ != "partsOut"} if isinstance(k, dict) else k
              for k in _abs_paths(list(b.get("keepOut") or []), base_dir)]
     for k, v in mounts.items():
@@ -958,8 +968,19 @@ def enclosure(brief: dict, base_dir: str | None, out_dir: str, on_progress=None)
             warnings.append(f"{k}: sits {v['recess']:.2f} mm behind its opening, {v['recessAsked']:g} asked: it "
                             "could not get further in (the opening narrower than the part, or something in the "
                             "way). Check the part's shape against the opening's")
+        port = v.get("port") or {}
+        for a_, d_ in (port.get("offset") or {}).items():
+            if abs(d_) > OPENING_OFF:
+                warnings.append(f"{k}: sits {abs(d_):.2f} mm off the middle of opening {port['opening']} in {a_}: "
+                                "something in the way holds it off")
+        tight = {a_: g_ for a_, g_ in (port.get("gapEachSide") or {}).items() if g_ < 0}
+        if tight:
+            warnings.append(f"{k}: wider than its opening {port['opening']} by "
+                            + ", ".join(f"{-2 * g_:.1f} mm in {a_}" for a_, g_ in tight.items())
+                            + ", so it can only look out through it, not reach into it")
     report = {"placement": {"components": placement, "order": pr["order"], "given": pr["given"],
                             "centerOfMass": lay["centerOfMass"], "mass": lay["mass"], "pitch": pr["pitch"],
+                            **{k_: lay[k_] for k_ in ("balance", "spare") if lay.get(k_)},
                             "layoutsTried": tried, "blocked": pr["blocked"], "seconds": pr["seconds"]},
               "assembly": {"order": order, "components": {k: {kk: vv for kk, vv in v.items() if kk != "legs"}
                                                           for k, v in paths.items()},
@@ -1051,6 +1072,47 @@ def _group_sdf(ids, shapes):
     return f
 
 
+class _Obstacles:
+    """What a part on its way in may not enter, as one distance: the fixed
+    bodies less every part's own place, and the parts already in. fixed:
+    distance functions; cuts, placed: [(distance function, bounds)].
+
+    `solid` is the same wherever it is inside something and only somewhere
+    positive elsewhere: each part is read in its own box, and the cuts only
+    where something fixed is. The path search asks nothing else of its
+    millions of cells."""
+
+    def __init__(self, fixed, cuts, placed):
+        self.fixed, self.cuts, self.placed = fixed, cuts, placed
+
+    def __call__(self, p):
+        c = np.min([fn(p) for fn, _ in self.cuts], axis=0)
+        o = np.full(len(p), np.inf)
+        for fn in self.fixed:
+            o = np.minimum(o, np.maximum(fn(p), -c))
+        for fn, _ in self.placed:
+            o = np.minimum(o, fn(p))
+        return o
+
+    @staticmethod
+    def _within(parts, p):
+        out = np.full(len(p), np.inf)
+        for fn, (lo, hi) in parts:
+            i = np.nonzero(np.all((p >= np.asarray(lo)) & (p <= np.asarray(hi)), axis=1))[0]
+            if len(i):
+                out[i] = np.minimum(out[i], fn(p[i]))
+        return out
+
+    def solid(self, p):
+        o = np.full(len(p), np.inf)
+        for fn in self.fixed:
+            o = np.minimum(o, fn(p))
+        i = np.nonzero(o < 0)[0]
+        if len(i):
+            o[i] = np.maximum(o[i], -self._within(self.cuts, p[i]))
+        return np.minimum(o, self._within(self.placed, p))
+
+
 def _paths(order, byid, root, comp_shapes, lay, fixed, placed0, exit_bounds, tol, on_progress=None,
            tilt_of=None) -> dict:
     """Each component's way in, in assembly order (placement.insertion_path
@@ -1063,7 +1125,11 @@ def _paths(order, byid, root, comp_shapes, lay, fixed, placed0, exit_bounds, tol
     for cid in byid:
         if cid in comp_shapes:
             groups.setdefault(root(cid), []).append(cid)
-    cut = _group_sdf(list(comp_shapes), comp_shapes)
+
+    def box(ids):
+        b = [lay["components"][i]["bounds"] for i in ids]
+        return np.min([x[0] for x in b], axis=0), np.max([x[1] for x in b], axis=0)
+    cuts = [(comp_shapes[i].sdf, box([i])) for i in comp_shapes]
     out, placed = {}, list(placed0)
     for cid in order:
         if byid[cid].get("installedOn") or cid not in groups:
@@ -1071,17 +1137,8 @@ def _paths(order, byid, root, comp_shapes, lay, fixed, placed0, exit_bounds, tol
         grp = groups[cid]
         if on_progress:
             on_progress({"stage": "assembly", "message": f"a way in for {cid}"}, None)
-        fixed_fn = [s.sdf for _, s in fixed]
-        placed_fn = [_group_sdf(groups[g], comp_shapes) for g in placed]
-
-        def obstacles(p, fixed_fn=fixed_fn, placed_fn=placed_fn):
-            c = cut(p)
-            o = np.full(len(p), np.inf)
-            for fn in fixed_fn:
-                o = np.minimum(o, np.maximum(fn(p), -c))
-            for fn in placed_fn:
-                o = np.minimum(o, fn(p))
-            return o
+        obstacles = _Obstacles([s.sdf for _, s in fixed], cuts,
+                               [(_group_sdf(groups[g], comp_shapes), box(groups[g])) for g in placed])
         b = [lay["components"][g]["bounds"] for g in grp]
         blo, bhi = np.min([x[0] for x in b], axis=0), np.max([x[1] for x in b], axis=0)
         c = byid[cid]
@@ -1105,7 +1162,7 @@ class _Pen:
     names = ["the skin, fixed geometry or a part already in"]
 
     def __init__(self, fn):
-        self.fn = fn
+        self.fn = getattr(fn, "solid", fn)          # only depths are asked for
 
     def penetration(self, p):
         return -self.fn(p), np.zeros(len(p), int)
@@ -1121,14 +1178,28 @@ def _way_in(part_sdf, bounds, pts, obstacles, exit_bounds, tol, hint=None, tilt=
     from .handoff import _path_check
     from .placement import insertion_path
 
+    fine = pts
     if pts is None:
         lo_, hi_ = bounds
-        ax = [np.linspace(lo_[i], hi_[i], 12) for i in range(3)]
-        g = np.stack(np.meshgrid(*ax, indexing="ij"), -1).reshape(-1, 3)
-        d = part_sdf(g)
-        pts = g[(d <= 0) & (d > -1.5)]
-        if len(pts) == 0:
-            pts = g[d <= 0]
+
+        def inner(n):
+            """Points just under the part's surface, n[i] across its box."""
+            g = np.stack(np.meshgrid(*[np.linspace(lo_[i], hi_[i], n[i]) for i in range(3)], indexing="ij"),
+                         -1).reshape(-1, 3)
+            d = part_sdf(g)
+            q = g[(d <= 0) & (d > -1.5)]
+            return q if len(q) else g[d <= 0]
+        pts = inner((12, 12, 12))
+        # no more than 0.8 mm apart: a thin wall is not stepped between
+        fine = inner([int(np.clip(np.ceil((hi_[i] - lo_[i]) / 0.8) + 1, 3, 80)) for i in range(3)])
+    # straight out in one leg needs no search: the same directions in the
+    # same order as the grid would try them, checked exactly
+    from .placement import _DIRS
+    hv = _axis_vec(hint) if isinstance(hint, str) else np.zeros(3)
+    for d in sorted(_DIRS, key=lambda v: -float(v @ hv)):
+        ok, pen, _, _, _ = _path_check(fine, _Pen(obstacles), [(d, None)], *exit_bounds, tol)
+        if ok:
+            return {"insertFrom": _axis_name(d), "legs": 1, "worstPenetration": round(float(pen), 3)}
     pitch = 0.4
     last = None
     for k, gtol in enumerate((tol, tol - 0.3 * pitch, tol - 0.6 * pitch, tol - 0.9 * pitch)):

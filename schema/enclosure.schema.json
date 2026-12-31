@@ -566,7 +566,7 @@
           "margin": {
             "type": "number",
             "minimum": 0,
-            "description": "mm of room kept round it (default placement.margin)"
+            "description": "mm of room kept round it (default placement.margin, else from tolerances)"
           },
           "installedOn": {
             "type": "string",
@@ -584,7 +584,7 @@
           "growth": {
             "type": "number",
             "exclusiveMinimum": 0,
-            "description": "mm a cell may swell through its thickness over its life, from its maker"
+            "description": "mm a cell may swell through its thickness over its life, from its maker (default for a pouch-cell 10% of its thickness, reserved by placement)"
           },
           "held": {
             "anyOf": [
@@ -1534,7 +1534,7 @@
         "margin": {
           "type": "number",
           "minimum": 0,
-          "description": "mm round every part (default 0.5)"
+          "description": "mm round every part (default: the root sum square of the process's accuracy and the part's `tolerance`)"
         },
         "centerOfMass": {
           "type": "object",
@@ -1560,7 +1560,8 @@
         },
         "centerWeight": {
           "type": "number",
-          "minimum": 0
+          "minimum": 0,
+          "description": "mm of cost per mm from the cavity's middle (default 0: balance and even gaps place it)"
         },
         "assemblyAware": {
           "type": "boolean",

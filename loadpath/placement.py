@@ -23,6 +23,9 @@ zero is a fit. Among the fits the rules pick:
 - `under`: a face of it on a line, as close to the skin as `gap` allows (a
   switch under the spot a finger presses);
 - `near`: close to other components (short wires, a motor near the hand);
+- no rule: where the interior has least to carry (interiorlayout.py): on or
+  near the skin that holds it, in the middle of the room it has across
+  that, the product's centre of mass by its middle;
 - the whole layout's centre of mass toward a target, or low along an axis
   (`placement.centerOfMass`).
 
@@ -31,7 +34,16 @@ search (the best few layouts kept at each step), so an early greedy choice
 that boxes a later part in can be undone. Every position found on the grid
 is then pushed the rest of the way along its rule, and checked with exact
 distances on dense samples of the part: the clearance reported is measured,
-not the grid's.
+not the grid's. The best layouts are then settled between the solids: each
+part, with all the others in, slid along the axes no rule holds to where
+those costs are least (parts go in one at a time, so the first ones were
+placed before what they share the room with).
+
+A rule that lines a part up with an opening or a press point outranks the
+others: `against` used to push a board sideways off the window its LED looks
+out of (a remote's sat 1.1 mm off it). The clearance each part keeps comes
+from the process and the part (interiorlayout.clearance) unless the brief
+gives one, and a pouch cell's swelling is reserved.
 
 Nothing here changes the exterior. A part that fits nowhere is reported
 with the closest it came, which is the designer's (or the agent's) to
@@ -54,6 +66,8 @@ _AX = {"x": 0, "y": 1, "z": 2}
 # opening is drawn for it, so the margin parts keep off everything else
 # does not apply there
 _OPENING_FIT = 0.05
+# mm of layout cost per mm between parts that asked to be `near` each other
+_NEAR = 0.2
 
 
 def _axis_vec(side) -> np.ndarray:
@@ -184,6 +198,7 @@ class _Group:
         self.rules = rules                     # list of (member id, rule dict)
         self.rots = rot
         self.margin = margin
+        self.swell = None                      # (kit axis, mm, the way it is held) or None
         self.volume = float(sum(abs(meshes[m].volume) for m in members))
         self._shapes = None
 
@@ -209,13 +224,28 @@ class _Group:
             out = d if out is None else np.minimum(out, d)
         return out
 
+    def swollen(self, R):
+        """The shifts whose copies cover the group with its cell grown: away
+        from the side it is held on, or half each way."""
+        if self.swell is None:
+            return [np.zeros(3)]
+        k, s, held = self.swell
+        u = np.asarray(R)[:, k]
+        if held is not None and abs(u @ held) > 0.9:
+            return [np.zeros(3), -s * np.asarray(held)]
+        return [0.5 * s * u, -0.5 * s * u]
+
+    def room_sdf(self, R, t, p):
+        """sdf, with the room its cell swells into."""
+        return np.minimum.reduce([self.sdf(R, t + s, p) for s in self.swollen(R)])
+
     def member_verts(self, m):
         return np.asarray(self.meshes[m].vertices) - self.pivot
 
 
 def place(exterior, components: list, *, skin: float = 1.0, openings=None, fixed=None, rules: dict | None = None,
-          base_dir=None, pitch: float | None = None, beam: int = 3, margin: float = 0.5,
-          on_progress=None, access=None, judge=None) -> dict:
+          base_dir=None, pitch: float | None = None, beam: int = 3, margin: float | None = None,
+          on_progress=None, access=None, judge=None, material=None, process=None) -> dict:
     """Place components inside an exterior. See the module docstring.
 
     exterior: a Shape (closed). components: [{id, shape | size, mass?,
@@ -232,12 +262,15 @@ def place(exterior, components: list, *, skin: float = 1.0, openings=None, fixed
     -> extra cost, or None to refuse the position: what joins the parts
     (wires.placement_judge lays each cable between the parts placed so far,
     so a layout that cannot be wired is dropped, and a shorter, easier
-    harness is preferred). rules.heat: see `_heat_cost`.
+    harness is preferred). rules.heat: see `_heat_cost`. margin: mm every
+    part keeps, or None: from `material`, `process` and each part's size.
 
     Returns {placements: {id: {rotation, translation, matrix, ...}},
     groups, layout cost, clearance per component, blocked, seconds}. The
     matrix maps a component's own (kit) coordinates into the product's."""
     from scipy.signal import fftconvolve
+
+    from .interiorlayout import Costs, _runs, clearance, swelling
 
     t0 = time.time()
     rules = rules or {}
@@ -314,6 +347,7 @@ def place(exterior, components: list, *, skin: float = 1.0, openings=None, fixed
     # the groups: roots of installedOn chains
     groups = []
     given = []
+    needs = {}
     for cid, c in byid.items():
         if c.get("installedOn"):
             continue
@@ -323,8 +357,17 @@ def place(exterior, components: list, *, skin: float = 1.0, openings=None, fixed
             given.append(cid)
             continue
         rot = rotations(c.get("rotate", "any"))
-        mg = float(c.get("margin", margin))
-        g = _Group(cid, mem, meshes, masses, rl, rot, mg)
+        if c.get("margin") is not None:
+            needs[cid] = (float(c["margin"]), f"{cid}.margin in the brief")
+        elif margin is not None:
+            needs[cid] = (float(margin), "placement.margin in the brief")
+        else:
+            needs[cid] = clearance(max((byid[m]["tolerance"] for m in mem if byid[m].get("tolerance") is not None),
+                                       default=None), material, process)
+        g = _Group(cid, mem, meshes, masses, rl, rot, needs[cid][0])
+        sw = swelling(c, np.ptp(np.asarray(meshes[cid].bounds), axis=0))
+        if sw is not None:
+            g.swell = (*sw, _axis_vec(c["against"]) if c.get("against") is not None else None)
         groups.append(g)
     # given parts are obstacles as drawn
     occ0 = np.full(len(P), np.inf)
@@ -361,7 +404,14 @@ def place(exterior, components: list, *, skin: float = 1.0, openings=None, fixed
 
     com_rule = rules.get("centerOfMass") or {}
     w_com = float(com_rule.get("weight", 1.0)) if com_rule else 0.0
-    w_center = float(rules.get("centreWeight", rules.get("centerWeight", 0.02)))
+    # a pull to the middle of the cavity only when asked for: evenness and the
+    # centre of mass (Costs) place what no rule does
+    w_center = float(rules.get("centreWeight", rules.get("centerWeight", 0.0)))
+    gm = {m: masses[m] for r in given for m in members(r)}
+    gmass = sum(gm.values())
+    gcom = sum(gm[m] * np.asarray(meshes[m].bounds).mean(axis=0) for m in gm) / gmass if gmass > 0 else None
+    costs = Costs(exterior, skin, groups, gmass, gcom, cav_centre, spin=not com_rule)
+    wall_runs = _runs(room_base <= 0, G.h)
     heat = rules.get("heat")
     if heat is None or heat is True:
         heat = {} if any(c.get("watts") for c in byid.values()) else None
@@ -405,10 +455,23 @@ def place(exterior, components: list, *, skin: float = 1.0, openings=None, fixed
                         "gap": float(u.get("gap", g.margin))}, None
         return None, None
 
+    def held_axes(g):
+        """Axes a rule already sets, and whether the part's own seat is one."""
+        ax, seat = set(), False
+        for m, c in g.rules:
+            if c.get("alignTo") is not None or c.get("under") is not None:
+                return {0, 1, 2}, True
+            if c.get("against") is not None:
+                ax.add(int(np.argmax(np.abs(_axis_vec(c["against"])))))
+                seat = True
+        return ax, seat
+
     def candidates(g, orientations, occ_state, placed, K, per_rot=4):
         """Up to K (cost, R, t, info) for group g given the room left, at most
         per_rot of them in any one orientation."""
         out = []
+        held, seated = held_axes(g)
+        all_runs = _runs(np.minimum(room_base, occ_state) <= 0, G.h) if len(held) < 3 else None
         for ri, R, lr in orientations:
             mg = g.margin
             if lr is not None and lr["kind"] == "alignTo":
@@ -431,6 +494,7 @@ def place(exterior, components: list, *, skin: float = 1.0, openings=None, fixed
             blocked = room < mg
             # the part's own cells: a grid aligned with the cavity's
             V = g.verts @ R.T
+            V = np.vstack([V + s for s in g.swollen(R)])
             vlo, vhi = V.min(axis=0), V.max(axis=0)
             na = np.ceil((vhi - vlo) / G.h).astype(int) + 2
             if np.any(na > np.asarray(G.n)):
@@ -438,7 +502,7 @@ def place(exterior, components: list, *, skin: float = 1.0, openings=None, fixed
             o_c = vlo - G.h
             ax = [o_c[i] + (np.arange(na[i]) + 0.5) * G.h for i in range(3)]
             Q = np.stack(np.meshgrid(*ax, indexing="ij"), -1).reshape(-1, 3)
-            A = (g.sdf(R, np.zeros(3), Q) <= 0.15 * G.h).reshape(tuple(na))
+            A = (g.room_sdf(R, np.zeros(3), Q) <= 0.15 * G.h).reshape(tuple(na))
             if not A.any():
                 continue
             C = fftconvolve(blocked.astype(np.float64), A[::-1, ::-1, ::-1].astype(np.float64), mode="valid")
@@ -449,6 +513,10 @@ def place(exterior, components: list, *, skin: float = 1.0, openings=None, fixed
             T = (G.lo + 0.5 * G.h) + ks * G.h - (o_c + 0.5 * G.h)
             com = T + R @ g.com
             cost = w_center * np.linalg.norm(com - cav_centre, axis=1)
+            if all_runs is not None:
+                cost = cost + costs.grid(g, V, T, G.lo, G.h, wall_runs, all_runs, held, not seated)
+                before = placed["__moment__"]
+                cost = cost + costs.spin(before + costs.mass[g.id] * (com - costs.centre)) - costs.spin(before)
             for m, c in g.rules:
                 if c.get("against") is not None:
                     d = _axis_vec(c["against"])
@@ -458,7 +526,7 @@ def place(exterior, components: list, *, skin: float = 1.0, openings=None, fixed
                     for n in c["near"]:
                         pc = placed.get(n)
                         if pc is not None:
-                            cost = cost + 0.2 * np.linalg.norm(com - pc, axis=1)
+                            cost = cost + _NEAR * np.linalg.norm(com - pc, axis=1)
             if lr is not None:
                 fpw = T + lr["fp"]
                 rel = fpw - lr["p0"]
@@ -509,11 +577,12 @@ def place(exterior, components: list, *, skin: float = 1.0, openings=None, fixed
         return res
 
     def stamp(occ, g, R, t):
-        return np.minimum(occ, g.sdf(R, t, P).reshape(G.n))
+        return np.minimum(occ, g.room_sdf(R, t, P).reshape(G.n))
 
     gb_all = {x.id: x for x in groups}
     denied = []
-    states = [{"cost": 0.0, "occ": occ0, "poses": {}, "centres": {}, "halves": {}, "mass": 0.0, "com": np.zeros(3)}]
+    states = [{"cost": 0.0, "occ": occ0, "poses": {}, "centres": {}, "halves": {}, "mass": 0.0, "com": np.zeros(3),
+               "moment": costs.given}]
     blocked = {}
     for gi, g in enumerate(order):
         if on_progress:
@@ -538,6 +607,7 @@ def place(exterior, components: list, *, skin: float = 1.0, openings=None, fixed
                 placed = dict(s["centres"])
                 placed["__mass__"] = s["mass"]
                 placed["__com__"] = s["com"]
+                placed["__moment__"] = s["moment"]
                 placed["__half__"] = s["halves"]
                 if quick is not None:
                     placed["__tf__"] = _member_tf(s["poses"], gb_all, given_shapes)
@@ -573,9 +643,11 @@ def place(exterior, components: list, *, skin: float = 1.0, openings=None, fixed
                     centres[m] = t + R @ (np.asarray(meshes[m].bounds).mean(axis=0) - g.pivot)
                     halves[m] = np.abs(R) @ (0.5 * np.ptp(np.asarray(meshes[m].bounds), axis=0))
                 return {"cost": s["cost"] + cost, "occ": stamp(s["occ"], g, R, t) if occ is None else occ, "poses": poses,
-                        "centres": centres, "halves": halves, "mass": m_new, "com": com_tot}
+                        "centres": centres, "halves": halves, "mass": m_new, "com": com_tot,
+                        "moment": s["moment"] + costs.mass[g.id] * (com - costs.centre)}
 
             pend = []
+            tried_at = []
             for s, cost, R, t, lr in nxt:
                 if len(new_states) >= beam or len(pend) >= 2 * beam:
                     break
@@ -583,6 +655,11 @@ def place(exterior, components: list, *, skin: float = 1.0, openings=None, fixed
                                   s["poses"], groups_by_id=gbid, rules_g=g.rules)
                 if not fits:
                     continue        # the grid's fit does not hold on exact distances
+                # grid positions a cell apart are pushed to the same place: one
+                # layout, not three of a beam of three (and one path search)
+                if any(s is s2 and np.allclose(R, R2) and np.linalg.norm(t - t2) < 0.5 for s2, R2, t2 in tried_at):
+                    continue
+                tried_at.append((s, R, t))
                 if judge is None:
                     st = admit(s, cost, R, t)
                     if st is not None:
@@ -632,11 +709,199 @@ def place(exterior, components: list, *, skin: float = 1.0, openings=None, fixed
 
     gb = {g.id: g for g in groups}
     layouts = []
+    free = {}
+    for g in groups:
+        ax, _ = held_axes(g)
+        free[g.id] = [a for a in range(3) if a not in ax]
+    states = states[:max(2, beam - 1)]
+    for s in states:
+        before = {k: (R, t.copy()) for k, (R, t) in s["poses"].items()}
+        _settle(s, gb, free, costs, heat, byid, meshes, exterior, skin, op_shapes, fixed, given_shapes)
+        moved = [k for k, (R, t) in s["poses"].items() if np.linalg.norm(t - before[k][1]) > 0.02]
+        if moved and not _settled_holds(s["poses"], before, gb, access, judge, given_shapes, room_base, stamp, occ0, G):
+            s["poses"] = before
     for s in states:
         layouts.append(_layout(s, gb, byid, meshes, given, exterior, skin, op_shapes, fixed, given_shapes,
                                members))
+        _report(layouts[-1], gb, byid, op_shapes, exterior, skin, needs, costs, room_base, cav.reshape(G.n) < 0,
+                G, stamp, s["poses"], occ0, s["why"])
     return {"layouts": layouts, "best": layouts[0] if layouts else None, "blocked": blocked,
             "order": [g.id for g in order], "given": given, "pitch": G.h, "seconds": round(time.time() - t0, 1)}
+
+
+def _settle(s, gb, free, costs, heat, byid, meshes, exterior, skin, op_shapes, fixed, given_shapes, sweeps=3):
+    """Slide each part, with all the others in, along the axes no rule holds
+    to where its costs (interiorlayout.Costs, heat) are least. In place."""
+    from .interiorlayout import facing, travel
+    poses = s["poses"]
+    why = s["why"] = {k: {} for k in poses}
+    order = sorted((k for k in poses if free.get(k)), key=lambda k: -costs.mass[k])
+    pts = {k: facing([gb[k].meshes[m] for m in gb[k].members]) for k in order}
+    span = float(np.max(np.ptp(np.asarray(exterior.bounds()), axis=0)))
+    for _ in range(sweeps):
+        most = 0.0
+        for k in order:
+            g = gb[k]
+            R, t = poses[k]
+            others = [(lambda p, gg=gb[j], RR=RT[0], tt=RT[1]: gg.room_sdf(RR, tt, p)) for j, RT in poses.items()
+                      if j != k]
+
+            def room(p, others=others):
+                return _exact_room(p, exterior, skin, op_shapes, fixed, given_shapes, others)
+
+            def wall(p):
+                return _exact_room(p, exterior, skin, op_shapes, fixed, {}, [])
+            full = np.vstack([_dense(g.meshes[m], 0.6) - g.pivot for m in g.members]) @ R.T
+            full = np.vstack([full + sh for sh in g.swollen(R)])
+
+            def _clear(t, move, room=room, full=full, need=g.margin):
+                """As much of the move as keeps every point its clearance."""
+                need = min(need, float(room(full + t).min())) - 0.02
+                while np.linalg.norm(move) > 0.02 and float(room(full + t + move).min()) < need:
+                    move = 0.8 * move
+                return move
+            q0, n0 = (pts[k][0] - g.pivot) @ R.T, pts[k][1] @ R.T
+            centres, halves = {}, {}
+            for j, (Rj, tj) in poses.items():
+                if j != k:
+                    for m in gb[j].members:
+                        b = np.asarray(meshes[m].bounds)
+                        centres[m] = tj + Rj @ (b.mean(axis=0) - gb[j].pivot)
+                        halves[m] = np.abs(Rj) @ (0.5 * np.ptp(b, axis=0))
+            rest = costs.given + sum((costs.mass[j] * (tj + Rj @ gb[j].com - costs.centre)
+                                      for j, (Rj, tj) in poses.items() if j != k), np.zeros(3))
+            seat = None
+            near = [n_ for _, rc in g.rules for n_ in rc.get("near") or [] if n_ in centres]
+
+            def slide(d, sh=(0.0, 0.0, 0.0), room=room, q0=q0, n0=n0, need=g.margin):
+                """mm the part can move along d and keep its clearance: to
+                contact, less the clearance (what it already rests by, square
+                to d, is no stop)."""
+                q = q0[n0 @ d > 0.05] + poses[k][1]
+                return min(max(travel(q + s_, room, d, 0.02, span)[0] - need, 0.0) for s_ in sh)
+            still = [np.zeros(3)]
+            if len(free[k]) == 3:
+                # no seat asked for: the nearest wall is what holds it
+                walls = {(a, sg): slide(sg * np.eye(3)[a], still, wall) for a in range(3) for sg in (-1.0, 1.0)}
+                a, sg = min(walls, key=walls.get)
+                step = slide(sg * np.eye(3)[a], g.swollen(R))
+                if not near or step >= walls[a, sg] - 0.05:
+                    seat = a
+                    why[k] = {"xyz"[a]: f"toward the nearest wall ({_axis_name(sg * np.eye(3)[a])}), which holds it"}
+                    if step > 0.02:
+                        t = t + _clear(t, step * sg * np.eye(3)[a])
+                        poses[k] = (R, t)
+            for a in free[k]:
+                if a == seat:
+                    continue
+                e = np.eye(3)[a]
+                lo, hi = slide(-e, g.swollen(R)), slide(e, g.swollen(R))
+                if lo + hi < 0.05:
+                    continue
+                x = np.unique(np.concatenate([np.linspace(-lo, hi, 81), [0.0, 0.5 * (hi - lo)]]))
+                T = t + x[:, None] * e
+                pull = {"the product's centre of mass by its middle":
+                        costs.spin(rest + costs.mass[k] * (T + R @ g.com - costs.centre))}
+                if near:
+                    pull[f"close to {', '.join(near)}, as asked"] = sum(
+                        _NEAR * np.linalg.norm(T + R @ g.com - centres[n_], axis=1) for n_ in near)
+                if heat is not None:
+                    pull["clear of the heat of what is near it"] = _heat_cost(
+                        heat, g, R, T, byid, meshes, {**centres, "__half__": halves})
+                c = costs.share(g) * costs.even(lo + x, hi - x) + sum(pull.values())
+                i0 = int(np.argmin(np.abs(x)))
+                i = int(np.argmin(c))
+                # what holds it off the middle of its room: whichever of them would lose most by going there
+                mid = int(np.argmin(np.abs(x - 0.5 * (hi - lo))))
+                most_of = max(pull, key=lambda n_: pull[n_][mid] - pull[n_][i])
+                why[k]["xyz"[a]] = "evenly between what is each side" if abs(x[i] - x[mid]) < 0.25 or \
+                    pull[most_of][mid] <= pull[most_of][i] else most_of
+                if c[i0] - c[i] < 1e-4:
+                    continue
+                move = _clear(t, x[i] * e)
+                if np.linalg.norm(move) > 0.02:
+                    t = t + move
+                    poses[k] = (R, t)
+                    most = max(most, float(np.linalg.norm(move)))
+        if most < 0.05:
+            break
+
+
+def _settled_holds(poses, before, gb, access, judge, given_shapes, room_base, stamp, occ0, G) -> bool:
+    """Whether the settled layout still goes together and its cables and
+    antennas are no worse than before it was settled."""
+    if judge is not None:
+        price = []
+        for P in (before, poses):
+            occ = occ0
+            for k, (R, t) in P.items():
+                occ = stamp(occ, gb[k], R, t)
+            price.append(judge({"transforms": _member_tf(P, gb, given_shapes),
+                                "new": [m for k in P for m in gb[k].members],
+                                "room": np.minimum(room_base, occ), "origin": G.lo + 0.5 * G.h, "pitch": G.h}))
+        if price[1] is None or (price[0] is not None and float(price[1]) > float(price[0]) + 0.5):
+            return False
+    if access is not None:
+        at = {k: (lambda p, gg=gb[k], RR=RT[0], tt=RT[1]: gg.sdf(RR, tt, p), _pbounds(gb[k], *RT))
+              for k, RT in poses.items()}
+        return all(access(k, *at[k], {j: v for j, v in at.items() if j != k}) for k in poses)
+    return True
+
+
+def _report(lay, gb, byid, op_shapes, exterior, skin, needs, costs, room_base, cavity, G, stamp, poses,
+            occ0, why) -> None:
+    """Why each part sits where it does, and what of the exterior is spare."""
+    from .interiorlayout import explain, spare
+    from .shapes import MeshShape
+    settled, ports = {}, set()
+    lay_c = lay["components"]
+    for gid in poses:
+        by = dict(why.get(gid) or {})
+        for m, c in gb[gid].rules:
+            if c.get("alignTo") is not None:
+                o = c["alignTo"]["opening"]
+                k = int(np.argmax(np.abs(op_shapes[o]["axis"])))
+                ports.add(_axis_name(op_shapes[o]["axis"]))
+                by = {x: f"{m} centred on opening {o}" for x in _AX}
+                r = lay_c[m].get("recess")
+                asked = lay_c[m].get("recessAsked")
+                by["xyz"[k]] = f"{m} {r:.2f} mm behind the mouth of opening {o}" + (
+                    f" ({asked:g} asked; as far out as it fits)" if r - asked > 0.05 else ", as asked") \
+                    if r is not None else f"{m} out through opening {o}"
+                break
+            if c.get("under") is not None:
+                by = {x: f"{m} on the press line at {c['under']['at']}" for x in _AX}
+                break
+        else:
+            for m, c in gb[gid].rules:
+                if c.get("against") is not None:
+                    by["xyz"[int(np.argmax(np.abs(_axis_vec(c["against"]))))]] = f"pushed to {c['against']}, as asked"
+        settled[gid] = by
+    room_of = {m: MeshShape(v).sdf for m, v in lay["meshes"].items()}
+    ops = list(op_shapes.values())
+
+    def wall(p):
+        e = exterior.sdf(p)
+        r = -(e + skin)
+        for o in ops:
+            r = np.maximum(r, -o["region"].sdf(p))
+        return r
+    span = float(np.max(np.ptp(np.asarray(exterior.bounds()), axis=0)))
+    explain(lay, byid, {"skin": wall, **room_of}, needs, settled, span)
+    occ = occ0
+    for k, (R, t) in poses.items():
+        occ = stamp(occ, gb[k], R, t)
+        if gb[k].swell is not None:
+            lay["components"][k]["growth"] = round(gb[k].swell[1], 3)
+            lay["components"][k]["growthShifts"] = [np.round(v, 3).tolist() for v in gb[k].swollen(R) if np.any(v)]
+    grid = G.points()
+    lay["spare"] = spare(lay, cavity, np.minimum(room_base, occ), np.asarray(exterior.sdf(grid)).reshape(G.n) < 0,
+                         {o: (np.asarray(v["region"].sdf(grid)).reshape(G.n) < 0, int(np.argmax(np.abs(v["axis"]))))
+                          for o, v in op_shapes.items()}, skin, G.lo, G.h, needs, ports)
+    com = np.asarray(lay["centerOfMass"]) if lay["centerOfMass"] is not None else None
+    if com is not None:
+        lay["balance"] = {"offset": np.round(com - costs.centre, 2).tolist(),
+                          "intoSpin": round(float(costs.spin((com - costs.centre) * costs.parts) / costs.k), 4)}
 
 
 def _member_tf(poses, groups, given):
@@ -797,8 +1062,10 @@ def _refine(g, R, t, lr, G, exterior, skin, op_shapes, fixed, given_shapes, pose
     pts0 = None
     for m in g.members:
         v = _dense(g.meshes[m], 0.6) - g.pivot
+        if g.swell is not None:
+            v = np.vstack([v + s @ R for s in g.swollen(R)])
         pts0 = v if pts0 is None else np.vstack([pts0, v])
-    others = [(lambda p, gg=groups_by_id[k], RR=RT[0], tt=RT[1]: gg.sdf(RR, tt, p)) for k, RT in poses.items()]
+    others = [(lambda p, gg=groups_by_id[k], RR=RT[0], tt=RT[1]: gg.room_sdf(RR, tt, p)) for k, RT in poses.items()]
     opening = lr["opening"] if lr is not None and lr["kind"] == "alignTo" else None
     recess = lr["recess"] if lr is not None and lr["kind"] == "alignTo" else 0.3
     mg = g.margin
@@ -815,13 +1082,18 @@ def _refine(g, R, t, lr, G, exterior, skin, op_shapes, fixed, given_shapes, pose
         fpw = t + lr["fp"]
         rel = fpw - lr["p0"]
         lat = rel - (rel @ lr["axis"]) * lr["axis"]
-        if np.linalg.norm(lat) > 1e-9 and ok(t - lat):
-            t = t - lat
+        # on the line first, and back along it as far as that takes: a socket
+        # off its opening's middle is wrong at any depth
+        for back in G.h * np.array([0.0, 0.5, 1.0, 2.0, 4.0, 8.0, 16.0, 30.0]):
+            if ok(t - lat - back * lr["axis"]):
+                t = t - lat - back * lr["axis"]
+                break
     pushes = []
     if lr is not None:
         pushes.append(lr["axis"])
     for _, c in rules_g:
-        if c.get("against") is not None:
+        # a part lined up with an opening or a press point stays on its line
+        if c.get("against") is not None and lr is None:
             pushes.append(_axis_vec(c["against"]))
     if not ok(t):
         # the grid is half a cell out at most: look round it on exact distances
@@ -902,6 +1174,18 @@ def _layout(s, gb, byid, meshes, given, exterior, skin, op_shapes, fixed, given_
             # the exterior across the opening (the brief's `recess`)
             rec["recess"] = round(float(o["plane"] - (pts @ o["axis"]).max()), 3)
             rec["recessAsked"] = float(al.get("recess", 0.3))
+            # and how far its face is off the opening's middle, and the room
+            # each side of it there (less than nothing: wider than its opening)
+            olo, ohi = (np.asarray(v, float) for v in o["shape"].bounds())
+            f = _face_point(np.asarray(placed[m].vertices), o["axis"])
+            k = int(np.argmax(np.abs(o["axis"])))
+            v = np.asarray(placed[m].vertices)
+            fr = v[(v @ o["axis"]) >= (v @ o["axis"]).max() - 0.3]
+            half = 0.5 * np.ptp(fr, axis=0)
+            rec["port"] = {"opening": al["opening"],
+                           "offset": {"xyz"[a]: round(float(f[a] - 0.5 * (olo[a] + ohi[a])), 3) for a in range(3) if a != k},
+                           "gapEachSide": {"xyz"[a]: round(float(0.5 * (ohi[a] - olo[a]) - half[a]), 2)
+                                           for a in range(3) if a != k}}
     mass = sum(float(byid[m].get("mass") or 0.0) for m in out)
     com = None
     if mass > 0:
@@ -961,13 +1245,14 @@ def insertion_path(part_sdf, part_bounds, obstacles_sdf, exit_bounds, *, pitch: 
     # blocked cells: the obstacles only inside the exterior's box, a slab
     # at a time
     B = np.zeros(tuple(n), np.float32)
+    solid = getattr(obstacles_sdf, "solid", obstacles_sdf)
     ins = [np.nonzero((a >= elo[i] - 0.5) & (a <= ehi[i] + 0.5))[0] for i, a in enumerate(ax)]
     if all(len(v) for v in ins):
         yz = np.stack(np.meshgrid(ax[1][ins[1]], ax[2][ins[2]], indexing="ij"), -1).reshape(-1, 2)
         for i in ins[0]:
             P = np.column_stack([np.full(len(yz), ax[0][i]), yz])
             B[i, ins[1][0]:ins[1][-1] + 1, ins[2][0]:ins[2][-1] + 1] = \
-                (-obstacles_sdf(P) > tol).reshape(len(ins[1]), len(ins[2]))
+                (-solid(P) > tol).reshape(len(ins[1]), len(ins[2]))
     C = fftconvolve(B, A[::-1, ::-1, ::-1].astype(np.float32), mode="valid")
     del B
     free = C < 0.5
@@ -1158,6 +1443,7 @@ class _TiltSearch:
         n = m_lo + m_hi + 1
         ax = [g0[i] + (np.arange(n[i]) + 0.5) * h for i in range(3)]
         B = np.zeros(tuple(n), np.float32)
+        solid = getattr(obstacles_sdf, "solid", obstacles_sdf)
         # a wall counts where a cell centre is deeper in it than the
         # tolerance: a wall thinner than a cell plus twice that has no such
         # centre in some rows and the part steps through it (a 1 mm skin on
@@ -1170,7 +1456,7 @@ class _TiltSearch:
             for i in ins[0]:
                 P = np.column_stack([np.full(len(yz), ax[0][i]), yz])
                 B[i, ins[1][0]:ins[1][-1] + 1, ins[2][0]:ins[2][-1] + 1] = \
-                    (-obstacles_sdf(P) > btol).reshape(len(ins[1]), len(ins[2]))
+                    (-solid(P) > btol).reshape(len(ins[1]), len(ins[2]))
         self.fshape = [sfft.next_fast_len(int(v), real=True) for v in n]
         self.FB = sfft.rfftn(B, self.fshape, workers=-1)
         del B

@@ -1,0 +1,116 @@
+"""Where the parts inside go when no rule says (placement.py, interiorlayout.py): closed cases with the answer
+known by hand."""
+# ci-group: study
+import numpy as np
+import pytest
+
+m3d = pytest.importorskip("manifold3d")
+
+from loadpath import interiorlayout, placement
+from loadpath.shapes import MeshShape, trimesh_from_manifold
+
+
+def _solid(man):
+    sh = MeshShape(trimesh_from_manifold(man))
+    sh._GRID_CELLS = 240
+    return sh
+
+
+def _box(size, at=(0.0, 0.0, 0.0)):
+    return m3d.Manifold.cube(tuple(size), True).translate(tuple(at))
+
+
+def _place(ext, comps, **kw):
+    kw.setdefault("pitch", 1.0)
+    r = placement.place(_solid(ext), comps, skin=1.0, **kw)
+    assert not r["blocked"], r["blocked"]
+    return r["best"]
+
+
+def test_clearance_is_the_tolerances_root_sum_square():
+    need, why = interiorlayout.clearance(0.4, "pa12", "sls")
+    assert need == pytest.approx(0.5) and "0.3" in why and "0.4" in why
+    assert interiorlayout.clearance(None, "pa12", {"type": "sls"})[0] == pytest.approx(0.361, abs=1e-3)
+
+
+def test_a_part_no_rule_holds_sits_on_a_wall_and_evenly_across():
+    # 60 x 40 x 20 outside, so 58 x 38 x 18 inside; the cell is nearest its floor or roof
+    lay = _place(_box((60, 40, 20)), [{"id": "slab", "size": [30, 20, 6], "mass": 0.03, "rotate": "none"}],
+                 material="pa12", process="sls")
+    c = lay["components"]["slab"]
+    assert np.allclose(c["centre"][:2], 0.0, atol=0.1)
+    seat = 9.0 - 3.0 - abs(c["centre"][2])
+    assert 0.33 <= seat < 1.4          # the clearance, within a grid cell
+    w = c["why"]["x"]
+    assert w["-"]["gap"] == pytest.approx(14.0, abs=0.15) and w["+"]["gap"] == pytest.approx(14.0, abs=0.15)
+    assert w["-"]["to"] == "skin" and "evenly" in w["set"]
+
+
+def test_a_part_shares_its_room_with_what_was_placed_after_it():
+    """The first part in is settled again once the others are there: the gap
+    to its neighbour and to the wall come out the same."""
+    given = {"id": "post", "shape": {"type": "box", "min": [-29, -19, -9], "max": [-9, 19, 9]}, "place": "given"}
+    lay = _place(_box((60, 40, 20)), [given, {"id": "cell", "size": [18, 20, 6], "mass": 0.03, "rotate": "none",
+                                              "against": "-z"}], margin=0.5)
+    w = lay["components"]["cell"]["why"]
+    assert w["x"]["-"]["to"] == "post"
+    # its room is 38 long; the centre of mass pulls it toward the middle by less than the gap is uneven
+    assert w["x"]["-"]["gap"] + w["x"]["+"]["gap"] == pytest.approx(20.0, abs=0.2)
+    assert w["x"]["-"]["gap"] <= w["x"]["+"]["gap"] + 0.1 and w["x"]["-"]["gap"] > 5.0
+    assert w["z"]["-"]["gap"] == pytest.approx(0.5, abs=0.06) and "as asked" in w["z"]["set"]
+
+
+def test_a_pouch_cell_keeps_room_to_swell_away_from_where_it_is_held():
+    """20 mm of room, a 10 mm cell on the floor, a board against the roof:
+    the board keeps the cell's 1 mm of growth and its own clearance off it."""
+    cell = {"id": "lipo", "size": [30, 20, 10], "mass": 0.03, "rotate": "none", "against": "-z"}
+    board = {"id": "board", "size": [30, 20, 7.5], "mass": 0.01, "rotate": "none", "against": "-z"}
+    lay = _place(_box((50, 40, 22)), [cell, board], margin=0.4, pitch=0.5)
+    c = lay["components"]
+    assert c["lipo"]["growth"] == pytest.approx(1.0) and c["lipo"]["growthShifts"] == [[0.0, 0.0, 1.0]]
+    assert c["board"]["bounds"][0][2] - c["lipo"]["bounds"][1][2] >= 1.35
+    cell["growth"] = 2.5
+    r = placement.place(_solid(_box((50, 40, 22))), [cell, {**board, "size": [48, 38, 7.5]}], skin=1.0, margin=0.4, pitch=0.5)
+    assert r["blocked"]                # 10 + 2.5 + 7.5 + clearances is more than 20
+
+
+def test_a_push_does_not_take_a_part_off_its_opening():
+    """A remote's board was asked `against: +z` as well as lined up with a
+    window by its LED; the push slid the LED 1.1 mm off the window."""
+    ext = _box((60, 40, 20))
+    win = _box((3, 8, 6), (30.5, 0, 2))             # drawn just through the 1 mm skin
+    comps = [{"id": "board", "size": [30, 20, 2], "mass": 0.01, "rotate": "none", "against": "+z"},
+             {"id": "led", "size": [4, 4, 4], "center": [15, 0, 0], "installedOn": "board",
+              "alignTo": {"opening": "win", "face": "+x", "recess": 0.4}}]
+    lay = _place(ext - win, comps, margin=0.4, openings=[{"id": "win", "shape": _solid(win), "inward": "-x", "depth": 1.2}])
+    p = lay["components"]["led"]["port"]
+    assert abs(p["offset"]["y"]) < 0.02 and abs(p["offset"]["z"]) < 0.02
+    assert p["gapEachSide"] == {"y": pytest.approx(2.0, abs=0.05), "z": pytest.approx(1.0, abs=0.05)}
+    assert lay["components"]["led"]["recess"] == pytest.approx(0.4, abs=0.1)
+    assert lay["spare"]["sidesCouldComeIn"]["+x"] == 0.0
+
+
+def test_spare_room_is_what_no_part_needs():
+    lay = _place(_box((60, 40, 20)), [{"id": "slab", "size": [30, 20, 17], "mass": 0.03, "rotate": "none"}], margin=0.5,
+                 pitch=0.5)
+    s = lay["spare"]
+    assert s["used"] == pytest.approx(30 * 20 * 17 / (58 * 38 * 18), rel=0.02)
+    assert s["sidesCouldComeIn"]["+x"] == pytest.approx(13.5, abs=0.6)
+    assert s["sidesCouldComeIn"]["-y"] == pytest.approx(8.5, abs=0.6) and "stoppedByOpening" not in s
+
+
+def test_spare_room_names_the_opening_a_side_would_cut_into():
+    """A door 44 mm long in the floor of a 60 mm box: the ends could come in
+    8 mm before they reach it, less than the slab leaves them."""
+    door = _box((44, 24, 3), (0, 0, -10.3))
+    lay = _place(_box((60, 40, 20)) - door, [{"id": "slab", "size": [30, 20, 15], "mass": 0.03, "rotate": "none"}],
+                 margin=0.5, pitch=0.5, openings=[{"id": "door", "shape": _solid(door), "inward": "+z", "depth": 1.2}])
+    assert lay["spare"]["sidesCouldComeIn"]["+x"] > 12
+    assert lay["spare"]["stoppedByOpening"]["+x"] == {"opening": "door", "at": pytest.approx(8.0, abs=0.6)}
+
+
+def test_a_beam_keeps_different_layouts():
+    r = placement.place(_solid(_box((60, 40, 20))), [{"id": "slab", "size": [30, 20, 6], "mass": 0.03}], skin=1.0, margin=0.5,
+                        pitch=1.0)
+    a, b = (np.asarray(x["components"]["slab"]["matrix"]) for x in r["layouts"][:2])
+    assert np.abs(a - b).max() > 0.4

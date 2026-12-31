@@ -201,7 +201,7 @@ def band_pod(out):
             # needs; held from the side (its top lands first, and it comes
             # in from below)
             {"id": "cell", "size": [22.0, 16.0, 4.0], "mass": 0.006, "against": "+z", "rotate": "z",
-             "margin": 1.8, "mount": {"side": "+x"}},
+             "margin": 1.8, "mount": {"side": "+x"}, "kind": "pouch-cell"},
             {"id": "motor", "shape": {"type": "cylinder", "center": [0, 0, 0], "axis": "z", "length": 2.7, "r": 4.0},
              "mass": 0.001, "near": ["board"], "rotate": "none"},
             {"id": "back", "shape": f["back"], "place": "given", "external": True, "mount": False}],
