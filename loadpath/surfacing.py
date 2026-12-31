@@ -54,6 +54,8 @@ does:
   adjacent contacts and on the six Carrera windows through STEP.
   Bounded residuals checked against prescribed minimum-norm solutions,
   sparse Carrera samples and the same six reopened windows.
+  Normal tilt across the support checked on a rotated quadratic,
+  an interior ridge and sparse Carrera fits through STEP readback.
   Shared constraint rows checked at the cache limit and against the
   full projection history with and without wavelength weighting.
   Wavelength-weighted fourth derivatives checked on a mixed quartic,
@@ -3110,7 +3112,8 @@ def _trim_jerk(nu, nv, u, v, sx, sy, faces):
 
 
 def fit_scattered_panel(points, rms_tolerance, poles=(10, 10), *, max_deviation=None, peak_method="backoff",
-                        triangles=None, triangle_precision=None, ripple_wavelength=None, edge_jerk_width=None):
+                        triangles=None, triangle_precision=None, ripple_wavelength=None, edge_jerk_width=None,
+                        max_tilt_deg=None, max_poles=None):
     """Quintic support surface for scattered samples of one shallow panel.
 
     Assume a single height over the principal plane, with equal confidence
@@ -3136,12 +3139,74 @@ def fit_scattered_panel(points, rms_tolerance, poles=(10, 10), *, max_deviation=
     Supply triangles and triangle_precision together to bound the same
     peak over the entire piecewise planar mesh. Only the peak constraints
     use new samples. The RMS budget still applies to input vertices.
+    To guard against steep excursions between sparse samples, set
+    `max_tilt_deg` to the allowed tilt of the normal from the principal
+    plane normal. The conservative bound covers the entire support,
+    including corners outside a trim. It does not bound distances to
+    unsampled geometry. With `max_poles=(mu, mv)`, retry rejected fits
+    by adding one pole per direction up to each axis limit. Return the
+    first passing net. Without it, check only the requested net.
+    Check the curvature comb again after adding poles. A lower tilt
+    can still introduce more curvature reversals.
     `sample_uv` holds each sample's projected parameters for trim_panel.
     """
     return _fit_scattered_panel(points, rms_tolerance, poles, max_deviation=max_deviation,
                                 peak_method=peak_method, triangles=triangles,
                                 triangle_precision=triangle_precision, ripple_wavelength=ripple_wavelength,
-                                edge_jerk_width=edge_jerk_width)
+                                edge_jerk_width=edge_jerk_width, max_tilt_deg=max_tilt_deg,
+                                max_poles=max_poles)
+
+
+def _panel_tilt_bound(surface, axes):
+    """Upper bound in degrees for a scattered graph's full normal field."""
+    from scipy.interpolate import BSpline
+    from .panelerror import _spans
+
+    def slopes(axis):
+        # Difference the actual world poles before extraction. Even a
+        # graph can lose its affine XY coordinates at a large offset.
+        knots = surface.uknots, surface.vknots
+        t = knots[axis]
+        width = t[6:-1] - t[1:-6]
+        d = np.diff(surface.poles, axis=axis) @ axes.T
+        d /= width[:, None, None] if axis == 0 else width[None, :, None]
+
+        # The derivative has degree four along its own axis. The common
+        # positive factor of five cancels from the component ratios.
+        def spans(i):
+            t = knots[i]
+            if i == axis:
+                t = t[1:-1]
+            basis = BSpline(t, np.eye(d.shape[i]), 4 if i == axis else 5)
+            return _spans(basis)[1]
+
+        u, v = spans(0), spans(1)
+        net = u @ d.transpose(2, 0, 1) @ v.T
+        a, b = (5, 6) if axis == 0 else (6, 5)
+        cells = net.reshape(3, len(u)//a, a, len(v)//b, b)
+        along, across, rise = cells[axis], cells[1-axis], cells[2]
+        if not (along > 0).all():
+            raise ValueError("cannot bound panel tilt with a reversed tangent")
+        # With positive denominators, a ratio of Bernstein sums is
+        # bounded by the extreme ratio of the corresponding coefficients.
+        return [np.max(np.abs(component / along), axis=(1, 3)) for component in (across, rise)]
+
+    # Scale the tangents to (1, uy, uz) and (vx, 1, vz) in each cell.
+    # Bound their cross product from above in XY and below along Z.
+    uy, uz = slopes(0)
+    vx, vz = slopes(1)
+    normal = 1 - uy*vx
+    if not (normal > 0).all():
+        raise ValueError("cannot bound panel tilt with a reversed normal")
+    lateral = np.hypot(uz + uy*vz, vz + vx*uz)
+    return float(np.degrees(np.arctan2(lateral, normal)).max())
+
+
+def _check_panel_tilt(panel, axes, limit):
+    bound = _panel_tilt_bound(panel, axes)
+    if not bound <= limit:
+        raise ValueError("panel normal tilt bound exceeds max_tilt_deg")
+    panel.fit.update(tiltBoundDeg=bound, maxTiltDeg=limit)
 
 
 def _scattered_energy(nu, nv, sx, sy, wavelength, *, edge_jerk_width=None, dense=True):
@@ -3175,11 +3240,8 @@ def _scattered_energy(nu, nv, sx, sy, wavelength, *, edge_jerk_width=None, dense
 
 def _fit_scattered_panel(points, rms_tolerance, poles, *, max_deviation, peak_method,
                          triangles=None, triangle_precision=None, trim=None, ripple_wavelength=None,
-                         edge_jerk_width=None):
+                         edge_jerk_width=None, max_tilt_deg=None, max_poles=None):
     """Use trim only for the refit's objective and triangles only for peak constraints."""
-    from scipy.linalg import eigh
-    from scipy.optimize import brentq
-
     P = np.asarray(points, float)
     nu, nv = poles
     if P.ndim != 2 or P.shape[1] != 3 or len(P) < 6 or not np.isfinite(P).all():
@@ -3212,6 +3274,48 @@ def _fit_scattered_panel(points, rms_tolerance, poles, *, max_deviation, peak_me
     if np.linalg.matrix_rank(np.column_stack([np.ones_like(u), u, v, u*u, u*v, v*v])) < 6:
         raise ValueError("samples do not determine a quadratic panel")
 
+    if max_tilt_deg is not None:
+        max_tilt_deg = float(max_tilt_deg)
+        if not 0 < max_tilt_deg < 90:
+            raise ValueError("max_tilt_deg must be between 0 and 90 degrees")
+    mu, mv = nu, nv
+    if max_poles is not None:
+        if max_tilt_deg is None:
+            raise ValueError("max_poles requires max_tilt_deg")
+        from operator import index
+        try:
+            mu, mv = map(index, max_poles)
+        except (TypeError, ValueError):
+            raise ValueError("max_poles must contain two integer counts") from None
+        if mu < nu or mv < nv:
+            raise ValueError("max_poles must allow the initial pole counts")
+
+    frame = centre, axes, x.min(), y.min(), sx, sy
+    while True:
+        try:
+            panel = _solve_scattered_net(P, frame, (u, v, z), (nu, nv), rms_tolerance,
+                                         max_deviation=max_deviation, peak_method=peak_method,
+                                         triangles=triangles, triangle_precision=triangle_precision,
+                                         trim=trim, ripple_wavelength=ripple_wavelength,
+                                         edge_jerk_width=edge_jerk_width)
+            if max_tilt_deg is not None:
+                _check_panel_tilt(panel, axes, max_tilt_deg)
+            return panel
+        except ValueError:
+            if nu == mu and nv == mv:
+                raise
+            nu, nv = min(nu + 1, mu), min(nv + 1, mv)
+
+
+def _solve_scattered_net(P, frame, samples, poles, rms_tolerance, *, max_deviation, peak_method,
+                         triangles, triangle_precision, trim, ripple_wavelength, edge_jerk_width):
+    """Solve one pole layout in the original principal frame."""
+    from scipy.linalg import eigh
+    from scipy.optimize import brentq
+
+    centre, axes, x0, y0, sx, sy = frame
+    u, v, z = samples
+    nu, nv = poles
     # The eigensolve needs dense forms. For small panels assemble them
     # directly, avoiding sparse conversions and products for each fit.
     n = nu * nv
@@ -3291,11 +3395,12 @@ def _fit_scattered_panel(points, rms_tolerance, poles, *, max_deviation, peak_me
             return excess
 
         brentq(residual, np.log(floor), 0)
-    X = x.min() + sx * _greville(nu, 5)
-    Y = y.min() + sy * _greville(nv, 5)
+    X = x0 + sx * _greville(nu, 5)
+    Y = y0 + sy * _greville(nv, 5)
     heights = solve(t)
     mesh = None
     if triangles is not None:
+        from . import panelerror
         mesh = panelerror._MeshPeak(np.column_stack((u, v)), z, triangles, (nu, nv),
                                     max_deviation, triangle_precision)
     limit = mesh.target if mesh is not None else max_deviation
@@ -3378,7 +3483,7 @@ def scattered_refinements(points, base):
     Halve the original fairing penalty to allow a closer fit. Try the whole
     move, then halve it back towards the original until the improvement
     is lost to roundoff. No candidate may increase the actual vertex RMS.
-    Recheck the full triangle constraint if the base supplied one.
+    Recheck any triangle and normal tilt constraints from the base.
 
     Trim and grade each candidate before accepting it. The stronger pull
     towards isolated samples can introduce a ripple. Keep base if none
@@ -3440,6 +3545,12 @@ def scattered_refinements(points, base):
             candidate = Surface(base.poles + (step*move).reshape(nu, nv, 1) * axes[2], 5, 5)
             candidate.sample_uv = uv.copy()
             candidate.fit = dict(base.fit, maxDeviation=high, meanDeviation=float(d.mean()), rmsDeviation=error)
+            if "maxTiltDeg" in base.fit:
+                try:
+                    _check_panel_tilt(candidate, axes, base.fit["maxTiltDeg"])
+                except ValueError:
+                    step *= .5
+                    continue
             if hasattr(base, "_peak_triangles"):
                 from .panelerror import triangle_peak
                 triangles, precision = base._peak_triangles
