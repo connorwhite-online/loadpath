@@ -1329,7 +1329,7 @@ class _Rim:
 
     def __init__(self, exterior, skin, op_shapes):
         from .shapes import MeshShape
-        self.skin, self.near, self.mesh = float(skin), [], None
+        self.skin, self.near, self.mesh, self.tree = float(skin), [], None, None
         m = getattr(exterior, "mesh", None)
         if m is None or not isinstance(exterior, MeshShape):
             return
@@ -1356,7 +1356,14 @@ class _Rim:
         """mm to the exterior's outer faces."""
         try:
             import igl
-            return np.sqrt(np.maximum(igl.point_mesh_squared_distance(np.asarray(p, float), *self.mesh)[0], 0.0))
+            p = np.asarray(p, float)
+            if not hasattr(igl, "AABB"):
+                return np.sqrt(np.maximum(igl.point_mesh_squared_distance(p, *self.mesh)[0], 0.0))
+            if self.tree is None:
+                # once: the report asks a few points at a time, hundreds of times, and each built the tree again
+                self.tree = igl.AABB()
+                self.tree.init(*self.mesh)
+            return np.sqrt(np.maximum(self.tree.squared_distance(*self.mesh, np.ascontiguousarray(p))[0], 0.0))
         except ImportError:
             import trimesh
             return trimesh.proximity.closest_point(trimesh.Trimesh(*self.mesh, process=False), p)[1]
