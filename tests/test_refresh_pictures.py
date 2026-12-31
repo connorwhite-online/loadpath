@@ -1,4 +1,4 @@
-# ci-group: docs
+# ci-group: analysis
 """Every tracked picture under docs/images is owned by a job in tools/refresh_pictures.py, so a new picture
 cannot be added without saying what remakes it (and the whole refresh can be re-run after each measurable step)."""
 import importlib.util
