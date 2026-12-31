@@ -105,6 +105,26 @@ the fit check):
 The mass scatters both ways at quick's 30 iterations: on the moved screw the warm run's fourth and last try was 25.7 g at
 margin 0.98, a miss by 2%, so its first part (33.8 g) was delivered.
 
+The change benchmark on two of its parts (`python -m loadpath.evals.changes.run PART --arms loadpath,loadpath-cold`, 71a57e7,
+quick, 2 pinned cores, one run each; every part passes the separate validator, every rebuild was warm):
+
+| Part | Change | Warm min | g | SF | Cold min | g | SF |
+|---|---|---|---|---|---|---|---|
+| voron-uhp-mount-psu-weight | move-hole | 2.5 | 0.71 | 2.7 | 7.0 | 0.67 | 2.0 |
+| voron-uhp-mount-psu-weight | stretch-10 | 2.1 | 0.70 | 2.2 | 5.4 | 0.71 | 2.1 |
+| voron-uhp-mount-psu-weight | material-abs | 1.9 | 0.57 | 2.2 | 6.9 | 0.65 | 3.6 |
+| voron-uhp-mount-psu-weight | load-side | 2.5 | 0.70 | 2.6 | 7.6 | 0.72 | 3.2 |
+| voron-umbilical-mount-chain | move-hole | 1.9 | 1.13 | 3.6 | 6.1 | 2.32 | 46.1 |
+| voron-umbilical-mount-chain | stretch-10 | 1.8 | 1.08 | 3.9 | 9.9 | 1.62 | 2.1 |
+| voron-umbilical-mount-chain | material-abs | 3.1 | 1.13 | 8.2 | 6.2 | 2.01 | 51.3 |
+| voron-umbilical-mount-chain | load-side | 4.3 | 1.97 | 2.9 | 11.9 | 1.95 | 2.2 |
+
+Median 2.3 min warm against 7.0 cold; 2.0 to 5.4 times faster change by change, 3.0 at the median. Mass is within 6% of
+cold on four of the eight, at the most 6% heavier, and 12 to 51% lighter elsewhere, because quick's cold ladder stops after three parts with margin
+left and the warm search starts below it. A cold run at full resolution need not leave that gap.
+
+`load-x2` was not run. `amazinghand-proximal-stall` cannot price a warm start: its baseline run finds no part that passes. The other four parts, and full resolution, are not measured.
+
 Sections 2-6 below are the design; speed numbers there are predictions until the bench script (bench/rebuild.py, section 6, not written) measures them. Line numbers are of 2026-12-12.
 
 An agent edits one input of a study that already ran (a load, a hole position, the material, the exterior) and gets
