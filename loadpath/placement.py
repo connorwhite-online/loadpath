@@ -1005,10 +1005,10 @@ def _settle(s, gb, free, costs, heat, byid, meshes, exterior, skin, op_shapes, f
                       if j != k]
 
             def room(p, others=others, g=g):
-                return _exact_room(p, exterior, skin, op_shapes, fixed, given_shapes, others, through=g.through, rim=g.rim)
+                return _exact_room(p, exterior, skin, op_shapes, fixed, given_shapes, others, through=g.through, rim=g.rim, pad=2.0)
 
             def wall(p, g=g):
-                return _exact_room(p, exterior, skin, op_shapes, fixed, {}, [], through=g.through, rim=g.rim)
+                return _exact_room(p, exterior, skin, op_shapes, fixed, {}, [], through=g.through, rim=g.rim, pad=2.0)
             full = np.vstack([_dense(g.meshes[m], 0.6) - g.pivot for m in g.members]) @ R.T
             full = np.vstack([full + sh for sh in g.kept(R)])
 
@@ -1516,12 +1516,12 @@ def _ease(room, pts, t, need: float, B, reach: float):
 
 
 def _exact_room(pts, exterior, skin, op_shapes, fixed, given_shapes, others, opening=None, recess=0.3, slack=0.0,
-                through=(), rim=None, exact=None):
+                through=(), rim=None, exact=None, pad=None):
     """Exact room (mm) at points: off the cavity wall, fixed geometry, given
     parts and other placed parts; an opening adds room inside it (`opening`,
     the part's own, `slack` mm more: what it may come closer to its walls
     than to anything else; `through`, those it may stand out of; rim: a _Rim, the bead round
-    each opening counted as room; exact: mm of room under which the skin's
+    each opening counted as room; pad: as _through_room; exact: mm of room under which the skin's
     distance is read off the exterior's faces, not its grid, which in a
     corner between nodes comes out up to a third of a cell too near)."""
     e = exterior.sdf(pts)
@@ -1537,7 +1537,7 @@ def _exact_room(pts, exterior, skin, op_shapes, fixed, given_shapes, others, ope
     if opening is not None:
         r = np.maximum(r, _opening_room(op_shapes[opening], pts, e, recess + slack) + slack)
     if through:
-        r = np.maximum(r, _through_room(op_shapes, through, pts, e))
+        r = np.maximum(r, _through_room(op_shapes, through, pts, e, pad))
     if rim is not None:
         r = np.maximum(r, rim.room(pts, e))
     for _, sh in fixed:
@@ -1568,7 +1568,7 @@ def _refine(g, R, t, lr, G, exterior, skin, op_shapes, fixed, given_shapes, pose
 
     def room(p):
         return _exact_room(p, exterior, skin, op_shapes, fixed, given_shapes, others, opening, recess - mg, sl, g.through, g.rim,
-                           g.fine)
+                           g.fine, pad=2.0)
 
     few = pts0[::max(len(pts0) // 1500, 1)]
 
