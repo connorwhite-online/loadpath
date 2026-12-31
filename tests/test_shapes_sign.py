@@ -112,6 +112,7 @@ def test_the_compiled_reads_give_the_numpy_ones_bit_for_bit(monkeypatch):
     import trimesh
 
     from loadpath import trilerp
+    from loadpath.enclosure import _GridShape
     from loadpath.shapes import Box, GridSDF, HeightField, MeshShape, sweep
 
     if not trilerp.available():
@@ -130,7 +131,7 @@ def test_the_compiled_reads_give_the_numpy_ones_bit_for_bit(monkeypatch):
     # a few points at a time too, on the caller's own thread
     few = p[:trilerp.MANY // 8]
     ball = MeshShape(trimesh.creation.icosphere(2, 5.0))
-    for s in (ball, sweep(ball, (0, 0, 1.0), 2.0)):
+    for s in (ball, sweep(ball, (0, 0, 1.0), 2.0), _GridShape(ball, 0.4)):
         fast = s.sdf(few)
         with monkeypatch.context() as m:
             m.setenv("LOADPATH_TRILERP", "scipy")

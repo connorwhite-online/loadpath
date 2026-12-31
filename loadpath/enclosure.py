@@ -1270,6 +1270,8 @@ class _GridShape:
     def sdf(self, p):
         from . import trilerp
         p = np.asarray(p, float).reshape(-1, 3)
+        if trilerp.many(p, self.g, 1):
+            return trilerp.grid_sdf(self.g, p, self.o, self.h, 0.0, self.lo, self.hi, 1.0)
         c = ((p - self.o) / self.h).T
         inside = np.all((c >= 0) & (c <= (np.asarray(self.g.shape)[:, None] - 1)), axis=0)
         out = np.empty(len(p))
