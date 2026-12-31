@@ -3,9 +3,9 @@ Where generated members meet drawn (preserved) shapes (2026-11-21, after
 the held-out parts came out with "weird transitions galore" at their bosses,
 pads and keep-outs):
 
-- the mesh never approximates a drawn shape: its cells' density is carried
-  from the design round it, so the exact union shows the drawn face itself,
-  not a patchwork of it and a cell-sized copy (reconstruct._drawn_carried);
+- the mesh never stands proud of a drawn shape: the field holds each at its
+  own surface, so the exact union shows the drawn face itself, not a
+  patchwork of it and a cell-sized copy (reconstruct._drawn_level);
 - a member meets a drawn shape in a fillet sized to the member, crossing the
   drawn face cleanly (reconstruct._stress_sized_k, DRAWN_INSET);
 - a drawn face no member stands on (a boss's end face: a seat) stays clear
@@ -98,6 +98,27 @@ def test_the_fillet_grows_with_the_member():
         dm = np.hypot(X, Y) - 0.5 * t
         k = _stress_sized_k(dm, step, 1.0)
         assert abs(0.2526 * k[n // 2, n // 2, n // 2] - 0.25 * t) < 0.1 * t
+    # into a boss 14 mm across the 3 mm rod keeps its own fillet: the boss's
+    # thickness is not the member's, and away from the rod there is none
+    rod, boss = np.hypot(Y, Z) - 1.5, np.hypot(X, Y) - 7.0
+    k = _stress_sized_k(np.minimum(rod, boss), step, 1.0, boss)
+    i, j = int(n / 2 + 7.4 / step), n // 2
+    assert 0.2526 * k[i, j, j:j + 8].max() < 0.3 * 3.0
+    assert k[int(n / 2 - 14.0 / step):n // 2, j, :].size and k[j, int(n / 2 + 7.0 / step), 4:20].max() < 0.1
+
+
+def test_a_turned_pad_has_flat_faces():
+    """A pad a hair off the axes (what a scan drafts) is read like a square one."""
+    from loadpath.reconstruct import _flat_faces
+    from loadpath.shapes import OrientedBox
+
+    th = 1e-5
+    R = np.array([[np.cos(th), np.sin(th), 0], [-np.sin(th), np.cos(th), 0], [0, 0, 1.0]])
+    faces = _flat_faces(OrientedBox(np.zeros(3), np.array([10.0, 20.0, 2.0]), R[:2]))
+    assert len(faces) == 6
+    at, n, lateral = next(f for f in faces if f[1][2] > 0.99)
+    assert abs(at[2] - 1.0) < 1e-9
+    assert np.allclose(lateral(np.array([[0, 0, 5.0], [8.0, 0, 1.0]])), [0.0, 3.0], atol=1e-3)
 
 
 
