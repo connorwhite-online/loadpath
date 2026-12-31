@@ -70,6 +70,8 @@ _AX = {"x": 0, "y": 1, "z": 2}
 _OPENING_FIT = 0.05
 # mm of layout cost per mm between parts that asked to be `near` each other
 _NEAR = 0.2
+# a mm between a part and an opening it is said to come out of outweighs any seat or balance: that is what was asked, those are taste
+_AT_HOLE = 10.0
 
 
 def _axis_vec(side) -> np.ndarray:
@@ -691,11 +693,7 @@ def place(exterior, components: list, *, skin: float = 1.0, openings=None, fixed
                 if not keep.any():
                     continue
                 T, com, cost = T[keep], com[keep], cost[keep]
-                for o in g.through:
-                    blo, bhi = (np.asarray(b, float) for b in op_shapes[o]["shape"].bounds())
-                    q = 0.5 * (blo + bhi)
-                    cost = cost + _NEAR * np.linalg.norm(np.maximum(T + V.min(axis=0) - q, 0.0)
-                                                         + np.maximum(q - T - V.max(axis=0), 0.0), axis=1)
+                cost = cost + _AT_HOLE * _off_holes(g, R, T, op_shapes)
             if quick is not None:
                 # the cables' straight runs: a pigtail that cannot reach rules a position out here
                 cost = cost + quick(g.members, R, T - R @ g.pivot, placed.get("__tf__") or {})
@@ -723,7 +721,7 @@ def place(exterior, components: list, *, skin: float = 1.0, openings=None, fixed
     rim = _Rim(exterior, skin, op_shapes) if op_shapes and groups else None
     for g in groups:
         # a part at its own opening may use the bead round it from the start
-        if rim is not None and rim.near and any(c.get("alignTo") is not None for _, c in g.rules):
+        if rim is not None and rim.near and (g.through or any(c.get("alignTo") is not None for _, c in g.rules)):
             g.rim = rim
 
     def closest(g, orientations, s):
@@ -979,6 +977,16 @@ def place(exterior, components: list, *, skin: float = 1.0, openings=None, fixed
             "order": [g.id for g in order], "given": given, "pitch": G.h, "seconds": round(time.time() - t0, 1)}
 
 
+def _off_holes(g, R, T, op_shapes):
+    """mm from the middle of each opening the part is said to come out of to the part, summed, for each position T. To the part
+    itself, not the box round it: a computer whose nine sockets were 7 mm off their holes had them all in its box."""
+    out = np.zeros(len(T))
+    for o in g.through:
+        blo, bhi = (np.asarray(b, float) for b in op_shapes[o]["shape"].bounds())
+        out += np.maximum(g.room_sdf(R, np.zeros(3), 0.5 * (blo + bhi) - T), 0.0)
+    return out
+
+
 def _settle(s, gb, free, costs, heat, byid, meshes, exterior, skin, op_shapes, fixed, given_shapes, sweeps=3):
     """Slide each part, with all the others in, along the axes no rule holds
     to where its costs (interiorlayout.Costs, heat) are least. In place."""
@@ -1030,7 +1038,7 @@ def _settle(s, gb, free, costs, heat, byid, meshes, exterior, skin, op_shapes, f
                 q = q0[n0 @ d > 0.05] + poses[k][1]
                 return min(max(travel(q + s_, room, d, 0.02, span)[0] - need, 0.0) for s_ in sh)
             still = [np.zeros(3)]
-            if len(free[k]) == 3:
+            if len(free[k]) == 3 and not g.through:
                 # no seat asked for: the nearest wall is what holds it
                 walls = {(a, sg): slide(sg * np.eye(3)[a], still, wall) for a in range(3) for sg in (-1.0, 1.0)}
                 a, sg = min(walls, key=walls.get)
@@ -1055,6 +1063,8 @@ def _settle(s, gb, free, costs, heat, byid, meshes, exterior, skin, op_shapes, f
                 if near:
                     pull[f"close to {', '.join(near)}, as asked"] = sum(
                         _NEAR * np.linalg.norm(T + R @ g.com - centres[n_], axis=1) for n_ in near)
+                if g.through:
+                    pull["at the openings it comes out of"] = _AT_HOLE * _off_holes(g, R, T, op_shapes)
                 if heat is not None:
                     pull["clear of the heat of what is near it"] = _heat_cost(
                         heat, g, R, T, byid, meshes, {**centres, "__half__": halves})
