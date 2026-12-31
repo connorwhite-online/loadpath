@@ -133,20 +133,22 @@ def test_every_part_is_stopped_every_way_with_its_margin(box):
         assert not row["unbalanced"] and row["minSafety"] >= 1.5 - 1e-6, (pid, row)
 
 
-def test_a_cell_close_under_a_board_lands_on_foam_not_on_its_chips():
+def test_a_cell_close_under_a_board_is_taped_down_not_left_to_its_chips():
     _parts, r = _held(top=-0.6)
     up = r["parts"]["battery"]["stops"]["+z"]
-    # 0.02 kg at 300 g over the 20 x 22 mm the two share
-    assert [q["by"] for q in up] == ["pad:board"] and abs(up[0]["kPaAtQuarterSqueeze"] - 1000 * 0.02 * 9.81 * 300 / 440) < 1, up
+    assert [q["by"] for q in up] == ["held:tape"], up
+    # 0.02 kg at 300 g over the tape's own face
+    tape = r["parts"]["battery"]["tape"]
+    assert tape["on"] == "-z" and abs(tape["kPaPulled"] - 1000 * 0.02 * 9.81 * 300 / up[0]["area"]) < 1, tape
 
 
 def test_a_cell_just_over_the_floor_stands_on_it_and_not_on_steps(box, tmp_path):
     import manifold3d as m3d
     under = m3d.Manifold.cube([19, 23, 0.5]).translate([-9.5, -11.5, -7.8])
-    assert [q["by"] for q in box[1]["parts"]["battery"]["stops"]["-z"]] == ["seat"]
+    assert [q["by"] for q in box[1]["parts"]["battery"]["stops"]["-z"]] == ["seat", "held:tape"]
     r = _held(floor=-7.7)[1]
     stop = r["parts"]["battery"]["stops"]["-z"]
-    assert [q["by"] for q in stop] == ["wall"] and abs(stop[0]["gap"] - 0.1) < 0.08, stop
+    assert [q["by"] for q in stop] == ["wall", "held:tape"] and abs(stop[0]["gap"] - 0.1) < 0.08, stop
     low = m3d.Manifold.batch_boolean(list(r["meshes"].values()), m3d.OpType.Add) ^ under
     assert low.volume() < 0.01 and not r["parts"]["battery"]["open"]
     # and its weight goes to that floor: on the step left out it met no material, and a watch's back was never sized
@@ -215,8 +217,8 @@ def test_the_drawn_ribs_let_nothing_out_and_touch_only_their_seats(box):
     shell = body_from_mesh("shell", trimesh_from_manifold(wall + solid))
     got = nudge_check([shell] + [body_from_mesh(p.id, p.mesh) for p in parts], {"shell": "screw"}, directions=26, axes=6)
     assert got["bodies"]["board"]["ok"], got["bodies"]["board"]
-    # the battery's only way is up, where the report asks for a foam pad under the board
-    assert r["parts"]["battery"]["stops"]["+z"][0]["by"] == "pad:board"
+    # the battery's only way is up, where the report asks for tape under it
+    assert r["parts"]["battery"]["stops"]["+z"][0]["by"] == "held:tape"
     assert not got["bodies"]["battery"]["freeRotationAxes"]
     assert all(d[2] > 0.9 for d in got["bodies"]["battery"]["freeDirections"])
 
@@ -307,6 +309,39 @@ def test_ribs_stand_clear_of_the_ports_and_the_board_still_sits():
         assert all((m ^ manifold_from_trimesh(q)).volume() < 0.05 for q in slots), k
 
 
+def test_a_stop_stands_beside_the_air_slots_not_on_the_bar_between_two():
+    """2 mm bars between slots: a room sensor's plug pushed its board's stops through them."""
+    from types import SimpleNamespace as N
+
+    from loadpath.shapes import MeshShape
+    slots = [MeshShape(_box([x, 9, -4], [x + 2, 13, 4])) for x in (0, 4, 8)]
+    ext, wall = (lambda p: p[:, 1] - 12.0), (lambda p: np.maximum(p[:, 1] - 12.0, 10.8 - p[:, 1]))
+    view = N(job=N(skin=1.2, space=N(ext=ext)), solid=wall, read=lambda fn, p: fn(p), world=lambda p: p, shell=N(ports=slots))
+    stop = {"p": np.array([3.0, 10.0]), "n": np.array([0.0, 1.0]), "gap": {"drawn": 0.2}, "H": 0.0, "sa": 0.0, "stop": 1.0, "t": 1.0}
+    assert not mounts._firm(view, stop)
+    assert mounts._firm(view, {**stop, "p": np.array([12.0, 10.0])}) and not mounts._firm(view, {**stop, "p": np.array([11.0, 10.0])})
+    assert mounts._firm(view, {**stop, "H": 5.0})      # it stands on the floor
+
+
+def test_a_post_under_a_shoulder_of_the_wall_leaves_no_slot_behind_it():
+    """The product 1 mm narrower just under the seam: a post's outer edge met the wall there and its inner edge the floor
+    9 mm below, so it was taken to stand free, with a slot behind it."""
+    import manifold3d as m3d
+
+    from loadpath.shapes import MeshShape, trimesh_from_manifold
+
+    def block(r, a, b):
+        return m3d.Manifold.cube([2 * r, 2 * r, b - a]).translate([-r, -r, a])
+    ext = MeshShape(trimesh_from_manifold(block(20, -12, -2.5) + block(19, -3, 0) + block(20, -0.5, 12)))
+    halves = [mounts.Shell(k, np.array([0, 0, s]), lambda p, s=s: np.maximum.reduce(
+        [ext.sdf(p), -1.2 - ext.sdf(p), s * np.asarray(p, float).reshape(-1, 3)[:, 2]]), home=h)
+        for k, s, h in (("base", 1.0, set()), ("cover", -1.0, {"board"}))]
+    board = mounts.Part("board", _box([-18.4, -18.4, 0], [18.4, 18.4, 1.6]), mass=0.01, kind="board")
+    r = mounts.hold(ext, [board], halves, 1.2, "pa12", "mjf", None, 1.0, 1.5)
+    posts = [f for f in r["features"] if f["kind"] == "press"]
+    assert posts and all(f["tie"] and f["tie"]["from"] < -10 and f["tie"]["to"] > -1 for f in posts), [f["tie"] for f in posts]
+
+
 def test_a_press_rib_held_by_the_wall_outlasts_one_standing_free():
     job = type("J", (), {"st": {"inPlane": 48.0}, "sf": 1.5, "mat": type("M", (), {"E": 1700.0, "nu": 0.39})()})()
     f = {"t": 1.0, "w": 3.0, "H": 25.0, "s": 25.5, "gap": {"drawn": 0.5}, "tie": None}
@@ -381,12 +416,24 @@ def test_what_stands_free_takes_a_sideways_push():
     assert all(len(f["solid"].decompose()) == 1 for f in side)
 
 
-def test_foam_between_a_cell_and_its_board_leaves_no_peg_on_the_cell():
+def test_a_cell_under_a_board_is_taped_down_with_no_peg_or_foam_on_it():
+    cell = mounts.Part("cell", _box([-10, -10, -10.5], [10, 10, -6.5]), mass=0.02, kind="battery")
+    board = mounts.Part("board", _box([-14, -14, -2], [14, 14, -0.4]), mass=0.004, kind="board", order=1)
+    _ext, r = _posted([cell, board])
+    assert [x["by"] for x in r["parts"]["cell"]["stops"]["+z"]] == ["held:tape"] and not r["parts"]["cell"]["open"]
+    assert not [f for f in r["features"] if f["part"] == "cell" and f["kind"] == "press"]
+
+
+def test_a_cell_well_over_the_floor_is_taped_to_a_raised_one():
+    """1.8 mm over it: a land as large as the tape needs, in place of posts that press on the cell's edge."""
     cell = mounts.Part("cell", _box([-10, -10, -9], [10, 10, -5]), mass=0.02, kind="battery")
     board = mounts.Part("board", _box([-14, -14, -2], [14, 14, -0.4]), mass=0.004, kind="board", order=1)
     _ext, r = _posted([cell, board])
-    assert [x["by"] for x in r["parts"]["cell"]["stops"]["+z"]] == ["pad:board"] and not r["parts"]["cell"]["open"]
-    assert not [f for f in r["features"] if f["part"] == "cell" and f["kind"] == "press"]
+    mine = [f for f in r["features"] if f["part"] == "cell"]
+    land, = [f for f in mine if f["kind"] == "land"]
+    need = 0.02 * 9.81 * mounts._KNOCK_G * 1.5 / mounts.TAPE
+    assert land["bond"]["area"] == pytest.approx(need, rel=0.01) and not [f for f in mine if f["kind"] == "press"]
+    assert not r["parts"]["cell"]["open"] and not r["parts"]["cell"]["unbalanced"] and r["parts"]["cell"]["tape"]["on"] == "-z"
 
 
 def test_a_glued_part_over_a_slope_sits_in_one_cup():

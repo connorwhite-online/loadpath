@@ -154,8 +154,8 @@ from how the part goes in:
 - *Above it*, ribs from the other half that come down over the same places,
   so a squeeze goes through the part's edge and not across a board. In a
   one-piece shell, a clip that springs over the edge instead.
-- *A cell under a board*, nothing hard on its broad face: a foam pad, listed
-  for you to buy, or ribs that stop short by the room it swells into.
+- *A cell under a board*, nothing that presses on it: tape on the floor under
+  it, raised where the cell stands clear of it, listed for you to buy.
 
 Ribs stand where they bend the part least (0.21 of the edge from each end
 for two). The gap beside a part is the least that still lets it in with the
@@ -170,9 +170,9 @@ out if the others hold without it, or another is added.
 the load and the safety factor. A way nothing can stop is a warning that
 says why each feature did not fit: give the part's fastening (`held: "tape"`,
 `"screw"`, `"glue"`) or change the way it goes in. Two things are bought rather
-than drawn, and listed with what they must carry in a drop: a foam pad where
-a cell would land on a board's chips (`pad:`), and tape for a motor that no
-hook or rib can keep up against its wall (`tape`). `mount: "holes"` puts a
+than drawn, and listed with what they must carry in a drop: tape for a
+cell under a board and for a motor that no hook or rib can keep in place
+(`tape`), and a foam pad where nothing printed reaches a part (`pad:`). `mount: "holes"` puts a
 board on its own screw holes. `mount: "cradle"` asks for the older mount, a
 preserved tray under one face (`mount.side`) that carries the part's weight
 but does not stop it sideways.
