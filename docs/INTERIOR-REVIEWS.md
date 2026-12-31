@@ -39,7 +39,7 @@ The masses take PETG at 1.27 g/cm³. Sources, licences and every assumption are 
 ![watch](images/interiors/watch-solid-back.png)
 ![pendant, fixed cells](images/interiors/pendant-locked.png)
 
-## 2026-12-31, ribbed walls (`loadpath skinribs`, 66a0779c)
+## 2026-12-31, ribbed walls (`loadpath/skinribs.py`, 66a0779c)
 
 Same exteriors and components. Housing only; the scores are the checks of that hour, 1f0ba642.
 
