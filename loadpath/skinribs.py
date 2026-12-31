@@ -284,7 +284,10 @@ class Interior:
         fits = keep >= self.clearance + 0.5 * self.width
         self.tight = np.full(shape, 9.0)
         if fits.any() and not fits.all():
-            tight = distance_transform_edt(~fits, sampling=self.w) - 0.5 * self.width - self.w
+            # (from where that boundary runs between cells, not from the cells' middles: a web beside a pendant's
+            # magnets ended in steps of a cell)
+            tight, near = distance_transform_edt(~fits, sampling=self.w, return_indices=True)
+            tight = tight - np.minimum(keep[tuple(near)] - self.clearance - 0.5 * self.width, self.w) - 0.5 * self.width - 0.25 * self.w
             self.tight = np.where(keep > 0, np.minimum(9.0, np.maximum(self.clearance - tight, 0.0)), 0.0)
             keep = np.where(keep > 0, np.minimum(keep, self.tight), keep)
         self.keep, self.taken, self.bore = keep, taken, bore
@@ -1399,7 +1402,7 @@ def making(study, wall: float | None = None) -> dict:
         thin = LIMITS["machining"]["wall-metal" if metal else "wall-plastic"][2]
         tool = 2.0 * float(access.tool_radius or 1.5)
         out.update(process="milling", wall=max(skin, thin), width=max(least, thin), pull=a, side=1 if sign > 0 else -1,
-                   fillet=0.5 * tool, apart=2 * tool, cutter=0.5 * tool)
+                   apart=2 * tool, cutter=0.5 * tool)       # the cutter leaves its own radius in the corners
     else:
         kind = study.process.kind if hasattr(study.process, "kind") else str(study.process)
         try:
