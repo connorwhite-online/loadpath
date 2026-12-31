@@ -48,8 +48,8 @@ def world(tmp_path, monkeypatch):
 
     def go(parts=(), lines=(), matched=(), proposed=(), idle=(), missing=(), **k):
         reader = SimpleNamespace(read_bom=lambda src, base_dir=None: list(lines),
-                                 resolve=lambda ls, base_dir=None: {"parts": list(parts), "lines": ls, "assumed": [], "missing": list(missing)})
-        ports = SimpleNamespace(match=lambda ps, form: {"matched": [dict(m) for m in matched], "proposed": [dict(m) for m in proposed], "idle": list(idle)})
+                                 resolve=lambda ls, base_dir=None, providers=None: {"parts": list(parts), "lines": ls, "assumed": [], "missing": list(missing)})
+        ports = SimpleNamespace(match=lambda ps, form, openings=None: {"matched": [dict(m) for m in matched], "proposed": [dict(m) for m in proposed], "idle": list(idle)})
         monkeypatch.setattr(product, "_piece", {"bom": reader, "portopenings": ports}.get)
         k = {"use": "worn", "material": "pa12", "process": "sls", **k}
         return product.make_brief(str(tmp_path / "form.stl"), [], str(tmp_path / "out"), **k)
@@ -92,6 +92,18 @@ def test_two_ports_at_known_places_leave_one_way_up_and_one_port_leaves_two():
     assert len(product.turns([(usb, PORT)])) == 2                     # the slot's long side lies along x; which way up is not told
     far = {**EYE, "centre": [-6, 19.5, 10]}                           # the light on the other side: this board does not go in this form
     assert product.turns([(usb, PORT), (light, far)]) == []
+
+
+def test_a_side_somebody_named_leaves_the_place_on_it_to_the_ports(world):
+    usb = BOARD["matched"][:1]
+    part = _board()
+    part.mouths = part.mouths[:1]
+    brief, rep = world([part], lines=BOARD["lines"], matched=usb, idle=[EYE], answers={"zmax1.shows": "board:+z"})
+    by = {c["id"]: c for c in brief["components"]}
+    assert rep["ready"] and by["board"]["through"] == ["zmax1"] and by["board-usb"]["alignTo"]["opening"] == "ymax1"
+    assert np.allclose(np.array(by["board"]["rotate"]) @ [0, 0, 1], [[0, 0, 1]])
+    brief, rep = world([part], lines=BOARD["lines"], idle=[PORT], answers={"ymax1.shows": "board:-x"})
+    assert brief["components"][0]["alignTo"] == {"opening": "ymax1", "face": "-x"} and any(a["id"] == "components.board.alignTo" for a in rep["assumed"])
 
 
 def test_ports_that_cannot_all_reach_their_openings_stop_the_run(world):

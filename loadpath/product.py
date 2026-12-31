@@ -53,6 +53,23 @@ def _piece(name):
         return None
 
 
+def _providers(lines, base_dir, notes):
+    """Who knows a part, in the order they are asked; then the reader falls back on the line's own file or size. A board given as its
+    .kicad_pcb is read with the whole list beside it, so that what the list says of a soldered part's height or socket reaches it."""
+    from .boardstep import find as board_step
+    dev, lib = _piece("devboards"), _piece("partlib")
+
+    def kicad(line):
+        f = _get(line, "file")
+        if not f or not str(f).lower().endswith(".kicad_pcb") or not hasattr(dev, "on_board") or not os.path.isfile(os.path.join(base_dir or "", f)):
+            return None
+        on, _ = dev.on_board([k for k in lines if k is not line], f, base_dir=base_dir)
+        notes.extend(f"{line.name}: {c['ref']} is {c['list']} on the list and {c['board']} on the board; the board's was kept" for c in on.conflicts)
+        # its solid and its sockets are what is placed; `component.kicad`, the same board read again by enclosure, would be a second one
+        return dataclasses.replace(on.part, id="board", name=line.name, component={k: v for k, v in on.part.component.items() if k != "kicad"})
+    return [kicad] + [m.find for m in (dev, lib) if m is not None] + [lambda line: board_step(line, base_dir)]
+
+
 def _slug(text, taken=()):
     s = re.sub(r"[^a-z0-9]+", "-", str(text).lower()).strip("-")[:32].strip("-") or "part"
     out, k = s, 2
@@ -143,10 +160,8 @@ def turns(pairs, slack: float = SLACK) -> list:
             loop = (loop @ R.T)[:, _across(_get(o, "face"))]
             at = np.asarray(_get(o, "centre"), float)
             for j, k in enumerate(_across(_get(o, "face"))):
-                # a mouth bigger than its hole (a glass behind its window) still has its middle on it
-                a, b = hole[:, j].min() - loop[:, j].min(), hole[:, j].max() - loop[:, j].max()
-                if a > b:
-                    a = b = 0.5 * (a + b)
+                # inside its hole; or, where it is the bigger (a glass behind its window, a board behind a light's hole), over all of it
+                a, b = sorted((hole[:, j].min() - loop[:, j].min(), hole[:, j].max() - loop[:, j].max()))
                 lo[k], hi[k] = max(lo[k], at[k] - c[k] + a - slack), min(hi[k], at[k] - c[k] + b + slack)
             if len(pairs) == 1:                         # one port tells only which way its long side lies
                 s, h = np.ptp(loop, axis=0), np.ptp(hole, axis=0)
@@ -312,11 +327,11 @@ def _bodies(say, res, rows):
             vol = abs(_mesh(p.solid).volume) if p.solid is not None else float(np.prod(_size(p)))
             told = next((m for m in p.missing if m.get("what") == "mass"), {})
             got, v = say.ask(f"{q}.mass", f"{p.name}: its mass", told.get("why") or "no figure was found; nothing holds a part that weighs nothing, and its weight is what a drop loads",
-                             told.get("ask") or f"What does \"{p.name}\" weigh, in grams?", True, round(vol * FILL * 1e-3, 2),
+                             told.get("ask") or f"What does \"{p.name}\" weigh, in grams?", True, float(f"{vol * FILL * 1e-3:.2g}"),
                              f"grams: its body, {vol:.0f} mm^3, at {FILL:g} g/cm^3 (kicad.py's estimate for a moulded package)")
             if got:
                 g = _numbers(v, 1, f"{q}.mass")[0]
-                p.figures["mass"] = Figure(round(g * 1e-3, 6), "given") if got == "given" else Figure(round(g * 1e-3, 6), "assumed", f"accepted: {vol:.0f} mm^3 at {FILL:g} g/cm^3")
+                p.figures["mass"] = Figure(round(g * 1e-3, 9), "given") if got == "given" else Figure(round(g * 1e-3, 9), "assumed", f"accepted: {vol:.0f} mm^3 at {FILL:g} g/cm^3")
         n = max(int((row or {}).get("quantity") or 1), 1) if p.on is None and (row is None or len(row["became"]) == 1) else 1
         if n > 1:
             row["became"] = [f"{p.id}-{k + 1}" for k in range(n)]
@@ -337,32 +352,34 @@ def _too_big(say, parts, mesh, skin):
                                 "ask": "A bigger form, or another part?"})
 
 
-def _openings(say, parts, form, mesh):
+def _openings(say, parts, form, mesh, notes):
     """(matched [(part id, Mouth, opening)], openings used, the report's rows)."""
     lib, by = _piece("portopenings"), {p.id: p for p in parts}
     rep = {"matched": [], "proposed": [], "idle": []}
     if lib is None:
         rep["notRead"] = "this install has no portopenings.py: the form's openings were not read"
         return [], [], rep
-    res = lib.match(parts, form)
-    holes = {}
+    read = list(getattr(lib, "read_openings", lambda f: [])(form))
+    res = lib.match(parts, form, read or None)
+    holes, slots = {}, {}
+    for o in read:
+        if _get(o, "group"):
+            slots.setdefault(_get(o, "group"), []).append({k: _get(o, k) for k in ("face", "centre", "outline")})
 
     def hole(o):
         # "-x1" would read as a flag on a command line: the ids a person answers by say xmin1
         o = o if isinstance(o, str) else {"id": _get(o, "id") or f"opening-{len(holes) + 1}", **{k: _get(o, k) for k in ("face", "centre", "outline", "group", "sure", "why", "kind")}}
         oid = o if isinstance(o, str) else o["id"]
-        key = re.sub(r"^([+-])([xyz])", lambda m: m.group(2) + ("min" if m.group(1) == "-" else "max"), oid)
-        return holes[key] if isinstance(o, str) else holes.setdefault(key, {**o, "id": key})
+        key = re.sub(r"^([+-])([xyz])", lambda m: m.group(2) + ("min" if m.group(1) == "-" else "max"), oid).replace(" ", "-")
+        return holes[key] if isinstance(o, str) else holes.setdefault(key, {**o, "id": key, **({"slots": slots[o["group"]]} if o.get("group") in slots else {})})
 
-    listed = getattr(lib, "read_openings", lambda f: [])(form) if any(isinstance(r.get("opening"), str) for r in res["matched"]) or any(
-        isinstance(o, str) for o in res["idle"]) else []
-    for o in listed:
-        hole(o)
     pairs = []
     for r in res["matched"]:
         p = by[_get(r["part"], "id", r["part"])]
         m = r["mouth"] if isinstance(r["mouth"], Mouth) else next(m for m in p.mouths if m.id == r["mouth"])
         pairs.append((p.id, m, hole(r["opening"])))
+        if r.get("sure") is False:
+            notes.append(f"{p.id}: its {m.id} is taken to show in {pairs[-1][2]['id']}, but not for certain: {r.get('why', '')}")
     for r in res["proposed"]:
         p = by[_get(r["part"], "id", r["part"])]
         m = r["mouth"] if isinstance(r["mouth"], Mouth) else next(m for m in p.mouths if m.id == r["mouth"])
@@ -370,10 +387,12 @@ def _openings(say, parts, form, mesh):
         size = np.ptp(np.asarray(loop, float)[:, :2], axis=0)
         row = {"part": p.id, "mouth": m.id, "use": m.use, "size": np.round(size, 2).tolist(), "outline": np.round(np.asarray(loop, float), 3).tolist()}
         rep["proposed"].append(row)
+        at = next((f for f in r.get("faces") or [] if f.get("centre") is not None), None)            # settled by the board's other ports
+        there = at and f"{at['face']}@" + ",".join(f"{at['centre'][k]:g}" for k in _across(at["face"]))
         # a plug that cannot get in is a product that cannot be used; a button or a light on a board often stays inside
-        got, v = say.ask(f"{p.id}.{m.id}.opening", f"{p.name}: an opening for its {m.connector or m.id}",
-                         f"the form has none that fits it; it would be {size[0]:.1f} x {size[1]:.1f} mm",
-                         "Which side does it come out of, and where on that side (as -y@0,3.2)?", m.use == "plug", "closed", "no opening: it stays closed in")
+        got, v = say.ask(f"{p.id}.{m.id}.opening", f"{p.name}: an opening for its {m.connector or m.id}", f"{r.get('why') or 'the form has none that fits it'}; it would be {size[0]:.1f} x {size[1]:.1f} mm",
+                         f"Is an opening to be cut for {p.name}'s {m.connector or m.id}, and on which side and where on it (as {there or '-y@0,3.2'}), or does it stay closed in?", m.use == "plug",
+                         there or "closed", "where the board's other ports put it" if there else "no opening: it stays closed in")
         if got and str(v).strip().lower() not in (*NONE, "closed"):
             side = re.match(r"\s*([+-][xyz])\s*(?:@(.*))?$", str(v))
             if not side:
@@ -387,7 +406,7 @@ def _openings(say, parts, form, mesh):
             holes[o["id"]] = o
             row["cut"] = {"face": face, "centre": o["centre"]}
             say.put(f"openings.{o['id']}", Figure(None, "given", "the side and place the person gave; its outline is the port's own") if side.group(2) else
-                    Figure(row["cut"], "assumed", "the person named the side only: put at its middle"))
+                    Figure(row["cut"], "assumed", "the person named the side only: put at its middle, turned as the part has it"))
             pairs.append((p.id, m, o))
     groups = {}
     for o in (hole(o) for o in res["idle"]):
@@ -396,17 +415,18 @@ def _openings(say, parts, form, mesh):
         o, n = g[0], len(g)
         s = np.ptp(np.asarray(o["outline"], float)[:, :2], axis=0)
         text = f"{n} openings of" if n > 1 else "an opening of"
-        sure = o.get("sure") is not False
-        got, v = say.ask(f"{o['id']}.shows", f"{text} {s[0]:.1f} x {s[1]:.1f} mm on {o['face']} at {', '.join(f'{c:.1f}' for c in o['centre'])}",
-                         "nothing on the list is known to show there; what does decides where that part sits" if sure else o.get("why") or "it may not be an opening",
-                         "What shows or goes through it: a part and its side (as board:-y), or air?", sure, "air", "a hole nothing has to line up with")
+        # a row of equal slots is there for air or sound, and what may be lettering is no port: neither holds the run up
+        sure = o.get("sure") is not False and o.get("kind") != "grille"
+        text += f" {s[0]:.1f} x {s[1]:.1f} mm on {o['face']} at {', '.join(f'{c:.1f}' for c in o['centre'])}"
+        got, v = say.ask(f"{o['id']}.shows", text, "nothing on the list is known to show there; what does decides where that part sits" if sure else o.get("why") or "it may not be an opening",
+                         f"What shows through {text}: a part and its side (as board:-y), or air?", sure, "air", "a hole nothing has to line up with")
         rep["idle"].append({"openings": [q["id"] for q in g], "face": o["face"], "size": np.round(s, 2).tolist(), "shows": v})
         if got and str(v).strip().lower() not in (*NONE, "air"):
             who = re.match(r"\s*(.+?)\s*:\s*([+-][xyz])\s*$", str(v))
             if not who or who.group(1) not in by:
                 raise ValueError(f"{o['id']}.shows: a part of {sorted(by)} and its side, as board:-y; got {v!r}")
             p, face = by[who.group(1)], who.group(2)
-            pairs.append((p.id, _side(p, face, o["id"]), o))
+            pairs += [(p.id, _side(p, face, q["id"]), q) for q in g]
     rep["matched"] = [{"part": p, "mouth": m.id, "opening": o["id"], "face": o["face"]} for p, m, o in pairs]
     return pairs, list(holes.values()), rep
 
@@ -421,27 +441,26 @@ def _drawn(mesh, face, at, loop, oid):
     return {"id": oid, "face": face, "centre": np.round(hit[0], 3).tolist(), "outline": np.asarray(loop, float)[:, :2].tolist()}
 
 
+def _said(m):
+    """Whether a mouth is a whole side the person named (`_side`), not a port that was read."""
+    return m.source is not None and m.source.ref == "said"
+
+
 def _side(p, face, mid):
-    """A part's whole side as its mouth, where the person says that side shows: what stands within 0.3 mm of its front, as placement reads a mating face."""
-    s = _size(p)
-    b = np.array([-0.5 * np.array(s), 0.5 * np.array(s)]) if p.solid is None else np.asarray(_mesh(p.solid).bounds)
-    ax, side = "xyz".index(face[-1]), int(face[0] != "-")
-    if p.solid is not None:
-        V = np.asarray(_mesh(p.solid).vertices)
-        V = V[np.abs(V[:, ax] - b[side][ax]) < 0.3]
-        front = np.array([V.min(axis=0), V.max(axis=0)])
-    else:
-        front = b
-    c, a = front.mean(axis=0), _across(face)
-    c[ax] = b[side][ax]
-    h = 0.5 * np.maximum(np.ptp(front, axis=0)[a], 0.1)
-    return Mouth(mid, face, c.tolist(), [[-h[0], -h[1]], [h[0], -h[1]], [h[0], h[1]], [-h[0], h[1]]], use="look", source=Figure(face, "given"))
+    """A part's whole side as its mouth, where the person says that side shows: something on it does, and where on it is not known."""
+    b = np.asarray(_mesh(p.solid).bounds) if p.solid is not None else 0.5 * np.outer([-1, 1], _size(p))
+    a, c = _across(face), b.mean(axis=0)
+    c["xyz".index(face[-1])] = b[int(face[0] != "-")]["xyz".index(face[-1])]
+    h = 0.5 * np.ptp(b, axis=0)[a]
+    return Mouth(mid, face, c.tolist(), [[-h[0], -h[1]], [h[0], -h[1]], [h[0], h[1]], [-h[0], h[1]]], use="look", source=Figure(face, "given", "said"))
 
 
 def make_brief(form, bom, out_dir, use=None, material=None, process=None, base_dir=None, *, answers=None, accept=(), name=None) -> tuple:
     """(brief, report) of a form (a closed mesh or STEP) and a parts list (whatever bom.read_bom reads). Writes `product.brief.json`,
     `parts/` and `product.json` into `out_dir`. answers: {question id: answer}; accept: question ids whose offer is taken.
     `report["ready"]` is False while a question that blocks is open; the brief then holds what is known so far, or is None."""
+    import trimesh
+
     from .connectors import CONNECTORS
     from .schema import lint
     from .useloads import PLACES
@@ -462,7 +481,7 @@ def make_brief(form, bom, out_dir, use=None, material=None, process=None, base_d
     material, process = _maker(say, material, process)
     skin = _wall(say, material, process)
 
-    lib = _piece("bom")
+    lib, notes = _piece("bom"), []
     if lib is None:
         lines, res = [], {"parts": [], "missing": []}
         say.missing.append({"id": "list", "what": "the parts list", "why": "this install has no bom.py", "ask": "Nothing here reads a parts list.", "blocks": True})
@@ -471,12 +490,12 @@ def make_brief(form, bom, out_dir, use=None, material=None, process=None, base_d
         if base_dir is None and isinstance(bom, str) and os.path.isfile(bom):
             base_dir = os.path.dirname(os.path.abspath(bom))
         way = {"choose": say.answers["list.way"]} if "list.way" in say.answers else {}
-        res = lib.resolve(lines, base_dir=base_dir, **way)
+        res = lib.resolve(lines, base_dir=base_dir, providers=_providers(lines, base_dir, notes), **way)
     rows = _line_rows(lines)
     _whole_list(say, res)
     parts = _bodies(say, res, rows)
     _too_big(say, parts, mesh, skin)
-    pairs, holes, op_rep = _openings(say, parts, path, mesh)
+    pairs, holes, op_rep = _openings(say, parts, path, mesh, notes)
 
     # the brief
     brief = {"name": name, "description": f"Made by loadpath product from {os.path.basename(path)} and a parts list of {len(rows)} lines.",
@@ -490,10 +509,11 @@ def make_brief(form, bom, out_dir, use=None, material=None, process=None, base_d
         say.put("loads.use.place", use_from, "where it is used")
     for o in holes:
         f = os.path.join("openings", o["id"] + ".stl")
-        _prism(o["face"], o["centre"], o["outline"], 1.0, (skin or 1.0) + 1.0).export(os.path.join(out_dir, f))
+        cut = [_prism(q["face"], q["centre"], q["outline"], 1.0, (skin or 1.0) + 1.0) for q in o.get("slots") or [o]]       # a grille is its slots, not the area they cover
+        (cut[0] if len(cut) == 1 else trimesh.util.concatenate(cut)).export(os.path.join(out_dir, f))
         brief["openings"].append({"id": o["id"], "shape": f, "inward": _other(o["face"])})
         say.sources.setdefault(f"openings.{o['id']}", {"kind": "cad", "ref": "read off the form"})
-    by, plugs, notes = {p.id: p for p in parts}, [], []
+    by, plugs = {p.id: p for p in parts}, []
 
     def root(pid):
         while by[pid].on in by:
@@ -519,7 +539,7 @@ def make_brief(form, bom, out_dir, use=None, material=None, process=None, base_d
         else:
             c["place"] = "auto"
         for k in FIGURES:
-            if p.value(k) is not None:
+            if isinstance(p.value(k), (int, float)):             # (a cell's three tolerances are interiorfits' own, by its kind)
                 c[k] = say.put(at + k, p.figures[k], f"{p.name}: {k}")
         for k, v in p.component.items():
             c[k] = v
@@ -542,7 +562,7 @@ def make_brief(form, bom, out_dir, use=None, material=None, process=None, base_d
         def play(x):
             _, m, o = x
             s, h = np.sort(np.ptp(np.asarray(m.outline, float)[:, :2], axis=0)), np.sort(np.ptp(np.asarray(o["outline"], float)[:, :2], axis=0))
-            return (m.use != "plug", float(np.abs(h - s).max()))
+            return (_said(m), m.use != "plug", float(np.abs(h - s).max()))
         ms = sorted(ms, key=play)
         rot = turns([(m, o) for _, m, o in ms])
         if rot:
@@ -568,7 +588,8 @@ def make_brief(form, bom, out_dir, use=None, material=None, process=None, base_d
                         say.put(f"components.{who}.installedOn", Figure(pid, "cad", "part of its body"))
             if k == 0:
                 comp[who]["alignTo"] = {"opening": o["id"], "face": m.face}
-                say.put(f"components.{who}.alignTo", m.source or Figure(m.face, "cad", "its mouth"))
+                say.put(f"components.{who}.alignTo", Figure(f"the middle of its {m.face} side", "assumed", "only the side was said, not where on it") if _said(m) else
+                        Figure(m.face, "cad", "its mouth, and the opening of the form it fits"), f"{by[pid].name}: what sits on the middle of {o['id']}")
             else:
                 comp[r].setdefault("through", []).append(o["id"])
                 say.put(f"components.{r}.through", Figure(None, "cad", "its other mouths, each at an opening of the form"))
@@ -642,8 +663,9 @@ def describe(report: dict) -> str:
         out.append(f"  {r['n']}. {r['name']} -> {got}")
     for role, rs in quiet.items():
         out.append(f"  {len(rs)} {says[role]}: " + ", ".join(str(r["name"]) for r in rs[:6]) + (f" and {len(rs) - 6} more" if len(rs) > 6 else ""))
-    if report.get("skipped"):
-        out.append(f"  {len(report['skipped'])} rows are not parts: " + "; ".join(f"{t} ({w})" for _, t, w in report["skipped"][:4])[:300])
+    rest = [(t, w) for _, t, w in report.get("skipped", []) if t.strip(" |-:") and "header" not in w]
+    if rest:
+        out.append(f"  {len(rest)} rows are not parts: " + "; ".join(f"{t} ({w})" for t, w in rest[:6]))
     if report["assumed"]:
         out.append(f"Assumed, {len(report['assumed'])}:")
         out += list(dict.fromkeys(f"  {a['what']} = {a['value']}: {a['from']}" for a in report["assumed"]))
@@ -659,7 +681,7 @@ def describe(report: dict) -> str:
         if ms:
             out.append(f"{head}, {len(ms)}:")
             for m in ms:
-                out.append(f"  {m['id']}: {m['ask']} ({m['what']}; {m['why']})" + (f" Offered: {m['offer']}, {m['offerFrom']}." if "offer" in m else ""))
+                out.append(f"  {m['id']}: {m['ask']} ({m['why']})" + (f" Offered: {m['offer']}, {m['offerFrom']}." if "offer" in m else ""))
     out += [f"Note: {n}" for n in report["notes"]]
     if report.get("lint"):
         out.append("The brief is not sound: " + "; ".join(f"{x.get('path', '')} {x.get('message', '')}" for x in report["lint"]))

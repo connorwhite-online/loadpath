@@ -1,5 +1,5 @@
 {
- "_what": "What each list's lines are, read by hand from the maker's own documents on 2026-12-31. `rest` is the role of every line not named in `lines`; `has` are words that name one line. `is`: the maker's parts (file names in the interiors folder) the line stands for; `each`: one of them is one piece of the line. `given`: what the person says beside the list, the same as the hand-written brief so the two plans compare.",
+ "_what": "What each list's lines are, read by hand from the maker's own documents on 2026-12-31. `rest` is the role of every line not named in `lines`; `has` are words that name one line. `is`: the maker's parts (file names in the interiors folder) the line stands for; `each`: one of them is one piece of the line. `given`: what the person says beside the list, the same as the hand-written brief so the two plans compare. `said`: what the person answers when that question is asked, from the same documents; a question with no answer here has its offer accepted.",
  "tinywatch": {
   "list": "tinywatch.md",
   "from": "The seller's page for revision P10, https://www.lectronz.com/products/tinywatch-s3 (what is in the box, the 502530 cell they tried, two M2 screws, three buttons, a haptic motor with adhesive), and the case folder of github.com/TinyWATCH-S3/3D-Case-Models at a68a7dfb, read 2026-12-31. The wording is ours. The cell is the maker's; our hand-written brief has a smaller one (402025).",
@@ -87,11 +87,12 @@
     "TinyWATCH S3 PCB",
     "Case button"
    ]
-  }
+  },
+  "said": {}
  },
  "multisensor": {
   "list": "multisensor.csv",
-  "from": "The first 45 lines are the maker's own pcb/ESPHome-Indoor-Muiti-Sensor-BOM.csv, word for word with a File column added, github.com/mikelawrence/esphome-indoor-multi-sensor-hardware at 243d313a (CERN-OHL-P-2.0). The last ten are what enclosure/README.md and pcb/README.md there name beside it: the board file, the SEN66 and its cable, the printed parts, screws and gaskets. Read 2026-12-31.",
+  "from": "The first 45 lines are the maker's own pcb/ESPHome-Indoor-Muiti-Sensor-BOM.csv, word for word with a File column added, github.com/mikelawrence/esphome-indoor-multi-sensor-hardware at 243d313a (CERN-OHL-P-2.0). The last ten are what enclosure/README.md and pcb/README.md there name beside it: the board file, the SEN66 and its cable, the printed parts, screws and gaskets. Read 2026-12-31. Said when asked: the SEN66's size as loadpath.evals.interiors.multisensor has it and its 20 g from Sensirion's datasheet, table 1 (https://sensirion.com/media/documents/FAFC548D/693FBB15/PS_DS_SEN6x.pdf, read 2026-12-31); it stands in the back, and the motion sensor and the light look out of the front, which is the side of the board its file calls the bottom (U15 and D4).",
   "files": {
    "ESPHome-Indoor-Multi-Sensor.kicad_pcb": {
     "id": "esphome-multisensor-kicad",
@@ -183,6 +184,13 @@
    "rear": [
     "SEN66 Sensirion"
    ]
+  },
+  "said": {
+   "sensor.size": "55.2x25.6x21.2",
+   "sensor.mass": "20",
+   "zmin1.shows": "sensor:-z",
+   "zmax1.shows": "board:-z",
+   "zmax2.shows": "board:-z"
   }
  },
  "omi": {
@@ -359,7 +367,8 @@
    "eye": [
     "322081192"
    ]
-  }
+  },
+  "said": {}
  },
  "ubo": {
   "list": "ubo.csv",
@@ -458,11 +467,12 @@
    "front": [
     "Top PCB"
    ]
-  }
+  },
+  "said": {}
  },
  "neardap": {
   "list": "neardap.md",
-  "from": "The README of github.com/jjh686/Near-DAP-Enclosure at 83b5f7f4 (MIT): the board's name and its three sizes, two rows of 15 pins, the slim base and lid in PETG, a 3.6 mm cable tie. Our English for their Chinese. They give no height. Read 2026-12-31.",
+  "from": "The README of github.com/jjh686/Near-DAP-Enclosure at 83b5f7f4 (MIT): the board's name and its three sizes, two rows of 15 pins, the slim base and lid in PETG, a 3.6 mm cable tie. Our English for their Chinese. They give no height. Read 2026-12-31. Said when asked: the bare board's thickness, 1.6 mm, from scripts/build_neardap_case.py there; its USB-C is on its -y end and everything else on top.",
   "files": {},
   "given": {
    "use": "pocket",
@@ -519,6 +529,13 @@
    "boot": [
     "E528H-WS63"
    ]
+  },
+  "said": {
+   "board.size": "25.4x38.12x1.6",
+   "ymin1.shows": "board:-y",
+   "zmax1.shows": "board:+z",
+   "zmax3.shows": "board:+z",
+   "zmax4.shows": "board:+z"
   }
  }
 }

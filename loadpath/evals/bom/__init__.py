@@ -13,7 +13,7 @@ What comes out of `loadpath.product` is scored, and nothing in this folder reach
 | mouths | the maker's openings a part shows in, matched to the right line |
 | questions | what stops the run until it is answered, and how many more would only help |
 | assumed | figures nobody published, and `unsaid`: figures in the brief that the report gives no source for, or calls assumed and does not list |
-| lint, plan | whether the brief, with every offer accepted by name, is sound, and whether `loadpath enclosure` plans it (`plan`: placed, held, warnings) |
+| lint, plan | whether the brief, once each question is answered from the maker's documents or its offer is accepted by name, is sound, and whether `loadpath enclosure` plans it (`plan`: placed, held, warnings) |
 
 Not in it: whether the finished part is any good (`--run`), and how a person words a list by hand.
 """
@@ -197,22 +197,24 @@ def _rows(path: str) -> list:
 
 
 def run(name: str, out: str, truth: str | None = None, planned: bool = False) -> dict:
-    """One product: the brief as it comes, then again with every offer accepted by name. The score is of the second; the questions are the first's."""
+    """One product: the brief as it comes, then with each question a run waits for answered: by what the maker's documents say (`said`), or by its offer. The score is of the last; the questions are the first's."""
     from ...product import make_brief
     out = os.path.join(os.path.abspath(out), name)
     c = case(name, out, truth and os.path.join(os.path.abspath(truth), name))
     given = c["answer"]["given"]
     c["out"] = os.path.join(out, "first")
     brief, first = make_brief(c["form"], c["list"], c["out"], base_dir=out, name=name, **given)
-    asked, accept = first, set()
-    while True:                                                # what is accepted can raise the next question
-        more = {m["id"] for m in asked["missing"] if "offer" in m} - accept
-        if not more:
+    asked, accept, said, knows = first, set(), {}, c["answer"]["said"]
+    while True:                                                # an answer can raise the next question
+        new = {m["id"]: knows[m["id"]] for m in asked["missing"] if m["id"] in knows and m["id"] not in said}
+        more = {m["id"] for m in asked["missing"] if m["blocks"] and "offer" in m and m["id"] not in knows} - accept
+        if not more and not new:
             break
         accept |= more
-        c["out"] = os.path.join(out, "accepted")
-        brief, asked = make_brief(c["form"], c["list"], c["out"], base_dir=out, name=name, accept=sorted(accept), **given)
-    s = score(c, brief, asked)
+        said.update(new)
+        c["out"] = os.path.join(out, "answered")
+        brief, asked = make_brief(c["form"], c["list"], c["out"], base_dir=out, name=name, answers=said, accept=sorted(accept), **given)
+    s = {**score(c, brief, asked), "said": said, "accepted": sorted(accept)}
     s["questions"] = [sum(m["blocks"] for m in first["missing"]), sum(not m["blocks"] for m in first["missing"])]
     s["brief"] = os.path.join(c["out"], "product.brief.json") if brief else None
     s["stillOpen"] = [m["id"] for m in asked["missing"] if m["blocks"]]
