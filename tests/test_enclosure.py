@@ -516,7 +516,8 @@ def test_plug_loads_go_through_the_boards_mount():
     # counted against the skin round the port, not the hand's face 34 mm away
     rel = cl[0].pop("relativeTo")
     assert rel["region"] == "skin" and rel["shape"]["type"] == "box", rel
-    assert cl == [{"name": "conn-shift", "region": "mount-board", "maxTravel": 0.1, "cases": list(cs)}], cl
+    # the board takes its socket along, so what binds is the plug in the port: 2.4 mm in 4 mm
+    assert cl == [{"name": "conn-shift", "region": "mount-board", "maxTravel": 0.8, "cases": list(cs)}], cl
     assert not [x for x in lint(st, "study") if x["level"] == "error"], lint(st, "study")
     # abuse: the wrenching moments as a force at the lever
     cc, _ = connector_cases("usb-c", region="r", mouth=[0, 0, 0], out=[0, -1, 0], wide=[1, 0, 0], abuse=True)

@@ -30,7 +30,7 @@ mount, or the socket's own preserved body), with `at` set to where the plug
 pushes, so the lever arm's moment reaches the mounts too. The reaction is
 the hand holding the product (`hold`, optional; the study's supports
 otherwise). A travel limit on `region` in these cases (`maxShift`, mm)
-keeps the board from moving enough to flex the socket's solder joints.
+keeps the plug clear of its opening's edge.
 
 Numbers: USB-C from vendor qualification reports that cite the USB-IF
 Type-C specification and EIA-364-13 (insertion 5-20 N, extraction 8-20 N

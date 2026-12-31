@@ -3632,8 +3632,8 @@ _CONNECTOR = {"type": "object", "properties": {
     "wrench": {"type": "object", "properties": {"thin": _POS, "wide": _POS}, "additionalProperties": False,
                "description": "N·mm wrenching moments, with abuse"},
     "maxShift": {"type": "number", "minimum": 0, "description": "mm the socket may move against the skin round its port "
-                                                                "in these cases (0 for no cap). Default: 0.1 on a board "
-                                                                "(its legs), else the plug's gap to its opening"},
+                                                                "in these cases (0 for no cap). Default: the plug's gap to "
+                                                                "its opening, 0.1 where that is not known"},
     "retention": {"type": "object", "additionalProperties": _POS,
                   "description": "N the socket's legs (solder joints, shell tabs) are rated for, per force "
                                  "(insert, withdraw, side-thin+, ...) or 'all', from its datasheet: with a split, "
@@ -3833,7 +3833,7 @@ ENCLOSURE_SCHEMA = {
                           "description": "a plug pushed into a component's socket, pulled out and levered "
                                          "sideways (connectors.py), through the mount its board sits on, the "
                                          "hand holding the face across from the port; the board's travel is "
-                                         "capped (maxShift) so the socket's solder joints are not flexed"},
+                                         "capped (maxShift) at the plug's gap in its opening"},
             "rattle": {"type": "object", "properties": {
                 "band": {**_POS, "description": "handling band, Hz: each mounted component's resonance is kept "
                                                 "above it (default 150)"},

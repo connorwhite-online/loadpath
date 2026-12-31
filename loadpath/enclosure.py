@@ -72,8 +72,9 @@ OPENING_OFF = 0.1
 # mm: a landing patch narrower than twice this across an axis is left the
 # face's whole width there (a part landing on an edge)
 LANDING_MIN_HALF = 2.0
-# mm a socket soldered to its board may shift against the skin round its port
-SOCKET_LEG_SHIFT = 0.1
+# mm a socket's legs may give against its board, and the shift allowed in the port where the plug's gap in it is not
+# known (assumed)
+SOCKET_SHIFT = 0.1
 
 
 def _inner_centre(exterior, lo, hi, n: int = 28):
@@ -992,7 +993,10 @@ def enclosure(brief: dict, base_dir: str | None, out_dir: str, on_progress=None)
         for k_ in keep:
             if k_.get("id") == cid:
                 k_["connector"] = {"type": cn.get("type", "usb-c"), "out": _r(out), "wide": _r(wide),
-                                   "maxShift": float(max_shift), "surround": surround,
+                                   "surround": surround,
+                                   # what its legs give before a face has to take the force for them: the socket
+                                   # against its board, not the board against the shell
+                                   "maxShift": float(max_shift if cn.get("maxShift") is not None or root(cid) == cid else SOCKET_SHIFT),
                                    **{f: cn[f] for f in ("insert", "withdraw", "side", "abuse", "retention")
                                       if cn.get(f) is not None}}
     # rattle: every mounted component held still in the hand (feel.py
@@ -1747,19 +1751,20 @@ def _landing_patch(exterior, slab: dict, pts, d, skin=None) -> dict:
 
 
 def _socket_shift_limit(cn, cid, root, byid, ops_by_id, out, wide) -> float:
-    """How far a socket may move under its plug's loads. Soldered to a board
-    (installed on one), its legs take any shift between the two, and they
-    allow SOCKET_LEG_SHIFT. Held by the shell on its own (its board joined
-    by a cable), what binds is the plug in the opening: the plug's shell
-    may move as far as its gap to the opening's edge across each way it is
-    pushed (a USB-C plug, 8.25 x 2.40 mm, in a 9.2 x 3.6 mm port: 0.475)."""
+    """How far a socket may move under its plug's loads. A socket soldered to
+    its board moves with the board, so its legs feel nothing of how far the
+    board shifts in the shell; what binds, for it as for one the shell holds
+    on its own, is the plug in the opening: the plug's shell may move as far
+    as its gap to the opening's edge across each way it is pushed (a USB-C
+    plug, 8.25 x 2.40 mm, in a 9.2 x 3.6 mm port: 0.475). SOCKET_SHIFT where
+    the opening or the plug is not known, or leaves less."""
     from .connectors import CONNECTORS
-    if root(cid) != cid:
-        return SOCKET_LEG_SHIFT
     plug = (CONNECTORS.get(cn.get("type", "usb-c")) or {}).get("plug")
-    op = ops_by_id.get((byid[cid].get("alignTo") or {}).get("opening"))
+    ids = [o for c in (cid, root(cid)) for al in [byid[c].get("alignTo") or {}]
+           for o in [al.get("opening"), *(byid[c].get("through") or [])] if o]
+    op = next((ops_by_id[o] for o in ids if o in ops_by_id), None)
     if not plug or op is None:
-        return SOCKET_LEG_SHIFT
+        return SOCKET_SHIFT
     lo, hi = (np.asarray(v, float) for v in op["shape"].bounds())
     thin = np.cross(out, wide)
     gaps = []
@@ -1767,7 +1772,7 @@ def _socket_shift_limit(cn, cid, root, byid, ops_by_id, out, wide) -> float:
         span = float(np.abs(np.asarray(ax, float)) @ (hi - lo))
         gaps.append(0.5 * (span - float(plug[key])))
     g = min(gaps)
-    return round(g, 3) if g > SOCKET_LEG_SHIFT else SOCKET_LEG_SHIFT
+    return round(g, 3) if g > SOCKET_SHIFT else SOCKET_SHIFT
 
 
 def _landing_share(pts, at_floor, d) -> float:
