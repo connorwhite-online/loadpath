@@ -165,6 +165,13 @@ def make(arm, change, root, a):
         return {"seconds": t, "peakGB": None, "status": "ok"}
     if arm in ("loadpath", "loadpath-cold"):
         out = os.path.join(work, "out")
+        twin = os.path.join(root, "loadpath-cold" if arm == "loadpath" else "loadpath", change)
+        if change == "baseline" and arm not in a.redo and os.path.exists(os.path.join(twin, "row.json")):
+            # both arms start from the same run of the same study: it is made once
+            row = json.load(open(os.path.join(twin, "row.json")))
+            if row.get("mode") == ("full" if a.full else "quick"):
+                shutil.copytree(twin, work, dirs_exist_ok=True)
+                return {k: row.get(k) for k in ("seconds", "peakGB", "status", "claims", "tier", "code")}
         prev = os.path.join(root, "loadpath", "baseline", "out")
         if change != "baseline" and arm == "loadpath" and _claims(prev):
             cmd = py + ["rebuild", prev, study_path, "--out", out] + quick
@@ -273,12 +280,20 @@ def run_part(case, manifest, a):
                 print("prepared", work)
                 continue
             v = _validate(os.path.join(root, "studies", change + ".json"), work)
-            row = {"part": case["id"], "arm": arm, "change": change, "mode": mode, **m, **{k: v.get(k) for k in (
+            row = {"part": case["id"], "arm": arm, "change": change, "mode": mode, "code": _code(), **m, **{k: v.get(k) for k in (
                 "pass", "mass", "safetyFactor", "failures", "cases", "keepOutIntrusion", "preserveMissing", "fingerprint")}}
             json.dump(row, open(done, "w"), indent=1)
             rows.append(row)
             print(_line(row), flush=True)
     return rows
+
+
+def _code():
+    """The loadpath commit a row was made with ("+" when files were edited), or None outside a git checkout."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    git = lambda *a: subprocess.run(["git", "-C", here, *a], capture_output=True, text=True).stdout.strip()  # noqa: E731
+    sha = git("rev-parse", "--short", "HEAD")
+    return sha + ("+" if git("status", "--porcelain", "-uno") else "") if sha else None
 
 
 def _num(v, fmt):
@@ -294,6 +309,8 @@ def _line(r):
     c = r.get("claims")
     if c and bool(c.get("passes")) != bool(r["pass"]):
         notes += f"; the run itself says {'pass' if c.get('passes') else 'fail'}"
+    if c is None and r["arm"].startswith("loadpath") and r["arm"] != "loadpath-agent" and r.get("status") == "ok":
+        notes += "; the run delivered nothing and says so"
     if r.get("note"):
         notes += "; " + r["note"]
     s = r.get("seconds")
