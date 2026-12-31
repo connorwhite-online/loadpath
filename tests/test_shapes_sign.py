@@ -67,8 +67,27 @@ def test_an_inside_out_mesh_is_still_the_solid_it_encloses():
     assert abs(MeshShape(flipped).to_manifold().volume() - 24.0) < 1e-9
 
 
+def test_shapes_that_share_an_operand_read_it_once():
+    """An enclosure's load slices are its skin cut to a box, case after case (reconstruct's flush faces)."""
+    from loadpath.shapes import Boolean, Box, Sphere, Union, sdf_each
+
+    g = np.random.default_rng(0).uniform(-3, 3, (500, 3))
+    skin = Boolean("subtract", [Sphere([0, 0, 0], 2.0), Sphere([0, 0, 0], 1.5)])
+    slices = [Boolean("intersect", [skin, Box([x, -3, -3], [x + 1, 3, 3])]) for x in (-2, -1, 0, -2, -1, 0)]
+    shapes = slices + [skin, Union([skin, slices[0]]), Box([0, 0, 0], [1, 1, 1])]
+    calls, ball = [], skin.parts[0]
+    read = ball.sdf
+    ball.sdf = lambda p: calls.append(1) or read(p)
+    got = {id(s): d.copy() for s, d in sdf_each(shapes, g)}
+    assert len(calls) == 1 and len(got) == 6          # the second three slices are the first three
+    for s in shapes:
+        if id(s) in got:
+            assert np.array_equal(got[id(s)], s.sdf(g))
+
+
 if __name__ == "__main__":
     test_pseudo_normal_sign_matches_the_winding_number()
     test_a_shell_keeps_its_answer_for_a_read_only_grid_only()
     test_an_inside_out_mesh_is_still_the_solid_it_encloses()
-    print("all 3 passed")
+    test_shapes_that_share_an_operand_read_it_once()
+    print("all 4 passed")

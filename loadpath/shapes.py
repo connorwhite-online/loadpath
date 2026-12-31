@@ -653,9 +653,13 @@ class Union(Shape):
         self.shapes = list(shapes)
 
     def sdf(self, p):
-        out = self.shapes[0].sdf(p)
+        return self._combined(lambda s: s.sdf(p))
+
+    def _combined(self, read):
+        """The sdf from `read(shape)`, the sdf of one of this shape's own (sdf_each)."""
+        out = read(self.shapes[0])
         for s in self.shapes[1:]:
-            out = np.minimum(out, s.sdf(p))
+            out = np.minimum(out, read(s))
         return out
 
     def bounds(self):
@@ -686,9 +690,13 @@ class Boolean(Shape):
         self.parts = list(shapes)
 
     def sdf(self, p):
-        out = self.parts[0].sdf(p)
+        return self._combined(lambda s: s.sdf(p))
+
+    def _combined(self, read):
+        """The sdf from `read(shape)`, the sdf of one of this shape's own (sdf_each)."""
+        out = read(self.parts[0])
         for s in self.parts[1:]:
-            out = np.maximum(out, s.sdf(p)) if self.kind == "intersect" else np.maximum(out, -s.sdf(p))
+            out = np.maximum(out, read(s)) if self.kind == "intersect" else np.maximum(out, -read(s))
         return out
 
     def bounds(self):
@@ -867,6 +875,54 @@ class Shell(Shape):
 
     def to_spec(self):
         raise ValueError("a shell is derived from the study and has no JSON form of its own")
+
+
+def _read_key(shape):
+    """Equal for two shapes only if their sdf is the same: the same object, or
+    the same box, union, intersect or subtract of such."""
+    if type(shape) is Box:
+        return ("box", shape.lo.tobytes(), shape.hi.tobytes())
+    if type(shape) in (Boolean, Union):
+        return (shape.kind, *(_read_key(s) for s in _operands(shape)))
+    return id(shape)
+
+
+def _operands(shape):
+    return shape.parts if type(shape) is Boolean else shape.shapes if type(shape) is Union else ()
+
+
+def sdf_each(shapes, p):
+    """Yields (shape, its sdf at p) for each different one of `shapes`, an
+    operand several of them share read once and let go after its last use;
+    the values are the ones shape.sdf(p) gives. An enclosure's drop cases
+    load it slice by slice, each slice the skin cut to a box: the tool
+    grip's 128 load regions are 13 different ones and hold its skin 80
+    times, minutes a mesh on its fine grid. Do not write into what it yields."""
+    todo, uses, kept = {}, {}, {}
+    for s in shapes:
+        todo.setdefault(_read_key(s), s)
+
+    def count(s):
+        k = _read_key(s)
+        uses[k] = uses.get(k, 0) + 1
+        if uses[k] == 1:
+            for x in _operands(s):
+                count(x)
+
+    def read(s):
+        k = _read_key(s)
+        v = kept.pop(k, None)
+        if v is None:
+            v = s._combined(read) if _operands(s) else s.sdf(p)
+        uses[k] -= 1
+        if uses[k]:
+            kept[k] = v
+        return v
+
+    for s in todo.values():
+        count(s)
+    for s in todo.values():
+        yield s, read(s)
 
 
 def grow(shape: Shape, t: float) -> Shape:

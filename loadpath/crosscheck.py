@@ -1758,16 +1758,13 @@ def _held_distance(study, pts, skip=()):
     or a load of any case is applied over: the regions as the study draws
     them, not the nodes a mesh happened to put in them. Loads (case, load)
     in `skip` (a ring's solved contact) are not counted."""
+    from .shapes import sdf_each
+
+    on = list(study.supports) + [ld for ci, case in enumerate(study.load_cases) for li, ld in enumerate(case.loads)
+                                 if (ci, li) not in skip]
     d = np.full(len(pts), np.inf)
-    for sup in study.supports:
-        sh = sup.shape if sup.shape is not None else study.region_shape(sup.region)[0]
-        d = np.minimum(d, sh.sdf(pts))
-    for ci, case in enumerate(study.load_cases):
-        for li, ld in enumerate(case.loads):
-            if (ci, li) in skip:
-                continue
-            sh = ld.shape if ld.shape is not None else study.region_shape(ld.region)[0]
-            d = np.minimum(d, sh.sdf(pts))
+    for _, di in sdf_each([r.shape if r.shape is not None else study.region_shape(r.region)[0] for r in on], pts):
+        d = np.minimum(d, di)
     return d
 
 

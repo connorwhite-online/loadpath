@@ -367,9 +367,10 @@ def _shared_min(shapes, shape, origin, step, pts):
 
 def _min_sdf(shapes, pts):
     """min over `shapes` of their signed distance at `pts`."""
+    from .shapes import sdf_each
+
     out = None
-    for sh in shapes:
-        d = sh.sdf(pts)
+    for _, d in sdf_each(shapes, pts):
         out = np.array(d, float) if out is None else np.minimum(out, d, out=out)
     return out
 
@@ -400,9 +401,11 @@ def _grid_min_sdf(shapes, grid_shape, step, pts):
     The sign is exact, so the distance from outside is the distance to
     the shape's own cells (an EDT), less half a cell for the cell centers;
     never under the sdf's own bound."""
+    from .shapes import sdf_each
+
     out = None
-    for sh in shapes:
-        d = np.array(sh.sdf(pts), float)
+    for sh, d in sdf_each(shapes, pts):
+        d = np.array(d, float)
         if _boolean_in(sh):
             occ = (d <= 0.0).reshape(grid_shape)
             if occ.any() and not occ.all():
