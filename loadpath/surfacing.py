@@ -52,6 +52,8 @@ does:
   and on releases, rounded residuals and parallel constraints.
   Predicting a single release was checked against fresh QR on
   adjacent contacts and on the six Carrera windows through STEP.
+  Bounded residuals checked against prescribed minimum-norm solutions,
+  sparse Carrera samples and the same six reopened windows.
   Shared constraint rows checked at the cache limit and against the
   full projection history with and without wavelength weighting.
   Wavelength-weighted fourth derivatives checked on a mixed quartic,
@@ -2830,13 +2832,16 @@ def _project_heights(h0, z, peak, evaluate, row, modes, *, path=None, active=Non
     factors = None
     rank_tol = np.finfo(float).eps * len(h0)
 
-    def multipliers(r, values):
+    def lower_factor(r):
         minimum = rank_tol * np.abs(r).max()
         if not np.abs(r.diagonal()).min() > minimum:
             raise ValueError("cannot resolve dependent max_deviation constraints")
+        return np.asfortranarray(r.T)
+
+    def multipliers(r, values):
         # Both solves use the same lower triangle. Avoid a second
         # dispatch and copy of the active matrix for the transpose.
-        lower = np.asfortranarray(r.T)
+        lower = lower_factor(r)
         y, info = dtrtrs(lower, values, lower=True)
         candidate, status = dtrtrs(lower, y, lower=True, trans=1)
         if info or status or not np.isfinite(candidate).all():
@@ -2860,6 +2865,35 @@ def _project_heights(h0, z, peak, evaluate, row, modes, *, path=None, active=Non
             path.append(_ProjectionStep(key, ids.copy(), rows.copy(), rhs[:n].copy(),
                                         weights[:n].copy(), factors, h, size))
 
+    def bounded_contacts():
+        # For independent sample rows A, write A.T = Q R. Given
+        # residuals e in [-target, target], the shortest correction
+        # is d = Q R^-T (start - e). Q preserves length, so bounded
+        # least squares in e can find contacts on either side. Use only
+        # the proposed contacts, then refactor and check the dual.
+        from scipy.linalg import solve_triangular
+        from scipy.optimize import lsq_linear
+
+        samples = np.array([row(j) @ modes for j in range(len(z))])
+        r = np.linalg.qr(samples.T, mode="r")
+        transform = solve_triangular(lower_factor(r), np.eye(len(z)), lower=True)
+        result = lsq_linear(transform, transform @ start, bounds=(-target, target), method="bvls")
+        indices = np.flatnonzero(result.active_mask).tolist()
+        if not result.success or not indices:
+            raise ValueError("cannot resolve bounded max_deviation residuals")
+        sides = result.active_mask[indices].tolist()
+        signed = [side * samples[j] for j, side in zip(indices, sides, strict=True)]
+        return _ActiveHeights(indices, sides, signed, np.linalg.qr(np.asarray(signed).T))
+
+    def solve_contacts():
+        n = len(ids)
+        rhs[:n] = signs * start[ids] - target
+        candidate, y = multipliers(factors[1], rhs[:n])
+        if candidate.min() < 0:
+            raise ValueError("max_deviation constraints need a fresh projection")
+        weights[:n] = candidate
+        return h0 - modes @ (factors[0] @ y)
+
     i = np.argmax(np.abs(err))
     signs = []
     if active and abs(err[i]) > peak:
@@ -2867,13 +2901,7 @@ def _project_heights(h0, z, peak, evaluate, row, modes, *, path=None, active=Non
         # sides can change through rounding when more samples arrive.
         # Recompute the dual solution, assigning zero to all new rows.
         ids, signs, rows, factors = active[0]
-        n = len(ids)
-        rhs[:n] = signs * start[ids] - target
-        candidate, y = multipliers(factors[1], rhs[:n])
-        if candidate.min() < 0:
-            raise ValueError("previous max_deviation constraints need a fresh projection")
-        weights[:n] = candidate
-        h = h0 - modes @ (factors[0] @ y)
+        h = solve_contacts()
         err, i = worst_error(h)
         ids, signs, rows = ids.copy(), signs.copy(), rows.copy()
 
@@ -2881,11 +2909,7 @@ def _project_heights(h0, z, peak, evaluate, row, modes, *, path=None, active=Non
     # Bound the number of pivots by the number of samples.
     resume = None
     for step in range(len(z) + 1):
-        if abs(err[i]) <= peak:
-            if active is not None and ids:
-                active[:] = [_ActiveHeights(ids, signs, rows, factors)]
-            return h, np.sqrt(np.mean(err**2))
-        if i in ids or len(ids) == len(h0):
+        if abs(err[i]) <= peak or i in ids or len(ids) == len(h0):
             break
         sign = np.sign(err[i])
         value = sign * start[i] - target
@@ -3008,7 +3032,19 @@ def _project_heights(h0, z, peak, evaluate, row, modes, *, path=None, active=Non
                 del signs[drop]
         else:
             break
-    raise ValueError("could not resolve max_deviation with this panel net")
+    else:
+        # A released sample can return at the opposite limit. After
+        # exhausting the pivots, try residual coordinates only where
+        # the sample rows can be independent.
+        if abs(err[i]) > peak and len(z) <= len(h0):
+            ids, signs, rows, factors = bounded_contacts()
+            h = solve_contacts()
+            err, i = worst_error(h)
+    if not abs(err[i]) <= peak:
+        raise ValueError("could not resolve max_deviation with this panel net")
+    if active is not None and ids:
+        active[:] = [_ActiveHeights(ids, signs, rows, factors)]
+    return h, np.sqrt(np.mean(err**2))
 
 
 @lru_cache(maxsize=1)

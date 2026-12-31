@@ -775,6 +775,54 @@ def test_scattered_projection_drops_an_interior_multiplier_then_adds_a_contact()
     np.testing.assert_allclose(rms, np.sqrt(np.mean((expected - z)**2)), rtol=0, atol=1e-14)
 
 
+def test_scattered_projection_checks_the_last_pivot_before_trying_bounded_residuals():
+    from unittest.mock import patch
+
+    # The first site hits its upper limit, then its neighbour releases
+    # it. The last pivot restores it at the lower limit. Multipliers
+    # 1 and 7 certify the minimum at those final heights.
+    modes = np.array([[-3., 1.], [1., 0.]])
+    expected = modes @ (modes.T @ [1., 7.])
+    target = 1 - np.sqrt(np.finfo(float).eps)
+    z = expected + target
+    with patch("scipy.optimize.lsq_linear", side_effect=AssertionError):
+        h, rms = S._project_heights(np.zeros(2), z, 1., lambda p: p, np.eye(2).__getitem__, modes)
+    np.testing.assert_allclose(h, expected, rtol=0, atol=1e-14)
+    np.testing.assert_allclose(rms, target, rtol=0, atol=1e-14)
+
+
+def test_scattered_projection_recovers_opposite_contacts_and_checks_the_proposal():
+    from unittest.mock import patch
+
+    # Three returning contacts exhaust the pivot search. Include both
+    # signs, a slack site and a free mode outside the sampled subspace.
+    modes = np.eye(8)
+    modes[:6, :6] = np.kron(np.eye(3), [[-3., 1.], [1., 0.]])
+    dual = np.array([1., 7., -1., -6., 1., 5., 0., 0.])
+    expected = modes @ (modes.T @ dual)
+    target = 1 - np.sqrt(np.finfo(float).eps)
+    z = expected[:7] + target * np.sign(dual[:7])
+    z[-1] = .25
+    args = np.zeros(8), z, 1., lambda p: p[:7], np.eye(8).__getitem__, modes
+    for cache in ({"active": []}, {"path": []}):
+        for _ in range(2):
+            h, rms = S._project_heights(*args, **cache)
+            np.testing.assert_allclose(h, expected, rtol=0, atol=1e-14)
+            assert np.max(abs(h[:7] - z)) <= 1.
+            np.testing.assert_allclose(rms, np.sqrt((6*target**2 + .25**2)/7), rtol=0, atol=1e-14)
+
+    # Omit five contacts, then give the remaining one the wrong sign.
+    # A reported success must pass both the peak and multiplier checks.
+    with patch("scipy.optimize.lsq_linear") as solve:
+        solve.return_value.success = True
+        solve.return_value.active_mask = np.array([0, -1, 0, 0, 0, 0, 0])
+        with np.testing.assert_raises_regex(ValueError, "could not resolve max_deviation"):
+            S._project_heights(*args)
+        solve.return_value.active_mask[1] = 1
+        with np.testing.assert_raises_regex(ValueError, "fresh projection"):
+            S._project_heights(*args)
+
+
 def test_scattered_projection_predicts_one_release_only_if_the_old_site_has_slack():
     from scipy.linalg import lapack, qr_delete
     from unittest.mock import patch
