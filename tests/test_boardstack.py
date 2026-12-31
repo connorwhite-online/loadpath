@@ -136,3 +136,42 @@ def test_a_kicad_board_says_which_is_pin_1():
     m, = on.part.mates
     assert m.male and m.face == "+z" and len(m.pins) == 4 and m.pin1 == m.pins[0]
     assert np.allclose(np.diff(np.array(m.pins), axis=0)[:, 1], -2.54, atol=1e-3)
+
+
+def test_a_stack_in_a_brief_is_boards_installed_on_one_another(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from loadpath import product
+    _box([-60, -40, -20], [60, 90, 20]).export(tmp_path / "form.stl")
+    slot = [[-4.5, -1.6], [4.5, -1.6], [4.5, 1.6], [-4.5, 1.6]]
+    mass = {"size": CAD, "mass": Figure(0.02, "given")}
+    li = lambda n, name: SimpleNamespace(n=n, name=name, text=name, role="place", why="", quantity=1, refs=[], mpn=None, maker=None, size=None, mass=None, file=None, raw={})
+
+    def go(guest, **k):
+        guest = dataclasses.replace(guest, figures=mass, mouths=[Mouth("out", "+x", [65.0, 20.0, 2.0], slot, "usb-c", source=CAD)])
+        pi, lines = devboards.find(li(1, "Raspberry Pi 4 Model B")), [li(1, "Raspberry Pi 4 Model B"), li(2, guest.name)]
+        seen = {}
+
+        def match(ps, form, openings=None):
+            seen.update({p.id: p for p in ps})
+            hole = lambda m, i: {"id": i, "face": m.face, "centre": m.centre, "outline": [[1.2 * a, 1.2 * b] for a, b in m.outline]}
+            got = [(p.id, m) for p in ps for m in p.mouths if m.id in ("rj45", "out") and (p.on or p.id == "pi-4b")]
+            return {"matched": [{"part": p, "mouth": m.id, "opening": hole(m, f"{m.face}{i + 1}")} for i, (p, m) in enumerate(got)], "proposed": [], "idle": []}
+        reader = SimpleNamespace(read_bom=lambda src, base_dir=None: lines, resolve=lambda ls, **_: {"parts": [pi, guest], "missing": []})
+        monkeypatch.setattr(product, "_piece", {"bom": reader, "portopenings": SimpleNamespace(match=match), "boardstack": boardstack}.get)
+        return *product.make_brief(str(tmp_path / "form.stl"), [], str(tmp_path / "out"), use="table", material="pa12", process="mjf", **k), seen
+    brief, rep, seen = go(hat(pin1=0))
+    assert rep["ready"] and seen["hat"].on == "pi-4b" and rep["stacks"][0]["on"] == "pi-4b"
+    by = {c["id"]: c for c in brief["components"]}
+    assert by["hat"]["installedOn"] == "pi-4b" and by["pi-4b"]["place"] == "auto"
+    # each hole on the board whose port is there, not all of them on the one at the bottom
+    mine = {i: {i, *(k for k, c in by.items() if c.get("installedOn") == i and k not in ("hat", "pi-4b"))} for i in ("hat", "pi-4b")}
+    holes = {i: {o for k in ks for o in [*by[k].get("through", []), (by[k].get("alignTo") or {}).get("opening")] if o} for i, ks in mine.items()}
+    assert holes == {"pi-4b": {"xmax1"}, "hat": {"xmax2"}}
+    assert "Plugged together: hat on pi-4b" in product.describe(rep)
+    loose = hat(name="Relay board, plugs onto the 40-pin header")
+    brief, rep, _ = go(loose)
+    ask, = [m for m in rep["missing"] if m["id"] == "hat.onto"]
+    assert not rep["ready"] and ask["blocks"] and ask["offer"] == "apart"
+    brief, rep, _ = go(loose, accept=["hat.onto"])
+    assert "installedOn" not in next(c for c in brief["components"] if c["id"] == "hat")
