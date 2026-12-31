@@ -78,6 +78,26 @@ def test_a_side_no_member_reaches_is_the_drawn_cylinder(elbow):
         assert len(hit) == len(t) and np.abs(r - 9.0).max() < 0.02
 
 
+def test_a_seat_under_a_screw_head_keeps_a_whole_wall_round_it():
+    """The boss's end face is a seat inside the design space and the head's clearance starts on it: the wall round the clearance came
+    out in parts, with a chip at the seat's rim wherever it ended (wall bracket)."""
+    raw = {**ELBOW, "minMember": 3.0, "designSpace": [{"type": "box", "min": [-12, -12, 0], "max": [34, 12, 14]}],
+           "preserve": [{"id": "seat", "shape": {"type": "cylinder", "center": [0, 0, 3], "axis": "z", "length": 6, "r": 6}}],
+           "keepOut": [{"id": "screw", "shape": {"type": "cylinder", "center": [0, 0, 3], "axis": "z", "length": 20, "r": 2.75}},
+                       {"id": "head", "shape": {"type": "cylinder", "p0": [0, 0, 6], "p1": [0, 0, 15], "r": 5.5}}],
+           "supports": [{"region": "screw"}],
+           "loadCases": [{"name": "push", "loads": [{"shape": {"type": "box", "min": [30, -12, 0], "max": [34, 12, 14]}, "force": [0, 0, -100]}]}],
+           "resolution": {"pitch": 1.8}}
+    st = study_from_dict(raw)
+    d = build_domain(st)
+    c = d.mesh.elem_centers()
+    beam = np.maximum(np.abs(c[:, 1]) - 7.0, np.abs(c[:, 2] - 6.0) - 4.0)       # runs over the boss from x = -3 on: open at the back
+    x = np.clip(0.5 - np.maximum(beam, -3.0 - c[:, 0]) / d.pitch, 0.0, 1.0)
+    mesh, info = rc.reconstruct(st, d, np.where(d.preserve, 1.0, x))
+    seat = transitions(st, mesh)["regions"][0]
+    assert info["watertight"] and seat["raggedShare"] < RAGGED and seat["tornPatch"] < 3, seat
+
+
 def test_a_cast_boss_has_no_saw_teeth_round_its_end_face(monkeypatch):
     """The drafted design space ended on the end face's own plane, so the mesh wandered over it there; now the body runs on past the
     plane and the exact trim ends it."""
@@ -87,6 +107,6 @@ def test_a_cast_boss_has_no_saw_teeth_round_its_end_face(monkeypatch):
         return max(r["raggedShare"] for r in transitions(st, rc.reconstruct(st, d, x)[0])["regions"])
 
     now, rims = worst(), rc._past_rims
-    monkeypatch.setattr(rc, "_past_rims", lambda *a, back=0.5: rims(*a) if back == 0.5 else [])      # as it was: only the cover runs on
+    monkeypatch.setattr(rc, "_past_rims", lambda *a, back=0.5, **k: rims(*a, back=back, **k) if back != 2.0 else [])      # as it was: only the cover runs on
     was = worst()
     assert now < 0.5 * RAGGED and was > now, (now, was)
