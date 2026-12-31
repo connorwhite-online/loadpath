@@ -1352,6 +1352,32 @@
     "strength"
    ],
    "note": "1 solids"
+  },
+  {
+   "id": "neardap-snapfit-enclosure",
+   "name": "Near-DAP snap-fit debugger enclosure (base and lid)",
+   "url": "https://raw.githubusercontent.com/jjh686/Near-DAP-Enclosure/83b5f7f4b72a48064863ab152d9a645b70a8ba47/step/NearDAP_Enclosure.STEP",
+   "licence": "MIT",
+   "units": "mm",
+   "kind": "snap-fit enclosure",
+   "publicOk": true,
+   "sha256": "221d443778768468d5cdd758aa5558fdd44acac5c48885ca3328172e98c32834",
+   "bytes": 3001128,
+   "pinned": "2026-12-31",
+   "realSizeMm": [
+    46.8,
+    48.0,
+    12.0
+   ],
+   "industry": "electronics",
+   "process": [
+    "fdm"
+   ],
+   "physics": [
+    "enclosure",
+    "fit"
+   ],
+   "note": "2 solids"
   }
  ],
  "cases": [

@@ -107,6 +107,7 @@ Not done: OpenFlexure (a shallow gitlab clone did not finish in 200 s from the c
 | Foundation Passport hardware wallet | github.com/Foundation-Devices/passport-assembly `Mechanical Design Files/STEP Files/` | CERN-OHL-S-2.0 (LICENSE.txt read) | pinned `passport-rear-housing` (33.5 x 99.1 x 19.2 mm, 1 solid); front housing and cover are STL only there | designed handheld housing |
 | Purdue ROV Maelstrom frame | github.com/purduerov/ROV-Maelstrom `Mechanical/Frame/Frame Test/Frame Epsilon.STEP` | MIT (LICENSE read) | pinned `rov-frame-epsilon` (394 x 330 x 483 mm, 1 solid, 11 interfaces) | marine: thruster thrust sets the frame load; not written |
 | TinyWATCH S3 smartwatch case (FDM) | github.com/TinyWATCH-S3/3D-Case-Models `Basic Case - FDM printing/revision p10/` | GPL-3.0 (LICENSE read) | pinned `tinywatch-case-front` (STL, 37 x 49 x 9 mm, watertight) | wearable |
+| Near-DAP debugger enclosure (snap-fit base and lid) | github.com/jjh686/Near-DAP-Enclosure `step/NearDAP_Enclosure.STEP` | MIT (LICENSE read) | pinned `neardap-snapfit-enclosure` (46.8 x 48 x 12 mm, 2 solids) | snap-fit cantilevers for the F6 snap-fit piece |
 | FloodNet flood sensor solar panel mount | github.com/floodnet-nyc/flood-sensor `hardware/solar-mount/Autodesk/` | CC BY-NC-SA 4.0 (LICENSE read): evaluation only, link and checksum in the repo, file fetched at run time | pinned `floodnet-solar-mount` (72 x 52 x 68 mm, 1 solid, 2 interfaces) | outdoor energy: wind load on a panel sets the load; not written |
 | Modem Terra (pocket compass, shell 85 x 73 x 44 mm) | github.com/modem-works/terra `STL Files/` commit e2c2bcc | GPL-3.0 (LICENSE read) | pinned `terra-shell-top`, `terra-shell-bottom` (resin), `terra-skeleton-bottom` (SLS); top skeleton listed (2.5 MB) | Adafruit ESP32 Feather V2, Waveshare 1.28 in round GC9A01 display, Adafruit push-button power switch, Beitian BN-880 GPS, CMPS12 compass, vibration motor with driver, round battery; assembly guide PDF |
 
@@ -134,7 +135,7 @@ Build it: `python -m loadpath.evals.truth.dream_recorder DIR`, then `loadpath en
 |---|---|---|---|---|
 | robotics | 11 | amazinghand-proximal-stall, duck-stand-robot-weight, so-arm-base-mount-stall, so101-base, so101-rotation-pitch, so101-rotation-pitch-stall, so101-under-arm, so101-upper-arm, so101-wrist-roll-pitch, so101-wrist-roll-pitch-stall | fdm | fit, strength, surfacing |
 | consumer-electronics | 8 | flipper-one, flipper-one-measured, flipper-one-mild, flipper-zero-body, ploopy-mouse | fdm | enclosure, strength, surfacing |
-| electronics | 3 |  | fdm | enclosure |
+| electronics | 4 |  | fdm | enclosure, fit |
 | imaging | 4 |  | fdm | enclosure, strength, surfacing |
 | machine-tools | 5 | voron-uhp-mount-psu-weight, voron-umbilical-mount-chain | fdm | flow, strength |
 | aerospace-uav | 4 |  | fdm | strength |
@@ -154,3 +155,6 @@ Build it: `python -m loadpath.evals.truth.dream_recorder DIR`, then `loadpath en
 
 Gaps (no source carries them): industries: furniture-architecture, sports-outdoor, agriculture, heat-and-fluid, toys-instruments; processes: sls-mjf, sheet-metal, injection-moulding, casting, metal-am; physics: stiffness, buckling, thermal, impact, fatigue, vibration
 <!-- coverage:end -->
+
+
+Not found with real CAD under a clear licence (2026-12-31): injection-moulded part with draft and ribs, sheet-metal part with flat pattern, casting, a part with weld, spring or shaft. Repo searches for these return student portfolios with no licence. Passport housing is a designed handheld housing but its README states no process, so it is tagged unstated. Still open for F4.3, F6.2, F6.3.
