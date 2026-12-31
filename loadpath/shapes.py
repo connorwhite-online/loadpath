@@ -477,7 +477,9 @@ class MeshShape(Shape):
         idx = np.argwhere(band)
         pts = origin + (idx + 0.5) * pitch
         coarse = dist[band]
-        exact = self.exact_sdf(pts, grid_sign=coarse, cell=pitch)
+        exact = self._band_by_faces(band, pts, coarse, origin, pitch, width)
+        if exact is None:
+            exact = self.exact_sdf(pts, grid_sign=coarse, cell=pitch)
         out = dist.copy()
         out[band] = exact
         try:
@@ -486,6 +488,23 @@ class MeshShape(Shape):
         except OSError:
             pass
         return out
+
+    def _band_by_faces(self, band, pts, coarse, origin, pitch, width):
+        """`exact_sdf` at a band of the grid's own nodes without libigl, compiled: trimesh's closest_point took minutes there, so
+        callers left the band out and their distances half a cell off. None where libigl is there to do it, or numba is not."""
+        from . import trilerp
+        try:
+            import igl  # noqa: F401
+            return None
+        except ImportError:
+            if trilerp.nb is None:
+                return None
+        d, face, foot = trilerp.near_faces(self.mesh.vertices, self.mesh.faces, origin, pitch, band, width + 2.0 * pitch)
+        sign = np.sign(coarse)
+        near = (face >= 0) & (np.minimum(np.abs(coarse), d) < 1.5 * pitch)
+        if near.any():
+            sign[near] = self._side(pts[near], foot[near], face[near])
+        return np.where(face >= 0, sign * d, coarse)
 
     def exact_band(self, width: float, out: float = 0.0):
         """Ask for exact distances within `width` mm of the surface (an

@@ -1240,14 +1240,9 @@ def _body(mesh):
 
 
 def _faces_exact(sh, width: float | None = None) -> None:
-    """A mesh's distances exact within three of its grid's cells (or `width` mm), where
-    libigl is installed to do it in a second or two; else as they are. Read
+    """A mesh's distances exact within three of its grid's cells (or `width` mm). Read
     between the grid's nodes a point in a corner still comes out up to a
     third of a cell too near, never too far (`_exact_room`, `exact`)."""
-    try:
-        import igl  # noqa: F401
-    except ImportError:
-        return
     if getattr(sh, "mesh", None) is not None:
         sh.exact_band(width or 3.0 * float(np.max(sh.mesh.extents)) / sh._GRID_CELLS)
 
