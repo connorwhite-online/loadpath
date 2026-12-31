@@ -1094,8 +1094,10 @@ def solid(it: Interior, ribs: Ribs, pitch: float = 0.3, fillet: float | None = N
 
     def leaf(a, c, z, cs, held):
         """How deep a point lies (> 0) in what of this rib its own width does not fit into: the leaf left standing
-        past a room that cuts it off from the wall, 0.4 mm by 8 beside the puck's hooks. None is drawn."""
-        from scipy.ndimage import binary_opening, label
+        past a room that cuts it off from the wall, 0.4 mm by 8 beside the puck's hooks; or in what hangs free of the
+        wall, back down over such a room from where the rib still stands (stubs beside the puck cover's arms, over the
+        base's lip). None is drawn."""
+        from scipy.ndimage import binary_dilation, binary_opening, label
         o, t = [i for i in range(3) if i != a], 0.25 * b
         ax = [np.arange(it.box[0][i] - 1.0, it.box[1][i] + 1.0 + t, t) for i in o]
         P = np.zeros((len(ax[0]) * len(ax[1]), 3))
@@ -1103,11 +1105,17 @@ def solid(it: Interior, ribs: Ribs, pitch: float = 0.3, fillet: float | None = N
         f = -np.asarray(ext.sdf(P)) + lattice(it.lift, P) - wall
         rib = (tops(P, f, a, c, z, cs, held, lattice(it.reach, P), lattice(most, P)) < 0) & (f > 0) & \
             (lattice(np.minimum(it.keep, 9.0), P) > it.clearance) & (lattice(np.minimum(it.cut, 9.0), P) > 0)
-        rest = (f <= 0) | (lattice(np.minimum(it.mount, 9.0), P) < 0) | (lattice(np.minimum(it.region, 9.0), P) < 0)
-        rib, rest = (q.reshape(len(ax[0]), len(ax[1])) for q in (rib & ~rest, rest))
+        foot = (f <= 0) | (lattice(np.minimum(it.mount, 9.0), P) < 0)
+        past = lattice(np.minimum(it.region, 9.0), P) < 0
+        foot, rest, rib, f = (q.reshape(len(ax[0]), len(ax[1])) for q in (foot & ~past, foot | past, rib & ~foot & ~past, f))
+        # what stands is reached from the wall or a mount going up, a step sideways for each step of height at most
+        stands, near = foot, np.ones((3, 3))
+        for h in np.arange(t, float(f[rib].max(initial=0.0)) + 2 * t, t):
+            stands = binary_dilation(stands, near) & (foot | (rib & (f <= h))) | stands
+        all_, rib = rib, rib & stands
         k = np.arange(-2, 3)                                       # a disc as wide as the rib, less a step
         disc = np.hypot(*np.meshgrid(k, k)) * t <= 0.5 * b - 0.25 * t
-        lab, n = label(rib & ~binary_opening(np.pad(rib | rest, 3, mode="edge"), disc)[3:-3, 3:-3], np.ones((3, 3)))
+        lab, n = label(all_ & ~binary_opening(np.pad(rib | rest, 3, mode="edge"), disc)[3:-3, 3:-3], np.ones((3, 3)))
         big = np.bincount(lab.ravel(), minlength=n + 1) * t * t > 0.25 * b * b       # not a corner's rounding
         big[0] = False
         gone = big[lab]

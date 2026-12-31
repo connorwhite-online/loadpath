@@ -365,3 +365,16 @@ def test_no_rib_hangs_across_an_open_top(tray):
     mesh = solid(tray, Ribs(1.2, 1.2, tray.planes, [3.0] * len(tray.planes)), pitch=0.36)[0]
     P = mesh.triangles_center
     assert not ((np.abs(P[:, 0]) < 24) & (np.abs(P[:, 1]) > 7) & (np.abs(P[:, 1]) < 12) & (P[:, 2] > 8)).any()
+
+
+def test_no_rib_runs_on_past_where_it_leaves_the_wall():
+    """A room along the wall's upper half cuts the ribs' feet off there: they end a rib's height on, and no blade runs
+    on beside the room to the rim, free of the wall."""
+    raw = _tray()
+    raw["keepOut"].append({"id": "slot", "bore": False, "shape": {"type": "box", "min": [-28.8, -16.8, 3.0], "max": [28.8, -15.0, 13.0]}})
+    it = Interior(study_from_dict(raw), 1.2, 1.2, cell=2.4)
+    it.prepare(it.crossed([(0, -18.0), (0, 18.0)]))
+    P = solid(it, Ribs(1.2, 1.2, it.planes, [4.0] * len(it.planes)), pitch=0.36)[0].triangles_center
+    near = (np.abs(np.abs(P[:, 0]) - 18.0) < 1.0) & (P[:, 1] > -14.6) & (P[:, 1] < -12.0)
+    assert (near & (P[:, 2] > 3) & (P[:, 2] < 5.4)).any()                    # the floor's own rib
+    assert not (near & (P[:, 2] > 9.0) & (P[:, 2] < 12.0)).any()
