@@ -1,6 +1,6 @@
 """An assembled board's STEP file as one part: its body with everything on it, and the ports and buttons its maker named.
 
-    find(line)        # a Part for a line whose file is a STEP of more than one body, else None
+    find(line)        # a Part for a line whose file is a STEP, else None
 
 A maker's export of a board is a thousand small solids in one file, some of them not closed, chips drawn a solder joint above the copper, and
 no word on which of them a person has to reach. What a housing needs from it is one closed body and the mouth of each port:
@@ -192,9 +192,18 @@ def _mouths(ports, lo, hi, n, file):
 
 
 def find(line, base_dir=None) -> Part | None:
-    """The part of a line whose file is an assembled board's STEP."""
+    """The part of a line whose file is a STEP: a board with its parts on, or a single body as it is. None for a line with no such file."""
     f = getattr(line, "file", None)
     if not f or not str(f).lower().endswith((".step", ".stp")):
         return None
     path = f if os.path.isabs(f) else os.path.join(base_dir or "", f)
-    return read_board_step(path, name=line.name) if os.path.isfile(path) else None
+    if not os.path.isfile(path):
+        return None
+    kind = getattr(line, "kind", None) or "board"
+    p = read_board_step(path, id=kind, name=line.name)
+    if p is None:
+        from .cadimport import load_part
+        m = load_part(path, TOL).mesh
+        p = Part(kind, line.name, kind, solid=m, figures={"size": Figure(np.round(np.ptp(m.bounds, axis=0), 3).tolist(), "cad", os.path.basename(path))})
+    p.kind = kind
+    return p

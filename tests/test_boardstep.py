@@ -89,6 +89,9 @@ def test_a_line_with_another_kind_of_file_is_for_someone_else(step):
     assert boardstep.find(SimpleNamespace(name="x", file="x.stl")) is None and boardstep.find(SimpleNamespace(name="x", file=None)) is None
     p = boardstep.find(SimpleNamespace(name="Main board", file=step.name), base_dir=str(step.parent))
     assert p.name == "Main board" and p.placeable
+    _write([_solid(0, 0, 0, 30, 20, 2, "GLASS")], step.parent / "glass.step")                                    # one body: the part itself
+    p = boardstep.find(SimpleNamespace(name="Display", kind="display", file="glass.step"), base_dir=str(step.parent))
+    assert p.kind == "display" and p.value("size") == [30, 20, 2] and p.mouths == []
 
 
 if __name__ == "__main__":
