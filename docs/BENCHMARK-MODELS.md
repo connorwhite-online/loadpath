@@ -98,6 +98,17 @@ Not done: OpenFlexure (a shallow gitlab clone did not finish in 200 s from the c
 | OpenAI ImageGenCam (Pi Zero 2 W camera with a folding case) | github.com/openai/imagegencam `3d model/step/` commit 3475b97 | Apache-2.0 (LICENSE read) | pinned `imagegencam-folding-case` (163 x 153 x 5.6 mm flat, 4 interfaces); buttons and clip-on lens are separate STEP files, not pinned | Pi Zero 2 W, camera module, buttons |
 | ESPHome indoor multi-sensor (wall-corner air-quality and presence sensor with speaker) | github.com/mikelawrence/esphome-indoor-multi-sensor-hardware `enclosure/3d-printing/Corner-Mount/` commit 243d313 | CERN-OHL-P-2.0 (LICENSE read) | pinned `esphome-multisensor-front` (51 x 51 x 62 mm, 2 interfaces), `esphome-multisensor-back` (no interfaces); import-checks closed | ESP32-S3, mmWave radar, PIR, SEN66 air sensor, speaker with gasket; angle-wallplate variants also in the repo, not pinned |
 | Seeed reCamera (modular open-source AI camera: core, bases, sensor covers, gimbal) | github.com/Seeed-Studio/OSHW-reCamera-Series `hardware/recamera-2002/` commit f5fcf0a | Apache-2.0 (LICENSE read) | pinned `recamera-gimbal-middleframe` (40 x 16.6 x 40 mm, 1 solid, 2 interfaces); the 10 MB base-B1 STEP is a 93-solid assembly, listed not pinned (needs `--part`) | RISC-V SoC, camera sensor, gimbal motors |
+| Open BVM ventilator planetary gear module (bag-valve-mask ventilator) | github.com/whpthomas/open_bvm_ventilator `cad/Planetary Gear Module v11.step` | GPL-3.0 (LICENSE read) | pinned `openbvm-planetary-gear` (90 x 102 x 127 mm, 27 solids, an assembly: needs `--part`); the 30 MB bag-press STEP is listed, not pinned | medical, mechanism (gears); the bag-press load is the squeeze force of a bag valve mask: not written |
+| Open prosthetic hand (Prosthetic_Hand) | github.com/timohueser/Prosthetic_Hand `3D_Files/Palm/Palm.stl` | GPL-3.0 (LICENSE read) | pinned `prosthetic-hand-palm` (STL, 21k faces, not watertight as published) | medical; grip force would set the load |
+| OpenBot robot car body | github.com/ob-f/OpenBot `body/diy/cad/regular_body/body_bottom.stl` | MIT (LICENSE read) | pinned `openbot-body-bottom` (STL, 240 x 150 x 29.5 mm, watertight) | small wheeled vehicle |
+| Nakuja N2 rocket airframe | github.com/nakujaproject/airframeN2 `CAD/N2 CAD airframe/` | MIT (LICENSE read) | pinned `nakuja-rocket-airframe` (1300 x 200 x 180 mm, 6 solids); motor-case assembly STEP listed | aerospace: thrust and drag give the axial and bending load; not written |
+| SRD-1 drone arm | github.com/MilosRasic98/SRD-1 `3D Models/Base Assembly/Drone Arm.stl` | MIT (LICENSE read) | pinned `srd1-drone-arm` (STL, 108k faces, watertight) | UAV arm, thrust gives the load; not written |
+| Modem Terra incense burner | github.com/modem-works/terra-incense `Terra_Incense_Burner.stl` | NO LICENCE STATED (published for download); evaluation only, per Connor: the repo commits link and checksum, never the file | pinned `terra-incense-burner` (STL, 421k faces, watertight, 80 x 80 x 26 mm) | designed object; surfacing |
+| Foundation Passport hardware wallet | github.com/Foundation-Devices/passport-assembly `Mechanical Design Files/STEP Files/` | CERN-OHL-S-2.0 (LICENSE.txt read) | pinned `passport-rear-housing` (33.5 x 99.1 x 19.2 mm, 1 solid); front housing and cover are STL only there | designed handheld housing |
+| Purdue ROV Maelstrom frame | github.com/purduerov/ROV-Maelstrom `Mechanical/Frame/Frame Test/Frame Epsilon.STEP` | MIT (LICENSE read) | pinned `rov-frame-epsilon` (394 x 330 x 483 mm, 1 solid, 11 interfaces) | marine: thruster thrust sets the frame load; not written |
+| TinyWATCH S3 smartwatch case (FDM) | github.com/TinyWATCH-S3/3D-Case-Models `Basic Case - FDM printing/revision p10/` | GPL-3.0 (LICENSE read) | pinned `tinywatch-case-front` (STL, 37 x 49 x 9 mm, watertight) | wearable |
+| Near-DAP debugger enclosure (snap-fit base and lid) | github.com/jjh686/Near-DAP-Enclosure `step/NearDAP_Enclosure.STEP` | MIT (LICENSE read) | pinned `neardap-snapfit-enclosure` (46.8 x 48 x 12 mm, 2 solids) | snap-fit cantilevers for the F6 snap-fit piece |
+| FloodNet flood sensor solar panel mount | github.com/floodnet-nyc/flood-sensor `hardware/solar-mount/Autodesk/` | CC BY-NC-SA 4.0 (LICENSE read): evaluation only, link and checksum in the repo, file fetched at run time | pinned `floodnet-solar-mount` (72 x 52 x 68 mm, 1 solid, 2 interfaces) | outdoor energy: wind load on a panel sets the load; not written |
 | Modem Terra (pocket compass, shell 85 x 73 x 44 mm) | github.com/modem-works/terra `STL Files/` commit e2c2bcc | GPL-3.0 (LICENSE read) | pinned `terra-shell-top`, `terra-shell-bottom` (resin), `terra-skeleton-bottom` (SLS); top skeleton listed (2.5 MB) | Adafruit ESP32 Feather V2, Waveshare 1.28 in round GC9A01 display, Adafruit push-button power switch, Beitian BN-880 GPS, CMPS12 compass, vibration motor with driver, round battery; assembly guide PDF |
 
 Both are STL only (no STEP), so truth is mesh. The component models an enclosure case needs (Pi 5, the displays, GPS, compass, battery) are not in either repo; they would come from the makers' datasheet envelopes, which is a separate, sourced step before an enclosure case (original exterior kept, parts placed inside) can be written.
@@ -116,3 +127,34 @@ Build it: `python -m loadpath.evals.truth.dream_recorder DIR`, then `loadpath en
 ### Terra shells: can the open meshes be closed? (2026-12-22)
 
 `terra-shell-top` is closed. `terra-shell-bottom` has 15 boundary loops and `terra-skeleton-bottom` 18, all slivers: none longer than 2.1 mm or wider than 0.25 mm (68 and 72 boundary edges, 20 and 63 mm in total). `trimesh.repair.fill_holes` adds 34 and 36 faces (1.4 and 1.2 mm2) and does not finish the job; the library's exterior wrap closes them. Either way the outer surface moves by under 0.25 mm. No Terra enclosure case yet: it needs the component bodies (ESP32 Feather, 1.28 in display, BN-880 GPS, CMPS12, battery) from their makers' drawings, as for Dream Recorder.
+
+## Coverage
+
+<!-- coverage:start -->
+| industry | sources | cases that load or grade them | processes | physics |
+|---|---|---|---|---|
+| robotics | 11 | amazinghand-proximal-stall, duck-stand-robot-weight, so-arm-base-mount-stall, so101-base, so101-rotation-pitch, so101-rotation-pitch-stall, so101-under-arm, so101-upper-arm, so101-wrist-roll-pitch, so101-wrist-roll-pitch-stall | fdm | fit, strength, surfacing |
+| consumer-electronics | 8 | flipper-one, flipper-one-measured, flipper-one-mild, flipper-zero-body, ploopy-mouse | fdm | enclosure, strength, surfacing |
+| electronics | 4 |  | fdm | enclosure, fit |
+| imaging | 4 |  | fdm | enclosure, strength, surfacing |
+| machine-tools | 5 | voron-uhp-mount-psu-weight, voron-umbilical-mount-chain | fdm | flow, strength |
+| aerospace-uav | 4 |  | fdm | strength |
+| industrial-machining | 3 |  | cnc-machining | gdt |
+| lab-instruments | 5 | syringepump-carriage-stall | fdm | strength |
+| medical | 2 |  | fdm | mechanism, strength |
+| mobility | 1 |  | fdm | enclosure, strength |
+| home-objects | 6 |  |  | enclosure, surfacing |
+| energy | 1 |  | fdm | strength |
+| furniture-architecture |  |  |  |  |
+| sports-outdoor |  |  |  |  |
+| marine | 1 |  |  | strength |
+| agriculture |  |  |  |  |
+| heat-and-fluid |  |  |  |  |
+| toys-instruments |  |  |  |  |
+| wearables | 1 |  | fdm | enclosure |
+
+Gaps (no source carries them): industries: furniture-architecture, sports-outdoor, agriculture, heat-and-fluid, toys-instruments; processes: sls-mjf, sheet-metal, injection-moulding, casting, metal-am; physics: stiffness, buckling, thermal, impact, fatigue, vibration
+<!-- coverage:end -->
+
+
+Not found with real CAD under a clear licence (2026-12-31): injection-moulded part with draft and ribs, sheet-metal part with flat pattern, casting, a part with weld, spring or shaft. Repo searches for these return student portfolios with no licence. Passport housing is a designed handheld housing but its README states no process, so it is tagged unstated. Still open for F4.3, F6.2, F6.3.

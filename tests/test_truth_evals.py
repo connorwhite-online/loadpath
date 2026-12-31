@@ -89,7 +89,19 @@ def test_a_sealed_result_is_graded_against_the_truth_sealed_the_same_way():
     assert m["toTruthRms"] < 0.5 and row["pass"]
 
 
+def test_every_source_is_tagged_and_the_coverage_table_is_current():
+    """Agents choose a case by the cell of docs/BENCHMARK-MODELS.md they want to cover; the table is generated
+    (`python -m loadpath.evals.truth.coverage --write`), so a source added without tags or a stale table fails here."""
+    from loadpath.evals.truth import coverage
+
+    m = coverage.load()
+    for s in m["sources"]:
+        assert s.get("industry") and isinstance(s.get("process"), list) and s.get("physics"), f"{s['id']} is untagged"
+    assert coverage.current(open(coverage.DOC).read(), m), "run: python -m loadpath.evals.truth.coverage --write"
+
+
 if __name__ == "__main__":
+    test_every_source_is_tagged_and_the_coverage_table_is_current()
     test_manifest_is_complete_and_licence_clean()
     test_fetch_refuses_a_changed_file_and_caches_a_good_one()
     test_signed_field_and_degrade_of_a_known_solid()

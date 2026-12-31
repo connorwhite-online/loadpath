@@ -82,6 +82,9 @@ Final area cuts on the affine normal interpolant were checked on a
 bilinear saddle, ruled cubics and the reopened Carrera STEP faces.
 Retiring oversized facets with these same cuts was checked on circular
 arcs, a near-tangent ruled patch and tight Carrera area bounds.
+Sampling the remaining curved cells in quarters was checked against
+a cubic slope at acute and obtuse limits, collapsed UV edges and
+reopened Carrera faces.
 """
 import numpy as np
 from numba import config, njit
@@ -1515,6 +1518,83 @@ def _quarter_area(cells, source, curvature, ids, hull, transverse, q, cosine, ro
         lo[r[keep]], hi[r[keep]] = lower[keep], upper[keep]
 
 
+def _sample_area_quarters(cells, source, curvature, normals, limit, ids, rows, lo, hi, capacity, ratio):
+    """Stream one split and a final cut without queuing an oversized generation.
+
+    Use actual spline normals at the three edge midpoints. If the four
+    children still exceed their share of the gap, apply the same cut to
+    the uncertain children once. Never queue these cells for bisection.
+    """
+    cosine = 0. if limit == np.pi/2 else np.cos(limit)
+
+    def cross(a, b):
+        return a[..., 0]*b[..., 1] - a[..., 1]*b[..., 0]
+
+    def probe(parents, owners, target=None):
+        uv = parents[:, :, :2]
+        end = uv[:, [1, 2, 0]]
+        mid = (uv + end)/2
+        samples = mid.reshape(-1, 2)
+        values = np.column_stack((samples, normals(samples))).reshape(-1, 3, 5)
+        nodes = np.concatenate((parents, values), axis=1)
+        children = nodes[:, _QUARTERS].reshape(-1, 3, 5)
+        child_ids = np.repeat(owners, 4)
+        dot, t, projection, q = _normal_terms(children, source, curvature, transverse=True, ids=child_ids)
+        hull = _area_field(dot, t, limit)
+        a, b = _area_fractions(hull, t, projection, q, cosine, (children, child_ids, curvature))
+        count = len(samples)
+
+        # A rounded midpoint need not lie on its edge. Use actual UV
+        # areas and bound the three signed slivers between the original
+        # boundary and the broken one by their full areas. The normal
+        # bounds cover the whole source UV box, including those slivers.
+        area = cross(uv[:, 1]-uv[:, 0], uv[:, 2]-uv[:, 0])[:, None]
+        x, y, z = children[:, 0, :2], children[:, 1, :2], children[:, 2, :2]
+        with np.errstate(divide="ignore", invalid="ignore"):
+            weights = cross(y-x, z-x).reshape(-1, 4)/area
+            slivers = cross(end-uv, mid-uv)/area
+        valid = ((weights > 0).all(axis=1) & np.isfinite(weights).all(axis=1)
+                 & np.isfinite(slivers).all(axis=1))
+        weights[~valid] = 0.
+        slivers[~valid] = 0.
+        if target is not None:
+            # Distribute the required reduction in proportion to each
+            # cell's gap. This only selects probes. Acceptance still
+            # uses both original tests on each complete source facet.
+            gap = (weights * (b-a).reshape(-1, 4)).sum(axis=1)
+            last = np.flatnonzero(np.repeat(gap > target, 4) & (b > a))
+            if len(last):
+                low, high, extra = probe(children[last], child_ids[last])
+                count += extra
+                intersect(last, a, b, low, high)
+        # Bound the positive and complementary areas from below.
+        # Subtract outward slivers from both. Inward slivers need
+        # no credit. This preserves exact zero and one at full cuts.
+        outside = np.maximum(-slivers, 0.).sum(axis=1)
+        lower = (weights*a.reshape(-1, 4)).sum(axis=1) - outside
+        upper = 1 - (weights*(1-b).reshape(-1, 4)).sum(axis=1) + outside
+        lower[~valid], upper[~valid] = 0., 1.
+        return lower, upper, count
+
+    def intersect(r, low, high, a, b):
+        a = np.maximum(low[r], a)
+        b = np.minimum(high[r], b)
+        keep = a <= b
+        low[r[keep]], high[r[keep]] = a[keep], b[keep]
+
+    # Keep even a fully active second level within the cell budget.
+    family = len(_QUARTERS) + len(_QUARTERS)**2
+    step = max(1, capacity // family)
+    samples = 0
+    for start in range(0, len(rows), step):
+        r = rows[start:start+step]
+        target = (hi[r]-lo[r])*ratio[ids[r]] if capacity >= family else None
+        a, b, count = probe(cells[r], ids[r], target)
+        samples += count
+        intersect(r, lo, hi, a, b)
+    return samples
+
+
 def _normal_area(cells, source, curvature, normals, limit, precision):
     """Enclose the fraction above the angular limit on each source triangle."""
     from .surfacing import _BASIS_CACHE_MAX_ENTRY
@@ -1529,9 +1609,9 @@ def _normal_area(cells, source, curvature, normals, limit, precision):
     cosine = 0. if limit == np.pi/2 else np.cos(limit)
 
     # Scope the projection, clipping and grouping arrays to a single
-    # decision. None should be live while building the child cells.
+    # decision. Release them before building the next bisection batch.
     def select(cells, ids, depth, hull):
-        nonlocal available
+        nonlocal available, samples
         # For facet normal a, the sign of |N x a| cos L - (N.a) sin L
         # tests angle(N,a) > L. This function is 1-Lipschitz in N.
         # Bound the norm of the interpolated cross product above by
@@ -1567,6 +1647,17 @@ def _normal_area(cells, source, curvature, normals, limit, precision):
         final = np.flatnonzero((hi > lo) & ~split)
         if len(final):
             _quarter_area(cells, source, curvature, ids, hull, transverse, q, cosine, final, lo, hi)
+        if oversized is not None and capacity >= len(_QUARTERS):
+            # An affine normal field already has exact midpoints. Spend
+            # probes only where curvature still leaves too much uncertainty.
+            gap = weight * np.bincount(ids, hi-lo, minlength=count)
+            retry = oversized & (gap > precision) & curvature.any(axis=1)
+            if retry.any():
+                active = np.flatnonzero(retry[ids] & (hi > lo))
+                ratio = np.zeros(count)
+                ratio[retry] = precision/gap[retry]
+                samples += _sample_area_quarters(
+                    cells, source, curvature, normals, limit, ids, active, lo, hi, capacity, ratio)
         # These clipping arrays are disposable. Suppress unfinished
         # contributions in place instead of gathering three subarrays.
         lo[split] = hi[split] = 0.

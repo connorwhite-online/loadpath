@@ -588,6 +588,71 @@ def test_scattered_panel_fairing_spends_only_the_requested_error():
         S.fit_scattered_panel(np.arange(30).reshape(10, 3), rms_tolerance=.05)
 
 
+def test_scattered_tilt_bound_covers_a_ridge_between_flat_samples():
+    # z = u²(1-u)². Endpoints and midpoint all have zero slope.
+    i, j = np.mgrid[:6, :6]
+    h = i*(i-1)*(5-i)*(4-i)/120
+    s = S.Surface(np.stack((i/5, j/5, h), axis=2), 5, 5)
+    t = np.array([0., .5, 1.])
+    np.testing.assert_allclose(s.derivative(t, t, 1, 0)[..., 2], 0., atol=1e-15)
+    # The maximum slope occurs at u = (3 ± sqrt(3))/6.
+    peak = np.degrees(np.arctan(np.sqrt(3)/9))
+    assert peak <= S._panel_tilt_bound(s, np.eye(3)) < 90.
+
+
+def test_scattered_tilt_includes_cross_axis_drift_in_world_poles():
+    # Shear changes the normal even though the two height differences
+    # are unchanged. The gradient in physical XY is (.3, -.15).
+    i, j = np.mgrid[:6, :6] / 5.
+    poles = np.stack((i + .5*j, j, .3*i), axis=2)
+    s = S.Surface(poles, 5, 5)
+    expected = np.degrees(np.arctan(np.hypot(.3, .15)))
+    np.testing.assert_allclose(S._panel_tilt_bound(s, np.eye(3)), expected, atol=1e-12, rtol=0)
+    with np.testing.assert_raises_regex(ValueError, "tangent"):
+        S._panel_tilt_bound(S.Surface(poles[::-1], 5, 5), np.eye(3))
+
+
+def test_scattered_tilt_uses_physical_axes_and_rejects_bad_limits():
+    x, y = np.meshgrid(np.linspace(-20, 20, 17), np.linspace(-10, 10, 13))
+    frame = np.array([[1, 0, 0], [0, .8, .6], [0, -.6, .8]])
+    p = np.column_stack((x.ravel(), y.ravel(), (x*x/200 + y*y/100).ravel())) @ frame
+    # Both partial derivatives reach magnitude .2 at a corner.
+    angle = np.degrees(np.arctan(np.hypot(.2, .2)))
+    for scale in (1., 1000.):
+        points = scale * (p + [100, -20, 300])
+        s = S.fit_scattered_panel(points, scale*.1, (8, 7), max_tilt_deg=angle+1)
+        np.testing.assert_allclose(s.fit["tiltBoundDeg"], angle, rtol=0, atol=1e-8)
+        with np.testing.assert_raises_regex(ValueError, "max_tilt_deg"):
+            S.fit_scattered_panel(points, scale*.1, (8, 7), max_tilt_deg=angle-1)
+    for limit in (0, 90, -1, np.nan, np.inf):
+        with np.testing.assert_raises_regex(ValueError, "max_tilt_deg"):
+            S.fit_scattered_panel(p, .1, max_tilt_deg=limit)
+    for cap in ((9, 10), (10, 9), (10, 10.5), (12,)):
+        with np.testing.assert_raises_regex(ValueError, "max_poles"):
+            S.fit_scattered_panel(p, .1, max_tilt_deg=20., max_poles=cap)
+    with np.testing.assert_raises_regex(ValueError, "max_tilt_deg"):
+        S.fit_scattered_panel(p, .1, max_poles=(12, 12))
+
+
+def test_scattered_tilt_retries_a_larger_net_and_rechecks_refinement():
+    x, y = np.meshgrid(np.linspace(-20, 20, 17), np.linspace(-10, 10, 13))
+    p = np.column_stack((x.ravel(), y.ravel(), .3*np.cos(x.ravel()/5)))
+    with np.testing.assert_raises_regex(ValueError, "max_tilt_deg"):
+        S.fit_scattered_panel(p, .05, (6, 6), max_tilt_deg=3.)
+    s = S.fit_scattered_panel(p, .05, (6, 6), max_tilt_deg=3., max_poles=(9, 6))
+    plain = S.fit_scattered_panel(p, .05, (7, 6))
+    np.testing.assert_array_equal(s.poles, plain.poles)
+    assert s.fit["tiltBoundDeg"] <= s.fit["maxTiltDeg"] == 3.
+    assert s.fit["rmsDeviation"] <= .05
+    # The unguarded refinement sharpens the crest past the tilt limit.
+    axes = s._scattered[1]
+    full = next(S.scattered_refinements(p, plain))
+    assert S._panel_tilt_bound(full, axes) > 3.
+    trial = next(S.scattered_refinements(p, s))
+    assert trial.fit["tiltBoundDeg"] == S._panel_tilt_bound(trial, axes) <= 3.
+    assert trial.fit["maxDeviation"] < s.fit["maxDeviation"]
+
+
 def test_scattered_ripple_energy_counts_mixed_fourth_derivatives_in_physical_units():
     # Quintic Bernstein coefficients of x^2 y^2 on a 2 by 3 rectangle.
     # The squared jerk is 48(x^2 + y^2). All six permutations of xxyy
@@ -1764,6 +1829,52 @@ def test_triangle_normal_area_checks_final_cuts_before_rejecting_an_oversized_fa
     with patch.object(S, "_BASIS_CACHE_MAX_ENTRY", 12*cells[0].nbytes), \
             np.testing.assert_raises_regex(ValueError, "working set"):
         _normal_area(*args)
+
+
+def test_triangle_normal_area_samples_curved_quarters_within_the_working_set():
+    from unittest.mock import patch
+    from loadpath.panelerror import _normal_area
+
+    # On z = 3u³ - 3u² + 9u the slope is 8 + (3u-1)². By similarity
+    # the strip |3u-1| <= 1/64 occupies 1/72 of this triangle. Interpolated
+    # midpoints alone leave a gap above .001 at this batch size.
+    uv = np.array([[0., 0.], [1., 0.], [0., 1.]])
+    batches = []
+
+    def normals(x):
+        batches.append(len(x))
+        return np.column_stack((-(8 + (3*x[:, 0]-1)**2), np.zeros(len(x)), np.ones(len(x))))
+
+    cells = np.column_stack((uv, normals(uv)))[None]
+    source = np.array([[0., 0., 1.]])
+    angle = np.arctan(8 + 1/64**2)
+    capacity = 264
+    for direction, limit, exact in ((source, angle, 71/72), (-source, np.pi-angle, 1/72)):
+        batches.clear()
+        with patch.object(S, "_BASIS_CACHE_MAX_ENTRY", capacity*cells[0].nbytes):
+            lo, hi, samples = _normal_area(cells, direction, np.array([[18., 0.]]), normals, limit, .001)
+        assert max(batches) <= capacity and sum(batches) == samples
+        assert lo[0] <= exact <= hi[0] <= lo[0] + .001
+
+
+def test_triangle_normal_area_rejects_collapsed_quarters():
+    from unittest.mock import patch
+    from loadpath.panelerror import _normal_area
+
+    # Midpoints rounding to an endpoint give unequal child areas.
+    # Equal weights would report an upper bound below the exact 7/8.
+    h = 4*np.spacing(.5)
+    uv = np.array([[.5, 0.], [.5+h, 0.], [.5, 1.]])
+
+    def normals(sites):
+        x = (sites[:, 0]-.5)/h
+        return np.column_stack((-(2+(x-.5)**2), np.zeros(len(x)), np.ones(len(x))))
+
+    cells = np.column_stack((uv, normals(uv)))[None]
+    with patch.object(S, "_BASIS_CACHE_MAX_ENTRY", 4*cells[0].nbytes), \
+            np.testing.assert_raises_regex(ValueError, "working set"):
+        _normal_area(cells, np.array([[0., 0., 1.]]), np.array([[2/h**2, 0.]]),
+                     normals, np.arctan(2+1/256), .2)
 
 
 def test_triangle_normal_area_evaluates_only_new_corners_after_bisection():
