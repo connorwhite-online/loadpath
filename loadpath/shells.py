@@ -1626,6 +1626,7 @@ def _lip_snaps(ext, C, t, frames, s, total, comps, S, defl, allow, seam, o, stud
     stay stiff and the other half's wall rides over them (`_wall_snaps`)."""
     lip = split.get("lip") if isinstance(split.get("lip"), dict) else {}
     w, best = max(min_member, float(lip.get("width") or 0.0)), None
+    S = {**S, "lipRoot": float(lip.get("root", 1.5))}
     if gives:
         return _lip_snaps_of(w, w, ext, C, t, frames, s, total, comps, S, 0.0, allow, seam, o, study, pkind, build,
                              min_member, margin, base_dir, wanted, gives)
@@ -1646,6 +1647,7 @@ def _lip_snaps_of(w, foot, ext, C, t, frames, s, total, comps, S, defl, allow, s
     it holds."""
     from .failure import material_length
     from .joints import FRICTION, _material, _strengths
+    from .verify import STRESS_ALLOWANCE
     from .printcheck import BRIDGE_SPAN
     from .shapes import shape_from_spec
     if not C.planar:
@@ -1695,6 +1697,7 @@ def _lip_snaps_of(w, foot, ext, C, t, frames, s, total, comps, S, defl, allow, s
         if B["top"] + c > levels[-1]:
             return ok
         at, u0s = [], []
+        root, own = S.get("lipRoot", 1.5), prof[:, 0]
         for i in range(m):
             js = every[i]
             if not np.isfinite(lean[js]).all() or float((normals[js] @ normals[i]).min()) < 0.7:
@@ -1704,6 +1707,11 @@ def _lip_snaps_of(w, foot, ext, C, t, frames, s, total, comps, S, defl, allow, s
                 turn = float(np.arccos(np.clip(normals[js[0]] @ normals[js[-1]], -1, 1)))
                 if 2.0 / 3.0 * defl * turn / (len(js) * 0.5) > allow["strain"] - B["strain"]:
                     continue
+            # where the other half leans in over it, it stands in from its own wall on the lip's root: a ledge that its pull
+            # bends. (Behind the rims of a roof's slots a board box's stood 5 mm in, among the pins)
+            out = float(lean[js].max() - own[i])
+            if out > 0 and 6.0 * STRESS_ALLOWANCE * B["strength"] * (out + c + 0.5 * w) > st["inPlane"] * (tab[1] - tab[0]) * root ** 2:
+                continue
             at.append(i)
             u0s.append(float(lean[js].max()) + c)
         # every site that is left read at once, the cheapest question first
@@ -1743,6 +1751,13 @@ def _lip_snaps_of(w, foot, ext, C, t, frames, s, total, comps, S, defl, allow, s
                 continue
             P = P[good]
             good = clear(shape_, P, margin)
+            i, u0 = keep(good)
+            if not len(i):
+                continue
+            P = P[good]
+            # nor does a part stand in that root, and cut the bar from its wall
+            under = pts(sub, np.linspace(own[i], u0 + w, 4, axis=1), [-0.5 * root])
+            good = clear(shape_, under, 0.0)
             i, u0 = keep(good)
             if not len(i):
                 continue
