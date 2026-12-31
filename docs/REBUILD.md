@@ -54,6 +54,11 @@ bound or does not pass.
 
 Changed 2026-12-31 (#134), because most moved features still ran cold, or worse kept the old part:
 
+- **The previous part with the edit drawn in is read first** (`warmmap.Mapped.carried`, `rebuild.Seed.carried`): its finished
+  field on the new cells, solid where the edit preserves, no optimizing. When it passes, it is the part to beat, so an
+  update is not delivered heavier than the old part needed to be; when it fails it is dropped without moving the search's
+  bracket, since it is weak where the edit cut it. The so-arm base mount with its hole moved (quick) came back at 24.3 g
+  before and at 10.4 g now, in 61 s; its first design, 10.5 g, took 43 min.
 - **Kept only if it fits.** Before the strength read, the previous part is laid on the edited study's keep-outs, design
   space and preserved geometry (`rebuild.misfit`, 1 mm3 beyond what it already missed). Before, a part with its hole in
   the old place was kept when its margin was in the band. An edit the keep check does not read (milling, say) no longer

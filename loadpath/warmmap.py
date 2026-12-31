@@ -187,6 +187,7 @@ class Mapped:
         # at the uniform fraction like any others. What moved, went or is held differently resets around itself.
         self.zone, self.patches = reset_zone(self.changed & ~room)
         self.zone |= room
+        self.old = old
         self.x = resample(old, x_old, domain)
         ijk = tuple(domain.mesh.elem_ijk.T)
         self.reset = self.zone[ijk] | ~np.isfinite(self.x)
@@ -207,6 +208,16 @@ class Mapped:
             return None
         self.why = None
         return x
+
+    def carried(self, *fields) -> tuple | None:
+        """The previous part itself with the edit drawn into it: each of its finished fields (densities, the field it
+        was meshed from) on the new cells, void where there was no design space, solid where the edit preserves.
+        No optimizing: the part a designer would get by moving the hole and leaving the rest. None when a load then
+        stands on no piece a support holds."""
+        pres = np.asarray(self.domain.preserve, bool)
+        out = [None if f is None else np.where(pres, 1.0, np.clip(np.nan_to_num(resample(self.old, f, self.domain)), 0, 1))
+               for f in fields]
+        return None if loose_loads(self.domain, (out[-1] if out[-1] is not None else out[0]) > 0.5) else tuple(out)
 
     def summary(self) -> dict:
         n = int(self.reset.sum())

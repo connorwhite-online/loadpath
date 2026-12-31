@@ -1343,6 +1343,10 @@ def _save_partial(o, pitch: float | None = None) -> None:
         pass
 
 
+# the optimizer's record of a part no optimizer ran for (rebuild.Seed.carried)
+_CARRIED_OPT = {"iterations": 0, "converged": True, "seconds": 0.0, "carried": True}
+
+
 def _confirm_rounds(seeded: bool) -> int:
     """How often the search may confirm a pick and step from it. Quick mode has none, and lives off the heavier parts
     its cold ladder left behind; a search seeded by `loadpath rebuild` starts at the answer and has none behind it, so
@@ -3386,6 +3390,22 @@ def _search(study: Study, on_progress, should_stop, fallback: bool, prefetch: _T
             o.passes = False
         return o
 
+    # the previous part with the edit drawn in, the first part a warm rebuild reads (rebuild.Seed.carried)
+    carry_over = [c for c in [seed.carried() if seed is not None and seed.ok and memory is None else None] if c is not None]
+
+    def carried_part(**opt) -> Outcome | None:
+        """That part, meshed and checked; None when there is none or it does not mesh."""
+        if not carry_over:
+            return None
+        x, xphys, level = carry_over.pop()
+        try:
+            o = attempt(seed.vf, None, None, made=(x, xphys, {**_CARRIED_OPT, **opt}, level))
+        except (RuntimeError, ValueError):
+            return None
+        o.report["start"] = "the previous part with the edit drawn in"
+        seed.started(o.report["start"])
+        return o
+
     # the fractions at which the search switched the one-piece hold on
     piece_switch: list[float] = []
 
@@ -4145,7 +4165,7 @@ def _search(study: Study, on_progress, should_stop, fallback: bool, prefetch: _T
             emit({"stage": "rebuild", "limitScale": t, "reason": seed.why})
         relaxed = []    # (t, ratio) of the passing runs while none has failed (_relax_step)
         pass_mass, pass_t = [], []   # the passing runs' masses and limit scales (_mass_floor)
-        for _ in range(_MAX_CONSTRAINED_RUNS):
+        for _ in range(_MAX_CONSTRAINED_RUNS + (len(carry_over) if at is not None else 0)):
             if should_stop is not None and should_stop() or no_room():
                 break
             limits = Limits(stress * t if stress is not None else None,
@@ -4163,7 +4183,10 @@ def _search(study: Study, on_progress, should_stop, fallback: bool, prefetch: _T
                             contact_band=contact_band(study, domain) if optimizer_radius(study, domain) else None,
                             radius=optimizer_radius(study, domain))
             try:
-                o = run_constrained(limits, x_pass if x_pass is not None else x_near)
+                # (the carried part was made at this limit scale: passing, it steers t like any run)
+                o = carried_part(method="constrained") if at is not None else None
+                if o is None:
+                    o = run_constrained(limits, x_pass if x_pass is not None else x_near)
             except (RuntimeError, ValueError) as exc:
                 # (ValueError: the design let go of a load's region, which
                 # then touches no material in the verify)
@@ -4172,7 +4195,7 @@ def _search(study: Study, on_progress, should_stop, fallback: bool, prefetch: _T
                 # failed run; one that fails first ends the constrained
                 # attempt, and the search below takes over
                 fails.append(f"t {t:.3g}: {exc}")
-                if at is not None and not outcomes:
+                if at is not None and all(q.optimizer.get("carried") for q in outcomes):
                     # the previous design did not solve under the edit: as the method starts by itself
                     at, x_near, t, kb = None, None, 1.0, _BUCKLING_START
                     continue
@@ -4182,7 +4205,7 @@ def _search(study: Study, on_progress, should_stop, fallback: bool, prefetch: _T
                 t = (t_pass * t_fail) ** 0.5 if t_pass is not None else 0.5 * t
                 continue
             o.optimizer.update(limitScale=float(t), bucklingScale=float(kb))
-            if at is not None and not outcomes:
+            if at is not None and not any(not q.optimizer.get("carried") for q in outcomes) and not o.optimizer.get("carried"):
                 o.report["start"] = how
                 seed.started(how)
             outcomes.append(o)
@@ -4207,6 +4230,8 @@ def _search(study: Study, on_progress, should_stop, fallback: bool, prefetch: _T
                 if lo is not None and np.isfinite(lo) and lo > 0:
                     kb = float(np.clip(lo / r["bucklingFactor"], 0.5 * kb, 2.0 * kb))
             ratio = min(v for v in (rs, rd, rb) if v is not None)
+            if o.optimizer.get("carried") and not o.passes:
+                continue    # weak where the edit cut it, which says nothing of the limit scale
             # (what goal.method auto weighs against the search's part: _out_of_reach)
             emit({"reading": "constrained", "mass": _weigh(r), "ratio": float(ratio)})   # (no stage: not a step of the run)
             if ratio >= 1.0:
@@ -4264,7 +4289,7 @@ def _search(study: Study, on_progress, should_stop, fallback: bool, prefetch: _T
             # the previous part, read under this study, is one end of the
             # bracket already, and the fraction its margin points at is
             # where to start (the previous run's own margin-fraction slope)
-            vf = seed.first_fraction(_VF_MIN, _VF_MAX)
+            vf = seed.vf if carry_over else seed.first_fraction(_VF_MIN, _VF_MAX)
             lo_fail, hi_pass = seed.bracket()
             emit({"stage": "rebuild", "volumeFraction": vf, "reason": seed.why})
         # The envelope's own limit (bound_note): asked once a search is
@@ -4307,12 +4332,16 @@ def _search(study: Study, on_progress, should_stop, fallback: bool, prefetch: _T
                                seconds=time.time() - t0,
                                warnings=list(domain.warnings) + ([q.report["bound"]["note"]] if q is not None else []))
         pieces: list[float] = []
-        for _ in range(_MAX_SEARCH_RUNS):
+        for _ in range(_MAX_SEARCH_RUNS + len(carry_over)):     # (the carried part is a read, not a run)
             if should_stop is not None and should_stop() or no_room():
                 break
-            o = run_one(vf)
+            o = carried_part() or run_one(vf)
             outcomes.append(o)
             m = o.report["margin"]
+            if o.optimizer.get("carried") and not o.passes:
+                # weak where the edit cut it, which says nothing of the fraction: on from the mapped start
+                vf = seed.first_fraction(_VF_MIN, _VF_MAX)
+                continue
             if m < 1.0 and hi_pass is None and not solid["tried"] and (lo_fail is not None or vf >= _VF_MAX - 1e-9):
                 # the second part in a row to fail with none passing yet
                 envelope_bound()
@@ -4362,7 +4391,8 @@ def _search(study: Study, on_progress, should_stop, fallback: bool, prefetch: _T
                 # Aim a little past the target; never more than halve or
                 # double in one step, where the linear model stops holding.
                 nxt = vf * 1.05 / max(m, 1e-9)
-                p = _margin_exponent([(q.volume_fraction, q.report["margin"]) for q in outcomes])
+                p = _margin_exponent([(q.volume_fraction, q.report["margin"]) for q in outcomes
+                                      if q.passes or not q.optimizer.get("carried")])
                 if p is not None:
                     nxt = vf * (1.05 / max(m, 1e-9)) ** (1.0 / p)
                 nxt = _toward_block(nxt, m, lo_fail, solid["margin"])

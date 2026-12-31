@@ -243,6 +243,7 @@ class Seed:
         self.start = None
         self.points = [(self.vf, self.margin)]     # read under the edited study
         self.carry: dict = {}
+        self.made = None        # the previous pick's finished fields (xphys, level), for a warm seed
         self.mapped = None      # warmmap.Mapped, for a warm seed: the previous design on the edited study's grid
 
     @classmethod
@@ -262,6 +263,8 @@ class Seed:
                 old = {"origin": z["grid_origin"], "pitch": float(z["pitch"]), "dims": z["grid_dims"],
                        "ijk": z["grid_ijk"], "pres": z["grid_pres"], "touch": z["grid_touch"]} if warm else None
                 seed.carry = json.loads(str(z["carry"]))
+                if warm and "xphys" in z.files:
+                    seed.made = (z["xphys"].astype(float), z["level"].astype(float) if "level" in z.files else None)
         except (OSError, KeyError, ValueError):
             return None
         if old is not None:
@@ -324,6 +327,18 @@ class Seed:
                 x = self.x      # the search's own fallbacks (a start that does not solve runs cold) take it from here
             return x, f"warm: the previous design ({self.vf:.4f}) mapped onto the edited grid"
         return self.x, f"warm from the previous design ({self.vf:.4f})"
+
+    def carried(self) -> tuple | None:
+        """(x, xphys, level) of the previous part with the edit drawn into it (warmmap.Mapped.carried): the first
+        part the search reads, at the price of one mesh and one check. When it holds, nothing heavier is delivered:
+        the so-arm base mount's moved hole came back at 24.3 g from the optimizer's start where 9.7 g of the
+        previous part already held. None when there is no such part, or its margin is known to fail."""
+        if self.mapped is None or self.made is None or not self.ok:
+            return None
+        if self.carry.get("read") and self.margin < ACCEPT_LO:
+            return None
+        got = self.mapped.carried(*self.made)
+        return None if got is None else (self.x, *got)
 
     def limits(self) -> tuple[float, float | None] | None:
         """(t, kb) of the constrained run that made the previous design, or None when a fraction search did."""
@@ -459,6 +474,7 @@ def write_warm_seed(prev_out: str, prev_report: dict, old: dict, base_dir: str, 
     try:
         with np.load(field) as z:
             x = (z["x"] if "x" in z.files else z["xphys"]).astype(np.float32)
+            made = {k: z[k] for k in ("xphys", "level") if k in z.files}
             have = {k: z[k] for k in ("grid_origin", "grid_dims", "grid_ijk", "grid_pres", "grid_touch") if k in z.files}
     except (OSError, KeyError, ValueError):
         return None, "the previous run left no field for its pick"
@@ -484,7 +500,7 @@ def write_warm_seed(prev_out: str, prev_report: dict, old: dict, base_dir: str, 
                         margin=np.float64(read or o.get("margin") or 1.0),
                         slope=np.float64(slope or 0.0), pitch=np.float64(carry["pitch"]),
                         carry=json.dumps(carry, default=str), grid_origin=grid["origin"], grid_dims=grid["dims"],
-                        grid_ijk=grid["ijk"], grid_pres=grid["pres"], grid_touch=grid["touch"])
+                        grid_ijk=grid["ijk"], grid_pres=grid["pres"], grid_touch=grid["touch"], **made)
     return path, (f"the previous design at {o['volumeFraction']:.4f} mapped onto the edited grid "
                   "(docs/REBUILD.md 3.3)")
 

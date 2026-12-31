@@ -204,6 +204,27 @@ def test_first_fraction_steps_down_only_when_the_last_run_left_room():
     assert far.first_fraction(0.02, 0.7) == 0.5 * far.vf          # never more than halved in one step
 
 
+def test_the_carried_part_is_the_old_one_with_the_edit_drawn_in():
+    """What the search reads first: the old layout where nothing moved, solid where the edit preserves, no reset."""
+    d0, d1 = _domain(CASE), _domain(_moved(8.0))
+    x = np.where(_design(d0) > 0.5, 1.0, 0.0)
+    m = warmmap.Mapped(warmmap.grid_of(d0), x, d1)
+    got, level = m.carried(x, None)
+    assert level is None and (got[d1.preserve] == 1.0).all()
+    kept = ~m.reset & ~d1.preserve
+    assert np.array_equal(got[kept] > 0.5, m.x[kept] > 0.5)
+    assert m.carried(np.zeros_like(x), None) is None        # nothing left to stand on
+
+
+def test_a_part_known_to_fail_is_not_carried():
+    d = _domain(CASE)
+    x = np.where(_design(d) > 0.5, 1.0, 0.0)
+    with tempfile.TemporaryDirectory() as t:
+        weak, fine = (_seed(t, d, d, x, margin=m, carry={"read": True}) for m in (0.8, 1.5))
+    weak.made = fine.made = (x, None)
+    assert weak.carried() is None and len(fine.carried()) == 3
+
+
 def test_a_margin_read_under_the_edit_sets_the_first_fraction():
     """A weaker material moves no geometry: the kept part's own margin says how much more it needs."""
     d = _domain(CASE)
