@@ -145,7 +145,7 @@ Build it: `python -m loadpath.evals.truth.dream_recorder DIR`, then `loadpath en
 |---|---|---|---|---|
 | robotics | 11 | amazinghand-proximal-stall, duck-stand-robot-weight, so-arm-base-mount-stall, so101-base, so101-rotation-pitch, so101-rotation-pitch-stall, so101-under-arm, so101-upper-arm, so101-wrist-roll-pitch, so101-wrist-roll-pitch-stall | fdm | fit, strength, surfacing |
 | consumer-electronics | 11 | flipper-one, flipper-one-measured, flipper-one-mild, flipper-zero-body, ploopy-mouse | cnc-machining, fdm, injection-moulding, sheet-metal | enclosure, fit, strength, surfacing |
-| electronics | 4 |  | fdm | enclosure, fit |
+| electronics | 6 |  | fdm | enclosure, fit |
 | imaging | 4 |  | fdm | enclosure, strength, surfacing |
 | machine-tools | 5 | voron-uhp-mount-psu-weight, voron-umbilical-mount-chain | fdm | flow, strength |
 | aerospace-uav | 4 |  | fdm | strength |
@@ -161,7 +161,7 @@ Build it: `python -m loadpath.evals.truth.dream_recorder DIR`, then `loadpath en
 | agriculture |  |  |  |  |
 | heat-and-fluid |  |  |  |  |
 | toys-instruments |  |  |  |  |
-| wearables | 1 |  | fdm | enclosure |
+| wearables | 6 |  | cnc-machining, fdm | enclosure |
 
 Gaps (no source carries them): industries: furniture-architecture, sports-outdoor, agriculture, heat-and-fluid, toys-instruments; processes: sls-mjf, casting, metal-am; physics: stiffness, buckling, thermal, impact, fatigue, vibration
 <!-- coverage:end -->

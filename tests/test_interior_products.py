@@ -1,0 +1,34 @@
+# ci-group: study
+"""The meshes of loadpath/evals/interiors: closed, one body, and none of the maker's interior in the outside."""
+import numpy as np
+import pytest
+import trimesh
+
+pytest.importorskip("manifold3d")
+
+from loadpath.evals import interiors as I
+
+
+def test_a_board_is_one_body_with_its_floating_chip_joined_and_the_hollow_can_filled():
+    pcb = I.box([0, 0, 0], [20, 10, 1])
+    chip = I.box([2, 2, 1.1], [6, 6, 2.1])                              # drawn a solder joint above the board
+    can = I.box([10, 2, 1], [16, 8, 4]).difference(I.box([11, 3, 2], [15, 7, 3]))
+    b = I.board_body([pcb, chip, can], [0, 0, 1])
+    assert b.is_watertight and len(b.split()) == 1
+    assert b.volume == pytest.approx(200 + 4 * 4 * 1.1 + 6 * 6 * 3, rel=0.02)
+
+
+def test_specks_and_twin_corners_do_not_survive_into_the_file():
+    a, c = I.box([0, 0, 0], [1, 1, 1]), I.box([1, 1, 1], [2, 2, 2])     # two cubes that meet in one corner
+    t = I.sound(I._manifold(trimesh.util.concatenate([a, c])))
+    assert t.is_watertight and t.volume == pytest.approx(2.0, abs=0.02)
+
+
+def test_the_outside_is_solid_and_a_hollow_one_is_refused():
+    pytest.importorskip("scipy")
+    lo, hi = np.zeros(3), np.array([20.0, 16.0, 10.0])
+    shell = I.box(lo, hi).difference(I.box(lo + 1, hi - 1)).difference(I.box([5, 4, 8], [15, 12, 11]))
+    plug = I.box([5, 4, 8.9], [15, 12, 10])
+    assert I.outer([shell], [plug], pitch=0.5).volume == pytest.approx(3200, rel=0.03)
+    with pytest.raises(ValueError, match="hollow"):
+        I.outer([shell], [], pitch=0.5)

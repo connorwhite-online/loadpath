@@ -1455,6 +1455,181 @@
    "units": "mm",
    "publicOk": true,
    "pinned": "2026-12-31"
+  },
+  {
+   "id": "tinywatch-front-step",
+   "name": "TinyWATCH S3 P10, front",
+   "url": "https://raw.githubusercontent.com/TinyWATCH-S3/3D-Case-Models/a68a7dfb0c888a405803e49eb8bf829e8fe7a8cf/Unexpected%20Maker/Basic%20Case%20-%20FDM%20printing/revision%20p10/STEP/Case%20Front%20P10.step",
+   "licence": "GPL-3.0",
+   "units": "mm",
+   "kind": "wearable case and its board",
+   "publicOk": true,
+   "sha256": "5f54e8badd97391fefdef5891b22dff74cd33d9a0ca723bcf7c99a5102fb8cd7",
+   "bytes": 474823,
+   "pinned": "2026-12-31",
+   "industry": "wearables",
+   "process": [
+    "fdm"
+   ],
+   "physics": [
+    "enclosure"
+   ],
+   "truth": "exact CAD",
+   "realSizeMm": [
+    37.4,
+    48.8,
+    8.9
+   ]
+  },
+  {
+   "id": "tinywatch-back-step",
+   "name": "TinyWATCH S3 P10, back",
+   "url": "https://raw.githubusercontent.com/TinyWATCH-S3/3D-Case-Models/a68a7dfb0c888a405803e49eb8bf829e8fe7a8cf/Unexpected%20Maker/Basic%20Case%20-%20FDM%20printing/revision%20p10/STEP/Case%20Back%20P10.step",
+   "licence": "GPL-3.0",
+   "units": "mm",
+   "kind": "wearable case and its board",
+   "publicOk": true,
+   "sha256": "5c807219ccf3b72e83061ae19718d56dc29a8ad90d45c8f0d6b6b7f280957970",
+   "bytes": 234318,
+   "pinned": "2026-12-31",
+   "industry": "wearables",
+   "process": [
+    "fdm"
+   ],
+   "physics": [
+    "enclosure"
+   ],
+   "truth": "exact CAD",
+   "realSizeMm": [
+    37.0,
+    46.5,
+    5.6
+   ]
+  },
+  {
+   "id": "tinywatch-button-step",
+   "name": "TinyWATCH S3 P10, button cap",
+   "url": "https://raw.githubusercontent.com/TinyWATCH-S3/3D-Case-Models/a68a7dfb0c888a405803e49eb8bf829e8fe7a8cf/Unexpected%20Maker/Basic%20Case%20-%20FDM%20printing/revision%20p10/STEP/Case%20Button%20P10.step",
+   "licence": "GPL-3.0",
+   "units": "mm",
+   "kind": "wearable case and its board",
+   "publicOk": true,
+   "sha256": "7b49d1cdb19036a5683b4089107fee2a748f802c7a87487dcd135ebd79e25da6",
+   "bytes": 38285,
+   "pinned": "2026-12-31",
+   "industry": "wearables",
+   "process": [
+    "fdm"
+   ],
+   "physics": [
+    "enclosure"
+   ],
+   "truth": "exact CAD",
+   "realSizeMm": [
+    5.0,
+    4.8,
+    5.6
+   ]
+  },
+  {
+   "id": "tinywatch-pcb-step",
+   "name": "TinyWATCH S3 P10, assembled board, 279 solids",
+   "url": "https://raw.githubusercontent.com/TinyWATCH-S3/3D-Case-Models/a68a7dfb0c888a405803e49eb8bf829e8fe7a8cf/Unexpected%20Maker/TinyWATCH%20S3%20PCB%20Models/TinyWatch_S3_P10.step",
+   "licence": "GPL-3.0",
+   "units": "mm",
+   "kind": "wearable case and its board",
+   "publicOk": true,
+   "sha256": "f90bdf097ca84b0123748f98ea1a652eef64739396e8a0bb60a9d6417e134e4a",
+   "bytes": 5544633,
+   "pinned": "2026-12-31",
+   "industry": "wearables",
+   "process": [
+    "fdm"
+   ],
+   "physics": [
+    "enclosure"
+   ],
+   "truth": "exact CAD",
+   "realSizeMm": [
+    32.4,
+    37.2,
+    4.3
+   ]
+  },
+  {
+   "id": "omi-assembly-step",
+   "name": "Omi consumer pendant and its charger, every part and board in place, 292 bodies",
+   "url": "https://raw.githubusercontent.com/BasedHardware/omi/8c9eed07910c224660843f6e31dcc2ac3de93444/omi/hardware/consumer/mechanical/assemblies/omi-device-charger-assembly.step",
+   "licence": "MIT",
+   "units": "mm",
+   "kind": "wearable case and its board",
+   "publicOk": true,
+   "sha256": "d7df1b004e159365b69ef57995a21f49e17dbe18d863b359ef611c6f84e473d1",
+   "bytes": 12503292,
+   "pinned": "2026-12-31",
+   "industry": "wearables",
+   "process": [
+    "cnc-machining"
+   ],
+   "physics": [
+    "enclosure"
+   ],
+   "truth": "exact CAD",
+   "realSizeMm": [
+    28.6,
+    20.1,
+    86.7
+   ]
+  },
+  {
+   "id": "esphome-multisensor-board",
+   "name": "ESPHome indoor multi-sensor, assembled board with radar, PIR and CO sensor, 1372 solids",
+   "url": "https://raw.githubusercontent.com/mikelawrence/esphome-indoor-multi-sensor-hardware/243d313abb0f47a7e564dfbe05cc77ee934c1392/pcb/meta/ESPHome-Indoor-Multi-Sensor-PCB-Assembly-3D-Model.step",
+   "licence": "CERN-OHL-P-2.0",
+   "units": "mm",
+   "kind": "wall sensor and its board",
+   "publicOk": true,
+   "sha256": "ef971df933efdd23c9b44562eaca3dc4b7f625bd59bd6e4d80de082b39d56518",
+   "bytes": 25736608,
+   "pinned": "2026-12-31",
+   "industry": "electronics",
+   "process": [
+    "fdm"
+   ],
+   "physics": [
+    "enclosure"
+   ],
+   "truth": "exact CAD",
+   "realSizeMm": [
+    52.5,
+    59.7,
+    28.0
+   ]
+  },
+  {
+   "id": "esphome-multisensor-speaker",
+   "name": "ESPHome indoor multi-sensor, corner mount, printed speaker box",
+   "url": "https://raw.githubusercontent.com/mikelawrence/esphome-indoor-multi-sensor-hardware/243d313abb0f47a7e564dfbe05cc77ee934c1392/enclosure/3d-printing/Corner-Mount/ESPHome-Indoor-Multi-Sensor-Corner-Speaker.step",
+   "licence": "CERN-OHL-P-2.0",
+   "units": "mm",
+   "kind": "wall sensor and its board",
+   "publicOk": true,
+   "sha256": "d9454f60bec7601b9c96b85004d8cb071b18bbf7d8be43bb3182d7df12645d84",
+   "bytes": 153968,
+   "pinned": "2026-12-31",
+   "industry": "electronics",
+   "process": [
+    "fdm"
+   ],
+   "physics": [
+    "enclosure"
+   ],
+   "truth": "exact CAD",
+   "realSizeMm": [
+    36.1,
+    36.1,
+    37.0
+   ]
   }
  ],
  "cases": [

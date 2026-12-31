@@ -1,0 +1,71 @@
+"""ESPHome indoor multi-sensor, corner mount (Mike Lawrence, CERN-OHL-P-2.0): 55 x 62 x 40 mm, FDM, screwed into a corner.
+
+From the maker: front body, back body, printed speaker box and the assembled board (1372 solids: radar, motion sensor,
+CO sensor, USB-C), all STEP. The case files share one frame, drawn at 45 degrees; here the front faces +z, the USB-C
+points to -y. The board's place follows from three fits that agree: USB-C on its slot's centre, motion sensor and light
+pipe in their holes in the front, and the speaker box's feet 0.4 mm (its gasket) over the board's face.
+
+As built: board trapped between the front's corner posts and the back's rim, speaker box screwed to the board, air sensor
+between two ribs in the back and shut in by the wall plate, front snapped to back.
+
+Assumed: air sensor 55.2 x 25.6 x 21.2 mm, 36 g (Sensirion SEN66, no open CAD: a box); board with modules 38 g, speaker box
+9 g; a 200 g drop. Left out: the air slots in the front (they would be 60 openings).
+"""
+from __future__ import annotations
+
+import numpy as np
+
+from . import board_body, box, minus, solids, source, union
+
+
+def build():
+    s = 0.5 ** 0.5
+    turn = np.array([[s, -s, 0, 0], [0, 0, 1, 0], [-s, -s, 0, 0], [0, 0, 0, 1.0]])
+    front, back, speaker = (union(solids(source("esphome-multisensor-" + k))) for k in ("front", "back", "speaker"))
+    for m in (front, back, speaker):
+        m.apply_transform(turn)
+    pcb = solids(source("esphome-multisensor-board"), 0.08)
+    place = np.diag([-1.0, 1.0, -1.0, 1.0])
+    place[:3, 3] = [121.75, 93.75, 47.9]
+    is_usb = lambda m: 116.5 < m.bounds[0][0] and m.bounds[1][0] < 126.5 and m.bounds[0][1] < -90 and m.bounds[1][1] < -84
+    usb = union([m for m in pcb if is_usb(m)])
+    board = board_body([m for m in pcb if not is_usb(m) and m.convex_hull.volume > 2.0], [0, 0, 1])     # parts under 2 mm^3 left out
+    for m in (usb, board):
+        m.apply_transform(place)
+    port = box([-4.72, -1.0, 42.85], [4.72, 1.1, 46.51])
+    eye = box([-10.46, 8.44, 58.5], [10.46, 29.36, 61.0])
+    pipe = box([17.6, 52.5, 58.5], [24.1, 59.0, 61.0])
+    rear = box([-13.0, 3.3, 18.0], [13.0, 58.9, 20.6])
+    air = union([box([-12.8, 6.5, 18.6], [12.8, 55.7, 39.8]), box([-9.8, 3.5, 18.6], [9.8, 58.7, 39.8])])    # corners cleared
+    cuts = [port, eye, pipe, rear]
+    ext = minus(union([front, back]).convex_hull, *cuts)     # a convex case: the hull closes its 60 air slots flush
+    meshes = {"exterior": ext, "port": port, "eye": eye, "pipe": pipe, "rear": rear, "board": board, "usbc": usb, "speaker": speaker, "air-sensor": air}
+    brief = {
+        "name": "multisensor",
+        "description": "A room sensor to print in PETG on a filament printer: keep the outside, hold the board behind its "
+                       "motion-sensor and light holes with its USB-C at the slot, the speaker box on the board, and the "
+                       "air sensor breathing through the back. It opens for assembly and survives a drop.",
+        "exterior": "exterior.stl", "skin": 1.0,
+        "openings": [{"id": "port", "shape": "port.stl", "inward": "+y"}, {"id": "eye", "shape": "eye.stl", "inward": "-z"},
+                     {"id": "pipe", "shape": "pipe.stl", "inward": "-z"}, {"id": "rear", "shape": "rear.stl", "inward": "+z"}],
+        "components": [
+            {"id": "board", "shape": "board.stl", "mass": 0.038, "watts": 1.0, "rotate": "none", "margin": 0.1},
+            {"id": "usbc", "shape": "usbc.stl", "installedOn": "board", "mass": 0.001, "margin": 0.1,
+             "alignTo": {"opening": "port", "face": "-y", "recess": 1.3}},
+            {"id": "speaker", "shape": "speaker.stl", "installedOn": "board", "mass": 0.009, "margin": 0.1},
+            {"id": "air-sensor", "shape": "air-sensor.stl", "mass": 0.036, "place": "given"}],      # it has to stand 0.4 mm proud of the back
+        "split": {"normal": "z", "search": "flat"},
+        "rest": "-z",
+        "loads": {"drop": {"g": 200, "faces": ["-z", "+z", "-x", "+x", "-y", "+y"]}, "connector": {"component": "usbc", "type": "usb-c"}},
+        "material": "petg", "process": "fdm", "minMember": 1.0, "goal": {"safetyFactor": 1.5}, "resolution": {"pitch": 0.6}}
+    product = {
+        "name": "multisensor-original", "exterior": "../exterior.stl",
+        "parts": [{"id": "front", "shape": "front.stl", "process": "fdm", "material": "petg", "held": "snap", "build": "-z"},
+                  {"id": "back", "shape": "back.stl", "process": "fdm", "material": "petg"}],
+        "components": [
+            {"id": "board", "shape": "../board.stl", "mass": 0.038},
+            {"id": "usbc", "shape": "../usbc.stl", "installedOn": "board", "alignTo": {"opening": "port"}},
+            {"id": "speaker", "shape": "../speaker.stl", "installedOn": "board", "mass": 0.009, "held": "screw"},
+            {"id": "air-sensor", "shape": "../air-sensor.stl", "mass": 0.036, "held": "clamp"}],      # by the wall plate
+        "openings": [{"id": "port", "shape": "../port.stl", "inward": "+y"}]}
+    return brief, meshes, {"front": front, "back": back}, product

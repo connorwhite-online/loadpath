@@ -1,0 +1,234 @@
+"""Real products for judging interiors: `python -m loadpath.evals.interiors NAME OUT_DIR`.
+
+Each product is an openly licensed design whose maker published both the housing and the exact shape of what goes
+inside. Its module takes only the OUTER surface of the housing (`outer`), the openings the maker cut and the
+components' own CAD, and writes an ordinary `loadpath enclosure` brief. The maker's own interior is written beside it
+(`original/`), so the two can be cut open at the same planes. Issue #168; the reviews are in docs/INTERIOR-REVIEWS.md.
+
+Files are fetched by url and sha256 (`evals/truth/manifest.json`), never committed. A module's docstring says where each
+number comes from, and marks what is assumed.
+"""
+from __future__ import annotations
+
+import importlib
+import json
+import os
+
+import numpy as np
+
+PRODUCTS = ("tinywatch", "multisensor", "omi")
+
+
+def source(source_id: str) -> str:
+    """Local path of a pinned source."""
+    from ..truth import fetch
+    return fetch.fetch(next(s for s in fetch.load_manifest()["sources"] if s["id"] == source_id))[0]
+
+
+def solids(path: str, tol: float = 0.04) -> list:
+    """Every solid of a STEP file as a trimesh, in the file's frame."""
+    import tempfile
+
+    import trimesh
+    from OCP.BRepMesh import BRepMesh_IncrementalMesh
+    from OCP.STEPControl import STEPControl_Reader
+    from OCP.StlAPI import StlAPI_Writer
+    from OCP.TopAbs import TopAbs_SOLID
+    from OCP.TopExp import TopExp_Explorer
+
+    rd = STEPControl_Reader()
+    if int(rd.ReadFile(path)) != 1:
+        raise ValueError(f"{path}: not a readable STEP file")
+    rd.TransferRoots()
+    ex, out = TopExp_Explorer(rd.OneShape(), TopAbs_SOLID), []
+    with tempfile.TemporaryDirectory() as d:
+        while ex.More():
+            s, f = ex.Current(), os.path.join(d, "s.stl")
+            BRepMesh_IncrementalMesh(s, tol, False, 0.25)
+            if StlAPI_Writer().Write(s, f):
+                m = trimesh.load(f, force="mesh")
+                if len(m.faces):
+                    out.append(m)
+            ex.Next()
+    return out
+
+
+def named(path: str, tol: float = 0.04) -> list:
+    """[(name path, mesh)] of every part of a STEP assembly, each at its place in the assembly."""
+    import trimesh
+    from OCP.BRep import BRep_Tool
+    from OCP.BRepMesh import BRepMesh_IncrementalMesh
+    from OCP.collections import Sequence_TDF_Label
+    from OCP.STEPCAFControl import STEPCAFControl_Reader
+    from OCP.TCollection import TCollection_ExtendedString
+    from OCP.TDataStd import TDataStd_Name
+    from OCP.TDF import TDF_Label
+    from OCP.TDocStd import TDocStd_Document
+    from OCP.TopAbs import TopAbs_FACE, TopAbs_REVERSED
+    from OCP.TopExp import TopExp_Explorer
+    from OCP.TopLoc import TopLoc_Location
+    from OCP.TopoDS import TopoDS
+    from OCP.XCAFDoc import XCAFDoc_DocumentTool
+
+    def label(x):
+        a = TDataStd_Name()
+        return a.Get().ToExtString() if x.FindAttribute(TDataStd_Name.GetID_s(), a) else "?"
+
+    doc, rd = TDocStd_Document(TCollection_ExtendedString("d")), STEPCAFControl_Reader()
+    rd.SetNameMode(True)
+    if int(rd.ReadFile(path)) != 1:
+        raise ValueError(f"{path}: not a readable STEP file")
+    rd.Transfer(doc)
+    tool, shapes = XCAFDoc_DocumentTool.ShapeTool_s(doc.Main()), []
+
+    def walk(x, at, above):
+        above = above + "/" + label(x)
+        if not tool.IsAssembly_s(x):
+            shapes.append((above, tool.GetShape_s(x).Moved(at)))
+            return
+        kids = Sequence_TDF_Label()
+        tool.GetComponents_s(x, kids)
+        for i in range(1, kids.Length() + 1):
+            ref = TDF_Label()
+            tool.GetReferredShape_s(kids.Value(i), ref)
+            walk(ref, at.Multiplied(tool.GetLocation_s(kids.Value(i))), above)
+
+    free = Sequence_TDF_Label()
+    tool.GetFreeShapes(free)
+    for i in range(1, free.Length() + 1):
+        walk(free.Value(i), TopLoc_Location(), "")
+    out = []
+    for name, sh in shapes:
+        BRepMesh_IncrementalMesh(sh, tol, False, 0.3, True)
+        V, F, ex = [], [], TopExp_Explorer(sh, TopAbs_FACE)
+        while ex.More():
+            f, loc = TopoDS.Face(ex.Current()), TopLoc_Location()
+            t = BRep_Tool.Triangulation_s(f, loc)
+            if t is not None:
+                n, tr = len(V), loc.Transformation()
+                V += [(q.X(), q.Y(), q.Z()) for q in (t.Node(k).Transformed(tr) for k in range(1, t.NbNodes() + 1))]
+                step = -1 if f.Orientation() == TopAbs_REVERSED else 1
+                F += [[n + k - 1 for k in t.Triangle(j).Get()][::step] for j in range(1, t.NbTriangles() + 1)]
+            ex.Next()
+        if F:
+            out.append((name, trimesh.Trimesh(V, F)))
+    return out
+
+
+def union(meshes: list):
+    """One closed body of many solids. A solid whose tessellation is not closed (a vendor's connector model with a
+    missing face) goes in as its convex hull, which can only take more room than the part."""
+    import manifold3d as m3
+    import trimesh
+    ms = []
+    for m in meshes:
+        for q in (m, m.convex_hull):
+            if q.volume < 0:
+                q = q.copy()
+                q.invert()
+            k = m3.Manifold(m3.Mesh(np.asarray(q.vertices, np.float32), np.asarray(q.faces, np.uint32)))
+            if k.status() == m3.Error.NoError and k.volume() > 0:
+                ms.append(k)
+                break
+    r = m3.Manifold.batch_boolean(ms, m3.OpType.Add).to_mesh()
+    return trimesh.Trimesh(r.vert_properties[:, :3], r.tri_verts)
+
+
+def board_body(parts: list, toward: list):
+    """An assembled board as one body: a chip drawn a solder joint above the board is stretched 0.2 mm `toward` it.
+    (`loadpath enclosure` wraps a component of several bodies, for minutes, and grows it.)"""
+    big = max(parts, key=lambda m: abs(m.volume))
+    legs = []
+    for m in parts:
+        if m is not big:
+            c = m.copy()
+            c.apply_translation(0.2 * np.asarray(toward, float) * (1 if (m.centroid - big.centroid) @ toward < 0 else -1))
+            legs.append(c)
+    import manifold3d as m3
+    import trimesh
+    ps = sorted(_manifold(union(parts + legs)).decompose(), key=lambda k: -k.volume())
+    keep = [ps[0]] + [k for k in ps[1:] if k.volume() > 0.02 * ps[0].volume()]        # a loose pin or label is dropped
+    r = m3.Manifold.batch_boolean(keep, m3.OpType.Add).to_mesh()
+    shells = trimesh.Trimesh(r.vert_properties[:, :3], r.tri_verts, process=False).split(only_watertight=False)
+    return union([q for q in shells if q.volume > 0])           # closed voids inside a chip are filled
+
+
+def outer(shells: list, plugs: list, pitch: float = 0.3):
+    """The housing's outside alone, solid: its printed parts and a plug in each opening united and sealed
+    (`envelope.seal_mesh`), so none of the maker's interior reaches the brief. An opening wider than the seal's probe and
+    left unplugged would let it run round the inside, so a hollow result is refused. Clipped to the parts' convex hull: the seal moved this set's flat backs out by up to
+    0.26 mm (2026-12-31), and no sealed skin can lie outside the hull."""
+    import trimesh
+
+    from ... import envelope
+    u = union(shells + plugs)
+    hull = union(shells).convex_hull
+    s, _ = envelope.seal_mesh(u.vertices, u.faces, pitch=pitch)
+    import fast_simplification as fs      # the marched skin has a triangle per cell; 0.02 mm is under any printer
+    v, f = fs.simplify(np.asarray(s.vertices, np.float32), np.asarray(s.faces, np.int32), target_reduction=0.8, agg=3)
+    r = trimesh.boolean.intersection([union([trimesh.Trimesh(v, f)]), hull], engine="manifold")
+    if r.volume < 0.6 * hull.volume:
+        raise ValueError(f"the outside came out hollow ({r.volume:.0f} of the hull's {hull.volume:.0f} mm^3): plug every opening")
+    return r
+
+
+def box(lo, hi):
+    import trimesh
+    return trimesh.creation.box(bounds=[lo, hi])
+
+
+def _manifold(m):
+    import manifold3d as m3
+    return m3.Manifold(m3.Mesh(np.asarray(m.vertices, np.float32), np.asarray(m.faces, np.uint32)))
+
+
+def sound(k):
+    """A manifold as a mesh still closed after a round trip through STL. Its slivers under 0.005 mm are collapsed, and
+    where two sheets touch in one point the copies are moved 0.002 mm apart: the file's welding would join them and tear
+    the mesh open (`loadpath enclosure` then wraps the whole mesh again, for minutes)."""
+    import trimesh
+    r = k.simplify(0.005).to_mesh()
+    V, F, rng = np.array(r.vert_properties[:, :3], np.float32), r.tri_verts, np.random.default_rng(0)
+    for _ in range(20):
+        _, first, inv = np.unique(V, axis=0, return_index=True, return_inverse=True)
+        twin = first[inv.ravel()] != np.arange(len(V))
+        if not twin.any():
+            break
+        V[twin] += rng.uniform(-0.002, 0.002, (twin.sum(), 3)).astype(np.float32)
+    t = trimesh.load(trimesh.util.wrap_as_stream(trimesh.Trimesh(V, F, process=False).export(file_type="stl")), file_type="stl")
+    if not t.is_watertight:
+        raise ValueError("a mesh does not survive a round trip through STL")
+    specks = t.split(only_watertight=False)                     # a flat speck of no volume counts as a body, and wraps too
+    return trimesh.util.concatenate([q for q in specks if abs(q.volume) > 1e-3]) if len(specks) > 1 else t
+
+
+def minus(a, *cuts):
+    import manifold3d as m3
+    return sound(_manifold(a) - m3.Manifold.batch_boolean([_manifold(c) for c in cuts], m3.OpType.Add))
+
+
+def write(name: str, out: str, as_built: bool = False) -> str:
+    """Write product `name` into `out`; returns the brief's path. `as_built`: the components fixed where the maker put
+    them, so only the interior round them is loadpath's."""
+    out = os.path.abspath(out)
+    os.makedirs(os.path.join(out, "original"), exist_ok=True)
+    brief, meshes, original, product = importlib.import_module(f"{__name__}.{name}").build()
+    for k, m in meshes.items():
+        sound(_manifold(m)).export(os.path.join(out, k + ".stl"))
+    for k, m in original.items():
+        m.export(os.path.join(out, "original", k + ".stl"))
+    with open(os.path.join(out, "original", "product.json"), "w") as fh:        # `loadpath interior` reads it
+        json.dump(product, fh, indent=1)
+    if as_built:
+        at = {c["id"]: c["shape"] for c in product["components"]}
+        for c in brief["components"]:
+            for k in ("rotate", "alignTo", "against", "near", "size", "recess"):
+                c.pop(k, None)
+            c.update(place="given", shape=os.path.normpath(os.path.join("original", at[c["id"]])) if c["id"] in at else c["shape"])
+        plug = brief["loads"].get("connector")
+        if plug:
+            plug["out"] = {"+": "-", "-": "+"}[brief["openings"][0]["inward"][0]] + brief["openings"][0]["inward"][1]
+    path = os.path.join(out, name + ".brief.json")
+    with open(path, "w") as fh:
+        json.dump(brief, fh, indent=1)
+    return path
