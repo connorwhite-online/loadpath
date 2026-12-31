@@ -2370,6 +2370,13 @@ def run_enclosure(brief_path: str, out_dir: str, base_dir: str | None = None, on
     # absolute: the placed parts' paths come back absolute, and a relative
     # path in a written study is relative to the study's own folder
     out_dir = os.path.abspath(out_dir)
+    if on_progress:
+        import importlib.util
+        if importlib.util.find_spec("igl") is None:
+            # without it a mesh's exact distances are trimesh's: searching one flat cut of a Raspberry Pi case had not
+            # ended in 5 minutes; with it that took about 3
+            on_progress({"stage": "setup", "message": "libigl is not installed: exact distances to a mesh exterior take "
+                                                      "many times as long (pip install libigl)"})
     r = enclosure(brief, base, out_dir, on_progress=on_progress)
     study = json.loads(json.dumps(r["study"]))
     _localize(study, out_dir)

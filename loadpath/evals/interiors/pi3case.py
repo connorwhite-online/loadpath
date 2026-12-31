@@ -1,5 +1,5 @@
 """Raspberry Pi 3 case (Reiser Lab, Janelia, Fly-Lab-Gear, CERN-OHL-W-2.0): 64 x 90 x 24 mm, FDM, a hood that a flat
-bottom plate slides into.
+bottom plate slides into; the plate carries the wall between the USB sockets too.
 
 From the maker: both printed halves (STL). The Pi is boxes from Raspberry Pi's own mechanical drawing (RPI-3B-V1_2,
 https://datasheets.raspberrypi.com/rpi3/raspberry-pi-3-b-mechanical-drawing.pdf, read 2026-12-31): outline, connector
@@ -8,7 +8,10 @@ Frame: the maker's bottom plate; x across (HDMI side +), y along (USB end +), z 
 
 As built: the Pi stands on four posts, 4 mm up, M2.5 screws through its own holes; the plate slides in two grooves.
 
-Assumed: Pi with card 45 g, 4 W; board 1.4 mm; card and solder tails 1.5 mm under the board; micro-USB 3 mm high; PETG.
+The maker's walls are 2.0 mm, but 1.5 at the USB end, where a 2.0 one runs into the board. A brief has one wall: 1.5.
+
+Assumed: Pi 45 g, 4 W; board 1.4 mm; the card goes in through its hole once the case is shut, so only its slot is drawn;
+card slot and solder tails 1.5 mm under the board; micro-USB 3 mm high; PETG.
 The outside is the hull of the hood, so the plate's 2 mm rim and shallow foot line are left off.
 """
 from __future__ import annotations
@@ -35,7 +38,7 @@ def pi3():
                   up(6.8, 14.5, -1.1, 0.5, 3.0, TOP), up(50.0, 56.9, 0.0, 12.4, 6.0), up(50.5, 56.5, -2.5, 0.5, 6.0, TOP),  # sound
                   up(7.2, 58.0, 50.0, 55.0, 8.5), up(43.5, 46.4, 0.2, 22.6, 5.5), up(1.6, 5.5, 17.0, 39.0, 5.5),          # pins, camera, display
                   up(20.0, 34.0, 24.4, 38.6, 1.4),                                                                       # processor
-                  _on(0.0, 15.0, 22.5, 33.5, -1.5, 0.5), _on(-2.3, 0.5, 22.5, 33.5, -1.5, 0.0),                           # card
+                  _on(0.0, 15.0, 22.5, 33.5, -1.5, 0.5),                                                                  # card slot
                   _on(7.2, 58.0, 50.0, 55.0, -1.5, 0.5), _on(72.0, 83.0, 4.0, 52.0, -1.5, 0.5)])                          # tails
 
 
@@ -65,7 +68,7 @@ def build():
         "name": "pi3case",
         "description": "A desktop case to print in PETG on a filament printer for a Raspberry Pi 3: keep the outside with its flat "
                        "bottom, every port at its hole, air through the roof, and open it to change the Pi.",
-        "exterior": "exterior.stl", "skin": 2.0, "openings": openings,
+        "exterior": "exterior.stl", "skin": 1.5, "openings": openings,
         "components": [{"id": "pi", "shape": "pi.stl", "mass": 0.045, "watts": 4.0, "rotate": "none", "margin": 0.3, "through": ports}],
         "split": {"normal": "z", "search": "flat"},
         "rest": "-z",

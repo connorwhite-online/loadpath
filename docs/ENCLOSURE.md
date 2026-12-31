@@ -42,6 +42,8 @@ faces and the heat its parts give off, and becomes the board, its
 connectors and hot parts on it, screw sleeves under its holes and the
 USB-C plug loads ([KICAD.md](KICAD.md)).
 
+Install `loadpath[exterior]` (libigl) first: without it a mesh exterior is measured many times slower.
+
 ## What it does
 
 **1. It places the parts** (`placement.py`), unless the designer drew
