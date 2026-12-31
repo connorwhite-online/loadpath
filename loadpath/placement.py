@@ -599,7 +599,6 @@ def place(exterior, components: list, *, skin: float = 1.0, openings=None, fixed
                 if not keep.any():
                     continue
                 T, com, cost = T[keep], com[keep], cost[keep]
-                short = short[keep] if np.ndim(short) else short
                 for o in g.through:
                     blo, bhi = (np.asarray(b, float) for b in op_shapes[o]["shape"].bounds())
                     q = 0.5 * (blo + bhi)
