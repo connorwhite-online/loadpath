@@ -1629,6 +1629,33 @@ def _toward_block(nxt: float, m: float, lo_fail, block_margin) -> float:
 _BOUND_KEY = "_envelopeRead"
 
 
+def _nothing_to_design(study: Study, domain) -> bool:
+    """Whether what the study draws leaves the optimizer no room: fewer free cells than one member's cube (minMember
+    a side). A lid that is all skin is one; its two stray cells were searched over ten fractions, the same part each."""
+    side = max(float(study.min_member or 0.0) / domain.pitch, 1.0)
+    return int((~domain.preserve).sum()) < side ** 3
+
+
+def _drawn_note(study: Study, report: dict, passes: bool) -> str:
+    """Why a study with no room was not searched, and what to change when its part does not hold."""
+    head = ("nothing to design: the skin, mounts and other regions the study keeps fill the design space, so the part "
+            "is checked as drawn")
+    if passes:
+        return head + " and delivered"
+    m, g = report.get("margin"), study.goal
+    short = f" ({m:.2f} of the goal" + (f", safety factor {report['safetyFactor']:.2f} of {g.safety_factor:g})"
+                                         if g.safety_factor and report.get("safetyFactor") else ")") if m is not None else ""
+    c = max((c for c in report.get("cases") or [] if c.get("peakAt") is not None), key=lambda c: c.get("peakStress") or 0.0,
+            default=None)
+    at = "the region at the peak"
+    if c is not None:
+        P = np.asarray([c["peakAt"]], float)
+        near = min(study.preserve, key=lambda q: float(q.shape.sdf(P)[0]), default=None)
+        at = (f"{near.id} " if near is not None else "the part ") + f"at {np.round(P[0], 1).tolist()}, where case " \
+            f"{c['name']!r} peaks"
+    return head + f", and it falls short{short}. No search can mend that: strengthen {at}, or give the space more depth there"
+
+
 def _envelope_first(st: Study, on_progress, should_stop):
     """Before a small study's searches are started side by side: the whole
     design space as one solid block, read once. Returns that result when
@@ -1655,7 +1682,7 @@ def _envelope_first(st: Study, on_progress, should_stop):
     finally:
         prefetch.close()
     o = r.outcomes[-1] if r.outcomes else None
-    if o is not None and (o.report.get("bound") or {}).get("outOfReach"):
+    if o is not None and ((o.report.get("bound") or {}).get("outOfReach") or o.optimizer.get("asDrawn")):
         return r
     if o is not None and o.report.get("margin") is not None:
         # in reach: the searches carry what the block read (_BOUND_KEY)
@@ -4129,7 +4156,24 @@ def _search(study: Study, on_progress, should_stop, fallback: bool, prefetch: _T
 
     tets_on = [False]     # the constrained loop's tet confirms (run_constrained starts them early)
     goal = study.goal
-    if goal.method == "constrained" and _constrained_applies(study):
+    if _nothing_to_design(study, domain):
+        ones = np.ones(domain.n_elem)
+        o = attempt(1.0, None, 1.0, replay=(ones, ones))
+        o.optimizer.pop("recalled", None)
+        o.optimizer["asDrawn"] = True
+        o.report["start"] = "as drawn: nothing to design"
+        outcomes.append(o)
+        if goal.safety_factor is not None or goal.max_deflection is not None:
+            m = tet_confirm(o) if goal.safety_factor is not None and _confirm_on_tets(study, outcomes) else None
+            if m is None and o.passes:
+                _confirm(o)
+            run_notes.append(_drawn_note(study, o.report, o.passes))
+            best = 0 if o.passes else None
+        else:
+            run_notes.append(_drawn_note(study, o.report, True))
+            best = 0
+        emit({"stage": "outcome", **o.summary()})
+    elif goal.method == "constrained" and _constrained_applies(study):
         from .constrained import Limits
         from .verify import STRESS_ALLOWANCE
 

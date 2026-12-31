@@ -43,7 +43,9 @@ def attention(o: dict, study: dict) -> list[str]:
                 if r.get("travel") is not None and r["travel"] > r["maxTravel"]:
                     why.append(f"{r['name']} travels {r['travel']:.2f} mm in {c.get('name')!r}, over {r['maxTravel']:g}")
         out.append("does not meet the goal" + (f" ({', '.join(why)})" if why else "") +
-                   ": raise the volume fraction or the material, or check the loads")
+                   (": strengthen what the study draws, nothing here is the optimizer's"
+                    if (o.get("optimizer") or {}).get("asDrawn")
+                    else ": raise the volume fraction or the material, or check the loads"))
     if (o.get("bodies") or 1) > 1:
         out.append(f"{o['bodies']} separate bodies: something is not connected to a support")
     if (o.get("keepOutIntrusion") or 0) > 1.0:

@@ -1350,17 +1350,28 @@ def _across(ext, cut, t, c, h, U, V):
 
     step = float(U[1] - U[0])
     uu, vv = np.meshgrid(U, V, indexing="ij")
-    D = np.max([ext.sdf(cut.point(uu, vv, np.full(uu.shape, q_)).reshape(-1, 3)) for q_ in np.linspace(-h, 0.0, 6)],
-               axis=0).reshape(uu.shape) + t + c
-    rings = measure.find_contours(D, 0.0) if D.min() < 0 < D.max() else []
-    if not rings:
-        return None
-    dense = []
-    for q_ in rings:
-        a_, b_ = q_[:-1], q_[1:]
-        dense += [a_ + k_ * (b_ - a_) for k_ in (0.0, 0.25, 0.5, 0.75)]
-    away = cKDTree(np.vstack(dense) * step).query(np.column_stack([uu.ravel() - U[0], vv.ravel() - V[0]]))[0]
-    return np.where(D.ravel() < 0, -away, away).reshape(uu.shape)
+
+    def in_plane(F):
+        """mm from F's zero line in the plane of the cut, inside negative; None where F has none."""
+        rings = measure.find_contours(F, 0.0) if F.min() < 0 < F.max() else []
+        if not rings:
+            return None
+        dense = []
+        for q_ in rings:
+            a_, b_ = q_[:-1], q_[1:]
+            dense += [a_ + k_ * (b_ - a_) for k_ in (0.0, 0.25, 0.5, 0.75)]
+        away = cKDTree(np.vstack(dense) * step).query(np.column_stack([uu.ravel() - U[0], vv.ravel() - V[0]]))[0]
+        return np.where(F.ravel() < 0, -away, away).reshape(uu.shape)
+
+    D = None
+    for q_ in np.linspace(-h, 0.0, 6):
+        F = ext.sdf(cut.point(uu, vv, np.full(uu.shape, q_)).reshape(-1, 3)).reshape(uu.shape)
+        if F.min() < 0 <= F.min() + t + c:
+            # under a flat lid or over a floor the nearest skin is that face, all over: the wall is what is asked for
+            F = in_plane(F)
+        if F is not None:
+            D = F + t + c if D is None else np.maximum(D, F + t + c)
+    return None if D is None else in_plane(D)
 
 
 def _lip_mesh(ext, cut, t, c, w, h, root, gaps: list, room: bool, step=0.15, tall: float = 0.0,

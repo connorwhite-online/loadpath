@@ -259,6 +259,20 @@ def test_a_bar_round_a_corner_keeps_its_post():
         assert post > 0.95 * B["height"] * B["width"], (side, tab, post)
 
 
+def test_a_shallow_lid_still_shows_its_wall():
+    """Under a flat lid 1.4 mm deep the nearest skin at the seam is the lid itself, not the wall: the bar came out empty
+    and stopped the run (#179)."""
+    from loadpath import shells
+    st = {"designSpace": {"type": "box", "min": [-30, -20, 0], "max": [30, 20, 9]}, "skin": 1.2}
+    ext, _ = shells._exterior(st, None)
+    U = np.arange(-31, 31.01, 0.5)
+    for at in (7.6, 4.5):
+        d = shells._across(ext, shells._Cut([0, 0, 1.0], at).flipped(), 1.2, 0.3, 4.2, U, U)
+        assert d is not None
+        i, j = np.where(d < 0)
+        assert np.allclose(sorted((np.ptp(U[i]), np.ptp(U[j]))), (37, 57), atol=1.01), at     # 1.5 mm in from each wall
+
+
 def test_verify_snap_on_cut_cells():
     out = tempfile.mkdtemp()
     r = apply_split(product(), {"normal": "+z", "at": 12.0, "snaps": {"count": 2}, "lip": False},
@@ -275,7 +289,8 @@ def test_verify_snap_on_cut_cells():
 
 
 TESTS = [test_snap_numbers, test_oriented_box, test_split_given_cut_with_snaps, test_screws_and_holes,
-         test_search_avoids_and_tall_parts, test_lip_snaps_close_and_catch, test_verify_snap_on_cut_cells]
+         test_search_avoids_and_tall_parts, test_lip_snaps_close_and_catch, test_a_shallow_lid_still_shows_its_wall,
+         test_verify_snap_on_cut_cells]
 
 def _box_outline(a):
     """Where a ray from the box's centre at angle a leaves its 60 x 40 outline."""

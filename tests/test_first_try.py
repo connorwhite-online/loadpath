@@ -22,6 +22,7 @@ from loadpath.study import (  # noqa: E402
     _envelope_first,
     _pieces_again,
     bound_note,
+    run_study,
 )
 from loadpath.tasks import check_study  # noqa: E402
 
@@ -970,3 +971,23 @@ def test_a_part_held_only_on_its_pressed_bearing_is_told_it_turns():
     st["loadCases"][0]["loads"][0]["direction"] = "xy"
     c = check_study(st)
     assert c["ok"] and not any("turns on that bearing" in w for w in c["warnings"]), c
+
+
+def test_a_part_with_nothing_to_design_is_checked_as_drawn():
+    """A lid that is all skin stopped the run with "nothing to optimize" (#179): it is one part, checked and delivered,
+    or refused by name where the drawing is weak."""
+    plate = {"type": "box", "min": [0, 0, 0], "max": [30, 10, 2]}
+
+    def go(force):
+        return run_study(study_from_dict({
+            "name": "lid", "material": "pa12", "minMember": 1.5, "resolution": {"pitch": 1.0}, "designSpace": plate,
+            "preserve": [{"id": "plate", "shape": plate}],
+            "supports": [{"shape": {"type": "box", "min": [-1, 0, 0], "max": [2, 10, 2]}}],
+            "loads": [{"shape": {"type": "box", "min": [28, 0, 0], "max": [31, 10, 2]}, "force": [0, 0, -force]}],
+            "goal": {"safetyFactor": 2.0}}))
+    r = go(1.0)
+    assert len(r.outcomes) == 1 and r.best == 0 and abs(r.outcomes[0].mesh.volume - 600) < 3
+    assert any("nothing to design" in w for w in r.warnings)
+    r = go(100.0)
+    assert len(r.outcomes) == 1 and r.best is None
+    assert any("strengthen plate at" in w for w in r.warnings), r.warnings
