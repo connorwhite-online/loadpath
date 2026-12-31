@@ -129,12 +129,11 @@
    "commit": "5bb53e3c"
   },
   "robot-turret": {
-   "peakGB": 15.24,
-   "seconds": 3392,
-   "allowedGB": 10.51,
-   "stopped": "it held 15.2 GB and the box had 0.4 GB left",
+   "peakGB": 11.88,
+   "seconds": 2500,
+   "unfinished": true,
    "oneAtATime": true,
-   "commit": "5bb53e3c"
+   "commit": "165e9ffc"
   },
   "robot-upper-arm": {
    "peakGB": 10.1,
