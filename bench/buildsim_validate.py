@@ -23,6 +23,7 @@ import time
 import numpy as np
 
 from loadpath.buildsim import BuildSetup, simulate_build
+from loadpath.evals.published.warp.models import bridge
 
 # measured rise (mm) at the ridge centres x = 0.5 + 7 i, x = 0 the free end
 RIDGE_X = 0.5 + 7.0 * np.arange(11)
@@ -34,31 +35,6 @@ MEASURED = {
 # (Levine 2020, Fig. 7, read off the plot)
 BLIND_TIP = [1.88, 1.86, 1.80, 0.77, 0.74, 0.70]
 CUT_END = 56.0          # the EDM cut runs under the legs, x 0..56
-
-
-def bridge(pitch):
-    """Bool grid (x along the bridge, z up) and origin of the AM-Bench
-    bridge: 75 x 5 x 12 mm, legs 0-5 mm high, 45 degree overhangs closing
-    each 2 mm window from its left side between z 5 and 7, solid above,
-    1 mm x 0.5 mm ridges on 7 mm pitch on top. The 45 degree chisel at the
-    attached end (2.5 mm in plan) is left square."""
-    nx, ny, nz = int(round(75 / pitch)), int(round(5 / pitch)), int(round(12.5 / pitch))
-    xc = (np.arange(nx) + 0.5) * pitch
-    zc = (np.arange(nz) + 0.5) * pitch
-    xx, zz = np.meshgrid(xc, zc, indexing="ij")
-    solid = zz < 12.0
-    windows = []
-    x = 5.0
-    for _ in range(4):
-        for leg in (0.5, 2.5, 5.0):
-            windows.append((x, x + 2.0))
-            x += 2.0 + leg
-    for a, b in windows:
-        open_ = (xx > a) & (xx < b) & ((zz < 5.0) | ((zz < 7.0) & (xx > a + (zz - 5.0))))
-        solid &= ~open_
-    for i in range(11):
-        solid |= (xx > 7.0 * i) & (xx < 7.0 * i + 1.0) & (zz >= 12.0) & (zz < 12.5)
-    return np.repeat(solid[:, None, :], ny, axis=1), np.zeros(3)
 
 
 def run(material, pitch, k=None, plate=12.7, layer=None, plate_cells=2):

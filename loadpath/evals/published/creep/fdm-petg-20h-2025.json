@@ -1,0 +1,114 @@
+{
+ "id": "fdm-petg-20h-2025",
+ "family": "creep strain under a held load",
+ "title": "Tensile creep of PETG printed along (X) and across (Y) the load at 50 and 70% of its strength, 21 C",
+ "source": {
+  "cite": "Stankevics, Bulderberga, Sevcenko, Joffe & Aniskevich, Viscoelastic Creep of 3D-Printed Polyethylene Terephthalate Glycol Samples, Polymers 17 (2025) 2075",
+  "doi": "10.3390/polym17152075",
+  "url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC12349189/",
+  "licence": "CC BY 4.0",
+  "opened": "2026-12-31"
+ },
+ "model": "creep-ratio",
+ "assumed": [
+  "the ratio of creep to elastic strain, as the text gives it (one digit); the conclusion speaks of \"1% additional strain\", which does not agree with it"
+ ],
+ "specimens": [
+  {
+   "id": "x-50pct",
+   "role": "test",
+   "material": "petg",
+   "temperature": 21.3,
+   "hours": {
+    "creepRatio5h": 5,
+    "creepRatio20h": 20
+   },
+   "measured": {
+    "creepRatio5h": {
+     "value": 0.05,
+     "unit": "-",
+     "errs": "high",
+     "from": "text"
+    },
+    "creepRatio20h": {
+     "value": 0.1,
+     "unit": "-",
+     "errs": "high",
+     "from": "text"
+    }
+   }
+  },
+  {
+   "id": "y-50pct",
+   "role": "test",
+   "material": "petg",
+   "temperature": 21.3,
+   "hours": {
+    "creepRatio5h": 5,
+    "creepRatio20h": 20
+   },
+   "measured": {
+    "creepRatio5h": {
+     "value": 0.05,
+     "unit": "-",
+     "errs": "high",
+     "from": "text"
+    },
+    "creepRatio20h": {
+     "value": 0.1,
+     "unit": "-",
+     "errs": "high",
+     "from": "text"
+    }
+   }
+  },
+  {
+   "id": "x-70pct",
+   "role": "test",
+   "material": "petg",
+   "temperature": 21.3,
+   "hours": {
+    "creepRatio5h": 5,
+    "creepRatio20h": 20
+   },
+   "measured": {
+    "creepRatio5h": {
+     "value": 0.25,
+     "unit": "-",
+     "errs": "high",
+     "from": "text"
+    },
+    "creepRatio20h": {
+     "value": 0.3,
+     "unit": "-",
+     "errs": "high",
+     "from": "text"
+    }
+   }
+  },
+  {
+   "id": "y-70pct",
+   "role": "test",
+   "material": "petg",
+   "temperature": 21.3,
+   "hours": {
+    "creepRatio5h": 5,
+    "creepRatio20h": 20
+   },
+   "measured": {
+    "creepRatio5h": {
+     "value": 0.07,
+     "unit": "-",
+     "errs": "high",
+     "from": "text"
+    },
+    "creepRatio20h": {
+     "value": 0.08,
+     "unit": "-",
+     "errs": "high",
+     "from": "text"
+    }
+   }
+  }
+ ]
+}

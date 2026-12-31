@@ -1,0 +1,489 @@
+{
+ "id": "sls-pa12-2024",
+ "family": "sintered PA12 fatigue",
+ "title": "Reversed (R = -1, 5 Hz) fatigue of laser-sintered PA12, 6 x 6 mm section, three bars a level",
+ "source": {
+  "cite": "Sommer, Stockfleet & Hellmann, Optimization of Mechanical Properties and Evaluation of Fatigue Behavior of Selective Laser Sintered Polyamide-12 Components, Polymers 16 (2024) 1366",
+  "doi": "10.3390/polym16101366",
+  "url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC11125166/",
+  "licence": "CC BY 4.0",
+  "opened": "2026-12-31"
+ },
+ "model": "design-curve",
+ "assumed": [
+  "stress is the largest in the cycle, which loadpath reads whatever the load ratio",
+  "lives are the mean marks on log axes, good to about 20%",
+  "the level the paper calls the endurance limit is taken as a run-out",
+  "at 0 and 40 C the strength is the one measured at that temperature (0 C: read off Fig. 9)"
+ ],
+ "notUsed": [
+  "parameter sets 5-15 (energy density and build temperature sweeps): under-sintered on purpose or the same curve again"
+ ],
+ "specimens": [
+  {
+   "id": "set4-30MPa",
+   "role": "test",
+   "material": "pa12",
+   "uts": 48.5,
+   "cycles": 170,
+   "measured": {
+    "stressAtLife": {
+     "value": 30,
+     "unit": "MPa",
+     "errs": "low",
+     "from": "Fig. 4, read off the plot"
+    }
+   }
+  },
+  {
+   "id": "set4-25MPa",
+   "role": "test",
+   "material": "pa12",
+   "uts": 48.5,
+   "cycles": 380,
+   "measured": {
+    "stressAtLife": {
+     "value": 25,
+     "unit": "MPa",
+     "errs": "low",
+     "from": "Fig. 4, read off the plot"
+    }
+   }
+  },
+  {
+   "id": "set4-20MPa",
+   "role": "test",
+   "material": "pa12",
+   "uts": 48.5,
+   "cycles": 1500,
+   "measured": {
+    "stressAtLife": {
+     "value": 20,
+     "unit": "MPa",
+     "errs": "low",
+     "from": "Fig. 4, read off the plot"
+    }
+   }
+  },
+  {
+   "id": "set4-15MPa",
+   "role": "test",
+   "material": "pa12",
+   "uts": 48.5,
+   "cycles": 13000,
+   "measured": {
+    "stressAtLife": {
+     "value": 15,
+     "unit": "MPa",
+     "errs": "low",
+     "from": "Fig. 4, read off the plot"
+    }
+   }
+  },
+  {
+   "id": "set1-20MPa",
+   "role": "test",
+   "material": "pa12",
+   "uts": 48.1,
+   "cycles": 800,
+   "measured": {
+    "stressAtLife": {
+     "value": 20,
+     "unit": "MPa",
+     "errs": "low",
+     "from": "Fig. 4, read off the plot"
+    }
+   }
+  },
+  {
+   "id": "set1-15MPa",
+   "role": "test",
+   "material": "pa12",
+   "uts": 48.1,
+   "cycles": 21000,
+   "measured": {
+    "stressAtLife": {
+     "value": 15,
+     "unit": "MPa",
+     "errs": "low",
+     "from": "Fig. 4, read off the plot"
+    }
+   }
+  },
+  {
+   "id": "set2-20MPa",
+   "role": "test",
+   "material": "pa12",
+   "uts": 47.5,
+   "cycles": 1200,
+   "measured": {
+    "stressAtLife": {
+     "value": 20,
+     "unit": "MPa",
+     "errs": "low",
+     "from": "Fig. 4, read off the plot"
+    }
+   }
+  },
+  {
+   "id": "set2-15MPa",
+   "role": "test",
+   "material": "pa12",
+   "uts": 47.5,
+   "cycles": 9000,
+   "measured": {
+    "stressAtLife": {
+     "value": 15,
+     "unit": "MPa",
+     "errs": "low",
+     "from": "Fig. 4, read off the plot"
+    }
+   }
+  },
+  {
+   "id": "set3-20MPa",
+   "role": "test",
+   "material": "pa12",
+   "uts": 47.9,
+   "cycles": 1300,
+   "measured": {
+    "stressAtLife": {
+     "value": 20,
+     "unit": "MPa",
+     "errs": "low",
+     "from": "Fig. 4, read off the plot"
+    }
+   }
+  },
+  {
+   "id": "set3-15MPa",
+   "role": "test",
+   "material": "pa12",
+   "uts": 47.9,
+   "cycles": 13000,
+   "measured": {
+    "stressAtLife": {
+     "value": 15,
+     "unit": "MPa",
+     "errs": "low",
+     "from": "Fig. 4, read off the plot"
+    }
+   }
+  },
+  {
+   "id": "set1-10MPa",
+   "role": "test",
+   "material": "pa12",
+   "uts": 48.1,
+   "stress": 10,
+   "measured": {
+    "life": {
+     "value": 1400000,
+     "unit": "cycles",
+     "errs": "low",
+     "from": "Fig. 4, read off the plot",
+     "bound": "atLeast"
+    }
+   }
+  },
+  {
+   "id": "set2-10MPa",
+   "role": "test",
+   "material": "pa12",
+   "uts": 47.5,
+   "stress": 10,
+   "measured": {
+    "life": {
+     "value": 1200000,
+     "unit": "cycles",
+     "errs": "low",
+     "from": "Fig. 4, read off the plot",
+     "bound": "atLeast"
+    }
+   }
+  },
+  {
+   "id": "set3-10MPa",
+   "role": "test",
+   "material": "pa12",
+   "uts": 47.9,
+   "stress": 10,
+   "measured": {
+    "life": {
+     "value": 1100000,
+     "unit": "cycles",
+     "errs": "low",
+     "from": "Fig. 4, read off the plot",
+     "bound": "atLeast"
+    }
+   }
+  },
+  {
+   "id": "set4-10MPa",
+   "role": "test",
+   "material": "pa12",
+   "uts": 48.5,
+   "stress": 10,
+   "measured": {
+    "life": {
+     "value": 700000,
+     "unit": "cycles",
+     "errs": "low",
+     "from": "Fig. 4, read off the plot",
+     "bound": "atLeast"
+    }
+   }
+  },
+  {
+   "id": "best-20C-32MPa",
+   "role": "test",
+   "material": "pa12",
+   "uts": 56.4,
+   "cycles": 440,
+   "measured": {
+    "stressAtLife": {
+     "value": 32,
+     "unit": "MPa",
+     "errs": "low",
+     "from": "Fig. 11, read off the plot"
+    }
+   }
+  },
+  {
+   "id": "best-20C-30MPa",
+   "role": "test",
+   "material": "pa12",
+   "uts": 56.4,
+   "cycles": 610,
+   "measured": {
+    "stressAtLife": {
+     "value": 30,
+     "unit": "MPa",
+     "errs": "low",
+     "from": "Fig. 11, read off the plot"
+    }
+   }
+  },
+  {
+   "id": "best-20C-28MPa",
+   "role": "test",
+   "material": "pa12",
+   "uts": 56.4,
+   "cycles": 750,
+   "measured": {
+    "stressAtLife": {
+     "value": 28,
+     "unit": "MPa",
+     "errs": "low",
+     "from": "Fig. 11, read off the plot"
+    }
+   }
+  },
+  {
+   "id": "best-20C-26MPa",
+   "role": "test",
+   "material": "pa12",
+   "uts": 56.4,
+   "cycles": 950,
+   "measured": {
+    "stressAtLife": {
+     "value": 26,
+     "unit": "MPa",
+     "errs": "low",
+     "from": "Fig. 11, read off the plot"
+    }
+   }
+  },
+  {
+   "id": "best-20C-24MPa",
+   "role": "test",
+   "material": "pa12",
+   "uts": 56.4,
+   "cycles": 1350,
+   "measured": {
+    "stressAtLife": {
+     "value": 24,
+     "unit": "MPa",
+     "errs": "low",
+     "from": "Fig. 11, read off the plot"
+    }
+   }
+  },
+  {
+   "id": "best-20C-22MPa",
+   "role": "test",
+   "material": "pa12",
+   "uts": 56.4,
+   "cycles": 3400,
+   "measured": {
+    "stressAtLife": {
+     "value": 22,
+     "unit": "MPa",
+     "errs": "low",
+     "from": "Fig. 11, read off the plot"
+    }
+   }
+  },
+  {
+   "id": "best-20C-20MPa",
+   "role": "test",
+   "material": "pa12",
+   "uts": 56.4,
+   "cycles": 15500,
+   "measured": {
+    "stressAtLife": {
+     "value": 20,
+     "unit": "MPa",
+     "errs": "low",
+     "from": "Fig. 11, read off the plot"
+    }
+   }
+  },
+  {
+   "id": "best-20C-18MPa",
+   "role": "test",
+   "material": "pa12",
+   "uts": 56.4,
+   "stress": 18,
+   "measured": {
+    "life": {
+     "value": 1000000,
+     "unit": "cycles",
+     "errs": "low",
+     "from": "Fig. 11, read off the plot",
+     "bound": "atLeast"
+    }
+   }
+  },
+  {
+   "id": "best-40C-28MPa",
+   "role": "test",
+   "material": "pa12",
+   "uts": 47.0,
+   "temperature": 40,
+   "cycles": 260,
+   "measured": {
+    "stressAtLife": {
+     "value": 28,
+     "unit": "MPa",
+     "errs": "low",
+     "from": "Fig. 11, read off the plot"
+    }
+   }
+  },
+  {
+   "id": "best-40C-22MPa",
+   "role": "test",
+   "material": "pa12",
+   "uts": 47.0,
+   "temperature": 40,
+   "cycles": 380,
+   "measured": {
+    "stressAtLife": {
+     "value": 22,
+     "unit": "MPa",
+     "errs": "low",
+     "from": "Fig. 11, read off the plot"
+    }
+   }
+  },
+  {
+   "id": "best-40C-20MPa",
+   "role": "test",
+   "material": "pa12",
+   "uts": 47.0,
+   "temperature": 40,
+   "cycles": 630,
+   "measured": {
+    "stressAtLife": {
+     "value": 20,
+     "unit": "MPa",
+     "errs": "low",
+     "from": "Fig. 11, read off the plot"
+    }
+   }
+  },
+  {
+   "id": "best-40C-18MPa",
+   "role": "test",
+   "material": "pa12",
+   "uts": 47.0,
+   "temperature": 40,
+   "cycles": 920,
+   "measured": {
+    "stressAtLife": {
+     "value": 18,
+     "unit": "MPa",
+     "errs": "low",
+     "from": "Fig. 11, read off the plot"
+    }
+   }
+  },
+  {
+   "id": "best-40C-16MPa",
+   "role": "test",
+   "material": "pa12",
+   "uts": 47.0,
+   "temperature": 40,
+   "cycles": 1400,
+   "measured": {
+    "stressAtLife": {
+     "value": 16,
+     "unit": "MPa",
+     "errs": "low",
+     "from": "Fig. 11, read off the plot"
+    }
+   }
+  },
+  {
+   "id": "best-40C-14MPa",
+   "role": "test",
+   "material": "pa12",
+   "uts": 47.0,
+   "temperature": 40,
+   "cycles": 4100,
+   "measured": {
+    "stressAtLife": {
+     "value": 14,
+     "unit": "MPa",
+     "errs": "low",
+     "from": "Fig. 11, read off the plot"
+    }
+   }
+  },
+  {
+   "id": "best-40C-12MPa",
+   "role": "test",
+   "material": "pa12",
+   "uts": 47.0,
+   "temperature": 40,
+   "stress": 12,
+   "measured": {
+    "life": {
+     "value": 1000000,
+     "unit": "cycles",
+     "errs": "low",
+     "from": "Fig. 11, read off the plot",
+     "bound": "atLeast"
+    }
+   }
+  },
+  {
+   "id": "best-0C-26MPa",
+   "role": "test",
+   "material": "pa12",
+   "uts": 67.0,
+   "temperature": 0,
+   "stress": 26,
+   "measured": {
+    "life": {
+     "value": 1000000,
+     "unit": "cycles",
+     "errs": "low",
+     "from": "Fig. 11, read off the plot",
+     "bound": "atLeast"
+    }
+   }
+  }
+ ]
+}

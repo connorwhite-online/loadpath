@@ -1,0 +1,46 @@
+{
+ "id": "fdm-pla-strip-2025",
+ "family": "printed-plastic corner lift",
+ "title": "End lift of a two-layer PLA strip printed on an open bed at 60 C",
+ "source": {
+  "cite": "Farh & Gribniak, Thermo-Mechanical Approach to Material Extrusion Process During Fused Filament Fabrication of Polymeric Samples, Materials 18 (2025) 4537",
+  "doi": "10.3390/ma18194537",
+  "url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC12525860/",
+  "licence": "CC BY 4.0",
+  "opened": "2026-12-31"
+ },
+ "model": "fdm-block",
+ "assumed": [
+  "a plain strip of the dumbbell's length and 10 mm gauge width",
+  "taken off by flexing the steel sheet, which the model does not know"
+ ],
+ "common": {
+  "material": "pla",
+  "bed": 60,
+  "chamber": 20,
+  "printLayer": 0.2
+ },
+ "specimens": [
+  {
+   "id": "strip",
+   "role": "test",
+   "size": [
+    178.4,
+    10,
+    0.4
+   ],
+   "pitch": 0.2,
+   "measured": {
+    "cornerLift": {
+     "value": 5.525,
+     "unit": "mm",
+     "errs": "high",
+     "from": "text: 6.82 and 4.23 mm at the two ends",
+     "n": 2,
+     "min": 4.23,
+     "max": 6.82
+    }
+   }
+  }
+ ]
+}

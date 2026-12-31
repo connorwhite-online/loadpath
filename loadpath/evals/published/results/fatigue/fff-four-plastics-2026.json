@@ -1,0 +1,623 @@
+{
+ "dataset": "fff-four-plastics-2026",
+ "summary": [
+  {
+   "quantity": "stressAtLife",
+   "tests": 34,
+   "median": 0.695,
+   "lowest": 0.486,
+   "highest": 1.777,
+   "unsafe": 13
+  }
+ ],
+ "rows": [
+  {
+   "specimen": "asa-01",
+   "role": "test",
+   "quantity": "stressAtLife",
+   "unit": "MPa",
+   "measured": 28.63,
+   "predicted": 15.64,
+   "ratio": 0.546,
+   "unsafe": false
+  },
+  {
+   "specimen": "asa-02",
+   "role": "test",
+   "quantity": "stressAtLife",
+   "unit": "MPa",
+   "measured": 21.89,
+   "predicted": 11.7,
+   "ratio": 0.535,
+   "unsafe": false
+  },
+  {
+   "specimen": "asa-03",
+   "role": "test",
+   "quantity": "stressAtLife",
+   "unit": "MPa",
+   "measured": 10.11,
+   "predicted": 5.26,
+   "ratio": 0.52,
+   "unsafe": false
+  },
+  {
+   "specimen": "asa-04",
+   "role": "test",
+   "quantity": "life",
+   "unit": "cycles",
+   "measured": 1000000,
+   "predicted": 31570.0,
+   "ratio": 0.032,
+   "unsafe": false,
+   "bound": "atLeast",
+   "holds": false
+  },
+  {
+   "specimen": "asa-05",
+   "role": "test",
+   "quantity": "life",
+   "unit": "cycles",
+   "measured": 1000000,
+   "predicted": 9282.0,
+   "ratio": 0.009,
+   "unsafe": false,
+   "bound": "atLeast",
+   "holds": false
+  },
+  {
+   "specimen": "asa-06",
+   "role": "test",
+   "quantity": "stressAtLife",
+   "unit": "MPa",
+   "measured": 13.47,
+   "predicted": 6.817,
+   "ratio": 0.506,
+   "unsafe": false
+  },
+  {
+   "specimen": "asa-07",
+   "role": "test",
+   "quantity": "stressAtLife",
+   "unit": "MPa",
+   "measured": 9.09,
+   "predicted": 4.422,
+   "ratio": 0.486,
+   "unsafe": false
+  },
+  {
+   "specimen": "asa-08",
+   "role": "test",
+   "quantity": "stressAtLife",
+   "unit": "MPa",
+   "measured": 11.79,
+   "predicted": 6.246,
+   "ratio": 0.53,
+   "unsafe": false
+  },
+  {
+   "specimen": "asa-09",
+   "role": "test",
+   "quantity": "stressAtLife",
+   "unit": "MPa",
+   "measured": 9.09,
+   "predicted": 4.852,
+   "ratio": 0.534,
+   "unsafe": false
+  },
+  {
+   "specimen": "asa-10",
+   "role": "test",
+   "quantity": "stressAtLife",
+   "unit": "MPa",
+   "measured": 10.11,
+   "predicted": 5.564,
+   "ratio": 0.55,
+   "unsafe": false
+  },
+  {
+   "specimen": "pc-01",
+   "role": "test",
+   "quantity": "stressAtLife",
+   "unit": "MPa",
+   "measured": 21.35,
+   "predicted": 18.24,
+   "ratio": 0.854,
+   "unsafe": false
+  },
+  {
+   "specimen": "pc-02",
+   "role": "test",
+   "quantity": "stressAtLife",
+   "unit": "MPa",
+   "measured": 13.35,
+   "predicted": 14.64,
+   "ratio": 1.097,
+   "unsafe": true
+  },
+  {
+   "specimen": "pc-03",
+   "role": "test",
+   "quantity": "stressAtLife",
+   "unit": "MPa",
+   "measured": 5.34,
+   "predicted": 8.827,
+   "ratio": 1.653,
+   "unsafe": true
+  },
+  {
+   "specimen": "pc-04",
+   "role": "test",
+   "quantity": "life",
+   "unit": "cycles",
+   "measured": 1000000,
+   "predicted": 130800000.0,
+   "ratio": 130.833,
+   "unsafe": false,
+   "bound": "atLeast",
+   "holds": true
+  },
+  {
+   "specimen": "pc-05",
+   "role": "test",
+   "quantity": "life",
+   "unit": "cycles",
+   "measured": 1000000,
+   "predicted": 20500000.0,
+   "ratio": 20.499,
+   "unsafe": false,
+   "bound": "atLeast",
+   "holds": true
+  },
+  {
+   "specimen": "pc-06",
+   "role": "test",
+   "quantity": "stressAtLife",
+   "unit": "MPa",
+   "measured": 4.8,
+   "predicted": 8.529,
+   "ratio": 1.777,
+   "unsafe": true
+  },
+  {
+   "specimen": "pc-07",
+   "role": "test",
+   "quantity": "stressAtLife",
+   "unit": "MPa",
+   "measured": 4.27,
+   "predicted": 6.694,
+   "ratio": 1.568,
+   "unsafe": true
+  },
+  {
+   "specimen": "pc-08",
+   "role": "test",
+   "quantity": "stressAtLife",
+   "unit": "MPa",
+   "measured": 4.27,
+   "predicted": 7.292,
+   "ratio": 1.708,
+   "unsafe": true
+  },
+  {
+   "specimen": "pc-09",
+   "role": "test",
+   "quantity": "stressAtLife",
+   "unit": "MPa",
+   "measured": 4.8,
+   "predicted": 8.066,
+   "ratio": 1.68,
+   "unsafe": true
+  },
+  {
+   "specimen": "pc-10",
+   "role": "test",
+   "quantity": "stressAtLife",
+   "unit": "MPa",
+   "measured": 4.54,
+   "predicted": 7.106,
+   "ratio": 1.565,
+   "unsafe": true
+  },
+  {
+   "specimen": "nylon-01",
+   "role": "test",
+   "quantity": "stressAtLife",
+   "unit": "MPa",
+   "measured": 39.18,
+   "predicted": 23.47,
+   "ratio": 0.599,
+   "unsafe": false
+  },
+  {
+   "specimen": "nylon-02",
+   "role": "test",
+   "quantity": "stressAtLife",
+   "unit": "MPa",
+   "measured": 18.44,
+   "predicted": 16.91,
+   "ratio": 0.917,
+   "unsafe": false
+  },
+  {
+   "specimen": "nylon-03",
+   "role": "test",
+   "quantity": "stressAtLife",
+   "unit": "MPa",
+   "measured": 9.22,
+   "predicted": 12.95,
+   "ratio": 1.404,
+   "unsafe": true
+  },
+  {
+   "specimen": "nylon-04",
+   "role": "test",
+   "quantity": "life",
+   "unit": "cycles",
+   "measured": 1000000,
+   "predicted": 13100000000.0,
+   "ratio": 13099.374,
+   "unsafe": false,
+   "bound": "atLeast",
+   "holds": true
+  },
+  {
+   "specimen": "nylon-05",
+   "role": "test",
+   "quantity": "life",
+   "unit": "cycles",
+   "measured": 1000000,
+   "predicted": 228800000.0,
+   "ratio": 228.812,
+   "unsafe": false,
+   "bound": "atLeast",
+   "holds": true
+  },
+  {
+   "specimen": "nylon-06",
+   "role": "test",
+   "quantity": "life",
+   "unit": "cycles",
+   "measured": 1000000,
+   "predicted": 64730000.0,
+   "ratio": 64.729,
+   "unsafe": false,
+   "bound": "atLeast",
+   "holds": true
+  },
+  {
+   "specimen": "nylon-07",
+   "role": "test",
+   "quantity": "stressAtLife",
+   "unit": "MPa",
+   "measured": 8.76,
+   "predicted": 12.4,
+   "ratio": 1.416,
+   "unsafe": true
+  },
+  {
+   "specimen": "nylon-08",
+   "role": "test",
+   "quantity": "stressAtLife",
+   "unit": "MPa",
+   "measured": 8.29,
+   "predicted": 11.96,
+   "ratio": 1.442,
+   "unsafe": true
+  },
+  {
+   "specimen": "nylon-09",
+   "role": "test",
+   "quantity": "stressAtLife",
+   "unit": "MPa",
+   "measured": 8.76,
+   "predicted": 12.42,
+   "ratio": 1.418,
+   "unsafe": true
+  },
+  {
+   "specimen": "nylon-10",
+   "role": "test",
+   "quantity": "stressAtLife",
+   "unit": "MPa",
+   "measured": 9.22,
+   "predicted": 13.05,
+   "ratio": 1.416,
+   "unsafe": true
+  },
+  {
+   "specimen": "nylon-11",
+   "role": "test",
+   "quantity": "stressAtLife",
+   "unit": "MPa",
+   "measured": 13.83,
+   "predicted": 15.44,
+   "ratio": 1.117,
+   "unsafe": true
+  },
+  {
+   "specimen": "nylon-12",
+   "role": "test",
+   "quantity": "stressAtLife",
+   "unit": "MPa",
+   "measured": 29.96,
+   "predicted": 21.61,
+   "ratio": 0.721,
+   "unsafe": false
+  },
+  {
+   "specimen": "pc-abs-01",
+   "role": "test",
+   "quantity": "stressAtLife",
+   "unit": "MPa",
+   "measured": 28.18,
+   "predicted": 14.44,
+   "ratio": 0.513,
+   "unsafe": false
+  },
+  {
+   "specimen": "pc-abs-02",
+   "role": "test",
+   "quantity": "stressAtLife",
+   "unit": "MPa",
+   "measured": 13.26,
+   "predicted": 7.755,
+   "ratio": 0.585,
+   "unsafe": false
+  },
+  {
+   "specimen": "pc-abs-03",
+   "role": "test",
+   "quantity": "life",
+   "unit": "cycles",
+   "measured": 1000000,
+   "predicted": 160900.0,
+   "ratio": 0.161,
+   "unsafe": false,
+   "bound": "atLeast",
+   "holds": false
+  },
+  {
+   "specimen": "pc-abs-04",
+   "role": "test",
+   "quantity": "stressAtLife",
+   "unit": "MPa",
+   "measured": 6.63,
+   "predicted": 4.565,
+   "ratio": 0.689,
+   "unsafe": false
+  },
+  {
+   "specimen": "pc-abs-05",
+   "role": "test",
+   "quantity": "stressAtLife",
+   "unit": "MPa",
+   "measured": 5.64,
+   "predicted": 3.815,
+   "ratio": 0.676,
+   "unsafe": false
+  },
+  {
+   "specimen": "pc-abs-06",
+   "role": "test",
+   "quantity": "stressAtLife",
+   "unit": "MPa",
+   "measured": 5.31,
+   "predicted": 3.589,
+   "ratio": 0.676,
+   "unsafe": false
+  },
+  {
+   "specimen": "pc-abs-07",
+   "role": "test",
+   "quantity": "stressAtLife",
+   "unit": "MPa",
+   "measured": 5.64,
+   "predicted": 3.932,
+   "ratio": 0.697,
+   "unsafe": false
+  },
+  {
+   "specimen": "pc-abs-08",
+   "role": "test",
+   "quantity": "stressAtLife",
+   "unit": "MPa",
+   "measured": 5.97,
+   "predicted": 4.137,
+   "ratio": 0.693,
+   "unsafe": false
+  },
+  {
+   "specimen": "pc-abs-09",
+   "role": "test",
+   "quantity": "stressAtLife",
+   "unit": "MPa",
+   "measured": 8.29,
+   "predicted": 5.599,
+   "ratio": 0.675,
+   "unsafe": false
+  },
+  {
+   "specimen": "pc-abs-10",
+   "role": "test",
+   "quantity": "stressAtLife",
+   "unit": "MPa",
+   "measured": 9.95,
+   "predicted": 6.532,
+   "ratio": 0.657,
+   "unsafe": false
+  }
+ ],
+ "errors": [],
+ "unmatched": [],
+ "detail": {
+  "asa-01": {
+   "curve": "PLA design curve scaled by strength; creep as ABS",
+   "quality": "assumed"
+  },
+  "asa-02": {
+   "curve": "PLA design curve scaled by strength; creep as ABS",
+   "quality": "assumed"
+  },
+  "asa-03": {
+   "curve": "PLA design curve scaled by strength; creep as ABS",
+   "quality": "assumed"
+  },
+  "asa-04": {
+   "curve": "PLA design curve scaled by strength; creep as ABS",
+   "quality": "assumed"
+  },
+  "asa-05": {
+   "curve": "PLA design curve scaled by strength; creep as ABS",
+   "quality": "assumed"
+  },
+  "asa-06": {
+   "curve": "PLA design curve scaled by strength; creep as ABS",
+   "quality": "assumed"
+  },
+  "asa-07": {
+   "curve": "PLA design curve scaled by strength; creep as ABS",
+   "quality": "assumed"
+  },
+  "asa-08": {
+   "curve": "PLA design curve scaled by strength; creep as ABS",
+   "quality": "assumed"
+  },
+  "asa-09": {
+   "curve": "PLA design curve scaled by strength; creep as ABS",
+   "quality": "assumed"
+  },
+  "asa-10": {
+   "curve": "PLA design curve scaled by strength; creep as ABS",
+   "quality": "assumed"
+  },
+  "pc-01": {
+   "curve": "no data for this material: generic FDM thermoplastic (PLA curve, ABS-like creep)",
+   "quality": "assumed"
+  },
+  "pc-02": {
+   "curve": "no data for this material: generic FDM thermoplastic (PLA curve, ABS-like creep)",
+   "quality": "assumed"
+  },
+  "pc-03": {
+   "curve": "no data for this material: generic FDM thermoplastic (PLA curve, ABS-like creep)",
+   "quality": "assumed"
+  },
+  "pc-04": {
+   "curve": "no data for this material: generic FDM thermoplastic (PLA curve, ABS-like creep)",
+   "quality": "assumed"
+  },
+  "pc-05": {
+   "curve": "no data for this material: generic FDM thermoplastic (PLA curve, ABS-like creep)",
+   "quality": "assumed"
+  },
+  "pc-06": {
+   "curve": "no data for this material: generic FDM thermoplastic (PLA curve, ABS-like creep)",
+   "quality": "assumed"
+  },
+  "pc-07": {
+   "curve": "no data for this material: generic FDM thermoplastic (PLA curve, ABS-like creep)",
+   "quality": "assumed"
+  },
+  "pc-08": {
+   "curve": "no data for this material: generic FDM thermoplastic (PLA curve, ABS-like creep)",
+   "quality": "assumed"
+  },
+  "pc-09": {
+   "curve": "no data for this material: generic FDM thermoplastic (PLA curve, ABS-like creep)",
+   "quality": "assumed"
+  },
+  "pc-10": {
+   "curve": "no data for this material: generic FDM thermoplastic (PLA curve, ABS-like creep)",
+   "quality": "assumed"
+  },
+  "nylon-01": {
+   "curve": "Van Hooreweder & Kruth, CIRP Annals 2014 (SLS PA12, 18 MPa at 1e6, R=-1); creep from PA12 creep-modulus data, dry",
+   "quality": "measured"
+  },
+  "nylon-02": {
+   "curve": "Van Hooreweder & Kruth, CIRP Annals 2014 (SLS PA12, 18 MPa at 1e6, R=-1); creep from PA12 creep-modulus data, dry",
+   "quality": "measured"
+  },
+  "nylon-03": {
+   "curve": "Van Hooreweder & Kruth, CIRP Annals 2014 (SLS PA12, 18 MPa at 1e6, R=-1); creep from PA12 creep-modulus data, dry",
+   "quality": "measured"
+  },
+  "nylon-04": {
+   "curve": "Van Hooreweder & Kruth, CIRP Annals 2014 (SLS PA12, 18 MPa at 1e6, R=-1); creep from PA12 creep-modulus data, dry",
+   "quality": "measured"
+  },
+  "nylon-05": {
+   "curve": "Van Hooreweder & Kruth, CIRP Annals 2014 (SLS PA12, 18 MPa at 1e6, R=-1); creep from PA12 creep-modulus data, dry",
+   "quality": "measured"
+  },
+  "nylon-06": {
+   "curve": "Van Hooreweder & Kruth, CIRP Annals 2014 (SLS PA12, 18 MPa at 1e6, R=-1); creep from PA12 creep-modulus data, dry",
+   "quality": "measured"
+  },
+  "nylon-07": {
+   "curve": "Van Hooreweder & Kruth, CIRP Annals 2014 (SLS PA12, 18 MPa at 1e6, R=-1); creep from PA12 creep-modulus data, dry",
+   "quality": "measured"
+  },
+  "nylon-08": {
+   "curve": "Van Hooreweder & Kruth, CIRP Annals 2014 (SLS PA12, 18 MPa at 1e6, R=-1); creep from PA12 creep-modulus data, dry",
+   "quality": "measured"
+  },
+  "nylon-09": {
+   "curve": "Van Hooreweder & Kruth, CIRP Annals 2014 (SLS PA12, 18 MPa at 1e6, R=-1); creep from PA12 creep-modulus data, dry",
+   "quality": "measured"
+  },
+  "nylon-10": {
+   "curve": "Van Hooreweder & Kruth, CIRP Annals 2014 (SLS PA12, 18 MPa at 1e6, R=-1); creep from PA12 creep-modulus data, dry",
+   "quality": "measured"
+  },
+  "nylon-11": {
+   "curve": "Van Hooreweder & Kruth, CIRP Annals 2014 (SLS PA12, 18 MPa at 1e6, R=-1); creep from PA12 creep-modulus data, dry",
+   "quality": "measured"
+  },
+  "nylon-12": {
+   "curve": "Van Hooreweder & Kruth, CIRP Annals 2014 (SLS PA12, 18 MPa at 1e6, R=-1); creep from PA12 creep-modulus data, dry",
+   "quality": "measured"
+  },
+  "pc-abs-01": {
+   "curve": "no data for this material: generic FDM thermoplastic (PLA curve, ABS-like creep)",
+   "quality": "assumed"
+  },
+  "pc-abs-02": {
+   "curve": "no data for this material: generic FDM thermoplastic (PLA curve, ABS-like creep)",
+   "quality": "assumed"
+  },
+  "pc-abs-03": {
+   "curve": "no data for this material: generic FDM thermoplastic (PLA curve, ABS-like creep)",
+   "quality": "assumed"
+  },
+  "pc-abs-04": {
+   "curve": "no data for this material: generic FDM thermoplastic (PLA curve, ABS-like creep)",
+   "quality": "assumed"
+  },
+  "pc-abs-05": {
+   "curve": "no data for this material: generic FDM thermoplastic (PLA curve, ABS-like creep)",
+   "quality": "assumed"
+  },
+  "pc-abs-06": {
+   "curve": "no data for this material: generic FDM thermoplastic (PLA curve, ABS-like creep)",
+   "quality": "assumed"
+  },
+  "pc-abs-07": {
+   "curve": "no data for this material: generic FDM thermoplastic (PLA curve, ABS-like creep)",
+   "quality": "assumed"
+  },
+  "pc-abs-08": {
+   "curve": "no data for this material: generic FDM thermoplastic (PLA curve, ABS-like creep)",
+   "quality": "assumed"
+  },
+  "pc-abs-09": {
+   "curve": "no data for this material: generic FDM thermoplastic (PLA curve, ABS-like creep)",
+   "quality": "assumed"
+  },
+  "pc-abs-10": {
+   "curve": "no data for this material: generic FDM thermoplastic (PLA curve, ABS-like creep)",
+   "quality": "assumed"
+  }
+ }
+}

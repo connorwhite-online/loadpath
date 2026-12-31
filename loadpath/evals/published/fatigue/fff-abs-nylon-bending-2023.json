@@ -1,0 +1,80 @@
+{
+ "id": "fff-abs-nylon-bending-2023",
+ "family": "printed-plastic fatigue, rotating bending",
+ "title": "Rotating bending (R = -1) of printed ABS and PA6 hourglass rods, mean of nine print settings",
+ "source": {
+  "cite": "Yankin, Serik, Danenova, Alipov, Temirgali, Talamona & Perveen, Optimization of Fatigue Performance of FDM ABS and Nylon Printed Parts, Micromachines 14 (2023) 304",
+  "doi": "10.3390/mi14020304",
+  "url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC9960376/",
+  "licence": "CC BY 4.0",
+  "opened": "2026-12-31"
+ },
+ "model": "design-curve",
+ "assumed": [
+  "stress is the largest in the cycle, which loadpath reads whatever the load ratio",
+  "mean of the nine fits of Table 5, read at 95% and 80% of the strength, the ends of the tested range",
+  "loadpath has no PA6: 'nylon' reads the sintered PA12 curve"
+ ],
+ "specimens": [
+  {
+   "id": "abs-95pct",
+   "role": "test",
+   "material": "abs",
+   "uts": 28.1,
+   "cycles": 8680,
+   "measured": {
+    "stressAtLife": {
+     "value": 26.7,
+     "unit": "MPa",
+     "errs": "low",
+     "from": "Table 5 fits"
+    }
+   }
+  },
+  {
+   "id": "abs-80pct",
+   "role": "test",
+   "material": "abs",
+   "uts": 28.1,
+   "cycles": 21260,
+   "measured": {
+    "stressAtLife": {
+     "value": 22.48,
+     "unit": "MPa",
+     "errs": "low",
+     "from": "Table 5 fits"
+    }
+   }
+  },
+  {
+   "id": "nylon-95pct",
+   "role": "test",
+   "material": "nylon",
+   "uts": 50.6,
+   "cycles": 6050,
+   "measured": {
+    "stressAtLife": {
+     "value": 48.07,
+     "unit": "MPa",
+     "errs": "low",
+     "from": "Table 5 fits"
+    }
+   }
+  },
+  {
+   "id": "nylon-80pct",
+   "role": "test",
+   "material": "nylon",
+   "uts": 50.6,
+   "cycles": 13340,
+   "measured": {
+    "stressAtLife": {
+     "value": 40.48,
+     "unit": "MPa",
+     "errs": "low",
+     "from": "Table 5 fits"
+    }
+   }
+  }
+ ]
+}

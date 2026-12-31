@@ -1,0 +1,75 @@
+{
+ "dataset": "fff-abs-nylon-bending-2023",
+ "summary": [
+  {
+   "quantity": "stressAtLife",
+   "tests": 4,
+   "median": 0.425,
+   "lowest": 0.283,
+   "highest": 0.619,
+   "unsafe": 0
+  }
+ ],
+ "rows": [
+  {
+   "specimen": "abs-95pct",
+   "role": "test",
+   "quantity": "stressAtLife",
+   "unit": "MPa",
+   "measured": 26.7,
+   "predicted": 7.555,
+   "ratio": 0.283,
+   "unsafe": false
+  },
+  {
+   "specimen": "abs-80pct",
+   "role": "test",
+   "quantity": "stressAtLife",
+   "unit": "MPa",
+   "measured": 22.48,
+   "predicted": 6.42,
+   "ratio": 0.286,
+   "unsafe": false
+  },
+  {
+   "specimen": "nylon-95pct",
+   "role": "test",
+   "quantity": "stressAtLife",
+   "unit": "MPa",
+   "measured": 48.07,
+   "predicted": 27.11,
+   "ratio": 0.564,
+   "unsafe": false
+  },
+  {
+   "specimen": "nylon-80pct",
+   "role": "test",
+   "quantity": "stressAtLife",
+   "unit": "MPa",
+   "measured": 40.48,
+   "predicted": 25.05,
+   "ratio": 0.619,
+   "unsafe": false
+  }
+ ],
+ "errors": [],
+ "unmatched": [],
+ "detail": {
+  "abs-95pct": {
+   "curve": "PLA design curve scaled by strength; creep from ABS creep-modulus data",
+   "quality": "assumed"
+  },
+  "abs-80pct": {
+   "curve": "PLA design curve scaled by strength; creep from ABS creep-modulus data",
+   "quality": "assumed"
+  },
+  "nylon-95pct": {
+   "curve": "Van Hooreweder & Kruth, CIRP Annals 2014 (SLS PA12, 18 MPa at 1e6, R=-1); creep from PA12 creep-modulus data, dry",
+   "quality": "measured"
+  },
+  "nylon-80pct": {
+   "curve": "Van Hooreweder & Kruth, CIRP Annals 2014 (SLS PA12, 18 MPa at 1e6, R=-1); creep from PA12 creep-modulus data, dry",
+   "quality": "measured"
+  }
+ }
+}

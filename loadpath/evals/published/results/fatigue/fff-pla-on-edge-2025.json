@@ -1,0 +1,131 @@
+{
+ "dataset": "fff-pla-on-edge-2025",
+ "summary": [
+  {
+   "quantity": "stressAtLife",
+   "tests": 8,
+   "median": 0.292,
+   "lowest": 0.284,
+   "highest": 0.298,
+   "unsafe": 0
+  }
+ ],
+ "rows": [
+  {
+   "specimen": "smooth-60-1",
+   "role": "test",
+   "quantity": "stressAtLife",
+   "unit": "MPa",
+   "measured": 22.34,
+   "predicted": 6.419,
+   "ratio": 0.287,
+   "unsafe": false
+  },
+  {
+   "specimen": "smooth-60-2",
+   "role": "test",
+   "quantity": "stressAtLife",
+   "unit": "MPa",
+   "measured": 22.34,
+   "predicted": 6.341,
+   "ratio": 0.284,
+   "unsafe": false
+  },
+  {
+   "specimen": "smooth-70-1",
+   "role": "test",
+   "quantity": "stressAtLife",
+   "unit": "MPa",
+   "measured": 26.06,
+   "predicted": 7.628,
+   "ratio": 0.293,
+   "unsafe": false
+  },
+  {
+   "specimen": "smooth-70-2",
+   "role": "test",
+   "quantity": "stressAtLife",
+   "unit": "MPa",
+   "measured": 26.06,
+   "predicted": 7.464,
+   "ratio": 0.286,
+   "unsafe": false
+  },
+  {
+   "specimen": "smooth-75-1",
+   "role": "test",
+   "quantity": "stressAtLife",
+   "unit": "MPa",
+   "measured": 27.92,
+   "predicted": 8.295,
+   "ratio": 0.297,
+   "unsafe": false
+  },
+  {
+   "specimen": "smooth-75-2",
+   "role": "test",
+   "quantity": "stressAtLife",
+   "unit": "MPa",
+   "measured": 27.92,
+   "predicted": 8.315,
+   "ratio": 0.298,
+   "unsafe": false
+  },
+  {
+   "specimen": "smooth-80-1",
+   "role": "test",
+   "quantity": "stressAtLife",
+   "unit": "MPa",
+   "measured": 29.78,
+   "predicted": 8.794,
+   "ratio": 0.295,
+   "unsafe": false
+  },
+  {
+   "specimen": "smooth-80-2",
+   "role": "test",
+   "quantity": "stressAtLife",
+   "unit": "MPa",
+   "measured": 29.78,
+   "predicted": 8.7,
+   "ratio": 0.292,
+   "unsafe": false
+  }
+ ],
+ "errors": [],
+ "unmatched": [],
+ "detail": {
+  "smooth-60-1": {
+   "curve": "Ezeh & Susmel, Int J Fatigue 2019 (FDM PLA design curve, Ps > 90%)",
+   "quality": "measured"
+  },
+  "smooth-60-2": {
+   "curve": "Ezeh & Susmel, Int J Fatigue 2019 (FDM PLA design curve, Ps > 90%)",
+   "quality": "measured"
+  },
+  "smooth-70-1": {
+   "curve": "Ezeh & Susmel, Int J Fatigue 2019 (FDM PLA design curve, Ps > 90%)",
+   "quality": "measured"
+  },
+  "smooth-70-2": {
+   "curve": "Ezeh & Susmel, Int J Fatigue 2019 (FDM PLA design curve, Ps > 90%)",
+   "quality": "measured"
+  },
+  "smooth-75-1": {
+   "curve": "Ezeh & Susmel, Int J Fatigue 2019 (FDM PLA design curve, Ps > 90%)",
+   "quality": "measured"
+  },
+  "smooth-75-2": {
+   "curve": "Ezeh & Susmel, Int J Fatigue 2019 (FDM PLA design curve, Ps > 90%)",
+   "quality": "measured"
+  },
+  "smooth-80-1": {
+   "curve": "Ezeh & Susmel, Int J Fatigue 2019 (FDM PLA design curve, Ps > 90%)",
+   "quality": "measured"
+  },
+  "smooth-80-2": {
+   "curve": "Ezeh & Susmel, Int J Fatigue 2019 (FDM PLA design curve, Ps > 90%)",
+   "quality": "measured"
+  }
+ }
+}

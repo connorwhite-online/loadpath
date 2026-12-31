@@ -1,0 +1,48 @@
+{
+ "dataset": "fdm-three-plastics-3h-2022",
+ "summary": [
+  {
+   "quantity": "growth",
+   "tests": 3,
+   "median": 0.619,
+   "lowest": 0.583,
+   "highest": 0.912,
+   "unsafe": 3
+  }
+ ],
+ "rows": [
+  {
+   "specimen": "abs-20MPa",
+   "role": "test",
+   "quantity": "growth",
+   "unit": "-",
+   "measured": 2.396,
+   "predicted": 1.397,
+   "ratio": 0.583,
+   "unsafe": true
+  },
+  {
+   "specimen": "pla-10MPa",
+   "role": "test",
+   "quantity": "growth",
+   "unit": "-",
+   "measured": 2.258,
+   "predicted": 1.397,
+   "ratio": 0.619,
+   "unsafe": true
+  },
+  {
+   "specimen": "nylon-10MPa",
+   "role": "test",
+   "quantity": "growth",
+   "unit": "-",
+   "measured": 1.532,
+   "predicted": 1.397,
+   "ratio": 0.912,
+   "unsafe": true
+  }
+ ],
+ "errors": [],
+ "unmatched": [],
+ "detail": {}
+}

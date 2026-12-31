@@ -79,6 +79,12 @@ sum. An estimate on top of an estimate: no printed-polymer thermal-fatigue
 data were found, so it is the mechanical design curve at the thermal
 stress.
 
+Checked blind against published tests (loadpath/evals/published/fatigue and
+creep, docs/VALIDATION.md, 2026-12-31): the PLA curve is a safe line for
+printed PLA, ABS, ASA and PC-ABS; printed PC and nylon 12 and sintered PA12
+break at stresses it calls safe (up to 1.9x too high), and creep reads low
+for sintered PA12 and in the first hours of a hold.
+
 Everything here is an estimate to compare designs and catch parts that will
 not last, not an allowable: printed fatigue scatters by a factor of 3 in
 life even within one study, creep data for printed parts is sparse, and

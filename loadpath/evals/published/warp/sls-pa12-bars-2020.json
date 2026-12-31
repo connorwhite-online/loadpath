@@ -1,0 +1,39 @@
+{
+ "id": "sls-pa12-bars-2020",
+ "family": "sintered bar curl",
+ "title": "Curl of 50 x 10 x 1 mm laser-sintered PA12 bars over sixteen machine settings",
+ "source": {
+  "cite": "Li, Yuan, Zhu, Li & Zhang, Numerical Model and Experimental Validation for Laser Sinterable Semi-Crystalline Polymer: Shrinkage and Warping, Polymers 12 (2020) 1373",
+  "doi": "10.3390/polym12061373",
+  "url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC7361694/",
+  "licence": "CC BY 4.0",
+  "opened": "2026-12-31"
+ },
+ "model": "sls-bar",
+ "assumed": [
+  "loadpath takes no laser setting, so the sixteen settings (three bars each) are one mean"
+ ],
+ "specimens": [
+  {
+   "id": "bar",
+   "role": "test",
+   "size": [
+    50,
+    10,
+    1
+   ],
+   "pitch": 0.25,
+   "measured": {
+    "curl": {
+     "value": 0.339,
+     "unit": "mm",
+     "errs": "high",
+     "from": "Fig. 14b, read off the plot",
+     "n": 16,
+     "min": 0.167,
+     "max": 0.506
+    }
+   }
+  }
+ ]
+}

@@ -1,0 +1,48 @@
+{
+ "dataset": "fdm-tough-pla-1h-2023",
+ "summary": [
+  {
+   "quantity": "creepRatio1h",
+   "tests": 3,
+   "median": 0.205,
+   "lowest": 0.179,
+   "highest": 0.219,
+   "unsafe": 3
+  }
+ ],
+ "rows": [
+  {
+   "specimen": "0deg",
+   "role": "test",
+   "quantity": "creepRatio1h",
+   "unit": "-",
+   "measured": 0.344,
+   "predicted": 0.07536,
+   "ratio": 0.219,
+   "unsafe": true
+  },
+  {
+   "specimen": "45deg",
+   "role": "test",
+   "quantity": "creepRatio1h",
+   "unit": "-",
+   "measured": 0.367,
+   "predicted": 0.07536,
+   "ratio": 0.205,
+   "unsafe": true
+  },
+  {
+   "specimen": "90deg",
+   "role": "test",
+   "quantity": "creepRatio1h",
+   "unit": "-",
+   "measured": 0.421,
+   "predicted": 0.07536,
+   "ratio": 0.179,
+   "unsafe": true
+  }
+ ],
+ "errors": [],
+ "unmatched": [],
+ "detail": {}
+}

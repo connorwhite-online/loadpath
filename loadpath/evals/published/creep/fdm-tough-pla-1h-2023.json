@@ -1,0 +1,70 @@
+{
+ "id": "fdm-tough-pla-1h-2023",
+ "family": "creep strain under a held load",
+ "title": "One hour of creep of printed tough PLA at three raster angles, 100% infill",
+ "source": {
+  "cite": "Gebrehiwot, Espinosa-Leal, Andersson & Remes, On the Short-Term Creep and Recovery Behaviors of Injection Molded and Additive-Manufactured Tough Polylactic Acid Polymer, J. Mater. Eng. Perform. 32 (2023) 10412-10430",
+  "doi": "10.1007/s11665-023-08278-6",
+  "url": "https://link.springer.com/article/10.1007/s11665-023-08278-6",
+  "licence": "CC BY 4.0",
+  "opened": "2026-12-31"
+ },
+ "model": "creep-ratio",
+ "assumed": [
+  "creep over elastic strain at 1 h from the paper's fitted Burgers constants",
+  "tough PLA reads the pla card"
+ ],
+ "specimens": [
+  {
+   "id": "0deg",
+   "role": "test",
+   "material": "pla",
+   "stress": 8.5,
+   "hours": {
+    "creepRatio1h": 1
+   },
+   "measured": {
+    "creepRatio1h": {
+     "value": 0.344,
+     "unit": "-",
+     "errs": "high",
+     "from": "Burgers constants table"
+    }
+   }
+  },
+  {
+   "id": "45deg",
+   "role": "test",
+   "material": "pla",
+   "stress": 10,
+   "hours": {
+    "creepRatio1h": 1
+   },
+   "measured": {
+    "creepRatio1h": {
+     "value": 0.367,
+     "unit": "-",
+     "errs": "high",
+     "from": "Burgers constants table"
+    }
+   }
+  },
+  {
+   "id": "90deg",
+   "role": "test",
+   "material": "pla",
+   "stress": 17.5,
+   "hours": {
+    "creepRatio1h": 1
+   },
+   "measured": {
+    "creepRatio1h": {
+     "value": 0.421,
+     "unit": "-",
+     "errs": "high",
+     "from": "Burgers constants table"
+    }
+   }
+  }
+ ]
+}

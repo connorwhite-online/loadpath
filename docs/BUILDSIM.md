@@ -123,6 +123,9 @@ What this shows, and what it does not:
   undoing part of the shrink, which the law cannot know about. So 15-5 PH has
   its own fitted `k = 0.522` (7 µm rms), which leaves it with no independent
   check.
+- **A second nickel alloy, blind.** NIST's 2022 bridge in IN718 rises 1.81 mm at the free end; IN625's `k` gives
+  1.41 mm (-22%) at 200 GPa (`python -m loadpath.evals.published.run warp`, which also holds the ABS block, PLA strip
+  and sintered PA12 bar tests; see [VALIDATION.md](VALIDATION.md#fatigue-creep-and-warp-against-published-tests)).
 - **Other alloys are uncalibrated.** Ti64, 316L and AlSi10Mg use IN625's `k`,
   and `report.buildSim.strain.kSource` says so. For Ti64 that gives
   -0.0083 in-plane. Published elastic calibrations on twin cantilevers put

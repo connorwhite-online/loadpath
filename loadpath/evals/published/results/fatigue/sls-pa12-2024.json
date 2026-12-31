@@ -1,0 +1,453 @@
+{
+ "dataset": "sls-pa12-2024",
+ "summary": [
+  {
+   "quantity": "stressAtLife",
+   "tests": 23,
+   "median": 1.496,
+   "lowest": 1.227,
+   "highest": 1.87,
+   "unsafe": 23
+  }
+ ],
+ "rows": [
+  {
+   "specimen": "set4-30MPa",
+   "role": "test",
+   "quantity": "stressAtLife",
+   "unit": "MPa",
+   "measured": 30,
+   "predicted": 37.15,
+   "ratio": 1.238,
+   "unsafe": true
+  },
+  {
+   "specimen": "set4-25MPa",
+   "role": "test",
+   "quantity": "stressAtLife",
+   "unit": "MPa",
+   "measured": 25,
+   "predicted": 34.28,
+   "ratio": 1.371,
+   "unsafe": true
+  },
+  {
+   "specimen": "set4-20MPa",
+   "role": "test",
+   "quantity": "stressAtLife",
+   "unit": "MPa",
+   "measured": 20,
+   "predicted": 29.88,
+   "ratio": 1.494,
+   "unsafe": true
+  },
+  {
+   "specimen": "set4-15MPa",
+   "role": "test",
+   "quantity": "stressAtLife",
+   "unit": "MPa",
+   "measured": 15,
+   "predicted": 24.08,
+   "ratio": 1.605,
+   "unsafe": true
+  },
+  {
+   "specimen": "set1-20MPa",
+   "role": "test",
+   "quantity": "stressAtLife",
+   "unit": "MPa",
+   "measured": 20,
+   "predicted": 31.55,
+   "ratio": 1.578,
+   "unsafe": true
+  },
+  {
+   "specimen": "set1-15MPa",
+   "role": "test",
+   "quantity": "stressAtLife",
+   "unit": "MPa",
+   "measured": 15,
+   "predicted": 22.76,
+   "ratio": 1.517,
+   "unsafe": true
+  },
+  {
+   "specimen": "set2-20MPa",
+   "role": "test",
+   "quantity": "stressAtLife",
+   "unit": "MPa",
+   "measured": 20,
+   "predicted": 29.92,
+   "ratio": 1.496,
+   "unsafe": true
+  },
+  {
+   "specimen": "set2-15MPa",
+   "role": "test",
+   "quantity": "stressAtLife",
+   "unit": "MPa",
+   "measured": 15,
+   "predicted": 24.46,
+   "ratio": 1.631,
+   "unsafe": true
+  },
+  {
+   "specimen": "set3-20MPa",
+   "role": "test",
+   "quantity": "stressAtLife",
+   "unit": "MPa",
+   "measured": 20,
+   "predicted": 29.93,
+   "ratio": 1.497,
+   "unsafe": true
+  },
+  {
+   "specimen": "set3-15MPa",
+   "role": "test",
+   "quantity": "stressAtLife",
+   "unit": "MPa",
+   "measured": 15,
+   "predicted": 23.78,
+   "ratio": 1.585,
+   "unsafe": true
+  },
+  {
+   "specimen": "set1-10MPa",
+   "role": "test",
+   "quantity": "life",
+   "unit": "cycles",
+   "measured": 1400000,
+   "predicted": 78290000.0,
+   "ratio": 55.92,
+   "unsafe": false,
+   "bound": "atLeast",
+   "holds": true
+  },
+  {
+   "specimen": "set2-10MPa",
+   "role": "test",
+   "quantity": "life",
+   "unit": "cycles",
+   "measured": 1200000,
+   "predicted": 69050000.0,
+   "ratio": 57.544,
+   "unsafe": false,
+   "bound": "atLeast",
+   "holds": true
+  },
+  {
+   "specimen": "set3-10MPa",
+   "role": "test",
+   "quantity": "life",
+   "unit": "cycles",
+   "measured": 1100000,
+   "predicted": 75090000.0,
+   "ratio": 68.266,
+   "unsafe": false,
+   "bound": "atLeast",
+   "holds": true
+  },
+  {
+   "specimen": "set4-10MPa",
+   "role": "test",
+   "quantity": "life",
+   "unit": "cycles",
+   "measured": 700000,
+   "predicted": 85050000.0,
+   "ratio": 121.496,
+   "unsafe": false,
+   "bound": "atLeast",
+   "holds": true
+  },
+  {
+   "specimen": "best-20C-32MPa",
+   "role": "test",
+   "quantity": "stressAtLife",
+   "unit": "MPa",
+   "measured": 32,
+   "predicted": 39.28,
+   "ratio": 1.227,
+   "unsafe": true
+  },
+  {
+   "specimen": "best-20C-30MPa",
+   "role": "test",
+   "quantity": "stressAtLife",
+   "unit": "MPa",
+   "measured": 30,
+   "predicted": 38.02,
+   "ratio": 1.267,
+   "unsafe": true
+  },
+  {
+   "specimen": "best-20C-28MPa",
+   "role": "test",
+   "quantity": "stressAtLife",
+   "unit": "MPa",
+   "measured": 28,
+   "predicted": 37.24,
+   "ratio": 1.33,
+   "unsafe": true
+  },
+  {
+   "specimen": "best-20C-26MPa",
+   "role": "test",
+   "quantity": "stressAtLife",
+   "unit": "MPa",
+   "measured": 26,
+   "predicted": 36.37,
+   "ratio": 1.399,
+   "unsafe": true
+  },
+  {
+   "specimen": "best-20C-24MPa",
+   "role": "test",
+   "quantity": "stressAtLife",
+   "unit": "MPa",
+   "measured": 24,
+   "predicted": 35.11,
+   "ratio": 1.463,
+   "unsafe": true
+  },
+  {
+   "specimen": "best-20C-22MPa",
+   "role": "test",
+   "quantity": "stressAtLife",
+   "unit": "MPa",
+   "measured": 22,
+   "predicted": 32.02,
+   "ratio": 1.455,
+   "unsafe": true
+  },
+  {
+   "specimen": "best-20C-20MPa",
+   "role": "test",
+   "quantity": "stressAtLife",
+   "unit": "MPa",
+   "measured": 20,
+   "predicted": 27.51,
+   "ratio": 1.375,
+   "unsafe": true
+  },
+  {
+   "specimen": "best-20C-18MPa",
+   "role": "test",
+   "quantity": "life",
+   "unit": "cycles",
+   "measured": 1000000,
+   "predicted": 1077000.0,
+   "ratio": 1.077,
+   "unsafe": false,
+   "bound": "atLeast",
+   "holds": true
+  },
+  {
+   "specimen": "best-40C-28MPa",
+   "role": "test",
+   "quantity": "stressAtLife",
+   "unit": "MPa",
+   "measured": 28,
+   "predicted": 34.5,
+   "ratio": 1.232,
+   "unsafe": true
+  },
+  {
+   "specimen": "best-40C-22MPa",
+   "role": "test",
+   "quantity": "stressAtLife",
+   "unit": "MPa",
+   "measured": 22,
+   "predicted": 33.22,
+   "ratio": 1.51,
+   "unsafe": true
+  },
+  {
+   "specimen": "best-40C-20MPa",
+   "role": "test",
+   "quantity": "stressAtLife",
+   "unit": "MPa",
+   "measured": 20,
+   "predicted": 31.58,
+   "ratio": 1.579,
+   "unsafe": true
+  },
+  {
+   "specimen": "best-40C-18MPa",
+   "role": "test",
+   "quantity": "stressAtLife",
+   "unit": "MPa",
+   "measured": 18,
+   "predicted": 30.4,
+   "ratio": 1.689,
+   "unsafe": true
+  },
+  {
+   "specimen": "best-40C-16MPa",
+   "role": "test",
+   "quantity": "stressAtLife",
+   "unit": "MPa",
+   "measured": 16,
+   "predicted": 29.15,
+   "ratio": 1.822,
+   "unsafe": true
+  },
+  {
+   "specimen": "best-40C-14MPa",
+   "role": "test",
+   "quantity": "stressAtLife",
+   "unit": "MPa",
+   "measured": 14,
+   "predicted": 26.18,
+   "ratio": 1.87,
+   "unsafe": true
+  },
+  {
+   "specimen": "best-40C-12MPa",
+   "role": "test",
+   "quantity": "life",
+   "unit": "cycles",
+   "measured": 1000000,
+   "predicted": 10030000.0,
+   "ratio": 10.032,
+   "unsafe": false,
+   "bound": "atLeast",
+   "holds": true
+  },
+  {
+   "specimen": "best-0C-26MPa",
+   "role": "test",
+   "quantity": "life",
+   "unit": "cycles",
+   "measured": 1000000,
+   "predicted": 152500.0,
+   "ratio": 0.152,
+   "unsafe": false,
+   "bound": "atLeast",
+   "holds": false
+  }
+ ],
+ "errors": [],
+ "unmatched": [],
+ "detail": {
+  "set4-30MPa": {
+   "curve": "Van Hooreweder & Kruth, CIRP Annals 2014 (SLS PA12, 18 MPa at 1e6, R=-1); creep from PA12 creep-modulus data, dry",
+   "quality": "measured"
+  },
+  "set4-25MPa": {
+   "curve": "Van Hooreweder & Kruth, CIRP Annals 2014 (SLS PA12, 18 MPa at 1e6, R=-1); creep from PA12 creep-modulus data, dry",
+   "quality": "measured"
+  },
+  "set4-20MPa": {
+   "curve": "Van Hooreweder & Kruth, CIRP Annals 2014 (SLS PA12, 18 MPa at 1e6, R=-1); creep from PA12 creep-modulus data, dry",
+   "quality": "measured"
+  },
+  "set4-15MPa": {
+   "curve": "Van Hooreweder & Kruth, CIRP Annals 2014 (SLS PA12, 18 MPa at 1e6, R=-1); creep from PA12 creep-modulus data, dry",
+   "quality": "measured"
+  },
+  "set1-20MPa": {
+   "curve": "Van Hooreweder & Kruth, CIRP Annals 2014 (SLS PA12, 18 MPa at 1e6, R=-1); creep from PA12 creep-modulus data, dry",
+   "quality": "measured"
+  },
+  "set1-15MPa": {
+   "curve": "Van Hooreweder & Kruth, CIRP Annals 2014 (SLS PA12, 18 MPa at 1e6, R=-1); creep from PA12 creep-modulus data, dry",
+   "quality": "measured"
+  },
+  "set2-20MPa": {
+   "curve": "Van Hooreweder & Kruth, CIRP Annals 2014 (SLS PA12, 18 MPa at 1e6, R=-1); creep from PA12 creep-modulus data, dry",
+   "quality": "measured"
+  },
+  "set2-15MPa": {
+   "curve": "Van Hooreweder & Kruth, CIRP Annals 2014 (SLS PA12, 18 MPa at 1e6, R=-1); creep from PA12 creep-modulus data, dry",
+   "quality": "measured"
+  },
+  "set3-20MPa": {
+   "curve": "Van Hooreweder & Kruth, CIRP Annals 2014 (SLS PA12, 18 MPa at 1e6, R=-1); creep from PA12 creep-modulus data, dry",
+   "quality": "measured"
+  },
+  "set3-15MPa": {
+   "curve": "Van Hooreweder & Kruth, CIRP Annals 2014 (SLS PA12, 18 MPa at 1e6, R=-1); creep from PA12 creep-modulus data, dry",
+   "quality": "measured"
+  },
+  "set1-10MPa": {
+   "curve": "Van Hooreweder & Kruth, CIRP Annals 2014 (SLS PA12, 18 MPa at 1e6, R=-1); creep from PA12 creep-modulus data, dry",
+   "quality": "measured"
+  },
+  "set2-10MPa": {
+   "curve": "Van Hooreweder & Kruth, CIRP Annals 2014 (SLS PA12, 18 MPa at 1e6, R=-1); creep from PA12 creep-modulus data, dry",
+   "quality": "measured"
+  },
+  "set3-10MPa": {
+   "curve": "Van Hooreweder & Kruth, CIRP Annals 2014 (SLS PA12, 18 MPa at 1e6, R=-1); creep from PA12 creep-modulus data, dry",
+   "quality": "measured"
+  },
+  "set4-10MPa": {
+   "curve": "Van Hooreweder & Kruth, CIRP Annals 2014 (SLS PA12, 18 MPa at 1e6, R=-1); creep from PA12 creep-modulus data, dry",
+   "quality": "measured"
+  },
+  "best-20C-32MPa": {
+   "curve": "Van Hooreweder & Kruth, CIRP Annals 2014 (SLS PA12, 18 MPa at 1e6, R=-1); creep from PA12 creep-modulus data, dry",
+   "quality": "measured"
+  },
+  "best-20C-30MPa": {
+   "curve": "Van Hooreweder & Kruth, CIRP Annals 2014 (SLS PA12, 18 MPa at 1e6, R=-1); creep from PA12 creep-modulus data, dry",
+   "quality": "measured"
+  },
+  "best-20C-28MPa": {
+   "curve": "Van Hooreweder & Kruth, CIRP Annals 2014 (SLS PA12, 18 MPa at 1e6, R=-1); creep from PA12 creep-modulus data, dry",
+   "quality": "measured"
+  },
+  "best-20C-26MPa": {
+   "curve": "Van Hooreweder & Kruth, CIRP Annals 2014 (SLS PA12, 18 MPa at 1e6, R=-1); creep from PA12 creep-modulus data, dry",
+   "quality": "measured"
+  },
+  "best-20C-24MPa": {
+   "curve": "Van Hooreweder & Kruth, CIRP Annals 2014 (SLS PA12, 18 MPa at 1e6, R=-1); creep from PA12 creep-modulus data, dry",
+   "quality": "measured"
+  },
+  "best-20C-22MPa": {
+   "curve": "Van Hooreweder & Kruth, CIRP Annals 2014 (SLS PA12, 18 MPa at 1e6, R=-1); creep from PA12 creep-modulus data, dry",
+   "quality": "measured"
+  },
+  "best-20C-20MPa": {
+   "curve": "Van Hooreweder & Kruth, CIRP Annals 2014 (SLS PA12, 18 MPa at 1e6, R=-1); creep from PA12 creep-modulus data, dry",
+   "quality": "measured"
+  },
+  "best-20C-18MPa": {
+   "curve": "Van Hooreweder & Kruth, CIRP Annals 2014 (SLS PA12, 18 MPa at 1e6, R=-1); creep from PA12 creep-modulus data, dry",
+   "quality": "measured"
+  },
+  "best-40C-28MPa": {
+   "curve": "Van Hooreweder & Kruth, CIRP Annals 2014 (SLS PA12, 18 MPa at 1e6, R=-1); creep from PA12 creep-modulus data, dry",
+   "quality": "measured"
+  },
+  "best-40C-22MPa": {
+   "curve": "Van Hooreweder & Kruth, CIRP Annals 2014 (SLS PA12, 18 MPa at 1e6, R=-1); creep from PA12 creep-modulus data, dry",
+   "quality": "measured"
+  },
+  "best-40C-20MPa": {
+   "curve": "Van Hooreweder & Kruth, CIRP Annals 2014 (SLS PA12, 18 MPa at 1e6, R=-1); creep from PA12 creep-modulus data, dry",
+   "quality": "measured"
+  },
+  "best-40C-18MPa": {
+   "curve": "Van Hooreweder & Kruth, CIRP Annals 2014 (SLS PA12, 18 MPa at 1e6, R=-1); creep from PA12 creep-modulus data, dry",
+   "quality": "measured"
+  },
+  "best-40C-16MPa": {
+   "curve": "Van Hooreweder & Kruth, CIRP Annals 2014 (SLS PA12, 18 MPa at 1e6, R=-1); creep from PA12 creep-modulus data, dry",
+   "quality": "measured"
+  },
+  "best-40C-14MPa": {
+   "curve": "Van Hooreweder & Kruth, CIRP Annals 2014 (SLS PA12, 18 MPa at 1e6, R=-1); creep from PA12 creep-modulus data, dry",
+   "quality": "measured"
+  },
+  "best-40C-12MPa": {
+   "curve": "Van Hooreweder & Kruth, CIRP Annals 2014 (SLS PA12, 18 MPa at 1e6, R=-1); creep from PA12 creep-modulus data, dry",
+   "quality": "measured"
+  },
+  "best-0C-26MPa": {
+   "curve": "Van Hooreweder & Kruth, CIRP Annals 2014 (SLS PA12, 18 MPa at 1e6, R=-1); creep from PA12 creep-modulus data, dry",
+   "quality": "measured"
+  }
+ }
+}

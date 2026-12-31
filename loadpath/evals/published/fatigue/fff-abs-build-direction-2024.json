@@ -1,0 +1,221 @@
+{
+ "id": "fff-abs-build-direction-2024",
+ "family": "printed-plastic fatigue by build direction",
+ "title": "Tension fatigue of ABS bars printed flat, on edge and upright, 50% honeycomb infill, R = 0.1",
+ "source": {
+  "cite": "El-Deeb, Grabowik, Esmael, Nabhan, Rashad & Ebied, Investigation of Effect of Part-Build Directions and Build Orientations on Tension-Tension Mode Fatigue Behavior of Acrylonitrile Butadiene Styrene Material Printed Using Fused Filament Fabrication Technology, Materials 17 (2024) 5133",
+  "doi": "10.3390/ma17205133",
+  "url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC11509694/",
+  "licence": "CC BY 4.0",
+  "opened": "2026-12-31"
+ },
+ "model": "design-curve",
+ "assumed": [],
+ "unmatched": "the paper never states the stress the bars were cycled at, so no life can be predicted. It is the only open source found with upright bars: fatigue across the layers is untested",
+ "specimens": [
+  {
+   "id": "flat-0-90",
+   "role": "test",
+   "material": "abs",
+   "uts": 45.6,
+   "printed": "flat",
+   "raster": "0-90",
+   "measured": {
+    "life": {
+     "value": 379,
+     "unit": "cycles",
+     "errs": "low",
+     "from": "Tables 4 and 5",
+     "n": 6
+    }
+   }
+  },
+  {
+   "id": "flat-15-75",
+   "role": "test",
+   "material": "abs",
+   "uts": 44.2,
+   "printed": "flat",
+   "raster": "15-75",
+   "measured": {
+    "life": {
+     "value": 290,
+     "unit": "cycles",
+     "errs": "low",
+     "from": "Tables 4 and 5",
+     "n": 6
+    }
+   }
+  },
+  {
+   "id": "flat-30-60",
+   "role": "test",
+   "material": "abs",
+   "uts": 44.9,
+   "printed": "flat",
+   "raster": "30-60",
+   "measured": {
+    "life": {
+     "value": 37,
+     "unit": "cycles",
+     "errs": "low",
+     "from": "Tables 4 and 5",
+     "n": 6
+    }
+   }
+  },
+  {
+   "id": "flat-45",
+   "role": "test",
+   "material": "abs",
+   "uts": 43.5,
+   "printed": "flat",
+   "raster": "45",
+   "measured": {
+    "life": {
+     "value": 60,
+     "unit": "cycles",
+     "errs": "low",
+     "from": "Tables 4 and 5",
+     "n": 3
+    }
+   }
+  },
+  {
+   "id": "edge-0-90",
+   "role": "test",
+   "material": "abs",
+   "uts": 48.3,
+   "printed": "edge",
+   "raster": "0-90",
+   "measured": {
+    "life": {
+     "value": 1369,
+     "unit": "cycles",
+     "errs": "low",
+     "from": "Tables 4 and 5",
+     "n": 6
+    }
+   }
+  },
+  {
+   "id": "edge-15-75",
+   "role": "test",
+   "material": "abs",
+   "uts": 50.1,
+   "printed": "edge",
+   "raster": "15-75",
+   "measured": {
+    "life": {
+     "value": 1592,
+     "unit": "cycles",
+     "errs": "low",
+     "from": "Tables 4 and 5",
+     "n": 6
+    }
+   }
+  },
+  {
+   "id": "edge-30-60",
+   "role": "test",
+   "material": "abs",
+   "uts": 47.1,
+   "printed": "edge",
+   "raster": "30-60",
+   "measured": {
+    "life": {
+     "value": 717,
+     "unit": "cycles",
+     "errs": "low",
+     "from": "Tables 4 and 5",
+     "n": 6
+    }
+   }
+  },
+  {
+   "id": "edge-45",
+   "role": "test",
+   "material": "abs",
+   "uts": 49.2,
+   "printed": "edge",
+   "raster": "45",
+   "measured": {
+    "life": {
+     "value": 1209,
+     "unit": "cycles",
+     "errs": "low",
+     "from": "Tables 4 and 5",
+     "n": 3
+    }
+   }
+  },
+  {
+   "id": "upright-0-90",
+   "role": "test",
+   "material": "abs",
+   "uts": 42.5,
+   "printed": "upright",
+   "raster": "0-90",
+   "measured": {
+    "life": {
+     "value": 487,
+     "unit": "cycles",
+     "errs": "low",
+     "from": "Tables 4 and 5",
+     "n": 6
+    }
+   }
+  },
+  {
+   "id": "upright-15-75",
+   "role": "test",
+   "material": "abs",
+   "uts": 40.1,
+   "printed": "upright",
+   "raster": "15-75",
+   "measured": {
+    "life": {
+     "value": 39,
+     "unit": "cycles",
+     "errs": "low",
+     "from": "Tables 4 and 5",
+     "n": 6
+    }
+   }
+  },
+  {
+   "id": "upright-30-60",
+   "role": "test",
+   "material": "abs",
+   "uts": 41.2,
+   "printed": "upright",
+   "raster": "30-60",
+   "measured": {
+    "life": {
+     "value": 31,
+     "unit": "cycles",
+     "errs": "low",
+     "from": "Tables 4 and 5",
+     "n": 6
+    }
+   }
+  },
+  {
+   "id": "upright-45",
+   "role": "test",
+   "material": "abs",
+   "uts": 39.5,
+   "printed": "upright",
+   "raster": "45",
+   "measured": {
+    "life": {
+     "value": 161,
+     "unit": "cycles",
+     "errs": "low",
+     "from": "Tables 4 and 5",
+     "n": 3
+    }
+   }
+  }
+ ]
+}

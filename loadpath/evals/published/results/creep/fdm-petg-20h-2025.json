@@ -1,0 +1,106 @@
+{
+ "dataset": "fdm-petg-20h-2025",
+ "summary": [
+  {
+   "quantity": "creepRatio5h",
+   "tests": 4,
+   "median": 2.377,
+   "lowest": 0.555,
+   "highest": 2.773,
+   "unsafe": 1
+  },
+  {
+   "quantity": "creepRatio20h",
+   "tests": 4,
+   "median": 1.829,
+   "lowest": 0.61,
+   "highest": 2.287,
+   "unsafe": 1
+  }
+ ],
+ "rows": [
+  {
+   "specimen": "x-50pct",
+   "role": "test",
+   "quantity": "creepRatio5h",
+   "unit": "-",
+   "measured": 0.05,
+   "predicted": 0.1386,
+   "ratio": 2.773,
+   "unsafe": false
+  },
+  {
+   "specimen": "x-50pct",
+   "role": "test",
+   "quantity": "creepRatio20h",
+   "unit": "-",
+   "measured": 0.1,
+   "predicted": 0.1829,
+   "ratio": 1.829,
+   "unsafe": false
+  },
+  {
+   "specimen": "y-50pct",
+   "role": "test",
+   "quantity": "creepRatio5h",
+   "unit": "-",
+   "measured": 0.05,
+   "predicted": 0.1386,
+   "ratio": 2.773,
+   "unsafe": false
+  },
+  {
+   "specimen": "y-50pct",
+   "role": "test",
+   "quantity": "creepRatio20h",
+   "unit": "-",
+   "measured": 0.1,
+   "predicted": 0.1829,
+   "ratio": 1.829,
+   "unsafe": false
+  },
+  {
+   "specimen": "x-70pct",
+   "role": "test",
+   "quantity": "creepRatio5h",
+   "unit": "-",
+   "measured": 0.25,
+   "predicted": 0.1386,
+   "ratio": 0.555,
+   "unsafe": true
+  },
+  {
+   "specimen": "x-70pct",
+   "role": "test",
+   "quantity": "creepRatio20h",
+   "unit": "-",
+   "measured": 0.3,
+   "predicted": 0.1829,
+   "ratio": 0.61,
+   "unsafe": true
+  },
+  {
+   "specimen": "y-70pct",
+   "role": "test",
+   "quantity": "creepRatio5h",
+   "unit": "-",
+   "measured": 0.07,
+   "predicted": 0.1386,
+   "ratio": 1.98,
+   "unsafe": false
+  },
+  {
+   "specimen": "y-70pct",
+   "role": "test",
+   "quantity": "creepRatio20h",
+   "unit": "-",
+   "measured": 0.08,
+   "predicted": 0.1829,
+   "ratio": 2.287,
+   "unsafe": false
+  }
+ ],
+ "errors": [],
+ "unmatched": [],
+ "detail": {}
+}

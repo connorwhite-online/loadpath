@@ -46,9 +46,11 @@ bars pulled across layers, bowed struts and thin-walled tubes, 53 printed specim
 | Dipole | closed form plus a measured thin-wire case | input impedance |
 | Second patch (different substrate) | Balanis; a measured FR-4 patch paper | substrate loading |
 
-## Fatigue, creep, warp (F1.4)
-| Physics | Candidate source (verify) | Matches |
+## Fatigue, creep, warp (F1.4): opened and matched 2026-12-31
+Fourteen sources, one of them unmatched, are in `loadpath/evals/published/{fatigue,creep,warp}` (results in VALIDATION.md). Still wanted:
+| Physics | What is missing | Matches |
 |---|---|---|
-| Printed-plastic fatigue | published S-N curves for printed PLA, PETG, ABS, nylon (Ezeh and Susmel are used already; find others) | design curve scaling |
-| Creep | published constant-load creep of printed PETG, PLA, nylon | creep modulus |
-| Warp | published distortion of printed plates or bridges (polymer and NIST AM-Bench metal) | `buildsim` |
+| Fatigue across the layers | an S-N curve of upright printed bars that states its stress | the bond curve |
+| PETG and TPU fatigue | any open S-N curve at 100% infill | design curve scaling |
+| Creep rupture and clamp-load relaxation | time to break under a held load; a bolt's force on a printed boss over weeks | `durability.rupture_strength`, `clamp_retention` |
+| Warp of PETG, ASA and nylon prints | corner lift with bed, air and layer stated | `buildsim` |

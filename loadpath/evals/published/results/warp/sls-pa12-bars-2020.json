@@ -1,0 +1,29 @@
+{
+ "dataset": "sls-pa12-bars-2020",
+ "summary": [
+  {
+   "quantity": "curl",
+   "tests": 1,
+   "median": 0.0,
+   "lowest": 0.0,
+   "highest": 0.0,
+   "unsafe": 1
+  }
+ ],
+ "rows": [
+  {
+   "specimen": "bar",
+   "role": "test",
+   "quantity": "curl",
+   "unit": "mm",
+   "measured": 0.339,
+   "predicted": 4.661e-05,
+   "ratio": 0.0,
+   "unsafe": true,
+   "insideScatter": false
+  }
+ ],
+ "errors": [],
+ "unmatched": [],
+ "detail": {}
+}

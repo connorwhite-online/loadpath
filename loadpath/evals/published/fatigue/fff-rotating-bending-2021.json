@@ -1,0 +1,163 @@
+{
+ "id": "fff-rotating-bending-2021",
+ "family": "printed-plastic fatigue, rotating bending",
+ "title": "Rotating bending (R = -1) of PLA, ABS and ASA+ rods at 100% infill and 10, 20 and 30 Hz",
+ "source": {
+  "cite": "Brčić, Kršćanski & Brnić, Rotating Bending Fatigue Analysis of Printed Specimens from Assorted Polymer Materials, Polymers 13 (2021) 1020",
+  "doi": "10.3390/polym13071020",
+  "url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC8037379/",
+  "licence": "CC BY 4.0",
+  "opened": "2026-12-31"
+ },
+ "model": "design-curve",
+ "assumed": [
+  "stress is the largest in the cycle, which loadpath reads whatever the load ratio",
+  "the paper prints fitted curves, not tests: each is read once, at 1e4 cycles, inside the range it calls valid (below 1e5)"
+ ],
+ "specimens": [
+  {
+   "id": "pla-10Hz",
+   "role": "test",
+   "material": "pla",
+   "uts": 32.1,
+   "frequency": 10,
+   "cycles": 10000,
+   "measured": {
+    "stressAtLife": {
+     "value": 30.55,
+     "unit": "MPa",
+     "errs": "low",
+     "from": "fitted S-N coefficients, tables 5-7"
+    }
+   }
+  },
+  {
+   "id": "pla-20Hz",
+   "role": "test",
+   "material": "pla",
+   "uts": 32.1,
+   "frequency": 20,
+   "cycles": 10000,
+   "measured": {
+    "stressAtLife": {
+     "value": 43.21,
+     "unit": "MPa",
+     "errs": "low",
+     "from": "fitted S-N coefficients, tables 5-7"
+    }
+   }
+  },
+  {
+   "id": "pla-30Hz",
+   "role": "test",
+   "material": "pla",
+   "uts": 32.1,
+   "frequency": 30,
+   "cycles": 10000,
+   "measured": {
+    "stressAtLife": {
+     "value": 34.69,
+     "unit": "MPa",
+     "errs": "low",
+     "from": "fitted S-N coefficients, tables 5-7"
+    }
+   }
+  },
+  {
+   "id": "abs-10Hz",
+   "role": "test",
+   "material": "abs",
+   "uts": 22.8,
+   "frequency": 10,
+   "cycles": 10000,
+   "measured": {
+    "stressAtLife": {
+     "value": 13.88,
+     "unit": "MPa",
+     "errs": "low",
+     "from": "fitted S-N coefficients, tables 5-7"
+    }
+   }
+  },
+  {
+   "id": "abs-20Hz",
+   "role": "test",
+   "material": "abs",
+   "uts": 22.8,
+   "frequency": 20,
+   "cycles": 10000,
+   "measured": {
+    "stressAtLife": {
+     "value": 12.78,
+     "unit": "MPa",
+     "errs": "low",
+     "from": "fitted S-N coefficients, tables 5-7"
+    }
+   }
+  },
+  {
+   "id": "abs-30Hz",
+   "role": "test",
+   "material": "abs",
+   "uts": 22.8,
+   "frequency": 30,
+   "cycles": 10000,
+   "measured": {
+    "stressAtLife": {
+     "value": 23.68,
+     "unit": "MPa",
+     "errs": "low",
+     "from": "fitted S-N coefficients, tables 5-7"
+    }
+   }
+  },
+  {
+   "id": "asa-10Hz",
+   "role": "test",
+   "material": "asa",
+   "uts": 29.9,
+   "frequency": 10,
+   "cycles": 10000,
+   "measured": {
+    "stressAtLife": {
+     "value": 21.65,
+     "unit": "MPa",
+     "errs": "low",
+     "from": "fitted S-N coefficients, tables 5-7"
+    }
+   }
+  },
+  {
+   "id": "asa-20Hz",
+   "role": "test",
+   "material": "asa",
+   "uts": 29.9,
+   "frequency": 20,
+   "cycles": 10000,
+   "measured": {
+    "stressAtLife": {
+     "value": 13.61,
+     "unit": "MPa",
+     "errs": "low",
+     "from": "fitted S-N coefficients, tables 5-7"
+    }
+   }
+  },
+  {
+   "id": "asa-30Hz",
+   "role": "test",
+   "material": "asa",
+   "uts": 29.9,
+   "frequency": 30,
+   "cycles": 10000,
+   "measured": {
+    "stressAtLife": {
+     "value": 27.11,
+     "unit": "MPa",
+     "errs": "low",
+     "from": "fitted S-N coefficients, tables 5-7"
+    }
+   }
+  }
+ ]
+}

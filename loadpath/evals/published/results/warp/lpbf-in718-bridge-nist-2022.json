@@ -1,0 +1,82 @@
+{
+ "dataset": "lpbf-in718-bridge-nist-2022",
+ "summary": [
+  {
+   "quantity": "riseAt0mm",
+   "tests": 1,
+   "median": 0.78,
+   "lowest": 0.78,
+   "highest": 0.78,
+   "unsafe": 1
+  },
+  {
+   "quantity": "riseAt14mm",
+   "tests": 1,
+   "median": 0.783,
+   "lowest": 0.783,
+   "highest": 0.783,
+   "unsafe": 1
+  },
+  {
+   "quantity": "riseAt28mm",
+   "tests": 1,
+   "median": 0.821,
+   "lowest": 0.821,
+   "highest": 0.821,
+   "unsafe": 1
+  },
+  {
+   "quantity": "riseAt42mm",
+   "tests": 1,
+   "median": 0.926,
+   "lowest": 0.926,
+   "highest": 0.926,
+   "unsafe": 1
+  }
+ ],
+ "rows": [
+  {
+   "specimen": "bridge",
+   "role": "test",
+   "quantity": "riseAt0mm",
+   "unit": "mm",
+   "measured": 1.809,
+   "predicted": 1.411,
+   "ratio": 0.78,
+   "unsafe": true
+  },
+  {
+   "specimen": "bridge",
+   "role": "test",
+   "quantity": "riseAt14mm",
+   "unit": "mm",
+   "measured": 1.058,
+   "predicted": 0.8286,
+   "ratio": 0.783,
+   "unsafe": true
+  },
+  {
+   "specimen": "bridge",
+   "role": "test",
+   "quantity": "riseAt28mm",
+   "unit": "mm",
+   "measured": 0.523,
+   "predicted": 0.4296,
+   "ratio": 0.821,
+   "unsafe": true
+  },
+  {
+   "specimen": "bridge",
+   "role": "test",
+   "quantity": "riseAt42mm",
+   "unit": "mm",
+   "measured": 0.183,
+   "predicted": 0.1694,
+   "ratio": 0.926,
+   "unsafe": true
+  }
+ ],
+ "errors": [],
+ "unmatched": [],
+ "detail": {}
+}

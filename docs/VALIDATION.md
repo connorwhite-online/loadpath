@@ -22,8 +22,9 @@ Each claim carries one of these labels, strongest first:
 No loadpath prediction has been compared with a part printed and measured
 for this project (published tests of other people's prints are below, under
 [Printed lattices against published tests](#printed-lattices-against-published-tests),
-[Printed specimens against published tests](#printed-specimens-against-published-tests)
-and [Printed plates pulled through a pin](#printed-plates-pulled-through-a-pin)). A calibration kit is ready and waiting to be printed
+[Printed specimens against published tests](#printed-specimens-against-published-tests),
+[Printed plates pulled through a pin](#printed-plates-pulled-through-a-pin)
+and [Fatigue, creep and warp](#fatigue-creep-and-warp-against-published-tests)). A calibration kit is ready and waiting to be printed
 ([CALIBRATION.md](CALIBRATION.md)): stiffness and strength coupons along and
 across layers, a gyroid-core beam, TPU creep and crush coupons, PETG warp
 bars, and a bench test of the robot-arm wrist yoke with a predicted rotation per
@@ -54,7 +55,8 @@ certified strength.
 | Buckling of a slender printed strut | Matched published experiment | Five bowed struts (Harvey, Virgin and Tehrani): 0.78-0.94x the measured load ([below](#printed-specimens-against-published-tests)). |
 | Buckling of a thin printed wall | Matched published experiment, **unsafe** | Three square tubes with a 1.24 mm wall (Baranovskyi et al. 2025): 0.96x, 1.39x and 2.35x the measured load. Do not rely on `bucklingFactor` for a wall thinner than its grid cell ([below](#printed-specimens-against-published-tests)). |
 | Material cards | Measured data (datasheets) | Every value cites its datasheet (`loadpath materials`). Datasheet values describe the manufacturer's test bars, not your printer. |
-| Fatigue and creep of printed plastics | Simulation only | One published design curve for printed PLA (Ezeh and Susmel), scaled by strength for PETG, ABS and ASA; rough values for TPU, resins and metals. Not tested. |
+| Fatigue of printed plastics | Matched published experiment: safe for PLA, ABS, ASA and PC-ABS; **unsafe for PC and PA12** | Stress promised over stress measured at the same life, nothing fitted, five papers ([below](#fatigue-creep-and-warp-against-published-tests)): PLA 0.20-0.30, ABS 0.25-0.47, ASA 0.29-0.58, PC-ABS 0.51-0.70; printed PC up to 1.78, printed nylon 12 up to 1.44, sintered PA12 1.23-1.87. Load across the layers is untested. |
+| Creep of printed plastics | Matched published experiment: **reads low** for sintered PA12 and in the first hours | Total strain of sintered PA12 after 1000 h reads 0.57-0.81 of 16 measurements; tough PLA's creep after 1 h 0.18-0.22; PETG 1.8-2.8x at half its strength (safe) but 0.6x at 70% along the load. |
 
 ## Topology optimization
 
@@ -396,11 +398,36 @@ What this shows, and what it does not:
 | Claim | Label | Evidence |
 | --- | --- | --- |
 | LPBF distortion, IN625 | Measured data (fitted) | One inherent-strain factor fitted to the NIST AM-Bench 2018 bridge; then all 11 measured ridges within 7 µm rms. Because the factor was fitted to this data, this shows the model can describe it, not that it predicts blind. |
+| LPBF distortion, IN718 | Matched published experiment (blind) | NIST AM-Bench 2022, same bridge: the free end rises 1.41 mm against 1.81 measured (-22%), with the IN625 factor and the modulus basis it was fitted on (200 GPa). The as-built datasheet modulus (160 GPa) gives 1.76 mm. |
 | LPBF distortion, 15-5 PH | Measured data (blind miss) | The IN625 factor reads 61% high on the same bridge in 15-5 PH; 15-5 PH has its own fitted factor. Ti-6Al-4V, 316L and AlSi10Mg use the IN625 factor and may be off by 2x. |
 | FDM warp, ABS | Measured data (fitted) | Fitted to Armillotta et al. 2018 bars: 0.16 mm rms (24%), and misses their warp peak at 2-4 mm thickness. |
 | FDM warp, PP | Measured data (blind) | Samy et al. 2022 plate: 0.53 mm predicted against 0.80-1.25 mm measured. A check of magnitude only. |
-| FDM warp, PETG, PLA, ASA, nylon | Simulation only | No measured case found. The PETG warp bars in the calibration kit are the planned check. |
-| SLS warp | Simulation only | Shrink values from the sintering literature, not fitted to a measured part. |
+| FDM warp, ABS blocks | Matched published experiment (blind) | Nine block sizes on an open printer (30-120 mm long): predicted over measured corner lift 0.97-1.71, median 1.45, and 3.0 on the 90 x 90 mm base. Solid model, 20% infill prints; the short block is not grid-converged. |
+| FDM warp, thin PLA | Matched published experiment: **miss** | A 0.4 mm strip 178 mm long lifts 4.2 and 6.8 mm at its ends; loadpath says 0.00. |
+| FDM warp, PETG, ASA, nylon | Simulation only | No measured case found. The PETG warp bars in the calibration kit are the planned check. |
+| SLS warp | Matched published experiment: **miss** | A 50 x 10 x 1 mm PA12 bar curls 0.17-0.51 mm over sixteen machine settings; loadpath says 0. The model bends a part only where thick and thin sections meet. |
+
+## Fatigue, creep and warp against published tests
+
+`python -m loadpath.evals.published.run fatigue creep warp` predicts thirteen published datasets (a fourteenth is recorded as unmatched), each quoted with its
+source, licence and what had to be assumed in `loadpath/evals/published/{fatigue,creep,warp}/`; the readings are in
+`loadpath/evals/published/results/`, and `tests/test_published_fatigue.py` pins them. Nothing in loadpath was changed
+to fit them (2026-12-31).
+
+- **Fatigue.** The PLA design curve scaled by strength is a safe line for PLA, ABS, ASA and PC-ABS, by 1.4 to 5 times
+  in stress. It is not for PC, which loses strength faster than the curve (safe below about 5e3 cycles, 1.6-1.8 times
+  too high past 1e5), nor for printed nylon 12, which loadpath reads with the sintered PA12 curve (1.4 times too high
+  past 1e5). The sintered curve itself, set on one paper's 18 MPa at 1e6 cycles, reads 1.2-1.9 times too high between 1e2 and 2e4
+  cycles on another paper's bars; that paper's best setting does survive 18 MPa for 1e6 cycles. Until the curves are
+  replaced, take half the promised stress for PC and nylon.
+- **Creep.** The law has no stress in it, and the tests do: sintered PA12 creeps 1.2 to 2.2 times its elastic strain in
+  1000 h between 5 and 20 MPa, where loadpath says 0.8. In the first hours creep grows as about t^0.5 in ABS and PLA,
+  not t^0.2, so short holds read low by up to five times.
+- **Warp.** The IN718 bridge bends to the right shape at 0.78-0.93 of its measured rise. ABS blocks on an open printer
+  read high (median 1.45), most on wide bases. Two thin parts that curled in the tests stay flat in the model: a 0.4 mm
+  PLA strip and a 1 mm sintered PA12 bar. Do not read a zero there as "will not warp".
+- **Still unmatched.** Fatigue across the layers (the one open source with upright bars never states its stress), creep
+  rupture, clamp-load relaxation, fatigue of PETG and TPU, creep past 1000 h.
 
 ## What is not modelled
 

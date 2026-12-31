@@ -1,0 +1,149 @@
+{
+ "id": "fff-pla-on-edge-2025",
+ "family": "printed-plastic fatigue, tension",
+ "title": "Tension fatigue of smooth PLA bars printed on edge at 100% infill, R = 0.05",
+ "source": {
+  "cite": "Seifollahi, Kabir & Wang, Fatigue Life Assessment of Notched PLA Manufactured Using FDM 3D-Printing Technique, Polymers 18 (2026) 1",
+  "doi": "10.3390/polym18010001",
+  "url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC12787623/",
+  "licence": "CC BY 4.0",
+  "opened": "2026-12-31"
+ },
+ "model": "design-curve",
+ "assumed": [
+  "stress is the largest in the cycle, which loadpath reads whatever the load ratio"
+ ],
+ "notUsed": [
+  "edge-notched and holed bars: the test here is the material curve, not the stress reading at a notch"
+ ],
+ "specimens": [
+  {
+   "id": "smooth-60-1",
+   "role": "test",
+   "material": "pla",
+   "uts": 37.23,
+   "printed": "edge",
+   "cycles": 99940,
+   "measured": {
+    "stressAtLife": {
+     "value": 22.34,
+     "unit": "MPa",
+     "errs": "low",
+     "from": "fatigue results table (stress level x UTS)"
+    }
+   }
+  },
+  {
+   "id": "smooth-60-2",
+   "role": "test",
+   "material": "pla",
+   "uts": 37.23,
+   "printed": "edge",
+   "cycles": 106880,
+   "measured": {
+    "stressAtLife": {
+     "value": 22.34,
+     "unit": "MPa",
+     "errs": "low",
+     "from": "fatigue results table (stress level x UTS)"
+    }
+   }
+  },
+  {
+   "id": "smooth-70-1",
+   "role": "test",
+   "material": "pla",
+   "uts": 37.23,
+   "printed": "edge",
+   "cycles": 38691,
+   "measured": {
+    "stressAtLife": {
+     "value": 26.06,
+     "unit": "MPa",
+     "errs": "low",
+     "from": "fatigue results table (stress level x UTS)"
+    }
+   }
+  },
+  {
+   "id": "smooth-70-2",
+   "role": "test",
+   "material": "pla",
+   "uts": 37.23,
+   "printed": "edge",
+   "cycles": 43596,
+   "measured": {
+    "stressAtLife": {
+     "value": 26.06,
+     "unit": "MPa",
+     "errs": "low",
+     "from": "fatigue results table (stress level x UTS)"
+    }
+   }
+  },
+  {
+   "id": "smooth-75-1",
+   "role": "test",
+   "material": "pla",
+   "uts": 37.23,
+   "printed": "edge",
+   "cycles": 24400,
+   "measured": {
+    "stressAtLife": {
+     "value": 27.92,
+     "unit": "MPa",
+     "errs": "low",
+     "from": "fatigue results table (stress level x UTS)"
+    }
+   }
+  },
+  {
+   "id": "smooth-75-2",
+   "role": "test",
+   "material": "pla",
+   "uts": 37.23,
+   "printed": "edge",
+   "cycles": 24080,
+   "measured": {
+    "stressAtLife": {
+     "value": 27.92,
+     "unit": "MPa",
+     "errs": "low",
+     "from": "fatigue results table (stress level x UTS)"
+    }
+   }
+  },
+  {
+   "id": "smooth-80-1",
+   "role": "test",
+   "material": "pla",
+   "uts": 37.23,
+   "printed": "edge",
+   "cycles": 17700,
+   "measured": {
+    "stressAtLife": {
+     "value": 29.78,
+     "unit": "MPa",
+     "errs": "low",
+     "from": "fatigue results table (stress level x UTS)"
+    }
+   }
+  },
+  {
+   "id": "smooth-80-2",
+   "role": "test",
+   "material": "pla",
+   "uts": 37.23,
+   "printed": "edge",
+   "cycles": 18771,
+   "measured": {
+    "stressAtLife": {
+     "value": 29.78,
+     "unit": "MPa",
+     "errs": "low",
+     "from": "fatigue results table (stress level x UTS)"
+    }
+   }
+  }
+ ]
+}

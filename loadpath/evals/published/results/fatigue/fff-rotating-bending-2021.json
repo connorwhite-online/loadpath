@@ -1,0 +1,145 @@
+{
+ "dataset": "fff-rotating-bending-2021",
+ "summary": [
+  {
+   "quantity": "stressAtLife",
+   "tests": 9,
+   "median": 0.289,
+   "lowest": 0.195,
+   "highest": 0.576,
+   "unsafe": 0
+  }
+ ],
+ "rows": [
+  {
+   "specimen": "pla-10Hz",
+   "role": "test",
+   "quantity": "stressAtLife",
+   "unit": "MPa",
+   "measured": 30.55,
+   "predicted": 8.412,
+   "ratio": 0.275,
+   "unsafe": false
+  },
+  {
+   "specimen": "pla-20Hz",
+   "role": "test",
+   "quantity": "stressAtLife",
+   "unit": "MPa",
+   "measured": 43.21,
+   "predicted": 8.412,
+   "ratio": 0.195,
+   "unsafe": false
+  },
+  {
+   "specimen": "pla-30Hz",
+   "role": "test",
+   "quantity": "stressAtLife",
+   "unit": "MPa",
+   "measured": 34.69,
+   "predicted": 8.412,
+   "ratio": 0.242,
+   "unsafe": false
+  },
+  {
+   "specimen": "abs-10Hz",
+   "role": "test",
+   "quantity": "stressAtLife",
+   "unit": "MPa",
+   "measured": 13.88,
+   "predicted": 5.975,
+   "ratio": 0.43,
+   "unsafe": false
+  },
+  {
+   "specimen": "abs-20Hz",
+   "role": "test",
+   "quantity": "stressAtLife",
+   "unit": "MPa",
+   "measured": 12.78,
+   "predicted": 5.975,
+   "ratio": 0.467,
+   "unsafe": false
+  },
+  {
+   "specimen": "abs-30Hz",
+   "role": "test",
+   "quantity": "stressAtLife",
+   "unit": "MPa",
+   "measured": 23.68,
+   "predicted": 5.975,
+   "ratio": 0.252,
+   "unsafe": false
+  },
+  {
+   "specimen": "asa-10Hz",
+   "role": "test",
+   "quantity": "stressAtLife",
+   "unit": "MPa",
+   "measured": 21.65,
+   "predicted": 7.835,
+   "ratio": 0.362,
+   "unsafe": false
+  },
+  {
+   "specimen": "asa-20Hz",
+   "role": "test",
+   "quantity": "stressAtLife",
+   "unit": "MPa",
+   "measured": 13.61,
+   "predicted": 7.835,
+   "ratio": 0.576,
+   "unsafe": false
+  },
+  {
+   "specimen": "asa-30Hz",
+   "role": "test",
+   "quantity": "stressAtLife",
+   "unit": "MPa",
+   "measured": 27.11,
+   "predicted": 7.835,
+   "ratio": 0.289,
+   "unsafe": false
+  }
+ ],
+ "errors": [],
+ "unmatched": [],
+ "detail": {
+  "pla-10Hz": {
+   "curve": "Ezeh & Susmel, Int J Fatigue 2019 (FDM PLA design curve, Ps > 90%)",
+   "quality": "measured"
+  },
+  "pla-20Hz": {
+   "curve": "Ezeh & Susmel, Int J Fatigue 2019 (FDM PLA design curve, Ps > 90%)",
+   "quality": "measured"
+  },
+  "pla-30Hz": {
+   "curve": "Ezeh & Susmel, Int J Fatigue 2019 (FDM PLA design curve, Ps > 90%)",
+   "quality": "measured"
+  },
+  "abs-10Hz": {
+   "curve": "PLA design curve scaled by strength; creep from ABS creep-modulus data",
+   "quality": "assumed"
+  },
+  "abs-20Hz": {
+   "curve": "PLA design curve scaled by strength; creep from ABS creep-modulus data",
+   "quality": "assumed"
+  },
+  "abs-30Hz": {
+   "curve": "PLA design curve scaled by strength; creep from ABS creep-modulus data",
+   "quality": "assumed"
+  },
+  "asa-10Hz": {
+   "curve": "PLA design curve scaled by strength; creep as ABS",
+   "quality": "assumed"
+  },
+  "asa-20Hz": {
+   "curve": "PLA design curve scaled by strength; creep as ABS",
+   "quality": "assumed"
+  },
+  "asa-30Hz": {
+   "curve": "PLA design curve scaled by strength; creep as ABS",
+   "quality": "assumed"
+  }
+ }
+}

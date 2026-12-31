@@ -1,0 +1,29 @@
+{
+ "dataset": "fdm-pla-strip-2025",
+ "summary": [
+  {
+   "quantity": "cornerLift",
+   "tests": 1,
+   "median": 0.0,
+   "lowest": 0.0,
+   "highest": 0.0,
+   "unsafe": 1
+  }
+ ],
+ "rows": [
+  {
+   "specimen": "strip",
+   "role": "test",
+   "quantity": "cornerLift",
+   "unit": "mm",
+   "measured": 5.525,
+   "predicted": 0.001486,
+   "ratio": 0.0,
+   "unsafe": true,
+   "insideScatter": false
+  }
+ ],
+ "errors": [],
+ "unmatched": [],
+ "detail": {}
+}

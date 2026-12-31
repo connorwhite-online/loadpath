@@ -1,0 +1,355 @@
+{
+ "id": "sls-pa12-1000h-2022",
+ "family": "creep strain under a held load",
+ "title": "1000 h tensile creep of laser-sintered PA12 in four build orientations, 5 to 20 MPa, 23 C",
+ "source": {
+  "cite": "Krönert, Schuster, Zimmer & Holtmannspötter, Creep behavior of polyamide 12, produced by selective laser sintering with different build orientations, Int. J. Adv. Manuf. Technol. 121 (2022) 3285-3294",
+  "doi": "10.1007/s00170-022-09446-z",
+  "url": "https://link.springer.com/article/10.1007/s00170-022-09446-z",
+  "licence": "CC BY 4.0",
+  "opened": "2026-12-31"
+ },
+ "model": "creep-strain",
+ "assumed": [
+  "modulus from the elastic strains of the paper's Fig. 12b, read off the plot",
+  "strain is total: elastic and creep"
+ ],
+ "specimens": [
+  {
+   "id": "0deg-20MPa",
+   "role": "test",
+   "material": "pa12",
+   "E": 1559,
+   "stress": 20,
+   "measured": {
+    "strain10h": {
+     "value": 2.81,
+     "unit": "%",
+     "errs": "high",
+     "from": "Fig. 13, read off the plot"
+    },
+    "strain1000h": {
+     "value": 4.075,
+     "unit": "%",
+     "errs": "high",
+     "from": "Fig. 13, read off the plot"
+    }
+   }
+  },
+  {
+   "id": "0deg-15MPa",
+   "role": "test",
+   "material": "pa12",
+   "E": 1559,
+   "stress": 15,
+   "measured": {
+    "strain10h": {
+     "value": 1.715,
+     "unit": "%",
+     "errs": "high",
+     "from": "Fig. 13, read off the plot"
+    },
+    "strain1000h": {
+     "value": 2.715,
+     "unit": "%",
+     "errs": "high",
+     "from": "Fig. 13, read off the plot"
+    }
+   }
+  },
+  {
+   "id": "0deg-10MPa",
+   "role": "test",
+   "material": "pa12",
+   "E": 1559,
+   "stress": 10,
+   "measured": {
+    "strain10h": {
+     "value": 0.858,
+     "unit": "%",
+     "errs": "high",
+     "from": "Fig. 13, read off the plot"
+    },
+    "strain1000h": {
+     "value": 1.634,
+     "unit": "%",
+     "errs": "high",
+     "from": "Fig. 13, read off the plot"
+    }
+   }
+  },
+  {
+   "id": "0deg-5MPa",
+   "role": "test",
+   "material": "pa12",
+   "E": 1559,
+   "stress": 5,
+   "measured": {
+    "strain10h": {
+     "value": 0.327,
+     "unit": "%",
+     "errs": "high",
+     "from": "Fig. 13, read off the plot"
+    },
+    "strain1000h": {
+     "value": 0.709,
+     "unit": "%",
+     "errs": "high",
+     "from": "Fig. 13, read off the plot"
+    }
+   }
+  },
+  {
+   "id": "15deg-20MPa",
+   "role": "test",
+   "material": "pa12",
+   "E": 1507,
+   "stress": 20,
+   "measured": {
+    "strain10h": {
+     "value": 2.74,
+     "unit": "%",
+     "errs": "high",
+     "from": "Fig. 13, read off the plot"
+    },
+    "strain1000h": {
+     "value": 3.97,
+     "unit": "%",
+     "errs": "high",
+     "from": "Fig. 13, read off the plot"
+    }
+   }
+  },
+  {
+   "id": "15deg-15MPa",
+   "role": "test",
+   "material": "pa12",
+   "E": 1507,
+   "stress": 15,
+   "measured": {
+    "strain10h": {
+     "value": 1.79,
+     "unit": "%",
+     "errs": "high",
+     "from": "Fig. 13, read off the plot"
+    },
+    "strain1000h": {
+     "value": 2.75,
+     "unit": "%",
+     "errs": "high",
+     "from": "Fig. 13, read off the plot"
+    }
+   }
+  },
+  {
+   "id": "15deg-10MPa",
+   "role": "test",
+   "material": "pa12",
+   "E": 1507,
+   "stress": 10,
+   "measured": {
+    "strain10h": {
+     "value": 0.82,
+     "unit": "%",
+     "errs": "high",
+     "from": "Fig. 13, read off the plot"
+    },
+    "strain1000h": {
+     "value": 1.58,
+     "unit": "%",
+     "errs": "high",
+     "from": "Fig. 13, read off the plot"
+    }
+   }
+  },
+  {
+   "id": "15deg-5MPa",
+   "role": "test",
+   "material": "pa12",
+   "E": 1507,
+   "stress": 5,
+   "measured": {
+    "strain10h": {
+     "value": 0.4,
+     "unit": "%",
+     "errs": "high",
+     "from": "Fig. 13, read off the plot"
+    },
+    "strain1000h": {
+     "value": 0.78,
+     "unit": "%",
+     "errs": "high",
+     "from": "Fig. 13, read off the plot"
+    }
+   }
+  },
+  {
+   "id": "45deg-20MPa",
+   "role": "test",
+   "material": "pa12",
+   "E": 1501,
+   "stress": 20,
+   "measured": {
+    "strain10h": {
+     "value": 2.77,
+     "unit": "%",
+     "errs": "high",
+     "from": "Fig. 13, read off the plot"
+    },
+    "strain1000h": {
+     "value": 3.99,
+     "unit": "%",
+     "errs": "high",
+     "from": "Fig. 13, read off the plot"
+    }
+   }
+  },
+  {
+   "id": "45deg-15MPa",
+   "role": "test",
+   "material": "pa12",
+   "E": 1501,
+   "stress": 15,
+   "measured": {
+    "strain10h": {
+     "value": 1.945,
+     "unit": "%",
+     "errs": "high",
+     "from": "Fig. 13, read off the plot"
+    },
+    "strain1000h": {
+     "value": 2.9,
+     "unit": "%",
+     "errs": "high",
+     "from": "Fig. 13, read off the plot"
+    }
+   }
+  },
+  {
+   "id": "45deg-10MPa",
+   "role": "test",
+   "material": "pa12",
+   "E": 1501,
+   "stress": 10,
+   "measured": {
+    "strain10h": {
+     "value": 0.91,
+     "unit": "%",
+     "errs": "high",
+     "from": "Fig. 13, read off the plot"
+    },
+    "strain1000h": {
+     "value": 1.71,
+     "unit": "%",
+     "errs": "high",
+     "from": "Fig. 13, read off the plot"
+    }
+   }
+  },
+  {
+   "id": "45deg-5MPa",
+   "role": "test",
+   "material": "pa12",
+   "E": 1501,
+   "stress": 5,
+   "measured": {
+    "strain10h": {
+     "value": 0.49,
+     "unit": "%",
+     "errs": "high",
+     "from": "Fig. 13, read off the plot"
+    },
+    "strain1000h": {
+     "value": 0.906,
+     "unit": "%",
+     "errs": "high",
+     "from": "Fig. 13, read off the plot"
+    }
+   }
+  },
+  {
+   "id": "90deg-20MPa",
+   "role": "test",
+   "material": "pa12",
+   "E": 1476,
+   "stress": 20,
+   "measured": {
+    "strain10h": {
+     "value": 2.74,
+     "unit": "%",
+     "errs": "high",
+     "from": "Fig. 13, read off the plot"
+    },
+    "strain1000h": {
+     "value": 3.98,
+     "unit": "%",
+     "errs": "high",
+     "from": "Fig. 13, read off the plot"
+    }
+   }
+  },
+  {
+   "id": "90deg-15MPa",
+   "role": "test",
+   "material": "pa12",
+   "E": 1476,
+   "stress": 15,
+   "measured": {
+    "strain10h": {
+     "value": 1.86,
+     "unit": "%",
+     "errs": "high",
+     "from": "Fig. 13, read off the plot"
+    },
+    "strain1000h": {
+     "value": 2.85,
+     "unit": "%",
+     "errs": "high",
+     "from": "Fig. 13, read off the plot"
+    }
+   }
+  },
+  {
+   "id": "90deg-10MPa",
+   "role": "test",
+   "material": "pa12",
+   "E": 1476,
+   "stress": 10,
+   "measured": {
+    "strain10h": {
+     "value": 0.91,
+     "unit": "%",
+     "errs": "high",
+     "from": "Fig. 13, read off the plot"
+    },
+    "strain1000h": {
+     "value": 1.676,
+     "unit": "%",
+     "errs": "high",
+     "from": "Fig. 13, read off the plot"
+    }
+   }
+  },
+  {
+   "id": "90deg-5MPa",
+   "role": "test",
+   "material": "pa12",
+   "E": 1476,
+   "stress": 5,
+   "measured": {
+    "strain10h": {
+     "value": 0.45,
+     "unit": "%",
+     "errs": "high",
+     "from": "Fig. 13, read off the plot"
+    },
+    "strain1000h": {
+     "value": 0.854,
+     "unit": "%",
+     "errs": "high",
+     "from": "Fig. 13, read off the plot"
+    }
+   }
+  }
+ ]
+}

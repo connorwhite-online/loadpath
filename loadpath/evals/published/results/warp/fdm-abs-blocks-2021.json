@@ -1,0 +1,111 @@
+{
+ "dataset": "fdm-abs-blocks-2021",
+ "summary": [
+  {
+   "quantity": "cornerLift",
+   "tests": 9,
+   "median": 1.45,
+   "lowest": 0.972,
+   "highest": 3.001,
+   "unsafe": 1
+  }
+ ],
+ "rows": [
+  {
+   "specimen": "30x30x30",
+   "role": "test",
+   "quantity": "cornerLift",
+   "unit": "mm",
+   "measured": 1.15,
+   "predicted": 1.409,
+   "ratio": 1.225,
+   "unsafe": false,
+   "insideScatter": true
+  },
+  {
+   "specimen": "60x30x30",
+   "role": "test",
+   "quantity": "cornerLift",
+   "unit": "mm",
+   "measured": 2.013,
+   "predicted": 2.937,
+   "ratio": 1.459,
+   "unsafe": false,
+   "insideScatter": false
+  },
+  {
+   "specimen": "90x30x30",
+   "role": "test",
+   "quantity": "cornerLift",
+   "unit": "mm",
+   "measured": 2.655,
+   "predicted": 3.732,
+   "ratio": 1.406,
+   "unsafe": false,
+   "insideScatter": false
+  },
+  {
+   "specimen": "120x30x30",
+   "role": "test",
+   "quantity": "cornerLift",
+   "unit": "mm",
+   "measured": 4.27,
+   "predicted": 4.15,
+   "ratio": 0.972,
+   "unsafe": true
+  },
+  {
+   "specimen": "90x30x45",
+   "role": "test",
+   "quantity": "cornerLift",
+   "unit": "mm",
+   "measured": 2.84,
+   "predicted": 4.118,
+   "ratio": 1.45,
+   "unsafe": false
+  },
+  {
+   "specimen": "90x30x60",
+   "role": "test",
+   "quantity": "cornerLift",
+   "unit": "mm",
+   "measured": 2.57,
+   "predicted": 4.309,
+   "ratio": 1.677,
+   "unsafe": false
+  },
+  {
+   "specimen": "90x30x75",
+   "role": "test",
+   "quantity": "cornerLift",
+   "unit": "mm",
+   "measured": 2.58,
+   "predicted": 4.404,
+   "ratio": 1.707,
+   "unsafe": false
+  },
+  {
+   "specimen": "60x60x30",
+   "role": "test",
+   "quantity": "cornerLift",
+   "unit": "mm",
+   "measured": 3.23,
+   "predicted": 4.646,
+   "ratio": 1.439,
+   "unsafe": false
+  },
+  {
+   "specimen": "90x90x30",
+   "role": "test",
+   "quantity": "cornerLift",
+   "unit": "mm",
+   "measured": 2.16,
+   "predicted": 6.483,
+   "ratio": 3.001,
+   "unsafe": false
+  }
+ ],
+ "errors": [],
+ "unmatched": [],
+ "detail": {}
+}

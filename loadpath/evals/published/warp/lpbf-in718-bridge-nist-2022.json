@@ -1,0 +1,69 @@
+{
+ "id": "lpbf-in718-bridge-nist-2022",
+ "family": "laser-melted metal, release from the plate",
+ "title": "NIST AM-Bench 2022 bridge in IN718: rise of its ridges after the legs are cut off the plate",
+ "source": {
+  "cite": "NIST AM-Bench 2022, AMB2022-01 part deflection (dataset mds2-2711)",
+  "doi": "10.18434/mds2-2711",
+  "url": "https://doi.org/10.18434/mds2-2711",
+  "licence": "US government work, not subject to copyright in the United States",
+  "opened": "2026-12-31"
+ },
+ "model": "bridge-release",
+ "assumed": [
+  "yield 780 MPa as built: EOS NickelAlloy IN718 sheet (05/2014), across the build direction",
+  "modulus 200 GPa, the wrought value, because the strain factor was fitted on IN625 with its 204 GPa; the sheet's as-built 160 +- 20 GPa gives +25% on every ridge (free end 1.76 mm)",
+  "the 2018 bridge's drawing (same part, 12.5 mm plate)",
+  "strain factor k = 0.839 from the 2018 IN625 bridge, unchanged"
+ ],
+ "notUsed": [
+  "the two ridges next to the attached end: 0.016 and -0.003 mm measured, 0.03 and -0.01 predicted, too near zero for a ratio"
+ ],
+ "specimens": [
+  {
+   "id": "bridge",
+   "role": "test",
+   "material": "in625",
+   "yieldStrength": 780,
+   "E": 200000,
+   "plate": 12.5,
+   "pitch": 0.5,
+   "ridges": {
+    "riseAt28mm": 28.5,
+    "riseAt14mm": 14.5,
+    "riseAt0mm": 0.5,
+    "riseAt42mm": 42.5
+   },
+   "measured": {
+    "riseAt0mm": {
+     "value": 1.809,
+     "unit": "mm",
+     "errs": "high",
+     "from": "CHAL-AMB2022-01-PD result table",
+     "sd": 0.004
+    },
+    "riseAt14mm": {
+     "value": 1.058,
+     "unit": "mm",
+     "errs": "high",
+     "from": "CHAL-AMB2022-01-PD result table",
+     "sd": 0.004
+    },
+    "riseAt28mm": {
+     "value": 0.523,
+     "unit": "mm",
+     "errs": "high",
+     "from": "CHAL-AMB2022-01-PD result table",
+     "sd": 0.004
+    },
+    "riseAt42mm": {
+     "value": 0.183,
+     "unit": "mm",
+     "errs": "high",
+     "from": "CHAL-AMB2022-01-PD result table",
+     "sd": 0.004
+    }
+   }
+  }
+ ]
+}

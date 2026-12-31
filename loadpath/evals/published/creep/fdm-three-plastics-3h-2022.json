@@ -1,0 +1,78 @@
+{
+ "id": "fdm-three-plastics-3h-2022",
+ "family": "growth of creep with time",
+ "title": "How creep of printed ABS, PLA and nylon grows from 0.56 to 3 h at 25 C",
+ "source": {
+  "cite": "Dogan, Short-term Creep Behaviour of Different Polymers Used in Additive Manufacturing under Different Thermal and Loading Conditions, Strojniški vestnik - J. Mech. Eng. 68 (2022) 451-460",
+  "doi": "10.5545/sv-jme.2022.191",
+  "url": "https://doi.org/10.5545/sv-jme.2022.191",
+  "licence": "CC BY 4.0",
+  "opened": "2026-12-31"
+ },
+ "model": "creep-growth",
+ "assumed": [
+  "the plotted elongation starts from zero after loading, so only its growth is compared: elongation at 10800 s over that at 2030 s",
+  "which nylon is not said: it reads the pa12 values"
+ ],
+ "notUsed": [
+  "the size of the creep: the elastic elongation is not given",
+  "40 and 60 C",
+  "CPE, PC and tough PLA"
+ ],
+ "specimens": [
+  {
+   "id": "abs-20MPa",
+   "role": "test",
+   "material": "abs",
+   "stress": 20,
+   "seconds": [
+    2030,
+    10800
+   ],
+   "measured": {
+    "growth": {
+     "value": 2.396,
+     "unit": "-",
+     "errs": "high",
+     "from": "elongation curves, read off the plot"
+    }
+   }
+  },
+  {
+   "id": "pla-10MPa",
+   "role": "test",
+   "material": "pla",
+   "stress": 10,
+   "seconds": [
+    2030,
+    10800
+   ],
+   "measured": {
+    "growth": {
+     "value": 2.258,
+     "unit": "-",
+     "errs": "high",
+     "from": "elongation curves, read off the plot"
+    }
+   }
+  },
+  {
+   "id": "nylon-10MPa",
+   "role": "test",
+   "material": "nylon",
+   "stress": 10,
+   "seconds": [
+    2030,
+    10800
+   ],
+   "measured": {
+    "growth": {
+     "value": 1.532,
+     "unit": "-",
+     "errs": "high",
+     "from": "elongation curves, read off the plot"
+    }
+   }
+  }
+ ]
+}

@@ -1,0 +1,21 @@
+{
+ "dataset": "fff-abs-build-direction-2024",
+ "summary": [],
+ "rows": [],
+ "errors": [],
+ "unmatched": [
+  "flat-0-90: the paper never states the stress the bars were cycled at, so no life can be predicted. It is the only open source found with upright bars: fatigue across the layers is untested",
+  "flat-15-75: the paper never states the stress the bars were cycled at, so no life can be predicted. It is the only open source found with upright bars: fatigue across the layers is untested",
+  "flat-30-60: the paper never states the stress the bars were cycled at, so no life can be predicted. It is the only open source found with upright bars: fatigue across the layers is untested",
+  "flat-45: the paper never states the stress the bars were cycled at, so no life can be predicted. It is the only open source found with upright bars: fatigue across the layers is untested",
+  "edge-0-90: the paper never states the stress the bars were cycled at, so no life can be predicted. It is the only open source found with upright bars: fatigue across the layers is untested",
+  "edge-15-75: the paper never states the stress the bars were cycled at, so no life can be predicted. It is the only open source found with upright bars: fatigue across the layers is untested",
+  "edge-30-60: the paper never states the stress the bars were cycled at, so no life can be predicted. It is the only open source found with upright bars: fatigue across the layers is untested",
+  "edge-45: the paper never states the stress the bars were cycled at, so no life can be predicted. It is the only open source found with upright bars: fatigue across the layers is untested",
+  "upright-0-90: the paper never states the stress the bars were cycled at, so no life can be predicted. It is the only open source found with upright bars: fatigue across the layers is untested",
+  "upright-15-75: the paper never states the stress the bars were cycled at, so no life can be predicted. It is the only open source found with upright bars: fatigue across the layers is untested",
+  "upright-30-60: the paper never states the stress the bars were cycled at, so no life can be predicted. It is the only open source found with upright bars: fatigue across the layers is untested",
+  "upright-45: the paper never states the stress the bars were cycled at, so no life can be predicted. It is the only open source found with upright bars: fatigue across the layers is untested"
+ ],
+ "detail": {}
+}
