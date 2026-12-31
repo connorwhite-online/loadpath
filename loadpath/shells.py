@@ -1757,13 +1757,22 @@ def _lip_snaps_of(w, foot, ext, C, t, frames, s, total, comps, S, defl, allow, s
     if gives:
         return _wall_snaps(gives, ext, C, t, frames, S, allow, seam, o, study, st, goal, w, min_member, holes, halves, sites, twisted,
                            total, s, wanted, line)
+    seen = {}
+
+    def room(B, side, on):
+        """`sites`, once for a bar (a share of the pull and the bars that may point either way ask for the same ones again)."""
+        key = (on, side, B["ends"], *(round(B[q], 6) for q in ("tooth", "height", "post", "a")))
+        if key not in seen:
+            seen[key] = sites(B, side, on)
+        return seen[key]
+
     def chosen(B, side, on, k):
         """k of the sites with room for this bar, evenly round the seam, of those the ones that twist it least; and what it
         holds at every site."""
         if side:
-            ok, holds, sides = sites(B, side, on), twisted(B, side, on), np.full(m, side)
+            ok, holds, sides = room(B, side, on), twisted(B, side, on), np.full(m, side)
         else:                                                                          # each to the side with room
-            two = [(sites(B, q, on), twisted(B, q, on)) for q in (1, -1)]
+            two = [(room(B, q, on), twisted(B, q, on)) for q in (1, -1)]
             sides = np.where(np.where(two[0][0], two[0][1], -1.0) >= np.where(two[1][0], two[1][1], -1.0), 1, -1)
             ok, holds = two[0][0] | two[1][0], np.where(sides > 0, two[0][1], two[1][1])
         pick = None
