@@ -5,7 +5,8 @@ Measured 2026-12-31 on the Ubo Pod's three boards (the makers' STEP files; the R
 from the maker's housing (loadpath/evals/interiors/ubo.py). The front board's 40-way socket: 0.06 from the hand pose. The side board's four plugs: 0.16 at
 worst off the middles of the Pi's ports, and 14.1, 4.1, 4.4 and 4.4 in when its edge meets the Pi's USB shell; 0.05 and 0.34 from the hand pose along the
 Pi's edge and in height, and 2.64 across the wall, where the hand pose leaves its plugs 2.6 off their ports: one pin. With the boards here all 16 pins of
-the side board's own header are in the front board's 16-way socket, with the hand pose 14. In the maker's housing the side board's USB-C, HDMI and audio
+the side board's own header are in the front board's 16-way socket, with the hand pose 14. Slid along the wall's normal, which no hole settles, the stack is
+in the maker's aluminium frame with 2.4 mm^3 of overlap at best, the hand poses with 13.0. In the maker's housing the side board's USB-C, HDMI and audio
 ports are then within 0.08 of the middles of their holes on both axes (0.43 by hand), the Pi's Ethernet and USB within 0.69: those are whole shells to us.
 Not in it: a HAT somebody has bought and measured on its Pi, and any part that was printed.
 """
