@@ -489,8 +489,17 @@ class GridElasticity:
         g = np.empty(s.shape[0], np.int64)
         for i in range(3):
             g[i::3] = i * self.nn + self.node_flat
-        s = s.tocoo()
-        return sp.csr_matrix((s.data, (g[s.row], g[s.col])), shape=(3 * self.nn, 3 * self.nn))
+        # row by row, not through a coo: its four index arrays took 40 bytes an entry beside the 12 kept (2.8 GB on
+        # the speaker's 70M). Same matrix, entry for entry
+        order = np.argsort(g)
+        s = s[order]
+        rows = np.zeros(3 * self.nn + 1, np.int64)
+        rows[g[order] + 1] = np.diff(s.indptr)
+        itype = np.int32 if max(s.nnz, 3 * self.nn) < 2 ** 31 else np.int64
+        out = sp.csr_matrix((s.data, g.astype(itype)[s.indices], np.cumsum(rows).astype(itype)),
+                            shape=(3 * self.nn, 3 * self.nn))
+        out.sum_duplicates()
+        return out
 
     def to_grid(self, v, dtype=np.float64):
         out = np.zeros((3, self.nn), dtype)

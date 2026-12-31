@@ -401,3 +401,15 @@ def test_fused_vcycle_steps_are_the_passes_bit_for_bit():
     assert np.array_equal(dd, want) and np.array_equal(r, b) and not xs.any()
     assert np.array_equal(mgops.cast(b, np.float64), b.astype(np.float64))
     assert np.array_equal(mgops.cast(b.astype(np.float64), np.float32), b)
+
+
+def test_springs_renumbered_to_the_grid_as_a_coo_would():
+    """_to_grid_sparse goes row by row to save memory: entry for entry the matrix a coo gives."""
+    rng, f = np.random.default_rng(0), type("Grid", (), {"nn": 90})()
+    f.node_flat = rng.choice(90, 40, replace=False)
+    s = sp.random(120, 120, 0.1, format="csr", random_state=1)
+    g = (np.arange(3) * f.nn + f.node_flat[:, None]).ravel()
+    c = s.tocoo()
+    want = sp.csr_matrix((c.data, (g[c.row], g[c.col])), shape=(270, 270))
+    got = GridElasticity._to_grid_sparse(f, s)
+    assert all(np.array_equal(getattr(want, k), getattr(got, k)) for k in ("data", "indices", "indptr"))

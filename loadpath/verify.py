@@ -1202,7 +1202,11 @@ def _solve_cut(cg, nu, fixed, springs, e_mat, moduli, rhs, memo=None, lowrank=No
             return got
     if _use_mg(hm.n_elem):
         from .mg import GridElasticity
+        from .reconstruct import _release_memory
 
+        # the grid's own steps leave their freed blocks in the allocator: 2.3 of the 8.2 GB held here on the speaker
+        # enclosure (500k cells), whose check then outgrew a 14 GB box
+        _release_memory()
         cut = cg.cut_operator(moduli)
         extra = cut
         if springs is not None:
@@ -1213,6 +1217,7 @@ def _solve_cut(cg, nu, fixed, springs, e_mat, moduli, rhs, memo=None, lowrank=No
             rest = cut if lowrank[0] is None else (cut + e_mat * lowrank[0]).tocsr()
             lr = (rest, lowrank[1], e_mat * np.asarray(lowrank[2], float))
         stiff = GridElasticity(hm, nu, fixed, springs=extra, rtol=1e-6, maxiter=3000, lowrank=lr)
+        cut = extra = rest = lr = None      # it keeps its own, renumbered: 0.8 GB each on the same part
         stiff.set_moduli(cg.full_moduli(moduli))
     else:
         from . import direct
