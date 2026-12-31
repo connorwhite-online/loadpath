@@ -14,7 +14,14 @@
      "pitch": 1.2
     }
    },
-   "timeLimit": 8
+   "timeLimit": 8,
+   "interior": {
+    "holding": 1,
+    "assembly": 2,
+    "lumps": 1,
+    "smooth": 1,
+    "material": 1
+   }
   },
   "brief": {
    "resolution": {

@@ -13,7 +13,16 @@
      "pitch": 1.5
     }
    },
-   "timeLimit": 8
+   "timeLimit": 8,
+   "interior": {
+    "holding": 2,
+    "clearance": 3,
+    "openings": 2,
+    "assembly": 3,
+    "lumps": 1,
+    "smooth": 2,
+    "material": 3
+   }
   },
   "brief": {
    "resolution": {
