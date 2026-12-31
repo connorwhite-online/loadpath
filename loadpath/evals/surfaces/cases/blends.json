@@ -1,4 +1,4 @@
 {
-  "parts": ["block", "wedge", "pocket", "boss", "case", "crossing", "recess", "window", "groove"],
+  "parts": ["block", "wedge", "pocket", "boss", "case", "crossing", "spire", "gable", "hips", "recess", "window", "groove"],
   "openEdges": 0
 }

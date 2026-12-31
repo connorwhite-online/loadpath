@@ -11628,7 +11628,7 @@ The G2 build still exceeds the one-degree stripe kink limit.
 
 ### Blends
 
-`python -m loadpath.evals.surfaces.run blends` rounds nine parts with no original
+`python -m loadpath.evals.surfaces.run blends` rounds twelve parts with no original
 two ways: the rolling ball (`softedge.soften`) and `vertexblend.round_edges`, which
 draws edges and corners with matched curvature. "Smooth" counts shared edges inside
 G1 0.05 degrees and the one-degree stripe limit, over every edge and with none set
@@ -11641,22 +11641,28 @@ aside as a crease. Read back from STEP on 2026-12-31:
 | Block with a pocket | 0/100 | none | 172/172 | A |
 | Boss on a plate | 3/55 | none | 103/103 | A |
 | Case, 5 mm uprights and 2 mm rims | 0/56 | none | 56/56 | A |
-| Two crossing cylinders | 6/14 | none | 14/14 | none |
+| Hole through a round bar, setback levelled | 6/14 | none | 14/14 | A |
+| Spire, six faces at a point | 0/39 | none | 96/96 | A |
+| Gable, two ridges and two valleys at a point | 8/95 | none | 145/145 | A |
+| L of hipped roof on its walls | 12/133 | none | 209/209 | A |
 | Round recess in a ball | 7/15 | none | 15/15 | A |
 | Square recess in a ball | 4/60 | none | 84/84 | A |
 | Groove across a ball | 4/46 | none | 84/84 | A |
-| Together | 24/442 | | 720/720 | |
+| Together | 44/709 | | 1170/1170 | |
 
 The worst matched edge is 0.00019 degrees off tangent and turns a stripe 0.55 degrees
-(the groove). The crossing cylinders stay class none: the blend runs round a saddle, so
-two faces have eight curvature extrema each. No part reaches A+, which also asks for a
+(the groove). The round bar's hole needs `level=True`: at a constant setback its trim line
+climbs and falls twice a turn, and the wall's curvature along such a line has eight extrema
+whatever draws it. Levelled, the setback grows from 1.5 to at most 3.1 mm. No part reaches A+, which also asks for a
 matched third derivative; the section does not try for one.
 
 `recess.pocket` and `groove.groove` take `round_top` and `round_floor` for the same blend
 at a rim and a floor. Their outlines are now smooth curves through the given points,
 broken at corners over 30 degrees. A slot outline (arcs run into straights) passes on
-every edge but eight of its faces have too many curvature extrema. Corners of more than
-three faces are refused, and so are edges with different radii at one corner in one call.
+every edge but eight of its faces have too many curvature extrema. A corner of more than
+three faces needs all its edges blended in one call with one radius, and one direction that
+sees every face. With a cylinder among four faces at a corner every edge passes, but one
+face counts three extrema.
 The groove has a long face trimmed short, which falls between 12 stations. `loadpath surface-check`
 now reads such a face again with more.
 

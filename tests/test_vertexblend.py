@@ -18,6 +18,7 @@ from loadpath import booleans as B
 from loadpath import classa
 from loadpath import vertexblend as V
 from loadpath.evals.surfaces.blends import _middle
+from loadpath.softedge import edge_list
 
 
 def box(lo=(0, 0, 0), hi=(40, 30, 20)):
@@ -94,6 +95,44 @@ def test_a_top_face_alone_is_mitred():
     out, rep = rounded(box(), above(20), 2.0)
     assert rep["edges"] == 4
     assert volume(out) > 40 * 30 * 20 - 140 * lost_area(2.0)           # the four sections overlap at the mitres
+
+
+@pytest.mark.parametrize("name, corners", [("spire", 7), ("gable", 12), ("hips", 15)])
+def test_corners_of_many_faces_are_class_a(name, corners):
+    """Six faces turning one way; two ridges in line with valleys between; an eave over an inside corner."""
+    from loadpath.evals.surfaces.blends import _part
+    body, [(edges, r)] = _part(name)
+    out, rep = rounded(body, edges, r)
+    assert rep["corners"] == corners
+    smooth(out)
+
+
+def test_a_many_faced_corner_is_the_three_faced_one_when_it_has_three():
+    """The smooth least of three distances is the corner's own equation."""
+    shape, r = V._shape(90.0), 2.0
+    d = r * (1 - shape.corner(np.array([0.1, 0.3, 0.5]), np.array([0.4, 0.2, 0.5])))
+    field = V._Field({}, {}, (1, [0, 1, 2]), r, shape)
+    g, n = field.read({k: (d[:, k], np.tile(np.eye(3)[k], (3, 1))) for k in range(3)})
+    assert np.abs(g).max() < 1e-13 and np.allclose(n.sum(1), 1)
+
+
+def test_an_edge_left_sharp_at_a_many_faced_corner_is_refused():
+    from loadpath.evals.surfaces.blends import _part
+    body = _part("spire")[0]
+    out, rep = V.round_edges(body, above(0), 1.0)                       # the base alone: three faces at each corner
+    assert rep["ok"], rep
+    ribs = [e for e in edge_list(body) if _middle(e)[2] > 1]
+    out, rep = V.round_edges(body, ribs[:1], 1.0)
+    assert not rep["ok"] and "every edge" in rep["failed"]
+
+
+def test_a_level_ring_grows_its_setback_and_loses_the_ripple():
+    from loadpath.evals.surfaces.blends import _part
+    body, [(edges, r)] = _part("crossing")
+    even, rep = V.round_edges(body, edges, r, level=True)
+    assert rep["ok"], rep
+    smooth(even)
+    assert B.volume(even) < B.volume(rounded(body, edges, r)[0])         # never less than the setback asked for
 
 
 def test_two_setbacks_in_two_calls():

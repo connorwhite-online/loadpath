@@ -31,7 +31,14 @@ carried over. With u = 1 - d / r, and u = 0 past the setback:
   in the middle;
 - corner where one edge turns the other way (the top of a pocket's corner):
   that edge's section is a C2 path, and the rim section is swept along it at a
-  distance; offsets of a C2 path are C2, so one four-sided face does it.
+  distance; offsets of a C2 path are C2, so one four-sided face does it;
+- corner of more than three faces: the faces are read as nested intersections and
+  unions, and each joint takes the smooth least (or most) of its parts' distances
+  by the same phi (`_Field`). Its zero set is the edges' own sections once the
+  other faces are a setback away, so one C2 surface covers the corner. It is laid
+  as a ring of four-sided faces round a middle point. A far face starts to act
+  inside them, where a spline misses curvature by a span's worth; the poles beside
+  each seam are moved to agree there (`_seams`), by far less than the setback.
 
 An edge may also end on a face that is not blended (the section is cut there),
 meet one other blended edge across a sharp one (a mitre), run on smoothly into
@@ -39,13 +46,19 @@ the next edge, or close on itself. The original faces keep their own surfaces an
 are only retrimmed. Faces are splines through points solved to round-off, refined
 until they miss by less than `tol`.
 
-Not done, and reported instead of guessed: corners of more than three faces,
+`level=True` lets the setback of a ring round a curved wall grow (never shrink) until
+its trim line there runs level. A hole through a round bar has a trim line that climbs
+twice a turn, and the wall's curvature along such a line turns eight times whatever
+draws it. On a 10 mm hole in a 20 mm bar the setback goes from 1.5 to at most 3.1 mm.
+
+Not done, and reported instead of guessed: a corner of more than three faces with an
+edge left sharp or that no single direction sees whole,
 different radii meeting at a corner (blend separate edges in separate calls),
 a mitre between edges turning opposite ways, and a radius that uses up an edge
 or a face. `body` comes back unchanged with report["failed"] in those cases.
 
-Checked on boxes, slanted corners, pockets and steps, a boss on a plate and
-drilled spheres: against `classa` with no original, against the closed-form
+Checked on boxes, slanted corners, pockets and steps, a boss on a plate, drilled
+spheres, spires and roofs with up to six edges at a point: against `classa` with no original, against the closed-form
 section, and by volume (tests/test_vertexblend.py).
 """
 from __future__ import annotations
@@ -60,6 +73,8 @@ from . import booleans as B
 SHARP_DEGREES = 5.0                    # as softedge: a smaller turn is a smooth join
 DEGREE = 7
 FINEST = 16                            # most spans across half a section
+CURL = 0.5                             # setbacks over which two crossing limits of a flat face are rounded into one
+WEB = 128                              # most spans across a quarter of a corner of many faces
 CLOSURE = 5e-8                         # largest fit miss / part size, under classa's A+ gap limit (2.5e-7)
 CURVATURE_GAIN = 2400.0                # curvature error of a fit <= this x miss / radius^2 (600 / 2 mm radius on a boss)
 
@@ -253,6 +268,109 @@ class _At:
             a, b = self.extra(X, d, g)
             d, g = d[:2] + [a], g[:2] + [b]
         return np.stack(d, 1), np.stack(g, 1)
+
+
+# ---- corners of any number of faces --------------------------------------------
+
+def _trees(faces, ops):
+    """Every way to read a corner as nested intersections (ops[k] > 0) and unions of its faces, where
+    ops[k] joins faces[k] to the next one round. Each face appears once (Dobkin et al. 1988 show one
+    such formula always exists for a polygon, which a corner is, seen from its point)."""
+    @lru_cache(maxsize=None)
+    def chain(i, j):
+        if i == j:
+            return [faces[i % n]]
+        out = []
+        for k in range(i, j):
+            for a in chain(i, k):
+                for b in chain(k + 1, j):
+                    op, kids = ops[k % n], []
+                    for x in (a, b):
+                        kids += x[1] if isinstance(x, tuple) and x[0] == op else [x]
+                    out.append((op, kids))
+        return out
+    n = len(faces)
+    return [t for i in range(n) for t in chain(i, i + n - 1)]
+
+
+def _nestings(faces):
+    """Every nesting of intersections and unions that uses each of a few faces once."""
+    @lru_cache(maxsize=None)
+    def of(part):
+        if len(part) == 1:
+            return [part[0]]
+        out = {}
+        for bits in range(1, 2 ** (len(part) - 1)):              # part[0] always on the first side
+            b = tuple(x for k, x in enumerate(part[1:]) if bits >> k & 1)
+            a = tuple(x for x in part if x not in b)
+            for x in of(a):
+                for y in of(b):
+                    for op in (1, -1):
+                        kids = []
+                        for z in (x, y):
+                            kids += z[1] if isinstance(z, tuple) and z[0] == op else [z]
+                        t = op, sorted(kids, key=repr)
+                        out[repr(t)] = t
+        return list(out.values())
+    return of(tuple(faces))
+
+
+def _leaves(t):
+    return {t} if not isinstance(t, tuple) else set().union(*map(_leaves, t[1]))
+
+
+def _depth(t):
+    return 0 if not isinstance(t, tuple) else 1 + max(map(_depth, t[1]))
+
+
+def _across(t, m, a):
+    """The part of the tree through which face a acts on face m: what m is joined to, a's share of it."""
+    kid = next(x for x in t[1] if m in _leaves(x))
+    if a in _leaves(kid):
+        return _across(kid, m, a)
+    return next(x for x in t[1] if a in _leaves(x))
+
+
+class _Field:
+    """One smooth function of the distances to a corner's faces, zero on the blended surface. Joining
+    two parts at level g solves phi(1 - (h1 - g) / r) + phi(1 - (h2 - g) / r) = 1: on g = 0 that is the
+    edge's own section, and where the others are further than r it is the nearer part itself, so the
+    corner runs into its edges as one C2 surface."""
+
+    def __init__(self, supports, starts, tree, r, shape):
+        self.s, self.start, self.tree, self.r, self.shape = supports, starts, tree, r, shape
+
+    def distances(self, X, uv=None):
+        out = {}
+        for f, s in self.s.items():
+            start = None if s.plane else (np.tile(self.start[f], (len(X), 1)) if uv is None or f not in uv else uv[f])
+            d, g, foot = s.foot(X, start)
+            if uv is not None:
+                uv[f] = foot
+            out[f] = d, g
+        return out
+
+    def read(self, D, tree=None):
+        """(value, gradient) of a part of the tree, from `distances`."""
+        tree = self.tree if tree is None else tree
+        if not isinstance(tree, tuple):
+            return D[tree]
+        op, kids = tree
+        g, n = self.join([(op * h, op * n) for h, n in (self.read(D, k) for k in kids)], self.r)
+        return op * g, op * n
+
+    def join(self, parts, r):
+        """(value, gradient) of the smooth least of several."""
+        H, G = (np.stack(x, 1) for x in zip(*parts))
+        g = H.min(1)
+        for _ in range(60):
+            u = (1 - (H - g[:, None]) / r).clip(0)
+            step = (self.shape.phi(u).sum(1) - 1) / self.shape.dphi(u).sum(1) * r
+            g = g - step
+            if np.abs(step).max() < 1e-15 * r:
+                break
+        w = self.shape.dphi((1 - (H - g[:, None]) / r).clip(0))
+        return g, (w[..., None] * G).sum(1) / w.sum(1)[:, None]
 
 
 # ---- splines through solved points --------------------------------------------
@@ -490,13 +608,25 @@ class _Solid:
 
 # ---- blending -----------------------------------------------------------------
 
+def _swings(k):
+    """Times a closed curve's curvature turns by a hundredth of its range or more."""
+    k = np.roll(k, -int(np.argmax(k)))
+    turns, way, last = 0, -1, k[0]
+    for x in np.r_[k, k[0]]:
+        if (x - last) * way > 0:
+            last = x
+        elif abs(x - last) > 0.01 * np.ptp(k):
+            turns, way, last = turns + 1, -way, x
+    return turns + 1
+
+
 class _Round:
     def __init__(self, solid, chosen, r, tol, vspans, size, shape):
         self.shape = shape
         self.S, self.r, self.tol, self.nv, self.size = solid, r, tol, vspans, size
         self.gap = 0.2 * CLOSURE * size                         # a miss that is still no visible gap
         self.chosen = chosen                                    # edge -> (sign, face i, face j)
-        self.patches, self.made, self.lean = [], {}, {}
+        self.patches, self.made, self.lean, self.reach = [], {}, {}, {}
         self.vertices, self.springs, self.trims, self.links, self.sections = {}, {}, {}, {}, {}
         from OCP.BRep import BRep_Builder
         self.b = BRep_Builder()
@@ -555,8 +685,11 @@ class _Round:
             if len(here) > (1 if closed else 2) or not smooth_rest:
                 raise _Fail(f"a sharp edge runs into the middle of a blended one {where}")
             out = dict(kind="along", plane=self._cut(v, here[0], rest))
+        elif len(faces) > 3 and len(faces) == len(S.at[v]) == len(here):
+            out = dict(kind="web")
         elif len(faces) != 3 or len(S.at[v]) != 3:
-            raise _Fail(f"a corner of {len(faces)} faces and {len(S.at[v])} edges {where}; only three of each are blended")
+            raise _Fail(f"a corner of {len(faces)} faces and {len(S.at[v])} edges {where}, {len(here)} of them blended; "
+                        "past three faces every edge there has to be")
         else:
             signs = [self.chosen[e][0] for e in here]
             if len(here) == 3:
@@ -570,7 +703,254 @@ class _Round:
                 out = dict(kind="end")
         out["faces"], out["here"], out["rest"] = faces, here, rest
         self.made[v] = out
+        if out["kind"] == "web":
+            self._web(v, out)
         return out
+
+    def _web(self, v, k):
+        """The field of a corner of many faces, and where each edge's own section gives way to it."""
+        from OCP.BRepClass3d import BRepClass3d_SolidClassifier
+        from OCP.gp import gp_Pnt
+        from OCP.TopAbs import TopAbs_IN
+        S, r = self.S, self.r
+        V, where = S.point(v), f"at {np.round(S.point(v), 3).tolist()}"
+        ring, loop = [], [k["here"][0]]                          # the faces in order round the corner, ring[n] before loop[n]
+        f = self.chosen[loop[0]][1]
+        while True:
+            ring.append(f)
+            _, a, b, *_ = self.chosen[loop[-1]]
+            f = b if a == f else a
+            e = [x for x in k["here"] if x not in loop and f in self.chosen[x][1:3]]
+            if len(e) != 1:
+                break
+            loop.append(e[0])
+        if len(loop) != len(k["here"]):
+            raise _Fail(f"the faces do not make one ring {where}")
+        ops = [self.chosen[e][0] for e in loop]
+        N = {f: S.support(f).normal(np.zeros((1, 2)) if (q := self._uv(v, f)) is None else q[None])[0] for f in ring}
+        rng = np.random.default_rng(0)
+        way = rng.normal(size=(300, 3))
+        way /= np.linalg.norm(way, axis=1, keepdims=True)
+        way = way[np.min([np.abs(way @ n) for n in N.values()], axis=0) > 0.03]
+        inside = BRepClass3d_SolidClassifier(S.shape)
+        eps = 1e-3 * min([r] + [np.linalg.norm(np.diff(S.curve(e, S.range(e))[0], axis=0)) or r for e in loop])
+        truth = []
+        for w in way:
+            inside.Perform(gp_Pnt(*map(float, V + eps * w)), 1e-9)
+            truth.append(inside.State() == TopAbs_IN)
+
+        # faces cut from one plane count once: two ridges in line have a slope between them on both sides
+        same = {}
+        for f in ring:
+            same[f] = next((g for g in same.values() if S.support(f).plane and S.support(g).plane and N[f] @ N[g] > 1 - 1e-12), f)
+        own = list(dict.fromkeys(same.values()))
+        if len(own) < len(ring) and len(own) > 6:
+            raise _Fail(f"too many faces of one plane {where}")
+
+        def holds(t):
+            if not isinstance(t, tuple):
+                return way @ N[t] > 0
+            return (np.all if t[0] > 0 else np.any)([holds(x) for x in t[1]], axis=0)
+        fits = [t for t in (_trees(ring, ops) if len(own) == len(ring) else _nestings(own)) if (holds(t) == truth).all()]
+        if not fits:
+            raise _Fail(f"the {len(ring)} faces {where} do not nest into one corner")
+        tree = min(fits, key=_depth)
+        k.update(ring=ring, loop=loop, up=self._up(-np.array([N[f] for f in ring]), where),
+                 field=_Field({f: S.support(f) for f in own}, {f: self._uv(v, f) for f in own}, tree, r, self.shape))
+        # What bounds the flat part of each face: the trim lines of its two edges where they cross, or a curve
+        # between them where a line bends first under a face further round: [(edge, sign, part)], one part
+        # where both edges join m to the same one, else two whose crossing the curve rounds off
+        k["same"], k["link"] = same, {m: [] for m in ring}
+        for n, m in enumerate(ring):
+            e, g = loop[n - 1], loop[n]
+            parts = [_across(tree, same[m], same[ring[n - 1]]), _across(tree, same[m], same[ring[(n + 1) % len(ring)]])]
+            if parts[0] is parts[1]:
+                k["link"][m] = [(None, ops[n], parts[0])]
+            elif any(isinstance(x, tuple) for x in parts):
+                both = [(e, ops[n - 1], parts[0]), (g, ops[n], parts[1])]
+                cross = self._cross(v, k, m, both)
+                if any(self._last_felt(v, k, x, m, []) > self._along(v, x[0], cross) - 1e-9 * r for x in both):
+                    k["link"][m] = both
+        k["stop"] = {e: self._reach(v, e, k) for e in loop}
+
+    def _cross(self, v, k, m, both):
+        """Where the two curves that bound face m's flat part cross."""
+        field, uv = k["field"], {}
+
+        def rows(X):
+            D = field.distances(X, uv)
+            h = [field.read(D, part) for _, _, part in both]
+            d, n = D[k["same"][m]]
+            return (np.stack([d, *(x[0] - sign * self.r for x, (_, sign, _) in zip(h, both))], 1),
+                    np.stack([n, *(x[1] for x in h)], 1))
+        a, b = (next(f for f in self.chosen[e][1:3] if f != m) for e, *_ in both)
+        X, _ = self._near(v, (m, a, b), [np.zeros(1), *(np.full(1, sign * self.r) for _, sign, _ in both)])
+        return _solve(X, rows, self.size)[0]
+
+    def _along(self, v, e, X):
+        """How far along edge e from corner v the section through X lies, mm."""
+        lo, hi, first, speed = self._ends(v, e)
+        t0 = lo if first else hi
+        return abs(speed) * (self._param(e, np.array([t0]), X[None])[0] - t0) * (1 if first else -1)
+
+    def _ends(self, v, e):
+        lo, hi = self.S.range(e)
+        first = self.S.ends[e][0] == v
+        return lo, hi, first, np.linalg.norm(self.S.curve(e, [lo if first else hi])[1][0])
+
+    def _last_felt(self, v, k, link, m, others):
+        """How far along an edge from the corner its trim line on face m still bends to other faces, mm."""
+        field, (e, _, part) = k["field"], link
+        lo, hi, first, speed = self._ends(v, e)
+        g = next(f for f in self.chosen[e][1:3] if f != m)
+        s = np.array([0.0 if self.chosen[e][1] == m else 1.0])
+
+        def felt(x):
+            t = np.array([lo + x / speed if first else hi - x / speed])
+            D = field.distances(self.section_at(e, t, s)[0])
+            return (abs(field.read(D, part)[0][0] - D[k["same"][g]][0][0]) > 1e-12 * self.size
+                    or any(sign * field.read(D, other)[0][0] < (1 + CURL) * self.r for _, sign, other in others if other is not part))
+        far = [x for x in np.linspace(0, 8, 65)[1:] * self.r if x < speed * (hi - lo) and felt(x)]
+        a = max(far, default=0.0)
+        b = a + self.r / 8
+        for _ in range(30):
+            m_ = 0.5 * (a + b)
+            a, b = (m_, b) if felt(m_) else (a, m_)
+        return b
+
+    @staticmethod
+    def _up(N, where):
+        """The direction from which every face at the corner is seen, as squarely as can be."""
+        from scipy.optimize import nnls
+        # nearest point of the normals' hull to the origin
+        w = nnls(np.vstack([N.T, np.full(len(N), 10.0)]), np.r_[0, 0, 0, 10.0])[0]
+        up = w @ N
+        size = np.linalg.norm(up)
+        if size < 0.1 or (N @ (up / size)).min() < 0.1:
+            raise _Fail(f"no one direction sees every face of the corner {where}")
+        return up / size
+
+    def _reach(self, v, e, k):
+        """The curve t(s) where edge e's section gives way to the corner: past it no other face is felt."""
+        S, r, field = self.S, self.r, k["field"]
+        sign, fi, fj, *_ = self.chosen[e]
+        lo, hi = S.range(e)
+        first = S.ends[e][0] == v
+        out = 1.0 if first else -1.0
+        speed = np.linalg.norm(S.curve(e, [lo if first else hi])[1][0])
+        ring = k["ring"]
+        ends, onset = [], []
+        for f, g in ((fi, fj), (fj, fi)):
+            i = ring.index(f)
+            other = k["loop"][i - 1] if k["loop"][i] == e else k["loop"][i]
+            h = next(x for x in self.chosen[other][1:3] if x != f)
+            links = k["link"][f]
+            if not links:                                        # the trim lines of the two edges cross on f
+                X, _ = self._near(v, (f, g, h), [np.zeros(1), np.full(1, sign * r), np.full(1, self.chosen[other][0] * r)])
+                ends.append(self._param(e, np.array([lo if first else hi]), X)[0])
+                onset.append((h, self.chosen[other][0] * r))
+                continue
+            mine = (e, sign, links[0][2]) if links[0][0] is None else next(x for x in links if x[0] == e)
+            far = self._last_felt(v, k, mine, f, links)
+            ends.append((lo if first else hi) + out * (far + 0.25 * r) / speed)
+            onset.append(None)
+        s = np.linspace(0, 1, 65)[1:-1]
+
+        def curve(s, c):
+            """Along the line where each end's own neighbour starts to be felt, near that end: a gap
+            between the two would be a sliver no spline resolves."""
+            lines = [np.full(len(s), x) if on is None else self._param(
+                e, np.full(len(s), x), self._near(
+                    v, (fi, fj, on[0]), [*(sign * r * (1 - self.shape.section(s))).T, np.full(len(s), on[1])])[0])
+                for x, on in zip(ends, onset)]
+            w = s**3 * (10 - 15 * s + 6 * s**2)
+            return (1 - w) * lines[0] + w * lines[1] + c * (4 * s * (1 - s))**3
+
+        def clear(c):
+            t = curve(s, out * c)
+            if (t < lo).any() or (t > hi).any():
+                raise _Fail(f"radius {r} uses up edge {e} near {np.round(S.point(v), 3).tolist()}")
+            return np.abs(field.read(field.distances(self.section_at(e, t, s)[0]))[0]).max() < 1e-11 * self.size
+        c, d = 0.0, 0.0
+        if not clear(0.0):
+            d = 0.25 * r / speed
+            while not clear(d):
+                c, d = d, 2 * d
+            for _ in range(12):
+                m = 0.5 * (c + d)
+                c, d = (c, m) if clear(m) else (m, d)
+            d *= 1.02
+        return lambda s: curve(s, out * d)
+
+    def section_at(self, e, t, s):
+        """Points of edge e's blend at edge parameters t and section parameters s."""
+        S = self.S
+        sign, fi, fj, *_ = self.chosen[e]
+        C, T = self.slice(e, t)
+        d = sign * self.r * (1 - self.shape.section(s)) * self.grown(e, t)
+        at = _At([S.support(fi), S.support(fj)], [S.on(e, fi, t), S.on(e, fj, t)], [d[:, 0], d[:, 1]],
+                 lambda X, *_: (((X - C) * T).sum(1), T))
+        return _solve(C, at, self.size), at
+
+    def grown(self, e, t):
+        """How many setbacks from faces i and j edge e's blend reaches at t (n, 2): 1 unless `level`ed."""
+        return self.reach[e](t) if e in self.reach else 1.0
+
+    def level(self):
+        """Let the setback of a ring grow so its trim line on a curved wall runs level. A line that climbs and
+        falls twice round a hole turns its curvature eight times, however exactly it is drawn, since the
+        wall's curvature along it goes with the square of its tilt: that shows as a ripple. The setback
+        never falls under the one asked for."""
+        from scipy.interpolate import make_interp_spline
+        S = self.S
+        for e, (sign, fi, fj, *_) in self.chosen.items():
+            if S.ends[e][0] != S.ends[e][1] or self.kind(S.ends[e][0])["kind"] != "along":
+                continue
+            t = np.linspace(*S.range(e), 129)
+            grow = np.ones((len(t), 2))
+            for w, (f, g) in enumerate(((fi, fj), (fj, fi))):
+                if S.support(f).plane:
+                    continue
+                X, at = self.section_at(e, t, np.full(len(t), float(w)))
+                D = np.gradient(X, t, axis=0)[1:-1]
+                j = S.support(f)._jet(*at.uv[w][1:-1].T)
+                m = S.support(f).normal(at.uv[w][1:-1])
+                a = np.linalg.solve(np.einsum("nij,nkj->nik", j[:, 1:3], j[:, 1:3]), np.einsum("nij,nj->ni", j[:, 1:3], D)[..., None])[..., 0]
+                bend = ((a[:, :1]**2 * j[:, 3] + a[:, 1:]**2 * j[:, 4] + 2 * a[:, :1] * a[:, 1:] * j[:, 5]) * m).sum(1) / (D * D).sum(1)
+                if _swings(bend) <= 4:
+                    continue
+                centre = X[:-1].mean(0)
+                n = np.linalg.svd(X[:-1] - centre)[2][2]
+                n *= np.sign(((X - S.curve(e, t)[0]) @ n).mean())     # away from the edge
+                climb = (X - centre) @ n
+                if np.ptp(climb) < 1e-6 * self.size:
+                    continue
+                goal = np.full(len(climb), climb.max())
+                C, T = self.slice(e, t)
+                uv = [at.uv[w].copy()]
+
+                def rows(Y):
+                    d, m, uv[0] = S.support(f).foot(Y, uv[0])
+                    return (np.stack([d, ((Y - C) * T).sum(1), (Y - centre) @ n - goal], 1),
+                            np.stack([m, T, np.tile(n, (len(Y), 1))], 1))
+                Y = _solve(X, rows, self.size)
+                other = S.support(g).foot(Y, at.uv[1 - w])[0]
+                grow[:, 1 - w] = sign * other / self.r
+            if grow.max() > 1 + 1e-9:
+                grow[-1] = grow[0]
+                self.reach[e] = make_interp_spline(t, grow, k=DEGREE, bc_type="periodic")
+
+    def _param(self, e, t, X):
+        """The parameters whose sections of edge e hold the points X."""
+        lo, hi = self.S.range(e)
+        h = 1e-6 * (hi - lo)
+        for _ in range(40):
+            f, g = (((X - C) * N).sum(1) for C, N in (self.slice(e, t), self.slice(e, t + h)))
+            step = f * h / (g - f)
+            t = t - step
+            if np.abs(step).max() < 1e-13 * (1 + abs(hi - lo)):
+                break
+        return t
 
     def _runs_on(self, v, e, f):
         T = [self._tangent(v, x) for x in (e, f)]
@@ -623,6 +1003,8 @@ class _Round:
         t = np.full(len(s), lo if first else hi, float)
         if k["kind"] == "along" and k["plane"] is None:
             return t
+        if k["kind"] == "web":
+            return k["stop"][e](s)
         d = sign * r * (1 - self.shape.section(s))
         targets = [d[:, 0], d[:, 1]]
         if k["kind"] == "along":
@@ -641,14 +1023,7 @@ class _Round:
             X, _ = self._near(v, (fi, fj), targets, lambda X, *_: ((X - V) @ k["plane"], np.tile(k["plane"], (len(X), 1))))
         else:
             X, _ = self._near(v, (fi, fj, third), targets)
-        h = 1e-6 * (hi - lo)
-        for _ in range(40):
-            f, g = (((X - C) * N).sum(1) for C, N in (self.slice(e, t), self.slice(e, t + h)))
-            step = f * h / (g - f)
-            t = t - step
-            if np.abs(step).max() < 1e-13 * (1 + abs(hi - lo)):
-                break
-        return t
+        return self._param(e, t, X)
 
     def slice(self, e, t):
         """Points of edge e and the normals of the planes its sections lie near: square to the edge, or,
@@ -696,11 +1071,7 @@ class _Round:
         def solve(q, s):
             a, b = limits(s)
             t = a + (b - a) * q
-            C, T = self.slice(e, t)
-            d = sign * self.r * (1 - self.shape.section(s))
-            at = _At([S.support(fi), S.support(fj)], [S.on(e, fi, t), S.on(e, fj, t)], [d[:, 0], d[:, 1]],
-                     lambda X, *_: (((X - C) * T).sum(1), T))
-            return _solve(C, at, self.size), at
+            return self.section_at(e, t, s)
 
         p = _Patch(lambda q, s: solve(q, s)[0], 2 * self.nv, self.tol, strict=self.nv < FINEST, gap=self.gap)
         p.name, p.edge = f"edge {e}", e
@@ -723,7 +1094,7 @@ class _Round:
         # sections, shared with the neighbour at each end
         for iso, v in ((0.0, va), (1.0, vb)):
             k = self.kind(v)
-            halves = ((0.0, 0.5), (0.5, 1.0)) if k["kind"] == "corner" else ((0.0, 1.0),)
+            halves = ((0.0, 0.5), (0.5, 1.0)) if k["kind"] in ("corner", "web") else ((0.0, 1.0),)
             p.sides[iso] = []
             for a, b in halves:
                 P = p.s([iso], [a, b])[0]
@@ -791,10 +1162,261 @@ class _Round:
         else:
             c = self._traced(sup, 2 * self.nv, lambda q: sup.foot(points(q), np.tile(uv0, (len(q), 1)))[2], points, self.patches[-1].miss)
         self.lay_on(rec, f, c)
-        self.links[v, f] = rec
+        self.links.setdefault((v, f), []).append(rec)
+
+    def web(self, v, k):
+        """The corner's face in quarters: one at each point where two of its bounding curves meet, all
+        reaching to one middle point. Points come from a map spread over the plane square to `up`."""
+        S, field, ring, loop, up = self.S, k["field"], k["ring"], k["loop"], k["up"]
+        flat = np.linalg.svd(up[None])[2][1:]
+
+        def section(e, m):
+            """Points of e's end section, q running from face m to the other."""
+            fwd = self.chosen[e][1] == m
+
+            def at(q):
+                s = q if fwd else 1 - q
+                return self.section_at(e, self._stop(e, v, s, S.ends[e][0] == v), s)[0]
+            return at
+
+        def link(m, links, A, B):
+            way = (B - A) / np.linalg.norm(B - A)
+
+            def at(q):
+                P = A + q[:, None] * (B - A)
+                uv = {}
+
+                def rows(X):
+                    D = field.distances(X, uv)
+                    parts = [(sign * h, sign * g) for sign, (h, g) in ((x[1], field.read(D, x[2])) for x in links)]
+                    h, g = parts[0] if len(parts) == 1 else field.join(parts, CURL * self.r)
+                    d, n = D[k["same"][m]]
+                    return (np.stack([d, h - self.r, (X - P) @ way], 1),
+                            np.stack([n, g, np.tile(way, (len(X), 1))], 1))
+                return _solve(P, rows, self.size)
+            return at
+        ends = np.array([0.0, 1.0])
+        sides = []                                               # (points from one end to the other, edge or None, face it starts on)
+        for n, m in enumerate(ring):
+            links = k["link"][m]
+            if links:
+                A, B = section(loop[n - 1], ring[n - 1])(ends)[1], section(loop[n], m)(ends)[0]
+                sides.append((link(m, links, A, B), None, m))
+            sides.append((section(loop[n], m), loop[n], m))
+        mids = [c(np.array([0.5]))[0] for c, *_ in sides]
+        centre = np.mean(mids, axis=0)
+
+        def drop(P):
+            """Onto the blend, straight along `up`."""
+            uv = {}
+
+            def rows(X):
+                h, g = field.read(field.distances(X, uv))
+                return np.c_[h, (X - P) @ flat.T], np.stack([g, *np.broadcast_to(flat[:, None], (2, len(X), 3))], 1)
+            return _solve(P, rows, self.size)
+        centre = drop(centre[None])[0]
+        spokes, halves, mid = {}, {}, None
+
+        def half(i, start):
+            """The half of side i by its start (or its end), leaving that end: (record, does it run that way)."""
+            _, e, m = sides[i]
+            if e is not None:
+                m = m if start else next(x for x in self.chosen[e][1:3] if x != m)
+                first = self.chosen[e][1] == m
+                return next(x for x in self.sections[v] if x["of"] == e and (x["half"] == 0) == first), first
+            return halves.get((i, start)), True
+        from .classa import STRIPE_PITCH
+        spans = max(WEB // 4, 2 * self.nv)
+        while True:
+            made = []
+            for i in range(len(sides)):
+                # w = 0 runs up side i, u = 0 back down the side before
+                here, back = sides[i][0], sides[i - 1][0]
+                K, M, L = here(np.zeros(1))[0], mids[i], mids[i - 1]
+
+                def at(U, W, here=here, back=back, K=K, M=M, L=L):
+                    a, ia = np.unique(U, return_inverse=True)
+                    b, ib = np.unique(W, return_inverse=True)
+                    A, B = here(a / 2)[ia], back(1 - b / 2)[ib]
+                    U, W = U[:, None], W[:, None]
+                    P = ((1 - W) * A + W * (L + U * (centre - L)) + (1 - U) * B + U * (M + W * (centre - M))
+                         - (1 - U) * (1 - W) * K - U * (1 - W) * M - (1 - U) * W * L - U * W * centre)
+                    return drop(P)
+                p = _Patch(at, spans, self.tol, uspans=spans, strict=False, gap=self.gap)
+                p.name, p.edge, p.face, p.probe = f"corner {v}", None, sides[i][2], (0.0, 0.0)
+                g = np.linspace(0, 1, 17)
+                turn = np.cross(p.s.derivative(g, g, 1, 0), p.s.derivative(g, g, 0, 1)) @ up
+                if turn.min() * turn.max() <= 0:
+                    raise _Fail(f"the corner at {np.round(S.point(v), 3).tolist()} is too bent to lay out")
+                made.append(p)
+            left = self._seams(v, sides, made, up, flat)
+            q = np.linspace(0, 1, 37)
+            off = max([0.0] + [np.linalg.norm(x - y, axis=1).max() for i, (c, e, _) in enumerate(sides) if e is None for x, y in
+                               ((made[i].s(q, [0.0])[:, 0], c(q / 2)), (made[(i + 1) % len(made)].s([0.0], q)[0], c(1 - q / 2)))])
+            # how far the inside strays from the field is only shape; what shows is a seam or a gap
+            if left <= np.tan(np.radians(0.2)) * STRIPE_PITCH / self.size * self.r and off <= max(self.tol, self.gap):
+                break
+            if spans >= WEB:
+                raise _Fail(f"the corner at {np.round(S.point(v), 3).tolist()} cannot be laid smoothly")
+            spans *= 2
+        for p in made:
+            p.strays, p.miss = p.miss, off
+        for i, p in enumerate(made):
+            self.patches.append(p)
+            P = p.s([0.0, 1.0], [0.0, 1.0])
+            mid = mid or self.vertex(v, P[1, 1])
+            loop_ = []
+            for j, start, q, curve, tip in ((i, True, lambda x: (x, 0.0), lambda p=p: p.geom.VIso(0.0), P[1, 0]),
+                                            ((i - 1) % len(sides), False, lambda x: (0.0, x), lambda p=p: p.geom.UIso(0.0), P[0, 1])):
+                rec, first = half(j, start)
+                if rec is None:
+                    m = sides[j][2]
+                    rec = halves[j, start] = self.edge(curve(), 0, 1, self.vertex(v, P[0, 0]), self.vertex(v, tip))
+                    c = sides[j][0]
+                    self.link(v, m, rec, curve(), (lambda x, c=c: c(x / 2)) if start else (lambda x, c=c: c(1 - x / 2)), self._uv(v, m))
+                to = (q(0.0), q(1.0)) if first else (q(1.0), q(0.0))
+                self.lay(rec, p.geom, _line2d(*to, rec["a"], rec["b"]))
+                loop_.append((rec, first))
+            for j, q, curve, tip in ((i, lambda x: (1.0, x), p.geom.UIso(1.0), P[1, 0]),
+                                     ((i - 1) % len(sides), lambda x: (x, 1.0), p.geom.VIso(1.0), P[0, 1])):
+                if j not in spokes:
+                    spokes[j] = self.edge(curve, 0, 1, self.vertex(v, tip), mid)
+                self.lay(spokes[j], p.geom, _line2d(q(0.0), q(1.0), 0, 1))
+                loop_.append((spokes[j], True))
+            p.loop = [loop_[0], loop_[2], _flip(loop_[3]), _flip(loop_[1])]
+
+    def _seams(self, v, sides, made, up, flat):
+        """Even out what fitting leaves: the third derivative of the field jumps where a far face starts to be
+        felt, and a spline through its points misses the curvature there by about one span's worth, differently
+        on either side of a seam. As heights along `up` over the plane square to it, matching slope and curvature
+        across a seam is linear in the poles. So the two rows of poles next to each side move, along `up`, by the
+        least that makes both agree with the neighbour."""
+        from scipy.sparse import coo_matrix, csr_matrix, vstack
+        from scipy.sparse.linalg import spsolve
+        n = made[0].s.poles.shape[0]
+        if any(p.s.poles.shape[:2] != (n, n) for p in made):
+            raise _Coarse(0.0)
+        q = np.r_[0.0, _mids(made[0].s.uknots), 1.0]
+        t = made[0].s.uknots
+        E = np.eye(n)
+        basis = [_spline(t, E).derivative(k)(x) if k else _spline(t, E)(x) for k in range(3) for x in (q, np.zeros(1), np.ones(1))]
+        along, lo, hi = basis[0::3], basis[1::3], basis[2::3]
+
+        def jets(X):
+            """Slope and curvature across a curve, as weights on the derivatives (u, v, uu, uv, vv) of height, given
+            those of the point: X (5, n, 3)."""
+            x = np.einsum("knj,ij->kni", X, flat)
+            J = np.stack([x[0], x[1]], 2)                        # d(x, y) / d(u, v)
+            return x, np.linalg.inv(J)
+
+        def across(X, nu):
+            """(n, 5) weights for the slope along nu, and for the curvature along nu."""
+            x, inv = jets(X)
+            a = np.einsum("nij,nj->ni", inv, nu)                 # nu in (u, v)
+            bend = np.stack([a[:, 0]**2, 2 * a[:, 0] * a[:, 1], a[:, 1]**2], 1)
+            slope = np.c_[a, np.zeros((len(a), 3))]
+            drift = np.einsum("nk,kni->ni", bend, x[2:])         # what the map's own bending adds
+            b = np.einsum("nij,nj->ni", inv, drift)
+            return slope, np.c_[-b, bend]
+
+        def derivatives(p, side):
+            """Basis rows (5, len(q), n * n) of a corner patch along w = 0, u = 0, u = 1 or w = 1."""
+            k, end = {"w0": (1, lo), "u0": (0, lo), "u1": (0, hi), "w1": (1, hi)}[side]
+            out = []
+            for a, b in ((1, 0), (0, 1), (2, 0), (1, 1), (0, 2)):
+                U, W = (along[a], np.repeat(end[b], len(q), 0)) if k else (np.repeat(end[a], len(q), 0), along[b])
+                out.append((U[:, :, None] * W[:, None, :]).reshape(len(q), -1))
+            return np.stack(out)
+        # an edge's own end section is a spline these knots hold exactly: take it as it is
+        nodes = _nodes(t, DEGREE)
+        for i, (_, e, m) in enumerate(sides):
+            if e is None:
+                continue
+            p = next(p for p in self.patches if p.edge == e)
+            for k, x in ((i, nodes / 2), ((i + 1) % len(made), 1 - nodes / 2)):
+                x = x if self.chosen[e][1] == m else 1 - x
+                c = _interpolate(t, DEGREE, p.s([0.0 if self.S.ends[e][0] == v else 1.0], x)[0])
+                made[k].s.poles[(slice(None), 0) if k == i else (0, slice(None))] = c
+        rows, rhs = [], []
+        scale = self.r
+        N = n * n
+
+        def add(items, target, weight):
+            """items: [(patch, (len(q), N) rows)]"""
+            M = coo_matrix((len(q), N * len(made)))
+            blocks = [None] * len(made)
+            for i, r in items:
+                r = csr_matrix(r * weight)
+                blocks[i] = r if blocks[i] is None else blocks[i] + r
+            from scipy.sparse import hstack
+            M = hstack([b if b is not None else csr_matrix((len(q), N)) for b in blocks]).tocsr()
+            rows.append(M)
+            rhs.append(target * weight)
+        for i in range(len(made)):
+            here = made[i]
+            # the spoke from the middle of side i: this patch's u = 1, the next one's w = 1
+            j = (i + 1) % len(made)
+            A, B = derivatives(here, "u1"), derivatives(made[j], "w1")
+            XA, XB = (np.einsum("knm,mj->knj", D, p.s.poles.reshape(-1, 3)) for D, p in ((A, here), (B, made[j])))
+            T = XA[1] @ flat.T
+            nu = np.c_[-T[:, 1], T[:, 0]] / np.linalg.norm(T, axis=1, keepdims=True)
+            for wa, wb, weight in zip(across(XA, nu), across(XB, nu), (1.0, scale)):
+                a, b = np.einsum("nk,knm->nm", wa, A), np.einsum("nk,knm->nm", wb, B)
+                h = b @ (made[j].s.poles.reshape(-1, 3) @ up) - a @ (here.s.poles.reshape(-1, 3) @ up)
+                add([(i, a), (j, -b)], h, weight)
+            # the outer sides: along side i this patch's w = 0 (its first half) and the next one's u = 0 (its second)
+            _, e, m = sides[i]
+            for k, name, s in ((i, "w0", q / 2), (j, "u0", 1 - q / 2)):
+                D, poles = derivatives(made[k], name), made[k].s.poles.reshape(-1, 3)
+                X = np.einsum("knm,mj->knj", D, poles)
+                T = X[0 if name == "w0" else 1] @ flat.T
+                nu = np.c_[-T[:, 1], T[:, 0]] / np.linalg.norm(T, axis=1, keepdims=True)
+                if e is not None:
+                    p = next(p for p in self.patches if p.edge == e)
+                    iso = 0.0 if self.S.ends[e][0] == v else 1.0
+                    w = s if self.chosen[e][1] == m else 1 - s
+                    Y = np.stack([p.s.derivative([iso], w, a, b)[0] for a, b in ((1, 0), (0, 1), (2, 0), (1, 1), (0, 2))])
+                else:
+                    P = np.einsum("nm,mj->nj", (along[0][:, :, None] * np.repeat(lo[0], len(q), 0)[:, None, :]).reshape(len(q), -1)
+                                  if name == "w0" else (np.repeat(lo[0], len(q), 0)[:, :, None] * along[0][:, None, :]).reshape(len(q), -1), poles)
+                    sup = self.S.support(m)
+                    if sup.plane:
+                        Y = np.zeros((5, len(q), 3))
+                        Y[0], Y[1] = sup.x, sup.y
+                    else:
+                        j2 = sup._jet(*sup.foot(P, np.tile(self._uv(v, m), (len(P), 1)))[2].T)
+                        Y = np.stack([j2[:, 1], j2[:, 2], j2[:, 3], j2[:, 5], j2[:, 4]])
+                for wa, wb, weight in zip(across(X, nu), across(Y, nu), (1.0, scale)):
+                    a = np.einsum("nk,knm->nm", wa, D)
+                    add([(k, a)], np.einsum("nk,kn->n", wb, Y @ up) - a @ (poles @ up), weight)
+        M, y = vstack(rows).tocsc(), np.concatenate(rhs)
+        g = np.arange(n)
+        ring = np.minimum(np.minimum(g[:, None], n - 1 - g[:, None]), np.minimum(g[None], n - 1 - g[None]))
+        number = np.full((len(made), n, n), -1)
+        inner = (ring == 1) | (ring == 2)
+        number[:, inner] = np.arange(len(made) * inner.sum()).reshape(len(made), -1)
+        count = number.max() + 1
+        for i in range(len(made)):                               # a seam's own poles move with both its patches
+            number[i, -1, 1:-1] = number[(i + 1) % len(made), 1:-1, -1] = np.arange(count, count + n - 2)
+            count += n - 2
+        at = np.flatnonzero(number.ravel() >= 0)
+        spread = csr_matrix((np.ones(len(at)), (at, number.ravel()[at])), shape=(number.size, count))
+        M = (M @ spread).tocsc()
+        H = (M.T @ M).tocsc()
+        from scipy.sparse import identity
+        x = spsolve(H + 1e-12 * H.diagonal().mean() * identity(count, format="csc"), M.T @ y)
+        left = np.abs(y - M @ x).reshape(-1, len(q)).max(1)
+        move = spread @ x
+        from . import surfacing
+        for p, d in zip(made, move.reshape(len(made), n, n)):
+            p.s = surfacing.Surface(p.s.poles + d[..., None] * up, DEGREE, DEGREE, uknots=t, vknots=t)
+            p.geom = p.s.geom
+        return float(left.max())
 
     def corner(self, v):
         k = self.kind(v)
+        if k["kind"] == "web":
+            self.web(v, k)
         if k["kind"] not in ("corner", "saddle"):
             return
         _S, r = self.S, self.r
@@ -949,10 +1571,14 @@ class _Round:
                 nxt, nf, _ = new[(n + 1) % len(new)]
                 end, start = (rec["Vb"] if fwd else rec["Va"]), (nxt["Va"] if nf else nxt["Vb"])
                 if end is not None and start is not None and not end.IsSame(start):
-                    link = self.links.get((v, f))
-                    if link is None:
-                        raise _Fail(f"face {f} does not close near {np.round(S.point(v), 3).tolist()}")
-                    out.append((link, link["Va"].IsSame(end)))
+                    links = list(self.links.get((v, f), []))
+                    while not end.IsSame(start):
+                        link = next((x for x in links if end.IsSame(x["Va"]) or end.IsSame(x["Vb"])), None)
+                        if link is None:
+                            raise _Fail(f"face {f} does not close near {np.round(S.point(v), 3).tolist()}")
+                        links.remove(link)
+                        out.append((link, link["Va"].IsSame(end)))
+                        end = link["Vb"] if out[-1][1] else link["Va"]
             loops.append(out)
         if not touched:
             return None
@@ -999,6 +1625,8 @@ class _Round:
             for m, p in enumerate(self.patches[n:]):
                 k = self.kind(v)
                 p.vertex = v
+                if k["kind"] == "web":
+                    continue
                 if k["kind"] == "corner":
                     p.face, p.probe = k["faces"][m], (0.0, 0.0)
                 else:
@@ -1046,13 +1674,29 @@ def _choose(solid, edges):
     return out
 
 
-def round_edges(body, edges="all", radius=1.0, *, tol=None):
+def _merged(solid):
+    """The solid with faces that carry on in one surface made one, or None if there are none."""
+    from OCP.ShapeUpgrade import ShapeUpgrade_UnifySameDomain
+    u = ShapeUpgrade_UnifySameDomain(solid, True, True, False)
+    u.Build()
+    out = B.solids(u.Shape())
+    fewer = len(out) == 1 and len(list(_each(out[0], _FACE()))) < len(list(_each(solid, _FACE())))
+    return out[0] if fewer and B.is_valid(out[0]) else None
+
+
+def _FACE():
+    from OCP.TopAbs import TopAbs_FACE
+    return TopAbs_FACE
+
+
+def round_edges(body, edges="all", radius=1.0, *, tol=None, level=False):
     """Blend sharp edges of a solid with curvature continuity, corners included.
 
     `edges`: "all", "convex", "concave", a callable on a TopoDS_Edge, or a list of
     edges or `softedge.edge_list` indices. `radius`: setback in mm (module
     docstring). `tol`: the most a blend face may miss its exact shape, mm
-    (default `_tolerance`). Returns (shape, report); on failure the body is
+    (default `_tolerance`). `level`: let the setback grow round a curved wall so its trim
+    line runs level (module docstring). Returns (shape, report); on failure the body is
     unchanged and report["failed"] says why and where."""
     t0 = time.perf_counter()
     body = B._shape(body)
@@ -1075,17 +1719,24 @@ def round_edges(body, edges="all", radius=1.0, *, tol=None):
         for spans in (2, 4, 8, FINEST):
             made = _Round(solid, chosen, float(radius), tol, spans, size, shape)
             try:
+                if level:
+                    made.level()
                 out = made.build()
                 break
             except _Coarse:
                 continue
-        miss = max(p.miss for p in made.patches)
+        miss = float(max(p.miss for p in made.patches))
         if miss > max(tol, CLOSURE * size):                     # past the gap limit; between the two, curvature alone suffers
             worst = max(made.patches, key=lambda p: p.miss)
             raise _Fail(f"the blend at {worst.name} cannot be fitted within {max(tol, CLOSURE * size):.2g} mm (misses by {miss:.2g})")
     except _Fail as e:
+        # a boolean leaves flush faces split, and the split makes a corner of its own
+        whole = _merged(parts[0]) if isinstance(edges, str) or callable(edges) else None
+        if whole is not None:
+            out, again = round_edges(whole, edges, radius, tol=tol, level=level)
+            return (out, again) if again["ok"] else (body, again)
         return body, dict(rep, failed=str(e))
-    rep.update(edges=len(chosen), corners=sum(k["kind"] in ("corner", "saddle") for k in made.made.values()),
+    rep.update(edges=len(chosen), corners=sum(k["kind"] in ("corner", "saddle", "web") for k in made.made.values()),
                faces=len(made.patches), miss=miss, tol=float(tol), within=bool(miss <= tol), seconds=round(time.perf_counter() - t0, 3))
     if not B.is_valid(out):
         return body, dict(rep, failed="the blended solid is invalid (a radius too large for a face, or faces that touch?)")
