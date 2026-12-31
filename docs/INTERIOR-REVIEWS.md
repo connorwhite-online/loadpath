@@ -77,3 +77,15 @@ Eye and score agreed on every one of these. What the round before called weak ri
 glue read as a couple on two rib tips (3,100 N), a round board wedged for want of friction, a rib missing a slice in the
 model, and the whole product held at one 6 mm spot, which took every twist (a watch's back: 0.75 of 1.5 at 7.7 g, 2.69 at
 5.1 g without it). When one spot fails and a thicker wall does not help, read the forces there before the wall.
+
+## 2026-12-31, night: the pendant closes (6dbc7a4d)
+
+| product | plastic, and the maker's | score, and the maker's | better | still wrong, by eye | issue |
+|---|---|---|---|---|---|
+| pendant | 1.59 cm³, 2.34 cm³ | 63 of 73, 65 of 67 | two lip snaps hold the lid (weakest 1.59, in the pull); the lower half reads as a drawn part: clean lip, two thin ribs | a crowd of ribs round each glued magnet, where the maker has a pocket; the cell rests on foam over the chips; the board has 0.05 mm to the wall | #205, #206 |
+
+![pendant, along](images/interiors/pendant-31dec2-long.png)
+![pendant, both halves from inside](images/interiors/pendant-31dec-inside.png)
+
+The score was wrong once: it failed 96 mm³ of wall at 0.48 mm that a ray reads at 0.80 to 0.82. It now asks the part's own
+surface (ea084b21). It never sees the 0.7 mm foam pad the design plans under the cell.
