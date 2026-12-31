@@ -474,49 +474,11 @@
  },
  {
   "case": "mbb-beam",
-  "tier": "coarse",
-  "pass": true,
-  "best": {
-   "volumeFraction": 0.22555533889553336,
-   "mass": 13.023082619439487,
-   "massReduction": 0.8010163393925026,
-   "safetyFactor": 1.5552991805337446,
-   "p5Member": 4.143032641352253,
-   "minMember": 1.7755854177223942,
-   "creaseLength": 0.4422024199387437,
-   "p5Thickness": 3.815048248012248,
-   "p1Thickness": 2.299661551280552,
-   "deflection": 3.796796033788366,
-   "iterations": 30,
-   "optimizerSeconds": 3.9243979454040527,
-   "bucklingFactor": 0.23376821365844203
-  },
-  "pareto": {
-   "points": 3,
-   "front": [
-    [
-     13.023082619439487,
-     1.5552991805337446
-    ],
-    [
-     18.449978675123468,
-     2.0549280822595444
-    ],
-    [
-     22.380977548056155,
-     3.024876859337316
-    ]
-   ],
-   "solidMass": 65.44800000000001,
-   "target": 1.5,
-   "massAtTarget": 13.023082619439487,
-   "bracketed": false,
-   "hypervolume": 1.4843278564091458
-  },
+  "seconds": 711.8967041969299,
   "checks": [
    {
     "check": "safetyFactor",
-    "value": 1.5552991805337446,
+    "value": 1.5894513260387897,
     "op": ">=",
     "limit": 1.5,
     "pass": true
@@ -529,59 +491,61 @@
     "pass": true
    }
   ],
-  "seconds": 838.8546855449677,
+  "tier": "coarse",
+  "pareto": {
+   "points": 2,
+   "front": [
+    [
+     15.57687002831401,
+     1.5894513260387897
+    ],
+    [
+     19.101575445279707,
+     2.1515655174999733
+    ]
+   ],
+   "solidMass": 65.448,
+   "target": 1.5,
+   "massAtTarget": 15.57687002831401,
+   "bracketed": false,
+   "hypervolume": 1.0728080983400812
+  },
+  "best": {
+   "volumeFraction": 0.21960753514446762,
+   "mass": 15.57687002831401,
+   "massReduction": 0.7619962408581773,
+   "safetyFactor": 1.5894513260387897,
+   "p5Member": 4.102012516190349,
+   "minMember": 4.102012516190349,
+   "creaseLength": 0.0,
+   "p5Thickness": 4.449808895646053,
+   "p1Thickness": 3.695890909239807,
+   "deflection": 3.026809574519449,
+   "iterations": 30,
+   "optimizerSeconds": 3.705716848373413,
+   "bucklingFactor": 0.42533907382009445
+  },
+  "pass": true,
   "methodChoice": {
    "method": "search",
-   "stressUtilization": 0.18175203499583495,
-   "searchMass": 13.023082619439487,
-   "constrainedMass": 31.051160101331366,
-   "reason": "stress utilization 0.18: constrained 31.1 g against search 13.0 g"
+   "stressUtilization": 0.3964266425468958,
+   "reason": "stress utilization 0.40 >= 0.34: the search part is worked evenly"
   }
  },
  {
   "case": "motor-mount",
-  "tier": "coarse",
-  "pass": true,
-  "best": {
-   "volumeFraction": 0.3,
-   "mass": 26.969011967880643,
-   "massReduction": 0.6966354289701605,
-   "safetyFactor": 3.94699540759317,
-   "p5Member": 2.2614565663625195,
-   "minMember": 2.2614565663625195,
-   "creaseLength": 49.801546338895854,
-   "p5Thickness": 2.342922561116434,
-   "p1Thickness": 1.8136229082303552,
-   "deflection": 0.4939489048468817,
-   "iterations": 30,
-   "optimizerSeconds": 2.6082212924957275,
-   "bucklingFactor": 43.12791565845429
-  },
-  "pareto": {
-   "points": 1,
-   "front": [
-    [
-     26.969011967880643,
-     3.94699540759317
-    ]
-   ],
-   "solidMass": 88.89967564876889,
-   "target": 2.0,
-   "massAtTarget": 26.969011967880643,
-   "bracketed": false,
-   "hypervolume": 1.3748084194559609
-  },
+  "seconds": 592.5381863117218,
   "checks": [
    {
     "check": "safetyFactor",
-    "value": 3.94699540759317,
+    "value": 3.742357757752005,
     "op": ">=",
     "limit": 2.0,
     "pass": true
    },
    {
     "check": "keepOutIntrusion",
-    "value": 7.133237143325255e-15,
+    "value": 8.271657894764507e-15,
     "op": "<=",
     "limit": 1.0,
     "pass": true
@@ -602,93 +566,100 @@
    },
    {
     "check": "buckling",
-    "value": 43.12791565845429,
+    "value": 45.07473210241944,
     "op": ">=",
     "limit": 2.0,
     "pass": true
    }
   ],
-  "seconds": 333.82881259918213,
+  "tier": "coarse",
+  "pareto": {
+   "points": 3,
+   "front": [
+    [
+     27.097430282678225,
+     3.8202174142818617
+    ],
+    [
+     37.13129368855439,
+     4.515674363587802
+    ]
+   ],
+   "solidMass": 88.89967564876886,
+   "target": 2.0,
+   "massAtTarget": 27.097430282678225,
+   "bracketed": false,
+   "hypervolume": 1.380236011917947
+  },
+  "best": {
+   "volumeFraction": 0.34513309561247846,
+   "mass": 29.80749348616669,
+   "massReduction": 0.6647063865122271,
+   "safetyFactor": 3.742357757752005,
+   "p5Member": 2.2614565663625195,
+   "minMember": 2.2614565663625195,
+   "creaseLength": 12.118160543525752,
+   "p5Thickness": 2.391170683984808,
+   "p1Thickness": 2.022062685112036,
+   "deflection": 0.48401880926017965,
+   "iterations": 30,
+   "optimizerSeconds": 2.1739091873168945,
+   "bucklingFactor": 45.07473210241944
+  },
+  "pass": true,
   "methodChoice": {
    "method": "search",
-   "stressUtilization": 0.19080251350546273,
-   "reason": "deflection-bound: the search's compliance design is the right one"
+   "stressUtilization": 0.3940047919706146,
+   "idleCompliance": 0.181,
+   "reason": "stress utilization 0.39 >= 0.34: the search part is worked evenly"
   },
   "process": {
    "type": "fdm",
    "inferred": true,
    "overhangControl": false,
    "buildDirection": "+y",
-   "supports": {
-    "volumeFraction": 0.3,
-    "ranking": [
-     {
-      "direction": "+y",
-      "overhangs": false,
-      "safetyFactor": 3.7485245698757734,
-      "mass": 26.969011967880643,
-      "supportVolume": 0.0,
-      "makeCost": 12.61
+   "supports": [
+    {
+     "region": "m4-a"
+    },
+    {
+     "region": "m4-b"
+    },
+    {
+     "shape": {
+      "type": "cylinder",
+      "p0": [
+       15,
+       35,
+       -1
+      ],
+      "p1": [
+       15,
+       35,
+       0.3
+      ],
+      "r": 6
      },
-     {
-      "direction": "+x",
-      "overhangs": false,
-      "safetyFactor": 3.8746863588529696,
-      "mass": 26.969011967880643,
-      "supportVolume": 7583.5425483139825,
-      "makeCost": 13.33
+     "fix": "z"
+    },
+    {
+     "shape": {
+      "type": "cylinder",
+      "p0": [
+       -15,
+       35,
+       -1
+      ],
+      "p1": [
+       -15,
+       35,
+       0.3
+      ],
+      "r": 6
      },
-     {
-      "direction": "-x",
-      "overhangs": false,
-      "safetyFactor": 3.8746863588529696,
-      "mass": 26.969011967880643,
-      "supportVolume": 7791.467662758055,
-      "makeCost": 13.33
-     },
-     {
-      "direction": "+z",
-      "overhangs": false,
-      "safetyFactor": 3.037892992315862,
-      "mass": 26.969011967880643,
-      "supportVolume": 1733.2507586861361,
-      "makeCost": 13.15
-     },
-     {
-      "direction": "+x",
-      "overhangs": true,
-      "safetyFactor": 2.4547524767864726,
-      "mass": 25.70164156940848,
-      "supportVolume": 1232.36942625588,
-      "makeCost": 13.55
-     },
-     {
-      "direction": "-x",
-      "overhangs": true,
-      "safetyFactor": 2.4351573479553252,
-      "mass": 25.715951395738184,
-      "supportVolume": 1228.1227991027374,
-      "makeCost": 13.55
-     },
-     {
-      "direction": "-y",
-      "overhangs": false,
-      "safetyFactor": 3.7485245698757734,
-      "mass": 26.969011967880643,
-      "supportVolume": 40025.89394285666,
-      "makeCost": 16.08
-     },
-     {
-      "direction": "-z",
-      "overhangs": false,
-      "safetyFactor": 3.037892992315862,
-      "mass": 26.969011967880643,
-      "supportVolume": 48597.62225643217,
-      "makeCost": 16.51
-     }
-    ],
-    "chosen": "on supports"
-   }
+     "fix": "z"
+    }
+   ]
   }
  },
  {
