@@ -188,6 +188,28 @@ def test_a_figure_can_be_told_unasked(world):
     assert rep["sources"]["components.board.margin"]["kind"] == "given" and evalbom.unsaid(brief, rep) == []
 
 
+def test_a_cells_assumed_growth_is_left_to_enclosure_and_its_makers_is_written(world):
+    """placement.py gives up a growth nobody published before it refuses the cell; one in the brief it never does."""
+    cell = lambda kind: Part("cell", "Cell", "pouch-cell", figures={"size": Figure([30, 20, 5], SAID), "mass": Figure(0.006, SAID), "growth": Figure(0.5, kind, "its page")})  # noqa: E731
+    kw = dict(lines=[_line(1, "Cell")])
+    brief, rep = world([cell("assumed")], **kw)
+    assert "growth" not in brief["components"][0] and any(a["id"] == "cell.growth" and a["value"] == 0.5 for a in rep["assumed"])
+    assert world([cell("datasheet")], **kw)[0]["components"][0]["growth"] == 0.5
+    assert world([cell("assumed")], **kw, answers={"cell.growth": "0.3"})[0]["components"][0]["growth"] == 0.3
+
+
+def test_what_the_list_says_fastens_a_part_or_closes_the_case_is_in_the_brief(world):
+    said = lambda n, name, text, role="place", thread=None: SimpleNamespace(**{**vars(_line(n, name, role)), "text": text}, thread=thread)  # noqa: E731
+    shown = Part("glass", "Display", "display", figures={"size": Figure([20, 20, 2], SAID), "mass": Figure(0.004, SAID)})
+    lines = [said(1, "Display", "Display | 1 | taped into the front"), said(2, "M2 screw", "M2 screw | 2 | through the back into the nuts", "fastener", (2.0, None))]
+    brief, rep = world([shown], lines=lines)
+    assert brief["components"][0]["held"] == "tape" and brief["split"]["screws"] == {"from": "-z", "size": "M2"}
+    assert any(a["id"] == "split.screws" for a in rep["assumed"]) and evalbom.unsaid(brief, rep) == [] and not [x for x in lint(brief, "enclosure") if x["level"] == "error"]
+    for text in ("Speaker screws | M2 button head", "M3 wood screw", "M3 machine screw, through the bracket"):
+        brief, _ = world([shown], lines=[said(1, "Display", "Display"), said(2, "Screw", text, "fastener", (3.0, None))])
+        assert "screws" not in brief["split"] and "held" not in brief["components"][0]
+
+
 def test_a_misspelt_answer_is_refused(world):
     with pytest.raises(ValueError, match="bord.mass"):
         world([_board(None)], **BOARD, answers={"bord.mass": "6"})

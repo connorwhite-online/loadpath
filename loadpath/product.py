@@ -285,13 +285,38 @@ def _wall(say, material, process):
 
 def _line_rows(lines):
     return [{"n": _get(li, "n", i + 1), "name": _get(li, "name", ""), "role": _get(li, "role", "unknown"), "why": _get(li, "why", ""),
-             "quantity": _get(li, "quantity", 1), "became": [], **{k: _get(li, k) for k in ("apart", "within", "size") if _get(li, k)}} for i, li in enumerate(lines)]
+             "quantity": _get(li, "quantity", 1), "says": _get(li, "text", ""), "became": [], **{k: _get(li, k) for k in ("apart", "within", "size") if _get(li, k)}} for i, li in enumerate(lines)]
 
 
 def _line_of(part, rows):
     """The list's line a part stands for: its name is the line's (partrecord.Part.name), and a line has as many parts as pieces."""
     same = [r for r in rows if r["name"] == part.name]
     return next((r for r in same if len(r["became"]) < max(int(r["quantity"] or 1), 1)), same[0] if same else None)
+
+
+def _fastened(text) -> str | None:
+    """What the list says fastens a part: "taped into the front", "adhesive back", "glued in"; None where it says nothing."""
+    t = str(text or "").lower()
+    return "glue" if re.search(r"\b(?:glued|bonded|epoxied)\b", t) else "tape" if re.search(r"\b(?:taped|self-adhesive|(?:adhesive|tape|sticky)[ -]back(?:ed|ing)?|stuck|sticks)\b", t) else None
+
+
+_HOUSING = r"(back|bottom|base|underside|lid|top|cover|front|case|housing|enclosure|shell|halves)"
+
+
+def _closing_screws(lines) -> tuple:
+    """((size, "back" side or None, line) of the machine screws the list says close the housing, or None; the lines of other machine screws). A wood
+    screw and a screw for something else are not asked to hold the halves: nothing on the list says where they go."""
+    found, other = None, []
+    for li in lines:
+        t, th = str(_get(li, "text", "") or _get(li, "name", "")).lower(), _get(li, "thread")
+        if _get(li, "role") != "fastener" or not th or "screw" not in t or re.search(r"\bwood|\bself[- ]tapping", t):
+            continue
+        m = re.search(rf"\bthrough the {_HOUSING}\b", t) or re.search(rf"\b(?:closes?|holds?|joins?) (?:the )?{_HOUSING}\b", t) or re.match(rf"\W*{_HOUSING} screws?\b", t)
+        if m and found is None:
+            found = f"M{float(th[0]):g}", m.group(1), li
+        elif not m:
+            other.append(li)
+    return found, other
 
 
 def _whole_list(say, res):
@@ -369,6 +394,9 @@ def _bodies(say, res, rows, use=None, material=None, process=None, shell=0.0):
         row = _line_of(p, rows) if p.on is None else None
         if row is not None:
             row["became"].append(pid)
+            how = _fastened(row["says"])
+            if how and "held" not in q.component:
+                q.component["held"], q.figures["held"] = how, Figure(how, "given", f"row {row['n']}: {row['says'][:80]}")
         parts.append((q, row))
     for row in rows:                                    # a line nobody found a part for is asked about, never dropped
         if (row["role"] in ("place", "unknown") or row.get("apart")) and not row["became"]:
@@ -638,6 +666,80 @@ def _drawn(mesh, face, at, loop, oid):
     return {"id": oid, "face": face, "centre": np.round(hit[0], 3).tolist(), "outline": np.asarray(loop, float)[:, :2].tolist()}
 
 
+def _wall_deep(mesh, holes, skin):
+    """(the form with each hole drawn as deep as the wall, [ids], the deepest was): a form is solid, so a hole in it is a pocket with a floor, and
+    how deep somebody drew it says only that it goes through the wall. Left deeper, the wall follows the pocket in: a sleeve round every port,
+    standing into the room of the board behind it (placement._Rim keeps one that is over 0.5 mm deeper than the wall). What is filled is
+    inside the hole, from the wall's depth on; the outside is as given."""
+    import manifold3d as m3
+    import trimesh
+    from shapely.geometry import Point, Polygon
+    man = lambda m: m3.Manifold(m3.Mesh(np.asarray(m.vertices, np.float32), np.asarray(m.faces, np.uint32)))         # noqa: E731
+    fill, ids, most = [], [], 0.0
+    for o in holes:
+        d, a = _vec(o["face"]), _across(o["face"])
+        ax, far = "xyz".index(o["face"][-1]), np.abs(mesh.bounds).max() + 10
+        for q in o.get("slots") or [o]:
+            loop = Polygon(np.asarray(q["outline"], float)[:, :2]).buffer(0)
+            ring, inner = loop.buffer(0.2, join_style=2).exterior, loop.buffer(-0.1)
+            if inner.is_empty:
+                continue
+            at = lambda pts: np.array([np.insert(np.asarray(xy) + np.asarray(q["centre"], float)[a], ax, d[ax] * far) for xy in pts])     # noqa: E731,B023
+            level = lambda pts: _first(mesh, at(pts), d)                                                                               # noqa: E731,B023
+            rim = level([ring.interpolate(s).coords[0] for s in np.arange(0, ring.length, max(ring.length / 80, 0.2))])
+            c = inner.centroid if inner.contains(inner.centroid) else inner.representative_point()
+            x0, y0, x1, y1 = inner.bounds
+            floor = level([c.coords[0], *(p for p in ((x, y) for x in np.linspace(x0, x1, 5) for y in np.linspace(y0, y1, 5)) if inner.contains(Point(p)))])
+            rim, floor = rim[np.isfinite(rim)], floor[np.isfinite(floor)]
+            if not len(rim) or not len(floor):
+                continue                                                       # a hole right through
+            top, low = float(rim.min()) - skin, float(floor.min())             # from the lowest of its rim, so that no wall is left thinner
+            if top - low < 0.02 or low < d[ax] * float(np.mean(mesh.bounds[:, ax])):
+                continue
+            c0 = np.array(q["centre"], float)
+            c0[ax] = d[ax] * top
+            fill.append(man(_prism(o["face"], c0, np.asarray(loop.buffer(0.05, join_style=2).exterior.coords)[:-1], 0.0, top - low + 0.05)))
+            ids += [o["id"]] if o["id"] not in ids else []
+            most = max(most, float(rim.max()) - low)
+    form = man(mesh)
+    if not fill or form.status() != m3.Error.NoError:
+        return mesh, [], 0.0
+    r = m3.Manifold.batch_boolean([form, *fill], m3.OpType.Add).to_mesh()
+    return trimesh.Trimesh(r.vert_properties[:, :3], r.tri_verts, process=False), ids, most
+
+
+def _first(mesh, starts, d):
+    """How far out along `d` the form's first surface lies under each of `starts`; nan where a ray meets none."""
+    out = np.full(len(starts), np.nan)
+    hit, ray, _ = mesh.ray.intersects_location(starts, np.tile(-d, (len(starts), 1)), multiple_hits=False)
+    out[ray] = np.asarray(hit).reshape(-1, 3) @ d
+    return out
+
+
+def _rounded(p, m, o):
+    """The body of a part known only by its size that stands in an opening of its own size (a display in its window), with that opening's corners: as a plain box
+    it goes in nowhere. None where the opening is not drawn round it (over SLACK mm free a side), or a box goes in as it is."""
+    from shapely.geometry import Polygon
+    from shapely.geometry import box as rect
+    rot = turns([(m, o)])
+    if not rot:
+        return None
+    ax, a, s = "xyz".index(m.face[-1]), _across(m.face), np.asarray(_size(p), float)
+    hole = np.asarray(o["outline"], float)[:, :2]
+    P = np.zeros((len(hole), 3))
+    P[:, _across(o["face"])] = hole - 0.5 * (hole.max(axis=0) + hole.min(axis=0))
+    loop = (P @ rot[0])[:, a]                              # the opening as the part sees it
+    free = 0.5 * (np.ptp(loop, axis=0) - s[a])
+    if free.min() < 0 or free.max() > SLACK:
+        return None
+    body = Polygon(loop).buffer(0).buffer(-float(free.min())).intersection(rect(*(-0.5 * s[a]), *(0.5 * s[a])))
+    if body.geom_type != "Polygon" or body.area > 0.999 * s[a].prod():
+        return None
+    c = np.zeros(3)
+    c[ax] = 0.5 * s[ax] * (1.0 if m.face[0] == "+" else -1.0)
+    return _prism(m.face, c, np.asarray(body.exterior.coords)[:-1], 0.0, float(s[ax]))
+
+
 def _said(m):
     """Whether a mouth is a whole side the person named (`_side`), not a port that was read."""
     return m.source is not None and m.source.ref == "said"
@@ -700,11 +802,32 @@ def make_brief(form, bom, out_dir, use=None, material=None, process=None, base_d
              "exterior": os.path.relpath(path, out_dir), "skin": skin, "openings": [], "components": [], "split": {"normal": "auto"}, "rest": "-z",
              "loads": {"use": {"place": use}}, "material": material, "process": process, "goal": {"safetyFactor": SAFETY}}
     say.put("exterior", Figure(path, "given"))
-    say.put("split", Figure("auto", "code", "searched by loadpath enclosure: the shortest seam every part goes in through"))
+    kind = process.get("type") if isinstance(process, dict) else process
+    if kind in ("fdm", "milling"):
+        # a half made on a bed or in a vice stands on its rim, so its seam lies in one plane; the tilted and stepped ones are not worth the wait
+        brief["split"]["search"] = "flat"
+    say.put("split", Figure("auto", "code", "searched by loadpath enclosure: the shortest seam every part goes in through"
+                            + (f", in one plane, for {kind}: a half stands on its rim while it is made" if "search" in brief["split"] else "")))
     say.put("rest", Figure("-z", "assumed", "nobody said which side is down: the form's -z"), "the side it stands on")
     say.put("goal.safetyFactor", Figure(SAFETY, "code", "loadpath enclosure's default"))
+    screws, other = _closing_screws(lines)
+    if screws:
+        size, word, li = screws
+        side = "+z" if word in ("lid", "top", "cover", "front") else "-z"
+        brief["split"]["screws"] = {"from": side, "size": size}
+        say.put("split.screws", Figure(brief["split"]["screws"], "assumed", f"row {_get(li, 'n')}: \"{_get(li, 'text')}\"; its {word} taken as the form's {side}"), "the screws that close it")
+    notes += [f"row {_get(li, 'n')}, {_get(li, 'name')}: the list does not say it closes the housing, so nothing is drawn for it (the brief's split.screws)" for li in other]
     if use_from is not None:
         say.put("loads.use.place", use_from, "where it is used")
+    if skin and holes and path.lower().endswith((".step", ".stp")):
+        notes.append("the form is a STEP: a hole drawn deeper than the wall keeps a sleeve of wall round it")
+    elif skin and holes:
+        whole, deep, most = _wall_deep(mesh, holes, skin)
+        if deep:
+            brief["exterior"] = "exterior.stl"
+            whole.export(os.path.join(out_dir, "exterior.stl"))
+            say.put("exterior", Figure(f"the holes {', '.join(deep)} end {skin:g} mm in, not up to {most:.1f}", "assumed",
+                                       "a hole in a solid form goes through the wall, however deep it was drawn; its outside is as given"), "the form")
     for o in holes:
         f = os.path.join("openings", o["id"] + ".stl")
         cut = [_prism(q["face"], q["centre"], q["outline"], 1.0, (skin or 1.0) + 1.0) for q in o.get("slots") or [o]]       # a grille is its slots, not the area they cover
@@ -718,6 +841,12 @@ def make_brief(form, bom, out_dir, use=None, material=None, process=None, base_d
             pid = by[pid].on
         return pid
 
+    for pid, m, o in pairs:
+        body = _rounded(by[pid], m, o) if _said(m) and by[pid].solid is None else None
+        if body is not None:
+            by[pid].solid = body
+            say.assumed.append({"id": f"{pid}.corners", "what": f"{by[pid].name}: its corners", "value": f"as round as {o['id']}'s",
+                                "from": "it stands in an opening of its own size, and with square corners it would not go in"})
     comp = {}
     for p in parts:
         c, at = {"id": p.id}, f"components.{p.id}."
@@ -740,6 +869,11 @@ def make_brief(form, bom, out_dir, use=None, material=None, process=None, base_d
             if f"{p.id}.{k}" in say.answers and f"{p.id}.{k}" not in say.used:
                 say.used.add(f"{p.id}.{k}")
                 p.figures[k] = Figure(round(_numbers(say.answers[f"{p.id}.{k}"], 1, f"{p.id}.{k}")[0] * (1e-3 if k == "mass" else 1.0), 9), "given")
+            if k == "growth" and p.kind == "pouch-cell" and p.figures.get(k) is not None and p.figures[k].kind == "assumed":
+                # enclosure keeps the same share of its own accord and may give some of it up, saying so, before it refuses the cell; a figure written
+                # in the brief is the maker's to it, and never given up (placement.py)
+                say.assumed.append({"id": f"{p.id}.{k}", "what": f"{p.name}: {k}", "value": p.value(k), "from": p.figures[k].ref + "; less where the form has no room for all of it"})
+                continue
             if isinstance(p.value(k), (int, float)):             # (a cell's three tolerances are interiorfits' own, by its kind)
                 c[k] = say.put(at + k, p.figures[k], f"{p.name}: {k}")
         for k, v in p.component.items():
