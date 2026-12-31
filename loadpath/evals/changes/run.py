@@ -142,7 +142,7 @@ def _validate(study_path, work):
         r = subprocess.run([sys.executable, "-m", "loadpath.evals.changes.run", "--judge", study_path, stl, out],
                            capture_output=True, text=True)
         if not os.path.exists(out):
-            return {"pass": False, "failures": ["validator died: " + r.stderr.strip()[-200:]]}
+            return {"pass": False, "failures": [f"validator died (exit {r.returncode}): " + r.stderr.strip()[-200:]]}
         return json.load(open(out))
 
 

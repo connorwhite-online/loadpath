@@ -126,6 +126,39 @@ def test_the_compiled_reads_give_the_numpy_ones_bit_for_bit(monkeypatch):
         assert np.array_equal(fast, s.sdf(p)), type(s).__name__
 
 
+def test_two_threads_asking_a_mesh_shape_at_once_build_its_grid_once(monkeypatch):
+    """trimesh's rtree crashes the process when two threads cast rays at one mesh: a verify died so half the time."""
+    import threading
+    import time
+
+    import trimesh
+
+    from loadpath import verify
+    from loadpath.shapes import MeshShape
+
+    real, inside, seen = verify.voxelize, [], []
+
+    def slow(mesh, pitch, *a, **k):
+        inside.append(1)
+        seen.append(len(inside))
+        time.sleep(0.2)
+        out = real(mesh, pitch, *a, **k)
+        inside.pop()
+        return out
+    monkeypatch.setattr(verify, "voxelize", slow)
+    shape, got, start = MeshShape(trimesh.creation.box((7.3, 5.1, 3.7))), [], threading.Barrier(3)
+
+    def ask():
+        start.wait()
+        got.append(shape.sdf([[0.0, 0.0, 0.0]])[0])
+    threads = [threading.Thread(target=ask) for _ in range(3)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert seen == [1] and len(got) == 3 and got[0] == got[1] == got[2] and abs(got[0] + 1.85) < 0.1
+
+
 if __name__ == "__main__":
     test_pseudo_normal_sign_matches_the_winding_number()
     test_a_shell_keeps_its_answer_for_a_read_only_grid_only()

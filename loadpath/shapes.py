@@ -17,6 +17,8 @@ write a study without importing anything.
 """
 from __future__ import annotations
 
+import os
+import threading
 import weakref
 
 import numpy as np
@@ -388,6 +390,9 @@ class MeshShape(Shape):
     kind = "mesh"
     _GRID_CELLS = 160
     _GRIDS = weakref.WeakValueDictionary()             # what the grid is made of: a live shape that built it
+    # one build at a time: verify's geometry thread and its analysis ask the same shape for its first distance together,
+    # and two threads' ray queries on one mesh's rtree crash the process (half the runs of a small plate, 2026-12-31)
+    _BUILDING = threading.RLock()
 
     def __init__(self, mesh, path=None):
         import trimesh
@@ -410,6 +415,16 @@ class MeshShape(Shape):
     def _grid_key(self):
         """Equal for two shapes only if their grid, and so their sdf, is the same: the mesh's own contents."""
         return ("mesh", hash(self.mesh), len(self.mesh.vertices), len(self.mesh.faces), self._GRID_CELLS, self._band, self._out)
+
+    def _ready_grid(self):
+        """The grid, made on first use; a second thread asking meanwhile waits for it."""
+        grid = self._grid
+        if grid is None:
+            with self._BUILDING:
+                if self._grid is None:
+                    self._build_grid()
+                grid = self._grid
+        return grid
 
     def _build_grid(self):
         from scipy import ndimage
@@ -446,7 +461,6 @@ class MeshShape(Shape):
         thick, in ridges a cell apart. Interpolated between exact nodes the
         error is about h^2 / 8R, a hundredth of a millimetre."""
         import hashlib
-        import os
         key = hashlib.sha1(np.ascontiguousarray(self.mesh.vertices, np.float64).tobytes()
                            + np.ascontiguousarray(self.mesh.faces, np.int64).tobytes()
                            + np.array([pitch, width, *origin, *dist.shape], float).tobytes()).hexdigest()[:20]
@@ -460,8 +474,7 @@ class MeshShape(Shape):
         idx = np.argwhere(band)
         pts = origin + (idx + 0.5) * pitch
         coarse = dist[band]
-        self._grid = (dist, origin, pitch)
-        exact = self.exact_sdf(pts, grid_sign=coarse)
+        exact = self.exact_sdf(pts, grid_sign=coarse, cell=pitch)
         out = dist.copy()
         out[band] = exact
         try:
@@ -482,9 +495,7 @@ class MeshShape(Shape):
 
     def sdf(self, p):
         from . import trilerp
-        if self._grid is None:
-            self._build_grid()
-        dist, origin, pitch = self._grid
+        dist, origin, pitch = self._ready_grid()
         p = np.asarray(p, float).reshape(-1, 3)
         if trilerp.many(p, dist):
             return trilerp.grid_sdf(dist, p, origin, pitch, 0.5, *self.bounds(), 4 * pitch)
@@ -499,7 +510,7 @@ class MeshShape(Shape):
     def contains(self, p):
         return self.sdf(p) <= 0.0
 
-    def exact_sdf(self, p, chunk=20_000, grid_sign=None):
+    def exact_sdf(self, p, chunk=20_000, grid_sign=None, cell=None):
         """Signed distance to the mesh itself (closest point on its faces),
         for where half a grid cell matters: an offset surface 1 mm inside
         this mesh, which the grid sdf put up to a sixth of a millimetre off,
@@ -512,7 +523,8 @@ class MeshShape(Shape):
             g = self.sdf(p)
         else:
             g = np.asarray(grid_sign, float)
-        cell = self._grid[2] if self._grid is not None else float(np.max(self.mesh.extents)) / self._GRID_CELLS
+        if cell is None:
+            cell = self._grid[2] if self._grid is not None else float(np.max(self.mesh.extents)) / self._GRID_CELLS
         try:
             import igl
         except ImportError:
@@ -600,6 +612,10 @@ class MeshShape(Shape):
 
 
 _AXES = {"x": [1.0, 0.0, 0.0], "y": [0.0, 1.0, 0.0], "z": [0.0, 0.0, 1.0]}
+
+
+if hasattr(os, "register_at_fork"):      # a worker forked during a build must not wait for a thread it does not have
+    os.register_at_fork(after_in_child=lambda: setattr(MeshShape, "_BUILDING", threading.RLock()))
 
 
 class GridSDF(Shape):

@@ -610,8 +610,7 @@ class _Gen:
             return d if shp.clip is None else self.t(f"_mx({d}, {self._sdf(shp.clip, f)})")
         if type(shp) is MeshShape:
             # its voxel distance grid, trilinear; past the grid the box distance
-            if shp._grid is None:
-                shp._build_grid()
+            shp._ready_grid()
             dist, origin, pitch = shp._grid
             G = self.grid(("meshshape", id(shp)), np.asarray(dist, np.float64))
             n = dist.shape
