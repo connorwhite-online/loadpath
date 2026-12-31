@@ -45,8 +45,10 @@ index does not.
 ## Names that survive a rebuild
 
 `loadpath run --step` also writes `<part>.faces.json` and puts the same names in the STEP file's faces
-(`preserve/<id>`, `keepOut/<id>`, `near/<id>` for the organic remainder). `loadpath faces-diff A.faces.json
+(`preserve/<id>`, `keepOut/<id>`, `keepOut/<id>[1]` for the second shape of a union, `envelope:top`..., `near/<id>` for
+the organic remainder). `loadpath faces-diff A.faces.json
 B.faces.json` lists what moved, resized, went or is new between two parts; `rebuild.json` carries it as `faces`.
+`loadpath explain OLD_OUT NEW_OUT` says why each feature changed ([REBUILD.md](REBUILD.md) 4.3).
 Code: `loadpath/facenames.py`, test `tests/test_facenames.py`.
 
 ## What this borrows

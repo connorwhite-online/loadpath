@@ -248,8 +248,10 @@ position, `ld.region or li + 1`, and `_nearest_region` skips regions with no id:
 
 Built for the exported solid (`loadpath/facenames.py`): with `run --step` each exact face is named
 `preserve/<id>` or `keepOut/<id>` (a face on several: `preserve/<id>:wall`, `:top`...) in the STEP file's face names
-and in `<part>.faces.json`; every other face is pooled as `near/<interface>` (nearest region, not geodesic). A region a
-support or load names also answers to `support/<id>`, `load/<id>` (`aliases`). `loadpath faces-diff A B` and
+and in `<part>.faces.json`; every other face is pooled as `near/<interface>` (nearest region, not geodesic). A region
+drawn as a union names each of its shapes (`keepOut/screws[1]`), a face on the design space is `envelope:top`..., a region
+a support or load names also answers to `support/<id>`, `load/<id>`, and a flat that lies in a wider face to its own name
+(`preserve/shelf:top` -> `envelope:top`) (`aliases`). `loadpath faces-diff A B` and
 `rebuild.json`'s `faces` say which survive. `near/` pools and the split of a region's wall are not stable.
 
 Volume added is assigned by the new part's catchments, volume removed by the old part's, both sampled on one grid at
@@ -277,6 +279,28 @@ the finer of the two pitches.
 
 A region's `why` is built from measured things only (the change in the force it carries per case, and which changed
 path reaches it). `faceDeviation` comes from `render_interfaces`-style checks on the delivered part.
+
+### 4.3 Why each feature changed
+
+`loadpath explain OLD_OUT NEW_OUT` (`--json`, `--no-analysis`), and `explained` in `rebuild.json`, list every feature that
+differs and the check that fails without it (`loadpath/explaindiff.py`). Each change is taken back and the new study's
+checks are read: a drawn shape against its own geometric check, a body zone that grew by analysing the new part without
+the added material. The entry carries the check, its value without the feature, its value now, its limit, and the study
+paths that changed and can reach it:
+
+```
+edited: loadCases[shelf].loads[0].force
+grown    near/shelf 11720.0 mm3
+         safetyFactor (shelf): 1.156 without it, 2.213 now, limit 2.0
+grown    near/screws[1] 2794.0 mm3
+         safetyFactor (shelf): 1.215 without it, 2.213 now, limit 2.0
+grown    near/bosses[0] 88.28 mm3
+         no check needs it
+```
+
+`required: false` means no check asks for the change: the search landed elsewhere, or (`thinned`) it saves mass.
+Cost: two to `zones + 3` verifies; in a rebuild no new one starts once they have taken as long as the rebuild did, and
+the zones left say `because: null`.
 
 ## 5. CLI and MCP
 ```

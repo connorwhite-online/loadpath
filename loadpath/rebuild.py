@@ -68,8 +68,10 @@ by the validator a cold run's part is, never by a rescaled prediction.
 rebuild.json (in the new OUT): inputs changed (studydiff paths keyed by id),
 the stages those inputs can reach (studydiff.impact), the tier and why,
 seconds against the previous run, mass and safety factor per case before and
-after, and the geometry change as volume added and removed per region named
-after the study's own ids (geomdiff). Assumed: the previous run's best
+after, the geometry change as volume added and removed per region named
+after the study's own ids (geomdiff), and `explained`: each changed feature with
+the check that fails without it (explaindiff.py, a few verifies; its own
+`seconds`). Assumed: the previous run's best
 outcome (report.json `best`) is the part to keep.
 """
 from __future__ import annotations
@@ -569,13 +571,14 @@ def _best_part(prev_out: str) -> tuple[str, dict]:
     return os.path.join(prev_out, os.path.basename(o["stl"])), r
 
 
-def verify_under(study_raw: dict, mesh_path: str, base_dir: str) -> dict:
+def verify_under(study_raw: dict, mesh_path: str, base_dir: str, mesh=None) -> dict:
     """The reading `loadpath run` gives a part against an edited study, so the keep check and the search
     agree: the design grid (build_domain, as the run builds it), the search's own analysis (study._attempt), then
     the finer confirm read of the pick (study._confirm), whose margin is the one a delivered part carries; the
     study is read the way the previous run settled it (carried_study: grid, build direction). `loadpath
     verify` read the wall bracket's previous part at 1.21 at x2.2 where the run read it 0.97: no build
-    direction (so no layer-bond limit, which governs there) and one read at a coarser cell."""
+    direction (so no layer-bond limit, which governs there) and one read at a coarser cell.
+    `mesh`: read this trimesh in the place of the part at `mesh_path` (explaindiff's what-ifs)."""
     import trimesh
 
     from . import quick
@@ -588,7 +591,7 @@ def verify_under(study_raw: dict, mesh_path: str, base_dir: str) -> dict:
     carry = previous_carry(os.path.dirname(os.path.abspath(mesh_path)))
     if carry is not None:
         study = carried_study(study, carry)
-    mesh = trimesh.load(mesh_path, force="mesh")
+    mesh = trimesh.load(mesh_path, force="mesh") if mesh is None else mesh
     domain = build_domain(study, cut_walls=True)
     band = contact_band(study, domain)
     rep = verify_part(study, mesh, min_pitch=0.5 * domain.pitch, contact_band=band, max_pitch=domain.pitch,
@@ -978,8 +981,37 @@ def _report_run(out, rec, part, prev_o, prev_report, old, old_base, new, base_di
                                           for p in ga["removedPieces"][:8]]
         except Exception as exc:  # the diff is a report, not the delivery
             rec["geometry"] = {"error": f"{type(exc).__name__}: {exc}"}
+        t1 = time.time()
+        try:
+            # the what-ifs may take as long as the change itself did, no longer
+            rec["explained"] = explain_runs(rec["previous"]["out"], out, seconds=t1 - t0)
+        except Exception as exc:  # noqa: BLE001 - a report, not the delivery
+            rec["explained"] = {"error": f"{type(exc).__name__}: {exc}"}
+        rec["explained"]["seconds"] = time.time() - t1
     rec["seconds"] = {"rebuild": time.time() - t0, "previousRun": prev_report.get("seconds")}
     return _finish(out, rec)
+
+
+def explain_runs(prev_out: str, out: str, analyse: bool = True, seconds: float | None = None) -> dict:
+    """What changed between two finished runs' delivered parts and the check that asks for each change
+    (explaindiff.py). `analyse` False skips the finite-element what-ifs (a few verifies);
+    `seconds`: no new one starts after this long."""
+    import trimesh
+
+    from .explaindiff import explain
+
+    pa, pb = _prev_study_path(prev_out), _prev_study_path(out)
+    if pa is None or pb is None:
+        raise ValueError(f"{prev_out if pa is None else out} holds no study")
+    old, new = _json(pa), _json(pb)
+    part_a, part_b = _best_part(prev_out)[0], _best_part(out)[0]
+
+    def read(mesh):
+        got = verify_under(new, part_b, os.path.dirname(pb), mesh=mesh)
+        return got["study"], got["report"]
+    return explain(old, new, trimesh.load(part_a, force="mesh"), trimesh.load(part_b, force="mesh"),
+                   read=read if analyse else None, base_old=os.path.dirname(pa), base_new=os.path.dirname(pb),
+                   seconds=seconds)
 
 
 def _finish(out: str, rec: dict) -> dict:

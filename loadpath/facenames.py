@@ -9,16 +9,27 @@ the delivered solid takes the name of the region whose surface it lies on:
     preserve/<id>    a preserved shape's curved wall (or the faces not along a
                      coordinate axis); its flat ends are preserve/<id>:top...
     keepOut/<id>     the wall a keep-out leaves in the part (a bore)
-    near/<id>        every other face (the organic body, the envelope's planes)
-                     pooled by the nearest region: one aggregate per region,
-                     for it is the facets that come and go, not the region
+    envelope:<role>  a face on the design space's own surface (the plate's top, the
+                     wall it bolts against); envelope[1]:... when it has several shapes
+    near/<id>        every other face (the organic body) pooled by the nearest
+                     region: one aggregate per region, for it is the facets that
+                     come and go, not the region
+
+A region drawn as a union (four screw holes under one id) names each of its
+shapes: `keepOut/screws[1]`, the index being the study's own
+(keepOut[screws].shape.shapes[1], as studydiff.py writes it). Pooled, two holes
+had one name and one centre, so moving one hole moved "both" by half.
 
 Faces on one region are told apart by what they are (`wall`, `top`, `bottom`...)
 and pooled per role into one entry (area summed, centre area-weighted), so a
 bore wall the kernel splits in halves, or a faceted one, is still `:wall`; the
-STEP file gives each of its faces that name. A region a
-support or a load names also answers to `support/<id>` and `load/<id>`
-(`aliases` in the sidecar; an inline shape has no id and gets none).
+STEP file gives each of its faces that name. `aliases` in the sidecar holds the
+other names a face answers to: `support/<id>` and `load/<id>` for a region a
+support or a load names, the whole union's name (`keepOut/screws`), and a flat of
+a preserved shape that lies in a wider face (the shelf's top, flush with the
+envelope's: `preserve/shelf:top` -> `envelope:top`; and back, `envelope:top` is
+every named face on that side), so whether the body happens
+to grow flush with a flat does not change what the flat is called.
 
 `name_faces(shape, study)` gives the table; `step.export_step(..., study=)`
 writes the names as the ADVANCED_FACE names in the STEP file and the table as
@@ -28,11 +39,13 @@ name; `rebuild_record` is the rebuild.json hook.
 Checked against: a bell crank's bosses and bore pins (tests/test_facenames.py).
 Assumed, in one line: a face belongs to a region when every sample point of it
 (the centroids of its triangles) is within twice the tessellation tolerance of the
-region's surface, so a face merged across a region's edge is `near`, not named;
+region's surface, so a face merged across a region's edge is not named after it
+(a flat one is found through `aliases`);
 a role (`top`...) under that same sliver joins the wall's pool; two exports are the same when centres agree within that tolerance and an area
 within the sliver an edge shifted by it would add (4 * tol * sqrt(area)).
 Not stable: `near/` entries (their area and centre move with the optimizer's
-body) and a split of one region's wall into more or fewer faces.
+body), a split of one region's wall into more or fewer faces, and the index of a
+union's shape when one is inserted before it (append instead).
 """
 from __future__ import annotations
 
@@ -51,24 +64,40 @@ def sidecar_path(step_path: str) -> str:
     return os.path.splitext(str(step_path))[0] + ".faces.json"
 
 
+def leaves(shape, name: str, at: str = "") -> list:
+    """[(name, shape)]: a union's shapes one by one, `name[i]` (`name[i.j]` nested), else the shape itself."""
+    from .shapes import Union
+
+    if not isinstance(shape, Union):
+        return [(f"{name}[{at}]" if at else name, shape)]
+    return [x for i, sub in enumerate(shape.shapes) for x in leaves(sub, name, f"{at}.{i}" if at else str(i))]
+
+
 def _regions(study) -> list:
-    """[{kind, id, shape, aliases}] of the study's preserve and keep-out regions, the roles a support or a
-    load gives them as aliases."""
+    """[{kind, id, name, shape, aliases}], one per shape of the study's preserve and keep-out regions, with the
+    roles a support or a load gives the region as aliases."""
     out = []
     for kind, items in (("preserve", study.preserve), ("keepOut", study.keep_out)):
         for r in items:
-            out.append({"kind": kind, "id": r.id, "shape": r.shape, "aliases": []})
-    byid = {}
+            whole = f"{kind}/{r.id}"
+            for nm, shape in leaves(r.shape, whole):
+                out.append({"kind": kind, "id": r.id, "name": nm, "shape": shape, "aliases": [whole] if nm != whole else []})
+    first = {}      # a role names an id; when both a preserve and a keep-out carry it, the preserve
     for r in out:
-        byid.setdefault(r["id"], r)
-    for s in study.supports:
-        if s.region in byid:
-            byid[s.region]["aliases"].append(f"support/{s.region}")
-    for c in study.load_cases:
-        for ld in c.loads:
-            if ld.region in byid and f"load/{ld.region}" not in byid[ld.region]["aliases"]:
-                byid[ld.region]["aliases"].append(f"load/{ld.region}")
+        first.setdefault(r["id"], r["kind"])
+    roles = [f"support/{s.region}" for s in study.supports] + [f"load/{ld.region}" for c in study.load_cases for ld in c.loads]
+    for al in dict.fromkeys(roles):
+        rid = al.split("/", 1)[1]
+        for r in out:
+            if r["id"] == rid and r["kind"] == first[rid]:
+                r["aliases"].append(al)
     return out
+
+
+def _envelope(study) -> list:
+    shapes = list(study.design_space)
+    return [{"kind": "envelope", "id": "envelope", "name": nm, "shape": sh, "aliases": []}
+            for i, s in enumerate(shapes) for nm, sh in leaves(s, "envelope" if len(shapes) == 1 else f"envelope[{i}]")]
 
 
 def _facing(n) -> str:
@@ -78,7 +107,7 @@ def _facing(n) -> str:
 
 def name_faces(shape, study) -> dict:
     """{"tolerance", "faces": {name: row}, "aliases": {alias: [names]}, "byFace": [(face, name)]}. A row:
-    kind (preserve | keepOut | near), region, type, area, center, normal, axis, radius, faces (count)."""
+    kind (preserve | keepOut | envelope | near), region, type, area, center, normal, axis, radius, faces (count)."""
     from .brepio import Brep
     from .breptess import tessellate
     from .select import face_table
@@ -90,6 +119,8 @@ def name_faces(shape, study) -> dict:
     rows = face_table(brep)
     tol = 2.0 * float(brep.tolerance)
     regs = _regions(study)
+    n_own = len(regs)              # the envelope's faces come after: a region's face keeps the region's name
+    regs += _envelope(study)
     V, F, owner = np.asarray(brep.mesh.vertices), np.asarray(brep.mesh.faces), np.asarray(brep.owner)
     n_samples = SAMPLES if len(rows) <= 2000 else 6
     order = np.argsort(owner, kind="stable")
@@ -101,6 +132,7 @@ def name_faces(shape, study) -> dict:
         tri = tri[np.linspace(0, len(tri) - 1, min(len(tri), n_samples)).astype(int)] if len(tri) else tri
         pts.append(V[F[tri]].mean(axis=1) if len(tri) else np.asarray([rows[i]["center"]], float))
     owner_reg = [None] * len(rows)
+    on_env = [None] * len(rows)    # the envelope's face each lies on, whoever it is named after
     near_reg = [None] * len(rows)
     if regs:
         allp = np.concatenate(pts)
@@ -108,26 +140,35 @@ def name_faces(shape, study) -> dict:
         d = np.stack([np.abs(np.asarray(r["shape"].sdf(allp), float)) for r in regs])     # regions x points
         for i, dd in enumerate(np.split(d, cut, axis=1)):
             worst, mean = dd.max(axis=1), dd.mean(axis=1)
-            j = int(np.argmin(worst))
-            if worst[j] <= tol:
-                owner_reg[i] = j
-            near_reg[i] = int(np.argmin(mean))
+            for part in (slice(0, n_own), slice(n_own, None)):
+                if owner_reg[i] is None and len(worst[part]):
+                    j = int(np.argmin(worst[part])) + (part.start or 0)
+                    owner_reg[i] = j if worst[j] <= tol else None
+            if len(worst) > n_own and worst[n_own:].min() <= tol:
+                on_env[i] = n_own + int(np.argmin(worst[n_own:]))
+            near_reg[i] = int(np.argmin(mean[:n_own])) if n_own else None
     faces, by_face, groups = {}, [], {}
     for i, r in enumerate(rows):
         if owner_reg[i] is not None:
             reg = regs[owner_reg[i]]
-            groups.setdefault((reg["kind"], reg["id"], _role(r, tol)), []).append(i)
+            groups.setdefault((reg["name"], _role(r, tol)), []).append(i)
     # one entry per region and role, pooled: a bore wall split in halves, or written as facets, is one name
     # a role smaller than the sliver an edge moved by `tol` adds (the diff's own measure) is the wall's
-    for kr in {g[:2] for g in groups}:
-        mine = {g: v for g, v in groups.items() if g[:2] == kr}
+    for kr in {g[0] for g in groups}:
+        mine = {g: v for g, v in groups.items() if g[0] == kr}
         total = sum(rows[k]["area"] for v in mine.values() for k in v)
         for g, v in mine.items():
-            if g[2] != "wall" and sum(rows[k]["area"] for k in v) < 4.0 * tol * total ** 0.5:
-                groups.setdefault((*kr, "wall"), []).extend(groups.pop(g))
-    for (kind, rid, role), idx in sorted(groups.items()):
-        nm = f"{kind}/{rid}" if role == "wall" else f"{kind}/{rid}:{role}"
-        faces[nm] = _pool(kind, rid, [rows[k] for k in idx])
+            if g[1] != "wall" and sum(rows[k]["area"] for k in v) < 4.0 * tol * total ** 0.5:
+                groups.setdefault((kr, "wall"), []).extend(groups.pop(g))
+        # and a wall that is itself no more than that sliver is not one (a box has none): it joins the body
+        wall = groups.get((kr, "wall"), [])
+        if sum(rows[k]["area"] for k in wall) < 4.0 * tol * total ** 0.5:
+            for k in groups.pop((kr, "wall"), []):
+                owner_reg[k] = None
+    byname = {r["name"]: r for r in regs}
+    for (rname, role), idx in sorted(groups.items()):
+        nm = rname if role == "wall" else f"{rname}:{role}"
+        faces[nm] = _pool(byname[rname]["kind"], byname[rname]["id"], [rows[k] for k in idx])
         by_face += [(brep.occ_faces[k], nm) for k in idx]
     near = {}
     for i, r in enumerate(rows):
@@ -147,12 +188,68 @@ def name_faces(shape, study) -> dict:
         by_face += [(brep.occ_faces[k], nm) for k in idx]
     aliases = {}
     for reg in regs:
-        mine = sorted(n for n, r in faces.items() if r["kind"] == reg["kind"] and r["region"] == reg["id"])
-        for al in reg["aliases"]:
-            if mine:
-                aliases[al] = mine
+        mine = [n for n in faces if n.split(":")[0] == reg["name"]]
+        for al in reg["aliases"] if mine else []:
+            aliases[al] = sorted(set(aliases.get(al, [])) | set(mine))
+    called = {id(f): nm for f, nm in by_face}
+    for i, j in enumerate(on_env):
+        if j is not None and not called[id(brep.occ_faces[i])].startswith("near/"):
+            role = _role(rows[i], tol)
+            al = regs[j]["name"] if role == "wall" else f"{regs[j]['name']}:{role}"
+            aliases[al] = sorted(set(aliases.get(al, [])) | {called[id(brep.occ_faces[i])]})
+    # an alias that says no more than the face's own name is not one
+    aliases = {al: names for al, names in aliases.items() if names != [al]}
+    for al, names in _flush(regs[:n_own], rows, brep, by_face, faces, tol).items():
+        aliases[al] = names
     return {"tolerance": tol, "faces": dict(sorted(faces.items())), "aliases": dict(sorted(aliases.items())),
             "byFace": by_face}
+
+
+def _flush(regs, rows, brep, by_face, faces, tol) -> dict:
+    """{"preserve/<id>:<role>": [face names]} for each flat of a preserved shape that no face is named after: the
+    planar faces of the part it lies in."""
+    from .shapes import trimesh_from_manifold
+
+    names = {id(f): nm for f, nm in by_face}
+    planes = [i for i, r in enumerate(rows) if r["type"] == "plane"]
+    N = np.array([rows[i]["normal"] for i in planes]).reshape(-1, 3)
+    C = np.array([rows[i]["center"] for i in planes]).reshape(-1, 3)
+    tris = np.asarray(brep.mesh.triangles)
+    out = {}
+    for reg in regs:
+        if reg["kind"] != "preserve" or not len(planes):
+            continue
+        try:
+            m = trimesh_from_manifold(reg["shape"].to_manifold())
+        except Exception:  # noqa: BLE001 - a shape with no solid has no flats
+            continue
+        for word, ax, sg in _FACING:
+            nm = f"{reg['name']}:{word}"
+            flat = np.flatnonzero(m.face_normals[:, ax] * sg > 1.0 - 1e-6)
+            if nm in faces or not len(flat):
+                continue
+            # points inside each triangle of the flat (its centroid, and the centroids of its three thirds)
+            t = m.triangles[flat]
+            c = t.mean(axis=1)
+            pts = np.concatenate([c] + [(c + t[:, k] + t[:, (k + 1) % 3]) / 3.0 for k in range(3)])
+            hit = set()
+            for k in np.flatnonzero((N[:, ax] * sg > 1.0 - 1e-6) & (np.abs(C[:, ax] - pts[:, ax].mean()) <= tol)):
+                i = planes[k]
+                if _covers(tris[brep.owner == i], pts, ax):
+                    hit.add(names[id(brep.occ_faces[i])])
+            if hit:
+                out[nm] = sorted(hit)
+    return out
+
+
+def _covers(tri, pts, ax) -> bool:
+    """Whether any of the points lies in one of the triangles, seen along the axis `ax`."""
+    uv = [i for i in range(3) if i != ax]
+    a, b, c = (tri[:, k][:, uv][None] for k in range(3))
+    p = pts[:, uv][:, None]
+    cr = lambda o, q: (q[..., 0] - o[..., 0]) * (p[..., 1] - o[..., 1]) - (q[..., 1] - o[..., 1]) * (p[..., 0] - o[..., 0])
+    s = np.stack([cr(a, b), cr(b, c), cr(c, a)])
+    return bool(((s >= 0).all(axis=0) | (s <= 0).all(axis=0)).any())
 
 
 def _role(r, tol) -> str:
@@ -183,7 +280,7 @@ def write_sidecar(step_path: str, table: dict) -> str:
     """`<part>.faces.json` beside the STEP file; returns its path."""
     path = sidecar_path(step_path)
     doc = {"step": os.path.basename(str(step_path)), "tolerance": table["tolerance"],
-           "stable": "preserve/ and keepOut/ names follow their region; near/ entries pool the organic body "
+           "stable": "preserve/, keepOut/ and envelope names follow the study; near/ entries pool the organic body "
                      "and move with it",
            "faces": table["faces"], "aliases": table["aliases"]}
     with open(path, "w") as fh:
@@ -214,13 +311,20 @@ def diff(a: dict, b: dict) -> dict:
         if not sized and d <= tol:
             out["same"].append(nm)
     gone, new = set(out["gone"]), set(out["new"])
-    out["references"] = {al: ("gone" if any(n in gone for n in ns) else "survives")
+    # a name also survives as an alias: a flat that became part of a wider flush face, or left one
+    ab = b.get("aliases", {})
+    held = lambda n: n in fb or n in ab
+    out["gone"] = sorted(n for n in gone if n not in ab)
+    out["new"] = sorted(n for n in new if n not in a.get("aliases", {}))
+    out["renamed"] = {n: ab[n] for n in sorted(gone) if n in ab}
+    # a flat (`:top`) is found by its own name; a whole union or a role needs every face it had
+    out["references"] = {al: ("survives" if (held(al) if ":" in al else all(held(n) for n in ns)) else "gone")
                          for al, ns in sorted(a.get("aliases", {}).items())}
-    out["survive"] = {"named": sum(1 for n in fa if n in fb and fa[n]["kind"] != "near"),
+    out["survive"] = {"named": sum(1 for n in fa if held(n) and fa[n]["kind"] != "near"),
                       "namedTotal": sum(1 for n in fa if fa[n]["kind"] != "near"),
                       "nearRegions": sum(1 for n in fa if n in fb and fa[n]["kind"] == "near"),
                       "nearTotal": sum(1 for n in fa if fa[n]["kind"] == "near")}
-    out["newNames"] = len(new)
+    out["newNames"] = len(out["new"])
     return out
 
 

@@ -99,7 +99,49 @@ def test_rebuild_record_reads_two_sidecars():
         assert none["available"] is False
 
 
-TESTS = [test_names_come_from_study_ids_not_indices, test_step_file_carries_the_names,
+PLATE = {"name": "plate", "designSpace": [{"type": "box", "min": [0, 0, 0], "max": [60, 30, 6]}],
+         "preserve": [{"id": "pad", "shape": {"type": "box", "min": [0, 0, 0], "max": [20, 30, 6]}}],
+         "keepOut": [{"id": "screws", "shape": {"type": "union", "shapes": [
+             {"type": "cylinder", "center": [x, 15, 3], "axis": "z", "length": 10, "r": 2} for x in (10, 50)]}}],
+         "supports": [{"region": "screws"}], "material": "pla", "goal": {"safetyFactor": 2},
+         "loadCases": [{"name": "push", "loads": [{"region": "pad", "force": [0, 0, -10]}]}]}
+
+
+def _plate(case, flush=True):
+    """The pad and a body beside it: as high as the pad (their tops are one face) or 1 mm lower (two faces)."""
+    from loadpath.shapes import Box
+    study = study_from_dict(case)
+    x1 = case["designSpace"][0]["max"][0]
+    body = S._exact(Box([0 if flush else 20, 0, 0], [x1, 30, 6 if flush else 5]), 0)
+    solid = body if flush else S._bool("union", [body, S._exact(study.preserve[0].shape, 0)])
+    return fn.name_faces(S._bool("subtract", [solid] + [S._exact(s, 0) for s in study.keep_out[0].shape.shapes]), study)
+
+
+def test_each_hole_of_a_union_and_the_envelope_have_their_own_names():
+    a = _plate(PLATE)
+    assert {"keepOut/screws[0]", "keepOut/screws[1]", "envelope:top", "envelope:right"} <= set(a["faces"]), set(a["faces"])
+    assert a["aliases"]["support/screws"] == a["aliases"]["keepOut/screws"] == ["keepOut/screws[0]", "keepOut/screws[1]"]
+    moved = copy.deepcopy(PLATE)
+    moved["keepOut"][0]["shape"]["shapes"][1]["center"][0] = 40
+    d = fn.diff(a, _plate(moved))
+    assert [(m["name"], m["delta"]) for m in d["moved"] if m["name"].startswith("keepOut")] == [("keepOut/screws[1]", 10.0)]
+    # a 10% stretch and another material keep every name
+    long = copy.deepcopy(PLATE)
+    long["designSpace"][0]["max"][0], long["material"] = 66, "petg"
+    d = fn.diff(a, _plate(long))
+    assert d["survive"]["named"] == d["survive"]["namedTotal"] and not d["new"] and "gone" not in d["references"].values()
+
+
+def test_a_flat_keeps_its_name_when_the_body_grows_flush():
+    flush, apart = _plate(PLATE), _plate(PLATE, flush=False)
+    assert flush["aliases"]["preserve/pad:top"] == ["envelope:top"] and "preserve/pad:top" in apart["faces"]
+    d = fn.diff(apart, flush)
+    assert "preserve/pad:top" not in d["gone"] and d["renamed"]["preserve/pad:top"] == ["envelope:top"]
+    assert fn.diff(flush, apart)["references"]["preserve/pad:top"] == "survives"
+
+
+TESTS = [test_each_hole_of_a_union_and_the_envelope_have_their_own_names,
+         test_a_flat_keeps_its_name_when_the_body_grows_flush, test_names_come_from_study_ids_not_indices, test_step_file_carries_the_names,
          test_diff_moved_resized_gone_new, test_rebuild_record_reads_two_sidecars]
 
 if __name__ == "__main__":

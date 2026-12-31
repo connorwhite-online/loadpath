@@ -1477,6 +1477,12 @@ def main(argv=None):
     fd.add_argument("a", help="the earlier part's .faces.json")
     fd.add_argument("b", help="the rebuilt part's .faces.json")
     fd.add_argument("--json", action="store_true", help="the whole diff as JSON")
+    ex = sub.add_parser("explain", help="what changed between two finished runs, feature by feature, each with the check "
+                                        "that fails without it (docs/REBUILD.md 4.3)")
+    ex.add_argument("old", help="the earlier run's folder")
+    ex.add_argument("new", help="the later run's folder")
+    ex.add_argument("--no-analysis", action="store_true", help="name the changes only: no finite-element what-ifs")
+    ex.add_argument("--json", action="store_true", help="the whole record as JSON")
     ct = sub.add_parser("contacts", help="lint an assembly: which parts touch, seat, clear or interfere, and whether "
                                          "the guide's order and insertion paths work (docpack manifest)")
     ct.add_argument("manifest", help="a docpack manifest with part meshes, steps and optional `mates`")
@@ -1863,6 +1869,16 @@ def main(argv=None):
             keep = set(_sel.select(brep, args.select))
             rows = [r for r in rows if r["index"] in keep]
         print(json.dumps(rows, indent=1))
+        return 0
+    if args.cmd == "explain":
+        from .explaindiff import summary
+        from .rebuild import explain_runs
+        try:
+            d = explain_runs(args.old, args.new, analyse=not args.no_analysis)
+        except (ValueError, OSError) as exc:
+            print(json.dumps({"ok": False, "error": str(exc)}))
+            return 2
+        print(json.dumps(_jsonable(d), indent=1) if args.json else "\n".join(summary(d)))
         return 0
     if args.cmd == "faces-diff":
         from . import facenames
