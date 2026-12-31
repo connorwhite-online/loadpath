@@ -134,10 +134,10 @@ def _level(exterior, tool, axis, sign):
     return float(P[0, axis] + sign * np.median(d[np.isfinite(d)])) if np.isfinite(d).any() else None
 
 
-def product(halves, exterior=None, openings=(), report=None, skin=1.6) -> dict:
+def product(halves, exterior=None, openings=(), report=None, skin=1.6, base_dir=None) -> dict:
     """The surface block of a product: `halves`, {name: (study, mesh), or None where it was not delivered}, each read as `read` does; the rims of its `openings`
     ([{"id", "tool": mesh, "inward"}]) on the halves put together, for a port may cross the split; and the pockets of the snaps in its
-    `report` (enclosure.json), each in the half it is cut in. {"ok", "checks", "findings", "seconds", "parts": {half: block}}."""
+    `report` (enclosure.json, whose meshes are relative to `base_dir`), each in the half it is cut in. {"ok", "checks", "findings", "seconds", "parts": {half: block}}."""
     import trimesh
 
     t0 = time.perf_counter()
@@ -169,7 +169,7 @@ def product(halves, exterior=None, openings=(), report=None, skin=1.6) -> dict:
             if "room" not in s or home not in halves:
                 continue
             f, x = _rims(halves[home][1], pockets=[{
-                "id": s["id"], "tool": _tool(shape_from_spec(s["room"])), "inward": ("+" if (n[0] == "-") == (home == "base") else "-") + n[-1],
+                "id": s["id"], "tool": _tool(shape_from_spec(s["room"], base_dir)), "inward": ("+" if (n[0] == "-") == (home == "base") else "-") + n[-1],
                 "at": sites[s["id"]]["at"]["xyz".index(n[-1])]}])
             out, some = out + [{"part": home, **y} for y in f], some or x
         return out, some

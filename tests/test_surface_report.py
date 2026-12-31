@@ -94,15 +94,16 @@ def test_a_port_across_the_split_is_read_on_both_halves(back, ok):
 
 
 @pytest.mark.parametrize("lump", [False, True])
-def test_a_torn_snap_pocket_names_its_half(lump):
+def test_a_torn_snap_pocket_names_its_half(lump, tmp_path):
     wall = _box([-10, -6, -16], [10, 6, 0]).difference(_box([-4, -2, -10], [4, 2, 0.01]), engine="manifold")
     if lump:
         wall = wall.union(_box([3.1, -2.05, -9], [4.1, 2.05, -4]), engine="manifold")
-    room = {"type": "box", "min": [-4, -2, -10], "max": [4, 2, 0]}
+    _box([-4, -2, -10], [4, 2, 0]).export(tmp_path / "room.stl")          # (relative to the run's folder, as its report has it)
+    room = {"type": "mesh", "path": "room.stl"}
     split = {"cut": {"normal": "+z"}, "snaps": {"sites": [{"id": "snap-0", "hookOn": "cover", "at": [0, 0, 0]}]},
              "snapsGeometry": [{"id": "snap-0", "room": room}]}
     st = _study(preserve=False)
-    s = product({"base": (st, wall), "cover": (st, _box([-10, -6, 0], [10, 6, 4]))}, report={"split": split})
+    s = product({"base": (st, wall), "cover": (st, _box([-10, -6, 0], [10, 6, 4]))}, report={"split": split}, base_dir=str(tmp_path))
     assert s["ok"] is not lump and s["checks"]["snap pockets"] == ("1 found" if lump else "clean"), s
     assert not lump or (s["findings"][0]["part"], s["findings"][0]["where"]) == ("base", "snap-0")
 

@@ -2700,7 +2700,7 @@ def delivered_surface(halves: dict, whole: str, out_dir: str) -> dict:
         for j, (o, d, cut) in enumerate(zip(some, drawn, skin_openings(some, ext, base))):
             tools.append({"id": (isinstance(d, dict) and d.get("id")) or f"opening-{j}", "inward": o["inward"], "tool": _tool(cut)})
         ext = getattr(ext, "mesh", None) or _tool(ext)
-    return product(made, ext, tools, read("enclosure.json"), float(skin.get("thickness") or 1.6))
+    return product(made, ext, tools, read("enclosure.json"), float(skin.get("thickness") or 1.6), base_dir=out_dir)
 
 
 def _designed(sp, design, pitches=None, iterations=None, nonlinear=None, on_progress=None):
