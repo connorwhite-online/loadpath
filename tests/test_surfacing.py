@@ -1645,6 +1645,55 @@ def test_triangle_normal_peak_finds_a_slope_hidden_from_centres_and_edge_midpoin
         assert abs(peak["lowerDeg"] - np.degrees(np.arctan(abs(slope(peak["uv"][0]))))) < 1e-10
 
 
+def test_triangle_normal_peak_localizes_curvature_outside_a_quintic_trim():
+    from loadpath.panelerror import triangle_normal_peak
+
+    # z = u^5. The trim ends inside the first quarter and the curvature
+    # of the normal grows quadratically beyond it.
+    u, v = np.meshgrid(np.linspace(0, 1, 6), [0., 1.], indexing="ij")
+    face = S.Surface(np.stack((u, v, u == 1), axis=-1), 5, 1).face()
+    end = 3/16
+    uv = np.array([[x, y] for y in np.linspace(0, 1, 9) for x in (0., end)])
+    triangles = np.arange(16)[:, None] + [0, 1, 2]
+    triangles[1::2] = triangles[1::2, ::-1]
+    peak = triangle_normal_peak(face, np.c_[uv, np.zeros(len(uv))], triangles, uv, .001)
+    exact = np.degrees(np.arctan(5*end**4))
+    np.testing.assert_allclose([peak["lowerDeg"], peak["upperDeg"]], exact)
+    assert peak["samples"] <= len(uv) + 5*len(triangles)
+
+
+def test_triangle_normal_bounds_scale_by_the_original_knot_interval():
+    from loadpath import classa, panelerror
+
+    # On the last span x = ((u-1+h)/h)^3, y = v, so |Nuu| = 6/h^3.
+    # The rounded last quarter takes two floating-point steps, not 1.5.
+    step = np.spacing(.5)
+    h = 6*step
+    knots = np.r_[[0.]*4, 1-h, [1.]*4]
+    x, v = np.meshgrid([0., 0., 0., 0., 1.], [0., 1.], indexing="ij")
+    face = S.Surface(np.stack((x, v, np.zeros_like(x)), axis=-1), 3, 1, uknots=knots).face()
+    uv = np.array([[1-step, 0.], [1., 0.], [1., 1.]])
+    bound = panelerror._normal_second_bounds(classa._face_eval(face), uv, np.array([[0, 1, 2]]), finer=True)
+    np.testing.assert_allclose(bound[0, 0], 6/h**3)
+
+
+def test_triangle_normal_peak_keeps_halves_when_quarters_collapse():
+    from loadpath.panelerror import triangle_normal_peak
+
+    # A two-step knot interval off the trim can only be halved once.
+    knots = np.r_[[0.]*4, .5, .5 + 2*np.spacing(.5), [1.]*4]
+    t = np.convolve(knots[1:-1], np.ones(3)/3, "valid")
+    u, v = np.meshgrid(np.linspace(0, 1, 4), t, indexing="ij")
+    z = np.broadcast_to(np.array([0, 0, 1, 1])[:, None]/3, u.shape)
+    face = S.Surface(np.stack((u, v, z), axis=-1), 3, 3, vknots=knots).face()
+    uv = np.array([[x, y] for y in np.linspace(0, .125, 25) for x in (0., 1.)])
+    triangles = np.arange(48)[:, None] + [0, 1, 2]
+    triangles[1::2] = triangles[1::2, ::-1]
+    peak = triangle_normal_peak(face, np.c_[uv, np.zeros(len(uv))], triangles, uv, .001)
+    exact = np.degrees(np.arctan(.5))  # z' = 2u(1-u)
+    assert peak["lowerDeg"] <= exact <= peak["upperDeg"] <= peak["lowerDeg"] + .001
+
+
 def test_triangle_normal_peak_bounds_a_mixed_interior_extremum_across_knots():
     from loadpath.panelerror import triangle_normal_peak
 

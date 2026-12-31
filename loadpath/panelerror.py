@@ -67,6 +67,8 @@ Area bounds centred on the estimated threshold crossing were checked
 on ruled cubics, reversed normals and the six reopened Carrera trims.
 Component-wise NumPy projections were compared with the original
 vector reductions on those same area refinements.
+Selective quarter-span normal bounds were checked on a trimmed quintic,
+a cubic with tightly spaced knots and the disjoint Carrera STEP faces.
 """
 import numpy as np
 from numba import config, njit
@@ -657,8 +659,25 @@ def _normal_second_bounds(ev, uv, triangles, *, finer=False):
     net = Bu @ ev.A.transpose(2, 0, 1) @ Bv.T
     cells = net.reshape(3, len(u)-1, ev.p+1, len(v)-1, ev.q+1).transpose(0, 1, 3, 2, 4)
     del net
-    du, dv = np.diff(u)[:, None], np.diff(v)[None, :]
-    boxes = _triangle_boxes(u, v, uv, triangles)
+    # De Casteljau halves the parameter exactly. Subtracting adjacent
+    # rounded breaks can overstate a short cell's width and underbound
+    # its derivatives. Scale from the original knot interval instead.
+    parts = 4 if finer else 2
+    du = np.repeat(np.diff(u[::parts])/parts, parts)[:, None]
+    dv = np.repeat(np.diff(v[::parts])/parts, parts)[None, :]
+
+    def extent(t, sites):
+        # Up to two halvings can each round a break by half an ulp
+        # on [0, 1]. Include both neighbors within that uncertainty.
+        pad = np.finfo(float).eps
+        lo = (t[1:-1] + pad).searchsorted(sites)[vertices].min(axis=0)
+        hi = (t[1:-1] - pad).searchsorted(sites)[vertices].max(axis=0)
+        return lo, hi-lo
+
+    vertices = np.ascontiguousarray(triangles.T)
+    x, nx = extent(u, uv[:, 0])
+    y, ny = extent(v, uv[:, 1])
+    boxes = x, y, nx, ny
     # The fine pass visits only flagged triangles. When sparse, take
     # differences just on their full span rectangles, including interiors.
     indices = _box_indices(dv.size, *boxes, dense_size=du.size*dv.size) if finer else None
@@ -672,8 +691,7 @@ def _normal_second_bounds(ev, uv, triangles, *, finer=False):
     if not config.DISABLE_JIT and cells.dtype == np.float64 and np.geterr()["under"] == "ignore":
         # Keep a singleton V axis for the sparse list of span pairs.
         grid = cells if indices is None else cells[:, :, None]
-        # Only the area pass follows an entire contour. Pay for the
-        # extra component bounds there, keeping the peak screen cheap.
+        # Only pay for component bounds during refinement.
         peaks = np.zeros((4 if finer else 1, 4, 4, *grid.shape[1:3]))
         _normal_differences(grid, peaks[0], peaks[1:] if finer else None)
         peaks = peaks.reshape(*peaks.shape[:3], *cells.shape[1:-2])
@@ -1448,7 +1466,7 @@ def triangle_normal_peak(face, points, triangles, uv, precision_deg, *, limit_de
     samples = len(uv)
     best, retired = -1., 0.
     precision = np.radians(precision_deg)
-    for _ in range(np.finfo(float).nmant):
+    for depth in range(np.finfo(float).nmant):
         angles, upper, edge = _normal_enclosure(cells, source[ids], curvature[ids], best, limit)
         i, j = np.unravel_index(angles.argmax(), angles.shape)
         if angles[i, j] > best:
@@ -1482,6 +1500,16 @@ def triangle_normal_peak(face, points, triangles, uv, precision_deg, *, limit_de
         count = len(rows)
         if count > max(len(faces), _BASIS_CACHE_MAX_ENTRY // cells[0].nbytes):
             raise ValueError("normal peak refinement exceeded the working set")
+        if depth == 0:
+            # Localize curvature before descendants inherit it. Only build
+            # the finer net if there are at least as many pending probes
+            # as quarter-span rectangles. Rows still index source facets.
+            # Each interval must also fit four distinct steps.
+            u, v = np.unique(ev.tu), np.unique(ev.tv)
+            if (count >= 16*(len(u)-1)*(len(v)-1)
+                    and all(np.all(np.diff(t) >= 4*np.spacing(t[1:])) for t in (u, v))):
+                local = _normal_second_bounds(ev, uv, faces[rows], finer=True)
+                curvature[rows] = np.minimum(local, curvature[rows])
         cells = _bisect_cells(cells, rows, edge[rows], 2)
         _midpoint_normals(cells, normals)
         samples += count
