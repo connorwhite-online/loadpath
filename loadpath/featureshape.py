@@ -224,11 +224,14 @@ def read(parts: dict, hole, solid, inward, accuracy: float | None, seen=True, dr
             judged = 1
         count += judged
         for kind, v, p in (("into", d, at), ("beyond", out, where)):
-            if v > best[kind][0] + 1e-3:
-                over = 0.0
-                if v > lim:
-                    over = _off(h, meant, inside.difference(h.boundary.buffer(lim, quad_segs=4)).buffer(1.1 * lim),
-                                gone.difference(h.buffer(lim, quad_segs=4)).buffer(1.1 * lim))
+            if v <= max(best[kind][0] - 0.01, 1e-3):
+                continue
+            over = 0.0
+            if v > lim:
+                over = _off(h, meant, inside.difference(h.boundary.buffer(lim, quad_segs=4)).buffer(1.1 * lim),
+                            gone.difference(h.buffer(lim, quad_segs=4)).buffer(1.1 * lim))
+            # of sections as far out as each other, the one with the most of the outline off
+            if v > best[kind][0] + 0.01 or over > best[kind][3] + 0.01 or best[kind][1] is None:
                 best[kind] = (v, p, float(z), over)
     if not count:
         return {"ok": None, "why": "no wall stands round the feature"}
@@ -402,5 +405,5 @@ def said(r: dict) -> str:
     n = f"{len(r['lost'])} of {r['bodies']}: " if r.get("bodies", 1) > 1 else ""
     least = "at least " if r["kind"] == "beyond" and r["worst"] >= r["reach"] - 0.01 else ""
     what = "material stands in the hole" if r["kind"] == "into" else "wall is missing beside the hole"
-    return (f"{n}{what}, {least}{r['worst']:.2f} mm from the outline drawn, over {100 * r['share']:.0f}% of it; "
+    return (f"{n}{what}, {least}{r['worst']:.2f} mm from the outline drawn, over {100 * r['share']:.0f}% of it there; "
             f"{r['depth']:.1f} mm into the wall")
