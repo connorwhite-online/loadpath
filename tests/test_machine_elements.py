@@ -107,6 +107,23 @@ def test_shoulder_kt_reads_the_first_guesses_of_shigley_table_7_1():
     assert 1 < me.notch_kf(1.7, 1.0, 700) < 1.7
 
 
+def test_shaft_reports_radius_for_the_requested_static_factor():
+    # Simply supported, midspan point force. Shoulder at x=50 sees F*50/2.
+    force = 100 * (math.pi * 12**3 / 32) / 25
+    shaft = {"id": "stepped", "type": "shaft", "axis": [1, 0, 0], "yield": 380,
+             "segments": [{"length": 50, "diameter": 12}, {"length": 150, "diameter": 16}],
+             "bearings": [{"at": 0}, {"at": 200}],
+             "loads": [{"at": 100, "force": [0, 0, -force]}]}
+    (row,), _ = rows(shaft, goal=2)
+    result, = row["shoulderRadii"]
+    assert result["at"] == 50
+    assert result["radius"] == pytest.approx(.80765, abs=1e-4)
+    assert result["margin"] >= 2
+    shaft["loads"][0]["force"][0] = 100
+    (axial,), _ = rows(shaft, goal=2)
+    assert "shoulderRadii" not in axial
+
+
 def test_shaft_row_names_what_fails():
     shaft = {"id": "s", "type": "shaft", "axis": [1, 0, 0], "rpm": 3000, "yield": 390, "ultimate": 470,
              "segments": [{"length": 50, "diameter": 12}, {"length": 150, "diameter": 16}],

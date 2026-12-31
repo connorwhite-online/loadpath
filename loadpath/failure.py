@@ -55,7 +55,7 @@ from __future__ import annotations
 import numpy as np
 
 __all__ = ["RASTER_ACROSS", "COMPRESSION", "compression_ratio", "equivalent_stress", "bond_stress", "bond_shear_ratio",
-           "criterion", "MATERIAL_LENGTH", "material_length", "FRACTURE_LENGTH", "fracture_length"]
+           "criterion", "shoulder_radius", "MATERIAL_LENGTH", "material_length", "FRACTURE_LENGTH", "fracture_length"]
 
 _RAGHAVA = "Raghava, Caddell & Yeh, J. Mater. Sci. 8 (1973): compressive / tensile yield 1.2-1.35 for glassy polymers"
 
@@ -269,3 +269,47 @@ def criterion(material, process=None) -> dict:
                        "the bond taken as much weaker in shear as in tension: interlayer / sqrt(3) of the "
                        "in-plane tensile strength"}
     return out
+
+
+def shoulder_radius(D, d, bending, shear, strength, safety_factor, available):
+    """Size a solid round shaft's isolated shoulder for elastic peak stress.
+
+    D, d and available axial room in mm, nominal bending and torsion stresses
+    and yield strength in MPa. Checked against Peterson charts 3.10 / 3.12
+    via machine_elements.shoulder_kt and the Shigley table 7-1 estimates.
+    Stay inside the charts. A passing lower endpoint bounds the required
+    radius from above, it does not establish failure at smaller radii.
+    """
+    from math import hypot, isfinite, sqrt
+    from .machine_elements import shoulder_kt
+
+    if not (all(map(isfinite, (D, d, bending, shear, strength, safety_factor, available)))
+            and D > d > 0 and min(strength, safety_factor, available) > 0):
+        raise ValueError("need finite stresses, D > d > 0 and positive strength, safety factor and room")
+    h = (D - d) / 2
+    lo, hi = h / (4 if shear else 20), min(h, available)
+    result = {"radius": None, "minChartRadius": lo, "maxRadius": hi, "required": safety_factor}
+    if not bending and not shear:
+        return dict(result, status="unloaded")
+    if hi < lo:
+        return dict(result, status="insufficient room within chart")
+
+    def margin(r):
+        kt, kts = shoulder_kt(D, d, r)
+        return strength / hypot(kt * bending, sqrt(3) * kts * shear)
+
+    # The bending chart changes polynomial at h/r = 2. Keep a passing
+    # upper endpoint throughout, without interpolating across that join.
+    if margin(hi) < safety_factor:
+        return dict(result, status="increase section or strength", marginAtMax=margin(hi))
+    if margin(lo) >= safety_factor:
+        return dict(result, status="chart floor", radius=lo, margin=margin(lo))
+    while True:
+        mid = lo + (hi - lo) / 2
+        if mid == lo or mid == hi:
+            break
+        if margin(mid) >= safety_factor:
+            hi = mid
+        else:
+            lo = mid
+    return dict(result, status="sized", radius=hi, margin=margin(hi))

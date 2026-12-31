@@ -585,6 +585,14 @@ def _shaft(h, study, reactions, goal):
                 g = segs[step]
                 D1, D2 = float(segs[step - 1]["diameter"]), float(g["diameter"])
                 if d <= min(D1, D2) + 1e-9 and abs(D1 - D2) > 1e-9:
+                    # Size from nominal stress, never from an already concentrated peak.
+                    if Sy and not N and (M or T) and not any(q.get("bore") for q in segs[step-1:step+1]):
+                        from .failure import shoulder_radius
+
+                        room = float(segs[j]["length"])
+                        sizing = shoulder_radius(max(D1, D2), d, M / W, T / (2 * W), Sy, row.sf, room)
+                        detail.setdefault("shoulderRadii", []).append(
+                            {"at": xe, "criterion": "static yield, Peterson 3.10/3.12", **sizing})
                     r = g.get("fillet")
                     if r:
                         kt, kts = shoulder_kt(max(D1, D2), d, float(r))

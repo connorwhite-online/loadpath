@@ -27,6 +27,28 @@ def _box(lo, hi):
 # ------------------------------------------------------------- failure.py
 
 
+def test_shoulder_radius_inverts_peterson_with_room_and_chart_limits():
+    from loadpath.failure import shoulder_radius
+    from loadpath.machine_elements import shoulder_kt
+
+    # Chart 3.10 at D/d = 1.2 and r/d = .1 gives Kt = 1.66575
+    # (Shigley table 7-1's approximate 1.7 for a well-rounded shoulder).
+    full = shoulder_radius(24, 20, 100, 0, 333.151, 2, 10)
+    assert 1.999 < full["radius"] <= 2
+    assert shoulder_radius(24, 20, 100, 0, 330, 2, 10)["radius"] is None
+    assert shoulder_radius(24, 20, 100, 0, 350, 2, 1)["radius"] is None
+    assert shoulder_radius(24, 20, 0, 1, 350, 2, 10)["radius"] == .5
+    assert shoulder_radius(24, 20, 0, 1, 350, 2, .4)["radius"] is None
+
+    for bending, shear in [(100, 0), (85, 30), (0, 65)]:
+        answer = shoulder_radius(16, 12, bending, shear, 380, 2, 50)
+        assert answer["status"] == "sized"
+        for scale in (1, .999):
+            kt, kts = shoulder_kt(16, 12, answer["radius"] * scale)
+            stress = np.hypot(kt*bending, np.sqrt(3)*kts*shear)
+            assert (stress <= 190 + 1e-10) == (scale == 1)
+
+
 def test_equivalent_stress_is_tension_compression_aware():
     from loadpath.failure import equivalent_stress
     from loadpath.fem import von_mises

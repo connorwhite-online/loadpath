@@ -109,7 +109,7 @@ Open, in order of weight:
 4. **Enclosure from a sentence.** Placement fails with an error naming the wrong component, and is slow. (gap 11)
 5. **Function parts with no route:** a prescribed deflection as a load (the snap itself), a duct designed from its
    ports and flow. (gap 12)
-6. **Strength set by something the study drew:** how much radius a notch needs; a bore held rigidly all round
+6. **Strength set by something the study drew:** how much radius a keep-out notch needs beyond round shaft shoulders; a bore held rigidly all round
    ([PHYSICS.md](PHYSICS.md) open item 1); the PETG/PLA reading length is assumed. (gap 7)
 7. **Joint capacity:** wood's own rating; clamp force on a tube. (gap 9)
 8. **Governing limit named in `check`** before a run, not after two failed tries. (gap 10)

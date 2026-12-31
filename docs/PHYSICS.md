@@ -453,7 +453,24 @@ of a stress-bound part sits in exactly those crotches: on the robot-arm
 wrist link the payload case's peak was in a Y between two struts whose
 corner had closed to a slit.
 
-Peterson's shoulder-fillet curves say what radius the corner wants: the
+For an isolated solid round shaft shoulder, a study's `machineElements`
+shaft row gives `shoulderRadii` at loaded steps without thrust. At the
+smaller diameter, `failure.shoulder_radius` finds a radius in mm for which
+the yield strength divided by `hypot(Kt M/W, sqrt(3) Kts T/(2W))` meets the
+requested static factor. It uses `machine_elements.shoulder_kt` (Peterson
+charts 3.10 and 3.12). With step height h the range starts at h/20 in
+bending or h/4 with torque and stops at the smaller of h and the adjacent
+small segment length. A chart-floor result may be larger than necessary.
+A null radius with a status explains when the chart or the available
+room cannot give a solution. Check bearing clearance and neighbouring
+fillets separately. The result neither edits the study nor rates fatigue.
+
+For 16 and 12 mm diameters, 100 MPa nominal bending and a 380 MPa yield
+strength, a factor of 2 needs 0.80765 mm (Kt 1.90, round the radius up).
+The shaft charts do not size the throat of a C-clamp or an arbitrary
+keep-out. Those need their own section and loading.
+
+For a general mesh, Peterson's shoulder-fillet curves suggest a scale: the
 stress concentration falls steeply with r/d and is near 1 once the round
 is about as large as the thinner member is thick. So where the stress
 safety factor binds, each outcome the search verifies is meshed again with
