@@ -46,7 +46,7 @@ generated exteriors. Surfaces of imported designs (crisp
 rounded corners, creased shells, Class-A cars) are kept as reserve pieces R1 to R5 and the Toward-a-general-kernel list below.
 
 **F6. Function parts with no route today.** [#143](https://github.com/connorwhite-online/loadpath/issues/143) snap fits and living hinges by strain; [#144](https://github.com/connorwhite-online/loadpath/issues/144) ducts from
-their ports; [#145](https://github.com/connorwhite-online/loadpath/issues/145) shafts, springs, gears and welds. Reserve: R9 material choice, R10 linkages, R11 beams on several supports.
+their ports; [#145](https://github.com/connorwhite-online/loadpath/issues/145) shafts, springs, gears and welds. Reserve: R9 material choice, R11 beams on several supports.
 
 Leave out for now: more optimizer iteration speed (measured 1.4x at most, below), editor and viewer polish (the suite is
 a library for agents), further parity rows against other tools (all rows covered; depth is the gap), and any new
