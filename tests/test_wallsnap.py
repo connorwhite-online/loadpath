@@ -2,6 +2,7 @@
 import tempfile
 
 import numpy as np
+import pytest
 
 from loadpath import wallsnap
 
@@ -63,3 +64,13 @@ def test_the_lip_stays_stiff_and_the_teeth_catch_it():
         strap, tooth = (shape_from_spec(half[q][f"snap-{i}-{k}"], out).to_manifold() for q, k in ((sn["hookOn"], "hook"), (other, "ledge")))
         assert (strap ^ tooth).volume() < 1e-3
         assert (strap ^ tooth.translate((0, 0, up * 0.6))).volume() > 0.05, "the tooth lifts out past the strap"
+
+
+def test_a_load_between_the_vertices_of_a_long_triangle_is_still_carried():
+    """A strap's 1.6 mm under the tooth held no vertex of the mesh, and a board box's half was not designed for it at all."""
+    from loadpath.crosscheck import _face_shares
+    from loadpath.shapes import Box
+    pts = np.array([[0, 0, 0], [30, 0, 0], [30, 2, 0], [0, 2, 0]], float)
+    nodes, share = _face_shares(pts, np.array([[0, 1, 2], [0, 2, 3]]), Box([11, 0, -1], [13, 2, 1]), 0.1)
+    assert share.sum() == pytest.approx(1.0) and share @ pts[nodes] == pytest.approx([12.0, 1.0, 0.0], abs=0.1)
+    assert not len(_face_shares(pts, np.array([[0, 1, 2]]), Box([11, 5, -1], [13, 6, 1]), 0.1)[0])

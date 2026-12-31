@@ -589,6 +589,27 @@ def _area_shares(pts, faces, nodes):
     return w / w.sum()
 
 
+def _face_shares(pts, faces, shape, tol, most=60):
+    """(vertices, shares) of a force spread evenly over the part of the
+    surface within `tol` of `shape`, where no vertex is: every triangle is
+    sampled and each sample's share goes to its corners by where it lies, so
+    force and moment are the traction's own. (The strap of a snap, 1.6 mm of
+    it loaded, lay between the vertices of a long flat triangle.)"""
+    tri = pts[faces]
+    mid, far = tri.mean(axis=1), np.linalg.norm(tri - tri.mean(axis=1)[:, None], axis=2).max(axis=1)
+    w = np.zeros(len(pts))
+    for k in np.flatnonzero(shape.sdf(mid) <= far + tol):
+        n = int(np.clip(np.ceil(2.0 * far[k] / max(tol, 1e-6)), 3, most))
+        i, j = (g.ravel() for g in np.meshgrid(np.arange(n), np.arange(n), indexing="ij"))
+        i, j = i[i + j < n], j[i + j < n]
+        b = np.column_stack([i, j, n - 1 - i - j]) / n + 1.0 / (3 * n)
+        on = shape.sdf(b @ tri[k]) <= tol
+        area = 0.5 * np.linalg.norm(np.cross(tri[k][1] - tri[k][0], tri[k][2] - tri[k][0]))
+        np.add.at(w, faces[k], area / len(b) * b[on].sum(axis=0))
+    nodes = np.flatnonzero(w)
+    return nodes, w[nodes] / max(w.sum(), 1e-300)
+
+
 def _region_nodes(study, shape, pts, tol, among=None, drawn_bears=True):
     """The points within `tol` of `shape` (indices). With `among` (the
     surface's nodes), the ones of those; and when a region drawn a little
@@ -697,11 +718,13 @@ def _load_vectors(study, pts, surf, tol, faces=None, spreads=None, inserts=None,
                 raise ValueError("the tetrahedral cross-check does not apply pressure loads yet")
             shape = ld.shape if ld.shape is not None else study.region_shape(ld.region)[0]
             nodes = _region_nodes(study, shape, pts, tol, surf)
+            share = _area_shares(pts, faces, nodes) if len(nodes) else None
+            if share is None and faces is not None:
+                nodes, share = _face_shares(pts, faces, shape, tol)
             if len(nodes) == 0:
                 raise ValueError(f"load in case {case.name!r} touches no surface node of the part"
                                  + (f" (on {ld.region!r})" if ld.region else ""))
             nodes_all.append(nodes)
-            share = _area_shares(pts, faces, nodes)
             force = np.asarray(ld.force, float)
             if getattr(ld, "direction", None) is not None and np.any(force):
                 # as domain.py: the uncertain force spread evenly, one array per axis
