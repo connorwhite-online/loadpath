@@ -47,7 +47,7 @@ What to distrust:
 | load-x2 | fails, 1.60 | no part | no part |
 
 - Passed: 4 of 5 for every arm. The fifth, load-x2, is too much for the envelope filled solid. A pass needs 0.9 of the target
-  (1.8 here), so three of the loadpath passes sit just under 2.
+  (1.8 here), so four of the eight loadpath passes sit just under 2.
 - Peak memory: rebuild 4.8 GB, cold 7.9 GB.
 - Before 307a6563 rebuild passed 1 of 5: it kept a part whose hole was in the old place, and crashed on a study that
   names its process as a string.
