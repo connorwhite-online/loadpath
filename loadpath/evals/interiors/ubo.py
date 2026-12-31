@@ -17,6 +17,8 @@ maker's frame is aluminium; the brief asks for the same outside in two nylon hal
 
 The brief's wall is 1.6 mm and its room 0.1: the maker's boards touch the inside of a 2.0 mm wall at the ports, and one of the side
 board's sockets stands 1.77 mm inside the outside. With 2.0 and 0.3, as the brief first said, no place existed (2026-12-31).
+The port holes are as deep as the maker's wall. Drawn 1 mm deeper they were passages, which loadpath lines, and the lining took the
+room the boards stand in.
 """
 from __future__ import annotations
 
@@ -63,7 +65,7 @@ def build():
         part[k] = board_body(ms, [0, 0, 1], 0.5, 0.1) if k in big else union(ms)
         if k in big:                                                    # crumbs the collapsing cut loose
             part[k] = max(part[k].split(only_watertight=False), key=lambda m: abs(m.volume))
-    holes = {k: box([45.6, a, c], [50.0, b, d]) for k, (a, b, c, d) in PORTS.items()}
+    holes = {k: box([46.6, a, c], [50.0, b, d]) for k, (a, b, c, d) in PORTS.items()}
     front = box([-43.0, -33.0, -29.0], [41.0, 83.0, -25.2])
     body = union([part["case"], part["cover"], part["ring"]]).convex_hull
     face = _manifold(part["top-pcb"]).trim_by_plane([0, 0, 1.0], -26.8).to_mesh()         # its display and keys end flush in the window
