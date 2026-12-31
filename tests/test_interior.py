@@ -126,7 +126,7 @@ def test_a_pouch_cell_is_never_a_stop():
     d = row(grade(p), "holding", "board")["directions"]["+z"]
     assert d["state"] == "on-cell"
     q = copy.copy(p)
-    for by, state in ((None, "on-loose"), ("screw", "held")):               # a stop is worth what holds it
+    for by, state in ((None, "on-loose"), ("clamp", "held")):               # a stop is worth what holds it
         q["components"] = p["components"][:-1] + [dict(cell, kind="speaker", held=by)]
         assert row(grade(q), "holding", "board")["directions"]["+z"]["state"] == state
 

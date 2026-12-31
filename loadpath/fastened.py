@@ -1,0 +1,802 @@
+"""
+Is the fastening a product says it has really there?
+
+`held: "screw"` in a product file (docs/INTERIOR.md) is a claim. This reads the
+meshes for the screw it speaks of and answers from them:
+
+    from loadpath.fastened import fastenings
+    fastenings(reading)          # {id: {"by", "verdict", "why", ...}}, one per part or component with `held`
+
+**Screws.** A screw is a line along which something can be driven home: a hole
+it passes in the first part, room for it in any part between, a hole its thread
+bites in the last, a face under its head, thread enough, and room past its tip.
+Where the product file gives `screws` the line is taken from there; where it
+does not, every round hole of the held part is tried with the holes of every
+other body that meet it, for each metric size from M1 to M10, driven either
+way. A part whose holes make no such line is not screwed, whatever it says.
+Holes are read by boardscrews.round_holes along x, y, z and the directions the
+part's own faces curve about; depths and faces from columns 0.05 mm apart
+(interior.Columns) round the screw's own line.
+
+What is asked, and where each limit comes from (SOURCES):
+
+- *It passes.* Each hole before the thread takes the screw as drawn, as far out
+  of line as drawn, or it fails. If it does, but not at the size its process
+  leaves it (fits.HOLES) with the scatter in size and place on top (root sum
+  square), it warns with the share that binds: such a hole can be drilled out.
+- *It bites.* The hole is under the thread's outside: 0.9 of it or less, as
+  made; up to 1.0 warns; over that nothing holds. In a bought part a hole of
+  about the nominal size, closed at one end or deeper than a bare board, is a
+  soldered nut, which component models draw so (boardscrews.py); a bare
+  board's own hole of that size could be either, and is not decided.
+- *Enough thread.* 2 d in plastic, 0.8 d in metal; less warns; under 1 d and
+  0.5 d it fails (the lower pair a choice: half of what is advised, and a thin
+  nut).
+- *It ends.* The tip stops short of the hole's end by more than the length
+  tolerance of the screw and of the two parts, root sum square; less warns,
+  none fails. Where no length is given, the longest stock length that does so
+  is named and read.
+- *The head lands.* At least half of the ring under the head is there.
+- *It can be driven* (`driver_room`): the head's own circle, from its seat
+  straight out of the product, touches nothing that is there when it is
+  driven. A bit is no wider than the head of its screw, so this is its room too.
+
+**Glue and tape** need a face to stick to: the area of the part that lies
+within a layer's thickness of another body. **A press fit** needs
+interference across it at the sizes the process leaves. Anything else that can be
+declared (a magnet, a clamp, a weld) is not something geometry can show, and
+is `unmeasured`; a snap's hook is read by its own check.
+
+Assumed: the parts stand where they are drawn, and the place of a hole is out by
+the same band as its size (a lid's free play lets it settle on a larger error
+that all its holes share). Not read: whether so many screws are enough for the
+load (jointcap.py), whether screws along one edge leave the other to lift, a
+slot or any hole under 200 degrees round, countersunk heads as such (the face is taken
+where half of the cone is left), a loose nut. Checked in tests/test_fastened.py on posts and
+holes of known sizes, and on five makers' screwed products
+(docs/FIT.md).
+"""
+from __future__ import annotations
+
+import math
+
+import numpy as np
+
+__all__ = ["SOURCES", "fastenings", "driver_room", "refuted", "rows"]
+
+SOURCES = {
+    "thread": {"what": "a thread-forming screw in plastic: hole 0.8 of its diameter (0.70 to 0.88 by material), engaged at "
+                       "least 2 diameters",
+               "from": "https://www.trfastenings.com/Knowledge-Base/Fasteners-for-Plastic/Plas-Fix-45-installation; "
+                       "https://trfastenings.com/knowledge-base/fasteners-for-plastic/plas-tech-30-20-technical-information; "
+                       "holes by material: https://cdn.shopify.com/s/files/1/0056/7856/3437/files/MetPTholesize.pdf",
+               "read": "2026-12-31"},
+    "nut": {"what": "a full nut is about 0.8 of its screw's diameter high, a thin one about 0.5", "from": "ISO 4032, ISO 4035"},
+    "holes": {"what": "how far a hole comes out from its drawn size, by process", "from": "loadpath.fits.HOLES"},
+    "length": {"what": "a screw's length is js15 of its nominal", "from": "ISO 4759-1, ISO 286 (640 i)"},
+    "layer": {"what": "the thickest layer of tape taken: a 1.1 mm foam tape (VHB 5952)", "from": "3M VHB data sheet"},
+}
+
+PITCH = {1.0: 0.25, 1.2: 0.25, 1.4: 0.3, 1.6: 0.35, 2.0: 0.4, 2.5: 0.45, 3.0: 0.5, 4.0: 0.7, 5.0: 0.8, 6.0: 1.0, 8.0: 1.25, 10.0: 1.5}
+STOCK = (2, 2.5, 3, 4, 5, 6, 8, 10, 12, 14, 16, 20, 25, 30, 35, 40, 45, 50, 60, 70, 80)      # ISO 888 and the short ones
+BITE = (0.60, 0.90, 1.0)         # of d, as made: tighter splits the boss, looser holds little, then nothing
+ENGAGE = {"plastic": (2.0, 1.0), "metal": (0.8, 0.5)}      # of d: asked, least
+LAYER = 1.1                      # mm: SOURCES "layer"
+BARE_BOARD = 2.4                 # mm: thicker than this a component's hole is in more than a board (interiorfits)
+DRILL = 0.1                      # +- mm of a bought part's hole, in size and place (JLCPCB: +0.13, -0.08)
+DZ = 0.05                        # mm between levels along the screw
+TOUCH = 0.05                     # mm: a mesh's own error, as interior.py
+_SCREWS, _STUCK = ("screw", "screws", "bolt"), ("glue", "tape")
+_RANK = {"pass": 0, "warn": 1, "unmeasured": 2, "fail": 3}
+
+
+def _named(h):
+    return h.get("by") if isinstance(h, dict) else h
+
+
+def _by(d: dict):
+    """What a part or component is said to be held by."""
+    if d.get("held"):
+        return _named(d["held"])
+    m = d.get("mount")
+    return "screw" if m == "holes" or (isinstance(m, dict) and m.get("type") == "holes") else None
+
+
+def _js15(length: float) -> float:
+    """+- mm on a screw's length."""
+    from .fits import _it
+    i, _ = _it(7, length)
+    return 0.5 * i * 640 / 16
+
+
+# ------------------------------------------------------------------ along one line
+class _Line:
+    """The bodies round a line, as columns along it: `z` grows the way the
+    screw goes; levels are measured from the plane through the origin."""
+
+    def __init__(self, read, at, a, radius):
+        self.a, self.read, self.R = np.asarray(a, float), read, radius
+        self.T = read.turn(self.a)
+        self.c = self.T @ np.asarray(at, float)
+        self.h = max(0.05, radius / 60)
+        self.n = 2 * int(radius / self.h) + 3
+        g = -radius - 0.71 * self.h + self.h * np.arange(self.n)          # off the axis, so no column runs down a drawn edge
+        self.g0 = g[0]
+        self.grid = np.hypot(*np.meshgrid(g, g + 0.013 * self.h, indexing="ij"))
+        self._c = {}
+
+    def cols(self, b):
+        """(rho, lo, hi) of the stretches of body `b` within the radius."""
+        if b not in self._c:
+            from .interior import Columns, _Tri
+            t, least, most = self.read.turned(b, self.a)
+            near = (least <= self.c[:2] + self.R + self.h).all(axis=1) & (most >= self.c[:2] - self.R - self.h).all(axis=1)
+            q = Columns.of(_Tri(t[near] - np.array([self.c[0], self.c[1], 0.0])), 2, {2: (self.g0, self.g0 + 0.013 * self.h, self.h, self.n, self.n)})
+            rho = self.grid.ravel()[q.cell]
+            k = rho <= self.R
+            self._c[b] = rho[k], q.lo[k], q.hi[k]
+        return self._c[b]
+
+    def share(self, b, r0, r1):
+        """(levels, the share of the ring r0..r1 that `b` fills at each)."""
+        rho, lo, hi = self.cols(b)
+        k = (rho >= r0) & (rho <= r1)
+        z0, z1 = self.read.span(self.a)
+        n = int((z1 - z0) / DZ) + 4
+        z = z0 - DZ + DZ * np.arange(n)
+        d = np.zeros(n + 1)
+        np.add.at(d, np.clip(np.ceil((lo[k] - z[0]) / DZ - 1e-6).astype(int), 0, n), 1.0)
+        np.add.at(d, np.clip(np.ceil((hi[k] - z[0]) / DZ - 1e-6).astype(int), 0, n), -1.0)
+        return z, np.cumsum(d)[:-1] / max(int(((self.grid >= r0) & (self.grid <= r1)).sum()), 1)
+
+    def run(self, b, r0, r1, at, least):
+        """(from, to) of the run of levels round `at` where the ring is filled to `least`, or None."""
+        z, s = self.share(b, r0, r1)
+        ok = s >= least
+        i = int(np.clip(round((at - z[0]) / DZ), 0, len(z) - 1))
+        near = [j for j in range(max(i - 4, 0), min(i + 5, len(z))) if ok[j]]
+        if not near:
+            return None
+        i = min(near, key=lambda j: abs(j - i))
+        j = k = i
+        while j > 0 and ok[j - 1]:
+            j -= 1
+        while k < len(z) - 1 and ok[k + 1]:
+            k += 1
+        return float(z[j] - DZ / 2), float(z[k] + DZ / 2)         # a face lies within half a step of these
+
+    def first(self, b, radius, z0, z1):
+        """The first level between z0 and z1 where `b` stands within `radius` of the line, or None."""
+        rho, lo, hi = self.cols(b)
+        k = (rho < radius) & (hi > z0 + 1e-6) & (lo < z1 - 1e-6) & (hi - lo > 1e-6)
+        return float(np.maximum(lo[k], z0).min()) if k.any() else None
+
+    def last(self, b, radius, z1):
+        """The last level before z1 where `b` stands within `radius`, or None."""
+        rho, lo, hi = self.cols(b)
+        k = (rho < radius) & (lo < z1 - 1e-6) & (hi - lo > 1e-6)
+        return float(np.minimum(hi[k], z1).max()) if k.any() else None
+
+
+class _Read:
+    """The product's bodies, one by one, for reading holes."""
+
+    def __init__(self, r):
+        self.r, self._h, self._t, self._s, self._p, self._o = r, {}, {}, {}, {}, {}
+        self.body = {b.id: b for b in r.bodies()}
+
+    def turn(self, a):
+        import trimesh
+        return trimesh.geometry.align_vectors(a, [0, 0, 1])[:3, :3]
+
+    def turned(self, b, a):
+        """(triangles with `a` along z, their least and most x and y)."""
+        k = (b, tuple(np.round(a, 5)))
+        if k not in self._t:
+            t = np.asarray(self.body[b].mesh.triangles, float) @ self.turn(a).T
+            self._t[k] = t, t[:, :, :2].min(axis=1), t[:, :, :2].max(axis=1)
+        return self._t[k]
+
+    def port(self, b, a, at, reach):
+        """A round hole open along one side (an extrusion's screw port), as `holes` gives them: an arc of over 200 degrees
+        round a centre near the line through `at`, read each millimetre."""
+        s = 1.0 if a[int(np.argmax(np.abs(a)))] > 0 else -1.0
+        line = _Line(self, at, a * s, 3.0)
+        k = (b, tuple(np.round(a * s, 5)), tuple(np.round(line.c[:2], 2)))
+        if k not in self._p:
+            self._p[k] = self._port(b, line)
+        got = [h for h in self._p[k] if _off(line, h["at"]) <= reach]
+        return got if s > 0 else [{**h, "lo": -h["hi"], "hi": -h["lo"]} for h in got]
+
+    def outlines(self, b, line):
+        """[(level, points 0.1 mm apart on the outlines there)] of `b`, each millimetre."""
+        from trimesh.intersections import mesh_plane
+        k = (b, tuple(np.round(line.a, 5)))
+        if k not in self._o:
+            m = self.body[b].mesh
+            v = m.vertices @ line.a
+            self._o[k] = []
+            for z in np.arange(v.min() + 0.25, v.max(), 1.0):
+                q = np.asarray(mesh_plane(m, line.a, line.a * z)).reshape(-1, 2, 3) @ line.T.T
+                n = np.ceil(np.linalg.norm(q[:, 1] - q[:, 0], axis=1) / 0.1).astype(int) + 1
+                i = np.repeat(np.arange(len(q)), n)
+                t = ((np.arange(len(i)) - np.repeat(np.r_[0, np.cumsum(n)[:-1]], n)) / np.repeat(n, n))[:, None]
+                self._o[k].append((z, (q[i, 0] * (1 - t) + q[i, 1] * t)[:, :2]))
+        return self._o[k]
+
+    def _port(self, b, line):
+        rho, lo, hi = line.cols(b)
+        if not len(rho) or not 0.15 < rho.min() < 2.5:        # nothing here, or no hole on the line
+            return []
+        rows = []
+        for z, o in self.outlines(b, line):
+            if not lo.min() <= z <= hi.max():
+                continue
+            p = o - line.c[:2]
+            p = p[np.abs(p).max(axis=1) < 4.0]
+            if len(p) < 12:
+                continue
+            c, r = np.zeros(2), float(np.hypot(*p.T).min())
+            for _ in range(12):                              # the circle through the nearest of the outline, grown outwards
+                on = p[np.abs(np.hypot(*(p - c).T) - r) < 0.12 * r + 0.03]
+                if len(on) < 8:
+                    break
+                A = np.c_[2 * on, np.ones(len(on))]
+                q = np.linalg.lstsq(A, (on ** 2).sum(axis=1), rcond=None)[0]
+                c, r = q[:2], float(math.sqrt(max(q[2] + q[0] ** 2 + q[1] ** 2, 1e-9)))
+            on = p[np.abs(np.hypot(*(p - c).T) - r) < 0.04]
+            turn = np.unique((np.degrees(np.arctan2(*(on - c).T[::-1])) // 10).astype(int))
+            if len(turn) >= 20 and r < 3.5:
+                rows.append((z, c, r))
+        out = []
+        for z, c, r in rows:
+            if out and z - out[-1]["hi"] < 1.1 and abs(out[-1]["r"] - r) < 0.05:
+                out[-1]["hi"] = min(z + 0.5, float(hi.max()))
+            else:
+                out.append({"at": line.T.T @ np.array([*(line.c[:2] + c), 0.0]), "r": r, "lo": max(z - 0.5, float(lo.min())),
+                            "hi": min(z + 0.5, float(hi.max())), "openLow": True, "openHigh": True})
+        return out
+
+    def span(self, a):
+        """The product's extent along `a`."""
+        k = tuple(np.round(a, 6))
+        if k not in self._s:
+            v = [b.mesh.bounds for b in self.body.values()]
+            c = np.array([[x[i, 0], x[j, 1], x[m, 2]] for x in v for i in (0, 1) for j in (0, 1) for m in (0, 1)]) @ np.asarray(a, float)
+            self._s[k] = float(c.min()), float(c.max())
+        return self._s[k]
+
+    def holes(self, b, a):
+        """The steps of each round hole of `b` along `a`: {at, r, lo, hi, openLow, openHigh}, levels along `a`."""
+        from .boardscrews import round_holes
+        a = np.asarray(a, float)
+        s = 1.0 if a[int(np.argmax(np.abs(a)))] > 0 else -1.0
+        k = (b, tuple(np.round(a * s, 5)))
+        if k not in self._h:
+            self._h[k] = round_holes(self.body[b].mesh, a * s, steps=True)
+        if s > 0:
+            return self._h[k]
+        return [{**h, "lo": -h["hi"], "hi": -h["lo"], "openLow": h["openHigh"], "openHigh": h["openLow"]} for h in self._h[k]]
+
+    def axes(self, b):
+        """x, y, z and up to three more directions the part's faces curve about, inwards."""
+        m, out = self.body[b].mesh, [np.eye(3)[k] for k in range(3)]
+        try:
+            ang, cav = m.face_adjacency_angles, ~m.face_adjacency_convex
+            e = m.vertices[m.face_adjacency_edges]
+        except Exception:  # noqa: BLE001  (an open mesh has no such edges)
+            return out
+        d = e[:, 1] - e[:, 0]
+        long = np.linalg.norm(d, axis=1)
+        k = cav & (ang > 0.05) & (ang < 1.1) & (long > 0.5)
+        if not k.any():
+            return out
+        d, long = d[k] / long[k, None], long[k]
+        d *= np.sign(d[np.arange(len(d)), np.abs(d).argmax(axis=1)])[:, None]
+        q, inv = np.unique(np.round(d / 0.02).astype(int), axis=0, return_inverse=True)
+        w = np.bincount(inv.ravel(), weights=long)
+        for i in np.argsort(-w)[:12]:
+            v = d[inv.ravel() == i].mean(axis=0)
+            v /= np.linalg.norm(v)
+            if len(out) < 6 and w[i] > 5.0 and all(abs(float(v @ o)) < 0.9994 for o in out):
+                out.append(v)
+        return out
+
+    def process(self, b):
+        x = self.body[b]
+        p = x.d.get("process")                               # a component may be a printed one
+        if x.role != "part" and not p:
+            return None
+        return str((p.get("type") if isinstance(p, dict) else p) or "").lower()
+
+    def band(self, b, a):
+        """(what the process adds to a hole's diameter, +- of it, +- of a face) of `b` for a hole along `a`."""
+        from .fits import HOLES, _bias
+        kind = self.process(b)
+        if kind is None:
+            t = float(self.body[b].d.get("tolerance", 0.2))
+            return 0.0, DRILL, t
+        kind = "milled" if kind.startswith("mill") or kind == "cnc" else kind
+        d = self.body[b].d
+        face = float(d["accuracy"]) if d.get("accuracy") is not None else self.r.accuracy()[0]
+        if kind not in HOLES:
+            return 0.0, face, face
+        up = d.get("build")
+        if isinstance(up, str):
+            up = np.eye(3)["xyz".index(up[-1])]
+        bias, tol, _ = _bias(HOLES[kind], np.asarray(a, float), up, 2.0)
+        return bias, max(tol, float(d.get("accuracy") or 0.0)), face
+
+    def metal(self, b):
+        from .fits import _family
+        m = self.body[b].d.get("material")
+        m = m.get("name") if isinstance(m, dict) else m
+        kind = self.process(b) or ""
+        if m and "6061" in str(m) or kind in ("lpbf",):
+            return True
+        return bool(m) and _family({"material": m}) == "metal"
+
+
+# ------------------------------------------------------------------ one screw
+def _off(line, at):
+    q = line.T @ np.asarray(at, float) - line.c
+    return float(math.hypot(q[0], q[1]))
+
+
+def _near(read, line, b, reach):
+    """The steps of `b`'s hole nearest the line (centres within `reach`), in order along it."""
+    hs = [(_off(line, h["at"]), h) for h in read.holes(b, line.a)]
+    hs = [q for q in hs if q[0] <= reach]
+    if not hs:
+        return []
+    c = min(hs, key=lambda q: q[0])[1]["at"]
+    return sorted([{**h, "off": o} for o, h in hs if np.linalg.norm(np.cross(h["at"] - c, line.a)) < 0.2], key=lambda h: h["lo"])
+
+
+def _bad(verdict, code, why, **more):
+    return {"verdict": verdict, "code": code, "why": why, **more}
+
+
+def _drive(read, a, at, d, chain, *, head=None, length=None, insert=None, seat=None, into=None):
+    """One screw of diameter `d` driven along `a`, its line through `at` (the thread's hole): `chain` is [(body, its steps)] in
+    order along it, the last taking the thread. Returns the verdict, why, and what was measured."""
+    from .fasteners import METRIC
+    size = f"M{d:g}"
+    given_head = head is not None
+    hr = 0.5 * float(head if given_head else METRIC.get(size, (0, 1.9 * d))[1])
+    line = _Line(read, at, a, hr + 0.3)
+    last, bites = chain[-1]
+    first, passes = chain[0]
+    info = {"size": size, "from": first, "into": last, "through": [b for b, _ in chain[1:-1]], "_line": line}
+
+    def no(verdict, code, why, **k):
+        return {**info, **_bad(verdict, code, why, **k)}
+    bias, tol, face_t = read.band(last, a)
+    # the thread's hole
+    held_d = float(insert) if insert else d
+    bite = [h for h in bites if 2 * h["r"] + bias < held_d and 2 * h["r"] > 0.4 * d]
+    nut = False
+    if (read.body[last].role == "component" or into == "nut") and not insert and into != "thread":
+        close = [h for h in bites if 0.95 * d <= 2 * h["r"] < 1.08 * d]
+        if close and not [h for h in bite if 2 * h["r"] < 0.95 * d]:
+            h = close[0]
+            if into is None and h["openLow"] and h["openHigh"] and close[-1]["hi"] - h["lo"] <= BARE_BOARD:
+                return no("unmeasured", "nut?", f"the hole in {last} is {2 * h['r']:.2f} mm, the size of the screw: a nut there or a bare "
+                                                "hole; say which with `into`: \"nut\"")
+            bite, nut = close, True
+    if not bite:
+        r_ = min((h["r"] for h in bites), default=None)
+        return no("fail", "loose", f"the hole in {last} comes out {2 * r_ + bias:.2f} mm: {'its insert' if insert else 'the thread'} of "
+                                   f"{held_d:g} mm holds nothing there")
+    h = min(bite, key=lambda q: q["r"])
+    hole = 2 * h["r"] + (0.0 if nut else bias)
+    wide = max(q["r"] for q in bite)                        # over every step of the hole that the thread bites
+    got = line.run(last, wide + 0.04, wide + 0.16, 0.5 * (h["lo"] + h["hi"]), 0.5)
+    lo, hi = got if got else (h["lo"], h["hi"])
+    lo, hi = max(lo, bite[0]["lo"] - 0.3), min(hi, bite[-1]["hi"] + 0.3)
+    notes, worst = [], "pass"
+
+    def mark(v, code, say):
+        nonlocal worst
+        if _RANK[v] > _RANK[worst]:
+            worst, info["code"] = v, code
+        notes.append(say)
+    # every hole before it lets the screw by, out of line as drawn
+    for b, steps in chain[:-1]:
+        bb, tt, _ = read.band(b, a)
+        s = min(steps, key=lambda q: q["r"])
+        play = 0.5 * (2 * s["r"] + bb - d)
+        room = play - s["off"]
+        need = math.sqrt((0.5 * tt) ** 2 + tt ** 2 + tol ** 2)
+        info.setdefault("holes", {})[b] = {"diameter": round(2 * s["r"], 3), "asMade": round(2 * s["r"] + bb, 3),
+                                           "outOfLine": round(s["off"], 3), "room": round(room, 3)}
+        if s["r"] < 0.5 * d - TOUCH:
+            return no("fail", "tight", f"{size} does not pass the {2 * s['r']:.2f} mm hole in {b}", room=room)
+        if s["r"] - 0.5 * d - s["off"] < -TOUCH:
+            return no("fail", "line", f"the holes in {b} and {last} are {s['off']:.2f} mm out of line, and {size} has "
+                                      f"{s['r'] - 0.5 * d:.2f} mm to give in {b}'s", room=room)
+        if room < need:
+            mark("warn", "line", f"{max(room, 0):.2f} mm of room round it in {b} as made, against {need:.2f} of scatter: about "
+                                 f"{100 * 0.5 * math.erfc(3 * room / need / math.sqrt(2)):.0f}% bind")
+    # the face under the head
+    s = min(passes, key=lambda q: q["r"])
+    mid = 0.5 * (s["lo"] + s["hi"])
+    if hr <= s["r"] + 0.5 * bias + 0.05:
+        return no("fail", "head", f"its {2 * hr:g} mm head goes through the {2 * s['r']:.2f} mm hole in {first}")
+
+    def under(radius):
+        return line.run(first, s["r"] + s["off"] + 0.05, radius, mid, 0.5)
+    land = under(hr)
+    if not given_head and land:
+        # a pocket drawn for a smaller head: the widest it takes, down to 1.6 d
+        rho, clo, chi = line.cols(first)
+        k = (chi > land[0] - 0.6 * d) & (clo < land[0] - 0.1) & (rho > s["r"])
+        if k.any() and 0.8 * d <= rho[k].min() < hr:
+            hr = float(rho[k].min()) - 0.02
+            land = under(hr)
+            notes.append(f"a head of {2 * hr:.1f} mm at most")
+    if land is None:
+        return no("fail", "head", f"nothing under its {2 * hr:g} mm head round the hole in {first}")
+    z0 = land[0]
+    if seat is not None and abs(seat - z0) > d + 0.3:
+        return no("fail", "head", f"no face under its head where it is given: the nearest in {first} is {abs(seat - z0):.1f} mm off")
+    info.update(headRadius=round(hr, 3), _z0=z0, seat=[round(float(v), 2) for v in line.T.T @ np.array([line.c[0], line.c[1], z0])])
+    # nothing but these on its way to the thread
+    names = [b for b, _ in chain]
+    for b in read.body:
+        if b not in names and (z := line.first(b, 0.45 * d, z0, lo)) is not None:
+            return no("fail", "way", f"{b} is in its way {z - z0:.1f} mm under the head, with no hole for it")
+    # where it must stop: material on its own line past the start of the thread
+    ends = [(z, b) for b in read.body if (z := line.first(b, 0.3 * d, lo + 0.05, math.inf)) is not None]
+    end, who = min(ends) if ends else (math.inf, None)
+    _, _, face_h = read.band(first, a)
+    kind = "metal" if nut or insert or read.metal(last) else "plastic"
+    full, least = (k * d for k in ENGAGE[kind])
+
+    def slack(n):
+        return math.sqrt(_js15(n) ** 2 + face_h ** 2 + face_t ** 2)
+    if length is None:
+        fit = [n for n in STOCK if z0 + n > lo and end - (z0 + n) >= slack(n) and n <= hi - z0 + 2 * d]
+        if not fit:
+            fit = [n for n in STOCK if z0 + n > lo and z0 + n <= end][-1:]
+        # the shortest that engages in full, else the longest that fits
+        good = [n for n in fit if min(z0 + n, hi) - lo - slack(n) >= full]
+        length = float(good[0] if good else fit[-1]) if fit else None
+        info["lengthChosen"] = length
+        if length is None:
+            return no("fail", "length", f"no stock length reaches the thread in {last} and stops before its end")
+    length = float(length)
+    tip, off = z0 + length, slack(length)
+    engaged = max(min(tip, hi) - lo, 0.0)
+    info.update(length=length, engaged=round(engaged, 2), needs=round(full, 2), hole=round(hole, 2), past=None if who is None else round(end - tip, 2),
+                grip=round(lo - z0, 2))
+    if tip > end + 0.02:
+        return no("fail", "bottoms", f"its tip runs {tip - end:.2f} mm into {who}" + (" at the bottom of its hole" if who == last else ""))
+    if engaged < least - 0.03:
+        return no("fail", "short", f"{engaged:.1f} mm of thread in {last}; {least:.1f} at the least, {full:.1f} asked")
+    if end - tip < off:
+        mark("warn", "bottoms", f"{end - tip:.2f} mm past its tip, where lengths vary by {off:.2f}")
+    if engaged < full - 0.03:
+        mark("warn", "short", f"{engaged:.1f} mm of thread in {last}, {full:.1f} asked")
+    elif min(tip - off, hi) - lo < least:
+        mark("warn", "short", f"{engaged:.1f} mm of thread in {last}, and lengths vary by {off:.2f}")
+    if not nut and not insert and hole / d > BITE[1]:
+        mark("warn", "loose", f"its hole in {last} comes out {hole:.2f} mm, so the thread bites little")
+    elif not nut and not insert and hole / d < BITE[0]:
+        mark("warn", "splits", f"its hole in {last} comes out {hole:.2f} mm, small enough to split the post")
+    return {**info, "verdict": worst, "nut": nut,
+            "why": f"{size} x {length:g} from {first} into {last}" + (" (a nut there, by its size)" if nut else "")
+                   + f": {engaged:.1f} mm of thread" + (f"; {'; '.join(notes)}" if notes else "")}
+
+
+def _chains(read, a, at, r0, x, d, head):
+    """The ways bodies with a hole on this line can be screwed together with `x` among them."""
+    hr = 0.5 * float(head or 1.9 * d)
+    line, reach = _Line(read, at, a, 0.3), max(r0, 0.5 * d) + 0.5 * d
+    stack = [(b, hs) for b in read.body if (hs := _near(read, line, b, reach))]
+    if [b for b, _ in stack] == [x]:
+        stack += [(b, hs) for b in read.body if b != x and (hs := read.port(b, line.a, at, 0.5 * d))]
+    stack.sort(key=lambda q: min(q[1], key=lambda h: h["r"])["lo"])
+    names = [b for b, _ in stack]
+    if x not in names:
+        return []
+    i, out = names.index(x), []
+    for j in range(max(i, 1), len(stack)):
+        ch = [q for q in stack[:j] if min(h["r"] for h in q[1]) < hr] + [stack[j]]         # a hole the head goes through is a way in
+        if len(ch) > 1 and x in [b for b, _ in ch]:
+            out.append(ch)
+    return out
+
+
+def _aligned(chain, a):
+    """The chain with each hole's distance from the thread's own axis."""
+    c = min(chain[-1][1], key=lambda h: h["r"])["at"]
+    return c, [(b, [{**h, "off": float(np.linalg.norm(np.cross(h["at"] - c, a)))} for h in hs]) for b, hs in chain]
+
+
+def _found(read, x, said=None) -> list:
+    """Every line of holes `x` could be screwed along, with each screw tried there: of the size `said`, if it is."""
+    said = said or {}
+    sizes = [_size(said)] if _size(said) else PITCH
+    more = {"head": said.get("headDiameter"), **{k: said.get(k) for k in ("length", "insert", "into")}}
+    out = []
+    for i, a0 in enumerate(read.axes(x)):
+        if i > 2 and any(t["verdict"] in ("pass", "warn") for c in out for t in c["tries"]):
+            break                                            # aslant only where nothing square to the product holds
+        seen = []
+        for h in sorted(read.holes(x, a0), key=lambda q: q["r"]):
+            if h["r"] < 0.4 or any(np.linalg.norm(np.cross(h["at"] - s, a0)) < 0.2 for s in seen):
+                continue
+            seen.append(h["at"])
+            tries = []
+            for a in (a0, -a0):
+                for d in sizes:
+                    if not 0.8 * d <= 2 * h["r"] + 0.3 or 2 * h["r"] > 2.0 * d:
+                        continue
+                    for ch in _chains(read, a, h["at"], h["r"], x, d, None):
+                        t = min(ch[-1][1], key=lambda q: q["r"])["r"]
+                        if not 0.6 * d <= 2 * t <= 1.3 * d and not said.get("insert"):
+                            continue
+                        at, ch = _aligned(ch, a)
+                        tries.append({**_drive(read, a, at, d, ch, **more), "own": h["r"], "_at": at, "_a": a, "_d": d})
+            if tries:
+                out.append({"at": h["at"], "own": h["r"], "tries": tries, "mid": h["at"] + 0.5 * (h["lo"] + h["hi"]) * a0})
+    return out
+
+
+# how near a try came to a screw, for saying the most useful thing when none is one
+_CLOSE = ("line", "short", "bottoms", "head", "way", "length", "tight", "loose")
+
+
+def _score(t):
+    # among sound screws the one with the most room; a hole that is a nut by its size before one read as a pilot
+    room = min((h["room"] for h in (t.get("holes") or {}).values()), default=0.0)
+    return (_RANK[t["verdict"]], _CLOSE.index(t["code"]) if t.get("code") in _CLOSE else 0, -bool(t.get("nut")), -round(room, 2))
+
+
+def _pick(cands) -> list:
+    """One size for the part: the one most lines take, then the best try of each. A line none of whose tries works is
+    left out unless its hole in the part is of the size of those that do."""
+    # one hole read along two directions a few degrees apart is one hole: the reading that makes the better screw
+    kept = []
+    for c in sorted(cands, key=lambda c: min(_score(t) for t in c["tries"])):
+        if all(np.linalg.norm(c["mid"] - k["mid"]) > max(c["own"], 0.5) for k in kept):
+            kept.append(c)
+    cands, sizes = kept, {}
+    for c in cands:
+        for t in c["tries"]:
+            if t["verdict"] in ("pass", "warn"):
+                sizes.setdefault(t["_d"], {})[id(c)] = min(sizes.get(t["_d"], {}).get(id(c), 9), _RANK[t["verdict"]])
+    if not sizes:
+        und = [t for c in cands for t in c["tries"] if t["verdict"] == "unmeasured"]
+        if und:
+            return und[:1]
+        return [min((t for c in cands for t in c["tries"]), key=_score)] if cands else []
+    room = {d: max(_worst_room(t) for c in cands for t in c["tries"] if t["_d"] == d and t["verdict"] in ("pass", "warn")) for d in sizes}
+    d = min(sizes, key=lambda q: (-len(sizes[q]), sum(sizes[q].values()), -min(room[q], 0.3), -q))
+    good = [c for c in cands if id(c) in sizes[d]]
+    own = [c["own"] for c in good]
+    rows = [min((t for t in c["tries"] if t["_d"] == d), key=_score) for c in good]
+    for c in cands:
+        if id(c) not in sizes[d] and min(abs(c["own"] - o) for o in own) < 0.06:
+            t = [q for q in c["tries"] if q["_d"] == d]
+            if t:
+                rows.append(min(t, key=_score))
+    return rows
+
+
+def _worst_room(t):
+    return min((h["room"] for h in (t.get("holes") or {}).values()), default=0.0)
+
+
+def _size(s):
+    """The nominal diameter a `screws` entry gives, mm, or None."""
+    if s.get("diameter"):
+        return float(s["diameter"])
+    return float(str(s["size"]).upper().lstrip("M").split("X")[0]) if s.get("size") else None
+
+
+def _given(read, x, s) -> dict:
+    """The screw the product file describes."""
+    from .fasteners import _direction
+    d = _size(s)
+    if d is None or s.get("head") is None or s.get("toward") is None:
+        return _bad("unmeasured", "said", "a screw needs `size`, `head` (the middle of the face its head bears on) and `toward`")
+    a, p = _direction(s["toward"], f"{x}.held.screws"), np.asarray(s["head"], float)
+    head, z = s.get("headDiameter"), float(p @ a)
+    tries = []
+    for ch in _chains(read, a, p, 0.5 * d, x, d, head):
+        ch = [q for q in ch if max(h["hi"] for h in q[1]) > z - d - 0.3]
+        if len(ch) < 2 or x not in [b for b, _ in ch]:
+            continue
+        at, ch = _aligned(ch, a)
+        t = _drive(read, a, at, d, ch, head=head, length=s.get("length"), seat=z, insert=s.get("insert"), into=s.get("into"))
+        tries.append({**t, "_at": at, "_a": a, "_d": d})
+    # the last body in the line that the thread bites is the one it is for
+    if tries:
+        return min(tries, key=_score)
+    line = _Line(read, p, a, 0.3)
+    has = [b for b in read.body if _near(read, line, b, d)]
+    on = [b for b in read.body if b not in has and _Line(read, p, a, d).first(b, 0.45 * d, z - 0.1, z + float(s.get("length") or 5 * d)) is not None]
+    return _bad("fail", "none", f"no hole for an M{d:g} at {[round(float(v), 1) for v in p]} toward {s['toward']}"
+                + (f" in {', '.join(on)}" if on else "") + (f"; only {', '.join(has)} has one" if has else ""), _at=p, _a=a, _d=d)
+
+
+def _screwed(read, x, said) -> dict:
+    ss = (said.get("screws") if isinstance(said, dict) else None) or []
+    if any(s.get("head") is not None for s in ss):
+        rows = [_given(read, x, s) for s in ss]
+        how = "given"
+    else:
+        cands = _found(read, x, ss[0] if ss else None)           # with no place given, the first entry says what they are
+        rows = _pick(cands)
+        how = "found"
+        if not rows:
+            n = sum(len(read.holes(x, a)) for a in read.axes(x))
+            why = (f"none of its {n} round holes meets one in another part" if n else "it has no round hole") + ": no screw can hold it"
+            return {"verdict": "fail", "why": why, "screws": [], "how": how}
+    v = max((q["verdict"] for q in rows), key=_RANK.get)
+    ok = [q for q in rows if q["verdict"] in ("pass", "warn")]
+    say = f"{len(ok)} of {len(rows)} screws {'given' if how == 'given' else 'found by their holes'} hold"
+    same = [q for q in rows if q["verdict"] == v]
+    txt = say + ": " + same[0]["why"] + (f" (and {len(same) - 1} more like it)" if len(same) > 1 and v != "pass" else "")
+    return {"verdict": v, "why": txt, "screws": rows, "how": how}
+
+
+# ------------------------------------------------------------------ the rest
+def _stuck(r, read, x, by) -> dict:
+    """Area of `x` within a layer's thickness of what it could be stuck to."""
+    from .interior import _gaps, _overlap
+    said = read.body[x].d.get("held")
+    layer = float(said.get("layer", LAYER)) if isinstance(said, dict) else LAYER
+    acc, best = r.accuracy()[0], (0.0, 0.0, None, math.inf)
+    mine = _group(r, x)
+    for o in r.solids(but=(mine,)):
+        near = sure = 0.0
+        gap = math.inf
+        for k in range(3):
+            c, q = r.cols(mine, k).inner(), r.cols(o, k)
+            deep = _overlap(c, q)[0]
+            for side in (-1, 1):
+                g = _gaps(c, q, side)
+                if len(g):
+                    gap = min(gap, float(g.min()))
+                    near = max(near, float((g <= layer).sum()) * c.h ** 2)
+                    sure = max(sure, float((g <= layer - acc).sum()) * c.h ** 2)
+            if deep > 0:
+                gap = 0.0
+        best = max(best, (near, sure, o, gap), key=lambda q: (q[0], -q[3]))
+    near, sure, o, gap = best
+    if near <= 0:
+        return {"verdict": "fail", "why": f"no face within {layer:g} mm of it for the {by} to stick to"
+                + (f": the nearest is {gap:.1f} mm off, on {o}" if math.isfinite(gap) and o else ""), "area": 0.0}
+    v = "pass" if sure > 0 else "warn"
+    return {"verdict": v, "area": round(near, 1), "why": f"{near:.0f} mm^2 of it within {layer:g} mm of {o}, to {by} it to"
+            + ("" if sure > 0 else f"; none once the parts are {acc:g} mm out")}
+
+
+def _pressed(r, read, x) -> dict:
+    """Interference across `x`, between the two sides of its seat."""
+    from .interior import _gaps, _shared
+    mine, best = _group(r, x), None
+    tol = max(float(read.body[i].d.get("tolerance", 0.2)) for i in r.members(mine) if i in r.comps) if mine in r.groups else r.accuracy()[0]
+    for k in range(3):
+        c = r.cols(mine, k).inner()
+        if not len(c.cell):
+            continue
+        side, who = {}, {}
+        for o in r.solids(but=(mine,)):
+            q = r.cols(o, k)
+            # how far it stands into the other at each end, else the gap to it
+            deep, _ = _shared(c, q)
+            for s in (-1, 1):
+                g = _gaps(c, q, s)
+                on = np.isfinite(g)
+                if not on.any():
+                    continue
+                v = float(np.median(np.where(g[on] <= 0, -deep[on], g[on]))) if (g[on] <= TOUCH).mean() < 0.3 else \
+                    -float(np.median(deep[on & (g <= TOUCH)]))
+                if v < side.get(s, math.inf):
+                    side[s], who[s] = v, o
+        if len(side) == 2:
+            t = side[-1] + side[1]
+            if best is None or t < best[0]:
+                best = (t, "xyz"[k], sorted(set(who.values())))
+    if best is None:
+        return {"verdict": "fail", "why": "nothing on both sides of it to press on"}
+    play, k, who = best
+    shut = max((-read.band(b, np.eye(3)["xyz".index(k)])[0] for b in who if b in read.body), default=0.0)
+    made, band = play - shut, math.hypot(r.accuracy()[0], tol)
+    v = "pass" if made + band < 0 else "warn" if made < band else "fail"
+    return {"verdict": v, "play": round(play, 3), "why": f"{'interference' if made < 0 else 'play'} of {abs(made):.2f} mm across {k} against "
+            f"{', '.join(who)} as made, +-{band:.2f}" + ("" if v == "pass" else ": some pairs grip" if v == "warn" else ": nothing grips")}
+
+
+def _group(r, x):
+    return next((g for g, ids in r.groups.items() if x in ids), x)
+
+
+def fastenings(r) -> dict:
+    """{id: {"by", "verdict", "why", ...}} for every body with `held`; read once per reading. A snap is not read here."""
+    if getattr(r, "_fast", None) is None:
+        r._fast, read = {}, _Read(r)
+        for b in r.bodies():
+            by = _by(b.d)
+            if not by or by == "snap":
+                continue
+            if by in _SCREWS:
+                got = _screwed(read, b.id, b.d.get("held"))
+            elif by in _STUCK:
+                got = _stuck(r, read, b.id, by)
+            elif by == "press-fit":
+                got = _pressed(r, read, b.id)
+            else:
+                got = {"verdict": "unmeasured", "why": f"held by {by}, as declared: nothing in the geometry shows it"}
+            r._fast[b.id] = {"by": by, **got}
+        r._fast_read = read
+    return r._fast
+
+
+def refuted(r, x) -> bool:
+    """Is what `x` says holds it not there?"""
+    return (fastenings(r).get(x) or {}).get("verdict") == "fail"
+
+
+def driver_room(r, x, gone_at: dict, frees=None) -> dict | None:
+    """Can each screw of `x` be put in and turned? `gone_at`: {body: when it comes off, taking the product apart}; what
+    comes off before the first of a screw's own parts is not there when it is driven. `frees(body, there)`: could that body
+    come off first after all? None where `x` has no sound screw."""
+    f = fastenings(r).get(x) or {}
+    rows = [s for s in f.get("screws") or [] if s["verdict"] in ("pass", "warn")]
+    if not rows:
+        return None
+    out = []
+    for s in rows:
+        line, hr, z0 = s["_line"], s["headRadius"], s["_z0"]
+        own = [s["from"], *s["through"], s["into"]]
+        t = min(gone_at.get(b, math.inf) for b in own)
+        there = [b for b in r._fast_read.body if gone_at.get(b, math.inf) >= t]
+        while True:
+            hit = [(z, b) for b in there if (z := line.last(b, hr - 0.1, z0 - 0.1)) is not None]
+            if not hit:
+                out.append((True, None, 0.0))
+                break
+            z, b = max(hit)
+            if b not in own and frees is not None and frees(b, there):
+                there = [q for q in there if _group(r, q) != _group(r, b)]
+                continue
+            out.append((False, b, z0 - z))
+            break
+    bad = [q for q in out if not q[0]]
+    if bad:
+        _, b, how = bad[0]
+        return {"verdict": "fail", "blocked": len(bad), "of": len(out), "by": b,
+                "why": f"{len(bad)} of {len(out)} screws cannot be driven: {b} stands {how:.1f} mm over the head's seat, in the way of the head and driver"}
+    return {"verdict": "pass", "blocked": 0, "of": len(out), "why": f"a clear way straight in for the head and driver of each of its {len(out)} screws"}
+
+
+def rows(r, steps, keep, closed, row, way_out) -> list:
+    """The rows of `assembly` for what holds each component, and for the driver of each screw. `steps`: how the product was
+    taken apart; `closed`: what already has a row for staying shut."""
+    out, gone = [], {}
+    for i, s in enumerate(steps):
+        for b in r.members(s["take"]):
+            gone[b] = i
+    for x, q in fastenings(r).items():
+        by = q["by"]
+        if x not in closed and not (x == keep and closed):
+            out.append(row(f"{x}: held by {by}", None, q["verdict"], q["why"], fix="draw what holds it, or say what else does with `held`",
+                           fit="held", part=x, case="worst"))
+        if by not in _SCREWS:
+            continue
+
+        def frees(b, there):
+            g = _group(r, b)
+            return bool(way_out(r, g, [o for o in r.solids(but=(g,)) if any(m in there for m in r.members(o))]))
+        w = driver_room(r, x, gone, frees)
+        if w:
+            out.append(row(f"{x}: driver", w["of"] - w["blocked"], w["verdict"], w["why"], unit="screws", limit={"min": w["of"]},
+                           fix="open the way over the head, or drive it from the other side", fit="room", part=x, case="worst"))
+        elif q["verdict"] == "unmeasured":
+            out.append(row(f"{x}: driver", None, "unmeasured", "no screw found to drive", fit="room", part=x, case="worst"))
+    return out

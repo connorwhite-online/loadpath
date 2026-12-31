@@ -38,14 +38,24 @@ product cannot be read. `enclosure --run` runs it too: the result is under
 
 Everything is where it sits in the closed product, in mm. `installedOn`
 parts move as one. `external: true` marks a door or cover given as a
-component. `held` is a fastening the geometry does not show (a screw, tape);
-it is taken as said and reported as `declared`. `insertFrom` is a way in
+component. `held` says what fastens it (a screw, tape), and is a claim that is
+checked (below). `insertFrom` is a way in
 with more than one leg, as an enclosure study writes it. A taped or glued
 component comes away with the printed part it lies on; name another with
 `installedOn`. `pads` names the foam a cell rests on, by direction: `{"-z": {"on": "board", "free": 0.7, "area": 256, "kPa": 40}}`,
 mm free, mm^2 and kPa at a quarter squeeze; an enclosure's own plan is read. `connector: "usb-c"` says which plug a port takes (read from
 the id when it says USB-C). A part whose
 material and process have no published accuracy needs `accuracy` (+- mm).
+
+**`held` is looked for in the shapes** ([fastened.py](../loadpath/fastened.py)). For a `screw`, a line of holes is found that one can
+be driven along: it passes the first, its head has a face, its thread bites in the last, it is long enough and stops before the hole ends,
+and the head and driver have a clear way in. Say which screws are meant and only those are read:
+`"held": {"by": "screw", "screws": [{"size": "M2.5", "head": [4, 4, 21], "toward": "-z", "length": 8}]}`, where `head` is the middle of the
+face the head bears on and `toward` the way it is driven; without `length` the stock length that suits is named. One entry
+with a `size` and no `head` says what the screws are and leaves their places to be found. `headDiameter` (default
+ISO 4762's), `insert` (a heat-set insert's outside, mm) and `into: "nut"` are optional. `glue` and `tape` need a face within 1.1 mm (`layer`),
+a `press-fit` interference. What the shapes refute holds nothing; what they cannot show (a magnet, a clamp) is `unmeasured`. A component
+that is itself printed can give its `process` and `material`. A `snap` is still taken as said here.
 
 Three more fields sharpen the reading. `wires`, `[{"from": "cell", "to":
 "board", "diameter": 2}]`, says what has to be wired (an enclosure's own

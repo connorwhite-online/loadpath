@@ -63,14 +63,15 @@ New optional fields of the product file, so that a fit can be asked about. All a
 | check | blind to |
 |---|---|
 | `assembly` | an overlap thinner than its 0.2 mm grid (a ledge 0.15 mm over each edge of a board reads as open); tolerances (sizes are as drawn); turning while sliding; tilts past 45 degrees or about more than 25 pivots; soft parts and cables; whether hands can hold the part on that path |
-| `assembly`, stays shut | whether the snap or screw it is told of exists |
+| `assembly`, stays shut | whether the snap it is told of exists |
+| `assembly`, screws ([fastened.py](../loadpath/fastened.py)) | whether they are enough, or all along one edge; slots and holes under 200 degrees round; a countersunk head as such; a loose nut; screws other than M1 to M10 unless `diameter` says so. Where no size is given it asks whether *some* metric screw works |
 | `clearance` | one made part inside another: it reads components only |
 | `holding` | friction and glue; a hold that only exists while the cover is on is not told apart from one that is there during assembly |
 | `openings` | tolerances past a root sum square of two; an opening the brief never mentions; the board's tilt in its seat |
 | `seams` | how much a lip overlaps the wall it should enter, and whether it still enters once printed |
 | `wiring` | connectors inside the product, their plugs, the bend of a stiff lead, a cable pinched as the halves close |
 | `interiorfits` | the play of the lip between halves, a screw's clearance hole, tilt |
-| all | mechanical fits (shaft in bearing, pin in bore, bolt against its thread), parts that move, drivers and fingers, creep, warping |
+| all | mechanical fits (shaft in bearing, pin in bore, bolt against its thread), parts that move, fingers, creep, warping |
 
 ## How reliable the checks are
 
@@ -87,23 +88,28 @@ Some faults are kept back from whoever mends the checks, so that a check is not 
 
 ## What is true today
 
-`python -m loadpath.evals.fits` puts 25 faults into two good assemblies, one at a time: a board in a screwed box (PA12 by SLS) and a cell in a
-snapped one (PETG by FDM), every gap drawn. 2026-12-31, before any of the pieces of [#239](https://github.com/connorwhite-online/loadpath/issues/239):
+`python -m loadpath.evals.fits` puts 28 faults into two good assemblies, one at a time: a board in a screwed box (PA12 by SLS) and a cell in a
+snapped one (PETG by FDM), every gap drawn. 2026-12-31, with the fastenings of [#241](https://github.com/connorwhite-online/loadpath/issues/241) in
+(before any piece of [#239](https://github.com/connorwhite-online/loadpath/issues/239): 13 of 25 caught, 12 undecided):
 
-| question | faults | caught | undecided | missed |
-|---|---|---|---|---|
-| `in` | 4 | 2 | 2 | 0 |
-| `seats` | 5 | 5 | 0 | 0 |
-| `held` | 2 | 2 | 0 | 0 |
-| `linesUp` | 4 | 4 | 0 | 0 |
-| `room` | 1 | 0 | 1 | 0 |
-| `closes` | 9 | 0 | 9 | 0 |
-| all | 25 | 13 | 12 | 0 |
+| question | faults | caught | marginal | undecided | missed |
+|---|---|---|---|---|---|
+| `in` | 4 | 2 | 0 | 2 | 0 |
+| `seats` | 5 | 5 | 0 | 0 | 0 |
+| `held` | 2 | 2 | 0 | 0 | 0 |
+| `linesUp` | 4 | 4 | 0 | 0 | 0 |
+| `room` | 2 | 1 | 0 | 1 | 0 |
+| `closes` | 11 | 5 | 3 | 3 | 0 |
+| all | 28 | 19 | 3 | 6 | 0 |
 
 None is missed only because the `fit` block now says `undecided` where a question was read as drawn or as declared. The score itself (`ok`) does
-not use the block yet and passes a lid whose lip stands 0.3 mm in the wall, a snap with no bead and screws with no holes: its first count was 11 of 17 caught, 6 passed.
+not use the block yet and passes a lid whose lip stands 0.3 mm in the wall, and a snap with no bead; screws with no holes now fail it. Its first count was 11 of 17 caught, 6 passed.
 A ledge all round has to be about 0.5 mm smaller than the board to be seen; one 0.3 mm smaller is not. Mechanical fits and moving parts cannot be asked about yet.
 
-False alarms: none on the two good assemblies. On makers' products one answer each fails on the multisensor (of 11) and TinyWATCH (of 24) and none on
-Omi (of 32): a USB-C socket set 1.3 and 1.9 mm behind its wall in an opening smaller than the largest plug USB-IF allows. Both stand: a thin plug works, the
-largest does not. Undecided there: 5, 10 and 14 answers.
+False alarms: none on the two good assemblies. On makers' products one answer each fails on the multisensor (of 13) and TinyWATCH (of 25) and none on
+Omi (of 33): a USB-C socket set 1.3 and 1.9 mm behind its wall in an opening smaller than the largest plug USB-IF allows. Both stand: a thin plug works, the
+largest does not. Undecided there: 6, 8 and 14 answers.
+
+Screws on makers' products, found from the holes alone: TinyWATCH's 2, Omi's 3, the multisensor speaker's 4 and Ubo's cover's 4. All are marginal,
+none fails: their holes are drawn close to the screw, and printing closes them. One screw answer fails and stands: the Pi 3 case's file puts the Pi 0.45 mm to
+the side of its four posts, to centre it in the socket holes, and an M2.5 has 0.13 mm to give in the Pi's holes. Both cannot be true of one built case.

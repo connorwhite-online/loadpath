@@ -153,6 +153,10 @@ FAULTS = {
     "a snap's bead 1.2 above its groove": Fault("closes", "cap", 1.2, lambda: cap(up=1.2), clash=True, issue=242),
     "screws with no hole in the lid": Fault("closes", "lid", None, lambda: tray(hole=0), issue=241),
     "screw holes 1 mm off their bosses": Fault("closes", "lid", 1.0, lambda: tray(holes=(1.0, 0)), issue=241),
+    "screw holes 0.3 off their bosses": Fault("closes", "lid", 0.1, lambda: tray(holes=(0.3, 0)), issue=241),
+    "screws 0.5 past the bottom of their holes": Fault("closes", "lid", 0.5, lambda: tray(length=11.0), issue=241),
+    "a bridge over a screw's head": Fault("room", "lid", None, lambda: tray(lid=[
+        (1, box((10, 8, 2), (1, 1, 26)) + box((2, 8, 6), (9.5, 1, 21)))]), issue=241),
     "screws 2 mm long": Fault("closes", "lid", 2.0, lambda: tray(length=2.0), issue=241),
 }
 for _m in MORE:

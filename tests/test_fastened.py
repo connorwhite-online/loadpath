@@ -1,0 +1,158 @@
+"""Screws, tape, glue and press fits read off solids whose holes, depths and gaps are known (loadpath/fastened.py)."""
+# ci-group: study
+import math
+
+import numpy as np
+import pytest
+
+from loadpath.evals.fits import box, mesh, rod
+from loadpath.fastened import driver_room, fastenings
+from loadpath.interior import _Reading, grade
+
+
+def lid(hole=3.05, off=0.0, pilot=2.2, deep=12.0, more=None, comps=(), screws=None, on=None, turn=None):
+    """A 40 x 30 lid 2 mm thick (z 20 to 22) on a post at (10, 15) whose `pilot` hole is `deep` mm, in a tray of PA12."""
+    base = box((40, 30, 20), (0, 0, 0)) - box((36, 26, 19), (2, 2, 2)) + rod(7, 18, (10, 15, 2))
+    base -= rod(pilot, deep, (10, 15, 20 - deep))
+    top = box((40, 30, 2), (0, 0, 20))
+    top = top - rod(hole, 4, (10 + off, 15, 19)) if hole else top
+    if more:
+        top += more
+    solids = [base, top]
+    coin = rod(5, 2, (28, 15, 2))
+    if turn:
+        base, top, coin = (q.rotate(turn) for q in (*solids, coin))
+    held = {"by": "screw", "screws": screws} if screws else "screw"
+    return {"name": "lid", "parts": [{"id": "base", "shape": mesh(base), "process": "sls", "material": "pa12"},
+                                     {"id": "lid", "shape": mesh(top), "process": "sls", "material": "pa12", "held": held}],
+            "components": [{"id": "coin", "shape": mesh(coin), **(on or {})}, *comps]}
+
+
+def read(p, x="lid"):
+    return fastenings(_Reading(p, None))[x]
+
+
+SAID = {"size": "M2.5", "head": [10, 15, 22], "toward": "-z", "length": 8}
+
+
+@pytest.mark.parametrize("said", [None, [SAID], [{"size": "M2.5"}]])
+def test_a_screw_is_found_with_its_thread_and_seat(said):
+    q = read(lid(screws=said))
+    s, = q["screws"]
+    assert q["verdict"] in ("pass", "warn") and s["size"] == "M2.5" and (s["from"], s["into"]) == ("lid", "base"), q
+    assert s["seat"] == pytest.approx([10, 15, 22], abs=0.06)
+    assert s["engaged"] == pytest.approx(s["length"] - 2, abs=0.06) and s["past"] == pytest.approx(14 - s["length"], abs=0.06)
+    assert s["holes"]["lid"]["diameter"] == pytest.approx(3.05, abs=0.02)
+
+
+def test_a_wide_enough_hole_has_room_at_its_worst_and_a_medium_one_does_not():
+    assert read(lid(hole=3.4, screws=[SAID]))["verdict"] == "pass"
+    q = read(lid(hole=2.9, screws=[SAID]))                       # ISO 273 medium, and nylon powder closes it by 0.18
+    assert q["verdict"] == "warn" and "bind" in q["why"]
+
+
+@pytest.mark.parametrize("said", [None, True])
+@pytest.mark.parametrize("fault, say", [
+    ({"hole": 0}, "hole"), ({"hole": 2.9, "off": 0.3}, "out of line"), ({"off": 1.0}, "out of line"), ({"deep": 1.5}, ""),
+    ({"pilot": 3.3}, "holds nothing"), ({"hole": 2.2}, "does not pass")])
+def test_what_is_no_screw_fails_whether_or_not_it_is_said_where(fault, say, said):
+    q = read(lid(**fault, screws=[SAID] if said else None))
+    assert q["verdict"] == "fail" and (not said or say in q["why"]), q
+
+
+@pytest.mark.parametrize("length, verdict, say", [(4, "fail", "of thread"), (5, "warn", "of thread"), (8, "pass", "x 8"),
+                                                  (13.9, "warn", "past its tip"), (14.5, "fail", "mm into base at the bottom")])
+def test_too_short_and_too_long(length, verdict, say):
+    q = read(lid(hole=3.4, screws=[{**SAID, "length": length}]))                    # the hole ends 14 mm under the head
+    assert q["verdict"] == verdict and say in q["why"], q
+
+
+def test_a_head_that_falls_through_and_one_with_no_face():
+    assert "goes through" in read(lid(hole=4.7, screws=[SAID]))["why"]
+    assert "no face under its head" in read(lid(screws=[{**SAID, "head": [10, 15, 27]}]))["why"]
+
+
+def test_a_screw_on_a_slant_is_found():
+    q = read(lid(turn=(0, 25, 0)))
+    s, = q["screws"]
+    a = math.radians(25)
+    assert s["verdict"] != "fail" and s["seat"] == pytest.approx([10 * math.cos(a) + 22 * math.sin(a), 15, 22 * math.cos(a) - 10 * math.sin(a)], abs=0.1)
+
+
+def test_a_nut_on_a_board_is_a_thread_and_a_bare_board_is_not_decided():
+    def board(nut):
+        b = box((20, 12, 1.6), (4, 9, 14)) + (rod(4.5, 3, (10, 15, 11)) if nut else rod(1, 0.1, (20, 15, 13.95)))
+        p = lid(hole=2.6, comps=[{"id": "board", "shape": mesh(b - rod(2.05, 9, (10, 15, 9)))}])
+        clear = mesh(box((40, 30, 20), (0, 0, 0)) - box((36, 26, 19), (2, 2, 2)))
+        return {**p, "parts": [{**p["parts"][0], "shape": clear}, p["parts"][1]]}
+    q = read(board(True))
+    assert q["verdict"] in ("pass", "warn") and q["screws"][0]["nut"] and q["screws"][0]["size"] == "M2", q
+    assert read(board(False))["verdict"] == "unmeasured"
+
+
+def test_something_in_the_way_of_the_shank_fails():
+    p = lid(hole=3.4, screws=[SAID])
+    p["parts"][1]["shape"] = mesh(box((40, 30, 2), (0, 0, 20)) - rod(3.4, 4, (10, 15, 19)))
+    p["parts"][0]["shape"] = mesh(box((40, 30, 20), (0, 0, 0)) - box((36, 26, 19), (2, 2, 2)) + rod(7, 15, (10, 15, 2)) - rod(2.2, 9, (10, 15, 8)))
+    p["components"].append({"id": "cell", "shape": mesh(box((14, 14, 2), (4, 8, 17.5)))})
+    q = read(p)
+    assert q["verdict"] == "fail" and "cell is in its way" in q["why"], q
+
+
+def test_the_driver_needs_a_clear_way_to_the_head():
+    bridge = box((12, 8, 2), (3, 11, 28)) + box((2, 8, 7), (13.5, 11, 21.5))
+    for more, verdict in ((None, "pass"), (bridge, "fail")):
+        rep = grade(lid(more=more), fit_only=True)
+        row = next(r for m in rep["measures"] for r in m["rows"] if r["subject"] == "lid: driver")
+        assert row["verdict"] == verdict and row["fit"] == "room", row
+
+
+def test_what_goes_in_later_is_not_in_the_drivers_way():
+    r = _Reading(lid(comps=[{"id": "knob", "shape": mesh(rod(12, 6, (10, 15, 23)))}]), None)
+    assert driver_room(r, "lid", {"knob": 0, "lid": 1})["verdict"] == "pass"
+    assert driver_room(r, "lid", {"lid": 0, "knob": 1})["by"] == "knob"
+    assert driver_room(r, "lid", {"lid": 0, "knob": 1}, lambda b, there: b == "knob")["verdict"] == "pass"
+
+
+@pytest.mark.parametrize("gap, verdict", [(0.1, "pass"), (1.0, "warn"), (1.4, "fail")])
+def test_tape_needs_a_face_to_stick_to(gap, verdict):
+    p = lid(comps=[{"id": "cell", "held": "tape", "shape": mesh(box((10, 10, 4), (22, 10, 20 - gap - 4)))}])
+    q = read(p, "cell")
+    assert q["verdict"] == verdict and (verdict == "fail" or q["area"] == pytest.approx(100, abs=12)), q
+
+
+@pytest.mark.parametrize("over, verdict", [(1.0, "pass"), (0.0, "warn"), (-0.8, "fail")])
+def test_a_press_fit_needs_interference(over, verdict):
+    """`over`: mm the block is wider than its slot, across; nylon powder closes the slot by 0.18, and +-0.36 may be off."""
+    p = lid()
+    slot = box((40, 30, 20), (0, 0, 0)) - box((10, 26, 19), (20, 2, 2))
+    p["parts"][0]["shape"] = mesh(slot)
+    p["components"] = [{"id": "block", "held": "press-fit", "shape": mesh(box((10 + over, 10, 8), (20 - over / 2, 10, 2.1)))}]
+    assert read(p, "block")["verdict"] == verdict, read(p, "block")
+
+
+def test_a_fastening_geometry_cannot_show_is_not_a_pass_and_a_refuted_one_holds_nothing():
+    p = lid(on={"held": "magnet"})
+    assert read(p, "coin")["verdict"] == "unmeasured"
+    rep = grade(lid(on={"held": "screw"}), fit_only=True)
+    assert rep["fit"]["parts"]["coin"]["held"] == "fail"
+    hold = next(m for m in rep["measures"] if m["id"] == "holding")["rows"][0]
+    assert hold["verdict"] == "fail" and "declared" not in hold
+
+
+def test_holes_read_the_same_either_way():
+    from loadpath.fastened import _Read
+    read_ = _Read(_Reading(lid(), None))
+    up, down = (read_.holes("base", a) for a in (np.array([0, 0, 1.0]), np.array([0, 0, -1.0])))
+    assert [h["lo"] for h in up] == [-h["hi"] for h in down] and up[0]["openHigh"] and down[0]["openLow"]
+
+
+def test_the_screws_a_split_drew_are_the_ones_looked_for(tmp_path):
+    import json
+
+    from loadpath.interior import _joint
+    one = {"id": "screw-1", "size": "M2", "base": {"seat": [1, 2, 3], "direction": "+z"}}
+    (tmp_path / "enclosure.json").write_text(json.dumps({"split": {"screws": [
+        {**one, "cover": {"insert": 3.2}}, {**one, "cover": None, "threadIn": "board"}]}}))
+    assert _joint(str(tmp_path)) == {"by": "screw", "screws": [{"size": "M2", "head": [1, 2, 3], "toward": "+z", "insert": 3.2},
+                                                              {"size": "M2", "head": [1, 2, 3], "toward": "+z", "into": "nut"}]}

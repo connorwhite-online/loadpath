@@ -9,7 +9,7 @@ import math
 
 import numpy as np
 
-from .interior import _PIVOTS, TOUCH, Columns, _declared, _gaps, _held, _measure, _overlap, _Reading, _row, _Tri, union
+from .interior import _PIVOTS, TOUCH, Columns, _gaps, _held, _measure, _overlap, _Reading, _row, _Tri, union
 
 __all__ = ["assembly"]
 
@@ -74,14 +74,19 @@ def assembly(r: _Reading, travel) -> dict:
                          "comes off: " + ", then ".join(_say_leg(w) for w in way) if way else f"shut in by {on}",
                          unit="moves", fix=f"open {on} on one side of it", rides=why))
     # what closes the product has to stay closed
-    f = max(r.fit(g)[1] for g in r.groups)
+    from . import fastened
+    f, found = max(r.fit(g)[1] for g in r.groups), fastened.fastenings(r)
     for x in closed:
         d = _say_leg(closed[x][0])
         both = {b.id: _held(b) for b in r.parts}
-        dec = _declared(r, x) if x in r.groups else both[x] or both[keep]
-        rows.append(_row(f"{x}: stays shut", None, "pass" if dec else "fail",
-                         f"closed by {dec} (as declared)" if dec else f"nothing stops it coming off toward {d}",
-                         limit={"max": round(f, 3)}, fix="a screw, a snap or a lip across that way, declared with `held`"))
+        dec = fastened._by(r.comps[x].d) if x in r.groups else both[x] or both[keep]
+        q = found.get(x) or (found.get(keep) if x not in r.groups else None)          # None: a snap, or nothing said
+        rows.append(_row(f"{x}: stays shut", None, q["verdict"] if q else "pass" if dec else "fail",
+                         f"held by {dec}: {q['why']}" if q else f"closed by {dec} (as declared)" if dec else
+                         f"nothing stops it coming off toward {d}",
+                         limit={"max": round(f, 3)}, fix="a screw, a snap or a lip across that way, declared with `held`",
+                         **({"fit": "held" if x in r.groups else "closes", "part": x, "case": "worst"} if q else {})))
+    rows += fastened.rows(r, steps, keep, closed, _row, _way_out)
     m = _measure("assembly", "It goes together, comes apart, and stays shut", rows, ("geometry", "fit"))
     m["order"] = [s["take"] for s in reversed(steps)]
     return m

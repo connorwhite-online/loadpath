@@ -471,7 +471,12 @@ def _joint(out_dir) -> dict | None:
     p = os.path.join(out_dir, "enclosure.json")
     sp = (json.load(open(p)).get("split") or {}) if os.path.exists(p) else {}
     if sp.get("screws"):
-        return {"by": "screw"}
+        # each head's seat and way in, as drawn in the base (shells.py)
+        ss = [{"size": q["size"], "head": q["base"]["seat"], "toward": q["base"]["direction"],
+               **({"insert": q["cover"]["insert"]} if (q.get("cover") or {}).get("insert") else {}),
+               **({"into": "nut"} if q.get("threadIn") not in (None, "cover") else {})}
+              for q in sp["screws"] if q.get("size") and q.get("base")]
+        return {"by": "screw", **({"screws": ss} if len(ss) == len(sp["screws"]) else {})}
     sn = sp.get("snaps") or {}
     if not sn.get("count"):
         return None
@@ -791,12 +796,10 @@ class _Reading:
 
 
 def _declared(r: _Reading, g):
-    c = r.comps[g].d
-    h = c.get("held")
-    if h:
-        return h if isinstance(h, str) else h.get("by")
-    m = c.get("mount")
-    return "screw" if m == "holes" or (isinstance(m, dict) and m.get("type") == "holes") else None
+    """What `g` is said to be held by, unless the geometry shows it is not there (fastened.py)."""
+    from .fastened import _by, refuted
+    by = _by(r.comps[g].d)
+    return None if by and refuted(r, g) else by
 
 
 def _held(b):

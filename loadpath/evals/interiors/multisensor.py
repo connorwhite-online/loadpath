@@ -89,7 +89,8 @@ def build():
         "components": [
             {"id": "board", "shape": "../board.stl", "mass": 0.038},
             {"id": "usbc", "shape": "../usbc.stl", "installedOn": "board", "alignTo": {"opening": "port"}},
-            {"id": "speaker", "shape": "../speaker.stl", "installedOn": "board", "mass": 0.009, "held": "screw"},
+            {"id": "speaker", "shape": "../speaker.stl", "installedOn": "board", "mass": 0.009, "held": "screw",
+             "process": "fdm", "material": "petg"},      # printed too
             {"id": "air-sensor", "shape": "../air-sensor.stl", "mass": 0.036, "held": "clamp"}],      # by the wall plate
         "openings": [{"id": "port", "shape": "../port.stl", "inward": "+y"}]}
     return brief, meshes, {"front": front, "back": back}, product

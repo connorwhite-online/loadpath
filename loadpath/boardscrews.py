@@ -46,9 +46,10 @@ def head_shear(head: float, grip: float, tau: float) -> float:
     return math.pi * head * grip * tau
 
 
-def round_holes(mesh, n, step: float = 0.25, r_max: float = 6.0) -> list:
+def round_holes(mesh, n, step: float = 0.25, r_max: float = 6.0, steps: bool = False) -> list:
     """[{at, r, lo, hi, openLow, openHigh}] of the round holes along unit
-    vector n: `at` a point on the axis, lo and hi its ends' levels along n."""
+    vector n: `at` a point on the axis, lo and hi its ends' levels along n.
+    `steps`: each step of a stepped bore on its own, not as one hole."""
     import trimesh
     n = np.asarray(n, float)
     T = trimesh.geometry.align_vectors(n, [0, 0, 1])
@@ -89,6 +90,8 @@ def round_holes(mesh, n, step: float = 0.25, r_max: float = 6.0) -> list:
         at = back @ np.array([f["c"][0], f["c"][1], 0.0])
         out.append({"at": at, "r": f["r"], "lo": float(lo), "hi": float(hi),
                     "openLow": not shut(lambda z: z < f["lo"]), "openHigh": not shut(lambda z: z > f["hi"])})
+    if steps:
+        return out
     # one bore drawn in steps (a countersink, a nut on a board) is one hole: its narrowest part
     out.sort(key=lambda h: h["r"])
     kept = []
