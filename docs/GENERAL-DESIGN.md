@@ -724,18 +724,32 @@ on development parts (a rod holder, a shelf bracket, a reducer duct):
    - *The field fell off a cliff at the drawn face.* The cells inside a
      drawn shape are pinned or empty, so the member's field ended at the
      face and the fillet blended a member into a wall it could not see
-     into. The field is now carried into the drawn shape from the cells
-     round it (`reconstruct._drawn_carried`), so a member continues into
-     the boss and the smooth union blends where they cross. Only a face no
-     generated material touches is cleared to come out exact: where the
-     field reaches the face (a skin wrapping a bearing ring thinner than a
-     cell, the arm link's shoulder boss) the cells keep what the analysis
-     had, or the skin breaks into patches on the exact face.
+     into. The field was first carried into the drawn shape from the cells
+     round it; that broke skins thinner than a cell into flakes round
+     bosses (18 to 64% of a rim torn on a bell crank, a hook and an arm
+     link). Since 2026-12-31 each drawn shape stands in the field at its
+     own surface (`reconstruct._drawn_level`): the boss comes out as the
+     drawn cylinder and the members blend into it. Same fields, old
+     against new: bell crank 36.0 to 34.5 g (SF 13.2 to 12.8), printed hook
+     29.4 to 28.6 g (2.00 to 1.95), arm link 54.1 to 52.1 g (18.4 to 18.0),
+     motor mount 29.8 to 29.4 g (6.2 to 6.7), a scanned handlebar mount
+     141.9 to 139.4 g (560 to 538), a coarse bell crank 25.1 to 25.4 g
+     (4.2 to 4.3).
+   - *A line where the fillet met the boss.* The body stands a fraction of a
+     field step inside the exact shape, so a fillet came through the boss's side,
+     and a member through the plane of its flat face, at a small angle: a
+     crisp, wandering line round every joint. Heights over the face are now
+     mapped so the surface leaves it with no slope and rejoins itself with no
+     change of slope or curvature (`_run_out`). On a synthetic fillet the
+     angle at the foot falls from 16 degrees to 1.3. Continuous curvature on
+     the delivered mesh itself is not measured yet.
    - *One fillet size for every member.* The blend was a fixed 3 mm
      whatever met the boss. A shoulder's stress concentration is set by
      the radius over the member's thickness (Peterson: Kt about 1.4 at
      r/d 0.25), so the fillet is now a quarter of the member's local
-     thickness, never under the old size (`_stress_sized_k`).
+     thickness, never under the old size (`_stress_sized_k`). It is the
+     member's thickness outside the drawn shape, not the boss's own, and
+     where the two run side by side there is no fillet, only a coat.
    - *Fillet tails grazing exact faces.* A fillet tangent to a drawn face
      leaves the exact boolean a seam at a grazing angle: ledges, slivers,
      torn strips along a pad's top. The fillet is drawn against the face
@@ -755,8 +769,8 @@ on development parts (a rod holder, a shelf bracket, a reducer duct):
    SF 3.75 new. Bell crank quick search: 20.4 g SF 3.60 new against
    21.9 g SF 3.58 old (and 6 minutes against 20). Fastener bracket, same
    field: the same mass and shape; its reading moves 6.25 to 5.96 from the
-   pins bearing on the bosses only, a load placement, not a geometry change. `LOADPATH_DRAWN_CARRY=0` and `LOADPATH_DRAWN_BEARS=0`
-   turn the meshing and domain halves off.
+   pins bearing on the bosses only, a load placement, not a geometry change. `LOADPATH_DRAWN_BEARS=0`
+   turns the domain half off.
 
 12. **Knife edges where a keep-out crosses the body.** (2026-11-24, after
    the bike phone mount's phone side came out with sharp, broken edges at
