@@ -207,7 +207,7 @@ def test_a_loaded_rib_tip_the_grid_lost_is_joined_back():
     assert _reach_tips([ld], {"mount-x": rib}, kept, cut, c, dims, h).sum() == kept.sum()
 
 
-def test_a_glued_part_hangs_from_its_whole_patch():
+def test_a_glued_part_hangs_from_its_whole_patch(tmp_path):
     """A light pad glued under a roof: its load goes into the wall over the patch, not as a couple on two ribs' tips."""
     from loadpath.shapes import MeshShape
     ext = MeshShape(_box([-15, -15, -8], [15, 15, 8]))
@@ -222,6 +222,12 @@ def test_a_glued_part_hangs_from_its_whole_patch():
     r = mounts.hold(ext, [pad], halves, 1.0, "pa12", "mjf", None, 0.8, 1.5, {f: 500.0 for f in ("-x", "+x", "-z", "+z")})
     pushes = mounts.reactions([c for _, c in pad.contacts], [0, 0, -1.5], pad.com)
     assert not r["parts"]["pad"]["open"] and pushes["left"] < 0.05 and max(pushes["f"]) < 1.5
+    # and a push that rounds to nothing (0.3 g, a drop's spin) is no load: a study refuses one of no force
+    for f in ([1.5, 0, 0], [0.0011, 0, 0]):
+        study = {"loadCases": [{"name": "drop", "loads": [{"region": "mount-pad", "force": f}]}]}
+        mounts.into_study(study, r, str(tmp_path), {"pad": "cover"})
+        rows = study["loadCases"][0]["loads"]
+        assert all(np.any(x["force"]) for x in rows) and (f[0] < 1 or rows), rows
 
 
 def _drilled(nut):

@@ -2058,7 +2058,8 @@ def into_study(study: dict, result: dict, out_dir: str, home: dict, trim: dict |
             todo = nxt
             if not todo:
                 break
-        lc["loads"] = rows_
+        # a 0.3 g part's push in a side drop can round to nothing, and a study refuses a load of nothing (a pendant's contact, glued all round)
+        lc["loads"] = [r for r in rows_ if "force" not in r or np.any(r["force"])]
     return half_of
 
 
