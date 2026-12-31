@@ -2007,7 +2007,9 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
             tl = float(sc.get("threadLength", 2.5 * nominal if not insert else max(4.0, 1.5 * float(insert))))
             head_h = float(sc.get("headHeight", nominal))
             inset = max(r_ring, r_sleeve) + 0.2
-            r_pocket = max(0.5 * head + 0.5, r_ring)
+            # room for the head and a print's shrinkage (4.8 mm for M2; DIN 974-1 bores about 4.4), not the seat's width:
+            # at 5.8 a watch's screw holes left 0.5 mm of wall, torn, to the groove its strap sits in
+            r_pocket = 0.5 * head + 0.5
             feas = np.zeros(len(o), bool)
             info = [None] * len(o)
             ang = np.linspace(0, 2 * np.pi, 16, endpoint=False)
@@ -2875,7 +2877,7 @@ def _board_sites(cid, found, comps, where, paths, ext, n, t, gap, margin, thread
     head_h = float(sc.get("headHeight", nominal))
     r_ring = 0.5 * head + max(1.0, 0.15 * nominal)
     r_sleeve = (0.5 * float(insert) if insert else 0.5 * nominal) + max(1.5, 0.35 * nominal)
-    r_pocket = max(0.5 * head + 0.5, r_ring)
+    r_pocket = 0.5 * head + 0.5
     mat = study.get("material", "pa12")
     st = _strengths(_material(mat[0] if isinstance(mat, list) else mat), pkind)
     tau = min(st["inPlane"], st["across"]) / math.sqrt(3.0)
