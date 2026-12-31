@@ -993,3 +993,38 @@ def test_a_changed_outside_is_read_again_in_the_same_folder(tmp_path):
         _localize(s := study(), str(out))
         assert (out / s["skin"]["exterior"]["path"]).read_text() == text
     assert len(list((out / "cad").iterdir())) == 2
+
+
+def test_what_keeps_a_balanced_case_still_does_not_bear_on_it(tmp_path):
+    """A plate bent between its ends and its middle: held on a disc in its middle it reads 1.4 of what it does, at the disc's
+    edge, and a dev board case's floor was made twice as thick for it (#234). Three points take the six motions and no more:
+    three others read the same."""
+    import numpy as np
+    import pytest
+
+    pytest.importorskip("numba")
+    import trimesh
+
+    from loadpath.crosscheck import crosscheck
+    from loadpath.enclosure import _held_by_hand
+    from loadpath.spec import study_from_dict
+    box = {"type": "box", "min": [0, 0, 0], "max": [60, 24, 2]}
+    line = lambda x: {"shape": {"type": "box", "min": [x - 1, -1, -1], "max": [x + 1, 25, 3]}}
+    study = {"name": "p", "material": "pa12", "process": "mjf", "minMember": 2.0, "designSpace": box, "skin": {"thickness": 0.8, "of": box},
+             "resolution": {"pitch": 1.0}, "goal": {"safetyFactor": 1.5}, "supports": [{"shape": {"type": "sphere", "center": [30, 12, 0], "r": 3}}],
+             "loadCases": [{"name": "bent", "loads": [{**line(1), "force": [0, 0, 10]}, {**line(16), "force": [0, 0, -10]},
+                                                      {**line(44), "force": [0, 0, -10]}, {**line(59), "force": [0, 0, 10]}]}]}
+    plate = trimesh.creation.box(bounds=[box["min"], box["max"]])
+    disc = crosscheck(study_from_dict(study), plate, size=1.5)["cases"][0]
+    _held_by_hand(study, str(tmp_path))
+    held = study["supports"]
+    rows = []
+    for q in held:
+        x = np.array(q["shape"]["center"])
+        rows += [np.concatenate([np.eye(3)[i], np.cross(x - 30.0, np.eye(3)[i]) / 30.0]) for i in range(3) if q["fix"][i]]
+    assert len(rows) == 6 and np.linalg.cond(rows) < 50
+    free = crosscheck(study_from_dict(study), plate, size=1.5)["cases"][0]
+    turn = [{**q, "shape": {**q["shape"], "center": [60 - q["shape"]["center"][0], *q["shape"]["center"][1:]]}} for q in held]
+    other = crosscheck(study_from_dict({**study, "supports": turn}), plate, size=1.5)["cases"][0]
+    assert free["peakStress"] == pytest.approx(other["peakStress"], rel=0.03)
+    assert disc["peakStress"] > 1.3 * free["peakStress"]

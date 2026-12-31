@@ -2394,7 +2394,11 @@ def _held_by_hand(study: dict, out_dir: str) -> dict:
     Nothing holds a loose product at one spot: a hand, or its own inertia, takes what a load does not balance itself,
     and takes it over the whole outside. The study's one support is there to keep the solve still; a cable pulled
     sideways twisted a watch about it (8 N at 50 mm), and its 1.2 mm back read 0.75 of 1.5 on that 6 mm spot at any
-    wall thickness. For studies whose supports are ours: what a brief says holds the product is left to hold it."""
+    wall thickness. For studies whose supports are ours: what a brief says holds the product is left to hold it.
+
+    With every case in balance the support has nothing left to carry, and a patch still clamps the wall it is on: a 6 mm
+    disc that cannot bend, in the middle of a floor that has to. A dev board case's base read 0.79 of 1.5 at the disc's
+    edge and 2.14 without it, the same 4.1 g (#234). So it is held at three points instead (`_kept_still`)."""
     from .spec import study_from_dict
     st = study_from_dict(study, base_dir=out_dir)
     lo, hi = (np.asarray(v, float) for v in st.bounds())
@@ -2405,7 +2409,7 @@ def _held_by_hand(study: dict, out_dir: str) -> dict:
     P = P[np.max([s.sdf(P) for s in st.design_space], axis=0) <= 0] if len(P) else P
     if not len(P):
         return {}
-    c, seen, out = P.mean(axis=0), {}, {}
+    c, seen, out, even = P.mean(axis=0), {}, {}, True
 
     def middle(ld):
         """Where a load acts: the middle of the material it is on."""
@@ -2428,15 +2432,39 @@ def _held_by_hand(study: dict, out_dir: str) -> dict:
         for ld in case.loads:
             at = middle(ld) if np.any(ld.force) else c
             if at is None or ld.pressure or ld.direction:
+                even = False
                 break
             m = np.cross(at - c, ld.force) + ld.moment
             F, M = F + ld.force, M + m
             size, turn = size + float(np.linalg.norm(ld.force)), turn + float(np.linalg.norm(m))
         else:
-            if np.linalg.norm(F) > 0.02 * size or np.linalg.norm(M) > 0.02 * max(turn, size * h):
+            if np.linalg.norm(F) > 1e-3 or np.linalg.norm(M) > 1e-2:
                 raw["loads"].append({"region": "skin", "force": _r(-F, 4), "moment": _r(-M, 3)})
+            if np.linalg.norm(F) > 0.02 * size or np.linalg.norm(M) > 0.02 * max(turn, size * h):
                 out[case.name] = (round(float(np.linalg.norm(F)), 2), round(float(np.linalg.norm(M)), 1))
+    if even and all((q.get("shape") or {}).get("type") == "sphere" for q in study.get("supports") or [{}]):
+        near = P[np.max([s.sdf(P) for s in st.design_space], axis=0) > -1.01 * h]
+        study["supports"] = _kept_still(near if len(near) else P, lambda q: np.max([s.sdf(q) for s in st.design_space], axis=0),
+                                        0.4 * float(study.get("resolution", {}).get("pitch") or h))
     return out
+
+
+def _kept_still(P, sdf, r: float) -> list:
+    """Supports that stop a part whose loads balance from drifting and do nothing else: one of the points P holds all
+    three ways, the farthest from it the two across the line to it, the farthest from that line the one square to both.
+    Six ways for six motions, so none of them pushes on the part, however it bends: a point has to be one, and r is the
+    least a grid of the study's pitch finds a node in. (At 1 mm it held a corner's two faces and a plate's end with them.)"""
+    a = P[np.argmax(np.linalg.norm(P - P.mean(axis=0), axis=1))]
+    b = P[np.argmax(np.linalg.norm(P - a, axis=1))]
+    along = (b - a) / max(np.linalg.norm(b - a), 1e-9)
+    off = (P - a) - ((P - a) @ along)[:, None] * along
+    d = P[np.argmax(np.linalg.norm(off, axis=1))]
+    ways = (np.ones(3), np.arange(3) != np.argmax(np.abs(along)), np.arange(3) == np.argmax(np.abs(np.cross(along, d - a))))
+    Q = np.array([a, b, d])                             # out to the surface, where the nodes are
+    out = np.stack([sdf(Q + 0.05 * e) - sdf(Q - 0.05 * e) for e in np.eye(3)], 1) / 0.1
+    Q = Q - np.asarray(sdf(Q))[:, None] * out / np.maximum(np.linalg.norm(out, axis=1, keepdims=True), 1e-9)
+    return [{"shape": {"type": "sphere", "center": _r(q, 3), "r": round(r, 3)}, "fix": [bool(w) for w in way]}
+            for q, way in zip(Q, ways)]
 
 
 def _grid(lo, hi, h: float) -> np.ndarray:
