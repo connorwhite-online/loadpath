@@ -22,12 +22,12 @@ solved for again round it.
 Checked 2026-12-31: a slab and a rod tilted off a one-cell-stepped grid (slab
 0.14 cell of dimples to 0.001, normals 7.7 to 0.0 degrees; rod radius -2%),
 and four eval parts re-meshed from one saved field each, before and after:
-safety factor bell crank 8.98 to 9.52, arm link 7.83 to 8.02, motor mount 6.48
-to 5.95, printed hook 3.30 to 3.01 (both at a drawn face, a screw's seat and
-the hook's bearing edge), mass within 2.5%. And two with struts one to two
-cells thick: gripper finger 2.50 to 2.34, sensor mount 1.90 to 1.80 (2.15 and
-1.66 when the averaging went by the cell and not by the strut: it pinched them
-where they run into something wider). Assumed: a
+safety factor bell crank 8.98 to 9.71, arm link 7.83 to 7.90, motor mount 6.48
+to 6.50, printed hook 3.30 to 3.02 (at its bearing edge, a drawn face), mass
+within 2.5%. And two with struts one to two cells thick: gripper finger 2.50
+to 2.47, sensor mount 1.90 to 1.76 (2.15 and 1.66 when the averaging went by
+the cell and not by the strut: it pinched them where they run into something
+wider). Assumed: a
 member's thickness is read off the mesh (`half_thickness`), which on a strut
 that thin reads up to a fifth low.
 """
@@ -112,6 +112,56 @@ def _averaging(K, m, length):
     return lambda f: lu.solve(m * lu.solve(m * f))
 
 
+def _spread(V, F, length, t, along):
+    """The stiffness of an averaging over `length` across the unit directions
+    `t` and over `along` down them, all per vertex; for `_averaging(.., 1.0)`."""
+    g = np.stack([V[F[:, (k + 2) % 3]] - V[F[:, (k + 1) % 3]] for k in range(3)], 1)
+    nf = np.cross(g[:, 0], g[:, 1])
+    a2 = np.maximum(np.linalg.norm(nf, axis=1), 1e-12)
+    g = np.cross((nf / a2[:, None])[:, None], g) / a2[:, None, None]    # gradient of each corner's hat
+    across = (length[F] ** 2).mean(1)
+    # directions have no sign: the faces' share of each corner's t t'
+    down = sum((along[F[:, k]] ** 2 - length[F[:, k]] ** 2)[:, None, None]
+               * np.einsum("fid,fd->fi", g, t[F[:, k]])[:, :, None]
+               * np.einsum("fid,fd->fi", g, t[F[:, k]])[:, None, :] for k in range(3)) / 3.0
+    W = 0.5 * a2[:, None, None] * (across[:, None, None] * np.einsum("fid,fjd->fij", g, g) + down)
+    i, j = np.repeat(F, 3, axis=1).ravel(), np.tile(F, (1, 3)).ravel()
+    return sp.coo_matrix((W.ravel(), (i, j)), shape=(len(V),) * 2).tocsr()
+
+
+def rims(V, F, half, most):
+    """(t, deep): at each vertex the direction the surface runs straightest in,
+    and half the depth of the member behind its cross-section there: a plate's
+    edge is as thin as the plate one way and as deep as the plate is wide the
+    other, and may be smoothed along by that."""
+    from scipy.spatial import cKDTree
+
+    n, tree = normals(V, F), cKDTree(V)
+    L = tree.query_ball_point(V, 1.5 * half, workers=-1)
+    k, q = np.repeat(np.arange(len(V)), [len(i) for i in L]), np.concatenate([np.asarray(i, int) for i in L])
+    m = np.bincount(F.ravel(), np.repeat(np.linalg.norm(np.cross(V[F[:, 1]] - V[F[:, 0]], V[F[:, 2]] - V[F[:, 0]]), axis=1), 3), len(V))
+    S = np.zeros((len(V), 3, 3))
+    for a in range(3):
+        for b in range(3):
+            S[:, a, b] = np.bincount(k, m[q] * n[q, a] * n[q, b], len(V))
+    e, U = np.linalg.eigh(S)
+    t = U[:, :, 0]
+    # straight behind the vertex, facing it: not the plate's two sides
+    r = np.full(len(V), float(most))
+    for i in range(0, len(V), 2000):
+        s = slice(i, i + 2000)
+        M = tree.query_ball_point(V[s] - most * n[s], most, workers=-1)
+        a, b = np.repeat(np.arange(len(M)), [len(x) for x in M]) + i, np.concatenate([np.asarray(x, int) for x in M])
+        ok = np.einsum("ij,ij->i", n[a], n[b]) < -0.7
+        a, b = a[ok], b[ok]
+        to = V[a] - V[b]
+        np.minimum.at(r, a, (to ** 2).sum(1) / (2.0 * np.maximum(np.einsum("ij,ij->i", n[a], to), 1e-9)))
+    same = np.abs(np.einsum("ij,ij->i", V[q] - V[k], t[k])) < 0.5 * half[k]
+    deep = half.copy()
+    np.maximum.at(deep, k[same], r[q[same]])
+    return t, np.where((e[:, 0] < 0.1 * e.sum(1)), deep, half)
+
+
 def half_thickness(V, F, most, rounds=8):
     """Half the member's thickness at each vertex, up to `most`: the largest
     ball inside that touches it there and nothing across from it (a ball
@@ -139,7 +189,7 @@ def half_thickness(V, F, most, rounds=8):
     return r
 
 
-def fair(V, F, free, length, band, rounds=6, flat=None, onto=None, within=(), start=None):
+def fair(V, F, free, length, band, rounds=6, flat=None, onto=None, within=(), start=None, along=None):
     """The fairest surface near (V, F): `free` in 0..1 per vertex (0: stays),
     `length` mm the curvature is averaged over, `band` mm it may move.
     Vertices `flat` go to their place in `onto` (`flats`). What would pass out
@@ -160,7 +210,13 @@ def fair(V, F, free, length, band, rounds=6, flat=None, onto=None, within=(), st
         # the plane's own curvature, before the averaging: what surrounds it eases to none
         x0 = np.where(flat[:, None], onto, x0)
         h = np.where(flat, 0.0, h)
-    near, wide = _averaging(K, m, length), _averaging(K, m, WIDE * length)
+    if along is None:
+        near, wide = _averaging(K, m, length), _averaging(K, m, WIDE * length)
+    else:
+        t, length_t = along
+        D = _spread(V, F, length, t, length_t)
+        near, wide = _averaging(D, m, 1.0), _averaging(D, m, WIDE)
+        length = length_t
     ht = free * near(h) + (1 - free) * h
     # The anchor: a ripple `length` long is let go, a form several times longer
     # is kept.
@@ -294,6 +350,8 @@ FLAT_BOW = 3.0     # degrees a flat turns from its middle out, as a whole (2 at 
 LENGTH = 1.0    # design cells the curvature is averaged over: at 1.5 the arm link loses 12% of its strength for no smoother a look
 BAND = 1.0 / 3  # design cell: about what the density field settles the surface's place to
 THIN = 0.25    # of a member's half-thickness: the most its surface moves
+PLATE = 3.0    # times deeper than thick: a plate's edge, which can give way without the member losing its section
+NECK = 0.85    # a strut that comes out thinner than this of what it was is put back (a mesh reads a tenth either way)
 HOLD = (0.3, 1.3)    # cells from a drawn shape: held inside the first, free beyond the second
 
 
@@ -319,10 +377,24 @@ def fair_iso(iso, pitch, shapes=(), unsmooth=None, within=()):
     # junctions at its ends, and it pinches there (a sensor mount's struts,
     # 1.2 cells thick: safety factor 2.20 to 1.60).
     half = np.maximum(half_thickness(v0, f, 3.0 * pitch), 0.25 * pitch)
-    length, band = np.minimum(length, half), np.minimum(band, THIN * half)
-    v = fair(v0, f, free, length, band, rounds=2, within=within)
+    # A plate's edge is smoothed along by the plate's width, or the ragged
+    # outline of an opening in a thin wall stays: its waves are longer than the
+    # wall is thick.
+    t, deep = rims(v0, f, half, 3.0 * pitch)
+    along = (t, np.minimum(length, deep))
+    length, band = np.minimum(length, half), np.minimum(band, THIN * np.where(deep > PLATE * half, deep, half))
+    v = fair(v0, f, free, length, band, rounds=2, within=within, along=along)
     flat, onto = flats(v, f, free, pitch, BAND * pitch)
-    v = fair(v0, f, free, length, band, rounds=4, flat=flat, onto=onto, within=within, start=v)
+    v = fair(v0, f, free, length, band, rounds=4, flat=flat, onto=onto, within=within, start=v, along=along)
+    # Where a member still came out thinner than it was, a neck above all, it
+    # carries less: there, and as far round as it is thick, it stays as it came.
+    for _ in range(2):
+        thin = (half_thickness(v, f, 3.0 * pitch) < NECK * half) & (deep <= PLATE * half) & (half < LENGTH * pitch) & (free > 0)
+        if not thin.any():
+            break
+        far = cKDTree(v0[thin]).query(v0)[0] / half
+        free = free * np.clip(far - 1.0, 0.0, 1.0)
+        v = fair(v0, f, free, length, band, rounds=2, flat=flat, onto=onto, within=within, start=v, along=along)
     if not np.isfinite(v).all():
         return
     iso.vertices = v

@@ -117,3 +117,23 @@ def test_a_thin_strut_is_not_pinched_at_its_ends():
     fairform.fair_iso(m, 1.0)
     after = np.asarray(m.vertices)
     assert np.hypot(after[waist, 1], after[waist, 2]).min() > 0.93 * before
+
+
+def test_the_wavy_edge_of_a_thin_plate_is_smoothed_along_it():
+    from skimage.measure import marching_cubes
+
+    h = 0.25
+    g = np.stack(np.meshgrid(np.arange(-9, 9.1, h), np.arange(-6, 6.1, h), np.arange(-2, 2.1, h), indexing="ij"), -1)
+    edge = g[..., 1] - 0.15 * np.sin(2 * np.pi * g[..., 0] / 3.0)              # three cells a wave, one cell thick
+    q = np.stack([np.maximum(edge, -4.0 - g[..., 1]), np.abs(g[..., 0]) - 8.0, np.abs(g[..., 2]) - 0.5], -1) + 0.4
+    d = np.linalg.norm(np.maximum(q, 0), axis=-1) + np.minimum(q.max(-1), 0) - 0.4
+    v, f, _, _ = marching_cubes(d, 0.0, spacing=(h, h, h))
+    m = trimesh.Trimesh(v - [9, 6, 2], f[:, ::-1])
+    if m.volume < 0:
+        m.invert()
+    v, volume = np.asarray(m.vertices).copy(), m.volume
+    rim = (np.abs(v[:, 0]) < 5) & (np.abs(v[:, 2]) < 0.1) & (v[:, 1] > -1)
+    fairform.fair_iso(m, 1.0)
+    after = np.asarray(m.vertices)
+    assert after[rim, 1].std() < 0.65 * v[rim, 1].std()      # 0.54; 0.83 smoothed by the plate's thickness alone
+    assert m.volume == pytest.approx(volume, rel=0.02)
