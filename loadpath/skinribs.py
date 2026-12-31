@@ -50,6 +50,7 @@ __all__ = ["Interior", "Ribs", "baseline", "covers", "design", "making", "mirror
 # it buckles at 0.43 pi^2 E / (12 (1 - nu^2)) (width / height)^2 (Timoshenko &
 # Gere, Theory of Elastic Stability, table 9-3, the long-plate value).
 _WORKERS = min(4, os.cpu_count() or 1)
+_TILES = 48       # a hard floor's push on a face is solved for on about this many tiles
 _SLIVER = 0.15                    # share of a cell under which it is not read (WallModel's cut cells)
 _FREE_EDGE = 0.43 * np.pi ** 2 / 12.0
 
@@ -112,6 +113,47 @@ class Ribs:
     width: float
     planes: list                        # [(axis, coordinate)]
     heights: list = field(default_factory=list)      # per plane an array on Interior.controls(axis)
+
+
+def _tied(C, w, A, b, on):
+    """Forces q on the tiles `on` (none on the rest) that keep them on one plane under displacements w + C q,
+    with A q = b."""
+    i = np.nonzero(on)[0]
+    n, k = len(i), len(A)
+    s = np.trace(C) / len(C)
+    K = np.block([[C[np.ix_(i, i)], s * A[:, i].T], [s * A[:, i], np.zeros((k, k))]])
+    x = np.linalg.lstsq(K, np.concatenate([-w[i], s * b]), rcond=1e-12)[0]
+    q = np.zeros(len(C))
+    q[i] = x[:n]
+    return q
+
+
+def _push(C, w, A, b, even):
+    """Least 1/2 p'Cp + p'w with A p = b and p >= 0, from the even push (primal active set): the push of a hard
+    flat floor. Returns p and which tiles it pushes on."""
+    p, on = even.copy(), np.ones(len(C), bool)
+    for _ in range(6 * len(C)):
+        q = _tied(C, w, A, b, on)
+        if np.all(q[on] >= -1e-9 * b[0]):
+            p = np.maximum(q, 0.0)
+            i = np.nonzero(on)[0]
+            slope = C @ p + w
+            mu = np.linalg.lstsq(A[:, i].T, slope[i], rcond=None)[0]
+            lift = slope - A.T @ mu                              # < 0: the face has gone through the floor there
+            lift[on] = 0.0
+            if lift.min() >= -1e-9 * max(np.abs(slope).max(), 1e-30):
+                break
+            on[np.argmin(lift)] = True
+        else:
+            d = q - p
+            down = on & (d < 0)
+            t = np.full(len(p), np.inf)
+            t[down] = p[down] / -d[down]
+            k = int(np.argmin(t))
+            p = np.maximum(p + min(t[k], 1.0) * d, 0.0)
+            p[k] = 0.0
+            on[k] = False
+    return p, on
 
 
 class Interior:
@@ -352,9 +394,11 @@ class Interior:
                 memo[k] = (d, w.astype(float))
             return memo[k]
         F = []
+        self.flats = []
         held = np.full(solid.shape, np.inf)
         for case in st.load_cases:
             f = np.zeros(m.n)
+            flats = []
             for ld in case.loads:
                 sh = st.region_shape(ld.region)[0] if ld.region is not None else None
                 if ld.region == "skin":
@@ -367,8 +411,12 @@ class Interior:
                 if sh is None or ld.shape is not None:
                     sh = ld.shape
                 d, w = weight(sh)
+                if ld.distribution == "flat" and not np.any(ld.moment):
+                    flats.append(self._tiles(w, ld.force, sh))
+                    continue
                 f += m.load(w, ld.force, ld.moment)
             F.append(f)
+            self.flats.append(flats)
         self.F = np.stack(F, 1)
         springs = np.zeros(m.n)
         for sup in st.supports:
@@ -381,6 +429,85 @@ class Interior:
         self.springs = springs
         self.counted = held > self.band
         self.skin_solid = solid
+
+    def _tiles(self, w, force, shape):
+        """The face a hard floor pushes on in about _TILES tiles: the nodal force of one newton on each,
+        their centres, and the resultant (the even push's own, which keeps the case in balance)."""
+        from .shapes import Box
+
+        on, sub = np.nonzero(w)
+        P = self.model.points_of(np.arange(len(w)))[on, sub]
+        size = float(np.linalg.norm(force))
+        n = np.asarray(force, float) / size
+        k = int(np.argmax(np.abs(n)))
+        across = [a for a in range(3) if a != k]
+        lo, hi = P.min(0) - 0.5 * self.w, P.max(0) + 0.5 * self.w
+        side = max(np.sqrt(np.prod((hi - lo)[across]) / _TILES), self.h)
+        cut = np.maximum(np.round((hi - lo)[across] / side).astype(int), 1)
+        ij = np.minimum(((P[:, across] - lo[across]) / (hi - lo)[across] * cut).astype(int), cut - 1)
+        kind, tile = np.unique(ij[:, 0] * cut[1] + ij[:, 1], return_inverse=True)
+        share = np.bincount(tile) / len(P)
+        units, centres, boxes = [], [], []
+        blo, bhi = (np.asarray(v, float) for v in shape.bounds())
+        for t, key in enumerate(kind):
+            q = tile == t
+            v = np.zeros(w.shape)
+            v[on[q], sub[q]] = 1.0
+            units.append(self.model.load(v, n))
+            centres.append(P[q][:, across].mean(0))
+            a, b = blo.copy(), bhi.copy()
+            at = np.array([key // cut[1], key % cut[1]])
+            step = (hi - lo)[across] / cut
+            a[across], b[across] = lo[across] + at * step, lo[across] + (at + 1) * step
+            boxes.append(Box(a, b))
+        # held to the even push's force and the point it goes through
+        fit = np.vstack([np.ones(len(kind)), (np.array(centres) - lo[across]).T])
+        return {"unit": np.stack(units, 1), "fit": fit, "sum": size * (fit @ share), "even": size * share, "n": n,
+                "boxes": boxes}
+
+    def landed(self, pushes):
+        """The study with each hard floor's push written out tile by tile, for a reader that takes forces."""
+        from dataclasses import replace
+
+        from .spec import Load
+
+        cases = []
+        for case, ps, flats in zip(self.study.load_cases, pushes, self.flats):
+            loads = [ld for ld in case.loads if ld.distribution != "flat" or np.any(ld.moment)]
+            loads += [Load(None, box, q * f["n"]) for f, p in zip(flats, ps) for box, q in zip(f["boxes"], p) if q > 0]
+            cases.append(replace(case, loads=loads))
+        return replace(self.study, load_cases=cases) if any(self.flats) else self.study
+
+    def _floor(self, again, u):
+        """Displacements with every hard floor's push where the part meets it: tile forces p >= 0 with the
+        given resultant, the face staying on one plane wherever it is pushed (least complementary energy).
+        Returns them, `held(c, v)`, which puts the same contact into another right-hand side's displacements
+        (the adjoint's), and the push on each tile."""
+        kept = {}
+        u = u.copy()
+        for c, flats in enumerate(self.flats):
+            if not flats:
+                continue
+            T = np.hstack([f["unit"] for f in flats])
+            U = again(T)
+            ends = np.cumsum([0] + [f["unit"].shape[1] for f in flats])
+            A = np.zeros((3 * len(flats), T.shape[1]))
+            for i, f in enumerate(flats):
+                A[3 * i:3 * i + 3, ends[i]:ends[i + 1]] = f["fit"]
+            b = np.concatenate([f["sum"] for f in flats])
+            C = T.T @ U
+            C = 0.5 * (C + C.T)
+            p, on = _push(C, T.T @ u[:, c], A, b, np.concatenate([f["even"] for f in flats]))
+            u[:, c] += U @ p
+            kept[c] = (T, U, C, A, on, [p[ends[i]:ends[i + 1]] for i in range(len(flats))])
+
+        def held(c, v):
+            if c not in kept:
+                return v
+            T, U, C, A, on, _ = kept[c]
+            q = np.stack([_tied(C, T.T @ v[:, k], A, np.zeros(len(A)), on) for k in range(v.shape[1])], 1)
+            return v + U @ q
+        return u, held, [kept[c][5] if c in kept else [] for c in range(len(self.flats))]
 
     # ---- the design on the grid
 
@@ -550,6 +677,7 @@ class Interior:
         m = self.model
         phi, off, dw, dr = self.fill(wall, z, basis)
         u, again = m.solve(phi, self.F, self.springs, off)
+        u, held, pushes = self._floor(again, u)
         ratio = compression_ratio(self.material)[0]
         nz = sum(b["n"] for b in basis)
         vol = float(phi.sum() * m.dv)
@@ -561,7 +689,7 @@ class Interior:
             for b, (idx, d) in zip(basis, dr):
                 out.append(np.bincount(b["col"].ravel(), weights=(gf[idx][:, None] * d).ravel(), minlength=b["n"]))
             return np.concatenate([np.atleast_1d(o) for o in out])
-        res = {"volume": vol, "u": None}
+        res = {"volume": vol, "u": None, "floor": pushes}
         dvol = chain(np.full(phi.shape, m.dv)) if grads else None
         # a cell holding only a sliver of the wall is all but free, and its stress is noise (a flat 1.44 mm wall
         # reaching 0.24 mm into its next cell read 16 times its limit); the wall is read in the cell beside it
@@ -626,6 +754,7 @@ class Interior:
         with ThreadPoolExecutor(_WORKERS) as pool:
             ends = list(pool.map(norms, range(len(adj))))
             lam = again(np.stack([f for e in ends for f in e[:2]], 1))
+            lam = np.hstack([held(c, lam[:, 2 * c:2 * c + 2]) for c in range(len(adj))])
 
             def slopes(c):
                 work = m.energy(u[:, c], lam[:, 2 * c:2 * c + 2])
@@ -737,7 +866,7 @@ def size(it: Interior, wall: float | None = None, wall_max: float | None = None,
     x = x[tie]
     return {"ribs": Ribs(lo + x[0] * (hi - lo), it.width, planes, [a.reshape(b["shape"]) for a, b in
                                                                  zip(np.split(x[1:], cuts), basis)]),
-            "volume": v, "mass": v * it.material.density * 1e-3, "stress": r["stress"], "gap": r["gap"],
+            "volume": v, "mass": v * it.material.density * 1e-3, "stress": r["stress"], "gap": r["gap"], "floor": r["floor"],
             "worst": float(max(np.max(np.array(r["stress"]) * factor), np.max(r["gap"]) / gap_share)), "history": hist, "basis": basis, "x": x}
 
 
@@ -863,7 +992,7 @@ def baseline(it: Interior, factor=None, pitches=(8.0, 12.0, 18.0, 27.0), walls=(
                 it.prepare(it.crossed(it.layout(pitch=pitch), every))
                 it.laid = key[:2]
             r = it.read(wall, [height] * len(it.bases), it.bases, grads=False)
-            known[key] = {k: r[k] for k in ("volume", "stress", "gap")} | {"planes": it.planes, "holding": it.holding}
+            known[key] = {k: r[k] for k in ("volume", "stress", "gap", "floor")} | {"planes": it.planes, "holding": it.holding}
         r = known[key]
         worst = float(max(max(np.array(r["stress"]) * factor), max(r["gap"]) / gap_share))
         mass = r["volume"] * it.material.density * 1e-3
@@ -896,14 +1025,14 @@ def baseline(it: Interior, factor=None, pitches=(8.0, 12.0, 18.0, 27.0), walls=(
                         hi, worst, mass, r = mid, w2, m2, r2
             if best is None or mass < best["mass"]:
                 best = {"mass": mass, "volume": r["volume"], "pitch": pitch, "height": hi or 0.0, "holding": r["holding"],
-                        "stress": r["stress"], "gap": r["gap"],
+                        "stress": r["stress"], "gap": r["gap"], "floor": r["floor"],
                         "ribs": Ribs(wall, it.width, list(r["planes"]), [float(hi or 0.0)] * len(r["planes"]))}
     if best is None:
         # none holds by the model, which errs by a third either way at a mount's corner: the strongest, for the
         # solid itself to say
         worst, r, wall, height, pitch = strongest
         best = {"mass": r["volume"] * it.material.density * 1e-3, "volume": r["volume"], "pitch": pitch, "height": height,
-                "holding": r["holding"], "stress": r["stress"], "gap": r["gap"], "short": worst,
+                "holding": r["holding"], "stress": r["stress"], "gap": r["gap"], "floor": r["floor"], "short": worst,
                 "ribs": Ribs(wall, it.width, list(r["planes"]), [height] * len(r["planes"]))}
     return best | {"tried": tried}
 
@@ -1001,7 +1130,7 @@ def structure(study, design: str = "sized", pitch: float | None = None, rounds: 
                      on_progress=lambda e, k=k: say(dict(e, round=k)))
         it.holding = r.get("holding", it.holding)
         mesh, lost = solid(it, r["ribs"], fillet=make["fillet"], pitch=0.3 * width)
-        tets = _confirm(study, mesh, size=0.75 * min(wall, width))
+        tets = _confirm(it.landed(r["floor"]), mesh, size=0.75 * min(wall, width))
         mass = float(mesh.volume) * study.material.density * 1e-3
         row = {"round": k, "mass": mass, "modelMass": r["mass"], "safetyFactor": tets["safetyFactor"], "wall": r["ribs"].wall,
                "use": np.round(tets["use"], 3).tolist(), "model": np.round(np.array(r["stress"]), 3).tolist(),
@@ -1091,7 +1220,7 @@ def covers(raw: dict) -> str | None:
     for c in raw["loadCases"]:
         odd = [k for k in ("impact", "safetyFactor", "cycles", "hours", "temperature") if c.get(k) is not None]
         for ld in c.get("loads") or []:
-            odd += [k for k in ld if k not in _PLAIN]
+            odd += [k for k in ld if k not in _PLAIN and not (k == "distribution" and ld[k] in ("uniform", "flat"))]
         if odd:
             return f"load case {c.get('name')} has {odd[0]}"
     return None

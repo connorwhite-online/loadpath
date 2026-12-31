@@ -902,7 +902,7 @@ def enclosure(brief: dict, base_dir: str | None, out_dir: str, on_progress=None)
                     ls.append({**tgt, "force": _r(mi * 9.81 * ge * d, 3)})
                 total += mi * 9.81 * ge
             # the floor holds the shell back on that face
-            ls.append({"shape": slab, "force": _r(-total * d, 3)})
+            ls.append({"shape": slab, "force": _r(-total * d, 3), "distribution": "flat"})
             ls += _drop_spin(pts, -total * d, at_floor, 9.81 * ge * d)
             cases.append({"name": f"drop{f}", "loads": ls})
     for i, sq in enumerate(_listify(loads.get("squeeze"))):

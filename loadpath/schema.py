@@ -383,12 +383,15 @@ _LOAD = {
         "force": _VEC3,
         "moment": _VEC3,
         "torque": {**_VEC3, "description": "Alias of moment."},
-        "distribution": {"enum": ["uniform", "bearing"],
+        "distribution": {"enum": ["uniform", "bearing", "flat"],
                          "description": "'bearing': a shaft, pin or bearing ring in the bore pushes on the half "
                                         "of it the force faces, square to the wall (the optimizer and the checks "
                                         "solve it as a rigid ring that only pushes, on a part a tenth as stiff "
                                         "as steel or less, per direction for a force of unknown direction); its "
-                                        "axial part bears on the faces that face it"},
+                                        "axial part bears on the faces that face it. 'flat': something hard and flat (a "
+                                        "floor a product lands on) pushes with this net force, hardest where the "
+                                        "part is stiff behind the face; structure \"ribs\" solves for that, and "
+                                        "every other reading spreads it evenly"},
         "pressure": {"type": "number",
                      "description": "MPa gauge (1 bar = 0.1 MPa) inside the keepOut named by 'region' (the fluid's "
                                     "volume), on every wall lining it; negative is a vacuum. A study whose only "

@@ -124,7 +124,8 @@ class Load:
     # N·mm about the region's centroid (a motor's torque on a hub).
     moment: np.ndarray = field(default_factory=lambda: np.zeros(3))
     # "uniform", or "bearing": a shaft pushing on one side of a bore, with
-    # the force spread as a cosine over the half facing it.
+    # the force spread as a cosine over the half facing it; or "flat": a hard
+    # flat floor, pushing where the part behind the face is stiff (skinribs.py).
     distribution: str = "uniform"
     # MPa gauge in the keep-out `region` names, on the material lining it
     # (pressure.py); 0 = no pressure. Negative is a vacuum.
@@ -1977,8 +1978,8 @@ def study_from_dict(d: dict, base_dir: str | None = None) -> Study:
             if not np.any(f) and not np.any(m):
                 raise ValueError(f"{label} needs a nonzero force (N), moment (N·mm), mass (kg) or pressure (MPa)")
             dist = str(ld.get("distribution", "uniform"))
-            if dist not in ("uniform", "bearing"):
-                raise ValueError(f"{label}.distribution must be 'uniform' or 'bearing'")
+            if dist not in ("uniform", "bearing", "flat"):
+                raise ValueError(f"{label}.distribution must be 'uniform', 'bearing' or 'flat'")
             if dist == "bearing" and not np.any(f):
                 raise ValueError(f"{label}: a bearing load needs a force")
             spread, cone = None, None

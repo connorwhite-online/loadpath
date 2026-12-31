@@ -186,3 +186,37 @@ def test_what_comes_off_the_skin_leaves_a_drawn_rib_whole():
     assert (phi * slab).sum() * it.model.dv == pytest.approx(3 * 4 * 5, rel=0.15)
     mesh, _ = solid(it, Ribs(1.2, 1.2, [], []), pitch=0.36)
     assert mesh.contains([[-10.5, 14.5, 5.5]])[0] and not mesh.contains([[-6.0, 17.5, 5.5]])[0]
+
+
+def test_a_hard_floor_pushes_where_the_shell_is_stiff():
+    raw = _tray()
+    raw["loadCases"][0]["loads"].append({"shape": {"type": "box", "min": [-31, -19, -0.5], "max": [31, 19, 1.0]},
+                                         "force": [0, 0, 60.0]})
+    even = Interior(study_from_dict(raw), 1.2, 1.2, cell=2.4)
+    raw["loadCases"][0]["loads"][1]["distribution"] = "flat"
+    flat = Interior(study_from_dict(raw), 1.2, 1.2, cell=2.4)
+    z = None
+    for it in (even, flat):
+        it.prepare(it.crossed(it.layout(pitch=9.0)))
+        z = [np.full(b["n"], 0.4) for b in it.bases]
+    a, b = even.read(1.2, z, even.bases, grads=False), flat.read(1.2, z, flat.bases)
+    assert b["stress"][0] < a["stress"][0]
+    f, p, u = flat.flats[0][0], b["floor"][0][0], b["u"][:, 0]
+    assert p.min() >= 0 and np.allclose(f["fit"] @ p, f["sum"]) and p.sum() == pytest.approx(60.0)
+    # the face lies on one plane where it is pushed, and is off the floor elsewhere
+    w = f["unit"].T @ u
+    on = p > 0
+    mu = np.linalg.lstsq(f["fit"][:, on].T, w[on], rcond=None)[0]
+    off = w - f["fit"].T @ mu
+    span = np.ptp(w)
+    assert np.abs(off[on]).max() < 1e-6 * span and off.min() > -1e-6 * span
+    # the push follows the design, and the slopes know it
+    k = int(np.argmax(np.abs(b["jac"][0, 1:])))
+    vals = []
+    for s in (1e-3, -1e-3):
+        x = np.concatenate(z)
+        x[k] += s
+        r = flat.read(1.2, np.split(x, np.cumsum([q["n"] for q in flat.bases])[:-1]), flat.bases)
+        vals.append(r["pnorm"][0][0])
+    slope = b["jac"][0, 1 + k] / b["pnorm"][0][1]
+    assert (vals[0] - vals[1]) / 2e-3 == pytest.approx(slope, rel=0.03)
