@@ -138,11 +138,14 @@ def write(name: str, out: str, build=None, view=None, dims=False) -> str:
     outside = load(os.path.join(src, b["exterior"])).bounds
     from ...shapes import manifold_from_trimesh
     solid = {c["id"]: manifold_from_trimesh(load(os.path.join(src, c["shape"]))) for c in b["components"] if isinstance(c.get("shape"), str)}
+    heavy = {c["id"]: c.get("mass", 0.0) for c in b["components"]}
     for c in b["components"]:
-        if c.get("place") == "given" and c["id"] in solid and "margin" not in c:                    # a gap the maker drew closer than loadpath's own is told, not guessed
-            near = min((solid[c["id"]].min_gap(m, 1.0) for k, m in solid.items() if k != c["id"]), default=1.0)
-            if 0.01 <= near < 0.1:
-                c["margin"] = round(near, 2)
+        # a gap the maker drew closer than the brief's own or loadpath's is told, not
+        # guessed, to the lighter of the two: the pendant's motor stands in its board's notch with 0.04 mm
+        if c["id"] in solid and (c.get("place") == "given" or "margin" in c):
+            near = min((solid[c["id"]].min_gap(m, 1.0) for k, m in solid.items() if k != c["id"] and (heavy[k], k) > (heavy[c["id"]], c["id"])), default=1.0)
+            if 0.01 <= near < c.get("margin", 0.1):
+                c["margin"] = max(np.floor(near * 100) / 100, 0.01)
         c.pop("external", None)
         if c.pop("place", None) == "given" and "alignTo" not in c:
             to = _shows(load(os.path.join(src, c["shape"])).bounds, mouths, outside)
