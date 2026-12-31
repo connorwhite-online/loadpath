@@ -167,9 +167,9 @@ STEP (`subd.py` and its layout, crease and G2 modules), fits (`fits.py`), checks
 1. **Rounded corners and very lumpy parts.** Parts of flats and cylinders keep their edges since 2026-12-22
    (`primitiveread.py`, `primitivesolid.py`; [TRUTH-EVALS.md](development-notes/TRUTH-EVALS.md)): at the lumps read off a real generated mesh the
    SO-ARM101 arms land 0.037-0.040 and 0.044 mm from the STEP (input 0.042, 0.047; the cage 0.092, 0.106) in 80-140 s, on every
-   jittered copy tried. Left, in order: (a) the blend faces ripple where a round turns a corner. These are
-   tori, 5% of the arms' area: read them as a third kind of surface (cutting roundings out as strips, as item 2 does, needs a
-   clean mesh); (b) at "typical" lumps, nine times larger, the arms are
+   jittered copy tried. Left, in order: (a) reduce the remaining ripple on torus blends, including those
+   without a plane and cylinder to locate the contact circles (fixed-face counts in TRUTH-EVALS.md);
+   (b) at "typical" lumps, nine times larger, the arms are
    declined and still go through the cage (0.413 and 0.434 mm for 0.423 and 0.469), because their small faces hold too few
    lumps to be told apart; (c) time: 60 s was the target, and reading and repair rounds take most of it. Flipper One still
    fails; base, wrist and rotation are ungraded.

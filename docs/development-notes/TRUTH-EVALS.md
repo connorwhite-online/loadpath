@@ -146,6 +146,30 @@ The upper arm used more faces (326 to 626) and more had ripple. The under arm we
 | Upper | 0.4715 | 0.3826 | 0.4394 → 0.3957 | 1.4636 → 1.3511 | 40 → 87 |
 | Under | 0.4230 | 0.3410 | 0.4020 → 0.3433 | 1.1590 → 1.0958 | 51 → 24 |
 
+### Rounds that turn corners (#146, 2026-12-31)
+
+Where a plane meets the end of a cylinder, their two tangencies leave one unknown, the radius of the rolling ball.
+Fit it to the inside of the blend. Use the torus to guide the shared trim curves, keeping their ends fixed. The
+STEP still uses a spline there because the adjoining faces do not all meet one exact torus within the edge tolerance.
+
+SO-ARM101 on four shared EPYC 9V74 cores, 16 GiB. The manifest's "typical" cases go through the cage. To test
+this route, use the same sources with `truth.run.key_for` at level "measured", seed 0, and reuse the same noisy
+mesh before and after. RMS and p99 are `grade_surfacing` in mm (30,000 samples each way). On the reopened STEP,
+sum `classa.face_metrics` extrema over the same baseline faces both times. Identify those faces by sampling
+200,000 points by area on each STEP (0.02 mm tessellation, seed 0), assigning each reference point to the
+nearest output sample, and taking faces where most assigned points come from reference tori. The face order
+stayed the same. No reference data enters the fit.
+
+| arm | RMS | p99 | extrema | faces over limit | faces in solid |
+|---|---|---|---|---|---|
+| under | 0.0403 to 0.0402 | 0.1615 to 0.1649 | 40 to 36 | 8 to 7 of 18 | 266 |
+| upper | 0.0426 to 0.0423 | 0.1652 to 0.1628 | 51 to 51 | 8 to 8 of 24 | 304 |
+
+The under arm's 15 joins beside the three guided blends went from 32.5° to 21.1° worst normal change and
+0.0737 to 0.0235 mm worst gap. More joins now fall below the 10° crease cutoff and are graded for continuity.
+The whole part still fails Class A. Its reported G0 and G1 failures rose from 48 and 61 to 52 and 65.
+The small RMS differences are within sampling variation.
+
 ### Clean shells with creases (2026-12-23, refit 2026-12-25)
 
 Three plastic bodies of the pinned `ploopy-mouse` STEP, tessellated and rebuilt by `resurface` (`creasedread.py`). Distances to

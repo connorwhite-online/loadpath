@@ -19,7 +19,8 @@ What decides, and where it comes from:
 
 Checked against the SO-ARM101 under arm degraded to the lumps, melt and wavelength read off a real generated truck
 (evals/truth, level "measured": 0.018 mm, wavelength 5.5 mm): noise read 0.026 mm, wavelength 4.5-5.5 mm, radii 4.9-5.0
-for 5 and 7.99 for 8.
+for 5 and 7.99 for 8. The rolling-ball fit at a cylinder end is checked on both SO-ARM101 arms and
+on circular sections with known inside and outside radii.
 """
 from collections import Counter, defaultdict
 
@@ -940,3 +941,53 @@ def read(mesh, progress=None):
     a = np.linalg.norm(np.cross(W[F[:, 1]] - W[F[:, 0]], W[F[:, 2]] - W[F[:, 0]]), axis=1)
     return dict(points=W, faces=F, labels=Lf, surfaces=P, tangent=T, sigma=sigma, wavelength=wave, h=M.h,
                 share=float(a[Lf >= 0].sum() / a.sum()))
+
+
+class Torus:
+    """A ring torus. Its centre circle has radius major, the rolling ball radius r."""
+
+    kind = "torus"
+
+    def __init__(self, c, d, major, r):
+        self.c, self.d, self.major, self.r = c, d, major, r
+
+    def dist(self, X):
+        D = X - self.c
+        z = D @ self.d
+        rho = np.linalg.norm(D - z[:, None] * self.d, axis=1)
+        return np.hypot(rho - self.major, z) - self.r
+
+
+def corner(X, plane, cylinder, sigma):
+    """Quarter-round tangent to a plane and the end of a cylinder normal to it.
+
+    In an axial section the distances x and y in from the two tangents obey
+    (x-r)^2 + (y-r)^2 = r^2. Only the larger root puts both contacts on the
+    far side of the sample. The median seeds an orthogonal-distance fit.
+    """
+    if not len(X) or 1 - abs(plane.d @ cylinder.d) > 1e-12:
+        return None
+    x, y = cylinder.dist(X), plane.dist(X)
+    side, up = np.sign(np.median(x)), np.sign(np.median(y))
+    if not side or not up:
+        return None
+    x, y = side * x, up * y
+    r = np.median(x + y + np.sqrt(2 * np.maximum(x * y, 0)))
+    if r <= 0:
+        return None
+    for _ in range(10):
+        h = np.hypot(r - x, r - y)
+        g = (2 * r - x - y) / np.maximum(h, 1e-12) - 1
+        if g @ g < 1e-12:
+            return None
+        step = g @ (h - r) / (g @ g)
+        r -= step
+        if abs(step) < 1e-9:
+            break
+    major = cylinder.r + side * r
+    if r <= 0 or major <= r or max(np.median(x), np.median(y)) > r:
+        return None
+    centre = plane.onto(cylinder.c[None])[0] + up * r * plane.d
+    torus = Torus(centre, plane.d, major, r)
+    if np.sqrt(np.mean(torus.dist(X) ** 2)) <= sigma:
+        return torus

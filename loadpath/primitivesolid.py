@@ -7,6 +7,9 @@ construction and is never sewn (sewing broke 28 of the under arm's flats). A reg
 flattened as rigidly as it goes and gets one cubic spline face, held to its borders' curves and, where it joins a
 surface smoothly, to that surface's normal; its stiffness is the most that still fits the mesh to the noise.
 
+At a round that turns a corner, a torus tangent to the plane and cylinder
+guides the shared borders if it fits the interior to the same noise as a spline.
+
 A face whose border crosses itself (corners closer together than the mesh can show) lets go of the mesh round its
 shortest edges, which the blend beside it takes over. A result stands only if it is one valid closed solid per body,
 with the mesh's own openings, and as near the mesh as its noise and facets allow; anything else is declined and the
@@ -334,13 +337,59 @@ class Shell:
         self.label[self.comp] = L
         self.area = np.bincount(self.comp, self.fa)
         self.h = np.bincount(self.comp, self.fa * h) / np.maximum(self.area, 1e-30)       # each region's own facet size
-        self.lean, self.fitted = {}, {}
+        self.lean, self.fitted, self.guided = {}, {}, set()
         self._borders()
         if skin is not None:                             # a smooth border that closes on itself has no corner where it happens to start
             for key, vs in self.chain.items():
                 if vs[0] == vs[-1] and self.soft(key).all():
                     self.W[vs[0]] = skin(_unzigzag(self.W[vs], np.ones(len(vs), bool), True)[:1])[0]
         self._merge()
+
+    def _rounds(self, wave):
+        """Where a blend reads as a rolling ball, draw its borders toward the
+        contact circles. The shared corners must stay put. Use the first sine
+        mode (least bending with pinned ends) to taper the shift to zero there.
+        Keep the spline for the residual where those neighbours do not agree
+        to GAP on one exact torus.
+        """
+        for c in np.flatnonzero(self.label < 0):
+            # One independent bump for the one new number, the ball radius (R.trusted).
+            if self.area[c] < (wave / 2) ** 2 or len(self.loops[c]) != 1:
+                continue
+            keys = [key for key, _ in self.loops[c][0]]
+            labels = [self.label[key[0] if key[1] == c else key[1]] for key in keys]
+            if min(labels) < 0:
+                continue
+            planes = [k for k in sorted(set(labels)) if self.P[k].kind == "plane"]
+            cylinders = sorted(set(labels).difference(planes))
+            pairs = [(p, a) for p in planes for a in cylinders if 1 - abs(self.P[p].d @ self.P[a].d) < 1e-12]
+            if not pairs:
+                continue
+            inside = np.setdiff1d(self.F[self.comp == c], np.concatenate([self.chain[k] for k in keys]))
+            if len(inside) <= 20:                       # as in _solve, too few points clear of the border
+                continue
+            for p, a in pairs:
+                t = R.corner(self.W[inside], self.P[p], self.P[a], 1.5 * self.sigma)
+                if t is None:
+                    continue
+                for key, k in zip(keys, labels):
+                    vs, n = self.chain[key], self.P[k]
+                    X = self.W[vs]
+                    if k == p:
+                        D = X - t.c
+                        radial = D - (D @ t.d)[:, None] * t.d
+                        shift = (t.major / np.maximum(np.linalg.norm(radial, axis=1), 1e-12) - 1)[:, None] * radial
+                    elif k == a or (k in cylinders and abs(n.r - t.r) < R.SEE * self.sigma
+                                    and abs(n.d @ t.d) < np.sin(np.radians(LEANS))):
+                        shift = -((X - t.c) @ n.d)[:, None] * n.d
+                    else:
+                        continue
+                    arc = _arclen(X)
+                    if arc[-1] > 0:
+                        Y = X + np.sin(np.pi * arc / arc[-1])[:, None] * shift
+                        self.W[vs[1:-1]] = n.onto(Y[1:-1])
+                        self.guided.add(key)
+                break
 
     # ---- borders ----
     def _borders(self):
@@ -571,6 +620,8 @@ class Shell:
         X, closed = self.ends(key)
         name = (self.root(vs[0]), vs[1], vs[-2], self.root(vs[-1]), len(vs), max(a, -1), max(b, -1), *X[0].round(9), *X[-1].round(9),
                 *self.h[list(key[:2])].round(9))         # as fine as the regions beside it now: one kept from a coarser neighbour dented the skin
+        if key in self.guided:                            # repairs can change the torus without changing either end
+            name += (X[1:-1].tobytes(),)
         if name not in self.kept.edge:
             self.kept.edge[name] = _Edge(self._make_edge(key, X, closed, [self.P[k] for k in (a, b) if k >= 0], (a, b)))
         return self.kept.edge[name]
@@ -648,9 +699,12 @@ class Shell:
             loop = [(self.edge(k), rev) for k, rev in keys]
             if flip:
                 loop = [(e, not rev) for e, rev in reversed(loop)]
-            ts = [np.linspace(*e.range, 24) for e, _ in loop]
+            # A long guided trim can turn between the usual 24 samples. Resolve it
+            # at the spacing of its mesh chain (SO-ARM101 under arm, cylinder end).
+            count = max([24] + [len(self.chain[k]) for k, _ in keys if round_ and k in self.guided])
+            ts = [np.linspace(*e.range, count) for e, _ in loop]
             X = np.vstack([e.at(t)[::-1 if rev else 1] for (e, rev), t in zip(loop, ts)])
-            off = np.abs(s.dist(X)).reshape(-1, 24).max(1)
+            off = np.abs(s.dist(X)).reshape(-1, count).max(1)
             if off.max() > GAP:
                 raise ValueError(f"a border {off.max():.3f} mm off its surface")
             d = X - s.c
@@ -663,7 +717,7 @@ class Shell:
                     lo = uv[:, 0].min() if abs(way) < np.pi else uv[0 if way > 0 else -1, 0]
                     uv[:, 0] -= 2 * np.pi * (np.floor((lo - u0) / (2 * np.pi)) if abs(way) < np.pi else np.round((lo - u0) / (2 * np.pi)))
                     if abs(way) > np.pi:
-                        rims[way > 0] = [(e, rev, uv[24 * q:24 * q + 24][::-1 if rev else 1], ts[q], off[q]) for q, (e, rev) in enumerate(loop)], uv, X[0]
+                        rims[way > 0] = [(e, rev, uv[count * q:count * q + count][::-1 if rev else 1], ts[q], off[q]) for q, (e, rev) in enumerate(loop)], uv, X[0]
                         continue
                 elif abs(uv[-1, 0] - uv[0, 0]) > np.pi:
                     raise ValueError("a full turn with nowhere for its seam")
@@ -673,7 +727,7 @@ class Shell:
             for q, (e, rev) in enumerate(loop):
                 tol = float(max(1e-5, 1.5 * off[q]))
                 if round_:
-                    bb.UpdateEdge(e.shape, _pcurve(uv[24 * q:24 * q + 24][::-1 if rev else 1], ts[q]), face, tol)
+                    bb.UpdateEdge(e.shape, _pcurve(uv[count * q:count * q + count][::-1 if rev else 1], ts[q]), face, tol)
                 elif off[q] > 1e-7:
                     bb.UpdateEdge(e.shape, tol)
                 bb.Add(wire, e.shape.Oriented(TopAbs_REVERSED) if rev else e.shape)
@@ -1645,6 +1699,8 @@ def faces(got, progress=None, kept=None):
             for c in ringed:
                 L[_half(s, c, False)] = L.min() - 1
             s = Shell(W, F, L, P, T, sigma, h, kept, rd < ROUNDS // 5, got.get("skin"), got.get("turn"), got.get("held"))
+        if s.skin is None and not once:
+            s._rounds(got["wavelength"])
         out, fail, order, spots, coarse, lapped = [], [], [], {}, {}, {}
         for exact in (True, False):
             if not exact and fail:

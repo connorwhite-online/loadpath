@@ -213,3 +213,47 @@ if __name__ == "__main__":
     import pytest
 
     sys.exit(pytest.main([__file__, "-q"]))
+
+
+def test_a_round_turning_a_corner_is_read_from_its_two_tangents():
+    # The cylinder can touch the inside or the outside of the rolling ball.
+    axis = np.array([2., -1., 2.]) / 3
+    centre = np.array([3., -7., 11.])
+    x, y = primitiveread._frame(axis)
+    u, v = np.meshgrid(np.linspace(-1, 1, 17), np.linspace(0, np.pi / 2, 13))
+    radial = np.cos(u.ravel()[:, None]) * x + np.sin(u.ravel()[:, None]) * y
+    v = v.ravel()[:, None]
+    plane = primitiveread.Surface("plane", centre + 2 * axis, -axis)
+    for side in (-1, 1):
+        cylinder = primitiveread.Surface("cylinder", centre - axis, axis, 7 + side * 2)
+        X = centre + (7 + side * 2 * np.cos(v)) * radial + 2 * np.sin(v) * axis
+        t = primitiveread.corner(X, plane, cylinder, 0.01)
+        np.testing.assert_allclose(t.c, centre)
+        np.testing.assert_allclose([t.major, t.r], [7, 2])
+        np.testing.assert_allclose(t.dist(X), 0, atol=1e-12)
+        # An elliptical section, even with the same cylinder and plane, is not a round.
+        assert primitiveread.corner(X + (1 - np.sin(v)) * axis, plane, cylinder, 0.01) is None
+
+
+def test_torus_guides_the_trim_but_preserves_corners_and_neighbours():
+    # A quarter round, with each cut into its neighbour by a quarter millimetre.
+    from types import SimpleNamespace
+
+    plane = primitiveread.Surface("plane", [0, 0, 2], [0, 0, 1])
+    cylinder = primitiveread.Surface("cylinder", [0, 0, 0], [0, 0, 1], 9)
+    u = np.linspace(-1, 1, 9)
+    radial = np.column_stack([np.cos(u), np.sin(u), np.zeros_like(u)])
+    axis = plane.d
+    inside = np.vstack([(7 + 2 * np.cos(v)) * radial + 2 * np.sin(v) * axis for v in (0.3, 0.7, 1.1)])
+    points = np.vstack([7.25 * radial + 2 * axis, 9 * radial + 0.25 * axis, inside])
+    chain = {(0, 1): np.arange(9), (0, 2): np.arange(9, 18)}
+    patch = SimpleNamespace(W=points.copy(), F=np.arange(len(points)).reshape(-1, 3),
+                            comp=np.zeros(len(points) // 3, int), label=np.array([-1, 0, 1]),
+                            area=[50], loops={0: [list(zip(chain, [False, True]))]},
+                            chain=chain, P=[plane, cylinder], sigma=0.01, guided=set())
+    primitivesolid.Shell._rounds(patch, 2)
+    np.testing.assert_array_equal(patch.W[[0, 8, 9, 17]], points[[0, 8, 9, 17]])
+    np.testing.assert_array_equal(patch.W[18:], inside)
+    np.testing.assert_allclose(plane.dist(patch.W[:9]), 0, atol=1e-12)
+    np.testing.assert_allclose(cylinder.dist(patch.W[9:18]), 0, atol=1e-12)
+    np.testing.assert_allclose(patch.W[[4, 13]], [[7, 0, 2], [9, 0, 0]], atol=1e-12)
