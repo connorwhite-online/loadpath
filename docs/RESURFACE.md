@@ -1197,6 +1197,39 @@ the reopened solid and a separate two-way outline measurement. Exit 3 means the 
 outline tolerance. Exit 0 means a valid closed solid matched the outline. Always read
 `quality.pass` separately. If a mesh is available, use `resurface --image` for a camera fit instead.
 
+## From two or three concept views
+
+```sh
+loadpath views-step side.png top.png --length 120 --out body.step
+loadpath views-step side.png top.png --front front.png --length 120 --out body.step
+```
+
+`viewfit.py` builds one smooth closed body from orthographic pictures on a plain background, with no mesh and
+no depth to supply. The side and top outlines share the length, so height and width are both measured. The
+front outline sets the section shape, and its height is an independent check: views that disagree are refused.
+
+Measured on shaded renders of known forms, 1000 px wide (2026-12-31, 4 shared cores). "Off" is the two-way
+distance to the form, mm RMS (p99). `outline-step` was given the true depth and a filled silhouette.
+
+| Form | `outline-step`, one view | side + top | side + top + front | Class (surface suite) | Seconds |
+| --- | --- | --- | --- | --- | --- |
+| grip, 120 mm | 1.38 (3.96) | 0.75 (2.00) | 0.27 (0.71) | A+, A | 2-3 |
+| mouse, 110 mm | 4.98 (10.9) | 2.83 (7.82) | 0.17 (0.63) | A, A | 4-5 |
+| remote, 140 mm | not run | 1.77 (4.48) | 0.40 (1.80) | A, none | 4-5 |
+| bottle, 150 mm | not run | 0.10 (0.18) | 0.09 (0.17) | none, none | 5 |
+
+`python -m loadpath.evals.surfaces.run views` grades the first two. The remote and the bottle
+were not used to shape the method: their sharp rims come out rounded, and the ripple this costs fails the extrema count.
+
+Limits, in the order they will bite:
+
+- One skin. A corner in an outline is rounded within the tolerance; a real edge needs a split this does not make.
+- Only outlines are used. Lines drawn inside a view are ignored: a line in the side view and one in the top view
+  that overlap in length always make some 3D curve, so two views cannot confirm a match. It takes a third.
+- One section shape for the whole length, scaled. Two views alone assume an ellipse, which is where the mouse's 2.8 mm goes.
+- A top view drawn end for end cannot be told from the right one, and still grades A.
+- Every number above is on rendered pictures, not on a designer's drawing.
+
 ## Inspection and exact circles
 
 For a confirmed axis and a smooth pole-to-pole form, `axisfit.py` first registers 16 half sections

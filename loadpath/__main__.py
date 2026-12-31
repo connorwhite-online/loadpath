@@ -1118,6 +1118,13 @@ def main(argv=None):
     ol.add_argument("--length", required=True, type=float, help="length on the dominant image axis, mm")
     ol.add_argument("--depth", required=True, type=float, help="assumed maximum thickness normal to the image, mm")
     ol.add_argument("--out", required=True, help="output STEP file")
+    vs = sub.add_parser("views-step", help="side and top concept pictures (and a front one) to one smooth closed body, "
+                                           "no mesh and no depth to supply")
+    vs.add_argument("side", help="length across, height up, on a plain background")
+    vs.add_argument("top", help="length across the same way round as the side view, width up")
+    vs.add_argument("--front", help="width across, height up: sets the section shape, else it is an ellipse")
+    vs.add_argument("--length", required=True, type=float, help="the product's length, mm")
+    vs.add_argument("--out", required=True, help="output STEP file")
     rs = sub.add_parser("resurface", help="AI-generated mesh in (Tripo, Meshy), a few faired patches out: symmetry, "
                                           "feature lines and surface families are read from the mesh, a sparse "
                                           "symmetric cage is fitted for least curvature variation with the weight "
@@ -1735,6 +1742,8 @@ def main(argv=None):
         return _panel_step(args)
     if args.cmd == "outline-step":
         return _outline_step(args)
+    if args.cmd == "views-step":
+        return _views_step(args)
     if args.cmd == "resurface":
         return _resurface(args)
     if args.cmd == "sdf":
@@ -2923,6 +2932,20 @@ def _outline_step(args):
     report["ok"] = solid and report["outline"]["pass"]
     print(json.dumps(report, default=float))
     return 0 if report["ok"] else 3 if solid else 1
+
+
+def _views_step(args):
+    from .viewfit import body_from_views
+
+    try:
+        with _surface_stdout():
+            report = body_from_views(args.side, args.top, args.out, length=args.length, front=args.front)
+    except (ValueError, RuntimeError, OSError) as e:
+        print(json.dumps(dict(ok=False, error=str(e))))
+        return 2
+    report.pop("body")
+    print(json.dumps(report, default=float))
+    return 0 if report["ok"] else 3 if report["closed"] else 1
 
 
 def _resurface(args):

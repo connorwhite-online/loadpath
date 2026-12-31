@@ -93,7 +93,25 @@ def evaluate(case):
     raise ValueError(f"Unknown surface case: {case}")
 
 
+def view_results(names):
+    """Bodies from side and top pictures, then with the front one as well."""
+    from ...viewfit import body_from_views
+    from .views import form, pictures
+
+    with TemporaryDirectory() as folder:
+        for name in names:
+            mesh = form(name)
+            drawn = pictures(mesh)
+            for tag, front in (("2", None), ("3", drawn["front"])):
+                path = str(Path(folder) / f"{name}{tag}.step")
+                body_from_views(drawn["side"], drawn["top"], path, length=mesh.extents[2], front=front)
+                yield f"views-{name}-{tag}", grade(path)
+
+
 def results(case):
+    if case.stem == "views":
+        yield from view_results(json.loads(case.read_text(encoding="utf-8"))["forms"])
+        return
     if case.stem != "curves":
         yield case.stem, evaluate(case)
         return
