@@ -11,8 +11,9 @@ What is measured, per board, in millimetres:
 - **holes**: each mounting hole against the nearest round hole of the STEP's laminate, and how many of the maker's mounting holes were missed (`holes` below).
 - **heights**: each STEP body is matched to one footprint by place, side and model name (a KiCad export names a body by its model), and the height the reading gives
   is compared with how far the body stands off its face. SHORT is counted apart from tall: a case closed on a part that stands higher than it was told cannot close.
-  `guessed` are those at `defaultHeight`. A short reading under `TOL` (0.1 mm, half of what the box fits here leave) is not counted.
-- **plan**: how far the STEP body stands outside the outline the reading stands up for it.
+  `guessed` are those at `defaultHeight`, which the reading asks to be given; a short one it did not ask about is `silent`. A short reading under `TOL` (0.1 mm, half of what the box fits here leave) is not counted.
+- **plan**: how far the STEP body stands outside the outline the reading stands up for it; an IC's leads reach up to 1 mm past the body its footprint draws,
+  so what is counted is over 1 mm.
 - **connectors**: the kind, the way out and the mouth. The kind and the way out are read by hand from the maker's own documents and model (`connectors` below, each with
   its reason); the mouth is then the STEP body's own furthest point that way, at the middle of its height (for one that opens upwards, its top).
 - **heat**: the parts the maker's schematic and parts list say turn power into heat (`heat` below), whether the reading names each as one to ask about, and which have watts.
@@ -271,7 +272,8 @@ def measure(board_id: str) -> dict:
     guess = [x for x in rows if x["frm"] == "assumed"]
     r["heights"] = {"matched": len(rows), "median": round(float(np.median(np.abs(e))), 3), "short": int((e < -TOL).sum()),
                     "worstShort": min(0.0, round(float(e.min()), 2)), "tall": int((e > 0.5).sum()), "worstTall": round(float(e.max()), 2),
-                    "guessed": len(guess), "guessedShort": sum(x["err"] < -TOL for x in guess),
+                    "silentShort": sum(x["err"] < -TOL and x["frm"] != "assumed" for x in rows), "outside": sum(x.get("outside", 0) > 1.0 for x in rows),
+                    "worstOutside": max(x.get("outside", 0) for x in rows), "guessed": len(guess), "guessedShort": sum(x["err"] < -TOL for x in guess),
                     "readButNotFitted": sum(not fit.get(p["ref"], True) for p in b["parts"])}
 
     # connectors
@@ -347,13 +349,13 @@ def picture(r: dict, path: str) -> str:
 
 
 def table(rs: list) -> str:
-    out = ["board        outline  cuts(not read)  holes  thickness(laminate)  heights: n  median  SHORT(worst)  tall>0.5(worst)  guessed(short)  dnp read  "
+    out = ["board        outline  cuts(not read)  holes  thickness(laminate)  heights: n  median  SHORT(worst; silent)  tall>0.5(worst)  guessed(short)  outside plan>1(worst)  dnp read  "
            "| connectors: n  type wrong  out wrong  worst mouth | heat: maker's  named  watts"]
     for r in rs:
         h, c, q = r["heights"], r["connectorSummary"], r["heat"]
         out.append(f"{r['id']:12s} {r['outline']:7.3f}  {len(r['cutouts'])}({len(r['cutsNotRead'])})            {r['holes']['read']}/{r['holes']['maker']}    "
-                   f"{r['thickness']['read']:.2f}({r['thickness']['laminate']:.2f})           {h['matched']:4d}  {h['median']:6.2f}  {h['short']:3d}({h['worstShort']:.2f})     "
-                   f"{h['tall']:3d}({h['worstTall']:.2f})        {h['guessed']:3d}({h['guessedShort']})        {h['readButNotFitted']:3d}       |            {c['asked']:2d}  "
+                   f"{r['thickness']['read']:.2f}({r['thickness']['laminate']:.2f})           {h['matched']:4d}  {h['median']:6.2f}  {h['short']:3d}({h['worstShort']:.2f}; {h['silentShort']})      "
+                   f"{h['tall']:3d}({h['worstTall']:.2f})        {h['guessed']:3d}({h['guessedShort']})        {h['outside']:3d}({h['worstOutside']:.2f})        {h['readButNotFitted']:3d}       |            {c['asked']:2d}  "
                    f"{c['typeWrong']:9d}  {c['outWrong']:9d}  {c['worstMouth']!s:>11} |        {len(q['maker']):2d}     {len(q['named']):2d}    {len(q['withWatts']):2d}")
     return "\n".join(out)
 

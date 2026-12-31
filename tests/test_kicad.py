@@ -299,6 +299,37 @@ def test_a_part_marked_not_fitted_is_not_on_the_board():
     assert {p["ref"] for p in b["parts"]} == {"TP3", "U2"}
 
 
+def test_heights_from_names_as_libraries_write_them():
+    h = lambda n: kicad._name_height(n)[0]
+    # KiCad 5's libraries name a chip with no metric twin; the read was 3 mm for every one of them
+    assert h("Capacitors_SMD:C_0603") == 0.90 and h("Resistors_SMD:R_0402") == 0.40 and h("Resistor_SMD:R_0603_1608Metric_Pad0.98x0.95mm_HandSolder") == 0.50
+    # the height in the name: IPC-7351's hundredths, KiCad's _H
+    assert h("TLV62568DRLT:SOT50P160X60-6N") == 0.60 and h("QFN50P500X500X100-33N") == 1.00 and h("CAPC1608X90N") == 0.90
+    assert h("Button_Switch_THT:SW_PUSH_1P1T_6x3.5mm_H4.3_APEM_MJTP1243") == 4.3 and h("SW_PUSH_6mm_H5mm") == 5.0
+    assert h("Package_TO_SOT_SMD:SOT-583-8") == 0.70 and h("Connector_JST:JST_PH_S2B-PH-K_1x02_P2.00mm_Horizontal") == 4.85
+    assert h("Fuse:Fuse_0805_2012Metric") == 1.45                            # a resettable one is thicker than a resistor
+    assert h("mjtp1117:MJTP1117") is None and h("EKMC163111") is None        # a part number is not a height
+    # a power inductor's own number, only where its first pair is the side as drawn
+    sq = lambda a: [[0, 0], [a, 0], [a, a], [0, a]]
+    assert kicad._inductor_height("L_APV_ANR5040", sq(5.0)) == 4.0 and kicad._inductor_height("SRN6045TA", sq(6.0)) == 4.5
+    assert kicad._inductor_height("IHLP2020BZ", sq(5.2)) is None and kicad._inductor_height("L_Taiyo-Yuden_NR-40xx", sq(4.0)) is None
+
+
+def test_a_height_it_cannot_know_is_asked_for():
+    pad = '(pad "1" thru_hole circle (at -1.8 0) (size 1.5 1.5) (drill 0.8)) (pad "2" thru_hole circle (at 1.8 0) (size 1.5 1.5) (drill 0.8))'
+    pir = (f'(footprint "x:PIR" (layer "F.Cu") (at 5 2) (property "Reference" "U15") (property "Part Number" "EKMC1603111") (property "Manufacturer" "Panasonic") {pad})')
+    b = _mini(_fp("x:SW_X", "SW1", at="-8 5"), _fp("x:SW_X", "SW2", at="-8 -5"), pir,
+              _fp("x:Y", "U2", at="0 -5", extra='(property "MAXIMUM_PACKAGE_HEIGHT" "1.45mm")'))
+    assert {p["ref"]: p["height"] for p in b["parts"]}["U2"] == 1.45
+    ask = b["heightsWanted"]
+    assert [a["refs"] for a in ask] == [["SW1", "SW2"], ["U15"]] and ask[1]["part"] == "Panasonic EKMC1603111" and ask[1]["planFrom"] == "pads"
+    w = next(w for w in b["warnings"] if "SHORT" in w)
+    assert "U15 (Panasonic EKMC1603111" in w and "pads alone" in w
+    b = kicad.read_board(b["file"], heights={"U15": [22, 20, 20.2], "SW1": 1.6, "SW2": 1.6})
+    p = _parts(b)["U15"]
+    assert not b["heightsWanted"] and p["height"] == 20.2 and np.allclose(np.ptp(p["plan"], axis=0), [22, 20]) and np.allclose(np.mean(p["plan"], axis=0), [5, -2])
+
+
 if __name__ == "__main__":
     fails = 0
     for name, fn in list(globals().items()):

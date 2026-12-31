@@ -3685,8 +3685,11 @@ _KICAD = {"anyOf": [{"type": "string", "description": "the .kicad_pcb file"}, {"
                "description": "folders to find the footprints' 3D models in (also KiCad's own model folder "
                               "variables and the board's folder)"},
     "useModels": {"type": "boolean", "description": "read 3D models for part bodies and heights (default true)"},
-    "heights": {**_REF_MAP, "description": "mm a part stands off its face, by reference (over model and "
-                                           "package)"},
+    "heights": {"type": "object", "additionalProperties": {"anyOf": [
+        {"type": "number", "minimum": 0},
+        {"type": "array", "items": {"type": "number", "exclusiveMinimum": 0}, "minItems": 3, "maxItems": 3}]},
+        "description": "mm a part stands off its face, by reference (over model and package); [x, y, height]: its whole body on the "
+                       "board, centred on its pads, when its footprint draws only the pads"},
     "power": {**_REF_MAP, "description": "W of heat a part gives off, by reference (over a footprint Power "
                                          "field)"},
     "maxTemp": {**_REF_MAP, "description": "C a part must stay under, by reference"},

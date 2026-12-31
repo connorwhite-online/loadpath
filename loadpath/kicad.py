@@ -322,19 +322,30 @@ def _hull2(p):
 # (GCT USB4085/4105 3.2-3.31), micro-B 2.8 (Molex 47346 2.75), USB-A
 # horizontal 7.0, JST SH side entry 2.95 / top entry 4.25, JST PH top entry
 # 6.0, JST XH top entry 7.0, ESP32 WROOM modules 3.2 (datasheets 3.1-3.2),
-# 3225/2520/2016 crystals 1.0. A footprint's own `Height` field, a 3D model,
-# or the brief's `heights` map wins over all of these.
+# 3225/2520/2016 crystals 1.0; SOT-553/563/666 0.60 (JEDEC MO-293), DO-219AB
+# (SMF) 1.08, Hirose FH12 2.0 (its catalogue), Sensirion SCD4x 6.5 (its
+# datasheet v1.5). Those that say "measured" are KiCad's own library models as
+# they stand in the makers' populated boards of evals/boards.py and in the
+# TinyWATCH S3's (evals/truth), read 2026-12-31: a drawn size, not a maximum. A
+# footprint's own `Height` field, a 3D model, or the brief's `heights` map wins
+# over all of these.
 _CHIP_C = {"0201": 0.33, "0402": 0.55, "0603": 0.90, "0805": 1.45, "1206": 1.80, "1210": 2.70,
            "1812": 2.80, "2220": 2.80, "2010": 2.5, "2512": 2.8}
 _CHIP_R = {"0201": 0.26, "0402": 0.40, "0603": 0.50, "0805": 0.60, "1206": 0.65, "1210": 0.65,
            "2010": 0.70, "2512": 0.70, "1812": 0.70}
-_CHIP_L = {"0402": 0.55, "0603": 0.95, "0805": 1.25, "1206": 1.30, "1210": 2.0}
+_CHIP_L = {"0402": 0.55, "0603": 0.95, "0805": 1.25, "1206": 1.30, "1210": 2.50, "1008": 1.20}
+_CHIP_LED = {"0402": 0.50, "0603": 1.10, "0805": 1.10, "1206": 1.10}
+# no standard bounds a chip fuse, and a resettable one is thicker than the resistor it looks like: the tallest chip part of its size
+_CHIP_F = {k: max(_CHIP_C[k], _CHIP_R[k], _CHIP_L.get(k, 0.0)) for k in ("0402", "0603", "0805", "1206", "1210", "1812")}
 _HEIGHTS = [
     (r"^MountingHole|^Fiducial|^TestPoint|^SolderJumper|^NetTie|^Jumper:SolderJumper|^Symbol|^Logo"
      r"|^kibuzzard|^MountingEquipment", 0.0, "no body (hole, fiducial, test point, jumper)"),
     (r"(^|[_:])(SSOP|SOIC|SOP|TSSOP|MSOP|QFN|DFN|LQFP)[-_].*?_\d+(?:\.\d+)?x\d+(?:\.\d+)?x(\d+(?:\.\d+)?)mm",
      "name", "the package's height in its name"),
     (r"(?i)\d(?:\.\d+)?X\d+(?:\.\d+)?X(\d+(?:\.\d+)?)MM$", "name", "length x width x height at the end of its name"),
+    (r"_H(\d+(?:\.\d+)?)(?:mm)?(?=_|$)", "name", "_H and its height, as KiCad names a part"),
+    (r"^(?:[A-Z]{2,6})\d+P\d+X(?:\d+X)?(\d{2,3})(?=-|$)", "hundredths", "IPC-7351 name: it ends in the height in hundredths of a mm"),
+    (r"^(?:CAP|RES|IND|LED|DIO|FUS|SOD)[A-Z]{0,4}\d{4}X(\d{2,3})(?=[LMN]|[-_]|$)", "hundredths", "IPC-7351 name: it ends in the height in hundredths of a mm"),
     (r"(^|[_:])CP_EIA-\d{4}-(\d{2})", "tenths", "tantalum case: its EIA code ends in its height in tenths of a mm"),
     (r"(^|[_:])CP_Elec_\d+(?:\.\d+)?x(\d+(?:\.\d+)?)", "name", "can diameter x height in its name"),
     (r"_Axial_.*?_D(\d+(?:\.\d+)?)mm.*_Horizontal", "name", "an axial body laid flat: its diameter, in its name"),
@@ -343,19 +354,23 @@ _HEIGHTS = [
     (r"(^|[_:])D_DO-34_.*Horizontal", 1.90, "DO-34 (DO-204AG) body diameter max, laid flat"),
     (r"(^|[_:])LED_D5\.0mm", 8.70, "5 mm (T-1 3/4) LED, seated on its flange"),
     (r"(^|[_:])LED_D3\.0mm", 5.30, "3 mm (T-1) LED, seated on its flange"),
-    (r"(^|[_:])TO-92", 5.33, "TO-92 (TO-226AA) body height; leads left long stand it higher"),
+    (r"(^|[_:])TO-92", 7.30, "TO-92 on its leads as KiCad's model stands (measured; the TO-226AA body alone is 5.33)"),
     (r"(^|[_:])(TSSOP|HTSSOP)[-_]", 1.20, "JEDEC MO-153 TSSOP max seated height"),
     (r"(^|[_:])(MSOP|VSSOP|HVSSOP)[-_]", 1.10, "JEDEC MO-187 MSOP max seated height"),
     (r"(^|[_:])(SSOP|QSOP)[-_]", 2.00, "JEDEC MO-150 SSOP max seated height"),
     (r"(^|[_:])(SOIC|SOP|HSOP)[-_]", 1.75, "JEDEC MS-012 SOIC max seated height"),
-    (r"(^|[_:])(W|U|X)(QFN|DFN)[-_]", 0.80, "JEDEC MO-220 thin QFN/DFN max height"),
-    (r"(^|[_:])(V?QFN|DFN|TDFN|VDFN|HVQFN)[-_]", 1.00, "JEDEC MO-220 QFN/DFN max height"),
+    (r"(^|[_:])(W|U|X|T)(QFN|DFN|SON)[-_]", 0.80, "JEDEC MO-220 thin QFN/DFN max height"),
+    (r"(^|[_:])[A-Z]{0,2}(QFN|DFN|SON)[-_]", 1.00, "JEDEC MO-220 QFN/DFN max height"),
+    (r"(^|[_:])LGA-\d", 1.05, "land grid sensor package (12 and 14 pins, measured 1.03 and 0.78)"),
     (r"(^|[_:])LQFP[-_]", 1.60, "JEDEC MS-026 LQFP max seated height"),
     (r"(^|[_:])TQFP[-_]", 1.20, "JEDEC MS-026 TQFP max seated height"),
     (r"(^|[_:])PQFP[-_]", 3.40, "JEDEC MS-022 PQFP max seated height"),
     (r"(^|[_:])PLCC", 4.57, "JEDEC MS-018 PLCC max seated height"),
     (r"(^|[_:])DIP-\d+_W[\d.]+mm(?!.*Socket)", 5.33, "JEDEC MS-001 DIP max seated height"),
     (r"(^|[_:])(SOT-23|SOT23|TSOT-23)", 1.45, "JEDEC TO-236 SOT-23 max height"),
+    (r"(^|[_:])SOT-?(553|563|666)", 0.60, "JEDEC MO-293 SOT-563 max height"),
+    (r"(^|[_:])SOT-?583", 0.70, "SOT-583 (measured 0.70)"),
+    (r"(^|[_:])SOT-?723", 0.55, "SOT-723 (measured 0.55)"),
     (r"(^|[_:])(SOT-323|SOT-363|SC-70)", 1.10, "JEDEC SC-70 / SOT-323 max height"),
     (r"(^|[_:])SOT-89", 1.60, "JEDEC TO-243 SOT-89 max height"),
     (r"(^|[_:])SOT-223", 1.80, "JEDEC TO-261 SOT-223 max height"),
@@ -367,14 +382,13 @@ _HEIGHTS = [
     (r"(^|[_:])D_SOD-123", 1.35, "SOD-123 max height"),
     (r"(^|[_:])D_SOD-323", 1.10, "SOD-323 max height"),
     (r"(^|[_:])D_SOD-523", 0.70, "SOD-523 max height"),
-    (r"(^|[_:])LED_0603", 0.80, "0603 chip LED"),
-    (r"(^|[_:])LED_0805", 1.10, "0805 chip LED"),
-    (r"(^|[_:])C_(\d{4})_\d{4}Metric", "chipC", "MLCC maximum thickness for its size"),
-    (r"(^|[_:])C(\d{4})$", "chipC", "MLCC maximum thickness for its size"),
-    (r"(^|[_:])R_(\d{4})_\d{4}Metric", "chipR", "thick-film chip resistor thickness for its size"),
-    (r"(^|[_:])R(\d{4})$", "chipR", "thick-film chip resistor thickness for its size"),
-    (r"(^|[_:])L_(\d{4})_\d{4}Metric", "chipL", "multilayer chip inductor thickness for its size"),
-    (r"(^|[_:])L(\d{4})$", "chipL", "multilayer chip inductor thickness for its size"),
+    (r"(^|[_:])D_SMF", 1.08, "DO-219AB (SMF) max height"),
+    # a chip size with or without KiCad 5's metric twin: C_0603_1608Metric, C_0603, C_0603_HandSoldering, C0603
+    (r"(^|[_:])LED_?(\d{4})(?=_|$)", "chipLED", "chip LED of its size (measured)"),
+    (r"(^|[_:])C_?(\d{4})(?=_|$)", "chipC", "MLCC maximum thickness for its size"),
+    (r"(^|[_:])R_?(\d{4})(?=_|$)", "chipR", "thick-film chip resistor thickness for its size"),
+    (r"(^|[_:])L_?(\d{4})(?=_|$)", "chipL", "multilayer chip inductor thickness for its size"),
+    (r"(^|[_:])Fuse_?(\d{4})(?=_|$)", "chipF", "chip fuse, taken as thick as the tallest chip of its size"),
     (r"(^|[_:])(PinHeader|PinSocket)_\d+x\d+_P2\.54mm_Vertical", 8.50,
      "2.54 mm header/socket: 2.5 mm insulator + 6 mm pin"),
     (r"(^|[_:])(PinHeader|PinSocket)_\d+x\d+_P2\.54mm_Horizontal", 2.54 + 0.2,
@@ -386,6 +400,12 @@ _HEIGHTS = [
     (r"(^|[_:])JST_SH_.*Horizontal", 2.95, "JST SH side entry (SM..B-SRSS-TB)"),
     (r"(^|[_:])JST_SH_.*Vertical", 4.25, "JST SH top entry (BM..B-SRSS-TB)"),
     (r"(^|[_:])JST_PH_.*Vertical", 6.00, "JST PH top entry (B..B-PH-K)"),
+    (r"(^|[_:])JST_PH_S\d+B-PH-K.*Horizontal", 4.85, "JST PH side entry, through hole (S..B-PH-K; measured)"),
+    (r"(^|[_:])JST_GH_.*Vertical", 4.20, "JST GH top entry (BM..B-GHS-TBT; measured)"),
+    (r"(^|[_:])Molex_PicoBlade_53261", 3.40, "Molex PicoBlade 53261 side entry (measured)"),
+    (r"(^|[_:])Hirose_FH12-", 2.00, "Hirose FH12 flat-cable socket (its catalogue; the FH12S is 2.4)"),
+    (r"(^|[_:])Sensirion_SCD4x", 6.50, "Sensirion SCD4x (its datasheet)"),
+    (r"(^|[_:])SW_SPST_B3U", 1.60, "Omron B3U tact switch (measured)"),
     (r"(^|[_:])JST_XH_.*Vertical", 7.00, "JST XH top entry (B..B-XH-A)"),
     (r"ESP32-(S3-)?WROOM", 3.20, "ESP32 WROOM module (datasheets 3.1-3.2 mm)"),
     (r"(^|[_:])Crystal_SMD_(3225|2520|2016)", 1.00, "3225/2520/2016 SMD crystal"),
@@ -426,6 +446,19 @@ def _family(fp: str, ref: str) -> str:
     return "part"
 
 
+def _inductor_height(name: str, plan) -> float | None:
+    """A moulded power inductor's own number: length and height in tenths of a millimetre (ANR5040, SWPA4030, SRN6045: 5.0 x 4.0, 4.0 x 3.0, 6.0 x 4.5 mm).
+    Taken only where the first pair is the side of the body as drawn (0.5 mm), so a part number that counts something else gives nothing."""
+    q = np.asarray(plan, float)
+    e = np.linalg.norm(np.roll(q, -1, axis=0) - q, axis=1)
+    side = float(e.max())
+    for m in re.finditer(r"[A-Za-z](\d\d)(\d\d)(?!\d)", name):
+        a, h = 0.1 * float(m.group(1)), 0.1 * float(m.group(2))
+        if abs(a - side) <= 0.5 and 0.8 <= h <= 1.2 * a:
+            return round(h, 2)
+    return None
+
+
 def _name_height(fp: str):
     n = fp.split(":")[-1]
     for pat, h, why in _HEIGHTS:
@@ -436,8 +469,10 @@ def _name_height(fp: str):
             return float(m.groups()[-1]), why
         if h == "tenths":
             return round(0.1 * float(m.groups()[-1]), 3), why
-        if h in ("chipC", "chipR", "chipL"):
-            tab = {"chipC": _CHIP_C, "chipR": _CHIP_R, "chipL": _CHIP_L}[h]
+        if h == "hundredths":
+            return round(0.01 * float(m.groups()[-1]), 3), why
+        if h in ("chipC", "chipR", "chipL", "chipF", "chipLED"):
+            tab = {"chipC": _CHIP_C, "chipR": _CHIP_R, "chipL": _CHIP_L, "chipF": _CHIP_F, "chipLED": _CHIP_LED}[h]
             code = m.group(2)
             if code in tab:
                 return tab[code], why
@@ -682,7 +717,8 @@ def read_board(path, *, models=None, heights=None, power=None, max_temp=None, ma
                default_height: float = 3.0, lead_protrusion: float = 1.5, edge_reach: float = 2.0,
                copper_fill: float = 0.5, connectors=None, use_models: bool = True) -> dict:
     """Read a .kicad_pcb. See the module docstring. heights, power, max_temp,
-    masses: {reference: value} (mm, W, C, g) over what the file says;
+    masses: {reference: value} (mm, W, C, g) over what the file says, a height
+    also as the whole body [x, y, height] on the board, centred on its pads;
     connectors: {reference: {out, type}} to say which way one faces, or that
     a part is a socket of that kind (`_SOCKETS`) where its name does not; models:
     folders to look for 3D models in.
@@ -809,11 +845,14 @@ def read_board(path, *, models=None, heights=None, power=None, max_temp=None, ma
             if d < max(r_head, r_sleeve) - 1e-6:
                 warnings.append(f"{h['ref']} ({h['screw']}): {p['ref']} is {d:.2f} mm from its centre, inside the "
                                 f"screw head's or the sleeve's {max(r_head, r_sleeve):.2f} mm")
-    assumed = [p["ref"] for p in parts if p["heightFrom"] == "assumed"]
-    if assumed:
-        warnings.append(f"{len(assumed)} parts have no model, no Height field and no known package; "
-                        f"{default_height:g} mm assumed (give heights): {', '.join(assumed[:20])}"
-                        + (" ..." if len(assumed) > 20 else ""))
+    ask = _heights_wanted(parts)
+    if ask:
+        n = sum(len(a["refs"]) for a in ask)
+        warnings.append(f"{n} parts have no model, no Height field and no known package: {default_height:g} mm is assumed, which may be SHORT of the part. "
+                        "Give heights for " + "; ".join(
+                            f"{', '.join(a['refs'][:12])}{' ...' if len(a['refs']) > 12 else ''} ({a['part'] or a['value'] or a['footprint'].split(':')[-1]}, "
+                            f"{a['plan'][0]:g} x {a['plan'][1]:g} mm{', of its pads alone' if a['planFrom'] == 'pads' else ''}"
+                            f"{', perhaps %g by the name of its model' % a['hint'][0] if a.get('hint') else ''})" for a in ask[:12]) + (f"; and {len(ask) - 12} more kinds" if len(ask) > 12 else ""))
     if unfitted:
         warnings.append(f"{len(unfitted)} footprints are marked not fitted (do not populate) and have no body here; name one in heights to stand it up: "
                         + ", ".join(unfitted[:20]) + (" ..." if len(unfitted) > 20 else ""))
@@ -825,7 +864,24 @@ def read_board(path, *, models=None, heights=None, power=None, max_temp=None, ma
             "cutouts": [np.round(c, 4).tolist() for c in cut], "origin": np.round(ck, 4).tolist(),
             "copper": {"layers": len(cu_t), "thickness": round(t_cu, 4), "fill": copper_fill},
             "mass": round(m_board, 6), "conductivity": round(k_plane, 2), "parts": parts, "holes": holes,
-            "notFitted": unfitted, "warnings": warnings}
+            "notFitted": unfitted, "heightsWanted": ask, "warnings": warnings}
+
+
+def _heights_wanted(parts) -> list:
+    """The parts whose height is only assumed, one entry per kind, the largest first (what stands tallest is seldom small): what to look up, and where."""
+    kinds = {}
+    for p in parts:
+        if p["heightFrom"] == "assumed":
+            k = kinds.setdefault((p["footprint"].split(":")[-1].replace("_FG", ""), p.get("part") or p["value"]), {"refs": [], "p": p})
+            k["refs"].append(p["ref"])
+    out = []
+    for k in kinds.values():
+        p, q = k["p"], np.asarray(k["p"]["plan"], float)
+        e = np.sort(np.linalg.norm(np.roll(q, -1, axis=0) - q, axis=1))[::-1] if len(q) == 4 else np.sort(np.ptp(q, axis=0))[::-1]
+        out.append({"refs": sorted(k["refs"]), "footprint": p["footprint"], "value": p["value"], "part": p.get("part", ""), "datasheet": p.get("datasheet", ""),
+                    "plan": [round(float(e[0]), 1), round(float(e[-1]), 1)], "planFrom": p["planFrom"], "throughHole": p["throughHole"], "assumed": p["height"],
+                    **({"model": p["modelName"]} if p.get("modelName") else {}), **({"hint": p["heightHint"]} if p.get("heightHint") else {})})
+    return sorted(out, key=lambda a: -a["plan"][0] * a["plan"][1])
 
 
 def _fp_to_kicad(p, X0, Y0, A):
@@ -850,9 +906,27 @@ def _props(fp):
     return out
 
 
+def _height_field(pr):
+    """(mm, where from) of a field that states the part's height: `Height`, or a parts library's own words for it (SnapEDA writes MAXIMUM_PACKAGE_HEIGHT)."""
+    for k, v in pr.items():
+        w = re.sub(r"[^a-z]", "", k.lower())
+        if re.fullmatch(r"(max(imum)?)?(package|component|body|part|seated)?height(max|mm)?", w):
+            x = _quantity(v, "mm")
+            if x is not None and x > 0:
+                return x, f"footprint {k} field"
+    return None
+
+
+def _part_number(pr) -> str:
+    """Maker and part number from a footprint's fields, whatever the library calls them."""
+    f = {re.sub(r"[^a-z]", "", k.lower()): str(v).strip() for k, v in pr.items()}
+    mpn = next((f[k] for k in ("mpn", "partnumber", "manufacturerpartnumber", "manufacturerpartno", "mfrpartno", "mfrpn", "mfpn", "mp") if f.get(k)), "")
+    return " ".join(x for x in (next((f[k] for k in ("manufacturer", "mfr", "mf") if f.get(k)), "") if mpn else "", mpn) if x)
+
+
 def _not_fitted(fp) -> bool:
     """Marked "do not populate" by the designer: KiCad 7's `dnp` attribute, or a DNP field that says yes. A mounting hole is a hole all the same."""
-    if re.match(r"MountingHole", str(fp[1]).split(":")[-1]):
+    if re.match(r"MountingHole", str(fp[1]).split(":")[-1]) or "board_only" in [str(a) for a in (_one(fp, "attr") or [])[1:]]:
         return False
     if "dnp" in [str(a) for a in (_one(fp, "attr") or [])[1:]]:
         return True
@@ -934,19 +1008,26 @@ def _footprint(fp, to_board, t, bdir, models, heights, power, max_temp, masses, 
                                 [P[:, 0].max(), P[:, 1].max()], [P[:, 0].min(), P[:, 1].max()]]) +
                       np.array([[-.25, -.25], [.25, -.25], [.25, .25], [-.25, .25]]))
         plan_from = "pads"
-    if plan is None:
+    size_given = heights.get(ref) if isinstance(heights.get(ref), (list, tuple)) else None
+    if plan is None and size_given is None:
         return None
-    plan_b = kb(plan)
+    if size_given is not None:              # the whole body told: x by y on the board, centred on its pads (else its origin)
+        P = kb(np.array([p["at"] for p in pads])) if pads else kb([0.0, 0.0])
+        c, half = 0.5 * (P.min(axis=0) + P.max(axis=0)), 0.5 * np.asarray(size_given[:2], float)
+        plan_b, plan_from = c + half * np.array([[-1, -1], [1, -1], [1, 1], [-1, 1]]), "brief"
+    else:
+        plan_b = kb(plan)
     if _area(plan_b) < 0:
         plan_b = plan_b[::-1]
 
     # height: the brief, the footprint's field, its 3D model, its package
     height, h_from, hull = None, None, None
     model_file, body_mesh = None, None
+    said = _height_field(pr)
     if ref in heights:
-        height, h_from = float(heights[ref]), "brief"
-    elif pr.get("Height") is not None and _quantity(pr["Height"], "mm") is not None:
-        height, h_from = _quantity(pr["Height"], "mm"), "footprint Height field"
+        height, h_from = float(size_given[2] if size_given is not None else heights[ref]), "brief"
+    elif said is not None:
+        height, h_from = said
     if use_models:
         Ms = [m for m in _all(fp, "model") if not _flag(m, "hide")]
         P3, M3 = [], []
@@ -1000,6 +1081,9 @@ def _footprint(fp, to_board, t, bdir, models, heights, power, max_temp, masses, 
                 height, h_from = round(mh, 3), "3D model"
     if height is None:
         h, why = _name_height(name)
+        if h is None and re.match(r"L_|IND|Inductor", lname):
+            h = next((x for x in (_inductor_height(str(w), plan_b) for w in (lname, _part_number(pr), pr.get("Value") or "") if w) if x), None)
+            why = "its part number: length and height in tenths of a mm, the length as drawn"
         if h is not None:
             height, h_from = h, f"package: {why}"
     if height is None:
@@ -1051,6 +1135,16 @@ def _footprint(fp, to_board, t, bdir, models, heights, power, max_temp, masses, 
            "height": round(float(height), 4), "heightFrom": h_from,
            "z": ([round(t, 4), round(t + height, 4)] if side == "top" else [round(-height, 4), 0.0]),
            "mass": round(mass_g * 1e-3, 7), "massFrom": m_from, "throughHole": tht, "pads": pads_b}
+    # the models the footprint shows, by name and by how far off the face each stands: the files are mostly not here, the names are
+    shown = [(re.split(r"[/\\]", os.path.splitext(str(m[1]))[0])[-1], float(_model_transform(m)[2][2])) for m in _all(fp, "model") if not _flag(m, "hide")]
+    if shown and h_from == "assumed":
+        hint, why = _name_height(shown[0][0])
+        rec["modelName"] = shown[0][0]
+        if hint:
+            rec["heightHint"] = [hint, f"its 3D model is named {shown[0][0]}: {why}"]
+    for k, v in (("part", _part_number(pr)), ("datasheet", str(pr.get("Datasheet") or "").strip("~ ")), ("description", str(pr.get("Description") or pr.get("ki_description") or ""))):
+        if v:
+            rec[k] = v
     if hull is not None:
         rec["model"] = model_file
         rec["_hull"] = hull
