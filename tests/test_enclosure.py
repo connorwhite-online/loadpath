@@ -798,3 +798,38 @@ def test_a_connector_load_without_a_way_out_fails_up_front():
         assert "out" in str(e), e
     else:
         raise AssertionError("ran a connector load with no way out")
+
+
+def test_a_socket_rule_locates_its_board_unless_explicitly_given():
+    from loadpath.shapes import Box
+
+    b = product()
+    board, socket = b["components"][:2]
+    del board["rotate"]
+    outer = Box([-25, -17, -10], [25, 17, 10])
+    port = {"id": "port", "shape": Box([-5, -19, -1], [5, -16, 3]), "inward": "+y"}
+
+    def layout():
+        return place(outer, [board, socket], openings=[port], pitch=1.0)["best"]["components"]
+
+    placed = layout()
+    assert placed["board"]["auto"] and placed["conn"]["matrix"] == placed["board"]["matrix"]
+    assert placed["conn"]["bounds"][0][1] <= -16
+    board["place"] = "given"
+    given = layout()
+    assert not given["board"]["auto"] and given["conn"]["translation"] == [0., 0., 0.]
+
+
+def test_impossible_socket_orientation_reports_the_rule_before_assembly(tmp_path):
+    import pytest
+
+    b = product()
+    b["exterior"] = {"type": "box", "min": [-25, -17, -10], "max": [25, 17, 10]}
+    b["components"] = b["components"][:2]
+    b["assembly"] = ["board"]
+    b["components"][1]["alignTo"]["face"] = "+z"
+    b["loads"]["connector"] = {"component": "conn", "type": "usb-c"}
+    events = []
+    with pytest.raises(ValueError, match=r"conn\.alignTo.*board.*\+z.*port"):
+        enclosure(b, None, str(tmp_path), on_progress=lambda e, *_: events.append(e))
+    assert not any(e["stage"] == "assembly" for e in events)

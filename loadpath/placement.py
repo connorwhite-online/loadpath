@@ -36,7 +36,7 @@ not the grid's.
 Nothing here changes the exterior. A part that fits nowhere is reported
 with the closest it came, which is the designer's (or the agent's) to
 resolve: a smaller part, a different orientation, or a change to the
-exterior.
+exterior. Group alignment checked on the board and socket in tests/test_enclosure.py.
 """
 from __future__ import annotations
 
@@ -265,12 +265,14 @@ def place(exterior, components: list, *, skin: float = 1.0, openings=None, fixed
             out += members(k)
         return out
 
-    def is_auto(c):
+    def is_auto(c, mem):
         v = c.get("place")
         if v is not None:
             return v == "auto"
-        return any(c.get(k) is not None for k in ("against", "alignTo", "under", "near", "rotate")) \
-            or c.get("size") is not None
+        # A socket's port locates the board too. A child's size alone
+        # describes geometry and must not move an as-drawn assembly.
+        return c.get("size") is not None or c.get("rotate") is not None or any(
+            byid[m].get(k) is not None for m in mem for k in ("against", "alignTo", "under", "near"))
 
     lo, hi = exterior.bounds()
     ext_len = np.asarray(hi) - np.asarray(lo)
@@ -317,7 +319,7 @@ def place(exterior, components: list, *, skin: float = 1.0, openings=None, fixed
             continue
         mem = members(cid)
         rl = [(m, byid[m]) for m in mem]
-        if not is_auto(c):
+        if not is_auto(c, mem):
             given.append(cid)
             continue
         rot = rotations(c.get("rotate", "any"))
@@ -373,7 +375,7 @@ def place(exterior, components: list, *, skin: float = 1.0, openings=None, fixed
 
     def line_rule(g, R):
         """(member, face point in the pivot frame rotated, axis, line point,
-        tolerance) or None; and whether R is allowed for it."""
+        tolerance) or None, and why R is excluded if it is."""
         for m, c in g.rules:
             if c.get("alignTo") is not None:
                 a = c["alignTo"]
@@ -386,29 +388,28 @@ def place(exterior, components: list, *, skin: float = 1.0, openings=None, fixed
                 out = -_axis_vec(o["inward"]) if o.get("inward") else _snap(oc - cav_centre)
                 face = _axis_vec(a.get("face", "+x"))
                 if np.linalg.norm(R @ face - out) > 1e-6:
-                    return None, False
+                    return None, (f"{m}.alignTo: no allowed rotation of {g.id} points face "
+                                  f"{_axis_name(face)} out of opening {oid}")
                 fp = R @ _face_point(g.member_verts(m), face)
                 return {"member": m, "kind": "alignTo", "fp": fp, "axis": out, "p0": oc, "opening": oid,
-                        "recess": float(a.get("recess", 0.3))}, True
+                        "recess": float(a.get("recess", 0.3))}, None
             if c.get("under") is not None:
                 u = c["under"]
                 d = _axis_vec(u.get("direction", "-z"))
                 face = _axis_vec(u.get("face", _axis_name(-d)))
                 if np.linalg.norm(R @ face + d) > 1e-6:
-                    return None, False
+                    return None, (f"{m}.under: no allowed rotation of {g.id} points face "
+                                  f"{_axis_name(face)} toward {_axis_name(-d)}")
                 fp = R @ _face_point(g.member_verts(m), face)
                 return {"member": m, "kind": "under", "fp": fp, "axis": -d, "p0": np.asarray(u["at"], float),
-                        "gap": float(u.get("gap", g.margin))}, True
-        return None, True
+                        "gap": float(u.get("gap", g.margin))}, None
+        return None, None
 
-    def candidates(g, occ_state, placed, K, per_rot=4):
+    def candidates(g, orientations, occ_state, placed, K, per_rot=4):
         """Up to K (cost, R, t, info) for group g given the room left, at most
         per_rot of them in any one orientation."""
         out = []
-        for ri, R in enumerate(g.rots):
-            lr, ok = line_rule(g, R)
-            if not ok:
-                continue
+        for ri, R, lr in orientations:
             mg = g.margin
             if lr is not None and lr["kind"] == "alignTo":
                 # the recess is the face's own stand-off from the exterior,
@@ -517,6 +518,16 @@ def place(exterior, components: list, *, skin: float = 1.0, openings=None, fixed
     for gi, g in enumerate(order):
         if on_progress:
             on_progress({"stage": "placement", "message": f"placing {g.id} ({gi + 1}/{len(order)})"})
+        # A conflict between the member's face and the group's allowed
+        # rotations is independent of translations and assembly paths.
+        orientations = []
+        for ri, R in enumerate(g.rots):
+            lr, reason = line_rule(g, R)
+            if reason is None:
+                orientations.append((ri, R, lr))
+        if g.rots and not orientations:
+            blocked[g.id] = {"reason": reason, "volume": round(g.volume, 1), "orientationConflict": True}
+            continue
         # the cheapest few positions first; when none of them holds up (on
         # exact distances, or for its way in), eight times as many: a strong
         # cost term (heat) ranks the tight corners first, and those are the
@@ -530,7 +541,7 @@ def place(exterior, components: list, *, skin: float = 1.0, openings=None, fixed
                 placed["__half__"] = s["halves"]
                 if quick is not None:
                     placed["__tf__"] = _member_tf(s["poses"], gb_all, given_shapes)
-                cands = candidates(g, s["occ"], placed, max(3 * beam, 6) * widen, 4 * widen)
+                cands = candidates(g, orientations, s["occ"], placed, max(3 * beam, 6) * widen, 4 * widen)
                 if not cands:
                     continue
                 for cost, ri, R, t, lr in cands:

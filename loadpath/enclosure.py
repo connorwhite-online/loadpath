@@ -556,7 +556,8 @@ def enclosure(brief: dict, base_dir: str | None, out_dir: str, on_progress=None)
     # to have. Only when some part has no place it can slide into are
     # positions it must be turned to reach let in
     pr = lay_out(False)
-    if aware and (pr["best"] is None or pr["blocked"]) and any(tilt_of(c["id"]) for c in comps):
+    retry = any(not failure.get("orientationConflict") for failure in pr["blocked"].values())
+    if aware and (pr["best"] is None or retry) and any(tilt_of(c["id"]) for c in comps):
         if on_progress:
             on_progress({"stage": "placement", "message": "no layout by straight slides: letting parts turn"})
         again = lay_out(True)
@@ -570,6 +571,14 @@ def enclosure(brief: dict, base_dir: str | None, out_dir: str, on_progress=None)
         while c.get("installedOn"):
             c = byid[c["installedOn"]]
         return c["id"]
+
+    # A load on an unplaced board cannot be applied. Preserve the
+    # placement diagnosis before building paths and mounts for other parts.
+    for cn in _listify((b.get("loads") or {}).get("connector")):
+        cid = cn["component"]
+        if cid in byid and root(cid) in pr["blocked"]:
+            why = pr["blocked"][root(cid)]["reason"]
+            raise ValueError(f"loads.connector {cid}: group {root(cid)} could not be placed ({why})")
 
     rest = _axis_vec(b.get("rest", "-z"))
 

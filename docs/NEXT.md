@@ -106,7 +106,7 @@ Open, in order of weight:
    [VISION.md](VISION.md))
 3. **Class-A highlight ripple.** Every car face and most bench faces still fail the extrema count; the fair-ribbon
    and fitting work reduces it but does not remove it. ([VISION.md](VISION.md), [CLASS-A.md](CLASS-A.md))
-4. **Enclosure from a sentence.** Placement fails with an error naming the wrong component, and is slow. (gap 11)
+4. **Enclosure from a sentence.** Reduce time to a checked placement and assembly path while holding connector recess and clearances. (gap 11)
 5. **Function parts with no route:** a prescribed deflection as a load (the snap itself), a duct designed from its
    ports and flow. (gap 12)
 6. **Strength set by something the study drew:** how much radius a keep-out notch needs beyond round shaft shoulders; a bore held rigidly all round
