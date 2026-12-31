@@ -296,7 +296,7 @@ def write_docs(rows, evals):
     by_name = {r["case"]: r for r in cases}
     picks = [by_name[n] for n in README_PICKS if n in by_name] or cases[:2 * COLS]
     hx = [(n, cap) for n, cap, *_ in HEATX if exist("heatx", f"{n}.png")]
-    readme = [START, "", "## Examples", "",
+    readme = [START, "", "## More from the eval suite", "",
               f"Parts from the eval suite, each re-analysed on the delivered mesh. "
               f"Blue arrows are loads, red is space to keep clear. Simulated results: every view, stress map "
               f"and number is in [docs/GALLERY.md](docs/GALLERY.md).", "",
@@ -314,12 +314,9 @@ def write_docs(rows, evals):
     block = "\n".join(readme)
     if START in text and END in text:
         text = text[:text.index(START)] + block + text[text.index(END) + len(END):]
-    else:
-        # first run: before Install
-        at = text.index("## Install") if "## Install" in text else len(text)
-        text = text[:at] + block + "\n\n" + text[at:]
-    with open(README, "w") as fh:
-        fh.write(text)
+        with open(README, "w") as fh:
+            fh.write(text)
+    # no markers: the README keeps its own hand-picked pictures (its byte budget is small); GALLERY.md has them all
 
     g = ["# Gallery", "", _stamp(evals), "", "**Numbers here predate later fixes** (process-aware masses, the 0.1.8 strength check); current rows are in `loadpath/evals/baselines/full.json`. "
          "Regenerate with the commands at the top of "
