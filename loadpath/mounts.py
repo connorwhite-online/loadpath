@@ -1377,6 +1377,37 @@ def _touching(job, part, d, reach=1.6):
     return out
 
 
+GLUED = {"glue", "tape"}
+_BOND = 0.5                         # mm a glue line or a tape spans; as `_report` reads a part that touches the next
+
+
+def _bond(job, part, shell) -> dict | None:
+    """Where a glued or taped part meets the wall of the half it goes into: {"d", "gap", "area", "points"}, the way
+    with the most wall within `_BOND`, the points four spread over that patch. None where it meets no wall, and only
+    what is drawn for it holds it."""
+    import trimesh
+    P, fi = trimesh.sample.sample_surface(part.mesh, 3000, seed=0)
+    N = part.mesh.face_normals[fi]
+    ts = np.arange(0.0, _BOND + 0.01, 0.1)
+    best = None
+    for name in ("-x", "+x", "-y", "+y", "-z", "+z"):
+        d = _vec(name)
+        Q = P[N @ d > 0.7]
+        if not len(Q):
+            continue
+        S = np.asarray(shell.solid((Q[:, None, :] + ts[None, :, None] * d).reshape(-1, 3))).reshape(len(Q), -1)
+        # wall behind the glue, not the lip of a window it looks out of
+        hit = (S < 0.0).any(axis=1)
+        area = float(part.mesh.area) * hit.sum() / len(P)
+        if hit.sum() >= 8 and (best is None or area > best["area"]):
+            H = Q[hit]
+            u, v = _vec("+y" if name[1] == "x" else "+x"), _vec("+y" if name[1] == "z" else "+z")
+            c = H - H.mean(axis=0)
+            pts = [H[int(np.argmax(c @ (a * u + b * v)))] for a in (-1, 1) for b in (-1, 1)]
+            best = {"d": d, "gap": round(float(ts[np.argmax(S[hit] < 0.0, axis=1)].min()), 2), "area": area, "points": pts}
+    return best
+
+
 # ---------------------------------------------------------------------------
 # the whole product
 
@@ -1676,7 +1707,15 @@ def _report(job, part, feats, drop, why, home, warnings):
         if got:
             extra[name] = got
             cs += [(None, {"p": q, "d": d, "what": got[0]["by"]}) for q in _patch(job, part, d, got[0]["by"].split(":")[1])]
-    if part.held:
+    bond = _bond(job, part, home) if part.held in GLUED else None
+    if bond:
+        # the glue line holds it every way, over its whole patch: read at the ribs' few seats alone, which can stand
+        # side by side, a pad of 0.3 g loaded them with 3,100 N
+        cs += [(None, {"p": q, "d": s * _vec(w), "what": "bond"}) for q in bond["points"]
+               for w in ("+x", "+y", "+z") for s in (1.0, -1.0)]
+        for name in ("-x", "+x", "-y", "+y", "-z", "+z"):
+            extra.setdefault(name, []).append({"by": f"held:{part.held}", "gap": bond["gap"], "area": round(bond["area"], 1)})
+    elif part.held:
         # what the brief says holds it pulls back on the face it sits on
         seats = [c for _, c in cs if c["what"] == "seat"] or [c for _, c in cs]
         for c in list(seats):
@@ -1899,6 +1938,10 @@ def into_study(study: dict, result: dict, out_dir: str, home: dict, trim: dict |
                                       "force": _r(push, 4)})
                     elif c["what"] == "held":
                         rows_.append({"region": f"mount-{pid}", "force": _r(push, 4), "at": _r(c["p"], 3)})
+                    elif c["what"] == "bond":
+                        q = np.asarray(c["p"], float)
+                        rows_.append({"region": "skin", "force": _r(push, 4), "shape": {
+                            "type": "box", "min": _r(q - 1.5), "max": _r(q + 1.5)}})
                     else:
                         o = c["what"].split(":")[1]
                         q = job.parts[o]

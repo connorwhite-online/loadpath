@@ -191,3 +191,20 @@ def test_a_loaded_rib_tip_the_grid_lost_is_joined_back():
     # a keep-out across the rib leaves the tip loose, and the study says so instead
     cut = ((c[:, 0] > 6) & (c[:, 0] < 8)).astype(float)
     assert _reach_tips([ld], {"mount-x": rib}, kept, cut, c, dims, h).sum() == kept.sum()
+
+
+def test_a_glued_part_hangs_from_its_whole_patch():
+    """A light pad glued under a roof: its load goes into the wall over the patch, not as a couple on two ribs' tips."""
+    from loadpath.shapes import MeshShape
+    ext = MeshShape(_box([-15, -15, -8], [15, 15, 8]))
+    halves = [mounts.Shell(k, np.array([0, 0, s]), lambda p, s=s: np.maximum.reduce(
+        [ext.sdf(p), -1.0 - ext.sdf(p), s * np.asarray(p, float).reshape(-1, 3)[:, 2]]), home=h)
+        for k, s, h in (("base", 1.0, set()), ("cover", -1.0, {"pad"}))]
+    pad = mounts.Part("pad", _box([-7, -7, 5.5], [7, 7, 6.9]), mass=0.0003, held="glue", com=np.array([0, 0, 6.2]),
+                      legs=[(np.array([0.0, 0.0, -1.0]), None)], order=0, kind="board")
+    job = mounts._Job(ext, [pad], halves, 1.0, "pa12", "mjf", None, 0.8, 1.5)
+    got = mounts._bond(job, pad, halves[1])
+    assert got["d"].tolist() == [0, 0, 1] and got["gap"] <= 0.2 and got["area"] == pytest.approx(196, rel=0.1)
+    r = mounts.hold(ext, [pad], halves, 1.0, "pa12", "mjf", None, 0.8, 1.5, {f: 500.0 for f in ("-x", "+x", "-z", "+z")})
+    pushes = mounts.reactions([c for _, c in pad.contacts], [0, 0, -1.5], pad.com)
+    assert not r["parts"]["pad"]["open"] and pushes["left"] < 0.05 and max(pushes["f"]) < 1.5
