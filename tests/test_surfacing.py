@@ -2037,6 +2037,53 @@ def test_world_space_roundoff_cannot_hide_behind_an_exact_height_fit():
         S.fit_scattered_panel(points + 1e13, **settings)
 
 
+def test_scattered_projection_batches_distinct_peaks_on_shared_edges(monkeypatch):
+    from loadpath.panelerror import _MeshPeak
+
+    # Each strip interpolates the four corner heights of 4u(1-u) + v(1-v).
+    # The two triangles in a strip share the same peak on their diagonal.
+    u, v = np.meshgrid([0., 1.], [0., .5, 1.])
+    uv = np.column_stack((u.ravel(), v.ravel()))
+    faces = np.array([[0, 1, 3], [0, 3, 2], [2, 3, 5], [2, 5, 4]])
+    i = np.arange(6)
+    b = i*(5-i)/20
+    h = (4*b[:, None] + b[None, :]).ravel()
+    args = uv, (v*(1-v)).ravel(), faces, (6, 6)
+    mesh = _MeshPeak(*args, 1.03, .001)
+    assert mesh.add_violation(h, batch=True)
+    assert mesh.values == [.125, .125]
+    expected = [mesh.row([.5, t]) for t in (.25, .75)]
+    np.testing.assert_array_equal(mesh.rows, expected)
+
+    # The observed peak of 1.0625 exceeds this projection target but
+    # the global upper bound already fits inside the reserved margin.
+    accepted = _MeshPeak(*args, 1.06325, .001)
+    assert not accepted.add_violation(h, batch=True)
+    assert not accepted.rows
+
+    # Even without room for extra rows the global witness must survive.
+    monkeypatch.setattr(S, "_BASIS_CACHE_MAX_ENTRY", h.nbytes)
+    limited = _MeshPeak(*args, 1.03, .001)
+    assert limited.add_violation(h, batch=True)
+    np.testing.assert_array_equal(limited.rows, expected[:1])
+
+
+def test_scattered_projection_resolves_parallel_crests_with_a_single_quintic_span():
+    from loadpath.panelerror import triangle_peak
+
+    # Correcting one triangle at a time on this symmetric crown led to
+    # dependent active rows before the other crests could be constrained.
+    x, y = np.meshgrid(np.linspace(-10, 10, 9), np.linspace(-6, 6, 9))
+    z = .8*np.cos(.3*x) + y*y/20
+    points = np.column_stack((x.ravel(), y.ravel(), z.ravel()))
+    i = np.arange(x.size).reshape(x.shape)[:-1, :-1].ravel()
+    faces = (i[:, None, None] + [[0, 1, 9], [9, 1, 10]]).reshape(-1, 3)
+    fit = S.fit_scattered_panel(points, .12, (6, 6), max_deviation=.12, peak_method="project",
+                                triangles=faces, triangle_precision=.0001)
+    assert fit.fit["rmsDeviation"] <= .12
+    assert triangle_peak(fit.face(), points, faces, fit.sample_uv, .00001)["upper"] <= .12
+
+
 def test_projection_adds_an_interior_constraint_even_when_all_vertices_pass():
     from loadpath import classa
     from loadpath.panelerror import triangle_peak

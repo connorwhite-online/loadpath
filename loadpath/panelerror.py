@@ -10,7 +10,9 @@ reopened panels and both handle openings. The grouped span lookups
 and polynomial hulls are checked against the original bounds and peak
 locations on those panels, including the finer quintic nets. Midpoint
 contacts on C3 grids are checked against independently clipped triangles
-on six reopened Carrera networks. The polynomial second differences were
+on six reopened Carrera networks. Batched height constraints were checked
+on shared edges, sampled crowns and six Carrera windows through STEP
+readback with and without ripple control. The polynomial second differences were
 checked against direct cell norms on unequal spans and against the peak
 intervals and witnesses on reopened Carrera faces and outlines.
 Direct span scans were checked against grouped maxima on the disjoint
@@ -1565,6 +1567,21 @@ def _panel_peak(ev, points, uv, precision, triangles, *, loop, basis=None, boxes
     return dict(result, triangle=index)
 
 
+def _midpoint_contacts(target, capacity=None):
+    """Keep the largest observed violation per retained source triangle."""
+    hits = {}
+
+    def collect(ids, samples, distances):
+        for i in np.flatnonzero(distances > target):
+            k = ids[i]
+            if capacity is not None and len(hits) >= capacity and k not in hits:
+                continue
+            if k not in hits or distances[i] > hits[k][0]:
+                hits[k] = distances[i], samples[i].copy()
+
+    return hits, collect
+
+
 def _grid_peak(surface, vertices, triangles, precision, target):
     """Collect sampled violations during the full XYZ check of a [0,1]² grid.
 
@@ -1574,14 +1591,7 @@ def _grid_peak(surface, vertices, triangles, precision, target):
     from .classa import _BSplineFace
 
     ev = _BSplineFace.from_surface(surface)
-    hits = {}
-
-    def collect(ids, samples, distances):
-        for i in np.flatnonzero(distances > target):
-            k = ids[i]
-            if k not in hits or distances[i] > hits[k][0]:
-                hits[k] = distances[i], samples[i].copy()
-
+    hits, collect = _midpoint_contacts(target)
     check = _panel_peak(ev, vertices[:, 2:], vertices[:, :2], precision, triangles,
                         loop=False, on_midpoints=collect)
     rows = np.array([point for _, point in hits.values()]).reshape(-1, 5)
@@ -1608,9 +1618,10 @@ class _HeightPeak:
             self.basis = _basis_values(self.U, uv[:, 0], work), _basis_values(self.V, uv[:, 1], work)
         self.boxes = _fixed_boxes(self.U, self.V, uv, triangles)
 
-    def bound(self, h, *, limit=None):
+    def bound(self, h, *, limit=None, on_midpoints=None):
         return _bound(self.U, self.V, h.reshape(*self.shape, 1), self.uv, self.z[:, None],
-                      self.triangles, self.gap, limit=limit, boxes=self.boxes, basis=self.basis)
+                      self.triangles, self.gap, limit=limit, boxes=self.boxes, basis=self.basis,
+                      on_midpoints=on_midpoints)
 
     def row(self, sample):
         return np.outer(self.U(sample[0]), self.V(sample[1])).ravel()
@@ -1626,13 +1637,29 @@ class _MeshPeak(_HeightPeak):
         # Keep the other half for the independent STEP readback check.
         self.target = limit - precision
 
-    def add_violation(self, h):
+    def add_violation(self, h, *, batch=False):
+        from .surfacing import _BASIS_CACHE_MAX_ENTRY
+
         limit = self.target + self.gap
-        _, hi, _, sample, _ = self.bound(h, limit=limit)
+        room = 1
+        if batch:
+            # Bound speculative rows by the number of pole heights
+            # and the storage available for dense basis evaluations.
+            room = min(h.size, _BASIS_CACHE_MAX_ENTRY // h.nbytes) - len(self.rows)
+        hits, collect = _midpoint_contacts(self.target, room) if room > 1 else ({}, None)
+        _, hi, _, sample, _ = self.bound(h, limit=limit, on_midpoints=collect)
         if hi <= limit:
             return False
-        self.rows.append(self.row(sample))
-        self.values.append(sample[2])
+        # Always add the global witness first. Adjacent triangles can
+        # report the same point on a shared edge, with the same height.
+        contacts = {tuple(sample[:3]): sample}
+        for _, point in sorted(hits.values(), key=lambda hit: -hit[0]):
+            if len(contacts) >= room:
+                break
+            contacts[tuple(point)] = point
+        for point in contacts.values():
+            self.rows.append(self.row(point))
+            self.values.append(point[2])
         return True
 
     def backoff(self, solve, t, floor, evaluate, h):
@@ -1668,13 +1695,13 @@ class _MeshPeak(_HeightPeak):
         def heights(h):
             return np.concatenate((evaluate(h), extra @ h))
 
-        # Each retry appends one constraint with the same free net and
+        # Each retry appends constraints with the same free net and
         # fit metric. A new smoothing weight starts a separate path.
         path = []
         for _ in range(h0.size):
             extra = np.asarray(self.rows).reshape(-1, h0.size)
             values = np.concatenate((self.z, self.values))
             h, _ = _project_heights(h0, values, self.target, heights, sample, modes, path=path)
-            if not self.add_violation(h):
+            if not self.add_violation(h, batch=True):
                 return h, np.sqrt(np.mean((evaluate(h) - self.z)**2))
         raise ValueError("could not project the peak over the panel triangles")
