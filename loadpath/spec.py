@@ -1369,11 +1369,13 @@ def drawn_aperture(exterior, opening, inward, depth: float, step: float = 0.2):
     edge, a port's void does not). The narrowest one over the port's depth
     is the throat a plug passes; cutting that never removes drawn wall,
     where the widest (a rounded mouth's flare) would cut the walls below
-    it back to the flare."""
-    from shapely.geometry import Polygon  # noqa: F401 - shapely is a hard need here
-    from shapely.ops import unary_union
+    it back to the flare.
 
-    from .shapes import MeshShape, manifold_from_trimesh, trimesh_from_manifold
+    An opening of several bodies (a row of air slots) is read body by body:
+    one with a port drawn in it is that port, any other stays as given.
+    Read as one, a rounding error of a micron in one slot's walls made it
+    the only port, and the other 27 came back closed."""
+    from .shapes import MeshShape, manifold_from_trimesh, sweep, trimesh_from_manifold
     from .sharp import exact_manifold
     if not isinstance(exterior, MeshShape):
         return None
@@ -1386,10 +1388,27 @@ def drawn_aperture(exterior, opening, inward, depth: float, step: float = 0.2):
         return None
     if O.volume() <= 0:
         return None
+    bodies = [b for b in O.decompose() if b.volume() > 0]
+    back = np.hstack([R.T, np.zeros((3, 1))])
+    E = manifold_from_trimesh(exterior.mesh).transform(T)
+    ports = [_drawn_port(E, b, depth, step) for b in bodies]
+    if all(p is None for p in ports):
+        return None
+    out = m3d.Manifold()
+    for b, p in zip(bodies, ports):
+        out += p.transform(back) if p is not None else \
+            sweep(MeshShape(trimesh_from_manifold(b.transform(back))), inward, float(depth)).to_manifold()
+    return MeshShape(trimesh_from_manifold(out), "drawn port")
+
+
+def _drawn_port(E, O, depth: float, step: float):
+    """drawn_aperture for one body O of an opening in the exterior E, both turned so inward is +z: a Manifold or None."""
+    import manifold3d as m3d
+    from shapely.ops import unary_union
     olo, ohi = (np.asarray(b, float) for b in (O.bounding_box()[:3], O.bounding_box()[3:]))
     pad = 1.0
     crop = m3d.Manifold.cube(tuple(ohi - olo + 2 * pad)).translate(tuple(olo - pad))
-    M = manifold_from_trimesh(exterior.mesh).transform(T) ^ crop
+    M = E ^ crop
     if M.volume() <= 0:
         return None
     n = max(int(np.ceil((ohi[2] - olo[2]) / step)), 1)
@@ -1420,9 +1439,7 @@ def drawn_aperture(exterior, opening, inward, depth: float, step: float = 0.2):
     if not contours:
         return None
     z0, z1 = olo[2] - tol, ohi[2] + float(depth)
-    prism = m3d.Manifold.extrude(m3d.CrossSection(contours), z1 - z0).translate((0.0, 0.0, z0))
-    back = np.hstack([R.T, np.zeros((3, 1))])
-    return MeshShape(trimesh_from_manifold(prism.transform(back)), "drawn port")
+    return m3d.Manifold.extrude(m3d.CrossSection(contours), z1 - z0).translate((0.0, 0.0, z0))
 
 
 def _zoned(ds, t, faces, zones):

@@ -1238,7 +1238,13 @@ class _Rim:
         drop = np.zeros(len(F), bool)
         cut = {}
         for o, v in op_shapes.items():
-            cut[o] = (v["shape"].sdf(np.asarray(m.vertices)) < 0.05)[F].all(axis=1)
+            # exact: half a cell of a 41 mm row of air slots' distance grid is 0.13 mm, which took half the cut
+            # walls for the exterior's own and refused a board that fits (the room sensor's). The centre too: a face
+            # between two slots has its corners on both
+            exact = v["shape"].exact_sdf if isinstance(v["shape"], MeshShape) else v["shape"].sdf
+            f = (exact(np.asarray(m.vertices, float)) < 0.02)[F].all(axis=1)
+            f[f] = exact(np.asarray(m.triangles_center, float)[f]) < 0.02
+            cut[o] = f
             drop |= cut[o]
         if not drop.any() or drop.all():
             return

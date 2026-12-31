@@ -9,7 +9,7 @@ As built: board trapped between the front's corner posts and the back's rim, spe
 between two ribs in the back and shut in by the wall plate, front snapped to back.
 
 Assumed: air sensor 55.2 x 25.6 x 21.2 mm, 36 g (Sensirion SEN66, no open CAD: a box); board with modules 38 g, speaker box
-9 g; a 200 g drop. Left out: the air slots in the front (they would be 60 openings).
+9 g; a 200 g drop. The air slots of a side (21 to 28, 2 mm wide) are one opening each; the back's six wall screw holes are left out.
 """
 from __future__ import annotations
 
@@ -18,7 +18,26 @@ import numpy as np
 from . import board_body, box, minus, solids, source, union
 
 
+def slots(case, axis, sign, depth=1.1):
+    """The maker's own air slots through one side of the case, as one cutter from 1 mm outside to `depth` inside."""
+    import trimesh
+    from shapely.geometry import Polygon
+    face = case.bounds[int(sign > 0)][axis]
+    n = np.eye(3)[axis]
+    flat, back = case.section(plane_origin=n * (face - 0.25 * sign), plane_normal=n).to_2D()
+    out = []
+    for hole in (h for q in flat.polygons_full for h in q.interiors):
+        if 6.0 < Polygon(hole).area < 20.0:                       # the port and slivers are not slots
+            m = trimesh.creation.extrude_polygon(Polygon(hole), 1.0 + depth)
+            m.apply_transform(back)
+            k = m.bounds[int(sign > 0)][axis]
+            m.apply_translation(n * (face + sign - k))
+            out.append(m)
+    return union(out)
+
+
 def build():
+    import trimesh
     s = 0.5 ** 0.5
     turn = np.array([[s, -s, 0, 0], [0, 0, 1, 0], [-s, -s, 0, 0], [0, 0, 0, 1.0]])
     front, back, speaker = (union(solids(source("esphome-multisensor-" + k))) for k in ("front", "back", "speaker"))
@@ -33,21 +52,25 @@ def build():
     for m in (usb, board):
         m.apply_transform(place)
     port = box([-4.72, -1.0, 42.85], [4.72, 1.1, 46.51])
-    eye = box([-10.46, 8.44, 58.5], [10.46, 29.36, 61.0])
-    pipe = box([17.6, 52.5, 58.5], [24.1, 59.0, 61.0])
+    round_ = lambda r, x, y: trimesh.creation.cylinder(r, segment=[[x, y, 58.5], [x, y, 61.0]], sections=96)
+    eye, pipe = round_(10.46, 0.0, 18.9), round_(2.75, 21.0, 55.7)
     rear = box([-13.0, 3.3, 18.0], [13.0, 58.9, 20.6])
     air = union([box([-12.8, 6.5, 18.6], [12.8, 55.7, 39.8]), box([-9.8, 3.5, 18.6], [9.8, 58.7, 39.8])])    # corners cleared
-    cuts = [port, eye, pipe, rear]
-    ext = minus(union([front, back]).convex_hull, *cuts)     # a convex case: the hull closes its 60 air slots flush
-    meshes = {"exterior": ext, "port": port, "eye": eye, "pipe": pipe, "rear": rear, "board": board, "usbc": usb, "speaker": speaker, "air-sensor": air}
+    case = union([front, back])
+    sides = {"vent-left": (0, -1), "vent-right": (0, 1), "vent-bottom": (1, -1), "vent-top": (1, 1)}
+    vents = {k: slots(case, *at) for k, at in sides.items()}
+    cuts = [port, eye, pipe, rear, *vents.values()]
+    ext = minus(case.convex_hull, *cuts)     # a convex case; every hole in it is one of these
+    meshes = {"exterior": ext, **vents, "port": port, "eye": eye, "pipe": pipe, "rear": rear, "board": board, "usbc": usb, "speaker": speaker, "air-sensor": air}
     brief = {
         "name": "multisensor",
         "description": "A room sensor to print in PETG on a filament printer: keep the outside, hold the board behind its "
                        "motion-sensor and light holes with its USB-C at the slot, the speaker box on the board, and the "
-                       "air sensor breathing through the back. It opens for assembly and survives a drop.",
+                       "air slots open; the air sensor breathing through the back. It opens for assembly and survives a drop.",
         "exterior": "exterior.stl", "skin": 1.0,
         "openings": [{"id": "port", "shape": "port.stl", "inward": "+y"}, {"id": "eye", "shape": "eye.stl", "inward": "-z"},
-                     {"id": "pipe", "shape": "pipe.stl", "inward": "-z"}, {"id": "rear", "shape": "rear.stl", "inward": "+z"}],
+                     {"id": "pipe", "shape": "pipe.stl", "inward": "-z"}, {"id": "rear", "shape": "rear.stl", "inward": "+z"},
+                     *({"id": k, "shape": k + ".stl", "inward": ("-" if sign > 0 else "+") + "xy"[axis]} for k, (axis, sign) in sides.items())],
         "components": [
             {"id": "board", "shape": "board.stl", "mass": 0.038, "watts": 1.0, "rotate": "none", "margin": 0.1,
              "through": ["eye", "pipe"]},

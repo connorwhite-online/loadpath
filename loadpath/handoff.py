@@ -291,7 +291,7 @@ def plunger_from_switch(switch_shape, press_dir: np.ndarray, gap: float, skin_sh
             "skinAt": float(t_skin), "gap": float(gap)}
 
 
-def _shape_spec(v, base_dir, reports: dict | None = None, key: str | None = None):
+def _shape_spec(v, base_dir, reports: dict | None = None, key: str | None = None, one: bool = False):
     """A component's geometry as a study shape: a shape dict, a path (STL/
     3MF/OBJ/GLB; STEP through cadimport; an .npz SDF grid), {path, size?,
     up?, ...} for the exterior intake, or in code anything
@@ -299,7 +299,9 @@ def _shape_spec(v, base_dir, reports: dict | None = None, key: str | None = None
     trimesh). Anything not already one clean closed mesh goes through the
     intake and is written beside its source as <stem>.handoff.stl (or into
     the working folder for an in-memory source); its report lands in
-    `reports[key]`."""
+    `reports[key]`. one: it has to be a single body (a skin). Else several
+    closed bodies stay several (a side's air slots as one opening came
+    through the intake as its largest slot), joined where they overlap."""
     from .exterior import MESH_EXT, STEP_EXT, load_exterior
     opts = {}
     if isinstance(v, dict):
@@ -326,8 +328,19 @@ def _shape_spec(v, base_dir, reports: dict | None = None, key: str | None = None
             import trimesh
             m = trimesh.load(path, force="mesh", process=False)
             m.merge_vertices()
-            if m.is_watertight and m.is_winding_consistent and len(m.split(only_watertight=False)) == 1:
+            bodies = m.split(only_watertight=False) if m.is_watertight and m.is_winding_consistent else []
+            if len(bodies) == 1:
                 return {"type": "mesh", "path": os.path.abspath(path)}
+            if len(bodies) > 1 and not one and all(q.volume > 0 for q in bodies):
+                from .shapes import manifold_from_trimesh, trimesh_from_manifold
+                whole = manifold_from_trimesh(bodies[0])
+                for q in bodies[1:]:
+                    whole += manifold_from_trimesh(q)
+                if abs(whole.volume() - m.volume) < 1e-6 * m.volume:
+                    return {"type": "mesh", "path": os.path.abspath(path)}
+                out = os.path.splitext(bare_path)[0] + ".handoff.stl"
+                trimesh_from_manifold(whole).export(out)
+                return {"type": "mesh", "path": os.path.abspath(out)}
         out = os.path.splitext(bare_path)[0] + ".handoff.stl"
         src = path
     else:
@@ -362,7 +375,7 @@ def handoff(brief: dict, base_dir: str | None = None) -> dict:
     pdir = _axis_vec(press_side)
     rest = _axis_vec(b.get("rest", press_side))
     intake = {}
-    ext_spec = _shape_spec(b["exterior"], base_dir, intake, "exterior")
+    ext_spec = _shape_spec(b["exterior"], base_dir, intake, "exterior", one=True)
     exterior = _fine_mesh_shape(ext_spec, None)
     skin_v = b.get("skin", 1.0)
     sk = dict(skin_v) if isinstance(skin_v, dict) else {"thickness": float(skin_v)}

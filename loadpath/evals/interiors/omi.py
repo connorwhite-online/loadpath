@@ -48,7 +48,7 @@ def build():
             {"id": "board", "shape": "board.stl", "mass": 0.001, "watts": 0.1, "rotate": "z", "margin": 0.1},
             {"id": "light", "shape": "light.stl", "installedOn": "board", "mass": 0.0001, "margin": 0.05, "held": "glue",
              "alignTo": {"opening": "eye", "face": "-z", "recess": 0.0}},
-            {"id": "battery", "shape": "battery.stl", "mass": 0.003, "rotate": "z", "against": "+z", "margin": 0.1},
+            {"id": "battery", "shape": "battery.stl", "kind": "coin-cell", "mass": 0.003, "rotate": "z", "against": "+z", "margin": 0.1},
             {"id": "motor", "shape": "motor.stl", "mass": 0.0004, "rotate": "z", "margin": 0.1}],
         "split": {"normal": "z", "search": "flat"},
         "rest": "-z",

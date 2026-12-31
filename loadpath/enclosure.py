@@ -498,7 +498,7 @@ def enclosure(brief: dict, base_dir: str | None, out_dir: str, on_progress=None)
     from .kicad import expand_brief
     b, boards = expand_brief(brief, base_dir, out_dir)
     cad = os.path.join(out_dir, "cad")
-    ext_spec = _shape_spec(b["exterior"], base_dir)
+    ext_spec = _shape_spec(b["exterior"], base_dir, one=True)
     exterior = _fine_mesh_shape(ext_spec, None)
     lo, hi = exterior.bounds()
     lo, hi = np.asarray(lo, float), np.asarray(hi, float)

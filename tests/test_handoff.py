@@ -146,3 +146,17 @@ if __name__ == "__main__":
                 print("FAIL", name, flush=True)
                 traceback.print_exc()
     sys.exit(1 if fails else 0)
+
+
+def test_a_shape_of_several_bodies_keeps_them_all(tmp_path):
+    """A side's air slots given as one opening came through the intake as its largest slot; two that overlap are joined,
+    so the parity reading of inside does not turn their overlap into a hole."""
+    import trimesh
+
+    from loadpath.handoff import _shape_spec
+    box = lambda x, s: trimesh.creation.box((s, s, s)).apply_translation([x, 0, 0])
+    apart, joined = (trimesh.util.concatenate([box(0, 2.0), box(x, 1.0)]) for x in (5, 1))
+    apart.export(tmp_path / "apart.stl")
+    joined.export(tmp_path / "joined.stl")
+    assert abs(trimesh.load(_shape_spec("apart.stl", str(tmp_path))["path"]).volume - 9.0) < 1e-6
+    assert abs(trimesh.load(_shape_spec("joined.stl", str(tmp_path))["path"]).volume - 8.5) < 1e-6

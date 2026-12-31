@@ -164,3 +164,26 @@ def test_a_board_looks_out_of_a_second_opening():
     assert c["lens"]["bounds"][1][2] == pytest.approx(15.0, abs=0.1) and c["lens"]["beyondExterior"] > 4.5
     assert max(abs(v) for v in c["usbc"]["port"]["offset"].values()) < 0.02
     assert c["usbc"]["recess"] == pytest.approx(0.3, abs=0.1)
+
+
+def test_a_row_of_slots_given_as_one_opening_stays_a_row():
+    """Read as one, the slot a micron off its hole was taken for the only drawn port, and the others came back closed.
+    And the wall between two slots, its corners on both, is the exterior's own, not a cut wall."""
+    import trimesh
+
+    from loadpath.placement import _Rim
+    from loadpath.shapes import MeshShape, sweep
+    from loadpath.spec import drawn_aperture
+    slot = lambda y, w: trimesh.creation.box(bounds=[[-1.0, y - w, 3.0 - w], [1.1, y + w, 9.0 + w]])
+    case = trimesh.creation.box(bounds=[[0, 0, 0], [20, 41, 12]])
+    ys = np.arange(4.0, 38.0, 3.0)
+    holes = trimesh.util.concatenate([slot(y, 1.0) for y in ys])
+    ext = MeshShape(trimesh.boolean.difference([case, holes], engine="manifold"))
+    row = MeshShape(trimesh.util.concatenate([slot(ys[0], 1.004), *(slot(y, 1.0) for y in ys[1:])]))
+    cut = drawn_aperture(ext, row, (1.0, 0, 0), 1.2)
+    assert cut.mesh.body_count == len(ys)
+    assert abs(cut.bounds()[1][0] - 2.3) < 0.01                       # through the skin, all of them
+    vents = MeshShape(holes)
+    rim = _Rim(ext, 1.0, {"vents": {"shape": vents, "region": sweep(vents, (1.0, 0, 0), 1.2)}})
+    beside = np.array([[1.2, ys[3] + 1.5, 6.0]])                      # 1.2 mm behind the wall between two slots
+    assert abs(rim.room(beside, ext.sdf(beside))[0] - 0.2) < 0.02
