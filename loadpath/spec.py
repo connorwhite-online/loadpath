@@ -1438,8 +1438,8 @@ def _polygons(cs):
 def drawn_aperture(exterior, opening, inward, depth: float, step: float = 0.2):
     """The port the exterior has drawn inside `opening`, as the cut through
     the skin: its narrowest section, swept from the opening's outer end to
-    `depth` mm past its inner end along `inward`. None when the exterior is
-    not a mesh or has no port drawn there (the opening's shape stands).
+    `depth` mm past its inner end along `inward`. None when the exterior has
+    no exact solid or no port drawn there (the opening's shape stands).
 
     Read on the exact meshes, in sections across `inward` every `step` mm
     through the opening: a port is a hole in the exterior's section that
@@ -1455,12 +1455,12 @@ def drawn_aperture(exterior, opening, inward, depth: float, step: float = 0.2):
     the only port, and the other 27 came back closed."""
     from .shapes import MeshShape, manifold_from_trimesh, sweep, trimesh_from_manifold
     from .sharp import exact_manifold
-    if not isinstance(exterior, MeshShape):
-        return None
     import manifold3d as m3d
     R = _frame(inward)
     T = np.hstack([R, np.zeros((3, 1))])
     try:
+        # (an exterior drawn as a subtract of shapes draws its ports as well as a mesh does)
+        E = manifold_from_trimesh(exterior.mesh) if isinstance(exterior, MeshShape) else exact_manifold(exterior)
         O = exact_manifold(opening).transform(T)
     except Exception:  # noqa: BLE001 - a shape with no exact solid keeps its own cut
         return None
@@ -1468,7 +1468,7 @@ def drawn_aperture(exterior, opening, inward, depth: float, step: float = 0.2):
         return None
     bodies = [b for b in O.decompose() if b.volume() > 0]
     back = np.hstack([R.T, np.zeros((3, 1))])
-    E = manifold_from_trimesh(exterior.mesh).transform(T)
+    E = E.transform(T)
     ports = [_drawn_port(E, b, depth, step) for b in bodies]
     if all(p is None for p in ports):
         return None

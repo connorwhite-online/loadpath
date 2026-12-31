@@ -1,0 +1,185 @@
+# ci-group: study
+"""loadpath.featureshape on holes whose distance from the drawn outline is known in closed form."""
+import math
+
+import numpy as np
+import pytest
+
+m3d = pytest.importorskip("manifold3d")
+pytest.importorskip("shapely")
+trimesh = pytest.importorskip("trimesh")
+
+from loadpath import featureshape as fs
+from loadpath.shapes import trimesh_from_manifold as tm
+
+R = 1.9                                                      # a USB-C port: 9.4 x 3.8 mm, ends round
+
+
+def box(lo, hi):
+    return m3d.Manifold.cube(tuple(np.subtract(hi, lo))).translate(tuple(lo))
+
+
+def round_hole(r, n=96):
+    return m3d.Manifold.cylinder(6, r, r, n).translate((0, 0, -2))
+
+
+def slot(w=9.4, h=3.8, z0=-2.0, z1=4.0):
+    c = m3d.Manifold.cylinder(z1 - z0, h / 2, h / 2, 96).translate((0, 0, z0))
+    return m3d.Manifold.hull(c.translate((w / 2 - h / 2, 0, 0)) + c.translate((h / 2 - w / 2, 0, 0)))
+
+
+OUT = box((-12, -12, 0), (12, 12, 10))
+CASE = OUT - box((-10.5, -10.5, 1.5), (10.5, 10.5, 8.5))     # 1.5 mm walls; the way in is +z
+PORT, SQUARE = slot(), box((-4.7, -R, -2), (4.7, R, 4))
+
+
+def opened(part, drawn=PORT, exterior=OUT, acc=0.3, **more):
+    parts = part if isinstance(part, dict) else {"case": part}
+    return fs.openings(parts, [{"id": "usb", "shape": tm(drawn), "inward": "+z", **more}], tm(exterior) if exterior else None, acc)[0]
+
+
+def test_the_limit_is_tight_enough_for_a_square_and_a_hexagon_whatever_the_process():
+    assert fs.limit(0.3, R) == pytest.approx(0.06) and fs.limit(0.05, R) == fs.limit(None, R) == 0.05
+    for acc in (0.05, 0.3, 1.8):                              # a mill, nylon, and TPU's published +-1.8 mm
+        assert fs.limit(acc, R) < R * (math.sqrt(2) - 1) / 5
+        assert all(fs.limit(acc, r) < r * (1 - math.cos(math.pi / 6)) for r in (0.5, 1.0, 1.5, 4.0, 20.0))
+
+
+def test_a_hole_cut_as_drawn_passes_and_a_square_one_is_out_at_its_corners():
+    good = opened(CASE - PORT)
+    assert good["ok"] and good["worst"] < 0.002 and good["sections"] >= 7
+    for ext in (OUT, None):                                   # with and without the outside to hold it against
+        bad = opened(CASE - SQUARE, exterior=ext)
+        assert not bad["ok"] and bad["kind"] == "beyond" and bad["into"] < 0.002
+        assert bad["worst"] == pytest.approx(R * (math.sqrt(2) - 1), abs=0.005)
+        assert np.abs(bad["at"][:2]) == pytest.approx([4.7, R], abs=0.02) and 0.25 < bad["share"] < 0.45
+
+
+def test_a_round_end_where_a_square_was_drawn_is_out_too():
+    r = opened(CASE - PORT, drawn=SQUARE)
+    assert not r["ok"] and r["kind"] == "into" and r["worst"] == pytest.approx(R * (1 - 1 / math.sqrt(2)), abs=0.005)
+
+
+@pytest.mark.parametrize("r", [1.0, 1.5])
+def test_a_hexagon_is_no_bore_and_the_facets_of_a_mesh_are(r):
+    six, fine = (opened(CASE - round_hole(r, n), drawn=round_hole(r)) for n in (6, 24))
+    assert not six["ok"] and six["worst"] == pytest.approx(r * (1 - math.cos(math.pi / 6)), abs=0.005)
+    assert fine["ok"] and fine["worst"] == pytest.approx(r * (1 - math.cos(math.pi / 24)), abs=0.003)
+
+
+def test_a_rib_behind_the_wall_that_half_closes_a_port_fails():
+    r = opened((CASE - PORT) + box((0, -5, 1.5), (8, 5, 5)), depth=1.0)
+    assert not r["ok"] and r["kind"] == "into" and r["share"] == pytest.approx(0.5, abs=0.02) and r["depth"] > 1.2
+    shallow = opened((CASE - PORT) + box((-8, -3, 1.5), (8, -R + 0.3, 5)), depth=1.0)
+    assert not shallow["ok"] and shallow["worst"] == pytest.approx(0.3, abs=0.005)
+    assert opened(CASE)["share"] == pytest.approx(1.0) and opened(CASE)["worst"] == pytest.approx(R, abs=0.01)
+
+
+def test_a_mouth_the_designer_flared_is_as_drawn_and_a_torn_one_is_not():
+    flare = m3d.Manifold.hull(slot(10.6, 5.0, -0.01, 0.0) + slot(9.4, 3.8, 0.59, 0.6))
+    drawn, given = OUT - flare - slot(z1=1.0), box((-7, -4, -1), (7, 4, 0.9))         # the brief gives a box round the port
+    whole = opened(CASE - flare - PORT, drawn=given, exterior=drawn, depth=1.0)
+    assert whole["ok"] and whole["drawn"] and whole["worst"] < 0.002
+    sharp = opened(CASE - PORT, drawn=given, exterior=drawn, depth=1.0)               # the flare not made
+    assert not sharp["ok"] and sharp["kind"] == "into" and 0.4 < sharp["worst"] < 0.6
+    torn = opened(CASE - PORT - box((3, -1, -1), (5.5, 1, 0.5)))
+    assert not torn["ok"] and torn["worst"] == pytest.approx(math.hypot(5.5 - 2.8, 1) - R, abs=0.01) and torn["at"][2] < 0.5
+
+
+def test_what_is_behind_a_good_edge_in_the_seam_or_a_button_in_the_hole_is_no_fault():
+    whole = CASE - PORT
+    assert opened(whole - box((-7, -4, 0.8), (7, 4, 3)))["ok"]                         # a pocket for the socket
+    halves = {"base": whole ^ box((-15, 0.1, -9), (15, 15, 15)), "cover": whole ^ box((-15, -15, -9), (15, -0.1, 15))}
+    assert opened(halves)["ok"]                                                        # 0.2 mm of joint across it
+    assert not opened(halves | {"cover": halves["cover"].translate((0, -0.5, 0))})["ok"]
+    cap = slot(9.0, 3.4, -1, 2) + slot(12, 6, 2, 3)
+    r = opened({"case": whole, "cap": cap})
+    assert r["ok"] and r["stands"] == ["cap"]
+
+
+def test_a_milled_corner_has_its_cutters_radius():
+    c = m3d.Manifold.batch_boolean([m3d.Manifold.cylinder(6, 1, 1, 128).translate((x, y, -2)) for x in (-3.7, 3.7) for y in (-0.9, 0.9)],
+                                   m3d.OpType.Add).hull()                             # the square slot with corners of 1 mm
+    got = [fs.read({"p": CASE - c}, SQUARE, OUT - SQUARE, [0, 0, 1], 0.05, cutter=r) for r in (0.0, 1.0)]
+    assert not got[0]["ok"] and got[0]["worst"] == pytest.approx(1 - 1 / math.sqrt(2), abs=0.005) and got[1]["ok"]
+
+
+def test_each_slot_of_a_row_is_read():
+    row = [slot(8, 1.6).translate((0, y, 0)) for y in (-6, -2, 2, 6)]
+    cut = lambda q: CASE - m3d.Manifold.batch_boolean(q, m3d.OpType.Add)              # noqa: E731
+    drawn = m3d.Manifold.batch_boolean(row, m3d.OpType.Add)
+    assert opened(cut(row), drawn=drawn)["ok"]
+    r = opened(cut([*row[:3], box((-4, 5.2, -2), (4, 6.8, 4))]), drawn=drawn)
+    assert not r["ok"] and r["bodies"] == 4 and len(r["lost"]) == 1 and r["lost"][0][1] > 5
+    slat = opened(cut(row) - box((-3, -5.2, -1), (3, -2.8, 3)), drawn=drawn)           # a slat between two broken out
+    assert not slat["ok"] and len(slat["lost"]) == 2
+
+
+def test_a_square_opening_before_a_round_ended_socket_is_said():
+    shell, body = tm(slot(8.94, 3.2, 1.0, 8.0)), tm(box((-4.47, -1.6, 1), (4.47, 1.6, 8)))
+    up, d = box((-5, -2.13, -2), (5, 2.13, 4)), np.array([0, 0, 1.0])
+    off = 0.53 * (math.sqrt(2) - 1) + 1.6 * (math.sqrt(2) - 1)
+    assert fs.round_part(shell, up, d) == pytest.approx(off, abs=0.02)
+    assert fs.round_part(body, up, d, "usb-c") == pytest.approx(off, abs=0.02)        # a box standing for the socket
+    assert fs.round_part(body, up, d) is None and fs.round_part(shell, slot(10, 4.26), d) is None
+
+
+def test_the_interior_report_names_the_shape_and_the_square_port():
+    from loadpath.interior import _Reading
+    from loadpath.interiorstandard import shape_rows
+    said = {}
+    for name, hole in (("round", PORT), ("square", SQUARE)):
+        for drawn in ("round", "square"):
+            r = _Reading({"exterior": tm(OUT), "parts": [{"id": "case", "shape": tm(CASE - hole), "process": "sls", "material": "pa12"}],
+                          "components": [{"id": "usbc", "shape": tm(slot(8.94, 3.2, 0.2, 7.5)), "alignTo": {"opening": "usb"}}],
+                          "openings": [{"id": "usb", "inward": "+z", "shape": tm(PORT if drawn == "round" else SQUARE)}]}, None)
+            said[name, drawn] = {q["subject"]: q["verdict"] for q in shape_rows(r)}
+    assert said["round", "round"] == {"usb: shape": "pass"} and said["square", "round"] == {"usb: shape": "fail"}
+    # cut as drawn, and drawn square before a round-ended socket: the hole passes, the drawing does not
+    assert said["square", "square"] == {"usb: shape": "pass", "usbc in usb: square opening": "fail"}
+
+
+def test_a_port_drawn_by_shapes_is_kept_as_one_drawn_by_a_mesh_is():
+    """An exterior given as a subtract of shapes: a box round its port used to be cut through the skin as the box."""
+    from loadpath.sharp import exact_manifold
+    from loadpath.spec import study_from_dict
+    ends = [{"type": "cylinder", "p0": [x, 0, -1], "p1": [x, 0, 1], "r": R} for x in (-2.8, 2.8)]
+    study = study_from_dict({
+        "name": "p", "material": "pa12", "process": "sls", "goal": {"safetyFactor": 1.5},
+        "designSpace": {"type": "subtract", "shapes": [{"type": "box", "min": [-12, -12, 0], "max": [12, 12, 10]}, *ends,
+                                                        {"type": "box", "min": [-2.8, -R, -1], "max": [2.8, R, 1]}]},
+        "skin": {"thickness": 1.5, "openings": [{"shape": {"type": "box", "min": [-6, -3, -1], "max": [6, 3, 1.2]}, "inward": "+z",
+                                                 "depth": 1.0}]},
+        "supports": [{"shape": {"type": "box", "min": [-13, -13, 9.5], "max": [13, 13, 11]}}],
+        "loadCases": [{"name": "push", "loads": [{"region": "skin", "force": [0, 0, -10]}]}]})
+    skin = exact_manifold(next(q for q in study.preserve if q.id == "skin").shape)
+    got = fs.of_study(study, skin)[0]
+    assert got["ok"] and got["drawn"] and got["worst"] < 0.005
+
+
+def bracket(n, wide=0.0):
+    """A boss whose bore is delivered with `n` sides (None: round), its corners `wide` mm outside the one the study draws (3.2 mm and what
+    fits.py adds for the process): (drawn check, what it fails on, the bore's radius)."""
+    from loadpath.drawncheck import drawn_check, drawn_failures
+    from loadpath.sharp import segments_for
+    from loadpath.spec import study_from_dict
+    study = study_from_dict({
+        "name": "b", "material": "pa12", "process": "sls", "goal": {"safetyFactor": 1.5},
+        "designSpace": {"type": "box", "min": [-10, -10, 0], "max": [10, 10, 10]},
+        "preserve": [{"id": "boss", "shape": {"type": "cylinder", "p0": [0, 0, 0], "p1": [0, 0, 5], "r": 5}}],
+        "keepOut": [{"id": "screw", "shape": {"type": "cylinder", "p0": [0, 0, -1], "p1": [0, 0, 11], "r": 1.6}}],
+        "supports": [{"shape": {"type": "box", "min": [-10, -10, -1], "max": [10, 10, 0.5]}}],
+        "loadCases": [{"name": "push", "loads": [{"region": "boss", "force": [0, 0, -10]}]}]})
+    r = study.keep_out[0].shape.r
+    bore = m3d.Manifold.cylinder(12, r + wide, r + wide, n or segments_for(r)).translate((0, 0, -1))
+    rep = drawn_check(study, tm(m3d.Manifold.cylinder(5, 5.5, 5.5, 256) - bore))
+    return rep, drawn_failures({"drawn": rep}), r
+
+
+def test_verify_says_when_a_bore_came_out_as_a_hexagon():
+    rep, said, r = bracket(None)
+    assert rep["ok"] and not said and rep["features"][0]["worst"] < 0.004
+    out = r / math.cos(math.pi / 6) - r                                               # its flats on the bore, its corners out
+    rep, said, _r = bracket(6, out)
+    assert all(g["ok"] for g in rep["regions"]) and not rep["ok"]                     # under 2 % of the boss: its volume passes
+    assert rep["features"][0]["worst"] == pytest.approx(out, abs=0.005) and "'screw' did not keep its shape" in said[0]

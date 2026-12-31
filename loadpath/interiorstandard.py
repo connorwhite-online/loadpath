@@ -459,6 +459,40 @@ def open_rows(r) -> list[dict]:
                          (f"{len(lost)} of {size} closed" if len(slots) > 1 else f"{worst:.0f}% of it is filled") + " by the housing"
                          if lost else f"{size} open right through the housing", unit="% filled", limit={"max": SHUT},
                          fix="cut the opening the brief drew", **({"at": lost[:6]} if lost else {})))
+    return rows + shape_rows(r)
+
+
+def shape_rows(r) -> list[dict]:
+    """Each opening's outline in the housing against the one drawn, and a square one in front of a round-ended part."""
+    from . import featureshape as fs
+    from .interior import _mesh_of, _row
+    from .shapes import manifold_from_trimesh
+    given = [o for o in r.p.get("openings") or [] if o.get("shape") is not None and o.get("inward") is not None]
+    if not given:
+        return []
+    acc = r.accuracy()[0]
+    ext = _mesh_of(r.p["exterior"], r.base) if r.p.get("exterior") is not None else None
+    try:
+        got = fs.openings({b.id: manifold_from_trimesh(b.mesh) for b in r.parts},
+                          [{**o, "shape": _mesh_of(o["shape"], r.base)} for o in given], ext, acc)
+    except ValueError as e:                            # a mesh that is not closed has no exact section
+        return [_row(f"{o.get('id')}: shape", None, "unmeasured", str(e)) for o in given]
+    rows = []
+    for g in got:
+        rows.append(_row(f"{g['id']}: shape", g.get("worst"), {True: "pass", False: "fail", None: "unmeasured"}[g["ok"]], fs.said(g),
+                         limit={"max": g.get("limit")}, fix="cut the outline drawn, and nothing else, through the wall",
+                         **{k: g[k] for k in ("at", "share", "into", "beyond", "stands") if k in g}))
+        for i, b in r.comps.items():
+            if g["id"] not in ((b.d.get("alignTo") or {}).get("opening"), *(b.d.get("through") or [])):
+                continue
+            words = b.id.lower().replace("-", "").replace("_", "")
+            kind = b.d.get("connector") or ("usb-c" if "usbc" in words or "typec" in words else None)
+            off = fs.round_part(b.mesh, g["cut"], np.asarray(g["inward"]), kind)
+            if off is not None and off > g.get("limit", fs.FILE):
+                rows.append(_row(f"{i} in {g['id']}: square opening", off, "warn" if g["drawn"] else "fail",
+                                 f"{i} ends round and its opening is a rectangle" + (" the exterior draws" if g["drawn"] else "")
+                                 + f": its corners stand {off:.2f} mm farther off than its sides", limit={"max": g.get("limit")},
+                                 fix="give the opening the part's own outline and one gap all round"))
     return rows
 
 

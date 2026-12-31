@@ -456,7 +456,7 @@ def product_from_enclosure(out_dir: str, parts: dict | None = None) -> dict:
     sk = study.get("skin") if isinstance(study.get("skin"), dict) else {}
     given = brief.get("openings") or []
     ops = [{"id": (given[i].get("id") if i < len(given) and isinstance(given[i], dict) else None) or f"opening-{i}",
-            **{a: o[a] for a in ("shape", "inward") if a in o}} for i, o in enumerate(sk.get("openings") or [])]
+            **{a: o[a] for a in ("shape", "inward", "depth") if a in o}} for i, o in enumerate(sk.get("openings") or [])]
     pushes = (brief.get("loads") or {}).get("press") or []
     placed = _placed(out_dir) if brief.get("wires") else {}
     wires = [{**w, **{k: _wire_end(w.get(k), said, placed) for k in ("from", "to")}} for w in brief.get("wires") or []]
