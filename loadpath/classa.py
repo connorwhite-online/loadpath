@@ -8009,19 +8009,28 @@ def check(shape, target="A", crease_deg=10.0, creases=None, samples=12, grid=Non
 def check_file(path, sheet=None, panel_gaps=None, **kw):
     """`check` of a STEP file (loadpath.step.read_step); `sheet`: a PNG path
     for a zebra close-up of each failing place (worst first). Optional
-    panel_gaps=(reach_mm, pitch_mm) measures separate open rims."""
+    panel_gaps=(reach_mm, pitch_mm) measures separate open rims.
+    `faceWiggle` gives the faces that fail on their comb a size: which hold
+    a wave that repeats, how deep, and where (`facewiggle`). It changes no grade."""
     import os
     if not os.path.exists(path):
         raise FileNotFoundError(f"no such file: {path}")
     from .step import read_step
     shape = read_step(path)
-    rep = check(shape, **kw)
+    detail = kw.pop("detail", False)
+    rep = check(shape, detail=True, **kw)
+    wavy = [f["face"] for f in rep["faceMetrics"] if f["wiggle"]]
+    if not detail:
+        del rep["edges"], rep["faceMetrics"]
+    if kw.get("form") is None and kw.get("reference") is None:
+        from .facewiggle import read
+        rep["faceWiggle"] = read(_topology(shape)[0], rep["size"], wavy)
     if panel_gaps is not None:
         from .panelgaps import measure
         if len(panel_gaps) != 2:
             raise ValueError("panel_gaps requires reach and pitch in mm")
         rep["panelGaps"] = measure(shape, *panel_gaps, parallel_deg=rep["thresholds"]["creaseDeg"],
-                                   detail=kw.get("detail", False))
+                                   detail=detail)
     if sheet:
         rep["sheet"] = failure_sheet(shape, rep, sheet)
     return rep

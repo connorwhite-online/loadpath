@@ -11708,6 +11708,33 @@ zebra did not show. Look at the zebra of any face that passes. The close-ups
 from `--sheet` shade triangle normals, so their stripes are jagged on smooth
 faces too. `surfacequality.zebra_scan` reads the spline.
 
+### How deep a wave inside a face is
+
+`surface-check` also reports `faceWiggle` (`loadpath/facewiggle.py`). The `wiggle` row says that a face's
+curvature turns too often; it gives no size, and it fails form as well as ripple: a pill's domed end, a waist
+and four rounded corners all turn that often. For each face it fails, `faceWiggle` cancels the smallest
+curvature turns until the section is as simple as the row allows, puts the largest wave cancelled down to form
+(two round a closed section) and reads the next one, the wave that repeats: curvature from crest to trough, that over the
+section's mean curvature, its turning, its height and where it is. It counts as a `ripple` past 1 degree and
+4 um of height. The grade does not change.
+
+The 4 um come from designers' own STEP files. The highest repeating wave on any B-spline face, 2026-12-31:
+
+| Product | Spline faces | Highest wave um | Ripples |
+| --- | --- | --- | --- |
+| Flipper One | 874 | 3.8 | 1 |
+| Flipper Zero body | 312 | 0.1 | 0 |
+| Passport rear housing | 486 | 0.2 | 0 |
+| NearDAP enclosure | 209 | 0.2 | 0 |
+| TinyWATCH front | 65 | 0.3 | 1 |
+| Ubo bottom cover | 24 | 0.1 | 0 |
+
+The two flagged faces are thin rims: a bead that turns four bends in one face (Flipper One 3774) and the edge round
+the watch case, whose corners each hold two teeth (TinyWATCH front 9). They are left out of the limit and stay
+flagged. A sculpted side drawn as one large face turns as often as the body does: 25 of the Ploopy mouse's 2872 faces
+pass both limits, so do not read this row on a shell like that without its zebra. A single lump is left to the
+bump rule above.
+
 ### Grades that changed on 2026-12-31
 
 Files that graded A or A+ at 12 stations, read again.
