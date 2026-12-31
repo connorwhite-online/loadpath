@@ -231,20 +231,6 @@ def run_case(case, manifest, out, tier):
     return run_surfacing(case, manifest, out)
 
 
-def _raw(case, tier):
-    """What of a case sets its grid (membudget.fitting_field): the eval case's file, or a loaded import's study."""
-    if case.get("eval") or case.get("import"):
-        from .. import run as evalrun
-
-        if case.get("eval"):
-            with open(os.path.join(evalrun.HERE, "cases", case["eval"] + ".json")) as fh:
-                raw = json.load(fh)
-        else:
-            raw = {"resolution": {}}
-        return evalrun.apply_tier(raw, "coarse" if tier == "fast" else "full")
-    return {}
-
-
 def _isolated(case_id, out, tier, limit=None):
     """One case in a fresh process (a surfacing run can hold several GB), its memory watched (membudget)."""
     p = os.path.join(out, case_id + ".row.json")
@@ -333,11 +319,11 @@ def main(argv=None):
     if a.list:
         for c in cases:
             print(membudget.line("truth-" + a.tier, " ".join((c["id"], "+".join(c["kinds"]), ",".join(c.get("tiers", [])))),
-                                 _raw(c, a.tier), limit, case=c["id"]))
+                                 limit, case=c["id"]))
         return 0
     rows = []
     for c in cases:
-        why = None if a.ignore_memory else membudget.refusal("truth-" + a.tier, c["id"], _raw(c, a.tier), limit)
+        why = None if a.ignore_memory else membudget.refusal("truth-" + a.tier, c["id"], limit)
         rows.append({"case": c["id"], "kind": "refused", "refused": True, "pass": False, "seconds": 0.0, "checks": [],
                      "metrics": {}, "error": why} if why else _isolated(c["id"], a.out, a.tier, limit))
     json.dump(rows, open(os.path.join(a.out, "results.json"), "w"), indent=1, default=str)

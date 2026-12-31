@@ -153,6 +153,26 @@ def apply_tier(raw: dict, tier: str) -> dict:
     return raw
 
 
+def _apply_set(raw: dict) -> dict:
+    """The case with --set's fields in place (LOADPATH_EVAL_SET, "a.b.c=JSON" separated by spaces): how a setting
+    that fits a smaller box is measured (membudget)."""
+    asked = os.environ.get("LOADPATH_EVAL_SET")
+    if not asked:
+        return raw
+    raw = json.loads(json.dumps(raw))
+    for one in asked.split():
+        path, _, v = one.partition("=")
+        *keys, last = path.split(".")
+        at = raw
+        for k in keys:
+            at = at.setdefault(k, {})
+        try:
+            at[last] = json.loads(v)
+        except ValueError:
+            at[last] = v                # a bare word: goal.confirm=voxel
+    return raw
+
+
 def _apply_tier(raw: dict, tier: str) -> dict:
     if tier == "full":
         return raw
@@ -816,6 +836,7 @@ def run_case(path, out: str, tier: str = "full", critic: str | None = None, spre
         with open(path) as fh:
             raw = json.load(fh)
         base = os.path.dirname(path)
+    raw = _apply_set(raw)
     name = raw.get("name") or os.path.basename(str(path))
     skip = ((raw.get("expect") or {}).get("coarse") or {}).get("skip") if tier == "coarse" else None
     if skip:
@@ -1031,7 +1052,8 @@ def _measured(fn, f, out, tier, critic, spread, limit=None) -> dict:
         row = {"case": _case_name(f), "tier": tier, "pass": False, "checks": [],
                "seconds": time.time() - t0, "error": membudget.failure(mem)}
         print(json.dumps({"stage": "caseDied", "case": row["case"], "error": row["error"]}), flush=True)
-    return {**row, "memory": mem}
+    asked = os.environ.get("LOADPATH_EVAL_SET")
+    return {**row, "memory": mem, **({"set": asked} if asked else {})}
 
 
 def _refused(files: list, tier: str, limit=None) -> dict:
@@ -1041,7 +1063,7 @@ def _refused(files: list, tier: str, limit=None) -> dict:
 
     rows = {}
     for i, f in enumerate(files):
-        why = membudget.refusal(tier, _case_name(f), apply_tier(_raw(f), tier), limit)
+        why = membudget.refusal(tier, _case_name(f), limit)
         if why:
             print(json.dumps({"stage": "caseRefused", "case": _case_name(f), "error": why}), flush=True)
             rows[i] = {"case": _case_name(f), "tier": tier, "pass": False, "refused": True, "checks": [],
@@ -1190,6 +1212,9 @@ def main(argv=None):
                    help="refuse or stop a case that needs more than this (default: what is free on this box)")
     p.add_argument("--ignore-memory", action="store_true",
                    help="start cases whose recorded peak does not fit too (they are still stopped at the limit)")
+    p.add_argument("--set", nargs="+", metavar="FIELD=VALUE",
+                   help="change fields of the case files for this run (goal.confirm=voxel), to measure what fits a "
+                        "smaller box: not comparable with the baselines")
     p.add_argument("--allow-voxel-confirm", action="store_true",
                    help="run although no tetrahedral mesher is installed (the safety-factor cases then "
                         "confirm on voxels and come out heavier than the baselines)")
@@ -1202,7 +1227,7 @@ def main(argv=None):
 
         for f in sorted(glob.glob(os.path.join(HERE, "cases", "*.json"))):
             if not args.cases or _case_name(f) in args.cases:
-                print(membudget.line(args.tier, _case_name(f), apply_tier(_raw(f), args.tier), limit))
+                print(membudget.line(args.tier, _case_name(f), limit))
         return 0
     from ..crosscheck import mesher_missing
 
@@ -1244,7 +1269,9 @@ def main(argv=None):
         # study an agent runs (the robot-arm upper arm, one box: 917 s
         # split, 786 s on every core, the same 186.1 g part).
         args.jobs = min(int(args.jobs), len(files))
-    refused = {} if args.ignore_memory else _refused(files, args.tier, limit)
+    if args.set:
+        os.environ["LOADPATH_EVAL_SET"] = " ".join(args.set)
+    refused = {} if args.ignore_memory or args.set else _refused(files, args.tier, limit)
     order = [i for i in range(len(files)) if i not in refused]
     todo = [files[i] for i in order]
     if args.jobs == "auto":

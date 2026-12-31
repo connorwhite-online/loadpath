@@ -10,13 +10,16 @@ tier after 2 h 46 min on the 14 GB cloud box). Here a case runs in a child proce
   estimated: the only model there is, study._run_bytes, is a planning ceiling well above most real peaks, and a
   refusal on it would drop cases that fit.
 - **refused**: `refusal` says no before the start when the peak does not fit in the memory free now, and names the
-  field that sets the case's grid and the value that fits.
+  setting that fits when one has been run and measured (evals.run --set, kept under the case's "fits").
 - **stopped**: a case that outgrows the box anyway is stopped by its parent just before the kernel would do it, and
   its row says so, with the peak it had reached.
 
-Nothing here changes what a case computes. The value `fitting_field` names is scaled from the case's own measured
-peak: memory above the interpreter's grows as cells^(4/3), the fill of a nested-dissection factor of a 3D grid (George
-1973), the steepest any stage grows; multigrid and the meshes grow as cells^1, so the value errs small.
+Nothing here changes what a case computes.
+
+No formula names the setting. Peak memory does not follow the grid: the arm link peaked at 3.6 GB on 40k cells and at
+9.4 GB on 10k (2026-12-31, 14 GB box), since a small grid runs its pitch starts side by side, and a tet check sizes its
+elements to the machine. A rule scaling cells by memory (as cells^(4/3)) named 32.6k cells for 3 GB, and that run
+passed 3 GB.
 """
 from __future__ import annotations
 
@@ -32,8 +35,6 @@ EVERY = 0.1               # s between readings
 # The case is stopped with this much left. A worker allocating flat out touches pages at a few GB/s, so it can take
 # a few hundred MB between two readings.
 RESERVE_BYTES = 0.5e9
-FILL = 4.0 / 3.0
-_BASE_BYTES = 0.3e9       # python with numpy, scipy, numba and trimesh loaded (0.27 GB measured, 2026-12-31)
 
 
 # --- reading -------------------------------------------------------------------------------------------------------
@@ -214,38 +215,7 @@ def estimate(suite: str, case: str, book: dict | None = None) -> dict | None:
     return ((records() if book is None else book).get(suite) or {}).get(case)
 
 
-def fitting_field(raw: dict, need: float, free: float) -> str | None:
-    """The field of the case file `raw` that sets its grid, and the value whose peak fits `free` bytes (module
-    docstring); None when even an empty grid would not fit."""
-    room = free - _BASE_BYTES
-    if room <= 0 or need <= free:
-        return None
-    # cells that fit, as a share of the case's own; a pitch goes as its cube root
-    share = (room / max(need - _BASE_BYTES, room)) ** (1.0 / FILL)
-    coarser = share ** (-1.0 / 3.0)
-
-    def up(x):
-        return f"{x * coarser + 0.005:.2f}"
-
-    brief = ((raw.get("expect") or {}).get("brief") or {}).get("resolution") or {}
-    if "enclosure" in raw:
-        return f"expect.brief.resolution.pitch: {up(brief['pitch'])}" if "pitch" in brief else None
-    if "core" in raw:
-        return f"step: {up(raw.get('step', 0.4))}"
-    if "graph" in raw:
-        return f"cells: {int(raw.get('cells', 1_000_000) * share)}"
-    if not any(k in raw for k in ("designSpace", "loadCases", "resolution")):
-        return None
-    res = raw.get("resolution") or {}
-    if "pitch" in res:
-        return f"resolution.pitch: {up(res['pitch'])}"
-    from .spec import DEFAULT_MAX_ELEMENTS
-
-    return f"resolution.maxElements: {int(res.get('maxElements', DEFAULT_MAX_ELEMENTS) * share)}"
-
-
-def refusal(suite: str, case: str, raw: dict | None = None, limit: float | None = None,
-            book: dict | None = None) -> str | None:
+def refusal(suite: str, case: str, limit: float | None = None, book: dict | None = None) -> str | None:
     """Why `case` cannot run in the memory there is (`allowed`), or None. A case never measured is let through,
     watched. One that was stopped has no peak, only a floor: it needs more room than the run it outgrew had."""
     e = estimate(suite, case, book)
@@ -261,14 +231,16 @@ def refusal(suite: str, case: str, raw: dict | None = None, limit: float | None 
         said = f"it outgrew {(need - RESERVE_BYTES) / 1e9:.1f} GB when last measured"
     if need <= room:
         return None
-    field = fitting_field(raw or {}, need, room)
+    fits = [f for f in e.get("fits") or [] if f["peakGB"] * 1e9 <= room]
+    best = max(fits, key=lambda f: f["peakGB"], default=None)      # the least cut back of those that fit
     return (f"refused before the start: {said} ({e.get('commit', 'no commit noted')}) and {room / 1e9:.1f} GB can be "
             "used here. "
-            + (f"{field} should fit (a coarser grid: not comparable with the baseline). " if field else "")
+            + (f"--set {best['set']} fits: {best['peakGB']} GB measured (not comparable with the baseline). " if best
+               else "No setting has been measured to fit. ")
             + "--ignore-memory runs it anyway, watched")
 
 
-def line(suite: str, label: str, raw: dict | None = None, limit: float | None = None, case: str | None = None) -> str:
+def line(suite: str, label: str, limit: float | None = None, case: str | None = None) -> str:
     """One case of a --list: its recorded peak, and the refusal it would get now."""
     case = case or label
     e = estimate(suite, case)
@@ -277,7 +249,7 @@ def line(suite: str, label: str, raw: dict | None = None, limit: float | None = 
     peak = f"over {e.get('allowedGB', e['peakGB'])} GB (stopped)" if e.get("stopped") else f"peak {e['peakGB']} GB"
     if e.get("unfinished"):
         peak = f"at least {e['peakGB']} GB (run cut off)"
-    why = refusal(suite, case, raw, limit)
+    why = refusal(suite, case, limit)
     return f"{label}  {peak}" + (f"  {why}" if why else "")
 
 
@@ -285,7 +257,7 @@ def line(suite: str, label: str, raw: dict | None = None, limit: float | None = 
 
 def record(suite: str, rows: list, path: str | None = None, commit: str | None = None) -> dict:
     """Write the `memory` of finished `rows` into the record (evals/baselines/memory.json), replacing the same
-    cases. A row refused, skipped or cut short by a crash measured nothing and leaves the old figure."""
+    cases. A row run with --set goes under its case's "fits", if it finished. A row refused, skipped or cut short by a crash measured nothing and leaves the old figure."""
     path = path or RECORDS
     book = records(path)
     table = book.setdefault(suite, {})
@@ -293,9 +265,16 @@ def record(suite: str, rows: list, path: str | None = None, commit: str | None =
         m = r.get("memory")
         if not m or r.get("refused") or r.get("skipped") or "died" in m:
             continue
+        old = table.get(r["case"]) or {}
+        if r.get("set"):
+            if old and "stopped" not in m and "unfinished" not in m and not r.get("error"):
+                old["fits"] = [f for f in old.get("fits") or [] if f["set"] != r["set"]] + [
+                    {"set": r["set"], "peakGB": m["peakGB"], "pass": bool(r.get("pass"))}]
+            continue
         table[r["case"]] = {"peakGB": m["peakGB"], "seconds": round(float(r.get("seconds") or 0.0)),
                             **{k: m[k] for k in ("allowedGB", "stopped", "unfinished") if k in m},
-                            **({"commit": commit} if commit else {})}
+                            **({"commit": commit} if commit else {}),
+                            **({"fits": old["fits"]} if old.get("fits") else {})}
     book[suite] = dict(sorted(table.items()))
     with open(path, "w") as fh:
         json.dump(book, fh, indent=1)

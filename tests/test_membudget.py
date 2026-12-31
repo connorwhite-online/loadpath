@@ -5,8 +5,6 @@ import os
 import subprocess
 import sys
 
-import numpy as np
-
 from loadpath import membudget as mb
 from loadpath.evals import run as ev
 
@@ -67,17 +65,26 @@ def test_refusal_reads_the_record_and_names_the_field(tmp_path, monkeypatch):
             {"case": "crashed", "memory": {"peakGB": 1.0, "died": 1}}, {"case": "not run", "refused": True}]
     book = mb.record("full", rows, p, "abc")
     assert set(book["full"]) == {"a", "b"} and json.load(open(p)) == book
-    raw = {"designSpace": [], "resolution": {"maxElements": 80_000}}
-    assert mb.refusal("full", "a", raw, 8.4e9, book) is None
-    assert mb.refusal("full", "never measured", raw, 1e9, book) is None
-    why = mb.refusal("full", "a", raw, 4.3e9, book)
-    # half the memory above the interpreter's: 2^-(3/4) of the cells
-    assert "peaked at 8.3 GB" in why and f"resolution.maxElements: {int(80_000 * 0.5 ** 0.75)}" in why, why
+    assert mb.refusal("full", "a", 8.4e9, book) is None
+    assert mb.refusal("full", "never measured", 1e9, book) is None
+    why = mb.refusal("full", "a", 4.3e9, book)
+    assert "peaked at 8.3 GB" in why and "No setting has been measured" in why, why
     # a stopped case showed a floor, not a peak: no better off on the same box
-    assert "outgrew 13.0 GB" in mb.refusal("full", "b", raw, 13.2e9, book)
-    # a pitch goes as the cube root of the cells, and never comes out finer
-    f = mb.fitting_field({"enclosure": {}, "expect": {"brief": {"resolution": {"pitch": 1.0}}}}, 8.3e9, 4.3e9)
-    assert np.isclose(float(f.split(": ")[1]), 0.5 ** -0.25, atol=0.011), f
+    assert "outgrew 13.0 GB" in mb.refusal("full", "b", 13.2e9, book)
+    # only a setting that ran to its end in the room there is gets named, and the case's own peak stays
+    tries = [{"case": "a", "set": "goal.confirm=voxel", "pass": True, "memory": {"peakGB": 4.0}},
+             {"case": "a", "set": "x=1", "pass": True, "memory": {"peakGB": 5.0}},
+             {"case": "a", "set": "x=2", "memory": {"peakGB": 4.1, "stopped": "over"}}]
+    book = mb.record("full", tries, p)
+    why = mb.refusal("full", "a", 4.3e9, book)
+    assert "--set goal.confirm=voxel fits: 4.0 GB" in why and book["full"]["a"]["peakGB"] == 8.3, why
+
+
+def test_set_changes_the_case_as_run(monkeypatch):
+    monkeypatch.setenv("LOADPATH_EVAL_SET", "goal.confirm=voxel resolution.maxElements=9000")
+    raw = {"goal": {"safetyFactor": 2}}
+    assert ev._apply_set(raw) == {"goal": {"safetyFactor": 2, "confirm": "voxel"}, "resolution": {"maxElements": 9000}}
+    assert raw == {"goal": {"safetyFactor": 2}}
 
 
 def test_evals_stop_the_big_case_and_keep_the_others(tmp_path):
@@ -92,6 +99,6 @@ def test_a_refused_case_is_a_row_not_a_run(tmp_path, monkeypatch):
     mb.record("full", [{"case": "arm-link", "memory": {"peakGB": 6.0, "allowedGB": 13.0}}], commit="abc")
     f = os.path.join(ev.HERE, "cases", "arm-link.json")
     rows = ev._refused([f], "full", 3e9)
-    assert rows[0]["refused"] and not rows[0]["pass"] and "resolution." in rows[0]["error"]
+    assert rows[0]["refused"] and not rows[0]["pass"]
     assert ev._refused([f], "full", 7e9) == {}
     assert ev._case_bytes(f, "full") == 6.0e9
