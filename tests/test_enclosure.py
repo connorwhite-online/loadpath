@@ -19,7 +19,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from loadpath.enclosure import enclosure, exterior_check, paths_into_skin  # noqa: E402
+from loadpath.enclosure import _localize, enclosure, exterior_check, paths_into_skin  # noqa: E402
 from loadpath.placement import insertion_path, place, rotations  # noqa: E402
 from loadpath.schema import lint  # noqa: E402
 
@@ -969,3 +969,14 @@ def test_what_a_load_leaves_over_is_carried_by_the_whole_skin(tmp_path):
     assert hand["region"] == "skin" and hand["moment"][1] == pytest.approx(-8 * 38, rel=0.03)       # y: x cross z is -y
     assert study["loadCases"][2]["loads"][-1]["force"] == pytest.approx([-5, 0, 0])
     assert _held_by_hand(study, str(tmp_path)) == {}                                      # and now nothing is left over
+
+
+def test_a_changed_outside_is_read_again_in_the_same_folder(tmp_path):
+    """The copy of an earlier run stayed, so a design run again on a corrected outside was drawn on the old one."""
+    src, out = tmp_path / "exterior.stl", tmp_path / "out"
+    study = lambda: {"skin": {"exterior": {"type": "mesh", "path": str(src)}}}
+    for text in ("one", "two", "two"):
+        src.write_text(text)
+        _localize(s := study(), str(out))
+        assert (out / s["skin"]["exterior"]["path"]).read_text() == text
+    assert len(list((out / "cad").iterdir())) == 2

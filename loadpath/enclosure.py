@@ -2332,6 +2332,7 @@ def _signed_distance(mesh, pts, chunk: int = 20_000) -> np.ndarray:
 def _localize(study: dict, out_dir: str) -> None:
     """Mesh paths relative to the study's folder: the placed parts are in
     cad/ already; anything else is copied there."""
+    import filecmp
     import shutil
     root = os.path.realpath(out_dir)
     cad = os.path.join(root, "cad")
@@ -2343,7 +2344,12 @@ def _localize(study: dict, out_dir: str) -> None:
                 src = os.path.realpath(os.path.join(root, v["path"]))
                 if os.path.commonpath([root, src]) != root:
                     os.makedirs(cad, exist_ok=True)
-                    dst = os.path.join(cad, os.path.basename(src))
+                    # a file of that name may be a placed part, or the same outside as an earlier run in this folder had it:
+                    # designed on again, a pendant kept its old groove
+                    stem, ext_ = os.path.splitext(os.path.basename(src))
+                    dst, k = os.path.join(cad, stem + ext_), 1
+                    while os.path.exists(dst) and not filecmp.cmp(src, dst, shallow=False):
+                        dst, k = os.path.join(cad, f"{stem}-{k}{ext_}"), k + 1
                     if not os.path.exists(dst):
                         shutil.copyfile(src, dst)
                     src = dst
