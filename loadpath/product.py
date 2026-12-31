@@ -716,9 +716,9 @@ def _first(mesh, starts, d):
     return out
 
 
-def _rounded(p, m, o):
-    """The body of a part known only by its size that stands in an opening of its own size (a display in its window), with that opening's corners: as a plain box
-    it goes in nowhere. None where the opening is not drawn round it (over SLACK mm free a side), or a box goes in as it is."""
+def _fills(p, m, o):
+    """(the solid, whether its corners had to be rounded) of a part known only by its size that stands in an opening drawn round it (a display in its window: no more
+    than SLACK mm free a side), with that opening's corners, since as a plain box it goes in nowhere. None where the opening is not of its size."""
     from shapely.geometry import Polygon
     from shapely.geometry import box as rect
     rot = turns([(m, o)])
@@ -733,11 +733,11 @@ def _rounded(p, m, o):
     if free.min() < 0 or free.max() > SLACK:
         return None
     body = Polygon(loop).buffer(0).buffer(-float(free.min())).intersection(rect(*(-0.5 * s[a]), *(0.5 * s[a])))
-    if body.geom_type != "Polygon" or body.area > 0.999 * s[a].prod():
+    if body.geom_type != "Polygon":
         return None
     c = np.zeros(3)
     c[ax] = 0.5 * s[ax] * (1.0 if m.face[0] == "+" else -1.0)
-    return _prism(m.face, c, np.asarray(body.exterior.coords)[:-1], 0.0, float(s[ax]))
+    return _prism(m.face, c, np.asarray(body.exterior.coords)[:-1], 0.0, float(s[ax])), body.area < 0.999 * s[a].prod()
 
 
 def _said(m):
@@ -841,9 +841,12 @@ def make_brief(form, bom, out_dir, use=None, material=None, process=None, base_d
             pid = by[pid].on
         return pid
 
+    flush = set()
     for pid, m, o in pairs:
-        body = _rounded(by[pid], m, o) if _said(m) and by[pid].solid is None else None
+        body, cut = (_fills(by[pid], m, o) if _said(m) and by[pid].solid is None else None) or (None, False)
         if body is not None:
+            flush.add((pid, m.id))
+        if cut:
             by[pid].solid = body
             say.assumed.append({"id": f"{pid}.corners", "what": f"{by[pid].name}: its corners", "value": f"as round as {o['id']}'s",
                                 "from": "it stands in an opening of its own size, and with square corners it would not go in"})
@@ -922,8 +925,9 @@ def make_brief(form, bom, out_dir, use=None, material=None, process=None, base_d
                         say.put(f"components.{who}.shape", Figure(None, "cad", f"{pid}'s own body behind its {m.id}"))
                         say.put(f"components.{who}.installedOn", Figure(pid, "cad", "part of its body"))
             if k == 0:
-                comp[who]["alignTo"] = {"opening": o["id"], "face": m.face}
-                say.put(f"components.{who}.alignTo", Figure(f"the middle of its {m.face} side", "assumed", "only the side was said, not where on it") if _said(m) else
+                comp[who]["alignTo"] = {"opening": o["id"], "face": m.face, **({"recess": 0.0} if (pid, m.id) in flush else {})}
+                say.put(f"components.{who}.alignTo", Figure(f"the middle of its {m.face} side", "assumed",
+                                                                    "only the side was said, not where on it" + ("; level with the outside, since the opening is drawn round it" if (pid, m.id) in flush else "")) if _said(m) else
                         Figure(m.face, "cad", "its mouth, and the opening of the form it fits"), f"{by[pid].name}: what sits on the middle of {o['id']}")
             else:
                 comp[pid].setdefault("through", [])
