@@ -1254,6 +1254,104 @@
     "surfacing",
     "enclosure"
    ]
+  },
+  {
+   "id": "passport-rear-housing",
+   "name": "Foundation Passport hardware wallet, rear housing",
+   "url": "https://raw.githubusercontent.com/Foundation-Devices/passport-assembly/21c8763968f106c6c611c1c20d8914c71051750f/Mechanical%20Design%20Files/STEP%20Files/FD_1842301-C_Rear-Housing.STEP",
+   "licence": "CERN-OHL-S-2.0",
+   "units": "mm",
+   "kind": "designed device housing",
+   "publicOk": true,
+   "sha256": "073068f0572a5d370146ceb954fa9dbe7842a9143d6a3835656a7ea3c57b0bb6",
+   "bytes": 8306589,
+   "pinned": "2026-12-31",
+   "realSizeMm": [
+    33.5,
+    99.1,
+    19.2
+   ],
+   "industry": "consumer-electronics",
+   "process": [],
+   "physics": [
+    "enclosure",
+    "surfacing"
+   ],
+   "note": "1 solids"
+  },
+  {
+   "id": "rov-frame-epsilon",
+   "name": "Purdue ROV Maelstrom frame (epsilon)",
+   "url": "https://raw.githubusercontent.com/purduerov/ROV-Maelstrom/9149b78dc734fdd0925ff36f071021500c3535e6/Mechanical/Frame/Frame%20Test/Frame%20Epsilon.STEP",
+   "licence": "MIT",
+   "units": "mm",
+   "kind": "underwater robot frame",
+   "publicOk": true,
+   "sha256": "dc096393ecf29e48b9485ccbf28d367ed5e77c3b5e259233d69060d131a28eed",
+   "bytes": 3797579,
+   "pinned": "2026-12-31",
+   "realSizeMm": [
+    393.7,
+    330.2,
+    482.6
+   ],
+   "industry": "marine",
+   "process": [],
+   "physics": [
+    "strength"
+   ],
+   "note": "1 solids"
+  },
+  {
+   "id": "tinywatch-case-front",
+   "name": "TinyWATCH S3 smartwatch case, front (FDM)",
+   "url": "https://raw.githubusercontent.com/TinyWATCH-S3/3D-Case-Models/a68a7dfb0c888a405803e49eb8bf829e8fe7a8cf/Unexpected%20Maker/Basic%20Case%20-%20FDM%20printing/revision%20p10/STL/Case%20Front%20P10.stl",
+   "licence": "GPL-3.0",
+   "units": "mm",
+   "kind": "wearable case",
+   "publicOk": true,
+   "sha256": "57c4a5914b280d2e05565b5efd2fe889ec107f056de66d3910389dd7ae238883",
+   "bytes": 1970884,
+   "pinned": "2026-12-31",
+   "realSizeMm": [
+    37.4,
+    48.9,
+    8.9
+   ],
+   "industry": "wearables",
+   "process": [
+    "fdm"
+   ],
+   "physics": [
+    "enclosure"
+   ],
+   "truth": "mesh",
+   "note": "7540 faces, watertight=True"
+  },
+  {
+   "id": "floodnet-solar-mount",
+   "name": "FloodNet flood sensor solar panel mount (CC BY-NC-SA: evaluation only, fetched at run time)",
+   "url": "https://raw.githubusercontent.com/floodnet-nyc/flood-sensor/c5bc7d68fe7299780c1a1bbf42ec5bf789023a2d/hardware/solar-mount/Autodesk/Solar-panel-mount-final-iteration-standoff.step",
+   "licence": "CC-BY-NC-SA-4.0",
+   "units": "mm",
+   "kind": "outdoor sensor solar mount",
+   "publicOk": true,
+   "sha256": "5efa6103df2b98b062b901e7a4857c1f76ab31bc5ffbae7a693e18480a6d56d3",
+   "bytes": 539368,
+   "pinned": "2026-12-31",
+   "realSizeMm": [
+    72.4,
+    52.4,
+    68.0
+   ],
+   "industry": "energy",
+   "process": [
+    "fdm"
+   ],
+   "physics": [
+    "strength"
+   ],
+   "note": "1 solids"
   }
  ],
  "cases": [
