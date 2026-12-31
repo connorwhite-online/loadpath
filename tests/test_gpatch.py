@@ -1,0 +1,61 @@
+# ci-group: resurface
+"""Smooth STEP patches meet in one tangent plane, and the layout stays on its own side of a wall."""
+import numpy as np
+import trimesh
+
+from loadpath import gpatch
+
+
+def _joints(solid):
+    from loadpath.surfacequality import edge_continuity
+
+    return np.array([r["G1"] for r in edge_continuity(solid, 8)[0]])
+
+
+def test_patches_meet_in_one_tangent_plane():
+    from loadpath.brep import smooth_brep
+
+    m = trimesh.creation.icosphere(subdivisions=4, radius=10.0)
+    m.vertices *= [1.6, 1.0, 0.6]
+    solid, rep = smooth_brep(m, None, 150)
+    g = _joints(solid)
+    # classa's limit for a tangent joint is 0.1 degrees; patches that only
+    # share their sides (order 3) meet at up to several
+    assert np.percentile(g, 95) < 0.1, np.percentile(g, [50, 95, 100])
+    old = _joints(smooth_brep(m, None, 150, order=3)[0])
+    assert np.median(g) < 0.05 * np.median(old)
+
+
+def test_a_corner_gets_one_curvature():
+    # curves over a paraboloid: the form at the node is its own
+    a, b, c = 0.3, 0.1, -0.2
+    z = lambda p: 0.5 * (a * p[..., 0] ** 2 + 2 * b * p[..., 0] * p[..., 1] + c * p[..., 1] ** 2)
+    n = lambda p: gpatch.unit(np.stack([-(a * p[..., 0] + b * p[..., 1]), -(b * p[..., 0] + c * p[..., 1]),
+                                        np.ones(p.shape[:-1])], axis=-1))
+    th = np.radians([10, 100, 200, 310])
+    xy = np.linspace(0, 1, 17)[None, :, None] * np.stack([np.cos(th), np.sin(th)], axis=1)[:, None]
+    P = np.concatenate([xy, z(xy)[..., None]], axis=2)
+    N = n(xy)
+    C = gpatch.net_curves(P, N[:, 0], N[:, -1])
+    W = gpatch.corner_shape(np.array([[0, -1]] * 4), np.array([[0.0, 0, 1]]), C, N)
+    # W maps a direction to how the normal turns against it: the surface's
+    # second derivatives, where the normal points up
+    assert np.allclose(W[0][:2, :2], [[a, b], [b, c]], atol=0.01)
+
+
+def test_the_layout_does_not_cut_through_a_thin_plate():
+    from loadpath.brep import _across, coarsen
+
+    # a 2 mm plate with round edges: a triangle from face to face is as good
+    # as flat on the rim, and as far off it as the plate is half thick
+    x, y, z = np.meshgrid(*(np.arange(-w, w + 0.4, 0.4) for w in (14, 9, 2.4)), indexing="ij")
+    r = np.sqrt(np.maximum(np.abs(x) - 11, 0) ** 2 + np.maximum(np.abs(y) - 6, 0) ** 2 + z ** 2)
+    from skimage.measure import marching_cubes
+
+    v, f, _, _ = marching_cubes(r, 1.25)
+    m = trimesh.Trimesh(v * 0.4 - [14, 9, 2.4], f)
+    if m.volume < 0:
+        m.invert()
+    CV, _, F, _ = coarsen(m, np.zeros(len(m.faces), int), 200)
+    assert len(F) < 0.2 * len(m.faces)
+    assert (_across(m, CV[F]) > 1.05).sum() == 0
