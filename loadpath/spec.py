@@ -1320,8 +1320,21 @@ def skin_openings(openings, exterior, base_dir=None) -> list:
     stadium used to take the skin out to the box, so the port came out a
     12 x 6 mm square hole with the stadium's rounded wall gone. Where the
     exterior has nothing drawn inside the opening, the opening's own shape
-    is the cut, as before (see drawn_aperture)."""
+    is the cut, as before (see drawn_aperture).
+
+    Kept on the exterior: a search for the parting face reads the same
+    openings through each half of every cut it tries, and their distance
+    grids were most of its time."""
+    import json
+
     from .shapes import sweep
+    kept = exterior.__dict__.setdefault("_skin_openings", {}) if hasattr(exterior, "__dict__") else {}
+    try:
+        key = (json.dumps(openings, sort_keys=True), str(base_dir), tuple(_file_times(openings, base_dir)))
+    except TypeError:                       # an opening given as a shape, not as a spec
+        key = None
+    if key is not None and key in kept:
+        return list(kept[key])
     holes = []
     for j, o in enumerate(openings):
         if not isinstance(o, dict) or "shape" not in o:
@@ -1332,7 +1345,23 @@ def skin_openings(openings, exterior, base_dir=None) -> list:
             ap = drawn_aperture(exterior, sh, d, float(o["depth"]))
             sh = ap if ap is not None else sweep(sh, d, float(o["depth"]))
         holes.append(sh)
+    if key is not None:
+        kept[key] = list(holes)
     return holes
+
+
+def _file_times(spec, base_dir):
+    """When each file a shape spec names was last written, so a file written again is read again."""
+    import os
+    if isinstance(spec, dict):
+        if isinstance(spec.get("path"), str):
+            p = os.path.join(base_dir or "", spec["path"])
+            yield os.stat(p).st_mtime_ns if os.path.exists(p) else None
+        spec = spec.values()
+    elif not isinstance(spec, (list, tuple)):
+        return
+    for v in spec:
+        yield from _file_times(v, base_dir)
 
 
 def _frame(d):

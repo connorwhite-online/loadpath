@@ -191,3 +191,21 @@ def test_a_row_of_slots_given_as_one_opening_stays_a_row():
     bead, = rim.bead(ext)
     assert bead.is_watertight and bead.bounds[0][0] > 0.97
     assert bead.contains([[1.3, ys[3] + 1.2, 6.0]])[0] and not bead.contains([[0.9, ys[3] + 1.5, 6.0]])[0]
+
+
+def test_openings_are_read_once_until_their_file_changes(tmp_path):
+    import os
+
+    import trimesh
+
+    from loadpath.shapes import MeshShape
+    from loadpath.spec import skin_openings
+    ext = MeshShape(trimesh.creation.box((20, 20, 20)))
+    f = tmp_path / "bead.stl"
+    trimesh.creation.box((2, 2, 2)).export(f)
+    ops = [{"shape": {"type": "mesh", "path": "bead.stl"}}]
+    first, = skin_openings(ops, ext, str(tmp_path))
+    assert skin_openings(ops, ext, str(tmp_path))[0] is first
+    trimesh.creation.box((4, 2, 2)).export(f)
+    os.utime(f, ns=(1, 1))
+    assert abs(skin_openings(ops, ext, str(tmp_path))[0].bounds()[1][0] - 2.0) < 1e-6
