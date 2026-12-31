@@ -331,14 +331,19 @@ def score(d: str, pictures: bool = True, like: dict | None = None) -> dict:
     row.update(delivered=sorted(parts), gates={}, detail={})
     g, seen = row["gates"], row["detail"]
 
-    ins = interior.grade(product, d)
+    try:
+        ins, no = interior.grade(product, d), []
+    except ValueError as exc:                                  # an inside that cannot be read leaves the rest of the row to be read
+        ins, no = {"measures": [], "mustPass": {"measures": [], "fails": []}, "passed": 0, "judged": 0}, [f"the interior ({exc})"]
     of = {m["id"]: m for m in ins["measures"]}
+    pieces = [(q["verdict"] != "fail", f"{q['subject']}: {q['why']}") for q in of["pieces"]["rows"]] if "pieces" in of else \
+        [(m.body_count == 1, f"{h}: {m.body_count} bodies") for h, m in parts.items()]
 
     top = delivered_surface({h: path(h) for h in parts}, path("whole"), d)
     say = lambda f: (False, f"{f.get('part', '') + ' ' if f.get('part') else ''}{f['where']}: {f['what']}, {f['why']}")          # noqa: E731
     bare, torn = ([say(f) for f in top["findings"] if (f["what"] == "bare plate") is k] for k in (True, False))
     unread = missing + [f"{k} ({v})" for k, v in top["checks"].items() if v.startswith("not read")]
-    g["ragged"] = _gate([(q["verdict"] != "fail", f"{q['subject']}: {q['why']}") for q in of["pieces"]["rows"]] + torn, unread)
+    g["ragged"] = _gate(pieces + torn, unread)
     g["joints"] = _gate(bare + [(True, "")] * any(v == "clean" or v.endswith("found") for k, v in top["checks"].items() if k.startswith("joints")),
                         [u for u in unread if not u.startswith(("opening", "snap"))])
     seen["surface"] = {k: top[k] for k in ("checks", "findings")}
@@ -384,7 +389,7 @@ def score(d: str, pictures: bool = True, like: dict | None = None) -> dict:
     rows = [(False, f"{k}: {q['subject']}: {q['why']}") for k, q in fails] + [(True, "")] * (ins["judged"] - len(fails))
     if "ok" in ret:
         rows.append((ret["ok"], ret.get("error") or f"falls out: {', '.join(map(str, ret.get('failed') or []))}"))
-    g["inside"] = _gate(rows, missing + [m["id"] for m in ins["measures"] if m["verdict"] == "unmeasured"] + ([] if "ok" in ret else ["retention"]))
+    g["inside"] = _gate(rows, missing + no + [m["id"] for m in ins["measures"] if m["verdict"] == "unmeasured"] + ([] if "ok" in ret else ["retention"]))
     g["inside"].update(must=[f"{q['subject']} {interior.MUST[q['measure']]}" for q in ins["mustPass"]["fails"]], passed=ins["passed"], judged=ins["judged"])
     seen["interior"] = {m["id"]: [m["passed"], m["judged"]] for m in ins["measures"]}
 
@@ -411,7 +416,7 @@ def score(d: str, pictures: bool = True, like: dict | None = None) -> dict:
     row["overPlain"] = round(row["plasticGrams"] / sum(p["mass"] for p in plain), 2) if not missing and all(p and p.get("ok") for p in plain) else None
     own = _maker(d)
     row["overMaker"] = round(cm3 / own, 2) if own and not missing else None
-    full = next((q["value"] for q in of["space"]["rows"] if q["subject"] == "cavity filled by components"), None)
+    full = next((q["value"] for q in of.get("space", {"rows": []})["rows"] if q["subject"] == "cavity filled by components"), None)
     whole = abs(exterior.volume) / 1000
     row["emptyCm3"], row["cavityCm3"] = (None, None) if full is None or missing else (round((1 - full) * (whole - cm3), 1), round(whole - cm3, 1))
 
@@ -492,7 +497,7 @@ def main(argv=None) -> int:
         except Exception as exc:  # noqa: BLE001 - one body that cannot be read is a row that says so, not the end of the table
             import traceback
             traceback.print_exc()
-            rows.append({"product": os.path.basename(os.path.dirname(d)), "folder": d, "finished": False, "first": "not read", "gates": {},
+            rows.append({"product": _json(os.path.join(d, "brief.json")).get("name") or os.path.basename(d), "folder": d, "finished": False, "first": "not read", "gates": {},
                          "why": f"{type(exc).__name__}: {exc}"})
         print(f"read {rows[-1]['product']}", file=sys.stderr, flush=True)
     if not rows:
