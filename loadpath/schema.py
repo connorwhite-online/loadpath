@@ -1955,8 +1955,8 @@ _BUILD_INTERFACE = {
                                                       "cradle); cut: space that must be open (a port, a bore, "
                                                       "a lid opening)"},
         "blend": {"type": "number", "minimum": 0,
-                  "description": "mm, radius of the fillet where an add meets the body's inner wall (default "
-                                 "0.5; 0: a sharp meeting). A cut's own rounds are drawn on its solid"},
+                  "description": "mm, tightest radius of the curvature-continuous fillet where an add meets the "
+                                 "body's inner wall (default 0.5; 0: a sharp meeting). A cut's own rounds are drawn on its solid"},
         "wall": {"type": "number", "minimum": 0,
                  "description": "(cut) mm of material kept round the cut inside the part: a tunnel through "
                                 "the cavity"},

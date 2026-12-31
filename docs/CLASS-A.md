@@ -11666,6 +11666,15 @@ face counts three extrema.
 The groove has a long face trimmed short, which falls between 12 stations. `loadpath surface-check`
 now reads such a face again with more.
 
+Parts loadpath draws from fields use matched curvature too: where a boss, post or cut wall
+meets the body in `loadpath build` (`sdf_kit.fillet_union`), exchanger hoods and wrapped
+shells (`sdf_kit.smin`), and ribs, members and shroud bosses (`reconstruct._g2_union`). The
+build fillet has the section above, sized so its tightest radius is the arc's it replaced: it
+leaves each face at 1.24 radii instead of one and holds 13% more material. On a T-shaped rib
+root (2D elastic, plane strain, three wall sizes, bending and pull) its peak stress is 2 to
+6% under the arc's. Blends written in a field graph (`{"op": "union", "blend": ...}`) still
+only match tangents.
+
 ### What the grader catches
 
 `tests/test_surface_suite.py` checks the same path on two sewn patches.

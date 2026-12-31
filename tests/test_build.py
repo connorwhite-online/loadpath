@@ -66,6 +66,23 @@ def test_spec_lints_and_parses():
             raise AssertionError(want)
 
 
+def test_the_root_fillet_matches_curvature_and_is_no_tighter_than_asked():
+    from loadpath.sdf_kit import fillet_union
+    from loadpath.vertexblend import _shape
+    shape, r = _shape(90.0), 0.8
+    reach = r / shape.read(90.0)[0]
+    p = (1 - shape.section(np.linspace(0, 1, 101))) * reach                  # tightest radius r, curvature 0 at both ends
+    assert reach < 1.25 * r and np.abs(fillet_union(p[:, 0], p[:, 1], r)).max() < 1e-12
+    a, b = np.random.default_rng(0).uniform(-3, 3, (2, 5000))
+    f, e = fillet_union(a, b, r), 1e-5
+    slope = np.hypot(fillet_union(a + e, b, r) - fillet_union(a - e, b, r),
+                     fillet_union(a, b + e, r) - fillet_union(a, b - e, r)) / (2 * e)
+    assert (f <= np.minimum(a, b)).all() and 0.93 < slope.min() and slope.max() < 1.001     # a near-distance
+    assert np.array_equal(fillet_union(a, b, 0.0), np.minimum(a, b))
+    each = np.where(a > 0, 0.4, 1.1)                                         # one radius per point
+    assert np.allclose(fillet_union(a, b, each), np.where(a > 0, fillet_union(a, b, 0.4), fillet_union(a, b, 1.1)))
+
+
 def test_pod_builds_and_passes_every_check():
     b = _pod()
     rep = b["report"]
@@ -399,6 +416,7 @@ def test_a_pocket_face_inside_another_cut_is_not_backed():
 
 TESTS = [
     test_spec_lints_and_parses,
+    test_the_root_fillet_matches_curvature_and_is_no_tighter_than_asked,
     test_pod_builds_and_passes_every_check,
     test_a_square_port_fails_its_fillet_assertion,
     test_checks_run_on_a_part_made_elsewhere,

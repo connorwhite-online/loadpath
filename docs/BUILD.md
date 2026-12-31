@@ -48,10 +48,11 @@ A cut's edges and rounds arrive as drawn, and a pocket is its component
 grown by its clearance and nothing else.
 
 Only the cavity comes from a field: the exterior moved in by the skin,
-with each add joined to the wall by a circular fillet of its `blend`
-radius. The add's own solid is then united exactly, so the fillet is
-where the organic wall meets the drawn feature and the feature itself is
-untouched. That replaces patching a seam with a row of spheres.
+with each add joined to the wall by a curvature-continuous fillet, nowhere
+tighter than its `blend` radius. (It leaves each face 1.24 radii from the
+corner, where an arc leaves at one, and holds 13% more material.) The add's
+own solid is then united exactly, so the fillet is where the organic wall
+meets the drawn feature and the feature itself is untouched. That replaces patching a seam with a row of spheres.
 
 A shape of type `brep` names the solid:
 

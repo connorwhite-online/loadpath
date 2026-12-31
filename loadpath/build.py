@@ -20,7 +20,8 @@ run, and checks it the same way every time:
   kept, its way in (`insertFrom`) free, inside the exterior by `keepIn`;
 - the **body** between them is a distance field: the skin (the exterior
   shrunk by a wall that can vary by zone), rounded into every `add`
-  interface and every cut's wall with a fillet of `blend` mm. The field
+  interface and every cut's wall with a curvature-continuous fillet, nowhere
+  tighter than `blend` mm. The field
   only describes the cavity's surface, strictly inside the exterior and
   inside each interface it meets by a hair, so the exact booleans that
   follow cross it cleanly: the seam between a drawn solid and the body is
@@ -52,11 +53,12 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from .brepio import Brep, load_brep
+from .sdf_kit import fillet_union
 
 __all__ = ["BuildSpec", "Component", "Interface", "build_spec", "run_build", "has_build"]
 
 INSET = 0.05            # mm the cavity's surface sits inside an added solid, so their surfaces cross
-DEFAULT_BLEND = 0.5     # mm fillet where the body meets a drawn solid
+DEFAULT_BLEND = 0.5     # mm, tightest radius of the fillet where the body meets a drawn solid
 
 
 @dataclass
@@ -386,23 +388,10 @@ def build_spec(doc: dict, base_dir: str | None = None) -> BuildSpec:
 
 # ---- the body's field ----------------------------------------------------------------
 
-def _round_union(a, b, r):
-    """min(a, b) with the corner between them filled by a fillet of radius r."""
-    if r <= 0:
-        return np.minimum(a, b)
-    u = np.maximum(r - a, 0.0)
-    v = np.maximum(r - b, 0.0)
-    return np.maximum(r, np.minimum(a, b)) - np.sqrt(u * u + v * v)
-
-
 def _round_cut(a, b, r):
     """max(a, -b): `b` cut out of `a`, the rim where the cut leaves a's
-    surface rounded to radius r (an array, per point)."""
-    r = np.maximum(np.asarray(r, float), 1e-9)
-    na = -a
-    u = np.maximum(r - na, 0.0)
-    v = np.maximum(r - b, 0.0)
-    return -(np.maximum(r, np.minimum(na, b)) - np.sqrt(u * u + v * v))
+    surface rounded, nowhere tighter than r (an array, per point)."""
+    return -fillet_union(-a, b, r)
 
 
 # Where a component's clearance runs through the body (a battery's pocket
@@ -560,9 +549,9 @@ class BodyField:
         e = self.ext.sdf(P)
         sol = -(e + self.thickness(P))
         for sh, blend, proud in self.adds:
-            sol = _round_union(sol, sh.sdf(P) + inset, blend)
+            sol = fillet_union(sol, sh.sdf(P) + inset, blend)
         for sh, wall, blend in self.walls:
-            sol = _round_union(sol, sh.sdf(P) - wall, blend)
+            sol = fillet_union(sol, sh.sdf(P) - wall, blend)
         if SOFT_CUT:
             t = self.thickness(P)
             for sh, c in self.comps:
@@ -633,9 +622,9 @@ class _Grid:
             t = t + w * (tz - t)
         sol = -(self.e + t)
         for a, blend, _ in self.adds:
-            sol = _round_union(sol, a, blend)
+            sol = fillet_union(sol, a, blend)
         for a, blend in self.walls:
-            sol = _round_union(sol, a, blend)
+            sol = fillet_union(sol, a, blend)
         if SOFT_CUT:
             for a in self.comp_d:
                 sol = _round_cut(sol, a, RIM_BEARING_SHARE * t)
@@ -716,6 +705,9 @@ def assemble(spec: BuildSpec, body: BodyField, pitch: float, progress=None):
     cuts = _union([i.brep.manifold() for i in spec.interfaces if i.op == "cut"]
                   + [_grown(c.brep, c.clearance) for c in spec.components])
     part = solid - cuts if not cuts.is_empty() else solid
+    # where a cut grazes the body the boolean leaves needles thinner than an STL's 32-bit
+    # numbers hold, and rounding them pushed one face through its neighbour (as step.py)
+    part = part.simplify(1e-4)
     # specks the cuts leave are not the part. decompose() splits by surface,
     # so an enclosed void comes out as its own piece of negative volume: a
     # void is kept (it is the part's, and the process check says if it traps

@@ -41,7 +41,7 @@ from skimage import measure
 import trimesh
 
 __all__ = [
-    "smin", "smax", "subtract", "soft_subtract", "union", "intersect",
+    "smin", "fillet_union", "smax", "subtract", "soft_subtract", "union", "intersect",
     "sphere", "box", "capsule", "tapered_capsule", "spline_tube", "cyl_z",
     "sq_prism", "pocket", "largest_body",
     "superellipsoid",
@@ -85,15 +85,44 @@ def _lift(fn):
 
 @_lift
 def smin(a, b, k):
-    """Smooth union (the organic-blend workhorse). k = blend radius in mm."""
-    h = np.clip(0.5 + 0.5 * (b - a) / k, 0.0, 1.0)
-    return b * (1 - h) + a * h - k * h * (1 - h)
+    """Smooth union (the organic-blend workhorse), curvature-continuous. k = blend size in mm:
+    0.35 k is its tightest radius at a right angle and it starts 1.38 k from the corner. For
+    a fillet of a given radius that stays close to the corner use `fillet_union`."""
+    from .reconstruct import G2_SCALE, _g2_union
+    return _g2_union(a, b, k * G2_SCALE)
 
 
 @_lift
 def smax(a, b, k):
     """Smooth intersection."""
     return -smin(-a, -b, k)
+
+
+@_lift
+def fillet_union(a, b, r):
+    """a and b joined with a curvature-continuous fillet, nowhere tighter than r where
+    they meet at a right angle (r a number or one per point; 0 for a hard union). The
+    section is `vertexblend`'s: it leaves each face 1.24 r from the corner where an arc
+    leaves at r, and holds 13% more material than the arc's fillet. Its value is a's or
+    b's own outside the fillet, and curves of the same shape within it."""
+    from .vertexblend import _shape
+    s = _shape(90.0)
+    r = np.asarray(r, float) / s.read(90.0)[0]
+    R = np.maximum(r, 1e-9)
+    low = np.minimum(a, b)
+    u, v = np.broadcast_arrays(np.maximum(1 - a / R, 0.0), np.maximum(1 - b / R, 0.0))
+    both = (np.minimum(u, v) > 0) & (r > 0)
+    if not np.any(both):
+        return low
+    # t with phi(u / t) + phi(v / t) = 1: how far this level is from the fillet's far corner
+    u, v = u[both], v[both]
+    c3, c4 = (1 + s.a) * (u ** 3 + v ** 3), s.a * (u ** 4 + v ** 4)
+    t = np.maximum(u, v) * 1.3              # phi is over 1/2 at 1 / 1.3, so this starts above the root
+    for _ in range(8):
+        t = t - (t ** 4 - c3 * t + c4) / (4 * t ** 3 - c3)
+    out = np.array(np.broadcast_to(low, both.shape), float)
+    out[both] = np.broadcast_to(R, both.shape)[both] * (1 - t)
+    return out
 
 
 @_lift
