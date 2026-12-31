@@ -83,7 +83,7 @@ BED_SKIN = 0.5           # mm: SOURCES "bed"
 TOUCH = 0.05             # mm, enclosure.py's tolerance for one body in another
 
 SOURCES = {
-    "making": {"what": "support volume (zero if supportFree requested), powder and resin that cannot leave, panels that "
+    "making": {"what": "support volume (zero if supportFree requested), support, powder and resin that cannot leave, panels that "
                        "warp, suction cups, or mould release limits by finish",
                "from": "loadpath.printcheck, processcheck.RULES, dfm_process.LIMITS and TEXTURE_DRAFT"},
     "strength": {"what": "no more material than the reference with both meeting the study safety factor",
@@ -1305,11 +1305,23 @@ def _making(r: _Reading) -> dict:
             rows.append(_row(b.id, 0., "info", rules_for(pr, mat)["note"], unit="mm^3"))
         elif pr in ("fdm", "sla", "dlp", "lpbf"):
             build = b.d.get("build", "+z")
-            result = check_print(b.mesh, parse_build_direction(build), process=pr, material=mat)
+            result = check_print(b.mesh, parse_build_direction(build), process=pr, material=mat, hidden=True)
             required = b.d.get("supportFree", False)
             rows.append(_row(b.id, result["supportVolume"], ("pass" if result["supportFree"] else "fail") if required
                              else "info", f"support volume building along {build}", unit="mm^3",
                              limit={"max": 0} if required else None, fix="reorient the part or split the overhang"))
+            # which way it is printed is the maker's to choose until `build` says
+            v, way = result["supportHidden"], build
+            for d in AXES if "build" not in b.d else ():
+                if v < 1.0:
+                    break
+                q = check_print(b.mesh, parse_build_direction(d), process=pr, material=mat, hidden=True)["supportHidden"]
+                v, way = min((v, way), (q, d))
+            rows.append(_row(f"{b.id}: support out of reach", v, "pass" if v < 1.0 else "fail",
+                             f"{v:.0f} mm^3 of support that no straight tool reaches from outside, building along {way}"
+                             + ("" if "build" in b.d else ", the best way") if v >= 1.0 else
+                             f"building along {way}, a straight tool reaches every support", unit="mm^3", limit={"max": 1.0},
+                             fix="open the space under it, or slope its underside to 45 degrees"))
         elif pr in ("moulding", "machining", "sheet"):
             from .dfm_process import check
             path = b.d.get("step") or b.d["shape"]

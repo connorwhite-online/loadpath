@@ -122,11 +122,13 @@ def _hull_margin(pts2, com2):
 
 def check_print(mesh, direction, process: str = "fdm", pitch: float | None = None,
                 bridge_span: float | None = None, ledge: float = _LEDGE, material=None,
-                max_cells: int = 1_500_000, allow_bodies: int | None = 1) -> dict:
+                max_cells: int = 1_500_000, allow_bodies: int | None = 1, hidden: bool = False) -> dict:
     """Slice `mesh` (trimesh, mm) along the build `direction` ((axis, sign)
     or a vector, the way layers stack) and report support, bridges, islands
     and bed contact. Nothing here passes or fails a part: the numbers are
-    costs and risks an orientation choice weighs (orient.py)."""
+    costs and risks an orientation choice weighs (orient.py). `hidden` adds
+    `supportHidden`: mm^3 of support no straight line reaches from outside
+    the part, along the build or across it."""
     import trimesh
 
     from .verify import voxelize
@@ -189,13 +191,22 @@ def check_print(mesh, direction, process: str = "fdm", pitch: float | None = Non
     # support columns: from each unbridged cell straight down to the part or the bed
     sup_cells = 0
     run = np.zeros((nx, ny), bool)
+    held = np.zeros_like(solid) if hidden else None
     for k in range(nz - 1, 0, -1):
         run = (run | need[:, :, k]) & ~solid[:, :, k - 1]
         sup_cells += int(run.sum())
+        if hidden:
+            held[:, :, k - 1] = run
     # (what is left of `run` is the columns that come down to the bed)
     on_bed = run if nz > 1 else np.zeros((nx, ny), bool)
     out["supportArea"] = float(need.sum() * a_cell)
     out["supportVolume"] = float(sup_cells * a_cell * pitch)
+    if hidden:
+        for ax in range(3):
+            for way in (solid, np.flip(solid, ax)):
+                shut = np.logical_or.accumulate(way, axis=ax)
+                held &= shut if way is solid else np.flip(shut, ax)
+        out["supportHidden"] = float(held.sum() * a_cell * pitch)
     out["islands"] = n_islands
     out["islandArea"] = float(island_area)
     out["bridges"] = len(bridges)

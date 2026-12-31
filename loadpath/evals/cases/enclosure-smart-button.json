@@ -13,6 +13,12 @@
     "resolution": {
      "pitch": 1.0
     }
+   },
+   "interior": {
+    "holding": 2,
+    "clearance": 2,
+    "assembly": 1,
+    "walls": 1
    }
   },
   "brief": {

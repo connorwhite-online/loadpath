@@ -11,9 +11,9 @@ python -m loadpath.evals.interiors.cutaway OUT.png y=8 + "title|parts.stl,..|com
 
 | product | size, mm | maker's housing | share of the volume it fills | maker's own score |
 |---|---|---|---|---|
-| `tinywatch` smartwatch | 37 x 49 x 12.5 | printed front and back, 8.1 g | 38% | 50 of 51 |
-| `multisensor` room sensor | 55 x 62 x 40 | printed front and back, 35 g | 22% | 28 of 29 |
-| `omi` pendant | 25 round, 12 | two milled cups and a resin frame | 45% | 57 of 59 |
+| `tinywatch` smartwatch | 37 x 49 x 12.5 | printed front and back, 8.1 g | 38% | 52 of 53 |
+| `multisensor` room sensor | 55 x 62 x 40 | printed front and back, 35 g | 22% | 30 of 31 |
+| `omi` pendant | 25 round, 12 | two milled cups and a resin frame | 45% | 58 of 60 |
 | `ubo` Raspberry Pi computer | 99 x 130 x 51 | milled frame, printed cover and ring | | |
 
 The masses take PETG at 1.27 g/cm³. Sources, licences and every assumption are in each product's module.

@@ -153,3 +153,22 @@ def test_a_filament_skin_thinner_than_a_wall_forms_only_flat_on_the_bed(skin, bu
     p = product(box((60, 40, 3), (0, 0, 0)) - box((14, 14, 3), (20, 13, skin)), [BLOCK])
     p["parts"][0].update(process="fdm", material="petg", build=build)
     assert row({"measures": [_walls(_Reading(p, None))]}, "walls", "thinnest wall")["verdict"] == verdict
+
+
+def test_support_under_a_shelf_no_tool_reaches_fails_and_an_open_one_passes():
+    from loadpath.printcheck import check_print
+    # a 20 mm deep shelf over a floor, walls all round but for a slot above; then the same with its near wall gone
+    shut = box((60, 40, 20), (0, 0, 0)) - box((56, 36, 16), (2, 2, 2)) - box((16, 36, 4), (42, 2, 17))
+    side = shut - box((44, 10, 16), (-2, -5, 2))
+    v = [check_print(tm(q), (2, 1), hidden=True)["supportHidden"] for q in (shut, side)]
+    assert v[0] > 1000 and v[1] < 1.0
+
+
+def test_the_support_row_takes_the_best_way_up_unless_build_says():
+    from loadpath.interior import _making
+    p = product(box((60, 40, 40), (0, 0, 0)) - box((56, 36, 36), (2, 2, 2)) - box((8, 8, 4), (26, 16, 37)), [BLOCK])
+    p["parts"][0].update(process="fdm", material="petg")
+    said = lambda: row({"measures": [_making(_Reading(p, None))]}, "making", "out of reach")["verdict"]      # noqa: E731
+    assert said() == "fail"
+    p["parts"][0]["shape"] = tm(box((60, 40, 20), (0, 0, 0)) - box((56, 36, 20), (2, 2, 2)))
+    assert said() == "pass"

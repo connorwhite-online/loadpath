@@ -175,7 +175,10 @@ including the socket. The same ten of 23 judged readings fail before and after
 adding these measurements. The SLS support volume is zero and the housing
 uses 52,210 mm³. No conventional shell was supplied for that run.
 
-The measure also fails trapped powder or resin, long thin panels that warp,
+The measure also fails support that no straight line reaches from outside the
+part (1 mm³, as for trapped powder; building along `build`, or the best axis
+when none is given: every maker's part reads 0, the smartwatch back's wide lip
+389), trapped powder or resin, long thin panels that warp,
 and suction cups in a resin vat (`processcheck`).
 
 ## Real products beside the puck
@@ -187,9 +190,9 @@ the same way with the same limits (2026-12-31):
 |---|---|---|---|
 | sensor puck, `loadpath enclosure` | 25 of 37 | 2.14 mm, of 1.2 mm walls | loose board, battery and motor; no play in three seats; open door; a 13 mm solid lump, 7% of the part; too much plastic |
 | smartwatch back, `loadpath enclosure` before #173 | | 2.39 mm, of 1.2 mm walls | solid slab: 10.7 g for the maker's 3.3 g; hollows would take out 7% |
-| multisensor (FDM, snap fit) | 28 of 29 | 1.84 mm | USB-C face 1.3 mm deep in a 9.6 x 3.6 mm opening |
-| TinyWATCH S3 (FDM, screws and a hook) | 50 of 51 | 1.08 mm | USB-C face 1.9 mm deep in a 10.2 x 4.6 mm opening |
-| Omi pendant (milled cups round a resin frame) | 57 of 59 | 1.41 mm | a 0.1 mm fin beside the magnet pockets, too thin to mill; 0.36 mm walls in the resin frame, where 0.6 mm is the minimum; draft and supports of the milled cups are not read |
+| multisensor (FDM, snap fit) | 30 of 31 | 1.84 mm | USB-C face 1.3 mm deep in a 9.6 x 3.6 mm opening |
+| TinyWATCH S3 (FDM, screws and a hook) | 52 of 53 | 1.08 mm | USB-C face 1.9 mm deep in a 10.2 x 4.6 mm opening |
+| Omi pendant (milled cups round a resin frame) | 58 of 60 | 1.41 mm | a 0.1 mm fin beside the magnet pockets, too thin to mill; 0.36 mm walls in the resin frame, where 0.6 mm is the minimum; draft and supports of the milled cups are not read |
 | Ubo Pod (milled frame, printed cover) | not scored in full | 1.69 mm | material, lumps and walls of the printed parts pass |
 
 The makers' products hold every component; the puck holds none. Reading them
@@ -201,7 +204,11 @@ fails: a plug with the largest allowed overmould stops at the wall.
 
 ## Not read yet
 
-Strain in a snap's own hook, turning and sliding at once, the bend a lead
+Two things the eye catches and no number here does yet: a lip much wider than
+the wall (a limit on idle plates, 3 walls, also failed the makers' own
+partition walls), and inner faces that waver (measured against a local
+quadratic, a maker's watch front read rougher than the puck). Also
+strain in a snap's own hook, turning and sliding at once, the bend a lead
 needs (`wires.py` lays an enclosure's own), draft on milled parts, and any
 material limit for metal.
 The skin is never cut: the exterior is the designer's, and a part through
