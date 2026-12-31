@@ -238,6 +238,38 @@ def test_closest_projects_repeated_corners_onto_the_remaining_segment():
     np.testing.assert_array_equal(q, expected)
 
 
+def test_closest_grid_emits_mixed_samples_in_order():
+    from loadpath.brep import _reps
+
+    # The long triangle has 5, 3 and 1 sites in successive lattice
+    # rows. The repeated corner leaves one row and a one-point side.
+    tri = np.array([[[0., 0., 1.], [4., 0., 1.], [2., 2., 1.]],
+                    [[0., 0., 2.], [2., 0., 2.], [0., 2., 2.]],
+                    [[4., 0., 3.], [4., 0., 3.], [0., 0., 3.]],
+                    [[0., 0., 4.], [1., 0., 4.], [0., 1., 4.]]])
+    points, owner = _reps(tri, 1.)
+    expected = [(1/3, 1/3, 4.), (1/3, 1/3, 2.), (4/3, 1/3, 2.),
+                (1/3, 4/3, 2.), (2/3, 2/3, 2.)]
+    expected.extend((x, y, 1.) for y in range(3) for x in range(y, 5-y))
+    expected.extend((x, 0., 3.) for x in range(4, -1, -1))
+    for face, intervals in [(0, [4, 3, 3]), (2, [0, 4, 4])]:
+        for k, n in enumerate(intervals):
+            a, b = tri[face, k], tri[face, (k+1) % 3]
+            expected.extend(a + (i / max(n, 1)) * (b-a) for i in range(n+1))
+    np.testing.assert_array_equal(points, expected)
+    np.testing.assert_array_equal(owner, np.repeat([3, 1, 0, 2, 0, 2], [1, 4, 9, 5, 13, 11]))
+
+
+def test_closest_grid_rejects_unrepresentable_sample_counts():
+    from loadpath.brep import _reps
+
+    # Casting the counts for both facets to int64 can wrap their
+    # combined capacity to a small positive size with no sites written.
+    tri = np.array([[[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]]] * 2)
+    with np.errstate(invalid="ignore"), pytest.raises(ValueError, match="lattice"):
+        _reps(tri, 1e-20)
+
+
 def test_closest_grid_batches_preserve_cell_membership_and_ties(monkeypatch):
     from unittest.mock import patch
 

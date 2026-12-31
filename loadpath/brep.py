@@ -26,6 +26,8 @@ the booleans, so no OpenCascade boolean ever has to cut a smooth surface:
 
 The caller (step.export_step, surface="smooth") checks the result (valid,
 volume against the mesh) and falls back to facets if it is not right.
+The closest-point grid's samples are checked on a known lattice,
+a collapsed edge and the Carrera assembly against the array calculation.
 """
 from __future__ import annotations
 
@@ -116,34 +118,38 @@ def _reps(tri, s):
     and every side sampled at s), and the triangle each belongs to. A
     sliver L long gets about 2 L / s of them where splitting it into
     triangles no longer than s gives (L / s)^2."""
-    # a triangle within s of its centroid is that one point
+    from .closestjit import _fill_halves, _fill_lattice
+
+    # Classify once and keep the original order within each group.
     cen = tri.mean(axis=1)
     radius = np.linalg.norm(tri - cen[:, None], axis=2).max(axis=1)
     small = radius <= s
     if small.all():
         return cen, np.arange(len(tri))
-    if small.any():
-        big = np.flatnonzero(~small)
-        R, t = _reps(tri[big], s)
-        return np.vstack([cen[small], R]), np.concatenate([np.flatnonzero(small), big[t]])
-    # a triangle within 2 s of its centroid: its four halves (cut through
-    # the side midpoints, each the triangle at half size) are within s of
-    # theirs, so four points do where the lattice below lays a dozen (a
-    # limit mesh's triangles are all of this size: its grid, rebuilt at
-    # every deviation reading, was a third of a surfacing run)
-    half = radius <= 2.0 * s
-    if half.any():
-        all_half = half.all()
-        hv = tri if all_half else tri[half]
-        mid = 0.5 * (hv + np.roll(hv, -1, axis=1))                       # midpoints of sides 01, 12, 20
-        four = np.concatenate([(hv[:, k] + mid[:, k] + mid[:, k - 1])[:, None] / 3.0 for k in range(3)]
-                              + [mid.mean(axis=1)[:, None]], axis=1)      # (n, 4, 3)
-        Rh, th = four.reshape(-1, 3), np.repeat(np.flatnonzero(half), 4)
-        if all_half:
-            return Rh, th
-        rest = np.flatnonzero(~half)
-        R, t = _reps(tri[rest], s)
-        return np.vstack([Rh, R]), np.concatenate([th, rest[t]])
+    # Cutting through the midpoints gives four triangles at half
+    # scale. Each lies within s of its centroid if the parent fits 2s.
+    compact = radius <= 2.0 * s
+    half = np.flatnonzero(~small & compact)
+    large = np.flatnonzero(~compact)
+    small = np.flatnonzero(small)
+    prefix = len(small) + 4 * len(half)
+    size = prefix
+    if len(large):
+        capacity, frame = _lattice_frame(tri[large], s)
+        size += capacity
+    points = np.empty((size, 3))
+    owner = np.empty(size, np.int64)
+    points[:len(small)] = cen[small]
+    owner[:len(small)] = small
+    if len(half):
+        _fill_halves(tri, half, points[len(small):prefix], owner[len(small):prefix])
+    if len(large):
+        size = prefix + _fill_lattice(large, frame, points[prefix:], owner[prefix:])
+    return points[:size], owner[:size]
+
+
+def _lattice_frame(tri, s):
+    """Storage bound and local frames for triangles with centroid radius above 2s."""
     a, b, c = tri[:, 0], tri[:, 1], tri[:, 2]
     # the frame along the longest side
     sides = np.stack([b - a, c - b, a - c], 1)
@@ -154,32 +160,19 @@ def _reps(tri, s):
     opp = tri[np.arange(len(tri)), (r + 2) % 3]
     L = np.maximum(np.linalg.norm(e, axis=1), 1e-300)
     u = e / L[:, None]
-    w = (opp - o) - ((opp - o) * u).sum(1)[:, None] * u
+    xo = ((opp - o) * u).sum(1)
+    w = (opp - o) - xo[:, None] * u
     Hh = np.linalg.norm(w, axis=1)
     w = w / np.maximum(Hh, 1e-300)[:, None]
     nx = np.ceil(L / s).astype(np.int64) + 1
     ny = np.ceil(Hh / s).astype(np.int64) + 1
-    cnt = nx * ny
-    t = np.repeat(np.arange(len(tri)), cnt)
-    k = np.arange(int(cnt.sum())) - np.repeat(np.cumsum(cnt) - cnt, cnt)
-    ix, iy = k % nx[t], k // nx[t]
-    x = ix * (L / np.maximum(nx - 1, 1))[t]
-    y = iy * (Hh / np.maximum(ny - 1, 1))[t]
-    # inside: y no more than the triangle's height at x
-    xo = ((opp - o) * u).sum(1)
-    top = np.where(x <= xo[t], y * np.maximum(xo[t], 1e-300) <= Hh[t] * x + 1e-9,
-                   y * np.maximum(L[t] - xo[t], 1e-300) <= Hh[t] * (L[t] - x) + 1e-9)
-    R = o[t] + x[:, None] * u[t] + y[:, None] * w[t]
-    R, t = R[top], t[top]
-    # the sides
-    m = np.ceil(ln / s).astype(np.int64) + 1                  # (n, 3)
-    st = np.repeat(np.arange(3 * len(tri)), m.ravel())
-    kk = np.arange(int(m.sum())) - np.repeat(np.cumsum(m.ravel()) - m.ravel(), m.ravel())
-    f = (kk / np.maximum(m.ravel() - 1, 1)[st])[:, None]
-    sv = tri.reshape(-1, 3)[st]                                 # side start: corner (st % 3)
-    sd = sides.reshape(-1, 3)[st]
-    S = sv + f * sd
-    return np.vstack([R, S]), np.concatenate([t, st // 3])
+    m = np.ceil(ln / s).astype(np.int64) + 1
+    # An out-of-range cast would give a negative loop bound and
+    # silently omit a facet. Even a zero-length side has one site.
+    if min(nx.min(), ny.min(), m.min()) < 1:
+        raise ValueError("invalid triangle lattice dimensions")
+    # At most the bounding rectangle and all samples on the sides.
+    return (nx * ny).sum() + m.sum(), (tri, sides, o, u, w, L, Hh, xo, nx, ny, m)
 
 
 def _closest(mesh, P, edge=0.5, k=16):

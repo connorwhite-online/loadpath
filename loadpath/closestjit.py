@@ -7,8 +7,9 @@ _closest_on_triangles over k copies of every point) builds a dozen
 Grid traversal is checked against all triangles on flats and slivers,
 including a closest-point tie resolved by cell order. Batched filings
 are checked against the whole grid on mixed facets and the Carrera
-assembly. Triangle bounds are checked on rounded edges, a tie spanning
-cells and the reopened Carrera windows against the unpruned search.
+assembly, including sample coordinates, owners and cell order.
+Triangle bounds are checked on rounded edges, a tie spanning cells
+and the reopened Carrera windows against the unpruned search.
 Repeated corners are checked against segment projections in every
 corner order and on collapsed facets of the Carrera assembly. Exact
 distance ties prefer a face with a normal, then keep visit order.
@@ -28,7 +29,72 @@ def available() -> bool:
     return _nb is not None
 
 
+def _fill_halves(tri, faces, points, owner):
+    """Centroids of the three corner triangles and the central one."""
+    for i in range(len(faces)):
+        t = faces[i]
+        j = 4 * i
+        for d in range(3):
+            a, b, c = tri[t, 0, d], tri[t, 1, d], tri[t, 2, d]
+            ab, bc, ca = .5 * (a + b), .5 * (b + c), .5 * (c + a)
+            points[j, d] = (a + ab + ca) / 3.
+            points[j+1, d] = (b + bc + ab) / 3.
+            points[j+2, d] = (c + ca + bc) / 3.
+            points[j+3, d] = (ab + bc + ca) / 3.
+        for k in range(4):
+            owner[j+k] = t
+
+
+def _fill_lattice(faces, frame, points, owner):
+    """Emit the retained lattice in row order, followed by the three sides."""
+    tri, sides, o, u, w, length, height, apex, nx, ny, counts = frame
+    j = 0
+    for i in range(len(tri)):
+        dx = length[i] / max(nx[i] - 1, 1)
+        dy = height[i] / max(ny[i] - 1, 1)
+        for iy in range(ny[i]):
+            y = iy * dy
+            for ix in range(nx[i]):
+                x = ix * dx
+                # Height at x on the ascending or descending edge.
+                if x <= apex[i]:
+                    inside = y * max(apex[i], 1e-300) <= height[i] * x + 1e-9
+                else:
+                    inside = y * max(length[i] - apex[i], 1e-300) <= height[i] * (length[i] - x) + 1e-9
+                if inside:
+                    for d in range(3):
+                        points[j, d] = o[i, d] + x * u[i, d] + y * w[i, d]
+                    owner[j] = faces[i]
+                    j += 1
+    for i in range(len(tri)):
+        for k in range(3):
+            m = counts[i, k]
+            for step in range(m):
+                f = step / max(m - 1, 1)
+                for d in range(3):
+                    points[j, d] = tri[i, k, d] + f * sides[i, k, d]
+                owner[j] = faces[i]
+                j += 1
+    return j
+
+
+def _cell_keys(points, owner, first, lo, cell, dims, faces):
+    """Flatten the XYZ cell and global face in a single integer per sample."""
+    key = np.empty(len(points), np.int64)
+    for i in range(len(points)):
+        cid = 0
+        for k in range(3):
+            index = int(np.floor((points[i, k] - lo[k]) / cell))
+            cid = cid * dims[k] + min(index, dims[k] - 1)
+        key[i] = cid * faces + owner[i] + first
+    return key
+
+
 if _nb is not None:
+    _fill_halves = _nb.njit(cache=True, nogil=True, boundscheck=True)(_fill_halves)
+    _fill_lattice = _nb.njit(cache=True, nogil=True, boundscheck=True)(_fill_lattice)
+    _cell_keys = _nb.njit(cache=True, nogil=True, boundscheck=True)(_cell_keys)
+
     @_nb.njit(cache=True, nogil=True, inline="always")
     def _one(px, py, pz, ax, ay, az, bx, by, bz, cx, cy, cz):
         abx, aby, abz = bx - ax, by - ay, bz - az
@@ -217,9 +283,7 @@ class Grid:
         return bounds
 
     def _keys(self, R, owner, first):
-        ijk = np.minimum(np.floor((R - self.lo) / self.cell).astype(np.int64), self.dims - 1)
-        cid = (ijk[:, 0] * self.dims[1] + ijk[:, 1]) * self.dims[2] + ijk[:, 2]
-        key = cid * len(self.tri) + owner + first
+        key = _cell_keys(R, owner, first, self.lo, self.cell, self.dims, len(self.tri))
         # Sort the private integer buffer in place. Many representatives
         # of a long triangle can land in the same cell.
         key.sort()

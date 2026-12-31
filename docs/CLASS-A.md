@@ -6961,6 +6961,55 @@ matched, along with the triangle IDs and closest points at 16,384
 fresh uniform UV sites per reopened face (seed 4207). The standard
 joined fit does not build this index.
 
+### Filling the reference grid in one batch buffer
+
+Classify each triangle once by its radius about the centroid. The
+first group needs just the centroid. The second uses the centroids
+of four triangles made by joining the side midpoints. For larger
+facets reserve room for the bounding lattice and the three sampled
+edges, then write only the sites inside the triangle and on its sides.
+A zero-length side still gets one point. Reject unrepresentable
+sample counts before a negative loop bound can skip a facet.
+
+The compiled loops write directly into the batch's coordinate and
+owner arrays. Compute one integer cell and face key per site without
+materializing three arrays of cell coordinates. Keep the original
+sample order, clipping, batch sizes and sorting. In particular, the
+first face visited at a tie can determine the offset plane.
+
+Repeat the indexing measurements above against `121d3fc5`, including
+4,096 sites per mesh (seed 7207) and the 16 reopened STEP faces at
+grid 72. Warm the compiled kernels before timing. Clear only the grid
+for first calls. Alternate order on one logical CPU and resample
+adjacent pairs of opposite order together for the 95% intervals.
+
+| Work | Pairs | Median wall ms | Paired change | 95% interval |
+|---|---:|---:|---:|---:|
+| Full GLB, first lookup | 12 | 2642.6 → 1487.8 | -43.4% | -48.4% to -39.6% |
+| Four windows, first lookup | 20 | 314.6 → 244.1 | -20.8% | -30.0% to -12.1% |
+| Four windows, first inspection | 16 | 542.6 → 579.0 | +3.6% | -4.5% to +16.9% |
+| Full GLB, cached lookup | 32 | 96.0 → 93.5 | -2.3% | -9.2% to +7.8% |
+| Four windows, cached lookup | 32 | 44.5 → 45.7 | +5.7% | -2.7% to +17.6% |
+| Four windows, cached inspection | 24 | 381.9 → 370.2 | -2.0% | -7.6% to +6.9% |
+
+The full GLB's first lookup peaked at 113.96 → 103.98 MiB traced.
+The intervals for full inspections and cached queries span zero.
+
+Compiling the extra loops costs time. For four alternating pairs
+in fresh processes, each with its own empty Numba cache, the first
+full-car lookup took 9.10 → 9.72 s including grid construction
+and JIT compilation. A second build in the same processes took
+2.68 → 1.54 s. Both exclude imports and mesh construction.
+These small samples illustrate the startup cost. With JIT disabled,
+Class A uses its separate NumPy search.
+
+On the full GLB, all 5,636,299 sample coordinates, owners and keys
+matched the previous array calculation. The 1,566,570 grid entries
+matched in order. The 384 ordinary and 256 mirrored inspection
+records were identical. At 16,384 independent uniform UV pairs per
+face (seed 4214), both versions returned the same closest points
+and face IDs.
+
 ### Skipping distant reference triangles
 
 The compiled grid stores six float32 bounds per triangle (14.94 MiB
