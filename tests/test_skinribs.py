@@ -105,6 +105,8 @@ def test_making_follows_the_process():
 def test_loads_the_wall_model_cannot_read_are_left_to_the_search():
     assert covers(_tray()) is None
     assert covers(_tray(structure="search"))
+    # a screw is read from its boss, bore and preload, which the study draws as plain regions and loads
+    assert covers(_tray(fasteners=[{"id": "screw-1", "size": "M2"}])) is None
     push = _tray()["loadCases"][0]["loads"][0]
     for odd in ({"loads": [dict(push, pressure=0.1)]}, {"loads": [dict(push, direction="any")]},
                 {"loads": [push], "safetyFactor": 1.1}):

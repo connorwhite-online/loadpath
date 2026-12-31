@@ -1238,7 +1238,7 @@ def covers(raw: dict) -> str | None:
         return "no skin, or no load cases"
     if not goal.get("safetyFactor") or goal.get("volumeFraction") or goal.get("outcomes"):
         return "the goal is not a safety factor"
-    more = [k for k in ("cooling", "feel", "switch", "thermal", "gravity", "durability", "lattice", "fasteners") if raw.get(k)]
+    more = [k for k in ("cooling", "feel", "switch", "thermal", "gravity", "durability", "lattice") if raw.get(k)]
     if more:
         return f"it has a {more[0]} block"
     for c in raw["loadCases"]:
