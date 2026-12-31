@@ -128,6 +128,24 @@ declined, so the table above stands for them.
 What decides whether lumps this large may be read as flats is `PROVEN`, set between the box's 0.94 and the mouse's
 0.63-0.73 (five lots of lumps): a smooth product with a larger flat base than the mouse's is the case to watch.
 
+### Partial panel correction on the SO-ARM101 arms (#147)
+
+For a noisy machined part with too little evidence for an exact layout, try
+`resurface(meshprimitive.denoise_primitives(m), source=m)`. Only regions accepted by
+`primitiveread.trusted` supply motion. The rest contribute zero to a spatial average over one median edge
+length. The assumption is that nearby points share a correction, even across sliver triangles.
+The cage still fits the working mesh and the original remains the shape reference. This is opt-in.
+
+Typical noise, seed 0, cached STL from `key_for`, 30,000 samples each way with `grade_surfacing`,
+4 shared CPUs and 16 GiB. Both written solids passed validity and shape checks. Neither reached Class A.
+The correction took 35 s on the upper and 52 s on the under arm. Runs overlapped, so times are for context.
+The upper arm used more faces (326 to 626) and more had ripple. The under arm went from 1066 to 1330 faces.
+
+| Arm | Input RMS (mm) | Corrected mesh RMS | STEP RMS before → after | STEP p99 before → after | Ripple faces before → after |
+|---|---:|---:|---:|---:|---:|
+| Upper | 0.4715 | 0.3826 | 0.4394 → 0.3957 | 1.4636 → 1.3511 | 40 → 87 |
+| Under | 0.4230 | 0.3410 | 0.4020 → 0.3433 | 1.1590 → 1.0958 | 51 → 24 |
+
 ### Clean shells with creases (2026-12-23, refit 2026-12-25)
 
 Three plastic bodies of the pinned `ploopy-mouse` STEP, tessellated and rebuilt by `resurface` (`creasedread.py`). Distances to

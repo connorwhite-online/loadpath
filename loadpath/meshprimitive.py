@@ -447,3 +447,70 @@ def snap_panel(mesh, tol=.5, *, kinds=None, diagnostics=None, minimax=False):
     if not len(mesh.faces) or (mesh.area_faces <= 0).any():
         raise ValueError("expected nondegenerate triangles")
     return _select(mesh.vertices, tol, mesh.vertex_normals, kinds, diagnostics, mesh.faces, minimax)
+
+
+def denoise_primitives(mesh):
+    """Return a working copy for resurface(denoise_primitives(m), source=m).
+
+    For a lumpy machined part, only some panels may have enough independent
+    bumps to identify their support. Use those fits locally without claiming
+    an exact layout for the rest. The original remains the shape reference.
+    Checked against both SO-ARM101 arms at the truth suite's typical noise.
+    """
+    from . import primitiveread as reader
+
+    result = mesh.copy()
+    if not mesh.is_volume:
+        return result
+    measured = reader.Mesh(mesh)
+    fit = reader.noise_level(measured)
+    if fit is None:
+        return result
+    sigma, labels, surfaces, coarse = fit
+    if not coarse or not surfaces:
+        return result
+    labels, surfaces, _, _ = reader.trusted(measured, labels, surfaces, sigma)
+    if not surfaces:
+        return result
+
+    offsets = np.zeros_like(measured.C)
+    for i, surface in enumerate(surfaces):
+        mask = labels == i
+        points = measured.C[mask]
+        offsets[mask] = surface.onto(points) - points
+    shift = _panel_field(measured, offsets)
+    return _move_panels(mesh, shift)
+
+
+def _panel_field(measured, offsets):
+    """Average face corrections over one median edge length (Gaussian
+    truncated at three standard deviations). Include the area of unread
+    faces with zero correction so the motion tapers at panel boundaries.
+    Spatial distance keeps nearby vertices together even on slivers."""
+    from scipy.spatial import cKDTree
+
+    tree = cKDTree(measured.C)
+    shift = np.zeros_like(measured.V)
+    weighted = measured.A[:, None] * offsets
+    h = measured.h
+    for start in range(0, len(shift), 4096):
+        points = measured.V[start:start + 4096]
+        weights = cKDTree(points).sparse_distance_matrix(tree, 3*h, output_type="coo_matrix").tocsr()
+        weights.data = np.exp(-0.5 * (weights.data / h)**2)
+        area = weights @ measured.A
+        np.divide(weights @ weighted, area[:, None], where=area[:, None] > 0,
+                  out=shift[start:start + len(points)])
+    return shift
+
+
+def _move_panels(mesh, shift):
+    """Backtrack locally on overturned triangles. Give up if the repair
+    spreads instead of settling within the iteration budget."""
+    result = mesh.copy()
+    for _ in range(12):
+        result.vertices = np.asarray(mesh.vertices) + shift
+        bad = np.einsum("ij,ij->i", result.face_normals, mesh.face_normals) <= 0
+        if not bad.any():
+            return result
+        shift[np.unique(mesh.faces[bad])] *= 0.5
+    return mesh.copy()

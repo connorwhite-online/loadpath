@@ -134,3 +134,52 @@ if __name__ == "__main__":
         if name.startswith("test_"):
             test()
             print("ok", name)
+
+
+def test_partial_panel_field_tapers_into_unread_faces():
+    from loadpath.primitiveread import Mesh
+
+    grid = _grid("plane")
+    mesh = _mesh(grid)
+    measured = Mesh(mesh)
+    delta = np.zeros_like(measured.C)
+    # Half the panel carries a translation, the other half has no support.
+    read = mesh.faces.max(axis=1) < len(mesh.vertices) // 2
+    delta[read] = mesh.face_normals[read]
+    shift = snap._panel_field(measured, delta)
+    motion = shift @ mesh.face_normals[0]
+    assert np.isclose(motion[0], 1)
+    assert 0 < motion[len(motion) // 2] < 1
+    assert motion[-1] == 0
+    np.testing.assert_array_equal(snap.denoise_primitives(mesh).vertices, mesh.vertices)
+
+
+def test_panel_motion_backs_off_before_inverting_a_face():
+    mesh = trimesh.creation.box()
+    original = mesh.vertices.copy()
+    shift = np.zeros_like(original)
+    shift[0] = -3 * original[0]
+    result = snap._move_panels(mesh, shift)
+    np.testing.assert_array_equal(mesh.vertices, original)
+    np.testing.assert_array_equal(result.faces, mesh.faces)
+    assert (np.sum(mesh.face_normals * result.face_normals, axis=1) > 0).all()
+    assert 0 < np.linalg.norm(result.vertices[0] - original[0]) < 3 * np.linalg.norm(original[0])
+
+
+def test_coarse_panel_fit_uses_only_trusted_regions(monkeypatch):
+    from loadpath import primitiveread as reader
+
+    mesh = trimesh.creation.box()
+    original = mesh.vertices.copy()
+    top = mesh.face_normals[:, 2] > 0
+    plane = reader.Surface("plane", [0, 0, .4], [0, 0, 1])
+    labels = np.where(top, 0, -1)
+    monkeypatch.setattr(reader, "noise_level", lambda m: (.1, labels, [plane], True))
+    monkeypatch.setattr(reader, "trusted", lambda *args: (labels, [plane], .1, 1.))
+    result = snap.denoise_primitives(mesh)
+    np.testing.assert_array_equal(mesh.vertices, original)
+    np.testing.assert_array_equal(result.vertices[:, :2], original[:, :2])
+    assert result.is_volume
+    # The unread bottom only sees the correction through the spatial kernel.
+    dz = result.vertices[:, 2] - original[:, 2]
+    assert dz[original[:, 2] > 0].mean() < dz[original[:, 2] < 0].mean() < 0
