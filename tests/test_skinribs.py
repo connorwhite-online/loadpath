@@ -295,6 +295,19 @@ def test_the_wall_is_level_right_up_to_an_opening():
         assert mesh.is_watertight and mesh.contains(near).all() and not mesh.contains(gone).any()
 
 
+def test_an_opening_that_runs_on_leaves_the_skin_it_does_not_name():
+    # a socket's notch through the end wall and the floor behind it: past its drawn depth it goes through a thicker
+    # wall, and the floor further in stays whole
+    raw = _tray()
+    raw["skin"]["openings"].append({"shape": {"type": "box", "min": [24, -5, -1], "max": [31, 5, 8]}, "inward": "-x", "depth": 1.4})
+    it = Interior(study_from_dict(raw), 1.2, 1.2, cell=2.4)
+    it.prepare([])
+    mesh, _ = solid(it, Ribs(1.2, 1.2, [], []), pitch=0.36)
+    assert mesh.is_watertight
+    assert mesh.contains([[22.4, 0.0, z] for z in (0.1, 0.6, 1.1)]).all()
+    assert not mesh.contains([[22.8, 0.0, 0.6], [26.0, 0.0, 0.6], [29.5, 0.0, 4.0]]).any()
+
+
 def test_where_no_plain_shell_holds_the_strongest_is_read_in_the_solid():
     it = Interior(study_from_dict(_tray(1e4)), 1.2, 1.2, cell=2.4)
     r = baseline(it, pitches=(18.0,), walls=(1.0, 2.0), steps=1)

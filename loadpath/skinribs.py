@@ -238,18 +238,25 @@ class Interior:
         # an opening is drawn through the skin the study named: a thicker wall has to stay open there too, or
         # a film is left across the port. `cut` runs a wall further in than the cut itself
         cut, self.through = np.full(shape, 1e3), np.full(shape, 1e3)
+        skin_ = min(float(raw.get("thickness") or wall), self.wall0)
         deeper = [dict(o, depth=float(o["depth"]) + self.wall0) if o.get("depth") is not None else o
                   for o in ops or []]
-        for o, sh in zip(ops or [], skin_openings(deeper, ext, study.base_dir) if ops else []):
+        beside = []
+        for o, sh, drawn in zip(ops or [], skin_openings(deeper, ext, study.base_dir) if ops else [], self.openings):
             d = on(sh)
+            beside.append(o.get("depth") is not None and self._takes_skin(sh, drawn, skin_))
+            if beside[-1]:
+                d = np.minimum(on(drawn), np.maximum(d, skin_ - self.depth))
             cut = np.minimum(cut, d)
             if o.get("depth") is None:
                 self.through = np.minimum(self.through, d)
 
         def sunk(wall):
-            """The openings cut to a depth, as solids that go through a wall this thick."""
-            through = [dict(o, depth=float(o["depth"]) + wall) for o in ops or [] if o.get("depth") is not None]
-            return skin_openings(through, ext, study.base_dir) if through else []
+            """The openings cut to a depth, as solids that go through a wall this thick, less the skin that stays."""
+            deep = [(dict(o, depth=float(o["depth"]) + wall), drawn, by)
+                    for o, drawn, by in zip(ops or [], self.openings, beside) if o.get("depth") is not None]
+            shapes = skin_openings([o for o, _, _ in deep], ext, study.base_dir) if deep else []
+            return [q for sh, (_, drawn, by) in zip(shapes, deep) for q in ([drawn] + self._under(sh, skin_) if by else [sh])]
         self.sunk = sunk
         self.cut = cut
         # a rib stands off the skin that is there: measured from skin an opening takes away, ribs hung across a
@@ -322,6 +329,34 @@ class Interior:
         self._bodies()
         self.names = [c.name for c in study.load_cases]
         self.seconds = time.time() - t0
+
+    def _takes_skin(self, deep, drawn, skin: float) -> bool:
+        """Whether an opening run on past its drawn depth would cut skin that stays: a socket's notch, open through
+        the roof as well, took 1.5 mm more of the roof behind it (a Raspberry Pi case, #168)."""
+        lo, hi = deep.bounds()
+        P = np.stack(np.meshgrid(*(np.arange(a + 0.2, b, 0.4) for a, b in zip(lo, hi)), indexing="ij"), -1).reshape(-1, 3)
+        P = P[(np.asarray(deep.sdf(P)) < -0.1) & (np.asarray(drawn.sdf(P)) > 0.1)]
+        D = -np.asarray(self.ext.sdf(P)) if len(P) else np.zeros(0)
+        return bool(((D > 0.1) & (D < skin - 0.1)).any())
+
+    def _under(self, shape, skin: float, step: float = 0.3) -> list:
+        """What of `shape` lies deeper than the skin, as solids: its own faces, and the skin's inner face."""
+        import trimesh
+
+        from .narrowband import narrowband_mc
+        from .shapes import MeshShape, trimesh_from_manifold, manifold_from_trimesh
+        from .sharp import exact_manifold
+        lo, hi = (np.asarray(b, float) for b in shape.bounds())
+        lo = lo - 3 * step
+        V, F, _ = narrowband_mc(lambda P: skin + np.asarray(self.ext.sdf(P)), lo,
+                                np.ceil((hi - lo) / step).astype(int) + 4, step, lipschitz=1.5)
+        if not len(F):
+            return []
+        core = trimesh.Trimesh(V, F, process=False)
+        if core.volume < 0:
+            core.invert()
+        left = exact_manifold(shape) ^ manifold_from_trimesh(core)
+        return [] if left.is_empty() else [MeshShape(trimesh_from_manifold(left))]
 
     def _bodies(self):
         """The room between the wall and each part inside (its body where it
