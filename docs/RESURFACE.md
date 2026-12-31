@@ -1298,6 +1298,25 @@ Limits, in the order they will bite:
 - A shaded top view drawn end for end cannot be told from the right one, and still grades A.
 - These drawings are inked by draughtsmen. The rougher hand is simulated only (`evals/surfaces/views.py`, `sketch`): 1.2 px of drift, 1 degree askew.
 
+## The camera of one shaded picture
+
+`loadpath.viewpose.read_camera` reads where the camera stood and how long its lens was from the edges of one picture, with an
+uncertainty for each number and no assumption about the form beyond square directions (boxy products) or rings about an upright
+axis (round ones). `usbc_scale` turns the four corners of a USB-C opening into the picture's true scale, to 5%. A picture with neither
+kind of edge is refused.
+
+On the pictures of the one-picture benchmark (docs/ONESHOT.md; true lens 26.5 degrees across), 2026-12-31:
+
+| Product | Height of the camera, true | read | Lens read |
+|---|---|---|---|
+| tinywatch | 38 | 38.03 ± 0.20 | 26.5 ± 0.3 |
+| multisensor | 30 | 30.03 ± 0.05 | 26.7 ± 0.3 |
+| omi, round | 35 | 33.8 ± 1.8 | 13.5 ± 17.6 |
+
+What it does not do: a right camera does not by itself make the size right. Given to `oneview.fit_picture` as a prior, it takes the lens from 38 to 27
+degrees on the multisensor and halves the time (55 to 35 s), but the body's height stays at 35.9 mm where 40.4 is true, and the
+outline fits worse (p95 5.6 to 11.9 px): the wrong lens had been hiding what the form cannot draw.
+
 ## Inspection and exact circles
 
 For a confirmed axis and a smooth pole-to-pole form, `axisfit.py` first registers 16 half sections
