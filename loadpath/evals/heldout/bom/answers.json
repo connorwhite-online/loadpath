@@ -1,5 +1,5 @@
 {
- "_what": "The answer key, written by hand on 2026-12-31 from each maker's own files and documents, before anything of loadpath read any of these lists or forms, and not changed since the first run. Nobody working on the library should read it: these products are held out (see ../README.md). `lines`, `rest`, `openings` and `given` mean what they do in loadpath/evals/bom/answers.json. `facts` is what a person with the maker's documents could answer if asked, per line: `size` and `mass` as published, `mouths`: words that name one of the part's connectors and the openings it belongs in (one named by nothing here stays closed in). `side`: for each opening, the line whose part shows there and that part's side, in the board file's own frame (x right, y up, +z the front copper).",
+ "_what": "The answer key, written by hand on 2026-12-31 from each maker's own files and documents, before anything of loadpath read any of these lists or forms, and its roles, openings and sizes have not changed since the first run (RESULTS.md says what was added). Nobody working on the library should read it: these products are held out (see ../README.md). `lines`, `rest`, `openings` and `given` mean what they do in loadpath/evals/bom/answers.json. `facts` is what a person with the maker's documents could answer if asked, per line: `size` and `mass` as published, `mouths`: a connector's name in the board file, or a word for it, and the opening it belongs in (one named by nothing here stays closed in). `side`: for each opening, the line whose part shows there and that part's side, in the board file's own frame (x right, y up, +z the front copper).",
  "watch": {
   "list": "watch.md",
   "from": "The table 'What You Need' of website/docs/getting-started/assembly.md in ZSWatch/ZSWatch at 9ae70dfa (GPL-3.0), with a File column of ours naming ZSWatch-Watch.kicad_pcb of ZSWatch/Watch-HW at 269a62ab. Geometry: ZSWatch/Watch-3D at 799a2f75.",
@@ -104,9 +104,7 @@
    },
    "ZSWatch PCB": {
     "mouths": {
-     "usb": [
-      "port"
-     ]
+     "usb": "port"
     }
    }
   }
@@ -591,25 +589,15 @@
    },
    "KB1 board v8.1": {
     "mouths": {
-     "usb": [
-      "port"
-     ],
-     "audio": [
-      "jack-0",
-      "jack-1",
-      "jack-2"
-     ],
-     "jack": [
-      "jack-0",
-      "jack-1",
-      "jack-2"
-     ],
-     "plug": [
-      "plug-0",
-      "plug-1",
-      "plug-2",
-      "plug-3"
-     ]
+     "usb": "port",
+     "M2": "port",
+     "J1": "jack-0",
+     "J2": "jack-1",
+     "J3": "jack-2",
+     "plug_1": "plug-0",
+     "plug_2": "plug-1",
+     "plug_3": "plug-2",
+     "plug_4": "plug-3"
     }
    }
   }
@@ -692,9 +680,7 @@
   "facts": {
    "Trezor One board v1.1": {
     "mouths": {
-     "usb": [
-      "port"
-     ]
+     "usb": "port"
     }
    }
   }
@@ -826,9 +812,139 @@
    },
    "AirPuck board, assembled": {
     "mouths": {
-     "usb": [
-      "port"
-     ]
+     "usb": "port"
+    }
+   }
+  }
+ },
+ "puck-b": {
+  "list": "puck.md",
+  "from": "As puck, but with hw-kicad10/airpuck.kicad_pcb: the same board, saved by its maker for the released KiCad 10. A twin added after the first run, since puck ended there with nothing to score.",
+  "files": {
+   "airpuck.kicad_pcb": "airpuck-board-kicad10"
+  },
+  "given": {
+   "use": "table",
+   "material": "petg",
+   "process": "fdm"
+  },
+  "rest": "unknown",
+  "lines": [
+   {
+    "has": "GDEY0154D67",
+    "role": "place",
+    "is": [
+     "display"
+    ]
+   },
+   {
+    "has": "SPS30** particulate",
+    "role": "place",
+    "is": [
+     "dust"
+    ]
+   },
+   {
+    "has": "ZHR-5 to ZHR-5",
+    "role": "cable"
+   },
+   {
+    "has": "603450",
+    "role": "place",
+    "is": [
+     "cell"
+    ]
+   },
+   {
+    "has": "M2 × 6 mm",
+    "role": "fastener"
+   },
+   {
+    "has": "double-sided tape",
+    "role": "consumable"
+   },
+   {
+    "has": "Stick-on feet",
+    "role": "consumable"
+   },
+   {
+    "has": "40 g of PETG",
+    "role": [
+     "consumable",
+     "unknown",
+     "printed"
+    ]
+   },
+   {
+    "has": "AirPuck board, assembled",
+    "role": "place",
+    "is": [
+     "board"
+    ]
+   },
+   {
+    "has": "airpuck_base",
+    "role": "printed"
+   },
+   {
+    "has": "airpuck_tray",
+    "role": "printed"
+   },
+   {
+    "has": "airpuck_lid",
+    "role": "printed"
+   }
+  ],
+  "openings": {
+   "window": [
+    "GDEY0154D67"
+   ],
+   "port": [
+    "AirPuck board, assembled"
+   ],
+   "light": [
+    "AirPuck board, assembled"
+   ],
+   "air": [
+    "SPS30** particulate"
+   ]
+  },
+  "side": {
+   "window": [
+    "GDEY0154D67",
+    "+z"
+   ],
+   "port": [
+    "AirPuck board, assembled",
+    "+y"
+   ],
+   "light": [
+    "AirPuck board, assembled",
+    "+y"
+   ],
+   "air": [
+    "SPS30** particulate",
+    "+y"
+   ]
+  },
+  "facts": {
+   "GDEY0154D67": {
+    "size": "31.8x37.32x1.0",
+    "mass": "2.18",
+    "sizeFrom": "GDEY0154D67 datasheet, mechanical table, https://evelta.com/content/datasheets/496-GDEY0154D67.pdf, read 2026-12-31"
+   },
+   "SPS30** particulate": {
+    "size": "40.6x40.6x12.2",
+    "mass": "26.3",
+    "sizeFrom": "size: the maker's mech/enclosure.py (the datasheet rounds it to 41 x 41 x 12); weight: Sensirion's datasheet, https://cdn.sparkfun.com/assets/4/e/e/f/8/Sensirion_PM_Sensors_Datasheet_SPS30.pdf, read 2026-12-31"
+   },
+   "603450": {
+    "size": "50x34x6",
+    "sizeFrom": "on the list itself"
+   },
+   "AirPuck board, assembled": {
+    "mouths": {
+     "usb": "port"
     }
    }
   }
@@ -1104,12 +1220,8 @@
    },
    "MacroPad Controller Board": {
     "mouths": {
-     "usb": [
-      "port"
-     ],
-     "sd": [
-      "card"
-     ]
+     "usb": "port",
+     "sd": "card"
     }
    }
   }

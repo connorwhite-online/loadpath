@@ -96,6 +96,13 @@
    "bytes": 1579997
   },
   {
+   "id": "airpuck-board-kicad10",
+   "url": "https://raw.githubusercontent.com/LoganJarrin/airpuck/b2cba1cdbb4e0adb9b145490fc5fc0949a0fc863/hw-kicad10/airpuck.kicad_pcb",
+   "licence": "CERN-OHL-S-2.0",
+   "sha256": "decb365e7a0a9d733057dbc2dad03f768f808b00362541b17ee725e3270e6b41",
+   "bytes": 1574904
+  },
+  {
    "id": "airpuck-guide",
    "url": "https://raw.githubusercontent.com/LoganJarrin/airpuck/b2cba1cdbb4e0adb9b145490fc5fc0949a0fc863/docs/assembly.md",
    "licence": "CC-BY-4.0",

@@ -127,7 +127,7 @@ def watch():
     """ZSWatch (Jakob Krantz and contributors, GPL-3.0): a round smartwatch, 55 x 41 x 13.6 mm with its lugs, printed.
 
     From the maker: the assembled STEP (housing, back, board, display, battery, motor), the board's KiCad file and the table "What You Need" of the assembly guide,
-    word for word, with a File column of ours. Closed in the form: the two holes for the back's screws, the slot its tab goes in and the pin holes of the strap. Without the band."""
+    word for word, with a File column of ours. Closed in the form: the two holes for the back's screws, the slot its tab goes in and the gap round it. Without the band."""
     import manifold3d as m3
     import trimesh
     parts = [(n, turned(m, UP)) for n, m in named(path("zswatch-assembled"))]
@@ -228,8 +228,7 @@ def puck():
     k = solid(base, lid)
     fill = trimesh.creation.cylinder(35.9, segment=[[0, 0, 1.5], [0, 0, 28.6]], sections=256)
     fill = minus(fill, box([-21, 30.7, 0], [21, 40, 18.5]))
-    ext = _manifold(union([base, lid, fill, box([-6, -34.4, 28.0], [6, -24, 30.0])]))
-    r = ext.to_mesh()
+    r = _manifold(union([base, lid, fill, box([-6, -34.4, 28.0], [6, -24, 30.0])])).to_mesh()
     big = max(trimesh.Trimesh(r.vert_properties[:, :3], r.tri_verts, process=False).split(only_watertight=False), key=lambda m: m.volume)
     back = through(k, "+y", 36.0, 38.0)
     o = {"window": through(k, "+z", 28.65, 30.0)[0], "port": one(back, x=(-1, 1), z=(22, 26)), "light": one(back, x=(9, 11), z=(24, 26)),
@@ -272,4 +271,4 @@ def pad():
     return {"exterior": ext, **o}, [{"id": i, "inward": "-y" if i in ("port", "card") else "-z"} for i in o], rows(["Qty", "Part", "Link", "Note", "File"], t)
 
 
-BUILD = {"watch": watch, "keys": keys, "token": token, "puck": puck, "pad": pad}
+BUILD = {"watch": watch, "keys": keys, "token": token, "puck": puck, "puck-b": puck, "pad": pad}

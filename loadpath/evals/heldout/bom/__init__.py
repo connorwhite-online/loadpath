@@ -11,7 +11,7 @@ Scored by `loadpath.evals.bom.score`, the same columns as its five products, twi
 | alone | the form and the list, nothing answered |
 | answered | each question that stops it answered from the key's `facts`, by rule (`reply`), never by hand: what the maker's documents say, else its offer, as in loadpath/evals/bom |
 
-The answer key was written before anything of loadpath read these lists. No file of a maker's is in this repo; `sources.json` pins each by address, commit and sha256.
+The answer key was written before anything of loadpath read these lists; what was changed in this folder since the first run is in RESULTS.md. No file of a maker's is in this repo; `sources.json` pins each by address, commit and sha256.
 """
 from __future__ import annotations
 
@@ -23,7 +23,7 @@ import shutil
 import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-PRODUCTS = ("watch", "keys", "token", "puck", "pad")
+PRODUCTS = ("watch", "keys", "token", "puck", "puck-b", "pad")
 
 
 def key(name: str) -> dict:
@@ -83,25 +83,25 @@ def reply(m: dict, c: dict, report: dict) -> str | None:
         mouths = {o["id"]: (o["inward"], trimesh.load(os.path.join(c["truth"], o["shape"]), force="mesh").bounds) for o in json.load(fh)["openings"]}
     face = lambda inward: {"+": "-", "-": "+"}[inward[0]] + inward[1]
     if last == "shows":
-        q = re.search(r"on ([+-][xyz]) at ([-\d.]+), ([-\d.]+), ([-\d.]+)", what)
+        q = re.search(r"([\d.]+) x ([\d.]+) mm on ([+-][xyz]) at ([-\d.]+), ([-\d.]+), ([-\d.]+)", what)
         if not q:
             return None
-        k, p = "xyz".index(q[1][1]), np.array([float(v) for v in q.groups()[1:]])
-        flat = [i for i in range(3) if i != k]
-        for i, (inward, b) in mouths.items():
-            if i in a["side"] and face(inward) == q[1] and np.abs(p - b.mean(axis=0))[flat].max() < 2.5:
-                w, side = a["side"][i]
-                got = next((x for x in row if _line(c, of_line.get(x, row[x]), [w])), None)
-                return got and f"{got}:{side}"
-        return None
+        flat = [i for i in range(3) if i != "xyz".index(q[3][1])]
+        half, p = 0.5 * np.array([float(q[1]), float(q[2])]) + 0.5, np.array([float(v) for v in q.groups()[3:]])[flat]
+        here = {tuple(a["side"][i]) for i, (inward, b) in mouths.items() if i in a["side"] and face(inward) == q[3] and np.all(np.abs(b.mean(axis=0)[flat] - p) < half)}
+        if len(here) != 1:                                      # nothing of the key's, or a group of holes that different parts show in: no one answer is true
+            return None
+        w, side = here.pop()
+        got = next((x for x in row if _line(c, of_line.get(x, row[x]), [w])), None)
+        return got and f"{got}:{side}"
     if last == "opening":                                      # a connector the form has no hole for where it came to lie
         w = _line(c, of_line.get(head, row.get(head, "")), a["facts"])
-        for word, ids in a["facts"].get(w or "", {}).get("mouths", {}).items():
-            if word in part.split(".")[1].lower():
-                n = int((re.search(r"-(\d+)$", part) or [0, 1])[1]) - 1
-                inward, b = mouths[ids[min(n, len(ids) - 1)]]
-                u = b.mean(axis=0)[[i for i in range(3) if i != "xyz".index(inward[1])]]
-                return f"{face(inward)}@{u[0]:.3f},{u[1]:.3f}"
+        ports, mouth = a["facts"].get(w or "", {}).get("mouths", {}), part.split(".")[1]
+        i = ports.get(mouth) or next((i for word, i in ports.items() if word in mouth.lower() or word in what.lower().rpartition("opening for its")[2]), None)
+        if i:
+            inward, b = mouths[i]
+            u = b.mean(axis=0)[[k for k in range(3) if k != "xyz".index(inward[1])]]
+            return f"{face(inward)}@{u[0]:.3f},{u[1]:.3f}"
         return "none"
     return None
 
