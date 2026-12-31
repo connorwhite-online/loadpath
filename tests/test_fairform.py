@@ -94,3 +94,26 @@ def test_a_chip_is_named_and_a_smooth_form_is_not():
     m.metadata["generatedSurface"] = read(study, m, 3.0)
     found, read_ = surfaceread._ragged(m)
     assert read_ and np.linalg.norm(np.array(found[0]["at"]) - [0, 0, 9]) < 2.5
+
+
+def test_a_thin_strut_is_not_pinched_at_its_ends():
+    from skimage.measure import marching_cubes
+
+    h = 0.25
+    g = np.stack(np.meshgrid(*[np.arange(-n, n + h / 2, h) for n in (9, 4, 4)], indexing="ij"), -1)
+    strut = np.hypot(g[..., 1], g[..., 2]) - 0.7                       # 1.4 cells thick
+    ends = np.min([np.linalg.norm(g - [x, 0, 0], axis=-1) - 3.0 for x in (-5.5, 5.5)], axis=0)
+    d = np.where(np.abs(g[..., 0]) < 5.5, np.minimum(strut, ends), ends)
+    v, f, _, _ = marching_cubes(d, 0.0, spacing=(h, h, h))
+    m = trimesh.Trimesh(v - [9, 4, 4], f[:, ::-1])
+    if m.volume < 0:
+        m.invert()
+    v = np.asarray(m.vertices).copy()
+    waist = np.abs(v[:, 0]) < 2.0
+    half = fairform.half_thickness(v, np.asarray(m.faces), 5.0)
+    # the mesh's own steps make a strut this thin read low, never high
+    assert half[waist] == pytest.approx(0.65, abs=0.12) and np.median(half[np.abs(v[:, 0]) > 5.5]) > 2.5
+    before = np.hypot(v[waist, 1], v[waist, 2]).min()
+    fairform.fair_iso(m, 1.0)
+    after = np.asarray(m.vertices)
+    assert np.hypot(after[waist, 1], after[waist, 2]).min() > 0.93 * before

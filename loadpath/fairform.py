@@ -22,9 +22,13 @@ solved for again round it.
 Checked 2026-12-31: a slab and a rod tilted off a one-cell-stepped grid (slab
 0.14 cell of dimples to 0.001, normals 7.7 to 0.0 degrees; rod radius -2%),
 and four eval parts re-meshed from one saved field each, before and after:
-safety factor bell crank 8.98 to 10.1, arm link 7.83 to 7.47, motor mount 6.48
-to 6.16, printed hook 3.30 to 3.03, mass within 2.5%. Not checked: a member
-under one cell thick.
+safety factor bell crank 8.98 to 8.86, arm link 7.83 to 7.75, motor mount 6.48
+to 6.05, printed hook 3.30 to 3.12, mass within 2.5%. And two with struts one
+to two cells thick: gripper finger 2.50 to 2.40, sensor mount 1.90 to 1.92
+(2.17 and 1.50 to 1.68 when the averaging went by the cell and not by the
+strut: it pinched them where they run into something wider). Assumed: a
+member's thickness is read off the mesh (`half_thickness`), which on a strut
+that thin reads up to a fifth low, so it is smoothed less than it could be.
 """
 from __future__ import annotations
 
@@ -95,12 +99,46 @@ def _bent(K, m, a, b, x):
 
 
 def _averaging(K, m, length):
-    """f -> f averaged over the surface, over about `length`; twice over, so that it comes out smooth."""
+    """f -> f averaged over the surface, over about `length` (one, or one per
+    vertex); twice over, so that it comes out smooth."""
+    if np.ndim(length):
+        W = K.tocoo()
+        w = W.data * 0.5 * (length[W.row] ** 2 + length[W.col] ** 2) * (W.row != W.col)
+        K = sp.coo_matrix((w, (W.row, W.col)), shape=K.shape).tocsr()
+        K = K - sp.diags(np.asarray(K.sum(1)).ravel())
+        length = 1.0
     lu = _factor(sp.diags(np.ravel(m)) + (0.5 * length ** 2) * K)
     return lambda f: lu.solve(m * lu.solve(m * f))
 
 
-def fair(V, F, free, length, band, rounds=6, flat=None, onto=None, within=(), start=None):
+def half_thickness(V, F, most, rounds=8):
+    """Half the member's thickness at each vertex, up to `most`: the largest
+    ball inside that touches it there and nothing across from it (a ball
+    stopped by the vertex's own surroundings, a ridge of a ripple, is not
+    stopped by the member), and the least of its neighbours' two rings on."""
+    from scipy.spatial import cKDTree
+
+    n, tree = normals(V, F), cKDTree(V)
+    r = np.full(len(V), float(most))
+    todo = np.arange(len(V))
+    for _ in range(rounds):
+        c = V[todo] - r[todo, None] * n[todo]
+        d, q = tree.query(c)
+        to = V[todo] - V[q]
+        across = np.einsum("ij,ij->i", n[todo], n[q]) < 0.5    # facing 60 degrees or more away
+        hit = (d < 0.99 * r[todo]) & across
+        todo, to = todo[hit], to[hit]
+        if not len(todo):
+            break
+        r[todo] = np.minimum(r[todo], (to ** 2).sum(1) / (2.0 * np.maximum(np.einsum("ij,ij->i", n[todo], to), 1e-9)))
+    for _ in range(2):
+        near = r[F].min(1)
+        for k in range(3):
+            np.minimum.at(r, F[:, k], near)
+    return r
+
+
+def fair(V, F, free, length, band, rounds=6, flat=None, onto=None, within=(), start=None, half=None):
     """The fairest surface near (V, F): `free` in 0..1 per vertex (0: stays),
     `length` mm the curvature is averaged over, `band` mm it may move.
     Vertices `flat` go to their place in `onto` (`flats`). What would pass out
@@ -123,8 +161,13 @@ def fair(V, F, free, length, band, rounds=6, flat=None, onto=None, within=(), st
         h = np.where(flat, 0.0, h)
     near, wide = _averaging(K, m, length), _averaging(K, m, WIDE * length)
     ht = free * near(h) + (1 - free) * h
-    # The anchor: a ripple `length` long is let go, a form several times longer is kept.
+    # The anchor: a ripple `length` long is let go, a form several times longer
+    # is kept. And on a strut of radius r it outweighs 1/r^4, which is what the
+    # curvature term makes of a change of the radius: lighter, the averaged
+    # curvature sets the radius, and the saddles at a strut's ends pinch it.
     w = (1.0 / (2.0 * length)) ** 2
+    if half is not None:
+        w = np.maximum(w, 1.0 / half ** 2)
     held = free <= 0 if flat is None else (free <= 0) | flat
     hold = np.where(held, 1e8, w ** 2 * (1.0 + 1e3 * (1 - free) ** 2))
     more = np.ones(len(x0))
@@ -253,6 +296,7 @@ TOL = 1e-5         # of the bent surface's solves
 FLAT_BOW = 3.0     # degrees a flat turns from its middle out, as a whole (2 at most on dimpled plates, 4 or more on curves)
 LENGTH = 1.0    # design cells the curvature is averaged over: at 1.5 the arm link loses 12% of its strength for no smoother a look
 BAND = 1.0 / 3  # design cell: about what the density field settles the surface's place to
+THIN = 0.25    # of a member's half-thickness: the most its surface moves
 HOLD = (0.3, 1.3)    # cells from a drawn shape: held inside the first, free beyond the second
 
 
@@ -273,9 +317,15 @@ def fair_iso(iso, pitch, shapes=(), unsmooth=None, within=()):
     if not free.any():
         return
     f = np.asarray(iso.faces)
-    v = fair(v0, f, free, LENGTH * pitch, BAND * pitch, rounds=2, within=within)
+    length, band = np.full(len(v0), LENGTH * pitch), np.full(len(v0), BAND * pitch)
+    # A strut's curvature averaged over more than its own radius takes in the
+    # junctions at its ends, and it pinches there (a sensor mount's struts,
+    # 1.2 cells thick: safety factor 2.20 to 1.60).
+    half = np.maximum(half_thickness(v0, f, 3.0 * pitch), 0.25 * pitch)
+    length, band = np.minimum(length, half), np.minimum(band, THIN * half)
+    v = fair(v0, f, free, length, band, rounds=2, within=within, half=half)
     flat, onto = flats(v, f, free, pitch, BAND * pitch)
-    v = fair(v0, f, free, LENGTH * pitch, BAND * pitch, rounds=4, flat=flat, onto=onto, within=within, start=v)
+    v = fair(v0, f, free, length, band, rounds=4, flat=flat, onto=onto, within=within, start=v, half=half)
     if not np.isfinite(v).all():
         return
     iso.vertices = v
