@@ -187,6 +187,28 @@ def test_the_command_says_all_of_it_first_and_stops_with_2(world, monkeypatch, c
     assert cli.main([*argv, "--accept", "board.mass"]) == 0 and ran == [str(tmp_path / "o" / "product.brief.json")]
 
 
+def test_over_mcp_the_questions_come_back_and_no_job_starts(world, monkeypatch, tmp_path):
+    from loadpath import mcp_server
+    monkeypatch.setenv("LOADPATH_HOME", str(tmp_path / "home"))
+    started = []
+    monkeypatch.setattr(mcp_server, "enclosure", lambda brief, base, run: started.append((brief["name"], run)) or {"ok": True, "jobId": "x"})
+    world([_board(None)], **BOARD)
+    (tmp_path / "list.csv").write_text("Main board")
+    r = mcp_server.product("form.stl", "list.csv", "worn", run=True, base_dir=str(tmp_path))
+    assert r["ok"] is False and [m["id"] for m in r["missing"]] == ["board.mass"] and not started
+    r = mcp_server.product("form.stl", "list.csv", "worn", answers={"board.mass": 6}, run=True, base_dir=str(tmp_path))
+    assert r["ok"] and r["job"]["jobId"] == "x" and started == [("form", True)]
+
+
+def test_four_of_a_thing_are_asked_about_once(world):
+    four = [Part(f"magnet-{k}", "Magnet", "magnet") for k in range(1, 5)]
+    kw = dict(lines=[_line(1, "Magnet", quantity=4)])
+    _, rep = world(four, **kw)
+    assert [m["id"] for m in rep["missing"]] == ["magnet-1.size"] and not rep["ready"]
+    brief, rep = world(four, **kw, answers={"magnet-1.size": "3x3x3", "magnet-1.mass": "0.2"})
+    assert rep["ready"] and [c["mass"] for c in brief["components"]] == [0.0002] * 4
+
+
 def test_the_evals_lists_and_answers_fit_each_other():
     a = evalbom.answers()
     for name in evalbom.PRODUCTS:

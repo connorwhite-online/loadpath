@@ -161,7 +161,7 @@ class _Say:
 
     def __init__(self, answers, accept):
         self.answers, self.accept, self.used = dict(answers or {}), set(accept or ()), set()
-        self.assumed, self.missing, self.sources, self.known = [], [], {}, set()
+        self.assumed, self.missing, self.sources, self.known = [], [], {}, {}
 
     def put(self, where, fig: Figure, what=None):
         """Figure `fig` goes into the brief at `where`; an assumed one is listed."""
@@ -174,15 +174,19 @@ class _Say:
 
     def ask(self, id, what, why, ask, blocks, offer=None, basis=None):
         """The answer given for question `id` as ("given", text), the offer when it was accepted by name as ("accepted", offer), or the
-        question goes in `missing` and (None, None)."""
-        self.known.add(id)
+        question goes in `missing` and (None, None). Four magnets are asked about once: a question asked again has the answer it had."""
+        if id in self.known:
+            return self.known[id]
+        self.known[id] = None, None
         if id in self.answers:
             self.used.add(id)
-            return "given", self.answers[id]
-        if id in self.accept and offer is not None:
+            self.known[id] = "given", self.answers[id]
+        elif id in self.accept and offer is not None:
             self.used.add(id)
             self.assumed.append({"id": id, "what": what, "value": offer, "from": basis, "accepted": True})
-            return "accepted", offer
+            self.known[id] = "accepted", offer
+        if self.known[id][0]:
+            return self.known[id]
         self.missing.append({"id": id, "what": what, "why": why, "ask": ask, "blocks": bool(blocks),
                              **({"offer": offer, "offerFrom": basis} if offer is not None else {})})
         return None, None
@@ -196,6 +200,9 @@ def _form(form, base_dir):
     path = form if os.path.isabs(form) else os.path.join(base_dir or os.getcwd(), form)
     if not os.path.isfile(path):
         raise ValueError(f"no form at {path}")
+    if path.lower().endswith((".step", ".stp")):
+        from .cadimport import load_part
+        return os.path.abspath(path), load_part(path, 0.01).mesh
     return os.path.abspath(path), load_mesh(path)
 
 
@@ -234,26 +241,39 @@ def _line_rows(lines):
              "quantity": _get(li, "quantity", 1), "became": []} for i, li in enumerate(lines)]
 
 
-def _line_of(part, rows, line_by):
-    """The list's line a part stands for: the number the part carries, or its name, which is the line's (partrecord.Part.name)."""
-    n = getattr(part, "line", None)
-    if n is not None and n in line_by:
-        return line_by[n]
-    same = [r for r in rows if r["name"] == part.name and r["role"] in ("place", "unknown")] or [r for r in rows if r["name"] == part.name]
-    return next((r for r in same if not r["became"]), same[0] if same else None)
+def _line_of(part, rows):
+    """The list's line a part stands for: its name is the line's (partrecord.Part.name), and a line has as many parts as pieces."""
+    same = [r for r in rows if r["name"] == part.name]
+    return next((r for r in same if len(r["became"]) < max(int(r["quantity"] or 1), 1)), same[0] if same else None)
+
+
+def _whole_list(say, res):
+    """What the reader asks or took for granted about the list as a whole, or about a line rather than a part's figure."""
+    for m in res.get("missing") or []:
+        if m.get("part") is None and m.get("what") not in ("role", None):
+            way = "way" in m["what"]
+            got, v = say.ask("list.way" if way else f"list.{_slug(m['what'])}", m["what"], m.get("why", ""), m.get("ask", ""), not way and "not on the list" in m.get("why", ""),
+                             None if way else "none", None if way else "nothing of it goes inside")
+            if got == "given" and not way and str(v).strip().lower() not in NONE:
+                raise ValueError(f"list.{_slug(m['what'])}: put it on the list as a line of its own, with its file")
+    of = {p.id: p for p in res.get("parts") or []}
+    for a in res.get("assumed") or []:
+        p, what = of.get(a.get("part")), str(a.get("what"))
+        fig = p.figures.get(what) if p is not None else None
+        if not (fig is not None and fig.kind == "assumed" or what.startswith("mouth ")):             # those are listed with the part
+            say.assumed.append({"id": f"list.{a.get('line') or 'all'}.{_slug(what)}", "what": f"{p.name if p else 'the list'}: {what}", "value": a.get("value"), "from": a.get("from")})
 
 
 def _bodies(say, res, rows):
     """The parts the list became, each with a body and a mass, or a question for what it lacks."""
-    by, taken, parts = {r["n"]: r for r in rows}, set(), []
-    rename = {}
+    taken, parts, rename = set(), [], {}
     for p in res.get("parts") or []:
         pid = _slug(p.id, taken)
         rename.setdefault(p.id, pid)
         taken.add(pid)
         q = dataclasses.replace(p, id=pid, figures=dict(p.figures), mouths=list(p.mouths), component=dict(p.component), missing=list(p.missing))
         q.on = rename.get(p.on, p.on)
-        row = _line_of(p, rows, by)
+        row = _line_of(p, rows) if p.on is None else None
         if row is not None:
             row["became"].append(pid)
         parts.append((q, row))
@@ -264,14 +284,15 @@ def _bodies(say, res, rows):
             told = next((m for m in res.get("missing") or [] if m.get("n") == row["n"] or m.get("line") in (row["n"], row["name"])), {})
             parts.append((Part(pid, row["name"], "unknown" if row["role"] == "unknown" else "part", missing=[told] if told.get("ask") else []), row))
             row["became"].append(pid)
-    out, gone = [], set()
+    out, gone, first = [], set(), {}
     for p, row in parts:
         if p.on in gone:
             gone.add(p.id)
             continue
+        q = p.id if row is None else first.setdefault(row["n"], p.id)                            # the pieces of one line share its questions
         if not p.placeable:
             told = next((m for m in p.missing if m.get("ask")), {})
-            got, v = say.ask(f"{p.id}.size", f"{p.name}: its size", told.get("why") or (row or {}).get("why") or "the list gives no size and no maker's figure was found",
+            got, v = say.ask(f"{q}.size", f"{p.name}: its size", told.get("why") or (row or {}).get("why") or "the list gives no size and no maker's figure was found",
                              told.get("ask") or f"How big is \"{p.name}\" (length x width x height, mm), or where is its CAD? Say none if it is not inside.",
                              True, "none", "left out of the product")
             if got is None or str(v).strip().lower() in NONE:
@@ -280,21 +301,21 @@ def _bodies(say, res, rows):
                     row["became"].remove(p.id)
                     row["left"] = "waits for its size" if got is None else "left out, as said" if got == "given" else "left out, as accepted"
                 continue
-            p.figures["size"] = Figure(_numbers(v, 3, f"{p.id}.size"), "given")
+            p.figures["size"] = Figure(_numbers(v, 3, f"{q}.size"), "given")
         elif p.missing:
             for m in p.missing:
-                if m.get("what") not in ("mass", "size", "solid", "body"):
-                    got, v = say.ask(f"{p.id}.{_slug(m.get('what', 'detail'))}", f"{p.name}: {m.get('what')}", m.get("why", ""), m.get("ask", ""), False)
+                if m.get("what") not in ("mass", "size", "solid", "body", "file"):
+                    got, v = say.ask(f"{q}.{_slug(m.get('what', 'detail'))}", f"{p.name}: {m.get('what')}", m.get("why", ""), m.get("ask", ""), False)
                     if got and m.get("what") in FIGURES:
                         p.figures[m["what"]] = Figure(_numbers(v, 1, p.id)[0], "given")
         if p.value("mass") is None and p.on is None:
             vol = abs(_mesh(p.solid).volume) if p.solid is not None else float(np.prod(_size(p)))
             told = next((m for m in p.missing if m.get("what") == "mass"), {})
-            got, v = say.ask(f"{p.id}.mass", f"{p.name}: its mass", told.get("why") or "no figure was found; nothing holds a part that weighs nothing, and its weight is what a drop loads",
+            got, v = say.ask(f"{q}.mass", f"{p.name}: its mass", told.get("why") or "no figure was found; nothing holds a part that weighs nothing, and its weight is what a drop loads",
                              told.get("ask") or f"What does \"{p.name}\" weigh, in grams?", True, round(vol * FILL * 1e-3, 2),
                              f"grams: its body, {vol:.0f} mm^3, at {FILL:g} g/cm^3 (kicad.py's estimate for a moulded package)")
             if got:
-                g = _numbers(v, 1, f"{p.id}.mass")[0]
+                g = _numbers(v, 1, f"{q}.mass")[0]
                 p.figures["mass"] = Figure(round(g * 1e-3, 6), "given") if got == "given" else Figure(round(g * 1e-3, 6), "assumed", f"accepted: {vol:.0f} mm^3 at {FILL:g} g/cm^3")
         n = max(int((row or {}).get("quantity") or 1), 1) if p.on is None and (row is None or len(row["became"]) == 1) else 1
         if n > 1:
@@ -447,9 +468,12 @@ def make_brief(form, bom, out_dir, use=None, material=None, process=None, base_d
         say.missing.append({"id": "list", "what": "the parts list", "why": "this install has no bom.py", "ask": "Nothing here reads a parts list.", "blocks": True})
     else:
         lines = lib.read_bom(bom, base_dir=base_dir)
-        res = lib.resolve(lines, base_dir=base_dir if base_dir or not isinstance(bom, str) or not os.path.isfile(bom) else os.path.dirname(os.path.abspath(bom)))
-        lines = res.get("lines") or lines
+        if base_dir is None and isinstance(bom, str) and os.path.isfile(bom):
+            base_dir = os.path.dirname(os.path.abspath(bom))
+        way = {"choose": say.answers["list.way"]} if "list.way" in say.answers else {}
+        res = lib.resolve(lines, base_dir=base_dir, **way)
     rows = _line_rows(lines)
+    _whole_list(say, res)
     parts = _bodies(say, res, rows)
     _too_big(say, parts, mesh, skin)
     pairs, holes, op_rep = _openings(say, parts, path, mesh)
@@ -567,7 +591,7 @@ def make_brief(form, bom, out_dir, use=None, material=None, process=None, base_d
     problems = [x for x in lint(brief, "enclosure") if x["level"] == "error"] if brief is not None and ready else []
     report = {"format": "loadpath.product/1", "ready": ready and not problems,
               "form": {"path": path, "size": np.round(np.ptp(mesh.bounds, axis=0), 2).tolist(), "openings": len(holes)},
-              "lines": rows, "parts": [{"id": p.id, "name": p.name, "kind": p.kind, "size": None if _size(p) is None else np.round(_size(p), 2).tolist(),
+              "lines": rows, "skipped": [list(x) for x in getattr(lines, "skipped", [])], "parts": [{"id": p.id, "name": p.name, "kind": p.kind, "size": None if _size(p) is None else np.round(_size(p), 2).tolist(),
                                         **({"on": p.on} if p.on else {}), "figures": {k: dataclasses.asdict(f) for k, f in p.figures.items()},
                                         "mouths": [{"id": m.id, "face": m.face, "use": m.use, "connector": m.connector} for m in p.mouths]} for p in parts],
               "assumed": say.assumed, "missing": say.missing, "openings": op_rep, "sources": say.sources, "notes": notes,
@@ -618,9 +642,11 @@ def describe(report: dict) -> str:
         out.append(f"  {r['n']}. {r['name']} -> {got}")
     for role, rs in quiet.items():
         out.append(f"  {len(rs)} {says[role]}: " + ", ".join(str(r["name"]) for r in rs[:6]) + (f" and {len(rs) - 6} more" if len(rs) > 6 else ""))
+    if report.get("skipped"):
+        out.append(f"  {len(report['skipped'])} rows are not parts: " + "; ".join(f"{t} ({w})" for _, t, w in report["skipped"][:4])[:300])
     if report["assumed"]:
         out.append(f"Assumed, {len(report['assumed'])}:")
-        out += [f"  {a['what']} = {a['value']}: {a['from']}" for a in report["assumed"]]
+        out += list(dict.fromkeys(f"  {a['what']} = {a['value']}: {a['from']}" for a in report["assumed"]))
     op = report["openings"]
     if op.get("matched"):
         out.append("Openings: " + "; ".join(f"{m['opening']} <- {m['part']}'s {m['mouth']}" for m in op["matched"]))

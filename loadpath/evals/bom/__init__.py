@@ -68,7 +68,7 @@ def score(c: dict, brief: dict | None, report: dict) -> dict:
     import trimesh
     a, by = c["answer"], {p["id"]: p for p in report["parts"]}
     roles, seen, wrong = a["lines"], set(), []
-    parts, sizes = [], {}
+    parts, sizes, stands = [], {}, {}
     listed = _rows(c["list"])
     text = {i: t for i, t in enumerate(listed)}
     got = {}
@@ -77,6 +77,11 @@ def score(c: dict, brief: dict | None, report: dict) -> dict:
         if i is not None:
             seen.add(i)
             got[i] = r
+    for _, t0, why in report.get("skipped", []):               # named as no part, with a reason: a heading is that
+        i = next((i for i, t in text.items() if i not in seen and _words(t) == _words(t0)), None)
+        if i is not None:
+            seen.add(i)
+            got[i] = {"name": t0, "role": "unknown", "became": []}
     right = 0
     for i, t in text.items():
         want = next((w for w in roles if _is(w, t)), {"role": a["rest"]})
@@ -90,6 +95,8 @@ def score(c: dict, brief: dict | None, report: dict) -> dict:
             have = [by[k] for k in (r or {}).get("became", []) if k in by]
             have += [p for p in report["parts"] if p.get("on") in {h["id"] for h in have}]
             parts.append({"line": t[:60], "found": bool(have)})
+            for h in have[:1] if want.get("is") and not want.get("each") else []:
+                stands[h["id"]] = want["is"]
             if have and have[0].get("size") and (want.get("is") or want.get("size")):
                 w = np.sort(want["size"]) if want.get("size") else np.asarray(extents(c["truth"], want["is"][:1] if want.get("each") else want["is"]))
                 sizes[have[0]["id"]] = {"offMm": np.round(np.sort(have[0]["size"]) - w, 2).tolist(), "maker": np.round(w, 2).tolist()}
@@ -119,7 +126,44 @@ def score(c: dict, brief: dict | None, report: dict) -> dict:
             "mouths": [sum(m["right"] for m in mouths.values()), len(mouths)], "openingsRead": [sum(m["read"] for m in mouths.values()), len(mouths)],
             "questions": [sum(m["blocks"] for m in report["missing"]), sum(not m["blocks"] for m in report["missing"])],
             "assumed": len(report["assumed"]), "unsaid": unsaid(brief, report), "wrong": wrong, "notFound": [p["line"] for p in parts if not p["found"]],
-            "mouth": mouths, "lint": bool(brief) and report["ready"]}
+            "mouth": mouths, "stands": stands, "lint": bool(brief) and report["ready"]}
+
+
+def plan(brief: str, out: str, minutes: float = 60.0) -> dict:
+    """What `loadpath enclosure` makes of a brief, planned only (no --run): minutes and up to about 6 GB. The makers' briefs go through the same call."""
+    import resource
+    import subprocess
+    import sys
+    import time
+    os.makedirs(out, exist_ok=True)
+    t = time.time()
+    with open(os.path.join(out, "stdout.txt"), "w") as so, open(os.path.join(out, "stderr.txt"), "w") as se:
+        try:
+            code = subprocess.run([sys.executable, "-m", "loadpath", "enclosure", brief, "--out", out], stdout=so, stderr=se, timeout=60 * minutes).returncode
+        except subprocess.TimeoutExpired:
+            return {"ok": False, "why": f"over {minutes:g} minutes"}
+    r = {"ok": code == 0, "seconds": round(time.time() - t), "gb": round(resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss / 2 ** 20, 1)}
+    path = os.path.join(out, "enclosure.json")
+    if not os.path.isfile(path):
+        with open(os.path.join(out, "stdout.txt")) as fh, open(os.path.join(out, "stderr.txt")) as fe:
+            last = (fh.read().strip().splitlines() or fe.read().strip().splitlines() or ["no output"])[-1]
+        return {**r, "ok": False, "why": last[:600]}
+    with open(path) as fh:
+        e = json.load(fh)
+    return {**r, "placed": list(e["placement"]["components"]), "blocked": {k: v["reason"] for k, v in e["placement"]["blocked"].items()},
+            "centres": {k: v["centre"] for k, v in e["placement"]["components"].items()}, "holds": e.get("holds"), "warnings": e["warnings"]}
+
+
+def places(c: dict, brief_lines: dict, p: dict) -> dict:
+    """mm from each part's middle, as planned, to where the maker has it. brief_lines: {component id: the maker's part ids it stands for}."""
+    import trimesh
+    out = {}
+    for k, ids in brief_lines.items():
+        if k in p.get("centres", {}):
+            fs = [next(f for f in (os.path.join(c["truth"], "original", i + ".stl"), os.path.join(c["truth"], i + ".stl")) if os.path.isfile(f)) for i in ids]
+            b = np.array([trimesh.load(f, force="mesh").bounds for f in fs])
+            out[k] = round(float(np.linalg.norm(0.5 * (b[:, 0].min(axis=0) + b[:, 1].max(axis=0)) - p["centres"][k])), 1)
+    return out
 
 
 def unsaid(brief: dict | None, report: dict) -> list:
@@ -152,7 +196,7 @@ def _rows(path: str) -> list:
     return [" ".join(r.split()) for r in rows[1:]]
 
 
-def run(name: str, out: str, truth: str | None = None) -> dict:
+def run(name: str, out: str, truth: str | None = None, planned: bool = False) -> dict:
     """One product: the brief as it comes, then again with every offer accepted by name. The score is of the second; the questions are the first's."""
     from ...product import make_brief
     out = os.path.join(os.path.abspath(out), name)
@@ -172,17 +216,30 @@ def run(name: str, out: str, truth: str | None = None) -> dict:
     s["questions"] = [sum(m["blocks"] for m in first["missing"]), sum(not m["blocks"] for m in first["missing"])]
     s["brief"] = os.path.join(c["out"], "product.brief.json") if brief else None
     s["stillOpen"] = [m["id"] for m in asked["missing"] if m["blocks"]]
+    if planned and s["lint"]:
+        s["plan"] = plan(s["brief"], os.path.join(out, "plan"))
+        s["plan"]["offPlaceMm"] = places(c, s["stands"], s["plan"])
     return s
 
 
 def table(rows: dict) -> str:
     """The score of every product as a Markdown table."""
-    out = ["| product | lines | parts | worst size error, mm | mouths | questions (stop / help) | assumed | unsaid | sound brief |", "|---|---|---|---|---|---|---|---|---|"]
+    out = ["| product | lines | parts | worst size error, mm | mouths | questions (stop / help) | assumed | unsaid | sound brief | planned |", "|---|---|---|---|---|---|---|---|---|---|"]
     of = lambda v: f"{v[0]} of {v[1]}"
     for n, s in rows.items():
         if "error" in s:
-            out.append(f"| {n} | error: {s['error']} | | | | | | | |")
+            out.append(f"| {n} | error: {s['error']} | | | | | | | | |")
             continue
         out.append(f"| {n} | {of(s['lines'])} | {of(s['parts'])} | {'-' if s['worstMm'] is None else s['worstMm']} | {of(s['mouths'])} | "
-                   f"{s['questions'][0]} / {s['questions'][1]} | {s['assumed']} | {len(s['unsaid'])} | {'yes' if s['lint'] else 'no'} |")
+                   f"{s['questions'][0]} / {s['questions'][1]} | {s['assumed']} | {len(s['unsaid'])} | {'yes' if s['lint'] else 'no'} | {_planned(s)} |")
     return "\n".join(out)
+
+
+def _planned(s: dict) -> str:
+    p = s.get("plan")
+    if p is None:
+        return "not tried" if s["lint"] else "no brief"
+    if "placed" not in p:
+        return "no: " + p["why"][:160]
+    off = f", farthest {max(p['offPlaceMm'].values())} mm from the maker's place" if p.get("offPlaceMm") else ""
+    return f"{len(p['placed'])} placed, {len(p['blocked'])} not, {len(p['warnings'])} warnings{off}, {p['seconds']} s, {p['gb']} GB"
