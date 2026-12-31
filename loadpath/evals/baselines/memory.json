@@ -25,6 +25,20 @@
    "allowedGB": 14.76,
    "commit": "2b28189"
   },
+  "so101-rotation-pitch": {
+   "peakGB": 7.14,
+   "seconds": 278,
+   "allowedGB": 11.02,
+   "commit": "3d3ccc78"
+  },
+  "so101-rotation-pitch-stall": {
+   "peakGB": 9.97,
+   "seconds": 1652,
+   "allowedGB": 13.57,
+   "unfinished": true,
+   "oneAtATime": true,
+   "commit": "3d3ccc78"
+  },
   "so101-under-arm": {
    "peakGB": 4.59,
    "seconds": 224,
