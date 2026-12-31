@@ -178,6 +178,10 @@ def test_split_chooses_a_cut_that_captures():
         # it holds the socket and leaves the board its play: drawn against the board, it took all of it on that side
         pad = shape_from_spec(next(p["shape"] for p in h["preserve"] if p["id"] == f["id"]), out)
         assert shape_from_spec(room).sdf(np.asarray(pad.mesh.vertices)).min() > -0.05, f["id"]
+        # nor in the way of anything that goes in: a face that hooked over a socket's widest part left it no play
+        up = 1.0 if f["half"] == "base" else -1.0
+        for s_ in np.arange(0.0, 12.0, 0.5):
+            assert shape_from_spec(room).sdf(np.asarray(pad.mesh.vertices) - [0, 0, up * s_]).min() > -0.05, (f["id"], s_)
         if f["load"].startswith("side-wide"):
             # a whole pad past the port's edge (4.8), and none in the port's way just past its end (y 18)
             assert np.abs(np.array(pad.bounds())[:, 0]).max() > 4.8 + 0.9, pad.bounds()
@@ -244,6 +248,23 @@ if __name__ == "__main__":
                 print("FAIL", name)
                 traceback.print_exc()
     sys.exit(1 if fails else 0)
+
+
+def test_a_face_past_the_port_ends_where_it_carries_the_push():
+    """Its root reads the strength over the goal, 3 F L / (h t^2), and a push along the port ends nothing."""
+    import trimesh
+
+    from loadpath.joints import _material, _strengths
+    from loadpath.shells import _free_end
+    study = {"material": "PA12", "process": {"type": "SLS"}, "goal": {"safetyFactor": 1.5}}
+    sock, port = Box([-4, -8, 0], [4, 0, 3]), Box([-4.5, -1, -0.5], [4.5, 3, 3.5])
+    face = trimesh.creation.box(bounds=[[4, -8, 0], [5, 0, 3]])
+    o = [{"inward": "-y"}]
+    end = _free_end(face, np.array([1.0, 0, 0]), sock, o, [port], 60.0, 1.0, study)
+    L = end.end - 1.0                                    # past the port's inner edge, y -1 = 1 along -y
+    s = _strengths(_material("PA12"), "SLS")
+    assert abs(3 * 60.0 * L / (3.0 * 1.0) - min(s["inPlane"], s["across"]) / 1.5) < 1e-6 and 0 < L < 7
+    assert _free_end(face, np.array([0, -1.0, 0]), sock, o, [port], 60.0, 1.0, study) is None
 
 
 def test_the_plugs_lever_arm_is_left_for_the_whole_outside():

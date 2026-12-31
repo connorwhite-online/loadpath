@@ -91,25 +91,26 @@ Some faults are kept back from whoever mends the checks, so that a check is not 
 
 ## What is true today
 
-`python -m loadpath.evals.fits` puts 35 faults into three good assemblies, one at a time: a board in a screwed box (PA12 by SLS) and a cell in a
+`python -m loadpath.evals.fits` puts 37 faults into three good assemblies, one at a time: a board in a screwed box (PA12 by SLS) and a cell in a
 snapped one (PETG by FDM), and a board wired to a cell, every gap drawn. 2026-12-31, with the fastenings of [#241](https://github.com/connorwhite-online/loadpath/issues/241),
 the closing of [#242](https://github.com/connorwhite-online/loadpath/issues/242) and the plugs and leads of [#244](https://github.com/connorwhite-online/loadpath/issues/244) in (before any piece of [#239](https://github.com/connorwhite-online/loadpath/issues/239): 13 of 25 caught, 12 undecided):
 
 | question | faults | caught | marginal | undecided | missed |
 |---|---|---|---|---|---|
-| `in` | 4 | 1 | 0 | 3 | 0 |
+| `in` | 6 | 4 | 1 | 1 | 0 |
 | `seats` | 5 | 5 | 0 | 0 | 0 |
 | `held` | 2 | 2 | 0 | 0 | 0 |
 | `linesUp` | 4 | 4 | 0 | 0 | 0 |
 | `room` | 8 | 8 | 0 | 0 | 0 |
 | `closes` | 12 | 12 | 0 | 0 | 0 |
-| all | 35 | 32 | 0 | 3 | 0 |
+| all | 37 | 35 | 1 | 1 | 0 |
 
 None is missed only because the `fit` block now says `undecided` where a question was read as drawn or as declared. Its first count was 11 of 17 caught, 6 passed.
 
 **Ways in** are read at the worst sizes since [#240](https://github.com/connorwhite-online/loadpath/issues/240). A way 0.1 to 1 mm narrower than they take never passes
-(tests/test_waysin.py): it warns, fails, or, where the part overlaps as drawn, is undecided and says by how much and where. The three faults undecided above are of that last kind:
-no way was found, and none was shown to be impossible. No maker's product fails. TinyWATCH's board (0.26 mm into its case at the USB socket on a straight pull) and the Ubo Pod's Pi are
+(tests/test_waysin.py): it warns, fails, or, where the part overlaps as drawn, is undecided and says by how much and where. It fails as shut in only where
+that is proved, by the widest flat disc the part holds against every opening, or by going through every pose it can reach. The fault undecided above, a ledge 0.1 mm smaller than its
+board all round, is finer than the 0.11 mm that last search allows for. No maker's product fails. TinyWATCH's board (0.26 mm into its case at the USB socket on a straight pull) and the Ubo Pod's Pi are
 undecided, and TinyWATCH's back warns. The reading takes about a second on Omi, the multisensor and the NearDAP, 45 s on TinyWATCH and about 7 minutes on the Ubo Pod.
 
 **Shafts, bearings and joints** ([mechfit.py](../loadpath/mechfit.py), `python -m loadpath.evals.fits --mechanisms`, 2026-12-31; `loadpath interior` reads a product with `fits` or `moves` this way): seven faults in two published

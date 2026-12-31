@@ -3120,7 +3120,18 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
         others = [shape_from_spec(rooms[f"room-{c_['id']}"], base_dir) if f"room-{c_['id']}" in rooms else c_["shape"]
                   for c_ in comps if c_["id"] != cid]
         pad_t = float(cap_v.get("padThickness", max(min_member, 1.0)))
-        from .spec import _leg_direction, skin_openings
+        from .spec import _assembly_path, _leg_direction, skin_openings
+
+        def ways_in(sd):
+            """The room of every part swept along its way into this half: what stands there is met on the way in."""
+            out = []
+            for c_ in comps:
+                way = ((cut.get("paths") or {}).get(c_["id"], {}).get("insertFrom") if where.get(c_["id"]) == sd else None
+                       ) or C.name(1 if sd == "base" else -1)
+                room = shape_from_spec(rooms[f"room-{c_['id']}"], base_dir) if f"room-{c_['id']}" in rooms else c_["shape"]
+                out.append(_assembly_path(room, way, np.asarray(ext.bounds(), float), f"{c_['id']}: its way in"))
+            return out
+        clear = {sd: ways_in(sd) for sd in {r.get("by") for r in pl["loads"] if r["ok"]} & {"base", "cover"}}
         deep = [dict(q, depth=float(q["depth"]) + pad_t) for q in skin.get("openings") or []
                 if isinstance(q, dict) and q.get("depth") is not None]
         ports = skin_openings(deep, ext, base_dir)
@@ -3138,7 +3149,13 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
                       if max(abs(e @ d), abs(e @ P["out"]), abs(d @ P["out"])) < 0.5]
             past = _overhang(sock, d, [q for o, q in zip(deep, ports) if abs(np.asarray(_leg_direction(
                 o.get("inward", "+z"), "inward"), float) @ d) < 0.5], pad_t, others)
-            m = bearing_pad(sock, d, 0.0, pad_t + past, within=_Within(ext, halves[sd]), avoid=[P["plug"]] + others + ports, corners=beside)
+            def face(within):
+                return bearing_pad(sock, d, 0.0, pad_t + past, within=within, avoid=[P["plug"]] + others + ports + clear[sd],  # noqa: B023
+                                   corners=beside)  # noqa: B023
+            m = face(_Within(ext, halves[sd]))
+            end = _free_end(m, d, sock, deep, ports, float(r["force"]), pad_t, study)
+            if end is not None:
+                m = face(_Within(_Within(ext, halves[sd]), end))
             if m is None:
                 warnings.append(f"capture {cid}: no room left for the {sd}'s face on the {r['d']} side "
                                 f"({r['name']}); the plan said there was")
@@ -3158,22 +3175,16 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
         # the faces that take a push across the port stand on the wall at the edge of its hole: the ring round it joins
         # them, clear of every part on its way in and of the other half's lip
         from .capture import port_collar
-        from .spec import _assembly_path
         for sd in ("base", "cover"):
             for k, (o, q) in enumerate(zip(deep, ports)):
                 a = np.asarray(_leg_direction(o.get("inward", "+z"), "inward"), float)
                 push = [d for s_, d in across if s_ == sd and abs(d @ a) < 0.5]
                 if not push or not _meets(sock, q):
                     continue
-                clear = []
-                for c_ in comps:
-                    way = ((cut.get("paths") or {}).get(c_["id"], {}).get("insertFrom") if where.get(c_["id"]) == sd else None
-                           ) or C.name(1 if sd == "base" else -1)
-                    room = shape_from_spec(rooms[f"room-{c_['id']}"], base_dir) if f"room-{c_['id']}" in rooms else c_["shape"]
-                    clear.append(_assembly_path(room, way, np.asarray(ext.bounds(), float), f"{c_['id']}: its way in"))
+                off = list(clear[sd])
                 if lip:
-                    clear.append(shape_from_spec({"type": "mesh", "path": "cad/lip-room.stl"}, out_dir))
-                m = port_collar(q, push, a, pad_t, within=_Within(ext, halves[sd]), avoid=clear)
+                    off.append(shape_from_spec({"type": "mesh", "path": "cad/lip-room.stl"}, out_dir))
+                m = port_collar(q, push, a, pad_t, within=_Within(ext, halves[sd]), avoid=off)
                 if m is None:
                     continue
                 pid = f"capture-{cid}-collar" + (f"-{k}" if k else "")
@@ -3724,6 +3735,44 @@ class _Within:
 
     def sdf(self, X):
         return np.maximum(self.a.sdf(X), self.b.sdf(X))
+
+
+class _Before:
+    """What lies short of `end` along `a`."""
+
+    def __init__(self, a, end):
+        self.a, self.end = a, end
+
+    def sdf(self, X):
+        return X @ self.a - self.end
+
+
+def _free_end(face, d, sock, openings, ports, force: float, thick: float, study) -> _Before | None:
+    """Where a socket's face that takes a push `d` across its port has to
+    end: past the ring round the port nothing need stand behind it, so it is a
+    cantilever, `h` high and `thick` thick, with the force spread along it. Its
+    root carries s = 3 F L / (h t^2), so L = h t^2 s / (3 F) at the strength
+    over the goal. On a watch front (20 N, 1.4 x 1 mm, PA12) faces 5 mm long
+    read 0.61 of a goal of 1.5; this gives them 0.7. None for a push along
+    the port, or a face that ends sooner."""
+    from .joints import _material, _strengths
+    from .spec import _leg_direction
+    if face is None:
+        return None
+    mat, pr = study.get("material"), study.get("process")
+    st = _strengths(_material(mat[0] if isinstance(mat, list) else mat), pr.get("type") if isinstance(pr, dict) else pr)
+    s = min(st["inPlane"], st["across"]) / float((study.get("goal") or {}).get("safetyFactor") or 2.0)
+    for o, q in zip(openings, ports):
+        a = np.asarray(_leg_direction(o.get("inward", "+z"), "inward"), float)
+        if abs(d @ a) > 0.5 or not _meets(sock, q):
+            continue
+        up = np.cross(a, d)
+        root = float(np.max(np.asarray(q.bounds(), float) @ a))
+        h = float(np.ptp(np.asarray(face.vertices) @ up))
+        L = h * thick ** 2 * s / (3.0 * force)
+        if float((np.asarray(face.vertices) @ a).max()) > root + L:
+            return _Before(a, root + L)
+    return None
 
 
 def _overhang(sock, d, ports, most: float, over=()) -> float:

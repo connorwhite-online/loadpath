@@ -22,6 +22,11 @@ import math
 
 import numpy as np
 
+try:
+    from numba import prange
+except ImportError:
+    prange = range
+
 from .interior import _PIVOTS, TOUCH, Columns, _gaps, _held, _measure, _overlap, _Reading, _row, _Tri, njit, union
 
 __all__ = ["assembly"]
@@ -191,13 +196,130 @@ def _room(r: _Reading, x, others, path) -> dict:
     return {"holds": (None, "most", "seat", "worst")[worst[0][0]], **worst[1]}
 
 
+@njit(cache=True, parallel=True)
+def _segment_free(ok, todo, cells, turns, out):
+    """Of the cells `todo` (flat, in order): whether a rod of half length `cells`,
+    its middle there, lies in `ok` some way round in each of the three planes
+    through it. Only five stops a side are looked at, which can only let more
+    by. The way that did last time is tried first."""
+    n0, n1, n2 = ok.shape
+    stop = np.empty((turns, 5, 2), np.int64)
+    for t in range(turns):
+        for m in range(5):
+            f = cells * (5 - m) / 5.0
+            stop[t, m, 0] = int(round(f * math.cos(math.pi * t / turns)))
+            stop[t, m, 1] = int(round(f * math.sin(math.pi * t / turns)))
+    parts = 64
+    for w in prange(parts):
+        last = np.zeros(3, np.int64)
+        for q in range(len(todo) * w // parts, len(todo) * (w + 1) // parts):
+            i, j, l_ = todo[q] // (n1 * n2), todo[q] // n2 % n1, todo[q] % n2
+            every = True
+            for k in range(3):
+                some = False
+                for t0 in range(turns):
+                    t = (t0 + last[k]) % turns
+                    fits = True
+                    for m in range(5):
+                        for sg in (-1, 1):
+                            u, v = sg * stop[t, m, 0], sg * stop[t, m, 1]
+                            a, b, c = i, j, l_
+                            if k == 0:
+                                b, c = b + u, c + v
+                            elif k == 1:
+                                c, a = c + u, a + v
+                            else:
+                                a, b = a + u, b + v
+                            if 0 <= a < n0 and 0 <= b < n1 and 0 <= c < n2 and not ok[a, b, c]:
+                                fits = False
+                                break
+                        if not fits:
+                            break
+                    if fits:
+                        some = True
+                        last[k] = t
+                        break
+                if not some:
+                    every = False
+                    break
+            out[todo[q]] = every
+
+
+@njit(cache=True)
+def _flood(pts, depth, h, half, step, turn, reach, most):
+    """Poses `x` can get to from its place, a step at a time along and about
+    x, y, z, letting it overlap by `most`: their number, or -1 once one is
+    `reach` steps off or there are too many to go through. `depth[p]` is how deep the point `pts[p]` (from the
+    middle of `x`) stands in the walls on a grid of its own, `half` cells of `h`
+    each way."""
+    n = 2 * reach + 1
+    mid = 0
+    for _ in range(6):
+        mid = mid * n + reach
+    seen, todo, count = {mid}, [mid], 0
+    e = np.empty(6, np.int64)
+    while todo:
+        at = todo.pop()
+        count += 1
+        if count > 6_000_000:
+            return -1
+        w = at
+        for i in range(5, -1, -1):
+            e[i] = w % n - reach
+            w //= n
+        for i in range(6):
+            for d in (-1, 1):
+                e[i] += d
+                to = at + d * n ** (5 - i)
+                if abs(e[i]) >= reach:
+                    return -1
+                if to not in seen:
+                    seen.add(to)
+                    rx, ry, rz = e[3] * turn, e[4] * turn, e[5] * turn
+                    th = math.sqrt(rx * rx + ry * ry + rz * rz)
+                    A = math.sin(th) / th if th > 1e-12 else 1.0
+                    B = (1.0 - math.cos(th)) / (th * th) if th > 1e-12 else 0.5
+                    clear = True
+                    for p in range(len(pts)):
+                        x, y, z = pts[p]
+                        cx, cy, cz = ry * z - rz * y, rz * x - rx * z, rx * y - ry * x
+                        u = (e[0] * step + A * cx + B * (ry * cz - rz * cy)) / h + half
+                        v = (e[1] * step + A * cy + B * (rz * cx - rx * cz)) / h + half
+                        w_ = (e[2] * step + A * cz + B * (rx * cy - ry * cx)) / h + half
+                        a, b, c = int(u), int(v), int(w_)
+                        if min(a, b, c) < 0 or max(a, b, c) >= 2 * half:
+                            return -1
+                        u, v, w_ = u - a, v - b, w_ - c
+                        g = depth[p]
+                        f = 0.0
+                        for i0 in (0, 1):
+                            for i1 in (0, 1):
+                                for i2 in (0, 1):
+                                    f += (u if i0 else 1 - u) * (v if i1 else 1 - v) * (w_ if i2 else 1 - w_) * g[a + i0, b + i1, c + i2]
+                        if f > most:
+                            clear = False
+                            break
+                    if clear:
+                        todo.append(to)
+                e[i] -= d
+    return count
+
+
 def _shut_in(r: _Reading, x, others) -> str | None:
-    """Why no way out can exist, or None when that is not shown. Either the
-    largest ball inside `x` cannot leave (on a grid, with what the grid could
-    be wrong by given to the ball), or nothing lets `x` move from its place:
-    every slide and every turn is stopped within the play of a seat."""
+    """Why no way out can exist, or None when that is not shown. What each
+    reading could be wrong by is given to the part, so none is a guess:
+
+    - the largest ball inside `x` cannot leave;
+    - nor can the widest flat disc in it: when its middle is in the plane of a
+      hole the disc cuts that plane in a rod as long as the disc is wide,
+      however it is turned, so the hole has to take that rod;
+    - every pose it can reach from its place, sliding and turning, is within
+      a millimetre of it."""
+    return _no_opening(r, x, others) or _no_play(r, x, others)
+
+
+def _no_opening(r: _Reading, x, others) -> str | None:
     from scipy import ndimage
-    # ---- the ball
     pad = 3
     cs = [r.cols(o, 2) for o in [x] + others]
     c0, nz = cs[0], int((r.hi[2] - r.lo[2]) / r.h) + 2 * pad
@@ -211,39 +333,102 @@ def _shut_in(r: _Reading, x, others) -> str | None:
     slack = math.sqrt(3) / 2 * r.h
     mine = ndimage.distance_transform_edt(solid(c0)) * r.h
     ball = float(mine.max()) - 2 * slack                 # the grid's nearest empty point may be past the true face
-    if ball > slack:
-        wall = solid(union(cs[1:]))
-        free = ndimage.distance_transform_edt(~wall) * r.h >= ball - slack
+    if ball <= slack:
+        return None
+    room = ndimage.distance_transform_edt(~solid(union(cs[1:]))) * r.h
+    rim = np.ones(room.shape, bool)
+    rim[1:-1, 1:-1, 1:-1] = False
+
+    def kept(free, at):
+        """The free cells joined to `at`, or None when they reach outside or `at` is not one."""
         lab, _ = ndimage.label(free, np.ones((3, 3, 3)))
-        rim = np.ones(free.shape, bool)
-        rim[1:-1, 1:-1, 1:-1] = False
-        here = lab[np.unravel_index(int(mine.argmax()), mine.shape)]
-        if here and not (lab[rim] == here).any():
-            return f"no opening lets even a ball of {2 * ball:.1f} mm out, and it holds one that large"
-    # ---- held fast where it is
-    tol = _need(r, x, 0, ())[0]
-    floor = math.hypot(r.accuracy()[0], tol)
-    top = 2 * floor
+        return None if not lab[at] or (lab[rim] == lab[at]).any() else lab == lab[at]
+    if kept(room >= ball - slack, np.unravel_index(int(mine.argmax()), mine.shape)) is not None:
+        return f"no opening lets even a ball of {2 * ball:.1f} mm out, and it holds one that large"
+    # ---- the disc: as thick as the ball or thinner, so its middle layer and what is round it stay inside
+    turns = 180
+    for deep in np.arange(3 * slack, mine.max(), 0.05):
+        ball, (R, at) = deep - 2 * slack, _widest(mine >= deep, r.h)
+        R -= 2 * slack
+        # a rod turned to the nearest of `turns`, its stops to the nearest cell
+        out = R * math.pi / turns / 2 + 2 * slack
+        if ball > out - slack:
+            break
+    else:
+        return None
+    if R <= 2 * ball:
+        return None
+    ok = room >= max(ball - out, 1e-9)
+    free = np.zeros(ok.size, bool)
+    _segment_free(ok, np.flatnonzero(ok), R / r.h, turns, free)
+    if kept(free.reshape(ok.shape), at) is not None:
+        return f"no opening is {2 * R:.1f} mm across, and however it is turned it cuts one that wide"
+    return None
+
+
+def _widest(core, h):
+    """(radius, middle cell) of the widest disc square to x, y or z in the cells `core`."""
+    from scipy import ndimage
+    best = 0.0, None
     for k in range(3):
-        c = r.cols(x, k).inner()
+        for q in np.flatnonzero(core.any(axis=tuple(a for a in range(3) if a != k))):
+            e = ndimage.distance_transform_edt(np.take(core, q, axis=k)) * h
+            if e.max() > best[0]:
+                at = [int(i) for i in np.unravel_index(int(e.argmax()), e.shape)]
+                best = float(e.max()), tuple(at[:k] + [int(q)] + at[k:])
+    return best
+
+
+def _no_play(r: _Reading, x, others) -> str | None:
+    import trimesh
+    try:
+        import igl  # noqa: F401
+    except ImportError:                                  # not shown, then
+        return None
+    lim, h, reach = 0.6, 0.1, 25
+    me = trimesh.util.concatenate([r.mesh(i) for i in r.members(x)])
+    # a part that slides further than that is not held in place
+    for k in range(3):
         for side in (-1, 1):
-            if min((_gaps(c, r.cols(o, k), side).min(initial=math.inf) for o in others), default=math.inf) > top:
+            if min((_gaps(r.cols(x, k), r.cols(o, k), side).min(initial=math.inf) for o in others), default=math.inf) > lim:
                 return None
-    lo, hi = r.box(x)
-    for axis in range(3):
-        a, b = (axis + 1) % 3, (axis + 2) % 3
-        still = {(o, k): _overlap(r.cols(x, k).inner(), r.cols(o, k))[0] for k in (a, b) for o in others}
-        for pu in lo[a] + (hi[a] - lo[a]) * _PIVOTS:
-            for pv in lo[b] + (hi[b] - lo[b]) * _PIVOTS:
-                piv = 0.5 * (lo + hi)
-                piv[a], piv[b] = pu, pv
-                arm = math.hypot(max(hi[a] - pu, pu - lo[a]), max(hi[b] - pv, pv - lo[b]))
-                for sign in (-1, 1):
-                    if not any(_overlap(c, r.cols(o, k))[0] > still[o, k] + max(0.5 * floor, TOUCH)
-                               for m in (2.0, 1.0) for k in (a, b)
-                               for c in [r.turned(x, k, axis, sign * m * top / arm, piv).inner()] for o in others):
-                        return None
-    return f"every slide is stopped within {top:.1f} mm and every turn within {2 * top:.1f} mm"
+    mid = me.bounds.mean(axis=0)
+    # where it is stopped: points along its edges, as near the walls as it could come and spread over them
+    ends = me.vertices[me.face_adjacency_edges[me.face_adjacency_angles > 0.3]]
+    n = np.ceil(np.linalg.norm(ends[:, 1] - ends[:, 0], axis=1) / (4 * h)).astype(int)
+    pts = np.vstack([a + (b - a) * np.linspace(0, 1, m + 1)[:, None] for (a, b), m in zip(ends, n)] or [me.vertices])
+    wall = [r.mesh(i) for o in others for i in r.members(o)]
+    near = pts[np.abs(_signed(wall, pts)) < 2 * lim]
+    if len(near) < 6:
+        return None
+    pick = [int(np.argmax(np.linalg.norm(near - mid, axis=1)))]
+    far = np.linalg.norm(near - near[pick[0]], axis=1)
+    while len(pick) < min(350, len(near)):
+        pick.append(int(far.argmax()))
+        far = np.minimum(far, np.linalg.norm(near - near[pick[-1]], axis=1))
+    near = near[pick]
+    half = 8                                             # 0.8 mm each way: past that it is on its way
+    g = (np.arange(2 * half + 1) - half) * h
+    G = np.stack(np.meshgrid(g, g, g, indexing="ij"), -1).reshape(-1, 3)
+    deep = -_signed(wall, (near[:, None] + G[None]).reshape(-1, 3)).reshape(len(near), *[len(g)] * 3)
+    # half a step off along and about all three axes at once moves no point of it further than `loose`
+    R = float(np.linalg.norm(near - mid, axis=1).max())
+    R, seat = float(np.linalg.norm(near - mid, axis=1).max()), float(deep[:, half, half, half].max())
+    for loose in (0.1, 0.07):                            # the finer takes ten times as long
+        step = loose / math.sqrt(3)
+        # what it is drawn into its seat by is no wall; linear between the grid's points is good to 0.04
+        most = loose + 0.04 + max(seat, 0.0)
+        if _flood(near - mid, deep, h, half, step, step / R, reach, most) > 0:
+            return f"no slide or turn takes any part of it {half * h:g} mm from its place, even let {most:.2f} into the walls"
+    return None
+
+
+def _signed(meshes, pts):
+    """Exact signed distance to the nearest of `meshes`, below zero inside."""
+    import igl
+    return np.min([igl.signed_distance(np.asarray(pts, float), np.asarray(m.vertices, float), np.asarray(m.faces, np.int64),
+                                       igl.SIGNED_DISTANCE_TYPE_PSEUDONORMAL)[0] for m in meshes], axis=0)
+
 
 def _carried(r: _Reading, keep):
     """What comes off as one: ([bodies but `keep`, a part with what is taped
@@ -292,6 +477,8 @@ def assembly(r: _Reading, travel) -> dict:
             return _sure(q)
 
         def off(x, way, room):
+            if room["play"] < -TOUCH:
+                room = {**room, "shut": shut(x, rest[x])}
             # a printed part behind another is shut in by that one, which has its own row
             behind = isinstance(way[0], str) and len(way) == 1 and any(np.isfinite(_gaps(
                 r.cols(x, "xyz".index(way[0][1])).inner(), r.cols(q["take"], "xyz".index(way[0][1])),
@@ -311,8 +498,10 @@ def assembly(r: _Reading, travel) -> dict:
                     return off(x, way, seen[x])
             return False
         # the quick looks first. Turning while sliding takes seconds a part: first for what nearly comes out, and for the
-        # rest only when nothing does even as drawn. What holds at no worst size goes as drawn, and its row says so
+        # rest only when nothing does even as drawn. A snap is meant
+        # to go by its snap. What holds at no worst size goes as drawn, and its row says so
         return any(look(f, turn) for f in (_way_out, _written_way, _snap_way, _slid_way)) or \
+            next((off(x, *drawn[x]) for x in turn if x in drawn and "gives" in drawn[x][1]), False) or \
             look(_hinged_way, [x for x in turn if x not in drawn]) or \
             look(_tilted_way, [x for x in turn if x in drawn]) or \
             next((off(x, *drawn[x]) for x in turn if x in drawn), False) or look(_tilted_way, turn)
@@ -385,6 +574,10 @@ def _out_row(subject, part, way, room, verb, seated, **more):
     if room["holds"] == "seat":
         return _row(subject, len(way), "pass", f"{verb}: {legs}; no tighter on the way than in its seat ({tight}, "
                     f"{room['need']:.2f} at the worst sizes, " + ("which `clearance` judges)" if seated else "which nothing judges yet)"), **more)
+    if room["play"] < -TOUCH and room.get("shut"):
+        return _row(subject, len(way), "fail", f"no way out: {room['shut']}. The nearest ({legs}) runs {-room['play']:.2f} mm into "
+                    f"{' and '.join(room['by'])} along {room['axis']}", at=room["at"],
+                    fix=f"open the way by {room['need'] - room['play']:.2f} mm", **more)
     if room["play"] < -TOUCH:
         return _row(subject, len(way), "unmeasured", f"no way out found that touches nothing. The nearest ({legs}) runs "
                     f"{-room['play']:.2f} mm into {' and '.join(room['by'])} along {room['axis']}; slides, tilts and both at once were "

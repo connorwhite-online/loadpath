@@ -144,6 +144,9 @@ FAULTS = {
     "a plate over the board": Fault("in", "board", None, lambda: tray(lid=NO_POST, shell=[
         (1, box((57, 39, 1.5), (1.5, 1.5, 12)) - box((10, 10, 3), (20, 16, 11)))]), issue=240),
     **{f"a ledge all round, {d:g} short": Fault("in", "board", d, lambda d=d: tray(lid=NO_POST, shell=[ledge(d)]), issue=240) for d in (0.1, 0.3, 1.0)},
+    # as drawn it goes: not at the worst sizes, and with 0.5 not all of them
+    "a ledge all round, 0.3 over": Fault("in", "board", 0.3, lambda: tray(lid=NO_POST, shell=[ledge(-0.3)]), issue=240),
+    "a ledge all round, 0.5 over": Fault("in", "board", 0.5, lambda: tray(play=1.0, lid=NO_POST, shell=[ledge(-0.5)]), issue=240),
     **{f"board {d:g} over its gap": Fault("seats", "board", d, lambda d=d: tray(grown=(SEAT + d, 0, 0)), clash=True, issue=243) for d in (0.1, 0.3)},
     "board 0.3 under its gap": Fault("seats", "board", 0.26, lambda: tray(play=0.1), issue=243),
     "a chip of 0.5 under one corner": Fault("seats", "board", 0.5, lambda: tray(shell=[(1, box((2, 2, 1), (x + 2, y + 2, z - .5)))]), clash=True, issue=243),
