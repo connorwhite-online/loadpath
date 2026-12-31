@@ -48,7 +48,7 @@ def build():
             {"id": "cable", "shape": "cable.stl", "mass": 0.001, "place": "given"},
             {"id": "board", "shape": "board.stl", "mass": 0.0006, "rotate": "none", "margin": 0.1,
              "alignTo": {"opening": "pin-0", "face": "-z", "recess": 0.0}}],
-        "split": {"normal": "z", "search": "flat", "screws": {"from": "+z", "size": "M2"}},
+        "split": {"search": "flat", "screws": {"from": "+z", "size": "M2"}},
         "rest": "-z",
         "loads": {"drop": {"g": 300, "faces": ["-z", "+z", "-x", "+x"]}},
         "material": "resin-tough", "process": "sla", "minMember": 0.8, "goal": {"safetyFactor": 1.5}, "resolution": {"pitch": 0.35}}

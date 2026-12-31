@@ -498,6 +498,14 @@ def enclosure(brief: dict, base_dir: str | None, out_dir: str, on_progress=None)
     if bad:
         raise ValueError("enclosure brief: " + "; ".join(
             f"{x.get('path', '')}: {x.get('message', '')}".strip(": ") for x in bad))
+    split = brief.get("split") or {}
+    screws = split.get("screws")
+    if isinstance(split.get("normal"), str) and split["normal"] != "auto" and isinstance(screws, dict) and screws.get("from"):
+        from .shells import _axis, _name
+        k, sg = _axis(split["normal"])
+        if _axis(screws["from"]) != (k, -sg):
+            raise ValueError(f"split.normal {_name(k, sg)} is the way the cover comes off, so split.screws.from is the other "
+                             f"half's face, {_name(k, -sg)}, not {screws['from']}; or leave split.normal out")
     milling = _cup_milling(brief)
     # a connector load that can't say which way its plug comes out used to
     # fail only after placement and assembly (half an hour on a product)

@@ -854,6 +854,15 @@ def test_a_brief_keep_out_needs_its_shape_and_fails_up_front():
     assert not [x for x in lint(b, "enclosure") if x["level"] == "error"]
 
 
+def test_screws_on_the_covers_side_fail_up_front():
+    """Screws through the half the brief says comes off used to stop the run once every part was placed."""
+    from loadpath.enclosure import enclosure
+    for frm, said in (("+z", "screws.from"), ("-z", "e.stl")):
+        b = {"exterior": "e.stl", "components": [{"id": "a", "size": [1, 1, 1]}], "split": {"normal": "z", "screws": {"from": frm}}}
+        with pytest.raises(Exception, match=said):
+            enclosure(b, None, tempfile.mkdtemp())
+
+
 def test_a_connector_load_without_a_way_out_fails_up_front():
     """loads.connector on a part given in place (no alignTo) and without `out`
     used to fail after placement and assembly; it fails before any work."""
