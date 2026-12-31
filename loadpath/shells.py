@@ -1435,6 +1435,7 @@ def _lip_mesh(ext, cut, t, c, w, h, root, gaps: list, room: bool, step=0.15, tal
     _exact(ext, t + c + w + 3 * step)
     s0, s1 = (-(h + c), 0.05) if room else (-h, root)      # S: down into the base (S < 0 is the cover side)
     pad = 2 * step
+    over = step if cut.planar else 0.0
     (u0, u1), (v0, v1), _ = cut.footprint(ext, pad=pad)
     U = np.arange(u0, u1 + step, step)
     V = np.arange(v0, v1 + step, step)
@@ -1470,7 +1471,9 @@ def _lip_mesh(ext, cut, t, c, w, h, root, gaps: list, room: bool, step=0.15, tal
             # below the cut the lip runs into the base's skin, so it is one
             # piece with it
             f = np.maximum(np.where(S > 0, d + (t - 0.3), np.maximum(e, d + t + c)), -(e + w))
-        f = np.maximum(f, np.maximum(s0 - S, S - s1))
+        # its two ends a cell long, and cut flat below: traced on the grid their edges came out ragged, 0.1 mm in and out
+        # (a curved cut's ends follow it, and stay traced)
+        f = np.maximum(f, np.maximum(s0 - over - S, S - s1 - over))
         f = np.maximum(f, w + (0.0 if room else c) - np.repeat(off[i0:i0 + rows].ravel(), len(Sx)))
         for gs in gap_shapes:
             glo_, ghi_ = gs.bounds()
@@ -1481,18 +1484,18 @@ def _lip_mesh(ext, cut, t, c, w, h, root, gaps: list, room: bool, step=0.15, tal
     # a stub between two gaps shorter along the wall than the lip is thick guides nothing and is too thin to make
     from scipy.ndimage import label
     lab, n_ = label(F < 0)
-    size = np.bincount(lab.ravel(), minlength=n_ + 1) * step ** 3
+    size = np.bincount(lab[:, :, (Sx > s0) & (Sx < s1)].ravel(), minlength=n_ + 1) * step ** 3
     stub = size < w * w * (s1 - s0)
     stub[0] = False
     F[stub[lab]] = step
-    return _field_mesh(F, cut, U, V, Sx)
+    return _field_mesh(F, cut, U, V, Sx, (s0, s1) if over else None)
 
 
 _SIMPLE = 0.02      # mm a drawn mesh's faces may move for fewer triangles
 
 
-def _field_mesh(F, cut, U, V, Sx):
-    """The closed mesh of F < 0 on a grid in the cut's own coordinates."""
+def _field_mesh(F, cut, U, V, Sx, between: tuple | None = None):
+    """The closed mesh of F < 0 on a grid in the cut's own coordinates, cut flat at the two S of `between`."""
     import trimesh
     from skimage import measure
 
@@ -1512,6 +1515,11 @@ def _field_mesh(F, cut, U, V, Sx):
     # through manifold: marching cubes leaves pinched vertices where the band
     # thins out; a manifold mesh is what the study's mesh shapes need
     man = manifold_from_trimesh(mesh)
+    if between is not None:
+        n, top = np.asarray(cut.n, float), float(cut.point(0.0, 0.0) @ cut.n)
+        man = man.trim_by_plane(tuple(n), top - between[1]).trim_by_plane(tuple(-n), between[0] - top)
+        if man.is_empty():
+            return None
     if hasattr(man, "simplify"):
         man = man.simplify(_SIMPLE)        # flat faces need no 0.15 mm triangles: 500k -> ~6k faces
     return trimesh_from_manifold(man)
