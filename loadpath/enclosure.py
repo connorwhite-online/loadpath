@@ -285,7 +285,7 @@ def _rim_relief(lay, byid, cad, rim=None, exterior=None) -> list:
     if rim is not None and any(rec.get("intoRim") for rec in lay["components"].values()):
         for i, m in enumerate(rim.bead(exterior)):
             p = _write_mesh(m, os.path.join(cad, f"bead-{i}.stl"))
-            out.append({"shape": {"type": "mesh", "path": os.path.abspath(p)}})
+            out.append({"shape": {"type": "mesh", "path": os.path.abspath(p)}, "rim": True})
         return out
     for cid, rec in lay["components"].items():
         r = rec.get("intoRim")
@@ -305,7 +305,7 @@ def _rim_relief(lay, byid, cad, rim=None, exterior=None) -> list:
             # precision would weld into holes
             m = m.to_manifold().simplify(0.2 * c)
         p = _write_mesh(trimesh_from_manifold(m), os.path.join(cad, f"{cid}-relief.stl"))
-        out.append({"shape": {"type": "mesh", "path": os.path.abspath(p)}})
+        out.append({"shape": {"type": "mesh", "path": os.path.abspath(p)}, "rim": True})
     return out
 
 
@@ -1952,7 +1952,8 @@ def _halves_order(report: dict, brief: dict, study: dict, base_dir: str) -> None
             tp = tapes.pop(st.get("component"), None)
             if tp:
                 # (before the part: nobody reaches under it once it is in)
-                out.append({"component": st["component"], "half": half, "text": f"In the {half}: Put double-sided tape, "
+                what = "epoxy, " if tp.get("by") == "glue" else "double-sided tape, "
+                out.append({"component": st["component"], "half": half, "text": f"In the {half}: Put {what}"
                             f"{tp['thickness']:g} mm thick and {tp['area']:.0f} mm², where {st['component']} will sit on its {tp['on']} side."})
             out.append({**st, "half": half, "text": f"In the {half}: " + st["text"]})
         for c in mine:
@@ -2635,7 +2636,7 @@ def _retention_check(r: dict, halves: dict, out_dir: str) -> dict:
         if isinstance(ins, str):
             ways[k["id"]] = [-_axis_vec(ins)]
     holding = (r["report"].get("holding") or (r["report"].get("split") or {}).get("holding") or {}).get("parts") or {}
-    held.update({b: "tape" for b, v in holding.items() if v.get("tape")})
+    held.update({b: v["tape"].get("by", "tape") for b, v in holding.items() if v.get("tape")})
     got = nudge_check(bodies, held=held, ways=ways)
     # a foam pad fills the gap to what is behind it (mounts.py lists it with
     # the parts to buy): no body here, so the way it stops is taken as held

@@ -457,6 +457,27 @@ def test_a_bars_post_is_sized_across_the_layers():
     assert corner and not open_
 
 
+def test_a_snap_stands_where_a_rim_s_bead_came_off():
+    """The beads taken off round a board box's lid slots ran down past the seam: read as openings they left no place for one
+    snap, though the wall behind them was whole."""
+    from loadpath import shells
+    split = {"normal": "+z", "at": 12.0, "snaps": {"form": "lip", "count": 2}}
+    drop, shells._seam_load = shells._seam_load, lambda *a: {"force": 20.0, "at": [0.0, 0.0, 16.0], "basis": "given"}
+    forms = []
+    try:
+        for rim in ({"rim": True}, {}):
+            st = product()
+            lo, hi = shells._exterior(st, _DIR)[0].bounds()
+            skin = st["skin"] if isinstance(st["skin"], dict) else {"thickness": st["skin"]}
+            t = float(skin["thickness"])
+            bead = {"type": "box", "min": [float(v) + t + 0.02 for v in lo], "max": [float(v) - t - 0.02 for v in hi]}
+            st["skin"] = {**skin, "openings": [*(skin.get("openings") or []), {"shape": bead, **rim}]}
+            forms.append((apply_split(st, split, out_dir=tempfile.mkdtemp(), base_dir=_DIR)["report"]["snaps"] or {}).get("form"))
+    finally:
+        shells._seam_load = drop
+    assert forms[0] == "lip" and forms[1] != "lip", forms
+
+
 def test_snaps_at_corners_may_point_either_way():
     """A board as wide as the box leaves room only at the corners, where a bar runs from the tooth into one straight wall:
     at the next corner that is the other way round. All one way, two of a room sensor's four had no place."""

@@ -497,7 +497,7 @@
                 "type": "array"
               }
             ],
-            "description": "quarter turns it may take: any (24), about one axis (4), none"
+            "description": "quarter turns it may take: any (24), about one axis (4), none. Where none of them fits, the turns the form itself gives, within the same limit"
           },
           "against": {
             "type": "string",
@@ -1581,6 +1581,18 @@
         "assemblyAware": {
           "type": "boolean",
           "description": "keep only positions each part can still be assembled into (default true)"
+        },
+        "growth": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "number",
+              "exclusiveMinimum": 0
+            }
+          ],
+          "description": "when a part has no place: work out the least mm the exterior would have to grow along x, y, z and evenly for everything to fit, checked in that form (placement.growth; the exterior stays as it is). Default true, for about 2 minutes at most; a number: that many seconds; false: not"
         },
         "heat": {
           "anyOf": [

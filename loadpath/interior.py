@@ -445,7 +445,7 @@ def product_from_enclosure(out_dir: str, parts: dict | None = None) -> dict:
             continue
         plan = plans.get(k["id"]) or {}
         if plan.get("tape"):                     # the design's own, where the brief says nothing
-            c = {"held": "tape", **c}
+            c = {"held": plan["tape"].get("by", "tape"), **c}
         pads = _pads(plan)
         comps.append({"id": k["id"], "shape": k["shape"],
                       **{a: c[a] for a in ("mass", "installedOn", "external", "alignTo", "held", "mount", "kind",

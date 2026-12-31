@@ -1711,7 +1711,8 @@ def _lip_snaps_of(w, foot, ext, C, t, frames, s, total, comps, S, defl, allow, s
     c, m = S["clearance"], len(frames)
     ds = total / m
     skin = study.get("skin") if isinstance(study.get("skin"), dict) else {}
-    holes = [shape_from_spec(q["shape"] if "shape" in q else q, base_dir) for q in skin.get("openings") or []]
+    holes = [shape_from_spec(q["shape"] if "shape" in q else q, base_dir) for q in skin.get("openings") or []
+             if not q.get("rim")]                        # (a rim's bead taken off leaves the wall whole)
     run = np.arange(1.5, float(np.ptp(np.array(ext.bounds()) @ np.abs(np.asarray(C.n, float)))), 1.5)
     # printed flat in filament, a bar held at both ends is a bridge; a long one, or one with a free end, needs a prop
     layered = build is None or abs(float(np.asarray(build) @ np.asarray(C.n, float))) > 0.7
@@ -2475,7 +2476,7 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
     strips = {"need": rules_for(pkind, mat_[0] if isinstance(mat_, list) else mat_)["minWall"] if pkind in RULES else min_member,
               "openings": [(o_.get("id") or f"openings[{k}]", c_) for k, o_ in enumerate(
                   (study["skin"].get("openings") or []) if isinstance(study.get("skin"), dict) else [])
-                           for c_ in skin_openings([o_], ext, base_dir)]}
+                           if not o_.get("rim") for c_ in skin_openings([o_], ext, base_dir)]}
     # (a brief may ask for thinner members than the process forms as walls: the lip is one, a bar in it too)
     from .dfm_reference import limits
     lip_wall = max(min_member, strips["need"], (limits(pkind) or {}).get("minWall", 0.0))

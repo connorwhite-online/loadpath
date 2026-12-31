@@ -2193,10 +2193,41 @@ def _side_pad(job, view, part) -> dict | None:
     w, c = 0.5 * float(hi[0] - lo[0]), at - at.mean(axis=0)
     return {"part": part.id, "shell": view.shell.id, "kind": "pad", "p": 0.5 * (lo + hi)[:2], "n": np.array([1.0, 0.0]),
             "poly": np.array([[-w, lo[2]], [w, lo[2]], [w, hi[2]], [-w, hi[2]]]), "width": float(hi[1] - lo[1]), "t": 2 * w, "w": 2 * w,
-            "H": deep - g, "gap": gap, "pts": rim, "checks": [],
+            "H": deep - g, "gap": gap, "pts": rim, "checks": [], "face": {"cells": at, "R": R, "level": level, "h": h},
             "contacts": [{"p": np.append(at[int(np.argmax(c @ np.array([x, y])))], level) @ R, "d": R[2], "what": "stop",
                           "half": (0.5 * job.t,) * 3} for x in (-1, 1) for y in (-1, 1)],
             "solid": man.transform(np.hstack([R.T, np.zeros((3, 1))]))}
+
+
+THIN_TAPE = (0.3, 0.69)             # mm, MPa: 3M VHB 5909, foam tape for small electronics: overlap shear and straight pull, both 690 kPa
+#                                     https://multimedia.3m.com/mws/media/2366672O/3m-vhb-tape-5909.pdf (read 2026-12-31)
+
+
+def _stuck_on(job, part, pad) -> dict | None:
+    """What fills the play in front of a `_side_pad` and holds the part to it, as a `bond`: thin tape where that play is
+    no wider and it is strong enough, else epoxy (stock.py's strength on this plastic and a steel can; assumed to fill
+    0.3 mm as it does its 0.15), else None. It carries every drop alone, with the goal's safety: the pull, and the peel of
+    a load that passes beside it, as bending over the area. (The stops round it stand clear of it and are not counted.
+    A pendant's motor of 0.4 g asks 0.87 MPa of 11 mm2: tape has 0.69.)"""
+    from .stock import adhesive, stock_material
+    glue = None
+    try:
+        glue = adhesive("epoxy", str(job.material), stock_material("304"))
+    except (KeyError, ValueError):
+        pass                                             # (no published strength on this plastic)
+    at, R, level, h = (pad["face"][k] for k in ("cells", "R", "level", "h"))
+    mid, com, area = at.mean(axis=0), R @ np.asarray(part.com, float), len(at) * h * h
+    c, arm = at - mid, np.append(com[:2] - mid, com[2] - level - pad["gap"]["drawn"])
+    I = c.T @ c * h * h + np.eye(2) * area * h * h / 12
+    worst = 0.0
+    for name, g in part.g.items():
+        F = R @ _vec(name) * part.mass * 9.81 * g * job.sf
+        M = np.cross(arm, F)                             # about the pad's middle
+        pull = max(-F[2], 0.0) / area + float((np.abs(c) + 0.5 * h).max(axis=0) @ np.abs(np.linalg.solve(I, np.array([-M[1], M[0]]))))
+        worst = max(worst, pull, float(np.hypot(*F[:2])) / area)
+    by = "tape" if pad["gap"]["drawn"] <= THIN_TAPE[0] + 1e-6 and worst <= THIN_TAPE[1] else \
+        "glue" if glue and worst <= min(glue["strength"], glue["tension"]) else None
+    return by and {"by": by, "d": R[2], "gap": pad["gap"]["drawn"], "area": area, "stress": worst / job.sf, "points": [q["p"] for q in pad["contacts"]]}
 
 
 def _pocket(job, view, part, bond) -> dict | None:
@@ -2559,13 +2590,17 @@ def _place(job, parts, shells, drop):
             pad = _side_pad(job, job.views[home_of[p.id].id], p)
             if pad:
                 was, now = p.contacts, []
+                # stuck to it where that holds: beside a pendant's cell nothing printed fits on its other side, and between
+                # stops a millimetre apart it rocked 1.4 mm
+                pad["bond"] = _stuck_on(job, p, pad)
+                p.taped = bool(pad["bond"])
                 r2 = _report(job, p, mine + [pad], drop, why[p.id], home_of[p.id], now)
                 if (len(r2["open"]), sum(r2["unbalanced"].values())) < (len(r["open"]), sum(r["unbalanced"].values())):
                     r, said = r2, now
                     feats.append(pad)
                     job.fixed_pts[pad["shell"]] = np.vstack([job.fixed_pts.get(pad["shell"], np.zeros((0, 3))), pad["pts"]])
                 else:
-                    p.contacts = was
+                    p.contacts, p.taped = was, False
         if (r["unbalanced"] or r["open"]) and not p.held and not p.taped and p.kind != "motor" and p.kind not in CELLS \
                 and _under(job, p, feats, shells, drop, add, [c for _f, c in p.contacts]):
             mine, said = [f for f in feats if f["part"] == p.id], []
@@ -2750,11 +2785,11 @@ def _report(job, part, feats, drop, why, home, warnings):
         cs += [(None, {"p": q, "d": s * _vec(w), "what": "bond"}) for q in bond["points"]
                for w in ("+x", "+y", "+z") for s in (1.0, -1.0)]
         for name in ("-x", "+x", "-y", "+y", "-z", "+z"):
-            extra.setdefault(name, []).append({"by": f"held:{by}", "gap": bond["gap"], "area": round(bond["area"], 1)})
+            extra.setdefault(name, []).append({"by": f"held:{bond.get('by', by)}", "gap": bond["gap"], "area": round(bond["area"], 1)})
         if by != part.held:
             N = part.mass * 9.81 * drop.get(_axis_name(-bond["d"]), _KNOCK_G)
-            tape = {"on": _axis_name(bond["d"]), "area": round(bond["area"], 1), "thickness": bond["gap"],
-                    "kPaPulled": round(1000 * N / bond["area"], 1)}
+            tape = {**({"by": bond["by"]} if "by" in bond else {}), "on": _axis_name(bond["d"]), "area": round(bond["area"], 1), "thickness": bond["gap"],
+                    "kPaPulled": round(1000 * (bond["stress"] if "stress" in bond else N / bond["area"]), 1)}
     elif part.held:
         # what the brief says holds it pulls back on the face it sits on
         seats = [c for _, c in cs if c["what"] == "seat"] or [c for _, c in cs]

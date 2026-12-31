@@ -2235,7 +2235,9 @@ STUDY_SCHEMA = {
                          "shape": {"$ref": "#/$defs/shape"},
                          "inward": {"type": "string", "pattern": "^[+-]?[xyz]$",
                                     "description": "the way into the part (default +z)"},
-                         "depth": {**_POS, "description": "mm the opening is swept inward (a skin and a bit)"}},
+                         "depth": {**_POS, "description": "mm the opening is swept inward (a skin and a bit)"},
+                         "rim": {"type": "boolean", "description": "no way through: only the skin's bead round an opening is "
+                                                                   "taken off here, and nothing keeps clear of it"}},
                          "required": ["shape"], "additionalProperties": False},
                          "description": "where the exterior opens into the interior (an underside a flap "
                                         "closes, a port): no skin inside them. The exterior's solid ends at an "

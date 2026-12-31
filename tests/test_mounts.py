@@ -742,3 +742,12 @@ def test_a_motor_on_edge_by_a_round_wall_gets_a_flat_to_lean_on():
     assert all(c["d"] @ [1, 0, 0] > 0.99 for c in pad["contacts"]) and pad["solid"].volume() > 1.0
     moulded = mounts._Job(ext, parts, sh, 0.8, "abs", "moulding", None, 0.8, 1.5)
     assert mounts._side_pad(moulded, moulded.views["cover"], parts[1]) is None
+    # and it is stuck there, by what carries its worst drop alone: this strip of 5 mm2 peels, at 1.3 MPa in 150 G. Thin tape
+    # takes 0.69, epoxy on nylon 3.8 with the 1.5 kept; none is published for TPU
+    def stuck(mass, g, on=job):
+        parts[1].mass, parts[1].g = mass, {f: g for f in ("-x", "+x", "-y", "+y", "-z", "+z")}
+        return mounts._stuck_on(on, parts[1], pad)
+    got = stuck(0.0004, 150.0)
+    assert got["by"] == "glue" and got["stress"] > 2 * 0.0004 * 9.81 * 150 / got["area"]
+    assert stuck(0.0004, 40.0)["by"] == "tape" and stuck(0.004, 150.0) is None
+    assert stuck(0.0004, 150.0, mounts._Job(ext, parts, sh, 0.8, "tpu", "mjf", None, 0.8, 1.5)) is None
