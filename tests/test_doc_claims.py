@@ -79,8 +79,20 @@ def test_next_doc_is_fresh_and_its_gap_numbers_exist():
     assert ids <= rows, f"docs/NEXT.md cites gaps missing from GENERAL-DESIGN.md: {sorted(ids - rows)}"
 
 
+def test_the_registry_listing_fits_the_registry_and_the_release():
+    """server.json is what the MCP registry takes: the description is at most 100 characters (0.1.11's listing was
+    refused with a 422 for 125), and every version in it is pyproject's, which publish-mcp lists."""
+    import json
+    server = json.loads((ROOT / "server.json").read_text())
+    assert len(server["description"]) <= 100, (len(server["description"]), server["description"])
+    version = re.search(r'^version = "([^"]+)"', (ROOT / "pyproject.toml").read_text(), re.M).group(1)
+    versions = {server["version"], *(p["version"] for p in server.get("packages", []))}
+    assert versions == {version}, (versions, version)
+
+
 TESTS = [test_next_doc_is_fresh_and_its_gap_numbers_exist, test_no_stale_claims, test_every_module_has_a_docstring, test_readme_field_table_is_generated_and_complete,
-         test_report_keys_named_in_the_readme_exist, test_always_read_files_stay_in_budget]
+         test_report_keys_named_in_the_readme_exist, test_always_read_files_stay_in_budget,
+         test_the_registry_listing_fits_the_registry_and_the_release]
 
 
 def main():
