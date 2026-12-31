@@ -90,7 +90,7 @@ The one-in-six line is the interior grade's ([INTERIOR.md](INTERIOR.md), which d
 | Tiny watch | 6 | 7 | 8 | three printed buttons, 0.14 to 0.23 mm in PETG: 18 to 59% |
 | Ubo Pod | 1 | 0 | 2 | Pi along y and z, no play in its milled slots. The Pi is boxes from its drawing, so this may be the model; its Ethernet port is `unmeasured` (the whole board stands for the connector) |
 | Sensor puck, ours, 84 mm (2026-12-31) | 5 | 8 | 0 | motor along y, 0.375 mm: 3%, needs 0.14 more |
-| Sensor puck, ours, 67 mm (2026-12-31) | 5 | 8 | 0 | board along x and y, 0.35 mm: 5%, needs 0.17 more |
+| Sensor puck, ours, 67 mm (2026-12-31, 289cca86) | 5 | 8 | 0 | plug toward the cover in its port, 0.6 mm: 11%, needs 0.20 more; the board's seats, 0.17 short before their room counted the bias, are 0.0002 short |
 
 These products were built, so where they fail the bias or the accuracy is probably pessimistic for a small pocket off a tuned printer; no pocket was measured to say. A calibrated card's `holeBias` replaces the figure. `tight` is a warning, not a mark to design to: `seat_play` and `side_gap` in `loadpath/interiorfits.py` give the gap as made that holds by RSS, and a drawing adds the bias to it.
 
