@@ -1897,6 +1897,50 @@ def test_triangle_normal_area_samples_curved_quarters_within_the_working_set():
         assert lo[0] <= exact <= hi[0] <= lo[0] + .001
 
 
+def test_triangle_normal_area_localizes_the_remaining_contour_on_a_quartic():
+    from unittest.mock import patch
+    from loadpath.panelerror import triangle_normal_peak
+
+    # z = u⁴. The slope crosses 4/d³ at u = 1/d, far from the peak
+    # curvature at u = 1. The triangle to its right has area (1-1/d)²
+    # relative to the source. Reversing the normal swaps the two areas.
+    u, v = np.meshgrid(np.linspace(0, 1, 5), [0., 1.], indexing="ij")
+    z = np.zeros_like(u)
+    z[-1] = 1.
+    face = S.Surface(np.stack((u, v, z), axis=-1), 4, 1).face()
+    uv = np.array([[0., 0.], [1., 0.], [0., 1.]])
+    xyz = np.column_stack((uv, np.zeros(3)))
+    # The d=16 cut already passes with the original allocation of probes.
+    # A local bound changes that allocation, so keep successful cuts.
+    for d, sign, precision in ((15, 1, .001), (15, -1, .001), (16, -1, .005)):
+        angle = np.degrees(np.arctan(4/d**3))
+        exact = (1-1/d)**2
+        if sign < 0:
+            angle, exact = 180-angle, 1-exact
+        with patch.object(S, "_BASIS_CACHE_MAX_ENTRY", 40*np.column_stack((uv, xyz)).nbytes):
+            result = triangle_normal_peak(face, xyz*[sign, 1., 1.], [[0, 1, 2]], uv, .001,
+                                          limit_deg=angle, area_precision=precision)
+        row, = result["overLimit"]
+        assert row["lowerFraction"] <= exact <= row["upperFraction"] <= row["lowerFraction"] + precision
+
+
+def test_triangle_normal_area_local_cut_keeps_roundoff_at_a_reversed_quintic_crossing():
+    from unittest.mock import patch
+    from loadpath.panelerror import triangle_normal_peak
+
+    # z = u⁵. At u = 1/8 the cut passes through subdivision vertices.
+    # The obtuse limit and atan2 can round to neighboring radians.
+    u, v = np.meshgrid(np.linspace(0, 1, 6), [0., 1.], indexing="ij")
+    face = S.Surface(np.stack((u, v, (u == 1.).astype(float)), axis=-1), 5, 1).face()
+    uv = np.array([[0., 0.], [1., 0.], [0., 1.]])
+    xyz = np.column_stack((-uv[:, 0], uv[:, 1], np.zeros(3)))
+    limit = 180-np.degrees(np.arctan(5/8**4))
+    with patch.object(S, "_BASIS_CACHE_MAX_ENTRY", 128*np.column_stack((uv, xyz)).nbytes):
+        result = triangle_normal_peak(face, xyz, [[0, 1, 2]], uv, .001, limit_deg=limit, area_precision=.001)
+    row, = result["overLimit"]
+    assert row["lowerFraction"] <= 1-(7/8)**2 <= row["upperFraction"] <= row["lowerFraction"] + .001
+
+
 def test_triangle_normal_area_rejects_collapsed_quarters():
     from unittest.mock import patch
     from loadpath.panelerror import _normal_area

@@ -85,6 +85,9 @@ arcs, a near-tangent ruled patch and tight Carrera area bounds.
 Sampling the remaining curved cells in quarters was checked against
 a cubic slope at acute and obtuse limits, collapsed UV edges and
 reopened Carrera faces.
+Localizing failed area cuts to the remaining contour was checked on
+a quartic in both orientations, a quintic at a dyadic crossing and a
+reopened Carrera panel.
 """
 import numpy as np
 from numba import config, njit
@@ -1518,7 +1521,8 @@ def _quarter_area(cells, source, curvature, ids, hull, transverse, q, cosine, ro
         lo[r[keep]], hi[r[keep]] = lower[keep], upper[keep]
 
 
-def _sample_area_quarters(cells, source, curvature, normals, limit, ids, rows, lo, hi, capacity, ratio):
+def _sample_area_quarters(cells, source, curvature, normals, limit, ids, rows, lo, hi, capacity, ratio, *,
+                          angle_error=0.):
     """Stream one split and a final cut without queuing an oversized generation.
 
     Use actual spline normals at the three edge midpoints. If the four
@@ -1541,7 +1545,10 @@ def _sample_area_quarters(cells, source, curvature, normals, limit, ids, rows, l
         child_ids = np.repeat(owners, 4)
         dot, t, projection, q = _normal_terms(children, source, curvature, transverse=True, ids=child_ids)
         hull = _area_field(dot, t, limit)
-        a, b = _area_fractions(hull, t, projection, q, cosine, (children, child_ids, curvature))
+        # The signed field scales the sine of the angle difference by
+        # the normal length. Sine is 1-Lipschitz in radians.
+        error = angle_error*np.hypot(t, dot) if angle_error else None
+        a, b = _area_fractions(hull, t, projection, q, cosine, (children, child_ids, curvature), error)
         count = len(samples)
 
         # A rounded midpoint need not lie on its edge. Use actual UV
@@ -1595,7 +1602,7 @@ def _sample_area_quarters(cells, source, curvature, normals, limit, ids, rows, l
     return samples
 
 
-def _normal_area(cells, source, curvature, normals, limit, precision):
+def _normal_area(cells, source, curvature, normals, limit, precision, *, panel=None):
     """Enclose the fraction above the angular limit on each source triangle."""
     from .surfacing import _BASIS_CACHE_MAX_ENTRY
 
@@ -1607,6 +1614,42 @@ def _normal_area(cells, source, curvature, normals, limit, precision):
     ids = np.arange(count)
     lower, upper = np.zeros((2, count))
     cosine = 0. if limit == np.pi/2 else np.cos(limit)
+
+    def sample_oversized(cells, ids, oversized, weight, lo, hi):
+        gap = weight * np.bincount(ids, hi-lo, minlength=count)
+        # An affine field already has exact interpolated midpoints.
+        retry = oversized & (gap > precision) & curvature.any(axis=1)
+        if not retry.any():
+            return 0
+        # At most one facet can exceed capacity in a batch of at most
+        # twice that size. Keep the original probe allocation first:
+        # a tighter bound can change which children receive a second cut.
+        active = np.flatnonzero(retry[ids] & (hi > lo))
+        ratio = np.zeros(count)
+        ratio[retry] = precision/gap[retry]
+        initial = lo[active], hi[active]
+        probes = _sample_area_quarters(
+            cells, source, curvature, normals, limit, ids, active, lo, hi, capacity, ratio)
+        if panel is None or weight * np.bincount(ids, hi-lo, minlength=count)[retry].max() <= precision:
+            return probes
+
+        # A steep part of the facet may be far from the contour. The box
+        # of these cells covers their midpoint cuts and rounding slivers.
+        # Earlier cells still need the full facet bound.
+        uv = cells[active, :, :2]
+        box = np.array([uv.min(axis=(0, 1)), uv.max(axis=(0, 1))])
+        del uv
+        bound = _normal_second_bounds(panel, box, np.array([[0, 1]]), finer=True)
+        if not (bound < curvature[retry]).any():
+            return probes
+
+        # A cut through sampled corners can shrink to roundoff. Replay
+        # from the pre-sampling intervals with one ulp for the converted
+        # limit and one for atan2 over [0, pi] in both levels of the cut.
+        lo[active], hi[active] = initial
+        return probes + _sample_area_quarters(
+            cells, source, np.minimum(curvature, bound), normals, limit, ids, active, lo, hi,
+            capacity, ratio, angle_error=np.spacing(limit) + np.spacing(np.pi))
 
     # Scope the projection, clipping and grouping arrays to a single
     # decision. Release them before building the next bisection batch.
@@ -1648,16 +1691,7 @@ def _normal_area(cells, source, curvature, normals, limit, precision):
         if len(final):
             _quarter_area(cells, source, curvature, ids, hull, transverse, q, cosine, final, lo, hi)
         if oversized is not None and capacity >= len(_QUARTERS):
-            # An affine normal field already has exact midpoints. Spend
-            # probes only where curvature still leaves too much uncertainty.
-            gap = weight * np.bincount(ids, hi-lo, minlength=count)
-            retry = oversized & (gap > precision) & curvature.any(axis=1)
-            if retry.any():
-                active = np.flatnonzero(retry[ids] & (hi > lo))
-                ratio = np.zeros(count)
-                ratio[retry] = precision/gap[retry]
-                samples += _sample_area_quarters(
-                    cells, source, curvature, normals, limit, ids, active, lo, hi, capacity, ratio)
+            samples += sample_oversized(cells, ids, oversized, weight, lo, hi)
         # These clipping arrays are disposable. Suppress unfinished
         # contributions in place instead of gathering three subarrays.
         lo[split] = hi[split] = 0.
@@ -1805,7 +1839,7 @@ def triangle_normal_peak(face, points, triangles, uv, precision_deg, *, limit_de
                     local = _normal_second_bounds(ev, uv, faces[idx], finer=True)
                     lo, hi, result["areaSamples"] = _normal_area(
                         vertices[faces[idx]], source[idx], np.minimum(local, curvature[idx]),
-                        normals, limit, area_precision)
+                        normals, limit, area_precision, panel=ev)
                     for entry, a, b in zip(entries, lo, hi):
                         entry.update(lowerFraction=float(a), upperFraction=float(b))
             return result
