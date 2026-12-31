@@ -51,3 +51,25 @@ def test_geometric_stiffness_is_the_numpy_paths(monkeypatch, nu):
     monkeypatch.setenv("LOADPATH_CUTOPS", "numpy")
     b = nonlinear._geometric(stiff, u, mod, nu, g)
     assert abs(a - b).max() < 1e-12 * abs(b).max()
+
+
+def test_cells_cut_alike_are_done_once_and_read_the_same():
+    rule = cutcell.SubcellRule(0.35)
+    rng = np.random.default_rng(1)
+    ind = rng.random((40, len(rule.vol))) < rng.uniform(0.2, 0.9, 40)[:, None]
+    ind = np.concatenate([ind, ind[::-1], ind[:7]])
+    for got, want in zip(rule.matrices(ind), zip(*(rule._matrices(i[None]) for i in ind))):
+        want = np.concatenate(want)
+        assert np.abs(got - want).max() <= 1e-13 * np.abs(want).max()
+
+
+def test_section_points_are_the_numpy_paths(monkeypatch):
+    from loadpath.handcalc import MeshSection, _basis
+
+    a, u, v = _basis((0.2, 1.0, 0.1))
+    test = MeshSection(_part()).plane((0.0, 0.3, 0.0), a, u, v)
+    g = np.linspace(-9.0, 9.0, 90)
+    pts = np.array([0.0, 0.3, 0.0]) + np.repeat(g, 90)[:, None] * u + np.tile(g, 90)[:, None] * v
+    got = test(pts)
+    monkeypatch.setenv("LOADPATH_CUTOPS", "numpy")
+    assert 50 < got.sum() < 8000 and np.array_equal(got, test(pts))

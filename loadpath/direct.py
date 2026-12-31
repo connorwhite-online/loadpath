@@ -54,6 +54,15 @@ _RESCUE = {"pardiso": 450_000, "accelerate": 450_000, "superlu": 200_000}
 # relative residual a solve must reach (after one refinement step at most);
 # the callers' own tolerances are 1e-3 to 1e-6
 RTOL = 1e-7
+# A factor in single precision (`single`) is made in half the time and half
+# the memory and its answer refined against k in double: each step takes the
+# residual down by what single precision left (a hotspot box: 8e-7, 1e-11,
+# 1e-15) until SINGLE_DONE or three are made. Over SINGLE_TOL then (a double
+# factor leaves up to 5e-11 on a check's cut grids), k is too ill-conditioned
+# for it and is factored in double.
+SINGLE_DONE = 1e-13
+SINGLE_TOL = 1e-10
+SINGLE_STEPS = 3
 
 
 def backend() -> str | None:
@@ -209,10 +218,12 @@ class DirectSolver:
     is checked against k: a residual over RTOL after one refinement step
     raises RuntimeError, as a CG that does not converge does."""
 
-    def __init__(self, node_ijk=None, rtol=None, refine=True):
+    def __init__(self, node_ijk=None, rtol=None, refine=True, nodal=False, single=False):
         self.node_ijk = node_ijk     # SuperLU's nested-dissection order
         # PARDISO's own iterative refinement on every solve (nonlinear._Pardiso)
         self.refine = refine
+        self.nodal = nodal           # order by nodes, not dofs (nonlinear._node_order)
+        self.single = single         # factor in single precision, refined to SINGLE_TOL (PARDISO)
         self.rtol = rtol             # (unused: the solve is exact; fem.Solver's attribute)
         self.last_iters = 0
         self._k = None
@@ -240,7 +251,8 @@ class DirectSolver:
                     fac = prev
                 else:
                     prev = None
-                    fac = _Pardiso(k, budget=budget, refine=self.refine)
+                    fac = _Pardiso(k, budget=budget, refine=self.refine, nodal=self.nodal,
+                                   single=self.single)
             elif backend() == "accelerate":
                 from .macfactor import Accelerate
 
@@ -279,7 +291,17 @@ class DirectSolver:
             x = self._solve_block(fac, b)
             r = b - k @ x
             rel = np.linalg.norm(r, axis=0) / np.where(bn > 0, bn, 1.0)
-            if not (np.all(np.isfinite(rel)) and rel.max() <= RTOL):
+            if getattr(fac, "_single", False):
+                for _ in range(SINGLE_STEPS):
+                    if not np.all(np.isfinite(rel)) or rel.max() <= SINGLE_DONE:
+                        break
+                    x = x + self._solve_block(fac, r)
+                    r = b - k @ x
+                    rel = np.linalg.norm(r, axis=0) / np.where(bn > 0, bn, 1.0)
+                if not (np.all(np.isfinite(rel)) and rel.max() <= SINGLE_TOL):
+                    self.invalidate()
+                    raise RuntimeError("a single precision factor did not refine to double precision")
+            elif not (np.all(np.isfinite(rel)) and rel.max() <= RTOL):
                 # one step of iterative refinement: enough for a stiff-to-void
                 # contrast the factor rounded, not for a mechanism
                 x = x + self._solve_block(fac, np.where(np.isfinite(r), r, 0.0))
@@ -325,7 +347,7 @@ def verify_dofs() -> int:
         return VERIFY_DOFS
 
 
-def solve_many(k, fs, node_ijk=None, limit=None):
+def solve_many(k, fs, node_ijk=None, limit=None, single=False):
     """k x = f for each f on one factorization, or None where that is not
     the quick way (no backend, more than large_dofs()) or it did not hold
     its residual (a hinge, a piece nothing holds): the caller's iterative
@@ -333,7 +355,10 @@ def solve_many(k, fs, node_ijk=None, limit=None):
     systems of a check (verify's grid and its submodels), where the AMG
     hierarchy and tens of CG iterations per right-hand side were most of
     the time: the wrist yoke's cut-cell grid (71k cells) 27 s to 4 s, a
-    submodel 11 s to under 1."""
+    submodel 11 s to under 1. `single`: on a single precision factor
+    refined to double (SINGLE_TOL), for a k that conditions well (a hotspot
+    box, held all round: 1.19 s to 0.67 at 56k dofs, the same displacements
+    to 1e-14); one that does not is factored in double."""
     n = k.shape[0]
     if not 0 < n <= max(large_dofs(), limit or 0):
         return None
@@ -347,7 +372,12 @@ def solve_many(k, fs, node_ijk=None, limit=None):
             # time; solve_many measures the residual itself and refines once
             # where it is over RTOL (a verify box of 127k dofs: 2e-15 without
             # them, 0.33 -> 0.14 s)
-            ds = DirectSolver(node_ijk, refine=False)
+            if single and backend() == "pardiso":
+                try:
+                    return DirectSolver(node_ijk, refine=False, nodal=True, single=True).solve_many(k, fs)
+                except (RuntimeError, MemoryError):
+                    pass
+            ds = DirectSolver(node_ijk, refine=False, nodal=True)
             if limit:
                 # a check's grid past the usual size: the verify allowance (VERIFY_SHARE,
                 # VERIFY_BYTES_PER_DOF), as _memo_solve gives it. The wrist link MJF's 440k-dof

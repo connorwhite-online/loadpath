@@ -51,6 +51,8 @@ from __future__ import annotations
 
 import numpy as np
 
+from . import cutops
+
 __all__ = ["statics", "beam", "simply_supported", "envelope", "section_stress", "handcalc_rows"]
 
 CLOSURE_TOL = 0.02       # reactions vs loads: relative to the applied force
@@ -106,6 +108,8 @@ class MeshSection:
         def inside(pts):
             q = np.asarray(pts, float) - c
             pu, pv = q @ u, q @ v
+            if cutops.available():
+                return cutops.inside_section(pu, pv, u0, v0, u1, v1)
             out = np.zeros(len(pts), bool)
             for s in range(0, len(pts), 256):
                 a_, b_ = pu[s:s + 256, None], pv[s:s + 256, None]

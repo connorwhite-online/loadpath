@@ -498,6 +498,70 @@ def on_mkl_thread(fn, *args):
     return fut.result()
 
 
+_NO_PERM = np.zeros(0, np.int32)     # (pypardiso's own: PARDISO orders)
+
+
+def _node_graph(k):
+    """The nodes a 3-dof-a-node stiffness couples, as a CSR matrix that is
+    positive definite (its pattern is what is used), or None where k's dofs
+    do not come in such triples. Read off each node's first row, made
+    symmetric, as entries that came out exactly zero are missing from k here
+    and there: k then fills 0.78-0.91 of the node pairs' 3x3 blocks (three
+    of verify's systems). Where a roller's node is a dof short, the triples
+    after it straddle two nodes, k fills 0.53-0.57 of the blocks and the
+    order would double the factor: under 0.75 there is none."""
+    n = k.shape[0]
+    if n < 3 or n % 3 or not (sp.isspmatrix_csr(k) or isinstance(k, sp.csr_array)):
+        return None
+    if not k.has_sorted_indices:
+        k = k.sorted_indices()
+    m = n // 3
+    start, end = k.indptr[0:-1:3], k.indptr[1::3]
+    width = end - start
+    at = np.repeat(start - np.concatenate([[0], np.cumsum(width)[:-1]]), width) + np.arange(width.sum())
+    node = k.indices[at] // 3
+    row = np.repeat(np.arange(m), width)
+    new = np.ones(len(node), bool)
+    new[1:] = (node[1:] != node[:-1]) | (row[1:] != row[:-1])
+    g = sp.csr_matrix((np.ones(int(new.sum())), (row[new], node[new])), shape=(m, m))
+    g = (g + g.T).tocsr()
+    if k.nnz < 0.75 * 9 * g.nnz:
+        return None
+    g.data[:] = -1.0
+    return (g + sp.diags(np.full(m, 2.0 + np.diff(g.indptr).max()))).tocsr()
+
+
+def _node_order(k, solver, threads):
+    """PARDISO's own fill-reducing order (METIS), found on k's nodes and
+    given to each node's three dofs together: 1-based, as iparm(5)=1 takes
+    it, or None where k has no such nodes or it did not come out. Three dofs
+    of one node couple to the same others, so the order of the third-size
+    graph is as good (a hotspot box of 56k dofs: 40.1M entries in the factor
+    against 39.6M), and the analysis takes 0.19 s in place of 0.35."""
+    g = _node_graph(k)
+    if g is None or not (hasattr(solver, "_check_A") and hasattr(solver, "_call_pardiso")):
+        return None
+    m = g.shape[0]
+    try:
+        solver.set_matrix_type(2)
+        _reproducible(solver, 2, threads)
+        solver.iparm[4] = 2              # hand the order back in perm
+        solver.perm = np.zeros(m, np.int32)
+        solver.set_phase(11)
+        a = sp.triu(g, format="csr")
+        a.sort_indices()
+        solver._call_pardiso(a, np.zeros((m, 1)))
+        got = np.asarray(solver.perm).copy()
+    except Exception:  # noqa: BLE001 - PARDISO orders the dofs itself, as before
+        got = None
+    finally:
+        solver.free_memory(everything=True)
+        solver.perm = _NO_PERM
+    if got is None or len(got) != m or not np.array_equal(np.sort(got), np.arange(1, m + 1)):
+        return None
+    return (3 * (got[:, None] - 1) + np.arange(1, 4)).ravel().astype(np.int32)
+
+
 class _Pardiso:
     """A PARDISO factorization of K (`.solve` takes one right-hand side or
     a block). Symmetric K: Cholesky-type (real symmetric positive definite),
@@ -511,7 +575,7 @@ class _Pardiso:
     # Newton iteration made one)
     _pool: list = []
 
-    def __init__(self, k, symmetric=True, budget=None, refine=True, single=False):
+    def __init__(self, k, symmetric=True, budget=None, refine=True, single=False, nodal=False):
         """`budget` (bytes): where the factor would take more, MemoryError
         before any of it is allocated. `refine` False: a Cholesky factor's
         solves skip PARDISO's iterative refinement (two steps by default,
@@ -521,11 +585,14 @@ class _Pardiso:
         factor, whose pivots may be perturbed, keeps it. PARDISO's analysis, a tenth of the
         work, says what the numeric factorization will hold, to a few
         percent: a solid block of 212k dofs 2.38 GB (2.26 measured), of
-        300k dofs 3.76 GB (3.61)."""
+        300k dofs 3.76 GB (3.61). `nodal`: k's fill-reducing order is found
+        on its nodes and not its dofs where every node keeps its three
+        (_node_order): the same fill, the analysis in half the time."""
         self._s = None
         self.bytes = None           # what the factor holds, by PARDISO's analysis
         self._refine = refine
         self._single = bool(single)
+        self._nodal = bool(nodal)
         on_mkl_thread(self._factor, k, symmetric, budget)
 
     # A sparse Cholesky factor of a 3D mesh's stiffness holds many times the
@@ -549,11 +616,15 @@ class _Pardiso:
         s = _Pardiso._pool.pop() if _Pardiso._pool else pypardiso.PyPardisoSolver()
         threads = mkl_threads(s)
         over = None
+        perm = _node_order(k, s, threads) if self._nodal and symmetric else None
+        s.perm = _NO_PERM if perm is None else perm
         for mtype in ((2, -2) if symmetric else (11,)):
             a = self._upper(k) if mtype != 11 else k.tocsr()
             a.sort_indices()
             s.set_matrix_type(mtype)
             _reproducible(s, mtype, threads)
+            if perm is not None:
+                s.iparm[4] = 1           # the order is given (s.perm)
             if self._single:
                 s.iparm[27] = 1          # single precision: the factor in half the memory
                 s.iparm[7] = 0           # (a preconditioner's: no refinement steps)

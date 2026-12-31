@@ -291,6 +291,39 @@ def test_kernels_after_a_factorization_do_not_pile_up():
     assert n1 <= n0, (n0, n1)
 
 
+def test_a_check_orders_by_nodes_and_factors_boxes_in_single():
+    """verify's one-shot solves: PARDISO's order found on the nodes fills no
+    more than the one it finds on the dofs, a dof short it is left alone, and
+    a single precision factor is refined to the double answer or refused."""
+    from loadpath.nonlinear import _node_graph, _Pardiso
+
+    if direct.backend() != "pardiso":
+        return
+    mesh, fixed, fs, e = _bar()
+    k = Stiffness(mesh, 0.3, fixed).assemble(np.ones_like(e))
+    k = k.tocsr()[~fixed][:, ~fixed].tocsr()
+    b = [f[~fixed] for f in fs]
+    assert _node_graph(k).shape[0] * 3 == k.shape[0]
+    assert _node_graph(k[1:][:, 1:].tocsr()) is None and _node_graph(k[1:-2][:, 1:-2].tocsr()) is None
+    fill = []
+    for nodal in (False, True):
+        fac = _Pardiso(k, nodal=nodal)
+        fill.append(fac._s.get_iparm(18))
+        fac.close()
+    assert fill[1] < 1.1 * fill[0], fill
+    want = DirectSolver().solve_many(k, b)
+    ds = DirectSolver(refine=False, nodal=True, single=True)
+    for u, r in zip(ds.solve_many(k, b), want):
+        assert np.abs(u - r).max() < 1e-10 * np.abs(r).max()
+    assert ds._fac._single
+    # nothing holds the loose block: single precision cannot refine it, and double finds the mechanism
+    mesh, fixed, fs, e = _bar(loose=True)
+    k = Stiffness(mesh, 0.3, fixed).assemble(e)
+    f = fs[2].copy()
+    f[3 * np.nonzero(mesh.node_ijk[:, 0] > 24 + 2)[0] + 2] = -1.0
+    assert direct.solve_many(k, [f], single=True) is None
+
+
 def test_mechanism_raises():
     """A block nothing holds makes K singular. The factorization may or may
     not notice; the residual check must, with the RuntimeError the iterative

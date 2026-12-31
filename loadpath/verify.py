@@ -1012,7 +1012,7 @@ def _submodel_box(study, mesh, hm, u, center, half, pitch, mat, contact_xyz, ban
     # a box of a few tens of thousands of dofs: one factorization (direct.py)
     from . import direct
 
-    got = direct.solve_many(kff.tocsr(), [rhs])
+    got = direct.solve_many(kff.tocsr(), [rhs], single=True)
     if got is not None:
         uf = got[0]
     else:

@@ -122,7 +122,17 @@ class SubcellRule:
         """(ke (m, 24, 24), r (m, 9, 24), mbar (m, 6, 9)) at unit modulus and
         unit side for cells with sub-cell indicators ind (m, n^3): r maps the
         nodal displacements to the condensed bubble amplitudes, mbar is the
-        mean bubble strain taken off on that cell."""
+        mean bubble strain taken off on that cell. Cells cut alike (a flat
+        face along the grid: half to two thirds of a part's) are done once."""
+        ind = np.ascontiguousarray(ind)
+        if len(ind) > 1:
+            key = ind.view(f"V{ind.itemsize * ind.shape[1]}").ravel()
+            _, first, same = np.unique(key, return_index=True, return_inverse=True)
+            if len(first) < len(ind):
+                return tuple(a[same] for a in self._matrices(ind[first]))
+        return self._matrices(ind)
+
+    def _matrices(self, ind):
         ind = np.asarray(ind, float)
         c = self.c
         kuu = ind @ self.S_uu.reshape(len(self.vol), -1)
@@ -131,12 +141,10 @@ class SubcellRule:
         pa = (ind @ self.P_a.reshape(len(self.vol), -1)).reshape(-1, 6, 9)
         pu = (ind @ self.P_u.reshape(len(self.vol), -1)).reshape(-1, 6, 24)
         mbar = pa / v[:, None, None]
-        kua = (ind @ self.S_ua.reshape(len(self.vol), -1)).reshape(-1, 24, 9) \
-            - np.einsum("eki,kl,elj->eij", pu, c, mbar)
-        kaa = ((ind @ self.S_aa.reshape(len(self.vol), -1)).reshape(-1, 9, 9)
-               - np.einsum("eki,kl,elj->eij", pa, c, mbar)
-               - np.einsum("eki,kl,elj->eij", mbar, c, pa)
-               + v[:, None, None] * np.einsum("eki,kl,elj->eij", mbar, c, mbar))
+        cm = c @ mbar
+        kua = (ind @ self.S_ua.reshape(len(self.vol), -1)).reshape(-1, 24, 9) - pu.transpose(0, 2, 1) @ cm
+        # (the mean's three terms, -pa' c mbar - mbar' c pa + v mbar' c mbar, are one: pa = v mbar)
+        kaa = (ind @ self.S_aa.reshape(len(self.vol), -1)).reshape(-1, 9, 9) - pa.transpose(0, 2, 1) @ cm
         kaa = 0.5 * (kaa + kaa.transpose(0, 2, 1))
         r = -np.linalg.solve(kaa, kua.transpose(0, 2, 1))           # (m, 9, 24)
         ke = kuu + kua @ r

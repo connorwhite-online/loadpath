@@ -7,6 +7,7 @@ threads.
 - `geometric_cells`: nonlinear._geometric_cut's element matrices, one cell at a time over its sub-cells. The numpy
   path took one sub-cell at a time over the cells, 512 batches of small arrays: 2.7-4.8 s a load case on the arm link's
   17k-cell buckling grid, over half of its whole check. The same sum in another order: equal to rounding.
+- `inside_section`: handcalc.MeshSection's crossing count, the same bits.
 
 `available()` is False without numba or with LOADPATH_CUTOPS=numpy, which restores the numpy paths.
 """
@@ -25,7 +26,7 @@ try:
 except ImportError:  # pragma: no cover - numba is a dependency
     nb = None
 
-__all__ = ["available", "column_hits", "geometric_cells", "share_columns"]
+__all__ = ["available", "column_hits", "geometric_cells", "inside_section", "share_columns"]
 
 
 def available():
@@ -192,6 +193,16 @@ if nb is not None:
                                 ke[i, j] += x * kt[a, j]
             out[e] = ke
 
+    @nb.njit(cache=True, nogil=True, parallel=True)
+    def _inside(pu, pv, u0, v0, u1, v1, out):
+        for p in nb.prange(len(pu)):
+            a, b = pu[p], pv[p]
+            odd = False
+            for s in range(len(u0)):
+                if (v0[s] > b) != (v1[s] > b) and u0[s] + (b - v0[s]) * (u1[s] - u0[s]) / (v1[s] - v0[s]) > a:
+                    odd = not odd
+            out[p] = odd
+
 
 def column_hits(tri, i0, i1, j0, j1, ox, oy, pitch, dims):
     """(column, z, side) of every crossing of the columns (ox + i pitch, oy + j pitch) with the triangles, whose
@@ -213,4 +224,11 @@ def geometric_cells(u, edof, r, ind, mod, grads, c, h):
     _geo(np.ascontiguousarray(u, np.float64), np.ascontiguousarray(edof, np.int64), np.ascontiguousarray(r, np.float64),
          np.ascontiguousarray(ind, np.float64), np.ascontiguousarray(mod, np.float64),
          np.ascontiguousarray(grads, np.float64), np.ascontiguousarray(c, np.float64), float(h), out)
+    return out
+
+
+def inside_section(pu, pv, u0, v0, u1, v1):
+    """Whether a ray along +u from each point (pu, pv) crosses the segments (u0, v0)-(u1, v1) an odd number of times."""
+    out = np.empty(len(pu), bool)
+    _inside(*(np.ascontiguousarray(x, np.float64) for x in (pu, pv, u0, v0, u1, v1)), out)
     return out
