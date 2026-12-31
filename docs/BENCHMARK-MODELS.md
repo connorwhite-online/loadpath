@@ -116,3 +116,31 @@ Build it: `python -m loadpath.evals.truth.dream_recorder DIR`, then `loadpath en
 ### Terra shells: can the open meshes be closed? (2026-12-22)
 
 `terra-shell-top` is closed. `terra-shell-bottom` has 15 boundary loops and `terra-skeleton-bottom` 18, all slivers: none longer than 2.1 mm or wider than 0.25 mm (68 and 72 boundary edges, 20 and 63 mm in total). `trimesh.repair.fill_holes` adds 34 and 36 faces (1.4 and 1.2 mm2) and does not finish the job; the library's exterior wrap closes them. Either way the outer surface moves by under 0.25 mm. No Terra enclosure case yet: it needs the component bodies (ESP32 Feather, 1.28 in display, BN-880 GPS, CMPS12, battery) from their makers' drawings, as for Dream Recorder.
+
+## Coverage
+
+<!-- coverage:start -->
+| industry | sources | cases that load or grade them | processes | physics |
+|---|---|---|---|---|
+| robotics | 11 | amazinghand-proximal-stall, duck-stand-robot-weight, so-arm-base-mount-stall, so101-base, so101-rotation-pitch, so101-rotation-pitch-stall, so101-under-arm, so101-upper-arm, so101-wrist-roll-pitch, so101-wrist-roll-pitch-stall | fdm | fit, strength, surfacing |
+| consumer-electronics | 7 | flipper-one, flipper-one-measured, flipper-one-mild, flipper-zero-body, ploopy-mouse | fdm | enclosure, strength, surfacing |
+| electronics | 3 |  | fdm | enclosure |
+| imaging | 4 |  | fdm | enclosure, strength, surfacing |
+| machine-tools | 5 | voron-uhp-mount-psu-weight, voron-umbilical-mount-chain | fdm | flow, strength |
+| aerospace-uav | 4 |  | fdm | strength |
+| industrial-machining | 3 |  | cnc-machining | gdt |
+| lab-instruments | 5 | syringepump-carriage-stall | fdm | strength |
+| medical | 2 |  | fdm | mechanism, strength |
+| mobility | 1 |  | fdm | enclosure, strength |
+| home-objects | 6 |  |  | enclosure, surfacing |
+| energy |  |  |  |  |
+| furniture-architecture |  |  |  |  |
+| sports-outdoor |  |  |  |  |
+| marine |  |  |  |  |
+| agriculture |  |  |  |  |
+| heat-and-fluid |  |  |  |  |
+| toys-instruments |  |  |  |  |
+| wearables |  |  |  |  |
+
+Gaps (no source carries them): industries: energy, furniture-architecture, sports-outdoor, marine, agriculture, heat-and-fluid, toys-instruments, wearables; processes: sls-mjf, sheet-metal, injection-moulding, casting, metal-am; physics: stiffness, buckling, thermal, impact, fatigue, vibration
+<!-- coverage:end -->

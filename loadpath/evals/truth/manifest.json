@@ -16,7 +16,15 @@
     64.4
    ],
    "kind": "robot link",
-   "publicOk": true
+   "publicOk": true,
+   "industry": "robotics",
+   "process": [
+    "fdm"
+   ],
+   "physics": [
+    "strength",
+    "surfacing"
+   ]
   },
   {
    "id": "so101-upper-arm",
@@ -32,7 +40,15 @@
     67.3
    ],
    "kind": "robot link",
-   "publicOk": true
+   "publicOk": true,
+   "industry": "robotics",
+   "process": [
+    "fdm"
+   ],
+   "physics": [
+    "strength",
+    "surfacing"
+   ]
   },
   {
    "id": "so101-base",
@@ -48,7 +64,15 @@
     87.0
    ],
    "kind": "robot base",
-   "publicOk": true
+   "publicOk": true,
+   "industry": "robotics",
+   "process": [
+    "fdm"
+   ],
+   "physics": [
+    "strength",
+    "surfacing"
+   ]
   },
   {
    "id": "so101-wrist-roll-pitch",
@@ -64,7 +88,15 @@
     77.8
    ],
    "kind": "robot wrist",
-   "publicOk": true
+   "publicOk": true,
+   "industry": "robotics",
+   "process": [
+    "fdm"
+   ],
+   "physics": [
+    "strength",
+    "surfacing"
+   ]
   },
   {
    "id": "so101-rotation-pitch",
@@ -80,7 +112,15 @@
     46.0
    ],
    "kind": "robot shoulder",
-   "publicOk": true
+   "publicOk": true,
+   "industry": "robotics",
+   "process": [
+    "fdm"
+   ],
+   "physics": [
+    "strength",
+    "surfacing"
+   ]
   },
   {
    "id": "flipper-one",
@@ -97,7 +137,13 @@
    ],
    "kind": "consumer product exterior",
    "publicOk": true,
-   "note": "not watertight as one body; load_part closes it"
+   "note": "not watertight as one body; load_part closes it",
+   "industry": "consumer-electronics",
+   "process": [],
+   "physics": [
+    "surfacing",
+    "enclosure"
+   ]
   },
   {
    "id": "voron-stealthburner",
@@ -114,7 +160,15 @@
    ],
    "kind": "machine part assembly",
    "publicOk": true,
-   "note": "1.4M triangles, many solids: grade per solid (fan duct) once split; no case yet"
+   "note": "1.4M triangles, many solids: grade per solid (fan duct) once split; no case yet",
+   "industry": "machine-tools",
+   "process": [
+    "fdm"
+   ],
+   "physics": [
+    "strength",
+    "flow"
+   ]
   },
   {
    "id": "framework-16",
@@ -122,7 +176,13 @@
    "licence": "CC-BY-4.0",
    "url": "https://github.com/FrameworkComputer/Framework-Laptop-16",
    "status": "pending",
-   "note": "two CAD zips in the repo root; format and sizes not yet opened"
+   "note": "two CAD zips in the repo root; format and sizes not yet opened",
+   "industry": "consumer-electronics",
+   "process": [],
+   "physics": [
+    "surfacing",
+    "enclosure"
+   ]
   },
   {
    "id": "openarm",
@@ -130,7 +190,12 @@
    "licence": "CERN-OHL-S-2.0",
    "url": "https://github.com/enactic/openarm_hardware",
    "status": "pending",
-   "note": "STEP is on Google Drive (not fetchable here); strongly reciprocal licence: check before any public use"
+   "note": "STEP is on Google Drive (not fetchable here); strongly reciprocal licence: check before any public use",
+   "industry": "robotics",
+   "process": [],
+   "physics": [
+    "surfacing"
+   ]
   },
   {
    "id": "flipper-zero-body",
@@ -149,7 +214,13 @@
    "truth": "exact-cad",
    "publicOk": true,
    "note": "one solid",
-   "pinned": "2026-12-22"
+   "pinned": "2026-12-22",
+   "industry": "consumer-electronics",
+   "process": [],
+   "physics": [
+    "surfacing",
+    "enclosure"
+   ]
   },
   {
    "id": "voron-trident-umbilical-front",
@@ -168,7 +239,15 @@
    "truth": "exact-cad",
    "publicOk": true,
    "note": "one solid; cable-chain load from chain mass + drag",
-   "pinned": "2026-12-22"
+   "pinned": "2026-12-22",
+   "industry": "machine-tools",
+   "process": [
+    "fdm"
+   ],
+   "physics": [
+    "strength",
+    "flow"
+   ]
   },
   {
    "id": "voron-uhp-mount",
@@ -187,7 +266,15 @@
    "truth": "mesh",
    "publicOk": true,
    "note": "watertight STL, 2792 faces; PSU weight load",
-   "pinned": "2026-12-22"
+   "pinned": "2026-12-22",
+   "industry": "machine-tools",
+   "process": [
+    "fdm"
+   ],
+   "physics": [
+    "strength",
+    "flow"
+   ]
   },
   {
    "id": "voron-sb-rapido",
@@ -206,7 +293,15 @@
    "truth": "exact-cad",
    "publicOk": true,
    "note": "3 solids; grade per solid",
-   "pinned": "2026-12-22"
+   "pinned": "2026-12-22",
+   "industry": "machine-tools",
+   "process": [
+    "fdm"
+   ],
+   "physics": [
+    "strength",
+    "flow"
+   ]
   },
   {
    "id": "duck-stand",
@@ -225,7 +320,14 @@
    "truth": "exact-cad",
    "publicOk": true,
    "note": "10 solids; robot weight on the stand",
-   "pinned": "2026-12-22"
+   "pinned": "2026-12-22",
+   "industry": "robotics",
+   "process": [
+    "fdm"
+   ],
+   "physics": [
+    "strength"
+   ]
   },
   {
    "id": "so-arm-4040-base-mount",
@@ -244,7 +346,14 @@
    "truth": "exact-cad",
    "publicOk": true,
    "note": "one solid; arm tip load x lever",
-   "pinned": "2026-12-22"
+   "pinned": "2026-12-22",
+   "industry": "robotics",
+   "process": [
+    "fdm"
+   ],
+   "physics": [
+    "strength"
+   ]
   },
   {
    "id": "nist-ctc-01",
@@ -264,7 +373,14 @@
    "publicOk": true,
    "note": "machined plate with pockets and holes; zip is 14 MB, member extracted",
    "pinned": "2026-12-22",
-   "bytes": 235171
+   "bytes": 235171,
+   "industry": "industrial-machining",
+   "process": [
+    "cnc-machining"
+   ],
+   "physics": [
+    "gdt"
+   ]
   },
   {
    "id": "nist-ctc-04",
@@ -284,7 +400,14 @@
    "publicOk": true,
    "note": "machined block; zip is 14 MB, member extracted",
    "pinned": "2026-12-22",
-   "bytes": 793048
+   "bytes": 793048,
+   "industry": "industrial-machining",
+   "process": [
+    "cnc-machining"
+   ],
+   "physics": [
+    "gdt"
+   ]
   },
   {
    "id": "nist-ftc-08",
@@ -304,7 +427,14 @@
    "publicOk": true,
    "note": "machined bracket-scale part; zip is 14 MB, member extracted",
    "pinned": "2026-12-22",
-   "bytes": 450741
+   "bytes": 450741,
+   "industry": "industrial-machining",
+   "process": [
+    "cnc-machining"
+   ],
+   "physics": [
+    "gdt"
+   ]
   },
   {
    "id": "ploopy-mouse",
@@ -323,7 +453,15 @@
    "truth": "exact-cad",
    "publicOk": true,
    "note": "10 solids, 34 MB; strongly reciprocal licence: eval and renders ok, do not fold into repo files",
-   "pinned": "2026-12-22"
+   "pinned": "2026-12-22",
+   "industry": "consumer-electronics",
+   "process": [
+    "fdm"
+   ],
+   "physics": [
+    "surfacing",
+    "enclosure"
+   ]
   },
   {
    "id": "tbs-source-v-frame",
@@ -340,6 +478,11 @@
     185.6,
     185.6,
     34.0
+   ],
+   "industry": "aerospace-uav",
+   "process": [],
+   "physics": [
+    "strength"
    ]
   },
   {
@@ -357,6 +500,11 @@
     54.0,
     78.6,
     36.9
+   ],
+   "industry": "aerospace-uav",
+   "process": [],
+   "physics": [
+    "strength"
    ]
   },
   {
@@ -375,6 +523,13 @@
     60.0,
     87.5,
     21.4
+   ],
+   "industry": "electronics",
+   "process": [
+    "fdm"
+   ],
+   "physics": [
+    "enclosure"
    ]
   },
   {
@@ -392,6 +547,13 @@
     29.0,
     43.0,
     71.0
+   ],
+   "industry": "lab-instruments",
+   "process": [
+    "fdm"
+   ],
+   "physics": [
+    "strength"
    ]
   },
   {
@@ -409,6 +571,13 @@
     247.0,
     82.3,
     72.0
+   ],
+   "industry": "lab-instruments",
+   "process": [
+    "fdm"
+   ],
+   "physics": [
+    "strength"
    ]
   },
   {
@@ -428,7 +597,12 @@
     39.6
    ],
    "pinned": "2026-12-22",
-   "note": "the STL is in metres (case scales by 1000); the servo body that sits in the wrist roll/pitch bracket's pocket"
+   "note": "the STL is in metres (case scales by 1000); the servo body that sits in the wrist roll/pitch bracket's pocket",
+   "industry": "robotics",
+   "process": [],
+   "physics": [
+    "fit"
+   ]
   },
   {
    "id": "framework-16-hinge",
@@ -445,6 +619,11 @@
     350.4,
     13.3,
     26.2
+   ],
+   "industry": "consumer-electronics",
+   "process": [],
+   "physics": [
+    "strength"
    ]
   },
   {
@@ -462,6 +641,11 @@
     45.8,
     28.1,
     21.1
+   ],
+   "industry": "consumer-electronics",
+   "process": [],
+   "physics": [
+    "strength"
    ]
   },
   {
@@ -479,6 +663,13 @@
     299.6,
     20.5,
     134.8
+   ],
+   "industry": "consumer-electronics",
+   "process": [
+    "fdm"
+   ],
+   "physics": [
+    "enclosure"
    ]
   },
   {
@@ -498,7 +689,13 @@
     96.4,
     14.5
    ],
-   "note": "442122 faces, watertight=True"
+   "note": "442122 faces, watertight=True",
+   "industry": "home-objects",
+   "process": [],
+   "physics": [
+    "surfacing",
+    "enclosure"
+   ]
   },
   {
    "id": "dream-recorder-back",
@@ -517,7 +714,13 @@
     97.1,
     50.6
    ],
-   "note": "679488 faces, watertight=True"
+   "note": "679488 faces, watertight=True",
+   "industry": "home-objects",
+   "process": [],
+   "physics": [
+    "surfacing",
+    "enclosure"
+   ]
   },
   {
    "id": "terra-shell-bottom",
@@ -536,7 +739,13 @@
     72.9,
     22.8
    ],
-   "note": "422374 faces, watertight=False"
+   "note": "422374 faces, watertight=False",
+   "industry": "home-objects",
+   "process": [],
+   "physics": [
+    "surfacing",
+    "enclosure"
+   ]
   },
   {
    "id": "terra-shell-top",
@@ -555,7 +764,13 @@
     72.9,
     21.4
    ],
-   "note": "420484 faces, watertight=True"
+   "note": "420484 faces, watertight=True",
+   "industry": "home-objects",
+   "process": [],
+   "physics": [
+    "surfacing",
+    "enclosure"
+   ]
   },
   {
    "id": "terra-skeleton-bottom",
@@ -574,7 +789,13 @@
     49.3,
     25.6
    ],
-   "note": "246664 faces, watertight=False"
+   "note": "246664 faces, watertight=False",
+   "industry": "home-objects",
+   "process": [],
+   "physics": [
+    "surfacing",
+    "enclosure"
+   ]
   },
   {
    "id": "amazinghand-proximal",
@@ -592,7 +813,14 @@
     58.4,
     14.6
    ],
-   "note": "1 solids"
+   "note": "1 solids",
+   "industry": "robotics",
+   "process": [
+    "fdm"
+   ],
+   "physics": [
+    "strength"
+   ]
   },
   {
    "id": "amazinghand-r-wrist-interface",
@@ -610,7 +838,14 @@
     17.2,
     55.8
    ],
-   "note": "1 solids"
+   "note": "1 solids",
+   "industry": "robotics",
+   "process": [
+    "fdm"
+   ],
+   "physics": [
+    "strength"
+   ]
   },
   {
    "id": "jubilee-carriage-back-plate",
@@ -628,7 +863,14 @@
     84.7,
     13.0
    ],
-   "note": "9750 faces, watertight=True"
+   "note": "9750 faces, watertight=True",
+   "industry": "machine-tools",
+   "process": [
+    "fdm"
+   ],
+   "physics": [
+    "strength"
+   ]
   },
   {
    "id": "syringepump-base",
@@ -646,7 +888,14 @@
     72.0,
     82.3
    ],
-   "note": "1 solids"
+   "note": "1 solids",
+   "industry": "lab-instruments",
+   "process": [
+    "fdm"
+   ],
+   "physics": [
+    "strength"
+   ]
   },
   {
    "id": "syringepump-carriage",
@@ -664,7 +913,14 @@
     71.0,
     43.0
    ],
-   "note": "1 solids"
+   "note": "1 solids",
+   "industry": "lab-instruments",
+   "process": [
+    "fdm"
+   ],
+   "physics": [
+    "strength"
+   ]
   },
   {
    "id": "fpm-objective-lens-holder",
@@ -682,7 +938,14 @@
     36.0,
     47.1
    ],
-   "note": "1 solids"
+   "note": "1 solids",
+   "industry": "lab-instruments",
+   "process": [
+    "fdm"
+   ],
+   "physics": [
+    "strength"
+   ]
   },
   {
    "id": "saturnix-main-body",
@@ -701,7 +964,15 @@
     46.5
    ],
    "member": "main_body.step",
-   "note": "1 solids"
+   "note": "1 solids",
+   "industry": "imaging",
+   "process": [
+    "fdm"
+   ],
+   "physics": [
+    "surfacing",
+    "enclosure"
+   ]
   },
   {
    "id": "saturnix-rear-cover",
@@ -720,7 +991,15 @@
     23.5
    ],
    "member": "rear_cover.step",
-   "note": "1 solids"
+   "note": "1 solids",
+   "industry": "imaging",
+   "process": [
+    "fdm"
+   ],
+   "physics": [
+    "surfacing",
+    "enclosure"
+   ]
   },
   {
    "id": "imagegencam-folding-case",
@@ -738,7 +1017,14 @@
     153.1,
     5.6
    ],
-   "note": "1 solids"
+   "note": "1 solids",
+   "industry": "imaging",
+   "process": [
+    "fdm"
+   ],
+   "physics": [
+    "enclosure"
+   ]
   },
   {
    "id": "esphome-multisensor-front",
@@ -756,7 +1042,14 @@
     50.9,
     62.2
    ],
-   "note": "1 solids"
+   "note": "1 solids",
+   "industry": "electronics",
+   "process": [
+    "fdm"
+   ],
+   "physics": [
+    "enclosure"
+   ]
   },
   {
    "id": "esphome-multisensor-back",
@@ -774,7 +1067,14 @@
     51.5,
     62.2
    ],
-   "note": "1 solids"
+   "note": "1 solids",
+   "industry": "electronics",
+   "process": [
+    "fdm"
+   ],
+   "physics": [
+    "enclosure"
+   ]
   },
   {
    "id": "recamera-gimbal-middleframe",
@@ -792,7 +1092,168 @@
     16.6,
     40.0
    ],
-   "note": "1 solids"
+   "note": "1 solids",
+   "industry": "imaging",
+   "process": [
+    "fdm"
+   ],
+   "physics": [
+    "strength",
+    "enclosure"
+   ]
+  },
+  {
+   "id": "openbvm-planetary-gear",
+   "name": "Open BVM ventilator planetary gear module",
+   "url": "https://raw.githubusercontent.com/whpthomas/open_bvm_ventilator/1b0e3902a7e58530346f10bec399faee5a9d6d5a/cad/Planetary%20Gear%20Module%20v11.step",
+   "licence": "GPL-3.0",
+   "units": "mm",
+   "kind": "medical device gear module",
+   "publicOk": true,
+   "sha256": "b3a019b33d904a9881f25dc36151d0aadc18b60559ced2e6aa72f4d64e9c65df",
+   "bytes": 6363417,
+   "pinned": "2026-12-31",
+   "realSizeMm": [
+    90.2,
+    102.0,
+    127.0
+   ],
+   "note": "27 solids",
+   "industry": "medical",
+   "process": [
+    "fdm"
+   ],
+   "physics": [
+    "strength",
+    "mechanism"
+   ]
+  },
+  {
+   "id": "prosthetic-hand-palm",
+   "name": "Open prosthetic hand palm",
+   "url": "https://raw.githubusercontent.com/timohueser/Prosthetic_Hand/4a38609fa6b06acd29f3ac4563a61975afeb98be/3D_Files/Palm/Palm.stl",
+   "licence": "GPL-3.0",
+   "units": "mm",
+   "kind": "prosthetic hand palm",
+   "publicOk": true,
+   "sha256": "fd33b70d231c92f40d88110f717c800ccc8df8130a54151c17dc29f8999eb280",
+   "bytes": 1050684,
+   "pinned": "2026-12-31",
+   "realSizeMm": [
+    79.3,
+    82.0,
+    26.7
+   ],
+   "truth": "mesh",
+   "note": "21012 faces, watertight=False",
+   "industry": "medical",
+   "process": [
+    "fdm"
+   ],
+   "physics": [
+    "strength"
+   ]
+  },
+  {
+   "id": "openbot-body-bottom",
+   "name": "OpenBot robot car body, bottom",
+   "url": "https://raw.githubusercontent.com/ob-f/OpenBot/ca03d120a96a2f0d634c7bc1691c962fb54bc54c/body/diy/cad/regular_body/body_bottom.stl",
+   "licence": "MIT",
+   "units": "mm",
+   "kind": "small vehicle body",
+   "publicOk": true,
+   "sha256": "ce1c731227c58ae2ab08eaaad873a5a7c827324e08a8c5f7c51095770ff26e61",
+   "bytes": 3382384,
+   "pinned": "2026-12-31",
+   "realSizeMm": [
+    240.0,
+    150.0,
+    29.5
+   ],
+   "truth": "mesh",
+   "note": "67646 faces, watertight=True",
+   "industry": "mobility",
+   "process": [
+    "fdm"
+   ],
+   "physics": [
+    "strength",
+    "enclosure"
+   ]
+  },
+  {
+   "id": "nakuja-rocket-airframe",
+   "name": "Nakuja N2 rocket airframe",
+   "url": "https://raw.githubusercontent.com/nakujaproject/airframeN2/edb18ef54b381270077c05c851d77b0a60e665af/CAD/N2%20CAD%20airframe/Rocket%20CAD/Rocket%20v6.step",
+   "licence": "MIT",
+   "units": "mm",
+   "kind": "rocket airframe",
+   "publicOk": true,
+   "sha256": "56d9aba0d276908af8a6c8d39d38cc59657d8db9f18926b2d897b707057a7a04",
+   "bytes": 79020,
+   "pinned": "2026-12-31",
+   "realSizeMm": [
+    1300.0,
+    200.0,
+    180.0
+   ],
+   "note": "6 solids",
+   "industry": "aerospace-uav",
+   "process": [],
+   "physics": [
+    "strength"
+   ]
+  },
+  {
+   "id": "srd1-drone-arm",
+   "name": "SRD-1 drone arm",
+   "url": "https://raw.githubusercontent.com/MilosRasic98/SRD-1/b08fc9723898ccbdcf57b126db6fddc09c1b5d5b/3D%20Models/Base%20Assembly/Drone%20Arm.stl",
+   "licence": "MIT",
+   "units": "mm",
+   "kind": "robot drone arm",
+   "publicOk": true,
+   "sha256": "34a6babd72e33a3c7282a509bb1888805e0872a47329d70f37402384eb5c5fd1",
+   "bytes": 5421384,
+   "pinned": "2026-12-31",
+   "realSizeMm": [
+    159.2,
+    30.5,
+    159.2
+   ],
+   "truth": "mesh",
+   "note": "108426 faces, watertight=True",
+   "industry": "aerospace-uav",
+   "process": [
+    "fdm"
+   ],
+   "physics": [
+    "strength"
+   ]
+  },
+  {
+   "id": "terra-incense-burner",
+   "name": "Modem Terra incense burner (no licence stated: link and checksum only, fetched at run time)",
+   "url": "https://raw.githubusercontent.com/modem-works/terra-incense/ee3213c3141ad177fd7e8b2ebd6efde800c7c9b7/Terra_Incense_Burner.stl",
+   "licence": "none stated (published for download)",
+   "units": "mm",
+   "kind": "designed object",
+   "publicOk": true,
+   "sha256": "36c3012349e095f5f4836fb5b6a708ef4f4bb35afd428183a4745b9e2c3ff321",
+   "bytes": 21080584,
+   "pinned": "2026-12-31",
+   "realSizeMm": [
+    80.0,
+    80.0,
+    26.0
+   ],
+   "truth": "mesh",
+   "note": "421610 faces, watertight=True",
+   "industry": "home-objects",
+   "process": [],
+   "physics": [
+    "surfacing",
+    "enclosure"
+   ]
   }
  ],
  "cases": [
