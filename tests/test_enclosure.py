@@ -295,6 +295,9 @@ def test_loads_follow_from_where_a_product_is_used():
     assert [w["case"] for w in r["report"]["use"]] == ["lift", "drop"]
     floor = next(ld for ld in r["study"]["loadCases"][0]["loads"] if ld.get("distribution") == "flat")
     assert 9.81 * 0.026 < abs(floor["force"][2]) < 9.81 * 0.1               # the parts and the shell, at 1 g
+    # all of it, wherever its middle stands: 0.98 of 1 g was refused by the schema, and with it the whole run
+    assert {ld["dynamic"] for ld in r["study"]["loadCases"][0]["loads"] if "dynamic" in ld} == {1.0}
+    assert not [x for x in r["report"]["lint"] if x["level"] == "error"]
 
 
 def test_enclosure_study():

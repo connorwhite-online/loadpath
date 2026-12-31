@@ -899,7 +899,8 @@ def enclosure(brief: dict, base_dir: str | None, out_dir: str, on_progress=None)
             # G is how hard the floor stops the point it hits. Off the
             # centre of mass, part of the landing goes into spin and the
             # floor's push is the effective mass's, not the whole mass's
-            ge = g * _landing_share(pts, at_floor, d)
+            # (standing still, the floor carries all of it: the pendant's 1 g read 0.98 and its study was refused)
+            ge = g if nm == "rest" else g * _landing_share(pts, at_floor, d)
             ls, total = [], 0.0
             for k, mi, at, tgt in pts:
                 if "region" in tgt and "shape" not in tgt:
