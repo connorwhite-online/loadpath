@@ -1,6 +1,7 @@
 """MeshShape._side: the pseudo-normal sign agrees with the exact winding number (speed push). Not with trimesh's
 `contains`: Embree casts in single precision and misjudged points up to 3e-6 mm from the surface, in 1 run in 50."""
 import numpy as np
+import pytest
 import trimesh
 from trimesh.proximity import closest_point
 
@@ -126,7 +127,8 @@ def test_the_compiled_reads_give_the_numpy_ones_bit_for_bit(monkeypatch):
         assert np.array_equal(fast, s.sdf(p)), type(s).__name__
 
 
-def test_two_threads_asking_a_mesh_shape_at_once_build_its_grid_once(monkeypatch):
+@pytest.mark.parametrize("swept", [False, True])
+def test_two_threads_asking_a_mesh_shape_at_once_build_its_grid_once(monkeypatch, swept):
     """trimesh's rtree crashes the process when two threads cast rays at one mesh: a verify died so half the time."""
     import threading
     import time
@@ -134,7 +136,7 @@ def test_two_threads_asking_a_mesh_shape_at_once_build_its_grid_once(monkeypatch
     import trimesh
 
     from loadpath import verify
-    from loadpath.shapes import MeshShape
+    from loadpath.shapes import MeshShape, Sweep
 
     real, inside, seen = verify.voxelize, [], []
 
@@ -146,7 +148,9 @@ def test_two_threads_asking_a_mesh_shape_at_once_build_its_grid_once(monkeypatch
         inside.pop()
         return out
     monkeypatch.setattr(verify, "voxelize", slow)
-    shape, got, start = MeshShape(trimesh.creation.box((7.3, 5.1, 3.7))), [], threading.Barrier(3)
+    shape, got, start = MeshShape(trimesh.creation.box((7.3, 5.1, 3.71 if swept else 3.7))), [], threading.Barrier(3)
+    if swept:                                   # a part's way in: it asked the mesh for its grid past the lock
+        shape = Sweep(shape, (1, 0, 0), 20.0)
 
     def ask():
         start.wait()

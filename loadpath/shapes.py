@@ -1070,9 +1070,7 @@ class Sweep(Shape):
         microphone)."""
         from scipy import ndimage
         m, off = self._mesh_base()
-        if m._grid is None:
-            m._build_grid()
-        dist, origin, pitch = m._grid
+        dist, origin, pitch = m._ready_grid()
         # a small part swept a long way (a USB-C plug's way out across a
         # 160 mm product) on the part's own fine grid is billions of cells:
         # hold the cells along the sweep to a few times the base's own
@@ -1137,7 +1135,9 @@ class Sweep(Shape):
         if m is not None:
             from . import trilerp
             if self._grid is None:
-                self._build_grid()
+                with MeshShape._BUILDING:           # as MeshShape._ready_grid: the speaker's check died here
+                    if self._grid is None:
+                        self._build_grid()
             dist, origin, pitch = self._grid
             p = p.reshape(-1, 3)
             coords = (((p @ self._frame.T if self._frame is not None else p) - origin) / pitch - 0.5).T
