@@ -57,7 +57,7 @@ and 94 lie near a line the mesh confirms, so picture lines need the mesh's confi
 
 | Approach | Where | Outcome so far |
 |---|---|---|
-| Fit the highlights, not the points | `highlightfit`, CLASS-A.md | Six Porsche windows: direction and spacing variation fell 2-46% per face, pooled distance RMS about equal, peak error up slightly; all faces read back A+. A fit of panels, not yet the whole-car ripple fix. |
+| Fit the highlights, not the points | `highlightfit`, CLASS-A.md | Six Porsche windows: direction and spacing variation fell 2-46% per face, pooled distance RMS about equal, peak error up slightly; ten of twelve faces read back A+ (both windshields carry a 1.5 degree bump). A fit of panels, not yet the whole-car ripple fix. |
 | Curves first (fair 1D sections, skin between) | `curvenet.py`, `linenet.py`, `bandfit.py` | Character lines found (car 180 in 33 s) and closed into 79-107 regions. Small regions pass; whole faces do not (above). Hard-band fair face: negative for the wiggle count on the car. |
 | Snap to primitives | `primitivefit.snap_panel` | Remote top plane: false crown removed, moved 0.083 mm, RMS to truth 0.057 to 0.046, A+. Porsche roof, sides and hood stayed freeform (least peak movement 2-8 mm against a 0.5 mm limit). Works on genuinely flat or ruled panels, not on car panels. |
 | Sketch strokes as truth | `imagelines.py` | Lines read from four renders with camera fit of 5-7 mm; useful only with mesh confirmation. A marked crease did not yet improve the remote's edge (0.204 vs 0.206 mm). |

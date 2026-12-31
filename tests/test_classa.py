@@ -7296,3 +7296,17 @@ def test_designed_sections_read_no_bump():
                  .02 * (bell(-12, 6) - bell(12, 6)),                       # a joggle
                  .08 * (bell(-20, 8) + bell(20, 8))):                      # two corners and a flat
         assert C._bump(comb, s, eps)[0] < eps
+
+
+def test_a_bump_beside_the_face_edge_is_read_at_more_stations():
+    # Its outer lobe turns within a station or two of the end, so the first
+    # reading finds next to nothing where 257 stations find 1.2 degrees.
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace
+    heights = [-5.47, -4.312, -4.085, -3.642, -3.793, -5.566, -9.532, -15.27, -20.864, -27.52, -35.578, -43.606]
+    poles = np.array([[[x, y, z] for y in np.linspace(0, 60, 6)] for x, z in zip(np.linspace(0, 800, 12), heights)])
+    face = BRepBuilderAPI_MakeFace(SU.Surface(poles, udeg=5, vdeg=5).geom, 1e-6).Face()
+    coarse, = C.face_metrics(face, grid=36, size=800.)
+    fine, = C.face_metrics(face, grid=257, size=800.)
+    default, = C.face_metrics(face, size=800.)
+    assert 0 < coarse["bump"]["deg"] < C.KINK_DEG <= fine["bump"]["deg"]
+    assert default["wiggle"] and default["bump"]["deg"] >= C.KINK_DEG and default["face"] == 0

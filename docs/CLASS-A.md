@@ -7946,8 +7946,9 @@ metric fell 18% on the hood, 2% on the roof, 42% and 46% on the doors,
 17% on the windshield and 17% on the rear glass. Pooled distance RMS
 rose from 0.1405 to 0.1410 mm. The maximum rose from 0.648 to 0.695 mm,
 and the number outside the band from 12 to 17 of 6,144. Curvature variation
-energy rose on five windows. All twelve individual STEP faces read back
-at A+ on 65 × 65 samples. The median of six warm fit medians (seven repeats
+energy rose on five windows. Ten of the twelve individual STEP faces read
+back at A+. Both windshields fail on a bump of 1.5 to 1.7 degrees (all
+twelve passed before 2026-12-31). The median of six warm fit medians (seven repeats
 each, one BLAS thread on a shared CPU) was 170 ms for curvature alone and
 243 ms with reflection lines. The image uses one oblique stripe family.
 Geometry and image derived from the Porsche 911 Carrera 4S by Karol Miklas
@@ -7984,7 +7985,8 @@ perpendicular lights. The 22.5° pair is between the fixed light banks.
 
 Four lights helped at rotated angles in aggregate. The diagonal score
 still rose by 0.65% and 1.41% on the two doors relative to fairfit.
-All 24 single faces graded A+ at grid 65. Choose the fit after checking
+Of the 24 single faces 21 grade A+. The windshield fails on a bump in
+every fit but the four-light one. Choose the fit after checking
 the viewing conditions and the actual source miss.
 
 ## Primitive replacement and G2 repair
@@ -8360,6 +8362,14 @@ to 1.017 mm. Twelve faces still failed the curvature-turn check, so the
 whole solid remains below Class A.
 
 ## Fixed-view angular stripes and extra source probes
+
+**Windshield grades from here to "Reducing peak error on the six trimmed
+faces" were taken before 2026-12-31 and no longer hold.** Rerun that day,
+the windshield from every fit in `bench/porsche_reflection.py` carries a
+wave of 1.5 to 2.2 degrees (at 129 stations) near one end. It adds too few
+extrema for the old limit but shows in the stripes, so the windshield now
+grades none. Read "all six" as the other five windows, which kept A+ in
+every variant rerun. The error and reflection measurements still hold.
 
 ```sh
 export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
@@ -8899,16 +8909,16 @@ six warm per-face CPU medians over four repeats on a shared host.
 
 | Fit | A+ at both grids | Test RMS mm | Peak mm | Above 0.5 mm | Six fits, ms |
 |---|---:|---:|---:|---:|---:|
-| Fairfit | 6 | 0.14049 | 0.64804 | 12 | 321 |
-| Angular | 6 | 0.14043 | 0.65896 | 11 | 868 |
-| Fairfit with probes | 6 | 0.14211 | 0.46549 | 0 | 345 |
-| Angular with probes | 6 | 0.14272 | 0.46993 | 0 | 895 |
+| Fairfit | 5 | 0.14049 | 0.64804 | 12 | 321 |
+| Angular | 5 | 0.14043 | 0.65896 | 11 | 868 |
+| Fairfit with probes | 5 | 0.14211 | 0.46549 | 0 | 345 |
+| Angular with probes | 5 | 0.14272 | 0.46993 | 0 | 895 |
 
 With probes, the equal-face RMS on the fitted 35° and 125° lights
 fell from 8.1325 to 8.0080 µrad/mm². On unseen 80° lights it rose
 from 9.9036 to 9.9230. The two-direction and isotropic screen fits
-also had zero misses with probes, but their windshields lost A+.
-Choose guarded curvature variation for this case. These checks cover
+also had zero misses with probes. No windshield in the table or among these
+two grades A+. Choose guarded curvature variation for this case. These checks cover
 the sampled windows. Separate trims, seams and angles need their own tests.
 
 The last command measures the actual packed bicubic top of a generated
@@ -8939,8 +8949,8 @@ the comb regular and curvature variation below its pre-repair value.
 Check the grade on the delivered surface separately.
 
 On the pinned Carrera only the windshield changed. For each screen fit,
-five of six reopened windows graded A+ before and six after at grids
-65, 129 and 257. The turn count is the worst significant count at 257.
+the repair removes the extra turns, but the bump stays and the windshield
+still grades none (five of six windows A+ before and after). The turn count is the worst significant count at 257.
 Shallow undulations remain. Peak variation is the largest angular stripe
 Hessian norm over 32 lights on 512 × 512 midpoints on the windshield,
 in µrad/mm². CPU sums six per-window medians over 14 alternating warm
@@ -11559,7 +11569,8 @@ The same test plants defects on a doubly curved sheet (100 x 80 mm, radii
   (15 mm long) all bend the zebra plainly. The comb's fixed 12 stations
   stepped over them. `classa.check` and `loadpath surface-check` now take
   each face's stations from its own knots, at least four per span
-  (`_comb_stations`). On 240 sheets with random local ripples, 222 over the
+  (`_comb_stations`), and up to four times that on a face where they find a
+bump still under the limit. On 240 sheets with random local ripples, 222 over the
   limit, the fixed 12 missed 57 and four per span missed none, judged by 12
   per span. An explicit `grid` still means that many even stations.
 - A raised bump of 0.1 mm (5 mm sigma) shows in zebra but stayed within one
@@ -11588,12 +11599,23 @@ Files that graded A or A+ at 12 stations, read again.
 | Seven cap and liner parts of the phone mount, its hinge pin, a filled patch and the box with leg | A+ | A+ |
 | The blends above and the grip and mouse from two or three views (RESURFACE.md) | as listed | same |
 
-The three already failed at 36 stations, which the published table used.
+| Flipper One exterior, first sealed run (RESURFACE.md, 52 faces) | A | A |
+| The four Porsche panels in the picture above, quintic fits | A+ | A+ |
+| 2 × 2 patch networks and joined windows, all whose measured grade was A+ | A+ | A+ |
+| Trimmed paint and glazing, 163-face cuts, repairs and inner patches | A+ or A | same |
+| Six-window reflection fits, windshield | A+ | none, a bump of 1.5 to 2.2 degrees |
+| Six-window reflection fits, the other five | A+ | A+ |
+
+The first three failures already failed at 36 stations, which the published table used.
 A claim made with `surface-check` at its old default needs a new run. Skins
 that failed before fail on more faces: pebble 36 to 63 of 508, arm link 235
 to 292 of 406. On the rippled cube, `cagefair` was credited with taking the
 worst face from 7 extrema to 3. Even combs of 24 to 96 read 7 to 6, and the
 default reads 7 both times. The skin's total falls from 38 to 31.
 
-Not read again: the Flipper One A in RESURFACE.md and the network fits
-elsewhere in this file.
+The Porsche rows come from regenerating the benchmarks in this file and
+RESURFACE.md and grading 603 STEP files with the grader before and after
+the change. Two of the 163 faces from `--wraps --fair` read a bump of 1.05
+to 1.08 degrees at 65 and 129 stations and pass by default, and the sixth
+trim from `highlightfit` counts a third extremum at 129 alone. The old
+grader disagreed with itself on the same faces.

@@ -5665,11 +5665,11 @@ def _comb_frame(D, tag, grid, width, shared, *, derivative=True):
     return n, (dN - n * _dot(n, dN)[:, None]) / length
 
 
-def _comb_stations(panel, floor=MIN_STATIONS):
+def _comb_stations(panel, floor=MIN_STATIONS, per_span=SPAN_STATIONS):
     """Station parameters (us, vs), as many in each, that read every wave a face can hold.
 
     A spline bends no finer than its knots, so each knot span inside the
-    trim gets SPAN_STATIONS equal steps (its degree, if higher), and more
+    trim gets `per_span` equal steps (its degree, if higher), and more
     where the span is long, down to the even pitch of `floor` stations.
     Checked on 240 single-patch sheets with a random local ripple (periods
     of 2 to 6 spans, degrees 3 and 5), judged by 12 stations per span: a
@@ -5694,7 +5694,7 @@ def _comb_stations(panel, floor=MIN_STATIONS):
         gap = 1e-9 * (hi - lo)
         inner = inner[(inner > lo + gap) & (inner < hi - gap)]
         ends = np.r_[lo, inner[np.r_[True, np.diff(inner) > gap]] if len(inner) else inner, hi]
-        least = max(SPAN_STATIONS, int(degree)) if len(ends) > 2 else 1
+        least = max(per_span, int(degree)) if len(ends) > 2 else 1
         steps.append((ends, np.maximum(least, np.ceil(np.diff(ends) / (hi - lo) * (floor - 1) - 1e-9)).astype(int)))
     most = max(int(n.sum()) for _, n in steps)
     out = []
@@ -6227,7 +6227,7 @@ def _can_share_mesh_samples(form):
 
 
 def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None, form=None, reference=None,
-                  bracket_turns=False, floor=MIN_STATIONS):
+                  bracket_turns=False, floor=MIN_STATIONS, per_span=SPAN_STATIONS):
     """Without a size, return only the checks needed to screen candidate faces.
 
     Open curves need no bounding box. A curve whose ends meet within the
@@ -6251,7 +6251,7 @@ def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None, form=None,
         f, e = panel.face, panel.evaluator
         u0, u1, v0, v1 = panel.bounds
         if grid is None:
-            us, vs = _comb_stations(panel, floor)
+            us, vs = _comb_stations(panel, floor, per_span)
             g = len(us)
         else:
             g = grid
@@ -6504,6 +6504,14 @@ def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None, form=None,
                                    "deg": float(np.degrees(worst_ripple[0]))}} if reference is not None else {}),
                     "point": location(wpt),
                     "turn": None if wig_at is None else location(wig_at)})
+        if grid is None and per_span < 4 * SPAN_STATIONS and 0 < bump < eps and excess <= 0:
+            # The lobes set a bump's size, and one beside the face's edge can
+            # fall within a station or two of it: three windshield fits read
+            # 0.6 to 0.7 deg at 36 stations and 1.7 to 2.1 at 129. Read a bump
+            # found below the limit again at twice the stations, then four times.
+            finer = _comb_metrics(shape, None, [panel], size, floor=2 * floor, per_span=2 * per_span)
+            if finer and finer[0]["wiggle"]:
+                out[-1] = {**finer[0], "face": fi}
     return out
 
 
