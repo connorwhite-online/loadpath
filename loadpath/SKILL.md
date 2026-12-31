@@ -113,7 +113,7 @@ write a pass yourself or change a limit after seeing a result.
    `process` (or `milling`/`casting`) every other bore is held at its drawn
    size. Plastic fits are wider than ISO; metal ones are ISO 286 (H7/p6,
    H7/k6, H7/g6, H8/f7). For a gap that several parts' dimensions add up to,
-   run `loadpath tolstack chain.json` (docs/TOLERANCES.md). Read `deliver.fits` and pass its `instruction`
+   run `loadpath tolstack chain.json`, or on a finished product's folder for every seat, closure and port (docs/TOLERANCES.md). Read `deliver.fits` and pass its `instruction`
    lines on: "ream to 21.82-21.94 mm" or "print the kit's hole ladder and set
    process.holeBias" is something the user does after printing. A measured
    `process.holeBias` (as-built minus drawn diameter; `holeBiasAcross` for

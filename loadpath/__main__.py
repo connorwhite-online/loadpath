@@ -1310,7 +1310,7 @@ def main(argv=None):
     stk.add_argument("--base-dir", help="where the brief's relative paths start (default: the brief's folder)")
     tst = sub.add_parser("tolstack", help="tolerance stack-up of a gap across several parts: worst case, RSS and "
                                           "Monte Carlo, the contributors ranked (docs/TOLERANCES.md)")
-    tst.add_argument("chain", help="the dimension chain (JSON)")
+    tst.add_argument("chain", help="the dimension chain (JSON); or a product file or enclosure folder, for every gap in it")
     tst.add_argument("--out", help="also write the report here")
     kc = sub.add_parser("kicad", help="read a KiCad board (.kicad_pcb): outline, stackup thickness, every part's "
                                       "body and height (3D model, else package), mass, mounting holes, "

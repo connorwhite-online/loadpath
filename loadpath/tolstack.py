@@ -425,10 +425,23 @@ def _rounded(v):
 
 
 def run_tolstack(path: str, out: str | None = None) -> dict:
-    """`loadpath tolstack`: the chain file's report, written to `out`."""
-    with open(path) as f:
-        chain = json.load(f)
-    r = stack_up(chain, base_dir=os.path.dirname(os.path.abspath(path)))
+    """`loadpath tolstack`: the chain file's report, written to `out`; for a
+    product file or an enclosure folder, every gap in it (interiorfits.py)."""
+    if os.path.isdir(path):
+        from .interior import load_product
+        from .interiorfits import product_fits
+
+        r = product_fits(*load_product(path))
+    else:
+        with open(path) as f:
+            chain = json.load(f)
+        base = os.path.dirname(os.path.abspath(path))
+        if isinstance(chain, dict) and "components" in chain:
+            from .interiorfits import product_fits
+
+            r = product_fits(chain, base)
+        else:
+            r = stack_up(chain, base_dir=base)
     if out:
         with open(out, "w") as f:
             json.dump(r, f, indent=1)

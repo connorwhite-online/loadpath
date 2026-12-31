@@ -62,6 +62,35 @@ And its tolerance one of three ways. The report repeats where each number came f
 
 `distribution` is `normal` (default, the tolerance three standard deviations; `cp` changes that), `uniform` or `triangular`. Links with the same `group` move together, as lengths off one printer with a scale error do: opposite sides of the gap then cancel, the same side adds. RSS without groups assumes every dimension varies on its own, which is the usual way it reads too well.
 
+## A whole product
+
+`loadpath tolstack PRODUCT` (a folder or file as in [INTERIOR.md](INTERIOR.md)) writes the chains itself, from the shapes: every place a board, cell, display or connector has a stop on both sides, every place two printed halves close on one, and every port against each edge of its opening. From Python: `loadpath.interiorfits.product_fits(product)`.
+
+- **Seat**: one printed dimension less one of the component. **Closure**: its two stops are in different printed parts, so both parts' errors count. **Port**: the opening, the board's play between its stops (anywhere in it, uniform), and the port's place on the board.
+- Printed faces take the published accuracy of their material and process, or the part's `accuracy`. A soft material (TPU) has none that means a gap, so those rows are `unmeasured` until you give one. Components take their `tolerance`, or their kind's:
+
+| Kind | +- mm | From |
+| --- | --- | --- |
+| Routed board | 0.2 outline; thickness 10%, 0.1 under 1 mm | JLCPCB |
+| Pouch cell | 0.5 across, 0.3 through, 1.0 along; plus room to swell | LiPol LPHD5026053 drawing |
+| Cylindrical cell | 0.2 | EVE ICR18650-26V |
+| LCD, OLED module | 0.2, 0.3 | ZJY200S0800TG01, Crystalfontz and Raystar |
+| Anything else | 0.2, a routed board's, and the row says it was `assumed` | |
+
+- `verdict`: `holds` by RSS; `tight` when the gap runs out in up to one product in six (one standard deviation), or in more where a screw, snap or glue pulls it together; `fails` beyond that. `atWorst` says if it holds with every dimension at its limit. `add` and `addWorst` are the mm to add. Exit code 1 when any gap fails.
+
+The one-in-six line comes from products people have built. Read as published, each with the material and process its brief names:
+
+| Product | Holds | Tight | Fails | Lightest gap |
+| --- | --- | --- | --- | --- |
+| Omi | 1 | 26 | 0 | light along y, 0.06 mm: runs out in 19%, but it is fastened in place |
+| Multisensor | 4 | 5 | 0 | air sensor along x, 0.06 mm: 31%, but it is fastened in place |
+| Tiny watch | 8 | 13 | 0 | low button along z, 0.14 mm: 15% |
+
+Their makers fit these gaps by hand and none holds at worst case throughout, so a limit of RSS alone would fail all three. `tight` is a warning, not a pass mark to design to: `seat_play` and `side_gap` in `loadpath/interiorfits.py` give the gaps a new design should draw, which hold by RSS.
+
+Not counted: a printed part's warp, a joint's own play (`leftOut` says where), and the tilt of a component in its seat.
+
 ## The report
 
 - `mean`: the nominal gap plus the biases. `worst.range` ignores groups, so it bounds the gap whatever moves together.
@@ -74,4 +103,4 @@ From Python: `loadpath.tolstack.stack_up(chain)`.
 
 ## What it was checked against
 
-Closed forms, in `tests/test_tolstack.py`: worst case and RSS by hand, the triangular sum of two uniform dimensions, the normal tail, and grouped dimensions that add and cancel. Closed forms agree to rounding and Monte Carlo within four standard errors. It has not been checked against measured assemblies. The chain is linear and the parts are rigid.
+Closed forms, in `tests/test_tolstack.py`: worst case and RSS by hand, the triangular sum of two uniform dimensions, the normal tail, and grouped dimensions that add and cancel. Closed forms agree to rounding and Monte Carlo within four standard errors. It has not been checked against measured assemblies. The chain is linear and the parts are rigid. The product reading is checked in `tests/test_interiorfits.py` on boxes whose play and offsets are known.
