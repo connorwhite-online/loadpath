@@ -865,7 +865,9 @@ def _holding(r: _Reading, travel) -> dict:
 
 
 def _clearance(r: _Reading, travel) -> dict:
+    from .interiorfits import _closes
     rows = []
+    printed = [b.id for b in r.parts]
     for g in r.groups:
         floor, _ = r.fit(g)
         worst, vol, who = 0.0, 0.0, None
@@ -877,6 +879,7 @@ def _clearance(r: _Reading, travel) -> dict:
             rows.append(_row(g, -worst, "fail", f"stands {worst:.2f} mm inside {who} ({vol:.1f} mm^3)",
                              limit={"min": 0.0}, fix=f"move it or cut {who} back"))
         thin = int(np.argmin(np.ptp(r.comps[g].mesh.bounds, axis=0)))
+        size = np.ptp(np.asarray(r.box(g)), axis=0)
         dec = _declared(r, g)
         for k in range(3):
             lo, hi = travel[g]["-" + "xyz"[k]], travel[g]["+" + "xyz"[k]]
@@ -894,19 +897,24 @@ def _clearance(r: _Reading, travel) -> dict:
             jam = 0.5 * math.erfc(3 * (play - (need - floor)) / floor / math.sqrt(2))
             # tape or a clamp takes up a seat's tolerance, not a cell that grows
             v = "pass" if play >= need - 0.005 else "warn" if (dec and not pouch) or play - (need - floor) > floor / 3 else "fail"
+            # what printing closes in a drawn gap warns, and never fails: two makers' printed seats that work would
+            shut = sum(0.5 * _closes(r, q["by"], float(size[k]), gap=k) for q in (lo, hi) if q["by"] in printed)
+            v = "warn" if v == "pass" and play - shut < need - 0.005 else v
             two = {b.id: _held(b) for b in r.parts if b.id in (lo["by"], hi["by"])}
             clamp = v == "fail" and not pouch and len(two) == 2 and any(two.values())
             v = "warn" if clamp else v
             txt = f"{play:.2f} mm of play between {lo['by']} and {hi['by']}; {need:.2f} needed ({why})"
+            if shut > 0.005:
+                txt += f"; printed, the walls take about {shut:.2f} of it"
             if clamp:
                 txt += f"; {next(filter(None, two.values()))} pulls them onto it, so about {100 * jam:.0f}% do not close flush"
-            elif v != "pass":
-                txt += f"; about {100 * jam:.0f}% of pairs jam as made"
+            elif play < need - 0.005:
+                txt += f"; about {100 * jam:.0f}% of pairs jam as drawn"
             if pouch and r.comps[g].d.get("growth") is None:
                 txt += ". `growth` (mm) is not given: 10% of its thickness is taken"
             rows.append(_row(name, play, v, txt, limit={"min": round(need, 3)}, sides=sides,
-                             jam=round(jam, 4),
-                             fix=f"open the seat to {need:.2f} mm of play, or take the slack with a compliant rib",
+                             jam=round(jam, 4), closes=round(shut, 3),
+                             fix=f"open the seat to {need + shut:.2f} mm of play, or take the slack with a compliant rib",
                              **({"assumed": r.assumed[g]} if r.assumed[g] else {})))
     return _measure("clearance", "Room round each component for tolerances and swelling", rows,
                     ("fit", "process", "component", "pouch"))

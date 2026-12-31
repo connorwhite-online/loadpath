@@ -72,7 +72,7 @@ under the same `format`.
 |---|---|---|
 | `holding` | how far each turn about x, y and z moves its farthest point before a stop | 2 x floor held; later warns, never fails |
 | `holding` | each direction: how far the part slides before it meets a stop; a stop is a printed part, or a component itself held that way that is no lighter than what leans on it; nothing leans on a pouch cell, and a cell stands on no other part's chips | 2 x floor, plus a cell's `growth` |
-| `clearance` | play across each pair of stops; depth of any part inside another | at least floor, plus a pouch cell's `growth` (10% of its thickness where not given), which tape or a clamp does not excuse; less warns with the share that jams, under floor / 3 fails (warns where a fastener pulls two parts onto it) |
+| `clearance` | play across each pair of stops; depth of any part inside another | at least floor, plus a pouch cell's `growth` (10% of its thickness where not given), which tape or a clamp does not excuse; play that printing closes to under that warns (`closes`, mm); less warns with the share that jams, under floor / 3 fails (warns where a fastener pulls two parts onto it) |
 | `openings` | the port's face against the opening in front of it: centring, room round it (round its mouth when it stands behind the wall), share covered | floor |
 | `openings` | plug reach: how far the port's face is inside the surface | USB-IF: 0.2 mm, at most 0.45, or an opening the largest overmould fits |
 | `openings` | each opening the brief drew, slot by slot, against the housing alone (the dome or socket that fills it does not count) | at most 10% of a slot filled |

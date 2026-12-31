@@ -315,9 +315,9 @@ def test_only_a_light_part_may_lean_on_a_board_and_a_cell_never(what, mass, stat
     assert d["state"] == state and ("may not stand on" in d.get("lean", "")) == (what == "cell")
 
 
-@pytest.mark.parametrize("room, verdict", [(0.0, "fail"), (0.4, "fail"), (0.95, "pass")])
+@pytest.mark.parametrize("room, verdict", [(0.0, "fail"), (0.4, "fail"), (0.95, "warn"), (1.1, "pass")])
 def test_a_cell_needs_room_to_swell_even_when_it_is_taped(room, verdict, tmp_path):
-    # 5 mm thick, `growth` not said: 10% (0.5 mm) over its life, and the seat's own 0.36
+    # 5 mm thick, `growth` not said: 10% (0.5 mm) over its life, and the seat's own 0.36; 0.95 drawn is under that as printed
     p = tray(lid=False)
     lid = box((60, 40, 1.5), (0, 0, 20)) + box((20, 14, 20 - 11 - room), (8, 13, 11 + room))
     p["parts"].append({"id": "lid", "shape": tm(lid), "process": "sls", "material": "pa12", "held": "screw"})
@@ -327,7 +327,7 @@ def test_a_cell_needs_room_to_swell_even_when_it_is_taped(room, verdict, tmp_pat
     assert q["value"] == pytest.approx(room, abs=0.01) and q["verdict"] == verdict
     from loadpath.interiorsections import _state
     good, word = _state("cell", "z", "+", m(r, "holding"), m(r, "clearance"))         # what the picture draws
-    assert good == (verdict == "pass") and (word == " no room") == (verdict == "fail")
+    assert good == (verdict != "fail") and (word == " no room") == (verdict == "fail")
 
 
 def test_a_split_enclosures_own_hooks_are_known_and_read_as_drawn(tmp_path):
@@ -341,3 +341,9 @@ def test_a_split_enclosures_own_hooks_are_known_and_read_as_drawn(tmp_path):
     for long, verdict in ((11.0, "pass"), (4.0, "fail")):
         p = ridged({"by": "snap", "length": long, "thickness": 1.2}, 1.0)
         assert row(grade(p), "assembly", "cap")["verdict"] == verdict
+
+
+def test_what_printing_closes_in_a_seat_warns_and_never_fails(good):
+    r = row(good, "clearance", "board along x")              # 0.5 mm drawn, 0.36 needed, SLS walls grow into it
+    assert r["closes"] > 0 and r["verdict"] == ("warn" if 0.5 - r["closes"] < FLOOR - 0.005 else "pass") and "printed" in r["why"]
+    assert good["ok"]
