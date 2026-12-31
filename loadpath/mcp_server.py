@@ -855,7 +855,7 @@ def check_joins(path: str, out: str | None = None, base_dir: str | None = None, 
 
 
 def check_surface(path: str, target: str = "A", crease_deg: float = 10.0, creases: list | None = None,
-                  sheet: str | None = None, base_dir: str | None = None, grid: int = 12,
+                  sheet: str | None = None, base_dir: str | None = None, grid: int | None = None,
                   panel_gaps: list[float] | None = None) -> dict:
     """A STEP's surface quality graded as Class A (classa.check_file)."""
     from .classa import check_file
@@ -1978,7 +1978,7 @@ def build_server():
 
     @tool
     def loadpath_check_surface(path: str, target: str = "A", crease_deg: float = 10.0, creases: list[int] | None = None,
-                               sheet: str | None = None, base_dir: str | None = None, grid: int = 12,
+                               sheet: str | None = None, base_dir: str | None = None, grid: int | None = None,
                                panel_gaps: list[float] | None = None) -> dict:
         """Is this STEP's skin Class A? Pass/fail with the place to fix, from the B-rep itself (no mesh, no
         pixels): across every shared edge the gap G0 (mm), tangent break G1 (degrees), curvature jump G2 and
@@ -1988,7 +1988,7 @@ def build_server():
         best met), worst (value, limit, edge, faces, point per metric), failures (worst first, each with its
         point), counts and the thresholds with their sources. Edges turning more than crease_deg degrees, or
         listed in creases (edge indices as the report numbers them), are design creases: listed, not graded.
-        Increase grid for narrow trims. It sets samples per face axis (default 12, minimum 3).
+        Increase grid for narrow trims. It sets samples per face axis (default: enough for the face's own knots, minimum 3).
         Use panel_gaps=[reach_mm, pitch_mm] to measure gap and absolute flush on nearby open rims.
         These leave the grade unchanged. Give sheet to write a PNG of zebra close-ups of the failures. Seconds."""
         return check_surface(path, target, crease_deg, creases, sheet, base_dir, grid, panel_gaps)

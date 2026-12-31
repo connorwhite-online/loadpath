@@ -51,6 +51,7 @@ def test_curve_network_after_step():
     (mutations.dent(.2, 5.), "wiggle"),  # these three bend the zebra and read A+ on 12 stations
     (mutations.dent(.05, 2., (27.1, 3.3)), "wiggle"),
     (mutations.wave(.1, 15.), "wiggle"),
+    (mutations.dent(-.1, 5.), "wiggle"),  # raised: within one bump and one dip, seen in zebra
     (mutations.step(.0002), None),       # under the size-scaled G0 limit
     (mutations.step(.0005), "G0"),
     (mutations.step(.02), "open"),       # too wide to sew: no shared edge left to grade
@@ -61,3 +62,13 @@ def test_defect_on_a_doubly_curved_sheet(tmp_path, defect, failure):
     result = run.grade(path, open_edges=6)
     assert {k for k, n in result["counts"]["fail"].items() if n} == ({failure} if failure else set())
     assert (result["class"] == "none") == bool(failure)
+
+
+def test_a_long_face_trimmed_short_is_read_again():
+    # One face of the groove falls between 12 even stations and between its knots' own.
+    from loadpath import classa
+    from loadpath.evals.surfaces import blends
+    body = dict(blends.build(["groove"]))["groove-g2"]
+    report = classa.check(body, detail=True)
+    assert report["class"] == "A"
+    assert all(min(f["combSections"].values()) > 0 for f in report["faceMetrics"])

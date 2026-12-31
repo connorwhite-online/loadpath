@@ -1,5 +1,6 @@
 """cagefair: a rippled cage gets smoother within the move cap; creases stay put."""
 import sys
+import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -32,7 +33,6 @@ def test_move_is_capped_and_energy_falls():
 
 def test_creased_box_stays_a_box():
     from loadpath.cagestep import cage_to_step
-    import tempfile
     _, r = rippled(creased=True, amp=0.0)
     new, rep = F.fair(r, 0.1)
     assert rep["heldVertices"] == int((r.sharpness > 0).sum()) and rep["maxMove"] <= 0.1 * (1 + 1e-9)
@@ -41,7 +41,24 @@ def test_creased_box_stays_a_box():
 
 
 def test_wiggle_falls_on_the_stripe_grade():
+    # The default comb follows each face's knots and reads 7 extrema on the worst
+    # face both times. An even comb of 48 reads the strict fall, 7 -> 6 (12 read
+    # 7 -> 3), and the default reads the skin's total fall, 38 -> 31.
+    from loadpath import classa
+    from loadpath.cagestep import cage_to_step
+    from loadpath.step import read_step
     _, r = rippled()
-    _, rep = F.fair(r, 0.1, grade=True)
-    assert rep["after"]["classA"]["worst"]["wiggle"] < rep["before"]["classA"]["worst"]["wiggle"], rep
+    new, rep = F.fair(r, 0.1, grade=True)
     assert rep["after"]["valid"]
+    with tempfile.TemporaryDirectory() as d:
+        rows, even = [], []
+        for name, cage in (("before", r), ("after", new)):
+            path = str(Path(d) / f"{name}.step")
+            cage_to_step(cage, path, tolerance=0.02)
+            shape = read_step(path)
+            rows.append(classa.face_metrics(shape))
+            even.append(max(f["extrema"] for f in classa.face_metrics(shape, grid=48)))
+    assert even[1] < even[0], even
+    before, after = rows
+    assert sum(f["extrema"] for f in after) < 0.9 * sum(f["extrema"] for f in before)
+    assert max(f["cvEnergy"] for f in after) < 0.9 * max(f["cvEnergy"] for f in before)

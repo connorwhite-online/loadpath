@@ -1329,7 +1329,7 @@ labelled in pitches.
 | G1 | 0.1 deg | 0.05 deg | Alias, same page: "a tangent break of less than 0.1 degrees will normally not be visible on most products". 0.05 deg: ImageWare training figure quoted on Eng-Tips (0.001 mm, 0.05 deg) and the OEM list in the public "Class A" guideline (DCX 0.05, GM 0.05, Ford 0.07, Bertone 0.1; units not stated in the excerpt, treat as indicative) |
 | G2 | stripeKink <= 1 deg and stripeJump <= 1 | same | No curvature number is published (Alias: "no absolute rules"; a failing number is "a prompt to look closer"). Perceptual argument: about 1 degree of orientation between two lines is what a person sees; under one stripe appearing across the part is not seen. These two are chosen by that argument, not copied from a standard |
 | G3 | not graded | combKink <= 1 deg | Alias, "Curvature Continuity In Surface Modeling": G3 across patches is used for highlight quality. Same 1 deg perceptual limit |
-| wiggle | none | none | an open iso-curve with three significant curvature extrema, a closed one with six (see above) |
+| wiggle | none | none | an open iso-curve with three significant curvature extrema, a closed one with six (see above), or a bump that cancels itself and turns the normal 1 deg or more |
 
 Edges that turn more than `--crease-deg` (default 10 degrees, a design-intent
 switch and not a standard) or are named in `--creases` are design creases:
@@ -11505,8 +11505,8 @@ with one BLAS thread and warm caches).
 | G1 | 13/13 | 0.000393 | 0.04375 | 0.069574 | 180 | 27.364 | none |
 | G2 | 13/13 | 0.000393 | 0.04375 | 0.000239 | 7.904 | 0.095 | none |
 
-Both have zero open edges and five faces over the extrema limit
-(four on the default 12-station comb).
+Both have zero open edges and six faces that fail the wiggle
+row (four on the old 12-station comb).
 The G2 build still exceeds the one-degree stripe kink limit.
 
 ### Blends
@@ -11540,8 +11540,8 @@ at a rim and a floor. Their outlines are now smooth curves through the given poi
 broken at corners over 30 degrees. A slot outline (arcs run into straights) passes on
 every edge but eight of its faces have too many curvature extrema. Corners of more than
 three faces are refused, and so are edges with different radii at one corner in one call.
-`loadpath surface-check` stops on the groove at its default 12 stations (a long face trimmed
-short) and asks for a finer `--grid`; the suite does that by itself.
+The groove has a long face trimmed short, which falls between 12 stations. `loadpath surface-check`
+now reads such a face again with more.
 
 ### What the grader catches
 
@@ -11556,16 +11556,44 @@ The same test plants defects on a doubly curved sheet (100 x 80 mm, radii
 80 and 120 mm). Two of them used to read A+:
 
 - A 0.2 mm dent (5 mm sigma), a 0.05 mm dent (2 mm sigma) and a 0.1 mm wave
-  (15 mm long) all bend the zebra plainly. The comb's 12 stations step over
-  them. The suite reads each face at four stations per shortest knot span.
-  On 240 sheets with random local ripples, 222 over the limit, the fixed 12
-  missed 57 and four per span missed none, judged by 12 per span.
-  `loadpath surface-check` still takes 12 unless given `--grid`.
+  (15 mm long) all bend the zebra plainly. The comb's fixed 12 stations
+  stepped over them. `classa.check` and `loadpath surface-check` now take
+  each face's stations from its own knots, at least four per span
+  (`_comb_stations`). On 240 sheets with random local ripples, 222 over the
+  limit, the fixed 12 missed 57 and four per span missed none, judged by 12
+  per span. An explicit `grid` still means that many even stations.
+- A raised bump of 0.1 mm (5 mm sigma) shows in zebra but stayed within one
+  bump and one dip. A turn that cancels itself, in direction and place, is
+  now read whole against the same 1 degree (`classa._bump`).
 - A gap too wide to sew (0.002 mm and up) leaves no shared edge to grade.
-  The suite now compares the open edges with the declared count.
+  The suite compares the open edges with the declared count.
 
-Known miss: a comb may have one bump and one dip, so a single raised bump
-of 0.1 mm (5 mm sigma) passes although it shows in zebra. A hollow of that
-sigma is flagged from 0.04 mm. Look at the zebra of any face that passes.
-The close-ups from `--sheet` shade triangle normals, so their stripes are
-jagged on smooth faces too. `surfacequality.zebra_scan` reads the spline.
+Known misses: a shallow wide raised bump (0.2 mm at 8 mm sigma passes, 0.3 mm
+fails), and a bump on form that bends as much as the bump does. The rule
+leaves those out because on tightly rounded skins it flagged lobes the
+zebra did not show. Look at the zebra of any face that passes. The close-ups
+from `--sheet` shade triangle normals, so their stripes are jagged on smooth
+faces too. `surfacequality.zebra_scan` reads the spline.
+
+### Grades that changed on 2026-12-31
+
+Files that graded A or A+ at 12 stations, read again.
+
+| File | Before | Now |
+| --- | --- | --- |
+| Carrera hood, roof, windshield, rear glass (`budget` fits, the A+ rows above) | A+ | A+ |
+| Carrera hood (`default` fit) | A+ | none, 3 extrema |
+| Carrera roof (`matched` fit) | A+ | none, 3 extrema |
+| Carrera windshield (`matched` fit) | A+ | none, 3 extrema |
+| Seven cap and liner parts of the phone mount, its hinge pin, a filled patch and the box with leg | A+ | A+ |
+| The blends above and the grip and mouse from two or three views (RESURFACE.md) | as listed | same |
+
+The three already failed at 36 stations, which the published table used.
+A claim made with `surface-check` at its old default needs a new run. Skins
+that failed before fail on more faces: pebble 36 to 63 of 508, arm link 235
+to 292 of 406. On the rippled cube, `cagefair` was credited with taking the
+worst face from 7 extrema to 3. Even combs of 24 to 96 read 7 to 6, and the
+default reads 7 both times. The skin's total falls from 38 to 31.
+
+Not read again: the Flipper One A in RESURFACE.md and the network fits
+elsewhere in this file.

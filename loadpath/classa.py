@@ -90,6 +90,9 @@ number nobody publishes.
   wiggle, and every closed plane curve that is not a circle has at least
   four curvature extrema (the four-vertex theorem), so an ellipse has
   exactly the four and a ripple on it makes six (`face_metrics`).
+- Bumps: an isolated bump may stay within that count, so a turn of the
+  surface that cancels itself, direction and place, is read whole and held
+  to the same 1 degree (`_bump`).
 - Design creases are not judged: an edge whose G1 exceeds `crease_deg`
   (default 10 degrees; a design-intent switch, not a standard) or one in
   the explicit `creases` list is counted and listed, not graded.
@@ -441,6 +444,8 @@ KINK_DEG = 1.0                         # stripe / comb kink the eye sees (percep
 SINGULAR = 0.3                         # iso-curve speed under this share of its direction's median: a collapsed corner
 INVISIBLE_TANGENT_DEG = 0.1            # Alias: a tangent break below this is not visible
 EXTREMA_OPEN = 2                       # significant curvature extrema an open iso-curve may have: one bump, one dip
+SPAN_STATIONS = 4                      # comb stations per shortest knot span (`_comb_stations`)
+MIN_STATIONS = 12                      # ... and never fewer across a face
 EXTREMA_CLOSED = 4                     # ... a closed one: the four every non-circle closed curve has (four-vertex theorem)
 
 CLASSES = {
@@ -5660,7 +5665,50 @@ def _comb_frame(D, tag, grid, width, shared, *, derivative=True):
     return n, (dN - n * _dot(n, dN)[:, None]) / length
 
 
-def face_metrics(shape, grid=12, size=None, info=None, form=None, reference=None):
+def _comb_stations(panel, floor=MIN_STATIONS):
+    """Station parameters (us, vs), as many in each, that read every wave a face can hold.
+
+    A spline bends no finer than its knots, so each knot span inside the
+    trim gets SPAN_STATIONS equal steps (its degree, if higher), and more
+    where the span is long, down to the even pitch of `floor` stations.
+    Checked on 240 single-patch sheets with a random local ripple (periods
+    of 2 to 6 spans, degrees 3 and 5), judged by 12 stations per span: a
+    fixed 12 across the face missed 57 of the 222 over the limit, this
+    missed none. Stations follow the spans because sizing an even grid by
+    the shortest one took 2497 per axis on a skin refined at its star
+    points. A surface with no knots of its own to read (a revolved or
+    offset one) takes OpenCascade's smooth intervals as its spans.
+    """
+    from OCP.GeomAbs import GeomAbs_CN
+    floor, e = max(int(floor), MIN_STATIONS), panel.evaluator
+    u0, u1, v0, v1 = panel.bounds
+    axes = ((), 1, u0, u1), ((), 1, v0, v1)
+    if isinstance(e, _BSplineFace):
+        axes = (e.tu, e.p, u0, u1), (e.tv, e.q, v0, v1)
+    elif isinstance(e, _AdaptorFace):
+        axes = ((np.linspace(u0, u1, e.ad.NbUIntervals(GeomAbs_CN) + 1), 1, u0, u1),
+                (np.linspace(v0, v1, e.ad.NbVIntervals(GeomAbs_CN) + 1), 1, v0, v1))
+    steps = []
+    for knots, degree, lo, hi in axes:
+        inner = np.unique(np.asarray(knots, float))
+        gap = 1e-9 * (hi - lo)
+        inner = inner[(inner > lo + gap) & (inner < hi - gap)]
+        ends = np.r_[lo, inner[np.r_[True, np.diff(inner) > gap]] if len(inner) else inner, hi]
+        least = max(SPAN_STATIONS, int(degree)) if len(ends) > 2 else 1
+        steps.append((ends, np.maximum(least, np.ceil(np.diff(ends) / (hi - lo) * (floor - 1) - 1e-9)).astype(int)))
+    most = max(int(n.sum()) for _, n in steps)
+    out = []
+    for ends, n in steps:
+        while n.sum() < most:           # the comb is square: spend the spare stations on the widest steps
+            pitch = np.diff(ends) / n
+            widest = np.argsort(-pitch, kind="stable")[:most - int(n.sum())]
+            n[widest[pitch[widest] >= 0.5 * pitch.max()]] += 1
+        t = np.concatenate([np.linspace(a, b, m, endpoint=False) for a, b, m in zip(ends[:-1], ends[1:], n)] + [ends[-1:]])
+        out.append(t)
+    return out
+
+
+def face_metrics(shape, grid=None, size=None, info=None, form=None, reference=None):
     """Per face: {"face", "kmax" (1/mm, largest iso-curve normal curvature),
     "rate" (max |dk/ds| x size^2, dimensionless), "cvEnergy" (size^4 mean
     (dk/ds)^2, dimensionless: the curvature-variation energy, 0 for a
@@ -5674,6 +5722,10 @@ def face_metrics(shape, grid=12, size=None, info=None, form=None, reference=None
     const), dk/ds along it, from the derivatives of the surface up to third
     order. `maskedSamples` counts in-face points skipped per direction
     for a missing normal or a vanishing or unusually slow tangent.
+    `grid`: comb stations per axis, None for each face's own
+    (`_comb_stations`, reported as "grid"). `bump`: {"deg", "point"} of the
+    worst self-cancelling bump (`_bump`), graded where no form or reference
+    is given; at KINK_DEG the face is a "wiggle" whatever its extrema.
     `singular` flags a face with at least one such sample. `combSections`
     counts stretches with at least three usable points in each direction.
 
@@ -6175,7 +6227,7 @@ def _can_share_mesh_samples(form):
 
 
 def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None, form=None, reference=None,
-                  bracket_turns=False):
+                  bracket_turns=False, floor=MIN_STATIONS):
     """Without a size, return only the checks needed to screen candidate faces.
 
     Open curves need no bounding box. A curve whose ends meet within the
@@ -6187,8 +6239,7 @@ def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None, form=None,
     gap = CLASSES["A"]["G0"] if checks_only else thresholds("A", size)["G0"]
     bend = CLASSES["A"]["G1"]
     out = []
-    g = grid
-    if not isinstance(g, (int, np.integer)) or g < 3:
+    if grid is not None and (not isinstance(grid, (int, np.integer)) or grid < 3):
         raise ValueError("comb grid needs at least three points per axis")
     # The built-in mesh sees identical points in both directions. Keep
     # the field local to this face. Mixed and custom callbacks can have
@@ -6199,8 +6250,13 @@ def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None, form=None,
         panel = face if isinstance(face, _CombFace) else _CombFace(face)
         f, e = panel.face, panel.evaluator
         u0, u1, v0, v1 = panel.bounds
-        us = np.linspace(u0, u1, g)
-        vs = us if (u0, u1) == (v0, v1) else np.linspace(v0, v1, g)
+        if grid is None:
+            us, vs = _comb_stations(panel, floor)
+            g = len(us)
+        else:
+            g = grid
+            us = np.linspace(u0, u1, g)
+            vs = us if (u0, u1) == (v0, v1) else np.linspace(v0, v1, g)
         # A spline evaluates derivatives from the two axes. Only the
         # classifier and one-sided knot limits need individual UV pairs.
         if not isinstance(e, _BSplineFace):
@@ -6265,6 +6321,7 @@ def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None, form=None,
         simple = False                                 # an iso-curve over the flat limit (`reference` mode)
         worst_ripple, ref_rep = (0.0, 0.0, 0.0), 0     # (turn rad, amplitude mm, wavelength mm); reference extrema of the reported curve
         field = offsets = None
+        bump, bump_at = 0.0, None
         for tag, a, width in (("u", (1, 0), v1 - v0), ("v", (0, 1), u1 - u0)):
             Sa = D[a] if D is not None else None
             ax = 0 if tag == "u" else 1
@@ -6288,7 +6345,9 @@ def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None, form=None,
                     continue
                 Ea[~ok] = np.nan          # avoid dividing by a collapsed parallel's speed
                 kn = _dot(Saa, n) / Ea
-            h = (us[1] - us[0]) if tag == "u" else (vs[1] - vs[0])
+            along = us if tag == "u" else vs
+            # The length from each station to the next. The last one only closes a loop.
+            h = along[1] - along[0] if grid is not None else np.diff(along, append=2*along[-1] - along[-2])
             # Only the two grid axes can trade places. Keep XYZ last.
             K = kn.reshape(g, g).swapaxes(ax, 1)
             SP = sp.reshape(g, g).swapaxes(ax, 1)
@@ -6333,11 +6392,21 @@ def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None, form=None,
                 if r_ > rate:
                     rate = float(r_)
                     wpt = int(dk.argmax() if combs is not None else np.nanargmax(dk))
-                energy = (dk ** 2).sum() / kept if combs is not None else np.nanmean(dk ** 2)
+                if grid is None:
+                    # Each station stands for half the gap on either side.
+                    wu, wv = (np.convolve(np.diff(t), [0.5, 0.5]) for t in (us, vs))
+                    cells = np.outer(wu, wv).ravel() * np.isfinite(dk)
+                    energy = np.nansum(dk ** 2 * cells) / np.sum(cells * inside)
+                else:
+                    energy = (dk ** 2).sum() / kept if combs is not None else np.nanmean(dk ** 2)
                 cv = max(cv, size ** 4 * float(energy))
             # All walks and ripple tests read the same directional lengths.
             # Rebuilding this grid for each row would cost cubic work.
             seg = SP * h
+            if not checks_only and form is None and reference is None:
+                value, r, j = _worst_bump(K, np.ascontiguousarray(SP), np.diff(along), closed, eps)
+                if value > bump:
+                    bump, bump_at = value, r * g + j if tag == "v" else j * g + r
             # A complete open row is one uninterrupted stretch. Use the
             # same first winning turn and inflection counts as for trims.
             if (combs is not None and not closed.any()
@@ -6423,11 +6492,12 @@ def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None, form=None,
             return np.round(xyz, 2).tolist()
 
         allowance = max(int(ext) - added, 0) if reference is None else 0
-        out.append({"face": fi, "kmax": kmax, "rate": float(rate), "cvEnergy": float(cv),
+        out.append({"face": fi, "grid": int(g), "kmax": kmax, "rate": float(rate), "cvEnergy": float(cv),
                     "extrema": int(ext), "closed": loop,
                     "extremaLimit": (EXTREMA_CLOSED if loop else EXTREMA_OPEN) + allowance,
                     "singular": any(masked.values()), "maskedSamples": masked, "combSections": sections,
-                    "inflections": int(infl_max), "wiggle": bool(excess > 0),
+                    "inflections": int(infl_max), "wiggle": bool(excess > 0 or bump >= eps),
+                    "bump": {"deg": float(np.degrees(bump)), "point": None if bump_at is None else location(bump_at)},
                     **({"addedExtrema": int(added)} if form is not None else {}),
                     **({"referenceExtrema": int(ref_rep), "simple": not simple,
                         "ripple": {"um": 1e3 * worst_ripple[1], "mm": worst_ripple[2],
@@ -6641,6 +6711,142 @@ def _open_rows(K, seg, eps):
     K = np.ascontiguousarray(K)
     ds = np.ascontiguousarray(seg[:, :-1])
     return K, ds, np.ptp(K, axis=1) * ds.sum(axis=1) >= eps
+
+
+@njit(cache=True)
+def _bump(k, s, eps, lap=0):
+    """Worst self-cancelling bump on one open section: (turning in rad, station).
+
+    Extrema alone excuse an isolated bump, since a fair section may have one
+    bump and one dip and the bump's own side lobes can stay under the limit.
+    What tells a bump from form is that it cancels: a surface pushed out and
+    back returns to the direction and the place it left, where a rounded
+    corner keeps its turn and a joggle keeps its offset. By its two moments
+    the added curvature must then change sign twice, a centre between two
+    opposite lobes.
+
+    So take each centre with a lobe either side, over a window reaching up
+    to one bump width past the lobes. The trend is the cubic through the
+    comb's values and slopes at the window's ends. What is left is
+    integrated once for the direction it adds and twice for the offset.
+    The bump is the direction's swing, its smaller side counted twice (a
+    sine's crest to trough), less the net turn and less twice the net offset
+    over the window. It is held to the same turning as every wiggle.
+
+    Extrema closer in curvature than turn eps over the whole section are
+    noise. A centre that is straight (`_turns_between_rests`) is the flat
+    between two rounds, not a bump. The bump must change the curvature more
+    than the trend under it does: on tightly rounded skins (pebble, arm
+    link) lobes that only leaned on the form read up to 7 degrees where the
+    zebra ran clean, so a bump on form that bends as much as it does is
+    left to the extrema count. A closed section (`lap`: the station where
+    it is back at its start) has at least four extrema of its own (the
+    four-vertex theorem), so its form runs lobe to lobe in half of its
+    turning on average. There a bump is one whose lobes lie within half of
+    that. Checked on Gaussian bumps of either sign on flat and arched
+    sections, and on rounds, bells, joggles, rounded boxes, ellipses and
+    spline overshoots, which read none.
+    """
+    n = len(k)
+    best, where = 0.0, 0
+    length = s[-1] - s[0]
+    if n < 5 or not length > 0:
+        return best, where
+    step = eps / length
+    ext = [0]
+    way, ref = 0, 0
+    for i in range(1, n):
+        if way == 0:
+            if abs(k[i] - k[ref]) >= step:
+                way = 1 if k[i] > k[ref] else -1
+                ref = i
+        elif (k[i] - k[ref]) * way > 0:
+            ref = i
+        elif abs(k[i] - k[ref]) >= step:
+            ext.append(ref)
+            way, ref = -way, i
+    ext.append(n - 1)
+    if len(ext) < 5:
+        return best, where
+    turn = np.zeros(n)
+    for i in range(1, n):
+        turn[i] = turn[i-1] + 0.5 * (k[i] + k[i-1]) * (s[i] - s[i-1])
+    for c in range(2, len(ext) - 2):
+        left, mid, right = ext[c-1], ext[c], ext[c+1]
+        wide = s[right] - s[left]
+        if abs(k[mid]) * min(s[mid] - s[left], s[right] - s[mid]) < eps:
+            continue
+        if lap and abs(turn[right] - turn[left]) >= abs(turn[lap]) / 4:
+            continue
+        if max(abs(k[mid] - k[left]), abs(k[mid] - k[right])) * wide < eps:
+            continue
+        first, last = left, right
+        while first > 1 and s[left] - s[first] < wide:
+            first -= 1
+        while last < n - 2 and s[last] - s[right] < wide:
+            last += 1
+        for a in range(left - 1, first - 1, -max(1, (left - first) // 24)):
+            if a < 1:
+                break
+            da = (k[a+1] - k[a-1]) / (s[a+1] - s[a-1])
+            for b in range(right + 1, last + 1, max(1, (last - right) // 24)):
+                if b > n - 2:
+                    break
+                w = s[b] - s[a]
+                db = (k[b+1] - k[b-1]) / (s[b+1] - s[b-1])
+                net = turn[b] - turn[a] - w * (0.5 * (k[a] + k[b]) + w * (da - db) / 12)
+                if abs(net) >= eps:
+                    continue
+                low = high = offset = before = 0.0
+                form_low = form_high = k[a]
+                add_low = add_high = 0.0
+                for i in range(a + 1, b + 1):
+                    t = (s[i] - s[a]) / w
+                    t2, t3, t4 = t*t, t*t*t, t*t*t*t
+                    now = turn[i] - turn[a] - w * (k[a] * (t - t3 + 0.5*t4) + k[b] * (t3 - 0.5*t4)
+                                                   + w * (da * (0.5*t2 - 2*t3/3 + 0.25*t4) + db * (0.25*t4 - t3/3)))
+                    form = k[a] * (1 - 3*t2 + 2*t3) + k[b] * (3*t2 - 2*t3) + w * (da * (t - 2*t2 + t3) + db * (t3 - t2))
+                    form_low, form_high = min(form_low, form), max(form_high, form)
+                    add_low, add_high = min(add_low, k[i] - form), max(add_high, k[i] - form)
+                    offset += 0.5 * (now + before) * (s[i] - s[i-1])
+                    before = now
+                    low, high = min(low, now), max(high, now)
+                if form_high - form_low > add_high - add_low:
+                    continue            # the form's own swing
+                value = 2 * min(-low, high) - abs(net) - 2 * abs(offset) / w
+                if value > best:
+                    best, where = value, mid
+    return best, where
+
+
+@njit(cache=True)
+def _worst_bump(K, speed, steps, closed, eps):
+    """`_bump` over the rows of a comb grid: (rad, row, station). A trimmed
+    row is read stretch by stretch, a closed one with its first half again
+    after its end, so that a bump at the seam is whole."""
+    best, row, at = 0.0, 0, 0
+    n = K.shape[1]
+    for r in range(len(K)):
+        whole = closed[r] and not np.isnan(K[r]).any()
+        m = n - 1 + n // 2 if whole else n      # the last station repeats the first
+        k = np.empty(m)
+        for i in range(m):
+            k[i] = K[r, i % (n - 1)] if whole else K[r, i]
+        start = 0
+        for stop in range(m + 1):
+            if stop < m and not np.isnan(k[stop]):
+                continue
+            if stop - start >= 5:
+                part = np.empty(stop - start)
+                part[0] = 0.0
+                for i in range(1, len(part)):
+                    j = (start + i - 1) % (n - 1) if whole else start + i - 1
+                    part[i] = part[i-1] + 0.5 * (speed[r, j] + speed[r, j + 1]) * steps[j]
+                value, i = _bump(k[start:stop], part, eps, n - 1 if whole else 0)
+                if value > best:
+                    best, row, at = value, r, (start + i) % (n - 1) if whole else start + i
+            start = stop + 1
+    return best, row, at
 
 
 def _open_comb_peak(K, seg, eps, *, bracket=False, stop_on_excess=False):
@@ -7635,7 +7841,7 @@ def _edge_failures(live, th):
     return bad
 
 
-def check(shape, target="A", crease_deg=10.0, creases=None, samples=12, grid=12, scale_g0=True, detail=False,
+def check(shape, target="A", crease_deg=10.0, creases=None, samples=12, grid=None, scale_g0=True, detail=False,
           faces=True, limit=8, refine_grid=None, form=None, reference=None):
     """Grade a B-rep (STEP shape, face or surfacing.Surface) as class `target`
     ("A" or "A+"). Returns {"pass", "class" (the best class it meets: "A+",
@@ -7647,6 +7853,9 @@ def check(shape, target="A", crease_deg=10.0, creases=None, samples=12, grid=12,
     edges turning more than `crease_deg` are creases too. If `refine_grid`
     exceeds `grid` and the first grade passes, return the grade on the
     finer face grid. Both grids use the same edge samples and part size.
+    Without a `grid` each face is read at its own density
+    (`_comb_stations`), at least `refine_grid`, in one pass. A face whose trim
+    falls between them is read again at up to 20 * MIN_STATIONS.
     A face grade requires a measurable comb in both directions on the
     final grid. A missing direction raises ValueError. `form`: the surface
     the faces were made to follow (`MeshForm`), against which the wiggle
@@ -7678,7 +7887,20 @@ def check(shape, target="A", crease_deg=10.0, creases=None, samples=12, grid=12,
     cr = [r for r in rows if r["edge"] in explicit or r["G1"] > crease_deg]
     cr_ids = {r["edge"] for r in cr}
     live = [r for r in rows if r["edge"] not in cr_ids]
-    fm = face_metrics(shape, grid, size, info, form, reference) if faces else []
+    fm = []
+    if faces and grid is None:
+        fm = _comb_metrics(shape, None, info["faces"], size, form=form, reference=reference,
+                           floor=max(refine_grid or 0, MIN_STATIONS))
+        # A long face trimmed short can fall between its stations: read that face finer.
+        read = {m["face"]: m for m in fm}
+        for floor in (5 * MIN_STATIONS, 20 * MIN_STATIONS):
+            for fi, face in enumerate(info["faces"]):
+                if not all(read.get(fi, {}).get("combSections", {}).get(d) for d in ("u", "v")):
+                    for m in _comb_metrics(shape, None, [face], size, form=form, reference=reference, floor=floor):
+                        read[fi] = {**m, "face": fi}
+        fm = [read[fi] for fi in sorted(read)]
+    elif faces:
+        fm = face_metrics(shape, grid, size, info, form, reference)
     wig = [f for f in fm if f["wiggle"]]
 
     def passes(cls):
@@ -7687,7 +7909,7 @@ def check(shape, target="A", crease_deg=10.0, creases=None, samples=12, grid=12,
         bad["wiggle"] = wig
         return th, bad
 
-    if faces and refine_grid is not None and refine_grid > grid and not any(passes(target)[1].values()):
+    if faces and grid is not None and refine_grid is not None and refine_grid > grid and not any(passes(target)[1].values()):
         grid = refine_grid
         fm = face_metrics(shape, grid, size, info, form, reference)
         wig = [f for f in fm if f["wiggle"]]
@@ -7700,7 +7922,7 @@ def check(shape, target="A", crease_deg=10.0, creases=None, samples=12, grid=12,
         for fi in range(len(info["faces"])):
             missing = [d for d in ("u", "v") if not measured.get(fi, {}).get(d)]
             if missing:
-                raise ValueError(f"No measurable {'/'.join(missing)} comb on face {fi} at grid {grid}. "
+                raise ValueError(f"No measurable {'/'.join(missing)} comb on face {fi} at grid {grid or 'auto'}. "
                                  "Try a finer grid or check for a collapsed surface.")
 
     best = "none"
@@ -7742,10 +7964,23 @@ def check(shape, target="A", crease_deg=10.0, creases=None, samples=12, grid=12,
     if fm:
         def over(f):                    # furthest over its own limit (open or closed iso-curve), then most
             return f["extrema"] - f["extremaLimit"], f["extrema"]
+        def bumped(f):                 # fails by its bump alone
+            return f["wiggle"] and f["extrema"] <= f["extremaLimit"] and f["bump"]["deg"] >= KINK_DEG
+
+        def bump_reading(f):
+            return {"value": f["bump"]["deg"], "limit": KINK_DEG, "unit": "deg", "closed": f["closed"],
+                    "face": f["face"], "point": f["bump"]["point"]}
+
         w = max(fm, key=over)
         worst["wiggle"] = {"value": w["extrema"], "limit": w["extremaLimit"], "unit": "extrema", "closed": w["closed"],
                            "face": w["face"], "point": w["turn"] or w["point"]}
-        for f in sorted(wig, key=over, reverse=True)[:limit]:
+        if wig and not w["wiggle"]:
+            w = max(wig, key=lambda f: f["bump"]["deg"])
+            worst["wiggle"] = bump_reading(w)
+        for f in sorted(wig, key=lambda f: (over(f), f["bump"]["deg"]), reverse=True)[:limit]:
+            if bumped(f):
+                failures.append(dict(bump_reading(f), metric="wiggle"))
+                continue
             failures.append({"metric": "wiggle", "value": f["extrema"], "limit": f["extremaLimit"], "unit": "extrema",
                              "closed": f["closed"], "face": f["face"], "point": f["turn"] or f["point"]})
     worst["G2rel"] = ({"value": max(r["G2rel"] for r in live), "unit": "share"} if live else {})

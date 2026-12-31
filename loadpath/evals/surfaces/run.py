@@ -8,84 +8,35 @@ A poor grade is a result. Missing geometry or an unreadable grade is an error.
 "smooth" counts the shared edges within 0.05 degrees and under one stripe of kink or jump,
 out of all of them: a crease is not smooth, whether or not it was meant.
 
-Two things the grade of the edges and a coarse comb cannot see are added here.
-- Cracks. Faces that do not meet share no edge, so there is nothing to grade
-  and a cracked sheet reads A+. A case says how many open edges its design
-  has ({"step": ..., "openEdges": 6}, default 0, a closed solid). Any other
-  count is no class.
-- Waves inside a face. classa's comb takes 12 stations across a face however
-  finely the face can bend. Each face is read again at SPAN_STATIONS per
-  shortest knot span: a spline cannot hold a wave finer than its knots.
-  Checked on 240 single-patch sheets with a random local ripple (periods of
-  2 to 6 spans, degree 3 and 5): against 12 stations per span, the fixed 12
-  missed 57 of the 222 over the limit, 4 per span missed none and flagged
-  one more. A 0.2 mm dent and a 0.1 mm wave that read A+ at 12 bend the
-  zebra plainly (tests/test_surface_suite.py plants both).
+Faces that do not meet share no edge, so there is nothing to grade and a
+cracked sheet reads A+. A case therefore says how many open edges its design
+has ({"step": ..., "openEdges": 6}, default 0, a closed solid). Any other
+count is class none.
 """
 import argparse
 import json
-import math
 from importlib import import_module
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-import numpy as np
-
 from ... import classa, surfacing
-from ...step import read_step
 
 CASES = Path(__file__).with_name("cases")
 METRICS = ("G0", "G1", "G2", "G2rel", "stripeKink", "stripeJump")
-SPAN_STATIONS = 4
-COARSE = 12  # classa.check's own comb grid
-
-
-def stations(panel):
-    """Comb stations per axis that put SPAN_STATIONS in the face's shortest knot span."""
-    count = COARSE
-    u0, u1, v0, v1 = panel.bounds
-    for knots, lo, hi in ((getattr(panel.evaluator, "tu", ()), u0, u1), (getattr(panel.evaluator, "tv", ()), v0, v1)):
-        breaks = np.unique(knots) if len(knots) else np.array([lo, hi])
-        # whole spans the face reaches into: a trim cutting a sliver off one makes no finer wave
-        inside = (breaks[1:] > lo + 1e-9 * (hi - lo)) & (breaks[:-1] < hi - 1e-9 * (hi - lo))
-        spans = np.diff(breaks)[inside]
-        spans = spans[spans > 1e-9 * (hi - lo)]
-        if len(spans):
-            count = max(count, SPAN_STATIONS * math.ceil((hi - lo) / spans.min() - 1e-6) + 1)
-    return count
-
-
-def fine_combs(shape, size, count):
-    """`classa.face_metrics` of each face at its own `stations` (None where no comb can be read)."""
-    faces, _, _ = classa._topology(shape)
-    if len(faces) != count:
-        raise ValueError(f"{len(faces)} faces read against {count} graded")
-    out = []
-    for face in faces:
-        panel = classa._CombFace(face)
-        out.append(next(iter(classa.face_metrics(None, stations(panel), size, {"faces": [panel], "size": size})), None))
-    return out
 
 
 def grade(path, open_edges=0):
-    shape = read_step(str(path))
-    try:
-        report = classa.check(shape, detail=True)
-    except ValueError:                                        # a thin strip across its own parameters misses the coarse grid
-        report = classa.check(shape, detail=True, grid=5 * COARSE)
+    report = classa.check_file(str(path), detail=True)
     creases = set(report["creases"])
     edges = [row for row in report["edges"] if row["edge"] not in creases]
     limit = classa.thresholds("A+", report["size"])
     smooth = sum(row["G1"] <= limit["G1"] and row["stripeKink"] <= limit["kink"] and row["stripeJump"] <= 1 for row in report["edges"])
     peaks = {key: max((row[key] for row in edges), default=None) for key in METRICS}
-    # Keep what the coarse comb found: this reading may only add faces.
-    readings = list(zip(report["faceMetrics"], fine_combs(shape, report["size"], report["counts"]["faces"])))
-    wavy = [i for i, pair in enumerate(readings) if any(f["wiggle"] for f in pair if f)]
-    counts = {**report["counts"], "wiggleFaces": len(wavy), "openDeclared": open_edges, "smooth": smooth}
-    counts["fail"] = {**counts["fail"], "wiggle": len(wavy), "open": abs(counts["openEdges"] - open_edges)}
-    ok = not wavy and counts["openEdges"] == open_edges
-    return {"class": report["class"] if ok else "none", "counts": counts, "wavy": wavy, **peaks,
-            "extrema": [max(f["extrema"] for f in pair if f) for pair in readings]}
+    counts = {**report["counts"], "openDeclared": open_edges, "smooth": smooth}
+    counts["fail"] = {**counts["fail"], "open": abs(counts["openEdges"] - open_edges)}
+    return {"class": "none" if counts["fail"]["open"] else report["class"], "counts": counts, "wavy": [i for i, f in enumerate(report["faceMetrics"]) if f["wiggle"]], **peaks,
+            "extrema": [f["extrema"] for f in report["faceMetrics"]],
+            "bump": [round(f["bump"]["deg"], 2) for f in report["faceMetrics"]]}
 
 
 def evaluate(case):
@@ -143,7 +94,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("case", nargs="?", choices=[case.stem for case in cases])
     selected = parser.parse_args().case
-    print("case class graded/shared smooth open/declared wavyFaces extrema/face G0(mm) G1(deg) G2(1/mm) G2rel kink(deg) jump(stripes)")
+    print("case class graded/shared smooth open/declared wavyFaces extrema/face bump(deg)/face G0(mm) G1(deg) G2(1/mm) G2rel kink(deg) jump(stripes)")
     for case in cases:
         if selected and case.stem != selected:
             continue
@@ -151,6 +102,7 @@ def main():
             counts = result["counts"]
             print(name, result["class"], f"{counts['graded']}/{counts['edges']}", counts["smooth"],
                   f"{counts['openEdges']}/{counts['openDeclared']}", counts["wiggleFaces"], ",".join(map(str, result["extrema"])),
+                  ",".join(map(str, result["bump"])),
                   *("-" if result[k] is None else f"{result[k]:.6g}" for k in METRICS), flush=True)
 
 

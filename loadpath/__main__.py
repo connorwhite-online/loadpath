@@ -1180,7 +1180,8 @@ def main(argv=None):
     sq.add_argument("--crease-deg", type=float, default=10.0, help="edges turning more than this are design creases, "
                                                                    "listed and not graded")
     sq.add_argument("--creases", help="edge indices meant to be sharp, comma separated (as the report numbers them)")
-    sq.add_argument("--grid", type=int, default=12, help="comb samples per face axis (default 12, minimum 3)")
+    sq.add_argument("--grid", type=int, help="comb samples per face axis (default: enough for "
+                                                          "each face's own knots, minimum 3)")
     sq.add_argument("--panel-gaps", nargs=2, type=float, metavar=("REACH_MM", "PITCH_MM"),
                     help="measure gap and flush across nearby open panel rims within this reach at this pitch")
     sq.add_argument("--detail", action="store_true", help="every edge, face and requested gap station in the report")

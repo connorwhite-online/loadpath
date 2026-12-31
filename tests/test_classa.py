@@ -7,6 +7,7 @@ import sys
 import time
 
 import numpy as np
+import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
@@ -3343,7 +3344,7 @@ def test_shell_grade_reads_each_spline_once_and_resamples_the_combs():
     with patch.object(C._BSplineFace, "__init__", autospec=True, side_effect=C._BSplineFace.__init__) as read, \
             patch.object(C, "_bezier_spans", wraps=C._bezier_spans) as spans, \
             patch.object(C, "_comb_metrics", wraps=C._comb_metrics) as combs:
-        grade = C.check(shell, target="A+", refine_grid=36, detail=True)
+        grade = C.check(shell, target="A+", grid=12, refine_grid=36, detail=True)
     assert grade["pass"] and grade["size"] == size
     assert [call.args[1] for call in combs.call_args_list] == [12, 36]
     assert grade["faceMetrics"] == expected
@@ -6690,9 +6691,12 @@ def test_isolated_hits_on_a_diagonal_trim_are_not_a_comb():
     m, = C.face_metrics(face)
     assert m["combSections"] == {"u": 0, "v": 0}
     with np.testing.assert_raises_regex(ValueError, "No measurable u/v comb on face 0"):
-        C.check(face)
+        C.check(face, grid=12)
+    # Left to choose, the check reads such a face again with more stations.
+    default, = C.check(face, detail=True)["faceMetrics"]
+    assert min(default["combSections"].values()) > 0 and default["grid"] > 12
     assert C.check(face, faces=False)["pass"]
-    refined = C.check(face, refine_grid=36, detail=True)
+    refined = C.check(face, grid=12, refine_grid=36, detail=True)
     assert refined["pass"] and min(refined["faceMetrics"][0]["combSections"].values()) > 0
 
 
@@ -6711,8 +6715,9 @@ def test_ripple_on_the_shorter_arm_of_a_notched_face():
     m, = C.face_metrics(face, grid=48, size=1.5)
     assert m["wiggle"] and m["turn"][0] > 0.68 and m["turn"][1] > 0.01, m
 
-    # The normal grid misses this ripple. A finer comb must veto the
-    # pass and locate it exactly as an independent inspection would.
+    # The default density comes from the knots and finds the ripple. A
+    # fixed 12 misses it, so there a finer comb must veto the pass and
+    # locate it exactly as an independent inspection would.
     from unittest.mock import patch
     # Neither the curvature walk nor its energy can bridge the notch.
     screen = C._comb_metrics(face, 48, [face])
@@ -6720,11 +6725,12 @@ def test_ripple_on_the_shorter_arm_of_a_notched_face():
     with patch.object(C, "_regular_comb_grid", None):
         assert C._comb_metrics(face, 48, [face]) == screen
         assert C.face_metrics(face, grid=48, size=1.5) == [m]
-    assert C.check(face)["pass"]
+    assert C.check(face)["counts"]["fail"]["wiggle"] == 1
+    assert C.check(face, grid=12)["pass"]
     dense = C.check(face, grid=36, detail=True)
     assert not dense["pass"]
     with patch.object(C, "edge_metrics", wraps=C.edge_metrics) as edges:
-        refined = C.check(face, refine_grid=36, detail=True)
+        refined = C.check(face, grid=12, refine_grid=36, detail=True)
         edges.assert_called_once()
     dense.pop("seconds")
     refined.pop("seconds")
@@ -7259,3 +7265,34 @@ def test_a_reference_reads_its_closest_triangle_not_its_nearest_centroid():
         np.testing.assert_array_equal(ids, t)
         np.testing.assert_allclose(feet, X, rtol=0., atol=1e-9)
         assert np.abs(form.offset(X)).max() < 1e-9
+
+
+def _section(z, s):
+    slope = np.gradient(z, s, edge_order=2)
+    return np.gradient(slope, s, edge_order=2) / (1 + slope**2)**1.5
+
+
+@pytest.mark.parametrize("base", [lambda s: 0*s, lambda s: -s*s/240])
+def test_bump_cancels_itself_and_form_does_not(base):
+    # A Gaussian of height a and width w tilts the section by 0.607 a/w either way.
+    s = np.linspace(-50, 50, 801)
+    eps = np.radians(1)
+    assert C._bump(_section(base(s), s), s, eps)[0] == 0
+    height, width = .1, 5.
+    value, at = C._bump(_section(base(s) + height * np.exp(-((s - 7) / width)**2 / 2), s), s, eps)
+    assert np.degrees(value) == pytest.approx(np.degrees(2 * .607 * height / width), rel=.1)
+    assert s[at] == pytest.approx(7, abs=2)
+
+
+def test_designed_sections_read_no_bump():
+    s = np.linspace(-50, 50, 801)
+    eps = np.radians(1)
+
+    def bell(at, w):
+        return np.exp(-((s - at) / w)**2)
+
+    for comb in (.08 * bell(0, 11),                                        # a rounded corner
+                 .08 * bell(0, 11) - .004 * (bell(-22, 7) + bell(22, 7)),  # ... with a spline's overshoot
+                 .02 * (bell(-12, 6) - bell(12, 6)),                       # a joggle
+                 .08 * (bell(-20, 8) + bell(20, 8))):                      # two corners and a flat
+        assert C._bump(comb, s, eps)[0] < eps
