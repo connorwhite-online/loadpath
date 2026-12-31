@@ -45,8 +45,8 @@ def build():
             caps[k].invert()
     window = box([-16.4, -20.4, -2.4], [16.7, 19.0, 1.0])           # the front's own opening, sectioned at z = -1
     display = window_fill(front)
-    for k, m in caps.items():                                       # as drawn a cap overlaps its switch by 0.15 mm (preload)
-        m.apply_translation([0.35 if k == "button-right" else -0.35, 0, 0])
+    for k, m in caps.items():                                       # as drawn a cap overlaps its switch by 0.15 mm (preload); the board sits 0.25 mm to the left
+        m.apply_translation([0.35 if k == "button-right" else -0.1, 0, 0])
     port = box([-20.0, -6.3, -7.0], [-16.4, 3.3, -2.4])
     hole = lambda sx, y: box(sorted_lo(sx, y), sorted_hi(sx, y))
     sorted_lo = lambda sx, y: [16.4 if sx > 0 else -20.0, y - 2.1, -6.7]
