@@ -519,7 +519,7 @@ class MeshShape(Shape):
         from . import trilerp
         dist, origin, pitch = self._ready_grid()
         p = np.asarray(p, float).reshape(-1, 3)
-        if trilerp.many(p, dist):
+        if trilerp.many(p, dist, 1):
             return trilerp.grid_sdf(dist, p, origin, pitch, 0.5, *self.bounds(), 4 * pitch)
         coords = ((p - origin) / pitch - 0.5).T
         inside_grid = np.all((coords >= 0) & (coords <= (np.asarray(dist.shape)[:, None] - 1)), axis=0)
@@ -1197,6 +1197,8 @@ class Sweep(Shape):
                         self._build_grid()
             dist, origin, pitch = self._grid
             p = p.reshape(-1, 3)
+            if self._frame is None and trilerp.many(p, dist, 1):
+                return trilerp.grid_sdf(dist, p, origin, pitch, 0.5, *self.bounds(), 4 * pitch)
             coords = (((p @ self._frame.T if self._frame is not None else p) - origin) / pitch - 0.5).T
             inside = np.all((coords >= 0) & (coords <= (np.asarray(dist.shape)[:, None] - 1)), axis=0)
             out = trilerp.sample(dist, coords)

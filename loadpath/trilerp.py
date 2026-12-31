@@ -52,35 +52,41 @@ if nb is not None:
                         t += np.float64(G[ia, jb, kc]) * wa * wb * wc
             out[p] = t
 
-    @nb.njit(cache=True, nogil=True, parallel=True)
-    def _grid_sdf(G, P, origin, pitch, shift, lo, hi, least, out):
+    @nb.njit(cache=True, nogil=True)
+    def _grid_sdf_few(G, P, origin, pitch, shift, lo, hi, least, out):
         n0, n1, n2 = G.shape
         zero = np.zeros(1, G.dtype)
-        for p in nb.prange(P.shape[0]):
+        for p in range(P.shape[0]):
             x = (P[p, 0] - origin[0]) / pitch - shift
             y = (P[p, 1] - origin[1]) / pitch - shift
             z = (P[p, 2] - origin[2]) / pitch - shift
             if 0 <= x <= n0 - 1 and 0 <= y <= n1 - 1 and 0 <= z <= n2 - 1:
-                fx, fy, fz = np.floor(x), np.floor(y), np.floor(z)
-                tx, ty, tz = x - fx, y - fy, z - fz
-                i, j, k = int(fx), int(fy), int(fz)
-                t = 0.0
-                for a in range(2):
-                    ia = min(i + a, n0 - 1)
-                    wa = 1.0 - tx if a == 0 else tx
-                    for b in range(2):
-                        jb = min(j + b, n1 - 1)
-                        wb = 1.0 - ty if b == 0 else ty
-                        for c in range(2):
-                            kc = min(k + c, n2 - 1)
-                            wc = 1.0 - tz if c == 0 else tz
-                            t += np.float64(G[ia, jb, kc]) * wa * wb * wc
+                i, j, k = nb.uint64(x), nb.uint64(y), nb.uint64(z)
+                u, v, w = (min(i + nb.uint64(1), nb.uint64(n0 - 1)), min(j + nb.uint64(1), nb.uint64(n1 - 1)),
+                           min(k + nb.uint64(1), nb.uint64(n2 - 1)))
+                tx, ty, tz = x - i, y - j, z - k
+                sx, sy, sz = 1.0 - tx, 1.0 - ty, 1.0 - tz
+                t = np.float64(G[i, j, k]) * sx * sy * sz
+                t += np.float64(G[i, j, w]) * sx * sy * tz
+                t += np.float64(G[i, v, k]) * sx * ty * sz
+                t += np.float64(G[i, v, w]) * sx * ty * tz
+                t += np.float64(G[u, j, k]) * tx * sy * sz
+                t += np.float64(G[u, j, w]) * tx * sy * tz
+                t += np.float64(G[u, v, k]) * tx * ty * sz
+                t += np.float64(G[u, v, w]) * tx * ty * tz
                 out[p] = zero.dtype.type(t)
             else:
                 q0 = max(max(lo[0] - P[p, 0], P[p, 0] - hi[0]), 0.0)
                 q1 = max(max(lo[1] - P[p, 1], P[p, 1] - hi[1]), 0.0)
                 q2 = max(max(lo[2] - P[p, 2], P[p, 2] - hi[2]), 0.0)
                 out[p] = max(np.sqrt(q0 * q0 + q1 * q1 + q2 * q2), least)
+
+    @nb.njit(cache=True, nogil=True, parallel=True)
+    def _grid_sdf(G, P, origin, pitch, shift, lo, hi, least, out):
+        n, size = P.shape[0], 4096
+        for c in nb.prange((n + size - 1) // size):
+            i, j = c * size, min((c + 1) * size, n)
+            _grid_sdf_few(G, P[i:j], origin, pitch, shift, lo, hi, least, out[i:j])
 
     @nb.njit(cache=True, nogil=True, parallel=True)
     def _bilinear(F, U, V, u0, v0, step, out):
@@ -108,18 +114,23 @@ if nb is not None:
 MANY = 20_000
 
 
-def many(p, G=None) -> bool:
-    """Whether the kernels take these points: a big (n, 3) float array, finite."""
-    return (available() and isinstance(p, np.ndarray) and p.ndim == 2 and p.shape[1] == 3 and len(p) >= MANY
+def many(p, G=None, least: int | None = None) -> bool:
+    """Whether the kernels take these points: a big (n, 3) float array, finite. least: how big, or None for MANY."""
+    return (available() and isinstance(p, np.ndarray) and p.ndim == 2 and p.shape[1] == 3
+            and len(p) >= (MANY if least is None else least)
             and p.dtype == np.float64 and (G is None or G.dtype.kind == "f") and bool(np.isfinite(p).all()))
 
 
 def grid_sdf(G, p, origin, pitch, shift, lo, hi, least):
     """A sampled distance grid at p, `shift` cells in from its origin; past
-    the grid the distance to the box lo..hi, at least `least`."""
+    the grid the distance to the box lo..hi, at least `least`. Fewer than
+    MANY points on the caller's own thread: a placement asks 1500 at a time,
+    and waking the others costs more than reading them."""
     out = np.empty(len(p))
-    _grid_sdf(G, p, np.asarray(origin, float), float(pitch), float(shift), np.asarray(lo, float), np.asarray(hi, float),
-              float(least), out)
+    few = len(p) < MANY
+    read = _grid_sdf_few if few else _grid_sdf
+    read(G, np.ascontiguousarray(p) if few else p, np.asarray(origin, float), float(pitch), float(shift),
+         np.asarray(lo, float), np.asarray(hi, float), float(least), out)
     return out
 
 
