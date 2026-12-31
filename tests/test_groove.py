@@ -44,6 +44,16 @@ def test_lip_removes_more():
     assert lipped["ok"] and lipped["removed"] > plain["removed"] * 1.2
 
 
+def test_rounded_groove_is_smooth_over_every_edge():
+    from loadpath import classa
+    ball = BRepPrimAPI_MakeSphere(50.0).Shape()
+    res, rep = G.groove(ball, line(), 3.0, 2.0, round_top=0.6, round_floor=0.6)
+    assert rep["ok"], rep
+    graded = classa.check(res)
+    fail = graded["counts"]["fail"]
+    assert not fail["G1"] and not fail["kink"] and graded["counts"]["creases"] == 0
+
+
 def test_miss_is_reported_not_snapped():
     ball = BRepPrimAPI_MakeSphere(50.0).Shape()
     c = line()

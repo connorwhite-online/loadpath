@@ -47,7 +47,25 @@ def project_curve(body, curve, direction=(0, 0, -1)):
     return pts, nrm, {"ok": not missed, "missed": missed}
 
 
+def _through(P):
+    """A smooth curve through P and P's arc positions, or None where P turns a real corner."""
+    from scipy.interpolate import make_interp_spline
+    P = np.asarray(P, float)
+    d = np.diff(P, axis=0)
+    L = np.linalg.norm(d, axis=1)
+    if len(P) < 3 or np.degrees(np.arccos(np.clip((d[1:] * d[:-1]).sum(1) / (L[1:] * L[:-1]), -1, 1))).max() > R.CORNER_DEGREES:
+        return None
+    s = np.r_[0, np.cumsum(L)]
+    k = min(R.OUTLINE_DEGREE, len(P) - 1 - (len(P) % 2))
+    return make_interp_spline(s, P, k=max(k, 1)), s
+
+
 def _densify(P, step):
+    """P with points between, at most `step` apart: on a smooth curve through it if it has no corners."""
+    c = _through(P)
+    if c is not None:
+        c, s = c
+        return c(np.linspace(0, s[-1], max(len(P), int(np.ceil(s[-1] / step)) + 1)))
     out = [P[0]]
     for a, b in zip(P[:-1], P[1:]):
         n = max(1, int(np.ceil(np.linalg.norm(b - a) / step)))
@@ -62,7 +80,8 @@ def strip(points, width, direction):
     u, v = R._frame(d)
     P = np.asarray(points, float)
     xy = np.c_[P @ u, P @ v]
-    t = np.gradient(xy, axis=0)
+    c = _through(xy)                                         # central differences would leave the ends askew
+    t = np.gradient(xy, axis=0) if c is None else c[0](c[1], 1)
     t /= np.linalg.norm(t, axis=1, keepdims=True)
     n = np.c_[-t[:, 1], t[:, 0]] * (width / 2)
     left, right = xy + n, xy - n
@@ -70,6 +89,10 @@ def strip(points, width, direction):
     h = P @ d
     hh = np.r_[h, h[::-1]]
     return ring2[:, 0:1] * u + ring2[:, 1:2] * v + hh[:, None] * d, xy
+
+
+def _unit_to(a, b):
+    return (b - a) / np.linalg.norm(b - a)
 
 
 def _folds(xy, width):
@@ -82,8 +105,10 @@ def _folds(xy, width):
     return bool(np.any(r < width / 2))
 
 
-def groove(body, curve, width, depth, direction=(0, 0, -1), lip=None, draft=0.0, step=None):
+def groove(body, curve, width, depth, direction=(0, 0, -1), lip=None, draft=0.0, step=None, round_top=0.0, round_floor=0.0):
     """Cut a groove `width` x `depth` along `curve` (see module docstring).
+    `round_top`, `round_floor`: curvature-continuous blends on every rim and floor, as in `recess.pocket`;
+    a lip then runs its extra width past the groove's ends too.
     Returns (shape, report); the body is unchanged if a step fails."""
     body = B._shape(body)
     C = np.asarray(curve, float)
@@ -95,10 +120,14 @@ def groove(body, curve, width, depth, direction=(0, 0, -1), lip=None, draft=0.0,
     cuts = ([(width + 2 * lip[0], lip[1])] if lip else []) + [(width, depth)]
     cur = body
     for w, dep in cuts:
-        outline, xy = strip(pts, w, direction)
+        line = pts
+        if w > width and (round_top or round_floor):         # a lip flush with the groove's ends leaves corners of four faces
+            ends = [_unit_to(pts[1], pts[0]), _unit_to(pts[-2], pts[-1])]
+            line = np.vstack([pts[0] + lip[0] * ends[0], pts[1:-1], pts[-1] + lip[0] * ends[1]])
+        outline, xy = strip(line, w, direction)
         if _folds(xy, w):
             return body, {"ok": False, "failed": f"the curve bends tighter than half the {w} mm width", "projection": pr}
-        cur2, rep = R.pocket(cur, outline, depth=dep, direction=direction, draft=draft)
+        cur2, rep = R.pocket(cur, outline, depth=dep, direction=direction, draft=draft, round_top=round_top, round_floor=round_floor)
         steps.append(rep)
         if not rep["ok"]:
             return body, {"ok": False, "failed": rep.get("failed"), "steps": steps, "projection": pr}

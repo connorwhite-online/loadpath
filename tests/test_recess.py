@@ -72,6 +72,22 @@ def test_zero_clearance_and_depth_are_refused():
     assert not r["ok"]
 
 
+def test_a_sampled_round_outline_makes_one_smooth_wall():
+    from loadpath import classa
+    ball = BRepPrimAPI_MakeSphere(50.0).Shape()
+    res, rep = R.pocket(ball, ring(15.0), depth=3.0, round_top=0.8, round_floor=0.8)
+    assert rep["ok"], rep
+    graded = classa.check(res)
+    assert graded["class"] in ("A", "A+"), graded["counts"]              # 48 points in, no 48 facets out
+    assert graded["counts"]["creases"] == 0
+
+
+def test_a_rounding_that_does_not_fit_is_reported():
+    ball = BRepPrimAPI_MakeSphere(50.0).Shape()
+    _, rep = R.pocket(ball, ring(15.0), depth=1.0, round_top=0.8, round_floor=0.8)
+    assert not rep["ok"] and rep["failed"]
+
+
 def test_many_outlines_share_one_layer():
     ball = BRepPrimAPI_MakeSphere(50.0).Shape()
     outs = [ring(8.0, cx=-20.0), ring(8.0, cx=20.0), ring(8.0) + np.array([500.0, 0, 0])]     # the last is off the ball

@@ -11509,6 +11509,42 @@ Both have zero open edges and five faces over the extrema limit
 (four on the default 12-station comb).
 The G2 build still exceeds the one-degree stripe kink limit.
 
+### Blends
+
+`python -m loadpath.evals.surfaces.run blends` rounds nine parts with no original
+two ways: the rolling ball (`softedge.soften`) and `vertexblend.round_edges`, which
+draws edges and corners with matched curvature. "Smooth" counts shared edges inside
+G1 0.05 degrees and the one-degree stripe limit, over every edge and with none set
+aside as a crease. Read back from STEP on 2026-12-31:
+
+| Part | Rolling ball, smooth edges | Class | Matched curvature, smooth edges | Class |
+| --- | --- | --- | --- | --- |
+| Box, every edge | 0/48 | none | 96/96 | A |
+| Slanted wedge | 0/48 | none | 96/96 | A |
+| Block with a pocket | 0/100 | none | 172/172 | A |
+| Boss on a plate | 3/55 | none | 103/103 | A |
+| Case, 5 mm uprights and 2 mm rims | 0/56 | none | 56/56 | A |
+| Two crossing cylinders | 6/14 | none | 14/14 | none |
+| Round recess in a ball | 7/15 | none | 15/15 | A |
+| Square recess in a ball | 4/60 | none | 84/84 | A |
+| Groove across a ball | 4/46 | none | 84/84 | A |
+| Together | 24/442 | | 720/720 | |
+
+The worst matched edge is 0.00019 degrees off tangent and turns a stripe 0.55 degrees
+(the groove). The crossing cylinders stay class none: the blend runs round a saddle, so
+two faces have eight curvature extrema each. No part reaches A+, which also asks for a
+matched third derivative; the section does not try for one.
+
+`recess.pocket` and `groove.groove` take `round_top` and `round_floor` for the same blend
+at a rim and a floor. Their outlines are now smooth curves through the given points,
+broken at corners over 30 degrees. A slot outline (arcs run into straights) passes on
+every edge but eight of its faces have too many curvature extrema. Corners of more than
+three faces are refused, and so are edges with different radii at one corner in one call.
+`loadpath surface-check` stops on the groove at its default 12 stations (a long face trimmed
+short) and asks for a finer `--grid`; the suite does that by itself.
+
+### What the grader catches
+
 `tests/test_surface_suite.py` checks the same path on two sewn patches.
 The grader recovered both injected tilts (0.05 and 0.25 degrees) and
 both curvature jumps (0.005 and 0.05 per mm) within 1e-9 in their units.

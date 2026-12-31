@@ -28,8 +28,8 @@ callable on a TopoDS_Edge, or a list of TopoDS_Edge or `edge_list(shape)`
 indices. `radius` is mm, or (start, end) for a linear change along each edge.
 
 Assumption: the blend is OpenCascade's rolling ball (BRepFilletAPI_MakeFillet,
-G1 to its faces), not a curvature-continuous blend; use `surfacing.fillet`
-between two fitted faces for G2. Checked on boxes with chains, a cylinder
+G1 to its faces), not a curvature-continuous blend; use `vertexblend.round_edges`
+on a solid for G2 along edges and over corners, or `surfacing.fillet` between two fitted faces. Checked on boxes with chains, a cylinder
 union with sharp and tangent edges, and a forced worker crash
 (tests/test_softedge.py).
 """
