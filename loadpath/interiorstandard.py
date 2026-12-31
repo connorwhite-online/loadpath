@@ -20,6 +20,17 @@ behind it. `interior.grade` runs these on the same columns as its own.
   and still leave a rigid wall all round (a core c of the thickness adds only
   c^3 of the bending stiffness: a third adds 4%). A moulded lump sinks: there
   the largest ball that fits is held to the wall.
+- `smooth`: the inner face of each outer wall is straight, or follows the
+  outside, along each of its two main bends. What does neither, and bends
+  gently (radius 10 to 50 mm), is a lump nobody drew: material left by a
+  search. Tighter bends are blends and bosses. The bend of the face and the
+  bend of the wall's thickness are read together, from the same 1.5 mm patch.
+- `shelves`: sheets of plastic inside the product that lie across the way it
+  opens. One may stand no farther from what carries it than a rib may (3 of
+  its thickness) unless something bears on it there; the rest does no work.
+- `openings: open`: each opening the brief drew is open through the
+  housing, slot by slot. What fills it on purpose (a dome, a
+  socket) is a component and does not count.
 - `wiring`: a ball as wide as the wires rolled through the space that is
   left, on a grid. It says a route exists, not that the lead bends that way:
   wires.py lays real cables, and an enclosure with `wires` runs it.
@@ -64,6 +75,10 @@ RIBBED = 1 + 0.6 * 3 / (2 + 0.6)     # 1.69: ribs 0.6 of the wall thick, 3 walls
 IDLE = 1.0                  # % of a part a hollow could take out: a choice (the puck 7.4, ten makers' parts 0 to 0.04)
 PRESS = 10.0                # N: SOURCES "press"
 PLASTIC = ("fdm", "sls", "mjf", "sla", "dlp", "moulding")
+LUMPY = 15.0                # % of the inner face of a wall: a choice (six makers' parts 0 to 8, seven lumpy ones 27 to 52)
+BEND = (0.02, 0.1)          # 1/mm: 0.02 strays 0.25 mm in 10 mm, what a printed face can be out; past 0.1 it is a blend
+STAND = 3.0                 # thicknesses a rib may stand: SOURCES "ribs"
+SHUT = 10.0                 # % of a drawn slot that may be filled, past the process's accuracy at its edge: a choice (makers 0 to 6)
 SOFT = 200.0                # MPa: rubber-like (TPU 95A is about 30 to 70); such a wall is meant to give
 
 
@@ -209,6 +224,205 @@ def lumps(r) -> dict:
         else:
             rows.append(_row(b.id, ball, "info", "thickest place; no limit for metal", at=at))
     return _measure("lumps", "No solid lumps", rows, ("shell", "sink"))
+
+
+def _nearest(p, mesh, n=60000):
+    """(mm, point) of the closest place on `mesh` to each p: exact on the
+    triangles of the 6 nearest of `n` surface samples."""
+    import trimesh
+    from scipy.spatial import cKDTree
+    q, f = trimesh.sample.sample_surface(mesh, n, seed=2)
+    near = cKDTree(q).query(p, k=6)[1]
+    best, at = np.full(len(p), np.inf), np.zeros((len(p), 3))
+    for j in range(6):
+        c = trimesh.triangles.closest_point(mesh.triangles[f[near[:, j]]], p)
+        d = np.linalg.norm(c - p, axis=1)
+        new = d < best
+        best, at = np.where(new, d, best), np.where(new[:, None], c, at)
+    return best, at
+
+
+def _bends(mesh, ext, reach=1.5, n=1500):
+    """(points, 1/mm) on the inner face of the outer walls: how much the face
+    bends where it neither runs straight nor follows the outside."""
+    import trimesh
+    from scipy.spatial import cKDTree
+    p, f = trimesh.sample.sample_surface(mesh, int(np.clip(12 * mesh.area, 40000, 150000)), seed=0)
+    N = mesh.face_normals[f]
+    t, at = _nearest(p, ext)
+    own = cKDTree(p)
+    q = t > 0.4                                         # not the outside itself
+    p, N, t, at = p[q], N[q], t[q], at[q]
+    faces = np.einsum("ij,ij->i", N, p - at) > 0.7 * t  # its back is to the outside ...
+    i = np.flatnonzero(faces)
+    i = i[own.query(at[i])[0] < 0.6]                    # ... and that outside is this part's own
+    if len(i) < 500:
+        return np.zeros((0, 3)), np.zeros(0)
+    i = np.random.default_rng(0).choice(i, min(n, len(i)), replace=False)
+    tree, keep, out = cKDTree(p), [], []
+    for a in i:
+        q = np.array(tree.query_ball_point(p[a], reach))
+        d = p[q] - p[a]
+        up = d @ N[a]
+        ok = (N[q] @ N[a] > 0.8) & (np.abs(up) < 0.6 * reach)
+        if ok.sum() < 14:
+            continue
+        e1 = np.cross(N[a], np.eye(3)[int(np.argmin(np.abs(N[a])))])
+        e1 /= np.linalg.norm(e1)
+        u, v = d[ok] @ e1, d[ok] @ np.cross(N[a], e1)
+        A = np.c_[np.ones(len(u)), u, v, u * u / 2, u * v, v * v / 2]
+        y = np.c_[up[ok], t[q[ok]]]
+        c = np.linalg.lstsq(A, y, rcond=None)[0]
+        if np.sqrt(np.mean((A @ c - y)[:, 0] ** 2)) > 0.04:        # an edge runs through it
+            continue
+        S, T = (np.array([[c[3, j], c[4, j]], [c[4, j], c[5, j]]]) for j in (0, 1))
+        w, V = np.linalg.eigh(S)
+        if abs(w[0] - w[1]) < 0.3 * np.abs(w).max():               # as round one way as the other: the wall picks
+            V = np.linalg.eigh(T)[1]
+        out.append(np.minimum(np.abs(np.diag(V.T @ S @ V)), np.abs(np.diag(V.T @ T @ V))).max())
+        keep.append(a)
+    return p[keep], np.array(out)
+
+
+def smooth(r) -> dict:
+    """The inner faces of the outer walls, for lumps nobody drew."""
+    from .interior import _mesh_of, _measure, _row
+    title, rows = "Inner faces are plain or follow the outside", []
+    if r.p.get("exterior") is None:
+        return _measure("smooth", title, [_row("inner faces", None, "info", "no `exterior` given to read them against")], ())
+    ext = _mesh_of(r.p["exterior"], r.base)
+    for b in r.parts:
+        p, k = _bends(b.mesh, ext)
+        if len(k) < 300:
+            rows.append(_row(b.id, None, "info", "too little plain inner wall to read"))
+            continue
+        bad = (k > BEND[0]) & (k < BEND[1])
+        share = 100 * float(bad.mean())
+        at = [round(float(x), 1) for x in np.median(p[bad], axis=0)] if bad.any() else None
+        rows.append(_row(b.id, share, "pass" if share <= LUMPY else "fail",
+                         f"{share:.0f}% of its walls' inner face neither runs straight nor follows the outside",
+                         unit="% of the face", limit={"max": LUMPY}, at=at,
+                         fix="draw the wall at an even thickness and let ribs carry what it cannot"))
+    return _measure("smooth", title, rows, ("process",))
+
+
+def _opens(r, b) -> int:
+    """The axis the product opens along at part b: the one its middle and
+    the other parts' lie farthest apart on; alone, its shallowest."""
+    c = [o.mesh.bounds.mean(axis=0) for o in r.parts if o is not b]
+    if not c:
+        return int(np.argmin(np.ptp(b.mesh.bounds, axis=0)))
+    return int(np.argmax(np.abs(np.mean(c, axis=0) - b.mesh.bounds.mean(axis=0))))
+
+
+def _idle(r, b, k):
+    """(mm3 of sheet that does no work, the biggest one's area, thickness,
+    reach and middle) lying across axis k inside part b."""
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components, dijkstra
+    from .interior import Columns, _gaps, _mesh_of
+    c = r.cols(b.id, k)
+    n, h, t = len(c.cell), c.h, c.hi - c.lo
+    e = Columns.of(_mesh_of(r.p["exterior"], r.base), k, r.frame)
+    lo, hi = e.across(c.cell, 0.5 * (c.lo + c.hi))
+    thin = np.isfinite(lo) & np.isfinite(hi) & (c.lo - lo > 0.6) & (hi - c.hi > 0.6) & (t <= RIGID) & (t > 0.15)
+    if not thin.any():
+        return 0.0, None
+    near, lim = np.zeros(n, bool), max(r.fit(g)[1] for g in r.groups)
+    for o in list(r.groups) + [x.id for x in r.parts if x is not b]:
+        for side in (-1, 1):
+            near |= _gaps(c, r.cols(o, k), side) <= lim
+    rank = np.arange(n) - np.searchsorted(c.cell, c.cell)
+    idx = np.full((c.nu * c.nv, int(rank.max()) + 1), -1)
+    idx[c.cell, rank] = np.arange(n)
+    idx = idx.reshape(c.nu, c.nv, -1)
+    E = []
+    for A, B in ((idx[:-1], idx[1:]), (idx[:, :-1], idx[:, 1:])):
+        for i in range(idx.shape[2]):
+            for j in range(idx.shape[2]):
+                a, q = A[..., i].ravel(), B[..., j].ravel()
+                m = (a >= 0) & (q >= 0)
+                a, q = a[m], q[m]
+                E.append(np.c_[a, q][np.minimum(c.hi[a], c.hi[q]) - np.maximum(c.lo[a], c.lo[q]) > 0.05])
+    E = np.concatenate(E)
+    root = np.zeros(n, bool)
+    for a, q in ((0, 1), (1, 0)):
+        root[E[thin[E[:, a]] & ~thin[E[:, q]], a]] = True
+    E = E[thin[E].all(axis=1)]
+    G = coo_matrix((np.full(2 * len(E), h), (np.r_[E[:, 0], E[:, 1]], np.r_[E[:, 1], E[:, 0]])), (n, n)).tocsr()
+    lab = connected_components(G, directed=False)[1]
+
+    def away(q):
+        return dijkstra(G, indices=np.flatnonzero(q), min_only=True) if q.any() else np.full(n, np.inf)
+    reach, load = away(root), away(near & thin)
+    idle = thin & np.isfinite(reach) & (reach > STAND * t) & (load > STAND * t)
+    if not idle.any():
+        return 0.0, None
+    vol = float(t[idle].sum()) * h * h
+    big = np.bincount(lab[idle]).argmax()
+    q = idle & (lab == big)
+    u, v = c.uv(c.cell[q])
+    at = np.zeros(3)
+    at[k], at[(k + 1) % 3], at[(k + 2) % 3] = np.median(0.5 * (c.lo + c.hi)[q]), np.median(u), np.median(v)
+    return vol, {"area": float(q.sum()) * h * h, "thick": float(np.median(t[q])), "reach": float(reach[q].max()),
+                 "at": [round(float(x), 1) for x in at]}
+
+
+def shelves(r) -> dict:
+    """Sheets across the way the product opens that nothing rests on."""
+    from .interior import _measure, _row
+    title, rows = "No shelf that carries nothing", []
+    if r.p.get("exterior") is None or not r.groups:
+        return _measure("shelves", title, [_row("shelves", None, "info", "no `exterior` given to tell inside from outside")], ())
+    for b in r.parts:
+        k = _opens(r, b)
+        vol, big = _idle(r, b, k)
+        share = 100 * vol / abs(float(b.mesh.volume))
+        why = (f"{vol:.0f} mm^3 of shelf across {'xyz'[k]} with nothing on it; the largest is {big['area']:.0f} mm^2, "
+               f"{big['thick']:.1f} mm thick, and reaches {big['reach']:.1f} mm from what carries it") if vol >= 1 else \
+            f"every shelf across {'xyz'[k]} is short or carries something"
+        rows.append(_row(b.id, share, "pass" if share <= IDLE else "fail", why, unit="% of the part", limit={"max": IDLE},
+                         fix="take it out, or stand what it should hold on a rib from the nearest wall",
+                         **({"at": big["at"]} if big else {})))
+    return _measure("shelves", title, rows, ("ribs",))
+
+
+def open_rows(r) -> list[dict]:
+    """Each opening the product draws, against the housing alone."""
+    from scipy import ndimage
+    from .interior import Columns, _mesh_of, _row, union
+    rows, acc = [], r.accuracy()[0]
+    for o in r.p.get("openings") or []:
+        way = o.get("inward")
+        if o.get("shape") is None or not (isinstance(way, str) and len(way) == 2):
+            continue
+        k = "xyz".index(way[1])
+        housing = union([r.cols(b.id, k) for b in r.parts])
+        shape = _mesh_of(o["shape"], r.base)
+        slots = list(shape.split(only_watertight=False)) or [shape]
+        lost, worst = [], 0.0
+        for m in slots:
+            c = Columns.of(m, k, r.frame)
+            mask = c.mask()
+            d = ndimage.distance_transform_edt(mask) * c.h
+            core = d > min(acc, 0.5 * float(d.max()))          # its edge may be out by the process
+            full = np.zeros(mask.size, bool)
+            i = np.searchsorted(housing.cell, c.cell)
+            for _ in range(int(np.bincount(housing.cell).max(initial=0))):
+                j = np.minimum(i, len(housing.cell) - 1)
+                ok = housing.cell[j] == c.cell
+                full[c.cell[ok & (np.minimum(housing.hi[j], c.hi) - np.maximum(housing.lo[j], c.lo) > acc)]] = True
+                i = i + 1
+            share = 100 * float(full.reshape(mask.shape)[core].mean())
+            worst = max(worst, share)
+            if share > SHUT:
+                lost.append([round(float(x), 1) for x in m.bounds.mean(axis=0)])
+        size = f"{len(slots)} slots" if len(slots) > 1 else "it is"
+        rows.append(_row(f"{o.get('id')}: open", worst, "fail" if lost else "pass",
+                         (f"{len(lost)} of {size} closed" if len(slots) > 1 else f"{worst:.0f}% of it is filled") + " by the housing"
+                         if lost else f"{size} open right through the housing", unit="% filled", limit={"max": SHUT},
+                         fix="cut the opening the brief drew", **({"at": lost[:6]} if lost else {})))
+    return rows
 
 
 def _typical(r, b):

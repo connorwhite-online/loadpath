@@ -185,3 +185,73 @@ def test_halves_that_only_touch_do_not_locate_each_other(lip, held, verdict):
     assert r["verdict"] == verdict and r["value"] == (5 if lip else 1)
     if lip:
         assert r["slides"]["+x"] == pytest.approx(0.4, abs=1e-3)
+
+
+def _wavy(amp, across=1.0):
+    """A shell whose floor's inner face waves by +-amp mm, 14 mm from crest to crest."""
+    import numpy as np
+    n = 81
+    x, y = np.meshgrid(np.linspace(1.5, 58.5, n), np.linspace(1.5, 38.5, n), indexing="ij")
+    z = 2.0 + amp * np.sin(2 * np.pi * x / 14) * np.cos(2 * np.pi * y * across / 14)
+    top = np.c_[x.ravel(), y.ravel(), z.ravel()]
+    v = np.r_[top, top + [0, 0, 1] * (18.5 - top)]
+    i = np.arange(n * n).reshape(n, n)
+    a, b, c, d = i[:-1, :-1].ravel(), i[1:, :-1].ravel(), i[1:, 1:].ravel(), i[:-1, 1:].ravel()
+    f = np.r_[np.c_[a, c, b], np.c_[a, d, c], np.c_[a, b, c] + n * n, np.c_[a, c, d] + n * n]
+    for e in (i[:, 0], i[-1], i[::-1, -1], i[0, ::-1]):
+        f = np.r_[f, np.c_[e[:-1], e[1:], e[1:] + n * n], np.c_[e[:-1], e[1:] + n * n, e[:-1] + n * n]]
+    void = trimesh.Trimesh(v, f, process=False)
+    solid = tm(box((60, 40, 20), (0, 0, 0)))
+    return trimesh.util.concatenate([solid, trimesh.Trimesh(void.vertices, void.faces[:, ::-1], process=False)])
+
+
+@pytest.mark.parametrize("amp, across, verdict", [(0.0, 1, "pass"), (0.2, 1, "fail"), (0.02, 1, "pass")])
+def test_a_lumpy_inner_face_fails_and_a_plain_one_passes(amp, across, verdict):
+    p = {**product(shell(1.5), [BLOCK]), "parts": [{"id": "shell", "shape": _wavy(amp, across), "process": "sls", "material": "pa12"}]}
+    assert std.smooth(_Reading(p, None))["rows"][0]["verdict"] == verdict
+
+
+def test_an_inner_face_that_follows_a_round_outside_is_not_lumpy():
+    ball = trimesh.creation.icosphere(subdivisions=5, radius=25.0)
+    inside = trimesh.creation.icosphere(subdivisions=5, radius=23.5)
+    wall = trimesh.util.concatenate([ball, trimesh.Trimesh(inside.vertices, inside.faces[:, ::-1], process=False)])
+    p = {"exterior": ball, "parts": [{"id": "shell", "shape": wall, "process": "sls", "material": "pa12"}],
+         "components": [{"id": "block", "shape": tm(box((8, 8, 8), (-4, -4, -4)))}]}
+    r = std.smooth(_Reading(p, None))["rows"][0]
+    assert r["verdict"] == "pass" and r["value"] < 3
+
+
+@pytest.mark.parametrize("reach, z, verdict", [(12, 11.5, "fail"), (3, 11.5, "pass"), (12, 5.8, "pass")])
+def test_a_shelf_fails_when_it_is_long_and_nothing_rests_on_it(reach, z, verdict):
+    # BLOCK stands from z 7 to 13 beside the wall: a shelf 0.2 mm under it bears it, one off its far side does not
+    s = shell(1.5) + (box((reach, 37, 1), (58.5 - reach, 1.5, z)) if z > 7 else box((14, 14, 1), (1.5, 1.5, z)))
+    r = std.shelves(_Reading(product(s, [BLOCK]), None))["rows"][0]
+    assert r["verdict"] == verdict
+    if verdict == "fail":              # walls carry it on three sides, each for 3 mm
+        assert r["value"] == pytest.approx(100 * (12 - 3) * (37 - 2 * 3) / abs(tm(s).volume), rel=0.1)
+
+
+def test_a_vent_the_brief_drew_and_the_housing_closed_fails_slot_by_slot():
+    slots = [box((2, 10, 4), (10 + 6 * i, 15, -1)) for i in range(5)]
+    vent = {"id": "vent", "inward": "+z", "shape": tm(sum(slots[1:], slots[0]))}
+    whole = product(shell(1.5) - sum(slots[1:], slots[0]), [BLOCK], openings=[vent])
+    assert std.open_rows(_Reading(whole, None))[0]["verdict"] == "pass"
+    r = std.open_rows(_Reading(product(shell(1.5) - sum(slots[2:], slots[1]), [BLOCK], openings=[vent]), None))[0]
+    assert r["verdict"] == "fail" and "1 of 5 slots" in r["why"] and r["at"][0][0] == pytest.approx(11, abs=0.1)
+
+
+def test_a_round_hole_where_a_square_one_was_drawn_is_not_the_opening():
+    import numpy as np
+    hole = tm(box((20, 20, 4), (20, 10, -1)))
+    cyl = trimesh.creation.cylinder(radius=10, height=4, sections=96, transform=trimesh.transformations.translation_matrix((30, 20, 1)))
+    from test_interior import m3d
+    c = m3d.Manifold(m3d.Mesh(np.asarray(cyl.vertices, np.float32), np.asarray(cyl.faces, np.uint32)))
+    r = std.open_rows(_Reading(product(shell(1.5) - c, [BLOCK], openings=[{"id": "eye", "inward": "+z", "shape": hole}]), None))[0]
+    assert r["verdict"] == "fail" and 10 < r["value"] < 22          # 1 - pi / 4 = 21 %, less the edge the process may move
+
+
+def test_what_makes_it_a_product_is_said_first_and_nothing_offsets_it():
+    good, bad = grade(tray()), grade(tray(held=None))
+    assert good["mustPass"] == {"ok": True, "measures": ["holding", "pieces", "seams", "assembly"], "fails": []}
+    assert not bad["mustPass"]["ok"] and bad["mustPass"]["fails"][0]["measure"] == "assembly"
+    assert bad["summary"].startswith("NOT A WORKING PRODUCT: lid does not go together or stay shut.")

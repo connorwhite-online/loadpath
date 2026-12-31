@@ -71,20 +71,31 @@ under the same `format`.
 | measure | what is read | limit |
 |---|---|---|
 | `holding` | how far each turn about x, y and z moves its farthest point before a stop | 2 x floor held; later warns, never fails |
-| `holding` | each direction: how far the part slides before it meets a stop; a stop is a printed part, or a component itself held that way, never a pouch cell | 2 x floor, plus a cell's `growth` |
-| `clearance` | play across each pair of stops; depth of any part inside another | at least floor, plus a cell's `growth`; less warns with the share that jams, under floor / 3 fails (warns where a fastener pulls two parts onto it) |
+| `holding` | each direction: how far the part slides before it meets a stop; a stop is a printed part, or a component itself held that way that is no lighter than what leans on it; nothing leans on a pouch cell, and a cell stands on no other part's chips | 2 x floor, plus a cell's `growth` |
+| `clearance` | play across each pair of stops; depth of any part inside another | at least floor, plus a pouch cell's `growth` (10% of its thickness where not given), which tape or a clamp does not excuse; less warns with the share that jams, under floor / 3 fails (warns where a fastener pulls two parts onto it) |
 | `openings` | the port's face against the opening in front of it: centring, room round it (round its mouth when it stands behind the wall), share covered | floor |
 | `openings` | plug reach: how far the port's face is inside the surface | USB-IF: 0.2 mm, at most 0.45, or an opening the largest overmould fits |
+| `openings` | each opening the brief drew, slot by slot, against the housing alone (the dome or socket that fills it does not count) | at most 10% of a slot filled |
 | `assembly` | taken apart by straight pulls, the given way in, up to three slides and a pull, or a tilt and a slide; a declared snap may flex past its undercut if a beam as long as the part could; what closes the product is fastened | it fits |
 | `pieces` | bodies in each part; the rest is read on the largest | 1 |
 | `seams` | each printed part against the others: how far it slides before a lip, tongue or groove stops it | within 2 x the two faces' accuracy, every way but the one it comes off; screws may do it instead |
 | `walls` | the thinnest wall the process can form; spread of thickness | the process's minimum wall; a filament skin flat on the bed, 0.5 mm |
 | `lumps` | printed: the share of a part that hollows could take out and leave 2 mm all round. Moulded: the largest ball that fits, against the wall | printed 1%; moulded 1.25 of the wall |
+| `smooth` | the inner face of each outer wall: the share that neither runs straight nor follows the outside, bent gently (radius 10 to 50 mm) | 15% |
+| `shelves` | sheets across the way the product opens, farther than 3 of their thickness from what carries them, with nothing resting there | 1% of the part |
 | `material` | plastic divided by the outside it covers, for the whole and for each part | whole 2 mm, part 3 mm; with `wall` given, no more than 1.69 of it either |
 | `press` | a push on each unbacked stretch of outer wall, as a clamped plate, against the gap behind it and the part's own play | nothing behind is squeezed at 10 N, or at `press` |
 | `wiring` | the widest wire that gets from one part to the other through the space left | the wire's own width; a pouch cell with no `wires` needs a pair of AWG 28 leads |
 | `service` | what has to come off before the battery does | nothing glued; glue on the cell itself warns |
 | `space` | how much of the cavity is filled, how far off centre the contents are, plastic | none: `info` |
+
+### What nothing can offset
+
+`holding`, `pieces`, `seams` and `assembly` make it a product at all: each part
+is held, nothing is loose inside, the halves locate each other, it goes
+together and stays shut. The report's `mustPass` lists what fails of these, and
+the summary starts with it: `NOT A WORKING PRODUCT: battery not held; ...`,
+however many other readings pass.
 
 `floor` is the play a seat needs so the part goes in when both come out at
 their tolerances: the root sum square of the process's accuracy and the
@@ -106,6 +117,9 @@ in `loadpath.interior.SOURCES` and in each report.
 | thickest plain wall, one part | 3 mm | Materialise, SLS PA12: 2 to 3 mm for a hollowed model |
 | most plastic on a drawn wall | 1.69 x wall | derived from the ribbing rules: ribs 0.6 of the wall, 3 walls tall, 2 apart (HLH Rapid) |
 | moulded wall variation | 25%; over 15% warns | Plastics Technology: 25% amorphous, 15% semi-crystalline |
+| lumpy inner face | 15% | a choice: six makers' walls read 0 to 8%, seven lumpy ones 27 to 52%. The 50 mm radius strays 0.25 mm in 10 mm, what a printed face can be out |
+| idle shelf | 3 thicknesses | the ribs' own limit (HLH Rapid) |
+| a pouch cell's growth | 10% of its thickness | Jauch, Guide to the Design of Lithium Polymer Batteries, 02-2019 |
 | battery removal | no heat or solvent | Regulation (EU) 2023/1542, article 11, from 18 February 2027 |
 | push on the case | 10 N | the lightest steady force of IEC 62368-1, annex T |
 | wall under a push | w = F R² / 16 pi D | Roark, clamped round plate |
@@ -205,11 +219,9 @@ fails: a plug with the largest allowed overmould stops at the wall.
 
 ## Not read yet
 
-Two things the eye catches and no number here does yet: a lip much wider than
-the wall (a limit on idle plates, 3 walls, also failed the makers' own
-partition walls), and inner faces that waver (measured against a local
-quadratic, a maker's watch front read rougher than the puck). Also
-strain in a snap's own hook, turning and sliding at once, the bend a lead
+An opening cut wider than drawn (`exterior untouched` in the enclosure's own
+checks reads that), how far a seat's shelf gives under the part on it (the
+strength check loads it), whether air really passes a vent, strain in a snap's own hook, turning and sliding at once, the bend a lead
 needs (`wires.py` lays an enclosure's own), draft on milled parts, and any
 material limit for metal.
 The skin is never cut: the exterior is the designer's, and a part through

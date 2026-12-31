@@ -2708,7 +2708,7 @@ def design_and_check(r: dict, out_dir: str, pitches=None, iterations=None, time_
     try:
         from .interior import run_interior
         rep = run_interior(out_dir, on_progress=on_progress)
-        out["interior"] = {k: rep[k] for k in ("ok", "summary", "passed", "judged")}
+        out["interior"] = {k: rep[k] for k in ("ok", "summary", "passed", "judged", "mustPass")}
         out["interior"]["fails"] = {m["id"]: n for m in rep["measures"] if (n := m["judged"] - m["passed"])}
         out["interior"]["report"] = os.path.join(out_dir, "interior.json")
     except Exception as exc:                          # noqa: BLE001 - a report that cannot be read says so

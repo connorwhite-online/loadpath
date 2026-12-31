@@ -97,8 +97,11 @@ SOURCES = {
             "from": "derived (tolstack.py); https://formlabs.com/support/Design-specifications-for-3D-models-Fuse-1/",
             "read": "2026-12-31"},
     "pouch": {"what": "a pouch cell's compartment must allow for some expansion, protect it from mechanical stress and "
-                      "have no sharp edges (no percentage is given, so none is assumed: `growth` declares it)",
-              "from": "https://batteryuniversity.com/article/pouch-cell-small-but-not-trouble-free",
+                      "have no sharp edges; it gets up to 10% thicker over its life, taken where `growth` is not given. "
+                      "Parts, solder joints and board edges can press into or rub a cell",
+              "from": "https://batteryuniversity.com/article/pouch-cell-small-but-not-trouble-free; 10%: Jauch, Guide to the "
+                      "Design of Lithium Polymer Batteries, 02-2019 (interiorlayout.py); parts on a cell: "
+                      "https://www.ufinebattery.com/blog/lipo-battery-and-pcb-design/ (search extract)",
               "read": "2026-12-31"},
     "statics": {"what": "a push-only support holds a body still only if the body's centre of mass lies over the "
                         "contacts' convex hull", "from": "statics"},
@@ -594,7 +597,31 @@ class _Reading:
         return f, 2 * f
 
     def growth(self, g):
-        return self.comps[g].d.get("growth")
+        """mm a cell grows along its thinnest way over its life: as given,
+        or the share interiorlayout.py reserves for a pouch cell."""
+        from .interiorlayout import swelling
+        b = self.comps[g]
+        got = swelling({**b.d, "kind": self.kind.get(g)}, np.ptp(b.mesh.bounds, axis=0))
+        return got[1] if got else None
+
+    def mass(self, g):
+        """(kg or None, mm3) of a group."""
+        m = [self.comps[i].d.get("mass") for i in self.groups[g]]
+        return sum(map(float, filter(None, m))) or None, sum(abs(float(self.comps[i].mesh.volume)) for i in self.groups[g])
+
+    def leans(self, g, o) -> str | None:
+        """Why component `o` may not be what stops `g`, or None if it may. A
+        door or cover given as a component is housing."""
+        if self.comps[o].d.get("external"):
+            return None
+        if self.kind.get(o) == "pouch-cell":
+            return f"the pouch cell {o}, which nothing may press on"
+        if (self.kind.get(g) or "").endswith("cell"):
+            return f"{o}, whose parts a cell may not stand on"
+        (mg, vg), (mo, vo) = self.mass(g), self.mass(o)
+        if (mg > mo) if mg and mo else vg > vo:
+            return f"{o}, which is lighter: its parts would carry {g} in a drop"
+        return None
 
     def travel(self, g) -> dict:
         """{direction: {gap, by, at, contacts}} of one group: how far it
@@ -678,7 +705,7 @@ class _Reading:
         lo = np.min([self.comps[i].mesh.bounds[0] for i in self.groups[g]], axis=0)
         hi = np.max([self.comps[i].mesh.bounds[1] for i in self.groups[g]], axis=0)
         stops = [b.id for b in self.parts] + [o for o in self.groups if o != g and _declared(self, o)
-                                              and self.kind.get(o) != "pouch-cell"]
+                                              and self.leans(g, o) is None]
         out = {}
         for axis in range(3):
             a, b = (axis + 1) % 3, (axis + 2) % 3
@@ -768,7 +795,7 @@ def _holding(r: _Reading, travel) -> dict:
                 if (g, d) in how:
                     continue
                 for o, gap in sorted(travel[g][d]["each"].items(), key=lambda x: x[1]):
-                    solid = o in parts or ((o, d) in held and r.kind.get(o) != "pouch-cell")
+                    solid = o in parts or ((o, d) in held and r.leans(g, o) is None)
                     if solid and gap <= limit(g, d):
                         held.add((g, d))
                         how[g, d] = (o, gap)
@@ -789,14 +816,15 @@ def _holding(r: _Reading, travel) -> dict:
             elif not math.isfinite(t["gap"]):
                 dirs[d] = {"state": "open", "by": None, "gap": None}
             else:
-                pouch = r.kind.get(t["by"]) == "pouch-cell"
                 near = t["gap"] <= limit(g, d)
-                dirs[d] = {"state": "on-cell" if pouch and near else "on-loose" if near else "loose", "by": t["by"],
-                           "gap": round(t["gap"], 3)}
+                lean = r.leans(g, t["by"]) if near and t["by"] not in parts else None
+                state = "loose" if not near else "on-loose" if not lean else \
+                    "on-cell" if r.kind.get(t["by"]) == "pouch-cell" else "on-part"
+                dirs[d] = {"state": state, "by": t["by"], "gap": round(t["gap"], 3), **({"lean": lean} if lean else {})}
         bad = [d for d in AXES if dirs[d]["state"] != "held"]
         say = {"open": "nothing there at all", "loose": "slides {gap:.1f} mm to {by}",
-               "on-cell": "stopped only by the pouch cell {by}", "on-loose": "stopped only by {by}, itself not held"}
-        txt = "; ".join(f"{d} {say[dirs[d]['state']].format(gap=dirs[d]['gap'] or 0, by=dirs[d]['by'])}" for d in bad)
+               "on-cell": "stopped only by {lean}", "on-part": "stopped only by {lean}", "on-loose": "stopped only by {by}, itself not held"}
+        txt = "; ".join(f"{d} {say[dirs[d]['state']].format(gap=dirs[d]['gap'] or 0, by=dirs[d]['by'], lean=dirs[d].get('lean'))}" for d in bad)
         off = [d for d in AXES if dirs[d].get("offCentre")]
         why = (f"held {6 - len(bad)} of 6 ways" + (f": {txt}" if bad else "")
                + (f"; pushed {', '.join(off)} it bears to one side of its centre of mass" if off else ""))
@@ -844,24 +872,24 @@ def _clearance(r: _Reading, travel) -> dict:
                      "+": None if not math.isfinite(hi["gap"]) else round(hi["gap"], 3)}
             need, why = floor, "tolerances of the seat and the part"
             pouch = r.kind.get(g) == "pouch-cell" and k == thin
-            if pouch and r.growth(g):
-                need, why = floor + float(r.growth(g)), "tolerances plus the cell's growth"
+            if pouch:
+                need, why = floor + float(r.growth(g)), "tolerances plus the cell's growth over its life"
             if not math.isfinite(play):
                 rows.append(_row(name, None, "info", "open on one side, so nothing can pinch it", sides=sides))
                 continue
             jam = 0.5 * math.erfc(3 * (play - (need - floor)) / floor / math.sqrt(2))
-            v = "pass" if play >= need - 0.005 else "warn" if dec or play - (need - floor) > floor / 3 else "fail"
+            # tape or a clamp takes up a seat's tolerance, not a cell that grows
+            v = "pass" if play >= need - 0.005 else "warn" if (dec and not pouch) or play - (need - floor) > floor / 3 else "fail"
             two = {b.id: _held(b) for b in r.parts if b.id in (lo["by"], hi["by"])}
-            clamp = v == "fail" and len(two) == 2 and any(two.values())
+            clamp = v == "fail" and not pouch and len(two) == 2 and any(two.values())
             v = "warn" if clamp else v
             txt = f"{play:.2f} mm of play between {lo['by']} and {hi['by']}; {need:.2f} needed ({why})"
             if clamp:
                 txt += f"; {next(filter(None, two.values()))} pulls them onto it, so about {100 * jam:.0f}% do not close flush"
             elif v != "pass":
                 txt += f"; about {100 * jam:.0f}% of pairs jam as made"
-            if pouch and not r.growth(g):
-                txt += ". A pouch cell must be left room to swell; `growth` (mm) is not given, so only the fit is judged"
-                v = "warn" if v == "pass" and play < 2 * floor else v
+            if pouch and r.comps[g].d.get("growth") is None:
+                txt += ". `growth` (mm) is not given: 10% of its thickness is taken"
             rows.append(_row(name, play, v, txt, limit={"min": round(need, 3)}, sides=sides,
                              jam=round(jam, 4),
                              fix=f"open the seat to {need:.2f} mm of play, or take the slack with a compliant rib",
@@ -943,6 +971,8 @@ def _openings(r: _Reading) -> dict:
                          limit={"min": round(floor, 3)}, margins=margins, fix="widen the opening on its near side"))
         rows.append(_plug(f"{name}: plug reach", b, float(recess), sorted((np.ptp(iu) + 1) * h for iu in (iu, iv)),
                           r.accuracy()[0]))
+    from .interiorstandard import open_rows
+    rows += open_rows(r)
     if not rows:
         need = [o for o in ops]
         rows = [_row(o, None, "unmeasured", "no component says it lines up with this opening (`alignTo`)")
@@ -1449,6 +1479,19 @@ def _space(r: _Reading) -> dict:
 
 
 # ------------------------------------------------------------------ report
+# What makes it a product at all: each part held, no crumb loose inside, the halves located, and it goes together, comes
+# apart and stays shut. No count of other passes offsets one of these.
+MUST = {"holding": "not held", "pieces": "in loose pieces", "seams": "not located by the other part", "assembly": "does not go "
+        "together or stay shut"}
+
+
+def _said(short) -> str:
+    by = {}
+    for f in short:
+        by.setdefault(f["measure"], []).append(str(f["subject"] or "").split(": stays shut")[0])
+    return "; ".join(f"{', '.join(dict.fromkeys(filter(None, v))) or k} {MUST[k]}" for k, v in by.items())
+
+
 def grade(product: dict, base_dir: str | None = None, pictures: str | None = None, h: float = 0.2,
           on_progress=None) -> dict:
     """The report (docs/INTERIOR.md). `pictures`: a folder for the section
@@ -1461,18 +1504,21 @@ def grade(product: dict, base_dir: str | None = None, pictures: str | None = Non
     ms = [_holding(r, travel), _clearance(r, travel), _openings(r), _assembly(r, travel)]
     say({"stage": "interior", "message": "walls"}, None)
     from . import interiorstandard as std
-    ms += [std.pieces(r), std.seams(r), _walls(r), std.lumps(r), std.press(r, travel), std.wiring(r), std.service(r), _space(r),
+    ms += [std.pieces(r), std.seams(r), _walls(r), std.lumps(r), std.smooth(r), std.shelves(r), std.press(r, travel), std.wiring(r), std.service(r), _space(r),
            _making(r), _material(r)]
     pics = []
     if pictures:
         from .interiorsections import section_pictures
         say({"stage": "interior", "message": "sections"}, None)
-        pics = section_pictures(r, travel, pictures)
+        pics = section_pictures(r, travel, pictures, ms[0], ms[1])
     fails = [(m["id"], q) for m in ms for q in m["rows"] if q["verdict"] == "fail"]
+    short = [{"measure": m, "subject": q["subject"], "why": q["why"]} for m, q in fails if m in MUST]
+    short += [{"measure": m["id"], "subject": None, "why": "not measured"} for m in ms if m["id"] in MUST and m["verdict"] == "unmeasured"]
     un = [m["id"] for m in ms if m["verdict"] == "unmeasured"]
     judged = sum(m["judged"] for m in ms)
     return {"format": FORMAT, "name": product.get("name"), "ok": not fails and not un,
-            "summary": (f"{judged - len(fails)} of {judged} readings pass"
+            "mustPass": {"ok": not short, "measures": list(MUST), "fails": short},
+            "summary": ((f"NOT A WORKING PRODUCT: {_said(short)}. " if short else "") + f"{judged - len(fails)} of {judged} readings pass"
                         + (f"; {len(fails)} fail in {', '.join(dict.fromkeys(f[0] for f in fails))}" if fails else "")
                         + (f"; not measured: {', '.join(un)}" if un else "")),
             "passed": judged - len(fails), "judged": judged, "accuracy": {"value": acc[0], "from": acc[1]},

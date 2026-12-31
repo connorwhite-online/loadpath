@@ -46,7 +46,17 @@ def _fill(ax, loops, color, z):
     ax.add_patch(PathPatch(Path(v, c), facecolor=color, edgecolor="#222222", lw=0.4, zorder=z))
 
 
-def section_pictures(r, travel: dict, folder: str) -> list[dict]:
+def _state(g, along: str, side: str, holding: dict, clearance: dict) -> tuple[bool, str]:
+    """(good, what to write beside the gap) of one arrow, from the rows the
+    score is made of, so the picture cannot say more than the score."""
+    row = next(q for q in holding["rows"] if q["subject"] == g)
+    state = row["directions"][side + along]["state"]
+    room = next((q["verdict"] for q in clearance["rows"] if q["subject"] == f"{g} along {along}"), None)
+    word = "" if state in ("held", "loose", "open") else " not a stop"
+    return state == "held" and room != "fail", word or (" no room" if room == "fail" else "")
+
+
+def section_pictures(r, travel: dict, folder: str, holding: dict, clearance: dict) -> list[dict]:
     """One picture per component group into `folder`; [{subject, path, planes}]."""
     from matplotlib.backends.backend_agg import FigureCanvasAgg
     from matplotlib.figure import Figure
@@ -78,12 +88,12 @@ def section_pictures(r, travel: dict, folder: str) -> list[dict]:
                     t = travel[g][("+" if s > 0 else "-") + "xyz"[along]]
                     p = np.array([mid[a], mid[b]])
                     p[j] = end[along]
-                    ok = math.isfinite(t["gap"]) and t["gap"] <= limit
+                    ok, word = _state(g, "xyz"[along], "+" if s > 0 else "-", holding, clearance)
                     q = p.copy()
                     q[j] += s * (0.07 * float((r.hi - r.lo).max()))
                     ax.annotate("", q, p, arrowprops={"arrowstyle": "->", "color": _GOOD if ok else _BAD, "lw": 1.6},
                                 zorder=6)
-                    ax.text(*q, "open" if not math.isfinite(t["gap"]) else f"{t['gap']:.1f}", fontsize=9,
+                    ax.text(*q, "open" if not math.isfinite(t["gap"]) else f"{t['gap']:.1f}{word}", fontsize=9,
                             color="white", ha="center", va="center", zorder=7,
                             bbox={"boxstyle": "round,pad=0.2", "fc": _GOOD if ok else _BAD, "ec": "none"})
             ax.set_xlim(r.lo[a] - 3, r.hi[a] + 3)
@@ -94,7 +104,7 @@ def section_pictures(r, travel: dict, folder: str) -> list[dict]:
             ax.set_ylabel("xyz"[b])
         label = subject if subject == g else f"{subject} on {g}"
         fig.suptitle(f"{r.p.get('name') or 'product'}: {label}   (mm the group can slide before it meets something; "
-                     f"red: over {limit:.2f})", fontsize=12)
+                     f"red: over {limit:.2f}, no room, or nothing it may rest on)", fontsize=12)
         fig.tight_layout()
         if os.path.basename(subject) != subject:
             raise ValueError("component ids cannot include directory separators")

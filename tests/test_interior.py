@@ -302,3 +302,29 @@ def test_either_side_of_a_snap_may_be_the_one_that_flexes():
     p["parts"][1].update(process="milling", material="6061-t6", accuracy=0.05)
     r = row(grade(p), "assembly", "cap")
     assert r["verdict"] == "pass" and "past its snaps" in r["why"], r
+
+
+@pytest.mark.parametrize("what, mass, state", [("cell", 0.002, "on-part"), ("cap", 0.030, "on-part"), ("cap", 0.002, "held")])
+def test_only_a_light_part_may_lean_on_a_board_and_a_cell_never(what, mass, state):
+    # it stands 0.1 mm over the board, a post of the lid 0.1 mm over it: the board alone stops it falling
+    p = tray(lid=False)
+    z = 7.6 + 0.1
+    p["components"] = [dict(p["components"][0], held="screw"),
+                       {"id": what, "kind": "coin-cell" if what == "cell" else None, "mass": mass, "shape": tm(box((20, 14, 4), (8, 13, z)))}]
+    d = row(grade(p), "holding", what)["directions"]["-z"]
+    assert d["state"] == state and ("may not stand on" in d.get("lean", "")) == (what == "cell")
+
+
+@pytest.mark.parametrize("room, verdict", [(0.0, "fail"), (0.4, "fail"), (0.95, "pass")])
+def test_a_cell_needs_room_to_swell_even_when_it_is_taped(room, verdict, tmp_path):
+    # 5 mm thick, `growth` not said: 10% (0.5 mm) over its life, and the seat's own 0.36
+    p = tray(lid=False)
+    lid = box((60, 40, 1.5), (0, 0, 20)) + box((20, 14, 20 - 11 - room), (8, 13, 11 + room))
+    p["parts"].append({"id": "lid", "shape": tm(lid), "process": "sls", "material": "pa12", "held": "screw"})
+    p["components"] = [{"id": "cell", "kind": "pouch-cell", "held": "tape", "mass": 0.01, "shape": tm(box((30, 20, 5), (4, 10, 6)))}]
+    r = grade(p, pictures=str(tmp_path))
+    q = row(r, "clearance", "cell along z")
+    assert q["value"] == pytest.approx(room, abs=0.01) and q["verdict"] == verdict
+    from loadpath.interiorsections import _state
+    good, word = _state("cell", "z", "+", m(r, "holding"), m(r, "clearance"))         # what the picture draws
+    assert good == (verdict == "pass") and (word == " no room") == (verdict == "fail")
