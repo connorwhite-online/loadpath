@@ -139,6 +139,7 @@ def write(name: str, out: str, build=None, view=None, dims=False) -> str:
     from ...shapes import manifold_from_trimesh
     solid = {c["id"]: manifold_from_trimesh(load(os.path.join(src, c["shape"]))) for c in b["components"] if isinstance(c.get("shape"), str)}
     heavy = {c["id"]: c.get("mass", 0.0) for c in b["components"]}
+    far = []
     for c in b["components"]:
         # a gap the maker drew closer than the brief's own or loadpath's is told, not
         # guessed, to the lighter of the two: the pendant's motor stands in its board's notch with 0.04 mm
@@ -151,6 +152,8 @@ def write(name: str, out: str, build=None, view=None, dims=False) -> str:
             to = _shows(load(os.path.join(src, c["shape"])).bounds, mouths, outside)
             if to:
                 c["alignTo"] = to
+            elif c.get("held") == "glue":
+                far.append(c)
         if not c.get("installedOn"):
             c["place"] = "auto"                                          # without it a part stays where its CAD has it, which is the maker's place
         if isinstance(c.get("shape"), str):
@@ -165,6 +168,11 @@ def write(name: str, out: str, build=None, view=None, dims=False) -> str:
         to = c.get("alignTo")
         if to:
             to["face"] = name_of(to["face"])
+    shows = [c["id"] for c in b["components"] if c.get("alignTo") and c.get("held") == "glue" and not c.get("installedOn")]
+    if len(shows) == 1:                                                  # glued parts that meet something outside with the one that shows
+        for c in far:                                                    # (the pendant's charger magnets round its contacts): their
+            c["installedOn"] = shows[0]                                  # pattern is the charger's, so it is told, not placed
+            c.pop("place", None)
     drop = b["loads"].get("drop")
     if drop:
         drop["faces"] = [name_of(f) for f in drop["faces"]]
