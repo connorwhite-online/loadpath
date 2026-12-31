@@ -129,9 +129,30 @@ quick, 2 pinned cores, one run each; every part passes the separate validator, e
 
 Median 2.3 min warm against 7.0 cold; 2.0 to 5.4 times faster change by change, 3.0 at the median. Mass is within 6% of
 cold on four of the eight, at the most 6% heavier, and 12 to 51% lighter elsewhere, because quick's cold ladder stops after three parts with margin
-left and the warm search starts below it. A cold run at full resolution need not leave that gap.
+left and the warm search starts below it. At full resolution that gap is gone.
 
-`load-x2` was not run. `amazinghand-proximal-stall` cannot price a warm start: its baseline run finds no part that passes. The other four parts, and full resolution, are not measured.
+The same at full resolution (`--full`, 2026-12-31, one run each on 4 cores; voron-uhp-mount at 91bacf1 on a cloud box, voron-umbilical at
+a009acb on a GitHub runner; every rebuild was warm). SF is the run's own, confirmed on tets (umbilical: its margin times
+the goal of 2); the benchmark's validator reads voxels and its number is in brackets:
+
+| Part | Change | Warm min | g | SF | Cold min | g | SF |
+|---|---|---|---|---|---|---|---|
+| voron-uhp-mount-psu-weight | move-hole | 2.0 | 0.63 | 2.10 (1.83) | 5.6 | 0.66 | 2.90 (2.49) |
+| voron-uhp-mount-psu-weight | stretch-10 | 4.2 | 0.64 | 2.05 (1.68) | 6.5 | 0.65 | 2.04 (1.77) |
+| voron-uhp-mount-psu-weight | material-abs | 2.2 | 0.59 | 2.85 (2.60) | 3.1 | 0.58 | 2.49 (2.09) |
+| voron-uhp-mount-psu-weight | load-side | 1.6 | 0.67 | 2.06 (1.78) | 6.5 | 0.68 | 2.80 (2.19) |
+| voron-umbilical-mount-chain | move-hole | 1.1 | 1.08 | 6.55 (7.27) | 13.1 | 1.09 | 6.86 (7.28) |
+| voron-umbilical-mount-chain | stretch-10 | 1.6 | 1.12 | 7.61 (7.05) | 10.9 | 1.12 | 7.61 (7.05) |
+| voron-umbilical-mount-chain | material-abs | 1.5 | 0.94 | 5.63 (8.69) | 12.6 | 0.94 | 7.86 (9.03) |
+| voron-umbilical-mount-chain | load-side | 3.1 | 1.57 | 2.08 (1.84) | 10.5 | 1.53 | 2.68 (2.15) |
+
+Median 1.8 min warm against 8.5 cold; 1.4 to 12 times faster change by change. Mass is 5% lighter to 3% heavier than cold.
+Every run passes its own check. The voxel validator fails four of the warm parts and one of the cold ones under
+2.0: the warm search ends nearer the target (2.05 to 2.10), where the two readings disagree about the verdict. Which reading is right is open (#133).
+A full run on one box repeats itself to the milligram (voron-uhp-mount's baseline and four cold changes, run twice), so the spread
+here is between starts, not between repeats.
+
+`load-x2` was not run. `amazinghand-proximal-stall` cannot price a warm start: its baseline run finds no part that passes. The robot-arm parts at full resolution are not measured here (#133).
 
 Sections 2-6 below are the design; speed numbers there are predictions until the bench script (bench/rebuild.py, section 6, not written) measures them. Line numbers are of 2026-12-12.
 
