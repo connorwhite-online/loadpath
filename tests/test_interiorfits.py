@@ -14,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from test_interior import box, tm, tray
 
-from loadpath.interiorfits import ONE_SD, product_fits, seat_play, side_gap, tolerance_of, wall_accuracy
+from loadpath.interiorfits import ONE_SD, product_fits, seat_play, side_gap, tolerance_of, too_tight, wall_accuracy
 
 SEAT = math.hypot(0.3, 0.2)                          # PA12 by SLS +-0.3 mm against a board's +-0.2 mm
 BIAS = 0.15                                          # what SLS closes of a drawn gap (fits.HOLES)
@@ -27,6 +27,25 @@ def _phi(z):
 
 def _at(rep, subject):
     return next(q for q in rep["rows"] if q["subject"] == subject)
+
+
+def test_a_part_with_less_room_than_its_seat_needs_is_named_before_the_design():
+    # the pendant's board: 0.1 mm across, which a printed wall and a routed board do not hold together
+    def at(gap, to="skin", **more):
+        return {"auto": True, "bounds": [[0, 0, 0], [21, 15, 1.6]], "roomToSkin": 0.05,
+                "why": {"x": {"-": {"gap": gap, "to": to}, "+": {"gap": gap, "to": "skin"}},
+                        "y": {"-": {"gap": 0.0, "to": "skin"}, "+": {"gap": 0.4, "to": "skin"}}}, **more}
+    parts = [{"id": "board"}]
+    x, = too_tight(parts, {"board": at(0.05)}, "pa12", "sls")          # y has its play, all of it on one side
+    assert (x["axis"], x["between"]) == ("x", ["skin", "skin"])
+    assert x["need"] == pytest.approx(SEAT, abs=1e-3) and x["short"] == pytest.approx(SEAT - 0.1, abs=2e-3)
+    assert "bigger along x" in x["say"] and "+-0.3 mm, the part to +-0.2" in x["say"] and "use a process" not in x["say"]
+    x, = too_tight(parts, {"board": at(0.15)}, "pa12", "sls")
+    assert f"use a process that holds +-{math.sqrt(0.3 ** 2 - 0.2 ** 2):.2f} mm" in x["say"]
+    assert too_tight(parts, {"board": at(0.2)}, "pa12", "sls") == []
+    # a place the designer gave that lies in the wall
+    x, = too_tight(parts, {"board": {"auto": False, "roomToSkin": -0.4}}, "pa12", "sls")
+    assert x["axis"] is None and x["short"] == pytest.approx(0.4)
 
 
 def test_play_to_draw_is_the_chain_by_hand():

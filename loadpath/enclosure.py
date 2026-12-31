@@ -1130,6 +1130,9 @@ def enclosure(brief: dict, base_dir: str | None, out_dir: str, on_progress=None)
     from .schema import lint
     issues = [x for x in lint(study, "study") if x["level"] == "error"]
     placement = {k: {kk: vv for kk, vv in v.items()} for k, v in lay["components"].items()}
+    from .interiorfits import too_tight
+    tight_parts = too_tight(comps, placement, b.get("material", "pa12"), _process_kind(study))
+    warnings += [x.pop("say") for x in tight_parts]
     for k, v in placement.items():
         # a part aligned to an opening that did not get to its asked depth:
         # a plug may not reach a socket set back in the wall
@@ -1155,6 +1158,7 @@ def enclosure(brief: dict, base_dir: str | None, out_dir: str, on_progress=None)
     report = {"placement": {"components": placement, "order": pr["order"], "given": pr["given"],
                             "centerOfMass": lay["centerOfMass"], "mass": lay["mass"], "pitch": pr["pitch"],
                             **{k_: lay[k_] for k_ in ("balance", "spare") if lay.get(k_)},
+                            **({"tooTight": tight_parts} if tight_parts else {}),
                             "layoutsTried": tried, "blocked": pr["blocked"], "seconds": pr["seconds"]},
               "assembly": {"order": order, "components": {k: {kk: vv for kk, vv in v.items() if kk != "legs"}
                                                           for k, v in paths.items()},

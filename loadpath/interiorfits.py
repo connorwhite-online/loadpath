@@ -43,7 +43,7 @@ import numpy as np
 
 from .tolstack import stack_up
 
-__all__ = ["TOLERANCES", "tolerance_of", "wall_accuracy", "seat_play", "side_gap", "product_fits"]
+__all__ = ["TOLERANCES", "tolerance_of", "wall_accuracy", "seat_play", "side_gap", "too_tight", "product_fits"]
 
 _XYZ = "xyz"
 # the share that runs out when a gap is one standard deviation wide, one in six: past it a gap fails, as in
@@ -194,6 +194,50 @@ def side_gap(c: dict, size, material=None, process=None) -> tuple[list, str]:
     tol, src, _ = tolerance_of(c, size)
     why = f"half the seat's play by RSS: {rows[0]['from'][0]}; +-{', '.join(f'{t:g}' for t in tol)} mm along x, y, z: {src}"
     return [r["side"] for r in rows], why
+
+
+def too_tight(components: list, placed: dict, material=None, process=None) -> list[dict]:
+    """The placed parts with less room between what stands each side of them
+    (placement's `why`) than their seats need, before anything is designed:
+    [{part, axis, room, need, short, between, say}]. `need` is `side_gap`
+    twice, what interior.py asks of the finished product, plus what is left
+    for a cell to swell. A brief's `margin` can ask for less than its process
+    holds; the layout keeps to it, and this says so. Also the parts whose
+    given place is inside the skin (axis None)."""
+    by, rows = {c.get("id"): c for c in components}, []
+    for cid, v in placed.items():
+        c = by.get(cid) or {}
+        if not v.get("auto", True) and not c.get("external") and v.get("roomToSkin") is not None and v["roomToSkin"] < -0.05:
+            short = -float(v["roomToSkin"])
+            rows.append({"part": cid, "axis": None, "room": -round(short, 3), "need": 0.0, "short": round(short, 3), "between": ["skin"],
+                         "say": f"{cid}: its given place is {short:.2f} mm inside the skin: move it, or thin the wall there"})
+        if not v.get("why") or v.get("bounds") is None or c.get("external"):
+            continue
+        size = np.ptp(np.asarray(v["bounds"], float), axis=0)
+        # its own axes turn with it: `size` is as it lies, so the tolerance is read as it lies too
+        rows_ = seat_play(c, size, material, process)
+        if rows_[0]["worst"] is None:
+            continue
+        for k, a in enumerate(_XYZ):
+            ends = [v["why"].get(a, {}).get(s) or {} for s in "-+"]
+            if any(e.get("gap") is None for e in ends):
+                continue
+            room, need = sum(float(e["gap"]) for e in ends), float(rows_[k]["play"])
+            if room >= need - 0.02:                      # the gaps are given to 0.01 each
+                continue
+            tol = {q["id"] == c.get("id", "component"): float(q["tol"]) for q in rows_[k]["contributors"]}
+            wall, part, ends = tol[False], tol[True], [e.get("to") for e in ends]
+            left, short = room - float(rows_[k]["growth"]), need - room
+            holds = math.sqrt(left ** 2 - part ** 2) if left > part else 0.0
+            do = (f"Make the outside {short:.2f} mm bigger along {a}, or the wall {short / ends.count('skin'):.2f} mm thinner"
+                  if "skin" in ends else f"Move {ends[0]} and {ends[1]} {short:.2f} mm farther apart")
+            rows.append({"part": cid, "axis": a, "room": round(room, 3), "need": round(need, 3), "short": round(short, 3), "between": ends,
+                         "say": f"{cid}: {room:.2f} mm of room along {a} between {' and '.join(ends)}, {need:.2f} needed (the wall is "
+                                f"good to +-{wall:g} mm, the part to +-{part:g}"
+                                + (f", and the cell swells {rows_[k]['growth']:.2f}" if rows_[k]["growth"] else "") + f"). {do}"
+                                + (f", or use a process that holds +-{holds:.2f} mm" if holds >= 0.02 else
+                                   "; a finer process alone will not do, the part's own tolerance takes the room")})
+    return rows
 
 
 # --- a finished product ----------------------------------------------------
