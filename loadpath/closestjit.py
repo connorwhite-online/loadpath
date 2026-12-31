@@ -10,6 +10,8 @@ are checked against the whole grid on mixed facets and the Carrera
 assembly, including sample coordinates, owners and cell order.
 Shuffled duplicate filings and centroids rounded below the grid origin
 are checked against the expected cell offsets and ordered face lists.
+Grid sizing and per-axis bounds are checked against explicit cells
+on flat meshes and the original boxes on the full Carrera assembly.
 Triangle bounds are checked on rounded edges, a tie spanning cells
 and the reopened Carrera windows against the unpruned search.
 Ring termination is checked at a rounded cell boundary, on both sides
@@ -377,13 +379,22 @@ if _nb is not None:
 class Grid:
     """Triangles filed in a uniform grid of `cell` mm through points on
     them no farther than cell / 2 from any of their points (`brep._reps`):
-    a sliver goes into the cells along it, not into its bounding box."""
+    a sliver goes into the cells along it, not into its bounding box.
+    With `adapt_cell`, treat `cell` as a minimum and size the grid
+    for roughly four million cells before rounding each dimension."""
 
-    def __init__(self, tri, cell, reps=None):
+    def __init__(self, tri, cell, reps=None, *, adapt_cell=False):
         self.tri = np.ascontiguousarray(tri, np.float64)
+        # Reduce each coordinate separately, avoiding a three-value
+        # reduction per corner. Size from the unpadded mesh extents.
+        axes = tri.reshape(-1, 3).T
+        lo = np.array([axis.min() for axis in axes])
+        hi = np.array([axis.max() for axis in axes])
+        if adapt_cell:
+            size = np.maximum(hi - lo, 1e-9)
+            cell = max(float(cell), float(np.prod(size) / 4e6) ** (1 / 3), 1e-6)
         self.cell = float(cell)
-        self.lo = tri.reshape(-1, 3).min(0) - 1e-9
-        hi = tri.reshape(-1, 3).max(0)
+        self.lo = lo - 1e-9
         self.dims = np.maximum(np.ceil((hi - self.lo) / cell).astype(np.int64), 1)
         self.delta = 0.5 * self.cell
         key = self._batched_keys() if reps is None else self._keys(*reps, 0)
@@ -418,9 +429,10 @@ class Grid:
         block = _probe_block_size(2 * 3 * self.tri.itemsize)
         with np.errstate(over="ignore", under="ignore"):
             for rows in _probe_blocks(len(self.tri), block):
-                a, b, c = self.tri[rows].transpose(1, 0, 2)
-                bounds[rows, :3] = np.minimum(np.minimum(a, b), c) - pad
-                bounds[rows, 3:] = np.maximum(np.maximum(a, b), c) + pad
+                for k in range(3):
+                    a, b, c = self.tri[rows, :, k].T
+                    bounds[rows, k] = np.minimum(np.minimum(a, b), c) - pad[k]
+                    bounds[rows, k + 3] = np.maximum(np.maximum(a, b), c) + pad[k]
         return bounds
 
     def _keys(self, R, owner, first):

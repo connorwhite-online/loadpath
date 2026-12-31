@@ -331,6 +331,31 @@ def test_closest_grid_batches_preserve_cell_membership_and_ties(monkeypatch):
         assert done[-1] == (rings == 64)
 
 
+def test_closest_grid_sizes_from_unpadded_corner_extents():
+    from loadpath import closestjit
+
+    # The box has exactly 4 million cubic mm. Adding the origin
+    # margin before sizing would enlarge the cells and change filings.
+    tri = np.array([[[.125, 0., 0.], [0., .25, 0.], [0., 0., 0.]],
+                    [[100., 200., 200.], [99.75, 200., 200.], [100., 199.75, 200.]]])
+    grid = closestjit.Grid(tri, .25, adapt_cell=True)
+    assert grid.cell == 1.
+    np.testing.assert_array_equal(grid.dims, [101, 201, 201])
+    np.testing.assert_array_equal(grid.items, [0, 1])
+
+
+def test_closest_grid_preserves_requested_spacing_on_a_flat_mesh():
+    from loadpath import closestjit
+
+    tri = np.array([[[0., 1., 0.], [1., 0., 0.], [0., 0., 0.]]], np.float32)
+    grid = closestjit.Grid(tri, .25, adapt_cell=True)
+    assert grid.cell == .25
+    np.testing.assert_array_equal(grid.lo, tri.min(axis=(0, 1)) - 1e-9)
+    np.testing.assert_array_equal(grid.dims, [4, 4, 1])
+    assert np.all(grid.bounds[:, :3] <= tri.min(axis=1))
+    assert np.all(grid.bounds[:, 3:] >= tri.max(axis=1))
+
+
 def test_closest_grid_clamps_a_centroid_rounded_below_the_first_cell():
     from loadpath import closestjit
 

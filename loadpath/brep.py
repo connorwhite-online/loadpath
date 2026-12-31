@@ -194,9 +194,7 @@ def _closest(mesh, P, edge=0.5, k=16):
         tri = np.asarray(mesh.vertices, float)[np.asarray(mesh.faces, np.int64)]
         nrm = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
         nrm /= np.maximum(np.linalg.norm(nrm, axis=1, keepdims=True), 1e-300)
-        size = np.ptp(tri.reshape(-1, 3), axis=0)
-        cell = max(float(edge), float(np.prod(np.maximum(size, 1e-9)) / 4e6) ** (1 / 3), 1e-6)
-        grid = closestjit.Grid(tri, cell) if closestjit.available() else None
+        grid = closestjit.Grid(tri, edge, adapt_cell=True) if closestjit.available() else None
         cache = (edge, tri, nrm, grid)
         mesh._loadpath_closest = cache
     _, tri, nrm, grid = cache

@@ -7610,9 +7610,7 @@ class MeshForm:
             return self._nearest_numpy(X)
         if self._grid is None:
             tri = self.V[self.F]
-            size = np.ptp(tri.reshape(-1, 3), axis=0)
-            cell = max(self.resolution, float(np.prod(np.maximum(size, 1e-9)) / 4e6) ** (1 / 3), 1e-6)
-            self._grid = closestjit.Grid(tri, cell)
+            self._grid = closestjit.Grid(tri, self.resolution, adapt_cell=True)
         C, t, done = self._grid.closest(X)
         far = np.flatnonzero(~done)
         if len(far):

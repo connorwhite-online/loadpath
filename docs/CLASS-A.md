@@ -7074,6 +7074,61 @@ in position or normal. The four accepted windows retained their
 A+ joins and identical zebra images. The wiper control still
 failed the deviation gate.
 
+### Reusing mesh extents for the reference grid
+
+Both `MeshForm` and `brep._closest` used to measure the span of
+the mesh to choose a cell size. The grid then measured the same
+corners again. Compute the minimum and maximum of each coordinate
+once, using separate one-dimensional reductions. Only triangle
+corners count. An unreferenced vertex cannot enlarge the grid.
+
+Use the unpadded spans for the volume estimate. As before, floor
+each span at 1e−9 mm, divide their product by four million and
+take the cube root. The largest of this value, the requested spacing
+and 1e−6 mm gives the cell width. The origin margin applies only
+after this calculation. Direct calls with explicit cell widths
+keep their original spacing. Per-triangle bounds now process one
+axis at a time, with the same outward padding before float32 storage.
+
+Repeat the indexing benchmark above against `f4ba3ced`. Keep the
+mesh objects and compiled code warm. Clear the grid for first
+calls only. Use 4,096 noisy centroids per mesh (seed 7207) or
+inspect the 16 reopened faces at grid 72. The changes and 95%
+intervals use within-pair ratios on one logical CPU.
+
+| Work | Pairs | Median wall ms | Paired change | 95% interval |
+|---|---:|---:|---:|---:|
+| Full GLB, first lookup | 12 | 1250.4 → 919.1 | -26.5% | -33.2% to -15.0% |
+| Four windows, first lookup | 20 | 227.1 → 118.5 | -48.0% | -53.8% to -42.3% |
+| Four windows, first inspection | 16 | 591.8 → 458.3 | -21.9% | -23.9% to -10.8% |
+| Full GLB, cached lookup | 32 | 116.5 → 109.7 | -1.8% | -11.8% to +4.7% |
+| Four windows, cached lookup | 32 | 42.1 → 42.0 | +6.9% | -5.1% to +22.5% |
+| Four windows, cached inspection | 24 | 365.9 → 366.3 | +9.3% | -2.9% to +16.0% |
+
+Peak traced memory on the first full lookup was 103.98 MiB
+before and 102.91 MiB after. The speed benefit depends on the
+NumPy build and the fraction of time spent constructing the grid.
+The three cached intervals include zero. Neither cached traversal
+nor ordinary joined export needs to build the grid.
+
+In two isolated pairs with fresh interpreters and empty Numba
+caches, the first full lookup took 12.48 → 13.54 s including
+compilation. Rebuilding in those processes took 1.29 → 0.96 s.
+Both exclude imports and mesh construction. The small sample
+leaves the cold-start cost uncertain.
+
+On the Carrera, all 652,660 triangle boxes, 5,636,299 sample
+keys and 1,566,570 ordered entries matched at the original cell
+width of 16.378372 mm. All 87,024 assembly probes and 4,096
+exterior window probes kept their closest points and face IDs.
+For the B-rep check, draw 4,096 triangles without replacement
+on each mesh (seed 8218), sample uniform barycentric coordinates
+and add 0.05 mm Gaussian noise per axis. Request the median
+edge length and then 1.5 times the volume-based spacing. All
+40,960 closest points and normals matched, even with a distant
+unreferenced vertex. The 384 ordinary and 256 mirrored reference
+reports also matched, as did the reopened STEP zebra images.
+
 ### Skipping distant reference triangles
 
 The compiled grid stores six float32 bounds per triangle (14.94 MiB
