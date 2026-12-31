@@ -339,7 +339,7 @@ LIBRARY = {
                elongation=(17, "hp-5200-whitepaper", "% at break XY (Z: 9)"),
                conductivity=(0.25, "estimate", "W/(m K), sintered PA12"),
                specificHeat=(1650, "polymer-handbook", "J/(kg K) near 25 C; PA12 1.6-1.7"),
-               fatigue=("pa12", "durability", "Van Hooreweder & Kruth 2014"),
+               fatigue=("pa12", "durability", "fitted to Sommer et al. 2024 (SLS PA12)"),
                cte=(109, "estimate", "um/(m K) near 23 C; typical sintered PA12"),
                retention=([(23, 1.0), (45, 0.75), (80, 0.45), (120, 0.25), (160, 0.1)], "dma-estimate", _RET)),
     "pa11": _c("PA 11 (values from HP 3D HR PA 11, MJF): tougher than PA12", ("sls", "mjf"), "mjf",

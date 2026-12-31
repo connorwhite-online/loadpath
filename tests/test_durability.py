@@ -65,6 +65,27 @@ def test_creep_grows_with_time_and_temperature_and_rupture_falls():
     assert o.fatigue_ratio == 0.2 and o.quality == "study"
 
 
+def test_pc_and_nylon_get_their_own_curves_and_the_report_says_so():
+    for name in ("pc", "PC (Fortus)", "Polycarbonate"):
+        assert durability_data(name) is DURABILITY["pc"], name
+    assert durability_data("PC/ABS blend") is DURABILITY["pc-abs"]
+    for name in ("nylon", "Nylon 12 filament", "pa12"):
+        assert durability_data(name) is DURABILITY["pa12"], name
+    assert durability_data("pa-cf") is DURABILITY["pa-cf"]
+    s = study_from_dict({**_bar(case={"cycles": 1e5}), "material": "pa12"})
+    r = assess(s, [{"peakStress": 5.0, "deflection": 0.1}])
+    assert "0.30" in r["data"]["note"] and r["data"]["note"] in r["warnings"]
+
+
+def test_pa12_creeps_faster_under_a_higher_stress():
+    d = DURABILITY["pa12"]
+    assert creep_ratio(d, 1000.0, 1.0, 0.4) > 1.3 * creep_ratio(d, 1000.0, 1.0, 0.2) == 1.3 * creep_ratio(d, 1000.0)
+    assert creep_ratio(d, 1000.0, 1.0, 0.01) == creep_ratio(d, 1000.0, 1.0, 0.1)
+    # a study's own ratio is used as given; other plastics have no stress term
+    assert creep_ratio(durability_data("pa12", {"creep_ratio": 0.5}), 1000.0, 1.0, 0.4) == 0.5
+    assert creep_ratio(DURABILITY["petg"], 1000.0, 1.0, 0.4) == creep_ratio(DURABILITY["petg"], 1000.0)
+
+
 def test_study_fields_parse_and_validate():
     s = study_from_dict(_bar(case={"cycles": 1e6, "hours": 500, "temperature": 40},
                              durability={"temperature": 35, "constrain": True, "safetyFactor": 2}))

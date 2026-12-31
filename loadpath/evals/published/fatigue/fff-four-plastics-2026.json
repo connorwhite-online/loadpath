@@ -13,7 +13,7 @@
  "assumed": [
   "stress is the largest in the cycle, which loadpath reads whatever the load ratio",
   "strength from the paper's tensile table; the percentages in its fatigue table imply other strengths (ASA 33.7, PC 53.4, nylon 12 46.1, PC-ABS 33.15 MPa), which would move the ratios by +6, -6, +25 and +5%",
-  "PC and PC-ABS have no curve of their own in loadpath: the generic one; nylon reads the sintered PA12 curve"
+  "nylon 12 reads the PA12 curve, which is fitted to sintered bars; the PC rows set the PC curve"
  ],
  "specimens": [
   {
@@ -170,7 +170,7 @@
   },
   {
    "id": "pc-01",
-   "role": "test",
+   "role": "calibration",
    "material": "pc",
    "uts": 57.1,
    "cycles": 3368,
@@ -185,7 +185,7 @@
   },
   {
    "id": "pc-02",
-   "role": "test",
+   "role": "calibration",
    "material": "pc",
    "uts": 57.1,
    "cycles": 11269,
@@ -200,7 +200,7 @@
   },
   {
    "id": "pc-03",
-   "role": "test",
+   "role": "calibration",
    "material": "pc",
    "uts": 57.1,
    "cycles": 182224,
@@ -215,7 +215,7 @@
   },
   {
    "id": "pc-04",
-   "role": "test",
+   "role": "calibration",
    "material": "pc",
    "uts": 57.1,
    "stress": 2.67,
@@ -231,7 +231,7 @@
   },
   {
    "id": "pc-05",
-   "role": "test",
+   "role": "calibration",
    "material": "pc",
    "uts": 57.1,
    "stress": 3.74,
@@ -247,7 +247,7 @@
   },
   {
    "id": "pc-06",
-   "role": "test",
+   "role": "calibration",
    "material": "pc",
    "uts": 57.1,
    "cycles": 220112,
@@ -262,7 +262,7 @@
   },
   {
    "id": "pc-07",
-   "role": "test",
+   "role": "calibration",
    "material": "pc",
    "uts": 57.1,
    "cycles": 834070,
@@ -277,7 +277,7 @@
   },
   {
    "id": "pc-08",
-   "role": "test",
+   "role": "calibration",
    "material": "pc",
    "uts": 57.1,
    "cycles": 520942,
@@ -292,7 +292,7 @@
   },
   {
    "id": "pc-09",
-   "role": "test",
+   "role": "calibration",
    "material": "pc",
    "uts": 57.1,
    "cycles": 299132,
@@ -307,7 +307,7 @@
   },
   {
    "id": "pc-10",
-   "role": "test",
+   "role": "calibration",
    "material": "pc",
    "uts": 57.1,
    "cycles": 600516,

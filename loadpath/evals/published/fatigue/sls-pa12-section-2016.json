@@ -1,0 +1,83 @@
+{
+ "id": "sls-pa12-section-2016",
+ "family": "sintered PA12 fatigue",
+ "title": "Reversed (R = -1, 2 Hz) fatigue of laser-sintered nylon 12 bars 4 and 6 mm thick",
+ "source": {
+  "cite": "Amel, Rongong, Moztarzadeh & Hopkinson, Effect of section thickness on fatigue performance of laser sintered nylon 12, Polymer Testing 53 (2016) 204-210",
+  "doi": "10.1016/j.polymertesting.2016.05.027",
+  "url": "https://eprints.whiterose.ac.uk/id/eprint/113650/",
+  "licence": "CC BY (accepted version)",
+  "opened": "2026-12-31"
+ },
+ "model": "design-curve",
+ "assumed": [
+  "stress is the largest in the cycle, which loadpath reads whatever the load ratio",
+  "mean life of the bars at a level"
+ ],
+ "notUsed": [
+  "2 mm bars, which buckled",
+  "tension-tension tests: held to a displacement, not a stress"
+ ],
+ "specimens": [
+  {
+   "id": "4mm-20MPa",
+   "role": "test",
+   "material": "pa12",
+   "uts": 48,
+   "cycles": 2400,
+   "measured": {
+    "stressAtLife": {
+     "value": 20,
+     "unit": "MPa",
+     "errs": "low",
+     "from": "Fig. 4, read off the plot"
+    }
+   }
+  },
+  {
+   "id": "6mm-20MPa",
+   "role": "test",
+   "material": "pa12",
+   "uts": 48,
+   "cycles": 3150,
+   "measured": {
+    "stressAtLife": {
+     "value": 20,
+     "unit": "MPa",
+     "errs": "low",
+     "from": "Fig. 4, read off the plot"
+    }
+   }
+  },
+  {
+   "id": "4mm-30MPa",
+   "role": "test",
+   "material": "pa12",
+   "uts": 48,
+   "cycles": 285,
+   "measured": {
+    "stressAtLife": {
+     "value": 30,
+     "unit": "MPa",
+     "errs": "low",
+     "from": "Fig. 4, read off the plot"
+    }
+   }
+  },
+  {
+   "id": "6mm-30MPa",
+   "role": "test",
+   "material": "pa12",
+   "uts": 48,
+   "cycles": 370,
+   "measured": {
+    "stressAtLife": {
+     "value": 30,
+     "unit": "MPa",
+     "errs": "low",
+     "from": "Fig. 4, read off the plot"
+    }
+   }
+  }
+ ]
+}

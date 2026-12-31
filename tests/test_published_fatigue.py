@@ -30,13 +30,16 @@ def test_the_pla_curve_is_safe_on_printed_pla_abs_and_asa():
     assert max(r["ratio"] for r in rows if "bound" not in r) < 0.75
 
 
-@pytest.mark.parametrize("material,median", [("pc-0", 1.65), ("nylon", 1.40)])
-def test_printed_pc_and_nylon_12_read_unsafe(material, median):
-    assert _median(_rows("fatigue", "fff-four-plastics-2026"), material) == pytest.approx(median, abs=0.05)
+@pytest.mark.parametrize("name", ["fff-four-plastics-2026", "sls-pa12-section-2016", "sls-pa2200-one-way-2020"])
+def test_pc_and_pa12_no_longer_promise_a_stress_that_broke_a_bar(name):
+    # printed PC and sintered PA12 set their own curves; printed nylon 12 and the two other PA12 papers did not
+    assert max(r["ratio"] for r in _rows("fatigue", name) if "bound" not in r) < 1.0
 
 
-def test_sintered_pa12_fatigue_reads_unsafe():
-    assert _median(_rows("fatigue", "sls-pa12-2024")) == pytest.approx(1.50, abs=0.05)
+def test_sintered_pa12_is_safe_at_room_temperature_and_up_to_13_percent_high_at_40C():
+    rows = [r for r in _rows("fatigue", "sls-pa12-2024") if r["role"] == "test" and "bound" not in r]
+    assert max(r["ratio"] for r in rows if "20C" in r["specimen"]) < 1.0
+    assert 1.0 < max(r["ratio"] for r in rows if "40C" in r["specimen"]) < 1.14
 
 
 def test_upright_fatigue_is_recorded_as_unmatched():
@@ -44,9 +47,11 @@ def test_upright_fatigue_is_recorded_as_unmatched():
     assert "unmatched" in run.run_specimen("fatigue", str(path), "upright-45")
 
 
-def test_creep_of_sintered_pa12_reads_low():
-    rows = [r for r in _rows("creep", "sls-pa12-1000h-2022") if r["quantity"] == "strain1000h"]
-    assert _median(rows) == pytest.approx(0.66, abs=0.03) and max(r["ratio"] for r in rows) < 0.85
+def test_creep_of_sintered_pa12_against_the_paper_left_out_of_the_fit():
+    rows = _rows("creep", "sls-pa12-1000h-2004")
+    long = [r["ratio"] for r in rows if r["quantity"] == "strain1000h"]
+    assert len(long) == 4 and 1.0 < min(long) and max(long) < 1.25
+    assert min(r["ratio"] for r in rows) > 0.8
 
 
 def test_thin_bars_have_no_warp_in_the_model():

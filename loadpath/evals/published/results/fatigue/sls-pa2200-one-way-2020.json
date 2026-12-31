@@ -1,0 +1,75 @@
+{
+ "dataset": "sls-pa2200-one-way-2020",
+ "summary": [
+  {
+   "quantity": "stressAtLife",
+   "tests": 4,
+   "median": 0.434,
+   "lowest": 0.341,
+   "highest": 0.569,
+   "unsafe": 0
+  }
+ ],
+ "rows": [
+  {
+   "specimen": "46MPa",
+   "role": "test",
+   "quantity": "stressAtLife",
+   "unit": "MPa",
+   "measured": 46.4,
+   "predicted": 26.4,
+   "ratio": 0.569,
+   "unsafe": false
+  },
+  {
+   "specimen": "44MPa",
+   "role": "test",
+   "quantity": "stressAtLife",
+   "unit": "MPa",
+   "measured": 44.1,
+   "predicted": 22.59,
+   "ratio": 0.512,
+   "unsafe": false
+  },
+  {
+   "specimen": "42MPa",
+   "role": "test",
+   "quantity": "stressAtLife",
+   "unit": "MPa",
+   "measured": 42.0,
+   "predicted": 15.01,
+   "ratio": 0.357,
+   "unsafe": false
+  },
+  {
+   "specimen": "40MPa",
+   "role": "test",
+   "quantity": "stressAtLife",
+   "unit": "MPa",
+   "measured": 40.2,
+   "predicted": 13.71,
+   "ratio": 0.341,
+   "unsafe": false
+  }
+ ],
+ "errors": [],
+ "unmatched": [],
+ "detail": {
+  "46MPa": {
+   "curve": "SLS PA12 at 90% survival, fitted to Sommer et al., Polymers 2024 (R=-1, 5 Hz); creep fitted to Kronert et al., IJAMT 2022 (SLS, 1000 h, 23 C, 50% RH)",
+   "quality": "measured"
+  },
+  "44MPa": {
+   "curve": "SLS PA12 at 90% survival, fitted to Sommer et al., Polymers 2024 (R=-1, 5 Hz); creep fitted to Kronert et al., IJAMT 2022 (SLS, 1000 h, 23 C, 50% RH)",
+   "quality": "measured"
+  },
+  "42MPa": {
+   "curve": "SLS PA12 at 90% survival, fitted to Sommer et al., Polymers 2024 (R=-1, 5 Hz); creep fitted to Kronert et al., IJAMT 2022 (SLS, 1000 h, 23 C, 50% RH)",
+   "quality": "measured"
+  },
+  "40MPa": {
+   "curve": "SLS PA12 at 90% survival, fitted to Sommer et al., Polymers 2024 (R=-1, 5 Hz); creep fitted to Kronert et al., IJAMT 2022 (SLS, 1000 h, 23 C, 50% RH)",
+   "quality": "measured"
+  }
+ }
+}

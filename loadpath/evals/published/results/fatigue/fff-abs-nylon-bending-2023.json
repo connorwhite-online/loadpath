@@ -4,9 +4,9 @@
   {
    "quantity": "stressAtLife",
    "tests": 4,
-   "median": 0.425,
+   "median": 0.311,
    "lowest": 0.283,
-   "highest": 0.619,
+   "highest": 0.369,
    "unsafe": 0
   }
  ],
@@ -37,8 +37,8 @@
    "quantity": "stressAtLife",
    "unit": "MPa",
    "measured": 48.07,
-   "predicted": 27.11,
-   "ratio": 0.564,
+   "predicted": 16.21,
+   "ratio": 0.337,
    "unsafe": false
   },
   {
@@ -47,8 +47,8 @@
    "quantity": "stressAtLife",
    "unit": "MPa",
    "measured": 40.48,
-   "predicted": 25.05,
-   "ratio": 0.619,
+   "predicted": 14.92,
+   "ratio": 0.369,
    "unsafe": false
   }
  ],
@@ -64,11 +64,11 @@
    "quality": "assumed"
   },
   "nylon-95pct": {
-   "curve": "Van Hooreweder & Kruth, CIRP Annals 2014 (SLS PA12, 18 MPa at 1e6, R=-1); creep from PA12 creep-modulus data, dry",
+   "curve": "SLS PA12 at 90% survival, fitted to Sommer et al., Polymers 2024 (R=-1, 5 Hz); creep fitted to Kronert et al., IJAMT 2022 (SLS, 1000 h, 23 C, 50% RH)",
    "quality": "measured"
   },
   "nylon-80pct": {
-   "curve": "Van Hooreweder & Kruth, CIRP Annals 2014 (SLS PA12, 18 MPa at 1e6, R=-1); creep from PA12 creep-modulus data, dry",
+   "curve": "SLS PA12 at 90% survival, fitted to Sommer et al., Polymers 2024 (R=-1, 5 Hz); creep fitted to Kronert et al., IJAMT 2022 (SLS, 1000 h, 23 C, 50% RH)",
    "quality": "measured"
   }
  }

@@ -36,17 +36,31 @@ layers, as the static bond check does.
 
 No comparable design curve was found for printed PETG, ABS, ASA or TPU, so
 those use the PLA curve normalized by their own strength (the
-strength-proportional result above), flagged "assumed". SLS/MJF PA12/PA11
-use Van Hooreweder and Kruth (CIRP Annals 2014): every specimen survived
-18 MPa amplitude at 1e6 cycles, R = -1 (UTS ~48 MPa); taken as 0.30 UTS at
-2e6 cycles with a slope of 10 after a scatter allowance. Metals get rough
-as-built-surface values (machining or HIP raises them 2-3x).
+strength-proportional result above), flagged "assumed". Two materials break
+below that kind of line and have curves of their own, fitted with
+bench/fatigue_fit.py (log life on log stress, run-outs as censored lives, the
+line moved to 90% survival), against the maximum stress in the cycle:
+- PA12, printed or sintered: 0.174 UTS at 2e6, slope 9.5, on Sommer et al. 2024
+  (sintered, R = -1, 5 Hz). It replaces 0.30 UTS and slope 10, which came from one
+  survival of 18 MPa at 1e6 cycles (Van Hooreweder and Kruth 2014) and sat
+  1.2-1.9x above other bars' failures. It is a line for fully reversed load at
+  a few Hz, where the bars also heat themselves; a slow one-way load lasts far
+  longer (Park et al. 2020: 40 MPa for 4e4 cycles at 0.33 Hz), and that is not
+  relied on. Printed nylon 12 (R = 0.05) breaks above it.
+- PC: 0.042 UTS at 2e6, slope 3.3, on Rodrigues et al. 2026 (one paper, ten
+  bars, no second one to check it on).
+Metals get rough as-built-surface values (machining or HIP raises them 2-3x).
 
 Creep. Strain under a held stress grows as a power of time (Findley):
 eps(t) = eps0 * (1 + phi(t)), phi(t) = phi_1000 * (t / 1000 h) ** n, with
 phi_1000 the creep-to-elastic strain ratio after 1000 h at 23 C, read off
 typical design-data creep moduli (E_creep(1000 h) / E ~ 0.65-0.75 for
-amorphous FDM plastics, ~0.5 for nylons and resins). Warmer, a polymer
+amorphous FDM plastics, ~0.5 for resins). PA12's is fitted to 1000 h tests of
+sintered bars at 5-20 MPa (Kronert et al. 2022): phi_1000 = 1.57 at 0.2 of its
+strength, n = 0.22, and phi grows as (stress / strength) ** 0.48, held at its
+value for 0.1 below that. Moeskops et al. 2004, kept out of the fit, reads
+1.11-1.22x its strain at 1000 h and 0.83-1.11x at 1 and 10 h. Their strain is a
+straight line in log time, so the power law overstates years-long holds. Warmer, a polymer
 creeps faster as it softens: phi is divided by the modulus retention r(T)
 (thermal.MODULUS_RETENTION) and the elastic strain too, so a held
 deflection grows by (1 + phi / r) / r. That is a coarse stand-in for
@@ -79,11 +93,9 @@ sum. An estimate on top of an estimate: no printed-polymer thermal-fatigue
 data were found, so it is the mechanical design curve at the thermal
 stress.
 
-Checked blind against published tests (loadpath/evals/published/fatigue and
-creep, docs/VALIDATION.md, 2026-12-31): the PLA curve is a safe line for
-printed PLA, ABS, ASA and PC-ABS; printed PC and nylon 12 and sintered PA12
-break at stresses it calls safe (up to 1.9x too high), and creep reads low
-for sintered PA12 and in the first hours of a hold.
+Checked against published tests (loadpath/evals/published/fatigue and
+creep, docs/VALIDATION.md): the PLA curve is a safe line for printed PLA,
+ABS, ASA and PC-ABS; the short-time creep of printed PLA and ABS reads low.
 
 Everything here is an estimate to compare designs and catch parts that will
 not last, not an allowable: printed fatigue scatters by a factor of 3 in
@@ -93,6 +105,8 @@ both depend on infill, moisture (nylons), frequency (self-heating above
 """
 from __future__ import annotations
 
+import dataclasses
+import re
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -106,6 +120,9 @@ T_REF = 23.0          # C
 RUPTURE_T0 = 0.1      # h: the duration of a short-term tensile test
 RUPTURE_FLOOR = 0.25  # long-term strength never read below this share of UTS
 
+CREEP_U_REF = 0.2     # share of the strength at which a stress-dependent phi_1000 is quoted
+CREEP_U_MIN = 0.1     # the lowest stress tested: below it phi is not read lower
+
 _EZEH = "Ezeh & Susmel, Int J Fatigue 2019 (FDM PLA design curve, Ps > 90%)"
 
 
@@ -118,14 +135,23 @@ class DurabilityData:
     rupture_per_decade: float   # long-term strength lost per decade of time, share of UTS
     source: str
     quality: str                # "measured", "assumed" or "rough"
+    creep_stress: float = 0.0   # phi goes as (stress / strength / CREEP_U_REF) ** creep_stress
+    note: str = ""              # what a report must say about these values
 
     def to_dict(self):
         return {"fatigueStrength": self.fatigue_ratio, "fatigueSlope": self.fatigue_slope,
                 "creepRatio": self.creep_ratio, "creepExponent": self.creep_exponent,
-                "rupturePerDecade": self.rupture_per_decade, "source": self.source, "quality": self.quality}
+                "rupturePerDecade": self.rupture_per_decade, "source": self.source, "quality": self.quality, "creepStressExponent": self.creep_stress,
+                **({"note": self.note} if self.note else {})}
 
 
 _PLA_CURVE = (0.10, 5.5)
+_PA12 = DurabilityData(
+    0.174, 9.5, 1.57, 0.22, 0.10,
+    "SLS PA12 at 90% survival, fitted to Sommer et al., Polymers 2024 (R=-1, 5 Hz); creep fitted to Kronert et al., "
+    "IJAMT 2022 (SLS, 1000 h, 23 C, 50% RH)", "measured", creep_stress=0.48,
+    note="PA12 fatigue strength is read at 0.174 of its strength at 2e6 cycles for a fully reversed load at a few Hz "
+         "(it was 0.30, and published bars broke below that); a slow load in one direction lasts longer")
 DURABILITY = {
     "pla": DurabilityData(*_PLA_CURVE, 0.30, 0.20, 0.10, _EZEH, "measured"),
     "petg": DurabilityData(*_PLA_CURVE, 0.40, 0.20, 0.10,
@@ -142,10 +168,15 @@ DURABILITY = {
                             "estimate between FDM PLA and filled nylon; moisture lowers both", "rough"),
     "pp": DurabilityData(0.20, 8.0, 1.00, 0.20, 0.10,
                          "rough estimate: PP fatigues well but creeps fast at room temperature", "rough"),
-    "pa12": DurabilityData(0.30, 10.0, 0.80, 0.20, 0.10,
-                           "Van Hooreweder & Kruth, CIRP Annals 2014 (SLS PA12, 18 MPa at 1e6, R=-1); "
-                           "creep from PA12 creep-modulus data, dry", "measured"),
-    "pa11": DurabilityData(0.30, 10.0, 0.80, 0.20, 0.10, "as PA12", "assumed"),
+    "pa12": _PA12,
+    "pa11": dataclasses.replace(_PA12, source="as PA12", quality="assumed"),
+    "pc": DurabilityData(0.042, 3.3, 0.50, 0.20, 0.10,
+                         "FDM PC at 90% survival, fitted to Rodrigues et al., Polymers 2026 (one paper); creep as ABS",
+                         "assumed",
+                         note="printed PC loses strength with cycles faster than PLA or ABS: its fatigue strength is "
+                              "0.042 of its strength at 2e6 cycles, where the general curve would allow 0.10"),
+    "pc-abs": DurabilityData(*_PLA_CURVE, 0.50, 0.20, 0.10, "PLA design curve scaled by strength; creep as ABS",
+                             "assumed"),
     "resin": DurabilityData(0.08, 5.0, 1.00, 0.25, 0.12,
                             "estimate: standard SLA resins are brittle and creep at room temperature", "rough"),
     "resin-tough": DurabilityData(0.10, 6.0, 1.20, 0.25, 0.12, "estimate, as standard resin", "rough"),
@@ -202,12 +233,19 @@ def durability_from_spec(spec) -> Durability | None:
 def _key(material) -> str:
     from .thermal import _material_key
 
-    return _material_key(material)
+    key = _material_key(material)
+    if key in DURABILITY or key.split("-")[0] in DURABILITY and not key.startswith("pc-"):
+        return key
+    # a study's own material goes by its words: "PC (Fortus)" must not fall through to the general curve
+    words = set(re.findall(r"[a-z]+|\d+", key))
+    if words & {"pc", "polycarbonate"}:
+        return "pc-abs" if "abs" in words else "pc"
+    if words & {"nylon", "pa", "polyamide"}:
+        return "pa12"
+    return key
 
 
 def durability_data(material, overrides: dict | None = None) -> DurabilityData:
-    import dataclasses
-
     key = _key(material)
     base = DURABILITY.get(key)
     if base is None and key.split("-")[0] in DURABILITY:
@@ -219,7 +257,9 @@ def durability_data(material, overrides: dict | None = None) -> DurabilityData:
                                    + DURABILITY[root].source, quality="assumed")
     base = base or _GENERIC
     if overrides:
-        base = dataclasses.replace(base, **overrides, source=base.source + " (overridden in the study)",
+        if "creep_ratio" in overrides:      # a study's own ratio is for its own stress
+            base = dataclasses.replace(base, creep_stress=0.0)
+        base = dataclasses.replace(base, **overrides, note="", source=base.source + " (overridden in the study)",
                                    quality="study")
     return base
 
@@ -248,12 +288,15 @@ def cycles_to_failure(data: DurabilityData, strength: float, sigma_max: float) -
     return float(N_REF * (data.fatigue_ratio * strength / sigma_max) ** data.fatigue_slope)
 
 
-def creep_ratio(data: DurabilityData, hours: float, retention: float = 1.0) -> float:
+def creep_ratio(data: DurabilityData, hours: float, retention: float = 1.0, utilization: float | None = None) -> float:
     """phi: creep strain over elastic strain after `hours`, at a temperature
-    where the modulus is `retention` of its room value."""
+    where the modulus is `retention` of its room value and at a stress of
+    `utilization` x the strength there (None: CREEP_U_REF)."""
     if data.creep_ratio <= 0 or hours <= 0:
         return 0.0
-    return float(data.creep_ratio * (hours / 1000.0) ** data.creep_exponent / max(retention, 0.02))
+    u = CREEP_U_REF if utilization is None else min(max(utilization, CREEP_U_MIN), 1.0)
+    return float(data.creep_ratio * (u / CREEP_U_REF) ** data.creep_stress
+                 * (hours / 1000.0) ** data.creep_exponent / max(retention, 0.02))
 
 
 def clamp_retention(material, spec=None) -> float:
@@ -499,7 +542,7 @@ def assess(study, cases: list, allowance: float = 1.0) -> dict:
                 row.update(interlayerLife=life_i, interlayerDamage=lc.cycles / life_i)
                 g["acrossLayers"] = max(g["acrossLayers"], lc.cycles / life_i)
         if hours:
-            phi = creep_ratio(data, hours, r)
+            phi = creep_ratio(data, hours, r, peak / s_t if s_t > 0 else None)
             s_r = rupture_strength(data, s_t, hours)
             sf = s_r / peak if peak > 0 else np.inf
             if tens > 0:
@@ -573,6 +616,8 @@ def assess(study, cases: list, allowance: float = 1.0) -> dict:
                 f"at {t:g} C; clamp on a metal compression limiter or insert, or add a spring washer")
         out["joints"] = joints
 
+    if data.note and any(row.get("cycles") for row in out["cases"]):
+        out["warnings"].append(data.note)
     if data.quality in ("assumed", "rough"):
         out["warnings"].append(f"{mat.name} fatigue/creep data is {data.quality}: {data.source}")
     return out

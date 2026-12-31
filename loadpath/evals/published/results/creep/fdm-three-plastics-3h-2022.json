@@ -6,7 +6,7 @@
    "tests": 3,
    "median": 0.619,
    "lowest": 0.583,
-   "highest": 0.912,
+   "highest": 0.943,
    "unsafe": 3
   }
  ],
@@ -37,8 +37,8 @@
    "quantity": "growth",
    "unit": "-",
    "measured": 1.532,
-   "predicted": 1.397,
-   "ratio": 0.912,
+   "predicted": 1.444,
+   "ratio": 0.943,
    "unsafe": true
   }
  ],

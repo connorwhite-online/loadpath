@@ -1,0 +1,78 @@
+{
+ "id": "sls-pa2200-one-way-2020",
+ "family": "sintered PA12 fatigue",
+ "title": "One-way (R = 0, 0.33 Hz) tension fatigue of laser-sintered PA2200",
+ "source": {
+  "cite": "Park, Jeong, Choi, Kim, Yun, Kim, Won & Lee, A study on the fatigue characteristics of SLS 3D printed PA2200 according to uniaxial cyclic tensile loading, Design & Manufacturing 14 (2020) 49-55 (in Korean)",
+  "url": "https://koreascience.or.kr/article/JAKO202010060597248.page",
+  "licence": "free to read, licence not stated; numbers quoted",
+  "opened": "2026-12-31"
+ },
+ "model": "design-curve",
+ "assumed": [
+  "stress is the largest in the cycle, which loadpath reads whatever the load ratio",
+  "strength 51.9 MPa from the paper's tensile table"
+ ],
+ "specimens": [
+  {
+   "id": "46MPa",
+   "role": "test",
+   "material": "pa12",
+   "uts": 51.9,
+   "cycles": 75,
+   "measured": {
+    "stressAtLife": {
+     "value": 46.4,
+     "unit": "MPa",
+     "errs": "low",
+     "from": "S-N figure, read off the plot"
+    }
+   }
+  },
+  {
+   "id": "44MPa",
+   "role": "test",
+   "material": "pa12",
+   "uts": 51.9,
+   "cycles": 330,
+   "measured": {
+    "stressAtLife": {
+     "value": 44.1,
+     "unit": "MPa",
+     "errs": "low",
+     "from": "S-N figure, read off the plot"
+    }
+   }
+  },
+  {
+   "id": "42MPa",
+   "role": "test",
+   "material": "pa12",
+   "uts": 51.9,
+   "cycles": 16000,
+   "measured": {
+    "stressAtLife": {
+     "value": 42.0,
+     "unit": "MPa",
+     "errs": "low",
+     "from": "S-N figure, read off the plot"
+    }
+   }
+  },
+  {
+   "id": "40MPa",
+   "role": "test",
+   "material": "pa12",
+   "uts": 51.9,
+   "cycles": 38000,
+   "measured": {
+    "stressAtLife": {
+     "value": 40.2,
+     "unit": "MPa",
+     "errs": "low",
+     "from": "S-N figure, read off the plot"
+    }
+   }
+  }
+ ]
+}

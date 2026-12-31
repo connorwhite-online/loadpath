@@ -13,7 +13,7 @@
  "assumed": [
   "stress is the largest in the cycle, which loadpath reads whatever the load ratio",
   "mean of the nine fits of Table 5, read at 95% and 80% of the strength, the ends of the tested range",
-  "loadpath has no PA6: 'nylon' reads the sintered PA12 curve"
+  "loadpath has no PA6: 'nylon' reads the PA12 curve"
  ],
  "specimens": [
   {

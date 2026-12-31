@@ -39,7 +39,7 @@ conductivities come from Tychanicz-Kwiecien et al. 2025 for PLA and PETG and
 from the AddUp sheets for AlSi10Mg and 316L. Ti64 uses a handbook value, and
 the rest are estimates. Fatigue and creep design values stay in
 `durability.DURABILITY`, which cites its own literature (Ezeh & Susmel for
-FDM PLA, Van Hooreweder & Kruth for sintered PA12). EOS's Ti64 Grade 5 sheet
+FDM PLA, Sommer et al. for sintered PA12). EOS's Ti64 Grade 5 sheet
 gives 595 MPa at 1e7 cycles heat treated; the card carries that value for
 reference.
 

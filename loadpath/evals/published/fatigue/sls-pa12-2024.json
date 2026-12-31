@@ -22,7 +22,7 @@
  "specimens": [
   {
    "id": "set4-30MPa",
-   "role": "test",
+   "role": "calibration",
    "material": "pa12",
    "uts": 48.5,
    "cycles": 170,
@@ -37,7 +37,7 @@
   },
   {
    "id": "set4-25MPa",
-   "role": "test",
+   "role": "calibration",
    "material": "pa12",
    "uts": 48.5,
    "cycles": 380,
@@ -52,7 +52,7 @@
   },
   {
    "id": "set4-20MPa",
-   "role": "test",
+   "role": "calibration",
    "material": "pa12",
    "uts": 48.5,
    "cycles": 1500,
@@ -67,7 +67,7 @@
   },
   {
    "id": "set4-15MPa",
-   "role": "test",
+   "role": "calibration",
    "material": "pa12",
    "uts": 48.5,
    "cycles": 13000,
@@ -82,7 +82,7 @@
   },
   {
    "id": "set1-20MPa",
-   "role": "test",
+   "role": "calibration",
    "material": "pa12",
    "uts": 48.1,
    "cycles": 800,
@@ -97,7 +97,7 @@
   },
   {
    "id": "set1-15MPa",
-   "role": "test",
+   "role": "calibration",
    "material": "pa12",
    "uts": 48.1,
    "cycles": 21000,
@@ -112,7 +112,7 @@
   },
   {
    "id": "set2-20MPa",
-   "role": "test",
+   "role": "calibration",
    "material": "pa12",
    "uts": 47.5,
    "cycles": 1200,
@@ -127,7 +127,7 @@
   },
   {
    "id": "set2-15MPa",
-   "role": "test",
+   "role": "calibration",
    "material": "pa12",
    "uts": 47.5,
    "cycles": 9000,
@@ -142,7 +142,7 @@
   },
   {
    "id": "set3-20MPa",
-   "role": "test",
+   "role": "calibration",
    "material": "pa12",
    "uts": 47.9,
    "cycles": 1300,
@@ -157,7 +157,7 @@
   },
   {
    "id": "set3-15MPa",
-   "role": "test",
+   "role": "calibration",
    "material": "pa12",
    "uts": 47.9,
    "cycles": 13000,
@@ -172,7 +172,7 @@
   },
   {
    "id": "set1-10MPa",
-   "role": "test",
+   "role": "calibration",
    "material": "pa12",
    "uts": 48.1,
    "stress": 10,
@@ -188,7 +188,7 @@
   },
   {
    "id": "set2-10MPa",
-   "role": "test",
+   "role": "calibration",
    "material": "pa12",
    "uts": 47.5,
    "stress": 10,
@@ -204,7 +204,7 @@
   },
   {
    "id": "set3-10MPa",
-   "role": "test",
+   "role": "calibration",
    "material": "pa12",
    "uts": 47.9,
    "stress": 10,
@@ -220,7 +220,7 @@
   },
   {
    "id": "set4-10MPa",
-   "role": "test",
+   "role": "calibration",
    "material": "pa12",
    "uts": 48.5,
    "stress": 10,

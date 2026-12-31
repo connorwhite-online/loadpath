@@ -1,0 +1,130 @@
+{
+ "id": "sls-pa12-1000h-2004",
+ "family": "creep strain under a held load",
+ "title": "1000 h tensile creep of laser-sintered PA12 (Duraform), moistened, 5 to 20 MPa, 23 C",
+ "source": {
+  "cite": "Moeskops, Kamperman, van de Vorst & Knoppers, Creep behaviour of polyamide in selective laser sintering, Solid Freeform Fabrication Symposium 2004, 60-67",
+  "url": "https://utw10945.utweb.utexas.edu/Manuscripts/2004/2004-07-Moeskops.pdf",
+  "licence": "free to read, licence not stated; numbers quoted",
+  "opened": "2026-12-31"
+ },
+ "model": "creep-strain",
+ "assumed": [
+  "modulus 1400 MPa: stress over the strain at 1 min",
+  "mean of the two build directions, two bars each"
+ ],
+ "notUsed": [
+  "35 MPa: off the plot within hours, past the range the law is meant for",
+  "60 and 100 C"
+ ],
+ "specimens": [
+  {
+   "id": "20MPa",
+   "role": "test",
+   "material": "pa12",
+   "E": 1400,
+   "stress": 20,
+   "measured": {
+    "strain1h": {
+     "value": 2.35,
+     "unit": "%",
+     "errs": "high",
+     "from": "Fig. 3, read off the plot"
+    },
+    "strain10h": {
+     "value": 3.1,
+     "unit": "%",
+     "errs": "high",
+     "from": "Fig. 3, read off the plot"
+    },
+    "strain1000h": {
+     "value": 4.1,
+     "unit": "%",
+     "errs": "high",
+     "from": "Fig. 3, read off the plot"
+    }
+   }
+  },
+  {
+   "id": "15MPa",
+   "role": "test",
+   "material": "pa12",
+   "E": 1400,
+   "stress": 15,
+   "measured": {
+    "strain1h": {
+     "value": 1.6,
+     "unit": "%",
+     "errs": "high",
+     "from": "Fig. 3, read off the plot"
+    },
+    "strain10h": {
+     "value": 2.0,
+     "unit": "%",
+     "errs": "high",
+     "from": "Fig. 3, read off the plot"
+    },
+    "strain1000h": {
+     "value": 2.72,
+     "unit": "%",
+     "errs": "high",
+     "from": "Fig. 3, read off the plot"
+    }
+   }
+  },
+  {
+   "id": "10MPa",
+   "role": "test",
+   "material": "pa12",
+   "E": 1400,
+   "stress": 10,
+   "measured": {
+    "strain1h": {
+     "value": 0.88,
+     "unit": "%",
+     "errs": "high",
+     "from": "Fig. 3, read off the plot"
+    },
+    "strain10h": {
+     "value": 1.12,
+     "unit": "%",
+     "errs": "high",
+     "from": "Fig. 3, read off the plot"
+    },
+    "strain1000h": {
+     "value": 1.65,
+     "unit": "%",
+     "errs": "high",
+     "from": "Fig. 3, read off the plot"
+    }
+   }
+  },
+  {
+   "id": "5MPa",
+   "role": "test",
+   "material": "pa12",
+   "E": 1400,
+   "stress": 5,
+   "measured": {
+    "strain1h": {
+     "value": 0.4,
+     "unit": "%",
+     "errs": "high",
+     "from": "Fig. 3, read off the plot"
+    },
+    "strain10h": {
+     "value": 0.52,
+     "unit": "%",
+     "errs": "high",
+     "from": "Fig. 3, read off the plot"
+    },
+    "strain1000h": {
+     "value": 0.62,
+     "unit": "%",
+     "errs": "high",
+     "from": "Fig. 3, read off the plot"
+    }
+   }
+  }
+ ]
+}

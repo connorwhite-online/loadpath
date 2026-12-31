@@ -47,10 +47,11 @@ bars pulled across layers, bowed struts and thin-walled tubes, 53 printed specim
 | Second patch (different substrate) | Balanis; a measured FR-4 patch paper | substrate loading |
 
 ## Fatigue, creep, warp (F1.4): opened and matched 2026-12-31
-Fourteen sources, one of them unmatched, are in `loadpath/evals/published/{fatigue,creep,warp}` (results in VALIDATION.md). Still wanted:
+Seventeen sources, one of them unmatched, are in `loadpath/evals/published/{fatigue,creep,warp}` (results in VALIDATION.md). Still wanted:
 | Physics | What is missing | Matches |
 |---|---|---|
 | Fatigue across the layers | an S-N curve of upright printed bars that states its stress | the bond curve |
+| PC fatigue | a second open S-N curve: loadpath's is fitted to the only one found | the PC curve |
 | PETG and TPU fatigue | any open S-N curve at 100% infill | design curve scaling |
 | Creep rupture and clamp-load relaxation | time to break under a held load; a bolt's force on a printed boss over weeks | `durability.rupture_strength`, `clamp_retention` |
 | Warp of PETG, ASA and nylon prints | corner lift with bed, air and layer stated | `buildsim` |

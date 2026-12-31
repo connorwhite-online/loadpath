@@ -17,7 +17,7 @@
  "specimens": [
   {
    "id": "0deg-20MPa",
-   "role": "test",
+   "role": "calibration",
    "material": "pa12",
    "E": 1559,
    "stress": 20,
@@ -38,7 +38,7 @@
   },
   {
    "id": "0deg-15MPa",
-   "role": "test",
+   "role": "calibration",
    "material": "pa12",
    "E": 1559,
    "stress": 15,
@@ -59,7 +59,7 @@
   },
   {
    "id": "0deg-10MPa",
-   "role": "test",
+   "role": "calibration",
    "material": "pa12",
    "E": 1559,
    "stress": 10,
@@ -80,7 +80,7 @@
   },
   {
    "id": "0deg-5MPa",
-   "role": "test",
+   "role": "calibration",
    "material": "pa12",
    "E": 1559,
    "stress": 5,
@@ -101,7 +101,7 @@
   },
   {
    "id": "15deg-20MPa",
-   "role": "test",
+   "role": "calibration",
    "material": "pa12",
    "E": 1507,
    "stress": 20,
@@ -122,7 +122,7 @@
   },
   {
    "id": "15deg-15MPa",
-   "role": "test",
+   "role": "calibration",
    "material": "pa12",
    "E": 1507,
    "stress": 15,
@@ -143,7 +143,7 @@
   },
   {
    "id": "15deg-10MPa",
-   "role": "test",
+   "role": "calibration",
    "material": "pa12",
    "E": 1507,
    "stress": 10,
@@ -164,7 +164,7 @@
   },
   {
    "id": "15deg-5MPa",
-   "role": "test",
+   "role": "calibration",
    "material": "pa12",
    "E": 1507,
    "stress": 5,
@@ -185,7 +185,7 @@
   },
   {
    "id": "45deg-20MPa",
-   "role": "test",
+   "role": "calibration",
    "material": "pa12",
    "E": 1501,
    "stress": 20,
@@ -206,7 +206,7 @@
   },
   {
    "id": "45deg-15MPa",
-   "role": "test",
+   "role": "calibration",
    "material": "pa12",
    "E": 1501,
    "stress": 15,
@@ -227,7 +227,7 @@
   },
   {
    "id": "45deg-10MPa",
-   "role": "test",
+   "role": "calibration",
    "material": "pa12",
    "E": 1501,
    "stress": 10,
@@ -248,7 +248,7 @@
   },
   {
    "id": "45deg-5MPa",
-   "role": "test",
+   "role": "calibration",
    "material": "pa12",
    "E": 1501,
    "stress": 5,
@@ -269,7 +269,7 @@
   },
   {
    "id": "90deg-20MPa",
-   "role": "test",
+   "role": "calibration",
    "material": "pa12",
    "E": 1476,
    "stress": 20,
@@ -290,7 +290,7 @@
   },
   {
    "id": "90deg-15MPa",
-   "role": "test",
+   "role": "calibration",
    "material": "pa12",
    "E": 1476,
    "stress": 15,
@@ -311,7 +311,7 @@
   },
   {
    "id": "90deg-10MPa",
-   "role": "test",
+   "role": "calibration",
    "material": "pa12",
    "E": 1476,
    "stress": 10,
@@ -332,7 +332,7 @@
   },
   {
    "id": "90deg-5MPa",
-   "role": "test",
+   "role": "calibration",
    "material": "pa12",
    "E": 1476,
    "stress": 5,

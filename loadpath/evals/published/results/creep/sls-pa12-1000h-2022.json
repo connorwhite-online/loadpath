@@ -1,346 +1,378 @@
 {
  "dataset": "sls-pa12-1000h-2022",
- "summary": [
-  {
-   "quantity": "strain10h",
-   "tests": 16,
-   "median": 0.818,
-   "lowest": 0.602,
-   "highest": 1.293,
-   "unsafe": 13
-  },
-  {
-   "quantity": "strain1000h",
-   "tests": 16,
-   "median": 0.657,
-   "lowest": 0.567,
-   "highest": 0.814,
-   "unsafe": 16
-  }
- ],
+ "summary": [],
  "rows": [
   {
    "specimen": "0deg-20MPa",
-   "role": "test",
+   "role": "calibration",
    "quantity": "strain10h",
    "unit": "%",
    "measured": 2.81,
-   "predicted": 1.691,
-   "ratio": 0.602,
+   "predicted": 2.303,
+   "ratio": 0.82,
    "unsafe": true
   },
   {
    "specimen": "0deg-20MPa",
-   "role": "test",
+   "role": "calibration",
    "quantity": "strain1000h",
    "unit": "%",
    "measured": 4.075,
-   "predicted": 2.309,
-   "ratio": 0.567,
-   "unsafe": true
+   "predicted": 4.092,
+   "ratio": 1.004,
+   "unsafe": false
   },
   {
    "specimen": "0deg-15MPa",
-   "role": "test",
+   "role": "calibration",
    "quantity": "strain10h",
    "unit": "%",
    "measured": 1.715,
-   "predicted": 1.269,
-   "ratio": 0.74,
+   "predicted": 1.628,
+   "ratio": 0.95,
    "unsafe": true
   },
   {
    "specimen": "0deg-15MPa",
-   "role": "test",
+   "role": "calibration",
    "quantity": "strain1000h",
    "unit": "%",
    "measured": 2.715,
-   "predicted": 1.732,
-   "ratio": 0.638,
-   "unsafe": true
+   "predicted": 2.797,
+   "ratio": 1.03,
+   "unsafe": false
   },
   {
    "specimen": "0deg-10MPa",
-   "role": "test",
+   "role": "calibration",
    "quantity": "strain10h",
    "unit": "%",
    "measured": 0.858,
-   "predicted": 0.8457,
-   "ratio": 0.986,
-   "unsafe": true
+   "predicted": 1.007,
+   "ratio": 1.174,
+   "unsafe": false
   },
   {
    "specimen": "0deg-10MPa",
-   "role": "test",
+   "role": "calibration",
    "quantity": "strain1000h",
    "unit": "%",
    "measured": 1.634,
-   "predicted": 1.155,
-   "ratio": 0.707,
-   "unsafe": true
+   "predicted": 1.648,
+   "ratio": 1.009,
+   "unsafe": false
   },
   {
    "specimen": "0deg-5MPa",
-   "role": "test",
+   "role": "calibration",
    "quantity": "strain10h",
    "unit": "%",
    "measured": 0.327,
-   "predicted": 0.4229,
-   "ratio": 1.293,
+   "predicted": 0.4518,
+   "ratio": 1.382,
    "unsafe": false
   },
   {
    "specimen": "0deg-5MPa",
-   "role": "test",
+   "role": "calibration",
    "quantity": "strain1000h",
    "unit": "%",
    "measured": 0.709,
-   "predicted": 0.5773,
-   "ratio": 0.814,
+   "predicted": 0.6817,
+   "ratio": 0.962,
    "unsafe": true
   },
   {
    "specimen": "15deg-20MPa",
-   "role": "test",
+   "role": "calibration",
    "quantity": "strain10h",
    "unit": "%",
    "measured": 2.74,
-   "predicted": 1.75,
-   "ratio": 0.639,
+   "predicted": 2.382,
+   "ratio": 0.869,
    "unsafe": true
   },
   {
    "specimen": "15deg-20MPa",
-   "role": "test",
+   "role": "calibration",
    "quantity": "strain1000h",
    "unit": "%",
    "measured": 3.97,
-   "predicted": 2.389,
-   "ratio": 0.602,
-   "unsafe": true
+   "predicted": 4.233,
+   "ratio": 1.066,
+   "unsafe": false
   },
   {
    "specimen": "15deg-15MPa",
-   "role": "test",
+   "role": "calibration",
    "quantity": "strain10h",
    "unit": "%",
    "measured": 1.79,
-   "predicted": 1.312,
-   "ratio": 0.733,
+   "predicted": 1.685,
+   "ratio": 0.941,
    "unsafe": true
   },
   {
    "specimen": "15deg-15MPa",
-   "role": "test",
+   "role": "calibration",
    "quantity": "strain1000h",
    "unit": "%",
    "measured": 2.75,
-   "predicted": 1.792,
-   "ratio": 0.652,
-   "unsafe": true
+   "predicted": 2.894,
+   "ratio": 1.052,
+   "unsafe": false
   },
   {
    "specimen": "15deg-10MPa",
-   "role": "test",
+   "role": "calibration",
    "quantity": "strain10h",
    "unit": "%",
    "measured": 0.82,
-   "predicted": 0.8749,
-   "ratio": 1.067,
+   "predicted": 1.042,
+   "ratio": 1.271,
    "unsafe": false
   },
   {
    "specimen": "15deg-10MPa",
-   "role": "test",
+   "role": "calibration",
    "quantity": "strain1000h",
    "unit": "%",
    "measured": 1.58,
-   "predicted": 1.194,
-   "ratio": 0.756,
-   "unsafe": true
-  },
-  {
-   "specimen": "15deg-5MPa",
-   "role": "test",
-   "quantity": "strain10h",
-   "unit": "%",
-   "measured": 0.4,
-   "predicted": 0.4375,
-   "ratio": 1.094,
+   "predicted": 1.705,
+   "ratio": 1.079,
    "unsafe": false
   },
   {
    "specimen": "15deg-5MPa",
-   "role": "test",
+   "role": "calibration",
+   "quantity": "strain10h",
+   "unit": "%",
+   "measured": 0.4,
+   "predicted": 0.4674,
+   "ratio": 1.168,
+   "unsafe": false
+  },
+  {
+   "specimen": "15deg-5MPa",
+   "role": "calibration",
    "quantity": "strain1000h",
    "unit": "%",
    "measured": 0.78,
-   "predicted": 0.5972,
-   "ratio": 0.766,
+   "predicted": 0.7053,
+   "ratio": 0.904,
    "unsafe": true
   },
   {
    "specimen": "45deg-20MPa",
-   "role": "test",
+   "role": "calibration",
    "quantity": "strain10h",
    "unit": "%",
    "measured": 2.77,
-   "predicted": 1.757,
-   "ratio": 0.634,
+   "predicted": 2.392,
+   "ratio": 0.863,
    "unsafe": true
   },
   {
    "specimen": "45deg-20MPa",
-   "role": "test",
+   "role": "calibration",
    "quantity": "strain1000h",
    "unit": "%",
    "measured": 3.99,
-   "predicted": 2.398,
-   "ratio": 0.601,
-   "unsafe": true
+   "predicted": 4.25,
+   "ratio": 1.065,
+   "unsafe": false
   },
   {
    "specimen": "45deg-15MPa",
-   "role": "test",
+   "role": "calibration",
    "quantity": "strain10h",
    "unit": "%",
    "measured": 1.945,
-   "predicted": 1.318,
-   "ratio": 0.677,
+   "predicted": 1.691,
+   "ratio": 0.87,
    "unsafe": true
   },
   {
    "specimen": "45deg-15MPa",
-   "role": "test",
+   "role": "calibration",
    "quantity": "strain1000h",
    "unit": "%",
    "measured": 2.9,
-   "predicted": 1.799,
-   "ratio": 0.62,
-   "unsafe": true
+   "predicted": 2.905,
+   "ratio": 1.002,
+   "unsafe": false
   },
   {
    "specimen": "45deg-10MPa",
-   "role": "test",
+   "role": "calibration",
    "quantity": "strain10h",
    "unit": "%",
    "measured": 0.91,
-   "predicted": 0.8784,
-   "ratio": 0.965,
-   "unsafe": true
+   "predicted": 1.046,
+   "ratio": 1.149,
+   "unsafe": false
   },
   {
    "specimen": "45deg-10MPa",
-   "role": "test",
+   "role": "calibration",
    "quantity": "strain1000h",
    "unit": "%",
    "measured": 1.71,
-   "predicted": 1.199,
-   "ratio": 0.701,
-   "unsafe": true
+   "predicted": 1.712,
+   "ratio": 1.001,
+   "unsafe": false
   },
   {
    "specimen": "45deg-5MPa",
-   "role": "test",
+   "role": "calibration",
    "quantity": "strain10h",
    "unit": "%",
    "measured": 0.49,
-   "predicted": 0.4392,
-   "ratio": 0.896,
+   "predicted": 0.4693,
+   "ratio": 0.958,
    "unsafe": true
   },
   {
    "specimen": "45deg-5MPa",
-   "role": "test",
+   "role": "calibration",
    "quantity": "strain1000h",
    "unit": "%",
    "measured": 0.906,
-   "predicted": 0.5996,
-   "ratio": 0.662,
+   "predicted": 0.7081,
+   "ratio": 0.782,
    "unsafe": true
   },
   {
    "specimen": "90deg-20MPa",
-   "role": "test",
+   "role": "calibration",
    "quantity": "strain10h",
    "unit": "%",
    "measured": 2.74,
-   "predicted": 1.787,
-   "ratio": 0.652,
+   "predicted": 2.432,
+   "ratio": 0.888,
    "unsafe": true
   },
   {
    "specimen": "90deg-20MPa",
-   "role": "test",
+   "role": "calibration",
    "quantity": "strain1000h",
    "unit": "%",
    "measured": 3.98,
-   "predicted": 2.439,
-   "ratio": 0.613,
-   "unsafe": true
+   "predicted": 4.322,
+   "ratio": 1.086,
+   "unsafe": false
   },
   {
    "specimen": "90deg-15MPa",
-   "role": "test",
+   "role": "calibration",
    "quantity": "strain10h",
    "unit": "%",
    "measured": 1.86,
-   "predicted": 1.34,
-   "ratio": 0.72,
+   "predicted": 1.72,
+   "ratio": 0.925,
    "unsafe": true
   },
   {
    "specimen": "90deg-15MPa",
-   "role": "test",
+   "role": "calibration",
    "quantity": "strain1000h",
    "unit": "%",
    "measured": 2.85,
-   "predicted": 1.829,
-   "ratio": 0.642,
-   "unsafe": true
+   "predicted": 2.955,
+   "ratio": 1.037,
+   "unsafe": false
   },
   {
    "specimen": "90deg-10MPa",
-   "role": "test",
+   "role": "calibration",
    "quantity": "strain10h",
    "unit": "%",
    "measured": 0.91,
-   "predicted": 0.8933,
-   "ratio": 0.982,
-   "unsafe": true
+   "predicted": 1.064,
+   "ratio": 1.169,
+   "unsafe": false
   },
   {
    "specimen": "90deg-10MPa",
-   "role": "test",
+   "role": "calibration",
    "quantity": "strain1000h",
    "unit": "%",
    "measured": 1.676,
-   "predicted": 1.22,
-   "ratio": 0.728,
-   "unsafe": true
+   "predicted": 1.741,
+   "ratio": 1.039,
+   "unsafe": false
   },
   {
    "specimen": "90deg-5MPa",
-   "role": "test",
+   "role": "calibration",
    "quantity": "strain10h",
    "unit": "%",
    "measured": 0.45,
-   "predicted": 0.4466,
-   "ratio": 0.993,
-   "unsafe": true
+   "predicted": 0.4772,
+   "ratio": 1.06,
+   "unsafe": false
   },
   {
    "specimen": "90deg-5MPa",
-   "role": "test",
+   "role": "calibration",
    "quantity": "strain1000h",
    "unit": "%",
    "measured": 0.854,
-   "predicted": 0.6098,
-   "ratio": 0.714,
+   "predicted": 0.7201,
+   "ratio": 0.843,
    "unsafe": true
   }
  ],
  "errors": [],
  "unmatched": [],
- "detail": {}
+ "detail": {
+  "0deg-20MPa": {
+   "strain1h": 1.8974529402856117
+  },
+  "0deg-15MPa": {
+   "strain1h": 1.3636395588776427
+  },
+  "0deg-10MPa": {
+   "strain1h": 0.8617566228095445
+  },
+  "0deg-5MPa": {
+   "strain1h": 0.39970059415410586
+  },
+  "15deg-20MPa": {
+   "strain1h": 1.962925769014777
+  },
+  "15deg-15MPa": {
+   "strain1h": 1.4106928150565659
+  },
+  "15deg-10MPa": {
+   "strain1h": 0.891492086901181
+  },
+  "15deg-5MPa": {
+   "strain1h": 0.41349251910169277
+  },
+  "45deg-20MPa": {
+   "strain1h": 1.9707722411094395
+  },
+  "45deg-15MPa": {
+   "strain1h": 1.4163318269755127
+  },
+  "45deg-10MPa": {
+   "strain1h": 0.8950556795203729
+  },
+  "45deg-5MPa": {
+   "strain1h": 0.41514538726599
+  },
+  "90deg-20MPa": {
+   "strain1h": 2.004152529746117
+  },
+  "90deg-15MPa": {
+   "strain1h": 1.4403211871885129
+  },
+  "90deg-10MPa": {
+   "strain1h": 0.910215836693821
+  },
+  "90deg-5MPa": {
+   "strain1h": 0.42217698257876085
+  }
+ }
 }
