@@ -95,7 +95,7 @@ gap 0.61 mm.
 (left). The mount was designed from the scan alone (middle, below), for SLS
 PA12 with 60 N down and a 25 N sideways knock. The light hangs from foam
 tape (`mateStrength` 0.48 MPa), so the design chose its own footing under it:
-860 mm2, where the tape holds 2.0 times the load, on a 52.5 g part. The bar was fitted at
+860 mm2, where the tape holds 2.0 times the load, on a 50.3 g part. The bar was fitted at
 31.803 +- 0.392 mm, so its slip-fit bore is drawn for the largest bar in that
 band, and the fit row says to ream to 32.05-32.21 mm. The light is kept
 0.45 mm clear: 0.1 mm device, 0.19 mm SLS scatter and 0.09 mm SLS wall
