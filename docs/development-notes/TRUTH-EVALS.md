@@ -183,6 +183,17 @@ The cover is measured against the solid its mesh encloses: the designer's own ru
 The cage gave the top shell 1,840 faces, or 1,862 with its creases, and no clean STEP: the creases caught 1.0 m of the
 sharp edge, in pieces with 340 loose ends, and 935 of the 1,109 broken joins ran into one of those ends.
 
+### Interrupted creases on a generated shell (#149)
+
+The typical generated mouse (seed 0, 0.5 mm pitch) has a rounded base. Its ordinary fit stays smooth.
+To check crease routing separately, take the 249 points P of the rim from `featurelines.feature_lines`
+and mark it sharp. Compare the intact ring with P marked open and with two open arcs P[:125] and
+P[125:][::-1]. Use `subd.quad_cage`, h = sqrt(area / actual quads), `subdcrease.network` at h/2 and
+`lay_creases` at h with 0.1 mm tolerance. On the 800-quad target (815 actual) both interrupted inputs
+went from 0 to 288.99 mm laid, matching the intact ring on 82 edges with zero loose ends.
+The 400 and 1200 targets (412 and 1264 actual) still refuse all three inputs because moving the row
+would fold a face. This checks joining detected fragments within reach. Missing lines and wider gaps remain open.
+
 ## Strength cases on imported CAD (`"import"` in a case)
 
 A case with an `import` block runs `loadpath.cadimport` on the pinned part (design space = the part as drawn), takes

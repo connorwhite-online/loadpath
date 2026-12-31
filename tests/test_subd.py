@@ -402,6 +402,34 @@ def test_creased_cube_cage_is_the_cube():
     assert np.minimum(np.abs(P0), np.abs(P0 - 1)).min(axis=1).max() > 0.1      # smooth: rounded
 
 
+def test_fragmented_rim_laid_as_one_ring():
+    from loadpath import subdcrease
+
+    cage = _torus_cage()
+    rim = cage.V[::12]
+    # Each seam is smaller than half a cage edge. Reverse one arc.
+    mid = (rim + 3 * np.roll(rim, -1, axis=0)) / 4
+    first = np.vstack([rim[:12], mid[11]])
+    second = np.vstack([mid[11], rim[12:], mid[-1]])[::-1]
+    h = np.linalg.norm(rim[1] - rim[0])
+    for arcs in ([np.vstack([rim, mid[-1]])], [first, second]):
+        lines, nodes = subdcrease.network([(a, False) for a in arcs], h / 2)
+        assert len(lines) == 1 and lines[0][1] and not len(nodes)
+        laid, rep = subdcrease.lay_creases(cage, None, 0.1, h=h, lines=(lines, nodes))
+        assert rep["taken"] == 1
+        assert np.array_equal(np.unique(laid.sharp, return_counts=True)[1], np.full(len(rim), 2))
+
+
+def test_crease_network_preserves_branches_and_open_ends():
+    from loadpath import subdcrease
+
+    arms = [(np.array([[0., 0., 0.], end]), False) for end in np.eye(3)]
+    lines, nodes = subdcrease.network(arms, 0.1)
+    assert len(nodes) == 4 and len(lines) == 3
+    for (points, closed, (a, b)), (arm, _) in zip(lines, arms):
+        assert not closed and np.array_equal(nodes[[a, b]], arm)
+
+
 def test_box_edges_laid_as_creases():
     from loadpath import subdcrease
 

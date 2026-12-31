@@ -14,7 +14,8 @@ edges near each feature line but not on it; each line is traced through
 the cage's edge graph (shortest path, its cost the edge length weighted by
 how far the edge lies off the line) and the path's vertices are moved onto
 the line. A path that wanders (longer than the line by a third) or comes
-off it by more than half a face is not taken: that line stays rounded."""
+off it by more than half a face is not taken: that line stays rounded.
+Ring recovery checked on the generated mouse rim split into reversed arcs."""
 import numpy as np
 
 PRESPLIT = 4.0       # long triangles split to this many times the remesh step before it (feature_remesh)
@@ -467,7 +468,8 @@ def network(polylines, reach):
     its lines: (points, closed, (start node, end node)) and the node
     positions. Open ends within `reach` of each other are one node (a
     corner where found lines stop short of meeting), at their mean, and
-    each such line is carried on to its nodes."""
+    each such line is carried on to its nodes. Isolated rings have no
+    corner nodes, even when detected in several pieces."""
     from scipy.cluster.hierarchy import fcluster, linkage
 
     ends = np.array([P[i] for P, closed in polylines if not closed for i in (0, -1)], float).reshape(-1, 3)
@@ -475,15 +477,44 @@ def network(polylines, reach):
         lab = fcluster(linkage(ends, "single"), float(reach), "distance") - 1
     else:
         lab = np.zeros(len(ends), int)
-    nodes = np.array([ends[lab == k].mean(0) for k in range(int(lab.max()) + 1)]) if len(ends) else np.zeros((0, 3))
-    out, k = [], 0
-    for P, closed in polylines:
-        P = np.asarray(P, float)
-        if closed:
-            out.append((P, True, (None, None)))
+    # Two ends meeting inside the cage's resolution are a seam, not a
+    # corner. Trace isolated cycles as rings: an open path from a vertex
+    # to itself has no length, and pinning each seam to a star can fold
+    # the cage. Leave branches and genuinely open chains alone.
+    arcs = [np.asarray(P, float) for P, closed in polylines if not closed]
+    incident = {}
+    for i, node in enumerate(lab):
+        incident.setdefault(node, []).append(i)
+    out = [(np.asarray(P, float), True, (None, None)) for P, closed in polylines if closed]
+    seen, rings = set(), set()
+    for start in range(0, len(ends), 2):
+        if start // 2 in seen:
             continue
-        a, b = int(lab[k]), int(lab[k + 1])
-        k += 2
+        path = []
+        i = start
+        while i // 2 not in seen:
+            seen.add(i // 2)
+            path.append(i)
+            # Endpoints 2j and 2j+1 belong to arc j. Walk out the
+            # opposite end, then into the other arc at that seam.
+            end = i ^ 1
+            pair = incident[lab[end]]
+            if len(pair) != 2:
+                break
+            i = pair[1] if pair[0] == end else pair[0]
+            if i == start:
+                P = np.concatenate([arcs[j // 2][::-1] if j % 2 else arcs[j // 2] for j in path])
+                P = P[np.any(P != np.roll(P, 1, axis=0), axis=1)]
+                if len(P) >= 3 and np.linalg.norm(np.ptp(P, axis=0)) > reach:
+                    out.append((P, True, (None, None)))
+                    rings.update(j // 2 for j in path)
+                break
+
+    remaining = [j for j in range(len(arcs)) if j not in rings]
+    labels, compact = np.unique(lab.reshape(-1, 2)[remaining], return_inverse=True)
+    nodes = np.array([ends[incident[k]].mean(0) for k in labels]).reshape(-1, 3)
+    for j, (a, b) in zip(remaining, compact.reshape(-1, 2).tolist()):
+        P = arcs[j]
         Q = P
         if np.linalg.norm(nodes[a] - Q[0]) > 1e-9:
             Q = np.vstack([nodes[a], Q])
