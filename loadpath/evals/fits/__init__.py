@@ -167,6 +167,16 @@ for _m in MORE:
     FAULTS.update(_m.FAULTS)
 
 
+MECHANISMS = ("openbvm", "so101")                   # published machines, in GOOD and FAULTS after `mechanisms()`: minutes, and a download
+
+
+def mechanisms() -> None:
+    for n in MECHANISMS:
+        m = importlib.import_module(f"{__name__}.{n}")
+        GOOD.update(m.GOOD)
+        FAULTS.update(m.FAULTS)
+
+
 def answer(report: dict, part: str, question: str) -> str:
     """What the report says of one part and question."""
     return report["fit"]["parts"].get(part, {}).get(question, "n/a")

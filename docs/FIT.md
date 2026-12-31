@@ -108,8 +108,9 @@ the plugs and leads of [#244](https://github.com/connorwhite-online/loadpath/iss
 
 None is missed only because the `fit` block now says `undecided` where a question was read as drawn or as declared. The score itself (`ok`) does
 not use the block yet and passes a lid whose lip stands 0.3 mm in the wall, and a snap with no bead; screws with no holes now fail it. Its first count was 11 of 17 caught, 6 passed.
-A ledge all round has to be about 0.5 mm smaller than the board to be seen; one 0.3 mm smaller is not. 
-**Shafts, bearings and joints** ([mechfit.py](../loadpath/mechfit.py), `python -m loadpath.mechfit evals`, 2026-12-31): seven faults in two published
+A ledge all round has to be about 0.5 mm smaller than the board to be seen; one 0.3 mm smaller is not.
+
+**Shafts, bearings and joints** ([mechfit.py](../loadpath/mechfit.py), `python -m loadpath.evals.fits --mechanisms`, 2026-12-31; `loadpath interior` reads a product with `fits` or `moves` this way): seven faults in two published
 mechanisms, all caught, no false alarm on the sound versions. Open BVM's planetary gearbox (24 parts): a shaft 0.05 mm over its bearing's bore, a loose
 bearing with nothing under it, a screw 4 mm too long (2 mm still clears there), a bearing left till its carrier is on, a hex bar nothing stops. SO-ARM101 (22 bodies): a post and a
 peg met only part of the way round. More faults are in tests/test_mechfit.py on a mechanism made for it, among them a shoulder that slips through its bearing, a screw that never reaches its thread and an arm that touches in the last 19 degrees of its turn.

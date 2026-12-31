@@ -140,3 +140,10 @@ def test_a_declared_hold_does_not_hold_the_neighbours():
     house["held"] = "screw"
     r = mechfit.grade(p, ask=["held"])
     assert r["fit"]["parts"]["housing"]["held"] == "undecided" and r["fit"]["parts"]["bearing"]["held"] == "fail"
+
+
+def test_the_products_score_reads_a_mechanism_too():
+    from loadpath.interior import grade as score
+    good, bad = score(mechanism()), score(mechanism(shaft_d=8.05))
+    assert good["ok"] and good["fit"]["verdict"] in ("pass", "marginal") and not bad["ok"]
+    assert bad["mustPass"]["fails"] and "NOT" not in good["summary"]
