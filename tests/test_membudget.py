@@ -44,6 +44,21 @@ def test_a_case_over_the_limit_is_stopped_and_says_so():
     assert row is None and mem["died"] == 3 and "exit code 3" in mb.failure(mem)
 
 
+def test_a_run_cut_off_leaves_its_peak(tmp_path):
+    held = iter([True, True, False])
+    note = tmp_path / "c.memory.json"
+    seen = []
+
+    def running():
+        if note.exists():
+            seen.append(json.load(open(note)))
+        return next(held)
+    mem = mb.watch(os.getpid(), running, None, "c", str(tmp_path))
+    book = mb.record("full", seen[-1], str(tmp_path / "book.json"))
+    assert book["full"]["c"]["peakGB"] == mem["peakGB"] > 0 and book["full"]["c"]["unfinished"]
+    assert not note.exists()            # a finished case has it in its row
+
+
 def test_refusal_reads_the_record_and_names_the_field(tmp_path, monkeypatch):
     monkeypatch.setattr(mb, "free_bytes", lambda: 64e9)       # not what this box has free while the tests run
     p = str(tmp_path / "memory.json")

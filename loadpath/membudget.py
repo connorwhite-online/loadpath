@@ -112,16 +112,27 @@ def _stop(tree: list[int]) -> None:
             pass
 
 
-def watch(pid: int, running, limit: float | None = None) -> dict:
+def watch(pid: int, running, limit: float | None = None, case: str | None = None, out: str | None = None) -> dict:
     """Follow `pid` until `running()` is false: {"peakGB", "allowedGB" (`allowed`, at the start)}, and "stopped" with
-    the reason when it had to be ended: its tree passed `limit` bytes, or the box had RESERVE_BYTES left."""
+    the reason when it had to be ended: its tree passed `limit` bytes, or the box had RESERVE_BYTES left.
+    With `case` and `out`, out/<case>.memory.json holds the peak so far as a row `record` reads: a run cut off by its
+    own time limit (a hosted runner's 4 h) still says what the case needs at least."""
     room = allowed(limit)
-    out = {"peakGB": 0.0, **({"allowedGB": round(room / 1e9, 2)} if room else {})}
+    result = {"peakGB": 0.0, **({"allowedGB": round(room / 1e9, 2)} if room else {})}
     every = EVERY if os.path.isdir("/proc/self/task") else 1.0
-    peak = 0.0
+    peak, noted, t0 = 0.0, 0.0, time.time()
+    note = os.path.join(out, f"{case}.memory.json") if case and out else None
     while running():
         held, tree = tree_bytes(pid)
         peak = max(peak, held)
+        if note and peak > 1.02 * noted:
+            noted = peak
+            try:
+                with open(note, "w") as fh:
+                    json.dump([{"case": case, "seconds": time.time() - t0,
+                                "memory": {**result, "peakGB": round(peak / 1e9, 2), "unfinished": True}}], fh)
+            except OSError:             # no folder or a full disk: the case itself is not to fail for it
+                note = None
         left = free_bytes()
         why = None
         if limit is not None and held > limit:
@@ -130,11 +141,13 @@ def watch(pid: int, running, limit: float | None = None) -> dict:
             why = f"it held {held / 1e9:.1f} GB and the box had {left / 1e9:.1f} GB left"
         if why:
             _stop(tree)
-            out["stopped"] = why
+            result["stopped"] = why
             break
         time.sleep(every)
-    out["peakGB"] = round(peak / 1e9, 2)
-    return out
+    result["peakGB"] = round(peak / 1e9, 2)
+    if note and os.path.exists(note):
+        os.remove(note)                 # the case's own row has it now
+    return result
 
 
 def _child(fn, args, conn):
@@ -142,13 +155,14 @@ def _child(fn, args, conn):
     conn.close()
 
 
-def run(fn, *args, limit: float | None = None) -> tuple:
+def run(fn, *args, limit: float | None = None, case: str | None = None, out: str | None = None) -> tuple:
     """fn(*args) in a fresh process, watched: (its value, watch's dict). The value is None when the process was
     stopped or died; "died" then holds its exit code."""
     import multiprocessing as mp
 
     ctx = mp.get_context("spawn")
     here, there = ctx.Pipe(duplex=False)
+    free_bytes()                        # imports study (a second or two), which the case would run through unwatched
     p = ctx.Process(target=_child, args=(fn, args, there))
     p.start()
     there.close()
@@ -163,7 +177,7 @@ def run(fn, *args, limit: float | None = None) -> tuple:
                 return False
         return p.is_alive() and not got
 
-    mem = watch(p.pid, running, limit)
+    mem = watch(p.pid, running, limit, case, out)
     p.join()
     if not got and "stopped" not in mem and here.poll():
         try:
@@ -239,7 +253,8 @@ def refusal(suite: str, case: str, raw: dict | None = None, limit: float | None 
     if e is None or room is None:
         return None
     need = float(e["peakGB"]) * 1e9
-    said = f"it peaked at {need / 1e9:.1f} GB when last measured"
+    said = (f"it held {need / 1e9:.1f} GB before its last run was cut off" if e.get("unfinished")
+            else f"it peaked at {need / 1e9:.1f} GB when last measured")
     if e.get("stopped"):
         # (RESERVE_BYTES more: what is free on an idle box differs by some hundred MB between two runs)
         need = max(need, float(e.get("allowedGB") or 0.0) * 1e9) + RESERVE_BYTES
@@ -260,6 +275,8 @@ def line(suite: str, label: str, raw: dict | None = None, limit: float | None = 
     if e is None:
         return f"{label}  peak not measured"
     peak = f"over {e.get('allowedGB', e['peakGB'])} GB (stopped)" if e.get("stopped") else f"peak {e['peakGB']} GB"
+    if e.get("unfinished"):
+        peak = f"at least {e['peakGB']} GB (run cut off)"
     why = refusal(suite, case, raw, limit)
     return f"{label}  {peak}" + (f"  {why}" if why else "")
 
@@ -277,7 +294,7 @@ def record(suite: str, rows: list, path: str | None = None, commit: str | None =
         if not m or r.get("refused") or r.get("skipped") or "died" in m:
             continue
         table[r["case"]] = {"peakGB": m["peakGB"], "seconds": round(float(r.get("seconds") or 0.0)),
-                            **{k: m[k] for k in ("allowedGB", "stopped") if k in m},
+                            **{k: m[k] for k in ("allowedGB", "stopped", "unfinished") if k in m},
                             **({"commit": commit} if commit else {})}
     book[suite] = dict(sorted(table.items()))
     with open(path, "w") as fh:
@@ -297,7 +314,7 @@ def main(argv=None):
 
     ap = argparse.ArgumentParser(description="Keep the peak memory of finished eval rows (evals/baselines/memory.json)")
     ap.add_argument("suite", choices=["full", "coarse", "truth-full", "truth-fast"])
-    ap.add_argument("rows", nargs="+", help="scorecard.json (evals.run) or results.json (evals.truth.run)")
+    ap.add_argument("rows", nargs="+", help="scorecard.json (evals.run), results.json (evals.truth.run) or a <case>.memory.json")
     ap.add_argument("--commit", help="the commit they ran on (default: this checkout's)")
     a = ap.parse_args(argv)
     for f in a.rows:

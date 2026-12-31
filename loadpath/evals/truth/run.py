@@ -250,7 +250,7 @@ def _isolated(case_id, out, tier, limit=None):
         w = subprocess.Popen([sys.executable, "-m", "loadpath.evals.truth.run", "--worker", case_id, "--out", out,
                         "--tier", tier], stdout=lf, stderr=subprocess.STDOUT, text=True,
                        env=dict(os.environ, PYTHONUNBUFFERED="1"))
-        mem = membudget.watch(w.pid, lambda: w.poll() is None, limit)
+        mem = membudget.watch(w.pid, lambda: w.poll() is None, limit, case_id, out)
         w.wait()
     r = type("R", (), {"stdout": open(log).read(), "stderr": ""})
     if os.path.exists(p):

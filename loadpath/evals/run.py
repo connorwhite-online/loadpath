@@ -1026,7 +1026,7 @@ def _measured(fn, f, out, tier, critic, spread, limit=None) -> dict:
     from .. import membudget
 
     t0 = time.time()
-    row, mem = membudget.run(fn, f, out, tier, critic, spread, limit=limit)
+    row, mem = membudget.run(fn, f, out, tier, critic, spread, limit=limit, case=_case_name(f), out=out)
     if row is None:
         row = {"case": _case_name(f), "tier": tier, "pass": False, "checks": [],
                "seconds": time.time() - t0, "error": membudget.failure(mem)}
