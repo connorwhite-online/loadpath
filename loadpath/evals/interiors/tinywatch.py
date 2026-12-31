@@ -76,7 +76,7 @@ def build():
         "rest": "-z",
         "loads": {"drop": {"g": 300, "faces": ["-z", "+z", "-x", "+x", "-y", "+y"]}, "connector": {"component": "usbc", "type": "usb-c"}},
         "material": "petg", "process": "fdm", "minMember": 0.8, "goal": {"safetyFactor": 1.5}, "resolution": {"pitch": 0.5}}
-    # as the maker builds it: two screws through the back and the board into the front, the back's hook opposite them,
+    # as the maker builds it: two screws through the back into nuts on the board, whose edge the front holds, the back's hook opposite them,
     # the cell taped to the back (assumed: no feature for it is drawn)
     product = {
         "name": "tinywatch-original", "exterior": "../exterior.stl",

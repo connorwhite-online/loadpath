@@ -23,6 +23,9 @@ The masses take PETG at 1.27 g/cm³. Sources, licences and every assumption are 
 - **One part does the holding.** The pendant's frame touches the cell all round, carries it on a ledge, and clamps the bare
   rim of the board. The outside is only a skin. ![pendant](images/interiors/pendant-maker.png)
 - **They close with little.** A 1.5 mm hook and two M2 screws (watch), a snap groove (pendant), corner posts (room sensor).
+- **One screw holds three things.** The watch's two screws go through the back into nuts soldered on the board, and the
+  board's edge bears on a ledge in the front. So the board is the frame: no post, no boss, and no wall to find room in.
+  ![watch](images/interiors/watch-maker-screws.png)
 - **They leave 0.1 to 0.3 mm** where the case itself locates a part.
 - **They are not perfect.** Both sockets sit deeper than a USB-C plug's housing allows, and the room sensor's hangs from
   its board alone.
