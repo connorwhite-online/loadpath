@@ -175,6 +175,17 @@ def test_a_board_looks_out_of_a_second_opening():
     assert room == pytest.approx(c["lens"]["roomToSkin"], abs=0.05) and room > 0
 
 
+def test_a_part_whose_sockets_look_out_is_not_placed_outside():
+    """Its openings' outside is room for its sockets, not for the part: one too big for the
+    room inside is said not to fit. A Raspberry Pi with seven openings was put beside its case, and nothing warned."""
+    port = _box((3, 8, 4), (-19.5, 4, 0))
+    ext = _solid(_box((40, 30, 20)) - port)
+    board = [{"id": "board", "size": [30, 29, 6], "mass": 0.01, "rotate": "none", "through": ["port"]}]
+    r = placement.place(ext, board, skin=1.0, margin=0.3, pitch=1.0,
+                        openings=[{"id": "port", "shape": _solid(port), "inward": "+x", "depth": 1.2}])
+    assert "board" in r["blocked"]
+
+
 def test_a_lens_with_little_room_in_its_round_hole_fits():
     """Read off a swept hole's grid its wall came up to 0.1 mm too near, and a lens with 0.2 mm a side was refused."""
     import trimesh

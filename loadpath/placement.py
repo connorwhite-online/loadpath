@@ -588,6 +588,23 @@ def place(exterior, components: list, *, skin: float = 1.0, openings=None, fixed
                 cost = cost - fpw @ lr["axis"]
             if heat is not None:
                 cost = cost + _heat_cost(heat, g, R, T, byid, meshes, placed)
+            if g.through:
+                # the room out there is for what stands out of the opening, not
+                # for the part: a Raspberry Pi whose sockets look out of seven
+                # openings went beside its case. The enclosure carries what it
+                # holds only with the part's weight inside it, and an opening
+                # is of use only to a part that comes up to it
+                ci = np.clip(np.round((com - G.lo) / G.h - 0.5).astype(int), 0, np.asarray(G.n) - 1)
+                keep = np.asarray(e).reshape(G.n)[tuple(ci.T)] < 0
+                if not keep.any():
+                    continue
+                T, com, cost = T[keep], com[keep], cost[keep]
+                short = short[keep] if np.ndim(short) else short
+                for o in g.through:
+                    blo, bhi = (np.asarray(b, float) for b in op_shapes[o]["shape"].bounds())
+                    q = 0.5 * (blo + bhi)
+                    cost = cost + _NEAR * np.linalg.norm(np.maximum(T + V.min(axis=0) - q, 0.0)
+                                                         + np.maximum(q - T - V.max(axis=0), 0.0), axis=1)
             if quick is not None:
                 # the cables' straight runs: a pigtail that cannot reach rules a position out here
                 cost = cost + quick(g.members, R, T - R @ g.pivot, placed.get("__tf__") or {})
