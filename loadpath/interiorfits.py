@@ -285,7 +285,14 @@ def _ports(r, travel) -> list:
         g = next(g for g, ids in r.groups.items() if i in ids)
         k = next(j for j in range(3) if not any(m[1] == _XYZ[j] for m in margins[name]["margins"]))
         round_it = _round_port(r, k, b.mesh.bounds) or [p.id for p in r.parts]
-        for m, nominal in margins[name]["margins"].items():
+        room = margins[name]["margins"]
+        wide = [ax for ax in _XYZ if "+" + ax in room and room["+" + ax] + room["-" + ax] < 0]
+        if wide:
+            # a whole board, or a receptacle behind a plug's hole: its edges are not the plug's
+            rows.append(_unread(name, "port", f"wider than its opening along {' and '.join(wide)}, so its outline does not say "
+                                              "where the plug goes; give the connector its own body, the size of its mouth"))
+            continue
+        for m, nominal in room.items():
             ax, way = m[1], m[0]
             back = {"+": "-", "-": "+"}[way]
             toward, away = travel[g][way + ax], travel[g][back + ax]

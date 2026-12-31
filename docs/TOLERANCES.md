@@ -79,15 +79,17 @@ And its tolerance one of three ways. The report repeats where each number came f
 
 - `verdict`: `holds` by RSS; `tight` when the gap runs out in up to one product in six (one standard deviation), or in more where a screw, snap or glue pulls it together; `fails` beyond that. `atWorst` says if it holds with every dimension at its limit. `add` and `addWorst` are the mm to add. Exit code 1 when any gap fails.
 
-The one-in-six line comes from products people have built. Read as published, each with the material and process its brief names:
+The one-in-six line is the interior grade's ([INTERIOR.md](INTERIOR.md)), and it fits products people have built. Read as published, each with the material and process its brief names:
 
 | Product | Holds | Tight | Fails | Lightest gap |
 | --- | --- | --- | --- | --- |
 | Omi | 1 | 26 | 0 | light along y, 0.06 mm: runs out in 19%, but it is fastened in place |
 | Multisensor | 4 | 5 | 0 | air sensor along x, 0.06 mm: 31%, but it is fastened in place |
 | Tiny watch | 8 | 13 | 0 | low button along z, 0.14 mm: 15% |
+| Ubo Pod | 1 | 0 | 2 | Pi along y and z, no play in its milled slots. The Pi is boxes from its drawing, so this may be the model; its Ethernet port is `unmeasured` (the whole board stands for the connector) |
+| Sensor puck, ours (2026-12-31 `--quick`, before the layout and mounts use these gaps) | 9 | 1 | 5 | board, battery and motor drawn with no play: half would not go in without force |
 
-Their makers fit these gaps by hand and none holds at worst case throughout, so a limit of RSS alone would fail all three. `tight` is a warning, not a pass mark to design to: `seat_play` and `side_gap` in `loadpath/interiorfits.py` give the gaps a new design should draw, which hold by RSS.
+None holds at worst case throughout, so a limit of RSS alone would fail all of them. `tight` is a warning, not a pass mark to design to: `seat_play` and `side_gap` in `loadpath/interiorfits.py` give the gaps a new design should draw, which hold by RSS.
 
 Not counted: a printed part's warp, a joint's own play (`leftOut` says where), and the tilt of a component in its seat.
 

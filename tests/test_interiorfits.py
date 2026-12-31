@@ -99,6 +99,13 @@ def test_a_port_on_a_board_nothing_locates_fails_and_one_with_no_opening_is_not_
     assert _at(product_fits(p), "port in usb")["verdict"] == "unmeasured"
 
 
+def test_a_port_wider_than_its_opening_is_not_judged_by_its_outline():
+    p = tray()
+    p["components"][1]["shape"] = tm(box((2, 14, 3), (2, 13, 7.6)))     # 14 mm behind an 11 mm opening
+    q = [r for r in product_fits(p)["rows"] if r["kind"] == "port"]
+    assert len(q) == 1 and q[0]["verdict"] == "unmeasured" and "along y" in q[0]["why"]
+
+
 def test_a_wall_with_no_published_accuracy_is_asked_for():
     p = tray()
     p["parts"][0]["material"] = "tpu88a"                           # its +-1.8 mm is a soft wall giving, not an error
