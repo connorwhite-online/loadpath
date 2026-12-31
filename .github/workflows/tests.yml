@@ -25,8 +25,10 @@ on:
 # "tests / verdict". Read that, not the run, to know if a main commit is
 # green. (A run per commit instead would queue ~32 jobs per push: a burst
 # of 9 pushes on 2026-11-24 would have held the runners for hours.)
+# A run started by hand (the full run a release needs) is its own group: it is pinned to the commit it
+# was started on, and a later push must not replace it while it waits.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}${{ github.event_name == 'workflow_dispatch' && format('-{0}', github.run_id) || '' }}
   cancel-in-progress: false
 
 jobs:
