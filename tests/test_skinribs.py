@@ -342,6 +342,19 @@ def test_what_comes_off_the_skin_leaves_a_drawn_rib_whole():
     assert mesh.contains([[-10.5, 14.5, 5.5]])[0] and not mesh.contains([[-6.0, 17.5, 5.5]])[0]
 
 
+def test_a_web_reaches_the_wall_behind_slots():
+    """The webs that tie a room sensor's hood to its slotted wall: what comes off the skin there (an opening with no
+    depth) was cut 5 mm into the room behind it and took them, and one stood half behind a slot."""
+    raw = _tray()
+    raw["skin"]["openings"] += [{"shape": {"type": "box", "min": [-9, -9, 1.2], "max": [9, 9, 4.6]}},
+                                {"shape": {"type": "box", "min": [-5.2, -5, -1], "max": [-3.4, 5, 1]}, "inward": "+z", "depth": 1.4}]
+    it = Interior(study_from_dict(raw), 1.2, 1.2, cell=2.4)
+    webs = [c for a, c in it.crossed(it.layout(pitch=9.0), None) if (a, round(c, 3)) in it.holding and a == 0]
+    assert min(webs) - 0.6 > -3.7, webs                               # beside the slot, not across it
+    part, _ = solid(it, Ribs(1.2, 1.2, [(0, c) for c in webs], [0.0] * len(webs)), pitch=0.4)
+    assert part.contains([[c, 0.0, z] for c in webs for z in (2.0, 3.0, 4.0)]).all()
+
+
 def test_a_hard_floor_pushes_where_the_shell_is_stiff():
     raw = _tray()
     raw["loadCases"][0]["loads"].append({"shape": {"type": "box", "min": [-31, -19, -0.5], "max": [31, 19, 1.0]},

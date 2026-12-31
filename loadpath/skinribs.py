@@ -247,6 +247,10 @@ class Interior:
             beside.append(o.get("depth") is not None and self._takes_skin(sh, drawn, skin_))
             if beside[-1]:
                 d = np.minimum(on(drawn), np.maximum(d, skin_ - self.depth))
+            if o.get("depth") is None:
+                # what comes off the skin (below) is no deeper than the skin: drawn on into the room behind it, a bead's
+                # kept every web 5 mm clear of a room sensor's slotted wall, and the hood they tie to it stood loose
+                d = np.maximum(d, self.depth - skin_)
             cut = np.minimum(cut, d)
             if o.get("depth") is None:
                 self.through = np.minimum(self.through, d)
@@ -280,7 +284,7 @@ class Interior:
         # an opening with no depth is no way through, only what comes off the skin itself (the bead round a port, where
         # a part needs its room): what is drawn beside it stays whole. Cut by it, a rib beside an air slot lost 2 mm of
         # its length, and its tip read 1.65 times its limit floating there
-        self.skin_only = [sh for o, sh in zip(ops or [], self.openings) if o.get("depth") is None]
+        self.skin_only = [(sh, self._under(sh, skin_)) for o, sh in zip(ops or [], self.openings) if o.get("depth") is None]
         self.ports = [sh for o, sh in zip(ops or [], self.openings) if o.get("depth") is not None]
         self.port = np.full(shape, 1e3)
         for o in self.ports:
@@ -714,7 +718,7 @@ class Interior:
                 if abs(web - at) <= 0.2 * size or (abs(web - at) < step and lo[a] < web < hi[a]):
                     near = web
                 elif abs(near - at) > 0.2 * size:
-                    near = self.beside(a, float(at))
+                    near = self.beside(a, float(at), self.webs[mid])
                     if any(abs(c - near) < step for c in held):
                         near = float(at)                  # room beside it comes before a clean face
                     out.append((a, near))
@@ -732,26 +736,31 @@ class Interior:
                         self.holding.setdefault((b, round(c, 3)), set()).add(mid)
         return out
 
-    def beside(self, a, c):
+    def beside(self, a, c, web=None):
         """The place nearest c, within a rib's width, where a plane across `a` is least shaved: a part's room that
-        runs along it and takes one of its faces but not the other leaves a sliver too thin to make."""
+        runs along it and takes one of its faces but not the other leaves a sliver too thin to make. For a `web` (how high it
+        stands, a grid) an opening it crosses counts too: behind a row of slots it stands on a slat."""
         from scipy.ndimage import map_coordinates
         P = np.stack(np.meshgrid(*[self.ax[i] if i != a else [0.0] for i in range(3)], indexing="ij"), -1).reshape(-1, 3)
 
         def shaved(c):
             on = []
+            high = self.most
             for f in (-0.5, 0.5):
                 P[:, a] = c + f * self.width
                 at = ((P - self.lo) / self.w - 0.5).T
-                k, d, m = (map_coordinates(np.minimum(v, 9.0), at, order=1, mode="nearest") for v in (self.keep, self.depth, self.mount))
-                on.append((k, (d > 0) & (d < self.wall0 + self.most) & (m > 0)))
-            (k0, r0), (k1, r1) = on
-            return int((r0 & r1 & ((k0 > self.clearance) != (k1 > self.clearance))).sum())
+                k, d, m, o = (map_coordinates(np.minimum(v, 9.0), at, order=1, mode="nearest") for v in (self.keep, self.depth, self.mount, self.cut))
+                if web is not None:
+                    high = map_coordinates(web, at, order=1, mode="nearest")
+                on.append((k, (d > 0) & (d < self.wall0 + high) & (m > 0), web is not None and (o < 0) & (high > 0)))
+            (k0, r0, o0), (k1, r1, o1) = on
+            return int((r0 & r1 & (((k0 > self.clearance) != (k1 > self.clearance)) | o0 | o1)).sum())
         reach = self.width + self.clearance
         shift = sorted(np.linspace(-reach, reach, 21), key=abs)
         n = [shaved(c + d) for d in shift]
         # a round part shaves every plane somewhere: a plane moves only for a place that spares it most of that
-        return c if min(n) > 0.5 * n[0] else float(c + shift[int(np.argmin(n))])
+        # (a web's slots are in its way wherever it stands on them, and any it can miss is worth the step)
+        return c if min(n) > (0.5 if web is None else 0.9) * n[0] else float(c + shift[int(np.argmin(n))])
 
     def opened(self, planes):
         """`planes`, with every pocket its ribs would shut opened: a ball of the exit's size has to get out of
@@ -1373,7 +1382,8 @@ def solid(it: Interior, ribs: Ribs, pitch: float = 0.3, fillet: float | None = N
     def joined(shapes):
         return m3d.Manifold.batch_boolean([exact_manifold(q) for q in shapes], m3d.OpType.Add) if shapes else m3d.Manifold()
     half = exact_manifold(it.half)
-    part = half - meshed() - joined(it.skin_only) - joined([k.shape for k in exact]) - joined(it.sunk(max(wall, it.wall0)))
+    skin_only = joined([sh for sh, _ in it.skin_only]) - joined([q for _, deep in it.skin_only for q in deep])
+    part = half - meshed() - skin_only - joined([k.shape for k in exact]) - joined(it.sunk(max(wall, it.wall0)))
     # what is drawn goes in as drawn, less what cuts it: flats and edges the field rounds to its own grid, and the
     # lip or press rib that stands out past the parting face
     if mounts:
@@ -1654,6 +1664,8 @@ def structure(study, design: str = "sized", pitch: float | None = None, rounds: 
                 break                                       # the same solid again reads the same
             last = same
         else:
+            if it.model is None:
+                it.prepare(it.planes)
             r = size(it, wall=wall, wall_max=make["wallMax"], factor=factor, symmetry=axes, iterations=iterations,
                      on_progress=lambda e, k=k: say(dict(e, round=k)))
         it.holding = r.get("holding", it.holding)
@@ -1672,8 +1684,7 @@ def structure(study, design: str = "sized", pitch: float | None = None, rounds: 
             raise ValueError("the thinnest wall this process makes is %g mm, and less than that holds: " % wall
                              + "; ".join(f"{q['id']} at {q['at']}" for q in loose))
         study_ = it.landed(r["floor"])
-        if design == "baseline":
-            it.model = it.bases = it.laid = None            # the tetrahedra take most of a machine: the model makes room
+        it.model = it.bases = it.laid = None                # the tetrahedra take most of a machine: the model makes room
         _release_memory()
         tets = _confirm(study_, mesh, size=0.75 * min(wall, width))
         mass = float(mesh.volume) * study.material.density * 1e-3
