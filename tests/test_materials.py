@@ -70,6 +70,21 @@ def test_names_aliases_and_overrides():
     assert any("base" in x["message"] for x in lint(doc) if x["level"] == "error")
 
 
+@pytest.mark.parametrize("state, moisture, E, EZ, strength, strengthZ", [
+    ("dry", "dry", 8636.5, 3759.5, 109.3, 54.0),
+    ("wet", "5.30%", 2508.1, 1056.1, 54.7, 25.5),
+])
+def test_nylon_condition_in_study_and_report(state, moisture, E, EZ, strength, strengthZ):
+    name = "pa6-cf20-" + state
+    study = study_from_dict(dict(BRACKET, material=name, process={"type": "fdm"}))
+    report = study.material.to_dict()
+    assert moisture in report["note"] and moisture in describe(name)["values"]["moisture"]["value"]
+    assert (report["E"], report["strength"]) == (E, strength)
+    assert study.process.ez == pytest.approx(EZ / E)
+    assert study.process.interlayer == pytest.approx(strengthZ / strength)
+    assert describe("pa-cf")["values"]["moisture"]["value"] == "dry"
+
+
 def test_across_layer_values_feed_the_process():
     doc = copy.deepcopy(BRACKET)
     doc["material"], doc["process"] = "petg", {"type": "fdm"}

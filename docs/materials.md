@@ -75,6 +75,19 @@ polymer can differ a lot:
 - **Nylon CF:** Bambu PAHT-CF gives 3.9 GPa dry. Polymaker PA6-CF v5 gives
   7.5 GPa dry and 5.7 GPa conditioned.
 
+For [Fiberon PA6-CF20](https://polymaker.com/wp-content/uploads/TDS_FIBERON-PA6-CF20_V1.1_EN.pdf),
+choose the card matching the ISO 527 specimen state. Both were annealed for 16 h at 100 °C.
+
+| FDM card | Young's modulus XY / Z (MPa) | Tensile strength XY / Z (MPa) |
+|---|---|---|
+| `pa6-cf20-dry` | 8636.5 / 3759.5 | 109.3 / 54.0 |
+| `pa6-cf20-wet` | 2508.1 / 1056.1 | 54.7 / 25.5 |
+
+The wet specimens averaged 5.30% moisture after 48 h in water at 60 °C.
+Neither card predicts intermediate humidity or creep under a sustained load.
+Both assume nominal density (1.17 g/cm³) and an estimated Poisson ratio of 0.35.
+The existing `pa-cf` card represents dry Bambu PAHT-CF.
+
 The cards favour conservative across-layer values. Even so, a part that
 matters should be calibrated. Print the coupons, fit a card
 ([CALIBRATION.md](CALIBRATION.md)), and save it under the library name (for

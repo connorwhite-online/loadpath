@@ -5,7 +5,7 @@ A study names a material ("petg", "pa12", "ti64"); materials.MATERIALS is
 built from these cards, and so are thermal.CONDUCTIVITY and the across-
 layer factors a card supplies to a layered process (spec.study_from_dict).
 Each value is (number, source id, note); `SOURCES` says what each id is and
-where to read it. The datasheets were read on 2026-10-30.
+where to read it. The default access date is 2026-10-30.
 
 How a card is chosen. Each generic name takes its values from one named
 datasheet, so the numbers on a card are consistent with each other (the
@@ -78,6 +78,10 @@ SOURCES = {
         "UltiMaker TPU 95A technical data sheet v2.01 (15-09-2025)",
         "https://um-support-files.ultimaker.com/materials/2.85mm/tds/TPU-95A/TDS-TPU95A-V2.01-250915.pdf",
         "ASTM D3039 printed XY / YZ / Z specimens"),
+    "fiberon-pa6-cf20": Source(
+        "Polymaker Fiberon PA6-CF20 technical data sheet v1.1",
+        "https://polymaker.com/wp-content/uploads/TDS_FIBERON-PA6-CF20_V1.1_EN.pdf",
+        "ISO 527, printed XY and Z, annealed 16 h at 100 C, dry and water-conditioned"),
     "bambu-paht-cf": Source(
         "Bambu Lab PAHT-CF technical data sheet v2",
         "https://uwaterloo.ca/rapid-prototyping-centre/sites/default/files/uploads/documents/"
@@ -190,16 +194,31 @@ SOURCES = {
 }
 
 # (value, source id, note)
-def _c(title, processes, measured=None, **values):
+def _c(title, processes, measured=None, *, accessed=ACCESSED, **values):
     """A card. `measured`: the process the datasheet's specimens were made
     by (default the first of `processes`); its across-layer values apply to
     studies printed by that process only."""
     return {"title": title, "processes": tuple(processes), "measured": measured or processes[0],
-            "values": values}
+            "accessed": accessed, "values": values}
 
 
 _RET = "(C, share of the 23 C modulus), piecewise linear; past the last point the last value holds"
 _NU_POLY = (0.36, "estimate", "datasheets don't list it; 0.35-0.40 is typical of glassy thermoplastics")
+
+
+def _fiberon(state, E, EZ, strength, strengthZ):
+    """ISO 527 means for one annealed grade. The wet test is a single immersion
+    endpoint, with no interpolation to room humidity or long-term creep."""
+    src = "fiberon-pa6-cf20"
+    return _c(f"Fiberon PA6-CF20, annealed 16 h at 100 C, {state}", ("fdm",), accessed="2026-12-31",
+              moisture=(state, src, "specimen state at tensile test"),
+              E=(E, src, "Young's modulus X-Y, MPa"),
+              EZ=(EZ, src, "Young's modulus Z, MPa"),
+              strength=(strength, src, "tensile strength X-Y, MPa"),
+              strengthZ=(strengthZ, src, "tensile strength Z, MPa"),
+              nu=(0.35, "estimate", "as for pa-cf, unmeasured in both states"),
+              density=(1.17, src, "ISO 1183 at 23 C, nominal density assumed for both states"))
+
 
 LIBRARY = {
     # -------------------------------------------------------------- FDM
@@ -279,7 +298,11 @@ LIBRARY = {
               fatigue=("tpu", "durability", "rough estimate"),
               cte=(150, "estimate", "um/(m K) near 23 C; typical TPU 95A"),
               retention=([(23, 1.0), (40, 0.85), (60, 0.7), (80, 0.55), (100, 0.4)], "dma-estimate", _RET)),
+    "pa6-cf20-dry": _fiberon("dry", 8636.5, 3759.5, 109.3, 54.0),
+    "pa6-cf20-wet": _fiberon("water-conditioned (48 h at 60 C, 5.30% mean moisture)",
+                             2508.1, 1056.1, 54.7, 25.5),
     "pa-cf": _c("carbon-filled nylon (values from Bambu PAHT-CF, dry)", ("fdm",),
+                moisture=("dry", "bambu-paht-cf", "specimen state at tensile test"),
                 E=(3860, "bambu-paht-cf", "Young's modulus X-Y, dry"),
                 EZ=(2180, "bambu-paht-cf", "Young's modulus Z, dry"),
                 nu=(0.35, "estimate", "datasheets don't list it"),
@@ -582,7 +605,7 @@ def describe(name):
     key = str(name).strip().lower()
     out = {"name": key, "title": c["title"], "processes": list(c["processes"]),
            "measured": c["measured"],
-           "values": vals, "accessed": ACCESSED}
+           "values": vals, "accessed": c["accessed"]}
     # the printing DFM reference: Materialize's limits per process this
     # card is printed by, and the material id to quote or publish it as
     ref = {p: limits(p, key) for p in c["processes"]}
