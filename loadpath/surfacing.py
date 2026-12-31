@@ -54,6 +54,8 @@ does:
   adjacent contacts and on the six Carrera windows through STEP.
   Bounded residuals checked against prescribed minimum-norm solutions,
   sparse Carrera samples and the same six reopened windows.
+  Predicting fully binding residuals checked on opposite contacts
+  and against bounded least squares on six sparse Carrera panels.
   Normal tilt across the support checked on a rotated quadratic,
   an interior ridge and sparse Carrera fits through STEP readback.
   Retrying a tighter support in the same plane checked on a skew
@@ -2881,22 +2883,45 @@ def _project_heights(h0, z, peak, evaluate, row, modes, *, path=None, active=Non
         samples = np.array([row(j) @ modes for j in range(len(z))])
         r = np.linalg.qr(samples.T, mode="r")
         transform = solve_triangular(lower_factor(r), np.eye(len(z)), lower=True)
-        result = lsq_linear(transform, transform @ start, bounds=(-target, target), method="bvls")
-        indices = np.flatnonzero(result.active_mask).tolist()
-        if not result.success or not indices:
-            raise ValueError("cannot resolve bounded max_deviation residuals")
-        sides = result.active_mask[indices].tolist()
-        signed = [side * samples[j] for j, side in zip(indices, sides, strict=True)]
-        return _ActiveHeights(indices, sides, signed, np.linalg.qr(np.asarray(signed).T))
+        data = transform @ start
 
-    def solve_contacts():
+        def contacts(mask):
+            indices = np.flatnonzero(mask).tolist()
+            sides = mask[indices].tolist()
+            signed = [side * samples[j] for j, side in zip(indices, sides, strict=True)]
+            return _ActiveHeights(indices, sides, signed, np.linalg.qr(np.asarray(signed).T))
+
+        # The negative gradient at e = 0 predicts a corner for tight
+        # limits. It minimizes the convex objective if every component
+        # of the negative gradient there still points out of the box.
+        # Confirm with fresh QR and the actual errors before skipping BVLS.
+        sides = np.sign(transform.T @ data)
+        dual = transform.T @ (data - transform @ (target * sides))
+        if (sides * dual > 0).all():
+            try:
+                trial = contacts(sides)
+                h, errors, j = solve_contacts(trial)
+                if abs(errors[j]) <= peak:
+                    return trial, h, errors, j
+            except (ValueError, np.linalg.LinAlgError):
+                pass
+
+        result = lsq_linear(transform, data, bounds=(-target, target), method="bvls")
+        if not result.success or not result.active_mask.any():
+            raise ValueError("cannot resolve bounded max_deviation residuals")
+        trial = contacts(result.active_mask)
+        return trial, *solve_contacts(trial)
+
+    def solve_contacts(contacts):
+        ids, signs, _, factors = contacts
         n = len(ids)
         rhs[:n] = signs * start[ids] - target
         candidate, y = multipliers(factors[1], rhs[:n])
         if candidate.min() < 0:
             raise ValueError("max_deviation constraints need a fresh projection")
         weights[:n] = candidate
-        return h0 - modes @ (factors[0] @ y)
+        h = h0 - modes @ (factors[0] @ y)
+        return h, *worst_error(h)
 
     i = np.argmax(np.abs(err))
     signs = []
@@ -2905,8 +2930,7 @@ def _project_heights(h0, z, peak, evaluate, row, modes, *, path=None, active=Non
         # sides can change through rounding when more samples arrive.
         # Recompute the dual solution, assigning zero to all new rows.
         ids, signs, rows, factors = active[0]
-        h = solve_contacts()
-        err, i = worst_error(h)
+        h, err, i = solve_contacts(active[0])
         ids, signs, rows = ids.copy(), signs.copy(), rows.copy()
 
     # A site can leave the active set as a neighbour becomes binding.
@@ -3041,9 +3065,7 @@ def _project_heights(h0, z, peak, evaluate, row, modes, *, path=None, active=Non
         # exhausting the pivots, try residual coordinates only where
         # the sample rows can be independent.
         if abs(err[i]) > peak and len(z) <= len(h0):
-            ids, signs, rows, factors = bounded_contacts()
-            h = solve_contacts()
-            err, i = worst_error(h)
+            (ids, signs, rows, factors), h, err, i = bounded_contacts()
     if not abs(err[i]) <= peak:
         raise ValueError("could not resolve max_deviation with this panel net")
     if active is not None and ids:

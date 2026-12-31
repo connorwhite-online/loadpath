@@ -896,6 +896,43 @@ def test_scattered_projection_checks_the_last_pivot_before_trying_bounded_residu
     np.testing.assert_allclose(rms, target, rtol=0, atol=1e-14)
 
 
+def test_scattered_projection_certifies_a_fully_binding_residual_box():
+    from scipy.optimize import lsq_linear
+    from unittest.mock import patch
+
+    # These three returning contacts exhaust the pivots. Every site
+    # binds, including sites whose final side opposes the initial error.
+    modes = np.kron(np.eye(3), [[-3., 1.], [1., 0.]])
+    dual = np.array([1., 7., -1., -6., 1., 5.])
+    expected = modes @ (modes.T @ dual)
+    target = 1 - np.sqrt(np.finfo(float).eps)
+    z = expected + target * np.sign(dual)
+    args = np.zeros(6), z, 1., lambda p: p, np.eye(6).__getitem__, modes
+    active = []
+    with patch("scipy.optimize.lsq_linear", side_effect=AssertionError):
+        for _ in range(2):
+            h, rms = S._project_heights(*args, active=active)
+            np.testing.assert_allclose(h, expected, rtol=0, atol=1e-14)
+            np.testing.assert_allclose(rms, target, rtol=0, atol=1e-14)
+            np.testing.assert_array_equal(active[0].signs, -np.sign(dual))
+
+    # Even with the right signs, a rounded correction outside the cap
+    # must retry bounded least squares and refactor the contacts.
+    qr = np.linalg.qr
+
+    def rounded(a, **kwargs):
+        if kwargs.get("mode") == "r" or solve.called:
+            return qr(a, **kwargs)
+        q, r = qr(a, **kwargs)
+        q *= 1 - np.sqrt(np.finfo(float).eps)
+        return q, r
+
+    with patch("scipy.optimize.lsq_linear", wraps=lsq_linear) as solve, patch("numpy.linalg.qr", rounded):
+        h, _ = S._project_heights(*args)
+        solve.assert_called_once()
+        np.testing.assert_allclose(h, expected, rtol=0, atol=1e-14)
+
+
 def test_scattered_projection_recovers_opposite_contacts_and_checks_the_proposal():
     from unittest.mock import patch
 
