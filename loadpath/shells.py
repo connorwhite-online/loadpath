@@ -3248,10 +3248,12 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
                                   if q["ok"] and not q.get("abuse") and q.get("by") == sd)
                       if max(abs(e @ d), abs(e @ P["out"]), abs(d @ P["out"])) < 0.5]
             past = _overhang(sock, d, [q for o, q in zip(deep, ports) if abs(np.asarray(_leg_direction(
-                o.get("inward", "+z"), "inward"), float) @ d) < 0.5], pad_t, others)
+                o.get("inward", "+z"), "inward"), float) @ d) < 0.5], pad_t)
+            shift = float(P["connector"].get("maxShift", 0.1))
+
             def face(within):
-                return bearing_pad(sock, d, 0.0, pad_t + past, within=within, avoid=[P["plug"]] + others + ports + clear[sd],  # noqa: B023
-                                   corners=beside)  # noqa: B023
+                return _touching(bearing_pad(sock, d, 0.0, pad_t + past, within=within,  # noqa: B023
+                                             avoid=[P["plug"]] + others + ports + clear[sd], corners=beside), sock, shift)  # noqa: B023
             m = face(_Within(ext, halves[sd]))
             end = _free_end(m, d, [o for o, _q in own_port], [q for _o, q in own_port], float(r["force"]), pad_t, study)
             if end is not None:
@@ -3913,18 +3915,28 @@ def _free_end(face, d, openings, ports, force: float, thick: float, study) -> _B
     return None
 
 
-def _overhang(sock, d, ports, most: float, over=()) -> float:
+def _touching(face, sock, shift: float):
+    """The pieces of a socket's face that it meets before its legs have given `shift` mm, or None. What the room of a
+    board leaves past it is none: a room sensor's cover had a hood 0.5 mm over the board its socket hangs under, tied
+    to the wall with webs, that nothing ever reached."""
+    import trimesh
+    if face is None:
+        return None
+    near = [q for q in face.split(only_watertight=False) if float(np.min(sock.sdf(np.asarray(q.vertices)))) <= shift]
+    return trimesh.util.concatenate(near) if near else None
+
+
+def _overhang(sock, d, ports, most: float) -> float:
     """How far past the socket's face toward d its opening runs, mm; 0 where that is over `most`: a face that thick
-    stands wholly inside the opening there, and is no thicker for it. So for the room of a part that lies `over` most
-    of that face: a board above its socket left 0.2 mm of a room sensor's 1.1 mm hood, and the web on it hung by that."""
+    stands wholly inside the opening there, and is no thicker for it."""
     lo, hi = np.asarray(sock.bounds(), float)
     k = int(np.argmax(np.abs(d)))
     ax = [np.linspace(lo[i], hi[i], 25) for i in range(3)]
     ax[k] = np.array([hi[k] if d[k] > 0 else lo[k]])
     F = np.stack(np.meshgrid(*ax, indexing="ij"), -1).reshape(-1, 3)
     far = 0.0
-    for q, share in [(q, 0.0) for q in ports] + [(q, 0.5) for q in over]:
-        inside = [s for s in np.arange(0.0, most + 0.05, 0.05) if (q.sdf(F + s * d) < 0).mean() > share]
+    for q in ports:
+        inside = [s for s in np.arange(0.0, most + 0.05, 0.05) if (q.sdf(F + s * d) < 0).any()]
         if inside and inside[-1] < most:
             far = max(far, float(inside[-1]) + 0.05)
     return far

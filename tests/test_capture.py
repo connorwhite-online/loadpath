@@ -135,14 +135,16 @@ def test_a_ring_round_the_port_joins_the_faces_beside_it():
     assert (s.exact_sdf(np.array([[3.9, 1.0, 0.0], [5.0, 2.5, 0.0]])) > 0).all()        # not in the port, nor the part
 
 
-def test_a_face_over_the_board_keeps_its_thickness():
-    """The board lay over the socket: its room left 0.2 mm of a room sensor's 1.1 mm hood."""
+def test_a_face_past_the_board_is_none():
+    """A socket under its board: what the board's room leaves of the face above it meets nothing."""
     from loadpath.shapes import Box
-    from loadpath.shells import _overhang
+    from loadpath.shells import _touching
 
     sock, up = Box([-4, 0, 0], [4, 7, 3]), np.array([0, 0, 1.0])
-    assert abs(_overhang(sock, up, [], 1.1, [Box([-9, -2, -1], [9, 20, 3.8])]) - 0.8) < 0.11
-    assert _overhang(sock, up, [], 1.1, [Box([3, -2, -1], [9, 20, 3.8])]) == 0.0      # a part beside it
+    over = bearing_pad(sock, up, 0.0, 2.0, avoid=[Box([-9, -2, 3.05], [9, 20, 3.8])])
+    assert _touching(over, sock, 0.02) is None
+    beside = bearing_pad(sock, up, 0.0, 2.0, avoid=[Box([2, -2, 3.05], [9, 20, 6])])
+    assert abs(_touching(beside, sock, 0.1).bounds[1][0] - 2.0) < 0.2
 
 
 def test_split_chooses_a_cut_that_captures():
