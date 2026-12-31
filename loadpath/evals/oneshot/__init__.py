@@ -192,6 +192,7 @@ def main(argv, products=PRODUCTS, package="loadpath.evals.interiors", me="loadpa
     path = write(a.name, a.out, importlib.import_module(f"{__name__ if a.name == 'puck' else package}.{a.name}").build, dims=a.dims)
     oneshot(path, os.path.join(a.out, "result"), quick=not a.full, run=not a.exterior)
     if not a.exterior:
-        from .look import look
+        from .look import edges, look
 
         look(path, os.path.join(a.out, "result"), os.path.join(a.out, "result", "look.png"))
+        edges(os.path.join(a.out, "result"), os.path.join(a.out, "result", "edges.png"))

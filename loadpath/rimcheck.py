@@ -89,8 +89,14 @@ def rims(part, openings, pockets=(), skin=1.6) -> dict:
             for P in loops:
                 P = P.copy()
                 P[:, ax] = o["at"]
-                v = _read(part, P, into, 4.0 if kind == "opening" else 0.05, 2.5 * skin, kind == "opening")
-                bad += _wander(v)
+                before = 4.0 if kind == "opening" else 0.05
+                deep_ = 2.5 * skin if kind == "opening" else float(np.ptp(o["tool"].bounds[:, ax]))
+                v = _read(part, P, into, before, deep_, True)
+                if kind == "pocket":                             # its sides start at the joint, or lower, and end somewhere: both edges show
+                    top = _read(part, P, into, before, deep_, False)
+                    bad += max(_wander(top), _wander(np.minimum(top + np.nan_to_num(v, nan=0.0), deep_)))
+                else:
+                    bad += _wander(v)
             share = bad / (0.1 * size)
             rows.append({"id": o["id"], "kind": kind, "outlineMm": round(0.1 * size, 1), "raggedMm": round(bad, 1), "ragged": round(float(share), 3), "ok": bool(share <= RAGGED)})
     rows.sort(key=lambda r: -r["ragged"])

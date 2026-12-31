@@ -1,4 +1,5 @@
-"""Pictures of a one-render result: the render, the result through the same camera, taken apart, and each half looked into."""
+"""Pictures of a one-render result. `look`: the render, the result through the same camera, taken apart, and each half looked into.
+`edges`: every opening from outside and from inside, and every snap pocket, a few centimetres away. Whole-part pictures hid torn ones."""
 import glob
 import json
 import os
@@ -68,5 +69,69 @@ def look(brief_path, result, out):
     for i, (name, im) in enumerate(tiles):
         ImageDraw.Draw(im).text((24, 18), name, (30, 30, 30), font=font)
         sheet.paste(im, (i % 3 * SIZE[0], i // 3 * SIZE[1]))
+    sheet.save(out)
+    return out
+
+
+def edges(result, out):
+    """Write the close-ups; returns the path, or None when there is nothing to show."""
+    import trimesh
+    from PIL import Image, ImageDraw, ImageFont
+
+    from ...fastrender import render
+
+    prod, load = os.path.join(result, "product"), lambda f: trimesh.load(f, force="mesh")          # noqa: E731
+    halves = {}
+    for h in SHELL:
+        found = glob.glob(os.path.join(prod, f"design-{h}", f"*-{h}*.stl"))
+        if found:
+            halves[h] = load(max(found, key=os.path.getmtime))
+    if not halves:
+        return None
+    with open(os.path.join(prod, "enclosure.json")) as fh:
+        split = json.load(fh)["split"]
+    with open(os.path.join(result, "exterior.json")) as fh:
+        openings = json.load(fh)["openings"]
+    with open(os.path.join(result, "score.json")) as fh:
+        read = {r["id"]: r for r in json.load(fh)["rows"].get("edges", {}).get("rims", [])}
+    n = split["cut"]["normal"]
+    up = np.eye(3)["xyz".index(n[-1])] * (-1 if n[0] == "-" else 1)                                    # out of the base
+    tiles, size = [], (700, 525)
+
+    def near(items, at, toward, wide, name):
+        toward = np.asarray(toward, float) / np.linalg.norm(toward)
+        if toward[2] < 0:                                        # the renderer draws a ground: seen from below, the part is turned over
+            over = np.diag([1.0, -1, -1])
+            items = [(m.copy().apply_transform(np.block([[over, np.zeros((3, 1))], [np.zeros((1, 3)), np.ones((1, 1))]])), q) for m, q in items]
+            at, toward = over @ np.asarray(at), over @ toward
+        lift = np.array([0, 0, 1.0]) if abs(toward[2]) < 0.9 else np.array([0, 1.0, 0])
+        with tempfile.TemporaryDirectory() as tmp:
+            f = os.path.join(tmp, "s.png")
+            render(items, f, size=size, fov=30, camera=(np.asarray(at) + toward * 2.4 * wide, np.asarray(at), lift), background=(.93, .93, .92))
+            tiles.append((name, Image.open(f).convert("RGB")))
+
+    said = lambda k: f" ({100 * read[k]['ragged']:.0f}% ragged)" if k in read else ""                   # noqa: E731
+    for o in openings:
+        if "lost" in o:
+            continue
+        ax = "xyz".index(o["face"][1])
+        face = np.eye(3)[ax] * (1 if o["face"][0] == "+" else -1)
+        wide, side = max(12.0, 1.3 * max(o["size"])), np.array([0, 0, 0.35]) if ax != 2 else np.array([0.2, -0.3, 0])
+        near([(m, SHELL[h]) for h, m in halves.items()], o["centre"], face + side, wide, f"{o['id']}, outside{said(o['id'])}")
+        for h, m in halves.items():                              # from inside, with the other half off
+            c = np.array(o["centre"])
+            if (np.abs(m.triangles_center - c) < np.r_[o["size"], 4].max() / 2 + 2).all(1).any():
+                near([(m, SHELL[h])], c, -face + 0.9 * up * (1 if h == "base" else -1), wide, f"{o['id']}, inside, {h}")
+    for s in (split.get("snaps") or {}).get("sites", []):
+        h = "base" if s["hookOn"] == "cover" else "cover"
+        for k, half in ((h, "pocket"), ("cover" if h == "base" else "base", "hook")):
+            if k in halves:
+                near([(halves[k], SHELL[k])], s["at"], up * (1 if k == "base" else -1) + 0.7 * np.asarray(s["inward"]), 13.0,
+                     f"{s['id']}, {half}{said(s['id']) if half == 'pocket' else ''}")
+    across = 4
+    sheet, font = Image.new("RGB", (across * size[0], -(-len(tiles) // across) * size[1]), "white"), ImageFont.load_default(26)
+    for i, (name, im) in enumerate(tiles):
+        ImageDraw.Draw(im).text((16, 12), name, (30, 30, 30), font=font)
+        sheet.paste(im, (i % across * size[0], i // across * size[1]))
     sheet.save(out)
     return out

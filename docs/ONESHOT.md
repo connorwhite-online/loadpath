@@ -10,7 +10,8 @@ python -m loadpath.evals.oneshot NAME OUT --exterior   # the outside alone, abou
 python -m loadpath.evals.oneshot NAME OUT --dims       # the brief gives width and height as well as the length
 ```
 
-Each run writes `OUT/result/look.png`: the render, the result from the same camera, taken apart, and each half looked into. The
+Each run writes `OUT/result/look.png`: the render, the result from the same camera, taken apart, and each half looked into;
+`edges.png` beside it is a close-up of every opening, snap pocket and hook. The
 `One render to product` workflow runs one product a runner; two side by side do not fit 16 GB.
 
 The products are openly licensed designs with their makers' own components (the set in [INTERIOR-REVIEWS](INTERIOR-REVIEWS.md)). The
