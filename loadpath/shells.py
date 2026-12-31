@@ -774,6 +774,36 @@ def _capture_for_cut(prep, cut, where, paths, split, joints=None) -> dict:
     return out
 
 
+def _going_in(comps, ids, out, lo, hi, tol):
+    """The order one half's components go in through its open face, when nobody gave one: the last to go in is one that lifts
+    straight `out` past everything else still there, and so on down (assembly by taking apart). The listed order holds wherever
+    it can; where every one left is under another, it is kept and the path search says what is in the way."""
+    from .handoff import _Obstacles, _path_check
+
+    byid = {c["id"]: c for c in comps}
+    top = [i for i in ids if byid[i].get("installedOn") not in ids]
+
+    def group(i):
+        return [i] + [g for k in ids if byid[k].get("installedOn") == i for g in group(k)]
+
+    P = {i: np.vstack([_samples(byid[g]["shape"], 0.8, 1500) for g in group(i)]) for i in top}
+    over = {}
+
+    def clear(i, j):
+        """i lifts past j."""
+        if (i, j) not in over:
+            g = group(j)
+            over[i, j] = _path_check(P[i], _Obstacles([byid[k]["shape"] for k in g], g), [(out, None)], lo, hi, tol, step=0.5)[0]
+        return over[i, j]
+
+    left, last = list(top), []
+    while left:
+        i = next((i for i in reversed(left) if all(clear(i, j) for j in left if j != i)), left[-1])
+        left.remove(i)
+        last.append(i)
+    return last[::-1]
+
+
 def _check_cut(ext, skin, t, comps, cut, given, tol, avoid, order, base_dir=None, max_slide=12.0,
                capture=None, split=None):
     """Everything about one cut: seam, separation, assembly in each half."""
@@ -837,7 +867,11 @@ def _check_cut(ext, skin, t, comps, cut, given, tol, avoid, order, base_dir=None
         hint = cut.name(1 if side == "base" else -1)       # in through the cut
         cl = [{**c, "insertFrom": c.get("insertFrom") or hint} for c in mine]
         ids = [c["id"] for c in mine]
-        od = [i for i in order if i in ids] + [i for i in ids if i not in order]
+        if order is None:
+            od = _going_in(mine, ids, n if side == "base" else -n, lo - 1, hi + 1, tol)
+        else:
+            od = [i for i in order if i in ids] + [i for i in ids if i not in order]
+        rec.setdefault("order", {})[side] = od
         paths = assembly_paths(cl, od, [(f"{side} skin", halves[side][1])], (lo, hi), tol=tol,
                                max_slide=max_slide, hint_exit=max_slide < 12.0)
         for k, v in paths.items():
@@ -1583,7 +1617,7 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
     tol = float(split.get("pathTolerance", 0.25))
     from .shapes import shape_from_spec
     avoid = [shape_from_spec(s, base_dir) for s in split.get("avoid") or []]
-    order = list(split.get("assembly") or [c["id"] for c in comps])
+    order = list(split["assembly"]) if split.get("assembly") else None          # none given: each cut finds its own
     capture = _capture_prep(comps, ext, split, base_dir)
     from .fits import _process_of
     pkind, build, _holes = _process_of(study)
@@ -2349,7 +2383,7 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
                                                                   "ok", "why", "depth", "seconds", "captureOk",
                                                                   "clamshell")}
                              for r in rows],
-              "assembly": {"componentsIn": where, "paths": cut.get("paths") or {},
+              "assembly": {"componentsIn": where, "paths": cut.get("paths") or {}, "goIn": cut.get("order") or {},
                            "order": "the base's components in order with the cover off; then the cover comes "
                                     f"down along {C.name(-1)}"},
               "lip": lip, "screws": [{k: v for k, v in sc.items() if k not in ("base", "cover", "site")}

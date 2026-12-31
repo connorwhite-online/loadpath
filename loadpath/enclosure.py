@@ -2294,8 +2294,10 @@ def run_enclosure(brief_path: str, out_dir: str, base_dir: str | None = None, on
                       **({"installedOn": cids[k["id"]]["installedOn"]} if cids[k["id"]].get("installedOn") else {}),
                       **({"connector": k["connector"]} if k.get("connector") else {})}
                      for k in study["keepOut"] if k["id"] in cids and not cids[k["id"]].get("external")]
-            # the halves fill in the brief's own order (the battery before the board over it)
-            split = {"assembly": r["report"]["assembly"]["order"], **brief["split"]}
+            # an order the brief gives is held to; the order parts are merely listed in is not one, and each cut finds its own
+            split = brief["split"]
+            if brief.get("assembly") and not split.get("assembly"):
+                split = {**split, "assembly": brief["assembly"]}
             if "milling" in study:
                 split = {**split, "search": "flat"}
             sr = apply_split(study, split, parts, out_dir=out_dir, base_dir=out_dir, mounting=r["mounting"])

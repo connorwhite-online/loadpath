@@ -11,14 +11,16 @@ picture together, so depth, width and height are all read off it.
 The form (`Slab`) is what most handheld and desktop products are: a rounded plan drawn up a side profile with a rim at the
 top and the bottom. Every blend is a quintic whose curvature starts and ends at zero, and corner and rim are one tensor
 product, so its faces are exact polynomials that meet with continuous curvature (`_blend`). Crown, bowed sides and taper are smooth maps
-of the whole body, which keep that continuity. Forms outside the family show as a miss (`outlinePx`, `shadeMiss`), never silently.
+of the whole body, which keep that continuity. A body of revolution (a pendant, a knob) is fitted beside it with a true circle, and is
+taken when it explains the picture about as well with fewer numbers. Forms outside the family show as a miss (`outlinePx`, `shadeMiss`), never silently.
 
 What is read from the picture:
 
 - the outline, as signed distances in px to the form's own outline through the camera;
 - the shading: a matt surface under any distant light is a quadratic in its normal to within a percent or so (Ramamoorthi and Hanrahan 2001,
   "On the relationship between radiance and irradiance", nine numbers). They are solved for, so no light is assumed.
-  Gloss, contact shadow and printed graphics are not matt: they are down-weighted by a robust loss.
+  Gloss and contact shadow are not matt: they are down-weighted by a robust loss. A lens, a button or a screen of another colour gets
+  a level of its own (`tell_apart`), and slots and lettering are left out.
 
 What a single picture never holds:
 
@@ -28,7 +30,9 @@ What a single picture never holds:
 
 `sigma` is one standard deviation in mm from the fit's curvature, with neighbouring pixels counted as one reading over the
 length their misses stay alike. It says how well the picture pins the form *if the family is right*; it says nothing of
-a feature on the hidden side.
+a feature on the hidden side. Measured on renders with no known lens or view: a rounded block 84 x 56 x 24 within 0.1 mm, round pendants
+within 0.8 mm of a 12 mm height (their height trades with the camera's), a box with a chamfered base 7 to 10% small, because the family has
+no chamfer.
 
 Checked against renders of known bodies from `fastrender`, whose light (sky, soft key, highlight, shadows) is not the one
 fitted here: tests/test_oneview.py.
@@ -53,6 +57,9 @@ RANGE = {"b": (.7, .05, 1., None), "h": (.5, .03, 4., None), "corner": (.6, .02,
          "size": (.8, .05, 5, None), "fov": (.4, .02, 1.4, .3)}
 
 
+ROUND = {"b": 1.0, "corner": 1.0, "bowx": 0.0, "bowy": 0.0, "taper": 0.0, "planease": 0.33}       # what a turned body has no say in
+
+
 def _blend(s=0.36):
     """Control points of a quarter blend as (along the first leg, along the second), distances from the sharp corner in
     units of its extent. Three points on each leg: no curvature at either end."""
@@ -69,8 +76,11 @@ def _bernstein(t):
 class Slab:
     """The form, by its numbers `q` (FORM, in half lengths; `half` mm each)."""
 
-    def __init__(self, q, half=1.0):
-        self.q, self.half = dict(zip(FORM, map(float, q))) if not isinstance(q, dict) else dict(q), float(half)
+    def __init__(self, q, half=1.0, turned=False):
+        """`turned`: a body of revolution, its plan a true circle instead of four blends."""
+        self.q, self.half, self.turned = dict(zip(FORM, map(float, q))) if not isinstance(q, dict) else dict(q), float(half), turned
+        if turned:
+            self.q.update(ROUND, crowny=self.q["crownx"])
 
     def _legs(self):
         """Plan corner extent, rims and their insets."""
@@ -123,6 +133,9 @@ class Slab:
         R0, R1 = ((Bu @ P).reshape(-1, 2) for P in (P0, P1))
         rings = R0[None] + ez[:, 0, None, None] * (R1 - R0)[None]
         z = ez[:, 1]
+        if self.turned:
+            a = 2 * np.pi * np.arange(8 * nu) / (8 * nu)
+            rings = (1 - ez[:, 0])[:, None, None] * np.column_stack([np.cos(a), np.sin(a)])[None]
         fill = np.linspace(1, 0, nv + 1)[1:-1]
         rings = np.concatenate([rings[0] * fill[::-1, None, None], rings, rings[-1] * fill[:, None, None]])
         z = np.r_[np.full(len(fill), z[0]), z, np.full(len(fill), z[-1])]
@@ -149,11 +162,12 @@ class Slab:
         mid = lambda s: (16 - 25 * s) / 32                                   # of the extent, from the sharp corner, at half way
         room = min(1.0, q["b"])
         p, r = max(q["planease"], ease), max(q["rimease"], ease)
-        corner *= mid(q["planease"]) / mid(p)
+        if not self.turned:
+            corner *= mid(q["planease"]) / mid(p)
         top, bottom = (k * mid(q["rimease"]) / mid(r) for k in (top, bottom))
         cap = max(0.97 * min(corner, room) - abs(q["draft"]) * q["h"], 1e-3)
         q.update(planease=p, rimease=r, corner=min(corner / room, 1.0), top=min(top / cap, 1.0), bottom=min(bottom / cap, 1.0))
-        return Slab(q, self.half)
+        return Slab(q, self.half, self.turned)
 
     def faces(self):
         """Exact Bezier faces of the blends and walls, (24, 6, 6, 3) before the warps: `[k, i, j]` runs round the plan by i, up the
@@ -178,6 +192,8 @@ class Slab:
 
         from .surfacing import Curve, Surface, sew_solid
 
+        if self.turned:
+            return self._turned_solid()
         nets, caps = self.faces(), []
         spans = 4 if self.warped() else 1
         kv = np.r_[[0.] * 5, np.linspace(0, 1, spans + 1), [1.] * 5]
@@ -211,6 +227,29 @@ class Slab:
                 f = BRepBuilderAPI_MakeFace(gp_Pln(gp_Pnt(0, 0, z * self.half), gp_Dir(0, 0, 1)), wire.Wire(), True).Face()
             caps.append(f)
         return sew_solid(faces + caps)
+
+
+    def _turned_solid(self):
+        """The profile, crown included, turned about z: exact circles round the body, one face a rim, wall and cap."""
+        from scipy.interpolate import make_interp_spline
+
+        from .surfacing import Curve, revolve, sew_solid
+
+        q = self.q
+        rises = [np.column_stack([1 - P[:, 0], P[:, 1]]) for P in self.profile()]
+        r1, r0 = rises[-1][-1, 0], rises[0][0, 0]
+        line = np.linspace(0, 1, 6)
+        rises = [np.column_stack([line * r0, 0 * line]), *rises, np.column_stack([r1 * (1 - line), q["h"] + 0 * line])]
+        spans = 4 if q["crownx"] else 1
+        kv = np.r_[[0.] * 5, np.linspace(0, 1, spans + 1), [1.] * 5]
+        at = np.array([kv[i + 1:i + 6].mean() for i in range(len(kv) - 6)])
+        faces = []
+        for P in rises:
+            X = _bernstein(at) @ P
+            X = self.warp(np.column_stack([X[:, 0], 0 * X[:, 0], X[:, 1]]))
+            # the profile is a graph over the radius, so x^2 in the crown is the radius squared all round
+            faces.append(revolve(Curve(make_interp_spline(at, X, k=5, t=kv).c, 5, knots=kv)))
+        return sew_solid(faces)
 
 
 def _normals(V, F):
@@ -289,7 +328,7 @@ class PictureFit:
             e = 1e-3 * (1 if self.x[k] < RANGE[FORM[k]][2] - 1e-3 else -1)
             q = self.x[:n].copy()
             q[k] += e
-            J[:, k] = ((Slab(q, self.slab.half).grid(fine, fine)[0] - V) * N).sum(1) / e
+            J[:, k] = ((Slab(q, self.slab.half, self.slab.turned).grid(fine, fine)[0] - V) * N).sum(1) / e
         sd = np.sqrt(np.maximum(np.einsum("ij,jk,ik->i", J, self.cov[:n, :n], J), 0))
         eye = np.array(self.view()["position"])
         sc = rs.EmbreeScene()
@@ -313,6 +352,7 @@ class PictureFit:
         return {"sizeMm": np.ptp(V, axis=0).tolist(), "scale": self.scale, "seenShare": float(area[fs].sum() / area.sum()),
                 "sigmaMm": {"seen95": p95(fs), "hidden95": p95(~fs)},
                 "outlinePx": {"median": float(np.median(px)), "p95": float(np.percentile(px, 95)), "max": float(px.max())}, "shadeMiss": self.shade_miss,
+                "kind": "turned" if self.slab.turned else "block",
                 "form": {k: [self.slab.q[k], float(self.sigma[k])] for k in FORM},
                 "camera": self.view(), "assumed": ["the far side mirrors the near one, left-right and front-back",
                                                    "a flat underside with one rim", "one rounded block: no part of the outline outside the family"]}
@@ -338,6 +378,7 @@ class _Scene:
         from scipy import ndimage as ndi
         from skimage.measure import find_contours
 
+        self.turned = False
         self.H, self.W = mask.shape
         self.half = max(self.W, self.H) / 2
         P = max(find_contours(np.pad(mask, 1).astype(float), 0.5), key=len)[:, ::-1] - 1 + 0.5       # pixel edges, not centres
@@ -348,17 +389,29 @@ class _Scene:
         inner = ndi.binary_erosion(mask, iterations=max(2, int(self.half // 200)))
         if skip is not None:
             inner &= ~skip
+        grey = ndi.gaussian_filter(np.asarray(rgb, float).mean(-1) / 255, max(1.0, self.half / 400))
+        # Where the picture steps, the material or the face may change: each unbroken patch may have its own colour (`tell_apart`).
+        # Patches too small to hold a reading of their own (slots, lettering) say nothing about the body.
+        from skimage.feature import canny
+        steps = ndi.binary_dilation(canny(grey, sigma=max(1.0, self.half / 300), mask=inner), iterations=max(1, int(self.half // 300)))
+        patch, n = ndi.label(inner & ~steps)
+        size = np.bincount(patch.ravel(), minlength=n + 1)
+        big = size >= np.pi * (self.half / 25) ** 2
+        big[0] = False
+        if big.any():
+            inner &= big[patch]
         ij = np.argwhere(inner)
         ij = ij[np.random.default_rng(seed).permutation(len(ij))[:n_shade]]
-        grey = ndi.gaussian_filter(np.asarray(rgb, float).mean(-1) / 255, max(1.0, self.half / 400))
         self.at, self.grey = ij[:, ::-1] + 0.5, grey[ij[:, 0], ij[:, 1]]
+        self.patch = np.unique(patch[ij[:, 0], ij[:, 1]], return_inverse=True)[1]
+        self.colour = np.ones(self.patch.max() + 1)                  # how bright each patch's material is beside the main one
         self.area = len(ij)
 
     def frame(self, x):
         q, c = dict(zip(FORM, x[:len(FORM)])), dict(zip(CAMERA, x[len(FORM):]))
         eye, r, u, d, t = _camera(c, q["h"])
         r, u, f = _shift(c, r, u, d, t)
-        return Slab(q), eye, r, u, f, t
+        return Slab(q, turned=self.turned), eye, r, u, f, t
 
     def project(self, V, fr):
         _, eye, r, u, f, t = fr
@@ -403,21 +456,43 @@ class _Scene:
         n /= np.maximum(np.linalg.norm(n, axis=1), 1e-12)[:, None]
         return ok, eye + D * o["tfar"][:, None], n
 
-    def shade_miss(self, x, fr=None):
-        """Grey left over once the best distant light is taken out, for every sampled pixel."""
+    def _light(self, x, fr=None):
+        """(which samples count, light on each for a unit colour, spread of what is left), the light by a robust fit."""
         ok, _, n = self.hit(fr or self.frame(x), self.at)
         a, b, c = n.T
-        A = np.column_stack([np.ones(len(n)), a, b, c, a * b, b * c, a * c, a * a - b * b, 3 * c * c - 1])
-        if ok.sum() < 50:
-            return np.full(len(n), 0.5)
         ok = ok & (c > -0.1)                                         # skin that leans over the ground is lit by the ground, not from afar
+        if ok.sum() < 50:
+            return ok, None, None
+        A = np.column_stack([np.ones(len(n)), a, b, c, a * b, b * c, a * c, a * a - b * b, 3 * c * c - 1])
+        k = self.colour[self.patch]
         w = ok.astype(float)
-        for _ in range(4):                                           # light by a robust fit: gloss and shadow are outliers
-            co = np.linalg.lstsq(A * w[:, None], self.grey * w, rcond=None)[0]
-            r = self.grey - A @ co
+        for _ in range(4):                                           # gloss and shadow are outliers
+            B = A * (k * w)[:, None]
+            co = np.linalg.lstsq(B.T @ B, B.T @ (self.grey * w), rcond=1e-10)[0]
+            r = self.grey - k * (A @ co)
             s = 1.4826 * np.median(np.abs(r[ok])) + 1e-4
             w = np.where(ok, 1 / np.sqrt(1 + (r / (2 * s)) ** 2), 0)
-        return np.where(ok, r, 0.0)
+        return ok, A @ co, s
+
+    def shade_miss(self, x, fr=None):
+        """Grey left over once the best distant light is taken out, for every sampled pixel."""
+        ok, lit, _ = self._light(x, fr)
+        return np.full(len(ok), 0.5) if lit is None else np.where(ok, self.grey - self.colour[self.patch] * lit, 0.0)
+
+    def tell_apart(self, x):
+        """Give a patch its own colour where the light on the rest of the body leaves it off by more than three spreads: a lens, a button, a label."""
+        self.colour[:] = 1
+        main = np.bincount(self.patch).argmax()
+        for _ in range(3):
+            ok, lit, s = self._light(x)
+            if lit is None:
+                return
+            for p in range(len(self.colour)):
+                at = ok & (self.patch == p) & (lit > 0.02)
+                if p != main and at.sum() > 5:
+                    level = float(np.median(self.grey[at] / lit[at]))
+                    off = np.median(self.grey[at] - lit[at])
+                    self.colour[p] = level if abs(off) > 3 * s and level > 0 else 1.0
 
 
 def product_mask(rgb, mask=None):
@@ -458,7 +533,7 @@ def _solve(scene, x0, sil, shade, hold=None, nfev=40, fine=5):
 
     mid, lo, hi, w = _priors()
     free = np.ones(len(mid), bool)
-    for k in hold or ():
+    for k in tuple(hold or ()) + ((*ROUND, "crowny", "az") if scene.turned else ()):
         free[(FORM + CAMERA).index(k)] = False
 
     def full(p):
@@ -466,13 +541,16 @@ def _solve(scene, x0, sil, shade, hold=None, nfev=40, fine=5):
         x[free] = p
         return x
 
+    def soft(e):
+        """Pseudo-Huber beyond 2 sigma: a button that stands out of the outline or a dark label does not pull the body to it."""
+        return 2 * np.sign(e) * np.sqrt(np.sqrt(1 + (e / 2) ** 2) - 1) * np.sqrt(2)
+
     def miss(p):
         x = full(p)
         fr = scene.frame(x)
-        out = [scene.outline_miss(x, fine, fr) / sil[0] * sil[1], (w * (x - mid))[free]]
+        out = [soft(scene.outline_miss(x, fine, fr) / sil[0]) * sil[1], (w * (x - mid))[free]]
         if shade:
-            e = scene.shade_miss(x, fr) / shade[0]
-            out.append(2 * np.sign(e) * np.sqrt(np.sqrt(1 + (e / 2) ** 2) - 1) * np.sqrt(2) * shade[1])       # pseudo-Huber beyond 2 sigma
+            out.append(soft(scene.shade_miss(x, fr) / shade[0]) * shade[1])
         return np.concatenate(out)
 
     p0 = np.clip(x0[free], np.where(np.isfinite(lo), lo + 1e-4, lo)[free], np.where(np.isfinite(hi), hi - 1e-4, hi)[free])
@@ -491,13 +569,25 @@ def _alike(r, order=None):
     return float(1 + 2 * c[1:stop].sum())
 
 
-def fit_picture(image, scale=None, mask=None, skip=None, view=None, log=None):
+def _patches(r, at):
+    """The same over an area: how many readings each shading miss is shared with, by its correlation with distance up to the first zero."""
+    r = r - r.mean()
+    ring = np.sqrt(np.ptp(at[:, 0]) * np.ptp(at[:, 1])) / 40
+    k = (np.linalg.norm(at[:, None] - at[None], axis=-1) / ring).astype(int)
+    pairs = np.bincount(k.ravel())
+    c = np.bincount(k.ravel(), (r[:, None] * r[None]).ravel()) / np.maximum(pairs, 1)
+    stop = np.argmax(c <= 0) if (c <= 0).any() else len(c)
+    return float(max(1.0, (c[:stop] * pairs[:stop]).sum() / (len(r) * max((r ** 2).mean(), 1e-300))))
+
+
+def fit_picture(image, scale=None, mask=None, skip=None, view=None, form=None, log=None):
     """Fit a Slab, a camera and a light to one picture (path or array).
 
     `scale`: {"size": mm} the product's longest horizontal length, or {"mark": [[u, v], [u, v]], "length": mm}, two
     points on one face and the true distance between them. Without it the form has its proportions only.
     `mask`: where the product is, when the background is not plain. `skip`: pixels to leave out of the shading (labels, screens, ports).
-    `view`: (elevation, azimuth) in degrees when somebody knows it; it saves the search over directions."""
+    `view`: (elevation, azimuth) in degrees when somebody knows it; it saves the search over directions.
+    `form`: "block" or "turned" (a body of revolution); both are tried otherwise."""
     if isinstance(image, (str, bytes)) or hasattr(image, "__fspath__"):
         from PIL import Image
         image = np.asarray(Image.open(image).convert("RGBA"))
@@ -510,50 +600,93 @@ def fit_picture(image, scale=None, mask=None, skip=None, view=None, log=None):
     mid, *_ = _priors()
     c = (np.argwhere(mask).min(0) + np.argwhere(mask).max(0))[::-1] / 2
     mid[len(FORM) + 3:len(FORM) + 5] = (c - [scene.W / 2, scene.H / 2]) / scene.half * [1, -1]
-    tried = []
-    views = [(np.radians(view[1]), np.radians(view[0]))] if view else [(np.radians(a), e) for a in range(-75, 90, 30) for e in (.3, .8)]
     unit = scene.half / 200                                          # a rough px while searching
-    for az, el in views:
-        x = mid.copy()
-        x[len(FORM)], x[len(FORM) + 1] = az, el
-        x, got, _ = _solve(coarse, x, (2 * unit, 1), None, ("crownx", "crowny", "bowx", "bowy", "taper", "draft", "roll", "planease", "rimease"), 25, 4)
-        x, got, _ = _solve(coarse, x, (2 * unit, 1), (0.02, .3), ("bowx", "bowy", "taper", "planease", "rimease"), 15, 4)
-        tried.append((float(got.cost), x))
-        log and log(f"start az {np.degrees(az):.0f} el {np.degrees(el):.0f}: cost {got.cost:.1f}")
-    tried.sort(key=lambda t: t[0])
-    best = None
-    for _, x in tried[:3]:
-        x, got, _ = _solve(scene, x, (unit, 1), (0.01, .2), (), 25, 6)
-        if best is None or got.cost < best[1].cost:
-            best = x, got
-    x = best[0]
+
+    def search(turned):
+        """The best body of one kind: (x, cost, starts)."""
+        coarse.turned = scene.turned = turned
+        around = [0] if turned else range(-75, 90, 30)
+        views = [(np.radians(0 if turned else view[1]), np.radians(view[0]))] if view else [(np.radians(a), e) for a in around for e in (.3, .8)]
+        tried = []
+        for az, el in views:
+            x = mid.copy()
+            x[len(FORM)], x[len(FORM) + 1] = az, el
+            x, got, _ = _solve(coarse, x, (2 * unit, 1), None, ("crownx", "crowny", "bowx", "bowy", "taper", "draft", "roll", "planease", "rimease"), 25, 4)
+            coarse.tell_apart(x)
+            x, got, _ = _solve(coarse, x, (2 * unit, 1), (0.02, .3), ("bowx", "bowy", "taper", "planease", "rimease"), 15, 4)
+            tried.append((float(got.cost), x))
+            log and log(f"start {'turned ' * turned}az {np.degrees(az):.0f} el {np.degrees(el):.0f}: cost {got.cost:.1f}")
+        tried.sort(key=lambda t: t[0])
+        ends = []
+        for _, x in tried[:3]:
+            scene.tell_apart(x)
+            ends.append(_solve(scene, x, (unit, 1), (0.01, .2), (), 25, 6)[:2])
+        x, got = min(ends, key=lambda e: e[1].cost)
+        # a long soft rim and a short round one draw nearly the same outline from different heights, with a ridge between them:
+        # each is tried, and the better kept
+        for share in (0.3, 0.7):
+            y = x.copy()
+            for k, v in dict(top=share, bottom=share, rimease=0.29, draft=0, crownx=0, crowny=0).items():
+                y[FORM.index(k)] = v
+            y, _, _ = _solve(scene, y, (unit, 1), (0.01, .2), ("top", "bottom", "rimease", "draft", "crownx", "crowny"), 15, 6)
+            y, new, _ = _solve(scene, y, (unit, 1), (0.01, .2), (), 25, 6)
+            if new.cost < got.cost:
+                x, got = y, new
+        scene.tell_apart(x)
+        return x, float(got.cost), tried
+
+    kinds = {k: search(k) for k in (False, True)} if form is None else {form == "turned": search(form == "turned")}
+    # nine numbers hold a distant light to about 3% at worst over lights (Ramamoorthi and Hanrahan 2001), so no pixel is trusted beyond that
+    floor = 0.03 * float(np.median(scene.grey))
+
+    def weights(x):
+        """How much outline and shading miss, and how many readings each holds: ((px, weight), (grey, weight))."""
+        o, s = scene.outline_miss(x, 9), scene.shade_miss(x)
+        ok = np.flatnonzero(s)[:1200]
+        n = len(ok) / _patches(np.clip(s[ok], *(np.array([-3, 3]) * 1.4826 * np.median(np.abs(s[ok])))), scene.at[ok]) if len(ok) > 50 else 1.0
+        w = np.sqrt(max(n, 1.0) / len(s))                            # the misses of all samples together weigh as many readings as differ
+        return (max(1.4826 * np.median(np.abs(o)), 0.3), _alike(o) ** -.5), (max(1.4826 * np.median(np.abs(s)), floor), w)
+
+    turned = next(iter(kinds))
+    if len(kinds) == 2:
+        # two stories, one picture: both are read with the block's own noise, and the circle, which has fewer numbers, wins unless the block
+        # explains more than its extra numbers would by chance (Schwarz's criterion on the readings that are independent)
+        scene.turned = False
+        w = weights(kinds[False][0])
+        cost = {}
+        for k, (x, *_) in kinds.items():
+            scene.turned = k
+            scene.tell_apart(x)
+            cost[k] = float(_solve(scene, x, *w, (), 15, 7)[1].cost)
+        readings = len(scene.outline) * w[0][1] ** 2 + len(scene.at) * w[1][1] ** 2
+        turned = cost[True] <= cost[False] + 0.5 * (len(ROUND) + 2) * np.log(readings)
+        log and log(f"block {cost[False]:.1f}, turned {cost[True]:.1f}, {readings:.0f} readings: {'turned' if turned else 'block'}")
+    coarse.turned = scene.turned = turned
+    x, _, tried = kinds[turned]
+    scene.tell_apart(x)
     # weigh both by how much they miss and by how many readings they are, then once more
     for _ in range(2):
-        o, s = scene.outline_miss(x, 9), scene.shade_miss(x)
-        so = max(1.4826 * np.median(np.abs(o)), 0.3)
-        ss = max(1.4826 * np.median(np.abs(s)), 0.002)
-        no = _alike(o)
-        ns = max(1.0, len(s) / max(scene.area / (np.pi * (scene.half / 25) ** 2), 50))           # a patch a 25th of the half frame across reads as one
-        x, got, free = _solve(scene, x, (so, no ** -.5), (ss, ns ** -.5), (), 25, 7)
+        w = weights(x)
+        x, got, free = _solve(scene, x, *w, (), 25, 7)
     # a crown, bow, taper or draft the picture cannot tell from none is none: a flat face stays a plane
-    sd = np.sqrt(np.diag(np.linalg.pinv(got.jac.T @ got.jac)))
+    sd = np.zeros(len(x))
+    sd[free] = np.sqrt(np.diag(np.linalg.pinv(got.jac.T @ got.jac)))
     extra = ("draft", "crownx", "crowny", "bowx", "bowy", "taper")
-    none = [k for k in extra if abs(x[FORM.index(k)]) < max(3 * sd[FORM.index(k)], 0.004)]
+    none = [k for k in extra if free[(FORM + CAMERA).index(k)] and abs(x[FORM.index(k)]) < max(3 * sd[FORM.index(k)], 0.004)]
     if none:
         x = x.copy()
         x[[FORM.index(k) for k in none]] = 0
-        x, got, free = _solve(scene, x, (so, no ** -.5), (ss, ns ** -.5), none, 25, 7)
+        x, got, free = _solve(scene, x, *w, none, 25, 7)
     o, s = scene.outline_miss(x, 12), scene.shade_miss(x)
     jac = np.zeros((got.jac.shape[0] + len(x), len(x)))
     jac[:len(got.jac), free] = got.jac
-    jac[len(got.jac):][~free, ~free] = 0
     for k in none:                                               # still as unsure as it was
         jac[len(got.jac) + FORM.index(k), FORM.index(k)] = 1 / sd[FORM.index(k)]
     got.jac = jac
     C = np.linalg.pinv(got.jac.T @ got.jac)
     q, cam = dict(zip(FORM, x[:len(FORM)])), dict(zip(CAMERA, x[len(FORM):]))
-    fit = PictureFit(Slab(q), {k: float(v) for k, v in cam.items()}, (scene.W, scene.H), o, float(np.sqrt(np.mean(np.minimum(np.abs(s), .1) ** 2))),
-                     dict(zip(FORM + CAMERA, np.sqrt(np.diag(C)))), C, x, tried)
+    fit = PictureFit(Slab(q, turned=turned), {k: float(v) for k, v in cam.items()}, (scene.W, scene.H), o, float(np.sqrt(np.mean(np.minimum(np.abs(s), .1) ** 2))),
+                     dict(zip(FORM + CAMERA, np.sqrt(np.clip(np.diag(C), 0, None)))), C, x, tried)
     fit.scene = scene
     if scale:
         fit.scale = dict(scale)

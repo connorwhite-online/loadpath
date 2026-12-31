@@ -3770,7 +3770,7 @@ ENCLOSURE_SCHEMA = {
                                     "level, a part on a rail)"},
             "pathTolerance": {"type": "number", "minimum": 0}},
             "x-requireOne": [["shape"], ["size"], ["kicad"]], "additionalProperties": False}},
-        "assembly": {"type": "array", "items": {"type": "string"}, "description": "order the components go in"},
+        "assembly": {"type": "array", "items": {"type": "string"}, "description": "order the components go in (default: as listed; in a split shell, the order found by lifting them out one by one)"},
         "tilt": {"anyOf": [{"type": "boolean"}, {"type": "number", "minimum": 0, "maximum": 90}],
                  "description": "how far a part may be turned from how it sits on its way in, degrees (default "
                                 "45). A part with no way in by straight slides is tried turning: tilted in "

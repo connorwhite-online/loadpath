@@ -54,6 +54,29 @@ def test_step_is_closed_and_smooth(fitted, tmp_path):
     assert q["counts"]["openEdges"] == 0 and q["class"] in ("A", "A+")
 
 
+def test_a_round_body_is_found_round_past_a_dark_lens(tmp_path):
+    """A pendant with a dark lens on top: the lens must not bend the body, and the body must come out as a true circle."""
+    import trimesh
+
+    from loadpath import classa
+    from loadpath.step import read_step
+    a = np.linspace(0, np.pi / 2, 24)
+    rim = np.column_stack([9 + 4 * np.cos(a), 8 + 4 * np.sin(a)])
+    prof = np.vstack([[[0, 0]], np.column_stack([rim[::-1, 0], 12 - rim[::-1, 1]]), rim, [[0, 12]]])
+    lens = trimesh.creation.cylinder(5, 0.4, sections=96)
+    lens.apply_translation([0, 0, 12.1])
+    f = tmp_path / "p.png"
+    fastrender.render([(trimesh.creation.revolve(prof, sections=160), (.8, .79, .76)), (lens, (.08, .08, .09))], str(f), size=(800, 600), view=(35, 0), threads=2)
+    fit = oneview.fit_picture(str(f), scale={"size": 26}, view=(35, 0))
+    assert fit.slab.turned and fit.scene.colour.min() < 0.8
+    got = fit.report()["sizeMm"]
+    np.testing.assert_allclose(got[:2], 26, atol=0.1)
+    # a round body's height trades with the camera's height and lens: it is read to about 7%, and `sigma` has to own up to that
+    assert abs(got[2] - 12) < 3 * fit.sigma["h"] * fit.slab.half and abs(got[2] - 12) < 1
+    q = classa.check(read_step(fit.write_step(tmp_path / "x.step")))
+    assert q["counts"]["openEdges"] == 0 and q["class"] in ("A", "A+")
+
+
 def test_warped_solid_closes():
     q = {k: oneview.RANGE[k][0] for k in oneview.FORM}
     q.update(crownx=.1, crowny=.05, bowx=.05, taper=.1, corner=.5)

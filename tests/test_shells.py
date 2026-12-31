@@ -174,6 +174,17 @@ def test_search_avoids_and_tall_parts():
             assert not c["ok"] and c["why"].startswith("the seam crosses"), c
 
 
+def test_parts_listed_top_down_still_go_in():
+    """The board is listed before the cell under it. Nobody gave an assembly order, so the listing is not one."""
+    st = product()
+    st["keepOut"].append({"id": "cell", "shape": {"type": "box", "min": [-15, -10, 1.6], "max": [15, 10, 3.9]}, "insertFrom": "+z", "bore": False})
+    split = {"normal": "+z", "at": 12, "lip": False, "snaps": False, "screws": False}
+    r = apply_split(st, split, out_dir=tempfile.mkdtemp(), base_dir=_DIR)["report"]
+    assert r["cut"]["ok"] and r["assembly"]["goIn"]["base"] == ["cell", "board"], r["cut"]
+    r = apply_split(st, {**split, "assembly": ["board", "cell"]}, out_dir=tempfile.mkdtemp(), base_dir=_DIR)["report"]
+    assert not r["cut"]["ok"] and "cell" in r["cut"]["why"]          # an order somebody gave is held to
+
+
 def test_verify_snap_on_cut_cells():
     out = tempfile.mkdtemp()
     r = apply_split(product(), {"normal": "+z", "at": 12.0, "snaps": {"count": 2}, "lip": False},

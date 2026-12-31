@@ -184,20 +184,25 @@ def score(out, brief, clock=None, base="."):
                        + (f", silhouettes {100 * pic['iou']:.1f}% alike" if "iou" in pic else ""), "of": "delivered halves" if stl else "exterior only"}
     q = classa.check(read_step(os.path.join(out, "exterior.step")))
     rows["surface"] = {"ok": q["class"] in ("A", "A+") and q["counts"]["openEdges"] == 0, "value": f"class {q['class']}, {q['counts']['faces']} faces"}
-    n = len([c for c in brief["components"] if not c.get("installedOn")])
+    n = len(brief["components"])
     at = ((enc.get("placement") or {}).get("components") or {})
     placed = [k for k, c in at.items() if c.get("placed", True)]
     rows["placed"] = {"ok": bool(placed) and len(placed) >= n, "value": f"{len(placed)} of {n} parts placed"}
     ret = chk.get("retention") or {}
-    rows["held"] = {"ok": bool(ret.get("ok")), "value": ret.get("summary") or ret.get("error") or "not read"}
+    rows["held"] = {"ok": bool(ret.get("ok")), "value": ret.get("error") or ("not read" if "ok" not in ret else "every part and half" if ret["ok"] else "loose: " + ", ".join(map(str, ret.get("failed") or [])))}
     cut = enc.get("split") or {}
-    joints = {k: len(cut.get(k) or []) for k in ("snaps", "screws", "posts") if cut.get(k)}
-    rows["closure"] = {"ok": any(joints.values()), "value": ", ".join(f"{v} {k}" for k, v in joints.items()) or "nothing joins the halves"}
+    many = lambda v: v.get("count", 0) if isinstance(v, dict) else len(v or [])                 # noqa: E731
+    joints = {k: many(cut.get(k)) for k in ("snaps", "screws", "posts") if many(cut.get(k))}
+    inside = _json(os.path.join(prod, "interior.json")) or {}
+    # joints that no motion can bring together close nothing
+    stuck = [r["subject"] for m in inside.get("measures", []) if m["id"] == "assembly" for r in m["rows"] if r["verdict"] == "fail"]
+    rows["closure"] = {"ok": any(joints.values()) and not any(str(k).startswith("shell-") for k in stuck),
+                       "value": (", ".join(f"{v} {k}" for k, v in joints.items()) or "nothing joins the halves")
+                       + (f"; no way found to assemble {', '.join(map(str, stuck))}" if stuck else "")}
     goal = (brief.get("goal") or {}).get("safetyFactor", 1.0)
     sf = {k: (h.get("verify") or {}).get("safetyFactor") for k, h in halves.items()}
     rows["strength"] = {"ok": bool(sf) and all(v is not None and v >= 0.98 * goal for v in sf.values()),
                         "value": ", ".join(f"{k} {v:.2f}" if v is not None else f"{k} not read" for k, v in sf.items()) or "not read", "goal": goal}
-    inside = _json(os.path.join(prod, "interior.json")) or {}
     rows["interior"] = {"ok": bool(inside.get("ok")), "value": f"{inside.get('passed', 0)} of {inside.get('judged', 0)}",
                         "fails": [f"{m['id']}: {r['subject']}: {r.get('why', '')}" for m in inside.get("measures", []) for r in m["rows"] if r["verdict"] == "fail"]}
     making = {}
@@ -205,7 +210,7 @@ def score(out, brief, clock=None, base="."):
         from .processcheck import check_process
         try:
             c = check_process(trimesh.load(p, force="mesh"), brief["process"], material=brief["material"])
-            making[k] = {"ok": bool(c.get("ok", c.get("passes"))), "problems": [str(x)[:200] for x in (c.get("problems") or c.get("failures") or [])]}
+            making[k] = {"ok": bool(c["ok"]), "problems": [str(x)[:200] for x in (c.get("warnings") or [])]}
         except Exception as exc:                                 # noqa: BLE001 - a process with no such check is said, not passed
             making[k] = {"ok": False, "problems": [f"{type(exc).__name__}: {exc}"]}
     rows["makeable"] = {"ok": bool(making) and all(c["ok"] for c in making.values()), "value": f"{sum(c['ok'] for c in making.values())} of {len(making)} halves", "halves": making}

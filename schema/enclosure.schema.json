@@ -1511,7 +1511,7 @@
       "items": {
         "type": "string"
       },
-      "description": "order the components go in"
+      "description": "order the components go in (default: as listed; in a split shell, the order found by lifting them out one by one)"
     },
     "tilt": {
       "anyOf": [
