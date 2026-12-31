@@ -103,6 +103,43 @@ def test_a_finished_part_keeps_the_exact_outside(tmp_path):
     assert any("no bore makes" in x.get("warning", "") for x in rep["decimated"]), rep["decimated"]
 
 
+def test_openings_of_any_shape_are_cut_through_the_exact_outside(tmp_path):
+    """A rectangular port, a slot, a slanted drain, a countersink and an
+    opening of the skin: one valid solid, and nothing left standing in a hole."""
+    import trimesh
+
+    from loadpath.fairbody import _man, _normals, finished_solid, of
+    from loadpath.shapes import trimesh_from_manifold
+    from loadpath.step import shape_to_trimesh
+
+    d = expand_shroud(_link(), str(ROOT))
+    slot = [{"type": "box", "min": [31, -3, 3], "max": [37, 3, 15]},
+            *({"type": "cylinder", "p0": [x, 0, 3], "p1": [x, 0, 15], "r": 3} for x in (31, 37))]
+    d["keepOut"] += [
+        {"id": "slot", "shape": {"type": "union", "shapes": slot}},
+        {"id": "usb", "shape": {"type": "box", "min": [16, -20, -2], "max": [22, -4, 2]}},
+        {"id": "drain", "shape": {"type": "cylinder", "p0": [30, 2, -3], "p1": [33, 4, -14], "r": 2}},
+        {"id": "sink", "shape": {"type": "cone", "p0": [20, 0, 3], "p1": [20, 0, 13], "r0": 1, "r1": 4}}]
+    d["skin"]["openings"] = [{"shape": {"type": "box", "min": [40, -4, -14], "max": [46, 4, -3]}}]
+    study = study_from_dict(d, str(ROOT))
+    body, walls = of(study)
+    V, F = body.mesh()
+    hollow = _man(V, F) - _man(V - 2.0 * _normals(V, F), F)
+    for r in study.preserve:
+        if r.id != "skin":
+            hollow += r.shape.to_manifold()
+    skin = next(r.shape for r in study.preserve if r.id == "skin")
+    for x in [r.shape for r in study.keep_out if r.bore] + skin.inner.shapes[1:]:
+        hollow -= x.to_manifold()
+    part = trimesh_from_manifold(hollow)
+    solid, _ = finished_solid(study, part, 3000, 2.0)
+
+    from loadpath import booleans
+    assert booleans.is_valid(solid) and len(booleans.solids(solid)) == 1
+    P = shape_to_trimesh(solid, 0.05, 0.3).sample(8000, seed=0)
+    assert trimesh.proximity.closest_point(part, P)[1].max() < 0.3
+
+
 def test_the_loads_never_hollow_a_full_surface():
     d = _link()
     d.pop("shroud")

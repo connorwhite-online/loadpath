@@ -181,3 +181,35 @@ def main():
 
 if __name__ == "__main__":
     main()
+
+
+def test_a_sealed_generated_skin_gets_its_drains():
+    """A 2 mm skin round a concealed block, a boss at one end: two holes, clear
+    of the boss and the neighbour below, the first where the skin idles; none
+    once a bore opens it. (The optimizer's own drill never cuts a skin.)"""
+    from loadpath.escape import EscapeOptions, skin_holes
+    from loadpath.shapes import Box
+
+    d = {"designSpace": {"type": "box", "min": [-40, -15, -15], "max": [40, 15, 15]},
+         "preserve": [{"id": "boss", "shape": {"type": "cylinder", "p0": [-30, 0, -15], "p1": [-30, 0, 15], "r": 5}}],
+         "keepOut": [{"id": "pack", "bore": False, "shape": {"type": "box", "min": [-15, -8, -8], "max": [30, 8, 8]}},
+                     {"id": "floor", "bore": False, "shape": {"type": "box", "min": [-60, -40, -30], "max": [60, 40, -16]}}],
+         "supports": [{"region": "boss"}], "loads": [{"region": "boss", "force": [0, 0, -1]}],
+         "material": "pa12", "goal": {"volumeFraction": 0.2}}
+    at = [np.arange(-n, n + 1.0) for n in (42, 17, 17)]
+    F = Box([-40, -15, -15], [40, 15, 15]).sdf(np.stack(np.meshgrid(*at, indexing="ij"), -1))
+    o = EscapeOptions(diameter=6.0)
+
+    def holes(d):
+        return skin_holes(F, np.array([-42.0, -17, -17]), 1.0, study_from_dict(d), {"pack"}, 2.0, o,
+                          share=lambda X: -X[:, 0])                    # (idles toward +x)
+
+    rep = holes(d)
+    assert rep["sealed"] == 1 and rep["unopened"] == 0 and len(rep["holes"]) >= 2 and rep["maxPath"] <= 60
+    first = rep["holes"][0]
+    assert first["p1"][0] > 30
+    for h in rep["holes"]:
+        a, b = np.array(h["p0"]), np.array(h["p1"])
+        assert min(abs(a[0] + 30), abs(b[0] + 30)) >= 5 + 3 + 2 - 0.5 and b[2] > -16
+    d["keepOut"].append({"id": "port", "shape": {"type": "cylinder", "p0": [0, 0, 0], "p1": [0, 20, 0], "r": 4}})
+    assert holes(d) == {"sealed": 0, "holes": [], "maxPath": None, "unopened": 0}

@@ -29,6 +29,10 @@ The holes are pinned void and the optimizer runs on from its design (simp.
 optimize, opts.escape), so the part re-converges round them; a re-converged
 design can seal a new void, so up to three rounds.
 
+A drill never goes through preserved geometry, and a generated skin (shroud)
+is preserved: its holes are sited on the envelope, before the interior is
+designed (skin_holes), and written into the study as bores.
+
 The default hole is drains.hole_defaults' (SLS 6 mm, MJF 7.5, SLA/DLP 5.5,
 volumetric 5, LPBF 6.8: well over each process's minimum escape hole), 6 mm
 without a process.
@@ -41,7 +45,7 @@ from dataclasses import dataclass
 import numpy as np
 from scipy import ndimage
 
-__all__ = ["EscapeOptions", "drill", "sealed_voids", "trapped_voids"]
+__all__ = ["EscapeOptions", "drill", "sealed_voids", "skin_holes", "trapped_voids"]
 
 _FACE = ndimage.generate_binary_structure(3, 1)
 _MAX_HOLES = 8
@@ -351,4 +355,103 @@ def drill(domain, xphys, energy, o: EscapeOptions, void_prev=None) -> dict:
     out["void"] = hole_grid[sel]
     out["maxPath"] = worst if any(mouths.values()) or base else None
     out["unopened"] = unopened
+    return out
+
+
+def skin_holes(F, origin, pitch, study, conceal, thickness: float, o: EscapeOptions, share=None, openings=()) -> dict:
+    """Drain holes for a room a generated skin seals: `F` is the envelope's
+    signed distance on a node grid, the skin `thickness` lines it, and what
+    empties the room is the study's bores and `openings`. Judged with the
+    room empty, as it is round every concealed part whatever is designed in
+    the rest. Returns {"sealed": rooms, "holes": [{p0, p1, axis, diameter,
+    share}], "maxPath": mm, "unopened": rooms}.
+
+    A hole runs along the skin's normal, from outside to the first concealed
+    part in its way (which stays empty) or its own diameter below the skin.
+    A site has the whole hole on a surface flat to a fifth of its diameter,
+    the skin's thickness of wall between it and every interface, bore and
+    neighbour, and open air in front of it for a diameter. The first is
+    where the skin carries least (`share` of points: log4 of its strain
+    energy density); each later one the farthest through the room from the
+    holes there are, of the calmer half of the sites. Assumed: how it looks
+    is not judged, only how it is loaded."""
+    p, r = float(pitch), 0.5 * o.diameter
+    F = np.asarray(F, float)
+    sh = tuple(np.array(F.shape) + 2)
+    nodes = np.stack(np.meshgrid(*[origin[i] + p * np.arange(n) for i, n in enumerate(F.shape)], indexing="ij"), -1)
+    X = nodes.reshape(-1, 3)
+
+    def least(shapes):
+        return np.min([np.asarray(s.sdf(X), float) for s in shapes], axis=0).reshape(F.shape) if shapes else \
+            np.full(F.shape, 1e6)
+
+    held = least([g.shape for g in study.preserve])
+    cuts = least([g.shape for g in study.keep_out if g.bore and g.id not in conceal] + list(openings))
+    hidden = least([g.shape for g in study.keep_out if g.id in conceal])
+    beside = least([g.shape for g in study.keep_out if not g.bore and g.id not in conceal])
+    solid = np.zeros(sh, bool)
+    solid[1:-1, 1:-1, 1:-1] = (F <= 0) & ((F > -thickness) | (held <= 0)) & (cuts > 0)
+    out = {"sealed": 0, "holes": [], "maxPath": None, "unopened": 0}
+    lbl, m = trapped_voids(solid, r / p)
+    ball = math.pi / 6.0 * o.diameter ** 3 if o.fill_below is None else float(o.fill_below)
+    rooms = [c for c in range(1, m + 1) if (lbl == c).sum() * p ** 3 >= ball]
+    out["sealed"] = len(rooms)
+    if not rooms:
+        return out
+
+    G = np.stack(np.gradient(F, p), -1)
+
+    def read(A, q):
+        at = ((q - origin) / p).reshape(-1, 3).T
+        return ndimage.map_coordinates(A, at, order=1, mode="nearest").reshape(np.shape(q)[:-1])
+
+    S = nodes[np.abs(F) <= 0.5 * p]
+    N = np.stack([read(G[..., i], S) for i in range(3)], -1)
+    ok = np.linalg.norm(N, axis=1) > 0.5
+    S, N = S[ok], N[ok] / np.linalg.norm(N[ok], axis=1)[:, None]
+    S = S - read(F, S)[:, None] * N
+    # the hole's rim on the skin, and its axis through it and out
+    U = np.cross(N, np.eye(3)[np.argmin(np.abs(N), axis=1)])
+    U /= np.linalg.norm(U, axis=1)[:, None]
+    W = np.cross(N, U)
+    t = np.arange(12) * np.pi / 6
+    rim = S[:, None] + r * (np.cos(t)[None, :, None] * U[:, None] + np.sin(t)[None, :, None] * W[:, None])
+    good = np.abs(read(F, rim)).max(axis=1) <= 0.2 * o.diameter
+    steps = np.arange(-thickness - o.diameter, o.diameter + 0.5 * p, 0.5 * p)
+    line = S[:, None] + steps[None, :, None] * N[:, None]
+    through = steps >= -thickness
+    good &= np.minimum(read(held, line), read(cuts, line))[:, through].min(axis=1) >= r + thickness
+    good &= read(beside, line)[:, steps > 0].min(axis=1) >= r
+    deep = S - (thickness + p) * N                       # the room each site opens
+    room = lbl[tuple(np.clip(np.round((deep - origin) / p).astype(int) + 1, 0, np.array(sh) - 1).T)]
+    calm = np.zeros(len(S)) if share is None else np.asarray(share(S), float)
+    meets = read(hidden, line) <= 0
+    base = lbl > 0
+    for c in rooms:
+        k = np.flatnonzero(good & (room == c))
+        if len(k) == 0:
+            out["unopened"] += 1
+            continue
+        cells = [tuple(q) for q in np.round((deep[k] - origin) / p).astype(int) + 1]
+        first = int(np.argmin(calm[k]))
+        quiet = calm[k] <= np.median(calm[k])
+        took = [first]
+        while True:
+            g = _geodesic(base & (lbl == c), [cells[i] for i in took], p)
+            far = float(g[lbl == c][np.isfinite(g[lbl == c])].max())
+            if len(took) >= o.count and (o.max_path is None or far <= o.max_path) or len(took) >= _MAX_HOLES:
+                break
+            away = np.array([g[q] for q in cells])
+            away = np.where(np.isfinite(away) & quiet, away, -1.0)
+            i = int(np.argmax(away))
+            if away[i] < 2 * o.diameter:                 # no second site clear of the first
+                break
+            took.append(i)
+        out["maxPath"] = max(out["maxPath"] or 0.0, round(far, 1))
+        for i in took:
+            j = k[i]
+            inner = steps[meets[j] & ~through]
+            a = float(inner.max()) - 0.5 * p if len(inner) else -thickness - o.diameter
+            out["holes"].append({"p0": (S[j] + a * N[j]).round(3).tolist(), "p1": (S[j] + o.diameter * N[j]).round(3).tolist(),
+                                 "axis": N[j].round(4).tolist(), "diameter": float(o.diameter), "share": round(float(calm[j]), 2)})
     return out

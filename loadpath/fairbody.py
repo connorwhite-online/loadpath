@@ -466,12 +466,13 @@ def finished_solid(study, part, faces, thickness):
     """A finished part (its mesh) as a solid whose outside is the exact
     body: the body cut at its mounting faces, the mesh's own inside surface
     as one inner shell for each cavity (planar facets, about `faces` in
-    all), then every bore cut through both. Returns (solid, report).
+    all), then every bore and opening of the skin, whatever its shape, cut
+    through both. Returns (solid, report).
 
     Outside and inside are told apart by depth: the outer BAND of the skin
     is the body's, where the mesh is the same surface sampled on the grid,
     and what the mesh leaves empty below it is cavity. An opening the mesh
-    has and the bores do not make (a drain) would come out closed by that
+    has and neither makes would come out closed by that
     band: found by the mesh's empty area half way down it, and refused."""
     from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeSolid
     from OCP.TopAbs import TopAbs_SHELL
@@ -479,17 +480,17 @@ def finished_solid(study, part, faces, thickness):
     from OCP.TopoDS import TopoDS
 
     from . import booleans
-    from .step import _decimate, _exact, _mesh_of
+    from .step import _exact
 
     body, walls = of(study)
     band = BAND * thickness
     V, F = body.mesh((384, 256))
     n = _normals(V, F)
 
-    def shrunk(depth, off=None):
+    def shrunk(depth, off=None, of=(V, F, n)):
         """The body `depth` in from its skin and `off` from its mounting faces."""
         off = depth if off is None else off
-        m = _man(V - depth * n, F)
+        m = _man(of[0] - depth * of[2], of[1])
         for i, sign, at in walls:
             normal = np.zeros(3)
             normal[i] = -sign
@@ -498,10 +499,14 @@ def finished_solid(study, part, faces, thickness):
 
     P = _man(part.vertices, part.faces)
     bores = [r.shape for r in study.keep_out if getattr(r, "bore", True) and getattr(r, "cuts", True)]
+    skin = next(r.shape for r in study.preserve if r.id == "skin")
+    # the design may cross an opening in the skin; only one it left clear is cut
+    outer = shrunk(0.0) - shrunk(band)
+    for x in _openings(skin):
+        if (x.to_manifold() ^ outer ^ P).volume() / band < 1.0:              # mm^2
+            bores.append(x)
     cut = [b.to_manifold() for b in bores]
     empty = shrunk(band) - P
-    for x in bores:
-        empty = _clear_of(empty, x)
     # the skin and the mounting faces each looked at clear of the edge they
     # share: it is sharp on the body and the grid rounds it off by a cell
     a, b = 0.45 * band, 0.55 * band
@@ -516,13 +521,11 @@ def finished_solid(study, part, faces, thickness):
     if holes:
         at = np.mean(np.reshape(holes[0].bounding_box(), (2, 3)), axis=0).round(1).tolist()
         raise RuntimeError(f"{len(holes)} opening(s) through the skin that no bore makes (one at {at})")
-    cavities = [c for c in empty.decompose() if c.volume() > thickness ** 3]
-    total = sum(c.num_tri() for c in cavities)
+    light = body.mesh((96, 64))               # (what it bounds is out of sight, and each facet is a face to cut)
+    cavities = _cavities(empty, bores, shrunk(SKIN * thickness, of=(*light, _normals(*light))), faces, thickness ** 3)
     solid, miss = body.solid(walls)
     shells, kept = [], 0.0
-    for c in cavities:
-        c = c.simplify(SIMPLER)
-        m = _decimate(_mesh_of(c), max(int(faces * c.num_tri() / total), 200))
+    for m in cavities:
         kept += float(m.volume)
         shells.append(_shell(m))
     outer = TopExp_Explorer(solid, TopAbs_SHELL)
@@ -538,42 +541,82 @@ def finished_solid(study, part, faces, thickness):
     return solid, {"cavities": len(cavities), "splineMissMm": miss, "cavityVolume": kept, "uncutVolume": before}
 
 
+SKIN = 0.85                      # of the skin: how deep a cut's walls are the exact shape's (the grid's own skin is this thick)
 SIMPLER = 0.01                   # mm: what a cavity's facets may move to be fewer (the grid that made them is 0.6)
 APART = 0.05                     # mm: how far a cavity's facets are kept off a bore's exact wall
 
 
-def _clear_of(empty, bore):
-    """The cavities with a bore's own hole taken out of them, so that the
-    exact cylinder cuts across their facets and never lies in them (the
-    mesh's facetted copy of the same wall left OpenCascade with none, two or
-    three solids). Along the bore, a stretch with material all round is
-    filled to be cut again; one with any air beside it is opened APART wider."""
-    from .shapes import Cylinder
+def _wider(shape, by=None):
+    """A shape grown by `by` (APART) all round, facetted (what the exact cut is kept clear by)."""
+    import manifold3d as m3d
 
-    if not isinstance(bore, Cylinder) or bore.r_inner > 0:
-        raise RuntimeError(f"a {bore.kind} bore: only round ones can be cut through an exact outside")
-    axis = np.asarray(bore.axis, float)
+    from .shapes import Cylinder, Union
 
-    def rod(r, a, b):
-        return Cylinder(bore.p0 + a * axis, bore.p0 + b * axis, r).to_manifold()
+    by = APART if by is None else by
+    if isinstance(shape, Union):
+        return m3d.Manifold.batch_boolean([_wider(s, by) for s in shape.shapes], m3d.OpType.Add)
+    if isinstance(shape, Cylinder) and shape.r_inner == 0:
+        a = by * shape.axis
+        return Cylinder(shape.p0 - a, shape.p1 + a, shape.r + by).to_manifold()
+    return shape.to_manifold().minkowski_sum(m3d.Manifold.cube((2 * by,) * 3, True))
 
-    n = max(int(np.ceil(bore.length / 0.5)), 1)
-    at = np.linspace(0, bore.length, n + 1)
-    beside = [((rod(bore.r + 0.3, a, b) - rod(bore.r + APART, a, b)) ^ empty).volume() > 1e-3 for a, b in zip(at, at[1:])]
-    i = 0
-    stretches = []
-    while i < n:
-        j = i
-        while j < n and beside[j] == beside[i]:
-            j += 1
-        stretches.append((beside[i], at[i] - (APART if i == 0 else 0), at[j] + (APART if j == n else 0)))
-        i = j
-    for _, a, b in stretches:
-        empty -= rod(bore.r + APART, a, b)
-    for open_, a, b in stretches:
-        if open_:
-            empty += rod(bore.r + APART, a, b)
-    return empty
+
+def _open_below(shape, wide, under, empty):
+    """The part of a cut's hole that has air beside it: what of `wide` lies
+    under the skin (`under`), less every stretch along the cut with material
+    all round it (a screw down a boss), which is left for the exact cut. A
+    shape with no axis of its own is taken along the one that leaves most."""
+    # (a little wider again, to overlap that air: two walls that only touch keep a film between them)
+    hole = _wider(shape, APART + 2 * SIMPLER) ^ under
+    if hole.is_empty():
+        return hole
+    ring = (_wider(shape, 0.3) - wide) ^ under
+    beside = (ring ^ empty).decompose()
+    own = getattr(shape, "axis", None)
+    best = None
+    for axis in np.eye(3) if own is None else [np.asarray(own, float)]:
+        spans = [np.asarray(c.to_mesh().vert_properties)[:, :3] @ axis for c in beside if c.volume() > 1e-3]
+        air, at = [], -np.inf                # stretches with air beside them, joined where they overlap
+        for lo, hi in sorted((float(v.min()), float(v.max())) for v in spans):
+            if lo > at:
+                air.append([lo, hi])
+            air[-1][1] = at = max(at, hi)
+        parts = [hole.trim_by_plane(tuple(axis), lo - APART).trim_by_plane(tuple(-axis), -hi - APART) for lo, hi in air]
+        if best is None or sum(p.volume() for p in parts) < sum(p.volume() for p in best):
+            best = parts
+    return _joined(best)
+
+
+def _joined(parts):
+    import manifold3d as m3d
+
+    return m3d.Manifold.batch_boolean(list(parts), m3d.OpType.Add) if len(parts) else m3d.Manifold()
+
+
+def _cavities(empty, shapes, under, faces, least):
+    """What the mesh leaves empty, as closed meshes of about `faces` facets
+    in all, none of which lies in a wall of the `shapes` to be cut through
+    them afterwards (the mesh's facetted copy of the same wall left
+    OpenCascade with none, two or three solids). Each cut's own hole is
+    filled APART wider, and opened again that wide where it runs through air
+    below the skin, so its walls through the skin are the exact cut's.
+    Bodies under `least` mm^3 are dropped."""
+    from .step import _decimate, _mesh_of
+
+    wide = [_wider(x) for x in shapes]
+    empty = empty - _joined(wide)
+    empty = empty + _joined([_open_below(x, w, under, empty) for x, w in zip(shapes, wide)])
+    bodies = [c.simplify(SIMPLER) for c in empty.decompose() if c.volume() > least]
+    total = sum(c.num_tri() for c in bodies)
+    return [_decimate(_mesh_of(c), max(int(faces * c.num_tri() / total), 200)) for c in bodies]
+
+
+def _openings(skin):
+    """What the skin is left open by (skin.openings), as shapes."""
+    from .shapes import Union
+
+    inner = skin.inner
+    return list(inner.shapes[1:]) if isinstance(inner, Union) else []
 
 
 def _normals(V, F):

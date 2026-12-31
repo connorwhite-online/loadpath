@@ -40,10 +40,11 @@ inside the part and opens only where it leaves the design space or meets
 an exit port (another bore keep-out).
 
 Printability: the interior behind a closed skin is a sealed cavity. On
-SLS, MJF, resin and LPBF the study's `drains` (on by default there) drill
-escape holes through the calmest thin wall, and processcheck reads the
-delivered part for trapped powder. A cavity that opens through a channel
-exit or bore needs none.
+SLS, MJF, resin and LPBF the study's `drains` (on by default there) add
+drain holes through the skin where it carries least (escape.skin_holes), as
+bores of the expanded study named `shroud-drain-1`, ..., and processcheck
+reads the delivered part for trapped powder. A cavity that opens through a
+channel exit or bore needs none, and a study with a `split` gets none.
 
 A unibody is the default. A part that has to come apart (to put the
 components in) goes through `loadpath split` on the expanded study
@@ -732,22 +733,66 @@ def expand_shroud(d: dict, base_dir: str | None = None, emit=None) -> dict:
     if opts["openings"]:
         skin["openings"] = opts["openings"]
     out["skin"] = skin
+    _drained(out, npz, info, opts, base_dir)
     return out
 
 
-def _exterior_step(z, d, base_dir, path):
+def _drained(out, npz, info, opts, base_dir):
+    """The drain holes of a skin that seals its inside, added to the expanded
+    study as bores (`shroud-drain-1`, ...), where its `drains` asks for them
+    and it is not to be split (a part that comes apart is emptied there).
+    They are cut, analysed and written like any bore; the envelope is grown
+    without them, so it is the same with them off."""
+    if out.get("split") or out.get("drains") is False:
+        return
+    from .escape import skin_holes
+    from .spec import study_from_dict
+
+    study = study_from_dict({k: v for k, v in copy.deepcopy(out).items() if k != "_shroud"}, base_dir)
+    if study.drains is None:
+        return
+    z = np.load(npz)
+    F, origin, pitch = z["distance"], z["origin"], float(z["pitch"])
+
+    def share(points):
+        read = _SkinRead(study, opts, info["seed"]["pitch"])
+        from .shapes import GridSDF
+        grid = next(s for s in study.design_space if isinstance(s, GridSDF))
+        return read.share(read.evaluate(np.asarray(grid.sdf(read.centres), float)), points)[0]
+
+    from .fairbody import _openings
+    skin = next(r.shape for r in study.preserve if r.id == "skin")
+    study.preserve = [r for r in study.preserve if r.id != "skin"]
+    rep = skin_holes(F, origin, pitch, study, set(opts["conceal"]), float(opts["thickness"]), study.drains,
+                     share, _openings(skin))
+    lo, hi = study.bounds()
+    for i in ("xyz".index(a) for a in study.symmetry):       # (as escape.drill: the same on both sides of a plane)
+        def across(v, about=lo[i] + hi[i], i=i):
+            return [round(float(about - c), 4) if k == i else c for k, c in enumerate(v)]
+        rep["holes"] += [q for h in rep["holes"] for q in [{**h, "p0": across(h["p0"]), "p1": across(h["p1"]),
+                                                            "axis": across(h["axis"], 0.0)}]
+                         if np.linalg.norm(np.subtract(q["p1"], h["p1"])) > 0.5 * h["diameter"]]
+    out["_shroud"]["drains"] = rep
+    out["keepOut"] = list(out.get("keepOut") or []) + [
+        {"id": f"shroud-drain-{i + 1}", "shape": {"type": "cylinder", "p0": h["p0"], "p1": h["p1"], "r": 0.5 * h["diameter"]}}
+        for i, h in enumerate(rep["holes"])]
+
+
+def _exterior_step(z, x, base_dir, path):
     """A fair form's outside as an exact solid: the body's own few faces, cut
-    at its mounting faces and by every bore that is not hidden inside. Read
+    at its mounting faces and by every bore (drains too) that is not hidden
+    inside and every opening of the skin (`x`: the expanded study). Read
     back from the file and graded there, the cuts' own edges as creases."""
     from . import classa
-    from .fairbody import Body
-    from .shapes import shape_from_spec
+    from .fairbody import Body, _openings
+    from .spec import study_from_dict
     from .step import _exact, read_step
     from .surfacing import write_step
 
-    hidden = set((d["shroud"] if isinstance(d["shroud"], dict) else {}).get("conceal") or [])
-    bores = [_exact(shape_from_spec(r["shape"], base_dir), {}) for r in d.get("keepOut") or []
-             if r.get("bore", True) and r.get("id") not in hidden]
+    study = study_from_dict(copy.deepcopy(x), base_dir)
+    skin = next(r.shape for r in study.preserve if r.id == "skin")
+    bores = [_exact(s, 2000) for s in [r.shape for r in study.keep_out if r.bore and r.id not in x["_shroud"]["conceal"]]
+             + _openings(skin)]
     walls = [(int(i), int(sign), float(at)) for i, sign, at in z["walls"]]
     solid, miss = Body(z["body"], z["bodyAxis"]).solid(walls, bores)
     write_step(solid, str(path))
@@ -782,7 +827,7 @@ def write_shroud(study_path: str, out_dir: str, base_dir: str | None = None, emi
     trimesh.Trimesh(*_mesh(z["distance"], z["origin"], float(z["pitch"]))).export(out / "envelope.stl")
     more = {}
     if "body" in z:
-        more["exterior"] = _exterior_step(z, d, base, out / "exterior.step")
+        more["exterior"] = _exterior_step(z, x, base, out / "exterior.step")
     name = d.get("name", Path(study_path).stem)
     sp = out / f"{name}.study.json"
     sp.write_text(json.dumps(x, indent=1))

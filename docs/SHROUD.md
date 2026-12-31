@@ -123,9 +123,10 @@ The finished part's STEP (`loadpath run --step`) keeps the same eight faces
 outside. Its inside is the analysed mesh in planar facets, and the bores are
 exact. On this canopy the file holds 99 % of the analysed surface within
 0.04 mm, up to 0.5 mm along the base edge, which is sharp in the file and
-which the grid rounds off. An opening in the skin that no round bore makes,
-such as a drain, is not carried over yet: the part is then written the usual
-way, and the report says so.
+which the grid rounds off. Bores of any shape and `openings` are cut through
+the exact outside too: a slot, a rectangular port, a slanted drain, a
+countersink. A hole in the mesh that nothing in the study makes is not
+guessed at: the part is then written the usual way, and the report says so.
 
 Use it for outsides people see. It is one closed body with no holes
 through it, and a study whose parts it cannot wrap that way is refused.
@@ -148,9 +149,12 @@ through it, and its whole mass spread over its convex hull would be a
   concealed is kept outside the envelope.
 - **Printability.** Behind a closed skin, the interior is a sealed cavity.
   On SLS, MJF, resin and LPBF, the study's `drains` (on by default there)
-  drill escape holes through the calmest thin wall, and processcheck reads
-  the delivered part for trapped powder. A cavity that already opens
-  through a channel port or a bore needs no extra hole.
+  add two or more drain holes through the skin where it carries least, clear
+  of every interface and neighbour. They are written into the expanded study
+  as ordinary bores (`shroud-drain-1`, ...), so you can see and move them,
+  and processcheck reads the delivered part for trapped powder. A cavity
+  that already opens through a channel port or a bore gets none, nor does a
+  study with a `split`. `"drains": false` turns them off.
 
 ## Hiding cables and components
 
