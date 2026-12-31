@@ -101,6 +101,34 @@ def test_region_capture_follows_the_surface_not_the_mesh():
     assert len(cc._region_nodes(None, shape, pts[3:], 0.3, np.arange(1))) == 0
 
 
+def test_a_hole_holds_where_a_boss_is_drawn_on_both_checks():
+    """A screw hole whose head clearance runs on past the drawn boss: the
+    tet check holds the boss alone, as the grid does. It clamped the
+    clearance too, and read a robot forearm twice as strong."""
+    from loadpath.verify import verify_part
+
+    d = {"name": "arm", "material": "petg", "designSpace": [{"type": "box", "min": [0, 0, 0], "max": [50, 14, 14]}],
+         "preserve": [{"id": "boss", "shape": {"type": "cylinder", "p0": [7, 7, 0], "p1": [7, 7, 4], "r": 5}},
+                      {"id": "tip", "shape": {"type": "box", "min": [46, 0, 0], "max": [50, 14, 14]}}],
+         "keepOut": [{"id": "hole", "shape": {"type": "cylinder", "p0": [7, 7, -1], "p1": [7, 7, 15], "r": 2.5}}],
+         "supports": [{"region": "hole"}], "loadCases": [{"name": "up", "loads": [{"region": "tip", "force": [0, 0, 20]}]}],
+         "goal": {"safetyFactor": 2}}
+    s = study_from_dict(d)
+    part = trimesh.creation.box(bounds=[[0, 0, 0], [50, 14, 14]]).difference(
+        trimesh.creation.cylinder(radius=2.5, segment=[[7, 7, -1], [7, 7, 15]], sections=48))
+    pts, tets = cc._tet_mesh(part, 2.0)
+    tol, surf = cc._capture_tolerance(part, 2.0), cc._boundary_nodes(tets)
+    hole = s.keep_out[0].shape
+    held = pts[cc._region_nodes(s, hole, pts, tol, surf)]
+    assert len(held) and held[:, 2].max() <= 4 + tol
+    # a body seated in the hole presses all of it (supports[].push "normal")
+    assert pts[cc._region_nodes(s, hole, pts, tol, surf, drawn_bears=False)][:, 2].max() > 12
+    tet, vox = cc.crosscheck(s, part, size=2.0), verify_part(s, part, max_cells=20_000, refine=0)
+    # 12.5 and 13.3 (converged 11.9 and 11.4); clamped through, the tets read 25. Not the deflection: the grid
+    # holds nodes up to a cell off the hole, 0.25-0.27 mm here against the tets' 0.34.
+    assert abs(tet["cases"][0]["safetyFactor"] / vox["cases"][0]["safetyFactor"] - 1) < 0.15
+
+
 def test_grids_are_sized_from_the_machine_not_from_free_memory(monkeypatch):
     monkeypatch.setattr(st, "_machine_bytes", lambda: 16e9)
     monkeypatch.setattr(st, "_own_bytes", lambda: 0.0)

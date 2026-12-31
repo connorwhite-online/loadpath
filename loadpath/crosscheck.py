@@ -30,6 +30,7 @@ import time
 
 import numpy as np
 
+from . import domain
 from .meshops import unique_rows
 from .spec import Study
 from .verify import STRESS_ALLOWANCE
@@ -588,11 +589,17 @@ def _area_shares(pts, faces, nodes):
     return w / w.sum()
 
 
-def _region_nodes(study, shape, pts, tol, among=None):
+def _region_nodes(study, shape, pts, tol, among=None, drawn_bears=True):
     """The points within `tol` of `shape` (indices). With `among` (the
     surface's nodes), the ones of those; and when a region drawn a little
     off the surface catches none of them at `tol`, at up to three times it
-    (_CAPTURE_WIDE elements: what every region was given before)."""
+    (_CAPTURE_WIDE elements: what every region was given before).
+
+    Of a keep-out hole's wall, only what the study draws material round (a
+    boss) bears, as on the grid (domain._region_nodes, `drawn_bears`): the
+    hole running on past it is clearance. Held there too, the SO-ARM101
+    forearm's screw-head recesses were clamped and it read SF 4.17 and
+    2.00 mm against 2.91 and 2.69 (voxels 2.06 and 2.53)."""
     d = shape.sdf(pts)
     if among is None:
         return np.nonzero(d <= tol)[0]
@@ -600,6 +607,11 @@ def _region_nodes(study, shape, pts, tol, among=None):
         got = among[d[among] <= wide * tol]
         if len(got):
             break
+    if len(got) and domain.DRAWN_BEARS and drawn_bears and study is not None and study.preserve \
+            and any(shape is r.shape for r in study.keep_out):
+        on = got[np.min([r.shape.sdf(pts[got]) for r in study.preserve], axis=0) <= wide * tol]
+        if len(on) >= 4:
+            return on
     return got
 
 
@@ -840,7 +852,7 @@ def _seats_on(study, pts, surf, tol, faces):
         if getattr(sup, "push", None) is None:
             continue
         sh = sup.shape if sup.shape is not None else study.region_shape(sup.region)[0]
-        vn = _region_nodes(study, sh, pts, tol, surf)
+        vn = _region_nodes(study, sh, pts, tol, surf, drawn_bears=sup.push != "normal")
         if len(vn) == 0:
             raise ValueError(f"supports[{i}] touches no surface node of the part")
         shares = _area_shares(pts, faces, vn)
