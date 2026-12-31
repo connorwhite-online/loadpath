@@ -1493,7 +1493,7 @@ TOOLS = {
 }
 
 INSTRUCTIONS = (
-    "Generative design (topology optimization) for printed parts, plus lattice infills and two-fluid "
+    "Generative design (topology optimization) for manufactured parts (printed, milled, cast), plus lattice infills and two-fluid "
     "TPMS heat exchangers. The user says what they want built; you work out the problem, not the geometry: "
     "design space, preserved interfaces, keep-outs, fasteners, supports, load cases, material, process, "
     "goal. Read interfaces from their CAD (loadpath_import_cad) and loads from what the part does; fill "

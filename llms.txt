@@ -1,6 +1,6 @@
 # loadpath
 
-> Agent-driven generative design for 3D printed parts. Give it a JSON study (interfaces, keep-outs, loads, material, process); it grows the lightest part that holds a stated safety factor, cuts mounts and holes exactly, re-checks the delivered mesh with an independent analysis, and returns STL/3MF/STEP plus a pass/fail report. Python package `loadpath` (MIT), CLI `python -m loadpath`, local MCP server `loadpath mcp`. Runs on your machine.
+> Agent-driven generative design for manufactured parts: 3D printing (FDM, SLS, MJF, resin, metal powder bed), CNC milling, casting and moulding. Give it a JSON study (interfaces, keep-outs, loads, material, process); it grows the lightest part that holds a stated safety factor, cuts mounts and holes exactly, re-checks the delivered mesh with an independent analysis, and returns STL/3MF/STEP plus a pass/fail report. Python package `loadpath` (MIT), CLI `python -m loadpath`, local MCP server `loadpath mcp`. Runs on your machine.
 
 Install: `pip install "loadpath[mcp,fast]"` (current: 0.1.10, Python >=3.10). No-install MCP: `uvx --from "loadpath[mcp,fast]" loadpath mcp`. Claude Code: `claude mcp add loadpath -- loadpath mcp`. MCP registry name: io.github.connorwhite-online/loadpath.
 

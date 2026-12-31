@@ -1,10 +1,10 @@
 # loadpath
 
-Generative design for parts you are going to print. An agent turns a plain
+Generative design for parts you are going to make: print, mill, cast or mould. An agent turns a plain
 request into a study (what the part must keep, what it must avoid, where it is
 held and how hard it is pushed); loadpath
 removes material until only the load path is left, meshes the result as a
-watertight printable part with exact bores and faces, and then checks that part
+watertight part, shaped for the process you chose, with exact bores and faces, and then checks that part
 with a fresh finite element analysis in real units.
 
 The methods are standard and published, and the code is meant to be read.

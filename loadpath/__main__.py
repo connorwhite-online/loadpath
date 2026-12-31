@@ -827,7 +827,7 @@ def _run_checkpoint(p, args, argv):
 
 
 def main(argv=None):
-    p = argparse.ArgumentParser(prog="loadpath", description="Generative design for printed parts.")
+    p = argparse.ArgumentParser(prog="loadpath", description="Generative design for manufactured parts.")
     sub = p.add_subparsers(dest="cmd", required=True)
     r = sub.add_parser("run", help="optimize, mesh and verify a study")
     r.add_argument("study", nargs="?", help="the study JSON (not with --resume: the run's own is used)")

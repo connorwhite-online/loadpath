@@ -1,6 +1,6 @@
 {
   "name": "loadpath",
-  "description": "Agent-driven generative design for printed parts (loadpath MCP server, installed on demand with uvx) and the ship-documentation skill (renders, assembly guide, wiring, BOM).",
+  "description": "Agent-driven generative design for manufactured parts (printed, milled, cast, moulded) (loadpath MCP server, installed on demand with uvx) and the ship-documentation skill (renders, assembly guide, wiring, BOM).",
   "version": "0.1.10",
   "author": {
     "name": "Connor White"
@@ -10,6 +10,8 @@
   "license": "MIT",
   "keywords": [
     "3d-printing",
+    "cnc-machining",
+    "casting",
     "topology-optimization",
     "generative-design",
     "documentation",

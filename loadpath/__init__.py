@@ -1,4 +1,5 @@
-"""loadpath: generative design and engineering checks for 3D printed parts.
+"""loadpath: generative design and engineering checks for manufactured parts
+(3D printed, milled, cast, moulded).
 
 Studies are JSON (see loadpath.spec and schema/); run one with
 loadpath.study.run_study, or use the CLI (`loadpath run`) or the MCP server

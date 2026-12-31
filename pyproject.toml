@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "loadpath"
 version = "0.1.10"
-description = "Agent-driven generative design for printed parts: describe what to build, get a topology-optimized part with its loads, interfaces and printability checked."
+description = "Agent-driven generative design for manufactured parts (3D printed, milled, cast, moulded): describe what to build, get a topology-optimized part with its loads, interfaces and manufacturability checked."
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
@@ -23,7 +23,7 @@ dependencies = [
   # profilemill.py (milled parts closed level by level in exact 2D) runs in every milling run; 0.1.8 imported it without declaring it
   "shapely>=2.0",
 ]
-keywords = ["topology optimization", "generative design", "3d printing", "fea", "cad"]
+keywords = ["topology optimization", "generative design", "3d printing", "cnc machining", "casting", "manufacturing", "fea", "cad"]
 classifiers = [
   "Development Status :: 3 - Alpha",
   "Intended Audience :: Science/Research",

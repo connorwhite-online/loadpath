@@ -1,9 +1,9 @@
 ---
 name: loadpath
-description: Design a load-bearing part with topology optimization (generative design) from a plain request ("a bracket for a 10 kg shelf", "a lighter version of this STEP", "the forearm for this URDF"). You work out the interfaces to keep (bores, mounting faces, bosses), the volumes to leave empty (bolt access, cables, mating parts) and the loads, then get the lightest printable shape that holds a stated safety factor. Produces watertight STLs plus a verified stress/mass report.
+description: Design a load-bearing part with topology optimization (generative design) from a plain request ("a bracket for a 10 kg shelf", "a lighter version of this STEP", "the forearm for this URDF"). You work out the interfaces to keep (bores, mounting faces, bosses), the volumes to leave empty (bolt access, cables, mating parts) and the loads, then get the lightest shape, made for the process you choose (printing, milling, casting), that holds a stated safety factor. Produces watertight STLs plus a verified stress/mass report.
 ---
 
-# loadpath: generative design for printed parts
+# loadpath: generative design for manufactured parts
 
 The user says what they want to build; you work out the problem and the
 solver finds the shape. Do not model the organic geometry yourself. Your job

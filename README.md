@@ -5,10 +5,11 @@
   </picture>
 </h1>
 
-**Generative design for 3D printed parts, driven by your coding agent.**
-Describe the part. loadpath grows it from the loads, cuts its mounts and holes
-exactly, checks it with a fresh analysis, and hands back a printable file with
-a pass/fail report.
+**Generative design for manufactured parts, driven by your coding agent.**
+Describe the part and how it will be made. loadpath grows it from the loads,
+cuts its mounts and holes exactly, checks it with a fresh analysis, and hands
+back a part file with a pass/fail report. It knows the rules of 3D printing, CNC
+milling, casting and moulding; most of its results so far are printed parts.
 
 <!-- hero: a 16:9 hero image goes here when it is ready -->
 <table>
@@ -68,7 +69,7 @@ Everything runs on your machine.
 - **A part file**: STL, 3MF or STEP, watertight, with bores and bolt holes cut to fit.
 - **A report**: mass, safety factor, deflection, thinnest wall, and whether every hole, mount and clearance came through.
 - **A second analysis**: the delivered mesh is re-analysed on its own, separately from the optimizer. Results are simulated, not yet checked against printed parts ([docs/VALIDATION.md](docs/VALIDATION.md)).
-- **Process rules**: FDM, SLS, MJF, resin, metal printing, casting and milling.
+- **Process rules**, built into the design (not only checked afterwards): FDM, SLS, MJF, resin and powder-bed metal printing; 3-, 2.5- and 5-axis milling (every void reachable by the cutter, with a time and cost estimate); casting and moulding (no undercuts along the draw, plus sand, investment and die casting simulated: shrinkage, feeding, risers); and a profile extruded from plate (waterjet, laser). A finished STEP can also be checked against machining, injection-moulding and sheet-metal bending rules; those three are checks only, loadpath does not design sheet-metal or injection-moulded parts yet.
 
 ## What it can do
 
