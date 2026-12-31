@@ -549,3 +549,14 @@ def test_a_plan_says_which_part_or_rib_does_not_hold():
     assert "coil" in got["why"][0] and "cell-rib-1" in got["why"][1] and "0.67" in got["why"][1]
     assert _holds({"split": {"seam": {"ok": False}}})["why"] == ["the halves come apart in a drop"]
     assert _holds({}) == {"ok": True, "why": []}
+
+
+def test_the_steps_put_the_tape_down_before_the_cell_goes_in():
+    from loadpath.enclosure import _halves_order
+    box = {"type": "box", "min": [-5, -5, 0], "max": [5, 5, 3]}
+    r = {"assembly": {"order": ["cell"]}, "split": {
+        "assembly": {"componentsIn": {"cell": "base"}, "paths": {"cell": {"insertFrom": [{"toward": "+z", "length": 20}]}}},
+        "cut": {"normal": "+z"}, "holding": {"parts": {"cell": {"tape": {"on": "-z", "area": 80.0, "thickness": 0.2}}}}}}
+    _halves_order(r, {"components": [{"id": "cell"}]}, {"keepOut": [{"id": "cell", "shape": box}]}, ".")
+    text = [s["text"] for s in r["assembly"]["steps"]]
+    assert "tape" in text[0] and "80 mm²" in text[0] and any("cell" in t and "Hold" in t for t in text[1:])

@@ -1884,11 +1884,17 @@ def _halves_order(report: dict, brief: dict, study: dict, base_dir: str) -> None
     at = {k["id"]: k["shape"] for k in study["keepOut"] if k["id"] in comps}
     inside = [c for c in asm["order"] if c in paths and not comps[c].get("external")]
     out, fitted = [], {"base": [], "cover": []}
-    held = {"glue": "glued", "tape": "stuck", "screw": "screwed down"}
+    held = {"glue": "glued", "tape": "held by its tape", "screw": "screwed down"}
+    tapes = {b: v["tape"] for b, v in ((sp.get("holding") or {}).get("parts") or {}).items() if v.get("tape")}
     for half in ("base", "cover"):
         mine = [c for c in inside if where.get(c) == half]
         bounds = {c: shape_from_spec(at[c], base_dir).bounds() for c in mine if c in at}
         for st in steps([c for c in mine if c in bounds], paths, bounds):
+            tp = tapes.pop(st.get("component"), None)
+            if tp:
+                # (before the part: nobody reaches under it once it is in)
+                out.append({"component": st["component"], "half": half, "text": f"In the {half}: Put double-sided tape, "
+                            f"{tp['thickness']:g} mm thick and {tp['area']:.0f} mm², where {st['component']} will sit on its {tp['on']} side."})
             out.append({**st, "half": half, "text": f"In the {half}: " + st["text"]})
         for c in mine:
             fitted[half].append(c)
