@@ -210,6 +210,39 @@ def test_what_the_list_says_fastens_a_part_or_closes_the_case_is_in_the_brief(wo
         assert "screws" not in brief["split"] and "held" not in brief["components"][0]
 
 
+def test_a_hole_drawn_deeper_than_the_wall_ends_at_the_wall_and_the_outside_stays(world, tmp_path):
+    """A solid form's hole has a floor; left as deep as it was drawn, the wall would follow it in as a sleeve round the port, in the board's way."""
+    form = trimesh.load(tmp_path / "form.stl", force="mesh")
+    world([_board()], **BOARD)                                                 # writes nothing over the form
+    hole = {"id": "+y1", "face": "+y", "centre": [0, 30, 0], "outline": [[1.1 * a, 1.2 * b] for a, b in SLOT]}
+    deep = trimesh.boolean.difference([form, _box([-4.95, 26, -1.92], [4.95, 31, 1.92])], engine="manifold")
+    whole, ids, most = product._wall_deep(deep, [hole], 1.2)
+    assert ids == ["+y1"] and most == pytest.approx(4.0, abs=0.01) and whole.is_watertight
+    assert form.volume - whole.volume == pytest.approx(9.9 * 3.84 * 1.2, rel=0.01)           # the pocket is the wall deep, and no other surface moved
+    assert np.allclose(whole.bounds, form.bounds)
+    just = trimesh.boolean.difference([form, _box([-4.95, 28.8, -1.92], [4.95, 31, 1.92])], engine="manifold")
+    assert product._wall_deep(just, [hole], 1.2)[1] == []                     # as deep as the wall already
+    deep.export(tmp_path / "form.stl")
+    brief, rep = world([_board()], **BOARD)
+    assert brief["exterior"] == "exterior.stl" and (world.out / "exterior.stl").exists()
+    assert any(a["id"] == "exterior" for a in rep["assumed"]) and evalbom.unsaid(brief, rep) == []
+
+
+def test_a_display_the_window_is_drawn_round_is_level_with_it_and_has_its_corners(world):
+    from shapely.geometry import box as rect
+    loop = np.asarray(rect(-10.2, -12.2, 10.2, 12.2).buffer(-4).buffer(4).exterior.coords)[:-1].tolist()
+    window = {"id": "+z1", "face": "+z", "centre": [1, 2, 10], "outline": loop}
+    glass = lambda size: Part("glass", "Display", "display", figures={"size": Figure(size, SAID), "mass": Figure(0.004, SAID)})  # noqa: E731
+    kw = dict(lines=[_line(1, "Display")], idle=[window], answers={"zmax1.shows": "glass:+z"})
+    brief, rep = world([glass([20, 24, 2])], **kw)
+    c = brief["components"][0]
+    m = trimesh.load(world.out / c["shape"], force="mesh")
+    assert c["alignTo"] == {"opening": "zmax1", "face": "+z", "recess": 0.0} and np.allclose(np.ptp(m.bounds, axis=0), [20, 24, 2], atol=1e-3)
+    assert m.volume < 20 * 24 * 2 - 10 and any(a["id"] == "glass.corners" for a in rep["assumed"]) and evalbom.unsaid(brief, rep) == []
+    brief, _ = world([glass([15, 15, 2])], **kw)                              # smaller than the window: not drawn round it, nothing is made of it
+    assert brief["components"][0]["size"] == [15, 15, 2] and "recess" not in brief["components"][0]["alignTo"]
+
+
 def test_a_misspelt_answer_is_refused(world):
     with pytest.raises(ValueError, match="bord.mass"):
         world([_board(None)], **BOARD, answers={"bord.mass": "6"})
