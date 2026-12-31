@@ -947,7 +947,6 @@ def _finished_solid(part, exact, found, notes):
     """The manifold `part` as an OpenCascade solid (_mesh_solid) with exact
     faces where it lies on the cylinders of the shapes `exact`. `found` joins
     `notes` once the solid is made, so a build that fails leaves none."""
-    import manifold3d as m3d
 
     if part.is_empty():
         raise RuntimeError("the part is empty")
