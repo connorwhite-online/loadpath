@@ -303,7 +303,7 @@ def write_docs(rows, evals):
               _grid([(img("cases", f"{r['case']}.png"),
                       f"<b>{r['case'].replace('-', ' ')}</b><br><sub>{_short_caption(r)}</sub>")
                      for r in picks], width=250)]
-    readme += ["", f"<sub>{_stamp(evals)} Safety factors are left off the cards: they are in "
+    readme += ["", f"<sub>{_stamp(evals)} These images may show older shapes than today's designs. Safety factors are left off the cards: they are in "
                f"[GALLERY.md](docs/GALLERY.md). Masses and safety factors have moved since these images were rendered "
                f"(for example the printed hook is now 34 g, designed for its print layers, and the strength check "
                f"since 0.1.8 reads bending beside supports); the current rows are in "

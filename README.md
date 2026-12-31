@@ -18,7 +18,7 @@ a pass/fail report.
 </tr>
 <tr>
 <td align="center" colspan="2"><sub>A robot-arm wrist link as delivered (left) and its stress from a fresh analysis
-(right, blue low to red high). MJF nylon, 40.2 g as rendered on 2026-11-03. The current eval of this part delivers 35.0 g at safety factor 2.8 (goal 2.0) under the stricter strength check.</sub></td>
+(right, blue low to red high). Both images are from 2026-11-03 (MJF nylon, 40.2 g) and may show an older shape than today's design: the current eval of this part delivers 35.0 g at safety factor 2.8 (goal 2.0) under the stricter strength check.</sub></td>
 </tr>
 </table>
 
@@ -49,14 +49,14 @@ them into a study, runs loadpath, and reads the report. For this ask it decided:
 - **Load**: a bike up to 15 kg, hanging for ten years. Lifting it on or off is 1.5x that, about once a day. A sideways knock is half of it.
 - **Fit**: a top tube up to 50 mm wide, held 165 mm out so the handlebars and pedals clear the wall.
 - **Mount**: two #10 wood screws into one stud.
-- **Material**: PA 12 (MJF). It tried PETG first, but daily lifting fatigued the printed layers near the screws.
+- **Material**: PA 12 (MJF), on that run. It tried PETG first, but daily lifting fatigued the printed layers near the screws.
 
 <table>
 <tr>
 <td align="center"><img src="docs/images/readme/bike-hook.png" width="420"></td>
 </tr>
 <tr>
-<td align="center"><sub>The hook it delivered, with the top tube shown in blue. 293 g, safety factor 2.8 under the lift-on load.
+<td align="center"><sub>The hook it delivered on 2026-11-21, with the top tube shown in blue. Mass and safety factor are left out until it is re-run: that run predates the 0.1.8 strength fix.
 <a href="examples/readme/bike-hook/">Study and script</a>.</sub></td>
 </tr>
 </table>
@@ -104,7 +104,7 @@ Parts from the eval suite, each re-analysed on the delivered mesh. Blue arrows a
 </tr>
 </table>
 
-<sub>Rendered 2026-11-03 from `6c97b57` by `python docs/gallery.py`. Safety factors are left off the cards. Masses and safety factors have moved since these images were rendered (for example the printed hook is now 34 g, designed for its print layers, and the strength check since 0.1.8 reads bending beside supports); the current rows are in `loadpath/evals/baselines/full.json`.</sub>
+<sub>These images are from 2026-11-03 (`6c97b57`, `python docs/gallery.py`) and may show older shapes than today's designs. Safety factors are left off the cards. Masses and safety factors have moved since these images were rendered (for example the printed hook is now 34 g, designed for its print layers, and the strength check since 0.1.8 reads bending beside supports); the current rows are in `loadpath/evals/baselines/full.json`.</sub>
 
 <!-- gallery:end -->
 

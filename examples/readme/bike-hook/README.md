@@ -8,6 +8,6 @@ loadpath run bike-hook.json --out out
 python render.py          # out/bike-hook-30.stl -> bike-hook.png
 ```
 
-Result on 2026-11-21: PA 12 (MJF), 293 g, safety factor 2.8 under the lift-on
-load, durability factor 1.55 for ten years of daily lifting. PETG was tried
-first and failed on layer-bond fatigue next to the screws.
+Run on 2026-11-21 (before the 0.1.8 strength fix; mass and safety factor are
+not quoted until it is re-run): PA 12 (MJF). PETG was tried first and failed on
+layer-bond fatigue next to the screws.

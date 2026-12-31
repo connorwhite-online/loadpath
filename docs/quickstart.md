@@ -49,11 +49,21 @@ warnings. Fix every warning you can before you run.
 
 ## 4. Run it
 
+A first look takes about five minutes:
+
+```bash
+loadpath run bracket.json --quick --time-limit 4 --out draft/
+```
+
+Measured on 2026-12-31 in a fresh environment (`pip install loadpath`, 0.1.9), 4 cores, nothing else running: 294 s from start to the viewer. It delivered a 30.3 g part at safety factor 4.83 against the goal of 3.0. **Treat it as a draft.** `--quick` uses a coarse grid (3.4 mm cells here, and the report warns that the 4 mm minimum member is under 1.5 cells), and the time limit skips the choice of print orientation and supports. The strength checks themselves are not loosened, but a coarse grid reads thin members less accurately, so the numbers move in a full run.
+
+The full run, for a part you will print:
+
 ```bash
 loadpath run bracket.json --out out/
 ```
 
-This is the slowest step: tens of minutes for the shelf bracket on a 4-core machine with the default install (a clean-install run was past 35 minutes with `loadpath[mcp]`, where the log says "no PARDISO"). `pip install "loadpath[fast]"` adds the faster direct solvers (PARDISO on x86-64, Accelerate on Apple Silicon); add `[crosscheck]` for the independent tet check. Progress streams to stderr as JSON lines. `out/` gets one STL
+The same bracket without `--quick` had not finished after 31 minutes on that machine (the same 4 cores, default install; its first stage after the solid-part check was still running), so plan on an hour or more, or run it on a faster machine. I have not timed it with `[fast]`. Without `--quick` a run is the design, not a preview, so start it and read the log while it works. `pip install "loadpath[fast]"` adds the faster direct solvers (PARDISO on x86-64, Accelerate on Apple Silicon) and `[crosscheck]` the independent tet check; the log says "no PARDISO" when the default install is missing the first. Progress streams to stderr as JSON lines. `out/` gets one STL
 and one render per outcome, `report.json`, and `viewer.html`: open it in a
 browser to orbit the part, colour it by stress or safety factor, animate the
 deformation, cut it open and replay the optimization (`--viewer all` for every
