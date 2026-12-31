@@ -2294,6 +2294,33 @@ def test_scattered_projection_batches_distinct_peaks_on_shared_edges(monkeypatch
     assert limited.add_violation(h, batch=True)
     np.testing.assert_array_equal(limited.rows, expected[:1])
 
+    # Earlier samples on the first strip's left edge are now slack.
+    # They consume storage but must not exhaust the next batch.
+    for free in (1, 2):
+        previous = _MeshPeak(*args, 1.03, .001)
+        for t in np.linspace(0., .5, h.size):
+            previous.rows.append(previous.row((0., t)))
+            previous.values.append(.5*t)
+        monkeypatch.setattr(S, "_BASIS_CACHE_MAX_ENTRY", (h.size + free) * h.nbytes)
+        assert previous.add_violation(h, batch=True)
+        np.testing.assert_array_equal(previous.rows[h.size:], expected[:free])
+
+
+def test_scattered_projection_keeps_batching_on_an_oblique_ripple():
+    from loadpath.panelerror import triangle_peak
+
+    # The fit revisits the triangle constraints while finding the RMS
+    # multiplier. One new contact per pass exhausted the projection loop.
+    x, y = np.meshgrid(np.linspace(-10, 10, 6), np.linspace(-6, 6, 6))
+    z = (x*x + 2*y*y)/60 + np.cos(.3*x + .15*y + .4)
+    points = np.column_stack((x.ravel(), y.ravel(), z.ravel()))
+    i = np.arange(x.size).reshape(x.shape)[:-1, :-1].ravel()
+    faces = (i[:, None, None] + [[0, 1, 6], [6, 1, 7]]).reshape(-1, 3)
+    fit = S.fit_scattered_panel(points, .09, (7, 7), max_deviation=.18, peak_method="project",
+                                triangles=faces, triangle_precision=.0001)
+    assert fit.fit["rmsDeviation"] <= .09
+    assert triangle_peak(fit.face(), points, faces, fit.sample_uv, .00001)["upper"] <= .18
+
 
 def test_scattered_projection_resolves_parallel_crests_with_a_single_quintic_span():
     from loadpath.panelerror import triangle_peak

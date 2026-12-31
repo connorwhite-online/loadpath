@@ -12,9 +12,11 @@ locations on those panels, including the finer quintic nets. Midpoint
 contacts on C3 grids are checked against independently clipped triangles
 on six reopened Carrera networks. Batched height constraints were checked
 on shared edges, sampled crowns and six Carrera windows through STEP
-readback with and without ripple control. Restarting after each batch
-was checked against solving from the free net on the Carrera windows
-and on a redundant contact with a tighter bound.
+readback with and without ripple control. Collecting further batches
+after the contact count exceeds the pole count was checked on an
+oblique ripple, at the storage limit and on tighter windshield fits.
+Restarting after each batch was checked against solving from the free
+net on the Carrera windows and on a redundant contact with a tighter bound.
 The polynomial second differences were
 checked against direct cell norms on unequal spans and against the peak
 intervals and witnesses on reopened Carrera faces and outlines.
@@ -1732,10 +1734,15 @@ class _MeshPeak(_HeightPeak):
         limit = self.target + self.gap
         room = 1
         if batch:
-            # Bound speculative rows by the number of pole heights
-            # and the storage available for dense basis evaluations.
-            room = min(h.size, _BASIS_CACHE_MAX_ENTRY // h.nbytes) - len(self.rows)
-        hits, collect = _midpoint_contacts(self.target, room) if room > 1 else ({}, None)
+            # The pole count limits a single batch. Older contacts still
+            # occupy storage, but many are no longer binding. Charging
+            # them against every batch stalls tight fits at one new row.
+            remaining = _BASIS_CACHE_MAX_ENTRY // h.nbytes - len(self.rows)
+            room = min(h.size, remaining)
+        # Two triangles can nominate the same midpoint. Retain up to
+        # one batch of (u, v, z) candidates and apply the remaining
+        # dense row budget only after collapsing shared contacts.
+        hits, collect = _midpoint_contacts(self.target, h.size) if room > 1 else ({}, None)
         _, hi, _, sample, _ = self.bound(h, limit=limit, on_midpoints=collect)
         if hi <= limit:
             return False
