@@ -841,6 +841,21 @@ def place(exterior, components: list, *, skin: float = 1.0, openings=None, fixed
                     for x in short), "short": short, "closest": np.round(t - R @ g.pivot, 3).tolist(),
                 "volume": round(g.volume, 1)}
 
+    def read_faces():
+        """A fit this tight is under the error of a mesh's distance grid (half a cell): read it off the faces from here on."""
+        if shared.get("fine"):
+            return
+        shared["fine"] = True
+        for sh in [*given_shapes.values(), *(x for y in groups for x in y.shapes())]:
+            _faces_exact(sh)
+        _faces_exact(exterior, float(skin) + 1.0)
+        from .shapes import Sweep
+        for o in op_shapes.values():
+            _faces_exact(o["shape"])
+            for end in ("region", "throat"):
+                if isinstance(o[end], Sweep):
+                    o[end]._grid = None          # read again off the exact one
+
     def give(together, spots, n):
         """Up to n layouts with the group at one of these spots, each a little short of room, and the rest moved up."""
         got = []
@@ -906,19 +921,8 @@ def place(exterior, components: list, *, skin: float = 1.0, openings=None, fixed
                         continue
                 if slack:
                     g.fine = g.margin + 0.02
-                if slack and not shared.get("fine"):
-                    # a fit this tight is under the error of a mesh's distance
-                    # grid (half a cell): read it off the faces from here on
-                    shared["fine"] = True
-                    for sh in [*given_shapes.values(), *(x for y in groups for x in y.shapes())]:
-                        _faces_exact(sh)
-                    _faces_exact(exterior, float(skin) + 1.0)
-                    from .shapes import Sweep
-                    for o in op_shapes.values():
-                        _faces_exact(o["shape"])
-                        for way in ("region", "throat"):
-                            if isinstance(o[way], Sweep):
-                                o[way]._grid = None          # read again off the exact one
+                if slack:
+                    read_faces()
                 if rimmed > 1:
                     # the room to swell was assumed, not given: rather less of it,
                     # said in the report, than no place for the cell at all
@@ -1175,6 +1179,17 @@ def place(exterior, components: list, *, skin: float = 1.0, openings=None, fixed
                 s["ways"] = ways
         if getattr(access, "straight", None) is not None:
             _straighten(s, gb, free, costs, heat, byid, meshes, env, access.straight, holds)
+    if groups:
+        read_faces()
+    for s in states:
+        # settled on distances read between a grid's nodes, parts came out up to 0.13 mm short of their clearance: what
+        # the faces themselves say is short is made up, all parts moving together, or left and reported
+        ways = {k: np.eye(3)[free[k]] if s["lines"].get(k) is None else np.atleast_2d(s["lines"][k]["axis"]) for k in s["poses"]}
+        poses = _ease_all(s["poses"], gb, ways, s["lines"], G, *env) if s["poses"] else None
+        if poses is not None and any(np.linalg.norm(poses[k][1] - s["poses"][k][1]) > 1e-6 for k in poses):
+            into = _settled_holds(poses, s["poses"], *holds)
+            if into is not None:
+                s["poses"], s["ways"] = poses, into
     for s in states:
         layouts.append(_layout(s, gb, byid, meshes, given, exterior, skin, op_shapes, fixed, given_shapes,
                                members))
@@ -2040,11 +2055,15 @@ def _ease_all(poses, gb, ways, lines, G, exterior, skin, op_shapes, fixed, given
             A.append(row)
             b.append(r[i])
         lim = [(max(-trust, -reach - o), min(trust, reach - o)) for k in ids for o in (at[k] - start[k]) @ ways[k].T]
-        lp = linprog(np.r_[np.zeros(n), -1.0], A_ub=np.vstack(A), b_ub=np.concatenate(b), bounds=lim + [(None, 0.01)])
+        # each slide as its way forth less its way back: of all the moves that make as much room, the shortest, so a part
+        # that is in nobody's way stays where it is (a cell went 1 mm for nothing at a corner of the programme)
+        A = np.vstack(A)
+        lp = linprog(np.r_[np.full(2 * n, 1e-3), -1.0], A_ub=np.hstack([A[:, :n], -A[:, :n], A[:, n:]]), b_ub=np.concatenate(b),
+                     bounds=[(max(a, 0.0), max(z, 0.0)) for a, z in lim] + [(max(-z, 0.0), max(-a, 0.0)) for a, z in lim] + [(None, 0.01)])
         if lp.status != 0:
             break
-        was = dict(at)
-        at = {k: at[k] + lp.x[first[k]:first[k] + len(ways[k])] @ ways[k] for k in ids}
+        was, dx = dict(at), lp.x[:n] - lp.x[n:2 * n]
+        at = {k: at[k] + dx[first[k]:first[k] + len(ways[k])] @ ways[k] for k in ids}
         new = read(keep)
         w1 = min(float(r.min()) for r, _ in new.values())
         if w1 > w + 1e-4:
