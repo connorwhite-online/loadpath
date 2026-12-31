@@ -257,12 +257,13 @@ def test_draft_report_reads_facets():
 
 
 def test_draft_applied_on_delivery():
-    from loadpath.reconstruct import reconstruct
+    from loadpath.reconstruct import ReconstructOptions, reconstruct
 
     out = []
     for draft in (0.0, 3.0):
         s, d, res = _run({"casting": {"draw": "+z", "sides": 2, "draft": draft}}, iters=30)
-        mesh, info = reconstruct(s, d, res.xphys)
+        # the part to be leaned as the grid leaves it: smoothing alone takes a third of its walls' steps off (0.46 to 0.31)
+        mesh, info = reconstruct(s, d, res.xphys, ReconstructOptions(fair=draft > 0))
         r = draft_report(s, mesh, parse_casting({"draw": "+z", "draft": 3.0}), d.pitch)
         out.append((r["underDraftedShare"], float(mesh.volume)))
     (bare, v0), (drafted, v1) = out
