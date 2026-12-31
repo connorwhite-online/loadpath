@@ -2092,6 +2092,28 @@ def _bar_meshes(ext, cut, t, c, f, B, side, root, step=0.15, span=None) -> dict 
     return got if all(v is not None for v in got.values()) else None
 
 
+def _off_parts(lip, rooms, n, w):
+    """The lip less each part's room, (shape, whether the part goes in past it, along n); None where nothing is left."""
+    import trimesh
+
+    from .shapes import manifold_from_trimesh, trimesh_from_manifold
+    m = manifold_from_trimesh(lip)
+    T = trimesh.geometry.align_vectors(np.asarray(n, float), [0, 0, 1])
+    back = np.linalg.inv(T)[:3]
+    for sh, goes_in in rooms:
+        q = sh.to_manifold()
+        if goes_in:
+            up = q.transform(T[:3])
+            lo, hi = up.bounding_box()[2], up.bounding_box()[5]
+            q = up.project().extrude(hi - lo + 200.0).translate((0.0, 0.0, lo)).transform(back)
+        m = m - q
+    # (a crumb no longer than it is thick guides nothing, as in _lip_mesh)
+    left = [q for q in m.decompose() if q.volume() > w ** 3]
+    if not left:
+        return None
+    return trimesh_from_manifold(sum(left[1:], left[0]))
+
+
 def _write_closed(mesh, path, what):
     """Write a mesh the halves need, once it is sure to read back closed:
     an open one stops `run` later with a message that names no part."""
@@ -3040,9 +3062,21 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
             deep = sn["deep"] if bar else 12.0
             gaps.append(f.box((-2.0, deep), along_, (-lh - 2, lroot + 2) if not bar else (-lh - 3, lh + 3)))
         tall = bar["top"] if bar and snaps[0]["hookOn"] == "base" else 0.0
-        by = dict(tall=tall, bodies=[(q["shape"], where.get(q["id"], "base") == "base") for q in comps], least=min(lw, thin))
+        # each part with the play its stops leave it: cut to the part itself, a dev board's lip touched it all round
+        own = {str(k["id"])[5:]: shape_from_spec(k["shape"], base_dir) for k in study.get("keepOut") or []
+               if str(k.get("id")).startswith("room-")}
+        by = dict(tall=tall, bodies=[(own.get(q["id"], q["shape"]), where.get(q["id"], "base") == "base") for q in comps], least=min(lw, thin))
         m_lip = _lip_mesh(ext, C, t, c_fit, lw, lh, lroot, gaps + mouth_, room=False, **by)
         m_room = _lip_mesh(ext, C, t, c_fit, lw, lh, lroot, gaps + mouth_, room=True, **by)
+        full = float(m_lip.volume) if m_lip is not None else 0.0
+        m_lip = _off_parts(m_lip, [(own[q["id"]], where.get(q["id"], "base") == "base") for q in comps if q["id"] in own], C.n, lw) \
+            if m_lip is not None else None
+        if m_lip is not None and m_lip.volume < 0.99 * full:
+            # its margin was read on the whole of it: what the parts leave has not been checked, so none is claimed
+            left_ = round(float(m_lip.volume) / full, 2)
+            size_.update(left=left_, ok=None, safetyFactorWhole=size_.pop("safetyFactor", None))
+            warnings.append(f"the lip: the parts beside it leave {100 * left_:.0f}% of the {lw:g} mm it was sized to, and what is "
+                            "left was not checked against a drop on its edge")
         if m_lip is None or m_room is None:
             warnings.append("the lip does not fit inside the wall at this cut; left off")
         else:

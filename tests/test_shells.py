@@ -741,3 +741,22 @@ def test_a_hook_standing_across_the_layers_holds_by_their_bond():
     arm = 0.5 * (0.89 - 0.45) + 0.45 + 0.6
     by_hand = material_from_spec("petg").strength / STRESS_ALLOWANCE / (1.0 / 7.2 + 6.0 * arm / (6.0 * 1.44))
     assert abs(along["strength"] / by_hand - 1.0) < 1e-6 and across["strength"] < 0.8 * along["strength"]
+
+
+def test_a_lip_leaves_a_part_its_play():
+    """A dev board's lip, 1.8 mm thick in 1.7 mm beside the board, was cut to the board itself and touched it all round."""
+    import manifold3d as m3d
+
+    from loadpath.shapes import MeshShape, manifold_from_trimesh, trimesh_from_manifold
+    from loadpath.shells import _off_parts
+
+    def box(lo, hi):
+        return m3d.Manifold.cube([b - a for a, b in zip(lo, hi)]).translate(lo)
+    lip = box([-10, -10, -1.5], [10, 10, 2]) - box([-8, -8, -5], [8, 8, 5])
+    room = MeshShape(trimesh_from_manifold(box([-8.5, -5, -4], [5, 5, 0.5])))
+    past, stays = (manifold_from_trimesh(_off_parts(trimesh_from_manifold(lip), [(room, g)], [0, 0, 1.0], 1.0)) for g in (True, False))
+    assert (stays ^ box([-8.5, -5, -4], [5, 5, 0.5])).volume() < 1e-6 and (past ^ box([-8.5, -5, -4], [5, 5, 9])).volume() < 1e-6
+    # only over its way in is more taken, and the rest is as it was
+    assert stays.volume() == pytest.approx(lip.volume() - 0.5 * 10 * 2.0) and past.volume() == pytest.approx(lip.volume() - 0.5 * 10 * 3.5)
+    assert _off_parts(trimesh_from_manifold(lip), [(MeshShape(trimesh_from_manifold(box([-11, -11, -3], [11, 11, 3]))), False)],
+                      [0, 0, 1.0], 1.0) is None
