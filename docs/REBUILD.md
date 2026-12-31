@@ -154,7 +154,8 @@ spread between runs where the pass is clear.
 
 The cold run without a part read a candidate as loose on 1.0 mm tets (0.0096 of the goal), which ended its search. The likely cause, seen on a
 sound one-piece uhp candidate, is the mesh parting at a neck its lattice is too coarse for; such a part is now read at the first
-finer size where the mesh is whole (crosscheck._whole_size).
+finer size where the mesh is whole (crosscheck._whole_size, aedb164). The same run with that change, on a cloud box, delivered 0.94 g
+at 7.58 in 14 min; its first reading was not loose there, so it does not prove the cause.
 
 `load-x2` was not run. `amazinghand-proximal-stall` cannot price a warm start: its baseline run finds no part that passes. The robot-arm parts at full resolution are not measured here (#133).
 
