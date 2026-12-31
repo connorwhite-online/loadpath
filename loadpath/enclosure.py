@@ -2284,6 +2284,63 @@ def _localize(study: dict, out_dir: str) -> None:
     walk(study)
 
 
+def _held_by_hand(study: dict, out_dir: str) -> dict:
+    """{case: (N, N mm)} what each case leaves unbalanced, now carried by the whole skin (written into the study).
+
+    Nothing holds a loose product at one spot: a hand, or its own inertia, takes what a load does not balance itself,
+    and takes it over the whole outside. The study's one support is there to keep the solve still; a cable pulled
+    sideways twisted a watch about it (8 N at 50 mm), and its 1.2 mm back read 0.75 of 1.5 on that 6 mm spot at any
+    wall thickness. For studies whose supports are ours: what a brief says holds the product is left to hold it."""
+    from .spec import study_from_dict
+    st = study_from_dict(study, base_dir=out_dir)
+    lo, hi = (np.asarray(v, float) for v in st.bounds())
+    h = max(0.4, float(np.max(hi - lo)) / 160.0)
+    skin = st.region_shape("skin")[0]
+    P = _grid(lo, hi, h)
+    P = P[skin.sdf(P) <= 0]
+    P = P[np.max([s.sdf(P) for s in st.design_space], axis=0) <= 0] if len(P) else P
+    if not len(P):
+        return {}
+    c, seen, out = P.mean(axis=0), {}, {}
+
+    def middle(ld):
+        """Where a load acts: the middle of the material it is on."""
+        if ld.region == "skin":
+            on = P[ld.shape.sdf(P) <= 0] if ld.shape is not None else P
+            return on.mean(axis=0) if len(on) else None
+        s = ld.shape if ld.shape is not None else st.region_shape(ld.region)[0]
+        if id(s) not in seen:
+            a, b = (np.asarray(v, float) for v in s.bounds())
+            a, b = np.maximum(a, lo), np.minimum(b, hi)
+            Q = _grid(a, b, max(0.2, float(np.max(b - a)) / 60.0)) if (b > a).all() else np.zeros((0, 3))
+            Q = Q[s.sdf(Q) <= 0] if len(Q) else Q
+            wall = Q[skin.sdf(Q) <= 0] if ld.region is None and len(Q) else Q
+            Q = wall if len(wall) else Q
+            seen[id(s)] = Q.mean(axis=0) if len(Q) else None
+        return seen[id(s)]
+
+    for raw, case in zip(study.get("loadCases") or [], st.load_cases):
+        F, M, size, turn = np.zeros(3), np.zeros(3), 0.0, 0.0
+        for ld in case.loads:
+            at = middle(ld) if np.any(ld.force) else c
+            if at is None or ld.pressure or ld.direction:
+                break
+            m = np.cross(at - c, ld.force) + ld.moment
+            F, M = F + ld.force, M + m
+            size, turn = size + float(np.linalg.norm(ld.force)), turn + float(np.linalg.norm(m))
+        else:
+            if np.linalg.norm(F) > 0.02 * size or np.linalg.norm(M) > 0.02 * max(turn, size * h):
+                raw["loads"].append({"region": "skin", "force": _r(-F, 4), "moment": _r(-M, 3)})
+                out[case.name] = (round(float(np.linalg.norm(F)), 2), round(float(np.linalg.norm(M)), 1))
+    return out
+
+
+def _grid(lo, hi, h: float) -> np.ndarray:
+    ax = [np.linspace(a + 0.5 * (b - a) / n, b - 0.5 * (b - a) / n, n)
+          for a, b, n in ((a, b, max(int(np.ceil((b - a) / h)), 1)) for a, b in zip(lo, hi))]
+    return np.stack(np.meshgrid(*ax, indexing="ij"), -1).reshape(-1, 3)
+
+
 def run_enclosure(brief_path: str, out_dir: str, base_dir: str | None = None, on_progress=None) -> dict:
     """Read a brief, write <out>/<name>.study.json, enclosure.json and the
     placed components (cad/)."""
@@ -2295,6 +2352,8 @@ def run_enclosure(brief_path: str, out_dir: str, base_dir: str | None = None, on
     r = enclosure(brief, base, out_dir, on_progress=on_progress)
     study = json.loads(json.dumps(r["study"]))
     _localize(study, out_dir)
+    if not brief.get("supports") and not brief.get("split"):
+        r["report"]["heldByHand"] = _held_by_hand(study, out_dir)
     sp = os.path.join(out_dir, f"{study['name']}.study.json")
     json.dump(study, open(sp, "w"), indent=1)
     # what the brief said of each part (what holds it, what it sits on), for whoever reads the folder (interior.py)
@@ -2330,6 +2389,8 @@ def run_enclosure(brief_path: str, out_dir: str, base_dir: str | None = None, on
                     axis, sign = _axis(sr["report"]["cut"]["normal"])
                     hs["milling"]["directions"] = [_name(axis, sign if half == "base" else -sign)]
                 _localize(hs, out_dir)
+                if not brief.get("supports"):
+                    r["report"].setdefault("heldByHand", {})[half] = _held_by_hand(hs, out_dir)
                 hp = os.path.join(out_dir, f"{study['name']}-{half}.study.json")
                 json.dump(hs, open(hp, "w"), indent=1)
                 r["split"][half] = hp

@@ -885,3 +885,26 @@ def test_a_solid_that_touches_itself_is_written_so_it_reads_back_closed(tmp_path
     p = _write_mesh(trimesh.util.concatenate([a, b]), str(tmp_path / "cad" / "x.stl"))
     s = _shape({"type": "mesh", "path": p}, str(tmp_path))
     assert abs(s.mesh.volume - 2) < 1e-6
+
+
+def test_what_a_load_leaves_over_is_carried_by_the_whole_skin(tmp_path):
+    """A cable pulled sideways twisted a watch about the one 6 mm spot that keeps its study still, and its back read
+    0.75 of 1.5 there at any wall thickness (2.7 with the twist on the whole outside, as in a hand)."""
+    import pytest
+
+    from loadpath.enclosure import _held_by_hand
+    box = {"type": "box", "min": [0, 0, 0], "max": [40, 20, 10]}
+    end = lambda x: {"region": "skin", "shape": {"type": "box", "min": [x, 0, 0], "max": [x + 2, 20, 10]}}
+    study = {"name": "b", "material": "pa12", "process": "mjf", "minMember": 1.0, "designSpace": box,
+             "skin": {"thickness": 1.0, "of": box}, "resolution": {"pitch": 1.0}, "goal": {"safetyFactor": 1.5},
+             "supports": [{"shape": {"type": "sphere", "center": [20, 10, 0], "r": 3}}],
+             "loadCases": [{"name": "squeeze", "loads": [{**end(0), "force": [9, 0, 0]}, {**end(38), "force": [-9, 0, 0]}]},
+                           {"name": "cable", "loads": [{**end(0), "force": [0, 0, 8]}, {**end(38), "force": [0, 0, -8]}]},
+                           {"name": "push", "loads": [{**end(0), "force": [5, 0, 0]}]}]}
+    left = _held_by_hand(study, str(tmp_path))
+    assert set(left) == {"cable", "push"}
+    assert left["cable"][1] == pytest.approx(8 * 38, rel=0.03)
+    hand = study["loadCases"][1]["loads"][-1]
+    assert hand["region"] == "skin" and hand["moment"][1] == pytest.approx(-8 * 38, rel=0.03)       # y: x cross z is -y
+    assert study["loadCases"][2]["loads"][-1]["force"] == pytest.approx([-5, 0, 0])
+    assert _held_by_hand(study, str(tmp_path)) == {}                                      # and now nothing is left over
