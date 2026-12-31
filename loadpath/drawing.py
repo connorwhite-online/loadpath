@@ -91,6 +91,7 @@ class Seg:
     r0: float
     r1: float
     cover: float                 # radians of the turn its faces wrap
+    thread: tuple | None = None  # modelled in the solid: (major diameter, pitch, left hand)
 
     @property
     def cone(self):
@@ -114,6 +115,8 @@ class Hole:
     floor: float | None = None                          # on a skew axis with a sloping mouth: where along it the floor is
     id: str = ""
     faces: set = field(default_factory=set)            # the B-rep faces of its walls
+    spec: list = field(default_factory=list)           # what is asked of it beside its size (drawspec.py), as printed
+    asked: list = field(default_factory=list)          # and as numbers
 
     @property
     def r(self):                                    # the drill's: its narrowest wall, not the point it leaves
@@ -231,8 +234,52 @@ class _Solid:
         return self.c.State() == TopAbs_IN
 
 
+def _samples(edge, n=401):
+    from OCP.BRepAdaptor import BRepAdaptor_Curve
+    c = BRepAdaptor_Curve(edge)
+    return np.array([_v(c.Value(float(q))) for q in np.linspace(c.FirstParameter(), c.LastParameter(), n)])
+
+
+def _threaded(p, d, segs, flanks):
+    """The runs on one axis with each modelled thread as one wall at its minor diameter. In the solid it is a
+    stack of slivers of root and crest; its size and pitch are read off its flanks."""
+    found = {}
+    for path, edge in flanks:
+        rad = np.linalg.norm(np.cross(path - p, d), axis=1)
+        if np.ptp(rad) > 0.05 * rad.mean() or segs[0].r0 > 3 * rad.mean():
+            continue
+        x = path[0] - p - ((path[0] - p) @ d) * d
+        x /= np.linalg.norm(x)
+        t, turn = path @ d, np.unwrap(np.arctan2((path - p) @ np.cross(d, x), (path - p) @ x))
+        lead = 2 * math.pi * np.polyfit(turn, t, 1)[0]
+        R, T = np.linalg.norm(np.cross(edge - p, d), axis=1), edge @ d
+        k = (round(float(R.min()), 2), round(float(R.max()), 2), round(lead, 2))
+        a = found.setdefault(k, [math.inf, -math.inf, R.min(), R.max(), lead])
+        a[0], a[1] = min(a[0], T.min()), max(a[1], T.max())
+    for t0, t1, r0, r1, lead in found.values():
+        # its own slivers of root and crest: in its length, no wider and no narrower than its flanks
+        mine = [s for s in segs if not s.cone and r0 - 0.02 <= s.r0 <= r1 + 0.02 and s.t1 > t0 and s.t0 < t1]
+        if not mine:
+            continue
+        lo, hi = min(mine, key=lambda s: s.r0).r0, max(mine, key=lambda s: s.r0).r0
+        hi = hi if hi > lo + 0.02 else r1            # a sharp V has no wall at its root: the flanks end there
+        rest = [s for s in segs if s not in mine]
+        a, b = min(s.t0 for s in mine), max(s.t1 for s in mine)
+        segs = rest + [Seg(a, b, lo, lo, 2 * math.pi, (2 * hi, abs(lead), lead < 0))]
+    return segs
+
+
 def _holes(rounds, shape, mesh):
     inside = _Solid(shape)
+    flanks = _flanks_of(shape)
+    others = _compound([f for f in _faces_of(shape) if _flank(f) is None]) if flanks else None
+
+    def meets(q):
+        from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeVertex
+        from OCP.BRepExtrema import BRepExtrema_DistShapeShape
+        from OCP.gp import gp_Pnt
+        return BRepExtrema_DistShapeShape(BRepBuilderAPI_MakeVertex(gp_Pnt(*map(float, q))).Vertex(), others).Value() < SAME
+
     lines = []
     for faces, s in _segments([f for f in rounds if f["concave"]]):
         if s.cover <= math.pi + 1e-3 or s.t1 - s.t0 < SAME:
@@ -247,6 +294,7 @@ def _holes(rounds, shape, mesh):
             lines.append((p, d, [s], walls))
     out = []
     for p, d, segs, walls in lines:
+        segs = _threaded(p, d, segs, flanks)
         segs.sort(key=lambda s: (s.t0, s.t1))
         runs = [[segs[0]]]
         for s in segs[1:]:
@@ -258,10 +306,14 @@ def _holes(rounds, shape, mesh):
         for run in runs:
             lo, hi = run[0].t0, max(s.t1 for s in run)
             e = 0.02
+            if any(s.thread for s in run):           # the solid is often broken there: a floor is a face the axis meets
+                h.open_lo.append(not meets(p + lo * d))
+                h.open_hi.append(not meets(p + hi * d))
+                continue
             h.open_lo.append(not inside(p + (lo - e) * d))
             h.open_hi.append(not inside(p + (hi + e) * d))
         # a "hole" with metal on its axis is a groove round a boss; both ends shut is a sealed void
-        core = [inside(p + 0.5 * (s.t0 + s.t1) * d) for run in runs for s in run]
+        core = [not s.thread and inside(p + 0.5 * (s.t0 + s.t1) * d) for run in runs for s in run]
         if all(core):
             continue
         lo, hi = h.span()
@@ -317,7 +369,8 @@ def _faces_of(shape):
 
 
 def _extent(shape, d):
-    """Exact reach of the shape along the unit vector d: (low, high)."""
+    """Exact reach of the shape along the unit vector d: (low, high). A modelled thread's flank counts by its
+    edges: it runs straight from root to crest, and the kernel takes seconds to bound the surface itself."""
     from OCP.Bnd import Bnd_Box
     from OCP.BRepBndLib import BRepBndLib
     from OCP.BRepBuilderAPI import BRepBuilderAPI_Transform
@@ -326,6 +379,10 @@ def _extent(shape, d):
     t = gp_Trsf()
     t.SetTransformation(gp_Ax3(gp_Pnt(0, 0, 0), gp_Dir(*map(float, d))))
     b = Bnd_Box()
+    faces = _faces_of(shape)
+    threads = [f for f in faces if _flank(f) is not None]
+    if threads:
+        shape = _compound([f for f in faces if not any(f.IsSame(q) for q in threads)] + [e for f in threads for e in _compound_edges(f)])
     BRepBndLib.AddOptimal_s(BRepBuilderAPI_Transform(shape, t, True).Shape(), b, False, False)
     b.SetGap(0.0)
     z = b.Get()
@@ -333,21 +390,43 @@ def _extent(shape, d):
     return float(z[0]), float(z[1])
 
 
-def read_part(path, tolerance=0.05):
+def read_part(path, tolerance=0.05, part=None):
     """Everything the sheet dimensions, exact from the STEP: a dict with the
     shape, holes, flat faces, round faces, area and the drawing frame (rows:
-    three square directions, taken from the part's own largest flat faces)."""
+    three square directions, taken from the part's own largest flat faces).
+    `part` is one stepparts.StepPart of the file; None reads all of it as one."""
     from .cadimport import load_part
 
     if os.path.splitext(str(path))[1].lower() not in (".step", ".stp"):
         raise ValueError(f"{path}: a drawing needs a STEP file: a mesh has no exact holes or faces to dimension")
-    part = load_part(str(path), tolerance)
+    one = part
+    part = load_part(str(path), tolerance, "all" if one is None else one)
     faces = _faces_of(part.brep)
     rounds, flats = _round_faces(faces), _flats(faces)
     holes = _holes(rounds, part.brep, part.mesh)
     return {"path": str(path), "shape": part.brep, "mesh": part.mesh, "faces": len(faces), "area": float(part.mesh.area),
             "holes": holes, "flats": flats, "rounds": rounds,
-            "bosses": _bosses(rounds, float(part.mesh.area)), "frame": _frame(flats, holes), "bodies": part.bodies}
+            "bosses": _bosses(rounds, float(part.mesh.area)), "frame": _frame(flats, holes), "bodies": part.bodies,
+            "placements": [np.eye(4)] + (list(getattr(one, "moves", None) or [_moved(o, one.shape) for o in one.others]) if one is not None else []),
+            "points": lambda f: _on_flat(part.mesh, f)}
+
+
+def _moved(a, b):
+    """The 4 x 4 that takes the placed shape a to where b, the same shape, is placed."""
+    t = b.Location().Multiplied(a.Location().Inverted()).Transformation()
+    return np.array([[t.Value(i, j) for j in range(1, 5)] for i in range(1, 4)] + [[0.0, 0.0, 0.0, 1.0]])
+
+
+def _on_flat(mesh, f, n=200):
+    """Points spread over the mesh in the plane of a flat face, on its side."""
+    tris = np.flatnonzero((mesh.face_normals @ f["n"] > 1 - 1e-6) & (np.abs((mesh.triangles_center - f["o"]) @ f["n"]) < 0.01))
+    if not len(tris):
+        return np.zeros((0, 3))
+    rng = np.random.default_rng(0)
+    a = mesh.area_faces[tris]
+    u = np.sort(rng.random((n, 2)), axis=1)
+    T = mesh.triangles[rng.choice(tris, n, p=a / a.sum())]
+    return T[:, 0] * u[:, :1] + T[:, 1] * (u[:, 1:] - u[:, :1]) + T[:, 2] * (1 - u[:, 1:])
 
 
 def _frame(flats, holes):
@@ -432,6 +511,88 @@ def _curve(edge, chord=0.01):
     return ("poly", P)
 
 
+def _flank(face):
+    """Points along a face that is the flank of a modelled screw thread: a spline swept along a helix, so the curve along
+    it bends and twists evenly, always the same way, for more than a turn. None if it is not one."""
+    from OCP.BRepAdaptor import BRepAdaptor_Surface
+    from OCP.GeomAbs import GeomAbs_BSplineSurface
+
+    a = BRepAdaptor_Surface(face)
+    if a.GetType() != GeomAbs_BSplineSurface:
+        return None
+    b = a.BSpline()
+    if max(b.NbUPoles(), b.NbVPoles()) < 5 * min(b.NbUPoles(), b.NbVPoles()):
+        return None
+    c = b.UIso(0.5 * (a.FirstUParameter() + a.LastUParameter())) if b.NbVPoles() > b.NbUPoles() else \
+        b.VIso(0.5 * (a.FirstVParameter() + a.LastVParameter()))
+    t = np.linspace(c.FirstParameter(), c.LastParameter(), 201)
+    P = np.array([_v(c.Value(float(q))) for q in t])
+    d1 = np.array([_v(c.DN(float(q), 1)) for q in t[5:-5:10]])
+    d2 = np.array([_v(c.DN(float(q), 2)) for q in t[5:-5:10]])
+    d3 = np.array([_v(c.DN(float(q), 3)) for q in t[5:-5:10]])
+    n = np.cross(d1, d2)
+    k = np.linalg.norm(n, axis=1) / np.linalg.norm(d1, axis=1) ** 3
+    w = (n * d3).sum(1) / np.maximum((n * n).sum(1), 1e-30)
+    mk, mw = np.median(k), np.median(w)
+    long = np.linalg.norm(np.diff(P, axis=0), axis=1).sum()
+    # a spline only comes near a helix: the ones read so far wander 13% in curvature and 15% in torsion
+    even = np.abs(k - mk).max() < 0.2 * mk and np.abs(w - mw).max() < 0.3 * abs(mw)
+    return P if even and abs(mw) > 1e-3 * mk and long * math.hypot(mk, mw) > 2 * math.pi else None
+
+
+def _flanks_of(shape):
+    """Each modelled thread's flank as (points along it, points along its edges)."""
+    return [(q, np.concatenate([_samples(e) for e in _compound_edges(f)])) for f in _faces_of(shape) if (q := _flank(f)) is not None]
+
+
+def _plain(shape):
+    """(the shape with each modelled thread as a plain bore at its minor diameter, those threads as [(p, d, Seg)]).
+    A drawing does not show a thread's flanks (ISO 6410-1), the kernel takes minutes a view to hide lines behind
+    them, and CAD often writes them as faces it calls invalid itself."""
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace
+    from OCP.gp import gp_Ax3, gp_Cylinder, gp_Dir, gp_Pnt
+
+    flanks, faces = _flanks_of(shape), _faces_of(shape)
+    if not flanks:
+        return shape, []
+    rounds = [f for f in _round_faces(faces) if f["concave"]]
+    axes, drop, threads = [], {i for i, f in enumerate(faces) if _flank(f) is not None}, []
+    for got, s in _segments(rounds):
+        if s.cover > math.pi + 1e-3 and s.t1 - s.t0 >= SAME:
+            p, d = got[0]["p"], got[0]["d"]
+            ax = next((x for x in axes if np.linalg.norm(np.cross(x[1], d)) < 1e-5 and np.linalg.norm(x[0] - p) < SAME), None)
+            ax[2].append(s) if ax else axes.append((p, d, [s]))
+    for p, d, segs in axes:
+        for s in _threaded(p, d, segs, flanks):
+            if not s.thread:
+                continue
+            threads.append((p, d, s))
+            drop |= {f["face"] for f in rounds if np.linalg.norm(np.cross(f["d"], d)) < 1e-5 and np.linalg.norm(f["p"] - p) < SAME
+                     and abs(f["r0"] - f["r1"]) < 1e-6 and s.r0 - 0.02 <= f["r0"] <= s.thread[0] / 2 + 0.02
+                     and f["t1"] > s.t0 and f["t0"] < s.t1}
+    for i, f in enumerate(faces):                    # and any stray scrap of it: a face all of whose edges lie in the thread
+        if i not in drop and threads:
+            q = np.concatenate([_samples(e, 9) for e in _compound_edges(f)] or [np.full((1, 3), np.inf)])
+            for p, d, s in threads:
+                rad, t = np.linalg.norm(np.cross(q - p, d), axis=1), q @ d
+                if rad.min() > s.r0 - 0.02 and rad.max() < s.thread[0] / 2 + 0.02 and t.min() > s.t0 - 0.02 and t.max() < s.t1 + 0.02 \
+                        and np.ptp(t) > SAME:
+                    drop.add(i)
+    walls = [BRepBuilderAPI_MakeFace(gp_Cylinder(gp_Ax3(gp_Pnt(*map(float, p + s.t0 * d)), gp_Dir(*map(float, d))), s.r0),
+                                     0.0, 2 * math.pi, 0.0, s.t1 - s.t0).Face() for p, d, s in threads]
+    return _compound([f for i, f in enumerate(faces) if i not in drop] + walls), threads
+
+
+def _compound(shapes):
+    from OCP.BRep import BRep_Builder
+    from OCP.TopoDS import TopoDS_Compound
+    c, b = TopoDS_Compound(), BRep_Builder()
+    b.MakeCompound(c)
+    for s in shapes:
+        b.Add(c, s)
+    return c
+
+
 def _project(shape, x, z):
     """Hidden-line view of the shape from z with x to the right: sharp edges
     and outlines, then edges between faces that meet smoothly."""
@@ -440,7 +601,7 @@ def _project(shape, x, z):
     from OCP.HLRBRep import HLRBRep_Algo, HLRBRep_HLRToShape
 
     a = HLRBRep_Algo()
-    a.Add(shape)
+    a.Add(_plain(shape)[0])
     a.Projector(HLRAlgo_Projector(gp_Ax2(gp_Pnt(0, 0, 0), gp_Dir(*map(float, z)), gp_Dir(*map(float, x)))))
     a.Update()
     a.Hide()
@@ -450,9 +611,76 @@ def _project(shape, x, z):
     return edge, soft
 
 
-def _cut(shape, n, value, size):
+def _cap(mesh, n, value, threads):
+    """The faces a closed mesh shows where the plane n.x = value cuts it, for the kernel. Their area has to match
+    what the rest of the cut mesh leaves open, but for the threads, which are cut as plain bores."""
+    slack = sum(s.thread[0] * (s.t1 - s.t0) for _, d, s in threads if abs(d @ n) < SQUARE)
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace, BRepBuilderAPI_MakePolygon
+    from OCP.gp import gp_Dir, gp_Pln, gp_Pnt
+    from OCP.TopoDS import TopoDS
+    from shapely import LineString, Polygon
+    from shapely.ops import polygonize, unary_union
+
+    rest = mesh.slice_plane(n * value, -n, cap=False)
+    line = mesh.section(plane_origin=n * value, plane_normal=n)
+    if line is None:
+        raise RuntimeError("the plane does not cut the mesh")
+    flat, back = line.to_2D(normal=n)
+    # inside or out by counting crossings: where a thread meets a hole's end the outlines touch and do not nest
+    segs = flat.vertices[np.concatenate([np.c_[e.points[:-1], e.points[1:]] for e in flat.entities])]
+    polys = []
+    for p in polygonize(unary_union([LineString(q) for q in segs if np.ptp(q, axis=0).max() > 1e-9])):
+        c = p.representative_point()
+        (x0, y0), (x1, y1) = segs[:, 0].T, segs[:, 1].T
+        up = (y0 > c.y) != (y1 > c.y)
+        if (x0[up] + (c.y - y0[up]) / (y1[up] - y0[up]) * (x1[up] - x0[up]) > c.x).sum() % 2 and (q := p.simplify(1e-3)).area > 1e-6:
+            polys.append(q)
+    area, want = sum(p.area for p in polys), -float((rest.face_normals * rest.area_faces[:, None]).sum(0) @ n)
+    if abs(area - want) > 1e-3 * want + 0.05 + slack:
+        raise RuntimeError("the cut faces do not close the mesh")
+    whole, there = unary_union(polys), np.linalg.inv(back)
+    for p, d, s in threads:
+        off = abs(p @ n - value)
+        if abs(d @ n) > SQUARE or off >= s.r0:
+            continue
+        across, minor, major = np.cross(n, d), math.sqrt(s.r0**2 - off**2), math.sqrt(s.thread[0] ** 2 / 4 - off**2)
+        o = p - n * (p @ n - value)
+
+        def box(a, b, t0=s.t0, t1=s.t1):
+            q = np.array([o + a * across + t0 * d, o + b * across + t0 * d, o + b * across + t1 * d, o + a * across + t1 * d])
+            return Polygon((np.c_[q, np.ones(4)] @ there.T)[:, :2])
+        for side in (-1, 1):                         # the metal between two turns, where there is metal behind them
+            behind = box(side * (major + 0.02), side * (major + 0.04))
+            if behind.intersection(whole).area > 0.5 * behind.area:
+                whole = whole.union(box(side * minor, side * (major + 0.03)))
+        whole = whole.difference(box(-minor, minor))
+    polys = [q for q in getattr(whole, "geoms", [whole]) if q.area > 1e-6]
+    pln, out = gp_Pln(gp_Pnt(*map(float, n * value)), gp_Dir(*map(float, n))), []
+
+    def wire(ring, ccw):
+        q = np.array(ring.coords)[:-1]
+        q = q if ring.is_ccw == ccw else q[::-1]
+        m = BRepBuilderAPI_MakePolygon()
+        for p in np.c_[q, np.zeros(len(q)), np.ones(len(q))] @ back.T:
+            m.Add(gp_Pnt(*map(float, p[:3] - n * (p[:3] @ n - value))))
+        m.Close()
+        return m.Wire()
+
+    for p in polys:
+        ccw = float(np.linalg.det(back[:3, :3]) * (back[:3, 2] @ n)) > 0
+        f = BRepBuilderAPI_MakeFace(pln, wire(p.exterior, ccw), True)
+        for h in p.interiors:
+            f.Add(wire(h, not ccw))
+        out.append(TopoDS.Face(f.Shape()))
+    return out
+
+
+def _cut(shape, n, value, size, mesh=None):
     """The shape with everything in front of the plane n.x = value taken
-    away, the cut faces as triangles in space, and the volume left."""
+    away, the cut faces as triangles in space, and the volume left. The kernel
+    loses a part with modelled threads or takes minutes over it, so there its
+    skin is cut without them and the cut face
+    comes from the part's own closed mesh."""
     from OCP.BRep import BRep_Tool
     from OCP.BRepAdaptor import BRepAdaptor_Surface
     from OCP.BRepAlgoAPI import BRepAlgoAPI_Common
@@ -471,10 +699,12 @@ def _cut(shape, n, value, size):
     o = n * value - size * (e + np.cross(n, e)) - 2 * size * n
     box = BRepPrimAPI_MakeBox(gp_Ax2(gp_Pnt(*map(float, o)), gp_Dir(*map(float, n)), gp_Dir(*map(float, e))),
                               2 * size, 2 * size, 2 * size).Shape()
-    op = BRepAlgoAPI_Common(shape, box)
+    skin, threads = _plain(shape)
+    cap = _cap(mesh, n, value, threads) if threads else []
+    op = BRepAlgoAPI_Common(skin, box)
     if not op.IsDone():
         raise RuntimeError("the kernel could not cut the section")
-    half = op.Shape()
+    half = _compound([op.Shape()] + cap) if cap else op.Shape()
     polys = []
     for f in _faces_of(half):
         a = BRepAdaptor_Surface(f)
@@ -490,6 +720,8 @@ def _cut(shape, n, value, size):
         if t is not None:
             P = np.array([_v(t.Node(i + 1).Transformed(at.Transformation())) for i in range(t.NbNodes())])
             polys += [P[[j - 1 for j in t.Triangle(i + 1).Get()]] for i in range(t.NbTriangles())]
+    if cap:
+        return half, polys, float(mesh.slice_plane(n * value, -n, cap=True).volume)
     g = GProp_GProps()
     BRepGProp.VolumeProperties_s(half, g)
     return half, polys, float(g.Mass())
@@ -593,6 +825,10 @@ def hole_text(h, from_high):
             nums.append(("diameter", 2 * max(s.r0, s.r1), s))
             d = "" if sink else deep(mouth, ends_of(s)[1], s) if j < i else deep(last, ends_of(s)[0], s)
             extra.append((j < i, ("" if sink else "CBORE ") + _seg_text(s, h.flats, d)))
+        for s in run:
+            if s.thread:
+                extra.append((True, f"MODELLED THREAD \u00d8{_n(s.thread[0])} x {_n(s.thread[1])} PITCH" + (" LEFT HAND" if s.thread[2] else "")))
+                nums.extend([("diameter", s.thread[0], s), ("pitch", s.thread[1], s)])
         texts.append((head, extra))
     heads = {t[0] for t in texts}
     lines = []
@@ -630,6 +866,9 @@ class View:
     marks: list = field(default_factory=list)           # centre marks [(at, r, dashed)]
     axes: list = field(default_factory=list)            # centre lines [(p, q)]
     overall: dict = field(default_factory=dict)         # "x"|"y" -> (lo, hi, text)
+    sets: list = field(default_factory=list)            # an assembly's section: [(item, its cut faces' triangles)]
+    balloons: list = field(default_factory=list)        # [(item number, the point it shows)]
+    links: list = field(default_factory=list)           # toleranced lengths [(side, lo, hi, text)]
     planes: list = field(default_factory=list)          # cutting planes [(vertical, value, letter, sign)]
 
     def to2(self, p):
@@ -745,7 +984,7 @@ def _section(part, views, i, k, value, size):
     # less than a printed digit, and hold the cut to the mesh's own
     for off in (0.0, 1e-3, -1e-3, 4e-3, -4e-3):
         try:
-            half, polys, vol = _cut(part["shape"], w.z, w.cut + off, size)
+            half, polys, vol = _cut(part["shape"], w.z, w.cut + off, size, part["mesh"])
         except RuntimeError:
             continue
         if polys and abs(vol - want) < 0.01 * want + 1.0:
@@ -809,8 +1048,9 @@ def _reachable(mesh, d, value, samples=24):
     return bool(mesh.ray.intersects_any(C[pick] + 1e-3 * way, way).mean() <= 0.4)
 
 
-def _datums(part, ext):
-    """Per frame direction: where zero is, what it is, and which way counts up."""
+def _datums(part, ext, mount=None):
+    """Per frame direction: where zero is, what it is, and which way counts up. `mount` ({direction: (coordinate,
+    words, is it a face)}, drawspec.Order.mount) sets the ones that how the part mounts fixes; its face is A."""
     F, out = part["frame"], []
     for k in range(3):
         lev = {}
@@ -820,6 +1060,11 @@ def _datums(part, ext):
                 key = next((q for q in lev if abs(q - v) < SAME), v)
                 lev[key] = lev.get(key, 0.0) + f["area"]
         mid = float(ext[k].mean())
+        if mount and k in mount:
+            z, what, face = mount[k]
+            z = next((q for q in lev if abs(q - z) < SAME), z)
+            out.append({"k": k, "zero": z, "what": what, "area": math.inf if face else 0.0, "sign": 1 if mid >= z - 1e-9 else -1, "levels": lev})
+            continue
         seat = {q: a for q, a in lev.items() if a >= LEVEL_SHARE * part["area"] and _reachable(part["mesh"], F[k], q)}
         if seat:
             z = max(seat, key=lambda q: (round(seat[q], 3), abs(q - mid)))
@@ -862,7 +1107,7 @@ def _dimension(part, views, secs, ext, datums):
                 o["what"].append(ref)
                 o["other"] = min(o["other"], other)
                 return
-        lst.append({"value": val, "at": s * coord, "other": other, "k": k, "what": [ref], "kind": what})
+        lst.append({"value": val, "at": s * coord, "coord": coord, "other": other, "k": k, "what": [ref], "kind": what})
         dims.append({"kind": what, "view": v.name, "axis": "XYZ"[k], "value": val, "printed": _n(val), "of": lst[-1]["what"]})
 
     # holes, each in the first view that looks down it
@@ -896,9 +1141,9 @@ def _dimension(part, views, secs, ext, datums):
         near = (h.runs[-1][-1] if high else h.runs[0][0])
         r = max(near.r0, near.r1)
         v.marks.append((c, r, hidden))
-        groups.setdefault((id(v), tuple(lines)), [v, lines, []])[2].append((h, c, r))
+        groups.setdefault((id(v), tuple(lines + h.spec)), [v, lines + h.spec, []])[2].append((h, c, r))
         placed.add(h.id)
-        dims.append({"kind": "hole", "view": v.name, "of": [h.id], "lines": lines,
+        dims.append({"kind": "hole", "view": v.name, "of": [h.id], "lines": lines, **({"spec": h.spec, "asked": h.asked} if h.spec else {}),
                      "values": [{"kind": q, "value": float(x), "printed": _angle(x)[:-1] if q == "angle" else _n(x)} for q, x, _ in nums],
                      "axis_point": h.p.tolist(), "axis_dir": h.d.tolist()})
     for b in part["bosses"]:                         # outside diameters, one callout per axis and size
@@ -979,6 +1224,29 @@ def _dimension(part, views, secs, ext, datums):
             v.calls.append({"lines": [(f"{n}x " if n > 1 else "") + f"R{_n(g['r'])}"], "at": c, "r": g["r"], "angle": m})
             dims.append({"kind": "radius", "view": v.name, "value": g["r"], "printed": _n(g["r"]), "count": n, "of": ["corner"]})
 
+    # the lengths a stack-up tolerances, face to face, where the most of both edges is drawn
+    for q in part.get("lengths", []):
+        k, best = q["k"], None
+        for v in every:
+            side = "x" if _signed_axis(F, v.x)[0] == k else "y" if _signed_axis(F, v.y)[0] == k else None
+            if side is not None:
+                n = sum(_edge_of(v, F, k, t) is not None for t in (q["a"], q["b"]))
+                if best is None or n > best[0]:
+                    best = (n, v, side)
+        text = f"{_n(abs(q['b'] - q['a']))} \u00b1{_n(q['half'])} [{q['mark']}]"
+        n, v, side = best
+        s = 1 if F[k] @ (v.x if side == "x" else v.y) > 0 else -1
+        v.links.append((side, *sorted((s * q["a"], s * q["b"])), text))
+        dims.append({"kind": "chain", "view": v.name, "axis": "XYZ"[k], "value": abs(q["b"] - q["a"]), "printed": text, "chain": q["chain"],
+                     "link": q["link"], "at": [q["a"], q["b"]], "of": [q["link"]]})
+        # the length says it now: the ordinate of its far end is for reference
+        far = max((q["a"], q["b"]), key=lambda t: abs(t - datums[k]["zero"]))
+        for w in every:
+            for os_ in w.ords.values():
+                for o in os_:
+                    if o["k"] == k and o["kind"] != "datum" and abs(o["coord"] - far) < SAME:
+                        o["ref"] = True
+
     # overall sizes, one view each; in brackets where the ordinates already fix both ends
     for k in range(3):
         for v in views[:3]:
@@ -989,6 +1257,8 @@ def _dimension(part, views, secs, ext, datums):
             a, b = sorted((s * ext[k][0], s * ext[k][1]))
             fixed = [any(o["k"] == k and abs(o["at"] - e) < 2e-3 for w in every for o in w.ords.get(side, [])
                          if w.x is v.x or w.y is v.y) for e in (a, b)]
+            if any(q["k"] == k and abs(abs(q["b"] - q["a"]) - (b - a)) < SAME for q in part.get("lengths", [])):
+                break                                # a toleranced length says it already
             text = f"({_n(b - a)})" if all(fixed) else _n(b - a)
             v.overall[side] = (a, b, text)
             dims.append({"kind": "overall", "view": v.name, "axis": "XYZ"[k], "value": b - a, "printed": _n(b - a), "of": ["overall"]})
@@ -1108,17 +1378,18 @@ def _draw_view(v, s, letters):
                 S.arc(layer, s * c[1], s * c[2], c[3], c[4])
             else:
                 S.poly(layer, s * c[1])
-    if v.hatch:
+    # neighbours in an assembly are hatched apart: the other way, then closer
+    for tris, turn, step in [(v.hatch, 45, 2.0)] * bool(v.hatch) + [(t, 45 if i % 2 else -45, (2.0, 1.4, 2.8)[i // 2 % 3]) for i, t in v.sets]:
         from shapely import affinity
         from shapely.geometry import MultiLineString, Polygon
         from shapely.ops import unary_union
-        whole = unary_union([Polygon(s * t).buffer(1e-4) for t in v.hatch if abs(np.cross(*np.pad(t[1:] - t[0], ((0, 0), (0, 1))))[2]) > 1e-9])
+        whole = unary_union([Polygon(s * t).buffer(1e-4) for t in tris if abs(np.cross(*np.pad(t[1:] - t[0], ((0, 0), (0, 1))))[2]) > 1e-9])
         for p in getattr(whole, "geoms", [whole]):
-            q = affinity.rotate(p, -45, origin=(0, 0))
+            q = affinity.rotate(p, -turn, origin=(0, 0))
             x0, y0, x1, y1 = q.bounds
-            ys = np.arange(math.floor(y0 / 2.0) * 2.0 + 1.0, y1, 2.0)
+            ys = np.arange((math.floor(y0 / step) + 0.5) * step, y1, step)
             cut = q.intersection(MultiLineString([((x0 - 1, y), (x1 + 1, y)) for y in ys])) if len(ys) else None
-            for g in getattr(affinity.rotate(cut, 45, origin=(0, 0)), "geoms", []) if cut is not None and not cut.is_empty else []:
+            for g in getattr(affinity.rotate(cut, turn, origin=(0, 0)), "geoms", []) if cut is not None and not cut.is_empty else []:
                 if g.geom_type == "LineString":
                     S.poly("HATCH", np.array(g.coords))
     lo, hi = v.bounds()
@@ -1156,7 +1427,7 @@ def _draw_view(v, s, letters):
         put = _spread(want, [1.7 * TEXT] * len(os_))
         base = lo[1 - j] - pad - 2.0
         for o, w, q in zip(os_, want, put):
-            txt = _n(o["value"])
+            txt = f"({_n(o['value'])})" if o.get("ref") else _n(o["value"])
             feat, a, b, c = np.zeros(2), np.zeros(2), np.zeros(2), np.zeros(2)
             feat[j], feat[1 - j] = w, s * o["other"]
             a[j], a[1 - j] = w, base
@@ -1183,9 +1454,11 @@ def _draw_view(v, s, letters):
                 S.text(m - [0, 0.5 * TEXT], letters[o["k"]], TEXT, "middle")
                 long += 6.0
             reach[side] = max(reach[side], lo[1 - j] - c[1 - j] + 0.8 + long)
-    for side, (a, b, text) in v.overall.items():
+    rows = {"x": 0, "y": 0}
+    for side, a, b, text in sorted(v.links, key=lambda q: q[2] - q[1]) + [(k, *q) for k, q in v.overall.items()]:
         j = 0 if side == "x" else 1
-        at = lo[1 - j] - max(reach[side], pad + 2.0) - 6.0
+        at = lo[1 - j] - max(reach[side], pad + 2.0) - 6.0 - 6.0 * rows[side]
+        rows[side] += 1
         A, B = np.zeros(2), np.zeros(2)
         A[j], B[j] = s * a, s * b
         A[1 - j] = B[1 - j] = at
@@ -1196,11 +1469,22 @@ def _draw_view(v, s, letters):
             crowded = any(abs(s * o["at"] - e[j]) < 2 * TEXT for o in v.ords.get(side, []))
             top[1 - j] = lo[1 - j] - (max(reach[side] + 0.5, pad + 2.0) if crowded else 1.0)
             its.append(("poly", "DIM", np.array([top, e - 1.5 * off])))
-        its.append(("poly", "DIM", np.array([A, B])))
-        tmp = _Scene()
-        tmp.arrow(A, A - B)
-        tmp.arrow(B, B - A)
-        m = 0.5 * (A + B) + (np.array([0, 0.9]) if side == "x" else np.array([-0.9, 0]))
+        tmp, u, room = _Scene(), (B - A) / np.linalg.norm(B - A), np.linalg.norm(B - A)
+        if room > 7.0:
+            its.append(("poly", "DIM", np.array([A, B])))
+            tmp.arrow(A, -u)
+            tmp.arrow(B, u)
+        else:                                        # too short for its arrows: they point in from outside
+            its.append(("poly", "DIM", np.array([A - 5 * u, B + 5 * u])))
+            tmp.arrow(A, u)
+            tmp.arrow(B, -u)
+        beside = _wide(text) > room - 1.0 and v.links
+        # past the end of every longer one too: their extension lines run through this row
+        past = max([6.0] + [s * q[2] - B[j] + 1.0 for q in v.links if q[0] == side]
+                   + [s * v.overall[side][1] - B[j] + 1.0 for _ in "1" if side in v.overall])
+        if beside and past > 6.0:
+            its.append(("poly", "DIM", np.array([B, B + (past - 0.5) * u])))
+        m = (B + (past + 0.5 * _wide(text)) * u if beside else 0.5 * (A + B)) + (np.array([0, 0.9]) if side == "x" else np.array([-0.9, 0]))
         its += tmp.items + [("text", "TEXT", m, text, TEXT, "middle", 0 if side == "x" else 90)]
         fa, fb = A.copy(), B.copy()
         fa[1 - j] = fb[1 - j] = lo[1 - j]
@@ -1236,6 +1520,20 @@ def _draw_view(v, s, letters):
         for c, y, h in zip(col, put, high):
             top = y + 0.5 * h - 0.8 - TEXT if len(c["lines"]) > 1 else y - 0.5 * TEXT
             place(c, np.array([x, y]), np.array([x + 3.0, y]), x + 4.0, top)
+    if v.balloons:
+        # item numbers: a row above for what sits high and left, a column to the right for the rest
+        mid = 0.5 * (lo + hi)
+        over = [b for b in v.balloons if s * b[1][0] < mid[0] and s * b[1][1] > mid[1]]
+        for group, j in ((over, 0), ([b for b in v.balloons if not any(b is q for q in over)], 1)):
+            put = _spread(np.array([s * b[1][j] for b in group]), [9.0] * len(group)) if group else []
+            for (t, at), q in zip(group, put):
+                c = np.array([q, hi[1] + pad + 10.0]) if j == 0 else np.array([hi[0] + pad + 12.0, q])
+                p = s * np.asarray(at)
+                u = (p - c) / np.linalg.norm(p - c)
+                S.line("DIM", c + 3.6 * u, p)
+                S.arc("TAG", c, 3.6, 0, 2 * math.pi)
+                S.arc("TAG", p, 0.4, 0, 2 * math.pi)
+                S.text(c - [0, 1.4], t, 2.8, "middle", layer="TAG")
     for t, c, r in v.tags:
         S.text(s * c + 0.71 * s * r + [0.8, 0.8], t, 2.0, layer="TAG")
     b0, b1 = S.box()
@@ -1250,11 +1548,12 @@ def _title(info, w=170.0):
     S = _Scene()
     rows = [[("PART", info["name"], 0.62), ("SCALE", info["scale"], 0.19), ("SHEET", info["sheet"], 0.19)],
             [("MATERIAL", info["material"], 0.4), ("GENERAL TOLERANCE", info["tolerance"], 0.6)],
+            [("PROCESS", info["process"], 0.4), ("FINISH", info["finish"], 0.6)],
             [("SOURCE", info["source"], 0.62), ("UNITS", "mm", 0.13), ("PROJECTION", "", 0.25)]]
-    h = 10.0
-    S.poly("SHEET", [[0, 0], [w, 0], [w, 3 * h], [0, 3 * h], [0, 0]])
+    h, top = 10.0, len(rows) * 10.0
+    S.poly("SHEET", [[0, 0], [w, 0], [w, top], [0, top], [0, 0]])
     for i, row in enumerate(rows):
-        y, x = (2 - i) * h, 0.0
+        y, x = (len(rows) - 1 - i) * h, 0.0
         if i:
             S.line("DIM", [0, y + h], [w, y + h])
         for name, val, share in row:
@@ -1336,7 +1635,8 @@ def _compose(views, secs, info, notes, letters, smallest, third=True, sheet=None
             free.sort(key=lambda k: -float(np.prod(B[k][1] - B[k][0])))
             N = _Scene()
             for i, t in enumerate(notes):
-                N.text([0, -i * 1.6 * TEXT], t)
+                for x, q in [(0, t)] if isinstance(t, str) else t:     # a row of a table is [(x, text), ...]
+                    N.text([x, -i * 1.6 * TEXT], q)
             put = _pack([B[k] for k in free] + [N.box()], (W, H), taken)
             if put is None:
                 continue
@@ -1387,7 +1687,8 @@ def _svg(page, W, H, title):
             rot = f' transform="rotate(-90 {p[0]:.3f} {H - p[1]:.3f})"' if turn else ""
             fit = f' textLength="{0.94 * _wide(s, h):.2f}" lengthAdjust="spacingAndGlyphs"' if len(s) > 1 else ""
             a = f' text-anchor="{anchor}"' if anchor != "start" else ""
-            texts.append(f'<text x="{p[0]:.3f}" y="{H - p[1]:.3f}" font-size="{1.38 * h:.2f}"{a}{fit}{rot}>{escape(s).replace(' ', chr(160))}</text>')
+            body = escape(s).replace(" ", chr(160))
+            texts.append(f'<text x="{p[0]:.3f}" y="{H - p[1]:.3f}" font-size="{1.38 * h:.2f}"{a}{fit}{rot}>{body}</text>')
     out = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{W}mm" height="{H}mm" viewBox="0 0 {W} {H}">',
            f"<title>{escape(title)}</title>", f'<rect width="{W}" height="{H}" fill="#fff"/>']
     for k, ds in by.items():
@@ -1460,22 +1761,40 @@ def _dxf(page, scale, path):
     doc.saveas(path)
 
 
-def draw(path, out="drawing.svg", *, name=None, material=None, tolerance=None, projection="third", sheet=None, scale=None):
+def _fold(t, wide=74):
+    """One item of a note on lines no longer than `wide`, indented."""
+    import textwrap
+    q = textwrap.wrap(t, wide)
+    return [f"    {q[0]}"] + [f"          {x}" for x in q[1:]]
+
+
+def draw(path, out="drawing.svg", *, name=None, material=None, tolerance=None, projection="third", sheet=None, scale=None,
+         spec=None, study=None, part=None):
     """Draw the STEP at `path`: writes `out` as SVG, the same sheet as DXF
-    and a JSON of every dimension beside it, and returns the report."""
+    and a JSON of every dimension beside it, and returns the report. `spec`
+    and `study` (paths, dicts, or a drawspec.Order as `spec`) say what the
+    part is for: its fits, screws, chains, process and finish. `part`, a
+    stepparts.StepPart, draws that one part of the file."""
+    from . import drawspec
+
     if projection not in ("third", "first"):
         raise ValueError("projection is 'third' or 'first'")
     if sheet and sheet not in {s[0] for s in SHEETS}:
         raise ValueError(f"sheet is one of {', '.join(s[0] for s in SHEETS)}")
-    part = read_part(path)
+    one, base = part, os.path.basename(str(path))
+    order = spec if isinstance(spec, drawspec.Order) else drawspec.load(spec, study, material, tolerance)
+    part = read_part(path, part=one)
     views, ext, size = _plan(part)
-    datums, F = _datums(part, ext), part["frame"]
+    general = order.general(float(size.max()))
+    datums, F = _datums(part, ext, order.mount(part)), part["frame"]
     for h in part["holes"]:
         h.flats = tuple(float(f["o"] @ h.d) for f in part["flats"] if abs(f["n"] @ h.d) > 1 - 1e-8)
         k, way = _signed_axis(F, h.d)
         if k is not None:
             d = datums[k]
             h.ref = (d["letter"], way * d["zero"], way * d["sign"])
+    order.holes(part)
+    part["lengths"] = order.lengths(part, order.spec.get("part") or (one.name if one is not None else os.path.splitext(base)[0]))
     planes, uncut = _sections(part, views), []
     for v in views:
         v.edge, v.soft = _project(part["shape"], v.x, v.z)
@@ -1500,11 +1819,12 @@ def draw(path, out="drawing.svg", *, name=None, material=None, tolerance=None, p
                 o["paper"] = datums[o["k"]]["sign"] * (1 if F[o["k"]] @ (v.x if side == "x" else v.y) > 0 else -1)
     with open(path, "rb") as fh:
         sha = hashlib.sha256(fh.read()).hexdigest()
-    base = os.path.basename(str(path))
     notes = ["NOTES", "1. DIMENSIONS IN MM. POSITIONS ARE ORDINATES FROM THE DATUMS:"]
     notes += [f"    {d['letter']}  {d['what']}, ZERO OF {'XYZ'[d['k']]}" for d in sorted(datums, key=lambda d: d["letter"])]
     more = ["SURFACES WITHOUT A DIMENSION: AS THE STEP FILE", f"    {base}, SHA-256 {sha[:16]}"]
     items = [more]
+    if any(s.thread for h in part["holes"] for run in h.runs for s in run):
+        items.append(["MODELLED THREADS: DRAWN AS PLAIN HOLES AT THE MINOR DIAMETER"])
     if small:
         items.append([f"SMALLEST INTERNAL CORNER RADIUS R{_n(small)}"])
     if part["bodies"] > 1:
@@ -1515,12 +1835,28 @@ def draw(path, out="drawing.svg", *, name=None, material=None, tolerance=None, p
                      + ["    " + ", ".join(names[i:i + 10]) for i in range(6, len(names), 10)])
     if any("(ARC" in t for d in dims if d["kind"] == "hole" for t in d["lines"]):
         items.append(["(ARC): ROUND OVER MORE THAN HALF A TURN, THE REST OF THE WALL AS DRAWN"])
+    if any(a["what"] == "bolt" for h in part["holes"] for a in h.asked):
+        items.append(["A HOLE WITH A POSITION ZONE: ITS ORDINATES ARE EXACT, THE ZONE IS ITS TOLERANCE"])
+    edges = order.edges()
+    items += [[edges]] if edges else []
+    items += [[str(t).upper()] for t in order.spec.get("notes") or []]
+    finish = order.finish()
+    if not order.material:
+        order.open.insert(0, "MATERIAL")
+    if order.kind is None:
+        order.open.insert(0, "PROCESS")
+    for title, q in (("TOLERANCE MARKS: C CALCULATED, G GIVEN, S SHOP DEFAULT", order.table()),
+                     ("OPEN BEFORE ORDERING:", ["; ".join(order.open)] if order.open else []), ("CHECK BEFORE ORDERING:", order.conflicts)):
+        if q:
+            items.append([title] + [w for t in dict.fromkeys(q) for w in _fold(t)])
     for i, it in enumerate(items):
         notes += [f"{i + 2}. {it[0]}"] + it[1:]
     if any(q["kind"] == "floor" for d in dims if d["kind"] == "hole" for q in d["values"]):
         notes.append(f"{len(items) + 2}. FLOOR AT B 5.00: AT ORDINATE 5.00 FROM DATUM B, WHERE THE MOUTH IS NOT FLAT")
-    info = {"name": name or os.path.splitext(base)[0], "material": material or "NOT GIVEN", "source": f"{base}  {sha[:12]}",
-            "tolerance": tolerance or "NOT GIVEN IN THE STEP: AGREE BEFORE CUTTING"}
+    process = {"milled": "MILLED", "cast": "CAST"}.get(order.kind, f"PRINTED, {order.kind.upper()}" if order.kind else "NOT GIVEN")
+    info = {"name": name or (one.name if one is not None else os.path.splitext(base)[0]), "material": order.material or "NOT GIVEN",
+            "source": f"{base}  {sha[:12]}", "process": process, "finish": finish or "NOT GIVEN",
+            "tolerance": general or "NOT GIVEN IN THE STEP: AGREE BEFORE CUTTING"}
     letters = {d["k"]: d["letter"] for d in datums}
     smallest = min((2 * h.r for h in part["holes"]), default=float(size.max()) / 50.0)
     page, sname, W, H, s, where = _compose(views, secs, info, notes, letters, smallest, projection == "third", sheet, scale)
@@ -1535,7 +1871,8 @@ def draw(path, out="drawing.svg", *, name=None, material=None, tolerance=None, p
            "views": [{"name": v.name, "label": v.label, "x": v.x.tolist(), "y": v.y.tolist(), "z": v.z.tolist(),
                       "origin": (where[v.name] / s).tolist(), **({"cut": v.cut} if v.cut is not None else {})} for v in views + secs],
            "size": size.tolist(), "holes": len(part["holes"]), "dimensions": dims, "notDimensioned": missed,
-           "notSectioned": uncut}
+           "notSectioned": uncut, "part": one.name if one is not None else None, "count": one.count if one is not None else 1,
+           "marks": order.marks, "open": order.open, "conflicts": order.conflicts}
     with open(rep["json"], "w") as fh:
         json.dump(rep, fh, indent=1, default=float)
     return rep
@@ -1560,7 +1897,8 @@ class _Key:
         self.mm = 25.4 if any("CONVERSION_BASED_UNIT" in b for b in units) else 1.0 if any(".MILLI." in b for b in units) \
             else 10.0 if any(".CENTI." in b for b in units) else 1000.0
         self.degrees = any("PLANE_ANGLE_UNIT" in b and "CONVERSION_BASED_UNIT" in b for b in self.rec.values())
-        self.planes, self.cylinders, self.cones, self.circles, self.holes, self._at = [], [], [], [], [], {}
+        self.planes, self.cylinders, self.cones, self.circles, self.holes, self.sweeps, self._at = [], [], [], [], [], [], {}
+        self.bodies = []
         up = self._links()
         for i, b in self.rec.items():
             if not b.startswith(("MANIFOLD_SOLID_BREP", "BREP_WITH_VOIDS")):
@@ -1574,7 +1912,23 @@ class _Key:
             homes = [j for j, q in self.rec.items() if "SHAPE_REPRESENTATION" in q[:40] and "RELATIONSHIP" not in q and i in self.refs(q)]
             for T in [T for j in homes for T in self._places(j, up)] or [np.eye(4)]:
                 self._T = T
+                was = [len(q) for q in self._lists()]
                 self._read(sorted(mine))
+                pts = np.array([self.point(self.refs(self.rec[j])[0]) for j in mine if self.rec[j].startswith("VERTEX_POINT")])
+                self.bodies.append((pts, [q[n:] for q, n in zip(self._lists(), was)]))
+
+    def _lists(self):
+        return self.planes, self.cylinders, self.cones, self.circles, self.holes, self.sweeps
+
+    def only(self, mesh):
+        """Keep the bodies whose every vertex is a corner of the mesh."""
+        from scipy.spatial import cKDTree
+        tree = cKDTree(mesh.vertices)
+        kept = [q for pts, q in self.bodies if len(pts) and tree.query(pts)[0].max() < 1e-3]
+        if not kept:
+            raise ValueError("no body in the file's text has this part's corners")
+        self.planes, self.cylinders, self.cones, self.circles, self.holes, self.sweeps = ([x for q in kept for x in q[i]] for i in range(6))
+        self._at = {}
 
     def _links(self):
         """Which representation sits in which, and how it is moved there: {child: [(parent, 4 x 4)]}, and the plain
@@ -1617,6 +1971,8 @@ class _Key:
         return out or [np.eye(4)]
 
     def _read(self, ids):
+        import re
+
         arcs = {}
         for i in ids:
             b = self.rec[i]
@@ -1632,6 +1988,15 @@ class _Key:
             elif b.startswith(("CIRCLE(", "CIRCLE (")) and "_2D" not in self.rec[self.refs(b)[0]]:      # not one in a face's own plane
                 p, d, _ = self.axis(self.refs(b)[0])
                 self.circles.append((p, d, self.last(b) * self.mm))
+            elif b.startswith("ADVANCED_FACE") and "B_SPLINE_SURFACE" in self.rec[self.refs(b)[-1]]:            # one far longer than it is wide may be a thread's flank
+                rows = [[self.point(j) for j in self.refs(q)] for q in re.findall(r"\(((?: ?#\d+ ?,?)+)\)", self.rec[self.refs(b)[-1]])]
+                if rows and len({len(q) for q in rows}) == 1:
+                    G = np.array(rows)
+                    G = G if G.shape[1] > G.shape[0] else G.transpose(1, 0, 2)
+                    if G.shape[1] >= 5 * G.shape[0]:
+                        edges = [self.rec[self.refs(self.rec[oe])[-1]] for q in self.refs(b)[:-1]
+                                 for oe in self.refs(self.rec[self.refs(self.rec[q])[0]]) if self.rec[oe].startswith("ORIENTED_EDGE")]
+                        self.sweeps.append((G, np.array([self.point(self.refs(self.rec[v])[0]) for e in edges for v in self.refs(e)[:2]])))
         # hole walls: faces on a cylinder or cone whose outward normal points at the axis, by how far round they go
         for b in (self.rec[i] for i in ids):
             if not b.startswith("ADVANCED_FACE") or not b.rstrip(" )").endswith(".F."):
@@ -1724,7 +2089,9 @@ def grade(report, step=None):
     step = step or report["source"]
     key, doc = _Key(step), ezdxf.readfile(report["dxf"])
     F = np.array(report["frame"])
-    part = load_part(step, 0.002)
+    part = load_part(step, 0.002, report.get("part") or "all")
+    if report.get("part"):
+        key.only(part.mesh)
     wrong, worst, checked = [], 0.0, 0
 
     ends = {q["k"]: float((part.mesh.vertices @ F[q["k"]]).min()) for q in report["datums"] if q["what"] == "END OF PART"}
@@ -1741,7 +2108,7 @@ def grade(report, step=None):
     printed_dims = list(doc.modelspace().query("DIMENSION"))
     ords, sizes = 0, []
     for e in printed_dims:
-        text = float(e.dxf.text.strip("()"))
+        text = float(re.match(r"-?\d+\.\d+", e.dxf.text.strip("()"))[0])
         if e.dimtype != 6:
             sizes.append(text)
             continue
@@ -1774,8 +2141,16 @@ def grade(report, step=None):
         wrong.append({"what": "ordinates in the DXF", "printed": ords, "error": math.inf})
 
     page = "\n".join(t.dxf.text for t in doc.modelspace().query("TEXT")).replace("%%c", "\u00d8").replace("%%d", "\u00b0")
+    page += "\n" + "\n".join(e.dxf.text for e in printed_dims)
     drawn = []
     for d in report["dimensions"]:
+        if d["kind"] == "chain":                     # face to face, both faces in the file, and on the sheet
+            n = F["XYZ".index(d["axis"])]
+            C = np.array([p @ n for p, q in key.planes if abs(abs(q @ n) - 1) < 1e-6])
+            a, b = (C[np.argmin(np.abs(C - t))] if len(C) else math.inf for t in d["at"])
+            hold(f"length {d['link']}", float(d["printed"].split()[0]), [abs(b - a)])
+            if d["printed"] not in page:
+                wrong.append({"what": f"{d['link']}: not on the sheet", "printed": None, "error": math.inf})
         if d["kind"] == "radius":
             z = views[d["view"]]["z"]
             if f"R{d['printed']}" not in page:
@@ -1795,12 +2170,25 @@ def grade(report, step=None):
         if missing:
             wrong.append({"what": f"{d['of'][0]}: not on the sheet: {missing[0]}", "printed": None, "error": math.inf})
         for x in lines:
-            for q in re.findall(r"\u00d8(\d+\.\d\d)", x):
+            for q in re.findall(r"\u00d8(\d+\.\d\d)", x if "MODELLED THREAD" not in x else ""):
                 hold(f"{d['of'][0]} diameter {q}", float(q), dia)
             for q in re.findall(r"x (\d+\.\d\d) DEEP", x):
                 hold(f"{d['of'][0]} depth {q}", float(q), np.abs(t[:, None] - t[None]).ravel())
             for q in [q for m in re.findall(r"AT DEPTH (\d+\.\d\d) TO (\d+\.\d\d)", x) for q in m]:
                 hold(f"{d['of'][0]} depth {q}", float(q), np.abs(t[:, None] - t[None]).ravel())
+            for m, q in re.findall(r"MODELLED THREAD \u00d8(\d+\.\d\d) x (\d+\.\d\d) PITCH", x):
+                leads, tops = [], []
+                for rows, corners in key.sweeps:     # the poles of the file's own flanks, wound round this axis
+                    for w in rows:
+                        u = np.cross(w - p, a)
+                        rad = np.linalg.norm(u, axis=1)
+                        if np.ptp(rad) < 0.3 * rad.mean() and rad.mean() < float(m):
+                            e = u[0] / rad[0]
+                            turn = np.unwrap(np.arctan2(u @ np.cross(a, e), u @ e))
+                            tops.append(2 * np.linalg.norm(np.cross(corners - p, a), axis=1).max())
+                            leads.append(2 * math.pi * abs((w[-1] - w[0]) @ a / (turn[-1] - turn[0])))
+                hold(f"{d['of'][0]} pitch {q}", float(q), leads)
+                hold(f"{d['of'][0]} thread diameter {m}", float(m), [max(tops)] if tops else [])
             placed = re.findall(r"FLOOR AT ([ABC]) (-?\d+\.\d\d)", x)
             placed += [(m[0], q) for m in re.findall(r" AT ([ABC]) (-?\d+\.\d\d) TO (-?\d+\.\d\d)", x) for q in m[1:]]
             for letter, q in placed:
@@ -1831,8 +2219,10 @@ def grade(report, step=None):
     def drawn_at(ends, dia):                         # both ends of the bore's wall on the axis of a hole called out at its size
         return any(all(np.linalg.norm(np.cross(np.asarray(q, float) - o, b)) < 0.01 for q in ends) and any(abs(x - dia) < 0.01 for x in xs)
                    for o, b, xs in drawn)
+    from .drawspec import check
+    said = check(report, page) if "marks" in report else []
     named = detect_features(part)["bores"]
     lost += [{"id": b["id"], "axis": b["center"], "along": b["axis"], "diameter": 2 * s["r"], "found by": "cadimport"}
              for b in named for s in b["segments"] if not drawn_at((s["p0"], s["p1"]), 2 * s["r"])]
-    return {"pass": not wrong and not lost, "worst": worst, "checked": checked, "holes": len(key.holes), "namedBores": len(named),
+    return {"pass": not wrong and not lost and not said, "tolerances": said, "worst": worst, "checked": checked, "holes": len(key.holes), "namedBores": len(named),
             "missingHoles": lost, "wrong": wrong}

@@ -186,16 +186,15 @@ STEP (`subd.py` and its layout, crease and G2 modules), fits (`fits.py`), checks
    goes through the cage, whose creases stop in the middle of a surface.
 3. **Class-A is not reached** on cars or most bench faces (ripple, above). Plain smooth parts pass.
 4. **No physical validation.** Predicted against broken is zero rows so far.
-5. **No drawings or tolerances.** Fits exist; GD&T and dimensioned drawings do not. A shop cannot build from the
-   output alone.
+5. **Drawings are untried.** `loadpath drawing` prints sizes, fits, bolt positions, chains, threads and an assembly
+   sheet ([DRAWING.md](DRAWING.md)). There is no flatness, profile or other GD&T, and no shop has quoted from one.
 6. **Editability is partial.** Named faces survive an edit; stable IDs for assemblies do not exist. Region edits on
    STEP are low priority on the bake-off list.
 7. **Speed.** An agent iterates in seconds; whole cases take minutes to an hour (Speed, above).
 8. **Open bake-off item:** a tube-tip star render (needs Connor's render).
 
 Short answer: the pieces for ordinary parts exist; what separates a kernel from a toolbox is that real inputs (crisp
-edges, creases, lugs) are still rounded, nothing is checked against a broken part, and there are no drawings. Close
-1 and 2 first; they are measurable on the truth suite.
+edges, creases, lugs) are still rounded and nothing is checked against a broken part. Close 1 and 2 first; they are measurable on the truth suite.
 
 ## What was checked, and what is carried over
 

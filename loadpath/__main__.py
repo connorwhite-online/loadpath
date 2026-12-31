@@ -1192,7 +1192,16 @@ def main(argv=None):
     dw.add_argument("--out", default="drawing.svg", help="the SVG; the DXF and JSON go beside it (default drawing.svg)")
     dw.add_argument("--name", help="part name in the title block (default: the file's)")
     dw.add_argument("--material", help="material in the title block")
-    dw.add_argument("--tolerance", help="general tolerance in the title block, e.g. 'ISO 2768-mK' (a STEP gives none)")
+    dw.add_argument("--tolerance", help="general tolerance in the title block, e.g. 'ISO 2768-mK' (default: what the process "
+                                        "holds, marked as a shop default)")
+    dw.add_argument("--spec", help="JSON with what a STEP cannot say: process, finish, fits, bolts, threads, how it mounts, "
+                                   "tolerance chains (docs/DRAWING.md)")
+    dw.add_argument("--study", help="the part's study: its fits, fasteners and supports set the tolerances and datums")
+    dw.add_argument("--part", help="draw this one part of a file with several, by name")
+    dw.add_argument("--buy", action="append", default=[], metavar="NAME", help="a part that is bought: on the parts list, "
+                                                                               "no sheet (repeat; * matches)")
+    dw.add_argument("--together", action="store_true", help="one sheet for all the bodies, as if they were one part (default: "
+                                                            "a sheet for each part and an assembly sheet)")
     dw.add_argument("--projection", choices=["third", "first"], default="third", help="third angle (US) or first angle (ISO)")
     dw.add_argument("--sheet", choices=["A4", "A3", "A2", "A1", "A0"], help="default: the smallest that reads")
     dw.add_argument("--scale", type=float, help="drawing scale, 0.5 for 1:2 (default: the largest standard one that fits)")
@@ -3046,14 +3055,39 @@ def _freeform(args):
 
 
 def _drawing(args):
-    from . import drawing
+    from . import drawing, drawset, drawspec
+    kw = {"name": args.name, "material": args.material, "tolerance": args.tolerance, "projection": args.projection,
+          "sheet": args.sheet, "scale": args.scale, "spec": args.spec}
     try:
-        rep = drawing.draw(args.source, args.out, name=args.name, material=args.material, tolerance=args.tolerance,
-                           projection=args.projection, sheet=args.sheet, scale=args.scale)
-        out = {k: rep[k] for k in ("svg", "dxf", "json", "sheet", "scale", "size", "holes", "datums", "notDimensioned", "notSectioned")}
+        found = [] if args.together else drawset.pieces(args.source)
+        if args.part:
+            one = [p for p in found if p.name == args.part]
+            if not one:
+                raise ValueError(f"no part {args.part!r}; the file has {', '.join(repr(p.name) for p in found[:30])}")
+            order = drawset.order_for(drawspec.load(args.spec, None, args.material, args.tolerance), one[0],
+                                      os.path.dirname(os.path.abspath(args.spec)) if args.spec else None, args.study)
+            kw["part"] = one[0]
+        if not args.part and sum(p.count for p in found) > 1:
+            if args.study:
+                raise ValueError("a study is of one part: name it with --part, or give each its own under parts in the spec")
+            rep = drawset.draw_set(args.source, args.out, buy=args.buy, **kw)
+            out = {"assembly": {k: rep["assembly"][k] for k in ("svg", "dxf", "sheet", "scale", "size", "notVisible")}, "json": rep["json"],
+                   "bought": rep["bought"], "parts": [{k: p[k] for k in ("item", "part", "count", "svg", "sheet", "scale", "open", "conflicts")}
+                                                      for p in rep["parts"]]}
+            if args.grade:
+                out["grade"] = drawset.grade_set(rep)
+            print(json.dumps({"ok": True, **out}, indent=1, default=float))
+            return 0 if out.get("grade", {"pass": True})["pass"] else 1
+        if not args.part:
+            order = drawspec.load(args.spec, args.study, args.material, args.tolerance)
+        rep = drawing.draw(args.source, args.out, **{**kw, "spec": order})
+        out = {k: rep[k] for k in ("svg", "dxf", "json", "sheet", "scale", "size", "holes", "datums", "notDimensioned", "notSectioned",
+                                   "marks", "open", "conflicts")}
         out["dimensions"] = len(rep["dimensions"])
         if args.grade:
-            out["grade"] = drawing.grade(rep)
+            out["grade"] = g = drawing.grade(rep)
+            g["tolerances"] += drawspec.check_chains(order, [rep], whole=False)
+            g["pass"] = g["pass"] and not g["tolerances"]
     except (ValueError, RuntimeError, OSError, ImportError) as exc:
         print(json.dumps({"ok": False, "error": str(exc)}))
         return 2

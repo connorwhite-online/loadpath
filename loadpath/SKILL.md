@@ -1443,8 +1443,11 @@ step-by-step guide, a wiring diagram with rail checks, close-ups of every mount 
 hero-render script. `loadpath guide docs` (MCP: `loadpath_guide(topic="docs")`) has the whole workflow and rules.
 
 A part going to a machine shop also needs a sheet: `loadpath drawing part.step --out drawing.svg --grade` writes three
-views, sections, hole callouts and positions from datum faces as SVG and full-size DXF. It invents no tolerances:
-pass `--tolerance` and `--material`, or the title block says they are not given (docs/DRAWING.md).
+views, sections, hole callouts and positions from datum faces as SVG and full-size DXF. Add `--study study.json` or
+`--spec order.json` (process, fits, bolts, threads, mounting face, tolerance chains) and every tolerance is printed
+with a mark: calculated, given, or a shop default. Read the sheet's OPEN and CHECK BEFORE ORDERING notes and settle
+them first. A file of several parts gives a sheet each and an assembly sheet; `--buy "M3*"` skips bought ones
+(docs/DRAWING.md).
 
 **No exterior yet, and the designer wants to see what the parts allow:
 `ergoenvelope.py` (docs/ERGO-ENVELOPE.md).** Draw a style field (`sweep` for a
