@@ -32,6 +32,7 @@ from .viewlines import UNCERT_PX, segment_image
 __all__ = ["View", "Piece", "Joint", "read", "level", "drop_details"]
 
 
+TIP = 120.               # degrees a corner turns before the end of a pen line stops visibly short of it
 DETAIL = 0.05            # share of a view's longer side under which feet, buttons and grooves are left out; a convention, reported
 
 
@@ -84,6 +85,20 @@ class View:
     @property
     def error(self):
         return max(UNCERT_PX, self.stroke / 2)
+
+    @property
+    def tips(self):
+        """(joint, piece before, piece after) where two long sides meet at a narrow point; the lips of a groove are no tip."""
+        n = len(self.pieces or ())
+        return [(j, self.pieces[i - 1], self.pieces[i]) for i, j in enumerate(self.joints or ()) if n > 2 and j.radius == 0 and j.turn > TIP
+                and min(self.pieces[i - 1].length, self.pieces[i].length) > 20 * self.error]
+
+    @property
+    def box(self):
+        """Lowest and highest corner of what is drawn. The middle of a pen line stops short of an acute corner, so
+        there the crossing of the two sides counts."""
+        P = np.vstack([self.outline] + [t[0].at for t in self.tips])
+        return np.array([P.min(0), P.max(0)])
 
     def turned(self, P, back=False):
         a = np.radians(-self.tilt if back else self.tilt)
@@ -542,7 +557,12 @@ def read(image, kind="side", outline=None, detail=None):
         if v.ink is not None and v.details:      # a button or a cord skews the axis too
             v.outline, v.tilt = v.turned(v.outline, back=True), 0.
             level(v, kind)
-    if v.ink is not None and kind != "side":
+    return described(v, kind)
+
+
+def described(v, kind):
+    """Fill in a levelled view's pieces and joints; drawn `top` and `front` views (a pen `stroke` is known) become their own mirror image."""
+    if v.stroke and kind != "side":
         shift = v.outline
         v.outline, d = mirrored(v.outline, kind)
         v.lopsided = float(np.percentile(d, 99))
@@ -550,7 +570,12 @@ def read(image, kind="side", outline=None, detail=None):
         v.shift = np.zeros(2)
         v.shift[axis] = (shift.min(0) + shift.max(0))[axis] / 2 - (v.outline.min(0) + v.outline.max(0))[axis] / 2
     v.pieces, v.joints, P = describe(v.outline, v.error, raw=True)
-    if v.ink is not None and kind != "side" and v.joints:
+    for j, a, b in v.tips:
+        # two lines meeting at a narrow tip cross somewhere along it: the drawing itself shows where it ends
+        ahead = a.tangent(j.at) - b.tangent(j.at)
+        ahead = ahead / np.linalg.norm(ahead)
+        j.at = j.at + max(0., ((P - j.at) @ ahead)[np.linalg.norm(P - j.at, axis=1) < 10 * v.error].max(initial=0.)) * ahead
+    if v.stroke and kind != "side" and v.joints:
         mid = (v.outline.min(0) + v.outline.max(0)) / 2
         v.outline, v.shift = v.outline - mid, v.shift + mid
         for p in v.pieces:

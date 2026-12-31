@@ -9,7 +9,11 @@ views, and is the sum of those two curves (a surface of translation):
     side   x = w(z) from the top view  + d(y) from the front view - max d
     end    z = e(y) from the side view + p(x) from the top view   - max p
 
-which is an exact B-spline, meets both outlines, and lets a sloping top carry its crown
+A body that narrows a lot along its length would run out of width at the top this way; its sides may instead be
+scaled, x = w(z) d(y) / max d. Two outlines cannot tell the two apart by themselves, so the sum is the
+rule and the scaled side is taken only where the sum misses a drawn outline.
+
+Each is an exact B-spline, meets both outlines, and lets a sloping top carry its crown
 and its chamfers with it. The walls are carried on past their corners and
 cut each other, so an edge is the exact crossing of two walls and as sharp as drawn.
 
@@ -29,6 +33,7 @@ import numpy as np
 
 __all__ = ["build", "silhouettes"]
 
+CREASE = 10.                                     # degrees; `classa.check` takes a smaller turn between two faces for a failed join, not a crease
 GRIP = np.array([0., 0.35, 0.70])                # blend poles along the setback; any that keep the comb single-humped serve
 SHARE = ((1 - GRIP) @ [1, 5, 10]) / 32           # how much of the setback the blend's middle keeps
 
@@ -147,9 +152,62 @@ class Run:
 
 # ---------------------------------------------------------------- outlines to runs
 
-def _walls(view, scale):
-    """The outline cut into right, upper, left and lower runs, each counter-clockwise, and the four corners between
-    them (radius, mm): right-upper, upper-left, left-lower, lower-right. `scale` maps px to mm by axis."""
+def _splice(stretch, tolerance):
+    """Lines and arcs that run on smoothly, as quintics joined with one tangent and one curvature: a line stays a
+    line right up to the arc, and the arc eases into it. None where that leaves the drawn pieces by more than the tolerance."""
+    def ends(q, last):
+        if len(q) == 6:
+            t = (q[-1] - q[0]) / np.linalg.norm(q[-1] - q[0])
+            return t, 0.
+        a, b, c = (q[-1], q[-3], q[-5]) if last else (q[0], q[2], q[4])
+        u, v = a - b, b - c
+        n = lambda w: np.array([-w[1], w[0]])                                 # noqa: E731
+        d = 2 * (u[0] * v[1] - u[1] * v[0])
+        if abs(d) < 1e-15 * tolerance:
+            return (u if last else -u) / np.linalg.norm(u), 0.
+        o = b + (n(v) * (u @ u) + n(u) * (v @ v)) * np.array([1, 1]) / d      # circle through the three, about b
+        r = a - o
+        t = n(r) / np.linalg.norm(r)
+        way = np.sign(t @ (q[-1] - q[-2] if last else q[1] - q[0]))
+        return t * way, way / np.linalg.norm(r)
+
+    at = [[*ends(q, False), *ends(q, True)] for q in stretch]
+    out = []
+    for i, q in enumerate(stretch):
+        t0, k0, t1, k1 = at[i]
+        if i:                                     # a line gives way to nothing; two arcs meet half way
+            t, k = at[i - 1][2:]
+            t0, k0 = (t, 0.) if len(stretch[i - 1]) == 6 else (t0, 0.) if len(q) == 6 else ((t + t0) / np.linalg.norm(t + t0), (k + k0) / 2)
+        if i + 1 < len(stretch):
+            t, k = at[i + 1][:2]
+            t1, k1 = (t1, 0.) if len(q) == 6 else (t, 0.) if len(stretch[i + 1]) == 6 else ((t + t1) / np.linalg.norm(t + t1), (k + k1) / 2)
+        if len(q) == 6:
+            if t0 @ at[i][0] < 1 - 1e-12:         # two lines cannot run on smoothly
+                return None
+            out.append(q)
+            continue
+        size = np.linalg.norm(np.diff(q, axis=0), axis=1).sum()
+        turn = abs(at[i][1]) * size
+        parts = max(1, int(np.ceil(turn / (np.pi / 4))))
+        cut = np.linspace(0, len(q) - 1, parts + 1).round().astype(int)
+        for a, b in zip(cut[:-1], cut[1:]):
+            h = size / parts / 5
+            p = q[a:b + 1]
+            mid = lambda j: (q[j + 1] - q[j - 1]) / np.linalg.norm(q[j + 1] - q[j - 1])              # noqa: E731
+            (u, k), (v, m) = (t0, k0) if a == 0 else (mid(a), at[i][1]), (t1, k1) if b == len(q) - 1 else (mid(b), at[i][1])
+            n = lambda w: np.array([-w[1], w[0]])                             # noqa: E731
+            P = np.array([p[0], p[0] + h * u, p[0] + 2 * h * u + 1.25 * k * h * h * n(u),
+                          p[-1] - 2 * h * v + 1.25 * m * h * h * n(v), p[-1] - h * v, p[-1]])
+            d = p[:, None] - _bezier(P, np.linspace(0, 1, 257))[None]
+            if np.sqrt((d ** 2).sum(2)).min(1).max() > tolerance:
+                return None
+            out.append(P)
+    return out
+
+
+def _runs(view, scale):
+    """The outline as quintic pieces counter-clockwise from a corner, one list for each stretch between corners, and
+    the corner (radius in mm, turn) each starts from. `scale` maps px to mm by axis; a sharp corner under CREASE is a smooth join."""
     n = len(view.pieces)
     if n < 2:
         raise ValueError("a round outline has no walls")
@@ -166,22 +224,34 @@ def _walls(view, scale):
         Q = (p.centre + abs(p.radius) * np.column_stack([np.cos(w := u + turn * np.linspace(0, 1, 65)), np.sin(w)])) * scale
         ease = np.linspace(0, 1, 65)[:, None]
         segments.append([Q + (1 - ease) * (a - Q[0]) + ease * (b - Q[-1])])
-    # one curve for pieces that run on smoothly
-    start = next((i for i, j in enumerate(view.joints) if j.radius is not None), None)
-    if start is None:
+    smooth = [j.radius is None or (not j.radius and abs(j.turn) < CREASE) for j in view.joints]
+    if all(smooth):
         raise ValueError("an outline with no corner has no walls")
     runs, corners = [], []
-    for i in np.roll(np.arange(n), -start):
-        j = view.joints[i]
-        if j.radius is None:
-            Q = [q if len(q) > 6 else _bezier(q, np.linspace(0, 1, 65)) for q in (runs[-1][0], segments[i][0])]
-            runs[-1] = [np.vstack([Q[0][:-1], Q[1]])]
+    for i in np.roll(np.arange(n), -smooth.index(False)):
+        if smooth[i]:
+            runs[-1].append(segments[i][0])
         else:
-            runs.append(segments[i])
-            corners.append((j.radius * size, j.turn))
+            runs.append([segments[i][0]])
+            corners.append((view.joints[i].radius * size, view.joints[i].turn))
     fine = view.error * size
-    runs = [_fit(s[0], fine) if len(s[0]) > 6 else s for s in runs]
-    n = len(runs)
+
+    def one(stretch):
+        """One curve for pieces that run on smoothly."""
+        if len(stretch) == 1:
+            return stretch if len(stretch[0]) == 6 else _fit(stretch[0], fine)
+        Q = [q if len(q) > 6 else _bezier(q, np.linspace(0, 1, 65)) for q in stretch]
+        return _splice(stretch, fine) or _fit(np.vstack([q[:-1] for q in Q[:-1]] + [Q[-1]]), fine)
+
+    runs = [one(r) for r in runs]
+    return runs, corners
+
+
+def _walls(view, scale):
+    """The outline cut into right, upper, left and lower runs, each counter-clockwise, and the four corners between
+    them (radius, mm): right-upper, upper-left, left-lower, lower-right."""
+    runs, corners = _runs(view, scale)
+    n, size = len(runs), float(np.mean(scale))
     ends = np.array([[r[0][0], r[-1][-1]] for r in runs])
     chord = ends[:, 1] - ends[:, 0]
     upright = np.abs(chord[:, 1]) > np.abs(chord[:, 0])
@@ -190,8 +260,10 @@ def _walls(view, scale):
         far = np.array([max((_bezier(b, np.linspace(0, 1, 9))[:, 0] * sign).max() for b in r) for r in runs])
         facing = upright & (chord[:, 1] * sign > 0)
         best = np.flatnonzero(facing & (far >= far.max() - 2 * view.error * size))
-        if not len(best):
-            raise ValueError(f"the outline comes to a point at its {name}: not a form with walls")
+        if not len(best):                        # comes to a point: the corner there parts upper from lower
+            tip = int(np.argmax([r[0][0, 0] * sign for r in runs]))
+            kinds[name] = tip, None
+            continue
         k = best[np.argmax(np.abs(chord[best, 1]))]
         lo = hi = k
         while facing[(hi + 1) % n] and hi + 1 - lo < n:
@@ -207,11 +279,14 @@ def _walls(view, scale):
         return Run([runs[i] for i in idx], [corners[i] for i in idx[1:]])
 
     (r0, r1), (l0, l1) = kinds["right"], kinds["left"]
-    if (l0 - r1) % n < 2 or (r0 - l1) % n < 2:
+    # the first run after each end; a point has no run of its own
+    after = lambda a, b: a if b is None else (b + 1) % n                    # noqa: E731
+    up, down = after(r0, r1), after(l0, l1)
+    if (l0 - up) % n < 1 or (r0 - down) % n < 1:
         raise ValueError("the outline has no top or underside")
-    walls = {"right": take(r0, r1), "upper": take(r1 + 1, l0 - 1), "left": take(l0, l1), "lower": take(l1 + 1, r0 - 1)}
-    between = {"right-upper": corners[(r1 + 1) % n], "upper-left": corners[l0],
-               "left-lower": corners[(l1 + 1) % n], "lower-right": corners[r0]}
+    walls = {"right": None if r1 is None else take(r0, r1), "upper": take(up, l0 - 1),
+             "left": None if l1 is None else take(l0, l1), "lower": take(down, r0 - 1)}
+    between = {"right-upper": corners[up], "upper-left": corners[l0], "left-lower": corners[down], "lower-right": corners[r0]}
     return walls, between
 
 
@@ -233,6 +308,10 @@ def _cuts(A, B):
         beyond.append(out)
     return ([(core[0], core[1], None, None)] + [(r, core[1], "A", c) for r, c in beyond[0]]
             + [(core[0], r, "B", c) for r, c in beyond[1]])
+
+
+def _parts(kind, A, B):
+    return [(A, B, None, None)] if kind == "scaled" else _cuts(A, B)         # a product never counts a drop twice
 
 
 def _flip(run, axis):
@@ -325,13 +404,16 @@ def _place(kind, top):
     """Sum of an A curve and a B curve as points (x, y, z); `top` is the B run's extreme, which the A curve already holds."""
     if kind == "level":                          # A (z, y), B (x, y)
         return lambda a, b: np.stack(np.broadcast_arrays(b[..., 0], a[..., 1] + b[..., 1] - top, a[..., 0]), -1)
+    if kind == "scaled":                         # A (z, x), B (x, y)
+        return lambda a, b: np.stack(np.broadcast_arrays(a[..., 1] * b[..., 0] / top, b[..., 1], a[..., 0]), -1)
     if kind == "side":                           # A (z, x), B (x, y)
         return lambda a, b: np.stack(np.broadcast_arrays(a[..., 1] + b[..., 0] - top, b[..., 1], a[..., 0]), -1)
     return lambda a, b: np.stack(np.broadcast_arrays(b[..., 1], a[..., 1], a[..., 0] + b[..., 0] - top), -1)     # A (z, y), B (z, x)
 
 
-def build(side, top, front, length):
+def build(side, top, front, length, scaled=False):
     """Views read by `drawingview` to a solid, x width, y height, z length, centred on the outlines' extents.
+    `scaled`: the front outline's sides narrow in proportion to the width instead of keeping their shape.
     Returns (solid, report)."""
     from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
     from OCP.gp import gp_Pnt
@@ -340,7 +422,7 @@ def build(side, top, front, length):
         """A copy in mm about the middle of its corners' extents."""
         import copy
         v = copy.deepcopy(view)
-        mid = (view.outline.min(0) + view.outline.max(0)) / 2
+        mid = view.box.mean(0)
         for p in v.pieces:
             p.points = p.points - mid
             if p.centre is not None:
@@ -349,7 +431,7 @@ def build(side, top, front, length):
             j.at = j.at - mid
         return _walls(v, np.asarray(scale, float))
 
-    size = {n: np.ptp(v.outline, axis=0) for n, v in (("side", side), ("top", top), ("front", front))}
+    size = {n: np.ptp(v.box, axis=0) for n, v in (("side", side), ("top", top), ("front", front))}
     s, t = length / size["side"][0], length / size["top"][0]
     width, height = size["top"][1] * t, size["side"][1] * s
     S, cs = framed(side, [s, s])
@@ -357,35 +439,56 @@ def build(side, top, front, length):
     F, cf = framed(front, [width / size["front"][0], height / size["front"][1]])
     ef, et = front.error * width / size["front"][0], top.error * t
     F = {"upper": _even(F["upper"], 0, ef), "lower": _even(F["lower"], 0, ef), "right": F["right"]}
-    T = {"right": _even(T["right"], 1, et), "left": _even(T["left"], 1, et), "upper": T["upper"]}
-    # each B curve counts from the outline's own extreme: its corner may lie further out where a round is drawn
+    T = {k: T[k] and _even(T[k], 1, et) for k in ("right", "left")} | {"upper": T["upper"]}
+    if not F["right"]:
+        raise ValueError("the front view comes to a point at its sides: not a form with walls")
+    # each B curve counts from its own extreme, or from the outline's where the corner lies further out than the round drawn there
+    def most(run, axis, sign, half):
+        far = max((_bezier(c, np.linspace(0, 1, 33))[:, axis] * sign).max() for s in run.segments for c in s) if run else half
+        return sign * min(far, half)
+
     walls = {
-        "top": ("level", S["upper"], F["upper"], height / 2),
-        "bottom": ("level", S["lower"], F["lower"], -height / 2),
-        "side": ("side", T["upper"], F["right"], width / 2),
-        "end": ("end", S["right"], T["right"], length / 2),
-        "start": ("end", S["left"], T["left"], -length / 2),
+        "top": ("level", S["upper"], F["upper"], most(F["upper"], 1, 1, height / 2)),
+        "bottom": ("level", S["lower"], F["lower"], most(F["lower"], 1, -1, height / 2)),
+        "side": ("scaled" if scaled else "side", T["upper"], F["right"], most(F["right"], 0, 1, width / 2)),
+        "end": ("end", S["right"], T["right"], most(T["right"], 0, 1, length / 2)),
+        "start": ("end", S["left"], T["left"], most(T["left"], 0, -1, length / 2)),
     }
+    # where a view comes to a point the walls beside it meet, and there is no end to cut
+    walls = {k: w for k, w in walls.items() if w[1] and w[2]}
     corner = {frozenset(k): r for k, r in {
         ("top", "side"): cf["right-upper"], ("bottom", "side"): cf["lower-right"],
         ("top", "end"): cs["right-upper"], ("top", "start"): cs["upper-left"],
         ("bottom", "start"): cs["left-lower"], ("bottom", "end"): cs["lower-right"],
         ("side", "end"): ct["right-upper"], ("side", "start"): ct["upper-left"]}.items()}
+    points = [c for c, r in ((cs["lower-right"], S["right"]), (cs["left-lower"], S["left"])) if r is None]
+    if points:
+        corner[frozenset(("top", "bottom"))] = min(points)
     box = np.array([width, height, length])
     reach = 2 * float(np.linalg.norm(box))
     lo = -0.55 * box
     solid = BRepPrimAPI_MakeBox(gp_Pnt(*map(float, lo)), gp_Pnt(*map(float, -lo))).Solid()
     sheets = []
     for name, (kind, A, B, ext) in walls.items():
-        for k, (a, b, beyond, radius) in enumerate(_cuts(A, B)):
+        for k, (a, b, beyond, radius) in enumerate(_parts(kind, A, B)):
             sheet = _sheet(a, b, _place(kind, ext), reach)
             solid, cut = _split(solid, sheet, [0, 0, 0])
             sheets.append((name, k, beyond, radius or (0., 0.), sheet))
-            if kind == "side":
+            if name == "side":
                 sheet = _mirror(sheet)
                 solid, cut = _split(solid, sheet, [0, 0, 0])
                 sheets.append((name, k, beyond, radius or (0., 0.), sheet))
-    rep = {"sizeMm": box.tolist(), "walls": {n: len(_cuts(w[1], w[2])) for n, w in walls.items()}}
+    # an end that is an edge from the side still has its corners drawn round in the top view: cut straight down
+    for name, first, last, r in (("right", "right", "upper", ct["right-upper"][0]), ("left", "upper", "left", ct["upper-left"][0])):
+        if S[name] is None and T[first] and T[last] and r:
+            _, blend, _ = _round(T[first].segments[-1][-1], T[last].segments[0][0], r)
+            t0, t1 = _end(blend, False)[0], _end(blend, True)[0]
+            around = Run([[_line(blend[0] - r * t0, blend[0]), blend, _line(blend[-1], blend[-1] + r * t1)]], [])
+            sheet = _sheet(Run([[_line(np.array([0., -1.]), np.array([0., 1.]))]], []), around,
+                           lambda a, b: np.stack(np.broadcast_arrays(b[..., 1], a[..., 1], b[..., 0]), -1), reach)
+            for cutter in (sheet, _mirror(sheet)):
+                solid, _ = _split(solid, cutter, [0, 0, 0])
+    rep = {"sizeMm": box.tolist(), "walls": {n: len(_parts(*w[:3])) for n, w in walls.items()}}
     return _soften(solid, sheets, corner, rep, max(side.error * s, et, ef))
 
 

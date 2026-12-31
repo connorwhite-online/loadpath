@@ -1121,7 +1121,8 @@ def main(argv=None):
     vs = sub.add_parser("views-step", help="side and top concept pictures (and a front one) to one closed body, no mesh and no "
                                            "depth to supply; line drawings keep the edges they show")
     vs.add_argument("side", help="length across, height up, on a plain background")
-    vs.add_argument("top", help="length across the same way round as the side view, width up")
+    vs.add_argument("top", nargs="?", help="length across the same way round as the side view, width up; not needed "
+                                           "when the front view is a circle")
     vs.add_argument("--front", help="width across, height up: sets the section shape, else it is an ellipse")
     vs.add_argument("--length", required=True, type=float, help="the product's length, mm")
     vs.add_argument("--turn-top", action="store_true", help="the top view is drawn end for end: turn it round")

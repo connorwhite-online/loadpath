@@ -116,9 +116,35 @@ def sketch(outline, lines=(), px=8, wobble=1.2, tilt=1., stroke=5, seed=0):
 
 def drawing(name, **pen):
     """Side, top and front line drawings of `block` (one radius all over) or `wedge` (a sharp
-    ridge across, round ends, a seam all round), 120 x 60 x 30 mm."""
+    ridge across, round ends, a seam all round) or `domed` (a box with a spherical cap on top), 120 x 60 x 30 mm; `chisel`, a
+    box brought to an edge; `scooped`, a round bottle with a thumb scoop on both sides."""
     def box(w, h, r):
         return [(-w, -h, r), (w, -h, r), (w, h, r), (-w, h, r)]
+    def cap(half, foot, high):
+        """A box outline 20 mm high standing at -15 with a spherical cap on it, `foot` to `-foot`, `high` over the box."""
+        r = (foot ** 2 + high ** 2) / 2 / high
+        t = np.linspace(np.arcsin(foot / r), -np.arcsin(foot / r), 81)
+        arc = np.column_stack([r * np.sin(t), 5 + high - r + r * np.cos(t)])
+        return np.vstack([[[-half, -15], [half, -15], [half, 5]], arc, [[-half, 5]]])
+
+    if name == "scooped":                        # a 40 mm rod with a 16 mm neck and two flat thumb scoops, 120 mm long
+        z = np.linspace(-40, 20, 121)
+        floor = 12 + ((z + 10) / 30) ** 2 * 8                       # 8 mm deep in the middle, out at both ends
+        upper = np.vstack([[[60, 8], [40, 8], [40, 20]], np.column_stack([z, floor])[::-1], [[-60, 20]]])
+        plain = np.array([[60, 8], [40, 8], [40, 20], [-60, 20]])
+        whole = lambda P: np.vstack([P, P[::-1] * [1, -1]])                  # noqa: E731
+        t, rim = np.linspace(0, 2 * np.pi, 121), np.sqrt(np.maximum(400 - floor ** 2, 0))
+        shapes = {"side": (whole(upper), ()), "front": (20 * np.column_stack([np.cos(t), np.sin(t)])[:-1], ()),
+                  "top": (whole(plain), [np.vstack([np.column_stack([z, rim]), np.column_stack([z, -rim])[::-1]])])}
+        return {n: sketch(c, lines, seed=k, **pen) for k, (n, (c, lines)) in enumerate(shapes.items())}
+    if name == "chisel":                         # a 120 x 60 x 30 mm box brought to an edge
+        shapes = {"side": (np.array([[-60, -15], [60, 0], [-60, 15.]]), ()), "top": (rounded(box(60, 30, 0)), ()), "front": (rounded(box(30, 15, 0)), ())}
+        return {n: sketch(c, lines, seed=k, **pen) for k, (n, (c, lines)) in enumerate(shapes.items())}
+    if name == "domed":                          # a 120 x 60 x 20 mm box, a cap 10 mm high on a 40 mm circle
+        t = np.linspace(0, 2 * np.pi, 121)
+        shapes = {"side": (cap(60, 20, 10), [[(-20, 5), (20, 5)]]), "front": (cap(30, 20, 10), [[(-20, 5), (20, 5)]]),
+                  "top": (rounded(box(60, 30, 0)), [np.column_stack([20 * np.cos(t), 20 * np.sin(t)])])}
+        return {n: sketch(c, lines, seed=k, **pen) for k, (n, (c, lines)) in enumerate(shapes.items())}
     if name == "block":
         shapes = {"side": (box(60, 15, 8), ()), "top": (box(60, 30, 8), ()), "front": (box(30, 15, 8), ())}
     else:

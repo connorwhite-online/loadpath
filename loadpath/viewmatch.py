@@ -126,8 +126,8 @@ def confirm(solid, views, scale):
     for name, v in views.items():
         if v.ink is None:
             continue
-        inner = Polygon(v.outline - (v.outline.min(0) + v.outline.max(0)) / 2).buffer(-3 * v.error)
-        mid = (v.outline.min(0) + v.outline.max(0)) / 2
+        inner = Polygon(v.outline - v.box.mean(0)).buffer(-3 * v.error)
+        mid = v.box.mean(0)
         rows = []
         for P in lines:
             Q = P[:, axes[name]] * scale[name]

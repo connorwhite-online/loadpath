@@ -328,24 +328,31 @@ def _turned_round(view):
 
 def body_with_edges(side, top, front, out, *, length, detail=None):
     """Three views to a solid with sharp edges where the outlines have sharp
-    corners and blends where they are drawn round (`drawingview` reads, `drawnbody` builds).
+    corners and blends where they are drawn round (`drawingview` reads, `drawnbody` builds, and
+    `drawnround` when the front view is a circle or an ellipse; `top` may then be None for a circle).
     The limit is twice what each drawing resolves (`View.error`), since outline and fit both carry it.
 
     Raises ValueError when the views contradict each other: a top view that only matches turned round,
     or front and side heights further apart than the smallest detail kept."""
-    from scipy.spatial import cKDTree
-    from . import booleans, classa, viewmatch, drawnbody
-    from .drawingview import DETAIL, _spaced, read
-    from .step import read_step
-    from .surfacing import write_step
+    from . import drawnbody, drawnround, viewmatch
+    from .drawingview import DETAIL, read
 
-    def one(view, kind):
+    def one(view, kind, detail=detail):
         traced = isinstance(view, (list, np.ndarray)) and np.ndim(view) == 2 and np.shape(view)[1] == 2
         return read(None if traced else view, kind, outline=view if traced else None, detail=detail)
 
     length = float(length)
-    views = {"side": one(side, "side"), "top": one(top, "top"), "front": one(front, "front")}
-    size = {n: np.ptp(v.outline, axis=0) for n, v in views.items()}
+    views = {"front": one(front, "front")}
+    turned = drawnround.ellipse(views["front"]) is not None
+    if turned:
+        # a turned body is symmetric in every long view, and a step in its profile is a ring, not a detail to leave out
+        views["side"] = one(side, "top", 0 if detail is None else detail)
+        views["top"] = views["side"] if top is None else one(top, "top", 0 if detail is None else detail)
+    elif top is None:
+        raise ValueError("the front view is not a circle: a top view is needed as well")
+    else:
+        views["side"], views["top"] = one(side, "side"), one(top, "top")
+    size = {n: np.ptp(v.box, axis=0) for n, v in views.items()}
     width, height = length * size["top"][1] / size["top"][0], length * size["side"][1] / size["side"][0]
     seen = width * size["front"][1] / size["front"][0]
     cross = {"heightSideMm": float(height), "heightFrontMm": float(seen), "limitMm": float(height * (detail or DETAIL))}
@@ -354,25 +361,74 @@ def body_with_edges(side, top, front, out, *, length, detail=None):
         raise ValueError(f"the views disagree: {height:.2f} mm high from the side, {seen:.2f} mm from the front"
                          + (" (small raised details left out)" if any(v.details for v in views.values()) else ""))
     round_, lines = None, []
-    if views["side"].ink is not None and views["front"].ink is not None:
+    if views["side"].ink is not None and views["front"].ink is not None and not turned:
         lines = [h * height for h in viewmatch.level_lines(views["side"], views["front"])]
-    if views["side"].ink is not None and views["top"].ink is not None:
+    if views["side"].ink is not None and views["top"].ink is not None and top is not None:
         round_ = viewmatch.end_for_end(views["side"], views["top"])
         if round_["verdict"] == "turned round":
             raise ValueError("the top view is drawn the other way round from the side view: the lines across both match only when it is "
                              f"turned end for end ({round_['turned']:.2f} against {round_['asDrawn']:.2f} as drawn, chance {round_['chance']:.2f})")
+    found = {"crossCheck": cross, "topView": round_, "linesRoundMm": lines}
+    box = {"side": (length, height), "top": (length, width), "front": (width, height)}
+    scale = {n: size[n] / box[n] for n in views}
+    if turned:
+        solid, built = drawnround.turned(views["side"], None if top is None else views["top"], views["front"], length)
+        return {**_held(solid, views, scale, out), "route": "turned", **_told(built), **found, "scoops": built["scoops"],
+                "assumed": ["orthographic views", "the section is the front view's ellipse at every station"]
+                + (["the top view is the same as the side view"] if top is None else [])}
+    # a round part standing on the top is made apart from the body it stands on
+    whole = {n: one(v, n, 0) for n, v in (("side", side), ("front", front))} if views["front"].joints else None
+    part = whole and drawnround.raised(views, whole, scale)
+    plain, stand = (part[0], part[1]) if part else (views, None)
 
-    solid, built = drawnbody.build(views["side"], views["top"], views["front"], length)
+    def build(**how):
+        solid, built = drawnbody.build(plain["side"], plain["top"], plain["front"], length, **how)
+        if stand:
+            solid = stand(solid, built)
+            built["sizeMm"] = [width, height, length]
+        return solid, built
+
+    solid, built = build()
+    held, sides = _held(solid, views, scale, out), "sum"
+    if not held["ok"]:
+        # sides that narrow in proportion to the width, if the drawing is met that way
+        try:
+            other = build(scaled=True)
+            again = _held(other[0], views, scale, out)
+        except (ValueError, RuntimeError):
+            again = None
+        worst = lambda h: max(r["p99Px"] / r["limitPx"] for r in h["views"].values())                  # noqa: E731
+        if again and (again["ok"], -worst(again)) > (held["ok"], -worst(held)):
+            solid, built, held, sides = *other, again, "scaled"
+        else:
+            held = _held(solid, views, scale, out)
+    return {**held, "route": "edges", **_told(built), **found, "sides": sides, "raised": part[2] if part else None,
+            "assumed": ["orthographic views", "left-right mirror symmetry",
+                        "each wall is the sum of the two outlines that show it edge-on" if sides == "sum"
+                        else "the sides narrow in proportion to the width; every other wall is the sum of the two outlines that show it edge-on",
+                        "details smaller than a twentieth of a view are left out"]}
+
+
+def _told(built):
+    return {"sizeMm": [float(v) for v in built["sizeMm"]], "edges": built["edges"], "blends": built["blends"],
+            "whyNotContinuous": built.get("whyNotContinuous"), "leftSharp": built.get("leftSharp", [])}
+
+
+def _held(solid, views, scale, out):
+    """Write the solid, read it back and hold it against every drawn outline."""
+    from scipy.spatial import cKDTree
+    from . import booleans, classa, drawnbody, viewmatch
+    from .drawingview import _spaced
+    from .step import read_step
+    from .surfacing import write_step
     write_step(solid, str(out))
     back = read_step(str(out))
     quality = classa.check(back, detail=True)
     closed = quality["counts"]["openEdges"] == 0 and booleans.is_valid(back)
-    box = {"side": (length, height), "top": (length, width), "front": (width, height)}
-    scale = {n: size[n] / box[n] for n in views}
     rows = {}
     for n, P in drawnbody.silhouettes(back).items():
         o = views[n].outline
-        Q = _spaced(o - (o.min(0) + o.max(0)) / 2, 0.5)
+        Q = _spaced(o - views[n].box.mean(0), 0.5)
         P = _spaced(P * scale[n], 0.5)
         d = np.r_[cKDTree(P).query(Q)[0], cKDTree(Q).query(P)[0]]
         k = 1 / scale[n][0]
@@ -380,14 +436,9 @@ def body_with_edges(side, top, front, out, *, length, detail=None):
                    "maxPx": float(d.max()), "mmPerPixel": float(k), "limitPx": 2 * views[n].error, "strokePx": views[n].stroke,
                    "tiltDeg": views[n].tilt, "lopsidedPx": views[n].lopsided, "leftOut": views[n].details}
     met = all(r["p99Px"] <= r["limitPx"] for r in rows.values())
-    return {"step": str(out), "ok": bool(met and closed), "closed": bool(closed), "route": "edges", "views": rows,
+    return {"step": str(out), "ok": bool(met and closed), "closed": bool(closed), "views": rows,
             "limitPx": max(r["limitPx"] for r in rows.values()), "limitMm": max(r["limitPx"] * r["mmPerPixel"] for r in rows.values()),
-            "sizeMm": built["sizeMm"], "edges": built["edges"], "blends": built["blends"],
-            "whyNotContinuous": built.get("whyNotContinuous"), "leftSharp": built.get("leftSharp", []), "faces": quality["counts"]["faces"],
-            "crossCheck": cross, "topView": round_, "linesRoundMm": lines, "innerLines": viewmatch.confirm(back, views, scale), "quality": quality, "body": None,
-            "assumed": ["orthographic views", "left-right mirror symmetry",
-                        "each wall is the sum of the two outlines that show it edge-on",
-                        "details smaller than a twentieth of a view are left out"]}
+            "faces": quality["counts"]["faces"], "innerLines": viewmatch.confirm(back, views, scale), "quality": quality, "body": None}
 
 
 def body_from_views(side, top, out, *, length, front=None, tolerance_px=None, turn_top=False):
@@ -397,7 +448,7 @@ def body_from_views(side, top, out, *, length, front=None, tolerance_px=None, tu
 
     With a front view, line drawings go to `body_with_edges`, and so do pictures
     it follows closer than one smooth skin does. `turn_top`: the top view is
-    drawn end for end, turn it round."""
+    drawn end for end, turn it round. `top` may be None when the front view is a circle."""
     from . import classa
     from .step import read_step
     from .surfacing import sew_solid, write_step
@@ -408,8 +459,12 @@ def body_from_views(side, top, out, *, length, front=None, tolerance_px=None, tu
         raise ValueError("length must be a positive finite dimension in mm")
     px = UNCERT_PX if tolerance_px is None else float(tolerance_px)
 
-    if turn_top:
+    if turn_top and top is not None:
         top = _turned_round(top)
+    if top is None:
+        if front is None:
+            raise ValueError("expected a top view, or a round front view that makes one unnecessary")
+        return body_with_edges(side, None, front, out, length=length)
     drawn = [_line_art(v) for v in (side, top) + (() if front is None else (front,))]
     if any(drawn):
         if front is None:
