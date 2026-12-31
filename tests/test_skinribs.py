@@ -1,11 +1,25 @@
 # ci-group: analysis
 """An even wall with sized ribs (skinribs.py) on a small shell with a mount standing off its floor."""
+import os
+
 import numpy as np
 import pytest
 
 pytest.importorskip("numba")
-from loadpath.skinribs import Interior, Ribs, baseline, making, mirrored, size, solid, tallest_rib  # noqa: E402
-from loadpath.spec import study_from_dict  # noqa: E402
+from loadpath import skinribs
+from loadpath.skinribs import (
+    Interior,
+    Ribs,
+    baseline,
+    covers,
+    design,
+    making,
+    mirrored,
+    size,
+    solid,
+    tallest_rib,
+)
+from loadpath.spec import study_from_dict
 
 
 def _tray(push=60.0, **extra):
@@ -54,7 +68,7 @@ def test_gradients_match_a_step(tray):
     def norm(x):
         r = tray.read(1.2, np.split(x, cuts), tray.bases)
         return r["pnorm"][0][0], r
-    v, r = norm(x)
+    _, r = norm(x)
     g = r["jac"][0][1:] / r["pnorm"][0][1]                         # the jacobian is of the norm scaled to the peak
     d = -g / np.linalg.norm(g)
     up, down = norm(x + 2e-3 * d)[0], norm(x - 2e-3 * d)[0]
@@ -86,3 +100,60 @@ def test_making_follows_the_process():
     assert m["width"] == pytest.approx(LIMITS["moulding"]["rib"][2] * m["wall"]) and m["draft"] == 1.0
     assert RESIN_WALLS["abs"][0] <= m["wall"] <= m["wallMax"] <= RESIN_WALLS["abs"][1]
     assert (m["pull"], m["side"]) == (2, 1)
+
+
+def test_loads_the_wall_model_cannot_read_are_left_to_the_search():
+    assert covers(_tray()) is None
+    assert covers(_tray(structure="search"))
+    push = _tray()["loadCases"][0]["loads"][0]
+    for odd in ({"loads": [dict(push, pressure=0.1)]}, {"loads": [dict(push, direction="any")]},
+                {"loads": [push], "safetyFactor": 1.1}):
+        assert "push" in covers(_tray(loadCases=[dict(name="push", **odd)]))
+    assert "thermal" in covers(_tray(thermal={"heat": []}))
+    assert covers(_tray(goal={"maxDeflection": 0.5}))
+
+
+def test_the_lighter_that_holds_is_delivered_and_neither_is_said(tmp_path, monkeypatch):
+    out = {}
+
+    def write(study, folder, kind, **_):
+        ok, mass = out[kind]
+        os.makedirs(folder, exist_ok=True)
+        with open(os.path.join(folder, "x.stl"), "w") as fh:
+            fh.write(kind)
+        return {"ok": ok, "mass": mass, "stl": "x.stl", "study": "tray", "wall": 1.2, "ribWidth": 1.2,
+                "safetyFactor": 1.6 if ok else 1.2, "goal": 1.5}
+    monkeypatch.setattr(skinribs, "write", write)
+    for sized, kind in ((9.0, "sized"), (11.0, "baseline")):
+        out.update(baseline=(True, 10.0), sized=(True, sized))
+        assert design("s.json", str(tmp_path / "design"), str(tmp_path / "conventional"))["design"] == kind
+        assert (tmp_path / "design" / "tray.stl").read_text() == kind
+    out.update(baseline=(False, 10.0), sized=(False, 9.0))
+    with pytest.raises(ValueError, match="baseline: safety factor 1.20 of 1.5"):
+        design("s.json", str(tmp_path / "none"), str(tmp_path / "conventional"))
+    assert not (tmp_path / "none" / "tray.stl").exists()
+
+
+def test_a_half_is_open_at_the_parting_face_and_keeps_its_lip():
+    # the lower half of a closed box: its wall follows the whole box, and the lip stands past the cut
+    whole = {"type": "box", "min": [-20, -15, 0], "max": [20, 15, 20]}
+    ring = {"type": "subtract", "shapes": [{"type": "box", "min": [-18.8, -13.8, 7], "max": [18.8, 13.8, 12]},
+                                             {"type": "box", "min": [-17.6, -12.6, 6], "max": [17.6, 12.6, 13]}]}
+    d = {"name": "half", "material": "pa12", "process": "sls", "minMember": 1.2, "goal": {"safetyFactor": 1.5},
+         "designSpace": {"type": "intersect", "shapes": [whole, {"type": "box", "min": [-25, -20, -5], "max": [25, 20, 10]}]},
+         "skin": {"thickness": 1.2, "of": whole}, "preserve": [{"id": "lip", "shape": ring}],
+         "keepOut": [{"id": "part", "body": True, "bore": False, "insertFrom": "+z",
+                      "shape": {"type": "box", "min": [-8, -8, 1.2], "max": [8, 8, 5]}}],
+         "supports": [{"shape": {"type": "box", "min": [-20, -15, -1], "max": [20, 15, 0.3]}}],
+         "loadCases": [{"name": "press", "loads": [{"region": "lip", "force": [0, 0, -20]}]}], "resolution": {"pitch": 0.6}}
+    it = Interior(study_from_dict(d), 1.2, 1.2, cell=2.4)
+    it.prepare([])
+    phi = it.fill(1.2, [], it.bases)[0]
+    mesh, _ = solid(it, Ribs(1.2, 1.2, [], []), pitch=0.36)
+    assert mesh.is_watertight and mesh.bounds[1][2] == pytest.approx(12.0, abs=1e-6)
+    assert mesh.contains([[0, 14.4, 5], [18.2, 0, 11], [0, 0, 0.6]]).all()          # wall, lip, floor
+    assert not mesh.contains([[0, 0, 9.5], [12, 0, 9.5], [0, 14.4, 10.5]]).any()       # open, and no wall past the cut
+    walls = 40 * 30 * 1.2 + 2 * (40 + 27.6) * 8.8 * 1.2
+    lip = 2 * (37.6 + 25.2) * 1.2 * 5
+    assert mesh.volume == pytest.approx(walls + lip, rel=0.02)                     # plus the fillets
+    assert phi.sum() * it.model.dv == pytest.approx(mesh.volume, rel=0.05)

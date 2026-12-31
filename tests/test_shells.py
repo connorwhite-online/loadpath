@@ -440,3 +440,29 @@ def test_a_case_on_the_other_half_comes_through_the_seam():
     P = P[push.shape.sdf(P) < 0]
     depth = -shape_from_spec(st["designSpace"], _DIR).sdf(P)
     assert len(P) > 50 and depth.max() < 1.5 + 0.2, (len(P), depth.max() if len(P) else None)
+
+
+def test_a_stop_in_a_part_s_way_in_gives_its_force_to_the_board_mount():
+    # two stops for a socket's plug forces: the board comes in through one, so nothing of it would be left
+    from loadpath.shells import _cut_away, _through_mount
+    box = lambda lo, hi: {"type": "box", "min": lo, "max": hi}  # noqa: E731
+    pads = [{"id": "capture-usb-in", "shape": box([-2, -4, 2], [2, 4, 3])},
+            {"id": "capture-usb-side", "shape": box([12, -4, 2], [13, 4, 6])}]
+    cases = [{"name": "usb-in", "loads": [{"region": "capture-usb-in", "force": [0, 0, 20.0]}]},
+             {"name": "usb-side", "loads": [{"region": "capture-usb-side", "force": [20.0, 0, 0]}]}]
+    h = {"name": "cover", "material": "petg", "process": "fdm", "minMember": 0.8,
+         "designSpace": box([-20, -20, 0], [20, 20, 12]), "skin": {"thickness": 1.2},
+         "preserve": [{"id": "mount-board", "shape": box([-10, -8, 8], [10, 8, 9])}, *pads],
+         "keepOut": [{"id": "board", "bore": False, "body": True, "insertFrom": "-z",
+                      "shape": box([-10, -8, 6], [10, 8, 8])}],
+         "goal": {"safetyFactor": 1.5, "clearances": [{"region": "mount-board", "maxTravel": 0.1, "cases": ["usb-plug"]}]}}
+    gone = _cut_away(h, pads, cases, 0.8, ".")
+    assert list(gone) == ["capture-usb-in"] and "board" in gone["capture-usb-in"]
+    lcs = [{"name": "usb-plug", "loads": [{"region": "mount-board", "force": [0, 0, -20.0]},
+                                          {"region": "skin", "shape": box([-5, -5, 0], [5, 5, 2]), "force": [0, 0, 20.0]}]}]
+    comps = [{"id": "board"}, {"id": "usb", "installedOn": "board"}]
+    assert _through_mount(cases[0], "usb", comps, {"mount-board"}, lcs, h) == "mount-board"
+    F = [ld["force"] for ld in lcs[1]["loads"]]
+    assert F == [[0, 0, 20.0], [0, 0, -20.0]] and lcs[1]["loads"][1]["shape"] == lcs[0]["loads"][1]["shape"]
+    assert h["goal"]["clearances"][0]["cases"] == ["usb-plug", "usb-in"]
+    assert _through_mount(cases[0], "usb", comps, set(), lcs, h) is None

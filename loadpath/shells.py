@@ -1494,6 +1494,55 @@ def _rim(ext, cut, side, width=0.4):
     return cut.band_spec(ext, side, width)
 
 
+def _cut_away(h, pads, cases, min_member, base_dir) -> dict:
+    """{pad id: why} for the stops (capture.py) this half's keep-outs, ways in included, leave too little of
+    to push on: a face that carries its force at the goal's safety factor, and one member square at least."""
+    from .spec import study_from_dict
+
+    st = study_from_dict({**copy.deepcopy(h), "supports": [{"region": "skin"}],
+                          "loadCases": [{"name": "any", "loads": [{"region": "skin", "force": [0, 0, -1.0]}]}],
+                          "goal": {"safetyFactor": 1.0}}, base_dir=base_dir)
+    sf = float((h.get("goal") or {}).get("safetyFactor") or 1.0)
+    out = {}
+    for p, case in zip(pads, cases):
+        shape = next(r.shape for r in st.preserve if r.id == p["id"])
+        lo, hi = (np.asarray(v, float) for v in shape.bounds())
+        F = np.abs(np.asarray(case["loads"][0]["force"], float))
+        n = np.maximum(np.ceil((hi - lo) / (0.1 * min_member)), 4).astype(int)
+        g = np.stack(np.meshgrid(*[lo[i] + (np.arange(n[i]) + 0.5) * (hi[i] - lo[i]) / n[i] for i in range(3)],
+                                 indexing="ij"), -1).reshape(-1, 3)
+        left = shape.sdf(g) < 0
+        by = {}
+        for k in st.keep_out:
+            cut_ = k.shape.sdf(g) < 0
+            by[k.id] = int((cut_ & left).sum())
+            left = left & ~cut_
+        a = int(np.argmax(F))
+        face = left.reshape(n).any(axis=a).sum() * np.prod(np.delete((hi - lo) / n, a))
+        need = max(float(F.max()) * sf / st.material.strength, min_member ** 2)
+        if face < need:
+            out[p["id"]] = f"{max(by, key=by.get)} needs that room ({face:.1f} of {need:.1f} mm^2 left)"
+    return out
+
+
+def _through_mount(case, cid, comps, ids, lcs, h):
+    """A plug force with no stop goes where the socket's others go: into the mount of the board it is soldered
+    to, reacted by the skin it is measured against. Appends the case to `lcs`; the mount's id, or None."""
+    host = next((c.get("installedOn") for c in comps if c["id"] == cid), None)
+    mount = f"mount-{host}"
+    like = next((lc for lc in lcs if str(lc.get("name", "")).startswith(cid + "-")
+                 and any(ld.get("region") == mount for ld in lc["loads"])), None)
+    if mount not in ids or like is None:
+        return None
+    F = np.asarray(case["loads"][0]["force"], float)
+    back = [{**copy.deepcopy(ld), "force": _r(-F, 6)} for ld in like["loads"] if ld.get("region") != mount]
+    lcs.append({"name": case["name"], "loads": [{"region": mount, "force": _r(F, 6)}] + back[:1]})
+    for q in (h.get("goal") or {}).get("clearances") or []:
+        if q.get("cases") and like["name"] in q["cases"]:
+            q["cases"] = list(q["cases"]) + [case["name"]]
+    return mount
+
+
 def _on_wall(spec, half):
     """What passes between the halves passes where their walls meet: the skin within the slice at the cut.
     The slice alone spans the open middle too, and every cell a load touches is kept solid: a watch's back
@@ -2335,6 +2384,22 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
                     transferred.append(lc.get("name"))
         if joint_loads:
             lcs.append({"name": "snap-pull", "loads": joint_loads})
+        if pads[side]:
+            # (a stop in the way in of this half's own parts is cut away again by their keep-outs, and its
+            # force would act on nothing: a watch cover's three stops beside its USB socket all stood where
+            # its board comes in)
+            for pid, why in _cut_away(h, pads[side], pad_cases[side], min_member, base_dir).items():
+                cid, case = next((c_, m_) for c_, v in cap_report.items() for m_ in v["faces"] if m_["id"] == pid)
+                name = f"{cid}-{case['load']}"
+                pads[side] = [p for p in pads[side] if p["id"] != pid]
+                pres[:] = [p for p in pres if p["id"] != pid]
+                pad_limits[side] = [q for q in pad_limits[side] if q["region"] != pid]
+                lost = next(c_ for c_ in pad_cases[side] if c_["name"] == name)
+                pad_cases[side] = [c_ for c_ in pad_cases[side] if c_["name"] != name]
+                cap_report[cid]["faces"] = [m_ for m_ in cap_report[cid]["faces"] if m_["id"] != pid]
+                on = _through_mount(lost, cid, comps, ids, lcs, h)
+                warnings.append(f"capture {cid}: no stop on the {side} for {case['load']}: {why}; the plug's force goes "
+                                + (f"through the solder joints to {on}" if on else "to the other half's mounts"))
         lcs += copy.deepcopy(pad_cases[side])
         if pad_limits[side] and isinstance(h.get("goal"), dict) and \
                 (h["goal"].get("safetyFactor") is not None or h["goal"].get("maxDeflection") is not None):

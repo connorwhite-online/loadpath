@@ -1020,7 +1020,7 @@ def enclosure(brief: dict, base_dir: str | None, out_dir: str, on_progress=None)
         study["milling"] = milling
     elif b.get("process") is not None:
         study["process"] = b["process"]
-    for k in ("resolution", "maxIterations", "printDirection", "drains", "cooling", "feel"):
+    for k in ("resolution", "maxIterations", "printDirection", "drains", "cooling", "feel", "structure"):
         if b.get(k) is not None:
             study[k] = b[k]
     if rattle_targets:
@@ -2507,6 +2507,11 @@ def check_delivered(study_path: str, design_dir: str, quick: bool = False, on_pr
                                             "preserveMissing", "bodies", "bucklingFactor", "thermal", "cases",
                                             "cutCells", "analysisPitch") if k in vr}
         smin = vr.get("safetyFactor")
+        if rep is not None and rep.get("format") == "loadpath.structure/1" and rep.get("safetyFactor") is not None:
+            # ribs on an even wall were read on tetrahedra of this very solid, elements under the wall's
+            # thickness; the grid has a cell or two through such a wall and reads about half (issue 171)
+            out["verify"].update(gridSafetyFactor=smin, safetyFactor=rep["safetyFactor"], reading="tetrahedra")
+            smin = rep["safetyFactor"]
         if sf is not None and smin is not None:
             ok = ok and float(smin) >= 0.98 * float(sf)
         if vr.get("keepOutIntrusion", 0.0) > 1.0:
@@ -2560,7 +2565,7 @@ def _progress_line(ev, _x=None):
 
 
 def _fresh(what: str, *args, on_progress=None, **kw):
-    """_designed or check_delivered run in a fresh Python process, its
+    """_designed, skinribs.design or check_delivered run in a fresh Python process, its
     progress events passed on to on_progress; returns its result. A
     ValueError there is raised here."""
     import subprocess
@@ -2594,7 +2599,9 @@ def _child(job_path: str):
     from .__main__ import _jsonable
 
     job = json.load(open(job_path))
-    fn = {"design": _designed, "check": check_delivered}[job["what"]]
+    from .skinribs import design as _ribbed
+
+    fn = {"design": _designed, "ribs": _ribbed, "check": check_delivered}[job["what"]]
     kw = dict(job["kw"])
     if job["progress"]:
         kw["on_progress"] = _progress_line
@@ -2620,13 +2627,33 @@ def _headline(out: dict) -> tuple[bool, str]:
     return not bad, "passes, the interior standard included: " + i["summary"] if not bad else "not done. " + "; ".join(bad)
 
 
+def _ribs(sp, raw, out_dir, design, half, quick, on_progress) -> str | None:
+    """The half designed as ribs on an even wall (skinribs.design), or why not."""
+    from .skinribs import covers
+
+    why = covers(raw)
+    if why is None:
+        plain = os.path.join(out_dir, "conventional" if half == "whole" else f"conventional-{half}")
+        try:
+            _fresh("ribs", sp, design, plain, rounds=2 if quick else 5, on_progress=on_progress)
+            return None
+        except (ValueError, RuntimeError) as exc:
+            why = str(exc)
+    if on_progress is not None:
+        on_progress({"stage": "design", "message": f"{raw['name']}: the general optimizer, because {why}"}, None)
+    return why
+
+
 def design_and_check(r: dict, out_dir: str, pitches=None, iterations=None, time_limit: float | None = None,
                      quick: bool = False, nonlinear: bool | None = None, on_progress=None) -> dict:
     """Design what run_enclosure wrote and check it as delivered. `r` is
     run_enclosure's result. The design follows the study's blocks: `switch`
     (switch.py), `feel` (feel.py), `cooling` (cooling.py, designed together
     with any switch or feel block; its load cases checked on the part), else
-    `run` for strength and stiffness. A split exterior is two studies, base
+    ribs on an even wall (skinribs.py: the lighter of a plain rib grid and
+    ribs sized to the loads, both confirmed on tetrahedra), and where those
+    do not hold, do not cover the loads, or the study says
+    `structure: "search"`, `run` for strength and stiffness. A split exterior is two studies, base
     and cover, each designed and checked on its own. Writes
     <out>/design[-half]/ and <out>/checks.json; returns {parts: {half:
     checks}, retention, interior, summary, ok}: `ok` needs the interior
@@ -2639,7 +2666,7 @@ def design_and_check(r: dict, out_dir: str, pitches=None, iterations=None, time_
         raw = json.load(open(sp))
         design = os.path.join(out_dir, "design" if half == "whole" else f"design-{half}")
         t0 = time.time()
-        code = 0
+        code, why = 0, None
         try:
             if raw.get("cooling") or raw.get("feel") or raw.get("switch"):
                 # in a process of its own, as the check after it: what the
@@ -2648,7 +2675,7 @@ def design_and_check(r: dict, out_dir: str, pitches=None, iterations=None, time_
                 # alone) was killed beside it
                 _fresh("design", sp, design, pitches=pitches, iterations=iterations, nonlinear=nonlinear,
                        on_progress=on_progress)
-            else:
+            elif (why := _ribs(sp, raw, out_dir, design, half, quick, on_progress)) is not None:
                 argv = ["run", sp, "--out", design, "--viewer", "none"] + \
                     (["--time-limit", str(time_limit)] if time_limit else []) + (["--quick"] if quick else [])
                 # each design in a process of its own, a single part as well as each half: what a run leaves
@@ -2664,6 +2691,8 @@ def design_and_check(r: dict, out_dir: str, pitches=None, iterations=None, time_
             continue
         chk = _fresh("check", sp, design, quick=quick, on_progress=on_progress)
         chk["designSeconds"] = round(time.time() - t0, 1)
+        if why:
+            chk["notRibs"] = why                      # why the general optimizer designed it
         chk["ok"] = bool(chk["ok"] and code in (0, None))
         parts[half] = chk
     out = {"ok": all(p.get("ok") for p in parts.values()), "parts": parts}

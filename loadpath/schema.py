@@ -2397,6 +2397,11 @@ STUDY_SCHEMA = {
                                                          "searches up to 30k cells with no pitch given, else 1."}},
                        "additionalProperties": False},
         "maxIterations": {"type": "integer", "minimum": 1},
+        "structure": {"enum": ["ribs", "search"],
+                      "description": "`loadpath enclosure --run`: how the inside of a skin is designed. ribs (default): an "
+                                     "even wall with ribs and webs sized to the loads (skinribs.py), and the search "
+                                     "where those do not hold or the loads are not plain forces; search: the general "
+                                     "optimizer at once. `run` ignores it."},
         "onePiece": {"type": "boolean",
                      "description": "Hold the part in one piece from the first run: held at one support and "
                                     "free at the others, it must locate them at least as stiffly as a bar of "
@@ -3841,7 +3846,9 @@ ENCLOSURE_SCHEMA = {
         "pathTolerance": {"type": "number", "minimum": 0}, "maxSlide": _POS,
         "material": {"type": "string"}, "minMember": _POS, "process": {}, "goal": {"type": "object"},
         "resolution": {"type": "object"}, "maxIterations": {"type": "integer"}, "printDirection": {},
-        "drains": {}},
+        "drains": {},
+        "structure": {"enum": ["ribs", "search"], "description": "as in a study: ribs on an even wall (default), or the "
+                                                                 "general optimizer"}},
     "required": ["exterior", "components"],
     "additionalProperties": False,
     "$defs": {**_SHAPES, "shape": _SHAPE},

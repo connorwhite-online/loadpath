@@ -563,6 +563,13 @@
       "minimum": 1,
       "description": "Optimizer iterations per outcome (default 120)."
     },
+    "structure": {
+      "enum": [
+        "ribs",
+        "search"
+      ],
+      "description": "`loadpath enclosure --run`: how the inside of a skin is designed. ribs (default): an even wall with ribs and webs sized to the loads (skinribs.py), and the search where those do not hold or the loads are not plain forces; search: the general optimizer at once. `run` ignores it."
+    },
     "onePiece": {
       "type": "boolean",
       "description": "Hold the part in one piece from the first run: held at one support and free at the others, it must locate them at least as stiffly as a bar of the minimum member between them (the part handled and installed). Without it the requirement comes on by itself once a run comes out in pieces that each stand on their own supports (two halves on their own screws), and that run is made again; true saves that first run."
