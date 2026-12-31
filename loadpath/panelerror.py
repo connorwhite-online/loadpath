@@ -78,6 +78,8 @@ Matching subdivision depth to the peak workload was checked against
 analytic quintic slopes, a translated cubic and OpenCascade normals.
 Cell-wise product bounds were compared with NumPy on unequal spans,
 low-degree patches and the reopened disjoint Carrera panels.
+Final area cuts on the affine normal interpolant were checked on a
+bilinear saddle, ruled cubics and the reopened Carrera STEP faces.
 """
 import numpy as np
 from numba import config, njit
@@ -1249,7 +1251,7 @@ def _area_centre(cell, h):
 
 
 @njit(cache=True, boundscheck=True)
-def _fill_area_fractions(hull, transverse, projection, q, cosine, lo, hi, geometry):
+def _fill_area_fractions(hull, transverse, projection, q, cosine, lo, hi, geometry, corner_error):
     """Bound and clip both fields together without gathering arrays of corners."""
     low, high = np.empty(3), np.empty(3)
     for i in range(len(q)):
@@ -1263,6 +1265,9 @@ def _fill_area_fractions(hull, transverse, projection, q, cosine, lo, hi, geomet
                 return False
             low[j] = min(h, plane)
             high[j] = max(h, plane)
+            if corner_error is not None:
+                low[j] -= corner_error[i, j]
+                high[j] += corner_error[i, j]
         lo[i] = _clip_fraction(low[0]-radius, low[1]-radius, low[2]-radius)
         hi[i] = _clip_fraction(high[0]+radius, high[1]+radius, high[2]+radius)
         if not (np.isfinite(lo[i]) and np.isfinite(hi[i])):
@@ -1288,7 +1293,7 @@ def _fill_area_fractions(hull, transverse, projection, q, cosine, lo, hi, geomet
     return True
 
 
-def _area_fractions(hull, transverse, projection, q, cosine, geometry=None):
+def _area_fractions(hull, transverse, projection, q, cosine, geometry=None, corner_error=None):
     """Intersect the uniform bounds with a second pair of affine cuts.
 
     In curvature-scaled UV the Taylor remainder is bounded by half
@@ -1301,13 +1306,16 @@ def _area_fractions(hull, transverse, projection, q, cosine, geometry=None):
     """
     if not config.DISABLE_JIT and np.geterr()["under"] == "ignore":
         lo, hi = np.empty((2, len(q)))
-        if _fill_area_fractions(hull, transverse, projection, q, cosine, lo, hi, geometry):
+        if _fill_area_fractions(hull, transverse, projection, q, cosine, lo, hi, geometry, corner_error):
             return lo, hi
 
     # Replay exceptional arithmetic under NumPy's error policy.
     radius = _normal_radii(q)
     plane = hull + cosine * (projection - transverse)
     low, high = np.minimum(hull, plane), np.maximum(hull, plane)
+    if corner_error is not None:
+        low -= corner_error
+        high += corner_error
     lo = _positive_fraction(low - radius[:, None])
     hi = _positive_fraction(high + radius[:, None])
     if geometry is not None:
@@ -1412,6 +1420,99 @@ def _area_field(dot, transverse, limit):
     return np.hypot(transverse, dot) * np.sin(np.arctan2(transverse, dot) - limit)
 
 
+# Midpoints 3, 4, 5 lie on edges 01, 12, 20. Keep edge order so Q/4
+# applies componentwise even in the middle (point-reflected) triangle.
+_QUARTERS = ((0, 3, 5), (3, 1, 4), (5, 4, 2), (4, 5, 3))
+
+
+@njit(cache=True, boundscheck=True)
+def _fill_quarter_area(cells, source, curvature, ids, hull, transverse, q, cosine, rows, lo, hi):
+    """Reuse one set of four triangles for all retiring cells."""
+    nodes = np.empty((6, 5))
+    values, norms, errors = np.zeros((3, 6))
+    children = np.empty((4, 3, 5))
+    owners = np.empty(4, dtype=np.intp)
+    dot, t, projection, edges, h, error = np.empty((6, 4, 3))
+    a, b = np.empty((2, 4))
+    for i in rows:
+        for j in range(3):
+            for axis in range(5):
+                x = cells[i, j, axis]
+                nodes[j, axis] = x - cells[i, 0, axis] if axis < 2 else x
+            values[j], norms[j] = hull[i, j], transverse[i, j]
+        for j in range(3):
+            k = (j+1) % 3
+            for axis in range(5):
+                nodes[j+3, axis] = nodes[j, axis]/2 + nodes[k, axis]/2
+            values[j+3] = values[j]/2 + values[k]/2
+            norms[j+3] = norms[j]/2 + norms[k]/2
+            errors[j+3] = q[i, j]/8
+        for r in range(4):
+            owners[r] = ids[i]
+            for j in range(3):
+                k = _QUARTERS[r][j]
+                for axis in range(5):
+                    children[r, j, axis] = nodes[k, axis]
+        if not _fill_normal_terms(children, source, curvature, dot, t, projection, edges, True, owners):
+            return False
+        for r in range(4):
+            for j in range(3):
+                k = _QUARTERS[r][j]
+                edges[r, j] = q[i, j]/4
+                h[r, j] = values[k] + cosine*(t[r, j] - norms[k])
+                error[r, j] = errors[k]
+        geometry = children, owners, curvature
+        if not _fill_area_fractions(h, t, projection, edges, cosine, a, b, geometry, error):
+            return False
+        lower = max(lo[i], (a[0]+a[1]+a[2]+a[3])/4)
+        upper = min(hi[i], (b[0]+b[1]+b[2]+b[3])/4)
+        if lower <= upper:
+            lo[i], hi[i] = lower, upper
+    return True
+
+
+def _quarter_area(cells, source, curvature, ids, hull, transverse, q, cosine, rows, lo, hi):
+    """Tighten retiring cells using the affine normal interpolant, without probes.
+
+    Each midpoint normal differs from the true one by at most Q(edge)/8.
+    The signed cone field is 1-Lipschitz, so interpolate these uncertainties
+    along with the corner bounds. The remaining Taylor error on each of the
+    four equal-area triangles uses half-length edges. Intersect with the
+    original interval so neither cut can widen the result.
+    """
+    from .surfacing import _BASIS_CACHE_MAX_ENTRY
+
+    if not config.DISABLE_JIT and np.geterr()["under"] == "ignore":
+        if _fill_quarter_area(cells, source, curvature, ids, hull, transverse, q, cosine, rows, lo, hi):
+            return
+
+    def quarters(values):
+        mids = values/2 + values[:, [1, 2, 0]]/2
+        return np.concatenate((values, mids), axis=1)[:, _QUARTERS]
+
+    # Replay in batches so the child array fits the same working set.
+    step = max(1, _BASIS_CACHE_MAX_ENTRY // (4*cells[0].nbytes))
+    for start in range(0, len(rows), step):
+        r = rows[start:start+step]
+        parents = cells[r]
+        # Work in local UV so a small edge at a large offset still halves.
+        parents[:, :, :2] -= parents[:, :1, :2]
+        children = quarters(parents).reshape(-1, 3, 5)
+        owners = np.repeat(ids[r], 4)
+        _, t, projection, _ = _normal_terms(children, source, curvature, transverse=True, ids=owners)
+        # The axial part of the signed field is linear. Correct only
+        # the transverse norm, preserving the original corner values.
+        average = quarters(transverse[r]).reshape(-1, 3)
+        h = quarters(hull[r]).reshape(-1, 3) + cosine*(t - average)
+        error = np.column_stack((np.zeros((len(r), 3)), q[r]/8))
+        a, b = _area_fractions(h, t, projection, np.repeat(q[r]/4, 4, axis=0), cosine,
+                               (children, owners, curvature), error[:, _QUARTERS].reshape(-1, 3))
+        lower = np.maximum(lo[r], a.reshape(-1, 4).mean(axis=1))
+        upper = np.minimum(hi[r], b.reshape(-1, 4).mean(axis=1))
+        keep = lower <= upper
+        lo[r[keep]], hi[r[keep]] = lower[keep], upper[keep]
+
+
 def _normal_area(cells, source, curvature, normals, limit, precision):
     """Enclose the fraction above the angular limit on each source triangle."""
     from .surfacing import _BASIS_CACHE_MAX_ENTRY
@@ -1449,6 +1550,10 @@ def _normal_area(cells, source, curvature, normals, limit, precision):
         weight = 2.**(-depth)
         gap = weight * np.bincount(ids, hi-lo, minlength=count)
         split = (hi > lo) & (gap[ids] > precision)
+        # Only sharpen the final sum. Preserve the adaptive probe schedule.
+        final = np.flatnonzero((hi > lo) & ~split)
+        if len(final):
+            _quarter_area(cells, source, curvature, ids, hull, transverse, q, cosine, final, lo, hi)
         # These clipping arrays are disposable. Suppress unfinished
         # contributions in place instead of gathering three subarrays.
         lo[split] = hi[split] = 0.

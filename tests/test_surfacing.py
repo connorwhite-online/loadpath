@@ -1612,6 +1612,47 @@ def test_triangle_normal_area_clips_an_affine_normal_field():
     assert row["lowerFraction"] <= 5/9 <= row["upperFraction"] <= row["lowerFraction"] + .001
 
 
+def test_triangle_normal_area_quarters_keep_midpoint_uncertainty():
+    from loadpath.panelerror import _normal_area
+
+    # On z = u³/3 the slope crosses 1/2 at sqrt(1/2). Treating
+    # interpolated midpoint normals as exact would give 1/4 instead.
+    uv = np.array([[0., 0.], [1., 0.], [0., 1.]])
+    source = np.array([[0., 0., 1.]])
+    curvature = np.array([[2., 0.]])
+
+    def normals(x):
+        return np.column_stack((-x[:, 0]**2, np.zeros(len(x)), np.ones(len(x))))
+
+    cells = np.column_stack((uv, normals(uv)))[None]
+    angle, area = np.arctan(.5), (1-np.sqrt(.5))**2
+    for direction, limit, exact in [(source, angle, area), (-source, np.pi-angle, 1-area)]:
+        args = cells, direction, curvature, normals, limit, .6
+        lo, hi, samples = _normal_area(*args)
+        # The parent alone leaves more than half the area uncertain.
+        assert samples == 0 and lo[0] <= exact <= hi[0] < lo[0] + .5
+        with np.errstate(under="raise"):
+            a, b, count = _normal_area(*args)
+        assert count == 0
+        np.testing.assert_array_equal((lo, hi), (a, b))
+
+
+def test_triangle_normal_area_quarters_tighten_the_affine_cone():
+    from loadpath.panelerror import _normal_area
+
+    # For z = uv, a single supporting plane through the diagonal
+    # certifies half the triangle outside the quarter disk of radius 1/2.
+    uv = np.array([[0., 0.], [1., 0.], [0., 1.]])
+
+    def normals(x):
+        return np.column_stack((-x[:, 1], -x[:, 0], np.ones(len(x))))
+
+    cells = np.column_stack((uv, normals(uv)))[None]
+    lo, hi, samples = _normal_area(
+        cells, np.array([[0., 0., 1.]]), np.zeros((1, 2)), normals, np.arctan(.5), .3)
+    assert samples == 0 and .5 < lo[0] <= 1-np.pi/8 <= hi[0]
+
+
 def test_triangle_normal_area_evaluates_only_new_corners_after_bisection():
     from unittest.mock import patch
     from loadpath import panelerror
