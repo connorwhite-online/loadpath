@@ -298,7 +298,11 @@ def place(exterior, components: list, *, skin: float = 1.0, openings=None, fixed
     (group id, sdf, bounds, placed {id: (sdf, bounds)}) -> bool, asked of
     each position kept: whether the part can still get there (enclosure
     passes its assembly-path search), so a layout no one can assemble is
-    dropped while there are others. judge: optional callable ({transforms:
+    dropped while there are others. It may answer with the way itself (as a
+    keep-out's insertFrom, the part leaving) and carry `straight` (group id,
+    points, sdf, bounds, placed, direction, mm of room to keep) -> bool:
+    then a part that slides sideways on its way in is settled where it goes
+    straight in too, and the better kept (`_straighten`). judge: optional callable ({transforms:
     {component id: (R, T)}, new: [ids just placed], room, origin, pitch})
     -> extra cost, or None to refuse the position: what joins the parts
     (wires.placement_judge lays each cable between the parts placed so far,
@@ -827,7 +831,7 @@ def place(exterior, components: list, *, skin: float = 1.0, openings=None, fixed
         for g in groups:
             g.rim, g.swell, g.swellAsked = asked[g.id]
         states = [{"cost": 0.0, "occ": occ0, "poses": {}, "centres": {}, "halves": {}, "mass": 0.0, "com": np.zeros(3),
-                   "moment": costs.given, "lines": {}}]
+                   "moment": costs.given, "lines": {}, "ways": {}}]
         blocked = {}
         for gi, g in enumerate(order):
             if on_progress:
@@ -916,10 +920,12 @@ def place(exterior, components: list, *, skin: float = 1.0, openings=None, fixed
 
                 def admit(s, cost, R, t, lr, occ=None, poses=None):
                     """The state with g at (R, t), or None when it cannot be assembled into."""
+                    way = None
                     if access is not None:
                         others = {k: (lambda p, gg=gb_all[k], RR=RT[0], tt=RT[1]: gg.sdf(RR, tt, p), _pbounds(gb_all[k], *RT))
                                   for k, RT in s["poses"].items()}
-                        if not access(g.id, lambda p, RR=R, tt=t: g.sdf(RR, tt, p), _pbounds(g, R, t), others):
+                        way = access(g.id, lambda p, RR=R, tt=t: g.sdf(RR, tt, p), _pbounds(g, R, t), others)
+                        if not way:
                             denied.append(g.id)
                             return None
                     if poses is None:
@@ -935,7 +941,7 @@ def place(exterior, components: list, *, skin: float = 1.0, openings=None, fixed
                         halves[m] = np.abs(R) @ (0.5 * np.ptp(np.asarray(meshes[m].bounds), axis=0))
                     return {"cost": s["cost"] + cost, "occ": stamp(s["occ"], g, R, t) if occ is None else occ, "poses": poses,
                             "centres": centres, "halves": halves, "mass": m_new, "com": com_tot,
-                            "lines": {**s["lines"], g.id: lr},
+                            "lines": {**s["lines"], g.id: lr}, "ways": {**s["ways"], g.id: way},
                             "moment": s["moment"] + costs.mass[g.id] * (com - costs.centre)}
 
                 def together(s, cost, R, t, lr):
@@ -956,14 +962,15 @@ def place(exterior, components: list, *, skin: float = 1.0, openings=None, fixed
                         if extra is None:
                             return None
                         cost = cost + float(extra)
-                    if not _settled_holds(poses, poses, gbid, access, None, given_shapes, room_base, stamp, occ0, G):
+                    into = _settled_holds(poses, poses, gbid, access, None, given_shapes, room_base, stamp, occ0, G)
+                    if into is None:
                         denied.append(g.id)
                         return None
                     at = lambda k, c: poses[k][1] + poses[k][0] @ (c - gbid[k].pivot)          # noqa: E731
                     box = {m: (k, np.asarray(meshes[m].bounds)) for k in poses for m in gbid[k].members}
                     com = {k: RT[1] + RT[0] @ gbid[k].com for k, RT in poses.items()}
                     mass = s["mass"] + g.mass
-                    return {"cost": s["cost"] + cost, "occ": occ, "poses": poses, "lines": {**s["lines"], g.id: lr},
+                    return {"cost": s["cost"] + cost, "occ": occ, "poses": poses, "lines": {**s["lines"], g.id: lr}, "ways": into,
                             "centres": {m: at(k, b.mean(axis=0)) for m, (k, b) in box.items()},
                             "halves": {m: np.abs(poses[k][0]) @ (0.5 * np.ptp(b, axis=0)) for m, (k, b) in box.items()},
                             "mass": mass, "com": sum(gbid[k].mass * c for k, c in com.items()) / max(mass, 1e-12),
@@ -1089,12 +1096,20 @@ def place(exterior, components: list, *, skin: float = 1.0, openings=None, fixed
     gb = {g.id: g for g in groups}
     layouts = []
     states = states[:max(2, beam - 1)]
+    env = (exterior, skin, op_shapes, fixed, given_shapes)
+    holds = (gb, access, judge, given_shapes, room_base, stamp, occ0, G)
     for s in states:
         before = {k: (R, t.copy()) for k, (R, t) in s["poses"].items()}
-        _settle(s, gb, free, costs, heat, byid, meshes, exterior, skin, op_shapes, fixed, given_shapes)
+        _settle(s, gb, free, costs, heat, byid, meshes, env)
         moved = [k for k, (R, t) in s["poses"].items() if np.linalg.norm(t - before[k][1]) > 0.02]
-        if moved and not _settled_holds(s["poses"], before, gb, access, judge, given_shapes, room_base, stamp, occ0, G):
-            s["poses"] = before
+        if moved:
+            ways = _settled_holds(s["poses"], before, *holds)
+            if ways is None:
+                s["poses"] = before
+            else:
+                s["ways"] = ways
+        if getattr(access, "straight", None) is not None:
+            _straighten(s, gb, free, costs, heat, byid, meshes, env, access.straight, holds)
     for s in states:
         layouts.append(_layout(s, gb, byid, meshes, given, exterior, skin, op_shapes, fixed, given_shapes,
                                members))
@@ -1140,13 +1155,43 @@ def _search_again(fill, order, states, blocked, again, tries, beam, room, on_pro
     return states, blocked
 
 
-def _settle(s, gb, free, costs, heat, byid, meshes, exterior, skin, op_shapes, fixed, given_shapes, sweeps=3):
+def _around(k, poses, gb, costs, meshes, env) -> tuple:
+    """What part k sits among: the room at points with all the others in, the
+    room off the walls alone, the others' centres and half sizes, and their
+    moment about the exterior's centre."""
+    g = gb[k]
+    exterior, skin, op_shapes, fixed, given_shapes = env
+    others = [(lambda p, gg=gb[j], RR=RT[0], tt=RT[1]: gg.room_sdf(RR, tt, p)) for j, RT in poses.items() if j != k]
+
+    def room(p):
+        return _exact_room(p, exterior, skin, op_shapes, fixed, given_shapes, others, through=g.through, rim=g.rim)
+
+    def wall(p):
+        return _exact_room(p, exterior, skin, op_shapes, fixed, {}, [], through=g.through, rim=g.rim)
+    centres, halves = {}, {}
+    for j, (Rj, tj) in poses.items():
+        if j != k:
+            for m in gb[j].members:
+                b = np.asarray(meshes[m].bounds)
+                centres[m] = tj + Rj @ (b.mean(axis=0) - gb[j].pivot)
+                halves[m] = np.abs(Rj) @ (0.5 * np.ptp(b, axis=0))
+    rest = costs.given + sum((costs.mass[j] * (tj + Rj @ gb[j].com - costs.centre)
+                              for j, (Rj, tj) in poses.items() if j != k), np.zeros(3))
+    return room, wall, centres, halves, rest
+
+
+def _settle(s, gb, free, costs, heat, byid, meshes, env, sweeps=3, only=None, way=None):
     """Slide each part, with all the others in, along the axes no rule holds
-    to where its costs (interiorlayout.Costs, heat) are least. In place."""
+    to where its costs (interiorlayout.Costs, heat) are least. In place.
+    only: just this part. way: callable (position) -> bool, asked of every
+    move: whether its way in is still what it has to be."""
     from .interiorlayout import facing, travel
+    exterior = env[0]
     poses = s["poses"]
-    why = s["why"] = {k: {} for k in poses}
-    order = sorted((k for k in poses if free.get(k)), key=lambda k: -costs.mass[k])
+    if only is None:
+        s["why"] = {k: {} for k in poses}
+    why = s["why"]
+    order = sorted((k for k in poses if free.get(k) and only in (None, k)), key=lambda k: -costs.mass[k])
     pts = {k: facing([gb[k].meshes[m] for m in gb[k].members]) for k in order}
     span = float(np.max(np.ptp(np.asarray(exterior.bounds()), axis=0)))
     for _ in range(sweeps):
@@ -1154,33 +1199,18 @@ def _settle(s, gb, free, costs, heat, byid, meshes, exterior, skin, op_shapes, f
         for k in order:
             g = gb[k]
             R, t = poses[k]
-            others = [(lambda p, gg=gb[j], RR=RT[0], tt=RT[1]: gg.room_sdf(RR, tt, p)) for j, RT in poses.items()
-                      if j != k]
-
-            def room(p, others=others, g=g):
-                return _exact_room(p, exterior, skin, op_shapes, fixed, given_shapes, others, through=g.through, rim=g.rim)
-
-            def wall(p, g=g):
-                return _exact_room(p, exterior, skin, op_shapes, fixed, {}, [], through=g.through, rim=g.rim)
+            room, wall, centres, halves, rest = _around(k, poses, gb, costs, meshes, env)
             full = np.vstack([_dense(g.meshes[m], 0.6) - g.pivot for m in g.members]) @ R.T
             full = np.vstack([full + sh for sh in g.kept(R)])
 
             def _clear(t, move, room=room, full=full, need=g.margin):
                 """As much of the move as keeps every point its clearance."""
                 need = min(need - 0.02, float(room(full + t).min()) - 1e-3)
-                while np.linalg.norm(move) > 0.02 and float(room(full + t + move).min()) < need:
+                while np.linalg.norm(move) > 0.02 and (float(room(full + t + move).min()) < need
+                                                       or (way is not None and not way(t + move))):
                     move = 0.8 * move
-                return move
+                return move if way is None or np.linalg.norm(move) > 0.02 else 0.0 * move
             q0, n0 = (pts[k][0] - g.pivot) @ R.T, pts[k][1] @ R.T
-            centres, halves = {}, {}
-            for j, (Rj, tj) in poses.items():
-                if j != k:
-                    for m in gb[j].members:
-                        b = np.asarray(meshes[m].bounds)
-                        centres[m] = tj + Rj @ (b.mean(axis=0) - gb[j].pivot)
-                        halves[m] = np.abs(Rj) @ (0.5 * np.ptp(b, axis=0))
-            rest = costs.given + sum((costs.mass[j] * (tj + Rj @ gb[j].com - costs.centre)
-                                      for j, (Rj, tj) in poses.items() if j != k), np.zeros(3))
             seat = None
             near = [n_ for _, rc in g.rules for n_ in rc.get("near") or [] if n_ in centres]
 
@@ -1194,7 +1224,12 @@ def _settle(s, gb, free, costs, heat, byid, meshes, exterior, skin, op_shapes, f
             if len(free[k]) == 3:
                 # no seat asked for: the nearest wall is what holds it
                 walls = {(a, sg): slide(sg * np.eye(3)[a], still, wall) for a in range(3) for sg in (-1.0, 1.0)}
-                a, sg = min(walls, key=walls.get)
+                if way is None:
+                    a, sg = min(walls, key=walls.get)
+                else:
+                    # of the walls it can be brought to without giving up its way in
+                    left = {w: v - float(np.linalg.norm(_clear(t, v * w[1] * np.eye(3)[w[0]]))) for w, v in walls.items()}
+                    a, sg = min(walls, key=lambda w: (max(left[w] - 0.05, 0.0), walls[w]))
                 step = slide(sg * np.eye(3)[a], g.kept(R))
                 if not near or step >= walls[a, sg] - 0.05:
                     seat = a
@@ -1238,9 +1273,91 @@ def _settle(s, gb, free, costs, heat, byid, meshes, exterior, skin, op_shapes, f
             break
 
 
-def _settled_holds(poses, before, gb, access, judge, given_shapes, room_base, stamp, occ0, G) -> bool:
-    """Whether the settled layout still goes together and its cables and
-    antennas are no worse than before it was settled."""
+def _upkeep(k, poses, side, gb, free, costs, meshes, env) -> float:
+    """What the interior carries for part k where it sits, mm: Costs' carry,
+    even and spin between the solids, `near`, and the `side` mm it slides
+    sideways on its way in (Costs.open_side)."""
+    from .interiorlayout import facing, travel
+    g = gb[k]
+    R, t = poses[k]
+    room, wall, centres, _, rest = _around(k, poses, gb, costs, meshes, env)
+    q, n = facing([g.meshes[m] for m in g.members])
+    q, n = (q - g.pivot) @ R.T + t, n @ R.T
+    reach = float(np.max(np.ptp(np.asarray(env[0].bounds()), axis=0)))
+    walls, gaps = np.zeros((1, 3, 2)), np.zeros((1, 3, 2))
+    for a in range(3):
+        for i, d in enumerate((-np.eye(3)[a], np.eye(3)[a])):
+            f = q[n @ d > 0.05]
+            walls[0, a, i] = max(travel(f, wall, d, 0.02, reach)[0] - g.margin, 0.0)
+            gaps[0, a, i] = min(max(travel(f + v, room, d, 0.02, reach)[0] - g.margin, 0.0) for v in g.kept(R))
+    held = set(range(3)) - set(free[k])
+    com = t + R @ g.com
+    near = [n_ for _, rc in g.rules for n_ in rc.get("near") or [] if n_ in centres]
+    return float(costs.of_gaps(g, walls, gaps, held, not held)[0] + costs.spin(rest + costs.mass[k] * (com - costs.centre))
+                 + sum(_NEAR * np.linalg.norm(com - centres[n_]) for n_ in near) + costs.open_side(g, side))
+
+
+def _sideways(way) -> tuple | None:
+    """(the way out, the slides square to it as one move, their length) of a
+    way in that ends in a straight pull (insertFrom, the part leaving), or
+    None: it needs no slide, or it turns."""
+    if not isinstance(way, list) or any("turn" in x for x in way if isinstance(x, dict)):
+        return None
+    *legs, last = [(_axis_vec(x["toward"]), x.get("length")) if isinstance(x, dict) else (_axis_vec(x), None) for x in way]
+    d = last[0]
+    legs = [L * (v - (v @ d) * d) for v, L in legs]
+    side = float(sum(np.linalg.norm(v) for v in legs))
+    return (d, sum(legs), side) if side > 0.02 else None
+
+
+def _straighten(s, gb, free, costs, heat, byid, meshes, env, straight, holds) -> None:
+    """A part that slides sideways on its way in, from under an opening to
+    under its rim, is also settled where it came in, its way out kept
+    straight, and stays there unless the other place earns its open side.
+    Both are priced in the same millimetres (`_upkeep`). Heat has no length:
+    it is a limit, so it earns the other place only when, by the search's own
+    estimate, the part's budget holds there and not here. In place."""
+    for k in sorted((k for k in s["poses"] if len(free.get(k) or [])), key=lambda k: -costs.mass[k]):
+        got = _sideways(s["ways"].get(k))
+        if got is None:
+            continue
+        d, move, side = got
+        g, (R, t) = gb[k], s["poses"][k]
+        u = move / max(np.linalg.norm(move), 1e-9)
+        if any(abs(u[a]) > 1e-6 for a in range(3) if a not in free[k]):
+            continue                # a rule put it there
+        room = _around(k, s["poses"], gb, costs, meshes, env)[0]
+        full = _group_points(g, R)
+        shell = (np.vstack([_dense(g.meshes[m], 0.6) for m in g.members]) - g.pivot) @ R.T
+        shell = shell[::max(len(shell) // 2500, 1)]
+        at = {j: (lambda p, gg=gb[j], RT=RT: gg.sdf(*RT, p), _pbounds(gb[j], *RT)) for j, RT in s["poses"].items() if j != k}
+
+        def way(tt, need, k=k, g=g, R=R, d=d, shell=shell, at=at):
+            return straight(k, shell + tt, lambda p: g.sdf(R, tt, p), _pbounds(g, R, tt), at, d, need)
+        # the path stops as soon as it is free, the clearance is a little further on
+        start = next(((t + move + x * u, need) for need in (g.margin, 0.0) for x in (0.0, g.margin, 2.0 * g.margin)
+                      if float(room(full + t + move + x * u).min()) >= g.margin - 0.02 and way(t + move + x * u, need)), None)
+        if start is None:
+            continue
+        trial = {"poses": {**s["poses"], k: (R, start[0])}, "why": {**s["why"], k: {}}}
+        _settle(trial, gb, free, costs, heat, byid, meshes, env, only=k, way=lambda tt: way(tt, start[1]))
+        if heat is not None:
+            _, _, centres, halves, _ = _around(k, s["poses"], gb, costs, meshes, env)
+            used = [float(_heat_cost(heat, g, R, P[k][1][None], byid, meshes, {**centres, "__half__": halves})[0])
+                    / float(heat["weight"]) for P in (s["poses"], trial["poses"])]
+            if used[0] <= 1.0 < used[1]:
+                continue
+        if _upkeep(k, trial["poses"], 0.0, gb, free, costs, meshes, env) > \
+                _upkeep(k, s["poses"], side, gb, free, costs, meshes, env):
+            continue
+        ways = _settled_holds(trial["poses"], s["poses"], *holds)
+        if ways is not None:
+            s.update(poses=trial["poses"], why=trial["why"], ways=ways)
+
+
+def _settled_holds(poses, before, gb, access, judge, given_shapes, room_base, stamp, occ0, G) -> dict | None:
+    """Each part's way in if the settled layout still goes together and its
+    cables and antennas are no worse than before it was settled, else None."""
     if judge is not None:
         price = []
         for P in (before, poses):
@@ -1251,12 +1368,16 @@ def _settled_holds(poses, before, gb, access, judge, given_shapes, room_base, st
                                 "new": [m for k in P for m in gb[k].members],
                                 "room": np.minimum(room_base, occ), "origin": G.lo + 0.5 * G.h, "pitch": G.h}))
         if price[1] is None or (price[0] is not None and float(price[1]) > float(price[0]) + 0.5):
-            return False
+            return None
+    ways = {}
     if access is not None:
         at = {k: (lambda p, gg=gb[k], RR=RT[0], tt=RT[1]: gg.sdf(RR, tt, p), _pbounds(gb[k], *RT))
               for k, RT in poses.items()}
-        return all(access(k, *at[k], {j: v for j, v in at.items() if j != k}) for k in poses)
-    return True
+        for k in poses:
+            ways[k] = access(k, *at[k], {j: v for j, v in at.items() if j != k})
+            if not ways[k]:
+                return None
+    return ways
 
 
 def _report(lay, gb, byid, op_shapes, exterior, skin, needs, costs, room_base, cavity, G, stamp, poses,

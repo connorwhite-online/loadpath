@@ -611,17 +611,25 @@ def enclosure(brief: dict, base_dir: str | None, out_dir: str, on_progress=None)
         return {"max": v, **({"cells": 600_000, "minStep": 2.0, "tries": ((False, 0.0), (True, 0.0))} if quick else {})}
     rank = {gid: i for i, gid in enumerate(order)}
 
+    def in_the_way(gid, sdf, bounds, placed):
+        earlier = [v for k, v in placed.items() if rank.get(k, 1e9) < rank.get(gid, 1e9)]
+        return _Obstacles([skin_grid.sdf] + [sh.sdf for _, sh in fixed_grids], [(sdf, bounds), *placed.values()], earlier)
+
     def access(gid, sdf, bounds, placed, turning=False):
-        """Can this part still get to this position, past the skin, the
-        fixed geometry and the parts that go in before it?"""
+        """The way this part still gets to this position, past the skin, the
+        fixed geometry and the parts that go in before it, or None."""
         if byid[gid].get("external") or (byid[gid].get("fixed") and byid[gid].get("insertFrom")):
             return True
-        earlier = [v for k, v in placed.items() if rank.get(k, 1e9) < rank.get(gid, 1e9)]
-        obstacles = _Obstacles([skin_grid.sdf] + [sh.sdf for _, sh in fixed_grids],
-                               [(sdf, bounds), *placed.values()], earlier)
+        obstacles = in_the_way(gid, sdf, bounds, placed)
         hint = byid[gid].get("insertFrom") if isinstance(byid[gid].get("insertFrom"), str) else None
         return _way_in(sdf, bounds, None, obstacles, (lo, hi), float(byid[gid].get("pathTolerance", tol)),
-                       hint, tilt_of(gid, quick=True) if turning else None)["insertFrom"] is not None
+                       hint, tilt_of(gid, quick=True) if turning else None)["insertFrom"]
+
+    def straight(gid, pts, sdf, bounds, placed, d, need):
+        """Whether the part's points keep `need` mm of room straight out along d."""
+        from .handoff import _path_check
+        room = in_the_way(gid, sdf, bounds, placed).solid
+        return _path_check(pts, _Pen(lambda p: room(p) - need), [(d, None)], lo, hi, 0.0)[0]
 
     # a split exterior (shells.py) is assembled with its cover off: its own
     # pass finds the paths into the base and sets insertFrom
@@ -649,12 +657,15 @@ def enclosure(brief: dict, base_dir: str | None, out_dir: str, on_progress=None)
     aware = pl_opts.get("assemblyAware", True) and not split
 
     def lay_out(turning, seats="worst"):
+        def reach(*a):
+            return access(*a, turning=turning)
+        reach.straight = straight
         return place(exterior, comps, skin=t_skin, openings=op_place, fixed=fixed + parts_out, rules=pl_opts,
                      judge=judge,
                      pitch=pl_opts.get("pitch"), beam=int(pl_opts.get("beam", 3)),
                      margin=pl_opts.get("margin"), on_progress=on_progress,
                      material=b.get("material", "pa12"), process=b.get("process"), seats=seats,
-                     access=(lambda *a: access(*a, turning=turning)) if aware else None)
+                     access=reach if aware else None)
 
     # straight ways in first: a layout every part slides into is the one
     # to have. Only when some part has no place it can slide into are

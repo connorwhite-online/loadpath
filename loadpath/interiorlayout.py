@@ -9,7 +9,7 @@ White Paper: Guide to the Design of Lithium Polymer Batteries, 02-2019,
 checked 2026-12-31). That growth is reserved on the side away from the face
 the cell is held by, and kept clear of other parts.
 
-**Where a part goes when no rule says** (`Costs`). Three lengths, each one a
+**Where a part goes when no rule says** (`Costs`). Four lengths, each one a
 lever arm the interior has to carry in a landing, so they add without
 weights of their own:
 
@@ -24,6 +24,14 @@ weights of their own:
           the exterior's centre, k the exterior's radius of gyration. A
           landing's share that goes into spin is e^2 / (k^2 + e^2), so a
           small offset is nearly free and a large one is not.
+
+  open    a part slid sideways on its way in is open that way: nothing
+          printed can stand in the room it came through, so what stops it
+          sliding back is at least the length of that slide away, or reaches
+          that far. Its lever arm is the slide's length, times the part's
+          share, as for carry. It is asked once a layout is found
+          (placement._straighten): the part's best place with a straight way
+          in against the place the search gave it.
 
 Assumed: parts with no mass given count 2 g/cm^3 (between a cell and a
 populated board) for the ranking only. Checked in tests/test_placement.py on
@@ -90,7 +98,7 @@ def _face_points(V: np.ndarray, a: int, s: int, f: float = 0.6) -> np.ndarray:
 
 
 class Costs:
-    """The three lengths above, for many positions at once (on the grid) and
+    """The lengths above, for many positions at once (on the grid) and
     for one (between solids)."""
 
     def __init__(self, exterior, skin: float, groups, given_mass: float, given_com, centre, spin: bool = True):
@@ -119,6 +127,9 @@ class Costs:
     def share(self, g) -> float:
         # never quite nothing: a 1 g motor still sits in the middle of its room
         return max(self.mass[g.id] / self.parts, 0.02)
+
+    def open_side(self, g, slide: float) -> float:
+        return self.share(g) * float(slide)
 
     def spin(self, moment: np.ndarray) -> np.ndarray:
         """moment: sum of m (centre - exterior's centre), (..., 3)."""

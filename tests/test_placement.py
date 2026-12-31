@@ -334,3 +334,31 @@ def test_parts_already_in_move_up_for_one_that_is_short_of_room():
     x = {k: float(t[0]) for k, (_, t) in got.items()}
     assert x["b"] - x["a"] >= 18.8 + 0.345 and x["c"] - x["b"] >= 18.8 + 0.345
     assert x["a"] - 9.4 >= -29 + 0.345 and x["c"] + 9.4 <= 29 - 0.345
+
+
+def _through_the_roof(mouth, straight=True):
+    """`access` of a box whose roof is open for |x|, |y| < mouth: straight up from under the opening, else sideways first."""
+    def access(gid, sdf, bounds, placed):
+        lo, hi = bounds
+        over = [max(hi[a] - mouth, 0.0) + min(lo[a] + mouth, 0.0) for a in (0, 1)]
+        return [{"toward": ("-" if v > 0 else "+") + "xy"[a], "length": abs(v)} for a, v in enumerate(over) if abs(v) > 1e-6] + ["+z"]
+    if straight:
+        access.straight = lambda gid, pts, sdf, bounds, placed, d, need: bool(
+            d[2] > 0.9 and np.abs(pts[:, :2]).max() <= mouth - need)
+    return access
+
+
+def test_a_part_under_the_openings_rim_has_to_earn_the_open_side():
+    """A hot part at one end of a long box pushes the cell to the far end, under the roof's rim. It came in through
+    the opening: there it goes straight in and can be stopped on every side (#196)."""
+    hot = {"id": "amp", "size": [6, 16, 3], "mass": 0.01, "rotate": "none", "against": "-x", "watts": 1.0}
+    cell = {"id": "cell", "size": [14, 20, 6], "mass": 0.04, "rotate": "none", "maxTemp": 35.0}
+    ext = _box((80, 40, 20))
+    was = _place(ext, [hot, cell], access=_through_the_roof(18.0, False))["components"]["cell"]["centre"]
+    assert was[0] > 25.0
+    now = _place(ext, [hot, cell], access=_through_the_roof(18.0))["components"]["cell"]["centre"]
+    assert abs(now[0]) + 7.0 <= 18.0 and abs(now[2]) > 5.0       # in the clear of the opening, still on a wall
+    # 1 W in the search's 0.1 W/mK is 13 K at the far end and 20 K here: a limit only the far end keeps is worth the slide
+    cell = {**cell, "maxTemp": 41.0}
+    kept = _place(ext, [hot, cell], access=_through_the_roof(18.0))["components"]["cell"]["centre"]
+    assert kept[0] > 25.0

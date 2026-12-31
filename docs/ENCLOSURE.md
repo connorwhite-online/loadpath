@@ -97,6 +97,15 @@ Parts go in one at a time, so the best layouts are settled at the end: each
 part slides to where those are least with all the others in, and the result
 is kept only if everything can still be assembled.
 
+A part that then has to slide sideways on its way in, under an opening's rim,
+leaves that side open: nothing printed can stand in the room it came through.
+So it is also settled where it goes straight in, and stays there unless the
+other place is cheaper with the slide's length added as one more lever arm
+(*open*), or is the only one of the two that keeps its temperature limit by
+the search's estimate. The speaker's 18650 used to sit 9.7 mm under the
+grille's rim with nothing to stop it going back; it now drops straight in and
+is stopped on every side.
+
 The parts go in one at a time, the most constrained first, as a beam
 search that keeps the best few layouts, so an early choice that boxes a
 later part in can be undone. Each position the grid finds is pushed the
