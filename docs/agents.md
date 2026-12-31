@@ -7,7 +7,7 @@ once, and long solves run as background jobs the agent polls.
 ## Connect
 
 ```bash
-pip install "loadpath[mcp]"
+pip install "loadpath[mcp,fast]"
 ```
 
 ```json

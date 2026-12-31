@@ -25,7 +25,7 @@ a pass/fail report.
 ## Quick start
 
 ```bash
-pip install "loadpath[mcp]"
+pip install "loadpath[mcp,fast]"
 claude mcp add loadpath -- loadpath mcp   # or any MCP client: {"command": "loadpath", "args": ["mcp"]}
 ```
 
@@ -33,7 +33,7 @@ No install step is needed with `uvx` (the MCP server is also listed in the offic
 `io.github.connorwhite-online/loadpath`):
 
 ```bash
-claude mcp add loadpath -- uvx --from "loadpath[mcp]" loadpath mcp
+claude mcp add loadpath -- uvx --from "loadpath[mcp,fast]" loadpath mcp
 # Claude Code plugin (server + ship-documentation skill):
 # /plugin marketplace add connorwhite-online/loadpath
 # /plugin install loadpath@loadpath

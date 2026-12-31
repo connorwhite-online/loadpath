@@ -6,12 +6,13 @@ millimetres, newtons, megapascals.
 ## 1. Install
 
 ```bash
-pip install "loadpath[mcp]"
+pip install "loadpath[mcp,fast]"
 loadpath --help
 ```
 
-(`[mcp]` adds the MCP server and the renderer; plain `loadpath` is the solver
-alone.)
+(`[mcp]` adds the MCP server and the renderer; `[fast]` adds the faster direct
+solvers, which cut a quick run from 812 s to 264 s on 4 cores; plain `loadpath`
+is the solver alone.)
 
 ## 2. Start from an example
 
@@ -55,7 +56,14 @@ A first look takes about five minutes:
 loadpath run bracket.json --quick --time-limit 4 --out draft/
 ```
 
-Measured on 2026-12-31 in a fresh environment (`pip install loadpath`, 0.1.9), 4 cores, nothing else running: 294 s from start to the viewer. It delivered a 30.3 g part at safety factor 4.83 against the goal of 3.0. **Treat it as a draft.** `--quick` uses a coarse grid (3.4 mm cells here, and the report warns that the 4 mm minimum member is under 1.5 cells), and the time limit skips the choice of print orientation and supports. The strength checks themselves are not loosened, but a coarse grid reads thin members less accurately, so the numbers move in a full run.
+Measured on 2026-12-31 in a fresh environment (0.1.9, 4 cores, 15 GB, nothing else running), start to finish:
+
+| Install | `--quick --time-limit 4` | `--quick` |
+|---|---|---|
+| `loadpath[mcp,fast]` (what this page installs) | 236 s | 264 s |
+| `loadpath` alone (no PARDISO) | 294 s | 812 s |
+
+The draft delivered a 30.3 g part at safety factor 3.77 against the goal of 3.0 (4.83 without `[fast]`: the two installs do not give identical drafts). **Treat it as a draft.** `--quick` uses a coarse grid (3.4 mm cells here, and the report warns that the 4 mm minimum member is under 1.5 cells), and the time limit skips the choice of print orientation and supports. The strength checks themselves are not loosened, but a coarse grid reads thin members less accurately, so the numbers move in a full run: this bracket's full run came out at 18.7 g.
 
 The full run, for a part you will print:
 
@@ -63,7 +71,7 @@ The full run, for a part you will print:
 loadpath run bracket.json --out out/
 ```
 
-The same bracket without `--quick` had not finished after about 30 minutes on that machine (the same 4 cores, default install; its first stage after the solid-part check was still running), so plan on an hour or more, or run it on a faster machine. I have not timed it with `[fast]`. Without `--quick` a run is the design, not a preview, so start it and read the log while it works. `pip install "loadpath[fast]"` adds the faster direct solvers (PARDISO on x86-64, Accelerate on Apple Silicon) and `[crosscheck]` the independent tet check; the log says "no PARDISO" when the default install is missing the first. Progress streams to stderr as JSON lines. `out/` gets one STL
+It took 41 minutes on the same machine with `[fast]` (18.7 g, safety factor 3.17 confirmed on a tet mesh, goal 3.0). The run peaked near 13.6 GB of the 15 GB available, and an earlier attempt on the same machine was killed for lack of memory, so give a full run 16 GB or more and nothing else heavy beside it. I did not time a full run without `[fast]` to the end (it was past 30 minutes when I stopped it). `[fast]` adds PARDISO on x86-64 (Linux, Windows, Intel Mac) and Accelerate on Apple Silicon; the wheels exist for those platforms but I ran only Linux, and the code falls back to SuperLU or CG where they are missing. Add `[crosscheck]` for the independent tet check. Progress streams to stderr as JSON lines. `out/` gets one STL
 and one render per outcome, `report.json`, and `viewer.html`: open it in a
 browser to orbit the part, colour it by stress or safety factor, animate the
 deformation, cut it open and replay the optimization (`--viewer all` for every

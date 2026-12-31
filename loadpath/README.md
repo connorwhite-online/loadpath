@@ -68,7 +68,7 @@ numbers. Progress streams to stderr as one JSON object per line.
 
 ### For agents (MCP)
 
-`pip install "loadpath[mcp]"`, then add a local server to any MCP client
+`pip install "loadpath[mcp,fast]"`, then add a local server to any MCP client
 (Claude Code, Cursor, Claude Desktop):
 
 ```json
