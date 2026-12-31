@@ -1545,14 +1545,17 @@ def _bar(S: dict, k: float, force: float, goal: float, st: dict, strain: float, 
     averaged over the nylon's own 0.7 mm."""
     from .verify import STRESS_ALLOWANCE
     y, catch, c = S["deflection"], S["undercut"] - S["target"], S["clearance"]
-    a = c if stiff else math.sqrt((1.5 if ends == 1 else 3.0) * w * y / strain) * 1.1
+    # a window's corners are round, half as much as the strap is thin, and past the tooth: square ones read half as much again
+    corner = 0.5 * min_member
+    a = c + corner if stiff else math.sqrt((1.5 if ends == 1 else 3.0) * w * y / strain) * 1.1
     b = max(2.0 * min_member, STRESS_ALLOWANCE * force * goal / k / (max(S["least"], 0.1) * st["inPlane"]))    # its bearing on what is left to catch
     ht = max(catch / math.tan(math.radians(S["leadAngle"])) + 0.4, min_member)
     allow = st["inPlane"] / STRESS_ALLOWANCE
     tau = allow / math.sqrt(3.0)
     tooth = min(tau * b * ht / 1.5, allow * b * ht ** 2 / 6.0 / (c + 0.5 * catch))
 
-    part = {"ends": ends, "a": a, "width": w, "tooth": b, "foot": max(foot or w, w), "stiff": stiff}
+    part = {"ends": ends, "a": a, "width": w, "tooth": b, "foot": max(foot or w, w), "stiff": stiff,
+            **({"corner": corner} if stiff else {})}
 
     def holds(h_):
         return min(float(_bar_carries({**part, "height": h_}, st, 0.5 * w)[0]), tooth)
@@ -1984,7 +1987,7 @@ def _bar_meshes(ext, cut, t, c, f, B, side, root, step=0.15, span=None) -> dict 
     # The slit ends round, as far as it is high: at a square end the bar's
     # root took 38.7 MPa where the bending and twist it is sized for are 24
     # (a room sensor's, 5 N on 0.2 mm cells), and tetrahedra read the same.
-    round_ = 0.9 * B["under"]
+    round_ = B.get("corner") or 0.9 * B["under"]
     ends = [e for e, there in ((slit[0] - al, B["ends"] == 2 or side < 0), (al - slit[1], B["ends"] == 2 or side > 0)) if there]
     slit_f = np.maximum(between(al, *slit), between(up, 0.0, B["under"]))
     for e_ in ends:
