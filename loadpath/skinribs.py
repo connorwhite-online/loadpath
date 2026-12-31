@@ -237,11 +237,20 @@ class Interior:
         self._on = on
         # an opening is drawn through the skin the study named: a thicker wall has to stay open there too, or
         # a film is left across the port. `cut` runs a wall further in than the cut itself
-        cut = np.full(shape, 1e3)
+        cut, self.through = np.full(shape, 1e3), np.full(shape, 1e3)
         deeper = [dict(o, depth=float(o["depth"]) + self.wall0) if o.get("depth") is not None else o
                   for o in ops or []]
-        for o in skin_openings(deeper, ext, study.base_dir) if ops else []:
-            cut = np.minimum(cut, on(o))
+        for o, sh in zip(ops or [], skin_openings(deeper, ext, study.base_dir) if ops else []):
+            d = on(sh)
+            cut = np.minimum(cut, d)
+            if o.get("depth") is None:
+                self.through = np.minimum(self.through, d)
+
+        def sunk(wall):
+            """The openings cut to a depth, as solids that go through a wall this thick."""
+            through = [dict(o, depth=float(o["depth"]) + wall) for o in ops or [] if o.get("depth") is not None]
+            return skin_openings(through, ext, study.base_dir) if through else []
+        self.sunk = sunk
         self.cut = cut
         # a rib stands off the skin that is there: measured from skin an opening takes away, ribs hung across a
         # tray's open top and a hub's door. `lift` is how much further off the skin that stays is
@@ -1196,6 +1205,11 @@ def solid(it: Interior, ribs: Ribs, pitch: float = 0.3, fillet: float | None = N
     def nearest(shapes, P, reach):
         return np.minimum.reduce([np.full(len(P), reach)] + [_near(sh, P, reach) for sh in shapes])
 
+    def opened(P):
+        """> 0 where a port keeps the wall and the ribs open. One cut to a depth is cut as a solid, below, and this
+        stops a cell of each grid inside it: traced on the grid, the wall's edge round a pendant's opening came out ragged."""
+        return np.maximum(-lattice(np.minimum(it.through, 9.0), P), -lattice(np.minimum(it.cut, 9.0), P) - it.w - pitch)
+
     def field(P):
         """> 0 in the room, < 0 in the part."""
         D = -np.asarray(ext.sdf(P))
@@ -1207,7 +1221,11 @@ def solid(it: Interior, ribs: Ribs, pitch: float = 0.3, fillet: float | None = N
             f = f - it.slope * np.maximum(up, 0.0) * (1.0 - np.abs(lattice(it.grad[..., it.pull], P)))
         reach = lattice(it.reach, P)
         carry = lattice(most, P)
-        f = np.maximum(f, -lattice(np.minimum(it.cut, 9.0), P))       # a thicker wall stays open at the ports
+        # a thicker wall stays open at the ports, and is as thick beside one as anywhere: `lift`, read off cells as wide
+        # as the wall is thick, thinned it over the last of them. It counts from inside the port
+        hung = lattice(it.lift, P)
+        skin = np.maximum(f - hung * (1.0 - np.clip((-lattice(np.minimum(it.cut, 9.0), P) - pitch) / it.w, 0.0, 1.0)), opened(P))
+        f = np.maximum(f, opened(P))
         g = np.full(len(P), 1e3)
         for a, c, z, cs, held in active:
             near = np.nonzero((np.abs(P[:, a] - c) < 0.5 * b + 2 * r + 0.5) & (f < reach + 2 * r + 0.5))[0]
@@ -1223,8 +1241,7 @@ def solid(it: Interior, ribs: Ribs, pitch: float = 0.3, fillet: float | None = N
                 top = np.maximum(top, 0.5 * b - nearest([k.shape for k in exact], on, 0.5 * b + 2 * r + 0.5))
             g[near] = np.minimum(g[near], -_blend(-side, -top, 0.35 * b))
         room = nearest(rooms, P, it.clearance + 2 * r + 0.5)
-        g = np.maximum(g, np.maximum(it.clearance - np.minimum(room, lattice(it.tight, P)),
-                                     -lattice(np.minimum(it.cut, 9.0), P)))
+        g = np.maximum(g, np.maximum(it.clearance - np.minimum(room, lattice(it.tight, P)), opened(P)))
         m = np.full(len(P), 1e3)
         for sh in filleted:
             lo, hi = sh.bounds()
@@ -1237,7 +1254,7 @@ def solid(it: Interior, ribs: Ribs, pitch: float = 0.3, fillet: float | None = N
         # sharp tips beside a cover's hooks)
         fade = np.clip(2.0 * np.minimum(np.minimum(room, lattice(np.minimum(it.region, 9.0), P)),
                                         nearest([k.shape for k in exact], P, r + 0.5)), 1e-3, 2 * r)
-        out = _blend(_blend(f, g, 2 * r), m + 0.01, fade)
+        out = _blend(_blend(skin, g, 2 * r), m + 0.01, fade)
         # the parts' rooms and ways in clear what is designed, behind the study's own skin
         out = np.maximum(out, np.minimum(-room, D - it.drawn))
         return np.maximum(-out, 0.4 * wall - D)              # the room: outside the part, inside the skin
@@ -1316,7 +1333,7 @@ def solid(it: Interior, ribs: Ribs, pitch: float = 0.3, fillet: float | None = N
     def joined(shapes):
         return m3d.Manifold.batch_boolean([exact_manifold(q) for q in shapes], m3d.OpType.Add) if shapes else m3d.Manifold()
     half = exact_manifold(it.half)
-    part = half - meshed() - joined(it.skin_only) - joined([k.shape for k in exact])
+    part = half - meshed() - joined(it.skin_only) - joined([k.shape for k in exact]) - joined(it.sunk(max(wall, it.wall0)))
     # what is drawn goes in as drawn, less what cuts it: flats and edges the field rounds to its own grid, and the
     # lip or press rib that stands out past the parting face
     if mounts:
