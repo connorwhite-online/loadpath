@@ -465,6 +465,15 @@ def test_a_post_close_to_the_wall_runs_into_it_with_no_slot_behind():
     assert held < 0.5 * free
 
 
+def test_a_part_near_one_wall_has_its_play_at_the_other_side():
+    """0.1 mm off the far wall, as a Raspberry Pi in its maker's case: the stop across from it leaves what that side does not."""
+    free, near = (_posted([mounts.Part("board", _box([-14, -14 + d, 0], [14, 14 + d, 1.6]), mass=0.01, kind="board")])[1]
+                  for d in (0.0, 4.7))                                        # the wall is at 18.8
+    gap = lambda r, s: [f["gap"]["drawn"] for f in r["features"] if f["kind"] == "rib" and f["n"] @ [0, s] > 0.9]   # noqa: E731
+    each = gap(free, 1)[0]
+    assert gap(near, -1) == pytest.approx([2 * each - 0.1] * len(gap(near, -1)), abs=0.06) and gap(near, -1)
+
+
 def test_a_board_has_its_play_beside_its_solder_pins():
     """A ledge ran right up to a row of pins under the board: a Raspberry Pi had no play from side to side."""
     from loadpath.shapes import manifold_from_trimesh, trimesh_from_manifold

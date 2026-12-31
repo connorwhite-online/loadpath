@@ -514,6 +514,7 @@ class _Job:
         self.views = {s.id: _View(self, s) for s in shells}
         self.moving = np.zeros((0, 3))           # where clips and latches bend, world points
         self.fixed_pts = {}                      # shell -> points of the features drawn so far
+        self.facing = {}                         # what `_wall_across` read
 
     def gap(self, part, way, extent: float, halves=1, sides=2) -> dict:
         """The gap to draw at one stop of a bought part, along `way` (world):
@@ -686,6 +687,30 @@ def _rib(job, view, part, p, n, w, seat=True, t=None):
     return (got, None) if got is not None else (None, why)
 
 
+def _wall_across(job, view, part, d, reach, step=0.05) -> float:
+    """mm from a part to the wall it faces along `d` (across the view), `reach` where there is none nearer."""
+    import trimesh
+    key = (view.shell.id, part.id, *(np.round(d, 2) + 0.0), round(reach, 3))
+    if key not in job.facing:
+        way = view.world([d[0], d[1], 0.0])
+        f = np.nonzero(part.mesh.face_normals @ way > 0.7)[0]
+        got = reach
+        if len(f):
+            P, _ = trimesh.sample.sample_surface(part.mesh.submesh([f], append=True), 600, seed=0)
+            r = np.arange(0.0, reach + step, step)
+            Q = (np.asarray(P)[:, None] + r[None, :, None] * way).reshape(-1, 3)
+            S = np.minimum.reduce([v.read(v.solid, v.local(Q)) for v in job.views.values()]).reshape(len(P), len(r))   # either half's
+            S = S[S[:, 0] > 0]                           # (a socket in its opening starts in the wall)
+            hit = S <= 0
+            on = hit.any(axis=1)
+            if on.any():
+                i = np.argmax(hit[on], axis=1)
+                a, b = S[on][np.arange(len(i)), i - 1], S[on][np.arange(len(i)), i]
+                got = min(reach, float((r[i - 1] + step * a / np.maximum(a - b, 1e-9)).min()))
+        job.facing[key] = got
+    return job.facing[key]
+
+
 def _rib_at(job, view, part, p, n, w, seat=True, t=None, low=False):
     """A rib at an outline point, `w` mm deep past the gap, or (None, why)."""
     t, mesh = t or job.t, part.mesh
@@ -700,6 +725,11 @@ def _rib_at(job, view, part, p, n, w, seat=True, t=None, low=False):
     com = float(view.local(part.com)[2])
     ext_along = float(np.ptp(view.local(np.vstack([part.lo, part.hi])) @ np.array([n[0], n[1], 0.0])))
     g = job.gap(part, view.world([n[0], n[1], 0.0]), ext_along, halves=1 if part.id in view.shell.home or view.shell.id == "whole" else 2)
+    # half the play each side, but where the wall across the part leaves it less, this stop leaves the rest: a Raspberry Pi
+    # 0.1 mm off its case's far wall had 0.45 of the 0.70 mm it takes to go in at the worst sizes
+    short = g["drawn"] - _wall_across(job, view, part, -n, g["drawn"])
+    if short > 0.02:
+        g = {**g, **{k: round(g[k] + short, 3) for k in ("built", "drawn", "worst")}}
     gd = g["drawn"]
     if e and not view.shell.front:
         e = _short_of_steps(mesh, view, p, n, e, t, gd)
