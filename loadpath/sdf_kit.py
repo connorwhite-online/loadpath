@@ -157,8 +157,12 @@ def soft_subtract(d, hole, rim):
     keep-out's face (a pad the phone rests on, a seat) is shaved: by rim/4
     where the two faces coincide. Draw such a face at least `rim` proud,
     into the keep-out; the blend then ends before it and the keep-out cuts
-    it flat exactly where it should be."""
-    return smax(d, -hole, rim)
+    it flat exactly where it should be.
+
+    Tangent only, unlike `smax`: the matched-curvature blend of the same
+    tightest radius reads 1.38 rim away and shaves more, breaking both rules."""
+    h = np.maximum(rim - np.abs(d + hole), 0.0) / rim
+    return np.maximum(d, -hole) + 0.25 * rim * h * h
 
 
 # ---- primitives (negative = inside) ----------------------------------------
