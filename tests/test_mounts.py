@@ -203,6 +203,33 @@ def test_a_disc_with_a_cell_beside_it_is_taped_not_left_to_tip():
     assert not any("motor" in w and "break off" in w for w in r["warnings"]), r["warnings"]
 
 
+def test_a_motor_leaning_on_a_rib_that_would_snap_off_is_taped_instead(monkeypatch):
+    """A pendant's 0.4 g disc leaned on a 0.8 mm post that broke at 0.09 of the sideways knock, with no room for a stouter
+    one: its tape holds it, and the post is not drawn."""
+    import trimesh
+    from loadpath.shapes import MeshShape
+    ext = MeshShape(_box([-10, -10, -6], [10, 10, 6]))
+    turn = trimesh.transformations.rotation_matrix(math.pi / 2, [0, 1, 0])
+    disc = trimesh.creation.cylinder(4.0, 2.7, transform=trimesh.transformations.translation_matrix([7.3, 0, 0]) @ turn)
+    motor = mounts.Part("motor", disc, mass=0.0004, legs=[(np.array([0.0, 0.0, -1.0]), None)], kind="motor")
+    motor.com = disc.bounds.mean(axis=0)
+    weak, brace = [], mounts._brace
+
+    def snaps(job, view, part, f, others):
+        row = brace(job, view, part, f, others)
+        if f["kind"] == "rib" and (not weak or f is weak[0]):
+            weak[:] = [f]
+            return {**(row or {}), "sf": 0.09, "pass": False}
+        return row
+    monkeypatch.setattr(mounts, "_brace", snaps)
+    sh = [mounts.Shell("base", np.array([0.0, 0.0, 1.0]), lambda p: np.maximum(d := ext.sdf(p), -1.2 - d), home={"motor"})]
+    r = mounts.hold(ext, [motor], sh, 1.2, "pa12", "sls", None, 0.8, 1.5, {f: 300.0 for f in ("-x", "+x", "-y", "+y", "-z", "+z")})
+    m = r["parts"]["motor"]
+    assert weak and not any(f is weak[0] for f in r["features"])
+    assert m["tape"]["on"] == "+x" and not m["open"] and not m["unbalanced"], (m, r["warnings"])
+    assert not any("break off" in w for w in r["warnings"]), r["warnings"]
+
+
 def test_the_drawn_ribs_let_nothing_out_and_touch_only_their_seats(box):
     from loadpath.retention import body_from_mesh, nudge_check
     from loadpath.shapes import manifold_from_trimesh, trimesh_from_manifold

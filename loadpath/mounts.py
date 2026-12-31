@@ -2086,11 +2086,17 @@ def hold(exterior, parts: list, shells: list, skin: float, material, process: st
     for p in parts:
         # a rib that would snap off, beside a part its tape holds, is better not drawn
         off = [f for f in feats if f["part"] == p.id and f.get("side") and not f["side"]["pass"]]
-        if off and report.get(p.id, {}).get("tape"):
+        if not off or p.id not in report:
+            continue
+        home = next(s for s in shells if _half(s.id) == report[p.id]["shell"])
+        # (or a motor its tape can hold instead: a pendant's disc of 0.4 g leaned on a 0.8 mm post that broke at 1 N)
+        taped = p.taped
+        p.taped = taped or (p.kind == "motor" and not p.held and _tapes(job, p, home, drop))
+        if p.taped or report[p.id].get("tape"):
             rest = [f for f in feats if f["part"] == p.id and not any(f is g for g in off)]
-            was, r = p.contacts, _report(job, p, rest, drop, {}, next(s for s in shells if _half(s.id) == report[p.id]["shell"]), [])
+            was, r = p.contacts, _report(job, p, rest, drop, {}, home, [])
             if r["open"] or r["unbalanced"]:
-                p.contacts = was
+                p.contacts, p.taped = was, taped
             else:
                 report[p.id], feats = r, [f for f in feats if not any(f is g for g in off)]
     for p in parts:
