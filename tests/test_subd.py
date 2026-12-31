@@ -105,6 +105,24 @@ def test_blob_to_step():
     assert w["eulerNumber"]["mesh"] == w["eulerNumber"]["cage"] == 2, w
 
 
+def test_a_step_that_misses_its_tolerance_says_so(tmp_path, capsys):
+    """Valid and closed is not enough: a sphere given four times too few
+    faces for its tolerance is written, but the report is not ok, says what
+    was missed, and the command line warns and fails."""
+    import json
+
+    from loadpath.__main__ import main
+    trimesh.creation.icosphere(subdivisions=4, radius=10).export(tmp_path / "ball.stl")
+    out = str(tmp_path / "ball.step")
+    r = subd.surface_file(str(tmp_path / "ball.stl"), out, tolerance=0.1)
+    assert r["ok"] and r["missed"] is None, r["missed"]
+    code = main(["surface", str(tmp_path / "ball.stl"), "--out", out, "--tolerance", "0.0005", "--faces", "96"])
+    got = capsys.readouterr()
+    assert code == 1 and "does not hold its tolerance" in got.err
+    rep = json.loads(open(tmp_path / "ball.json").read())
+    assert rep["valid"] and not rep["ok"] and "tolerance 0.0005" in rep["missed"]
+
+
 def test_closed_holes_told_from_surface_misses():
     """A surface that spans a through-hole is a closed hole, sized from
     its miss, printable or not by the process's smallest hole; elsewhere

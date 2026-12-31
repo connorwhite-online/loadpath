@@ -1094,6 +1094,10 @@ def deviation(H, C, mesh, data=None, edge=None):
     surface -> mesh at the fine limit points, mesh -> surface at samples of
     the mesh against the fine limit mesh (sag at level 3 is far below
     any tolerance in use)."""
+    # the last round's trimesh objects hold themselves in reference cycles, few and large, which the collector
+    # does not get to by itself: 0.7 GB a round on the wrist link, out of 15 GB before the STEP was written
+    from .reconstruct import _release_memory
+    _release_memory()
     import trimesh
 
     edge = edge or _edge_for(mesh)
@@ -1674,6 +1678,16 @@ def surface_mesh(mesh, tolerance=None, faces=None, max_faces=12000, rounds=6, le
         # web at 12000 faces)
         spot_left = dev["p99"] <= tol and (open_holes or coarse) and not spots
         capped = max(n, len(cage.Q)) >= max_faces
+        if capped and dev["p99"] > tol and lay_ok and cage.crease.any() and not faces:
+            # no room left to get finer, and the creases are what misses:
+            # their rows pull the faces beside them out of shape (the 35 g
+            # wrist link at 12,000 faces: p99 0.137 mm and ten places over
+            # the bound with 158 crease edges, 0.080 and none without). The
+            # tolerance goes first; the lines are rounded to within it
+            if progress:
+                progress(f"creases: p99 {dev['p99']:.4f} mm at the face limit; the part is fitted smooth")
+            lay_ok = False
+            continue
         if (dev["p99"] <= tol and not open_holes and not coarse) or (capped and not spot_left) or faces:
             break
         # bicubic error falls as h^4 on smooth parts, as h^2 where a feature is
@@ -1863,6 +1877,18 @@ def surface_mesh(mesh, tolerance=None, faces=None, max_faces=12000, rounds=6, le
         return cage, H, dev, d1, d2, Xc, places, kind, pulls, insets
 
     cage, H, dev, d1, d2, Xc, places, kind, pulls, insets = pull_in(cage, H)
+    if not faces and dev["p99"] <= tol and any(p.get("printable") for p in places):
+        # a cage that only came within the tolerance here (the face limit
+        # ended its density search) was never offered the cuts: the wrist
+        # link's two 2.2 mm holes, closed until now
+        from .subdedit import repair
+        shut = sum(p.get("printable", False) for p in places)
+        c2, H2, d2v, _, left, log = repair(cage, H, mesh, data, check, tol, bound, min_hole, level, dev, d1, d2,
+                                           progress=progress)
+        if log and left["holes"] < shut and d2v["p99"] <= tol:
+            more = pull_in(c2, H2)
+            cage, H, dev, d1, d2, Xc, places, kind = more[:8]
+            pulls, insets = pulls + more[8], insets + more[9]
     if insets and not faces:
         # an inset cuts four 3-5 pairs into the cage (its corners); they and
         # any the first pass had to leave are slid together and cancelled
@@ -2630,6 +2656,27 @@ def write_cage_obj(cage, path):
             fh.write("f " + " ".join(str(int(i) + 1) for i in q) + "\n")
 
 
+def missed(rep):
+    """What a surface's report (`export_surface`) says it did not hold: the
+    tolerance at the 99th percentile, the process accuracy at the worst
+    point, a printable hole, the part's topology. A valid closed solid can
+    miss all four, so a caller asks this before it hands the STEP on. One
+    sentence, or None when all are held."""
+    w, out = rep["worst"], []
+    if not rep["within"]:
+        out.append(f"1% of the surface is more than {rep['deviation']['p99']:.3g} mm off the mesh, tolerance {rep['tolerance']:.3g} mm")
+    if w["surfacePlaces"]:
+        p = max(w["surfacePlaces"], key=lambda q: q["miss"])
+        out.append(f"{p['miss']:.3g} mm off at {p['at']}, bound {w['bound']:.3g} mm")
+    elif w["patchesMax"] > w["bound"]:
+        out.append(f"up to {w['patchesMax']:.3g} mm off, bound {w['bound']:.3g} mm")
+    if w["printableHolesClosed"]:
+        out.append("a hole the process can print is closed")
+    if not w["topology"]["kept"]:
+        out.append(w["topology"].get("why") or "holes or handles differ from the mesh")
+    return "the STEP does not hold its tolerance: " + "; ".join(out) if out else None
+
+
 def export_surface(mesh, path, tolerance=None, faces=None, degree=3, progress=None, cage_path=None, packed=True,
                    layout="lines", g2=True, **kw):
     """Mesh in, STEP of a few smooth patches out. Returns a report. With
@@ -2793,6 +2840,7 @@ def export_surface(mesh, path, tolerance=None, faces=None, degree=3, progress=No
                 "valid": bool(valid and wrote.get("readBackValid", valid)),
                 "volume": round(_volume(shape), 3), "meshVolume": round(float(mesh.volume), 3),
                 "seconds": round(time.time() - t0, 1)})
+    rep["missed"] = missed(rep)
     rep["shape"] = shape
     return rep
 
@@ -2840,7 +2888,9 @@ def surface_file(source, out, size=None, scale=None, up=None, tolerance=None, ac
                  progress=None, ripple=None):
     """`loadpath surface`: any mesh in (repaired by exterior.load_exterior
     when it is open, self-intersecting or carries debris), `out` (.step),
-    `out` .cage.obj and .json beside it. Returns the report (no shape)."""
+    `out` .cage.obj and .json beside it. Returns the report (no shape); `ok`
+    is false, and `missed` says why, when the STEP is written but does not
+    hold its tolerance."""
     import json
     import os
 
@@ -2864,7 +2914,7 @@ def surface_file(source, out, size=None, scale=None, up=None, tolerance=None, ac
     rep.pop("shape", None)
     rep["intake"] = {"kind": ext.report.get("kind"), "wrapped": "wrap" in ext.report,
                      "warnings": ext.report.get("warnings", [])}
-    rep["ok"] = bool(rep["valid"] and rep["freeEdges"] == 0)
+    rep["ok"] = bool(rep["valid"] and rep["freeEdges"] == 0 and not rep["missed"])
     with open(stem + ".json", "w") as fh:
         json.dump(rep, fh, indent=1, default=float)
     return rep

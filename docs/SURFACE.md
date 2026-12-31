@@ -493,6 +493,37 @@ same cages the faces with waves went 91 -> 78 of 143 on the canopy, but
 70 -> 74 of 443 on an optimized cantilever and 314 -> 320 of about 960 on
 the arm link.
 
+A STEP that misses its tolerance says so (2026-12-31). `loadpath surface`
+used to report `ok` for any valid closed solid. Now `ok` is false, `missed`
+says what was missed and where, the command warns and exits 1, and
+`export_step(surface="subd")` writes the part the usual way instead. The
+35 g wrist link had been passing with 1.48 mm at the worst point and two
+printable holes closed. Its cage was at the 12,000-face limit with 158
+crease edges squeezing the faces beside them, so at the limit a creased cage
+that misses is now laid again smooth, and holes still closed after the
+worst-point pulls are cut in place:
+
+| wrist link, tolerance 0.1 mm | p99 mm | max mm | places over 0.3 mm | printable holes closed |
+|---|---|---|---|---|
+| before | 0.137 | 1.48 | 10 | 2 |
+| after | 0.077 | 0.42 | 0 | 0 |
+
+(The 0.42 mm is at a hole under 2 mm that the printer closes too. The STEP has
+3392 faces for 2625, valid and closed, 13 minutes on four cores; memory peaked
+at 6 GB once each round freed the last one's meshes, over 14 GB before.)
+
+Where a generated exterior's waves come from (same day, drone canopy).
+Measured as the normal's RMS turn off a local quadratic within 6 mm, 90th
+percentile: 6.2 degrees as fitted, 5.7 from `loadpath resurface` (62 faces,
+0.17 mm off at the 99th percentile), 4.6 with the mesh faired by up to 0.3 mm,
+which also rounds the posts' seats. The large swirls in the stripes stay in
+all of them: they are the form the shape steps leave, so a fit or a filter
+cannot take them out. Fairing the envelope's distance field instead swelled a
+flat 9-cell slab by 0.2 cells (the filter reaches the other wall) and was
+dropped. On the optimized bridge fairing the mesh first gave no gain (249 of
+483 wavy faces before, 267 of 533 at 0.1 mm, 243 of 398 at 0.3 mm) and parted
+a thin link; `meshfair.fair_mesh` now never thins a neck.
+
 First cage from curvature (same day): the first cage's edge is now the one
 at which a cubic follows the mesh's bends to the tolerance over 99% of its
 area, h = (384 x 0.9 tol / k^3)^(1/4) at the curvature k that 1% of the

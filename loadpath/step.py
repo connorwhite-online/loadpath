@@ -1623,6 +1623,9 @@ def _subd_shape(plan, notes, tolerance=None):
         notes.append({"leaf": "subd", "cageFaces": rep["cageFaces"], "stepFaces": rep["stepFaces"],
                       "tolerance": rep["tolerance"], "deviation": rep["deviation"],
                       "edgeAngle": rep["patches"]["edgeAngle"], "valid": rep["valid"]})
+        if rep["missed"]:
+            notes.append({"warning": f"subd: {rep['missed']}; written the usual way"})
+            return None
         return solid if rep["valid"] else None
 
     got = _normal(plan, {}, 10 ** 9, [])

@@ -2916,6 +2916,8 @@ def _surface(args):
         return 2
     rep["quality"] = _surface_quality(out, rep)
     print(json.dumps(rep, indent=1, default=float))
+    if rep["missed"]:
+        print(f"WARNING: {out}: {rep['missed']}", file=sys.stderr)
     return 0 if rep["ok"] else 1
 
 

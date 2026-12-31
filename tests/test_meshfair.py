@@ -63,3 +63,22 @@ def test_axial_takes_off_a_long_ripple_and_keeps_the_volume():
     assert spread(f) < 0.35 * spread(m)
     assert rep["maxMove"] <= 0.3 + 1e-6
     assert abs(f.volume - m.volume) / m.volume < 1e-3
+
+
+def test_a_neck_is_not_thinned():
+    """A rod waisted to a third over a few edges: the low-pass reads the
+    waist's crests as ripple and pulls the shoulders in, and left alone it
+    thins what sits beside them. With `keep_necks` the thinnest section stays."""
+    from loadpath.meshfair import thickness
+    m = trimesh.creation.cylinder(radius=1.0, height=24.0, sections=24, segments=1).subdivide_to_size(0.5)
+    v = m.vertices.copy()
+    z = v[:, 2]
+    side = np.abs(z) < 11.99
+    # a neck with a sharp groove at its middle, and ripple either side
+    r = 1.0 - 0.6 * np.exp(-(z / 1.2) ** 2) + 0.04 * np.sin(2 * np.pi * z / 2.0)
+    v[side, :2] *= r[side, None]
+    m = trimesh.Trimesh(v, m.faces, process=False)
+    neck = np.abs(z) < 2.0
+    f, rep = fair_mesh(m, max_move=0.15)
+    assert thickness(f)[neck].min() >= 0.95 * thickness(m)[neck].min()
+    assert rep["maxMove"] > 0.02

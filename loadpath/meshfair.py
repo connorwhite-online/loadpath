@@ -45,10 +45,34 @@ def free_distance(vertices, shapes):
     return d
 
 
-RHO = 0.02     # ADMM penalty as a share of the mean energy diagonal: low = fast progress to the capped minimum
+def thickness(mesh):
+    """Material straight behind each vertex (mm): the nearest of its faces' inward rays."""
+    at = mesh.triangles_center - 1e-4 * mesh.face_normals
+    loc, ray, _ = mesh.ray.intersects_location(at, -mesh.face_normals, multiple_hits=False)
+    t = np.full(len(at), np.inf)
+    np.minimum.at(t, ray, np.linalg.norm(loc - at[ray], axis=1))
+    out = np.full(len(mesh.vertices), np.inf)
+    np.minimum.at(out, mesh.faces.ravel(), np.repeat(t, 3))
+    return out
 
 
-def fair_mesh(mesh, shapes=(), max_move=0.15, hold=0.6, blend=3.0, passes=150, lamb=0.5, nu=None):
+def _necks(vertices, t):
+    """The thinnest the part is within each vertex's own thickness of it: a
+    member's neck, which carries what the member carries."""
+    from scipy.spatial import cKDTree
+    low, tree = t.copy(), cKDTree(vertices)
+    for i in np.argsort(t):                       # thinnest first: each claims what lies within its reach once
+        if not np.isfinite(t[i]):
+            break
+        near = np.asarray(tree.query_ball_point(vertices[i], t[i]), int)
+        low[near] = np.minimum(low[near], t[i])
+    return low
+
+
+NECK = 0.95    # a neck may read this much thinner: a ray through moved facets lands a little off its old spot
+
+
+def fair_mesh(mesh, shapes=(), max_move=0.15, hold=0.6, blend=3.0, passes=150, lamb=0.5, nu=None, keep_necks=True):
     """Faired copy of trimesh `mesh` and a report. `max_move`: mm any vertex may move;
     `hold`/`blend`: mm from a drawn surface that vertices are pinned / ramp to the full cap.
 
@@ -56,9 +80,11 @@ def fair_mesh(mesh, shapes=(), max_move=0.15, hold=0.6, blend=3.0, passes=150, l
     keeps its radius while ripples a few edges long come off; a thin-plate (bi-Laplacian)
     minimiser was tried first and spent the cap on shrinking rods (a ripple of 0.05 mm on a
     1.5 mm rod fell to 0.72 of its spread at the optimum, the rest of the budget went into
-    shrinking the rod). Each vertex's shift to the filtered surface is clipped to its cap."""
+    shrinking the rod). Each vertex's shift to the filtered surface is clipped to its cap. `keep_necks`: no
+    member ends up thinner than its own thinnest place was (`_necks`)."""
     if max_move <= 0:
         raise ValueError("max_move must be positive")
+    import trimesh
     x0 = np.asarray(mesh.vertices, float).copy()
     n = len(x0)
     d = free_distance(x0, shapes)
@@ -73,7 +99,6 @@ def fair_mesh(mesh, shapes=(), max_move=0.15, hold=0.6, blend=3.0, passes=150, l
         e = x - x0                                # clipped to the caps: the volume it leaves is what counts
         r = np.linalg.norm(e, axis=1, keepdims=True)
         return x0 + e * np.minimum(1.0, cap[:, None] / np.maximum(r, 1e-300))
-    import trimesh
     v0 = float(mesh.volume)
     if nu is None:
         # nu in [lamb, 0.55]: the inflate step that leaves the volume alone (thin struts, a few edges
@@ -87,10 +112,31 @@ def fair_mesh(mesh, shapes=(), max_move=0.15, hold=0.6, blend=3.0, passes=150, l
     z = run(nu)
     out = mesh.copy()
     out.vertices = z
+    held = 0
+    if keep_necks:
+        # crests may go, a neck may not get thinner: where one does, the moves round it halve till it
+        # does not. On the 3D bridge benchmark's optimized field a 0.1 mm cap otherwise parted a link
+        t0 = thickness(mesh)
+        low = _necks(x0, t0)
+        cap0 = cap.copy()
+        tree = None
+        for step in range(8):
+            t1 = thickness(out)
+            thin = np.flatnonzero((t1 < NECK * low) & (cap > 0))
+            if not len(thin):
+                break
+            if tree is None:
+                from scipy.spatial import cKDTree
+                tree = cKDTree(x0)
+            near = np.unique(np.concatenate(tree.query_ball_point(x0[thin], np.minimum(low[thin], 3.0) + 1e-9)).astype(int))
+            cap[near] = 0.5 * cap[near] if step < 5 else 0.0
+            z = run(nu)
+            out.vertices = z
+        held = int((cap < cap0).sum())
     move = np.linalg.norm(z - x0, axis=1)
     rep = {"maxMove": float(move.max()), "p99Move": float(np.percentile(move, 99)), "meanMove": float(move.mean()),
            "pinned": int((cap <= 1e-9).sum()), "free": int((cap >= max_move * 0.999).sum()),
-           "nu": float(nu), "atCap": float((move[cap > 0] >= 0.98 * cap[cap > 0]).mean()) if (cap > 0).any() else 0.0,
+           "nu": float(nu), "heldAtNecks": held, "atCap": float((move[cap > 0] >= 0.98 * cap[cap > 0]).mean()) if (cap > 0).any() else 0.0,
            "volumeBefore": float(mesh.volume), "volumeAfter": float(out.volume)}
     return out, rep
 
