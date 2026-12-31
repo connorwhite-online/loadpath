@@ -629,3 +629,31 @@ def test_the_steps_put_the_tape_down_before_the_cell_goes_in():
     _halves_order(r, {"components": [{"id": "cell"}]}, {"keepOut": [{"id": "cell", "shape": box}]}, ".")
     text = [s["text"] for s in r["assembly"]["steps"]]
     assert "tape" in text[0] and "80 mm²" in text[0] and any("cell" in t and "Hold" in t for t in text[1:])
+
+
+def test_a_part_nothing_can_stop_is_tried_in_the_other_half(tmp_path):
+    # a board in the half its bulk lies in, its components facing the lid: the lid has no bare spot to press, the other half's roof seats it
+    from loadpath.enclosure import _split_that_holds
+    calls = []
+
+    def split_as(holds_in):
+        def apply(study, split, parts, out_dir, base_dir, mounting):
+            where = split.get("componentsIn") or {"board": "base", "usb": "base", "cell": "base"}
+            calls.append((where, split.get("at")))
+            (tmp_path / "cad" / "lip.txt").write_text(where["board"])
+            return {"report": {"cut": {"kind": "plane", "normal": "+z", "at": 6.0, "ok": True}, "seam": {"ok": True},
+                               "assembly": {"componentsIn": where}, "warnings": [],
+                               "holding": {"parts": {"board": {"open": [] if where["board"] == holds_in else ["+z"]}, "cell": {"open": []}}}}}
+        return apply
+    (tmp_path / "cad").mkdir()
+    parts = [{"id": "board"}, {"id": "usb", "installedOn": "board"}, {"id": "cell"}]
+    r = _split_that_holds(split_as("cover"), {}, {}, parts, str(tmp_path), None)["report"]
+    assert r["assembly"]["componentsIn"] == {"board": "cover", "usb": "cover", "cell": "base"} and calls[-1][1] == 6.0
+    # where neither half holds it, the first stands, its files with it
+    r = _split_that_holds(split_as("neither"), {}, {}, parts, str(tmp_path), None)["report"]
+    assert r["assembly"]["componentsIn"]["board"] == "base" and "tried in the other half" in r["warnings"][-1]
+    assert (tmp_path / "cad" / "lip.txt").read_text() == "base" and not (tmp_path / "cad.first").exists()
+    # and a brief that says which half is held to
+    calls.clear()
+    _split_that_holds(split_as("cover"), {}, {"componentsIn": {"board": "base", "usb": "base", "cell": "base"}}, parts, str(tmp_path), None)
+    assert len(calls) == 1
