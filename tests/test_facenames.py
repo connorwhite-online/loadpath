@@ -150,6 +150,16 @@ def test_a_flat_keeps_its_name_when_the_body_grows_flush():
     assert "preserve/pad:top" not in d["gone"] and d["renamed"]["preserve/pad:top"] == ["envelope:top"]
     assert fn.diff(flush, apart)["references"]["preserve/pad:top"] == "survives"
 
+    # a boss whose top the body grew a little past, flush: still the boss's face, told from the plate's and the other's
+    case = {**PLATE, "preserve": [{"id": "boss", "shape": {"type": "union", "shapes": [
+        {"type": "cylinder", "center": [x, 15, 3], "axis": "z", "length": 6, "r": 7} for x in (10, 50)]}}],
+        "loadCases": [{"name": "push", "loads": [{"region": "boss", "force": [0, 0, -10]}]}]}
+    from loadpath.shapes import Box
+    parts = [S._exact(Box([0, 0, 0], [60, 30, 4]), 0)] + [S._exact(Box([x - 8, 7, 0], [x + 8, 23, 6]), 0) for x in (10, 50)]
+    t = fn.name_faces(S._bool("union", parts), study_from_dict(case))
+    assert [t["faces"][f"preserve/boss[{i}]:top"]["area"] for i in (0, 1)] == [256.0, 256.0], t["faces"].keys()
+    assert t["aliases"]["envelope:top"] == ["preserve/boss[0]:top", "preserve/boss[1]:top"]
+
 
 TESTS = [test_each_hole_of_a_union_and_the_envelope_have_their_own_names,
          test_holes_cut_out_of_a_union_are_told_apart, test_a_flat_keeps_its_name_when_the_body_grows_flush, test_names_come_from_study_ids_not_indices, test_step_file_carries_the_names,

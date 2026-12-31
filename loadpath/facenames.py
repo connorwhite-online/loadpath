@@ -39,8 +39,8 @@ name; `rebuild_record` is the rebuild.json hook.
 Checked against: a bell crank's bosses and bore pins (tests/test_facenames.py).
 Assumed, in one line: a face belongs to a region when every sample point of it
 (the centroids of its triangles) is within twice the tessellation tolerance of the
-region's surface, so a face merged across a region's edge is not named after it
-(a flat one is found through `aliases`);
+region's surface; a flat one that runs on past a drawn flat is the flat's while it touches no other
+and is mostly on it, or no larger than it (else it is found through `aliases`);
 a role (`top`...) under that same sliver joins the wall's pool; two exports are the same when centres agree within that tolerance and an area
 within the sliver an edge shifted by it would add (4 * tol * sqrt(area)).
 Not stable: `near/` entries (their area and centre move with the optimizer's
@@ -151,6 +151,17 @@ def name_faces(shape, study) -> dict:
             if len(worst) > n_own and worst[n_own:].min() <= tol:
                 on_env[i] = n_own + int(np.argmin(worst[n_own:]))
             near_reg[i] = int(np.argmin(mean[:n_own])) if n_own else None
+    # a face that runs on past a drawn flat (a boss whose top the body grew round, flush) is still that flat's
+    # while it lies on no other and either mostly on it or is no larger (a flat the kernel left in pieces); a face
+    # two flats share, or the plate's whole top round a boss, keeps the envelope's name
+    flats = _flats(regs[:n_own], rows, brep, tol)
+    over = {}
+    for (j, _), hit in flats.items():
+        for i, (on, drawn) in hit.items():
+            over.setdefault(i, []).append((j, max(on / 0.5, drawn)))     # the largest face this flat can name
+    for i, on in over.items():
+        if (owner_reg[i] is None or owner_reg[i] >= n_own) and len(on) == 1 and rows[i]["area"] <= on[0][1]:
+            owner_reg[i] = on[0][0]
     faces, by_face, groups = {}, [], {}
     for i, r in enumerate(rows):
         if owner_reg[i] is not None:
@@ -201,26 +212,29 @@ def name_faces(shape, study) -> dict:
             role = _role(rows[i], tol)
             al = regs[j]["name"] if role == "wall" else f"{regs[j]['name']}:{role}"
             aliases[al] = sorted(set(aliases.get(al, [])) | {called[id(brep.occ_faces[i])]})
+    for (j, word), hit in flats.items():
+        aliases[f"{regs[j]['name']}:{word}"] = sorted({called[id(brep.occ_faces[i])] for i in hit})
     # an alias that says no more than the face's own name is not one
     aliases = {al: names for al, names in aliases.items() if names != [al]}
-    for al, names in _flush(regs[:n_own], rows, brep, by_face, faces, tol).items():
-        aliases[al] = names
     return {"tolerance": tol, "faces": dict(sorted(faces.items())), "aliases": dict(sorted(aliases.items())),
             "byFace": by_face}
 
 
-def _flush(regs, rows, brep, by_face, faces, tol) -> dict:
-    """{"preserve/<id>:<role>": [face names]} for each flat of a preserved shape that no face is named after: the
-    planar faces of the part it lies in."""
+def _flats(regs, rows, brep, tol) -> dict:
+    """{(region index, role): {row: (overlap, the flat's area) mm^2}} for each flat of a preserved shape: the planar faces of the part
+    that lie in its plane and over it, by more than the sliver an edge moved by `tol` adds."""
+    import shapely
+
     from .shapes import trimesh_from_manifold
 
-    names = {id(f): nm for f, nm in by_face}
     planes = [i for i, r in enumerate(rows) if r["type"] == "plane"]
     N = np.array([rows[i]["normal"] for i in planes]).reshape(-1, 3)
     C = np.array([rows[i]["center"] for i in planes]).reshape(-1, 3)
-    tris = np.asarray(brep.mesh.triangles)
-    out = {}
-    for reg in regs:
+    tris, owner = np.asarray(brep.mesh.triangles), np.asarray(brep.owner)
+    outline = lambda t, ax: shapely.unary_union(shapely.make_valid(
+        shapely.polygons(t[:, :, [k for k in range(3) if k != ax]])))
+    seen, out = {}, {}
+    for j, reg in enumerate(regs):
         if reg["kind"] != "preserve" or not len(planes):
             continue
         try:
@@ -228,32 +242,19 @@ def _flush(regs, rows, brep, by_face, faces, tol) -> dict:
         except Exception:  # noqa: BLE001 - a shape with no solid has no flats
             continue
         for word, ax, sg in _FACING:
-            nm = f"{reg['name']}:{word}"
             flat = np.flatnonzero(m.face_normals[:, ax] * sg > 1.0 - 1e-6)
-            if nm in faces or not len(flat):
+            if not len(flat):
                 continue
-            # points inside each triangle of the flat (its centroid, and the centroids of its three thirds)
             t = m.triangles[flat]
-            c = t.mean(axis=1)
-            pts = np.concatenate([c] + [(c + t[:, k] + t[:, (k + 1) % 3]) / 3.0 for k in range(3)])
-            hit = set()
-            for k in np.flatnonzero((N[:, ax] * sg > 1.0 - 1e-6) & (np.abs(C[:, ax] - pts[:, ax].mean()) <= tol)):
-                i = planes[k]
-                if _covers(tris[brep.owner == i], pts, ax):
-                    hit.add(names[id(brep.occ_faces[i])])
-            if hit:
-                out[nm] = sorted(hit)
+            here = np.flatnonzero((N[:, ax] * sg > 1.0 - 1e-6) & (np.abs(C[:, ax] - t[:, :, ax].mean()) <= tol))
+            drawn = outline(t, ax) if len(here) else None
+            for i in (planes[k] for k in here):
+                if i not in seen:
+                    seen[i] = outline(tris[owner == i], ax)
+                over = float(seen[i].intersection(drawn).area)
+                if over > min(4.0 * tol * drawn.area ** 0.5, 0.5 * seen[i].area):
+                    out.setdefault((j, word), {})[i] = (over, float(drawn.area))
     return out
-
-
-def _covers(tri, pts, ax) -> bool:
-    """Whether any of the points lies in one of the triangles, seen along the axis `ax`."""
-    uv = [i for i in range(3) if i != ax]
-    a, b, c = (tri[:, k][:, uv][None] for k in range(3))
-    p = pts[:, uv][:, None]
-    cr = lambda o, q: (q[..., 0] - o[..., 0]) * (p[..., 1] - o[..., 1]) - (q[..., 1] - o[..., 1]) * (p[..., 0] - o[..., 0])
-    s = np.stack([cr(a, b), cr(b, c), cr(c, a)])
-    return bool(((s >= 0).all(axis=0) | (s <= 0).all(axis=0)).any())
 
 
 def _role(r, tol) -> str:
