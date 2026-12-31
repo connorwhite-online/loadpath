@@ -195,6 +195,12 @@ Every joint sits inside the skin.
   the material between the rings, as for any fastener. Posts sit against
   the wall, or step in to where the face is flat enough for the
   counterbore. Each hole is listed in `exteriorChanges` for the designer.
+- **Screws through the board.** Where the board has round holes along the
+  screws' way, they are tried before the wall (`boardscrews.py`). A clear
+  hole gets a post on each half with the board between them. A soldered nut
+  takes the screw itself, so the board has to bear on the cover: it goes in
+  through the cover's front and sits on ledges off the side wall. If it has
+  no way in from there, the warning says so.
 
 - **Enough of them.** In a drop the floor stops one half and the other is
   thrown off it. The joints carry at most the lighter half, its shell and

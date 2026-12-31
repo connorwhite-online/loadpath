@@ -21,15 +21,21 @@ along the way the shell opens) and drops the load straight into the wall. The
 other half gets **press ribs** that come down over the same stations, so the
 squeeze goes through the part's edge and not across a board.
 
+Where a screw through the base ends in a nut on the board (boardscrews.py), the
+board goes into the cover from its front, and the cover's side wall carries it
+on **ledges**: ribs with a 45 degree underside, checked for bending and shear.
+
 What sets each number:
 
 - *Where.* Along each straight edge, stations placed so the overhangs bend the
   part no more than the spans do (`stations`); along a round outline, evenly.
   A station is used only if the rib is clear of every part, every part's way
   in, the openings, and stands on wall that is there.
-- *Gap.* The process's band on the printed face and the part's own outline
-  tolerance, root sum square, drawn wider by the process's bias (fits.HOLES).
-  A battery also gets room to swell on its broad side (`SWELL`).
+- *Gap.* Half the play the part needs to go in, axis by axis
+  (interiorfits.seat_play), where the material has a published accuracy; else
+  the process's band on the printed face and the part's own outline tolerance,
+  root sum square, drawn wider by the process's bias (fits.HOLES). A battery
+  also gets room to swell on its broad side (`SWELL`).
 - *How much.* Each load (a drop onto each face, a plug's push and lever, a
   knock in the hand) is a force and a moment on a rigid part. Features only
   push, so the reactions are the non-negative least-squares solution
