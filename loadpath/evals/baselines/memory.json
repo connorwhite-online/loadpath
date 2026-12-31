@@ -184,10 +184,10 @@
    "commit": "3e012af7"
   },
   "enclosure-remote": {
-   "peakGB": 10.24,
-   "seconds": 1791,
-   "allowedGB": 14.62,
-   "commit": "8907ab87"
+   "peakGB": 10.75,
+   "seconds": 3524,
+   "allowedGB": 14.66,
+   "commit": "3e012af7"
   },
   "enclosure-smart-button": {
    "peakGB": 6.77,
