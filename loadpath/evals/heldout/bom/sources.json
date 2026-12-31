@@ -1,0 +1,134 @@
+{
+ "_what": "Every maker's file the held-out lists use, by address, commit and sha256 (as loadpath/evals/truth/manifest.json does; kept here so nobody meets them by accident). None is in this repo. Licences read in each repository at the pinned commit, 2026-12-31: LICENSE of ZSWatch/Watch-3D, Watch-HW and ZSWatch; hardware/LICENSE.txt of KB1; README, LICENSE and COPYING of trezor-hardware; LICENSE of airpuck (one licence per folder); LICENSE of Hapticpad.",
+ "pinned": "2026-12-31",
+ "files": [
+  {
+   "id": "zswatch-assembled",
+   "url": "https://raw.githubusercontent.com/ZSWatch/Watch-3D/799a2f756acc08f9ab054ebdf3094e122b213b60/step/ZSWatch-Assembled.step",
+   "licence": "GPL-3.0",
+   "sha256": "bfc25d04808b0b5ff5877625dc9be9f26e4829c8fb1bd248a466f032db3984f8",
+   "bytes": 10302692
+  },
+  {
+   "id": "zswatch-board",
+   "url": "https://raw.githubusercontent.com/ZSWatch/Watch-HW/269a62ab42ebeac22d32288ee8dee47c3e02a352/watch/ZSWatch-Watch.kicad_pcb",
+   "licence": "GPL-3.0",
+   "sha256": "29582f17d20a1b1b07361a196b1a82168be452be6ee43d61dfd17000a063cdf3",
+   "bytes": 1907528
+  },
+  {
+   "id": "zswatch-guide",
+   "url": "https://raw.githubusercontent.com/ZSWatch/ZSWatch/9ae70dfa0d626d0ac47b0984b546cc7ab3600801/website/docs/getting-started/assembly.md",
+   "licence": "GPL-3.0",
+   "sha256": "7990237e26b759fce9602b3b6b0f3acd7650534a3da4042ac03810b33b108fc8",
+   "bytes": 6616
+  },
+  {
+   "id": "kb1-step",
+   "url": "https://raw.githubusercontent.com/PocketMidi/KB1/17ae3abbf6e240aab0db35879203bbf8842b74c3/hardware/mechanicals/STEPs/KB1%20v10.9.stp",
+   "licence": "CERN-OHL-S-2.0",
+   "sha256": "85b129dea4fc99e0427191a943ca95644d2ff6804159e523cb3fd23870c47509",
+   "bytes": 19244172
+  },
+  {
+   "id": "kb1-board",
+   "url": "https://raw.githubusercontent.com/PocketMidi/KB1/17ae3abbf6e240aab0db35879203bbf8842b74c3/hardware/electronics/KB1_KiCad.zip",
+   "member": "KB1_KiCad/KB1v8.1.kicad_pcb",
+   "licence": "CERN-OHL-S-2.0",
+   "sha256": "95bf76c9409601a7f151a7db5e608d633a4539ca161d0ebc41a41cd9e5c145cf",
+   "bytes": 1567760
+  },
+  {
+   "id": "kb1-bom",
+   "url": "https://raw.githubusercontent.com/PocketMidi/KB1/17ae3abbf6e240aab0db35879203bbf8842b74c3/hardware/electronics/KB1v8.1.zip",
+   "member": "PCBWay_bom.csv",
+   "licence": "CERN-OHL-S-2.0",
+   "sha256": "9052c7c68e7dd702aa93649c18422a2b893dbdd22928c2951fef010ca0fbdc5e",
+   "bytes": 1494
+  },
+  {
+   "id": "trezor-cover-up",
+   "url": "https://raw.githubusercontent.com/trezor/trezor-hardware/d99ad42320a19875c124445195fa56f0dbaff6db/case/trezor_one/v3/cover-up.stl",
+   "licence": "CERN-OHL-S-2.0 or AGPL-3.0",
+   "sha256": "b19d5f0f7952e82670139f94c35768be8970a354a2d14cbc1ef1aa5203f0e639",
+   "bytes": 171084
+  },
+  {
+   "id": "trezor-cover-down",
+   "url": "https://raw.githubusercontent.com/trezor/trezor-hardware/d99ad42320a19875c124445195fa56f0dbaff6db/case/trezor_one/v3/cover-down.stl",
+   "licence": "CERN-OHL-S-2.0 or AGPL-3.0",
+   "sha256": "bb801d1ba5ce618b431a6f8b58d513125f2576ca85f39e2f0cf044db7b7fa570",
+   "bytes": 26384
+  },
+  {
+   "id": "trezor-board",
+   "url": "https://raw.githubusercontent.com/trezor/trezor-hardware/d99ad42320a19875c124445195fa56f0dbaff6db/electronics/trezor_one/kicad/trezor_v1.1.kicad_pcb",
+   "licence": "CERN-OHL-S-2.0 or AGPL-3.0",
+   "sha256": "facb277c8ad8916554d80c133a184ae6fd0e1d2335408c1ecb9260d2e1c4cf79",
+   "bytes": 310923
+  },
+  {
+   "id": "trezor-bom",
+   "url": "https://raw.githubusercontent.com/trezor/trezor-hardware/d99ad42320a19875c124445195fa56f0dbaff6db/electronics/trezor_one/trezor_v1.1_BOM.csv",
+   "licence": "CERN-OHL-S-2.0 or AGPL-3.0",
+   "sha256": "81cc8beacce39ef21e8d998dd29a6587b3e75ebce7c101b0cf21e9b92a0a8fd2",
+   "bytes": 1043
+  },
+  {
+   "id": "airpuck-base",
+   "url": "https://raw.githubusercontent.com/LoganJarrin/airpuck/b2cba1cdbb4e0adb9b145490fc5fc0949a0fc863/mech/out/airpuck_base.stl",
+   "licence": "CERN-OHL-S-2.0",
+   "sha256": "2d09aab52fa189dce51630d2f251716d39762d009412d6df631539782232ceef",
+   "bytes": 581084
+  },
+  {
+   "id": "airpuck-lid",
+   "url": "https://raw.githubusercontent.com/LoganJarrin/airpuck/b2cba1cdbb4e0adb9b145490fc5fc0949a0fc863/mech/out/airpuck_lid.stl",
+   "licence": "CERN-OHL-S-2.0",
+   "sha256": "293c257d5dd478660796fd34d4e017b32c32f22cb0524c36be91e06eb815f8a7",
+   "bytes": 164284
+  },
+  {
+   "id": "airpuck-board",
+   "url": "https://raw.githubusercontent.com/LoganJarrin/airpuck/b2cba1cdbb4e0adb9b145490fc5fc0949a0fc863/hw/airpuck.kicad_pcb",
+   "licence": "CERN-OHL-S-2.0",
+   "sha256": "5e3052bb0f15e5bb57382d54d6915187e308ec85c9524a7189050f8d0f0c23eb",
+   "bytes": 1579997
+  },
+  {
+   "id": "airpuck-guide",
+   "url": "https://raw.githubusercontent.com/LoganJarrin/airpuck/b2cba1cdbb4e0adb9b145490fc5fc0949a0fc863/docs/assembly.md",
+   "licence": "CC-BY-4.0",
+   "sha256": "ccd9232a3dfa12084fa4cd9cd4797b5843f46072eeb9fea50d71f5989ed86854",
+   "bytes": 5650
+  },
+  {
+   "id": "hapticpad-body",
+   "url": "https://raw.githubusercontent.com/dmcke5/Hapticpad/7397464505469cac1bc5922ff47b105d33dcc87d/3D%20Files/STL%27s/Macro%20Pad%20-%20Printed%20Version.STL",
+   "licence": "CERN-OHL-S-2.0",
+   "sha256": "01dc450f64eb3c6743ce73d6228acf18cb70a576ab994bf3eff7b4042cdd16c0",
+   "bytes": 928284
+  },
+  {
+   "id": "hapticpad-main",
+   "url": "https://raw.githubusercontent.com/dmcke5/Hapticpad/7397464505469cac1bc5922ff47b105d33dcc87d/PCB%27s/MacroPad/MacroPad.kicad_pcb",
+   "licence": "CERN-OHL-S-2.0",
+   "sha256": "e2953fc0977fb9510de1641d362466228635246f7a28fc9e33a3344f7cbccf2f",
+   "bytes": 807114
+  },
+  {
+   "id": "hapticpad-controller",
+   "url": "https://raw.githubusercontent.com/dmcke5/Hapticpad/7397464505469cac1bc5922ff47b105d33dcc87d/PCB%27s/MacroPad%20Controller%20Board/MacroPad%20Controller%20Board.kicad_pcb",
+   "licence": "CERN-OHL-S-2.0",
+   "sha256": "b7c7deba8d0cc9baff16f3af240bcda49608d1e0e84e5d65069c77c603f73bae",
+   "bytes": 385755
+  },
+  {
+   "id": "hapticpad-readme",
+   "url": "https://raw.githubusercontent.com/dmcke5/Hapticpad/7397464505469cac1bc5922ff47b105d33dcc87d/README.md",
+   "licence": "CERN-OHL-S-2.0",
+   "sha256": "bf922567c634d9dca0520b6baf8b923e8564add031c468086b2fd7fd573bc9ac",
+   "bytes": 9777
+  }
+ ]
+}
