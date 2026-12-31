@@ -44,11 +44,11 @@ def build():
         "openings": [{"id": "pin-0", "shape": "pin-0.stl", "inward": "+z"}, {"id": "pin-1", "shape": "pin-1.stl", "inward": "+z"},
                      {"id": "slot", "shape": "slot.stl", "inward": "+y"}],
         "components": [
-            *[{"id": k, "shape": k + ".stl", "mass": 0.00028, "place": "given"} for k in mags],
+            *[{"id": k, "shape": k + ".stl", "mass": 0.00028, "place": "given", "held": "glue"} for k in mags],
             {"id": "cable", "shape": "cable.stl", "mass": 0.001, "place": "given"},
             {"id": "board", "shape": "board.stl", "mass": 0.0006, "rotate": "none", "margin": 0.1,
              "alignTo": {"opening": "pin-0", "face": "-z", "recess": 0.0}}],
-        "split": {"normal": "z", "search": "flat"},
+        "split": {"normal": "z", "search": "flat", "screws": {"from": "+z", "size": "M2"}},
         "rest": "-z",
         "loads": {"drop": {"g": 300, "faces": ["-z", "+z", "-x", "+x"]}},
         "material": "resin-tough", "process": "sla", "minMember": 0.8, "goal": {"safetyFactor": 1.5}, "resolution": {"pitch": 0.35}}
