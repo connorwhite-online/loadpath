@@ -1229,17 +1229,20 @@ def _thread_holds(sc, tl, nominal, study, pkind) -> dict:
     return {"strength": math.pi * d * tl * min(st["inPlane"], st["across"]) / math.sqrt(3.0)}
 
 
-def _snap_holds(S: dict, g0: dict, study: dict, pkind) -> dict:
+def _snap_holds(S: dict, g0: dict, study: dict, pkind, across: bool = False) -> dict:
     """What one hook holds before it breaks, pulled along the beam by its
     barb: the beam in tension with the pull's lever (from the middle of the
-    catch to the beam's middle), and the barb sheared off its root."""
+    catch to the beam's middle), and the barb sheared off its root. `across`:
+    the beam stands along the build direction, so that pull opens its layers.
+    Less the finished part's stress allowance, which its check takes too."""
     from .joints import _material, _strengths
+    from .verify import STRESS_ALLOWANCE
     mat = study.get("material", "pa12")
     st = _strengths(_material(mat[0] if isinstance(mat, list) else mat), pkind)
     tb, b = S["thickness"], S["width"]
     arm = 0.5 * (S["undercut"] - S["clearance"]) + S["clearance"] + 0.5 * tb
-    pull = st["inPlane"] / (1.0 / (b * tb) + 6.0 * arm / (b * tb ** 2))
-    shear = st["inPlane"] / math.sqrt(3.0) * b * g0["hb"] / 1.5
+    pull = st["across" if across else "inPlane"] / STRESS_ALLOWANCE / (1.0 / (b * tb) + 6.0 * arm / (b * tb ** 2))
+    shear = st["inPlane"] / STRESS_ALLOWANCE / math.sqrt(3.0) * b * g0["hb"] / 1.5
     goal = float((study.get("goal") or {}).get("safetyFactor") or 2.0)
     by, F = min((("the beam bent by the catch", pull), ("the barb's root in shear", shear)), key=lambda q: q[1])
     return {"strength": F, "by": by, "each": F / goal, "target": goal}
@@ -2409,7 +2412,7 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
                 k = 2 * max(1, int(round(total / (180.0 if screws else 100.0))))
                 if seam and not screws:
                     # and enough of them for what pulls the halves apart
-                    k = max(k, int(math.ceil(seam["force"] / _snap_holds(S, g0, study, pkind)["each"])))
+                    k = max(k, int(math.ceil(seam["force"] / _snap_holds(S, g0, study, pkind, across)["each"])))
             else:
                 k = int(count)
             wanted += k
@@ -2430,7 +2433,7 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
                 def strength(sites, S_, g_):
                     if not sites:
                         return -1.0
-                    h_ = [_snap_holds(S_, g_, study, pkind)["strength"]] * len(sites)
+                    h_ = [_snap_holds(S_, g_, study, pkind, across)["strength"]] * len(sites)
                     return _seam_row(seam, [frames[i].o for i in sites], h_, n, o, study)["safetyFactor"]
                 goal_ = float((study.get("goal") or {}).get("safetyFactor") or 2.0)
                 now = strength(pick, S, g0)
@@ -2500,7 +2503,7 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
         if seam:
             pts, holds = [], []
             if snaps:
-                h1 = _snap_holds(S, g0, study, pkind)
+                h1 = _snap_holds(S, g0, study, pkind, across)
                 pts += [sn["at"] for sn in snaps]
                 holds += [h1["strength"]] * len(snaps)
             if screws:
@@ -2980,6 +2983,8 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
     lint_rows = {side: [x for x in lint(st, "study") if x["level"] == "error"] for side, st in studies.items()}
     report = {"cut": {**{k: v for k, v in cut.items() if k != "paths" and not k.startswith("_")}, "how": how,
                       "label": C.label(),
+                      # (halves that part cleanly and that nothing then holds shut are no case)
+                      **({"ok": False, "why": seam_row["why"]} if seam_row and not seam_row["ok"] else {}),
                       **({"surface": C.half_spec(ext, "base")} if not C.planar else {})},
               "candidates": [{k: v for k, v in r.items() if k in ("normal", "at", "kind", "levels", "tilt", "steps",
                                                                   "seam", "seamSeen", "seamHidden", "rimFlat",

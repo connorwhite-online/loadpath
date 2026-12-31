@@ -586,3 +586,18 @@ def test_a_stop_in_a_part_s_way_in_gives_its_force_to_the_board_mount():
     assert F == [[0, 0, 20.0], [0, 0, -20.0]] and lcs[1]["loads"][1]["shape"] == lcs[0]["loads"][1]["shape"]
     assert h["goal"]["clearances"][0]["cases"] == ["usb-plug", "usb-in"]
     assert _through_mount(cases[0], "usb", comps, set(), lcs, h) is None
+
+
+def test_a_hook_standing_across_the_layers_holds_by_their_bond():
+    """Its pull opens the layers, and it is counted at the strength the
+    finished part's check will allow (a hook sized to 1.5 read 1.3)."""
+    from loadpath.materials import material_from_spec
+    from loadpath.shells import _snap_geometry, _snap_holds
+    from loadpath.verify import STRESS_ALLOWANCE
+    S = {"target": 0.25, "least": 0.35, "thickness": 1.2, "width": 6.0, "undercut": 0.89, "clearance": 0.45, "length": 10.5,
+         "leadAngle": 30.0, "ledge": 1.5, "root": 2.0, "anchor": 0.9, "play": 0.05, "room": 0.5}
+    study = {"material": "petg", "goal": {"safetyFactor": 1.5}}
+    along, across = (_snap_holds(S, _snap_geometry(S), study, "fdm", q) for q in (False, True))
+    arm = 0.5 * (0.89 - 0.45) + 0.45 + 0.6
+    by_hand = material_from_spec("petg").strength / STRESS_ALLOWANCE / (1.0 / 7.2 + 6.0 * arm / (6.0 * 1.44))
+    assert abs(along["strength"] / by_hand - 1.0) < 1e-6 and across["strength"] < 0.8 * along["strength"]
