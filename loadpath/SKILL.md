@@ -462,7 +462,11 @@ write a pass yourself or change a limit after seeing a result.
    `OUT/checkpoint` at no cost, the one it was in goes on from its last
    checkpoint (every 8 iterations), and the result is the one the
    uninterrupted run would have delivered, to the bit. Relaunch it detached,
-   as the first time.
+   as the first time. A run that would fill the memory is stopped before
+   the machine is, and goes on by itself from its checkpoint with one thing
+   at a time (`--memory-limit GB` sets a lower cap); if that does not fit
+   either it ends `failed` with the reason. It never coarsens the grid for
+   you: a larger `resolution.pitch` needs less memory and is a coarser answer.
    Progress is JSON lines on stderr. A `safetyFactor` goal runs several
    optimizations plus a fine re-check of the pick: at 20k cells on one core
    expect 10-30 minutes (a fixed `volumeFraction` is a few minutes).

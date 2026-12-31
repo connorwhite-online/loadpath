@@ -732,6 +732,16 @@ def _put_json(path: str, obj) -> None:
     os.replace(tmp, path)
 
 
+def _run_pid() -> int:
+    """The process that stands for this run: its watcher (membudget.guard), which outlives a restart, else this one."""
+    return int(os.environ.get("LOADPATH_RUN_PID") or os.getpid())
+
+
+def _run_started() -> float:
+    """When the run began: a part restarted by its watcher keeps the clock (--time-limit) of the first."""
+    return float(os.environ.get("LOADPATH_RUN_STARTED") or time.time())
+
+
 def run_status(out: str) -> dict:
     """out/status.json, with `running` checked against the process: a run
     the OOM killer or a closed shell took down (SIGKILL) never gets to write
@@ -893,6 +903,11 @@ def main(argv=None):
                    help="stop searching after MINUTES and deliver the best outcome verified by then (or set "
                         "LOADPATH_TIME_LIMIT): a run's length depends on how the search goes, an agent's "
                         "time does not")
+    r.add_argument("--memory-limit", type=float, metavar="GB",
+                   help="stop the run before it holds more than GB (default: before the machine is full). A stopped "
+                        "run goes on once from its checkpoint with one thing at a time, then ends with the reason")
+    r.add_argument("--ignore-memory", action="store_true",
+                   help="start even when the grid alone needs more memory than is free (the run is still watched)")
     r.add_argument("--recall", action="store_true",
                    help="start from what earlier runs on the same design space found (recall.py; "
                         "or set LOADPATH_RECALL=1)")
@@ -2013,6 +2028,15 @@ def main(argv=None):
         _write_report(args.out, rep)
         return 0
 
+    if not args.ignore_memory:
+        from .membudget import grid_refusal
+        why = grid_refusal(checked.get("cells") or 0, checked.get("pitch") or 0.0,
+                           args.memory_limit and args.memory_limit * 1e9)
+        if why:
+            os.makedirs(args.out, exist_ok=True)
+            _put_json(os.path.join(args.out, "status.json"), {"state": "failed", "pid": os.getpid(), "error": why})
+            print(json.dumps({"ok": False, "error": why}))
+            return 2
     if study.multi_material is not None:
         return _run_multimaterial(args, study)
     if not args.no_render and not _can_render():
@@ -2025,9 +2049,10 @@ def main(argv=None):
     status_path = os.path.join(args.out, "status.json")
 
     def _status(state, **kw):
-        _put_json(status_path, {"state": state, "pid": os.getpid(), "study": os.path.abspath(args.study), **kw})
+        _put_json(status_path, {"state": state, "pid": _run_pid(), "study": os.path.abspath(args.study), **kw})
 
-    _status("running", started=time.time())
+    started = _run_started()
+    _status("running", started=started)
     import signal
 
     def _killed(signum, _frame):
@@ -2068,7 +2093,6 @@ def main(argv=None):
                 pass
         return (rec or _progress)(event, *rest)
 
-    started = time.time()
     limit = getattr(args, "time_limit", None) or float(os.environ.get("LOADPATH_TIME_LIMIT") or 0) or None
     should_stop = None
     if limit:
@@ -2251,10 +2275,10 @@ def _run_multimaterial(args, study):
     status_path = os.path.join(args.out, "status.json")
 
     def _status(state, **kw):
-        _put_json(status_path, _jsonable({"state": state, "pid": os.getpid(), "study": os.path.abspath(args.study),
+        _put_json(status_path, _jsonable({"state": state, "pid": _run_pid(), "study": os.path.abspath(args.study),
                                           "multiMaterial": True, **kw}))
 
-    started = time.time()
+    started = _run_started()
     _status("running", started=started)
     os.environ.setdefault("LOADPATH_PARTIAL_DIR", os.path.join(args.out, "partial"))
     seen = {"stage": None, "outcomes": []}
@@ -3538,6 +3562,11 @@ def _orient(args):
 def _main():
     # `loadpath check study.json | head` closes the pipe early: exit quietly
     try:
+        if sys.argv[1:2] == ["run"]:
+            from .membudget import guard
+            code = guard(sys.argv[1:])
+            if code is not None:
+                return code
         return main()
     except BrokenPipeError:
         import os
