@@ -1056,6 +1056,25 @@ def test_triangle_normal_peak_shares_corner_clearance_without_hiding_an_interior
             assert upper[0] <= target
 
 
+def test_triangle_normal_peak_uses_clearance_along_the_level_edge():
+    from loadpath.panelerror import _normal_enclosure
+
+    # z' = 1/2 + u/2 - u² peaks at 9/16. At target slope 3/5 the
+    # two u=0 corners have identical clearance. Their connecting edge
+    # has zero Taylor cost, so they act like one corner with the sum
+    # of their weights. Neither sloping edge fits an equal half share.
+    corners = np.array([[0., 0., -.5, 0., 1.], [1., 0., 0., 0., 1.], [0., 1., -.5, 0., 1.]])
+    cells = corners[[[0, 1, 2], [1, 2, 0], [2, 0, 1]]]
+    source = np.tile([0., 0., 1.], (3, 1))
+    curvature = np.tile([2., 0.], (3, 1))
+    exact = np.arctan(9/16)
+    for target in (np.arctan(.6), np.arctan(.55)):
+        angles, upper, _ = _normal_enclosure(cells, source, curvature, np.pi, target)
+        assert angles.max() < exact <= upper.min()
+        if target > exact:
+            assert upper.max() <= target
+
+
 def test_triangle_normal_peak_cannot_spend_each_corner_margin_twice():
     from loadpath.panelerror import _normal_enclosure
 

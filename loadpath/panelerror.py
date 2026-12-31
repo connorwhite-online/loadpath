@@ -59,6 +59,8 @@ uninterrupted integration of the bilinear saddle and full restarts
 on all six Carrera windows. The enclosing circle and shared corner
 clearances for peak angles were checked against analytic interior
 maxima and OpenCascade samples on those same windows.
+The joint clearance test was checked on ruled and saddle patches
+and against OpenCascade normals on the disjoint Carrera STEP faces.
 Area bounds centred on the estimated threshold crossing were checked
 on ruled cubics, reversed normals and the six reopened Carrera trims.
 Component-wise NumPy projections were compared with the original
@@ -66,6 +68,7 @@ vector reductions on those same area refinements.
 """
 import numpy as np
 from numba import config, njit
+from numba.extending import register_jitable
 
 from .classa import _PANEL_DEGREES, _contract_u, _fill_basis_rows, _span_derivatives
 
@@ -921,10 +924,23 @@ def _normal_radii(q):
     return radius
 
 
+@register_jitable
+def _cone_clearance(a, b, c):
+    """Test all three normalized edge terms together, -1 <= a <= b <= c < 1.
+
+    With x_i = w_i sqrt(m_i), clearance is bounded below by
+    x² + y² + z² - 2(a yz + b xy + c xz), up to vertex order.
+    If b <= 0 only the xz term can cost clearance, and x² + z² covers it.
+    Otherwise complete the square in x. The remaining diagonal terms
+    (1-b²)y² + (1-c²)z² cover at least 2 yz sqrt((1-b²)(1-c²)).
+    """
+    return (b <= 0) | (a + b*c < np.sqrt((1-b)*(1+b)*(1-c)*(1+c)))
+
+
 @njit(cache=True, boundscheck=True)
 def _cap_normal_cells(n, active, sines, q, upper, target):
     """Check the three edges in place, keeping NumPy's angle differences and sines."""
-    margin, root = np.empty(3), np.empty(3)
+    margin, root, terms = np.empty(3), np.empty(3), np.empty(3)
     for i, row in enumerate(active):
         for j in range(3):
             x, y, z = n[row, j]
@@ -934,10 +950,17 @@ def _cap_normal_cells(n, active, sines, q, upper, target):
             root[j] = np.sqrt(margin[j])
         for j in range(3):
             k = (j + 1) % 3
-            if margin[j] + margin[k] + root[j]*root[k] < q[row, j]/2:
+            excess = q[row, j]/2 - (margin[j] + margin[k])
+            scale = 2*root[j]*root[k]
+            if excess > 0 and excess >= scale:
                 break
+            # Discard surplus beyond one full edge share. With a corner
+            # on the cone, a nonpositive excess needs no diagonal terms.
+            terms[j] = max(-scale, excess)/scale if scale else 0.
         else:
-            upper[row] = target
+            a, b, c = _ordered3(terms[0], terms[1], terms[2])
+            if _cone_clearance(a, b, c):
+                upper[row] = target
     return True
 
 
@@ -985,10 +1008,10 @@ def _normal_enclosure(cells, source, curvature, best, limit=None):
 
     # Centre an acute cone on each facet normal, containing all corners.
     # Convexity gives the interpolant clearance at least sum(w_i m_i)
-    # for corner clearances m_i. Multiply by sum(w_i) = 1 and share
-    # each diagonal term w_i² m_i equally between its two edges. On
-    # edge ij the two halves contribute at least w_i w_j sqrt(m_i m_j)
-    # by AM-GM, in addition to w_i w_j (m_i + m_j).
+    # for corner clearances m_i. Multiply by sum(w_i) = 1. After
+    # subtracting the Taylor bound, each w_i w_j has a deficit of
+    # Q_ij/2 - (m_i + m_j). Test whether the three w_i² m_i terms
+    # can absorb these deficits together, including any edge surplus.
     def cap(active, target):
         if not active.size:
             return
@@ -998,8 +1021,14 @@ def _normal_enclosure(cells, source, curvature, best, limit=None):
                 return
         margin = np.linalg.norm(n[active], axis=2) * sines
         root = np.sqrt(margin)
-        reach = margin + margin[:, [1, 2, 0]] + root * root[:, [1, 2, 0]]
-        fits = (reach >= q[active]/2).all(axis=1)
+        nxt = [1, 2, 0]
+        excess = q[active]/2 - (margin + margin[:, nxt])
+        scale = 2*root*root[:, nxt]
+        possible = (excess <= 0) | (excess < scale)
+        terms = np.divide(np.maximum(-scale, excess), scale, out=np.zeros_like(scale),
+                          where=possible & (scale > 0))
+        a, b, c = np.sort(terms, axis=1).T
+        fits = possible.all(axis=1) & _cone_clearance(a, b, c)
         upper[active[fits & np.isfinite(margin).all(axis=1)]] = target
 
     peak = max(best, angles.max())
