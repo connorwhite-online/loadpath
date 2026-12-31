@@ -2689,6 +2689,10 @@ def _progress_line(ev, _x=None):
     print(_PROGRESS + json.dumps(_jsonable(ev), default=float), file=sys.stderr, flush=True)
 
 
+class _Killed(RuntimeError):
+    """A design or check process that ended without a word: the machine stopped it, mostly for memory."""
+
+
 def _fresh(what: str, *args, on_progress=None, **kw):
     """_designed, skinribs.design or check_delivered run in a fresh Python process, its
     progress events passed on to on_progress; returns its result. A
@@ -2713,7 +2717,7 @@ def _fresh(what: str, *args, on_progress=None, **kw):
                 sys.stderr.write(line)
             code = proc.wait()
         if not os.path.exists(res):
-            raise RuntimeError(f"{what} process ended with code {code} and no result (out of memory?)")
+            raise _Killed(f"{what} process ended with code {code} and no result (out of memory?)")
         out = json.load(open(res))
     if "valueError" in out:
         raise ValueError(out["valueError"])
@@ -2760,8 +2764,17 @@ def _ribs(sp, raw, out_dir, design, half, quick, on_progress) -> str | None:
     if why is None:
         plain = os.path.join(out_dir, "conventional" if half == "whole" else f"conventional-{half}")
         try:
-            _fresh("ribs", sp, design, plain, rounds=2 if quick else 5, on_progress=on_progress)
+            try:
+                _fresh("ribs", sp, design, plain, rounds=2 if quick else 5, on_progress=on_progress)
+            except _Killed as exc:
+                # says nothing about ribs: once more, and if the machine cannot do it that is the answer. The optimizer needs more
+                # memory still, and it filled a puck's base that ribs hold, with torn snap pockets
+                if on_progress is not None:
+                    on_progress({"stage": "design", "message": f"{raw['name']}: once more, because the {exc}"}, None)
+                _fresh("ribs", sp, design, plain, rounds=2 if quick else 5, on_progress=on_progress)
             return None
+        except _Killed:
+            raise
         except (ValueError, RuntimeError) as exc:
             why = str(exc)
     if on_progress is not None:

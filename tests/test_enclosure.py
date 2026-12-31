@@ -477,6 +477,27 @@ def test_a_clear_zone_does_not_cut_what_the_designer_drew():
     assert kept - cut >= 60, (cut, kept)
 
 
+def test_ribs_stopped_by_the_machine_are_tried_again_not_replaced(monkeypatch):
+    """A killed ribs process says nothing about ribs, and the general optimizer that stood in for it tore a puck's snap pockets."""
+    from loadpath import enclosure as enc
+    from loadpath import skinribs
+    monkeypatch.setattr(skinribs, "covers", lambda raw: None)
+    calls = []
+
+    def run(ends):
+        def fresh(*a, **k):
+            calls.append(1)
+            if ends[len(calls) - 1]:
+                raise ends[len(calls) - 1]
+        calls.clear()
+        monkeypatch.setattr(enc, "_fresh", fresh)
+        return enc._ribs("s.json", {"name": "p"}, "o", "d", "base", True, None)
+    assert run([enc._Killed("-9"), None]) is None and len(calls) == 2
+    with pytest.raises(enc._Killed):
+        run([enc._Killed("-9"), enc._Killed("-9")])
+    assert run([ValueError("ribs do not hold it")]) == "ribs do not hold it"
+
+
 def test_drawn_check_flags_a_missing_mount():
     """drawncheck reads each preserved region on the delivered mesh: the
     rail whole passes, the rail with its top cut away fails."""
