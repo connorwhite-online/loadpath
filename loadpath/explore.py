@@ -539,7 +539,8 @@ def table(summary: dict) -> str:
             r["id"] + (" (coarse)" if r.get("screenedOnly") else ""), "yes" if r.get("passes") else "no",
             f"{r['mass']:.1f}" if r.get("mass") is not None else "-",
             f"{sf:.2f}" if sf is not None else "-",
-            f"{r['unitCost']:.0f}" if r.get("unitCost") is not None else "-",
+            (f"{r['unitCost']:.2f}" if r["unitCost"] < 10 else f"{r['unitCost']:.0f}")
+            if r.get("unitCost") is not None else "-",
             f"{r['leadDays']:.0f}" if r.get("leadDays") is not None else "-",
             f"{r['cost']['machineHours']:.1f}" if (r.get("cost") or {}).get("machineHours") else "-"))
     pk = summary.get("picks") or {}

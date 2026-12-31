@@ -19,6 +19,42 @@ Printed, cast and milled parts come from the optimizer with that method's limits
 `explore.sheet` overrides what is read off the study for bent sheet (`{"backed": true}`: a flat face lies behind the
 supported panel). `explore.costs` overrides any rate; `"overseas"` prices moulds and sheet at an overseas shop.
 
+## Two parts, every way they can be made
+
+US prices, 2026-12-31, each design verified against the same loads, bolts and keep-outs. "Without" is the cheapest route
+when moulding and bent sheet are left out.
+
+![The motor bracket and the bell crank, printed, milled, bent and moulded](images/explore.jpg)
+
+`examples/explore/motor-bracket.json`, a motor mount with a belt load, safety factor 1.5 asked:
+
+| Route | Mass | Safety factor | 10 off | 1000 off | 100000 off |
+|---|---|---|---|---|---|
+| Bent 5052 aluminium | 15.6 g | 2.34 | **$7.85** | **$5.49** | **$5.47** |
+| Bent steel | 39.3 g | 1.61 | $7.98 | $5.60 | $5.58 |
+| Printed PA12 (MJF) | 8.5 g | 7.58 | $17.46 | $17.46 | $17.46 |
+| Milled 6061 | 28.3 g | 6.72 | $49.76 | $23.03 | $22.76 |
+| Cast A356 | 25.0 g | 2.83 | $145 | $56.10 | $55.21 |
+| Moulded | refused: the pilot bore crosses the pull | | | | |
+| Without | | | $17.46 | $17.46 | $17.46 |
+
+Printed is cheapest for one, bent aluminium from 2.
+
+The bell crank of [MOULDED.md](MOULDED.md):
+
+| Route | Mass | Safety factor | 10 off | 1000 off | 100000 off |
+|---|---|---|---|---|---|
+| Moulded PA66-GF30 | 9.3 g | 3.02 | $882 | **$9.04** | **$0.31** |
+| Printed PA12 (MJF) | 21.9 g | 4.27 | **$20.75** | $20.75 | $20.75 |
+| Milled 6061 | 23.7 g | 5.64 | $39.53 | $12.80 | $12.53 |
+| Cast A356 | 23.5 g | 3.30 | $145 | $56.09 | $55.20 |
+| Printed AlSi10Mg (LPBF) | 21.9 g | 3.04 | $166 | $151 | $151 |
+| Bent sheet | refused: a pin runs through the part | | | | |
+| Without | | | $20.75 | $12.80 | $12.53 |
+
+Printed is cheapest up to 32, milled from 33, moulded from 695. The mould is nearly all of that last number, and mould
+prices are good to about 20%, so read it as somewhere from 550 to 900.
+
 ## How far to trust the prices
 
 They rank ways of making a part. They are not quotes. Checked against published prices (read 2026-12-31):
