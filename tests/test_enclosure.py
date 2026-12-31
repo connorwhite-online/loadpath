@@ -14,6 +14,7 @@ import traceback
 from pathlib import Path
 
 import numpy as np
+import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -271,6 +272,29 @@ def test_placement_rules():
     for k in ("board", "battery"):
         assert c[k]["roomToSkin"] >= 0.5 - 0.02, (k, c[k])
         assert all(v >= 0.5 - 0.02 for v in c[k]["roomToParts"].values()), (k, c[k])
+
+
+def test_loads_follow_from_where_a_product_is_used():
+    """`loads.use`: on a table it stands and is lifted, against its plug where it has one, and never falls; carried, it
+    falls the metre its place says. What the brief gives itself stays."""
+    from loadpath.useloads import grip, loads_of_use
+
+    out, why, pull = loads_of_use({"place": "table"}, {}, 0.1, (60, 40, 20), 2)
+    assert "drop" not in out and out["squeeze"] == [{"name": "lift", "axis": "y", "force": round(grip(0.981), 2)}]
+    assert pull == pytest.approx(0.981) and {w["case"] for w in why} == {"lift", "drop"}
+    out, _, pull = loads_of_use({"place": "hand"}, {"connector": {"component": "usb"}}, 0.1, (60, 40, 20), 2)
+    assert pull == 20.0 and out["drop"]["height"] == 1.0 and 100 < out["drop"]["g"] < 1000
+    given = {"g": 80}
+    assert loads_of_use({"place": "worn"}, {"drop": given}, 0.1, (60, 40, 20), 2)[0]["drop"] is given
+
+    b = product()
+    b["loads"] = {"use": {"place": "table"}}
+    assert not [x for x in lint(b, "enclosure") if x["level"] == "error"], lint(b, "enclosure")
+    r = enclosure(b, _DIR, tempfile.mkdtemp())
+    assert [c["name"] for c in r["study"]["loadCases"]] == ["rest", "lift"]
+    assert [w["case"] for w in r["report"]["use"]] == ["lift", "drop"]
+    floor = next(ld for ld in r["study"]["loadCases"][0]["loads"] if ld.get("distribution") == "flat")
+    assert 9.81 * 0.026 < abs(floor["force"][2]) < 9.81 * 0.1               # the parts and the shell, at 1 g
 
 
 def test_enclosure_study():

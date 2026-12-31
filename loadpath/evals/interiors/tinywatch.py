@@ -74,7 +74,7 @@ def build():
              "held": "glue"}],
         "split": {"normal": "z", "search": "flat", "screws": {"from": "-z", "size": "M2"}},      # the maker's two M2 go in from the back
         "rest": "-z",
-        "loads": {"drop": {"g": 300, "faces": ["-z", "+z", "-x", "+x", "-y", "+y"]}, "connector": {"component": "usbc", "type": "usb-c"}},
+        "loads": {"use": {"place": "worn"}, "connector": {"component": "usbc", "type": "usb-c"}},
         "material": "petg", "process": "fdm", "minMember": 0.8, "goal": {"safetyFactor": 1.5}, "resolution": {"pitch": 0.5}}
     # as the maker builds it: two screws through the back into nuts on the board, whose edge the front holds, the back's hook opposite them,
     # the cell taped to the back (assumed: no feature for it is drawn)

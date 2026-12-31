@@ -78,7 +78,7 @@ def build():
             {"id": "face", "shape": "face.stl", "installedOn": "pi", "mass": 0.045, "margin": 0.3}],
         "split": {"normal": "z", "search": "flat"},
         "rest": "+z",
-        "loads": {"drop": {"g": 300, "faces": ["-z", "+z", "-x", "+x", "-y", "+y"]}},
+        "loads": {"use": {"place": "table"}},
         "material": "pa12", "process": "mjf", "minMember": 1.2, "goal": {"safetyFactor": 1.5}, "resolution": {"pitch": 1.0}}
     product = {
         "name": "ubo-original", "exterior": "../exterior.stl",

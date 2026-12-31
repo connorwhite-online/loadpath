@@ -298,3 +298,48 @@ def test_a_moulded_wall_beside_the_pull_lets_go_of_the_core():
     lean = np.degrees(np.arcsin(n[beside, 2]))
     assert np.average(lean, weights=area[beside]) > 0.9
     assert area[beside][lean < 0.5].sum() < 0.1 * area[beside].sum()
+
+
+def test_a_milled_tray_leaves_nothing_the_cutter_cannot_reach():
+    """Nothing overhangs, under the pad or along the open top, and no corner is tighter than the cutter."""
+    import manifold3d as mf
+    from shapely.geometry import Polygon, box
+    d = _tray(150.0, material="6061-t6", milling={"directions": ["+z"], "toolDiameter": 3.0})
+    d.pop("process")
+    st = study_from_dict(d)
+    m = making(st)
+    it = Interior(st, m["wall"], m["width"], cell=2 * m["wall"], pull=m["pull"], side=m["side"], apart=m["apart"],
+                  cutter=m["cutter"])
+    it.prepare(it.crossed(it.layout(pitch=8 * m["width"])))
+    mesh = solid(it, Ribs(m["wall"], m["width"], it.planes, [0.7 * it.most] * len(it.planes)), fillet=m["fillet"], pitch=0.36)[0]
+    c, n, area = mesh.triangles_center, mesh.face_normals, mesh.area_faces
+    inside = (np.abs(c[:, 0]) < 29.9) & (np.abs(c[:, 1]) < 17.9) & (c[:, 2] > 0.1)
+    assert area[inside & (n[:, 2] < -0.02)].sum() < 1e-3 * area[inside].sum()
+    body = mf.Manifold(mf.Mesh(np.asarray(mesh.vertices, np.float32), np.asarray(mesh.faces, np.uint32)))
+    for z in (4.5, 8.5):
+        room = box(-30, -18, 30, 18)
+        for loop in sorted((Polygon(q).buffer(0) for q in body.slice(z).to_polygons()), key=lambda q: -q.area):
+            room = room.symmetric_difference(loop)
+        left = room.difference(room.buffer(-1.45).buffer(1.45))
+        assert left.area < 0.005 * room.area
+
+
+def test_each_zone_says_what_sets_its_thickness(tray):
+    """The least wall with a light push is the process's doing; a thicker one is the case's that needs it."""
+    from loadpath.skinribs import reasons
+
+    m = making(tray.study)
+    for wall, by in ((1.2, m["wallFrom"]), (1.8, "push")):
+        r = tray.read(wall, [np.full(b["n"], 0.3) for b in tray.bases], tray.bases, grads=False)
+        rows = reasons(tray, m, r | {"ribs": Ribs(wall, 1.2, [], [])}, np.array(r["stress"]))
+        walls = [q for q in rows if q["zone"].startswith("wall")]
+        assert len(walls) >= 5 and any(q["setBy"] == by for q in walls) and all(by in q["setBy"] for q in walls)
+        # the worst zone reads what the case reads
+        assert max(q["used"] for q in rows) == pytest.approx(r["stress"][0], abs=2e-3)
+
+
+def test_no_rib_hangs_across_an_open_top(tray):
+    """A rib stands off the skin that is there, not off the skin the opening took away."""
+    mesh = solid(tray, Ribs(1.2, 1.2, tray.planes, [3.0] * len(tray.planes)), pitch=0.36)[0]
+    P = mesh.triangles_center
+    assert not ((np.abs(P[:, 0]) < 24) & (np.abs(P[:, 1]) > 7) & (np.abs(P[:, 1]) < 12) & (P[:, 2] > 8)).any()

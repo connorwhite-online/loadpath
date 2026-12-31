@@ -111,8 +111,7 @@ def write(out, door=False, length=None):
         "assembly": ["battery", "board", "motor"],
         "split": {"normal": "z", "at": 3.0},
         "rest": "+z",
-        "loads": {"drop": {"g": 300, "faces": ["-z", "+z", "-x", "+x", "-y", "+y"]},
-                  "squeeze": {"axis": "y", "force": 150, "radius": 10}},
+        "loads": {"use": {"place": "hand"}, "connector": {"component": "usbc", "type": "usb-c"}},
         "material": "pa12", "process": "sls", "minMember": 1.2,
         "goal": {"safetyFactor": 1.5},
         # cells of 0.6 mm: two across the 1.2 mm skin (`run` warns under that)

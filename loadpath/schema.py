@@ -3809,6 +3809,14 @@ ENCLOSURE_SCHEMA = {
                                                                 "assembled into (default true)"}},
             "additionalProperties": False},
         "loads": {"type": "object", "properties": {
+            "use": {"type": "object", "properties": {
+                "place": {"enum": ["table", "wall", "hand", "pocket", "worn"], "description": "where it is used (default table)"},
+                "drop": {"anyOf": [{"type": "boolean"}, _POS], "description": "false: it never falls; true, or m: it does "
+                         "(default: 1 m for what is carried, none on a table or a wall)"}},
+                "additionalProperties": False,
+                "description": "the loads of its use, worked out from its own weight and plug (useloads.py): standing, "
+                               "lifted in two fingers, dropped only where it is carried. Prefer this to a squeeze or a "
+                               "drop g nobody measured; the report's `use` says why each load is there"},
             "drop": {"type": "object", "properties": {
                 "g": {"type": "number", "exclusiveMinimum": 0, "description": "design deceleration in g (default 50)"},
                 "faces": _FACE_LIST, "contactDepth": _POS,

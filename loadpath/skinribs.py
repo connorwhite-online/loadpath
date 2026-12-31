@@ -42,7 +42,8 @@ from dataclasses import dataclass, field
 
 import numpy as np
 import scipy.sparse as sp
-from scipy.ndimage import distance_transform_edt
+from scipy.interpolate import RegularGridInterpolator
+from scipy.ndimage import distance_transform_edt, grey_dilation, grey_erosion
 
 from .wallfem import SUB, WallModel
 
@@ -107,6 +108,9 @@ def _exact(shape, width: float):
     return shape
 
 
+ZONES = ("wall -x", "wall +x", "wall -y", "wall +y", "wall -z", "wall +z", "ribs and webs", "mounts")
+
+
 @dataclass
 class Ribs:
     """One design: wall thickness, rib width, and for each plane (axis, at)
@@ -164,7 +168,7 @@ class Interior:
 
     def __init__(self, study, wall: float, width: float, cell: float | None = None, sub: int = SUB,
                  clearance: float = 0.3, pull: int | None = None, control: float = 6.0, side: int = 1,
-                 draft: float = 0.0, apart: float = 0.0, exit: float = 0.0):
+                 draft: float = 0.0, apart: float = 0.0, exit: float = 0.0, cutter: float | None = None):
         from .crosscheck import reading_radius
         from .shapes import shape_from_spec
         from .spec import skin_openings
@@ -174,6 +178,8 @@ class Interior:
         t0 = time.time()
         self.study, self.wall0, self.width, self.clearance = study, float(wall), float(width), float(clearance)
         self.apart = float(apart)              # clear room two ribs leave between them (`making`)
+        # the radius of what comes in along the pull: a cutter's, 0 for a core, None where a side is no matter (printing)
+        self.one_way, self.cutter = cutter is not None, float(cutter or 0.0)
         self.exit = float(exit)                # the mouth a pocket needs, or its powder stays
         mat = study.material
         self.material = mat
@@ -237,6 +243,14 @@ class Interior:
         for o in skin_openings(deeper, ext, study.base_dir) if ops else []:
             cut = np.minimum(cut, on(o))
         self.cut = cut
+        # a rib stands off the skin that is there: measured from skin an opening takes away, ribs hung across a
+        # tray's open top and a hub's door. `lift` is how much further off the skin that stays is
+        there = (self.depth > -1e-6) & (self.depth < self.wall0 - 1e-6) & (cut > 1e-6)
+        self.lift = np.zeros(shape)
+        if there.any() and (cut < 0).any():
+            far = distance_transform_edt(~there, sampling=self.w) + self.wall0 - self.w
+            self.lift = np.where(self.depth > 1e-6, np.maximum(far - self.depth, 0.0), 0.0)
+            self.depth = self.depth + self.lift
         # an opening with no depth is no way through, only what comes off the skin itself (the bead round a port, where
         # a part needs its room): what is drawn beside it stays whole. Cut by it, a rib beside an air slot lost 2 mm of
         # its length, and its tip read 1.65 times its limit floating there
@@ -266,6 +280,13 @@ class Interior:
         self.spare = np.minimum(np.minimum(bore, np.maximum(keep, self.drawn - self.depth)), self.region)
         # a web falls away beside its mount over as much as it is high
         self.mounts = {r.id: on(_exact(r.shape, self.depth.max()), pad=float(self.depth.max())) for r in study.preserve if r.id != "skin"}
+        if self.one_way:
+            # what no core or cutter gets out from under is solid down to the wall
+            open_ = (self.depth >= self.wall0) & (cut > 0) & (keep > self.clearance)
+            for k, d in self.mounts.items():
+                under = np.moveaxis(np.where(open_ | (d < 0), d, 1e3), self.pull, 0)[::-side]
+                under = np.moveaxis(np.minimum.accumulate(under, axis=0)[::-side], 0, self.pull)
+                self.mounts[k] = np.where(open_, np.minimum(d, under), d)
         self.mount = np.minimum.reduce(list(self.mounts.values())) if self.mounts else np.full(shape, 1e3)
         self.grad = np.stack(np.gradient(self.depth, self.w), -1)
         self.grad /= np.maximum(np.linalg.norm(self.grad, axis=-1, keepdims=True), 1e-9)
@@ -803,6 +824,13 @@ class Interior:
             out.append(v)
         return np.array(out).reshape(len(out), -1)
 
+    def zone(self, wall):
+        """Which of ZONES each of the model's points lies in: the wall by the face it runs along, or what stands on it."""
+        g = self.at(self.grad)
+        a = np.abs(g).argmax(-1)
+        face = 2 * a + (np.take_along_axis(g, a[..., None], -1)[..., 0] < 0)          # the normal points inward
+        return np.where(self.at(self.mount) < 0, 7, np.where(self.at(self.depth) < wall, face, 6))
+
     def read(self, wall, z, basis, power: float = 10.0, grads: bool = True):
         """Volume (mm^3), and per case the worst averaged stress over the limit
         and the largest share of its gap any wall point uses; with their
@@ -837,29 +865,34 @@ class Interior:
 
         pts = m.points().reshape(-1, 3)
         level = np.maximum(room, self.clearance)
+        zone = self.zone(wall)
+        zones = np.zeros((self.F.shape[1], len(ZONES)))
 
         def state(c):
             uc = u[:, c]
-            sig = m.stress(m.strain(uc))
+            eps = m.strain(uc)
+            sig = m.stress(eps)
+            energy = 0.5e-3 * m.dv * float((phi * np.einsum("esk,esk->es", sig, eps)).sum())             # J
             vm = equivalent_stress(self.averaged(sig, phi).reshape(-1, 6), ratio).reshape(phi.shape)
             r = np.where(counted & solid, vm, 0.0) / self.limit
             k = int(np.argmax(r))
+            np.maximum.at(zones[c], zone.ravel(), r.ravel())
             # the wall into its neighbour: displacement along the inward normal over the room there
             rides = np.vstack([carried @ uc.reshape(-1, 3), np.zeros(3)])[owner]
             into = np.einsum("esk,esk->es", m.N @ uc.reshape(-1, 3)[m.conn] - rides, inward)
             use = np.where(wallpt, into / level, 0.0)
-            return float(r.ravel()[k]), pts[k].round(1).tolist(), float(use.max()), sig if grads else None, use
+            return float(r.ravel()[k]), pts[k].round(1).tolist(), float(use.max()), sig if grads else None, use, energy
         with ThreadPoolExecutor(_WORKERS) as pool:
             adj = list(pool.map(state, range(self.F.shape[1])))
         res["stress"], res["at"], res["gap"] = [a[0] for a in adj], [a[1] for a in adj], [a[2] for a in adj]
-        res["u"] = u
+        res["u"], res["energy"], res["zones"] = u, [a[5] for a in adj], zones
         if not grads:
             return res
         # p-norm of the point stress, scaled to the averaged peak
         wt = (phi * counted).ravel()
 
         def norms(c):
-            peak, _, _, sig, use = adj[c]
+            peak, _, _, sig, use, _ = adj[c]
             s = sig.reshape(-1, 6)
             dev = s.copy()
             dev[:, :3] -= s[:, :3].mean(1, keepdims=True)
@@ -1001,6 +1034,7 @@ def size(it: Interior, wall: float | None = None, wall_max: float | None = None,
     return {"ribs": Ribs(lo + x[0] * (hi - lo), it.width, planes, [a.reshape(b["shape"]) for a, b in
                                                                  zip(np.split(x[1:], cuts), basis)]),
             "volume": v, "mass": v * it.material.density * 1e-3, "stress": r["stress"], "gap": r["gap"], "floor": r["floor"],
+            "zones": r["zones"], "energy": r["energy"],
             "worst": float(max(np.max(np.array(r["stress"]) * factor), np.max(r["gap"]) / gap_share)), "history": hist, "basis": basis, "x": x}
 
 
@@ -1049,13 +1083,12 @@ def solid(it: Interior, ribs: Ribs, pitch: float = 0.3, fillet: float | None = N
     def leaf(a, c, z, cs, held):
         """How deep a point lies (> 0) in what of this rib its own width does not fit into: the leaf left standing
         past a room that cuts it off from the wall, 0.4 mm by 8 beside the puck's hooks. None is drawn."""
-        from scipy.interpolate import RegularGridInterpolator
-        from scipy.ndimage import binary_opening, distance_transform_edt, label
+        from scipy.ndimage import binary_opening, label
         o, t = [i for i in range(3) if i != a], 0.25 * b
         ax = [np.arange(it.box[0][i] - 1.0, it.box[1][i] + 1.0 + t, t) for i in o]
         P = np.zeros((len(ax[0]) * len(ax[1]), 3))
         P[:, a], P[:, o[0]], P[:, o[1]] = c, *(q.ravel() for q in np.meshgrid(*ax, indexing="ij"))
-        f = -np.asarray(ext.sdf(P)) - wall
+        f = -np.asarray(ext.sdf(P)) + lattice(it.lift, P) - wall
         rib = (tops(P, f, a, c, z, cs, held, lattice(it.reach, P), lattice(most, P)) < 0) & (f > 0) & \
             (lattice(np.minimum(it.keep, 9.0), P) > it.clearance) & (lattice(np.minimum(it.cut, 9.0), P) > 0)
         rest = (f <= 0) | (lattice(np.minimum(it.mount, 9.0), P) < 0) | (lattice(np.minimum(it.region, 9.0), P) < 0)
@@ -1076,7 +1109,7 @@ def solid(it: Interior, ribs: Ribs, pitch: float = 0.3, fillet: float | None = N
     def field(P):
         """> 0 in the room, < 0 in the part."""
         D = -np.asarray(ext.sdf(P))
-        f = D - wall
+        f = D + lattice(it.lift, P) - wall
         if it.slope:
             # the core slides off the walls beside the pull as well: they thicken by the draft toward the floor,
             # which the wall model leaves out (0.19 mm at the foot of an 11 mm wall at 1 degree)
@@ -1109,6 +1142,23 @@ def solid(it: Interior, ribs: Ribs, pitch: float = 0.3, fillet: float | None = N
         out = np.maximum(out, np.minimum(-lattice(np.minimum(it.keep, 9.0), P), D - it.drawn))
         return np.maximum(-out, 0.4 * wall - D)              # the room: outside the part, inside the skin
 
+    def reached(P0, dims, step):
+        """`field` less what the tool that comes in along the pull cannot take: what it cannot get past, or into with
+        its radius, stays solid (the opening of each layer's room by the cutter's disc, with nothing over it)."""
+        ax = [P0[i] + step * np.arange(dims[i]) for i in range(3)]
+        P = np.stack(np.meshgrid(*ax, indexing="ij"), -1).reshape(-1, 3)
+        q = np.concatenate([-field(P[i:i + 200000]) for i in range(0, len(P), 200000)])
+        over = it.side * (P[:, it.pull] - (it.box[1] if it.side > 0 else it.box[0])[it.pull]) > 0
+        over |= (np.asarray(ext.sdf(P)) > 0) | (lattice(np.minimum(it.port, 9.0), P) < 0)
+        q = np.moveaxis(np.where(over, 9.0, np.clip(q, -9.0, 9.0)).reshape(dims), it.pull, 0)[::-it.side]
+        k = np.arange(-int(it.cutter / step) - 1, int(it.cutter / step) + 2)
+        out = np.hypot(*np.meshgrid(k, k)) * step - it.cutter     # a step past the disc's edge counts for the less
+        disc = dict(footprint=(out < step)[None], structure=-np.maximum(out, 0.0)[None], mode="nearest")
+        q = np.minimum.accumulate(grey_erosion(q, **disc), axis=0)
+        q = np.moveaxis(grey_dilation(q, **disc)[::-it.side], 0, it.pull)
+        at = RegularGridInterpolator(ax, -q, bounds_error=False, fill_value=9.0)
+        return lambda P: np.maximum(field(P), at(P))
+
     # the room runs a few steps out past the half's own faces, so the parting face is the half's exact one: a
     # room that ended on it left hundreds of flakes of no thickness there
     lo, hi = it.box
@@ -1118,7 +1168,7 @@ def solid(it: Interior, ribs: Ribs, pitch: float = 0.3, fillet: float | None = N
             # marching cubes now and then pinches two sheets together at a node; the grid is moved a little
             step = pitch * (1.0 - 0.037 * tries)
             dims = np.ceil((hi - lo) / step).astype(int) + 7
-            V, F, _ = narrowband_mc(f, lo - 3 * step, dims, step, lipschitz=2.5)
+            V, F, _ = narrowband_mc(reached(lo - 3 * step, dims, step) if it.one_way else f, lo - 3 * step, dims, step, lipschitz=2.5)
             room = trimesh.Trimesh(V, F, process=False)
             if room.volume < 0:
                 room.invert()
@@ -1166,8 +1216,9 @@ def baseline(it: Interior, factor=None, pitches=(8.0, 12.0, 18.0, 27.0), walls=(
                 it.prepare(it.crossed(it.layout(pitch=pitch), every))
                 it.laid = key[:2]
             r = it.read(wall, [min(height, it.cap(p)) for p in it.planes], it.bases, grads=False)
-            known[key] = {k: r[k] for k in ("volume", "stress", "gap", "floor")} | {"planes": it.planes, "holding": it.holding,
-                                                                                    "caps": [it.cap(p) for p in it.planes]}
+            known[key] = {k: r[k] for k in ("volume", "stress", "gap", "floor", "energy", "zones")} | {
+                "planes": it.planes, "holding": it.holding,
+                "caps": [it.cap(p) for p in it.planes]}
         r = known[key]
         worst = float(max(max(np.array(r["stress"]) * factor), max(r["gap"]) / gap_share))
         mass = r["volume"] * it.material.density * 1e-3
@@ -1179,12 +1230,21 @@ def baseline(it: Interior, factor=None, pitches=(8.0, 12.0, 18.0, 27.0), walls=(
         if on_progress:
             on_progress(tried[-1])
         return worst, mass, r
+
+    def weighs(wall):
+        """The bare wall's mass, g, without solving for it."""
+        if (pitch, every, round(wall, 6), 0.0) in known:
+            return known[pitch, every, round(wall, 6), 0.0]["volume"] * it.material.density * 1e-3
+        if it.laid != (pitch, every):
+            it.prepare(it.crossed(it.layout(pitch=pitch), every))
+            it.laid = (pitch, every)
+        return float(it.fill(wall, [0.0] * len(it.planes), it.bases)[0].sum()) * it.model.dv * it.material.density * 1e-3
     for pitch, every in [(p, e) for p in sorted({max(p, apart) for p in pitches}) for e in (False, True)]:
         for f in walls:
             wall = it.wall0 * f
-            worst, mass, r = read(wall, 0.0)
-            if best is not None and mass >= best["mass"]:
+            if best is not None and weighs(wall) >= best["mass"]:
                 break                                   # thicker is heavier still
+            worst, mass, r = read(wall, 0.0)
             lo, hi = 0.0, None
             if worst > 1.0:
                 worst, mass, r = read(wall, it.most)
@@ -1201,13 +1261,15 @@ def baseline(it: Interior, factor=None, pitches=(8.0, 12.0, 18.0, 27.0), walls=(
             if best is None or mass < best["mass"]:
                 best = {"mass": mass, "volume": r["volume"], "pitch": pitch, "height": hi or 0.0, "holding": r["holding"],
                         "stress": r["stress"], "gap": r["gap"], "floor": r["floor"],
+            "zones": r["zones"], "energy": r["energy"],
                         "ribs": Ribs(wall, it.width, list(r["planes"]), [min(float(hi or 0.0), h) for h in r["caps"]])}
     if best is None:
         # none holds by the model, which errs by a third either way at a mount's corner: the strongest, for the
         # solid itself to say
         worst, r, wall, height, pitch = strongest
         best = {"mass": r["volume"] * it.material.density * 1e-3, "volume": r["volume"], "pitch": pitch, "height": height,
-                "holding": r["holding"], "stress": r["stress"], "gap": r["gap"], "floor": r["floor"], "short": worst,
+                "holding": r["holding"], "stress": r["stress"], "gap": r["gap"], "floor": r["floor"],
+                "zones": r["zones"], "energy": r["energy"], "short": worst,
                 "ribs": Ribs(wall, it.width, list(r["planes"]), [min(height, h) for h in r["caps"]])}
     return best | {"tried": tried}
 
@@ -1227,7 +1289,7 @@ def making(study, wall: float | None = None) -> dict:
         skin = raw.get("skin")
         skin = float(skin["thickness"] if isinstance(skin, dict) else skin or least or 1.2)
     out = {"wall": max(skin, least), "wallMax": None, "width": None, "draft": 0.0, "pull": None, "side": 1,
-           "fillet": None, "apart": 0.0, "exit": 0.0}
+           "fillet": None, "apart": 0.0, "exit": 0.0, "cutter": None}
     if access is not None and access.kind == "casting":
         k = RESIN_NAMES.get(study.material.name, study.material.name)
         lo, hi = RESIN_WALLS.get("nylon" if k.startswith("pa") else k, (skin, 2 * skin))
@@ -1235,14 +1297,14 @@ def making(study, wall: float | None = None) -> dict:
         a, sign = access.draw
         out.update(process="moulding", wall=w, wallMax=hi, width=LIMITS["moulding"]["rib"][2] * w,
                    draft=max(access.draft, LIMITS["moulding"]["draft"][1]), pull=a, side=1 if sign > 0 else -1,
-                   fillet=0.25 * w)
+                   fillet=0.25 * w, cutter=0.0)
     elif access is not None:
         a, sign = access.directions[0]
         metal = study.material.E > 20000.0
         thin = LIMITS["machining"]["wall-metal" if metal else "wall-plastic"][2]
         tool = 2.0 * float(access.tool_radius or 1.5)
         out.update(process="milling", wall=max(skin, thin), width=max(least, thin), pull=a, side=1 if sign > 0 else -1,
-                   fillet=0.5 * tool, apart=2 * tool)
+                   fillet=0.5 * tool, apart=2 * tool, cutter=0.5 * tool)
     else:
         kind = study.process.kind if hasattr(study.process, "kind") else str(study.process)
         try:
@@ -1256,6 +1318,10 @@ def making(study, wall: float | None = None) -> dict:
         room = float(rules_for(study.process, study.material).get("escapeHole") or 0.0) if kind in CARDS else 0.0
         out.update(process=kind, wall=max(skin, thin, least), width=max(least, thin), exit=room)
         out["apart"] = 2.0 * out["wall"]
+    # what the least wall comes from: with nothing but that against it, a load decides nothing
+    floor = max(out["wall"] - 1e-9, 0.0)
+    out["wallFrom"] = "the brief's skin" if skin >= floor else "the brief's minMember" if least >= floor and "minMember" in raw \
+        else f"the thinnest wall {out['process']} makes"
     out["wallMax"] = max(out["wallMax"] or 2.0 * out["wall"], out["wall"])
     return out
 
@@ -1278,6 +1344,27 @@ def _confirm(study, mesh, size: float) -> dict:
                        if c.get(k) is not None} for c in r["cases"]]}
 
 
+def reasons(it: Interior, make: dict, r: dict, use) -> list:
+    """What sets the thickness of each zone of the wall, the ribs and the mounts: the case that asks most of it there
+    and the share of its limit it takes (the model's, corrected by what the tetrahedra read of that case), or the least
+    the process or the brief allows where no case comes near. The wall is one thickness, so a face no load needs is as
+    thick as the one that does."""
+    z = np.asarray(r["zones"]) * (np.asarray(use) / np.maximum(r["stress"], 1e-6))[:, None]
+    least = r["ribs"].wall < 1.001 * make["wall"]
+    top = float(z[:, :6].max())
+    rows = []
+    for i, name in enumerate(ZONES):
+        if not z[:, i].any():
+            continue
+        c = int(z[:, i].argmax())
+        by = it.names[c] if name.startswith("wall") and not least and z[c, i] > 0.9 * top else None
+        if by is None and name.startswith("wall"):
+            by = make["wallFrom"] if least else "the wall is one thickness: " + it.names[int(z[:, :6].max(1).argmax())] + " sets it"
+        rows.append({"zone": name, "setBy": by or ("the mounts as drawn" if name == "mounts" else it.names[c]),
+                     "worstCase": it.names[c], "used": round(float(z[c, i]), 3)})
+    return rows
+
+
 def structure(study, design: str = "sized", pitch: float | None = None, rounds: int = 5, cell: float | None = None,
               iterations: int = 30, first: float = 1.3, on_progress=None) -> dict:
     """Size a study's structure (`design` "sized", or "baseline" for the plain shell and rib grid), build the
@@ -1290,7 +1377,7 @@ def structure(study, design: str = "sized", pitch: float | None = None, rounds: 
     make = making(study)
     wall, width = make["wall"], make["width"]
     it = Interior(study, wall, width, cell=cell or 2.0 * wall, pull=make["pull"], side=make["side"], draft=make["draft"],
-                  apart=make["apart"], exit=make["exit"])
+                  apart=make["apart"], exit=make["exit"], cutter=make["cutter"])
     pitch = max(pitch or 8.0 * width, make["apart"] + width)
     if design != "baseline":
         it.prepare(it.crossed(it.layout(pitch=pitch)))
@@ -1324,7 +1411,7 @@ def structure(study, design: str = "sized", pitch: float | None = None, rounds: 
         if best is None or (ok, -mass if ok else tets["safetyFactor"]) > (best["ok"], -best["mass"] if best["ok"] else
                                                                           best["safetyFactor"]):
             best = {"ok": ok, "mass": mass, "safetyFactor": tets["safetyFactor"], "cases": tets["cases"], "mesh": mesh,
-                    "ribs": r["ribs"], "lost": lost, "gap": r["gap"], "pitch": r.get("pitch", pitch),
+                    "ribs": r["ribs"], "lost": lost, "sets": reasons(it, make, r, tets["use"]), "gap": r["gap"], "pitch": r.get("pitch", pitch),
                     "height": r.get("height")}
         if ok and design == "baseline" and not r.get("height") and r["ribs"].wall < 1.001 * wall:
             break                                           # the thinnest wall there is, bare, holds
@@ -1350,7 +1437,7 @@ def write(study_path: str, out_dir: str, design: str = "baseline", on_progress=N
 
     {"format": "loadpath.structure/1", "design", "study": its name, "ok": the solid meets the goal,
      "mass": g, "volume": mm^3, "wall", "ribWidth", "ribPitch": mm, "ribHeight": mm (baseline; null when
-     sized), "atLeastWall": the wall is the thinnest the process makes, "safetyFactor": read on tetrahedra, "goal", "includes", "cases", "rounds", "roomUsed", "stl", "seconds"}
+     sized), "atLeastWall": the wall is the thinnest the process makes, "safetyFactor": read on tetrahedra, "goal", "includes", "cases", "rounds", "roomUsed", "wallFrom", "sets", "stl", "seconds"}
 
     The solid is the whole printed part: skin, ribs, the study's mounts as they are drawn and two webs to
     each. A lip, a boss or a snap is in it where the study preserves one."""
@@ -1378,7 +1465,9 @@ def write(study_path: str, out_dir: str, design: str = "baseline", on_progress=N
            "safetyFactor": r["safetyFactor"], "goal": study.goal.safety_factor,
            "includes": ["skin", "ribs", "webs"] + [p.id for p in study.preserve if p.id != "skin"],
            # the most of the room between wall and component any case takes up; past 1 they touch
-           "roomUsed": float(max(r["gap"])), "cases": r["cases"], "rounds": r["rounds"], "stl": FILES[design] + ".stl", "seconds": r["seconds"]}
+           "roomUsed": float(max(r["gap"])), "cases": r["cases"], "rounds": r["rounds"],
+           # what sets each zone's thickness (`reasons`); "used": the share of its limit its worst case takes there
+           "wallFrom": r["make"]["wallFrom"], "sets": r["sets"], "stl": FILES[design] + ".stl", "seconds": r["seconds"]}
     with open(stem + ".json", "w") as fh:
         json.dump(out, fh, indent=1, default=float)
     return out

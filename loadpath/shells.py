@@ -1175,6 +1175,10 @@ def _seam_load(mounting, where, ext, t, study, C) -> dict | None:
     lo, hi = m.bounding_box()[:3], m.bounding_box()[3:]
     com = wall[sd] * 0.5 * (np.asarray(lo) + np.asarray(hi)) + sum(
         (it["mass"] * np.asarray(it["com"], float) for it in mounting["items"] if where.get(it["id"], "base") == sd), np.zeros(3))
+    pull = float(mounting.get("pull") or 0.0)
+    if pull > M * 9.81 * G:                      # held by one half, its plug pulled out of the other (useloads.py)
+        return {"force": round(pull, 1), "half": sd, "at": _r(com / M, 2), "kg": round(M, 4), "g": round(G, 1),
+                "basis": f"held by the {sd} while {pull:.1f} N pulls on the other half"}
     return {"force": round(M * 9.81 * G, 1), "half": sd, "at": _r(com / M, 2), "kg": round(M, 4), "g": round(G, 1),
             "basis": f"the {sd} ({1000 * wall[sd]:.0f} g of shell, {1000 * parts[sd]:.0f} g of parts) at {G:.0f} G, a rebound "
                      "that loses nothing"}
@@ -2426,6 +2430,7 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
         cut["chosenFor"] = "joints placed" if cut is not ranked[0] else "score"
     C, where, frames = J["cut"], J["where"], J["frames"]
     c_fit, screws, snaps, snap_summary = J["c_fit"], J["screws"], J["snaps"], J["snap_summary"]
+    seam_row = J["seam"]
     if capture and cut.get("ok"):
         # the joints as placed hold the cover on: screws with no play,
         # snaps with their clearance, nothing at all if none fitted
@@ -2622,7 +2627,11 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
                 keep.append({"id": "mating-lip", "shape": {"type": "mesh", "path": "cad/lip.stl"},
                              "bore": False, "body": True})
         joint_loads = []
-        pull = float((split.get("snaps") or {}).get("pull", 10.0)) if isinstance(split.get("snaps"), dict) else 10.0
+        # what the most loaded joint carries when something pulls the halves apart; 10 N where nothing says
+        own = split.get("snaps") if isinstance(split.get("snaps"), dict) else {}
+        pull = float(own.get("pull") or (seam_row or {}).get("most") or 10.0)
+        shut = float((snap_summary or {}).get("push") or 0.0)
+        close_loads = []
         for sn in snaps:
             fn = sn["n"]
             if side == sn["hookOn"]:
@@ -2634,6 +2643,9 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
                 pres.append({"id": f"{sn['id']}-ledge", "shape": sn["shapes"]["ledge"]})
                 keep.append({"id": f"{sn['id']}-room", "shape": sn["shapes"]["room"], "bore": False})
                 joint_loads.append({"region": f"{sn['id']}-ledge", "force": _r(pull * fn, 6)})
+            # pressed shut, each hook rides over its ledge; the hands push on the whole outside (_held_by_hand)
+            if shut and not bar:
+                close_loads.append(dict(joint_loads[-1], force=_r((shut if side == sn["hookOn"] else -shut) * fn, 6)))
         for sc in screws:
             if sc[side]:
                 fast.append(copy.deepcopy(sc[side]))
@@ -2727,6 +2739,8 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
                     transferred.append(lc.get("name"))
         if joint_loads:
             lcs.append({"name": "snap-pull", "loads": joint_loads})
+        if close_loads:
+            lcs.append({"name": "snap-shut", "loads": close_loads})
         if pads[side]:
             # (a stop in the way in of this half's own parts is cut away again by their keep-outs, and its
             # force would act on nothing: a watch cover's three stops beside its USB socket all stood where

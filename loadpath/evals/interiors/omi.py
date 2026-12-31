@@ -53,7 +53,7 @@ def build():
             {"id": "motor", "shape": "motor.stl", "mass": 0.0004, "rotate": "z", "margin": 0.1}],
         "split": {"normal": "z", "search": "flat"},
         "rest": "-z",
-        "loads": {"drop": {"g": 500, "faces": ["-z", "+z", "-x", "+x"]}},
+        "loads": {"use": {"place": "worn"}},
         "material": "pa12", "process": "mjf", "minMember": 0.8, "goal": {"safetyFactor": 1.5}, "resolution": {"pitch": 0.35}}
     product = {
         "name": "omi-original", "exterior": "../exterior.stl",

@@ -853,8 +853,13 @@ def enclosure(brief: dict, base_dir: str | None, out_dir: str, on_progress=None)
             slo[k], shi[k] = hi[k] - depth, hi[k] + 0.5
         return {"type": "box", "min": _r(slo), "max": _r(shi)}
 
-    drop = loads.get("drop")
-    if drop:
+    use, use_why, pull = loads.get("use"), [], 0.0
+    if use:
+        from .useloads import loads_of_use
+        kg = sum(v["mass"] for v in mounts.values()) + sum(q[0] for q in _shell_slices(exterior, t_skin, b.get("material", "pa12")))
+        loads, use_why, pull = loads_of_use(use, loads, kg, hi - lo, int(np.argmax(np.abs(_axis_vec(rest)))))
+    falls = [("rest", {"g": 1.0, "faces": [_axis_name(_axis_vec(rest))]})] if use else []
+    for nm, drop in falls + ([(None, loads["drop"])] if loads.get("drop") else []):
         g = float(drop.get("g", 50.0))
         shell_slices = _shell_slices(exterior, t_skin, b.get("material", "pa12"))
         # A slice's mass is the skin's, so its inertia acts on the skin in
@@ -867,7 +872,7 @@ def enclosure(brief: dict, base_dir: str | None, out_dir: str, on_progress=None)
         # speaker's runner died reading it.)
         faces = drop.get("faces") or _FACES
         massed = {k: v for k, v in mounts.items() if v["mass"] > 0}
-        if not massed:
+        if not massed and nm is None:
             warnings.append("loads.drop: no component has a mass with a mount; no drop cases written")
         # the floor stops the part over the crush its deceleration allows:
         # from a height h at G g that is h / G, and the floor touches the
@@ -904,7 +909,7 @@ def enclosure(brief: dict, base_dir: str | None, out_dir: str, on_progress=None)
             # the floor holds the shell back on that face
             ls.append({"shape": slab, "force": _r(-total * d, 3), "distribution": "flat"})
             ls += _drop_spin(pts, -total * d, at_floor, 9.81 * ge * d)
-            cases.append({"name": f"drop{f}", "loads": ls})
+            cases.append({"name": nm or f"drop{f}", "loads": ls})
     for i, sq in enumerate(_listify(loads.get("squeeze"))):
         a = str(sq.get("axis", "x")).lstrip("+-")
         d = _axis_vec("+" + a)
@@ -1009,7 +1014,7 @@ def enclosure(brief: dict, base_dir: str | None, out_dir: str, on_progress=None)
         if not rattle_targets:
             warnings.append("loads.rattle: no component has a mass with a mount; nothing to hold still")
     if not cases and not b.get("switch") and not b.get("feel") and not rattle_targets:
-        raise ValueError("enclosure: nothing to design for; give loads (drop, squeeze, press, connector), loadCases, a "
+        raise ValueError("enclosure: nothing to design for; give loads (use, drop, squeeze, press, connector), loadCases, a "
                          "switch or a feel block")
 
     study = {"name": b.get("name", "enclosure"),
@@ -1153,7 +1158,7 @@ def enclosure(brief: dict, base_dir: str | None, out_dir: str, on_progress=None)
                              **({kk: v[kk] for kk in ("type", "screws") if kk in v})} for k, v in mounts.items()},
               **({"holding": {k: mounting[k] for k in ("parts", "features")}} if mounting and "parts" in mounting else {}),
               **({"boards": boards} if boards else {}),
-              "loadCases": [c["name"] for c in cases], "supports": supports,
+              "loadCases": [c["name"] for c in cases], "supports": supports, **({"use": use_why} if use else {}),
               **({"handoff": handoff_report} if handoff_report else {}),
               **({"wires": wires_report} if wires_report is not None else {}),
               **({"antenna": antenna_report} if antenna_report is not None else {}),
@@ -1161,7 +1166,7 @@ def enclosure(brief: dict, base_dir: str | None, out_dir: str, on_progress=None)
     if boards:
         warnings += [f"{r['id']} (KiCad): {w}" for r in boards for w in r["warnings"]]
     return {"study": study, "report": report, "layout": lay, "brief": b,
-            "mounting": mounting if split else None}
+            "mounting": ({**mounting, "pull": pull} if mounting and pull else mounting) if split else None}
 
 
 def _turns(leg) -> bool:

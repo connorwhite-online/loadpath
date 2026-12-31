@@ -80,7 +80,7 @@ def build():
             {"id": "air-sensor", "shape": "air-sensor.stl", "mass": 0.036, "place": "given", "held": "clamp"}],      # by the wall plate; it has to stand 0.4 mm proud of the back
         "split": {"normal": "z", "search": "flat"},
         "rest": "-z",
-        "loads": {"drop": {"g": 200, "faces": ["-z", "+z", "-x", "+x", "-y", "+y"]}, "connector": {"component": "usbc", "type": "usb-c"}},
+        "loads": {"use": {"place": "wall"}, "connector": {"component": "usbc", "type": "usb-c"}},
         "material": "petg", "process": "fdm", "minMember": 1.0, "goal": {"safetyFactor": 1.5}, "resolution": {"pitch": 0.6}}
     product = {
         "name": "multisensor-original", "exterior": "../exterior.stl",
