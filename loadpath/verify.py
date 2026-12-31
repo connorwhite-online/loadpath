@@ -1520,6 +1520,16 @@ def _buckling_on(study: Study, mesh, pb: float, contact_band: float | None, dire
         hold |= np.asarray(abs(springs).sum(axis=1)).ravel() > 0
     for s_ in bc.seats or ():
         hold[(3 * np.asarray(s_[0])[:, None] + np.arange(3)).ravel()] = True      # a seat holds its piece
+    if bc.mated:
+        # A stiff body a load comes through stays on the face it presses: the face
+        # moves with it, and cannot buckle into it. Under the forces alone the thin
+        # rim of a shelf bracket's contact did, at 2.2x its loads (peak stress 3 MPa).
+        # The body itself is free to shift and tip, so it holds nothing else.
+        from .mate import body_springs
+
+        on = body_springs(hm, bc.mated)
+        if on is not None:
+            springs = mat.E * on if springs is None else springs + mat.E * on
     sub, el, _, vecs = solid_submesh(hm, np.ones(hm.n_elem, bool), hold, [bc.fixed.astype(float)] + forces)
     fixed, forces = vecs[0] > 0.5, vecs[1:]
     if cut is not None:
@@ -3015,6 +3025,10 @@ def _verify_part(study: Study, mesh, max_cells: int = 60_000, min_pitch: float |
             report.setdefault("warnings", []).append(
                 f"{case.name}: the pressure no longer balances on the delivered part "
                 f"({bc.pressure_imbalance[ci]:.1%} net): a wall the cavity relies on is open (a leak)")
+        for _, which in (t for t in bc.tipping if t[0] == ci):
+            report.setdefault("warnings", []).append(
+                f"{which}: the body it comes through would tip off the contact the part gives it, so something has to "
+                "hold it there (a screw, a strap, glue); the numbers take it as held")
         # The safety factor carries a discretization allowance: on the
         # plate-with-hole benchmark (tests) refined voxel peaks land within
         # -12%..+13% of Peterson's Kt, depending on how the grid falls on the
@@ -3194,6 +3208,11 @@ def _verify_part(study: Study, mesh, max_cells: int = 60_000, min_pitch: float |
                     report.setdefault("warnings", []).append(
                         f"{r['support']} carries {r[key]:.4g} {unit}, over its limit {r[lim]:g} {unit}: share the "
                         "load with another support, or move material so the path to the others is stiffer")
+    if any(ld.mate is not None for c in study.load_cases for ld in c.loads):
+        from .mate import contact_report
+
+        report["contacts"], cwarn = contact_report(study, mesh, mat.strength, goal_sf)
+        report.setdefault("warnings", []).extend(cwarn)
     if report.get("reactions") and getattr(study, "fastener_info", None):
         from .jointcap import joint_capacity
         jrows, jwarn = joint_capacity(study, report["reactions"], goal_sf, mat)

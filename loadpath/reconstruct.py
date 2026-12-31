@@ -23,6 +23,7 @@ from scipy import ndimage
 
 from .domain import Domain
 from .edtops import edt
+from .mate import HeldFace, carry_to_face, mated_faces, rolled_rim
 from .shapes import _SLIVER, manifold_from_trimesh, stl_weld, trimesh_from_manifold
 from .spec import Study
 
@@ -1164,7 +1165,7 @@ def _drawn_carried(grid, domain: Domain, preserve):
 
 
 def _isosurface(domain: Domain, xphys: np.ndarray, o: ReconstructOptions, keep_out=(), min_member=None,
-                flush=(), preserve=(), design=(), draft=None, skin=(), bearing=()):
+                flush=(), preserve=(), design=(), draft=None, skin=(), bearing=(), mates=()):
     import trimesh
     from skimage.measure import marching_cubes
 
@@ -1188,6 +1189,10 @@ def _isosurface(domain: Domain, xphys: np.ndarray, o: ReconstructOptions, keep_o
         centers = domain.origin + (idx - pad + 0.5) * domain.pitch
         near = (_grid_min_sdf(flush, padded.shape, domain.pitch, centers) < 1.5 * domain.pitch).reshape(padded.shape)
         padded = np.where(near, edge, padded)
+    if mates:
+        # a face a body sits on: the contact runs on to it, and the exact cut ends it there (mate.py)
+        active = np.pad(domain.full_grid(np.ones(domain.mesh.n_elem)) > 0, pad)
+        padded = carry_to_face(padded, active, domain.origin - pad * domain.pitch, domain.pitch, mates)
     grid = padded
     # Cubic upsampling: linear interpolation of a voxel field leaves the
     # staircase in the isosurface as faceted terraces.
@@ -1397,14 +1402,22 @@ def _isosurface(domain: Domain, xphys: np.ndarray, o: ReconstructOptions, keep_o
         d = sdfs.min(keep_out)
         fade = np.clip(d / clearance, 0.0, 1.0)
         keep = None
-        if preserve and o.fillet and o.blend > 0:
+        if (preserve or mates) and o.fillet and o.blend > 0:
             # ...except beside preserved geometry: a pad that bears on a
             # keep-out (a motor face) ends exactly at it, and the faded
             # material round it ended a clearance short, leaving the pad's
             # end standing proud in a step all round (the motor mount's
             # pads and pilot ring). There the exact subtract does the cut.
-            dp = sdfs.min(preserve)
-            keep = np.clip(2.0 - dp / o.blend, 0.0, 1.0)
+            keep = np.clip(2.0 - sdfs.min(preserve) / o.blend, 0.0, 1.0) if preserve else np.zeros(d.shape)
+            if mates:
+                # So does the contact with a body a load comes through, and it
+                # ends at the face's edge in a round of `blend` (two cells, or
+                # the field cannot hold it): past it the
+                # body rounds off itself, and material run on there wrapped it
+                # in a torn lip.
+                past = rolled_rim(sdfs.pts, fine.shape, step, mates, max(float(o.blend), 2.0 * step), d)
+                over = np.isfinite(past)
+                keep = np.where(over, 1.0, keep)
             fade = np.maximum(fade, keep)
             # For the exact subtract to cut cleanly the material has to run
             # on through the keep-out's face, and the field does not: no
@@ -1425,8 +1438,11 @@ def _isosurface(domain: Domain, xphys: np.ndarray, o: ReconstructOptions, keep_o
                 through = ndimage.gaussian_filter(fine[tuple(idx)], 1.0)
                 w = (keep * (d > -3.0 * domain.pitch)).reshape(fine.shape) * band
                 fine = w * through + (1.0 - w) * fine
+            if mates:
+                rim = np.where(over, np.clip(o.level - past / (4.0 * step), 0.0, 1.0), 1.0)
+                fine = np.minimum(fine, rim.reshape(fine.shape))
         if SOFT_CUT and o.fillet and getattr(o, "soft_cut", True):
-            fine = _soft_cut(fine, d.reshape(fine.shape), keep.reshape(fine.shape) if preserve and o.blend > 0
+            fine = _soft_cut(fine, d.reshape(fine.shape), keep.reshape(fine.shape) if keep is not None
                              else None, step, o.level, sdfs, bearing, domain.pitch, design,
                              env.reshape(fine.shape) if design else None)
         else:
@@ -2761,7 +2777,7 @@ def _reconstruct(study: Study, domain: Domain, xphys: np.ndarray, opts: Reconstr
         iso = _isosurface(domain, xphys, o, [r.shape for r in study.keep_out], study.min_member,
                           flush=flush, preserve=inner, design=list(study.design_space),
                           draft=draft, skin=[r.shape for r in study.preserve if r.id == "skin"],
-                          bearing=_bearing_shapes(study))
+                          bearing=_bearing_shapes(study), mates=mated_faces(study))
     except ValueError as exc:
         # Nothing designed, but preserved geometry to deliver: a fixed
         # exterior whose bare skin already meets every target (a touch
@@ -2787,7 +2803,8 @@ def _reconstruct(study: Study, domain: Domain, xphys: np.ndarray, opts: Reconstr
             from .fairform import fair_iso
 
             info["faired"] = True
-            fair_iso(iso, domain.pitch, [r.shape for r in list(study.preserve) + list(study.keep_out)],
+            fair_iso(iso, domain.pitch, [r.shape for r in list(study.preserve) + list(study.keep_out)]
+                     + [HeldFace(f, 2.0 * domain.pitch) for f in mated_faces(study)],
                      unsmooth=o.unsmooth, within=list(study.design_space) + [r.shape for r in study.preserve])
     if iso is not None and study.preserve and o.fillet and o.blend > 0:
         _snap_to_flat_faces(iso, [r.shape for r in study.preserve], domain.pitch / o.upsample, o.blend)

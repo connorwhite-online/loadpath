@@ -29,6 +29,7 @@ import numpy as np
 from scipy import ndimage
 
 from .fem import HexMesh
+from .mate import Mated, body_kept_out, body_springs, mated_loads
 from .shapes import Shape
 from .spec import Study
 
@@ -112,6 +113,8 @@ class Domain:
     # not fill (a keep-out touches them, or they are outside the design space)
     walls: np.ndarray | None = None
     wall_void: np.ndarray | None = None
+    # the part of `springs` that is the stiff bodies loads come through (mate.body_springs), or None
+    mate_springs: object = None
     # the pins' own springs, the part of `springs` that holds the part (the
     # rest is a thin wall's or a bought member's stiffness), or None
     pin_springs: object = None
@@ -335,6 +338,10 @@ class BoundaryConditions:
     # section and bearing face are where it breaks), not left out as the
     # band round an idealized load is.
     case_ring_nodes: list = field(default_factory=list)
+    # (nodes, the way into the body) of each load through a stiff body (mate.py)
+    mated: list = field(default_factory=list)
+    # (case, load) whose body would tip off the contact it has here
+    tipping: list = field(default_factory=list)
 
 
 def node_mass(mesh: HexMesh, density) -> np.ndarray:
@@ -791,7 +798,7 @@ def boundary_conditions(study: Study, mesh: HexMesh, check_loads=True, tol_floor
     case_rings = []
     from .insert import applies as _insert_applies, plan as plan_insert, plan_spread
 
-    inserts, insert_applies = [], _insert_applies(study.material)
+    inserts, insert_applies, bodies, tipping = [], _insert_applies(study.material), [], []
     for ci, case in enumerate(study.load_cases):
         f = np.zeros(mesh.n_dof)
         spread = None
@@ -807,13 +814,32 @@ def boundary_conditions(study: Study, mesh: HexMesh, check_loads=True, tol_floor
                 fp += ld.pressure * unit
                 cw |= nodes
                 continue
-            nodes = _region_nodes(study, mesh, ld.region, ld.shape, label, tol_floor)
-            regions.append(nodes)
+            # (the cells stop up to one short of a body that is kept out; the part does not, mate.carry_to_face)
+            nodes = _region_nodes(study, mesh, ld.region, ld.shape, label,
+                                  tol_floor if ld.mate is None else max(tol_floor, mesh.pitch))
+            # (a face met by a stiff body is room for contact: nothing of it is pinned, mate.py)
+            regions.append(nodes if ld.mate is None else np.zeros(mesh.n_nodes, bool))
             idx = np.nonzero(nodes)[0]
             cn[idx] = True
             pts = xyz[idx]
             share = tributary[idx] / tributary[idx].sum() if tributary[idx].sum() > 0 else \
                 np.full(len(idx), 1.0 / max(len(idx), 1))
+            if ld.mate is not None:
+                # the whole wrench about the region's own centre, on whatever of the region there is
+                plain[idx] = True
+                m = Mated.of(study, ld)
+                bodies.append((idx, m.way))
+                if m.tips(pts, share):
+                    tipping.append((ci, label))
+                fm, basis = m.forces(pts, share)
+                f.reshape(-1, 3)[idx] += fm
+                if basis is not None:
+                    bs = [np.zeros(mesh.n_dof) for _ in range(3)]
+                    for b, part in zip(bs, basis):
+                        b.reshape(-1, 3)[idx] = part
+                    spread = (bs, m.force / np.linalg.norm(m.force),
+                              -1.0 if ld.direction == "any" else float(np.cos(np.radians(ld.cone))))
+                continue
             force = ld.force
             if ld.direction is not None:
                 # the uncertain force, spread evenly, one vector per axis
@@ -939,7 +965,8 @@ def boundary_conditions(study: Study, mesh: HexMesh, check_loads=True, tol_floor
         case_rings = [np.zeros(mesh.n_nodes, bool) for _ in case_rings]
     return BoundaryConditions(fixed, springs, support_nodes, loads, case_nodes, load_nodes, gravity, regions,
                               case_wet, imbalance, spreads, raw, pinned=pinned, seats=seats,
-                              pin_springs=pin_springs, inserts=inserts, case_ring_nodes=case_rings)
+                              pin_springs=pin_springs, inserts=inserts, case_ring_nodes=case_rings,
+                              mated=bodies, tipping=tipping)
 
 
 def _free_motions(xyz, fixed):
@@ -1730,6 +1757,7 @@ def _build_domain(study: Study, pitch: float, cut_walls: bool = False) -> Domain
         wall &= ~stock_cell
         wall_open &= ~stock_cell
     active = preserve | design
+    body_kept_out(study, mated_loads(study), centers, pitch, active)
     if stock_cell is not None:
         active |= stock_cell
     if wall is not None:
@@ -2033,10 +2061,12 @@ def _build_domain(study: Study, pitch: float, cut_walls: bool = False) -> Domain
         touch = nodes[mesh.enode].any(axis=1)
         if not touch.any():
             continue
-        if DRAWN_BEARS and not (nodes & ~drawn_held).any() and _region_kind(study, ri) == "keepOut":
-            # a pin bearing on drawn material only (a boss round the bore):
-            # the drawn cells are pinned already and carry it; a strap round
-            # it only ran on past the boss (_region_nodes)
+        if DRAWN_BEARS and not (nodes & ~drawn_held).any():
+            # All of it is on drawn material (a pin in its boss, a force on a
+            # pad): those cells are pinned already and carry it. Pinning every
+            # cell that touches the nodes ran a strap on past the boss, and a
+            # collar a cell wide round every loaded pad: round the handlebar
+            # mount's it hung down the light's sides as a lip
             continue
         ext = np.ptp(mesh.elem_ijk[touch], axis=0) + 1
         thin = int(np.argmin(ext))
@@ -2161,6 +2191,14 @@ def _build_domain(study: Study, pitch: float, cut_walls: bool = False) -> Domain
         # thin walls as cut cells (thinwall.py): their cells, and those of them the optimizer may not fill
         dom.walls = wall_el
         dom.wall_void = wall_void & ~dom.preserve
+    if bc.mated:
+        import scipy.sparse as sp
+
+        k = body_springs(mesh, bc.mated)
+        if k is not None:
+            free = sp.diags((~fixed).astype(float))
+            dom.mate_springs = (free @ k @ free).tocsr()
+            dom.springs = dom.mate_springs if dom.springs is None else (dom.springs + dom.mate_springs).tocsr()
     if stock_el is not None:
         # bought members' cells, and those of them on stretches that are not joined (reconstruct leaves
         # these out of the printed part)

@@ -730,6 +730,19 @@ def _load_vectors(study, pts, surf, tol, faces=None, spreads=None, inserts=None,
                 raise ValueError(f"load in case {case.name!r} touches no surface node of the part"
                                  + (f" (on {ld.region!r})" if ld.region else ""))
             nodes_all.append(nodes)
+            if getattr(ld, "mate", None) is not None:
+                # through a stiff body: the whole wrench on whatever the part put there (mate.py)
+                from .mate import Mated
+
+                part, along = Mated.of(study, ld).forces(pts[nodes], share)
+                f[nodes] += part
+                if along is not None:
+                    basis = [np.zeros((len(pts), 3)) for _ in range(3)]
+                    for b, one in zip(basis, along):
+                        b[nodes] = one
+                    spread = (basis, ld.force / np.linalg.norm(ld.force),
+                              -1.0 if ld.direction == "any" else float(np.cos(np.radians(ld.cone))))
+                continue
             force = np.asarray(ld.force, float)
             if getattr(ld, "direction", None) is not None and np.any(force):
                 # as domain.py: the uncertain force spread evenly, one array per axis

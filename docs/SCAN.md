@@ -93,7 +93,9 @@ gap 0.61 mm.
 
 *A synthetic Artec-class scan of a 31.8 mm handlebar with a bike light
 (left). The mount was designed from the scan alone (middle, below), for SLS
-PA12 with 60 N down and a 25 N sideways knock. The bar was fitted at
+PA12 with 60 N down and a 25 N sideways knock. The light hangs from foam
+tape (`mateStrength` 0.48 MPa), so the design chose its own footing under it:
+860 mm2, where the tape holds 2.0 times the load, on a 52.5 g part. The bar was fitted at
 31.803 +- 0.392 mm, so its slip-fit bore is drawn for the largest bar in that
 band, and the fit row says to ream to 32.05-32.21 mm. The light is kept
 0.45 mm clear: 0.1 mm device, 0.19 mm SLS scatter and 0.09 mm SLS wall
@@ -240,9 +242,14 @@ weighted least squares. Nothing in it is a set tolerance:
   `measure`. A ring (the import's wall for a bore that size) is kept round
   the bar over the stretch the other features span, and the bar runs on
   through the design space.
-- **faces** the part bears on (the light's top), as pads set off the face by
-  its own one-sided band plus the process's scatter, with the face's solid
-  side kept out.
+- **faces** the part bears on (the light's top), as room for contact set off
+  the face by its own one-sided band plus the process's scatter, with the
+  face's solid side kept out. The load comes through the scanned body
+  (`"mate"`, loadpath/mate.py), so the design decides how much of the face
+  the part meets; no plate is drawn over it. How much is enough is set by
+  what holds the object on: foam tape unless you say otherwise
+  (`mateStrength`, 0.48 MPa for 3M VHB 5952, data sheet 10/2022). `scan_to_study(..., pad=2.0)`
+  draws one, for a face that has to be whole (a gasket's).
 - **bores** in the object (an insert, a socket), kept open along their axis
   through the design space so a screw still goes in.
 - **threaded holes the part bolts to.** A bore snapped to a `tapped` or
