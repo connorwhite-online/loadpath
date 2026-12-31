@@ -15,7 +15,16 @@
    },
    "iterations": [
     120
-   ]
+   ],
+   "interior": {
+    "holding": 4,
+    "openings": 2,
+    "assembly": 1,
+    "lumps": 1,
+    "smooth": 1,
+    "making": 1,
+    "material": 1
+   }
   },
   "brief": {
    "resolution": {
