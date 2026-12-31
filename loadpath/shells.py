@@ -3251,7 +3251,7 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
             for k, (o, q) in enumerate(zip(deep, ports)):
                 a = np.asarray(_leg_direction(o.get("inward", "+z"), "inward"), float)
                 push = [d for s_, d in across if s_ == sd and abs(d @ a) < 0.5]
-                if not push or not _meets(sock, q):
+                if not push or not _meets(sock, q, a):
                     continue
                 off = list(clear[sd])
                 if lip:
@@ -3793,10 +3793,15 @@ def _break_lip(out_dir, cuts_of, what: str) -> int:
     return gaps
 
 
-def _meets(a, b) -> bool:
-    """Whether two shapes' boxes overlap."""
-    (la, ha), (lb, hb) = (np.asarray(q.bounds(), float) for q in (a, b))
-    return bool((np.minimum(ha, hb) > np.maximum(la, lb)).all())
+def _meets(sock, port, a) -> bool:
+    """Whether a plug comes to the socket through this opening: they overlap, and the line down the socket's middle along
+    `a` runs through its cut. A box alone took a room sensor's air slots, 1 mm above its port, for the port, and drew
+    a ring 39 x 17 x 3.3 mm round them."""
+    (la, ha), (lb, hb) = (np.asarray(q.bounds(), float) for q in (sock, port))
+    if not (np.minimum(ha, hb) > np.maximum(la, lb)).all():
+        return False
+    c, far = 0.5 * (la + ha), float(np.linalg.norm(hb - lb) + np.linalg.norm(ha - la))
+    return bool((port.sdf(c - np.arange(0.0, far, 0.1)[:, None] * a) < 0).any())
 
 
 class _Within:
@@ -3836,7 +3841,7 @@ def _free_end(face, d, sock, openings, ports, force: float, thick: float, study)
     s = min(st["inPlane"], st["across"]) / float((study.get("goal") or {}).get("safetyFactor") or 2.0)
     for o, q in zip(openings, ports):
         a = np.asarray(_leg_direction(o.get("inward", "+z"), "inward"), float)
-        if abs(d @ a) > 0.5 or not _meets(sock, q):
+        if abs(d @ a) > 0.5 or not _meets(sock, q, a):
             continue
         up = np.cross(a, d)
         root = float(np.max(np.asarray(q.bounds(), float) @ a))

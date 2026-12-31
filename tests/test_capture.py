@@ -267,6 +267,14 @@ def test_a_face_past_the_port_ends_where_it_carries_the_push():
     assert _free_end(face, np.array([0, -1.0, 0]), sock, o, [port], 60.0, 1.0, study) is None
 
 
+def test_the_port_is_the_opening_the_plug_goes_through():
+    """Air slots over a port reach down beside the socket (a room sensor's); no ring is drawn round them."""
+    from loadpath.shells import _meets
+    sock, a = Box([-4.5, 1, 43.5], [4.5, 8, 47]), np.array([0, 1.0, 0])
+    assert _meets(sock, Box([-6, -1, 42], [6, 3.3, 48]), a)
+    assert not _meets(sock, Box([-19, -1, 46], [19, 3.3, 58]), a)
+
+
 def test_the_plugs_lever_arm_is_left_for_the_whole_outside():
     """The hand's face pushes back evenly; the couple goes on the whole skin (test_enclosure, _held_by_hand)."""
     from loadpath.connectors import connector_cases
