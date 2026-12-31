@@ -397,7 +397,7 @@ def run(case, out, tier="full", limit=None):
     cmd = [sys.executable, "-m", "loadpath.evals.run", case, "--jobs", "1", "--ignore-memory", "--tier", tier, "--out", scored] \
         if case in evals else \
         [sys.executable, "-m", "loadpath.evals.truth.run", case, "--tier", "full" if tier == "full" else "fast",
-         "--out", scored]
+         "--ignore-memory", "--out", scored]
     t0, cut = time.time(), False
     with open(os.path.join(d, "run.log"), "w") as log:
         proc = subprocess.Popen(cmd, cwd=ROOT, env=env, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
