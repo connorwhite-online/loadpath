@@ -38,3 +38,25 @@ The masses take PETG at 1.27 g/cm³. Sources, licences and every assumption are 
 
 ![watch](images/interiors/watch-solid-back.png)
 ![pendant, fixed cells](images/interiors/pendant-locked.png)
+
+## 2026-12-31, ribbed walls (`loadpath skinribs`, 66a0779c)
+
+Same exteriors and components. Housing only; the scores are the checks of that hour, 1f0ba642.
+
+| product | housing, and the maker's | score | better | still wrong, by eye | issue |
+|---|---|---|---|---|---|
+| watch | 7.7 g, 8.1 g (was 12.6 g) | 30 of 46 | an even wall in place of a solid back | cell slides 2 to 3 mm; lip a 5 mm shelf; front too thin to print in places | #174, #178 |
+| pendant | 1.7 cm³, 2.3 cm³ | 58 of 66 | every part placed by loadpath itself; even wall | cell stands on the board's chips and leans on the loose magnets; seat follows every chip; nothing joins the halves | #178 |
+| room sensor | none holds | | | the board's seat lies in the front half and its loads in the back one | #192 |
+
+No half of this round has the part of its lip that crosses the seam: the ribbed solid was cut to the half's own skin. The
+eye missed it, since both halves are drawn closed; the `seams` check in the score now finds it.
+
+## 2026-12-31, ribs with a seat and a stop (d21eb195)
+
+The room sensor, drawn with the thinnest wall to show the layout, not shown to hold its loads. It is the first loadpath
+interior here that looks like a product's: thin ribs with a step for the board, press ribs coming down from the front, no
+blocks. Two stops are cut off at the seam, below where the board they are for would touch them (#192), and nothing closes
+the halves.
+
+![room sensor, the maker's above](images/interiors/room-sensor-ribs.png)
