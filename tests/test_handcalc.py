@@ -137,6 +137,31 @@ def test_envelope_warns_before_the_solve_when_even_a_solid_bar_cannot_hold_it():
     assert rows and rows[0]["solidPeak"] < rows[0]["allowable"] and not rows[0]["over"]
 
 
+def test_simply_supported_midspan_and_eccentric_loads():
+    P = 40.
+    for a in (L / 2, 17., 93.):
+        b = L - a
+        r = handcalc.simply_supported(L, [(a, P)])
+        np.testing.assert_allclose([r["left"], r["right"], r["peakMoment"], r["peakAt"]],
+                                   [P*b/L, P*a/L, P*a*b/L, a], rtol=1e-12)
+        np.testing.assert_allclose([s["shear"] for s in r["stations"]], [P*b/L, -P*a/L, 0.])
+
+
+def test_simply_supported_superposition_and_signed_peak():
+    # Two upward loads create a constant hogging moment between them.
+    # The downward force at the left pin goes straight into that pin.
+    r = handcalc.simply_supported(L, [(75, -10), (25, -4), (0, 15), (25, -6)])
+    assert (r["left"], r["right"], r["peakMoment"]) == (5, -10, -250)
+    assert [s["moment"] for s in r["stations"]] == [0, -250, -250, 0]
+    assert [s["shear"] for s in r["stations"]] == [-10, 0, 10, 0]
+
+
+def test_simply_supported_rejects_invalid_span_and_loads():
+    for span, loads in [(0, []), (np.inf, []), (L, [(101, 1)]), (L, [(1, np.nan)])]:
+        with np.testing.assert_raises(ValueError):
+            handcalc.simply_supported(span, loads)
+
+
 if __name__ == "__main__":
     fails = 0
     for name, fn in sorted(globals().items()):

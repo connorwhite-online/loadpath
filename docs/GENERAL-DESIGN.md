@@ -579,7 +579,7 @@ not the agent, decides (docs/agents.md). Left as notes, none built:
 | 14c | DFM for machined, moulded and sheet parts | **Rules done** (`loadpath.dfm_process`, 2026-12-31): a finished STEP is judged as a machined, moulded or sheet part, every figure with its source and date. Open: a process choice by volume, bend relief, a flat pattern, least bend radii for steel (no citable table found), and mesh input |
 | 14d | Material selection by performance index | **Fixed** 2026-12-31: `selectmaterial.rank_materials` ranks a shortlist or all 26 cards. All five Ashby rankings match direct minimum-mass sizing (stiff and strong ties and beams, stiff fixed-width panel). Assumes in-plane properties |
 | 14e | Gears, springs, welds and shaft deflection | Done 2026-12-31 (`machineElements`, machine_elements.py): deflection, critical speed, spring rate and stress, spur tooth root and weld throat, each against published worked answers. Left: helical, bevel and worm gears, butt welds, gyroscopic whirl |
-| 14f | Beam anchor beyond cantilevers | handcalc.beam reads one support carrying a single force; several supports (a beam on two) need the section's shear and the reactions' split, which the statics closure checks only in total |
+| 14f | Beam anchor beyond cantilevers | `handcalc.simply_supported` gives reactions, shear and moment for a pin and roller with point loads. Midspan and two eccentric loads match closed forms to within 1%. Automatic support identification and continuous spans remain open. |
 
 ## One piece: the state the load cases leave out
 

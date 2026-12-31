@@ -40,13 +40,18 @@ anchors here, both from statics and the beam formulas, no fitting:
    allowable stress, no shape in that box holds the load, and the study
    needs a bigger design space, a stronger material or a smaller load.
 
+For a pin and roller, `simply_supported` gives reactions, shear and
+moment independently of the solve. Checked against PL/4 at midspan
+and Pab/L under an eccentric point load. Support regions alone do not
+establish free rotation, so this calculation requires explicit selection.
+
 Everything is MPa, mm, N.
 """
 from __future__ import annotations
 
 import numpy as np
 
-__all__ = ["statics", "beam", "envelope", "section_stress", "handcalc_rows"]
+__all__ = ["statics", "beam", "simply_supported", "envelope", "section_stress", "handcalc_rows"]
 
 CLOSURE_TOL = 0.02       # reactions vs loads: relative to the applied force
 ANCHOR_TOL = 0.15        # the solve's peak below the beam's by more than this: flagged
@@ -258,6 +263,44 @@ def _single_cantilever(study, case, reactions):
         return None
     r = held[0][0]
     return ld, _load_point(study, ld), np.asarray(r["at"], float)
+
+
+def simply_supported(span, loads):
+    """Pin at 0 and roller at span (mm), with transverse point loads.
+
+    Each (position in mm, force in N) is positive downward. Reactions
+    are positive upward. At each support and load station return the
+    shear immediately to its right (N) and sagging moment (N mm).
+    Moment varies linearly between stations, so the largest magnitude
+    occurs at a station. A negative reaction requires a hold-down.
+    """
+    from math import fsum, isfinite
+
+    if not isfinite(span) or span <= 0:
+        raise ValueError("span must be finite and positive")
+    forces = {0.: [], span: []}
+    for x, force in loads:
+        if not 0 <= x <= span or not isfinite(force):
+            raise ValueError("each point load must be finite and on the span")
+        forces.setdefault(x, []).append(force)
+    points = sorted((x, fsum(group)) for x, group in forces.items())
+    # Take moments about each opposite support to avoid subtracting two
+    # nearly equal forces when a load is close to one end.
+    left = fsum(f * ((span - x) / span) for x, f in points)
+    right = fsum(f * (x / span) for x, f in points)
+    stations = []
+    shear, moment, previous = left, 0., 0.
+    for x, force in points:
+        moment += shear * (x - previous)
+        shear -= force
+        if x == span:
+            # Outside the beam there is no shear, and the roller takes no couple.
+            shear = moment = 0.
+        stations.append({"x": x, "shear": shear, "moment": moment})
+        previous = x
+    peak = max(stations, key=lambda row: abs(row["moment"]))
+    return {"left": left, "right": right, "stations": stations,
+            "peakMoment": peak["moment"], "peakAt": peak["x"]}
 
 
 def beam(study, mesh, reactions, cases):
