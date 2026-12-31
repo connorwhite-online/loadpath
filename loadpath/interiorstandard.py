@@ -82,7 +82,7 @@ RIBBED = 1 + 0.6 * 3 / (2 + 0.6)     # 1.69: ribs 0.6 of the wall thick, 3 walls
 IDLE = 1.0                  # % of a part a hollow could take out: a choice (the puck 7.4, ten makers' parts 0 to 0.04)
 PRESS = 10.0                # N: SOURCES "press"
 PLASTIC = ("fdm", "sls", "mjf", "sla", "dlp", "moulding")
-LUMPY = 15.0                # % of the inner face of a wall: a choice (six makers' parts 0 to 9, a tray with filleted ribs 0 to 8, our lumpy ones 18 to 44)
+LUMPY = 15.0                # % of the inner face of a wall: a choice (six makers' parts 0 to 6, a tray with filleted ribs 0 to 8, our lumpy ones 18 to 45)
 BEND = (0.02, 0.1)          # 1/mm: 0.02 strays 0.25 mm in 10 mm, what a printed face can be out; past 0.1 it is a blend
 STAND = 3.0                 # thicknesses a rib may stand: SOURCES "ribs"
 SHUT = 10.0                 # % of a drawn slot that may be filled, past the process's accuracy at its edge: a choice (makers 0 to 6)
@@ -270,24 +270,24 @@ def _bends(mesh, ext, reach=1.5, n=1500):
     i = i[own.query(at[i])[0] < 0.6]                    # ... and that outside is this part's own
     if len(i) < 500:
         return np.zeros((0, 3)), np.zeros(0)
-    i = np.random.default_rng(0).choice(i, min(n, len(i)), replace=False)
-    lean = np.arccos(np.clip(-np.einsum("ij,ij->i", N, out_n), -1, 1))
+    i = np.random.default_rng(0).choice(i, min(4 * n, len(i)), replace=False)
     tree, keep, out = cKDTree(p), [], []
-    for a in i:
+    for m, a in enumerate(i):
+        if m >= n and len(out) >= 300:                  # more only where few places are plain enough to read
+            break
         q = np.array(tree.query_ball_point(p[a], reach))
         d = p[q] - p[a]
         up = d @ N[a]
         ok = (N[q] @ N[a] > 0.8) & (np.abs(up) < 0.6 * reach)
         if ok.sum() < 14:
             continue
-        # a blend at a rib's foot tilts further across the patch than a gentle bend and the outside's own can
+        # a blend at a rib's foot tilts further across the patch than a gentle bend and the outside's own can, where the inside may
         tilt = np.arccos(np.clip(N[q] @ N[a], -1, 1))
-        most = 2 * BEND[1] * reach + np.arccos(np.clip(out_n[q] @ out_n[a], -1, 1)).max()
+        turn = np.arccos(np.clip(out_n[q] @ out_n[a], -1, 1)).max()
+        # follow it. One that turns on less than the patch's own radius is a sharp edge, which excuses nothing: the
+        # rounding inside it is a blend too (a plain tray's 0.6 mm corners read 10.5% lumpy, #179)
+        most = 2 * BEND[1] * reach + (turn if turn < 1.0 else 0.0)
         if ((tilt > most) & (tilt < 1.2)).mean() > 0.02:
-            continue
-        # so does the rounding inside a sharp outside edge, where the outside turns all at once and excuses any tilt:
-        # there the face leans off its own outside (a plain tray's 0.6 mm corners read 10.5% lumpy, #179)
-        if ((np.abs(lean[q] - lean[a]) > 2 * BEND[1] * reach) & (tilt < 1.2)).mean() > 0.02:
             continue
         e1 = np.cross(N[a], np.eye(3)[int(np.argmin(np.abs(N[a])))])
         e1 /= np.linalg.norm(e1)
