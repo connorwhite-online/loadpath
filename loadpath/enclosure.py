@@ -308,7 +308,12 @@ def _rim_relief(lay, byid, cad, rim=None, exterior=None) -> list:
 
 
 def _write_mesh(mesh, path):
+    """Returns the file written: an OBJ in place of the STL asked for when a closed solid touches itself along an edge, which an STL
+    opens (a room sensor's relief under its board, refused as not closed)."""
+    from .cadimport import _write_mesh as closed
     os.makedirs(os.path.dirname(path), exist_ok=True)
+    if mesh.is_watertight:
+        return os.path.join(os.path.dirname(path), closed(mesh, path))
     mesh.export(path)
     return path
 

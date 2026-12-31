@@ -872,3 +872,16 @@ def test_unsupported_process_fails_before_reading_cad(tmp_path):
         with pytest.raises(ValueError, match=why):
             enclosure(dict(brief, process=process, split=split), None, str(tmp_path / "out"))
     assert not (tmp_path / "out").exists()
+
+
+def test_a_solid_that_touches_itself_is_written_so_it_reads_back_closed(tmp_path):
+    """Two boxes sharing an edge, the shape a part's relief can take: an STL joins them there and opens the solid."""
+    import trimesh
+
+    from loadpath.enclosure import _write_mesh
+    from loadpath.shapes import _shape
+    a, b = trimesh.creation.box((1, 1, 1)), trimesh.creation.box((1, 1, 1))
+    b.apply_translation([1, 1, 0])
+    p = _write_mesh(trimesh.util.concatenate([a, b]), str(tmp_path / "cad" / "x.stl"))
+    s = _shape({"type": "mesh", "path": p}, str(tmp_path))
+    assert abs(s.mesh.volume - 2) < 1e-6
