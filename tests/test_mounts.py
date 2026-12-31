@@ -384,6 +384,13 @@ def test_a_glued_part_over_a_slope_sits_in_one_cup():
     assert (under - f["solid"]).volume() < 1e-3
     assert (f["solid"] ^ m3d.Manifold.cube([3, 3, 3.0]).translate([6, -1.5, -11.2])).volume() < 1e-3
     assert not r["parts"]["magnet"]["open"]
+    # a cell half a millimetre beside it and just as deep: the cup gives way to it (a pendant's cups stood in its cell)
+    cell = mounts.Part("cell", _box([-3, -4, -12], [5.5, 4, -6]), mass=0.002, held="snug")
+    r = mounts.hold(ext, [magnet, cell], [mounts.Shell(base.id, base.up, base.solid, home={"magnet", "cell"}), cover], 1.0,
+                    "pa12", "mjf", None, 0.8, 1.5)
+    f, = [f for f in r["features"] if f["part"] == "magnet"]
+    assert f["kind"] == "pocket"
+    assert (f["solid"] ^ m3d.Manifold.cube([8.75, 8.5, 6.5]).translate([-3, -4.25, -12.25])).volume() < 1e-3
 
 
 def _drilled(nut):

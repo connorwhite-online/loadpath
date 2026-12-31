@@ -1901,9 +1901,12 @@ def _pocket(job, view, part, bond) -> dict | None:
     man = m3d.Manifold.extrude(flat, top - base).translate((0.0, 0.0, base))
     if pad:
         base = min(base, pad["floor"] - 0.3)
-        under = whole.buffer(gap["drawn"] + 0.1)
+        # what fills the wall up under it stays clear of a neighbour that reaches as deep (a cell between its magnets)
+        deep = [sg.Polygon(_outline(o.mesh, view.R)).buffer(CLEAR) for o in job.parts.values() if o.id != part.id
+                and (z := o.mesh.vertices @ view.up).min() < lo - pad["gap"] + CLEAR and z.max() > base]
+        area, under = (g.difference(unary_union(deep)) for g in (area, whole.buffer(gap["drawn"] + 0.1)))
         for g in (area, under):                        # (the rim's foot goes down with it)
-            for h in getattr(g, "geoms", [g]):
+            for h in [] if g.is_empty else getattr(g, "geoms", [g]):
                 h = sg.polygon.orient(h, 1.0)
                 sec = m3d.CrossSection([np.asarray(r.coords)[:-1] for r in (h.exterior, *h.interiors)], m3d.FillRule.EvenOdd)
                 man = man + m3d.Manifold.extrude(sec, lo - pad["gap"] - base).translate((0.0, 0.0, base))
