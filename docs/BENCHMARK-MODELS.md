@@ -154,7 +154,7 @@ Build it: `python -m loadpath.evals.truth.dream_recorder DIR`, then `loadpath en
 |---|---|---|---|---|
 | robotics | 24 | amazinghand-proximal-stall, duck-stand-robot-weight, so-arm-base-mount-stall, so101-base, so101-rotation-pitch, so101-rotation-pitch-stall, so101-under-arm, so101-upper-arm, so101-wrist-roll-pitch, so101-wrist-roll-pitch-stall | fdm | fit, mechanism, strength, surfacing |
 | consumer-electronics | 16 | flipper-one, flipper-one-measured, flipper-one-mild, flipper-zero-body, ploopy-mouse | cnc-machining, fdm, injection-moulding, sheet-metal | enclosure, fit, strength, surfacing |
-| electronics | 9 |  | fdm | enclosure, fit |
+| electronics | 14 |  | fdm | enclosure, fit |
 | imaging | 4 |  | fdm | enclosure, strength, surfacing |
 | machine-tools | 5 | voron-uhp-mount-psu-weight, voron-umbilical-mount-chain | fdm | flow, strength |
 | aerospace-uav | 4 |  | fdm | strength |

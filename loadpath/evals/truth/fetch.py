@@ -34,7 +34,7 @@ def cache_dir():
 
 def _ext(src):
     u = (src.get("member") or src["url"]).lower()
-    for e in (".stp", ".stl", ".glb", ".obj", ".3mf"):
+    for e in (".stp", ".stl", ".glb", ".obj", ".3mf", ".kicad_pcb"):
         if u.endswith(e):
             return e
     return ".step"
