@@ -136,7 +136,13 @@ def write(name: str, out: str, build=None, view=None, dims=False) -> str:
             u["like"] = over[0]
     mouths = {o["id"]: (o, load(os.path.join(src, o["shape"]))) for o in openings}
     outside = load(os.path.join(src, b["exterior"])).bounds
+    from ...shapes import manifold_from_trimesh
+    solid = {c["id"]: manifold_from_trimesh(load(os.path.join(src, c["shape"]))) for c in b["components"] if isinstance(c.get("shape"), str)}
     for c in b["components"]:
+        if c.get("place") == "given" and c["id"] in solid and "margin" not in c:                    # a gap the maker drew closer than loadpath's own is told, not guessed
+            near = min((solid[c["id"]].min_gap(m, 1.0) for k, m in solid.items() if k != c["id"]), default=1.0)
+            if 0.01 <= near < 0.1:
+                c["margin"] = round(near, 2)
         c.pop("external", None)
         if c.pop("place", None) == "given" and "alignTo" not in c:
             to = _shows(load(os.path.join(src, c["shape"])).bounds, mouths, outside)
