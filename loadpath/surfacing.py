@@ -47,6 +47,9 @@ does:
   Replaying projection steps after appending triangle witnesses was
   checked against fresh solves on six Carrera windows and on active
   sets with releases, ties and a changed worst sample.
+  Restarting from the binding rows was checked against prefix replay
+  on those six reopened windows, including ripple and edge fairing,
+  and on releases, rounded residuals and parallel constraints.
   Shared constraint rows checked at the cache limit and against the
   full projection history with and without wavelength weighting.
   Wavelength-weighted fourth derivatives checked on a mixed quartic,
@@ -2798,15 +2801,17 @@ def fit_panel(points, rms_tolerance, poles=(12, 12), *, degree=3, max_deviation=
 
 
 _ProjectionStep = namedtuple("_ProjectionStep", "key ids rows rhs weights factors h size")
+_ActiveHeights = namedtuple("_ActiveHeights", "ids signs rows factors")
 
 
-def _project_heights(h0, z, peak, evaluate, row, modes, *, path=None):
+def _project_heights(h0, z, peak, evaluate, row, modes, *, path=None, active=None):
     """Constrain scalar heights in the fit metric. For h = h0 - modes @ d
     the excess penalised objective is proportional to d.T @ d. A signed
     row per active sample gives an exact linear constraint on d.
 
-    A path belongs to one fixed h0, peak and modes. Only append samples
-    between calls. Keep the original sample order and recheck every trial.
+    Pass an empty list for either active (the last binding system) or
+    path (a bounded prefix of pivots). Keep h0, peak and modes fixed.
+    Only append samples between calls and recheck every trial.
     """
     from scipy.linalg import qr_insert
     from scipy.linalg.lapack import dgeqrf, dgeqrf_lwork, dorgqr, dtrtrs
@@ -2853,12 +2858,30 @@ def _project_heights(h0, z, peak, evaluate, row, modes, *, path=None):
             path.append(_ProjectionStep(key, ids.copy(), rows.copy(), rhs[:n].copy(),
                                         weights[:n].copy(), factors, h, size))
 
+    i = np.argmax(np.abs(err))
+    signs = []
+    if active and abs(err[i]) > peak:
+        # A fresh QR solved the last active set. Only the right hand
+        # sides can change through rounding when more samples arrive.
+        # Recompute the dual solution, assigning zero to all new rows.
+        ids, signs, rows, factors = active[0]
+        n = len(ids)
+        rhs[:n] = signs * start[ids] - target
+        candidate, y = multipliers(factors[1])
+        if candidate.min() < 0:
+            raise ValueError("previous max_deviation constraints need a fresh projection")
+        weights[:n] = candidate
+        h = h0 - modes @ (factors[0] @ y)
+        err, i = worst_error(h)
+        ids, signs, rows = ids.copy(), signs.copy(), rows.copy()
+
     # A site can leave the active set as a neighbour becomes binding.
     # Bound the number of pivots by the number of samples.
-    i = np.argmax(np.abs(err))
     resume = None
     for step in range(len(z) + 1):
         if abs(err[i]) <= peak:
+            if active is not None and ids:
+                active[:] = [_ActiveHeights(ids, signs, rows, factors)]
             return h, np.sqrt(np.mean(err**2))
         if i in ids or len(ids) == len(h0):
             break
@@ -2888,6 +2911,8 @@ def _project_heights(h0, z, peak, evaluate, row, modes, *, path=None):
             factors = resume.factors
             resume = None
         ids.append(i)
+        if active is not None:
+            signs.append(sign)
         rows.append(sign * (row(i) @ modes))
         n = len(ids)
         rhs[n-1] = value
@@ -2953,6 +2978,8 @@ def _project_heights(h0, z, peak, evaluate, row, modes, *, path=None):
             weights[drop:n-1] = weights[drop+1:n]
             rhs[drop:n-1] = rhs[drop+1:n]
             del ids[drop], rows[drop]
+            if active is not None:
+                del signs[drop]
         else:
             break
     raise ValueError("could not resolve max_deviation with this panel net")

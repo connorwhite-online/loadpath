@@ -12,7 +12,10 @@ locations on those panels, including the finer quintic nets. Midpoint
 contacts on C3 grids are checked against independently clipped triangles
 on six reopened Carrera networks. Batched height constraints were checked
 on shared edges, sampled crowns and six Carrera windows through STEP
-readback with and without ripple control. The polynomial second differences were
+readback with and without ripple control. Restarting after each batch
+was checked against solving from the free net on the Carrera windows
+and on a redundant contact with a tighter bound.
+The polynomial second differences were
 checked against direct cell norms on unequal spans and against the peak
 intervals and witnesses on reopened Carrera faces and outlines.
 Direct span scans were checked against grouped maxima on the disjoint
@@ -1710,11 +1713,11 @@ class _MeshPeak(_HeightPeak):
         raise ValueError("could not resolve the peak over the panel triangles")
 
     def project(self, h0, evaluate, row, modes):
-        from .surfacing import _project_heights
+        from .surfacing import _BASIS_CACHE_MAX_ENTRY, _project_heights
 
-        # Each new witness is a linear inequality in pole heights. Always
-        # project from the original unconstrained solution, allowing the
-        # active set to drop adjacent witnesses when one becomes redundant.
+        # Each witness adds a linear inequality in pole heights. Keep
+        # the objective centred on the free net even when starting from
+        # a previous active set. Redundant contacts can still leave.
         n = len(self.z)
 
         def sample(i):
@@ -1724,12 +1727,23 @@ class _MeshPeak(_HeightPeak):
             return np.concatenate((evaluate(h), extra @ h))
 
         # Each retry appends constraints with the same free net and
-        # fit metric. A new smoothing weight starts a separate path.
-        path = []
+        # fit metric. Keep the signed rows and both QR factors when a
+        # full set fits. Larger nets can still replay a bounded prefix.
+        active = [] if 3 * h0.nbytes * len(h0) <= _BASIS_CACHE_MAX_ENTRY else None
+        path = [] if active is None else None
         for _ in range(h0.size):
             extra = np.asarray(self.rows).reshape(-1, h0.size)
             values = np.concatenate((self.z, self.values))
-            h, _ = _project_heights(h0, values, self.target, heights, sample, modes, path=path)
+            args = h0, values, self.target, heights, sample, modes
+            try:
+                h, _ = _project_heights(*args, path=path, active=active)
+            except ValueError:
+                if not active:
+                    raise
+                # A new constraint can be dependent on the old active set.
+                # Retry from the free net before rejecting the fit.
+                active.clear()
+                h, _ = _project_heights(*args, active=active)
             if not self.add_violation(h, batch=True):
                 return h, np.sqrt(np.mean((evaluate(h) - self.z)**2))
         raise ValueError("could not project the peak over the panel triangles")

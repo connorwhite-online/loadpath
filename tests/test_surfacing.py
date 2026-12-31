@@ -882,6 +882,75 @@ def test_scattered_projection_replays_a_release_but_recomputes_the_final_contact
     assert rms == error and visited == [3, 4]
 
 
+def test_scattered_projection_reuses_the_last_active_rows_and_releases_a_neighbour():
+    modes = np.eye(5)
+    modes[2] = [0., .5, .25, 0., 0.]
+    modes[3, 2] = .5
+    target = 1 - np.sqrt(np.finfo(float).eps)
+    z = np.array([1 + target, .5 + target, .375 + target, -target, .1 + target])
+    eye, free, active = np.eye(5), np.zeros(5), []
+    # Adding site 2 releases site 1, then site 3 binds on the opposite
+    # side. The next solve must retain the new signs and reduced QR.
+    for n, expected in [(2, [0, 1]), (4, [2, 3]), (5, [4])]:
+        visited = []
+
+        def sample(i):
+            visited.append(i)
+            return eye[i]
+
+        args = free, z[:n], 1., lambda p: p[:n]
+        h, rms = S._project_heights(*args, sample, modes, active=active)
+        fresh, error = S._project_heights(*args, eye.__getitem__, modes)
+        assert visited == expected
+        np.testing.assert_allclose(h, fresh, rtol=0, atol=1e-14)
+        np.testing.assert_allclose(rms, error, rtol=0, atol=1e-14)
+
+
+def test_scattered_projection_refreshes_active_rhs_after_appending_a_sample():
+    eye, free, active = np.eye(4), np.zeros(4), []
+    z = np.array([4., -3., 2.])
+    S._project_heights(free, z[:2], 1., lambda h: h[:2], eye.__getitem__, eye, active=active)
+
+    def evaluate(h):
+        # Appending a contact can change the last bit of a dot product.
+        return np.array([np.spacing(4.), 0., 0.]) if h is free else h[:3]
+
+    args = free, z, 1., evaluate, eye.__getitem__, eye
+    h, rms = S._project_heights(*args, active=active)
+    fresh, error = S._project_heights(*args)
+    np.testing.assert_array_equal(h, fresh)
+    assert rms == error
+
+
+def test_scattered_projection_restarts_for_a_dependent_new_contact(monkeypatch):
+    from types import SimpleNamespace
+    from loadpath.panelerror import _MeshPeak
+
+    # A stricter parallel constraint must replace the original one.
+    # The augmented active system is singular, but a fresh solve can
+    # start with the stronger constraint and leave the other slack.
+    eye = np.eye(3)
+
+    def solve(value):
+        def append(h, *, batch):
+            if mesh.rows:
+                return False
+            mesh.rows.append(eye[0])
+            mesh.values.append(value)
+            return True
+
+        mesh = SimpleNamespace(z=np.array([2.]), rows=[], values=[], target=1., add_violation=append)
+        return _MeshPeak.project(mesh, np.zeros(3), lambda h: h[:1], eye.__getitem__, eye)
+
+    h, rms = solve(2.5)
+    assert 1.5 <= h[0] <= 2. and rms == abs(h[0] - 2.)
+    with np.testing.assert_raises_regex(ValueError, "dependent"):
+        solve(-2.5)
+    # A net beyond the factor budget can still use the prefix path.
+    monkeypatch.setattr(S, "_BASIS_CACHE_MAX_ENTRY", eye.nbytes)
+    np.testing.assert_array_equal(solve(2.5)[0], h)
+
+
 def test_scattered_projection_refreshes_the_last_qr_even_within_the_peak():
     from scipy.linalg import qr_insert
     from unittest.mock import patch
