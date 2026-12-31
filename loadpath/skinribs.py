@@ -398,9 +398,12 @@ class Interior:
         self.standing, self.tied, self.rooted = {}, {}, set()
         for mid, d in self.mounts.items():
             self._webbed(mid, d)
-            # one that runs into the wall itself, every piece of it, needs a web only where a load says so
+            # one that runs into the wall itself, every piece of it, needs a web only where a load says so (into it by
+            # less than a cell counts: a lip's and its snaps' roots go 0.3 mm in, and each snap of a Raspberry Pi case
+            # got a buttress no load asked for. One held by too little is found on the solid, `hanging`)
             lab, n = label(d < 0, np.ones((3, 3, 3)))
-            if n and len(np.unique(lab[(d < 0) & (self.depth > 0) & (self.depth < self.wall0)])) == n:
+            meets = (np.maximum(d, self.depth - self.wall0) < 0.5 * self.w) & (self.depth > 0) & (self.region > 0)
+            if n and len(np.setdiff1d(grey_dilation(lab, size=(3, 3, 3))[meets], [0])) == n:
                 self.rooted.add(mid)
 
     def _webbed(self, mid, d, piece: bool = False):

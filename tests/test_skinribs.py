@@ -66,10 +66,11 @@ def test_a_post_on_the_wall_gets_no_web_unless_a_load_asks(tray):
     assert set().union(*tray.holding.values()) == {"mount-part"}
     tray.crossed(tray.layout(pitch=9.0))
     d = _tray()
-    d["preserve"][0]["shape"]["min"][2] = 0.2
-    it = Interior(study_from_dict(d), 1.2, 1.2, cell=2.4)
-    it.crossed(it.layout(pitch=9.0), None)
-    assert not it.holding
+    for into in (0.2, 1.0):                              # 1 mm into the wall, and 0.2: less than a cell
+        d["preserve"][0]["shape"]["min"][2] = into
+        it = Interior(study_from_dict(d), 1.2, 1.2, cell=2.4)
+        it.crossed(it.layout(pitch=9.0), None)
+        assert not it.holding
     it.crossed(it.layout(pitch=9.0))
     assert it.holding
 
