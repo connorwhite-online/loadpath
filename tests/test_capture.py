@@ -122,6 +122,19 @@ def _product():
             "goal": {"safetyFactor": 1.5}}
 
 
+def test_a_ring_round_the_port_joins_the_faces_beside_it():
+    from loadpath.capture import port_collar
+    from loadpath.shapes import MeshShape
+    port, part = Box((-4, -5, -2), (4, 3, 2)), Box((-20, 2, -1), (20, 9, 1))
+    m = port_collar(port, [(1, 0, 0), (-1, 0, 0)], (0, 1, 0), 1.0, within=Box((-30, 0, -10), (30, 20, 10)), avoid=[part])
+    assert m.is_watertight and len(m.split()) == 1
+    # from the wall's outside (y 0) to where the faces stand (3); a width round the hole, two where it is pushed
+    assert np.allclose(m.bounds, [[-6, 0, -3], [6, 3, 3]], atol=0.03)
+    s = MeshShape(m)
+    assert (s.exact_sdf(np.array([[5.8, 1.0, 0.0], [0.0, 1.0, 2.8]])) < 0).all()
+    assert (s.exact_sdf(np.array([[3.9, 1.0, 0.0], [5.0, 2.5, 0.0]])) > 0).all()        # not in the port, nor the part
+
+
 def test_split_chooses_a_cut_that_captures():
     from loadpath.shells import apply_split
     out = tempfile.mkdtemp()
@@ -159,6 +172,10 @@ def test_split_chooses_a_cut_that_captures():
             # a whole pad past the port's edge (4.8), and none in the port's way just past its end (y 18)
             assert np.abs(np.array(pad.bounds())[:, 0]).max() > 4.8 + 0.9, pad.bounds()
             assert (pad.sdf(np.array([[x, 17.5, 9.0] for x in (-4.65, 4.65)])) > 0).all()
+            # and the ring round the port ties it to the wall, clear of the board's way in
+            ring = next(shape_from_spec(p["shape"], out) for p in h["preserve"] if p["id"] == "capture-usb-collar")
+            assert (pad.to_manifold() ^ ring.to_manifold()).volume() > 1.0
+            assert shape_from_spec(room).sdf(np.asarray(ring.mesh.vertices)).min() > -0.05
     for h in r["studies"].values():
         errs = [x for x in lint(h, "study") if x["level"] == "error"]
         assert not errs, errs

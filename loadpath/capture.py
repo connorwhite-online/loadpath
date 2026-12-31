@@ -78,7 +78,7 @@ import math
 
 import numpy as np
 
-__all__ = ["service_loads", "leave_direction", "face_kind", "plan", "choose_way_in", "measure", "bearing_pad",
+__all__ = ["service_loads", "leave_direction", "face_kind", "plan", "choose_way_in", "measure", "bearing_pad", "port_collar",
            "connector_frame", "face_room", "SocketRoom"]
 
 # |u.d| below this (10 degrees off square) is a face the part slides along
@@ -603,9 +603,6 @@ def bearing_pad(socket, d, gap: float, thickness: float, within=None, avoid=(), 
     The face goes round the corner to each, as thick there: two faces round a
     rounded socket each end where its side turns away, and between them the
     wall was open (two slits inside the sensor puck's port)."""
-    import trimesh
-    from skimage import measure as skm
-
     d = _unit(d)
     lo, hi = socket.bounds()
     ways = [d, *(_unit(c) for c in corners)]
@@ -637,6 +634,40 @@ def bearing_pad(socket, d, gap: float, thickness: float, within=None, avoid=(), 
         f = np.maximum(f, within.sdf(G))
     for a in avoid:
         f = np.maximum(f, -a.sdf(G))
+    return _slab_mesh(f, ax, step)
+
+
+def port_collar(port, pushes, inward, width: float, within=None, avoid=(), step: float = 0.15):
+    """What joins the faces beside a port to each other and to the wall: the
+    ring round the opening `port` (its cut, already as deep as the faces
+    stand), `width` wide and twice that where the plug pushes (`pushes`, directions).
+    Alone, a face stands on the bare wall at the edge of the hole and the wall
+    turns under it: on the sensor puck (1.2 mm of PA12, 20 N) it moved 0.23 mm
+    of the socket's 0.1, still 0.11 with the face four times as wide, and
+    0.07 with this ring, for 0.03 g. A trimesh, or None."""
+    a, D = _unit(inward), [_unit(d) for d in pushes]
+    lo, hi = (np.asarray(v, float) for v in port.bounds())
+    out = (1.0 - np.abs(a)) * width + np.max(np.abs(D), axis=0) * width
+    end = float(np.max([lo @ a, hi @ a]))
+    lo, hi = lo - out - 2 * step, hi + out + 2 * step
+    ax = [np.arange(lo[i], hi[i] + step, step) for i in range(3)]
+    G = np.stack(np.meshgrid(*ax, indexing="ij"), -1).reshape(-1, 3)
+    n = int(math.ceil(width / step))
+    f = np.min([port.sdf(G - s * d) for d in D for s in np.linspace(0.0, width, n + 1)], axis=0) - width
+    f = np.maximum(f, G @ a - end)
+    for q in ([within] if within is not None else []):
+        f = np.maximum(f, q.sdf(G))
+    for q in [port, *avoid]:
+        f = np.maximum(f, -q.sdf(G))
+    return _slab_mesh(f, ax, step)
+
+
+def _slab_mesh(f, ax, step):
+    """The solid where `f`, on the grid `ax`, is under 0: a trimesh, or None when nothing is left."""
+    import trimesh
+    from skimage import measure as skm
+
+    lo = np.array([a[0] for a in ax])
     F = f.reshape(len(ax[0]), len(ax[1]), len(ax[2]))
     F[[0, -1], :, :] = F[:, [0, -1], :] = F[:, :, [0, -1]] = step
     if F.min() >= 0:

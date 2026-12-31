@@ -1512,17 +1512,24 @@ def _layout(s, gb, byid, meshes, given, exterior, skin, op_shapes, fixed, given_
         inside_op = np.zeros(len(pts), bool)
         for o in op_shapes.values():
             inside_op |= o.get("region", o["shape"]).sdf(pts) <= 0
-        if gb.get(rec["group"]) is not None and gb[rec["group"]].through:
-            inside_op |= _through_room(op_shapes, gb[rec["group"]].through, pts, exterior.sdf(pts)) >= 0
+        # a part placed by hand stands out of its openings as a placed one does
+        thr = (gb[rec["group"]].through if gb.get(rec["group"]) is not None
+               else sorted({o for k in members(rec["group"]) for o in byid[k].get("through") or []}))
+        if thr:
+            inside_op |= _through_room(op_shapes, thr, pts, exterior.sdf(pts)) >= 0
         g_ = rec["group"]
-        rim = gb[g_].rim if gb.get(g_) is not None else None
+        rim, clear_ = (gb[g_].rim, gb[g_].margin) if gb.get(g_) is not None else (None, 0.0)
+        if gb.get(g_) is None and (wall[~inside_op] < 0).any():
+            # placed by hand into the bead round an opening: that room is taken off the skin for it too
+            rim = _Rim(exterior, skin, op_shapes)
+            rim = rim if rim.near else None
         if rim is not None:
             w_ = rim.room(pts, exterior.sdf(pts))
             # where the bead stands nearer than the part's clearance: what
             # the enclosure takes off it, and the box that happens in
-            i = np.flatnonzero(~inside_op & (wall < gb[g_].margin) & (w_ > wall + 0.02))
+            i = np.flatnonzero(~inside_op & (wall < clear_) & (w_ > wall + 0.02))
             if len(i):
-                rec["intoRim"] = {"mm": round(float(gb[g_].margin - wall[i].min()), 3), "clearance": gb[g_].margin,
+                rec["intoRim"] = {"mm": round(float(clear_ - wall[i].min()), 3), "clearance": clear_,
                                   "box": [np.round(pts[i].min(axis=0), 3).tolist(), np.round(pts[i].max(axis=0), 3).tolist()]}
             wall = np.maximum(wall, w_)
         wall_room = float(wall[~inside_op].min()) if (~inside_op).any() else float("inf")

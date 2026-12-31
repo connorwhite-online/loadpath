@@ -164,6 +164,15 @@ def test_a_board_looks_out_of_a_second_opening():
     assert c["lens"]["bounds"][1][2] == pytest.approx(15.0, abs=0.1) and c["lens"]["beyondExterior"] > 4.5
     assert max(abs(v) for v in c["usbc"]["port"]["offset"].values()) < 0.02
     assert c["usbc"]["recess"] == pytest.approx(0.3, abs=0.1)
+    # the same layout given by the designer: what stands out through the opening is not in the wall there either
+    M = np.asarray(c["board"]["matrix"])
+    given = []
+    for q in comps:
+        t = M[:3, 3] + np.asarray(q.get("center", (0, 0, 0)), float)
+        given.append({k: v for k, v in q.items() if k not in ("alignTo", "rotate", "center", "size")}
+                     | {"shape": _solid(_box(q["size"], t)), "place": "given"})
+    room = placement.place(ext, given, skin=1.0, margin=0.3, pitch=0.5, openings=ops)["best"]["components"]["lens"]["roomToSkin"]
+    assert room == pytest.approx(c["lens"]["roomToSkin"], abs=0.05) and room > 0
 
 
 def test_a_row_of_slots_given_as_one_opening_stays_a_row():

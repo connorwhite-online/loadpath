@@ -2810,19 +2810,11 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
         deep = [dict(q, depth=float(q["depth"]) + pad_t) for q in skin.get("openings") or []
                 if isinstance(q, dict) and q.get("depth") is not None]
         ports = skin_openings(deep, ext, base_dir)
-        made = []
+        made, across = [], []
         for r in pl["loads"]:
             if not r["ok"] or r.get("abuse") or r.get("by") not in ("base", "cover"):
                 continue
             sd = r["by"]
-
-            class _Within:
-                def __init__(self, a, b):
-                    self.a, self.b = a, b
-
-                def sdf(self, X):
-                    return np.maximum(self.a.sdf(X), self.b.sdf(X))
-
             d = np.asarray(_vec_of(r["d"]) if isinstance(r["d"], str) else r["d"], float)
             # beside the port the opening is cut out of this face too: thick enough that a whole pad is left outside
             # it (0.5 of 1.2 mm was, on the sensor puck), and clear of its silhouette until that far past the
@@ -2837,6 +2829,7 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
                 warnings.append(f"capture {cid}: no room left for the {sd}'s face on the {r['d']} side "
                                 f"({r['name']}); the plan said there was")
                 continue
+            across.append((sd, d))
             pid = f"capture-{cid}-{r['name']}"
             _write_closed(m, os.path.join(cad, f"{pid}.stl"), f"the face that holds {cid}'s socket")
             pads[sd].append({"id": pid, "shape": {"type": "mesh", "path": f"cad/{pid}.stl"}})
@@ -2848,6 +2841,30 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
                                       if P["connector"].get("surround") else {})})
             made.append({"id": pid, "half": sd, "load": r["name"], "face": r["face"],
                          "volume": round(float(abs(m.volume)), 2)})
+        # the faces that take a push across the port stand on the wall at the edge of its hole: the ring round it joins
+        # them, clear of every part on its way in and of the other half's lip
+        from .capture import port_collar
+        from .spec import _assembly_path
+        for sd in ("base", "cover"):
+            for k, (o, q) in enumerate(zip(deep, ports)):
+                a = np.asarray(_leg_direction(o.get("inward", "+z"), "inward"), float)
+                push = [d for s_, d in across if s_ == sd and abs(d @ a) < 0.5]
+                if not push or not _meets(sock, q):
+                    continue
+                clear = []
+                for c_ in comps:
+                    way = ((cut.get("paths") or {}).get(c_["id"], {}).get("insertFrom") if where.get(c_["id"]) == sd else None
+                           ) or C.name(1 if sd == "base" else -1)
+                    room = shape_from_spec(rooms[f"room-{c_['id']}"], base_dir) if f"room-{c_['id']}" in rooms else c_["shape"]
+                    clear.append(_assembly_path(room, way, np.asarray(ext.bounds(), float), f"{c_['id']}: its way in"))
+                if lip:
+                    clear.append(shape_from_spec({"type": "mesh", "path": "cad/lip-room.stl"}, out_dir))
+                m = port_collar(q, push, a, pad_t, within=_Within(ext, halves[sd]), avoid=clear)
+                if m is None:
+                    continue
+                pid = f"capture-{cid}-collar" + (f"-{k}" if k else "")
+                _write_closed(m, os.path.join(cad, f"{pid}.stl"), f"the ring that joins the faces of {cid}'s socket")
+                pads[sd].append({"id": pid, "shape": {"type": "mesh", "path": f"cad/{pid}.stl"}})
         cap_report[cid] = {**{k: v for k, v in pl.items()}, "faces": made}
         if pl["ok"] is False:
             bad = [f"{r['name']} ({r['force']:g} N): {r['why']}" for r in pl["loads"] if r["ok"] is False]
@@ -3373,6 +3390,22 @@ def _break_lip(out_dir, cuts_of, what: str) -> int:
             _write_closed(whole if whole is not None else trimesh_from_manifold(left), path,
                           "the " + name.replace("-", " ") + f" with its breaks for {what}")
     return gaps
+
+
+def _meets(a, b) -> bool:
+    """Whether two shapes' boxes overlap."""
+    (la, ha), (lb, hb) = (np.asarray(q.bounds(), float) for q in (a, b))
+    return bool((np.minimum(ha, hb) > np.maximum(la, lb)).all())
+
+
+class _Within:
+    """Inside both shapes."""
+
+    def __init__(self, a, b):
+        self.a, self.b = a, b
+
+    def sdf(self, X):
+        return np.maximum(self.a.sdf(X), self.b.sdf(X))
 
 
 def _overhang(sock, d, ports, most: float) -> float:
