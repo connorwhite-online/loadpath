@@ -45,28 +45,28 @@ What to distrust:
 - `--quick` (the default) is loadpath's coarse grid. Compare quick with quick.
 - These cases are in the open; do not tune the library to a row here, and never edit a change to get a pass.
 
-## First reading (2026-12-31, ed4524b5, `--quick`, 4-core 15 GB cloud box, one run each)
+## Reading (2026-12-31, made at f63ef9e4 with `--quick` on a GitHub runner, scored on 120k and 200k cells)
 
-**Do not quote these rows, or those on issue #133, yet.** Both strength readings behind them were off (2026-12-31): the tetrahedral
-check held screw-head clearance walls no screw grips, and the scorer read stress right up to a held bolt, so its answer moved
-with the grid. The rows are scored again, and parts picked by the old check made again, once both fixes are on main.
+Rebuild arm, target safety factor 2. Mass in g, lower safety factor of the two grids, minutes. Each was run twice: masses and safety
+factors came out the same, minutes within 0.1.
 
-`so-arm-base-mount-stall`, PLA, held at four bolts, servo stall (109.5 N) at the fifth. Mass in g, safety factor, minutes.
+| change | `so-arm-base-mount-stall` (PLA) | `so101-under-arm-stall` (PETG) |
+|---|---|---|
+| baseline | 10.5, 2.28, 19.1 min | 17.4, 4.13, 8.3 min |
+| move-hole | 10.5, 2.14, 1.2 min | 14.2, 3.17, 4.0 min |
+| stretch-10 | 11.7, 2.52, 5.4 min | 19.0, 3.26, 5.5 min |
+| material-abs | 6.8, 2.01, 3.0 min | 11.9, 2.69, 4.6 min |
+| load-side | **fails**: 10.5, 1.60, 0.3 min, not settled (1.87 on 120k) | 48.6, 4.19, 7.5 min |
+| load-x2 | no part, and none fits the solid envelope | **near miss**: 19.6, 1.99, 4.1 min, not settled (2.43 on 120k) |
 
-| change | cad-edit | loadpath (rebuild) | loadpath-cold |
-|---|---|---|---|
-| baseline | 56.4, 3.20 | 10.5, 2.32, 17.5 min | same run |
-| move-hole | 56.4, 3.11 | 24.3, 2.53, 3.0 min | 31.5, 1.92, 17.2 min |
-| stretch-10 | 61.4, 3.08 | 10.7, 1.93, 2.5 min | 12.5, 2.46, 27.7 min |
-| material-abs | 51.0, 4.79 | 9.1, 3.00, 3.1 min | 11.9, 4.05, 21.0 min |
-| load-side | 56.4, 3.20 | 10.5, 1.99, 0.2 min | 12.4, 1.97, 16.5 min |
-| load-x2 | fails, 1.60 | no part | no part |
+The designer's part with the same edit weighs 51 to 61 g (base mount) and 104 to 131 g (forearm).
 
-- Passed at the full safety factor of 2: cad-edit 4 of 5, rebuild 2 of 5 with 2 near misses, cold 2 of 5 with 2 near misses.
-  The fifth, load-x2, is too much for the envelope filled solid.
-- Peak memory: rebuild 4.8 GB, cold 7.9 GB.
-- Before 307a6563 rebuild passed 1 of 5: it kept a part whose hole was in the old place, and crashed on a study that
-  names its process as a string.
-- Open: moving one hole 5 mm more than doubles loadpath's mass, warm and cold. The baseline search ran with an x symmetry
-  that the moved hole breaks; whether that is the cause is not tested.
+- `load-side` on the base mount kept the old part: its own reading passed it.
+- The forearm is heavier than it needs to be: ABS, the weaker plastic, gives the lighter part, and `load-side` has twice the safety
+  factor asked for.
+- `amazinghand-proximal-stall` has no answer for four of its six studies: the designer's solid part reads 1.80 as drawn. No
+  loadpath run delivered a part, including on the two studies the solid part passes.
+- Rebuild from nothing (`loadpath-cold`, ed4524b5, base mount): 4 of 5 pass, 12 to 31 g, 16 to 28 min a change.
+- Full resolution: the only finished run (6cd6835c, base mount) picked its parts with a strength check fixed since
+  (6f587c21): three near misses at 1.81 to 1.90, no part for `move-hole`. To be run again.
 - The agent arms have not been run on these parts.
