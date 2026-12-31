@@ -291,3 +291,37 @@ Open: the all-balls neck candidate in the first pinch round still reads a whole 
    compare with: 113 s of the second job for a ratio of two methods. It now needs a tet confirm, as its schema says.
 
 All three: 755 s (12.6 min) on this box, the delivered part the same as with the first alone (31.94 g, SF 9.9135).
+
+## Candidate screen on the driven arm, #158 (2026-12-31)
+
+At 72c01e96 on four Xeon 8573C cores, 16 GiB, Python 3.12 with crosscheck,
+`python -m loadpath.evals.run arm-link --jobs 1` passed at the first fraction
+(0.30, 54.246 g, confirmed SF 19.01, 307 s study, 318 s wall). There is no
+bisection to remove. The same command for `arm-link-driven` passed in three
+outcomes (45.384 g, SF 13.97, 2336 s study, 2345 s wall). The first outcome
+took 168 s, the failing second 293 s more, the third another 283 s. The
+first confirmation was logged at 837 s. The rest of the job is outside
+that fraction search.
+
+Replay the three fractions on a coarser design grid. Start cold, then
+warm from the preceding density at beta 4. Use the study's filter radius
+rule and iteration budget, reconstruct, and verify without local refinement
+at the coarse pitch cap, retaining the original 3 mm contact band. Calibrate
+each series by multiplying by fine/coarse margin at 0.30.
+
+| Design pitch | Verify cell cap | Three probes, s | Margin at 0.30000 | At 0.19442 | At 0.21026 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1.95 mm, original search | 60000 | 744 | 1.620 | 0.959 | 1.025 |
+| 2.925 mm | 18000 | 120 | 1.620 | 0.644 | 0.774 |
+| 3.90 mm | 7500 | 78 | 1.620 | 0.328 | 0.068 |
+
+Both screens would reject the lightest passing design. At 3.90 mm the
+order even reverses. Deflection at the last fraction was 10.616 mm
+(2.925 mm grid, 0.595 mm), against 0.491 mm confirmed and a 0.5 mm limit.
+These are probe times only. No screen was enabled or end-to-end saving measured.
+
+An independent screen used the same 3.90 mm grid without reconstruction
+or verification. Three SIMP solves took 51.63 s. Total compliances of
+25422, 53777 and 205800 gave predicted margins of 1.620, 0.766 and 0.200
+(first fine margin times first compliance divided by current compliance).
+This also reversed the last two candidates.
