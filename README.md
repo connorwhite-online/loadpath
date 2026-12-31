@@ -61,10 +61,6 @@ Each picture is a result from this repo; detail is in [CAPABILITIES.md](docs/CAP
 
 **Heat and flow** *(simulated)*. A two-fluid gyroid heat exchanger with its air and coolant kept apart inside (the cut-open view is held back until its manifold joints are clean).
 
-<p align="center"><img src="docs/images/readme/energy-absorber.png" width="560"></p>
-
-**Energy absorbers from lattice** *(simulated)*. A corner bumper that stops a 5 kg robot dropped 0.9 m (44 J) under a 6 kN limit: 4.6 g of graded gyroid peaks at 5.4 kN, where an even lattice of the same mass peaks at 6.6 kN.
-
 <p align="center"><img src="docs/images/casting-metal.png" width="640"></p>
 
 **Casting, poured before it is made** *(simulated)*. Shrinkage and risers solved in the mold. Milling reach and cost are estimated the same way.
