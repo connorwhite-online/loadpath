@@ -94,10 +94,11 @@ def test_a_stop_that_crushes_passes_its_load_to_the_next():
     assert r["f"][1] < 0.1 and r["f"].sum() == pytest.approx(9.0, rel=0.01) and r["left"] < 0.01
 
 
-def _held(lost=None, ports=()):
+def _held(lost=None, ports=(), top=-3.4):
     """A 50 x 34 x 18 mm box cut at mid height, 1.2 mm walls: a battery on
     the floor under a board, both into the base. `lost`: the height below
-    which the seam takes the cover's features off. `ports`: its openings."""
+    which the seam takes the cover's features off. `ports`: its openings.
+    `top`: of the battery, under the board's 0."""
     from loadpath.shapes import MeshShape
     ext = MeshShape(_box([-25, -17, -9], [25, 17, 9]))
 
@@ -109,7 +110,7 @@ def _held(lost=None, ports=()):
             d = ext.sdf(p)
             return np.maximum.reduce([d, -1.2 - d, self.sg * np.asarray(p, float).reshape(-1, 3)[:, 2]])
     up = [(np.array([0.0, 0.0, 1.0]), None)]
-    parts = [mounts.Part("battery", _box([-10, -12, -7.4], [10, 12, -3.4]), mass=0.02, legs=up, kind="battery"),
+    parts = [mounts.Part("battery", _box([-10, -12, -7.4], [10, 12, top]), mass=0.02, legs=up, kind="battery"),
              mounts.Part("board", _box([-16, -11, 0], [16, 11, 1.6]), mass=0.01, legs=up, order=1, kind="board")]
     for p in parts:
         p.com = p.mesh.bounds.mean(axis=0)
@@ -130,6 +131,35 @@ def test_every_part_is_stopped_every_way_with_its_margin(box):
     for pid, row in r["parts"].items():
         assert not row["open"], (pid, r["warnings"])
         assert not row["unbalanced"] and row["minSafety"] >= 1.5 - 1e-6, (pid, row)
+
+
+def test_a_cell_close_under_a_board_lands_on_foam_not_on_its_chips():
+    _parts, r = _held(top=-0.6)
+    up = r["parts"]["battery"]["stops"]["+z"]
+    # 0.02 kg at 300 g over the 20 x 22 mm the two share
+    assert [q["by"] for q in up] == ["pad:board"] and abs(up[0]["kPaAtQuarterSqueeze"] - 1000 * 0.02 * 9.81 * 300 / 440) < 1, up
+
+
+def test_a_motor_over_a_board_with_no_room_for_a_hook_goes_on_tape():
+    import trimesh
+    from loadpath.shapes import MeshShape
+    ext = MeshShape(_box([-25, -17, -9], [25, 17, 9]))
+    top, down = 7.6, [(np.array([0.0, 0.0, -1.0]), None)]
+    motor = trimesh.creation.cylinder(5.0, 2.7, transform=trimesh.transformations.translation_matrix([0, 0, top - 1.35]))
+    parts = [mounts.Part("board", _box([-16, -11, 0], [16, 11, 1.6]), mass=0.01, legs=[(-down[0][0], None)], kind="board"),
+             mounts.Part("motor", motor, mass=0.002, legs=down, order=1, kind="motor")]
+    for p in parts:
+        p.com = p.mesh.bounds.mean(axis=0)
+
+    def wall(sg):
+        return lambda p: np.maximum.reduce([(d := ext.sdf(p)), -1.2 - d, sg * np.asarray(p, float).reshape(-1, 3)[:, 2]])
+    sh = [mounts.Shell("base", np.array([0, 0, 1.0]), wall(1.0), home={"board"}),
+          mounts.Shell("cover", np.array([0, 0, -1.0]), wall(-1.0), home={"motor"})]
+    r = mounts.hold(ext, parts, sh, 1.2, "pa12", "sls", None, 1.0, 1.5, {f: 300.0 for f in ("-x", "+x", "-y", "+y", "-z", "+z")})
+    m = r["parts"]["motor"]
+    assert not m["open"] and [q["by"] for q in m["stops"]["-z"]] == ["held:tape"], (m, r["warnings"])
+    # 2 g at 300 g on a 10 mm disc
+    assert m["tape"]["on"] == "+z" and abs(m["tape"]["kPaPulled"] - 1000 * 5.886 / 78.5) < 8, m["tape"]
 
 
 def test_the_drawn_ribs_let_nothing_out_and_touch_only_their_seats(box):

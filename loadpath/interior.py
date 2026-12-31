@@ -438,11 +438,13 @@ def product_from_enclosure(out_dir: str, parts: dict | None = None) -> dict:
             q["held"] = how
     plugs = (brief.get("loads") or {}).get("connector") or []
     plugs = {c.get("component"): c.get("type") for c in (plugs if isinstance(plugs, list) else [plugs])}
-    comps = []
+    comps, taped = [], _taped(out_dir)
     for k in study.get("keepOut") or []:
         c = said.get(k.get("id"), {} if not said else None)
         if c is None or not k.get("body"):
             continue
+        if k["id"] in taped:
+            c = {"held": "tape", **c}
         comps.append({"id": k["id"], "shape": k["shape"],
                       **{a: c[a] for a in ("mass", "installedOn", "external", "alignTo", "held", "mount", "kind",
                                            "tolerance", "growth") if a in c},
@@ -469,6 +471,14 @@ def _joint(out_dir) -> dict | None:
         return {"by": "screw"}
     sn = sp.get("snaps") or {}
     return {"by": "snap", **{k: sn[k] for k in ("length", "thickness") if sn.get(k)}} if sn.get("count") else None
+
+
+def _taped(out_dir) -> set:
+    """The components the design itself puts on tape (mounts.py), where the brief says nothing."""
+    p = os.path.join(out_dir, "enclosure.json")
+    r = json.load(open(p)) if os.path.exists(p) else {}
+    h = r.get("holding") or (r.get("split") or {}).get("holding") or {}
+    return {k for k, v in (h.get("parts") or {}).items() if v.get("tape")}
 
 
 def _wire_end(e):

@@ -123,6 +123,7 @@ class Part:
     external: bool = False
     order: int = 0
     tol: float = PART_TOL
+    taped: bool = False                 # nothing drawn keeps it in: `_place` puts it on tape
     loads: list = field(default_factory=list)
     holds: bool = True                  # False: only an obstacle
     held: str | None = None             # what else holds it (tape, a screw), as the brief says
@@ -1723,6 +1724,7 @@ def _place(job, parts, shells, drop):
                 job.fixed_pts[view.shell.id] = np.vstack([job.fixed_pts.get(view.shell.id, np.zeros((0, 3))), f["pts"]])
 
     for p in todo:
+        p.taped = False
         view = job.views[home_of[p.id].id]
         got, w_ = _home_ribs(job, view, p, drop)
         why[p.id] = {"ribs": w_}
@@ -1784,8 +1786,14 @@ def _place(job, parts, shells, drop):
             _across(job, ov, p, feats, add)
         if p.held or len(shells) == 1:
             continue
-        if not any(c["d"] @ view.up > 0.7 for f in feats if f["part"] == p.id for c in f["contacts"]):
+        def kept():
+            return any(c["d"] @ view.up > 0.7 for f in feats if f["part"] == p.id for c in f["contacts"])
+        if not kept():
             _springs(job, view, p, drop, feats, add, why[p.id])
+            # a motor under a wall with a part between it and the other half, too thin for a hook to bend beside it:
+            # it goes on tape, the maker's own way for coin motors
+            # (https://www.precisionmicrodrives.com/content/ab-006-mechanical-mounting-for-vibration-motors-to-pcbs/)
+            p.taped = p.kind == "motor" and not kept()
     report = {p.id: _report(job, p, [f for f in feats if f["part"] == p.id], drop, why[p.id], home_of[p.id], warnings)
               for p in todo}
     return feats, report, warnings
@@ -1930,6 +1938,13 @@ def _report(job, part, feats, drop, why, home, warnings):
         # a pouch cell is soft and must not be pressed: it stops nothing
         near = [(o, g) for o, g in _touching(job, part, d, reach=6.0) if job.parts[o].kind != "battery"]
         got = [{"by": f"part:{o}", "gap": g} for o, g in near if g <= 0.5]
+        o, g = min(near, key=lambda x: x[1], default=(None, 0.0))
+        if got and part.kind in ("battery", "coin-cell", "can") and job.parts[o].kind == "board":
+            # a cell thrown onto a board lands on its tallest chips: foam spreads it, where the room is wider than
+            # what the drawn gap may close by
+            size = float((part.hi - part.lo) @ np.abs(d))
+            pad = _pad(job, part, d, g, o, drop) if g > job.gap(part, d, size)["drawn"] else None
+            got = [pad] if pad else got
         if not got and near and part.kind != "motor":
             o, g = min(near, key=lambda x: x[1])
             pad = _pad(job, part, d, g, o, drop)
@@ -1944,14 +1959,20 @@ def _report(job, part, feats, drop, why, home, warnings):
         if got:
             extra[name] = got
             cs += [(None, {"p": q, "d": d, "what": got[0]["by"]}) for q in _patch(job, part, d, got[0]["by"].split(":")[1])]
-    bond = _bond(job, part, home) if part.held in GLUED else None
+    by = "tape" if part.taped and not part.held else part.held
+    bond = _bond(job, part, home) if by in GLUED else None
+    tape = None
     if bond:
         # the glue line holds it every way, over its whole patch: read at the ribs' few seats alone, which can stand
         # side by side, a pad of 0.3 g loaded them with 3,100 N
         cs += [(None, {"p": q, "d": s * _vec(w), "what": "bond"}) for q in bond["points"]
                for w in ("+x", "+y", "+z") for s in (1.0, -1.0)]
         for name in ("-x", "+x", "-y", "+y", "-z", "+z"):
-            extra.setdefault(name, []).append({"by": f"held:{part.held}", "gap": bond["gap"], "area": round(bond["area"], 1)})
+            extra.setdefault(name, []).append({"by": f"held:{by}", "gap": bond["gap"], "area": round(bond["area"], 1)})
+        if by != part.held:
+            N = part.mass * 9.81 * drop.get(_axis_name(-bond["d"]), _KNOCK_G)
+            tape = {"on": _axis_name(bond["d"]), "area": round(bond["area"], 1), "thickness": bond["gap"],
+                    "kPaPulled": round(1000 * N / bond["area"], 1)}
     elif part.held:
         # what the brief says holds it pulls back on the face it sits on
         seats = [c for _, c in cs if c["what"] == "seat"] or [c for _, c in cs]
@@ -2012,6 +2033,7 @@ def _report(job, part, feats, drop, why, home, warnings):
         note = None
     return {"kind": part.kind, "shell": _half(home.id), "massKg": round(part.mass, 5), "stops": ways, "open": open_,
             "unbalanced": {k: v for k, v in left.items() if v > 0.05}, **({"note": note} if note else {}),
+            **({"tape": tape} if tape else {}),
             "minSafety": min([r["sf"] for f in feats for r in f.get("checks", []) if r["unit"] == "MPa"] or [None],
                              key=lambda x: x if x is not None else 1e9)}
 

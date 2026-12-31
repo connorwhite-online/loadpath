@@ -169,7 +169,10 @@ out if the others hold without it, or another is added.
 `holding` in `enclosure.json` lists what stops each part each way, the gap,
 the load and the safety factor. A way nothing can stop is a warning that
 says why each feature did not fit: give the part's fastening (`held: "tape"`,
-`"screw"`, `"glue"`) or change the way it goes in. `mount: "holes"` puts a
+`"screw"`, `"glue"`) or change the way it goes in. Two things are bought rather
+than drawn, and listed with what they must carry in a drop: a foam pad where
+a cell would land on a board's chips (`pad:`), and tape for a motor that no
+hook or rib can keep up against its wall (`tape`). `mount: "holes"` puts a
 board on its own screw holes. `mount: "cradle"` asks for the older mount, a
 preserved tray under one face (`mount.side`) that carries the part's weight
 but does not stop it sideways.

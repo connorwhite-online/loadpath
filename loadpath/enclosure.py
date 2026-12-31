@@ -2480,10 +2480,11 @@ def _retention_check(r: dict, halves: dict, out_dir: str) -> dict:
         ins = k.get("insertFrom")
         if isinstance(ins, str):
             ways[k["id"]] = [-_axis_vec(ins)]
+    holding = (r["report"].get("holding") or (r["report"].get("split") or {}).get("holding") or {}).get("parts") or {}
+    held.update({b: "tape" for b, v in holding.items() if v.get("tape")})
     got = nudge_check(bodies, held=held, ways=ways)
     # a foam pad fills the gap to what is behind it (mounts.py lists it with
     # the parts to buy): no body here, so the way it stops is taken as held
-    holding = (r["report"].get("holding") or (r["report"].get("split") or {}).get("holding") or {}).get("parts") or {}
     for b, row in got["bodies"].items():
         pads = {w: q["by"][4:] for w, v in (holding.get(b) or {}).get("stops", {}).items() for q in v
                 if str(q.get("by")).startswith("pad:")}
