@@ -331,6 +331,34 @@ def test_closest_grid_batches_preserve_cell_membership_and_ties(monkeypatch):
         assert done[-1] == (rings == 64)
 
 
+def test_closest_grid_clamps_a_centroid_rounded_below_the_first_cell():
+    from loadpath import closestjit
+
+    # The three identical x coordinates average to one spacing below x.
+    # At this translation subtracting 1e-9 leaves the grid origin at x.
+    base = 1.5 * 2.**30
+    x = base + 6 * np.spacing(base)
+    tri = np.array([[[x, 0., 0.], [x, .25, 0.], [x, 0., .25]]])
+    grid = closestjit.Grid(tri, 1.)
+    np.testing.assert_array_equal(grid.start, [0, 1])
+    q, ids, done = grid.closest(np.array([[x + .125, .0625, .0625]]))
+    assert done[0] and ids[0] == 0
+    np.testing.assert_array_equal(q[0], [x, .0625, .0625])
+
+
+def test_closest_grid_keeps_sorted_unique_faces_with_shuffled_representatives():
+    from loadpath import closestjit
+
+    # Two occupied cells with a gap. Repeated owners in a cell need
+    # not be adjacent, and a single face can occur in both cells.
+    tri = np.tile([[0., 0., 0.], [2.5, 0., 0.], [0., .25, 0.]], (4, 1, 1))
+    points = np.array([[x, 0., 0.] for x in [2., 2., 0., 0., 2., 0., 2., 0., 2.]])
+    owner = np.array([3, 3, 2, 0, 1, 2, 3, 0, 0])
+    grid = closestjit.Grid(tri, 1., (points, owner))
+    np.testing.assert_array_equal(grid.start, [0, 2, 2, 5])
+    np.testing.assert_array_equal(grid.items, [0, 2, 0, 1, 3])
+
+
 def test_closest_grid_keeps_roundoff_at_the_next_ring_in_play():
     from loadpath import closestjit
 

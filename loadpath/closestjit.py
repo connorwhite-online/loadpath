@@ -8,6 +8,8 @@ Grid traversal is checked against all triangles on flats and slivers,
 including a closest-point tie resolved by cell order. Batched filings
 are checked against the whole grid on mixed facets and the Carrera
 assembly, including sample coordinates, owners and cell order.
+Shuffled duplicate filings and centroids rounded below the grid origin
+are checked against the expected cell offsets and ordered face lists.
 Triangle bounds are checked on rounded edges, a tie spanning cells
 and the reopened Carrera windows against the unpruned search.
 Ring termination is checked at a rounded cell boundary, on both sides
@@ -89,9 +91,18 @@ def _cell_keys(points, owner, first, lo, cell, dims, faces):
         cid = 0
         for k in range(3):
             index = int(np.floor((points[i, k] - lo[k]) / cell))
-            cid = cid * dims[k] + min(index, dims[k] - 1)
+            # Even a centroid can round below lo at large translations.
+            cid = cid * dims[k] + min(max(index, 0), dims[k] - 1)
         key[i] = cid * faces + owner[i] + first
     return key
+
+
+def _unique_runs(key):
+    """Keep one key per consecutive run, including the first."""
+    keep = np.empty(len(key), bool)
+    keep[:1] = True
+    np.not_equal(key[1:], key[:-1], out=keep[1:])
+    return key[keep]
 
 
 # The dot-product minors subtract quantities of order length**4 to
@@ -413,14 +424,11 @@ class Grid:
         return bounds
 
     def _keys(self, R, owner, first):
-        key = _cell_keys(R, owner, first, self.lo, self.cell, self.dims, len(self.tri))
-        # Sort the private integer buffer in place. Many representatives
-        # of a long triangle can land in the same cell.
-        key.sort()
-        keep = np.empty(len(key), bool)
-        keep[:1] = True
-        np.not_equal(key[1:], key[:-1], out=keep[1:])
-        return key[keep]
+        # Adjacent lattice sites often share a cell and owner. Shorten
+        # the sort, then merge repeats from other rows and sides.
+        key = _unique_runs(_cell_keys(R, owner, first, self.lo, self.cell, self.dims, len(self.tri)))
+        key.sort(kind="stable")
+        return _unique_runs(key)
 
     def _batched_keys(self):
         from .brep import _reps
@@ -436,7 +444,7 @@ class Grid:
         # Owners are disjoint across batches. Sorting restores cell order
         # and increasing face index in each cell, including distance ties.
         key = np.concatenate(parts)
-        key.sort()
+        key.sort(kind="stable")
         return key
 
     def closest(self, P, max_ring=64):

@@ -6986,7 +6986,7 @@ sample counts before a negative loop bound can skip a facet.
 The compiled loops write directly into the batch's coordinate and
 owner arrays. Compute one integer cell and face key per site without
 materializing three arrays of cell coordinates. Keep the original
-sample order, clipping, batch sizes and sorting. In particular, the
+sample order, batch sizes and final face order. In particular, the
 first face visited at a tie can determine the offset plane.
 
 Repeat the indexing measurements above against `121d3fc5`, including
@@ -7021,6 +7021,58 @@ matched in order. The 384 ordinary and 256 mirrored inspection
 records were identical. At 16,384 independent uniform UV pairs per
 face (seed 4214), both versions returned the same closest points
 and face IDs.
+
+### Clipping and sorting reference samples
+
+At a large translation, averaging three identical coordinates can
+round below the minimum corner. The grid's 1e−9 mm margin can also
+round away. A negative cell coordinate can put the face in another
+row or outside the searchable offsets. Clip each axis at both ends
+before forming the integer key, as for queries.
+
+To reproduce, take each nonzero-area Carrera triangle with centroid
+radius at most half the assembly cell width (16.3783722 mm per
+cell) as its own mesh. Shift all axes by 2²⁵ mm before computing
+the radii. Of 297,238 eligible triangles, 771 had a centroid below
+the padded minimum. At those centroids the previous grid missed
+all 771 faces. All now match direct projection. No such cases
+occurred at the original placement.
+
+Within each batch, collapse adjacent repeats of a cell and face
+before sorting. Remove duplicates again after sorting because
+separate rows and edges can visit the same cell. Use NumPy's stable
+integer sort both within and across batches. On the unshifted GLB
+this sends 3,079,727 of 5,636,299 samples to the batch sorts and
+preserves all 1,566,570 distinct entries in order.
+
+Repeat the preceding paired benchmark against `b08247cf`, with
+4,096 points per mesh and grid 72 for reference inspections. First
+calls include building the grid. All calls exclude mesh construction
+and JIT compilation.
+
+| Work | Pairs | Median wall ms | Paired change | 95% interval |
+|---|---:|---:|---:|---:|
+| Full GLB, first lookup | 12 | 1461.3 → 1127.2 | -19.8% | -24.4% to -12.6% |
+| Four windows, first lookup | 20 | 219.5 → 197.2 | -9.7% | -14.9% to -5.6% |
+| Four windows, first inspection | 16 | 529.1 → 512.1 | -6.2% | -19.4% to +10.5% |
+| Full GLB, cached lookup | 32 | 106.4 → 102.4 | -0.4% | -8.2% to +16.2% |
+| Four windows, cached lookup | 32 | 31.5 → 30.4 | -3.5% | -12.1% to +1.9% |
+| Four windows, cached inspection | 24 | 334.3 → 334.9 | -6.6% | -11.8% to +2.2% |
+
+Peak traced allocation for the first full lookup stayed at
+103.98 MiB. Sort workspace and speed depend on the NumPy build
+and the distribution of repeated keys. The intervals for cached
+queries and inspections span zero. The joined export does not
+need this grid.
+
+All 87,024 assembly probes and 4,096 probes outside the four
+reference meshes preserved closest points and face IDs. All 384
+ordinary and 256 mirrored reference reports matched. Across five
+reopened joined windows, the shifted 768 × 768 lattice and 200,000
+independent uniform rays per window (seed 217) showed no change
+in position or normal. The four accepted windows retained their
+A+ joins and identical zebra images. The wiper control still
+failed the deviation gate.
 
 ### Skipping distant reference triangles
 
