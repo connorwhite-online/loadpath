@@ -573,8 +573,9 @@ class Interior:
 
         Two planes stand `apart` or more clear of each other, so what is loose between them gets out (or a
         cutter in): the smallest mounts, which leave least choice, place their webs first, the larger use
-        those where they can, and a plane that holds nothing gives way to a web beside it."""
-        out = list(planes)
+        those where they can, and a plane that holds nothing gives way to a web beside it, or to a pocket it
+        would close."""
+        out = [(a, self.beside(a, c)) for a, c in planes]
         self.holding = {}
         step = self.apart + self.width if self.apart else 0.0
         spans = []
@@ -597,17 +598,66 @@ class Interior:
                 if abs(web - at) <= 0.2 * size or (abs(web - at) < step and lo[a] < web < hi[a]):
                     near = web
                 elif abs(near - at) > 0.2 * size:
-                    near = float(at)
+                    near = self.beside(a, float(at))
+                    if any(abs(c - near) < step for c in held):
+                        near = float(at)                  # room beside it comes before a clean face
                     out.append((a, near))
                 self.holding.setdefault((a, round(near, 3)), set()).add(mid)
                 out = [(b, c) for b, c in out if b != a or abs(c - near) >= step or c == near
                        or (b, round(c, 3)) in self.holding]
+        while self.apart and (shut := self.shutting(out)) is not None:
+            out.remove(shut)
         if every:
             for _, mid, _, lo, hi in spans:
                 for b, c in out:
                     if b != self.pull and lo[b] < c < hi[b]:
                         self.holding.setdefault((b, round(c, 3)), set()).add(mid)
         return out
+
+    def beside(self, a, c):
+        """The place nearest c, within a rib's width, where a plane across `a` is least shaved: a part's room that
+        runs along it and takes one of its faces but not the other leaves a sliver too thin to make."""
+        from scipy.ndimage import map_coordinates
+        P = np.stack(np.meshgrid(*[self.ax[i] if i != a else [0.0] for i in range(3)], indexing="ij"), -1).reshape(-1, 3)
+
+        def shaved(c):
+            on = []
+            for f in (-0.5, 0.5):
+                P[:, a] = c + f * self.width
+                at = ((P - self.lo) / self.w - 0.5).T
+                k, d, m = (map_coordinates(np.minimum(v, 9.0), at, order=1, mode="nearest") for v in (self.keep, self.depth, self.mount))
+                on.append((k, (d > 0) & (d < self.wall0 + self.tall) & (m > 0)))
+            (k0, r0), (k1, r1) = on
+            return int((r0 & r1 & ((k0 > self.clearance) != (k1 > self.clearance))).sum())
+        reach = self.width + self.clearance
+        shift = sorted(np.linspace(-reach, reach, 21), key=abs)
+        n = [shaved(c + d) for d in shift]
+        # a round part shaves every plane somewhere: a plane moves only for a place that spares it most of that
+        return c if min(n) > 0.5 * n[0] else float(c + shift[int(np.argmin(n))])
+
+    def shutting(self, planes):
+        """The plane that holds nothing and most closes a pocket whose powder a ball of the exit's size cannot
+        leave by, or None. The ribs are taken as high as they may be."""
+        from scipy.ndimage import distance_transform_edt, label
+        pad, r = int(np.ceil(self.apart / self.w)) + 2, 0.5 * self.apart
+        near = [np.abs(self.ax[a] - c) < 0.5 * self.width for a, c in planes]
+        can = (self.depth < self.wall0 + self.reach) & (self.keep > self.clearance) & (self.region > 0)
+        ribs = [can & k.reshape([-1 if i == a else 1 for i in range(3)]) for (a, _), k in zip(planes, near)]
+        part = (((self.depth < self.wall0) & (self.spare > 0)) | (self.mount < 0)) & (self.cut > 0) & (self.depth > 0)
+
+        def held(solid):
+            """Where such a ball's middle can be but not get out from."""
+            d = distance_transform_edt(~np.pad(solid, pad)) * self.w
+            lab, _ = label(d >= r + 0.5 * self.w)
+            free = distance_transform_edt(lab != lab[0, 0, 0]) * self.w <= r + self.w
+            return ((d >= r) & ~free)[(slice(pad, -pad),) * 3]
+        shut = held(np.logical_or.reduce([part, *ribs]))
+        if not shut.any():
+            return None
+        by = distance_transform_edt(~shut) * self.w <= r + self.w
+        loose = [(int((q & by).sum()), p) for p, q in zip(planes, ribs) if (p[0], round(p[1], 3)) not in self.holding]
+        n, plane = max(loose, default=(0, None), key=lambda x: x[0])
+        return plane if n else None
 
     def web(self, plane):
         """How high the webs in `plane` stand, on the lattice; None where it holds no mount."""

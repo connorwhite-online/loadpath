@@ -122,6 +122,28 @@ def test_ribs_leave_room_between_them_for_the_powder_to_leave():
         assert {"mount-part", "ledge"} <= held and {k for k in it.holding} <= {(b, round(c, 3)) for b, c in planes}
 
 
+def test_a_rib_steps_off_the_face_that_would_shave_it():
+    # the part's side is at x = 6: a rib at 6.2 would be 1.2 mm wide under it and 0.5 beside it
+    it = Interior(study_from_dict(_tray()), 1.2, 1.2, cell=2.4, apart=4.0)
+    c = it.beside(0, 6.2)
+    assert abs(c - 6.0 - it.clearance) >= 0.6 - 0.15 and abs(c - 6.2) <= 1.5        # all beside it or all under it
+    assert it.beside(0, 15.0) == 15.0 and it.beside(0, 0.0) == 0.0           # clear of it, or square across it
+
+
+def test_a_rib_that_closes_a_pocket_is_left_out():
+    # a rim 4 mm in over the corner: with a rib each way the corner's cell is 7.2 mm wide below and 3.2 at its mouth
+    raw = _tray()
+    raw["preserve"].append({"id": "rim", "shape": {"type": "subtract", "shapes": [
+        {"type": "box", "min": [-28.8, -16.8, 11], "max": [28.8, 16.8, 12.8]},
+        {"type": "box", "min": [-24.8, -12.8, 10], "max": [24.8, 12.8, 14]}]}})
+    it = Interior(study_from_dict(raw), 1.2, 1.2, cell=2.4, apart=4.0)
+    it.holding = {}
+    it.reach = np.full_like(it.reach, 12.0)
+    planes = [(0, 0.0), (0, 21.0), (1, 9.0)]
+    assert it.shutting(planes[:1]) is None
+    assert it.shutting(planes) in planes[1:]
+
+
 def test_loads_the_wall_model_cannot_read_are_left_to_the_search():
     assert covers(_tray()) is None
     assert covers(_tray(structure="search"))
