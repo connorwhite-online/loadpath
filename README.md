@@ -65,6 +65,10 @@ Each picture is a result from this repo; detail is in [CAPABILITIES.md](docs/CAP
 
 **Energy absorbers from lattice** *(simulated)*. A corner bumper that stops a 5 kg robot dropped 0.9 m (44 J) under a 6 kN limit: 4.6 g of graded gyroid peaks at 5.4 kN, where an even lattice of the same mass peaks at 6.6 kN.
 
+<p align="center"><img src="docs/images/readme/pi3-case.png" width="640"></p>
+
+**Interiors, redesigned from outside and board** *(simulated, not printed)*. A Raspberry Pi 3 case: the cut beside the original's (top: [Reiser Lab, Janelia](https://github.com/Fly-Lab-Gear), CERN-OHL-W-2.0), then both halves open. 24.1 cm³ of plastic against 30.2, six snaps, no screws.
+
 <p align="center"><img src="docs/images/casting-metal.png" width="640"></p>
 
 **Casting, poured before it is made** *(simulated)*. Shrinkage and risers solved in the mold. Milling reach and cost are estimated the same way.
