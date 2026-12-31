@@ -316,11 +316,14 @@ def score(out, brief, clock=None, base="."):
     placed = [k for k, c in at.items() if c.get("placed", True)]
     rows["placed"] = {"ok": bool(placed) and len(placed) >= n, "value": f"{len(placed)} of {n} parts placed"}
     ret = chk.get("retention") or {}
-    rows["held"] = {"ok": bool(ret.get("ok")), "value": ret.get("error") or ("not read" if "ok" not in ret else "every part and half" if ret["ok"] else "loose: " + ", ".join(map(str, ret.get("failed") or [])))}
+    inside = _json(os.path.join(prod, "interior.json")) or {}
+    # retention asks what stops each part; the interior standard also asks what it leans on (a cell may not rest on chips)
+    loose = [r["subject"] for m in inside.get("measures", []) if m["id"] == "holding" for r in m["rows"] if r["verdict"] == "fail"]
+    loose += [str(k) for k in ret.get("failed") or [] if str(k) not in loose]
+    rows["held"] = {"ok": bool(ret.get("ok")) and not loose, "value": ret.get("error") or ("not read" if "ok" not in ret else "loose: " + ", ".join(loose) if loose else "every part and half")}
     cut = enc.get("split") or {}
     many = lambda v: v.get("count", 0) if isinstance(v, dict) else len(v or [])                 # noqa: E731
     joints = {k: many(cut.get(k)) for k in ("snaps", "screws", "posts") if many(cut.get(k))}
-    inside = _json(os.path.join(prod, "interior.json")) or {}
     # joints that no motion can bring together close nothing
     stuck = [r["subject"] for m in inside.get("measures", []) if m["id"] == "assembly" for r in m["rows"] if r["verdict"] == "fail"]
     rows["closure"] = {"ok": any(joints.values()) and not any(str(k).startswith("shell-") for k in stuck),

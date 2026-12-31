@@ -51,3 +51,4 @@ A large p95 is a shape the form cannot draw: the room sensor's back is chamfered
 |---|---|---|---|
 | 2026-12-31 | sensor puck, our own render, view given | 4 of 8 | Joint across the top face, back half nearly solid, front half at 0.53 of its drop load, cannot be put together |
 | 2026-12-31 | the same, main 620a758f | 3 of 8 | Joint round the side and a real tray for the base; the cover's study is refused, so there is no cover |
+| 2026-12-31 | omi, all three sizes given, main 62a83a55, 28 min | 5 of 9 | First whole one. Nothing locks the lid on; the cell leans on the board's chips; the board has no play in its seat; ragged ends on some ribs; the groove round the maker's pendant is not there, which no row notices because the outline does not show it |
