@@ -1419,19 +1419,30 @@ def _under(job, part, feats, shells, drop, add, contacts) -> bool:
             z = level if level is not None else lo[2]
             row = sorted((*left(contacts + [{"p": view.world(np.append(g, z)), "d": -view.up}]), i) for i, g in enumerate(G))
             edges = [e for e in _edges(_outline(part.mesh, view.R, False)) if e["kind"] == "edge"]
-            made = None
+            made, weak = None, []
             for l_, f_, i in row:
                 if l_ > now - 0.05:
                     break                              # no place on this face helps
+                if any(np.linalg.norm(G[i] - q) < 1.6 for q in weak):
+                    continue
                 # its back to the nearest edge, where a wall to tie it to would be
                 n = min(edges, key=lambda e: float((e["p"] - G[i]) @ e["n"]))["n"] if edges else np.array([1.0, 0.0])
                 f, _why = _press(job, view, part, G[i] + 0.5 * BEAR * n, n, BEAR)
                 if f is None:
                     continue
                 f = _grow_press(job, view, part, {**f, "at_s": 0.0}, f_)
-                if all(c["pass"] for c in _press_checks(job, view, f, f_)):
+                if not all(c["pass"] for c in _press_checks(job, view, f, f_)):
+                    continue
+                # and one that a sideways push would not break off there: beside a light's hole a dev board's had no room for arms
+                was = job.fixed_pts.get(sh.id)
+                job.fixed_pts[sh.id] = np.vstack([np.zeros((0, 3)) if was is None else was, f["pts"]])
+                side = _brace(job, view, part, {**f, "solid": _prism(view, f["p"], f["n"], f["poly"], f["width"])},
+                              [g["pts"] for g in feats if g["shell"] == sh.id and g["kind"] not in ("clip", "latch")])
+                job.fixed_pts[sh.id] = np.zeros((0, 3)) if was is None else was
+                if side is None or side["pass"]:
                     made = f
                     break
+                weak.append(G[i])
             if made is None:
                 break
             add(view, [made], _press_contact)
