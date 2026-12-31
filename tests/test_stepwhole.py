@@ -1,0 +1,106 @@
+# ci-group: step
+"""
+The STEP file holds the whole delivered part (step.py): what reconstruct
+repaired after its last cut (a bar joining two pieces), every member a plan
+with a box envelope has, and facets where a build fails, never a file that is
+short of a member and called valid. Seconds each; needs loadpath[step].
+Run: `python3 -m pytest tests/test_stepwhole.py`.
+"""
+import sys
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+pytest.importorskip("OCP")
+import manifold3d as m3d  # noqa: E402
+
+from loadpath import step  # noqa: E402
+from loadpath.reconstruct import _attach_plan, _Repairs, reconstruct  # noqa: E402
+from loadpath.shapes import trimesh_from_manifold  # noqa: E402
+from loadpath.sharp import exact_manifold  # noqa: E402
+from loadpath.spec import study_from_dict  # noqa: E402
+
+LINK = {
+    "name": "link", "material": "pla", "minMember": 3,
+    "designSpace": [{"type": "box", "min": [-8, -8, -4], "max": [48, 8, 4]}],
+    "preserve": [{"id": "a", "shape": {"type": "cylinder", "center": [0, 0, 0], "axis": "z", "length": 8, "r": 6}},
+                 {"id": "b", "shape": {"type": "cylinder", "center": [40, 0, 0], "axis": "z", "length": 8, "r": 6}}],
+    "keepOut": [{"id": "pin", "shape": {"type": "cylinder", "center": [0, 0, 0], "axis": "z", "length": 12, "r": 2.5}},
+                {"id": "eye", "shape": {"type": "cylinder", "center": [40, 0, 0], "axis": "z", "length": 12, "r": 2.5}}],
+    "supports": [{"region": "a"}],
+    "loadCases": [{"id": "pull", "loads": [{"region": "b", "force": [100, 0, 0]}]}],
+}
+
+
+def _link():
+    """Two bosses with a stub of organic material on each and a gap between
+    them, then the bar that joins the stubs: (study, organic, planned, part)."""
+    study = study_from_dict(LINK)
+
+    def box(lo, hi):
+        return m3d.Manifold.cube([h - q for q, h in zip(lo, hi)]).translate(lo)
+    organic = box([0, -5, -6], [15, 5, 6]) + box([25, -5, -6], [40, 5, 6])
+    bosses = m3d.Manifold.batch_boolean([exact_manifold(r.shape) for r in study.preserve], m3d.OpType.Add)
+    pins = m3d.Manifold.batch_boolean([exact_manifold(r.shape) for r in study.keep_out], m3d.OpType.Add)
+    env = exact_manifold(study.design_space[0]) + bosses
+    planned = ((organic ^ env) + bosses) - pins
+    return study, organic, planned, planned + box([14, -2, -2], [26, 2, 2])
+
+
+def _export(mesh, study, tmp_path):
+    rep = step.export_step(mesh, str(tmp_path / "part.step"), study=study)
+    assert rep["valid"] and rep["solids"] == 1 and "droppedFragments" not in rep, rep
+    assert rep["volume"] == pytest.approx(mesh.volume, rel=1e-3)
+    return rep
+
+
+def test_the_bar_that_joins_two_pieces_is_in_the_file(tmp_path):
+    study, organic, planned, part = _link()
+    mesh = trimesh_from_manifold(part)
+    repairs = _Repairs()
+    repairs.note(planned, part)
+    _attach_plan(mesh, study, organic, repairs)
+    rep = _export(mesh, study, tmp_path)
+    assert rep["faces"]["cylinder"] == 4, rep["faces"]
+    assert not [n for n in rep.get("decimated", []) if "warning" in n], rep
+
+
+def test_a_solid_short_of_a_member_is_written_as_the_parts_facets(tmp_path):
+    study, organic, _, part = _link()
+    mesh = trimesh_from_manifold(part)
+    _attach_plan(mesh, study, organic)                          # the bar is left out of the plan
+    rep = _export(mesh, study, tmp_path)
+    assert any("more or less than the part" in n.get("warning", "") for n in rep["decimated"]), rep
+
+
+def test_points_nearer_than_opencascades_confusion_still_make_facets(monkeypatch):
+    """The stretched belt tensioner: a boolean left two vertices 4e-9 mm
+    apart, and OpenCascade refuses an edge under 1e-7 (StdFail_NotDone)."""
+    V = np.array([[0, 0, 0], [10, 0, 0], [0, 10, 0], [0, 0, 10], [4e-9, 0, 10]], float)
+    F = np.array([[0, 2, 1], [0, 1, 4], [0, 4, 3], [1, 2, 4], [2, 3, 4], [0, 3, 2]])
+    want = m3d.Manifold(m3d.Mesh64(vert_properties=V, tri_verts=F.astype(np.uint64)))
+    assert want.status() == m3d.Error.NoError and want.num_tri() == 6
+
+    def fails(*a, **k):
+        raise RuntimeError("no result")
+    monkeypatch.setattr(step, "_bool1", fails)
+    box = step._faceted(trimesh_from_manifold(m3d.Manifold.cube([1, 1, 1])))
+    notes = []
+    solid = step._referee("union", [box], [box], want, notes)
+    assert step._volume(solid) == pytest.approx(want.volume(), rel=1e-5) and notes
+
+
+def test_a_field_joined_by_a_bar_exports_in_one_piece(tmp_path):
+    from loadpath.domain import build_domain
+
+    study = study_from_dict(LINK)
+    d = build_domain(study, pitch=1.0)
+    c = d.mesh.elem_centers()
+    x = np.maximum((np.abs(c[:, 1]) < 3) & ((c[:, 0] < 18) | (c[:, 0] > 22)), d.preserve).astype(float)
+    mesh, info = reconstruct(study, d, x)
+    print(info)
+    _export(mesh, study, tmp_path)

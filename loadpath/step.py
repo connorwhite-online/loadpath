@@ -115,9 +115,14 @@ def _faceted(mesh):
     return comp
 
 
+CONFUSION = 1e-7      # mm: OpenCascade takes two points this close for one (Precision::Confusion)
+
+
 def _faceted1(mesh):
     """A closed one-body trimesh as an OpenCascade solid, one planar face
-    per triangle, sharing edges (BRepBuilderAPI_MakeShapeOnMesh)."""
+    per triangle, sharing edges (BRepBuilderAPI_MakeShapeOnMesh, which
+    raises StdFail_NotDone on an edge under 1e-7 mm: a boolean, or rounding
+    to float32, can leave one, so short edges are collapsed first)."""
     from OCP.BRep import BRep_Builder
     from OCP.BRepBuilderAPI import (
         BRepBuilderAPI_MakeShapeOnMesh,
@@ -128,6 +133,9 @@ def _faceted1(mesh):
     from OCP.TopExp import TopExp_Explorer
     from OCP.TopoDS import TopoDS_Shell
 
+    T = np.asarray(mesh.vertices, float)[np.asarray(mesh.faces, np.int64)]
+    if np.linalg.norm(T[:, [1, 2, 0]] - T, axis=2).min(initial=1.0) < 10 * CONFUSION:
+        mesh = _part_ends(_collapse_short(mesh, WELD))
     V = np.asarray(mesh.vertices, float)
     F = np.asarray(mesh.faces, np.int64)
     tri = Poly_Triangulation(len(V), len(F), False)
@@ -308,7 +316,10 @@ def _decimate(mesh, faces):
         return mesh
     try:
         out = _flip_needles(_drop_specks(_fast(mesh, faces)))
-        if (out.is_watertight and abs(out.volume) > 0.9 * abs(mesh.volume)
+        # (it stops short of the budget on a mesh of needles: a milled plate's
+        # stepped fill kept 394k of 576k triangles, which made a STEP file of
+        # 1.6M entities in eight minutes; the careful pass below took 12k)
+        if (out.is_watertight and len(out.faces) <= 1.5 * faces and abs(out.volume) > 0.9 * abs(mesh.volume)
                 and out.euler_number == mesh.euler_number       # no tunnel closed, no sliver body left
                 and _deviation(mesh, out, 2000)["mean"] <= 4 * TOPOLOGY_TOL):   # nor walls folded flat
             return out
@@ -480,6 +491,30 @@ def _collapse_short(mesh, length):
     return out if out.is_watertight and out.is_winding_consistent else mesh
 
 
+def _part_ends(mesh, length=2e-5):
+    """`mesh` with the ends of edges still under 10 CONFUSION moved `length`
+    apart (two units of the file's last place, POINT_DECIMALS): what
+    _collapse_short had to leave, since the ends are two sheets' own corners
+    at a near-pinch and one point there is not a manifold. Each end moves
+    towards its own other neighbours, away from the edge's far end."""
+    import trimesh
+
+    V = np.array(mesh.vertices, float)
+    E = np.asarray(mesh.edges_unique)
+    short = np.linalg.norm(V[E[:, 0]] - V[E[:, 1]], axis=1) < 10 * CONFUSION
+    if not short.any():
+        return mesh
+    at = V.copy()
+    for a, b in E[short]:
+        own = [at[E[(E == x).any(axis=1)]].reshape(-1, 3).mean(axis=0) for x in (a, b)]
+        d = own[1] - own[0]
+        n = np.linalg.norm(d)
+        d = d / n if n > 10 * CONFUSION else np.array([1.0, 0.0, 0.0])
+        mid = 0.5 * (at[a] + at[b])
+        V[a], V[b] = mid - 0.5 * length * d, mid + 0.5 * length * d
+    return trimesh.Trimesh(V, mesh.faces, process=False)
+
+
 def _split_needles(mesh, rel=1e-9):
     """`mesh` without triangles whose corners lie on a line (a needle the
     flips of _flip_needles could not remove): the neighbour across the long
@@ -636,6 +671,16 @@ def _on_float32(mesh):
     return trimesh.Trimesh(V, np.asarray(mesh.faces), process=False)
 
 
+def _organic_facets(plan, budget, faces, notes):
+    """An organic leaf's mesh at its share of the facet budget."""
+    m = _on_float32(plan.mesh)
+    d = _decimate(m, budget.get(id(plan), faces))
+    if len(d.faces) < len(m.faces):
+        notes.append({"leaf": ",".join(plan.names) or "organic", "faces": len(m.faces),
+                      "stepFaces": len(d.faces), "deviation": _deviation(m, d)})
+    return d
+
+
 def _build(plan, budget, faces, notes, organic=None):
     """(OpenCascade solids, the same thing as a manifold3d Manifold). The
     manifold is the referee: each OpenCascade boolean is tried a few ways
@@ -654,10 +699,7 @@ def _build(plan, budget, faces, notes, organic=None):
             got = organic(m)
             if got is not None:
                 return [got], manifold_from_trimesh(m)
-        d = _decimate(m, budget.get(id(plan), faces))
-        if len(d.faces) < len(m.faces):
-            notes.append({"leaf": ",".join(plan.names) or "organic", "faces": len(m.faces),
-                          "stepFaces": len(d.faces), "deviation": _deviation(m, d)})
+        d = _organic_facets(plan, budget, faces, notes)
         return [_faceted(d)], manifold_from_trimesh(d)
     kids = [_build(k, budget, faces, notes, organic) for k in plan.kids]
     kind = {"union": m3d.OpType.Add, "intersect": m3d.OpType.Intersect, "subtract": m3d.OpType.Subtract}[plan.op]
@@ -709,12 +751,7 @@ def _normal(plan, budget, faces, notes):
 
     add = m3d.OpType.Add
     if isinstance(plan, Organic):
-        m = _on_float32(plan.mesh)
-        d = _decimate(m, budget.get(id(plan), faces))
-        if len(d.faces) < len(m.faces):
-            notes.append({"leaf": ",".join(plan.names) or "organic", "faces": len(m.faces),
-                          "stepFaces": len(d.faces), "deviation": _deviation(m, d)})
-        return manifold_from_trimesh(d), []
+        return manifold_from_trimesh(_organic_facets(plan, budget, faces, notes)), []
     if isinstance(plan, Exact):
         pieces = _flat(plan.shape)
         if any(_primitive(q) for q in pieces):
@@ -757,6 +794,59 @@ def _normal(plan, budget, faces, notes):
     return body, tools
 
 
+def _only_cylinders(shape):
+    """Whether _mesh_solid keeps every exact curved face of `shape`: its
+    curved surfaces are cylinders. A shape OpenCascade is only ever given as
+    facets (_exact) has none to keep."""
+    from .shapes import Cone, Shell, Sphere, Union
+
+    if isinstance(shape, Union):
+        return all(_only_cylinders(s) for s in shape.shapes)
+    if isinstance(shape, Shell):
+        return all(_only_cylinders(s) for s in (shape.outer, shape.inner, shape.clip) if s is not None)
+    return not isinstance(shape, (Sphere, Cone))
+
+
+def _plan_manifold(plan, budget, faces, notes):
+    """The whole plan as one manifold: organic leaves at their facet budget,
+    exact ones at the chord _cut_on_mesh cuts at."""
+    import manifold3d as m3d
+
+    from .shapes import manifold_from_trimesh
+    from .sharp import CHORD_TOL, Exact, Organic, exact_manifold
+
+    if isinstance(plan, Exact):
+        return exact_manifold(plan.shape, CHORD_TOL / 4)
+    if isinstance(plan, Organic):
+        return manifold_from_trimesh(_organic_facets(plan, budget, faces, notes))
+    kind = {"union": m3d.OpType.Add, "intersect": m3d.OpType.Intersect, "subtract": m3d.OpType.Subtract}[plan.op]
+    return m3d.Manifold.batch_boolean([_plan_manifold(k, budget, faces, notes) for k in plan.kids], kind)
+
+
+def _plan_on_mesh(plan, budget, faces, notes):
+    """A plan with an exact positive body (a box envelope, a drawn boss) as
+    an OpenCascade solid built on its finished mesh, the way _cut_on_mesh
+    builds a cut; None when a curved surface in it is not a cylinder, or the
+    mesh does not make a valid solid (_build then goes by booleans).
+
+    OpenCascade's union of the clipped organic body with the pads it was
+    clipped to leaves bodies that share a plane side by side instead of
+    fusing them, and calls the result valid: a shelf bracket's whole web
+    (206 of 18,290 mm^3) was then dropped as a loose fragment and the file
+    held the part in two pieces."""
+    from .sharp import Exact, _leaves
+
+    exact = [lf.shape for lf in _leaves(plan) if isinstance(lf, Exact)]
+    if not all(_only_cylinders(q) for q in exact):
+        return None
+    found = []
+    try:
+        return _finished_solid(_plan_manifold(plan, budget, faces, found), exact, found, notes)
+    except RuntimeError as e:
+        notes.append({"warning": f"exact faces on the finished mesh failed ({e}); built by OpenCascade instead"})
+        return None
+
+
 def _mesh_of(man):
     import trimesh
 
@@ -768,16 +858,23 @@ def _mesh_of(man):
 
 def _build_normal(plan, budget, faces, notes):
     """The OpenCascade shape of a plan in normal form (_normal), or None."""
-    got = _normal(plan, budget, faces, notes)
-    if got is None or got[0].is_empty():
+    tried = []
+    got = _normal(plan, budget, faces, tried)
+    if got is None:
+        return _plan_on_mesh(plan, budget, faces, notes)
+    if got[0].is_empty():
         return None
+    notes.extend(tried)
     body, tools = got
     clean = body.simplify(1e-4)               # slivers the booleans left: each would be a degenerate face
     if not clean.is_empty():
         body = clean
     tools = [t for t in tools if (t[1] ^ body).volume() > 1e-9]
     if not tools:
-        return _body_shape(body)
+        try:
+            return _finished_solid(body, [], notes, notes)
+        except RuntimeError:
+            return _body_shape(body)
     try:
         return _cut_on_mesh(body, tools, notes)
     except RuntimeError as e:
@@ -825,7 +922,17 @@ def _cut_on_mesh(body, tools, notes):
             if abs(exact_manifold(t[2]).volume() - man.volume()) <= 1e-9 * max(man.volume(), 1.0):
                 man = fine
         cut.append(man)
-    part = body - m3d.Manifold.batch_boolean(cut, m3d.OpType.Add)
+    return _finished_solid(body - m3d.Manifold.batch_boolean(cut, m3d.OpType.Add), [t[2] for t in tools], notes, notes)
+
+
+def _finished_solid(part, exact, found, notes):
+    """The manifold `part` as an OpenCascade solid (_mesh_solid) with exact
+    faces where it lies on the cylinders of the shapes `exact`. `found` joins
+    `notes` once the solid is made, so a build that fails leaves none."""
+    import manifold3d as m3d
+
+    if part.is_empty():
+        raise RuntimeError("the part is empty")
     clean = part.simplify(WELD)
     if not clean.is_empty():
         part = clean
@@ -834,7 +941,10 @@ def _cut_on_mesh(body, tools, notes):
         total = sum(abs(p.volume()) for p in pieces)
         pieces = [p for p in pieces if abs(p.volume()) >= 1e-5 * total]
         part = m3d.Manifold.batch_boolean(pieces, m3d.OpType.Add) if len(pieces) > 1 else pieces[0]
-    return _mesh_solid(_clean_cut(_mesh_of(part)), [t[2] for t in tools], part.volume(), notes)
+    solid = _mesh_solid(_clean_cut(_mesh_of(part)), exact, part.volume(), notes)
+    if found is not notes:
+        notes.extend(found)
+    return solid
 
 
 def _clean_cut(mesh):
@@ -847,7 +957,7 @@ def _clean_cut(mesh):
         nxt = clean(mesh)
         if nxt is not mesh and nxt.is_watertight and nxt.is_winding_consistent:
             mesh = nxt
-    return mesh
+    return _part_ends(mesh)
 
 
 def _mesh_solid(mesh, cutters, want, notes):
@@ -894,7 +1004,11 @@ def _mesh_solid(mesh, cutters, want, notes):
     for i, f in enumerate(F):
         tri.SetTriangle(i + 1, Poly_Triangle(int(f[0]) + 1, int(f[1]) + 1, int(f[2]) + 1))
     mk = BRepBuilderAPI_MakeShapeOnMesh(tri)
-    mk.Build()
+    try:
+        mk.Build()
+        made = mk.Shape()
+    except Exception as e:  # noqa: BLE001 - StdFail_NotDone is no RuntimeError
+        raise RuntimeError(f"no faces from the cut mesh ({type(e).__name__}: {e})") from e
     # each face's triangle, by its corners (MakeShapeOnMesh leaves out a
     # triangle with no area: three corners on a line)
     # A point can be two of the mesh's vertices: where two sheets of the
@@ -905,7 +1019,7 @@ def _mesh_solid(mesh, cutters, want, notes):
         index.setdefault(tuple(v), []).append(i)
     tri_index = {tuple(sorted(f)): i for i, f in enumerate(F.tolist())}
     faces = [None] * len(F)
-    ex = TopExp_Explorer(mk.Shape(), TopAbs_FACE)
+    ex = TopExp_Explorer(made, TopAbs_FACE)
     while ex.More():
         fc = TopoDS.Face(ex.Current())
         got = {}
@@ -1676,7 +1790,12 @@ def _union_of(mans):
     return m3d.Manifold.batch_boolean(mans, m3d.OpType.Add)
 
 
-def _unify(shape):
+def _same_plane(a, b):
+    """Whether two planes (unit normal, offset) are one, either way up."""
+    return bool(min(np.abs(a - b).max(), np.abs(a + b).max()) < 1e-4)
+
+
+def _unify(shape, edges=True):
     """Coplanar facets merged into planes, pieces of one cylinder into one
     face (ShapeUpgrade_UnifySameDomain), kept only if the result is valid.
     A bore's faces built on the mesh (_cut_on_mesh) sit on their seam edges
@@ -1686,8 +1805,11 @@ def _unify(shape):
     UnifySameDomain changes the shape it is given in place (its edges'
     and vertices' tolerances), so a failed try left the solid to fall back
     on invalid too, and the export wrote facets with no exact bores (the
-    step-import tutorial's elbow on CI, 2026-11-24)."""
+    step-import tutorial's elbow on CI, 2026-11-24). Without `edges` the
+    edges between the merged faces stay as they were."""
+    from OCP.Bnd import Bnd_Box
     from OCP.BRepAdaptor import BRepAdaptor_Surface
+    from OCP.BRepBndLib import BRepBndLib
     from OCP.BRepBuilderAPI import BRepBuilderAPI_Copy
     from OCP.BRepCheck import BRepCheck_Analyzer
     from OCP.GeomAbs import GeomAbs_Plane
@@ -1696,25 +1818,72 @@ def _unify(shape):
     from OCP.TopExp import TopExp_Explorer
     from OCP.TopoDS import TopoDS
 
-    valid = BRepCheck_Analyzer(shape).IsValid()
-    for planes_only in (False, True):
+    def plane(f):
+        q = BRepAdaptor_Surface(f)
+        if q.GetType() != GeomAbs_Plane:
+            return None
+        n, o = q.Plane().Axis().Direction(), q.Plane().Location()
+        n = np.array([n.X(), n.Y(), n.Z()])
+        return np.append(n, n @ (o.X(), o.Y(), o.Z()))
+
+    def box(f):
+        b = Bnd_Box()
+        BRepBndLib.Add_s(f, b)
+        return tuple(np.array([c.X(), c.Y(), c.Z()]) for c in (b.CornerMin(), b.CornerMax()))
+
+    def within(f, pl, flat):
+        q, lo, hi = flat
+        if not _same_plane(pl, q):
+            return False
+        a, b = box(f)
+        return bool((a >= lo - EDGE_TOL).all() and (b <= hi + EDGE_TOL).all())
+
+    def faces_of(x):
+        fe = TopExp_Explorer(x, TopAbs_FACE)
+        while fe.More():
+            yield TopoDS.Face(fe.Current())
+            fe.Next()
+
+    def merged(skip):
         work = BRepBuilderAPI_Copy(shape).Shape() if valid else shape
-        u = ShapeUpgrade_UnifySameDomain(work, not planes_only, True, False)
+        u = ShapeUpgrade_UnifySameDomain(work, edges and not planes_only, True, False)
         u.SetLinearTolerance(1e-5)
-        if planes_only:
-            fe = TopExp_Explorer(work, TopAbs_FACE)
-            while fe.More():
-                if BRepAdaptor_Surface(TopoDS.Face(fe.Current())).GetType() != GeomAbs_Plane:
-                    ee = TopExp_Explorer(fe.Current(), TopAbs_EDGE)
-                    while ee.More():
-                        u.KeepShape(ee.Current())
-                        ee.Next()
-                fe.Next()
+        for f in faces_of(work) if planes_only or skip else ():
+            pl = plane(f)
+            if (planes_only and pl is None) or (pl is not None and any(within(f, pl, q) for q in skip)):
+                ee = TopExp_Explorer(f, TopAbs_EDGE)
+                while ee.More():
+                    u.KeepShape(ee.Current())
+                    ee.Next()
         u.Build()
-        out = u.Shape()
-        if not valid or BRepCheck_Analyzer(out).IsValid():
-            return out
+        return u.Shape()
+
+    valid = BRepCheck_Analyzer(shape).IsValid()
+    # a flat whose outline touches itself may not merge into a valid face
+    # either way: that one then stays in facets, and the rest still merge
+    for planes_only, skipping in ((False, False), (True, False), (False, True), (True, True)):
+        skip = []
+        while True:
+            out = merged(skip)
+            if not valid or BRepCheck_Analyzer(out).IsValid():
+                return out
+            bad = [(plane(f), *box(f)) for f in faces_of(out) if not BRepCheck_Analyzer(f).IsValid()] if skipping else []
+            bad = [q for q in bad if q[0] is not None]
+            if not bad or len(skip) > 20:
+                break
+            skip += bad
     return shape
+
+
+def _material_off(shape, part, notes):
+    """The volume (mm^3, signed) by which `shape` misses the mesh `part` it is
+    written for, or None when it holds the part: within what decimating the
+    organic faces can move (their p99 deviation over the part's area) and the
+    0.2% a boolean is held to (_referee). A valid solid can still have lost a
+    member."""
+    moved = max((n["deviation"]["p99"] for n in notes if "deviation" in n), default=0.0)
+    off = _volume(shape) - float(abs(part.volume))
+    return off if abs(off) > 2e-3 * abs(part.volume) + moved * float(part.area) else None
 
 
 def export_step(part, path, faces=DEFAULT_FACES, name=None, unify=True, check=True, surface="facets",
@@ -1751,7 +1920,7 @@ def export_step(part, path, faces=DEFAULT_FACES, name=None, unify=True, check=Tr
         plan = Organic(None, ["mesh"], mesh=part)
     keep = getattr(plan, "keep_with", None)
     budget = _organic_budget(plan, faces)
-    shape = None
+    shape = raw = None
     if surface == "smooth":
         shape = _smooth_shape(part, mesh_plan if mesh_volume is not None else None, patches, notes, degree)
     elif surface == "subd":
@@ -1766,7 +1935,13 @@ def export_step(part, path, faces=DEFAULT_FACES, name=None, unify=True, check=Tr
             keep_with = _exact(keep, faces)
             shape, dropped = _keep_bodies(shape, keep_with)
         if unify:
+            raw = shape
             shape = _unify(shape)
+        off = _material_off(shape, part, notes) if check and mesh_volume is not None else None
+        if off is not None:
+            notes.append({"warning": f"the solid held {off:.2f} mm^3 more or less than the part; "
+                                     "written as the mesh's facets"})
+            shape, dropped, raw = _build_normal(Organic(None, ["mesh"], mesh=part), {}, faces, []), 0, None
     else:
         dropped = 0
     valid = bool(BRepCheck_Analyzer(shape).IsValid()) if check else None
@@ -1780,13 +1955,14 @@ def export_step(part, path, faces=DEFAULT_FACES, name=None, unify=True, check=Tr
         valid = bool(BRepCheck_Analyzer(fixed).IsValid())
         # a repair is the part only if it holds the part's material: ShapeFix
         # can drop faces until what is left is valid and empty (the elbow
-        # bracket: 22 faces, 0 mm^3, reported valid)
-        if valid and abs(_volume(fixed) - before) <= 1e-3 * abs(before) + 1e-6:
-            shape = fixed
+        # bracket: 22 faces, 0 mm^3, reported valid), or its solid for a bare
+        # shell of the same volume (the Voron umbilical mount)
+        if valid and _count(fixed, "solid") and abs(_volume(fixed) - before) <= 1e-3 * abs(before) + 1e-6:
+            shape, raw = fixed, None
         elif mesh_volume is not None:
             notes.append({"warning": f"the solid was not valid and its repair {'lost material' if valid else 'not valid either'}"
                                      "; written as the mesh's facets"})
-            shape = _build_normal(Organic(None, ["mesh"], mesh=part), {}, faces, [])
+            shape, raw = _build_normal(Organic(None, ["mesh"], mesh=part), {}, faces, []), None
             valid = bool(BRepCheck_Analyzer(shape).IsValid())
         else:
             shape = fixed
@@ -1794,31 +1970,40 @@ def export_step(part, path, faces=DEFAULT_FACES, name=None, unify=True, check=Tr
     for lf in _leaves(plan):
         if isinstance(lf, Exact):
             _planes(lf.shape, planes)
+
+    def write(shape, **kw):
+        table = None
+        if study is not None:
+            # faces named after the study's regions (facenames.py); a failure here never costs the STEP
+            try:
+                from .facenames import name_faces
+                table = name_faces(shape, study)
+            except Exception as exc:  # noqa: BLE001
+                notes.append({"warning": f"faces not named: {type(exc).__name__}: {exc}"})
+        return write_step(shape, path, name=name, verify=bool(check and valid),
+                          face_names=table["byFace"] if table else None, **kw), table
+
+    wrote, table = write(shape, **({"decimals": None} if surface == "subd" else {}))
+    if raw is not None and valid and not wrote["readBackValid"]:
+        # merging collinear edges can put a face over a sliver beside it once
+        # read back (the Voron umbilical mount, two facets 0.08 mm wide), and
+        # so can merging faces (its power-supply mount): merged faces on their
+        # own edges, then the facets as built, points as they are
+        for plain in (_unify(raw, edges=False), raw):
+            again, names = write(plain, decimals=None)
+            if again["readBackValid"]:
+                shape, wrote, table = plain, again, names
+                break
+        else:
+            wrote, table = write(shape)
     rep = _faces_report(shape, planes)
-    table = None
-    if study is not None:
-        # faces named after the study's regions (facenames.py); a failure here never costs the STEP
-        try:
-            from .facenames import name_faces
-            table = name_faces(shape, study)
-        except Exception as exc:  # noqa: BLE001
-            notes.append({"warning": f"faces not named: {type(exc).__name__}: {exc}"})
-    wrote = write_step(shape, path, name=name, verify=bool(check and valid),
-                       face_names=table["byFace"] if table else None,
-                       **({"decimals": None} if surface == "subd" else {}))
     if table:
         from .facenames import write_sidecar
         rep["facesJson"] = write_sidecar(path, table)
         rep["namedFaces"] = sum(1 for r in table["faces"].values() if r["kind"] != "near")
-    from OCP.TopAbs import TopAbs_SOLID
-    from OCP.TopExp import TopExp_Explorer
-
-    n = 0
-    ex = TopExp_Explorer(shape, TopAbs_SOLID)
-    while ex.More():
-        n += 1
-        ex.Next()
-    rep.update({"path": str(path), "bytes": os.path.getsize(path), "solids": n, "valid": valid,
+    if check:
+        valid = bool(valid and _count(shape, "solid"))
+    rep.update({"path": str(path), "bytes": os.path.getsize(path), "solids": _count(shape, "solid"), "valid": valid,
                 "volume": round(_volume(shape), 2), "seconds": round(time.time() - t0, 1)})
     if "pcurves" in wrote:
         rep["pcurves"] = wrote["pcurves"]

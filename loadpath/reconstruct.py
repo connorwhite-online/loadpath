@@ -1547,17 +1547,61 @@ def _snap_to_flat_faces(mesh, preserve, reach: float, spread: float):
     return mesh
 
 
-def _attach_plan(mesh, study, organic):
+def _solid_pieces(man):
+    """`man` without the sheets a boolean leaves where two copies of one
+    surface nearly coincide, or None when nothing
+    is left: a piece whose mean thickness, 2 V / A, is under the length STEP
+    export welds at (step.WELD) is a sheet."""
+    import manifold3d as m3d
+
+    from .step import WELD
+
+    keep = [b for b in man.decompose() if 2.0 * b.volume() > WELD * b.surface_area()]
+    if not keep:
+        return None
+    return keep[0] if len(keep) == 1 else m3d.Manifold.batch_boolean(keep, m3d.OpType.Add)
+
+
+class _Repairs:
+    """What each repair of the part added and took away after it was cut to
+    its drawn shapes, for the STEP file (_attach_plan). Read across one
+    repair at a time: _join_slivers rounds the whole part to float32 in
+    between, and a difference across it is mostly micron sheets over every
+    face (the SO-101 rotation link: 1,006 of 1,011 pieces)."""
+
+    def __init__(self):
+        self.added = self.removed = None
+
+    def note(self, before, after):
+        if after is before:
+            return after
+        for name, d in (("added", after - before), ("removed", before - after)):
+            d = _solid_pieces(d)
+            if d is not None:
+                old = getattr(self, name)
+                setattr(self, name, d if old is None else old + d)
+        return after
+
+
+def _attach_plan(mesh, study, organic, repairs=None):
     """Remember how the part was built, exact shapes and all, for STEP
     export (step.py): ((organic & envelope) - clearance keep-outs | preserved)
-    - cutting keep-outs."""
-    from .shapes import Union
+    - cutting keep-outs. `repairs` (_Repairs): what was added after those
+    cuts joins the organic body (so it is decimated with it, and no gap opens
+    between them), and again after a clearance zone's cut where it stands in
+    one; what was taken away goes last. Without them the file held the
+    design before its repairs: a belt tensioner whose arm is joined to its
+    boss by a bar was exported in two pieces."""
+    from .shapes import MeshShape, Union
     from .sharp import Exact, Op, Organic
     from .step import attach_plan
 
     def one(shapes):
         return shapes[0] if len(shapes) == 1 else Union(shapes)
 
+    added, removed = (repairs.added, repairs.removed) if repairs is not None else (None, None)
+    if added is not None:
+        organic = organic + added
     org = Organic(None, ["organic"], mesh=trimesh_from_manifold(organic))   # a trimesh: parts cross processes
     env = list(study.design_space) + [r.shape for r in study.preserve]
     p = Op("intersect", [org, Exact(one(env), "envelope")])
@@ -1565,6 +1609,12 @@ def _attach_plan(mesh, study, organic):
     cut_ko = [r.shape for r in study.keep_out if getattr(r, "cuts", True)]
     if clear_ko:
         p = Op("subtract", [p, Exact(one(clear_ko), "keep-out")])
+        if added is not None:
+            from .sharp import exact_manifold
+
+            inside = _solid_pieces(added ^ exact_manifold(one(clear_ko)))
+            if inside is not None:
+                p = Op("union", [p, Exact(MeshShape(trimesh_from_manifold(inside)), "repair")])
     if study.preserve:
         pres = one([r.shape for r in study.preserve])
         p = Op("union", [p, Exact(pres, "preserve")])
@@ -1577,6 +1627,11 @@ def _attach_plan(mesh, study, organic):
             bores = [r.shape for r in study.keep_out if getattr(r, "cuts", True) and r.bore]
             sk = Exact(skin[0], "skin")
             p = Op("union", [p, Op("subtract", [sk, Exact(one(bores), "keep-out")]) if bores else sk])
+        if keep is not None:
+            p.keep_with = keep
+    if removed is not None:
+        keep = getattr(p, "keep_with", None)
+        p = Op("subtract", [p, Exact(MeshShape(trimesh_from_manifold(removed)), "repair")])
         if keep is not None:
             p.keep_with = keep
     attach_plan(mesh, p)
@@ -2793,6 +2848,10 @@ def _reconstruct(study: Study, domain: Domain, xphys: np.ndarray, opts: Reconstr
             part, filled = _fill_unmachinable(part, study, domain, envelope)
         if filled:
             info["unmachinableFilled"] = filled
+            # the STEP is built from this one: the filled part, not the
+            # design plus the fill, whose stepped walls run a hair off the
+            # design's own and leave sheets between (96 bodies where the part is one)
+            organic_raw = part
     cut_ko = [r for r in study.keep_out if getattr(r, "cuts", True)]
     if cut_ko:
         ko = m3d.Manifold.batch_boolean([exact_manifold(r.shape) for r in cut_ko], m3d.OpType.Add)
@@ -2858,6 +2917,11 @@ def _reconstruct(study: Study, domain: Domain, xphys: np.ndarray, opts: Reconstr
             main |= field.of(b)
         fragments += [_fragment(b, "trim", field, main) for b in loose]
         part = part - (m3d.Manifold.batch_boolean(loose, m3d.OpType.Add) if len(loose) > 1 else loose[0])
+        # out of the STEP's body too: a bar put in below can touch one, and
+        # it would come back (a shelf bracket's 1,609 mm^3 rib)
+        for b in loose:
+            organic_raw = organic_raw - b
+    repairs, planned = _Repairs(), part
     if len(kept) > 1:
         field = field or _FieldBodies(domain, xphys, o.level)
         wclip = envelope
@@ -2871,6 +2935,8 @@ def _reconstruct(study: Study, domain: Domain, xphys: np.ndarray, opts: Reconstr
             part, kept, bridged = _bridge_loose(part, kept, float(study.min_member), wclip)
             if bridged:
                 info["bridgedLooseVolume"] = round(bridged, 4)
+        if info.get("weldedGapVolume") or info.get("bridgedLooseVolume"):
+            repairs.note(planned, part)
     info["bodies"] = len(kept)
     # (the organic specks dropped before the trim count too: a rib severed
     # in the field's meshing is one of those)
@@ -2893,13 +2959,14 @@ def _reconstruct(study: Study, domain: Domain, xphys: np.ndarray, opts: Reconstr
     min_wall = _process_min_wall(study)
     if min_wall and cut_ko:
         try:
-            part, unformed = _drop_unformed(part, study, cut_ko, min_wall)
+            formed, unformed = _drop_unformed(part, study, cut_ko, min_wall)
+            part = repairs.note(part, formed) if unformed else formed
         except Exception as exc:  # noqa: BLE001 - the part stands as meshed; processcheck still reports
             unformed = []
             info["unformedDropFailed"] = f"{type(exc).__name__}: {exc}"
         if unformed:
             info["unformedDropped"] = unformed
-    part = _join_slivers(part)
+    part = opened = _join_slivers(part)
     part, pinches = _fill_pinches(part, clip=clip, keep_out=ko_all, hold=hold)
     if pinches and not _stl_watertight(_drop_slivers(trimesh_from_manifold(part))):
         # contacts the clipped balls could not close (where three drawn
@@ -2912,6 +2979,7 @@ def _reconstruct(study: Study, domain: Domain, xphys: np.ndarray, opts: Reconstr
         pinches += more
     if pinches:
         info["pinchesFilled"] = pinches
+        repairs.note(opened, part)
     bodies = [r.body for r in study.keep_out if getattr(r, "body", None) is not None]
     if bodies:
         # last of all, the real parts' bodies out of everything: two solids
@@ -2919,10 +2987,11 @@ def _reconstruct(study: Study, domain: Domain, xphys: np.ndarray, opts: Reconstr
         # neck the fallback grew, a sliver between a cut and a weld; the
         # smart button's board kept 0.08 mm of one)
         bm = m3d.Manifold.batch_boolean([exact_manifold(b) for b in bodies], m3d.OpType.Add)
-        before = part.volume()
+        before = part
         part = part - bm
-        if before - part.volume() > 1e-6:
-            info["bodyCut"] = round(float(before - part.volume()), 4)
+        if before.volume() - part.volume() > 1e-6:
+            info["bodyCut"] = round(float(before.volume() - part.volume()), 4)
+            repairs.note(before, part)
     mesh = _drop_slivers(trimesh_from_manifold(part))
     if not _stl_watertight(mesh):
         # a boolean can leave sliver pairs only an STL's weld exposes
@@ -2944,7 +3013,7 @@ def _reconstruct(study: Study, domain: Domain, xphys: np.ndarray, opts: Reconstr
     if parting is not None:
         mesh.metadata["parting"] = parting
         info["parting"] = parting
-    _attach_plan(mesh, study, organic_raw)
+    _attach_plan(mesh, study, organic_raw, repairs)
     info["triangles"] = int(len(mesh.faces))
     info["volume"] = float(mesh.volume)
     info["watertight"] = bool(mesh.is_watertight) and _stl_watertight(mesh)
