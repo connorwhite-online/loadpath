@@ -6,6 +6,12 @@
    "allowedGB": 10.27,
    "commit": "072c1680"
   },
+  "flipper-one": {
+   "peakGB": 12.74,
+   "seconds": 358,
+   "allowedGB": 12.8,
+   "commit": "072c1680"
+  },
   "so-arm-base-mount-stall": {
    "peakGB": 5.22,
    "seconds": 1842,
