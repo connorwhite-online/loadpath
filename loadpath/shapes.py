@@ -1232,6 +1232,48 @@ def posed(shape: Shape, R, t) -> Shape:
     return Posed(shape, R, t)
 
 
+class Hull(Shape):
+    """Convex hull of points: a taper, a wedge, a frustum with a square base.
+    {"type": "hull", "points": [[x, y, z], ...]}. Its faces are exact planes,
+    so a lattice or field clipped by it gets sharp, clean cut edges (sharp.py
+    does the boolean exactly) instead of the nicked edge marching cubes leaves
+    where a thin sheet meets a plane at a grazing angle. The distance is exact
+    inside and on the surface and a lower bound outside (the largest plane
+    distance), which is all a boolean needs."""
+
+    kind = "hull"
+
+    def __init__(self, points):
+        from scipy.spatial import ConvexHull
+
+        pts = np.asarray(points, float)
+        if pts.ndim != 2 or pts.shape[1] != 3 or len(pts) < 4 or not np.all(np.isfinite(pts)):
+            raise ValueError("hull needs 'points': at least four [x, y, z] points that are not all in one plane")
+        try:
+            hull = ConvexHull(pts)
+        except Exception as exc:  # noqa: BLE001 - qhull's own message is long
+            raise ValueError("hull points must span a volume (not all in one plane or on one line)") from exc
+        self.points = pts[hull.vertices]
+        # one plane per distinct facet: outward unit normal n and offset c, inside is n.p <= c
+        eq = np.unique(np.round(hull.equations, 9), axis=0)
+        self.n, self.c = eq[:, :3], -eq[:, 3]
+        self._hull = hull
+
+    def sdf(self, p):
+        p = np.asarray(p, float)
+        return np.max(p @ self.n.T - self.c, axis=-1)
+
+    def bounds(self):
+        return self.points.min(axis=0), self.points.max(axis=0)
+
+    def to_manifold(self):
+        import manifold3d as m3d
+        return m3d.Manifold.hull_points(self.points)
+
+    def to_spec(self):
+        return {"type": "hull", "points": self.points.tolist()}
+
+
 class Cone(Shape):
     """Flat-capped cone (a frustum) from p0 (radius r0) to p1 (radius r1): a
     countersink, a taper. {"type": "cone", "p0": [..], "p1": [..], "r0": 3.2,
@@ -1455,6 +1497,8 @@ def _shape(spec, base_dir):
         c = _vec(spec["center"], name="cylinder center")
         half = 0.5 * float(spec["length"]) * a
         return Cylinder(c - half, c + half, spec["r"], r_inner)
+    if kind == "hull":
+        return Hull(spec["points"])
     if kind == "cone":
         return Cone(spec["p0"], spec["p1"], spec["r0"], spec["r1"])
     if kind == "sphere":

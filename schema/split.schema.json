@@ -556,6 +556,33 @@
       ],
       "additionalProperties": false
     },
+    "hull": {
+      "type": "object",
+      "description": "Convex hull of points (a taper, a wedge, a square frustum): exact planar faces, so a lattice clipped by it gets clean cut edges.",
+      "properties": {
+        "type": {
+          "const": "hull"
+        },
+        "points": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "minItems": 3,
+            "maxItems": 3,
+            "description": "[x, y, z]"
+          },
+          "minItems": 4
+        }
+      },
+      "required": [
+        "type",
+        "points"
+      ],
+      "additionalProperties": false
+    },
     "sphere": {
       "type": "object",
       "properties": {
@@ -898,8 +925,8 @@
       "additionalProperties": false
     },
     "shape": {
-      "title": "a shape object (box, cylinder, tube, cone, sphere, heightfield, mesh, brep, faces, sdf, union, turned, intersect, subtract)",
-      "description": "A shape: box, cylinder (tube), cone, sphere, heightfield, mesh, brep, faces, sdf, union, turned, intersect or subtract. Units mm.",
+      "title": "a shape object (box, cylinder, tube, cone, hull, sphere, heightfield, mesh, brep, faces, sdf, union, turned, intersect, subtract)",
+      "description": "A shape: box, cylinder (tube), cone, hull, sphere, heightfield, mesh, brep, faces, sdf, union, turned, intersect or subtract. Units mm.",
       "oneOf": [
         {
           "$ref": "#/$defs/box"
@@ -909,6 +936,9 @@
         },
         {
           "$ref": "#/$defs/cone"
+        },
+        {
+          "$ref": "#/$defs/hull"
         },
         {
           "$ref": "#/$defs/sphere"
@@ -948,6 +978,7 @@
           "cylinder": "#/$defs/cylinder",
           "tube": "#/$defs/cylinder",
           "cone": "#/$defs/cone",
+          "hull": "#/$defs/hull",
           "sphere": "#/$defs/sphere",
           "mesh": "#/$defs/mesh",
           "brep": "#/$defs/brep",

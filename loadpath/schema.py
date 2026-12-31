@@ -74,6 +74,15 @@ _SHAPES = {
         "required": ["type", "p0", "p1", "r0", "r1"],
         "additionalProperties": False,
     },
+    "hull": {
+        "type": "object",
+        "description": "Convex hull of points (a taper, a wedge, a square frustum): exact planar faces, so a lattice "
+                       "clipped by it gets clean cut edges.",
+        "properties": {"type": {"const": "hull"},
+                       "points": {"type": "array", "items": _VEC3, "minItems": 4}},
+        "required": ["type", "points"],
+        "additionalProperties": False,
+    },
     "sphere": {
         "type": "object",
         "properties": {"type": {"const": "sphere"}, "center": _VEC3, "r": _POS},
@@ -190,12 +199,12 @@ _SHAPES = {
         "additionalProperties": False,
     },
 }
-_SHAPE_TYPES = {"box": "box", "cylinder": "cylinder", "tube": "cylinder", "cone": "cone", "sphere": "sphere",
+_SHAPE_TYPES = {"box": "box", "cylinder": "cylinder", "tube": "cylinder", "cone": "cone", "hull": "hull", "sphere": "sphere",
                 "mesh": "mesh", "brep": "brep", "faces": "faces", "sdf": "sdf", "heightfield": "heightfield", "union": "union", "turned": "turned", "intersect": "intersect", "subtract": "subtract"}
 
 _SHAPE = {
-    "title": "a shape object (box, cylinder, tube, cone, sphere, heightfield, mesh, brep, faces, sdf, union, turned, intersect, subtract)",
-    "description": "A shape: box, cylinder (tube), cone, sphere, heightfield, mesh, brep, faces, sdf, union, turned, intersect or subtract. "
+    "title": "a shape object (box, cylinder, tube, cone, hull, sphere, heightfield, mesh, brep, faces, sdf, union, turned, intersect, subtract)",
+    "description": "A shape: box, cylinder (tube), cone, hull, sphere, heightfield, mesh, brep, faces, sdf, union, turned, intersect or subtract. "
                    "Units mm.",
     "oneOf": [{"$ref": f"#/$defs/{k}"} for k in _SHAPES],
     "x-discriminator": {"property": "type", "mapping": {k: f"#/$defs/{v}" for k, v in _SHAPE_TYPES.items()}},

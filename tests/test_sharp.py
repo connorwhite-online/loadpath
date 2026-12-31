@@ -660,3 +660,29 @@ def main():
 
 if __name__ == "__main__":
     main()
+
+
+def test_hull_envelope_clips_a_lattice_with_exact_planes():
+    """A square frustum given as a hull is an exact leaf, so a gyroid clipped by it is cut by manifold3d on the
+    true planes (no marching-cubes nicks where a thin sheet meets a tapered face at a grazing angle)."""
+    import numpy as np
+    from loadpath.fields import FieldGraph
+    from loadpath.shapes import shape_from_spec
+    from loadpath.sharp import plan, has_exact
+
+    pts = [[-10, -10, 0], [10, -10, 0], [10, 10, 0], [-10, 10, 0], [-6, -6, 12], [6, -6, 12], [6, 6, 12], [-6, 6, 12]]
+    h = shape_from_spec({"type": "hull", "points": pts})
+    assert abs(h.to_manifold().volume() - 12 * (400 + 240 + 144) / 3) < 1e-6   # frustum volume: h (A0 + sqrt(A0 A1) + A1) / 3
+    assert h.sdf(np.array([[0, 0, 6]]))[0] < 0 < h.sdf(np.array([[12, 0, 0]]))[0]
+    assert abs(h.sdf(np.array([[8, 0, 6]]))[0]) < 1.0
+    g = FieldGraph({"nodes": {"env": {"op": "shape", "shape": {"type": "hull", "points": pts}},
+                              "core": {"op": "lattice", "type": "gyroid", "cell": 6, "density": 0.3},
+                              "part": {"op": "intersect", "inputs": ["core", "env"]}},
+                    "output": "part", "mesh": {"pitch": 0.5}})
+    assert has_exact(plan(g))
+    m = g.mesh()
+    assert m.is_watertight
+    # every vertex on the tapered face lies on its plane to a hair
+    n, c = h.n, h.c
+    d = np.abs(m.vertices @ n.T - c).min(axis=1)
+    assert (d < 1e-3).sum() > 100
