@@ -282,6 +282,15 @@ def expand_fasteners(d: dict) -> dict:
                      "threadLength": float(f.get("threadLength", 2.0 * nominal)) if end_kind == "thread" else 0.0,
                      "insert": float(f["insert"]) if f.get("insert") else None,
                      "grip": grip, "head": head})
+        if "insertPullout" in f:
+            rating = f["insertPullout"]
+            if end_kind != "thread" or not info[-1]["insert"] or not 0 < info[-1]["insert"] < np.inf:
+                raise ValueError(f"{label}.insertPullout needs end 'thread' and a positive insert diameter")
+            force = rating.get("force") if isinstance(rating, dict) else None
+            if (isinstance(force, bool) or not isinstance(force, (int, float)) or not 0 < force < np.inf
+                    or not isinstance(rating.get("source"), str) or not rating["source"].strip()):
+                raise ValueError(f"{label}.insertPullout needs a positive finite force (N) and a source citation")
+            info[-1]["insertPullout"] = {"force": force, "source": rating["source"].strip()}
         if end_kind not in ("face", "thread", "none"):
             raise ValueError(f"{label}.end must be 'face', 'thread' or 'none'")
         head_on = str(f.get("headOn", "this"))

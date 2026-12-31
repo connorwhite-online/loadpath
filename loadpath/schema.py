@@ -659,6 +659,11 @@ _FASTENER = {
         "threadLength": {**_POS, "description": "end 'thread': engagement length past the grip (default 2x the "
                                                 "screw's diameter)."},
         "insert": {**_POS, "description": "Heat-set insert or nut outer diameter, mm; else a tapped hole."},
+        "insertPullout": {"type": "object", "required": ["force", "source"],
+                          "description": "For a threaded insert, cite a pull-out rating for the actual insert, "
+                                         "host material, process and engagement. No rating is inferred from diameter.",
+                          "properties": {"force": {**_POS, "description": "Rated axial pull-out force in N."},
+                                         "source": {"type": "string", "pattern": r"\S"}}},
         "preload": {"type": "number", "minimum": 0,
                     "description": "N. Default: a quarter of what the seat can bear in this material, at most "
                                    "what a class 8.8 screw is tightened to."},

@@ -111,7 +111,7 @@ Open, in order of weight:
    ports and flow. (gap 12)
 6. **Strength set by something the study drew:** how much radius a notch needs; a bore held rigidly all round
    ([PHYSICS.md](PHYSICS.md) open item 1); the PETG/PLA reading length is assumed. (gap 7)
-7. **Joint capacity:** an insert's or wood's own rating; clamp force on a tube. (gap 9)
+7. **Joint capacity:** wood's own rating; clamp force on a tube. (gap 9)
 8. **Governing limit named in `check`** before a run, not after two failed tries. (gap 10)
 9. **Editability:** warm start for moved features, local surface refit, stable IDs beyond named faces
    ([REBUILD.md](REBUILD.md)).
@@ -142,7 +142,7 @@ Open, in order of weight:
     twice the element size, so refining to 1.2 mm moved the read onto the rigid screw support's edge and dropped
     2.66 to 2.18; with the band held at 3 mm, 1.5 mm and 1.2 mm read 2.66 and 2.65. The screw's force over its
     head's rim is known from the reactions: check that by
-    hand formula before the search, and say so. Open: an insert's own pull-out at about 1 kN is not checked.
+    hand formula before the search, and say so. Open: confirm a pull-out rating for this SLS host (gap 9).
     **Candidate: a local cut-out model.** Cut the region round one bore, drive its cut faces with the displacements
     of the full solve, refine only there, and read stress at the material's averaging distance (scripts were
     scratch, not in the library). On the turret it showed that the point peak at the bore edge never settles

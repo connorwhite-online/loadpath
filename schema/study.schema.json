@@ -6307,6 +6307,25 @@
           "exclusiveMinimum": 0,
           "description": "Heat-set insert or nut outer diameter, mm; else a tapped hole."
         },
+        "insertPullout": {
+          "type": "object",
+          "required": [
+            "force",
+            "source"
+          ],
+          "description": "For a threaded insert, cite a pull-out rating for the actual insert, host material, process and engagement. No rating is inferred from diameter.",
+          "properties": {
+            "force": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "description": "Rated axial pull-out force in N."
+            },
+            "source": {
+              "type": "string",
+              "pattern": "\\S"
+            }
+          }
+        },
         "preload": {
           "type": "number",
           "minimum": 0,

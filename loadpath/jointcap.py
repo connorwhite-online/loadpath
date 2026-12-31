@@ -13,6 +13,10 @@ the screw holds:
 - an `end: "thread"` screw tapped into this part (no insert): the thread
   strips in the part's own material, shear over about half the cylinder
   the thread occupies, 0.6 x its strength.
+- a rated insert: conservatively charge the full fresh preload plus the
+  absolute axial reaction, with no credit for unloading the joint. Checked
+  against hand sums across cases in tests/test_jointcap.py. The caller
+  must match the cited rating to the actual insert and host.
 
 What it cannot see is named, not guessed: a screw into wood, a wall or an
 insert whose own rating is not in the study; a clamp that holds by friction
@@ -62,6 +66,8 @@ def joint_capacity(study, reactions, goal_sf=None, material=None):
             strip = _SHEAR_OF_TENSILE * mat.strength * _STRIP_AREA * np.pi * f["diameter"] * f["threadLength"]
         # per case: the screw's own reactions added up
         names = [c["name"] for c in mine[0]["cases"]]
+        rating = f.get("insertPullout")
+        pullout = pull_case = slip_case = None
         worst = None
         for i, name in enumerate(names):
             if name == "preload":
@@ -73,11 +79,26 @@ def joint_capacity(study, reactions, goal_sf=None, material=None):
             m_bolt = 1.0 / np.sqrt(util) if util > 0 else float("inf")
             m_strip = strip / tens if strip and tens > 0 else float("inf")
             m = min(m_bolt, m_strip)
+            if rating:
+                if slip_case is None or shear > slip_case["shear"]:
+                    slip_case = {"case": name, "shear": shear}
+                demand = preload.get(fid, 0.0) + tens
+                margin = rating["force"] / demand if demand else float("inf")
+                if pullout is None or demand > pullout["demand"]:
+                    pullout = {**rating, "case": name, "demand": demand,
+                               "preload": preload.get(fid, 0.0), "margin": margin if demand else None}
+                    pull_case = {"case": name, "tension": tens, "shear": shear, "margin": margin,
+                                 "limitedBy": "insert pull-out"}
             if worst is None or m < worst["margin"]:
                 worst = {"case": name, "tension": tens, "shear": shear, "margin": float(m),
                          "limitedBy": "thread strip" if m_strip < m_bolt else "screw"}
         if worst is None:
             continue
+        # A governing pull-out case must not hide a screw overload in another case.
+        screw = worst
+        if pull_case and pull_case["margin"] < worst["margin"]:
+            worst = pull_case
+        slip_case = slip_case or worst
         slip = mu * keep * preload.get(fid, 0.0)
         sep = None
         if preload.get(fid, 0.0) > 0 and f.get("grip", 0) > 0 and f.get("head"):
@@ -90,10 +111,15 @@ def joint_capacity(study, reactions, goal_sf=None, material=None):
         row = {"fastener": fid, "size": f["size"], "grade": f["grade"], "tensionLimit": float(t_cap),
                "shearLimit": float(v_cap), **({"stripLimit": float(strip)} if strip else {}), **worst,
                "slipLimit": float(slip), "friction": mu, "frictionAssumed": not mu_set,
-               "slips": bool(slip > 0 and worst["shear"] > slip), **(sep or {})}
+               "slips": bool(slip > 0 and slip_case["shear"] > slip), **(sep or {})}
+        if pullout:
+            row["insertPullout"] = pullout
+        elif f["end"] == "thread" and f.get("insert"):
+            warns.append(f"fastener {fid}: insert pull-out unchecked. Supply fasteners[].insertPullout "
+                         "with force (N) and source for this insert and host")
         rows.append(row)
         if row["slips"]:
-            warns.append(f"fastener {fid}: its {worst['shear']:.0f} N across (case {worst['case']!r}) is over what the "
+            warns.append(f"fastener {fid}: its {slip_case['shear']:.0f} N across (case {slip_case['case']!r}) is over what the "
                          f"clamp holds by friction ({slip:.0f} N: {mu:g} x {keep * preload.get(fid, 0.0):.0f} N kept"
                          f"{'' if mu_set else ', friction assumed'}), so the part slips until the bore bears on the "
                          "screw: the joint has the clearance hole's play. Add a dowel or a locating pin, or more clamp")
@@ -103,9 +129,13 @@ def joint_capacity(study, reactions, goal_sf=None, material=None):
                          f"pulling along it (case {worst['case']!r}; the screw takes {sep['jointConstant']:.2f} of it, "
                          f"the clamp keeps {keep * preload[fid]:.0f} N; wants {need:g}): more preload, a stiffer "
                          "clamped part, or more screws")
-        if worst["margin"] < need:
+        if pullout and pullout["margin"] is not None and pullout["margin"] < need:
+            warns.append(f"fastener {fid}: insert pull-out margin {pullout['margin']:.2f} in case "
+                         f"{pullout['case']!r} (wants {need:g}). Rated {pullout['force']:g} N against "
+                         f"{pullout['demand']:g} N including preload. Check a higher-rated insert or share the load")
+        if screw["margin"] < need:
             warns.append(f"fastener {fid} ({f['size'] or 'd' + format(f['diameter'], 'g')}, class {f['grade']}) "
-                         f"reads {worst['margin']:.2f} against its {worst['limitedBy']} in case "
-                         f"{worst['case']!r} (carries {worst['tension']:.0f} N along, {worst['shear']:.0f} N across; "
+                         f"reads {screw['margin']:.2f} against its {screw['limitedBy']} in case "
+                         f"{screw['case']!r} (carries {screw['tension']:.0f} N along, {screw['shear']:.0f} N across; "
                          f"wants {need:g}): a larger screw or a higher class (fasteners[].grade), or more screws")
     return rows, warns
