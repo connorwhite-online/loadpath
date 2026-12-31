@@ -270,7 +270,8 @@ numbers (connectors.py): `usb-c` is 20 N in, 20 N out (the top of the
 spec's 5-20 N and 8-20 N ranges, the stiffest new socket), and 8 N across
 the plug's thin side and 20 N across its wide side, 15 mm out from the
 socket's front edge (the 4-axis continuity test); `usb-a` and
-`usb-micro-b` are there too. Any number overrides (`insert`, `withdraw`,
+`usb-micro-b` are there too, and `hdmi-a`, `hdmi-c`, `hdmi-d`, `audio-3.5`, `barrel`, `microsd` and `rj45`, each from a maker's own
+specification: of those only `hdmi-d` has a side force. Any number overrides (`insert`, `withdraw`,
 `side {thin, wide}`, `lever`). `abuse: true` adds the wrenching moments at
 which the plug itself may break (USB-C 2.0 N·m and 3.5 N·m), held to a
 safety factor of 1 of their own (the product only has to outlast the

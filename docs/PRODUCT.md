@@ -63,7 +63,7 @@ this was written, nothing in loadpath read a list, so every column was zero:
 |---|---|---|---|---|---|
 | TinyWATCH S3 | 9 of 9 | 3 of 4 | 0.01 mm | 5 of 5 | 5 |
 | room multisensor | 54 of 55 | 2 of 2 | 14.5 mm | 4 of 4 | 5 |
-| Omi pendant | 84 of 88 | 4 of 6 | 1.7 mm | 0 of 2 | 15 |
+| Omi pendant | 84 of 88 | 4 of 6 | 1.7 mm | 0 of 2 | 13 |
 | Ubo Pod | 6 of 8 | 2 of 3 | 8.6 mm | 6 of 10 | 10 |
 | Near-DAP case | 5 of 5 | 1 of 1 | 10.5 mm | 6 of 6 | 5 |
 
@@ -74,6 +74,10 @@ watch's display, the multisensor's air sensor, no maker's figure read) are the o
 The large size errors are what a list cannot hold: the multisensor's board file has no radar or carbon monoxide module on it, the Near-DAP board's documents
 give no height for its headers, and the Omi's motor is bigger in its CAD than on its own list. For the Ubo's side board the 8.6 mm is the other way round: our
 interior case trims it, and the size read here is the whole file's.
+
+Of the 194 lines to be placed in 30 published lists, 54 come back drawn: 1 with every figure from a source, 38 with something assumed and said,
+12 with a question open, 3 as a box of the size on the list. It was 25 before partlib.py had modules, key switches and encoders. The other 138 are asked
+about; most are a product's own boards, development boards devboards.py does not have, and names that say no size.
 
 Planned with `loadpath enclosure` (no `--run`; 4 cores, 15 GB, one at a time) beside our hand-written briefs for the same products, which have the makers'
 parts and margins chosen by hand:
@@ -95,5 +99,6 @@ So a list alone makes a sound brief for each of the five, and a finished product
 
 - It does not know where a magnet or a motor should sit unless something on the list or the form says so: it goes where the interior has least to carry.
 - One port alone does not say which way up its board is. `enclosure` tries both and keeps whichever layout costs less by its own measure; give a second port, or the brief's `rotate`.
-- A plug with no published force in connectors.py (HDMI, Ethernet, an audio jack) loads nothing, and the report says so.
+- A plug with no published force in connectors.py (USB-B, USB mini-B) loads nothing, and the report says so. HDMI A and C, the 3.5 mm jack, the barrel jack, microSD and
+  Ethernet are pushed and pulled only: no maker's side force for them was found, so nobody trips over their cable here.
 - Wires, antennas and heat limits have to be added to the brief by hand ([WIRES.md](WIRES.md), [ANTENNA.md](ANTENNA.md)).

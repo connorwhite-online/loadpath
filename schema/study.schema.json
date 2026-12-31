@@ -5637,7 +5637,7 @@
           "properties": {
             "type": {
               "type": "string",
-              "description": "connectors.CONNECTORS key: usb-c, usb-a, usb-micro-b (or give insert and withdraw)"
+              "description": "connectors.CONNECTORS key: usb-c, usb-a, usb-micro-b, hdmi-a, hdmi-c, hdmi-d, audio-3.5, barrel, microsd, rj45 (or give insert and withdraw)"
             },
             "out": {
               "anyOf": [

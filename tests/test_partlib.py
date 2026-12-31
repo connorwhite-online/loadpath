@@ -7,7 +7,7 @@ loadpath/evals/interiors (fetched by sha256). On 2026-12-31, mm, as part minus C
 
     part here              CAD of it                         size, x y z            outline, worst point
     TYPE-C-31-M-12         TinyWATCH's HRO socket             0.00  0.00  0.09       0.03
-    UJ20-C-H-G-SMT-3A...   multisensor's TYPE-C-31-M-12       0.00 -0.01  0.00       0.01   (its shell alone)
+    UJ20-C-H-G-SMT-3A...   multisensor's TYPE-C-31-M-12       0.00  0.44  0.00       0.01   (its shell alone; ours has its contacts past it, 0.45 mm)
     generic USB-C          multisensor's TYPE-C-31-M-12       0.00 -0.01  0.00       0.01   (its shell alone)
     B3U-1000P-B            multisensor's B3U-1000P-B          0.00  0.00  0.00       0.15   (that model's cap has a flat; Omron draws it round)
     TL3315NF160Q           Ubo Pod's TL3315NF160Q             0.00  0.00 -0.05       (the dome's size is taken from this CAD)
@@ -53,7 +53,8 @@ def sections(mesh, axis, at):
 
 EVERY = [n for n, _, _ in partlib.known()]
 BY_CODE = ["LiPo 503035", "CR1220", "LR44", "CP1654", "21700 cell", "USB-C receptacle", "6x6x5 tactile switch", "PTS645SM43SMTR92", "coin motor 1034 vibration",
-           "disc magnet 6x2 mm", "S-05-02-N"]
+           "disc magnet 6x2 mm", "S-05-02-N", '0.96" SSD1306 I2C OLED', "TP4056 USB-C charger module", "Cherry MX compatible key switches", "Kailh Choc v1 switch",
+           "EC11 rotary encoder 15mm", "EC11 rotary encoder", "SS-12D00G4", "SK12D07VG3"]
 
 
 @pytest.mark.parametrize("name", EVERY + BY_CODE)
@@ -61,7 +62,7 @@ def test_every_part_is_one_closed_solid_the_size_it_says(name):
     p = find(line(name + (" battery" if name in ("AA", "AAA") else ""), maker="LiPol" if name == "LP503035" else ""))
     assert p.solid.is_watertight and p.solid.volume > 0 and p.solid.body_count == 1
     assert np.allclose(p.solid.extents, p.value("size"), atol=2e-3)
-    assert 0 < p.value("mass") < 0.1                                  # kg, not grams
+    assert 0 < p.value("mass") < 0.1 * p.value("cells", 1)            # kg, not grams (a holder is weighed with its cells in)
     assert p.solid.volume / 1000 * 8 >= p.value("mass") * 1000        # nothing heavier than steel
     for f in p.figures.values():
         assert f.kind == "given" or len(f.ref) > 20, f
@@ -139,8 +140,8 @@ def test_half_a_name_is_a_question_never_a_part():
                  "1.28 round LCD", "USB-C vertical receptacle", "SKRPACE010"):
         p = find(line(name))
         assert p.solid is None and not p.placeable and p.missing[0]["ask"], name
-    near = find(line("USB4105-GF-A USB-C receptacle"))
-    assert near.missing and "USB4105" in near.missing[0]["ask"] and near.figures["size"].kind == "assumed"
+    near = find(line("USB4085-GF-A USB-C receptacle"))
+    assert near.missing and "USB4085" in near.missing[0]["ask"] and near.figures["size"].kind == "assumed"
     other = find(line("TYPE-C-31-M-12A"))                            # one letter from a part with a sheet
     assert other.missing and other.figures["size"].kind == "assumed"
 
@@ -150,6 +151,84 @@ def test_what_only_sounds_like_a_part_is_left_alone():
                  "MAX98357A speaker amplifier", "M3x8 screw", "JST PH connector", "ESP32-S3 dev board", "speaker mesh", "MAGNETIC SENSOR A3144", "Battery door"):
         assert find(line(name)) is None, name
     assert find(line("LiPo 503035", file="cell.step")) is None       # its own CAD is better than ours
+
+
+def test_a_module_shows_what_lights_up_and_is_held_by_its_own_holes():
+    for name, glass, lit in (("ADA326", (26.67, 19.304), (21.744, 10.864)), ("ADA938", (34.5, 23.0), (29.42, 14.7)), ("ADA4440", (30.0, 11.5), (22.384, 5.584)),
+                             ("DFR0650", (27.6, 20.3), (21.744, 10.864))):
+        p = find(line(name))
+        m, = p.mouths
+        assert m.use == "look" and np.allclose(np.ptp(m.outline, axis=0), lit)
+        top = p.solid.bounds[1][2]
+        pane = sections(p.solid, 2, top - 0.2)[0]
+        assert np.allclose(np.ptp(pane, axis=0), glass, atol=1e-3)                    # the glass is not its lit part
+        off = np.asarray(m.centre[:2]) + np.asarray(m.outline)
+        assert (off.min(0) > pane.min(0)).all() and (off.max(0) < pane.max(0)).all()
+        t, holes = p.value("thickness"), p.value("holes")
+        assert len(holes) == 4
+        assert name == "DFR0650" and "mount" not in p.component or len(p.component["mount"]["holes"]) == 4         # 2.0 mm holes take no screw kept here
+        for h in holes:                                                               # open right through, with room for a washer over and under
+            at = np.array([*h["at"], 0.0])
+            ring = at + np.array([[r * math.cos(a), r * math.sin(a), z] for r in (0.0, 0.45 * h["drill"]) for a in np.linspace(0, 6, 9) for z in (-0.5, t / 2, t + 0.5)])
+            assert not p.solid.contains(ring).any()
+
+
+def test_adafruits_boards_go_by_number_or_by_the_one_chip_and_nobody_elses_do():
+    for name, kind in (("Adafruit IMU Fusion Breakout - BNO055 4646", "board"), ("Adafruit I2S 3W Class D Amplifier Breakout - MAX98357A", "board"), ("Adafruit 326", "display"),
+                       ("Adafruit HUSB238 USB-C PD Switchable Breakout 5991", "board")):
+        assert find(line(name)).kind == kind and not find(line(name)).missing, name
+    for name in ("MAX98357A breakout", "BNO055 module", "Adafruit STEREO MAX98357 breakout", "Adafruit product 13260"):
+        assert find(line(name)) is None, name
+    assert find(line("Raspberry Pi Camera Module 3 Wide")) is None                    # its lens is another
+    c = find(line("Raspberry Pi Camera Module 3", kind="camera"))
+    assert np.allclose(np.hypot(*np.asarray(c.mouths[0].outline).T), 5.75 / 2, atol=1e-5)
+
+
+def test_common_boards_are_drawn_with_a_question_and_a_bare_diagonal_is_not_drawn():
+    for name in ('0.96" SSD1306 I2C OLED', "TP4056 LiPo charger Type-C"):
+        p = find(line(name))
+        assert p.placeable and p.missing[0]["ask"].startswith("Whose") and {"size", "mass"} <= {q["what"] for q in p.assumed}
+    for name in ('0.91" OLED', '0.96" OLED', "0.91 inch OLED display 128x32"):
+        p = find(line(name))
+        assert not p.placeable and p.missing, name
+    assert "38" in find(line('0.91" OLED')).missing[0]["ask"]
+    assert find(line("LiPo charger TP4056 micro USB")) is None
+
+
+def test_keys_knobs_and_slides():
+    for name in ("MX brown switches", "Cherry MX compatible key switches", "Mechanical MX Switches"):
+        assert find(line(name)).kind == "key-switch" and size(name)[:2] == [15.6, 15.6]
+    for name in ("MX Low Profile keycaps", "SW_Gateron_LowProfile_HotSwap_PTH1", "Choc keycaps", "MX hot swap socket", "Kailh Choc v2 switch"):
+        assert find(line(name)) is None, name
+    q = np.asarray(find(line("MX switch")).mouths[0].outline)
+    assert len(q) == 12                                              # a cross, not the square round it
+    long, short = find(line("EC11 encoder 20mm")), find(line("EC11 encoder (15mm)", kind="knob"))
+    assert abs(long.value("size")[2] - short.value("size")[2] - 5) < 1e-6 and not short.missing
+    assert find(line("EC11 rotary encoder")).missing[0]["what"] == "shaft length"
+    d = np.asarray(short.mouths[0].outline)                          # a D: round but for its flat
+    assert abs(np.ptp(d[:, 0]) - 6.0) < 1e-3 and abs(np.ptp(d[:, 1]) - 4.5) < 1e-3
+    assert find(line("knurled knob", kind="knob")) is None
+    knob = np.asarray(find(line("SS-12D00G 5mm switch")).mouths[0].outline)
+    assert np.allclose(np.ptp(knob, axis=0), [3.5, 1.5])             # 1.5 mm and the 2 mm it moves
+    assert size("SS-12D00G 5mm switch")[2] - size("SS12D00G3")[2] == 2 and not find(line("SS-12D00 slide switch")).placeable
+
+
+def test_a_magnet_however_its_size_is_written():
+    assert size("N52 magnet;D3*H3mm") == [3, 3, 3] and size("4x 4x2mm neodymium disc magnets") == [4, 4, 2]
+    assert size("disc magnet 3 x 3 mm") == [3, 3, 3] and size("disc magnet 6 x2 mm") == [6, 6, 2]
+    b = find(line("12×3×1mm Neodymium Magnet", size=[12, 3, 1]))
+    assert b.value("size") == [12, 3, 1] and abs(b.value("mass") - 0.2736e-3) < 1e-7 and not b.missing
+
+
+def test_what_the_drawings_show_that_their_text_did_not_say():
+    legs = find(line("DX07S024JAA"))
+    assert abs(legs.solid.bounds[0][2] + 0.9) < 1e-6 and "legs" in {q["what"] for q in legs.assumed}
+    assert abs(find(line("UJ20-C-H-G-SMT-3A-P16-TR")).value("size")[1] - 7.75) < 1e-6
+    s = find(line("TL3315NF160Q")).solid
+    assert not s.contains([[2.1, 2.1, 0.3]]).any() and s.contains([[2.1, 0.0, 0.3]]).all()
+    assert "rim" not in {q["what"] for q in find(line("CDM-20008")).assumed}
+    g = find(line("USB4105-GF-A"))
+    assert not g.missing and g.figures["size"].kind == "datasheet" and abs(g.solid.bounds[1][2] - 3.31) < 1e-3 and g.mouths[0].centre[2] == 1.73
 
 
 def test_what_the_list_says_counts():
@@ -171,7 +250,7 @@ def test_the_data_file_says_where_everything_is_from():
     for s in d["sources"].values():
         assert s["doc"] and (s["url"].startswith("https://") or "manifest.json" in s["url"])
     used = set()
-    for e in d["parts"]:
+    for e in d["parts"] + d["generics"]:
         assert e["src"] in d["sources"], e["names"]
         used |= {e["src"], e.get("also", e["src"])}
         for how in e.get("scaled", {}).values():

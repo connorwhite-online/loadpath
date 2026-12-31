@@ -95,7 +95,7 @@ that way, at mid height.
   holes falls back to a cradle. The optimizer grows what carries the
   sleeves to the skin: the drop cases put the board's mass (laminate,
   parts, connectors) through them, as a real board's inertia goes.
-- **Plug loads.** A USB-C, USB-A or micro-B connector aligned to an opening
+- **Plug loads.** A connector connectors.py has forces for (USB-C, USB-A, micro-B, HDMI, 3.5 mm audio, barrel, microSD) aligned to an opening
   gets its plug cases (connectors.py: 20 N in, 20 N out, 8 N and 20 N
   sideways at 15 mm for USB-C), through the screws' sleeves, with the
   board's travel capped so the solder joints are not flexed.

@@ -253,7 +253,8 @@ _KEEP_OUT = {
                                           "report fits gives the as-built band and whether the fit holds."},
                    "connector": {"type": "object", "properties": {
                        "type": {"type": "string", "description": "connectors.CONNECTORS key: usb-c, usb-a, "
-                                                               "usb-micro-b (or give insert and withdraw)"},
+                                                               "usb-micro-b, hdmi-a, hdmi-c, hdmi-d, audio-3.5, "
+                                                               "barrel, microsd, rj45 (or give insert and withdraw)"},
                        "out": {"anyOf": [{"type": "string", "pattern": "^[+-]?[xyz]$"}, _VEC3],
                                "description": "the way the plug comes out of the socket"},
                        "wide": {"anyOf": [{"type": "string", "pattern": "^[+-]?[xyz]$"}, _VEC3],
@@ -3637,7 +3638,7 @@ _PRESS = {"type": "object", "properties": {
 _CONNECTOR = {"type": "object", "properties": {
     "component": {"type": "string", "description": "the socket's component id (a board's connector: "
                                                    "installedOn the board, whose mount takes the loads)"},
-    "type": {"enum": ["usb-c", "usb-a", "usb-micro-b"],
+    "type": {"enum": ["usb-c", "usb-a", "usb-micro-b", "hdmi-a", "hdmi-c", "hdmi-d", "audio-3.5", "barrel", "microsd", "rj45"],
              "description": "the plug's spec loads (default usb-c: 20 N in, 20 N out, 8 N / 20 N sideways at "
                             "15 mm); any of the numbers below overrides it"},
     "name": {"type": "string", "description": "case name prefix (default the component id)"},
@@ -3687,8 +3688,8 @@ _KICAD = {"anyOf": [{"type": "string", "description": "the .kicad_pcb file"}, {"
         "out": {**_SIGNED_AXIS, "description": "which way it faces on the board, when the board cannot say"},
         "type": {"enum": ["usb-c", "usb-a", "usb-micro-b", "usb-mini-b", "usb-b", "hdmi-a", "hdmi-c", "hdmi-d", "audio-3.5",
                           "barrel", "microsd"],
-                 "description": "the socket, when the footprint name does not say (plug loads are known for the first three; "
-                                "the others need insert and withdraw)"},
+                 "description": "the socket, when the footprint name does not say (plug loads are known for all but "
+                                "usb-mini-b and usb-b, which need insert and withdraw)"},
         "plugLoads": {"type": "boolean", "description": "write its plug loads (loads.connector) when aligned "
                                                         "to an opening and typed (default true)"},
         "insert": _POS, "withdraw": _POS, "side": {"type": "object"}, "lever": _POS, "abuse": {"type": "boolean"},
