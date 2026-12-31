@@ -1,0 +1,85 @@
+"""What one line of a parts list becomes: a part loadpath can place, with every figure's source.
+
+A plain parts list names parts ("LiPo 503035", "USB-C receptacle TYPE-C-31-M-12"); an enclosure brief needs solids,
+masses and mating faces (docs/ENCLOSURE.md). The modules that know parts (cells and connectors, development boards, a
+KiCad board) all answer with a `Part`, so what reads the list and what writes the brief need to know only this.
+
+A figure is a value with where it came from. `kind` of a source is one of:
+
+- "datasheet": the maker's own figure, `ref` says which document;
+- "standard": a published standard's (IEC 60086 for a coin cell's code);
+- "code": read out of the part's own name by a stated rule (503035 is 5.0 x 30 x 35 mm);
+- "given": the parts list or the person said it;
+- "cad": measured on a file that was handed over;
+- "assumed": none of these. It is always listed in the report before anything runs, with what it was taken from.
+
+What nobody knows is not a figure: it goes in `missing`, and a part missing something its placing needs is not placed.
+Frames are the part's own, mm and kg.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+__all__ = ["Figure", "Mouth", "Part", "SOURCE_KINDS"]
+
+SOURCE_KINDS = ("datasheet", "standard", "code", "given", "cad", "assumed")
+
+
+@dataclass(frozen=True)
+class Figure:
+    """A value and where it came from."""
+    value: object
+    kind: str
+    ref: str = ""
+
+    def __post_init__(self):
+        if self.kind not in SOURCE_KINDS:
+            raise ValueError(f"source kind {self.kind!r}: one of {', '.join(SOURCE_KINDS)}")
+        if self.kind not in ("given", "cad") and not self.ref:
+            raise ValueError(f"a {self.kind} figure says what it was taken from (ref)")
+
+
+@dataclass
+class Mouth:
+    """Where a part shows through the outside: a socket's mouth, a button's cap, a lens, a speaker's cone.
+
+    outline: closed loop of [u, v] mm about `centre`, in the plane across `face`, along the part's own two other axes in
+    x, y, z order (the enclosure's convention for an opening). It is the part's own section there, not its bounding box and not the hole:
+    the gap round it and room for a plug belong to the opening."""
+    id: str
+    face: str                       # outward, in the part's frame: "-y"
+    centre: list                    # on the mating face
+    outline: list
+    connector: str | None = None    # connectors.CONNECTORS key: its plug loads
+    use: str = "plug"               # plug | press | look | sound | reach (pins, a knob)
+    source: Figure | None = None
+
+
+@dataclass
+class Part:
+    """A part to place, and what is known, assumed and missing about it."""
+    id: str
+    name: str                       # as the parts list has it
+    kind: str                       # "pouch-cell", "coin-cell", "usb-c", "tact-switch", "dev-board", ...
+    solid: object = None            # trimesh.Trimesh or manifold3d.Manifold, own frame, or None when only the size is known
+    figures: dict = field(default_factory=dict)       # {"size": Figure, "mass": Figure, "growth": ..., "maxTemp": ...}
+    mouths: list = field(default_factory=list)
+    component: dict = field(default_factory=dict)     # enclosure component keys it settles (kind, held, mount, ports, rotate)
+    on: str | None = None           # id of the board it is soldered to; its solid is then in that board's frame
+    missing: list = field(default_factory=list)       # [{"what", "why", "ask"}]
+
+    @property
+    def assumed(self) -> list:
+        """[{"what", "value", "from"}] of every figure nobody published for this part."""
+        rows = [{"what": k, "value": f.value, "from": f.ref} for k, f in self.figures.items() if f.kind == "assumed"]
+        return rows + [{"what": f"mouth {m.id}", "value": m.face, "from": m.source.ref} for m in self.mouths
+                       if m.source is not None and m.source.kind == "assumed"]
+
+    @property
+    def placeable(self) -> bool:
+        """Whether there is a body to place."""
+        return self.solid is not None or "size" in self.figures
+
+    def value(self, key, default=None):
+        f = self.figures.get(key)
+        return default if f is None else f.value
