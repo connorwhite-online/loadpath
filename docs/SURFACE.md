@@ -524,6 +524,28 @@ dropped. On the optimized bridge fairing the mesh first gave no gain (249 of
 483 wavy faces before, 267 of 533 at 0.1 mm, 243 of 398 at 0.3 mm) and parted
 a thin link; `meshfair.fair_mesh` now never thins a neck.
 
+Waves of two cage edges (same day, #222). `surface-check` sizes a wave that repeats inside a face
+(`faceWiggle`, docs/CLASS-A.md). On what `loadpath surface` wrote, 149 of 252 flagged faces had half a wavelength under
+1.2 cage edges, bunched at one edge (speaker 52 of 116, tool grip 47 of 63, canopy 29 of 43, bridge 21 of 30). The
+bicubic's own ripple there (`subd.span_ripple`) is mostly under a tenth of what the face read: the control points
+alternate, following the mesh's noise within the tolerance. One bending weight served the whole part, and
+the tightest rim used the tolerance up first (on the canopy the first rung already missed, so it had no
+bending at all). Each control point now has its own weight, raised while the faces round it have tolerance to
+spare (`subd._place_bending`, up to six more fits). `loadpath surface` before and after, the same cages, tolerance
+0.1 mm, four shared cores; all valid and closed, no edge over the tangent or stripe-kink limits:
+
+| | flagged faces | summed height of waves under 1.2 cage edges, um | p99 mm | max mm | s |
+|---|---|---|---|---|---|
+| speaker exterior (evals/products), 219 faces | 116 -> 93 | 1544 -> 1140 | 0.097 -> 0.077 | 0.49 -> 0.51 | 364 -> 339 |
+| tool grip exterior, 153 faces | 63 -> 37 | 491 -> 217 | 0.080 -> 0.071 | 0.33 -> 0.34 | 130 -> 171 |
+| drone canopy, 143 faces | 43 -> 35 | 953 -> 627 | 0.095 -> 0.097 | 0.26 -> 0.26 | 88 -> 116 |
+| optimized bridge, 483 faces | 30 -> 24 | 270 -> 285 | 0.082 -> 0.093 | 0.27 -> 0.26 | 138 -> 186 |
+
+A weight per control point had been dropped earlier by the count of wavy faces, which does not see depth. What this does
+not touch: waves longer than about 1.4 cage edges and most of the bridge's, which are in the mesh (above), and those
+beside rims tighter than the cage (the speaker's port keeps rings below it), which need a finer cage there. None of the
+four passes Class A.
+
 First cage from curvature (same day): the first cage's edge is now the one
 at which a cubic follows the mesh's bends to the tolerance over 99% of its
 area, h = (384 x 0.9 tol / k^3)^(1/4) at the curvature k that 1% of the
