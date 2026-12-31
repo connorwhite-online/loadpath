@@ -438,11 +438,11 @@ def say(r: dict) -> str:
     if rest:
         s += " (or " + ", ".join(f"{up[k]:g} {_WORD[k]}" for k in rest) + ")"
     none = [k for k, v in ways.items() if k not in ok]
-    if none:
-        s += f"; nothing was found {' or '.join(_WORD[k] for k in none)}, up to {max(ways[k]['limit'] for k in none):.0f} mm"
     long = sorted({o for v in ok.values() for c in v["cut"].values() for o in c["through"]})
     bend = max(c["crease"] for c in ways[first]["cut"].values())
     return s + "; checked by placing them all in that form. " + (
+        f"Nothing was found {', '.join(_WORD[k] for k in none)}, up to {max(ways[k]['limit'] for k in none):.0f} mm. "
+        if none else "") + (
         f"{', '.join(long)} would get longer with it. " if long else "") + (
         f"The form curves where the length goes in: {bend:.0f} degrees to blend at the join. " if bend >= 1 else "") + \
         "The exterior is unchanged."
