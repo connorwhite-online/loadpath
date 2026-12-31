@@ -49,7 +49,13 @@ jobs:
             git merge-base --is-ancestor "$SHA_INPUT" origin/main || { echo "$SHA_INPUT is not on main's history"; exit 1; }
             ok=$(gh api "repos/$REPO/actions/runs?head_sha=$SHA_INPUT&per_page=100" \
               --jq '[.workflow_runs[]|select(.name=="tests" and .status=="completed" and .conclusion=="success")]|length')
-            test "${ok:-0}" -ge 1 || { echo "no completed, successful tests run for $SHA_INPUT"; exit 1; }
+            # a run replaced while queued leaves no run of its own; the "tests / verdict" status then
+            # says whether the later run that covered the commit passed, so a release needs no pause in pushes
+            if [ "${ok:-0}" -lt 1 ]; then
+              ok=$(gh api "repos/$REPO/commits/$SHA_INPUT/statuses?per_page=100" \
+                --jq '[.[]|select(.context=="tests / verdict")][0].state // ""')
+              test "$ok" = success || { echo "no successful tests run or 'tests / verdict' status for $SHA_INPUT"; exit 1; }
+            fi
             sha="$SHA_INPUT"
             git checkout --detach "$sha"
           fi
