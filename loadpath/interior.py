@@ -1143,6 +1143,7 @@ def _walls(r: _Reading) -> dict:
     """Thickness where a wall faces an axis squarely, by surface area."""
     from .processcheck import RULES, rules_for, _choose_pitch, _grid, _walls as forming_ball
     from .dfm_reference import limits
+    from .shapes import MeshShape
     rows = []
     for b in r.parts:
         ts, ws, ats = [], [], []
@@ -1187,13 +1188,15 @@ def _walls(r: _Reading) -> dict:
                 need = ref["minWall"]
                 pitch = _choose_pitch(b.mesh.extents, need)
                 grid, origin = _grid(b.mesh, np.eye(3), None, pitch)
-                w = forming_ball(grid, pitch, origin, need)
+                w = forming_ball(grid, pitch, origin, need,
+                                 sdf=MeshShape(b.mesh).exact_sdf if b.mesh.is_watertight else None)
             if w["ok"] is None:
                 rows.append(_row(f"{b.id}: thinnest wall", None, "unmeasured", "the grid could not resolve the minimum"))
             else:
                 rows.append(_row(f"{b.id}: thinnest wall", w.get("judgedWallMm"), "pass" if w["ok"] else "fail",
                                  f"{pr} forms walls from {need:g} mm" if w["ok"] else
-                                 f"{w['unformedVolumeMm3']:.1f} mm^3 too thin to form", limit={"min": need},
+                                 f"{w['unformedVolumeMm3']:.1f} mm^3 too thin to form, "
+                                 f"the largest piece at {w['unformed'][0]['at']}", limit={"min": need},
                                  fix="thicken it to the minimum"))
         else:
             rows.append(_row(f"{b.id}: thinnest wall", None, "unmeasured", f"no wall reading for {pr} here yet"))

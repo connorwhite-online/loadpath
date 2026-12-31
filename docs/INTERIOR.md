@@ -131,7 +131,7 @@ the same way with the same limits (2026-12-31):
 | product | pass | what fails |
 |---|---|---|
 | sensor puck, `loadpath enclosure` | 16 of 26 | loose board, battery and motor; no play in three seats; open door |
-| multisensor (FDM, snap fit) | 14 of 16 | USB-C face 1.3 mm deep in a 9.6 x 3.6 mm opening; a 0.6 mm front skin |
+| multisensor (FDM, snap fit) | 14 of 16 | USB-C face 1.3 mm deep in a 9.6 x 3.6 mm opening; the 0.5 mm skin left over the light pipe |
 | TinyWATCH S3 (FDM, screws and a hook) | 34 of 37 | USB-C face 1.9 mm deep in a 10.2 x 4.6 mm opening; the cell stand-in, whose shape is assumed, is 0.9 mm into the back and stops the back tilting off (a 22 x 22 x 3 mm cell does not) |
 
 Both hold every component; the puck holds none. Reading them found faults
@@ -142,4 +142,5 @@ and each was fixed by reading more of the geometry, with a test.
 ## Not read yet
 
 Strain in a snap's own hook, turning and sliding at once, and an FDM skin
-that lies flat on the bed, which can be thinner than a standing wall.
+that lies flat on the bed: the multisensor's 0.5 mm one is meant to glow and
+prints, but no published minimum for such a skin was found, so it fails.

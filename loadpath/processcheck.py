@@ -137,7 +137,7 @@ def _choose_pitch(extents, min_wall, pitch=None, budget=_BUDGET):
     return max(want, floor)
 
 
-def _walls(solid, pitch, origin, min_wall, rot=None, drawn=None, keep_points=False):
+def _walls(solid, pitch, origin, min_wall, rot=None, drawn=None, keep_points=False, sdf=None):
     """Walls under the process's minimum, judged by what the print loses.
 
     A powder bed forms what a ball of the minimum wall's diameter can sweep
@@ -151,7 +151,11 @@ def _walls(solid, pitch, origin, min_wall, rot=None, drawn=None, keep_points=Fal
     part fails. A percentile of ridge thickness judged this before, which
     let the same thin edges pass on a part with more material elsewhere and
     fail on a lighter one (the wrist link's bore lips: p1 1.31 mm at 30.7 g,
-    0.57 mm at 20.7 g, the same 107 cells)."""
+    0.57 mm at 20.7 g, the same 107 cells).
+
+    `sdf` (the part's own signed distance, negative inside) settles walls
+    drawn at the minimum itself, which can read a cell under it on the grid
+    (1.0 mm bars read 0.6 on 0.4 mm cells): see `_really_formed`."""
     from .voxels import wall_thickness
 
     if pitch > min_wall / 2.0 + 1e-9:
@@ -161,9 +165,13 @@ def _walls(solid, pitch, origin, min_wall, rot=None, drawn=None, keep_points=Fal
                        thin_cells=True)
     reach = min_wall + pitch
     unformed, rounded, judged = _unformed(solid, w.get("thinCells"), pitch, min_wall, reach,
-                                          cells=bool(drawn) or keep_points)
+                                          cells=bool(drawn) or keep_points or sdf is not None)
     R = rot if rot is not None else np.eye(3)
     world = (lambda ijk: [round(float(c), 2) for c in R.T @ (origin + (np.asarray(ijk, float) + 0.5) * pitch)])
+    if sdf is not None and unformed:
+        unformed = [u for u in unformed if u["wallMm"] < min_wall - pitch - 1e-3 or not _really_formed(
+            sdf, (origin + (u["cells"][u["cellReach"] > reach] + 0.5) * pitch) @ R, min_wall, pitch)]
+        judged = min((u["wallMm"] for u in unformed), default=None)
     for u in unformed:
         u["at"] = world(u.pop("ijk"))
         cells = u.pop("cells", None)
@@ -191,6 +199,24 @@ def _walls(solid, pitch, origin, min_wall, rot=None, drawn=None, keep_points=Fal
     # the thinnest one formed
     out["judgedWallMm"] = judged if judged is not None else max(w.get("minMm") or min_wall, min_wall)
     return out
+
+
+def _really_formed(sdf, pts, min_wall, pitch, sample=5) -> bool:
+    """Does a ball of `min_wall` fit in the part itself over each of `pts`?
+    Up to `sample` of them, spread through the piece, each climb the distance
+    field to the middle of their wall, no further than the ball reaches."""
+    pts = pts[np.linspace(0, len(pts) - 1, min(sample, len(pts))).astype(int)]
+    ways = np.array([(i, j, k) for i in (-1, 0, 1) for j in (-1, 0, 1) for k in (-1, 0, 1)], float)
+    at, best, step = pts.copy(), -np.asarray(sdf(pts), float), 0.25 * min_wall
+    while step > 1e-3:
+        to = at[:, None] + step * ways
+        d = -np.asarray(sdf(to.reshape(-1, 3)), float).reshape(len(at), -1)
+        d[np.linalg.norm(to - pts[:, None], axis=2) > 0.5 * min_wall + pitch] = -np.inf
+        i = d.argmax(axis=1)
+        up = d[np.arange(len(at)), i] > best + 1e-6
+        at[up], best[up] = to[up, i[up]], d[up, i[up]]
+        step = step if up.any() else 0.5 * step
+    return bool((best >= 0.5 * min_wall - 0.005).all())
 
 
 def _unformed(solid, thin, pitch, min_wall, reach, cells=False):

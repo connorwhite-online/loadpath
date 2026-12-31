@@ -268,3 +268,27 @@ def test_a_board_drawn_a_hair_into_its_pad_is_not_pinched_sideways():
     from loadpath.interior import _Reading
     t = _Reading(p, None).travel("board")
     assert t["-z"]["gap"] == 0.0 and t["+y"]["gap"] > 1.0 and t["-y"]["gap"] > 1.0, t
+
+
+@pytest.mark.parametrize("bar, verdict", [(1.0, "pass"), (0.9, "fail")])
+def test_bars_drawn_at_the_minimum_wall_form_and_thinner_ones_do_not(bar, verdict):
+    from loadpath.interior import _Reading, _walls
+    p = tray(lid=False)
+    grille = box((40, 1.0, 20), (0, 0, 0))
+    for i in range(8):
+        grille -= box((3, 3, 14), (3.13 + i * (3 + bar), -1, 3))
+    p["parts"] = [{"id": "case", "shape": tm(grille), "process": "fdm", "material": "petg"}]
+    r = next(x for x in _walls(_Reading(p, None))["rows"] if x["subject"].endswith("thinnest wall"))
+    assert r["verdict"] == verdict, r
+
+
+@pytest.mark.parametrize("bar, verdict", [(1.0, "pass"), (0.9, "fail")])
+def test_bars_drawn_at_the_minimum_wall_form_and_thinner_ones_do_not(bar, verdict):
+    from loadpath.interior import _Reading, _walls
+    p = tray(lid=False)
+    grille = box((40, 1.0, 20), (0, 0, 0))
+    for i in range(8):
+        grille -= box((3, 3, 14), (3.13 + i * (3 + bar), -1, 3))
+    p["parts"] = [{"id": "case", "shape": tm(grille), "process": "fdm", "material": "petg"}]
+    r = next(x for x in _walls(_Reading(p, None))["rows"] if x["subject"].endswith("thinnest wall"))
+    assert r["verdict"] == verdict, r
