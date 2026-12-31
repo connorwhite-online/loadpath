@@ -689,10 +689,48 @@ def _on_float32(mesh):
     return trimesh.Trimesh(V, np.asarray(mesh.faces), process=False)
 
 
+PLANE_AREA = 1.0      # mm2: a mesh's flat at least this large stays on its own plane through decimation
+
+
+def _on_its_planes(full, coarse, tol=2e-3):
+    """`coarse`, a decimation of `full`, with every vertex that lies on one of `full`'s flat faces put exactly on it. Quadric
+    decimation solves for each vertex, and on a flat face that system is singular across the plane's own directions: vertices came
+    out up to a micron or two off the plane (15% of those on a plate's face), so no two facets there shared a plane and one drawn
+    face was written as 183 STEP faces. `tol` is how far the solve strays, not a snapping distance: nothing further off moves."""
+    from scipy.spatial import cKDTree
+
+    N, A, V = np.asarray(full.face_normals), np.asarray(full.area_faces), np.asarray(full.vertices)
+    d = np.einsum("ij,ij->i", N, V[full.faces[:, 0]])
+    key, inv = np.unique(np.round(np.c_[N * 1e4, d * 1e4]).astype(np.int64), axis=0, return_inverse=True)
+    inv = np.asarray(inv).ravel()
+    area = np.bincount(inv, A)
+    W = np.array(coarse.vertices, float)
+    big = np.flatnonzero(area >= PLANE_AREA)
+    big = big[np.argsort(-area[big])]
+    if not len(big):
+        return coarse
+    reach = 2.0 * float(np.sqrt(full.area / max(len(full.faces), 1)))
+    for g in big:
+        f = np.flatnonzero(inv == g)
+        n = (A[f][:, None] * N[f]).sum(0)
+        n /= np.linalg.norm(n)
+        at = float(np.average(np.einsum("ij,ij->i", V[full.faces[f, 0]], n[None]), weights=A[f]))
+        k = np.flatnonzero(np.abs(W @ n - at) < tol)
+        if not len(k):
+            continue
+        k = k[cKDTree(V[np.unique(full.faces[f])]).query(W[k], distance_upper_bound=reach)[0] < reach]
+        W[k] -= (W[k] @ n - at)[:, None] * n
+    out = coarse.copy()
+    out.vertices = W
+    return out if out.is_watertight and abs(out.volume - coarse.volume) <= 1e-3 * abs(coarse.volume) else coarse
+
+
 def _organic_facets(plan, budget, faces, notes):
     """An organic leaf's mesh at its share of the facet budget."""
     m = _on_float32(plan.mesh)
     d = _decimate(m, budget.get(id(plan), faces))
+    if d is not m:
+        d = _on_its_planes(m, d)
     if len(d.faces) < len(m.faces):
         notes.append({"leaf": ",".join(plan.names) or "organic", "faces": len(m.faces),
                       "stepFaces": len(d.faces), "deviation": _deviation(m, d)})
@@ -975,6 +1013,51 @@ def _clean_cut(mesh):
     return _part_ends(mesh)
 
 
+def _unfolded_flats(mesh, tol=1e-7):
+    """`mesh` with no needle of a flat face folded over onto its neighbour. A bore's rim is put on the exact circle after
+    the cut, and a vertex moved a micron there can cross the far side of a needle: that triangle then faces into the part,
+    in the plane of the flat. The flat's joined outline crosses itself there, and OpenCascade leaves the whole face in
+    facets (a motor mount's mounting face: 1,584 of them, for one needle 0.7 microns high). The needle and its neighbour
+    over its longest side make a sound pair with the other diagonal. No vertex moves."""
+    import trimesh
+
+    V, F = np.asarray(mesh.vertices, float), np.array(mesh.faces, np.int64)
+    A = np.asarray(mesh.face_adjacency)
+    if not len(A):
+        return mesh
+    N = np.asarray(mesh.face_normals)
+    E = np.asarray(mesh.face_adjacency_edges)
+    back = np.flatnonzero(np.einsum("ij,ij->i", N[A[:, 0]], N[A[:, 1]]) < -0.5)
+    if not len(back):
+        return mesh
+    # (two sheets may touch at a point, each with its own vertex there: an edge is told by its points)
+    at = np.unique(V, axis=0, return_inverse=True)[1].ravel()
+    edges = set(map(tuple, np.sort(at[np.asarray(mesh.edges_unique)], axis=1).tolist()))
+    changed = False
+    for k in back[np.argsort(-np.linalg.norm(V[E[back, 0]] - V[E[back, 1]], axis=1))]:
+        f, g = A[k]
+        a, b = E[k]
+        c, d = (int(next(iter(set(F[x].tolist()) - {int(a), int(b)}), -1)) for x in (f, g))
+        if min(c, d) < 0 or c == d or not np.isin(E[k], F[f]).all() or not np.isin(E[k], F[g]).all():
+            continue
+        # outward is what the larger of the two says
+        n = N[f] if mesh.area_faces[f] > mesh.area_faces[g] else N[g]
+        if np.abs((V[[a, b, c, d]] - V[a]) @ n).max() > tol:
+            continue
+        i = F[f].tolist().index(int(a))
+        if F[f][(i + 1) % 3] != b:
+            a, b = b, a                                      # f runs a -> b -> c, g runs b -> a -> d
+        across = tuple(sorted((int(at[c]), int(at[d]))))
+        if across in edges or across[0] == across[1]:
+            continue
+        new = np.array([[a, d, c], [d, b, c]])
+        if (np.cross(V[new[:, 1]] - V[new[:, 0]], V[new[:, 2]] - V[new[:, 0]]) @ n > 0).all():
+            F[f], F[g] = new
+            edges.add(across)
+            changed = True
+    return trimesh.Trimesh(V, F, process=False) if changed else mesh
+
+
 def _mesh_solid(mesh, cutters, want, notes):
     """The closed `mesh` (`want` mm^3) as an OpenCascade solid, a compound
     of solids if it is several bodies: its triangles lying on the
@@ -999,6 +1082,7 @@ def _mesh_solid(mesh, cutters, want, notes):
 
     if not len(mesh.faces) or not mesh.is_watertight:
         raise RuntimeError("the cut mesh is not closed")
+    mesh = _unfolded_flats(mesh)
     surfs = []
     for q in cutters:
         _shape_surfaces(q, surfs)
@@ -1823,6 +1907,24 @@ def _union_of(mans):
     return m3d.Manifold.batch_boolean(mans, m3d.OpType.Add)
 
 
+def _free_edges(shape):
+    """The edges of a shape that only one of its faces uses, once (none on a closed shell)."""
+    from OCP.BRep import BRep_Tool
+    from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE
+    from OCP.TopExp import TopExp
+    from OCP.TopoDS import TopoDS
+
+    from .surfacing import _edge_face_map
+
+    m, out = _edge_face_map(), []
+    TopExp.MapShapesAndAncestors_s(shape, TopAbs_EDGE, TopAbs_FACE, m)
+    for i in range(1, m.Extent() + 1):
+        e, uses = TopoDS.Edge(m.FindKey(i)), m.FindFromIndex(i)
+        if uses.Size() == 1 and not BRep_Tool.Degenerated_s(e) and not BRep_Tool.IsClosed_s(e, TopoDS.Face(uses.First())):
+            out.append(e)
+    return out
+
+
 def _same_plane(a, b):
     """Whether two planes (unit normal, offset) are one, either way up."""
     return bool(min(np.abs(a - b).max(), np.abs(a + b).max()) < 1e-4)
@@ -1877,10 +1979,17 @@ def _unify(shape, edges=True):
             yield TopoDS.Face(fe.Current())
             fe.Next()
 
-    def merged(skip, edges):
+    def merged(skip, edges, torn):
         work = BRepBuilderAPI_Copy(shape).Shape() if valid else shape
         u = ShapeUpgrade_UnifySameDomain(work, edges, True, False)
         u.SetLinearTolerance(1e-5)
+        if torn:
+            ee = TopExp_Explorer(work, TopAbs_EDGE)
+            while ee.More():
+                a, b = box(ee.Current())
+                if any((a <= hi + EDGE_TOL).all() and (b >= lo - EDGE_TOL).all() for lo, hi in torn):
+                    u.KeepShape(ee.Current())
+                ee.Next()
         for f in faces_of(work) if planes_only or skip else ():
             pl = plane(f)
             if (planes_only and pl is None) or (pl is not None and any(within(f, pl, q) for q in skip)):
@@ -1898,11 +2007,19 @@ def _unify(shape, edges=True):
     # a bore's rim along a drawn mesh's facets does not take)
     for planes_only, skipping, join in dict.fromkeys(((False, False, edges), (False, False, False), (True, False, False),
                                                       (False, True, edges), (True, True, False))):
-        skip = []
+        skip, torn = [], []
         while True:
-            out = merged(skip, join)
+            out = merged(skip, join, torn)
             if not valid or BRepCheck_Analyzer(out).IsValid():
                 return out
+            if skipping and len(torn) < 200:
+                # A merge can tear the shell with every face in it sound (a bore's facet strip merged on the bore's side and not
+                # on the body's, a needle beside it dropped): the edges there stay as built, and the rest merges. One such
+                # place left every facet of a motor mount's mounting faces unmerged, 736 faces on one plane.
+                apart = [box(e) for e in _free_edges(out)]
+                if apart:
+                    torn += apart
+                    continue
             bad = [(plane(f), *box(f)) for f in faces_of(out) if not BRepCheck_Analyzer(f).IsValid()] if skipping else []
             bad = [q for q in bad if q[0] is not None]
             if not bad or len(skip) > 20:

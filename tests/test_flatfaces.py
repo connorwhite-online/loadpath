@@ -63,3 +63,70 @@ def test_a_drawn_recess_and_a_rounded_rim_are_left_alone():
         return np.sqrt(r * r - t * t) - r
     top, = _top(_slab(rim))
     assert top["ok"] and top["flatness"] < 0.01
+
+
+def test_a_flat_face_stays_one_plane_through_decimation():
+    """STEP export's decimation left a sixth of a flat face's vertices a micron off it, and one face became 183 (issue #221)."""
+    from loadpath.step import _decimate, _on_float32, _on_its_planes
+
+    def z(x, y):
+        return 3.0 * np.exp(-((x - 30) ** 2 + (y - 15) ** 2) / 20.0) * ((x - 30) ** 2 + (y - 15) ** 2 < 64)
+    full = _on_float32(_slab(z))
+    coarse = _decimate(full, 4000)
+    out = _on_its_planes(full, coarse)
+    assert len(out.faces) == len(coarse.faces) < len(full.faces) and out.is_watertight
+    near = np.abs(np.asarray(coarse.vertices)[:, 2]) < 1e-3
+    assert np.abs(np.asarray(out.vertices)[near, 2]).max() < 1e-9
+    assert np.abs(np.asarray(out.vertices) - np.asarray(coarse.vertices)).max() < 2e-3
+
+
+def test_free_edges_say_where_a_merge_tore_the_shell():
+    """What `step._unify` keeps as built before it merges the rest: a bore's sliver used to leave every flat of the part in facets."""
+    pytest.importorskip("OCP")
+    from OCP.BRep import BRep_Builder
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeCylinder
+    from OCP.TopAbs import TopAbs_FACE
+    from OCP.TopExp import TopExp_Explorer
+    from OCP.TopoDS import TopoDS_Compound
+
+    from loadpath.step import _free_edges
+
+    box = BRepPrimAPI_MakeBox(4.0, 5.0, 6.0).Shape()
+    assert _free_edges(box) == [] and _free_edges(BRepPrimAPI_MakeCylinder(2.0, 5.0).Shape()) == []
+    b, torn = BRep_Builder(), TopoDS_Compound()
+    b.MakeCompound(torn)
+    ex = TopExp_Explorer(box, TopAbs_FACE)
+    ex.Next()                                        # all but one face
+    while ex.More():
+        b.Add(torn, ex.Current())
+        ex.Next()
+    assert len(_free_edges(torn)) == 4
+
+
+def test_a_folded_needle_in_a_flat_is_laid_flat_again():
+    """One needle turned over in a face, its tip a micron past its own far side, kept OpenCascade from joining any of the face."""
+    pytest.importorskip("OCP")
+    from loadpath.step import _unfolded_flats
+
+    box = trimesh.creation.box([10.0, 10.0, 2.0])
+    top = np.flatnonzero(box.face_normals[:, 2] > 0.5)
+    a, b = np.intersect1d(*box.faces[top])                   # the top's diagonal
+    c, d = (int(np.setdiff1d(box.faces[t], [a, b])[0]) for t in top)
+    A, B, C = (np.asarray(box.vertices[i]) for i in (a, b, c))
+    past = 0.5 * (A + B) - 1e-6 * (C - 0.5 * (A + B))        # a rim's vertex, moved over the diagonal
+    e, F = len(box.vertices), np.array(box.faces).tolist()
+    out = []
+    for t in top:
+        f = F[t]
+        if c in f:
+            i = f.index(c)
+            p, q = f[(i + 1) % 3], f[(i + 2) % 3]
+            out += [[c, p, e], [c, e, q], [p, q, e]]         # the last one is folded
+        else:
+            out.append(f)
+    keep = [f for i, f in enumerate(F) if i not in set(top.tolist())]
+    m = trimesh.Trimesh(np.vstack([box.vertices, past]), keep + out, process=False)
+    assert m.is_watertight and (m.face_normals[len(keep):, 2] < -0.5).sum() == 1
+    got = _unfolded_flats(m)
+    assert got.is_watertight and (got.face_normals[len(keep):, 2] > 0.5).all()
+    assert np.array_equal(got.vertices, m.vertices) and _unfolded_flats(box) is box
