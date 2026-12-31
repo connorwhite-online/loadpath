@@ -3224,6 +3224,18 @@ forms together lets a one-dimensional search spend the error budget
 without repeatedly factoring the system. This dense solve suits small
 control nets (default 10 × 10). An unreachable budget raises `ValueError`.
 
+If the curvature comb turns back near the end of a section, try
+`edge_jerk_width` in the same units as the vertices. The fitter adds
+this width times the integral along the four support edges of the
+squared third derivative of height perpendicular to the edge. This
+penalises rapid curvature changes as sections approach the boundary.
+The width sets the weight. The support dimensions and sample locations
+stay fixed. For short waves throughout the panel, `ripple_wavelength`
+weights the squared fourth derivatives over the full rectangle. Both
+options leave quadratics unpenalised and can be used together.
+Check the support and the trimmed face separately, since an edge of
+the rectangle can lie outside the sampled footprint.
+
 For a welded mesh with consistent winding, retain the original triangle
 indices and trim the surface to its projected footprint. The trim lifts
 each straight outline segment onto the spline and preserves concavities

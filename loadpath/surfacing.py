@@ -51,6 +51,8 @@ does:
   full projection history with and without wavelength weighting.
   Wavelength-weighted fourth derivatives checked on a mixed quartic,
   a rippled crown and six Carrera panels through STEP readback.
+  Edge-normal jerk checked on a polynomial rectangle, a sampled crown
+  and the same six reopened Carrera supports and trims.
   The extra trim energy for dense refits is checked on a polynomial
   graph and the disjoint Carrera trims. Reuse of uniform energy
   terms is checked against fresh products on mixed-size grids and
@@ -3019,7 +3021,7 @@ def _trim_jerk(nu, nv, u, v, sx, sy, faces):
 
 
 def fit_scattered_panel(points, rms_tolerance, poles=(10, 10), *, max_deviation=None, peak_method="backoff",
-                        triangles=None, triangle_precision=None, ripple_wavelength=None):
+                        triangles=None, triangle_precision=None, ripple_wavelength=None, edge_jerk_width=None):
     """Quintic support surface for scattered samples of one shallow panel.
 
     Assume a single height over the principal plane, with equal confidence
@@ -3032,6 +3034,11 @@ def fit_scattered_panel(points, rms_tolerance, poles=(10, 10), *, max_deviation=
     the two energies contribute equally for a sinusoid of that wavelength.
     Shorter waves cost more relative to jerk. Check the curvature comb
     and vertex errors again, as both can change within the same budget.
+    To damp curvature changes near the four edges of the support rectangle,
+    set `edge_jerk_width` to a positive length in point units. This weights
+    the integral along each edge of the squared third height derivative
+    perpendicular to it in the principal plane. The edges can lie outside
+    the trim. No data points or positional constraints are added there.
     With `max_deviation`, 'backoff' reduces smoothing along the same
     path and needs a feasible least-squares endpoint when backing off.
     'project' constrains individual heights in the fairing metric and
@@ -3044,18 +3051,42 @@ def fit_scattered_panel(points, rms_tolerance, poles=(10, 10), *, max_deviation=
     """
     return _fit_scattered_panel(points, rms_tolerance, poles, max_deviation=max_deviation,
                                 peak_method=peak_method, triangles=triangles,
-                                triangle_precision=triangle_precision, ripple_wavelength=ripple_wavelength)
+                                triangle_precision=triangle_precision, ripple_wavelength=ripple_wavelength,
+                                edge_jerk_width=edge_jerk_width)
 
 
-def _scattered_energy(nu, nv, sx, sy, wavelength, *, dense=True):
+def _scattered_energy(nu, nv, sx, sy, wavelength, *, edge_jerk_width=None, dense=True):
     # A plane wave of wave number k pays k^6 in jerk and k^8 in the
     # fourth derivatives. The mixed terms make this independent of angle.
     fourth = 0. if wavelength is None else (wavelength / (2 * np.pi))**2
-    return _energy(nu, nv, 5, 5, False, False, "jerk", sx, sy, dense=dense, fourth=fourth)
+    E = _energy(nu, nv, 5, 5, False, False, "jerk", sx, sy, dense=dense, fourth=fourth)
+    if edge_jerk_width is None:
+        return E
+
+    from scipy import sparse
+
+    def edge_forms(n):
+        # Sample across the two ends, integrate along the other axis.
+        D = basis(n, 5, False, [0., 1.], 3)
+        G = _gram(n, 5, False, 0, 0)
+        if dense:
+            return D.T @ D, G.toarray()
+        D = sparse.csr_matrix(D)
+        return D.T @ D, G
+
+    Du, Gu = edge_forms(nu)
+    Dv, Gv = edge_forms(nv)
+    kron = np.kron if dense else sparse.kron
+    # The squared normal derivative contributes length^-6. The
+    # transverse span supplies the line element in physical units.
+    E += (edge_jerk_width * sy / sx**6) * kron(Du, Gv)
+    E += (edge_jerk_width * sx / sy**6) * kron(Gu, Dv)
+    return E
 
 
 def _fit_scattered_panel(points, rms_tolerance, poles, *, max_deviation, peak_method,
-                         triangles=None, triangle_precision=None, trim=None, ripple_wavelength=None):
+                         triangles=None, triangle_precision=None, trim=None, ripple_wavelength=None,
+                         edge_jerk_width=None):
     """Use trim only for the refit's objective and triangles only for peak constraints."""
     from scipy.linalg import eigh
     from scipy.optimize import brentq
@@ -3070,6 +3101,10 @@ def _fit_scattered_panel(points, rms_tolerance, poles, *, max_deviation, peak_me
         ripple_wavelength = float(ripple_wavelength)
         if not np.isfinite(ripple_wavelength) or ripple_wavelength <= 0:
             raise ValueError("ripple_wavelength must be positive and finite")
+    if edge_jerk_width is not None:
+        edge_jerk_width = float(edge_jerk_width)
+        if not np.isfinite(edge_jerk_width) or edge_jerk_width <= 0:
+            raise ValueError("edge_jerk_width must be positive and finite")
     _check_peak(max_deviation)
     if triangles is not None or triangle_precision is not None:
         from . import panelerror
@@ -3092,11 +3127,11 @@ def _fit_scattered_panel(points, rms_tolerance, poles, *, max_deviation, peak_me
     # directly, avoiding sparse conversions and products for each fit.
     n = nu * nv
     rows = _BASIS_CACHE_MAX_ENTRY // (n * P.itemsize)
+    dense = True
     if max(n, len(P)) <= rows:
         Bu, Bv = basis(nu, 5, False, u), basis(nv, 5, False, v)
         R = _panel_rows(Bu, Bv)
         A = R.T @ R
-        E = _scattered_energy(nu, nv, sx, sy, ripple_wavelength)
     elif 4 * n <= rows:
         # Many samples on a small net: the four square forms (A, E,
         # A+E, modes) fit together, but the design matrix does not.
@@ -3111,11 +3146,13 @@ def _fit_scattered_panel(points, rms_tolerance, poles, *, max_deviation, peak_me
             rhs += block.T @ z[sl]
             del block
         R = None
-        E = _scattered_energy(nu, nv, sx, sy, ripple_wavelength)
     else:
+        dense = False
         R = _rowbasis(nu, nv, 5, u, v)
         A = (R.T @ R).toarray()
-        E = _scattered_energy(nu, nv, sx, sy, ripple_wavelength, dense=False).toarray()
+    E = _scattered_energy(nu, nv, sx, sy, ripple_wavelength, edge_jerk_width=edge_jerk_width, dense=dense)
+    if not dense:
+        E = E.toarray()
     if trim is not None:
         # Count the visible part once more. Keep the full rectangle
         # term so unsampled corners still have a well-defined solution.
@@ -3236,6 +3273,8 @@ def _fit_scattered_panel(points, rms_tolerance, poles, *, max_deviation, peak_me
              "rmsDeviation": float(np.sqrt(np.mean(d**2))), "rmsTolerance": float(rms_tolerance), "poles": [nu, nv]}
     if ripple_wavelength is not None:
         s.fit["rippleWavelength"] = ripple_wavelength
+    if edge_jerk_width is not None:
+        s.fit["edgeJerkWidth"] = edge_jerk_width
     if max_deviation is not None and peak_method == "project":
         s.fit["peakMethod"] = peak_method
     return _record_peak(s, max_deviation)
@@ -3284,7 +3323,8 @@ def scattered_refinements(points, base):
             V = basis(nv, 5, False, uv[sl, 1])
             yield sl, _panel_rows(U, V)
 
-    A = (penalty / 2) * _scattered_energy(nu, nv, sx, sy, base.fit.get("rippleWavelength"))
+    A = (penalty / 2) * _scattered_energy(nu, nv, sx, sy, base.fit.get("rippleWavelength"),
+                                        edge_jerk_width=base.fit.get("edgeJerkWidth"))
     b = np.zeros(n)
     residual = np.empty_like(z)
     for sl, R in rows():

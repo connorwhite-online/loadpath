@@ -645,6 +645,59 @@ def test_scattered_ripple_wavelength_reduces_short_waves_at_fixed_rms():
             S.fit_scattered_panel(p, .05, ripple_wavelength=invalid)
 
 
+def test_scattered_edge_jerk_integrates_normal_derivatives_along_each_side():
+    # Quintic Bernstein coefficients of h = x^4 y + 2 x y^3.
+    # hxxx = 24xy contributes only at x = sx. hyyy = 12x contributes
+    # at both y ends. Neither tangential nor mixed terms belong here.
+    sx, sy, width = 2., 3., .7
+    i, j = np.mgrid[:6, :6]
+    x4 = sx**4 * i*(i-1)*(i-2)*(i-3)/120
+    y3 = sy**3 * j*(j-1)*(j-2)/60
+    h = (x4 * sy*j/5 + 2 * sx*i/5 * y3).ravel()
+    expected = width * ((24*sx)**2 * sy**3/3 + 2 * 12**2 * sx**3/3)
+    args = 6, 6, sx, sy, np.pi
+    base = S._scattered_energy(*args)
+    for dense in (True, False):
+        E = S._scattered_energy(*args, edge_jerk_width=width, dense=dense)
+        diff = (E if dense else E.toarray()) - base
+        np.testing.assert_allclose(h @ diff @ h, expected, rtol=1e-11)
+
+
+def test_scattered_edge_jerk_preserves_physical_scale_through_refinement():
+    from unittest.mock import patch
+    from loadpath import classa
+
+    x, y = np.meshgrid(np.linspace(-20, 20, 21), np.linspace(-10, 10, 13))
+    z = .3*np.cos(x/4) + .04*np.cos(2*np.pi*x/8) + y*y/500
+    p = np.column_stack((x.ravel(), y.ravel(), z.ravel()))
+    base = S.fit_scattered_panel(p, .05, ripple_wavelength=8.)
+    fair = S.fit_scattered_panel(p, .05, ripple_wavelength=8., edge_jerk_width=2.)
+    assert "edgeJerkWidth" not in base.fit and fair.fit["edgeJerkWidth"] == 2.
+    assert fair.fit["rmsDeviation"] <= .05
+    centre, axes, _, _, sx, sy, _ = fair._scattered
+    args = 10, 10, sx, sy, None
+    rim = S._scattered_energy(*args, edge_jerk_width=1.) - S._scattered_energy(*args)
+
+    def edge(s):
+        h = ((s.poles - centre) @ axes[2]).ravel()
+        return h @ rim @ h
+
+    assert edge(fair) < edge(base)
+    with patch.object(S, "_BASIS_CACHE_MAX_ENTRY", 0):
+        scaled = S.fit_scattered_panel(1000*p, 50., ripple_wavelength=8000., edge_jerk_width=2000.)
+
+    def sites(s):
+        return classa._face_eval(s.face()).derivs(s.sample_uv, order=0)[0, 0]
+
+    np.testing.assert_allclose(sites(scaled)/1000, sites(fair), atol=1e-8, rtol=0)
+    trial = next(S.scattered_refinements(p, fair))
+    large = next(S.scattered_refinements(1000*p, scaled))
+    np.testing.assert_allclose(sites(large)/1000, sites(trial), atol=1e-8, rtol=0)
+    for invalid in (0., -1., np.nan, np.inf):
+        with np.testing.assert_raises_regex(ValueError, "edge_jerk_width"):
+            S.fit_scattered_panel(p, .05, edge_jerk_width=invalid)
+
+
 def test_scattered_panel_peak_cap_checks_every_sample():
     from loadpath import classa
 
