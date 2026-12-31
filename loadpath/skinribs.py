@@ -863,7 +863,7 @@ class Interior:
                 np.add.at(v, m.conn, w @ m.N)
                 v /= w.sum()
             out.append(v)
-        return np.array(out).reshape(len(out), -1)
+        return np.array(out).reshape(len(out), m.n // 3)            # (a lid may have none)
 
     def zone(self, wall):
         """Which of ZONES each of the model's points lies in: the wall by the face it runs along, or what stands on it."""

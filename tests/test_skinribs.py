@@ -50,6 +50,16 @@ def test_the_free_edge_of_a_rib_is_held_to_its_buckling_height():
     assert 0.43 * np.pi ** 2 * 1900.0 / (12 * (1 - 0.39 ** 2)) * (1.2 / h) ** 2 == pytest.approx(29.0)
 
 
+def test_a_half_that_holds_nothing_is_read_too():
+    """A flat lid has no mount in it (a debug box's cover): its wall is still pushed and read."""
+    d = _tray(preserve=[], keepOut=[])
+    d["loadCases"] = [{"name": "push", "loads": [{"shape": {"type": "box", "min": [-6, -6, 0], "max": [6, 6, 1.2]}, "force": [0, 0, -20]}]}]
+    it = Interior(study_from_dict(d), 1.2, 1.2, cell=2.4)
+    it.prepare(it.crossed(it.layout(pitch=18.0)))
+    r = it.read(1.2, [0.0] * len(it.planes), it.bases, grads=False)
+    assert 0 < r["stress"][0] < 9 and r["gap"] == [0.0]
+
+
 def test_the_solid_is_what_the_model_weighed(tray):
     z = [np.full(b["n"], 0.6) for b in tray.bases]
     phi = tray.fill(1.2, z, tray.bases)[0]
