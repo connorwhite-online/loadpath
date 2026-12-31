@@ -1,0 +1,19 @@
+{
+ "material": "crs",
+ "mounts": [
+  {"id": "w0", "at": [0, 0, -30], "normal": [-1, 0, 0], "hole": 5.5, "washer": 11},
+  {"id": "w1", "at": [0, 0, -110], "normal": [-1, 0, 0], "hole": 5.5, "washer": 11},
+  {"id": "a0", "at": [40, 0, 0], "normal": [0, 0, 1], "hole": 4.5, "washer": 9},
+  {"id": "a1", "at": [170, 0, 0], "normal": [0, 0, 1], "hole": 4.5, "washer": 9}
+ ],
+ "supports": ["w0", "w1"],
+ "backed": true,
+ "safetyFactor": 1.5,
+ "bodies": [
+  {"id": "shelf", "mounts": ["a0", "a1"], "at": [105, 0, 0]}
+ ],
+ "loadCases": [
+  {"name": "shelf down", "loads": [{"on": "shelf", "at": [125, 0, 0], "force": [0, 0, -98.1]}]},
+  {"name": "knock sideways", "loads": [{"on": "shelf", "at": [105, 0, 0], "force": [0, 20, -49]}]}
+ ]
+}

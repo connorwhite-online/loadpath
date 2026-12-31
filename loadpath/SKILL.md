@@ -355,6 +355,9 @@ write a pass yourself or change a limit after seeing a result.
    `python -m loadpath.dfm_process part.step --process machining|moulding|sheet
    --material NAME` judges the finished STEP (corner radii, reach, draft,
    undercuts, ribs, bends, holes), each finding with its source.
+   To design a bent sheet part from its screws and loads (gauge, flanges, beads,
+   flat pattern DXF): `python -m loadpath.sheetmetal spec.json --out out/`
+   (docs/SHEETMETAL.md).
    FDM outcomes are also sliced headless when PrusaSlicer is installed
    (`report.json` → `slicer`: `printTime` s, `filamentVolume` cm^3,
    `filamentMass` g, `supportVolume`); a warning says when no slicer was

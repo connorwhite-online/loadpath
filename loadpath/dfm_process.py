@@ -802,7 +802,7 @@ def _pieces(g):
 
 
 def _sheet(solid, material):
-    from shapely.geometry import LineString
+    from shapely.geometry import LineString, Point
 
     rep = _Report("sheet")
     faces = {f.index: f for f in solid.faces if len(f.P)}
@@ -838,9 +838,12 @@ def _sheet(solid, material):
             rep.add("sharp-bend", "limit", 0.0, LIMITS["sheet"]["bend-radius"][1], k.p, k.faces,
                     "a fold with a sharp inside: a press brake's punch has a radius, draw it")
     bends = []
+    # A fold runs out at the sheet's edges. Where the curve carries on smoothly round its own end instead, the surface
+    # is pressed (a bead, a dimple): a forming tool made it, and the brake's rules do not read it.
+    pressed = {k: [q for q in faces[k].links if q.turn == 0 and not q.straight and q.other(k) in skin] for k in skin}
     for i in skin:
         f = faces[i]
-        if f.kind == "cylinder" and f.hollow and f.span < 2 * math.pi - 1e-3:
+        if f.kind == "cylinder" and f.hollow and f.span < 2 * math.pi - 1e-3 and not pressed[i]:
             sides = [(k, k.other(i)) for k in f.links if k.turn == 0 and k.other(i) in skin and k.straight]
             if len(sides) >= 1:
                 bends.append((f, sides))
@@ -902,7 +905,10 @@ def _sheet(solid, material):
         rim = flat.outline.exterior
         for b in bent:
             rim = rim.difference(b.buffer(0.05))
+        rims = [Point(flat.to(q.p)[0]) for q in pressed[i]]
         for h in flat.holes:
+            if any(h.exterior.distance(q) < 0.05 for q in rims):
+                continue                         # a bead's foot, not a hole
             at, w = flat.back(h.centroid.coords[0]), _slim(h)
             rep.grade("hole-diameter", w / t, at, [i], f"a hole {w:.3g} mm across in {t:.3g} mm sheet ({{lim:g}} t is the least)",
                       low=True)

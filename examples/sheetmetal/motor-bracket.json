@@ -1,0 +1,26 @@
+{
+ "material": "crs",
+ "mounts": [
+  {"id": "m0", "at": [-15.5, 0, 16.5], "normal": [0, 1, 0], "hole": 3.4, "washer": 7},
+  {"id": "m1", "at": [15.5, 0, 16.5], "normal": [0, 1, 0], "hole": 3.4, "washer": 7},
+  {"id": "m2", "at": [15.5, 0, 47.5], "normal": [0, 1, 0], "hole": 3.4, "washer": 7},
+  {"id": "m3", "at": [-15.5, 0, 47.5], "normal": [0, 1, 0], "hole": 3.4, "washer": 7},
+  {"id": "b0", "at": [-15, 30, 0], "normal": [0, 0, -1], "hole": 4.5, "washer": 9},
+  {"id": "b1", "at": [15, 30, 0], "normal": [0, 0, -1], "hole": 4.5, "washer": 9}
+ ],
+ "supports": ["b0", "b1"],
+ "backed": true,
+ "cutouts": [
+  {"at": [0, 0, 32], "diameter": 23}
+ ],
+ "bodies": [
+  {"id": "motor", "mounts": ["m0", "m1", "m2", "m3"], "at": [0, 0, 32]}
+ ],
+ "clear": [[[-21.15, 0, 10.85], [21.15, 40, 53.15]]],
+ "loadCases": [
+  {"name": "belt up", "loads": [{"on": "motor", "at": [0, -20, 32], "force": [0, 0, 28]}]},
+  {"name": "belt side", "loads": [{"on": "motor", "at": [0, -20, 32], "force": [28, 0, 0]}]},
+  {"name": "belt down", "loads": [{"on": "motor", "at": [0, -20, 32], "force": [0, 0, -28]}]}
+ ],
+ "safetyFactor": 1.5
+}
