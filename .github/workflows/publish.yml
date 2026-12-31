@@ -12,15 +12,49 @@ on:
   push:
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      sha:
+        description: "Publish this exact commit (a full 40-character SHA on main's history whose tests run passed); empty: main's head"
+        required: false
+        default: ""
 
 jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read   # the tests run of the commit being published
     outputs:
       tag: ${{ steps.tag.outputs.tag }}
+      sha: ${{ steps.release.outputs.sha }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      # A hand run may name the commit to publish, so a busy main cannot move it. The SHA is
+      # input, so it goes through the environment, never into the script text. It must be a
+      # full SHA on main's history with a finished, successful `tests` run (none found: no).
+      - name: Pick the commit to publish
+        id: release
+        env:
+          SHA_INPUT: ${{ github.event.inputs.sha }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          sha="$GITHUB_SHA"
+          if [ -n "$SHA_INPUT" ]; then
+            printf '%s' "$SHA_INPUT" | grep -Eq '^[0-9a-f]{40}$' || { echo "sha must be 40 lowercase hex characters"; exit 1; }
+            git cat-file -e "$SHA_INPUT^{commit}" || { echo "no such commit"; exit 1; }
+            git merge-base --is-ancestor "$SHA_INPUT" origin/main || { echo "$SHA_INPUT is not on main's history"; exit 1; }
+            ok=$(gh api "repos/$REPO/actions/runs?head_sha=$SHA_INPUT&per_page=100" \
+              --jq '[.workflow_runs[]|select(.name=="tests" and .status=="completed" and .conclusion=="success")]|length')
+            test "${ok:-0}" -ge 1 || { echo "no completed, successful tests run for $SHA_INPUT"; exit 1; }
+            sha="$SHA_INPUT"
+            git checkout --detach "$sha"
+          fi
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "publishing $sha"
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -34,6 +68,9 @@ jobs:
             test "$GITHUB_REF_NAME" = main || { echo "run by hand from main only"; exit 1; }
             if git ls-remote --exit-code --tags origin "v$v"; then
               echo "v$v is already tagged: bump the version in pyproject.toml"; exit 1
+            fi
+            if curl -fsS -o /dev/null "https://pypi.org/pypi/loadpath/$v/json"; then
+              echo "$v is already on PyPI: bump the version in pyproject.toml"; exit 1
             fi
           fi
           echo "tag=v$v" >> "$GITHUB_OUTPUT"
@@ -76,6 +113,11 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v4
-      - run: |
-          git tag "${{ needs.build.outputs.tag }}" "$GITHUB_SHA"
-          git push origin "${{ needs.build.outputs.tag }}"
+        with:
+          fetch-depth: 0
+      - env:
+          TAG: ${{ needs.build.outputs.tag }}
+          SHA: ${{ needs.build.outputs.sha }}
+        run: |
+          git tag "$TAG" "$SHA"
+          git push origin "$TAG"
