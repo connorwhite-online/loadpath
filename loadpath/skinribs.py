@@ -1008,7 +1008,7 @@ def write(study_path: str, out_dir: str, design: str = "baseline", on_progress=N
 
     {"format": "loadpath.structure/1", "design", "study": its name, "ok": the solid meets the goal,
      "mass": g, "volume": mm^3, "wall", "ribWidth", "ribPitch": mm, "ribHeight": mm (baseline; null when
-     sized), "safetyFactor": read on tetrahedra, "goal", "includes", "cases", "rounds", "roomUsed", "stl", "seconds"}
+     sized), "atLeastWall": the wall is the thinnest the process makes, "safetyFactor": read on tetrahedra, "goal", "includes", "cases", "rounds", "roomUsed", "stl", "seconds"}
 
     The solid is the whole printed part: skin, ribs, the study's mounts as they are drawn and two webs to
     each. A lip, a boss or a snap is in it where the study preserves one."""
@@ -1032,6 +1032,7 @@ def write(study_path: str, out_dir: str, design: str = "baseline", on_progress=N
     out = {"format": "loadpath.structure/1", "design": design, "study": raw.get("name"), "ok": bool(r["ok"]),
            "mass": r["mass"], "volume": float(r["mesh"].volume), "wall": float(r["ribs"].wall),
            "ribWidth": float(r["ribs"].width), "ribPitch": r["pitch"], "ribHeight": r["height"],
+           "atLeastWall": bool(r["ribs"].wall < 1.001 * r["make"]["wall"]),
            "safetyFactor": r["safetyFactor"], "goal": study.goal.safety_factor,
            "includes": ["skin", "ribs", "webs"] + [p.id for p in study.preserve if p.id != "skin"],
            # the most of the room between wall and component any case takes up; past 1 they touch
@@ -1086,6 +1087,8 @@ def design(study_path: str, out_dir: str, plain_dir: str, rounds: int = 5, on_pr
 
     made, why = {}, []
     for kind, folder in (("baseline", plain_dir), ("sized", out_dir)):
+        if "baseline" in made and not made["baseline"][0]["ribHeight"] and made["baseline"][0]["atLeastWall"]:
+            break                       # the thinnest wall the process makes holds with no rib: nothing to take off
         try:
             r = write(study_path, folder, kind, rounds=rounds, on_progress=say)
         except ValueError as exc:

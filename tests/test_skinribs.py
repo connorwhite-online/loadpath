@@ -114,14 +114,15 @@ def test_loads_the_wall_model_cannot_read_are_left_to_the_search():
 
 
 def test_the_lighter_that_holds_is_delivered_and_neither_is_said(tmp_path, monkeypatch):
-    out = {}
+    out, made, high = {}, [], 3.0
 
     def write(study, folder, kind, **_):
         ok, mass = out[kind]
         os.makedirs(folder, exist_ok=True)
         with open(os.path.join(folder, "x.stl"), "w") as fh:
             fh.write(kind)
-        return {"ok": ok, "mass": mass, "stl": "x.stl", "study": "tray", "wall": 1.2, "ribWidth": 1.2,
+        made.append(kind)
+        return {"ok": ok, "mass": mass, "ribHeight": high, "atLeastWall": True, "stl": "x.stl", "study": "tray", "wall": 1.2, "ribWidth": 1.2,
                 "safetyFactor": 1.6 if ok else 1.2, "goal": 1.5}
     monkeypatch.setattr(skinribs, "write", write)
     for sized, kind in ((9.0, "sized"), (11.0, "baseline")):
@@ -132,6 +133,12 @@ def test_the_lighter_that_holds_is_delivered_and_neither_is_said(tmp_path, monke
     with pytest.raises(ValueError, match="baseline: safety factor 1.20 of 1.5"):
         design("s.json", str(tmp_path / "none"), str(tmp_path / "conventional"))
     assert not (tmp_path / "none" / "tray.stl").exists()
+    # a wall at the process's least that holds with no rib leaves nothing to size
+    out.update(baseline=(True, 10.0))
+    made.clear()
+    high = 0.0
+    assert design("s.json", str(tmp_path / "design"), str(tmp_path / "conventional"))["mass"] == 10.0
+    assert made == ["baseline"]
 
 
 def test_a_half_is_open_at_the_parting_face_and_keeps_its_lip():
