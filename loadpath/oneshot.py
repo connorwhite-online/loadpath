@@ -27,7 +27,7 @@ import time
 
 import numpy as np
 
-__all__ = ["oneshot", "exterior_from_picture"]
+__all__ = ["oneshot", "exterior_from_picture", "score"]
 
 OWN = ("picture", "scale", "marks", "view", "corrections", "truth", "mask")
 
@@ -98,6 +98,8 @@ def exterior_from_picture(brief, base, out):
     trimesh.Trimesh(r.vert_properties[:, :3], r.tri_verts).export(os.path.join(out, "exterior.stl"))
     body.export(os.path.join(out, "body.stl"))
     fit.write_step(os.path.join(out, "exterior.step"))
+    V, F, seen, sd = fit.skin()
+    np.savez(os.path.join(out, "skin.npz"), V=V, F=F, seen=seen, sd=sd)
     return fit, openings, {**fit.report(), "openings": found}
 
 
@@ -121,6 +123,8 @@ def oneshot(brief_path, out, quick=False, run=True, log=print):
         json.dump(ext, fh, indent=1, default=float)
     inner = {k: v for k, v in brief.items() if k not in OWN}
     inner.update(exterior="exterior.stl", openings=openings + inner.get("openings", []))
+    if inner.get("split") == {}:                                 # `enclosure` reads an empty split as none
+        inner["split"] = {"normal": "auto"}
     for c in inner["components"]:
         if isinstance(c.get("shape"), str):
             c["shape"] = os.path.join(base, c["shape"])
@@ -134,4 +138,98 @@ def oneshot(brief_path, out, quick=False, run=True, log=print):
             code = subprocess.call(cmd, stdout=fh, stderr=subprocess.STDOUT)
         clock["interior"] = time.time() - t
         log(f"enclosure exit {code} in {clock['interior']:.0f} s")
-    return fit, ext, clock
+    clock["total"] = time.time() - t0
+    rep = score(out, brief, clock, base)
+    log(table(rep))
+    return rep
+
+
+def _distance(body, truth, seen, V, F):
+    """Two-way distance to the maker's own outside, mm, by what the picture showed. Both are moved together by their boxes:
+    a picture does not say where the product's origin is."""
+    import trimesh
+
+    t = truth.copy()
+    t.apply_translation(body.bounds.mean(0) - t.bounds.mean(0))
+    n = len(V)
+    _, d, _ = trimesh.proximity.closest_point(t, V)
+    back, _ = trimesh.sample.sample_surface_even(t, 4000, seed=0)
+    _, db, _ = trimesh.proximity.closest_point(body, back)
+    row = lambda x: {"median": float(np.median(x)), "p95": float(np.percentile(x, 95)), "max": float(np.max(x))}
+    return {"seen": row(d[seen]), "hidden": row(d[~seen]), "fromTruth": row(db), "sizeMm": t.extents.tolist(), "samples": n}
+
+
+def score(out, brief, clock=None, base="."):
+    """The scorecard, `score.json`: one row per question, each answered by the grader that already answers it.
+
+    A row passes, fails or is `missing` (nothing was delivered to read), and `finished` needs all of them. Limits: the
+    picture's are `reference`'s own (85% of the outline on an edge, silhouettes 95% alike); a Class A grade; no safety factor under the
+    goal; `loadpath interior` without a failure; every half formed by its process; the halves joined."""
+    import trimesh
+
+    from . import classa, reference
+    from .step import read_step
+
+    ext, rows = _json(os.path.join(out, "exterior.json")), {}
+    prod = os.path.join(out, "product")
+    chk, enc = _json(os.path.join(prod, "checks.json")) or {}, _json(os.path.join(prod, "enclosure.json")) or {}
+    halves = chk.get("parts") or {}
+    stl = {k: h["part"] for k, h in halves.items() if h.get("part") and os.path.exists(h["part"])}
+
+    shown = trimesh.util.concatenate([trimesh.load(p, force="mesh") for p in stl.values()]) if stl else trimesh.load(os.path.join(out, "exterior.stl"), force="mesh")
+    cam = dict(ext["camera"])
+    cam["lookAt"] = cam.pop("look_at")
+    pic = reference.score_image(shown, os.path.join(base, brief["picture"]), cam, out=os.path.join(out, "against-picture.png"), min_iou=reference.IOU)
+    rows["picture"] = {"ok": pic["ok"], "value": f"{100 * pic['match']:.0f}% of the outline on the picture's edges, {pic['outline95']:.2f} mm p95"
+                       + (f", silhouettes {100 * pic['iou']:.1f}% alike" if "iou" in pic else ""), "of": "delivered halves" if stl else "exterior only"}
+    q = classa.check(read_step(os.path.join(out, "exterior.step")))
+    rows["surface"] = {"ok": q["class"] in ("A", "A+") and q["counts"]["openEdges"] == 0, "value": f"class {q['class']}, {q['counts']['faces']} faces"}
+    n = len([c for c in brief["components"] if not c.get("installedOn")])
+    at = ((enc.get("placement") or {}).get("components") or {})
+    placed = [k for k, c in at.items() if c.get("placed", True)]
+    rows["placed"] = {"ok": bool(placed) and len(placed) >= n, "value": f"{len(placed)} of {n} parts placed"}
+    ret = chk.get("retention") or {}
+    rows["held"] = {"ok": bool(ret.get("ok")), "value": ret.get("summary") or ret.get("error") or "not read"}
+    cut = enc.get("split") or {}
+    joints = {k: len(cut.get(k) or []) for k in ("snaps", "screws", "posts") if cut.get(k)}
+    rows["closure"] = {"ok": any(joints.values()), "value": ", ".join(f"{v} {k}" for k, v in joints.items()) or "nothing joins the halves"}
+    goal = (brief.get("goal") or {}).get("safetyFactor", 1.0)
+    sf = {k: (h.get("verify") or {}).get("safetyFactor") for k, h in halves.items()}
+    rows["strength"] = {"ok": bool(sf) and all(v is not None and v >= 0.98 * goal for v in sf.values()),
+                        "value": ", ".join(f"{k} {v:.2f}" if v is not None else f"{k} not read" for k, v in sf.items()) or "not read", "goal": goal}
+    inside = _json(os.path.join(prod, "interior.json")) or {}
+    rows["interior"] = {"ok": bool(inside.get("ok")), "value": f"{inside.get('passed', 0)} of {inside.get('judged', 0)}",
+                        "fails": [f"{m['id']}: {r['subject']}: {r.get('why', '')}" for m in inside.get("measures", []) for r in m["rows"] if r["verdict"] == "fail"]}
+    making = {}
+    for k, p in stl.items():
+        from .processcheck import check_process
+        try:
+            c = check_process(trimesh.load(p, force="mesh"), brief["process"], material=brief["material"])
+            making[k] = {"ok": bool(c.get("ok", c.get("passes"))), "problems": [str(x)[:200] for x in (c.get("problems") or c.get("failures") or [])]}
+        except Exception as exc:                                 # noqa: BLE001 - a process with no such check is said, not passed
+            making[k] = {"ok": False, "problems": [f"{type(exc).__name__}: {exc}"]}
+    rows["makeable"] = {"ok": bool(making) and all(c["ok"] for c in making.values()), "value": f"{sum(c['ok'] for c in making.values())} of {len(making)} halves", "halves": making}
+    if not halves:
+        for k in ("placed", "held", "closure", "strength", "interior", "makeable"):
+            rows[k]["missing"] = True
+    rep = {"format": "loadpath.oneshot/1", "name": brief["name"], "finished": all(r["ok"] for r in rows.values()),
+           "passed": sum(r["ok"] for r in rows.values()), "rows": rows, "corrections": brief.get("corrections", []),
+           "seconds": clock or {}, "inferred": {"seenShare": ext["seenShare"], "sigmaMm": ext["sigmaMm"], "sizeMm": ext["sizeMm"], "assumed": ext["assumed"]},
+           "files": {"exterior": "exterior.step", **{k: os.path.relpath(p, out) for k, p in stl.items()}}}
+    if brief.get("truth"):
+        body = trimesh.load(os.path.join(out, "body.stl"), force="mesh")
+        f = np.load(os.path.join(out, "skin.npz"))
+        rep["truth"] = _distance(body, trimesh.load(os.path.join(base, brief["truth"]), force="mesh").convex_hull, f["seen"], f["V"], f["F"])
+    with open(os.path.join(out, "score.json"), "w") as fh:
+        json.dump(rep, fh, indent=1, default=float)
+    return rep
+
+
+def table(rep):
+    out = [f"{rep['name']}: {rep['passed']} of {len(rep['rows'])}, {'finished' if rep['finished'] else 'NOT finished'}, "
+           f"{rep['seconds'].get('total', 0) / 60:.0f} min, {len(rep['corrections'])} corrections"]
+    out += [f"  {'pass' if r['ok'] else 'missing' if r.get('missing') else 'FAIL':8}{k:10}{r['value']}" for k, r in rep["rows"].items()]
+    if "truth" in rep:
+        t = rep["truth"]
+        out.append(f"  against the maker's outside: seen {t['seen']['median']:.2f} mm (p95 {t['seen']['p95']:.2f}), hidden {t['hidden']['median']:.2f} mm (p95 {t['hidden']['p95']:.2f})")
+    return "\n".join(out)

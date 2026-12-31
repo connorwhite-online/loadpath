@@ -99,11 +99,16 @@ def _check_cavity_reachable(exterior, skin_shape, lo, hi, needing, split, pitch:
     split) and a component still has to be assembled into it. Read on a
     grid: the cells that are not skin, joined face to face; the cavity is
     reachable when one such region holds both cavity cells and cells outside
-    the exterior's box. A gap narrower than the grid admits no part."""
+    the exterior's box. A gap narrower than the grid admits no part.
+    `needing` may give each part the radius of the largest ball inside it:
+    however the part is turned that ball has to come in too, so a USB port
+    is no way in for a battery."""
     if not needing or split:
         return
     from scipy import ndimage
-    lo, hi = np.asarray(lo, float) - 2 * pitch, np.asarray(hi, float) + 2 * pitch
+    ball = needing if isinstance(needing, dict) else dict.fromkeys(needing, 0.0)
+    room = 2 * pitch + max(ball.values())            # outside, the largest ball stands clear of the skin
+    lo, hi = np.asarray(lo, float) - room, np.asarray(hi, float) + room
     n = np.ceil((hi - lo) / pitch).astype(int) + 1
     ax = [lo[i] + pitch * np.arange(n[i]) for i in range(3)]
     free = np.empty(tuple(n), bool)
@@ -112,21 +117,38 @@ def _check_cavity_reachable(exterior, skin_shape, lo, hi, needing, split, pitch:
         P = np.stack(np.meshgrid([x], ax[1], ax[2], indexing="ij"), -1).reshape(-1, 3)
         free[i] = (skin_shape.sdf(P) > 0).reshape(n[1], n[2])
         inside[i] = (exterior.sdf(P) < -pitch).reshape(n[1], n[2])
-    lab, _ = ndimage.label(free)
-    cavity = np.unique(lab[free & inside])
-    cavity = cavity[cavity > 0]
-    if not len(cavity):
-        return  # no cavity at this grid: the placement step reports it
-    border = np.zeros(free.shape, bool)
-    border[0] = border[-1] = True
-    border[:, 0] = border[:, -1] = True
-    border[:, :, 0] = border[:, :, -1] = True
-    reach = np.unique(lab[border & free])
-    if np.isin(cavity, reach).any():
+    # from the cells, not the field: a skin with openings cut from it reads the cutter's own ends as walls
+    gap = ndimage.distance_transform_edt(free) * pitch
+    border = np.ones(gap.shape, bool)
+    border[1:-1, 1:-1, 1:-1] = False
+
+    def shut(r):
+        """No region with r of clearance joins the cavity to the outside (a cell's half diagonal is given away)."""
+        free = gap > max(0.0, r - 0.87 * pitch)
+        lab, _ = ndimage.label(free)
+        cavity = np.unique(lab[free & inside])
+        cavity = cavity[cavity > 0]
+        # no cavity at this grid: the placement step reports it
+        return len(cavity) > 0 and not np.isin(cavity, np.unique(lab[border & free])).any()
+
+    stuck = [k for k, r in ball.items() if shut(r)]
+    if not stuck:
         return
+    if shut(0.0):
+        raise ValueError(
+            f"the exterior's skin closes the cavity all round, so {', '.join(stuck)} cannot be assembled into it: "
+            "add an `openings` entry (a back plate, a door, a port), a `split`, or mark the part `external`.")
     raise ValueError(
-        f"the exterior's skin closes the cavity all round, so {', '.join(needing)} cannot be assembled into it: "
-        "add an `openings` entry (a back plate, a door, a port), a `split`, or mark the part `external`.")
+        f"no opening is wide enough for {', '.join(f'{k} (a ball of {2 * ball[k]:.1f} mm fits inside it)' for k in stuck)}: "
+        "add an `openings` entry it can pass (a back plate, a door), a `split`, or mark the part `external`.")
+
+
+def _inner_ball(shape) -> float:
+    """Radius of the largest ball inside a shape, read low on a grid of a 24th of its thinnest side."""
+    lo, hi = (np.asarray(v, float) for v in shape.bounds())
+    n = [int(np.clip(np.ceil(e / (min(hi - lo) / 24)), 24, 60)) for e in hi - lo]
+    P = np.stack(np.meshgrid(*[lo[i] + (hi[i] - lo[i]) * (np.arange(n[i]) + 0.5) / n[i] for i in range(3)], indexing="ij"), -1).reshape(-1, 3)
+    return max(0.0, -float(shape.sdf(P).min()))
 
 
 def _surface_point(exterior, centre, d, reach=None):
@@ -520,8 +542,10 @@ def enclosure(brief: dict, base_dir: str | None, out_dir: str, on_progress=None)
         raise ValueError(f"enclosure.assembly names {unknown}, which are not components ({list(byid)})")
     # no part can be assembled into a cavity the skin closes all round: say so
     # now, not after the way-in search has flooded every position for hours
-    _check_cavity_reachable(exterior, skin_shape, lo, hi, [i for i in order if not (
-        byid[i].get("external") or (byid[i].get("fixed") and byid[i].get("insertFrom")))], b.get("split"))
+    needing = [i for i in order if not (byid[i].get("external") or (byid[i].get("fixed") and byid[i].get("insertFrom")))]
+    _check_cavity_reachable(exterior, skin_shape, lo, hi, {} if b.get("split") else {
+        i: min(byid[i]["size"]) / 2 if byid[i].get("size") else _inner_ball(_fine_mesh_shape(byid[i]["shape"], None))
+        if byid[i].get("shape") is not None else 0.0 for i in needing}, b.get("split"))
     skin_grid = _GridShape(skin_shape)
     fixed_grids = [(f, _GridShape(sh)) for f, sh in fixed]
     tol = float(b.get("pathTolerance", 0.25))

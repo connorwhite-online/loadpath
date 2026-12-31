@@ -100,6 +100,12 @@ def test_a_cavity_the_skin_closes_all_round_fails_fast():
     door = shape_from_spec({"type": "subtract", "shapes": [shell, {
         "type": "box", "min": [-5, -5, -1], "max": [5, 5, 2]}]}, None)
     _check_cavity_reachable(EXT, door, lo, hi, ["board"], None)
+    # a 3 mm one lets a wire in, however a 4.4 mm cell is turned it does not pass
+    slit = shape_from_spec({"type": "subtract", "shapes": [shell, {
+        "type": "box", "min": [-9, -1.5, -1], "max": [9, 1.5, 2]}]}, None)
+    _check_cavity_reachable(EXT, slit, lo, hi, {"wire": 0.5}, None)
+    with pytest.raises(ValueError, match="no opening is wide enough for cell"):
+        _check_cavity_reachable(EXT, slit, lo, hi, {"wire": 0.5, "cell": 2.2}, None)
 
 
 TESTS = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
