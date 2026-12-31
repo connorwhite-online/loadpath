@@ -115,7 +115,9 @@ jobs:
             python bench/stalls.py "$CASE" --tier "$TIER" --limit 225 --out stalls-out || true
             cp -r "stalls-out/$CASE/out" evals-out
           else
-            python -m loadpath.evals.run "$CASE" --tier "$TIER" $SPREAD --out evals-out || true
+            # --ignore-memory: this is where a case is measured again, so an old peak must not keep it out (it is still
+            # watched, and stopped before the kernel would)
+            python -m loadpath.evals.run "$CASE" --tier "$TIER" $SPREAD --ignore-memory --out evals-out || true
           fi
       - if: always() && github.event.inputs.stalls == 'true'
         run: cat stalls-out/stalls.md >> "$GITHUB_STEP_SUMMARY" || true

@@ -159,12 +159,17 @@
    "allowedGB": 14.58,
    "commit": "5bb53e3c"
   },
+  "wall-bracket": {
+   "peakGB": 7.45,
+   "seconds": 1162,
+   "allowedGB": 14.61,
+   "commit": "5bb53e3c"
+  },
   "wall-bracket-fasteners": {
-   "peakGB": 11.43,
-   "seconds": 2419,
-   "allowedGB": 13.45,
-   "unfinished": true,
-   "commit": "b1a9a9b"
+   "peakGB": 13.71,
+   "seconds": 2924,
+   "allowedGB": 14.94,
+   "commit": "5bb53e3c"
   }
  },
  "coarse": {

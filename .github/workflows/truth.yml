@@ -68,7 +68,7 @@ jobs:
           key: truth-${{ hashFiles('loadpath/evals/truth/manifest.json') }}
       - run: pip install -e '.[render,step,surface,exterior,crosscheck]'
       - name: Run the tier
-        run: python -m loadpath.evals.truth.run $CASES --tier "$TIER" --out truth-out --baseline loadpath/evals/truth/baseline.json --gate regressions
+        run: python -m loadpath.evals.truth.run $CASES --tier "$TIER" --ignore-memory --out truth-out --baseline loadpath/evals/truth/baseline.json --gate regressions
       - name: Table
         if: always()
         run: cat truth-out/results.md >> "$GITHUB_STEP_SUMMARY"

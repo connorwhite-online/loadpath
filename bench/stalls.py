@@ -394,7 +394,7 @@ def run(case, out, tier="full", limit=None):
     env = {**os.environ, "LOADPATH_STALLS_OUT": events,
            "PYTHONPATH": os.pathsep.join([hook] + ([os.environ["PYTHONPATH"]] if os.environ.get("PYTHONPATH") else []))}
     scored = os.path.join(d, "out")
-    cmd = [sys.executable, "-m", "loadpath.evals.run", case, "--jobs", "1", "--tier", tier, "--out", scored] \
+    cmd = [sys.executable, "-m", "loadpath.evals.run", case, "--jobs", "1", "--ignore-memory", "--tier", tier, "--out", scored] \
         if case in evals else \
         [sys.executable, "-m", "loadpath.evals.truth.run", case, "--tier", "full" if tier == "full" else "fast",
          "--out", scored]
