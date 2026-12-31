@@ -954,17 +954,12 @@ def _drop_unformed_once(part, study, cut_ko, min_wall):
 
 
 # The drawn (preserved) shapes are exact: the boolean union adds them as
-# drawn. Their own pinned cells in the field only approximated them to a
-# cell, and wherever that approximation stood outside the exact face it was
-# what showed: a boss's rim ragged where the two crossed, a boss swallowed
-# in a faceted blob. Inside a drawn shape the field is carried from the
-# nearest design cell instead (members run on into it; the shape itself
-# adds nothing) and the fillet meets the shape's exact face, drawn
-# DRAWN_INSET fine cells inside it so the mesh leaves the face at an angle.
-DRAWN_CARRY = os.environ.get("LOADPATH_DRAWN_CARRY", "1") != "0"
+# drawn. In the field each stands a hair under its own surface (`_drawn_level`), the
+# fillet meets it drawn DRAWN_INSET fine cells inside so the mesh leaves the
+# face at an angle. (A second fillet on a grid of its own over the seam was
+# tried on 2026-12-31: its own noise showed more than what it covered.)
 DRAWN_INSET = float(os.environ.get("LOADPATH_DRAWN_INSET", "0.6"))
-DRAWN_TOUCH = float(os.environ.get('LOADPATH_DRAWN_TOUCH', '0.05'))
-DRAWN_CARRY_MAX = os.environ.get('LOADPATH_DRAWN_CARRY_MAX', '1') != '0'
+DRAWN_SINK = 0.05    # design cells: twice how far the upsampled field rises over a flat drawn face (lug, 0.03 mm at 1.2)
 
 
 # A member's shoulder at a drawn shape is a stepped section: its stress
@@ -978,7 +973,19 @@ FILLET_SHARE = float(os.environ.get("LOADPATH_FILLET_SHARE", "0.25"))
 FILLET_KMAX = 12.0   # mm: the widest blend, whatever the member
 
 
-def _stress_sized_k(dm, step, k0, sd=None):
+def _member_distance(dm, sd, step):
+    """Distance to the body as it stands out of the drawn shapes. The field holds the shapes too, so beside one `dm` is
+    the shape's own distance over again and a smooth union would round half a corner: there it is read from the
+    material outside the shape instead."""
+    out = (dm < 0) & (sd > 0.5 * step)
+    if not out.any():
+        return dm
+    far = ndimage.gaussian_filter((edt(~out) - 0.5) * step, 1.0)
+    c = np.clip((sd - dm) / step, 0.0, 1.0)              # 1 where the member is the nearer
+    return c * dm + (1.0 - c) * np.maximum(dm, far)
+
+
+def _stress_sized_k(dm, step, k0, sd=None, within=None):
     """Per fine cell, the blend width k (mm) whose tightest radius (0.2526 k,
     _g2_union) is FILLET_SHARE of the thickness of the member nearest it.
 
@@ -986,8 +993,13 @@ def _stress_sized_k(dm, step, k0, sd=None):
     corner to fill): where the two run side by side (a body wrapping a
     drawn ring) a smooth union inflates the pair by up to 0.2 k, so a wide
     blend there stood the body proud of the ring and left a ledge at its
-    ends (arm link shoulder boss). There it keeps the base blend."""
+    ends (arm link shoulder boss). There it fades to none: the drawn shape is
+    in the field itself (`_drawn_level`), so a base blend only coated it
+    (4 to 15% of a small part's mass)."""
     depth = np.clip(-dm, 0.0, None)
+    if sd is not None:
+        # a member's own thickness, not the drawn shape's, inside the design space
+        depth[(sd < 0) | (False if within is None else ~within)] = 0.0
     kmax = max(float(k0), FILLET_KMAX)
     rad = int(np.ceil(kmax / step))
     thick = 2.0 * ndimage.maximum_filter(depth, size=2 * rad + 1, mode="constant")
@@ -997,9 +1009,18 @@ def _stress_sized_k(dm, step, k0, sd=None):
         dot = sum(a * b for a, b in zip(ga, gb))
         na = np.sqrt(sum(a * a for a in ga)) * np.sqrt(sum(b * b for b in gb))
         cos = np.where(na > 1e-9, dot / np.maximum(na, 1e-9), 0.0)
-        # side by side (cos near 1) -> base blend; crossing at 60 deg or more -> full
-        w = ndimage.gaussian_filter(np.clip((0.95 - cos) / 0.45, 0.0, 1.0), 2.0)
-        k = float(k0) + w * (k - float(k0))
+        # side by side (cos near 1) -> none; crossing at 60 deg or more -> full
+        w = np.clip((0.95 - cos) / 0.45, 0.0, 1.0)
+        # and only near a member: material out of the drawn shape, inside the
+        # design space (`within`). At the shape's own rim the two also part,
+        # where the field runs on through the boundary: a lug's bosses stood
+        # 0.2 mm proud of their cylinders at both ends
+        out = (dm < 0) & (sd > 1.5 * step)
+        if within is not None:
+            out &= within
+        w *= np.clip(2.0 - 2.0 * edt(~out) * step / k, 0.0, 1.0) if out.any() else 0.0
+        w = ndimage.gaussian_filter(w, 2.0)
+        k = np.maximum(w * k, 1e-3 * step)
     return k
 
 
@@ -1016,8 +1037,8 @@ def _stress_sized_k(dm, step, k0, sd=None):
 #   clamp face): an edge break of RIM_BEARING_SHARE x t. A round there is
 #   lost contact: r off each end of a bore of length t shortens its bearing
 #   by 2r, and the bearing stress rises by 1 / (1 - 2r/t): +25% at 0.1 t;
-# - beside a drawn shape the drawn shape's own edge stands (the carry above
-#   runs the body flush to it), so the round fades to the edge break there.
+# - beside a drawn shape the drawn shape's own edge stands (the body runs
+#   flush to it), so the round fades to the edge break there.
 # Never under 2 fine cells (the field cannot hold a tighter one) and never
 # past the cut: it only removes material, and only within k of the rim.
 SOFT_CUT = os.environ.get("LOADPATH_SOFT_CUT", "1") != "0"
@@ -1077,7 +1098,7 @@ def _soft_cut(fine, dk, keep, step, level, sdfs, bearing, pitch, design=(), env=
     width = 2.0 * step
     cut = np.clip(level - du / (2.0 * width), 0.0, 1.0)
     if keep is not None:
-        # flush into a drawn face: the carried field stands, the exact cut ends it
+        # flush into a drawn face: the field stands, the exact cut ends it
         cut = keep * fine + (1.0 - keep) * cut
     return np.where(near, np.minimum(fine, cut), fine)
 
@@ -1117,59 +1138,39 @@ def _clear_free_faces(du, dm, preserve, pts, step, inset, level=0.5, design=()):
     return du.reshape(shape)
 
 
-def _drawn_carried(grid, domain: Domain, preserve):
+HELD = 0.5           # density beside a drawn shape from which its edge cells stay as full as analysed: the surface's level
+
+
+def _drawn_level(grid, domain: Domain, preserve):
+    """The field with each drawn shape at its own surface: cells in it, or whose centre is within a
+    quarter cell outside, take the density that puts the 0.5 level DRAWN_SINK under the drawn face.
+
+    As analysed those cells are full whatever part of them the shape covers, so the mesh stood up to
+    half a cell proud of the face, as steps that stopped short of its ends (the ring on a handlebar
+    mount). Emptying them instead and carrying the field in from the neighbours (2e7cb87a to
+    2026-12-31) broke a skin thinner than a cell into flakes: 18 to 64% of the rim of a bell crank's,
+    a hook's and an arm link's bosses read ragged (`transitions`), 4 to 37% like this, and the coat
+    round them weighed up to 5% of the part (six parts, one saved field each, same strength).
+    What is left ragged is mostly a member running out thin on a boss's flush face."""
     idx = np.stack(np.meshgrid(*[np.arange(n) for n in grid.shape], indexing="ij"), -1).reshape(-1, 3)
-    centers = domain.origin + (idx + 0.5) * domain.pitch
-    sd = _min_sdf(preserve, centers).reshape(grid.shape)
-    inside = sd < 0.25 * domain.pitch
-    if not inside.any() or inside.all():
-        return grid
-    if DRAWN_CARRY_MAX:
-        # Layer by layer in from the drawn face, each cell takes the most
-        # material among its face neighbours already set: a design cell
-        # the analysis joined to the drawn cells through a shared face
-        # stays joined (the nearest cell alone, where two were as near,
-        # was as often the void beside the joint: a motor mount's pads
-        # came out as ears on narrow necks)
-        out = grid.copy()
-        todo = inside.copy()
-        while todo.any():
-            p = np.pad(np.where(todo, -1.0, out), 1, constant_values=-1.0)
-            nb = np.max(np.stack([p[2:, 1:-1, 1:-1], p[:-2, 1:-1, 1:-1], p[1:-1, 2:, 1:-1], p[1:-1, :-2, 1:-1],
-                                  p[1:-1, 1:-1, 2:], p[1:-1, 1:-1, :-2]]), axis=0)
-            ready = todo & (nb >= 0)
-            if not ready.any():
-                out[todo] = 0.0
-                break
-            out[ready] = nb[ready]
-            todo &= ~ready
-        # a cell whose centre lies outside the drawn face holds material the
-        # analysis counted beyond the drawn shape (a staircase cell pinned or
-        # filled round a thin boss): the delivered part keeps it, or a pin's
-        # ring comes out thinner than the one verified (bell crank: SF 2.7
-        # read on the analysed collar, 1.7 without it)
-        beyond = inside & (sd > 0.0)
-        out[beyond] = np.maximum(out[beyond], grid[beyond])
-        if DRAWN_TOUCH > 0:
-            # Only a drawn face no generated material touches is cleared to
-            # come out exact: where the field reaches the face (a member
-            # landing on it, or a skin wrapping it thinner than a cell) the
-            # cells keep what the analysis had, or the skin breaks into
-            # islands on the exact face (arm link shoulder boss)
-            touched = inside & (out > DRAWN_TOUCH)
-            out[touched] = np.maximum(out[touched], grid[touched])
-        return out
-    near = edt(inside, return_distances=False, return_indices=True)
-    out = grid.copy()
-    out[inside] = grid[tuple(near)][inside]
-    return out
+    sd = _min_sdf(preserve, domain.origin + (idx + 0.5) * domain.pitch).reshape(grid.shape)
+    own = sd < 0.25 * domain.pitch
+    level = np.clip(0.5 - DRAWN_SINK - sd / domain.pitch, 0.0, 1.0)
+    # Where grown material stands against the shape, its edge cells stay as full as analysed, from half full beside
+    # them (the level the surface is drawn at) on: at the shape's own level they were a notch in a leg that a boss
+    # with a thin wall is buried in, and a dent in its skin (engine bracket, 1.3 mm of wall, 2.6 mm cells).
+    out = (~own).astype(float)
+    near = ndimage.gaussian_filter(out, 0.7, mode="nearest")
+    beside = ndimage.gaussian_filter(np.where(own, 0.0, grid), 0.7, mode="nearest") / np.maximum(near, 1e-9)
+    level += (1.0 - level) * _ease01(np.where(near > 0.05, beside, 0.0) / HELD)
+    return np.where(own, level, grid)
 
 
 def _isosurface(domain: Domain, xphys: np.ndarray, o: ReconstructOptions, keep_out=(), min_member=None,
                 flush=(), preserve=(), design=(), draft=None, skin=(), bearing=(), mates=(), settle=None):
     grid = domain.full_grid(xphys)
-    if preserve and o.fillet and o.blend > 0 and DRAWN_CARRY:
-        grid = _drawn_carried(grid, domain, preserve)
+    if preserve and o.fillet and o.blend > 0:
+        grid = _drawn_level(grid, domain, preserve)
     pad = 3
     # Pad with void, so material that reaches the design space's boundary
     # rounds off just inside it: the exact intersection with the design
@@ -1276,23 +1277,22 @@ def _isosurface(domain: Domain, xphys: np.ndarray, o: ReconstructOptions, keep_o
         # G2: the same tightest radius, curvature continuous at its edges)
         sd = sdfs.min(preserve).reshape(fine.shape)
         k = o.blend / 1.2 * G2_SCALE
-        inset = DRAWN_INSET * step if DRAWN_CARRY else 0.0
+        inset = DRAWN_INSET * step
         dm = _field_distance(fine, step, o.level)
-        if DRAWN_CARRY and FILLET_SHARE > 0:
-            k = _stress_sized_k(dm, step, k, sd)
+        dm = _member_distance(dm, sd, step)
+        if FILLET_SHARE > 0:
+            k = _stress_sized_k(dm, step, k, sd, (sdfs.min(design) < 0).reshape(fine.shape) if design else None)
         du = _g2_union(dm, sd + inset, k)
-        if DRAWN_CARRY:
-            du = _clear_free_faces(du, dm, preserve, sdfs.pts, step, inset, o.level, design)
+        du = _clear_free_faces(du, dm, preserve, sdfs.pts, step, inset, o.level, design)
         # back to density, over the same width the smoothing gave the field
         width = 2.0 * step
         filleted = np.clip(o.level - du / (2.0 * width), 0.0, 1.0)
-        if DRAWN_CARRY:
-            # only the fillets, not a second shell of the drawn shape inside
-            # it: cut off deep enough inside that the cut's own surface (a
-            # cliff in the field, which marching cubes renders ragged) is
-            # well clear of the drawn face (at half the inset it lay 0.3 mm
-            # under it and showed through as a striped seam)
-            filleted[sd < -(inset + 2.0 * step)] = 0.0
+        # only the fillets, not a second shell of the drawn shape inside
+        # it: cut off deep enough inside that the cut's own surface (a
+        # cliff in the field, which marching cubes renders ragged) is
+        # well clear of the drawn face (at half the inset it lay 0.3 mm
+        # under it and showed through as a striped seam)
+        filleted[sd < -(inset + 2.0 * step)] = 0.0
         if design:
             # after the boundary rounding, and never past the boundary itself
             filleted = np.minimum(filleted, env.reshape(fine.shape))
@@ -1538,11 +1538,23 @@ def _distance_to(mesh, dist, origin, step):
 def _flat_faces(shape):
     """The flat faces of a preserved shape, as (point, outward normal,
     lateral) with lateral(p) the distance from p's projection to the face
-    (0 on it). Box faces and cylinder end caps; anything else has none."""
-    from .shapes import Box, Cylinder
+    (0 on it). Box faces, square or turned, and cylinder end caps;
+    anything else has none."""
+    from .shapes import Box, Cylinder, OrientedBox
 
     out = []
-    if isinstance(shape, Cylinder):
+    if isinstance(shape, OrientedBox):
+        # (what a scan drafts, a hair off the axes: unlisted, its pad got no flat-face handling at all)
+        half = 0.5 * shape.size
+        for a in range(3):
+            others = [i for i in range(3) if i != a]
+            def lateral(p, sh=shape, o=others, h=half):
+                q = np.abs((p - sh.center) @ sh.R.T)[:, o] - h[o]
+                return np.linalg.norm(np.maximum(q, 0.0), axis=1)
+            for sign in (-1.0, 1.0):
+                n = sign * shape.R[a]
+                out.append((shape.center + half[a] * n, n, lateral))
+    elif isinstance(shape, Cylinder):
         def lateral(p, sh=shape):
             d = p - sh.p0
             radial = np.linalg.norm(d - (d @ sh.axis)[:, None] * sh.axis, axis=1)
@@ -1561,40 +1573,110 @@ def _flat_faces(shape):
     return out
 
 
+def _run_out(d, d0, width):
+    """Height above a face for a surface standing `d` off it: 0 up to `d0` (which may lie behind the face), untouched
+    from `d0 + width`, leaving the face with no slope and joining the rest with no change of slope or curvature."""
+    u = np.clip((d - d0) / width, 0.0, 1.0)
+    a = (d0 + width) / width
+    c4 = 3.0 * a - 2.0
+    c3, c2 = -(1.0 + 8.0 * c4) / 3.0, 1.0 + 2.0 * c4
+    return np.where(d < d0 + width, width * u * u * (c2 + u * (c3 + u * c4)), d)
+
+
+def _ease01(x):
+    x = np.clip(x, 0.0, 1.0)
+    return x**3 * (10.0 - 15.0 * x + 6.0 * x * x)
+
+
 def _snap_to_flat_faces(mesh, preserve, reach: float, spread: float, proud: float = 0.0):
-    """Move the organic surface onto a preserved shape's flat face where it
-    runs alongside it within `reach` (mm), facing the same way.
+    """Run the organic surface out onto a preserved shape's flat face where
+    it comes alongside it, facing the same way, within `reach` (mm).
 
     The density field resolves a millimetre at best, so where the body runs
     on flush with a boss's end face its surface lands a fraction of a
     millimetre off the face, and the exact union leaves the boss's rim
     standing in a hairline step all round (the robot arm's turret: 70 mm of crease
     round its J1 hub's mating face, and the body half a millimetre proud of
-    that face where the fillet had bulged past it). On the face's own
-    footprint the surface goes onto the face's plane; past its edge the move
-    eases off over `spread` mm, so the body rises from the face's rim in a
-    slope instead of a step. Up to `proud` mm outside the plane is taken as lying
-    on it."""
+    that face where the fillet had bulged past it). Half a `reach` under the
+    plane goes onto it, and the next three rise to meet it with no slope
+    (`_run_out`): a surface meeting the plane at a small angle crosses it
+    along a line that wanders with every hundredth of a millimetre, a crumbled
+    edge (bell crank), and one arriving with no angle leaves no edge to see.
+    Past the face's own footprint the move eases off over `spread` mm. Up to
+    `proud` mm outside the plane is taken as lying on it."""
+    from scipy.spatial import cKDTree
+
     v = np.asarray(mesh.vertices, float).copy()
     vn = np.asarray(mesh.vertex_normals, float)
+    d0, width = 0.5 * reach, 3.0 * reach
     moved = False
     for sh in preserve:
         for at, n, lateral in _flat_faces(sh):
-            s = (v - at) @ n
+            d = (at - v) @ n                                  # depth under the plane
             # only ever out onto the plane, adding material: moving a surface
             # in onto it thins whatever stands on the face (the motor mount's
             # web over a bolt boss: SF 3.35 -> 2.73)
-            cand = (s < proud) & (s != 0) & (s > -reach) & (vn @ n > np.cos(np.radians(35.0)))
-            if not cand.any():
+            near = (d > -proud) & (d < d0 + width) & (vn @ n > 0.5)
+            lat = np.full(len(v), np.inf)
+            lat[near] = lateral(v[near])
+            on = near & (d < d0) & (lat < reach + max(spread, 4.0 * reach))
+            i = np.nonzero(near & (d != 0))[0]
+            if not on.any() or not len(i):
                 continue
-            i = np.nonzero(cand)[0]
-            # (fully onto the plane for a cell past the edge too: a vertex
-            # left a hundredth of a millimetre off it is still a step)
-            w = np.clip(1.0 - (lateral(v[i]) - reach) / spread, 0.0, 1.0)
-            w *= np.clip(2.0 * (reach - np.abs(s[i])) / reach, 0.0, 1.0)
-            v[i] -= (w * s[i])[:, None] * n
+            to = _run_out(d[i], d0, width)
+            to[to < 0.003 * reach] = 0.0                      # on the plane, not a hair under it
+            # (fully for a cell past the edge too: a vertex left a hundredth of a millimetre off is still a step)
+            w = _ease01(1.0 - (lat[i] - reach) / max(spread, 4.0 * reach))
+            w *= _ease01((vn[i] @ n - 0.5) / 0.35)            # facing within 60 degrees, fully from 32
+            # (deeper, only as the approach to where it does reach the face: a top standing clear under it stays)
+            w *= _ease01((10.0 - cKDTree(v[on]).query(v[i], distance_upper_bound=11.0 * reach)[0] / reach) / 5.0)
+            v[i] += (w * (d[i] - to))[:, None] * n
             moved = moved or bool((w > 0).any())
     if moved:
+        mesh.vertices = v
+    return mesh
+
+
+FOOT_SINK = 0.35     # field steps: how far inside a drawn cylinder a fillet starts to be run out onto it. Short of the
+                     # body's own skin there (0.75), so what covers the bare side beyond the fillet stays under 0.05 mm
+FOOT_RISE = 5.0      # field steps of height the run-out takes to rejoin the fillet
+
+
+def _run_out_on_cylinders(mesh, preserve, step: float):
+    """Bring the foot of each fillet down onto a drawn boss's side with no slope.
+
+    The body stands a fraction of a step inside a drawn shape so that no film of it covers the exact face; the fillet
+    therefore comes through that face partway up, at 8 degrees and more, a line that can be seen all round (hook eye,
+    arm link). Heights over the cylinder are mapped so the fillet leaves the face itself with no slope (`_run_out`),
+    within six steps of where a member stands on it and easing off towards the boss's ends."""
+    from scipy.spatial import cKDTree
+
+    from .shapes import Cylinder
+
+    d0 = FOOT_SINK * step
+    width = FOOT_RISE * step
+    for sh in preserve:
+        if not isinstance(sh, Cylinder):
+            continue
+        v = np.asarray(mesh.vertices, float)
+        w = v - sh.p0
+        t = w @ sh.axis
+        q = w - t[:, None] * sh.axis
+        rho = np.linalg.norm(q, axis=1)
+        h = rho - sh.r
+        end = np.minimum(t, np.linalg.norm(sh.p1 - sh.p0) - t)
+        stands = (end > 0) & (h > 0.3 * step) & (h < 4.0 * step)
+        i = np.nonzero((end > 0) & (h > -3.0 * step) & (h < width - d0))[0]
+        if not stands.any() or not len(i):
+            continue
+        near = cKDTree(v[stands]).query(v[i], distance_upper_bound=7.0 * step)[0]
+        hi = h[i]
+        # (a hundredth of a step under the face where flat on it, so the exact union has no coincident skins to part)
+        to = np.where(hi < -d0, hi + d0, _run_out(hi, -d0, width))
+        to -= 0.01 * step * (1.0 - np.clip((hi + d0) / width, 0.0, 1.0)) ** 3
+        s = _ease01(end[i] / (3.0 * step)) * _ease01((6.0 - near / step) / 3.0)
+        v = v.copy()
+        v[i] += (s * (to - hi) / np.maximum(rho[i], 1e-9))[:, None] * q[i]
         mesh.vertices = v
     return mesh
 
@@ -2849,6 +2931,7 @@ def _reconstruct(study: Study, domain: Domain, xphys: np.ndarray, opts: Reconstr
         info["faired"] = o.fair
     if iso is not None and study.preserve and o.fillet and o.blend > 0:
         _snap_to_flat_faces(iso, [r.shape for r in study.preserve], domain.pitch / o.upsample, o.blend)
+        _run_out_on_cylinders(iso, [r.shape for r in study.preserve], domain.pitch / o.upsample)
     if iso is None:
         organic = m3d.Manifold()
     elif len(iso.faces) > o.max_triangles:

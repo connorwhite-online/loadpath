@@ -3,9 +3,9 @@ Where generated members meet drawn (preserved) shapes (2026-11-21, after
 the held-out parts came out with "weird transitions galore" at their bosses,
 pads and keep-outs):
 
-- the mesh never approximates a drawn shape: its cells' density is carried
-  from the design round it, so the exact union shows the drawn face itself,
-  not a patchwork of it and a cell-sized copy (reconstruct._drawn_carried);
+- the mesh never stands proud of a drawn shape: the field holds each at its
+  own surface, so the exact union shows the drawn face itself, not a
+  patchwork of it and a cell-sized copy (reconstruct._drawn_level);
 - a member meets a drawn shape in a fillet sized to the member, crossing the
   drawn face cleanly (reconstruct._stress_sized_k, DRAWN_INSET);
 - a drawn face no member stands on (a boss's end face: a seat) stays clear
@@ -14,9 +14,11 @@ pads and keep-outs):
   past it, so no collar grows over the boss's end face (domain).
 """
 import numpy as np
+import trimesh
 
 from loadpath.domain import boundary_conditions, build_domain
 from loadpath.reconstruct import reconstruct
+from loadpath.shapes import Cylinder
 from loadpath.spec import study_from_dict
 
 LUG = {
@@ -98,6 +100,27 @@ def test_the_fillet_grows_with_the_member():
         dm = np.hypot(X, Y) - 0.5 * t
         k = _stress_sized_k(dm, step, 1.0)
         assert abs(0.2526 * k[n // 2, n // 2, n // 2] - 0.25 * t) < 0.1 * t
+    # into a boss 14 mm across the 3 mm rod keeps its own fillet: the boss's
+    # thickness is not the member's, and away from the rod there is none
+    rod, boss = np.hypot(Y, Z) - 1.5, np.hypot(X, Y) - 7.0
+    k = _stress_sized_k(np.minimum(rod, boss), step, 1.0, boss)
+    i, j = int(n / 2 + 7.4 / step), n // 2
+    assert 0.2526 * k[i, j, j:j + 8].max() < 0.3 * 3.0
+    assert k[int(n / 2 - 14.0 / step):n // 2, j, :].size and k[j, int(n / 2 + 7.0 / step), 4:20].max() < 0.1
+
+
+def test_a_turned_pad_has_flat_faces():
+    """A pad a hair off the axes (what a scan drafts) is read like a square one."""
+    from loadpath.reconstruct import _flat_faces
+    from loadpath.shapes import OrientedBox
+
+    th = 1e-5
+    R = np.array([[np.cos(th), np.sin(th), 0], [-np.sin(th), np.cos(th), 0], [0, 0, 1.0]])
+    faces = _flat_faces(OrientedBox(np.zeros(3), np.array([10.0, 20.0, 2.0]), R[:2]))
+    assert len(faces) == 6
+    at, n, lateral = next(f for f in faces if f[1][2] > 0.99)
+    assert abs(at[2] - 1.0) < 1e-9
+    assert np.allclose(lateral(np.array([[0, 0, 5.0], [8.0, 0, 1.0]])), [0.0, 3.0], atol=1e-3)
 
 
 
@@ -160,3 +183,59 @@ def test_keep_out_rims_are_rounded_to_the_member_and_bearing_rims_only_broken():
     for z in (1.0, 2.0, 3.0, 4.0, 5.0):
         assert abs(bore(mesh, z) - bore(hard, z)) < 0.1, (z, bore(mesh, z), bore(hard, z))
     assert 0.0 < hard.volume - mesh.volume < 0.02 * hard.volume
+
+
+def test_a_buried_boss_does_not_dent_the_leg_round_it():
+    """A boss with a wall thinner than a cell, inside a leg one cell wider than it: its edge cells stay full, where
+    their own level cut a notch between the wall and the leg's skin. Bare on one side, it stands at its own face."""
+    from types import SimpleNamespace
+
+    from loadpath.reconstruct import _drawn_level
+
+    n, p = 15, 2.0
+    d = SimpleNamespace(origin=np.zeros(3), pitch=p)
+    c = 0.5 * n * p
+    boss = Cylinder([c, c, -1.0], [c, c, 9.0], 6.05)
+    xy = (np.arange(n) + 0.5) * p - c
+    r = np.hypot(xy[:, None], xy[None, :])
+    full = np.repeat((r < 9.0)[:, :, None], 4, 2).astype(float)
+    assert np.allclose(_drawn_level(full, d, [boss])[full > 0], 1.0, atol=1e-6)
+    bare = full * (np.abs(xy) < 2.0)[None, :, None] * (xy > 0)[:, None, None]
+    bare = np.maximum(bare, np.repeat((r < 6.05)[:, :, None], 4, 2))
+    got = _drawn_level(bare, d, [boss])
+    rim = (r > 5.0) & (r < 6.5) & (xy < -2.0)[:, None]
+    assert rim.any() and (got[rim] < 0.98).all()
+
+
+def test_a_fillet_leaves_the_boss_with_no_slope():
+    """The body stands a little inside a drawn boss, so a fillet's foot came through its side at an angle: a line to be
+    seen all round. Mapped, it leaves the exact cylinder flat, and is untouched where it stands well off it."""
+    from loadpath.reconstruct import _run_out, _run_out_on_cylinders
+
+    # no slope where it starts, and no change of slope or curvature where it joins
+    d = np.linspace(-1.0, 5.0, 6001)
+    for d0, w in ((-0.35, 5.0), (0.5, 3.0)):
+        p = _run_out(d, d0, w)
+        g = np.gradient(p, d)
+        assert (np.diff(p) > -1e-12).all() and np.interp(d0 + 0.002, d, g) < 0.03
+        assert abs(np.diff(g)).max() < 0.01 and abs(np.interp(d0 + w - 0.002, d, np.gradient(g, d))) < 0.03
+    step, r = 0.5, 10.0
+    boss = Cylinder([0, 0, 0], [0, 0, 40.0], r)
+    th, z = np.meshgrid(np.linspace(0, np.pi, 160), np.linspace(8, 32, 60), indexing="ij")
+    rise = np.maximum(r * th - 8.0, 0.0)                       # flat inside the boss, then a member's fillet
+    rho = r - 0.75 * step + 0.006 * rise**3
+    n = z.shape[1]
+    a = (np.arange(z.shape[0] - 1)[:, None] * n + np.arange(n - 1)).ravel()
+    m = trimesh.Trimesh(np.c_[(rho * np.cos(th)).ravel(), (rho * np.sin(th)).ravel(), z.ravel()],
+                        np.r_[np.c_[a, a + n, a + 1], np.c_[a + 1, a + n, a + n + 1]], process=False)
+
+    def foot(mesh):
+        h = np.linalg.norm(mesh.vertices[:, :2], axis=1).reshape(z.shape)[:, 30] - r
+        k = int(np.argmax(h > 0))
+        return h, float(np.degrees(np.arctan2(h[k] - h[k - 1], r * (th[k, 0] - th[k - 1, 0]))))
+
+    h0, before = foot(m)
+    h1, after = foot(_run_out_on_cylinders(m, [boss], step))
+    assert before > 8.0 and after < 2.5, (before, after)
+    assert np.allclose(h1[h0 > 4.6 * step], h0[h0 > 4.6 * step])
+    assert (h1[r * th[:, 0] < 7.0] < 0).all()                  # and no film over the bare side
