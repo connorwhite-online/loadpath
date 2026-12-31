@@ -152,7 +152,9 @@ def _claims(out):
     try:
         rep = json.load(open(os.path.join(out, "report.json")))
         o = rep["outcomes"][rep["best"]]
-        return {"passes": o.get("passes"), "mass": round(o["mass"], 2), "margin": o.get("margin")}
+        read = o["confirm"] if isinstance(o.get("confirm"), dict) and o["confirm"].get("safetyFactor") else o
+        return {"passes": o.get("passes"), "mass": round(o["mass"], 2), "margin": o.get("margin"),
+                "safetyFactor": read.get("safetyFactor")}
     except (OSError, KeyError, TypeError, IndexError, ValueError):
         pass
     try:                                # a kept part has no run of its own: rebuild.json speaks for it
@@ -341,7 +343,7 @@ def _word(r):
 
 def _line(r):
     if r.get("na"):
-        return f"| {r['part']} | {r['change']} | {r['arm']} | n/a | | | | | | {r['na']} |"
+        return f"| {r['part']} | {r['change']} | {r['arm']} | n/a | | | | | | | {r['na']} |"
     notes = "; ".join(r.get("failures") or [])
     if r.get("status", "ok") != "ok":
         notes = "; ".join(x for x in (r["status"], notes) if x)
@@ -354,7 +356,7 @@ def _line(r):
         notes += "; " + r["note"]
     s = r.get("seconds")
     return (f"| {r['part']} | {r['change']} | {r['arm']} | {_word(r)} | {_num(r.get('mass'), '.1f')} | "
-            f"{_num(r.get('safetyFactor'), '.2f')} | {_num(s and s / 60, '.1f')} | {_num(r.get('peakGB'), '.1f')} | "
+            f"{_num(r.get('safetyFactor'), '.2f')} | {_num((c or {}).get('safetyFactor'), '.2f')} | {_num(s and s / 60, '.1f')} | {_num(r.get('peakGB'), '.1f')} | "
             f"{r.get('tier', '')} | {notes.strip('; ')} |")
 
 
@@ -390,8 +392,8 @@ def spread(rows):
 
 def table(rows):
     hard = out_of_reach(rows)
-    lines = ["| part | change | arm | validator | mass g | SF | min | peak GB | tier | notes |",
-             "|---|---|---|---|---|---|---|---|---|---|"]
+    lines = ["| part | change | arm | validator | mass g | SF | run's own SF | min | peak GB | tier | notes |",
+             "|---|---|---|---|---|---|---|---|---|---|---|"]
     lines += [_line(r) for r in rows] + spread(rows)
     if hard:
         lines += ["", "Even the solid envelope is too weak for: "
