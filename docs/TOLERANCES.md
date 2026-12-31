@@ -79,20 +79,24 @@ And its tolerance one of three ways. The report repeats where each number came f
 
 - `verdict`: `holds` by RSS; `tight` when the gap runs out in up to one product in six (one standard deviation), or in more where a screw, snap or glue pulls it together; `fails` beyond that. `atWorst` says if it holds with every dimension at its limit. `add` and `addWorst` are the mm to add. Exit code 1 when any gap fails.
 
-The one-in-six line is the interior grade's ([INTERIOR.md](INTERIOR.md)), and it fits products people have built. Read as published, each with the material and process its brief names:
+Printed walls also grow into a gap, so it comes out smaller than drawn. Each row takes that off before judging (`closes`): half the process's hole bias a face, from `fits.HOLES` or the process's own `holeBias`, 0.15 mm for a whole SLS gap, 0.20 mm for FDM walls and 0.35 mm between an FDM floor and roof. These are design-guide figures for holes, assumed to hold for pockets.
 
-| Product | Holds | Tight | Fails | Lightest gap |
+The one-in-six line is the interior grade's ([INTERIOR.md](INTERIOR.md), which does not take the bias off). Products as published, with the material and process each brief names:
+
+| Product | Holds | Tight | Fails | What fails, or is lightest |
 | --- | --- | --- | --- | --- |
-| Omi | 1 | 26 | 0 | light along y, 0.06 mm: runs out in 19%, but it is fastened in place |
-| Multisensor | 4 | 5 | 0 | air sensor along x, 0.06 mm: 31%, but it is fastened in place |
-| Tiny watch | 8 | 13 | 0 | low button along z, 0.14 mm: 15% |
+| Omi | 1 | 25 | 1 | battery between the resin frame and the cover, 0.10 mm: runs out in 22% |
+| Multisensor | 3 | 4 | 2 | board along x and y, 0.31 mm in PETG: 18% and 17% |
+| Tiny watch | 6 | 7 | 8 | three printed buttons, 0.14 to 0.23 mm in PETG: 18 to 59% |
 | Ubo Pod | 1 | 0 | 2 | Pi along y and z, no play in its milled slots. The Pi is boxes from its drawing, so this may be the model; its Ethernet port is `unmeasured` (the whole board stands for the connector) |
-| Sensor puck, ours (2026-12-31 `--quick`, before the layout and mounts use these gaps) | 9 | 1 | 5 | board, battery and motor drawn with no play: half would not go in without force |
-| The same puck with these gaps (2026-12-31, main) | 13 | 0 | 0 | at 67 mm long instead of 84: 11 hold, 2 tight (board along x and y, about 0.35 mm drawn of the 0.36 needed: designed material stands closer to the board than the ribs do) |
+| Sensor puck, ours, 84 mm (2026-12-31) | 5 | 8 | 0 | motor along y, 0.375 mm: 3%, needs 0.14 more |
+| Sensor puck, ours, 67 mm (2026-12-31) | 5 | 8 | 0 | board along x and y, 0.35 mm: 5%, needs 0.17 more |
 
-None holds at worst case throughout, so a limit of RSS alone would fail all of them. `tight` is a warning, not a pass mark to design to: `seat_play` and `side_gap` in `loadpath/interiorfits.py` give the gaps a new design should draw, which hold by RSS.
+These products were built, so where they fail the bias or the accuracy is probably pessimistic for a small pocket off a tuned printer; no pocket was measured to say. A calibrated card's `holeBias` replaces the figure. `tight` is a warning, not a mark to design to: `seat_play` and `side_gap` in `loadpath/interiorfits.py` give the gap as made that holds by RSS, and a drawing adds the bias to it.
 
-Not counted: the process's bias (powder and filament tend to close a pocket: 0.15 mm for SLS in `fits.HOLES`, a design-guide figure for holes, not measured on board seats; `loadpath enclosure` draws its ribs wider by it, so a gap that only just holds here may print short), a printed part's warp, a joint's own play (`leftOut` says where), and the tilt of a component in its seat.
+Before the bias was counted, the 84 mm puck read as 13 of 13 holding and the 67 mm one as 11. Both numbers were too good.
+
+Not counted: a printed part's warp, a joint's own play (`leftOut` says where), and the tilt of a component in its seat.
 
 ## The report
 

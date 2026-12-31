@@ -21,7 +21,12 @@ things that depend on more than one dimension (tolstack.py adds them up):
 Sizes of bought parts vary by what they are (`TOLERANCES`, each with its
 source and the day it was read); a component's own `tolerance` replaces them.
 A printed face is out by the accuracy of its material and process
-(dfm_reference.MATERIALS), or the part's `accuracy`. A cell's growth
+(dfm_reference.MATERIALS), or the part's `accuracy`, about a size that is not
+the drawn one: printed walls grow into a gap by the process's hole bias
+(fits.HOLES, through shells.joint_tolerance as the lips and mounts take it;
+0.15 mm for SLS, design-guide figures for holes, assumed to hold for pockets).
+`product_fits` takes it off what is drawn; `seat_play` and `side_gap` give the
+gap as made, so draw it wider by the bias. A cell's growth
 (interiorlayout.swelling) is kept free on top: it is not a tolerance, it comes.
 
 Assumed: parts slide square to their seats (a board tilted in its seat reaches
@@ -119,8 +124,13 @@ def _chain(links, need=0.0):
 
 
 def _faces(walls):
-    return [{"id": f"{w[0]}'s face" if len(walls) > 1 else f"seat in {w[0]}", "nominal": 0.0, "tol": w[1], "source": w[2]}
+    return [{"id": f"{w[0]}'s face" if len(walls) > 1 else f"seat in {w[0]}", "nominal": 0.0, "tol": _shut(w[1], *w[3:]), "source": w[2]}
             for w in walls]
+
+
+def _shut(a, bias=0.0):
+    """+-a mm, about `bias` mm less than drawn."""
+    return [-a - bias, a - bias] if bias else a
 
 
 def _swell(c, size):
@@ -133,7 +143,8 @@ def _swell(c, size):
 def seat_play(c: dict, size, material=None, process=None, accuracy=None) -> list[dict]:
     """The play to draw round a component, one row per axis of `size`:
 
-      play     total, stop to stop, for it to go in by RSS (99.9% of pairs)
+      play     total, stop to stop and as made (a drawing adds the process's
+               bias), for it to go in by RSS (99.9% of pairs)
       worst    the same with every dimension at its limit
       closing  as `play`, where its two stops are in different printed halves
       side     what one stop stands off the part: half of `play` less `growth`
@@ -192,6 +203,33 @@ def _wall(r, bid):
     return wall_accuracy(b.d.get("material"), b.d.get("process"), b.d.get("accuracy"))
 
 
+def _closes(r, bid, size, gap=None, hole=None) -> float:
+    """mm that two faces of one printed part come closer than drawn, `size` mm
+    apart, across axis `gap` or as a hole along axis `hole`; one face has half
+    (shells.joint_tolerance: fits.HOLES, a calibrated card or the process's
+    own `holeBias`). 0 where the process has none (milled)."""
+    from .fits import _process_of
+    from .shells import joint_tolerance
+
+    d = next(b for b in r.parts if b.id == bid).d
+    pr = d.get("process")
+    pr = dict(pr) if isinstance(pr, dict) else {"type": pr}
+    if d.get("build") is not None:
+        pr.setdefault("buildDirection", d["build"])
+    _, build, holes = _process_of({"process": pr, "material": d.get("material")})
+    if not holes:
+        return 0.0
+    # the direction the faces run along: up the build, unless the gap is a floor and a roof
+    e = np.eye(3)
+    if hole is not None:
+        run = e[hole]
+    elif build is None or abs(build[gap]) >= 0.7:
+        run = e[(gap + 1) % 3]
+    else:
+        run = build
+    return joint_tolerance(holes, build, run, size)["bias"]
+
+
 def _row(subject, kind, rep, eased=False, **more):
     top = rep["contributors"][0]
     share = rep["monteCarlo"]["outside"]
@@ -227,12 +265,13 @@ def _seats(r, travel) -> list:
                 continue                                  # open on a side: nothing pinches it
             stops = list(dict.fromkeys((lo["by"], hi["by"])))
             walls, links, bad = [s for s in stops if s in printed], [], None
+            closes = {s: sum(0.5 * _closes(r, s, size[k], gap=k) for q in (lo, hi) if q["by"] == s) for s in walls}
             for s in walls or [r.parts[0].id]:            # between two components: their own seat's error
                 a, why = _wall(r, s)
                 if a is None:
                     bad = f"{s}: {why}; give `accuracy` (+- mm)"
                 else:
-                    links.append((s, a, why))
+                    links.append((s, a, why, closes.get(s, 0.0)))
             if bad:
                 rows.append(_unread(name, "seat", bad))
                 continue
@@ -245,6 +284,8 @@ def _seats(r, travel) -> list:
             links[0]["nominal"] = max(lo["gap"], 0.0) + max(hi["gap"], 0.0)
             grow = float(sw[1]) if sw is not None and sw[0] == k else 0.0
             more = {"between": stops, "growth": grow} if grow else {"between": stops}
+            if any(closes.values()):
+                more["closes"] = round(sum(closes.values()), 3)
             if note:
                 more["assumed"] = note
             # a part glued or screwed down was fitted by hand, and a cover's fastener pulls it onto the part
@@ -307,12 +348,15 @@ def _ports(r, travel) -> list:
             if any(a is None for _, a, _ in acc):
                 rows.append(_unread(subject, "port", "; ".join(f"{p}: {w}" for p, a, w in acc if a is None)))
                 continue
-            links = [{"id": f"opening in {acc[0][0]}", "nominal": nominal, "tol": acc[0][1], "source": acc[0][2]}]
+            shut = 0.5 * _closes(r, acc[0][0], float(np.ptp(b.mesh.bounds[:, _XYZ.index(ax)])), hole=k)
+            links = [{"id": f"opening in {acc[0][0]}", "nominal": nominal, "tol": _shut(acc[0][1], shut), "source": acc[0][2]}]
             for p, a, w in acc[1:]:
                 links.append({"id": f"seat in {p}", "nominal": 0.0, "tol": a, "source": w})
                 left.append(f"the play of the joint between {acc[0][0]} and {p}")
             if math.isfinite(toward["gap"]) and math.isfinite(away["gap"]):
-                t, s = max(toward["gap"], 0.0), max(away["gap"], 0.0)
+                j = _XYZ.index(ax)
+                t, s = (max(q["gap"] - (0.5 * _closes(r, q["by"], np.ptp(np.asarray(r.box(g)), axis=0)[j], gap=j)
+                                        if q["by"] in seats else 0.0), 0.0) for q in (toward, away))
                 links.append({"id": f"play of {g}", "nominal": 0.0, "direction": -1, "tol": [-s, t], "distribution": "uniform",
                               "source": "read off the product: it may lie anywhere between its stops"})
             elif _declared(r, g):
@@ -328,13 +372,14 @@ def _ports(r, travel) -> list:
             else:
                 tol, src, _ = tolerance_of(b.d, np.ptp(b.mesh.bounds, axis=0))
                 links.append({"id": g, "nominal": 0.0, "tol": tol[_XYZ.index(ax)], "source": src})
-            rows.append(_row(subject, "port", _chain(links), **({"leftOut": left} if left else {})))
+            rows.append(_row(subject, "port", _chain(links), **({"closes": round(shut, 3)} if shut else {}), **({"leftOut": left} if left else {})))
     return rows
 
 
 def product_fits(product: dict, base_dir: str | None = None, reading=None, travel=None) -> dict:
     """Every seat, closure and port of a finished product (docs/INTERIOR.md's
-    product file) as a chain. `drawn` is the play or room there is, `short`
+    product file) as a chain. `drawn` is the play or room there is, `closes`
+    the mm of it the process takes up, `rss` and `worst` what is left, `short`
     the share of products where it runs out, `add` the mm that make it hold
     by RSS and `addWorst` at worst case. `verdict`: holds (by RSS), tight,
     or fails: it runs out in over one in six and nothing eases it. `reading`,

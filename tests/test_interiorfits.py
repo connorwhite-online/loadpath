@@ -17,6 +17,7 @@ from test_interior import box, tm, tray
 from loadpath.interiorfits import ONE_SD, product_fits, seat_play, side_gap, tolerance_of, wall_accuracy
 
 SEAT = math.hypot(0.3, 0.2)                          # PA12 by SLS +-0.3 mm against a board's +-0.2 mm
+BIAS = 0.15                                          # what SLS closes of a drawn gap (fits.HOLES)
 SHUT = math.sqrt(2 * 0.3 ** 2 + 0.16 ** 2)           # two halves, and a bare 1.6 mm board's +-10%
 
 
@@ -58,21 +59,22 @@ def test_a_given_tolerance_replaces_the_kinds():
     assert wall_accuracy(given=0.05)[0] == 0.05
 
 
-@pytest.mark.parametrize("play, verdict", [(0.5, "holds"), (0.25, "tight"), (0.02, "fails")])
+@pytest.mark.parametrize("play, verdict", [(0.6, "holds"), (0.4, "tight"), (0.17, "fails")])
 def test_a_seats_play_is_read_and_judged(play, verdict):
     rep = product_fits(tray(play=play))
     q = _at(rep, "board along y")
-    assert q["kind"] == "seat" and q["drawn"] == pytest.approx(play, abs=1e-6) and q["verdict"] == verdict
-    p = _phi(-3 * play / SEAT)
+    assert q["kind"] == "seat" and q["drawn"] == pytest.approx(play, abs=1e-5) and q["verdict"] == verdict
+    assert q["closes"] == BIAS
+    p = _phi(-3 * (play - BIAS) / SEAT)
     assert abs(q["short"] - p) < 4 * math.sqrt(p * (1 - p) / 200_000) + 2e-5
-    assert q["add"] == pytest.approx(max(SEAT - play, 0), abs=1e-5)
+    assert q["add"] == pytest.approx(max(SEAT + BIAS - play, 0), abs=1e-5)
     assert rep["passes"] is (verdict != "fails")
 
 
 def test_a_board_clamped_by_two_halves_sees_both():
     q = _at(product_fits(tray(play=0.3)), "board along z")
     assert q["kind"] == "closure" and set(q["between"]) == {"shell", "lid"}
-    assert q["rss"][1] - q["drawn"] == pytest.approx(math.sqrt(0.3 ** 2 * 2 + 0.2 ** 2), abs=1e-5)   # its port is on it: +-0.2
+    assert q["rss"][1] - q["drawn"] == pytest.approx(math.sqrt(0.3 ** 2 * 2 + 0.2 ** 2) - BIAS, abs=1e-5)   # its port is on it: +-0.2
     # zero play: half the lids stand off the shell; a snap pulls one down, nothing pulls a loose one
     assert _at(product_fits(tray(play=0.0)), "board along z")["verdict"] == "tight"
     assert _at(product_fits(tray(play=0.0, held=None)), "board along z")["verdict"] == "fails"
@@ -82,9 +84,10 @@ def test_a_port_moves_with_its_seat_its_play_and_its_board():
     rep = product_fits(tray(play=0.5))
     q = _at(rep, "port in usb toward +y")
     # one part holds the board and has the opening: 0.3 wall, 0.25 play either way, 0.2 on the board; 1 mm of room
+    # as made the opening's edge and each stop are BIAS / 2 closer
     assert q["drawn"] == pytest.approx(1.0, abs=0.2) and q["verdict"] == "holds"
-    assert q["worst"][0] == pytest.approx(q["drawn"] - 0.75, abs=1e-4)
-    assert q["rss"][0] == pytest.approx(q["drawn"] - math.sqrt(0.3 ** 2 + 0.25 ** 2 + 0.2 ** 2), abs=1e-4)
+    assert q["worst"][0] == pytest.approx(q["drawn"] - 0.075 - 0.3 - 0.175 - 0.2, abs=1e-4)
+    assert q["rss"][0] == pytest.approx(q["drawn"] - 0.075 - math.sqrt(0.3 ** 2 + 0.175 ** 2 + 0.2 ** 2), abs=1e-4)
     off = product_fits(tray(play=0.5, offset=0.9))
     q = min((r for r in off["rows"] if r["kind"] == "port"), key=lambda r: r["drawn"])
     assert q["subject"].endswith("+y") and q["verdict"] == "fails"
@@ -97,6 +100,21 @@ def test_a_port_on_a_board_nothing_locates_fails_and_one_with_no_opening_is_not_
     assert q["verdict"] == "fails" and q["short"] == pytest.approx((8 - q["drawn"]) / 16, abs=0.01)
     p["parts"][0]["shape"] = tm(box((60, 40, 2), (0, 0, 0)) + box((30, 20, 4), (4, 10, 2)))
     assert _at(product_fits(p), "port in usb")["verdict"] == "unmeasured"
+
+
+def test_what_a_process_closes_follows_the_part():
+    def closes(**part):
+        p = tray()
+        for q in p["parts"]:
+            q.update(part)
+        rows = product_fits(p)["rows"]
+        return [_at({"rows": rows}, f"board along {a}").get("closes", 0) for a in "yz"]
+
+    # printed standing on -z: walls run up the build (0.20), a floor and a roof lie across it (0.35)
+    assert closes(process="fdm", material="petg", build="+z") == [0.2, 0.35]
+    assert closes(process="fdm", material="petg", build="+y") == [0.35, 0.2]
+    assert closes(process={"type": "sls", "holeBias": -0.04}) == [0.04, 0.04]
+    assert closes(process="milling", material="6061-t6", accuracy=0.1) == [0, 0]
 
 
 def test_a_port_wider_than_its_opening_is_not_judged_by_its_outline():
@@ -128,5 +146,5 @@ def test_the_command_reads_a_product(tmp_path):
                        capture_output=True, text=True, cwd=Path(__file__).resolve().parents[1])
     assert r.returncode == 1, r.stderr
     rep = json.loads(r.stdout)
-    assert rep["ok"] is False and rep["fails"] >= 2 and "add 0.36 mm" in rep["summary"]
+    assert rep["ok"] is False and rep["fails"] >= 2 and "add 0.51 mm" in rep["summary"]
     assert 0.158 < ONE_SD < 0.159
