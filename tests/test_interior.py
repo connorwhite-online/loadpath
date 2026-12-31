@@ -315,9 +315,10 @@ def test_only_a_light_part_may_lean_on_a_board_and_a_cell_never(what, mass, stat
     assert d["state"] == state and ("may not stand on" in d.get("lean", "")) == (what == "cell")
 
 
-@pytest.mark.parametrize("room, verdict", [(0.0, "fail"), (0.4, "fail"), (0.95, "warn"), (1.1, "pass")])
+@pytest.mark.parametrize("room, verdict", [(0.0, "fail"), (0.4, "fail"), (0.95, "warn"), (1.1, "warn"), (1.2, "pass")])
 def test_a_cell_needs_room_to_swell_even_when_it_is_taped(room, verdict, tmp_path):
-    # 5 mm thick, `growth` not said: 10% (0.5 mm) over its life, and the seat's own 0.36; 0.95 drawn is under that as printed
+    # 5 mm thick, `growth` not said: 10% (0.5 mm) over its life, and the seat's own 0.36; 1.1 drawn is under
+    # that at the worst of two printed halves and the cell (0.52 by root sum square), less what printing closes (0.15)
     p = tray(lid=False)
     lid = box((60, 40, 1.5), (0, 0, 20)) + box((20, 14, 20 - 11 - room), (8, 13, 11 + room))
     p["parts"].append({"id": "lid", "shape": tm(lid), "process": "sls", "material": "pa12", "held": "screw"})

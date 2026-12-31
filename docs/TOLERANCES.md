@@ -66,7 +66,8 @@ And its tolerance one of three ways. The report repeats where each number came f
 
 `loadpath tolstack PRODUCT` (a folder or file as in [INTERIOR.md](INTERIOR.md)) writes the chains itself, from the shapes: every place a board, cell, display or connector has a stop on both sides, every place two printed halves close on one, and every port against each edge of its opening. From Python: `loadpath.interiorfits.product_fits(product)`.
 
-- **Seat**: one printed dimension less one of the component. **Closure**: its two stops are in different printed parts, so both parts' errors count. **Port**: the opening, the board's play between its stops (anywhere in it, uniform), and the port's place on the board.
+- **Seat**: one printed dimension less one of the component. **Closure**: its two stops are in different printed parts, so both parts' errors count.
+- **Port**: the opening and the port's place on its board, after the board has gone as far that way as it can. `reach` finds how far, over every slide and turn its stops allow at once, from the room at every point of the board. Where the board sits in one half and the opening is in the other, the play of the lip between them (or of the screws, when `held` gives their size) is used up too; with neither, the row is `unmeasured`. A plug whose size is known (USB-C, USB-A, Micro-B) stands for its socket: it is what has to go through.
 - Printed faces take the published accuracy of their material and process, or the part's `accuracy`. A soft material (TPU) has none that means a gap, so those rows are `unmeasured` until you give one. Components take their `tolerance`, or their kind's:
 
 | Kind | +- mm | From |
@@ -77,7 +78,8 @@ And its tolerance one of three ways. The report repeats where each number came f
 | LCD, OLED module | 0.2, 0.3 | ZJY200S0800TG01, Crystalfontz and Raystar |
 | Anything else | 0.2, a routed board's, and the row says it was `assumed` | |
 
-- `verdict`: `holds` by RSS; `tight` when the gap runs out in up to one product in six (one standard deviation), or in more where a screw, snap or glue pulls it together; `fails` beyond that. `atWorst` says if it holds with every dimension at its limit. `add` and `addWorst` are the mm to add. Exit code 1 when any gap fails.
+- `verdict`, at the worst case of [FIT.md](FIT.md): `holds` when a chain of two tolerances still fits with both at their limits, or one of three or more by root sum square (`read` says which); `tight` when it does not, but runs out in up to one product in six (`short`), or in more where a screw, snap or glue pulls it together; `fails` beyond that. `left` is what remains, `most` the dimension that uses up most of the gap, `add` the mm to add. Exit code 1 when any gap fails.
+- `loadpath interior` reads the same chains: they are in its `clearance` and `openings` rows, where `tight` is a warning.
 
 Printed walls also grow into a gap, so it comes out smaller than drawn. Each row takes that off before judging (`closes`): half the process's hole bias a face, from `fits.HOLES` or the process's own `holeBias`, 0.15 mm for a whole SLS gap, 0.20 mm for FDM walls and 0.35 mm between an FDM floor and roof. These are design-guide figures for holes, assumed to hold for pockets.
 
@@ -86,17 +88,15 @@ The one-in-six line is the interior grade's ([INTERIOR.md](INTERIOR.md), which d
 | Product | Holds | Tight | Fails | What fails, or is lightest |
 | --- | --- | --- | --- | --- |
 | Omi | 1 | 25 | 1 | battery between the resin frame and the cover, 0.10 mm: runs out in 22% |
-| Multisensor | 3 | 4 | 2 | board along x and y, 0.31 mm in PETG: 18% and 17% |
+| Multisensor | 1 | 6 | 2 | board along x and y, 0.31 mm in PETG: 18% and 17% |
 | Tiny watch | 6 | 7 | 8 | three printed buttons, 0.14 to 0.23 mm in PETG: 18 to 59% |
 | Ubo Pod | 1 | 0 | 2 | Pi along y and z, no play in its milled slots. The Pi is boxes from its drawing, so this may be the model; its Ethernet port is `unmeasured` (the whole board stands for the connector) |
-| Sensor puck, ours, 84 mm (2026-12-31) | 5 | 8 | 0 | motor along y, 0.375 mm: 3%, needs 0.14 more |
-| Sensor puck, ours, 67 mm (2026-12-31, 4e39ae90) | 5 | 8 | 0 | plug toward the cover in its port, 0.6 mm: 11%, needs 0.20 more; the board's seats, 0.17 short before their room counted the bias, are under 0.01 short |
+| Raspberry Pi 3 case | 0 | 1 | 6 | the Pi end to end and side to side, and its HDMI hole. The Pi is boxes from its drawing, and the file does not say the four screws hold it, so it is read as free to lift 2 mm |
+| Sensor puck, ours, 67 mm (2026-12-31, 289cca86) | 6 | 7 | 0 | seats drawn to hold by root sum square: 0.14 to 0.26 mm more is needed at the limits; the plug toward the cover is 0.11 mm short |
 
-These products were built, so where they fail the bias or the accuracy is probably pessimistic for a small pocket off a tuned printer; no pocket was measured to say. A calibrated card's `holeBias` replaces the figure. `tight` is a warning, not a mark to design to: `seat_play` and `side_gap` in `loadpath/interiorfits.py` give the gap as made that holds by RSS, and a drawing adds the bias to it.
+These products were built, so where they fail the bias or the accuracy is probably pessimistic for a small pocket off a tuned printer; no pocket was measured to say. A calibrated card's `holeBias` replaces the figure. `tight` is a warning, not a mark to design to: `seat_play` and `side_gap` in `loadpath/interiorfits.py` give the gap as made that holds by RSS, not at the limits of two sizes, and a drawing adds the bias to it.
 
-Before the bias was counted, the 84 mm puck read as 13 of 13 holding and the 67 mm one as 11. Both numbers were too good.
-
-Not counted: a printed part's warp, a joint's own play (`leftOut` says where), and the tilt of a component in its seat.
+Not counted: a printed part's warp, and a component that shifts because the one beside it does.
 
 ## The report
 
@@ -110,4 +110,4 @@ From Python: `loadpath.tolstack.stack_up(chain)`.
 
 ## What it was checked against
 
-Closed forms, in `tests/test_tolstack.py`: worst case and RSS by hand, the triangular sum of two uniform dimensions, the normal tail, and grouped dimensions that add and cancel. Closed forms agree to rounding and Monte Carlo within four standard errors. It has not been checked against measured assemblies. The chain is linear and the parts are rigid. The product reading is checked in `tests/test_interiorfits.py` on boxes whose play and offsets are known.
+Closed forms, in `tests/test_tolstack.py`: worst case and RSS by hand, the triangular sum of two uniform dimensions, the normal tail, and grouped dimensions that add and cancel. Closed forms agree to rounding and Monte Carlo within four standard errors. It has not been checked against measured assemblies. The chain is linear and the parts are rigid. The product reading is checked in `tests/test_interiorfits.py` on boxes whose play and offsets are known, and against a count: 1,000 trays per design, with sizes drawn at random inside their tolerances and the board put at its worst place and angle by plain geometry. Six designs, 12 rows: no row that holds had one that jams or misses, and every row that fails did in over 5%.

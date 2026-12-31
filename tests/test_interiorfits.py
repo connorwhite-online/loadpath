@@ -6,6 +6,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 pytest.importorskip("trimesh")
@@ -14,7 +15,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from test_interior import box, tm, tray
 
-from loadpath.interiorfits import ONE_SD, product_fits, seat_play, side_gap, tolerance_of, too_tight, wall_accuracy
+from loadpath.interior import _Reading
+from loadpath.interiorfits import (ONE_SD, _contacts, product_fits, reach, seat_play, side_gap, tolerance_of, too_tight,
+                                   wall_accuracy)
 
 SEAT = math.hypot(0.3, 0.2)                          # PA12 by SLS +-0.3 mm against a board's +-0.2 mm
 BIAS = 0.15                                          # what SLS closes of a drawn gap (fits.HOLES)
@@ -78,7 +81,7 @@ def test_a_given_tolerance_replaces_the_kinds():
     assert wall_accuracy(given=0.05)[0] == 0.05
 
 
-@pytest.mark.parametrize("play, verdict", [(0.6, "holds"), (0.4, "tight"), (0.17, "fails")])
+@pytest.mark.parametrize("play, verdict", [(0.66, "holds"), (0.6, "tight"), (0.4, "tight"), (0.17, "fails")])
 def test_a_seats_play_is_read_and_judged(play, verdict):
     rep = product_fits(tray(play=play))
     q = _at(rep, "board along y")
@@ -86,7 +89,7 @@ def test_a_seats_play_is_read_and_judged(play, verdict):
     assert q["closes"] == BIAS
     p = _phi(-3 * (play - BIAS) / SEAT)
     assert abs(q["short"] - p) < 4 * math.sqrt(p * (1 - p) / 200_000) + 2e-5
-    assert q["add"] == pytest.approx(max(SEAT + BIAS - play, 0), abs=1e-5)
+    assert q["add"] == pytest.approx(max(0.3 + 0.2 + BIAS - play, 0), abs=1e-5)   # two sizes: both at their limits
     assert rep["passes"] is (verdict != "fails")
 
 
@@ -102,11 +105,12 @@ def test_a_board_clamped_by_two_halves_sees_both():
 def test_a_port_moves_with_its_seat_its_play_and_its_board():
     rep = product_fits(tray(play=0.5))
     q = _at(rep, "port in usb toward +y")
-    # one part holds the board and has the opening: 0.3 wall, 0.25 play either way, 0.2 on the board; 1 mm of room
-    # as made the opening's edge and each stop are BIAS / 2 closer
-    assert q["drawn"] == pytest.approx(1.0, abs=0.2) and q["verdict"] == "holds"
-    assert q["worst"][0] == pytest.approx(q["drawn"] - 0.075 - 0.3 - 0.175 - 0.2, abs=1e-4)
-    assert q["rss"][0] == pytest.approx(q["drawn"] - 0.075 - math.sqrt(0.3 ** 2 + 0.175 ** 2 + 0.2 ** 2), abs=1e-4)
+    # one part holds the board and has the opening: 0.3 wall, 0.2 on the board, all of the board's play; 1 mm of room.
+    # As made the opening's edge and each stop are BIAS / 2 closer
+    play = next(c["uses"] for c in q["contributors"] if c["id"] == "play of board")
+    assert q["drawn"] == pytest.approx(1.0, abs=1e-3) and q["verdict"] == "holds" and q["case"] == "worst"
+    assert 0.175 < play < 0.3                                       # its slide, and what turning adds
+    assert q["left"] == q["worst"][0] == pytest.approx(q["drawn"] - 0.075 - 0.3 - 0.2 - play, abs=1e-4)
     off = product_fits(tray(play=0.5, offset=0.9))
     q = min((r for r in off["rows"] if r["kind"] == "port"), key=lambda r: r["drawn"])
     assert q["subject"].endswith("+y") and q["verdict"] == "fails"
@@ -116,7 +120,7 @@ def test_a_port_on_a_board_nothing_locates_fails_and_one_with_no_opening_is_not_
     p = tray(ribs=False)
     q = _at(product_fits(p), "port in usb toward +y")
     # the shell's own walls are the stops: 8 mm away each side, uniform between, and 1 mm of room
-    assert q["verdict"] == "fails" and q["short"] == pytest.approx((8 - q["drawn"]) / 16, abs=0.01)
+    assert q["verdict"] == "fails" and 0.4 < q["short"] < 0.5
     p["parts"][0]["shape"] = tm(box((60, 40, 2), (0, 0, 0)) + box((30, 20, 4), (4, 10, 2)))
     assert _at(product_fits(p), "port in usb")["verdict"] == "unmeasured"
 
@@ -165,5 +169,61 @@ def test_the_command_reads_a_product(tmp_path):
                        capture_output=True, text=True, cwd=Path(__file__).resolve().parents[1])
     assert r.returncode == 1, r.stderr
     rep = json.loads(r.stdout)
-    assert rep["ok"] is False and rep["fails"] >= 2 and "add 0.51 mm" in rep["summary"]
+    assert rep["ok"] is False and rep["fails"] >= 2 and "add 0.65 mm" in rep["summary"]
     assert 0.158 < ONE_SD < 0.159
+
+
+def _count(play, room, n=1000, seed=0):
+    """(share that jam in y, share whose port misses its opening toward +y) of `n` trays drawn like test_interior's,
+    every size normal with its tolerance at three sigma, the board put at its worst angle and place: plain geometry of
+    a rectangle in a rectangle, none of interiorfits.py."""
+    rng = np.random.default_rng(seed)
+
+    def out(t):
+        return rng.normal(0.0, t / 3, (n, 1)).clip(-t, t)
+
+    across, along = 20 + play - BIAS + out(0.3), 30 + play - BIAS + out(0.3)
+    w, l = 20 + out(0.2), 30 + out(0.2)
+    a = np.linspace(-0.05, 0.05, 2001)[None]
+    c, s = np.cos(a), np.abs(np.sin(a))
+    up, side = 0.5 * (across - l * s - w * c), 0.5 * (along - l * c - w * s)
+    goes = (up >= 0) & (side >= 0)
+    # the port's front corner, 17 mm ahead of the board's middle and 4.5 mm up, moves with both
+    top = np.where(goes, up + 17 * s + 4.5 * c, -np.inf).max(axis=1)[:, None]
+    edge = 4.5 + room - BIAS / 2 + out(0.3)
+    return float((w > across).mean()), float((top + out(0.2) > edge)[w <= across].mean())
+
+
+def test_a_pass_is_never_a_product_the_count_fails():
+    seen = set()
+    for play, off in ((0.7, 0.0), (0.5, 0.0), (0.4, 0.3), (0.7, 0.4), (0.3, 0.6), (0.2, 0.0)):
+        p = tray(play=play, offset=off)
+        rep = product_fits(p)
+        seat, port = _at(rep, "board along y"), _at(rep, "port in usb toward +y")
+        jam, miss = _count(play, port["drawn"])
+        for q, share in ((seat, jam), (port, miss)):
+            seen.add(q["verdict"])
+            assert q["verdict"] != "holds" or share == 0, (play, off, q["subject"], share)
+            # and it does not cry wolf: what it fails runs out in one in twenty at least when all play is used up
+            assert q["verdict"] != "fails" or share > 0.05, (play, off, q["subject"], share)
+    assert seen == {"holds", "tight", "fails"}
+
+
+def test_how_far_a_corner_goes_is_the_rectangles_own_geometry():
+    r = _Reading(tray(play=0.5), None)
+    got = reach(_contacts(r, lambda a: r.cols("board", a).inner(), r.solids(but=("board",)), (30, 20, 4.6)), (2.0, 24.5, 6.8), 1, 1)
+    a = np.linspace(0, 0.05, 20001)
+    up, side = 0.5 * (20.35 - 30 * np.sin(a) - 20 * np.cos(a)), 0.5 * (30.35 - 30 * np.cos(a) - 20 * np.sin(a))
+    want = (up + 17 * np.sin(a) + 4.5 * (np.cos(a) - 1))[(up >= 0) & (side >= 0)].max()
+    assert got == pytest.approx(want, abs=0.01)
+
+
+@pytest.mark.parametrize("short", [0.05, 0.1, 0.2, 0.3, 0.5])
+def test_a_seat_a_closure_and_a_port_that_little_short_never_hold(short):
+    rep = product_fits(tray(play=0.3 + 0.2 + BIAS - short))
+    assert _at(rep, "board along x")["verdict"] != "holds" and _at(rep, "board along y")["verdict"] != "holds"
+    rep = product_fits(tray(play=math.sqrt(2 * 0.3 ** 2 + 0.2 ** 2) + BIAS - short))
+    assert _at(rep, "board along z")["verdict"] != "holds"
+    left = _at(product_fits(tray(play=0.3)), "port in usb toward +y")["left"]
+    q = _at(product_fits(tray(play=0.3, offset=left + short)), "port in usb toward +y")
+    assert q["left"] == pytest.approx(-short, abs=0.01) and q["verdict"] != "holds"

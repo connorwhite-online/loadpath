@@ -917,7 +917,7 @@ def _holding(r: _Reading, travel) -> dict:
 
 
 def _clearance(r: _Reading, travel) -> dict:
-    from .interiorfits import _closes
+    from .interiorfits import _closes, _seats
     rows = []
     printed = [b.id for b in r.parts]
     for g in r.groups:
@@ -933,6 +933,7 @@ def _clearance(r: _Reading, travel) -> dict:
         thin = int(np.argmin(np.ptp(r.comps[g].mesh.bounds, axis=0)))
         size = np.ptp(np.asarray(r.box(g)), axis=0)
         dec = _declared(r, g)
+        chain = {q["axis"]: q for q in _seats(r, travel, g)}
         for k in range(3):
             lo, hi = travel[g]["-" + "xyz"[k]], travel[g]["+" + "xyz"[k]]
             play = lo["gap"] + hi["gap"]
@@ -964,7 +965,18 @@ def _clearance(r: _Reading, travel) -> dict:
                 txt += f"; about {100 * jam:.0f}% of pairs jam as drawn"
             if pouch and r.comps[g].d.get("growth") is None:
                 txt += ". `growth` (mm) is not given: 10% of its thickness is taken"
-            rows.append(_row(name, play, v, txt, limit={"min": round(need, 3)}, sides=sides,
+            q = chain[k]
+            more = {"part": g, "fit": "seats", "case": "drawn"}
+            if q["verdict"] == "unmeasured":
+                v = v if v == "fail" else "unmeasured"
+                txt += f"; not read at its worst size: {q['why']}"
+            else:
+                # drawn wide enough is not made wide enough: a pass is one at the worst sizes
+                v = "warn" if v == "pass" and q["verdict"] != "holds" else v
+                txt += (f"; at its worst size {q['left']:.2f} mm is left" if q["left"] >= 0 else
+                        f"; at its worst size {-q['left']:.2f} mm short") + f" ({q['read']}), {q['most']['id']} using {q['most']['uses']:.2f}"
+                more.update(case="worst", left=round(q["left"], 3), read=q["read"], share=q["short"], most=q["most"])
+            rows.append(_row(name, play, v, txt, limit={"min": round(need, 3)}, sides=sides, **more,
                              jam=round(jam, 4), closes=round(shut, 3),
                              fix=f"open the seat to {need + shut:.2f} mm of play, or take the slack with a compliant rib",
                              **({"assumed": r.assumed[g]} if r.assumed[g] else {})))
@@ -972,8 +984,30 @@ def _clearance(r: _Reading, travel) -> dict:
                     ("fit", "process", "component", "pouch"))
 
 
-def _openings(r: _Reading) -> dict:
+def _share(x: float) -> str:
+    return "under 0.01%" if x < 1e-4 else f"about {100 * x:.2g}%"
+
+
+def _at_worst(q) -> dict:
+    """A row of interiorfits.py in this report's words."""
+    name = f"{q['subject']}: at its worst size"
+    if q["verdict"] == "unmeasured":
+        return _row(name, None, "unmeasured", q["why"], part=q["part"], fit="linesUp", case="worst")
+    v = {"holds": "pass", "tight": "warn", "fails": "fail"}[q["verdict"]]
+    why = f"{q['drawn']:.2f} mm drawn, {max(q['left'], 0.0):.2f} left" if q["left"] >= 0 else \
+        f"{q['drawn']:.2f} mm drawn, {-q['left']:.2f} short"
+    why += f" ({q['read']}); {q['most']['id']} uses {q['most']['uses']:.2f}"
+    if v != "pass":
+        why += f"; the two meet in {_share(q['short'])} of products"
+    return _row(name, round(q["left"], 3), v, why, limit={"min": 0.0}, part=q["part"], fit="linesUp", case="worst",
+                read=q["read"], share=q["short"], most=q["most"], fix=f"{q['add']:.2f} mm more room on that side, or less play")
+
+
+def _openings(r: _Reading, travel=None) -> dict:
+    """`travel` given, each port is also read at its worst case."""
     from scipy import ndimage
+
+    from .interiorfits import edges, plug_of, port_rows
     rows = []
     ops = {o.get("id"): o for o in r.p.get("openings") or []}
     for i, b in r.comps.items():
@@ -1027,24 +1061,38 @@ def _openings(r: _Reading) -> dict:
         fu, fv = np.nonzero(mouth if behind else m)
         h = f[2]
         edge = np.array([[fu.min() - iu.min(), iu.max() - fu.max()], [fv.min() - iv.min(), iv.max() - fv.max()]]) * h
+        # on the shapes themselves where every line finds its edge; the cells are good to 0.2 mm
+        wall = sorted((s * outer - s * 1e-6, s * max(inner, outer - 3.0)))
+        mid = np.zeros(3)
+        mid[(k + 1) % 3], mid[(k + 2) % 3] = f[0] + 0.5 * (fu.min() + fu.max()) * h, f[1] + 0.5 * (fv.min() + fv.max()) * h
+        plug = plug_of(b)
+        if plug and s * face < outer:
+            wall = sorted((s * outer - s * 1e-6, s * max(inner, s * face)))      # what the plug passes on its way in
+            fine = edges(r, i, k, s, face, wall, mid, plug=plug)
+        else:
+            fine = edges(r, i, k, s, face, wall, mid, behind)
+        if fine:
+            edge = np.array([[fine[q + "xyz"[(k + j) % 3]] for q in "-+"] for j in (1, 2)])
         off = np.abs(edge[:, 1] - edge[:, 0]) / 2
         floor = r.fit(next(g for g, ids_ in r.groups.items() if i in ids_))[0]
         an = "xyz"[(k + 1) % 3], "xyz"[(k + 2) % 3]
         margins = {f"-{an[0]}": edge[0, 0], f"+{an[0]}": edge[0, 1], f"-{an[1]}": edge[1, 0], f"+{an[1]}": edge[1, 1]}
-        margins = {q: round(float(x), 2) for q, x in margins.items()}
+        margins = {q: round(float(x), 3) for q, x in margins.items()}
         lo_m = min(margins.values())
         recess = outer - s * face
         o = float(off.max())
         rows.append(_row(f"{name}: centring", o, "pass" if o <= floor + h / 2 else "fail",
                          f"centre {o:.2f} mm off the opening's; the parts' tolerances explain {floor:.2f}",
-                         limit={"max": round(floor, 3)}, margins=margins, fix="line the part up with the opening"))
+                         limit={"max": round(floor, 3)}, fit="linesUp", part=i, case="drawn", margins=margins, fix="line the part up with the opening"))
         rows.append(_row(f"{name}: room round the port", lo_m, "pass" if lo_m >= floor - h / 2 and blocked < 0.01
                          else "fail", f"nearest edge {lo_m:.2f} mm from the " + ("port's mouth, which stands behind the wall"
                                                                               if behind else "port") + (f", {100 * blocked:.0f}% of the port covered"
                                                                          if blocked >= 0.01 else ""),
-                         limit={"min": round(floor, 3)}, margins=margins, fix="widen the opening on its near side"))
+                         limit={"min": round(floor, 3)}, fit="linesUp", part=i, case="drawn", margins=margins, fix="widen the opening on its near side"))
         rows.append(_plug(f"{name}: plug reach", b, float(recess), sorted((np.ptp(iu) + 1) * h for iu in (iu, iv)),
                           r.accuracy()[0]))
+        for q in port_rows(r, travel, i, a["opening"], k, margins) if travel else ():
+            rows.append(_at_worst(q))
     from .interiorstandard import open_rows
     rows += open_rows(r)
     if not rows:
@@ -1390,7 +1438,8 @@ def grade(product: dict, base_dir: str | None = None, pictures: str | None = Non
     say({"stage": "interior", "message": "how far each component can move"}, None)
     travel = {g: r.travel(g) for g in r.groups}
     from .waysin import assembly
-    ms = [_holding(r, travel), _clearance(r, travel), _openings(r), assembly(r, travel)]
+    ms = [_holding(r, travel), _clearance(r, travel), _openings(r, travel), assembly(r, travel)]
+    say({"stage": "interior", "message": "walls"}, None)
     from . import interiorstandard as std
     from .fitreport import block, tag
     ms += [std.pieces(r), std.seams(r), std.wiring(r)]

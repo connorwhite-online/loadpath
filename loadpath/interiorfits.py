@@ -29,11 +29,17 @@ the drawn one: printed walls grow into a gap by the process's hole bias
 gap as made, so draw it wider by the bias. A cell's growth
 (interiorlayout.swelling) is kept free on top: it is not a tolerance, it comes.
 
-Assumed: parts slide square to their seats (a board tilted in its seat reaches
-further); the two halves meet exactly where they are drawn to, so the play of
-the lip between them is not in a port's chain (`leftOut` says so); what a
-screw's clearance hole lets a board move is not read either. Checked in
-tests/test_interiorfits.py on boxes whose chains are known in closed form.
+A row is read at its worst case (docs/FIT.md): two tolerances at their limits,
+three or more by root sum square. A port first goes as far toward each edge of
+its opening as its board can carry it, by any slide and turn that every point
+of the board has room for (`reach`), plus what the lip or the screws between
+the halves let them shift; a plug whose size is known stands for its socket.
+
+Assumed: turns are small (a corner's path is a straight line); a component
+that another one stops finds that one in its drawn place; a screw stands in a
+hole of ISO 273's middle series. Checked in tests/test_interiorfits.py on boxes
+whose chains are known in closed form, and against 1,000 made at random and
+moved by plain geometry: no row that holds is one that count fails.
 """
 from __future__ import annotations
 
@@ -274,29 +280,121 @@ def _closes(r, bid, size, gap=None, hole=None) -> float:
     return joint_tolerance(holes, build, run, size)["bias"]
 
 
-def _row(subject, kind, rep, eased=False, **more):
-    top = rep["contributors"][0]
-    share = rep["monteCarlo"]["outside"]
-    verdict = "holds" if rep["passes"] else "tight" if eased or share <= ONE_SD else "fails"
-    return {"subject": subject, "kind": kind, "drawn": rep["nominal"], "rss": rep["rss"]["range"], "worst": rep["worst"]["range"],
-            "short": share, "verdict": verdict, "atWorst": rep["verdict"] == "holds at worst case",
-            "add": rep["moveNominal"]["rss"], "addWorst": rep["moveNominal"]["worst"],
-            "most": {"id": top["id"], "share": top["varianceShare"]},
-            "contributors": [{k: q[k] for k in ("id", "tol", "varianceShare", "source")} for q in rep["contributors"]], **more}
+def _lowest(u, v, g):
+    """Of points (u, v) that may each move no more than g, those that decide
+    for a rigid body: a turn's motion is linear in (u, v), so only the
+    corners of the convex hull's underside can be the first to touch."""
+    from scipy.spatial import ConvexHull, QhullError
+
+    p = np.column_stack([u, v, g])
+    if len(p) < 5:
+        return p
+    # flat or in a line: a lid far above gives the hull its volume, and is not among its lower corners
+    mid, high = p[:, :2].mean(axis=0), p[:, 2].max() + 1e3
+    try:
+        h = ConvexHull(np.vstack([p, [*mid, high]]), qhull_options="Qt")
+    except QhullError:
+        o = np.lexsort((p[:, 1], p[:, 0]))
+        return p[np.unique(np.r_[o[0], o[-1], np.argmin(p[:, 2]), np.argsort(p[:, 2])[:200]])]
+    return p[h.vertices[h.vertices < len(p)]]
+
+
+def _contacts(r, cols, others, size, clamped=False) -> list:
+    """[(axis, side, points (u, v, mm free as made))] of a body whose columns
+    along axis k are `cols(k)`, against each of `others`. `clamped`: a
+    fastener keeps it on the faces it touches, where nothing else would."""
+    from .interior import TOUCH, _gaps
+
+    out = []
+    printed = {b.id for b in r.parts}
+    for k in range(3):
+        c = cols(k)
+        both = {}
+        for side in (-1, 1):
+            free = np.full(len(c.cell), np.inf)
+            for o in others:
+                g = _gaps(c, r.cols(o, k), side)
+                shut = 0.5 * _closes(r, o, size[k], gap=k) if o in printed else 0.0
+                free = np.minimum(free, np.maximum(g - shut, 0.0))
+            both[side] = free
+        for side in (-1, 1):
+            free = both[side]
+            on = np.isfinite(free)
+            if not on.any() and clamped:
+                on = both[-side] <= TOUCH
+                free = np.zeros(len(free))
+            if on.any():
+                u, v = c.uv(c.cell[on])
+                out.append((k, side, _lowest(u, v, free[on])))
+    return out
+
+
+def reach(contacts, at, axis, side) -> float:
+    """How far the point `at` of a rigid body can move along an axis before
+    its stops hold it, by any slide and turn at once: mm, inf when nothing
+    stops it. A linear program over three slides and three (small) turns."""
+    from scipy.optimize import linprog
+
+    at = np.asarray(at, float)
+    a_ub, b_ub = [], []
+    for k, s, p in contacts:
+        a, b = (k + 1) % 3, (k + 2) % 3
+        rows = np.zeros((len(p), 6))
+        rows[:, k] = s
+        rows[:, 3 + a] = s * (p[:, 1] - at[b])               # (turn x arm) along k
+        rows[:, 3 + b] = -s * (p[:, 0] - at[a])
+        a_ub.append(rows)
+        b_ub.append(p[:, 2])
+    if not a_ub:
+        return math.inf
+    c = np.zeros(6)
+    c[axis] = -side
+    far = 50.0
+    got = linprog(c, np.vstack(a_ub), np.concatenate(b_ub), bounds=[(-far, far)] * 3 + [(-0.3, 0.3)] * 3, method="highs")
+    if got.status != 0 or -got.fun > 0.9 * far:
+        return math.inf
+    return max(float(-got.fun), 0.0)
+
+
+def _row(subject, kind, links, need=0.0, eased=False, plays=(), **more):
+    """A gap's verdict. `links` are what its tolerances do to it, `plays`
+    [(id, back, toward)] what may lie anywhere: used up whole for the worst
+    case, spread evenly for the share that does not fit."""
+    used = sum(p[2] for p in plays)
+    tol = [dict(q) for q in links]
+    tol[0]["nominal"] = tol[0]["nominal"] - used
+    worst = _chain(tol, need)
+    spread = _chain([*links, *({"id": q, "nominal": 0.0, "direction": -1, "tol": [-back, to], "distribution": "uniform",
+                                "source": "read off the product: it may lie anywhere between its stops"} for q, back, to in plays)], need)
+    # three or more independent dimensions are read as a root sum square, fewer at their limits (docs/FIT.md)
+    several = sum(1 for q in worst["contributors"] if q["tol"] > 0) >= 3
+    way = "rss" if several else "worst"
+    holds = worst["moveNominal"][way] <= 1e-3                  # drawings are rounded to a micron
+    share = spread["monteCarlo"]["outside"]
+    verdict = "holds" if holds else "tight" if eased or share <= ONE_SD else "fails"
+    takes = [{"id": q["id"], "tol": q["tol"], "uses": q["tol"] + max(-q["bias"] * q["sensitivity"], 0.0), "source": q["source"]}
+             for q in worst["contributors"]]
+    takes += [{"id": q, "tol": 0.0, "uses": to, "source": "read off the product, any slide and turn"} for q, _, to in plays]
+    takes.sort(key=lambda q: -q["uses"])
+    return {"subject": subject, "kind": kind, "case": "worst", "drawn": spread["nominal"], "left": worst[way]["range"][0] - need,
+            "read": f"root sum square of {len(worst['contributors'])}" if several else "every size at its limit",
+            "rss": worst["rss"]["range"], "worst": worst["worst"]["range"], "short": share, "verdict": verdict,
+            "atWorst": worst["moveNominal"]["worst"] <= 1e-3, "add": worst["moveNominal"][way], "addWorst": worst["moveNominal"]["worst"],
+            "most": {k: takes[0][k] for k in ("id", "uses")}, "contributors": takes, **more}
 
 
 def _unread(subject, kind, why):
     return {"subject": subject, "kind": kind, "verdict": "unmeasured", "why": why}
 
 
-def _seats(r, travel) -> list:
-    """Every component along every axis it is stopped on both sides."""
+def _seats(r, travel, only=None) -> list:
+    """Every component (or `only` one) along every axis it is stopped on both sides."""
     from .interior import _declared, _held
 
     rows = []
     printed = {b.id for b in r.parts}
     fastened = {b.id for b in r.parts if _held(b)}
-    for g in r.groups:
+    for g in [only] if only else r.groups:
         c = r.comps[g].d
         size = np.ptp(np.asarray(r.box(g)), axis=0)
         tol, src, note = tolerance_of(c, size)
@@ -317,7 +415,7 @@ def _seats(r, travel) -> list:
                 else:
                     links.append((s, a, why, closes.get(s, 0.0)))
             if bad:
-                rows.append(_unread(name, "seat", bad))
+                rows.append({**_unread(name, "seat", bad), "part": g, "axis": k})
                 continue
             links = _faces(links)
             for s in stops:
@@ -334,7 +432,7 @@ def _seats(r, travel) -> list:
                 more["assumed"] = note
             # a part glued or screwed down was fitted by hand, and a cover's fastener pulls it onto the part
             eased = bool(_declared(r, g)) or (len(walls) > 1 and bool(fastened & set(walls)))
-            rows.append(_row(name, "closure" if len(walls) > 1 else "seat", _chain(links, grow), eased, **more))
+            rows.append(_row(name, "closure" if len(walls) > 1 else "seat", links, grow, eased, part=g, axis=k, **more))
     return rows
 
 
@@ -354,11 +452,205 @@ def _round_port(r, k, box, reach=3.0) -> list:
     return out
 
 
-def _ports(r, travel) -> list:
-    """Each port against the edges of its opening, both ways across its axis."""
-    from .interior import _declared, _openings
+def plug_of(b) -> dict | None:
+    """{"wide", "thin", "round"} of the plug a port takes (connectors.CONNECTORS):
+    what its `connector` says, or a USB-C by its name."""
+    from .connectors import CONNECTORS
 
-    margins = {q["subject"].rsplit(":", 1)[0]: q for q in _openings(r)["rows"] if q.get("margins")
+    kind = b.d.get("connector")
+    if not kind and any(w in b.id.lower().replace("-", "").replace("_", "") for w in ("usbc", "typec")):
+        kind = "usb-c"
+    size = (CONNECTORS.get(kind) or {}).get("plug")
+    # a USB-C shell's narrow ends are half circles; the others are taken square
+    return {**size, "round": kind == "usb-c"} if size else None
+
+
+def edges(r, i, k, s, face, wall, centre, mouth=False, plug=None) -> dict | None:
+    """{"+y": mm, ...} from a port to the edge of its opening, across the axis
+    `k` it faces along (`s` 1 or -1): read line by line on the shapes, not on
+    the grid's cells. `wall`: (from, to) of the opening's edge along k;
+    `centre`: a point in the opening; `mouth`: from the hole in the port's
+    face instead of its outline. `plug`: its size, where it is known: that is
+    what has to go through, not the socket's shell. None where a line finds no edge."""
+    out = {}
+    if plug:
+        a, b = (q for q in range(3) if q != k)
+        lo, hi = {}, {}
+        for q in (a, b):
+            c = r.cols(i, q)
+            u, v = c.uv(c.cell)
+            near = s * (face - (u if (q + 1) % 3 == k else v)) < 0.3
+            lo[q], hi[q] = c.lo[near].min(), c.hi[near].max()
+        wide = max((a, b), key=lambda q: hi[q] - lo[q])
+        at = {q: (0.5 * (lo[q] + hi[q]), 0.5 * plug["wide" if q == wide else "thin"]) for q in (a, b)}
+    for ax in range(3):
+        if ax == k:
+            continue
+        line = 3 - k - ax                                    # the lines run along ax, one for each step of `line`
+        c = r.cols(i, ax)
+
+        def where(cols):
+            u, v = cols.uv(cols.cell)
+            return (u, v) if (ax + 1) % 3 == k else (v, u)  # (along k, along line)
+
+        dk, dl = where(c)
+        near = s * (face - dk) < 0.3
+        port: dict = {}
+        for w, a, b in zip(np.round(dl[near] / c.h).astype(int), c.lo[near], c.hi[near]):
+            port.setdefault(w, []).append((a, b))
+        ends = {}
+        if plug:
+            m, half = at[line]
+            port = {w: () for w in range(math.ceil((m - half) / c.h), math.floor((m + half) / c.h) + 1)}
+        for w, runs in port.items():
+            if plug:
+                half = at[ax][1]
+                if plug["round"]:
+                    rad, t = 0.5 * plug["thin"], w * c.h - at[line][0]
+                    half = half - rad + math.sqrt(max(rad ** 2 - t ** 2, 0.0)) if ax == wide else \
+                        math.sqrt(max(rad ** 2 - max(abs(t) - (at[line][1] - rad), 0.0) ** 2, 0.0))
+                ends[w] = at[ax][0] - half, at[ax][0] + half
+            elif mouth:
+                below, above = [b for _, b in runs if b <= centre[ax]], [a for a, _ in runs if a >= centre[ax]]
+                if not below or not above:
+                    continue                                 # the rim beside the mouth
+                ends[w] = max(below), min(above)
+            else:
+                ends[w] = min(a for a, _ in runs), max(b for _, b in runs)
+        lo, hi = {}, {}
+        for p in r.parts:
+            pc = r.cols(p.id, ax)
+            ek, el = where(pc)
+            on = (ek > wall[0]) & (ek < wall[1])
+            for w, a, b in zip(np.round(el[on] / pc.h).astype(int), pc.lo[on], pc.hi[on]):
+                if w in ends:
+                    mid = 0.5 * (ends[w][0] + ends[w][1])
+                    if b <= mid:
+                        lo[w] = max(lo.get(w, -math.inf), b)
+                    elif a >= mid:
+                        hi[w] = min(hi.get(w, math.inf), a)
+                    else:
+                        return None                          # material across the port itself
+        both = [w for w in ends if w in lo and w in hi]
+        if not both:
+            return None
+        out["-" + _XYZ[ax]] = min(ends[w][0] - lo[w] for w in both)
+        out["+" + _XYZ[ax]] = min(hi[w] - ends[w][1] for w in both)
+    return out
+
+
+def _screw_play(helds) -> float | None:
+    """mm a part can shift on the screws it says hold it: half the clearance
+    of the tightest, in a hole of ISO 273's middle series (assumed: the drawn
+    hole is not read)."""
+    from .fits import BOLT_HOLES
+
+    sizes = [str(q.get("size", "")).upper() for h in helds if isinstance(h, dict) for q in h.get("screws") or []]
+    return min((0.5 * (BOLT_HOLES[d][1] - float(d[1:])) for d in sizes if d in BOLT_HOLES), default=None)
+
+
+def _joint_play(r, holder, other, at, ax, side) -> tuple[float | None, str]:
+    """(mm, what it is) that `holder` can shift against `other` at a point,
+    both closed: the play of the lip between them, or a screw's hole."""
+    from .interior import _held
+
+    a, b = (next(q for q in r.parts if q.id == i) for i in (holder, other))
+    size = np.ptp(a.mesh.bounds, axis=0)
+    fast = [q.d.get("held") for q in (a, b) if _held(q)]
+    lip = reach(_contacts(r, lambda k: r.cols(holder, k), [other], size, clamped=bool(fast)), at, ax, side)
+    best = (lip, f"play of {holder} in {other}") if math.isfinite(lip) else (None, "")
+    c = _screw_play(fast)
+    if c is not None and (best[0] is None or c < best[0]):
+        best = (c, "play of a screw in its clearance hole")
+    return best
+
+
+def port_rows(r, travel, i, op, k, room) -> list:
+    """A port against the edges of its opening, both ways across its axis
+    `k`: `room` is {"+y": mm drawn, ...}. The board first goes as far that way
+    as its stops let it, sliding and turning, then every size is at its worst."""
+    from .interior import _declared
+
+    b = r.comps[i]
+    name = f"{i} in {op}"
+    rows = []
+    g = next(g for g, ids in r.groups.items() if i in ids)
+    round_it = _round_port(r, k, b.mesh.bounds) or [p.id for p in r.parts]
+    wide = [ax for ax in _XYZ if "+" + ax in room and room["+" + ax] + room["-" + ax] < 0]
+    if wide:
+        # a whole board, or a receptacle behind a plug's hole: its edges are not the plug's
+        return [{**_unread(name, "port", f"wider than its opening along {' and '.join(wide)}, so its outline does not say "
+                                         "where the plug goes; give the connector its own body, the size of its mouth"), "part": i}]
+    size = np.ptp(np.asarray(r.box(g)), axis=0)
+    printed = [p.id for p in r.parts]
+    contacts = _contacts(r, lambda a: r.cols(g, a).inner(), r.solids(but=(g,)), size)
+    lo, hi = b.mesh.bounds
+    for m, nominal in room.items():
+        ax, side = _XYZ.index(m[1]), 1 if m[0] == "+" else -1
+        back = ("-" if side > 0 else "+") + m[1]
+        subject = f"{name} toward {m}"
+        left = []
+        seats = [t["by"] for t in (travel[g][m], travel[g][back]) if t["by"] in printed]
+        # one printed part holds the board and has the opening in it: one dimension; else one in each part
+        parts = list(dict.fromkeys([round_it[0], *(q for q in seats if q not in round_it)])) if seats else round_it[:1]
+        acc = [(p, *_wall(r, p)) for p in parts]
+        if any(a is None for _, a, _ in acc):
+            rows.append({**_unread(subject, "port", "; ".join(f"{p}: {w}; give `accuracy` (+- mm)" for p, a, w in acc if a is None)), "part": i})
+            continue
+        shut = 0.5 * _closes(r, acc[0][0], float(hi[ax] - lo[ax]), hole=k)
+        links = [{"id": f"opening in {acc[0][0]}", "nominal": nominal, "tol": _shut(acc[0][1], shut), "source": acc[0][2]}]
+        # the port's edge on that side, at its middle and its four corners: a turn moves the corners further
+        c = 0.5 * (lo + hi)
+        c[ax] = hi[ax] if side > 0 else lo[ax]
+        q = 3 - k - ax
+        ends = [c] + [c + np.eye(3)[q] * (u - c[q]) + np.eye(3)[k] * (v - c[k]) for u in (lo[q], hi[q]) for v in (lo[k], hi[k])]
+        plays, bad = [], None
+        for p, a, w in acc[1:]:
+            links.append({"id": f"seat in {p}", "nominal": 0.0, "tol": a, "source": w})
+            to = max((_joint_play(r, p, acc[0][0], e, ax, side) for e in ends), key=lambda v: (v[0] is None, v[0] or 0.0))
+            fro = _joint_play(r, p, acc[0][0], c, ax, -side)
+            if to[0] is None or fro[0] is None:
+                bad = (f"nothing drawn keeps {p} in line with {acc[0][0]}: give the screws that do "
+                       "(`held`: {\"by\": \"screw\", \"screws\": [{\"size\": \"M2.5\"}]}) or a lip")
+            else:
+                plays.append((to[1], fro[0], to[0]))
+        to = max(reach(contacts, e, ax, side) for e in ends)
+        fro = reach(contacts, c, ax, -side)
+        said = _declared(r, g)
+        c_hole = _screw_play(b_.d.get("held") for b_ in [r.comps[g]])
+        if said in ("glue", "tape", "solder", "adhesive"):
+            to = fro = 0.0                                   # it stays where it was put
+        elif c_hole is not None:
+            to, fro = min(to, c_hole), min(fro, c_hole)
+        if to == fro == 0.0 and said:
+            pass
+        elif math.isfinite(to) and math.isfinite(fro):
+            plays.append((f"play of {g}", fro, to))
+        elif _declared(r, g):
+            left.append(f"what {g}'s {_declared(r, g)} lets it move")
+        else:
+            bad = f"nothing stops {g} along {m[1]}, so the port is anywhere"
+        if bad:
+            rows.append({**_unread(subject, "port", bad), "part": i})
+            continue
+        if i != g:
+            t = b.d.get("tolerance")
+            links.append({"id": f"{i} on {g}", "nominal": 0.0, "tol": float(t) if t is not None else TOLERANCES["board"]["across"],
+                          "source": f"{i}.tolerance, given" if t is not None else
+                          "the board's edge to its copper: " + TOLERANCES["board"]["what"] + f" ({TOLERANCES['board']['from']})"})
+        else:
+            tol, src, _ = tolerance_of(b.d, hi - lo)
+            links.append({"id": g, "nominal": 0.0, "tol": tol[ax], "source": src})
+        rows.append(_row(subject, "port", links, 0.0, False, plays, part=i,
+                         **({"closes": round(shut, 3)} if shut else {}), **({"leftOut": left} if left else {})))
+    return rows
+
+
+def _ports(r, travel) -> list:
+    """`port_rows` of every port that says which opening it belongs to."""
+    from .interior import _openings
+
+    margins = {q["subject"].rsplit(":", 1)[0]: q["margins"] for q in _openings(r)["rows"] if q.get("margins")
                and q["subject"].endswith("room round the port")}
     rows = []
     for i, b in r.comps.items():
@@ -367,62 +659,16 @@ def _ports(r, travel) -> list:
             continue
         name = f"{i} in {op}"
         if name not in margins:
-            rows.append(_unread(name, "port", "the interior reading found no closed opening round it (loadpath interior says why)"))
+            rows.append({**_unread(name, "port", "the interior reading found no closed opening round it (loadpath interior says why)"), "part": i})
             continue
-        g = next(g for g, ids in r.groups.items() if i in ids)
-        k = next(j for j in range(3) if not any(m[1] == _XYZ[j] for m in margins[name]["margins"]))
-        round_it = _round_port(r, k, b.mesh.bounds) or [p.id for p in r.parts]
-        room = margins[name]["margins"]
-        wide = [ax for ax in _XYZ if "+" + ax in room and room["+" + ax] + room["-" + ax] < 0]
-        if wide:
-            # a whole board, or a receptacle behind a plug's hole: its edges are not the plug's
-            rows.append(_unread(name, "port", f"wider than its opening along {' and '.join(wide)}, so its outline does not say "
-                                              "where the plug goes; give the connector its own body, the size of its mouth"))
-            continue
-        for m, nominal in room.items():
-            ax, way = m[1], m[0]
-            back = {"+": "-", "-": "+"}[way]
-            toward, away = travel[g][way + ax], travel[g][back + ax]
-            subject = f"{name} toward {m}"
-            left = []
-            seats = [t["by"] for t in (toward, away) if t["by"] is not None and t["by"] in [p.id for p in r.parts]]
-            # one printed part holds the board and has the opening in it: one dimension; else one in each part
-            parts = list(dict.fromkeys([round_it[0], *(s for s in seats if s not in round_it)])) if seats else round_it[:1]
-            acc = [(p, *_wall(r, p)) for p in parts]
-            if any(a is None for _, a, _ in acc):
-                rows.append(_unread(subject, "port", "; ".join(f"{p}: {w}" for p, a, w in acc if a is None)))
-                continue
-            shut = 0.5 * _closes(r, acc[0][0], float(np.ptp(b.mesh.bounds[:, _XYZ.index(ax)])), hole=k)
-            links = [{"id": f"opening in {acc[0][0]}", "nominal": nominal, "tol": _shut(acc[0][1], shut), "source": acc[0][2]}]
-            for p, a, w in acc[1:]:
-                links.append({"id": f"seat in {p}", "nominal": 0.0, "tol": a, "source": w})
-                left.append(f"the play of the joint between {acc[0][0]} and {p}")
-            if math.isfinite(toward["gap"]) and math.isfinite(away["gap"]):
-                j = _XYZ.index(ax)
-                t, s = (max(q["gap"] - (0.5 * _closes(r, q["by"], np.ptp(np.asarray(r.box(g)), axis=0)[j], gap=j)
-                                        if q["by"] in seats else 0.0), 0.0) for q in (toward, away))
-                links.append({"id": f"play of {g}", "nominal": 0.0, "direction": -1, "tol": [-s, t], "distribution": "uniform",
-                              "source": "read off the product: it may lie anywhere between its stops"})
-            elif _declared(r, g):
-                left.append(f"what {g}'s {_declared(r, g)} lets it move")
-            else:
-                rows.append(_unread(subject, "port", f"nothing stops {g} along {ax}, so the port is anywhere"))
-                continue
-            if i != g:
-                q = b.d.get("tolerance")
-                links.append({"id": f"{i} on {g}", "nominal": 0.0, "tol": float(q) if q is not None else TOLERANCES["board"]["across"],
-                              "source": f"{i}.tolerance, given" if q is not None else
-                              "the board's edge to its copper: " + TOLERANCES["board"]["what"] + f" ({TOLERANCES['board']['from']})"})
-            else:
-                tol, src, _ = tolerance_of(b.d, np.ptp(b.mesh.bounds, axis=0))
-                links.append({"id": g, "nominal": 0.0, "tol": tol[_XYZ.index(ax)], "source": src})
-            rows.append(_row(subject, "port", _chain(links), **({"closes": round(shut, 3)} if shut else {}), **({"leftOut": left} if left else {})))
+        k = next(j for j in range(3) if not any(m[1] == _XYZ[j] for m in margins[name]))
+        rows += port_rows(r, travel, i, op, k, margins[name])
     return rows
 
 
 def product_fits(product: dict, base_dir: str | None = None, reading=None, travel=None) -> dict:
     """Every seat, closure and port of a finished product (docs/INTERIOR.md's
-    product file) as a chain. `drawn` is the play or room there is, `closes`
+    product file) as a chain, at its worst case. `drawn` is the play or room there is, `closes`
     the mm of it the process takes up, `rss` and `worst` what is left, `short`
     the share of products where it runs out, `add` the mm that make it hold
     by RSS and `addWorst` at worst case. `verdict`: holds (by RSS), tight,
@@ -435,7 +681,7 @@ def product_fits(product: dict, base_dir: str | None = None, reading=None, trave
     rows = _seats(r, travel) + _ports(r, travel)
     n = {v: sum(q["verdict"] == v for q in rows) for v in ("holds", "tight", "fails", "unmeasured")}
     worst = max((q for q in rows if q["verdict"] in ("tight", "fails")), key=lambda q: (q["verdict"] == "fails", q["short"]), default=None)
-    say = f"{n['holds']} gaps hold by RSS, {n['tight']} are tight, {n['fails']} fail, {n['unmeasured']} not measured"
+    say = f"{n['holds']} gaps hold at their worst sizes, {n['tight']} are tight, {n['fails']} fail, {n['unmeasured']} not measured"
     if worst:
         say += (f"; worst {worst['subject']}: {worst['drawn']:.2f} mm drawn, runs out in {100 * worst['short']:.0f}% as made, "
                 f"add {worst['add']:.2f} mm")
