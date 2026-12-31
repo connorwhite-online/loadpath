@@ -376,6 +376,9 @@ class Sphere(Shape):
         return {"type": "sphere", "center": self.center.tolist(), "r": self.r}
 
 
+_TREES = weakref.WeakKeyDictionary()     # MeshShape -> its libigl trees, beside it so a shape still pickles
+
+
 class MeshShape(Shape):
     """An arbitrary closed mesh (STL/3MF/OBJ path, or a trimesh in code): the
     way an agent hands over geometry it already modeled — a motor body as a
@@ -510,6 +513,24 @@ class MeshShape(Shape):
     def contains(self, p):
         return self.sdf(p) <= 0.0
 
+    def _trees(self, igl):
+        """libigl's trees over the mesh, built once: a caller that asks about a few points at a time (the wall check
+        climbing to the middle of each thin wall) otherwise built both again at every call."""
+        got = _TREES.get(self)
+        if got is None or got[0] is not self.mesh:
+            V, F = np.asarray(self.mesh.vertices, float), np.asarray(self.mesh.faces, np.int64)
+            if hasattr(igl, "AABB") and hasattr(igl, "FastWindingNumberBVH"):
+                near, wind = igl.AABB(), igl.FastWindingNumberBVH()
+                near.init(V, F)
+                wind.init(V, F, 2)
+                got = (self.mesh, V, F, lambda q: near.squared_distance(V, F, np.ascontiguousarray(q))[0],
+                       lambda q: wind.winding_number(np.ascontiguousarray(q)))
+            else:
+                got = (self.mesh, V, F, lambda q: igl.point_mesh_squared_distance(q, V, F)[0],
+                       lambda q: igl.fast_winding_number(V, F, q))
+            _TREES[self] = got
+        return got[1:]
+
     def exact_sdf(self, p, chunk=20_000, grid_sign=None, cell=None):
         """Signed distance to the mesh itself (closest point on its faces),
         for where half a grid cell matters: an offset surface 1 mm inside
@@ -532,22 +553,22 @@ class MeshShape(Shape):
         if igl is not None:
             # libigl (loadpath[exterior]): an AABB tree in C++, two orders
             # faster than trimesh's closest_point on a dense wrapped skin
-            V = np.asarray(self.mesh.vertices, float)
-            F = np.asarray(self.mesh.faces, np.int64)
+            V, F, nearest, winding = self._trees(igl)
             for s in range(0, len(p), 1_000_000):
                 q = p[s:s + 1_000_000]
-                d = np.sqrt(np.maximum(igl.point_mesh_squared_distance(q, V, F)[0], 0.0))
+                d = np.sqrt(np.maximum(nearest(q), 0.0))
                 sign = np.sign(g[s:s + 1_000_000])
-                near = np.abs(g[s:s + 1_000_000]) < 1.5 * cell
+                # near by the grid or by the exact distance: the grid can miss a wall thinner than its cell
+                near = np.minimum(np.abs(g[s:s + 1_000_000]), d) < 1.5 * cell
                 if near.any():
-                    sign[near] = np.where(igl.fast_winding_number(V, F, q[near]) > 0.5, -1.0, 1.0)
+                    sign[near] = np.where(winding(q[near]) > 0.5, -1.0, 1.0)
                 out[s:s + 1_000_000] = sign * d
             return out
         for s in range(0, len(p), chunk):
             q = p[s:s + chunk]
             c, d, tid = closest_point(self.mesh, q)
             sign = np.sign(g[s:s + chunk])
-            near = np.abs(g[s:s + chunk]) < 1.5 * cell
+            near = np.minimum(np.abs(g[s:s + chunk]), d) < 1.5 * cell
             if near.any():
                 # the side of the closest face, where the point is clearly
                 # off it (not beside an edge); ray parity for the rest, a

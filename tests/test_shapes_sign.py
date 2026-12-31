@@ -185,3 +185,17 @@ def test_a_grown_part_with_a_pin_gets_no_plate_level_with_the_pins_tip():
     assert (grown.sdf(level) > 0).all()
     disc, stem, turn = np.pi * 3.2 ** 2 * 1.0, np.pi * 1.0 ** 2 * 0.9, 0.05
     assert abs(grown.to_manifold().volume() / (disc + stem) - 1.0) < turn
+
+
+def test_exact_distance_knows_the_inside_of_a_wall_thinner_than_the_grid():
+    """The Dream Recorder's 1.0 mm shells: the grid read points inside such a wall as well outside, and that sign was
+    kept, so sound walls read 0.7 mm. libigl's trees are built once for the shape, not at every call."""
+    igl = pytest.importorskip("igl")
+    outer, inner = trimesh.creation.icosphere(3, radius=100), trimesh.creation.icosphere(3, radius=99)
+    inner.invert()
+    s = MeshShape(trimesh.util.concatenate([outer, inner]))
+    mid = outer.vertices * 0.995
+    far = np.full(len(mid), 5.0)                                 # what a grid that missed the wall says
+    assert (s.exact_sdf(mid, grid_sign=far, cell=1.0) < -0.3).all()
+    assert (s.exact_sdf(outer.vertices * 1.005) > 0.3).all() and (s.exact_sdf(outer.vertices * 0.985) > 0.3).all()
+    assert s._trees(igl)[2] is s._trees(igl)[2]
