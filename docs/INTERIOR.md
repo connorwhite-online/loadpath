@@ -119,7 +119,7 @@ in `loadpath.interior.SOURCES` and in each report.
 | thickest plain wall, one part | 3 mm | Materialise, SLS PA12: 2 to 3 mm for a hollowed model |
 | most plastic on a drawn wall | 1.69 x wall | derived from the ribbing rules: ribs 0.6 of the wall, 3 walls tall, 2 apart (HLH Rapid) |
 | moulded wall variation | 25%; over 15% warns | Plastics Technology: 25% amorphous, 15% semi-crystalline |
-| lumpy inner face | 15% | a choice: six makers' walls read 0 to 9%, an exact tray with filleted ribs up to 8%, our lumpy ones 18 to 44%. What the flats of a mesh can add to a bend is taken off first. The 50 mm radius strays 0.25 mm in 10 mm, what a printed face can be out |
+| lumpy inner face | 15% | a choice: six makers' walls read 0 to 6%, an exact tray with filleted ribs up to 8%, our lumpy ones 18 to 45%. What the flats of a mesh can add to a bend is taken off first. The 50 mm radius strays 0.25 mm in 10 mm, what a printed face can be out |
 | idle shelf | 3 thicknesses | the ribs' own limit (HLH Rapid) |
 | a pouch cell's growth | 10% of its thickness | Jauch, Guide to the Design of Lithium Polymer Batteries, 02-2019 |
 | battery removal | no heat or solvent | Regulation (EU) 2023/1542, article 11, from 18 February 2027 |
