@@ -94,7 +94,7 @@ def test_a_stop_that_crushes_passes_its_load_to_the_next():
     assert r["f"][1] < 0.1 and r["f"].sum() == pytest.approx(9.0, rel=0.01) and r["left"] < 0.01
 
 
-def _held(lost=None, ports=(), top=-3.4, floor=-7.4):
+def _held(lost=None, ports=(), top=-3.4, floor=-7.4, cuts=()):
     """A 50 x 34 x 18 mm box cut at mid height, 1.2 mm walls: a battery on
     the floor under a board, both into the base. `lost`: the height below
     which the seam takes the cover's features off. `ports`: its openings.
@@ -114,8 +114,8 @@ def _held(lost=None, ports=(), top=-3.4, floor=-7.4):
              mounts.Part("board", _box([-16, -11, 0], [16, 11, 1.6]), mass=0.01, legs=up, order=1, kind="board")]
     for p in parts:
         p.com = p.mesh.bounds.mean(axis=0)
-    sh = [mounts.Shell("base", np.array([0, 0, 1.0]), Wall(1.0).sdf, home={"battery", "board"}, ports=list(ports)),
-          mounts.Shell("cover", np.array([0, 0, -1.0]), Wall(-1.0).sdf, ports=list(ports),
+    sh = [mounts.Shell("base", np.array([0, 0, 1.0]), Wall(1.0).sdf, home={"battery", "board"}, ports=list(ports), cuts=list(cuts)),
+          mounts.Shell("cover", np.array([0, 0, -1.0]), Wall(-1.0).sdf, ports=list(ports), cuts=list(cuts),
                        keep=None if lost is None else lambda p: lost - np.asarray(p, float).reshape(-1, 3)[:, 2])]
     drop = {f: 300.0 for f in ("-x", "+x", "-y", "+y", "-z", "+z")}
     return parts, mounts.hold(ext, parts, sh, 1.2, "pa12", "sls", None, 1.0, 1.5, drop)
@@ -334,6 +334,16 @@ def test_ribs_stand_clear_of_the_ports_and_the_board_still_sits():
     assert not r["parts"]["board"]["open"] and r["parts"]["board"]["minSafety"] >= 1.5 - 1e-6, r["warnings"]
     for k, m in r["meshes"].items():
         assert all((m ^ manifold_from_trimesh(q)).volume() < 0.05 for q in slots), k
+
+
+def test_nothing_is_drawn_where_a_plugs_slot_is_cut():
+    """A dev board's posts stood in its USB slot, which a part fills and so is no port, and were cut off their roof."""
+    from loadpath.shapes import MeshShape, manifold_from_trimesh
+    slot = _box([-16, -18, -2], [-6, -9.2, 7])
+    free, (_parts, r) = _held()[1], _held(cuts=[MeshShape(slot)])
+    assert any((m ^ manifold_from_trimesh(slot)).volume() > 1.0 for m in free["meshes"].values())
+    assert all((m ^ manifold_from_trimesh(slot)).volume() < 0.05 for m in r["meshes"].values())
+    assert not r["parts"]["board"]["open"] and not r["parts"]["board"]["unbalanced"], r["warnings"]
 
 
 def test_a_stop_stands_beside_the_air_slots_not_on_the_bar_between_two():

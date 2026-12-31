@@ -158,6 +158,7 @@ class Shell:
     keep: object = None         # signed distance of what is left of a feature once the halves are cut to clear each other
     front: bool = False         # the same half seen the other way up, for a part that goes in from its closed side: ledges
     ports: list = field(default_factory=list)   # the product's openings: nothing stands in one, though it may stand right beside it
+    cuts: list = field(default_factory=list)    # what an opening that a part fills takes out of this half
     ways: dict = field(default_factory=dict)    # the way out of parts that leave along neither `up` nor their own legs
 
     def loses(self, p) -> np.ndarray:
@@ -402,7 +403,7 @@ class _View:
         self.sweep = {}
         self.solid = job.space.volume(shell.solid)
         self.wall_avoid = None
-        for a, own in [(a, 0.0) for a in shell.avoid] + [(a, CLEAR) for a in shell.ports]:
+        for a, own in [(a, 0.0) for a in shell.avoid] + [(a, CLEAR) for a in [*shell.ports, *shell.cuts]]:
             w = job.space.volume(a.sdf) + own
             self.wall_avoid = w if self.wall_avoid is None else np.minimum(self.wall_avoid, w)
 
