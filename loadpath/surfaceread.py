@@ -11,10 +11,14 @@ limit of its own:
 - step: the grade of a STEP with curved faces (`classa.check`, what `surface-check` prints), where the run wrote one.
   A STEP of facets has nothing to grade: its joints are the mesh's.
 
-The block is {"ok", "checks", "findings", "seconds"}. `checks` says of each reading "clean", "N found", "nothing to read", or
+The block is {"ok", "checks", "findings", "notRead", "seconds"}. `checks` says of each reading "clean", "N found", "nothing to read", or
 "not read: why"; `findings` is a list of {"check", "what", "where", "at", "why"}: `where` is a region, an opening or a STEP face or
 edge, `at` a point in mm to put a close-up on. `ok` is False with any finding, True when every check that applies was read and
 found nothing, and None when one could not be read (embreex missing, most often): unread is never clean.
+
+What none of them reads is in `notRead`, in every block, because the close-ups show it: on 2026-12-31 a motor mount read clean at
+every joint (worst 5% ragged) with two faceted stubs on its side posts, crumpled seams along its base, and streaks across its flat
+motor face. So `ok` True is "nothing found where it was read", and the close-ups still have to be opened.
 
 A finding does not change whether a part `passes`, which stays its strength and its drawn geometry: on 2026-12-31 23 of 29 parts
 had one. What changes is that such a part is not called finished: `finished` in report.json's `deliver` and in checks.json is
@@ -24,6 +28,8 @@ from __future__ import annotations
 
 import time
 
+NOT_READ = ("facets, lumps and creases of the grown body away from a kept region or an opening",
+            "a face meant flat that came out as several planes")
 SHOWN = 6                # findings told one by one among the warnings; the block has them all
 
 
@@ -49,7 +55,7 @@ def _block(rows, t0, part=None) -> dict:
     said = {c: f"not read: {why}" if why else "nothing to read" if not some else f"{len(fs)} found" if fs else "clean"
             for c, fs, why, some in rows}
     unread = any(why for _, _, why, _ in rows)
-    return {"ok": False if found else None if unread else True, "checks": said, "findings": found,
+    return {"ok": False if found else None if unread else True, "checks": said, "findings": found, "notRead": list(NOT_READ),
             "seconds": round(time.perf_counter() - t0, 2)}
 
 

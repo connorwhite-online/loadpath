@@ -3247,7 +3247,7 @@ def _enclosure(args):
     chk = design_and_check(r, args.out, pitches=pitches, iterations=its, time_limit=args.time_limit,
                            quick=getattr(args, "quick", False), on_progress=_progress)
     print(json.dumps({"ok": chk["ok"], "finished": chk["finished"], "summary": chk["summary"], "interior": chk["interior"],
-                      "surface": {k: chk["surface"][k] for k in ("ok", "checks", "findings")},
+                      "surface": {k: chk["surface"][k] for k in ("ok", "checks", "findings", "notRead")},
                       "checks": os.path.join(args.out, "checks.json"),
                       "parts": {k: {"part": v.get("part"), "exterior": v.get("exterior"), "summary": v.get("summary"),
                                     **({"error": v["error"]} if v.get("error") else {})}

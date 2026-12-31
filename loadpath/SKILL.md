@@ -489,7 +489,8 @@ write a pass yourself or change a limit after seeing a result.
    `deliver.finished` is true only for a part that passes with none. False: strong or not,
    it is not done; open a close-up at each `at`, tell the user, and do not call it finished.
    Null: not fully read (`surface.checks` says why; often `pip install "loadpath[raytrace]"`),
-   so do not call it clean. To check any STL against a
+   so do not call it clean. True still leaves what `surface.notRead` lists: open
+   close-ups of the grown body before you show the part. To check any STL against a
    study later (an edited part, an older outcome):
    `loadpath verify study.json part.stl` (its own grid, as the run's
    outcome check; `--cells N` for a grid of about N cells, finer or not, so it

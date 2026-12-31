@@ -46,7 +46,7 @@ def test_a_torn_joint_is_named_with_its_place_and_the_part_is_not_finished():
 def test_a_drawn_joint_is_finished():
     s = read(_study(), _part(_box([0, 0, 1], [30, 30, 20])))
     d = _delivered(s)
-    assert s["ok"] is True and s["checks"] == {"joints": "clean"} and d["finished"] is True
+    assert s["ok"] is True and s["checks"] == {"joints": "clean"} and d["finished"] is True and s["notRead"]
     assert not [w for w in d["warnings"] if w.startswith("surface")] and not d["makeIt"].startswith(NOT_FINISHED)
     assert _delivered(s, passes=False)["finished"] is False
 

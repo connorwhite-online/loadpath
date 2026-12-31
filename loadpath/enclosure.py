@@ -2908,7 +2908,7 @@ def design_and_check(r: dict, out_dir: str, pitches=None, iterations=None, time_
     try:
         out["surface"] = _fresh("surface", halves, r["studyPath"], out_dir)
     except Exception as exc:                          # noqa: BLE001 - a reading that cannot run is unread, and says so
-        out["surface"] = {"ok": None, "checks": {"surface": f"not read: {type(exc).__name__}: {exc}"}, "findings": [], "seconds": 0.0}
+        out["surface"] = {"ok": None, "checks": {"surface": f"not read: {type(exc).__name__}: {exc}"}, "findings": [], "notRead": [], "seconds": 0.0}
     # the interior standard (interior.py, docs/INTERIOR.md): strong and untouched outside is not done until the inside
     # passes too, and what fails is said first
     try:
