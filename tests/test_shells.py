@@ -206,6 +206,23 @@ def test_no_lip_where_a_part_leaves_it_too_thin():
     assert cleared.contains(at).tolist() == [False, False, True, True]
 
 
+def test_the_lip_follows_a_round_wall_of_a_meshed_outside():
+    """Read from which cells of the outside's grid are full, its gap to the cover was up to 0.1 mm off and its corners faceted."""
+    import trimesh
+    from shapely.geometry import box
+
+    from loadpath import shells
+    from loadpath.shapes import MeshShape
+    solid = trimesh.creation.extrude_polygon(box(-22, -16, 22, 16).buffer(8, quad_segs=64), 20).apply_translation([0, 0, -10])
+    m = shells._lip_mesh(MeshShape(solid), shells._Cut([0, 0, 1], 0.0), 1.2, 0.25, 1.2, 1.5, 1.5, [], False)
+    P = trimesh.sample.sample_surface_even(m, 6000, seed=0)[0]
+    P = P[(P[:, 2] > 0.2) & (P[:, 2] < 1.2)]                   # its sides, on the cover's side of the cut
+    q = np.abs(P[:, :2]) - [22, 16]
+    d = 8 - (np.hypot(*np.maximum(q, 0).T) + np.minimum(q.max(1), 0))
+    outer = d[d < 2.0]
+    assert len(outer) > 300 and np.abs(outer - 1.45).max() < 0.04
+
+
 def test_lip_snaps_close_and_catch():
     """A stretch of the lip bends over a tooth instead of a hook reaching into
     the depth. Closed, the two halves' solids never meet; lifted by the

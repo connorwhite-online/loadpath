@@ -1428,6 +1428,10 @@ def _lip_mesh(ext, cut, t, c, w, h, root, gaps: list, room: bool, step=0.15, tal
 
     from .shapes import shape_from_spec
 
+    # the wall's distance off its faces: counted in cells it was 0.06 mm off, up to 0.1, of the 0.25 the lip has to the
+    # cover, and round a corner the lip came out faceted
+    from .capture import _exact
+    _exact(ext, t + c + w + 3 * step)
     s0, s1 = (-(h + c), 0.05) if room else (-h, root)      # S: down into the base (S < 0 is the cover side)
     pad = 2 * step
     (u0, u1), (v0, v1), _ = cut.footprint(ext, pad=pad)
