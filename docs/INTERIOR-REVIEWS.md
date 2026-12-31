@@ -106,3 +106,29 @@ warning and a part to buy (4587b12f).
 
 The lesson of the night: thicker walls never cured a case that stood still while the wall grew. Each time it was one small piece
 that the plan had sized by another rule than the tetrahedra read, and it could be found from where the stress peaked.
+
+## 2026-12-31, last: a full score that was not enough (97bbeda4 to 0107f738)
+
+The 67 mm sensor puck (17.4 g, nylon) was the first to score 51 of 51. By eye, before its score: the best interior so far, with even
+walls, a clean lip, the motor in a plain ring and a pad under the cell. And not one to show:
+
+- two ribs 0.6 mm apart on the base and a post 0.8 mm from a web on the cover, slots that keep their powder;
+- saw-tooth tops, about 0.5 mm a tooth, on the cover's sloped webs;
+- one web from wall to wall on the left and four short pieces for the same work on the right;
+- two free posts on a sharp foot, beside webs with a round one (sound: 0.11 of their strength).
+
+![two ribs 0.6 mm apart, and a saw-tooth rib](images/interiors/puck-67-31dec-slot-and-teeth.png)
+
+The score saw none of it (#214). It has since gained `slots` and `teeth`, which fail this puck (f576bd3b), and ribs that close become one (57dfc1b0).
+
+**The room sensor's snaps** showed two things a beam formula leaves out, each found by solving one bar alone on 0.2 mm cells (5 N):
+
+| the bar | peak, MPa | on tetrahedra |
+|---|---|---|
+| slit with a square end | 38.7, in the corner where slit, bar and post meet | 1.29 of 1.5 |
+| slit with a round end (ffd0d5c9) | 26.0 | 1.18: the layers slide first, 14.2 against a bond of 18 |
+
+So a bar in a half printed flat is now sized for the bond between its layers too (0107f738).
+
+**The pendant and the dev board case** had no place for a snap that bends inward: it needs about 2 mm beside the board, and they have 1.7 or less.
+The snap where the outer wall gives (ec25f35b) came of that.
