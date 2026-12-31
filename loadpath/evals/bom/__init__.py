@@ -117,7 +117,8 @@ def score(c: dict, brief: dict | None, report: dict) -> dict:
         b = trimesh.load(os.path.join(c["truth"], o["shape"]), force="mesh").bounds
         k = "xyz".index(o["inward"][1])
         flat = [q for q in range(3) if q != k]
-        same = [i for i, (inw, q) in ours.items() if inw == o["inward"] and np.abs(q.mean(axis=0) - b.mean(axis=0))[flat].max() < 1.0]
+        same = [i for i, (inw, q) in ours.items() if inw == o["inward"] and (np.abs(q.mean(axis=0) - b.mean(axis=0))[flat].max() < 1.0 or
+                                                                             (q[0] - b[0])[flat].max() < 0.5 and (b[1] - q[1])[flat].max() < 0.5 and np.prod(np.ptp(q, axis=0)[flat]) < 3 * np.prod(np.ptp(b, axis=0)[flat]))]      # or one hole of the form that is two of theirs, overlapping
         ids = {x for i, t in text.items() if any(_is({"has": h}, t) for h in a["openings"][o["id"]]) for x in got.get(i, {}).get("ids", [])}
         who = {k_["id"] for k_ in (brief or {}).get("components", []) if set(same) & {(k_.get("alignTo") or {}).get("opening"), *k_.get("through", [])}}
         mouths[o["id"]] = {"read": bool(same), "right": bool(who & ids or {root[w] for w in who} & ids)}

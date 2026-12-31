@@ -372,7 +372,7 @@
  },
  "ubo": {
   "list": "ubo.csv",
-  "from": "The table of parts in the README of github.com/ubopod/ubo-mechanical at 225c9d7b (Ubo Pod, Raspberry Pi 4 generation), with what each board carries from github.com/ubopod/ubo-pcb at 5acee5a7; the wording of the notes is ours. They give no screws. Read 2026-12-31.",
+  "from": "The table of parts in the README of github.com/ubopod/ubo-mechanical at 225c9d7b (Ubo Pod, Raspberry Pi 4 generation), with what each board carries from github.com/ubopod/ubo-pcb at 5acee5a7; the wording of the notes is ours. They give no screws. Read 2026-12-31. Said when asked: the side board's two micro HDMI are the plugs that go into the Pi (its README: it brings the Pi's side connectors round to the back).",
   "files": {
    "top-pcb-v10.step": "ubo-top-pcb-step",
    "side-pcb-v9.step": "ubo-side-pcb-step"
@@ -468,7 +468,10 @@
     "Top PCB"
    ]
   },
-  "said": {}
+  "said": {
+   "board-3.hdmi-d.opening": "none",
+   "board-3.hdmi-d-2.opening": "none"
+  }
  },
  "neardap": {
   "list": "neardap.md",

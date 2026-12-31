@@ -9,7 +9,8 @@ python -m loadpath product form.stl parts.csv --use hand --material pa12 --proce
 
 The form is the outside alone, a closed mesh or STEP, with its openings cut in it. The list is what the person has: CSV, TSV, a Markdown
 table, JSON, KiCad's BOM export. A line's part comes from its maker's figures, the board's own file, the CAD in a `File` column or
-the size on the line.
+the size on the line. A board can be its `.kicad_pcb` or a STEP of it with its parts on: its ports are read from the file
+([boardstep.py](../loadpath/boardstep.py)), so they are matched to the form's openings.
 
 It prints a short list and writes the same to `out/product.json`:
 
@@ -30,7 +31,7 @@ python -m loadpath product form.stl parts.csv --use hand --out out/ --answer boa
 | `use` | table, wall, hand, pocket, worn | hand |
 | `PART.size` | mm, or `none` if it is not inside | leave it out |
 | `PART.mass` | grams | its body at 2 g/cm³, kicad.py's estimate for a moulded package |
-| `PART.MOUTH.opening` | a side and a place on it, `-y@0,3.2` | leave it closed in |
+| `PART.MOUTH.opening` | a side and a place on it, `-y@0,3.2`, or `none` | where the board's other ports put it, else closed in |
 | `OPENING.shows` | a part and its side, `board:-y`, or `air` | air |
 
 With nothing needed missing, `out/product.brief.json` is a brief like any other: read it, change it, run it again. `--run` hands it to

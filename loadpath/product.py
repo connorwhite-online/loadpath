@@ -389,9 +389,13 @@ def _openings(say, parts, form, mesh, notes):
         rep["proposed"].append(row)
         at = next((f for f in r.get("faces") or [] if f.get("centre") is not None), None)            # settled by the board's other ports
         there = at and f"{at['face']}@" + ",".join(f"{at['centre'][k]:g}" for k in _across(at["face"]))
-        # a plug that cannot get in is a product that cannot be used; a button or a light on a board often stays inside
-        got, v = say.ask(f"{p.id}.{m.id}.opening", f"{p.name}: an opening for its {m.connector or m.id}", f"{r.get('why') or 'the form has none that fits it'}; it would be {size[0]:.1f} x {size[1]:.1f} mm",
-                         f"Is an opening to be cut for {p.name}'s {m.connector or m.id}, and on which side and where on it (as {there or '-y@0,3.2'}), or does it stay closed in?", m.use == "plug",
+        q = f"{p.id}.{m.id}.opening"
+        if m.use != "plug" and not there and q not in say.answers:
+            say.known[q] = None, None                       # a button or a light on a board often stays inside: listed as proposed, not asked about
+            continue
+        # a plug that cannot get in is a product that cannot be used
+        got, v = say.ask(q, f"{p.name}: an opening for its {m.connector or m.id}", f"{r.get('why') or 'the form has none that fits it'}; it would be {size[0]:.1f} x {size[1]:.1f} mm",
+                         f"Is an opening to be cut for {p.id}'s {m.connector or m.id}, and on which side and where on it (as {there or '-y@0,3.2'}), or does it stay closed in?", m.use == "plug",
                          there or "closed", "where the board's other ports put it" if there else "no opening: it stays closed in")
         if got and str(v).strip().lower() not in (*NONE, "closed"):
             side = re.match(r"\s*([+-][xyz])\s*(?:@(.*))?$", str(v))
@@ -591,7 +595,8 @@ def make_brief(form, bom, out_dir, use=None, material=None, process=None, base_d
                 say.put(f"components.{who}.alignTo", Figure(f"the middle of its {m.face} side", "assumed", "only the side was said, not where on it") if _said(m) else
                         Figure(m.face, "cad", "its mouth, and the opening of the form it fits"), f"{by[pid].name}: what sits on the middle of {o['id']}")
             else:
-                comp[r].setdefault("through", []).append(o["id"])
+                comp[r].setdefault("through", [])
+                comp[r]["through"] += [o["id"]] if o["id"] not in comp[r]["through"] else []
                 say.put(f"components.{r}.through", Figure(None, "cad", "its other mouths, each at an opening of the form"))
             if m.use == "plug" and m.connector in CONNECTORS:
                 plugs.append({"component": who, "type": m.connector, **({} if k == 0 else {"out": o["face"]})})
@@ -674,15 +679,17 @@ def describe(report: dict) -> str:
         out.append("Openings: " + "; ".join(f"{m['opening']} <- {m['part']}'s {m['mouth']}" for m in op["matched"]))
     if op.get("notRead"):
         out.append("Openings: " + op["notRead"])
+    same = {}
     for p in op["proposed"]:
-        out.append(f"  proposed: {mm(p['size'])} mm for {p['part']}'s {p['mouth']}" + (f", cut on {p['cut']['face']}" if p.get("cut") else ", not cut"))
+        same.setdefault((p["part"], mm(p["size"]), f", cut on {p['cut']['face']}" if p.get("cut") else ", not cut"), []).append(p["mouth"])
+    out += [f"  proposed: {size} mm for {part}'s {', '.join(ms)}{cut}" for (part, size, cut), ms in same.items()]
     for head, blocks in (("Needed before it can be placed", True), ("Would help, not needed", False)):
         ms = [m for m in report["missing"] if m["blocks"] is blocks]
         if ms:
             out.append(f"{head}, {len(ms)}:")
             for m in ms:
                 out.append(f"  {m['id']}: {m['ask']} ({m['why']})" + (f" Offered: {m['offer']}, {m['offerFrom']}." if "offer" in m else ""))
-    out += [f"Note: {n}" for n in report["notes"]]
+    out += list(dict.fromkeys(f"Note: {n}" for n in report["notes"]))
     if report.get("lint"):
         out.append("The brief is not sound: " + "; ".join(f"{x.get('path', '')} {x.get('message', '')}" for x in report["lint"]))
     if not report["ready"] and not report.get("lint"):
