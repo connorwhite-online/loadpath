@@ -8,12 +8,12 @@
     "source": "github"
   },
   "websiteUrl": "https://github.com/connorwhite-online/loadpath",
-  "version": "0.1.8",
+  "version": "0.1.10",
   "packages": [
     {
       "registryType": "pypi",
       "identifier": "loadpath",
-      "version": "0.1.8",
+      "version": "0.1.10",
       "runtimeHint": "uvx",
       "packageArguments": [
         {
@@ -28,7 +28,7 @@
         {
           "type": "named",
           "name": "--from",
-          "value": "loadpath[mcp]",
+          "value": "loadpath[mcp,fast]",
           "description": "Install the MCP extra"
         }
       ]
