@@ -1,0 +1,259 @@
+{
+ "dataset": "notched-pla-ahmed-susmel-2018",
+ "summary": [
+  {
+   "quantity": "failureLoad",
+   "tests": 11,
+   "median": 0.566,
+   "lowest": 0.517,
+   "highest": 0.898,
+   "unsafe": 0
+  }
+ ],
+ "rows": [
+  {
+   "specimen": "u-r0.5-tension",
+   "role": "calibration",
+   "quantity": "failureLoad",
+   "unit": "N",
+   "measured": 2946,
+   "predicted": 1375.0,
+   "ratio": 0.467,
+   "unsafe": false,
+   "insideScatter": false
+  },
+  {
+   "specimen": "u-r1-tension",
+   "role": "test",
+   "quantity": "failureLoad",
+   "unit": "N",
+   "measured": 3261,
+   "predicted": 2678.0,
+   "ratio": 0.821,
+   "unsafe": false,
+   "insideScatter": false
+  },
+  {
+   "specimen": "u-r3-tension",
+   "role": "test",
+   "quantity": "failureLoad",
+   "unit": "N",
+   "measured": 3144,
+   "predicted": 2502.0,
+   "ratio": 0.796,
+   "unsafe": false,
+   "insideScatter": false
+  },
+  {
+   "specimen": "open-r0.5-tension",
+   "role": "test",
+   "quantity": "failureLoad",
+   "unit": "N",
+   "measured": 3114,
+   "predicted": 2507.0,
+   "ratio": 0.805,
+   "unsafe": false,
+   "insideScatter": false
+  },
+  {
+   "specimen": "open-r1-tension",
+   "role": "test",
+   "quantity": "failureLoad",
+   "unit": "N",
+   "measured": 2770,
+   "predicted": 2486.0,
+   "ratio": 0.898,
+   "unsafe": false,
+   "insideScatter": true
+  },
+  {
+   "specimen": "open-r3-tension",
+   "role": "test",
+   "quantity": "failureLoad",
+   "unit": "N",
+   "measured": 3090,
+   "predicted": 2451.0,
+   "ratio": 0.793,
+   "unsafe": false,
+   "insideScatter": false
+  },
+  {
+   "specimen": "v30-r0.05-bend",
+   "role": "test",
+   "quantity": "failureLoad",
+   "unit": "N",
+   "measured": 925,
+   "predicted": 516.5,
+   "ratio": 0.558,
+   "unsafe": false,
+   "insideScatter": false
+  },
+  {
+   "specimen": "u-r1-bend",
+   "role": "test",
+   "quantity": "failureLoad",
+   "unit": "N",
+   "measured": 928,
+   "predicted": 513.1,
+   "ratio": 0.553,
+   "unsafe": false,
+   "insideScatter": false
+  },
+  {
+   "specimen": "u-r3-bend",
+   "role": "test",
+   "quantity": "failureLoad",
+   "unit": "N",
+   "measured": 986,
+   "predicted": 509.9,
+   "ratio": 0.517,
+   "unsafe": false,
+   "insideScatter": false
+  },
+  {
+   "specimen": "open-r0.4-bend",
+   "role": "test",
+   "quantity": "failureLoad",
+   "unit": "N",
+   "measured": 801,
+   "predicted": 426.9,
+   "ratio": 0.533,
+   "unsafe": false,
+   "insideScatter": false
+  },
+  {
+   "specimen": "open-r1-bend",
+   "role": "test",
+   "quantity": "failureLoad",
+   "unit": "N",
+   "measured": 754,
+   "predicted": 426.4,
+   "ratio": 0.566,
+   "unsafe": false,
+   "insideScatter": false
+  },
+  {
+   "specimen": "open-r3-bend",
+   "role": "test",
+   "quantity": "failureLoad",
+   "unit": "N",
+   "measured": 788,
+   "predicted": 426.8,
+   "ratio": 0.542,
+   "unsafe": false,
+   "insideScatter": false
+  }
+ ],
+ "errors": [],
+ "unmatched": [],
+ "detail": {
+  "u-r0.5-tension": {
+   "limitedBy": "layer bond",
+   "at": [
+    45.5,
+    -0.32,
+    23.23
+   ],
+   "pitch": 0.65
+  },
+  "u-r1-tension": {
+   "limitedBy": "in-plane",
+   "at": [
+    46.0,
+    -2.27,
+    5.67
+   ],
+   "pitch": 0.65
+  },
+  "u-r3-tension": {
+   "limitedBy": "in-plane",
+   "at": [
+    48.65,
+    2.27,
+    19.98
+   ],
+   "pitch": 0.65
+  },
+  "open-r0.5-tension": {
+   "limitedBy": "in-plane",
+   "at": [
+    37.5,
+    2.27,
+    20.62
+   ],
+   "pitch": 0.65
+  },
+  "open-r1-tension": {
+   "limitedBy": "in-plane",
+   "at": [
+    37.5,
+    2.27,
+    20.62
+   ],
+   "pitch": 0.65
+  },
+  "open-r3-tension": {
+   "limitedBy": "in-plane",
+   "at": [
+    39.45,
+    -0.32,
+    21.27
+   ],
+   "pitch": 0.65
+  },
+  "v30-r0.05-bend": {
+   "limitedBy": "in-plane",
+   "at": [
+    29.68,
+    2.27,
+    24.52
+   ],
+   "pitch": 0.65
+  },
+  "u-r1-bend": {
+   "limitedBy": "in-plane",
+   "at": [
+    30.32,
+    2.27,
+    24.52
+   ],
+   "pitch": 0.65
+  },
+  "u-r3-bend": {
+   "limitedBy": "in-plane",
+   "at": [
+    30.32,
+    2.27,
+    24.52
+   ],
+   "pitch": 0.65
+  },
+  "open-r0.4-bend": {
+   "limitedBy": "layer bond",
+   "at": [
+    35.0,
+    -1.62,
+    24.52
+   ],
+   "pitch": 0.65
+  },
+  "open-r1-bend": {
+   "limitedBy": "layer bond",
+   "at": [
+    35.0,
+    -1.62,
+    24.52
+   ],
+   "pitch": 0.65
+  },
+  "open-r3-bend": {
+   "limitedBy": "layer bond",
+   "at": [
+    35.0,
+    -1.62,
+    24.52
+   ],
+   "pitch": 0.65
+  }
+ }
+}

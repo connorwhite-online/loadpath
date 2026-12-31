@@ -70,3 +70,16 @@ def test_the_notch_is_the_drawn_one():
 
 def test_every_structural_model_is_used():
     assert {schema.load(p)["model"] for p in schema.paths("structural")} <= set(MODELS)
+
+
+def test_the_committed_readings_cover_every_dataset():
+    """docs/VALIDATION.md quotes these files: a dataset changed without a new run would leave them stale."""
+    import json
+    from pathlib import Path
+
+    results = Path(schema.__file__).parent / "results"
+    for path in schema.paths("structural"):
+        d = json.loads(Path(path).read_text())
+        rows = json.loads((results / "structural" / f"{d['id']}.json").read_text())["rows"]
+        want = {(s["id"], q): m["value"] for s in d["specimens"] if not s.get("unmatched") for q, m in s["measured"].items()}
+        assert {(r["specimen"], r["quantity"]): r["measured"] for r in rows} == want, d["id"]

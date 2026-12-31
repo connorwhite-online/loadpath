@@ -1,0 +1,114 @@
+{
+ "dataset": "strut-buckling-harvey-virgin",
+ "summary": [
+  {
+   "quantity": "bucklingLoad",
+   "tests": 5,
+   "median": 0.837,
+   "lowest": 0.776,
+   "highest": 0.939,
+   "unsafe": 0
+  }
+ ],
+ "rows": [
+  {
+   "specimen": "bow-1.25pct",
+   "role": "test",
+   "quantity": "bucklingLoad",
+   "unit": "N",
+   "measured": 5.5,
+   "predicted": 5.091,
+   "ratio": 0.926,
+   "unsafe": false
+  },
+  {
+   "specimen": "bow-2.5pct",
+   "role": "test",
+   "quantity": "bucklingLoad",
+   "unit": "N",
+   "measured": 5.1,
+   "predicted": 4.791,
+   "ratio": 0.939,
+   "unsafe": false
+  },
+  {
+   "specimen": "bow-5pct",
+   "role": "test",
+   "quantity": "bucklingLoad",
+   "unit": "N",
+   "measured": 5.3,
+   "predicted": 4.333,
+   "ratio": 0.818,
+   "unsafe": false
+  },
+  {
+   "specimen": "bow-10pct",
+   "role": "test",
+   "quantity": "bucklingLoad",
+   "unit": "N",
+   "measured": 5.3,
+   "predicted": 4.113,
+   "ratio": 0.776,
+   "unsafe": false
+  },
+  {
+   "specimen": "bow-15pct",
+   "role": "test",
+   "quantity": "bucklingLoad",
+   "unit": "N",
+   "measured": 5.2,
+   "predicted": 4.352,
+   "ratio": 0.837,
+   "unsafe": false
+  }
+ ],
+ "errors": [],
+ "unmatched": [],
+ "detail": {
+  "bow-1.25pct": {
+   "limitedBy": "in-plane",
+   "at": [
+    80.4,
+    -0.33,
+    1.26
+   ],
+   "pitch": 0.65
+  },
+  "bow-2.5pct": {
+   "limitedBy": "in-plane",
+   "at": [
+    68.7,
+    0.33,
+    7.73
+   ],
+   "pitch": 0.65
+  },
+  "bow-5pct": {
+   "limitedBy": "in-plane",
+   "at": [
+    63.17,
+    -2.27,
+    14.18
+   ],
+   "pitch": 0.65
+  },
+  "bow-10pct": {
+   "limitedBy": "in-plane",
+   "at": [
+    45.3,
+    0.33,
+    24.82
+   ],
+   "pitch": 0.65
+  },
+  "bow-15pct": {
+   "limitedBy": "in-plane",
+   "at": [
+    53.1,
+    -2.92,
+    38.71
+   ],
+   "pitch": 0.65
+  }
+ }
+}

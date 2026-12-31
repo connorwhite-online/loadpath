@@ -21,7 +21,8 @@ Each claim carries one of these labels, strongest first:
 
 No loadpath prediction has been compared with a part printed and measured
 for this project (published tests of other people's prints are below, under
-[Printed lattices against published tests](#printed-lattices-against-published-tests)
+[Printed lattices against published tests](#printed-lattices-against-published-tests),
+[Printed specimens against published tests](#printed-specimens-against-published-tests)
 and [Printed plates pulled through a pin](#printed-plates-pulled-through-a-pin)). A calibration kit is ready and waiting to be printed
 ([CALIBRATION.md](CALIBRATION.md)): stiffness and strength coupons along and
 across layers, a gyroid-core beam, TPU creep and crush coupons, PETG warp
@@ -47,7 +48,11 @@ certified strength.
 | The delivered part's safety factor | Cross-checked | Every safety-factor search confirms its pick on a tetrahedral (P2) mesh of the delivered STL. On the same tet mesh, CalculiX and loadpath's native P2 solver agree within 0.1% on the governing peak, and to 3-4 digits for layered (anisotropic) studies. The voxel check reads 24-49% higher peak stress than the tet check on the motor mount and bell crank, so voxel-only numbers err safe. The tet mesh (isosurface stuffing) is deterministic: the same part reads the same every run. |
 | The tet safety factor holds as the elements shrink | Convergence | Delivered parts at 1.5, 1.0 and 0.75 mm elements (PA12, stress averaged over 0.86 mm): wrist yoke 2.28, 2.58, 2.54; truss beam 1.21, 1.39, 1.37; another whose first mesh read a false peak 0.29, 0.90, 0.91; motor mount 7.81, 7.11 (1.5 and 1.0); printed hook 2.64, 2.61; bell crank 4.25, 4.26 (1.25 and 0.84). One had not settled: the calibration wrist yoke, 2.10, 2.35, 2.20, at the edge of a support's band. So a part within 1.4 times its goal is read again until it settles to 5%, and one that does not is counted lower and says so (`crosscheck.settle`, `tests/test_seat_refine.py`; 2026-12-27). Refining only near the governing spots saved nothing: the beam's took 169k elements against 160k for 1.0 mm throughout. The band beside contacts is one thinnest member wide whatever the element (the turret's two-element band moved its factor from 2.66 to 2.18 on its own; held at 3 mm it read 2.66 and 2.65); inside it the section's pull and bending are still read. |
 | Strength at a pinned or bolted hole (a bearing load through a pin or shaft) | Matched published experiment | 16 published tests of printed PLA and ABS plates pulled through a steel pin: the first-failure reading is under the measured break on all 16, 0.28-0.76x on the voxel check and 0.21-0.82x on the tet check, read at the hole's side (where the net-tension specimens broke) or on the face the pin bears on. Before 2026-11-25 the stress at the bore was left out of the reading, and on four specimens that read 1.29-1.42x the measured break: unsafe ([below](#printed-plates-pulled-through-a-pin)). |
-| Layered (printed) stiffness and layer bond | Simulation only | Transversely isotropic stiffness and a tension-across-layers check, with factors from datasheets and literature. Interlayer shear is not checked separately. Waiting on the calibration coupons. |
+| Strength at a notch in a printed plate | Matched published experiment | 12 shapes, solid PLA (Ahmed and Susmel 2018). In tension the predicted break is 0.79-0.90x the measured one on the five shapes that did not set the 4.6 mm reading length; the one that did reads 0.47x, on a false layer-bond peak where the check's grid cannot resolve its 1 mm slot. In bending 0.52-0.57x on six ([below](#printed-specimens-against-published-tests)). |
+| Bending of printed bars | Matched published experiment | 22 flexural tests of printed PLA, ABS, PET and PETG bars, solid, given the same print's tensile strength: strength 0.32-0.90x the measured, never over; modulus 0.85-1.50x ([below](#printed-specimens-against-published-tests)). |
+| Layered (printed) stiffness and layer bond in tension | Matched published experiment, **two unsafe** | 11 bars pulled across their layers, read with the cards' layer-bond strength: 0.45-1.16x the measured strength. BASF's ABS (1.14x) and recycled PET (1.16x) broke below the prediction. Modulus across layers 0.88-1.14x. Interlayer shear is not checked separately and has no published match here ([below](#printed-specimens-against-published-tests)). |
+| Buckling of a slender printed strut | Matched published experiment | Five bowed struts (Harvey, Virgin and Tehrani): 0.78-0.94x the measured load ([below](#printed-specimens-against-published-tests)). |
+| Buckling of a thin printed wall | Matched published experiment, **unsafe** | Three square tubes with a 1.24 mm wall (Baranovskyi et al. 2025): 0.96x, 1.39x and 2.35x the measured load. Do not rely on `bucklingFactor` for a wall thinner than its grid cell ([below](#printed-specimens-against-published-tests)). |
 | Material cards | Measured data (datasheets) | Every value cites its datasheet (`loadpath materials`). Datasheet values describe the manufacturer's test bars, not your printer. |
 | Fatigue and creep of printed plastics | Simulation only | One published design curve for printed PLA (Ezeh and Susmel), scaled by strength for PETG, ABS and ASA; rough values for TPU, resins and metals. Not tested. |
 
@@ -227,6 +232,62 @@ topology-optimized part and its measured stiffness or strength; published
 bracket tests give neither the STL nor enough to rebuild it. The robot-arm wrist
 yoke bench test in the calibration kit remains the planned check for a
 printed optimized part.
+
+## Printed specimens against published tests
+
+Checked 2026-12-31 with `python -m loadpath.evals.published.run structural`:
+seven datasets, 53 specimens. Each JSON file in
+`loadpath/evals/published/structural/` holds a paper's or data sheet's
+geometry, material and measurements, what had to be assumed and which rows
+were left out; the readings are in `loadpath/evals/published/results/`.
+Every specimen goes through the check `loadpath verify` runs, at its default
+grid. Predicted over measured, so above 1 is the unsafe side for a strength
+or a buckling load. The reported safety factor holds back a further 1.15,
+which is not counted here. Nothing was fitted to these tests; one specimen
+was used by its authors to set a length loadpath uses, and is counted apart.
+
+| Dataset | Tests | Median | Range | Unsafe |
+| --- | --- | --- | --- | --- |
+| Notched PLA plates, breaking load ([Ahmed and Susmel 2018](https://eprints.whiterose.ac.uk/id/eprint/123322)) | 11, and 1 calibration | 0.57 | 0.52-0.90 | 0 |
+| Bars in bending, strength ([BASF Ultrafuse](https://www.farnell.com/datasheets/2913587.pdf) and UltiMaker data sheets) | 17 | 0.55 | 0.32-0.64 | 0 |
+| The same bars, modulus | 17 | 0.99 | 0.85-1.50 | |
+| PLA bars in bending at five nozzle temperatures, strength ([Rivera-López et al. 2024](https://pmc.ncbi.nlm.nih.gov/articles/PMC11243908/)) | 5 | 0.83 | 0.71-0.90 | 0 |
+| The same bars, modulus | 5 | 1.32 | 1.23-1.48 | |
+| Bars pulled across layers, strength (data sheets) | 6 | 0.95 | 0.58-1.16 | 2 |
+| The same bars, modulus | 6 | 0.98 | 0.88-1.14 | |
+| PLA pulled across layers at five nozzle temperatures, strength (Rivera-López et al. 2024) | 5 | 0.49 | 0.45-0.86 | 0 |
+| The same bars, modulus | 5 | 0.92 | 0.88-1.05 | |
+| Bowed struts, buckling load ([Harvey, Virgin and Tehrani](https://par.nsf.gov/servlets/purl/10108017)) | 5 | 0.84 | 0.78-0.94 | 0 |
+| Square tubes, wall buckling load ([Baranovskyi et al. 2025](https://pmc.ncbi.nlm.nih.gov/articles/PMC12297988/)) | 3 | 1.39 | 0.96-2.35 | 2 |
+
+What the misses say:
+
+- **The layer bond is one number per polymer, and real prints straddle it.**
+  The cards' value is 1.14x and 1.16x what BASF measured on ABS and recycled
+  PET, and half of what Rivera-López's PLA reached from 220 °C up. A study
+  that matters should state its own measured `interlayer`.
+- **A thin wall's buckling load can be read far too high.** The buckling
+  search runs on at most 12,000 cells (`verify.BUCKLING_CELLS`). On these
+  tubes a cell is 1.47 mm, the 1.24 mm wall is modelled that thick, and a
+  plate's buckling load goes with the cube of its thickness. On cells of
+  exactly one wall (1.24 mm) the PLA tube reads 1653 N against 2766 N, near
+  the plate formula's 1697 N; the test measured 1175 N, so about 1.4x is left
+  even then. The source gives no modulus, so the cards' was used, and a real
+  wall starts out less than flat. Two cells through the wall read 4849 N, so
+  a finer grid alone is not the fix.
+- **A slot about as wide as a grid cell or two can read a false layer-bond
+  peak.** The 0.5 mm-root notch is a 1 mm slot on a 0.65 mm grid. The check
+  reports 12.4 MPa of layer tension on the slot's free side, 3 mm from the
+  root, where there should be almost none. On a 0.455 mm grid that falls to
+  4.7 MPa, the root governs, and the plate reads 0.93x instead of 0.47x.
+- **Bending is read at first yield of the outer fibre.** Bars and notched
+  plates in bending carry on past it, and the check gives no credit for that,
+  so it is low by up to a factor of three. BASF's PLA has a flexural
+  strength of 98 MPa beside the 34.7 MPa tensile one the study is given.
+- **Rivera-López's bars are softer in bending than in tension.** The paper's
+  own flexural modulus is about 30% under its tensile one, which is the 1.32x.
+
+Not covered: interlayer shear, infill below 100%, creep and temperature.
 
 ## Printed plates pulled through a pin
 

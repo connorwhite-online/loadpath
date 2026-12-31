@@ -1,0 +1,100 @@
+{
+ "id": "strut-buckling-harvey-virgin",
+ "family": "column buckling",
+ "title": "Pin-ended printed PLA struts with a full-sine bow",
+ "source": {
+  "cite": "Harvey, Virgin & Tehrani, Buckling of elastic columns with second-mode imperfections (accepted manuscript)",
+  "url": "https://par.nsf.gov/servlets/purl/10108017",
+  "licence": "NSF public access manuscript: numbers quoted, nothing copied",
+  "opened": "2026-12-31"
+ },
+ "model": "strut",
+ "assumed": [
+  "nu 0.36 (loadpath's pla card)",
+  "printed on its side (the bow drawn in the layer plane, Fig. 5)",
+  "half the strut is modelled, held over 2.4 mm at its middle, which does not turn in the half-sine mode"
+ ],
+ "notUsed": [
+  "a = 20 %: no bifurcation was seen"
+ ],
+ "common": {
+  "length": 254,
+  "width": 9.525,
+  "thickness": 2.38125,
+  "buildDirection": "+y",
+  "material": {
+   "name": "pla",
+   "base": "pla",
+   "E": 3283,
+   "strength": 51
+  },
+  "measuredMaterial": "PolyLite PLA's published bending modulus, 3.283 +- 0.132 GPa, as the authors use it (section 3); the strength plays no part in buckling"
+ },
+ "specimens": [
+  {
+   "id": "bow-1.25pct",
+   "role": "test",
+   "bow": 3.175,
+   "measured": {
+    "bucklingLoad": {
+     "value": 5.5,
+     "unit": "N",
+     "errs": "low",
+     "from": "section 4 and Table 1 (P1)"
+    }
+   }
+  },
+  {
+   "id": "bow-2.5pct",
+   "role": "test",
+   "bow": 6.35,
+   "measured": {
+    "bucklingLoad": {
+     "value": 5.1,
+     "unit": "N",
+     "errs": "low",
+     "from": "section 4 and Table 1 (P1)"
+    }
+   }
+  },
+  {
+   "id": "bow-5pct",
+   "role": "test",
+   "bow": 12.7,
+   "measured": {
+    "bucklingLoad": {
+     "value": 5.3,
+     "unit": "N",
+     "errs": "low",
+     "from": "section 4 and Table 1 (P1)"
+    }
+   }
+  },
+  {
+   "id": "bow-10pct",
+   "role": "test",
+   "bow": 25.4,
+   "measured": {
+    "bucklingLoad": {
+     "value": 5.3,
+     "unit": "N",
+     "errs": "low",
+     "from": "section 4 and Table 1 (P1)"
+    }
+   }
+  },
+  {
+   "id": "bow-15pct",
+   "role": "test",
+   "bow": 38.1,
+   "measured": {
+    "bucklingLoad": {
+     "value": 5.2,
+     "unit": "N",
+     "errs": "low",
+     "from": "section 4 and Table 1 (P1)"
+    }
+   }
+  }
+ ]
+}

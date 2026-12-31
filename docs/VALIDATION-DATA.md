@@ -5,22 +5,25 @@ own prints: many published tests give geometry, material and measured result, an
 nothing fitted has been tested (the label "Matched published experiment" in [VALIDATION.md](VALIDATION.md)). Our own
 printed coupons ([CALIBRATION.md](CALIBRATION.md)) stay an optional extra.
 
-**Status of every line below: candidate, 2026-12-31. None has been opened or checked for licence or numbers.** Read the
+**Status of every line below: candidate, 2026-12-31, not opened or checked for licence or numbers, unless it says
+matched.** Read the
 source, record its citation and licence in the dataset file, and say which values you read from a figure. A claim with no
 dataset stays "Simulation only".
 
 ## Already matched (see VALIDATION.md)
 Printed plates pulled through a pin (16 published tests), printed lattices (33 published compression tests), one measured
-patch antenna (Sheen et al. 1990), NIST AM-Bench measurements named in VALIDATION.md.
+patch antenna (Sheen et al. 1990), NIST AM-Bench measurements named in VALIDATION.md. Notched plates, bars in bending,
+bars pulled across layers, bowed struts and thin-walled tubes, 53 printed specimens
+([results](VALIDATION.md#printed-specimens-against-published-tests)).
 
 ## Structural (F1.1)
 | Physics | Candidate source (verify) | Matches |
 |---|---|---|
 | Layer-bond and anisotropic tension of printed ABS and PLA | Ahn et al., "Anisotropic material properties of fused deposition modeling ABS", Rapid Prototyping Journal 2002 | stiffness and strength by raster angle |
-| Tension across layers (build direction) | published Z-direction tests of printed PLA and PETG (search; several exist) | the layer-bond check |
-| Open-hole and notched tension | Peterson's stress concentration factors (closed form) and published printed notched specimens | stress raisers, reading at a hole |
-| Three-point bending of printed beams | published beam tests (any with stated infill and raster) | deflection and first failure |
-| Column buckling | Euler columns of printed and metal bars; shell knockdowns in NASA SP-8007 | buckling factor and its knockdown |
+| Tension across layers (build direction) | matched: BASF and UltiMaker data sheets, Rivera-López et al. 2024 | the layer-bond check |
+| Open-hole and notched tension | matched: Ahmed and Susmel 2018 (PLA). Open: printed ABS and PETG | stress raisers, reading at a hole |
+| Three-point bending of printed beams | matched, solid bars only: the same data sheets and Rivera-López et al. 2024. Open: stated infill | deflection and first failure |
+| Column buckling | matched: Harvey, Virgin and Tehrani struts, Baranovskyi et al. 2025 tubes. Open: Euler columns of printed and metal bars; shell knockdowns in NASA SP-8007 | buckling factor and its knockdown |
 | Metals | allowables in MMPDS or the older MIL-HDBK-5J (public) for 6061, 7075, Ti-6Al-4V | material cards |
 
 ## Flow and heat (F1.2)

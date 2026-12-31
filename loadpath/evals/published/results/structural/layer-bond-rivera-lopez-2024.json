@@ -1,0 +1,172 @@
+{
+ "dataset": "layer-bond-rivera-lopez-2024",
+ "summary": [
+  {
+   "quantity": "tensileStrength",
+   "tests": 5,
+   "median": 0.495,
+   "lowest": 0.453,
+   "highest": 0.858,
+   "unsafe": 0
+  },
+  {
+   "quantity": "tensileModulus",
+   "tests": 5,
+   "median": 0.918,
+   "lowest": 0.884,
+   "highest": 1.047,
+   "unsafe": 0
+  }
+ ],
+ "rows": [
+  {
+   "specimen": "180C",
+   "role": "test",
+   "quantity": "tensileStrength",
+   "unit": "MPa",
+   "measured": 18.86,
+   "predicted": 16.19,
+   "ratio": 0.858,
+   "unsafe": false
+  },
+  {
+   "specimen": "180C",
+   "role": "test",
+   "quantity": "tensileModulus",
+   "unit": "MPa",
+   "measured": 3095.08,
+   "predicted": 2737.0,
+   "ratio": 0.884,
+   "unsafe": false
+  },
+  {
+   "specimen": "200C",
+   "role": "test",
+   "quantity": "tensileStrength",
+   "unit": "MPa",
+   "measured": 29.11,
+   "predicted": 16.19,
+   "ratio": 0.556,
+   "unsafe": false
+  },
+  {
+   "specimen": "200C",
+   "role": "test",
+   "quantity": "tensileModulus",
+   "unit": "MPa",
+   "measured": 3233.96,
+   "predicted": 2970.0,
+   "ratio": 0.918,
+   "unsafe": false
+  },
+  {
+   "specimen": "220C",
+   "role": "test",
+   "quantity": "tensileStrength",
+   "unit": "MPa",
+   "measured": 32.73,
+   "predicted": 16.19,
+   "ratio": 0.495,
+   "unsafe": false
+  },
+  {
+   "specimen": "220C",
+   "role": "test",
+   "quantity": "tensileModulus",
+   "unit": "MPa",
+   "measured": 2970.5,
+   "predicted": 3111.0,
+   "ratio": 1.047,
+   "unsafe": false
+  },
+  {
+   "specimen": "240C",
+   "role": "test",
+   "quantity": "tensileStrength",
+   "unit": "MPa",
+   "measured": 35.74,
+   "predicted": 16.19,
+   "ratio": 0.453,
+   "unsafe": false
+  },
+  {
+   "specimen": "240C",
+   "role": "test",
+   "quantity": "tensileModulus",
+   "unit": "MPa",
+   "measured": 3245.0,
+   "predicted": 3156.0,
+   "ratio": 0.973,
+   "unsafe": false
+  },
+  {
+   "specimen": "260C",
+   "role": "test",
+   "quantity": "tensileStrength",
+   "unit": "MPa",
+   "measured": 35.3,
+   "predicted": 16.19,
+   "ratio": 0.459,
+   "unsafe": false
+  },
+  {
+   "specimen": "260C",
+   "role": "test",
+   "quantity": "tensileModulus",
+   "unit": "MPa",
+   "measured": 3161.1,
+   "predicted": 2832.0,
+   "ratio": 0.896,
+   "unsafe": false
+  }
+ ],
+ "errors": [],
+ "unmatched": [],
+ "detail": {
+  "180C": {
+   "limitedBy": "layer bond",
+   "at": [
+    11.4,
+    3.25,
+    2.33
+   ],
+   "pitch": 0.65
+  },
+  "200C": {
+   "limitedBy": "layer bond",
+   "at": [
+    11.4,
+    3.25,
+    2.33
+   ],
+   "pitch": 0.65
+  },
+  "220C": {
+   "limitedBy": "layer bond",
+   "at": [
+    11.4,
+    3.25,
+    2.33
+   ],
+   "pitch": 0.65
+  },
+  "240C": {
+   "limitedBy": "layer bond",
+   "at": [
+    11.4,
+    3.25,
+    2.33
+   ],
+   "pitch": 0.65
+  },
+  "260C": {
+   "limitedBy": "layer bond",
+   "at": [
+    11.4,
+    3.25,
+    2.33
+   ],
+   "pitch": 0.65
+  }
+ }
+}

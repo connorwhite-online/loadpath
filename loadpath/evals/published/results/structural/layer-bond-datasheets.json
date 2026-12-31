@@ -1,0 +1,201 @@
+{
+ "dataset": "layer-bond-datasheets",
+ "summary": [
+  {
+   "quantity": "tensileStrength",
+   "tests": 6,
+   "median": 0.948,
+   "lowest": 0.578,
+   "highest": 1.164,
+   "unsafe": 2
+  },
+  {
+   "quantity": "tensileModulus",
+   "tests": 6,
+   "median": 0.976,
+   "lowest": 0.881,
+   "highest": 1.141,
+   "unsafe": 0
+  }
+ ],
+ "rows": [
+  {
+   "specimen": "abs",
+   "role": "test",
+   "quantity": "tensileStrength",
+   "unit": "MPa",
+   "measured": 21.3,
+   "predicted": 24.2,
+   "ratio": 1.136,
+   "unsafe": true
+  },
+  {
+   "specimen": "abs",
+   "role": "test",
+   "quantity": "tensileModulus",
+   "unit": "MPa",
+   "measured": 1608,
+   "predicted": 1835.0,
+   "ratio": 1.141,
+   "unsafe": false
+  },
+  {
+   "specimen": "pla",
+   "role": "test",
+   "quantity": "tensileStrength",
+   "unit": "MPa",
+   "measured": 21.2,
+   "predicted": 16.19,
+   "ratio": 0.764,
+   "unsafe": false
+  },
+  {
+   "specimen": "pla",
+   "role": "test",
+   "quantity": "tensileModulus",
+   "unit": "MPa",
+   "measured": 2131,
+   "predicted": 1961.0,
+   "ratio": 0.92,
+   "unsafe": false
+  },
+  {
+   "specimen": "rpet",
+   "role": "test",
+   "quantity": "tensileStrength",
+   "unit": "MPa",
+   "measured": 14.7,
+   "predicted": 17.11,
+   "ratio": 1.164,
+   "unsafe": true
+  },
+  {
+   "specimen": "rpet",
+   "role": "test",
+   "quantity": "tensileModulus",
+   "unit": "MPa",
+   "measured": 1334,
+   "predicted": 1394.0,
+   "ratio": 1.045,
+   "unsafe": false
+  },
+  {
+   "specimen": "pet",
+   "role": "test",
+   "quantity": "tensileStrength",
+   "unit": "MPa",
+   "measured": 17.2,
+   "predicted": 17.11,
+   "ratio": 0.995,
+   "unsafe": false
+  },
+  {
+   "specimen": "pet",
+   "role": "test",
+   "quantity": "tensileModulus",
+   "unit": "MPa",
+   "measured": 1665,
+   "predicted": 1644.0,
+   "ratio": 0.987,
+   "unsafe": false
+  },
+  {
+   "specimen": "pla-tough",
+   "role": "test",
+   "quantity": "tensileStrength",
+   "unit": "MPa",
+   "measured": 28,
+   "predicted": 16.19,
+   "ratio": 0.578,
+   "unsafe": false
+  },
+  {
+   "specimen": "pla-tough",
+   "role": "test",
+   "quantity": "tensileModulus",
+   "unit": "MPa",
+   "measured": 2576,
+   "predicted": 2271.0,
+   "ratio": 0.881,
+   "unsafe": false
+  },
+  {
+   "specimen": "petg-um",
+   "role": "test",
+   "quantity": "tensileStrength",
+   "unit": "MPa",
+   "measured": 19.0,
+   "predicted": 17.11,
+   "ratio": 0.9,
+   "unsafe": false
+  },
+  {
+   "specimen": "petg-um",
+   "role": "test",
+   "quantity": "tensileModulus",
+   "unit": "MPa",
+   "measured": 1711,
+   "predicted": 1649.0,
+   "ratio": 0.964,
+   "unsafe": false
+  }
+ ],
+ "errors": [],
+ "unmatched": [],
+ "detail": {
+  "abs": {
+   "limitedBy": "layer bond",
+   "at": [
+    11.4,
+    3.25,
+    2.33
+   ],
+   "pitch": 0.65
+  },
+  "pla": {
+   "limitedBy": "layer bond",
+   "at": [
+    11.4,
+    3.25,
+    2.33
+   ],
+   "pitch": 0.65
+  },
+  "rpet": {
+   "limitedBy": "layer bond",
+   "at": [
+    11.4,
+    3.25,
+    2.33
+   ],
+   "pitch": 0.65
+  },
+  "pet": {
+   "limitedBy": "layer bond",
+   "at": [
+    11.4,
+    3.25,
+    2.33
+   ],
+   "pitch": 0.65
+  },
+  "pla-tough": {
+   "limitedBy": "layer bond",
+   "at": [
+    11.4,
+    3.25,
+    2.33
+   ],
+   "pitch": 0.65
+  },
+  "petg-um": {
+   "limitedBy": "layer bond",
+   "at": [
+    11.4,
+    3.25,
+    2.33
+   ],
+   "pitch": 0.65
+  }
+ }
+}

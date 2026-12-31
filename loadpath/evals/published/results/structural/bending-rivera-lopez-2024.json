@@ -1,0 +1,172 @@
+{
+ "dataset": "bending-rivera-lopez-2024",
+ "summary": [
+  {
+   "quantity": "flexuralStrength",
+   "tests": 5,
+   "median": 0.831,
+   "lowest": 0.715,
+   "highest": 0.898,
+   "unsafe": 0
+  },
+  {
+   "quantity": "flexuralModulus",
+   "tests": 5,
+   "median": 1.317,
+   "lowest": 1.226,
+   "highest": 1.477,
+   "unsafe": 0
+  }
+ ],
+ "rows": [
+  {
+   "specimen": "180C-flat",
+   "role": "test",
+   "quantity": "flexuralStrength",
+   "unit": "MPa",
+   "measured": 80.2,
+   "predicted": 58.35,
+   "ratio": 0.728,
+   "unsafe": false
+  },
+  {
+   "specimen": "180C-flat",
+   "role": "test",
+   "quantity": "flexuralModulus",
+   "unit": "MPa",
+   "measured": 2434.41,
+   "predicted": 2984.0,
+   "ratio": 1.226,
+   "unsafe": false
+  },
+  {
+   "specimen": "200C-flat",
+   "role": "test",
+   "quantity": "flexuralStrength",
+   "unit": "MPa",
+   "measured": 83.8,
+   "predicted": 75.22,
+   "ratio": 0.898,
+   "unsafe": false
+  },
+  {
+   "specimen": "200C-flat",
+   "role": "test",
+   "quantity": "flexuralModulus",
+   "unit": "MPa",
+   "measured": 2459.1,
+   "predicted": 3239.0,
+   "ratio": 1.317,
+   "unsafe": false
+  },
+  {
+   "specimen": "220C-flat",
+   "role": "test",
+   "quantity": "flexuralStrength",
+   "unit": "MPa",
+   "measured": 86.7,
+   "predicted": 73.92,
+   "ratio": 0.853,
+   "unsafe": false
+  },
+  {
+   "specimen": "220C-flat",
+   "role": "test",
+   "quantity": "flexuralModulus",
+   "unit": "MPa",
+   "measured": 2354.8,
+   "predicted": 3392.0,
+   "ratio": 1.441,
+   "unsafe": false
+  },
+  {
+   "specimen": "240C-flat",
+   "role": "test",
+   "quantity": "flexuralStrength",
+   "unit": "MPa",
+   "measured": 88.0,
+   "predicted": 73.13,
+   "ratio": 0.831,
+   "unsafe": false
+  },
+  {
+   "specimen": "240C-flat",
+   "role": "test",
+   "quantity": "flexuralModulus",
+   "unit": "MPa",
+   "measured": 2329.86,
+   "predicted": 3442.0,
+   "ratio": 1.477,
+   "unsafe": false
+  },
+  {
+   "specimen": "260C-flat",
+   "role": "test",
+   "quantity": "flexuralStrength",
+   "unit": "MPa",
+   "measured": 92.8,
+   "predicted": 66.32,
+   "ratio": 0.715,
+   "unsafe": false
+  },
+  {
+   "specimen": "260C-flat",
+   "role": "test",
+   "quantity": "flexuralModulus",
+   "unit": "MPa",
+   "measured": 2479.02,
+   "predicted": 3088.0,
+   "ratio": 1.246,
+   "unsafe": false
+  }
+ ],
+ "errors": [],
+ "unmatched": [],
+ "detail": {
+  "180C-flat": {
+   "limitedBy": "in-plane",
+   "at": [
+    39.35,
+    1.3,
+    -0.27
+   ],
+   "pitch": 0.65
+  },
+  "200C-flat": {
+   "limitedBy": "in-plane",
+   "at": [
+    39.35,
+    1.3,
+    -0.27
+   ],
+   "pitch": 0.65
+  },
+  "220C-flat": {
+   "limitedBy": "in-plane",
+   "at": [
+    39.35,
+    1.3,
+    -0.27
+   ],
+   "pitch": 0.65
+  },
+  "240C-flat": {
+   "limitedBy": "in-plane",
+   "at": [
+    39.35,
+    1.3,
+    -0.27
+   ],
+   "pitch": 0.65
+  },
+  "260C-flat": {
+   "limitedBy": "in-plane",
+   "at": [
+    39.35,
+    1.3,
+    -0.27
+   ],
+   "pitch": 0.65
+  }
+ }
+}

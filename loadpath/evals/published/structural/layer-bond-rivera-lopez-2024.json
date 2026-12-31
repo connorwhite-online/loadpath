@@ -13,7 +13,7 @@
  "assumed": [
   "the pull is on a plain 10 x 4 mm bar (a dumbbell's gauge length)",
   "Poisson's ratio from loadpath's card of the same plastic (PET and rPET as PETG)",
-  "the flat bar's strength and modulus at the same temperature are the in-plane material; the bond is loadpath's FDM default (0.6)",
+  "the flat bar's strength and modulus at the same temperature are the in-plane material; the strength across layers is loadpath's pla card (17 MPa, Prusament), whatever the in-plane strength",
   "loadpath does not know the nozzle temperature"
  ],
  "specimens": [

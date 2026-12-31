@@ -1,0 +1,66 @@
+{
+ "id": "box-column-buckling-2025",
+ "family": "wall buckling",
+ "title": "Thin-walled square PLA and PETG tubes squeezed between platens",
+ "source": {
+  "cite": "Baranovskyi, Wysmulski, Rozylo, Debski, Bulakh, Kopyść & Myamlin, Investigation of Buckling and Failure in Thin-Walled Columns Fabricated from PLA and PETG Using FDM 3D Printing, Materials 18 (2025) 3346",
+  "url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC12297988/",
+  "doi": "10.3390/ma18143346",
+  "licence": "CC BY 4.0",
+  "opened": "2026-12-31"
+ },
+ "model": "box-column",
+ "assumed": [
+  "the paper measures no modulus: loadpath's pla and petg cards (2300 and 1500 MPa)",
+  "platens hold the ends flat and still sideways"
+ ],
+ "common": {
+  "length": 200,
+  "width": 40,
+  "wall": 1.24
+ },
+ "specimens": [
+  {
+   "id": "pla",
+   "role": "test",
+   "material": "pla",
+   "measured": {
+    "bucklingLoad": {
+     "value": 1175,
+     "unit": "N",
+     "errs": "low",
+     "sd": 32,
+     "from": "section 4, load-displacement curve"
+    }
+   }
+  },
+  {
+   "id": "petg-swift",
+   "role": "test",
+   "material": "petg",
+   "measured": {
+    "bucklingLoad": {
+     "value": 1910,
+     "unit": "N",
+     "errs": "low",
+     "sd": 34,
+     "from": "section 4, load-displacement curve"
+    }
+   }
+  },
+  {
+   "id": "petg-carbonlook",
+   "role": "test",
+   "material": "petg",
+   "measured": {
+    "bucklingLoad": {
+     "value": 1315,
+     "unit": "N",
+     "errs": "low",
+     "sd": 27,
+     "from": "section 4, load-displacement curve"
+    }
+   }
+  }
+ ]
+}

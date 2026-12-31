@@ -1,0 +1,76 @@
+{
+ "dataset": "box-column-buckling-2025",
+ "summary": [
+  {
+   "quantity": "bucklingLoad",
+   "tests": 3,
+   "median": 1.392,
+   "lowest": 0.958,
+   "highest": 2.354,
+   "unsafe": 2
+  }
+ ],
+ "rows": [
+  {
+   "specimen": "pla",
+   "role": "test",
+   "quantity": "bucklingLoad",
+   "unit": "N",
+   "measured": 1175,
+   "predicted": 2766.0,
+   "ratio": 2.354,
+   "unsafe": true
+  },
+  {
+   "specimen": "petg-swift",
+   "role": "test",
+   "quantity": "bucklingLoad",
+   "unit": "N",
+   "measured": 1910,
+   "predicted": 1830.0,
+   "ratio": 0.958,
+   "unsafe": false
+  },
+  {
+   "specimen": "petg-carbonlook",
+   "role": "test",
+   "quantity": "bucklingLoad",
+   "unit": "N",
+   "measured": 1315,
+   "predicted": 1830.0,
+   "ratio": 1.392,
+   "unsafe": true
+  }
+ ],
+ "errors": [],
+ "unmatched": [],
+ "detail": {
+  "pla": {
+   "limitedBy": "layer bond",
+   "at": [
+    16.6,
+    -18.35,
+    1.72
+   ],
+   "pitch": 0.874
+  },
+  "petg-swift": {
+   "limitedBy": "in-plane",
+   "at": [
+    18.69,
+    1.75,
+    198.1
+   ],
+   "pitch": 0.874
+  },
+  "petg-carbonlook": {
+   "limitedBy": "in-plane",
+   "at": [
+    18.69,
+    1.75,
+    198.1
+   ],
+   "pitch": 0.874
+  }
+ }
+}

@@ -15,10 +15,12 @@ from __future__ import annotations
 import numpy as np
 
 
-def _study(name, lo, hi, supports, load, material, process):
+def _study(name, lo, hi, supports, load, material, process, buckling=False):
+    # a safety-factor goal makes the check look for a buckling load too, asked for only where the test measured one
+    # (in a bar under pure tension there is none, and looking took minutes)
     return {"name": name, "designSpace": {"type": "box", "min": list(lo), "max": list(hi)}, "supports": supports,
             "loadCases": [{"name": "test", "loads": [load]}], "material": material, "process": process,
-            "goal": {"safetyFactor": 1.0}}
+            "goal": {"safetyFactor": 1.0} if buckling else {}}
 
 
 def _box(lo, hi):
@@ -55,6 +57,13 @@ def read(study: dict, mesh) -> dict:
 
 def _detail(r):
     return {k: r[k] for k in ("limitedBy", "at", "pitch")}
+
+
+def _rollers(L, span, wide):
+    """Two rollers under a bar: each holds one line of nodes, since two lines side by side would hold it from turning
+    (a 1 mm wide patch read a plain bar 10% stiffer than beam theory)."""
+    a, w = (L - span) / 2, 0.02
+    return [{"shape": _box([x - w, -wide, -0.5], [x + w, wide, w]), "fix": fix} for x, fix in ((a, "xyz"), (L - a, "yz"))]
 
 
 # ---- tension and bending of a plain bar ---------------------------------------------------------------------------
@@ -96,12 +105,11 @@ def three_point_bend(d, s):
     g = d["common"]
     L, b, h, span = (float(g[k]) for k in ("length", "width", "thickness", "span"))
     F = 20.0
-    a, w = (L - span) / 2, 0.5        # the rollers touch along a line: 1 mm wide patches
+    w = 0.5
     mesh = trimesh.creation.box(extents=[L, b, h])
     mesh.apply_translation([L / 2, 0, h / 2])
     study = _study(s["id"], [0, -b / 2, 0], [L, b / 2, h],
-                   [{"shape": _box([a - w, -b, -0.5], [a + w, b, 0.05]), "fix": "xyz"},
-                    {"shape": _box([L - a - w, -b, -0.5], [L - a + w, b, 0.05]), "fix": "yz"}],
+                   _rollers(L, span, b),
                    {"shape": _box([L / 2 - w, -b, h - 0.05], [L / 2 + w, b, h + 0.5]), "force": [0, 0, -F]},
                    s["material"], _process(d, s))
     r = read(study, mesh)
@@ -141,9 +149,8 @@ def notched_plate(d, s):
         supports = [{"shape": _box([-1, -t, -1], [g, t, W + 1]), "fix": "all"}]
         load = {"shape": _box([L - g, -t, -1], [L + 1, t, W + 1]), "force": [F, 0, 0]}
     else:
-        a, w = (L - float(s["span"])) / 2, 0.5
-        supports = [{"shape": _box([a - w, -t, -0.5], [a + w, t, 0.05]), "fix": "xyz"},
-                    {"shape": _box([L - a - w, -t, -0.5], [L - a + w, t, 0.05]), "fix": "yz"}]
+        w = 0.5
+        supports = _rollers(L, float(s["span"]), t)
         load = {"shape": _box([L / 2 - w, -t, W - 0.05], [L / 2 + w, t, W + 0.5]), "force": [0, 0, -F]}
     study = _study(s["id"], [0, -t / 2, 0], [L, t / 2, W], supports, load, d["common"]["material"],
                    {"type": "fdm", "buildDirection": "+y"})
@@ -154,22 +161,24 @@ def notched_plate(d, s):
 # ---- buckling -----------------------------------------------------------------------------------------------------
 
 def strut(d, s):
-    """A flat strut on pins at both ends, drawn with its full-sine bow; the load at which it buckles, N."""
+    """A flat strut on pins at both ends, bowed in a full sine wave; the load at which it buckles, N.
+
+    It buckles in a half sine, whose middle moves sideways without turning, so half of it is modelled: held at the
+    middle, pushed along the line of the pins at its free end. (Drawn whole, with a small patch at each end as the
+    hinge, the patch held one row of the buckling grid's nodes across the strut at some bows and two at others; two
+    rows do not turn, and those bows read 2.7-3.6 times the measured load.)"""
     from shapely.geometry import LineString
 
     g = d["common"]
     L, b, h = float(g["length"]), float(g["width"]), float(g["thickness"])
     A = float(s["bow"])
-    x = np.linspace(0, L, 241)
-    line = LineString(np.column_stack([x, A * np.sin(2 * np.pi * x / L)]))
-    mesh = _extrude(line.buffer(h / 2, cap_style="flat"), b)
-    P, w = 1.0, h / 4
+    x = np.linspace(0, L / 2, 121)
+    mesh = _extrude(LineString(np.column_stack([x, A * np.sin(2 * np.pi * x / L)])).buffer(h / 2, cap_style="flat"), b)
+    P, grip = 1.0, h
     lo, hi = mesh.bounds
-    study = _study(s["id"], lo, hi,
-                   [{"shape": _box([-h, -b, -w], [w, b, w]), "fix": "all"},
-                    {"shape": _box([L - w, -b, -w], [L + h, b, w]), "fix": "yz"}],
-                   {"shape": _box([L - w, -b, -w], [L + h, b, w]), "force": [-P, 0, 0]}, g["material"],
-                   {"type": "fdm", "buildDirection": g["buildDirection"]})
+    study = _study(s["id"], lo, hi, [{"shape": _box([lo[0] - 1, -b, lo[2] - 1], [grip, b, hi[2] + 1]), "fix": "all"}],
+                   {"shape": _box([L / 2 - 1, -b, lo[2] - 1], [hi[0] + 1, b, hi[2] + 1]), "force": [-P, 0, 0]},
+                   g["material"], {"type": "fdm", "buildDirection": g["buildDirection"]}, buckling=True)
     r = read(study, mesh)
     return {"bucklingLoad": P * r["buckles"], **_detail(r)}
 
@@ -188,7 +197,7 @@ def box_column(d, s):
                    [{"shape": _box([-B, -B, -1], [B, B, 0.05]), "fix": "all"},
                     {"shape": _box([-B, -B, L - 0.05], [B, B, L + 1]), "fix": "xy"}],
                    {"shape": _box([-B, -B, L - 0.05], [B, B, L + 1]), "force": [0, 0, -P]}, s["material"],
-                   {"type": "fdm", "buildDirection": "+z"})
+                   {"type": "fdm", "buildDirection": "+z"}, buckling=True)
     r = read(study, mesh)
     return {"bucklingLoad": P * r["buckles"], **_detail(r)}
 

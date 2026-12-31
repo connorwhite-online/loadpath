@@ -1,0 +1,497 @@
+{
+ "id": "bending-datasheets",
+ "family": "three-point bending",
+ "title": "ISO 178 bending of printed bars, flat, on edge and upright, six filaments",
+ "source": {
+  "cite": "BASF Forward AM / Ultrafuse and UltiMaker technical data sheets for printed test bars (one per specimen, its address in the row)",
+  "url": "https://www.farnell.com/datasheets/2913587.pdf",
+  "licence": "manufacturer data sheets, no open licence: numbers quoted, nothing copied",
+  "opened": "2026-12-31"
+ },
+ "model": "three-point-bend",
+ "common": {
+  "length": 80,
+  "width": 10,
+  "thickness": 4,
+  "span": 64
+ },
+ "assumed": [
+  "80 x 10 x 4 mm bars on a 64 mm span (ISO 178; stated by UltiMaker, the standard's preferred bar for the others)",
+  "the loading nose touches over 1 mm, the rollers along a line",
+  "material from the same sheet's tension bars: flat for strength and modulus, upright over flat for the layer bond and the stiffness across layers",
+  "Poisson's ratio from loadpath's card of the same plastic (PET and rPET as PETG)"
+ ],
+ "specimens": [
+  {
+   "id": "abs-flat",
+   "role": "test",
+   "printed": "flat",
+   "material": {
+    "name": "Ultrafuse ABS",
+    "base": "abs",
+    "E": 1958,
+    "strength": 36.3
+   },
+   "sheet": "Ultrafuse ABS v5.2 (2019)",
+   "url": "https://www.farnell.com/datasheets/2913587.pdf",
+   "measured": {
+    "flexuralStrength": {
+     "value": 56.6,
+     "unit": "MPa",
+     "errs": "low",
+     "from": "ISO 178, flat"
+    },
+    "flexuralModulus": {
+     "value": 1833,
+     "unit": "MPa",
+     "errs": "none",
+     "from": "ISO 178, flat"
+    }
+   }
+  },
+  {
+   "id": "abs-edge",
+   "role": "test",
+   "printed": "edge",
+   "material": {
+    "name": "Ultrafuse ABS",
+    "base": "abs",
+    "E": 1958,
+    "strength": 36.3
+   },
+   "sheet": "Ultrafuse ABS v5.2 (2019)",
+   "url": "https://www.farnell.com/datasheets/2913587.pdf",
+   "measured": {
+    "flexuralStrength": {
+     "value": 58.3,
+     "unit": "MPa",
+     "errs": "low",
+     "from": "ISO 178, edge"
+    },
+    "flexuralModulus": {
+     "value": 1767,
+     "unit": "MPa",
+     "errs": "none",
+     "from": "ISO 178, edge"
+    }
+   }
+  },
+  {
+   "id": "abs-upright",
+   "role": "test",
+   "printed": "upright",
+   "material": {
+    "name": "Ultrafuse ABS",
+    "base": "abs",
+    "E": 1958,
+    "strength": 36.3
+   },
+   "sheet": "Ultrafuse ABS v5.2 (2019)",
+   "url": "https://www.farnell.com/datasheets/2913587.pdf",
+   "measured": {
+    "flexuralStrength": {
+     "value": 38.59,
+     "unit": "MPa",
+     "errs": "low",
+     "from": "ISO 178, upright"
+    },
+    "flexuralModulus": {
+     "value": 1586,
+     "unit": "MPa",
+     "errs": "none",
+     "from": "ISO 178, upright"
+    }
+   },
+   "interlayer": 0.5868,
+   "stiffnessAcrossLayers": 0.8212
+  },
+  {
+   "id": "pla-flat",
+   "role": "test",
+   "printed": "flat",
+   "material": {
+    "name": "Ultrafuse PLA",
+    "base": "pla",
+    "E": 2308,
+    "strength": 34.7
+   },
+   "sheet": "Ultrafuse PLA v4.3 (2020)",
+   "url": "https://info.sculpteo.com/hubfs/Material%20documentation/Big%20Rep%20PLA/Ultrafuse_PLA_TDS_EN_v4.3.pdf",
+   "measured": {
+    "flexuralStrength": {
+     "value": 98.0,
+     "unit": "MPa",
+     "errs": "low",
+     "from": "ISO 178, flat"
+    },
+    "flexuralModulus": {
+     "value": 1860,
+     "unit": "MPa",
+     "errs": "none",
+     "from": "ISO 178, flat"
+    }
+   }
+  },
+  {
+   "id": "pla-edge",
+   "role": "test",
+   "printed": "edge",
+   "material": {
+    "name": "Ultrafuse PLA",
+    "base": "pla",
+    "E": 2308,
+    "strength": 34.7
+   },
+   "sheet": "Ultrafuse PLA v4.3 (2020)",
+   "url": "https://info.sculpteo.com/hubfs/Material%20documentation/Big%20Rep%20PLA/Ultrafuse_PLA_TDS_EN_v4.3.pdf",
+   "measured": {
+    "flexuralStrength": {
+     "value": 105,
+     "unit": "MPa",
+     "errs": "low",
+     "from": "ISO 178, edge"
+    },
+    "flexuralModulus": {
+     "value": 1708,
+     "unit": "MPa",
+     "errs": "none",
+     "from": "ISO 178, edge"
+    }
+   }
+  },
+  {
+   "id": "pla-upright",
+   "role": "test",
+   "printed": "upright",
+   "material": {
+    "name": "Ultrafuse PLA",
+    "base": "pla",
+    "E": 2308,
+    "strength": 34.7
+   },
+   "sheet": "Ultrafuse PLA v4.3 (2020)",
+   "url": "https://info.sculpteo.com/hubfs/Material%20documentation/Big%20Rep%20PLA/Ultrafuse_PLA_TDS_EN_v4.3.pdf",
+   "measured": {
+    "flexuralStrength": {
+     "value": 54.9,
+     "unit": "MPa",
+     "errs": "low",
+     "from": "ISO 178, upright"
+    },
+    "flexuralModulus": {
+     "value": 1715,
+     "unit": "MPa",
+     "errs": "none",
+     "from": "ISO 178, upright"
+    }
+   },
+   "interlayer": 0.611,
+   "stiffnessAcrossLayers": 0.9233
+  },
+  {
+   "id": "rpet-flat",
+   "role": "test",
+   "printed": "flat",
+   "material": {
+    "name": "Ultrafuse rPET",
+    "base": "petg",
+    "E": 1640,
+    "strength": 38.6
+   },
+   "sheet": "Ultrafuse rPET v3.2 (2019)",
+   "url": "https://info.sculpteo.com/hubfs/Material%20documentation/Ultrafuse%20rPET/Ultrafuse_rPET_Technical_Data_Sheet_EN_v3.2.pdf",
+   "measured": {
+    "flexuralStrength": {
+     "value": 66.9,
+     "unit": "MPa",
+     "errs": "low",
+     "from": "ISO 178, flat"
+    },
+    "flexuralModulus": {
+     "value": 1662,
+     "unit": "MPa",
+     "errs": "none",
+     "from": "ISO 178, flat"
+    }
+   }
+  },
+  {
+   "id": "rpet-edge",
+   "role": "test",
+   "printed": "edge",
+   "material": {
+    "name": "Ultrafuse rPET",
+    "base": "petg",
+    "E": 1640,
+    "strength": 38.6
+   },
+   "sheet": "Ultrafuse rPET v3.2 (2019)",
+   "url": "https://info.sculpteo.com/hubfs/Material%20documentation/Ultrafuse%20rPET/Ultrafuse_rPET_Technical_Data_Sheet_EN_v3.2.pdf",
+   "measured": {
+    "flexuralStrength": {
+     "value": 65.4,
+     "unit": "MPa",
+     "errs": "low",
+     "from": "ISO 178, edge"
+    },
+    "flexuralModulus": {
+     "value": 1551,
+     "unit": "MPa",
+     "errs": "none",
+     "from": "ISO 178, edge"
+    }
+   }
+  },
+  {
+   "id": "rpet-upright",
+   "role": "test",
+   "printed": "upright",
+   "material": {
+    "name": "Ultrafuse rPET",
+    "base": "petg",
+    "E": 1640,
+    "strength": 38.6
+   },
+   "sheet": "Ultrafuse rPET v3.2 (2019)",
+   "url": "https://info.sculpteo.com/hubfs/Material%20documentation/Ultrafuse%20rPET/Ultrafuse_rPET_Technical_Data_Sheet_EN_v3.2.pdf",
+   "measured": {
+    "flexuralStrength": {
+     "value": 30.2,
+     "unit": "MPa",
+     "errs": "low",
+     "from": "ISO 178, upright"
+    },
+    "flexuralModulus": {
+     "value": 829,
+     "unit": "MPa",
+     "errs": "none",
+     "from": "ISO 178, upright"
+    }
+   },
+   "interlayer": 0.3808,
+   "stiffnessAcrossLayers": 0.8134
+  },
+  {
+   "id": "pet-flat",
+   "role": "test",
+   "printed": "flat",
+   "material": {
+    "name": "Ultrafuse PET",
+    "base": "petg",
+    "E": 1933,
+    "strength": 33.4
+   },
+   "sheet": "Ultrafuse PET v1.4",
+   "url": "https://www.matterhackers.com/r/0QA3VO",
+   "measured": {
+    "flexuralStrength": {
+     "value": 66.7,
+     "unit": "MPa",
+     "errs": "low",
+     "from": "ISO 178, flat"
+    },
+    "flexuralModulus": {
+     "value": 2063,
+     "unit": "MPa",
+     "errs": "none",
+     "from": "ISO 178, flat"
+    }
+   }
+  },
+  {
+   "id": "pet-edge",
+   "role": "test",
+   "printed": "edge",
+   "material": {
+    "name": "Ultrafuse PET",
+    "base": "petg",
+    "E": 1933,
+    "strength": 33.4
+   },
+   "sheet": "Ultrafuse PET v1.4",
+   "url": "https://www.matterhackers.com/r/0QA3VO",
+   "measured": {
+    "flexuralStrength": {
+     "value": 76.1,
+     "unit": "MPa",
+     "errs": "low",
+     "from": "ISO 178, edge"
+    },
+    "flexuralModulus": {
+     "value": 1840,
+     "unit": "MPa",
+     "errs": "none",
+     "from": "ISO 178, edge"
+    }
+   }
+  },
+  {
+   "id": "pet-upright",
+   "role": "test",
+   "printed": "upright",
+   "material": {
+    "name": "Ultrafuse PET",
+    "base": "petg",
+    "E": 1933,
+    "strength": 33.4
+   },
+   "sheet": "Ultrafuse PET v1.4",
+   "url": "https://www.matterhackers.com/r/0QA3VO",
+   "measured": {
+    "flexuralStrength": {
+     "value": 54.4,
+     "unit": "MPa",
+     "errs": "low",
+     "from": "ISO 178, upright"
+    },
+    "flexuralModulus": {
+     "value": 1826,
+     "unit": "MPa",
+     "errs": "none",
+     "from": "ISO 178, upright"
+    }
+   },
+   "interlayer": 0.515,
+   "stiffnessAcrossLayers": 0.8614
+  },
+  {
+   "id": "pla-tough-flat",
+   "role": "test",
+   "printed": "flat",
+   "material": {
+    "name": "Ultrafuse PLA Tough",
+    "base": "pla",
+    "E": 2672,
+    "strength": 40
+   },
+   "sheet": "Ultrafuse PLA Tough v2.2 (2023)",
+   "url": "https://cdn.shopify.com/s/files/1/0765/4369/files/Ultrafuse_PLA_Tough_TDS_EN.pdf",
+   "measured": {
+    "flexuralStrength": {
+     "value": 73,
+     "unit": "MPa",
+     "errs": "low",
+     "from": "ISO 178, flat"
+    },
+    "flexuralModulus": {
+     "value": 2690,
+     "unit": "MPa",
+     "errs": "none",
+     "from": "ISO 178, flat"
+    }
+   }
+  },
+  {
+   "id": "pla-tough-upright",
+   "role": "test",
+   "printed": "upright",
+   "material": {
+    "name": "Ultrafuse PLA Tough",
+    "base": "pla",
+    "E": 2672,
+    "strength": 40
+   },
+   "sheet": "Ultrafuse PLA Tough v2.2 (2023)",
+   "url": "https://cdn.shopify.com/s/files/1/0765/4369/files/Ultrafuse_PLA_Tough_TDS_EN.pdf",
+   "measured": {
+    "flexuralStrength": {
+     "value": 51,
+     "unit": "MPa",
+     "errs": "low",
+     "from": "ISO 178, upright"
+    },
+    "flexuralModulus": {
+     "value": 2390,
+     "unit": "MPa",
+     "errs": "none",
+     "from": "ISO 178, upright"
+    }
+   },
+   "interlayer": 0.7,
+   "stiffnessAcrossLayers": 0.9641
+  },
+  {
+   "id": "petg-um-flat",
+   "role": "test",
+   "printed": "flat",
+   "material": {
+    "name": "UltiMaker PETG",
+    "base": "petg",
+    "E": 1939,
+    "strength": 46.2
+   },
+   "sheet": "UltiMaker PETG v1.01",
+   "url": "https://matterhackers.com/r/kD1Ehx",
+   "measured": {
+    "flexuralStrength": {
+     "value": 78.9,
+     "unit": "MPa",
+     "errs": "low",
+     "from": "ISO 178, flat"
+    },
+    "flexuralModulus": {
+     "value": 1882,
+     "unit": "MPa",
+     "errs": "none",
+     "from": "ISO 178, flat"
+    }
+   }
+  },
+  {
+   "id": "petg-um-edge",
+   "role": "test",
+   "printed": "edge",
+   "material": {
+    "name": "UltiMaker PETG",
+    "base": "petg",
+    "E": 1939,
+    "strength": 46.2
+   },
+   "sheet": "UltiMaker PETG v1.01",
+   "url": "https://matterhackers.com/r/kD1Ehx",
+   "measured": {
+    "flexuralStrength": {
+     "value": 75.8,
+     "unit": "MPa",
+     "errs": "low",
+     "from": "ISO 178, edge"
+    },
+    "flexuralModulus": {
+     "value": 1681,
+     "unit": "MPa",
+     "errs": "none",
+     "from": "ISO 178, edge"
+    }
+   }
+  },
+  {
+   "id": "petg-um-upright",
+   "role": "test",
+   "printed": "upright",
+   "material": {
+    "name": "UltiMaker PETG",
+    "base": "petg",
+    "E": 1939,
+    "strength": 46.2
+   },
+   "sheet": "UltiMaker PETG v1.01",
+   "url": "https://matterhackers.com/r/kD1Ehx",
+   "measured": {
+    "flexuralStrength": {
+     "value": 50,
+     "unit": "MPa",
+     "errs": "low",
+     "from": "ISO 178, upright"
+    },
+    "flexuralModulus": {
+     "value": 1489,
+     "unit": "MPa",
+     "errs": "none",
+     "from": "ISO 178, upright"
+    }
+   },
+   "interlayer": 0.4113,
+   "stiffnessAcrossLayers": 0.8824
+  }
+ ]
+}

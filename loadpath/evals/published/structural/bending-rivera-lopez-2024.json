@@ -17,7 +17,7 @@
   "span": 64
  },
  "assumed": [
-  "rollers touch over 1 mm",
+  "the loading nose touches over 1 mm, the rollers along a line",
   "strength and modulus from the same paper's flat tension bars at the same temperature",
   "nu from loadpath's pla card"
  ],

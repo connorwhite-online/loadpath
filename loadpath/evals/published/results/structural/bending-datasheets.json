@@ -1,0 +1,520 @@
+{
+ "dataset": "bending-datasheets",
+ "summary": [
+  {
+   "quantity": "flexuralStrength",
+   "tests": 17,
+   "median": 0.547,
+   "lowest": 0.315,
+   "highest": 0.642,
+   "unsafe": 0
+  },
+  {
+   "quantity": "flexuralModulus",
+   "tests": 17,
+   "median": 0.99,
+   "lowest": 0.847,
+   "highest": 1.496,
+   "unsafe": 0
+  }
+ ],
+ "rows": [
+  {
+   "specimen": "abs-flat",
+   "role": "test",
+   "quantity": "flexuralStrength",
+   "unit": "MPa",
+   "measured": 56.6,
+   "predicted": 36.31,
+   "ratio": 0.642,
+   "unsafe": false
+  },
+  {
+   "specimen": "abs-flat",
+   "role": "test",
+   "quantity": "flexuralModulus",
+   "unit": "MPa",
+   "measured": 1833,
+   "predicted": 1815.0,
+   "ratio": 0.99,
+   "unsafe": false
+  },
+  {
+   "specimen": "abs-edge",
+   "role": "test",
+   "quantity": "flexuralStrength",
+   "unit": "MPa",
+   "measured": 58.3,
+   "predicted": 36.41,
+   "ratio": 0.625,
+   "unsafe": false
+  },
+  {
+   "specimen": "abs-edge",
+   "role": "test",
+   "quantity": "flexuralModulus",
+   "unit": "MPa",
+   "measured": 1767,
+   "predicted": 1823.0,
+   "ratio": 1.032,
+   "unsafe": false
+  },
+  {
+   "specimen": "abs-upright",
+   "role": "test",
+   "quantity": "flexuralStrength",
+   "unit": "MPa",
+   "measured": 38.59,
+   "predicted": 21.23,
+   "ratio": 0.55,
+   "unsafe": false
+  },
+  {
+   "specimen": "abs-upright",
+   "role": "test",
+   "quantity": "flexuralModulus",
+   "unit": "MPa",
+   "measured": 1586,
+   "predicted": 1495.0,
+   "ratio": 0.943,
+   "unsafe": false
+  },
+  {
+   "specimen": "pla-flat",
+   "role": "test",
+   "quantity": "flexuralStrength",
+   "unit": "MPa",
+   "measured": 98.0,
+   "predicted": 34.75,
+   "ratio": 0.355,
+   "unsafe": false
+  },
+  {
+   "specimen": "pla-flat",
+   "role": "test",
+   "quantity": "flexuralModulus",
+   "unit": "MPa",
+   "measured": 1860,
+   "predicted": 2139.0,
+   "ratio": 1.15,
+   "unsafe": false
+  },
+  {
+   "specimen": "pla-edge",
+   "role": "test",
+   "quantity": "flexuralStrength",
+   "unit": "MPa",
+   "measured": 105,
+   "predicted": 34.81,
+   "ratio": 0.332,
+   "unsafe": false
+  },
+  {
+   "specimen": "pla-edge",
+   "role": "test",
+   "quantity": "flexuralModulus",
+   "unit": "MPa",
+   "measured": 1708,
+   "predicted": 2149.0,
+   "ratio": 1.258,
+   "unsafe": false
+  },
+  {
+   "specimen": "pla-upright",
+   "role": "test",
+   "quantity": "flexuralStrength",
+   "unit": "MPa",
+   "measured": 54.9,
+   "predicted": 21.11,
+   "ratio": 0.385,
+   "unsafe": false
+  },
+  {
+   "specimen": "pla-upright",
+   "role": "test",
+   "quantity": "flexuralModulus",
+   "unit": "MPa",
+   "measured": 1715,
+   "predicted": 1978.0,
+   "ratio": 1.153,
+   "unsafe": false
+  },
+  {
+   "specimen": "rpet-flat",
+   "role": "test",
+   "quantity": "flexuralStrength",
+   "unit": "MPa",
+   "measured": 66.9,
+   "predicted": 38.66,
+   "ratio": 0.578,
+   "unsafe": false
+  },
+  {
+   "specimen": "rpet-flat",
+   "role": "test",
+   "quantity": "flexuralModulus",
+   "unit": "MPa",
+   "measured": 1662,
+   "predicted": 1520.0,
+   "ratio": 0.915,
+   "unsafe": false
+  },
+  {
+   "specimen": "rpet-edge",
+   "role": "test",
+   "quantity": "flexuralStrength",
+   "unit": "MPa",
+   "measured": 65.4,
+   "predicted": 38.73,
+   "ratio": 0.592,
+   "unsafe": false
+  },
+  {
+   "specimen": "rpet-edge",
+   "role": "test",
+   "quantity": "flexuralModulus",
+   "unit": "MPa",
+   "measured": 1551,
+   "predicted": 1527.0,
+   "ratio": 0.985,
+   "unsafe": false
+  },
+  {
+   "specimen": "rpet-upright",
+   "role": "test",
+   "quantity": "flexuralStrength",
+   "unit": "MPa",
+   "measured": 30.2,
+   "predicted": 14.65,
+   "ratio": 0.485,
+   "unsafe": false
+  },
+  {
+   "specimen": "rpet-upright",
+   "role": "test",
+   "quantity": "flexuralModulus",
+   "unit": "MPa",
+   "measured": 829,
+   "predicted": 1241.0,
+   "ratio": 1.496,
+   "unsafe": false
+  },
+  {
+   "specimen": "pet-flat",
+   "role": "test",
+   "quantity": "flexuralStrength",
+   "unit": "MPa",
+   "measured": 66.7,
+   "predicted": 33.45,
+   "ratio": 0.502,
+   "unsafe": false
+  },
+  {
+   "specimen": "pet-flat",
+   "role": "test",
+   "quantity": "flexuralModulus",
+   "unit": "MPa",
+   "measured": 2063,
+   "predicted": 1792.0,
+   "ratio": 0.868,
+   "unsafe": false
+  },
+  {
+   "specimen": "pet-edge",
+   "role": "test",
+   "quantity": "flexuralStrength",
+   "unit": "MPa",
+   "measured": 76.1,
+   "predicted": 33.51,
+   "ratio": 0.44,
+   "unsafe": false
+  },
+  {
+   "specimen": "pet-edge",
+   "role": "test",
+   "quantity": "flexuralModulus",
+   "unit": "MPa",
+   "measured": 1840,
+   "predicted": 1800.0,
+   "ratio": 0.978,
+   "unsafe": false
+  },
+  {
+   "specimen": "pet-upright",
+   "role": "test",
+   "quantity": "flexuralStrength",
+   "unit": "MPa",
+   "measured": 54.4,
+   "predicted": 17.14,
+   "ratio": 0.315,
+   "unsafe": false
+  },
+  {
+   "specimen": "pet-upright",
+   "role": "test",
+   "quantity": "flexuralModulus",
+   "unit": "MPa",
+   "measured": 1826,
+   "predicted": 1547.0,
+   "ratio": 0.847,
+   "unsafe": false
+  },
+  {
+   "specimen": "pla-tough-flat",
+   "role": "test",
+   "quantity": "flexuralStrength",
+   "unit": "MPa",
+   "measured": 73,
+   "predicted": 40.05,
+   "ratio": 0.549,
+   "unsafe": false
+  },
+  {
+   "specimen": "pla-tough-flat",
+   "role": "test",
+   "quantity": "flexuralModulus",
+   "unit": "MPa",
+   "measured": 2690,
+   "predicted": 2476.0,
+   "ratio": 0.92,
+   "unsafe": false
+  },
+  {
+   "specimen": "pla-tough-upright",
+   "role": "test",
+   "quantity": "flexuralStrength",
+   "unit": "MPa",
+   "measured": 51,
+   "predicted": 27.87,
+   "ratio": 0.547,
+   "unsafe": false
+  },
+  {
+   "specimen": "pla-tough-upright",
+   "role": "test",
+   "quantity": "flexuralModulus",
+   "unit": "MPa",
+   "measured": 2390,
+   "predicted": 2390.0,
+   "ratio": 1.0,
+   "unsafe": false
+  },
+  {
+   "specimen": "petg-um-flat",
+   "role": "test",
+   "quantity": "flexuralStrength",
+   "unit": "MPa",
+   "measured": 78.9,
+   "predicted": 46.28,
+   "ratio": 0.587,
+   "unsafe": false
+  },
+  {
+   "specimen": "petg-um-flat",
+   "role": "test",
+   "quantity": "flexuralModulus",
+   "unit": "MPa",
+   "measured": 1882,
+   "predicted": 1797.0,
+   "ratio": 0.955,
+   "unsafe": false
+  },
+  {
+   "specimen": "petg-um-edge",
+   "role": "test",
+   "quantity": "flexuralStrength",
+   "unit": "MPa",
+   "measured": 75.8,
+   "predicted": 46.35,
+   "ratio": 0.612,
+   "unsafe": false
+  },
+  {
+   "specimen": "petg-um-edge",
+   "role": "test",
+   "quantity": "flexuralModulus",
+   "unit": "MPa",
+   "measured": 1681,
+   "predicted": 1806.0,
+   "ratio": 1.074,
+   "unsafe": false
+  },
+  {
+   "specimen": "petg-um-upright",
+   "role": "test",
+   "quantity": "flexuralStrength",
+   "unit": "MPa",
+   "measured": 50,
+   "predicted": 18.93,
+   "ratio": 0.379,
+   "unsafe": false
+  },
+  {
+   "specimen": "petg-um-upright",
+   "role": "test",
+   "quantity": "flexuralModulus",
+   "unit": "MPa",
+   "measured": 1489,
+   "predicted": 1590.0,
+   "ratio": 1.068,
+   "unsafe": false
+  }
+ ],
+ "errors": [],
+ "unmatched": [],
+ "detail": {
+  "abs-flat": {
+   "limitedBy": "in-plane",
+   "at": [
+    40.0,
+    3.9,
+    -0.27
+   ],
+   "pitch": 0.65
+  },
+  "abs-edge": {
+   "limitedBy": "in-plane",
+   "at": [
+    40.0,
+    3.9,
+    -0.27
+   ],
+   "pitch": 0.65
+  },
+  "abs-upright": {
+   "limitedBy": "layer bond",
+   "at": [
+    40.0,
+    3.9,
+    -0.27
+   ],
+   "pitch": 0.65
+  },
+  "pla-flat": {
+   "limitedBy": "in-plane",
+   "at": [
+    40.0,
+    3.9,
+    -0.27
+   ],
+   "pitch": 0.65
+  },
+  "pla-edge": {
+   "limitedBy": "in-plane",
+   "at": [
+    40.0,
+    3.9,
+    -0.27
+   ],
+   "pitch": 0.65
+  },
+  "pla-upright": {
+   "limitedBy": "layer bond",
+   "at": [
+    40.0,
+    3.9,
+    -0.27
+   ],
+   "pitch": 0.65
+  },
+  "rpet-flat": {
+   "limitedBy": "in-plane",
+   "at": [
+    40.0,
+    3.9,
+    -0.27
+   ],
+   "pitch": 0.65
+  },
+  "rpet-edge": {
+   "limitedBy": "in-plane",
+   "at": [
+    40.0,
+    3.9,
+    -0.27
+   ],
+   "pitch": 0.65
+  },
+  "rpet-upright": {
+   "limitedBy": "layer bond",
+   "at": [
+    40.0,
+    3.9,
+    -0.27
+   ],
+   "pitch": 0.65
+  },
+  "pet-flat": {
+   "limitedBy": "in-plane",
+   "at": [
+    40.0,
+    3.9,
+    -0.27
+   ],
+   "pitch": 0.65
+  },
+  "pet-edge": {
+   "limitedBy": "in-plane",
+   "at": [
+    40.0,
+    3.9,
+    -0.27
+   ],
+   "pitch": 0.65
+  },
+  "pet-upright": {
+   "limitedBy": "layer bond",
+   "at": [
+    40.0,
+    3.9,
+    -0.27
+   ],
+   "pitch": 0.65
+  },
+  "pla-tough-flat": {
+   "limitedBy": "in-plane",
+   "at": [
+    40.0,
+    3.9,
+    -0.27
+   ],
+   "pitch": 0.65
+  },
+  "pla-tough-upright": {
+   "limitedBy": "layer bond",
+   "at": [
+    40.0,
+    3.9,
+    -0.27
+   ],
+   "pitch": 0.65
+  },
+  "petg-um-flat": {
+   "limitedBy": "in-plane",
+   "at": [
+    40.0,
+    3.9,
+    -0.27
+   ],
+   "pitch": 0.65
+  },
+  "petg-um-edge": {
+   "limitedBy": "in-plane",
+   "at": [
+    40.0,
+    3.9,
+    -0.27
+   ],
+   "pitch": 0.65
+  },
+  "petg-um-upright": {
+   "limitedBy": "layer bond",
+   "at": [
+    40.0,
+    3.9,
+    -0.27
+   ],
+   "pitch": 0.65
+  }
+ }
+}

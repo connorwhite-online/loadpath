@@ -1,0 +1,185 @@
+{
+ "id": "layer-bond-datasheets",
+ "family": "layer-bond tension",
+ "title": "Printed bars pulled across their layers, six filaments",
+ "source": {
+  "cite": "BASF Forward AM / Ultrafuse and UltiMaker technical data sheets for printed test bars (one per specimen, its address in the row)",
+  "url": "https://www.farnell.com/datasheets/2913587.pdf",
+  "licence": "manufacturer data sheets, no open licence: numbers quoted, nothing copied",
+  "opened": "2026-12-31"
+ },
+ "model": "tension-bar",
+ "assumed": [
+  "the pull is on a plain 10 x 4 mm bar (a dumbbell's gauge length)",
+  "Poisson's ratio from loadpath's card of the same plastic (PET and rPET as PETG)",
+  "the flat bar's strength and modulus from the same sheet are the in-plane material; the strength across layers is loadpath's own card for the plastic (PLA 17, PETG 18, ABS 25.4 MPa, from other makers' sheets), what a study that names only the plastic gets"
+ ],
+ "notUsed": [
+  "Ultrafuse PC/ABS FR (17.3 of 50.1 MPa), PA (16.4 of 61.4 dry) and PP (9.0 of 15.5): loadpath has no card for the first two as filament, and PP's sheet reads the same way (ratio 0.58)"
+ ],
+ "specimens": [
+  {
+   "id": "abs",
+   "role": "test",
+   "printed": "upright",
+   "material": {
+    "name": "Ultrafuse ABS",
+    "base": "abs",
+    "E": 1958,
+    "strength": 36.3
+   },
+   "sheet": "Ultrafuse ABS v5.2 (2019)",
+   "url": "https://www.farnell.com/datasheets/2913587.pdf",
+   "measured": {
+    "tensileStrength": {
+     "value": 21.3,
+     "unit": "MPa",
+     "errs": "low",
+     "from": "ISO 527, upright (ZX)"
+    },
+    "tensileModulus": {
+     "value": 1608,
+     "unit": "MPa",
+     "errs": "none",
+     "from": "upright (ZX)"
+    }
+   }
+  },
+  {
+   "id": "pla",
+   "role": "test",
+   "printed": "upright",
+   "material": {
+    "name": "Ultrafuse PLA",
+    "base": "pla",
+    "E": 2308,
+    "strength": 34.7
+   },
+   "sheet": "Ultrafuse PLA v4.3 (2020)",
+   "url": "https://info.sculpteo.com/hubfs/Material%20documentation/Big%20Rep%20PLA/Ultrafuse_PLA_TDS_EN_v4.3.pdf",
+   "measured": {
+    "tensileStrength": {
+     "value": 21.2,
+     "unit": "MPa",
+     "errs": "low",
+     "from": "ISO 527, upright (ZX)"
+    },
+    "tensileModulus": {
+     "value": 2131,
+     "unit": "MPa",
+     "errs": "none",
+     "from": "upright (ZX)"
+    }
+   }
+  },
+  {
+   "id": "rpet",
+   "role": "test",
+   "printed": "upright",
+   "material": {
+    "name": "Ultrafuse rPET",
+    "base": "petg",
+    "E": 1640,
+    "strength": 38.6
+   },
+   "sheet": "Ultrafuse rPET v3.2 (2019)",
+   "url": "https://info.sculpteo.com/hubfs/Material%20documentation/Ultrafuse%20rPET/Ultrafuse_rPET_Technical_Data_Sheet_EN_v3.2.pdf",
+   "measured": {
+    "tensileStrength": {
+     "value": 14.7,
+     "unit": "MPa",
+     "errs": "low",
+     "from": "ISO 527, upright (ZX)"
+    },
+    "tensileModulus": {
+     "value": 1334,
+     "unit": "MPa",
+     "errs": "none",
+     "from": "upright (ZX)"
+    }
+   }
+  },
+  {
+   "id": "pet",
+   "role": "test",
+   "printed": "upright",
+   "material": {
+    "name": "Ultrafuse PET",
+    "base": "petg",
+    "E": 1933,
+    "strength": 33.4
+   },
+   "sheet": "Ultrafuse PET v1.4",
+   "url": "https://www.matterhackers.com/r/0QA3VO",
+   "measured": {
+    "tensileStrength": {
+     "value": 17.2,
+     "unit": "MPa",
+     "errs": "low",
+     "from": "ISO 527, upright (ZX)"
+    },
+    "tensileModulus": {
+     "value": 1665,
+     "unit": "MPa",
+     "errs": "none",
+     "from": "upright (ZX)"
+    }
+   }
+  },
+  {
+   "id": "pla-tough",
+   "role": "test",
+   "printed": "upright",
+   "material": {
+    "name": "Ultrafuse PLA Tough",
+    "base": "pla",
+    "E": 2672,
+    "strength": 40
+   },
+   "sheet": "Ultrafuse PLA Tough v2.2 (2023)",
+   "url": "https://cdn.shopify.com/s/files/1/0765/4369/files/Ultrafuse_PLA_Tough_TDS_EN.pdf",
+   "measured": {
+    "tensileStrength": {
+     "value": 28,
+     "unit": "MPa",
+     "errs": "low",
+     "from": "ISO 527, upright (ZX)"
+    },
+    "tensileModulus": {
+     "value": 2576,
+     "unit": "MPa",
+     "errs": "none",
+     "from": "upright (ZX)"
+    }
+   }
+  },
+  {
+   "id": "petg-um",
+   "role": "test",
+   "printed": "upright",
+   "material": {
+    "name": "UltiMaker PETG",
+    "base": "petg",
+    "E": 1939,
+    "strength": 46.2
+   },
+   "sheet": "UltiMaker PETG v1.01",
+   "url": "https://matterhackers.com/r/kD1Ehx",
+   "measured": {
+    "tensileStrength": {
+     "value": 19.0,
+     "unit": "MPa",
+     "errs": "low",
+     "sd": 6.4,
+     "from": "ASTM D3039, Z (up), stress at break"
+    },
+    "tensileModulus": {
+     "value": 1711,
+     "unit": "MPa",
+     "errs": "none",
+     "from": "Z (up)"
+    }
+   }
+  }
+ ]
+}
