@@ -77,3 +77,23 @@ def test_a_port_gives_way_to_the_part_behind_it_within_the_pictures_error():
     said = '{"message": "NOT PLACED b: b does not fit: where it comes closest, b is 0.42 mm short of its 0.1 mm clearance to the skin at [14.7, -10.9, 38.6]"}'
     assert oneshot._give(brief, [port], said, [0, 0, 20]) == {"port": [0.0, 0.0, -0.47]} and np.isclose(port["centre"][2], 25.53)
     assert oneshot._give(brief, [port], said, [0, 0, 20]) is None                    # 0.94 mm is more than three sigmas
+
+
+def test_halves_nothing_holds_get_screws_where_the_picture_cannot_see(tmp_path):
+    """The run is stopped once its layout is written without a joint, and left alone when it has one or the brief decided."""
+    import json
+    import subprocess
+    import sys
+    import time
+    layout = tmp_path / "enclosure.json"
+
+    def run(split, count):
+        t0 = time.time() - 1
+        layout.write_text(json.dumps({"split": {"screws": [], "snaps": {"count": count}}}))
+        proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(3)"], start_new_session=True)
+        return oneshot._wait(proc, str(layout), {"split": split}, t0), proc.returncode
+
+    got, code = run({"normal": "auto"}, 0)
+    assert got["from"] == "-z" and code != 0
+    assert run({"normal": "auto"}, 6) == (None, 0)
+    assert run({"normal": "auto", "screws": False}, 0) == (None, 0)

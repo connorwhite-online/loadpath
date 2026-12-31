@@ -186,3 +186,29 @@ def holes(fit, rgb, within=None, skip=None, square=20.0, sigma=1.4) -> list:
         for h in some:
             h["centre"] = h["centre"].tolist()
     return found
+
+
+def groove(fit, rgb, pixels, ax, at, sigma=1.4):
+    """The groove a joint line sits in: the outermost lines beside the marked level that run along it, as (low, high) mm on body axis `ax`,
+    or None where the line has no width to read. A line counts when it covers half the marked length; the search stops a quarter of
+    the body away, before the outline."""
+    from . import reference
+
+    rgb, marked = np.asarray(rgb, float)[..., :3], np.asarray(pixels, float)
+    edge = reference.reference_edges(rgb, sigma) & (_rise(rgb, sigma)[0] > HOLE)
+    uv = np.argwhere(edge)[:, ::-1] + 0.5
+    along = np.argmax(np.ptp(marked, 0))
+    lo, hi = marked[:, along].min(), marked[:, along].max()
+    uv = uv[(uv[:, along] >= lo) & (uv[:, along] <= hi)]
+    ok, P, _ = fit.scene.hit(fit.scene.frame(fit.x), uv, 24)
+    P, column = P[ok] * fit.slab.half, uv[ok][:, along].astype(int)
+    M, _ = fit.on_skin(marked)
+    pixel = float(np.median(np.linalg.norm(np.diff(M, axis=0), axis=1) / np.linalg.norm(np.diff(marked, axis=0), axis=1)))
+    reach = np.ptp(fit.skin()[0][:, ax]) / 4
+    levels = np.arange(at - reach, at + reach, pixel)
+    strong = [z for z in levels if len(np.unique(column[np.abs(P[:, ax] - z) <= 2 * pixel])) > 0.5 * (hi - lo)]
+    if not strong or not min(strong) < at < max(strong) or max(strong) - min(strong) < 6 * pixel:      # the two lines' own widths
+        return None
+    peak = lambda some: float(max(some, key=lambda z: len(np.unique(column[np.abs(P[:, ax] - z) <= pixel]))))      # noqa: E731
+    ends = [z for z in strong if z - min(strong) <= 4 * pixel], [z for z in strong if max(strong) - z <= 4 * pixel]
+    return peak(ends[0]), peak(ends[1])

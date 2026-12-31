@@ -36,10 +36,14 @@ the interior (`loadpath interior`), and whether the process can make each half (
   knows the distance between them, so the second moves onto the part.
 
 - **Grooves and other small relief.** The form is one smooth block or turned body. A line round the product can be marked (`seam`): the halves
-  part there, but no groove is drawn.
+  part there, in a groove as wide as the picture shows. Its depth is assumed equal to its width. Other relief is not drawn. `exterior.step` is
+  the smooth body; grooves and openings are in `exterior.stl` and the halves.
 - **Whether a hole goes through.** Small holes and slots are read from the picture (`picturedetail.holes`) and all are cut through the skin, so a
   screw's recess becomes a hole. Read 2026-12-31: the room sensor's slats 2.0 to 2.5 mm wide (maker's 2.0) and 0.3 to 0.8 short, the Ubo's
   1.5 mm speaker holes 1.5 x 2.1 on a face seen at a slant.
+
+- **How the halves are held.** Snaps come first. Where none fits, screws go in from the underside, which no picture of the product shows. A brief
+  that names `split.screws`, or sets it to false, is left alone.
 
 ## Outside, 2026-12-31
 

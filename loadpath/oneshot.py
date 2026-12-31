@@ -12,7 +12,8 @@ The brief is an enclosure brief (docs/ENCLOSURE.md) with a picture where the ext
 `marks` are the openings, four corners each in the picture's pixels, clockwise or not: what an agent that can see points at (loadpath
 has no vision model). A mark may say which `face` it is on ("+x"): a product looks the same from behind, so without it
 the front is a guess, and parts that may not turn (`rotate: none`) need it right. `seam` is a line the picture shows round the product, some
-pixels along it: a designer put the joint there, so the halves part there too. `round` is the corner radius as a share of the short side (1 for a slot).
+pixels along it: a designer put the joint there, so the halves part there too,
+in a groove as wide as the picture shows. `round` is the corner radius as a share of the short side (1 for a slot).
 A mark with `holes` is the area of a grille: its slots are read from the picture. Small openings nobody marked are read too, unless the brief says `"holes": false`. `unseen` lists openings the
 product has and the picture does not show. One that is described, {"id", "face": "-z", "size": [w, h], "at": [from the face's middle], "round"} (mm, along the
 face's two axes in x, y, z order), is cut as told and counted as told, and `like` names a set of holes on the opposite face that it repeats; one that is only named is missing from the result and counts against it. `view` is optional. The rest is
@@ -176,6 +177,30 @@ def seam_split(fit, body, pixels):
     return {"points": ring.round(3).tolist()}, {"axis": "xyz"[ax], "at": round(at, 2), "sigma": round(float(spread[ax]), 2)}
 
 
+def _groove(fit, body, image, pixels, read):
+    """The body with the groove its joint line sits in, and what was read of it. The picture gives the width. It does not give the depth, which is
+    taken equal to the width: a shadow line as deep as it is wide. The wall behind follows it inward, and the parts are fitted behind that."""
+    import trimesh
+    from PIL import Image
+    from shapely.geometry import box
+
+    from .picturedetail import groove
+
+    ax = "xyz".index(read["axis"])
+    got = groove(fit, Image.open(image).convert("RGB"), pixels, ax, read["at"])
+    if got is None:
+        return body, {}
+    lo, hi = got
+    wide, n = hi - lo, np.eye(3)[ax]
+    plan, T = body.section(n, n * (lo + hi) / 2).to_2D()
+    rim = max(plan.polygons_full, key=lambda p: p.area)
+    ring = trimesh.creation.extrude_polygon(box(*rim.buffer(2 * wide).bounds).difference(rim.buffer(-wide)), wide)
+    ring.apply_translation([0, 0, -wide / 2])
+    ring.apply_transform(T)
+    cut = trimesh.boolean.difference([body, ring], engine="manifold")
+    return cut, {"groove": {"from": round(lo, 2), "to": round(hi, 2), "depth": round(wide, 2), "depthIs": "assumed equal to the width"}}
+
+
 def _holes(fit, image, marks):
     """The small openings nobody marked, one opening a face (`holes+z`), and those inside a mark that says it is a set of `holes` (a grille),
     under the mark's id. Every one is cut through the skin: a picture does not tell a screw's recess from a hole."""
@@ -259,15 +284,16 @@ def exterior_from_picture(brief, base, out):
         if twin:                                                 # the same set of holes on the other side, seen through the body
             found[-1]["holes"] = [{**h, "off": [0.0 if k == ax else v for k, v in enumerate(h["off"])]} for h in twin["holes"]]
     _follow(brief, base, found)
+    seam = {}
+    if brief.get("seam"):
+        ring, read = seam_split(fit, body, brief["seam"])
+        body, drawn = _groove(fit, body, image, brief["seam"], read)
+        seam = {"seam": {**read, **ring, **drawn}}
     openings = cut_openings(body, brief, found, out)
     body.export(os.path.join(out, "body.stl"))
     fit.write_step(os.path.join(out, "exterior.step"))
     V, F, seen, sd = fit.skin()
     np.savez(os.path.join(out, "skin.npz"), V=V, F=F, seen=seen, sd=sd)
-    seam = {}
-    if brief.get("seam"):
-        ring, read = seam_split(fit, body, brief["seam"])
-        seam = {"seam": {**read, **ring}}
     return fit, openings, {**fit.report(), "openings": found, **seam}
 
 
@@ -277,6 +303,33 @@ def _json(path):
             return json.load(fh)
     except (OSError, ValueError):
         return None
+
+
+def _wait(proc, layout, brief, t0):
+    """Wait for `proc`, unless its layout finds nothing that holds the halves together. A screw needs a hole in the outside, which `enclosure`
+    leaves to a designer. The underside is never in the picture, so a hole there goes against nothing the picture shows: then the run is
+    stopped before the long part and the screws to ask for are returned. A brief that says anything about `screws` is left as it is."""
+    import signal
+
+    free = "screws" not in (brief.get("split") or {"screws": 0})
+    while proc.poll() is None:
+        try:
+            proc.wait(2)
+        except subprocess.TimeoutExpired:
+            pass
+        if not free or not os.path.exists(layout) or os.path.getmtime(layout) < t0:
+            continue
+        try:
+            with open(layout) as fh:
+                cut = json.load(fh).get("split")
+        except ValueError:                                       # still being written
+            continue
+        free = False
+        if cut and not cut.get("screws") and not (cut.get("snaps") or {}).get("count"):
+            os.killpg(proc.pid, signal.SIGTERM)                  # the run and the solvers it started
+            proc.wait()
+            return {"from": "-z", "why": "screws from the underside, which the picture does not show"}
+    return None
 
 
 def oneshot(brief_path, out, quick=False, run=True, log=print):
@@ -312,7 +365,17 @@ def oneshot(brief_path, out, quick=False, run=True, log=print):
         body = trimesh.load(os.path.join(out, "body.stl"), force="mesh")
         while True:
             with open(os.path.join(out, "enclosure.log"), "w") as fh:
-                code = subprocess.call(cmd, stdout=fh, stderr=subprocess.STDOUT)
+                proc = subprocess.Popen(cmd, stdout=fh, stderr=subprocess.STDOUT, start_new_session=True)
+                screws = _wait(proc, os.path.join(out, "product", "enclosure.json"), inner, t0=time.time())
+                code = proc.returncode
+            if screws:
+                ext["screws"] = screws
+                log(f"nothing else holds the halves together: {screws['why']}")
+                inner["split"] = {**inner["split"], "normal": "z", "screws": {"from": screws["from"]}}
+                for p, what in ((path, inner), (os.path.join(out, "exterior.json"), ext)):
+                    with open(p, "w") as fh:
+                        json.dump(what, fh, indent=1, default=float)
+                continue
             with open(os.path.join(out, "enclosure.log")) as fh:
                 gave = _give(brief, ext["openings"], fh.read(), body.bounds.mean(0))
             if not gave:
