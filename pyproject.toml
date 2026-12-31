@@ -72,7 +72,7 @@ fast = ["pypardiso>=0.4; platform_machine == 'x86_64' or platform_machine == 'AM
 # vision critic over interface close-ups (critic.py, evals --critic anthropic)
 critic = ["anthropic", "matplotlib>=3.8", "shapely>=2.0"]
 # STEP export with exact planes and cylinders (step.py): OpenCascade's Python bindings
-step = ["cadquery-ocp>=7.7", "embreex>=4.3"]   # embreex: fast ray casts for surface="smooth" (falls back to trimesh's own)
+step = ["cadquery-ocp>=7.7", "embreex>=4.3", "ezdxf>=1.3"]   # embreex: fast ray casts for surface="smooth" (falls back to trimesh's own); ezdxf (MIT): the DXF of `loadpath drawing`
 # organic surfacing (subd.py, `loadpath surface`): Instant Meshes (BSD) lays the
 # quad cage; OpenCascade writes the B-spline STEP; libigl wraps broken inputs;
 # gpytoolbox (MIT) remeshes a CAD-like part evenly along its sharp edges first

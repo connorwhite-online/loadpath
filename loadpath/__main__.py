@@ -1152,6 +1152,18 @@ def main(argv=None):
     sq.add_argument("--panel-gaps", nargs=2, type=float, metavar=("REACH_MM", "PITCH_MM"),
                     help="measure gap and flush across nearby open panel rims within this reach at this pitch")
     sq.add_argument("--detail", action="store_true", help="every edge, face and requested gap station in the report")
+    dw = sub.add_parser("drawing", help="shop drawing from a STEP: three views, sections, hole callouts and ordinates from "
+                                        "datum faces, as SVG and DXF with a JSON of every dimension (docs/DRAWING.md)")
+    dw.add_argument("source", help="a .step/.stp file")
+    dw.add_argument("--out", default="drawing.svg", help="the SVG; the DXF and JSON go beside it (default drawing.svg)")
+    dw.add_argument("--name", help="part name in the title block (default: the file's)")
+    dw.add_argument("--material", help="material in the title block")
+    dw.add_argument("--tolerance", help="general tolerance in the title block, e.g. 'ISO 2768-mK' (a STEP gives none)")
+    dw.add_argument("--projection", choices=["third", "first"], default="third", help="third angle (US) or first angle (ISO)")
+    dw.add_argument("--sheet", choices=["A4", "A3", "A2", "A1", "A0"], help="default: the smallest that reads")
+    dw.add_argument("--scale", type=float, help="drawing scale, 0.5 for 1:2 (default: the largest standard one that fits)")
+    dw.add_argument("--grade", action="store_true", help="read the DXF back and hold every printed number to the STEP's own "
+                                                         "text; exit 1 on an error of 0.01 mm or a hole left out")
     se = sub.add_parser("surface-edit", help="edit a STEP B-spline or NURBS face by intent and write the new STEP: match "
                                              "a face's edge to its neighbour (G0/G1/G2), fair it within a bound, move "
                                              "points, match a grid of faces; every result measured and graded Class A "
@@ -1698,6 +1710,8 @@ def main(argv=None):
         return _freeform(args)
     if args.cmd == "joins":
         return _joins(args)
+    if args.cmd == "drawing":
+        return _drawing(args)
     if args.cmd == "surface-check":
         return _surface_check(args)
     if args.cmd == "surface-edit":
@@ -2943,6 +2957,22 @@ def _freeform(args):
         return 2
     print(json.dumps(rep, indent=1, default=float))
     return 0 if rep["ok"] else 1
+
+
+def _drawing(args):
+    from . import drawing
+    try:
+        rep = drawing.draw(args.source, args.out, name=args.name, material=args.material, tolerance=args.tolerance,
+                           projection=args.projection, sheet=args.sheet, scale=args.scale)
+        out = {k: rep[k] for k in ("svg", "dxf", "json", "sheet", "scale", "size", "holes", "datums", "notDimensioned", "notSectioned")}
+        out["dimensions"] = len(rep["dimensions"])
+        if args.grade:
+            out["grade"] = drawing.grade(rep)
+    except (ValueError, RuntimeError, OSError, ImportError) as exc:
+        print(json.dumps({"ok": False, "error": str(exc)}))
+        return 2
+    print(json.dumps({"ok": True, **out}, indent=1, default=float))
+    return 0 if out.get("grade", {"pass": True})["pass"] else 1
 
 
 def _surface_check(args):

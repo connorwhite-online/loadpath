@@ -1441,6 +1441,10 @@ writes the BOM (printed mass from the study reports, fastener counts from the st
 step-by-step guide, a wiring diagram with rail checks, close-ups of every mount and opening, and a Blender
 hero-render script. `loadpath guide docs` (MCP: `loadpath_guide(topic="docs")`) has the whole workflow and rules.
 
+A part going to a machine shop also needs a sheet: `loadpath drawing part.step --out drawing.svg --grade` writes three
+views, sections, hole callouts and positions from datum faces as SVG and full-size DXF. It invents no tolerances:
+pass `--tolerance` and `--material`, or the title block says they are not given (docs/DRAWING.md).
+
 **No exterior yet, and the designer wants to see what the parts allow:
 `ergoenvelope.py` (docs/ERGO-ENVELOPE.md).** Draw a style field (`sweep` for a
 grip, `funnel` for each lens's or laser's view, `sdf_kit.smin` to blend),

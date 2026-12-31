@@ -115,7 +115,8 @@ Open, in order of weight:
 8. **Governing limit named in `check`** before a run, not after two failed tries. (gap 10)
 9. **Editability:** warm start for moved features, local surface refit, stable IDs beyond named faces
    ([REBUILD.md](REBUILD.md)).
-10. **Drawings and tolerances:** fits and tolerance stack-ups ([TOLERANCES.md](TOLERANCES.md)) exist; GD&T and drawings a shop can build from do not.
+10. **Drawings and tolerances:** fits and tolerance stack-ups ([TOLERANCES.md](TOLERANCES.md)) and dimensioned sheets
+    from a STEP ([DRAWING.md](DRAWING.md)) exist; tolerances and GD&T on the sheet do not.
 11. **Bending near loads and supports in the other checks.** The main check reads it since 2026-12-26
     (`sectionread.py`); the lattice checks (`homogenized.py`, `resolved.py`) and `multimat.py` do not, and say so
     when more stress sits there than they count. A lattice needs the section taken over whole cells, a two-material part
