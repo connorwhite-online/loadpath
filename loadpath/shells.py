@@ -1620,7 +1620,9 @@ def _bar_meshes(ext, cut, t, c, f, B, side, root, step=0.15) -> dict | None:
         return None
     uu, vv = np.meshgrid(U, V, indexing="ij")
     d0 = np.linalg.norm(cut.point(uu, vv, np.zeros(uu.shape)) - f.o, axis=-1)
-    i, j = np.where(d0 < r + 3.0)
+    # a bar runs where the wall turns up to 45 degrees from its middle
+    # (`_lip_snaps`), so its far post may lie as deep as it is far along
+    i, j = np.where(d0 < math.sqrt(2.0) * r + t + B["width"] + 1.0)
     U, V, across = U[i.min():i.max() + 1], V[j.min():j.max() + 1], across[i.min():i.max() + 1, j.min():j.max() + 1]
     top = B["top"]
     Sx = np.arange(-(top + c) - 2 * step, root + 3 * step, step)
@@ -1631,7 +1633,7 @@ def _bar_meshes(ext, cut, t, c, f, B, side, root, step=0.15) -> dict | None:
 
     def between(v, lo, hi):
         return np.maximum(lo - v, v - hi)
-    near = (q - f.o) @ f.u - 8.0                       # this side of the product only
+    near = (q - f.o) @ f.u - (r + t + B["width"])      # this side of the product only
     solid = np.maximum.reduce([np.where(ss > 0, d + (t - 0.3), np.maximum(e, d + t + c)), -(e + w), up - top, -root - up,
                                between(al, *tab), near])
     tab_f = np.maximum(solid, -np.maximum(between(al, *slit), between(up, 0.0, B["under"])))
@@ -1641,6 +1643,10 @@ def _bar_meshes(ext, cut, t, c, f, B, side, root, step=0.15) -> dict | None:
     room_f = np.maximum.reduce([d + t - 0.05, -(e + w + B["flex"] + c), up - top - c, -0.05 - up,
                                 between(al, tab[0] - c, tab[1] + c), near, -tooth_f])
     got = {k: _field_mesh(v.copy(), cut, U, V, Sx) for k, v in (("hook", tab_f), ("ledge", tooth_f), ("room", room_f))}
+    if got["hook"] is not None:
+        # across a narrow product the far wall's lip is as near: its piece is no part of this bar
+        got["hook"] = min(got["hook"].split(only_watertight=False),
+                          key=lambda b: float(np.linalg.norm(b.vertices - f.o, axis=1).min()))
     return got if all(v is not None for v in got.values()) else None
 
 
@@ -2520,7 +2526,8 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
                 free = c_fit if bar["ends"] == 1 else post
                 f = sn["frame"]
                 along_ = (tab_[0] - free, tab_[1] + post) if sn["side"] > 0 else (tab_[0] - post, tab_[1] + free)
-            gaps.append(f.box((-2.0, 12.0), along_, (-lh - 2, lroot + 2) if not bar else (-lh - 3, lh + 3)))
+            deep = 12.0 if not bar else max(12.0, max(map(abs, along_)) + t + bar["width"])      # (as `_bar_meshes`)
+            gaps.append(f.box((-2.0, deep), along_, (-lh - 2, lroot + 2) if not bar else (-lh - 3, lh + 3)))
         tall = bar["top"] if bar and snaps[0]["hookOn"] == "base" else 0.0
         m_lip = _lip_mesh(ext, C, t, c_fit, lw, lh, lroot, gaps, room=False, tall=tall)
         m_room = _lip_mesh(ext, C, t, c_fit, lw, lh, lroot, gaps, room=True, tall=tall)

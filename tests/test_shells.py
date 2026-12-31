@@ -222,6 +222,29 @@ def test_lip_snaps_close_and_catch():
     assert a @ b < 0, sn["sites"]
 
 
+def test_a_bar_round_a_corner_keeps_its_post():
+    """A bar with one free end hangs from the post at its other: past a corner
+    the wall, and the post in it, lie deeper than the tooth. (A room sensor's
+    post was cut to a 2.3 mm sliver there and read 0.19 of the 1.5 it needs.)"""
+    from loadpath import shells
+    from loadpath.shapes import manifold_from_trimesh
+    st = {"designSpace": {"type": "box", "center": [0, 0, 10], "size": [60, 60, 20], "radius": 8.0}, "skin": 1.0}
+    ext, _ = shells._exterior(st, None)
+    cut, t, c = shells._Cut([0, 0, 1.0], 10.0), 1.0, 0.25
+    B = {"ends": 1, "a": 11.7, "width": 1.0, "tooth": 2.0, "toothHeight": 1.0, "height": 2.9, "from": c, "under": 2.0,
+         "top": 4.9, "catch": 0.6, "flex": 0.95}
+    o, u, w, s, _total = shells._site_frames(ext, cut, t)
+    i = int(np.argmax(o[:, 0] + o[:, 1]))                    # the tooth on the corner itself
+    f = shells._Frame(o[i], u[i], w[i], cut.n)
+    for side in (1, -1):
+        got = shells._bar_meshes(ext, cut, t, c, f, B, side, 1.5)
+        man = manifold_from_trimesh(got["hook"])
+        tab, _slit = shells._bar_span(B, c, side)
+        assert len(man.decompose()) == 1
+        post = man.slice(10.0 + 0.5 * B["under"]).area()      # beside the slit: the post alone
+        assert post > 0.95 * B["height"] * B["width"], (side, tab, post)
+
+
 def test_verify_snap_on_cut_cells():
     out = tempfile.mkdtemp()
     r = apply_split(product(), {"normal": "+z", "at": 12.0, "snaps": {"count": 2}, "lip": False},
