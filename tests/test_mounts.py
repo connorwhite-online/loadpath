@@ -222,3 +222,50 @@ def test_a_glued_part_hangs_from_its_whole_patch():
     r = mounts.hold(ext, [pad], halves, 1.0, "pa12", "mjf", None, 0.8, 1.5, {f: 500.0 for f in ("-x", "+x", "-z", "+z")})
     pushes = mounts.reactions([c for _, c in pad.contacts], [0, 0, -1.5], pad.com)
     assert not r["parts"]["pad"]["open"] and pushes["left"] < 0.05 and max(pushes["f"]) < 1.5
+
+
+def _drilled(nut):
+    """A 44 x 30 x 1.6 mm board with four M2 holes, or four nuts on its underside."""
+    import manifold3d as m3d
+
+    from loadpath.shapes import trimesh_from_manifold
+    r = 1.0 if nut else 1.2
+    b = m3d.Manifold.cube([44, 30, 1.6]).translate([-22, -15, -1])
+    for x in (-19, 19):
+        for y in (-12, 12):
+            if nut:
+                b = b + m3d.Manifold.cylinder(2.5, 1.75, 1.75, 48).translate([x, y, -3.5])
+                b = b - m3d.Manifold.cylinder(3.5, r, r, 48).translate([x, y, -4.0])
+            else:
+                b = b - m3d.Manifold.cylinder(6, r, r, 48).translate([x, y, -3])
+    return trimesh_from_manifold(b)
+
+
+@pytest.mark.parametrize("nut", [False, True])
+def test_a_boards_holes_are_read_off_its_shape(nut):
+    from loadpath.boardscrews import round_holes, uses
+    got = round_holes(_drilled(nut), [0, 0, 1.0])
+    assert sorted((round(h["at"][0]), round(h["at"][1])) for h in got) == [(-19, -12), (-19, 12), (19, -12), (19, 12)]
+    for h in got:
+        assert h["r"] == pytest.approx(1.0 if nut else 1.2, abs=0.02)
+        assert uses(h, 2.0, 3.8) == ("nut" if nut else "through")
+        assert uses(h, 3.0, 5.5) is None                    # too small for an M3
+    # from the other side a blind nut takes nothing
+    assert all(uses(h, 2.0, 3.8) == (None if nut else "through") for h in round_holes(_drilled(nut), [0, 0, -1.0]))
+
+
+def test_screws_through_the_board_close_a_box_whose_wall_takes_none(tmp_path):
+    import json
+
+    from loadpath.enclosure import run_enclosure
+    _drilled(False).export(tmp_path / "board.stl")
+    brief = {"name": "slab", "exterior": {"type": "box", "min": [-27, -20, -9], "max": [27, 20, 9]}, "skin": 1.6,
+             "components": [{"id": "board", "shape": "board.stl", "mass": 0.012, "place": "given"}],
+             "split": {"normal": "z", "at": 0.0, "screws": {"from": "-z", "size": "M2"}}, "rest": "-z",
+             "loads": {"drop": {"g": 300}}, "material": "pa12", "process": "sls", "goal": {"safetyFactor": 1.5},
+             "resolution": {"pitch": 1.0}}
+    (tmp_path / "slab.json").write_text(json.dumps(brief))
+    run_enclosure(str(tmp_path / "slab.json"), str(tmp_path / "out"))
+    s = json.loads((tmp_path / "out" / "enclosure.json").read_text())["split"]
+    assert [q["through"] for q in s["screws"]] == ["board"] * 4 and s["seam"]["ok"], s["warnings"]
+    assert not s["holding"]["parts"]["board"]["open"]

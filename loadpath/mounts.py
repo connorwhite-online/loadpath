@@ -121,6 +121,7 @@ class Part:
     holds: bool = True                  # False: only an obstacle
     held: str | None = None             # what else holds it (tape, a screw), as the brief says
     growth: float | None = None         # mm a cell swells through its thickness (default SWELL of it)
+    pulls: list = field(default_factory=list)   # where screws pull on it: a ledge goes by each
     fit: list | None = None             # interiorfits.seat_play's rows, along x, y and z
 
 
@@ -136,6 +137,8 @@ class Shell:
     avoid: list = field(default_factory=list)
     home: set = field(default_factory=set)      # ids of the parts that go into it
     keep: object = None         # signed distance of what is left of a feature once the halves are cut to clear each other
+    front: bool = False         # the same half seen the other way up, for a part that goes in from its closed side: ledges
+    ways: dict = field(default_factory=dict)    # the way out of parts that leave along neither `up` nor their own legs
 
     def loses(self, p) -> np.ndarray:
         """Points of a feature the seam takes off: past the cut and too near
@@ -354,6 +357,11 @@ def _part_volume(space, mesh):
 # one shell, seen with `up` as its third axis
 
 
+def _half(shell_id: str) -> str:
+    """The printed half a shell id names (`cover^` is the cover seen from its front)."""
+    return shell_id.rstrip("^")
+
+
 class _View:
     def __init__(self, job, shell):
         self.job, self.shell = job, shell
@@ -390,7 +398,7 @@ class _View:
             if part.external:
                 v = j.vol[pid]
             else:
-                legs = part.legs if (pid in self.shell.home and part.legs) else [(self.up, None)]
+                legs = self.shell.ways.get(pid) or (part.legs if (pid in self.shell.home and part.legs) else [(self.up, None)])
                 v = j.space.swept(j.vol[pid], legs, part.reach)
             self.sweep[pid] = v
         return self.sweep[pid]
@@ -666,6 +674,9 @@ def _rib_at(job, view, part, p, n, w, seat=True, t=None, low=False):
         return np.concatenate([ra, rg, rb]), up_
 
     for use_seat in ([True, False] if (seat and e) else [False]):
+        if view.shell.front and not use_seat:
+            why = locals().get("why") or "no room for a ledge under its edge"
+            continue                            # there, a rib that carries nothing is of no use
         got = shape(use_seat)
         if got is None:
             continue
@@ -682,8 +693,19 @@ def _rib_at(job, view, part, p, n, w, seat=True, t=None, low=False):
             bad = v < min(gd, g["built"]) - 0.6 * job.space.h
             if bad.any():
                 hi[i] = ss[max(int(np.argmax(bad)) - 1, 0)]
+        if view.shell.front:
+            # its stop ends under what the exterior leaves open (the display's pocket over a watch's board)
+            for i in out_:
+                ss = np.arange(sa, hi[i] + 0.01, 0.1)
+                over = view.read(job.space.ext, np.column_stack([np.tile(xy[i], (len(ss), 1)), ss])) > -0.1
+                if over.any():
+                    hi[i] = max(ss[max(int(np.argmax(over)) - 1, 0)], sa)
+            if use_seat and hi[out_[0]] < sa + 0.3:
+                hi[out_] = sa                       # its way in passes there: a ledge with no stop
+            hi[out_] = np.minimum(hi[out_], hi[out_[0]])
+            stop = float(hi[out_[0]])
         face = hi[out_]
-        if len(out_) and face[0] < stop - 0.25:
+        if len(out_) and not view.shell.front and face[0] < stop - 0.25:
             up_i = np.nonzero(face >= sa + min(0.8, 0.8 * (stop - sa)))[0]
             if not len(up_i) or rs[out_][up_i[0]] - gd > 1.2:
                 why = "its own way in"
@@ -696,7 +718,19 @@ def _rib_at(job, view, part, p, n, w, seat=True, t=None, low=False):
         # where the wall is missing (a door under a battery) the rib spans
         # over the hole, clear of what is in it
         lo = np.where(solid, f - 0.6 * job.skin, np.nan)
-        if not solid.all():
+        ledge = None
+        if view.shell.front:
+            # nothing under it but the seam: it stands on the side wall, its underside sloping
+            # down to it at 45 degrees (it prints, and it is deepest where it bends most)
+            on = np.nonzero(solid)[0]
+            if not len(on) or rs[on[-1]] - rs[on[0]] < 0.25:
+                return None, "no wall under it"
+            first, end = int(on[0]), int(on[0] + np.argmin(np.append(solid[on[0]:], False)))
+            rs, hi, xy, solid = rs[:end], hi[:end], xy[:end], solid[:end]
+            f = lo = np.minimum(hi - t, sa - t - (rs - rs[0]))
+            ledge = {"arm": float(rs[first] + 0.5 * e) if use_seat else 0.0, "depth": float(sa - lo[first])}
+            solid = np.ones(len(rs), bool)
+        elif not solid.all():
             for i in np.nonzero(~solid)[0]:
                 s = np.arange(hi[i] - 0.3, view.s0, -0.2)
                 q = np.column_stack([np.tile(xy[i], (len(s), 1)), s])
@@ -722,7 +756,8 @@ def _rib_at(job, view, part, p, n, w, seat=True, t=None, low=False):
         r_ = (pts[:, :2] - p) @ n
         W = view.read(own, pts)
         # beside: the gap; under: touching the seat is the point
-        if (W[(r_ > gd - 0.05) & inside] < min(gd, g["built"]) - 0.6 * job.space.h).any() or \
+        beside = (r_ > gd - 0.05) & ((not view.shell.front) | (pts[:, 2] > sa))
+        if (W[beside & inside] < min(gd, g["built"]) - 0.6 * job.space.h).any() or \
                 (W[(r_ <= 0) & inside] < -0.6 * job.space.h).any():
             why = "its own way in"
             continue
@@ -745,11 +780,13 @@ def _rib_at(job, view, part, p, n, w, seat=True, t=None, low=False):
     H = float(stop - tied)
     foot = rs[solid]
     D = float(foot.max() - foot.min()) if len(foot) else 0.0
+    if ledge:
+        H = 0.0                                 # its stop runs out into the side wall
     poly = np.vstack([np.column_stack([rs, hi]), np.column_stack([rs, lo])[::-1]])
     return {"kind": "rib", "part": part.id, "shell": view.shell.id, "p": p, "n": n, "w": w, "e": e if use_seat else 0.0,
             "seat": bool(use_seat), "gap": g, "t": t, "stop": stop, "sa": sa, "H": max(H, 0.0), "D": D, "poly": poly,
             "width": t, "tied": tied, "pts": view.world(pts), "tall": float(np.max(hi) - np.nanmin(lo)),
-            "engage": float(np.max(hi[rs > gd - 1e-6])) - sa if lean else stop - sa, "lean": lean}, None
+            "engage": float(np.max(hi[rs > gd - 1e-6])) - sa if lean else stop - sa, "lean": lean, "ledge": ledge}, None
 
 
 def _to_wall(view, f) -> float | None:
@@ -816,7 +853,13 @@ def _rib_checks(job, view, f, seat_N, stop_N) -> list:
         cr = 4.01 * math.sqrt(E * D * t ** 3 / 12 * E / (2 * (1 + nu)) * D * t ** 3 / 3 * (1 - 0.63 * t / D)) \
             / max(f["H"], 0.5) ** 2
         rows.append(_row("tipping", stop_N / (t * D), cr / (t * D), basis="lateral-torsional buckling", target=sf))
-    if seat_N > 0 and f["seat"]:
+    if seat_N > 0 and f["seat"] and f.get("ledge"):
+        out3, d = view.world(np.array([f["n"][0], f["n"][1], 0.0])), f["ledge"]["depth"]
+        rows.append(_row("ledge-bending", 6 * seat_N * f["ledge"]["arm"] / (t * d ** 2), job.allow(out3) * sf,
+                         basis="cantilever off the side wall", target=sf))
+        rows.append(_row("ledge-shear", 1.5 * seat_N / (t * d), job.allow(out3) * sf / math.sqrt(3.0),
+                         basis="cantilever off the side wall", target=sf))
+    elif seat_N > 0 and f["seat"]:
         A = t * max(f["D"], f["e"])
         I = t ** 3 * max(f["D"], f["e"]) / 12
         Lc = max(f["H"], 0.5)
@@ -911,6 +954,12 @@ def _ribs_round(job, view, part, drop_g, more):
             n = 4
         n += more.get(ei, 0)
         S = stations(ed["L"], n, job.t) if ed["kind"] == "edge" else (np.arange(n) + 0.5) * ed["L"] / n
+        if view.shell.front and part.pulls:
+            # by a screw first: further along, the board bends between them
+            at = np.arange(0.5 * job.t, ed["L"] - 0.5 * job.t + 1e-9, 0.25)
+            P = np.array([_on(ed, x)[0] for x in at])
+            by = [np.linalg.norm(P - view.local(q)[:2], axis=1) for q in part.pulls]
+            S = [float(at[int(np.argmin(d))]) for d in by if d.min() < 8.0] + list(S)
         taken = []
         for s in S:
             # sized for an even share first; the reactions settle it below
@@ -950,6 +999,12 @@ def _ribs_round(job, view, part, drop_g, more):
     return feats, whys
 
 
+def _screwed(view, part) -> list:
+    """A screw through a part holds it across itself both ways: the head's
+    half takes its share, through the lip, beside the ribs."""
+    return [{"p": q, "d": s * view.world(np.eye(3)[k])} for q in part.pulls for k in (0, 1) for s in (1.0, -1.0)]
+
+
 def _size_ribs(job, view, part, feats, loads):
     # size each for what it carries; a rib that cannot be deep enough where
     # it stands keeps the depth that fits and its check says so
@@ -957,7 +1012,7 @@ def _size_ribs(job, view, part, feats, loads):
         cs = [(i, c) for i, f in enumerate(feats) for c in _rib_contacts(view, f)]
         peak = {i: {"seat": 0.0, "stop": 0.0} for i in range(len(feats))}
         for _nm, F, at in loads:
-            r = reactions([c for _, c in cs], F, at, mu=FRICTION)
+            r = reactions([c for _, c in cs] + _screwed(view, part), F, at, mu=FRICTION)
             for (i, c), x in zip(cs, r["f"]):
                 peak[i][c["what"]] = max(peak[i][c["what"]], float(x))
         moved = False
@@ -991,7 +1046,7 @@ def _size_ribs(job, view, part, feats, loads):
             if all(r["pass"] for r in f["checks"]):
                 break
             g = None
-            thin = any(r["id"] in ("tipping", "column", "bearing", "stop-bearing") and not r["pass"] for r in f["checks"])
+            thin = any(r["id"] in ("tipping", "column", "bearing", "stop-bearing", "ledge-bending", "ledge-shear") and not r["pass"] for r in f["checks"])
             if not thin:
                 g, _why = _rib(job, view, part, f["p"], f["n"], 1.12 * f["w"], seat=f["seat"], t=f["t"])
             if g is None and f["t"] < 3 * job.t:
@@ -1461,7 +1516,7 @@ def hold(exterior, parts: list, shells: list, skin: float, material, process: st
         p.contacts = cons[p.id]
     meshes = {}
     for f in feats:
-        key = (f["part"], f["shell"])
+        key = (f["part"], _half(f["shell"]))
         meshes[key] = f["solid"] if key not in meshes else meshes[key] + f["solid"]
     ext_m = exterior.to_manifold()
     for k, m in meshes.items():
@@ -1536,7 +1591,7 @@ def _place(job, parts, shells, drop):
     for p in todo:
         view = job.views[home_of[p.id].id]
         mine = [f for f in feats if f["part"] == p.id]
-        if len(shells) > 1:
+        if len(shells) > 1 and not view.shell.front:
             other = next(s for s in shells if s.id != view.shell.id)
             ov = job.views[other.id]
             got, w_ = _press_ribs(job, ov, p, view, mine, drop)
@@ -1691,6 +1746,25 @@ def _patch(job, part, d, other):
     return out
 
 
+def _on_wall(job, part, d, reach=0.5):
+    """(points, gap) where the product's own wall stops the part going `d`
+    within `reach` mm, or None: at least 1 mm^2 of it, and round its middle."""
+    import trimesh
+    P, face = trimesh.sample.sample_surface(part.mesh, 4000, seed=0)
+    P = P[part.mesh.face_normals[face] @ d > 0.7]
+    each = float(part.mesh.area) / 4000
+    for g in np.arange(0.1, reach + 1e-9, 0.1):
+        hit = np.zeros(len(P), bool)
+        for v in job.views.values():
+            hit |= v.shell.solid(P + g * d) < -0.02
+        if hit.sum() * each >= 1.0:
+            Q = P[hit]
+            c = Q.mean(axis=0)
+            far = [Q[int(np.argmax((Q - c) @ e))] for a in range(3) if abs(d[a]) < 0.5 for e in (np.eye(3)[a], -np.eye(3)[a])]
+            return far, round(float(g), 2)
+    return None
+
+
 def _opposed(fs) -> bool:
     return any(float(a["n"] @ b["n"]) < -0.7 for a in fs for b in fs)
 
@@ -1718,6 +1792,13 @@ def _report(job, part, feats, drop, why, home, warnings):
             o, g = min(near, key=lambda x: x[1])
             pad = _pad(job, part, d, g, o, drop)
             got = [pad] if pad else []
+        if not got and not mine:
+            at = _on_wall(job, part, d)
+            if at is not None:
+                # a button's flange behind its hole: the skin itself is the stop
+                extra[name] = [{"by": "wall", "gap": at[1]}]
+                cs += [(None, {"p": q, "d": d, "what": "wall"}) for q in at[0]]
+                continue
         if got:
             extra[name] = got
             cs += [(None, {"p": q, "d": d, "what": got[0]["by"]}) for q in _patch(job, part, d, got[0]["by"].split(":")[1])]
@@ -1770,7 +1851,7 @@ def _report(job, part, feats, drop, why, home, warnings):
                 g = 0.0 if c["what"] == "seat" else f["gap"].get("vertical", f["gap"]["drawn"]) if c["what"] == "clip" \
                     else f["gap"]["drawn"]
                 k = f["kind"] if c["what"] != "seat" else "seat"
-                r = by.setdefault(k, {"by": k, "in": f["shell"], "count": 0, "gap": g})
+                r = by.setdefault(k, {"by": k, "in": _half(f["shell"]), "count": 0, "gap": g})
                 r["count"] += 1
         rows = list(by.values())
         rows += extra.get(name, [])
@@ -1787,7 +1868,7 @@ def _report(job, part, feats, drop, why, home, warnings):
         note = "a pouch cell: the ribs only locate it; lay it on tape or foam so nothing hard presses its face"
     else:
         note = None
-    return {"kind": part.kind, "shell": home.id, "massKg": round(part.mass, 5), "stops": ways, "open": open_,
+    return {"kind": part.kind, "shell": _half(home.id), "massKg": round(part.mass, 5), "stops": ways, "open": open_,
             "unbalanced": {k: v for k, v in left.items() if v > 0.05}, **({"note": note} if note else {}),
             "minSafety": min([r["sf"] for f in feats for r in f.get("checks", []) if r["unit"] == "MPa"] or [None],
                              key=lambda x: x if x is not None else 1e9)}
@@ -1798,7 +1879,7 @@ def rows(result: dict) -> list:
     out = []
     for f in result["features"]:
         v = result["job"].views[f["shell"]]
-        out.append({"id": f["id"], "kind": f["kind"], "part": f["part"], "in": f["shell"],
+        out.append({"id": f["id"], "kind": f["kind"], "part": f["part"], "in": _half(f["shell"]),
                     "at": _r(f["contacts"][0]["p"], 2) if f["contacts"] else None,
                     "faces": _r(v.world(np.array([f["n"][0], f["n"][1], 0.0])), 3),
                     "stops": sorted({_axis_name(c["d"]) for c in f["contacts"]}),
@@ -1818,11 +1899,11 @@ def clear_boxes(result: dict, shell: str, gap: float) -> list:
     through its height: (feature id, manifold). What a lip leaves out."""
     out = []
     for f in result["features"]:
-        if f["shell"] == shell:
+        if _half(f["shell"]) == shell:
             P = np.asarray(f["poly"], float)
             lo, hi = P.min(axis=0), P.max(axis=0)
             q = np.array([[lo[0] - gap, lo[1]], [hi[0] + 40.0, lo[1]], [hi[0] + 40.0, hi[1] + gap], [lo[0] - gap, hi[1] + gap]])
-            m = _prism(result["job"].views[shell], f["p"], f["n"], q, f["width"] + 2 * gap)
+            m = _prism(result["job"].views[f["shell"]], f["p"], f["n"], q, f["width"] + 2 * gap)
             if m is not None:
                 out.append((f, m))
     return out
@@ -1947,12 +2028,12 @@ def into_study(study: dict, result: dict, out_dir: str, home: dict, trim: dict |
                     if x < 0.01 * max(size, 1e-3):
                         continue
                     if f is not None:
-                        rid = name.get((pid, f["shell"]), f"mount-{pid}")
+                        rid = name.get((pid, _half(f["shell"])), f"mount-{pid}")
                         rows_.append({"region": rid, "shape": _box_on({**c, "f": f}, job.views[f["shell"]]),
                                       "force": _r(push, 4)})
                     elif c["what"] == "held":
                         rows_.append({"region": f"mount-{pid}", "force": _r(push, 4), "at": _r(c["p"], 3)})
-                    elif c["what"] == "bond":
+                    elif c["what"] in ("bond", "wall"):
                         q = np.asarray(c["p"], float)
                         rows_.append({"region": "skin", "force": _r(push, 4), "shape": {
                             "type": "box", "min": _r(q - 1.5), "max": _r(q + 1.5)}})
@@ -2042,14 +2123,15 @@ def draw(study: dict, items: list, exterior, shells: list, out_dir: str, trim: d
     g = _loads_from(study.get("loadCases"), items)
     parts = [Part(it["id"], it["meshes"][0], list(it["meshes"][1:]), it["mass"], np.asarray(it["com"], float),
                   it.get("legs"), it["kind"], bool(it.get("external")), i, float(it.get("tol") or PART_TOL),
-                  it.get("loads") or [], holds=bool(it.get("holds", True)), held=it.get("held"), growth=it.get("growth"), fit=it.get("fit"))
+                  it.get("loads") or [], holds=bool(it.get("holds", True)), held=it.get("held"), growth=it.get("growth"), fit=it.get("fit"),
+                  pulls=it.get("pulls") or [])
              for i, it in enumerate(list(items) + list(extra or []))]
     goal = study.get("goal") or {}
     mat = study.get("material", "pa12")
     r = hold(exterior, parts, shells, float(sk["thickness"] if isinstance(sk, dict) else sk),
              mat[0] if isinstance(mat, list) else mat, process, build, float(study.get("minMember") or 0.8),
              float(goal.get("safetyFactor") or 2.0), g)
-    home = {p.id: next((s.id for s in shells if p.id in s.home), shells[0].id) for p in parts if p.holds and not p.external}
+    home = {p.id: _half(next((s.id for s in shells if p.id in s.home), shells[0].id)) for p in parts if p.holds and not p.external}
     half = into_study(study, r, out_dir, home, trim)
     return {"half": half, "result": r, "report": {"parts": r["parts"], "features": rows(r)}, "warnings": r["warnings"],
             "empty": [p for p in home if f"mount-{p}" not in half]}

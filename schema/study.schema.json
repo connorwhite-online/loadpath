@@ -3478,7 +3478,7 @@
               "additionalProperties": false
             }
           ],
-          "description": "screw posts: a bore up through the base, the head in a counterbore inside the exterior, a thread in the cover; each hole is reported in exteriorChanges. Default: none"
+          "description": "screw posts: a bore up through the base, the head in a counterbore inside the exterior, a thread in the cover; each hole is reported in exteriorChanges. A board's own round holes or soldered nuts along the screws' way are used first, then the wall. Default: none"
         },
         "snaps": {
           "anyOf": [

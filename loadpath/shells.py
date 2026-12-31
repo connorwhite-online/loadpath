@@ -34,7 +34,8 @@ names, `screws.from`, and each hole is reported):
   (tapped, or a heat-set insert) in the cover. Each is a fasteners.py entry
   in each half, so the optimizer grows the compression cone between the
   rings instead of inheriting a solid boss, and the bore's fit is drawn for
-  the process (fits.py);
+  the process (fits.py). A board's own holes or nuts are tried before the wall
+  (boardscrews.py): the same screws then close the halves and hold the board;
 - **cantilever snaps** (`snaps`): a beam hanging from the cover with a barb
   (lead-in face, square return) that springs under a ledge on the base's
   inner wall. The beam is sized so the strain while the barb passes the
@@ -869,6 +870,9 @@ def _check_cut(ext, skin, t, comps, cut, given, tol, avoid, order, base_dir=None
         ids = [c["id"] for c in mine]
         if order is None:
             od = _going_in(mine, ids, n if side == "base" else -n, lo - 1, hi + 1, tol)
+            # (one that goes in from the cover's front was checked against the bare skin: it goes first)
+            od = [i for i in od if any(c["id"] == i and c.get("fixed") for c in mine)] + \
+                 [i for i in od if not any(c["id"] == i and c.get("fixed") for c in mine)]
         else:
             od = [i for i in order if i in ids] + [i for i in ids if i not in order]
         rec.setdefault("order", {})[side] = od
@@ -1681,6 +1685,13 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
         # screws go in through the base's far face: the cut is across that axis
         fa_, fs_ = _axis(sv_["from"])
         normal = _name(fa_, -fs_)
+    drilled = {}
+    if isinstance(sv_, dict) and sv_.get("from") and mounting:
+        drilled = _drilled(comps, mounting, sv_)
+        for cid, way in _from_the_front(drilled, comps, ext, skin, sv_, tol, base_dir).items():
+            if given.get(cid, "cover") == "cover":
+                given[cid] = "cover"
+                next(c for c in comps if c["id"] == cid).update(insertFrom=way, fixed=True)
     given_cut = None
     if split.get("seam"):
         seam = split["seam"]
@@ -1823,20 +1834,50 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
                         break
             count = sc.get("count", "auto")
             k = max(2, int(round(total / 90.0))) if count == "auto" else int(count)
-            wanted += k
-            pick = _spread(feas, s, total, k, [], 0.0)
+            fit = sc.get("fit", "normal")
+            # through the board's own holes first: they need no wall
+            for cid, found in drilled.items():
+                got_, why_ = _board_sites(cid, found, comps, where, cut.get("paths") or {}, ext, n, t, c_target, margin,
+                                          _thread_holds, sc, study, pkind)
+                for g in got_:
+                    sid = f"screw-{len(screws) + 1}"
+                    i = int(np.argmin(np.linalg.norm((o - g["at"]) - ((o - g["at"]) @ n)[:, None] * n, axis=1)))
+                    screws.append({"id": sid, "site": i, "at": _r(g["at"], 3), "size": size,
+                                   "inset": round(float((g["at"] - o[i]) @ u[i]), 2), "through": cid, "threadIn": g["threadIn"],
+                                   "holds": g["holds"],
+                                   "base": {"id": sid, "size": size, "seat": _r(g["seat"]), "direction": C.name(),
+                                            "grip": round(g["grip"], 3), "end": "face", "headOn": "this",
+                                            "counterbore": round(2 * r_pocket, 3), "fit": fit},
+                                   "cover": None if g["threadIn"] != "cover" else {
+                                       "id": sid, "size": size, "seat": _r(g["top"]), "direction": C.name(), "grip": 0.0,
+                                       "end": "thread", "headOn": "mating", "threadLength": round(g["thread"], 3),
+                                       **({"insert": float(insert)} if insert else {})},
+                                   "hole": {"face": sc["from"], "at": _r(g["bottom"], 3), "diameter": round(2 * r_pocket, 2),
+                                            "depth": round(head_h + 0.3, 2)}})
+                    exterior_changes.append({"what": f"{sid} counterbore", "face": sc["from"], "at": _r(g["bottom"], 2),
+                                             "diameter": round(2 * r_pocket, 2), "depth": round(head_h + 0.3, 2),
+                                             "allowedBy": "split.screws.from"})
+                    taken.append(i)
+                if why_:
+                    warnings.append(f"{cid}'s holes: " + why_)
+            if screws:
+                now_ = _seam_load(mounting, where, ext, t, study, C)
+                row_ = _seam_row(now_, [q["at"] for q in screws], [q["holds"]["strength"] for q in screws], n, o, study) if now_ else None
+                done = (row_["ok"] if row_ else len(screws) >= 2) if count == "auto" else len(screws) >= k
+                k = 0 if done else max(k - len(screws), 1)
+            wanted += k + len(screws)
+            pick = _spread(feas, s, total, k, taken, 2 * r_pocket if taken else 0.0) if k else []
             kk = k
             while pick is None and kk > 1:
                 kk -= 1
-                pick = _spread(feas, s, total, kk, [], 0.0)
+                pick = _spread(feas, s, total, kk, taken, 2 * r_pocket if taken else 0.0)
             pick = pick or []
             if len(pick) < k:
                 warnings.append(f"room for {len(pick)} of {k} screws along the wall (feasible sites: {int(feas.sum())}): "
                                 "a smaller size, or a cut where the wall runs deeper, fits more")
-            fit = sc.get("fit", "normal")
-            for j, i in enumerate(pick):
+            for i in pick:
                 cpt, down, _up, ins_used = info[i]
-                sid = f"screw-{j + 1}"
+                sid = f"screw-{len(screws) + 1}"
                 bottom = cpt - down * n
                 seat = bottom + (head_h + 0.3) * n
                 grip = float((cpt - seat) @ n)
@@ -2078,12 +2119,12 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
             if screws:
                 h2 = _thread_holds(sc, tl, nominal, study, pkind)
                 pts += [q["at"] for q in screws]
-                holds += [h2["strength"]] * len(screws)
+                holds += [(q.get("holds") or h2)["strength"] for q in screws]
             seam_row = _seam_row(seam, pts, holds, n, o, study)
             if snaps:
                 seam_row["snapBreaksAt"], seam_row["snapBreaksBy"] = round(h1["strength"], 1), h1["by"]
             if screws:
-                seam_row["screwPullsOutAt"] = round(h2["strength"], 1)
+                seam_row["screwPullsOutAt"] = round(min((q.get("holds") or h2)["strength"] for q in screws), 1)
             if not seam_row["ok"]:
                 warnings.append("the seam: " + seam_row["why"])
 
@@ -2181,6 +2222,7 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
     # one that closes on it, clear of the joints just placed (mounts.py)
     held_in, holding = {}, None
     if mounting:
+        _seam_on_boards(study, mounting, screws, J.get("seam"), C.n)
         held_in, holding, w_ = _draw_mounts(study, mounting, C, where, cut.get("paths") or {}, halves, ext, t, c_fit,
                                             lip, snaps, screws, r_ring, J["r_sleeve"], out_dir, base_dir)
         warnings += w_
@@ -2313,7 +2355,8 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
                 keep.append({"id": f"{sn['id']}-room", "shape": sn["shapes"]["room"], "bore": False})
                 joint_loads.append({"region": f"{sn['id']}-ledge", "force": _r(pull * fn, 6)})
         for sc in screws:
-            fast.append(copy.deepcopy(sc[side]))
+            if sc[side]:
+                fast.append(copy.deepcopy(sc[side]))
         h["preserve"] = pres
         h["keepOut"] = keep
         if fast:
@@ -2477,6 +2520,153 @@ class _Half:
         return np.maximum(self.half.sdf(p), self.skin.sdf(p))
 
 
+def _drilled(comps, mounting, sc) -> dict:
+    """{board: [(hole, use)]}: the holes along the screws' way that take one."""
+    from .boardscrews import round_holes, uses
+    from .fasteners import METRIC
+    size = sc.get("size", "M2") if sc.get("size", "M2") in METRIC else "M2"
+    head = METRIC[size][1]
+    into = -_vec_of(sc["from"])
+    out = {}
+    for it in mounting["items"]:
+        if it["kind"] == "board" and it["id"] in {c["id"] for c in comps}:
+            got = [(h, u) for h in round_holes(it["meshes"][0], into) for u in [uses(h, float(size[1:]), head)] if u]
+            if got:
+                out[it["id"]] = got
+    return out
+
+
+def _out_the_front(legs, n) -> bool:
+    """Whether a part leaves its half along the way the cover lifts off."""
+    if not legs or not isinstance(legs[-1], tuple):
+        return False
+    return float(np.dot(np.asarray(legs[-1][0], float), n)) > 0.7
+
+
+def _from_the_front(drilled, comps, ext, skin, sc, tol, base_dir) -> dict:
+    """{board: its way in}. Boards with nuts that can go in through the far side of the product
+    (a watch's display opening): the only way a screw into the board itself
+    also holds the cover, which the board then bears on."""
+    from .handoff import assembly_paths
+    from .motion import legs_from_spec
+    from .spec import _skin
+    n = -_vec_of(sc["from"])
+    out = {}
+    sk = {k: v for k, v in skin.items() if k != "of"}
+    for cid, found in drilled.items():
+        if any(u == "through" for _h, u in found):
+            continue
+        grp = [{**c, "insertFrom": _name(*(lambda a, g: (a, -g))(*_axis(sc["from"])))} for c in comps
+               if c["id"] == cid or c.get("installedOn") == cid]
+        got = assembly_paths(grp, [cid], [("skin", _skin(dict(sk), [ext], base_dir)[1])], ext.bounds(), tol=tol,
+                             max_slide=SEARCH_SLIDE, hint_exit=True)[cid]
+        if got.get("insertFrom") is not None and _out_the_front(legs_from_spec(got["insertFrom"]), n):
+            out[cid] = got["insertFrom"]
+    return out
+
+
+def _board_sites(cid, found, comps, where, paths, ext, n, t, gap, margin, thread_holds, sc, study, pkind):
+    """Screws through one board's holes: ([{at, seat, bottom, grip, top,
+    thread, threadIn, holds}], why not). The head's post in the base stops
+    `gap` short of a nut, and the cover's `gap` short of the board, so the
+    halves meet at the rim before anything else does."""
+    from .boardscrews import head_shear, screw_area
+    from .fasteners import GRADES, METRIC
+    from .joints import _material, _strengths
+    from .motion import legs_from_spec
+    hole, head = METRIC[sc.get("size", "M2")]
+    nominal = float(sc.get("size", "M2")[1:])
+    insert = sc.get("insert")
+    head_h = float(sc.get("headHeight", nominal))
+    r_ring = 0.5 * head + max(1.0, 0.15 * nominal)
+    r_sleeve = (0.5 * float(insert) if insert else 0.5 * nominal) + max(1.5, 0.35 * nominal)
+    r_pocket = max(0.5 * head + 0.5, r_ring)
+    mat = study.get("material", "pa12")
+    st = _strengths(_material(mat[0] if isinstance(mat, list) else mat), pkind)
+    tau = min(st["inPlane"], st["across"]) / math.sqrt(3.0)
+    leg = (paths.get(cid) or {}).get("insertFrom")
+    front = _out_the_front(legs_from_spec(leg) if leg is not None else None, n) and where.get(cid) == "cover"
+    ang = np.linspace(0, 2 * np.pi, 16, endpoint=False)
+    a1 = np.cross(n, [1.0, 0, 0] if abs(n[0]) < 0.9 else [0, 1.0, 0])
+    a1 /= np.linalg.norm(a1)
+    ring = np.outer(np.cos(ang), a1) + np.outer(np.sin(ang), np.cross(n, a1))
+    host = next(c["shape"] for c in comps if c["id"] == cid)
+    rest = [c for c in comps if c["id"] != cid]
+    out, why = [], []
+
+    def column(c, r, a, b):
+        lv = np.linspace(a, b, max(3, int((b - a) / 0.4) + 1))
+        return np.vstack([c + q * r * ring + z * n for q in (0.5, 1.0) for z in lv])
+    for h, use in found:
+        lo, hi = h["faceLow"], h["faceHigh"]
+        face = h["at"] + lo * n
+        if use == "nut" and not front:
+            why.append("a nut on the board holds the base to the board only, and the board has no way in from the cover's front")
+            continue
+        end = lo - (gap if use == "nut" else 0.0)
+        down = _ray_exit(ext, face, -n, 200.0)
+        if down is None:
+            why.append("outside the exterior")
+            continue
+        bottom = face - down * n
+        seat = bottom + (head_h + 0.3) * n
+        grip = end - float(seat @ n)
+        if grip < t:
+            why.append(f"no room for the head under it ({down:.1f} mm to the outside)")
+            continue
+        b0, s0 = float(bottom @ n), float(seat @ n)
+        if (ext.sdf(h["at"] + (0.5 * hole + 0.8) * ring + s0 * n) > -0.2).any() \
+                or (ext.sdf(column(h["at"], r_pocket + 0.8, b0 + 0.5 * head_h + 0.3, s0)) > -0.2).any():
+            why.append("its head would break out of the exterior")
+            continue
+        if not _comp_clear(rest, column(h["at"], r_ring, s0, end), margin) \
+                or (host.sdf(column(h["at"], r_ring, s0, end - 0.2)) < 0.1).any():
+            why.append("a part is under it")
+            continue
+        g = {"at": face, "bottom": bottom, "seat": seat, "grip": grip,
+             "holds": {"head": round(head_shear(head, grip, tau), 1)}}
+        if use == "nut":
+            g.update(threadIn=cid, top=None, thread=round(h["hi"] - h["lo"], 2))
+            g["holds"]["screw"] = round(GRADES["4.8"][1] * screw_area(nominal), 1)
+        else:
+            top = h["at"] + (hi + gap) * n
+            up = _ray_exit(ext, top, n, 200.0)
+            tl = min(float(sc.get("threadLength", 2.5 * nominal if not insert else max(4.0, 1.5 * float(insert)))),
+                     (up or 0.0) - t - 0.5)
+            if tl < nominal:
+                why.append(f"no room for {nominal:g} mm of thread over it")
+                continue
+            col = column(h["at"], r_sleeve, float(top @ n), float(top @ n) + tl)
+            if (ext.sdf(col) > -0.2).any() or not _comp_clear(rest, col, margin) or (host.sdf(col) < 0.05).any():
+                why.append("a part or the wall is over it")
+                continue
+            g.update(threadIn="cover", top=top, thread=tl)
+            g["holds"]["thread"] = round(thread_holds(sc, tl, nominal, study, pkind)["strength"], 1)
+        g["holds"]["strength"] = min(g["holds"].values())
+        out.append(g)
+    return out, "; ".join(sorted(set(why)))
+
+
+def _seam_on_boards(study, mounting, screws, seam, n) -> None:
+    """Where the screws end in a board's nuts, what throws the halves apart
+    comes into the cover through the board: a load on its ledges, and a case
+    of the study."""
+    if not seam:
+        return
+    on = {}
+    for sc in screws:
+        if sc.get("threadIn") == sc.get("through") and sc.get("through"):
+            on.setdefault(sc["through"], []).append(sc)
+    share = len(screws)
+    for cid, mine in on.items():
+        it = next(q for q in mounting["items"] if q["id"] == cid)
+        F = -float(seam["force"]) * len(mine) / share * np.asarray(n, float)
+        at = np.mean([sc["at"] for sc in mine], axis=0)
+        it["loads"] = list(it.get("loads") or []) + [{"name": "seam", "force": _r(F, 3), "at": _r(at, 3)}]
+        study["loadCases"] = list(study.get("loadCases") or []) + [
+            {"name": f"seam-{cid}", "loads": [{"region": f"mount-{cid}", "force": _r(F, 3), "at": _r(at, 3)}]}]
+
+
 def _swept_out(items, where, paths, n, ext_m) -> dict:
     """{half: shapes} where the other half can have no wall: what lies
     between a part that sits in it and the cut the part comes out through,
@@ -2509,7 +2699,7 @@ def _draw_mounts(study, mounting, C, where, paths, halves, ext, t, c_fit, lip, s
     where the other half's wall comes down."""
     from . import mounts as mt
     from .motion import legs_from_spec
-    from .shapes import Offset, shape_from_spec, trimesh_from_manifold
+    from .shapes import Offset, closed_in_file, shape_from_spec, trimesh_from_manifold
     from .spec import study_from_dict
 
     probe = {k: v for k, v in study.items() if k in ("name", "designSpace", "skin", "material", "minMember")}
@@ -2523,12 +2713,22 @@ def _draw_mounts(study, mounting, C, where, paths, halves, ext, t, c_fit, lip, s
         sites += [shape_from_spec(sn["shapes"][k], base_dir) for k in ("hook", "ledge", "room")]
     for sc in screws:
         a = np.asarray(sc["at"], float)
-        sites.append(shape_from_spec({"type": "cylinder", "p0": _r(a - 60.0 * n), "p1": _r(a + 60.0 * n),
+        # (one that ends in a board's nut has nothing past it)
+        over = 0.0 if sc.get("threadIn") == sc.get("through") and sc.get("through") else 60.0
+        sites.append(shape_from_spec({"type": "cylinder", "p0": _r(a - 60.0 * n), "p1": _r(a + over * n),
                                       "r": round(max(r_ring, r_sleeve) + c_fit, 3)}))
     for it in mounting["items"]:
         leg = (paths.get(it["id"]) or {}).get("insertFrom")
         it["legs"] = legs_from_spec(leg) if leg is not None else None
     ids = [it["id"] for it in mounting["items"]]
+    front = set()
+    for sc in screws:
+        it = next((q for q in mounting["items"] if q["id"] == sc.get("through")), None)
+        if it is not None:
+            it["held"] = it.get("held") or "screws"
+            if _out_the_front(it["legs"], n) and where.get(it["id"]) == "cover":
+                front.add(it["id"])
+                it.setdefault("pulls", []).append(np.asarray(sc["at"], float))
     others = [shape_from_spec(k["shape"], base_dir) for k in study.get("keepOut") or []
               if k.get("id") not in {m for it in mounting["items"] + mounting["others"] for m in it["members"]}
               and not mt.is_room(k.get("id"), {it["id"] for it in mounting["items"]})]
@@ -2546,7 +2746,14 @@ def _draw_mounts(study, mounting, C, where, paths, halves, ext, t, c_fit, lip, s
             return np.maximum(d, past)
         return sdf
     shells = [mt.Shell(sd, sg * n, _Half(halves[sd], skin).sdf, sites + others,
-                       {i for i in ids if where.get(i, "base") == sd}, kept(sd)) for sd, sg in (("base", 1.0), ("cover", -1.0))]
+                       {i for i in ids if where.get(i, "base") == sd} - front, kept(sd)) for sd, sg in (("base", 1.0), ("cover", -1.0))]
+    if front:
+        # a part that goes into the cover from its front sits the other way up in it, on ledges off the side wall
+        legs = {it["id"]: it["legs"] for it in mounting["items"] if it["id"] in front}
+        shells[1].ways = legs
+        shells.append(mt.Shell("cover^", n, shells[1].solid, sites + others, front, shells[1].keep, front=True, ways={
+            **{i: next(it["legs"] for it in mounting["items"] if it["id"] == i) or [(-n, None)] for i in ids
+               if where.get(i, "base") == "cover"}, **{i: [(-n, None)] for i in ids if where.get(i, "base") == "base"}}))
     inner = Offset(ext, -(t + c_fit)).to_manifold()
     trim = {sd: (halves[sd].to_manifold() ^ ext_m) + inner for sd in halves}
     for sd in trim:
@@ -2561,12 +2768,20 @@ def _draw_mounts(study, mounting, C, where, paths, halves, ext, t, c_fit, lip, s
         for name in ("lip", "lip-room"):
             path = os.path.join(out_dir, "cad", f"{name}.stl")
             m = shape_from_spec({"type": "mesh", "path": path}).to_manifold()
-            cuts = [b for f, b in mt.clear_boxes(r["result"], "cover", c_fit) if (f["solid"] ^ m).volume() > 1e-3]
+            # (a box's face can fall on the lip's own edges and leave slivers that close
+            # up in the file: a few hundredths wider and it does not)
+            for wider in (0.0, 0.03, 0.07, 0.13, 0.2):
+                cuts = [b for f, b in mt.clear_boxes(r["result"], "cover", c_fit + wider) if (f["solid"] ^ m).volume() > 1e-3]
+                left = m
+                for b in cuts:
+                    left = left - b
+                whole = closed_in_file(trimesh_from_manifold(left)) if cuts else None
+                if whole is not None or not cuts:
+                    break
             gaps = max(gaps, len(cuts))
-            for b in cuts:
-                m = m - b
             if cuts:
-                _write_closed(trimesh_from_manifold(m), path, "the " + name.replace("-", " ") + " with its breaks for ribs")
+                _write_closed(whole if whole is not None else trimesh_from_manifold(left), path,
+                              "the " + name.replace("-", " ") + " with its breaks for ribs")
         lip["gapsForMounts"] = gaps
     if r["empty"]:
         got, w_ = mounting["cradles"](r["empty"])

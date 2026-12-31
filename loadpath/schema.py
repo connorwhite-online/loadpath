@@ -1766,7 +1766,8 @@ _SPLIT_PROPS = {
         "fit": {"enum": ["close", "normal", "loose"], "description": "the clearance hole (fits.py)"}},
         "required": ["from"], "additionalProperties": False}],
         "description": "screw posts: a bore up through the base, the head in a counterbore inside the exterior, "
-                       "a thread in the cover; each hole is reported in exteriorChanges. Default: none"},
+                       "a thread in the cover; each hole is reported in exteriorChanges. A board's own round holes or "
+                       "soldered nuts along the screws' way are used first, then the wall. Default: none"},
     "snaps": {"anyOf": [{"const": False}, {"type": "object", "properties": {
         "count": {"anyOf": [{"type": "integer", "minimum": 1}, {"const": "auto"}]},
         "on": {"enum": ["auto", "cover", "base"], "description": "the half the hooks hang from"},

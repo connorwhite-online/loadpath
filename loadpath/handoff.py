@@ -37,6 +37,7 @@ how each value was found. Nothing in the exterior is changed.
 from __future__ import annotations
 
 import json
+import math
 import os
 import time
 
@@ -226,7 +227,10 @@ def assembly_paths(components: list, order: list, fixed: list, exit_bounds, tol:
                 # a few of the points first: where they already hit, all of them do
                 few = P[::max(len(P) // 400, 1)]
                 exits = cands[:1] if hint_exit and hint is not None and not isinstance(hint, list) else cands
-                for s in np.arange(0.5, max_slide + 1e-9, 0.5):
+                # (a snug part first aside by no more than what it hits: a watch's
+                # USB socket catches 0.28 mm of the display opening's rim)
+                hair = [math.ceil(20 * r["penetration"]) / 20 for r in tried[:len(exits)] if 0 < r["penetration"] < 0.5]
+                for s in hair + list(np.arange(0.5, max_slide + 1e-9, 0.5)):
                     for d2 in exits:
                         for d1 in cands:
                             if abs(float(d1 @ d2)) > 0.5:
