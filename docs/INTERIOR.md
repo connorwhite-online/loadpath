@@ -9,7 +9,7 @@ bodies of what goes in them, and says how good the inside is: whether every
 part is located and held, has room for tolerances, lines up with its
 opening, goes in, comes out and stays shut, and how the plastic and the
 space are spent. An interior can pass every strength check and fail all of
-these.
+these. What a pass promises about parts going together, and how often it is wrong, is [FIT.md](FIT.md).
 
 ```
 python -m loadpath interior puck-out/enclosure          # what `loadpath enclosure --run` wrote

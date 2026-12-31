@@ -1,0 +1,103 @@
+# The fit and assembly standard
+
+What a pass has to mean: **the real parts, at the worst sizes their process and their datasheets allow, go together in
+some working order, stay together, and line up.** That holds for an enclosure round its electronics and for a mechanical
+assembly alike. This page says what is promised, which check answers for it, what each check cannot see, and how often the checks are wrong.
+It is the target; [What is true today](#what-is-true-today) says how far off it is.
+
+The checks are the ones in [INTERIOR.md](INTERIOR.md) (`python -m loadpath interior PRODUCT`) and
+[TOLERANCES.md](TOLERANCES.md). There is no second set.
+
+## Six questions, asked of every part
+
+| question | a pass guarantees | read by |
+|---|---|---|
+| `in`: does it go in? | in one working order for the whole product, every part has a path from outside to its seat that touches nothing, as a rigid body; only a declared snap or a soft part may bend, by no more than its material allows | `assembly` |
+| `seats`: does it reach its place? | nothing keeps it off its seat or runs into it: no shared volume with any other part, bought or made | `clearance` |
+| `held`: does it stay? | something stops each of the six slides and six turns, within the play the seat is drawn with; whatever is said to hold it (screw, snap, glue) is there in the geometry and engages | `holding`, `assembly` |
+| `linesUp`: does it meet its opening or mate? | port, button, light or shaft sits in its opening with the play, the tilt and every tolerance between them used up in the bad direction | `openings`, `interiorfits` |
+| `room`: can a hand, a tool and a cable reach it? | the plug that mates with it, the cable's bend, and the driver of each screw have a clear path while they are needed | `openings` (plug from outside), `wiring` |
+| `closes`: does the product shut and stay shut? | the halves meet with every part inside, their lips enter, each snap reaches its undercut without passing its strain, each screw finds its thread | `seams`, `assembly`, `interiorfits` |
+
+**Worst case.** Each question is answered at the limits: bought parts at the end of their datasheet or class tolerance
+that hurts, made faces out by the accuracy of their process and closed by its bias (`interiorfits.TOLERANCES`,
+`dfm_reference.MATERIALS`, `fits.HOLES`). A chain of three or more independent dimensions may be read as a root sum square when the
+row says so and gives the share that will not fit. A row read only as drawn is not a pass of the question; it says `"case": "drawn"`.
+
+**Undecided is not a pass.** A check that cannot tell (no path found within its search, a screw with no position given, an accuracy nobody
+published) answers `unmeasured` and names what it needs. One undecided question means the product does not pass. "No path found" is
+written as that, never as "cannot be assembled": the searches are finite.
+
+**A declaration is a claim to check.** `held: "snap"` says a snap is meant to be there. It is a pass when the hook and its undercut are found and
+overlap, a fail when they are not, and undecided when the geometry cannot show it (glue, a magnet).
+
+## The report
+
+`interior.json` gains one block. Rows keep the names of [INTERIOR.md](INTERIOR.md#the-report); a row that answers one of the six
+questions says so with `fit` (the question), `part` and `case` (`worst` or `drawn`).
+
+```json
+"fit": {"verdict": "undecided",
+        "parts": {"board": {"in": "pass", "seats": "pass", "held": "fail", "linesUp": "n/a", "room": "undecided", "closes": "n/a"}},
+        "needs": ["board: room: the plug of J2 (give `mates` with its size)"]}
+```
+
+`verdict` is `fail` if any answer is, else `undecided` if any is, else `pass`. `n/a` is only for a question that cannot apply (a battery has no
+opening) and its row says why.
+
+New optional fields of the product file, so that a fit can be asked about. All are mm in the closed product's frame:
+
+```json
+{"parts": [{"id": "lid", "held": {"by": "screw", "screws": [{"size": "M2.5", "head": [4, 4, 21], "toward": "-z", "length": 8}]}},
+           {"id": "door", "held": {"by": "snap", "hooks": [{"at": [0, 10, 5], "toward": "+x", "undercut": 0.6, "length": 7, "thickness": 1.2}]}}],
+ "components": [{"id": "J2", "installedOn": "board", "mates": {"toward": "+x", "size": [9, 6, 4.5], "cable": 3}}],
+ "fits": [{"inner": "shaft", "outer": "bearing", "class": "H7/g6"}],
+ "moves": [{"part": "arm", "about": "+z", "at": [0, 0, 0], "range": [-90, 90]}]}
+```
+
+## What each check cannot see
+
+| check | blind to |
+|---|---|
+| `assembly` | an overlap thinner than its 0.2 mm grid (a ledge 0.15 mm over each edge of a board reads as open); tolerances (sizes are as drawn); turning while sliding; tilts past 45 degrees or about more than 25 pivots; soft parts and cables; whether hands can hold the part on that path |
+| `assembly`, stays shut | whether the snap or screw it is told of exists |
+| `clearance` | one made part inside another: it reads components only |
+| `holding` | friction and glue; a hold that only exists while the cover is on is not told apart from one that is there during assembly |
+| `openings` | tolerances past a root sum square of two; an opening the brief never mentions; the board's tilt in its seat |
+| `seams` | how much a lip overlaps the wall it should enter, and whether it still enters once printed |
+| `wiring` | connectors inside the product, their plugs, the bend of a stiff lead, a cable pinched as the halves close |
+| `interiorfits` | the play of the lip between halves, a screw's clearance hole, tilt |
+| all | mechanical fits (shaft in bearing, pin in bore, bolt against its thread), parts that move, drivers and fingers, creep, warping |
+
+## How reliable the checks are
+
+Two counts, from a set that is part of the repository and runs in CI:
+
+- **Missed faults.** Good assemblies with one known fault put in, wrong by construction: a part 0.3 mm over its gap, a path
+  closed, a stop taken away, a port moved, a hook that reaches nothing. A fault counts as caught only when a row about *that part and that question*
+  fails; undecided is counted apart; any other result is a miss. The size of the smallest fault caught is reported too.
+- **False alarms.** Products people build and ship, from their makers' own CAD (`loadpath/evals/interiors`), and the good assemblies before
+  the fault went in. Every failing answer is looked at: either the check is wrong and is mended, or the reason it stands is written down.
+
+The target is no missed fault, no unexplained false alarm, and fewer undecided answers each time. A limit never moves to get there.
+Some faults are kept back from whoever mends the checks, so that a check is not fitted to the examples.
+
+## What is true today
+
+First count, 2026-12-31, on box assemblies with closed-form gaps (PA12 by SLS, a routed board; and a cap held by a bead, PETG by FDM):
+
+| question | faults put in | caught | missed |
+|---|---|---|---|
+| `in` | 2 | 1 | a ledge all round, 0.3 mm smaller than the board: read as "comes out: +z" |
+| `seats` | 3 | 3 | |
+| `held` | 2 | 2 | |
+| `linesUp` | 4 | 4 | |
+| `closes` | 5 | 0 | a lip 0.3 mm into the wall; a lip with 0.1 mm of room; a snap with no hook; a snap 4 mm from its groove; a screw with no hole |
+| worst-case size of a seat | 1 | 1 | |
+| `room` | | | cannot be asked yet: inner plugs, cable bends, drivers |
+| mechanical fits and moving parts | | | cannot be asked yet |
+
+So 11 of 17 are caught, and every miss but one is in how the product closes. A pass today does not promise that the halves meet.
+
+False alarms: on the multisensor, TinyWATCH and Omi, two fit readings fail, both for a USB-C socket set 1.3 and 1.9 mm behind its
+wall in an opening smaller than the largest plug USB-IF allows. Both stand: a thin plug works, the largest does not.

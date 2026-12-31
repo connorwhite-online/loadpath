@@ -10,6 +10,7 @@ Start with the [quickstart](quickstart.md), then [for agents](agents.md). Every 
 - [Capabilities](CAPABILITIES.md): everything loadpath can do, in detail.
 - [How much to trust it](VALIDATION.md): what each model has been checked against. Results are simulated.
 - [How loadpath is evaluated](EVALUATION.md): the layers of checks, the real parts and industries, the held-out set, what fails today.
+- [Fit and assembly](FIT.md): what a pass promises about parts going together, what each check cannot see, and how many known faults it misses.
 - [Interior reviews](INTERIOR-REVIEWS.md): real products cut open next to what loadpath made of them, and what is wrong.
 - [One render in](ONESHOT.md): a product picture and a parts list to a finished product, the benchmark and its score.
 - [Vision and gaps](VISION.md) and [what to work on next](NEXT.md): what is not done.
