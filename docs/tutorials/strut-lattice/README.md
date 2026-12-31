@@ -7,8 +7,8 @@ filled with an octet strut lattice instead of solid. The solid link's own
 stress decides how thick the struts and the rim round the link's edge are,
 `loadpath tune` scales both until the lattice part just holds the robot-arm goal
 of SF 2 (the lattice analyzed homogenized), and `loadpath field` meshes it
-and checks it: one body, no thin walls, powder drains. The part is 31%
-lighter than the solid link. About 12 minutes on 4 cores, 4 with `--quick`.
+and checks it: one body, no thin walls, powder drains. The part is 30%
+lighter than the solid link. About 18 minutes on 4 cores, 7 with `--quick`.
 
 The brief was a lattice that follows the part's shape (a conformal
 lattice). loadpath has one, and it is shown at the end against the one
@@ -81,16 +81,15 @@ loadpath tune forearm.json --out tune/
 Each candidate is analyzed with the lattice homogenized (a strut is far
 finer than an analysis grid: each cell gets the octet's modulus and stress
 concentration at the local strut diameter, from lattice.py's unit-cell
-fits). `tune/tune.json`'s `best`: rim up to **3.4 mm**, struts at **1 mm**
-throughout, 31.0 g, SF 2.04 on the search's grid and **2.32 checked on a
-grid twice as fine**, 1.12 mm at the wrist. `tune/tuned.json` is the graph
-with those numbers in.
+fits, softened and weakened to what printed lattices measure:
+docs/VALIDATION.md). `tune/tune.json`'s `best`: rim up to **1.24 mm**,
+struts up to **1.61 mm**, 31.7 g and **SF 2.17 checked on a grid twice as
+fine**, 1.97 mm at the wrist. `tune/tuned.json` is the graph with those
+numbers in.
 
-The search moved the material out of the struts and into the rim: the
-start (rim to 2 mm, struts to 2.4) read 38.6 g and SF 2.53. In a link
-loaded in bending, the material at the edge does the work; the lattice
-between the rims carries shear and holds them apart, and 1 mm struts are
-enough for that.
+The start (rim to 2 mm, struts to 2.4) read 38.1 g with more than twice the
+strength it needs. The search thins both: struts to 1.3 mm at the same rim
+weigh 29.4 g and fail at 1.62 on the fine grid.
 
 ## 3. Mesh it and check it
 
@@ -101,16 +100,12 @@ loadpath field tune/tuned.json --base-dir . --out out/
 `--base-dir .` because the graph's study path is relative to this folder.
 `out/forearm.stl` is the part and `out/report.json`:
 
-- `mass` **32.6 g**, `bodies` 1, `watertight` true;
+- `mass` **32.8 g**, `bodies` 1, `watertight` true;
 - `printability.ok` true: the thinnest walls are the 1 mm struts
-  (`wallP1Mm` 0.79 on the check's grid, within its tolerance of the
-  0.8 mm minimum);
-- `drains`: SLS powder needs a 4 mm opening to get out, and the gaps
-  between the octet's struts at the open faces are smaller than that, so
-  the whole core reads as one 12.8 cm³ sealed void. loadpath drills two
-  6 mm drain holes at the calmest sites it finds (27% and 50% of the solid
-  link's peak stress) and fills 19 pockets of about 1 mm³ (`sealedAfter` 0,
-  `ok` true);
+  (`wallP1Mm` 0.93, over the 0.8 mm minimum);
+- `drains`: the core is open to the powder through the struts at the flat
+  faces, so nothing is drilled; loadpath fills 8 sealed pockets of about
+  1 mm³ (`sealedAfter` 0, `ok` true);
 - `lattices.core`: a third of the octet's strut length is horizontal
   (`unsupportedFraction` 0.33), which would bridge on FDM; on SLS the
   powder holds it.
@@ -122,12 +117,12 @@ Full grid, as the commands above run:
 | | mass | safety factor | wrist deflection | bodies | printability |
 |---|---|---|---|---|---|
 | solid link (`solid/`) | 47.0 g | 9.2 | 0.79 mm | 1 | |
-| tuned lattice, homogenized (`tune/tune.json` `best`) | 31.0 g | **2.32** (fine grid) | 1.12 mm | | |
-| **tuned lattice, meshed (`out/`)** | **32.6 g** (31% lighter) | | | **1** | **ok**, 2 drains |
+| tuned lattice, homogenized (`tune/tune.json` `best`) | 31.7 g | **2.17** (fine grid) | 1.97 mm | | |
+| **tuned lattice, meshed (`out/`)** | **32.8 g** (30% lighter) | | | **1** | **ok**, no powder sealed |
 
-The meshed part weighs 5% more than the homogenized analysis counted (node
-fillets and the joins to the rim and collars). It is 31% lighter than the
-solid link but deflects 40% more, and a solid link shaped by topology
+The meshed part weighs 4% more than the homogenized analysis counted (node
+fillets and the joins to the rim and collars). It is 30% lighter than the
+solid link but deflects 2.5 times as much, and a solid link shaped by topology
 optimization to SF 2 would be lighter still: as
 [docs/fields.md](../../fields.md) says, a lattice costs mass per unit of
 stiffness. Strut lattices earn their place where sheets and solids don't:
@@ -135,7 +130,8 @@ open cells, energy absorption, parts that are mostly air.
 
 ## The conformal lattice
 
-[`forearm-conformal.json`](forearm-conformal.json) is the tuned part with
+[`forearm-conformal.json`](forearm-conformal.json) is an earlier tuned
+part (rim to 3.4 mm, struts at 1 mm) with
 the core laid along the link's surface (`"frame": {"type": "conformal",
 "surface": "inset", "axis": "x"}`, the envelope taken 1 mm in so the outer
 nodes sit under the skin). Not run by the tests (6 minutes):
@@ -144,7 +140,7 @@ nodes sit under the skin). Not run by the tests (6 minutes):
 loadpath field forearm-conformal.json --out conformal/
 ```
 
-Same mass, 32.6 g, but **20 bodies** (loose fragments of strut) and
+It weighs 32.6 g, but **20 bodies** (loose fragments of strut) and
 `printability.ok` false: a quarter of the surface reads under the 0.8 mm
 minimum (`thinAreaFraction` 0.26) and the mesh has overlapping shells. On
 this link the conformal frame lays its first layer of nodes along the skin
@@ -164,9 +160,8 @@ a cartesian cell and let a skin or rim follow the shape.
 
 The same commands with `--quick` (or `LOADPATH_QUICK=1`) analyze the solid
 link on 30k cells without hotspot submodels, tune with 6 analyses instead
-of 12 and mesh at 0.4 mm: about 4 minutes in all. The tune stops earlier,
-before it has moved all the material into the rim (rim to 1.95 mm, struts to
-1.6 mm, 32.3 g, SF 2.10 checked; 33.6 g meshed); the part meshes as one
+of 12 and mesh at 0.4 mm: about 7 minutes in all. The tune stops at a
+thicker rim (rim to 1.95 mm, struts to 1.6 mm, 32.3 g, SF 2.10 checked; 33.6 g meshed); the part meshes as one
 body and prints. With thicker struts on a coarser grid the drain search
 can read the core as open or sealed, so it drills between none and three
 holes; either way no powder is left sealed. CI runs this tutorial that way
