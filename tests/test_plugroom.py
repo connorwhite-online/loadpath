@@ -222,3 +222,30 @@ def test_a_plug_nobody_described_is_undecided_and_says_what_it_needs(name, mates
     else:
         (q,) = got.values()
         assert q["verdict"] == "unmeasured" and q["part"] == name and "`mates`" in q["why"]
+
+
+def test_an_enclosures_leads_leave_from_the_port_where_the_part_was_placed(tmp_path):
+    import json
+    from loadpath.interior import product_from_enclosure
+    tm(box((1, 1, 1), (0, 0, 0))).export(tmp_path / "half.stl")
+    # the board is turned a quarter about z, then moved: its port at (10, 0, 1) facing +x goes to (5, 17, 4) facing +y
+    turn = [[0, -1, 0, 5], [1, 0, 0, 7], [0, 0, 1, 3], [0, 0, 0, 1]]
+    put = lambda n, d: (tmp_path / n).write_text(json.dumps(d))                          # noqa: E731
+    put("p.study.json", {"name": "p", "keepOut": []})
+    put("enclosure.json", {"placement": {"components": {"board": {"matrix": turn}}}})
+    port = {"id": "J1", "at": [10, 0, 1], "direction": "+x"}
+    put("brief.json", {"name": "p", "components": [{"id": "board", "ports": [port]}, {"id": "cell"}], "wires": [
+        {"id": "a", "from": "board.J1", "to": "cell.lead"}, {"id": "b", "from": {"at": [1, 2, 3], "direction": "-z"}, "to": "board.J2"}]})
+    a, b = product_from_enclosure(str(tmp_path), {"shell": str(tmp_path / "half.stl")})["wires"]
+    assert a["from"]["component"] == "board" and a["from"]["at"] == pytest.approx([5, 17, 4])
+    assert a["from"]["direction"] == pytest.approx([0, 1, 0])
+    assert a["to"] == {"component": "cell"}                 # it has no such port: from anywhere on it
+    assert b["from"] == {"at": [1, 2, 3], "direction": "-z"} and b["to"] == {"component": "board"}
+
+
+def test_a_lead_that_leaves_into_a_wall_does_not_get_out():
+    ask = lambda **port: read(open_box(lid=box((80, 50, 2), (0, 0, 16)), comps=[CELL], wires=[lead(  # noqa: E731
+        4.0, **{"from": {"component": "cell", **port}})]))["lead"]["verdict"]
+    assert ask() == "pass"                                  # from anywhere on the cell
+    assert ask(at=[60, 25, 6], direction="-x") == "pass"
+    assert ask(at=[74, 25, 6], direction="+x") == "fail"    # 4 mm to the wall, and it needs 4 of bend and 1 of itself

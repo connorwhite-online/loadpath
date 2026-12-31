@@ -458,7 +458,8 @@ def product_from_enclosure(out_dir: str, parts: dict | None = None) -> dict:
     ops = [{"id": (given[i].get("id") if i < len(given) and isinstance(given[i], dict) else None) or f"opening-{i}",
             **{a: o[a] for a in ("shape", "inward") if a in o}} for i, o in enumerate(sk.get("openings") or [])]
     pushes = (brief.get("loads") or {}).get("press") or []
-    wires = [{**w, "from": _wire_end(w.get("from")), "to": _wire_end(w.get("to"))} for w in brief.get("wires") or []]
+    placed = _placed(out_dir) if brief.get("wires") else {}
+    wires = [{**w, **{k: _wire_end(w.get(k), said, placed) for k in ("from", "to")}} for w in brief.get("wires") or []]
     return {"name": study["name"], "exterior": study.get("designSpace"), "parts": found, "components": comps,
             "openings": ops, "assembly": brief.get("assembly"), "wires": wires,
             **({"wall": brief["skin"]} if isinstance(brief.get("skin"), (int, float)) and brief["skin"] else {}),
@@ -503,8 +504,27 @@ def _pads(plan: dict) -> dict:
             for d, v in (plan.get("stops") or {}).items() for q in v if str(q.get("by")).startswith("pad:")}
 
 
-def _wire_end(e):
-    return (e.get("component") or e.get("part") or e.get("body")) if isinstance(e, dict) else e
+def _placed(out_dir) -> dict:
+    """{component: (rotation, translation)} the placement gave it."""
+    p = os.path.join(out_dir, "enclosure.json")
+    got = ((json.load(open(p)).get("placement") or {}).get("components") or {}) if os.path.exists(p) else {}
+    m = {i: np.asarray(c["matrix"], float) for i, c in got.items() if c.get("matrix")}
+    return {i: (q[:3, :3], q[:3, 3]) for i, q in m.items()}
+
+
+def _wire_end(e, comps, placed):
+    """A brief's wire end ("board.J1", or a port in the product's frame) as {component?, at, direction}: where the lead leaves
+    in the placed product. Only the component when its port or its place is not known: the lead may then leave it anywhere."""
+    from .wires import _port_world
+    if isinstance(e, dict):
+        name = e.get("component") or e.get("part") or e.get("body")
+        return {**({"component": name} if name else {}), **{k: e[k] for k in ("at", "direction") if k in e}}
+    name = str(e).partition(".")[0]
+    try:
+        q = _port_world(e, comps, placed)
+    except ValueError:
+        q = None
+    return {"component": name, **({k: [float(x) for x in q[k]] for k in ("at", "direction")} if q else {})}
 
 
 def _kind(c: dict) -> tuple[str | None, str | None]:

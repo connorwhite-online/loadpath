@@ -59,7 +59,7 @@ that is itself printed can give its `process` and `material`. A `snap` is still 
 
 Three more fields sharpen the reading. `wires`, `[{"from": "cell", "to":
 "board", "diameter": 2}]`, says what has to be wired (an enclosure's own
-`wires` are read); `minBendRadius` and `length`, mm, sharpen it. A connector says what plugs into it with `mates`,
+`wires` are read, each end at its port and the way it leaves there; an end may say so itself with `{"component", "at", "direction"}`); `minBendRadius` and `length`, mm, sharpen it. A connector says what plugs into it with `mates`,
 `{"toward": "-x", "size": [6, 8, 5], "travel": 4, "cable": 2}`: `toward` is the way the plug goes on, `size` its extents
 along x, y and z where it stands out of the socket, `travel` how far it slides before it is off (left out: all of `size`), `cable` its width in mm or
 a cable of [WIRES.md](WIRES.md), `leaves` the way the cable goes if not straight back, `at` the middle of the socket's mouth if that is not
