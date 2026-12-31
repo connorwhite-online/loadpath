@@ -1582,6 +1582,131 @@
    ]
   },
   {
+   "id": "ubo-case-step",
+   "name": "Ubo Pod, frame",
+   "url": "https://raw.githubusercontent.com/ubopod/ubo-mechanical/225c9d7beb4d2f8c32b7fe8ec26679573b362fd0/ubo-pod/enclosure/aluminum-case-v3.step",
+   "licence": "CERN-OHL-S-2.0",
+   "units": "mm",
+   "kind": "desktop computer case and its boards",
+   "publicOk": true,
+   "sha256": "9cb3b249dddf0a2a3c6d94e511ac966e67e4be3b39cba12dcc953bb9ed809b6b",
+   "bytes": 558080,
+   "pinned": "2026-12-31",
+   "industry": "consumer-electronics",
+   "process": [
+    "cnc-machining"
+   ],
+   "physics": [
+    "enclosure"
+   ],
+   "truth": "exact CAD",
+   "realSizeMm": [
+    99.2,
+    130.0,
+    40.2
+   ]
+  },
+  {
+   "id": "ubo-cover-step",
+   "name": "Ubo Pod, back cover",
+   "url": "https://raw.githubusercontent.com/ubopod/ubo-mechanical/225c9d7beb4d2f8c32b7fe8ec26679573b362fd0/ubo-pod/bottom-cover/bottom-cover-v2.step",
+   "licence": "CERN-OHL-S-2.0",
+   "units": "mm",
+   "kind": "desktop computer case and its boards",
+   "publicOk": true,
+   "sha256": "16084b3b84addbbfc66a8f5371a0edc17725370538690c0661cb335d74ba36ed",
+   "bytes": 1356800,
+   "pinned": "2026-12-31",
+   "industry": "consumer-electronics",
+   "process": [
+    "fdm"
+   ],
+   "physics": [
+    "enclosure"
+   ],
+   "truth": "exact CAD",
+   "realSizeMm": [
+    99.2,
+    130.0,
+    23.2
+   ]
+  },
+  {
+   "id": "ubo-ring-step",
+   "name": "Ubo Pod, front light ring",
+   "url": "https://raw.githubusercontent.com/ubopod/ubo-mechanical/225c9d7beb4d2f8c32b7fe8ec26679573b362fd0/ubo-pod/led-ring/led-ring-v2.step",
+   "licence": "CERN-OHL-S-2.0",
+   "units": "mm",
+   "kind": "desktop computer case and its boards",
+   "publicOk": true,
+   "sha256": "3f44518751d97ed18e858ffabd5e3f24076b009486a9d247293615e1e3c3fde3",
+   "bytes": 194313,
+   "pinned": "2026-12-31",
+   "industry": "consumer-electronics",
+   "process": [
+    "fdm"
+   ],
+   "physics": [
+    "enclosure"
+   ],
+   "truth": "exact CAD",
+   "realSizeMm": [
+    99.2,
+    130.1,
+    6.5
+   ]
+  },
+  {
+   "id": "ubo-side-pcb-step",
+   "name": "Ubo Pod, side board, 897 solids",
+   "url": "https://raw.githubusercontent.com/ubopod/ubo-mechanical/225c9d7beb4d2f8c32b7fe8ec26679573b362fd0/ubo-pod/pcb/side-pcb-v9.step",
+   "licence": "CERN-OHL-S-2.0",
+   "units": "mm",
+   "kind": "desktop computer case and its boards",
+   "publicOk": true,
+   "sha256": "8613359cd274f64da3368054950d04cc948420be8496e794bf586ddb84a3a1f0",
+   "bytes": 28824338,
+   "pinned": "2026-12-31",
+   "industry": "consumer-electronics",
+   "process": [
+    "cnc-machining"
+   ],
+   "physics": [
+    "enclosure"
+   ],
+   "truth": "exact CAD",
+   "realSizeMm": [
+    95.2,
+    69.5,
+    24.6
+   ]
+  },
+  {
+   "id": "ubo-top-pcb-step",
+   "name": "Ubo Pod, front board, 1530 solids",
+   "url": "https://raw.githubusercontent.com/ubopod/ubo-mechanical/225c9d7beb4d2f8c32b7fe8ec26679573b362fd0/ubo-pod/pcb/top-pcb-v10.step",
+   "licence": "CERN-OHL-S-2.0",
+   "units": "mm",
+   "kind": "desktop computer case and its boards",
+   "publicOk": true,
+   "sha256": "319b290d2935d1bf2a441a9a989ebdb48d79f21ab8812c8cffedf63b993a7976",
+   "bytes": 47362657,
+   "pinned": "2026-12-31",
+   "industry": "consumer-electronics",
+   "process": [
+    "cnc-machining"
+   ],
+   "physics": [
+    "enclosure"
+   ],
+   "truth": "exact CAD",
+   "realSizeMm": [
+    92.2,
+    122.0,
+    24.0
+   ]
+  },
+  {
    "id": "esphome-multisensor-board",
    "name": "ESPHome indoor multi-sensor, assembled board with radar, PIR and CO sensor, 1372 solids",
    "url": "https://raw.githubusercontent.com/mikelawrence/esphome-indoor-multi-sensor-hardware/243d313abb0f47a7e564dfbe05cc77ee934c1392/pcb/meta/ESPHome-Indoor-Multi-Sensor-PCB-Assembly-3D-Model.step",

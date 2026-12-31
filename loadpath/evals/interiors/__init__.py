@@ -16,7 +16,7 @@ import os
 
 import numpy as np
 
-PRODUCTS = ("tinywatch", "multisensor", "omi")
+PRODUCTS = ("tinywatch", "multisensor", "omi", "ubo")
 
 
 def source(source_id: str) -> str:
@@ -134,21 +134,22 @@ def union(meshes: list):
     return trimesh.Trimesh(r.vert_properties[:, :3], r.tri_verts)
 
 
-def board_body(parts: list, toward: list):
-    """An assembled board as one body: a chip drawn a solder joint above the board is stretched 0.2 mm `toward` it.
+def board_body(parts: list, toward: list, gap: float = 0.2, detail: float = 0.0):
+    """An assembled board as one body: a chip drawn a solder joint above the board is stretched `gap` mm
+    `toward` it. Edges under `detail` mm are collapsed.
     (`loadpath enclosure` wraps a component of several bodies, for minutes, and grows it.)"""
     big = max(parts, key=lambda m: abs(m.volume))
     legs = []
     for m in parts:
         if m is not big:
             c = m.copy()
-            c.apply_translation(0.2 * np.asarray(toward, float) * (1 if (m.centroid - big.centroid) @ toward < 0 else -1))
+            c.apply_translation(gap * np.asarray(toward, float) * (1 if (m.centroid - big.centroid) @ toward < 0 else -1))
             legs.append(c)
     import manifold3d as m3
     import trimesh
     ps = sorted(_manifold(union(parts + legs)).decompose(), key=lambda k: -k.volume())
     keep = [ps[0]] + [k for k in ps[1:] if k.volume() > 0.02 * ps[0].volume()]        # a loose pin or label is dropped
-    r = m3.Manifold.batch_boolean(keep, m3.OpType.Add).to_mesh()
+    r = m3.Manifold.batch_boolean(keep, m3.OpType.Add).simplify(detail).to_mesh()
     shells = trimesh.Trimesh(r.vert_properties[:, :3], r.tri_verts, process=False).split(only_watertight=False)
     return union([q for q in shells if q.volume > 0])           # closed voids inside a chip are filled
 
