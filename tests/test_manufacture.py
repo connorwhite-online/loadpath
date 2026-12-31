@@ -89,6 +89,48 @@ def test_machinable_access_tool_and_floors():
     assert (~b5[4, 4]).sum() == 4
 
 
+def test_a_deep_pocket_takes_a_cutter_that_reaches():
+    """A cutter stands four of its diameters out of its holder: past that the pocket needs a wider one, or is filled."""
+    acc = Access("milling", [(2, 1)], axes=3, tool_radius=3.0, reach=4.0)
+    def left(width, depth):
+        s = np.zeros((80, 80, 60), bool)
+        s[5:75, 5:75] = True
+        c = slice(40 - width // 2, 40 + width // 2)
+        s[c, c, 60 - depth:] = False
+        return machinable(s, acc, 1.0)[40, 40, 60 - depth:].sum()
+    assert left(8, 24) == 0 and left(8, 32) == 8          # 6 mm cutter: 24 mm, and an 8 mm one leaves no corner to stand in
+    assert left(14, 48) == 0 and left(14, 56) == 8        # 12 mm cutter: 48 mm
+    # the same depth beside an open edge still keeps the holder off the wall
+    s = np.zeros((80, 80, 60), bool)
+    s[40:, :, :] = True
+    s[:, :, :4] = True
+    assert machinable(s, acc, 1.0)[10, 40, 4:].sum() == 0 and machinable(s, acc, 1.0)[37, 40, 4:].sum() == 0
+
+
+def test_a_side_bore_is_a_set_up_and_picks_the_milling_sides():
+    from loadpath.manufacture import _label, extra_sides, milling_sides
+
+    def box(lo, hi):
+        return {"type": "box", "min": lo, "max": hi}
+
+    def bore(axis, center, height, r):
+        return {"type": "cylinder", "axis": axis, "center": center, "length": height, "r": r}
+    d = {"designSpace": box([0, 0, 0], [40, 30, 20]), "material": "6061-t6", "pitch": 2,
+         "keepOut": [{"id": "bore", "shape": bore("y", [20, 15, 10], 32, 4)},
+                     {"id": "blind", "shape": bore("z", [30, 15, 15.5], 11, 2)}],
+         "supports": [{"shape": box([0, 0, 0], [1, 30, 20])}],
+         "loads": [{"shape": box([39, 0, 0], [40, 30, 20]), "force": [0, 0, -100]}]}
+    s = study_from_dict(d)
+    # cut from +-z the bore along y is one more side; cut along y the blind hole is; along x both are
+    assert [_label(x) for x in milling_sides(s)] == ["+z", "-z", "+y"]
+    g = np.ones((40, 30, 20), bool)
+    c = np.indices(g.shape).reshape(3, -1).T + 0.5
+    for q in s.keep_out:
+        g &= ~q.shape.contains(c).reshape(g.shape)
+    more, never = extra_sides(g, s.keep_out, [(0, 1), (0, -1)], 1.0, (0, 0, 0))
+    assert {m[0] for m in more} == {1, 2} and not never
+
+
 def test_spec_and_errors():
     s = study_from_dict({**BEAM, "milling": {"axes": 5, "toolDiameter": 6}})
     assert len(s.access.directions) == 6 and s.access.tool_radius == 3.0
@@ -406,6 +448,8 @@ def test_an_outcome_never_tet_confirmed_says_so_not_failed():
 TESTS = [
     test_access_filter_gradient,
     test_machinable_access_tool_and_floors,
+    test_a_deep_pocket_takes_a_cutter_that_reaches,
+    test_a_side_bore_is_a_set_up_and_picks_the_milling_sides,
     test_spec_and_errors,
     test_casting_leaves_no_undercut,
     test_milling_with_cutter_from_top,

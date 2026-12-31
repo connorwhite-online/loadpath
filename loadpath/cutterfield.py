@@ -17,6 +17,11 @@ in slices across the axis, from points on each contour between grid nodes
 (the walls), and on the height the cutter comes down to over each column (the
 floors). The one that puts the surface nearer is used.
 
+A cutter stands only so far out of its holder (`Access.cutters`), so its
+centre is also kept the holder's radius away from whatever stands higher than
+that above its tip, and each wider cutter reaches deeper: what a set of them
+leaves is the overlap of what each does.
+
 The cutter is a flat end mill, as in `manufacture.machinable`, taken MARGIN
 larger than drawn. A fill thinner than FILM (the tolerance the wall is milled
 to) is left out, so where the part was reachable its surface does not move.
@@ -76,31 +81,37 @@ def _contour(f):
     return np.concatenate(out) if out else np.zeros((0, 2))
 
 
-def _slice_closed(s, r):
-    """A slice's material grown by r and shrunk back (cells): negative inside, exact near its edge; -inf deep inside."""
+def _to_contour(f, about):
+    """Distance (cells) from every cell to where a 2D field turns negative: exact within BAND of `about`, else by whole
+    cells. None when it never does."""
     from scipy.spatial import cKDTree
 
-    pts = _contour(s)
-    if not len(pts):
-        return np.where(s < 0, -np.inf, r)
-    solid = s < 0
-    rough = ndimage.distance_transform_edt(~solid)
-    grown = np.where(solid, -r, 1.0)                  # < 0 where the cutter's centre cannot stand
-    q = np.argwhere(~solid & (rough < r + BAND))
-    if len(q):
-        grown[tuple(q.T)] = cKDTree(pts).query(q, workers=-1)[0] - r
-    centre = _contour(grown)
-    out = np.full(s.shape, -np.inf)
-    stand = grown >= 0
-    out[stand] = r
-    if not len(centre):
-        return out
-    rough = ndimage.distance_transform_edt(~stand)
-    q = np.argwhere(~stand & (rough < r + BAND))
-    if len(q):
-        c = r - cKDTree(centre).query(q, workers=-1)[0]
-        out[tuple(q.T)] = np.where(c < -BAND, -np.inf, c)
-    return out
+    solid = f < 0
+    if not solid.any():
+        return None
+    d = ndimage.distance_transform_edt(~solid)
+    pts = _contour(f)
+    q = np.argwhere(~solid & (np.abs(d - about) < BAND + 1.0))
+    if len(pts) and len(q):
+        d[tuple(q.T)] = cKDTree(pts).query(q, workers=-1)[0]
+    return d
+
+
+def _slice_closed(s, r, high=None, holder=0.0):
+    """A slice's material grown by r and shrunk back (cells): negative inside, exact near its edge; -inf deep inside.
+    `high`: the slice the cutter's holder is level with, which keeps its centre `holder` away."""
+    grown = None                                      # < 0 where the cutter's centre cannot stand
+    for f, by in ((s, r), (high, holder)):
+        d = None if f is None else _to_contour(f, by)
+        if d is not None:
+            grown = d - by if grown is None else np.minimum(grown, d - by)
+    if grown is None:
+        return np.full(s.shape, float(r))
+    back = _to_contour(-grown, r)
+    if back is None:
+        return np.full(s.shape, -np.inf)
+    c = r - back
+    return np.where(c < -BAND, -np.inf, c)
 
 
 def _heights(s):
@@ -116,37 +127,76 @@ def _heights(s):
     return h
 
 
-def blocked(d, axis: int, sign: int, r: float, film: float):
-    """Field (negative inside, in cells) of what a cutter of radius r coming from `sign` of `axis` leaves of d."""
+def _swept(d, axis: int, sign: int):
+    """The part swept away from a cutter coming from `sign` of `axis`, that axis last and the cutter at its end."""
     g = np.moveaxis(d, axis, -1)
     if sign < 0:
         g = g[..., ::-1]
-    # running minimum from the cutter's side inward
-    s = np.minimum.accumulate(g[..., ::-1], axis=-1)[..., ::-1]
-    if r <= 0:                    # no cutter given: only what no straight tool gets past
-        s = s[..., ::-1] if sign < 0 else s
-        return np.moveaxis(s, -1, axis)
-    pad = int(np.ceil(r)) + 2
-    s = np.pad(s, ((pad, pad), (pad, pad), (0, 0)), mode="constant", constant_values=float(r))
-    n = int(np.ceil(r))
-    uu, vv = np.mgrid[-n:n + 1, -n:n + 1]
-    disk = uu ** 2 + vv ** 2 <= r * r
-    h = ndimage.maximum_filter(_heights(s), footprint=disk, mode="constant", cval=-np.inf)
-    h = ndimage.minimum_filter(h, footprint=disk, mode="constant", cval=-np.inf)
-    # On a slope the disk's whole cells read as steps in the height, while the slices' contours lie true: the height
-    # is for the floors.
-    level = np.where(np.isfinite(h), h, -2.0 * s.shape[-1])
-    flat = np.hypot(ndimage.sobel(level, 0), ndimage.sobel(level, 1)) / 8.0 < FLOOR_SLOPE
-    out = np.empty_like(s)
-    for k in range(s.shape[-1]):
-        wall = _slice_closed(s[..., k], r)
-        floor = np.where(np.isfinite(h), k - h, np.inf)
-        fill = np.where((np.abs(wall) < np.abs(floor)) | (~flat & np.isfinite(wall)), wall, floor)
-        out[..., k] = np.minimum(s[..., k], fill + film)
-    out = out[pad:-pad, pad:-pad]
+    return np.minimum.accumulate(g[..., ::-1], axis=-1)[..., ::-1]
+
+
+def blocked(d, axis: int, sign: int, tools, film: float):
+    """Field (negative inside, in cells) of what cutters coming from `sign` of `axis` leave of d, each of `tools`
+    (radius, reach below the holder or None, holder radius) taking what it can."""
+    s = _swept(d, axis, sign)
+    out = None
+    for r, reach, holder in tools:
+        left = s if r <= 0 else _one_cutter(s, r, reach, holder, film)
+        out = left if out is None else np.maximum(out, left)
     if sign < 0:
         out = out[..., ::-1]
     return np.moveaxis(out, -1, axis)
+
+
+def _one_cutter(s, r, reach, holder, film):
+    from .manufacture import _disk_max
+
+    n = s.shape[-1]
+    if reach is not None and n <= reach:
+        reach = None
+    pad = int(np.ceil(max(r, holder if reach is not None else 0.0))) + 2
+    s = np.pad(s, ((pad, pad), (pad, pad), (0, 0)), mode="constant", constant_values=float(r))
+    h = _heights(s)
+    tip = _disk_max(h, r)
+    if reach is not None:
+        tip = np.maximum(tip, _disk_max(h, holder) - reach)
+    h = -_disk_max(-tip, r)
+    # On a slope the disk's whole cells read as steps in the height, while the slices' contours lie true: the height
+    # is for the floors.
+    level = np.where(np.isfinite(h), h, -2.0 * n)
+    flat = np.hypot(ndimage.sobel(level, 0), ndimage.sobel(level, 1)) / 8.0 < FLOOR_SLOPE
+    out = np.empty_like(s)
+    for k in range(n):
+        up = k + int(round(reach)) if reach is not None else n
+        wall = _slice_closed(s[..., k], r, s[..., up] if up < n else None, holder)
+        floor = np.where(np.isfinite(h), k - h, np.inf)
+        fill = np.where((np.abs(wall) < np.abs(floor)) | (~flat & np.isfinite(wall)), wall, floor)
+        out[..., k] = np.minimum(s[..., k], fill + film)
+    return out[pad:-pad, pad:-pad]
+
+
+def _cutters_needed(solid, access, pitch):
+    """The smallest cutter, and as few wider ones as clear what it cannot reach down to: each the one that adds most,
+    until what is left to add is under a ten-thousandth of what is cut."""
+    from .manufacture import _cut_from
+
+    def cut(tool):
+        return np.stack([_cut_from(solid, d, [tool], pitch) for d in access.directions]) & ~solid
+
+    first, *more = access.cutters()
+    done = cut(first)
+    left = cut((first[0], None, 0.0)) & ~done         # what its length alone keeps it from
+    least = max(27, 1e-4 * done.sum())
+    used = [first]
+    gains = {t: cut(t) & left for t in more} if left.sum() > least else {}
+    while gains:
+        best = max(gains, key=lambda t: gains[t].sum())
+        if gains[best].sum() <= least:
+            break
+        used.append(best)
+        got = gains.pop(best)
+        gains = {t: g & ~got for t, g in gains.items()}
+    return sorted(used)
 
 
 def closure(designed, drawn, study, design_pitch: float, spread: float, margin: float = MARGIN, film: float = FILM):
@@ -161,13 +211,15 @@ def closure(designed, drawn, study, design_pitch: float, spread: float, margin: 
     import trimesh
 
     acc = study.access
-    radius = float(acc.tool_radius or 0.0) * margin
     mesh = trimesh_from_manifold(designed + drawn if drawn is not None else designed)
     lo, dims, pitch = reach_grid(mesh, acc, design_pitch)
     d = distance(mesh, np.asarray(lo, float), dims, pitch) / pitch
+    # each cutter a margin wider than drawn, and two cells short of its reach, so any grid reads it inside both
+    tools = [(margin * r / pitch, None if reach is None else reach / pitch - 2.0, holder / pitch)
+             for r, reach, holder in _cutters_needed(d < 0, acc, pitch)]
     f = np.full(d.shape, -np.inf, np.float32)
     for a, sign in acc.directions:
-        f = np.maximum(f, blocked(d, a, sign, radius / pitch, film / pitch))
+        f = np.maximum(f, blocked(d, a, sign, tools, film / pitch))
     f = np.clip(f, -4.0, 4.0)
     # The two readings of the fill, and its edge on the part's own surface, meet a fraction of a cell apart: averaged
     # over a cell where material was added, and nowhere else.
@@ -185,4 +237,5 @@ def closure(designed, drawn, study, design_pitch: float, spread: float, margin: 
     if study.preserve:
         # back onto the drawn faces it ran along: a micron either side of one, the union tears its rim
         _snap_to_flat_faces(out, [r.shape for r in study.preserve], pitch, spread, proud=film)
-    return manifold_from_trimesh(out), {"pitch": float(pitch), "radius": radius}
+    return manifold_from_trimesh(out), {"pitch": float(pitch), "radius": tools[0][0] * pitch,
+                                        "cutters": [round(2.0 * t[0] * pitch / margin, 3) for t in tools]}

@@ -2468,6 +2468,9 @@ STUDY_SCHEMA = {
                         "toolDiameter": {**_POS, "description": "mm, smallest cutter: narrower slots and "
                                                                 "tighter inside corners are filled"},
                         "stepDown": {**_POS, "description": "mm between 2.5-axis pocket floors (default 2)"},
+                        "reach": {**_POS, "description": "how far a cutter stands out of its holder, in its own "
+                                                         "diameters (default 4, with toolDiameter): a deeper cut "
+                                                         "takes a wider stock cutter, or is filled"},
                         "rates": {"type": "object", "properties": {
                                       k: {"type": "number", "minimum": 0, "description": d} for k, d in (
                                           ("roughingRate", "cm^3/min removed with a 10 mm end mill"),
@@ -2551,8 +2554,9 @@ STUDY_SCHEMA = {
                         "castSides": {"enum": [1, 2]},
                         "millingDirections": {"type": "array", "minItems": 1,
                                               "items": {"type": "string", "pattern": "^[+-]?[xyz]$"},
-                                              "description": "milled: sides the cutter comes from (default both "
-                                                             "ends of the thinnest axis; 5-axis all six)"},
+                                              "description": "milled: sides the cutter comes from (default the "
+                                                             "fewest that also open every bore; 5-axis all "
+                                                             "six)"},
                         "toolDiameter": {**_POS, "description": "milled: smallest cutter, mm (default 6)"},
                         "screen": {"type": "boolean", "description": "every route on the coarse grid first, "
                                                                      "full runs only for the Pareto fronts and "

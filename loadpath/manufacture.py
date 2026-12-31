@@ -34,8 +34,9 @@ there. Casting two-sided along z is access from +z and -z; 3-axis milling
 from the top is access from +z, the same as a one-sided mold.
 
 The cutter's radius and the 2.5-axis floors are applied exactly to the
-delivered design (`machinable`): the void a flat end mill of that radius can
-sweep from each side, with each pocket's depth rounded up to the step-down,
+delivered design (`machinable`): the void a flat end mill of that radius, or a
+wider one where the cut is deeper than four of its diameters, can sweep from
+each side with its holder clear of the part, with each pocket's depth rounded up to the step-down,
 and everything else in the design space filled. It only adds material, so
 it can only lower stress; the final analysis runs on the filled part. The
 same fill is also held as passive solid inside the optimization once the
@@ -54,7 +55,8 @@ design space's walls), and the delivered part is analysed with it.
 that releases it.
 
 `machining_report` gives a milled part's tool reach (void the smallest
-cutter cannot reach, tool stickout over diameter) and a rough time and
+cutter cannot reach, how many diameters a cutter must stand out of its
+holder) and a rough time and
 cost: roughing with a 10 mm cutter, rest machining with the smallest,
 finishing passes over the machined area, setups from the directions that
 cut, at per-family rates (MACHINING) a study can override.
@@ -107,8 +109,16 @@ MACHINE_RATE = {2.5: 65.0, 3.0: 75.0, 5.0: 120.0}
 PER_SETUP = 40.0
 MACHINING_KEYS = {"roughingRate", "finishFeed", "stockPerKg", "machinePerHour", "perSetup", "stepover",
                   "stockMargin"}
-# tool stickout / diameter past which a cut needs a long-reach tool
-STICKOUT_WARN = 4.0
+# An end mill reaches about four times its diameter past its holder (Hubs, "How to design parts for CNC machining":
+# cutting length "typically 3-4 times their diameter"; read 2026-12-31). Deeper needs a wider cutter, or a long-reach
+# tool that bends and chatters.
+REACH = 4.0
+# the cutters a shop has on the shelf from the study's smallest up, and the collet nut that holds each: (largest
+# cutter, nut's outside diameter), mm: ER 16, 20, 25 and 32 (Rego-Fix ER catalogue, Hi-Q/ER nuts, 2015)
+CUTTERS = (6.0, 8.0, 10.0, 12.0, 16.0, 20.0)
+NUTS = ((10.0, 28.0), (13.0, 34.0), (16.0, 42.0), (20.0, 50.0))
+# turning the part over more than this is excessive (Hubs, same page: three or four is "often acceptable")
+SETUPS_WARN = 4
 # draft read on mesh facets: tolerance (deg) for facet noise, and the
 # extra draft reconstruct builds in so the meshed walls clear the request
 DRAFT_TOL = 0.5
@@ -145,6 +155,19 @@ class Access:
     draft: float = 0.0                # casting: degrees of draft on every wall the mold pulls off
     parting: float | None = None      # casting: parting plane, mm along the draw axis (None: chosen)
     rates: dict | None = None         # milling: cost-model overrides (MACHINING)
+    reach: float | None = None        # milling: how far a cutter stands out of its holder, in its own diameters
+
+    def cutters(self, least: float = 0.0) -> list:
+        """The cutters that may be used, smallest first: (radius, reach below the holder or None, holder radius), mm.
+        The study's own and every stock size above it, none under `least` mm radius unless it is all there is."""
+        if not self.tool_radius:
+            return [(0.0, None, 0.0)]
+        d0 = 2.0 * self.tool_radius
+        if not self.reach:
+            return [(max(self.tool_radius, least), None, 0.0)]
+        ds = [d0] + [d for d in CUTTERS if d > d0]
+        ds = [d for d in ds if d >= 2.0 * least] or ds[-1:]
+        return [(0.5 * d, self.reach * d, 0.5 * next((n for c, n in NUTS if d <= c), d + 30.0)) for d in ds]
 
     def summary(self) -> dict:
         out = {"kind": self.kind, "directions": [_label(d) for d in self.directions]}
@@ -154,6 +177,8 @@ class Access:
                 out["toolDiameter"] = 2.0 * self.tool_radius
             if self.step:
                 out["stepDown"] = self.step
+            if self.reach:
+                out["reach"] = self.reach
         else:
             out["draw"] = _label(self.draw)
             out["sides"] = len(self.directions)
@@ -209,6 +234,10 @@ def parse_milling(v) -> Access | None:
         raise ValueError("milling.stepDown is for 2.5-axis milling (axes: 2.5)")
     if axes == 2.5 and step is None:
         step = 2.0
+    reach = v.get("reach", REACH)
+    if not isinstance(reach, (int, float)) or isinstance(reach, bool) or reach <= 0:
+        raise ValueError("milling.reach is how far a cutter stands out of its holder, in cutter diameters (> 0; "
+                         f"default {REACH:g}, what an ordinary end mill does)")
     rates = v.get("rates")
     if rates is not None:
         if not isinstance(rates, dict) or any(k not in MACHINING_KEYS for k in rates):
@@ -217,7 +246,8 @@ def parse_milling(v) -> Access | None:
             if not isinstance(x, (int, float)) or isinstance(x, bool) or x < 0:
                 raise ValueError(f"milling.rates.{k} is a number >= 0")
     return Access("milling", parsed, axes=axes, tool_radius=0.5 * float(tool) if tool else None,
-                  step=float(step) if step else None, rates=dict(rates) if rates else None)
+                  step=float(step) if step else None, rates=dict(rates) if rates else None,
+                  reach=float(reach) if tool else None)
 
 
 def parse_casting(v) -> Access | None:
@@ -365,47 +395,75 @@ class AccessFilter:
         return out.reshape(self.dims)
 
 
-def _disk(r_cells: float, axis: int) -> np.ndarray:
+def _disk_max(f, r_cells: float):
+    """Largest value of a 2D map within a disk (radius in cells) round each cell: a running maximum along
+    each of the disk's rows, so the cost grows with the radius and not its square."""
     k = int(np.floor(r_cells + 1e-9))
-    i, j = np.mgrid[-k:k + 1, -k:k + 1]
-    d = (i * i + j * j) <= r_cells * r_cells + 1e-9
-    return np.expand_dims(d, axis)
+    if k < 1:
+        return f
+    n = f.shape[1]
+    out = np.full(f.shape, -np.inf)
+    for i in range(-k, k + 1):
+        w = int(np.floor(np.sqrt(max(r_cells * r_cells + 1e-9 - i * i, 0.0))))
+        row = ndimage.maximum_filter1d(f, 2 * w + 1, axis=0, mode="constant", cval=-np.inf) if w else f
+        if i < 0:
+            out[:, :i] = np.maximum(out[:, :i], row[:, -i:])
+        elif i > 0:
+            out[:, i:] = np.maximum(out[:, i:], row[:, :n - i])
+        else:
+            out = np.maximum(out, row)
+    return out
+
+
+def cut_height(h, r: float, reach: float | None = None, holder: float = 0.0, step: float | None = None,
+               n: int | None = None):
+    """How far down one cutter clears each column of a part whose columns stand `h` high (all in cells; -inf or 0 in
+    an empty one): its tip rests on the highest column under it, and no more than `reach` below the highest under its
+    holder. The columns outside the map are empty. `step`: floors only at whole steps below the top, `n`."""
+    r = r if r >= 1.0 else 0.0
+    pad = int(np.ceil(max(r, holder if reach is not None else 0.0))) + 1
+    f = np.pad(np.asarray(h, float), pad, constant_values=-np.inf)
+    tip = _disk_max(f, r)
+    if reach is not None:
+        tip = np.maximum(tip, _disk_max(f, holder) - reach)
+    if step:
+        depth = n - tip
+        level = np.floor(np.floor(np.maximum(depth, 0) / step + 1e-9) * step + 1e-9)
+        tip = np.where((tip <= 0) | (depth <= 0), tip, n - level)
+    return -_disk_max(-tip, r)[pad:-pad, pad:-pad]
+
+
+def _columns(solid, axis: int, sign: int):
+    """Height (cells from the far side) of each column of a bool grid seen from `sign` of `axis`."""
+    g = np.moveaxis(solid, axis, -1)
+    if sign < 0:
+        g = g[..., ::-1]
+    return np.where(g.any(-1), g.shape[-1] - np.argmax(g[..., ::-1], axis=-1), 0).astype(float)
+
+
+def _cut_from(solid, direction, tools, pitch: float, step: float | None = None):
+    """The cells some one of `tools` (Access.cutters) clears coming straight in from `direction`."""
+    a, sign = direction
+    n = solid.shape[a]
+    h = _columns(solid, a, sign)
+    low = np.min([cut_height(h, r / pitch, None if reach is None else reach / pitch, holder / pitch,
+                             step / pitch if step else None, n) for r, reach, holder in tools], axis=0)
+    cut = np.arange(n) >= low[..., None] - 1e-9
+    return np.moveaxis(cut if sign > 0 else cut[..., ::-1], -1, a)
 
 
 def machinable(solid: np.ndarray, access: Access, pitch: float) -> np.ndarray:
     """The void a cutter (or mold half) can reach: exact, on a bool grid.
     Returns the bool grid of cells it cannot reach; with a tool radius the
-    cutter is a flat end mill of that radius entering along each direction,
+    cutter is a flat end mill of that radius or any stock size above it
+    (Access.cutters), each no deeper than it reaches below its holder,
     and with a step-down each pocket's depth is rounded up to it (floors on
-    a grid of levels from the stock face)."""
-    r = (access.tool_radius or 0.0) / pitch
-    pad = int(np.ceil(r)) + 1
-    s = np.pad(solid, pad, constant_values=False)
-    reach_any = np.zeros_like(s)
-    step = (access.step / pitch) if access.step else None
-    for a, sign in access.directions:
-        void = ~s
-        disk = _disk(r, a) if r >= 1.0 else None
-        centre_ok = ndimage.binary_erosion(void, structure=disk, border_value=1) if disk is not None else void
-        g = np.moveaxis(centre_ok, a, -1)
-        if sign > 0:
-            g = g[..., ::-1]
-        reach = np.logical_and.accumulate(g, axis=-1)
-        if step:
-            # depth reached inside the stock, rounded up to a floor level
-            # (so less is cut); a through-cut stays through
-            n = reach.shape[-1]
-            depth = reach.sum(axis=-1)
-            level = np.floor(np.floor(np.maximum(depth - pad, 0) / step + 1e-9) * step + 1e-9).astype(int) + pad
-            depth = np.where((depth >= n) | (depth < pad), depth, level)
-            reach = np.arange(n) < depth[..., None]
-        if sign > 0:
-            reach = reach[..., ::-1]
-        reach = np.moveaxis(reach, -1, a)
-        cut = ndimage.binary_dilation(reach, structure=disk) if disk is not None else reach
-        reach_any |= cut
-    blocked = ~reach_any
-    return blocked[pad:-pad, pad:-pad, pad:-pad]
+    a grid of levels from the stock face). A cutter coming straight in is
+    settled by the height of the part under it, so this works on heights."""
+    cut = np.zeros_like(solid)
+    for d in access.directions:
+        cut |= _cut_from(solid, d, access.cutters(), pitch, access.step)
+    return ~cut
 
 
 # --- pattern and ties -----------------------------------------------------
@@ -888,28 +946,83 @@ def _family(material) -> str:
     return "steel"
 
 
-def _reach_by_direction(solid: np.ndarray, access: Access, pitch: float, radius: float):
-    """Per access direction, the void a flat end mill of `radius` sweeps
-    from that side (bool grids, unpadded), and the tool-centre depth from
-    the stock face reached in each cell (cells)."""
-    r = radius / pitch
-    pad = int(np.ceil(r)) + 1
-    s = np.pad(solid, pad, constant_values=False)
+def _reach_by_direction(solid: np.ndarray, access: Access, pitch: float, radius: float, reach: bool = True):
+    """Per access direction, the cells a cutter of at least `radius` can cut
+    from that side (bool grids); `reach` False takes any depth."""
+    if reach and access.reach:
+        tools = access.cutters(radius)
+    else:
+        tools = [(radius, None, 0.0)]
+    return [_cut_from(solid, d, tools, pitch) for d in access.directions]
+
+
+REACH_READS = (1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0, 5.0, 6.0, 8.0, 10.0, 12.0, 15.0, 20.0, 30.0)
+
+
+def _reach_needed(solid, access: Access, pitch: float, every, floor: float) -> float:
+    """Diameters a cutter must stand out of its holder to clear all that any depth would (`every`), of REACH_READS."""
+    from dataclasses import replace
+
+    for k in REACH_READS:
+        cut = np.zeros_like(solid)
+        for d in access.directions:
+            cut |= _cut_from(solid, d, replace(access, reach=k).cutters(), pitch)
+        if int((every & ~cut).sum()) <= floor:
+            return k
+    return REACH_READS[-1]
+
+
+def extra_sides(solid, keep_outs, directions, pitch: float, origin) -> tuple:
+    """The further sides the part must be turned to so every drawn opening can be drilled or cut straight in.
+
+    An opening (a keep-out) is done from a side when at least 95% of its cells in the part's bounding box see that
+    side. Returns ([(axis, sign)], [ids no single side does])."""
+    b = [np.nonzero(solid.any(axis=tuple(j for j in range(3) if j != i)))[0] for i in range(3)]
+    if not all(len(x) for x in b):
+        return [], []
+    box = np.zeros(solid.shape, bool)
+    box[tuple(slice(x[0], x[-1] + 1) for x in b)] = True
+    ctr = np.asarray(origin, float) + (np.argwhere(box) + 0.5) * pitch
+    sides = {d: _cut_from(solid, d, [(0.0, None, 0.0)], pitch)[box] for d in AXIS_DIRECTIONS}
+    todo, never = [], []
+    for q in keep_outs:
+        at = q.shape.contains(ctr) & ~solid[box]
+        if not at.any():
+            continue
+        ok = {d for d, c in sides.items() if c[at].mean() >= 0.95}
+        if ok & set(directions):
+            continue
+        (todo if ok else never).append((q.id, ok))
     out = []
-    for a, sign in access.directions:
-        disk = _disk(r, a) if r >= 1.0 else None
-        void = ~s
-        ok = ndimage.binary_erosion(void, structure=disk, border_value=1) if disk is not None else void
-        g = np.moveaxis(ok, a, -1)
-        if sign > 0:
-            g = g[..., ::-1]
-        reach = np.logical_and.accumulate(g, axis=-1)
-        if sign > 0:
-            reach = reach[..., ::-1]
-        reach = np.moveaxis(reach, -1, a)
-        cut = ndimage.binary_dilation(reach, structure=disk) if disk is not None else reach
-        out.append(cut[pad:-pad, pad:-pad, pad:-pad])
-    return out
+    while todo:
+        best = max(AXIS_DIRECTIONS, key=lambda d: sum(d in ok for _, ok in todo))
+        out.append(best)
+        todo = [t for t in todo if best not in t[1]]
+    return out, [i for i, _ in never]
+
+
+def milling_sides(study, first=None) -> list:
+    """The sides to mill `study` from in the fewest set-ups: both ways along one axis, and each further side its
+    drawn openings need anyway, read on the full design space. Ties go to the axis `first`, then the thinnest."""
+    lo, hi = (np.asarray(b, float) for b in study.bounds())
+    # a cell under a third of the narrowest opening, within two million of them
+    pitch = max(float((np.prod(hi - lo) / 2e6) ** (1.0 / 3.0)), 0.25)
+    dims = np.ceil((hi - lo) / pitch).astype(int)
+    ctr = lo + (np.indices(dims).reshape(3, -1).T + 0.5) * pitch
+    solid = np.zeros(len(ctr), bool)
+    for sh in study.design_space:
+        solid |= sh.contains(ctr)
+    for q in study.keep_out:
+        solid &= ~q.shape.contains(ctr)
+    solid = solid.reshape(dims)
+    best = None
+    for a in range(3):
+        pair = [(a, 1), (a, -1)]
+        more, _ = extra_sides(solid, study.keep_out, pair, pitch, lo)
+        rank = (len(more), a != first, float((hi - lo)[a]))
+        if best is None or rank < best[0]:
+            best = (rank, pair + more)
+    return best[1]
 
 
 def machining_report(study, mesh, solid: np.ndarray, access: Access, pitch: float, keep: np.ndarray,
@@ -921,8 +1034,11 @@ def machining_report(study, mesh, solid: np.ndarray, access: Access, pitch: floa
     rest machining clears what only the smallest cutter reaches at its
     rate (scaled with diameter squared, as both cut depth and width are);
     finishing passes over every machined surface at a stepover of a tenth
-    of the cutter. Setups: the access directions that cut a meaningful
-    share; 3+2 five-axis reaches five sides per fixture."""
+    of the cutter. Setups: the access directions that cut anything the
+    others do not (over a ten-thousandth of it), and each further side a drawn opening has to be drilled from
+    (`extra_sides`); 3+2 five-axis reaches five sides per fixture. Reach: how
+    far a cutter must stand out of its holder, with the holder's nut kept off
+    the part and the widest stock cutter each corner takes."""
     mat = study.material
     fam = _family(mat)
     rates = dict(MACHINING[fam])
@@ -945,7 +1061,7 @@ def machining_report(study, mesh, solid: np.ndarray, access: Access, pitch: floa
     rough_r = max(5.0, access.tool_radius or 0.0)
     fine_r = access.tool_radius or 0.0
     void = ~solid
-    by_dir = _reach_by_direction(solid, access, pitch, fine_r)
+    by_dir = _reach_by_direction(solid, access, pitch, fine_r, reach=False)
     cut_fine = np.zeros_like(solid)
     for c in by_dir:
         cut_fine |= c
@@ -970,13 +1086,18 @@ def machining_report(study, mesh, solid: np.ndarray, access: Access, pitch: floa
     for _ in range(len(by_dir)):
         gains = [int((c & rest).sum()) for c in by_dir]
         k = int(np.argmax(gains))
-        if gains[k] < 0.01 * total:
+        if used and gains[k] <= max(27, 1e-4 * total):
             break
-        used.append(_label(access.directions[k]))
+        used.append(access.directions[k])
         rest &= ~by_dir[k]
     setups = max(1, int(np.ceil(len(used) / 5.0))) if access.axes == 5 else max(1, len(used))
-    out["directionsUsed"] = used
+    out["directionsUsed"] = [_label(d) for d in used]
+    more, never = extra_sides(solid, study.keep_out, used, pitch, origin) if access.axes != 5 else ([], [])
+    out["drillingSides"] = [_label(d) for d in more]
+    setups += len(more)
     out["setups"] = setups
+    if never:
+        out["openingsNoSideReaches"] = never
     # stickout: tool-centre depth below the stock face each cut needs,
     # the shallower side when two directions reach a cell
     need = np.full(solid.shape, np.inf)
@@ -995,9 +1116,18 @@ def machining_report(study, mesh, solid: np.ndarray, access: Access, pitch: floa
         dgrid = np.broadcast_to(np.clip(depth, 0, None).reshape(shape), solid.shape).astype(float)
         need = np.where(c, np.minimum(need, dgrid), need)
     cut_cells = void & cut_fine & np.isfinite(need) & stock
-    stick = float(need[cut_cells].max() * pitch) if cut_cells.any() else 0.0
-    out["maxStickout"] = stick
-    out["maxStickoutToDiameter"] = stick / tool_d
+    out["maxCutDepth"] = float(need[cut_cells].max() * pitch) if cut_cells.any() else 0.0
+    if access.reach:
+        held = np.zeros_like(solid)
+        for c in _reach_by_direction(solid, access, pitch, fine_r):
+            held |= c
+        every = cut_fine & void & stock & ~keep
+        beyond = int((every & ~held).sum())
+        out["reach"] = access.reach
+        out["beyondReachVolume"] = float(beyond * v)
+        out["maxStickoutToDiameter"] = _reach_needed(solid, access, pitch, every, max(27, 1e-4 * every.sum()))
+    else:
+        out["maxStickoutToDiameter"] = out["maxCutDepth"] / tool_d
 
     # time
     rr = rates["roughingRate"]
@@ -1023,9 +1153,14 @@ def machining_report(study, mesh, solid: np.ndarray, access: Access, pitch: floa
                    "total": cost_machine + cost_setup + cost_stock, "currency": "USD"}
     out["rates"] = rates
     warn = []
-    if out["maxStickoutToDiameter"] > STICKOUT_WARN:
-        warn.append(f"a cut needs {stick:.0f} mm of tool stickout, {out['maxStickoutToDiameter']:.1f}x the "
-                    f"{tool_d:g} mm cutter: past {STICKOUT_WARN:g}x it needs a long-reach tool and chatters")
+    limit = access.reach or REACH
+    if out["maxStickoutToDiameter"] > limit:
+        warn.append(f"a cut needs a tool standing out {out['maxStickoutToDiameter']:g}x its diameter, even with the widest "
+                    f"cutter that fits: past {limit:g}x it needs a long-reach tool and chatters")
+    if setups > SETUPS_WARN:
+        warn.append(f"{setups} set-ups: past {SETUPS_WARN} is more turning over than a shop likes")
+    if never:
+        warn.append(f"no one side reaches all of {', '.join(map(str, never))}: its set-up is not counted")
     if out["toolUnreachableVolume"] > 10 * v:
         warn.append(f"{out['toolUnreachableVolume']:.0f} mm^3 of void the cutter cannot reach from "
                     f"{', '.join(_label(d) for d in access.directions)}")

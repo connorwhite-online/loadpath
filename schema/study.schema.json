@@ -1235,6 +1235,11 @@
           "exclusiveMinimum": 0,
           "description": "mm between 2.5-axis pocket floors (default 2)"
         },
+        "reach": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "how far a cutter stands out of its holder, in its own diameters (default 4, with toolDiameter): a deeper cut takes a wider stock cutter, or is filled"
+        },
         "rates": {
           "type": "object",
           "properties": {
@@ -1279,7 +1284,7 @@
         }
       },
       "additionalProperties": false,
-      "description": "Optional, the part is machined: `{axes: 3, directions: [\"+z\"], toolDiameter: 6}`. Every void must be reachable by a cutter coming straight in from one of the `directions` (default `+z`; `axes: 5` is 3+2 positional from all six sides; `axes: 2.5` also puts pocket floors on `stepDown` levels). Slots and inside corners narrower than `toolDiameter` are filled (counted inside the optimization once the design is sharp, and exactly at delivery). The report's `manufacturing.machining` gives tool reach (`toolUnreachableVolume`, `maxStickoutToDiameter`), setups, and a rough time and cost estimate (roughing, rest and finishing minutes; machine, setup and stock dollars) with per-family default rates you can override in `rates: {roughingRate, finishFeed, stepover, stockPerKg, machinePerHour, perSetup, stockMargin}`."
+      "description": "Optional, the part is machined: `{axes: 3, directions: [\"+z\"], toolDiameter: 6}`. Every void must be reachable by a cutter coming straight in from one of the `directions` (default `+z`; `axes: 5` is 3+2 positional from all six sides; `axes: 2.5` also puts pocket floors on `stepDown` levels). Slots and inside corners narrower than `toolDiameter` are filled (counted inside the optimization once the design is sharp, and exactly at delivery). A cutter stands out of its holder at most `reach` of its own diameters (default 4), with the holder clear of the part; a deeper cut takes a wider stock cutter (8 to 20 mm), and what none reaches is filled. The report's `manufacturing.machining` gives tool reach (`toolUnreachableVolume`, `beyondReachVolume`, `maxStickoutToDiameter`), setups including each further side a drawn opening must be cut from (`drillingSides`), and a rough time and cost estimate (roughing, rest and finishing minutes; machine, setup and stock dollars) with per-family default rates you can override in `rates: {roughingRate, finishFeed, stepover, stockPerKg, machinePerHour, perSetup, stockMargin}`."
     },
     "casting": {
       "anyOf": [
@@ -1490,7 +1495,7 @@
             "type": "string",
             "pattern": "^[+-]?[xyz]$"
           },
-          "description": "milled: sides the cutter comes from (default both ends of the thinnest axis; 5-axis all six)"
+          "description": "milled: sides the cutter comes from (default the fewest that also open every bore; 5-axis all six)"
         },
         "toolDiameter": {
           "type": "number",

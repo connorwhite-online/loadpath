@@ -32,8 +32,9 @@ Methods and what each one sets on the study (`METHODS`):
   milled-2.5axis, milled-3axis, milled-5axis
                  milling {axes, directions, toolDiameter}: every void
                  reachable by a cutter. 2.5 and 3 axes cut from both ends
-                 of the thinnest axis (two set-ups), 5 axes from all six
-                 sides; toolDiameter 6 mm unless given.
+                 of one axis and any further side the bores need, whichever
+                 axis takes the fewest set-ups (the thinnest of equals), 5
+                 axes from all six sides; toolDiameter 6 mm unless given.
 
   moulded, sheet
                  not the optimizer: moulded.py draws and sizes an injection
@@ -180,7 +181,16 @@ def _thin_axis(study: dict, base_dir) -> str:
     return "xyz"[int(min(range(3), key=lambda i: hi[i] - lo[i]))]
 
 
-def _route_study(study: dict, method: str, material, opts: dict, thin: str) -> dict:
+def _milling_sides(study: dict, thin: str, base_dir) -> list:
+    """The sides a 2.5- or 3-axis route is cut from: the fewest set-ups that also open every bore."""
+    from .manufacture import _label, milling_sides
+    from .spec import study_from_dict
+    d = {k: v for k, v in study.items() if k not in _ROUTE_KEYS}
+    d["material"] = "pa12"
+    return [_label(x) for x in milling_sides(study_from_dict(d, base_dir=base_dir), "xyz".index(thin))]
+
+
+def _route_study(study: dict, method: str, material, opts: dict, thin: str, base_dir=None) -> dict:
     spec = METHODS[method]
     rid = f"{method}-{_canonical(material, method)}"
     if method in DRAWN:
@@ -225,7 +235,7 @@ def _route_study(study: dict, method: str, material, opts: dict, thin: str) -> d
         axes = spec["milling"]
         mill = {"axes": axes, "toolDiameter": float(opts.get("toolDiameter", TOOL_DIAMETER))}
         if axes != 5:
-            mill["directions"] = list(opts.get("millingDirections") or [f"+{thin}", f"-{thin}"])
+            mill["directions"] = list(opts.get("millingDirections") or _milling_sides(study, thin, base_dir))
         elif opts.get("millingDirections"):
             mill["directions"] = list(opts["millingDirections"])
         d["milling"] = mill
@@ -271,7 +281,7 @@ def plan(study: dict, explore_opts: dict | None = None, base_dir=None) -> dict:
                 if not any(x["method"] == m and x["why"] == why for x in skipped):
                     skipped.append({"method": m, "why": why})
                 continue
-        r = _route_study(study, m, mat, opts, thin)
+        r = _route_study(study, m, mat, opts, thin, base_dir)
         if r["id"] in seen:
             continue
         seen.add(r["id"])

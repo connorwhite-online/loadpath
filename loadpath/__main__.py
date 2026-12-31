@@ -507,6 +507,9 @@ def _making_summary(m: dict) -> dict:
         out["machining"] = {"minutes": round(mc["minutes"]["total"], 1), "cost": round(mc["cost"]["total"], 2),
                             "setups": mc["setups"], "toolUnreachableVolume": mc["toolUnreachableVolume"],
                             "maxStickoutToDiameter": round(mc["maxStickoutToDiameter"], 2)}
+        for k in ("drillingSides", "beyondReachVolume", "openingsNoSideReaches"):
+            if mc.get(k):
+                out["machining"][k] = mc[k]
     if m.get("maxMember"):
         out["maxMember"] = m["maxMember"]
     return out

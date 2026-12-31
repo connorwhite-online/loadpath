@@ -33,10 +33,10 @@ when moulding and bent sheet are left out.
 | Bent 5052 aluminium | 15.6 g | 2.34 | **$7.85** | **$5.49** | **$5.47** |
 | Bent steel | 39.3 g | 1.61 | $7.98 | $5.60 | $5.58 |
 | Printed PA12 (MJF) | 8.5 g | 7.58 | $17.46 | $17.46 | $17.46 |
-| Milled 6061 | 27.5 g | 5.97 | $45.56 | $18.83 | $18.56 |
+| Milled 6061, 3 set-ups | 14.4 g | 6.76 | $46.12 | $14.93 | $14.62 |
 | Cast A356 | 25.0 g | 2.83 | $145 | $56.10 | $55.21 |
 | Moulded | refused: the pilot bore crosses the pull | | | | |
-| Without | | | $17.46 | $17.46 | $17.46 |
+| Without | | | $17.46 | $14.93 | $14.62 |
 
 Printed is cheapest for one, bent aluminium from 2.
 
@@ -46,14 +46,18 @@ The bell crank of [MOULDED.md](MOULDED.md):
 |---|---|---|---|---|---|
 | Moulded PA66-GF30 | 9.3 g | 3.02 | $882 | **$9.04** | **$0.31** |
 | Printed PA12 (MJF) | 21.9 g | 4.27 | **$20.75** | $20.75 | $20.75 |
-| Milled 6061 | 23.0 g | 3.56 | $39.19 | $12.46 | $12.20 |
+| Milled 6061, 2 set-ups | 22.1 g | 3.00 | $38.79 | $12.06 | $11.79 |
 | Cast A356 | 23.5 g | 3.30 | $145 | $56.09 | $55.20 |
 | Printed AlSi10Mg (LPBF) | 21.9 g | 3.04 | $166 | $151 | $151 |
 | Bent sheet | refused: a pin runs through the part | | | | |
-| Without | | | $20.75 | $12.46 | $12.20 |
+| Without | | | $20.75 | $12.06 | $11.79 |
 
-Printed is cheapest up to 31, milled from 32, moulded from 714. The mould is nearly all of that last number, and mould
-prices are good to about 20%, so read it as somewhere from 550 to 900.
+Printed is cheapest up to 30, milled from 31, moulded from 740. The mould is nearly all of that last number, and mould
+prices are good to about 20%, so read it as somewhere from 600 to 900.
+
+A milled part is cut from the fewest sides that also open every bore. The motor bracket cut from the thinnest axis alone
+needed four set-ups and a 6 mm cutter standing out 7.9 of its diameters, and weighed 27.5 g; cut along its motor bores it
+needs three, and no cutter stands out more than 3.5.
 
 ## How far to trust the prices
 
@@ -70,8 +74,8 @@ The same part costs 2 to 4 times more in the US than overseas, which matters mor
 
 ## Limits
 
-- The milled motor bracket is cut from two sides, but its bores run along the other two axes. The set-ups to drill them
-  are not in its price, and it needs a 6 mm cutter reaching 47 mm, about twice what a shop likes.
+- A cutter stands out of its holder at most four of its own diameters (`milling.reach`), and only set-ups along the
+  study's axes are counted: a slanted bore is named in the report but not priced.
 - One mould cavity, and laser and press brake only. Above some tens of thousands a multi-cavity mould or a stamping die
   is cheaper than either figure here.
 - Freight, duty, finishing, inserts, inspection and mould changes are not priced, nor the forming tool for beads.

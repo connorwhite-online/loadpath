@@ -636,7 +636,9 @@ Not every part is printed. Leave `process` out and say how it is made:
 - **Milled**: `"milling": {"axes": 3, "directions": ["+z"], "toolDiameter": 6}`
   (`axes: 5` cuts from all six sides, `2.5` puts pocket floors every `stepDown`).
   Every void must be reachable by a cutter coming straight in from a listed
-  side; slots and inside corners narrower than the cutter are filled.
+  side; slots and inside corners narrower than the cutter are filled, and so
+  is what is deeper than `reach` (default 4) diameters of every stock cutter
+  that fits. Set-ups count the sides bores need (`drillingSides`).
   `manufacturing.machining` gives tool reach (`toolUnreachableVolume`),
   pits and steps (`roughEdges`, mm: near 0 on a clean part), setups and a rough time and cost (`minutes`, `cost`); quote them when asked
   how long it takes. `milling.rates` overrides the shop rates.
@@ -652,7 +654,7 @@ cost, `loadpath explore study.json --out out` (MCP `loadpath_explore`)
 solves the study once per manufacturing method and material, like Fusion's
 generative outcomes: by default fdm (PETG), mjf (PA12), sla (tough resin),
 lpbf (AlSi10Mg), cast (A356-T6, drawn along the thinnest axis) and
-milled-3axis (6061-T6, cut from both ends of the thinnest axis). Each route
+milled-3axis (6061-T6, cut from the fewest sides that open every bore). Each route
 is a full verified run in its own folder; the report ranks them (`rank`:
 mass, cost or leadTime), names the lightest, cheapest and fastest passing
 route (`picks`), the Pareto fronts (`pareto.massCost`, `costLeadTime`) and
