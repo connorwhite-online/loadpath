@@ -1731,6 +1731,62 @@ def test_triangle_normal_peak_localizes_curvature_outside_a_quintic_trim():
     assert peak["samples"] <= len(uv) + 5*len(triangles)
 
 
+def test_triangle_normal_peak_resolves_a_dense_strip_within_the_working_set():
+    from loadpath.panelerror import triangle_normal_peak
+
+    # z' = (u/end)^4 reaches 1 on the trim. Bounding it all the way to
+    # u = 1/4 makes a single generation exceed the working set.
+    end = 1/32
+    u, v = np.meshgrid(np.linspace(0, 1, 6), [0., 1.], indexing="ij")
+    z = (u == 1)/(5*end**4)
+    face = S.Surface(np.stack((u, v, z), axis=-1), 5, 1).face()
+    uv = np.array([[x, y] for y in np.linspace(0, 1, 513) for x in (0., end)])
+    triangles = np.arange(1024)[:, None] + [0, 1, 2]
+    triangles[1::2] = triangles[1::2, ::-1]
+    peak = triangle_normal_peak(face, np.c_[uv, np.zeros(len(uv))], triangles, uv, .001)
+    assert peak["lowerDeg"] <= 45 <= peak["upperDeg"] <= peak["lowerDeg"] + .001
+    assert peak["uv"][0] == end
+
+
+def test_triangle_normal_depth_preserves_small_differences_on_a_translated_span():
+    from loadpath import classa, panelerror
+
+    # On the last span x = 6u, y = v and z = K + (2u-1)^3, so |Nuu| = 48.
+    # Subdividing positions first rounds the first eighth's rise away.
+    x, v = np.meshgrid([0., 1., 3., 5., 6.], [0., 1.], indexing="ij")
+    k = 2.**45
+    z = np.broadcast_to(np.array([0., k, k, k, k+1])[:, None], x.shape)
+    knots = np.r_[[0.]*4, .5, [1.]*4]
+    face = S.Surface(np.stack((x, v, z), axis=-1), 3, 1, uknots=knots).face()
+    uv = np.array([[.51, 0.], [.52, 0.], [.51, 1.]])
+    bound = panelerror._normal_second_bounds(classa._face_eval(face), uv, np.array([[0, 1, 2]]),
+                                             finer=True, extra=1)
+    np.testing.assert_array_equal(bound, [[48., 0.]])
+
+
+def test_triangle_normal_depth_respects_knot_spacing_and_net_size():
+    from unittest.mock import patch
+    from loadpath import classa, panelerror
+
+    # Three cubic spans in U and one in V. A four-step gap accepts
+    # quarters only, even with enough probes for eight parts per span.
+    u, v = np.meshgrid(np.linspace(0, 1, 6), [0., 1.], indexing="ij")
+    net = np.stack((u, v, u**2), axis=-1)
+    probes = 3*8**2
+    rows = np.arange(probes)
+    cells = np.tile([[0., 0.], [1/24, 0.], [0., 1/8]], (probes, 1, 1))
+    for gap, expected in [(4*np.spacing(.5), 2), (.25, 3)]:
+        knots = np.r_[[0.]*4, .5, .5+gap, [1.]*4]
+        ev = classa._face_eval(S.Surface(net, 3, 1, uknots=knots).face())
+        assert panelerror._normal_depth(ev, cells, rows) == expected
+        assert panelerror._normal_depth(ev, cells, rows[:-1]) == 2
+        # A broad box inherits the interior maxima even on the finer grid.
+        assert panelerror._normal_depth(ev, 4*cells, rows) == 2
+        net_bytes = probes*4*2*3*net.itemsize
+        with patch.object(S, "_BASIS_CACHE_MAX_ENTRY", net_bytes-1):
+            assert panelerror._normal_depth(ev, cells, rows) == 2
+
+
 def test_triangle_normal_bounds_scale_by_the_original_knot_interval():
     from loadpath import classa, panelerror
 

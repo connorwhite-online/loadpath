@@ -72,6 +72,8 @@ Component-wise NumPy projections were compared with the original
 vector reductions on those same area refinements.
 Selective quarter-span normal bounds were checked on a trimmed quintic,
 a cubic with tightly spaced knots and the disjoint Carrera STEP faces.
+Matching subdivision depth to the peak workload was checked against
+analytic quintic slopes, a translated cubic and OpenCascade normals.
 """
 import numpy as np
 from numba import config, njit
@@ -91,6 +93,13 @@ def _indices(triangles, size):
             or f.min() < 0 or f.max() >= size):
         raise ValueError("expected triangles indexing the supplied samples")
     return f
+
+
+def _halve_breaks(t):
+    t = np.sort(np.r_[t, (t[1:] + t[:-1])/2])
+    if not np.all(np.diff(t) > 0):
+        raise ValueError("knot spans too small to halve")
+    return t
 
 
 def _spans(basis, finer=False, rational=False):
@@ -116,9 +125,7 @@ def _spans(basis, finer=False, rational=False):
     halve = _halves(p)
     for _ in range(2 if finer else 1):
         B = halve @ B.reshape(-1, p+1, B.shape[-1])
-        t = np.sort(np.r_[t, (t[1:] + t[:-1])/2])
-        if not np.all(np.diff(t) > 0):
-            raise ValueError("knot spans too small to halve")
+        t = _halve_breaks(t)
     spans = t, B.reshape(-1, B.shape[-1])
     if t.nbytes + B.nbytes <= _BASIS_CACHE_MAX_ENTRY:
         if len(_BASIS_CACHE) > 256:
@@ -650,7 +657,51 @@ def _normal_differences(cells, peaks, components=None):
                     _normal_row(row, a, peaks[:, :, i, j], xyz)
 
 
-def _normal_second_bounds(ev, uv, triangles, *, finer=False):
+def _normal_depth(ev, cells, rows):
+    """Budget one Bezier rectangle per pending midpoint on the first split."""
+    from .surfacing import _BASIS_CACHE_MAX_ENTRY
+
+    u, v = np.unique(ev.tu), np.unique(ev.tv)
+    nu, nv = len(u)-1, len(v)-1
+    depth = 1
+    parts = 4
+    footprint = None
+    while parts**2 * nu * nv <= len(rows):
+        if any(np.any(np.diff(t) < parts*np.spacing(t[1:])) for t in (u, v)):
+            break
+        # Keep the existing quarter grid available. For deeper splits
+        # bound each derivative net by the size of the full XYZ net.
+        size = parts**2 * nu * nv * (ev.p+1) * (ev.q+1) * 3 * ev.A.itemsize
+        if depth > 1:
+            if size > _BASIS_CACHE_MAX_ENTRY:
+                break
+            # Descendants inherit the maximum over each source triangle.
+            # Stop if its mean UV box is wider than a parent cell in
+            # either axis. Finer grids still include the full interior.
+            if footprint is None:
+                width = np.ptp(cells[rows, :, :2], axis=1).mean(axis=0)
+                footprint = max(width[0]*nu, width[1]*nv)
+            if footprint * (parts//2) > 1:
+                break
+        depth += 1
+        parts *= 2
+    return depth
+
+
+def _split_derivatives(d, levels):
+    """Subdivide differences directly so large position offsets cancel first."""
+    from .classa import _split_halves
+
+    _, nu, nv, a, b = d.shape
+    for _ in range(levels):
+        both = _split_halves(a-1) @ d @ _split_halves(b-1).T
+        kids = both.reshape(3, nu, nv, 2, a, 2, b)
+        nu, nv = 2*nu, 2*nv
+        d = kids.transpose(0, 1, 3, 2, 5, 4, 6).reshape(3, nu, nv, a, b)
+    return d
+
+
+def _normal_second_bounds(ev, uv, triangles, *, finer=False, extra=0):
     """Bound second derivatives of the unnormalized normal Su × Sv."""
     for basis in (ev._Bu, ev._Bv):
         _, counts = np.unique(basis.t, return_counts=True)
@@ -665,14 +716,19 @@ def _normal_second_bounds(ev, uv, triangles, *, finer=False):
     # De Casteljau halves the parameter exactly. Subtracting adjacent
     # rounded breaks can overstate a short cell's width and underbound
     # its derivatives. Scale from the original knot interval instead.
-    parts = 4 if finer else 2
-    du = np.repeat(np.diff(u[::parts])/parts, parts)[:, None]
-    dv = np.repeat(np.diff(v[::parts])/parts, parts)[None, :]
+    # Extra splits refine the derivative fields, so the differences
+    # are still in units of their parent cell, even on the finer grid.
+    parent = 4 if finer else 2
+    parts = parent << extra
+    for _ in range(extra):
+        u, v = _halve_breaks(u), _halve_breaks(v)
+    du = np.repeat(np.diff(u[::parts])/parent, parts)[:, None]
+    dv = np.repeat(np.diff(v[::parts])/parent, parts)[None, :]
 
     def extent(t, sites):
-        # Up to two halvings can each round a break by half an ulp
-        # on [0, 1]. Include both neighbors within that uncertainty.
-        pad = np.finfo(float).eps
+        # Each halving can round a break by half an ulp on [0, 1].
+        # Include both neighbors within the accumulated uncertainty.
+        pad = (2+extra)*np.finfo(float).eps/2
         lo = (t[1:-1] + pad).searchsorted(sites)[vertices].min(axis=0)
         hi = (t[1:-1] - pad).searchsorted(sites)[vertices].max(axis=0)
         return lo, hi-lo
@@ -683,7 +739,10 @@ def _normal_second_bounds(ev, uv, triangles, *, finer=False):
     boxes = x, y, nx, ny
     # The fine pass visits only flagged triangles. When sparse, take
     # differences just on their full span rectangles, including interiors.
-    indices = _box_indices(dv.size, *boxes, dense_size=du.size*dv.size) if finer else None
+    # Extra levels are only used when the grid fits the pending batch.
+    indices = None
+    if finer and not extra:
+        indices = _box_indices(dv.size, *boxes, dense_size=du.size*dv.size)
     if indices is not None:
         flat, starts = indices
         i, j = np.divmod(flat, dv.size)
@@ -691,7 +750,7 @@ def _normal_second_bounds(ev, uv, triangles, *, finer=False):
         du, dv = du[i, 0], dv[0, j]
 
     peaks = None
-    if not config.DISABLE_JIT and cells.dtype == np.float64 and np.geterr()["under"] == "ignore":
+    if not extra and not config.DISABLE_JIT and cells.dtype == np.float64 and np.geterr()["under"] == "ignore":
         # Keep a singleton V axis for the sparse list of span pairs.
         grid = cells if indices is None else cells[:, :, None]
         # Only pay for component bounds during refinement.
@@ -703,9 +762,11 @@ def _normal_second_bounds(ev, uv, triangles, *, finer=False):
 
     def magnitude(i, j):
         if i > ev.p or j > ev.q:
-            return np.zeros((4, *cells.shape[1:-2])) if finer else 0.
+            return np.zeros((4, *np.broadcast_shapes(du.shape, dv.shape))) if finer else 0.
         if peaks is None:
             d = np.diff(np.diff(cells, i, axis=-2), j, axis=-1)
+            if extra:
+                d = _split_derivatives(d, extra)
             norm = np.linalg.norm(d, axis=0).max(axis=(-2, -1))
             peak = np.stack((norm, *np.abs(d).max(axis=(-2, -1)))) if finer else norm
         else:
@@ -1504,14 +1565,11 @@ def triangle_normal_peak(face, points, triangles, uv, precision_deg, *, limit_de
         if count > max(len(faces), _BASIS_CACHE_MAX_ENTRY // cells[0].nbytes):
             raise ValueError("normal peak refinement exceeded the working set")
         if depth == 0:
-            # Localize curvature before descendants inherit it. Only build
-            # the finer net if there are at least as many pending probes
-            # as quarter-span rectangles. Rows still index source facets.
-            # Each interval must also fit four distinct steps.
-            u, v = np.unique(ev.tu), np.unique(ev.tv)
-            if (count >= 16*(len(u)-1)*(len(v)-1)
-                    and all(np.all(np.diff(t) >= 4*np.spacing(t[1:])) for t in (u, v))):
-                local = _normal_second_bounds(ev, uv, faces[rows], finer=True)
+            # Rows still index source facets. Localize curvature once,
+            # before every descendant inherits the same off-trim maxima.
+            levels = _normal_depth(ev, cells, rows)
+            if levels >= 2:
+                local = _normal_second_bounds(ev, uv, faces[rows], finer=True, extra=levels-2)
                 curvature[rows] = np.minimum(local, curvature[rows])
         cells = _bisect_cells(cells, rows, edge[rows], 2)
         _midpoint_normals(cells, normals)
