@@ -31,8 +31,9 @@ is part of the exterior. A USB-C plug is a slot with round ends, so an opening f
 (`cornersMm`): that fails where loadpath chose the shape, and is only said where the exterior has a square port drawn. Issue 225
 brings the library's own reading of this, which replaces it.
 
-Checked on 2026-12-31 on a wall with exact, square-for-round, wide and part-closed holes (tests/test_bodies.py), and by eye against the
-close-ups of the products in the baseline on issue 232.
+Checked on 2026-12-31 on a wall with exact, square-for-round, wide and part-closed holes (tests/test_bodies.py), and
+on 23 openings of four makers' own housings (evals/interiors): 17 read under 0.03 mm; the other six are where the maker's hole is rounder or
+smaller than our brief draws it. By eye against the close-ups of the baseline on issue 232.
 """
 from __future__ import annotations
 
@@ -76,14 +77,14 @@ def outline(part, cut, exterior, inward: str, skin: float) -> dict | None:
     from scipy.ndimage import maximum_filter1d, median_filter
     from shapely.geometry import Polygon
 
-    from ..enclosure import _signed_distance
     from ..transitions import _Rays
 
-    ax = "xyz".index(inward[1])
-    flat = [k for k in range(3) if k != ax]
-    rays, rows = _Rays(part), []
+    ax, sign = "xyz".index(inward[1]), 1.0 if inward[0] == "+" else -1.0
+    flat, into = [k for k in range(3) if k != ax], np.eye(3)[ax] * sign
+    rays, outside, rows = _Rays(part), _Rays(exterior), []
     lo, hi = cut.bounds[:, ax]
-    for z in np.arange(lo + 0.3 * skin, hi, 0.3 * skin):
+    start = (lo if sign > 0 else hi) - 0.5 * sign
+    for z in np.arange(lo + 0.1 * skin, hi, 0.2 * skin):
         sec = cut.section(np.eye(3)[ax], np.eye(3)[ax] * z)
         for loop in (sec.discrete if sec is not None else []):
             p = Polygon(np.asarray(loop)[:, flat])
@@ -97,8 +98,10 @@ def outline(part, cut, exterior, inward: str, skin: float) -> dict | None:
             back = min(1.0, 0.8 * p.area / ring.length)                         # never past the middle of a slot
             P, N = np.full((len(s), 3), z), np.zeros((len(s), 3))
             P[:, flat], N[:, flat] = (a + b) / 2, n
-            d = _signed_distance(exterior, P + 0.15 * N)
-            real = (d < 0) & (d > -0.9 * skin)                                    # the exterior has its wall here
+            Q = P + 0.15 * N
+            Q[:, ax] = start
+            under = np.abs(z - start) - outside(Q, np.tile(into, (len(Q), 1)))[0]
+            real = (under > 0.05) & (under < 0.9 * skin)                          # the wall under the exterior is here
             far, inside = rays(P - back * N, N)
             v = np.where(inside, -back, np.minimum(far - back, REACH))
             level = median_filter(v, RUN, mode="wrap")
