@@ -76,6 +76,7 @@ The last column is of 2026-12-31 with corners, rims and chamfers read side by si
 | 2026-12-31 | the same, main 620a758f | 3 of 8 | Joint round the side and a real tray for the base; the cover's study is refused, so there is no cover |
 | 2026-12-31 | omi, all three sizes given, main 62a83a55, 28 min | 5 of 9 | First whole one. Nothing locks the lid on; the cell leans on the board's chips; the board has no play in its seat; ragged ends on some ribs; the groove round the maker's pendant is not there (the `detail` row, added since, fails it) |
 | 2026-12-31 | sensor puck, same render, main 449cc980, 41 min | 5 of 9 | It closes, on six snaps. Ribs do not hold the base (1.31 of 1.5), so the general optimizer drew it: a nearly solid rim, 1.10 of 1.5, a 0.48 mm sliver. The motor can slide 4.5 mm down onto the board |
+| 2026-12-31 | sensor puck, redrawn with a real USB-C, main 20abc182, 27 min on GitHub | 8 of 11 | Rounded port, four clean snap pockets, ribs hold the base (1.99 of 1.5; cover 3.45). The battery can slide 1.8 mm up to the board, the socket's faces leave the board no play across, 0.48 mm of wall beside the port |
 
-The rows above were scored out of nine, before `detail` and `edges`. The puck of these rows had a square port and a box for a socket, our own
+The rows but the last were scored out of nine, before `detail` and `edges`. The puck of those rows had a square port and a box for a socket, our own
 drawing's fault; `edges` fails all six of its snap pockets and the port. It has since been redrawn with a real USB-C receptacle.
