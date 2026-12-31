@@ -109,12 +109,23 @@ grades it from the file.
 |---|---|---|
 | grade, STEP faces | none, 143 | A+, 19 (8 of them the body) |
 | skin estimate | 19.0 g | 20.9 g |
-| skin's compliance, coarse grid | 3597 | 3901 |
-| finished part, 5 % interior | 27.1 g | 27.5 g |
-| its safety factor (2 asked) | 25.7 | 18.1 |
-| its largest deflection, hard landing | 0.038 mm | 0.077 mm |
+| skin's compliance, coarse grid | 3597 | 3821 |
+| finished part, 5 % interior | 27.1 g | 28.4 g |
+| its safety factor (2 asked) | 25.7 | 27.8 |
+| its largest deflection, hard landing | 0.038 mm | 0.056 mm |
 
-Lighter bodies exist, but shrinking this one further failed the grade.
+No step may hollow a surface that the parts inside leave full. Pulling the
+skin in to save area otherwise let the roof sag 1.2 mm between the battery's
+corners: the grade allows that, the zebra shows it, and the part was 0.9 g
+lighter with a safety factor of 18.
+
+The finished part's STEP (`loadpath run --step`) keeps the same eight faces
+outside. Its inside is the analysed mesh in planar facets, and the bores are
+exact. On this canopy the file holds 99 % of the analysed surface within
+0.04 mm, up to 0.5 mm along the base edge, which is sharp in the file and
+which the grid rounds off. An opening in the skin that no round bore makes,
+such as a drain, is not carried over yet: the part is then written the usual
+way, and the report says so.
 
 Use it for outsides people see. It is one closed body with no holes
 through it, and a study whose parts it cannot wrap that way is refused.

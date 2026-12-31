@@ -1713,6 +1713,24 @@ def _smooth_shape(part, plan, patches, notes, degree=None):
     return solid
 
 
+def _fair_shape(part, study, faces, notes):
+    """A part grown inside a smooth body (shroud form "fair") with that
+    body's own faces outside, whatever `surface` says of the inside
+    (fairbody.finished_solid); None, and a note, when it does not come out."""
+    from . import fairbody
+
+    skin = next((r.shape for r in study.preserve if r.id == "skin"), None)
+    if skin is None or fairbody.of(study) is None:
+        return None
+    try:
+        shape, rep = fairbody.finished_solid(study, part, faces, fairbody.skin_of(study, skin))
+    except RuntimeError as e:
+        notes.append({"warning": f"exact outside: {e}; written the usual way"})
+        return None
+    notes.append({"leaf": "fair", **rep})
+    return shape
+
+
 def _subd_shape(plan, notes, tolerance=None):
     """surface="subd": the plan's organic body (meshed through where the
     exact shapes will cut it) as a fitted Catmull-Clark surface in smooth
@@ -1921,7 +1939,11 @@ def export_step(part, path, faces=DEFAULT_FACES, name=None, unify=True, check=Tr
     keep = getattr(plan, "keep_with", None)
     budget = _organic_budget(plan, faces)
     shape = raw = None
-    if surface == "smooth":
+    if mesh_volume is not None and study is not None:
+        shape = _fair_shape(part, study, faces, notes)
+    if shape is not None:
+        unify, surface = False, "fair"
+    elif surface == "smooth":
         shape = _smooth_shape(part, mesh_plan if mesh_volume is not None else None, patches, notes, degree)
     elif surface == "subd":
         shape = _subd_shape(plan, notes, tolerance)
@@ -1983,7 +2005,7 @@ def export_step(part, path, faces=DEFAULT_FACES, name=None, unify=True, check=Tr
         return write_step(shape, path, name=name, verify=bool(check and valid),
                           face_names=table["byFace"] if table else None, **kw), table
 
-    wrote, table = write(shape, **({"decimals": None} if surface == "subd" else {}))
+    wrote, table = write(shape, **({"decimals": None} if surface in ("subd", "fair") else {}))   # (rounded poles kink a smooth joint)
     if raw is not None and valid and not wrote["readBackValid"]:
         # merging collinear edges can put a face over a sliver beside it once
         # read back (the Voron umbilical mount, two facets 0.08 mm wide), and

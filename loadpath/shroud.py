@@ -70,6 +70,7 @@ from scipy import ndimage
 __all__ = ["expand_shroud", "envelope_sdf", "write_shroud", "DEFAULTS"]
 
 VERSION = 5
+FAIR_VERSION = 2         # of form "fair" alone (fairbody.py): 2, never hollowed by the loads
 DEFAULTS = {
     "thickness": 2.0,        # mm of skin
     "reach": 12.0,           # mm, closing radius
@@ -688,7 +689,10 @@ def expand_shroud(d: dict, base_dir: str | None = None, emit=None) -> dict:
     # (cooling, feel, switch) come back on the expanded study
     for k in ("cooling", "feel", "switch"):
         seed_d.pop(k, None)
-    key = _key({"study": seed_d, "shroud": {**opts, "openings": None}, "base": str(base_dir or "")})
+    key = {"study": seed_d, "shroud": {**opts, "openings": None}, "base": str(base_dir or "")}
+    if opts.get("form") == "fair":
+        key["fair"] = FAIR_VERSION
+    key = _key(key)
     cache = _cache_dir()
     npz = cache / f"envelope-{key}.npz"
     meta = cache / f"envelope-{key}.json"

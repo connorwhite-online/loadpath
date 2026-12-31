@@ -632,6 +632,7 @@ class GridSDF(Shape):
         self.origin = np.asarray(origin, float)
         self.pitch = float(pitch)
         self.path = path
+        self.body = None         # (fairbody.Body, mounting faces) the grid samples, when it is one
         self._mesh = None
 
     @classmethod
@@ -651,7 +652,11 @@ class GridSDF(Shape):
                 raise ValueError(f"sdf file {path!r} has no {k!r} (see loadpath.exterior.save_sdf)")
         if "units" in z and str(z["units"]) != "mm":
             raise ValueError(f"sdf file {path!r}: units must be mm")
-        return cls(z["distance"], z["origin"], float(z["pitch"]), name or path)
+        out = cls(z["distance"], z["origin"], float(z["pitch"]), name or path)
+        if "body" in z:
+            from .fairbody import Body
+            out.body = Body(z["body"], z["bodyAxis"]), [(int(i), int(sign), float(at)) for i, sign, at in z["walls"]]
+        return out
 
     def sdf(self, p):
         from . import trilerp

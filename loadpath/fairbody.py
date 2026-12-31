@@ -25,7 +25,8 @@ an ellipsoid is free, so the first body is the one nearest an ellipsoid
 that holds everything. The loads then move it as shroud.py's shape steps
 do, out where the skin works hardest and in where it idles, through the
 same analysis and the same score. A step is taken only if the score falls
-AND the body still grades Class A (classa.check). So Class A is a limit the
+AND the body still grades Class A (classa.check), and no step may hollow a
+surface that what it holds leaves full (`Mover.keep_full`). So Class A is a limit the
 loads work within, and the report's `history` says what the load bought.
 
 Checked against: the sphere's harmonics (orthonormal), and the drone canopy
@@ -40,6 +41,7 @@ import numpy as np
 DEGREE = 9
 SAMPLES = (72, 49)               # round the axis, end to end: where a move is read
 HOLD = (180, 121)                # and where the requirements are held
+ARC = 0.3                        # radians: a hollow is measured as its depth over this much of the body
 STRIDE = 0.25                    # of the room's smallest side: the most a body moves between linearisations
 EASE = 1.0, 0.1                  # how far the fairness gives way to a load step (0.01 never graded on the canopy)
 
@@ -257,6 +259,11 @@ class Mover:
         self.B = harmonics(self.theta, self.phi, degree)
         T, P = np.meshgrid(2 * np.pi * np.arange(HOLD[0]) / HOLD[0], np.linspace(0, np.pi, HOLD[1]), indexing="ij")
         self.A = harmonics(T.ravel(), P.ravel(), degree)
+        self.full = None                                         # where the outside must not be hollowed (`keep_full`)
+        # second derivatives along four parameter directions, over ARC radians
+        e = 1e-3 * ARC
+        self.bends = [(harmonics(self.theta + e * a, self.phi + e * b, degree) + harmonics(self.theta - e * a, self.phi - e * b, degree)
+                       - 2 * self.B) * 0.5e6 for a, b in ((1, 0), (0, 1), (1, 1), (1, -1))]
         k = _orders(degree)
         self.rough = np.where(k < 2, 1e-3, ((k - 1).clip(0) * (k + 2)) ** 3)   # (1e-3: only keeps the program definite)
 
@@ -269,6 +276,20 @@ class Mover:
         N = np.cross(dp, dt)
         a = np.linalg.norm(N, axis=1)
         return X, N / a[:, None], a / a.sum()
+
+    def _hollow(self, body):
+        """How far each sample's surface rises over its tangent plane ARC
+        away in four directions (the second fundamental form, so linear in
+        the coefficients once the normal is held), mm: positive is hollow."""
+        N = self.frame(body)[1]
+        return N, np.stack([(N * (D @ body.c)).sum(1) for D in self.bends])
+
+    def keep_full(self, body):
+        """From here on the surface stays full wherever `body`, shaped by
+        what it holds alone, is. Pulling the skin in to save area otherwise
+        lets a roof sag between the corners that hold it up: 1.2 mm on the
+        drone canopy, which the zebra showed and the grade allows."""
+        self.full = self._hollow(body)[1] <= 0
 
     def energy(self, body):
         return float((self.rough[:, None] * body.c ** 2).sum())
@@ -304,6 +325,16 @@ class Mover:
                 near = near[np.isfinite(s[near])]
                 rows.append((d[near][:, :, None] * self.A[near][:, None, :]).reshape(len(near), -1))
                 need.append((d[near] * X[near]).sum(1) - s[near])
+            if self.full is not None:
+                at = Body(c, body.axis)
+                N, rise = self._hollow(at)
+                free = self.holder.past(self.B @ c)
+                for D, r, full in zip(self.bends, rise, self.full):
+                    ask = np.flatnonzero(full & ~free)
+                    near = ask[np.argsort(-r[ask])[:200]]
+                    worst = min(worst, (float(-r[near[0]]), "a full surface"))
+                    rows.append((-N[near][:, :, None] * D[near][:, None, :]).reshape(len(near), -1))
+                    need.append(np.zeros(len(near)))
             if worst[0] >= -tolerance and moved < 50 * tolerance:
                 return Body(c, body.axis)
             x = _least(H, g, np.vstack(rows), np.concatenate(need))
@@ -347,6 +378,7 @@ def grow(study, conceal, clear, seat, read, rounds, step, emit=None):
     holder = Holder(study, conceal, clear, seat)
     mover = Mover(holder)
     body = mover.first()
+    mover.keep_full(body)
     cls, counts = grade(body)
     if cls == "none":
         raise ValueError(f"shroud.form fair: the smoothest body that holds everything is not Class A "
@@ -402,3 +434,160 @@ def grow(study, conceal, clear, seat, read, rounds, step, emit=None):
                           "slack": {k: v for k, v in short.items() if np.isfinite(v)},
                           "mountingFaces": [list(w) for w in holder.walls],
                           "targetCompliance": read.target}
+
+
+def of(study):
+    """The Body and mounting faces a study's design space was sampled from
+    (shroud form "fair"), or None."""
+    from .shapes import GridSDF
+
+    room = study.design_space[0] if len(study.design_space) == 1 else None
+    if not isinstance(room, GridSDF) or room.body is None:
+        return None
+    return room.body
+
+
+def skin_of(study, skin):
+    """The skin's thickness in mm: how far its inner side is off the body."""
+    V = of(study)[0].mesh((48, 32))[0]
+    return float(np.median(skin.inner.sdf(V[np.abs(skin.outer.sdf(V)) < 0.25])))
+
+
+BAND = 0.5                       # of the skin: what of it the exact outside replaces
+
+
+def _man(V, F):
+    import manifold3d as m3d
+
+    return m3d.Manifold(m3d.Mesh(np.asarray(V, np.float32), np.asarray(F, np.uint32)))
+
+
+def finished_solid(study, part, faces, thickness):
+    """A finished part (its mesh) as a solid whose outside is the exact
+    body: the body cut at its mounting faces, the mesh's own inside surface
+    as one inner shell for each cavity (planar facets, about `faces` in
+    all), then every bore cut through both. Returns (solid, report).
+
+    Outside and inside are told apart by depth: the outer BAND of the skin
+    is the body's, where the mesh is the same surface sampled on the grid,
+    and what the mesh leaves empty below it is cavity. An opening the mesh
+    has and the bores do not make (a drain) would come out closed by that
+    band: found by the mesh's empty area half way down it, and refused."""
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeSolid
+    from OCP.TopAbs import TopAbs_SHELL
+    from OCP.TopExp import TopExp_Explorer
+    from OCP.TopoDS import TopoDS
+
+    from . import booleans
+    from .step import _decimate, _exact, _mesh_of
+
+    body, walls = of(study)
+    band = BAND * thickness
+    V, F = body.mesh((384, 256))
+    n = _normals(V, F)
+
+    def shrunk(depth, off=None):
+        """The body `depth` in from its skin and `off` from its mounting faces."""
+        off = depth if off is None else off
+        m = _man(V - depth * n, F)
+        for i, sign, at in walls:
+            normal = np.zeros(3)
+            normal[i] = -sign
+            m = m.trim_by_plane(tuple(normal), -sign * at + off)
+        return m
+
+    P = _man(part.vertices, part.faces)
+    bores = [r.shape for r in study.keep_out if getattr(r, "bore", True) and getattr(r, "cuts", True)]
+    cut = [b.to_manifold() for b in bores]
+    empty = shrunk(band) - P
+    for x in bores:
+        empty = _clear_of(empty, x)
+    # the skin and the mounting faces each looked at clear of the edge they
+    # share: it is sharp on the body and the grid rounds it off by a cell
+    a, b = 0.45 * band, 0.55 * band
+    layers = [shrunk(a, thickness) - shrunk(b, thickness)] + ([shrunk(thickness, a) - shrunk(thickness, b)] if walls else [])
+    holes = []
+    for layer in layers:
+        layer -= P
+        for c in cut:
+            layer -= c
+        holes += layer.decompose()
+    holes = [h for h in holes if h.volume() / (0.1 * band) > 1.0]        # mm^2
+    if holes:
+        at = np.mean(np.reshape(holes[0].bounding_box(), (2, 3)), axis=0).round(1).tolist()
+        raise RuntimeError(f"{len(holes)} opening(s) through the skin that no bore makes (one at {at})")
+    cavities = [c for c in empty.decompose() if c.volume() > thickness ** 3]
+    total = sum(c.num_tri() for c in cavities)
+    solid, miss = body.solid(walls)
+    shells, kept = [], 0.0
+    for c in cavities:
+        c = c.simplify(SIMPLER)
+        m = _decimate(_mesh_of(c), max(int(faces * c.num_tri() / total), 200))
+        kept += float(m.volume)
+        shells.append(_shell(m))
+    outer = TopExp_Explorer(solid, TopAbs_SHELL)
+    make = BRepBuilderAPI_MakeSolid(TopoDS.Shell(outer.Current()))
+    for s in shells:
+        make.Add(TopoDS.Shell(s.Reversed()))
+    solid = make.Solid()
+    before = booleans.volume(solid)
+    if bores:
+        solid, rep = booleans.cut_together(solid, [_exact(x, faces) for x in bores])
+        if not rep["ok"] or rep.get("skipped"):
+            raise RuntimeError(f"a bore could not be cut: {rep}")
+    return solid, {"cavities": len(cavities), "splineMissMm": miss, "cavityVolume": kept, "uncutVolume": before}
+
+
+SIMPLER = 0.01                   # mm: what a cavity's facets may move to be fewer (the grid that made them is 0.6)
+APART = 0.05                     # mm: how far a cavity's facets are kept off a bore's exact wall
+
+
+def _clear_of(empty, bore):
+    """The cavities with a bore's own hole taken out of them, so that the
+    exact cylinder cuts across their facets and never lies in them (the
+    mesh's facetted copy of the same wall left OpenCascade with none, two or
+    three solids). Along the bore, a stretch with material all round is
+    filled to be cut again; one with any air beside it is opened APART wider."""
+    from .shapes import Cylinder
+
+    if not isinstance(bore, Cylinder) or bore.r_inner > 0:
+        raise RuntimeError(f"a {bore.kind} bore: only round ones can be cut through an exact outside")
+    axis = np.asarray(bore.axis, float)
+
+    def rod(r, a, b):
+        return Cylinder(bore.p0 + a * axis, bore.p0 + b * axis, r).to_manifold()
+
+    n = max(int(np.ceil(bore.length / 0.5)), 1)
+    at = np.linspace(0, bore.length, n + 1)
+    beside = [((rod(bore.r + 0.3, a, b) - rod(bore.r + APART, a, b)) ^ empty).volume() > 1e-3 for a, b in zip(at, at[1:])]
+    i = 0
+    stretches = []
+    while i < n:
+        j = i
+        while j < n and beside[j] == beside[i]:
+            j += 1
+        stretches.append((beside[i], at[i] - (APART if i == 0 else 0), at[j] + (APART if j == n else 0)))
+        i = j
+    for _, a, b in stretches:
+        empty -= rod(bore.r + APART, a, b)
+    for open_, a, b in stretches:
+        if open_:
+            empty += rod(bore.r + APART, a, b)
+    return empty
+
+
+def _normals(V, F):
+    n = np.zeros_like(V)
+    f = np.cross(V[F[:, 1]] - V[F[:, 0]], V[F[:, 2]] - V[F[:, 0]])
+    for i in range(3):
+        np.add.at(n, F[:, i], f)
+    return n / np.linalg.norm(n, axis=1)[:, None]
+
+
+def _shell(mesh):
+    from OCP.TopAbs import TopAbs_SHELL
+    from OCP.TopExp import TopExp_Explorer
+
+    from .step import _faceted1
+
+    return TopExp_Explorer(_faceted1(mesh), TopAbs_SHELL).Current()

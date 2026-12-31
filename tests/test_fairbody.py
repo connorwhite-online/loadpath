@@ -52,6 +52,70 @@ def test_fair_link_holds_everything_and_writes_an_exact_class_a_step(tmp_path):
     assert volume(read_step(ext["step"])) + bores == pytest.approx(grid, rel=0.1)
 
 
+def test_a_finished_part_keeps_the_exact_outside(tmp_path):
+    """Its outside is the body's own eight faces, its inside the mesh's; a
+    hole no bore makes is refused, not closed over."""
+    import manifold3d as m3d
+
+    from loadpath.fairbody import _man, _normals, of
+    from loadpath.shapes import trimesh_from_manifold
+    from loadpath.step import export_step
+
+    d = expand_shroud(_link(), str(ROOT))
+    study = study_from_dict(d, str(ROOT))
+    body, walls = of(study)
+    assert walls == []
+    V, F = body.mesh()
+    hollow = _man(V, F) - _man(V - 2.0 * _normals(V, F), F)
+    for r in study.preserve:
+        if r.id != "skin":
+            hollow += r.shape.to_manifold()
+    for r in study.keep_out:
+        if r.bore:
+            hollow -= r.shape.to_manifold()
+    part = trimesh_from_manifold(hollow)
+    rep = export_step(part, str(tmp_path / "part.step"), faces=3000, study=study)
+    assert any(x.get("leaf") == "fair" for x in rep["decimated"]), rep.get("decimated")
+    assert rep["valid"] and rep["solids"] == 1
+    assert rep["volume"] == pytest.approx(part.volume, rel=0.01)
+
+    # graded in the file itself: rounded to the writer's usual decimals, its joints kinked
+    from OCP.BRepAdaptor import BRepAdaptor_Surface
+    from OCP.GeomAbs import GeomAbs_BSplineSurface
+    from OCP.TopAbs import TopAbs_FACE
+    from OCP.TopExp import TopExp_Explorer
+    from OCP.TopoDS import TopoDS
+
+    from loadpath import classa
+    from loadpath.step import read_step
+    from loadpath.surfacing import sew
+    ex, outside = TopExp_Explorer(read_step(rep["path"]), TopAbs_FACE), []
+    while ex.More():
+        f = TopoDS.Face(ex.Current())
+        if BRepAdaptor_Surface(f).GetType() == GeomAbs_BSplineSurface:
+            outside.append(f)
+        ex.Next()
+    assert len(outside) == 8 and classa.check(sew(outside))["class"] != "none"
+
+    at = V[np.linalg.norm(V - [30, 0, 9], axis=1).argmin()]           # the roof, between the bosses
+    drained = trimesh_from_manifold(hollow - m3d.Manifold.cylinder(8, 1.5, 1.5, 32, True).translate(tuple(at)))
+    rep = export_step(drained, str(tmp_path / "drained.step"), faces=3000, study=study)
+    assert any("no bore makes" in x.get("warning", "") for x in rep["decimated"]), rep["decimated"]
+
+
+def test_the_loads_never_hollow_a_full_surface():
+    d = _link()
+    d.pop("shroud")
+    h = Holder(study_from_dict(d, str(ROOT)), ["board"], 3.0)
+    h.outside = []                                    # nothing now asks for a hollow
+    m = Mover(h)
+    b = m.first()
+    pull = np.full(len(m.B), -1.5)
+    sagged = m._hollow(m.settle(b, pull, 1.0))[1]
+    m.keep_full(b)
+    assert m._hollow(m.settle(b, pull, 1.0))[1][m.full].max() < 0.01 < sagged[m.full].max()
+
+
 def test_a_mounting_face_is_cut_not_avoided():
     d = _link()
     d["designSpace"]["min"][2] = -7                   # both bosses stand on the floor now
