@@ -121,3 +121,12 @@ def test_halves_nothing_holds_get_screws_where_the_picture_cannot_see(tmp_path):
     assert run({"normal": "auto", "screws": False}, 0) == (None, 0)
     assert run({"normal": "auto"}, 0, {"board": {}})[0] == "blocked"                 # the outside may give first
     assert run({"normal": "auto"}, 6, {"board": {}}, gives=False) == (None, 0)
+
+
+def test_a_filament_half_is_judged_by_the_support_a_tool_can_reach():
+    import trimesh
+    box = lambda size, z=0.0: trimesh.creation.box(size, trimesh.transformations.translation_matrix([0, 0, z]))
+    cup = trimesh.boolean.difference([box([30, 30, 12]), box([26, 26, 12], 2.0)], engine="manifold")
+    sealed = trimesh.boolean.difference([box([40, 40, 40]), box([34, 34, 34])], engine="manifold")
+    assert oneshot._layers(cup, "fdm", "petg")["ok"]
+    assert not oneshot._layers(sealed, "fdm", "petg")["ok"]

@@ -633,6 +633,21 @@ def _edges(out, prod, stl, enc):
             + (f"; ragged: {', '.join('%s %.0f%%' % (r['id'], 100 * r['ragged']) for r in bad)}" if bad else "")}
 
 
+def _layers(mesh, process, material=None) -> dict:
+    """A filament or metal part is makeable when it can be laid some way up that leaves no support out of a straight tool's reach (under 1 mm^3,
+    as the interior standard has it)."""
+    from .am import parse_build_direction
+    from .printcheck import check_print
+
+    least = np.inf
+    for up in ("-z", "+z", "-y", "+y", "-x", "+x"):
+        v = check_print(mesh, parse_build_direction(up), process=process, material=material, hidden=True)["supportHidden"]
+        least = min(least, v)
+        if v < 1.0:
+            return {"ok": True, "warnings": [], "build": up}
+    return {"ok": False, "warnings": [f"{least:.0f} mm^3 of support that no straight tool reaches, laid the best way"]}
+
+
 def score(out, brief, clock=None, base="."):
     """The scorecard, `score.json`: one row per question, each answered by the grader that already answers it.
 
@@ -701,9 +716,9 @@ def score(out, brief, clock=None, base="."):
                         "fails": [f"{m['id']}: {r['subject']}: {r.get('why', '')}" for m in inside.get("measures", []) for r in m["rows"] if r["verdict"] == "fail"]}
     making = {}
     for k, p in stl.items():
-        from .processcheck import check_process
+        from .processcheck import RULES, check_process
         try:
-            c = check_process(trimesh.load(p, force="mesh"), brief["process"], material=brief["material"])
+            c = (check_process if brief["process"] in RULES else _layers)(trimesh.load(p, force="mesh"), brief["process"], material=brief["material"])
             making[k] = {"ok": bool(c["ok"]), "problems": [str(x)[:200] for x in (c.get("warnings") or [])]}
         except Exception as exc:                                 # noqa: BLE001 - a process with no such check is said, not passed
             making[k] = {"ok": False, "problems": [f"{type(exc).__name__}: {exc}"]}
