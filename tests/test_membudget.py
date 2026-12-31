@@ -44,7 +44,8 @@ def test_a_case_over_the_limit_is_stopped_and_says_so():
     assert row is None and mem["died"] == 3 and "exit code 3" in mb.failure(mem)
 
 
-def test_refusal_reads_the_record_and_names_the_field(tmp_path):
+def test_refusal_reads_the_record_and_names_the_field(tmp_path, monkeypatch):
+    monkeypatch.setattr(mb, "free_bytes", lambda: 64e9)       # not what this box has free while the tests run
     p = str(tmp_path / "memory.json")
     rows = [{"case": "a", "seconds": 10, "memory": {"peakGB": 8.3, "allowedGB": 13.0}},
             {"case": "b", "seconds": 10, "memory": {"peakGB": 12.9, "allowedGB": 13.0, "stopped": "it held 13 GB"}},
@@ -71,6 +72,7 @@ def test_evals_stop_the_big_case_and_keep_the_others(tmp_path):
 
 
 def test_a_refused_case_is_a_row_not_a_run(tmp_path, monkeypatch):
+    monkeypatch.setattr(mb, "free_bytes", lambda: 64e9)
     monkeypatch.setattr(mb, "RECORDS", str(tmp_path / "memory.json"))
     mb.record("full", [{"case": "arm-link", "memory": {"peakGB": 6.0, "allowedGB": 13.0}}], commit="abc")
     f = os.path.join(ev.HERE, "cases", "arm-link.json")
