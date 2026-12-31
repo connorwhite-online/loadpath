@@ -58,6 +58,9 @@ New optional fields of the product file, so that a fit can be asked about. All a
  "moves": [{"part": "arm", "about": "+z", "at": [0, 0, 0], "range": [-90, 90]}]}
 ```
 
+For mechanisms (`python -m loadpath.mechfit PRODUCT.json`): `kind` (`bearing`, `screw`), `tolerance`, `ground` and `endPlay` on a part, `play` in place of `class`, `with` for
+the parts a joint carries, `ask` for the questions the file can answer, and `process: {"type": "fdm", "holeBias": -0.13, "holeTolerance": 0.03}` for a printer whose test hole was measured.
+
 ## What each check cannot see
 
 | check | blind to |
@@ -71,7 +74,8 @@ New optional fields of the product file, so that a fit can be asked about. All a
 | `seams` | how much a lip overlaps the wall it should enter, and whether it still enters once printed |
 | `wiring` | two leads in each other's way, where a lead's spare length goes, the hand behind the fingers, plugs that go on at a slant; a lead within two grid cells of its passage (0.4 to 0.8 mm) is undecided |
 | `interiorfits` | the play of the lip between halves, a screw's clearance hole, tilt |
-| all | mechanical fits (shaft in bearing, pin in bore, bolt against its thread), parts that move, fingers, creep, warping |
+| `mechfit` (shafts, bearings, screws and joints with no enclosure round them) | threads as threads (a screw is a cylinder); ways in that turn or tilt; two joints moving at once; whether anything stops a turn; a catch narrower than its 0.1 mm grid; a printed press, until a test hole says what the printer does |
+| all | fingers, creep, warping |
 
 ## How reliable the checks are
 
@@ -104,7 +108,17 @@ the plugs and leads of [#244](https://github.com/connorwhite-online/loadpath/iss
 
 None is missed only because the `fit` block now says `undecided` where a question was read as drawn or as declared. The score itself (`ok`) does
 not use the block yet and passes a lid whose lip stands 0.3 mm in the wall, and a snap with no bead; screws with no holes now fail it. Its first count was 11 of 17 caught, 6 passed.
-A ledge all round has to be about 0.5 mm smaller than the board to be seen; one 0.3 mm smaller is not. Mechanical fits and moving parts cannot be asked about yet.
+A ledge all round has to be about 0.5 mm smaller than the board to be seen; one 0.3 mm smaller is not. 
+**Shafts, bearings and joints** ([mechfit.py](../loadpath/mechfit.py), `python -m loadpath.mechfit evals`, 2026-12-31): seven faults in two published
+mechanisms, all caught, no false alarm on the sound versions. Open BVM's planetary gearbox (24 parts): a shaft 0.05 mm over its bearing's bore, a loose
+bearing with nothing under it, a screw 4 mm too long (2 mm still clears there), a bearing left till its carrier is on, a hex bar nothing stops. SO-ARM101 (22 bodies): a post and a
+peg met only part of the way round. More faults are in tests/test_mechfit.py on a mechanism made for it, among them a shoulder that slips through its bearing, a screw that never reaches its thread and an arm that touches in the last 19 degrees of its turn.
+
+As their makers publish them, both fail, and each reading was checked by the volume the two solids share. The gearbox's file has the hex bar 485 mm3 into the second gear
+module, whose middle is a copy of the first one's D-shaped bore, and the round motor shaft 4 mm3 into the first: the sound version mends both and opens the motor's pilot by 0.4 mm. It is
+still `undecided`: its clamping screws are not in the file, and M8 in 12.6 mm of plastic is under the 15.7 mm that holds the screw's full strength. SO-ARM101, turned through its URDF's limits one joint
+at a time from the drawn pose, meets a neighbour near the end of five joints (the last 1 to 5 degrees of shoulder and lift, 7 of the elbow, 10 of the gripper, a 0.3 mm graze
+at -115 degrees of wrist roll) and comes within 0.2 mm on the sixth; in the drawn pose its servos stand up to 0.2 mm into their pockets. The limits in the file are wider than the parts.
 
 False alarms: none on the good assemblies. On makers' products one answer each fails on the multisensor (of 13) and TinyWATCH (of 25) and none on
 Omi (of 33): a USB-C socket set 1.3 and 1.9 mm behind its wall in an opening smaller than the largest plug USB-IF allows. Both stand: a thin plug works, the
