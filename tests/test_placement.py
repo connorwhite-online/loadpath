@@ -260,3 +260,31 @@ def test_openings_are_read_once_until_their_file_changes(tmp_path):
     trimesh.creation.box((4, 2, 2)).export(f)
     os.utime(f, ns=(1, 1))
     assert abs(skin_openings(ops, ext, str(tmp_path))[0].bounds()[1][0] - 2.0) < 1e-6
+
+
+def test_a_box_is_asked_in_its_six_turns_and_not_in_twenty_four(monkeypatch):
+    """Turns with the same cells fit in the same places, and widening the search asks for more of the same positions:
+    one search of the grid for each turn that differs."""
+    import scipy.fft
+    asked, real = [], scipy.fft.irfftn
+    monkeypatch.setattr(scipy.fft, "irfftn", lambda *a, **k: asked.append(1) or real(*a, **k))
+    tried = []
+
+    def access(*a):
+        tried.append(1)
+        return len(tried) > 20
+    lay = _place(_box((60, 40, 20)), [{"id": "slab", "size": [30, 16, 6], "mass": 0.03, "rotate": "any"}], margin=0.5,
+                 access=access)
+    # refused by its way in again and again, so asked for more positions twice
+    assert len(tried) > 20 and len(asked) <= 6
+    assert np.allclose(sorted(np.ptp(lay["components"]["slab"]["bounds"], axis=0)), [6, 16, 30])
+
+
+def test_the_overlap_of_a_part_with_the_grid_is_counted_at_every_place_it_has():
+    rng = np.random.default_rng(0)
+    field, part = rng.random((23, 17, 11)) < 0.3, rng.random((5, 8, 11)) < 0.5
+    got = placement._Overlap(field).of(part)
+    assert got.shape == (19, 10, 1)
+    for k in np.ndindex(got.shape):
+        want = (field[tuple(slice(i, i + n) for i, n in zip(k, part.shape))] & part).sum()
+        assert got[k] == pytest.approx(want, abs=1e-6)

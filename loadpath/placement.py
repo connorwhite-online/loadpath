@@ -183,6 +183,25 @@ def _dense(mesh, step: float, cap: int = 6000) -> np.ndarray:
     return np.vstack([np.asarray(pts), np.asarray(mesh.vertices)])
 
 
+class _Overlap:
+    """How much of `field` (a value per grid cell) a part's cells cover, at every place the part has in the grid.
+
+    One transform of the field serves every turn. A part that stays inside the grid never wraps round it, so the
+    transforms are the grid's own size and not the grid's plus the part's."""
+
+    def __init__(self, field):
+        from scipy.fft import next_fast_len
+        self.field, self.n, self.hat = field, np.asarray(field.shape), None
+        self.size = [next_fast_len(int(v), real=True) for v in field.shape]
+
+    def of(self, cells):
+        from scipy.fft import irfftn, rfftn
+        if self.hat is None:
+            self.hat, self.field = rfftn(self.field.astype(np.float64), self.size), None
+        c = irfftn(self.hat * np.conj(rfftn(cells.astype(np.float64), self.size)), self.size, overwrite_x=True)
+        return c[tuple(slice(v) for v in self.n - cells.shape + 1)]
+
+
 class _Group:
     def __init__(self, gid, members, meshes, masses, rules, rot, margin):
         self.id = gid
@@ -284,8 +303,6 @@ def place(exterior, components: list, *, skin: float = 1.0, openings=None, fixed
     Returns {placements: {id: {rotation, translation, matrix, ...}},
     groups, layout cost, clearance per component, blocked, seconds}. The
     matrix maps a component's own (kit) coordinates into the product's."""
-    from scipy.signal import fftconvolve
-
     from .interiorfits import side_gap
     from .interiorlayout import Costs, _runs, swelling
 
@@ -503,18 +520,89 @@ def place(exterior, components: list, *, skin: float = 1.0, openings=None, fixed
                 seat = True
         return ax, seat
 
-    def candidates(g, orientations, occ_state, placed, K, per_rot=4, slack=0.0):
+    cells = {}                    # the group being placed: (its cells, their low corner, its bounds) per turn
+    reach_ = int(1.0 / G.h) + 1
+    apart = int((np.linalg.norm(G.h * np.indices((2 * reach_ + 1,) * 3).reshape(3, -1).T - G.h * reach_, axis=1)
+                 <= 1.0 + 1e-9).sum())         # positions within the 1 mm that picks stand apart
+
+    def own_cells(g, ri, R):
+        """The cells of the group turned by R, on a grid aligned with the
+        cavity's: (cells, low corner, (2, 3) bounds, the turn before it with
+        the very same cells or its own), or None when it is longer than the
+        grid or has none."""
+        key = (ri, g.swell and g.swell[1], bool(shared.get("fine")))
+        if key not in cells:
+            cells[key] = None
+            V = g.verts @ R.T
+            V = np.vstack([V + s for s in g.kept(R)])
+            vlo, vhi = V.min(axis=0), V.max(axis=0)
+            na = np.ceil((vhi - vlo) / G.h).astype(int) + 2
+            if not np.any(na > np.asarray(G.n)):
+                o_c = vlo - G.h
+                ax = [o_c[i] + (np.arange(na[i]) + 0.5) * G.h for i in range(3)]
+                Q = np.stack(np.meshgrid(*ax, indexing="ij"), -1).reshape(-1, 3)
+                A = (g.room_sdf(R, np.zeros(3), Q) <= 0.15 * G.h).reshape(tuple(na))
+                if A.any():
+                    as_ = next((k for k, v in cells.items() if v is not None and k[1:] == key[1:] and v[3] == k
+                                and np.array_equal(v[0], A)), key)
+                    cells[key] = (A if as_ == key else cells[as_][0], o_c, np.array([vlo, vhi]), as_)
+        return cells[key]
+
+    def candidates(g, orientations, occ_state, placed, K, per_rot=4, slack=0.0, ranked=None):
         """Up to K (cost, R, t, info) for group g given the room left, at most
         per_rot of them in any one orientation. slack: mm short of its
         clearance a cell may read and still be proposed, those least short
         first: a part with less play than a cell is found by the exact room
-        (`_ease`), not by the grid."""
+        (`_ease`), not by the grid. ranked: a dict to keep each turn's
+        positions in, for the next call with the same state and slack and a
+        K of at most `most`: that asks only for more of them."""
+        ranked = {} if ranked is None else ranked
+        if not ranked:
+            rank_positions(g, orientations, occ_state, placed, slack, max(K, most), ranked)
         out = []
+        for ri, R, lr in orientations:
+            T, cost, live, took = ranked[ri]
+            # best few for this orientation, spread apart
+            while len(took) < K:
+                i = int(np.argmax(live)) if len(live) else 0
+                if not len(live) or not live[i]:
+                    break
+                took.append(i)
+                live &= np.linalg.norm(T - T[i], axis=1) > 1.0
+            for i in took[:K]:
+                out.append((float(cost[i]), ri, R, T[i].copy(), lr))
+        out.sort(key=lambda x: x[0])
+        # spread over orientations too
+        res, seen = [], {}
+        for x in out:
+            if seen.get(x[1], 0) >= per_rot:
+                continue
+            seen[x[1]] = seen.get(x[1], 0) + 1
+            res.append(x)
+            if len(res) >= K:
+                break
+        return res
+
+    most = max(3 * beam, 6) * 64
+
+    def rank_positions(g, orientations, occ_state, placed, slack, K, ranked):
+        """Each turn's fits on the grid, cheapest first: (positions, costs,
+        which are still to pick from, those picked), as many as K picks 1 mm
+        apart can need."""
+        rooms, fits = {}, {}
         held, seated = held_axes(g)
         all_runs = _runs(np.minimum(room_base, occ_state) <= 0, G.h) if len(held) < 3 else None
         for ri, R, lr in orientations:
+            ranked[ri] = (np.zeros((0, 3)), np.zeros(0), np.zeros(0, bool), [])
+            own = own_cells(g, ri, R)
+            if own is None:
+                continue
+            A, o_c, V, as_ = own
             mg = g.margin
-            if lr is not None and lr["kind"] == "alignTo":
+            where = (lr["opening"], lr["recess"], lr["fit"]) if lr is not None and lr["kind"] == "alignTo" else None
+            if where in rooms:
+                room = rooms[where][0]
+            elif where is not None:
                 # the recess is the face's own stand-off from the exterior,
                 # not on top of the margin the rest of the part keeps
                 # and inside its own opening it keeps only _OPENING_FIT off
@@ -528,41 +616,35 @@ def place(exterior, components: list, *, skin: float = 1.0, openings=None, fixed
                                   occ_state)
             else:
                 room = np.minimum(room_base, occ_state)
-            if g.rim is not None:
-                if "rim" not in shared:
-                    shared["rim"] = np.minimum(g.rim.room(P, e), obst).reshape(G.n)
-                room = np.maximum(room, np.minimum(shared["rim"], occ_state))
-            if g.through:
-                # the same for every state and orientation, until the openings' ways are read finer
-                key = ("through", *g.through, bool(shared.get("fine")))
-                if key not in shared:
-                    shared[key] = np.minimum(_through_room(op_shapes, g.through, P, e), obst).reshape(G.n)
-                room = np.maximum(room, np.minimum(shared[key], occ_state))
+            if where not in rooms:
+                if g.rim is not None:
+                    if "rim" not in shared:
+                        shared["rim"] = np.minimum(g.rim.room(P, e), obst).reshape(G.n)
+                    room = np.maximum(room, np.minimum(shared["rim"], occ_state))
+                if g.through:
+                    # the same for every state and orientation, until the openings' ways are read finer
+                    key = ("through", *g.through, bool(shared.get("fine")))
+                    if key not in shared:
+                        shared[key] = np.minimum(_through_room(op_shapes, g.through, P, e), obst).reshape(G.n)
+                    room = np.maximum(room, np.minimum(shared[key], occ_state))
+                rooms[where] = (room, {})
             if lr is not None and lr["kind"] == "under":
                 # the switch's actuator keeps `gap` off the skin; the rest of it the margin
                 mg = min(mg, lr["gap"])
-            blocked = room < mg - slack
-            # the part's own cells: a grid aligned with the cavity's
-            V = g.verts @ R.T
-            V = np.vstack([V + s for s in g.kept(R)])
-            vlo, vhi = V.min(axis=0), V.max(axis=0)
-            na = np.ceil((vhi - vlo) / G.h).astype(int) + 2
-            if np.any(na > np.asarray(G.n)):
-                continue
-            o_c = vlo - G.h
-            ax = [o_c[i] + (np.arange(na[i]) + 0.5) * G.h for i in range(3)]
-            Q = np.stack(np.meshgrid(*ax, indexing="ij"), -1).reshape(-1, 3)
-            A = (g.room_sdf(R, np.zeros(3), Q) <= 0.15 * G.h).reshape(tuple(na))
-            if not A.any():
-                continue
-            C = fftconvolve(blocked.astype(np.float64), A[::-1, ::-1, ::-1].astype(np.float64), mode="valid")
-            ks = np.argwhere(C < 0.5)
+            if (where, mg, as_) not in fits:
+                # turns with the same cells fit in the same places: asked once
+                seen = rooms[where][1]
+                if mg not in seen:
+                    shut = room < mg - slack
+                    seen[mg] = (_Overlap(shut), _Overlap(np.clip(mg - room, 0.0, 4.0 * G.h)) if slack else None,
+                                shut.size - np.count_nonzero(shut))
+                on, short_, free_ = seen[mg]
+                # more part than room left: nowhere
+                ks = np.argwhere(on.of(A) < 0.5) if np.count_nonzero(A) <= free_ else np.zeros((0, 3), int)
+                fits[where, mg, as_] = (ks, np.maximum(short_.of(A)[tuple(ks.T)], 0.0) if slack and len(ks) else 0.0)
+            ks, short = fits[where, mg, as_]
             if len(ks) == 0:
                 continue
-            short = 0.0
-            if slack:
-                D = fftconvolve(np.clip(mg - room, 0.0, 4.0 * G.h), A[::-1, ::-1, ::-1].astype(np.float64), mode="valid")
-                short = np.maximum(D[tuple(ks.T)], 0.0)
             # pivot position for offset k: cell j=0 of A on cavity cell k
             T = (G.lo + 0.5 * G.h) + ks * G.h - (o_c + 0.5 * G.h)
             com = T + R @ g.com
@@ -624,27 +706,8 @@ def place(exterior, components: list, *, skin: float = 1.0, openings=None, fixed
                 elif com_rule.get("low") is not None:
                     d = _axis_vec(com_rule["low"])
                     cost = cost - w_com * (cm @ d)
-            # best few for this orientation, spread apart
-            idx = np.argsort(cost)
-            took = []
-            for i in idx:
-                if all(np.linalg.norm(T[i] - T[j]) > 1.0 for j in took):
-                    took.append(i)
-                if len(took) >= K:
-                    break
-            for i in took:
-                out.append((float(cost[i]), ri, R, T[i].copy(), lr))
-        out.sort(key=lambda x: x[0])
-        # spread over orientations too
-        res, seen = [], {}
-        for x in out:
-            if seen.get(x[1], 0) >= per_rot:
-                continue
-            seen[x[1]] = seen.get(x[1], 0) + 1
-            res.append(x)
-            if len(res) >= K:
-                break
-        return res
+            idx = np.argsort(cost)[:K * apart]
+            ranked[ri] = (T[idx], cost[idx], np.ones(len(idx), bool), [])
 
     def stamp(occ, g, R, t):
         return np.minimum(occ, g.room_sdf(R, t, P).reshape(G.n))
@@ -730,6 +793,8 @@ def place(exterior, components: list, *, skin: float = 1.0, openings=None, fixed
         # A conflict between the member's face and the group's allowed
         # rotations is independent of translations and assembly paths.
         orientations = []
+        cells.clear()
+        ranked = {}
         for ri, R in enumerate(g.rots):
             lr, reason = line_rule(g, R)
             if reason is None:
@@ -783,7 +848,7 @@ def place(exterior, components: list, *, skin: float = 1.0, openings=None, fixed
                     continue
                 g.rim = rim
             nxt = []
-            for s in states:
+            for si, s in enumerate(states):
                 placed = dict(s["centres"])
                 placed["__mass__"] = s["mass"]
                 placed["__com__"] = s["com"]
@@ -791,7 +856,8 @@ def place(exterior, components: list, *, skin: float = 1.0, openings=None, fixed
                 placed["__half__"] = s["halves"]
                 if quick is not None:
                     placed["__tf__"] = _member_tf(s["poses"], gb_all, given_shapes)
-                cands = candidates(g, orientations, s["occ"], placed, max(3 * beam, 6) * widen, 4 * widen, slack)
+                cands = candidates(g, orientations, s["occ"], placed, max(3 * beam, 6) * widen, 4 * widen, slack,
+                                   ranked.setdefault((si, slack, g.rim is not None, g.swell and g.swell[1]), {}))
                 if not cands:
                     continue
                 for cost, ri, R, t, lr in cands:
