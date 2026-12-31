@@ -323,6 +323,8 @@ const arrows = DATA.arrows.map((a) => {
   return { ...a, h, tip: at.clone().addScaledVector(dir, -len), label: tag(a.label, "load") };
 });
 let showLoads = true;
+// the finished part, when the playback is on the frame that ends on it
+function finishedPart() { const f = H && H.frames[S.frame]; return f && f.part != null ? parts[f.part] : null; }
 
 // ---- history --------------------------------------------------------------
 const H = DATA.history && DATA.history.frames && DATA.history.frames.length ? DATA.history : null;
@@ -369,10 +371,10 @@ function value(p, c, v) {
   return 0;
 }
 
-function paint(p) {
+function paint(p, plain = false) {
   const col = p.geo.attributes.color.array, n = col.length / 3, c = curCase(p), sc = scaleFor(p);
   const clay = new THREE.Color(p.kind === "baseline" ? css("--cut") : css("--clay"));
-  if (S.field === "shape" || !c || !sc) {
+  if (plain || S.field === "shape" || !c || !sc) {
     for (let i = 0; i < n; i++) { col[3 * i] = clay.r; col[3 * i + 1] = clay.g; col[3 * i + 2] = clay.b; }
   } else {
     // per original vertex, then fan out to the creased corners
@@ -403,7 +405,7 @@ function applyShape(frac) {
 function layout() {
   const offAxis = size.x <= size.y ? 0 : 1, step = (offAxis === 0 ? size.x : size.y) * 1.3 + 0.1 * span;
   for (const p of parts) { p.group.visible = false; p.group.position.set(0, 0, 0); }
-  if (S.history) return;
+  if (S.history) { const p = finishedPart(); if (p) p.group.visible = true; return; }
   parts[S.part].group.visible = true;
   if (S.compare >= 0) {
     const q = parts[S.compare]; q.group.visible = true;
@@ -430,6 +432,7 @@ function refreshColors() {
   for (const p of parts) p.cap.material.color.copy(cut);
   histMat.color.set(css("--clay"));
   for (const p of activeParts()) paint(p);
+  if (S.history && finishedPart()) paint(finishedPart(), true);
   scene.background = new THREE.Color(css("--ground"));
 }
 
@@ -514,7 +517,7 @@ function seg(id, key, fn) {
 function setSeg(id, v) { for (const x of $(id).querySelectorAll("button")) x.setAttribute("aria-pressed", x.dataset.v === String(v)); }
 
 function update() {
-  layout(); applyShape(S.deform); refreshColors(); legend(); stats(); updateClip(); arrowsVis();
+  layout(); applyShape(S.history ? 0 : S.deform); refreshColors(); legend(); stats(); updateClip(); arrowsVis();
   $("fit-row").hidden = S.field !== "stress";
   $("deform-val").textContent = S.deform > 0 ? "×" + fmt(S.deform * deformK, 0) : "off";
   $("deform-note").textContent = S.deform > 0 ? "Displacement drawn " + fmt(S.deform * deformK, 0) + " times its real size." : "";
@@ -555,9 +558,11 @@ function arrowsVis() {
 // ---- history UI -----------------------------------------------------------
 if (H) {
   $("sec-history").hidden = false;
-  const runs = H.runs, last = H.frames[H.frames.length - 1];
-  $("hist-note").textContent = `${H.frames.length} frames from ${runs} optimizer run${runs > 1 ? "s" : ""}` +
-    (runs > 1 ? ", one per volume fraction the search tried." : ".") + " The surface is the density field cut at one half.";
+  const runs = H.runs;
+  const ends = H.frames[H.frames.length - 1].part != null;
+  $("hist-note").textContent = (runs > 1 ? `The ${runs} optimizer runs this part came out of, each lighter than the last` : "The optimizer run this part came out of") +
+    (H.skipped ? ` (${H.skipped} other${H.skipped > 1 ? "s" : ""} tried and left out).` : ".") +
+    " Surfaces are smoothed and blended between the recorded steps for viewing" + (runs > 1 ? ", and the soft first steps of each later run are skipped" : "") + (ends ? "; the last frame is the finished part." : ".");
   $("tl").max = H.frames.length - 1;
   $("hist-toggle").onclick = () => setHistory(!S.history);
 }
@@ -567,14 +572,18 @@ function setHistory(on) {
   $("timeline").hidden = !on; histMesh.visible = on;
   for (const id of ["sec-field", "sec-deform", "sec-part"]) $(id).style.opacity = on ? 0.4 : 1;
   for (const id of ["sec-field", "sec-deform", "sec-part"]) $(id).inert = on;
-  if (on) { S.frame = S.frame || 0; showFrame(S.frame); playPause(true); } else { $("empty").hidden = true; }
-  update();
+  if (on) { for (const p of parts) shape(p, 0); showFrame(0); playPause(true); } else { $("empty").hidden = true; }
+  update(); fitView();
 }
 function showFrame(i) {
   S.frame = i; $("tl").value = i;
   const f = H.frames[i], g = frameGeo(i);
   histMesh.geometry = g || new THREE.BufferGeometry();
   $("empty").hidden = !!g;
+  const p = finishedPart();
+  histMesh.visible = !p; layout();
+  if (p) { paint(p, true); $("tl-label").textContent = "finished part · " + p.name.replace("★ ", ""); spark(); return; }
+  if (f.finishing) { $("tl-label").textContent = "the last design, meshed and smoothed into the finished part"; spark(); return; }
   const runs = H.runs;
   $("tl-label").textContent = (runs > 1 ? `run ${f.run + 1}/${runs} · ` : "") + (f.volumeFraction != null ? `target vf ${f.volumeFraction.toFixed(3)} · ` : "") +
     `iteration ${f.iteration} · volume ${f.volume != null ? f.volume.toFixed(3) : "–"} · compliance ${f.compliance != null ? f.compliance.toPrecision(3) : "–"} N·mm · β ${f.beta != null ? fmt(f.beta, 1) : "–"}`;
@@ -604,15 +613,37 @@ $("tl-play").onclick = () => playPause();
 $("tl").oninput = () => { playPause(false); showFrame(+$("tl").value); };
 
 // ---- camera ---------------------------------------------------------------
+// Far enough back that every corner of the bounds is in the picture, clear of the
+// playback bar; the playback is fitted to all its frames at once, so the camera holds still.
+let histBox = null;
+function historyBox() {
+  if (histBox) return histBox;
+  histBox = new THREE.Box3();
+  for (const f of H.frames) if (f.mesh) histBox.union(new THREE.Box3(new THREE.Vector3(...f.mesh.p.lo), new THREE.Vector3(...f.mesh.p.hi)));
+  if (histBox.isEmpty()) histBox.copy(box);
+  return histBox;
+}
+let fitted = null;   // the direction of the last fit, until the person moves the camera
+controls.addEventListener("start", () => { fitted = null; });
 function fitView(dir) {
   const b = new THREE.Box3();
-  for (const p of activeParts()) if (p.group.visible) b.expandByObject(p.group);
+  if (S.history) b.copy(historyBox());
+  else for (const p of activeParts()) if (p.group.visible) b.expandByObject(p.group);
   if (b.isEmpty()) b.copy(box);
-  const c = b.getCenter(new THREE.Vector3()), r = b.getSize(new THREE.Vector3()).length() / 2;
-  const d = dir || camera.position.clone().sub(controls.target).normalize();
-  const dist = 0.85 * r / Math.sin(THREE.MathUtils.degToRad(camera.fov / 2)) * (camera.aspect < 1 ? 1.25 / camera.aspect : 1.0);
+  const d = (dir || camera.position.clone().sub(controls.target)).clone().normalize();
+  const c = b.getCenter(new THREE.Vector3()), m = new THREE.Matrix4().lookAt(d, new THREE.Vector3(), camera.up);
+  const right = new THREE.Vector3(), up = new THREE.Vector3(); m.extractBasis(right, up, new THREE.Vector3());
+  const h = Math.max(1, stage.clientHeight), bar = S.history ? $("timeline").offsetHeight + 24 : 0, open = Math.max(0.4, 1 - bar / h);
+  const tan = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)), tx = 0.9 * tan * camera.aspect, ty = 0.9 * tan * open;
+  let dist = 1e-3;
+  for (let i = 0; i < 8; i++) {
+    const v = new THREE.Vector3(i & 1 ? b.max.x : b.min.x, i & 2 ? b.max.y : b.min.y, i & 4 ? b.max.z : b.min.z).sub(c);
+    dist = Math.max(dist, v.dot(d) + Math.abs(v.dot(right)) / tx, v.dot(d) + Math.abs(v.dot(up)) / ty);
+  }
+  c.addScaledVector(up, -(1 - open) * tan * dist);   // centred in what the bar leaves
   controls.target.copy(c); camera.position.copy(c).addScaledVector(d, dist);
   camera.near = dist / 100; camera.far = dist * 100; camera.updateProjectionMatrix();
+  fitted = d;
 }
 const VIEWS = { iso: [1, -1.25, 0.85], front: [0, -1, 0.0001], side: [1, 0, 0.0001], top: [0.0001, -0.0001, 1] };
 $("views").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) fitView(new THREE.Vector3(...VIEWS[b.dataset.view]).normalize()); });
@@ -663,6 +694,7 @@ function resize() {
   const w = stage.clientWidth, h = stage.clientHeight;
   renderer.setSize(w, h, false); camera.aspect = w / Math.max(1, h); camera.updateProjectionMatrix();
   if (H && S.history) spark();
+  if (fitted) fitView(fitted);
 }
 new ResizeObserver(resize).observe(stage);
 const mq = window.matchMedia("(prefers-color-scheme: dark)");

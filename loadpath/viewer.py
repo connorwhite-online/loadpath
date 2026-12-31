@@ -172,46 +172,6 @@ class HistoryRecorder:
         return sum(len(f) for f in self._frames())
 
 
-def _iso(domain, x, level=0.5, max_faces=None):
-    """The solid (density above `level`) as a surface in mm."""
-    import trimesh
-    from skimage.measure import marching_cubes
-
-    g = np.pad(domain.full_grid(np.asarray(x, np.float32)), 1)
-    if g.max() <= level:
-        return None
-    v, f, _, _ = marching_cubes(g, level, spacing=(domain.pitch,) * 3)
-    v = v + np.asarray(domain.origin) - 0.5 * domain.pitch
-    m = trimesh.Trimesh(v, f[:, ::-1], process=True)
-    return _decimate(m, max_faces)
-
-
-def _history_payload(study, recorder, max_frames=90, max_faces=6000):
-    from .domain import build_domain
-
-    runs = list(recorder._frames())
-    flat = [(ri, f) for ri, fr in enumerate(runs) for f in fr]
-    if not flat:
-        return None
-    domain = build_domain(study)
-    if any(len(f["x"]) != domain.n_elem for _, f in flat):
-        return None   # recorded on another grid (a different resolution): nothing to place it on
-    if len(flat) > max_frames:
-        # spread evenly, and always keep each run's last frame (its converged design)
-        keep = set(np.linspace(0, len(flat) - 1, max(2, max_frames - len(runs))).round().astype(int).tolist())
-        ends = np.cumsum([len(fr) for fr in runs]) - 1
-        keep |= set(int(e) for e in ends if e >= 0)
-        flat = [flat[i] for i in sorted(keep)]
-    frames = []
-    for ri, f in flat:
-        m = _iso(domain, f["x"], max_faces=max_faces)
-        frames.append(_clean({
-            "run": ri, "volumeFraction": recorder.runs[ri]["volumeFraction"], "iteration": f["iteration"],
-            "compliance": f["compliance"], "volume": f["volume"], "beta": f["beta"],
-            "mesh": None if m is None else _mesh(m, quantize=True)[0]}))
-    return {"runs": len(runs), "frames": frames}
-
-
 # -- the scene -------------------------------------------------------------
 
 class Viewer:
@@ -421,7 +381,10 @@ def study_viewer(result, path=None, history: HistoryRecorder | None = None, outc
                    study.goal.safety_factor, st, max_faces=max_faces, kind="baseline")
     v.add_study_context(study)
     if history is not None:
-        v.history = _history_payload(study, history)
+        from .replay import payload
+
+        target = result.best if result.best in idx else (idx[0] if idx else None)
+        v.history = payload(study, history, result.outcomes, target, idx.index(target) if idx else None)
     page = v.html(standalone)
     if path:
         with open(path, "w") as fh:
