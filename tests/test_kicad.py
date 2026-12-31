@@ -272,6 +272,33 @@ def test_real_enclosure():
         json.dump(rep, fh, default=float)
 
 
+def _mini(*footprints, edge=(-15, -10, 15, 10)):
+    """read_board of a 30 x 20 mm board with only these footprints on it."""
+    x0, y0, x1, y1 = edge
+    path = os.path.join(_DIR, "mini.kicad_pcb")
+    with open(path, "w") as fh:
+        fh.write(f'(kicad_pcb (general (thickness 1.6)) (gr_rect (start {x0} {y0}) (end {x1} {y1}) (layer "Edge.Cuts"))\n'
+                 + "\n".join(footprints) + ")")
+    return kicad.read_board(path)
+
+
+def _fp(name, ref="U1", at="0 0", value="", pads="", extra="", box=(-2, -2, 2, 2)):
+    """A footprint with a fab outline (KiCad's y points down)."""
+    return (f'(footprint "{name}" (layer "F.Cu") (at {at}) (property "Reference" "{ref}") (property "Value" "{value}") {extra} '
+            f'(fp_rect (start {box[0]} {box[1]}) (end {box[2]} {box[3]}) (layer "F.Fab")) {pads})')
+
+
+def test_a_part_marked_not_fitted_is_not_on_the_board():
+    parts = [_fp("Connector_PinHeader_2.54mm:PinHeader_1x01_P2.54mm_Vertical", "TP3", extra="(attr through_hole dnp)"),
+             _fp("Package_SO:SOIC-8_3.9x4.9mm_P1.27mm", "U13", at="8 0", extra='(property "DNP" "yes")'),
+             _fp("Package_SO:SOIC-8_3.9x4.9mm_P1.27mm", "U2", at="-8 0")]
+    b = _mini(*parts)
+    assert [p["ref"] for p in b["parts"]] == ["U2"] and sorted(b["notFitted"]) == ["TP3", "U13"]
+    assert any("not fitted" in w and "U13" in w for w in b["warnings"])
+    b = kicad.read_board(b["file"], heights={"TP3": 8.5})              # asked for by name: it is fitted here
+    assert {p["ref"] for p in b["parts"]} == {"TP3", "U2"}
+
+
 if __name__ == "__main__":
     fails = 0
     for name, fn in list(globals().items()):

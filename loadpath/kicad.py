@@ -768,8 +768,13 @@ def read_board(path, *, models=None, heights=None, power=None, max_temp=None, ma
     m_board = area_m2 * (t_fr4 * 1e-3 * 1850.0 + t_cu * 1e-3 * 8960.0 * copper_fill)
     k_plane = (390.0 * t_cu * copper_fill + 0.8 * t_fr4) / max(t, 1e-9)
 
-    parts, holes = [], []
+    parts, holes, unfitted = [], [], []
+    asked = set(heights) | set(power) | set(masses) | set(conn_over)
     for fp in fps:
+        ref = str(_props(fp).get("Reference", "?"))
+        if _not_fitted(fp) and ref not in asked:
+            unfitted.append(ref)
+            continue
         parts_or_hole = _footprint(fp, to_board, t, bdir, models, heights, power, max_temp, masses,
                                    default_height, lead_protrusion, use_models, warnings, (outer, cut), conn_over)
         if parts_or_hole is None:
@@ -809,6 +814,9 @@ def read_board(path, *, models=None, heights=None, power=None, max_temp=None, ma
         warnings.append(f"{len(assumed)} parts have no model, no Height field and no known package; "
                         f"{default_height:g} mm assumed (give heights): {', '.join(assumed[:20])}"
                         + (" ..." if len(assumed) > 20 else ""))
+    if unfitted:
+        warnings.append(f"{len(unfitted)} footprints are marked not fitted (do not populate) and have no body here; name one in heights to stand it up: "
+                        + ", ".join(unfitted[:20]) + (" ..." if len(unfitted) > 20 else ""))
     if not any(p.get("watts") for p in parts):
         warnings.append("no part has a power number (footprint field Power, or the brief's power map): "
                         "the board makes no heat here")
@@ -817,7 +825,7 @@ def read_board(path, *, models=None, heights=None, power=None, max_temp=None, ma
             "cutouts": [np.round(c, 4).tolist() for c in cut], "origin": np.round(ck, 4).tolist(),
             "copper": {"layers": len(cu_t), "thickness": round(t_cu, 4), "fill": copper_fill},
             "mass": round(m_board, 6), "conductivity": round(k_plane, 2), "parts": parts, "holes": holes,
-            "warnings": warnings}
+            "notFitted": unfitted, "warnings": warnings}
 
 
 def _fp_to_kicad(p, X0, Y0, A):
@@ -840,6 +848,15 @@ def _props(fp):
         if len(tx) > 2 and tx[1] in ("reference", "value"):
             out["Reference" if tx[1] == "reference" else "Value"] = tx[2]
     return out
+
+
+def _not_fitted(fp) -> bool:
+    """Marked "do not populate" by the designer: KiCad 7's `dnp` attribute, or a DNP field that says yes. A mounting hole is a hole all the same."""
+    if re.match(r"MountingHole", str(fp[1]).split(":")[-1]):
+        return False
+    if "dnp" in [str(a) for a in (_one(fp, "attr") or [])[1:]]:
+        return True
+    return any(k.strip().lower() == "dnp" and str(v).strip().lower() in ("1", "yes", "true", "dnp", "x") for k, v in _props(fp).items())
 
 
 def _footprint(fp, to_board, t, bdir, models, heights, power, max_temp, masses, default_height,
