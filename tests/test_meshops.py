@@ -208,6 +208,36 @@ def test_closest_files_a_fine_meshes_triangles_by_four_points_and_stays_exact():
     assert np.abs(np.linalg.norm(P - q, axis=1) - np.linalg.norm(P - cp, axis=1)).max() < 1e-9
 
 
+def test_closest_projects_repeated_corners_onto_the_remaining_segment():
+    from loadpath import closestjit
+
+    # Repeat either endpoint in every corner order, plus a point.
+    # Space the copies apart so the closest face is unique at every site.
+    a, b = np.array([-1., 1., 0.]), np.array([1., 2., 0.])
+    tri = np.array([[a, a, b], [a, b, a], [b, a, a],
+                    [b, b, a], [b, a, b], [a, b, b], [a, a, a]])
+    faces = np.arange(len(tri))
+    tri[:, :, 2] = 4 * faces[:, None]
+    # The displacement is perpendicular to b-a. Clamp the known line
+    # parameter to get the foot, including sites beyond both endpoints.
+    u = np.array([-.25, 0., .25, .75, 1., 1.25])
+    ids = np.repeat(faces, len(u))
+    t = np.tile(u, len(tri))[:, None]
+    origin = np.tile(a, (len(ids), 1))
+    origin[:, 2] = 4 * ids
+    P = origin + t * (b - a) + [-.25, .5, .25]
+    expected = origin + np.clip(t, 0., 1.) * (b - a)
+    expected[-len(u):] = origin[-len(u):]
+
+    q, picked, done = closestjit.Grid(tri, 1.).closest(P)
+    assert done.all()
+    np.testing.assert_array_equal(picked, ids)
+    np.testing.assert_array_equal(q, expected)
+    q, picked = closestjit.closest_k(P, tri, np.broadcast_to(faces, (len(P), len(tri))))
+    np.testing.assert_array_equal(picked, ids)
+    np.testing.assert_array_equal(q, expected)
+
+
 def test_closest_grid_batches_preserve_cell_membership_and_ties(monkeypatch):
     from unittest.mock import patch
 

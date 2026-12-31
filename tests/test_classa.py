@@ -5873,6 +5873,31 @@ def test_mesh_form_fallback_searches_past_nearby_centroids():
     np.testing.assert_array_equal(ids, [0])
 
 
+def test_mesh_form_prefers_a_plane_only_at_equal_distance():
+    from unittest.mock import patch
+    from loadpath import closestjit
+
+    # The first segment lies on the lower edge of two ordinary faces.
+    # Only those faces can supply the signed plane offset. The last
+    # segment is separate and must still win when it is closer.
+    V = np.array([[0., 0., 0.], [2., 0., 0.], [0., 2., 0.],
+                  [0., 0., 2.], [2., 0., 2.]])
+    F = np.array([[0, 0, 1], [0, 1, 2], [0, 1, 2], [3, 3, 4]])
+    mesh = C.MeshForm(V, F)
+    X = np.array([[1., -.125, .25], [1., -.125, 1.25]])
+    if closestjit.available():
+        cand = np.broadcast_to(np.arange(len(F)), (len(X), len(F)))
+        _, ids = closestjit.closest_k(X, V[F], cand)
+        np.testing.assert_array_equal(ids, [1, 3])
+    for compiled, block in [(True, 1), (False, 1), (False, 32)]:
+        with patch.object(closestjit, "available", return_value=compiled), \
+                patch.object(SU, "_probe_block_size", return_value=block):
+            feet, ids = mesh._nearest(X)
+            np.testing.assert_array_equal(ids, [1, 3])
+            np.testing.assert_array_equal(feet, [[1., 0., 0.], [1., 0., 2.]])
+            np.testing.assert_array_equal(mesh.offset(X), [.25, 0.])
+
+
 def test_mesh_form_reads_a_sphere_and_a_cylinder():
     # a sphere: 1/R along every direction; a cylinder: cos^2 of the angle to the section, over R
     u, v = np.meshgrid(np.linspace(0.3, 2.8, 90), np.linspace(0, 2 * np.pi, 180), indexing="ij")
@@ -7093,6 +7118,7 @@ TESTS = [test_same_cubic_split_in_two_is_zero_everywhere, test_tangent_angle_is_
          test_mesh_form_dense_field_keeps_corner_weights_and_directions,
          test_mesh_form_interpolates_at_the_closest_point_on_a_skew_edge,
          test_mesh_form_fallback_searches_past_nearby_centroids,
+         test_mesh_form_prefers_a_plane_only_at_equal_distance,
          test_trimmed_comb_callbacks_keep_the_full_tangent_grid, test_mesh_comb_samples_once_per_face_grid,
          test_mirrored_mesh_comb_samples_each_side_once,
          test_ripple_crossings_and_visibility_limits, test_ripple_keeps_the_first_tied_half_wave,

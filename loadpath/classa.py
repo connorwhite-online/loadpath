@@ -359,6 +359,8 @@ Mesh curvature at a closest edge or vertex is checked on a skew triangle
 in cyclic orders and against projected points on the Carrera reference meshes.
 The uncompiled triangle search is checked on long cylinder strips and
 against independent plane and segment projections on the Carrera windows.
+Ties with collapsed facets are checked on a shared edge with a known
+signed offset, including candidates in different search blocks.
 The streaming ripple scan is checked against known crossings and the
 array calculation on gapped sections and reopened Carrera windows.
 Full rectangular comb reports are checked against individual walks on
@@ -7361,6 +7363,7 @@ class MeshForm:
         # three edges per triangle, including repeats across batches.
         self.resolution = float(np.median(lengths, overwrite_input=True))
         del lengths
+        self._collapsed = weighted[:, 6] == 0.
         total = np.zeros((len(V), 7))
         _add_at_corners(total, F, weighted)
         del weighted
@@ -7550,7 +7553,9 @@ class MeshForm:
     def _nearest_numpy(self, X):
         """Exact triangle selection without the compiled grid."""
         # A centroid is on its triangle, giving an initial upper bound.
-        upper, best = self.tree.query(X)
+        upper, _ = self.tree.query(X)
+        n = len(self.F)
+        best = np.full(len(X), 2*n, np.int64)
         closest = np.empty(X.shape)
         dist2 = np.full(len(X), np.inf)
         for q, t in self._candidates(X, upper):
@@ -7558,16 +7563,20 @@ class MeshForm:
             foot = self._project(points, t)
             v = points - foot
             d = _dot(v, v)
-            # Break ties by face index even across blocks and size groups.
-            better = (d < dist2[q]) | ((d == dist2[q]) & (t < best[q]))
+            # Rank only at the minimum distance. Prefer a plane as in
+            # the grid, keeping the NumPy path's face-index tie break.
+            best[q[d < dist2[q]]] = 2*n
             np.minimum.at(dist2, q, d)
-            take = np.flatnonzero(better & (d == dist2[q]))
+            take = np.flatnonzero(d == dist2[q])
             if len(take):
-                take = take[np.r_[True, np.diff(q[take]) != 0]]
-                closest[q[take]], best[q[take]] = foot[take], t[take]
+                sites, faces = q[take], t[take]
+                rank = faces + n*self._collapsed[faces]
+                np.minimum.at(best, sites, rank)
+                keep = take[rank == best[sites]]
+                closest[q[keep]] = foot[keep]
         if not np.isfinite(dist2).all():
             raise ValueError("no finite closest point on the reference mesh")
-        return closest, best
+        return closest, best % n
 
     def _nearest(self, X):
         """Closest points on the mesh and their triangles, exact (closestjit.Grid, as

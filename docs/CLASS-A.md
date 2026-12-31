@@ -6999,6 +6999,61 @@ search. They fell from 2,977,940 to 108,531 on the full GLB and from
 reports matched. At 16,384 independent uniform UV sites per face
 (seed 4208), closest points and triangle IDs matched exactly.
 
+### Repeated corners and reference normals
+
+A triangle with coincident first and second corners has no first
+edge interior. Both dot products in that edge's projection fraction
+are zero. Skip that division so the remaining segment and its
+endpoints compete normally. A triangle collapsed to one point still
+returns that point.
+
+At exactly equal squared distance, prefer a facet with nonzero area
+for its signed offset plane. Among facets of the same kind keep the
+compiled grid's visit order, the candidate list's order or the NumPy
+search's lowest face index. A strictly closer segment still wins.
+The NumPy search ranks the facets at the minimum distance in each
+batch and resets the rank whenever the distance drops. It uses one
+extra boolean per triangle (0.62 MiB on the assembly).
+
+Against `5863fc76`, use the unprocessed Carrera assembly in mm as
+above. Select the 990 faces with A = B and A ≠ C in file order.
+Using `np.random.default_rng(5213)`, draw eight uniform fractions
+per face along B to C, then add independent Gaussian noise of
+0.1 mm per axis. For each site, first give the compiled candidate
+search just that face. Initialize its output index to −1 to count
+unanswered queries. Compare with an extended-precision projection
+clamped to the segment. Of 7,920 queries, 7,655 previously went
+unanswered. All now returned the expected face with maximum point
+error 2.28 × 10⁻¹³ mm or less.
+
+On the complete assembly neighboring triangles already supplied the
+same closest points. The compiled grid selected a zero-area face at
+45 sites before and 4 after. The 41 recovered planes measured offsets
+up to 0.192 mm where the previous result was zero. The four remaining
+projections differed from the nearest noncollapsed surface by less
+than 8 × 10⁻¹⁵ mm in position. No tolerance merges near ties. The
+NumPy search selected 139 → 3 zero-area faces. On a separate sample
+of 65,536 triangle centroids drawn without replacement with seed 6213
+and the same noise, the compiled count fell from 3 to 0. All closest
+points again matched. Distances agreed within 2 × 10⁻¹³ mm with a
+libigl tree of the noncollapsed faces plus a separate segment search.
+
+Repeat the cached lookup and inspection measurements above, including
+the same 4,096 queries per mesh (seed 7207). Time the NumPy search
+directly after the first call has built the centroid trees.
+
+| Work | Pairs | Median wall ms | Paired change (95% interval) |
+|---|---:|---:|---:|
+| Full GLB, compiled | 32 | 121.0 → 107.0 | -11.8% (-19.0% to -5.4%) |
+| Four windows, compiled | 48 | 38.6 → 35.4 | -11.9% (-18.3% to -1.1%) |
+| Inspect 16 faces at grid 72 | 24 | 338.0 → 326.7 | -3.8% (-12.2% to +7.5%) |
+| Four windows, NumPy | 16 | 211.8 → 203.5 | -0.3% (-9.8% to +20.9%) |
+
+These timings were taken with other jobs stopped. A run with concurrent
+tests gave +2.4% and +15.7% for the two compiled lookups, both intervals
+including zero. Treat the speed change as uncertain. All 384 ordinary
+and 256 mirrored reference reports on the four reopened windows matched.
+
 ### Interpolating dense mesh references
 
 When the temporary arrays for interpolation would exceed the 2 MiB

@@ -9,6 +9,9 @@ including a closest-point tie resolved by cell order. Batched filings
 are checked against the whole grid on mixed facets and the Carrera
 assembly. Triangle bounds are checked on rounded edges, a tie spanning
 cells and the reopened Carrera windows against the unpruned search.
+Repeated corners are checked against segment projections in every
+corner order and on collapsed facets of the Carrera assembly. Exact
+distance ties prefer a face with a normal, then keep visit order.
 Without numba, brep._closest falls back to numpy.
 """
 from __future__ import annotations
@@ -41,7 +44,10 @@ if _nb is not None:
         if d3 >= 0.0 and d4 <= d3:
             return bx, by, bz
         vc = d1 * d4 - d3 * d2
-        if vc <= 0.0 and d1 >= 0.0 and d3 <= 0.0:
+        # When A and B coincide, both dot products vanish. There is
+        # no AB interior to test. Let the C and AC tests project onto
+        # the remaining segment instead of dividing 0 by 0.
+        if vc <= 0.0 and d1 >= 0.0 and d3 <= 0.0 and d1 > d3:
             t = d1 / (d1 - d3)
             return ax + t * abx, ay + t * aby, az + t * abz
         cpx, cpy, cpz = px - cx, py - cy, pz - cz
@@ -64,6 +70,22 @@ if _nb is not None:
         w = vc / s
         return ax + abx * v + acx * w, ay + aby * v + acy * w, az + abz * v + acz * w
 
+    @_nb.njit(cache=True, inline="always")
+    def _has_area(tri, t):
+        ux = tri[t, 1, 0] - tri[t, 0, 0]
+        uy = tri[t, 1, 1] - tri[t, 0, 1]
+        uz = tri[t, 1, 2] - tri[t, 0, 2]
+        vx = tri[t, 2, 0] - tri[t, 0, 0]
+        vy = tri[t, 2, 1] - tri[t, 0, 1]
+        vz = tri[t, 2, 2] - tri[t, 0, 2]
+        return uy*vz != uz*vy or uz*vx != ux*vz or ux*vy != uy*vx
+
+    @_nb.njit(cache=True, inline="always")
+    def _prefer_normal(tri, prev, t):
+        # Only on a distance tie. A collapsed facet has no plane for
+        # measuring the signed offset, even at a shared edge.
+        return prev != t and not _has_area(tri, prev) and _has_area(tri, t)
+
     @_nb.njit(cache=True, nogil=True, parallel=True)
     def _closest_k(P, tri, cand, out, best):
         n, k = cand.shape
@@ -75,7 +97,7 @@ if _nb is not None:
                 qx, qy, qz = _one(px, py, pz, tri[t, 0, 0], tri[t, 0, 1], tri[t, 0, 2],
                                   tri[t, 1, 0], tri[t, 1, 1], tri[t, 1, 2], tri[t, 2, 0], tri[t, 2, 1], tri[t, 2, 2])
                 d = (qx - px) ** 2 + (qy - py) ** 2 + (qz - pz) ** 2
-                if d < dmin:
+                if d < dmin or (d == dmin and d < np.inf and _prefer_normal(tri, best[i], t)):
                     dmin = d
                     out[i, 0], out[i, 1], out[i, 2] = qx, qy, qz
                     best[i] = t
@@ -139,7 +161,7 @@ if _nb is not None:
                                                   tri[t, 1, 0], tri[t, 1, 1], tri[t, 1, 2],
                                                   tri[t, 2, 0], tri[t, 2, 1], tri[t, 2, 2])
                                 d = (qx - px) ** 2 + (qy - py) ** 2 + (qz - pz) ** 2
-                                if d < dmin:
+                                if d < dmin or (d == dmin and d < np.inf and _prefer_normal(tri, best[i], t)):
                                     dmin = d
                                     out[i, 0], out[i, 1], out[i, 2] = qx, qy, qz
                                     best[i] = t
