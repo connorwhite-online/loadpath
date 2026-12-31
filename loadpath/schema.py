@@ -1773,10 +1773,11 @@ _SPLIT_PROPS = {
                        "soldered nuts along the screws' way are used first, then the wall. Default: none"},
     "snaps": {"anyOf": [{"const": False}, {"type": "object", "properties": {
         "count": {"anyOf": [{"type": "integer", "minimum": 1}, {"const": "auto"}]},
-        "form": {"enum": ["auto", "hook", "lip"],
+        "form": {"enum": ["auto", "hook", "lip", "wall"],
                  "description": "hook: a beam down into the other half; lip: a stretch of the lip free over a slit, "
-                                "bending along the wall over a tooth, for products too shallow for hooks. auto "
-                                "(default): hooks, or lip snaps where hooks do not hold the seam in a drop"},
+                                "bending along the wall over a tooth, for products too shallow for hooks; wall: the lip "
+                                "stays stiff and the outer wall gives, where a part leaves no room to bend in. auto "
+                                "(default): the first of them, in that order, that holds the seam in a drop"},
         "on": {"enum": ["auto", "cover", "base"], "description": "the half the hooks hang from"},
         "width": _POS, "thickness": _POS, "length": _POS, "undercut": _POS,
         "leadAngle": {"type": "number", "exclusiveMinimum": 0, "exclusiveMaximum": 90},

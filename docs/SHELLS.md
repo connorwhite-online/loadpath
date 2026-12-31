@@ -196,11 +196,20 @@ Every joint sits inside the skin.
   slit instead. It bends inward along the wall, over a tooth on the other
   half, and the tooth lands in the slit. One end free is a cantilever
   (strain 1.5 w y / a^2), held at both ends an arch (3 w y / a^2, plus
-  what it shortens by). The drop's pull sets the bar's height. A 27 mm
-  pendant with 1.4 mm beside its board closes with two of them at 1.61
-  times the pull of a drop, by these formulas: no printed or meshed check
-  yet. `snaps.form` asks for `hook` or `lip`; `auto` uses lip snaps only
-  where hooks do not hold and no screw is allowed.
+  what it shortens by). The drop's pull sets the bar's height. It needs
+  about 2 mm beside the wall: the gap, the bar and its travel.
+- **The outer wall gives.** Where a part leaves less than that, the lip
+  stays stiff, a short strap over a window, and the other half's wall rides
+  over it: a round case goes oval, a box opens like a U. It takes only the
+  gap and the lip's own thickness. The half itself is solved (`wallsnap.py`)
+  for the push, the wall's strain along and across the layers, and how far a
+  drop's pull turns the wall off its catch, and solved again once its ribs
+  are in. A 25 mm nylon pendant closes with two teeth at 1.3% of 5% allowed,
+  a 31 x 48 x 12 mm PETG box round a development board at 0.9% of 1.8%. The
+  solve agrees with the textbook ring; no printed one has been measured.
+  `snaps.form` asks for `hook`, `lip` or `wall`; `auto` takes the first of
+  them that holds the halves in a drop, and hooks alone where screws are
+  allowed.
 - **Screw posts** need `screws.from`, the base's far face, which the
   designer allows holes through. Each post is a `fasteners` entry in each
   half. The base gets a clearance bore whose fit is drawn for the process

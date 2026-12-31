@@ -18,17 +18,16 @@ the components and what the product has to survive:
 ```json
 {
   "exterior": "exterior.stl", "skin": 1.2,
-  "openings": [{"id": "usb-port", "shape": "port.stl", "inward": "+y"},
-               {"id": "battery-door", "shape": "door-opening.stl", "inward": "+z"}],
+  "openings": [{"id": "usb-port", "shape": "port.stl", "inward": "+y"}],
   "components": [
     {"id": "board", "shape": "board.stl", "mass": 0.008, "rotate": "z"},
-    {"id": "usbc", "shape": "usbc.stl", "installedOn": "board",
-     "alignTo": {"opening": "usb-port", "face": "-y", "recess": 0.3}},
-    {"id": "battery", "size": [45, 30, 6], "mass": 0.032, "against": "-z", "rotate": "z"},
+    {"id": "usbc", "shape": "usbc.stl", "installedOn": "board", "connector": "usb-c",
+     "alignTo": {"opening": "usb-port", "face": "-y", "recess": 0.2}},
+    {"id": "battery", "size": [30, 45, 6], "mass": 0.032, "kind": "pouch-cell", "against": "-z"},
     {"id": "motor", "shape": {"type": "cylinder", "center": [0, 0, 0], "axis": "z", "length": 3.2, "r": 5},
-     "mass": 0.002, "near": ["board"], "against": "+z"},
-    {"id": "door", "shape": "door.stl", "place": "given", "external": true, "mount": false}],
-  "assembly": ["motor", "board", "battery", "door"],
+     "mass": 0.002, "near": ["board"], "against": "+z", "held": "tape"}],
+  "assembly": ["battery", "board", "motor"],
+  "split": {"normal": "z", "at": 3.0},
   "loads": {"use": {"place": "hand"}, "connector": {"component": "usbc", "type": "usb-c"}},
   "material": "pa12", "process": "sls", "minMember": 1.2, "goal": {"safetyFactor": 1.5}
 }
@@ -106,7 +105,8 @@ samples of the part's surface: the room reported per part
 (`roomToSkin`, `roomToParts`) is measured, not the grid's.
 
 `enclosure.json` says why each part is where it is, axis by axis, and what
-the exterior has to spare. On the sensor puck:
+the exterior has to spare. On the sensor puck as it was first drawn
+(84 mm long, one piece with a battery door):
 
 ```json
 "battery": {"clearance": {"need": 0.212, "source": "half the seat's play by RSS: pa12 by sls, +-0.3 mm; ...",
@@ -428,75 +428,42 @@ By default access checks the cutter centreline. Give the smallest cutter in mm w
 ## The example
 
 `examples/enclosure/sensor_puck.py` writes a generic handheld sensor puck
-(a 67 x 56 x 24 mm pebble with a USB-C port at one end; `--length 84` is the
-longer one it was first drawn as, and the one in the picture), its parts and the brief above, then runs it.
-`examples/enclosure/render.py` draws the result.
+(a 67 x 56 x 24 mm pebble with a USB-C port at one end), its parts and its
+brief, then runs it. `examples/enclosure/render.py` draws the result.
 
-![sensor puck: the exterior, the parts as placed, the delivered interior](images/enclosure/sensor-puck.png)
+![sensor puck: the parts as placed, the delivered base and cover](images/enclosure/sensor-puck.png)
 
-Nothing about where the parts go is in the brief beyond the rules. On
-0.6 mm cells (the skin two cells thick) loadpath placed all four in three
-minutes:
+Nothing about where the parts go is in the brief beyond the rules, and
+nothing about how they are held. The run took 16 minutes on four cores
+(2026-12-31):
 
-- **The board and its USB-C connector** turned so the connector's face
-  points out of the port and sits on the port's axis, 0.31 mm short of the
-  outer surface (0.3 asked). The recess is the face's own stand-off; the
-  rest of the part keeps its margin from the walls, which the brief sets
-  to 0.3 mm for the board (0.5 elsewhere).
-- **The battery** went on the floor, straight over the door.
-- **The motor** went up against the ceiling, 0.5 mm under the skin and
-  directly over the board (4.7 mm above it), so its wires stay short.
+- **The board and its USB-C connector** sit on the port's axis. The base
+  stops the board each way and takes the plug's push, two posts in the
+  cover press it down.
+- **The battery** lies under the board on tape, on a floor raised to the
+  336 mm² that the tape needs to hold it in a drop. Nothing hard
+  presses on the cell.
+- **The motor** is stuck into a ring in the cover, so its wires stay short.
+- **The halves** close on four hooks and a lip. A drop pulls at most 13.6 N
+  on one hook, which breaks at 42.7 N.
+- `assembly.steps` is the order a person follows: tape, battery, board, motor,
+  then the cover until its hooks click. The hooks have square backs, so this
+  one does not open again; slope them or use screws where it must.
 
-Each part has a checked way in, in the assembly order (motor, board,
-battery, door):
+`checks.json` reads the delivered halves, not the optimizer's grid:
 
-- The motor and the battery drop straight in through the door.
-- The board, with the connector soldered on, comes out the way it went
-  in. It slides 11.85 mm along +y to free the connector from the port,
-  then drops out through the door. Its turn sits mid-way between the
-  lengths that clear both rims.
+| check | base | cover |
+|---|---|---|
+| mass | 10.3 g | 7.1 g |
+| safety factor, worst case (goal 1.5) | 1.9 | 2.6 |
+| exterior proud of the designer's surface | 0.0 mm | 0.0 mm |
+| exterior surface still there | 100% | 100% |
+| watertight STL | yes | yes |
 
-Every path is swept as a keep-out, and no keep-out overlaps the skin by any
-amount (`pathsIntoSkin` 0.0 mm³ for each part). The cradles went under the
-board (-y), the battery (+y) and the motor (+z).
-
-`run` then designed the interior for six 300 g drops, one onto each face,
-and a 150 N squeeze across the width, out of an 84.9 g design space:
-43.8 g at 30% of it, 34.1 g at 15%, and 29.8 g at 8.2%, the lightest that
-passed before its 110-minute limit. `checks.json` reads the 29.8 g part
-on 130,703 cut cells at 0.42 mm, not on the optimizer's grid, and
-`examples/enclosure/tets.py` reads it again on 567k 10-node tets:
-
-| check | result |
-|---|---|
-| exterior proud of the designer's surface | 0.0 mm (34,034 samples) |
-| exterior surface still there | 100% |
-| watertight STL | yes |
-| material in any keep-out or way in | 0.000005 mm³ |
-| safety factor, worst case: cut cells / tets | 1.9 (squeeze-y) / 4.2 (drop -x); goal 1.5 |
-| drops -z / +z / -x / +x / -y / +y, cut cells | 2.7 / 4.8 / 3.6 / 3.6 / 3.8 / 3.4 |
-| drops -z / +z / -x / +x / -y / +y, tets | 6.3 / 5.3 / 4.2 / 4.3 / 5.6 / 5.8 |
-| squeeze-y: cut cells / tets | 1.9 / 5.2 |
-| buckling factor | 6.7 (read before 2026-12-31, when walls were rounded to whole cells; not rerun, see [VALIDATION.md](VALIDATION.md#printed-specimens-against-published-tests)) |
-
-The two readings agree that every case passes, but not on the margins.
-They are furthest apart on the squeeze, whose load goes in through small
-patches on the skin. The cut cells read the stress peak under a patch
-higher, so they are the reading to design to.
-
-The first runs of this example found five bugs, and all of them are fixed:
-
-- **A rim notch.** The board's way out cleared the door's rim by 0.04 mm
-  too little. Because a keep-out is cut from everything, that path cut
-  7.9 mm³ out of the skin's rim.
-- **Material back in the keep-outs.** The mesh cleanup's pinch filler put
-  up to 18 mm³ back inside the ways in.
-- **A leaky STL.** 14 sliver edges that only an STL reader's weld exposes
-  made the file read as not watertight. The pass that removes them first
-  crashed on an unwelded mesh, and now welds before it starts.
-- **A recess doubled by the margin.** An aligned connector kept its
-  0.5 mm margin from the exterior on top of the 0.3 mm recess asked, so it
-  stood 0.82 mm back.
+The interior standard ([INTERIOR.md](INTERIOR.md)) passes 51 of 51 readings.
+The strength is loadpath's own reading; no printed puck has been tested, and
+the socket's own solder legs still take 8 N when a plug is levered upward,
+because the cover has 0.4 mm of play there.
 
 ## Six more products
 

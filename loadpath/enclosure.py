@@ -2760,6 +2760,8 @@ def _headline(out: dict) -> tuple[bool, str]:
     bad = [f"{k}: {v.get('error') or v.get('summary') or 'failed'}" for k, v in out["parts"].items() if not v.get("ok")]
     if not out["retention"]["ok"]:
         bad.append(f"not every part is held once closed{': ' + out['retention']['error'] if out['retention'].get('error') else ''}")
+    if not out.get("closure", {"ok": True})["ok"]:
+        bad.append(f"the snap over the outer wall: {out['closure']['why']}")
     i = out["interior"]
     if not i["ok"]:
         bad.append(f"INTERIOR FAILS the standard: {i.get('error') or i['summary']}")
@@ -2844,6 +2846,17 @@ def design_and_check(r: dict, out_dir: str, pitches=None, iterations=None, time_
         chk["ok"] = bool(chk["ok"] and code in (0, None))
         parts[half] = chk
     out = {"ok": all(p.get("ok") for p in parts.values()), "parts": parts}
+    snaps = (r["report"].get("split") or {}).get("snaps") or {}
+    if snaps.get("gives"):
+        # a wall that gives over the lip (wallsnap.py) was sized on the bare skin: read again with the ribs that stiffen it
+        try:
+            import trimesh
+
+            from .wallsnap import check_delivered_half
+            out["closure"] = check_delivered_half(trimesh.load(parts[snaps["gives"]["half"]]["part"], force="mesh"), snaps)
+        except Exception as exc:                      # a check that cannot run has not passed
+            out["closure"] = {"ok": False, "why": f"{type(exc).__name__}: {exc}"}
+        out["ok"] = bool(out["ok"] and out["closure"]["ok"])
     # every component held once the product is closed (retention.py): always
     # run, on the delivered parts together, and part of `ok`
     try:

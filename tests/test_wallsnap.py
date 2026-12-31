@@ -1,0 +1,65 @@
+"""The snap where the outer wall gives (wallsnap.py)."""
+import tempfile
+
+import numpy as np
+
+from loadpath import wallsnap
+
+
+def _ring(R=12.0, t=0.8, h=4.0):
+    from manifold3d import Manifold
+    return Manifold.cylinder(h, R + t / 2, R + t / 2, 96) - Manifold.cylinder(h, R - t / 2, R - t / 2, 96)
+
+
+def test_a_ring_opens_as_roark_says_and_the_strain_is_its_bending():
+    """Two opposite pushes W on a thin ring open each side by 0.0744 W R^3 / EI, with W R / pi at the loads (Roark)."""
+    R, t, h, E = 12.0, 0.8, 4.0, 1900.0
+    give = wallsnap.Give(_ring(R, t, h), [0, 0, 1], t, E, 0.39)
+    teeth = [(np.array([s * (R - t / 2), 0.0, h / 2]), np.array([-s, 0.0, 0.0]), 1.0, h) for s in (1.0, -1.0)]
+    got = give.ride(teeth, 0.5)
+    slope = give.let_go(teeth, 0.5, 1.0)
+    give.close()
+    EI = E * h * t ** 3 / 12.0
+    W = 0.5 * EI / (0.0744 * R ** 3)
+    assert np.allclose(got["push"], W, rtol=0.12), (got["push"], W)
+    strain = W * R / np.pi * (t / 2) / EI
+    assert 0.6 * strain < got["strain"] < 1.15 * strain, (got["strain"], strain)
+    assert np.all(slope > 0), "a pull inside the wall's middle turns it outward, off the lip"
+
+
+def test_teeth_that_only_push_the_half_aside_are_not_taken():
+    ways = [(1, 0), (1, 0), (-1, 0)]
+    A = 10.0 * np.array(ways) @ np.array(ways).T + np.eye(3)      # soft sideways, stiff to open
+    assert all(2 in s for s in wallsnap.easiest(A, ways, 2))
+
+
+def test_a_wall_over_its_strain_or_off_its_catch_says_so():
+    spec = {"allowable": 0.03, "allowableAcross": 0.018, "least": 0.35, "pull": 20.0}
+    ride = {"strain": 0.01, "strainAcross": 0.01, "push": np.array([20.0])}
+    assert wallsnap.judged(ride, np.array([0.002]), spec)["ok"]
+    assert "across the layers" in wallsnap.judged({**ride, "strainAcross": 0.02}, np.array([0.002]), spec)["why"]
+    assert "off the" in wallsnap.judged(ride, np.array([0.02]), spec)["why"]
+
+
+def test_the_lip_stays_stiff_and_the_teeth_catch_it():
+    import test_shells
+
+    from loadpath import shells
+    from loadpath.shapes import shape_from_spec
+    out, split = tempfile.mkdtemp(), {"normal": "+z", "at": 12.0, "snaps": {"form": "wall", "count": 2}}
+    st = test_shells.product()
+    drop, shells._seam_load = shells._seam_load, lambda *a: {"force": 20.0, "at": [0.0, 0.0, 16.0], "basis": "given"}
+    try:
+        r = shells.apply_split(st, split, out_dir=out, base_dir=test_shells._DIR)
+    finally:
+        shells._seam_load = drop
+    sn = r["report"]["snaps"]
+    assert sn["gives"]["ok"] and sn["strain"] <= sn["allowable"] and r["report"]["seam"]["ok"], sn
+    assert r["report"]["lint"] == {"base": [], "cover": []}
+    half = {q: {p["id"]: p["shape"] for p in r["studies"][q]["preserve"]} for q in ("base", "cover")}
+    other = sn["gives"]["half"]
+    up = 1.0 if other == "cover" else -1.0
+    for i in range(1, sn["count"] + 1):
+        strap, tooth = (shape_from_spec(half[q][f"snap-{i}-{k}"], out).to_manifold() for q, k in ((sn["hookOn"], "hook"), (other, "ledge")))
+        assert (strap ^ tooth).volume() < 1e-3
+        assert (strap ^ tooth.translate((0, 0, up * 0.6))).volume() > 0.05, "the tooth lifts out past the strap"

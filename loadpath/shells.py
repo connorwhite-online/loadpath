@@ -1521,7 +1521,7 @@ def _field_mesh(F, cut, U, V, Sx):
 
 
 def _bar(S: dict, k: float, force: float, goal: float, st: dict, strain: float, w: float, min_member: float,
-         ends: int, h: float | None = None, foot: float | None = None) -> dict:
+         ends: int, h: float | None = None, foot: float | None = None, stiff: bool = False) -> dict:
     """A snap that bends along the wall instead of into the depth: a stretch
     of the lip stands free over a slit, and a tooth on the cover's wall
     snaps into the slit under it. Closing pushes the bar inward by the
@@ -1537,20 +1537,22 @@ def _bar(S: dict, k: float, force: float, goal: float, st: dict, strain: float, 
     the pull itself: it is as long along the wall as that asks (as long as
     the bar is high, it read 30.7 MPa on tetrahedra beside a bar at 28).
     foot: how thick through the wall the post is, the bar's own by default.
+    stiff: the bar stays put and the other half's wall gives (wallsnap.py): a
+    strap over a window as wide as the tooth and its clearance.
     h: the bar's height, by default what `force` shared by k asks. The
     strength is what the checks allow (their STRESS_ALLOWANCE): without it a bar sized to a lid's 1.5 read 1.30 on its own snap load.
     Against that lid: 33.3 MPa here, 33.8 on cut cells, 29.5 on tetrahedra
     averaged over the nylon's own 0.7 mm."""
     from .verify import STRESS_ALLOWANCE
     y, catch, c = S["deflection"], S["undercut"] - S["target"], S["clearance"]
-    a = math.sqrt((1.5 if ends == 1 else 3.0) * w * y / strain) * 1.1
+    a = c if stiff else math.sqrt((1.5 if ends == 1 else 3.0) * w * y / strain) * 1.1
     b = max(2.0 * min_member, STRESS_ALLOWANCE * force * goal / k / (max(S["least"], 0.1) * st["inPlane"]))    # its bearing on what is left to catch
     ht = max(catch / math.tan(math.radians(S["leadAngle"])) + 0.4, min_member)
     allow = st["inPlane"] / STRESS_ALLOWANCE
     tau = allow / math.sqrt(3.0)
     tooth = min(tau * b * ht / 1.5, allow * b * ht ** 2 / 6.0 / (c + 0.5 * catch))
 
-    part = {"ends": ends, "a": a, "width": w, "tooth": b, "foot": max(foot or w, w)}
+    part = {"ends": ends, "a": a, "width": w, "tooth": b, "foot": max(foot or w, w), "stiff": stiff}
 
     def holds(h_):
         return min(float(_bar_carries({**part, "height": h_}, st, 0.5 * w)[0]), tooth)
@@ -1563,7 +1565,7 @@ def _bar(S: dict, k: float, force: float, goal: float, st: dict, strain: float, 
         post += 0.1
     lift = c + ht + S["play"]
     return {**part, "toothHeight": ht, "height": h, "post": post, "from": c, "under": lift,
-            "top": lift + h, "catch": catch, "strength": holds(h), "strain": strain / 1.21, "flex": y,
+            "top": lift + h, "catch": catch, "strength": holds(h), "strain": 0.0 if stiff else strain / 1.21, "flex": 0.0 if stiff else y,
             "by": "the tooth's root" if holds(h) >= tooth - 1e-9 else "the bar bent by the catch"}
 
 
@@ -1577,6 +1579,10 @@ def _bar_carries(B: dict, st: dict, beside) -> tuple:
     from .verify import STRESS_ALLOWANCE
     allow, w, ends, h = st["inPlane"] / STRESS_ALLOWANCE, B["width"], B["ends"], B["height"]
     arm = B["a"] + 0.5 * B["tooth"] if ends == 1 else 0.25 * B["a"]
+    if B.get("stiff"):
+        # a strap held at both ends under a tooth nearly as wide as its window: an even load over the tooth
+        over = B["tooth"] + 2.0 * B["a"]
+        arm = (3.0 * over ** 2 - B["tooth"] ** 2) / (24.0 * over)
     p, beside = B.get("post") or max(h, w), np.asarray(beside, float)
     # bent in its own plane and twisted, together (von Mises)
     bend, twist = 6.0 * arm / (w * h ** 2), beside / ends / (0.25 * h * w ** 2)
@@ -1587,14 +1593,18 @@ def _bar_carries(B: dict, st: dict, beside) -> tuple:
 
 
 def _lip_snaps(ext, C, t, frames, s, total, comps, S, defl, allow, seam, o, study, pkind, build, min_member, margin,
-               split, base_dir, wanted) -> dict | None:
+               split, base_dir, wanted, gives: dict | None = None) -> dict | None:
     """The fewest, lowest lip snaps (`_bar`) that hold the seam in a drop:
     {"bar", "side", "sites", "row"}, or None where none fits. Where a post as
     thin as its bar takes more of the seam than a crowded product has free, a
     stouter one: it does not bend out of the tooth's way as the bar does, so
-    it may be as thick as the room the bar needs for that."""
+    it may be as thick as the room the bar needs for that. gives: the bars
+    stay stiff and the other half's wall rides over them (`_wall_snaps`)."""
     lip = split.get("lip") if isinstance(split.get("lip"), dict) else {}
     w, best = max(min_member, float(lip.get("width") or 0.0)), None
+    if gives:
+        return _lip_snaps_of(w, w, ext, C, t, frames, s, total, comps, S, 0.0, allow, seam, o, study, pkind, build,
+                             min_member, margin, base_dir, wanted, gives)
     for more in (0.0, 0.5, 1.0):
         got = _lip_snaps_of(w, w + more * defl, ext, C, t, frames, s, total, comps, S, defl, allow, seam, o, study, pkind, build,
                             min_member, margin, base_dir, wanted)
@@ -1606,7 +1616,7 @@ def _lip_snaps(ext, C, t, frames, s, total, comps, S, defl, allow, seam, o, stud
 
 
 def _lip_snaps_of(w, foot, ext, C, t, frames, s, total, comps, S, defl, allow, seam, o, study, pkind, build, min_member, margin,
-                  base_dir, wanted) -> dict | None:
+                  base_dir, wanted, gives: dict | None = None) -> dict | None:
     """`_lip_snaps` with bars `w` thick on posts `foot` thick. Where no bar
     that holds finds its sites, the strongest that does is given with what
     it holds."""
@@ -1726,6 +1736,9 @@ def _lip_snaps_of(w, foot, ext, C, t, frames, s, total, comps, S, defl, allow, s
             ok[i[clear(shape_, sweep, 0.5 * S["target"], count)]] = True       # (in passing: half the gap as built)
         return ok
 
+    if gives:
+        return _wall_snaps(gives, ext, C, t, frames, S, allow, seam, o, study, st, goal, w, min_member, holes, halves, sites, twisted,
+                           total, s, wanted, line)
     best = None
     for on, (ends, side) in ((q, e) for q in halves for e in ((2, 1), (1, 1), (1, -1))):
         for k in range(max(2, wanted), max(2, wanted) + 7):
@@ -1789,6 +1802,89 @@ def _lip_snaps_of(w, foot, ext, C, t, frames, s, total, comps, S, defl, allow, s
     got["push"] = P * (FRICTION + ta) / (1.0 - FRICTION * ta)
     got["row"].update(snapBreaksAt=round(B["strength"], 1), snapBreaksBy=B["by"])
     return got
+
+
+def _wall_snaps(gives, ext, C, t, frames, S, allow, seam, o, study, st, goal, w, min_member, holes, halves, sites, twisted, total, s,
+                wanted, line) -> dict | None:
+    """The fewest places where the outer wall can ride over a stiff lip and
+    hold: for each half as the outer one, the sites that take a tooth, the
+    sets of them that spread it with the least push, and of those the first
+    that holds the seam. The wall's strain and what a drop leaves of the
+    catch are solved on that half (wallsnap.py). gives: {"by": how far the
+    wall goes out, "across": the allowance across the layers}."""
+    from .joints import FRICTION, _material
+    from .wallsnap import Give, bare_half, easiest, judged
+    mat = study.get("material", "pa12")
+    nu = float(getattr(_material(mat[0] if isinstance(mat, list) else mat), "nu", 0.35) or 0.35)
+    c, m, best, n = S["clearance"], len(frames), None, np.asarray(C.n, float)
+    tried = gives.setdefault("tried", [])
+    for on in halves:
+        up, way = halves[on][0], halves[on][3]
+        outer = "cover" if on == "base" else "base"
+        give = read_at = None
+        try:
+            for k in range(max(2, wanted), max(2, wanted) + 3):
+                row = None
+                for force in (1.0, 1.5, 2.2):
+                    B = _bar(S, k, force * seam["force"], goal, st, allow["strain"], w, min_member, 2, stiff=True)
+                    tab = _bar_span(B, c, 1)[0]
+                    ok = np.flatnonzero(sites(B, 1, on))
+                    if len(ok) < k:
+                        tried.append(f"{outer}: the lip has room for {len(ok)} of {k} teeth")
+                        break
+                    holds = twisted(B, 1, on)
+
+                    def tooth(i):
+                        return frames[i].o + (B["from"] + 0.5 * B["toothHeight"]) * up, frames[i].u, B["tooth"], B["toothHeight"]
+                    if give is None:
+                        # how the half gives is read once, at sites all along what is free: 16 rank them well enough
+                        read_at = ok[np.unique(np.linspace(0, len(ok) - 1, min(len(ok), 16)).round().astype(int))]
+                        give = Give(bare_half(ext, C, outer, t, holes), n, t, allow["E"], nu)
+                        A = give.spread([tooth(i) for i in read_at])
+                        if A is None:
+                            break
+                    free = np.flatnonzero(np.isin(read_at, ok))
+                    some = read_at[free]
+                    row = None
+                    for pick in easiest(A[np.ix_(free, free)], [frames[i].u for i in some], k):
+                        at = np.sort(s[some[pick]])
+                        if float(np.min(np.diff(np.r_[at, at[0] + total]))) < tab[1] - tab[0] + 2 * c:
+                            continue
+                        got = _seam_row(seam, [frames[some[j]].o for j in pick], [float(holds[some[j]]) for j in pick], C.n, o, study)
+                        if row is None or got["safetyFactor"] > row["safetyFactor"]:
+                            row, chosen = got, pick
+                        if row["ok"]:
+                            break
+                    if row and row["ok"]:
+                        break
+                if not row or not row["ok"]:
+                    continue
+                mine = [tooth(some[j]) for j in chosen]
+                ride = give.ride(mine, gives["by"])
+                spec = {"allowable": allow["strain"], "allowableAcross": gives["across"], "least": S["least"], "pull": row["most"] * goal,
+                        "by": gives["by"], "arm": 0.5 * (c + S["undercut"]), "way": -float(up @ n), "E": allow["E"], "nu": nu, "wall": t,
+                        "n": _r(n, 9), "toothHeight": B["toothHeight"]}
+                read = judged(ride, give.let_go(mine, spec["arm"], spec["way"]), spec)
+                if not read["ok"]:
+                    tried.append(f"{outer}, {k} teeth: {read['why']}")
+                    continue
+                key = (max(read["strain"] / allow["strain"], read["strainAcross"] / gives["across"]) > 0.8, k, read["pushOut"])
+                if best is None or key < best[0]:
+                    at = [int(some[j]) for j in chosen]
+                    ta = math.tan(math.radians(S["leadAngle"]))
+                    best = (key, {"bar": B, "side": 1, "sites": at, "row": {**row, "snapBreaksAt": round(B["strength"], 1), "snapBreaksBy": B["by"]},
+                                  "allow": allow, "support": False, "on": on, "frames": [halves[on][2][i] for i in at],
+                                  "spans": [line.span(_bar_span(B, c, 1), i, way, halves[on][2][i].w) for i in at],
+                                  "push": read["pushOut"] * (FRICTION + ta) / (1.0 - FRICTION * ta),
+                                  "gives": {**spec, **read, "half": outer,
+                                            "teeth": [{"at": _r(q[0], 3), "inward": _r(q[1], 4)} for q in mine]}})
+                break
+        finally:
+            if give is not None:
+                give.close()
+        if best and not best[0][0]:
+            break                                   # (well inside what it may strain: the other half need not be solved)
+    return best[1] if best else None
 
 
 def _bar_span(B: dict, c: float, side: int) -> tuple:
@@ -2663,13 +2759,24 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
             if screws:
                 seam_row["screwPullsOutAt"] = round(min((q.get("holds") or h2)["strength"] for q in screws), 1)
             form = (dict(snaps_v) if isinstance(snaps_v, dict) else {}).get("form", "auto") if snap_summary else None
-            if form == "lip" or (form == "auto" and not screws and not seam_row["ok"]):
+            if form in ("lip", "wall") or (form == "auto" and not screws and not seam_row["ok"]):
                 # the lip's own clearance from what it stands beside: a pendant's board leaves 1.4 mm to the wall
-                got = _lip_snaps(ext, C, t, frames, s, total, comps, S, defl, allow_in_plane(), seam, o, study, pkind, build,
-                                 min_member, margin if split.get("margin") is not None else min(margin, c_target), split, base_dir, wanted)
+                got = None if form == "wall" else _lip_snaps(
+                    ext, C, t, frames, s, total, comps, S, defl, allow_in_plane(), seam, o, study, pkind, build,
+                    min_member, margin if split.get("margin") is not None else min(margin, c_target), split, base_dir, wanted)
+                if form == "wall" or (form == "auto" and not (got and got["row"]["ok"])):
+                    # no room to bend in, or not enough: the lip stays stiff and the outer wall gives (each side by what
+                    # the lid catches there; a lid pushed aside takes from one side what it gives the other)
+                    gives = {"by": (y - c_target) + math.sqrt(sum(v * v for k_, v in band.items() if k_ != "lipPlay")),
+                             "across": allow["strain"]}
+                    got = _lip_snaps(ext, C, t, frames, s, total, comps, S, defl, allow_in_plane(), seam, o, study, pkind, build,
+                                     min_member, margin if split.get("margin") is not None else min(margin, c_target), split, base_dir,
+                                     wanted, gives) or got
+                    if form == "wall" and not (got and got.get("gives")):
+                        warnings.append("no snap over the outer wall fits (split.snaps.form \"wall\"): " + "; ".join(dict.fromkeys(gives["tried"])))
                 if not got and form == "lip":
                     warnings.append("no lip snap fits round this seam (split.snaps.form \"lip\"): hooks are drawn instead")
-                if got and (form == "lip" or got["row"]["safetyFactor"] > seam_row["safetyFactor"]):
+                if got and (form in ("lip", "wall") or got["row"]["safetyFactor"] > seam_row["safetyFactor"]):
                     B, seam_row = got["bar"], got["row"]
                     if got["support"]:
                         warnings.append(f"lip snaps: print the {got['on']} with support in the {B['under']:.1f} mm slit under each bar "
@@ -2691,10 +2798,15 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
                                     "acrossLayers": False, "ok": True, "leadAngle": lead, "returnAngle": 90.0,
                                     "push": round(got["push"], 2), "pull": None,
                                     "holds": "until the lip's bar or the tooth breaks (square return)"}
+                    if got.get("gives"):
+                        g_ = got["gives"]
+                        snap_summary.update(gives=g_, strain=g_["strain"], strainWorst=g_["strain"], deflection=round(g_["by"], 3),
+                                            deflectionWorst=round(g_["by"], 3), acrossLayers=across,
+                                            holds="until the lip's strap or the tooth breaks (square return); the outer wall gives")
             if not seam_row["ok"]:
                 warnings.append("the seam: " + seam_row["why"])
-        elif snap_summary and isinstance(snaps_v, dict) and snaps_v.get("form") == "lip":
-            warnings.append("split.snaps.form \"lip\" is sized from a drop on parts of known mass, and this study has none: "
+        elif snap_summary and isinstance(snaps_v, dict) and snaps_v.get("form") in ("lip", "wall"):
+            warnings.append(f"split.snaps.form \"{snaps_v['form']}\" is sized from a drop on parts of known mass, and this study has none: "
                             "hooks are drawn instead")
 
         return {"tolerance": {**tolj, "clearance": gap_stack,
