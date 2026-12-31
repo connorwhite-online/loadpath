@@ -1,0 +1,51 @@
+# Published measurements to match
+
+Wanted by piece F1.1 to F1.4 ([NEXT.md](NEXT.md)). Proof of a model against a physical test does not have to wait for our
+own prints: many published tests give geometry, material and measured result, and a model that reproduces one with
+nothing fitted has been tested (the label "Matched published experiment" in [VALIDATION.md](VALIDATION.md)). Our own
+printed coupons ([CALIBRATION.md](CALIBRATION.md)) stay an optional extra.
+
+**Status of every line below: candidate, 2026-12-31. None has been opened or checked for licence or numbers.** Read the
+source, record its citation and licence in the dataset file, and say which values you read from a figure. A claim with no
+dataset stays "Simulation only".
+
+## Already matched (see VALIDATION.md)
+Printed plates pulled through a pin (16 published tests), printed lattices (33 published compression tests), one measured
+patch antenna (Sheen et al. 1990), NIST AM-Bench measurements named in VALIDATION.md.
+
+## Structural (F1.1)
+| Physics | Candidate source (verify) | Matches |
+|---|---|---|
+| Layer-bond and anisotropic tension of printed ABS and PLA | Ahn et al., "Anisotropic material properties of fused deposition modeling ABS", Rapid Prototyping Journal 2002 | stiffness and strength by raster angle |
+| Tension across layers (build direction) | published Z-direction tests of printed PLA and PETG (search; several exist) | the layer-bond check |
+| Open-hole and notched tension | Peterson's stress concentration factors (closed form) and published printed notched specimens | stress raisers, reading at a hole |
+| Three-point bending of printed beams | published beam tests (any with stated infill and raster) | deflection and first failure |
+| Column buckling | Euler columns of printed and metal bars; shell knockdowns in NASA SP-8007 | buckling factor and its knockdown |
+| Metals | allowables in MMPDS or the older MIL-HDBK-5J (public) for 6061, 7075, Ti-6Al-4V | material cards |
+
+## Flow and heat (F1.2)
+| Physics | Candidate source (verify) | Matches |
+|---|---|---|
+| Sphere and cylinder drag against Re | Clift, Grace and Weber, "Bubbles, Drops and Particles"; Tritton 1959 cylinder | external-flow Cd |
+| Backward-facing step | Armaly et al., J. Fluid Mech. 127, 1983 | reattachment length against Re |
+| Vehicle-like bluff body | Ahmed body with Lienhart and Becker 2003 measurements | external-flow drag and wake |
+| Compact heat-exchanger surfaces | Kays and London, "Compact Heat Exchangers": j and f against Re for tabulated cores | `heatx` ratings |
+| Natural convection from plates | Churchill and Chu correlation and its source experiments | `convection.py` |
+| Plate-fin heat sinks | published measured thermal resistance against flow for plate-fin sinks | `conjugate.py` |
+| Additive-manufacturing thermal histories | NIST AM-Bench measured data (melt pool, bridge distortion) | `buildsim` and thermal |
+| NASA turbulence modelling cases | NASA Turbulence Modeling Resource validation cases | solver sanity |
+
+## Antennas (F1.3)
+| Physics | Candidate source (verify) | Matches |
+|---|---|---|
+| Inverted-F | published IFA with measured S11 (TI DN007 is a design note; find one with a trace) | resonance, bandwidth |
+| Monopole on a ground plane | published measured return loss | resonance against ground size |
+| Dipole | closed form plus a measured thin-wire case | input impedance |
+| Second patch (different substrate) | Balanis; a measured FR-4 patch paper | substrate loading |
+
+## Fatigue, creep, warp (F1.4)
+| Physics | Candidate source (verify) | Matches |
+|---|---|---|
+| Printed-plastic fatigue | published S-N curves for printed PLA, PETG, ABS, nylon (Ezeh and Susmel are used already; find others) | design curve scaling |
+| Creep | published constant-load creep of printed PETG, PLA, nylon | creep modulus |
+| Warp | published distortion of printed plates or bridges (polymer and NIST AM-Bench metal) | `buildsim` |
