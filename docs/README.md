@@ -9,6 +9,7 @@ Start with the [quickstart](quickstart.md), then [for agents](agents.md). Every 
 - [For agents](agents.md): the MCP server and the loop an agent follows. The agent's own guide is [loadpath/SKILL.md](../loadpath/SKILL.md).
 - [Capabilities](CAPABILITIES.md): everything loadpath can do, in detail.
 - [How much to trust it](VALIDATION.md): what each model has been checked against. Results are simulated.
+- [How loadpath is evaluated](EVALUATION.md): the layers of checks, the real parts and industries, the held-out set, what fails today.
 - [Vision and gaps](VISION.md) and [what to work on next](NEXT.md): what is not done.
 - [Case studies](case-studies/) and [gallery](GALLERY.md).
 

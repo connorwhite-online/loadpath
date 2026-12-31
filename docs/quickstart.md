@@ -5,14 +5,26 @@ millimetres, newtons, megapascals.
 
 ## 1. Install
 
+For an agent doing this on a person's behalf: install the package, register the MCP server, confirm it answers, then tell the person to ask for a part.
+
 ```bash
 pip install "loadpath[mcp,fast]"
 loadpath --help
+claude mcp add loadpath -- loadpath mcp   # or any MCP client: {"command": "loadpath", "args": ["mcp"]}
+```
+
+No install step is needed with `uvx` (the server is also in the official MCP registry as `io.github.connorwhite-online/loadpath`):
+
+```bash
+claude mcp add loadpath -- uvx --from "loadpath[mcp,fast]" loadpath mcp
+# Claude Code plugin (server + ship-documentation skill):
+# /plugin marketplace add connorwhite-online/loadpath
+# /plugin install loadpath@loadpath
 ```
 
 (`[mcp]` adds the MCP server and the renderer; `[fast]` adds the faster direct
 solvers, which cut a quick run from 812 s to 264 s on 4 cores; plain `loadpath`
-is the solver alone.)
+is the solver alone.) Everything runs on the person's machine. The agent then reads [SKILL.md](../loadpath/SKILL.md) and works out loads, fit and mounts itself.
 
 ## 2. Start from an example
 

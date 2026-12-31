@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 312" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif">
+<rect x="0" y="0" width="640" height="44" rx="8" fill="#2f5d8a"/>
+<text x="16" y="19" font-size="15" font-weight="600" fill="#fff">Closed-form answers</text>
+<text x="16" y="36" font-size="12.5" fill="#fff" fill-opacity="0.9">beam, Lamé, Euler, elastica: in the test suite</text>
+<rect x="0" y="52" width="640" height="44" rx="8" fill="#2f7a6b"/>
+<text x="16" y="71" font-size="15" font-weight="600" fill="#fff">Published experiments</text>
+<text x="16" y="88" font-size="12.5" fill="#fff" fill-opacity="0.9">21 datasets: fatigue, creep, warp, buckling, bending</text>
+<rect x="0" y="104" width="640" height="44" rx="8" fill="#6a5a9a"/>
+<text x="16" y="123" font-size="15" font-weight="600" fill="#fff">A second solver</text>
+<text x="16" y="140" font-size="12.5" fill="#fff" fill-opacity="0.9">CalculiX / tet mesh re-check every delivered part</text>
+<rect x="0" y="156" width="640" height="44" rx="8" fill="#9a6a2f"/>
+<text x="16" y="175" font-size="15" font-weight="600" fill="#fff">Real open parts</text>
+<text x="16" y="192" font-size="12.5" fill="#fff" fill-opacity="0.9">59 designer parts, 14 industries, licences pinned</text>
+<rect x="0" y="208" width="640" height="44" rx="8" fill="#9a3f4a"/>
+<text x="16" y="227" font-size="15" font-weight="600" fill="#fff">Held-out parts</text>
+<text x="16" y="244" font-size="12.5" fill="#fff" fill-opacity="0.9">38 studies written cold; never tuned on</text>
+<rect x="0" y="260" width="640" height="44" rx="8" fill="#666666" stroke-dasharray="5 4" fill-opacity="0.35" stroke="#888"/>
+<text x="16" y="279" font-size="15" font-weight="600" fill="#fff">Printed and measured</text>
+<text x="16" y="296" font-size="12.5" fill="#fff" fill-opacity="0.9">none yet</text>
+</svg>
