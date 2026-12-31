@@ -1509,11 +1509,13 @@ def _lip_mesh(ext, cut, t, c, w, h, root, gaps: list, room: bool, step=0.15, tal
         # (a curved cut's ends follow it, and stay traced)
         f = np.maximum(f, np.maximum(s0 - over - S, S - s1 - over))
         f = np.maximum(f, w + (0.0 if room else c) - np.repeat(off[i0:i0 + rows].ravel(), len(Sx)))
+        near = np.flatnonzero(f < 2 * step)     # the lip and what is by it: a gap only ever takes away
+        qn = q[near]
         for gs in gap_shapes:
             glo_, ghi_ = gs.bounds()
-            m_ = (f < 2 * step) & np.all((q >= glo_ - 2 * step) & (q <= ghi_ + 2 * step), axis=1)
+            m_ = np.all((qn >= glo_ - 2 * step) & (qn <= ghi_ + 2 * step), axis=1)
             if m_.any():
-                f[m_] = np.maximum(f[m_], -gs.sdf(q[m_]))
+                f[near[m_]] = np.maximum(f[near[m_]], -gs.sdf(qn[m_]))
         F[i0:i0 + rows] = f.reshape(uu.shape)
     from scipy.ndimage import grey_dilation, grey_erosion, label
     if thin.any() and not room:
