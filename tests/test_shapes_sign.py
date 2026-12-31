@@ -133,3 +133,18 @@ if __name__ == "__main__":
     test_shapes_that_share_an_operand_read_it_once()
     test_the_same_mesh_read_twice_builds_one_grid()
     print("all 5 passed")
+
+
+def test_a_grown_part_with_a_pin_gets_no_plate_level_with_the_pins_tip():
+    """A light with a 6 mm flange and a 0.8 mm pin, grown 0.2 mm: past the grid the sdf was only the distance to the
+    box, so the grown shape had a plate all over the box's end, and the skin the pin passes was cut to a film."""
+    import trimesh
+
+    from loadpath.shapes import MeshShape, Offset
+    flange, pin = (trimesh.creation.cylinder(r, segment=[[0, 0, a], [0, 0, b]], sections=48) for r, a, b in
+                   ((3.0, 0.0, 0.6), (0.8, -0.9, 0.3)))
+    grown = Offset(MeshShape(trimesh.boolean.union([flange, pin], engine="manifold")), 0.2)
+    level = np.array([[2.0, 0.0, z] for z in (-1.09, -1.0, -0.9, -0.5)])
+    assert (grown.sdf(level) > 0).all()
+    disc, stem, turn = np.pi * 3.2 ** 2 * 1.0, np.pi * 1.0 ** 2 * 0.9, 0.05
+    assert abs(grown.to_manifold().volume() / (disc + stem) - 1.0) < turn

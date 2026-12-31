@@ -405,10 +405,11 @@ class MeshShape(Shape):
         self.path = path
         self._grid = None
         self._band = 0.0
+        self._out = 0.0
 
     def _grid_key(self):
         """Equal for two shapes only if their grid, and so their sdf, is the same: the mesh's own contents."""
-        return ("mesh", hash(self.mesh), len(self.mesh.vertices), len(self.mesh.faces), self._GRID_CELLS, self._band)
+        return ("mesh", hash(self.mesh), len(self.mesh.vertices), len(self.mesh.faces), self._GRID_CELLS, self._band, self._out)
 
     def _build_grid(self):
         from scipy import ndimage
@@ -422,9 +423,12 @@ class MeshShape(Shape):
         if grid is not None and twin._grid_key() == key:
             self._grid = grid
             return
-        pitch = float(np.max(self.mesh.extents)) / self._GRID_CELLS
+        size = float(np.max(self.mesh.extents))
+        pitch = max(size, 0.5 * (size + 2.0 * self._out)) / self._GRID_CELLS     # at most twice the cells each way
         solid, origin = voxelize(self.mesh, pitch)
-        pad = 4
+        # past the pad the sdf is only the distance to the box. A 6 mm light with a pin, grown 0.2 mm, passed its pad
+        # (0.15 mm) and got a plate as wide as its flange level with the pin's tip, which cut the skin to a 0.02 mm film
+        pad = max(4, int(np.ceil(self._out / pitch)) + 2)
         solid = np.pad(solid, pad)
         origin = origin - pad * pitch
         dist = (ndimage.distance_transform_edt(~solid) - ndimage.distance_transform_edt(solid)) * pitch
@@ -467,11 +471,13 @@ class MeshShape(Shape):
             pass
         return out
 
-    def exact_band(self, width: float):
+    def exact_band(self, width: float, out: float = 0.0):
         """Ask for exact distances within `width` mm of the surface (an
-        offset surface that deep is traced on them). Rebuilds the grid."""
-        if width > self._band:
-            self._band = float(width)
+        offset surface that deep is traced on them), on a grid that reaches
+        `out` mm past the mesh. Rebuilds the grid."""
+        if width > self._band or out > self._out:
+            self._band = max(self._band, float(width))
+            self._out = max(self._out, float(out))
             self._grid = None
 
     def sdf(self, p):
@@ -771,7 +777,7 @@ class Offset(Shape):
         self.open = [(int(a), int(np.sign(s))) for a, s in open]
         if isinstance(base, MeshShape):
             # its level set is traced on the grid sdf this deep
-            base.exact_band(abs(self.offset) + 0.5)
+            base.exact_band(abs(self.offset) + 0.5, max(self.offset, 0.0))
 
     def _clamp(self, p):
         if not self.open:
