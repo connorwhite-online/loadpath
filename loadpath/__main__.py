@@ -38,6 +38,31 @@ from .tasks import jsonable as _jsonable
 
 
 
+def _stop_children() -> None:
+    """End this process's worker processes (a run's multiprocessing pools, helper
+    subprocesses) before it exits: `os._exit` skips the pools' own shutdown, and the
+    workers it leaves keep computing at 100% CPU after a SIGTERM."""
+    import multiprocessing
+
+    kids = []
+    try:
+        import psutil
+
+        kids = psutil.Process().children(recursive=True)
+    except Exception:  # noqa: BLE001 - psutil is optional
+        pass
+    for c in multiprocessing.active_children():
+        try:
+            c.kill()
+        except Exception:  # noqa: BLE001
+            pass
+    for k in kids:
+        try:
+            k.kill()
+        except Exception:  # noqa: BLE001
+            pass
+
+
 def _load_mesh_file(source, **kw):
     from .exterior import load_mesh
     return load_mesh(source, **kw)
@@ -1891,6 +1916,7 @@ def main(argv=None):
                     partial=os.environ.get("LOADPATH_PARTIAL_DIR"),
                     hint="continue it detached: setsid nohup loadpath run --resume OUT > run.log 2>&1 < /dev/null &")
         finally:
+            _stop_children()
             os._exit(128 + signum)
 
     for sig in (signal.SIGTERM, signal.SIGHUP):
