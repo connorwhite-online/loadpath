@@ -19,6 +19,11 @@ on:
             "loadpath/creasedread.py", "loadpath/productfit.py", ".github/workflows/truth.yml"]
 permissions:
   contents: read
+# With many agents landing surfacing changes, a run per push piles up on the runners: one runs at a time and a newer
+# push replaces one still waiting (the newest run covers the commits before it).
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
 jobs:
   truth:
     runs-on: ubuntu-latest
