@@ -573,7 +573,7 @@ def _out_row(subject, part, way, room, verb, seated, **more):
                                                                                        ["the two sides of " + room["by"][0]])
     if room["holds"] == "seat":
         return _row(subject, len(way), "pass", f"{verb}: {legs}; no tighter on the way than in its seat ({tight}, "
-                    f"{room['need']:.2f} at the worst sizes, " + ("which `clearance` judges)" if seated else "which nothing judges yet)"), **more)
+                    f"{room['need']:.2f} at the worst sizes, " + ("which `clearance` judges)" if seated else "which `seams` judges)"), **more)
     if room["play"] < -TOUCH and room.get("shut"):
         return _row(subject, len(way), "fail", f"no way out: {room['shut']}. The nearest ({legs}) runs {-room['play']:.2f} mm into "
                     f"{' and '.join(room['by'])} along {room['axis']}", at=room["at"],
