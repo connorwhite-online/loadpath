@@ -67,7 +67,7 @@ def _tet_mesh(mesh, size, order=1, mesher=None):
     if mesher == "stuff":
         from .stuffing import stuff
 
-        return stuff(mesh, size * STUFF_EDGE)
+        return _drop_crumbs(*stuff(mesh, size * STUFF_EDGE), size)
     if mesher == "tetwild":
         return _tetwild(mesh, size)
     from .shapes import manifold_from_trimesh, trimesh_from_manifold
@@ -84,6 +84,32 @@ def _tet_mesh(mesh, size, order=1, mesher=None):
             except Exception as ex:  # noqa: BLE001 - gmsh raises bare Exception
                 last = ex
     raise RuntimeError(f"could not tetrahedralize the part: {last}")
+
+
+def _drop_crumbs(pts, tets, size):
+    """The mesh without bits that hang on it by a corner or an edge and are smaller than two elements across: what is left of a
+    sliver thinner than the lattice sees. Such a bit turns freely about where it hangs, so the stiffness is singular: a pendant's
+    half with two of them (24 tets each, 0.3 mm3) was unsolved after 900 iterations and 20 minutes, and solved in 22 and 6 s without them. A bigger one
+    is the part's, not the mesh's, and stays."""
+    import scipy.sparse as sp
+    from scipy.sparse.csgraph import connected_components
+
+    corners = [[1, 2, 3], [0, 2, 3], [0, 1, 3], [0, 1, 2]]
+    f = np.sort(tets[:, corners].reshape(-1, 3), axis=1).astype(np.int64)
+    key = (f[:, 0] * len(pts) + f[:, 1]) * len(pts) + f[:, 2]
+    o = np.argsort(key, kind="stable")
+    i = np.flatnonzero(key[o][1:] == key[o][:-1])
+    n, piece = connected_components(sp.coo_matrix((np.ones(len(i), np.int8), (o[i] // 4, o[i + 1] // 4)), shape=(len(tets),) * 2), False)
+    if n == 1:
+        return pts, tets
+    x = pts[tets]
+    vol = np.bincount(piece, np.abs(np.linalg.det(x[:, 1:] - x[:, :1])) / 6)
+    keep = (vol >= (2 * size) ** 3) | (vol == vol.max())
+    if keep.all():
+        return pts, tets
+    tets = tets[keep[piece]]
+    used, tets = np.unique(tets, return_inverse=True)
+    return pts[used], tets.reshape(-1, 4)
 
 
 # The stuffing lattice's edge, as a multiple of the element size asked for.

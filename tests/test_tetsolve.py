@@ -193,3 +193,20 @@ if __name__ == "__main__":
     import sys
 
     sys.exit(pytest.main([__file__, "-q"]))
+
+
+def test_a_crumb_hanging_by_a_corner_is_left_out():
+    """A block with one small tet on its corner: the tet would turn freely and the solve never settle. A block as big as the first stays."""
+    import trimesh
+
+    from loadpath.crosscheck import _drop_crumbs, _tet_mesh
+    P, T = _tet_mesh(trimesh.creation.box((6, 6, 6)), 1.5)
+    at = int(np.argmax(P.sum(1)))
+    Q = np.vstack([P, P[at] + 0.5 * np.eye(3)])
+    crumb = np.vstack([T, [[at, len(P), len(P) + 1, len(P) + 2]]])
+    P1, T1 = _drop_crumbs(Q, crumb, 1.5)
+    assert len(P1) == len(P) and np.array_equal(T1, T)
+    twin = np.vstack([P, np.delete(2 * P[at] - P, at, 0)])
+    new = np.insert(np.arange(len(P), 2 * len(P) - 1), at, at)
+    P2, T2 = _drop_crumbs(twin, np.vstack([T, new[T]]), 1.5)
+    assert len(T2) == 2 * len(T)
