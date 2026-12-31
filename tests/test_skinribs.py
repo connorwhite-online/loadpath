@@ -378,3 +378,18 @@ def test_no_rib_runs_on_past_where_it_leaves_the_wall():
     near = (np.abs(np.abs(P[:, 0]) - 18.0) < 1.0) & (P[:, 1] > -14.6) & (P[:, 1] < -12.0)
     assert (near & (P[:, 2] > 3) & (P[:, 2] < 5.4)).any()                    # the floor's own rib
     assert not (near & (P[:, 2] > 9.0) & (P[:, 2] < 12.0)).any()
+
+
+def test_a_mount_on_a_thread_is_found_before_the_solve():
+    """A block that hangs from its wall by half the thinnest wall is named; by a whole one it is not."""
+    from types import SimpleNamespace
+
+    import manifold3d as m3d
+
+    from loadpath.shapes import shape_from_spec, trimesh_from_manifold
+    block = {"type": "box", "min": [8, 0, 2], "max": [12, 4, 6]}
+    study = SimpleNamespace(preserve=[SimpleNamespace(id="stop", shape=shape_from_spec(block, None))])
+    wall = m3d.Manifold.cube((20, 20, 1)) + m3d.Manifold.cube((4, 4, 4)).translate((8, 0, 2))
+    for neck, found in ((0.5, ["stop"]), (1.0, [])):
+        part = wall + m3d.Manifold.cube((neck, 4, 1.2)).translate((10 - neck / 2, 0, 0.9))
+        assert [q["id"] for q in skinribs.hanging(study, trimesh_from_manifold(part), 1.0)] == found, neck

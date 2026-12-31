@@ -1373,6 +1373,45 @@ def making(study, wall: float | None = None) -> dict:
     return out
 
 
+def hanging(study, mesh, least: float) -> list:
+    """The mounts (`preserve`, but for the skin) that join the rest of a solid only through less than `least`, the
+    thinnest wall the process makes: [{id, at, volume}]. The solid is read on a grid of 0.15 `least` and everything
+    within 0.35 `least` of its faces taken off (its half, less the grid's own error); a piece that then stands apart from
+    the main one, bigger than a cube of the wall and part of a mount, hung by less. Two seconds a part, before a
+    strength check that takes minutes and hardly settles on such a part (#203). Checked on a block on a neck of 0.5
+    and of 1 (tests), and by its silence on the sensor puck's and the watch's halves."""
+    from PIL import Image, ImageDraw
+    from scipy.ndimage import center_of_mass, distance_transform_edt, find_objects, label
+
+    from .shapes import manifold_from_trimesh
+    man, s = manifold_from_trimesh(mesh), 0.15 * least
+    box = np.array(man.bounding_box())
+    lo = box[:3] - 2 * s
+    n = np.ceil((box[3:] - lo) / s).astype(int) + 2
+    full = np.zeros(n, bool)
+    for k in range(n[2]):
+        for ring in man.slice(lo[2] + (k + 0.5) * s).to_polygons():
+            im = Image.new("1", (int(n[1]), int(n[0])))
+            q = (np.asarray(ring) - lo[:2]) / s - 0.5
+            ImageDraw.Draw(im).polygon([(y, x) for x, y in q], fill=1)
+            full[:, :, k] ^= np.asarray(im)
+    tag, _count = label(distance_transform_edt(full) * s - 0.5 * s >= 0.35 * least, np.ones((3, 3, 3)))
+    many = np.bincount(tag.ravel())
+    many[0] = 0
+    out = []
+    boxes = find_objects(tag)
+    for i in np.flatnonzero(many * s ** 3 > least ** 3):
+        if i == many.argmax():
+            continue
+        sl = boxes[i - 1]
+        here = lo + (np.argwhere(tag[sl] == i) + [q.start for q in sl] + 0.5) * s
+        at = lo + (np.array(center_of_mass(tag[sl] == i)) + [q.start for q in sl] + 0.5) * s
+        for m in study.preserve:
+            if m.id != "skin" and (m.shape.sdf(here) < 0.0).any():
+                out.append({"id": m.id, "at": np.round(at, 1).tolist(), "volume": round(float(many[i]) * s ** 3, 1)})
+    return out
+
+
 def _confirm(study, mesh, size: float) -> dict:
     """Each case's load over what the delivered solid may carry, read on tetrahedra (crosscheck). Elements
     as long as the wall is thick leave holes in it: at 1.2 mm on a 1.2 mm wall the sensor puck moved 12 mm
@@ -1446,6 +1485,10 @@ def structure(study, design: str = "sized", pitch: float | None = None, rounds: 
                      on_progress=lambda e, k=k: say(dict(e, round=k)))
         it.holding = r.get("holding", it.holding)
         mesh, lost = solid(it, r["ribs"], fillet=make["fillet"], pitch=0.3 * width)
+        loose = hanging(study, mesh, wall) if k == 0 else []
+        if loose:
+            raise ValueError("the thinnest wall this process makes is %g mm, and less than that holds: " % wall
+                             + "; ".join(f"{q['id']} at {q['at']}" for q in loose))
         tets = _confirm(it.landed(r["floor"]), mesh, size=0.75 * min(wall, width))
         mass = float(mesh.volume) * study.material.density * 1e-3
         row = {"round": k, "mass": mass, "modelMass": r["mass"], "safetyFactor": tets["safetyFactor"], "wall": r["ribs"].wall,
