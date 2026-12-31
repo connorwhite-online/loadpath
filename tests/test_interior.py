@@ -292,3 +292,19 @@ def test_bars_drawn_at_the_minimum_wall_form_and_thinner_ones_do_not(bar, verdic
     p["parts"] = [{"id": "case", "shape": tm(grille), "process": "fdm", "material": "petg"}]
     r = next(x for x in _walls(_Reading(p, None))["rows"] if x["subject"].endswith("thinnest wall"))
     assert r["verdict"] == verdict, r
+
+
+def test_a_frame_behind_a_lid_is_shut_in_by_it():
+    p = tray()
+    ring = box((56, 36, 2), (2, 2, 17)) - box((50, 30, 4), (5, 5, 16))
+    p["parts"].append({"id": "frame", "shape": tm(ring - box((32, 22, 4), (3, 9, 16))), "process": "sls",
+                       "material": "pa12"})
+    subjects = [x["subject"] for x in m(grade(p), "assembly")["rows"]]
+    assert "frame" in subjects and "lid: stays shut" in subjects and "frame: stays shut" not in subjects
+
+
+def test_either_side_of_a_snap_may_be_the_one_that_flexes():
+    p = ridged("snap", 1.0)
+    p["parts"][1].update(process="milling", material="6061-t6", accuracy=0.05)
+    r = row(grade(p), "assembly", "cap")
+    assert r["verdict"] == "pass" and "past its snaps" in r["why"], r

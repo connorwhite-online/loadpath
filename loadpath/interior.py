@@ -949,7 +949,11 @@ def _assembly(r: _Reading, travel) -> dict:
             for x in turn:
                 way = find(r, x, [o for o in left if o != x] + [keep])
                 if way:
-                    if x in ext or x not in r.groups:
+                    # a printed part behind another is shut in by that one, which has its own row
+                    behind = isinstance(way[0], str) and len(way) == 1 and any(np.isfinite(_gaps(
+                        r.cols(x, "xyz".index(way[0][1])).inner(), r.cols(q["take"], "xyz".index(way[0][1])),
+                        1 if way[0][0] == "+" else -1)).any() for q in steps)
+                    if (x in ext or x not in r.groups) and not behind:
                         closed[bare.get(x, x)] = way
                     steps.append({"take": x, "way": way})
                     left.remove(x)
@@ -1034,13 +1038,17 @@ def _snap_way(r: _Reading, x, others):
     mine = [printed[i] for i in r.members(x) if i in printed]
     if not mine or not any(_held(b) == "snap" for b in mine + [printed[o] for o in others if o in printed]):
         return None
-    pr, mat = mine[0].d.get("process"), mine[0].d.get("material")
-    pr = pr.get("type") if isinstance(pr, dict) else pr
-    mat = mat.get("name") if isinstance(mat, dict) else mat
-    lim = limits(pr)
-    if lim is None:
+    # the part itself gives, or if its process has no snap to it, what it snaps to: a resin frame in a milled cup
+    give = []                                       # (strain / thinnest wall, extents) of each part that can
+    for b in mine + [printed[o] for o in others if o in printed]:
+        pr, mat = b.d.get("process"), b.d.get("material")
+        pr = pr.get("type") if isinstance(pr, dict) else pr
+        mat = mat.get("name") if isinstance(mat, dict) else mat
+        lim = limits(pr)
+        if lim is not None and (b in mine or not give):
+            give.append((allowable_strain(mat, pr)["strain"] / lim["minWall"], np.ptp(b.mesh.bounds, axis=0)))
+    if not give:
         return None
-    e, (lo, hi) = allowable_strain(mat, pr)["strain"], r.box(x)
     best = None
     for k in range(3):
         c = r.cols(x, k).inner()
@@ -1050,7 +1058,7 @@ def _snap_way(r: _Reading, x, others):
                 m[c.cell[np.isfinite(_gaps(c, r.cols(o, k), side))]] = True
             deep = 2 * r.h * float(ndimage.distance_transform_edt(m.reshape(c.nu, c.nv)).max())
             if best is None or deep < best[0]:
-                best = deep, ("+" if side > 0 else "-") + "xyz"[k], 0.67 * e * (hi - lo)[k] ** 2 / lim["minWall"]
+                best = deep, ("+" if side > 0 else "-") + "xyz"[k], max(0.67 * e * L[k] ** 2 for e, L in give)
     return [{"past": round(best[0], 2), "toward": best[1]}] if best[0] <= best[2] else None
 
 

@@ -125,16 +125,17 @@ and suction cups in a resin vat (`processcheck`).
 
 ## Real products beside the puck
 
-Two printed products that people build, from their makers' own CAD, read
+Three products that people build, from their makers' own CAD, read
 the same way with the same limits (2026-12-31):
 
 | product | pass | what fails |
 |---|---|---|
 | sensor puck, `loadpath enclosure` | 16 of 26 | loose board, battery and motor; no play in three seats; open door |
 | multisensor (FDM, snap fit) | 14 of 16 | USB-C face 1.3 mm deep in a 9.6 x 3.6 mm opening; the 0.5 mm skin left over the light pipe |
-| TinyWATCH S3 (FDM, screws and a hook) | 34 of 37 | USB-C face 1.9 mm deep in a 10.2 x 4.6 mm opening; the cell stand-in, whose shape is assumed, is 0.9 mm into the back and stops the back tilting off (a 22 x 22 x 3 mm cell does not) |
+| TinyWATCH S3 (FDM, screws and a hook) | 36 of 37 | USB-C face 1.9 mm deep in a 10.2 x 4.6 mm opening |
+| Omi pendant (milled cups round a resin frame) | 50 of 51 | 0.36 mm walls in the resin frame, where 0.6 mm is the minimum; draft and supports of the milled cups are not read |
 
-Both hold every component; the puck holds none. Reading them found faults
+All three hold every component; the puck holds none. Reading them found faults
 in this check too: a hooked cover, a snap, caps eased by hand, a board drawn
 0.01 mm into its ledge, and a port behind the wall were each failed wrongly,
 and each was fixed by reading more of the geometry, with a test.
