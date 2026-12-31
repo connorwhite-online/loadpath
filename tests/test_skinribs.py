@@ -102,6 +102,26 @@ def test_making_follows_the_process():
     assert (m["pull"], m["side"]) == (2, 1)
 
 
+def test_ribs_leave_room_between_them_for_the_powder_to_leave():
+    from loadpath.processcheck import RULES
+
+    # a small ledge between two grid planes, and a wall 3 mm from another: the puck's ledges kept 599 mm^3 in
+    raw = _tray()
+    raw["preserve"].append({"id": "ledge", "shape": {"type": "box", "min": [11, 16, 5], "max": [19, 17.5, 6.5]}})
+    st = study_from_dict(raw)
+    apart = making(st)["apart"]
+    assert apart == RULES["sls"]["escapeHole"]
+    it = Interior(st, 1.2, 1.2, cell=2.4, apart=apart)
+    for pitch in (6.5, 8.0, 12.0):
+        planes = it.crossed(it.layout(pitch=pitch))
+        for a, half in ((0, 30.0), (1, 18.0)):
+            at = np.sort([c for b, c in planes if b == a])
+            assert np.all(np.diff(at) - 1.2 >= apart - 1e-6), (pitch, a, at)
+            assert np.abs(at).max() + 0.6 + apart <= half - 1.2 + 1e-6
+        held = {m for ids in it.holding.values() for m in ids}
+        assert {"mount-part", "ledge"} <= held and {k for k in it.holding} <= {(b, round(c, 3)) for b, c in planes}
+
+
 def test_loads_the_wall_model_cannot_read_are_left_to_the_search():
     assert covers(_tray()) is None
     assert covers(_tray(structure="search"))

@@ -403,8 +403,8 @@ By default access checks the cutter centreline. Give the smallest cutter in mm w
 ## The example
 
 `examples/enclosure/sensor_puck.py` writes a generic handheld sensor puck
-(an 84 x 56 x 24 mm pebble with a USB-C port at one end and a battery door
-underneath), its parts and the brief above, then runs it.
+(a 67 x 56 x 24 mm pebble with a USB-C port at one end; `--length 84` is the
+longer one it was first drawn as, and the one in the picture), its parts and the brief above, then runs it.
 `examples/enclosure/render.py` draws the result.
 
 ![sensor puck: the exterior, the parts as placed, the delivered interior](images/enclosure/sensor-puck.png)

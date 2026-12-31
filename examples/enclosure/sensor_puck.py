@@ -2,7 +2,7 @@
 A handheld sensor puck: the designer's exterior in, everything inside
 designed (loadpath enclosure).
 
-The exterior is a soft pebble, 84 x 56 x 24 mm, with a USB-C port at one
+The exterior is a soft pebble, 67 x 56 x 24 mm, with a USB-C port at one
 end (the opening the designer drew), split in two halves that snap
 together. What goes inside is a list, not a layout: a 45 x 30 x 6 mm LiPo,
 a 40 x 28 mm board with its USB-C receptacle, and a coin haptic motor on
@@ -49,8 +49,9 @@ def rounded_box(size, r, seg=48):
                                     for x in (-sx, sx) for y in (-sy, sy) for z in (-sz, sz)])
 
 
-def write(out, door=False, length=84.0):
+def write(out, door=False, length=None):
     import manifold3d as m3d
+    length = length or (84.0 if door else 67.0)          # the door and the cell behind it need the longer one
     os.makedirs(out, exist_ok=True)
     L, W, H = float(length), 56.0, 24.0
     ext = rounded_box((L, W, H), 9.0)
@@ -116,7 +117,8 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default="puck-out")
     ap.add_argument("--door", action="store_true", help="one piece, everything in through a battery door")
-    ap.add_argument("--length", type=float, default=84.0, help="mm of the exterior: the same corners, width and port")
+    ap.add_argument("--length", type=float, help="mm of the exterior: the same corners, width and port "
+                    "(default 67, 84 with --door; 84 without leaves about 18 mm empty at each end)")
     ap.add_argument("--run", action="store_true")
     ap.add_argument("--quick", action="store_true")
     a = ap.parse_args()

@@ -2102,14 +2102,18 @@ def rooms(items: list, material, process, build, out_dir: str, ways: dict | None
     import os
 
     from .fits import HOLES
+    from .shells import joint_tolerance
 
-    out = []
+    out, holes = [], dict(HOLES.get(process) or {}) or None
     for it in items:
         for cid, mesh in zip(it["members"], it["meshes"]):
             ext = float(np.max(np.ptp(mesh.vertices, axis=0)))
-            g = play(dict(HOLES.get(process) or {}) or None, build, float(it.get("tol") or PART_TOL), ext, 2)["drawn"]
+            g = play(holes, build, float(it.get("tol") or PART_TOL), ext, 2)["drawn"]
             if it.get("fit") and it["fit"][0].get("worst") is not None and cid == it["id"]:
-                g = max(r_["side"] for r_ in it["fit"])
+                # drawn wider by the process's bias, as the stops are, or a fillet that runs up to the room
+                # stands nearer the part than its stops do and takes their play
+                bias = joint_tolerance(holes, build, np.array([0.0, 0.0, 1.0]), ext)["bias"]
+                g = max(r_["side"] for r_ in it["fit"]) + 0.5 * bias
             m = _grown(mesh, g)
             path = os.path.join(out_dir, "cad", f"room-{cid}.stl")
             _save(m, path)

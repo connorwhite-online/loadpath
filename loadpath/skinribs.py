@@ -164,7 +164,7 @@ class Interior:
 
     def __init__(self, study, wall: float, width: float, cell: float | None = None, sub: int = SUB,
                  clearance: float = 0.3, pull: int | None = None, control: float = 6.0, side: int = 1,
-                 draft: float = 0.0):
+                 draft: float = 0.0, apart: float = 0.0):
         from .crosscheck import reading_radius
         from .shapes import shape_from_spec
         from .spec import skin_openings
@@ -173,6 +173,7 @@ class Interior:
 
         t0 = time.time()
         self.study, self.wall0, self.width, self.clearance = study, float(wall), float(width), float(clearance)
+        self.apart = float(apart)              # clear room two ribs leave between them (`making`)
         mat = study.material
         self.material = mat
         self.limit = mat.strength / (study.goal.safety_factor * STRESS_ALLOWANCE)
@@ -549,35 +550,56 @@ class Interior:
         return np.where(web > 0, -9.0, 6.0 * (np.abs(n) - np.sqrt(0.5)))
 
     def layout(self, axes=None, pitch: float = 6.0):
-        """Candidate rib planes across `axes` (the two that contain the pull), `pitch` apart, centred."""
+        """Candidate rib planes across `axes` (the two that contain the pull), `pitch` apart, centred. None
+        stands nearer a side wall than `apart`: the slot between would keep its powder."""
         axes = [a for a in range(3) if a != self.pull] if axes is None else axes
         out = []
         for a in axes:
             lo, hi = self.box[0][a], self.box[1][a]
             mid = 0.5 * (lo + hi)
-            k = int((0.5 * (hi - lo) - self.wall0) / pitch)
+            clear = self.apart + 0.5 * self.width if self.apart else 0.0
+            k = int((0.5 * (hi - lo) - self.wall0 - clear) / pitch)
             out += [(a, mid + i * pitch) for i in range(-k, k + 1)]
         return out
 
     def crossed(self, planes, every: bool = False):
         """`planes`, with two near the ends of each mount's longer side picked (or added) to be webs that
         always reach it: a mount on one web tips, and one no rib need reach floats. `every`: all the planes
-        that cross a mount do."""
+        that cross a mount do.
+
+        Two planes stand `apart` or more clear of each other, so what is loose between them gets out (or a
+        cutter in): the smallest mounts, which leave least choice, place their webs first, the larger use
+        those where they can, and a plane that holds nothing gives way to a web beside it."""
         out = list(planes)
         self.holding = {}
+        step = self.apart + self.width if self.apart else 0.0
+        spans = []
         for mid in self.webs:
             idx = np.argwhere(self.mounts[mid] < 0)
             lo, hi = self.lo + self.w * idx.min(0), self.lo + self.w * (idx.max(0) + 1)
             a = max((i for i in range(3) if i != self.pull), key=lambda i: hi[i] - lo[i])
-            size = hi[a] - lo[a]
-            for f in (0.2, 0.8) if size > 4 * self.width else (0.5,):
+            spans.append((hi[a] - lo[a], mid, a, lo, hi))
+        for size, mid, a, lo, hi in sorted(spans, key=lambda s: s[0]) if step else spans:
+            ends = (0.2, 0.8) if size > 4 * self.width else (0.5,)
+            if len(ends) == 2 and 0.6 * size < step:
+                # its two webs go out to its ends, or become one where even those are too near each other
+                in_ = 0.5 * self.width / size
+                ends = (in_, 1.0 - in_) if size - self.width >= step else (0.5,)
+            for f in ends:
                 at = lo[a] + f * size
+                held = [c for b, c in out if b == a and (b, round(c, 3)) in self.holding]
                 near = min((c for b, c in out if b == a), key=lambda c: abs(c - at), default=np.inf)
-                if abs(near - at) > 0.2 * size:
+                web = min(held, key=lambda c: abs(c - at), default=np.inf)
+                if abs(web - at) <= 0.2 * size or (abs(web - at) < step and lo[a] < web < hi[a]):
+                    near = web
+                elif abs(near - at) > 0.2 * size:
                     near = float(at)
                     out.append((a, near))
                 self.holding.setdefault((a, round(near, 3)), set()).add(mid)
-            if every:
+                out = [(b, c) for b, c in out if b != a or abs(c - near) >= step or c == near
+                       or (b, round(c, 3)) in self.holding]
+        if every:
+            for _, mid, _, lo, hi in spans:
                 for b, c in out:
                     if b != self.pull and lo[b] < c < hi[b]:
                         self.holding.setdefault((b, round(c, 3)), set()).add(mid)
@@ -1064,7 +1086,7 @@ def baseline(it: Interior, factor=None, pitches=(8.0, 12.0, 18.0, 27.0), walls=(
 def making(study, wall: float | None = None) -> dict:
     """What the way the part is made asks of the structure: least and most wall, rib width, draft, the
     side the inside opens to, the fillet at a rib's foot, and why. The figures are dfm_process.LIMITS and
-    RESIN_WALLS (moulding, machining) and dfm_reference (printing); `minMember` is a floor on both."""
+    RESIN_WALLS (moulding, machining), dfm_reference (printing) and processcheck's exits (what two ribs leave clear); `minMember` is a floor on both."""
     from .dfm_process import LIMITS, RESIN_NAMES, RESIN_WALLS
     from .dfm_reference import limits
 
@@ -1098,7 +1120,11 @@ def making(study, wall: float | None = None) -> dict:
             thin = float(limits(kind, study.material.name)["minWall"])
         except (KeyError, ValueError):
             thin = 0.8
-        out.update(process=kind, wall=max(skin, thin, least), width=max(least, thin))
+        # loose powder, or resin, leaves a slot only where the slot is as wide as an exit has to be
+        from .processcheck import RULES as CARDS
+        from .processcheck import rules_for
+        room = float(rules_for(study.process, study.material).get("escapeHole") or 0.0) if kind in CARDS else 0.0
+        out.update(process=kind, wall=max(skin, thin, least), width=max(least, thin), apart=room)
     out["wallMax"] = max(out["wallMax"] or 2.0 * out["wall"], out["wall"])
     return out
 
@@ -1132,7 +1158,8 @@ def structure(study, design: str = "sized", pitch: float | None = None, rounds: 
     t0 = time.time()
     make = making(study)
     wall, width = make["wall"], make["width"]
-    it = Interior(study, wall, width, cell=cell or 2.0 * wall, pull=make["pull"], side=make["side"], draft=make["draft"])
+    it = Interior(study, wall, width, cell=cell or 2.0 * wall, pull=make["pull"], side=make["side"], draft=make["draft"],
+                  apart=make["apart"])
     pitch = max(pitch or 8.0 * width, make["apart"] + width)
     if design != "baseline":
         it.prepare(it.crossed(it.layout(pitch=pitch)))

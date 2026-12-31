@@ -67,6 +67,20 @@ def test_play_is_the_chain_between_the_two_stops_shared():
     assert over["built"] == pytest.approx(math.sqrt(2 * dim ** 2 + 0.04), abs=1e-3)
 
 
+def test_a_parts_room_stands_as_far_off_as_its_stops(tmp_path):
+    """The room is what a fillet beside a stop runs up to: drawn without the print's bias it came 0.09 mm nearer
+    the puck's board than the stops, and took the play they were drawn with."""
+    from loadpath.interiorfits import seat_play
+    board = _box([-20, -14, 0], [20, 14, 1.6])
+    fit = seat_play({"id": "board", "kind": "board"}, [40, 28, 1.6], "pa12", "sls")
+    (tmp_path / "cad").mkdir()
+    room = mounts.rooms([{"id": "board", "members": ["board"], "meshes": [board], "fit": fit}], "pa12", "sls", None, str(tmp_path))[0]
+    stop = mounts.play(HOLES["sls"], None, 0.2, 40.0)
+    assert stop["drawn"] > stop["built"]
+    assert room["gap"] >= max(r["side"] for r in fit) + stop["drawn"] - stop["built"] - 2e-3
+    assert fit[0]["worst"] is not None
+
+
 def _held(lost=None):
     """A 50 x 34 x 18 mm box cut at mid height, 1.2 mm walls: a battery on
     the floor under a board, both into the base. `lost`: the height below
