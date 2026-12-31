@@ -2607,6 +2607,15 @@ def check_delivered(study_path: str, design_dir: str, quick: bool = False, on_pr
             # thickness; the grid has a cell or two through such a wall and reads about half (issue 171)
             out["verify"].update(gridSafetyFactor=smin, safetyFactor=rep["safetyFactor"], reading="tetrahedra")
             smin = rep["safetyFactor"]
+        elif smin is not None:
+            # a part `run` read on tetrahedra is judged on them here too: they average the stress over the material's
+            # own length, a cut cell gives the peak on the surface (a lid's snap root read 1.47 there and 1.29 here)
+            own = next((o for o in (rep or {}).get("outcomes") or []
+                        if os.path.basename(str(o.get("stl"))) == os.path.basename(part)), {})
+            conf = own.get("confirm") or {}
+            if conf.get("method") == "tet" and conf.get("safetyFactor") is not None:
+                out["verify"].update(gridSafetyFactor=smin, safetyFactor=conf["safetyFactor"], reading="tetrahedra")
+                smin = conf["safetyFactor"]
         if sf is not None and smin is not None:
             ok = ok and float(smin) >= 0.98 * float(sf)
         if vr.get("keepOutIntrusion", 0.0) > 1.0:

@@ -14,6 +14,7 @@ import traceback
 from pathlib import Path
 
 import numpy as np
+import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -283,6 +284,64 @@ def test_a_bar_round_a_corner_is_as_long_as_it_was_sized():
             assert 0.005 * (MeshShape(got["hook"]).exact_sdf(q) < 0).sum() >= B["width"]
             arm = line.arm(B, way * side)[i]
             assert arm > 1.0 if turned else abs(arm - 0.5 * B["width"]) < 0.01, (side, arm)
+
+
+def test_a_bar_holds_its_load_with_what_the_checks_allow():
+    """The formula's own stress on the bar it sizes, bending and twist together, is under the strength the checks use:
+    their 1.15 left out, a lid's bars were passed at 1.5 and read 1.30 (#179)."""
+    from loadpath import shells
+    from loadpath.verify import STRESS_ALLOWANCE
+    S = {"deflection": 0.93, "undercut": 0.86, "target": 0.22, "clearance": 0.2, "leadAngle": 30.0, "least": 0.29, "play": 0.25}
+    st, goal, load = {"inPlane": 50.0}, 1.5, 18.1
+    B = shells._bar(S, 4, load, goal, st, 0.05, 1.2, 0.8, 1)
+    arm, w, h, f = B["a"] + 0.5 * B["tooth"], B["width"], B["height"], load / 4
+    peak = f * np.hypot(6 * arm / (w * h * h), 3 ** 0.5 * 0.5 * w / (0.25 * h * w * w))
+    assert 0.8 * 50.0 < peak * goal * STRESS_ALLOWANCE <= 50.0 * 1.001
+    # the post beside the slit: the same load over a longer arm, on the outer edge, and pulling straight
+    p = B["post"]
+    peak = f * (6 * (arm + 0.5 * p) / (w * p * p) + 4 / (w * p))
+    assert p > h and 0.8 * 50.0 < peak * goal * STRESS_ALLOWANCE <= 50.0 * 1.001
+
+
+@pytest.mark.parametrize("at, left", [(5.0, None), (7.0, None), (7.6, 0.6), (2.6, 0.4), (7.9, None)])
+def test_a_cut_may_not_leave_a_strip_beside_an_opening(at, left):
+    """0.6 mm of wall over a slot, up to the seam, came out too thin to make (#179); a cut on its edge or through it is fine."""
+    from loadpath import shells
+    from loadpath.shapes import shape_from_spec
+    ext, slot = (shape_from_spec({"type": "box", "min": a, "max": b}) for a, b in
+                 (([-30, -20, 0], [30, 20, 9]), ([-5, -21, 3], [5, -17, 7])))
+    cut = shells._cut_plane("z", at)
+    got = shells._thin_strip(cut, shells._contours(ext, cut, 0.0), [("slot", slot)], 0.8)
+    assert got is None if left is None else (got[0] == "slot" and abs(got[1] - left) < 0.05)
+
+
+def test_a_bar_s_free_end_stops_at_a_square_corner():
+    """2 mm from a tray's square corner the free end went on 13 mm along the next wall, under the other half's lip, and the
+    lid could not come off (#179)."""
+    from loadpath import shells
+    st = {"designSpace": {"type": "box", "min": [-30, -20, 0], "max": [30, 20, 9]}, "skin": 1.2}
+    ext, _ = shells._exterior(st, None)
+    cut, t, c = shells._Cut([0, 0, 1.0], 7.0).flipped(), 1.2, 0.2
+    B = {"ends": 1, "a": 6.4, "width": 1.2, "tooth": 2.4, "toothHeight": 1.5, "height": 2.5, "post": 3.0, "from": c, "under": 2.0,
+         "top": 4.5, "catch": 0.6, "flex": 0.9}
+    f = shells._Frame(np.array([-28.8, 16.7, 7.0]), np.array([1.0, 0, 0]), np.array([0, 1.0, 0]), cut.n)
+    hook = shells._bar_meshes(ext, cut, t, c, f, B, -1, 1.5)["hook"]
+    assert hook.bounds[1][0] < -28.8 + 4.0 and np.ptp(hook.bounds[:, 1]) > 10.0
+
+
+def test_the_lip_stands_clear_of_an_opening():
+    """A slot run up to the seam had the lip across it (#179); nor is a stub left between the slot and a joint."""
+    st = {"name": "tray", "designSpace": {"type": "box", "min": [-30, -20, 0], "max": [30, 20, 14]}, "material": "pa12",
+          "skin": {"thickness": 1.2, "openings": [{"shape": {"type": "box", "min": [-5, -21, 5], "max": [5, -17, 9]},
+                                                   "inward": "+y", "depth": 1.4}]},
+          "loadCases": [{"name": "press", "loads": [{"region": "skin", "force": [0, 0, -5.0]}]}]}
+    out = tempfile.mkdtemp()
+    r = apply_split(st, {"normal": "+z", "at": 9.0, "snaps": False}, out_dir=out)
+    import trimesh
+    lip = trimesh.load(os.path.join(out, "cad", "lip.stl"))
+    front = lip.vertices[lip.vertices[:, 1] < -16]
+    assert len(front) and np.abs(front[:, 0]).min() > 5.0
+    assert not any("strip" in w for w in r["report"]["warnings"])
 
 
 def test_a_shallow_lid_still_shows_its_wall():
