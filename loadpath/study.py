@@ -205,8 +205,8 @@ _TET_CONFIRMS = 6
 _TET_EXTRA_RUNS = 4
 # A tet-confirmed pick within this of its target is close enough.
 _TET_CLOSE = 1.08
-# A tet reading below the target on the first confirm is a missed local peak
-# (delivered on voxels with a warning) only when it is a stress concentration
+# A tet reading below the target on the first confirm, and again on a heavier
+# part, is a missed local peak (delivered on voxels with a warning) only when it is a stress concentration
 # the grid could not resolve: a fillet or corner reads 1.5-2x, not more. The
 # voxel reading more than this many times the tet one is two different
 # load paths (the rope pulley on its bearing: voxel 2.29, tets 0.59), so the
@@ -4057,6 +4057,7 @@ def _search(study: Study, on_progress, should_stop, fallback: bool, prefetch: _T
             o = Outcome(res.volume_fraction, mesh, report,
                         {"iterations": res.iterations, "converged": res.converged, "seconds": res.seconds,
                          "achievedVolumeFraction": res.volume_fraction, "method": "constrained"}, rinfo)
+            o.grid = grid
             o.xphys, o.xlevel, o.x, o.voxel_sf, o.passes = res.xphys, res.xlevel, res.x, None, False
             emit({"stage": "outcome", **o.summary()})
             return o
@@ -4102,6 +4103,7 @@ def _search(study: Study, on_progress, should_stop, fallback: bool, prefetch: _T
         if bks:
             opt["bucklingFactor"] = float(min(bks))   # the optimizer's own reading, eroded grey design
         o = Outcome(res.volume_fraction, mesh, report, opt, rinfo)
+        o.grid = grid
         o.xphys = res.xphys
         o.xlevel = res.xlevel
         o.voxel_sf = report.get("safetyFactor")
@@ -4477,19 +4479,31 @@ def _search(study: Study, on_progress, should_stop, fallback: bool, prefetch: _T
                         voxel_confirm = True
                         break
                     if mt < 1.0 and confirms == 1 and o.tet_k >= _TET_DISAGREE:
-                        # The tet mesh reads the voxel search's own pick
-                        # below target: the voxel grid missed a peak, so the
-                        # calibration has nothing to step down on. Such a
-                        # peak has sat in geometry the search cannot change
-                        # (the robot arm's turret: SF 1.20 on the wall of a bolt's
-                        # driver access, 1.3 mm from the bore that holds it,
-                        # and three steps up to 0.24 left it at 230 g), so
-                        # it is not stepped up on that reading either: the
-                        # pick is confirmed on voxels, as without the tet
-                        # mesh, and the tet reading goes out as a warning.
-                        untet(o)
-                        voxel_confirm = True
-                        break
+                        # The tet mesh reads the voxel search's own pick below target. Either the part is a little
+                        # light (a lug: tets 0.97 of the target, voxels 1.10), which more material mends, or the
+                        # voxel grid missed a peak in geometry the search cannot change (the robot arm's turret:
+                        # SF 1.20 on the wall of a bolt's driver access, 1.3 mm from the bore that holds it, and
+                        # three steps up to 0.24 left it at 230 g). One heavier part, read on tets too, tells them
+                        # apart: when that falls short as well, the pick is delivered on its voxel reading and the
+                        # tet one goes out as a warning. The heavier part is one the search already has, or a step.
+                        up = [q for q in outcomes if q.passes and q is not o and q.volume_fraction > o.volume_fraction]
+                        if up:
+                            up = min(up, key=lambda q: q.volume_fraction)
+                        elif o.volume_fraction < _VF_MAX and not no_room():
+                            up = run_one(float(np.clip(o.volume_fraction * 1.05 / max(mt, 1e-9),
+                                                       o.volume_fraction + 0.01, _VF_MAX)))
+                            outcomes.append(up)
+                            extra += 1
+                        mu = None
+                        if up:
+                            confirms += 1
+                            mu = tet_confirm(up)
+                        if mu is None or mu < 1.0:
+                            for q in (o, up):
+                                if q and getattr(q, "tet_k", None) is not None:
+                                    untet(q)
+                            voxel_confirm = True
+                            break
                     k = o.tet_k
                     for q in outcomes:
                         calibrate(q, k)
