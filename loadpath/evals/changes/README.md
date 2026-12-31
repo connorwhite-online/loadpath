@@ -46,6 +46,10 @@ What to distrust:
 
 ## First reading (2026-12-31, ed4524b5, `--quick`, 4-core 15 GB cloud box, one run each)
 
+**Do not quote these rows, or those on issue #133, yet.** Both strength readings behind them were off (2026-12-31): the tetrahedral
+check held screw-head clearance walls no screw grips, and the scorer read stress right up to a held bolt, so its answer moved
+with the grid. The rows are scored again, and parts picked by the old check made again, once both fixes are on main.
+
 `so-arm-base-mount-stall`, PLA, held at four bolts, servo stall (109.5 N) at the fifth. Mass in g, safety factor, minutes.
 
 | change | cad-edit | loadpath (rebuild) | loadpath-cold |
