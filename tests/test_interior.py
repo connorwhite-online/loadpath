@@ -336,6 +336,12 @@ def test_a_split_enclosures_own_hooks_are_known_and_read_as_drawn(tmp_path):
     said = lambda split: (tmp_path / "enclosure.json").write_text(json.dumps({"split": split})) and _joint(str(tmp_path))  # noqa: E731
     assert said({"snaps": {"count": 6, "length": 6.82, "thickness": 1.2}}) == {"by": "snap", "length": 6.82, "thickness": 1.2}
     assert said({"screws": [{"id": "screw-1"}], "snaps": None}) == {"by": "screw"}
+    # a snap in the lip has no cantilever: what was solved, at the strain allowed (a board box: 0.93% of 1.84% across layers)
+    lip = {"count": 2, "form": "lip", "length": 0.3, "thickness": 0.8, "deflection": 0.75, "strain": 0.0123, "allowable": 0.0306}
+    assert said({"snaps": lip}) == {"by": "snap", "gives": 1.87}
+    assert said({"snaps": {**lip, "gives": {"strainAcross": 0.0093, "allowableAcross": 0.0184}}}) == {"by": "snap", "gives": 1.48}
+    for far, verdict in ((1.48, "pass"), (0.4, "fail")):
+        assert row(grade(ridged({"by": "snap", "gives": far}, 1.0)), "assembly", "cap")["verdict"] == verdict
     assert said({"snaps": None, "screws": []}) is None and said(None) is None
     # 1 mm past the ridge: 0.67 e L^2 / t is 3.3 mm for a hook 11 mm long, 0.4 mm for one of 4 mm
     for long, verdict in ((11.0, "pass"), (4.0, "fail")):

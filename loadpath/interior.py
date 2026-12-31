@@ -473,7 +473,15 @@ def _joint(out_dir) -> dict | None:
     if sp.get("screws"):
         return {"by": "screw"}
     sn = sp.get("snaps") or {}
-    return {"by": "snap", **{k: sn[k] for k in ("length", "thickness") if sn.get(k)}} if sn.get("count") else None
+    if not sn.get("count"):
+        return None
+    if sn.get("form") == "lip" and sn.get("strain") and sn.get("deflection"):
+        # a bar held at both ends, or the outer wall spreading: no cantilever. Linear, so what the split solved
+        # scales to the strain the material allows, in the plane and across the layers
+        g = sn.get("gives") or {}
+        most = min(a / e for a, e in ((sn.get("allowable"), sn["strain"]), (g.get("allowableAcross"), g.get("strainAcross"))) if a and e)
+        return {"by": "snap", "gives": round(sn["deflection"] * most, 2)}
+    return {"by": "snap", **{k: sn[k] for k in ("length", "thickness") if sn.get(k)}}
 
 
 def _planned(out_dir) -> dict:
@@ -1216,7 +1224,9 @@ def _snap_way(r: _Reading, x, others):
     long as the part is deep and as thin as the process allows would,
     y = 0.67 e L^2 / t (snapfit.cantilever's handbook form). That is the most
     any hook on it could give. A `held` that gives its hook's `length` and
-    `thickness`, as an enclosure's split does, is read as that beam."""
+    `thickness`, as an enclosure's split does, is read as that beam, and one
+    that says how far it `gives` (a snap in a lip, solved on the half itself)
+    is taken at that."""
     from scipy import ndimage
 
     from .dfm_reference import limits
@@ -1234,6 +1244,9 @@ def _snap_way(r: _Reading, x, others):
         lim = limits(pr)
         if lim is not None and (b in mine or not give):
             e, h = allowable_strain(mat, pr)["strain"], b.d.get("held")
+            if isinstance(h, dict) and h.get("gives"):
+                give = [(h["gives"] / 0.67, np.ones(3))]
+                break
             if isinstance(h, dict) and h.get("length") and h.get("thickness"):       # the hook as it was drawn
                 give = [(e / h["thickness"], np.full(3, h["length"]))]
                 break
