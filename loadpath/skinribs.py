@@ -1166,7 +1166,7 @@ def solid(it: Interior, ribs: Ribs, pitch: float = 0.3, fillet: float | None = N
     import trimesh
 
     from .narrowband import narrowband_mc
-    from .shapes import MeshShape, Sweep, closed_in_file, manifold_from_trimesh, trimesh_from_manifold
+    from .shapes import MeshShape, Sweep, closed_in_file, main_piece, manifold_from_trimesh, trimesh_from_manifold
     from .sharp import exact_manifold
 
     st, wall, b = it.study, ribs.wall, ribs.width
@@ -1390,13 +1390,10 @@ def solid(it: Interior, ribs: Ribs, pitch: float = 0.3, fillet: float | None = N
         cuts = joined([k.shape for k in st.keep_out if k.cuts and not k.bore]).simplify(1e-3)
         part = part + ((joined(mounts) ^ exact_manifold(ext)) - cuts)
     part = part - joined(it.ports) - joined([k.shape for k in st.keep_out if k.cuts and k.bore])
-    # pockets shut inside come out of decompose as pieces of negative volume; without them the part is solid
-    # there, as it should be: powder or a core could not leave
-    pieces = part.decompose()
-    main = max(pieces, key=lambda q: q.volume())
-    mesh = trimesh_from_manifold(main)
+    # the part is solid where a pocket would be shut inside, as it should be: powder or a core could not leave
+    mesh, lost = main_piece(part)
     # needles where drawn shapes graze a curved wall close up in an STL's single precision: they are taken out
-    return closed_in_file(mesh) or mesh, sum(abs(q.volume()) for q in pieces if q is not main)
+    return closed_in_file(mesh) or mesh, lost
 
 
 def baseline(it: Interior, factor=None, pitches=(8.0, 12.0, 18.0, 27.0), walls=(1.0, 1.2, 1.4, 1.7, 2.0), steps: int = 4,

@@ -1766,6 +1766,27 @@ def trimesh_from_manifold(man):
     return trimesh.Trimesh(verts, faces, process=False)
 
 
+def main_piece(man):
+    """The largest piece of a manifold as a trimesh, and the volume (mm^3) of all it leaves behind. A pocket shut inside is a
+    piece of negative volume, so the largest comes back solid there. `decompose` copies every vertex for each piece: a room
+    sensor's cover of 397,000 triangles with its flakes took over 10 GB and minutes, and takes a second here."""
+    import trimesh
+    from scipy import sparse
+    from scipy.sparse.csgraph import connected_components
+
+    mesh = trimesh_from_manifold(man)
+    V, F = np.asarray(mesh.vertices), np.asarray(mesh.faces)
+    if not len(F):
+        return mesh, 0.0
+    link = sparse.coo_matrix((np.ones(2 * len(F)), (F[:, [0, 1]].ravel(), F[:, [1, 2]].ravel())), shape=(len(V),) * 2)
+    lab = connected_components(link, directed=False)[1][F[:, 0]]
+    a, b, c = V[F[:, 0]], V[F[:, 1]], V[F[:, 2]]
+    vol = np.bincount(lab, weights=np.einsum("ij,ij->i", a, np.cross(b, c)) / 6.0)
+    k = int(vol.argmax())
+    used, inv = np.unique(F[lab == k], return_inverse=True)
+    return trimesh.Trimesh(V[used], inv.reshape(-1, 3), process=False), float(np.abs(np.delete(vol, k)).sum())
+
+
 def closed_in_file(mesh):
     """The mesh as it can be written to an STL and read back closed, or None
     where it is torn. STL keeps single precision, and a sliver whose corners

@@ -522,3 +522,13 @@ def test_a_half_has_no_wall_of_the_other_halfs_groove():
     assert not part[np.broadcast_to((x > -18) & (x < -14.5) & (z < 8.5), part.shape)
                     & (np.abs(it.ax[1])[None, :, None] < 12)].any()
     assert part[np.broadcast_to((x > -20) & (x < -19.2) & (z > 8.2) & (z < 19), part.shape) & (np.abs(it.ax[1])[None, :, None] < 14)].all()
+
+
+def test_the_largest_piece_comes_back_solid():
+    """As `decompose` splits it: flakes left behind and counted, a pocket shut inside filled."""
+    import manifold3d as m3d
+
+    from loadpath.shapes import main_piece
+    cube = lambda s, x: m3d.Manifold.cube((s, s, s), True).translate((x, 0, 0))                          # noqa: E731
+    mesh, lost = main_piece(cube(10.0, 0) - cube(2.0, 0) + cube(1.0, 20) + cube(1.0, 30))
+    assert mesh.is_watertight and mesh.body_count == 1 and abs(mesh.volume - 1000) < 1e-6 and abs(lost - 10) < 1e-6
