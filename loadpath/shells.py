@@ -1524,7 +1524,7 @@ def _lip_snaps(ext, C, t, frames, s, total, comps, S, defl, allow, seam, o, stud
     # printed flat in filament, a bar held at both ends is a bridge; a long one, or one with a free end, needs a prop
     flat = pkind == "fdm" and (build is None or abs(float(np.asarray(build) @ np.asarray(C.n, float))) > 0.7)
     levels = np.arange(0.0, 8.01, 0.25)
-    normals = np.array([f.u for f in frames])
+    normals, O = np.array([f.u for f in frames]), np.array([f.o for f in frames])
     # the bar may stand on either half; for the cover's the cut is looked at from the other side
     halves = {}
     for on in ("base", "cover"):
@@ -1536,7 +1536,7 @@ def _lip_snaps(ext, C, t, frames, s, total, comps, S, defl, allow, seam, o, stud
     S = {**S, "deflection": defl}
 
     def sites(B, side, on):
-        n, up, _fr, way, prof = halves[on]
+        n, _up, _fr, way, prof = halves[on]
         tab, _slit = _bar_span(B, c, side)
         idx = [int(round(way * q / ds)) for q in np.arange(tab[0] - c, tab[1] + c + 0.5, 0.5)]
         teeth = [int(round(q / ds)) for q in np.linspace(-0.5, 0.5, 3) * (B["tooth"] + 1.0)]
@@ -1545,6 +1545,7 @@ def _lip_snaps(ext, C, t, frames, s, total, comps, S, defl, allow, seam, o, stud
         ok = np.zeros(m, bool)
         if B["top"] + c > levels[-1]:
             return ok
+        at, u0s = [], []
         for i in range(m):
             js = [(i + q) % m for q in idx]
             if not np.isfinite(lean[js]).all() or float((normals[js] @ normals[i]).min()) < 0.7:
@@ -1554,23 +1555,61 @@ def _lip_snaps(ext, C, t, frames, s, total, comps, S, defl, allow, seam, o, stud
                 turn = float(np.arccos(np.clip(normals[js[0]] @ normals[js[-1]], -1, 1)))
                 if 2.0 / 3.0 * defl * turn / (len(js) * 0.5) > allow["strain"] - B["strain"]:
                     continue
-            u0 = float(lean[js].max()) + c
-            sub = js[::2]
+            at.append(i)
+            u0s.append(float(lean[js].max()) + c)
+        # every site that is left read at once, the cheapest question first
+        for few in np.array_split(np.arange(len(at)), max(1, len(at) // 64)) if at else []:
+            i, u0 = np.array(at, int)[few], np.array(u0s)[few]
+
+            def pts(along, U, H):
+                """(sites, points, 3): stations `along` from each site, at every pair of U (per site) and H."""
+                j = (i[:, None] + np.asarray(along, int)) % m
+                g = O[j][:, :, None, None] + U[:, None, :, None, None] * normals[j][:, :, None, None] \
+                    + np.asarray(H, float)[:, None] * n
+                return g.reshape(len(i), -1, 3)
+
+            def clear(shapes, P, least, count=None):
+                """Which sites keep every point `least` from every shape. count: the points that matter."""
+                good = np.ones(len(P), bool)
+                for sh in shapes:
+                    k = np.flatnonzero(good)
+                    if not len(k):
+                        break
+                    near = np.asarray(sh.sdf(P[k].reshape(-1, 3))).reshape(len(k), -1) < least
+                    good[k] = ~(near if count is None else near & count[k]).any(axis=1)
+                return good
+
+            def keep(good):
+                return i[good], u0[good]
+            sub = idx[::2]
             # (it bends in only over its slit; below that it is the lip)
-            grid = [(u_, h_) for u_ in np.linspace(u0, u0 + w, 3) for h_ in np.linspace(0.0, B["top"], 5)]
-            still = np.vstack([up[j].p(u_, 0.0, h_) for j in sub for u_, h_ in grid]).reshape(-1, 3)
-            bent = np.vstack([up[j].p(u0 + w + defl, 0.0, h_) for j in sub for h_ in np.linspace(B["under"], B["top"], 3)]).reshape(-1, 3)
-            P = np.vstack([still, bent])
-            if (ext.sdf(P) > -t).any() or not _comp_clear(comps, P, margin):
+            grid = lambda: np.linspace(u0, u0 + w, 3, axis=1)
+            shape_ = [q["shape"] for q in comps]
+            P = np.concatenate([pts(sub, grid(), np.linspace(0.0, B["top"], 5)),
+                                pts(sub, (u0 + w + defl)[:, None], np.linspace(B["under"], B["top"], 3))], axis=1)
+            good = ~(np.asarray(ext.sdf(P.reshape(-1, 3))).reshape(len(P), -1) > -t).any(axis=1)
+            i, u0 = keep(good)
+            if not len(i):
                 continue
-            T = np.vstack([up[(i + q) % m].p(u_, 0.0, h_) for q in teeth for u_ in np.linspace(-0.3, u0, 3)
-                           for h_ in (B["from"], B["from"] + B["toothHeight"])]).reshape(-1, 3)
-            if any((hs.sdf(np.vstack([T, P])) < 0.5).any() for hs in holes):
+            P = P[good]
+            good = clear(shape_, P, margin)
+            i, u0 = keep(good)
+            if not len(i):
                 continue
+            P = P[good]
+            T = pts(teeth, np.linspace(-0.3 * np.ones(len(u0)), u0, 3, axis=1), [B["from"], B["from"] + B["toothHeight"]])
+            good = clear(holes, np.concatenate([T, P], axis=1), 0.5)
+            i, u0 = keep(good)
+            if not len(i):
+                continue
+            T = T[good]
             # past what goes in after it, it stands unbent
-            tabs = still[(still - frames[i].o) @ n > -1e-6]
-            sweep = np.vstack([tabs - q * n for q in run] + [T + q * n for q in run])
-            ok[i] = _comp_clear(comps, sweep, 0.5 * S["target"])        # (in passing: half the gap as built)
+            still = pts(sub, grid(), np.linspace(0.0, B["top"], 5))
+            tabs = (still - O[i][:, None]) @ n > -1e-6
+            up_, by = np.ones(T.shape[:2], bool), run[:, None, None, None] * n
+            sweep = np.concatenate([still - by, T + by], axis=2).transpose(1, 0, 2, 3).reshape(len(i), -1, 3)
+            count = np.tile(np.concatenate([tabs, up_], axis=1), (1, len(run)))
+            ok[i[clear(shape_, sweep, 0.5 * S["target"], count)]] = True       # (in passing: half the gap as built)
         return ok
 
     best = None
