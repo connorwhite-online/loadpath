@@ -393,6 +393,24 @@ def test_a_glued_part_over_a_slope_sits_in_one_cup():
     assert (f["solid"] ^ m3d.Manifold.cube([8.75, 8.5, 6.5]).translate([-3, -4.25, -12.25])).volume() < 1e-3
 
 
+def test_a_front_boards_ledge_stands_on_the_side_wall_not_the_floor_over_it():
+    """A watch: the board goes into the front, under the floor its display lies on. Its stops hung from that floor, short
+    of the side wall (#203)."""
+    import manifold3d as m3d
+
+    from loadpath.shapes import MeshShape, trimesh_from_manifold
+    ext = MeshShape(trimesh_from_manifold(m3d.Manifold.cube([40, 30, 10], True) - m3d.Manifold.cube([34, 24, 6], True).translate([0, 0, 5])))
+    front = mounts.Shell("cover^", np.array([0, 0, 1.0]), lambda p: np.maximum.reduce(
+        [ext.sdf(p), -1.2 - ext.sdf(p), -4.0 - np.asarray(p, float).reshape(-1, 3)[:, 2]]), home={"board"}, front=True)
+    board = mounts.Part("board", _box([-12, -9, -1.4], [12, 9, 0.3]), mass=0.004, kind="board")
+    job = mounts._Job(ext, [board], [front], 1.2, "pa12", "mjf", None, 0.8, 1.5)
+    view = job.views["cover^"]
+    f, why = mounts._rib_at(job, view, board, np.array([0.0, -9.0]), np.array([0.0, -1.0]), 1.0)
+    assert f, why
+    r = f["poly"][:, 0]
+    assert 9 + r.max() > 15 - 1.2 + 0.4 and np.ptp(f["poly"][np.isclose(r, r.max()), 1]) > 4.0
+
+
 def _drilled(nut):
     """A 44 x 30 x 1.6 mm board with four M2 holes, or four nuts on its underside."""
     import manifold3d as m3d

@@ -686,6 +686,17 @@ def _rib_at(job, view, part, p, n, w, seat=True, t=None, low=False):
     stop = min(sb, sa + 1.0 if low else max(com + 0.5, sa + 1.0))
     c = min(0.2 if low else 0.6, 0.5 * w)
     top_s = stop + c
+    beside = None
+    if view.shell.front:
+        # the side wall it stands on, at the height of the ledge: not the floor over it (under a watch's display), which
+        # its top meets first (a stop hung from that floor, 2.3 mm short of the wall, #203)
+        r = np.arange(0.0, 8.01, 0.1)
+        at = [np.column_stack([p + r[:, None] * n + k_ * t * tan, np.full(len(r), sa - 0.5 * t)]) for k_ in (-0.45, 0.0, 0.45)]
+        hit = np.all([view.read(view.solid, q) < 0.0 for q in at], axis=0)
+        if not hit.any():
+            return None, "no wall under it"
+        beside = float(r[int(np.argmax(hit))])
+        w = max(w, beside - gd + 0.6 * job.skin)
 
     def shape(use_seat):
         ra = np.arange(-e, -0.05, 0.3) if use_seat else np.zeros(0)
@@ -746,6 +757,7 @@ def _rib_at(job, view, part, p, n, w, seat=True, t=None, low=False):
         if view.shell.front:
             # nothing under it but the seam: it stands on the side wall, its underside sloping
             # down to it at 45 degrees (it prints, and it is deepest where it bends most)
+            solid = solid & (rs > beside - 1e-6)
             on = np.nonzero(solid)[0]
             if not len(on) or rs[on[-1]] - rs[on[0]] < 0.25:
                 return None, "no wall under it"
@@ -783,8 +795,8 @@ def _rib_at(job, view, part, p, n, w, seat=True, t=None, low=False):
         r_ = (pts[:, :2] - p) @ n
         W = view.read(own, pts)
         # beside: the gap; under: touching the seat is the point
-        beside = (r_ > gd - 0.05) & ((not view.shell.front) | (pts[:, 2] > sa))
-        if (W[beside & inside] < min(gd, g["built"]) - 0.6 * job.space.h).any() or \
+        by = (r_ > gd - 0.05) & ((not view.shell.front) | (pts[:, 2] > sa))
+        if (W[by & inside] < min(gd, g["built"]) - 0.6 * job.space.h).any() or \
                 (W[(r_ <= 0) & inside] < -0.6 * job.space.h).any():
             why = "its own way in"
             continue
