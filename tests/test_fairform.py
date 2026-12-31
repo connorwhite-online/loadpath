@@ -1,0 +1,96 @@
+# ci-group: resurface
+"""Generated surfaces come out fair: ripples gone, flats one plane, sections kept."""
+import numpy as np
+import pytest
+import trimesh
+
+from loadpath import fairform
+from loadpath.shapes import Box
+
+
+def _rod(r=2.5, ripple=0.0, n=61, m=36, length=30.0):
+    z = np.linspace(0, length, n)
+    a = np.linspace(0, 2 * np.pi, m, endpoint=False)
+    R = r + ripple * np.sin(2 * np.pi * z / 3.0)
+    v = np.stack([np.outer(R, np.cos(a)), np.outer(R, np.sin(a)), np.repeat(z[:, None], m, 1)], -1).reshape(-1, 3)
+    i, j = np.meshgrid(np.arange(n - 1), np.arange(m), indexing="ij")
+    p, q = (i * m + j).ravel(), (i * m + (j + 1) % m).ravel()
+    f = np.vstack([np.c_[p, q, q + m], np.c_[p, q + m, p + m]])
+    c = len(v)
+    v = np.vstack([v, [[0, 0, 0], [0, 0, length]]])
+    k = np.arange(m)
+    f = np.vstack([f, np.c_[np.full(m, c), (k + 1) % m, k],
+                   np.c_[np.full(m, c + 1), (n - 1) * m + k, (n - 1) * m + (k + 1) % m]])
+    return v, f
+
+
+def test_ripples_go_and_the_section_stays():
+    v, f = _rod(ripple=0.15)
+    free = ((v[:, 2] > 3) & (v[:, 2] < 27)).astype(float)
+    x = fairform.fair(v, f, free, 1.0, 1.0 / 3)
+    mid = (x[:, 2] > 8) & (x[:, 2] < 22)
+    r = np.hypot(x[mid, 0], x[mid, 1])
+    assert r.std() < 0.03                        # 0.106 before
+    assert r.mean() == pytest.approx(2.5, abs=0.04)
+    assert np.allclose(x[free == 0], v[free == 0], atol=1e-5)
+
+
+def _slab(wave=0.0, n=61):
+    """A rounded slab whose top carries dimples."""
+    m = trimesh.creation.box(extents=(24, 24, 6))
+    while m.edges_unique_length.max() > 0.8:
+        m = m.subdivide()
+    v = np.asarray(m.vertices).copy()
+    core = np.clip(v, [-9, -9, 0], [9, 9, 0])    # rounded by 3 all round
+    d = v - core
+    v = core + 3.0 * d / np.linalg.norm(d, axis=1)[:, None]
+    top = v[:, 2] > 2.5
+    v[top, 2] += wave * np.sin(v[top, 0] * 1.7) * np.sin(v[top, 1] * 1.3)
+    return trimesh.Trimesh(v, m.faces, process=False)
+
+
+def test_a_dimpled_flat_becomes_one_plane():
+    m = _slab(wave=0.1)
+    before = np.asarray(m.vertices).copy()
+    fairform.fair_iso(m, 1.0)
+    v = np.asarray(m.vertices)
+    mid = (np.abs(before[:, :2]).max(1) < 7) & (before[:, 2] > 2)
+    assert np.ptp(v[mid, 2]) < 1e-3              # 0.2 before
+    assert m.is_watertight and np.linalg.norm(v - before, axis=1).max() < 0.7
+
+
+def test_a_wide_curve_is_not_flattened():
+    s = trimesh.creation.icosphere(subdivisions=5, radius=15.0)
+    v, f = np.asarray(s.vertices), np.asarray(s.faces)
+    flat, _ = fairform.flats(v, f, np.ones(len(v)), 1.0, 1.0 / 3)
+    x = fairform.fair(v, f, np.ones(len(v)), 1.0, 1.0 / 3)
+    assert not flat.any()
+    assert np.abs(np.linalg.norm(x, axis=1) - 15.0).max() < 0.03
+
+
+def test_it_stays_inside_the_design_space():
+    v, f = _rod(ripple=0.3)
+    space = Box([-10, -2.45, -5], [10, 10, 40])
+    v[:, 1] = np.maximum(v[:, 1], -2.45)
+    x = fairform.fair(v, f, np.ones(len(v)), 1.0, 1.0 / 3, within=[space])
+    assert space.sdf(x).max() < 0.02
+
+
+def test_a_chip_is_named_and_a_smooth_form_is_not():
+    from types import SimpleNamespace
+
+    from loadpath import surfaceread
+    from loadpath.unevenness import read
+
+    space = Box([-30, -30, -30], [30, 30, 30])
+    study = SimpleNamespace(preserve=[], keep_out=[], design_space=[space])
+    m = trimesh.creation.icosphere(subdivisions=5, radius=10.0)
+    assert read(study, m, 3.0)["spots"] == []
+    v = np.asarray(m.vertices).copy()
+    chip = np.linalg.norm(v - [0, 0, 10], axis=1)
+    v[:, 2] -= 1.2 * np.maximum(1 - chip / 1.6, 0)
+    m = trimesh.Trimesh(v, m.faces, process=False)
+    assert surfaceread._ragged(m) == ([], False)      # drawn or generated: not known
+    m.metadata["generatedSurface"] = read(study, m, 3.0)
+    found, read_ = surfaceread._ragged(m)
+    assert read_ and np.linalg.norm(np.array(found[0]["at"]) - [0, 0, 9]) < 2.5

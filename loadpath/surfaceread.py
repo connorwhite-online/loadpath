@@ -6,6 +6,8 @@ limit of its own:
 
 - joints: the grown body where it meets each kept region (`transitions`), on the mesh;
 - openings, pockets: the rims of a product's ports and of what its snaps drop into (`rimcheck`), on the mesh;
+- ragged: the generated surface away from anything drawn, where it folds or pinches (`unevenness`, read by reconstruct as it
+  makes the part; a mesh from elsewhere has its own edges, and nothing says which are meant);
 - step: the grade of a STEP with curved faces (`classa.check`, what `surface-check` prints), where the run wrote one.
   A STEP of facets has nothing to grade: its joints are the mesh's.
 
@@ -83,6 +85,14 @@ def _rims(part, openings=(), pockets=(), skin=1.6):
     return out, bool(got["rims"])
 
 
+def _ragged(mesh):
+    got = (getattr(mesh, "metadata", None) or {}).get("generatedSurface")
+    if not got:
+        return [], False
+    return [{"check": "ragged", "what": "ragged or pinched surface", "where": "generated surface", "at": _point(s["at"]),
+             "why": f"it turns {s['degrees']:.0f} degrees off the surface round it"} for s in got["spots"]], True
+
+
 def _step(shape):
     from .classa import check
     from .step import _faces_report
@@ -105,6 +115,9 @@ def read(study, mesh, step=None, part=None) -> dict:
     t0 = time.perf_counter()
     got, why = _tried(lambda: _joints(study, mesh))
     rows = [("joints", *((got[0], None, got[1]) if got else (None, why, True)))]
+    found, some = _ragged(mesh)
+    if some:
+        rows.append(("ragged", found, None, some))
     if step is not None:
         got, why = _tried(lambda: _step(step))
         rows.append(("step", *((got[0], None, got[1]) if got else (None, why, True))))

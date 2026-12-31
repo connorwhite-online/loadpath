@@ -32,7 +32,7 @@ __all__ = ["reconstruct", "ReconstructOptions"]
 class ReconstructOptions:
     def __init__(self, upsample=3, smooth_sigma=0.9, level=0.5, max_triangles=250_000,
                  min_body_fraction=0.002, taubin_iterations=25, blend=None, blend_k=0.8, fillet=True, seat=True,
-                 close=None, axial=True, axial_debias=None, skin_fillet=1.2):
+                 close=None, axial=True, axial_debias=None, skin_fillet=1.2, fair=True):
         self.upsample = upsample            # field refinement before meshing
         self.smooth_sigma = smooth_sigma    # in fine cells
         self.level = level
@@ -69,6 +69,8 @@ class ReconstructOptions:
         # Fillet radius (mm, about) where the organic body meets the skin;
         # 0 or None: a hard inside corner, as before.
         self.skin_fillet = skin_fillet
+        # Make the smoothed surface's curvature continuous (fairform.fair_iso).
+        self.fair = fair
         # points (mm) where the surface smoothing is undone: reconstruct's
         # second pass, at contacts the first one left
         self.unsmooth = None
@@ -2584,6 +2586,17 @@ def _release_memory():
 
 def reconstruct(study: Study, domain: Domain, xphys: np.ndarray, opts: ReconstructOptions | None = None):
     """Returns (trimesh.Trimesh, info dict)."""
+    mesh, info = _reconstructed(study, domain, xphys, opts)
+    if info.pop("faired", False):
+        from .unevenness import read
+
+        # kept on the mesh for the surface block of the run (surfaceread.read): only
+        # here is it known that the surface was generated, not drawn
+        info["surface"] = mesh.metadata["generatedSurface"] = read(study, mesh, study.min_member or 2.0 * domain.pitch)
+    return mesh, info
+
+
+def _reconstructed(study: Study, domain: Domain, xphys: np.ndarray, opts: ReconstructOptions | None = None):
     free = getattr(domain, "stock_free", None)
     if free is not None and free.any():
         # a bought member's cells away from its joints (stock.py) are not printed material: left at 1
@@ -2770,6 +2783,12 @@ def _reconstruct(study: Study, domain: Domain, xphys: np.ndarray, opts: Reconstr
         keep_thin = bool((getattr(study, "raw", None) or {}).get("resolution", {}).get("keepThinMembers", False))
         _smooth_surface(iso, domain, xphys, o.taubin_iterations, keep_thin, min_member=study.min_member,
                         unsmooth=o.unsmooth, keep_out=[r.shape for r in study.keep_out])
+        if o.fair:
+            from .fairform import fair_iso
+
+            info["faired"] = True
+            fair_iso(iso, domain.pitch, [r.shape for r in list(study.preserve) + list(study.keep_out)],
+                     unsmooth=o.unsmooth, within=list(study.design_space) + [r.shape for r in study.preserve])
     if iso is not None and study.preserve and o.fillet and o.blend > 0:
         _snap_to_flat_faces(iso, [r.shape for r in study.preserve], domain.pitch / o.upsample, o.blend)
     if iso is None:
