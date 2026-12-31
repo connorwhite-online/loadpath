@@ -1584,6 +1584,8 @@ def structure(study, design: str = "sized", pitch: float | None = None, rounds: 
     carries every case at the study's safety factor. The lightest solid that passes is returned; `ok` is
     False where none did and the strongest is returned instead. `first`: what the first round takes the
     model to miss (on the sensor puck, cells of two walls read 0.75 of the tetrahedra's peak)."""
+    from .reconstruct import _release_memory
+
     say = on_progress or (lambda e: None)
     t0 = time.time()
     make = making(study)
@@ -1632,6 +1634,7 @@ def structure(study, design: str = "sized", pitch: float | None = None, rounds: 
         study_ = it.landed(r["floor"])
         if design == "baseline":
             it.model = it.bases = it.laid = None            # the tetrahedra take most of a machine: the model makes room
+        _release_memory()
         tets = _confirm(study_, mesh, size=0.75 * min(wall, width))
         mass = float(mesh.volume) * study.material.density * 1e-3
         row = {"round": k, "mass": mass, "modelMass": r["mass"], "safetyFactor": tets["safetyFactor"], "wall": r["ribs"].wall,

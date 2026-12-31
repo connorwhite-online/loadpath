@@ -1372,6 +1372,7 @@ def _solver(nodes, conn, E, nu, fixed_dof, springs, n_vertices, edges, lowrank=N
             return out
     del a1
     mv = op.mv
+    from .study import _available_bytes
     if lowrank is not None:
         # the operator is the stiffness with the patches' springs exactly:
         # the matrix's lumped ones out, the rank-one ones in (rows on held
@@ -1405,15 +1406,20 @@ def _solver(nodes, conn, E, nu, fixed_dof, springs, n_vertices, edges, lowrank=N
         return x
 
     def solve(loads):
-        out = []
-        for b0 in range(0, len(loads), _BATCH):
-            fs = []
-            for _n, f, _ in loads[b0:b0 + _BATCH]:
+        out, b0 = [], 0
+        while b0 < len(loads):
+            # as many columns at once as half of what is free now holds: each comes out as a CG of its own would give it
+            free = _available_bytes()
+            wide = int(np.clip(0.5 * free / (_VECTORS * 8 * len(qd)), 1, _BATCH)) if free else _BATCH
+            some = loads[b0:b0 + wide]
+            b0 += len(some)
+            b = np.empty((len(qd), len(some)))
+            for j, (_n, f, _) in enumerate(some):
                 fn = np.zeros((n, 3))
                 fn[: len(f)] = f
-                fs.append(np.where(free_mask, fn.ravel(), 0.0)[qd])
+                b[:, j] = np.where(free_mask, fn.ravel(), 0.0)[qd]
             # 1e-7 is six digits of stress; 1e-9 cost a third more iterations
-            x, _its = tetsolve.cg(np.ascontiguousarray(np.stack(fs, axis=1)), precond, mv, rtol=1e-7, maxiter=2000)
+            x, _its = tetsolve.cg(b, precond, mv, rtol=1e-7, maxiter=2000)
             for j in range(x.shape[1]):
                 u = np.empty(3 * n)
                 u[qd] = x[:, j]
@@ -1431,8 +1437,10 @@ def _solver(nodes, conn, E, nu, fixed_dof, springs, n_vertices, edges, lowrank=N
     return SimpleNamespace(solve=solve, close=close)
 
 
-# load columns the CG takes at once (each column is five vectors of the mesh's dofs)
+# load columns the CG takes at once, at most, and the vectors of the mesh's dofs each one holds there with its
+# preconditioner (measured: a puck half of 0.8 mm walls, 2.3M dofs, went from 5.2 to 9.2 GB on 16)
 _BATCH = 16
+_VECTORS = 14
 
 
 def _exact_springs(lump, lowrank, held_q, qd, n):
