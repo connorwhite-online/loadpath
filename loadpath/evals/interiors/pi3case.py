@@ -19,6 +19,8 @@ The outside is the hull of the hood, so the plate's 2 mm rim and shallow foot li
 """
 from __future__ import annotations
 
+import numpy as np
+
 from . import box, minus, source, union
 
 BOARD = (27.95, -42.2, 4.0)     # the drawing's corner (HDMI side, card end) and the board's underside, from the posts
@@ -50,19 +52,24 @@ def build():
     hood, plate = (trimesh.load(source("flylab-pi3-case-" + k), force="mesh") for k in ("top", "bottom"))
     hood.vertices = hood.vertices * [1, -1, -1] + [-145.0, 144.65, 21.6]        # printed roof down; turned over onto the plate
     out = hood.convex_hull
-    side = lambda y0, y1, z0, z1: box([29.5, y0, z0], [34.0, y1, z1])
-    end = lambda x0, x1, z0: box([x0, 41.0, z0], [x1, 46.0, 23.0])
-    roof = lambda x0, x1, y0, y1: box([x0, y0, 19.0], [x1, y1, 23.0])
-    mic = trimesh.creation.cylinder(3.25, 4.5, sections=48)
-    mic.apply_transform(trimesh.geometry.align_vectors([0, 0, 1], [1, 0, 0])).apply_translation([31.75, 11.4, 8.9])
-    holes = {"power": (side(-38.1, -25.1, 2.75, 11.25), "-x"), "hdmi": (side(-19.1, -1.8, 5.6, 12.6), "-x"), "sound": (mic, "-x"),
-             "card": (box([-7.1, -47.0, 2.3], [6.6, -42.5, 4.5]), "+y"),
-             "usb-a": (union([end(-26.1, -12.0, 6.4), roof(-26.1, -12.0, 27.4, 46.0)]), "-y"),
-             "usb-b": (union([end(-8.1, 6.0, 6.4), roof(-8.1, 6.0, 27.4, 46.0)]), "-y"),
-             "ethernet": (box([9.4, 41.0, 5.4], [26.0, 46.0, 19.6]), "-y"),
-             **{f"air-{k}": (roof(-14.0, 14.0, y, y + 2.5), "-z") for k, y in enumerate((-37.8, -22.3, -6.8, 8.7))},
-             **{f"air-{s}{k}": (roof(*x, y, y + 2.5), "-z") for s, x in (("l", (-29.0, -6.0)), ("r", (6.0, 29.0)))
-                for k, y in enumerate((-30.05, -14.55, 0.95, 16.45))}}
+    both = union([hood, plate])
+    side = lambda y0, y1, z0, z1: _mouth(both, "x", 31.5, (y0, z0), (y1, z1), 29.0, 34.0)
+    end = lambda x0, x1, z0, z1: _mouth(both, "y", 43.9, (x0, z0), (x1, z1), 41.0, 46.0)
+    roof = lambda x0, x1, y0, y1: _mouth(both, "z", 20.6, (x0, y0), (x1, y1), 19.6, 23.0)
+
+    def usb(x0, x1):                                                    # through the end wall and on over the sockets
+        return union([end(x0 - 1, x1 + 1, 4.0, 22.0), roof(x0 - 1, x1 + 1, 26.0, 46.0)])
+
+    def slot(s, y):                                                     # the outer slots run on down the side walls
+        a, b = sorted((s * 5.0, s * 33.0))
+        c, d = sorted((s * 29.0, s * 34.0))
+        return union([roof(a, b, y - 1, y + 3.5), _mouth(both, "x", s * 31.5, (y - 1, 17.0), (y + 3.5, 23.0), c, d)])
+    holes = {"power": (side(-39.0, -24.0, 2.0, 12.0), "-x"), "hdmi": (side(-20.0, -1.0, 5.0, 13.0), "-x"),
+             "sound": (side(7.0, 16.0, 5.0, 13.0), "-x"),
+             "card": (_mouth(both, "y", -44.0, (-8.0, 1.5), (7.5, 5.5), -47.0, -42.5), "+y"),
+             "usb-a": (usb(-26.1, -12.0), "-y"), "usb-b": (usb(-8.1, 6.0), "-y"), "ethernet": (end(8.0, 27.0, 4.5, 19.6), "-y"),
+             **{f"air-{k}": (roof(-15.0, 15.0, y - 1, y + 3.5), "-z") for k, y in enumerate((-37.8, -22.3, -6.8, 8.7))},
+             **{f"air-{n}{k}": (slot(s, y), "-z") for n, s in (("l", -1), ("r", 1)) for k, y in enumerate((-30.05, -14.55, 0.95, 16.45))}}
     openings = [{"id": k, "shape": k + ".stl", "inward": way} for k, (_m, way) in holes.items()]
     ports = [k for k in holes if not k.startswith("air")]
     screws = [_hole(*q) for q in ((3.5, 3.5), (61.5, 3.5), (3.5, 52.5), (61.5, 52.5))]
@@ -86,6 +93,27 @@ def build():
         "openings": [{**q, "shape": "../" + q["shape"]} for q in openings]}
     # a hole through both outside and hood: the outside keeps the maker's port shapes, not the cut plate's grooves
     return brief, {"exterior": out, "pi": pi, **{k: m for k, (m, _w) in holes.items()}}, {"hood": hood, "plate": plate}, product
+
+
+def _mouth(maker, axis, at, lo, hi, a, b):
+    """The maker's own hole: what their case leaves open at `at` along the axis, inside a window (lo to hi in the other two),
+    from a to b. Drawn as boxes, the vents came out with square ends and stopped short of the side walls they run down."""
+    import trimesh
+    from shapely.geometry import box as window
+    from shapely.ops import unary_union
+    k = "xyz".index(axis)
+    i, j = [q for q in range(3) if q != k]
+    T = np.eye(4)[[i, j, k, 3]]                                          # to (i, j, k): a plane with the axis up
+    T[2, 3] = -at
+    cut = lambda m: unary_union(m.section(plane_normal=np.eye(3)[k], plane_origin=at * np.eye(3)[k]).to_2D(to_2D=T)[0].polygons_full)
+    left = window(*lo, *hi).intersection(cut(maker.convex_hull)).difference(cut(maker)).buffer(-0.02).buffer(0.02).simplify(0.005)
+    hole = max(getattr(left, "geoms", [left]), key=lambda q: q.area)
+    m = trimesh.creation.extrude_polygon(hole, b - a)
+    m.apply_translation([0, 0, a - at])
+    m.apply_transform(np.linalg.inv(T))
+    if m.volume < 0:
+        m.invert()
+    return m
 
 
 def _hole(l, w):
