@@ -93,6 +93,24 @@ def test_evals_stop_the_big_case_and_keep_the_others(tmp_path):
     assert rows[1]["case"] == "big" and not rows[1]["pass"] and "stopped for memory" in rows[1]["error"]
 
 
+def _side_by_side(path, out, tier="full", critic=None, spread=False):
+    # two searches at once unless told one at a time
+    return _hold(300 if os.environ.get("LOADPATH_WORKERS") == "1" else 1500)
+
+
+def test_a_stopped_case_runs_again_one_search_at_a_time(tmp_path, monkeypatch):
+    monkeypatch.delenv("LOADPATH_WORKERS", raising=False)
+    monkeypatch.setattr(mb, "RECORDS", str(tmp_path / "memory.json"))
+    row = ev._measured(_side_by_side, "beam.json", str(tmp_path), "full", None, False, 0.9e9)
+    assert row["pass"] and row["memory"]["workers"] == 1 and "stopped" not in row["memory"]
+    assert "LOADPATH_WORKERS" not in os.environ
+    # the record starts it that way next time: no first attempt over the limit
+    mb.record("full", [{**row, "case": "beam"}])
+    seen = []
+    mb.measured("full", "beam", lambda: (seen.append(os.environ.get("LOADPATH_WORKERS")), {"peakGB": 1.0}))
+    assert seen == ["1"]
+
+
 def test_a_refused_case_is_a_row_not_a_run(tmp_path, monkeypatch):
     monkeypatch.setattr(mb, "free_bytes", lambda: 64e9)
     monkeypatch.setattr(mb, "RECORDS", str(tmp_path / "memory.json"))

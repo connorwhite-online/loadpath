@@ -14,6 +14,9 @@ tier after 2 h 46 min on the 14 GB cloud box). Here a case runs in a child proce
 - **stopped**: a case that outgrows the box anyway is stopped by its parent just before the kernel would do it, and
   its row says so, with the peak it had reached.
 
+- **run again**: a case stopped while it ran its searches side by side runs once more with one at a time
+  (`one_at_a_time`, LOADPATH_WORKERS=1: the same parts, later), and the record remembers to start it that way.
+
 Nothing here changes what a case computes.
 
 No formula names the setting. Peak memory does not follow the grid: the arm link peaked at 3.6 GB on 40k cells and at
@@ -23,6 +26,7 @@ passed 3 GB.
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import signal
@@ -94,6 +98,40 @@ def free_bytes() -> float | None:
     from .study import _available_bytes
 
     return _available_bytes() if os.path.exists("/proc/meminfo") else None
+
+
+@contextlib.contextmanager
+def one_at_a_time(on: bool = True):
+    """What starts inside runs its independent searches one after another (study._workers). The search sizes how many
+    run together from an estimate (study._search_bytes: 1 GB for the tet check) that the mbb beam's three pitch starts
+    passed: 13.1 GB together, stopped on the 14 GB box (2026-12-31)."""
+    old = os.environ.get("LOADPATH_WORKERS")
+    if on:
+        os.environ["LOADPATH_WORKERS"] = "1"
+    try:
+        yield
+    finally:
+        if on:
+            os.environ.pop("LOADPATH_WORKERS")
+            if old is not None:
+                os.environ["LOADPATH_WORKERS"] = old
+
+
+def measured(suite: str, case: str, once) -> tuple:
+    """(value, memory) of `once()` (a run and its `watch`), run again one search at a time when it was stopped for
+    memory with several going; straight away so when the record says it needs that."""
+    alone = os.environ.get("LOADPATH_WORKERS") == "1"
+    known = (estimate(suite, case) or {}).get("workers") == 1
+    with one_at_a_time(known and not alone):
+        got, mem = once()
+    if known and not alone:
+        mem["workers"] = 1
+    elif "stopped" in mem and not alone:
+        print(json.dumps({"stage": "oneAtATime", "case": case, "stopped": mem["stopped"]}), flush=True)
+        with one_at_a_time():
+            got, mem = once()
+        mem["workers"] = 1
+    return got, mem
 
 
 def allowed(limit: float | None = None) -> float | None:
@@ -272,7 +310,7 @@ def record(suite: str, rows: list, path: str | None = None, commit: str | None =
                     {"set": r["set"], "peakGB": m["peakGB"], "pass": bool(r.get("pass"))}]
             continue
         table[r["case"]] = {"peakGB": m["peakGB"], "seconds": round(float(r.get("seconds") or 0.0)),
-                            **{k: m[k] for k in ("allowedGB", "stopped", "unfinished") if k in m},
+                            **{k: m[k] for k in ("allowedGB", "stopped", "unfinished", "workers") if k in m},
                             **({"commit": commit} if commit else {}),
                             **({"fits": old["fits"]} if old.get("fits") else {})}
     book[suite] = dict(sorted(table.items()))
@@ -293,7 +331,7 @@ def main(argv=None):
 
     ap = argparse.ArgumentParser(description="Keep the peak memory of finished eval rows (evals/baselines/memory.json)")
     ap.add_argument("suite", choices=["full", "coarse", "truth-full", "truth-fast"])
-    ap.add_argument("rows", nargs="+", help="scorecard.json (evals.run), results.json (evals.truth.run) or a <case>.memory.json")
+    ap.add_argument("rows", nargs="+", help="from --jobs 1 runs: scorecard.json (evals.run), results.json (evals.truth.run) or a <case>.memory.json")
     ap.add_argument("--commit", help="the commit they ran on (default: this checkout's)")
     a = ap.parse_args(argv)
     for f in a.rows:

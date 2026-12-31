@@ -236,19 +236,24 @@ def _isolated(case_id, out, tier, limit=None):
     p = os.path.join(out, case_id + ".row.json")
     t0 = time.time()
     log = os.path.join(out, case_id + ".log")      # stage lines as they happen: a killed run still says where it was
-    if os.path.exists(p):
-        os.remove(p)               # an earlier run's row must not stand in for this one's
-    with open(log, "w") as lf:
-        w = subprocess.Popen([sys.executable, "-m", "loadpath.evals.truth.run", "--worker", case_id, "--out", out,
-                        "--tier", tier], stdout=lf, stderr=subprocess.STDOUT, text=True,
-                       env=dict(os.environ, PYTHONUNBUFFERED="1"))
-        mem = membudget.watch(w.pid, lambda: w.poll() is None, limit, case_id, out)
-        w.wait()
+
+    def once():
+        if os.path.exists(p):
+            os.remove(p)               # an earlier run's row must not stand in for this one's
+        with open(log, "w") as lf:
+            w = subprocess.Popen([sys.executable, "-m", "loadpath.evals.truth.run", "--worker", case_id, "--out", out,
+                                  "--tier", tier], stdout=lf, stderr=subprocess.STDOUT, text=True,
+                                 env=dict(os.environ, PYTHONUNBUFFERED="1"))
+            mem = membudget.watch(w.pid, lambda: w.poll() is None, limit, case_id, out)
+            w.wait()
+        if not os.path.exists(p) and "stopped" not in mem:
+            mem["died"] = w.returncode
+        return None, mem
+
+    _, mem = membudget.measured("truth-" + tier, case_id, once)
     r = type("R", (), {"stdout": open(log).read(), "stderr": ""})
     if os.path.exists(p):
         return {**json.load(open(p)), "memory": mem}
-    if "stopped" not in mem:
-        mem["died"] = w.returncode
     return {"case": case_id, "kind": "died", "pass": False, "seconds": round(time.time() - t0, 1), "memory": mem,
             "error": membudget.failure(mem) + "; " + (r.stderr or r.stdout)[-600:], "checks": [], "metrics": {}}
 

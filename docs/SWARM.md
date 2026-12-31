@@ -48,7 +48,8 @@ worked on in its pull request, and the maintainer reconciles.
 
 - The shared set is `python -m loadpath.evals.truth.run` (`--list` prints the case ids; `--tier fast` is the quick
   tier). What it covers, by industry, process and physics, is the table in [BENCHMARK-MODELS.md](BENCHMARK-MODELS.md).
-  Pick cases that fit your box (the cloud box has 14 GB; several cases were killed by memory there).
+  Pick cases that fit your box: `--list` (both runners) prints each case's measured peak memory and whether it fits
+  now; a case that does not is refused, and one that outgrows the box is stopped with a row that says so.
 - Published measurements to match are listed in [VALIDATION-DATA.md](VALIDATION-DATA.md).
 - Whole-table runs: `python -m loadpath.evals.run` (22 cases, `--jobs 2`, `.[crosscheck]`). A change to
   reconstruction, boundaries or the search is judged on the whole table, not the part you looked at.
