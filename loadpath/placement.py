@@ -533,8 +533,11 @@ def place(exterior, components: list, *, skin: float = 1.0, openings=None, fixed
                     shared["rim"] = np.minimum(g.rim.room(P, e), obst).reshape(G.n)
                 room = np.maximum(room, np.minimum(shared["rim"], occ_state))
             if g.through:
-                room = np.maximum(room, np.minimum(np.minimum(_through_room(op_shapes, g.through, P, e), obst)
-                                                   .reshape(G.n), occ_state))
+                # the same for every state and orientation, until the openings' ways are read finer
+                key = ("through", *g.through, bool(shared.get("fine")))
+                if key not in shared:
+                    shared[key] = np.minimum(_through_room(op_shapes, g.through, P, e), obst).reshape(G.n)
+                room = np.maximum(room, np.minimum(shared[key], occ_state))
             if lr is not None and lr["kind"] == "under":
                 # the switch's actuator keeps `gap` off the skin; the rest of it the margin
                 mg = min(mg, lr["gap"])
