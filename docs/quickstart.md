@@ -18,11 +18,10 @@ is the solver alone.)
 
 ```bash
 loadpath examples                      # what ships with the package
-loadpath examples shelf-bracket > bracket.json
+loadpath examples arm-link > arm.json
 ```
 
-`shelf-bracket` is a PETG wall bracket: two M5 screws into the wall, a pad the
-shelf sits on 100 mm out, 10 kg of shelf with a factor of 3. Open it: every
+`arm-link` is a robot-arm link in PA12 (SLS): two 22 mm bearings 140 mm apart, a cable channel through it, 1 kg at the wrist with a dynamic factor of 2, plus a side load. Open it: every
 field is described in [`loadpath/README.md`](../loadpath/README.md#the-study),
 and `loadpath schema study` prints the JSON Schema (also at
 [`schema/study.schema.json`](../schema/study.schema.json), for editors).
@@ -30,7 +29,7 @@ and `loadpath schema study` prints the JSON Schema (also at
 ## 3. Check it
 
 ```bash
-loadpath check bracket.json
+loadpath check arm.json
 ```
 
 Check validates the whole study against the schema and reports every problem
@@ -53,25 +52,20 @@ warnings. Fix every warning you can before you run.
 A first look takes about five minutes:
 
 ```bash
-loadpath run bracket.json --quick --time-limit 4 --out draft/
+loadpath run arm.json --quick --time-limit 4 --out draft/
 ```
 
-Measured on 2026-12-31 in a fresh environment (0.1.9, 4 cores, 15 GB, nothing else running), start to finish:
+Measured on 2026-12-31 in a fresh environment (0.1.9, `loadpath[mcp,fast]`, 4 cores, 15 GB, nothing else running): 327 s from start to the viewer. It delivered a 49.8 g part at safety factor 19.9 (voxel analysis) against the goal in the study. **Treat it as a draft.** `--quick` uses a coarse grid (2.9 mm cells here, and the report warns that the 3 mm minimum member is under 1.5 cells), and the time limit skips the choice of print orientation and supports. The strength checks themselves are not loosened, but a coarse grid reads thin members less accurately, so the numbers move in a full run.
 
-| Install | `--quick --time-limit 4` | `--quick` |
-|---|---|---|
-| `loadpath[mcp,fast]` (what this page installs) | 236 s | 264 s |
-| `loadpath` alone (no PARDISO) | 294 s | 812 s |
-
-The draft delivered a 30.3 g part at safety factor 3.77 against the goal of 3.0 (4.83 without `[fast]`: the two installs do not give identical drafts). **Treat it as a draft.** `--quick` uses a coarse grid (3.4 mm cells here, and the report warns that the 4 mm minimum member is under 1.5 cells), and the time limit skips the choice of print orientation and supports. The strength checks themselves are not loosened, but a coarse grid reads thin members less accurately, so the numbers move in a full run: this bracket's full run came out at 18.7 g.
+What `[fast]` buys, measured on the shelf-bracket example (also in `loadpath examples`), same machine: `--quick` took 264 s with it and 812 s without; `--quick --time-limit 4` took 236 s and 294 s.
 
 The full run, for a part you will print:
 
 ```bash
-loadpath run bracket.json --out out/
+loadpath run arm.json --out out/
 ```
 
-It took 41 minutes on the same machine with `[fast]` (18.7 g, safety factor 3.17 confirmed on a tet mesh, goal 3.0). The run peaked near 13.6 GB of the 15 GB available, and an earlier attempt on the same machine was killed for lack of memory, so give a full run 16 GB or more and nothing else heavy beside it. I did not time a full run without `[fast]` to the end (it was past 30 minutes when I stopped it). `[fast]` adds PARDISO on x86-64 (Linux, Windows, Intel Mac) and Accelerate on Apple Silicon; the wheels exist for those platforms but I ran only Linux, and the code falls back to SuperLU or CG where they are missing. Add `[crosscheck]` for the independent tet check. Progress streams to stderr as JSON lines. `out/` gets one STL
+The full run of the shelf-bracket example took 41 minutes on that machine with `[fast]` (18.7 g, safety factor 3.17 confirmed on a tet mesh, goal 3.0, against a 30.3 g draft); I have not timed the arm link's full run. The run peaked near 13.6 GB of the 15 GB available, and an earlier attempt on the same machine was killed for lack of memory, so give a full run 16 GB or more and nothing else heavy beside it. I did not time a full run without `[fast]` to the end (it was past 30 minutes when I stopped it). `[fast]` adds PARDISO on x86-64 (Linux, Windows, Intel Mac) and Accelerate on Apple Silicon; the wheels exist for those platforms but I ran only Linux, and the code falls back to SuperLU or CG where they are missing. Add `[crosscheck]` for the independent tet check. Progress streams to stderr as JSON lines. `out/` gets one STL
 and one render per outcome, `report.json`, and `viewer.html`: open it in a
 browser to orbit the part, colour it by stress or safety factor, animate the
 deformation, cut it open and replay the optimization (`--viewer all` for every
@@ -105,7 +99,7 @@ filled with a TPMS sheet lattice whose walls follow the stress: solid where
 the part works hard, lattice where it idles. Or lattice any finished part:
 
 ```bash
-loadpath lattice bracket.json out/shelf-bracket-25.stl --out out/
+loadpath lattice arm.json out/<outcome>.stl --out out/
 ```
 
 Use `"skin": 0` for SLS, MJF and resin, so powder or resin can drain.
