@@ -167,15 +167,16 @@ def can_open(ways) -> bool:
     return float(np.linalg.norm(f @ U)) < ASIDE * f.sum() + 1e-6
 
 
-def easiest(A, ways, k: int, most: int = 40) -> list:
+def easiest(A, ways, k: int, most: int = 40, among=None) -> list:
     """Which k of the sites `A` (`Give.spread`) was read at open the half
     with the least push, best first: lists of indices. `ways`: each one's
     inward normal. Teeth on one side only push the half aside until its other
-    side rests on the lip: the pushes of a set that opens it balance."""
+    side rests on the lip: the pushes of a set that opens it balance.
+    among: the sets to choose from (all of them)."""
     if len(A) < k:
         return []
     A = 0.5 * (A + A.T)
-    sets = np.array(list(itertools.combinations(range(len(A)), k)))
+    sets = np.array(list(itertools.combinations(range(len(A)), k)) if among is None else among)
     sets = sets[:: len(sets) // 60_000 + 1]
     f = np.linalg.solve(A[sets[:, :, None], sets[:, None, :]], np.ones((len(sets), k, 1)))[..., 0]
     net = np.linalg.norm(np.einsum("si,sij->sj", f, np.asarray(ways, float)[sets]), axis=1)
