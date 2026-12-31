@@ -45,6 +45,15 @@ def test_mark_becomes_a_rectangle_on_its_face(fitted):
     p = fit.patch(fit.scene.project(want / fit.slab.half, fr))
     assert p["face"] == "-y"
     np.testing.assert_allclose(p["size"], [12, 5], atol=0.3)
+    # the same picture, told that the marked side is the back: the frame turns, the mark goes with it
+    uv = fit.scene.project(want / fit.slab.half, fr)
+    fit.face(uv, "+y")
+    back = fit.patch(uv)
+    fit.face(uv, "-y")
+    assert back["face"] == "+y" and np.allclose(np.array(back["centre"])[:2], -np.array(p["centre"])[:2], atol=0.05)
+    np.testing.assert_allclose(fit.patch(uv)["centre"], p["centre"], atol=1e-6)
+    with pytest.raises(ValueError, match="long side"):
+        fit.face(uv, "-x")
 
 
 def test_step_is_closed_and_smooth(fitted, tmp_path):

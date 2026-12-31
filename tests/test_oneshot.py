@@ -1,0 +1,79 @@
+# ci-group: resurface
+"""The one-render benchmark's own geometry: what a brief is told of a product must be what the picture shows."""
+import numpy as np
+import pytest
+
+pytest.importorskip("embreex")
+
+from loadpath import fastrender, oneshot  # noqa: E402
+from loadpath.evals import oneshot as bench  # noqa: E402
+
+
+def test_marks_land_on_the_opening_in_the_render(tmp_path):
+    """A dark plate in a pale box: the pixels inside its projected corners are dark, those just outside pale."""
+    import trimesh
+    from PIL import Image, ImageDraw
+    body, port = trimesh.creation.box((60, 40, 20)), trimesh.creation.box((12, 2, 6))
+    port.apply_translation([5, -20, 1])
+    lo, hi = body.bounds
+    camera, d, px = bench._camera(lo, hi, (30, -58))
+    fastrender.render([(body, (.8, .8, .8)), (port, (.02, .02, .02))], str(tmp_path / "r.png"), size=bench.SIZE, fov=bench.FOV, camera=camera, threads=2)
+    X, r = bench._mouth(port, "-y", body.bounds)
+    assert r < 0.05 and (d @ [0, -1, 0]) > 0.2
+    im = Image.open(tmp_path / "r.png").convert("L")
+    m = Image.new("L", im.size)
+    c = px(X)
+    ImageDraw.Draw(m).polygon([tuple(p) for p in c.mean(0) + 0.85 * (c - c.mean(0))], fill=255)
+    ring = Image.new("L", im.size)
+    ImageDraw.Draw(ring).polygon([tuple(p) for p in c.mean(0) + 1.6 * (c - c.mean(0))], fill=255)
+    g, m, ring = np.asarray(im, float), np.asarray(m) > 0, np.asarray(ring) > 0
+    assert np.median(g[m]) < 0.6 * np.percentile(g[ring & ~m], 80)
+
+
+def test_a_round_mouth_and_the_quarter_turn():
+    import trimesh
+    hole = trimesh.creation.cylinder(4, 6, sections=64)
+    X, r = bench._mouth(hole, "+z", np.array([[-20, -20, -2], [20, 20, 2]]))
+    assert r > 0.95 and np.allclose(np.ptp(X, 0), [8, 8, 0], atol=0.1)
+    e = {"+x": [1, 0, 0], "-x": [-1, 0, 0], "+y": [0, 1, 0], "-y": [0, -1, 0], "+z": [0, 0, 1]}
+    for k, v in e.items():
+        assert np.allclose(bench.TURN[:3, :3] @ v, e[bench._turned(k)])
+
+
+def test_a_port_the_picture_does_not_show_counts_against_the_result(tmp_path):
+    """Nothing is delivered: every row but the outside is missing, and the unseen port is named."""
+    import json
+
+    import trimesh
+    b = trimesh.creation.box((60, 40, 20))
+    b.apply_translation([0, 0, 10])
+    camera, _, _ = bench._camera(*b.bounds, (30, -58))
+    fastrender.render([(b, (.8, .8, .8))], str(tmp_path / "r.png"), size=(400, 300), camera=camera, threads=2)
+    brief = {"name": "b", "picture": "r.png", "scale": {"size": 60, "height": 20}, "view": [30, -58], "marks": [], "unseen": ["port"], "components": [{"id": "a"}],
+             "material": "pa12", "process": "sls"}
+    (tmp_path / "b.json").write_text(json.dumps(brief))
+    rep = oneshot.oneshot(tmp_path / "b.json", tmp_path / "out", run=False, log=lambda *_: None)
+    assert abs(rep["inferred"]["sizeMm"][2] - 20) < 0.3                # a height that is given is kept
+    assert not rep["finished"] and not rep["rows"]["openings"]["ok"] and "port" in rep["rows"]["openings"]["value"]
+    assert rep["rows"]["held"]["missing"]
+
+
+def test_openings_go_where_the_part_that_stands_out_of_them_puts_them(tmp_path):
+    """A board shows in a port and stands out of two holes: each hole moves onto its own post, not onto the middle of both, and one with nothing in it stays where the picture has it."""
+    import trimesh
+    post = lambda x: trimesh.creation.box((4, 4, 10)).apply_translation([x, 0, 5])
+    trimesh.util.concatenate([trimesh.creation.box((40, 20, 1)), post(-10), post(12)]).export(tmp_path / "b.stl")
+    brief = {"components": [{"id": "b", "shape": "b.stl", "alignTo": {"opening": "port", "face": "+x", "recess": 0.5}, "through": ["l", "r", "far"]}]}
+    at = lambda i, face, c, sigma=0.4: {"id": i, "face": face, "centre": list(c), "size": [5.0, 5.0], "sigma": sigma}
+    marks = [at("port", "+x", [20.5, 0, 4.75]), at("l", "+z", [-9.2, 0.3, 9.5]), at("r", "+z", [12.5, 0, 9.5]), at("far", "+z", [2, 0, 9.5])]
+    oneshot._follow(brief, str(tmp_path), marks)
+    assert np.allclose(marks[1]["centre"][:2], [-10, 0], atol=1e-6) and np.allclose(marks[2]["centre"][:2], [12, 0], atol=1e-6)
+    assert marks[3]["centre"][0] == 2 and "moved" not in marks[3]
+
+
+def test_a_port_gives_way_to_the_part_behind_it_within_the_pictures_error():
+    brief = {"components": [{"id": "b", "place": "auto"}, {"id": "usb", "installedOn": "b", "alignTo": {"opening": "port"}}]}
+    port = {"id": "port", "face": "+x", "centre": [30.0, 0.0, 26.0], "size": [9.0, 3.5], "sigma": 0.3, "centredOn": ["y"]}
+    said = '{"message": "NOT PLACED b: b does not fit: where it comes closest, b is 0.42 mm short of its 0.1 mm clearance to the skin at [14.7, -10.9, 38.6]"}'
+    assert oneshot._give(brief, [port], said, [0, 0, 20]) == {"port": [0.0, 0.0, -0.47]} and np.isclose(port["centre"][2], 25.53)
+    assert oneshot._give(brief, [port], said, [0, 0, 20]) is None                    # 0.94 mm is more than three sigmas

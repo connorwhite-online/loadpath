@@ -1,0 +1,53 @@
+# One render in, a finished product out
+
+`loadpath.oneshot` takes one product picture, one known length, the corners of each opening and a list of real components, and tries to
+hand back a finished product: exterior STEP, a closure, the parts held inside, printable halves and a pass or fail for each question.
+The brief's format is in the module's docstring.
+
+```
+python -m loadpath.evals.oneshot NAME OUT              # tinywatch, multisensor, omi, ubo; about 20 minutes to an hour
+python -m loadpath.evals.oneshot NAME OUT --exterior   # the outside alone, about 2 minutes
+python -m loadpath.evals.oneshot NAME OUT --dims       # the brief gives width and height as well as the length
+```
+
+The products are openly licensed designs with their makers' own components (the set in [INTERIOR-REVIEWS](INTERIOR-REVIEWS.md)). The
+maker's housing is rendered once, and the result is scored against that housing, which loadpath never sees. Two more products are held
+out: `python -m loadpath.evals.heldout.oneshot`, never tuned on.
+
+## The score
+
+Nine questions, each answered by the grader that already answers it: the picture from the same camera (`reference`), the surface
+(`classa`), the openings, every part placed, every part held (`retention`), the halves joined and possible to put together, strength,
+the interior (`loadpath interior`), and whether the process can make each half (`processcheck`). A product is finished only with all nine.
+`corrections` counts what a person changed after the first try.
+
+## What a picture does not hold
+
+- **Size.** One known length has to be given.
+- **Thickness.** A taller body on a fuller lower rim draws nearly the same outline from above. Matching the picture to 1 mm says little
+  about it: see the table. Give the height, and the width, when they are known: a spec sheet has all three.
+- **The far side.** It is assumed to mirror the near one, and the underside to be like the top. A port there is listed as `unseen`. Described
+  (face, size, place) it is cut as told, and the score says how many were told; only named, it fails the row.
+- **Where an opening is, closely.** A corner marked to a pixel or two puts it within about a millimetre. A part that looks out of two openings
+  knows the distance between them, so the second moves onto the part.
+
+## Outside, 2026-12-31
+
+Camera and light unknown, sizes in mm. "Median off" is the distance between the skin the picture shows and the maker's, p95 the
+distance 95% of it is within.
+
+| Product | True | Read, length given | Median off (p95), all three sizes given |
+|---|---|---|---|
+| tinywatch | 48.9 x 37.4 x 12.5 | 48.9 x 39.0 x 16.5 | 0.14 (0.63) |
+| multisensor | 62.2 x 55.0 x 40.4 | 62.2 x 51.6 x 35.1 | 0.01 (1.27) |
+| omi | 25.5 x 25.5 x 11.9 | 25.5 x 25.5 x 11.2 | 0.02 (0.17) |
+| ubo | 130.1 x 99.2 x 51.2 | 130.0 x 98.0 x 56.4 | 0.02 (2.15) |
+
+A large p95 is a shape the form cannot draw: the room sensor's back is chamfered, the Ubo's front slants.
+
+## Whole products
+
+| Date | Product | Rows passed | What is wrong with it |
+|---|---|---|---|
+| 2026-12-31 | sensor puck, our own render, view given | 4 of 8 | Joint across the top face, back half nearly solid, front half at 0.53 of its drop load, cannot be put together |
+| 2026-12-31 | the same, main 620a758f | 3 of 8 | Joint round the side and a real tray for the base; the cover's study is refused, so there is no cover |

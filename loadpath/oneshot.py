@@ -10,7 +10,10 @@ The brief is an enclosure brief (docs/ENCLOSURE.md) with a picture where the ext
      "components": [...], "loads": {...}, "material": "pa12", "process": "sls", "skin": 1.6, "split": {}}
 
 `marks` are the openings, four corners each in the picture's pixels, clockwise or not: what an agent that can see points at (loadpath
-has no vision model). `round` is the corner radius as a share of the short side (1 for a slot). `view` is optional. The rest is
+has no vision model). A mark may say which `face` it is on ("+x"): a product looks the same from behind, so without it
+the front is a guess, and parts that may not turn (`rotate: none`) need it right. `round` is the corner radius as a share of the short side (1 for a slot). `unseen` lists openings the
+product has and the picture does not show. One that is described, {"id", "face": "-z", "size": [w, h], "at": [from the face's middle], "round"} (mm, along the
+face's two axes in x, y, z order), is cut as told and counted as told; one that is only named is missing from the result and counts against it. `view` is optional. The rest is
 passed on as it stands.
 
 What happens: the picture becomes a surfaced exterior (`oneview`), each mark becomes an opening through the skin, `loadpath enclosure`
@@ -29,7 +32,7 @@ import numpy as np
 
 __all__ = ["oneshot", "exterior_from_picture", "score"]
 
-OWN = ("picture", "scale", "marks", "view", "corrections", "truth", "mask")
+OWN = ("picture", "scale", "marks", "view", "corrections", "truth", "mask", "unseen")
 
 
 def _prism(patch, skin, half_extent, round_=0.0):
@@ -57,11 +60,105 @@ def _prism(patch, skin, half_extent, round_=0.0):
     return m
 
 
-def exterior_from_picture(brief, base, out):
-    """Writes exterior.step, exterior.stl (openings cut) and one STL per opening. Returns (fit, openings, report)."""
+def _follow(brief, base, marks):
+    """Openings that one part looks out of are where the part puts them. A picture gives each opening to a pixel or two, about a
+    millimetre on a room sensor; the part gives the distance between them exactly. So the part is laid at the opening it is aligned to, and every other one
+    it stands `through` moves onto it, by no more than three of its sigmas (else the picture and the part disagree, which is said)."""
+    import trimesh
+
+    by, parts = {m["id"]: m for m in marks if "lost" not in m}, {c["id"]: c for c in brief["components"]}
+    for c in parts.values():
+        to = c.get("alignTo")
+        if not to or to["opening"] not in by:
+            continue
+        root = c
+        while root.get("installedOn"):
+            root = parts[root["installedOn"]]
+        crew = [k for k in parts.values() if k is root or k.get("installedOn") == root["id"]]
+        wanted = [(k, o) for k in crew for o in k.get("through", []) if o in by]
+        if root.get("rotate", "none") != "none" or not wanted:
+            continue                                             # a part that may turn has its place found first
+        load = lambda k: trimesh.load(os.path.join(base, k["shape"]), force="mesh")
+        a, face = by[to["opening"]], to.get("face", by[to["opening"]]["face"])
+        ax, up = "xyz".index(face[1]), int(face[0] == "+")
+        box = load(c).bounds
+        t = np.array(a["centre"]) - box.mean(0)
+        t[ax] = a["centre"][ax] - (1 if up else -1) * to.get("recess", 0.3) - box[up][ax]
+        _onto(wanted, by, load, t, brief)
+
+
+def _onto(wanted, by, load, t, brief):
+    """Each opening in `wanted` onto the part (k, laid at t) that stands out of it."""
+    for k, o in wanted:
+        m = by[o]
+        bx, side = "xyz".index(m["face"][1]), 1 if m["face"][0] == "+" else -1
+        flat = [q for q in range(3) if q != bx]
+        here, solid = np.array(m["centre"])[flat], load(k)
+        for deep in np.linspace(0.1, brief.get("skin", 1.6), 5):          # a lens may stop short of the outside, but not of the skin's inside
+            cut = solid.section(np.eye(3)[bx], np.eye(3)[bx] * (m["centre"][bx] - deep * side - t[bx]))
+            near = [q for q in (cut.discrete if cut is not None else [])      # one part may stand out of several openings at once
+                    if (np.abs((q.min(0) + q.max(0))[flat] / 2 + t[flat] - here) <= np.array(m["size"]) / 2 + 3 * m["sigma"]).all()]
+            if near:
+                break
+        if not near:
+            continue                                         # it looks out through it from further in: the picture's reading stands
+        at = np.vstack(near)
+        move = (at.min(0) + at.max(0))[flat] / 2 + t[flat] - here
+        m["moved"] = {"by": move.round(2).tolist(), "onto": k["id"], "ok": bool((np.abs(move) <= 3 * m["sigma"]).all())}
+        if m["moved"]["ok"]:
+            for q, v in zip(flat, move):
+                m["centre"][q] += float(v)
+
+
+def cut_openings(body, brief, found, out):
+    """The openings through the body: exterior.stl and one STL each. Returns the enclosure brief's `openings`."""
     import manifold3d as m3
     import trimesh
 
+    solid = lambda t: m3.Manifold(m3.Mesh(np.asarray(t.vertices, np.float32), np.asarray(t.faces, np.uint32)))
+    rounds = {m["id"]: m.get("round", 0.0) for m in brief.get("marks", []) + brief.get("unseen", []) if isinstance(m, dict)}
+    whole, openings = solid(body), []
+    for p in found:
+        if "lost" in p:
+            continue
+        tool = _prism(p, brief.get("skin", 1.6), None, rounds[p["id"]])
+        whole = whole - solid(tool)
+        tool.export(os.path.join(out, p["id"] + ".stl"))
+        openings.append({"id": p["id"], "shape": p["id"] + ".stl", "inward": ("-" if p["face"][0] == "+" else "+") + p["face"][1]})
+    r = whole.to_mesh()
+    trimesh.Trimesh(r.vert_properties[:, :3], r.tri_verts).export(os.path.join(out, "exterior.stl"))
+    return openings
+
+
+def _give(brief, found, log, mid):
+    """When a part does not fit behind the opening it shows in, the picture's reading of that opening is what gives: it moves away
+    from the skin the part is short of, by what it is short, along its face and within three sigmas in all. Returns what moved."""
+    import re
+    parts, by = {c["id"]: c for c in brief["components"]}, {m["id"]: m for m in found if "lost" not in m and not m.get("told")}
+    root = lambda c: root(parts[c["installedOn"]]) if c.get("installedOn") else c["id"]
+    for name, why in re.findall(r"NOT PLACED ([^\s:]+): (.*?)\"", log):
+        a = next((by[c["alignTo"]["opening"]] for c in parts.values() if root(c) == name and (c.get("alignTo") or {}).get("opening") in by), None)
+        misses = [(float(d), [float(v) for v in at.split(",")]) for d, at in
+                  re.findall(r"is ([\d.]+) mm short of its [\d.]+ mm clearance to the skin at \[([^]]+)\]", why)]
+        if a is None or not misses:
+            continue
+        free = [k for k in range(3) if k != "xyz".index(a["face"][1]) and "xyz"[k] not in a["centredOn"]]
+        if not free:
+            continue
+        gone = np.array(a.get("gave", [0.0, 0.0, 0.0]))
+        short, at = max(misses)
+        k = max(free, key=lambda k: abs(at[k] - mid[k]))
+        step = -np.sign(at[k] - mid[k]) * (short + 0.05)
+        if abs(gone[k] + step) > 3 * a["sigma"]:
+            continue
+        gone[k] += step
+        a["centre"][k] += float(step)
+        a["gave"] = gone.round(3).tolist()
+        return {a["id"]: a["gave"]}
+
+
+def exterior_from_picture(brief, base, out):
+    """Writes exterior.step, exterior.stl (openings cut) and one STL per opening. Returns (fit, openings, report)."""
     from .oneview import fit_picture
 
     image = os.path.join(base, brief["picture"])
@@ -78,24 +175,31 @@ def exterior_from_picture(brief, base, out):
             ImageDraw.Draw(im).polygon([tuple(p) for p in m["corners"]], fill=255, outline=255, width=9)
         skip = np.asarray(im) > 0
     fit = fit_picture(image, scale=brief["scale"], mask=mask, skip=skip, view=brief.get("view"))
+    found = []
+    for m in sorted((m for m in marks if m.get("face")), key=lambda m: m["face"][1] == "z")[:1]:
+        fit.face(m["corners"], m["face"])
     body = fit.slab.faired().mesh(32)
-    skin = brief.get("skin", 1.6)
-    solid = lambda t: m3.Manifold(m3.Mesh(np.asarray(t.vertices, np.float32), np.asarray(t.faces, np.uint32)))
-    whole, openings, found = solid(body), [], []
     for m in marks:
-        p = fit.patch(m["corners"])
+        try:
+            p = fit.patch(m["corners"])
+        except ValueError as exc:                                # said and scored, not guessed at
+            found.append({"id": m["id"], "lost": str(exc)})
+            continue
         ax = "xyz".index(p["face"][1])
         snapped = []
         for k in range(2):                                       # the middle of a symmetric face, when the mark cannot tell it from there
             if k != ax and abs(p["centre"][k]) <= 2 * p["sigma"]:
                 p["centre"][k], _ = 0.0, snapped.append("xy"[k])
-        tool = _prism(p, skin, None, m.get("round", 0.0))
-        whole = whole - solid(tool)
-        tool.export(os.path.join(out, m["id"] + ".stl"))
-        openings.append({"id": m["id"], "shape": m["id"] + ".stl", "inward": ("-" if p["face"][0] == "+" else "+") + p["face"][1]})
         found.append({"id": m["id"], **p, "centredOn": snapped})
-    r = whole.to_mesh()
-    trimesh.Trimesh(r.vert_properties[:, :3], r.tri_verts).export(os.path.join(out, "exterior.stl"))
+    told = [m for m in brief.get("unseen", []) if isinstance(m, dict)]
+    for m in told:
+        ax, side = "xyz".index(m["face"][1]), int(m["face"][0] == "+")
+        c = body.bounds.mean(0)
+        c[[k for k in range(3) if k != ax]] += m.get("at", [0.0, 0.0])
+        c[ax] = body.bounds[side][ax]
+        found.append({"id": m["id"], "face": m["face"], "centre": c.tolist(), "size": list(m["size"]), "sigma": 0.0, "centredOn": [], "told": True})
+    _follow(brief, base, found)
+    openings = cut_openings(body, brief, found, out)
     body.export(os.path.join(out, "body.stl"))
     fit.write_step(os.path.join(out, "exterior.step"))
     V, F, seen, sd = fit.skin()
@@ -112,6 +216,8 @@ def _json(path):
 
 
 def oneshot(brief_path, out, quick=False, run=True, log=print):
+    import trimesh
+
     base = os.path.dirname(os.path.abspath(brief_path))
     out = os.path.abspath(out)
     os.makedirs(out, exist_ok=True)
@@ -125,7 +231,10 @@ def oneshot(brief_path, out, quick=False, run=True, log=print):
     inner.update(exterior="exterior.stl", openings=openings + inner.get("openings", []))
     if inner.get("split") == {}:                                 # `enclosure` reads an empty split as none
         inner["split"] = {"normal": "auto"}
+    lost = {o["id"] for o in ext["openings"] if o.get("lost")}
     for c in inner["components"]:
+        if (c.get("alignTo") or {}).get("opening") in lost:
+            del c["alignTo"]
         if isinstance(c.get("shape"), str):
             c["shape"] = os.path.join(base, c["shape"])
     path = os.path.join(out, brief["name"] + ".brief.json")
@@ -134,8 +243,19 @@ def oneshot(brief_path, out, quick=False, run=True, log=print):
     if run:
         t = time.time()
         cmd = [sys.executable, "-m", "loadpath", "enclosure", path, "--out", os.path.join(out, "product"), "--run"] + (["--quick"] if quick else [])
-        with open(os.path.join(out, "enclosure.log"), "w") as fh:
-            code = subprocess.call(cmd, stdout=fh, stderr=subprocess.STDOUT)
+        body = trimesh.load(os.path.join(out, "body.stl"), force="mesh")
+        while True:
+            with open(os.path.join(out, "enclosure.log"), "w") as fh:
+                code = subprocess.call(cmd, stdout=fh, stderr=subprocess.STDOUT)
+            with open(os.path.join(out, "enclosure.log")) as fh:
+                gave = _give(brief, ext["openings"], fh.read(), body.bounds.mean(0))
+            if not gave:
+                break
+            log(f"a part does not fit behind its opening; moved, within the picture's error: {gave}")
+            _follow(brief, base, ext["openings"])
+            cut_openings(body, brief, ext["openings"], out)
+            with open(os.path.join(out, "exterior.json"), "w") as fh:
+                json.dump(ext, fh, indent=1, default=float)
         clock["interior"] = time.time() - t
         log(f"enclosure exit {code} in {clock['interior']:.0f} s")
     clock["total"] = time.time() - t0
@@ -184,6 +304,13 @@ def score(out, brief, clock=None, base="."):
                        + (f", silhouettes {100 * pic['iou']:.1f}% alike" if "iou" in pic else ""), "of": "delivered halves" if stl else "exterior only"}
     q = classa.check(read_step(os.path.join(out, "exterior.step")))
     rows["surface"] = {"ok": q["class"] in ("A", "A+") and q["counts"]["openEdges"] == 0, "value": f"class {q['class']}, {q['counts']['faces']} faces"}
+    ports = ext.get("openings", [])
+    named = [m for m in brief.get("unseen", []) if isinstance(m, str)]
+    gone, told = [o["id"] for o in ports if o.get("lost")] + named, sum(bool(o.get("told")) for o in ports)
+    apart = [o["id"] for o in ports if not (o.get("moved") or {}).get("ok", True)]
+    rows["openings"] = {"ok": not gone and not apart, "value": f"{len(ports) + len(named) - len(gone)} of {len(ports) + len(named)} openings"
+                        + (f", {told} of them told" if told else "") + (f"; not in the picture or not on a face: {', '.join(gone)}" if gone else "")
+                        + (f"; not where the part that shows in it would be: {', '.join(apart)}" if apart else "")}
     n = len(brief["components"])
     at = ((enc.get("placement") or {}).get("components") or {})
     placed = [k for k, c in at.items() if c.get("placed", True)]
