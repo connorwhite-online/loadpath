@@ -73,7 +73,7 @@ def build():
         "openings": [*[{"id": k, "shape": k + ".stl", "inward": "-x"} for k in PORTS], {"id": "front", "shape": "front.stl", "inward": "+z"}],
         "components": [
             {"id": "pi", "shape": "pi.stl", "mass": 0.046, "watts": 5.0, "rotate": "none", "margin": 0.3,
-             "alignTo": {"opening": "ethernet", "face": "+x", "recess": 1.2}},
+             "through": [*PORTS, "front"]},          # the stack's nine jacks each at its own hole, not one centred on it
             {"id": "side", "shape": "side.stl", "installedOn": "pi", "mass": 0.035, "watts": 1.0, "margin": 0.3},
             {"id": "face", "shape": "face.stl", "installedOn": "pi", "mass": 0.045, "margin": 0.3}],
         "split": {"normal": "z", "search": "flat"},

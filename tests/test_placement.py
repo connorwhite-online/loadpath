@@ -187,3 +187,7 @@ def test_a_row_of_slots_given_as_one_opening_stays_a_row():
     rim = _Rim(ext, 1.0, {"vents": {"shape": vents, "region": sweep(vents, (1.0, 0, 0), 1.2)}})
     beside = np.array([[1.2, ys[3] + 1.5, 6.0]])                      # 1.2 mm behind the wall between two slots
     assert abs(rim.room(beside, ext.sdf(beside))[0] - 0.2) < 0.02
+    # what comes off so that a part can slide past them: the beads behind the wall, and none of the wall
+    bead, = rim.bead(ext)
+    assert bead.is_watertight and bead.bounds[0][0] > 0.97
+    assert bead.contains([[1.3, ys[3] + 1.2, 6.0]])[0] and not bead.contains([[0.9, ys[3] + 1.5, 6.0]])[0]

@@ -1272,6 +1272,43 @@ class _Rim:
         return out
 
 
+    def bead(self, exterior, step=0.25):
+        """The beads themselves, one closed mesh an opening: what of the skin is further than its thickness from the
+        exterior's outer faces. Drawn on a `step` mm grid of exact distances, so it leaves the wall whole to a few
+        hundredths of a millimetre."""
+        import trimesh
+        from skimage import measure
+        out = []
+        for g in self.near:
+            lo, hi = (np.asarray(v, float) + a * (self.skin + 1.0) for v, a in zip(g.bounds(), (-1.0, 1.0)))
+            elo, ehi = exterior.bounds()
+            lo, hi = np.maximum(lo, elo - 1.0), np.minimum(hi, ehi + 1.0)
+            n = np.ceil((hi - lo) / step).astype(int) + 1
+            ax = [lo[i] + np.arange(n[i]) * step for i in range(3)]
+            P = np.stack(np.meshgrid(*ax, indexing="ij"), -1).reshape(-1, 3)
+            e = exterior.sdf(P)
+            v = np.full(len(P), 1.0)
+            i = np.flatnonzero((e < 2 * step) & (e > -self.skin - 2 * step) & (g.sdf(P) < self.skin + 1.0))
+            if not len(i):
+                continue
+            v[i] = np.maximum(self.skin + 0.02 - self.outer(P[i]), e[i])
+            # past the skin's own depth it is cavity: cut there too, or a film of it stays
+            j = np.flatnonzero((e <= -self.skin - 2 * step) & (g.sdf(P) < self.skin + 1.0))
+            v[j] = -step
+            v = v.reshape(n)
+            v[[0, -1]] = v[:, [0, -1]] = v[:, :, [0, -1]] = step
+            if v.min() >= 0:
+                continue
+            # a node on the surface itself gives triangles of no area, which open the mesh when its corners are merged
+            v = np.where(np.abs(v) < 0.02 * step, 0.02 * step, v)
+            V, F, _, _ = measure.marching_cubes(v, level=0.0, spacing=(step,) * 3)
+            m = trimesh.Trimesh(V + lo, F[:, ::-1], process=True)
+            if m.volume < 0:
+                m.invert()
+            out.append(m)
+        return out
+
+
 def _through_room(op_shapes: dict, through, pts, e):
     """Room for a part that looks or stands out of the openings `through`:
     in them, on out along them, and outside the exterior past their mouths

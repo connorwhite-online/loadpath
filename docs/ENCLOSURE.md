@@ -73,7 +73,8 @@ zero is a fit. Among the fits the rules choose:
 exact distances decide: the part is slid, a small step at a time, to where
 its least gap is largest. If that is still short, room is given up in this
 order, and each step is reported: the bead the skin leaves round an opening
-is cut back where the part needs it (`intoRim`), then a cell's assumed
+is cut back where the part needs it (`intoRim`; in a split product every
+such bead comes off, so none catches a part on its way in), then a cell's assumed
 swelling is reduced (`growthAsked`, with a warning). Clearance is never
 given up. A part that still does not fit is refused by name, with what it
 meets and the missing distance (`blocked[id].short`).

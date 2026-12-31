@@ -264,17 +264,27 @@ def _r(v, n=4):
     return np.round(np.asarray(v, float), n).tolist()
 
 
-def _rim_relief(lay, byid, cad) -> list:
+def _rim_relief(lay, byid, cad, rim=None, exterior=None) -> list:
     """skin.openings that take the skin's bead round an opening off where a
     part needs that room (placement._Rim): the part there, grown by its
     clearance, or by no more than its fit if it is the part that reaches
     into the opening. The wall itself is a clearance away from it or more,
-    so the exterior and the wall behind it keep their shape."""
+    so the exterior and the wall behind it keep their shape.
+
+    rim (a split product): every bead comes off whole. The way each half
+    comes off is not known yet, and a bead cut back only where the part sits
+    catches it on the way there: the room sensor's board, on the next slot
+    of a row of air slots, 0.3 mm deep."""
     import manifold3d as m3d
 
     from .placement import _OPENING_FIT
     from .shapes import MeshShape, grow, manifold_from_trimesh, trimesh_from_manifold
     out = []
+    if rim is not None and any(rec.get("intoRim") for rec in lay["components"].values()):
+        for i, m in enumerate(rim.bead(exterior)):
+            p = _write_mesh(m, os.path.join(cad, f"bead-{i}.stl"))
+            out.append({"shape": {"type": "mesh", "path": os.path.abspath(p)}})
+        return out
     for cid, rec in lay["components"].items():
         r = rec.get("intoRim")
         if not r:
@@ -469,7 +479,7 @@ def enclosure(brief: dict, base_dir: str | None, out_dir: str, on_progress=None)
     """Brief in; a study, a placement and a report out (files under
     out_dir: cad/<component>.stl in product coordinates, the study). See the
     module docstring and `loadpath schema enclosure`."""
-    from .placement import place
+    from .placement import _Rim, place
     from .shapes import MeshShape, shape_from_spec, trimesh_from_manifold
     from .spec import _skin
 
@@ -680,7 +690,8 @@ def enclosure(brief: dict, base_dir: str | None, out_dir: str, on_progress=None)
     a_order = [o for o in order if not byid[o].get("external")]
     for li, lay in enumerate(pr["layouts"][:2]):
         comp_shapes = {cid: _GridShape(MeshShape(m)) for cid, m in lay["meshes"].items()}
-        relief = _rim_relief(lay, byid, os.path.join(cad, f"layout{li}"))
+        relief = _rim_relief(lay, byid, os.path.join(cad, f"layout{li}"),
+                             _Rim(exterior, t_skin, {o["id"]: o for o in op_place}) if split and op_place else None, exterior)
         if relief:
             sk = {**sk0, "openings": list(sk0.get("openings") or []) + relief}
             _, skin_shape = _skin(sk, [exterior])
