@@ -153,6 +153,7 @@ def score(brief: dict, stl: str, max_cells: int = VERIFY_CELLS) -> dict:
     {pass, failures, mass, cases: [{name, safetyFactor, deflection}], ...}."""
     import trimesh
 
+    from ..study import contact_band
     from ..verify import verify_part
 
     want = brief["pass"]
@@ -163,7 +164,11 @@ def score(brief: dict, stl: str, max_cells: int = VERIFY_CELLS) -> dict:
     try:
         mesh = trimesh.load(stl, force="mesh")
         study = gold_study(brief)
-        rep = verify_part(study, mesh, max_cells=max_cells, refine=3)
+        # Stress is left out within the distance of a held or loaded region that a study's own checks leave out.
+        # At the default, 1.5 cells, the scorer read up to the rigid edge of the support and its answer followed the
+        # grid: a PETG forearm (#133) SF 1.81, 2.06, 1.64, 1.66 at 0.64, 0.51, 0.40, 0.34 mm cells; at the study's
+        # distance 2.66, 2.55, 2.45 at the first three (tetrahedra: 2.91, 2.92 at 1.6 and 0.8 mm).
+        rep = verify_part(study, mesh, max_cells=max_cells, refine=3, contact_band=contact_band(study, 0.0))
     except Exception as exc:  # noqa: BLE001 - a broken part is a failed part, not a crashed eval
         msg = str(exc).strip().splitlines()[-1] if str(exc).strip() else type(exc).__name__
         row["failures"].append(f"verify failed: {msg[:200]}")
