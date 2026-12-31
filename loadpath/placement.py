@@ -863,6 +863,8 @@ def place(exterior, components: list, *, skin: float = 1.0, openings=None, fixed
                                members))
         _report(layouts[-1], gb, byid, op_shapes, exterior, skin, needs, costs, room_base, cav.reshape(G.n) < 0,
                 G, stamp, s["poses"], occ0, s["why"])
+    for lay in layouts:
+        del lay["bodies"]
     return {"layouts": layouts, "best": layouts[0] if layouts else None, "blocked": blocked,
             "order": [g.id for g in order], "given": given, "pitch": G.h, "seconds": round(time.time() - t0, 1)}
 
@@ -1014,7 +1016,7 @@ def _report(lay, gb, byid, op_shapes, exterior, skin, needs, costs, room_base, c
                 if c.get("against") is not None:
                     by["xyz"[int(np.argmax(np.abs(_axis_vec(c["against"]))))]] = f"pushed to {c['against']}, as asked"
         settled[gid] = by
-    room_of = {m: _body(v).sdf for m, v in lay["meshes"].items()}
+    room_of = {m: v.sdf for m, v in lay["bodies"].items()}
     ops = list(op_shapes.values())
     through = sorted({o for k in poses for o in gb[k].through})
     rims = [gb[k].rim for k in poses if gb[k].rim is not None][:1]      # one exterior, one rim
@@ -1526,7 +1528,9 @@ def _layout(s, gb, byid, meshes, given, exterior, skin, op_shapes, fixed, given_
     if mass > 0:
         com = sum(float(byid[m].get("mass") or 0.0) * np.asarray(out[m]["centre"]) for m in out) / mass
     return {"cost": round(float(s["cost"]), 3), "components": out, "mass": round(mass, 5),
-            "centerOfMass": None if com is None else np.round(com, 3).tolist(), "meshes": placed}
+            "centerOfMass": None if com is None else np.round(com, 3).tolist(), "meshes": placed,
+            # their distance grids, for the report and the next layout (a part placed the same is not gridded again)
+            "bodies": shapes}
 
 
 # --- assembly paths in configuration space ---------------------------------
