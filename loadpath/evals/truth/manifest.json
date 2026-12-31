@@ -533,6 +533,31 @@
    ]
   },
   {
+   "id": "flylab-pi3-case-top",
+   "name": "Fly-Lab-Gear Raspberry Pi 3 case, top",
+   "url": "https://raw.githubusercontent.com/reiserlab/Fly-Lab-Gear/44d4012afb3a577bd454f72308bbb602e4493668/Miscellaneous/Case_RaspberryPi3/production/Case_RaspberryPi3_Top.stl",
+   "licence": "CERN-OHL-W-2.0",
+   "units": "mm",
+   "kind": "electronics enclosure",
+   "truth": "mesh",
+   "publicOk": true,
+   "sha256": "2cca20f21e65730aaf2d9947a30d5a3fcc27aadfe4ddf44fa245440878f1eedb",
+   "bytes": 755584,
+   "pinned": "2026-12-31",
+   "realSizeMm": [
+    64.4,
+    89.5,
+    23.6
+   ],
+   "industry": "electronics",
+   "process": [
+    "fdm"
+   ],
+   "physics": [
+    "enclosure"
+   ]
+  },
+  {
    "id": "poseidon-pump-carriage",
    "name": "Poseidon syringe pump carriage",
    "url": "https://raw.githubusercontent.com/pachterlab/poseidon/5a139fed350bbf5d775ffa9650f465e557b6ccb0/HARDWARE/pump/step/Pump%20Carriage.step",
