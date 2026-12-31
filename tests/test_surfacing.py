@@ -1692,6 +1692,32 @@ def test_triangle_normal_area_quarters_tighten_the_affine_cone():
     assert samples == 0 and .5 < lo[0] <= 1-np.pi/8 <= hi[0]
 
 
+def test_triangle_normal_area_checks_final_cuts_before_rejecting_an_oversized_facet():
+    from unittest.mock import patch
+    from loadpath.panelerror import _normal_area
+
+    # On z = uv, angle > atan(.5) outside the quarter disk of radius .5.
+    # At the first overflowing generation the final cuts tighten the gap
+    # from .00315 to .00083. One generation earlier they still miss .001.
+    uv = np.array([[0., 0.], [1., 0.], [0., 1.]])
+    batches = []
+
+    def normals(x):
+        batches.append(len(x))
+        return np.column_stack((-x[:, 1], -x[:, 0], np.ones(len(x))))
+
+    cells = np.column_stack((uv, normals(uv)))[None]
+    args = cells, np.array([[0., 0., 1.]]), np.zeros((1, 2)), normals, np.arctan(.5), .001
+    batches.clear()
+    with patch.object(S, "_BASIS_CACHE_MAX_ENTRY", 16*cells[0].nbytes):
+        lo, hi, samples = _normal_area(*args)
+    assert max(batches) <= 16 and sum(batches) == samples
+    assert lo[0] <= 1-np.pi/8 <= hi[0] <= lo[0] + .001
+    with patch.object(S, "_BASIS_CACHE_MAX_ENTRY", 12*cells[0].nbytes), \
+            np.testing.assert_raises_regex(ValueError, "working set"):
+        _normal_area(*args)
+
+
 def test_triangle_normal_area_evaluates_only_new_corners_after_bisection():
     from unittest.mock import patch
     from loadpath import panelerror

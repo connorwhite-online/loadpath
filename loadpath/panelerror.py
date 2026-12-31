@@ -80,6 +80,8 @@ Cell-wise product bounds were compared with NumPy on unequal spans,
 low-degree patches and the reopened disjoint Carrera panels.
 Final area cuts on the affine normal interpolant were checked on a
 bilinear saddle, ruled cubics and the reopened Carrera STEP faces.
+Retiring oversized facets with these same cuts was checked on circular
+arcs, a near-tangent ruled patch and tight Carrera area bounds.
 """
 import numpy as np
 from numba import config, njit
@@ -1550,7 +1552,18 @@ def _normal_area(cells, source, curvature, normals, limit, precision):
         weight = 2.**(-depth)
         gap = weight * np.bincount(ids, hi-lo, minlength=count)
         split = (hi > lo) & (gap[ids] > precision)
-        # Only sharpen the final sum. Preserve the adaptive probe schedule.
+        # Use the final cuts also when one facet alone would overflow
+        # the next batch. There is no room to bisect it, but its current
+        # cells may already certify the requested gap without more probes.
+        rows = np.flatnonzero(split)
+        oversized = None
+        if len(rows) > capacity:
+            sizes = np.bincount(ids[rows], minlength=count)
+            if sizes.max() > capacity:
+                oversized = sizes > capacity
+                split &= ~oversized[ids]
+                rows = np.flatnonzero(split)
+                sizes[oversized] = 0
         final = np.flatnonzero((hi > lo) & ~split)
         if len(final):
             _quarter_area(cells, source, curvature, ids, hull, transverse, q, cosine, final, lo, hi)
@@ -1559,19 +1572,18 @@ def _normal_area(cells, source, curvature, normals, limit, precision):
         lo[split] = hi[split] = 0.
         lower[:] += weight * np.bincount(ids, lo, minlength=count)
         upper[:] += weight * np.bincount(ids, hi, minlength=count)
-        rows = np.flatnonzero(split)
+        if oversized is not None:
+            gap = weight * np.bincount(ids, hi-lo, minlength=count)
+            if not np.all(np.maximum(gap[oversized], upper[oversized]-lower[oversized]) <= precision):
+                raise ValueError("normal area refinement exceeded the working set")
         if not len(rows):
             return rows, None, None
         if len(rows) > capacity:
             # A facet's gap needs all its active descendants together.
             # Keep a prefix of whole facets. The rest can pause at this
             # split without losing the area already retired above.
-            owners = ids[rows]
-            sizes = np.bincount(owners)
-            if sizes.max() > capacity:
-                raise ValueError("normal area refinement exceeded the working set")
             stop = sizes.cumsum().searchsorted(capacity, side="right")
-            keep = owners < stop
+            keep = ids[rows] < stop
             later = rows[~keep]
             # Share one cache entry across all saved batches. Copy only
             # the parents to bisect, their signed corners, IDs and edges.
