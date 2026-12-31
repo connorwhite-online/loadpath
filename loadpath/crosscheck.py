@@ -2044,8 +2044,9 @@ def crosscheck(study: Study, mesh, size: float | None = None, contact_band: floa
                      "seconds": time.time() - t0}
 
 
-# The element sizes a reading is repeated at, over the first's.
-_FINER = (1.0 / 1.5, 0.5)
+# The element sizes a reading is repeated at, over the first's. The last only for a pass that what is left to move
+# could still turn into a fail.
+_FINER = (1.0 / 1.5, 0.5, 1.0 / 3.0)
 # A reading has settled when what is left to move, going by its last step, is under this share of it.
 SETTLED = 0.05
 # A pass this far above its goal is not read again: the first reading has been up to 1.3 times the settled one (the
@@ -2069,6 +2070,12 @@ def settle(study: Study, mesh, first: dict, contact_band: float | None = None) -
     A reading that has not settled when the sizes or the memory run out (`stopped` says which) has its safety
     factor lowered by what is left, so it passes only with that to spare; `convergence.read` keeps the number read.
     A part still failing with twice what is left added back is not read again: no finer reading would pass it.
+    A pass has to hold with what may still move taken off, or it is read again, and counted with that off when the
+    sizes run out. There the step before counts too, by what it leaves at the finest size: two meshes agree by
+    chance (a mount's side load read 1.72, 2.03, 2.03 at 1.0, 0.67 and 0.5 mm, and 1.89 to 1.98 at 0.45 to 0.3).
+    The stress is averaged over the material's own length, so a sharp inside corner settles too once the elements
+    resolve that length; while they do not (a metal's is far under a millimetre), the corner's reading is the mesh's, and
+    `stopped` says so.
 
     Measured on delivered parts at 1.5, 1.0 and 0.75 mm (PA12, 2026-12-27): wrist yoke 2.28, 2.58, 2.54; truss beam
     1.21, 1.39, 1.37; motor mount 7.81, 7.11; printed hook 2.64, 2.61."""
@@ -2083,8 +2090,15 @@ def settle(study: Study, mesh, first: dict, contact_band: float | None = None) -
                                          "further than its own size", "read": first["safetyFactor"],
                                          "readings": [{"elementSize": first["elementSize"],
                                                        "safetyFactor": first["safetyFactor"]}]}}
-    reads, left, stopped = [first], None, "the finest elements tried"
+    reads, left, moves, stopped = [first], None, None, "the finest elements tried"
+
+    def flips():
+        """A pass, but not with what may still move taken off."""
+        return moves is not None and reads[-1]["safetyFactor"] >= goal > reads[-1]["safetyFactor"] / (1.0 + moves)
+
     for f in _FINER:
+        if f == _FINER[-1] and not flips():
+            break
         h = f * first["elementSize"]
         if fit_size(float(mesh.volume), h) > h * 1.0001:
             stopped = "the memory budget (LOADPATH_TET_MEMORY, GB)"
@@ -2098,14 +2112,22 @@ def settle(study: Study, mesh, first: dict, contact_band: float | None = None) -
             break
         reads = sorted([*reads, out], key=lambda r: -r["elementSize"])
         b, a = reads[-2:]
-        left = _left(b["safetyFactor"], a["safetyFactor"], b["elementSize"] / a["elementSize"])
-        if left <= SETTLED or h > a["elementSize"]:
+        ratio = b["elementSize"] / a["elementSize"]
+        before, left = left, _left(b["safetyFactor"], a["safetyFactor"], ratio)
+        moves = max(left, (before or 0.0) / ratio ** 2)
+        if h > a["elementSize"] or left <= SETTLED and not flips():
             break
         if a["safetyFactor"] * (1.0 + 2.0 * left) < goal:
             # (the finest read on a bolted bracket at 1.53 of 2.5 took 290 s to say 1.49)
             stopped = "the goal being out of reach by more than twice what is left"
             break
-    settled = left is not None and left <= SETTLED
+    settled = left is not None and left <= SETTLED and not flips()
+    if left is not None and flips():
+        left = moves
+    if not settled and (reads[-1].get("stressReading") or {}).get("of") == "mesh":
+        why = reads[-1]["stressReading"]
+        stopped += (f"; the stress is read over {why['radius']:.2g} mm, half an element, where the material's own "
+                    f"length is {why['materialLength']:.2g} mm: a sharp corner reads higher on every finer mesh")
     conv = {"settled": settled, "left": left,
             "readings": [{"elementSize": r["elementSize"], "safetyFactor": r["safetyFactor"]} for r in reads]}
     out = {**reads[-1], "convergence": conv}

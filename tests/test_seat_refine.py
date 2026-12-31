@@ -34,7 +34,8 @@ def test_a_reading_that_moves_is_refined_once_more(monkeypatch):
 
 
 def test_a_false_peak_on_the_first_mesh_does_not_fail_the_part(monkeypatch):
-    got, _, _ = _run(monkeypatch, {1.5: 0.8, 1.0: 2.4, 0.75: 2.42})
+    # (after a first reading that far off, the two that agree are borne out by a third)
+    got, _, _ = _run(monkeypatch, {1.5: 0.8, 1.0: 2.4, 0.75: 2.42, 0.5: 2.42})
     assert got["safetyFactor"] == 2.42 and got["convergence"]["settled"]
 
 
@@ -42,6 +43,31 @@ def test_a_reading_that_keeps_falling_does_not_pass_on_its_own_number(monkeypatc
     got, _, o = _run(monkeypatch, {1.5: 2.7, 1.0: 2.4, 0.75: 2.1})
     assert got["convergence"]["read"] == 2.1 and got["safetyFactor"] < 2.0
     assert "not settled" in o.report["warnings"][0]
+
+
+def test_two_meshes_agreeing_by_chance_do_not_pass_a_part(monkeypatch):
+    # voron-uhp-mount under a side load: 1.89 to 1.98 on every mesh from 0.45 to 0.3 mm
+    got, calls, _ = _run(monkeypatch, {1.5: 1.72, 1.0: 2.03, 0.75: 2.03, 0.5: 1.93})
+    assert calls == [1.0, 0.75, 0.5] and got["safetyFactor"] == 1.93
+
+
+def test_a_pass_inside_what_may_still_move_is_counted_with_that_off(monkeypatch):
+    got, calls, o = _run(monkeypatch, {1.5: 1.88, 1.0: 2.16, 0.75: 2.10, 0.5: 2.01})
+    assert len(calls) == 3 and got["convergence"]["read"] == 2.01 and got["safetyFactor"] < 2.0 and o.report["warnings"]
+    # the same move well clear of the goal costs nothing more
+    got, calls, o = _run(monkeypatch, {1.5: 1.88, 1.0: 2.16, 0.75: 2.10}, goal=1.6)
+    assert calls == [1.0, 0.75] and got["safetyFactor"] == 2.10 and not o.report
+
+
+def test_a_corner_finer_than_the_elements_says_so(monkeypatch):
+    monkeypatch.setattr(crosscheck, "crosscheck", lambda study, mesh, size=None, **k: {
+        "safetyFactor": 3.0 * size, "elementSize": size,
+        "stressReading": {"of": "mesh", "radius": size / 2, "materialLength": 0.05}})
+    monkeypatch.setattr(crosscheck, "fit_size", lambda volume, size, budget=None: size)
+    study = SimpleNamespace(goal=SimpleNamespace(safety_factor=2.0))
+    got = crosscheck.settle(study, SimpleNamespace(volume=1000.0), {"safetyFactor": 2.7, "elementSize": 0.9})
+    assert not got["convergence"]["settled"] and "sharp corner" in got["convergence"]["stopped"]
+    assert got["safetyFactor"] < got["convergence"]["read"]
 
 
 def test_a_part_that_fails_however_it_settles_is_not_read_again(monkeypatch):
