@@ -351,6 +351,70 @@ class Cylinder(Shape):
         return out
 
 
+class Slot(Shape):
+    """A slot with round ends (a stadium), straight through along `axis`: a USB-C port, a pill of a button, an air slot.
+    {"type": "slot", "center": [..], "axis": "x"|"y"|"z"|[..], "size": [long, short], "length": along the axis,
+    "long"?: the way its long side runs, by default the first of x, y, z across the axis}. `size` is overall, round
+    ends included; the ends' radius is half the short side. The distance is exact everywhere, and the solid's ends
+    have a corner every 3 degrees or closer, on the tangent points too, so its flats run into its ends without a step."""
+
+    kind = "slot"
+
+    def __init__(self, center, axis, size, length, long=None):
+        self.center = _vec(center, name="slot center")
+        a = _vec(_AXES[axis] if isinstance(axis, str) and axis in _AXES else axis, name="slot axis")
+        if long is None:
+            long = np.eye(3)[next(k for k in range(3) if abs(a[k]) < 0.9 * np.linalg.norm(a))]
+        u = _vec(_AXES[long] if isinstance(long, str) and long in _AXES else long, name="slot long")
+        a = a / np.linalg.norm(a)
+        u = u - (u @ a) * a
+        if np.linalg.norm(u) < 1e-9:
+            raise ValueError("slot 'long' runs across its axis, not along it")
+        u = u / np.linalg.norm(u)
+        self.size, self.length = _vec(size, 2, name="slot size"), float(length)
+        if self.size.min() <= 0 or self.length <= 0:
+            raise ValueError("slot needs size and length > 0")
+        if self.size[0] < self.size[1]:
+            raise ValueError(f"slot size is [long, short], got {self.size.tolist()}; `long` says which way the long side runs")
+        self.r = 0.5 * float(self.size[1])
+        self.span = 0.5 * float(self.size[0]) - self.r                  # from its middle to an end's own centre
+        self.axis, self.long = a, u
+        self.R = np.stack([u, np.cross(a, u), a])                       # rows: long, short, axis
+
+    def sdf(self, p):
+        q = np.abs((np.asarray(p, float) - self.center) @ self.R.T)
+        across = np.hypot(np.maximum(q[..., 0] - self.span, 0.0), q[..., 1]) - self.r
+        along = q[..., 2] - 0.5 * self.length
+        return np.hypot(np.maximum(across, 0.0), np.maximum(along, 0.0)) + np.minimum(np.maximum(across, along), 0.0)
+
+    def bounds(self):
+        ext = self.span * np.abs(self.long) + self.r * np.sqrt(np.clip(1.0 - self.axis ** 2, 0.0, 1.0)) + 0.5 * self.length * np.abs(self.axis)
+        return self.center - ext, self.center + ext
+
+    def outline(self):
+        """Its section as [long, short] corners, counterclockwise about its middle."""
+        from .sharp import segments_for
+        n = max(60, int(np.ceil(segments_for(self.r) / 2)))
+        t = np.linspace(-0.5 * np.pi, 0.5 * np.pi, n + 1)
+        end = self.r * np.column_stack([np.cos(t), np.sin(t)])
+        ring = np.vstack([end + [self.span, 0.0], -end - [self.span, 0.0]])
+        return ring if self.span > 0 else np.delete(ring, [n, 2 * n + 1], axis=0)
+
+    def to_manifold(self):
+        import manifold3d as m3d
+        man = m3d.Manifold.extrude(m3d.CrossSection([self.outline()]), self.length).translate((0.0, 0.0, -0.5 * self.length))
+        return man.transform(np.hstack([self.R.T, self.center[:, None]]))
+
+    def ends(self):
+        """Its two round ends as the cylinders they are part of (for what reads surfaces off a shape)."""
+        e, a = self.span * self.long, 0.5 * self.length * self.axis
+        return [Cylinder(self.center + x * e - a, self.center + x * e + a, self.r) for x in ((1.0, -1.0) if self.span > 0 else (0.0,))]
+
+    def to_spec(self):
+        return {"type": "slot", "center": self.center.tolist(), "axis": self.axis.tolist(), "long": self.long.tolist(),
+                "size": self.size.tolist(), "length": self.length}
+
+
 class Sphere(Shape):
     kind = "sphere"
 
@@ -1581,7 +1645,7 @@ class TurnSweep(Shape):
 
 
 def _convex(shape) -> bool:
-    return isinstance(shape, (Box, Sphere)) or (isinstance(shape, Cylinder) and shape.r_inner == 0)
+    return isinstance(shape, (Box, Slot, Sphere)) or (isinstance(shape, Cylinder) and shape.r_inner == 0)
 
 
 def sweep(shape: Shape, direction, length: float) -> Shape:
@@ -1597,6 +1661,8 @@ def sweep(shape: Shape, direction, length: float) -> Shape:
         if float(shape.axis @ d) > 0:
             return Cylinder(shape.p0, shape.p1 + end, shape.r, shape.r_inner)
         return Cylinder(shape.p0 + end, shape.p1, shape.r, shape.r_inner)
+    if isinstance(shape, Slot) and abs(abs(float(shape.axis @ d)) - 1.0) < 1e-12:
+        return Slot(shape.center + 0.5 * end, shape.axis, shape.size, shape.length + length, shape.long)
     if isinstance(shape, Union):
         return Union([sweep(s, d, length) for s in shape.shapes])
     return Sweep(shape, d, length)
@@ -1673,6 +1739,8 @@ def _shape(spec, base_dir):
         c = _vec(spec["center"], name="cylinder center")
         half = 0.5 * float(spec["length"]) * a
         return Cylinder(c - half, c + half, spec["r"], r_inner)
+    if kind == "slot":
+        return Slot(spec["center"], spec.get("axis", "z"), spec["size"], spec["length"], spec.get("long"))
     if kind == "hull":
         return Hull(spec["points"])
     if kind == "cone":
@@ -1777,7 +1845,7 @@ def _shape(spec, base_dir):
         if not os.path.isfile(full):
             raise ValueError(f"sdf file {path!r} not found")
         return GridSDF.load(full, path)
-    raise ValueError(f"unknown shape type {kind!r} (box, cylinder, tube, sphere, mesh, brep, faces, sdf, union, intersect, "
+    raise ValueError(f"unknown shape type {kind!r} (box, cylinder, tube, slot, sphere, mesh, brep, faces, sdf, union, intersect, "
                      "subtract)")
 
 

@@ -66,6 +66,16 @@ _SHAPES = {
         "x-requireOne": [["p0", "p1"], ["center", "length"]],
         "additionalProperties": False,
     },
+    "slot": {
+        "type": "object",
+        "description": "Slot with round ends (a stadium), straight through along `axis`: a USB-C port, a pill button, an air "
+                       "slot. size [long, short] is overall, its ends' radius half the short side.",
+        "properties": {"type": {"const": "slot"}, "center": _VEC3, "axis": _AXIS, "length": {**_POS, "description": "mm along axis"},
+                       "size": {"type": "array", "items": _POS, "minItems": 2, "maxItems": 2, "description": "[long, short] mm"},
+                       "long": {**_AXIS, "description": "the way its long side runs (default: the first of x, y, z across axis)"}},
+        "required": ["type", "center", "size", "length"],
+        "additionalProperties": False,
+    },
     "cone": {
         "type": "object",
         "description": "Flat-capped cone (frustum): a countersink, a taper. Radius r0 at p0, r1 at p1.",
@@ -199,12 +209,12 @@ _SHAPES = {
         "additionalProperties": False,
     },
 }
-_SHAPE_TYPES = {"box": "box", "cylinder": "cylinder", "tube": "cylinder", "cone": "cone", "hull": "hull", "sphere": "sphere",
+_SHAPE_TYPES = {"box": "box", "cylinder": "cylinder", "tube": "cylinder", "slot": "slot", "cone": "cone", "hull": "hull", "sphere": "sphere",
                 "mesh": "mesh", "brep": "brep", "faces": "faces", "sdf": "sdf", "heightfield": "heightfield", "union": "union", "turned": "turned", "intersect": "intersect", "subtract": "subtract"}
 
 _SHAPE = {
-    "title": "a shape object (box, cylinder, tube, cone, hull, sphere, heightfield, mesh, brep, faces, sdf, union, turned, intersect, subtract)",
-    "description": "A shape: box, cylinder (tube), cone, hull, sphere, heightfield, mesh, brep, faces, sdf, union, turned, intersect or subtract. "
+    "title": "a shape object (box, cylinder, tube, slot, cone, hull, sphere, heightfield, mesh, brep, faces, sdf, union, turned, intersect, subtract)",
+    "description": "A shape: box, cylinder (tube), slot, cone, hull, sphere, heightfield, mesh, brep, faces, sdf, union, turned, intersect or subtract. "
                    "Units mm.",
     "oneOf": [{"$ref": f"#/$defs/{k}"} for k in _SHAPES],
     "x-discriminator": {"property": "type", "mapping": {k: f"#/$defs/{v}" for k, v in _SHAPE_TYPES.items()}},
@@ -2851,7 +2861,7 @@ _FIELD_OPS = {
                      "shape": {"$ref": "#/$defs/shape"},
                      "signed": {"type": "boolean", "description": "with input: keep the sign (negative inside)"}},
                     require_one=[["input"], ["points"], ["segment"], ["plane"], ["shape"]]),
-    "shape": _op("shape", "An exact primitive solid (box, cylinder, tube, sphere, union), as in a study.",
+    "shape": _op("shape", "An exact primitive solid (box, cylinder, tube, slot, sphere, union), as in a study.",
                  {"shape": {"$ref": "#/$defs/shape"}}, ["shape"]),
     "mesh": _op("mesh", "A closed mesh (STL/3MF/OBJ) as a solid: exact distance near its surface, so it "
                         "re-meshes smooth.",
@@ -3729,7 +3739,9 @@ ENCLOSURE_SCHEMA = {
             "id": {"type": "string"}, "shape": _HANDOFF_SHAPE, "inward": _AXIS, "depth": _POS},
             "required": ["shape"], "additionalProperties": False}]},
             "description": "where the exterior opens into the interior (a port, a door): no skin across them, a "
-                           "component may reach into one (alignTo), and assembly paths come in through them. "
+                                          "component may reach into one (alignTo), and assembly paths come in through them. "
+                           "What the exterior draws there stays as drawn; where it draws nothing, a box is cut as the outline of "
+                           "the part in it and the gap its fit needs, any other shape as given (portshape.py). "
                            "inward defaults to the axis toward the exterior's centre"},
         "fixed": {"type": "array", "items": {"type": "object", "properties": {
             "id": {"type": "string"}, "shape": _HANDOFF_SHAPE}, "required": ["shape"],
@@ -3769,6 +3781,14 @@ ENCLOSURE_SCHEMA = {
             "near": {"type": "array", "items": {"type": "string"}, "description": "components to keep it close to"},
             "through": {"type": "array", "items": {"type": "string"}, "description":
                         "openings it stands out of besides the one in alignTo (a lens, a knob, a light pipe on a board)"},
+            "mouth": {"type": "object", "properties": {
+                "face": {"type": "string", "pattern": "^[+-][xyz]$"}, "centre": _VEC3,
+                "outline": {"type": "array", "minItems": 3, "items": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2}},
+                "connector": {"type": "string"}},
+                "required": ["face", "centre", "outline"], "additionalProperties": False,
+                "description": "its outline where it shows through the wall, when its CAD does not say: a closed loop of [u, v] mm about "
+                               "centre, along its own two axes across face, in x, y, z order (partrecord.Mouth). An opening given as a "
+                               "box where the exterior draws none is cut round it"},
             "margin": {"type": "number", "minimum": 0, "description": "mm of room kept round it (default "
                                                                       "placement.margin, else from tolerances)"},
             "installedOn": {"type": "string", "description": "fitted to another component first and placed and "

@@ -266,7 +266,7 @@ def _closest_cand(P, tri, cand):
     return out, best
 
 def _shape_surfaces(shape, out):
-    from .shapes import Box, Cylinder, Shell, Sphere, Union
+    from .shapes import Box, Cylinder, Shell, Slot, Sphere, Union
 
     if isinstance(shape, Box):
         for a in range(3):
@@ -283,6 +283,14 @@ def _shape_surfaces(shape, out):
                             length=shape.length))
         for c in (shape.p0, shape.p1):
             out.append(Surf("plane", p=c.copy(), n=shape.axis.copy(), box=None, disk=(c.copy(), shape.r_inner, shape.r)))
+    elif isinstance(shape, Slot):
+        for s in shape.ends():
+            _shape_surfaces(s, out)
+        half = np.array([shape.span, shape.r, 0.5 * shape.length])
+        for a in ((1, 2) if shape.span > 0 else ()):         # its flat sides, and its two faces between the round ends
+            e = np.where(np.arange(3) == a, 0.0, half) @ np.abs(shape.R)
+            for at in (shape.center - half[a] * shape.R[a], shape.center + half[a] * shape.R[a]):
+                out.append(Surf("plane", p=at, n=shape.R[a].copy(), box=(at - e, at + e), disk=None))
     elif isinstance(shape, Sphere):
         out.append(Surf("sphere", c=np.asarray(shape.center, float), r=float(shape.r)))
     elif isinstance(shape, Union):

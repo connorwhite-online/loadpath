@@ -1780,6 +1780,90 @@
       ],
       "additionalProperties": false
     },
+    "slot": {
+      "type": "object",
+      "description": "Slot with round ends (a stadium), straight through along `axis`: a USB-C port, a pill button, an air slot. size [long, short] is overall, its ends' radius half the short side.",
+      "properties": {
+        "type": {
+          "const": "slot"
+        },
+        "center": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "description": "[x, y, z]"
+        },
+        "axis": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "x",
+                "y",
+                "z"
+              ]
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "number"
+              },
+              "minItems": 3,
+              "maxItems": 3,
+              "description": "[x, y, z]"
+            }
+          ],
+          "description": "'x', 'y', 'z' or a direction vector"
+        },
+        "length": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "mm along axis"
+        },
+        "size": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "minItems": 2,
+          "maxItems": 2,
+          "description": "[long, short] mm"
+        },
+        "long": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "x",
+                "y",
+                "z"
+              ]
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "number"
+              },
+              "minItems": 3,
+              "maxItems": 3,
+              "description": "[x, y, z]"
+            }
+          ],
+          "description": "the way its long side runs (default: the first of x, y, z across axis)"
+        }
+      },
+      "required": [
+        "type",
+        "center",
+        "size",
+        "length"
+      ],
+      "additionalProperties": false
+    },
     "cone": {
       "type": "object",
       "description": "Flat-capped cone (frustum): a countersink, a taper. Radius r0 at p0, r1 at p1.",
@@ -2192,14 +2276,17 @@
       "additionalProperties": false
     },
     "shape": {
-      "title": "a shape object (box, cylinder, tube, cone, hull, sphere, heightfield, mesh, brep, faces, sdf, union, turned, intersect, subtract)",
-      "description": "A shape: box, cylinder (tube), cone, hull, sphere, heightfield, mesh, brep, faces, sdf, union, turned, intersect or subtract. Units mm.",
+      "title": "a shape object (box, cylinder, tube, slot, cone, hull, sphere, heightfield, mesh, brep, faces, sdf, union, turned, intersect, subtract)",
+      "description": "A shape: box, cylinder (tube), slot, cone, hull, sphere, heightfield, mesh, brep, faces, sdf, union, turned, intersect or subtract. Units mm.",
       "oneOf": [
         {
           "$ref": "#/$defs/box"
         },
         {
           "$ref": "#/$defs/cylinder"
+        },
+        {
+          "$ref": "#/$defs/slot"
         },
         {
           "$ref": "#/$defs/cone"
@@ -2244,6 +2331,7 @@
           "box": "#/$defs/box",
           "cylinder": "#/$defs/cylinder",
           "tube": "#/$defs/cylinder",
+          "slot": "#/$defs/slot",
           "cone": "#/$defs/cone",
           "hull": "#/$defs/hull",
           "sphere": "#/$defs/sphere",
@@ -2620,7 +2708,7 @@
     },
     "op-shape": {
       "type": "object",
-      "description": "An exact primitive solid (box, cylinder, tube, sphere, union), as in a study.",
+      "description": "An exact primitive solid (box, cylinder, tube, slot, sphere, union), as in a study.",
       "properties": {
         "op": {
           "const": "shape"
