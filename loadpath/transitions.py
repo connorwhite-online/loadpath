@@ -18,10 +18,11 @@ that stands bare, a body wider than its pad, a rim thinner than the process's sa
 (the open sources of evals/truth, up to three mounting faces of each declared kept) backs stood 0 to 100% bare and thin rims ran to 29 mm2,
 so neither says a joint is bad. Reach against load does.
 
-Checked on 2026-12-31 against those parts and 29 of our own, the worst of them looked at in close-up. Ragged share of a region's edges: designers'
-0 to 5%; ours up to 58% (a bell crank's pivot), torn in the picture for each of the eight looked at. Biggest patch of chips: designers' 8 (a hinge's
-details), ours 7, and 19 on a handlebar mount cut by a scanned keep-out. TORN rests on that one bad part. A seventeenth designer's part read
-23%: the split into kept and grown had cut its screw thread, so its drawn edge was the ragged thing.
+Checked on 2026-12-31 against those parts and 32 readings of our own, every failure looked at in close-up. Ragged share of a region's edges:
+designers' 0 to 5%; ours up to 58% (a bell crank's pivot). From 0.17 up the edge is plainly torn or stepped in the picture. Between 0.10 and
+0.17 most are a crescent where the cover runs out thin onto the face, which is worth a look and may be acceptable. Biggest patch of chips:
+designers' 8 (a hinge's details), ours 5, and 18 on a handlebar mount cut by a scanned keep-out: TORN rests on that one bad part. A
+seventeenth designer's part read 23%: the split into kept and grown had cut its screw thread, so its drawn edge was the ragged thing.
 
 Assumed: room for a body beside an edge means 1 mm off the face is inside the design space and outside every keep-out, and a load that
 is put on a bore through a plate, not on the plate, sets no pressure (the reach is then reported, not judged).
@@ -134,10 +135,11 @@ def _chips(study, mesh, wall):
     """Facets of the part within REACH of a kept region that belong to a chip, and the chips in the patch each is in."""
     face = _faces(mesh)
     n = face.max() + 1
-    chip = np.bincount(face, mesh.area_faces, n) < wall ** 2
+    area = np.bincount(face, mesh.area_faces, n)
+    chip = area < wall ** 2
     pairs = face[mesh.face_adjacency]
     patch = _groups(pairs[(pairs[:, 0] != pairs[:, 1]) & chip[pairs].all(1)], n)
-    size = np.bincount(patch, chip, n)[patch]
+    size = np.bincount(patch, chip & (area > DETAIL ** 2), n)[patch]      # specks a fine mesh leaves join chips but are none
     rid, d = _nearest(study, mesh.triangles_center)
     k = np.flatnonzero(chip[face] & (d < REACH))
     return k, rid[k], size[face[k]].astype(int)
