@@ -355,6 +355,8 @@ are checked against six-row solves on skew and collapsed triangles
 and against the original tensors on the full Carrera assembly.
 The batched reference grid is checked against whole-mesh filings on
 that assembly and on the four reopened Carrera reference windows.
+Thin and collinear reference facets are checked against known closest
+points and interpolated tensors in every corner order.
 Mesh curvature at a closest edge or vertex is checked on a skew triangle
 in cyclic orders and against projected points on the Carrera reference meshes.
 The uncompiled triangle search is checked on long cylinder strips and
@@ -429,6 +431,7 @@ import numpy as np
 from numba import njit
 from numba.extending import register_jitable
 
+from .closestjit import _THIN, _thin_point, _thin_weights
 from .surfacing import _PANEL_LAYOUTS
 
 STRIPE_PITCH = 2.0 * np.pi / 16.0      # rad of reflected direction between stripes (zebra_image sheets)
@@ -7280,25 +7283,28 @@ def _delta3(q, p):
 
 
 @njit(cache=True, error_model="numpy", boundscheck=True)
-def _mesh_field_rows(V, F, N, operators, closest, t):
+def _mesh_field_rows(V, F, N, operators, closest, t, thin, collapsed):
     """Read the three corners in place, keeping only the field shared by both combs."""
     S = np.empty((len(t), 3, 3))
     n = np.empty((len(t), 3))
     for i in range(len(t)):
         a, b, c = F[t[i]]
         p = V[a]
-        u, v, w = _delta3(V[b], p), _delta3(V[c], p), _delta3(closest[i], p)
-        d00, d01, d11 = _dot3(u, u), _dot3(u, v), _dot3(v, v)
-        d20, d21 = _dot3(w, u), _dot3(w, v)
-        den = max(d00*d11 - d01*d01, 1e-300)
-        wb, wc = (d11*d20 - d01*d21) / den, (d00*d21 - d01*d20) / den
-        if not (np.isfinite(den) and np.isfinite(wb) and np.isfinite(wc)):
-            return None
-        # Match the array calculation's clipping and summation order.
-        wb, wc = min(max(wb, 0.), 1.), min(max(wc, 0.), 1.)
-        wa = min(max(1. - wb - wc, 0.), 1.)
-        total = wa + wb + wc
-        wa, wb, wc = wa / total, wb / total, wc / total
+        if thin[t[i]] or collapsed[t[i]]:
+            wa, wb, wc = _thin_weights(closest[i], p, V[b], V[c])
+        else:
+            u, v, w = _delta3(V[b], p), _delta3(V[c], p), _delta3(closest[i], p)
+            d00, d01, d11 = _dot3(u, u), _dot3(u, v), _dot3(v, v)
+            d20, d21 = _dot3(w, u), _dot3(w, v)
+            den = max(d00*d11 - d01*d01, 1e-300)
+            wb, wc = (d11*d20 - d01*d21) / den, (d00*d21 - d01*d20) / den
+            if not (np.isfinite(den) and np.isfinite(wb) and np.isfinite(wc)):
+                return None
+            # Match the array calculation's clipping and summation order.
+            wb, wc = min(max(wb, 0.), 1.), min(max(wc, 0.), 1.)
+            wa = min(max(1. - wb - wc, 0.), 1.)
+            total = wa + wb + wc
+            wa, wb, wc = wa / total, wb / total, wc / total
         for j in range(3):
             n[i, j] = wa*N[a, j] + wb*N[b, j] + wc*N[c, j]
             for k in range(3):
@@ -7334,7 +7340,8 @@ class MeshForm:
     operators are averaged to the vertices by area and read linearly over
     the triangle selected by `_nearest` at its closest point. Checked
     on a sphere (1/R every way) and a cylinder (cos^2 of the angle to the
-    section, over R): tests/test_classa.py."""
+    section, over R), collinear segments and thin facets with known
+    closest-point weights: tests/test_classa.py."""
 
     def __init__(self, V, F, N=None):
         from scipy.spatial import cKDTree
@@ -7355,9 +7362,12 @@ class MeshForm:
         weighted = np.empty((len(F), 7))
         lengths = np.empty((len(F), 3))
         centres = np.empty((len(F), 3))
+        self._thin = np.empty(len(F), bool)
         for rows in _probe_blocks(len(F), block):
             faces = F[rows]
             weighted[rows], lengths[rows], centres[rows] = self._facet_data(V[faces], N[faces])
+            self._thin[rows] = ((2*weighted[rows, 6] <= _THIN * lengths[rows].max(axis=1)**2)
+                                & (lengths[rows].min(axis=1) > 0.))
 
         # A crest needs three vertices. Take the median over all
         # three edges per triangle, including repeats across batches.
@@ -7438,7 +7448,7 @@ class MeshForm:
         scratch = (6*3 + 6 + 3 + 3*9) * closest.itemsize * len(t)
         if (scratch > _BASIS_CACHE_MAX_ENTRY and hasattr(_mesh_field_rows, "py_func")
                 and _jit_errors_ok()):
-            field = _mesh_field_rows(self.V, self.F, self.N, self.S, closest, t)
+            field = _mesh_field_rows(self.V, self.F, self.N, self.S, closest, t, self._thin, self._collapsed)
             if field is not None:
                 return field
 
@@ -7450,9 +7460,14 @@ class MeshForm:
         d00, d01, d11 = (v0 * v0).sum(1), (v0 * v1).sum(1), (v1 * v1).sum(1)
         d20, d21 = (v2 * v0).sum(1), (v2 * v1).sum(1)
         den = np.maximum(d00 * d11 - d01 * d01, 1e-300)
+        thin = np.flatnonzero(self._thin[t] | self._collapsed[t])
+        den[thin] = 1.  # These rows use altitude weights below.
         wb = np.clip(np.c_[0.0 * den, (d11 * d20 - d01 * d21) / den, (d00 * d21 - d01 * d20) / den], 0, 1)
         wb[:, 0] = np.clip(1 - wb[:, 1] - wb[:, 2], 0, 1)
         wb /= wb.sum(1, keepdims=True)
+
+        for i in thin:
+            wb[i] = _thin_weights(closest[i], p0[i], p1[i], p2[i])
         S = np.einsum("tk,tkij->tij", wb, self.S[self.F[t]])
         n = np.einsum("tk,tkj->tj", wb, self.N[self.F[t]])
         n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-300)
@@ -7508,6 +7523,7 @@ class MeshForm:
 
         a, b, c = self.V[self.F[t]].transpose(1, 0, 2)
         foot = _closest_on_triangles(X, a, b, c)
+
         # A repeated corner can give a zero-length edge a 0/0 parameter.
         # A collapsed triangle is its longest segment, possibly a point.
         bad = ~np.isfinite(foot).all(axis=1)
@@ -7519,6 +7535,11 @@ class MeshForm:
             v, start, d = edges[ix], p[ix], lengths[ix]
             s = _dot(X[bad] - start, v) / np.where(d > 0, d, 1.)
             foot[bad] = start + np.clip(s, 0., 1.)[:, None]*v
+
+        # Even finite minors can give a spurious interior point on a
+        # nearly collinear triangle with three distinct corners.
+        for i in np.flatnonzero(self._thin[t]):
+            foot[i] = _thin_point(X[i], a[i], b[i], c[i])
         return foot
 
     def _candidates(self, X, upper):

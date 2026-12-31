@@ -5845,6 +5845,33 @@ def test_mesh_form_interpolates_at_the_closest_point_on_a_skew_edge():
                 np.testing.assert_array_equal(offsets, points[:, 2])
 
 
+def test_mesh_form_thin_facets_keep_their_feet_and_field_in_each_order():
+    from itertools import permutations
+    from unittest.mock import patch
+
+    # A slightly lower regular triangle must lose to the segment.
+    # The sliver has a real interior with weights (.4, .3, .3).
+    for corners, height, query, expected, weights in [
+        ((0, 1, 0), 0., [.44, .2, .3], [.44, 0., 0.], [.56, .44, 0.]),
+        ((0, 1, 2), 0., [.44, .2, .3], [.44, 0., 0.], [.56, .44, 0.]),
+        ((0, 1, 2), 1e-8, [.39, 3e-9, .25], [.39, 3e-9, 0.], [.4, .3, .3]),
+    ]:
+        V = np.array([[0., 0., 0.], [1., 0., 0.], [.3 if height else .1, height, 0.],
+                      [0., 0., -.01], [1., 0., -.01], [0., -1., -.01]])
+        for order in permutations(corners):
+            mesh = C.MeshForm(V, [order, (3, 4, 5)], np.tile([0., 0., 1.], (6, 1)))
+            # Basis tensors expose each interpolated corner weight.
+            mesh.S[:3] = np.eye(3)[:, :, None] * np.eye(3)[:, None, :]
+            for search in (mesh._nearest, mesh._nearest_numpy):
+                foot, ids = search(np.array([query]))
+                np.testing.assert_array_equal(ids, [0])
+                np.testing.assert_allclose(foot, [expected], rtol=0., atol=1e-15)
+                for budget in (0, SU._BASIS_CACHE_MAX_ENTRY):
+                    with patch.object(SU, "_BASIS_CACHE_MAX_ENTRY", budget):
+                        field, _ = mesh._interpolate(foot, ids)
+                    np.testing.assert_allclose(np.diag(field[0]), weights, rtol=0., atol=1e-15)
+
+
 def test_mesh_form_fallback_searches_past_nearby_centroids():
     from unittest.mock import patch
     from loadpath import closestjit

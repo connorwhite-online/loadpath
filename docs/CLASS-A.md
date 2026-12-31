@@ -7115,6 +7115,65 @@ tests gave +2.4% and +15.7% for the two compiled lookups, both intervals
 including zero. Treat the speed change as uncertain. All 384 ordinary
 and 256 mirrored reference reports on the four reopened windows matched.
 
+### Collinear corners and thin reference facets
+
+The dot product minors for a closest point can lose the squared
+double area to cancellation. Even finite weights can then put the
+foot partway along the wrong edge. For three distinct corners with
+height / longest side ≤ ε^¼ (binary64), the squared ratio is at most
+√ε. At that scale the subtraction can lose half the significand.
+The compiled search and the MeshForm fallback switch formulas.
+They retain every representable altitude with nonzero squared area.
+
+With longest edge AB and n = AB × AC, the altitude fraction at P is
+(AP · (n × AB)) / (n · n). Resolve the remaining weights along AB.
+Outside the triangle project onto the relevant finite edges. At zero
+area use the longest segment. The middle corner then has zero weight
+when interpolating the reference field. MeshForm stores one additional
+boolean per triangle (0.62 MiB for the Carrera). No tolerance merges
+near ties.
+
+Against `bd48f4cf`, use the unprocessed assembly in mm. In file order,
+take the 72 collinear facets with distinct corners. Repeat each 128
+times. With `np.random.default_rng(5215)` sample uniform fractions
+along the longest directed edge in cyclic order, then add Gaussian
+noise of 0.1 mm per coordinate. Also repeat each of the 34 nonzero
+thin facets 128 times. With seed 7215 draw Dirichlet(2, 2, 2) weights,
+then add Gaussian noise of 0.1 mm along each face normal. Generate
+these interior probes in extended precision and cast to binary64.
+
+First supply only the source triangle, comparing to extended precision
+plane projection with oriented edge tests and finite segment minima.
+In file order the largest point error fell from 2.658 mm to below
+2.3 × 10⁻¹³ mm on the collinear group and from 2.254 × 10⁻⁵ mm to
+below 4.6 × 10⁻¹³ mm on the thin interiors. Across all six orders
+the number of errors over 1 nm fell from 600 and 1,388 respectively
+to zero in each implementation.
+
+With all neighbors present, the 9,216 collinear probes already had
+identical feet. On the 4,352 thin interior probes the compiled grid's
+maximum point error on its selected facet fell from 3.200 × 10⁻⁷ mm
+to below 4.6 × 10⁻¹³ mm. All 37 changed selections (38 for NumPy)
+were exact distance ties checked with rational arithmetic. Eleven
+offsets reversed sign on overlapping coplanar faces with opposite
+normals. The maximum change was 0.145 mm. Repeating the longest-edge
+test on thin facets changed two more ties per route, with offset
+changes up to 0.277 mm. A unique normal remains ambiguous there.
+
+Repeat the warm measurements above with the same paired timing method.
+
+| Work | Pairs | Median wall ms | Paired change (95% interval) |
+|---|---:|---:|---:|
+| Full GLB, compiled | 32 | 97.9 → 106.8 | +3.4% (−3.3% to +12.8%) |
+| Four windows, compiled | 48 | 33.9 → 36.2 | +1.4% (−3.3% to +8.5%) |
+| Inspect 16 faces at grid 72 | 24 | 371.2 → 361.0 | −0.6% (−11.8% to +11.9%) |
+| Four windows, NumPy | 16 | 196.4 → 194.2 | +0.4% (−20.0% to +15.7%) |
+
+All intervals include zero. The four accepted windows kept their
+reopened STEP geometry, zebra images and all 640 ordinary and mirrored
+reference reports. The window containing the wipers still failed
+the deviation check.
+
 ### Interpolating dense mesh references
 
 When the temporary arrays for interpolation would exceed the 2 MiB

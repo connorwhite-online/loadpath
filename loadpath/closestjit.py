@@ -13,6 +13,8 @@ and the reopened Carrera windows against the unpruned search.
 Repeated corners are checked against segment projections in every
 corner order and on collapsed facets of the Carrera assembly. Exact
 distance ties prefer a face with a normal, then keep visit order.
+Thin and collinear facets are checked in every corner order against
+known feet and on the Carrera assembly against segment projections.
 Without numba, brep._closest falls back to numpy.
 """
 from __future__ import annotations
@@ -90,7 +92,90 @@ def _cell_keys(points, owner, first, lo, cell, dims, faces):
     return key
 
 
+# The dot-product minors subtract quantities of order length**4 to
+# recover squared double area. Switch formulas when cancellation can
+# cost half the significand. This never rounds a nonzero height to zero.
+_THIN = np.finfo(np.float64).eps ** .25
+
+
+def _diff(a, b):
+    return a[0]-b[0], a[1]-b[1], a[2]-b[2]
+
+
+def _dot(a, b):
+    return a[0]*b[0] + a[1]*b[1] + a[2]*b[2]
+
+
+def _cross(a, b):
+    return a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]
+
+
+def _base_weights(p, a, b, c):
+    """Closest-point weights with AB the longest side, so C lies over AB."""
+    ab, ac, ap = _diff(b, a), _diff(c, a), _diff(p, a)
+    length2 = _dot(ab, ab)
+    if length2 == 0.:
+        return 1., 0., 0.
+    x = _dot(ab, ap) / length2
+    n = _cross(ab, ac)
+    area2 = _dot(n, n)
+    # n cross AB points up the altitude. Its dot with AC is |n|².
+    # Below AB, or on a collapsed triangle, clamp to the base.
+    h = _dot(_cross(n, ab), ap) / area2 if area2 else 0.
+    if h <= 0.:
+        t = min(max(x, 0.), 1.)
+        return 1.-t, t, 0.
+    wb = x - h * (_dot(ac, ab) / length2)
+    wa = 1. - wb - h
+    if wa >= 0. and wb >= 0.:
+        return wa, wb, h
+    # A negative weight puts the query outside the opposite edge.
+    # At an obtuse apex both can be negative. Test both finite edges
+    # before returning C when the perpendiculars fall beyond it.
+    if wb < 0.:
+        t = _dot(ap, ac) / _dot(ac, ac)
+        if t <= 1.:
+            t = max(t, 0.)
+            return 1.-t, 0., t
+    if wa < 0.:
+        bc = _diff(c, b)
+        t = _dot(_diff(p, b), bc) / _dot(bc, bc)
+        if t <= 1.:
+            t = max(t, 0.)
+            return 0., 1.-t, t
+    return 0., 0., 1.
+
+
+def _thin_weights(p, a, b, c):
+    ab, bc, ca = _diff(b, a), _diff(c, b), _diff(a, c)
+    u, v, w = _dot(ab, ab), _dot(bc, bc), _dot(ca, ca)
+    if u >= v and u >= w:
+        return _base_weights(p, a, b, c)
+    if v >= w:
+        y, z, x = _base_weights(p, b, c, a)
+    else:
+        z, x, y = _base_weights(p, c, a, b)
+    return x, y, z
+
+
+def _thin_point(p, a, b, c):
+    wa, wb, wc = _thin_weights(p, a, b, c)
+    # Interpolate differences about the largest weight. A rounded sum
+    # of world coordinates can make a segment beat a coincident face.
+    if wb > wa and wb >= wc:
+        a, b, wb = b, a, wa
+    elif wc > wa and wc > wb:
+        a, c, wc = c, a, wa
+    u, v = _diff(b, a), _diff(c, a)
+    return (a[0] + (wb*u[0] + wc*v[0]), a[1] + (wb*u[1] + wc*v[1]),
+            a[2] + (wb*u[2] + wc*v[2]))
+
+
 if _nb is not None:
+    # Keep the same arithmetic available in the NumPy MeshForm path.
+    for _fn in (_diff, _dot, _cross, _base_weights, _thin_weights, _thin_point):
+        _nb.extending.register_jitable(_fn)
+
     _fill_halves = _nb.njit(cache=True, nogil=True, boundscheck=True)(_fill_halves)
     _fill_lattice = _nb.njit(cache=True, nogil=True, boundscheck=True)(_fill_lattice)
     _cell_keys = _nb.njit(cache=True, nogil=True, boundscheck=True)(_cell_keys)
@@ -104,6 +189,13 @@ if _nb is not None:
         d2 = acx * apx + acy * apy + acz * apz
         if d1 <= 0.0 and d2 <= 0.0:
             return ax, ay, az
+        ab, ac = (abx, aby, abz), (acx, acy, acz)
+        bc = cx-bx, cy-by, cz-bz
+        ab2, ac2, bc2 = _dot(ab, ab), _dot(ac, ac), _dot(bc, bc)
+        n = _cross(ab, ac)
+        bound = _THIN * max(ab2, ac2, bc2)
+        if _dot(n, n) <= bound*bound and min(ab2, ac2, bc2) > 0.:
+            return _thin_point((px, py, pz), (ax, ay, az), (bx, by, bz), (cx, cy, cz))
         bpx, bpy, bpz = px - bx, py - by, pz - bz
         d3 = abx * bpx + aby * bpy + abz * bpz
         d4 = acx * bpx + acy * bpy + acz * bpz

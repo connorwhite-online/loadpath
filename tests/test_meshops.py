@@ -238,6 +238,33 @@ def test_closest_projects_repeated_corners_onto_the_remaining_segment():
     np.testing.assert_array_equal(q, expected)
 
 
+def test_closest_keeps_the_span_and_the_width_of_thin_facets():
+    from itertools import permutations
+    from loadpath import closestjit
+
+    # The projection onto the line is (.44, 0, 0). On the sliver
+    # the first site has weights (.4, .3, .3). The others project
+    # onto AB, AC, BC, and the obtuse apex respectively.
+    for height, sites, expected in [
+        (0., [[.44, .2, .3]], [[.44, 0., 0.]]),
+        (1e-8, [[.39, 3e-9, .25], [.39, -1e-8, .25], [.15 - 1e-9, .03 + 5e-9, .25],
+                [.65 + 1e-9, .07 + 5e-9, .25], [.3, .1, .25]],
+               [[.39, 3e-9, 0.], [.39, 0., 0.], [.15, 5e-9, 0.],
+                [.65, 5e-9, 0.], [.3, 1e-8, 0.]]),
+    ]:
+        v = np.array([[0., 0., 0.], [1., 0., 0.], [.3 if height else .1, height, 0.]])
+        for order in permutations(range(3)):
+            tri = v[list(order)][None]
+            X = np.array(sites)
+            q, ids = closestjit.closest_k(X, tri, np.zeros((len(X), 1), np.int64))
+            np.testing.assert_array_equal(ids, 0)
+            np.testing.assert_allclose(q, expected, rtol=0., atol=1e-15)
+            foot, picked, done = closestjit.Grid(tri, 1.).closest(X)
+            assert done.all()
+            np.testing.assert_array_equal(picked, ids)
+            np.testing.assert_array_equal(foot, q)
+
+
 def test_closest_grid_emits_mixed_samples_in_order():
     from loadpath.brep import _reps
 
