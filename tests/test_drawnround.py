@@ -51,3 +51,24 @@ def test_dome_on_a_box(tmp_path):
     # what the pen leaves open: the limit of the drawing over the whole skin
     skin = 2 * (120 * 60 + 60 * 20 + 120 * 20)
     assert abs(volume - (120 * 60 * 20 + np.pi * 10 * (3 * 400 + 100) / 6)) < rep["limitMm"] * skin / 2
+
+
+@pytest.mark.parametrize("name, truth", [("cup", np.pi * (400 * 120 - 256 * 116)), ("dish", 120 * 60 * 30 - 12 * (4000 - (4 - np.pi) * 64))])
+def test_hollow_from_a_hatched_section(name, truth, tmp_path):
+    drawn = views.drawing(name)
+    out = tmp_path / "h.step"
+    rep = viewfit.body_from_views(drawn["side"], drawn.get("top"), out, length=120, front=drawn["front"], section=drawn["section"])
+    assert rep["ok"] and rep["quality"]["class"].startswith("A") and len(rep["hollow"]["hollows"]) == 1
+    assert booleans.volume(read_step(str(out))) == pytest.approx(truth, rel=0.03)
+
+
+def test_section_that_does_not_say_what_is_solid_is_refused():
+    from loadpath import drawnhollow
+    from loadpath.drawingview import read
+    side = read(views.drawing("cup")["side"], "top", detail=0)
+    wall = np.array([[-60, -20], [60, -20], [60, 20], [-60, 20]], float)
+    hole = np.array([[-56, -16], [60, -16], [60, 16], [-56, 16], [-56, -16]], float)
+    with pytest.raises(ValueError, match="no hatching"):
+        drawnhollow.cavities(read(views.sketch(wall, [hole]), "top", detail=0), side, 0.05)
+    with pytest.raises(ValueError, match="broken short"):
+        drawnhollow.cavities(read(views.sketch(wall * [0.6, 1], [hole * [0.6, 1]]), "top", detail=0), side, 0.05)

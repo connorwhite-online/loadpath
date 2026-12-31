@@ -1238,16 +1238,20 @@ kept when it follows the pictures closer than one smooth skin. A line drawing al
   a scoop is cut, and the line drawn inside the other view sets how its floor runs across (`scoops`); with no such line the drawing is refused.
   A hollow floor cannot be told from a flat one this way, flat is assumed and reported. The same turning makes a round part that stands
   on a body (`raised`: a dome, a knob), when side and front both show it and the top view has its circle.
+- `drawnhollow.py` reads a hatched lengthwise section (`--section`): paper wider than the hatching's strips is air. On a turned body the hollow is
+  turned with it, on any other it runs straight across inside the rim line of the top view. A section without hatching, one broken short, and a rim the
+  top view does not show are refused.
 - `viewmatch.py` uses the lines inside the views. Lines right across the side and top views say whether
   the top view is drawn end for end (refused; `--turn-top` turns it). Lines round the body count only when the side and front views
   both have them (`linesRoundMm`). Sharp edges of the solid are looked up in the ink (`innerLines`). These lines check the body; only a scoop's and a dome's shape it.
 
 The remote above goes from 0.39 (1.74) to 0.02 (0.06) mm this way. It has unlike radii, so it is still not Class A.
 
-Published drawings, read 2026-12-31: fourteen US design patents at 300 dpi, all printed before March 1989.
+Published drawings, read 2026-12-31: fifteen US design patents at 300 dpi, all printed before March 1989.
 "Miss" is p99 between the drawn and the solid's outline, px, with the limit (two half strokes). The first version of this route built three.
 D283,868, D283,856 and D189,373 shaped the round route, D280,452 the pointed one, D283,818, D269,127 and D278,060 the walls. The rest were run
-without adjusting to them, except that D281,776 exposed a bug (steps left out one after another) and D283,793 a limit taken on the wrong side of a circle.
+without adjusting to them, except that D281,776 exposed a bug (steps left out one after another) and D283,793 a limit taken on the wrong side of a circle. D283,773's plan is 3 % out of
+round; with no other view to speak for an oval it is taken as a circle, like any two views that differ by less than 5 % (`crossCheck`).
 
 | Design patent | Result | Miss side / top / front (limit) |
 | --- | --- | --- |
@@ -1256,6 +1260,7 @@ without adjusting to them, except that D281,776 exposed a bug (steps left out on
 | [D283,856](https://patents.google.com/patent/USD283856S/en) stool, 1986, two views | solid, Class A | 1.4 (5) / - / 1.0 (5) |
 | [D283,791](https://patents.google.com/patent/USD283791S/en) jar, 1986, two views | solid, Class A | 2.3 (5) / - / 1.4 (13) |
 | [D283,793](https://patents.google.com/patent/USD283793S/en) shaker, 1986, two views | solid, Class A | 1.1 (5) / - / 0.7 (5) |
+| [D283,773](https://patents.google.com/patent/USD283773S/en) stemmed glass, 1986, two views | solid outside only; one seam on the stem 0.002 mm open, so no grade | 3.7 (5) / - / 2.5 (4) |
 | [D280,452](https://patents.google.com/patent/USD280452S/en) hand vacuum, 1985 | solid; rolling balls, one corner rough, one edge left sharp | 1.5 (4) / 2.9 (4) / 2.5 (4) |
 | [D283,818](https://patents.google.com/patent/USD283818S/en) mouse, 1986 | solid; rolling balls | 3.6 (6) / 2.5 (7) / 3.9 (7) |
 | [D269,127](https://patents.google.com/patent/USD269127S/en) soap bar, 1983 | solid, Class A | 2.3 (8) / 2.6 (5) / 2.1 (9) |
@@ -1267,6 +1272,7 @@ without adjusting to them, except that D281,776 exposed a bug (steps left out on
 | [D281,776](https://patents.google.com/patent/USD281776S/en) switch with a dome, 1985 | refused: dome still lost with the left-out steps, so heights differ | |
 
 So no published drawing of a dome has been built yet; the dome is checked on a known form only (39.9 mm wide for 40, 9.9 high for 10).
+Hollows too: a cup and a dish drawn in simulated ink come back Class A, wall volume within 2 %. D283,868 has a section, but it is broken short and is refused.
 
 Whether the top view is the right way round was decided for four of the first nine, all four correctly as judged by eye; D280,725 has its buttons at opposite ends in the two
 views and came out undetermined, just short of the bar.
@@ -1274,7 +1280,7 @@ views and came out undetermined, just short of the bar.
 Limits, in the order they will bite:
 
 - Boxes with walls, turned bodies, and one round part on top. Handles, spouts, and round parts on an end or a side are not read.
-- A hollow seen only from above (a soap dish) is not modelled: its depth is in none of the three views.
+- A hollow needs the section view. Without one a soap dish comes out solid: its depth is in none of the three views. Walls across the length are taken as upright.
 - The edge route needs a front view. A shaded picture without one still gives one smooth skin.
 - Unlike radii at one corner are rolling balls, so a highlight kinks there.
 - One section shape for the whole length on the smooth route. Two views alone assume an ellipse, which is where the mouse's 2.8 mm goes.

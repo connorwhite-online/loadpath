@@ -326,15 +326,16 @@ def _turned_round(view):
     return np.asarray(a)[::-1, ::-1]
 
 
-def body_with_edges(side, top, front, out, *, length, detail=None):
+def body_with_edges(side, top, front, out, *, length, detail=None, section=None):
     """Three views to a solid with sharp edges where the outlines have sharp
     corners and blends where they are drawn round (`drawingview` reads, `drawnbody` builds, and
     `drawnround` when the front view is a circle or an ellipse; `top` may then be None for a circle).
+    `section`: a hatched section along the length, for hollows (`drawnhollow`).
     The limit is twice what each drawing resolves (`View.error`), since outline and fit both carry it.
 
     Raises ValueError when the views contradict each other: a top view that only matches turned round,
     or front and side heights further apart than the smallest detail kept."""
-    from . import drawnbody, drawnround, viewmatch
+    from . import drawnbody, drawnhollow, drawnround, viewmatch
     from .drawingview import DETAIL, read
 
     def one(view, kind, detail=detail):
@@ -371,9 +372,23 @@ def body_with_edges(side, top, front, out, *, length, detail=None):
     found = {"crossCheck": cross, "topView": round_, "linesRoundMm": lines}
     box = {"side": (length, height), "top": (length, width), "front": (width, height)}
     scale = {n: size[n] / box[n] for n in views}
+    hollows = None
+
+    def emptied(solid):
+        nonlocal hollows
+        if section is None:
+            return solid
+        solid, hollows = drawnhollow.hollowed(solid, cut, views, scale, length, turned)
+        return solid
+
+    if section is not None:
+        cut = one(section, "top" if turned else "side", 0)
+        if cut.ink is None:
+            raise ValueError("expected a line drawing with hatched walls as the section view")
     if turned:
         solid, built = drawnround.turned(views["side"], None if top is None else views["top"], views["front"], length)
-        return {**_held(solid, views, scale, out), "route": "turned", **_told(built), **found, "scoops": built["scoops"],
+        solid = emptied(solid)
+        return {**_held(solid, views, scale, out), "route": "turned", **_told(built), **found, "scoops": built["scoops"], "hollow": hollows,
                 "assumed": ["orthographic views", "the section is the front view's ellipse at every station"]
                 + (["the top view is the same as the side view"] if top is None else [])}
     # a round part standing on the top is made apart from the body it stands on
@@ -386,7 +401,7 @@ def body_with_edges(side, top, front, out, *, length, detail=None):
         if stand:
             solid = stand(solid, built)
             built["sizeMm"] = [width, height, length]
-        return solid, built
+        return emptied(solid), built
 
     solid, built = build()
     held, sides = _held(solid, views, scale, out), "sum"
@@ -402,7 +417,7 @@ def body_with_edges(side, top, front, out, *, length, detail=None):
             solid, built, held, sides = *other, again, "scaled"
         else:
             held = _held(solid, views, scale, out)
-    return {**held, "route": "edges", **_told(built), **found, "sides": sides, "raised": part[2] if part else None,
+    return {**held, "route": "edges", **_told(built), **found, "sides": sides, "raised": part[2] if part else None, "hollow": hollows,
             "assumed": ["orthographic views", "left-right mirror symmetry",
                         "each wall is the sum of the two outlines that show it edge-on" if sides == "sum"
                         else "the sides narrow in proportion to the width; every other wall is the sum of the two outlines that show it edge-on",
@@ -441,14 +456,14 @@ def _held(solid, views, scale, out):
             "faces": quality["counts"]["faces"], "innerLines": viewmatch.confirm(back, views, scale), "quality": quality, "body": None}
 
 
-def body_from_views(side, top, out, *, length, front=None, tolerance_px=None, turn_top=False):
+def body_from_views(side, top, out, *, length, front=None, tolerance_px=None, turn_top=False, section=None):
     """Side, top and optionally front picture (path, array, mask or (n, 2)
     pixel trace) to a closed STEP. Returns a report; `ok` needs a valid solid
     that meets every outline, `quality` is the Class-A grade beside it.
 
     With a front view, line drawings go to `body_with_edges`, and so do pictures
     it follows closer than one smooth skin does. `turn_top`: the top view is
-    drawn end for end, turn it round. `top` may be None when the front view is a circle."""
+    drawn end for end, turn it round. `top` may be None when the front view is a circle. `section`: a hatched lengthwise section, drawn like the side view, for a hollow."""
     from . import classa
     from .step import read_step
     from .surfacing import sew_solid, write_step
@@ -464,12 +479,14 @@ def body_from_views(side, top, out, *, length, front=None, tolerance_px=None, tu
     if top is None:
         if front is None:
             raise ValueError("expected a top view, or a round front view that makes one unnecessary")
-        return body_with_edges(side, None, front, out, length=length)
+        return body_with_edges(side, None, front, out, length=length, section=section)
     drawn = [_line_art(v) for v in (side, top) + (() if front is None else (front,))]
     if any(drawn):
         if front is None:
             raise ValueError("a line drawing needs a front view as well: without it nothing says which corners run lengthwise")
-        return body_with_edges(side, top, front, out, length=length)
+        return body_with_edges(side, top, front, out, length=length, section=section)
+    if section is not None:
+        raise ValueError("a section view goes with line drawings, not with shaded pictures")
 
     def read(view):
         a = view if isinstance(view, (list, np.ndarray)) else None

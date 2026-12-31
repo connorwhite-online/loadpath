@@ -18,6 +18,7 @@ Checked against the known forms of `evals/surfaces/views.py` and on US design pa
 """
 import numpy as np
 
+from .drawingview import DETAIL
 from .drawnbody import Run, _bezier, _part, _round, _runs, _sheet, _split
 
 __all__ = ["ellipse", "turned", "raised"]
@@ -235,6 +236,8 @@ def turned(side, top, front, length):
     size = {k: np.ptp(v.outline[:, 1]) / 2 * scale[k] for k, v in views.items()}
     aspect = a[1] / a[0]                                                # height over width
     if abs(a[1] - a[0]) / 2 <= 2 * front.error:                         # how far the nearest circle misses it
+        aspect = 1.
+    if top is None and abs(aspect - 1) <= DETAIL:                       # no other view speaks for an oval; as far as any two views may differ
         aspect = 1.
     if top is None and aspect != 1.:
         raise ValueError(f"the front view is an ellipse, {abs(aspect - 1):.1%} out of round: a top view is needed for the width")

@@ -1125,6 +1125,7 @@ def main(argv=None):
                                            "when the front view is a circle")
     vs.add_argument("--front", help="width across, height up: sets the section shape, else it is an ellipse")
     vs.add_argument("--length", required=True, type=float, help="the product's length, mm")
+    vs.add_argument("--section", help="hatched section along the length, drawn like the side view: how deep a hollow goes")
     vs.add_argument("--turn-top", action="store_true", help="the top view is drawn end for end: turn it round")
     vs.add_argument("--out", required=True, help="output STEP file")
     rs = sub.add_parser("resurface", help="AI-generated mesh in (Tripo, Meshy), a few faired patches out: symmetry, "
@@ -2977,7 +2978,8 @@ def _views_step(args):
 
     try:
         with _surface_stdout():
-            report = body_from_views(args.side, args.top, args.out, length=args.length, front=args.front, turn_top=args.turn_top)
+            report = body_from_views(args.side, args.top, args.out, length=args.length, front=args.front, turn_top=args.turn_top,
+                                     section=args.section)
     except (ValueError, RuntimeError, OSError) as e:
         print(json.dumps(dict(ok=False, error=str(e))))
         return 2

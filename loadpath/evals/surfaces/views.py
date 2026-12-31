@@ -117,7 +117,8 @@ def sketch(outline, lines=(), px=8, wobble=1.2, tilt=1., stroke=5, seed=0):
 def drawing(name, **pen):
     """Side, top and front line drawings of `block` (one radius all over) or `wedge` (a sharp
     ridge across, round ends, a seam all round) or `domed` (a box with a spherical cap on top), 120 x 60 x 30 mm; `chisel`, a
-    box brought to an edge; `scooped`, a round bottle with a thumb scoop on both sides."""
+    box brought to an edge; `scooped`, a round bottle with a thumb scoop on both sides;
+    `cup` and `dish`, hollow, with a hatched `section`."""
     def box(w, h, r):
         return [(-w, -h, r), (w, -h, r), (w, h, r), (-w, h, r)]
     def cap(half, foot, high):
@@ -127,6 +128,22 @@ def drawing(name, **pen):
         arc = np.column_stack([r * np.sin(t), 5 + high - r + r * np.cos(t)])
         return np.vstack([[[-half, -15], [half, -15], [half, 5]], arc, [[-half, 5]]])
 
+    if name in ("cup", "dish"):
+        import shapely
+        line = lambda w, h: np.array([[-w, -h], [w, -h], [w, h], [-w, h]], float)                      # noqa: E731
+        ring = lambda r: r * np.column_stack([np.cos(t := np.linspace(0, 2 * np.pi, 121)), np.sin(t)])  # noqa: E731
+        if name == "cup":                        # 40 mm round, 120 long, 4 mm walls, open at the right end
+            wall, hole = line(60, 20), np.array([[-56, -16], [60, -16], [60, 16], [-56, 16]], float)
+            shapes = {"side": (wall, ()), "front": (ring(20)[:-1], [ring(16)])}
+        else:                                    # a 120 x 60 x 30 mm box with a 100 x 40 mm dish 12 mm deep, 8 mm rounds in plan
+            wall, rim = line(60, 15), rounded(box(50, 20, 8))
+            hole = np.array([[-50, 3], [50, 3], [50, 15], [-50, 15]], float)
+            shapes = {"side": (wall, ()), "front": (line(30, 15), ()), "top": (line(60, 30), [np.vstack([rim, rim[:1]])])}
+        cut = shapely.Polygon(wall).difference(shapely.Polygon(hole))
+        hatch = [shapely.LineString([(c - 40, -40), (c + 40, 40)]).intersection(cut) for c in np.arange(-100, 100, 2.5)]
+        hatch = [np.asarray(g.coords) for h in hatch for g in getattr(h, "geoms", [h]) if g.length > 1]
+        shapes["section"] = wall, [np.vstack([hole, hole[:1]]), *hatch]
+        return {n: sketch(c, lines, seed=k, **pen) for k, (n, (c, lines)) in enumerate(shapes.items())}
     if name == "scooped":                        # a 40 mm rod with a 16 mm neck and two flat thumb scoops, 120 mm long
         z = np.linspace(-40, 20, 121)
         floor = 12 + ((z + 10) / 30) ** 2 * 8                       # 8 mm deep in the middle, out at both ends
