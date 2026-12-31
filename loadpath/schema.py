@@ -538,6 +538,107 @@ _HARDWARE = {
         "surface": {"enum": ["ground", "machined", "cold-drawn", "hot-rolled", "forged"]}},
     "additionalProperties": False}
 
+_NUM = {"type": "number"}
+
+
+def _pos(text):
+    return {**_POS, "description": text}
+
+
+_AT = {"type": "number", "minimum": 0, "description": "mm from the shaft's start"}
+_MACHINE_ELEMENT = {
+    "type": "object",
+    "description": "A shaft, spring, spur gear or fillet weld read by its textbook closed forms "
+                   "(machine_elements.py, report.machineElements). It does not shape the part. shaft: axis, segments, "
+                   "bearings, loads. spring: wireDiameter, meanDiameter or outerDiameter, coils, force. gear: module, "
+                   "teeth, mateTeeth, face, torque. weld: leg, lines or circles, and support or force + at.",
+    "required": ["id", "type"],
+    "properties": {
+        "id": {"type": "string"},
+        "type": {"enum": ["shaft", "spring", "gear", "weld"]},
+        "material": {"anyOf": [{"type": "string"}, {"type": "object"}],
+                     "description": "a library material or {E, nu, strength, density}; \"part\" is the study's own. "
+                                    "Its own S-N curve is used for fatigue when `ultimate` is not given. Default: "
+                                    "steel's stiffness, music wire for a spring"},
+        "E": _POS, "nu": _NUM, "density": _pos("g/cm3"), "G": _pos("spring: shear modulus, MPa"),
+        "yield": _pos("yield strength, MPa (weld: the plate's, as welded)"),
+        "ultimate": _pos("tensile strength, MPa: turns on steel's endurance limit for a shaft or gear"),
+        "safetyFactor": _pos("asked of its strength checks (default the goal's; a weld's allowable has one inside: 1)"),
+        "surface": {"enum": ["ground", "machined", "cold-drawn", "hot-rolled", "forged"]},
+        "reliability": {"type": "number", "description": "0.90 (default) to 0.9999"},
+        "rpm": {"type": "number", "minimum": 0}, "hours": _pos("life at rpm"), "cycles": _pos("load cycles over its life"),
+        "axis": {**_VEC3, "description": "shaft: direction from its start, in the study's frame like its forces"},
+        "segments": {"type": "array", "minItems": 1, "description": "shaft: its steps end to end", "items": {
+            "type": "object", "required": ["length", "diameter"], "additionalProperties": False, "properties": {
+                "length": _POS, "diameter": _POS, "bore": {"type": "number", "minimum": 0},
+                "fillet": _pos("radius at the shoulder where this step starts; none is read as a sharp corner"),
+                "Kf": _pos("fatigue factor there instead (keyway, groove)"), "Kfs": _POS}}},
+        "bearings": {"type": "array", "minItems": 1, "items": {
+            "type": "object", "required": ["at"], "additionalProperties": False, "properties": {
+                "at": _AT, "kind": {"enum": ["ball", "cylindrical", "tapered", "self-aligning", "bushing"],
+                                    "description": "sets the slope it tolerates (a bushing: give maxSlope)"},
+                "maxSlope": _pos("rad"), "stiffness": _pos("radial, N/mm (default rigid)"),
+                "clamped": {"type": "boolean", "description": "holds the slope too (a shaft fixed in a wall)"},
+                "thrust": {"type": "boolean", "description": "takes the axial load"},
+                "seat": {"type": "string", "description": "the study region it sits in: warns when the load cases put "
+                                                          "less there than the shaft does"}}}},
+        "loads": {"type": "array", "items": {
+            "type": "object", "required": ["at"], "additionalProperties": False, "properties": {
+                "at": _AT, "force": {**_VEC3, "description": "N"}, "moment": {**_VEC3, "description": "bending, N·mm"},
+                "torque": {"type": "number", "description": "about the axis, N·mm; the shaft's must add up to zero"},
+                "maxSlope": _pos("rad here (0.0005 for an uncrowned spur gear)"), "maxDeflection": _pos("mm here")}}},
+        "masses": {"type": "array", "description": "discs on the shaft, for its critical speed", "items": {
+            "type": "object", "required": ["at", "mass"], "additionalProperties": False,
+            "properties": {"at": _AT, "mass": _pos("kg")}}},
+        "rotating": {"type": "boolean", "description": "shaft: bending reverses each turn (default: rpm given)"},
+        "maxDeflection": _pos("shaft: mm anywhere on it"),
+        "minCriticalRatio": _pos("critical speed over rpm (default 2)"),
+        "kind": {"enum": ["compression", "extension", "torsion"], "description": "spring (default compression)"},
+        "wire": {"enum": ["music", "oil-tempered", "hard-drawn", "chrome-vanadium", "chrome-silicon", "302"]},
+        "wireDiameter": _POS, "meanDiameter": _POS, "outerDiameter": _POS,
+        "activeCoils": _POS, "totalCoils": _pos("active coils follow from `ends`"),
+        "ends": {"enum": ["plain", "plain-ground", "squared", "squared-ground"]},
+        "freeLength": _pos("compression spring: turns on the solid, clash and buckling checks"),
+        "force": {"anyOf": [{"type": "number"}, _VEC3], "description": "spring: largest working force, N. weld: vector, N"},
+        "minForce": {"type": "number", "minimum": 0}, "deflection": _pos("spring: instead of force, mm"),
+        "moment": {"anyOf": [{"type": "number"}, _VEC3], "description": "torsion spring: N·mm. weld: vector, N·mm"},
+        "angle": _pos("torsion spring: instead of moment, degrees"),
+        "legs": {"type": "array", "items": _NUM, "description": "torsion spring: leg lengths, mm"},
+        "rod": _pos("torsion spring: the rod it winds on, mm"),
+        "rate": _pos("spring rate wanted, N/mm"), "rateTolerance": _pos("share of it (default 0.05)"),
+        "initialTension": {"type": "number", "minimum": 0}, "hookRadius": _POS,
+        "hookBend": _pos("extension spring: radius of the bend from coil to hook"),
+        "endFixity": _pos("buckling end condition (default 0.5, flat plates; 0.7, 1, 2)"),
+        "guided": {"type": "boolean", "description": "on a rod or in a bore, so it cannot buckle"},
+        "frequency": _pos("working rate, Hz: the surge check"), "peened": {"type": "boolean"},
+        "module": _pos("mm"), "teeth": {"type": "integer", "minimum": 5}, "mateTeeth": {"type": "integer", "minimum": 5},
+        "face": _pos("gear face width, mm"), "pressureAngle": _pos("degrees (default 20)"),
+        "shift": {"type": "number", "description": "profile shift, modules"}, "mateShift": _NUM,
+        "addendum": _pos("modules (default 1)"), "dedendum": _pos("modules (default 1.25)"),
+        "rootRadius": _pos("tip radius of the cutting rack, mm (default 0.38 modules)"),
+        "torque": _pos("gear: N·mm on it"), "tangentialForce": _pos("or the tooth force, N (one mesh's share)"),
+        "loadAt": {"enum": ["single", "tip"], "description": "where the full load acts: the outer point of single pair "
+                                                             "contact (default) or the tip (inaccurate teeth)"},
+        "accuracy": {"type": "number", "minimum": 3, "maximum": 11, "description": "AGMA Qv (default 6)"},
+        "overload": _pos("shock factor (default 1)"),
+        "loadDistribution": _pos("face load factor (default AGMA's for a commercial unit)"),
+        "reversing": {"type": "boolean", "description": "an idler or planet: teeth bent both ways"},
+        "bendingLimit": _pos("allowable root stress, MPa"), "contactLimit": _pos("allowable Hertz pressure, MPa"),
+        "mateMaterial": {"anyOf": [{"type": "string"}, {"type": "object"}]},
+        "leg": _pos("fillet weld leg, mm"),
+        "lines": {"type": "array", "description": "weld: straight beads as [[x, y, z], [x, y, z]]",
+                  "items": {"type": "array", "items": _VEC3, "minItems": 2, "maxItems": 2}},
+        "circles": {"type": "array", "items": {
+            "type": "object", "required": ["center", "axis", "radius"], "additionalProperties": False,
+            "properties": {"center": _VEC3, "axis": _VEC3, "radius": _POS}}},
+        "support": {"type": "string", "description": "weld: the support it stands for, by its name in report.reactions "
+                                                     "(a region id, or supports[N]); its load is that reaction"},
+        "at": {**_VEC3, "description": "weld: where force and moment act"},
+        "electrodeStrength": _pos("MPa (default 482, E70)"),
+        "metal": {"enum": ["steel", "aluminium"], "description": "weld fatigue class"},
+        "loadRatio": {"type": "number", "maximum": 1, "description": "weld fatigue: least over largest load (default 0)"}},
+    "additionalProperties": False}
+
 _FASTENER = {
     "type": "object",
     "description": "A bolted joint as an interface: bearing rings or a thread sleeve are preserved, the bore "
@@ -2067,6 +2168,10 @@ STUDY_SCHEMA = {
         "hardware": {"type": "array", "items": {"$ref": "#/$defs/hardware"},
                      "description": "Bought bearings, pins and shafts read against the seats' reactions: static "
                                     "and life ratings, bending and shear, fatigue (report.hardware)."},
+        "machineElements": {"type": "array", "items": {"$ref": "#/$defs/machineElement"},
+                            "description": "Shafts, springs, spur gears and fillet welds read by closed forms: "
+                                           "deflection, critical speed, rate, tooth root and throat stress "
+                                           "(report.machineElements)."},
         "fuses": {"type": "array", "items": {"$ref": "#/$defs/fuse"},
                   "description": "Designed weak links: a printed shear pin or tension link that holds every "
                                  "service load and breaks before the part behind it does. Each is sized from "
@@ -2489,7 +2594,8 @@ STUDY_SCHEMA = {
     "additionalProperties": False,
     "$defs": {**_SHAPES, "shape": _SHAPE, "region": _REGION, "keepOut": _KEEP_OUT, "support": _SUPPORT,
               "switchClearance": _SWITCH_CLEARANCE,
-              "load": _LOAD, "loadCase": _LOAD_CASE, "material": _ONE_MATERIAL, "fastener": _FASTENER, "hardware": _HARDWARE, "goal": _GOAL,
+              "load": _LOAD, "loadCase": _LOAD_CASE, "material": _ONE_MATERIAL, "fastener": _FASTENER, "hardware": _HARDWARE,
+              "machineElement": _MACHINE_ELEMENT, "goal": _GOAL,
               "fuse": _FUSE, "stockMember": _STOCK_MEMBER, "stockJoint": _STOCK_JOINT, "stockMaterial": _STOCK_MATERIAL},
 }
 

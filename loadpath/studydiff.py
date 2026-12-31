@@ -178,6 +178,7 @@ READS: dict[str, frozenset] = {
     # the geometry and its loads
     "designSpace": frozenset({_D}), "preserve": frozenset({_D}), "keepOut": frozenset({_D}),
     "retain": frozenset({_D}), "fasteners": frozenset({_D}), "hardware": frozenset({_D}),
+    "machineElements": frozenset({_D}),
     "fuses": frozenset({_D}), "stock": frozenset({_D}), "supports": frozenset({_D}),
     "skin": frozenset({_D}), "shroud": frozenset({_D}), "_shroud": frozenset({_D}),
     "symmetry": frozenset({_D}), "minMember": frozenset({_D, _O, _M}),

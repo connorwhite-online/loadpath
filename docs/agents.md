@@ -73,7 +73,9 @@ The server lists its tools, parameters and descriptions itself (MCP `tools/list`
    whole design space as a solid bar and warns when even that cannot hold
    the load. Bought bearings, pins and shafts go in `hardware` (their
    ratings are checked against the reactions on their seats,
-   `report.hardware`); a screw's pull against its clamp is
+   `report.hardware`). A shaft's deflection and critical speed, a spring, a
+   spur gear's teeth or a fillet weld go in `machineElements`
+   (`report.machineElements`; `loadpath_check` reads them before a solve). A screw's pull against its clamp is
    `report.joints[].separationMargin`.
 5. **Iterate on the problem, not the shape.** Too heavy: is the design space
    bigger than it needs to be, or a load case unrealistic? Fails the goal:

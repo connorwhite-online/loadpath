@@ -240,6 +240,9 @@ def check_study(raw, base_dir: str | None = None) -> dict:
                      f"and layer bond {s.process.interlayer:g} of the in-plane strength.{how} Name the process "
                      "if it is made another way, or \"process\": \"none\" for an ideal solid.")
     warnings += _envelope_warnings(s)
+    if s.raw.get("machineElements"):
+        from .machine_elements import standalone_warnings
+        warnings += standalone_warnings(s)
     warnings += _preserve_cut(s)
     notes += _resting_supports(s)
     notes += _glued_faces(s, warnings)

@@ -578,7 +578,7 @@ not the agent, decides (docs/agents.md). Left as notes, none built:
 | 14b | Rigid linkage synthesis | `mechanism` designs compliant members only; a four- or six-bar that traces a path (and its transmission angle) is not offered |
 | 14c | DFM for machined, moulded and sheet parts | `dfm_reference` holds printing limits (Materialize); corner radii against the tool, draft, wall ratios, hole depth, and a process choice by volume are not checked, so loadpath cannot say when not to print |
 | 14d | Material selection by performance index | the material library holds the cards; ranking them for a stated function (stiff beam, light tie) by an Ashby index is left to the agent |
-| 14e | Gears, springs, welds and shaft deflection | hardware.py covers bearings, pins and shafts' strength; the others, and the shaft's deflection and critical speed, need the whole shaft |
+| 14e | Gears, springs, welds and shaft deflection | Done 2026-12-31 (`machineElements`, machine_elements.py): deflection, critical speed, spring rate and stress, spur tooth root and weld throat, each against published worked answers. Left: helical, bevel and worm gears, butt welds, gyroscopic whirl |
 | 14f | Beam anchor beyond cantilevers | handcalc.beam reads one support carrying a single force; several supports (a beam on two) need the section's shear and the reactions' split, which the statics closure checks only in total |
 
 ## One piece: the state the load cases leave out

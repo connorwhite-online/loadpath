@@ -3057,6 +3057,10 @@ def _verify_part(study: Study, mesh, max_cells: int = 60_000, min_pitch: float |
         if hc:
             report["handCalc"] = hc
             report.setdefault("warnings", []).extend(hcwarn)
+    if (study.raw or {}).get("machineElements"):
+        from .machine_elements import machine_element_rows
+        report["machineElements"], mwarn = machine_element_rows(study, report.get("reactions"), goal_sf)
+        report.setdefault("warnings", []).extend(mwarn)
     if goal_sf and not study.self_equilibrated:
         # the safety factor holds against buckling too (study._margin). Read
         # for every part, however far under its stress safety factor: the

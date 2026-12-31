@@ -67,7 +67,8 @@ buckling, printability) you can report to the user, and a hand calculation
 stress against the solve's peak, flagged when the solve reads over 15% under it).
 `check` also warns when even the whole design space as a solid bar cannot hold
 a load. Bought bearings, pins and shafts go in `hardware` and are read against
-the reactions on their seats (`report.hardware`). The validator decides: never
+the reactions on their seats (`report.hardware`). Shafts (deflection, critical
+speed), springs, spur gear teeth and fillet welds go in `machineElements`. The validator decides: never
 write a pass yourself or change a limit after seeing a result.
 
 ## Workflow
