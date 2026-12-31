@@ -48,6 +48,12 @@ rounded corners, creased shells, Class-A cars) are kept as reserve pieces R1 to 
 **F6. Function parts with no route today.** [#143](https://github.com/connorwhite-online/loadpath/issues/143) snap fits and living hinges by strain; [#144](https://github.com/connorwhite-online/loadpath/issues/144) ducts from
 their ports; [#145](https://github.com/connorwhite-online/loadpath/issues/145) shafts, springs, gears and welds. Reserve: R9 material choice, R11 beams on several supports.
 
+**F10. Fit and assembly checks that can be relied on.** Connor, 2026-12-31: hyper-reliable fit and assembly checks for
+components in enclosures and assemblies. The standard is [FIT.md](FIT.md). [#239](https://github.com/connorwhite-online/loadpath/issues/239) parent (broad); pieces [#240](https://github.com/connorwhite-online/loadpath/issues/240)
+a way in that holds at the worst size, [#241](https://github.com/connorwhite-online/loadpath/issues/241) screws and fastenings found, not believed, [#242](https://github.com/connorwhite-online/loadpath/issues/242) the halves close and each
+snap engages (first: five of six faults missed so far are in how a product closes), [#243](https://github.com/connorwhite-online/loadpath/issues/243) every fit at its worst case, [#244](https://github.com/connorwhite-online/loadpath/issues/244) room for cables, plugs
+and fingers, [#245](https://github.com/connorwhite-online/loadpath/issues/245) mechanical assemblies. #242 touches `interior.py` only after #240 has moved the way-in code out.
+
 **Status, 2026-12-31 evening (0.1.11 released).** Landed and closed: F1.2 to F1.4 (#127 to #129), F2.1 (#130), F3.2 and F3.3
 (#134, #135), all of F4 (#136 to #138, then #182 bent sheet and #188 drawings from the F4.5 and F4.6 pieces), F5.1, F5.3 and F5.4
 (#139, #141, #142) and all of F6 (#143 to #145). Still open: F1.1 (#126, the harness the other F1 pieces use), F2.2 and F2.3
