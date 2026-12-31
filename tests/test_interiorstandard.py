@@ -315,3 +315,30 @@ def test_a_thin_peg_that_a_knock_snaps_fails(wide, verdict):
     assert got["shell"]["verdict"] == verdict and got["lid"]["verdict"] == "pass"
     t = min(std.standing(p["parts"][0]["shape"], 2, 1), key=lambda t: t["area"])
     assert t["bend"] == pytest.approx(6 * 2 ** 0.5 * 7.7 / wide ** 3, rel=0.05) and t["at"][:2] == pytest.approx([30 + wide / 2, 20 + wide / 2], abs=wide)
+
+
+@pytest.mark.parametrize("gap, process, filled, verdict", [(0.6, "sls", False, "fail"), (1.5, "sls", False, "pass"),
+                                                           (0.6, "fdm", False, "info"), (0.6, "sls", True, "pass")])
+def test_two_ribs_too_close_to_clear_of_powder_fail(gap, process, filled, verdict):
+    # two 1.2 mm ribs, 10 long and 5 tall (the 67 mm puck's stood 0.6 apart, #214)
+    ribs = box((10, 1.2, 5), (30, 15, 1.5)) + box((10, 1.2, 5), (30, 16.2 + gap, 1.5))
+    p = product(shell(1.5) + ribs, [BLOCK])
+    p["parts"][0]["process"] = process
+    if filled:
+        p["components"].append({"id": "flex", "shape": tm(box((10, gap - 0.2, 5), (30, 16.3, 1.6)))})
+    r = std.slots(_Reading(p, None))["rows"][0]
+    assert r["verdict"] == verdict, r
+    if verdict in ("fail", "info"):
+        assert r["value"] == 1 and "0.6 mm wide" in r["why"] and r["at"][1] == pytest.approx(16.5, abs=0.1)
+
+
+@pytest.mark.parametrize("tall, count", [(0.0, 0), (0.15, 0), (0.5, 1)])
+def test_a_rib_with_a_saw_tooth_top_fails(tall, count):
+    # teeth 0.8 mm long down one edge of a sloped top; below what a printed face can be out they do not count
+    sh = pytest.importorskip("shapely")
+    top = [(x * 0.8, 8 - 0.4 * x + (tall if x % 2 else 0.0)) for x in range(16)]
+    rib = trimesh.creation.extrude_polygon(sh.Polygon([(0, 0)] + top + [(top[-1][0], 0)]), 0.6)
+    got = std._teeth(rib)
+    assert (len(got) >= count) if count else not got
+    if count:
+        assert got[0][0] >= 8 and got[0][1] > 8

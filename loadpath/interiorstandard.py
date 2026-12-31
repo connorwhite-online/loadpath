@@ -39,6 +39,14 @@ behind it. `interior.grade` runs these on the same columns as its own.
 - `press`: a push at the middle of each stretch of outer wall with nothing
   behind it, read as a clamped round plate (Roark: w = F R^2 / 16 pi D at
   the centre). Curvature stiffens a real wall, so this reads high there.
+- `slots`: air between two faces of one powder-bed part, narrower than the
+  thinner of the walls beside it and deeper than it is wide, with nothing in
+  it: powder stays there, and two ribs that close should be one. No published
+  slot width was found for nylon powder, so the ribs' own thickness sets it.
+  Read square to the axes. No maker's part here is a powder one, so theirs
+  are listed and not judged.
+- `teeth`: sharp edges that run to and fro five times or more in a row, by
+  more than TOOTH: grid steps the smoothing did not reach. Makers' CAD: none.
 - `posts`: what stands up free inside a part (pegs, stubs, short ribs), as a
   cantilever pushed sideways at its tip with 10 N from its weakest side: the
   sections of the part across the way it opens, followed from each tip down to
@@ -86,6 +94,7 @@ LUMPY = 15.0                # % of the inner face of a wall: a choice (six maker
 BEND = (0.02, 0.1)          # 1/mm: 0.02 strays 0.25 mm in 10 mm, what a printed face can be out; past 0.1 it is a blend
 STAND = 3.0                 # thicknesses a rib may stand: SOURCES "ribs"
 SHUT = 10.0                 # % of a drawn slot that may be filled, past the process's accuracy at its edge: a choice (makers 0 to 6)
+TOOTH = 0.25                # mm: what a printed face can be out, as BEND; a mesh's own diagonals across an edge make 0.2
 SOFT = 200.0                # MPa: rubber-like (TPU 95A is about 30 to 70); such a wall is meant to give
 
 
@@ -762,6 +771,138 @@ def standing(mesh, axis: int, side: int, step: float = 0.3) -> list[dict]:
             here.append((q, mine))
         above = here
     return tips
+
+
+def _slots(r, b) -> list[dict]:
+    """The narrow air gaps of a part, widest patch first (see `slots`)."""
+    from scipy import ndimage
+
+    from .interior import TOUCH, Columns, _shared
+    out = []
+    for k in range(3):
+        c = r.cols(b.id, k)
+        i = np.flatnonzero(c.cell[1:] == c.cell[:-1])
+        wide, side = c.lo[i + 1] - c.hi[i], np.minimum((c.hi - c.lo)[i], (c.hi - c.lo)[i + 1])
+        ok = (wide > TOUCH) & (wide < side)
+        i, wide, side = i[ok], wide[ok], side[ok]
+        air = Columns(k, c.u0, c.v0, c.h, c.nu, c.nv, c.cell[i], c.hi[i], c.lo[i + 1])
+        free = np.ones(len(i), bool)                    # a lip's groove or a seat has its part in it
+        for o in list(r.groups) + [x.id for x in r.parts if x is not b]:
+            free &= _shared(air, r.cols(o, k))[0] <= TOUCH
+        if not free.any():
+            continue
+        air, wide, side = air.take(free), wide[free], side[free]
+        m = air.mask()
+        lab, n = ndimage.label(m)
+        own, deep = lab.ravel()[air.cell], (2 * c.h * ndimage.distance_transform_edt(m) - c.h).ravel()[air.cell]
+        for q in range(1, n + 1):
+            j = np.flatnonzero(own == q)
+            w, d = float(np.median(wide[j])), float(deep[j].max())
+            if d > w + c.h:
+                a = j[len(j) // 2]
+                out.append({"width": round(w, 2), "depth": round(d, 2), "area": round(len(j) * c.h ** 2, 1),
+                            "beside": round(float(np.median(side[j])), 2),
+                            "at": c.at(air.cell[a], 0.5 * (air.lo[a] + air.hi[a]))})
+    return sorted(out, key=lambda q: -q["area"])
+
+
+def slots(r) -> dict:
+    """Air between two ribs of a part that is too narrow to clear of powder."""
+    from .interior import _measure, _row
+    from .processcheck import POWDER
+    rows = []
+    for b in r.parts:
+        got, pr = _slots(r, b), b.d.get("process")
+        powder = (pr.get("type") if isinstance(pr, dict) else pr) in POWDER
+        if not got:
+            rows.append(_row(b.id, 0, "pass" if powder else "info", "no slot narrower than the walls beside it", unit="slots"))
+            continue
+        q = got[0]
+        rows.append(_row(b.id, len(got), "fail" if powder else "info",
+                         f"{len(got)} narrow slot{'s' if len(got) > 1 else ''}, the largest {q['width']:g} mm wide and "
+                         f"{q['depth']:g} deep between walls of {q['beside']:g}" + (": powder stays in it" if powder else ""),
+                         unit="slots", limit={"max": 0}, at=q["at"], slots=got[:10],
+                         fix="join the two ribs into one, or part them by more than their thickness"))
+    return _measure("slots", "No slot too narrow to clear of powder", rows, ("process",))
+
+
+def _straightened(p, tol):
+    """The corners of polyline `p` that stand farther than `tol` off the line through those kept."""
+    keep, todo = {0, len(p) - 1}, [(0, len(p) - 1)]
+    while todo:
+        a, b = todo.pop()
+        if b - a < 2:
+            continue
+        d, q = p[b] - p[a], p[a + 1:b] - p[a]
+        n = np.linalg.norm(d)
+        off = np.linalg.norm(q - np.outer(q @ d, d) / n ** 2 if n > 1e-9 else q, axis=1)
+        i = int(off.argmax())
+        if off[i] > tol:
+            keep.add(a + 1 + i)
+            todo += [(a, a + 1 + i), (a + 1 + i, b)]
+    return p[sorted(keep)]
+
+
+def _teeth(mesh, sharp=25.0, turn=30.0, most=2.0, least=5) -> list[tuple]:
+    """[(teeth, mm long, at)] of the ragged runs of a mesh's sharp edges:
+    each edge line, straightened to TOOTH, turning back `least` times or more
+    in a row by over `turn` degrees within `most` mm."""
+    m = mesh.copy()
+    m.merge_vertices(digits_vertex=4)
+    v, e = m.vertices, m.face_adjacency_edges[m.face_adjacency_angles > np.radians(sharp)]
+    at, used, out = {}, np.zeros(len(e), bool), []
+    for i, (a, b) in enumerate(e):
+        at.setdefault(a, []).append((b, i))
+        at.setdefault(b, []).append((a, i))
+
+    def walk(a, b):
+        line = [a, b]
+        while True:                                      # on along the straightest edge not walked yet
+            d, best = v[line[-1]] - v[line[-2]], (-0.5, None, None)
+            for x, j in at[line[-1]]:
+                if not used[j]:
+                    w = v[x] - v[line[-1]]
+                    best = max(best, (float(w @ d) / (np.linalg.norm(w) * np.linalg.norm(d) + 1e-12), x, j),
+                               key=lambda q: q[0])
+            if best[1] is None:
+                return line
+            used[best[2]] = True
+            line.append(best[1])
+    for i, (a, b) in enumerate(e):
+        if used[i]:
+            continue
+        used[i] = True
+        p = _straightened(v[walk(b, a)[::-1][:-2] + walk(a, b)], TOOTH)
+        if len(p) < least + 2:
+            continue
+        d = np.diff(p, axis=0)
+        n = np.linalg.norm(d, axis=1)
+        x = np.cross(d[:-1], d[1:]) / (n[:-1] * n[1:])[:, None]
+        bent = (np.linalg.norm(x, axis=1) > np.sin(np.radians(turn))) & (n[:-1] < most) & (n[1:] < most)
+        back = bent[:-1] & bent[1:] & (np.einsum("ij,ij->i", x[:-1], x[1:]) < 0)
+        run = 0
+        for j, yes in enumerate(np.r_[back, False]):
+            if yes:
+                run += 1
+                continue
+            if run + 1 >= least:
+                out.append((run + 1, float(n[j - run:j + 2].sum()), [round(float(q), 1) for q in p[j - run // 2]]))
+            run = 0
+    return sorted(out, key=lambda q: -q[1])
+
+
+def teeth(r) -> dict:
+    """Edges left as saw teeth."""
+    from .interior import _measure, _row
+    rows = []
+    for b in r.parts:
+        got = _teeth(b.mesh)
+        long = sum(q[1] for q in got)
+        rows.append(_row(b.id, long, "fail" if got else "pass", "no ragged edge" if not got else
+                         f"{len(got)} edge{'s' if len(got) > 1 else ''} run in saw teeth for {long:.0f} mm in all",
+                         limit={"max": 0}, at=got[0][2] if got else None,
+                         fix="draw the edge as a line; the teeth are steps of the grid it was made on"))
+    return _measure("teeth", "Edges run clean", rows, ("process",))
 
 
 def posts(r) -> dict:

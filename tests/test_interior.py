@@ -29,13 +29,13 @@ def tray(play=0.5, offset=0.0, lid=True, held="snap", ribs=True, solid=False):
     each pair of ribs, its port `offset` mm off the opening's middle in y."""
     shell = box((60, 40, 20), (0, 0, 0)) - box((57, 37, 20), (1.5, 1.5, 1.5))
     b = np.array([4.0, 10.0, 6.0])           # the board's low corner
-    shell += box((30, 20, 4.5), (b[0], b[1], 1.5))                          # the pad under it
+    h = play / 2 if ribs else 0.0
+    shell += box((30 + 2 * h, 20 + 2 * h, 4.5), (b[0] - h, b[1] - h, 1.5))  # the pad under it, up to the ribs: no slot
     if not solid:
         shell -= box((26, 16, 4), (b[0] + 2, b[1] + 2, 0))              # hollow from below
     if ribs:
-        h = play / 2
         shell += box((1.5, 20, 8.5), (b[0] + 30 + h, b[1], 1.5))              # behind it in x
-        shell += box((1.5, 20, 8.5), (b[0] - h - 1.5, b[1], 1.5))
+        shell += box((b[0] - h - 1.5, 20, 8.5), (1.5, b[1], 1.5))             # and before it, out to the wall
         shell += box((30, 1.5, 8.5), (b[0], b[1] - h - 1.5, 1.5)) + box((30, 1.5, 8.5), (b[0], b[1] + 20 + h, 1.5))
     port = box((2, 9, 3), (b[0] - 2, b[1] + 5.5 + offset, b[2] + 1.6))
     shell -= box((5, 11, 5), (-1, b[1] + 4.5, b[2] + 0.6))

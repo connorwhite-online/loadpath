@@ -20,7 +20,9 @@
     "openings": 2,
     "assembly": 1,
     "smooth": 1,
-    "material": 2
+    "material": 2,
+    "slots": 2,
+    "teeth": 2
    }
   },
   "brief": {
