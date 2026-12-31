@@ -76,7 +76,7 @@ under the same `format`.
 | `openings` | the port's face against the opening in front of it: centring, room round it (round its mouth when it stands behind the wall), share covered | floor |
 | `openings` | plug reach: how far the port's face is inside the surface | USB-IF: 0.2 mm, at most 0.45, or an opening the largest overmould fits |
 | `openings` | each opening the brief drew, slot by slot, against the housing alone (the dome or socket that fills it does not count) | at most 10% of a slot filled |
-| `assembly` | taken apart by straight pulls, the given way in, up to three slides and a pull, or a tilt and a slide; a declared snap may flex past its undercut if a beam as long as the part could; what closes the product is fastened | it fits |
+| `assembly` | taken apart by straight pulls, the given way in (walked with its turns), up to three slides and a pull, or a tilt and a slide; a declared snap may flex past its undercut if a beam as long as the part could; what closes the product is fastened | it fits |
 | `pieces` | bodies in each part; the rest is read on the largest | 1 |
 | `seams` | each printed part against the others: how far it slides before a lip, tongue or groove stops it | within 2 x the two faces' accuracy, every way but the one it comes off; screws may do it instead |
 | `walls` | the thinnest wall the process can form; spread of thickness | the process's minimum wall; a filament skin flat on the bed, 0.5 mm |

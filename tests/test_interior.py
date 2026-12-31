@@ -347,3 +347,17 @@ def test_what_printing_closes_in_a_seat_warns_and_never_fails(good):
     r = row(good, "clearance", "board along x")              # 0.5 mm drawn, 0.36 needed, SLS walls grow into it
     assert r["closes"] > 0 and r["verdict"] == ("warn" if 0.5 - r["closes"] < FLOOR - 0.005 else "pass") and "printed" in r["why"]
     assert good["ok"]
+
+
+@pytest.mark.parametrize("turn, clear", [(15.0, True), (3.0, False)])
+def test_the_way_in_a_design_gives_is_walked_with_its_turns(turn, clear):
+    # a 30 x 20 x 2 board under a lip at one end, a 2 mm wall 1 mm off the other: 15 degrees lifts it over, 3 does not
+    from loadpath.interior import _Reading, _written_way
+    tray = box((37.5, 24, 2), (-5, -12, -2.1)) + box((3, 24, 8.1), (-5, -12, -2.1)) + box((7, 24, 2), (-5, -12, 4)) \
+        + box((1.5, 24, 4.1), (31, -12, -2.1))
+    a = np.radians(turn)
+    p = {"parts": [{"id": "tray", "shape": tm(tray), "process": "sls", "material": "pa12"}],
+         "components": [{"id": "board", "mass": 0.003, "shape": tm(box((30, 20, 2), (0, -10, 0))),
+                         "insertFrom": [{"turn": turn, "about": "-y", "at": [0, 0, 0]}, {"toward": [np.cos(a), 0, np.sin(a)]}]}]}
+    way = _written_way(_Reading(p, None), "board", ["tray"])
+    assert (way is not None) == clear and (not clear or way[0]["turn"] == 15.0)

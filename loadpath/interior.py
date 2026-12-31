@@ -1050,7 +1050,7 @@ def _assembly(r: _Reading, travel) -> dict:
 
     def take(turn, ext):
         # the quick looks first; the search for a longer way is slow
-        for find in (_way_out, _snap_way, _slid_way, _hinged_way):
+        for find in (_way_out, _written_way, _snap_way, _slid_way, _hinged_way):
             for x in turn:
                 way = find(r, x, [o for o in left if o != x] + [keep])
                 if way:
@@ -1127,6 +1127,43 @@ def _way_out(r: _Reading, x, others):
         done.append(toward if not math.isfinite(L) else {"toward": toward, "length": L})
         at[k] += side * (L if math.isfinite(L) else 0.0)
     return done
+
+
+def _written_way(r: _Reading, x, others):
+    """The way in the design gives (`insertFrom`), where it turns or runs
+    aslant: walked 0.5 mm at a time, clear when at no pose the part stands more
+    than 2 x TOUCH deeper in `others` than where it sits. Depth is the least
+    of the three axes', since a face sliding along a wall shares a long
+    stretch with it along the wall and next to none across."""
+    from .motion import legs_from_spec, legs_to_spec, poses
+    ins = r.comps[x].d.get("insertFrom") if x in r.groups else None
+    if ins is None or _way_out_reads(ins):
+        return None
+    legs = legs_from_spec(ins)
+    tri = np.concatenate([np.array(r.mesh(i).triangles, float) for i in r.members(x)])
+    m = int(max(r.hi - r.lo) / r.h / 2)
+    wall = [union([r.cols(o, k) for o in others]).wide(m) for k in range(3)]
+    frame = {k: (w.u0, w.v0, w.h, w.nu, w.nv) for k, w in enumerate(wall)}
+
+    def depth(R, t, limit):
+        """The least axis's deepest shared stretch, or the first under `limit`."""
+        d, moved = math.inf, _Tri(tri @ R.T + t)
+        for k in range(3):
+            d = min(d, _overlap(Columns.of(moved, k, frame).inner(), wall[k])[0])
+            if d <= limit:
+                break
+        return d
+
+    limit = depth(np.eye(3), np.zeros(3), TOUCH) + 2 * TOUCH
+    if any(depth(R, t, limit) > limit for R, t, _ in poses(legs, tri.reshape(-1, 3), r.lo, r.hi, step=0.5)):
+        return None
+    return legs_to_spec(legs)
+
+
+def _way_out_reads(ins) -> bool:
+    """Is this way in slides along the axes only? `_way_out` reads those."""
+    return isinstance(ins, str) or isinstance(ins, list) and all(
+        isinstance(v, str) or isinstance(v, dict) and isinstance(v.get("toward"), str) for v in ins)
 
 
 def _snap_way(r: _Reading, x, others):
@@ -1253,7 +1290,7 @@ def _say_leg(w) -> str:
         return f"{w['toward']} past its snaps ({w['past']:g} mm of undercut, as declared; their strain is not read)"
     if "turn" in w:
         return f"a {w['turn']:g} degree turn about {w['about']}"
-    to = w["toward"] if isinstance(w["toward"], str) else "[" + ", ".join(f"{q:g}" for q in w["toward"]) + "]"
+    to = w["toward"] if isinstance(w["toward"], str) else "[" + ", ".join(f"{q:.2g}" for q in w["toward"]) + "]"
     return f"{w['length']:g} mm {to}" if w.get("length") is not None else to
 
 
