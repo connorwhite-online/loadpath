@@ -71,7 +71,7 @@ def build():
                        "bottom, every port at its hole, air through the roof, and open it to change the Pi.",
         "exterior": "exterior.stl", "skin": 1.5, "openings": openings,
         "components": [{"id": "pi", "shape": "pi.stl", "mass": 0.045, "watts": 4.0, "rotate": "none", "margin": 0.15, "through": ports}],
-        "split": {"normal": "z", "search": "flat"},
+        "split": {"normal": "z"},
         "rest": "-z",
         "loads": {"use": {"place": "table"}},
         "material": "petg", "process": "fdm", "minMember": 0.8, "goal": {"safetyFactor": 1.5}, "resolution": {"pitch": 1.0}}

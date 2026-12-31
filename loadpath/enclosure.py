@@ -2447,11 +2447,14 @@ def run_enclosure(brief_path: str, out_dir: str, base_dir: str | None = None, on
 
 
 def _holds(report: dict) -> dict:
-    """Whether the plan's own arithmetic says every part and the seam hold in a drop: {"ok", "why"}. (The study can
+    """Whether the plan's own arithmetic says every part is in, can go in, and holds with the seam in a drop: {"ok", "why"}. (The study can
     be sound to run while a rib in it is not; the finished halves are what is solved, by check_delivered.)"""
     split = report.get("split") or {}
     holding, seam = report.get("holding") or split.get("holding") or {}, split.get("seam") or {}
-    why = ["the halves come apart in a drop"] if seam.get("ok") is False else []
+    cut = split.get("cut") or {}
+    why = [f"{b}: {v.get('reason', 'not placed')}" for b, v in ((report.get("placement") or {}).get("blocked") or {}).items()]
+    why += [f"the cut does not work: {cut.get('why')}"] if cut.get("ok") is False else []
+    why += ["the halves come apart in a drop"] if seam.get("ok") is False else []
     why += [f"{b}: nothing stops it going {', '.join(v['open'])}" for b, v in (holding.get("parts") or {}).items() if v.get("open")]
     why += [f"{f['part']}: {f['id']} is under its margin, {c['id']} {c['sf']}" for f in holding.get("features") or []
             for c in f.get("checks") or [] if not c.get("pass", True)]

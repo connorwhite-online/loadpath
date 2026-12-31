@@ -548,6 +548,10 @@ def test_a_plan_says_which_part_or_rib_does_not_hold():
     assert not got["ok"] and len(got["why"]) == 2
     assert "coil" in got["why"][0] and "cell-rib-1" in got["why"][1] and "0.67" in got["why"][1]
     assert _holds({"split": {"seam": {"ok": False}}})["why"] == ["the halves come apart in a drop"]
+    # a Raspberry Pi with no way into its half, or left out, was reported as holding
+    got = _holds({"placement": {"blocked": {"pi": {"reason": "pi does not fit"}}},
+                  "split": {"cut": {"ok": False, "why": "no way in for ['pi'] with the other half off"}}})
+    assert not got["ok"] and "does not fit" in got["why"][0] and "no way in" in got["why"][1]
     assert _holds({}) == {"ok": True, "why": []}
 
 
