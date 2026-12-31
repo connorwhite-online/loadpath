@@ -34,10 +34,11 @@ def _stl(name, man):
     return path
 
 
-def product():
+def product(mount="cradle"):
     """A 50 x 34 x 20 mm box, a port slot through its -y end and a door
     through its floor (each just through the 1 mm skin), a board with a
-    connector, a battery and a door that closes the floor."""
+    connector, a battery and a door that closes the floor. On cradles; what
+    holds a part by default is mounts.py's (tests/test_mounts.py)."""
     import manifold3d as m3d
     box = m3d.Manifold.cube((50, 34, 20)).translate((-25, -17, -10))
     port = m3d.Manifold.cube((10, 3.0, 4)).translate((-5, -19, -1))
@@ -50,10 +51,11 @@ def product():
         "openings": [{"id": "port", "shape": _stl("port.stl", port), "inward": "+y"},
                      {"id": "door", "shape": _stl("door.stl", door), "inward": "+z"}],
         "components": [
-            {"id": "board", "shape": _stl("board.stl", board), "mass": 0.006, "rotate": "z", "watts": 0.2},
+            {"id": "board", "shape": _stl("board.stl", board), "mass": 0.006, "rotate": "z", "watts": 0.2,
+             "mount": mount},
             {"id": "conn", "shape": _stl("conn.stl", conn), "installedOn": "board",
              "alignTo": {"opening": "port", "face": "-y", "recess": 0.3}},
-            {"id": "battery", "size": [30, 18, 5], "mass": 0.02, "against": "-z", "rotate": "z"},
+            {"id": "battery", "size": [30, 18, 5], "mass": 0.02, "against": "-z", "rotate": "z", "mount": mount},
             {"id": "lid", "shape": _stl("lid.stl", m3d.Manifold.cube((39.6, 25.6, 1.0)).translate(
                 (-19.8, -12.8, -10))), "place": "given", "external": True, "mount": False}],
         "assembly": ["board", "battery", "lid"],

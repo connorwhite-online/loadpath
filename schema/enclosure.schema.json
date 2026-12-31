@@ -638,6 +638,7 @@
               },
               {
                 "enum": [
+                  "ribs",
                   "cradle",
                   "holes"
                 ]
@@ -647,6 +648,7 @@
                 "properties": {
                   "type": {
                     "enum": [
+                      "ribs",
                       "cradle",
                       "holes"
                     ]
@@ -716,7 +718,7 @@
                 "additionalProperties": false
               }
             ],
-            "description": "how it is held: a preserved cradle under its face on `side` (default the `against` side, else its nearest wall), or (`holes`, a KiCad board's default when it has mounting holes) screws through its holes into threaded sleeves on its underside (or the side nearest `side`), shank, head and driver kept clear; false for none. Its group's mass is carried through it"
+            "description": "how it is held: `ribs` (the default) stand on the wall under its edges and beside them, with press ribs from the other half or clips over it, sized for the loads on it (mounts.py); `cradle`, a preserved tray under its face on `side` (default the `against` side, else its nearest wall); or (`holes`, a KiCad board's default when it has mounting holes) screws through its holes into threaded sleeves on its underside (or the side nearest `side`), shank, head and driver kept clear; false for none. Its group's mass is carried through it"
           },
           "kicad": {
             "anyOf": [

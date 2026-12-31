@@ -1159,6 +1159,56 @@ def build_domain(study: Study, pitch: float | None = None, cut_walls: bool = Fal
     return d
 
 
+def _thin_drawn(regions, preserve, cut_f, centers, dims, pitch):
+    """Drawn ribs the grid lost. A rib thinner than a cell whose middle falls
+    on a cell boundary fills two cells by under a half each (a post, four),
+    so none counts and the rib is gone with the load on it: a cover's 1.2 mm
+    press ribs at 1.5 mm cells. For each piece of these regions that kept
+    under half its volume, the fullest of the cells it is spread over is
+    drawn. A piece the grid did keep is left alone."""
+    lo, hi = centers[0] - 0.5 * pitch, centers[-1] + 0.5 * pitch
+    ticks = (np.arange(4) - 1.5) / 4
+    sub = np.stack(np.meshgrid(ticks, ticks, ticks, indexing="ij"), -1).reshape(-1, 3) * pitch
+    out = preserve
+    for r in regions:
+        a, b = (np.asarray(v, float) for v in r.shape.bounds())
+        if np.any(b < lo) or np.any(a > hi):
+            continue
+        i0 = np.clip(np.floor((a - lo) / pitch).astype(int) - 1, 0, dims - 1)
+        i1 = np.clip(np.ceil((b - lo) / pitch).astype(int) + 1, 1, dims)
+        box = tuple(slice(int(p), int(q)) for p, q in zip(i0, i1))
+        at = centers.reshape(*dims, 3)[box]
+        flat = at.reshape(-1, 3)
+        fr = np.zeros(len(flat))
+        near = np.flatnonzero(r.shape.sdf(flat) < 0.87 * pitch)
+        for o in sub:
+            fr[near] += r.shape.contains(flat[near] + o) / len(sub)
+        fr = fr.reshape(at.shape[:3])
+        have = out.reshape(dims)[box]
+        pieces, n = ndimage.label(fr > 0, structure=np.ones((3, 3, 3)))
+        for q in range(1, n + 1):
+            f = np.where(pieces == q, fr, 0.0)
+            if f[have].sum() >= 0.5 * f.sum():
+                continue
+            # the fullest cells first, until half of it is there; between
+            # equals, those on one side of its thin way
+            ijk = np.argwhere(f > 0)
+            thin = int(np.argmin(np.ptp(ijk, axis=0)))
+            order = np.lexsort((ijk[:, thin], -np.round(f[tuple(ijk.T)], 2)))
+            ijk = ijk[order]
+            got = np.cumsum(f[tuple(ijk.T)])
+            ijk = ijk[: int(np.searchsorted(got, 0.5 * got[-1] - 1e-9)) + 1]
+            add = np.zeros(f.shape, bool)
+            add[tuple(ijk.T)] = True
+            add &= cut_f.reshape(dims)[box] < 0.5
+            if (add & ~have).any():
+                if out is preserve:
+                    out = preserve.copy()
+                out.reshape(dims)[box] |= add
+                have = out.reshape(dims)[box]
+    return out
+
+
 def _face_bridge(preserve, pres_f, dims, open_cells=None):
     """Drawn geometry joined through faces. A wall thinner than a cell and
     curved across the grid (a 1.2 mm duct at 1.5 mm pitch) comes out as a
@@ -1562,6 +1612,9 @@ def _build_domain(study: Study, pitch: float, cut_walls: bool = False) -> Domain
         bores = [r.shape for r in study.keep_out if getattr(r, "cuts", True) and getattr(r, "bore", True)]
         bore_f = _fraction(bores, centers, pitch) if bores else np.zeros(len(centers))
         preserve |= (_fraction(skin, centers, pitch) >= 0.5) & (bore_f < 0.5)
+    loaded = {ld.region for lc in study.load_cases for ld in lc.loads if getattr(ld, "region", None)}
+    preserve = _thin_drawn([r for r in study.preserve if r.id in loaded - thin_ids - {"skin"}], preserve, cut_f, centers,
+                           dims, pitch)
     preserve = _face_bridge(preserve, pres_f, dims, (design_f >= 0.5) & (keep_f == 0))
     design = (design_f >= 0.5) & ~preserve & (keep_f == 0)
     wall_cells, wall, wall_open = None, None, None

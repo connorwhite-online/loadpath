@@ -3398,7 +3398,7 @@
               "additionalProperties": false
             }
           ],
-          "description": "the alignment lip: a tongue on the base standing up inside the cover's wall (height default 2 mm, width default max(minMember, 1.2)); false: none"
+          "description": "the alignment lip: a tongue on the base standing up inside the cover's wall (width default: minMember, or thicker where the lighter half leaning on it in a drop asks; height default: that width past the play of the joints); false: none"
         },
         "screws": {
           "anyOf": [

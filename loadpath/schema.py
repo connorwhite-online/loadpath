@@ -1753,8 +1753,9 @@ _SPLIT_PROPS = {
                       "description": "mm of interference allowed on a component's way in (default 0.25)"},
     "lip": {"anyOf": [{"const": False}, {"type": "object", "properties": {
         "height": _POS, "width": _POS, "root": _POS}, "additionalProperties": False}],
-        "description": "the alignment lip: a tongue on the base standing up inside the cover's wall (height "
-                       "default 2 mm, width default max(minMember, 1.2)); false: none"},
+        "description": "the alignment lip: a tongue on the base standing up inside the cover's wall (width "
+                       "default: minMember, or thicker where the lighter half leaning on it in a drop asks; height "
+                       "default: that width past the play of the joints); false: none"},
     "screws": {"anyOf": [{"const": False}, {"type": "object", "properties": {
         "from": {"type": "string", "pattern": "^[+-]?[xyz]$",
                  "description": "the base's far face the screws go in through: the designer allows the holes"},
@@ -3734,16 +3735,18 @@ ENCLOSURE_SCHEMA = {
                      "description": "what holds it once the product is closed, if geometry alone does not "
                                     "(retention.py nudges every component 2 mm every way; a free one with "
                                     "nothing declared fails the product). mount holes count as screws"},
-            "mount": {"anyOf": [{"type": "boolean"}, {"enum": ["cradle", "holes"]}, {"type": "object", "properties": {
-                "type": {"enum": ["cradle", "holes"]}, "side": _AXIS, "thickness": _POS,
+            "mount": {"anyOf": [{"type": "boolean"}, {"enum": ["ribs", "cradle", "holes"]}, {"type": "object", "properties": {
+                "type": {"enum": ["ribs", "cradle", "holes"]}, "side": _AXIS, "thickness": _POS,
                 "holes": {"type": "array", "items": _MOUNT_HOLE,
                           "description": "holes: the screw holes, in the component's own frame"},
                 "threadLength": {**_POS, "description": "holes: mm of thread each screw engages (default 2 d)"},
                 "driver": {"type": "boolean", "description": "holes: keep the driver's line from each head to "
                                                              "the skin clear (default true)"}},
                 "additionalProperties": False}],
-                "description": "how it is held: a preserved cradle under its face on `side` (default the "
-                               "`against` side, else its nearest wall), or (`holes`, a KiCad board's default "
+                "description": "how it is held: `ribs` (the default) stand on the wall under its edges and "
+                               "beside them, with press ribs from the other half or clips over it, sized for the "
+                               "loads on it (mounts.py); `cradle`, a preserved tray under its face on `side` (default "
+                               "the `against` side, else its nearest wall); or (`holes`, a KiCad board's default "
                                "when it has mounting holes) screws through its holes into threaded sleeves "
                                "on its underside (or the side nearest `side`), shank, head and driver kept "
                                "clear; false for none. Its group's mass is carried through it"},

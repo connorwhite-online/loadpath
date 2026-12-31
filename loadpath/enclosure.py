@@ -674,6 +674,9 @@ def enclosure(brief: dict, base_dir: str | None, out_dir: str, on_progress=None)
     tried = []
     chosen = None
     sk0 = sk
+    # mounts.py draws to the exterior's own wall: with the designer's own
+    # inside parts, or a push pad's seat, the cradles hang on those instead
+    ribs = not fixed and not b.get("switch")
     a_order = [o for o in order if not byid[o].get("external")]
     for li, lay in enumerate(pr["layouts"][:2]):
         comp_shapes = {cid: _GridShape(MeshShape(m)) for cid, m in lay["meshes"].items()}
@@ -689,16 +692,16 @@ def enclosure(brief: dict, base_dir: str | None, out_dir: str, on_progress=None)
             paths = {o: {"insertFrom": None, "how": "split: set by shells.apply_split"} for o in a_order
                      if not byid[o].get("installedOn")}
             mounts, mwarn = _mounts(comps, byid, root, lay, {}, comp_shapes, exterior, ext_spec, min_member, t_skin,
-                                    cad=os.path.join(cad, f"layout{li}"))
+                                    cad=os.path.join(cad, f"layout{li}"), ribs=ribs)
             chosen = (lay, mounts, paths, [], mwarn, sk, skin_shape)
             break
         paths = _paths(a_order, byid, root, comp_shapes, lay, [("skin", skin_grid)] + fixed_grids, [], (lo, hi),
                        tol, on_progress, tilt_of)
         mounts, mwarn = _mounts(comps, byid, root, lay, paths, comp_shapes, exterior, ext_spec, min_member, t_skin,
-                                cad=os.path.join(cad, f"layout{li}"))
-        if mounts:
+                                cad=os.path.join(cad, f"layout{li}"), ribs=ribs)
+        if any(v["shape"] for v in mounts.values()):
             # the cradles are printed: every path is checked again with them in
-            mount_grids = [(f"mount-{k}", _GridShape(shape_from_spec(v["shape"]))) for k, v in mounts.items()]
+            mount_grids = [(f"mount-{k}", _GridShape(shape_from_spec(v["shape"]))) for k, v in mounts.items() if v["shape"]]
             paths = _paths(a_order, byid, root, comp_shapes, lay,
                            [("skin", skin_grid)] + fixed_grids + mount_grids, [], (lo, hi), tol, on_progress,
                            tilt_of)
@@ -752,6 +755,8 @@ def enclosure(brief: dict, base_dir: str | None, out_dir: str, on_progress=None)
     keep += [{k_: v_ for k_, v_ in k.items() if k_ != "partsOut"} if isinstance(k, dict) else k
              for k in _abs_paths(list(b.get("keepOut") or []), base_dir)]
     for k, v in mounts.items():
+        if v["shape"] is None:
+            continue                       # drawn below, once the loads are known (mounts.draw)
         preserve.append({"id": f"mount-{k}", "shape": v["shape"]})
         # a board on screws: the taps, shanks, heads and drivers kept clear
         keep += v.get("keepOut") or []
@@ -763,7 +768,7 @@ def enclosure(brief: dict, base_dir: str | None, out_dir: str, on_progress=None)
         wb = {"skin": (skin_shape, None)}
         wb.update({f: (sh, None) for f, sh in fixed})
         wb.update({cid: (comp_shapes[cid], lay["meshes"][cid]) for cid in comp_specs})
-        wb.update({f"mount-{k}": (shape_from_spec(v["shape"]), None) for k, v in mounts.items()})
+        wb.update({f"mount-{k}": (shape_from_spec(v["shape"]), None) for k, v in mounts.items() if v["shape"]})
         try:
             wb["skin"] = (skin_shape, trimesh_from_manifold(skin_shape.to_manifold()))
         except Exception:
@@ -1061,6 +1066,39 @@ def enclosure(brief: dict, base_dir: str | None, out_dir: str, on_progress=None)
             study["supports"], study["loadCases"] = hs["supports"], hs["loadCases"]
         warnings += handoff_report.get("warnings", [])
 
+    # what holds each part, drawn to the loads now on it (mounts.py). A
+    # split product's is drawn once the cut and its joints are chosen
+    # (shells.apply_split), from the same list
+    mounting = None
+    todo = [k for k, v in mounts.items() if v["shape"] is None]
+    if todo:
+        from . import mounts as _mt
+        items, others = _mounting_items(todo, comps, byid, root, lay, paths, mounts, b.get("material", "pa12"),
+                                        _process_kind(study))
+
+        def cradles(ids):
+            got, w_ = _mounts(comps, byid, root, lay, {} if split else paths, comp_shapes, exterior, ext_spec,
+                              min_member, t_skin, cad=os.path.join(cad, "cradles"), only=ids)
+            return {k: v["shape"] for k, v in got.items()}, w_
+        mounting = {"items": items, "others": others, "cradles": cradles}
+        study["keepOut"] += [{k: v for k, v in r_.items() if k != "gap"} for r_ in _mt.rooms(
+            items, b.get("material", "pa12"), _process_kind(study), None, out_dir,
+            {k["id"]: k.get("insertFrom") for k in study["keepOut"]
+             if not any(_turns(x) for x in _legs_of(k.get("insertFrom")) or [])})]
+        if not split:
+            ups = [np.asarray(it["legs"][-1][0], float) for it in items if it["legs"] and not _turns(it["legs"][-1])]
+            up = ups[0] if ups else -_axis_vec("-z")
+            avoid = [shape_from_spec(k["shape"], base_dir) for k in study["keepOut"]
+                     if k["id"] not in byid and not _mt.is_room(k["id"], byid)]
+            r_ = _mt.draw(study, items, exterior, [_mt.Shell("whole", up, skin_shape.sdf, avoid, set(todo))],
+                          out_dir, extra=others)
+            mounting = {**r_["report"], "warnings": r_["warnings"]}
+            warnings += r_["warnings"]
+            if r_["empty"]:
+                got, w_ = cradles(r_["empty"])
+                study["preserve"] += [{"id": f"mount-{k}", "shape": v} for k, v in got.items()]
+                warnings += w_ + [f"{k}: no rib fits round it; a cradle instead" for k in got]
+
     from .schema import lint
     issues = [x for x in lint(study, "study") if x["level"] == "error"]
     placement = {k: {kk: vv for kk, vv in v.items()} for k, v in lay["components"].items()}
@@ -1095,6 +1133,7 @@ def enclosure(brief: dict, base_dir: str | None, out_dir: str, on_progress=None)
                            "steps": _steps(order, byid, root, paths, lay)},
               "mounts": {k: {"side": v["side"], "massKg": round(v["mass"], 6),
                              **({kk: v[kk] for kk in ("type", "screws") if kk in v})} for k, v in mounts.items()},
+              **({"holding": {k: mounting[k] for k in ("parts", "features")}} if mounting and "parts" in mounting else {}),
               **({"boards": boards} if boards else {}),
               "loadCases": [c["name"] for c in cases], "supports": supports,
               **({"handoff": handoff_report} if handoff_report else {}),
@@ -1103,7 +1142,46 @@ def enclosure(brief: dict, base_dir: str | None, out_dir: str, on_progress=None)
               "warnings": warnings, "lint": issues, "seconds": round(time.time() - t0, 1)}
     if boards:
         warnings += [f"{r['id']} (KiCad): {w}" for r in boards for w in r["warnings"]]
-    return {"study": study, "report": report, "layout": lay, "brief": b}
+    return {"study": study, "report": report, "layout": lay, "brief": b,
+            "mounting": mounting if split else None}
+
+
+def _turns(leg) -> bool:
+    from .motion import _is_turn
+    return _is_turn(leg)
+
+
+def _process_kind(study):
+    from .fits import _process_of
+    return _process_of(study)[0]
+
+
+def _mounting_items(todo, comps, byid, root, lay, paths, mounts, material=None, process=None):
+    """What mounts.py needs to know of each part it holds, and of the parts
+    it only has to keep clear of."""
+    from .interiorfits import seat_play
+    from .mounts import PART_TOL, part_kind
+    if isinstance(material, list):
+        material = material[0]
+    out, others = [], []
+    for c in comps:
+        cid = c["id"]
+        if c.get("installedOn") or cid not in lay["meshes"]:
+            continue
+        mem = [cid] + [m for m in byid if m != cid and root(m) == cid and m in lay["meshes"]]
+        w = np.array([float(byid[m].get("mass") or 0.0) for m in mem])
+        cs = np.array([lay["components"][m]["centre"] for m in mem], float)
+        com = (w[:, None] * cs).sum(axis=0) / w.sum() if w.sum() > 0 else cs[0]
+        held = c.get("held")
+        it = {"id": cid, "members": mem, "meshes": [lay["meshes"][m] for m in mem],
+              "mass": float((mounts.get(cid) or {}).get("mass", w.sum())), "com": com, "kind": part_kind(c),
+              "tol": float(c.get("tolerance") or PART_TOL), "growth": c.get("growth"),
+              "held": held.get("by") if isinstance(held, dict) else held,
+              "legs": _legs_of((paths.get(cid) or {}).get("insertFrom")) or None,
+              "fit": seat_play(c, np.ptp(lay["meshes"][cid].vertices, axis=0), material, process),
+              "external": bool(c.get("external")), "holds": cid in todo}
+        (out if cid in todo else others).append(it)
+    return out, others
 
 
 class _GridShape:
@@ -1760,6 +1838,49 @@ def _shell_slices(exterior, t_skin: float, material, n: int = 8, h: float = 2.0)
     return out
 
 
+def _halves_order(report: dict, brief: dict, study: dict, base_dir: str) -> None:
+    """How a split product goes together and comes apart again, from what
+    was placed: each half filled in the assembly order, the halves closed on
+    their joints, then what goes on from outside. `service` says whether the
+    halves open again and what is in the way of each part once they have."""
+    from .motion import steps
+    from .shapes import shape_from_spec
+    sp, asm = report["split"], report["assembly"]
+    where, paths = sp["assembly"]["componentsIn"], sp["assembly"]["paths"]
+    comps = {c["id"]: c for c in brief.get("components") or [] if c.get("id")}
+    at = {k["id"]: k["shape"] for k in study["keepOut"] if k["id"] in comps}
+    inside = [c for c in asm["order"] if c in paths and not comps[c].get("external")]
+    out, fitted = [], {"base": [], "cover": []}
+    held = {"glue": "glued", "tape": "stuck", "screw": "screwed down"}
+    for half in ("base", "cover"):
+        mine = [c for c in inside if where.get(c) == half]
+        bounds = {c: shape_from_spec(at[c], base_dir).bounds() for c in mine if c in at}
+        for st in steps([c for c in mine if c in bounds], paths, bounds):
+            out.append({**st, "half": half, "text": f"In the {half}: " + st["text"]})
+        for c in mine:
+            fitted[half].append(c)
+            if comps[c].get("held") in held and out:
+                out.append({"component": c, "half": half, "text": f"In the {half}: {c} is {held[comps[c]['held']]}."})
+    snaps, screws = sp.get("snaps") or {}, sp.get("screws") or []
+    n_snap = int(snaps.get("count") or 0)
+    way = str(sp["cut"].get("normal"))
+    how = [f"until its {n_snap} hooks click"] * bool(n_snap) + [f"and drive {len(screws)} screws"] * bool(screws)
+    out.append({"component": "cover", "half": "cover",
+                "text": f"Lower the cover onto the base against {way}" + (", " + " ".join(how) if how else "; nothing holds "
+                                                                          "it there") + "."})
+    out += [{"component": c, "text": f"Fit {c} from outside."} for c in asm["order"] if comps.get(c, {}).get("external")]
+    asm["steps"] = [{"n": i + 1, **{k: v for k, v in st.items() if k != "n"}} for i, st in enumerate(out)]
+    # a hook with a square return holds until it breaks: that is its strength in a drop, and the price of it
+    once = n_snap > 0 and snaps.get("pull") is None
+    asm["service"] = {
+        "opens": bool((n_snap or screws) and not once),
+        "how": ("the hooks have square backs: the halves stay shut until a hook breaks. For a product that is opened again, "
+                "slope them (split.snaps.returnAngle 45 to 60) or close it with screws (split.screws.from)") if once
+        else "undo the screws and lift the cover off" if screws
+        else f"pull the halves apart ({snaps.get('pull')} N a hook)" if n_snap else "nothing holds the halves",
+        "takeOutFirst": {c: fitted[half][i + 1:][::-1] for half in fitted for i, c in enumerate(fitted[half])}}
+
+
 def _steps(order, byid, root, paths, lay) -> list:
     """The product's assembly as numbered steps a person can follow
     (motion.steps): each part's way in, in the assembly order."""
@@ -1800,8 +1921,11 @@ def _first_way(legs, centre):
     return ("+" if d[k] > 0 else "-") + "xyz"[k]
 
 
-def _mounts(comps, byid, root, lay, paths, comp_shapes, exterior, ext_spec, min_member, skin=1.0, cad=None):
-    """A cradle under each component with a mass: on the side given, else
+def _mounts(comps, byid, root, lay, paths, comp_shapes, exterior, ext_spec, min_member, skin=1.0, cad=None,
+            ribs=False, only=None):
+    """With `ribs`, a component whose mount the brief leaves open is left to
+    mounts.py (ribs, clips and presses drawn to its loads), and entered here
+    without a shape. Else a cradle under each component with a mass: on the side given, else
     the side it is pushed against (`against`, unless it leaves that way),
     else the side it comes to rest on as it goes in (opposite its first
     leg out), else its nearest wall; never in another part's way in. A
@@ -1814,7 +1938,7 @@ def _mounts(comps, byid, root, lay, paths, comp_shapes, exterior, ext_spec, min_
             groups.setdefault(root(cid), []).append(cid)
     mounts, warn, unmounted = {}, [], []
     for c in comps:
-        if c.get("installedOn") or c["id"] not in groups:
+        if c.get("installedOn") or c["id"] not in groups or (only is not None and c["id"] not in only):
             continue
         gmass = sum(float(byid[m].get("mass") or 0.0) for m in groups[c["id"]])
         mt = c.get("mount", "cradle" if gmass > 0 else None)
@@ -1822,6 +1946,9 @@ def _mounts(comps, byid, root, lay, paths, comp_shapes, exterior, ext_spec, min_
             continue
         if mt is True:                     # the schema allows `mount: true`: the default cradle
             mt = "cradle"
+        if ribs and c.get("mount") in (None, True, "ribs") or mt == "ribs":
+            mounts[c["id"]] = {"side": None, "mass": gmass, "shape": None, "type": "ribs"}
+            continue
         mt = {"type": mt} if isinstance(mt, str) else dict(mt)
         if mt.get("type") == "holes":
             hm, why = _hole_mount(c, mt, lay, groups, paths, comp_shapes, exterior, skin)
@@ -2167,20 +2294,33 @@ def run_enclosure(brief_path: str, out_dir: str, base_dir: str | None = None, on
                       **({"installedOn": cids[k["id"]]["installedOn"]} if cids[k["id"]].get("installedOn") else {}),
                       **({"connector": k["connector"]} if k.get("connector") else {})}
                      for k in study["keepOut"] if k["id"] in cids and not cids[k["id"]].get("external")]
-            split = brief["split"]
+            # the halves fill in the brief's own order (the battery before the board over it)
+            split = {"assembly": r["report"]["assembly"]["order"], **brief["split"]}
             if "milling" in study:
                 split = {**split, "search": "flat"}
-            sr = apply_split(study, split, parts, out_dir=out_dir, base_dir=out_dir)
+            sr = apply_split(study, split, parts, out_dir=out_dir, base_dir=out_dir, mounting=r["mounting"])
             r["split"] = {}
+            if r["mounting"]:
+                study = sr["whole"]                # with what holds the parts in it, as the halves have it
+                _localize(study, out_dir)
+                json.dump(study, open(sp, "w"), indent=1)
             for half, hs in sr["studies"].items():
                 if "milling" in study:
                     from .shells import _axis, _name
                     axis, sign = _axis(sr["report"]["cut"]["normal"])
                     hs["milling"]["directions"] = [_name(axis, sign if half == "base" else -sign)]
+                _localize(hs, out_dir)
                 hp = os.path.join(out_dir, f"{study['name']}-{half}.study.json")
                 json.dump(hs, open(hp, "w"), indent=1)
                 r["split"][half] = hp
             r["report"]["split"] = sr["report"]
+            _halves_order(r["report"], r.get("brief", brief), study, out_dir)
+    loose = [c["id"] for c in r.get("brief", brief).get("components") or [] if c.get("external") and not c.get("held")
+             and not c.get("installedOn") and c.get("shape") is not None]
+    if loose:
+        r["report"]["warnings"].append(
+            f"{', '.join(loose)}: put on from outside, with nothing given that fastens it. loadpath designs no latch in "
+            "a designer's own door; say what holds it (held: screw, snap, glue, ...), or split the exterior instead")
     r["report"]["pathsIntoSkin"] = paths_into_skin(study, out_dir)
     bad = {k: v for k, v in r["report"]["pathsIntoSkin"].items() if v > 0.05}
     if bad:
@@ -2205,7 +2345,9 @@ def paths_into_skin(study: dict, base_dir: str) -> dict:
     skin = [exact_manifold(r.shape) for r in st.preserve if r.id == "skin"]
     if not skin:
         return {}
-    ins = {k["id"] for k in study.get("keepOut") or [] if k.get("insertFrom") is not None}
+    # (a part's fit room follows its way in, and cuts nothing drawn)
+    ins = {k["id"] for k in study.get("keepOut") or [] if k.get("insertFrom") is not None
+           and not str(k["id"]).startswith("room-")}
     return {r.id: round(float((exact_manifold(r.shape) ^ skin[0]).volume()), 3)
             for r in st.keep_out if r.id in ins}
 
@@ -2253,7 +2395,21 @@ def _retention_check(r: dict, halves: dict, out_dir: str) -> dict:
         ins = k.get("insertFrom")
         if isinstance(ins, str):
             ways[k["id"]] = [-_axis_vec(ins)]
-    return nudge_check(bodies, held=held, ways=ways)
+    got = nudge_check(bodies, held=held, ways=ways)
+    # a foam pad fills the gap to what is behind it (mounts.py lists it with
+    # the parts to buy): no body here, so the way it stops is taken as held
+    holding = (r["report"].get("holding") or (r["report"].get("split") or {}).get("holding") or {}).get("parts") or {}
+    for b, row in got["bodies"].items():
+        pads = {w: q["by"][4:] for w, v in (holding.get(b) or {}).get("stops", {}).items() for q in v
+                if str(q.get("by")).startswith("pad:")}
+        if row["ok"] or not pads or row.get("freeRotationAxes"):
+            continue
+        if all(any(float(np.asarray(d) @ _axis_vec(w)) > 0.7 for w in pads) for d in row["freeDirections"]):
+            row.update(ok=True, held="foam pad", why=f"stopped {', '.join(pads)} by a foam pad against "
+                                                     f"{', '.join(sorted(set(pads.values())))}")
+    got["failed"] = [b for b in got["failed"] if not got["bodies"][b]["ok"]]
+    got["ok"] = not got["failed"]
+    return got
 
 
 def _delivered(design_dir: str, name: str):

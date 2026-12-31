@@ -315,7 +315,9 @@ def tool_grip(out):
              "under": {"at": [-21.0, 0.0, -21.0], "direction": "-x", "gap": 1.0}},
             {"id": "board", "size": [40.0, 1.6, 16.0], "mass": 0.006, "rotate": "none", "near": ["motor", "cell"]}],
         "assembly": ["cell", "board", "trigger", "motor"],
-        "split": {"normal": "y", "at": 0.0},
+        # screwed from one side, as power tools are: the handle is too full
+        # of cell, and its wall too round, for snaps at both ends
+        "split": {"normal": "y", "at": 0.0, "screws": {"from": "-y", "size": "M3"}},
         "rest": "-y",
         "loads": {"drop": {"g": 200, "faces": ["-z", "-x", "+x", "-y", "+y"]},
                   "squeeze": {"axis": "y", "force": 250, "radius": 10, "at": [-37.5, 0.0, -55.0]}},

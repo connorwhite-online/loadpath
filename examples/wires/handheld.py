@@ -31,7 +31,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 
 def write(out, lead=None, hot=True):
     import sensor_puck
-    path = sensor_puck.write(out)
+    path = sensor_puck.write(out, door=True)
     brief = json.load(open(path))
     by = {c["id"]: c for c in brief["components"]}
     # where each connector is, in the component's own frame, and which way its cable leaves

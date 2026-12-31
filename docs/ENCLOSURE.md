@@ -142,20 +142,46 @@ said; `false` keeps a part to straight slides.
 `enclosure.json` then says the whole assembly as numbered steps a person
 can follow (`assembly.steps`), each part's moves in the order they go in.
 
-**3. It mounts what has mass.** Each part with a mass gets a preserved
-cradle under one face: the side given (`mount.side`), else the side it is
-pushed against, else the side it comes to rest on as it goes in, else its
-nearest wall; and never a side that sits in another part's way in. A
-cradle follows the part: a layer its thickness deep under the part's own
-underside (read by rays every 0.5 mm) and inside its own outline, so a
-cylinder cell on its side sits in a saddle that meets its curve and an
-L-shaped board gets no slab past its outline (the bounding box's slab did
-both). The cradles are printed, so every path is checked again with them
-in place.
+**3. It holds each part on every side** (`loadpath/mounts.py`). A part can
+move six ways and something has to stop each one. What can do it follows
+from how the part goes in:
+
+- *Below and beside it*, ribs: thin plates standing on the inside of the
+  wall, square to the part's edge, with a step it sits on and a stop next
+  to it. They print and mould without undercuts.
+- *Above it*, ribs from the other half that come down over the same places,
+  so a squeeze goes through the part's edge and not across a board. In a
+  one-piece shell, a clip that springs over the edge instead.
+- *A cell under a board*, nothing hard on its broad face: a foam pad, listed
+  for you to buy, or ribs that stop short by the room it swells into.
+
+Ribs stand where they bend the part least (0.21 of the edge from each end
+for two). The gap beside a part is the least that still lets it in with the
+printed distance and the part both off by their tolerance, by root sum
+square, shared between its two sides. Each drop, plug and squeeze is a force
+and a moment on a rigid part, and the ribs, which only push, share it. Each
+rib is then made deep enough for bending at its foot and of its stop,
+tipping, buckling and bearing. Where one cannot be strong enough it is left
+out if the others hold without it, or another is added.
+
+`holding` in `enclosure.json` lists what stops each part each way, the gap,
+the load and the safety factor. A way nothing can stop is a warning that
+says why each feature did not fit: give the part's fastening (`held: "tape"`,
+`"screw"`, `"glue"`) or change the way it goes in. `mount: "holes"` puts a
+board on its own screw holes. `mount: "cradle"` asks for the older mount, a
+preserved tray under one face (`mount.side`) that carries the part's weight
+but does not stop it sideways.
+
+With a `split`, the ribs are drawn after the cut and its joints are chosen
+(SHELLS.md), each in the half that has the wall behind it, and the lip
+breaks to let them through. `assembly.steps` then fills each half in order
+and closes them, and `assembly.service` says whether the product opens
+again: snap hooks with square backs hold until they break, so one that must
+open needs sloped backs or screws.
 
 **4. It writes the loads.** `drop: {g, faces}` adds a case per face the
 product can land on: every part's mass at `g` toward that face, carried
-through its cradle (with the moment of its offset centre of mass), and the
+through the ribs that stop it that way (with the moment of its offset centre of mass), and the
 floor's equal and opposite reaction on that face of the exterior. `g` is
 the design deceleration you choose (a few hundred for a hard-floor drop of
 a small rigid product; `loadpath feel` designs drop cushioning when the

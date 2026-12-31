@@ -1664,7 +1664,7 @@ def build_server():
         orientations; rules: against a side, alignTo an opening, under a press point, near another part,
         a centre of mass), keeps only positions each part can be assembled into, finds every part's way
         in (up to four straight legs, or, where none exists, a tilt: slides and pivots up to the brief's
-        `tilt` degrees, every move checked exactly), puts a cradle under each massed part clear of
+        `tilt` degrees, every move checked exactly), draws ribs that hold each massed part on every side, clear of
         every path, and writes a study with drop cases on each face, squeezes, presses, heat, and any
         switch or feel block. enclosure.json's assembly.steps is the assembly as numbered steps a person
         can follow. run: then design it and check the delivered part (the exterior untouched

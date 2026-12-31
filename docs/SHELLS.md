@@ -161,12 +161,16 @@ and the other half's components as the half comes down over them.
 
 Every joint sits inside the skin.
 
-- **Lip.** A tongue on the base stands `height` mm up inside the cover's
+- **Lip.** A tongue on the base stands straight up inside the cover's
   wall, with `clearance` (0.2 mm; 0.25 for FDM) on both sides. It lines
-  the halves up across the seam and hides the light gap. It is a band that
-  follows the inner wall exactly, meshed on a 0.15 mm grid and simplified
-  into `cad/lip.stl`. The cover keeps `cad/lip-room.stl` clear. The lip
-  breaks wherever a snap or a screw post sits.
+  the halves up across the seam and hides the light gap. Its width is the
+  thinnest wall the process makes (`minMember`), or more where the lighter
+  half leaning on it in a drop on its edge would bend it past the goal.
+  Its height is that width past the joints' play. `split.json` gives the
+  load, the length that carries it and the safety factor. It is meshed on
+  a 0.15 mm grid into `cad/lip.stl`, and the cover keeps `cad/lip-room.stl`
+  clear. The lip breaks wherever a snap, a screw post or a rib from the
+  cover sits. A lip that does not come out closed stops the split by name.
 - **Snaps.** A cantilever beam carries a barb with a lead-in and a square
   return, which springs under a ledge on the other half's inner wall. The
   beam is sized so its strain while the barb passes the ledge,
@@ -191,6 +195,16 @@ Every joint sits inside the skin.
   the material between the rings, as for any fastener. Posts sit against
   the wall, or step in to where the face is flat enough for the
   counterbore. Each hole is listed in `exteriorChanges` for the designer.
+
+- **Enough of them.** In a drop the floor stops one half and the other is
+  thrown off it. The joints carry at most the lighter half, its shell and
+  the parts in it, at the drop's `g`: a rebound that loses nothing. Joints
+  only pull and the rim only pushes, so joints at one end leave a cover
+  that opens like a lid, and that fails. Snaps get wider, then thicker and
+  longer, until the seam holds; a thread holds what its cylinder shears at,
+  pi D L tau (Malloy, *Plastic Part Design for Injection Molding*, 1994).
+  `split.json` reports the row as `seam`. This is a static bound on what
+  the hooks carry, not a drop test: nobody has dropped one of these yet.
 
 ## Tolerances
 

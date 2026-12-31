@@ -1,0 +1,155 @@
+"""
+# ci-group: study
+What holds each part and closes the halves (loadpath/mounts.py, the seam and
+the lip in loadpath/shells.py): beam formulas worked by hand, and a small
+split box whose board and battery cannot move once the halves are on.
+
+Run: `python3 -m pytest tests/test_mounts.py`
+"""
+import math
+import sys
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+from loadpath import mounts, shells  # noqa: E402
+from loadpath.fits import HOLES  # noqa: E402
+
+
+def _box(lo, hi):
+    import manifold3d as m3d
+
+    from loadpath.shapes import trimesh_from_manifold
+    return trimesh_from_manifold(m3d.Manifold.cube([float(b - a) for a, b in zip(lo, hi)]).translate([float(v) for v in lo]))
+
+
+def test_two_stations_bend_a_board_as_little_as_two_can():
+    a, b = mounts.stations(100.0, 2)
+    # w a^2 / 2 over the end = w (s^2 / 8 - a^2 / 2) between them
+    s = b - a
+    assert a + b == pytest.approx(100.0)
+    assert a ** 2 / 2 == pytest.approx(s ** 2 / 8 - a ** 2 / 2, rel=1e-3)
+
+
+def test_reactions_are_a_beams_and_only_push():
+    up = [{"p": [0, 0, 0], "d": [0, 0, -1]}, {"p": [10, 0, 0], "d": [0, 0, -1]}]
+    r = mounts.reactions(up, [0, 0, -8.0], [2.5, 0, 0])
+    assert r["f"] == pytest.approx([6.0, 2.0], rel=1e-2) and r["left"] < 0.01
+    # past the end of both supports nothing balances it
+    assert mounts.reactions(up, [0, 0, -8.0], [15.0, 0, 0])["left"] > 0.05
+
+
+def test_play_is_the_chain_between_the_two_stops_shared():
+    h = HOLES["sls"]
+    dim = h["tol"] + h.get("tolPerMm", 0.0) * 40
+    side = mounts.play(h, None, 0.2, 40.0)
+    assert side["built"] == pytest.approx(math.hypot(dim, 0.2) / 2, abs=1e-3)
+    # between two halves both halves' errors come in, all on one side
+    over = mounts.play(h, None, 0.2, 40.0, halves=2, sides=1)
+    assert over["built"] == pytest.approx(math.sqrt(2 * dim ** 2 + 0.04), abs=1e-3)
+
+
+@pytest.fixture(scope="module")
+def box():
+    """A 50 x 34 x 18 mm box cut at mid height, 1.2 mm walls: a battery on
+    the floor under a board, both into the base."""
+    from loadpath.shapes import MeshShape
+    ext = MeshShape(_box([-25, -17, -9], [25, 17, 9]))
+
+    class Wall:
+        def __init__(self, sg):
+            self.sg = sg
+
+        def sdf(self, p):
+            d = ext.sdf(p)
+            return np.maximum.reduce([d, -1.2 - d, self.sg * np.asarray(p, float).reshape(-1, 3)[:, 2]])
+    up = [(np.array([0.0, 0.0, 1.0]), None)]
+    parts = [mounts.Part("battery", _box([-10, -12, -7.4], [10, 12, -3.4]), mass=0.02, legs=up, kind="battery"),
+             mounts.Part("board", _box([-16, -11, 0], [16, 11, 1.6]), mass=0.01, legs=up, order=1, kind="board")]
+    for p in parts:
+        p.com = p.mesh.bounds.mean(axis=0)
+    sh = [mounts.Shell("base", np.array([0, 0, 1.0]), Wall(1.0).sdf, home={"battery", "board"}),
+          mounts.Shell("cover", np.array([0, 0, -1.0]), Wall(-1.0).sdf)]
+    drop = {f: 300.0 for f in ("-x", "+x", "-y", "+y", "-z", "+z")}
+    return parts, mounts.hold(ext, parts, sh, 1.2, "pa12", "sls", None, 1.0, 1.5, drop)
+
+
+def test_every_part_is_stopped_every_way_with_its_margin(box):
+    _parts, r = box
+    for pid, row in r["parts"].items():
+        assert not row["open"], (pid, r["warnings"])
+        assert not row["unbalanced"] and row["minSafety"] >= 1.5 - 1e-6, (pid, row)
+
+
+def test_the_drawn_ribs_let_nothing_out_and_touch_only_their_seats(box):
+    from loadpath.retention import body_from_mesh, nudge_check
+    from loadpath.shapes import manifold_from_trimesh, trimesh_from_manifold
+    import manifold3d as m3d
+    parts, r = box
+    solid = m3d.Manifold.batch_boolean(list(r["meshes"].values()), m3d.OpType.Add)
+    wall = manifold_from_trimesh(_box([-25, -17, -9], [25, 17, 9])) - manifold_from_trimesh(
+        _box([-23.8, -15.8, -7.8], [23.8, 15.8, 7.8])) - manifold_from_trimesh(
+            _box([-2, -2, 7], [2, 2, 10]))                  # (a hole, so the shell is one surface)
+    for p in parts:
+        assert (solid ^ manifold_from_trimesh(p.mesh)).volume() < 0.05, p.id
+    shell = body_from_mesh("shell", trimesh_from_manifold(wall + solid))
+    got = nudge_check([shell] + [body_from_mesh(p.id, p.mesh) for p in parts], {"shell": "screw"}, directions=26, axes=6)
+    assert got["bodies"]["board"]["ok"], got["bodies"]["board"]
+    # the battery's only way is up, where the report asks for a foam pad under the board
+    assert r["parts"]["battery"]["stops"]["+z"][0]["by"] == "pad:board"
+    assert not got["bodies"]["battery"]["freeRotationAxes"]
+    assert all(d[2] > 0.9 for d in got["bodies"]["battery"]["freeDirections"])
+
+
+def test_joints_at_one_end_open_like_a_lid():
+    study = {"goal": {"safetyFactor": 1.5}}
+    rim = np.array([[x, y, 0.0] for x in (-40, 0, 40) for y in (-20, 20)])
+    seam = {"force": 100.0, "at": [0, 0, 5.0], "basis": ""}
+    n = np.array([0, 0, 1.0])
+    two = shells._seam_row(seam, [[-40, 0, 0], [40, 0, 0]], [100.0, 100.0], n, rim, study)
+    assert two["ok"] and two["most"] == pytest.approx(50.0, rel=0.02) and two["safetyFactor"] == pytest.approx(2.0, rel=0.02)
+    # one joint pulls at 40 mm against the rim behind it only
+    assert not shells._seam_row(seam, [[-40, 0, 0]], [100.0], n, rim, study)["ok"]
+
+
+def test_a_lip_over_a_flat_back_stays_a_wall(tmp_path):
+    """A 12 mm thick watch cut 3 mm above its back: the lip is `w` thick,
+    not a shelf along the back (#174); and an open mesh stops by name."""
+    from loadpath.shapes import MeshShape
+    ext = MeshShape(_box([-18, -24, -6], [18, 24, 6]))
+    C = shells._Cut([0, 0, 1.0], -3.0, axis=(2, 1), at=-3.0)
+    study = {"material": "pa12", "goal": {"safetyFactor": 1.5}}
+    s = shells._lip_size({}, ext, C, 1.0, 0.4, 1.0, study, {"force": 45.0}, "sls", 0.0)
+    assert s["width"] == 1.0 and s["ok"]
+    # ten times the load bends that, so it is thicker
+    assert shells._lip_size({}, ext, C, 1.0, 0.4, 1.0, study, {"force": 900.0}, "sls", 0.0)["width"] > 1.2
+    m = shells._lip_mesh(ext, C, 1.0, 0.4, s["width"], s["height"], 1.5, [], room=False, step=0.25)
+    ring = (2 * (36 - 2.8) + 2 * (48 - 2.8) - 4 * 1.0) * 1.0
+    area = m.section(plane_origin=[0, 0, -2.5], plane_normal=[0, 0, 1]).to_2D()[0].area
+    assert area == pytest.approx(ring, rel=0.05)
+    torn = m.copy()
+    torn.update_faces(np.arange(len(m.faces)) > 0)
+    with pytest.raises(ValueError, match="the lip"):
+        shells._write_closed(torn, str(tmp_path / "lip.stl"), "the lip")
+
+
+@pytest.mark.parametrize("size", [(1.2, 6.0), (1.2, 1.4)])
+def test_a_rib_thinner_than_a_cell_is_still_there_on_the_grid(size):
+    """Its middle on a cell boundary, a rib fills two cells by under a half
+    each (a post, four): the grid dropped it, and its load had nowhere to go."""
+    from types import SimpleNamespace
+
+    from loadpath.domain import _thin_drawn
+    from loadpath.shapes import shape_from_spec
+    h, dims = 2.0, np.array([10, 10, 8])
+    c = (np.stack(np.meshgrid(*[np.arange(d) for d in dims], indexing="ij"), -1).reshape(-1, 3) + 0.5) * h
+    w, d = size
+    rib = SimpleNamespace(id="mount-x", shape=shape_from_spec(
+        {"type": "box", "min": [10 - w / 2, 10 - d / 2, 0], "max": [10 + w / 2, 10 + d / 2, 16]}))
+    got = _thin_drawn([rib], np.zeros(len(c), bool), np.zeros(len(c)), c, dims, h).reshape(dims)
+    assert got.any(axis=(0, 1)).all()                      # at every height
+    assert got.sum() <= 0.5 * (4 if d > h else 2) * 2 * 8 + 1  # and no more than half the cells it touches
