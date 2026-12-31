@@ -81,7 +81,8 @@ def build():
         "name": "pi3case-original", "exterior": "../exterior.stl",
         "parts": [{"id": "hood", "shape": "hood.stl", "process": "fdm", "material": "petg", "build": "-z"},
                   {"id": "plate", "shape": "plate.stl", "process": "fdm", "material": "petg", "build": "+z"}],
-        "components": [{"id": "pi", "shape": "../pi.stl", "mass": 0.045, "alignTo": {"opening": "hdmi"}}],
+        "components": [{"id": "pi", "shape": "../pi.stl", "mass": 0.045, "alignTo": {"opening": "hdmi"},
+                        "held": {"by": "screw", "screws": [{"size": "M2.5"}]}}],
         "openings": [{**q, "shape": "../" + q["shape"]} for q in openings]}
     # a hole through both outside and hood: the outside keeps the maker's port shapes, not the cut plate's grooves
     return brief, {"exterior": out, "pi": pi, **{k: m for k, (m, _w) in holes.items()}}, {"hood": hood, "plate": plate}, product
