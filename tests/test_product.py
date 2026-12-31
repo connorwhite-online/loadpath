@@ -217,7 +217,7 @@ def test_four_of_a_thing_are_asked_about_once(world):
     kw = dict(lines=[_line(1, "Magnet", quantity=4)])
     _, rep = world(four, **kw)
     assert [m["id"] for m in rep["missing"]] == ["magnet-1.size"] and not rep["ready"]
-    brief, rep = world(four, **kw, answers={"magnet-1.size": "3x3x3", "magnet-1.mass": "0.2"})
+    brief, rep = world(four, **kw, answers={"magnet-1.size": "3x3x3, 0.2 g"})
     assert rep["ready"] and [c["mass"] for c in brief["components"]] == [0.0002] * 4
 
 

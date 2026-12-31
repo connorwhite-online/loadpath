@@ -29,7 +29,7 @@ python -m loadpath product form.stl parts.csv --use hand --out out/ --answer boa
 | question | answer | what is offered |
 |---|---|---|
 | `use` | table, wall, hand, pocket, worn | hand |
-| `PART.size` | mm, or `none` if it is not inside | leave it out |
+| `PART.size` | mm, and grams if known (`12x12x3, 1.5`), or `none` if it is not inside | leave it out |
 | `PART.mass` | grams | its body at 2 g/cm³, kicad.py's estimate for a moulded package |
 | `PART.MOUTH.opening` | a side and a place on it, `-y@0,3.2`, or `none` | where the board's other ports put it, else closed in |
 | `OPENING.shows` | a part and its side, `board:-y`, or `air` | air |

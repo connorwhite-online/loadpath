@@ -137,8 +137,8 @@ def _size(part):
 
 def _numbers(text, n, what):
     v = [float(x) for x in re.findall(r"-?\d+(?:\.\d+)?", str(text))] if not isinstance(text, (list, tuple)) else [float(x) for x in text]
-    if len(v) != n:
-        raise ValueError(f"{what}: {n} number{'s' * (n > 1)} wanted, got {text!r}")
+    if len(v) not in (n if isinstance(n, tuple) else (n,)):
+        raise ValueError(f"{what}: {n if isinstance(n, int) else ' or '.join(map(str, n))} number(s) wanted, got {text!r}")
     return v
 
 
@@ -316,7 +316,10 @@ def _bodies(say, res, rows):
                     row["became"].remove(p.id)
                     row["left"] = "waits for its size" if got is None else "left out, as said" if got == "given" else "left out, as accepted"
                 continue
-            p.figures["size"] = Figure(_numbers(v, 3, f"{q}.size"), "given")
+            n = _numbers(v, (3, 4), f"{q}.size")
+            p.figures["size"] = Figure(n[:3], "given")
+            if len(n) == 4:                                  # "12x12x3, 1.5 g"
+                p.figures["mass"] = Figure(round(n[3] * 1e-3, 9), "given")
         elif p.missing:
             for m in p.missing:
                 if m.get("what") not in ("mass", "size", "solid", "body", "file"):
