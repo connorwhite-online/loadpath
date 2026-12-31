@@ -67,3 +67,14 @@ def test_a_comfortable_reading_is_left_alone(monkeypatch):
 
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "-q"]))
+
+
+def test_a_loose_part_is_not_read_again(monkeypatch):
+    # a piece hanging by nothing moves further than the part is long: finer elements took 17 minutes to say it again
+    import trimesh
+
+    monkeypatch.setattr(crosscheck, "crosscheck", lambda *a, **k: pytest.fail("read again"))
+    study = SimpleNamespace(goal=SimpleNamespace(safety_factor=1.5))
+    first = {"safetyFactor": 7e-5, "elementSize": 1.5, "cases": [{"name": "push", "deflection": 400.0}]}
+    got = crosscheck.settle(study, trimesh.creation.box((50, 50, 60)), first)
+    assert got["safetyFactor"] == 7e-5 and "loose" in got["convergence"]["stopped"] and not got["convergence"]["settled"]

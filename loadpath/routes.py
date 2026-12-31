@@ -304,7 +304,7 @@ def _bent(study, material, out, opts, base):
     with open(os.path.join(out, "spec.json"), "w") as fh:
         json.dump(spec, fh, indent=1)
     rep = sheetmetal.design(spec, out, "part", _say)
-    mesh = _stl(rep["files"]["step"], out)
+    _stl(rep["files"]["step"], out)
     sf = min(v for c in rep["cases"] for v in (c["safetyFactor"], c["buckling"]) if v is not None)
     if not rep["governs"].startswith("deflection"):                  # the screw holes are in the margin alone
         sf = rep["margin"] * spec["safetyFactor"]

@@ -2062,6 +2062,14 @@ def settle(study: Study, mesh, first: dict, contact_band: float | None = None) -
     goal = getattr(study.goal, "safety_factor", None)
     if not goal or first["safetyFactor"] >= REFINE_BELOW * goal or os.environ.get("LOADPATH_TET_SETTLE", "") == "0":
         return first
+    # moving further than it is long: a piece hangs loose, and finer elements only take longer to say so (a cast motor
+    # bracket at 0.00007 of its goal: 17 minutes in the finer solve, not finished)
+    moved = max((c["deflection"] for c in first.get("cases", ())), default=0.0)
+    if moved and moved > float(np.max(mesh.extents)):
+        return {**first, "convergence": {"settled": False, "left": None, "stopped": "the part being loose: it moves "
+                                         "further than its own size", "read": first["safetyFactor"],
+                                         "readings": [{"elementSize": first["elementSize"],
+                                                       "safetyFactor": first["safetyFactor"]}]}}
     reads, left, stopped = [first], None, "the finest elements tried"
     for f in _FINER:
         h = f * first["elementSize"]
