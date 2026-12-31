@@ -115,6 +115,14 @@ def test_the_validator_decides_not_the_arm(plate, tmp_path):
     assert "| loadpath | 0/1 | 1.0 | 1.0 | 1.0 |" in run.table([row])
 
 
+def test_a_change_the_solid_envelope_cannot_take_is_counted_apart():
+    row = lambda arm, change, ok, why=(): {"part": "p", "arm": arm, "change": change, "pass": ok, "mass": 1.0,  # noqa: E731
+                                           "safetyFactor": 1.6, "failures": list(why)}
+    t = run.table([row("cad-edit", "load-x2", False, ["SF 1.60 < 2.0 in 'a'"]), row("cad-edit", "move-hole", True),
+                   row("loadpath", "load-x2", False, ["no part.stl"]), row("loadpath", "move-hole", True)])
+    assert "too weak for: p load-x2 (SF 1.60)" in t and "| loadpath | 1/2, 1/1 |" in t
+
+
 def test_measured_counts_the_whole_process_tree_and_stops_at_the_limit(tmp_path):
     child = "b = bytearray(300_000_000); import time; time.sleep(1.5)"
     m = run.measured([sys.executable, "-c", f"import subprocess, sys; subprocess.run([sys.executable, '-c', {child!r}])"],

@@ -302,10 +302,26 @@ def _line(r):
             f"{r.get('tier', '')} | {notes.strip('; ')} |")
 
 
+def _share(rows):
+    return f"{sum(bool(r['pass']) for r in rows)}/{len(rows)}"
+
+
+def out_of_reach(rows):
+    """{(part, change): SF} where the whole envelope, solid, is too weak: cad-edit is that solid, so its strength
+    failure says the change most likely has no answer inside the envelope (not proof: a notch can go with material)."""
+    return {(r["part"], r["change"]): r.get("safetyFactor") for r in rows if r["arm"] == "cad-edit" and not r.get("na")
+            and any(f.startswith("SF ") for f in r.get("failures") or [])}
+
+
 def table(rows):
+    hard = out_of_reach(rows)
     lines = ["| part | change | arm | validator | mass g | SF | min | peak GB | tier | notes |",
              "|---|---|---|---|---|---|---|---|---|---|"]
     lines += [_line(r) for r in rows]
+    if hard:
+        lines += ["", "Even the solid envelope is too weak for: "
+                  + ", ".join(f"{p} {c} (SF {sf:.2f})" for (p, c), sf in hard.items())
+                  + ". Those rows count as failed below; the second number leaves them out."]
     lines += ["", "| arm | changes passed | median min per change | worst min | worst peak GB | mass against cad-edit |",
               "|---|---|---|---|---|---|"]
     ref = {(r["part"], r["change"]): r for r in rows if r["arm"] == "cad-edit" and r.get("pass")}
@@ -317,7 +333,7 @@ def table(rows):
         gb = [r["peakGB"] for r in ch if r.get("peakGB") is not None]
         # only where both parts pass: a light part that breaks is not lighter
         rel = [r["mass"] / ref[k]["mass"] for r in ch if r["pass"] and (k := (r["part"], r["change"])) in ref]
-        lines.append(f"| {arm} | {sum(bool(r['pass']) for r in ch)}/{len(ch)} | "
+        lines.append(f"| {arm} | {_share(ch)}{', ' + _share([r for r in ch if (r['part'], r['change']) not in hard]) if hard else ''} | "
                      f"{_num(statistics.median(sec) if sec else None, '.1f')} | {_num(max(sec, default=None), '.1f')} | "
                      f"{_num(max(gb, default=None), '.1f')} | "
                      + (f"{statistics.median(rel):.2f}x (median of {len(rel)})" if rel else "") + " |")
