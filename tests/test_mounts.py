@@ -289,3 +289,16 @@ def test_screws_through_the_board_close_a_box_whose_wall_takes_none(tmp_path):
     s = json.loads((tmp_path / "out" / "enclosure.json").read_text())["split"]
     assert [q["through"] for q in s["screws"]] == ["board"] * 4 and s["seam"]["ok"], s["warnings"]
     assert not s["holding"]["parts"]["board"]["open"]
+
+
+@pytest.mark.parametrize("under", [0.8, 1.2])
+def test_a_rib_with_no_height_left_is_refused_not_a_crash(monkeypatch, under):
+    """A Raspberry Pi's ribs, cut down to the case's own floor by the way in: columns of no height ended the run."""
+    init = mounts._View.__init__
+
+    def raised(self, job, shell):
+        init(self, job, shell)
+        if shell.id == "base":
+            self.s0 = under
+    monkeypatch.setattr(mounts._View, "__init__", raised)
+    assert _held()[1]["warnings"]

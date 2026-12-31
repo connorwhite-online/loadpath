@@ -432,7 +432,7 @@ class _View:
         (N,): (height, whether wall is really there)."""
         h = 0.2
         t = self.job.skin
-        n = int(math.ceil((float(np.max(top)) - self.s0) / h)) + 1
+        n = max(int(math.ceil((float(np.max(top)) - self.s0) / h)), 0) + 1       # a top under the product: no wall
         s = float(np.max(top)) - h * np.arange(n)
         Q = np.column_stack([np.repeat(xy, n, axis=0), np.tile(s, len(xy))])
         E = self.read(self.job.space.ext, Q, outside=5.0).reshape(len(xy), n)
@@ -739,6 +739,9 @@ def _rib_at(job, view, part, p, n, w, seat=True, t=None, low=False):
         elif not solid.all():
             for i in np.nonzero(~solid)[0]:
                 s = np.arange(hi[i] - 0.3, view.s0, -0.2)
+                if not len(s):
+                    lo[i] = hi[i]                   # its top is already at the cut: no height for a rib here
+                    continue
                 q = np.column_stack([np.tile(xy[i], (len(s), 1)), s])
                 bad = (view.read(oth, q) < CLEAR) | (view.read(job.space.ext, q) > -job.skin)
                 k = int(np.argmax(bad)) if bad.any() else len(s) - 1
