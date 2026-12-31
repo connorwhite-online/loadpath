@@ -282,6 +282,7 @@ def test_bars_drawn_at_the_minimum_wall_form_and_thinner_ones_do_not(bar, verdic
     assert r["verdict"] == verdict, r
 
 
+def test_a_frame_behind_a_lid_is_shut_in_by_it():
     p = tray()
     ring = box((56, 36, 2), (2, 2, 17)) - box((50, 30, 4), (5, 5, 16))
     p["parts"].append({"id": "frame", "shape": tm(ring - box((32, 22, 4), (3, 9, 16))), "process": "sls",
