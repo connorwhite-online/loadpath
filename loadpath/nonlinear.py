@@ -1350,6 +1350,16 @@ def _geometric_cut(stiff, data, u, mod, nu, cut):
     h = mesh.pitch
     pts = np.asarray(cut.rule.centers)
     grads = np.stack([np.vstack([_dn(*p), np.diag(-4.0 * p)]) for p in pts])      # (n^3, 11, 3)
+    from . import cutops
+
+    if cutops.available():
+        from .fem import elastic_c
+
+        el = cut.cut_index
+        if len(el):
+            stiff.add_elements(data, cutops.geometric_cells(u, mesh.edof[el], cut.r_cut, cut.ind[el], mod[el], grads,
+                                                            elastic_c(1.0, nu), h), el)
+        return
     for s in range(0, len(cut.cut_index), _CHUNK):
         el = cut.cut_index[s:s + _CHUNK]
         m = len(el)

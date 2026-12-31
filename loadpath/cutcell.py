@@ -44,6 +44,7 @@ import weakref
 import numpy as np
 import scipy.sparse as sp
 
+from . import cutops
 from .fem import CORNERS, HexMesh, Stiffness, _hex8_parts, elastic_c
 
 __all__ = ["CutGrid", "SubcellRule", "MIN_FILL", "SUB"]
@@ -612,6 +613,8 @@ def _spans(mesh, pitch, ox, oy, dims, chunk=200_000):
     i1 = np.clip(np.floor((tri[:, :, 0].max(1) - ox) / pitch) + 1, 0, dims[0]).astype(np.int64)
     j0 = np.clip(np.ceil((tri[:, :, 1].min(1) - oy) / pitch), 0, dims[1]).astype(np.int64)
     j1 = np.clip(np.floor((tri[:, :, 1].max(1) - oy) / pitch) + 1, 0, dims[1]).astype(np.int64)
+    if cutops.available():
+        return _stretches(*cutops.column_hits(tri, i0, i1, j0, j1, ox, oy, pitch, dims))
     ni, nj = np.maximum(i1 - i0, 0), np.maximum(j1 - j0, 0)
     cnt = ni * nj
     cols, zs, sg = [], [], []
@@ -648,7 +651,13 @@ def _spans(mesh, pitch, ox, oy, dims, chunk=200_000):
     z = np.concatenate(zs)
     sgn = np.concatenate(sg)
     order = np.lexsort((sgn, z, col))
-    col, z, sgn = col[order], z[order], sgn[order]
+    return _stretches(col[order], z[order], sgn[order])
+
+
+def _stretches(col, z, sgn):
+    """_spans' rows from its crossings, sorted by column, z and side."""
+    if not len(col):
+        return np.zeros(0, np.int64), np.zeros(0), np.zeros(0)
     # merge near-duplicate hits in a column (a shared edge counted twice),
     # facing the same way only: two faces meeting back to back (a sheet of
     # no thickness, as a boolean leaves where a surface grazes a cut plane)
@@ -680,6 +689,9 @@ def subcell_shares(mesh, pitch, origin, dims, rays=3):
             # the running length filled below each cell's floor, differenced: a stretch ends inside a cell
             for z, s in ((za, 1.0), (zb, -1.0)):
                 q = np.clip((z - origin[2]) / pitch, 0.0, dims[2])
+                if cutops.available():
+                    cutops.share_columns(out, cl, q, s)
+                    continue
                 k = np.minimum(q.astype(np.int64), dims[2] - 1)
                 np.add.at(out, (cl, k), s * (1.0 - (q - k)))
                 np.add.at(out, (cl, k + 1), s * (q - k))
