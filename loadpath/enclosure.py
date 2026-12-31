@@ -611,19 +611,23 @@ def enclosure(brief: dict, base_dir: str | None, out_dir: str, on_progress=None)
         return {"max": v, **({"cells": 600_000, "minStep": 2.0, "tries": ((False, 0.0), (True, 0.0))} if quick else {})}
     rank = {gid: i for i, gid in enumerate(order)}
 
-    def in_the_way(gid, sdf, bounds, placed):
+    def in_the_way(gid, sdf, bounds, placed, grown=None):
         earlier = [v for k, v in placed.items() if rank.get(k, 1e9) < rank.get(gid, 1e9)]
-        return _Obstacles([skin_grid.sdf] + [sh.sdf for _, sh in fixed_grids], [(sdf, bounds), *placed.values()], earlier)
+        walls = [skin_grid.sdf] + [sh.sdf for _, sh in fixed_grids]
+        if grown is not None:
+            walls = [lambda p, f=f: f(grown.back(p)) for f in walls]
+        return _Obstacles(walls, [(sdf, bounds), *placed.values()], earlier)
 
-    def access(gid, sdf, bounds, placed, turning=False):
+    def access(gid, sdf, bounds, placed, turning=False, grown=None):
         """The way this part still gets to this position, past the skin, the
-        fixed geometry and the parts that go in before it, or None."""
+        fixed geometry and the parts that go in before it, or None. (grown:
+        in the form lengthened so, formgrowth.Grown)"""
         if byid[gid].get("external") or (byid[gid].get("fixed") and byid[gid].get("insertFrom")):
             return True
-        obstacles = in_the_way(gid, sdf, bounds, placed)
+        obstacles = in_the_way(gid, sdf, bounds, placed, grown)
         hint = byid[gid].get("insertFrom") if isinstance(byid[gid].get("insertFrom"), str) else None
-        return _way_in(sdf, bounds, None, obstacles, (lo, hi), float(byid[gid].get("pathTolerance", tol)),
-                       hint, tilt_of(gid, quick=True) if turning else None)["insertFrom"]
+        return _way_in(sdf, bounds, None, obstacles, (lo, hi if grown is None else hi + grown.far(hi)),
+                       float(byid[gid].get("pathTolerance", tol)), hint, tilt_of(gid, quick=True) if turning else None)["insertFrom"]
 
     def straight(gid, pts, sdf, bounds, placed, d, need):
         """Whether the part's points keep `need` mm of room straight out along d."""
@@ -688,6 +692,11 @@ def enclosure(brief: dict, base_dir: str | None, out_dir: str, on_progress=None)
                 again = last
         if again["best"] is not None and (pr["best"] is None or len(again["blocked"]) < len(pr["blocked"])):
             pr = again
+    growth = {}
+    if pr["blocked"] and pl_opts.get("growth", True):
+        from .formgrowth import enclosure_growth
+        growth = enclosure_growth(pr, exterior, comps, pl_opts, b, op_place, fixed + parts_out, t_skin,
+                                  (lambda g: lambda *a: access(*a, turning=True, grown=g)) if aware else None, on_progress)
     if pr["best"] is None:
         raise ValueError(f"enclosure: no layout fits every component; blocked: {pr['blocked']}")
 
@@ -703,7 +712,8 @@ def enclosure(brief: dict, base_dir: str | None, out_dir: str, on_progress=None)
         cid = cn["component"]
         if cid in byid and root(cid) in pr["blocked"]:
             why = pr["blocked"][root(cid)]["reason"]
-            raise ValueError(f"loads.connector {cid}: group {root(cid)} could not be placed ({why})")
+            raise ValueError(f"loads.connector {cid}: group {root(cid)} could not be placed ({why})"
+                             + (f". {growth['say']}" if growth else ""))
 
     rest = _axis_vec(b.get("rest", "-z"))
 
@@ -759,6 +769,7 @@ def enclosure(brief: dict, base_dir: str | None, out_dir: str, on_progress=None)
                         "only. The exterior needs an opening (or a split), or the part moves")
     for k, v in pr["blocked"].items():
         warnings.append(f"{k}: no place found inside the exterior ({v['reason']})")
+    warnings += [growth["say"]] if growth else []
 
     # what the layout reserved for a cell to grow is the brief's from here
     # on: kept clear of plastic, and what the interior report grades by
@@ -1193,7 +1204,8 @@ def enclosure(brief: dict, base_dir: str | None, out_dir: str, on_progress=None)
                             "centerOfMass": lay["centerOfMass"], "mass": lay["mass"], "pitch": pr["pitch"],
                             **{k_: lay[k_] for k_ in ("balance", "spare") if lay.get(k_)},
                             **({"tooTight": tight_parts} if tight_parts else {}),
-                            "layoutsTried": tried, "blocked": pr["blocked"], "seconds": pr["seconds"]},
+                            "layoutsTried": tried, "blocked": pr["blocked"],
+                            **({"growth": growth} if growth else {}), "seconds": pr["seconds"]},
               "assembly": {"order": order, "components": {k: {kk: vv for kk, vv in v.items() if kk != "legs"}
                                                           for k, v in paths.items()},
                            "steps": _steps(order, byid, root, paths, lay)},

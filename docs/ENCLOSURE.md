@@ -92,6 +92,19 @@ opens along the axis it is turned about: opened another way they meet a slope,
 and their loads are figured as if it were level. A form square to its axes
 gives no such turn.
 
+A refusal also says what would do (`placement.growth`, and in the warnings):
+"1.6 mm more along z would fit every part (or 0.9 along x, y and z each);
+checked by placing them all in that form." The form is lengthened, not
+scaled: a straight length is let in where the wall runs straight and no
+opening lies, so radii and ports stay as drawn. All the parts are placed at
+once with that length as one of the unknowns, and every clearance is read
+off the solids in the longer form. The exterior you gave is never changed.
+Cables are not laid in it, and `against` and `near` do not count. It takes
+5 to 40 seconds, 2 minutes at most; `"placement": {"growth": false}` leaves
+it out, a number sets the seconds. When placement missed a layout that
+exists, it says that too: everything fits the form as drawn
+(`formgrowth.py`, `jointfit.py`).
+
 An opening or a press point outranks the rest: a part lined up with one
 stays on its line, and `against` no longer slides it off.
 

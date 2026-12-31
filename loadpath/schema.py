@@ -3828,7 +3828,12 @@ ENCLOSURE_SCHEMA = {
             "centerWeight": {"type": "number", "minimum": 0, "description": "mm of cost per mm from the cavity's middle "
                                                                             "(default 0: balance and even gaps place it)"},
             "assemblyAware": {"type": "boolean", "description": "keep only positions each part can still be "
-                                                                "assembled into (default true)"}},
+                                                                "assembled into (default true)"},
+            "growth": {"anyOf": [{"type": "boolean"}, _POS],
+                       "description": "when a part has no place: work out the least mm the exterior would have to grow "
+                                      "along x, y, z and evenly for everything to fit, checked in that form "
+                                      "(placement.growth; the exterior stays as it is). Default true, for about 2 minutes "
+                                      "at most; a number: that many seconds; false: not"}},
             "additionalProperties": False},
         "loads": {"type": "object", "properties": {
             "use": {"type": "object", "properties": {
