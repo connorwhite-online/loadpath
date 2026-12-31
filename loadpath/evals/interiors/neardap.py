@@ -18,6 +18,9 @@ import numpy as np
 from . import box, minus, source, union
 
 
+BESIDE = ("pins-left", "pins-right")     # the lettering left off runs within 1 mm of these slots, and reads as holes left shut
+
+
 def _pill(x0, y0, x1, y1, z0, z1, r):
     import trimesh
     from shapely.geometry import box as rect

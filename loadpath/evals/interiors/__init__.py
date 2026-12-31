@@ -17,6 +17,7 @@ import os
 import numpy as np
 
 PRODUCTS = ("tinywatch", "multisensor", "omi", "ubo", "neardap", "pi3case")
+HOLE_OFF = 1.0          # mm^2 of a hole more than 0.15 mm (a printer's own scatter) from the maker's edge; right ones read under 0.4
 
 
 def source(source_id: str) -> str:
