@@ -916,6 +916,15 @@ def run_case(path, out: str, tier: str = "full", critic: str | None = None, spre
             # utilization, constrained vs search mass, a skipped or
             # time-boxed constrained stage)
             row["methodChoice"] = result.choice
+        if result.best is not None:
+            # how the body meets the kept regions: reported, not scored, until reconstruction passes it (most cases fail today)
+            from ..transitions import transitions
+            try:
+                joints = transitions(result.study, result.outcomes[result.best].mesh)
+                row["transitions"] = {"ok": joints["ok"], "worst": joints["worst"],
+                                      "why": {r["region"]: r["why"] for r in joints["regions"] if r["why"]}}
+            except ModuleNotFoundError as exc:
+                row["transitions"] = {"skipped": str(exc)}
         proc = result.study.process
         if proc is not None:
             # how it is built: the process (declared or the material's), the

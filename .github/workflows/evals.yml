@@ -130,6 +130,15 @@ jobs:
             stalls-out/*/case.json
             stalls-out/*/events/
             stalls-out/*/run.log
+      # how the grown body meets the kept regions, read after the case: embreex would move the case's own support-area numbers
+      - if: always() && github.event.inputs.stalls != 'true'
+        env:
+          CASE: ${{ matrix.case }}
+        run: |
+          test -f "evals-out/$CASE.stl" || exit 0
+          pip install -q "embreex>=4.3"
+          python -m loadpath.transitions "loadpath/evals/cases/$CASE.json" "evals-out/$CASE.stl" > evals-out/transitions.json || true
+          python -c "import json; [print('- ' + r['region'] + ': ' + '; '.join(r['why'])) for r in json.load(open('evals-out/transitions.json'))['regions'] if r['why']]" >> "$GITHUB_STEP_SUMMARY" || true
       - run: test -f evals-out/scorecard.json
       - if: always()
         run: cat evals-out/scorecard.md >> "$GITHUB_STEP_SUMMARY" || true

@@ -1,0 +1,78 @@
+# ci-group: resurface
+"""The joint between a kept pad and the grown body: drawn joints pass, torn ones and over-long bare plates do not."""
+import sys
+from pathlib import Path
+
+import numpy as np
+import pytest
+import trimesh
+
+pytest.importorskip("embreex")
+pytest.importorskip("manifold3d")
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from loadpath.spec import study_from_dict  # noqa: E402
+from loadpath.transitions import RAGGED, TORN, transitions  # noqa: E402
+
+
+def _box(lo, hi):
+    return trimesh.creation.box(bounds=[lo, hi])
+
+
+def _study(force=-10.0, preserve=True):
+    pad = {"id": "pad", "shape": {"type": "box", "min": [0, 0, 0], "max": [30, 30, 2]}}
+    return study_from_dict({
+        "name": "pad", "designSpace": [{"type": "box", "min": [-10, -10, 0], "max": [40, 40, 30]}],
+        "preserve": [pad] if preserve else [], "material": "pa12", "goal": {"safetyFactor": 2.0},
+        "supports": [{"shape": {"type": "box", "min": [0, 0, 28], "max": [30, 30, 30]}}],
+        "loadCases": [{"name": "push", "loads": [{"shape": pad["shape"], "force": [0, 0, force]} if not preserve
+                                                 else {"region": "pad", "force": [0, 0, force]}]}]})
+
+
+def _part(*body):
+    return trimesh.boolean.union([_box([0, 0, 0], [30, 30, 2]), *body], engine="manifold")
+
+
+def _pad(part, **kw):
+    return transitions(_study(**kw), part)["regions"][0]
+
+
+def test_drawn_joints_pass():
+    for body in (_box([0, 0, 1], [30, 30, 20]),          # flush
+                 _box([1, 1, 1], [29, 29, 20]),          # one land all round
+                 _box([-5, 10, 0], [35, 14, 20])):       # a rib across
+        r = _pad(_part(body))
+        assert r["ok"] and r["raggedShare"] < 0.02, r
+
+
+def test_wandering_edge_fails():
+    teeth = [_box([x, d, 1], [x + 1, 15, 6]) for x, d in zip(range(30), [0.5, 1.5, 2.5, 1.0] * 8)]
+    more = [_box([x, 15, 1], [x + 1, 30 - d, 6]) for x, d in zip(range(30), [0.5, 1.5, 2.5, 1.0] * 8)]
+    r = _pad(_part(_box([0, 14, 1], [30, 16, 6]), *teeth, *more))
+    assert not r["ok"] and r["raggedShare"] > RAGGED and "ragged" in r["why"][0], r
+    assert min(r["at"][1], 30 - r["at"][1]) < 0.1
+
+
+def test_chips_fail():
+    rng = np.random.default_rng(0)
+    chips = [_box([31 + .5 * i, 5 + .5 * j, 0], [31.5 + .5 * i, 5.5 + .5 * j, 2.5 + rng.uniform(0, .5)]) for i in range(3) for j in range(20)]
+    r = _pad(_part(_box([0, 0, 1], [30, 30, 20]), _box([29, 4, 0], [34, 16, 2.4]), *chips))
+    assert r["tornPatch"] >= TORN and "torn" in r["why"][0], r
+
+
+def test_bare_plate_is_judged_by_what_it_carries():
+    part = _part(_box([0, 0, 1], [10, 30, 20]))          # 20 mm of a 2 mm plate stands bare
+    light, heavy = _pad(part), _pad(part, force=-2000.0)
+    assert light["ok"] and light["barePlates"][0]["reach"] == pytest.approx(20, abs=1), light
+    assert light["barePlates"][0]["bareArea"] == pytest.approx(600, rel=0.05)
+    assert not heavy["ok"] and heavy["why"][0].startswith("bare plate"), heavy
+    p = 2000.0 / 900
+    assert heavy["barePlates"][0]["carries"] == pytest.approx(2 * np.sqrt(_study().material.strength / (6 * p)), abs=0.06)
+
+
+def test_nothing_kept_passes():
+    assert transitions(_study(preserve=False), _box([0, 0, 0], [30, 30, 20]))["ok"]
+
+
+if __name__ == "__main__":
+    raise SystemExit(pytest.main([__file__, "-q"]))
