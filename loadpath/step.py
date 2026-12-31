@@ -315,7 +315,7 @@ def _decimate(mesh, faces):
     if len(mesh.faces) <= faces:
         return mesh
     try:
-        out = _flip_needles(_drop_specks(_fast(mesh, faces)))
+        out = _flip_needles(_own_corners(_drop_specks(_fast(mesh, faces))))
         # (it stops short of the budget on a mesh of needles: a milled plate's
         # stepped fill kept 394k of 576k triangles, which made a STEP file of
         # 1.6M entities in eight minutes; the careful pass below took 12k)
@@ -587,6 +587,29 @@ def _drop_specks(mesh, share=1e-5):
     return out
 
 
+def _own_corners(mesh):
+    """`mesh` (closed) with a vertex for each fan of faces round a point.
+    Decimation can bring two places of a surface to one point, and `_fast`
+    joins them; the Euler number then reads one low, as if a tunnel had
+    closed, and a sound result was turned down for a coarser one (a joined
+    link's: 7.5k faces up to 0.05 mm inside the part, 13 of 3,001 mm^3)."""
+    import trimesh
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+
+    F, n = np.asarray(mesh.faces), 3 * len(mesh.faces)
+    pair, edge = mesh.face_adjacency, mesh.face_adjacency_edges
+    at = lambda f, v: 3 * f + np.argmax(F[f] == v[:, None], axis=1)       # the corner of face f that is vertex v
+    a = np.concatenate([at(pair[:, 0], edge[:, k]) for k in (0, 1)])
+    b = np.concatenate([at(pair[:, 1], edge[:, k]) for k in (0, 1)])
+    count, fan = connected_components(coo_matrix((np.ones(len(a)), (a, b)), shape=(n, n)), directed=False)
+    if count == len(mesh.vertices):
+        return mesh
+    V = np.empty((count, 3))
+    V[fan] = np.asarray(mesh.vertices)[F.ravel()]
+    return trimesh.Trimesh(V, fan.reshape(-1, 3), process=False)
+
+
 def _keep_topology(mesh, faces, tol=None, limit=25):
     """`mesh` simplified by manifold3d (edge collapses that keep it
     manifold, every vertex within `tol` mm of the surface) at the finest
@@ -618,12 +641,7 @@ def _keep_topology(mesh, faces, tol=None, limit=25):
             break
     if best.num_tri() > limit * faces:
         return None
-    pieces = best.decompose()
-    if len(pieces) > 1:
-        total = sum(p.volume() for p in pieces)
-        keep = [p for p in pieces if p.volume() >= 1e-5 * total]
-        best = m3d.Manifold.batch_boolean(keep, m3d.OpType.Add) if len(keep) > 1 else keep[0]
-    out = trimesh_from_manifold(best)
+    out = _drop_specks(trimesh_from_manifold(best))      # an enclosed void is a body too, and stays
     out = _flip_needles(trimesh.Trimesh(np.array(out.vertices, np.float64), np.array(out.faces, np.int64),
                                         process=False))
     return out if out.is_watertight else None
@@ -936,12 +954,8 @@ def _finished_solid(part, exact, found, notes):
     clean = part.simplify(WELD)
     if not clean.is_empty():
         part = clean
-    pieces = part.decompose()
-    if len(pieces) > 1:                   # zero-volume specks the cut leaves, each a solid of its own
-        total = sum(abs(p.volume()) for p in pieces)
-        pieces = [p for p in pieces if abs(p.volume()) >= 1e-5 * total]
-        part = m3d.Manifold.batch_boolean(pieces, m3d.OpType.Add) if len(pieces) > 1 else pieces[0]
-    solid = _mesh_solid(_clean_cut(_mesh_of(part)), exact, part.volume(), notes)
+    mesh = _drop_specks(_mesh_of(part))   # zero-volume specks the cut leaves, each a solid of its own
+    solid = _mesh_solid(_clean_cut(mesh), exact, float(mesh.volume), notes)
     if found is not notes:
         notes.extend(found)
     return solid

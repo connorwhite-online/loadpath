@@ -104,3 +104,25 @@ def test_a_field_joined_by_a_bar_exports_in_one_piece(tmp_path):
     mesh, info = reconstruct(study, d, x)
     print(info)
     _export(mesh, study, tmp_path)
+
+
+def test_coarser_facets_keep_a_void_and_two_places_that_meet():
+    import trimesh
+
+    hollow = m3d.Manifold.sphere(10, 96) - m3d.Manifold.sphere(3, 48)
+    out = step._keep_topology(trimesh_from_manifold(hollow), 2000)
+    assert out.volume == pytest.approx(hollow.volume(), rel=0.02) and out.body_count == 2
+    # two cones tip to tip: one point, two fans of faces, each with its own corner after
+    cone = m3d.Manifold.cylinder(5, 3, 0, 24)
+    tips = trimesh_from_manifold(cone + cone.rotate((180, 0, 0)).translate((0, 0, 10)))
+    joined = trimesh.Trimesh(tips.vertices, tips.faces)
+    assert joined.euler_number == 3
+    parted = step._own_corners(joined)
+    assert parted.euler_number == 4 and parted.is_watertight and parted.volume == pytest.approx(joined.volume)
+
+
+def test_a_void_inside_the_part_is_in_the_file():
+    box = m3d.Manifold.cube([20, 20, 20])
+    part = box - m3d.Manifold.cube([3, 3, 3]).translate([8, 8, 8]) + m3d.Manifold.cube([.01, .01, .01]).translate([30, 0, 0])
+    solid = step._finished_solid(part, [], [], [])
+    assert step._volume(solid) == pytest.approx(8000 - 27, abs=0.01)
