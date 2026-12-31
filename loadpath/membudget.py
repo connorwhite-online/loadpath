@@ -15,9 +15,12 @@ tier after 2 h 46 min on the 14 GB cloud box). Here a case runs in a child proce
   its row says so, with the peak it had reached.
 
 - **run again**: a case stopped for memory runs once more with one thing at a time, no searches side by side and no
-  check in the background (`one_at_a_time`: the same parts, later), and the record remembers to start it that way.
+  check in the background (`one_at_a_time`: the same work, later), and the record remembers to start it that way.
 
-Nothing here changes what a case computes.
+Nothing here changes what a case computes. Two runs can still part ways: the solver factors a matrix or iterates by the
+memory free at that moment (direct.factor_budget), equal to its tolerance and not to the last digit. The robot turret
+gave the same nine parts to every digit printed with its tet check in the background and in turn, and then another
+tenth (142 g against 144, 2026-12-31); that this is the reason is likely, not shown.
 
 No formula names the setting. Peak memory does not follow the grid: the arm link peaked at 3.6 GB on 40k cells and at
 9.4 GB on 10k (2026-12-31, 14 GB box), since a small grid runs its pitch starts side by side, and a tet check sizes its
