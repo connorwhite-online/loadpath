@@ -198,6 +198,7 @@ def _field_distance(fine, step, level=0.5):
     return d
 
 
+STUBS = True          # take out the struts that end in nothing (stubs.py)
 SWEEPS = 3            # face-neighbour passes of _surface_distance's closest-point sweep
 MEMBER_FLOOR = 0.67   # share of minMember: thinner members go, thicker ones are built out to minMember
 OPEN_TOL = 0.25       # cells: how far past the part's surface _open and _thicken read it
@@ -1166,8 +1167,6 @@ def _drawn_carried(grid, domain: Domain, preserve):
 
 def _isosurface(domain: Domain, xphys: np.ndarray, o: ReconstructOptions, keep_out=(), min_member=None,
                 flush=(), preserve=(), design=(), draft=None, skin=(), bearing=(), mates=(), settle=None):
-    import trimesh
-    
     grid = domain.full_grid(xphys)
     if preserve and o.fillet and o.blend > 0 and DRAWN_CARRY:
         grid = _drawn_carried(grid, domain, preserve)
@@ -1346,6 +1345,10 @@ def _isosurface(domain: Domain, xphys: np.ndarray, o: ReconstructOptions, keep_o
             if r > 0:
                 fine = _round_near(fine, origin, step, at, float(r), o.level,
                                    env.reshape(fine.shape) if design else None)
+    if STUBS:
+        from .stubs import prune
+
+        fine, _ = prune(domain, fine, o.level, pad, o.upsample)
     parting = settled = None
     if draft is not None:
         # Draft for a cast or molded part (manufacture.drafted_distance):
