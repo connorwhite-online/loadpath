@@ -142,6 +142,9 @@ jobs:
           python -m loadpath.surfaceread "$@" > evals-out/surface.json || true
           cat evals-out/surface.json
           python -c "import json; [print('- ' + (f.get('part', '') + ' ' + f['where']).strip() + ': ' + f['what'] + ', ' + f['why']) for f in json.load(open('evals-out/surface.json'))['findings']]" >> "$GITHUB_STEP_SUMMARY" || true
+      # an enclosure case: the finished body, one row, in the log
+      - if: always() && startsWith(matrix.case, 'enclosure-')
+        run: python -m loadpath.evals.bodies evals-out --json evals-out/bodies.json || true
       - run: test -f evals-out/scorecard.json
       - if: always()
         run: cat evals-out/scorecard.md >> "$GITHUB_STEP_SUMMARY" || true

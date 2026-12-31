@@ -60,6 +60,10 @@ jobs:
             python -m loadpath enclosure "$NAME.brief.json" --out enc --run > enc.log 2> enc.err || true
           tail -c 3000 enc.log; tail -n 40 enc.err
           test -n "$(find enc -name '*.stl' -path '*design*' -o -name '*.stl' -path '*conventional*' | head -1)"
+      # after the design: embreex would move its own support-area numbers
+      - name: Score the body
+        if: always()
+        run: pip install -q "embreex>=4.3" && python -m loadpath.evals.bodies out --json out/bodies.json || true
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -1,0 +1,75 @@
+# ci-group: resurface
+"""The table of finished bodies reads what it says: an opening's outline in mm, and nothing unread ever passes."""
+import json
+
+import numpy as np
+import pytest
+
+pytest.importorskip("embreex")
+
+from loadpath.evals import bodies  # noqa: E402
+
+
+def _slot(w, h, long=30.0):
+    """A slot with round ends through y, w x h mm."""
+    import trimesh
+    from shapely.geometry import LineString
+    p = LineString([(-(w - h) / 2, 0), ((w - h) / 2, 0)]).buffer(h / 2, quad_segs=24)
+    m = trimesh.creation.extrude_polygon(p, long).apply_translation([0, 0, -long / 2])
+    return m.apply_transform(trimesh.transformations.rotation_matrix(np.pi / 2, [1, 0, 0]))
+
+
+def _box(*size):
+    import trimesh
+    return trimesh.creation.box(size)
+
+
+def _cut(m, *tools):
+    for t in tools:
+        m = m.difference(t, engine="manifold")
+    return m
+
+
+@pytest.mark.parametrize("hole, want", [
+    (_slot(9, 3.2), 0.0),                                            # as meant
+    (_box(9, 30, 3.2), 1.6 * (np.sqrt(2) - 1)),                      # square where round was meant: its corners
+    (_slot(9.6, 3.8), 0.3),                                          # wide all round
+])
+def test_an_outline_is_read_in_mm(hole, want):
+    wall = _box(40, 2, 20)
+    r = bodies.outline(_cut(wall, hole), _slot(9, 3.2), wall, "+y", 2.0)
+    assert abs(r["worst"] - want) < 0.03 and r["into"] < 0.03
+
+
+def test_a_lump_in_an_opening_is_read_as_standing_in_it_and_a_seam_is_not_read():
+    wall, slot = _box(40, 2, 20), _slot(9, 3.2)
+    lump = _box(2, 2, 0.8).apply_translation([1, 0, 1.4])
+    r = bodies.outline(_cut(wall, slot).union(lump, engine="manifold"), slot, wall, "+y", 2.0)
+    assert r["into"] == pytest.approx(0.6, abs=0.05) and r["wide"] < 0.03
+    split = _cut(wall, slot, _box(50, 5, 0.2))                       # two halves 0.2 mm apart, meeting at the port's middle
+    assert bodies.outline(split, slot, wall, "+y", 2.0)["worst"] < 0.03
+
+
+def test_corners_say_how_square_a_port_is():
+    assert bodies.corners(_slot(9, 3.2), "+y") < 0.02
+    assert bodies.corners(_box(12, 5, 5), "+y") == pytest.approx(2.5 * (np.sqrt(2) - 1), abs=0.02)
+
+
+def test_unread_is_never_a_pass():
+    assert bodies._gate([])["verdict"] == "unmeasured"
+    assert bodies._gate([(True, "")], ["no STEP"])["verdict"] == "unmeasured"
+    assert bodies._gate([(False, "torn")], ["no STEP"])["verdict"] == "fail"
+    assert bodies._gate([(True, "")])["verdict"] == "pass"
+
+
+def test_a_product_with_nothing_delivered_is_a_row_that_says_so(tmp_path, capsys):
+    d = tmp_path / "enc"
+    d.mkdir()
+    (d / "brief.json").write_text(json.dumps({"name": "lamp"}))
+    (d / "lamp.study.json").write_text(json.dumps({"name": "lamp", "keepOut": []}))
+    (tmp_path / "enc.err").write_text("\tElapsed (wall clock) time (h:mm:ss or m:ss): 7:06.10\n\tMaximum resident set size (kbytes): 3145728\n")
+    assert bodies.main([str(tmp_path)]) == 1
+    said = capsys.readouterr().out
+    assert "0 of 1 products finished" in said and "| lamp | no: nothing delivered |" in said and "| 426 | 3.0 |" in said
+    assert json.loads((d / "bodies" / "body.json").read_text())["finished"] is False
+    assert bodies.main([str(tmp_path / "enc" / "bodies")]) == 2
