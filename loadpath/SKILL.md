@@ -483,7 +483,13 @@ write a pass yourself or change a limit after seeing a result.
    apart), so say so or check it on tets before relying on it.
    `deliver.sound` is the STL as stored: edges on exactly two faces, no
    face crossing another, sections simple loops. A part that is not sound
-   is never delivered as passing (watertight and one body is not enough). To check any STL against a
+   is never delivered as passing (watertight and one body is not enough).
+   `deliver.surface` lists every bad spot on the part with its place (a ragged edge, torn
+   chips, a bare plate, a torn port rim or snap pocket, a kink in a smooth STEP), and
+   `deliver.finished` is true only for a part that passes with none. False: strong or not,
+   it is not done; open a close-up at each `at`, tell the user, and do not call it finished.
+   Null: not fully read (`surface.checks` says why; often `pip install "loadpath[raytrace]"`),
+   so do not call it clean. To check any STL against a
    study later (an edited part, an older outcome):
    `loadpath verify study.json part.stl` (its own grid, as the run's
    outcome check; `--cells N` for a grid of about N cells, finer or not, so it
@@ -904,8 +910,9 @@ no place or no way in is in `warnings`; tell the designer what would fix
 it (an opening, a smaller part, a different order), never edit the
 exterior. `--run` designs it and writes `checks.json`: the exterior read
 against the delivered surface (`exterior.untouched`, max proud, coverage)
-and every load case verified on the delivered part. See
-docs/ENCLOSURE.md.
+and every load case verified on the delivered part. `surface` lists the bad spots of both
+halves' joints, the ports' rims and the snaps' pockets, each with its place, and `finished`
+is true only with none of them. See docs/ENCLOSURE.md.
 
 **Start from the designer's CAD with `loadpath handoff brief.json --out
 dir` (MCP `loadpath_handoff`; `loadpath schema handoff`).** The brief is

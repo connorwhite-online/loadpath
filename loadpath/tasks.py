@@ -335,7 +335,7 @@ def verify_mesh(raw, path: str, base_dir: str | None = None, max_cells: int = 60
     """Check any mesh (an earlier outcome, a hand-edited STL, a part from
     elsewhere) against a study: mass, safety factor and deflection per load
     case, keep-out intrusion, preserve loss, bodies, and pass/fail against
-    the study's goal. The same analysis `run` gives its own outcomes, on the
+    the study's goal; and its surface, each bad spot named (surfaceread.py). The same analysis `run` gives its own outcomes, on the
     voxel grid (no tet cross-check)."""
     from .delivery import attention
     from .spec import study_from_dict
@@ -359,7 +359,8 @@ def verify_mesh(raw, path: str, base_dir: str | None = None, max_cells: int = 60
 
     # no coarser than the grid the study designs on (a 3 mm deck at 1.91 mm
     # cells read half the sag of 1.41 mm ones)
-    rep = verify_part(study, load_mesh(full), max_cells=max_cells, max_pitch=choose_pitch(study))
+    mesh = load_mesh(full)
+    rep = verify_part(study, mesh, max_cells=max_cells, max_pitch=choose_pitch(study))
     margin = _margin(study, rep)
     out = {k: rep.get(k) for k in ("mass", "volume", "massReduction", "safetyFactor", "keepOutIntrusion",
                                    "preserveMissing", "outsideDesignSpace", "bodies", "enclosedCavityVolume",
@@ -382,7 +383,11 @@ def verify_mesh(raw, path: str, base_dir: str | None = None, max_cells: int = 60
     if lost:
         rep.setdefault("warnings", []).extend(lost)
         out["warnings"] = rep["warnings"]
-    out["attention"] = attention({**rep, "passes": out["passes"]}, raw)
+    from .surfaceread import finished
+    from .surfaceread import read as read_surface
+    out["surface"] = read_surface(study, mesh)
+    out["finished"] = finished(out["passes"], out["surface"])
+    out["attention"] = attention({**rep, "passes": out["passes"], "surface": out["surface"]}, raw)
     return jsonable({"ok": True, "stl": full, "safetyFactorMethod": "voxel", **out})
 
 

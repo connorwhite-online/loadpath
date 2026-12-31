@@ -23,6 +23,9 @@ MAKE_IT = ("To have it made: any print service that takes an STL or 3MF works. W
            "materialize_create_project hosts it as a page. Show the price and lead time and never order without "
            "the user's go-ahead.")
 
+NOT_FINISHED = ("Not finished, whatever its strength: its surface has the faults listed in `surface`. Show the user each "
+                "place and say so before offering the part. ")
+
 
 def attention(o: dict, study: dict) -> list[str]:
     """What SKILL.md tells an agent to look for, already looked for."""
@@ -88,6 +91,8 @@ def attention(o: dict, study: dict) -> list[str]:
     if env.get("note"):
         # loads nobody timed: what the delivered stresses allow (durability.envelope)
         out.append(env["note"])
+    from .surfaceread import sentences
+    out.extend(sentences(o.get("surface")))
     return out
 
 
@@ -179,15 +184,22 @@ def confirmation(o: dict, goal: dict) -> dict:
     return out
 
 
+def delivered(summary: dict) -> int | None:
+    """Which outcome is handed over: the best, or with none passing the strongest one tried."""
+    outs = summary.get("outcomes") or []
+    if summary.get("best") is not None or not outs:
+        return summary.get("best")
+    return max(range(len(outs)), key=lambda i: outs[i].get("safetyFactor") or 0.0)
+
+
 def delivery(summary: dict, study: dict) -> dict | None:
     """report.json["deliver"]: the best outcome, flattened, with every
-    warning that applies to it."""
+    warning that applies to it. `passes` is strength and drawn geometry; `finished` also asks for a clean surface (`surface`,
+    surfaceread.py): false when it has a finding, null when it could not be read."""
     outs = summary.get("outcomes") or []
-    best = summary.get("best")
+    best = delivered(summary)
     if best is None:
-        if not outs:
-            return None
-        best = max(range(len(outs)), key=lambda i: outs[i].get("safetyFactor") or 0.0)
+        return None
     o = outs[best]
     goal = study.get("goal") or {}
     warn = []
@@ -232,6 +244,7 @@ def delivery(summary: dict, study: dict) -> dict | None:
         **({"process": o["process"]} if o.get("process") else {}),
         **({"printTolerance": o["printTolerance"]} if o.get("printTolerance") else {}),
         **({"print": {k: v for k, v in o["print"].items() if k != "warnings"}} if o.get("print") else {}),
+        **({"surface": o["surface"]} if o.get("surface") else {}),
         "warnings": warn,
     }
     conf = confirmation(o, goal)
@@ -306,8 +319,11 @@ def delivery(summary: dict, study: dict) -> dict | None:
         d["materialize"] = {k: v for k, v in (("materialId", m.get("id")), ("material", m.get("name")),
                                               ("minWall", ref.get("minWall")),
                                               ("fitsBuildVolume", ref.get("fitsBuildVolume"))) if v is not None}
+    if o.get("surface"):
+        from .surfaceread import finished
+        d["finished"] = finished(d["passes"], o["surface"])
     if d["passes"]:
-        d["makeIt"] = MAKE_IT
+        d["makeIt"] = (NOT_FINISHED if d.get("finished") is False else "") + MAKE_IT
     return d
 
 

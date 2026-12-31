@@ -1025,6 +1025,7 @@ def _study_status(d, r):
     if deliver:
         deliver = {**deliver, **{k: os.path.join(d, "out", os.path.basename(deliver[k]))
                                  for k in ("stl", "3mf", "render") if deliver.get(k)}}
+    from .delivery import NOT_FINISHED
     info = {"status": "done", "kind": "study", "deliver": deliver, "best": best, "outcomes": outcomes,
             "warnings": r.get("warnings"),
             "seconds": r.get("seconds"), "report": os.path.join(d, "out", "report.json")}
@@ -1041,7 +1042,8 @@ def _study_status(d, r):
         info["lattice"] = r["lattice"]
         pngs.append(_png(d, r["lattice"].get("render")))
     if best is not None:
-        info["next"] = ("Look at the render and the attention list. To lighten it further, loadpath_lattice "
+        info["next"] = ((NOT_FINISHED if (deliver or {}).get("finished") is False else "") +
+                        "Look at the render and the attention list. To lighten it further, loadpath_lattice "
                         "fills it with a stress-graded lattice; loadpath_export_step gives CAD a solid, "
                         "loadpath_export_bundle the fields for other viewers. Once it passes, offer the user a "
                         "print quote for the STL (a print service they have connected); never order unasked.")
@@ -1506,7 +1508,8 @@ INSTRUCTIONS = (
     "Units: mm, N, MPa. Start with loadpath_guide (once) or loadpath_examples, validate with "
     "loadpath_check until it is ok with no warnings you can fix, then loadpath_start and poll "
     "loadpath_status (wait=... blocks for you). Read every outcome's attention list and look at the "
-    "render before trusting a part. Any tool that takes more than seconds returns a jobId: "
+    "render before trusting a part; one with deliver.finished "
+    "false has surface faults (deliver.surface says where): say so. Any tool that takes more than seconds returns a jobId: "
     "loadpath_status reads every kind of job. When a part passes, offer to get it made (a print service "
     "the user has connected can quote the STL) without ordering unasked. For a mesh you already have, "
     "loadpath_check_printability, loadpath_check_isolation, loadpath_check_fit and loadpath_verify "
@@ -2076,7 +2079,8 @@ def build_server():
     def loadpath_verify(study: dict | str, path: str, base_dir: str | None = None, max_cells: int = 60000) -> dict:
         """Check any mesh (an earlier outcome, an edited STL, a part from elsewhere) against a study:
         mass, safety factor, peak stress and deflection per load case, keep-out intrusion, preserve
-        loss, bodies, and passes against the study's goal. A minute or less; no job needed."""
+        loss, bodies, and passes against the study's goal; and its surface: each ragged edge, torn patch or
+        bare plate where the body meets a kept region, with its place. A minute or less; no job needed."""
         from .tasks import verify_mesh
         return verify_mesh(study, path, base_dir, max_cells)
 

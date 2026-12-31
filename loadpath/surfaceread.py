@@ -1,0 +1,238 @@
+"""The surface of a part a run wrote, read the way its strength is: every bad spot named, with where it is.
+
+`loadpath surface-check` and `python -m loadpath.transitions` found torn joints and ragged rims on most of our parts, and
+nobody ran them. So a run does. `read` puts the readings the repo has into one block; it measures nothing itself and holds no
+limit of its own:
+
+- joints: the grown body where it meets each kept region (`transitions`), on the mesh;
+- openings, pockets: the rims of a product's ports and of what its snaps drop into (`rimcheck`), on the mesh;
+- step: the grade of a STEP with curved faces (`classa.check`, what `surface-check` prints), where the run wrote one.
+  A STEP of facets has nothing to grade: its joints are the mesh's.
+
+The block is {"ok", "checks", "findings", "seconds"}. `checks` says of each reading "clean", "N found", "nothing to read", or
+"not read: why"; `findings` is a list of {"check", "what", "where", "at", "why"}: `where` is a region, an opening or a STEP face or
+edge, `at` a point in mm to put a close-up on. `ok` is False with any finding, True when every check that applies was read and
+found nothing, and None when one could not be read (embreex missing, most often): unread is never clean.
+
+A finding does not change whether a part `passes`, which stays its strength and its drawn geometry: on 2026-12-31 23 of 29 parts
+had one. What changes is that such a part is not called finished: `finished` in report.json's `deliver` and in checks.json is
+true only for a part that passes with a clean surface, and `sentences` puts every finding among the warnings.
+"""
+from __future__ import annotations
+
+import time
+
+SHOWN = 6                # findings told one by one among the warnings; the block has them all
+
+
+def _tried(what):
+    """(result, None), or (None, why it was not read): a missing optional package or a mesh a reading cannot take loses the
+    reading, never the run it is read at the end of."""
+    try:
+        return what(), None
+    except ModuleNotFoundError as exc:
+        extra = " (pip install \"loadpath[raytrace]\")" if exc.name == "embreex" else ""
+        return None, f"{exc.name or exc} is not installed{extra}"
+    except Exception as exc:  # noqa: BLE001 - the part and its strength are worth more than this reading
+        return None, f"{type(exc).__name__}: {exc}"
+
+
+def _point(p):
+    return None if p is None else [round(float(x), 1) for x in p]
+
+
+def _block(rows, t0, part=None) -> dict:
+    """`rows`: [(check, findings, why not read, whether it had anything to read)]."""
+    found = [{**({"part": part} if part else {}), **f} for _, fs, _, _ in rows for f in fs or []]
+    said = {c: f"not read: {why}" if why else "nothing to read" if not some else f"{len(fs)} found" if fs else "clean"
+            for c, fs, why, some in rows}
+    unread = any(why for _, _, why, _ in rows)
+    return {"ok": False if found else None if unread else True, "checks": said, "findings": found,
+            "seconds": round(time.perf_counter() - t0, 2)}
+
+
+def _joints(study, mesh):
+    from .transitions import transitions
+
+    out, rows = [], transitions(study, mesh)["regions"]
+    for r in rows:
+        # a bare plate has a place of its own; the region's is where its edge or its chips are worst
+        plates = [p for p in r["barePlates"] if p["carries"] is not None and p["reach"] > p["carries"]]
+        for why in r["why"]:
+            what, _, text = why.partition(": ")
+            at = plates.pop(0)["at"] if what == "bare plate" and plates else r["at"]
+            out.append({"check": "joints", "what": what, "where": r["region"], "at": _point(at), "why": text})
+    return out, bool(rows)
+
+
+def _rims(part, openings=(), pockets=(), skin=1.6):
+    """Rims of openings or pockets as rimcheck takes them, each at the middle of its outline."""
+    from .rimcheck import rims
+
+    got = rims(part, openings, pockets, skin=skin)
+    tools, out = {o["id"]: o for o in [*openings, *pockets]}, []
+    for r in got["rims"]:
+        if r["ok"]:
+            continue
+        o = tools[r["id"]]
+        at = o["tool"].bounds.mean(axis=0)
+        at["xyz".index(o["inward"][1])] = o["at"]
+        out.append({"check": r["kind"] + "s", "what": "ragged rim", "where": r["id"], "at": _point(at),
+                    "why": f"{100 * r['ragged']:.0f}% of its edge or sides is not as drawn, {100 * got['limit']:.0f}% allowed "
+                           f"({r['raggedMm']:g} of {r['outlineMm']:g} mm of edge wanders)"})
+    return out, bool(got["rims"])
+
+
+def _step(shape):
+    from .classa import check
+    from .step import _faces_report
+
+    if not _faces_report(shape, [])["smoothArea"]:
+        return [], False
+    out = []
+    for f in check(shape)["failures"]:
+        where = f"STEP face {f['face']}" if "face" in f else f"STEP edge {f['edge']} (faces {f['faces'][0]}-{f['faces'][1]})" \
+            if len(f.get("faces") or []) > 1 else f"STEP edge {f.get('edge')}"
+        num = f"{f['value']:.3g} {f.get('unit', '')}".strip() if isinstance(f.get("value"), (int, float)) else str(f.get("value"))
+        lim = f", {f['limit']:.3g} allowed" if isinstance(f.get("limit"), (int, float)) else ""
+        out.append({"check": "step", "what": str(f["metric"]), "where": where, "at": _point(f.get("point")), "why": num + lim})
+    return out, True
+
+
+def read(study, mesh, step=None, part=None) -> dict:
+    """The surface block of one part: `mesh` against its `study`, and `step`, the shape its STEP was written from. `part`: a name
+    put on each finding, for a product of several."""
+    t0 = time.perf_counter()
+    got, why = _tried(lambda: _joints(study, mesh))
+    rows = [("joints", *((got[0], None, got[1]) if got else (None, why, True)))]
+    if step is not None:
+        got, why = _tried(lambda: _step(step))
+        rows.append(("step", *((got[0], None, got[1]) if got else (None, why, True))))
+    return _block(rows, t0, part)
+
+
+def _tool(shape):
+    import trimesh
+
+    m = shape.to_manifold().to_mesh()
+    return trimesh.Trimesh(m.vert_properties[:, :3], m.tri_verts)
+
+
+def _level(exterior, tool, axis, sign):
+    """Where the outside stands round an opening, along its axis: the middle of what rays from outside meet just off its outline."""
+    import numpy as np
+
+    from .rimcheck import _outline
+    from .transitions import _Rays
+
+    loops = _outline(tool, axis, float(tool.bounds[:, axis].mean()))
+    if not loops:
+        return None
+    P = np.concatenate(loops)
+    P[:, axis] = exterior.bounds[0 if sign > 0 else 1][axis] - sign
+    d = _Rays(exterior)(P, np.tile(np.eye(3)[axis] * sign, (len(P), 1)))[0]
+    return float(P[0, axis] + sign * np.median(d[np.isfinite(d)])) if np.isfinite(d).any() else None
+
+
+def product(halves, exterior=None, openings=(), report=None, skin=1.6) -> dict:
+    """The surface block of a product: `halves`, {name: (study, mesh), or None where it was not delivered}, each read as `read` does; the rims of its `openings`
+    ([{"id", "tool": mesh, "inward"}]) on the halves put together, for a port may cross the split; and the pockets of the snaps in its
+    `report` (enclosure.json), each in the half it is cut in. {"ok", "checks", "findings", "seconds", "parts": {half: block}}."""
+    import trimesh
+
+    t0 = time.perf_counter()
+    one = len(halves) == 1
+    gone = [k for k, h in halves.items() if h is None]
+    halves = {k: h for k, h in halves.items() if h is not None}
+    parts = {k: read(st, m, part=None if one else k) for k, (st, m) in halves.items()}
+    rows = [("joints" if one else f"joints ({k})", b["findings"],
+             b["checks"]["joints"].partition("not read: ")[2] or None, b["checks"]["joints"] != "nothing to read")
+            for k, b in parts.items()] + [(f"joints ({k})", None, "it was not delivered", True) for k in gone]
+
+    def port(o):
+        if not isinstance(o["inward"], str):             # (a slanted way in)
+            raise ValueError("it does not point along an axis")
+        at = _level(exterior, o["tool"], "xyz".index(o["inward"][1]), 1.0 if o["inward"][0] == "+" else -1.0)
+        got = _rims(whole, [{**o, "at": at}], skin=skin) if at is not None else ([], False)
+        if not got[1]:
+            raise ValueError("no outline of it was found on the exterior")
+        return got
+
+    def pockets():
+        from .shapes import shape_from_spec
+
+        split, out, some = (report or {}).get("split") or {}, [], False
+        sites = {s["id"]: s for s in (split.get("snaps") or {}).get("sites") or []}
+        n = (split.get("cut") or {}).get("normal", "+z")
+        for s in split.get("snapsGeometry") or []:
+            home = {"cover": "base", "base": "cover"}.get((sites.get(s["id"]) or {}).get("hookOn"))
+            if "room" not in s or home not in halves:
+                continue
+            f, x = _rims(halves[home][1], pockets=[{
+                "id": s["id"], "tool": _tool(shape_from_spec(s["room"])), "inward": ("+" if (n[0] == "-") == (home == "base") else "-") + n[-1],
+                "at": sites[s["id"]]["at"]["xyz".index(n[-1])]}])
+            out, some = out + [{"part": home, **y} for y in f], some or x
+        return out, some
+
+    whole = trimesh.util.concatenate([m for _, m in halves.values()])
+    jobs = [(f"opening {o['id']!r}", lambda o=o: port(o)) for o in openings]
+    if ((report or {}).get("split") or {}).get("snapsGeometry"):
+        jobs.append(("snap pockets", pockets))
+    for name, what in jobs:
+        got, why = _tried(what)
+        rows.append((name, *((got[0], None, got[1]) if got else (None, why, True))))
+    return {**_block(rows, t0), "parts": parts}
+
+
+def sentences(block) -> list:
+    """The block as warnings: one line per finding (the first SHOWN), and one for what was not read."""
+    if not block:
+        return []
+    fs = block["findings"]
+    out = [f"surface: {f['what']} at {f['part'] + ' ' if f.get('part') else ''}{f['where']!r}"
+           + (f" near {f['at']}" if f.get("at") else "") + f": {f['why']}" for f in fs[:SHOWN]]
+    if len(fs) > SHOWN:
+        out.append(f"surface: {len(fs) - SHOWN} more, all listed in the surface block")
+    unread = [f"{c} {s}" for c, s in block["checks"].items() if s.startswith("not read")]
+    return out + ([f"surface not fully read, so not known to be clean: {'; '.join(unread)}"] if unread else [])
+
+
+def finished(passes, block):
+    """True: passes with a clean surface. False: fails, or its surface does. None: neither, but the study set nothing to pass
+    or the surface was not fully read."""
+    ok = block["ok"] if block else None
+    return False if passes is False or ok is False else True if passes and ok else None
+
+
+def main(argv=None) -> int:
+    import argparse
+    import glob
+    import json
+    import os
+
+    a = argparse.ArgumentParser(prog="python -m loadpath.surfaceread", description="A finished part's surface, or a product's: each "
+                                "bad spot and where it is. Exit 1 with a finding, 2 where it could not be read.")
+    a.add_argument("study", help="the study, or the folder `loadpath enclosure --run` wrote")
+    a.add_argument("part", nargs="?", help="the STL made from it")
+    a = a.parse_args(argv)
+    if os.path.isdir(a.study):
+        from .enclosure import delivered_surface
+
+        whole = min(glob.glob(os.path.join(a.study, "*.study.json")), key=len)
+        halves = {d.partition("design-")[2] or "whole": whole for d in sorted(os.listdir(a.study)) if d == "design" or d.startswith("design-")}
+        halves = {k: whole if k == "whole" else whole.replace(".study.json", f"-{k}.study.json") for k in halves}
+        s = delivered_surface(halves, whole, a.study)
+    else:
+        import trimesh
+
+        from .spec import study_from_dict
+
+        with open(a.study) as fh:
+            st = study_from_dict(json.load(fh), base_dir=os.path.dirname(os.path.abspath(a.study)))
+        s = read(st, trimesh.load(a.part, force="mesh"))
+    print(json.dumps({k: v for k, v in s.items() if k != "parts"}, indent=1))
+    return {True: 0, False: 1, None: 2}[s["ok"]]
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

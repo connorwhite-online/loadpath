@@ -644,9 +644,14 @@ def _verify(args):
             rep["manufacturing"] = making
             rep.setdefault("warnings", []).extend(making.get("warnings", []))
     m = _margin(study, rep)
+    from .surfaceread import finished, sentences
+    from .surfaceread import read as read_surface
+    surf = read_surface(study, mesh)
+    rep.setdefault("warnings", []).extend(sentences(surf))
+    good = None if m is None else bool(m >= 1.0 and rep.get("bodies", 1) <= 1)
     summary = {"ok": True, "part": part, "study": args.study, "mass": rep["mass"],
                "safetyFactor": rep.get("safetyFactor"), "margin": m,
-               "passes": None if m is None else bool(m >= 1.0 and rep.get("bodies", 1) <= 1),
+               "passes": good, "finished": finished(good, surf), "surface": surf,
                "safetyFactorMethod": "voxel", "analysisPitch": rep.get("analysisPitch"),
                "keepOutIntrusion": rep.get("keepOutIntrusion"), "preserveMissing": rep.get("preserveMissing"),
                "bodies": rep.get("bodies"),
@@ -2125,6 +2130,7 @@ def main(argv=None):
                          title=f"{study.name}  vf {o.volume_fraction:.2f}  {o.report['mass']:.1f} g  "
                                f"SF {sf:.2f}" if sf is not None else stem)
             summary["outcomes"][i]["render"] = png
+    solid = None
     if args.step and result.outcomes:
         from .step import export_step
 
@@ -2132,7 +2138,7 @@ def main(argv=None):
         try:
             st = export_step(result.outcomes[bi].mesh, os.path.join(args.out, stems[bi] + ".step"), name=stems[bi],
                              surface=getattr(args, "step_surface", "facets"), study=study)
-            st.pop("shape", None)
+            solid = st.pop("shape", None)
             summary["outcomes"][bi]["step"] = st
         except Exception as exc:  # noqa: BLE001 - the STL is the deliverable; say why STEP is missing
             summary.setdefault("warnings", []).append(f"STEP not written: {type(exc).__name__}: {exc}")
@@ -2175,7 +2181,13 @@ def main(argv=None):
             summary["viewer"] = html
         except Exception as exc:  # noqa: BLE001 - the parts and report matter more than the page
             summary.setdefault("warnings", []).append(f"viewer not written: {exc}")
-    from .delivery import delivery
+    from .delivery import delivered, delivery
+    bi = delivered(summary)
+    if bi is not None:
+        # its surface read as its strength is, and each bad spot named (surfaceread.py)
+        from .surfaceread import read as read_surface
+        _progress({"stage": "surface", "message": "joints, rims and faces of the part"}, None)
+        summary["outcomes"][bi]["surface"] = read_surface(result.study, result.outcomes[bi].mesh, step=solid)
     summary["deliver"] = delivery(summary, raw)
     dv = summary["deliver"]
     if dv and dv.get("safetyFactorMethod") != "tet":
@@ -3212,7 +3224,8 @@ def _enclosure(args):
     its = [int(v) for v in args.iterations.split(",")] if args.iterations else None
     chk = design_and_check(r, args.out, pitches=pitches, iterations=its, time_limit=args.time_limit,
                            quick=getattr(args, "quick", False), on_progress=_progress)
-    print(json.dumps({"ok": chk["ok"], "summary": chk["summary"], "interior": chk["interior"],
+    print(json.dumps({"ok": chk["ok"], "finished": chk["finished"], "summary": chk["summary"], "interior": chk["interior"],
+                      "surface": {k: chk["surface"][k] for k in ("ok", "checks", "findings")},
                       "checks": os.path.join(args.out, "checks.json"),
                       "parts": {k: {"part": v.get("part"), "exterior": v.get("exterior"), "summary": v.get("summary"),
                                     **({"error": v["error"]} if v.get("error") else {})}

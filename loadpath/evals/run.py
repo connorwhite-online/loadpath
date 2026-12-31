@@ -782,6 +782,7 @@ def run_enclosure_case(raw: dict, base: str, out: str, tier: str = "full") -> di
                   ("ways in into the skin mm^3", into_skin, "<=", expect.get("maxPathsIntoSkin", 0.05)),
                   ("study lint errors", len(rep.get("lint") or []), "<=", 0)]
         res = design_and_check(r, enc, pitches=pitches, iterations=its, time_limit=tl, quick=quick, on_progress=note)
+        row["surface"] = {k: v for k, v in res["surface"].items() if k != "parts"}     # reported, not scored
         sf_goal = expect.get("minSafetyFactor", (brief.get("goal") or {}).get("safetyFactor"))
         mass = 0.0
         row["parts"] = {}
@@ -917,14 +918,9 @@ def run_case(path, out: str, tier: str = "full", critic: str | None = None, spre
             # time-boxed constrained stage)
             row["methodChoice"] = result.choice
         if result.best is not None:
-            # how the body meets the kept regions: reported, not scored, until reconstruction passes it (most cases fail today)
-            from ..transitions import transitions
-            try:
-                joints = transitions(result.study, result.outcomes[result.best].mesh)
-                row["transitions"] = {"ok": joints["ok"], "worst": joints["worst"],
-                                      "why": {r["region"]: r["why"] for r in joints["regions"] if r["why"]}}
-            except ModuleNotFoundError as exc:
-                row["transitions"] = {"skipped": str(exc)}
+            # the surface as a run reads it (surfaceread.py): reported, not scored, until reconstruction passes it (most cases fail today)
+            from ..surfaceread import read as read_surface
+            row["surface"] = read_surface(result.study, result.outcomes[result.best].mesh)
         proc = result.study.process
         if proc is not None:
             # how it is built: the process (declared or the material's), the

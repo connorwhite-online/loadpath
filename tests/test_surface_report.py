@@ -1,0 +1,142 @@
+# ci-group: resurface
+"""A run reads the surface of the part it writes: each bad spot named with where it is, in the report and through MCP, and a
+part with one is not called finished. Unread (embreex missing) is said, and is never clean."""
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import numpy as np
+import pytest
+import trimesh
+
+pytest.importorskip("embreex")
+pytest.importorskip("manifold3d")
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from loadpath import mcp_server  # noqa: E402
+from loadpath.delivery import NOT_FINISHED, delivery  # noqa: E402
+from loadpath.surfaceread import finished, product, read  # noqa: E402
+from test_transitions import _box, _part, _study  # noqa: E402
+
+
+def _torn():
+    teeth = [_box([x, d, 1], [x + 1, 15, 6]) for x, d in zip(range(30), [0.5, 1.5, 2.5, 1.0] * 8)]
+    more = [_box([x, 15, 1], [x + 1, 30 - d, 6]) for x, d in zip(range(30), [0.5, 1.5, 2.5, 1.0] * 8)]
+    return _part(_box([0, 14, 1], [30, 16, 6]), *teeth, *more)
+
+
+def _delivered(surface, passes=True):
+    o = {"mass": 10.0, "volumeFraction": 0.2, "safetyFactor": 2.4, "passes": passes, "cases": [], "surface": surface, "stl": "p.stl"}
+    return delivery({"outcomes": [o], "best": 0}, {"goal": {"safetyFactor": 2.0}})
+
+
+def test_a_torn_joint_is_named_with_its_place_and_the_part_is_not_finished():
+    s = read(_study(), _torn())
+    f = s["findings"][0]
+    assert s["ok"] is False and s["checks"]["joints"] == "1 found", s
+    assert f["what"] == "ragged edge" and f["where"] == "pad" and 0 <= f["at"][0] <= 30 and f["at"][2] == pytest.approx(2, abs=0.1), f
+    d = _delivered(s)
+    assert d["passes"] is True and d["finished"] is False and d["surface"] == s        # strong, and said not to be done
+    assert any(w.startswith("surface: ragged edge at 'pad' near [") for w in d["warnings"]), d["warnings"]
+    assert d["makeIt"].startswith(NOT_FINISHED)
+
+
+def test_a_drawn_joint_is_finished():
+    s = read(_study(), _part(_box([0, 0, 1], [30, 30, 20])))
+    d = _delivered(s)
+    assert s["ok"] is True and s["checks"] == {"joints": "clean"} and d["finished"] is True
+    assert not [w for w in d["warnings"] if w.startswith("surface")] and not d["makeIt"].startswith(NOT_FINISHED)
+    assert _delivered(s, passes=False)["finished"] is False
+
+
+def test_a_missing_package_is_not_read_and_not_clean(monkeypatch):
+    for name in [m for m in sys.modules if m.split(".")[0] == "embreex"]:
+        monkeypatch.setitem(sys.modules, name, None)
+    monkeypatch.setitem(sys.modules, "embreex", None)
+    s = read(_study(), _torn())
+    assert s["ok"] is None and "embreex is not installed" in s["checks"]["joints"], s
+    d = _delivered(s)
+    assert d["finished"] is None and any("not known to be clean" in w for w in d["warnings"]), d
+    assert finished(True, None) is None
+
+
+def test_a_step_is_graded_only_where_it_has_faces_fitted_to_it():
+    pytest.importorskip("OCP")
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
+
+    s = read(_study(), _part(_box([0, 0, 1], [30, 30, 20])), step=BRepPrimAPI_MakeBox(10.0, 10.0, 10.0).Shape())
+    assert s["ok"] is True and s["checks"]["step"] == "nothing to read", s
+
+
+def _half(lo, hi, back):
+    """Half (x from lo to hi) of a wall with its outside at y = 0, `back(x)` thick, and a 12 x 6 hole across x = 0."""
+    from shapely.geometry import Polygon
+
+    x = np.linspace(lo, hi, 81)
+    wall = trimesh.creation.extrude_polygon(Polygon([(lo, 0), (hi, 0)] + [(q, back(q)) for q in x[::-1]]), 20)
+    return wall.apply_translation([0, 0, -10]).difference(trimesh.creation.box((12, 30, 6)), engine="manifold")
+
+
+@pytest.mark.parametrize("back, ok", [(lambda x: 1.6, True), (lambda x: 1.8 + 0.6 * np.sin(1.3 * x), False)])
+def test_a_port_across_the_split_is_read_on_both_halves(back, ok):
+    st, whole = _study(preserve=False), _box([-20, 0, -10], [20, 25, 10])
+    halves = {"base": (st, _half(-20, 0, back)), "cover": (st, _half(0, 20, back))}
+    port = {"id": "usb", "tool": trimesh.creation.box((12, 30, 6)), "inward": "+y"}
+    s = product(halves, whole, [port])
+    assert s["checks"]["opening 'usb'"] == ("clean" if ok else "1 found") and set(s["parts"]) == {"base", "cover"}, s
+    assert s["ok"] is ok and (ok or (s["findings"][0]["where"] == "usb" and s["findings"][0]["at"] == [0.0, 0.0, 0.0])), s
+    slant = product(halves, whole, [{**port, "inward": [0, 1, 1]}])
+    assert slant["ok"] is None and slant["checks"]["opening 'usb'"].startswith("not read"), slant
+    alone = product({**halves, "cover": None}, whole)
+    assert alone["ok"] is None and "not delivered" in alone["checks"]["joints (cover)"], alone
+
+
+@pytest.mark.parametrize("lump", [False, True])
+def test_a_torn_snap_pocket_names_its_half(lump):
+    wall = _box([-10, -6, -16], [10, 6, 0]).difference(_box([-4, -2, -10], [4, 2, 0.01]), engine="manifold")
+    if lump:
+        wall = wall.union(_box([3.1, -2.05, -9], [4.1, 2.05, -4]), engine="manifold")
+    room = {"type": "box", "min": [-4, -2, -10], "max": [4, 2, 0]}
+    split = {"cut": {"normal": "+z"}, "snaps": {"sites": [{"id": "snap-0", "hookOn": "cover", "at": [0, 0, 0]}]},
+             "snapsGeometry": [{"id": "snap-0", "room": room}]}
+    st = _study(preserve=False)
+    s = product({"base": (st, wall), "cover": (st, _box([-10, -6, 0], [10, 6, 4]))}, report={"split": split})
+    assert s["ok"] is not lump and s["checks"]["snap pockets"] == ("1 found" if lump else "clean"), s
+    assert not lump or (s["findings"][0]["part"], s["findings"][0]["where"]) == ("base", "snap-0")
+
+
+def test_a_run_reads_the_part_it_wrote_and_mcp_says_so(tmp_path):
+    from test_interface import TINY
+
+    d = tmp_path / "job"
+    (d / "out").mkdir(parents=True)
+    (d / "study.json").write_text(json.dumps(TINY))
+    p = subprocess.run([sys.executable, "-m", "loadpath", "run", str(d / "study.json"), "--out", str(d / "out"), "--viewer", "none",
+                        "--no-render", "--no-bundle"], capture_output=True, text=True, cwd=Path(__file__).resolve().parents[1])
+    assert p.returncode == 0, p.stderr[-2000:]
+    r = json.loads((d / "out" / "report.json").read_text())
+    s = r["deliver"]["surface"]
+    assert "joints" in s["checks"] and not s["checks"]["joints"].startswith("not read") and s["seconds"] < 0.2 * r["seconds"] + 2, s
+    assert r["deliver"]["finished"] is (None if s["ok"] else False)       # (its goal is a volume fraction: nothing to pass)
+    # read back by MCP, with a fault put in: named, and said before anything is offered
+    bad = read(_study(), _torn())
+    r["outcomes"][r["best"]]["surface"] = bad
+    r["deliver"].update(surface=bad, finished=False)
+    info, _ = mcp_server._study_status(str(d), r)
+    assert info["deliver"]["surface"]["findings"][0]["where"] == "pad" and info["next"].startswith(NOT_FINISHED)
+    assert any("'pad'" in a for a in info["outcomes"][r["best"]]["attention"]), info["outcomes"]
+
+
+def test_verify_reads_an_edited_part(tmp_path):
+    from loadpath.tasks import verify_mesh
+
+    trimesh.boolean.union([_torn(), _box([12, 14, 1], [18, 16, 30])], engine="manifold").export(tmp_path / "torn.stl")
+    r = verify_mesh(_study().raw, str(tmp_path / "torn.stl"), max_cells=4000)
+    assert r["surface"]["findings"][0]["where"] == "pad" and r["finished"] is False, r
+    assert any(a.startswith("surface: ragged") for a in r["attention"]), r["attention"]
+
+
+if __name__ == "__main__":
+    raise SystemExit(pytest.main([__file__, "-q"]))

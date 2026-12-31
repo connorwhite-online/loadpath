@@ -2668,6 +2668,41 @@ def check_delivered(study_path: str, design_dir: str, quick: bool = False, on_pr
     return out
 
 
+def delivered_surface(halves: dict, whole: str, out_dir: str) -> dict:
+    """The surface of a product as delivered (surfaceread.product): each half's joints, and the rims of the brief's openings and
+    of the snaps' pockets. `halves`: {half: study path}, designed in <out_dir>/design[-half]; `whole`: the product's own study."""
+    import trimesh
+
+    from .spec import skin_openings, study_from_dict
+    from .surfaceread import _tool, product
+
+    def read(name):
+        p = os.path.join(out_dir, name)
+        return json.load(open(p)) if os.path.exists(p) else {}
+
+    made = {}
+    for half, sp in halves.items():
+        raw = json.load(open(sp))
+        part, _ = _delivered(os.path.join(out_dir, "design" if half == "whole" else f"design-{half}"), raw["name"])
+        made[half] = None if part is None or not os.path.exists(part) else (
+            study_from_dict(raw, base_dir=os.path.dirname(os.path.abspath(sp))), trimesh.load(part, force="mesh"))
+    if not any(made.values()):
+        raise ValueError("nothing was delivered to read")
+    raw, base, brief = json.load(open(whole)), os.path.dirname(os.path.abspath(whole)), read("brief.json")
+    skin = raw.get("skin") if isinstance(raw.get("skin"), dict) else {}
+    # the brief's openings, after any its own `skin` block had and before the reliefs cut round them (see `enclosure`)
+    first = len((brief.get("skin") or {}).get("openings") or []) if isinstance(brief.get("skin"), dict) else 0
+    drawn, tools, ext = brief.get("openings") or [], [], None
+    some = (skin.get("openings") or [])[first:first + len(drawn)]
+    if some:
+        ds = raw["designSpace"]
+        ext = _fine_mesh_shape(ds[0] if isinstance(ds, list) else ds, base)
+        for j, (o, d, cut) in enumerate(zip(some, drawn, skin_openings(some, ext, base))):
+            tools.append({"id": (isinstance(d, dict) and d.get("id")) or f"opening-{j}", "inward": o["inward"], "tool": _tool(cut)})
+        ext = getattr(ext, "mesh", None) or _tool(ext)
+    return product(made, ext, tools, read("enclosure.json"), float(skin.get("thickness") or 1.6))
+
+
 def _designed(sp, design, pitches=None, iterations=None, nonlinear=None, on_progress=None):
     """A switch, feel or cooling study designed and its report written."""
     from .__main__ import _write_report
@@ -2740,7 +2775,7 @@ def _child(job_path: str):
     job = json.load(open(job_path))
     from .skinribs import design as _ribbed
 
-    fn = {"design": _designed, "ribs": _ribbed, "check": check_delivered}[job["what"]]
+    fn = {"design": _designed, "ribs": _ribbed, "check": check_delivered, "surface": delivered_surface}[job["what"]]
     kw = dict(job["kw"])
     if job["progress"]:
         kw["on_progress"] = _progress_line
@@ -2765,7 +2800,12 @@ def _headline(out: dict) -> tuple[bool, str]:
     i = out["interior"]
     if not i["ok"]:
         bad.append(f"INTERIOR FAILS the standard: {i.get('error') or i['summary']}")
-    return not bad, "passes, the interior standard included: " + i["summary"] if not bad else "not done. " + "; ".join(bad)
+    from .surfaceread import sentences
+    s = sentences(out.get("surface"))
+    said = "passes, the interior standard included: " + i["summary"] if not bad else "not done. " + "; ".join(bad)
+    if out.get("surface", {}).get("ok") is False:
+        said = said.replace("passes, ", "NOT FINISHED, its surface has faults; it passes, ", 1)
+    return not bad, said + "".join(f"; {x}" for x in s)
 
 
 def _ribs(sp, raw, out_dir, design, half, quick, on_progress) -> str | None:
@@ -2807,7 +2847,7 @@ def design_and_check(r: dict, out_dir: str, pitches=None, iterations=None, time_
     and cover, each designed and checked on its own. Writes
     <out>/design[-half]/ and <out>/checks.json; returns {parts: {half:
     checks}, retention, interior, summary, ok}: `ok` needs the interior
-    standard (docs/INTERIOR.md) as well as every part's own checks."""
+    standard (docs/INTERIOR.md) as well as every part's own checks; `finished` needs a clean surface too (`surface`)."""
     from .__main__ import _jsonable
 
     halves = dict(r.get("split") or {}) or {"whole": r["studyPath"]}
@@ -2864,6 +2904,11 @@ def design_and_check(r: dict, out_dir: str, pitches=None, iterations=None, time_
     except Exception as exc:                          # a check that cannot run has not passed
         out["retention"] = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
     out["ok"] = bool(out["ok"] and out["retention"]["ok"])
+    # the delivered surface, every bad spot named (surfaceread.py): it does not decide `ok`, and `finished` needs it
+    try:
+        out["surface"] = _fresh("surface", halves, r["studyPath"], out_dir)
+    except Exception as exc:                          # noqa: BLE001 - a reading that cannot run is unread, and says so
+        out["surface"] = {"ok": None, "checks": {"surface": f"not read: {type(exc).__name__}: {exc}"}, "findings": [], "seconds": 0.0}
     # the interior standard (interior.py, docs/INTERIOR.md): strong and untouched outside is not done until the inside
     # passes too, and what fails is said first
     try:
@@ -2874,7 +2919,9 @@ def design_and_check(r: dict, out_dir: str, pitches=None, iterations=None, time_
         out["interior"]["report"] = os.path.join(out_dir, "interior.json")
     except Exception as exc:                          # noqa: BLE001 - a report that cannot be read says so
         out["interior"] = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
+    from .surfaceread import finished
     out["ok"], out["summary"] = _headline(out)
+    out["finished"] = finished(out["ok"], out["surface"])
     with open(os.path.join(out_dir, "checks.json"), "w") as fh:
         json.dump(_jsonable(out), fh, indent=1, default=float)
     return out

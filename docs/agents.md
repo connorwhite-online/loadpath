@@ -54,7 +54,9 @@ The server lists its tools, parameters and descriptions itself (MCP `tools/list`
    `attention` list: an empty one means the numbers SKILL.md says to check
    are fine. Then look at the render: does the part go where you expected,
    are the interfaces intact? A clean report on the wrong problem is still
-   the wrong part.
+   the wrong part. `deliver.finished` is false for a part with a bad spot on its
+   surface, however strong it is: `deliver.surface.findings` names each one, its
+   region and a point to look at. Say so to the user instead of calling it done.
    Hand the user the `viewer` page: one HTML file where they can orbit the
    part, colour it by stress, safety factor or displacement, animate the
    deformation, cut it open and replay the optimization.
