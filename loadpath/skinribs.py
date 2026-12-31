@@ -190,6 +190,14 @@ class Interior:
         for o in skin_openings(deeper, ext, study.base_dir) if ops else []:
             cut = np.minimum(cut, on(o))
         self.cut = cut
+        # an opening with no depth is no way through, only what comes off the skin itself (the bead round a port, where
+        # a part needs its room): what is drawn beside it stays whole. Cut by it, a rib beside an air slot lost 2 mm of
+        # its length, and its tip read 1.65 times its limit floating there
+        self.skin_only = [sh for o, sh in zip(ops or [], self.openings) if o.get("depth") is None]
+        self.ports = [sh for o, sh in zip(ops or [], self.openings) if o.get("depth") is not None]
+        self.port = np.full(shape, 1e3)
+        for o in self.ports:
+            self.port = np.minimum(self.port, on(o))
         # a part's room and its way in clear everything designed; what is drawn gives way to a cut (a way in, a
         # bore), and the study's own skin to a bore alone, as in `run` (spec.Region.cuts)
         keep, taken, bore = (np.full(shape, 1e3) for _ in range(3))
@@ -293,9 +301,10 @@ class Interior:
             at[a] = k
             rib[tuple(at)] = True
         rib &= (self.keep > self.clearance - self.w) & (self.depth < self.wall0 * 1.6 + self.reach)
-        can = (self.depth > near) & (self.cut > near) & \
-            (((self.depth < self.wall0 * 1.6) & (self.spare > near)) | ((self.mount < self.w) & (self.taken > 0)) |
-             (rib & (self.keep > 0) & (self.region > near)))
+        can = (self.depth > near) & \
+            ((self.cut > near) & (((self.depth < self.wall0 * 1.6) & (self.spare > near)) |
+                                  (rib & (self.keep > 0) & (self.region > near))) |
+             ((self.port > near) & (self.mount < self.w) & (self.taken > 0)))
         block = can.reshape(n[0], s, n[1], s, n[2], s).any(axis=(1, 3, 5))
         self.cells = np.argwhere(block)
         self.model = WallModel(self.lo, self.h, self.cells, self.material.E, self.material.nu, s)
@@ -819,13 +828,13 @@ def solid(it: Interior, ribs: Ribs, pitch: float = 0.3, fillet: float | None = N
     def joined(shapes):
         return m3d.Manifold.batch_boolean([exact_manifold(q) for q in shapes], m3d.OpType.Add) if shapes else m3d.Manifold()
     half = exact_manifold(it.half)
-    part = half - meshed(field)
+    part = half - meshed(field) - joined(it.skin_only)
     # what is drawn goes in as drawn, less what cuts it: flats and edges the field rounds to its own grid, and the
     # lip or press rib that stands out past the parting face
     if mounts:
         cuts = joined([k.shape for k in st.keep_out if k.cuts and not k.bore]).simplify(1e-3)
         part = part + ((joined(mounts) ^ exact_manifold(ext)) - cuts)
-    part = part - joined(it.openings) - joined([k.shape for k in st.keep_out if k.cuts and k.bore])
+    part = part - joined(it.ports) - joined([k.shape for k in st.keep_out if k.cuts and k.bore])
     # pockets shut inside come out of decompose as pieces of negative volume; without them the part is solid
     # there, as it should be: powder or a core could not leave
     pieces = part.decompose()

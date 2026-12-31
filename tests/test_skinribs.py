@@ -171,3 +171,18 @@ def test_where_no_plain_shell_holds_the_strongest_is_read_in_the_solid():
     r = baseline(it, pitches=(18.0,), walls=(1.0, 2.0), steps=1)
     assert r["short"] > 1 and r["short"] == min(t["worst"] for t in r["tried"])
     assert r["ribs"].wall == 2.4
+
+
+def test_what_comes_off_the_skin_leaves_a_drawn_rib_whole():
+    """An opening with no depth takes the bead off the skin, not a slice out of the mount that stands through it."""
+    raw = _tray()
+    raw["preserve"].append({"id": "mount-rib", "shape": {"type": "box", "min": [-12, 12, 1.0], "max": [-9, 17.5, 10]}})
+    raw["skin"]["openings"].append({"shape": {"type": "box", "min": [-16, 11, 3.0], "max": [-4, 18.5, 8.0]}})
+    it = Interior(study_from_dict(raw), 1.2, 1.2, cell=2.4)
+    it.prepare(it.crossed(it.layout(pitch=9.0)))
+    phi = it.fill(1.2, [0.0] * len(it.bases), it.bases)[0]
+    P = it.model.points()
+    slab = (P[..., 0] > -12) & (P[..., 0] < -9) & (P[..., 1] > 12) & (P[..., 1] < 16) & (P[..., 2] > 3) & (P[..., 2] < 8)
+    assert (phi * slab).sum() * it.model.dv == pytest.approx(3 * 4 * 5, rel=0.15)
+    mesh, _ = solid(it, Ribs(1.2, 1.2, [], []), pitch=0.36)
+    assert mesh.contains([[-10.5, 14.5, 5.5]])[0] and not mesh.contains([[-6.0, 17.5, 5.5]])[0]
