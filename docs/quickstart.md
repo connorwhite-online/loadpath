@@ -63,7 +63,7 @@ The full run, for a part you will print:
 loadpath run bracket.json --out out/
 ```
 
-The same bracket without `--quick` had not finished after 31 minutes on that machine (the same 4 cores, default install; its first stage after the solid-part check was still running), so plan on an hour or more, or run it on a faster machine. I have not timed it with `[fast]`. Without `--quick` a run is the design, not a preview, so start it and read the log while it works. `pip install "loadpath[fast]"` adds the faster direct solvers (PARDISO on x86-64, Accelerate on Apple Silicon) and `[crosscheck]` the independent tet check; the log says "no PARDISO" when the default install is missing the first. Progress streams to stderr as JSON lines. `out/` gets one STL
+The same bracket without `--quick` had not finished after about 30 minutes on that machine (the same 4 cores, default install; its first stage after the solid-part check was still running), so plan on an hour or more, or run it on a faster machine. I have not timed it with `[fast]`. Without `--quick` a run is the design, not a preview, so start it and read the log while it works. `pip install "loadpath[fast]"` adds the faster direct solvers (PARDISO on x86-64, Accelerate on Apple Silicon) and `[crosscheck]` the independent tet check; the log says "no PARDISO" when the default install is missing the first. Progress streams to stderr as JSON lines. `out/` gets one STL
 and one render per outcome, `report.json`, and `viewer.html`: open it in a
 browser to orbit the part, colour it by stress or safety factor, animate the
 deformation, cut it open and replay the optimization (`--viewer all` for every
