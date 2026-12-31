@@ -123,6 +123,13 @@ def test_a_change_the_solid_envelope_cannot_take_is_counted_apart():
     assert "too weak for: p load-x2 (SF 1.60)" in t and "| loadpath | 1/2, 1/1 |" in t
 
 
+def test_a_kept_part_speaks_through_rebuild_json(tmp_path):
+    assert run._claims(str(tmp_path)) is None
+    rec = {"mass": {"before": 10.0, "after": 10.0}, "validator": {"passes": True, "margin": 1.05}}
+    (tmp_path / "rebuild.json").write_text(json.dumps(rec))
+    assert run._claims(str(tmp_path)) == {"passes": True, "mass": 10.0, "margin": 1.05}
+
+
 def test_measured_counts_the_whole_process_tree_and_stops_at_the_limit(tmp_path):
     child = "b = bytearray(300_000_000); import time; time.sleep(1.5)"
     m = run.measured([sys.executable, "-c", f"import subprocess, sys; subprocess.run([sys.executable, '-c', {child!r}])"],

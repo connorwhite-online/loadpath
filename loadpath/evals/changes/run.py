@@ -140,7 +140,15 @@ def _claims(out):
         o = rep["outcomes"][rep["best"]]
         return {"passes": o.get("passes"), "mass": round(o["mass"], 2), "margin": o.get("margin")}
     except (OSError, KeyError, TypeError, IndexError, ValueError):
-        return None
+        pass
+    try:                                # a kept part has no run of its own: rebuild.json speaks for it
+        rec = json.load(open(os.path.join(out, "rebuild.json")))
+        if (rec.get("mass") or {}).get("after") is not None:
+            return {"passes": rec["validator"]["passes"], "mass": round(rec["mass"]["after"], 2),
+                    "margin": rec["validator"].get("margin")}
+    except (OSError, KeyError, TypeError, ValueError):
+        pass
+    return None
 
 
 def _copy(src, dst):
