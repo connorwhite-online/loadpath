@@ -82,11 +82,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+import os
 import numpy as np
 from scipy import ndimage
 
 from .lattice import tpms
-from .reconstruct import _smooth_union
+from .reconstruct import G2_SCALE, _g2_union, _smooth_union
 from .selfsupport import arch_sdf, crown_height, crown_radius, needs_shaping
 from .shapes import Cylinder, Shape, shape_from_spec
 
@@ -139,7 +140,7 @@ class HeatExchangerSpec:
     header: float = 6.0             # mm, plenum depth over the surface
     cap: float | None = None        # mm, sealing depth under the other fluid's zones (default: wall + 1 mm)
     blend: float | None = None      # mm, smooth-union radius from plenum into its channels (default cell / 4; 0: sharp)
-    exterior_blend: float = 0.0     # mm, fillet radius where the outside of headers, ports and core meet (0: sharp)
+    exterior_blend: float | None = None  # mm, size of the curvature-continuous fillet where the outside of headers, ports and core meet (None: 3 shells, the round that takes a pressure wall's junction stress off; 0: sharp)
     headers: str = "flat"           # "flat": a plenum of even depth over its zone; "loft": a smooth funnel from the zone to its port
     header_ribs: int = 0            # retired (ignored, with a warning): hand-placed fins no load sized
     port_diameter: float = 8.0      # mm; or one per fluid, (A, B): an air side wants a far bigger port
@@ -165,6 +166,13 @@ def port_diameter(hx, fluid: int) -> float:
     """The port bore of fluid 0 or 1 (mm)."""
     d = hx.port_diameter
     return float(d[fluid]) if isinstance(d, (tuple, list)) else float(d)
+
+
+def _blend_outside(a, b, k):
+    """The outside of two parts of the body joined with a fillet that is curvature continuous
+    (G2) where it starts, so a reflection runs over a junction without a kink. `k` as for
+    `_smooth_union`: the tightest round is about the same."""
+    return _g2_union(a, b, k * G2_SCALE)
 
 
 def _unit(v):
@@ -534,6 +542,9 @@ def design_heat_exchanger(hx: HeatExchangerSpec, fluid_meshes: bool = False, gri
     import trimesh
     from skimage.measure import marching_cubes
 
+    if hx.exterior_blend is None:
+        import dataclasses
+        hx = dataclasses.replace(hx, exterior_blend=3.0 * hx.shell)
     zones = zones_for(hx)
     blend = hx.cell * 0.25 if hx.blend is None else float(hx.blend)
     cap = hx.cap if hx.cap is not None else hx.wall + 1.0
@@ -657,6 +668,7 @@ def design_heat_exchanger(hx: HeatExchangerSpec, fluid_meshes: bool = False, gri
         g -= sheet_c
     half = 0.5 * hx.wall
     fluid = []
+    plenums = []                                           # each fluid's plenums and bores alone, smooth
     body = [d - hx.shell]
     shape = _closure(hx, zones, ell, d, dims, step, up, cap) if up is not None and hx.closure else None
     for f in (0, 1):
@@ -732,8 +744,9 @@ def design_heat_exchanger(hx: HeatExchangerSpec, fluid_meshes: bool = False, gri
             # (a port's root stays sharp: rounded, it would leave a ceiling under the plenum's roof)
             void[sel] = np.minimum(void[sel], bore)
             xb = hx.exterior_blend
-            body[-1][sel] = _smooth_union(body[-1][sel], tube, xb) if xb > 0 else np.minimum(body[-1][sel], tube)
+            body[-1][sel] = _blend_outside(body[-1][sel], tube, xb) if xb > 0 else np.minimum(body[-1][sel], tube)
         fluid.append((net, void))
+        plenums.append(void)
         del net, void
     if shape is not None:
         # flare each fluid's channels open toward a plenum below the core, never
@@ -782,7 +795,7 @@ def design_heat_exchanger(hx: HeatExchangerSpec, fluid_meshes: bool = False, gri
         # material outside the sharp union, so the fluid spaces are untouched
         d_body = body[0]
         for b in body[1:]:
-            d_body = _smooth_union(d_body, b, hx.exterior_blend)
+            d_body = _blend_outside(d_body, b, hx.exterior_blend)
     else:
         d_body = np.min(body, axis=0)
     if hx.headers == "loft":
@@ -812,10 +825,10 @@ def design_heat_exchanger(hx: HeatExchangerSpec, fluid_meshes: bool = False, gri
     # blended over `exteriorBlend`, so a junction keeps its fillet and
     # nothing more.
     xb = hx.exterior_blend
-    walls = [fluid[0] - np.float32(hx.shell + step), fluid[1] - np.float32(hx.shell + step), d - np.float32(hx.shell)]
+    walls = [plenums[0] - np.float32(hx.shell + step), plenums[1] - np.float32(hx.shell + step), d - np.float32(hx.shell)]
     need = walls[0]
     for w in walls[1:]:
-        need = _smooth_union(need, w, xb) if xb > 0 else np.minimum(need, w)
+        need = _blend_outside(need, w, xb) if xb > 0 else np.minimum(need, w)
     d_body = np.maximum(d_body, need)
     del walls, need
     grid = np.maximum(d_body, -np.minimum(fluid[0], fluid[1])).reshape(dims)
@@ -1536,7 +1549,8 @@ def _port_box(hx, zi, pts, up, bed):
     p0, p1 = zi["port"]
     ax = (p1 - p0) / np.linalg.norm(p1 - p0)
     ends = np.array([p0, p1 + ax * 3.0])
-    pad = max(0.5 * zi["portDiameter"], zi.get("crown", 0.0)) + hx.shell + 1.0
+    # (and the outside's blend with the plenum reaches as far, or its edge shows as a square patch)
+    pad = max(0.5 * zi["portDiameter"], zi.get("crown", 0.0)) + hx.shell + 1.0 + (hx.exterior_blend or 0.0) * G2_SCALE
     blo, bhi = ends.min(axis=0) - pad, ends.max(axis=0) + pad
     if up is not None and abs(float(ax @ up)) <= 0.7:
         k = int(np.argmax(np.abs(up)))

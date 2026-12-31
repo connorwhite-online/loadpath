@@ -327,3 +327,19 @@ def test_a_closed_port_mouth_reads_as_unconnected(monkeypatch):
     skirt = heatx._skirt
     monkeypatch.setattr(heatx, "_skirt", lambda *a: skirt(*a[:-1], np.full_like(a[-1], 1e3)))
     assert not any(heatx.design_heat_exchanger(hx)[1]["connected"].values())
+
+
+def test_outside_blend_is_curvature_continuous_and_defaults_to_three_shells():
+    """The outside of core, plenums and ports is joined by a G2 fillet whose size defaults to 3 shells
+    (a flowing body, not blocks stuck on a box); explicit 0 stays sharp."""
+    from loadpath.heatx import HeatExchangerSpec, _blend_outside
+
+    assert HeatExchangerSpec(core=None).exterior_blend is None
+    x = np.linspace(-6, 6, 4001)
+    k = 3.0
+    r = _blend_outside(x, 0.0 * x, k)                    # a plane against the plane through the corner
+    assert np.allclose(r[np.abs(x) > 1.4 * k * 1.38], np.minimum(x, 0.0)[np.abs(x) > 1.4 * k * 1.38])
+    assert r.min() < 0 and np.all(r <= np.minimum(x, 0.0) + 1e-12)
+    # no kink where the fillet starts: the second difference is continuous (no jump over one step)
+    dd = np.diff(r, 2) / (x[1] - x[0]) ** 2
+    assert np.abs(np.diff(dd)).max() < 5.0
