@@ -2586,7 +2586,11 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
         from .capture import bearing_pad
         P = capture[cid]
         sock = next(c_["shape"] for c_ in comps if c_["id"] == cid)
-        others = [c_["shape"] for c_ in comps if c_["id"] != cid]
+        # (the room round each other part, not the part itself: a face drawn against the board under the socket took
+        # all of the board's play on that side)
+        rooms = {k.get("id"): k["shape"] for k in study.get("keepOut") or [] if str(k.get("id")).startswith("room-")}
+        others = [shape_from_spec(rooms[f"room-{c_['id']}"], base_dir) if f"room-{c_['id']}" in rooms else c_["shape"]
+                  for c_ in comps if c_["id"] != cid]
         pad_t = float(cap_v.get("padThickness", max(min_member, 1.0)))
         from .spec import _leg_direction, skin_openings
         deep = [dict(q, depth=float(q["depth"]) + pad_t) for q in skin.get("openings") or []

@@ -133,7 +133,11 @@ def test_split_chooses_a_cut_that_captures():
     assert cap["ok"] is False and _row(cap, "insert")["by"] == "legs", cap
     assert any("solder joints" in w for w in flat["warnings"])
     # searched: a cut that clamps the socket wins over the shorter-seam one
-    r = apply_split(_product(), sp, out_dir=out, base_dir=out)
+    from loadpath.shapes import shape_from_spec
+    prod = _product()
+    room = {"type": "box", "min": [-20.3, -15.3, 5.7], "max": [20.3, 18.3, 7.9]}
+    prod["keepOut"].append({"id": "room-board", "shape": room, "bore": False, "cutsPreserve": False})
+    r = apply_split(prod, sp, out_dir=out, base_dir=out)
     rep = r["report"]
     assert rep["cut"]["captureOk"] is True, rep["cut"]
     cap = rep["capture"]["usb"]
@@ -148,10 +152,11 @@ def test_split_chooses_a_cut_that_captures():
         assert f["id"] in {p["id"] for p in h["preserve"]}
         assert any(ld.get("region") == f["id"] for lc in h["loadCases"] for ld in lc["loads"])
         assert any(c["region"] == f["id"] and c["maxTravel"] == 0.1 for c in h["goal"]["clearances"])
+        # it holds the socket and leaves the board its play: drawn against the board, it took all of it on that side
+        pad = shape_from_spec(next(p["shape"] for p in h["preserve"] if p["id"] == f["id"]), out)
+        assert shape_from_spec(room).sdf(np.asarray(pad.mesh.vertices)).min() > -0.05, f["id"]
         if f["load"].startswith("side-wide"):
             # a whole pad past the port's edge (4.8), and none in the port's way just past its end (y 18)
-            from loadpath.shapes import shape_from_spec
-            pad = shape_from_spec(next(p["shape"] for p in h["preserve"] if p["id"] == f["id"]), out)
             assert np.abs(np.array(pad.bounds())[:, 0]).max() > 4.8 + 0.9, pad.bounds()
             assert (pad.sdf(np.array([[x, 17.5, 9.0] for x in (-4.65, 4.65)])) > 0).all()
     for h in r["studies"].values():
