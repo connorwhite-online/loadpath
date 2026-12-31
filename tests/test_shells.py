@@ -149,6 +149,10 @@ def test_screws_and_holes():
         pa, pb = np.asarray(a["seat"]), np.asarray(b["seat"])
         assert np.allclose(pa[:2], pb[:2], atol=1e-6)
         assert abs(pa[2] + a["grip"] - 12.0) < 1e-3
+        # its head sits in a closed boss: a wall round the bore from inside the 1.5 mm floor up past the seat
+        tube = next(p["shape"] for p in r["studies"]["base"]["preserve"] if p["id"] == f"{a['id']}-tube")
+        assert tube["p0"][2] < 1.4 and tube["p1"][2] >= pa[2] + 1.0 and np.allclose(tube["p0"][:2], pa[:2])
+        assert tube["rInner"] == a["counterbore"] / 2 and abs(tube["r"] - tube["rInner"] - 1.5) < 0.11, tube
     assert rep["lint"] == {"base": [], "cover": []}
     # screws without a face the designer allows are refused
     try:

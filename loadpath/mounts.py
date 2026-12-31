@@ -807,6 +807,25 @@ def _rib_at(job, view, part, p, n, w, seat=True, t=None, low=False):
             "engage": float(np.max(hi[rs > gd - 1e-6])) - sa if lean else stop - sa, "lean": lean, "ledge": ledge}, None
 
 
+CELLS = {"battery", "coin-cell", "can"}
+
+
+def _no_step(view, part, f):
+    """Leave out the step under a cell where it is lower than the print is
+    accurate to: it may come out level with the floor, which carries a flat
+    cell as well (a watch's cell stood on eight 0.27 mm steps, #202)."""
+    if f["kind"] != "rib" or not f["seat"] or part.kind not in CELLS:
+        return
+    r = -np.linspace(0.1, f["e"], 4)
+    under, solid = view.floor(f["p"] + r[:, None] * f["n"], np.full(4, f["sa"]))
+    high = float(np.max(f["sa"] - under))
+    if not solid.all() or high >= f["gap"]["printed"]:
+        return
+    top, low = np.split(f["poly"], 2)
+    keep = top[:, 0] > f["gap"]["drawn"] - 1e-6
+    f["poly"], f["onFloor"] = np.vstack([top[keep], low[::-1][keep][::-1]]), round(high, 2)
+
+
 def _to_wall(view, f) -> float | None:
     """The depth past the gap at which a rib's stop meets the side wall, or
     None when that is further than 8 mm."""
@@ -1713,6 +1732,7 @@ def _place(job, parts, shells, drop):
     def add(view, got, contacts):
         for f in got:
             f["contacts"] = contacts(view, f)
+            _no_step(view, job.parts[f["part"]], f)
             f["contacts"] = f["contacts"] if isinstance(f["contacts"], list) else [f["contacts"]]
             f["solid"] = _prism(view, f["p"], f["n"], f["poly"], f["width"])
             if f["solid"] is None:
@@ -1939,7 +1959,7 @@ def _report(job, part, feats, drop, why, home, warnings):
         near = [(o, g) for o, g in _touching(job, part, d, reach=6.0) if job.parts[o].kind != "battery"]
         got = [{"by": f"part:{o}", "gap": g} for o, g in near if g <= 0.5]
         o, g = min(near, key=lambda x: x[1], default=(None, 0.0))
-        if got and part.kind in ("battery", "coin-cell", "can") and job.parts[o].kind == "board":
+        if got and part.kind in CELLS and job.parts[o].kind == "board":
             # a cell thrown onto a board lands on its tallest chips: foam spreads it, where the room is wider than
             # what the drawn gap may close by
             size = float((part.hi - part.lo) @ np.abs(d))
@@ -2013,7 +2033,8 @@ def _report(job, part, feats, drop, why, home, warnings):
                 # an upright gap for what stops it up or down, a side gap else
                 g = 0.0 if c["what"] == "seat" else f["gap"].get("vertical", f["gap"]["drawn"]) if c["what"] == "clip" \
                     else f["gap"]["drawn"]
-                k = f["kind"] if c["what"] != "seat" else "seat"
+                k = f["kind"] if c["what"] != "seat" else "wall" if "onFloor" in f else "seat"
+                g = f["onFloor"] if k == "wall" else g
                 r = by.setdefault(k, {"by": k, "in": _half(f["shell"]), "count": 0, "gap": g})
                 r["count"] += 1
         rows = list(by.values())

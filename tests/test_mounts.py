@@ -94,11 +94,11 @@ def test_a_stop_that_crushes_passes_its_load_to_the_next():
     assert r["f"][1] < 0.1 and r["f"].sum() == pytest.approx(9.0, rel=0.01) and r["left"] < 0.01
 
 
-def _held(lost=None, ports=(), top=-3.4):
+def _held(lost=None, ports=(), top=-3.4, floor=-7.4):
     """A 50 x 34 x 18 mm box cut at mid height, 1.2 mm walls: a battery on
     the floor under a board, both into the base. `lost`: the height below
     which the seam takes the cover's features off. `ports`: its openings.
-    `top`: of the battery, under the board's 0."""
+    `floor`, `top`: the battery's faces, over the box's floor at -7.8 and under the board's 0."""
     from loadpath.shapes import MeshShape
     ext = MeshShape(_box([-25, -17, -9], [25, 17, 9]))
 
@@ -110,7 +110,7 @@ def _held(lost=None, ports=(), top=-3.4):
             d = ext.sdf(p)
             return np.maximum.reduce([d, -1.2 - d, self.sg * np.asarray(p, float).reshape(-1, 3)[:, 2]])
     up = [(np.array([0.0, 0.0, 1.0]), None)]
-    parts = [mounts.Part("battery", _box([-10, -12, -7.4], [10, 12, top]), mass=0.02, legs=up, kind="battery"),
+    parts = [mounts.Part("battery", _box([-10, -12, floor], [10, 12, top]), mass=0.02, legs=up, kind="battery"),
              mounts.Part("board", _box([-16, -11, 0], [16, 11, 1.6]), mass=0.01, legs=up, order=1, kind="board")]
     for p in parts:
         p.com = p.mesh.bounds.mean(axis=0)
@@ -138,6 +138,17 @@ def test_a_cell_close_under_a_board_lands_on_foam_not_on_its_chips():
     up = r["parts"]["battery"]["stops"]["+z"]
     # 0.02 kg at 300 g over the 20 x 22 mm the two share
     assert [q["by"] for q in up] == ["pad:board"] and abs(up[0]["kPaAtQuarterSqueeze"] - 1000 * 0.02 * 9.81 * 300 / 440) < 1, up
+
+
+def test_a_cell_just_over_the_floor_stands_on_it_and_not_on_steps(box):
+    import manifold3d as m3d
+    under = m3d.Manifold.cube([19, 23, 0.5]).translate([-9.5, -11.5, -7.8])
+    assert [q["by"] for q in box[1]["parts"]["battery"]["stops"]["-z"]] == ["seat"]
+    r = _held(floor=-7.7)[1]
+    stop = r["parts"]["battery"]["stops"]["-z"]
+    assert [q["by"] for q in stop] == ["wall"] and abs(stop[0]["gap"] - 0.1) < 0.08, stop
+    low = m3d.Manifold.batch_boolean(list(r["meshes"].values()), m3d.OpType.Add) ^ under
+    assert low.volume() < 0.01 and not r["parts"]["battery"]["open"]
 
 
 def test_a_motor_over_a_board_with_no_room_for_a_hook_goes_on_tape():

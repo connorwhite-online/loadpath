@@ -2637,6 +2637,9 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
         for sc in screws:
             if sc[side]:
                 fast.append(copy.deepcopy(sc[side]))
+                tube = _head_tube(sc, C.n, ext, t, min_member) if side == "base" else None
+                if tube:
+                    pres.append({"id": f"{sc['id']}-tube", "shape": tube})
         h["preserve"] = pres
         h["keepOut"] = keep
         if fast:
@@ -2860,6 +2863,29 @@ def _from_the_front(drilled, comps, ext, skin, sc, tol, base_dir) -> dict:
         if got.get("insertFrom") is not None and _out_the_front(legs_from_spec(got["insertFrom"]), n):
             out[cid] = got["insertFrom"]
     return out
+
+
+def _head_tube(sc, n, ext, t, min_member) -> dict | None:
+    """The wall round a screw head's bore, one wall `t` thick, from the skin
+    to the top of the seat it carries: without it the seat is a disc over an
+    open bore, on whatever webs the loads leave (a watch's back, #202).
+    Thinner beside a wall that curves in, down to `min_member`; None where
+    the skin itself is nearer than that."""
+    f, n = sc["base"], np.asarray(n, float)
+    seat, r0 = np.asarray(f["seat"], float), 0.5 * float(f["counterbore"])
+    top = min(max(2.0, 0.4 * float(f["size"][1:])), float(f["grip"]))          # (the seat ring's depth, fasteners.py)
+    e1 = np.cross(n, [1.0, 0, 0] if abs(n[0]) < 0.9 else [0, 1.0, 0])
+    e1 /= np.linalg.norm(e1)
+    ang = np.linspace(0, 2 * np.pi, 24, endpoint=False)
+    ring = np.outer(np.cos(ang), e1) + np.outer(np.sin(ang), np.cross(n, e1))
+    levels = np.arange(top, -float((seat - np.asarray(sc["hole"]["at"], float)) @ n), -0.1)
+    for w in np.arange(t, min_member - 1e-6, -0.1):
+        inside = [float(ext.sdf(seat + (r0 + w) * ring + q * n).max()) < -0.05 for q in levels]
+        k = inside.index(False) if False in inside else len(inside)
+        if k and levels[k - 1] < 0:                  # it reaches below the seat, into the skin that closes the rest
+            return {"type": "cylinder", "p0": _r(seat + levels[k - 1] * n, 4), "p1": _r(seat + top * n, 4),
+                    "r": round(r0 + float(w), 4), "rInner": round(r0, 4)}
+    return None
 
 
 def _board_sites(cid, found, comps, where, paths, ext, n, t, gap, margin, thread_holds, sc, study, pkind):
