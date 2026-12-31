@@ -88,6 +88,13 @@ def _shows(box, mouths, outside):
             return {"opening": k, "face": ("+" if up else "-") + o["inward"][1], "recess": round(gap, 2)}
 
 
+def _inset(part, outside) -> float:
+    """How far below the outside a part's nearest point lies, mm."""
+    import igl
+    P = np.vstack([part.vertices, part.triangles_center])
+    return float(-igl.signed_distance(P, outside.vertices, outside.faces.astype(int))[0].max())
+
+
 def write(name: str, out: str, build=None, view=None, dims=False) -> str:
     """Write the picture, the components and the brief of `name` into `out`; returns the brief's path. `dims`: give the overall width and height too."""
     import trimesh
@@ -173,6 +180,10 @@ def write(name: str, out: str, build=None, view=None, dims=False) -> str:
         for c in far:                                                    # (the pendant's charger magnets round its contacts): their
             c["installedOn"] = shows[0]                                  # pattern is the charger's, so it is told, not placed
             c.pop("place", None)
+        to_wall = min((_inset(load(os.path.join(src, f"{c['id']}.stl")), load(os.path.join(src, "exterior.stl"))) for c in far), default=9.0) - b["skin"]
+        for c in b["components"]:                                        # and so is the gap they leave to the wall, where it is the closer one
+            if c["id"] == shows[0] and far and 0.01 <= to_wall < c.get("margin", 0.18):
+                c["margin"] = np.floor(to_wall * 100) / 100
     drop = b["loads"].get("drop")
     if drop:
         drop["faces"] = [name_of(f) for f in drop["faces"]]

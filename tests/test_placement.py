@@ -142,6 +142,18 @@ def test_a_refusal_names_the_part_what_it_meets_and_by_how_much():
     assert "short of its 0.3 mm clearance to post" in r["blocked"]["slab"]["reason"]
 
 
+def test_what_a_part_at_its_opening_carries_is_read_short_there_not_deep_inside():
+    """A contact in the roof carries a magnet that a groove round the outside leaves no room for. 3 mm down it is only 0.2 mm short."""
+    pad = _box((8.4, 8.4, 3), (0, 0, 9.5))
+    ring = _box((40, 40, 1.5), (0, 0, 5.75)) - _box((20, 20, 1.5), (0, 0, 5.75))
+    ext = _solid(_box((30, 30, 10.3), (0, 0, 4.85)) - ring - pad)
+    comps = [{"id": "contact", "size": [8, 8, 2], "mass": 0.001, "rotate": "none", "alignTo": {"opening": "pad", "face": "+z", "recess": 0.0}},
+             {"id": "magnet", "size": [2, 2, 3], "center": [11, 0, -3], "installedOn": "contact"}]
+    r = placement.place(ext, comps, skin=1.0, margin=0.3, pitch=0.5, openings=[{"id": "pad", "shape": _solid(pad), "inward": "-z", "depth": 1.2}])
+    miss = r["blocked"]["contact"]["short"][0]
+    assert miss["part"] == "magnet" and miss["at"][2] > 5.0 and miss["short"] > 1.0
+
+
 def test_a_board_looks_out_of_a_second_opening():
     """A USB-C in one wall and a lens 5 mm out through the roof.
     The connector leads the board by 3.5 mm: the port's pocket is 2 deep, and the

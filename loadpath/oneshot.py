@@ -326,9 +326,7 @@ def seam_split(fit, body, pixels):
 def _groove(fit, body, image, pixels, read):
     """The body with the groove its joint line sits in, and what was read of it. The picture gives the width. It does not give the depth, which is
     taken equal to the width: a shadow line as deep as it is wide. The wall behind follows it inward, and the parts are fitted behind that."""
-    import trimesh
     from PIL import Image
-    from shapely.geometry import box
 
     from .picturedetail import groove
 
@@ -337,14 +335,42 @@ def _groove(fit, body, image, pixels, read):
     if got is None:
         return body, {}
     lo, hi = got
-    wide, n = hi - lo, np.eye(3)[ax]
+    return _ringed(body, ax, lo, hi, hi - lo), {"groove": {"from": round(lo, 2), "to": round(hi, 2), "depth": round(hi - lo, 2),
+                                                           "depthIs": "assumed equal to the width"}}
+
+
+def _ringed(body, ax, lo, hi, deep):
+    """`body` with a groove all round it, square to axis `ax`."""
+    import trimesh
+    from shapely.geometry import box
+
+    n = np.eye(3)[ax]
     plan, T = body.section(n, n * (lo + hi) / 2).to_2D()
     rim = max(plan.polygons_full, key=lambda p: p.area)
-    ring = trimesh.creation.extrude_polygon(box(*rim.buffer(2 * wide).bounds).difference(rim.buffer(-wide)), wide)
-    ring.apply_translation([0, 0, -wide / 2])
+    ring = trimesh.creation.extrude_polygon(box(*rim.buffer(2 * (hi - lo)).bounds).difference(rim.buffer(-deep)), hi - lo)
+    ring.apply_translation([0, 0, (lo - hi) / 2])
     ring.apply_transform(T)
-    cut = trimesh.boolean.difference([body, ring], engine="manifold")
-    return cut, {"groove": {"from": round(lo, 2), "to": round(hi, 2), "depth": round(wide, 2), "depthIs": "assumed equal to the width"}}
+    return trimesh.boolean.difference([body, ring], engine="manifold")
+
+
+def _give_groove(ext, log, skin, least):
+    """How deep a groove is, no picture says: it was assumed. When a part is short of the skin beside it, the groove gets shallower by that much, down to
+    `least`, the smallest detail the process makes. A pendant's magnets stand 1.5 mm in from its side. True when it changed."""
+    import re
+
+    line = (ext.get("seam") or {}).get("groove")
+    if not line:
+        return False
+    ax, short = "xyz".index(ext["seam"]["axis"]), 0.0
+    for d, need, spot in re.findall(r"is ([\d.]+) mm short of its ([\d.]+) mm clearance to the skin at \[([^]]+)\]", " ".join(re.findall(r"NOT PLACED [^\s:]+: (.*?)\"", log))):
+        at, near = float(spot.split(",")[ax]), skin + float(need)
+        if line["from"] - near < at < line["to"] + near:
+            short = max(short, float(d))
+    now = line["depth"] - short - 0.02
+    if not short or now < least:
+        return False
+    line.update(depth=round(now, 2), depthIs=f"{line['to'] - line['from']:.2f} assumed, then what the parts behind it leave")
+    return True
 
 
 def _holes(fit, image, marks):
@@ -432,7 +458,7 @@ def exterior_from_picture(brief, base, out):
     _follow(brief, base, found)
     _plugs(brief, base, found)
     _shown(brief, base, found)
-    seam = {}
+    seam, fit.plain = {}, body                                   # `plain`: before its groove
     if brief.get("seam"):
         ring, read = seam_split(fit, body, brief["seam"])
         body, drawn = _groove(fit, body, image, brief["seam"], read)
@@ -450,36 +476,41 @@ def _json(path):
         return None
 
 
-def _wait(proc, layout, brief, t0):
+def _wait(proc, layout, brief, t0, gives=False):
     """Wait for `proc`, unless its layout finds nothing that holds the halves together. A screw needs a hole in the outside, which `enclosure`
     leaves to a designer. The underside is never in the picture, so a hole there goes against nothing the picture shows: then the run is
-    stopped before the long part and the screws to ask for are returned. A brief that says anything about `screws` is left as it is."""
+    stopped before the long part and the screws to ask for are returned. With `gives` it is also stopped when a part has no place ("blocked"),
+    for the outside to give where the picture leaves it open. A brief that says anything about `screws` is left as it is."""
     import signal
 
     free = "screws" not in (brief.get("split") or {"screws": 0})
+    look = free or gives
     while proc.poll() is None:
         try:
             proc.wait(2)
         except subprocess.TimeoutExpired:
             pass
-        if not free or not os.path.exists(layout) or os.path.getmtime(layout) < t0:
+        if not look or not os.path.exists(layout) or os.path.getmtime(layout) < t0:
             continue
         try:
             with open(layout) as fh:
-                cut = json.load(fh).get("split")
+                made = json.load(fh)
         except ValueError:                                       # still being written
             continue
-        free = False
-        if cut and not cut.get("screws") and not (cut.get("snaps") or {}).get("count"):
+        look, cut = False, made.get("split")
+        out = gives and bool((made.get("placement") or {}).get("blocked"))
+        if out or free and cut and not cut.get("screws") and not (cut.get("snaps") or {}).get("count"):
             with contextlib.suppress(ProcessLookupError):        # it may have ended by itself in the meantime
                 os.killpg(proc.pid, signal.SIGTERM)              # the run and the solvers it started
             proc.wait()
-            return {"from": "-z", "why": "screws from the underside, which the picture does not show"}
+            return "blocked" if out else {"from": "-z", "why": "screws from the underside, which the picture does not show"}
     return None
 
 
 def oneshot(brief_path, out, quick=False, run=True, log=print):
     import trimesh
+
+    from .dfm_reference import limits
 
     base = os.path.dirname(os.path.abspath(brief_path))
     out = os.path.abspath(out)
@@ -509,12 +540,13 @@ def oneshot(brief_path, out, quick=False, run=True, log=print):
         t = time.time()
         cmd = [sys.executable, "-m", "loadpath", "enclosure", path, "--out", os.path.join(out, "product"), "--run"] + (["--quick"] if quick else [])
         body = trimesh.load(os.path.join(out, "body.stl"), force="mesh")
+        gives = True
         while True:
             with open(os.path.join(out, "enclosure.log"), "w") as fh:
                 proc = subprocess.Popen(cmd, stdout=fh, stderr=subprocess.STDOUT, start_new_session=True)
-                screws = _wait(proc, os.path.join(out, "product", "enclosure.json"), inner, t0=time.time())
+                screws = _wait(proc, os.path.join(out, "product", "enclosure.json"), inner, time.time(), gives)
                 code = proc.returncode
-            if screws:
+            if isinstance(screws, dict):
                 ext["screws"] = screws
                 log(f"nothing else holds the halves together: {screws['why']}")
                 inner["split"] = {**inner["split"], "normal": "z", "screws": {"from": screws["from"]}}
@@ -526,10 +558,19 @@ def oneshot(brief_path, out, quick=False, run=True, log=print):
                 said = fh.read()
             if not brief.get("seam") and _give_corner(fit, ext, said):          # a groove is cut into the body it was read on
                 body = fit.slab.faired().mesh(32)
+                fit.plain = body
                 _write_body(fit, body, out)
                 log(f"a part does not fit in the body's corner; its radius, within the picture's error: {ext['cornerGave']}")
+            elif _give_groove(ext, said, brief.get("skin", 1.6), (limits(brief.get("process")) or {}).get("minDetail", np.inf)):
+                line = ext["seam"]["groove"]
+                body = _ringed(fit.plain, "xyz".index(ext["seam"]["axis"]), line["from"], line["to"], line["depth"])
+                _write_body(fit, body, out)
+                log(f"a part does not fit behind the groove, whose depth no picture shows; now {line['depth']} mm deep")
             else:
                 gave = _give(brief, ext["openings"], said, body.bounds.mean(0))
+                if not gave and gives and screws == "blocked":              # nothing left to give: design it as it is, and say so
+                    gives = False
+                    continue
                 if not gave:
                     break
                 log(f"a part does not fit behind its opening; moved, within the picture's error: {gave}")
