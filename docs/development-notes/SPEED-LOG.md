@@ -325,3 +325,24 @@ or verification. Three SIMP solves took 51.63 s. Total compliances of
 25422, 53777 and 205800 gave predicted margins of 1.620, 0.766 and 0.200
 (first fine margin times first compliance divided by current compliance).
 This also reversed the last two candidates.
+
+### Branching from the higher fraction (#158)
+
+At 48cbe31 the warm search seeds each lower fraction from the nearest
+higher one. Repeat the probes above with 0.19442 and 0.21026 both
+starting at beta 4 from 0.30, carrying its verified case weights
+(`study._binding`). This isolates the warm branch. The full search also
+tries a fresh layout on the first downward step.
+
+| Pitch | Raw margins at 0.30, 0.19442, 0.21026 | Calibrated at 0.19442, 0.21026 | Three probes, s |
+| --- | --- | --- | ---: |
+| 2.925 mm | 1.760, 0.859, 1.074 | 0.790, 0.988 | 312 |
+| 3.90 mm | 0.997, 0.174, 0.243 | 0.283, 0.395 | 236 |
+
+Both grids recover the ordering. Scaling to the logged 1.620 anchor
+still rejects the passing 0.21026 on both, even reversing the raw
+decision at 2.925 mm. The two series ran concurrently with arm-link on
+a shared four-core EPYC 9V74, 16 GiB. These timings include domain setup
+and exclude confirmation. No candidate is discarded on this evidence.
+The plain arm-link passed again in one outcome (54.246 g, SF 19.01,
+0.484 mm, 533 s study, 617 s wall with the probes running alongside).
