@@ -1443,6 +1443,9 @@ def _lip_mesh(ext, cut, t, c, w, h, root, gaps: list, room: bool, step=0.15, tal
     return _field_mesh(F, cut, U, V, Sx)
 
 
+_SIMPLE = 0.02      # mm a drawn mesh's faces may move for fewer triangles
+
+
 def _field_mesh(F, cut, U, V, Sx):
     """The closed mesh of F < 0 on a grid in the cut's own coordinates."""
     import trimesh
@@ -1465,7 +1468,7 @@ def _field_mesh(F, cut, U, V, Sx):
     # thins out; a manifold mesh is what the study's mesh shapes need
     man = manifold_from_trimesh(mesh)
     if hasattr(man, "simplify"):
-        man = man.simplify(0.02)           # flat faces need no 0.15 mm triangles: 500k -> ~6k faces
+        man = man.simplify(_SIMPLE)        # flat faces need no 0.15 mm triangles: 500k -> ~6k faces
     return trimesh_from_manifold(man)
 
 
@@ -1747,7 +1750,8 @@ def _bar_meshes(ext, cut, t, c, f, B, side, root, step=0.15, span=None) -> dict 
     uu, vv, ss = np.meshgrid(U, V, Sx, indexing="ij")
     q = cut.point(uu, vv, ss)
     d = ext.sdf(q.reshape(-1, 3)).reshape(uu.shape)
-    al, up, e, w = (q - f.o) @ f.w, -ss, np.repeat(across[:, :, None], len(Sx), 2), B["width"]
+    al, up, e, w = (q - f.o) @ f.w, -ss, np.repeat(across[:, :, None], len(Sx), 2), B["width"] + 2.0 * _SIMPLE
+    # (what `_field_mesh` may take off either face: a bar as thin as the process forms came out thinner than that)
 
     def between(v, lo, hi):
         return np.maximum(lo - v, v - hi)

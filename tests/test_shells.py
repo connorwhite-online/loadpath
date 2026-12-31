@@ -263,7 +263,7 @@ def test_a_bar_round_a_corner_is_as_long_as_it_was_sized():
     """Measured along the tooth's tangent, a 5 mm bar round a corner was drawn some 9 mm long, and the room sensor's
     read 0.39 of what it was sized for; and its bend puts the pull beside its root, which twists it."""
     from loadpath import shells
-    from loadpath.shapes import manifold_from_trimesh
+    from loadpath.shapes import MeshShape, manifold_from_trimesh
     st = {"designSpace": {"type": "box", "center": [0, 0, 10], "size": [60, 60, 20], "radius": 8.0}, "skin": 1.0}
     ext, _ = shells._exterior(st, None)
     cut, t, c = shells._Cut([0, 0, 1.0], 10.0), 1.0, 0.25
@@ -279,6 +279,8 @@ def test_a_bar_round_a_corner_is_as_long_as_it_was_sized():
             got = shells._bar_meshes(ext, cut, t, c, f, B, side, 1.5, span=line.span((tab, slit), i, way, f.w))
             bar = manifold_from_trimesh(got["hook"]).slice(10.0 + 3.5).area() / B["width"]       # the whole bar, over its slit
             assert abs(bar - (tab[1] - tab[0])) < 0.8, (side, bar, tab)
+            q = o[i] + np.linspace(0, 3, 601)[:, None] * u[i] + [0, 0, 3.5]                      # and no thinner than asked
+            assert 0.005 * (MeshShape(got["hook"]).exact_sdf(q) < 0).sum() >= B["width"]
             arm = line.arm(B, way * side)[i]
             assert arm > 1.0 if turned else abs(arm - 0.5 * B["width"]) < 0.01, (side, arm)
 
