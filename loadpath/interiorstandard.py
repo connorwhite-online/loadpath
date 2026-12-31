@@ -75,7 +75,7 @@ RIBBED = 1 + 0.6 * 3 / (2 + 0.6)     # 1.69: ribs 0.6 of the wall thick, 3 walls
 IDLE = 1.0                  # % of a part a hollow could take out: a choice (the puck 7.4, ten makers' parts 0 to 0.04)
 PRESS = 10.0                # N: SOURCES "press"
 PLASTIC = ("fdm", "sls", "mjf", "sla", "dlp", "moulding")
-LUMPY = 15.0                # % of the inner face of a wall: a choice (six makers' parts 0 to 8, a tray with filleted ribs 0 to 8, seven lumpy ones 21 to 45)
+LUMPY = 15.0                # % of the inner face of a wall: a choice (six makers' parts 0 to 9, a tray with filleted ribs 0 to 8, our lumpy ones 18 to 44)
 BEND = (0.02, 0.1)          # 1/mm: 0.02 strays 0.25 mm in 10 mm, what a printed face can be out; past 0.1 it is a blend
 STAND = 3.0                 # thicknesses a rib may stand: SOURCES "ribs"
 SHUT = 10.0                 # % of a drawn slot that may be filled, past the process's accuracy at its edge: a choice (makers 0 to 6)
@@ -247,7 +247,9 @@ def _nearest(p, mesh, n=60000):
 
 def _bends(mesh, ext, reach=1.5, n=1500):
     """(points, 1/mm) on the inner face of the outer walls: how much the face
-    bends where it neither runs straight nor follows the outside."""
+    bends where it neither runs straight nor follows the outside, past what
+    the flats of a mesh can add: heights e (rms) off the fit over a patch of
+    radius a may be a bend of 2 e / a^2 (a 21 mm lip, truly round, read 0.03)."""
     import trimesh
     from scipy.spatial import cKDTree
     p, f = trimesh.sample.sample_surface(mesh, int(np.clip(12 * mesh.area, 40000, 150000)), seed=0)
@@ -281,13 +283,15 @@ def _bends(mesh, ext, reach=1.5, n=1500):
         A = np.c_[np.ones(len(u)), u, v, u * u / 2, u * v, v * v / 2]
         y = np.c_[up[ok], t[q[ok]]]
         c = np.linalg.lstsq(A, y, rcond=None)[0]
-        if np.sqrt(np.mean((A @ c - y)[:, 0] ** 2)) > 0.04:        # an edge runs through it
+        off = np.sqrt(np.mean((A @ c - y) ** 2, axis=0))
+        if off[0] > 0.04:                                          # an edge runs through it
             continue
+        ks, kt = 2 * off / (u * u + v * v).max()
         S, T = (np.array([[c[3, j], c[4, j]], [c[4, j], c[5, j]]]) for j in (0, 1))
         w, V = np.linalg.eigh(S)
         if abs(w[0] - w[1]) < 0.3 * np.abs(w).max():               # as round one way as the other: the wall picks
             V = np.linalg.eigh(T)[1]
-        out.append(np.minimum(np.abs(np.diag(V.T @ S @ V)), np.abs(np.diag(V.T @ T @ V))).max())
+        out.append(max(np.minimum(np.abs(np.diag(V.T @ S @ V)) - ks, np.abs(np.diag(V.T @ T @ V)) - kt).max(), 0.0))
         keep.append(a)
     return p[keep], np.array(out)
 

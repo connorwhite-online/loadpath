@@ -268,3 +268,24 @@ def test_the_fillets_at_the_feet_of_drawn_ribs_are_not_lumps():
     part.apply_translation([0, 0, -28])
     k = std._bends(part, trimesh.creation.box(bounds=[[-34, 0, -28], [34, 14, 28]]))[1]
     assert len(k) > 300 and 100 * ((k > std.BEND[0]) & (k < std.BEND[1])).mean() < 0.7 * std.LUMPY
+
+
+@pytest.mark.parametrize("wave, lumpy", [(0.0, False), (0.3, True)])
+def test_the_flats_of_a_meshed_round_wall_are_not_lumps(wave, lumpy):
+    # a round 2 mm wall of 21 mm bore in 0.6 mm flats, each corner up to 0.03 mm out: 22 % while the flats counted
+    # (a pendant's closing lip, #168); the same with 0.3 mm waves round it stays lumpy
+    import numpy as np
+    n, h = 112, 11
+    a, z = 2 * np.pi * np.arange(n) / n, np.linspace(0, 6, h)
+    q = 10.64 + np.random.default_rng(0).uniform(-0.03, 0.03, (n, h)) + wave * np.cos(6 * a)[:, None]
+    v = np.c_[(q * np.cos(a)[:, None]).ravel(), (q * np.sin(a)[:, None]).ravel(), np.tile(z, n)]
+    i, j = (g.ravel() for g in np.meshgrid(np.arange(n), np.arange(h - 1), indexing="ij"))
+    c = lambda i, j: i % n * h + j                                               # noqa: E731
+    inner = trimesh.Trimesh(v, np.r_[np.c_[c(i, j), c(i, j + 1), c(i + 1, j)],
+                                     np.c_[c(i + 1, j), c(i, j + 1), c(i + 1, j + 1)]], process=False)
+    side = trimesh.creation.cylinder(12.75, 6, sections=256)
+    side = side.submesh([np.abs(side.face_normals[:, 2]) < 0.5], append=True)
+    side.apply_translation([0, 0, 3])
+    k = std._bends(trimesh.util.concatenate([side, inner]), trimesh.creation.cylinder(12.75, 30, sections=256))[1]
+    share = 100 * ((k > std.BEND[0]) & (k < std.BEND[1])).mean()
+    assert len(k) > 300 and (share > 2 * std.LUMPY if lumpy else share < 0.7 * std.LUMPY)

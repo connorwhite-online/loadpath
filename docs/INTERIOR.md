@@ -118,7 +118,7 @@ in `loadpath.interior.SOURCES` and in each report.
 | thickest plain wall, one part | 3 mm | Materialise, SLS PA12: 2 to 3 mm for a hollowed model |
 | most plastic on a drawn wall | 1.69 x wall | derived from the ribbing rules: ribs 0.6 of the wall, 3 walls tall, 2 apart (HLH Rapid) |
 | moulded wall variation | 25%; over 15% warns | Plastics Technology: 25% amorphous, 15% semi-crystalline |
-| lumpy inner face | 15% | a choice: six makers' walls read 0 to 8%, an exact tray with filleted ribs up to 8%, seven lumpy ones 21 to 45%. The 50 mm radius strays 0.25 mm in 10 mm, what a printed face can be out |
+| lumpy inner face | 15% | a choice: six makers' walls read 0 to 9%, an exact tray with filleted ribs up to 8%, our lumpy ones 18 to 44%. What the flats of a mesh can add to a bend is taken off first. The 50 mm radius strays 0.25 mm in 10 mm, what a printed face can be out |
 | idle shelf | 3 thicknesses | the ribs' own limit (HLH Rapid) |
 | a pouch cell's growth | 10% of its thickness | Jauch, Guide to the Design of Lithium Polymer Batteries, 02-2019 |
 | battery removal | no heat or solvent | Regulation (EU) 2023/1542, article 11, from 18 February 2027 |
@@ -204,7 +204,7 @@ the same way with the same limits (2026-12-31):
 
 | product | pass | plastic over the outside | what fails |
 |---|---|---|---|
-| sensor puck, `loadpath enclosure` | 27 of 41 | 2.14 mm, of 1.2 mm walls | loose board, battery and motor; no play in three seats; open door; a 13 mm solid lump, 7% of the part; too much plastic; 44% of its inner wall lumpy |
+| sensor puck, `loadpath enclosure` | 27 of 41 | 2.14 mm, of 1.2 mm walls | loose board, battery and motor; no play in three seats; open door; a 13 mm solid lump, 7% of the part; too much plastic; 42% of its inner wall lumpy |
 | smartwatch back, `loadpath enclosure` before #173 | | 2.39 mm, of 1.2 mm walls | solid slab: 10.7 g for the maker's 3.3 g; hollows would take out 7% |
 | multisensor (FDM, snap fit) | 36 of 37 | 1.84 mm | USB-C face 1.3 mm deep in a 9.6 x 3.6 mm opening |
 | TinyWATCH S3 (FDM, screws and a hook) | 58 of 59 | 1.08 mm | USB-C face 1.9 mm deep in a 10.2 x 4.6 mm opening |
