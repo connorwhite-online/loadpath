@@ -110,6 +110,22 @@ def _shown(brief, base, marks):
                  size=np.ptp(rim, 0).tolist())
 
 
+def _flat_top(brief, base):
+    """Whether a flat part is let into most of the top (a watch's glass): then the top is flat there, which an outline tells badly from a slight crown
+    on a softer rim. A false crown put a watch's glass 0.5 mm lower than it sits, onto the board."""
+    import trimesh
+
+    for c in brief["components"]:
+        to = c.get("alignTo") or {}
+        if to.get("face") != "+z" or to.get("recess", 0.3) >= brief.get("skin", 1.6) or not isinstance(c.get("shape"), str):
+            continue
+        m = trimesh.load(os.path.join(base, c["shape"]), force="mesh")
+        front = m.area_faces[(m.face_normals[:, 2] > 0.999) & (m.triangles_center[:, 2] > m.bounds[1][2] - 0.05)].sum()
+        if front > 0.5 * brief["scale"].get("size", np.inf) * brief["scale"].get("width", brief["scale"].get("size", np.inf)):
+            return True
+    return False
+
+
 def _prism(patch, skin, half_extent, round_=0.0):
     """The cutter of a marked opening: its rectangle, corners rounded, or the outline it was given, from outside the body to just through the skin."""
     import trimesh
@@ -325,7 +341,7 @@ def exterior_from_picture(brief, base, out):
         for m in marks:
             ImageDraw.Draw(im).polygon([tuple(p) for p in m["corners"]], fill=255, outline=255, width=9)
         skip = np.asarray(im) > 0
-    fit = fit_picture(image, scale=brief["scale"], mask=mask, skip=skip, view=brief.get("view"))
+    fit = fit_picture(image, scale=brief["scale"], mask=mask, skip=skip, view=brief.get("view"), flat=_flat_top(brief, base))
     found = []
     for m in sorted((m for m in marks if m.get("face")), key=lambda m: m["face"][1] == "z")[:1]:
         fit.face(m["corners"], m["face"])

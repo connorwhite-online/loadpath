@@ -46,15 +46,19 @@ import numpy as np
 
 __all__ = ["Slab", "PictureFit", "fit_picture"]
 
-FORM = ("b", "h", "corner", "top", "bottom", "draft", "crownx", "crowny", "bowx", "bowy", "taper", "planease", "rimease")
+RIMS = ("topx", "topy", "footx", "footy")
+FORM = ("b", "h", "corner", "top", "bottom", "draft", "crownx", "crowny", "bowx", "bowy", "taper", "planease", "rimease", "cornerx", "cornery", *RIMS)
 CAMERA = ("az", "el", "roll", "cx", "cy", "size", "fov")
 # No dished top or hollow side: the outline is read as a hull, which shows neither.
 # start, lower, upper, prior sd (None: the picture alone decides). Lengths are in half lengths of the product; crown, bow and taper are shares
-# of a half size that a smooth map adds, and an ease of 0.26 is all but a circular arc. Priors are wide (a tenth of the size) and only hold what the picture leaves open.
-RANGE = {"b": (.7, .05, 1., None), "h": (.5, .03, 4., None), "corner": (.6, .02, 1., .5), "top": (.6, .02, 1., .5), "bottom": (.6, .02, 1., .5),
+# of a half size that a smooth map adds, cornerx and cornery how much rounder the corners at +x and +y are than their mean
+# (a speaker with a square back), topx to footy
+# the doublings of a rim's width over its height on the +-x and the +-y sides (a chamfered foot, a watch's softer ends), and an ease of 0.26 is all but a circular arc. Priors are wide (a tenth of the size) and only hold what the picture leaves open.
+RANGE = {"b": (.7, .05, 1., None), "h": (.5, .03, 4., None), "corner": (.6, .02, 1., .5), "top": (.6, .02, 2.5, .5), "bottom": (.6, .02, 2.5, .5),
          "draft": (0., -.3, .3, .1), "crownx": (0., 0., .5, .1), "crowny": (0., 0., .5, .1), "bowx": (0., 0., .3, .05),
          "bowy": (0., 0., .3, .05), "taper": (0., -.4, .4, .1),
          "planease": (.33, .26, .4, .05), "rimease": (.33, .26, .4, .05),
+         "cornerx": (0., -.9, .9, .3), "cornery": (0., -.9, .9, .3), **{k: (0., -2.5, 1.5, .5) for k in RIMS},
          "az": (0., -np.inf, np.inf, None), "el": (.5, -.2, 1.5, None), "roll": (0., -.3, .3, .02), "cx": (0., -2, 2, None), "cy": (0., -2, 2, None),
          "size": (.8, .05, 5, None), "fov": (.4, .02, 1.4, .3)}
 
@@ -63,7 +67,7 @@ RANGE = {"b": (.7, .05, 1., None), "h": (.5, .03, 4., None), "corner": (.6, .02,
 # So the underside is assumed to be the top's mirror, like the far side, to within this share; the outline can still overrule it.
 MIRROR = 0.2
 UNSEEN = 0.06                                                        # of the usual grey: twice what the light model is trusted to (`floor`)
-ROUND = {"b": 1.0, "corner": 1.0, "bowx": 0.0, "bowy": 0.0, "taper": 0.0, "planease": 0.33}       # what a turned body has no say in
+ROUND = {"b": 1.0, "corner": 1.0, "bowx": 0.0, "bowy": 0.0, "taper": 0.0, "planease": 0.33, "cornerx": 0.0, "cornery": 0.0, **dict.fromkeys(RIMS, 0.0)}       # what a turned body has no say in
 
 
 def _blend(s=0.36):
@@ -84,38 +88,44 @@ class Slab:
 
     def __init__(self, q, half=1.0, turned=False):
         """`turned`: a body of revolution, its plan a true circle instead of four blends."""
-        self.q, self.half, self.turned = dict(zip(FORM, map(float, q))) if not isinstance(q, dict) else dict(q), float(half), turned
+        self.q = {"cornerx": 0.0, "cornery": 0.0, **dict.fromkeys(RIMS, 0.0), **(q if isinstance(q, dict) else dict(zip(FORM, map(float, q))))}
+        self.half, self.turned = float(half), turned
         if turned:
             self.q.update(ROUND, crowny=self.q["crownx"])
 
     def _legs(self):
-        """Plan corner extent, rims and their insets."""
+        """Extents of the four plan corners (+x+y, -x+y, -x-y, +x-y), heights of the top and bottom rims, and how wide a rim may be."""
         q = self.q
         room = min(1.0, q["b"])
-        corner = (q["corner"] if self.turned else min(q["corner"], 0.985)) * room           # two corners that meet leave no face between
+        corner = np.full(4, q["corner"] * room)
+        if not self.turned:                                       # two corners that meet leave no face between
+            corner = np.clip(q["corner"] * (1 + q["cornerx"] * np.array([1, -1, -1, 1]) + q["cornery"] * np.array([1, 1, -1, -1])), 0.01, 0.985) * room
         lean = abs(q["draft"]) * q["h"]
-        cap = max(0.97 * corner - lean, 1e-3)                     # a rim deeper than the corner would fold it
+        cap = max(0.97 * corner.min() - lean, 1e-3)               # a rim wider than the corner would fold it
         top, bottom = q["top"] * cap, q["bottom"] * cap
         k = min(1.0, 0.96 * q["h"] / (top + bottom))
-        return corner, top * k, bottom * k
+        return corner, top * k, bottom * k, cap
 
     def profile(self):
-        """Side profile as (inset, height) Bezier pieces, bottom to top: rim, wall, rim."""
+        """Side profile as (inset on the +-x sides, height, inset on the +-y sides) Bezier pieces, bottom to top: rim, wall, rim."""
         q, B = self.q, _blend(self.q["rimease"])
-        _, top, bottom = self._legs()
+        _, top, bottom, cap = self._legs()
         h, d = q["h"], q["draft"]                     # wall inset is d per unit height, outward at the bottom for d > 0
-        lo = np.column_stack([B[:, 0] * bottom + d * B[:, 1] * bottom, B[:, 1] * bottom])
-        hi = np.column_stack([d * (h - B[:, 0] * top) + B[:, 1] * top, h - B[:, 0] * top])
+        lo, hi = np.empty((6, 3)), np.empty((6, 3))
+        lo[:, 1], hi[:, 1] = B[:, 1] * bottom, h - B[:, 0] * top
+        for k, foot, head in ((0, "footx", "topx"), (2, "footy", "topy")):
+            lo[:, k] = B[:, 0] * min(bottom * 2 ** q[foot], cap) + d * lo[:, 1]
+            hi[:, k] = d * hi[:, 1] + B[:, 1] * min(top * 2 ** q[head], cap)
         wall = lo[-1] + np.linspace(0, 1, 6)[:, None] * (hi[0] - lo[-1])
         return [lo, wall, hi]
 
-    def plan(self, inset):
-        """Plan outline at an inset: eight Bezier pieces (corner, side, ...), (8, 6, 2), starting at the +x side's top end."""
-        a, b, (corner, _, _) = 1.0, self.q["b"], self._legs()
+    def plan(self, ix, iy):
+        """Plan outline inset by ix on the +-x sides and iy on the +-y ones, linear in both: eight Bezier pieces (corner, side, ...), (8, 6, 2), starting at the +x side's top end."""
+        a, b, corner = 1.0, self.q["b"], self._legs()[0]
         B, out = _blend(self.q["planease"]), []
-        A, C, R = a - inset, b - inset, corner - inset
+        A, C = a - ix, b - iy
         for k, (sx, sy) in enumerate([(1, 1), (-1, 1), (-1, -1), (1, -1)]):
-            P = np.column_stack([sx * (A - R * B[:, 1]), sy * (C - R * B[:, 0])])
+            P = np.column_stack([sx * (A - (corner[k] - ix) * B[:, 1]), sy * (C - (corner[k] - iy) * B[:, 0])])
             out.append(P if k % 2 == 0 else P[::-1])
         pieces = []
         for k in range(4):
@@ -135,9 +145,8 @@ class Slab:
         tu, tv = np.linspace(0, 1, nu + 1)[:-1], np.linspace(0, 1, nv + 1)
         ez = np.vstack([_bernstein(tv)[(1 if i else 0):] @ P for i, P in enumerate(self.profile())])
         Bu = _bernstein(tu)
-        P0, P1 = self.plan(0.0), self.plan(1.0)                       # linear in the inset
-        R0, R1 = ((Bu @ P).reshape(-1, 2) for P in (P0, P1))
-        rings = R0[None] + ez[:, 0, None, None] * (R1 - R0)[None]
+        R0, Rx, Ry = ((Bu @ self.plan(*i)).reshape(-1, 2) for i in ((0, 0), (1, 0), (0, 1)))       # linear in the insets
+        rings = R0[None] + ez[:, 0, None, None] * (Rx - R0)[None] + ez[:, 2, None, None] * (Ry - R0)[None]
         z = ez[:, 1]
         if self.turned:
             a = 2 * np.pi * np.arange(8 * nu) / (8 * nu)
@@ -164,25 +173,24 @@ class Slab:
     def faired(self, ease=0.33):
         """The same form with blends whose curvature rises and falls once. Under an ease of 0.33 it has two humps (a near arc: 3 extrema on
         `classa`'s count), so those are drawn longer and pass through the same middle."""
-        q, (corner, top, bottom) = dict(self.q), self._legs()
+        q, (corner, top, bottom, _) = dict(self.q), self._legs()
         mid = lambda s: (16 - 25 * s) / 32                                   # of the extent, from the sharp corner, at half way
         room = min(1.0, q["b"])
         p, r = max(q["planease"], ease), max(q["rimease"], ease)
-        if not self.turned:
-            corner *= mid(q["planease"]) / mid(p)
+        longer = 1.0 if self.turned else mid(q["planease"]) / mid(p)
         top, bottom = (k * mid(q["rimease"]) / mid(r) for k in (top, bottom))
-        cap = max(0.97 * min(corner, room) - abs(q["draft"]) * q["h"], 1e-3)
-        q.update(planease=p, rimease=r, corner=min(corner / room, 1.0), top=min(top / cap, 1.0), bottom=min(bottom / cap, 1.0))
+        cap = max(0.97 * min(corner.min() * longer, room) - abs(q["draft"]) * q["h"], 1e-3)
+        q.update(planease=p, rimease=r, corner=min(q["corner"] * longer, 1.0), top=top / cap, bottom=bottom / cap)
         return Slab(q, self.half, self.turned)
 
     def faces(self):
         """Exact Bezier faces of the blends and walls, (24, 6, 6, 3) before the warps: `[k, i, j]` runs round the plan by i, up the
         profile by j."""
-        out, P0, P1 = [], self.plan(0.0), self.plan(1.0)
+        out, P0, Px, Py = [], self.plan(0, 0), self.plan(1, 0), self.plan(0, 1)
         for prof in self.profile():
             for k in range(8):
-                xy = P0[k][:, None] + prof[None, :, :1] * (P1[k] - P0[k])[:, None]
-                out.append(np.concatenate([xy, np.broadcast_to(prof[None, :, 1:], (6, 6, 1))], -1))
+                xy = P0[k][:, None] + prof[None, :, :1] * (Px[k] - P0[k])[:, None] + prof[None, :, 2:] * (Py[k] - P0[k])[:, None]
+                out.append(np.concatenate([xy, np.broadcast_to(prof[None, :, 1:2], (6, 6, 1))], -1))
         return np.array(out)
 
     def warped(self):
@@ -222,8 +230,8 @@ class Slab:
             for k in ring:
                 wire.Add(Curve(nets[k][:, j], 5, knots=kv).edge())
             if self.warped() and j:
-                e = self.profile()[2][-1, 0]
-                x, y = np.meshgrid((1 - e) * (2 * at - 1) * 1.02, (self.q["b"] - e) * (2 * at - 1) * 1.02, indexing="ij")
+                e, _, ey = self.profile()[2][-1]
+                x, y = np.meshgrid((1 - e) * (2 * at - 1) * 1.02, (self.q["b"] - ey) * (2 * at - 1) * 1.02, indexing="ij")
                 top = Surface(through(self.warp(np.stack([x, y, np.full_like(x, z)], -1))), 5, 5, uknots=kv, vknots=kv)
                 f = BRepBuilderAPI_MakeFace(top.geom, wire.Wire(), True).Face()
                 fix = ShapeFix_Face(f)
@@ -319,7 +327,7 @@ class PictureFit:
                 raise ValueError(f"the mark is on the {'long' if name[1] == 'x' else 'short'} side of the product, not on {name}")
             off = np.pi * (np.cos(off) < 0)
             if off:
-                self.x[FORM.index("taper")] *= -1
+                self.x[[FORM.index(k) for k in ("taper", "cornerx", "cornery")]] *= -1
                 self.slab = Slab(self.x[:len(FORM)], self.slab.half, self.slab.turned)
         self.x[len(FORM) + CAMERA.index("az")] -= off
         self.camera["az"] = float(self.x[len(FORM) + CAMERA.index("az")])
@@ -624,7 +632,7 @@ def _patches(r, at):
     return float(max(1.0, (c[:stop] * pairs[:stop]).sum() / (len(r) * max((r ** 2).mean(), 1e-300))))
 
 
-def fit_picture(image, scale=None, mask=None, skip=None, view=None, form=None, log=None):
+def fit_picture(image, scale=None, mask=None, skip=None, view=None, form=None, log=None, flat=False):
     """Fit a Slab, a camera and a light to one picture (path or array).
 
     `scale`: {"size": mm} the product's longest horizontal length, with "width" and "height" when those are known too (worth
@@ -632,7 +640,7 @@ def fit_picture(image, scale=None, mask=None, skip=None, view=None, form=None, l
     points on one face and the true distance between them. Without it the form has its proportions only.
     `mask`: where the product is, when the background is not plain. `skip`: pixels to leave out of the shading (labels, screens, ports).
     `view`: (elevation, azimuth) in degrees when somebody knows it; it saves the search over directions.
-    `form`: "block" or "turned" (a body of revolution); both are tried otherwise."""
+    `form`: "block" or "turned" (a body of revolution); both are tried otherwise. `flat`: the top is known to be flat (a glass is let into it)."""
     if isinstance(image, (str, bytes)) or hasattr(image, "__fspath__"):
         from PIL import Image
         image = np.asarray(Image.open(image).convert("RGBA"))
@@ -646,6 +654,9 @@ def fit_picture(image, scale=None, mask=None, skip=None, view=None, form=None, l
         coarse.known = scene.known = {k: n * float(scale[name]) / float(scale["size"]) for k, name, n in (("b", "width", 1), ("h", "height", 2)) if scale.get(name)}
         if scale.get("width"):
             coarse.known["taper"] = 0.0                              # a taper would make the wide end wider than the width that was given
+    if flat:
+        for sc in (coarse, scene):
+            sc.known = {**(sc.known or {}), "crownx": 0.0, "crowny": 0.0}
     mid, *_ = _priors()
     c = (np.argwhere(mask).min(0) + np.argwhere(mask).max(0))[::-1] / 2
     mid[len(FORM) + 3:len(FORM) + 5] = (c - [scene.W / 2, scene.H / 2]) / scene.half * [1, -1]
@@ -660,9 +671,9 @@ def fit_picture(image, scale=None, mask=None, skip=None, view=None, form=None, l
         for az, el in views:
             x = mid.copy()
             x[len(FORM)], x[len(FORM) + 1] = az, el
-            x, got, _ = _solve(coarse, x, (2 * unit, 1), None, ("crownx", "crowny", "bowx", "bowy", "taper", "draft", "roll", "planease", "rimease"), 25, 4)
+            x, got, _ = _solve(coarse, x, (2 * unit, 1), None, ("crownx", "crowny", "bowx", "bowy", "taper", "draft", "roll", "planease", "rimease", "cornerx", "cornery", *RIMS), 25, 4)
             coarse.tell_apart(x)
-            x, got, _ = _solve(coarse, x, (2 * unit, 1), (0.02, .3), ("bowx", "bowy", "taper", "planease", "rimease"), 15, 4)
+            x, got, _ = _solve(coarse, x, (2 * unit, 1), (0.02, .3), ("bowx", "bowy", "taper", "planease", "rimease", "cornerx", "cornery", *RIMS), 15, 4)
             tried.append((float(got.cost), x))
             log and log(f"start {'turned ' * turned}az {np.degrees(az):.0f} el {np.degrees(el):.0f}: cost {got.cost:.1f}")
         tried.sort(key=lambda t: t[0])
@@ -725,7 +736,7 @@ def fit_picture(image, scale=None, mask=None, skip=None, view=None, form=None, l
     # a crown, bow, taper or draft the picture cannot tell from none is none: a flat face stays a plane
     sd = np.zeros(len(x))
     sd[free] = np.sqrt(np.diag(np.linalg.pinv(got.jac.T @ got.jac)))
-    extra = ("draft", "crownx", "crowny", "bowx", "bowy", "taper")
+    extra = ("draft", "crownx", "crowny", "bowx", "bowy", "taper", "cornerx", "cornery", *RIMS)
     none = [k for k in extra if free[(FORM + CAMERA).index(k)] and abs(x[FORM.index(k)]) < max(3 * sd[FORM.index(k)], 0.004)]
     if none:
         x = x.copy()
