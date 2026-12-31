@@ -4461,7 +4461,7 @@
    "name": "Raspberry Pi Zero 2 W",
    "maker": "Raspberry Pi",
    "numbers": [],
-   "source": "Raspberry Pi Zero 2 W mechanical drawing, RP-008358-DS-1, https://pip-assets.raspberrypi.com/categories/584-raspberry-pi-zero-2-w/documents/RP-008358-DS-1-raspberry-pi-zero-2-w-mechanical-drawing.pdf",
+   "source": "Raspberry Pi Zero 2 W mechanical drawing, RP-008358-DS-1, https://pip-assets.raspberrypi.com/categories/584-raspberry-pi-zero-2-w/documents/RP-008358-DS-1-raspberry-pi-zero-2-w-mechanical-drawing.pdf; pin 1: https://www.raspberrypi.com/documentation/computers/raspberry-pi.html",
    "read": "2026-12-31",
    "from": "datasheet",
    "size": [65.0, 30.0, 1.6],
@@ -4677,7 +4677,8 @@
    "assumed": {
     "usb-micro-b height": "2.95 mm high from 0.2 mm below the board's face, and its keystone section, as the micro-B receptacle of Adafruit's models (4UCONN 20329, 4888 ItsyBitsy RP2040.step); the maker's drawing gives its place, width and overhang",
     "part heights": "none is published. The diode, the inductor and the button stand no higher than the USB shell (2.8 mm), taken as that high; ICs 1.0 mm (JEDEC MO-220), chips by size",
-    "drawn positions": "the button, the ICs and the depth of the USB shell are read off figure 3 at 23.5 px/mm, within 0.1 mm"
+    "drawn positions": "the button, the ICs and the depth of the USB shell are read off figure 3 at 23.5 px/mm, within 0.1 mm",
+    "pin 1": "beside the USB socket on the left, as figure 2 of the Raspberry Pi Pico Datasheet (RP-008307-DS-3) has it: this board's own pinout figure was not read"
    }
   },
   "pico-2-w": {
@@ -4727,7 +4728,8 @@
    "assumed": {
     "usb-micro-b height": "2.95 mm high from 0.2 mm below the board's face, and its keystone section, as the micro-B receptacle of Adafruit's models (4UCONN 20329, 4888 ItsyBitsy RP2040.step); the maker's drawing gives its place, width and overhang",
     "part heights": "none is published. The radio's can, the inductor, the diode, the crystal and the button stand no higher than the USB shell (2.8 mm), taken as that high; ICs 1.0 mm (JEDEC MO-220), chips by size",
-    "drawn positions": "the button, the ICs and the depth of the USB shell are read off figure 3 at 14.6 px/mm, within 0.1 mm"
+    "drawn positions": "the button, the ICs and the depth of the USB shell are read off figure 3 at 14.6 px/mm, within 0.1 mm",
+    "pin 1": "beside the USB socket on the left, as figure 2 of the Raspberry Pi Pico Datasheet (RP-008307-DS-3) has it: this board's own pinout figure was not read"
    },
    "keepOut": "antenna: no metal within 14 x 9 mm at the end away from the USB (section 2.2.1)",
    "header": {
@@ -4794,7 +4796,8 @@
    "assumed": {
     "usb-micro-b height": "2.95 mm high from 0.2 mm below the board's face, and its keystone section, as the micro-B receptacle of Adafruit's models (4UCONN 20329, 4888 ItsyBitsy RP2040.step); the maker's drawing gives its place, width and overhang",
     "part heights": "none is published. The radio's can, the diode, the inductor and the button stand no higher than the USB shell (2.8 mm), taken as that high; ICs 1.0 mm (JEDEC MO-220), chips by size",
-    "drawn positions": "the button, the ICs and the depth of the USB shell are read off figure 3 at 21.5 px/mm, within 0.1 mm"
+    "drawn positions": "the button, the ICs and the depth of the USB shell are read off figure 3 at 21.5 px/mm, within 0.1 mm",
+    "pin 1": "beside the USB socket on the left, as figure 2 of the Raspberry Pi Pico Datasheet (RP-008307-DS-3) has it: this board's own pinout figure was not read"
    },
    "keepOut": "antenna: no material is to intrude at the end away from the USB (section 2)"
   },
