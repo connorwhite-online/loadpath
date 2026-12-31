@@ -92,6 +92,18 @@ def _blend(a, b, r):
     return np.minimum(a, b) - h * h * r * 0.25
 
 
+def _exact(shape, width: float):
+    """`shape`, its meshes read exactly within `width` mm of their faces. A mesh's distance comes off a voxel
+    grid otherwise, good to half a cell: what was offset or blended from it had that grid's steps, 0.055 mm
+    RMS on a pendant's inner wall (0.008 exact) and plain to see under its lip and seats."""
+    if hasattr(shape, "exact_band"):
+        shape.exact_band(float(width))
+    for k in ("shapes", "parts"):
+        for q in getattr(shape, k, None) or []:
+            _exact(q, width)
+    return shape
+
+
 @dataclass
 class Ribs:
     """One design: wall thickness, rib width, and for each plane (axis, at)
@@ -128,6 +140,7 @@ class Interior:
         # parting face; read from the half's own surface, a wall grew across the open face as well
         half = study.design_space[0]
         ext = shape_from_spec(raw["of"], study.base_dir) if raw.get("of") else half
+        _exact(ext, wall + 2.0)
         self.ext, self.half = ext, half
         lo, hi = (np.asarray(v, float) for v in half.bounds())
         self.pull = int(np.argmin(hi - lo)) if pull is None else pull
@@ -147,7 +160,6 @@ class Interior:
         self.ax = ax
         shape = tuple(len(a) for a in ax)
         P = np.stack(np.meshgrid(*ax, indexing="ij"), -1).reshape(-1, 3)
-        depth = np.full(len(P), -1e3)
         depth = -np.asarray(ext.sdf(P))
         inside = depth > -self.w
         self.depth = depth.reshape(shape)
@@ -182,7 +194,7 @@ class Interior:
         # bore), and the study's own skin to a bore alone, as in `run` (spec.Region.cuts)
         keep, taken, bore = (np.full(shape, 1e3) for _ in range(3))
         for k in study.keep_out:
-            d = on(k.shape, pad=6.0)
+            d = on(_exact(k.shape, 2.0), pad=6.0)
             keep = np.minimum(keep, d)
             if k.cuts:
                 taken = np.minimum(taken, d)
@@ -192,7 +204,7 @@ class Interior:
         self.drawn = min(float(raw.get("thickness") or wall), self.wall0)
         self.spare = np.minimum(np.minimum(bore, np.maximum(keep, self.drawn - self.depth)), self.region)
         # a web falls away beside its mount over as much as it is high
-        self.mounts = {r.id: on(r.shape, pad=float(self.depth.max())) for r in study.preserve if r.id != "skin"}
+        self.mounts = {r.id: on(_exact(r.shape, self.depth.max()), pad=float(self.depth.max())) for r in study.preserve if r.id != "skin"}
         self.mount = np.minimum.reduce(list(self.mounts.values())) if self.mounts else np.full(shape, 1e3)
         self.grad = np.stack(np.gradient(self.depth, self.w), -1)
         self.grad /= np.maximum(np.linalg.norm(self.grad, axis=-1, keepdims=True), 1e-9)
@@ -737,8 +749,7 @@ def solid(it: Interior, ribs: Ribs, pitch: float = 0.3, fillet: float | None = N
     st, wall, b = it.study, ribs.wall, ribs.width
     r = 0.25 * wall if fillet is None else fillet
     ext = it.ext
-    if hasattr(ext, "exact_band"):
-        ext.exact_band(float(wall + it.reach.max() + 2.0))
+    _exact(ext, wall + it.reach.max() + 2.0)
     mounts = [m.shape for m in st.preserve if m.id != "skin"]
     from scipy.ndimage import map_coordinates
 
