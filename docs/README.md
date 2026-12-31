@@ -18,7 +18,7 @@ Start with the [quickstart](quickstart.md), then [for agents](agents.md). Every 
 - **Products and enclosures:** [enclosures](ENCLOSURE.md), [exteriors in](EXTERIOR.md), [shells](SHELLS.md), [generated exteriors](SHROUD.md), [push pads](SWITCH.md), [feel](FEEL.md), [cooling](COOLING.md), [antennas](ANTENNA.md), [wires](WIRES.md), [KiCad](KICAD.md), [capture](CAPTURE.md), [stability](STABILITY.md).
 - **Inputs:** [CAD import](IMPORT.md), [scans](SCAN.md), [field-driven design](fields.md), [selectors](SELECTORS.md), [build in one run](BUILD.md), [results bundle](BUNDLE.md), [shipping documentation](SHIP-DOCS.md), [shop drawings](DRAWING.md).
 - **Surfacing:** [organic surfacing](SURFACE.md), [resurface](RESURFACE.md), [freeform](FREEFORM.md), [surface editing](SURFACE-EDIT.md), [Class-A checks](CLASS-A.md), [rebuild](REBUILD.md).
-- **Fluids and rotors:** [airflow](AIRFLOW.md), [external flow](EXTERNAL-FLOW.md), [fans](FANS.md), [propellers](PROPELLERS.md).
+- **Fluids and rotors:** [airflow](AIRFLOW.md), [ducts](DUCTS.md), [external flow](EXTERNAL-FLOW.md), [fans](FANS.md), [propellers](PROPELLERS.md).
 - **Comparison and benchmarks:** [benchmarks](BENCHMARKS.md), [benchmark models](BENCHMARK-MODELS.md), [nTop parity](NTOP-PARITY.md), [calibration against real prints](CALIBRATION.md).
 
 ## Development notes

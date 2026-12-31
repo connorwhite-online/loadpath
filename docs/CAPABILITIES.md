@@ -167,6 +167,9 @@ Where it is strongest:
 - **Natural convection, solved**: buoyant laminar air flow with conjugate
   heat for fins behind a grate, chimneys and vents, where plate
   correlations guess ([docs/AIRFLOW.md](AIRFLOW.md)).
+- **Ducts from their ports**: two ends, a flow and a process in; the path and
+  taper that lose the least pressure, the wall, its pressure drop and whether
+  it prints out ([docs/DUCTS.md](DUCTS.md)).
 
 There is no GUI on purpose; it's a library.
 

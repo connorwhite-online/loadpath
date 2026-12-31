@@ -244,6 +244,26 @@ def _external_flow(args):
     return 0
 
 
+def _duct(args):
+    from . import duct
+
+    try:
+        d = duct.design(_load(args.spec), base_dir=os.path.dirname(os.path.abspath(args.spec)))
+        rep = {"ok": True, **d.report, "print": duct.check(d)}
+        rep["ok"] = rep["print"]["ok"]
+        if args.solve:
+            rep["solver"] = duct.solve_laminar(d)
+    except (ValueError, RuntimeError) as exc:
+        print(json.dumps({"ok": False, "error": str(exc)}))
+        return 2
+    rep["out"] = args.out or os.path.splitext(args.spec)[0] + ".stl"
+    d.mesh.export(rep["out"])
+    if args.passage:
+        d.passage.export(args.passage)
+    print(json.dumps(rep, indent=1))
+    return 0 if rep["ok"] else 1
+
+
 def _fe_export(args):
     import trimesh
 
@@ -1574,6 +1594,14 @@ def main(argv=None):
     ef.add_argument("--max-time", type=float, default=100.0, help="most convective times to run (default 100)")
     ef.add_argument("--study", help="append the flow's load case to this study, written to --out")
     ef.add_argument("--out", help="the study with the flow case (default <study>-flow.json)")
+    du = sub.add_parser("duct", help="a duct designed from its two ports and a flow: the path and taper that lose the "
+                                     "least pressure, its wall as an STL, its pressure drop and whether it prints")
+    du.add_argument("spec", help="JSON: ports [{center, direction, diameter | size + across}], flow (L/min), and "
+                                 "optionally medium, process, wall, keepOut, envelope, build (docs/DUCTS.md)")
+    du.add_argument("--out", help="the duct's STL (default <spec>.stl)")
+    du.add_argument("--passage", help="also write the space inside, as an STL")
+    du.add_argument("--solve", action="store_true", help="check the pressure drop with the laminar flow solver "
+                                                         "(under Re 2300; seconds to minutes)")
     fx = sub.add_parser("fe-export", help="a part with the study's material, supports and load cases as a "
                                           "Nastran (.bdf) or Abaqus / CalculiX (.inp) deck in 10-node tets")
     fx.add_argument("study")
@@ -1792,6 +1820,8 @@ def main(argv=None):
         return _step(args)
     if args.cmd == "external-flow":
         return _external_flow(args)
+    if args.cmd == "duct":
+        return _duct(args)
     if args.cmd == "fe-export":
         return _fe_export(args)
     if args.cmd == "bundle":
