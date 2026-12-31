@@ -149,6 +149,11 @@ def _stop(tree: list[int]) -> None:
             os.kill(p, signal.SIGKILL)
         except OSError:
             pass
+    # several GB take the kernel a while to hand back: what runs next must not read the box as full (a retry was
+    # started with 3.5 GB "free" on an idle 14 GB box)
+    end = time.time() + 30.0
+    while time.time() < end and any(_resident(p) for p in tree):
+        time.sleep(0.05)
 
 
 def watch(pid: int, running, limit: float | None = None, case: str | None = None, out: str | None = None) -> dict:

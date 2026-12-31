@@ -57,11 +57,10 @@
    "commit": "b1a9a9b"
   },
   "enclosure-desk-hub": {
-   "peakGB": 15.19,
-   "seconds": 2017,
-   "allowedGB": 14.56,
-   "stopped": "it held 15.2 GB and the box had 0.4 GB left",
-   "commit": "756935b2"
+   "peakGB": 12.67,
+   "seconds": 1074,
+   "allowedGB": 14.65,
+   "commit": "8907ab8"
   },
   "intercooler-pod-core": {
    "peakGB": 13.18,
