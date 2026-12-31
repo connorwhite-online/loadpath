@@ -91,7 +91,7 @@ Each picture is a result from this repo; detail is in [CAPABILITIES.md](docs/CAP
 
 <p align="center"><img src="docs/images/benchmarks/porsche.png" width="640"></p>
 
-**Surfacing, with grades** *(early work)*. Zebra checks on Porsche 911 panels (model by Karol Miklas via PlayCanvas, CC BY-SA 4.0; no affiliation). The left column fails its grade.
+**Surfacing, with grades** *(early work)*. Zebra checks on Porsche 911 panels (model by Karol Miklas via PlayCanvas, CC BY-SA 4.0; no affiliation). In the left column, both doors fail their grade. Grades cover panel interiors only, not seams between panels.
 
 Also: printed hinges and snaps, [drawings and assembly guides](docs/SHIP-DOCS.md), [tolerances](docs/TOLERANCES.md), [propellers](docs/PROPELLERS.md), [physics](docs/PHYSICS.md), [multi-material](docs/MULTIMATERIAL.md).
 
