@@ -1,0 +1,81 @@
+{
+ "dataset": "backward-step-armaly-1983",
+ "summary": [
+  {
+   "quantity": "reattachment",
+   "tests": 4,
+   "median": 1.007,
+   "lowest": 0.987,
+   "highest": 1.049,
+   "unsafe": 0
+  }
+ ],
+ "rows": [
+  {
+   "specimen": "Re-122",
+   "role": "test",
+   "quantity": "reattachment",
+   "unit": "step heights",
+   "measured": 3.06,
+   "predicted": 3.122,
+   "ratio": 1.02,
+   "unsafe": false
+  },
+  {
+   "specimen": "Re-165",
+   "role": "test",
+   "quantity": "reattachment",
+   "unit": "step heights",
+   "measured": 4.01,
+   "predicted": 3.985,
+   "ratio": 0.994,
+   "unsafe": false
+  },
+  {
+   "specimen": "Re-307",
+   "role": "test",
+   "quantity": "reattachment",
+   "unit": "step heights",
+   "measured": 6.57,
+   "predicted": 6.486,
+   "ratio": 0.987,
+   "unsafe": false
+  },
+  {
+   "specimen": "Re-410",
+   "role": "test",
+   "quantity": "reattachment",
+   "unit": "step heights",
+   "measured": 7.77,
+   "predicted": 8.149,
+   "ratio": 1.049,
+   "unsafe": false
+  }
+ ],
+ "errors": [],
+ "unmatched": [
+  "Re-600: the measured flow is three-dimensional above Re 400 and the run is plane"
+ ],
+ "detail": {
+  "Re-122": {
+   "reynoldsRun": 119.08928680419922,
+   "cellsPerStep": 12,
+   "converged": true
+  },
+  "Re-165": {
+   "reynoldsRun": 162.4388427734375,
+   "cellsPerStep": 12,
+   "converged": true
+  },
+  "Re-307": {
+   "reynoldsRun": 303.5552673339844,
+   "cellsPerStep": 12,
+   "converged": true
+  },
+  "Re-410": {
+   "reynoldsRun": 413.9785461425781,
+   "cellsPerStep": 12,
+   "converged": true
+  }
+ }
+}

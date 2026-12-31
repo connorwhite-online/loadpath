@@ -1,0 +1,102 @@
+{
+ "dataset": "ducted-sink-jonsson-moshfegh-2001",
+ "summary": [
+  {
+   "quantity": "resistance",
+   "tests": 3,
+   "median": 1.022,
+   "lowest": 0.919,
+   "highest": 1.201,
+   "unsafe": 1
+  },
+  {
+   "quantity": "pressureDrop",
+   "tests": 3,
+   "median": 3.148,
+   "lowest": 1.75,
+   "highest": 4.076,
+   "unsafe": 0
+  }
+ ],
+ "rows": [
+  {
+   "specimen": "2.3-m-s",
+   "role": "test",
+   "quantity": "resistance",
+   "unit": "K/W",
+   "measured": 2.77,
+   "predicted": 2.546,
+   "ratio": 0.919,
+   "unsafe": true
+  },
+  {
+   "specimen": "2.3-m-s",
+   "role": "test",
+   "quantity": "pressureDrop",
+   "unit": "Pa",
+   "measured": 4.8,
+   "predicted": 8.398,
+   "ratio": 1.75,
+   "unsafe": false
+  },
+  {
+   "specimen": "6.4-m-s",
+   "role": "test",
+   "quantity": "resistance",
+   "unit": "K/W",
+   "measured": 1.5,
+   "predicted": 1.533,
+   "ratio": 1.022,
+   "unsafe": false
+  },
+  {
+   "specimen": "6.4-m-s",
+   "role": "test",
+   "quantity": "pressureDrop",
+   "unit": "Pa",
+   "measured": 20,
+   "predicted": 62.96,
+   "ratio": 3.148,
+   "unsafe": false
+  },
+  {
+   "specimen": "11.9-m-s",
+   "role": "test",
+   "quantity": "resistance",
+   "unit": "K/W",
+   "measured": 1.0,
+   "predicted": 1.201,
+   "ratio": 1.201,
+   "unsafe": false
+  },
+  {
+   "specimen": "11.9-m-s",
+   "role": "test",
+   "quantity": "pressureDrop",
+   "unit": "Pa",
+   "measured": 56.5,
+   "predicted": 230.3,
+   "ratio": 4.076,
+   "unsafe": false
+  }
+ ],
+ "errors": [],
+ "unmatched": [],
+ "detail": {
+  "2.3-m-s": {
+   "balance": 0.9999994105443013,
+   "reynoldsShare": 1.0,
+   "cell": 0.25
+  },
+  "6.4-m-s": {
+   "balance": 0.9999992954432995,
+   "reynoldsShare": 1.0,
+   "cell": 0.25
+  },
+  "11.9-m-s": {
+   "balance": 0.9999989928606225,
+   "reynoldsShare": 1.0,
+   "cell": 0.25
+  }
+ }
+}

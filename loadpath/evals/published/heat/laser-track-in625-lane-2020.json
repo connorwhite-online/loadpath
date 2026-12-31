@@ -1,0 +1,113 @@
+{
+ "id": "laser-track-in625-lane-2020",
+ "family": "laser melt track",
+ "title": "Single laser tracks on bare IN625 (NIST AM-Bench AMB2018-02): melt pool size and cooling rate",
+ "source": {
+  "cite": "Lane et al., Measurements of melt pool geometry and cooling rates of individual laser traces on IN625 bare plates, Integr. Mater. Manuf. Innov. 9 (2020) 16-30",
+  "doi": "10.1007/s40192-020-00169-1",
+  "url": "https://doi.org/10.1007/s40192-020-00169-1",
+  "licence": "US government work",
+  "opened": "2026-12-31"
+ },
+ "model": "moving-melt",
+ "unmatched": "loadpath has no moving-laser melt model; its metal build simulation starts from a fitted inherent strain, not a melt pool",
+ "assumed": [],
+ "specimens": [
+  {
+   "id": "cbm-A",
+   "role": "test",
+   "watts": 150,
+   "speed": 400,
+   "measured": {
+    "length": {
+     "value": 659,
+     "unit": "um",
+     "errs": "none",
+     "from": "CBM table"
+    },
+    "width": {
+     "value": 171,
+     "unit": "um",
+     "errs": "none",
+     "from": "CBM table"
+    },
+    "depth": {
+     "value": 151,
+     "unit": "um",
+     "errs": "none",
+     "from": "CBM table"
+    },
+    "coolingRate": {
+     "value": 620000.0,
+     "unit": "C/s",
+     "errs": "none",
+     "from": "CBM table, 1290 to 1190 C"
+    }
+   }
+  },
+  {
+   "id": "cbm-B",
+   "role": "test",
+   "watts": 195,
+   "speed": 800,
+   "measured": {
+    "length": {
+     "value": 780,
+     "unit": "um",
+     "errs": "none",
+     "from": "CBM table"
+    },
+    "width": {
+     "value": 133,
+     "unit": "um",
+     "errs": "none",
+     "from": "CBM table"
+    },
+    "depth": {
+     "value": 91,
+     "unit": "um",
+     "errs": "none",
+     "from": "CBM table"
+    },
+    "coolingRate": {
+     "value": 935000.0,
+     "unit": "C/s",
+     "errs": "none",
+     "from": "CBM table, 1290 to 1190 C"
+    }
+   }
+  },
+  {
+   "id": "cbm-C",
+   "role": "test",
+   "watts": 195,
+   "speed": 1200,
+   "measured": {
+    "length": {
+     "value": 754,
+     "unit": "um",
+     "errs": "none",
+     "from": "CBM table"
+    },
+    "width": {
+     "value": 100,
+     "unit": "um",
+     "errs": "none",
+     "from": "CBM table"
+    },
+    "depth": {
+     "value": 60,
+     "unit": "um",
+     "errs": "none",
+     "from": "CBM table"
+    },
+    "coolingRate": {
+     "value": 1280000.0,
+     "unit": "C/s",
+     "errs": "none",
+     "from": "CBM table, 1290 to 1190 C"
+    }
+   }
+  }
+ ]
+}

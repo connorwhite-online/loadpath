@@ -1,0 +1,96 @@
+{
+ "id": "backward-step-armaly-1983",
+ "family": "backward-facing step",
+ "title": "Laminar reattachment behind a 1:1.94 backward-facing step in a plane channel (air, laser Doppler)",
+ "source": {
+  "cite": "Armaly, Durst, Pereira & Schönung, Experimental and theoretical investigation of backward-facing step flow, J. Fluid Mech. 127 (1983) 473-496",
+  "doi": "10.1017/S0022112083002839",
+  "url": "https://courses.washington.edu/me431/handouts/armaly-jfm-83.pdf",
+  "licence": "all rights reserved; a few numbers quoted",
+  "opened": "2026-12-31"
+ },
+ "model": "backward-step",
+ "common": {
+  "inletHeight": 5.2,
+  "step": 4.9,
+  "developing": 12,
+  "downstream": 22
+ },
+ "assumed": [
+  "downstream channel 10.1 mm high, as stated; the runs round both channel heights to whole cells (expansion 1:1.92)",
+  "fully developed inlet flow: the paper's 200 mm inlet channel gave it near-parabolic",
+  "points read off the plot by marker centroid (about 0.1 step heights, 5 in Re)"
+ ],
+ "notUsed": [
+  "Re 493 and above: the paper finds the flow three-dimensional above Re 400, so a plane run is not the same flow",
+  "the transitional and turbulent branches (Re 1,200 to 8,000)"
+ ],
+ "specimens": [
+  {
+   "id": "Re-122",
+   "role": "test",
+   "reynolds": 122,
+   "measured": {
+    "reattachment": {
+     "value": 3.06,
+     "unit": "step heights",
+     "errs": "none",
+     "from": "Fig. 4, read off the plot"
+    }
+   }
+  },
+  {
+   "id": "Re-165",
+   "role": "test",
+   "reynolds": 165,
+   "measured": {
+    "reattachment": {
+     "value": 4.01,
+     "unit": "step heights",
+     "errs": "none",
+     "from": "Fig. 4, read off the plot"
+    }
+   }
+  },
+  {
+   "id": "Re-307",
+   "role": "test",
+   "reynolds": 307,
+   "measured": {
+    "reattachment": {
+     "value": 6.57,
+     "unit": "step heights",
+     "errs": "none",
+     "from": "Fig. 4, read off the plot"
+    }
+   }
+  },
+  {
+   "id": "Re-410",
+   "role": "test",
+   "reynolds": 410,
+   "measured": {
+    "reattachment": {
+     "value": 7.77,
+     "unit": "step heights",
+     "errs": "none",
+     "from": "Fig. 4, read off the plot"
+    }
+   }
+  },
+  {
+   "id": "Re-600",
+   "role": "test",
+   "reynolds": 600,
+   "unmatched": "the measured flow is three-dimensional above Re 400 and the run is plane",
+   "measured": {
+    "reattachment": {
+     "value": 11.3,
+     "unit": "step heights",
+     "errs": "none",
+     "from": "Fig. 4, read off the plot"
+    }
+   }
+  }
+ ]
+}

@@ -1,0 +1,63 @@
+{
+ "id": "cylinder-drag-tritton-1959",
+ "family": "bluff-body drag",
+ "title": "Drag of a circular cylinder (quartz fibres in air) at Reynolds 20 to 97",
+ "source": {
+  "cite": "Tritton, Experiments on the flow past a circular cylinder at low Reynolds numbers, J. Fluid Mech. 6 (1959) 547-567; points as plotted in arXiv:2311.07698, Fig. 2",
+  "url": "https://arxiv.org/abs/2311.07698",
+  "licence": "numbers quoted from open preprints",
+  "opened": "2026-12-31"
+ },
+ "model": "bluff-body",
+ "common": {
+  "body": "cylinder"
+ },
+ "assumed": [
+  "read in preprints that quote or plot the points, not in the 1959 paper, which could not be opened; the plot's caption names Tritton while its title names Relf 1914",
+  "that preprint puts Tritton's error at about 6%; his neighbouring points scatter by nearer 10%"
+ ],
+ "notUsed": [
+  "the other 30 plotted points: one low, one middle and one high Reynolds number are run"
+ ],
+ "specimens": [
+  {
+   "id": "Re-20",
+   "role": "test",
+   "reynolds": 20,
+   "measured": {
+    "dragCoefficient": {
+     "value": 2.09,
+     "unit": "Cd",
+     "errs": "high",
+     "from": "arXiv:2206.06875, Table 3"
+    }
+   }
+  },
+  {
+   "id": "Re-41.7",
+   "role": "test",
+   "reynolds": 41.7,
+   "measured": {
+    "dragCoefficient": {
+     "value": 1.62,
+     "unit": "Cd",
+     "errs": "high",
+     "from": "Fig. 2, read off the plot"
+    }
+   }
+  },
+  {
+   "id": "Re-97.3",
+   "role": "test",
+   "reynolds": 97.3,
+   "measured": {
+    "dragCoefficient": {
+     "value": 1.26,
+     "unit": "Cd",
+     "errs": "high",
+     "from": "Fig. 2, read off the plot"
+    }
+   }
+  }
+ ]
+}

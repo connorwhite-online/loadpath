@@ -1,0 +1,12 @@
+{
+ "dataset": "laser-track-in625-lane-2020",
+ "summary": [],
+ "rows": [],
+ "errors": [],
+ "unmatched": [
+  "cbm-A: loadpath has no moving-laser melt model; its metal build simulation starts from a fitted inherent strain, not a melt pool",
+  "cbm-B: loadpath has no moving-laser melt model; its metal build simulation starts from a fitted inherent strain, not a melt pool",
+  "cbm-C: loadpath has no moving-laser melt model; its metal build simulation starts from a fitted inherent strain, not a melt pool"
+ ],
+ "detail": {}
+}

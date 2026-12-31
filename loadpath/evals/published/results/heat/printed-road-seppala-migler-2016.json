@@ -1,0 +1,214 @@
+{
+ "dataset": "printed-road-seppala-migler-2016",
+ "summary": [
+  {
+   "quantity": "road",
+   "tests": 6,
+   "median": 0.983,
+   "lowest": 0.87,
+   "highest": 1.006,
+   "unsafe": 4
+  },
+  {
+   "quantity": "firstBelow",
+   "tests": 6,
+   "median": 1.004,
+   "lowest": 0.854,
+   "highest": 1.03,
+   "unsafe": 3
+  },
+  {
+   "quantity": "secondBelow",
+   "tests": 6,
+   "median": 0.99,
+   "lowest": 0.861,
+   "highest": 0.999,
+   "unsafe": 6
+  }
+ ],
+ "rows": [
+  {
+   "specimen": "0.1-s",
+   "role": "test",
+   "quantity": "road",
+   "unit": "C",
+   "measured": 185.9,
+   "predicted": 175.7,
+   "ratio": 0.945,
+   "unsafe": true
+  },
+  {
+   "specimen": "0.1-s",
+   "role": "test",
+   "quantity": "firstBelow",
+   "unit": "C",
+   "measured": 106,
+   "predicted": 109.2,
+   "ratio": 1.03,
+   "unsafe": false
+  },
+  {
+   "specimen": "0.1-s",
+   "role": "test",
+   "quantity": "secondBelow",
+   "unit": "C",
+   "measured": 88.1,
+   "predicted": 87.42,
+   "ratio": 0.992,
+   "unsafe": true
+  },
+  {
+   "specimen": "0.3-s",
+   "role": "test",
+   "quantity": "road",
+   "unit": "C",
+   "measured": 157.9,
+   "predicted": 154.9,
+   "ratio": 0.981,
+   "unsafe": true
+  },
+  {
+   "specimen": "0.3-s",
+   "role": "test",
+   "quantity": "firstBelow",
+   "unit": "C",
+   "measured": 114.6,
+   "predicted": 117.2,
+   "ratio": 1.023,
+   "unsafe": false
+  },
+  {
+   "specimen": "0.3-s",
+   "role": "test",
+   "quantity": "secondBelow",
+   "unit": "C",
+   "measured": 92,
+   "predicted": 91.39,
+   "ratio": 0.993,
+   "unsafe": true
+  },
+  {
+   "specimen": "0.5-s",
+   "role": "test",
+   "quantity": "road",
+   "unit": "C",
+   "measured": 141.6,
+   "predicted": 141.7,
+   "ratio": 1.001,
+   "unsafe": false
+  },
+  {
+   "specimen": "0.5-s",
+   "role": "test",
+   "quantity": "firstBelow",
+   "unit": "C",
+   "measured": 116,
+   "predicted": 117.7,
+   "ratio": 1.015,
+   "unsafe": false
+  },
+  {
+   "specimen": "0.5-s",
+   "role": "test",
+   "quantity": "secondBelow",
+   "unit": "C",
+   "measured": 95,
+   "predicted": 94.91,
+   "ratio": 0.999,
+   "unsafe": true
+  },
+  {
+   "specimen": "1-s",
+   "role": "test",
+   "quantity": "road",
+   "unit": "C",
+   "measured": 120.9,
+   "predicted": 121.6,
+   "ratio": 1.006,
+   "unsafe": false
+  },
+  {
+   "specimen": "1-s",
+   "role": "test",
+   "quantity": "firstBelow",
+   "unit": "C",
+   "measured": 112.6,
+   "predicted": 111.8,
+   "ratio": 0.993,
+   "unsafe": true
+  },
+  {
+   "specimen": "1-s",
+   "role": "test",
+   "quantity": "secondBelow",
+   "unit": "C",
+   "measured": 98.8,
+   "predicted": 97.48,
+   "ratio": 0.987,
+   "unsafe": true
+  },
+  {
+   "specimen": "1.5-s",
+   "role": "test",
+   "quantity": "road",
+   "unit": "C",
+   "measured": 111,
+   "predicted": 109.3,
+   "ratio": 0.985,
+   "unsafe": true
+  },
+  {
+   "specimen": "1.5-s",
+   "role": "test",
+   "quantity": "firstBelow",
+   "unit": "C",
+   "measured": 108,
+   "predicted": 104.6,
+   "ratio": 0.969,
+   "unsafe": true
+  },
+  {
+   "specimen": "1.5-s",
+   "role": "test",
+   "quantity": "secondBelow",
+   "unit": "C",
+   "measured": 99.5,
+   "predicted": 95.71,
+   "ratio": 0.962,
+   "unsafe": true
+  },
+  {
+   "specimen": "4-s",
+   "role": "test",
+   "quantity": "road",
+   "unit": "C",
+   "measured": 91.5,
+   "predicted": 79.65,
+   "ratio": 0.87,
+   "unsafe": true
+  },
+  {
+   "specimen": "4-s",
+   "role": "test",
+   "quantity": "firstBelow",
+   "unit": "C",
+   "measured": 94.2,
+   "predicted": 80.44,
+   "ratio": 0.854,
+   "unsafe": true
+  },
+  {
+   "specimen": "4-s",
+   "role": "test",
+   "quantity": "secondBelow",
+   "unit": "C",
+   "measured": 93.1,
+   "predicted": 80.17,
+   "ratio": 0.861,
+   "unsafe": true
+  }
+ ],
+ "errors": [],
+ "unmatched": [],
+ "detail": {}
+}

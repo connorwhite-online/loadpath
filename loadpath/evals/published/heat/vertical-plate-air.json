@@ -1,0 +1,265 @@
+{
+ "id": "vertical-plate-air",
+ "family": "natural convection from a plate",
+ "title": "Mean Nusselt number of heated vertical plates in still air, Rayleigh 4e3 to 1e12 (King, Jakob, Cheesewright)",
+ "source": {
+  "cite": "Measurements of King, Jakob and Cheesewright as collected by Churchill & Chu, Int. J. Heat Mass Transfer 18 (1975) 1323-1329; points as plotted in Jaffer, arXiv:2201.02612, Fig. 6",
+  "url": "https://arxiv.org/abs/2201.02612",
+  "licence": "numbers quoted from an open preprint",
+  "opened": "2026-12-31"
+ },
+ "model": "vertical-plate",
+ "assumed": [
+  "points taken from the preprint's vector plot, itself read off Churchill & Chu's",
+  "not blind: loadpath's correlation is Churchill & Chu's, drawn through these same points. No constant was set here, but this shows the scatter it carries, not a prediction of unseen data"
+ ],
+ "specimens": [
+  {
+   "id": "king-Ra-3.65e03",
+   "role": "calibration",
+   "rayleigh": 3647.0,
+   "measured": {
+    "nusselt": {
+     "value": 4.908,
+     "unit": "Nu",
+     "errs": "low",
+     "from": "Fig. 6, read off the plot"
+    }
+   }
+  },
+  {
+   "id": "king-Ra-1.04e04",
+   "role": "calibration",
+   "rayleigh": 10450.0,
+   "measured": {
+    "nusselt": {
+     "value": 6.106,
+     "unit": "Nu",
+     "errs": "low",
+     "from": "Fig. 6, read off the plot"
+    }
+   }
+  },
+  {
+   "id": "king-Ra-1.16e04",
+   "role": "calibration",
+   "rayleigh": 11550.0,
+   "measured": {
+    "nusselt": {
+     "value": 6.675,
+     "unit": "Nu",
+     "errs": "low",
+     "from": "Fig. 6, read off the plot"
+    }
+   }
+  },
+  {
+   "id": "king-Ra-3.04e05",
+   "role": "calibration",
+   "rayleigh": 304100.0,
+   "measured": {
+    "nusselt": {
+     "value": 14.6,
+     "unit": "Nu",
+     "errs": "low",
+     "from": "Fig. 6, read off the plot"
+    }
+   }
+  },
+  {
+   "id": "king-Ra-2.53e06",
+   "role": "calibration",
+   "rayleigh": 2527000.0,
+   "measured": {
+    "nusselt": {
+     "value": 23.0,
+     "unit": "Nu",
+     "errs": "low",
+     "from": "Fig. 6, read off the plot"
+    }
+   }
+  },
+  {
+   "id": "king-Ra-2.58e07",
+   "role": "calibration",
+   "rayleigh": 25840000.0,
+   "measured": {
+    "nusselt": {
+     "value": 40.8,
+     "unit": "Nu",
+     "errs": "low",
+     "from": "Fig. 6, read off the plot"
+    }
+   }
+  },
+  {
+   "id": "king-Ra-1.33e08",
+   "role": "calibration",
+   "rayleigh": 133400000.0,
+   "measured": {
+    "nusselt": {
+     "value": 80.9,
+     "unit": "Nu",
+     "errs": "low",
+     "from": "Fig. 6, read off the plot"
+    }
+   }
+  },
+  {
+   "id": "king-Ra-1.47e08",
+   "role": "calibration",
+   "rayleigh": 147200000.0,
+   "measured": {
+    "nusselt": {
+     "value": 70.4,
+     "unit": "Nu",
+     "errs": "low",
+     "from": "Fig. 6, read off the plot"
+    }
+   }
+  },
+  {
+   "id": "jakob-Ra-2.12e07",
+   "role": "calibration",
+   "rayleigh": 21190000.0,
+   "measured": {
+    "nusselt": {
+     "value": 39.3,
+     "unit": "Nu",
+     "errs": "low",
+     "from": "Fig. 6, read off the plot"
+    }
+   }
+  },
+  {
+   "id": "jakob-Ra-4.20e09",
+   "role": "calibration",
+   "rayleigh": 4202000000.0,
+   "measured": {
+    "nusselt": {
+     "value": 189.5,
+     "unit": "Nu",
+     "errs": "low",
+     "from": "Fig. 6, read off the plot"
+    }
+   }
+  },
+  {
+   "id": "jakob-Ra-3.56e10",
+   "role": "calibration",
+   "rayleigh": 35600000000.0,
+   "measured": {
+    "nusselt": {
+     "value": 391,
+     "unit": "Nu",
+     "errs": "low",
+     "from": "Fig. 6, read off the plot"
+    }
+   }
+  },
+  {
+   "id": "jakob-Ra-3.53e11",
+   "role": "calibration",
+   "rayleigh": 353300000000.0,
+   "measured": {
+    "nusselt": {
+     "value": 846,
+     "unit": "Nu",
+     "errs": "low",
+     "from": "Fig. 6, read off the plot"
+    }
+   }
+  },
+  {
+   "id": "jakob-Ra-1.02e12",
+   "role": "calibration",
+   "rayleigh": 1023000000000.0,
+   "measured": {
+    "nusselt": {
+     "value": 1208,
+     "unit": "Nu",
+     "errs": "low",
+     "from": "Fig. 6, read off the plot"
+    }
+   }
+  },
+  {
+   "id": "cheesewright-Ra-7.02e03",
+   "role": "calibration",
+   "rayleigh": 7024.0,
+   "measured": {
+    "nusselt": {
+     "value": 4.145,
+     "unit": "Nu",
+     "errs": "low",
+     "from": "Fig. 6, read off the plot"
+    }
+   }
+  },
+  {
+   "id": "cheesewright-Ra-4.29e04",
+   "role": "calibration",
+   "rayleigh": 42930.0,
+   "measured": {
+    "nusselt": {
+     "value": 6.54,
+     "unit": "Nu",
+     "errs": "low",
+     "from": "Fig. 6, read off the plot"
+    }
+   }
+  },
+  {
+   "id": "cheesewright-Ra-6.73e05",
+   "role": "calibration",
+   "rayleigh": 672700.0,
+   "measured": {
+    "nusselt": {
+     "value": 14.15,
+     "unit": "Nu",
+     "errs": "low",
+     "from": "Fig. 6, read off the plot"
+    }
+   }
+  },
+  {
+   "id": "cheesewright-Ra-7.42e07",
+   "role": "calibration",
+   "rayleigh": 74180000.0,
+   "measured": {
+    "nusselt": {
+     "value": 49.3,
+     "unit": "Nu",
+     "errs": "low",
+     "from": "Fig. 6, read off the plot"
+    }
+   }
+  },
+  {
+   "id": "cheesewright-Ra-7.75e08",
+   "role": "calibration",
+   "rayleigh": 774800000.0,
+   "measured": {
+    "nusselt": {
+     "value": 91.0,
+     "unit": "Nu",
+     "errs": "low",
+     "from": "Fig. 6, read off the plot"
+    }
+   }
+  },
+  {
+   "id": "cheesewright-Ra-1.54e09",
+   "role": "calibration",
+   "rayleigh": 1537000000.0,
+   "measured": {
+    "nusselt": {
+     "value": 109.8,
+     "unit": "Nu",
+     "errs": "low",
+     "from": "Fig. 6, read off the plot"
+    }
+   }
+  }
+ ]
+}

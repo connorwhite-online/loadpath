@@ -1,0 +1,90 @@
+{
+ "id": "ducted-sink-jonsson-moshfegh-2001",
+ "family": "plate-fin heat sink, ducted",
+ "title": "Aluminium plate-fin sink filling its duct, air at 2.3 to 11.9 m/s: resistance and pressure drop",
+ "source": {
+  "cite": "Measurements of Jonsson & Moshfegh, IEEE Trans. Components Packag. Technol. 24 (2001) 142-149, as plotted in Jordan J. Mech. Ind. Eng. 10 (2016) 99-104, Figs 5 and 6",
+  "url": "https://jjmie.hu.edu.jo/",
+  "licence": "numbers quoted from an open journal",
+  "opened": "2026-12-31"
+ },
+ "model": "ducted-sink",
+ "common": {
+  "base": 3,
+  "finHeight": 10,
+  "length": 52.8,
+  "spacing": 5,
+  "finThickness": 1.5,
+  "fins": 9,
+  "conductivity": 202
+ },
+ "assumed": [
+  "read in the 2016 paper that plots the measurements, not in the 2001 paper",
+  "no air bypasses the sink and the plotted velocity is the duct's: how the 2016 paper models it",
+  "resistance on the mean base temperature",
+  "markers read off the plots, about 0.05 K/W and 1 Pa",
+  "0.25 mm cells, 20 across a passage: not converged. At 2.3 m/s the pressure drop reads 16 Pa on 0.5 mm cells and 8.4 Pa on these, and the run diverges at a smaller Smagorinsky constant than the default 0.17"
+ ],
+ "notUsed": [
+  "4.7 and 9.7 m/s, between the points run"
+ ],
+ "specimens": [
+  {
+   "id": "2.3-m-s",
+   "role": "test",
+   "velocity": 2.3,
+   "measured": {
+    "resistance": {
+     "value": 2.77,
+     "unit": "K/W",
+     "errs": "high",
+     "from": "Fig. 5, read off the plot"
+    },
+    "pressureDrop": {
+     "value": 4.8,
+     "unit": "Pa",
+     "errs": "high",
+     "from": "Fig. 6, read off the plot"
+    }
+   }
+  },
+  {
+   "id": "6.4-m-s",
+   "role": "test",
+   "velocity": 6.4,
+   "measured": {
+    "resistance": {
+     "value": 1.5,
+     "unit": "K/W",
+     "errs": "high",
+     "from": "Fig. 5, read off the plot"
+    },
+    "pressureDrop": {
+     "value": 20,
+     "unit": "Pa",
+     "errs": "high",
+     "from": "Fig. 6, read off the plot"
+    }
+   }
+  },
+  {
+   "id": "11.9-m-s",
+   "role": "test",
+   "velocity": 11.9,
+   "measured": {
+    "resistance": {
+     "value": 1.0,
+     "unit": "K/W",
+     "errs": "high",
+     "from": "Fig. 5, read off the plot"
+    },
+    "pressureDrop": {
+     "value": 56.5,
+     "unit": "Pa",
+     "errs": "high",
+     "from": "Fig. 6, read off the plot"
+    }
+   }
+  }
+ ]
+}

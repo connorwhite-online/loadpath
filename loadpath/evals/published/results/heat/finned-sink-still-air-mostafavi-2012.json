@@ -1,0 +1,355 @@
+{
+ "dataset": "finned-sink-still-air-mostafavi-2012",
+ "summary": [
+  {
+   "quantity": "baseRise",
+   "tests": 24,
+   "median": 0.893,
+   "lowest": 0.72,
+   "highest": 1.339,
+   "unsafe": 21
+  }
+ ],
+ "rows": [
+  {
+   "specimen": "10-25-16.3W",
+   "role": "test",
+   "quantity": "baseRise",
+   "unit": "K",
+   "measured": 20.4,
+   "predicted": 17.95,
+   "ratio": 0.88,
+   "unsafe": true
+  },
+  {
+   "specimen": "10-25-25.8W",
+   "role": "test",
+   "quantity": "baseRise",
+   "unit": "K",
+   "measured": 28.6,
+   "predicted": 25.67,
+   "ratio": 0.898,
+   "unsafe": true
+  },
+  {
+   "specimen": "10-25-36.9W",
+   "role": "test",
+   "quantity": "baseRise",
+   "unit": "K",
+   "measured": 39.2,
+   "predicted": 33.49,
+   "ratio": 0.854,
+   "unsafe": true
+  },
+  {
+   "specimen": "10-25-43.6W",
+   "role": "test",
+   "quantity": "baseRise",
+   "unit": "K",
+   "measured": 48.2,
+   "predicted": 38.36,
+   "ratio": 0.796,
+   "unsafe": true
+  },
+  {
+   "specimen": "10-25-51.2W",
+   "role": "test",
+   "quantity": "baseRise",
+   "unit": "K",
+   "measured": 53.6,
+   "predicted": 43.68,
+   "ratio": 0.815,
+   "unsafe": true
+  },
+  {
+   "specimen": "10-10-16.4W",
+   "role": "test",
+   "quantity": "baseRise",
+   "unit": "K",
+   "measured": 27.6,
+   "predicted": 26.52,
+   "ratio": 0.961,
+   "unsafe": true
+  },
+  {
+   "specimen": "10-10-25.6W",
+   "role": "test",
+   "quantity": "baseRise",
+   "unit": "K",
+   "measured": 41,
+   "predicted": 38.39,
+   "ratio": 0.936,
+   "unsafe": true
+  },
+  {
+   "specimen": "10-10-37W",
+   "role": "test",
+   "quantity": "baseRise",
+   "unit": "K",
+   "measured": 54,
+   "predicted": 51.35,
+   "ratio": 0.951,
+   "unsafe": true
+  },
+  {
+   "specimen": "10-10-43.6W",
+   "role": "test",
+   "quantity": "baseRise",
+   "unit": "K",
+   "measured": 64.4,
+   "predicted": 58.73,
+   "ratio": 0.912,
+   "unsafe": true
+  },
+  {
+   "specimen": "10-10-50.5W",
+   "role": "test",
+   "quantity": "baseRise",
+   "unit": "K",
+   "measured": 72.1,
+   "predicted": 66.16,
+   "ratio": 0.918,
+   "unsafe": true
+  },
+  {
+   "specimen": "10-17-16.4W",
+   "role": "test",
+   "quantity": "baseRise",
+   "unit": "K",
+   "measured": 24,
+   "predicted": 21.12,
+   "ratio": 0.88,
+   "unsafe": true
+  },
+  {
+   "specimen": "10-17-25.5W",
+   "role": "test",
+   "quantity": "baseRise",
+   "unit": "K",
+   "measured": 30,
+   "predicted": 29.57,
+   "ratio": 0.986,
+   "unsafe": true
+  },
+  {
+   "specimen": "10-17-36.9W",
+   "role": "test",
+   "quantity": "baseRise",
+   "unit": "K",
+   "measured": 46.2,
+   "predicted": 39.89,
+   "ratio": 0.863,
+   "unsafe": true
+  },
+  {
+   "specimen": "10-17-50.3W",
+   "role": "test",
+   "quantity": "baseRise",
+   "unit": "K",
+   "measured": 59.2,
+   "predicted": 51.41,
+   "ratio": 0.868,
+   "unsafe": true
+  },
+  {
+   "specimen": "14-17-9.2W",
+   "role": "test",
+   "quantity": "baseRise",
+   "unit": "K",
+   "measured": 10.6,
+   "predicted": 14.19,
+   "ratio": 1.339,
+   "unsafe": false
+  },
+  {
+   "specimen": "14-17-16.4W",
+   "role": "test",
+   "quantity": "baseRise",
+   "unit": "K",
+   "measured": 20,
+   "predicted": 23.0,
+   "ratio": 1.15,
+   "unsafe": false
+  },
+  {
+   "specimen": "14-17-25.5W",
+   "role": "test",
+   "quantity": "baseRise",
+   "unit": "K",
+   "measured": 33,
+   "predicted": 33.72,
+   "ratio": 1.022,
+   "unsafe": false
+  },
+  {
+   "specimen": "14-17-36.9W",
+   "role": "test",
+   "quantity": "baseRise",
+   "unit": "K",
+   "measured": 45.2,
+   "predicted": 44.81,
+   "ratio": 0.991,
+   "unsafe": true
+  },
+  {
+   "specimen": "14-17-50.3W",
+   "role": "test",
+   "quantity": "baseRise",
+   "unit": "K",
+   "measured": 60.2,
+   "predicted": 57.96,
+   "ratio": 0.963,
+   "unsafe": true
+  },
+  {
+   "specimen": "6-17-16.4W",
+   "role": "test",
+   "quantity": "baseRise",
+   "unit": "K",
+   "measured": 25.6,
+   "predicted": 22.76,
+   "ratio": 0.889,
+   "unsafe": true
+  },
+  {
+   "specimen": "6-17-25.5W",
+   "role": "test",
+   "quantity": "baseRise",
+   "unit": "K",
+   "measured": 44,
+   "predicted": 31.66,
+   "ratio": 0.72,
+   "unsafe": true
+  },
+  {
+   "specimen": "6-17-36.9W",
+   "role": "test",
+   "quantity": "baseRise",
+   "unit": "K",
+   "measured": 55.2,
+   "predicted": 41.7,
+   "ratio": 0.755,
+   "unsafe": true
+  },
+  {
+   "specimen": "6-17-43.6W",
+   "role": "test",
+   "quantity": "baseRise",
+   "unit": "K",
+   "measured": 62.6,
+   "predicted": 47.24,
+   "ratio": 0.755,
+   "unsafe": true
+  },
+  {
+   "specimen": "6-17-50.3W",
+   "role": "test",
+   "quantity": "baseRise",
+   "unit": "K",
+   "measured": 69.2,
+   "predicted": 53.25,
+   "ratio": 0.77,
+   "unsafe": true
+  }
+ ],
+ "errors": [],
+ "unmatched": [],
+ "detail": {
+  "10-25-16.3W": {
+   "meanH": 5.645529338905096,
+   "meanView": 0.37124226644183644
+  },
+  "10-25-25.8W": {
+   "meanH": 6.229254991847098,
+   "meanView": 0.37124226644183644
+  },
+  "10-25-36.9W": {
+   "meanH": 6.68635218885596,
+   "meanView": 0.37124226644183644
+  },
+  "10-25-43.6W": {
+   "meanH": 6.921258243339507,
+   "meanView": 0.37124226644183644
+  },
+  "10-25-51.2W": {
+   "meanH": 7.161892480435857,
+   "meanView": 0.37124226644183644
+  },
+  "10-10-16.4W": {
+   "meanH": 7.186195598290147,
+   "meanView": 0.5111335914045513
+  },
+  "10-10-25.6W": {
+   "meanH": 7.857923312698837,
+   "meanView": 0.5111335914045513
+  },
+  "10-10-37W": {
+   "meanH": 8.483625619336037,
+   "meanView": 0.5111335914045513
+  },
+  "10-10-43.6W": {
+   "meanH": 8.771425253685644,
+   "meanView": 0.5111335914045513
+  },
+  "10-10-50.5W": {
+   "meanH": 9.050865955012386,
+   "meanView": 0.5111335914045513
+  },
+  "10-17-16.4W": {
+   "meanH": 6.291044619036872,
+   "meanView": 0.4341728013173435
+  },
+  "10-17-25.5W": {
+   "meanH": 6.864387059339774,
+   "meanView": 0.4341728013173435
+  },
+  "10-17-36.9W": {
+   "meanH": 7.4144329427491025,
+   "meanView": 0.4341728013173435
+  },
+  "10-17-50.3W": {
+   "meanH": 7.922306025729855,
+   "meanView": 0.4341728013173435
+  },
+  "14-17-9.2W": {
+   "meanH": 6.333348083561487,
+   "meanView": 0.4818974482931999
+  },
+  "14-17-16.4W": {
+   "meanH": 6.999817595613244,
+   "meanView": 0.4818974482931999
+  },
+  "14-17-25.5W": {
+   "meanH": 7.59379411992417,
+   "meanView": 0.4818974482931999
+  },
+  "14-17-36.9W": {
+   "meanH": 8.112696654420533,
+   "meanView": 0.4818974482931999
+  },
+  "14-17-50.3W": {
+   "meanH": 8.644446460429611,
+   "meanView": 0.4818974482931999
+  },
+  "6-17-16.4W": {
+   "meanH": 4.760359806749765,
+   "meanView": 0.3665366519412303
+  },
+  "6-17-25.5W": {
+   "meanH": 5.329307004442807,
+   "meanView": 0.3665366519412303
+  },
+  "6-17-36.9W": {
+   "meanH": 5.866629414239264,
+   "meanView": 0.3665366519412303
+  },
+  "6-17-43.6W": {
+   "meanH": 6.126613439990349,
+   "meanView": 0.3665366519412303
+  },
+  "6-17-50.3W": {
+   "meanH": 6.386537194539131,
+   "meanView": 0.3665366519412303
+  }
+ }
+}

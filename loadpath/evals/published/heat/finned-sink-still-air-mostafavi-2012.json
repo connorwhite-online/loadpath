@@ -1,0 +1,438 @@
+{
+ "id": "finned-sink-still-air-mostafavi-2012",
+ "family": "plate-fin heat sink, still air",
+ "title": "Vertical continuous-fin aluminium heat sinks in still air, 9 to 51 W",
+ "source": {
+  "cite": "Mostafavi, Natural convective heat transfer from interrupted rectangular fins, MASc thesis, Simon Fraser University (2012)",
+  "url": "https://summit.sfu.ca/_flysystem/fedora/sfu_migrate/12785/etd7580_GMostafavi.pdf",
+  "licence": "all rights reserved; a few numbers quoted",
+  "opened": "2026-12-31"
+ },
+ "model": "finned-sink-still-air",
+ "common": {
+  "length": 305,
+  "width": 101,
+  "finThickness": 2.5,
+  "base": 10,
+  "conductivity": 130,
+  "emissivity": 0.8
+ },
+ "assumed": [
+  "base plate 10 mm thick (not stated; in aluminium it moves nothing)",
+  "fin thickness 2.5 mm, from the thesis's sample calculation",
+  "no heat lost through the foam behind the base: the thesis takes the heater power as the heat"
+ ],
+ "notUsed": [
+  "the interrupted-fin samples"
+ ],
+ "specimens": [
+  {
+   "id": "10-25-16.3W",
+   "role": "test",
+   "fins": 8,
+   "spacing": 9.5,
+   "finHeight": 25,
+   "watts": 16.3,
+   "ambient": 21,
+   "measured": {
+    "baseRise": {
+     "value": 20.4,
+     "unit": "K",
+     "errs": "high",
+     "from": "Appendix 1, mean base temperature less ambient"
+    }
+   }
+  },
+  {
+   "id": "10-25-25.8W",
+   "role": "test",
+   "fins": 8,
+   "spacing": 9.5,
+   "finHeight": 25,
+   "watts": 25.8,
+   "ambient": 21,
+   "measured": {
+    "baseRise": {
+     "value": 28.6,
+     "unit": "K",
+     "errs": "high",
+     "from": "Appendix 1, mean base temperature less ambient"
+    }
+   }
+  },
+  {
+   "id": "10-25-36.9W",
+   "role": "test",
+   "fins": 8,
+   "spacing": 9.5,
+   "finHeight": 25,
+   "watts": 36.9,
+   "ambient": 21,
+   "measured": {
+    "baseRise": {
+     "value": 39.2,
+     "unit": "K",
+     "errs": "high",
+     "from": "Appendix 1, mean base temperature less ambient"
+    }
+   }
+  },
+  {
+   "id": "10-25-43.6W",
+   "role": "test",
+   "fins": 8,
+   "spacing": 9.5,
+   "finHeight": 25,
+   "watts": 43.6,
+   "ambient": 20,
+   "measured": {
+    "baseRise": {
+     "value": 48.2,
+     "unit": "K",
+     "errs": "high",
+     "from": "Appendix 1, mean base temperature less ambient"
+    }
+   }
+  },
+  {
+   "id": "10-25-51.2W",
+   "role": "test",
+   "fins": 8,
+   "spacing": 9.5,
+   "finHeight": 25,
+   "watts": 51.2,
+   "ambient": 20,
+   "measured": {
+    "baseRise": {
+     "value": 53.6,
+     "unit": "K",
+     "errs": "high",
+     "from": "Appendix 1, mean base temperature less ambient"
+    }
+   }
+  },
+  {
+   "id": "10-10-16.4W",
+   "role": "test",
+   "fins": 8,
+   "spacing": 9.5,
+   "finHeight": 10,
+   "watts": 16.4,
+   "ambient": 21,
+   "measured": {
+    "baseRise": {
+     "value": 27.6,
+     "unit": "K",
+     "errs": "high",
+     "from": "Appendix 1, mean base temperature less ambient"
+    }
+   }
+  },
+  {
+   "id": "10-10-25.6W",
+   "role": "test",
+   "fins": 8,
+   "spacing": 9.5,
+   "finHeight": 10,
+   "watts": 25.6,
+   "ambient": 20,
+   "measured": {
+    "baseRise": {
+     "value": 41,
+     "unit": "K",
+     "errs": "high",
+     "from": "Appendix 1, mean base temperature less ambient"
+    }
+   }
+  },
+  {
+   "id": "10-10-37W",
+   "role": "test",
+   "fins": 8,
+   "spacing": 9.5,
+   "finHeight": 10,
+   "watts": 37.0,
+   "ambient": 21,
+   "measured": {
+    "baseRise": {
+     "value": 54,
+     "unit": "K",
+     "errs": "high",
+     "from": "Appendix 1, mean base temperature less ambient"
+    }
+   }
+  },
+  {
+   "id": "10-10-43.6W",
+   "role": "test",
+   "fins": 8,
+   "spacing": 9.5,
+   "finHeight": 10,
+   "watts": 43.6,
+   "ambient": 20,
+   "measured": {
+    "baseRise": {
+     "value": 64.4,
+     "unit": "K",
+     "errs": "high",
+     "from": "Appendix 1, mean base temperature less ambient"
+    }
+   }
+  },
+  {
+   "id": "10-10-50.5W",
+   "role": "test",
+   "fins": 8,
+   "spacing": 9.5,
+   "finHeight": 10,
+   "watts": 50.5,
+   "ambient": 19.5,
+   "measured": {
+    "baseRise": {
+     "value": 72.1,
+     "unit": "K",
+     "errs": "high",
+     "from": "Appendix 1, mean base temperature less ambient"
+    }
+   }
+  },
+  {
+   "id": "10-17-16.4W",
+   "role": "test",
+   "fins": 8,
+   "spacing": 9.5,
+   "finHeight": 17,
+   "watts": 16.4,
+   "ambient": 21,
+   "measured": {
+    "baseRise": {
+     "value": 24,
+     "unit": "K",
+     "errs": "high",
+     "from": "Appendix 1, mean base temperature less ambient"
+    }
+   }
+  },
+  {
+   "id": "10-17-25.5W",
+   "role": "test",
+   "fins": 8,
+   "spacing": 9.5,
+   "finHeight": 17,
+   "watts": 25.5,
+   "ambient": 21,
+   "measured": {
+    "baseRise": {
+     "value": 30,
+     "unit": "K",
+     "errs": "high",
+     "from": "Appendix 1, mean base temperature less ambient"
+    }
+   }
+  },
+  {
+   "id": "10-17-36.9W",
+   "role": "test",
+   "fins": 8,
+   "spacing": 9.5,
+   "finHeight": 17,
+   "watts": 36.9,
+   "ambient": 21,
+   "measured": {
+    "baseRise": {
+     "value": 46.2,
+     "unit": "K",
+     "errs": "high",
+     "from": "Appendix 1, mean base temperature less ambient"
+    }
+   }
+  },
+  {
+   "id": "10-17-50.3W",
+   "role": "test",
+   "fins": 8,
+   "spacing": 9.5,
+   "finHeight": 17,
+   "watts": 50.3,
+   "ambient": 21,
+   "measured": {
+    "baseRise": {
+     "value": 59.2,
+     "unit": "K",
+     "errs": "high",
+     "from": "Appendix 1, mean base temperature less ambient"
+    }
+   }
+  },
+  {
+   "id": "14-17-9.2W",
+   "role": "test",
+   "fins": 6,
+   "spacing": 14.0,
+   "finHeight": 17,
+   "watts": 9.2,
+   "ambient": 21,
+   "measured": {
+    "baseRise": {
+     "value": 10.6,
+     "unit": "K",
+     "errs": "high",
+     "from": "Appendix 1, mean base temperature less ambient"
+    }
+   }
+  },
+  {
+   "id": "14-17-16.4W",
+   "role": "test",
+   "fins": 6,
+   "spacing": 14.0,
+   "finHeight": 17,
+   "watts": 16.4,
+   "ambient": 21,
+   "measured": {
+    "baseRise": {
+     "value": 20,
+     "unit": "K",
+     "errs": "high",
+     "from": "Appendix 1, mean base temperature less ambient"
+    }
+   }
+  },
+  {
+   "id": "14-17-25.5W",
+   "role": "test",
+   "fins": 6,
+   "spacing": 14.0,
+   "finHeight": 17,
+   "watts": 25.5,
+   "ambient": 20,
+   "measured": {
+    "baseRise": {
+     "value": 33,
+     "unit": "K",
+     "errs": "high",
+     "from": "Appendix 1, mean base temperature less ambient"
+    }
+   }
+  },
+  {
+   "id": "14-17-36.9W",
+   "role": "test",
+   "fins": 6,
+   "spacing": 14.0,
+   "finHeight": 17,
+   "watts": 36.9,
+   "ambient": 20,
+   "measured": {
+    "baseRise": {
+     "value": 45.2,
+     "unit": "K",
+     "errs": "high",
+     "from": "Appendix 1, mean base temperature less ambient"
+    }
+   }
+  },
+  {
+   "id": "14-17-50.3W",
+   "role": "test",
+   "fins": 6,
+   "spacing": 14.0,
+   "finHeight": 17,
+   "watts": 50.3,
+   "ambient": 20,
+   "measured": {
+    "baseRise": {
+     "value": 60.2,
+     "unit": "K",
+     "errs": "high",
+     "from": "Appendix 1, mean base temperature less ambient"
+    }
+   }
+  },
+  {
+   "id": "6-17-16.4W",
+   "role": "test",
+   "fins": 12,
+   "spacing": 6.0,
+   "finHeight": 17,
+   "watts": 16.4,
+   "ambient": 21,
+   "measured": {
+    "baseRise": {
+     "value": 25.6,
+     "unit": "K",
+     "errs": "high",
+     "from": "Appendix 1, mean base temperature less ambient"
+    }
+   }
+  },
+  {
+   "id": "6-17-25.5W",
+   "role": "test",
+   "fins": 12,
+   "spacing": 6.0,
+   "finHeight": 17,
+   "watts": 25.5,
+   "ambient": 20,
+   "measured": {
+    "baseRise": {
+     "value": 44,
+     "unit": "K",
+     "errs": "high",
+     "from": "Appendix 1, mean base temperature less ambient"
+    }
+   }
+  },
+  {
+   "id": "6-17-36.9W",
+   "role": "test",
+   "fins": 12,
+   "spacing": 6.0,
+   "finHeight": 17,
+   "watts": 36.9,
+   "ambient": 20,
+   "measured": {
+    "baseRise": {
+     "value": 55.2,
+     "unit": "K",
+     "errs": "high",
+     "from": "Appendix 1, mean base temperature less ambient"
+    }
+   }
+  },
+  {
+   "id": "6-17-43.6W",
+   "role": "test",
+   "fins": 12,
+   "spacing": 6.0,
+   "finHeight": 17,
+   "watts": 43.6,
+   "ambient": 20,
+   "measured": {
+    "baseRise": {
+     "value": 62.6,
+     "unit": "K",
+     "errs": "high",
+     "from": "Appendix 1, mean base temperature less ambient"
+    }
+   }
+  },
+  {
+   "id": "6-17-50.3W",
+   "role": "test",
+   "fins": 12,
+   "spacing": 6.0,
+   "finHeight": 17,
+   "watts": 50.3,
+   "ambient": 20,
+   "measured": {
+    "baseRise": {
+     "value": 69.2,
+     "unit": "K",
+     "errs": "high",
+     "from": "Appendix 1, mean base temperature less ambient"
+    }
+   }
+  }
+ ]
+}

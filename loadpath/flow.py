@@ -833,7 +833,8 @@ def _cell_flow(fluid: np.ndarray, h: float = 1.0, axis: int = 0, re=(100.0,), *,
               u_max: float = 0.06, nu_min: float = 0.0008, nu_max: float = 0.05, cs: float | None = None,
               heat: bool = True, heating: str = "uniform", prt: float | None = None, tol: float = 5e-3,
               passes: float = 4.0, develop: float = 15.0, max_steps: int = 300000, chunk: int = 250,
-              forces=None, nu=None, disturbance: float = 1e-4, verbose: bool = False) -> dict:
+              forces=None, nu=None, disturbance: float = 1e-4, fields: bool = False,
+              verbose: bool = False) -> dict:
     """Fully developed flow and heat transfer in one periodic cell.
 
     fluid: boolean mask (True = fluid) that tiles along all three axes;
@@ -894,6 +895,8 @@ def _cell_flow(fluid: np.ndarray, h: float = 1.0, axis: int = 0, re=(100.0,), *,
     cs 0.17 is Lilly's isotropic value. It reads a 64-voxel gyroid cell's f
     1.5% (Re 195), 14% (Re 565-605) and 22% (Re 995-1,100) above cs 0.1, which
     is why it is only the fallback. A diverged run raises FlowDiverged.
+    fields: also give each point the last velocity field as "velocity"
+    (3, *shape), over the mean interstitial speed.
     Returns {"phi", "areaDensity" (1/h), "dh" (h), "points": [{re, f, nu,
     j (Colburn), ...}]}."""
     K = _kernels()
@@ -1035,6 +1038,8 @@ def _cell_flow(fluid: np.ndarray, h: float = 1.0, axis: int = 0, re=(100.0,), *,
                     "j": float(nu_v / (re_v * pr ** (1.0 / 3.0))) if heat else None,
                     "mach": float(ui * np.sqrt(3.0)), "uMax": float(np.abs(u[axis]).max() * np.sqrt(3.0)),
                     "steps": it, "seconds": round(time.time() - t0, 1), "ok": bool(flow_ok and heat_ok)})
+        if fields:
+            rec["velocity"] = np.stack(u) / ui
         if verbose:
             print(f"  Re {re_v:8.1f}  f_D {fd:7.4f}  Nu {nu_v:7.2f}  ({it} steps, {rec['seconds']:.0f} s)", flush=True)
         out.append(rec)

@@ -1,0 +1,108 @@
+{
+ "dataset": "louvred-fin-achaichia-cowell-1988",
+ "summary": [
+  {
+   "quantity": "frictionFactor",
+   "tests": 3,
+   "median": 0.787,
+   "lowest": 0.63,
+   "highest": 0.822,
+   "unsafe": 3
+  },
+  {
+   "quantity": "stanton",
+   "tests": 3,
+   "median": 1.367,
+   "lowest": 1.228,
+   "highest": 1.686,
+   "unsafe": 3
+  }
+ ],
+ "rows": [
+  {
+   "specimen": "variant-1-Re-200",
+   "role": "test",
+   "quantity": "frictionFactor",
+   "unit": "f",
+   "measured": 0.477,
+   "predicted": 0.3004,
+   "ratio": 0.63,
+   "unsafe": true
+  },
+  {
+   "specimen": "variant-1-Re-200",
+   "role": "test",
+   "quantity": "stanton",
+   "unit": "St",
+   "measured": 0.0695,
+   "predicted": 0.1172,
+   "ratio": 1.686,
+   "unsafe": true
+  },
+  {
+   "specimen": "variant-1-Re-400",
+   "role": "test",
+   "quantity": "frictionFactor",
+   "unit": "f",
+   "measured": 0.245,
+   "predicted": 0.1927,
+   "ratio": 0.787,
+   "unsafe": true
+  },
+  {
+   "specimen": "variant-1-Re-400",
+   "role": "test",
+   "quantity": "stanton",
+   "unit": "St",
+   "measured": 0.0556,
+   "predicted": 0.07598,
+   "ratio": 1.367,
+   "unsafe": true
+  },
+  {
+   "specimen": "variant-1-Re-1000",
+   "role": "test",
+   "quantity": "frictionFactor",
+   "unit": "f",
+   "measured": 0.1335,
+   "predicted": 0.1097,
+   "ratio": 0.822,
+   "unsafe": true
+  },
+  {
+   "specimen": "variant-1-Re-1000",
+   "role": "test",
+   "quantity": "stanton",
+   "unit": "St",
+   "measured": 0.0333,
+   "predicted": 0.0409,
+   "ratio": 1.228,
+   "unsafe": true
+  }
+ ],
+ "errors": [],
+ "unmatched": [],
+ "detail": {
+  "variant-1-Re-200": {
+   "reynoldsRun": 200.41472891465207,
+   "converged": true,
+   "unsteadiness": 1.3918366636249933e-08,
+   "cell": 0.04,
+   "smagorinsky": 0.1
+  },
+  "variant-1-Re-400": {
+   "reynoldsRun": 401.2805316511031,
+   "converged": true,
+   "unsteadiness": 8.16468464519435e-08,
+   "cell": 0.04,
+   "smagorinsky": 0.1
+  },
+  "variant-1-Re-1000": {
+   "reynoldsRun": 1041.717259356837,
+   "converged": true,
+   "unsteadiness": 6.531045846514325e-08,
+   "cell": 0.04,
+   "smagorinsky": 0.1
+  }
+ }
+}

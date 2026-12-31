@@ -1,0 +1,64 @@
+{
+ "dataset": "cylinder-drag-tritton-1959",
+ "summary": [
+  {
+   "quantity": "dragCoefficient",
+   "tests": 3,
+   "median": 0.975,
+   "lowest": 0.93,
+   "highest": 1.06,
+   "unsafe": 2
+  }
+ ],
+ "rows": [
+  {
+   "specimen": "Re-20",
+   "role": "test",
+   "quantity": "dragCoefficient",
+   "unit": "Cd",
+   "measured": 2.09,
+   "predicted": 2.037,
+   "ratio": 0.975,
+   "unsafe": true
+  },
+  {
+   "specimen": "Re-41.7",
+   "role": "test",
+   "quantity": "dragCoefficient",
+   "unit": "Cd",
+   "measured": 1.62,
+   "predicted": 1.507,
+   "ratio": 0.93,
+   "unsafe": true
+  },
+  {
+   "specimen": "Re-97.3",
+   "role": "test",
+   "quantity": "dragCoefficient",
+   "unit": "Cd",
+   "measured": 1.26,
+   "predicted": 1.335,
+   "ratio": 1.06,
+   "unsafe": false
+  }
+ ],
+ "errors": [],
+ "unmatched": [],
+ "detail": {
+  "Re-20": {
+   "reynoldsRun": 20.0,
+   "converged": true,
+   "cellsAcross": 32.0
+  },
+  "Re-41.7": {
+   "reynoldsRun": 41.7,
+   "converged": true,
+   "cellsAcross": 32.0
+  },
+  "Re-97.3": {
+   "reynoldsRun": 97.3,
+   "converged": true,
+   "cellsAcross": 32.0
+  }
+ }
+}

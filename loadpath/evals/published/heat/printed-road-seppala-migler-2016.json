@@ -1,0 +1,183 @@
+{
+ "id": "printed-road-seppala-migler-2016",
+ "family": "printed-part temperature history",
+ "title": "Cooling of a road of ABS and the two under it in a wall one road wide (infrared, NIST)",
+ "source": {
+  "cite": "Seppala & Migler, Infrared thermography of welding zones produced by polymer extrusion additive manufacturing, Additive Manufacturing 12 (2016) 71-76",
+  "doi": "10.1016/j.addma.2016.06.007",
+  "url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC5695713/",
+  "licence": "US government work; author manuscript in PubMed Central",
+  "opened": "2026-12-31"
+ },
+ "model": "printed-road",
+ "common": {
+  "material": "abs",
+  "density": 1.04,
+  "width": 0.4,
+  "layerHeight": 0.3,
+  "layers": 8,
+  "plate": 110,
+  "laidAt": 204,
+  "beneath": 88,
+  "ambient": 35
+ },
+ "assumed": [
+  "start from the measured temperatures just after laying (204 C road, 88 C beneath)",
+  "the watched road is the wall's eighth and last",
+  "air at 35 C, loadpath's own ABS chamber temperature; the paper does not give it",
+  "conductivity, specific heat and still-air coefficient are loadpath's, not the paper's",
+  "the whole road is laid at once"
+ ],
+ "specimens": [
+  {
+   "id": "0.1-s",
+   "role": "test",
+   "seconds": 0.1,
+   "measured": {
+    "road": {
+     "value": 185.9,
+     "unit": "C",
+     "errs": "high",
+     "from": "Fig. 7, read off the plot"
+    },
+    "firstBelow": {
+     "value": 106,
+     "unit": "C",
+     "errs": "high",
+     "from": "Fig. 7, read off the plot"
+    },
+    "secondBelow": {
+     "value": 88.1,
+     "unit": "C",
+     "errs": "high",
+     "from": "Fig. 7, read off the plot"
+    }
+   }
+  },
+  {
+   "id": "0.3-s",
+   "role": "test",
+   "seconds": 0.3,
+   "measured": {
+    "road": {
+     "value": 157.9,
+     "unit": "C",
+     "errs": "high",
+     "from": "Fig. 7, read off the plot"
+    },
+    "firstBelow": {
+     "value": 114.6,
+     "unit": "C",
+     "errs": "high",
+     "from": "Fig. 7, read off the plot"
+    },
+    "secondBelow": {
+     "value": 92,
+     "unit": "C",
+     "errs": "high",
+     "from": "Fig. 7, read off the plot"
+    }
+   }
+  },
+  {
+   "id": "0.5-s",
+   "role": "test",
+   "seconds": 0.5,
+   "measured": {
+    "road": {
+     "value": 141.6,
+     "unit": "C",
+     "errs": "high",
+     "from": "Fig. 7, read off the plot"
+    },
+    "firstBelow": {
+     "value": 116,
+     "unit": "C",
+     "errs": "high",
+     "from": "Fig. 7, read off the plot"
+    },
+    "secondBelow": {
+     "value": 95,
+     "unit": "C",
+     "errs": "high",
+     "from": "Fig. 7, read off the plot"
+    }
+   }
+  },
+  {
+   "id": "1-s",
+   "role": "test",
+   "seconds": 1,
+   "measured": {
+    "road": {
+     "value": 120.9,
+     "unit": "C",
+     "errs": "high",
+     "from": "Fig. 7, read off the plot"
+    },
+    "firstBelow": {
+     "value": 112.6,
+     "unit": "C",
+     "errs": "high",
+     "from": "Fig. 7, read off the plot"
+    },
+    "secondBelow": {
+     "value": 98.8,
+     "unit": "C",
+     "errs": "high",
+     "from": "Fig. 7, read off the plot"
+    }
+   }
+  },
+  {
+   "id": "1.5-s",
+   "role": "test",
+   "seconds": 1.5,
+   "measured": {
+    "road": {
+     "value": 111,
+     "unit": "C",
+     "errs": "high",
+     "from": "Fig. 7, read off the plot"
+    },
+    "firstBelow": {
+     "value": 108,
+     "unit": "C",
+     "errs": "high",
+     "from": "Fig. 7, read off the plot"
+    },
+    "secondBelow": {
+     "value": 99.5,
+     "unit": "C",
+     "errs": "high",
+     "from": "Fig. 7, read off the plot"
+    }
+   }
+  },
+  {
+   "id": "4-s",
+   "role": "test",
+   "seconds": 4,
+   "measured": {
+    "road": {
+     "value": 91.5,
+     "unit": "C",
+     "errs": "high",
+     "from": "Fig. 7, read off the plot"
+    },
+    "firstBelow": {
+     "value": 94.2,
+     "unit": "C",
+     "errs": "high",
+     "from": "Fig. 7, read off the plot"
+    },
+    "secondBelow": {
+     "value": 93.1,
+     "unit": "C",
+     "errs": "high",
+     "from": "Fig. 7, read off the plot"
+    }
+   }
+  }
+ ]
+}

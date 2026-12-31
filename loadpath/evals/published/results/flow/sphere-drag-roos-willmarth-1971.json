@@ -1,0 +1,64 @@
+{
+ "dataset": "sphere-drag-roos-willmarth-1971",
+ "summary": [
+  {
+   "quantity": "dragCoefficient",
+   "tests": 3,
+   "median": 1.019,
+   "lowest": 0.963,
+   "highest": 1.081,
+   "unsafe": 1
+  }
+ ],
+ "rows": [
+  {
+   "specimen": "Re-20",
+   "role": "test",
+   "quantity": "dragCoefficient",
+   "unit": "Cd",
+   "measured": 2.82,
+   "predicted": 2.715,
+   "ratio": 0.963,
+   "unsafe": true
+  },
+  {
+   "specimen": "Re-100",
+   "role": "test",
+   "quantity": "dragCoefficient",
+   "unit": "Cd",
+   "measured": 1.08,
+   "predicted": 1.1,
+   "ratio": 1.019,
+   "unsafe": false
+  },
+  {
+   "specimen": "Re-200",
+   "role": "test",
+   "quantity": "dragCoefficient",
+   "unit": "Cd",
+   "measured": 0.732,
+   "predicted": 0.7911,
+   "ratio": 1.081,
+   "unsafe": false
+  }
+ ],
+ "errors": [],
+ "unmatched": [],
+ "detail": {
+  "Re-20": {
+   "reynoldsRun": 20.0,
+   "converged": true,
+   "cellsAcross": 24.0
+  },
+  "Re-100": {
+   "reynoldsRun": 100.0,
+   "converged": true,
+   "cellsAcross": 24.0
+  },
+  "Re-200": {
+   "reynoldsRun": 200.0,
+   "converged": true,
+   "cellsAcross": 24.0
+  }
+ }
+}

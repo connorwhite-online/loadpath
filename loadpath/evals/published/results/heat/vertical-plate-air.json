@@ -1,0 +1,257 @@
+{
+ "dataset": "vertical-plate-air",
+ "summary": [],
+ "rows": [
+  {
+   "specimen": "king-Ra-3.65e03",
+   "role": "calibration",
+   "quantity": "nusselt",
+   "unit": "Nu",
+   "measured": 4.908,
+   "predicted": 4.399,
+   "ratio": 0.896,
+   "unsafe": false
+  },
+  {
+   "specimen": "king-Ra-1.04e04",
+   "role": "calibration",
+   "quantity": "nusselt",
+   "unit": "Nu",
+   "measured": 6.106,
+   "predicted": 5.482,
+   "ratio": 0.898,
+   "unsafe": false
+  },
+  {
+   "specimen": "king-Ra-1.16e04",
+   "role": "calibration",
+   "quantity": "nusselt",
+   "unit": "Nu",
+   "measured": 6.675,
+   "predicted": 5.602,
+   "ratio": 0.839,
+   "unsafe": false
+  },
+  {
+   "specimen": "king-Ra-3.04e05",
+   "role": "calibration",
+   "quantity": "nusselt",
+   "unit": "Nu",
+   "measured": 14.6,
+   "predicted": 12.14,
+   "ratio": 0.832,
+   "unsafe": false
+  },
+  {
+   "specimen": "king-Ra-2.53e06",
+   "role": "calibration",
+   "quantity": "nusselt",
+   "unit": "Nu",
+   "measured": 23.0,
+   "predicted": 21.25,
+   "ratio": 0.924,
+   "unsafe": false
+  },
+  {
+   "specimen": "king-Ra-2.58e07",
+   "role": "calibration",
+   "quantity": "nusselt",
+   "unit": "Nu",
+   "measured": 40.8,
+   "predicted": 40.97,
+   "ratio": 1.004,
+   "unsafe": true
+  },
+  {
+   "specimen": "king-Ra-1.33e08",
+   "role": "calibration",
+   "quantity": "nusselt",
+   "unit": "Nu",
+   "measured": 80.9,
+   "predicted": 66.52,
+   "ratio": 0.822,
+   "unsafe": false
+  },
+  {
+   "specimen": "king-Ra-1.47e08",
+   "role": "calibration",
+   "quantity": "nusselt",
+   "unit": "Nu",
+   "measured": 70.4,
+   "predicted": 68.51,
+   "ratio": 0.973,
+   "unsafe": false
+  },
+  {
+   "specimen": "jakob-Ra-2.12e07",
+   "role": "calibration",
+   "quantity": "nusselt",
+   "unit": "Nu",
+   "measured": 39.3,
+   "predicted": 38.69,
+   "ratio": 0.984,
+   "unsafe": false
+  },
+  {
+   "specimen": "jakob-Ra-4.20e09",
+   "role": "calibration",
+   "quantity": "nusselt",
+   "unit": "Nu",
+   "measured": 189.5,
+   "predicted": 191.9,
+   "ratio": 1.013,
+   "unsafe": true
+  },
+  {
+   "specimen": "jakob-Ra-3.56e10",
+   "role": "calibration",
+   "quantity": "nusselt",
+   "unit": "Nu",
+   "measured": 391,
+   "predicted": 377.4,
+   "ratio": 0.965,
+   "unsafe": false
+  },
+  {
+   "specimen": "jakob-Ra-3.53e11",
+   "role": "calibration",
+   "quantity": "nusselt",
+   "unit": "Nu",
+   "measured": 846,
+   "predicted": 789.2,
+   "ratio": 0.933,
+   "unsafe": false
+  },
+  {
+   "specimen": "jakob-Ra-1.02e12",
+   "role": "calibration",
+   "quantity": "nusselt",
+   "unit": "Nu",
+   "measured": 1208,
+   "predicted": 1114.0,
+   "ratio": 0.922,
+   "unsafe": false
+  },
+  {
+   "specimen": "cheesewright-Ra-7.02e03",
+   "role": "calibration",
+   "quantity": "nusselt",
+   "unit": "Nu",
+   "measured": 4.145,
+   "predicted": 5.037,
+   "ratio": 1.215,
+   "unsafe": true
+  },
+  {
+   "specimen": "cheesewright-Ra-4.29e04",
+   "role": "calibration",
+   "quantity": "nusselt",
+   "unit": "Nu",
+   "measured": 6.54,
+   "predicted": 7.53,
+   "ratio": 1.151,
+   "unsafe": true
+  },
+  {
+   "specimen": "cheesewright-Ra-6.73e05",
+   "role": "calibration",
+   "quantity": "nusselt",
+   "unit": "Nu",
+   "measured": 14.15,
+   "predicted": 14.9,
+   "ratio": 1.053,
+   "unsafe": true
+  },
+  {
+   "specimen": "cheesewright-Ra-7.42e07",
+   "role": "calibration",
+   "quantity": "nusselt",
+   "unit": "Nu",
+   "measured": 49.3,
+   "predicted": 55.84,
+   "ratio": 1.133,
+   "unsafe": true
+  },
+  {
+   "specimen": "cheesewright-Ra-7.75e08",
+   "role": "calibration",
+   "quantity": "nusselt",
+   "unit": "Nu",
+   "measured": 91.0,
+   "predicted": 113.5,
+   "ratio": 1.247,
+   "unsafe": true
+  },
+  {
+   "specimen": "cheesewright-Ra-1.54e09",
+   "role": "calibration",
+   "quantity": "nusselt",
+   "unit": "Nu",
+   "measured": 109.8,
+   "predicted": 140.2,
+   "ratio": 1.277,
+   "unsafe": true
+  }
+ ],
+ "errors": [],
+ "unmatched": [],
+ "detail": {
+  "king-Ra-3.65e03": {
+   "height": 0.012677062412307297
+  },
+  "king-Ra-1.04e04": {
+   "height": 0.01800578820970409
+  },
+  "king-Ra-1.16e04": {
+   "height": 0.018616614343025837
+  },
+  "king-Ra-3.04e05": {
+   "height": 0.055383302283708226
+  },
+  "king-Ra-2.53e06": {
+   "height": 0.11217819679457104
+  },
+  "king-Ra-2.58e07": {
+   "height": 0.2434842519153336
+  },
+  "king-Ra-1.33e08": {
+   "height": 0.42081574803519173
+  },
+  "king-Ra-1.47e08": {
+   "height": 0.4348531736903317
+  },
+  "jakob-Ra-2.12e07": {
+   "height": 0.22790316664141172
+  },
+  "jakob-Ra-4.20e09": {
+   "height": 1.3290012519484526
+  },
+  "jakob-Ra-3.56e10": {
+   "height": 2.7092975651240447
+  },
+  "jakob-Ra-3.53e11": {
+   "height": 5.822210723792407
+  },
+  "jakob-Ra-1.02e12": {
+   "height": 8.298480642536632
+  },
+  "cheesewright-Ra-7.02e03": {
+   "height": 0.0157725365205531
+  },
+  "cheesewright-Ra-4.29e04": {
+   "height": 0.028837681230385343
+  },
+  "cheesewright-Ra-6.73e05": {
+   "height": 0.07216287875045677
+  },
+  "cheesewright-Ra-7.42e07": {
+   "height": 0.3460474476599659
+  },
+  "cheesewright-Ra-7.75e08": {
+   "height": 0.756432032196663
+  },
+  "cheesewright-Ra-1.54e09": {
+   "height": 0.950454497028161
+  }
+ }
+}

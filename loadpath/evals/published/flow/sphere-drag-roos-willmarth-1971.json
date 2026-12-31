@@ -1,0 +1,59 @@
+{
+ "id": "sphere-drag-roos-willmarth-1971",
+ "family": "bluff-body drag",
+ "title": "Drag of a sphere at Reynolds 20 to 200",
+ "source": {
+  "cite": "Roos & Willmarth, Some experimental results on sphere and disk drag, AIAA J. 9 (1971) 285-291; values as tabulated in arXiv:2206.06875, Table 5",
+  "url": "https://arxiv.org/abs/2206.06875",
+  "licence": "numbers quoted from an open preprint",
+  "opened": "2026-12-31"
+ },
+ "model": "bluff-body",
+ "common": {
+  "body": "sphere"
+ },
+ "assumed": [
+  "read in the preprint that quotes them, not in the 1971 paper, which could not be opened"
+ ],
+ "specimens": [
+  {
+   "id": "Re-20",
+   "role": "test",
+   "reynolds": 20,
+   "measured": {
+    "dragCoefficient": {
+     "value": 2.82,
+     "unit": "Cd",
+     "errs": "high",
+     "from": "Table 5"
+    }
+   }
+  },
+  {
+   "id": "Re-100",
+   "role": "test",
+   "reynolds": 100,
+   "measured": {
+    "dragCoefficient": {
+     "value": 1.08,
+     "unit": "Cd",
+     "errs": "high",
+     "from": "Table 5"
+    }
+   }
+  },
+  {
+   "id": "Re-200",
+   "role": "test",
+   "reynolds": 200,
+   "measured": {
+    "dragCoefficient": {
+     "value": 0.732,
+     "unit": "Cd",
+     "errs": "high",
+     "from": "Table 5"
+    }
+   }
+  }
+ ]
+}

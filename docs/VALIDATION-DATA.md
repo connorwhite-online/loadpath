@@ -27,12 +27,15 @@ bars pulled across layers, bowed struts and thin-walled tubes, 53 printed specim
 | Metals | allowables in MMPDS or the older MIL-HDBK-5J (public) for 6061, 7075, Ti-6Al-4V | material cards |
 
 ## Flow and heat (F1.2)
+Done (in `loadpath/evals/published/flow` and `heat`): step, sphere, cylinder, one louvred fin, plates, two heat sinks, a printed
+ABS wall's cooling. Still wanted: Ahmed body, more exchanger surfaces, a turbulent case, a melt-pool model to run the AM-Bench tracks.
+
 | Physics | Candidate source (verify) | Matches |
 |---|---|---|
 | Sphere and cylinder drag against Re | Clift, Grace and Weber, "Bubbles, Drops and Particles"; Tritton 1959 cylinder | external-flow Cd |
 | Backward-facing step | Armaly et al., J. Fluid Mech. 127, 1983 | reattachment length against Re |
 | Vehicle-like bluff body | Ahmed body with Lienhart and Becker 2003 measurements | external-flow drag and wake |
-| Compact heat-exchanger surfaces | Kays and London, "Compact Heat Exchangers": j and f against Re for tabulated cores | `heatx` ratings |
+| Compact heat-exchanger surfaces (one louvred fin done, a miss: Achaichia and Cowell 1988; Kays and London's own tables not opened) | Kays and London, "Compact Heat Exchangers": j and f against Re for tabulated cores | `heatx` ratings |
 | Natural convection from plates | Churchill and Chu correlation and its source experiments | `convection.py` |
 | Plate-fin heat sinks | published measured thermal resistance against flow for plate-fin sinks | `conjugate.py` |
 | Additive-manufacturing thermal histories | NIST AM-Bench measured data (melt pool, bridge distortion) | `buildsim` and thermal |

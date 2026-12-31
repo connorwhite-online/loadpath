@@ -391,10 +391,23 @@ What this shows, and what it does not:
 | Claim | Label | Evidence |
 | --- | --- | --- |
 | Lattice-Boltzmann flow | Analytic | Plane Poiseuille friction exact (fRe 96.0); channel Nusselt 8.26-8.34 against 8.235; voxel pipe pressure gradient within 0.6% of Hagen-Poiseuille (`tests/test_flow.py`). |
+| Reattachment behind a backward-facing step (laminar) | Matched published experiment | Armaly et al. 1983, Re 122 to 410: 0.99 to 1.05x the measured length. Above Re 400 the real flow is three-dimensional; those points are not run. |
+| Sphere and cylinder drag, Re 20 to 200 | Matched published experiment | Sphere (Roos and Willmarth 1971) at Re 20, 100, 200: 0.96, 1.02, 1.08x the measured drag. Cylinder (Tritton 1959) at Re 20, 42, 97: 0.97, 0.93, 1.06x, inside the measurements' own 6 to 10% scatter. |
+| Louvred radiator fin, friction and heat transfer | Matched published experiment | Achaichia and Cowell 1988, one fin at Re 200, 400, 1,000: friction 0.63, 0.79, 0.82x and heat transfer **1.69, 1.37, 1.23x**, both on the hopeful side. The run is a plane section between tubes; the tube walls (18% of the surface) and the louvres' ends are left out, which may explain part of it. Not shown. |
+| Plate-fin heat sink in a duct | Matched published experiment, pressure drop misses | Jonsson and Moshfegh's sink at 2.3 to 11.9 m/s: thermal resistance 0.92 to 1.20x, **pressure drop 1.8 to 4.1x too high**, worse with speed. 20 cells across a 5 mm passage are too few: halving the cell from 0.5 to 0.25 mm halved the drop at 2.3 m/s. Do not size a fan on it. |
+| Still-air heat sinks (`"convection": "natural"`) | Matched published experiment | 24 tests of five vertical finned plates (Mostafavi 2012, 9 to 51 W): base temperature rise 0.72 to 1.34x, median 0.89x, so usually **read too cool** (21 of 24). Worst at the closest fins, 6 mm apart: 0.72 to 0.89x. |
+| Still-air vertical plate | Measured data (fitted) | loadpath uses Churchill and Chu's correlation, which was drawn through these 19 points: 0.82 to 1.28x. This is the scatter it carries, not a blind check. |
+| Temperature history of a printed wall (ABS) | Matched published experiment | NIST infrared films (Seppala and Migler 2016), the new road and the two under it: within 11 °C at 0.1 s and 5 °C from 0.3 to 1.5 s; 12 to 14 °C too cool at 4 s, probably because the air over the heated plate is warmer than the 35 °C assumed. |
+| Laser melt pool size and cooling rate | Not modelled | The NIST AM-Bench 2018 tracks are recorded as a dataset with no model to run. |
 | Gyroid cell friction and heat transfer | Cross-checked | Water-side Nusselt within 1-2% of an independent LBM code's results on the same cells; friction about 10% lower. That code is also a simulation. |
 | Turbulent flow (Re above about 2000) | Not supported | The heat solve is unstable or model-dominated there. |
 | Heat sink and cold plate ratings | Simulation only, grid-checked | Conjugate LBM flow plus finite-volume heat, energy balance closed to 1e-6. Results still move about 8% per grid refinement; differences smaller than that are ties ([cold plate case study](case-studies/cold-plate.md)). |
 | Two-fluid heat exchanger effectiveness and pressure drop | Simulation only | Effectiveness-NTU rating from cell correlations; whole-exchanger porous and LBM runs disagree with the rating by up to 2x on header losses. |
+
+The matched rows are datasets in `loadpath/evals/published/flow` and `heat`, each naming its source, what had to be
+assumed and what was left out; the readings are in `loadpath/evals/published/results`. Rerun them with
+`python -m loadpath.evals.published.run flow heat` (about two hours on four cores; `--only plate` or `--only road` take seconds).
+Several measurements were read from a later paper that quotes or plots them; those datasets say so.
 
 ## Propellers and rotors
 

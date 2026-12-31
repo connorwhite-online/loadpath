@@ -1,0 +1,101 @@
+{
+ "id": "louvred-fin-achaichia-cowell-1988",
+ "family": "compact heat-exchanger surface",
+ "title": "Friction factor and Stanton number of a flat-tube louvred plate fin (radiator surface) in air",
+ "source": {
+  "cite": "Achaichia & Cowell, Heat transfer and pressure drop characteristics of flat tube and louvered plate fin surfaces, Exp. Thermal Fluid Sci. 1 (1988) 147-157",
+  "doi": "10.1016/0894-1777(88)90032-5",
+  "url": "https://sites.fem.unicamp.br/~phoenics/EM974/PROJETOS/Temas%20Projetos/HEAT%20TRANSFER/1-s2.0-0894177788900325-main.pdf",
+  "licence": "all rights reserved; a few numbers quoted",
+  "opened": "2026-12-31"
+ },
+ "model": "louvred-surface",
+ "common": {
+  "finDepth": 41.6,
+  "edge": 3.1,
+  "bank": 15.4,
+  "middle": 4.6,
+  "finThickness": 0.05
+ },
+ "assumed": [
+  "flat fin before, between and after the louvre banks 3.1, 4.6 and 3.1 mm (Fig. 4)",
+  "plane flow between tubes: the tube walls, about 18% of the surface, add nothing to either number, so both should read low",
+  "the 0.05 mm fin is drawn 0.08 mm thick (two cells)",
+  "flow repeating along the stream, not entering from a plenum",
+  "curves read off a log-log plot by pixel, about 2%; the paper gives St 6.5% and f 15% at low Re, 3.5% and 5% at high"
+ ],
+ "notUsed": [
+  "the other 14 variants, and Re above 1,000"
+ ],
+ "specimens": [
+  {
+   "id": "variant-1-Re-200",
+   "role": "test",
+   "reynolds": 200,
+   "finPitch": 2.02,
+   "louvrePitch": 1.4,
+   "louvreAngle": 25.5,
+   "hydraulicDiameter": 3.33,
+   "measured": {
+    "frictionFactor": {
+     "value": 0.477,
+     "unit": "f",
+     "errs": "high",
+     "from": "Fig. 6, read off the plot"
+    },
+    "stanton": {
+     "value": 0.0695,
+     "unit": "St",
+     "errs": "low",
+     "from": "Fig. 6, read off the plot"
+    }
+   }
+  },
+  {
+   "id": "variant-1-Re-400",
+   "role": "test",
+   "reynolds": 400,
+   "finPitch": 2.02,
+   "louvrePitch": 1.4,
+   "louvreAngle": 25.5,
+   "hydraulicDiameter": 3.33,
+   "measured": {
+    "frictionFactor": {
+     "value": 0.245,
+     "unit": "f",
+     "errs": "high",
+     "from": "Fig. 6, read off the plot"
+    },
+    "stanton": {
+     "value": 0.0556,
+     "unit": "St",
+     "errs": "low",
+     "from": "Fig. 6, read off the plot"
+    }
+   }
+  },
+  {
+   "id": "variant-1-Re-1000",
+   "role": "test",
+   "reynolds": 1000,
+   "finPitch": 2.02,
+   "louvrePitch": 1.4,
+   "louvreAngle": 25.5,
+   "hydraulicDiameter": 3.33,
+   "measured": {
+    "frictionFactor": {
+     "value": 0.1335,
+     "unit": "f",
+     "errs": "high",
+     "from": "Fig. 6, read off the plot"
+    },
+    "stanton": {
+     "value": 0.0333,
+     "unit": "St",
+     "errs": "low",
+     "from": "Fig. 6, read off the plot"
+    }
+   }
+  }
+ ]
+}
