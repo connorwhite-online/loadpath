@@ -305,3 +305,32 @@ def test_the_overlap_of_a_part_with_the_grid_is_counted_at_every_place_it_has():
     for k in np.ndindex(got.shape):
         want = (field[tuple(slice(i, i + n) for i, n in zip(k, part.shape))] & part).sum()
         assert got[k] == pytest.approx(want, abs=1e-6)
+
+
+def test_parts_that_split_each_others_room_are_put_in_again():
+    """Two blocks 28 mm long in 58 mm of room: the first goes to the middle and leaves 15 mm each side of it, so the
+    second had no place and was left out. Put in again each against what is there, both are in with their clearance;
+    a third that no room is left for is still named, and the two stay."""
+    a, b = ({"id": k, "size": [28, 34, 14], "mass": 0.03, "rotate": "none"} for k in "ab")
+    lay = _place(_box((60, 40, 20)), [a, b], margin=0.3)["components"]
+    assert abs(lay["a"]["centre"][0] - lay["b"]["centre"][0]) >= 28.3 - 0.03
+    r = placement.place(_solid(_box((60, 40, 20))), [a, b, {**a, "id": "c"}], skin=1.0, margin=0.3, pitch=1.0)
+    assert len(r["blocked"]) == 1 and len(r["best"]["components"]) == 2
+
+
+def test_parts_already_in_move_up_for_one_that_is_short_of_room():
+    """Three blocks in a row with 0.2 mm to spare in all, the middle one 0.5 mm off where it has to be: none can move
+    to its clearance alone, all of them together can."""
+    ext = _solid(_box((60, 40, 20)))
+    parts, at = {}, {"a": -19.4, "b": 0.5, "c": 19.4}
+    for k in at:
+        m = trimesh_from_manifold(_box((18.8, 30, 12)))
+        parts[k] = placement._Group(k, [k], {k: m}, {k: 0.01}, [(k, {})], [np.eye(3)], 0.35)
+        placement._faces_exact(parts[k].shapes()[0])
+    placement._faces_exact(ext, 2.0)
+    G = placement._Grid(*ext.bounds(), 0.8)
+    got = placement._ease_all({k: (np.eye(3), np.array([x, 0.0, 0.0])) for k, x in at.items()}, parts,
+                              {k: np.eye(3) for k in at}, dict.fromkeys(at), G, ext, 1.0, {}, [], {})
+    x = {k: float(t[0]) for k, (_, t) in got.items()}
+    assert x["b"] - x["a"] >= 18.8 + 0.345 and x["c"] - x["b"] >= 18.8 + 0.345
+    assert x["a"] - 9.4 >= -29 + 0.345 and x["c"] + 9.4 <= 29 - 0.345

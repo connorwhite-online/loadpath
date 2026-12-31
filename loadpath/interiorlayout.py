@@ -111,6 +111,8 @@ class Costs:
         self.k = max(k, 1e-6)
         self.parts = max(sum(self.mass.values()) + given_mass, 1e-12)
         self.total = self.parts + shell
+        area = {g.id: float(sum(g.meshes[m].area for m in g.members)) for g in groups}
+        self.surface = {k: a / max(sum(area.values()), 1e-9) for k, a in area.items()}
         self.given = given_mass * (np.asarray(given_com, float) - self.centre) if given_mass else np.zeros(3)
         self.on = bool(spin)
 
@@ -155,6 +157,20 @@ class Costs:
                 gaps_w[:, a, s] = np.mean(w, axis=0)
                 gaps_a[:, a, s] = np.min(r, axis=0)
         return self.of_gaps(g, gaps_w, gaps_a, held, carry)
+
+    @staticmethod
+    def closed(room, h, thin) -> np.ndarray:
+        """0 to 1 at each cell: how far the gap there is shut to every part still to come. room: mm past the clearance
+        to the nearest thing; thin: the thinnest of them. A gap is shut by as much as it falls short of that."""
+        return np.clip(1.0 - (np.abs(room) - 0.5 * h) / max(float(thin), h), 0.0, 1.0)
+
+    def open(self, g, over, A) -> np.ndarray:
+        """For the group's cells A at every place in the grid: the share of its surface that looks on open room, times
+        the share of all the parts' surface that is its own, in lengths of the exterior's radius of gyration. What is
+        least here leaves the room there is in one piece. over(cells): the sum of `closed` under them, per place."""
+        from scipy import ndimage
+        S = A & ~ndimage.binary_erosion(A)
+        return self.k * self.surface[g.id] * (1.0 - over(S) / max(int(S.sum()), 1))
 
     def of_gaps(self, g, wall, allg, held, carry):
         c = np.zeros(len(wall))
