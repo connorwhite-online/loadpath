@@ -54,7 +54,7 @@ def build():
             {"id": "usbc", "shape": "usbc.stl", "installedOn": "board", "mass": 0.001, "margin": 0.1,
              "alignTo": {"opening": "port", "face": "-y", "recess": 1.3}},
             {"id": "speaker", "shape": "speaker.stl", "installedOn": "board", "mass": 0.009, "margin": 0.1},
-            {"id": "air-sensor", "shape": "air-sensor.stl", "mass": 0.036, "place": "given"}],      # it has to stand 0.4 mm proud of the back
+            {"id": "air-sensor", "shape": "air-sensor.stl", "mass": 0.036, "place": "given", "held": "clamp"}],      # by the wall plate; it has to stand 0.4 mm proud of the back
         "split": {"normal": "z", "search": "flat"},
         "rest": "-z",
         "loads": {"drop": {"g": 200, "faces": ["-z", "+z", "-x", "+x", "-y", "+y"]}, "connector": {"component": "usbc", "type": "usb-c"}},

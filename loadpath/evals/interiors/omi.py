@@ -8,6 +8,7 @@ round and above the board, carries the motor in a bore and four charger magnets 
 screws through the board hold board, cell and frame together; the lower cup snaps on a groove round the frame. So the frame does the holding and the aluminium only the outside.
 
 Assumed: cell 3 g, board 1 g, motor 0.4 g, magnets 0.16 g each (7.5 g/cm^3); 500 g drops (a pendant on a hard floor). Mill +-0.05 mm (ISO 2768-f).
+The brief says what the maker glues (charging contact, magnets, light); everything else loadpath has to hold.
 Left out: the silicone band, the charging flex, the cell's wires, the acoustic meshes, and the board's six spring pins (they touch the
 floor by design). The brief asks for the same outside in two printed nylon halves that also do the frame's work: `loadpath enclosure`
 designs printed parts only (2026-12-31).
@@ -42,10 +43,10 @@ def build():
         "exterior": "exterior.stl", "skin": 0.8,
         "openings": [{"id": "pad", "shape": "pad.stl", "inward": "-z"}, {"id": "eye", "shape": "eye.stl", "inward": "+z"}],
         "components": [
-            {"id": "contact", "shape": "contact.stl", "mass": 0.0003, "place": "given"},
-            *[{"id": k, "shape": k + ".stl", "mass": 0.00016, "place": "given"} for k in mags],
+            {"id": "contact", "shape": "contact.stl", "mass": 0.0003, "place": "given", "held": "glue"},
+            *[{"id": k, "shape": k + ".stl", "mass": 0.00016, "place": "given", "held": "glue"} for k in mags],
             {"id": "board", "shape": "board.stl", "mass": 0.001, "watts": 0.1, "rotate": "z", "margin": 0.1},
-            {"id": "light", "shape": "light.stl", "installedOn": "board", "mass": 0.0001, "margin": 0.05,
+            {"id": "light", "shape": "light.stl", "installedOn": "board", "mass": 0.0001, "margin": 0.05, "held": "glue",
              "alignTo": {"opening": "eye", "face": "-z", "recess": 0.0}},
             {"id": "battery", "shape": "battery.stl", "mass": 0.003, "rotate": "z", "against": "+z", "margin": 0.1},
             {"id": "motor", "shape": "motor.stl", "mass": 0.0004, "rotate": "z", "margin": 0.1}],

@@ -72,7 +72,7 @@ def build():
             *({"id": k, "shape": k + ".stl", "place": "given", "mass": 0.0002} for k in caps),
             {"id": "display", "shape": "display.stl", "place": "given", "external": True, "mount": False, "mass": 0.007,
              "held": "glue"}],
-        "split": {"normal": "z", "search": "flat"},
+        "split": {"normal": "z", "search": "flat", "screws": {"from": "-z", "size": "M2"}},      # the maker's two M2 go in from the back
         "rest": "-z",
         "loads": {"drop": {"g": 300, "faces": ["-z", "+z", "-x", "+x", "-y", "+y"]}, "connector": {"component": "usbc", "type": "usb-c"}},
         "material": "petg", "process": "fdm", "minMember": 0.8, "goal": {"safetyFactor": 1.5}, "resolution": {"pitch": 0.5}}
