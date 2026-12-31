@@ -1209,6 +1209,68 @@ def _thin_drawn(regions, preserve, cut_f, centers, dims, pitch):
     return out
 
 
+def _reach_tips(loads, regions, preserve, cut_f, centers, dims, pitch):
+    """The tip a load presses, where the grid kept the rest of its rib and
+    lost that end (a 1.2 mm rib slanting off one row of 1.6 mm cells): the
+    fullest cells from the loaded patch back to the cells that are there,
+    joined through faces."""
+    import heapq
+    lo = centers[0] - 0.5 * pitch
+    out, done = preserve, set()
+    ticks = (np.arange(4) - 1.5) / 4
+    sub = np.stack(np.meshgrid(ticks, ticks, ticks, indexing="ij"), -1).reshape(-1, 3) * pitch
+    for ld in loads:
+        a, b = (np.asarray(v, float) for v in ld.shape.bounds())
+        key = (ld.region, *np.round(np.r_[a, b], 3))
+        if key in done or not np.isfinite(np.r_[a, b]).all():
+            continue
+        done.add(key)
+        i0 = np.clip(np.floor((a - lo) / pitch).astype(int), 0, dims - 1)
+        i1 = np.clip(np.ceil((b - lo) / pitch).astype(int), i0 + 1, dims)
+        if out.reshape(dims)[tuple(slice(p, q) for p, q in zip(i0, i1))].any():
+            continue
+        c0, c1 = np.maximum(i0 - 4, 0), np.minimum(i1 + 4, dims)
+        box = tuple(slice(p, q) for p, q in zip(c0, c1))
+        at = centers.reshape(*dims, 3)[box]
+        flat = at.reshape(-1, 3)
+        fr, tip = np.zeros(len(flat)), np.zeros(len(flat))
+        for o in sub:
+            fr += regions[ld.region].contains(flat + o) / len(sub)
+            tip += ld.shape.contains(flat + o) / len(sub)
+        fr, tip = fr.reshape(at.shape[:3]), tip.reshape(at.shape[:3])
+        have, open_ = out.reshape(dims)[box], (fr > 0) & (cut_f.reshape(dims)[box] < 0.5)
+        if not (open_ & (tip > 0)).any():
+            continue
+        # cheapest way through the drawn rib's own cells, full ones first
+        start = tuple(int(q) for q in np.unravel_index(int(np.argmax(np.where(open_, tip, 0.0))), tip.shape))
+        heap, best, back = [(0.0, start)], {start: 0.0}, {start: None}
+        end = None
+        while heap:
+            d, q = heapq.heappop(heap)
+            if have[q] and fr[q] > 0:
+                end = q
+                break
+            if d > best[q]:
+                continue
+            for k in range(3):
+                for sg in (-1, 1):
+                    r = tuple(q[j] + (sg if j == k else 0) for j in range(3))
+                    if min(r) < 0 or any(r[j] >= fr.shape[j] for j in range(3)) or not open_[r]:
+                        continue
+                    e = d + 1.0 / fr[r]
+                    if e < best.get(r, np.inf):
+                        best[r], back[r] = e, q
+                        heapq.heappush(heap, (e, r))
+        if end is None:
+            continue
+        if out is preserve:
+            out = preserve.copy()
+        while end is not None:
+            out.reshape(dims)[box][end] = True
+            end = back[end]
+    return out
+
+
 def _face_bridge(preserve, pres_f, dims, open_cells=None):
     """Drawn geometry joined through faces. A wall thinner than a cell and
     curved across the grid (a 1.2 mm duct at 1.5 mm pitch) comes out as a
@@ -1615,6 +1677,9 @@ def _build_domain(study: Study, pitch: float, cut_walls: bool = False) -> Domain
     loaded = {ld.region for lc in study.load_cases for ld in lc.loads if getattr(ld, "region", None)}
     preserve = _thin_drawn([r for r in study.preserve if r.id in loaded - thin_ids - {"skin"}], preserve, cut_f, centers,
                            dims, pitch)
+    drawn = {r.id: r.shape for r in study.preserve if r.id in loaded - thin_ids - {"skin"}}
+    preserve = _reach_tips([ld for lc in study.load_cases for ld in lc.loads if ld.region in drawn
+                            and getattr(ld, "shape", None) is not None], drawn, preserve, cut_f, centers, dims, pitch)
     preserve = _face_bridge(preserve, pres_f, dims, (design_f >= 0.5) & (keep_f == 0))
     design = (design_f >= 0.5) & ~preserve & (keep_f == 0)
     wall_cells, wall, wall_open = None, None, None

@@ -2477,6 +2477,31 @@ class _Half:
         return np.maximum(self.half.sdf(p), self.skin.sdf(p))
 
 
+def _swept_out(items, where, paths, n, ext_m) -> dict:
+    """{half: shapes} where the other half can have no wall: what lies
+    between a part that sits in it and the cut the part comes out through,
+    straight along the lift."""
+    import trimesh
+
+    from .shapes import MeshShape, manifold_from_trimesh, trimesh_from_manifold
+    out = {"base": [], "cover": []}
+    for it in items:
+        home = where.get(it["id"], "base")
+        away = np.asarray(n, float) * (1.0 if home == "base" else -1.0)
+        legs = it.get("legs") or []
+        if len(legs) != 1 or not isinstance(legs[0], tuple) or abs(float(np.dot(np.asarray(legs[0][0], float), away))) < 0.999:
+            continue
+        T = trimesh.geometry.align_vectors(away, [0, 0, 1])
+        m = manifold_from_trimesh(it["meshes"][0].copy().apply_transform(T))
+        lo, hi = m.bounding_box()[2], m.bounding_box()[5]
+        col = m.project().extrude(hi - lo + 200.0).translate((0.0, 0.0, 0.5 * (lo + hi)))
+        back = np.linalg.inv(T)
+        man = col.transform(back[:3]) ^ ext_m
+        if man.volume() > 1.0:
+            out["cover" if home == "base" else "base"].append(MeshShape(trimesh_from_manifold(man)))
+    return out
+
+
 def _draw_mounts(study, mounting, C, where, paths, halves, ext, t, c_fit, lip, snaps, screws, r_ring, r_sleeve,
                  out_dir, base_dir):
     """mounts.draw for the two halves: ({region: half}, report, warnings).
@@ -2507,11 +2532,26 @@ def _draw_mounts(study, mounting, C, where, paths, halves, ext, t, c_fit, lip, s
     others = [shape_from_spec(k["shape"], base_dir) for k in study.get("keepOut") or []
               if k.get("id") not in {m for it in mounting["items"] + mounting["others"] for m in it["members"]}
               and not mt.is_room(k.get("id"), {it["id"] for it in mounting["items"]})]
-    shells = [mt.Shell(sd, sg * n, _Half(halves[sd], skin).sdf, sites + others,
-                       {i for i in ids if where.get(i, "base") == sd}) for sd, sg in (("base", 1.0), ("cover", -1.0))]
-    inner = Offset(ext, -(t + c_fit)).to_manifold()
     ext_m = ext.to_manifold()
+    under = _swept_out(mounting["items"], where, paths, n, ext_m)
+
+    def kept(sd):
+        # as `trim` below: its own side of the cut, clear of the other half's
+        # wall, or where the other half's parts come out, so it has no wall
+        def sdf(p):
+            d = ext.sdf(p)
+            past = np.minimum(halves[sd].sdf(p), d + t + c_fit)
+            for m in under[sd]:
+                past = np.minimum(past, m.sdf(p))
+            return np.maximum(d, past)
+        return sdf
+    shells = [mt.Shell(sd, sg * n, _Half(halves[sd], skin).sdf, sites + others,
+                       {i for i in ids if where.get(i, "base") == sd}, kept(sd)) for sd, sg in (("base", 1.0), ("cover", -1.0))]
+    inner = Offset(ext, -(t + c_fit)).to_manifold()
     trim = {sd: (halves[sd].to_manifold() ^ ext_m) + inner for sd in halves}
+    for sd in trim:
+        for m in under[sd]:
+            trim[sd] = trim[sd] + m.to_manifold()
     r = mt.draw(study, mounting["items"], ext, shells, out_dir, trim=trim, extra=mounting["others"])
     half, warn = dict(r["half"]), list(r["warnings"])
     if lip:

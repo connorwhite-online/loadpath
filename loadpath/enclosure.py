@@ -1079,7 +1079,9 @@ def enclosure(brief: dict, base_dir: str | None, out_dir: str, on_progress=None)
         def cradles(ids):
             got, w_ = _mounts(comps, byid, root, lay, {} if split else paths, comp_shapes, exterior, ext_spec,
                               min_member, t_skin, cad=os.path.join(cad, "cradles"), only=ids)
-            return {k: v["shape"] for k, v in got.items()}, w_
+            made = {"preserve": [{"id": k, "shape": v["shape"]} for k, v in got.items()]}
+            _localize(made, out_dir)
+            return {r_["id"]: r_["shape"] for r_ in made["preserve"]}, w_
         mounting = {"items": items, "others": others, "cradles": cradles}
         study["keepOut"] += [{k: v for k, v in r_.items() if k != "gap"} for r_ in _mt.rooms(
             items, b.get("material", "pa12"), _process_kind(study), None, out_dir,

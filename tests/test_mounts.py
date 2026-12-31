@@ -53,10 +53,10 @@ def test_play_is_the_chain_between_the_two_stops_shared():
     assert over["built"] == pytest.approx(math.sqrt(2 * dim ** 2 + 0.04), abs=1e-3)
 
 
-@pytest.fixture(scope="module")
-def box():
+def _held(lost=None):
     """A 50 x 34 x 18 mm box cut at mid height, 1.2 mm walls: a battery on
-    the floor under a board, both into the base."""
+    the floor under a board, both into the base. `lost`: the height below
+    which the seam takes the cover's features off."""
     from loadpath.shapes import MeshShape
     ext = MeshShape(_box([-25, -17, -9], [25, 17, 9]))
 
@@ -73,9 +73,15 @@ def box():
     for p in parts:
         p.com = p.mesh.bounds.mean(axis=0)
     sh = [mounts.Shell("base", np.array([0, 0, 1.0]), Wall(1.0).sdf, home={"battery", "board"}),
-          mounts.Shell("cover", np.array([0, 0, -1.0]), Wall(-1.0).sdf)]
+          mounts.Shell("cover", np.array([0, 0, -1.0]), Wall(-1.0).sdf,
+                       keep=None if lost is None else lambda p: lost - np.asarray(p, float).reshape(-1, 3)[:, 2])]
     drop = {f: 300.0 for f in ("-x", "+x", "-y", "+y", "-z", "+z")}
     return parts, mounts.hold(ext, parts, sh, 1.2, "pa12", "sls", None, 1.0, 1.5, drop)
+
+
+@pytest.fixture(scope="module")
+def box():
+    return _held()
 
 
 def test_every_part_is_stopped_every_way_with_its_margin(box):
@@ -153,3 +159,35 @@ def test_a_rib_thinner_than_a_cell_is_still_there_on_the_grid(size):
     got = _thin_drawn([rib], np.zeros(len(c), bool), np.zeros(len(c)), c, dims, h).reshape(dims)
     assert got.any(axis=(0, 1)).all()                      # at every height
     assert got.sum() <= 0.5 * (4 if d > h else 2) * 2 * 8 + 1  # and no more than half the cells it touches
+
+
+def test_a_press_rib_stops_short_of_what_the_seam_takes_off(box):
+    """A watch's board under its display: the seam cut 0.3 mm off the tip of
+    each rib pressing on it, and nothing the report counted on was there."""
+    def tip(r):
+        return min(m.bounding_box()[2] for k, m in r["meshes"].items() if set(k) == {"board", "cover"})
+    free = tip(box[1])
+    parts, r = _held(free + 0.1)
+    assert [x["by"] for x in r["parts"]["board"]["stops"]["+z"]] == ["press"], r["warnings"]
+    assert free + 0.1 <= tip(r) + 0.05 and r["parts"]["board"]["minSafety"] >= 1.5 - 1e-6
+    # past twice the gap it would only rattle: clips in the base hold it instead
+    r = _held(free + 5.0)[1]
+    assert [x["by"] for x in r["parts"]["board"]["stops"]["+z"]] == ["clip"], r["warnings"]
+
+
+def test_a_loaded_rib_tip_the_grid_lost_is_joined_back():
+    from types import SimpleNamespace
+
+    from loadpath.domain import _reach_tips
+    from loadpath.shapes import shape_from_spec
+    h, dims = 2.0, np.array([8, 8, 8])
+    c = (np.stack(np.meshgrid(*[np.arange(d) for d in dims], indexing="ij"), -1).reshape(-1, 3) + 0.5) * h
+    box = lambda lo, hi: shape_from_spec({"type": "box", "min": lo, "max": hi})  # noqa: E731
+    kept = ((c[:, 0] < 4) & (c[:, 1] > 6) & (c[:, 1] < 8) & (c[:, 2] > 6) & (c[:, 2] < 8))
+    rib = box([0, 6.8, 6.2], [11, 8.4, 7.6])
+    ld = SimpleNamespace(region="mount-x", shape=box([10.5, 6.8, 6.2], [11.1, 8.4, 7.6]))
+    got = _reach_tips([ld], {"mount-x": rib}, kept, np.zeros(len(c)), c, dims, h).reshape(dims)
+    assert got[:6, 3, 3].all() and got.sum() == 6
+    # a keep-out across the rib leaves the tip loose, and the study says so instead
+    cut = ((c[:, 0] > 6) & (c[:, 0] < 8)).astype(float)
+    assert _reach_tips([ld], {"mount-x": rib}, kept, cut, c, dims, h).sum() == kept.sum()

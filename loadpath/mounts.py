@@ -134,6 +134,12 @@ class Shell:
     solid: object
     avoid: list = field(default_factory=list)
     home: set = field(default_factory=set)      # ids of the parts that go into it
+    keep: object = None         # signed distance of what is left of a feature once the halves are cut to clear each other
+
+    def loses(self, p) -> np.ndarray:
+        """Points of a feature the seam takes off: past the cut and too near
+        the other half's wall."""
+        return self.keep(p) > 0.05 if self.keep is not None else np.zeros(len(p), bool)
 
 
 # ---------------------------------------------------------------------------
@@ -709,6 +715,11 @@ def _rib_at(job, view, part, p, n, w, seat=True, t=None, low=False):
         if not _clear_of(view.world(pts), job.moving, 0.5):
             why = "a clip's room"
             continue
+        # the face that stops the part, and what it sits on, have to be left
+        # once the seam is cut (a room sensor's ribs lost theirs and counted, #192)
+        if view.shell.loses(view.world(pts[((r_ > gd - 0.05) & (r_ < gd + 0.6) & (pts[:, 2] > sa)) | (r_ <= 0)])).any():
+            why = "past the seam, against the other half's wall"
+            continue
         why = None
         break
     else:
@@ -983,13 +994,13 @@ def _size_ribs(job, view, part, feats, loads):
 # from the other half: press ribs
 
 
-def _press(job, view, part, p, n, w, t=None):
+def _press(job, view, part, p, n, w, t=None, short=0.0):
     """A rib of the other half that comes down onto the part's edge at an
     outline point; `w` its depth inward. Its height is the gap short of the
     part, as built."""
     t = t or job.t
     g = job.gap(part, view.up, float(np.ptp(view.local(np.vstack([part.lo, part.hi]))[:, 2])), halves=2, sides=1)
-    room = g["drawn"]
+    room = g["drawn"] + short
     if part.kind == "battery":
         # through its thickness, which is the way it swells
         ext_ = np.ptp(view.local(np.vstack([part.lo, part.hi])), axis=0)
@@ -1031,9 +1042,18 @@ def _press(job, view, part, p, n, w, t=None):
             return None, "a rib of the other half"
     if not _clear_of(W, job.moving, 0.5):
         return None, "a clip's room"
+    gone = view.shell.loses(W[inside])
+    if gone.any():
+        # a part that stands in a pocket of the exterior (a watch's board under
+        # its display) is pressed from the pocket's floor: a little further off,
+        # never by more than the gap again
+        over = float(np.max(view.shell.keep(W[inside][gone]))) + 0.05
+        if short == 0.0 and over <= g["drawn"]:
+            return _press(job, view, part, p, n, w, t, short=over)
+        return None, "past the seam, against the other half's wall"
     poly = np.vstack([np.column_stack([r, hi]), np.column_stack([r, lo])[::-1]])
     return {"kind": "press", "part": part.id, "shell": view.shell.id, "p": p, "n": n, "w": w, "t": t, "width": t,
-            "gap": {**g, "drawn": round(room, 3), "swell": round(room - g["drawn"], 3)}, "poly": poly, "pts": W,
+            "gap": {**g, "drawn": round(room, 3), "swell": round(room - short - g["drawn"], 3)}, "poly": poly, "pts": W,
             "H": float(np.mean(hi - f)), "s": float(np.mean(H))}, None
 
 
@@ -1498,8 +1518,27 @@ def _place(job, parts, shells, drop):
                     more_ = [{"p": q, "d": view.up} for q in _patch(job, p, view.up, pad["by"].split(":")[1])]
                     r = reactions([c for f in mine for c in f["contacts"]] + more_ + cs, F, p.com)
                     f0 = r["f"][len(r["f"]) - len(cs):]
-            got = [{**_grow_press(job, ov, p, g, float(x)), "edge": g["edge"]} for g, x in zip(got, f0)]
-            add(ov, got, _press_contact)
+            def pressed(gs):
+                """These presses made strong enough for what each gets, and the least margin."""
+                cs_ = [_press_contact(ov, g) for g in gs]
+                more = [{"p": q, "d": view.up} for q in _patch(job, p, view.up, p.pads[_axis_name(view.up)]["by"].split(":")[1])] \
+                    if _axis_name(view.up) in p.pads else []
+                r_ = reactions([c for f in mine for c in f["contacts"]] + more + cs_, F, p.com)
+                fs = r_["f"][len(r_["f"]) - len(cs_):]
+                gs = [{**_grow_press(job, ov, p, g, float(x)), "edge": g["edge"]} for g, x in zip(gs, fs)]
+                low = [min(q["sf"] / q["target"] for q in _press_checks(job, ov, g, float(x))) if x > 1e-6 else 9.0
+                       for g, x in zip(gs, fs)]
+                return gs, low, r_["left"]
+            grown, low, left = pressed(got)
+            while len(got) > 2 and min(low) < 1.0:
+                # as with the ribs: one that cannot carry its share is left
+                # out where the others hold the part and are stronger for it
+                rest = [g for i, g in enumerate(got) if i != int(np.argmin(low))]
+                g2, low2, left2 = pressed(rest)
+                if left2 > max(0.05, left + 0.01) or min(low2) <= min(low):
+                    break
+                got, grown, low, left = rest, g2, low2, left2
+            add(ov, grown, _press_contact)
             _across(job, ov, p, feats, add)
         if p.held or len(shells) == 1:
             continue
@@ -1807,13 +1846,17 @@ def into_study(study: dict, result: dict, out_dir: str, home: dict, trim: dict |
     out_dir = os.path.abspath(out_dir)
     cad = os.path.join(out_dir, "cad")
     os.makedirs(cad, exist_ok=True)
-    drawn = {}
+    drawn, left = {}, {}
     for (pid, sid), man in result["meshes"].items():
         if trim and sid in trim:
             man = man ^ trim[sid]
-        if man.volume() < 0.5:
-            continue
-        rid = f"mount-{pid}" if home[pid] == sid else f"mount-{pid}-press"
+        if man.volume() >= 0.5:
+            left[pid, sid] = man
+    # held by the other half alone, a part's features there are its mount
+    name = {(pid, sid): f"mount-{pid}" if home[pid] == sid or (pid, home[pid]) not in left else f"mount-{pid}-press"
+            for pid, sid in left}
+    for (pid, sid), man in left.items():
+        rid = name[pid, sid]
         _save(trimesh_from_manifold(man), os.path.join(cad, f"{rid}.stl"))
         drawn[rid] = {"id": rid, "shape": {"type": "mesh", "path": os.path.abspath(os.path.join(cad, f"{rid}.stl"))}}
         half_of[rid] = sid
@@ -1851,7 +1894,7 @@ def into_study(study: dict, result: dict, out_dir: str, home: dict, trim: dict |
                         continue
                     push = float(x) * np.asarray(c["d"], float)
                     if f is not None:
-                        rid = f"mount-{pid}" if home[pid] == f["shell"] else f"mount-{pid}-press"
+                        rid = name.get((pid, f["shell"]), f"mount-{pid}")
                         rows_.append({"region": rid, "shape": _box_on({**c, "f": f}, job.views[f["shell"]]),
                                       "force": _r(push, 4)})
                     elif c["what"] == "held":
