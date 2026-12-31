@@ -1327,6 +1327,34 @@ def _thin_spots(hm, solid, origin, pitch, vm, body, peak, radius, taken, count=3
 BUCKLING_CELLS = 12_000
 
 
+def _uniform_pull(mesh, fixed, force):
+    """A prismatic bar gripped across each end. Every cut carries only
+    axial tension, so lateral bending adds work instead of releasing it.
+    Require full rectangular sections and the same load per tributary
+    area throughout the grip. A tensile resultant alone can hide bending.
+    """
+    loads = force.reshape(-1, 3)
+    axes = np.flatnonzero(loads.any(axis=0))
+    if len(axes) != 1 or np.prod(np.ptp(mesh.node_ijk, axis=0)) != mesh.n_elem:
+        return False
+    axis = axes[0]
+    f = loads[:, axis]
+    pulled = f != 0
+    held = fixed.reshape(-1, 3).all(axis=1)
+    if not held.any() or not np.array_equal(fixed, np.repeat(held, 3)):
+        return False
+    # Orient the bar from clamp to pull. Both grips must cover whole
+    # planes, contiguous from opposite ends, with no overlap.
+    x = mesh.node_ijk[:, axis] * np.sign(f[pulled][0])
+    start, end = x[held].max(), x[pulled].min()
+    if start >= end or not np.array_equal(held, x <= start) or not np.array_equal(pulled, x >= end):
+        return False
+    # Same cell counts as domain.boundary_conditions. On a filled grid
+    # these are powers of two, so the division is exact.
+    traction = f[pulled] / np.bincount(mesh.enode.ravel())[pulled]
+    return bool(np.all(traction == traction[0]))
+
+
 def _buckling(study: Study, mesh, vol: float, pitch: float, contact_band: float | None,
               directions: list) -> dict | None:
     """The part's linear buckling load factor per load case: the multiple of
@@ -1392,6 +1420,8 @@ def _buckling(study: Study, mesh, vol: float, pitch: float, contact_band: float 
     fixed, forces = vecs[0] > 0.5, vecs[1:]
     loaded = [i for i, f in enumerate(forces) if np.any(f)]
     cases = [{"name": c.name, "factor": None} for c in study.load_cases]
+    if sub.n_elem and springs is None and not bc.seats and not getattr(study, "stock", None):
+        loaded = [i for i in loaded if not _uniform_pull(sub, fixed, forces[i])]
     if sub.n_elem and loaded:
         ks = None
         if springs is not None:
