@@ -206,6 +206,39 @@ def test_no_lip_where_a_part_leaves_it_too_thin():
     assert cleared.contains(at).tolist() == [False, False, True, True]
 
 
+def test_a_lip_ends_before_a_corner_shaves_it():
+    """A part's corner in the corner of a case left 1.3 mm of the lip along the next wall 0.6 mm thick."""
+    from loadpath import shells
+    from loadpath.shapes import shape_from_spec
+    ext = shape_from_spec({"type": "box", "min": [-20, -15, -10], "max": [20, 15, 10]})
+    part = shape_from_spec({"type": "box", "min": [5, 5, -8], "max": [16.3, 12.8, -3]})      # the lip is 16.9 to 18.1 in x, 11.9 to 13.1 in y
+    m = shells._lip_mesh(ext, shells._Cut([0, 0, 1], 0.0), t=1.6, c=0.3, w=1.2, h=1.5, root=1.5, gaps=[], room=False,
+                         bodies=[(part, True)], least=1.2)
+    u, v = np.meshgrid(np.arange(16.5, 18.5, 0.02), np.arange(6, 14, 0.1))
+    thick = m.contains(np.c_[u.ravel(), v.ravel(), np.full(u.size, 0.8)]).reshape(u.shape).sum(1) * 0.02
+    thin = 0.1 * ((thick > 0.05) & (thick < 0.8)).sum()                              # mm along the wall: a rounded end's
+    assert thick[0] == pytest.approx(1.2, abs=0.05) and thin <= 0.4, thick
+
+
+def test_the_lip_leaves_a_part_the_play_it_goes_in_with():
+    """A Raspberry Pi's board went in flush along the lip, and 0.1 mm off the wall behind it: 0.10 mm in all, where it takes 0.70."""
+    import trimesh
+    from loadpath import shells
+    from loadpath.fits import _process_of
+    from loadpath.interiorfits import seat_play
+    from loadpath.shapes import MeshShape, shape_from_spec
+    ext = shape_from_spec({"type": "box", "min": [-20, -15, -10], "max": [20, 15, 10]})
+    board = trimesh.creation.box(bounds=[[-16.85, -10, -6], [18.3, 10, -4.4]])             # the lip's inner face is at -16.9
+    fit = seat_play({"id": "board"}, np.ptp(board.bounds, axis=0), "pa12", "mjf")
+    item = {"id": "board", "meshes": [board], "fit": fit}
+    aside = shells._side_room(item, ext, 1.6, np.array([0, 0, 1.0]), _process_of({"process": "mjf", "material": "pa12"})[2], None)
+    left, right = (max(v @ [s, 0, 0] for v in aside) for s in (-1, 1))
+    assert right >= 0.5 * fit[0]["play"] and left == pytest.approx(2 * right - 0.1, abs=0.06)
+    lip = dict(t=1.6, c=0.3, w=1.2, h=1.5, root=1.5, gaps=[], room=False)
+    m = shells._lip_mesh(ext, shells._Cut([0, 0, 1], 0.0), **lip, bodies=[(MeshShape(board), True, aside)], least=1.2)
+    assert m.contains([[-17.5, 0, 0.8], [-17.5, 12, 0.8], [0, 12.5, 0.8]]).tolist() == [False, True, True]
+
+
 def test_the_lip_follows_a_round_wall_of_a_meshed_outside():
     """Read from which cells of the outside's grid are full, its gap to the cover was up to 0.1 mm off and its corners faceted."""
     import trimesh

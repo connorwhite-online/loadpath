@@ -1409,6 +1409,31 @@ def _across(ext, cut, t, c, h, U, V):
 WALL_FACE = 0.02      # mm a room stops short of the wall it lies against: a meshed inner face is that true (skinribs.solid)
 
 
+def _side_room(item, ext, t, n, holes, build) -> list:
+    """How far a held part (an item of the mounting) may stand to each side of its place, as vectors across `n`: half the
+    play its seat takes at the worst sizes (interiorfits.seat_play), and what the wall behind it leaves too little for. []
+    where the material has no published accuracy."""
+    import trimesh
+    out, step = [], 0.05
+    mesh = trimesh.util.concatenate([trimesh.Trimesh(m.vertices, m.faces, process=False) for m in item["meshes"]])
+    for k, row in enumerate(item.get("fit") or []):
+        if row.get("worst") is None or abs(float(n[k])) > 0.7:
+            continue
+        play = row["play"] - row["growth"] + joint_tolerance(holes, build, np.array([0.0, 0.0, 1.0]), float(np.ptp(mesh.vertices[:, k])))["bias"]
+        for sg in (-1.0, 1.0):
+            d, behind = sg * np.eye(3)[k], 0.5 * play
+            f = np.flatnonzero(mesh.face_normals @ -d > 0.7)
+            if len(f):
+                P, _ = trimesh.sample.sample_surface(mesh.submesh([f], append=True), 600, seed=0)
+                P = np.asarray(P)[ext.sdf(np.asarray(P)) < -t]             # (a socket in its opening has no wall behind it)
+                for r in np.arange(step, behind, step):
+                    if len(P) and (ext.sdf(P - r * d) > -t).any():
+                        behind = r - step
+                        break
+            out.append((play - behind) * d)
+    return out
+
+
 def _lip_mesh(ext, cut, t, c, w, h, root, gaps: list, room: bool, step=0.15, tall: float = 0.0,
               bodies=(), least: float | None = None):
     """The lip (room=False: base preserve) or the room the cover keeps
@@ -1422,9 +1447,11 @@ def _lip_mesh(ext, cut, t, c, w, h, root, gaps: list, room: bool, step=0.15, tal
     instead, as it once was, it followed a flat back lying just beyond the
     cut and became a 5 mm shelf (a 12.5 mm thick watch, #174).
 
-    bodies: (shape, whether it goes in past the lip) of each part. Where one
-    leaves less than `least` of the thickness there is no lip: a cell's way
-    in had shaved a puck's to 0.3 mm along one side."""
+    bodies: (shape, whether it goes in past the lip, how far it may stand to
+    each side: `_side_room`) of each part. Where one leaves less than `least`
+    of the thickness there is no lip: a cell's way in had shaved a puck's to
+    0.3 mm along one side, and a Raspberry Pi's board went in flush along
+    one, with no play at all."""
     from scipy.ndimage import distance_transform_edt
 
     from .shapes import shape_from_spec
@@ -1449,12 +1476,13 @@ def _lip_mesh(ext, cut, t, c, w, h, root, gaps: list, room: bool, step=0.15, tal
     thin = np.zeros(across.shape, bool)
     band = np.argwhere((across < 0) & (across > -(least or w)))
     P = cut.point(U[band[:, 0]], V[band[:, 1]], np.zeros(len(band)))
-    for sh, goes_in in bodies:
+    for sh, goes_in, *aside in bodies:
         corners = np.array(np.meshgrid(*zip(*sh.bounds()))).reshape(3, -1).T
         deep = float(np.max((P[:1] - corners) @ np.asarray(cut.n, float))) + 1.0 if goes_in and len(P) else root
         for S in np.arange(-h, max(deep, root), 0.3):
             q = cut.point(U[band[:, 0]], V[band[:, 1]], np.full(len(band), S))
-            thin[tuple(band[sh.sdf(q) < 0].T)] = True
+            for by in [np.zeros(3), *(aside[0] if aside else ())]:
+                thin[tuple(band[sh.sdf(q - by) < 0].T)] = True
     off = distance_transform_edt(~thin) * step if thin.any() else np.full(across.shape, 1e3)
     rows = max(1, 2_000_000 // (len(V) * len(Sx)))
     for i0 in range(0, len(U), rows):
@@ -1481,8 +1509,22 @@ def _lip_mesh(ext, cut, t, c, w, h, root, gaps: list, room: bool, step=0.15, tal
             if m_.any():
                 f[m_] = np.maximum(f[m_], -gs.sdf(q[m_]))
         F[i0:i0 + rows] = f.reshape(uu.shape)
+    from scipy.ndimage import grey_dilation, grey_erosion, label
+    if thin.any() and not room:
+        # nor is what a part's corner leaves beside its clearance: 1.3 mm of lip 0.6 thick at the end of a Raspberry Pi case's
+        # (the opening of its plan by a disc nearly as wide as the lip is thick; what that rounds off a corner stays)
+        rad = 0.5 * (least or w) - 0.5 * step
+        k_ = np.arange(-int(rad / step), int(rad / step) + 1)
+        disc = np.hypot(*np.meshgrid(k_, k_)) * step <= rad + 1e-9
+        plan = F[:, :, int(np.argmin(np.abs(Sx + 0.5 * h)))]
+        opened = grey_erosion(grey_dilation(plan, footprint=disc), footprint=disc)
+        lost, n_ = label((plan < 0) & (opened >= 0))
+        big = np.bincount(lost.ravel(), minlength=n_ + 1) * step ** 2 > 0.25 * rad ** 2
+        big[0] = False
+        if big.any():
+            near = distance_transform_edt(~big[lost]) * step < rad
+            F = np.where(near[:, :, None], np.maximum(F, opened[:, :, None]), F)
     # a stub between two gaps shorter along the wall than the lip is thick guides nothing and is too thin to make
-    from scipy.ndimage import label
     lab, n_ = label(F < 0)
     size = np.bincount(lab[:, :, (Sx > s0) & (Sx < s1)].ravel(), minlength=n_ + 1) * step ** 3
     stub = size < w * w * (s1 - s0)
@@ -3065,7 +3107,13 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
         # each part with the play its stops leave it: cut to the part itself, a dev board's lip touched it all round
         own = {str(k["id"])[5:]: shape_from_spec(k["shape"], base_dir) for k in study.get("keepOut") or []
                if str(k.get("id")).startswith("room-")}
-        by = dict(tall=tall, bodies=[(own.get(q["id"], q["shape"]), where.get(q["id"], "base") == "base") for q in comps], least=min(lw, thin))
+        # and stood over to each side by what its seat takes at the worst sizes: with a wall 0.1 mm behind it a part needs
+        # more of the lip than its stops' half (a Raspberry Pi's board)
+        aside = {m_: _side_room(it, ext, t, C.n, _holes, build) for it in (mounting or {}).get("items") or [] if it.get("holds", True)
+                 for m_ in it.get("members") or [it["id"]]}
+        in_ = {q["id"]: where.get(q["id"], "base") == "base" for q in comps}
+        by = dict(tall=tall, bodies=[(q["shape"], in_[q["id"]], aside.get(q["id"], [])) for q in comps]
+                  + [(own[q["id"]], in_[q["id"]]) for q in comps if q["id"] in own], least=min(lw, thin))
         m_lip = _lip_mesh(ext, C, t, c_fit, lw, lh, lroot, gaps + mouth_, room=False, **by)
         m_room = _lip_mesh(ext, C, t, c_fit, lw, lh, lroot, gaps + mouth_, room=True, **by)
         full = float(m_lip.volume) if m_lip is not None else 0.0
