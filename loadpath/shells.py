@@ -2588,6 +2588,10 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
         sock = next(c_["shape"] for c_ in comps if c_["id"] == cid)
         others = [c_["shape"] for c_ in comps if c_["id"] != cid]
         pad_t = float(cap_v.get("padThickness", max(min_member, 1.0)))
+        from .spec import _leg_direction, skin_openings
+        deep = [dict(q, depth=float(q["depth"]) + pad_t) for q in skin.get("openings") or []
+                if isinstance(q, dict) and q.get("depth") is not None]
+        ports = skin_openings(deep, ext, base_dir)
         made = []
         for r in pl["loads"]:
             if not r["ok"] or r.get("abuse") or r.get("by") not in ("base", "cover"):
@@ -2602,7 +2606,15 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
                     return np.maximum(self.a.sdf(X), self.b.sdf(X))
 
             d = np.asarray(_vec_of(r["d"]) if isinstance(r["d"], str) else r["d"], float)
-            m = bearing_pad(sock, d, 0.0, pad_t, within=_Within(ext, halves[sd]), avoid=[P["plug"]] + others)
+            # beside the port the opening is cut out of this face too: thick enough that a whole pad is left outside
+            # it (0.5 of 1.2 mm was, on the sensor puck), and clear of its silhouette until that far past the
+            # opening's end, where a film was left between two cuts
+            here = np.asarray(sock.bounds(), float)
+            past = [float(np.max(np.asarray(q.bounds()) @ d) - np.max(here @ d)) for o, q in zip(deep, ports)
+                    if abs(np.asarray(_leg_direction(o.get("inward", "+z"), "inward"), float) @ d) < 0.5
+                    and (np.minimum(here[1], q.bounds()[1]) > np.maximum(here[0], q.bounds()[0])).all()]
+            m = bearing_pad(sock, d, 0.0, pad_t + max([0.0, *past]), within=_Within(ext, halves[sd]),
+                            avoid=[P["plug"]] + others + ports)
             if m is None:
                 warnings.append(f"capture {cid}: no room left for the {sd}'s face on the {r['d']} side "
                                 f"({r['name']}); the plan said there was")

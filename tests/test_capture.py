@@ -148,6 +148,12 @@ def test_split_chooses_a_cut_that_captures():
         assert f["id"] in {p["id"] for p in h["preserve"]}
         assert any(ld.get("region") == f["id"] for lc in h["loadCases"] for ld in lc["loads"])
         assert any(c["region"] == f["id"] and c["maxTravel"] == 0.1 for c in h["goal"]["clearances"])
+        if f["load"].startswith("side-wide"):
+            # a whole pad past the port's edge (4.8), and none in the port's way just past its end (y 18)
+            from loadpath.shapes import shape_from_spec
+            pad = shape_from_spec(next(p["shape"] for p in h["preserve"] if p["id"] == f["id"]), out)
+            assert np.abs(np.array(pad.bounds())[:, 0]).max() > 4.8 + 0.9, pad.bounds()
+            assert (pad.sdf(np.array([[x, 17.5, 9.0] for x in (-4.65, 4.65)])) > 0).all()
     for h in r["studies"].values():
         errs = [x for x in lint(h, "study") if x["level"] == "error"]
         assert not errs, errs

@@ -29,7 +29,7 @@ the components and what the product has to survive:
      "mass": 0.002, "near": ["board"], "against": "+z"},
     {"id": "door", "shape": "door.stl", "place": "given", "external": true, "mount": false}],
   "assembly": ["motor", "board", "battery", "door"],
-  "loads": {"drop": {"g": 300}, "squeeze": {"axis": "y", "force": 150}},
+  "loads": {"use": {"place": "hand"}, "connector": {"component": "usbc", "type": "usb-c"}},
   "material": "pa12", "process": "sls", "minMember": 1.2, "goal": {"safetyFactor": 1.5}
 }
 ```
@@ -184,7 +184,21 @@ and closes them, and `assembly.service` says whether the product opens
 again: snap hooks with square backs hold until they break, so one that must
 open needs sloped backs or screws.
 
-**4. It writes the loads.** `drop: {g, faces}` adds a case per face the
+**4. It writes the loads.** Say where the product is used, `use: {"place":
+"table"}` (or `wall`, `hand`, `pocket`, `worn`), and they follow from its
+own weight and plug: it stands, two fingers lift it or hold it while the
+plug is pulled out, and it falls only where it is carried (`drop: true`, or
+a height in m, where you know better). The push that snaps its halves shut
+and the pull on their joints come from the snaps. Walls are then as thick as
+that needs or the process can make, and no thicker: nothing asks for the
+stiffness of another product, or for a press nobody measured. `enclosure.json`
+says why each load is there (`use`), and each design's own report which load,
+or which least thickness, sets each face of the wall (`sets`). The numbers
+behind it, and which of them are assumed, are in useloads.py. With `use` in
+place of 300 g drops and a 150 N squeeze, the base of `examples/enclosure`'s
+puck goes from 13.7 g to 9.6 g.
+
+`drop: {g, faces}` adds a case per face the
 product can land on: every part's mass at `g` toward that face, carried
 through the ribs that stop it that way (with the moment of its offset centre of mass), and the
 floor's equal and opposite reaction on that face of the exterior. The floor
@@ -223,8 +237,9 @@ socket's front edge (the 4-axis continuity test); `usb-a` and
 which the plug itself may break (USB-C 2.0 N·m and 3.5 N·m), held to a
 safety factor of 1 of their own (the product only has to outlast the
 plug); several times the side load, so off by default. The board's mount may move at most
-`maxShift` mm in those cases (default 0.1; a goal clearance), so the
-socket's solder joints are not flexed. The cases are named
+`maxShift` mm in those cases (a goal clearance): by default the plug's gap
+to the edge of its opening, since a board that moves takes its socket along
+and flexes no solder joint. The cases are named
 `<component>-insert`, `-withdraw`, `-side-thin`, `-side-wide`.
 
 With a split, the socket's keep-out is marked as a connector, and the cut and the faces that hold the socket are chosen from these forces ([CAPTURE.md](CAPTURE.md)); `retention` gives the socket's legs' datasheet rating.
