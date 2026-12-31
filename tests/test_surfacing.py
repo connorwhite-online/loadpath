@@ -1934,6 +1934,50 @@ def test_triangle_normal_area_samples_curved_quarters_within_the_working_set():
         assert lo[0] <= exact <= hi[0] <= lo[0] + .001
 
 
+def test_triangle_normal_area_refines_the_grid_as_a_quintic_contour_grows():
+    from unittest.mock import patch
+    from loadpath.panelerror import triangle_normal_peak
+
+    # One facet cannot justify a finer grid at the start. The slope
+    # (u/w)⁴ grows far beyond the trim in the first quarter span. The
+    # contour at w/3 cuts off a similar triangle with area fraction 4/9.
+    w = 1/32
+    u, v = np.meshgrid(np.linspace(0, 1, 6), [0., 1.], indexing="ij")
+    panel = S.Surface(np.stack((u, v, (u == 1)/(5*w**4)), axis=-1), 5, 1)
+    uv = np.array([[0., 0.], [w, 0.], [0., w]])
+    face = panel.face()
+    angle = np.degrees(np.arctan(1/81))
+    for sign, limit, exact in ((1, angle, 4/9), (-1, 180-angle, 5/9)):
+        xyz = np.column_stack((sign*uv[:, 0], uv[:, 1], np.zeros(3)))
+        for parts, precision in ((8, .001), (16, 1.e-6)):
+            with patch.object(S, "_BASIS_CACHE_MAX_ENTRY", parts**2 * panel.poles.nbytes):
+                result = triangle_normal_peak(face, xyz, [[0, 1, 2]], uv, .001,
+                                              limit_deg=limit, area_precision=precision)
+            row, = result["overLimit"]
+            assert row["lowerFraction"] <= exact <= row["upperFraction"] <= row["lowerFraction"] + precision
+
+
+def test_triangle_normal_area_keeps_roundoff_at_a_refined_dyadic_crossing():
+    from unittest.mock import patch
+    from loadpath.panelerror import triangle_normal_peak
+
+    # For z = u⁵ and a reversed facet, the intended crossing at w/4
+    # moves slightly when the nearly 180 degree limit rounds to double.
+    w = 1/16
+    u, v = np.meshgrid(np.linspace(0, 1, 6), [0., 1.], indexing="ij")
+    panel = S.Surface(np.stack((u, v, (u == 1).astype(float)), axis=-1), 5, 1)
+    uv = np.array([[0., 0.], [w, 0.], [0., w]])
+    xyz = np.column_stack((-uv[:, 0], uv[:, 1], np.zeros(3)))
+    limit = 180 - np.degrees(np.arctan(5*(w/4)**4))
+    crossing = (np.tan(np.radians(180-limit))/5)**.25
+    exact = 1 - (1-crossing/w)**2
+    with patch.object(S, "_BASIS_CACHE_MAX_ENTRY", 64 * panel.poles.nbytes):
+        result = triangle_normal_peak(panel.face(), xyz, [[0, 1, 2]], uv, .001,
+                                      limit_deg=limit, area_precision=1.e-6)
+    row, = result["overLimit"]
+    assert row["lowerFraction"] <= exact <= row["upperFraction"] <= row["lowerFraction"] + 1.e-6
+
+
 def test_triangle_normal_area_localizes_the_remaining_contour_on_a_quartic():
     from unittest.mock import patch
     from loadpath.panelerror import triangle_normal_peak

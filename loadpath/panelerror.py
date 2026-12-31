@@ -88,6 +88,8 @@ reopened Carrera faces.
 Localizing failed area cuts to the remaining contour was checked on
 a quartic in both orientations, a quintic at a dyadic crossing and a
 reopened Carrera panel.
+Refining normal bounds during large area searches was checked on
+trimmed quintic strips and the reopened Carrera contours.
 """
 import numpy as np
 from numba import config, njit
@@ -671,8 +673,13 @@ def _normal_differences(cells, peaks, components=None):
                     _normal_row(row, a, peaks[:, :, i, j], xyz)
 
 
+def _normal_cell_bytes(ev):
+    """Bound each derivative net by the size of the full XYZ control net."""
+    return (ev.p+1) * (ev.q+1) * 3 * ev.A.itemsize
+
+
 def _normal_depth(ev, cells, rows):
-    """Budget one Bezier rectangle per pending midpoint on the first split."""
+    """Budget one Bezier rectangle per pending midpoint."""
     from .surfacing import _BASIS_CACHE_MAX_ENTRY
 
     u, v = np.unique(ev.tu), np.unique(ev.tv)
@@ -683,9 +690,8 @@ def _normal_depth(ev, cells, rows):
     while parts**2 * nu * nv <= len(rows):
         if any(np.any(np.diff(t) < parts*np.spacing(t[1:])) for t in (u, v)):
             break
-        # Keep the existing quarter grid available. For deeper splits
-        # bound each derivative net by the size of the full XYZ net.
-        size = parts**2 * nu * nv * (ev.p+1) * (ev.q+1) * 3 * ev.A.itemsize
+        # Keep the existing quarter grid available.
+        size = parts**2 * nu * nv * _normal_cell_bytes(ev)
         if depth > 1:
             if size > _BASIS_CACHE_MAX_ENTRY:
                 break
@@ -1434,7 +1440,7 @@ _QUARTERS = ((0, 3, 5), (3, 1, 4), (5, 4, 2), (4, 5, 3))
 
 
 @njit(cache=True, boundscheck=True)
-def _fill_quarter_area(cells, source, curvature, ids, hull, transverse, q, cosine, rows, lo, hi):
+def _fill_quarter_area(cells, source, curvature, ids, hull, transverse, q, cosine, rows, lo, hi, margin):
     """Reuse one set of four triangles for all retiring cells."""
     nodes = np.empty((6, 5))
     values, norms, errors = np.zeros((3, 6))
@@ -1448,13 +1454,15 @@ def _fill_quarter_area(cells, source, curvature, ids, hull, transverse, q, cosin
                 x = cells[i, j, axis]
                 nodes[j, axis] = x - cells[i, 0, axis] if axis < 2 else x
             values[j], norms[j] = hull[i, j], transverse[i, j]
+            if margin is not None:
+                errors[j] = margin[i, j]
         for j in range(3):
             k = (j+1) % 3
             for axis in range(5):
                 nodes[j+3, axis] = nodes[j, axis]/2 + nodes[k, axis]/2
             values[j+3] = values[j]/2 + values[k]/2
             norms[j+3] = norms[j]/2 + norms[k]/2
-            errors[j+3] = q[i, j]/8
+            errors[j+3] = q[i, j]/8 + (errors[j]+errors[k])/2
         for r in range(4):
             owners[r] = ids[i]
             for j in range(3):
@@ -1479,7 +1487,7 @@ def _fill_quarter_area(cells, source, curvature, ids, hull, transverse, q, cosin
     return True
 
 
-def _quarter_area(cells, source, curvature, ids, hull, transverse, q, cosine, rows, lo, hi):
+def _quarter_area(cells, source, curvature, ids, hull, transverse, q, cosine, rows, lo, hi, margin=None):
     """Tighten retiring cells using the affine normal interpolant, without probes.
 
     Each midpoint normal differs from the true one by at most Q(edge)/8.
@@ -1491,7 +1499,7 @@ def _quarter_area(cells, source, curvature, ids, hull, transverse, q, cosine, ro
     from .surfacing import _BASIS_CACHE_MAX_ENTRY
 
     if not config.DISABLE_JIT and np.geterr()["under"] == "ignore":
-        if _fill_quarter_area(cells, source, curvature, ids, hull, transverse, q, cosine, rows, lo, hi):
+        if _fill_quarter_area(cells, source, curvature, ids, hull, transverse, q, cosine, rows, lo, hi, margin):
             return
 
     def quarters(values):
@@ -1512,9 +1520,11 @@ def _quarter_area(cells, source, curvature, ids, hull, transverse, q, cosine, ro
         # the transverse norm, preserving the original corner values.
         average = quarters(transverse[r]).reshape(-1, 3)
         h = quarters(hull[r]).reshape(-1, 3) + cosine*(t - average)
-        error = np.column_stack((np.zeros((len(r), 3)), q[r]/8))
+        error = np.column_stack((np.zeros((len(r), 3)), q[r]/8))[:, _QUARTERS]
+        if margin is not None:
+            error += quarters(margin[r])
         a, b = _area_fractions(h, t, projection, np.repeat(q[r]/4, 4, axis=0), cosine,
-                               (children, owners, curvature), error[:, _QUARTERS].reshape(-1, 3))
+                               (children, owners, curvature), error.reshape(-1, 3))
         lower = np.maximum(lo[r], a.reshape(-1, 4).mean(axis=1))
         upper = np.minimum(hi[r], b.reshape(-1, 4).mean(axis=1))
         keep = lower <= upper
@@ -1604,9 +1614,21 @@ def _sample_area_quarters(cells, source, curvature, normals, limit, ids, rows, l
 
 def _normal_area(cells, source, curvature, normals, limit, precision, *, panel=None):
     """Enclose the fraction above the angular limit on each source triangle."""
+    args = cells, source, curvature, normals, limit, precision, panel
+    lo, hi, samples = _area_pass(*args, refine=panel is not None)
+    if lo is None:
+        # Tighter bounds can change the split order and the allocation of
+        # final probes. Retry the original schedule before rejecting a facet.
+        lo, hi, extra = _area_pass(*args, refine=False)
+        samples += extra
+    return lo, hi, samples
+
+
+def _area_pass(cells, source, curvature, normals, limit, precision, panel, *, refine):
     from .surfacing import _BASIS_CACHE_MAX_ENTRY
 
     roots = cells
+    original = curvature
     count = len(roots)
     capacity = max(count, _BASIS_CACHE_MAX_ENTRY // cells[0].nbytes)
     pending = []
@@ -1614,6 +1636,11 @@ def _normal_area(cells, source, curvature, normals, limit, precision, *, panel=N
     ids = np.arange(count)
     lower, upper = np.zeros((2, count))
     cosine = 0. if limit == np.pi/2 else np.cos(limit)
+
+    # Localized bounds can shrink a cut through sampled corners to
+    # roundoff. Allow an ulp for the converted limit and one for atan2
+    # over [0, pi] in all cuts using a tighter curvature bound.
+    angle_error = np.spacing(limit) + np.spacing(np.pi)
 
     def sample_oversized(cells, ids, oversized, weight, lo, hi):
         gap = weight * np.bincount(ids, hi-lo, minlength=count)
@@ -1629,7 +1656,8 @@ def _normal_area(cells, source, curvature, normals, limit, precision, *, panel=N
         ratio[retry] = precision/gap[retry]
         initial = lo[active], hi[active]
         probes = _sample_area_quarters(
-            cells, source, curvature, normals, limit, ids, active, lo, hi, capacity, ratio)
+            cells, source, curvature, normals, limit, ids, active, lo, hi, capacity, ratio,
+            angle_error=angle_error if curvature is not original else 0.)
         if panel is None or weight * np.bincount(ids, hi-lo, minlength=count)[retry].max() <= precision:
             return probes
 
@@ -1643,13 +1671,11 @@ def _normal_area(cells, source, curvature, normals, limit, precision, *, panel=N
         if not (bound < curvature[retry]).any():
             return probes
 
-        # A cut through sampled corners can shrink to roundoff. Replay
-        # from the pre-sampling intervals with one ulp for the converted
-        # limit and one for atan2 over [0, pi] in both levels of the cut.
+        # Replay from the pre-sampling intervals on the smaller box.
         lo[active], hi[active] = initial
         return probes + _sample_area_quarters(
             cells, source, np.minimum(curvature, bound), normals, limit, ids, active, lo, hi,
-            capacity, ratio, angle_error=np.spacing(limit) + np.spacing(np.pi))
+            capacity, ratio, angle_error=angle_error)
 
     # Scope the projection, clipping and grouping arrays to a single
     # decision. Release them before building the next bisection batch.
@@ -1668,7 +1694,8 @@ def _normal_area(cells, source, curvature, normals, limit, precision, *, panel=N
             # projection axis and error bounds depend on the new cell.
             n = len(cells)//2
             hull[:n, 1] = hull[n:, 0] = _area_field(dot[:n, 1], transverse[:n, 1], limit)
-        lo, hi = _area_fractions(hull, transverse, projection, q, cosine, (cells, ids, curvature))
+        margin = angle_error*np.hypot(transverse, dot) if curvature is not original else None
+        lo, hi = _area_fractions(hull, transverse, projection, q, cosine, (cells, ids, curvature), margin)
 
         # Every bisection halves source area. Refine only cells that
         # contribute uncertainty to an unfinished original triangle.
@@ -1689,7 +1716,7 @@ def _normal_area(cells, source, curvature, normals, limit, precision, *, panel=N
                 sizes[oversized] = 0
         final = np.flatnonzero((hi > lo) & ~split)
         if len(final):
-            _quarter_area(cells, source, curvature, ids, hull, transverse, q, cosine, final, lo, hi)
+            _quarter_area(cells, source, curvature, ids, hull, transverse, q, cosine, final, lo, hi, margin)
         if oversized is not None and capacity >= len(_QUARTERS):
             samples += sample_oversized(cells, ids, oversized, weight, lo, hi)
         # These clipping arrays are disposable. Suppress unfinished
@@ -1700,6 +1727,8 @@ def _normal_area(cells, source, curvature, normals, limit, precision, *, panel=N
         if oversized is not None:
             gap = weight * np.bincount(ids, hi-lo, minlength=count)
             if not np.all(np.maximum(gap[oversized], upper[oversized]-lower[oversized]) <= precision):
+                if curvature is not original:
+                    return None, None, None
                 raise ValueError("normal area refinement exceeded the working set")
         if not len(rows):
             return rows, None, None
@@ -1732,6 +1761,8 @@ def _normal_area(cells, source, curvature, normals, limit, precision, *, panel=N
     hull = None
     while depth < np.finfo(float).nmant:
         rows, edge, hull = select(cells, ids, depth, hull)
+        if rows is None:
+            return None, None, samples
         if not len(rows):
             if not pending:
                 return lower, upper, samples
@@ -1743,6 +1774,20 @@ def _normal_area(cells, source, curvature, normals, limit, precision, *, panel=N
             # Their siblings have already contributed to the area sums.
             available += size
             rows = np.arange(len(ids))
+        # Unlike a peak search, a contour can start with only one triangle
+        # and grow to thousands of cells. Revisit the grid once a batch
+        # can pay for every Bezier rectangle that fits the net budget.
+        if refine and len(rows) * _normal_cell_bytes(panel) >= _BASIS_CACHE_MAX_ENTRY:
+            refine = False
+            levels = _normal_depth(panel, cells, rows)
+            if levels > 2:
+                # Bound the original triangles, including the full span
+                # rectangles of any paused or restarted facets.
+                local = _normal_second_bounds(panel, roots[:, :, :2].reshape(-1, 2),
+                                              np.arange(3*count).reshape(-1, 3), finer=True, extra=levels-2)
+                if (local < curvature).any():
+                    curvature = np.minimum(curvature, local)
+                del local
         cells = _bisect_cells(cells, rows, edge, 2)
         _midpoint_normals(cells, normals)
         # Copy signed values in the same corner order as the normals.
@@ -1752,6 +1797,8 @@ def _normal_area(cells, source, curvature, normals, limit, precision, *, panel=N
         samples += len(rows)
         del rows, edge
         depth += 1
+    if curvature is not original:
+        return None, None, samples
     raise ValueError("could not resolve normal area to the requested precision")
 
 
