@@ -319,7 +319,7 @@ def summary(d):
         lines = [r["lines"] for r in rows if r["ev"] == "hot"]
         if lines:                         # a main thread waiting on its workers says nothing
             hot.update({k: v for k, v in lines[-1].items()
-                        if not k.endswith(("> wait", "> _try_wait", "> main", "> poll", ") main"))})
+                        if "membudget.py:watch" not in k and not k.endswith(("> wait", "> _try_wait", "> main", "> poll", ") main"))})
     missing = sorted({r["name"] for rows in procs.values() for r in rows if r["ev"] == "missing"})
     return {**info, "stages": dict(stage_seconds(procs, info["start"], info["end"]).most_common()),
             "solves": len(solves), "solveSeconds": round(sum(s["took"] for s in solves), 1),
