@@ -182,6 +182,12 @@ def test_a_quantity_is_that_many_parts_and_a_part_too_big_is_said_before_the_run
     assert not rep["ready"] and any(m["id"] == "cell.fit" for m in rep["missing"])
 
 
+def test_a_figure_can_be_told_unasked(world):
+    brief, rep = world([_board()], **BOARD, answers={"board.margin": "0.1", "board.mass": "9"})
+    assert brief["components"][0]["margin"] == 0.1 and brief["components"][0]["mass"] == 0.009
+    assert rep["sources"]["components.board.margin"]["kind"] == "given" and evalbom.unsaid(brief, rep) == []
+
+
 def test_a_misspelt_answer_is_refused(world):
     with pytest.raises(ValueError, match="bord.mass"):
         world([_board(None)], **BOARD, answers={"bord.mass": "6"})

@@ -34,6 +34,8 @@ python -m loadpath product form.stl parts.csv --use hand --out out/ --answer boa
 | `PART.MOUTH.opening` | a side and a place on it, `-y@0,3.2`, or `none` | where the board's other ports put it, else closed in |
 | `OPENING.shows` | a part and its side, `board:-y`, or `air` | air |
 
+A figure nobody asked about can be told the same way: `mass` (g), `watts`, `maxTemp` (C), `growth`, `tolerance` and `margin` (mm), as `board.margin=0.1`.
+
 With nothing needed missing, `out/product.brief.json` is a brief like any other: read it, change it, run it again. `--run` hands it to
 `loadpath enclosure --run`. Over MCP the same is `loadpath_product`.
 

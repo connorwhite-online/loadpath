@@ -545,7 +545,10 @@ def make_brief(form, bom, out_dir, use=None, material=None, process=None, base_d
             say.put(at + "installedOn", Figure(p.on, "given", "the list or the board's own file"))
         else:
             c["place"] = "auto"
-        for k in FIGURES:
+        for k in (*FIGURES, "margin"):                       # a figure nobody asked about can be told all the same: board.margin=0.1
+            if f"{p.id}.{k}" in say.answers and f"{p.id}.{k}" not in say.used:
+                say.used.add(f"{p.id}.{k}")
+                p.figures[k] = Figure(round(_numbers(say.answers[f"{p.id}.{k}"], 1, f"{p.id}.{k}")[0] * (1e-3 if k == "mass" else 1.0), 9), "given")
             if isinstance(p.value(k), (int, float)):             # (a cell's three tolerances are interiorfits' own, by its kind)
                 c[k] = say.put(at + k, p.figures[k], f"{p.name}: {k}")
         for k, v in p.component.items():

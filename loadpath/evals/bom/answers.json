@@ -2,7 +2,7 @@
  "_what": "What each list's lines are, read by hand from the maker's own documents on 2026-12-31. `rest` is the role of every line not named in `lines`; `has` are words that name one line. `is`: the maker's parts (file names in the interiors folder) the line stands for; `each`: one of them is one piece of the line. `given`: what the person says beside the list, the same as the hand-written brief so the two plans compare. `said`: what the person answers when that question is asked, from the same documents; a question with no answer here has its offer accepted.",
  "tinywatch": {
   "list": "tinywatch.md",
-  "from": "The seller's page for revision P10, https://www.lectronz.com/products/tinywatch-s3 (what is in the box, the 502530 cell they tried, two M2 screws, three buttons, a haptic motor with adhesive), and the case folder of github.com/TinyWATCH-S3/3D-Case-Models at a68a7dfb, read 2026-12-31. The wording is ours. The cell is the maker's; our hand-written brief has a smaller one (402025).",
+  "from": "The seller's page for revision P10, https://www.lectronz.com/products/tinywatch-s3 (what is in the box, the 502530 cell they tried, two M2 screws, three buttons, a haptic motor with adhesive), and the case folder of github.com/TinyWATCH-S3/3D-Case-Models at a68a7dfb, read 2026-12-31. The wording is ours. The cell is the maker's; our hand-written brief has a smaller one (402025). Said when asked: the display and the board as loadpath.evals.interiors.tinywatch has them (the maker gives neither the display's size nor any weight: they are that module's assumptions, so the display's size error means nothing).",
   "files": {
    "TinyWatch_S3_P10.step": "tinywatch-pcb-step"
   },
@@ -88,7 +88,11 @@
     "Case button"
    ]
   },
-  "said": {}
+  "said": {
+   "display-4.size": "32.7x39.1x1.8, 7 g",
+   "zmax1.shows": "display-4:+z",
+   "board.mass": "6"
+  }
  },
  "multisensor": {
   "list": "multisensor.csv",
