@@ -11431,3 +11431,30 @@ but the roof's direction variation rose 2.6% and the negative-X door's
 peak centre error rose 2.1%. The balanced cubic fit gave the lowest
 aggregate direction variation. These sampled errors leave the maximum
 between samples unbounded. The default loss remains quadratic.
+
+## Generated surfaces
+
+Run `python -m loadpath.evals.surfaces.run` from the checkout with the surface
+extra. Each JSON in `loadpath/evals/surfaces/cases` selects a generator or
+names a STEP relative to the JSON file, e.g. `{"step": "housing.step"}`.
+The grader sees only the exported STEP. Peaks exclude designated creases.
+A dash means no graded edge. Each column takes its own worst edge.
+
+On 2026-12-31 the six-section handheld pod in `examples/freeform/pod.py`
+gave the following readings (14.32 s together on four Xeon 8573C cores
+with one BLAS thread and warm caches).
+
+| Build | Graded | G0 mm | G1 deg | G2 /mm | Stripe kink deg | Stripe jump | Class |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| G1 | 13/13 | 0.000393 | 0.04375 | 0.069574 | 180 | 27.364 | none |
+| G2 | 13/13 | 0.000393 | 0.04375 | 0.000239 | 7.904 | 0.095 | none |
+
+Both have zero open edges and four faces over the extrema limit.
+The G2 build still exceeds the one-degree stripe kink limit.
+
+`tests/test_surface_suite.py` checks the same path on two sewn patches.
+The grader recovered both injected tilts (0.05 and 0.25 degrees) and
+both curvature jumps (0.005 and 0.05 per mm) within 1e-9 in their units.
+It flagged the larger tilt and the larger curvature jump (a stripe ending).
+The flat control and both smaller changes passed. These examples check
+the implementation of the limits. Human visibility still needs independent evidence.
