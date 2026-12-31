@@ -1342,11 +1342,13 @@ class _Rim:
     0.2 mm inside where it would be), and it is not the wall: the wall is
     what lies within a skin thickness of the exterior's outer faces. `room`
     measures from those alone, near openings no deeper than the skin; a
-    longer passage keeps the lining it needs as its wall."""
+    longer passage keeps the lining it needs as its wall, beside another
+    opening's bead too (a board case's USB port took half the lining of the
+    two button holes next to it, and left it torn)."""
 
     def __init__(self, exterior, skin, op_shapes):
         from .shapes import MeshShape
-        self.skin, self.near, self.mesh, self.tree = float(skin), [], None, None
+        self.skin, self.near, self.mesh, self.tree, self.lined = float(skin), [], None, None, None
         m = getattr(exterior, "mesh", None)
         if m is None or not isinstance(exterior, MeshShape):
             return
@@ -1365,9 +1367,20 @@ class _Rim:
         if not drop.any() or drop.all():
             return
         self.mesh = (np.asarray(m.vertices, float), F[~drop].astype(np.int64))
+        lined = np.zeros(len(F), bool)
         for o, f in cut.items():
             if f.any() and self.outer(m.vertices[np.unique(F[f])]).max() <= self.skin + 0.5:
                 self.near.append(op_shapes[o]["region"])
+            else:
+                lined |= f
+        if lined.any():
+            self.lined = _Rim.__new__(_Rim)
+            self.lined.mesh, self.lined.tree = (self.mesh[0], F[lined].astype(np.int64)), None
+
+    def walls(self, p):
+        """mm to the faces that keep their skin: the exterior's outer ones and the long passages'."""
+        d = self.outer(p)
+        return d if self.lined is None else np.minimum(d, self.lined.outer(p))
 
     def outer(self, p):
         """mm to the exterior's outer faces."""
@@ -1391,7 +1404,7 @@ class _Rim:
             i = np.flatnonzero((np.asarray(e) < 0) & (np.asarray(e) > -2.0 * self.skin - 1.0) & (out == -np.inf))
             i = i[g.sdf(pts[i]) < self.skin + 1.0]
             if len(i):
-                out[i] = self.outer(pts[i]) - self.skin
+                out[i] = self.walls(pts[i]) - self.skin
         return out
 
 
@@ -1415,7 +1428,7 @@ class _Rim:
             i = np.flatnonzero((e < 4 * step) & (e > -self.skin - 2 * step) & (g.sdf(P) < self.skin + 1.0))
             if not len(i):
                 continue
-            v[i] = np.maximum(self.skin + 0.02 - self.outer(P[i]), e[i] - 2 * step)
+            v[i] = np.maximum(self.skin + 0.02 - self.walls(P[i]), e[i] - 2 * step)
             # past the skin's own depth it is cavity: cut there too, or a film of it stays
             j = np.flatnonzero((e <= -self.skin - 2 * step) & (g.sdf(P) < self.skin + 1.0))
             v[j] = -step

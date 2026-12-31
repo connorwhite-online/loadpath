@@ -244,6 +244,23 @@ def test_a_row_of_slots_given_as_one_opening_stays_a_row():
     assert bead.contains([[1.3, ys[3] + 1.2, 6.0]])[0] and not bead.contains([[0.9, ys[3] + 1.5, 6.0]])[0]
 
 
+def test_a_deep_hole_keeps_its_lining_beside_a_socket_that_takes_its_own():
+    import trimesh
+
+    from loadpath.placement import _Rim
+    from loadpath.shapes import MeshShape, sweep
+    box = lambda lo, hi: trimesh.creation.box(bounds=[lo, hi])
+    socket, hole = box([-1, 4, 4], [1.0, 9, 8]), box([-1, 10.5, 4], [3.0, 13, 8])
+    ext = MeshShape(trimesh.boolean.difference([box([0, 0, 0], [20, 20, 12]), socket, hole], engine="manifold"))
+    ops = {k: {"shape": MeshShape(m), "region": sweep(MeshShape(m), (1.0, 0, 0), 1.2)} for k, m in (("socket", socket), ("hole", hole))}
+    rim = _Rim(ext, 1.0, ops)
+    lining, own = [1.6, 10.0, 6.0], [1.4, 6.0, 6.0]                   # half a wall from the hole; behind the socket's edge
+    bead, = rim.bead(ext)
+    assert bead.is_watertight and not bead.contains([lining])[0] and bead.contains([own])[0]
+    room = rim.room(np.array([lining, own]), ext.sdf(np.array([lining, own])))
+    assert room[0] < -0.4 and room[1] > 0.3
+
+
 def test_openings_are_read_once_until_their_file_changes(tmp_path):
     import os
 
