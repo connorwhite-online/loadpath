@@ -266,6 +266,37 @@ def test_a_line_network_with_t_points_lays_as_faces():
     assert free == 0 and BRepCheck_Analyzer(shape).IsValid()
 
 
+def test_mean_value_map_reproduces_a_plane_with_an_obtuse_fan():
+    # The interior vertex lies close to an edge. Mean value weights
+    # reproduce linear functions even when a cotangent would be negative.
+    p = np.array([[0., 0., 0.], [1., 0., 0.], [1., 1., 0.], [0., 1., 0.], [.4, .02, 0.]])
+    t = np.array([[i, (i+1) % 4, 4] for i in range(4)])
+    ids, uv, folds, *_ = sl._harmonic(p, t, np.arange(4), p[:4, :2],
+                                      np.tile([0., 0., 1.], (5, 1)), mean_value=True)
+    assert not folds
+    np.testing.assert_allclose(uv, p[ids, :2])
+
+
+def test_fewer_extrema_on_a_t_junction_without_losing_fit():
+    from OCP.BRepCheck import BRepCheck_Analyzer
+    from loadpath import classa
+
+    fine = _fine(_cube())
+    net = _cube_network(fine)
+    def read(grid):
+        surfaces, report = sl.lay_network(fine, net, 0.02, extrema_grid=grid)
+        shape, free = subd.to_brep(surfaces)
+        assert not free and BRepCheck_Analyzer(shape).IsValid()
+        assert not report["folded"] and report["faces"] == 7
+        return sum(row["extrema"] for row in classa.face_metrics(shape, grid=36)), report
+
+    before, old = read(None)
+    after, new = read(36)
+    assert after < before
+    for a, b in zip(old["rectangles"], new["rectangles"]):
+        assert b["p99"] <= a["p99"] and b["max"] <= a["max"]
+
+
 if __name__ == "__main__":
     import time
 

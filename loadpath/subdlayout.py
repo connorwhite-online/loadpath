@@ -61,6 +61,8 @@ fine cage 1872 quads): 6 faces sew into a valid solid; the input mesh's
 p99 distance to them 1.01 mm against 0.99 to S itself; G1 median 0.1
 degrees along the lines; 57 s. tests/test_subdlayout.py: a cube layout on
 a bulged twice-subdivided cube, within 0.02 mm at every sample.
+Optional mean value maps checked against the same ribbon fit on
+CarConcept and three bench forms (benchmarks.layout_extrema).
 """
 from __future__ import annotations
 
@@ -546,7 +548,7 @@ def _loop_uv(Vg, paths, smooth):
     return np.concatenate(ids), np.concatenate(uv)
 
 
-def _harmonic(P, Tr, bid, buv, N, fix=None):
+def _harmonic(P, Tr, bid, buv, N, fix=None, mean_value=False):
     """Tutte/harmonic map of a disk of triangles onto its boundary's
     polygon: (vertices, uv, folded triangles). `fix`: {0 or 1: (S vertex
     ids, values)}, inner vertices whose u (0) or v (1) is held too (a line
@@ -563,12 +565,26 @@ def _harmonic(P, Tr, bid, buv, N, fix=None):
     for k in range(3):
         i, j, o = t[:, k], t[:, (k + 1) % 3], t[:, (k + 2) % 3]
         u, v = X[i] - X[o], X[j] - X[o]
-        c = 0.5 * np.einsum("ij,ij->i", u, v) / np.maximum(np.linalg.norm(np.cross(u, v), axis=1), 1e-300)
-        I += [i, j]
-        J += [j, i]
-        W += [c, c]
+        dot = np.einsum("ij,ij->i", u, v)
+        cross = np.linalg.norm(np.cross(u, v), axis=1)
+        if mean_value:
+            # Floater's mean value coordinates: tan(half the angle at o)
+            # divided by edge length. Use the conjugate for obtuse angles.
+            if np.any(cross == 0):
+                raise LayoutError("degenerate triangle in mean value map")
+            a, b = np.linalg.norm(u, axis=1), np.linalg.norm(v, axis=1)
+            tan = np.where(dot >= 0, cross / np.maximum(a * b + dot, 1e-300), (a * b - dot) / cross)
+            I += [o, o]
+            J += [i, j]
+            W += [tan / a, tan / b]
+        else:
+            c = 0.5 * dot / np.maximum(cross, 1e-300)
+            I += [i, j]
+            J += [j, i]
+            W += [c, c]
     I, J, W = np.concatenate(I), np.concatenate(J), np.concatenate(W)
-    W = np.maximum(W, 1e-3 * np.abs(W).mean())
+    if not mean_value:
+        W = np.maximum(W, 1e-3 * np.abs(W).mean())
     n = len(vs)
     A = sp.coo_matrix((W, (I, J)), shape=(n, n)).tocsr()
     Lp = (sp.diags(np.asarray(A.sum(1)).ravel()) - A).tocsr()
@@ -951,19 +967,19 @@ def _fit_rect(uv, X, J, nu, nv, sides, tol, orient, stars=(), log=None, maxpoles
     return C.reshape(mu, mv, 3), bu, bv, r
 
 
-def _samples(P, Tr, bid, buv, NS, nu, nv, reach, align=None, src=None):
+def _samples(P, Tr, bid, buv, NS, nu, nv, reach, align=None, src=None, mean_value=False):
     """A region's harmonic map and the samples its face is fitted to:
     (X, uv, J, orient, info). `src`: (source points, their closest S
     triangles, barycentric weights, distances, mask of the region's
     triangles among all of S's): the source's points carried in through
     the map; else S's own vertices and triangle centroids."""
     from scipy.spatial import cKDTree
-    vs, UV, fold, J, tl, orient = _harmonic(P, Tr, bid, buv, NS)
+    vs, UV, fold, J, tl, orient = _harmonic(P, Tr, bid, buv, NS, mean_value=mean_value)
     extra, aligned_n = ((), ()), 0
     if align:
         fix, extra = _aligned(P, vs, UV, align, nu, nv, reach)
         if fix:
-            got = _harmonic(P, Tr, bid, buv, NS, fix=fix)
+            got = _harmonic(P, Tr, bid, buv, NS, fix=fix, mean_value=mean_value)
             if got[2] <= fold:
                 vs, UV, fold, J, tl, orient = got
                 aligned_n = len(extra[0]) + len(extra[1])
@@ -1006,7 +1022,43 @@ def _samples(P, Tr, bid, buv, NS, nu, nv, reach, align=None, src=None):
                                   outside=int((~inside).sum()))
 
 
-def lay_on(fine, layout, tolerance, level=4, progress=None, _only=None, piece=None, align=None, source=None):
+def _face_extrema(poles, u, v, grid):
+    """Class-A comb on one full rectangular face, before sewing."""
+    from . import classa, surfacing
+
+    face = surfacing.Surface(poles, uknots=_knots(u / u[-1]), vknots=_knots(v / v[-1])).face()
+    return classa.face_metrics(face, grid=grid)[0]["extrema"]
+
+
+def _fit_region(P, triangles, bid, buv, normals, nu, nv, reach, sides, tol, stars, log,
+                src, extrema_grid, align=None):
+    """Compare two maps on the same points, side curves and ribbon fields.
+    Checked on the seven-face T-junction, CarConcept and generated bench forms."""
+    def fit(mean_value):
+        X, uv, J, orient, info = _samples(P, triangles, bid, buv, normals, nu, nv, reach,
+                                         align=align, src=src, mean_value=mean_value)
+        result = _fit_rect(uv, X, J, nu, nv, sides, tol, orient, stars, log=log,
+                           extra=info["extra"], slack=info["slack"])
+        return result, info
+
+    base, info = fit(False)
+    if extrema_grid is None:
+        return base, info
+    try:
+        alt, other = fit(True)
+        if (other["folded"] <= info["folded"] and other["aligned"] >= info["aligned"]
+                and other["outside"] == info["outside"] and np.isfinite(alt[0]).all()
+                and alt[3].max() <= base[3].max()
+                and np.percentile(alt[3], STOP_Q) <= np.percentile(base[3], STOP_Q)
+                and _face_extrema(*alt[:3], extrema_grid) < _face_extrema(*base[:3], extrema_grid)):
+            return alt, other
+    except (LayoutError, ValueError, np.linalg.LinAlgError, RuntimeError) as exc:
+        log(f"mean value map refused ({exc})")
+    return base, info
+
+
+def lay_on(fine, layout, tolerance, level=4, progress=None, _only=None, piece=None, align=None, source=None,
+           extrema_grid=None):
     """The layout cage's rectangles as B-spline faces of the fine cage's
     limit surface: (surfaces, report), a surface ("nurbs", poles, u
     breakpoints, v breakpoints) as subd.to_brep takes it. Raises
@@ -1017,7 +1069,9 @@ def lay_on(fine, layout, tolerance, level=4, progress=None, _only=None, piece=No
     faces are fitted to instead of S's own points, each carried to its
     rectangle through S's closest triangle; a point counts as missed only
     past S's own miss of it (so the tolerance is held against S's reading
-    of the source, and the knots go where S reads it better than the face)."""
+    of the source, and the knots go where S reads it better than the face).
+    With extrema_grid set, try a mean value map too and keep it only for
+    fewer Class-A comb extrema on that grid without worse p99 or peak miss."""
     from scipy.spatial import cKDTree
 
     from . import subd
@@ -1140,13 +1194,6 @@ def lay_on(fine, layout, tolerance, level=4, progress=None, _only=None, piece=No
             continue
         nu, nv = Vg.shape[0] - 1, Vg.shape[1] - 1
         bid, buv = _loop_uv(Vg, paths, smooth)
-        X, UV, J, orient, info = _samples(P, T[lab == owner[ri]], bid, buv, NS, nu, nv, reach, align=align,
-                                          src=(src, sf, sw, sd, T, lab == owner[ri]) if source is not None else None)
-        vs_n, fold = info["samples"], info["folded"]
-        slack, extra = info["slack"], info["extra"]
-        folds += fold
-        aligned_n += info["aligned"]
-        dropped += info["outside"]
         sides = []
         for run in ([Vg[i, 0] for i in range(nu + 1)], [Vg[nu, j] for j in range(nv + 1)],
                     [Vg[i, nv] for i in range(nu + 1)], [Vg[0, j] for j in range(nv + 1)]):
@@ -1156,7 +1203,14 @@ def lay_on(fine, layout, tolerance, level=4, progress=None, _only=None, piece=No
             li, t, sg = ws[0]
             sides.append((fitted[li][0], fitted[li][1], (float(t), sg), nfields[li]))
         stars_at = [(i, j) for i in (0, nu) for j in (0, nv) if layout.valence[Vg[i, j]] != 4]
-        C, bu, bv, r = _fit_rect(UV, X, J, nu, nv, sides, tolerance, orient, stars_at, log=log, extra=extra, slack=slack)
+        mask = lab == owner[ri]
+        (C, bu, bv, r), info = _fit_region(
+            P, T[mask], bid, buv, NS, nu, nv, reach, sides, tolerance, stars_at, log,
+            (src, sf, sw, sd, T, mask) if source is not None else None, extrema_grid, align)
+        vs_n, fold = info["samples"], info["folded"]
+        folds += fold
+        aligned_n += info["aligned"]
+        dropped += info["outside"]
         worst = max(worst, float(r.max()))
         allr.append(r)
         pole_count += C.shape[0] * C.shape[1]
@@ -1361,7 +1415,7 @@ def _chains(segs, regions, tangent, kink, through=-0.8, alive=None):
     return chains, clash, turned
 
 
-def lay_network(fine, network, tolerance, level=4, progress=None, source=None):
+def lay_network(fine, network, tolerance, level=4, progress=None, source=None, extrema_grid=None):
     """A closed line network's regions as B-spline faces of the fine
     cage's limit surface S: (surfaces, report), as `lay_on` returns.
     `network`: {"lines": [{"points"}], "regions": [{"sides": four lists
@@ -1377,7 +1431,8 @@ def lay_network(fine, network, tolerance, level=4, progress=None, source=None):
     line's averaged normal field, knots halved until the face reads the
     samples (S's points, or `source`'s, with S's own miss as slack).
     Regions the network leaves open (no region) are left out of the
-    surfaces and counted in the report."""
+    surfaces and counted in the report. extrema_grid compares two maps
+    per face as in lay_on."""
     from scipy.spatial import cKDTree
 
     from . import subd
@@ -1554,12 +1609,12 @@ def lay_network(fine, network, tolerance, level=4, progress=None, source=None):
                 cb = (pb - x) / np.linalg.norm(pb - x)
                 if abs(np.degrees(np.arccos(np.clip(ca @ cb, -1, 1))) - 90.0) > 30.0:
                     stars_at.append((i, j))
-            X, UV, J, orient, info = _samples(P, T[lab == own], bid, buv, NS, nu, nv, reach,
-                                              src=(src, sf, sw, sd, T, lab == own) if source is not None else None)
+            mask = lab == own
+            (C, bu, bv, r), info = _fit_region(
+                P, T[mask], bid, buv, NS, nu, nv, reach, sides, tolerance, stars_at, log,
+                (src, sf, sw, sd, T, mask) if source is not None else None, extrema_grid)
             folds += info["folded"]
             dropped += info["outside"]
-            C, bu, bv, r = _fit_rect(UV, X, J, nu, nv, sides, tolerance, orient, stars_at, log=log,
-                                     slack=info["slack"])
         except (LayoutError, np.linalg.LinAlgError, ValueError, IndexError, KeyError, TypeError) as e:
             skipped.append((ri, str(e)))
             log(f"network region {ri}: left out ({e})")

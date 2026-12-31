@@ -28,8 +28,16 @@ What a perfect result needs:
 1. **Layout where a designer puts it.** Face edges on curvature crests and valleys, not only creases, so each face
    is one sweep with at most one peak. Measured so far (`curvenet.py`, `linenet.py`, `bandfit.py`): faces between
    lines have 1-6 extrema where the six-face layout has 18-26, but a fitted face still sits at a median of 10-14.
-   The remaining ripple traces to the normal field of the G1 ribbon the layout holds at each edge; fairing the
-   ribbon normals changed nothing. Open.
+   Reconstructing ribbon normals alone changed the regenerated car median from 13 to 13 (#150).
+   With `extrema_grid=36`, `subdlayout.lay_network` and `lay_on` also try mean value coordinates.
+   They keep a face only for fewer extrema without increasing its p99 or peak excess miss or map folds.
+   Reproduce with `python -m loadpath.benchmarks.layout_extrema --car CarConcept.glb` using the Khronos
+   sample linked in [CLASS-A.md](CLASS-A.md). This rebuilds a different network from the December 14 run.
+   Of 507 regions, the same 138 laid, 30 improved and none worsened. Mean extrema 13.86 to 13.46,
+   median 13 both ways. Both had 11 folded triangles and a p99 excess miss of 0.194 mm. The fit stage
+   took 8.49 and 15.06 s on four shared EPYC cores. The default still fits once. Across six faces each,
+   mouse, bottle and remote totals went from 98, 122, 152 to 98, 114, 151. All three sewed closed,
+   but the worst tangent jumps remain near 90 degrees. The comb alone cannot certify the joins.
 2. **The right face type.** Degree-5 single-span faces removed the knot ripple. They need G2 joins to their
    neighbours.
 3. **A target that is not noise.** A lumpy mesh cannot say whether a bump is intended. Concept images, marked
