@@ -1,0 +1,66 @@
+{
+ "truth-full": {
+  "so-arm-base-mount-stall": {
+   "peakGB": 5.22,
+   "seconds": 1842,
+   "allowedGB": 14.76,
+   "commit": "2b28189"
+  },
+  "syringepump-carriage-stall": {
+   "peakGB": 11.65,
+   "seconds": 2474,
+   "allowedGB": 14.39,
+   "commit": "2b28189"
+  },
+  "voron-uhp-mount-psu-weight": {
+   "peakGB": 1.64,
+   "seconds": 288,
+   "allowedGB": 15.13,
+   "commit": "2b28189"
+  },
+  "voron-umbilical-mount-chain": {
+   "peakGB": 3.18,
+   "seconds": 728,
+   "allowedGB": 14.74,
+   "commit": "2b28189"
+  }
+ },
+ "full": {
+  "arm-link": {
+   "peakGB": 3.84,
+   "seconds": 137,
+   "allowedGB": 13.37,
+   "commit": "3e4750c"
+  },
+  "arm-link-cast": {
+   "peakGB": 4.75,
+   "seconds": 277,
+   "allowedGB": 13.56,
+   "commit": "b1a9a9b"
+  },
+  "arm-link-sandwich": {
+   "peakGB": 7.24,
+   "seconds": 599,
+   "allowedGB": 13.47,
+   "commit": "b1a9a9b"
+  },
+  "intercooler-pod-core": {
+   "peakGB": 13.18,
+   "seconds": 393,
+   "allowedGB": 13.6,
+   "commit": "b1a9a9b"
+  },
+  "lpbf-intercooler-core": {
+   "peakGB": 1.4,
+   "seconds": 41,
+   "allowedGB": 13.49,
+   "commit": "b1a9a9b"
+  },
+  "motor-mount": {
+   "peakGB": 4.16,
+   "seconds": 293,
+   "allowedGB": 13.46,
+   "commit": "b1a9a9b"
+  }
+ }
+}
