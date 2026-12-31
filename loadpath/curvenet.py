@@ -1,4 +1,7 @@
 """
+For drawn curves without a mesh, quintic_strip fits one row of C2
+patches. Checked on a piecewise polynomial and the freeform pod sections.
+
 Character lines read the way a surfacer reads them: from sections that
 no fair curve can follow.
 
@@ -357,3 +360,40 @@ def character_lines(mesh, band, spacing=None, axes=None, step=None, progress=Non
     if progress:
         progress(f"curvenet: {rep['lines']} lines ({rep['creases']} creases) from {rep['cuts']} cuts on {rep['sections']} sections")
     return out, rep
+
+
+def quintic_strip(network, joins, samples=(80, 80)):
+    """Fit an open strip of single-span degree-five faces to drawn curves.
+
+    network(u, v) evaluates the surface between the curves on a tensor grid
+    of parameter vectors in [0, 1], returning (nu, nv, 3). joins are interior
+    v stations in increasing order. The least-squares fit approximates the
+    curves, it does not interpolate them. Chebyshev nodes sample more densely
+    near the free ends. A triple knot leaves two continuous derivatives in
+    the common parameter, hence G2 wherever the surface is regular.
+    """
+    from scipy.interpolate import BSpline
+    from .surfacing import Surface
+
+    cuts = np.asarray(joins, float)
+    if cuts.ndim != 1 or not np.all(np.diff(np.r_[0., cuts, 1.]) > 0):
+        raise ValueError("joins must increase strictly inside (0, 1)")
+    u, v = [(1 - np.cos(np.linspace(0, np.pi, n))) / 2 for n in samples]
+    points = np.asarray(network(u, v), float)
+    if points.shape != (len(u), len(v), 3) or not np.isfinite(points).all():
+        raise ValueError("expected a finite (nu, nv, 3) network grid")
+
+    def inverse(params, breaks):
+        knots = np.repeat(np.r_[0., breaks, 1.], [6] + [3]*len(breaks) + [6])
+        basis = BSpline.design_matrix(params, knots, 5).toarray()
+        if np.linalg.matrix_rank(basis) < basis.shape[1]:
+            raise ValueError("too few samples to resolve all quintic spans")
+        return np.linalg.pinv(basis), knots
+
+    a, _ = inverse(u, [])
+    b, knots = inverse(v, cuts)
+    net = np.einsum("ia,jb,abc->ijc", a, b, points, optimize=True)
+    # Only split after fitting. Knot insertion changes no point or derivative.
+    strip = Surface(net, 5, 5, vknots=knots)
+    poles = strip.insert_knots(v=np.repeat(cuts, 2)).poles
+    return [Surface(poles[:, j:j+6], 5, 5) for j in range(0, poles.shape[1] - 1, 5)]

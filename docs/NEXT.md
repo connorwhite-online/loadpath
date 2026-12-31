@@ -42,7 +42,7 @@ rules for machined, moulded and sheet parts (broad). Parts are for any manufactu
 with no original to compare against: continuity across edges (G0, G1, G2), curvature jump, and zebra and highlight
 stripes, all of which `loadpath surface-check` reads from a STEP alone. Use the [surface suite](CLASS-A.md#generated-surfaces) for
 [#140](https://github.com/connorwhite-online/loadpath/issues/140) blends and edge transitions loadpath makes; [#141](https://github.com/connorwhite-online/loadpath/issues/141) skins of optimized parts and
-generated exteriors; [#142](https://github.com/connorwhite-online/loadpath/issues/142) surfaces from curves and concept images (hard). Surfaces of imported designs (crisp
+generated exteriors. Surfaces of imported designs (crisp
 rounded corners, creased shells, Class-A cars) are kept as reserve pieces R1 to R5 and the Toward-a-general-kernel list below.
 
 **F6. Function parts with no route today.** [#143](https://github.com/connorwhite-online/loadpath/issues/143) snap fits and living hinges by strain; [#144](https://github.com/connorwhite-online/loadpath/issues/144) ducts from

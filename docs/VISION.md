@@ -88,3 +88,25 @@ Not more tools. In order of weight:
 5. **Paid, only if needed:** a university or makerspace tensile tester, or licensed datasets for internal use.
 
 Rules: never tune on the held-out benchmark; record each source's licence and provenance next to its data.
+
+## Faces from drawn sections (2026-12-31, #142)
+
+`python -m loadpath.evals.surfaces.run curves` builds the upper half of the
+freeform pod from six half ellipses and cubic rails, with a join at 48 of
+118 mm. No mesh or picture lines enter the fit. The ordinary Gordon fit
+and `curvenet.quintic_strip` both went through STEP and the same Class-A
+check without a reference (3.05 s together on four Xeon 8573C cores,
+one BLAS thread).
+
+| Fit | Extrema per face | G1 deg | G2 /mm | Class |
+| --- | --- | --- | --- | --- |
+| Cubic | 3, 3 | 3.23e-10 | 3.95e-12 | none |
+| Single-span quintics | 1, 1 | 2.72e-11 | 7.10e-14 | A |
+
+Separately, the largest distance to the drawn network at matching parameters
+on a 101 by 101 grid per face fell from 0.476 to 0.0171 mm. Solving for
+independent Bezier nets with equal position, slope and second derivative
+gave the same 0.0171 mm on the same Chebyshev samples. A common spline with
+triple knots needs no constraint matrix. This covers an open strip with
+regular joins. It does not establish a grade for a closed skin or infer
+depth from a single image.

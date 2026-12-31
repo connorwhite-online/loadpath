@@ -31,3 +31,15 @@ def test_known_break(tmp_path, angle, curvature, failure):
     # A flat side has no visible stripe to turn. A stripe can still end.
     assert result["stripeKink"] == pytest.approx(0., abs=1e-9)
     assert (result["stripeJump"] > 1) == (failure == "kink")
+
+
+def test_curve_network_after_step():
+    rows = dict(run.results(run.CASES / "curves.json"))
+    assert set(rows) == {"curves-cubic", "curves-quintic"}
+    for row in rows.values():
+        assert row["counts"]["graded"] == 1
+        assert len(row["extrema"]) == 2
+    fit = rows["curves-quintic"]
+    assert fit["class"] in {"A", "A+"}
+    assert max(fit["extrema"]) <= 1
+    assert fit["G1"] < 1e-7 and fit["G2"] < 1e-9

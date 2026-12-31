@@ -44,6 +44,35 @@ def test_box_edges_are_lines():
         assert ln["kind"] == "crease"
 
 
+def test_quintic_strip_unequal_spans():
+    # A truncated cubic is C2 at each station and exactly representable.
+    def network(u, v):
+        x, y = np.meshgrid(u, v, indexing="ij")
+        z = x**5*y + np.maximum(y-.2, 0)**3 - np.maximum(y-.7, 0)**3
+        return np.stack((x, y, z), axis=-1)
+
+    breaks = [0., .2, .7, 1.]
+    faces = curvenet.quintic_strip(network, breaks[1:-1])
+    assert len(faces) == 3
+    t = np.linspace(0, 1, 27)
+    for face, a, b in zip(faces, breaks, breaks[1:]):
+        assert face.poles.shape == (6, 6, 3)
+        assert face.udeg == face.vdeg == 5
+        np.testing.assert_allclose(face(t, t), network(t, a+(b-a)*t), atol=1e-12)
+
+
+def test_quintic_strip_refuses_unresolved_spans():
+    import pytest
+
+    def flat(u, v):
+        return np.zeros((len(u), len(v), 3))
+
+    with pytest.raises(ValueError, match="increase"):
+        curvenet.quintic_strip(flat, [.4, .4])
+    with pytest.raises(ValueError, match="too few"):
+        curvenet.quintic_strip(flat, [.5], samples=(8, 8))
+
+
 if __name__ == "__main__":
     test_fair_curve_stays_in_band_and_flattens_ripple()
     test_cuts_at_the_corners_of_a_rounded_profile()
