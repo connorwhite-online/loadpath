@@ -1478,12 +1478,12 @@ def main(argv=None):
     fd.add_argument("a", help="the earlier part's .faces.json")
     fd.add_argument("b", help="the rebuilt part's .faces.json")
     fd.add_argument("--json", action="store_true", help="the whole diff as JSON")
-    ex = sub.add_parser("explain", help="what changed between two finished runs, feature by feature, each with the check "
-                                        "that fails without it (docs/REBUILD.md 4.3)")
-    ex.add_argument("old", help="the earlier run's folder")
-    ex.add_argument("new", help="the later run's folder")
-    ex.add_argument("--no-analysis", action="store_true", help="name the changes only: no finite-element what-ifs")
-    ex.add_argument("--json", action="store_true", help="the whole record as JSON")
+    explain = sub.add_parser("explain", help="what changed between two finished runs, feature by feature, each with the check "
+                                             "that fails without it (docs/REBUILD.md 4.3)")
+    explain.add_argument("old", help="the earlier run's folder")
+    explain.add_argument("new", help="the later run's folder")
+    explain.add_argument("--no-analysis", action="store_true", help="name the changes only: no finite-element what-ifs")
+    explain.add_argument("--json", action="store_true", help="the whole record as JSON")
     ct = sub.add_parser("contacts", help="lint an assembly: which parts touch, seat, clear or interfere, and whether "
                                          "the guide's order and insertion paths work (docpack manifest)")
     ct.add_argument("manifest", help="a docpack manifest with part meshes, steps and optional `mates`")
@@ -1682,7 +1682,7 @@ def main(argv=None):
     asm.add_argument("--cycles", default="", help="life cycles by sample kind, for fatigue: "
                      "dynamic=1e6,pose=1e6,push=1e4,stall=1e3 (stall:j2=... for one joint)")
     asm.add_argument("--out", default="loadpath-out")
-    for sp in (r, lt, h, fg, tu, ed, asm, v, bs, ex, en):
+    for sp in (r, lt, h, fg, tu, ed, asm, v, bs, ex, explain, en):
         sp.add_argument("--quick", action="store_true",
                         help="coarse grid, fewer iterations: a first look in a minute or two (quick.py)")
     # `--direction -x`: argparse reads a value that starts with a dash as a flag
