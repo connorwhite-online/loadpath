@@ -1295,6 +1295,13 @@ def _rim(ext, cut, side, width=0.4):
     return cut.band_spec(ext, side, width)
 
 
+def _on_wall(spec, half):
+    """What passes between the halves passes where their walls meet: the skin within the slice at the cut.
+    The slice alone spans the open middle too, and every cell a load touches is kept solid: a watch's back
+    was a 2.4 mm slab across its whole parting plane before anything was designed (issue 173)."""
+    return {"region": "skin", "shape": spec} if half.get("skin") is not None else {"shape": spec}
+
+
 def _region_side(spec, cut, base_dir):
     from .shapes import shape_from_spec
     try:
@@ -2004,7 +2011,7 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
                     F = _load_force(ld)
                     if m or np.linalg.norm(F) <= 1e-9:
                         continue
-                    loads.append({"shape": _rim_patch(rim_here, ld, study, C, ext, base_dir),
+                    loads.append({**_on_wall(_rim_patch(rim_here, ld, study, C, ext, base_dir), h),
                                   "force": _r(F, 6)})
                 lcs.append({**copy.deepcopy(lc), "loads": loads})
         if not sup:
@@ -2013,7 +2020,7 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
                 sup = [{"shape": _desk(ext, C)}]
             else:
                 # sits on the base along its rim
-                sup = [{"shape": _rim(ext, C, "cover")}]
+                sup = [_on_wall(_rim(ext, C, "cover"), h)]
         if side == "base":
             # what the cover carries comes into the base along the seam: each
             # case acting only on the cover, its resultant on the base's rim
@@ -2025,7 +2032,7 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
                 F = sum((_load_force(ld) for ld in lc.get("loads") or []), np.zeros(3))
                 if np.linalg.norm(F) > 0:
                     lcs.append({"name": f"{lc.get('name', 'case')}-through-seam",
-                                "loads": [{"shape": rim, "force": _r(F, 6)}]})
+                                "loads": [{**_on_wall(rim, h), "force": _r(F, 6)}]})
                     transferred.append(lc.get("name"))
         if joint_loads:
             lcs.append({"name": "snap-pull", "loads": joint_loads})

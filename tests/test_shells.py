@@ -418,3 +418,14 @@ def test_a_case_on_the_other_half_comes_through_the_seam():
     assert len(patch) == 1, press["loads"]
     c = patch[0]["shape"]["shapes"][1]["center"]
     assert abs(c[0] - 15) < 1e-6 and abs(c[1] - 8) < 1e-6 and abs(c[2] - 12.0) < 1e-6, c
+    # and only where the walls meet: a slab across the open middle was pinned solid (issue 173)
+    assert patch[0]["region"] == "skin", patch
+    from loadpath.shapes import shape_from_spec
+    from loadpath.spec import study_from_dict
+    half = {k: v for k, v in r["studies"]["base"].items() if k not in ("preserve", "keepOut", "goal")}
+    half["loadCases"] = [{"name": "press", "loads": patch}]
+    push = study_from_dict(half, base_dir=_DIR).load_cases[0].loads[0]
+    P = np.random.default_rng(0).uniform([-31, -21, 11.6], [31, 21, 12.0], (20000, 3))
+    P = P[push.shape.sdf(P) < 0]
+    depth = -shape_from_spec(st["designSpace"], _DIR).sdf(P)
+    assert len(P) > 50 and depth.max() < 1.5 + 0.2, (len(P), depth.max() if len(P) else None)
