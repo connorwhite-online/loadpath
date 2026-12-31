@@ -346,3 +346,22 @@ a shared four-core EPYC 9V74, 16 GiB. These timings include domain setup
 and exclude confirmation. No candidate is discarded on this evidence.
 The plain arm-link passed again in one outcome (54.246 g, SF 19.01,
 0.484 mm, 533 s study, 617 s wall with the probes running alongside).
+
+## Stall hunt over the shared set (2026-12-31, issue #132)
+
+Tool: `python bench/stalls.py <case>` (seconds per stage, every solve, a flag on a solve over 100 s or 300 iterations);
+the whole table: the `evals` workflow with `stalls` ticked. Box for the numbers here: 4-core, 15 GB cloud container.
+
+| what stood still | before | after | same answer? |
+| --- | --- | --- | --- |
+| tool-grip base, first reconstruct: 135 load regions read the one skin 80 times | 907 s, unfinished | ~110 s | region distances bit for bit |
+| the same reconstruct: the skin's distance grid built 5 times (alone) | 165 s, sweep beside it | 114 s | mesh vertices bit for bit |
+| multigrid setup, padded node blocks, 15M entries | 24.7 s | 2.1 s | bit for bit |
+| row sorts in the strength and mesh checks, 600k rows | 1.21 s | 0.08 s | bit for bit |
+| wall-bracket-fasteners, final tet check, 1.79M dofs x 16 loads (one solve) | 138 s, 24 iterations | 59 s, 24 iterations | every mass and safety factor printed the same to 7 digits or more |
+
+wall-bracket-fasteners as a whole, to its third tet verdict: 2,208 s before, 1,242 s after (tests of mine ran beside the
+first ten minutes or so of the before run); solves over 100 s: 3 before, none after.
+
+Tried and left out: a block CG for the 16 columns (20 iterations for 21); the coarse factor in single precision (a
+200:6:3 bar: 54 iterations for 17); what the coarse solve leaves taken in single (a 1000:2:1 bar: 52 for 32).
