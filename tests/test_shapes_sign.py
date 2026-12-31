@@ -85,6 +85,27 @@ def test_shapes_that_share_an_operand_read_it_once():
             assert np.array_equal(got[id(s)], s.sdf(g))
 
 
+def test_the_compiled_reads_give_the_numpy_ones_bit_for_bit(monkeypatch):
+    import trimesh
+
+    from loadpath import trilerp
+    from loadpath.shapes import Box, GridSDF, HeightField, MeshShape
+
+    if not trilerp.available():
+        return
+    r = np.random.default_rng(1)
+    p = r.uniform(-9, 9, (trilerp.MANY, 3))            # in and past every grid
+    p[:9] = [[-4 + k, 3, -5] for k in range(9)]        # on faces and samples
+    for s in (Box([-3, -4, -5], [1, 3, 3.3]), MeshShape(trimesh.creation.icosphere(2, 5.0)),
+              GridSDF(r.normal(0, 1, (10, 11, 12)), [-4, -4, -5], 0.7),
+              HeightField([.2, .1, 1], [[1, 0, 0], [0, 1, 0]], [-4, -4], 0.5, r.normal(0, 1, (17, 15)), side="above",
+                          offset=0.3, depth=5)):
+        monkeypatch.setattr(trilerp, "MANY", len(p))
+        fast = s.sdf(p)
+        monkeypatch.setattr(trilerp, "MANY", len(p) + 1)
+        assert np.array_equal(fast, s.sdf(p)), type(s).__name__
+
+
 if __name__ == "__main__":
     test_pseudo_normal_sign_matches_the_winding_number()
     test_a_shell_keeps_its_answer_for_a_read_only_grid_only()

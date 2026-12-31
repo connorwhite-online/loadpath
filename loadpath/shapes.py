@@ -78,7 +78,10 @@ class Box(Shape):
     def sdf(self, p):
         # column by column: ~10x faster than the (n, 3) array form, and the
         # field graphs evaluate primitives tens of millions of times
+        from . import trilerp
         p = np.asarray(p, float)
+        if trilerp.many(p):
+            return trilerp.box(p, self.lo, self.hi)
         c = 0.5 * (self.lo + self.hi)
         h = 0.5 * (self.hi - self.lo)
         q0 = np.abs(p[..., 0] - c[0]) - h[0]
@@ -199,9 +202,15 @@ class HeightField(Shape):
         return self._interp(np.asarray(P, float), self.H) + self.offset
 
     def sdf(self, p):
+        from . import trilerp
         P = np.asarray(p, float)
-        gap = P @ self.n - self.height(P)
-        g2 = self._interp(P, self._G[0]) ** 2 + self._interp(P, self._G[1]) ** 2
+        if trilerp.many(P):
+            h, g0, g1 = trilerp.bilinear((self.H, *self._G), P @ self.e1, P @ self.e2, self.origin, self.step)
+            gap = P @ self.n - (h + self.offset)
+        else:
+            gap = P @ self.n - self.height(P)
+            g0, g1 = self._interp(P, self._G[0]), self._interp(P, self._G[1])
+        g2 = g0 ** 2 + g1 ** 2
         d = gap / np.sqrt(1.0 + g2)
         d = d if self.side == "below" else -d
         # bounded: `depth` past the surface
@@ -457,6 +466,8 @@ class MeshShape(Shape):
             self._build_grid()
         dist, origin, pitch = self._grid
         p = np.asarray(p, float).reshape(-1, 3)
+        if trilerp.many(p, dist):
+            return trilerp.grid_sdf(dist, p, origin, pitch, 0.5, *self.bounds(), 4 * pitch)
         coords = ((p - origin) / pitch - 0.5).T
         inside_grid = np.all((coords >= 0) & (coords <= (np.asarray(dist.shape)[:, None] - 1)), axis=0)
         out = trilerp.sample(dist, coords)
@@ -609,6 +620,8 @@ class GridSDF(Shape):
     def sdf(self, p):
         from . import trilerp
         p = np.asarray(p, float).reshape(-1, 3)
+        if trilerp.many(p, self.grid):
+            return trilerp.grid_sdf(self.grid, p, self.origin, self.pitch, 0.0, *self.bounds(), self.pitch)
         coords = ((p - self.origin) / self.pitch).T
         n = np.asarray(self.grid.shape)[:, None]
         inside = np.all((coords >= 0) & (coords <= n - 1), axis=0)
