@@ -405,3 +405,13 @@ def test_a_flat_wall_is_held_to_the_minimum_as_drawn(t, verdict):
          "components": [{"id": "block", "shape": tm(box((5, 5, 5), (2, 2, 2.5)))}]}
     r = next(q for q in _walls(_Reading(p, None))["rows"] if q["subject"].endswith("thinnest wall"))
     assert r["verdict"] == verdict and (verdict == "pass" or r["value"] == pytest.approx(0.7, abs=0.01))
+
+
+@pytest.mark.parametrize("mass, said", [(0.012, True), (0.001, False)])
+def test_a_part_heavier_than_the_board_it_is_joined_to_hangs_on_the_joint(mass, said):
+    p = tray()
+    p["components"].append({"id": "cell", "shape": tm(box((6, 6, 1.5), (20, 12, 7.6 - 0.05))), "installedOn": "board", "mass": mass})
+    from loadpath.interior import _hung, _Reading
+    rows = _hung(_Reading(p, None))
+    assert [q["subject"] for q in rows] == (["cell"] if said else [])
+    assert not said or rows[0]["verdict"] == "warn" and "only the joint" in rows[0]["why"]
