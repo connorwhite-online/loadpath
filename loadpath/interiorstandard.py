@@ -912,6 +912,7 @@ def posts(r) -> dict:
     from .am import build_vector, parse_build_direction
     from .joints import _strengths, _utilization
     from .materials import MATERIALS
+    from .waysin import _undercuts
     title = "What stands free inside takes a knock"
     if len(r.parts) < 2:
         return _measure("posts", title, [_row(r.parts[0].id, None, "info", "one part: nothing opens")], ())
@@ -925,10 +926,12 @@ def posts(r) -> dict:
         if m.E < SOFT:
             rows.append(_row(b.id, None, "info", f"{m.name} is soft; what stands in it bends and comes back"))
             continue
-        # the way it opens: the way it has most room to go from the others, toward them
+        # the way it opens, toward the others: where the least stands over it (a snap's tooth, or nothing), and of those the way
+        # with most room to go. By room alone a case shut by snaps opened sideways, where only its lip's clearance is
+        over = _undercuts(r, b.id, [o.id for o in r.parts if o is not b])
         gap = {d: float(_gaps(r.cols(b.id, n // 2).inner(), union([r.cols(o.id, n // 2) for o in r.parts if o is not b]),
                               1 if n % 2 else -1).min(initial=np.inf)) for n, d in enumerate(AXES)}
-        off = max(gap, key=lambda d: (gap[d], -gap[('+' if d[0] == '-' else '-') + d[1:]]))      # (of several, away from what it rests on)
+        off = max(gap, key=lambda d: (-round(over[d] / (2 * r.h)), gap[d], -gap[('+' if d[0] == '-' else '-') + d[1:]]))      # (of several, away from what it rests on)
         k, side = AXES.index(off) // 2, -1 if AXES.index(off) % 2 else 1
         build = b.d.get("build")
         n3 = np.zeros(3)

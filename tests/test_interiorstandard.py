@@ -317,6 +317,22 @@ def test_a_thin_peg_that_a_knock_snaps_fails(wide, verdict):
     assert t["bend"] == pytest.approx(6 * 2 ** 0.5 * 7.7 / wide ** 3, rel=0.05) and t["at"][:2] == pytest.approx([30 + wide / 2, 20 + wide / 2], abs=wide)
 
 
+def test_a_case_shut_by_snaps_is_read_the_way_it_opens():
+    # a Raspberry Pi case: its lip's bars, 20 x 0.8 mm and held at both ends, were read as pegs 20 mm tall, because the lid had
+    # more room to go sideways (0.3 mm at the lip) than up (0.1 mm under the teeth)
+    lip = box((56.4, 36.4, 5), (1.8, 1.8, 8)) - box((54.8, 34.8, 6), (2.6, 2.6, 7.5)) - box((20, 2, 2.2), (20, 1, 10))
+    low = box((60, 40, 10), (0, 0, 0)) - box((56.2, 36.2, 9), (1.9, 1.9, 1.5)) + lip
+    lid = box((60, 40, 6), (0, 0, 10)) - box((57, 37, 4.5), (1.5, 1.5, 9.9)) + box((3, 1.0, 1.9), (28.5, 1.4, 10.2))
+    p = product(low, [BLOCK])
+    p["parts"].append({"id": "lid", "shape": tm(lid), "process": "sls", "material": "pa12", "held": {"by": "snap", "gives": 1.0}})
+    r = _Reading(p, None)
+    from loadpath.waysin import _undercuts
+    over = _undercuts(r, "lid", ["shell"])
+    assert min(over, key=over.get) == "+z" and over["+z"] < 2.0
+    got = {q["subject"]: q for q in std.posts(r)["rows"]}
+    assert got["shell"]["verdict"] == "pass", got["shell"]
+
+
 @pytest.mark.parametrize("gap, process, filled, verdict", [(0.6, "sls", False, "fail"), (1.5, "sls", False, "pass"),
                                                            (0.6, "fdm", False, "info"), (0.6, "sls", True, "pass")])
 def test_two_ribs_too_close_to_clear_of_powder_fail(gap, process, filled, verdict):

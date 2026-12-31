@@ -168,8 +168,6 @@ def _snap_way(r: _Reading, x, others):
     `thickness`, as an enclosure's split does, is read as that beam, and one
     that says how far it `gives` (a snap in a lip, solved on the half itself)
     is taken at that."""
-    from scipy import ndimage
-
     from .dfm_reference import limits
     from .snapfit import allowable_strain
     printed = {b.id: b for b in r.parts}
@@ -194,17 +192,25 @@ def _snap_way(r: _Reading, x, others):
             give.append((e / lim["minWall"], np.ptp(b.mesh.bounds, axis=0)))
     if not give:
         return None
-    best = None
+    deep = _undercuts(r, x, others)
+    way = min(deep, key=deep.get)
+    far = max(0.67 * e * L["xyz".index(way[1])] ** 2 for e, L in give)
+    return [{"past": round(deep[way], 2), "toward": way}] if deep[way] <= far else None
+
+
+def _undercuts(r, x, others) -> dict:
+    """{way: mm} how deep what stands in the way of a straight pull reaches
+    over `x`, each way: 0 where nothing does, a snap's undercut where it opens."""
+    from scipy import ndimage
+    out = {}
     for k in range(3):
         c = r.cols(x, k).inner()
         for side in (-1, 1):
             m = np.zeros(c.nu * c.nv, bool)
             for o in others:
                 m[c.cell[np.isfinite(_gaps(c, r.cols(o, k), side))]] = True
-            deep = 2 * r.h * float(ndimage.distance_transform_edt(m.reshape(c.nu, c.nv)).max())
-            if best is None or deep < best[0]:
-                best = deep, ("+" if side > 0 else "-") + "xyz"[k], max(0.67 * e * L[k] ** 2 for e, L in give)
-    return [{"past": round(best[0], 2), "toward": best[1]}] if best[0] <= best[2] else None
+            out[("+" if side > 0 else "-") + "xyz"[k]] = 2 * r.h * float(ndimage.distance_transform_edt(m.reshape(c.nu, c.nv)).max())
+    return out
 
 
 def _slides(cs, wall, most: int, states: int):
