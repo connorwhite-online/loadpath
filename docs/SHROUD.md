@@ -110,6 +110,9 @@ grades it from the file.
 | grade, STEP faces | none, 143 | A+, 19 (8 of them the body) |
 | skin estimate | 19.0 g | 20.9 g |
 | skin's compliance, coarse grid | 3597 | 3901 |
+| finished part, 5 % interior | 27.1 g | 27.5 g |
+| its safety factor (2 asked) | 25.7 | 18.1 |
+| its largest deflection, hard landing | 0.038 mm | 0.077 mm |
 
 Lighter bodies exist, but shrinking this one further failed the grade.
 
