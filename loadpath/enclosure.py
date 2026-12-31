@@ -2426,10 +2426,23 @@ def run_enclosure(brief_path: str, out_dir: str, base_dir: str | None = None, on
     if bad:
         r["report"]["warnings"].append(
             f"ways in cut into the skin (mm^3, the keep-out wins): {bad}")
+    r["report"]["holds"] = _holds(r["report"])
     json.dump(r["report"], open(os.path.join(out_dir, "enclosure.json"), "w"), indent=1, default=float)
     r["study"] = study
     r["studyPath"] = sp
     return r
+
+
+def _holds(report: dict) -> dict:
+    """Whether the plan's own arithmetic says every part and the seam hold in a drop: {"ok", "why"}. (The study can
+    be sound to run while a rib in it is not; the finished halves are what is solved, by check_delivered.)"""
+    split = report.get("split") or {}
+    holding, seam = report.get("holding") or split.get("holding") or {}, split.get("seam") or {}
+    why = ["the halves come apart in a drop"] if seam.get("ok") is False else []
+    why += [f"{b}: nothing stops it going {', '.join(v['open'])}" for b, v in (holding.get("parts") or {}).items() if v.get("open")]
+    why += [f"{f['part']}: {f['id']} is under its margin, {c['id']} {c['sf']}" for f in holding.get("features") or []
+            for c in f.get("checks") or [] if not c.get("pass", True)]
+    return {"ok": not why, "why": why}
 
 
 def paths_into_skin(study: dict, base_dir: str) -> dict:

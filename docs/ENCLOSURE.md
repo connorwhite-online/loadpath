@@ -166,6 +166,8 @@ rib is then made deep enough for bending at its foot and of its stop,
 tipping, buckling and bearing. Where one cannot be strong enough it is left
 out if the others hold without it, or another is added.
 
+`holds` in `enclosure.json` says in one place whether every part and the seam hold by
+this arithmetic, and names what does not.
 `holding` in `enclosure.json` lists what stops each part each way, the gap,
 the load and the safety factor. A way nothing can stop is a warning that
 says why each feature did not fit: give the part's fastening (`held: "tape"`,

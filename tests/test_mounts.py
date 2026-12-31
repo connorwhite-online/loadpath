@@ -539,3 +539,13 @@ def test_a_rib_with_no_height_left_is_refused_not_a_crash(monkeypatch, under):
             self.s0 = under
     monkeypatch.setattr(mounts._View, "__init__", raised)
     assert _held()[1]["warnings"]
+
+
+def test_a_plan_says_which_part_or_rib_does_not_hold():
+    from loadpath.enclosure import _holds
+    rib = {"id": "cell-rib-1", "part": "cell", "checks": [{"id": "stop-bending", "sf": 0.67, "pass": False}]}
+    got = _holds({"split": {"seam": {"ok": True}, "holding": {"parts": {"cell": {"open": []}, "coil": {"open": ["+z"]}}, "features": [rib]}}})
+    assert not got["ok"] and len(got["why"]) == 2
+    assert "coil" in got["why"][0] and "cell-rib-1" in got["why"][1] and "0.67" in got["why"][1]
+    assert _holds({"split": {"seam": {"ok": False}}})["why"] == ["the halves come apart in a drop"]
+    assert _holds({}) == {"ok": True, "why": []}

@@ -3202,7 +3202,7 @@ def _enclosure(args):
            "spare": rep["placement"].get("spare"),
            "assembly": {k: v.get("insertFrom") for k, v in rep["assembly"]["components"].items()},
            "steps": [f"{s['n']}. {s['text']}" for s in rep["assembly"].get("steps") or []],
-           "loadCases": rep["loadCases"], "warnings": rep["warnings"],
+           "loadCases": rep["loadCases"], "holds": rep["holds"], "warnings": rep["warnings"],
            **({"lint": rep["lint"]} if rep["lint"] else {})}
     print(json.dumps(out, default=float))
     if not (args.run and out["ok"]):
