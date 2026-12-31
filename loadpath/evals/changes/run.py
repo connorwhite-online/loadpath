@@ -118,15 +118,18 @@ def _sha(path):
 
 
 def _validate(study_path, work):
-    """judge() in its own process, on a copy with a neutral name."""
-    out = os.path.join(work, "verdict.json")
-    if os.path.exists(out):
-        os.remove(out)
-    r = subprocess.run([sys.executable, "-m", "loadpath.evals.changes.run", "--judge", study_path,
-                        os.path.join(work, "part.stl"), out], capture_output=True, text=True)
-    if not os.path.exists(out):
-        return {"pass": False, "failures": ["validator died: " + r.stderr.strip()[-200:]]}
-    return json.load(open(out))
+    """judge() in its own process, on a copy in an empty folder: neither the path nor a neighbouring file says which
+    arm made it."""
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as d:
+        stl, out = os.path.join(d, "part.stl"), os.path.join(d, "verdict.json")
+        _copy(os.path.join(work, "part.stl"), stl)
+        r = subprocess.run([sys.executable, "-m", "loadpath.evals.changes.run", "--judge", study_path, stl, out],
+                           capture_output=True, text=True)
+        if not os.path.exists(out):
+            return {"pass": False, "failures": ["validator died: " + r.stderr.strip()[-200:]]}
+        return json.load(open(out))
 
 
 # --------------------------------------------------------------------------------------------------------- arms
@@ -140,9 +143,9 @@ def _claims(out):
         return None
 
 
-def _deliver(src, work):
+def _copy(src, dst):
     if os.path.exists(src):
-        shutil.copy(src, os.path.join(work, "part.stl"))
+        shutil.copy(src, dst)
 
 
 def make(arm, change, root, a):
@@ -168,7 +171,7 @@ def make(arm, change, root, a):
         else:
             cmd = py + ["run", study_path, "--out", out, "--no-render"] + quick
         m = measured(cmd, log, limit)
-        _deliver(os.path.join(out, "best.stl"), work)
+        _copy(os.path.join(out, "best.stl"), os.path.join(work, "part.stl"))
         m["claims"] = _claims(out)
         try:
             m["tier"] = json.load(open(os.path.join(out, "rebuild.json")))["policy"]["tier"]
