@@ -2727,6 +2727,31 @@ def _swept_out(items, where, paths, n, ext_m) -> dict:
     return out
 
 
+def _open_ports(study, solids, ext, t, base_dir) -> list:
+    """The product's openings a rib would shut, `t` mm past the skin: air
+    slots, a lens's window (a room sensor's press ribs stood across its
+    slots). One that a part stands in over more than half its mouth (a
+    watch's display, a plug's socket, a button) is that part's, whose own
+    clearance and way in keep it free: the board's ledges stand round it."""
+    import trimesh
+
+    from .shapes import manifold_from_trimesh
+    from .spec import _leg_direction, skin_openings
+    out = []
+    for o in (study["skin"].get("openings") or []) if isinstance(study.get("skin"), dict) else []:
+        if o.get("depth") is None:
+            continue
+        turn = trimesh.geometry.align_vectors(_leg_direction(o.get("inward", "+z"), "inward"), [0, 0, 1])[:3]
+        for cut, deep in zip(skin_openings([o], ext, base_dir), skin_openings([{**o, "depth": float(o["depth"]) + t}], ext, base_dir)):
+            m = cut.to_manifold()
+            lo, hi = np.array(m.bounding_box()[:3]), np.array(m.bounding_box()[3:])
+            inside = [manifold_from_trimesh(q) ^ m for q in solids if (q.bounds[0] < hi).all() and (q.bounds[1] > lo).all()]
+            seen = sum((q.transform(turn).project() for q in inside[1:]), inside[0].transform(turn).project()).area() if inside else 0.0
+            if seen < 0.5 * m.transform(turn).project().area():
+                out.append(deep)
+    return out
+
+
 def _draw_mounts(study, mounting, C, where, paths, halves, ext, t, c_fit, lip, snaps, screws, r_ring, r_sleeve,
                  out_dir, base_dir):
     """mounts.draw for the two halves: ({region: half}, report, warnings).
@@ -2780,13 +2805,14 @@ def _draw_mounts(study, mounting, C, where, paths, halves, ext, t, c_fit, lip, s
                 past = np.minimum(past, m.sdf(p))
             return np.maximum(d, past)
         return sdf
+    ports = _open_ports(study, [m for it in mounting["items"] + mounting["others"] for m in it["meshes"]], ext, t, base_dir)
     shells = [mt.Shell(sd, sg * n, _Half(halves[sd], skin).sdf, sites + others,
-                       {i for i in ids if where.get(i, "base") == sd} - front, kept(sd)) for sd, sg in (("base", 1.0), ("cover", -1.0))]
+                       {i for i in ids if where.get(i, "base") == sd} - front, kept(sd), ports=ports) for sd, sg in (("base", 1.0), ("cover", -1.0))]
     if front:
         # a part that goes into the cover from its front sits the other way up in it, on ledges off the side wall
         legs = {it["id"]: it["legs"] for it in mounting["items"] if it["id"] in front}
         shells[1].ways = legs
-        shells.append(mt.Shell("cover^", n, shells[1].solid, sites + others, front, shells[1].keep, front=True, ways={
+        shells.append(mt.Shell("cover^", n, shells[1].solid, sites + others, front, shells[1].keep, front=True, ports=ports, ways={
             **{i: next(it["legs"] for it in mounting["items"] if it["id"] == i) or [(-n, None)] for i in ids
                if where.get(i, "base") == "cover"}, **{i: [(-n, None)] for i in ids if where.get(i, "base") == "base"}}))
     inner = Offset(ext, -(t + c_fit)).to_manifold()

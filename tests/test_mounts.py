@@ -65,6 +65,10 @@ def test_play_is_the_chain_between_the_two_stops_shared():
     # between two halves both halves' errors come in, all on one side
     over = mounts.play(h, None, 0.2, 40.0, halves=2, sides=1)
     assert over["built"] == pytest.approx(math.sqrt(2 * dim ** 2 + 0.04), abs=1e-3)
+    # what the process adds to each face comes off the play too: half at each of two stops, all of it at the only one
+    bias = shells.joint_tolerance(h, None, np.array([0, 0, 1.0]), 40.0)["bias"]
+    assert bias > 0 and side["drawn"] - side["built"] == pytest.approx(bias / 2, abs=1e-3)
+    assert over["drawn"] - over["built"] == pytest.approx(bias, abs=1e-3)
 
 
 def test_a_parts_room_stands_as_far_off_as_its_stops(tmp_path):
@@ -81,10 +85,19 @@ def test_a_parts_room_stands_as_far_off_as_its_stops(tmp_path):
     assert fit[0]["worst"] is not None
 
 
-def _held(lost=None):
+def test_a_stop_that_crushes_passes_its_load_to_the_next():
+    d = [0, 0, -1]
+    three = [{"p": [x, 0, 0], "d": d} for x in (-10, 0, 10)]
+    even = mounts.reactions(three, [0, 0, -9.0], [0, 0, 0])["f"]
+    r = mounts.reactions(three, [0, 0, -9.0], [0, 0, 0], shy=[1, 10, 1])
+    assert even == pytest.approx([3, 3, 3], rel=0.01)
+    assert r["f"][1] < 0.1 and r["f"].sum() == pytest.approx(9.0, rel=0.01) and r["left"] < 0.01
+
+
+def _held(lost=None, ports=()):
     """A 50 x 34 x 18 mm box cut at mid height, 1.2 mm walls: a battery on
     the floor under a board, both into the base. `lost`: the height below
-    which the seam takes the cover's features off."""
+    which the seam takes the cover's features off. `ports`: its openings."""
     from loadpath.shapes import MeshShape
     ext = MeshShape(_box([-25, -17, -9], [25, 17, 9]))
 
@@ -100,8 +113,8 @@ def _held(lost=None):
              mounts.Part("board", _box([-16, -11, 0], [16, 11, 1.6]), mass=0.01, legs=up, order=1, kind="board")]
     for p in parts:
         p.com = p.mesh.bounds.mean(axis=0)
-    sh = [mounts.Shell("base", np.array([0, 0, 1.0]), Wall(1.0).sdf, home={"battery", "board"}),
-          mounts.Shell("cover", np.array([0, 0, -1.0]), Wall(-1.0).sdf,
+    sh = [mounts.Shell("base", np.array([0, 0, 1.0]), Wall(1.0).sdf, home={"battery", "board"}, ports=list(ports)),
+          mounts.Shell("cover", np.array([0, 0, -1.0]), Wall(-1.0).sdf, ports=list(ports),
                        keep=None if lost is None else lambda p: lost - np.asarray(p, float).reshape(-1, 3)[:, 2])]
     drop = {f: 300.0 for f in ("-x", "+x", "-y", "+y", "-z", "+z")}
     return parts, mounts.hold(ext, parts, sh, 1.2, "pa12", "sls", None, 1.0, 1.5, drop)
@@ -201,6 +214,26 @@ def test_a_press_rib_stops_short_of_what_the_seam_takes_off(box):
     # past twice the gap it would only rattle: clips in the base hold it instead
     r = _held(free + 5.0)[1]
     assert [x["by"] for x in r["parts"]["board"]["stops"]["+z"]] == ["clip"], r["warnings"]
+
+
+def test_ribs_stand_clear_of_the_ports_and_the_board_still_sits():
+    """Air slots along both long walls of a room sensor: the only seats are beside them."""
+    from loadpath.shapes import MeshShape, manifold_from_trimesh
+    slots = [_box([-11, s * 16.5 - 2.2, -6], [11, s * 16.5 + 2.2, 6]) for s in (-1, 1)]
+    _parts, r = _held(ports=[MeshShape(m) for m in slots])
+    assert not r["parts"]["board"]["open"] and r["parts"]["board"]["minSafety"] >= 1.5 - 1e-6, r["warnings"]
+    for k, m in r["meshes"].items():
+        assert all((m ^ manifold_from_trimesh(q)).volume() < 0.05 for q in slots), k
+
+
+def test_a_press_rib_held_by_the_wall_outlasts_one_standing_free():
+    job = type("J", (), {"st": {"inPlane": 48.0}, "sf": 1.5, "mat": type("M", (), {"E": 1700.0, "nu": 0.39})()})()
+    f = {"t": 1.0, "w": 3.0, "H": 25.0, "s": 25.5, "gap": {"drawn": 0.5}, "tie": None}
+    free = mounts._press_checks(job, None, f, 10.0)[1]
+    assert free["sf"] == pytest.approx(math.pi ** 2 * 1700 * 3 / 12 / (4 * 25 ** 2) / 10, abs=0.006)
+    held = mounts._press_checks(job, None, {**f, "tie": {"from": 0.0, "to": 24.0, "wall": 1.0}}, 10.0)[1]
+    # a flange held along one side, k = 0.425, 4 mm wide and 1 mm thick
+    assert held["sf"] == pytest.approx(0.425 * math.pi ** 2 * 1700 / 12 / (1 - 0.39 ** 2) / 16 * 3 / 10, rel=1e-2)
 
 
 def test_a_loaded_rib_tip_the_grid_lost_is_joined_back():
