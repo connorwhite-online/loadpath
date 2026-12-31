@@ -282,19 +282,6 @@ def test_bars_drawn_at_the_minimum_wall_form_and_thinner_ones_do_not(bar, verdic
     assert r["verdict"] == verdict, r
 
 
-@pytest.mark.parametrize("bar, verdict", [(1.0, "pass"), (0.9, "fail")])
-def test_bars_drawn_at_the_minimum_wall_form_and_thinner_ones_do_not(bar, verdict):
-    from loadpath.interior import _Reading, _walls
-    p = tray(lid=False)
-    grille = box((40, 1.0, 20), (0, 0, 0))
-    for i in range(8):
-        grille -= box((3, 3, 14), (3.13 + i * (3 + bar), -1, 3))
-    p["parts"] = [{"id": "case", "shape": tm(grille), "process": "fdm", "material": "petg"}]
-    r = next(x for x in _walls(_Reading(p, None))["rows"] if x["subject"].endswith("thinnest wall"))
-    assert r["verdict"] == verdict, r
-
-
-def test_a_frame_behind_a_lid_is_shut_in_by_it():
     p = tray()
     ring = box((56, 36, 2), (2, 2, 17)) - box((50, 30, 4), (5, 5, 16))
     p["parts"].append({"id": "frame", "shape": tm(ring - box((32, 22, 4), (3, 9, 16))), "process": "sls",
