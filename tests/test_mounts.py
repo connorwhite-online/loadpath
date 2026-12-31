@@ -657,3 +657,32 @@ def test_a_part_nothing_can_stop_is_tried_in_the_other_half(tmp_path):
     calls.clear()
     _split_that_holds(split_as("cover"), {}, {"componentsIn": {"board": "base", "usb": "base", "cell": "base"}}, parts, str(tmp_path), None)
     assert len(calls) == 1
+
+
+def test_a_board_whose_edges_are_taken_is_held_by_posts_on_its_bare_middle(monkeypatch):
+    """A development board: header strips along both long edges, its radio hanging over the far end. Each half reached it at one
+    end only, so it could tip between them."""
+    from loadpath.shapes import MeshShape, manifold_from_trimesh, trimesh_from_manifold
+    ext = MeshShape(_box([-25, -17, -9], [25, 17, 9]))
+
+    def wall(sg):
+        return lambda p: np.maximum.reduce([ext.sdf(p), -1.2 - ext.sdf(p), sg * np.asarray(p, float).reshape(-1, 3)[:, 2]])
+    solid = manifold_from_trimesh(_box([-20, -13, 0], [16, 13, 1.6]))
+    for q in (_box([-20, 10.5, 1.5], [16, 13, 6]), _box([-20, -13, 1.5], [16, -10.5, 6]), _box([-2, -9, 1.5], [21, 9, 2.4])):
+        solid = solid + manifold_from_trimesh(q)
+
+    def held():
+        b = mounts.Part("board", trimesh_from_manifold(solid), mass=0.01, legs=[(np.array([0.0, 0.0, 1.0]), None)], kind="board")
+        b.com = b.mesh.bounds.mean(axis=0)
+        sh = [mounts.Shell("base", np.array([0, 0, 1.0]), wall(1.0), home={"board"}), mounts.Shell("cover", np.array([0, 0, -1.0]), wall(-1.0))]
+        return b, mounts.hold(ext, [b], sh, 1.2, "pa12", "sls", None, 1.0, 1.5, {f: 300.0 for f in ("-x", "+x", "-y", "+y", "-z", "+z")})
+    b, r = held()
+    row = r["parts"]["board"]
+    assert not row["open"] and not row["unbalanced"] and row["minSafety"] >= 1.5 - 1e-6, (row, r["warnings"])
+    # each presses on the board itself, not on a strip or the radio, and touches neither
+    for f in (f for f in r["features"] if f["kind"] == "press" and f["shell"] == "cover"):
+        assert f["s"] == pytest.approx(-1.6, abs=0.06)
+    assert all((m ^ solid).volume() < 0.01 for m in r["meshes"].values())
+    monkeypatch.setattr(mounts, "_under", lambda *a: False)
+    was = held()[1]["parts"]["board"]
+    assert was["open"] or was["unbalanced"]

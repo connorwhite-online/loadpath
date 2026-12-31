@@ -1238,7 +1238,8 @@ def _press(job, view, part, p, n, w, t=None, short=0.0):
     part, as built."""
     t = t or job.t
     g = job.gap(part, view.up, float(np.ptp(view.local(np.vstack([part.lo, part.hi]))[:, 2])), halves=2, sides=1)
-    room = g["drawn"] + short
+    # (its own half's post is what it lies on, as a rib's ledge is)
+    room = 0.0 if part.id in view.shell.home else g["drawn"] + short
     if part.kind == "battery":
         # through its thickness, which is the way it swells
         ext_ = np.ptp(view.local(np.vstack([part.lo, part.hi])), axis=0)
@@ -1286,7 +1287,7 @@ def _press(job, view, part, p, n, w, t=None, short=0.0):
         # its display) is pressed from the pocket's floor: a little further off,
         # never by more than the gap again
         over = float(np.max(view.shell.keep(W[inside][gone]))) + 0.05
-        if short == 0.0 and over <= g["drawn"]:
+        if short == 0.0 and over <= g["drawn"] and part.id not in view.shell.home:
             return _press(job, view, part, p, n, w, t, short=over)
         return None, "past the seam, against the other half's wall"
     poly = np.vstack([np.column_stack([r, hi]), np.column_stack([r, lo])[::-1]])
@@ -1309,7 +1310,8 @@ def _press(job, view, part, p, n, w, t=None, short=0.0):
     # the grid reads what stands up from the part to about its own cell: a post stood 0.1 mm beside a Raspberry Pi's display socket
     beside = job.gap(part, view.world([n[0], n[1], 0.0]), float(np.ptp(np.vstack([part.lo, part.hi]) @ view.world([n[0], n[1], 0.0]))),
                      halves=2)["drawn"]
-    if not _off(part, _prism(view, p, n, poly, t), min(beside, room)):
+    # (one that the part lies on is measured the same gap lower down)
+    if not _off(part, _prism(view, p, n, poly - [0.0, 0.0 if room else beside], t), min(beside, room or beside)):
         return None, "something on the part"
     return {"kind": "press", "tie": tie, "part": part.id, "shell": view.shell.id, "p": p, "n": n, "w": w, "t": t, "width": t,
             "gap": {**g, "drawn": round(room, 3), "swell": round(room - short - g["drawn"], 3)}, "poly": poly, "pts": W,
@@ -1362,7 +1364,18 @@ def _side_tie(job, view, part, p, n, t, floor, top, room, reach=6.0) -> dict | N
 
 def _edge_level(part, view):
     """The bare height of a board's own face along its edge, as this shell
-    sees it: the height most of the edge band shares."""
+    sees it: of the plate that is there nearly all over it (a dev board's long edges are header strips on top, and the height
+    most of its edge shared was theirs, 8 mm over the board), else the height most of the edge band shares."""
+    lo, hi = np.min(view.local(np.vstack([part.lo, part.hi])), axis=0), np.max(view.local(np.vstack([part.lo, part.hi])), axis=0)
+    if part.kind == "board":
+        G = np.stack(np.meshgrid(np.arange(lo[0] + 0.25, hi[0], 0.5), np.arange(lo[1] + 0.25, hi[1], 0.5), indexing="ij"), -1).reshape(-1, 2)
+        a, b = _heights(part.mesh, view, G)
+        on = np.isfinite(a) & np.isfinite(b)
+        z = np.arange(lo[2] + 0.025, hi[2], 0.05)
+        n = ((a[on, None] < z) & (z < b[on, None])).sum(axis=0) if on.any() else np.zeros(0)
+        full = z[n >= 0.9 * n.max()] if len(n) and n.max() > 0.75 * on.sum() else z[:0]
+        if len(full) and np.ptp(full) < len(full) * 0.05 + 1e-6:
+            return float(full[0]) - 0.025
     P = []
     for ed in _edges(_outline(part.mesh, view.R, part.kind == "motor")):
         for s in np.arange(0.5, ed["L"], 1.0):
@@ -1374,6 +1387,56 @@ def _edge_level(part, view):
         return None
     v, c = np.unique(H, return_counts=True)
     return float(v[np.argmax(c)])
+
+
+def _under(job, part, feats, shells, drop, add, contacts) -> bool:
+    """Posts inside a part's outline, where the stops round its edge leave it free to tip: a dev board's far edge is its radio's
+    overhang and its long edges are header strips, so one half reached it at one end only and the other half at the other. Each
+    goes on the bare face, where it leaves the least unbalanced and then where the hardest pushed stop is pushed least."""
+    loads, got = _loads_of(job, part, drop), False
+    for sh in shells:
+        view = job.views[sh.id]
+        if sh.front:
+            continue
+        into = [(F, at) for _n, F, at in loads if F @ -view.up > 0.7 * np.linalg.norm(F)]
+        if not into:
+            continue
+
+        def left(cs):
+            rs = [reactions(cs, F, at) for F, at in into]
+            return round(max(r["left"] for r in rs), 2), max(float(r["f"].max(initial=0.0)) for r in rs)
+        for _ in range(3):
+            now = left(contacts)[0]
+            if now <= 0.05:
+                break
+            level = part.levels.get(sh.id) if sh.id in part.levels else part.levels.setdefault(sh.id, _edge_level(part, view))
+            q = view.local(np.vstack([part.lo, part.hi]))
+            lo, hi = q.min(axis=0), q.max(axis=0)
+            G = np.stack(np.meshgrid(np.arange(lo[0] + 0.5, hi[0], 1.0), np.arange(lo[1] + 0.5, hi[1], 1.0), indexing="ij"), -1).reshape(-1, 2)
+            H = _heights(part.mesh, view, G)[0]
+            G = G[np.isfinite(H) & (np.abs(H - level) < 0.15 if level is not None else True)]
+            z = level if level is not None else lo[2]
+            row = sorted((*left(contacts + [{"p": view.world(np.append(g, z)), "d": -view.up}]), i) for i, g in enumerate(G))
+            edges = [e for e in _edges(_outline(part.mesh, view.R, False)) if e["kind"] == "edge"]
+            made = None
+            for l_, f_, i in row:
+                if l_ > now - 0.05:
+                    break                              # no place on this face helps
+                # its back to the nearest edge, where a wall to tie it to would be
+                n = min(edges, key=lambda e: float((e["p"] - G[i]) @ e["n"]))["n"] if edges else np.array([1.0, 0.0])
+                f, _why = _press(job, view, part, G[i] + 0.5 * BEAR * n, n, BEAR)
+                if f is None:
+                    continue
+                f = _grow_press(job, view, part, {**f, "at_s": 0.0}, f_)
+                if all(c["pass"] for c in _press_checks(job, view, f, f_)):
+                    made = f
+                    break
+            if made is None:
+                break
+            add(view, [made], _press_contact)
+            contacts = contacts + feats[-1]["contacts"]
+            got = True
+    return got
 
 
 def _press_contact(view, f):
@@ -2337,6 +2400,10 @@ def _place(job, parts, shells, drop):
             # stopped every way, but by ribs that stand on one side of its middle: it tips off them (a pendant's disc
             # had a cell on its other side and no room for a rib there). Tape on the face that lies against the wall
             p.taped, said = True, []
+            r = _report(job, p, mine, drop, why[p.id], home_of[p.id], said)
+        if (r["unbalanced"] or r["open"]) and not p.held and not p.taped and p.kind != "motor" and p.kind not in CELLS \
+                and _under(job, p, feats, shells, drop, add, [c for _f, c in p.contacts]):
+            mine, said = [f for f in feats if f["part"] == p.id], []
             r = _report(job, p, mine, drop, why[p.id], home_of[p.id], said)
         report[p.id] = r
         warnings += said
