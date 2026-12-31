@@ -11,7 +11,7 @@ the hole there is held against the intended one, both ways:
 - `beyond`: how far the wall is missing outside the outline (a square's corners, a torn or chipped mouth).
 
 What is intended, depth by depth, is `solid`: for an opening, the exterior less the cuts its openings make (spec.skin_openings),
-so a rounded mouth or a chamfer the designer drew widens the intended outline where he drew it; for a bore, the drawn regions
+so a rounded mouth or a chamfer the designer drew widens the intended outline where it is drawn; for a bore, the drawn regions
 round it less what cuts them. Where a feature has no drawn wall round it (a bore through what the search grew) only `into` is
 judged.
 
@@ -32,11 +32,17 @@ a tenth of the tolerance it checks (the gauge makers' rule of thumb; a choice, n
 +- the process's published accuracy (dfm_reference): 0.06 mm for the +-0.3 mm of nylon by SLS. Two bounds on it: above 0.05 mm,
 never more than a twelve-sided hole is out of a round one of the feature's width (0.034 of the half width), so a coarse polygon
 fails whatever the process; and never under 0.05 mm, what a delivered exterior is already held to (enclosure.exterior_check), about
-the size of the facets a maker's STEP is meshed with (0.04). Read against it: a square hole for a 9.4 x 3.8 mm slot is 0.79 mm out, a hexagon for a 3 mm bore 0.20 mm.
+the size of the facets a maker's STEP is meshed with (0.04). Read against it: a square hole for a 9.4 x 3.8 mm slot is 0.79 mm
+out, a hexagon for a 3 mm bore 0.20 mm.
 
 Checked against holes whose error is known in closed form (tests/test_featureshape.py): r (sqrt 2 - 1) for the square, r (1 - cos
-30) for the hexagon, a shifted hole, a rib of known depth, a drawn chamfer, a split hole, and (2026-12-31) against two makers' own
-cases, neither used to set the limit.
+30) for the hexagon, a rib of known depth, a drawn chamfer, a split hole; and, 2026-12-31, against two makers' own cases, neither
+used to set the limit: the six openings of Near-DAP read under 0.001 mm; the Pi 3 case fails on 16 of 19 where its
+brief draws a box round what its maker made otherwise (corners rounded, 0.20 to 0.32 mm out; a sill 0.25 mm higher; slots that run
+on over the roof's edge), which is the brief's error. Its vents and sockets that turn a corner are where that rule above comes from.
+
+What it does not see: a hole of another shape behind an edge that is right, material past the opening's own depth, and, where no
+exterior is given, a torn mouth.
 """
 from __future__ import annotations
 
