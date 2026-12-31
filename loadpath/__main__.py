@@ -1263,6 +1263,10 @@ def main(argv=None):
     stk.add_argument("brief", help="the stack brief (`loadpath schema stack`)")
     stk.add_argument("--out", default="loadpath-stack")
     stk.add_argument("--base-dir", help="where the brief's relative paths start (default: the brief's folder)")
+    tst = sub.add_parser("tolstack", help="tolerance stack-up of a gap across several parts: worst case, RSS and "
+                                          "Monte Carlo, the contributors ranked (docs/TOLERANCES.md)")
+    tst.add_argument("chain", help="the dimension chain (JSON)")
+    tst.add_argument("--out", help="also write the report here")
     kc = sub.add_parser("kicad", help="read a KiCad board (.kicad_pcb): outline, stackup thickness, every part's "
                                       "body and height (3D model, else package), mass, mounting holes, "
                                       "connectors and which way they face, heat; writes the board as an STL, "
@@ -1712,6 +1716,8 @@ def main(argv=None):
         return _slipcast(args)
     if args.cmd == "stack":
         return _stack(args)
+    if args.cmd == "tolstack":
+        return _tolstack(args)
     if args.cmd == "kicad":
         return _kicad(args)
     if args.cmd == "enclosure":
@@ -2534,6 +2540,18 @@ def _stack(args):
                       "asGiven": r.get("asGiven"), "inertiaRelief": r.get("inertiaRelief"),
                       "envelope": r.get("envelope"), "tried": r["tried"], "seconds": r["seconds"]}, indent=1))
     return 0 if r["ok"] else 1
+
+
+def _tolstack(args):
+    from .tolstack import run_tolstack
+
+    try:
+        r = run_tolstack(args.chain, args.out)
+    except (OSError, ValueError) as exc:
+        print(json.dumps({"ok": False, "error": str(exc)}))
+        return 2
+    print(json.dumps({"ok": r["passes"] is not False, **r}, indent=1))
+    return 1 if r["passes"] is False else 0
 
 
 def _kicad(args):

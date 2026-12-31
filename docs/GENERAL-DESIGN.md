@@ -574,7 +574,7 @@ not the agent, decides (docs/agents.md). Left as notes, none built:
 
 | # | Gap | Note |
 |---|---|---|
-| 14a | Chain tolerance stack-up | `fits` reads one hole against its mating part; a gap that several parts' tolerances add up to (worst case, RSS, Monte Carlo, the contributors ranked) is not computed. Needs the dimension chain from the assembly, not one study |
+| 14a | Chain tolerance stack-up | **Fixed** 2026-12-31: `loadpath tolstack` ([TOLERANCES.md](TOLERANCES.md)) gives worst case, RSS, Monte Carlo and ranked contributors. The chain is written by hand (its faces are checked against a STEP assembly), linear and one-dimensional; not checked against measured assemblies |
 | 14b | Rigid linkage synthesis | `mechanism` designs compliant members only; a four- or six-bar that traces a path (and its transmission angle) is not offered |
 | 14c | DFM for machined, moulded and sheet parts | `dfm_reference` holds printing limits (Materialize); corner radii against the tool, draft, wall ratios, hole depth, and a process choice by volume are not checked, so loadpath cannot say when not to print |
 | 14d | Material selection by performance index | the material library holds the cards; ranking them for a stated function (stiff beam, light tie) by an Ashby index is left to the agent |

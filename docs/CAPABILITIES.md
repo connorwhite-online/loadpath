@@ -159,6 +159,9 @@ Where it is strongest:
   plus casting and milling constraints, and hole fits: each bearing seat,
   pin hole and bolt hole drawn for how that process prints holes, with its
   as-built size checked on the delivered mesh.
+- **Tolerance stack-up** ([docs/TOLERANCES.md](TOLERANCES.md)): a gap across
+  several parts at worst case, by RSS and by Monte Carlo, with the dimensions
+  that move it most ranked, walked along a STEP assembly's faces.
 - **Heat exchangers**: lattice-Boltzmann flow and conjugate heat transfer
   for gyroid cores and cold plates.
 - **Natural convection, solved**: buoyant laminar air flow with conjugate
