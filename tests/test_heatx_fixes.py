@@ -343,3 +343,17 @@ def test_outside_blend_is_curvature_continuous_and_defaults_to_three_shells():
     # no kink where the fillet starts: the second difference is continuous (no jump over one step)
     dd = np.diff(r, 2) / (x[1] - x[0]) ** 2
     assert np.abs(np.diff(dd)).max() < 5.0
+
+
+def test_fairing_keeps_the_sheets_and_ends_each_port_on_an_exact_plane():
+    """The skin is faired (fair: true) without moving the part by more than a quarter of a millimetre
+    in volume terms, and every port ends on one plane to the last digit, not a meshed ragged face."""
+    spec = {**CUBE}
+    mesh, rep = design_heat_exchanger(heat_exchanger_from_spec({**spec, "fair": False}))
+    mf, repf = design_heat_exchanger(heat_exchanger_from_spec(spec))
+    assert mf.is_watertight and abs(mf.volume - mesh.volume) < 0.03 * mesh.volume
+    for z in repf["zones"].values():
+        p1, ax = np.array(z["port"][0]), np.array(z["port"][1])
+        plane = float(p1 @ ax) - 0.3
+        on = np.abs(mf.vertices @ ax - plane) < 1e-6
+        assert on.sum() > 8, (z["port"], on.sum())      # a face of vertices on one exact plane

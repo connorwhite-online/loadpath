@@ -149,6 +149,7 @@ class HeatExchangerSpec:
     layout: str = "cross"
     zones: list | None = None       # explicit zones, instead of the layout's
     build: int | None = 2           # build axis for self-supporting roofs (None: no roof shaping)
+    fair: bool = True               # fair the outside and the plenum walls (not the channels): curvature runs on smoothly, no grid ripple
     skirt: bool = True              # with build: fill under the outside at 45 degrees to the bed
     process: str = "fdm"            # selfsupport.SELF_SUPPORT: fdm, lpbf (powder-bed metal), sls, mjf, sla, dlp
     split: float = 0.5              # fluid A's share of the void (the sheet moves toward B)
@@ -168,11 +169,32 @@ def port_diameter(hx, fluid: int) -> float:
     return float(d[fluid]) if isinstance(d, (tuple, list)) else float(d)
 
 
-def _blend_outside(a, b, k):
+def _blend_outside(a, b, k, grid=None):
     """The outside of two parts of the body joined with a fillet that is curvature continuous
     (G2) where it starts, so a reflection runs over a junction without a kink. `k` as for
-    `_smooth_union`: the tightest round is about the same."""
-    return _g2_union(a, b, k * G2_SCALE)
+    `_smooth_union`: the tightest round is about the same. With `grid` (dims, step) the reach
+    follows the angle between the two surfaces, k sin(angle / 2) / sin(45 degrees): a right
+    angle keeps k, and two surfaces that meet tangent or coincide (a neck's tube against the
+    funnel that runs into it, a dome's flank against the core's wall) get no fillet. A fillet
+    between nearly parallel surfaces is a bead as wide as its reach, up to 0.2 k high."""
+    if grid is None:
+        return _g2_union(a, b, k * G2_SCALE)
+    from scipy import ndimage
+
+    dims, step = grid
+    near = (np.abs(a - b) < k * G2_SCALE * 1.5).reshape(dims)
+    if not near.any():
+        return np.minimum(a, b)
+    ga = np.stack(np.gradient(np.asarray(a, np.float32).reshape(dims), step), -1)
+    gb = np.stack(np.gradient(np.asarray(b, np.float32).reshape(dims), step), -1)
+    cosang = np.einsum("...i,...i->...", ga, gb) / np.maximum(
+        np.linalg.norm(ga, axis=-1) * np.linalg.norm(gb, axis=-1), 1e-6)
+    del ga, gb
+    w = np.sqrt(np.clip(0.5 * (1.0 - cosang), 0.0, 1.0)) * np.float32(_SQRT2_F)
+    del cosang
+    # (smoothed over a millimetre, so the reach itself has no kinks to show in a reflection)
+    w = ndimage.gaussian_filter(np.clip(w, 0.0, 1.0), 1.0 / step)
+    return _g2_union(a, b, (k * G2_SCALE * w).ravel().astype(np.float32) + np.float32(1e-6))
 
 
 def _unit(v):
@@ -232,6 +254,8 @@ def heat_exchanger_from_spec(spec: dict, base_dir=None) -> HeatExchangerSpec:
         if not (isinstance(ph, (list, tuple)) and len(ph) == 3):
             raise ValueError("heatExchanger.phase is a shift of the TPMS in mm, [x, y, z]")
         hx.phase = tuple(float(v) for v in ph)
+    if "fair" in spec:
+        hx.fair = bool(spec["fair"])
     if "headers" in spec:
         if spec["headers"] not in ("flat", "loft"):
             raise ValueError("heatExchanger.headers is \"flat\" (even depth over the zone) or \"loft\" (a funnel to the port)")
@@ -744,7 +768,14 @@ def design_heat_exchanger(hx: HeatExchangerSpec, fluid_meshes: bool = False, gri
             # (a port's root stays sharp: rounded, it would leave a ceiling under the plenum's roof)
             void[sel] = np.minimum(void[sel], bore)
             xb = hx.exterior_blend
-            body[-1][sel] = _blend_outside(body[-1][sel], tube, xb) if xb > 0 else np.minimum(body[-1][sel], tube)
+            if xb > 0:
+                whole = np.full(len(body[-1]), np.float32(xb * 9.0 + 4.0 * step), np.float32)
+                whole[sel] = tube
+                # (a port's root gets the wider round: a neck leaves its funnel at a steep angle, and a tight round there reads as a ring)
+                body[-1] = _blend_outside(body[-1], whole, 2.2 * xb, (dims, step))
+                del whole
+            else:
+                body[-1][sel] = np.minimum(body[-1][sel], tube)
         fluid.append((net, void))
         plenums.append(void)
         del net, void
@@ -795,7 +826,7 @@ def design_heat_exchanger(hx: HeatExchangerSpec, fluid_meshes: bool = False, gri
         # material outside the sharp union, so the fluid spaces are untouched
         d_body = body[0]
         for b in body[1:]:
-            d_body = _blend_outside(d_body, b, hx.exterior_blend)
+            d_body = _blend_outside(d_body, b, hx.exterior_blend, (dims, step))
     else:
         d_body = np.min(body, axis=0)
     if hx.headers == "loft":
@@ -855,6 +886,18 @@ def design_heat_exchanger(hx: HeatExchangerSpec, fluid_meshes: bool = False, gri
     mesh = trimesh.Trimesh(verts + lo + 0.5 * step, faces[:, ::-1], process=True)
     if mesh.volume < 0:
         mesh.invert()
+    if hx.fair:
+        _fair_skin(mesh, d_body.reshape(dims), np.minimum(plenums[0], plenums[1]).reshape(dims), lo + 0.5 * step, step,
+                   [zi["port"] for zi in zinfo],
+                   length=min(1.5, 0.3 * min(0.5 * hx.header, 0.5 * min(zi["portDiameter"] for zi in zinfo))), up=up)
+    # a port ends on an exact plane: meshing leaves its end face a few tenths ragged, so the part is
+    # cut square a few tenths back (the mesh's own cap, one face ring, no grid)
+    for zi in zinfo:
+        p0, p1 = zi["port"]
+        ax = (p1 - p0) / np.linalg.norm(p1 - p0)
+        cut = mesh.slice_plane(p1 - 0.3 * ax, -ax, cap=True)
+        if cut is not None and len(cut.faces) and cut.is_watertight:
+            mesh = cut
 
     report, masks = _check(hx, zones, zinfo, grid, (side_a := g - half), d_body, d, dims, step, lo, cap,
                            mouths=[(c["plug"]["a"], c["plug"]["b"], c["diameter"] / 2) for c in cleanouts])
@@ -904,6 +947,60 @@ def design_heat_exchanger(hx: HeatExchangerSpec, fluid_meshes: bool = False, gri
                 fm.invert()
             spaces[name] = fm
     return (mesh, report, spaces, *extra)
+
+
+def _fair_skin(mesh, d_body, plenum, origin, step, ports, mouth=2.0, length=1.5, up=None):
+    """Fair the outside and the plenums' and ports' own walls in place (fairform.fair: the surface
+    whose mean curvature is the old one's averaged over 1.5 mm, within a quarter of a millimetre of
+    it; `length` is kept to a third of the smallest round it must not flatten, the plenum's half depth
+    or a port's radius), and, a little more gently, the channels' mouths round each plenum, where the sheets' ends
+    stand in the chamber (within `mouth` mm of a plenum's wall: 0.8 mm average, 0.12 mm movement, a
+    tenth of a sheet's thickness). The channels deeper in stay as meshed, and so do the faces a port
+    ends on. Only the faces within a few rings of those surfaces are solved for."""
+    import scipy.sparse as sp
+    from scipy import ndimage
+
+    from .fairform import fair
+
+    V = np.asarray(mesh.vertices, float)
+    F = np.asarray(mesh.faces)
+    c = ((V - origin) / step).T
+    s_out = np.abs(ndimage.map_coordinates(d_body, c, order=1, mode="nearest"))
+    p = ndimage.map_coordinates(plenum, c, order=1, mode="nearest", cval=np.inf)
+    skin = np.clip(1.0 - (np.minimum(s_out, np.abs(p)) - 0.25 * step) / (0.75 * step), 0.0, 1.0)
+    near = np.clip((mouth - np.abs(p)) / mouth, 0.0, 1.0)            # 1 at a plenum's wall, 0 `mouth` mm from it
+    near = np.where(np.isfinite(p), near, 0.0)
+    free = np.maximum(skin, 0.7 * near * near * (3.0 - 2.0 * near))
+    for p0, p1 in ports:                       # a port's end face is exact: keep clear of it
+        ax = (p1 - p0) / np.linalg.norm(p1 - p0)
+        free = np.where(np.abs((V - p1) @ ax) < 1.5, 0.0, free)
+    if up is not None:
+        # a surface that looks down is a ceiling the build has to carry: it keeps the shape its
+        # self-support check read (fairing it would flatten a round crown's top a little), so
+        # the ceilings in the report are the delivered ones
+        free = np.where(mesh.vertex_normals @ up < -0.3, 0.0, free)
+    gentle = skin < 0.5
+    sel = free > 0
+    if not sel.any():
+        return
+    # the faces round the free vertices, six rings out, as a mesh of their own
+    n = len(V)
+    A = sp.coo_matrix((np.ones(3 * len(F)), (np.repeat(np.arange(len(F)), 3), F.ravel())), shape=(len(F), n)).tocsr()
+    inn = sel.copy()
+    for _ in range(6):
+        fsel = (A @ inn.astype(float)) > 0
+        inn = inn | ((A.T @ fsel.astype(float)) > 0)
+    fsel = (A @ inn.astype(float)) > 0
+    used = np.unique(F[fsel])
+    remap = np.full(n, -1)
+    remap[used] = np.arange(len(used))
+    Fs = remap[F[fsel]]
+    fr = np.where(inn[used], free[used], 0.0)
+    out = fair(V[used], Fs, fr, np.where(gentle[used], 0.55 * length, length), np.where(gentle[used], 0.12, 0.25), rounds=3)
+    V2 = V.copy()
+    mv = inn[used] & (fr > 0)
+    V2[used[mv]] = out[mv]
+    mesh.vertices = V2
 
 
 def _shaping_up(hx):
