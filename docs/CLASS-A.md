@@ -49,6 +49,14 @@ These are geometric candidates. Confirm the intended panel pairing before
 applying a manufacturing tolerance. Face indices start at zero. Add one
 to match the labels on the Carrera trim sheet.
 
+## Areas meant to be flat
+
+A mounting face or a lid can pass every edge limit above as hundreds of facets a few hundredths of a millimetre off each other.
+`surface-check` reads every area that looks flat as one (`loadpath/flatfaces.py`) and reports `flatFaces`: how many faces each is
+made of, how far it is from its own plane and the largest step between pieces within 2 mm. An area in many pieces with a step
+over 0.01 mm fails the grade as metric `flat`. A crown, a drawn recess, a shallow taper of a few large faces and the round at a rim do not.
+`python -m loadpath.flatfaces part.stl` reads a mesh the same way.
+
 ## What is measured
 
 At a point of an edge: T the edge tangent, n the normal, d = n x T (across

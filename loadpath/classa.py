@@ -8011,7 +8011,9 @@ def check_file(path, sheet=None, panel_gaps=None, **kw):
     for a zebra close-up of each failing place (worst first). Optional
     panel_gaps=(reach_mm, pitch_mm) measures separate open rims.
     `faceWiggle` gives the faces that fail on their comb a size: which hold
-    a wave that repeats, how deep, and where (`facewiggle`). It changes no grade."""
+    a wave that repeats, how deep, and where (`facewiggle`). It changes no grade.
+    `flatFaces` says of each area that reads as flat whether it is one plane
+    (`flatfaces`); a patchwork fails the grade, metric "flat"."""
     import os
     if not os.path.exists(path):
         raise FileNotFoundError(f"no such file: {path}")
@@ -8033,6 +8035,16 @@ def check_file(path, sheet=None, panel_gaps=None, **kw):
                                    detail=detail)
     if sheet:
         rep["sheet"] = failure_sheet(shape, rep, sheet)
+    if kw.get("faces", True):
+        # an area meant as one plane that came out in pieces off each other
+        from .flatfaces import flat_shape
+        flats = flat_shape(shape)
+        rep["flatFaces"] = {k: v for k, v in flats.items() if k != "flats" or detail}
+        if not flats["ok"]:
+            w = flats["worst"]
+            rep["pass"], rep["class"] = False, "none"
+            rep["failures"] = [*rep["failures"], {"metric": "flat", "value": w["step"], "limit": flats["limit"], "unit": "mm",
+                                                  "point": w["stepAt"], "pieces": w["pieces"], "flatness": w["flatness"], "area": w["area"]}]
     return rep
 
 
