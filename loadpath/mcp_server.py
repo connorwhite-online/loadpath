@@ -1348,34 +1348,35 @@ def rebuild_job(job_id: str, study=None, edits=None, base_dir: str | None = None
         with open(tmp, "w") as fh:
             json.dump(new_study, fh)
     try:
-        rec = rebuild(prev, tmp, out, edits=edits, policy=policy, dry_run=dry_run, run_cold=False)
+        rec = rebuild(prev, tmp, out, edits=edits, policy=policy, dry_run=dry_run, run_cold=False,
+                      base=base_dir or meta.get("base_dir"))
     except (ValueError, KeyError) as exc:
         return {"ok": False, "error": str(exc)}
     if rec.pop("needsRun", False):
-        from .rebuild import SEED_ENV, _best_part, _json, step_seed
+        from .rebuild import SEED_ENV, _best_part, _json, job_seed
 
-        edited = rec.pop("editedStudy")
-        bdir = rec.pop("baseDir", None) or meta.get("base_dir")
-        step = {"tried": False, "why": f"policy {policy}"}
-        if policy in ("auto", "step"):
-            try:
-                step = step_seed(prev, _json(rec["previous"]["study"]), edited, bdir or os.getcwd(), out)
-            except Exception as exc:  # noqa: BLE001 - the step is an optimisation: cold still runs
-                step = {"why": f"{type(exc).__name__}: {exc}"}
-        seed = step.pop("seed", None)
-        started = start(edited, bdir, None, time_limit, env={SEED_ENV: seed} if seed else None)
-        rec["job"] = started
+        edited, bdir = rec.pop("editedStudy"), rec.pop("baseDir")
+        margin, passes = rec.pop("keepMargin", None), rec.pop("keepPasses", False)
+        try:
+            seeded = job_seed(prev, _json(rec["previous"]["study"]), edited, bdir, out, policy, margin,
+                              rec.get("filesChanged"))
+        except Exception as exc:  # noqa: BLE001 - starting from the previous design is an optimisation: cold still runs
+            seeded = {"why": f"{type(exc).__name__}: {exc}"}
+        seed, tier = seeded.get("seed"), seeded.get("tier")
+        rec["job"] = start(edited, bdir, None, time_limit, env={SEED_ENV: seed} if seed else None)
         if seed:
-            rec["policy"] = {"tier": "step", "why": rec["policy"]["why"] + "; " + step["what"]}
-            rec["step"] = {"tried": True, "seed": step["what"], "keepMargin": step["margin"],
-                           "previousPart": _best_part(prev)[0]}
-            rec["next"] = ("The previous part did not suit the edited study: it runs as a new job from the previous "
-                           "design (step). The job's part is the one to deliver if it passes and is lighter; if its "
-                           "report says the search did not start from the previous design, or no lighter part passed, "
-                           "the previous part (step.previousPart) is the answer when keepMargin >= 1. " + _POLL_HINT)
+            rec["policy"] = {"tier": tier, "why": rec["policy"]["why"] + "; " + seeded["what"]}
+            rec["step"] = {"tried": True, "seed": seeded["what"], "keepMargin": margin}
+            if passes:
+                rec["step"]["previousPart"] = _best_part(prev)[0]
+            rec["next"] = (f"The previous part did not suit the edited study: it runs as a new job from the previous "
+                           f"design ({tier}). The job's part is the one to deliver if it passes. "
+                           + ("If no lighter part passes, the previous part (step.previousPart) is the answer: it "
+                              "passes the edited study. " if passes else
+                              "If no part passes, call again with policy \"cold\" to search from scratch; the previous "
+                              "part is not an answer to the edited study. ") + _POLL_HINT)
         else:
-            if policy in ("auto", "step"):
-                rec["step"] = {"tried": False, "why": step.get("why")}
+            rec["step"] = {"tried": False, "why": seeded.get("why")}
             rec["next"] = "The previous part did not suit the edited study: it runs as a new job. " + _POLL_HINT
     else:
         rec["next"] = ("Show the user inputsChanged, the policy tier and why, and the before/after safety factors; "
@@ -2126,11 +2127,11 @@ def build_server():
         or surface changes a little (a load, a hole position, the material, a keep-out, a control handle).
         It picks the cheapest way that is still checked: noop (nothing that matters changed), keep (the previous
         part still passes under the edit, seconds), step (a search that starts from the previous design), warm
-        (moved features mapped onto the previous design, when available), a local surface refit, or cold, and
+        (a moved or resized feature: a search from the previous design mapped onto the new geometry), a local surface refit, or cold, and
         returns what changed: inputsChanged, the stages reached, the tier and why, before/after safety factors,
         named faces that moved. Give the finished jobId and `edits` [{path, value}] (path like
         "loadCases[push].loads[0].force"; list items by id or name) or a whole edited `study`. A tier that
-        starts a search returns a job: poll loadpath_status. policy: auto, step, keep (never search) or cold.
+        starts a search returns a job: poll loadpath_status. policy: auto, step, warm, keep or cold.
         dry_run: only report what changed. Surface edits: `handles` is a list of handle moves on a resurface
         output, and jobId is that output's STEP path (or its folder); the faces they touch are refit, not the
         whole run (docs/SURFACE-EDIT.md)."""

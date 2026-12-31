@@ -328,6 +328,15 @@ def test_keep_check_reads_the_study_as_the_run_settled_it():
     got = rb.carried_study(st, carry)
     assert got.pitch == 2.0 and got.process.build != "auto" and got.process.overhangs_declared
     assert rb.previous_carry("/nonexistent") is None
+    # a direction the study names, its supports settled by the run: not settled again
+    named = copy.deepcopy(wall)
+    named["process"] = {"type": "fdm", "buildDirection": "+z"}
+    st = study_from_dict(named, base_dir=str(ROOT / "loadpath" / "evals" / "cases"))
+    assert st.process.overhangs and not st.process.overhangs_declared
+    rep = {"best": 0, "outcomes": [{}], "supportDecision": {"chosen": "on supports", "ranking": [
+        {"direction": "+z", "overhangs": True}, {"direction": "+z", "overhangs": False}]}}
+    got = rb.carried_study(st, {**rb._carried(rep), "pitch": 2.0})
+    assert got.process.overhangs_declared and not got.process.overhangs and got.print_direction is None
 
 
 def test_spawn_hands_its_job_the_given_environment():
@@ -415,6 +424,138 @@ def test_failed_confirm_falls_to_the_next_part_that_passed():
     assert _confirm_next(outs, outs[0], {1}, confirm({}), None) == 1 and not asked
     # out of time: no confirm is started
     assert _confirm_next(outs, outs[0], set(), confirm({}), lambda: True) is None
+
+
+def _plate(hole_x=10.0) -> dict:
+    cyl = {"type": "cylinder", "center": [hole_x, 0, 0], "axis": "z", "length": 12}
+    return {"name": "plate", "designSpace": {"type": "box", "min": [0, -10, -3], "max": [60, 10, 3]},
+            "preserve": [{"id": "boss", "shape": {**cyl, "length": 6, "r": 6}}],
+            "keepOut": [{"id": "screw", "shape": {**cyl, "r": 3}}],
+            "supports": [{"region": "screw"}],
+            "loadCases": [{"name": "tip", "loads": [{"shape": {"type": "box", "min": [59, -11, -4], "max": [61, 11, 4]},
+                                                     "force": [0, 0, -5]}]}],
+            "material": "pa12", "goal": {"safetyFactor": 2.0}}
+
+
+def _plate_prev(t: str, base=None) -> Path:
+    """A finished run of _plate(): the plate with its hole, delivered."""
+    from loadpath.shapes import trimesh_from_manifold
+    from loadpath.spec import study_from_dict
+    from loadpath.verify import _union
+
+    st = study_from_dict(_plate())
+    prev = Path(t) / "prev"
+    prev.mkdir()
+    trimesh_from_manifold(_union(st.design_space) - _union([r.shape for r in st.keep_out])).export(prev / "part.stl")
+    (prev / "study.json").write_text(json.dumps(_plate()))
+    (prev / "report.json").write_text(json.dumps({"best": 0, "seconds": 100.0, "outcomes": [
+        {"stl": "/elsewhere/part.stl", "mass": 7.0, "cases": []}]}))
+    return prev
+
+
+def _kept(prev: Path, out: Path, edits: list, margin=1.05) -> dict:
+    """rebuild's answer (no search) with the stress read stubbed at a margin inside the band."""
+    orig = rb.verify_under
+    rb.verify_under = lambda *a, **k: {"margin": margin, "passes": margin >= 1.0, "report": {"mass": 7.0, "cases": []}}
+    try:
+        return rb.rebuild(str(prev), None, str(out), edits=edits, run_cold=False)
+    finally:
+        rb.verify_under = orig
+
+
+def test_a_part_that_no_longer_fits_is_not_kept():
+    """A moved or wider hole leaves the old part with the old hole. Its margin can sit in the band all the same,
+    and it was delivered for the edited study until 2026-12-31."""
+    with tempfile.TemporaryDirectory() as t:
+        prev = _plate_prev(t)
+        moved = [{"path": f"{k}.shape.center", "value": [14, 0, 0]} for k in ("keepOut[screw]", "preserve[boss]")]
+        rec = _kept(prev, Path(t) / "a", moved)
+        assert rec["policy"]["tier"] == "cold" and "in a keep-out" in rec["policy"]["why"], rec["policy"]
+        assert "preserved geometry missing" in rec["policy"]["why"]
+        rec = _kept(prev, Path(t) / "b", [{"path": "keepOut[screw].shape.r", "value": 3.5}])
+        assert rec["policy"]["tier"] == "cold" and "in a keep-out" in rec["policy"]["why"]
+        rec = _kept(prev, Path(t) / "c", [{"path": "designSpace.max", "value": [55, 10, 3]}])
+        assert "outside the design space" in rec["policy"]["why"]
+        # room added that the part does not need: it still fits, and its margin decides
+        rec = _kept(prev, Path(t) / "d", [{"path": "designSpace.max", "value": [70, 10, 3]}])
+        assert rec["policy"]["tier"] == "keep", rec["policy"]
+
+
+def test_a_part_is_not_kept_on_a_margin_that_does_not_read_the_edit():
+    with tempfile.TemporaryDirectory() as t:
+        prev = _plate_prev(t)
+        cut = {"axes": 3, "directions": ["+z"], "toolDiameter": 10}
+        rec = _kept(prev, Path(t) / "a", [{"path": "milling", "value": cut}])
+        assert rec["policy"]["tier"] == "cold" and "milling" in rec["policy"]["why"] and not rec["keepPasses"]
+        assert _kept(prev, Path(t) / "b", [{"path": "material", "value": "pla"}])["policy"]["tier"] == "keep"
+
+
+def test_a_replaced_file_is_a_change():
+    """The study's text is the same when a mesh it names is replaced: the run records what its files held."""
+    with tempfile.TemporaryDirectory() as t:
+        home = Path(t) / "home"
+        home.mkdir()
+        (home / "body.stl").write_text("one")
+        raw = {**_plate(), "designSpace": {"type": "mesh", "path": "body.stl"}}
+        prev = _plate_prev(t)
+        for f in (prev / "study.json", home / "study.json"):
+            f.write_text(json.dumps(raw))
+        assert rb.changed_files(str(prev), raw, str(home)) == ["body.stl"]      # a run that recorded nothing cannot say
+        rb.record_inputs(str(home / "study.json"), str(home), str(prev))
+        assert rb._prev_base(str(prev), "elsewhere") == str(home)     # where the study's paths resolve, not OUT
+        assert rb.changed_files(str(prev), raw, str(home)) == []
+        assert rb.rebuild(str(prev), str(home / "study.json"), str(Path(t) / "a"))["policy"]["tier"] == "noop"
+        (home / "body.stl").write_text("two")
+        rec = rb.rebuild(str(prev), str(home / "study.json"), str(Path(t) / "b"), run_cold=False)
+        assert rec["policy"]["tier"] == "cold" and rec["filesChanged"] == ["body.stl"] and "domain" in rec["stagesReached"]
+
+
+def test_a_constrained_pick_carries_its_limits():
+    """The constrained method's pick starts the edited study's constrained loop at the limits it was made at;
+    without them (a run from before they were stored) there is nothing to start from."""
+    with tempfile.TemporaryDirectory() as t:
+        prev = _prev_with_field(Path(t))
+        rep = json.loads((prev / "report.json").read_text())
+        rep["methodChoice"] = {"method": "constrained"}
+        rep["outcomes"][rep["best"]]["optimizer"] = {"method": "constrained"}
+        out = Path(t) / "o"
+        out.mkdir()
+        assert rb.write_seed(str(prev), rep, 0.8, str(out))[0] is None
+        rep["outcomes"][rep["best"]]["optimizer"].update(limitScale=0.7, bucklingScale=1.1)
+        path, _ = rb.write_seed(str(prev), rep, 0.8, str(out))
+        import os
+        import types
+        os.environ[rb.SEED_ENV] = path
+        try:
+            assert rb.Seed.open(types.SimpleNamespace(n_elem=40, pitch=2.0)).limits() == (0.7, 1.1)
+            from loadpath.spec import study_from_dict
+            raw = {**_plate(), "goal": {"safetyFactor": 2.0, "method": "auto"}}
+            assert rb.carried_study(study_from_dict(raw), rb.seed_carry()).goal.method == "constrained"
+        finally:
+            del os.environ[rb.SEED_ENV]
+
+
+def test_a_process_named_as_a_string_and_a_new_material_start_warm(monkeypatch):
+    """`loadpath import` writes "process": "fdm"; the same family in another material is the same kind of part."""
+    from loadpath import recall
+    monkeypatch.setattr(recall, "_code_key", lambda: "k")
+    old = {"process": "fdm", "material": "petg", "goal": {"safetyFactor": 2.0}}
+    rep = {"domain": {"designCode": "k"}}
+    assert rb.warm_applies(old, {**old, "material": "abs"}, ["domain"], None, rep) is None
+    assert rb.warm_applies(old, {**old, "process": {"type": "fdm"}}, ["domain"], None, rep) is None
+    assert "process family" in rb.warm_applies(old, {**old, "process": "sls"}, ["domain"], None, rep)
+    bare = {k: v for k, v in old.items() if k != "process"}
+    assert "no process" in rb.warm_applies(bare, {**bare, "material": "al6061"}, ["domain"], None, rep)
+
+
+def test_the_kept_margin_is_the_designs_own_only_when_no_geometry_moved():
+    from loadpath.studydiff import diff_studies
+    a = {"material": "petg", "keepOut": [{"shape": {"type": "sphere", "radius": 1.0}}]}
+    b = {"material": "petg", "keepOut": [{"shape": {"type": "sphere", "radius": 2.0}}]}
+    assert rb.read_margin(diff_studies(a, {**a, "material": "abs"}), [], 0.8) == 0.8
+    assert rb.read_margin(diff_studies(a, {**a, "material": "abs"}), ["space.stl"], 0.8) is None
+    assert rb.read_margin(diff_studies(a, b), [], 0.8) is None
+
 
 
 if __name__ == "__main__":

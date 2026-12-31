@@ -315,6 +315,8 @@ class Outcome:
     grading: object = None
     # buildsim.compensate_mesh's pre-distorted part (buildSim.compensate)
     compensated: object = None
+    # the cells the design is on (warmmap.grid_of), one dict shared by a grid's outcomes
+    grid: object = None
 
     def summary(self) -> dict:
         r = self.report
@@ -1053,11 +1055,13 @@ def _meshed_field(res):
     return res.xphys if getattr(res, "xlevel", None) is None else res.xlevel
 
 
-def save_field(path: str, xphys, pitch: float, cells: int | None = None, level=None, design=None) -> str | None:
+def save_field(path: str, xphys, pitch: float, cells: int | None = None, level=None, design=None,
+               grid=None) -> str | None:
     """Save an outcome's optimized density field (.npz: xphys as float32 and
     the design grid's pitch; `level`, the field it was meshed from, when the
     optimizer gave one; `design`, the optimizer's own variables, stored as
-    `x`: what `loadpath rebuild` starts the next design from), so a bad mesh
+    `x`, and `grid`, the cells they are on (warmmap.grid_of): what `loadpath
+    rebuild` starts the next design from), so a bad mesh
     can be re-meshed without optimizing again (`loadpath remesh`). None when
     there is no field, or it is not on the grid named (`cells`)."""
     if xphys is None:
@@ -1070,6 +1074,8 @@ def save_field(path: str, xphys, pitch: float, cells: int | None = None, level=N
         extra["level"] = np.asarray(level, np.float32).ravel()
     if design is not None and np.size(design) == len(x):
         extra["x"] = np.asarray(design, np.float32).ravel()
+    if grid is not None and len(grid["ijk"]) == len(x):
+        extra.update({f"grid_{k}": grid[k] for k in ("origin", "dims", "ijk", "pres", "touch")})
     np.savez_compressed(path, xphys=x, pitch=np.float64(pitch), **extra)
     return path if path.endswith(".npz") else path + ".npz"
 
@@ -3182,6 +3188,8 @@ def _search(study: Study, on_progress, should_stop, fallback: bool, prefetch: _T
     radius = filter_radius(domain, study.length_scale, study.min_hole)
     info = _domain_info(domain, radius)
     emit({"stage": "domain", **info, "warnings": domain.warnings})
+    from .warmmap import grid_of
+    grid = grid_of(domain)
     outcomes: list[Outcome] = []
     run_notes: list[str] = []
     started = False
@@ -3340,6 +3348,7 @@ def _search(study: Study, on_progress, should_stop, fallback: bool, prefetch: _T
             if limits0 is not None:
                 _check_warp(warp, mesh)
         o = Outcome(vf, mesh, report, opt, rinfo)
+        o.grid = grid
         o.xphys = xphys
         o.xlevel = xlevel
         o.x = x
@@ -4118,6 +4127,14 @@ def _search(study: Study, on_progress, should_stop, fallback: bool, prefetch: _T
         fails = []
         t, t_pass, t_fail, x_pass = 1.0, None, None, None
         x_near = None   # a near miss's design (_NEAR_MISS), the next run's start while none has passed
+        at = seed.limits() if seed is not None and seed.ok else None
+        if at is not None:
+            # `loadpath rebuild`: the previous design was made here, at this limit scale. The scale carries what
+            # the check reads over the optimizer's model for this part, which a moved feature or a new load
+            # changes little, so the first part starts where the last run landed
+            t, kb = at[0], at[1] or kb
+            x_near, how = seed.warm_start(seed.vf)
+            emit({"stage": "rebuild", "limitScale": t, "reason": seed.why})
         relaxed = []    # (t, ratio) of the passing runs while none has failed (_relax_step)
         pass_mass, pass_t = [], []   # the passing runs' masses and limit scales (_mass_floor)
         for _ in range(_MAX_CONSTRAINED_RUNS):
@@ -4147,11 +4164,19 @@ def _search(study: Study, on_progress, should_stop, fallback: bool, prefetch: _T
                 # failed run; one that fails first ends the constrained
                 # attempt, and the search below takes over
                 fails.append(f"t {t:.3g}: {exc}")
+                if at is not None and not outcomes:
+                    # the previous design did not solve under the edit: as the method starts by itself
+                    at, x_near, t, kb = None, None, 1.0, _BUCKLING_START
+                    continue
                 if not any(q.optimizer.get("method") == "constrained" for q in outcomes):
                     break
                 t_fail = t if t_fail is None else min(t_fail, t)
                 t = (t_pass * t_fail) ** 0.5 if t_pass is not None else 0.5 * t
                 continue
+            o.optimizer.update(limitScale=float(t), bucklingScale=float(kb))
+            if at is not None and not outcomes:
+                o.report["start"] = how
+                seed.started(how)
             outcomes.append(o)
             if tets and o.voxel_sf and o.report.get("bodies", 1) <= 1 and _reach_settled(o.report, should_stop):
                 # the tet reading cannot bring it within reach of the search's part (_reach_settled)

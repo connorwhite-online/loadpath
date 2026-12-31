@@ -69,7 +69,7 @@ Not more tools. In order of weight:
   same features and faces back, with stable references for assemblies and drawings. Built: `loadpath edit` / MCP `loadpath_edit` (`rebuild` / `loadpath_rebuild` stay as
   deprecated aliases): a change to a load, material or study field returns the part with noop, keep or step, a
   diff of what changed ([REBUILD.md](REBUILD.md)), and STEP faces named from the study's region ids that survive
-  an edit. In progress: a warm start for moved features, and local surface refit (re-fit the few faces a handle
+  an edit; moved features start warm from the previous design. In progress: local surface refit (re-fit the few faces a handle
   touches, not the whole run; `edit` routes `handles` to it). The tool decides how much to recompute, gates run
   every time, and an edit reports what changed so it cannot drift silently from a cold run. Not built: stable
   IDs beyond named faces, for assemblies and drawings.

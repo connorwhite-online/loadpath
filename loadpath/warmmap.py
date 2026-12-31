@@ -15,15 +15,20 @@ What it does, in the order the optimizer reads it:
    Each connected patch of them is one changed feature; within that patch's own
    size (the diameter of the largest ball inside it: Saint-Venant, the disturbance of a local
    change dies out over about the size of the change) the design is reset to the
-   uniform fraction. Elsewhere the old layout stands. No constant sets the distance.
+   uniform fraction. Cells that are only added room reset themselves, not their
+   neighbours. Elsewhere the old layout stands. No constant sets the distance.
 3. New preserved cells are pinned solid (the optimizer does it again), voids
    are not cells of the new mesh; the free cells are scaled to the fraction the
    search asks for.
-4. Every support and loaded interface must still stand on one piece of the start
-   (onepiece.split_supports on the kept layout, solid at 0.5, plus the reset
-   cells, which start with material everywhere). If not, the start is refused
-   and the run goes cold: a start with a load on void is one the optimizer never
-   recovers from (study._coarse_start says the same of a coarse start).
+4. Every loaded interface must still stand on a piece of the start that a
+   support holds (loose_loads: the kept layout, solid at 0.5 before it is
+   scaled to the fraction, plus the reset cells, which start with material
+   everywhere). If not, the start is refused and the run goes cold: a start
+   with a load on void is one the optimizer never recovers from
+   (study._coarse_start says the same of a coarse start). Not "one piece": a
+   delivered part can leave a support it does not need on a piece of its own
+   (the belt tensioner's does), and scaling a layout down to a larger design
+   space's fraction takes its thin members under 0.5 without moving them.
 
 The mapped start enters `study.run_one` through rebuild.Seed, the same seeded
 path the step tier uses, so what is delivered went through verify_part and the
@@ -61,9 +66,10 @@ def _full(dims, ijk, values, fill=0.0):
     return g
 
 
-def changed_cells(old: dict, domain) -> np.ndarray:
+def changed_cells(old: dict, domain) -> tuple[np.ndarray, np.ndarray]:
     """On the new grid (domain.dims): the cells where the masks of the previous grid (active, preserved,
-    touching a support or load), read at the new cell centres, differ from the new ones."""
+    touching a support or load), read at the new cell centres, differ from the new ones; and those of them that are
+    only room, free cells where there was no design space (a longer envelope, a hole that moved away)."""
     pitch = float(domain.pitch)
     dims = tuple(int(d) for d in domain.dims)
     ii = np.stack(np.meshgrid(*[np.arange(d) for d in dims], indexing="ij"), axis=-1).reshape(-1, 3)
@@ -84,13 +90,14 @@ def changed_cells(old: dict, domain) -> np.ndarray:
     gt = _full(dims, domain.mesh.elem_ijk, n_touch, False).ravel()
     ga = n_act.ravel()
     changed = ((o_act != ga) | (o_pres != gp) | (o_touch != gt)).reshape(dims)
+    room = (~o_act & ga & ~gp & ~gt).reshape(dims)
     shift = (np.asarray(domain.origin, float) - old["origin"]) / pitch
     if np.abs(shift - np.rint(shift)).max() > 1e-6:
         # The grids are offset by a part of a cell (the design space grew), so a surface the study did not
         # touch is cut by different cells: a difference one cell thick is the grid's, not the study's. A
         # change must be thicker than a cell on each side to count (an opening by one cell).
         changed = ndimage.binary_opening(changed, structure=_CONN26)
-    return changed
+    return changed, room & changed
 
 
 def resample(old: dict, x_old: np.ndarray, domain) -> np.ndarray:
@@ -145,19 +152,47 @@ def _scale_to(x: np.ndarray, free: np.ndarray, vf: float) -> np.ndarray:
     return out
 
 
+def loose_loads(domain, solid: np.ndarray) -> int:
+    """How many of the loads and the drawn interfaces that hold nothing (onepiece.interface_groups) stand on no piece of the solid cells that also stands on a support."""
+    from .onepiece import interface_groups, support_groups
+
+    mesh = domain.mesh
+    ijk = tuple(mesh.elem_ijk.T)
+    lbl, _ = ndimage.label(_full(domain.dims, mesh.elem_ijk, np.asarray(solid, bool), False), structure=_CONN26)
+    el = lbl[ijk]
+    # the loads drawn on the grown part itself, one group per contact that touches on the node grid
+    nijk = mesh.node_ijk
+    ln = np.asarray(domain.load_nodes, bool)
+    lg, n = ndimage.label(_full(nijk.max(axis=0) + 1, nijk[ln], np.ones(int(ln.sum()), bool), False), structure=_CONN26)
+    on_load = lg[tuple(nijk.T)]
+    loaded = [np.flatnonzero(on_load == k) for k in range(1, n + 1)]
+
+    def pieces(nodes):
+        on = np.zeros(mesh.n_nodes, bool)
+        on[nodes] = True
+        return set(np.unique(el[on[mesh.enode].any(axis=1)]).tolist()) - {0}
+
+    held = set().union(*[pieces(g) for g in support_groups(domain)])
+    return sum(1 for g in interface_groups(domain) + loaded if not pieces(g) & held)
+
+
 class Mapped:
     """The previous design on a new domain: `start(vf)` gives the start design at a fraction, or None with
-    `why` when the mapped start cannot stand (a support or load left on void)."""
+    `why` when the mapped start cannot stand (a load left on void)."""
 
     def __init__(self, old: dict, x_old: np.ndarray, domain):
         self.domain = domain
-        self.changed = changed_cells(old, domain)
-        self.zone, self.patches = reset_zone(self.changed)
+        self.changed, room = changed_cells(old, domain)
+        # Room added disturbs nothing beside it: the old layout still carries what it did, and the new cells start
+        # at the uniform fraction like any others. What moved, went or is held differently resets around itself.
+        self.zone, self.patches = reset_zone(self.changed & ~room)
+        self.zone |= room
         self.x = resample(old, x_old, domain)
         ijk = tuple(domain.mesh.elem_ijk.T)
         self.reset = self.zone[ijk] | ~np.isfinite(self.x)
-        self.groups = None
         self.why = None
+        pres = np.asarray(domain.preserve, bool)
+        self.loose = loose_loads(domain, (np.nan_to_num(self.x) > 0.5) | self.reset | pres)
 
     def start(self, vf: float) -> np.ndarray | None:
         d = self.domain
@@ -167,17 +202,9 @@ class Mapped:
         x[pres] = 1.0
         x = _scale_to(x, ~pres, vf)
         x[pres] = 1.0
-        from .onepiece import all_groups, split_supports
-        if self.groups is None:
-            self.groups = all_groups(d)
-        if len(self.groups) > 1:
-            # the kept layout (solid at 0.5, as split_supports reads a design) plus the reset cells, which
-            # start with material everywhere and are free to join what stands on either side
-            n = split_supports(d, np.where((x > 0.5) | self.reset, 1.0, 0.0), self.groups)
-            if n != 1:
-                self.why = (f"the mapped start leaves the supports and loads on {n} separate pieces "
-                            "(a support or load on void)")
-                return None
+        if self.loose:
+            self.why = (f"the mapped start leaves {self.loose} load(s) on void or on a piece no support holds")
+            return None
         self.why = None
         return x
 

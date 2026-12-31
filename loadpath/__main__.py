@@ -840,6 +840,11 @@ def _run_checkpoint(p, args, argv):
     if not (os.path.exists(os.path.join(args.out, "study.json"))
             and os.path.samefile(args.study, os.path.join(args.out, "study.json"))):
         shutil.copy(args.study, os.path.join(args.out, "study.json"))
+    from .rebuild import record_inputs
+    try:
+        record_inputs(args.study, args.base_dir or os.path.dirname(os.path.abspath(args.study)), args.out)
+    except (OSError, ValueError):
+        pass    # a study that does not read is reported by the run itself
     with open(os.path.join(root, checkpoint.RUN_FILE), "w") as fh:
         json.dump({"argv": saved, "cwd": os.getcwd(), "studySha256": sha, "code": checkpoint.code_version(),
                    "started": time.time()}, fh, indent=1)
@@ -895,7 +900,7 @@ def main(argv=None):
     rb.add_argument("--set", action="append", default=[], metavar="PATH=JSON",
                     help="edit the previous study: PATH like loadCases[push].loads[0].force=[0,700,0] (list items by id or name)")
     rb.add_argument("--out", required=True, help="folder for the rebuilt part and rebuild.json")
-    rb.add_argument("--policy", choices=["auto", "keep", "step", "cold"], default="auto")
+    rb.add_argument("--policy", choices=["auto", "keep", "step", "warm", "cold"], default="auto")
     rb.add_argument("--dry-run", action="store_true", help="print what changed and which stages it reaches; run nothing")
     rb.add_argument("--handles", metavar="JSON", help="surface edit: a JSON list of handle moves on a resurface "
                     "output PREV (docs/SURFACE-EDIT.md); needs loadpath.surfedit")
@@ -1406,7 +1411,7 @@ def main(argv=None):
                     help="edit the previous study: PATH like loadCases[push].loads[0].force=[0,700,0] (list items by id or name)")
     ed.add_argument("--handles", metavar="JSON", help="surface edit: a JSON list of handle moves on a resurface "
                     "output PREV (docs/SURFACE-EDIT.md); needs loadpath.surfedit")
-    ed.add_argument("--policy", choices=["auto", "keep", "step", "cold"], default="auto")
+    ed.add_argument("--policy", choices=["auto", "keep", "step", "warm", "cold"], default="auto")
     ed.add_argument("--dry-run", action="store_true", help="print what changed and which stages it reaches; run nothing")
     ed.add_argument("--html", help="write one self-contained editor page (every bake inside) instead of serving")
     ed.add_argument("--port", type=int, default=8765)
@@ -2040,7 +2045,7 @@ def main(argv=None):
         dom = summary.get("domain") or {}
         field = save_field(os.path.join(args.out, stem + ".field.npz"), getattr(o, "xphys", None),
                            dom.get("pitch"), dom.get("cells"), level=getattr(o, "xlevel", None),
-                           design=getattr(o, "x", None)) \
+                           design=getattr(o, "x", None), grid=getattr(o, "grid", None)) \
             if dom.get("pitch") else None
         if field:
             summary["outcomes"][i]["field"] = field

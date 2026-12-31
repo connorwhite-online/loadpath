@@ -4,7 +4,7 @@ Status: partly built. The verb is now `loadpath edit` / MCP `loadpath_edit` (`re
 deprecated aliases; `edit` also takes surface `--handles`, docs/SURFACE-EDIT.md). On main: with the noop and keep tiers and a cold
 fallback (rebuild.py), the step tier from the CLI and the MCP tool (3.1 tier 2, below), study diff (studydiff.py), geometry diff by
 named region (geomdiff.py), the warm tier from the CLI (3.3, warmmap.py) with the design-code check of 3.4
-(`domain.designCode` in report.json). Not built: the warm tier from the MCP tool, the stationarity test of 3.4,
+(`domain.designCode` in report.json), from the MCP tool too (rebuild.job_seed). Not built: the stationarity test of 3.4,
 stage records and the read trace (2), the bench script.
 
 Step as built: `loadpath run` of the edited study with `LOADPATH_REBUILD_SEED` naming a seed file (rebuild.Seed), on
@@ -45,12 +45,29 @@ previous study's own grid is rebuilt when the field has none). Seed.open maps it
 weighted by the old active cells), reset to the uniform fraction within one feature size of every patch of cells whose
 preserve / active / support-or-load masks differ (feature size = diameter of the largest ball inside the patch, so a
 long bar moved sideways resets across its width, not its length), pin new preserved cells, scale the free cells to the
-fraction, and refuse the start (cold) when the kept layout plus the reset cells leave supports and loads on separate
-pieces (onepiece.split_supports). When the new grid is offset from the old by part of a cell, a difference one cell
+fraction, and refuse the start (cold) when the kept layout plus the reset cells leave a load on a piece no support
+holds (`loose_loads`). When the new grid is offset from the old by part of a cell, a difference one cell
 thick is the grid's own and is dropped (an opening by one cell). The run starts at the previous fraction (the part's
 margin under the moved study is not a reading of the old part), no bracket, then the search's own rules. Cold instead:
-design code, symmetry, process family, material or method differ; the map is refused; the pick is the search's solid
+design code, symmetry, process family or method differ; the map is refused; the pick is the search's solid
 bound or does not pass.
+
+Changed 2026-12-31 (#134), because most moved features still ran cold, or worse kept the old part:
+
+- **Kept only if it fits.** Before the strength read, the previous part is laid on the edited study's keep-outs, design
+  space and preserved geometry (`rebuild.misfit`, 1 mm3 beyond what it already missed). Before, a part with its hole in
+  the old place was kept when its margin was in the band. An edit the keep check does not read (milling, say) no longer
+  keeps the part either.
+- **Constrained picks start warm**: from the previous design at the previous limit and buckling scales
+  (`limitScale`, `bucklingScale`, stored since). They were refused.
+- **Supports or self-supporting carries** for a named build direction too; it was settled again on every run.
+- **Same volume, not same fraction** when the design space grows or shrinks. Added room resets only itself.
+- **The map is refused only when a load or drawn contact stands on no piece that a support holds.** Asking for all of them
+  on one piece refused designs that rightly stand on two, and thin ones once scaled under half density.
+- **A new material or load case** (no geometry moved) starts warm at the fraction the kept part's own margin points at.
+- **MCP starts warm** (`rebuild.job_seed`); before, a moved feature always ran cold there. `--policy warm` is on the CLI.
+- **Replaced files count as changes**: a run stores the hash of every file it reads (OUT/inputs.json), so a mesh changed
+  under the same name is no longer "no input changed".
 
 Measured, warm (quick, 4 cores, one run each; `loadpath rebuild` of the bell-crank base run, 271 s, 24.6 g; the move
 is the a-boss and a-pin together along x; seconds include the keep check, 15-20 s; cold = the edited study run from
@@ -74,7 +91,21 @@ cold run's part is the same mass. On the bell crank the cold quick search takes 
 earlier version took the longest side of a patch as its size: it reset 100% of the wall bracket (the head keep-out is
 a 115 mm bar) and the run ended on the search's solid bound (396 g, margin 54), which rebuild now refuses to deliver;
 the same version read 68 s / 23.2 g and 100 s / 21.1 g on the bell crank, a lighter result than the size used now.
-Not tuned toward either number. Sections 2-6 below are the design; speed numbers there are predictions until the bench script (bench/rebuild.py, section 6, not written) measures them. Line numbers are of 2026-12-12.
+Not tuned toward either number.
+
+Measured after the changes of 2026-12-31 (`evals/survive` studies, quick, 2 pinned cores each, one run each; warm includes
+the fit check):
+
+| Edit | Tier | s | g | margin | Cold s | g | margin |
+|---|---|---|---|---|---|---|---|
+| shelf bracket, screws M5 to M6 | warm | 85 | 24.7 | 1.09 | 635 | 33.5 | 3.85 |
+| shelf bracket, one screw moved | warm | 65 | 33.8 | 1.77 | 170 | 26.2 | 1.01 |
+| belt tensioner, idler at 70 mm | warm | 151 | 6.4 | 1.22 | 292 | 7.6 | 5.15 |
+
+The mass scatters both ways at quick's 30 iterations: on the moved screw the warm run's fourth and last try was 25.7 g at
+margin 0.98, a miss by 2%, so its first part (33.8 g) was delivered.
+
+Sections 2-6 below are the design; speed numbers there are predictions until the bench script (bench/rebuild.py, section 6, not written) measures them. Line numbers are of 2026-12-12.
 
 An agent edits one input of a study that already ran (a load, a hole position, the material, the exterior) and gets
 back a part that passes the same validator, stays as close to the previous part as the physics allows, and a diff
@@ -177,8 +208,8 @@ list must be computed from the study by one function with a test per entry.
    to the uniform fraction within one changed-feature size of them (the feature's own extent: Saint-Venant, the
    disturbance of a local change dies out over about its own size). Elsewhere the old layout stands.
 3. Pin new preserved cells solid and new voids empty; scale the free cells to the target volume.
-4. Check that every load still reaches a support through the start design (`onepiece.split_supports`, as
-   `_coarse_start` does). If not: cold. Then run at `_WARM_BETA`, as warm starts do.
+4. Check that every load and drawn contact stands on a piece that a support holds (`warmmap.loose_loads`; the
+   design may stand on several). If not: cold. Then run at `_WARM_BETA`, as warm starts do.
 
 ### 3.4 When warm is unsafe
 
@@ -189,7 +220,7 @@ Go cold, and say so in the diff, when:
 - the warm result is malformed (`_malformed`) and `_cold_instead` prefers the cold one;
 - the design code changed since PREV (hash of `recall._DESIGN_CODE`): checkpoints carry no code key, so a rebuild
   across versions would replay old results;
-- the symmetry, the process family or the method changed;
+- the symmetry, the process family or the method changed (a new material in the same family starts warm);
 - the previous design is far from stationary under the new loads. One solve of it under the new loads gives the
   optimizer's stationarity residual, to compare with the one it converged to. **Open:** the ratio at which warm
   stops paying is unknown and must be measured on the eval suite (not `evals/heldout`), not chosen.

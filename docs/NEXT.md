@@ -113,7 +113,7 @@ Open, in order of weight:
    ([PHYSICS.md](PHYSICS.md) open item 1); the PETG/PLA reading length is assumed. (gap 7)
 7. **Joint capacity:** wood's own rating; clamp force on a tube. (gap 9)
 8. **Governing limit named in `check`** before a run, not after two failed tries. (gap 10)
-9. **Editability:** warm start for moved features, local surface refit, stable IDs beyond named faces
+9. **Editability:** local surface refit, stable IDs beyond named faces
    ([REBUILD.md](REBUILD.md)).
 10. **Drawings and tolerances:** fits and tolerance stack-ups ([TOLERANCES.md](TOLERANCES.md)) and dimensioned sheets
     from a STEP ([DRAWING.md](DRAWING.md)) exist; tolerances and GD&T on the sheet do not.
