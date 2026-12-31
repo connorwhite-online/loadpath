@@ -50,6 +50,8 @@ does:
   Restarting from the binding rows was checked against prefix replay
   on those six reopened windows, including ripple and edge fairing,
   and on releases, rounded residuals and parallel constraints.
+  Predicting a single release was checked against fresh QR on
+  adjacent contacts and on the six Carrera windows through STEP.
   Shared constraint rows checked at the cache limit and against the
   full projection history with and without wavelength weighting.
   Wavelength-weighted fourth derivatives checked on a mixed quartic,
@@ -2813,7 +2815,7 @@ def _project_heights(h0, z, peak, evaluate, row, modes, *, path=None, active=Non
     path (a bounded prefix of pivots). Keep h0, peak and modes fixed.
     Only append samples between calls and recheck every trial.
     """
-    from scipy.linalg import qr_insert
+    from scipy.linalg import qr_delete, qr_insert
     from scipy.linalg.lapack import dgeqrf, dgeqrf_lwork, dorgqr, dtrtrs
 
     margin = np.sqrt(np.finfo(float).eps)
@@ -2828,14 +2830,14 @@ def _project_heights(h0, z, peak, evaluate, row, modes, *, path=None, active=Non
     factors = None
     rank_tol = np.finfo(float).eps * len(h0)
 
-    def multipliers(r):
+    def multipliers(r, values):
         minimum = rank_tol * np.abs(r).max()
         if not np.abs(r.diagonal()).min() > minimum:
             raise ValueError("cannot resolve dependent max_deviation constraints")
         # Both solves use the same lower triangle. Avoid a second
         # dispatch and copy of the active matrix for the transpose.
         lower = np.asfortranarray(r.T)
-        y, info = dtrtrs(lower, rhs[:len(ids)], lower=True)
+        y, info = dtrtrs(lower, values, lower=True)
         candidate, status = dtrtrs(lower, y, lower=True, trans=1)
         if info or status or not np.isfinite(candidate).all():
             raise ValueError("cannot resolve max_deviation multipliers")
@@ -2867,7 +2869,7 @@ def _project_heights(h0, z, peak, evaluate, row, modes, *, path=None, active=Non
         ids, signs, rows, factors = active[0]
         n = len(ids)
         rhs[:n] = signs * start[ids] - target
-        candidate, y = multipliers(factors[1])
+        candidate, y = multipliers(factors[1], rhs[:n])
         if candidate.min() < 0:
             raise ValueError("previous max_deviation constraints need a fresh projection")
         weights[:n] = candidate
@@ -2920,16 +2922,40 @@ def _project_heights(h0, z, peak, evaluate, row, modes, *, path=None, active=Non
 
         # An added sample appends one column to the transposed system.
         # Use the updated factors only to find a further violation. Resolve
-        # close columns, deletions and the final net by fresh Householder QR.
+        # close columns and the final net by fresh Householder QR.
         # Stop predicting if the new column loses the target margin.
         if factors is not None and n < len(h0):
             try:
                 factors = qr_insert(*factors, rows[-1], n-1, which="col", rcond=margin)
-                candidate, y = multipliers(factors[1])
-                if candidate.min() >= 0:
+                candidate, y = multipliers(factors[1], rhs[:n])
+                # With just one negative multiplier, only that row
+                # can leave first. Try removing it without committing
+                # the release until the reduced solve confirms slack.
+                drop = None
+                feasible = candidate.min() >= 0
+                if not feasible:
+                    neg = np.flatnonzero(candidate < 0)
+                    if len(neg) == 1 and neg[0] < n-1:
+                        drop = neg[0]
+                        factors = qr_delete(*factors, drop, which="col", overwrite_qr=True)
+                        reduced = np.concatenate((rhs[:drop], rhs[drop+1:n]))
+                        candidate, y = multipliers(factors[1], reduced)
+                        feasible = candidate.min() >= 0
+                if feasible:
                     proposal = h0 - modes @ (factors[0] @ y)
                     errors, j = worst_error(proposal)
-                    if abs(errors[j]) > peak and j not in ids:
+                    if (abs(errors[j]) > peak and j not in ids
+                            and (drop is None or abs(errors[ids[drop]]) < target)):
+                        if drop is not None:
+                            n -= 1
+                            rhs[:n] = reduced
+                            del ids[drop], rows[drop]
+                            if active is not None:
+                                del signs[drop]
+                            if path is not None:
+                                # qr_delete can return views retaining the
+                                # larger factors outside the prefix budget.
+                                factors = tuple(a.copy(order="K") for a in factors)
                         weights[:n] = candidate
                         h, err, i = proposal, errors, j
                         if path is not None:
@@ -2952,7 +2978,7 @@ def _project_heights(h0, z, peak, evaluate, row, modes, *, path=None, active=Non
             if info:
                 raise ValueError("cannot factor max_deviation constraints")
             r = np.triu(packed[:n])
-            candidate, y = multipliers(r)
+            candidate, y = multipliers(r, rhs[:n])
             if candidate.min() >= 0:
                 _, work, info = dorgqr(packed, tau, lwork=-1, overwrite_a=True)
                 if info:

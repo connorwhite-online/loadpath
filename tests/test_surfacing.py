@@ -775,6 +775,45 @@ def test_scattered_projection_drops_an_interior_multiplier_then_adds_a_contact()
     np.testing.assert_allclose(rms, np.sqrt(np.mean((expected - z)**2)), rtol=0, atol=1e-14)
 
 
+def test_scattered_projection_predicts_one_release_only_if_the_old_site_has_slack():
+    from scipy.linalg import lapack, qr_delete
+    from unittest.mock import patch
+
+    modes = np.eye(4)
+    modes[2] = [0., .5, .25, 0.]
+    modes[3, 2] = .5
+    target = 1 - np.sqrt(np.finfo(float).eps)
+    z = np.array([1 + target, .5 + target, .375 + target, -target])
+    args = np.zeros(4), z, 1., lambda h: h, np.eye(4).__getitem__, modes
+
+    def solve():
+        path = []
+        with patch.object(lapack, "dgeqrf", wraps=lapack.dgeqrf) as factor:
+            h, _ = S._project_heights(*args, path=path)
+        return h, path, [c.args[0].shape[1] for c in factor.call_args_list]
+
+    # The reduced system predicts site 3. Only the first and last
+    # pivots need fresh QR. Cached factors must fit the reported size.
+    h, path, sizes = solve()
+    assert sizes == [1, 3]
+    assert path[-1].ids == [0, 2]
+    assert all(a.flags.owndata for a in path[-1].factors)
+
+    def inaccurate(*args, **kwargs):
+        q, r = qr_delete(*args, **kwargs)
+        # Leave site 1 outside its cap while site 3 is still worse.
+        q[1] *= .8
+        return q, r
+
+    # Discard the prediction and resolve the full system before the
+    # release. The rejected step must stay out of the replay prefix.
+    with patch("scipy.linalg.qr_delete", side_effect=inaccurate):
+        restored, path, sizes = solve()
+    assert sizes == [1, 3, 2, 3]
+    assert path[-1].ids == [0, 1]
+    np.testing.assert_array_equal(restored, h)
+
+
 def test_scattered_projection_drops_two_contacts_before_expanding_the_orthogonal_factor():
     from unittest.mock import patch
     from scipy.linalg import lapack
