@@ -365,3 +365,32 @@ first ten minutes or so of the before run); solves over 100 s: 3 before, none af
 
 Tried and left out: a block CG for the 16 columns (20 iterations for 21); the coarse factor in single precision (a
 200:6:3 bar: 54 iterations for 17); what the coarse solve leaves taken in single (a 1000:2:1 bar: 52 for 32).
+
+## Step 11: the check of every outcome (issue #184), 4-core cloud box, PARDISO, 2026-12-31
+
+Verify runs on every outcome and every rounding trial. 20 checks of nine shared parts, taken from real runs and replayed
+warm on an idle box, main at e11bf66a against 0bcd7a9d: 267 s -> 158 s (3.0-34.8 s a check -> 2.5-23.3 s).
+
+| Part (checks) | Before, s | After, s |
+| --- | ---: | ---: |
+| arm link (3) | 62.3 | 37.7 |
+| bell crank (3) | 17.0 | 11.3 |
+| MBB beam (3) | 28.7 | 17.3 |
+| motor mount (2) | 18.9 | 10.3 |
+| printed hook (2) | 13.3 | 7.8 |
+| robot turret (2) | 45.1 | 29.6 |
+| wrist yoke (2) | 18.7 | 8.3 |
+| MJF wrist link, pin-held (1) | 34.8 | 18.6 |
+| wall bracket on screws (2) | 28.6 | 17.2 |
+
+Every number in every report is equal to 1e-9 relative or, where it is a reaction that balances to zero, 1e-6 N or N mm.
+
+1. The buckling check on cut cells (b432039e) had become 85-93% of a check. Its geometric stiffness and cell crossings are
+   compiled (`cutops.py`; `LOADPATH_CUTOPS=numpy` for the old path): 9.4 -> 0.8 s on the arm link.
+2. The hotspot boxes queue for PARDISO's one thread, one factor for one right-hand side each. They are factored in single
+   precision and refined to double, and ordered by nodes: 1.19 -> 0.67 s for 56k dofs.
+3. Cells cut alike (half to two thirds of them) have their matrices made once, without three-operand einsums: 4-10x.
+
+Looked at and left: boxes on several one-threaded PARDISOs at once (6 boxes 8.3 -> 6.4-7.4 s before 2., more memory);
+PARDISO's block storage (numeric phase 1.6x slower); stopping a rounding trial (`study._round_hotspots`) on the global
+grid's reading, before its boxes: 14 of 20 trials were kept, and 3 of the 6 rejected could have stopped there.
