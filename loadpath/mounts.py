@@ -2132,13 +2132,33 @@ def hold(exterior, parts: list, shells: list, skin: float, material, process: st
         # (or a motor its tape can hold instead: a pendant's disc of 0.4 g leaned on a 0.8 mm post that broke at 1 N)
         taped = p.taped
         p.taped = taped or (p.kind == "motor" and not p.held and _tapes(job, p, home, drop))
-        if p.taped or report[p.id].get("tape"):
-            rest = [f for f in feats if f["part"] == p.id and not any(f is g for g in off)]
+        kept = report[p.id]["stops"]
+
+        def without(gone):
+            """The features left, and their report, or None where they do not hold it as well."""
+            rest = [{**f} for f in feats if f["part"] == p.id and not any(f is g for g in gone)]
             was, r = p.contacts, _report(job, p, rest, drop, {}, home, [])
-            if r["open"] or r["unbalanced"]:
-                p.contacts, p.taped = was, taped
-            else:
-                report[p.id], feats = r, [f for f in feats if not any(f is g for g in off)]
+            # (without tape the others must do all it did: the same stops each way, none of them grown past its brace. A fifth
+            # peg pressing on a Raspberry Pi broke at 0.06 of the knock, and four that take it held the board)
+            if not r["open"] and not r["unbalanced"] and (p.taped or report[p.id].get("tape") or (
+                    all({q["by"] for q in kept[k]} == {q["by"] for q in v} for k, v in r["stops"].items())
+                    and all(c["pass"] for f in rest for c in f.get("checks", []))
+                    and all(any(f["solid"] is g["solid"] for g in feats) for f in rest))):
+                return rest, r
+            p.contacts = was
+            return None
+        got = without(off)
+        gone = off if got else []
+        for f in sorted(off, key=lambda f: f["side"]["sf"]) if not got and len(off) > 1 else []:
+            now = without([*gone, f])
+            if now:
+                got, gone = now, [*gone, f]
+        if not got:
+            p.taped = taped
+            continue
+        rest = iter(got[0])
+        report[p.id] = got[1]
+        feats = [next(rest) if f["part"] == p.id else f for f in feats if not any(f is g for g in gone)]
     for p in parts:
         weak = [f for f in feats if f["part"] == p.id and f.get("side") and not f["side"]["pass"]]
         if weak:

@@ -68,6 +68,7 @@ from __future__ import annotations
 
 import copy
 import json
+import itertools
 import math
 import os
 import time
@@ -1854,7 +1855,7 @@ def _wall_snaps(gives, ext, C, t, frames, S, allow, seam, o, study, st, goal, w,
     catch are solved on that half (wallsnap.py). gives: {"by": how far the
     wall goes out, "across": the allowance across the layers}."""
     from .joints import FRICTION, _material
-    from .wallsnap import Give, bare_half, easiest, judged
+    from .wallsnap import Give, bare_half, can_open, easiest, judged
     mat = study.get("material", "pa12")
     nu = float(getattr(_material(mat[0] if isinstance(mat, list) else mat), "nu", 0.35) or 0.35)
     c, m, best, n = S["clearance"], len(frames), None, np.asarray(C.n, float)
@@ -1877,21 +1878,33 @@ def _wall_snaps(gives, ext, C, t, frames, S, allow, seam, o, study, st, goal, w,
 
                     def tooth(i):
                         return frames[i].o + (B["from"] + 0.5 * B["toothHeight"]) * up, frames[i].u, B["tooth"], B["toothHeight"]
-                    if give is None:
+                    if read_at is None:
                         # how the half gives is read once, at sites all along what is free: 16 rank them well enough
                         read_at = ok[np.unique(np.linspace(0, len(ok) - 1, min(len(ok), 16)).round().astype(int))]
+                    free = np.flatnonzero(np.isin(read_at, ok))
+                    some = read_at[free]
+
+                    def apart(pick):
+                        at = np.sort(s[some[pick]])
+                        return float(np.min(np.diff(np.r_[at, at[0] + total]))) >= tab[1] - tab[0] + 2 * c
+
+                    def held(pick):
+                        return _seam_row(seam, [frames[some[j]].o for j in pick], [float(holds[some[j]]) for j in pick], C.n, o, study)
+                    if give is None:
+                        # (solving it takes half a minute: not where no set of them could be chosen however it gives)
+                        if not any(apart(q) and can_open([frames[some[j]].u for j in q]) and held(q)["ok"]
+                                   for q in map(list, itertools.combinations(range(len(some)), k))):
+                            tried.append(f"{outer}: no {k} teeth where the lip has room would hold the seam and open it evenly")
+                            continue
                         give = Give(bare_half(ext, C, outer, t, holes), n, t, allow["E"], nu)
                         A = give.spread([tooth(i) for i in read_at])
                         if A is None:
                             break
-                    free = np.flatnonzero(np.isin(read_at, ok))
-                    some = read_at[free]
                     row = None
                     for pick in easiest(A[np.ix_(free, free)], [frames[i].u for i in some], k):
-                        at = np.sort(s[some[pick]])
-                        if float(np.min(np.diff(np.r_[at, at[0] + total]))) < tab[1] - tab[0] + 2 * c:
+                        if not apart(pick):
                             continue
-                        got = _seam_row(seam, [frames[some[j]].o for j in pick], [float(holds[some[j]]) for j in pick], C.n, o, study)
+                        got = held(pick)
                         if row is None or got["safetyFactor"] > row["safetyFactor"]:
                             row, chosen = got, pick
                         if row["ok"]:
@@ -2339,6 +2352,9 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
               "openings": [(o_.get("id") or f"openings[{k}]", c_) for k, o_ in enumerate(
                   (study["skin"].get("openings") or []) if isinstance(study.get("skin"), dict) else [])
                            for c_ in skin_openings([o_], ext, base_dir)]}
+    # (a brief may ask for thinner members than the process forms as walls: the lip is one, a bar in it too)
+    from .dfm_reference import limits
+    lip_wall = max(min_member, strips["need"], (limits(pkind) or {}).get("minWall", 0.0))
 
     # the cut
     normal = split.get("normal", "auto")
@@ -2802,19 +2818,27 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
             form = (dict(snaps_v) if isinstance(snaps_v, dict) else {}).get("form", "auto") if snap_summary else None
             if form in ("lip", "wall") or (form == "auto" and not screws and not seam_row["ok"]):
                 # the lip's own clearance from what it stands beside: a pendant's board leaves 1.4 mm to the wall
-                got = None if form == "wall" else _lip_snaps(
-                    ext, C, t, frames, s, total, comps, S, defl, allow_in_plane(), seam, o, study, pkind, build,
-                    min_member, margin if split.get("margin") is not None else min(margin, c_target), split, base_dir, wanted)
-                if form == "wall" or (form == "auto" and not (got and got["row"]["ok"])):
-                    # no room to bend in, or not enough: the lip stays stiff and the outer wall gives (each side by what
-                    # the lid catches there; a lid pushed aside takes from one side what it gives the other)
-                    gives = {"by": (y - c_target) + math.sqrt(sum(v * v for k_, v in band.items() if k_ != "lipPlay")),
-                             "across": allow["strain"]}
-                    got = _lip_snaps(ext, C, t, frames, s, total, comps, S, defl, allow_in_plane(), seam, o, study, pkind, build,
-                                     min_member, margin if split.get("margin") is not None else min(margin, c_target), split, base_dir,
-                                     wanted, gives) or got
-                    if form == "wall" and not (got and got.get("gives")):
-                        warnings.append("no snap over the outer wall fits (split.snaps.form \"wall\"): " + "; ".join(dict.fromkeys(gives["tried"])))
+                gives = {"by": (y - c_target) + math.sqrt(sum(v * v for k_, v in band.items() if k_ != "lipPlay")),
+                         "across": allow["strain"]}
+
+                def lip_snaps(w_, *wall):
+                    return _lip_snaps(ext, C, t, frames, s, total, comps, S, defl, allow_in_plane(), seam, o, study, pkind, build, w_,
+                                      margin if split.get("margin") is not None else min(margin, c_target), split, base_dir, wanted, *wall)
+                got = None
+                # as thick as the process forms a wall; only where nothing holds at that, as thin as the brief lets a member be
+                told = isinstance(split.get("lip"), dict) and split["lip"].get("width")
+                for w_ in (min_member,) if told else dict.fromkeys((lip_wall, min_member)):
+                    now = None if form == "wall" else lip_snaps(w_)
+                    if form == "wall" or (form == "auto" and not (now and now["row"]["ok"])):
+                        # no room to bend in, or not enough: the lip stays stiff and the outer wall gives (each side by what
+                        # the lid catches there; a lid pushed aside takes from one side what it gives the other)
+                        now = lip_snaps(w_, gives) or now
+                    if now and (got is None or now["row"]["safetyFactor"] > got["row"]["safetyFactor"]):
+                        got = now
+                    if got and got["row"]["ok"]:
+                        break
+                if form == "wall" and not (got and got.get("gives")):
+                    warnings.append("no snap over the outer wall fits (split.snaps.form \"wall\"): " + "; ".join(dict.fromkeys(gives["tried"])))
                 if not got and form == "lip":
                     warnings.append("no lip snap fits round this seam (split.snaps.form \"lip\"): hooks are drawn instead")
                 if got and (form in ("lip", "wall") or got["row"]["safetyFactor"] > seam_row["safetyFactor"]):
@@ -2822,6 +2846,10 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
                     if got["support"]:
                         warnings.append(f"lip snaps: print the {got['on']} with support in the {B['under']:.1f} mm slit under each bar "
                                         "(it is open on both sides), or use SLS or MJF")
+                    if B["width"] < lip_wall - 1e-6 and not told:
+                        warnings.append(f"the lip and its snaps are {B['width']:g} mm thick and {pkind} forms walls from {lip_wall:g}: no snap "
+                                        f"that thick finds room beside the parts. Make the outside {2 * (lip_wall - B['width']):.1f} mm bigger "
+                                        "across, or the wall that much thinner in all")
                     taken = [i for i in taken if i not in {sn["site"] for sn in snaps}]
                     snaps = [{"id": f"snap-{j + 1}", "site": int(i), "at": _r(frames[i].o, 3), "hookOn": got["on"],
                               "inward": _r(frames[i].u, 4), "n": -got["frames"][j].n, "bar": B, "side": got["sides"][j],
@@ -2951,7 +2979,8 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
                 hit |= cut_.sdf(np.array(P)) < 0.0
             return np.flatnonzero(hit.reshape(len(frames), -1).any(1))
         ds_ = float(np.median(np.linalg.norm(np.diff([f.o for f in frames], axis=0), axis=1)))
-        size_ = _lip_size(lv, ext, C, t, c_fit, min_member, study, J.get("seam"), pkind,
+        thin = bar["width"] if bar else lip_wall
+        size_ = _lip_size(lv, ext, C, t, c_fit, thin, study, J.get("seam"), pkind,
                           per_side * broken + ds_ * len(mouths(-0.1, 0.1)))
         lw, lh = size_["width"], size_["height"]
         lroot = float(lv.get("root", 1.5))
@@ -2977,7 +3006,7 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
             deep = sn["deep"] if bar else 12.0
             gaps.append(f.box((-2.0, deep), along_, (-lh - 2, lroot + 2) if not bar else (-lh - 3, lh + 3)))
         tall = bar["top"] if bar and snaps[0]["hookOn"] == "base" else 0.0
-        by = dict(tall=tall, bodies=[(q["shape"], where.get(q["id"], "base") == "base") for q in comps], least=min(lw, min_member))
+        by = dict(tall=tall, bodies=[(q["shape"], where.get(q["id"], "base") == "base") for q in comps], least=min(lw, thin))
         m_lip = _lip_mesh(ext, C, t, c_fit, lw, lh, lroot, gaps + mouth_, room=False, **by)
         m_room = _lip_mesh(ext, C, t, c_fit, lw, lh, lroot, gaps + mouth_, room=True, **by)
         if m_lip is None or m_room is None:

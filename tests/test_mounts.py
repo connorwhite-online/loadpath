@@ -459,6 +459,28 @@ def test_a_board_has_its_play_beside_its_solder_pins():
         assert (solid ^ there).volume() < 0.01, d
 
 
+@pytest.mark.parametrize("broken, dropped", [(1, True), (9, False)])
+def test_a_peg_that_would_snap_off_is_left_out_where_the_others_hold(monkeypatch, broken, dropped):
+    """A Raspberry Pi's fifth peg broke at 0.06 of the knock, and four that take it held the board. With no other to do its
+    work a weak one stays, and the plan says so."""
+    board = mounts.Part("board", _box([-14, -14, -1], [14, 14, 0.6]), mass=0.004, kind="board")
+    brace, weak = mounts._brace, []
+
+    def snaps(job, view, part, f, *a, **k):
+        row = brace(job, view, part, f, *a, **k)
+        if row and f["kind"] == "press" and len(weak) < broken:
+            weak.append(f["at_s"] if "at_s" in f else 0)
+            return {**row, "sf": 0.06, "pass": False}
+        return row
+    monkeypatch.setattr(mounts, "_brace", snaps)
+    _ext, r = _posted([board])
+    m = r["parts"]["board"]
+    left = [f for f in r["features"] if f["kind"] == "press"]
+    assert len(weak) >= 1 and all(f["side"]["pass"] for f in left if f.get("side")) == dropped
+    assert left and not m["open"] and not m["unbalanced"] and any("break off" in w for w in r["warnings"]) != dropped
+    assert m["stops"]["+z"][0]["count"] == len(left)
+
+
 def test_a_cell_under_a_board_is_taped_down_with_no_peg_or_foam_on_it():
     cell = mounts.Part("cell", _box([-10, -10, -10.5], [10, 10, -6.5]), mass=0.02, kind="battery")
     board = mounts.Part("board", _box([-14, -14, -2], [14, 14, -0.4]), mass=0.004, kind="board", order=1)
