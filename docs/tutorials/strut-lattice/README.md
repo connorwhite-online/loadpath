@@ -165,8 +165,8 @@ a cartesian cell and let a skin or rim follow the shape.
 The same commands with `--quick` (or `LOADPATH_QUICK=1`) analyze the solid
 link on 30k cells without hotspot submodels, tune with 6 analyses instead
 of 12 and mesh at 0.4 mm: about 4 minutes in all. The tune stops earlier,
-before it has moved all the material into the rim (rim to 2.6 mm, struts to
-1.6 mm, 33.6 g, SF 2.11 checked; 35.3 g meshed); the part meshes as one
+before it has moved all the material into the rim (rim to 1.95 mm, struts to
+1.6 mm, 32.3 g, SF 2.10 checked; 33.6 g meshed); the part meshes as one
 body and prints. With thicker struts on a coarser grid the drain search
 can read the core as open or sealed, so it drills between none and three
 holes; either way no powder is left sealed. CI runs this tutorial that way

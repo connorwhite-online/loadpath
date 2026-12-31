@@ -46,6 +46,11 @@ __all__ = ["tune_field", "get_at", "set_at", "thinnest_wall", "check_cells"]
 # confirming check runs there, on two grids, and both must pass.
 CELLS_THROUGH_WALL = 2.0
 MAX_CHECK_CELLS = 2_000_000
+# From there a reading still moves a few percent with the grid (above), so a
+# step between a failed and a held check aims this far over the limit, and a
+# held one within twice that has nothing left worth a check (close_gap).
+GRID_SLACK = 0.05
+GAP_CHECKS = 2
 
 
 def _keys(path):
@@ -288,6 +293,36 @@ def tune_field(doc, base_dir=None, out_dir=None, progress=None, evaluations=None
         for h in history:
             judge(h)
 
+    def close_gap(r):
+        """`r` holds on the confirming grid, and something lighter may have
+        failed there with nothing tried between them: a short search leaves
+        such a gap (the strut-lattice forearm on 6 analyses: 31.1 g read SF
+        1.80 for 2, the next candidate up 34.6 g read 2.83). Both ends have
+        a confirming reading, so step to where the line between them meets
+        the limit with GRID_SLACK over, and check that; twice at most."""
+        best = {**r, "ok": True}
+        for _ in range(GAP_CHECKS):
+            top = checks[tuple(best["values"])]
+            under = [(h["mass"], h["values"], c) for h in history if "error" not in h and h["mass"] < best["mass"]
+                     for c in [checks.get(tuple(h["values"]))]
+                     if c is not None and "error" not in c and c["bodies"] == 1 and margin(c) < 0]
+            if not under or margin(top) <= 2 * GRID_SLACK:
+                break
+            _, low, c = max(under, key=lambda u: u[0])
+            a, b = np.log1p(margin(c)), np.log1p(margin(top))
+            s = (np.log1p(GRID_SLACK) - a) / (b - a)
+            x = (np.asarray(low) + s * (np.asarray(best["values"]) - low) - lo) / (hi - lo)
+            q = evaluate(x)
+            if "error" in q or q["mass"] >= best["mass"] or tuple(q["values"]) in checks:
+                break
+            check = checks[tuple(q["values"])] = confirm(q["values"], q)
+            report_check(q, {**check, "ok": "error" not in check and margin(check) >= 0})
+            if q["check"]["ok"]:
+                best = {**q, "ok": True}
+            elif "error" in check:
+                break
+        return best
+
     def pick(tries: int = 4):
         """The lightest candidate that meets the current limits on the fine
         grid too. The coarse/fine ratio holds only roughly away from the
@@ -306,7 +341,7 @@ def tune_field(doc, base_dir=None, out_dir=None, progress=None, evaluations=None
             check = checks[key]
             report_check(r, {**check, "ok": "error" not in check and margin(check) >= 0})
             if r["check"]["ok"]:
-                return {**r, "ok": True}
+                return close_gap(r)
             learn(r, check)
         for key, check in checks.items():
             # an earlier check of a candidate that still passes

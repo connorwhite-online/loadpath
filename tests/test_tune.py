@@ -316,6 +316,33 @@ def test_a_failed_check_teaches_the_search(monkeypatch):
     assert best["check"]["deflection"] <= 1.0
 
 
+def test_a_gap_between_a_failed_and_a_held_check_is_closed(monkeypatch):
+    """A short search confirms a part well over its limit because the next
+    lighter one it tried fails: the tuner steps between the two, and what
+    it hands back is confirmed there, lighter, and close to the limit."""
+    import loadpath.homogenized as hom
+
+    def fake(doc, study, base_dir=None, cells=30_000, graph=None, **kw):
+        t = doc["nodes"]["core"]["thickness"]
+        # the finer grid reads thin candidates worse than the start's ratio says
+        sf = 3.0 * t ** 1.5 * (1.0 if cells <= 5000 else 1.0 - 0.25 * (2.0 - t))
+        return {"mass": 5.0 + t, "safetyFactor": sf, "bodies": 1, "cases": [{"deflection": 0.1}]}
+
+    monkeypatch.setattr(hom, "homogenized_check", fake)
+    d = tempfile.mkdtemp()
+    with open(os.path.join(d, "study.json"), "w") as fh:
+        json.dump({**LATTICE_STUDY, "goal": {"safetyFactor": 3.0}}, fh)
+    g = json.loads(json.dumps(LATTICE_BAR))
+    g["nodes"]["core"]["thickness"] = 2.0
+    g["tune"] = {"study": "study.json", "params": [{"path": "nodes/core/thickness", "min": 0.5, "max": 2.0}],
+                 "cells": 5000, "evaluations": 4}
+    out = tune_field(g, d)
+    best = out["best"]
+    held = [r for r in out["history"] if r.get("check") and r["check"]["ok"]]
+    assert best["ok"] and 3.0 <= best["check"]["safetyFactor"] <= 3.0 * 1.1, best
+    assert best["mass"] == min(r["mass"] for r in held)
+
+
 def test_a_part_with_no_lattice_reads_on_the_same_grid():
     """solid_ok: a hollow bar (the lattice bar's skin and ends, no core)
     reads on the fill-weighted grid, weighs its shell and bends more than
