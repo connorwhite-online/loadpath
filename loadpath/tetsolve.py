@@ -106,11 +106,15 @@ if nb is not None:
                                 X[ui, r] = acc[r] / diag
 
     @nb.njit(cache=True, parallel=True, nogil=True)
-    def _nsgs(nptr, nind, Ax, X, B, bounds):
+    def _nsgs(nptr, nind, Ax, X, B, bounds, zero):
         # _sgs on the node layout (Blocked): node i's row d is 3 deg(i)
         # numbers from 9 nptr[i] + 3 deg(i) d, columns 3 w + 0..2 for its
         # neighbours w = nind[nptr[i]:nptr[i+1]] in order, as the CSR has
-        # them: the same numbers in the same order, the same bits
+        # them: the same numbers in the same order, the same bits. A
+        # neighbour's three numbers go in one pass over the cases, so the
+        # row's sums are loaded and stored once for them, not three times.
+        # `zero`: X is all zero on entry, so the first sweep's neighbours
+        # not yet relaxed (every later node: colours ascend) add nothing
         ncol = bounds.size - 1
         k = X.shape[1]
         for s in range(2 * ncol):
@@ -121,7 +125,7 @@ if nb is not None:
             nch = 64
             step = (hi - lo + nch - 1) // nch
             for t in nb.prange(nch):
-                acc = np.empty(k)
+                acc = np.empty(k, X.dtype)
                 for v in range(lo + t * step, min(hi, lo + (t + 1) * step)):
                     n0 = U(nptr[v])
                     deg = U(nptr[v + 1]) - n0
@@ -130,18 +134,28 @@ if nb is not None:
                         ui = U(3 * v + dd)
                         for r in range(k):
                             acc[r] = B[ui, r]
-                        diag = 0.0
+                        diag = Ax.dtype.type(0)
                         base = U(9) * n0 + U(3) * deg * U(dd)
                         for q in range(deg):
                             w = U(nind[n0 + U(q)])
-                            for cj in range(3):
-                                a = Ax[base + U(3 * q + cj)]
-                                j = U(3) * w + U(cj)
-                                if j == ui:
-                                    diag = a
-                                else:
-                                    for r in range(k):
-                                        acc[r] -= a * X[j, r]
+                            if zero and not back and w > U(v):
+                                break
+                            p = base + U(3 * q)
+                            j = U(3) * w
+                            if w == U(v):
+                                for cj in range(3):
+                                    a = Ax[p + U(cj)]
+                                    if cj == dd:
+                                        diag = a
+                                    else:
+                                        for r in range(k):
+                                            acc[r] -= a * X[j + U(cj), r]
+                            else:
+                                a0 = Ax[p]
+                                a1 = Ax[p + U(1)]
+                                a2 = Ax[p + U(2)]
+                                for r in range(k):
+                                    acc[r] = ((acc[r] - a0 * X[j, r]) - a1 * X[j + U(1), r]) - a2 * X[j + U(2), r]
                         if diag != 0.0:
                             for r in range(k):
                                 X[ui, r] = acc[r] / diag
@@ -154,7 +168,7 @@ if nb is not None:
         nch = 256
         step = (n + nch - 1) // nch
         for c in nb.prange(nch):
-            acc = np.empty(k)
+            acc = np.empty(k, X.dtype)
             for v in range(c * step, min(n, (c + 1) * step)):
                 n0 = U(nptr[v])
                 deg = U(nptr[v + 1]) - n0
@@ -164,12 +178,13 @@ if nb is not None:
                         acc[r] = 0.0
                     base = U(9) * n0 + U(3) * deg * U(d)
                     for q in range(deg):
-                        w = U(nind[n0 + U(q)])
-                        for cj in range(3):
-                            a = Ax[base + U(3 * q + cj)]
-                            j = U(3) * w + U(cj)
-                            for r in range(k):
-                                acc[r] += a * X[j, r]
+                        j = U(3) * U(nind[n0 + U(q)])
+                        p = base + U(3 * q)
+                        a0 = Ax[p]
+                        a1 = Ax[p + U(1)]
+                        a2 = Ax[p + U(2)]
+                        for r in range(k):
+                            acc[r] = ((acc[r] + a0 * X[j, r]) + a1 * X[j + U(1), r]) + a2 * X[j + U(2), r]
                     for r in range(k):
                         Y[ui, r] = acc[r]
 
@@ -295,6 +310,41 @@ if nb is not None:
                         sig[f, row, q] = acc
 
 
+    # the CG's vector work, a pass over the rows on every core. Sums go by
+    # blocks of rows, added in order: the same bits on any thread count
+
+    @nb.njit(cache=True, parallel=True, nogil=True)
+    def _dots(A, B):
+        n, k = A.shape
+        step = 16384
+        nch = (n + step - 1) // step
+        part = np.zeros((nch, k))
+        for c in nb.prange(nch):
+            acc = np.zeros(k)
+            for i in range(c * step, min(n, (c + 1) * step)):
+                for r in range(k):
+                    acc[r] += A[i, r] * B[i, r]
+            part[c] = acc
+        out = np.zeros(k)
+        for c in range(nch):
+            for r in range(k):
+                out[r] += part[c, r]
+        return out
+
+    @nb.njit(cache=True, parallel=True, nogil=True)
+    def _axpy(a, X, Y):
+        for i in nb.prange(X.shape[0]):
+            for r in range(X.shape[1]):
+                Y[i, r] += a[r] * X[i, r]
+
+    @nb.njit(cache=True, parallel=True, nogil=True)
+    def _direction(Z, beta, active, P):
+        for i in nb.prange(P.shape[0]):
+            for r in range(P.shape[1]):
+                if active[r]:
+                    P[i, r] = Z[i, r] + beta[r] * P[i, r]
+
+
 def available() -> bool:
     return nb is not None
 
@@ -366,13 +416,24 @@ class Blocked:
             self.data = k.data
             self._p, self._j, self._graph = _u(k.indptr), _u(k.indices), False
 
+    def single(self):
+        """The same operators in single precision, for the preconditioner: half the bytes to read (the matrix and the
+        vectors are far past the caches, so the sweeps go at the memory's pace)."""
+        out = object.__new__(Blocked)
+        out.__dict__.update(self.__dict__, data=self.data.astype(np.float32))
+        return out
+
     def mv(self, X):
         Y = np.empty_like(X)
         (_nspmm if self._graph else _spmm)(self._p, self._j, self.data, X, Y)
         return Y
 
-    def sgs(self, X, B):
-        (_nsgs if self._graph else _sgs)(self._p, self._j, self.data, X, B, self.bounds)
+    def sgs(self, X, B, zero=False):
+        """`zero`: X is all zero on entry (the same answer, sooner)."""
+        if self._graph:
+            _nsgs(self._p, self._j, self.data, X, B, self.bounds, zero)
+        else:
+            _sgs(self._p, self._j, self.data, X, B, self.bounds)
 
 
 def cg(B, precond, mv, rtol=1e-7, maxiter=2000):
@@ -383,27 +444,27 @@ def cg(B, precond, mv, rtol=1e-7, maxiter=2000):
     _n, k = B.shape
     X = np.zeros_like(B)
     R = B.copy()
-    tol = rtol * np.linalg.norm(B, axis=0)
-    active = np.linalg.norm(R, axis=0) > tol
+    tol = rtol * np.sqrt(_dots(B, B))
+    active = np.sqrt(_dots(R, R)) > tol
     its = np.zeros(k, np.int64)
     if not active.any():
         return X, its
     Z = precond(R)
     P = Z.copy()
-    rz = np.einsum("ij,ij->j", R, Z)
+    rz = _dots(R, Z)
     for _ in range(maxiter):
         AP = mv(P)
-        pap = np.einsum("ij,ij->j", P, AP)
+        pap = _dots(P, AP)
         alpha = np.where(active, rz / np.where(pap != 0.0, pap, 1.0), 0.0)
-        X += P * alpha
-        R -= AP * alpha
+        _axpy(alpha, P, X)
+        _axpy(-alpha, AP, R)
         its += active
-        active = active & (np.linalg.norm(R, axis=0) > tol)
+        active = active & (np.sqrt(_dots(R, R)) > tol)
         if not active.any():
             break
         Z = precond(R)
-        rz2 = np.einsum("ij,ij->j", R, Z)
+        rz2 = _dots(R, Z)
         beta = np.where(active, rz2 / np.where(rz != 0.0, rz, 1.0), 0.0)
-        P = np.where(active, Z + P * beta, P)
+        _direction(Z, beta, active, P)
         rz = np.where(active, rz2, rz)
     return X, its

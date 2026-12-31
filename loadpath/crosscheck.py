@@ -115,6 +115,9 @@ _BYTES_PER_TET = 8_500
 # without the factor (5.04 with the indices); the peak, 5.41 GB, is the
 # stress read after the factor is released.
 _CG_BYTES_PER_TET = 6_000
+# the matrix's numbers again in single precision, for the smoother: 312 a
+# tet (the wall bracket); kept only where the coarse factor leaves room
+_SINGLE_BYTES_PER_TET = 1_250
 
 
 def memory_budget(volume: float | None = None, size: float | None = None) -> float:
@@ -1297,13 +1300,28 @@ def _solver(nodes, conn, E, nu, fixed_dof, springs, n_vertices, edges, lowrank=N
 
         def mv(x):
             return op.mv(x) - lumped @ x + rows.T @ (lr_k[:, None] * (rows @ x))
+    # the smoother in single precision (half the bytes to read, and the
+    # sweeps go at the memory's pace); the CG's own product, the coarse
+    # solve, what it leaves, the sums and the stopping test in double: the
+    # same iterations, 21, on the fastened wall bracket's 539k dofs and 16
+    # patch loads, 22.7 s before and 13.1 after (4-core cloud box)
+    op1 = op.single() if getattr(coarse, "spare", False) else op
+    dt = op1.data.dtype
+
     def precond(r):
         # one symmetric sweep each side: 106 iterations at 0.17 s beat two
         # sweeps' 82 at 0.28 s (wrist yoke)
-        x = np.zeros_like(r)
-        op.sgs(x, r)
-        x += p @ coarse(pt @ (r - op.mv(x)))
-        op.sgs(x, r)
+        r1 = r.astype(dt)
+        x = np.zeros_like(r1)
+        op1.sgs(x, r1, zero=True)
+        x = x + p @ coarse(pt @ (r1 - op1.mv(x)))
+        # in double: on a slender part the coarse correction is nearly all
+        # of x and K x cancels; in single a 1000:2:1 bar took 52 iterations
+        # for 32
+        r1 = (r - op.mv(x)).astype(dt)
+        d = np.zeros_like(r1)
+        op1.sgs(d, r1, zero=True)
+        x += d
         return x
 
     def solve(loads):
@@ -1444,9 +1462,13 @@ def _coarse_factor(a1, n_tets):
     fac = None
     for single in (False, True):
         # single precision where double does not fit: half the factor's
-        # numbers, and a preconditioner's solve needs no more digits
+        # numbers. Not by choice: on a slender part the coarse system's
+        # conditioning takes its digits (a 200:6:3 bar: 54 iterations for
+        # 17). No refinement either way: a preconditioner's solve is good
+        # to 1e-12 without, in under half the time
         try:
-            fac = _Pardiso(a1, budget=room, single=single) if _have_pardiso() else macfactor.factor(a1, budget=room)
+            fac = (_Pardiso(a1, budget=room, single=single, refine=False) if _have_pardiso()
+                   else macfactor.factor(a1, budget=room))
             break
         except MemoryError:
             continue
@@ -1458,6 +1480,7 @@ def _coarse_factor(a1, n_tets):
     def solve(c1):
         return np.asarray(fac.solve(c1)).reshape(c1.shape)
     solve.factor = fac
+    solve.spare = (getattr(fac, "bytes", None) or 0.0) <= room - _SINGLE_BYTES_PER_TET * n_tets
     return solve
 
 

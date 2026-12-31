@@ -125,6 +125,30 @@ def test_node_graph_operators_have_the_csr_bits():
     a.sgs(xa, rhs)
     b.sgs(xb, rhs)
     assert np.array_equal(xa, xb)
+    # from zero, the entries skipped are the ones that add nothing
+    xa, xb = np.zeros_like(x), np.zeros_like(x)
+    a.sgs(xa, rhs)
+    b.sgs(xb, rhs, zero=True)
+    assert np.array_equal(xa, xb)
+    # the preconditioner's single precision is the same operators to its digits
+    one = b.single()
+    y = one.mv(x.astype(np.float32))
+    assert y.dtype == np.float32 and np.linalg.norm(y - a.mv(x)) <= 1e-6 * np.linalg.norm(y)
+
+
+def test_a_slender_part_takes_no_more_iterations(monkeypatch):
+    # a 100:3:1.5 bar: the smoother's single precision, and nothing else's,
+    # costs no iteration (17 all in double; 41 with the coarse solve single)
+    nodes, conn, edges, nv, fixed, loads = _cantilever((200, 6, 3))
+    its, cg = [], tetsolve.cg
+
+    def counted(*a, **kw):
+        x, n = cg(*a, **kw)
+        its.append(int(n.max()))
+        return x, n
+    monkeypatch.setattr(tetsolve, "cg", counted)
+    cc._solve(nodes, conn, 2000.0, 0.35, fixed, None, loads, nv, edges)
+    assert max(its) <= 20
 
 
 def test_a_solve_repeats_to_the_bit():
