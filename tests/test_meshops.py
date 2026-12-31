@@ -315,6 +315,55 @@ def test_closest_grid_emits_mixed_samples_in_order():
     np.testing.assert_array_equal(owner, np.repeat([3, 1, 0, 2, 0, 2], [1, 4, 9, 5, 13, 11]))
 
 
+def test_closest_grid_uses_first_longest_side_after_rounding():
+    from loadpath.brep import _lattice_frame
+
+    # BC has a larger squared length than AB but both lengths round
+    # to 4. The first side must still set the origin and row order.
+    tri = np.array([[[0., 0., 0.], [4., 0., 0.], [0., 2.**-24, 0.]],
+                    [[3., 2., 1.], [3., 2., 1.], [0., 1., 2.]],
+                    [[0., 0., 0.], [1., 2., 3.], [5., -1., 2.]]])
+    capacity, frame = _lattice_frame(tri, 1.)
+    np.testing.assert_array_equal(frame[2][0], tri[0, 0])
+    with np.errstate(under="raise"):  # NumPy path
+        expected, reference = _lattice_frame(tri, 1.)
+    assert capacity == expected
+    for actual, want in zip(frame, reference, strict=True):
+        np.testing.assert_array_equal(actual, want)
+
+
+def test_closest_grid_preserves_numpy_errors_in_lattice_axes():
+    from loadpath.brep import _lattice_frame
+
+    tri = np.array([[[-1e154, 0., 0.], [1e154, 0., 0.], [0., 0., 0.]]])
+    with np.errstate(over="raise", under="ignore"), pytest.raises(FloatingPointError):
+        _lattice_frame(tri, 1e153)
+
+
+def test_closest_grid_rejects_lattice_capacity_wraparound():
+    from loadpath.brep import _lattice_frame
+
+    # The product or the sum of the rectangle sizes is exactly 2**64.
+    # Check the frame only, without trying to allocate the samples.
+    s = 2.**-30
+    for width, height, n in [(8., 2., 1), (4., 1., 4)]:
+        tri = np.array([[[0., 0., 0.], [width-s, 0., 0.], [width/2, height-s, 0.]]] * n)
+        with pytest.raises(ValueError, match="lattice"):
+            _lattice_frame(tri, s)
+
+
+def test_closest_grid_counts_disparate_lattices_separately():
+    from loadpath.brep import _lattice_frame
+
+    # Multiplying the longest base by the tallest height would reject
+    # these two addressable lattices. Only compute the storage bound.
+    h = 2.**(20 if np.intp(0).itemsize == 8 else 10)
+    tri = np.array([[[0., 0., 0.], [h*h, 0., 0.], [0., 0., 0.]],
+                    [[0., 0., 0.], [2*h, 0., 0.], [h, h, 0.]]])
+    capacity, frame = _lattice_frame(tri, 1.)
+    assert capacity == (h*h + 1) + (2*h + 1)*(h + 1) + frame[-1].sum()
+
+
 def test_closest_grid_rejects_unrepresentable_sample_counts():
     from loadpath.brep import _reps
 

@@ -10,6 +10,8 @@ are checked against the whole grid on mixed facets and the Carrera
 assembly, including sample coordinates, owners and cell order.
 Centroids and radii are checked against NumPy at both sampling
 thresholds and on every triangle in the Carrera assembly.
+Lattice frames are checked against the NumPy construction on the
+Carrera, including longest-edge ties and collapsed sides.
 Shuffled duplicate filings and centroids rounded below the grid origin
 are checked against the expected cell offsets and ordered face lists.
 Compact offsets and face IDs are checked against 64-bit grids on
@@ -60,17 +62,62 @@ def _centroid_radii(tri):
     return centers, radii
 
 
+def _compiled_triangles(tri):
+    return (hasattr(_centroid_radii, "py_func") and type(tri) is np.ndarray
+            and tri.dtype == np.float64 and tri.shape[1:] == (3, 3) and len(tri)
+            and tri.flags.c_contiguous and tri.flags.aligned and np.geterr()["under"] == "ignore")
+
+
 def centroid_radii(tri):
     """Centroid and maximum corner distance for each reference triangle."""
-    if (hasattr(_centroid_radii, "py_func") and type(tri) is np.ndarray
-            and tri.dtype == np.float64 and tri.shape[1:] == (3, 3) and len(tri)
-            and tri.flags.c_contiguous and tri.flags.aligned and np.geterr()["under"] == "ignore"):
+    if _compiled_triangles(tri):
         result = _centroid_radii(tri)
         if result is not None:
             return result
     # Replay exceptional arithmetic under the caller's NumPy error policy.
     centers = tri.mean(axis=1)
     return centers, np.linalg.norm(tri - centers[:, None], axis=2).max(axis=1)
+
+
+def _lattice_axes(tri):
+    """Measure each edge once and build the local frame in triangle order."""
+    n = len(tri)
+    sides = np.empty_like(tri)
+    lengths = np.empty((n, 3))
+    origin = np.empty((n, 3))
+    u = np.empty((n, 3))
+    w = np.empty((n, 3))
+    length = np.empty(n)
+    height = np.empty(n)
+    apex = np.empty(n)
+    for i in range(n):
+        base = 0
+        for k in range(3):
+            edge = _diff(tri[i, (k + 1) % 3], tri[i, k])
+            for d in range(3):
+                sides[i, k, d] = edge[d]
+            lengths[i, k] = np.sqrt(_dot(edge, edge))
+            if not np.isfinite(lengths[i, k]):
+                return None
+            # Match argmax on rounded lengths, including its first tie.
+            if lengths[i, k] > lengths[i, base]:
+                base = k
+        length[i] = max(lengths[i, base], 1e-300)
+        delta = _diff(tri[i, (base + 2) % 3], tri[i, base])
+        x = 0.
+        for d in range(3):
+            origin[i, d] = tri[i, base, d]
+            u[i, d] = sides[i, base, d] / length[i]
+            x += delta[d] * u[i, d]
+        apex[i] = x
+        for d in range(3):
+            w[i, d] = delta[d] - x * u[i, d]
+        height[i] = np.sqrt(_dot(w[i], w[i]))
+        if not np.isfinite(height[i]):
+            return None
+        for d in range(3):
+            w[i, d] /= max(height[i], 1e-300)
+    return sides, lengths, origin, u, w, length, height, apex
 
 
 def _fill_halves(tri, faces, points, owner):
@@ -243,6 +290,7 @@ if _nb is not None:
         _nb.extending.register_jitable(_fn)
 
     _centroid_radii = _nb.njit(cache=True, nogil=True, boundscheck=True)(_centroid_radii)
+    _lattice_axes = _nb.njit(cache=True, nogil=True, boundscheck=True)(_lattice_axes)
     _fill_halves = _nb.njit(cache=True, nogil=True, boundscheck=True)(_fill_halves)
     _fill_lattice = _nb.njit(cache=True, nogil=True, boundscheck=True)(_fill_lattice)
     _cell_keys = _nb.njit(cache=True, nogil=True, boundscheck=True)(_cell_keys)

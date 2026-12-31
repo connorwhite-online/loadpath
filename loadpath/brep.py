@@ -147,8 +147,7 @@ def _reps(tri, s):
     return points[:size], owner[:size]
 
 
-def _lattice_frame(tri, s):
-    """Storage bound and local frames for triangles with centroid radius above 2s."""
+def _lattice_axes_numpy(tri):
     a, b, c = tri[:, 0], tri[:, 1], tri[:, 2]
     # the frame along the longest side
     sides = np.stack([b - a, c - b, a - c], 1)
@@ -163,6 +162,18 @@ def _lattice_frame(tri, s):
     w = (opp - o) - xo[:, None] * u
     Hh = np.linalg.norm(w, axis=1)
     w = w / np.maximum(Hh, 1e-300)[:, None]
+    return sides, ln, o, u, w, L, Hh, xo
+
+
+def _lattice_frame(tri, s):
+    """Storage bound and local frames for triangles with centroid radius above 2s."""
+    from . import closestjit
+
+    axes = closestjit._lattice_axes(tri) if closestjit._compiled_triangles(tri) else None
+    if axes is None:
+        # Replay exceptional arithmetic under the caller's NumPy error policy.
+        axes = _lattice_axes_numpy(tri)
+    sides, ln, o, u, w, L, Hh, xo = axes
     nx = np.ceil(L / s).astype(np.int64) + 1
     ny = np.ceil(Hh / s).astype(np.int64) + 1
     m = np.ceil(ln / s).astype(np.int64) + 1
@@ -170,8 +181,16 @@ def _lattice_frame(tri, s):
     # silently omit a facet. Even a zero-length side has one site.
     if min(nx.min(), ny.min(), m.min()) < 1:
         raise ValueError("invalid triangle lattice dimensions")
-    # At most the bounding rectangle and all samples on the sides.
-    return (nx * ny).sum() + m.sum(), (tri, sides, o, u, w, L, Hh, xo, nx, ny, m)
+    # Even valid dimensions can overflow the rectangle product or the
+    # batch sum. Only use fixed-width arithmetic when a bound fits.
+    limit = np.iinfo(np.intp).max // (3 * np.dtype(float).itemsize)
+    if len(tri) * (int(nx.max()) * int(ny.max()) + 3 * int(m.max())) <= limit:
+        capacity = int((nx * ny).sum() + m.sum())
+    else:
+        capacity = sum(int(x) * int(y) for x, y in zip(nx, ny)) + sum(map(int, m.flat))
+        if capacity > limit:
+            raise ValueError("triangle lattice exceeds addressable storage")
+    return capacity, (tri, sides, o, u, w, L, Hh, xo, nx, ny, m)
 
 
 def _closest(mesh, P, edge=0.5, k=16):

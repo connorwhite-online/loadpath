@@ -7239,6 +7239,56 @@ the finer curvature combs and eight expected open edges (two per
 side of a 2 × 2 network). The wiper control still failed the mesh
 deviation check with a lattice p99 of 14.85 mm.
 
+### Building the triangle lattice frames
+
+If a triangle’s centroid radius exceeds the cell width, the sampler
+places a lattice along its longest side. Measure the three sides once and
+build the frame in the same compiled pass on the float64 path above.
+Choose the first longest **rounded length**. Unequal squared lengths
+can tie after the square root, and switching the base moves the sites.
+Keep the NumPy calculation for exceptional arithmetic.
+
+The lattice reserves a rectangle plus the three sampled sides. Even
+valid row and column counts can give a product or batch sum of 2⁶⁴.
+If the largest dimensions could exceed addressable point storage,
+count in Python integers before allocating. The widest and tallest
+triangles need not be the same.
+
+Against `6e8f89d1`, repeat the paired benchmark above. For the first
+row take only triangles with radius above the cell size in each
+4,096-triangle block of the full GLB. Time frame construction and
+counts at half the cell spacing on the same 147 nonempty batches.
+The first lookup interval crossed zero and the cached inspection
+appeared slower, so repeat each comparison with 48 fresh pairs.
+The four 128 × 128 meshes use four samples per triangle. In the
+cached control, set both frame builders to raise on any call.
+
+| Work | Pairs | Median wall ms | Paired change | 95% interval |
+|---|---:|---:|---:|---:|
+| Full GLB, lattice frames | 24 | 79.91 → 16.90 | -78.8% | -81.3% to -76.5% |
+| Full GLB, first lookup | 12 | 621.01 → 546.41 | -15.9% | -25.9% to +12.1% |
+| Full GLB, first lookup repeat | 48 | 834.31 → 735.52 | -12.7% | -21.1% to -4.2% |
+| Full GLB, cached lookup | 32 | 100.72 → 96.85 | +1.5% | -3.3% to +8.4% |
+| Four windows, first lookup | 20 | 89.99 → 101.00 | -5.1% | -14.4% to +22.1% |
+| Four windows, first inspection | 16 | 556.74 → 482.94 | -11.5% | -19.4% to +31.9% |
+| Four windows, cached lookup | 32 | 47.89 → 44.57 | -4.0% | -12.1% to +3.2% |
+| Four windows, cached inspection | 24 | 482.86 → 503.22 | +8.2% | +1.9% to +19.3% |
+| Four windows, cached inspection repeat | 48 | 452.14 → 423.98 | +1.0% | -16.8% to +10.1% |
+
+Peak traced allocation for the largest frame batch (4,096 triangles)
+was 1251.0 → 1026.8 KiB including results. The first lookup peaked at
+81.59 → 81.58 MiB. With empty compiler caches, two pairs took
+19.14 → 18.79 s including compilation, excluding imports and mesh
+construction. Cached queries and joined export skip this calculation.
+With only two cold pairs, the startup difference is inconclusive.
+
+All 188,841 frames matched byte for byte, including 238 ties and
+178 triangles with a zero-length edge. All 5,636,299 sites and owners,
+87,024 closest points and face IDs and the reopened zebra images
+matched. On five STEP windows the shifted 768 × 768 grid and 200,000
+random rays per window (seed 221) gave identical positions and normals.
+The wiper control still failed deviation at 14.85 mm p99.
+
 ### Skipping distant reference triangles
 
 The compiled grid stores six float32 bounds per triangle (14.94 MiB
