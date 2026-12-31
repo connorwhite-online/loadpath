@@ -127,11 +127,11 @@
    "commit": "5bb53e3c"
   },
   "robot-turret": {
-   "peakGB": 11.88,
-   "seconds": 2500,
-   "unfinished": true,
+   "peakGB": 13.53,
+   "seconds": 9469,
+   "allowedGB": 15.09,
    "oneAtATime": true,
-   "commit": "165e9ffc"
+   "commit": "49cc9378"
   },
   "robot-upper-arm": {
    "peakGB": 10.1,
@@ -200,6 +200,20 @@
    "seconds": 1825,
    "allowedGB": 14.57,
    "commit": "8907ab87"
+  }
+ },
+ "truth-fast": {
+  "so101-under-arm": {
+   "peakGB": 3.01,
+   "seconds": 151,
+   "allowedGB": 14.52,
+   "commit": "4b9ac101"
+  },
+  "synthetic-mouse": {
+   "peakGB": 2.82,
+   "seconds": 31,
+   "allowedGB": 14.8,
+   "commit": "4b9ac101"
   }
  }
 }
