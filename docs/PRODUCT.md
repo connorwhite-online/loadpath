@@ -58,10 +58,14 @@ A part that takes room and has no size is always asked about.
 | in the brief | from |
 |---|---|
 | wall (`skin`) | the thinnest the process makes (dfm_reference.py); `enclosure` thickens it where a load asks |
+| how deep the form's holes are | the wall. A solid form's hole has a floor, and how deep it was drawn says only that it goes through; left deeper, the wall follows it in as a sleeve that stands in the board's way. The outside is as given (`exterior.stl` beside the brief) |
+| a display and its window | a part said to show in an opening of its own size (0.5 mm free a side or less) lies level with the outside, with that opening's corners |
 | loads | `loads.use` ([useloads.py](../loadpath/useloads.py)) and each plug's own standard ([connectors.py](../loadpath/connectors.py)). No squeeze or press is invented |
 | which way a board goes in | its ports: of the 24 quarter turns, those that bring every port to its own opening. Two ports usually leave one, one port leaves two |
 | where a part sits | its ports; with none, `enclosure`'s own rules |
-| the split | searched by `enclosure` |
+| the split | searched by `enclosure`; in one plane for filament and milling, where a half stands on its rim |
+| what fastens a part or closes the case | the list's own words: "taped", "adhesive back", "glued"; screws "through the back". Screws it says nothing of are left out, with a note |
+| a cell's room to swell | its maker's figure. The 10% nobody gave is left to `enclosure`, which keeps the same and may give some of it up, saying so, before it refuses the cell |
 | which side is down | assumed: the form's -z |
 
 Every figure in the brief has a row under `sources` in `product.json`: `datasheet`, `standard`, `code` (read out of the part's name by a stated
