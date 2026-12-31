@@ -477,6 +477,10 @@ _LOAD_CASE = {
                                                            "a rare crash or drop held to 1.25 beside service loads "
                                                            "at the goal's 2. The search counts the case's reading "
                                                            "times goal / this."},
+                   "falls": {"type": "object", "properties": {"parts": {**_POS, "description": "kg"}, "shell": {**_POS, "description": "kg"}},
+                             "required": ["parts", "shell"], "additionalProperties": False,
+                             "description": "What lands in this case, as its loads count it: the parts inside, and the shell at its bare "
+                                            "skin. An enclosure's ribs are sized for the shell they make (skinribs.structure)."},
                    "impact": {
                        "type": "object",
                        "description": "This case is a hit, not a force: its loads say where and which way (their "

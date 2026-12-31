@@ -1631,19 +1631,44 @@ def hanging(study, mesh, least: float) -> list:
     return out
 
 
-def _confirm(study, mesh, size: float) -> dict:
+def falls(study, mass: float) -> np.ndarray:
+    """Per case, what lands over what its loads count (their `falls`): an enclosure's drops are written with the shell at
+    its bare skin, before it has ribs, mounts or a lip. A half that came out at `mass` (g) stands for the whole shell:
+    the other is taken to have grown by the same share."""
+    raw = study.raw if isinstance(study.raw, dict) else {}
+    rows = {c.get("name"): c["falls"] for c in raw.get("loadCases") or [] if c.get("falls")}
+    names = [c.name for c in study.load_cases]
+    if not rows:
+        return np.ones(len(names))
+    from .shapes import shape_from_spec
+    from .shells import skin_cells
+
+    skin = raw["skin"] if isinstance(raw.get("skin"), dict) else {"thickness": raw.get("skin")}
+    half = study.design_space[0]
+    ext = shape_from_spec(skin["of"], study.base_dir) if skin.get("of") else half
+    P, v = skin_cells(ext, float(skin["thickness"]))
+    mine = np.asarray(half.sdf(P)) <= np.maximum(np.asarray(ext.sdf(P)), 0.0) + 0.05
+    grown = mass / max(float(v[mine].sum()) * study.material.density * 1e-3, 1e-9)
+    return np.array([(q["parts"] + grown * q["shell"]) / (q["parts"] + q["shell"]) if (q := rows.get(n)) else 1.0 for n in names])
+
+
+def _confirm(study, mesh, size: float, over=1.0) -> dict:
     """Each case's load over what the delivered solid may carry, read on tetrahedra (crosscheck). Elements
     as long as the wall is thick leave holes in it: at 1.2 mm on a 1.2 mm wall the sensor puck moved 12 mm
-    in a side drop and read 0.35; at 0.9 mm, 1.8 mm and 2.24."""
+    in a side drop and read 0.35; at 0.9 mm, 1.8 mm and 2.24. `over`: what each case carries over its loads as written
+    (`falls`); the part is linear, so its readings go with it."""
     from .crosscheck import crosscheck
 
     r = crosscheck(study, mesh, size=size)
     goal = study.goal.safety_factor
-    use = [goal / max(min(c["safetyFactor"], c.get("interlayerSafetyFactor") or 1e9), 1e-6) for c in r["cases"]]
+    over = np.broadcast_to(over, len(r["cases"]))
+    for c, f in zip(r["cases"], over):
+        c.update(peakStress=f * c["peakStress"], maxDisplacement=f * c["maxDisplacement"], safetyFactor=c["safetyFactor"] / f)
+    use = [goal / max(min(c["safetyFactor"], (c.get("interlayerSafetyFactor") or 1e9) / f), 1e-6) for c, f in zip(r["cases"], over)]
     # how far things move, where the study limits it: a share of its limit as the stress is of its own
     moved = [max([c["deflection"] / study.goal.max_deflection if study.goal.max_deflection else 0.0] +
                  [q["travel"] / q["maxTravel"] for q in c.get("clearances") or [] if q["travel"] is not None])
-             for c in r["cases"]]
+             for c in r["cases"]] * over
     return {"use": np.maximum(use, moved), "safetyFactor": goal / max(use), "moved": max(moved), "elements": r["elements"],
             "cases": [{k: c[k] for k in ("name", "safetyFactor", "peakStress", "peakAt", "maxDisplacement", "clearances")
                        if c.get(k) is not None} for c in r["cases"]]}
@@ -1729,8 +1754,9 @@ def structure(study, design: str = "sized", pitch: float | None = None, rounds: 
         study_ = it.landed(r["floor"])
         it.model = it.bases = it.laid = None                # the tetrahedra take most of a machine: the model makes room
         _release_memory()
-        tets = _confirm(study_, mesh, size=0.75 * min(wall, width))
         mass = float(mesh.volume) * study.material.density * 1e-3
+        # (a drop stops the shell that came out, not the bare skin its loads were written with)
+        tets = _confirm(study_, mesh, size=0.75 * min(wall, width), over=falls(study, mass))
         row = {"round": k, "mass": mass, "modelMass": r["mass"], "safetyFactor": tets["safetyFactor"], "wall": r["ribs"].wall,
                "use": np.round(tets["use"], 3).tolist(), "moved": round(float(tets["moved"]), 3), "model": np.round(np.array(r["stress"]), 3).tolist(),
                "at": [np.round(c["peakAt"], 1).tolist() for c in tets["cases"]],

@@ -581,3 +581,14 @@ def test_the_largest_piece_comes_back_solid():
     cube = lambda s, x: m3d.Manifold.cube((s, s, s), True).translate((x, 0, 0))                          # noqa: E731
     mesh, lost = main_piece(cube(10.0, 0) - cube(2.0, 0) + cube(1.0, 20) + cube(1.0, 30))
     assert mesh.is_watertight and mesh.body_count == 1 and abs(mesh.volume - 1000) < 1e-6 and abs(lost - 10) < 1e-6
+
+
+def test_a_drop_carries_the_shell_that_came_out():
+    """The loads count the shell at its bare skin; a half half as heavy again puts that much more into the case that
+    drops it, by the shell's share, and nothing into the others."""
+    d = _tray()
+    d["loadCases"] = [dict(d["loadCases"][0], name="drop-z", falls={"parts": 0.03, "shell": 0.01}), dict(d["loadCases"][0], name="lift")]
+    study = study_from_dict(d)
+    bare = study.material.density * 1e-3 * (60 * 36 * 14 - 57.6 * 33.6 * 11.6)
+    assert skinribs.falls(study, bare) == pytest.approx([1.0, 1.0], abs=0.02)
+    assert skinribs.falls(study, 1.5 * bare) == pytest.approx([1.125, 1.0], abs=0.01)

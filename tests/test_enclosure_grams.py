@@ -75,3 +75,15 @@ def test_the_audit_gives_a_drawn_half_back_by_function():
     assert n["ribs"] == pytest.approx(1.2 * 3.0 * 27.6, rel=0.01)
     assert n["lip"] == pytest.approx(1.2 * 1.8 * 27.6, rel=0.01)      # its top 1.2 mm lies in the outside's own skin
     assert n["filler"] < 0.01 * man.volume()
+
+
+def test_the_joints_are_read_again_on_the_half_that_came_out():
+    from loadpath.enclosure import _seam_as_built
+    seam = {"half": "cover", "force": 25.9, "g": 348.0, "parts": 0.002, "joints": 4, "target": 1.5, "safetyFactor": 1.8}
+    light, heavy = ({"cover": {"massKg": kg}} for kg in (0.0055, 0.0100))
+    assert _seam_as_built(seam, light) == {"force": 25.9, "sizedFor": 25.9, "safetyFactor": 1.8, "target": 1.5, "ok": True}
+    got = _seam_as_built(seam, heavy)
+    assert got["force"] == pytest.approx(41.0, abs=0.1) and got["safetyFactor"] == pytest.approx(1.14, abs=0.01) and not got["ok"]
+    # a plug's pull is no drop's: the shell's weight does not change it
+    assert _seam_as_built({**seam, "g": 0}, heavy)["force"] == 25.9
+    assert _seam_as_built({k: v for k, v in seam.items() if k != "parts"}, heavy) is None

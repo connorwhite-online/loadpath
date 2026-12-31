@@ -3,7 +3,7 @@ Where the plastic of an enclosure's half goes, by what it is there for (#234).
 
     python bench/enclosure_grams.py size  HALF.study.json --out DIR       # size it (skinribs) and keep the solid
     python bench/enclosure_grams.py split HALF.study.json DIR [--stress]  # grams by function; margins on tetrahedra
-    python bench/enclosure_grams.py maker OUTSIDE.stl PART.stl ... --density 1.27   # the maker's own part
+    python bench/enclosure_grams.py maker OUTSIDE.stl PART.stl ... --density 1.27 --wall 1.2   # the maker's own parts
 
 `split` reads a delivered solid (skinribs.write's STL and report) on a grid of a sixth of its wall and gives every cell
 one function, the first that claims it:
@@ -19,11 +19,11 @@ The grams of a function are its share of the cells times the solid's own mass, s
 
 With `--stress` the solid is read once more on tetrahedra (crosscheck, as skinribs confirms it) and each function gets the
 case that works it hardest, the stress there over what the goal allows (1 = at the limit), and `idle`: the share of its
-plastic no load case takes past a tenth of that. What a load or a support touches is left out within the contact band, as the
-strength check leaves it out. Vertices are given the function of the cell they lie in.
+plastic no load case takes past a tenth of that. What the strength check leaves out beside a load or a support is left out. Vertices are given the function of the cell they lie in.
 
-`maker` has no study to read: the wall is what lies within the part's own commonest thickness behind each outside face
-(rays), and what stands on it is listed piece by piece with its place, for a person to name.
+`maker` has no study to read, so its parts are held to our wall: what lies within `--wall` of the same outside, and what
+lies deeper (a thicker wall, a lip, ribs, posts), piece by piece with its place, for a person to name. `thickness` is
+the quartiles of the wall as rays read it straight in.
 
 Checked: on a box with a drawn rib and boss the grams come out within 1% of the drawn volumes (tests/test_enclosure_grams.py).
 """
@@ -118,10 +118,10 @@ def classify(study, report: dict, P, it=None):
     return out, depth
 
 
-def size(study_path: str, out: str, design: str = "baseline") -> dict:
+def size(study_path: str, out: str, design: str = "baseline", rounds: int = 5) -> dict:
     """`skinribs.write`; its report says where the ribs stand (`planes`)."""
     from loadpath.skinribs import write
-    return write(study_path, out, design, on_progress=lambda e: print(
+    return write(study_path, out, design, rounds=rounds, on_progress=lambda e: print(
         {k: round(v, 3) if isinstance(v, float) else v for k, v in e.items()}, file=sys.stderr, flush=True))
 
 
@@ -129,6 +129,7 @@ def stresses(study, mesh, size: float):
     """The averaged stress over what the goal allows, per case, at every vertex of the tetrahedra crosscheck reads, and
     which of them count: (points, volume share, {case: values}, counted, crosscheck's own result)."""
     from loadpath import crosscheck as cc
+    from loadpath.skinribs import falls
     from loadpath.verify import STRESS_ALLOWANCE
     kept = {}
     real = cc._read_stress
@@ -137,11 +138,18 @@ def stresses(study, mesh, size: float):
         r = real(nodes, conn, us, E, el, n, *a, **k)
         kept.update(pts=np.asarray(nodes[:n]), tets=np.asarray(conn)[:, :4], res=[(x[1], x[2] if len(x) > 2 else None) for x in r])
         return r
-    cc._read_stress = listen
+    band = cc._band_section
+
+    def read(nodes, conn, n, inside, *a, **k):
+        # what the check leaves out of its peaks: beside a load or a support, where no section could be read either
+        r = band(nodes, conn, n, inside, *a, **k)
+        kept["counted"] = ~np.isin(np.arange(n), inside) | np.asarray(r.has)
+        return r
+    cc._read_stress, cc._band_section = listen, read
     try:
         r = cc.crosscheck(study, mesh, size=size)
     finally:
-        cc._read_stress = real
+        cc._read_stress, cc._band_section = real, band
     pts, tets = kept["pts"], kept["tets"]
     v = np.abs(np.linalg.det(pts[tets[:, 1:]] - pts[tets[:, :1]])) / 6.0
     vol = np.bincount(tets.ravel(), weights=np.repeat(v / 4.0, 4), minlength=len(pts))
@@ -149,13 +157,13 @@ def stresses(study, mesh, size: float):
     names = [c.name for c in study.load_cases]
     inter = float(study.process.interlayer) if study.process is not None and study.process.build not in (None, "auto") else 1.0
     use = {}
-    for nm, (vm, sn) in zip(names, kept["res"]):
-        u = np.asarray(vm) / limit
+    over = falls(study, float(mesh.volume) * study.material.density * 1e-3)
+    for nm, (vm, sn), f in zip(names, kept["res"], over):
+        u = f * np.asarray(vm) / limit
         if sn is not None and inter < 1.0:
-            u = np.maximum(u, np.maximum(np.asarray(sn), 0.0) / (inter * limit))
+            u = np.maximum(u, f * np.maximum(np.asarray(sn), 0.0) / (inter * limit))
         use[nm] = u
-    counted = cc._held_distance(study, pts) > r["contactBand"]
-    return pts, vol, use, counted, r
+    return pts, vol, use, kept["counted"], r
 
 
 def split(study_path: str, folder: str, stress: bool = False, step: float | None = None) -> dict:
@@ -183,7 +191,7 @@ def split(study_path: str, folder: str, stress: bool = False, step: float | None
         of, _ = classify(study, report, pts)
         names, U = list(use), np.stack(list(use.values()))
         top = U.max(0)
-        out["read"] = {"safetyFactor": round(r["safetyFactor"], 3), "elements": r["elements"]}
+        out["read"] = {"safetyFactor": round(study.goal.safety_factor / float(max(u[counted].max() for u in U)), 3), "elements": r["elements"]}
         for i, f in enumerate(FUNCTIONS):
             q = np.nonzero((of == i) & counted)[0]
             if f not in rows or not len(q):
@@ -195,8 +203,8 @@ def split(study_path: str, folder: str, stress: bool = False, step: float | None
     return out
 
 
-def maker(exterior: str, parts: list, density: float, step: float = 0.2) -> dict:
-    """The maker's own parts against the same outside: the wall's thickness by face, its grams, and what stands on it."""
+def maker(exterior: str, parts: list, density: float, wall: float, step: float = 0.2) -> dict:
+    """The maker's own parts against the same outside: what they spend within `wall` mm of it and what lies deeper."""
     import trimesh
     from scipy.ndimage import center_of_mass, find_objects, label
 
@@ -206,35 +214,22 @@ def maker(exterior: str, parts: list, density: float, step: float = 0.2) -> dict
     for path in parts:
         m = trimesh.load(path, force="mesh")
         mass = float(m.volume) * density * 1e-3
-        # thickness straight in from the outside, by the face it lies behind
-        p, f = trimesh.sample.sample_surface(ext_mesh, 6000, seed=1)
+        # thickness straight in from the outside: the middle half of what rays say
+        p, f = trimesh.sample.sample_surface(ext_mesh, 4000, seed=1)
         n = -ext_mesh.face_normals[f]
         on = m.contains(p + 0.05 * n)
         p, n = p[on], n[on]
-        hit, ray, _ = m.ray.intersects_location(p + 0.05 * n, n, multiple_hits=False)
-        t = np.linalg.norm(hit - p[ray], axis=1)
-        a = np.abs(n[ray]).argmax(1)
-        face = 2 * a + (n[ray][np.arange(len(ray)), a] < 0)
-        thick = {}
-        for k in range(6):
-            q = t[face == k]
-            if len(q) > 60:
-                h, e = np.histogram(q, bins=np.arange(0.0, 8.05, 0.1))
-                thick["-+"[k % 2] + "xyz"[k // 2]] = round(float(np.median(q[np.abs(q - e[h.argmax()] - 0.05) < 0.15])), 2)
+        ray, thick = [], None                              # (a frame inside the others has no outside)
+        if len(p):
+            hit, ray, _ = m.ray.intersects_location(p + 0.05 * n, n, multiple_hits=False)
+            thick = np.round(np.percentile(np.linalg.norm(hit - p[ray], axis=1), [25, 50, 75]), 2).tolist()
         lo, full = cells(m, step)
         ix = np.argwhere(full)
         P = lo + (ix + 0.5) * step
         d = np.concatenate([-np.asarray(ext.sdf(P[i:i + 200000])) for i in range(0, len(P), 200000)])
-        g = np.zeros((len(P), 3))
-        for i in range(3):
-            e = np.eye(3)[i] * 0.05
-            g[:, i] = np.concatenate([-np.asarray(ext.sdf(P[j:j + 200000] + e)) for j in range(0, len(P), 200000)]) - d
-        a = np.abs(g).argmax(1)
-        face = 2 * a + (g[np.arange(len(P)), a] < 0)
-        t_of = np.array([thick.get("-+"[k % 2] + "xyz"[k // 2], min(thick.values(), default=1.0)) for k in range(6)])
-        wall = d < t_of[face] + 0.5 * step
+        inner = d >= wall
         rest = np.zeros(full.shape, bool)
-        rest[tuple(ix[~wall].T)] = True
+        rest[tuple(ix[inner].T)] = True
         lab, count = label(rest)
         g_cell = mass / len(P)
         sizes = np.bincount(lab.ravel(), minlength=count + 1)
@@ -246,8 +241,8 @@ def maker(exterior: str, parts: list, density: float, step: float = 0.2) -> dict
             pieces.append({"g": round(float(sizes[i] * g_cell), 3),
                            "at": np.round(lo + (np.array(center_of_mass(lab == i)) + 0.5) * step, 1).tolist(),
                            "size": [round((q.stop - q.start) * step, 1) for q in sl]})
-        rows.append({"part": os.path.basename(path), "mass": round(mass, 3), "thickness": thick,
-                     "wall": round(float(wall.sum() * g_cell), 3), "standing": round(float((~wall).sum() * g_cell), 3), "pieces": pieces})
+        rows.append({"part": os.path.basename(path), "mass": round(mass, 3), "thickness": thick, "behind": len(ray) / 4000.0,
+                     "wall": round(float((~inner).sum() * g_cell), 3), "standing": round(float(inner.sum() * g_cell), 3), "pieces": pieces})
     return {"parts": rows, "mass": round(sum(r["mass"] for r in rows), 3)}
 
 
@@ -267,6 +262,7 @@ def main(argv=None) -> int:
     a.add_argument("study")
     a.add_argument("--out", required=True)
     a.add_argument("--design", default="baseline")
+    a.add_argument("--rounds", type=int, default=5, help="1: the first solid, whether it holds or not")
     a = sub.add_parser("split")
     a.add_argument("study")
     a.add_argument("folder")
@@ -276,9 +272,10 @@ def main(argv=None) -> int:
     a.add_argument("exterior")
     a.add_argument("parts", nargs="+")
     a.add_argument("--density", type=float, required=True, help="g/cm^3")
+    a.add_argument("--wall", type=float, required=True, help="mm of our wall")
     o = ap.parse_args(argv)
     if o.do == "size":
-        r = size(o.study, o.out, o.design)
+        r = size(o.study, o.out, o.design, o.rounds)
         print(f"{r['mass']:.2f} g, wall {r['wall']:.2f}, safety factor {r['safetyFactor']:.2f}")
     elif o.do == "split":
         r = split(o.study, o.folder, o.stress)
@@ -286,7 +283,7 @@ def main(argv=None) -> int:
         if o.json:
             json.dump(r, open(o.json, "w"), indent=1)
     else:
-        print(json.dumps(maker(o.exterior, o.parts, o.density), indent=1))
+        print(json.dumps(maker(o.exterior, o.parts, o.density, o.wall), indent=1))
     return 0
 
 

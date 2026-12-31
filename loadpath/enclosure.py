@@ -963,7 +963,10 @@ def enclosure(brief: dict, base_dir: str | None, out_dir: str, on_progress=None)
             # the floor holds the shell back on that face
             ls.append({"shape": slab, "force": _r(-total * d, 3), "distribution": "flat"})
             ls += _drop_spin(pts, -total * d, at_floor, 9.81 * ge * d)
-            cases.append({"name": nm or f"drop{f}", "loads": ls})
+            shell_kg = sum(q[0] for q in shell_slices)
+            cases.append({"name": nm or f"drop{f}", "loads": ls,
+                          **({"falls": {"parts": round(sum(v["mass"] for v in massed.values()), 6), "shell": round(shell_kg, 6)}}
+                             if shell_kg > 0 else {})})
     for i, sq in enumerate(_listify(loads.get("squeeze"))):
         a = str(sq.get("axis", "x")).lstrip("+-")
         d = _axis_vec("+" + a)
@@ -2723,6 +2726,7 @@ def check_delivered(study_path: str, design_dir: str, quick: bool = False, on_pr
         on_progress({"stage": "check", "message": "exterior against the delivered surface"}, None)
     ex = exterior_check(mesh, ext, ops, region=region)
     out = {"part": part, "exterior": ex, "volumeCm3": round(float(abs(mesh.volume)) / 1000.0, 3),
+           "massKg": round(float(abs(mesh.volume)) * study.material.density * 1e-6, 6),
            "watertight": bool(mesh.is_watertight)}
     ok = ex["untouched"] and mesh.is_watertight
     # every part's body against the delivered mesh, whatever the design was
@@ -2920,6 +2924,9 @@ def _headline(out: dict) -> tuple[bool, str]:
         bad.append(f"not every part is held once closed{': ' + out['retention']['error'] if out['retention'].get('error') else ''}")
     if not out.get("closure", {"ok": True})["ok"]:
         bad.append(f"the snap over the outer wall: {out['closure']['why']}")
+    if not (q := out.get("seam", {"ok": True}))["ok"]:
+        bad.append(f"the halves part in a drop: the shell came out heavier than its joints were sized for, {q['force']:.0f} N where "
+                   f"they were sized for {q['sizedFor']:.0f} (safety {q['safetyFactor']:.2f} of {q['target']:g})")
     i = out["interior"]
     if not i["ok"]:
         bad.append(f"INTERIOR FAILS the standard: {i.get('error') or i['summary']}")
@@ -2955,6 +2962,18 @@ def _ribs(sp, raw, out_dir, design, half, quick, on_progress) -> str | None:
     if on_progress is not None:
         on_progress({"stage": "design", "message": f"{raw['name']}: the general optimizer, because {why}"}, None)
     return why
+
+
+def _seam_as_built(seam: dict | None, parts: dict) -> dict | None:
+    """The joints against the half that came out: they were sized for its bare skin and what it holds (shells._seam_load),
+    before it had ribs and mounts. None where a drop does not pull them, or nothing was delivered."""
+    kg = (parts.get((seam or {}).get("half")) or {}).get("massKg")
+    if not kg or "parts" not in seam or not seam.get("joints"):
+        return None
+    force = (kg + seam["parts"]) * 9.81 * seam["g"]
+    sf = seam["safetyFactor"] * seam["force"] / max(force, seam["force"])
+    return {"force": round(max(force, seam["force"]), 1), "sizedFor": seam["force"], "safetyFactor": round(sf, 2), "target": seam["target"],
+            "ok": bool(sf >= seam["target"])}
 
 
 def design_and_check(r: dict, out_dir: str, pitches=None, iterations=None, time_limit: float | None = None,
@@ -3031,6 +3050,10 @@ def design_and_check(r: dict, out_dir: str, pitches=None, iterations=None, time_
         except Exception as exc:                      # a check that cannot run has not passed
             out["closure"] = {"ok": False, "why": f"{type(exc).__name__}: {exc}"}
         out["ok"] = bool(out["ok"] and out["closure"]["ok"])
+    seam = _seam_as_built(((r.get("report") or {}).get("split") or {}).get("seam"), parts)
+    if seam is not None:
+        out["seam"] = seam
+        out["ok"] = bool(out["ok"] and seam["ok"])
     # every component held once the product is closed (retention.py): always
     # run, on the delivered parts together, and part of `ok`
     try:

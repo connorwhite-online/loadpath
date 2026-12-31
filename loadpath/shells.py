@@ -1237,7 +1237,7 @@ def _seam_load(mounting, where, ext, t, study, C) -> dict | None:
     if pull > M * 9.81 * G:                      # held by one half, its plug pulled out of the other (useloads.py)
         return {"force": round(pull, 1), "half": sd, "at": _r(com / M, 2), "kg": round(M, 4), "g": round(G, 1),
                 "basis": f"held by the {sd} while {pull:.1f} N pulls on the other half"}
-    return {"force": round(M * 9.81 * G, 1), "half": sd, "at": _r(com / M, 2), "kg": round(M, 4), "g": round(G, 1),
+    return {"force": round(M * 9.81 * G, 1), "half": sd, "at": _r(com / M, 2), "kg": round(M, 4), "g": round(G, 1), "parts": round(parts[sd], 5),
             "basis": f"the {sd} ({1000 * wall[sd]:.0f} g of shell, {1000 * parts[sd]:.0f} g of parts) at {G:.0f} G, a rebound "
                      "that loses nothing"}
 
@@ -1253,7 +1253,8 @@ def _seam_row(seam, pts, holds, n, rim, study) -> dict:
     joint, or joints at one end, leave a half that opens like a lid."""
     from .mounts import reactions
     goal = float((study.get("goal") or {}).get("safetyFactor") or 2.0)
-    out = {"force": seam["force"], "basis": seam["basis"], "joints": len(pts), "target": goal}
+    out = {"force": seam["force"], "basis": seam["basis"], "joints": len(pts), "target": goal,
+           **{k: seam[k] for k in ("half", "g", "parts") if "parts" in seam}}
     if not pts:
         return {**out, "ok": False, "safetyFactor": 0.0, "why": "nothing holds the halves together: allow screws "
                                                                 "(split.screws.from), or a cut where the wall runs deeper"}
