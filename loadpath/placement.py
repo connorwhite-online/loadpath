@@ -1574,7 +1574,8 @@ def _refine(g, R, t, lr, G, exterior, skin, op_shapes, fixed, given_shapes, pose
 
     def ok(tt):
         # most poses asked about are out, and a few points already say so
-        return float(room(few + tt).min()) >= mg - 1e-6 and float(room(pts0 + tt).min()) >= mg - 1e-6
+        # (to a micron, as everywhere below: a light pipe in its hole with 0.020 mm a side read 0.0191, and stayed where it first fitted)
+        return float(room(few + tt).min()) >= mg - 1e-3 and float(room(pts0 + tt).min()) >= mg - 1e-3
 
     t = np.asarray(t, float)
     if lr is not None:
@@ -1616,8 +1617,10 @@ def _refine(g, R, t, lr, G, exterior, skin, op_shapes, fixed, given_shapes, pose
         # into its opening as far as the exact room allows: the recess
         # stops it (the grid may have left it short of the opening's mouth)
         reach = 3 * G.h if not (i == 0 and opening is not None) else 30 * G.h
+        # (to a few microns: a stack from one opening to the other, a light, a board, its cell and the charger's contacts, has
+        # 0.1 mm in all to spare)
         step, moved = 0.5 * G.h, 0.0
-        while step > 0.02 and moved < reach:
+        while step > 0.004 and moved < reach:
             if ok(t + step * d):
                 t = t + step * d
                 moved += step
