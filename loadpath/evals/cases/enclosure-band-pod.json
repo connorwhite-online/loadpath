@@ -13,7 +13,12 @@
    },
    "iterations": [
     30
-   ]
+   ],
+   "interior": {
+    "holding": 4,
+    "clearance": 2,
+    "assembly": 1
+   }
   },
   "brief": {
    "resolution": {
