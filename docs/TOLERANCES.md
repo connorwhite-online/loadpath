@@ -88,11 +88,11 @@ The one-in-six line is the interior grade's ([INTERIOR.md](INTERIOR.md)), and it
 | Tiny watch | 8 | 13 | 0 | low button along z, 0.14 mm: 15% |
 | Ubo Pod | 1 | 0 | 2 | Pi along y and z, no play in its milled slots. The Pi is boxes from its drawing, so this may be the model; its Ethernet port is `unmeasured` (the whole board stands for the connector) |
 | Sensor puck, ours (2026-12-31 `--quick`, before the layout and mounts use these gaps) | 9 | 1 | 5 | board, battery and motor drawn with no play: half would not go in without force |
-| The same puck with these gaps (2026-12-31, main) | 13 | 0 | 0 | at 67 mm long instead of 84: 11 hold, 2 tight (board along x and y, about 0.35 mm drawn of the 0.36 needed) |
+| The same puck with these gaps (2026-12-31, main) | 13 | 0 | 0 | at 67 mm long instead of 84: 11 hold, 2 tight (board along x and y, about 0.35 mm drawn of the 0.36 needed: designed material stands closer to the board than the ribs do) |
 
 None holds at worst case throughout, so a limit of RSS alone would fail all of them. `tight` is a warning, not a pass mark to design to: `seat_play` and `side_gap` in `loadpath/interiorfits.py` give the gaps a new design should draw, which hold by RSS.
 
-Not counted: a printed part's warp, a joint's own play (`leftOut` says where), and the tilt of a component in its seat.
+Not counted: the process's bias (powder and filament tend to close a pocket: 0.15 mm for SLS in `fits.HOLES`, a design-guide figure for holes, not measured on board seats; `loadpath enclosure` draws its ribs wider by it, so a gap that only just holds here may print short), a printed part's warp, a joint's own play (`leftOut` says where), and the tilt of a component in its seat.
 
 ## The report
 
