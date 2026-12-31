@@ -91,3 +91,18 @@ model, and the whole product held at one 6 mm spot, which took every twist (a wa
 The score was wrong once: it failed 96 mm³ of wall at 0.48 mm that a ray reads at 0.80 to 0.82. It now asks the part's own
 surface (ea084b21). It also never saw the 0.7 mm foam pad the design plans under the cell; a pad under a hard-cased cell is now a
 warning and a part to buy (4587b12f).
+
+## 2026-12-31, late: closing and holding, one fault behind the other (5cf985b9 to 32e70b77)
+
+| product | plastic, and the maker's | still wrong, by eye | what came of it |
+|---|---|---|---|
+| pendant | 1.63 g, 2.4 g | each magnet has one clean ring now; the rings' feet stood in the cell; the motor's ribs all on one side of its middle, so it tips 2.9 mm toward the cell | rings cut back (744ef709), motor on tape (#209, 1772beab), bars no thinner than asked once meshed (4f488034) |
+| watch front | 2.78 g, 4.8 g | two fingers beside the USB socket, 7 mm out from the side wall, take the plug's 20 N across their thin way: 0.69 of 1.5 at any wall | #203: the back's floor is the place for them |
+| room sensor | not closed | a snap bar round a corner drawn longer than it was sized; then its post, bent across the layers, broke at half the pull; the cover held by 1 N on a wall | 2fa81d1c, 32e70b77, #208 (cf981132) |
+| dev board case | none | no snap found, where the maker has four | #207 |
+
+![the pendant's lid, before and after](images/interiors/pendant-31dec3-lid.png)
+![the watch front from inside](images/interiors/watch-31dec3-front.png)
+
+The lesson of the night: thicker walls never cured a case that stood still while the wall grew. Each time it was one small piece
+that the plan had sized by another rule than the tetrahedra read, and it could be found from where the stress peaked.
