@@ -289,3 +289,15 @@ def test_the_flats_of_a_meshed_round_wall_are_not_lumps(wave, lumpy):
     k = std._bends(trimesh.util.concatenate([side, inner]), trimesh.creation.cylinder(12.75, 30, sections=256))[1]
     share = 100 * ((k > std.BEND[0]) & (k < std.BEND[1])).mean()
     assert len(k) > 300 and (share > 2 * std.LUMPY if lumpy else share < 0.7 * std.LUMPY)
+
+
+@pytest.mark.parametrize("wide, verdict", [(1.2, "fail"), (3.0, "pass")])
+def test_a_thin_peg_that_a_knock_snaps_fails(wide, verdict):
+    # 10 N at the tip of a 1.2 mm square peg 8 mm tall is 280 MPa from its flat side, and 3 mm square 18
+    low = box((60, 40, 10), (0, 0, 0)) - box((56, 36, 8), (2, 2, 2)) + box((wide, wide, 7.8), (30, 20, 1.9))
+    p = product(low, [BLOCK])
+    p["parts"].append({"id": "lid", "shape": tm(box((60, 40, 2), (0, 0, 10))), "process": "sls", "material": "pa12"})
+    got = {q["subject"]: q for q in std.posts(_Reading(p, None))["rows"]}
+    assert got["shell"]["verdict"] == verdict and got["lid"]["verdict"] == "pass"
+    t = min(std.standing(p["parts"][0]["shape"], 2, 1), key=lambda t: t["area"])
+    assert t["bend"] == pytest.approx(6 * 2 ** 0.5 * 7.7 / wide ** 3, rel=0.05) and t["at"][:2] == pytest.approx([30 + wide / 2, 20 + wide / 2], abs=wide)

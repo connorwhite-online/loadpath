@@ -335,6 +335,57 @@ def test_a_glued_part_hangs_from_its_whole_patch(tmp_path):
         assert all(np.any(x["force"]) for x in rows) and (f[0] < 1 or rows), rows
 
 
+def _posted(parts, half=20.0, tall=12.0):
+    from loadpath.shapes import MeshShape
+    ext = MeshShape(_box([-half, -half, -tall], [half, half, tall]))
+    halves = [mounts.Shell(k, np.array([0, 0, s]), lambda p, s=s: np.maximum.reduce(
+        [ext.sdf(p), -1.2 - ext.sdf(p), s * np.asarray(p, float).reshape(-1, 3)[:, 2]]), home=h)
+        for k, s, h in (("base", 1.0, {p.id for p in parts}), ("cover", -1.0, set()))]
+    return ext, mounts.hold(ext, parts, halves, 1.2, "pa12", "mjf", None, 1.2, 1.5)
+
+
+def test_what_stands_free_takes_a_sideways_push():
+    """A board 10 mm over the floor: its ribs and the pegs that hold it down are posts, and none may snap at 10 N."""
+    board = mounts.Part("board", _box([-14, -14, -1], [14, 14, 0.6]), mass=0.004, kind="board")
+    _ext, r = _posted([board])
+    side = [f for f in r["features"] if f.get("side")]
+    assert {f["kind"] for f in side} == {"rib", "press"} and all(f["side"]["pass"] for f in side)
+    f = next(f for f in side if f["kind"] == "press" and not f.get("arms"))
+    a, b, foot, tip = mounts._side_section(f)
+    strong = r["job"].allow(np.array([0, 0, 1.0])) * 1.5
+    worst = 10 * (tip - foot) * (6 / (f["t"] ** 2 * (b - a)) ** 1) * math.hypot(1, f["t"] / (b - a)) / strong
+    assert mounts._side_use(r["job"], r["job"].views["cover"], f, {}) == pytest.approx(worst, rel=0.02)
+    assert all(len(f["solid"].decompose()) == 1 for f in side)
+
+
+def test_foam_between_a_cell_and_its_board_leaves_no_peg_on_the_cell():
+    cell = mounts.Part("cell", _box([-10, -10, -9], [10, 10, -5]), mass=0.02, kind="battery")
+    board = mounts.Part("board", _box([-14, -14, -2], [14, 14, -0.4]), mass=0.004, kind="board", order=1)
+    _ext, r = _posted([cell, board])
+    assert [x["by"] for x in r["parts"]["cell"]["stops"]["+z"]] == ["pad:board"] and not r["parts"]["cell"]["open"]
+    assert not [f for f in r["features"] if f["part"] == "cell" and f["kind"] == "press"]
+
+
+def test_a_glued_part_over_a_slope_sits_in_one_cup():
+    """A magnet that meets the round of the wall at one corner only: one rim, filled under it up to the glue."""
+    import manifold3d as m3d
+
+    from loadpath.shapes import MeshShape, trimesh_from_manifold
+    ext = MeshShape(trimesh_from_manifold(m3d.Manifold.sphere(16.0, 96)))
+    base = mounts.Shell("base", np.array([0, 0, 1.0]), lambda p: np.maximum.reduce(
+        [ext.sdf(p), -1.0 - ext.sdf(p), np.asarray(p, float).reshape(-1, 3)[:, 2]]), home={"magnet"})
+    cover = mounts.Shell("cover", np.array([0, 0, -1.0]), lambda p: np.maximum.reduce(
+        [ext.sdf(p), -1.0 - ext.sdf(p), -np.asarray(p, float).reshape(-1, 3)[:, 2]]), home=set())
+    magnet = mounts.Part("magnet", _box([6, -1.5, -11.2], [9, 1.5, -8.2]), mass=0.0002, held="glue")
+    r = mounts.hold(ext, [magnet], [base, cover], 1.0, "pa12", "mjf", None, 0.8, 1.5)
+    f, = r["features"]
+    assert f["kind"] == "pocket" and len(f["solid"].decompose()) == 1 and f["bond"]["area"] == pytest.approx(9, rel=0.05)
+    under = m3d.Manifold.cube([2.8, 2.8, 0.1]).translate([6.1, -1.4, -11.2 - 0.2 - 0.12])
+    assert (under - f["solid"]).volume() < 1e-3
+    assert (f["solid"] ^ m3d.Manifold.cube([3, 3, 3.0]).translate([6, -1.5, -11.2])).volume() < 1e-3
+    assert not r["parts"]["magnet"]["open"]
+
+
 def _drilled(nut):
     """A 44 x 30 x 1.6 mm board with four M2 holes, or four nuts on its underside."""
     import manifold3d as m3d

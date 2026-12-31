@@ -39,6 +39,13 @@ behind it. `interior.grade` runs these on the same columns as its own.
 - `press`: a push at the middle of each stretch of outer wall with nothing
   behind it, read as a clamped round plate (Roark: w = F R^2 / 16 pi D at
   the centre). Curvature stiffens a real wall, so this reads high there.
+- `posts`: what stands up free inside a part (pegs, stubs, short ribs), as a
+  cantilever pushed sideways at its tip with 10 N from its weakest side: the
+  sections of the part across the way it opens, followed from each tip down to
+  what it stands on. Only what is taller than 3 of its thickness (the guides'
+  limit for a rib) can fail. A snap's own arm is meant to bend and does not
+  count. On four makers' products one arm reads
+  over, on the room sensor's front, which is held by snaps.
 
 Assumed: the outside belongs to whichever part is nearest it; a cell with no
 `wires` said has a pair of AWG 28 leads to the largest other part.
@@ -673,3 +680,126 @@ def press(r, travel) -> dict:
     if not rows:
         rows = [_row("case", None, "info", "every stretch of wall is backed up or narrower than a fingertip")]
     return _measure("press", title, rows, ("press", "plate"))
+
+
+def _bent(poly) -> float:
+    """Stress in a section, MPa per N mm of bending, from the worst side: the largest |I^-1 c| over its corners."""
+    c = np.asarray(poly.exterior.coords)[:-1] - np.asarray(poly.centroid.coords[0])
+    xx, yy, xy = _moments(poly)
+    try:
+        return float(np.linalg.norm(np.linalg.solve(np.array([[yy, xy], [xy, xx]]), c.T), axis=0).max())
+    except np.linalg.LinAlgError:
+        return math.inf
+
+
+def _moments(poly):
+    """(int y^2, int x^2, int x y) of a polygon about its centroid."""
+    out = np.zeros(3)
+    cx, cy = poly.centroid.coords[0]
+    for ring, hole in [(poly.exterior, False)] + [(q, True) for q in poly.interiors]:
+        P = np.asarray(ring.coords) - [cx, cy]
+        x, y, X, Y = P[:-1, 0], P[:-1, 1], P[1:, 0], P[1:, 1]
+        a = x * Y - X * y
+        m = np.array([(a * (y * y + y * Y + Y * Y)).sum() / 12, (a * (x * x + x * X + X * X)).sum() / 12,
+                      (a * (x * Y + 2 * x * y + 2 * X * Y + X * y)).sum() / 24])
+        out += m * np.sign(a.sum()) * (-1 if hole else 1)
+    return out
+
+
+def standing(mesh, axis: int, side: int, step: float = 0.3) -> list[dict]:
+    """What stands free along `side` of `axis`, tip first: [{at, height (tip to where a push bends it worst), bend (1/mm^2:
+    stress per N at the tip), area}]. The part's sections `step` apart, each piece followed from its tip down."""
+    import shapely
+    import shapely.geometry as sg
+    from .shapes import manifold_from_trimesh
+    u, v = [(1, 2), (2, 0), (0, 1)][axis]              # so the axis is the third of a right-handed set
+    M = np.zeros((3, 4))
+    M[0, u] = M[1, v] = M[2, axis] = 1.0
+    man = manifold_from_trimesh(mesh).transform(M)
+    lo, hi = mesh.bounds[:, axis]
+    zs = np.arange(lo + 0.5 * step, hi, step)[::-side]
+    tips, above = [], []                               # above: (polygon, the tips it carries)
+    for z in zs:
+        polys = []
+        for c in man.slice(float(z)).decompose():
+            rings = [np.asarray(q) for q in c.to_polygons()]
+            rings.sort(key=lambda P: -abs(np.sum(P[:, 0] * np.roll(P[:, 1], -1) - np.roll(P[:, 0], -1) * P[:, 1])))
+            if c.area() > 0.05:
+                polys.append(shapely.make_valid(sg.Polygon(rings[0], rings[1:])))
+        polys = [g for q in polys for g in getattr(q, "geoms", [q]) if g.geom_type == "Polygon"]
+        for q in polys:
+            shapely.prepare(q)
+        here = []
+        # a piece that stands on two or more is a bridge, or the floor seen from outside: no cantilever
+        bridges = [p for p, _ts in above if sum(q.intersects(p) for q in polys) > 1]
+        above = [(p, ts) for p, ts in above if not any(p is b for b in bridges)]
+        for q in polys:
+            mine = sorted({t for p, ts in above if q.intersects(p) for t in ts})
+            if not mine and any(q.intersects(p) for p in bridges):
+                here.append((q, []))
+                continue
+            if not mine:
+                c = q.representative_point().coords[0]
+                w = np.zeros(3)
+                w[[u, v]], w[axis] = c, z
+                tips.append({"at": [round(float(x), 2) for x in w], "z": z, "bend": 0.0, "height": 0.0, "area": q.area, "thick": 0.0})
+                mine = [len(tips) - 1]
+            k = None
+            for i in mine:
+                d = abs(z - tips[i]["z"]) + 0.5 * step
+                k = _bent(q) if k is None else k
+                if d * k > tips[i]["bend"]:
+                    r = q.minimum_rotated_rectangle
+                    e = np.linalg.norm(np.diff(np.asarray(r.exterior.coords), axis=0), axis=1)[:2]
+                    if e.min() < step:                 # a mesh's sliver, thinner than any wall and than these sections are apart
+                        continue
+                    tips[i].update(bend=d * k, height=d, area=float(q.area), thick=float(e.min()))
+            here.append((q, mine))
+        above = here
+    return tips
+
+
+def posts(r) -> dict:
+    """A sideways push on what stands free inside must not break it off."""
+    from .interior import AXES, _gaps, _held, _measure, _row, union
+    from .am import build_vector, parse_build_direction
+    from .joints import _strengths, _utilization
+    from .materials import MATERIALS
+    title = "What stands free inside takes a knock"
+    if len(r.parts) < 2:
+        return _measure("posts", title, [_row(r.parts[0].id, None, "info", "one part: nothing opens")], ())
+    base = max(r.parts, key=lambda b: abs(float(b.mesh.volume)))
+    rows = []
+    for b in r.parts:
+        m = MATERIALS.get(str(_of(b, "material", "name")).lower())
+        if m is None:
+            rows.append(_row(b.id, None, "unmeasured", "its material is not in the library"))
+            continue
+        if m.E < SOFT:
+            rows.append(_row(b.id, None, "info", f"{m.name} is soft; what stands in it bends and comes back"))
+            continue
+        # the way it opens: the way it has most room to go from the others, toward them
+        gap = {d: float(_gaps(r.cols(b.id, n // 2).inner(), union([r.cols(o.id, n // 2) for o in r.parts if o is not b]),
+                              1 if n % 2 else -1).min(initial=np.inf)) for n, d in enumerate(AXES)}
+        off = max(gap, key=lambda d: (gap[d], -gap[('+' if d[0] == '-' else '-') + d[1:]]))      # (of several, away from what it rests on)
+        k, side = AXES.index(off) // 2, -1 if AXES.index(off) % 2 else 1
+        build = b.d.get("build")
+        n3 = np.zeros(3)
+        n3[k] = 1.0
+        strong = 1.0 / _utilization(np.outer(n3, n3), _strengths(m, _of(b, "process", "type")), None if build in (None, "auto") else build_vector(parse_build_direction(build)))
+        found = [dict(t, use=PRESS * t["bend"] / strong) for t in standing(b.mesh, k, side)]
+        arms = (b.d.get("held") or {}).get("at") if isinstance(b.d.get("held"), dict) else None
+        weak = sorted((t for t in found if t["use"] > 1.0 and t["height"] > STAND * t["thick"]), key=lambda t: -t["use"])
+        if arms:
+            weak = [t for t in weak if min(np.linalg.norm(np.delete(np.subtract(t["at"], a), k)) for a in arms) > 4.0]
+        flex = "snap" in (_held(b), _held(base)) and not arms
+        w = weak[0] if weak else max(found, key=lambda t: t["use"], default=None)
+        if w is None:
+            continue
+        rows.append(_row(b.id, w["use"], ("warn" if flex else "fail") if weak else "pass",
+                         f"{len(weak)} of {len(found)} would break off at {PRESS:g} N; the worst is {w['height']:.1f} mm tall and "
+                         f"{w['thick']:.1f} thick" + (" (a snap's own arm may be one)" if flex else "") if weak else
+                         f"{len(found)} stand free, and none taller than {STAND:g} of its thickness breaks at {PRESS:g} N", unit="stress over strength",
+                         limit={"max": 1.0}, at=w["at"], posts=[{k_: t[k_] for k_ in ("at", "height", "thick", "use")} for t in weak],
+                         fix="make it thicker, give it a second leg (a tee), or run it into the wall or rib beside it"))
+    return _measure("posts", title, rows, ("press",))
