@@ -1183,7 +1183,9 @@ def solid(it: Interior, ribs: Ribs, pitch: float = 0.3, fillet: float | None = N
             web = lattice(held, P)
             H = -_blend(-H, -web, np.clip(np.maximum(H, web), 1e-6, 2 * b))
         top = f - H
-        top = np.where(H < 0.05, np.maximum(top, 0.5), top)
+        # (where a rib has no height it is out of the fillet's reach: half a millimetre off, each left a stripe 0.03 mm high
+        # across a floor with no rib on it)
+        top = np.where(H < 0.05, np.maximum(top, max(0.5, 2 * r)), top)
         return np.maximum(top, it.leaning(lattice(it.grad[..., a], P), carry))
 
     most = np.maximum.reduce(list(it.webs.values())) if it.webs else np.zeros(it.depth.shape)

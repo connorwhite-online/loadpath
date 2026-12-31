@@ -309,6 +309,17 @@ def test_an_opening_that_runs_on_leaves_the_skin_it_does_not_name():
     assert not mesh.contains([[22.8, 0.0, 0.6], [26.0, 0.0, 0.6], [29.5, 0.0, 4.0]]).any()
 
 
+def test_a_floor_with_no_rib_on_it_is_one_plane():
+    # ribs of no height still pulled the wall up by 0.03 mm under them, in stripes across a Raspberry Pi case's floor
+    it = Interior(study_from_dict(_tray()), 1.5, 1.2, cell=2.4)
+    it.prepare(it.layout(pitch=18.0))
+    mesh, _ = solid(it, Ribs(1.5, 1.2, it.planes, [0.0] * len(it.planes)), pitch=0.36)
+    c, n = mesh.triangles_center, mesh.face_normals
+    floor = (n[:, 2] > 0.99) & (np.abs(c[:, 2] - 1.5) < 0.2) & (np.abs(c[:, 0]) < 25) & (np.abs(c[:, 1]) < 13)
+    near = floor & (np.hypot(c[:, 0], c[:, 1]) > 10)             # clear of the mount's fillet
+    assert near.any() and np.ptp(c[near][:, 2]) < 0.01
+
+
 def test_where_no_plain_shell_holds_the_strongest_is_read_in_the_solid():
     it = Interior(study_from_dict(_tray(1e4)), 1.2, 1.2, cell=2.4)
     r = baseline(it, pitches=(18.0,), walls=(1.0, 2.0), steps=1)
