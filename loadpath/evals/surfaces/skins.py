@@ -5,13 +5,15 @@ carry (benchmarks/reference/bridge-3d.top3d.npz), 2 mm cells, taken as the
 smooth level surface that holds the field's own volume (at half density its
 thin members come apart). `exteriors`: a skin loadpath grows from
 a study (the drone canopy). Both go through the `loadpath surface` route a
-user runs. Beside the edge grades, the face count says what the smoothness
+user runs. `<exterior>-fair` is the same study with `shroud.form: "fair"`,
+graded as the exact STEP it writes itself, openings cut. Beside the edge grades, the face count says what the smoothness
 cost: fewer faces at the same tolerance is the better surface. Paths are
 relative to the checkout. About five minutes on four cores.
 
 A bigger part shows more and costs too much here: the robot arm's gripper
 finger (genus 8, 1174 faces) took over ten minutes and its grade ran a
 15 GB machine out of memory beside another run."""
+import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -51,3 +53,10 @@ def build(fields=(), exteriors=()):
             path = str(Path(folder) / "skin.step")
             surface_file(mesh, path)
             yield source.name.split(".")[0], path
+            if source.suffix == ".json":
+                study = json.loads(source.read_text(encoding="utf-8"))
+                study["shroud"]["form"] = "fair"
+                fair = Path(folder) / "fair.json"
+                fair.write_text(json.dumps(study), encoding="utf-8")
+                made = write_shroud(str(fair), str(Path(folder) / "fair"), base_dir=str(source.parent))
+                yield source.name.split(".")[0] + "-fair", made["exterior"]["step"]

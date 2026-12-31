@@ -2244,6 +2244,14 @@ STUDY_SCHEMA = {
                                                         "(default 12)"},
                        "smooth": {**_POS, "description": "mm the envelope's surface is smoothed over, for "
                                                          "sweeping rather than member-following surfaces (default 8)"},
+                       "form": {"enum": ["wrap", "fair"],
+                                "description": "wrap (default): a distance field wrapped round the load paths, "
+                                               "which follows them closely. fair: one smooth closed body whose "
+                                               "own coefficients the loads move, kept Class A at every step, "
+                                               "and written as an exact STEP of a few faces with mounting faces "
+                                               "and bores cut; some 10 % more skin on the drone canopy, for "
+                                               "outsides people see. No holes through the body; reach, smooth "
+                                               "and soft do not apply (fairbody.py)"},
                        "gap": {"type": "number", "minimum": 0,
                                "description": "mm the skin keeps off a concealed region (default 1)"},
                        "conceal": {"type": "array", "items": {"type": "string"},

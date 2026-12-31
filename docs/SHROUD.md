@@ -82,6 +82,44 @@ stiffer than the free seed it replaced, at less volume. A closed section
 is a far better use of material than a truss for both bending and
 torsion.
 
+## A Class-A exterior
+
+```json
+"shroud": {"thickness": 1.2, "form": "fair", "conceal": ["battery"]}
+```
+
+The default envelope follows the load paths closely, node by node, and the
+waves its shape steps leave stay in the form whatever surfaces it afterwards
+([SURFACE.md](SURFACE.md)). With `form: "fair"` the outside is one smooth closed
+body from the start (`loadpath/fairbody.py`): each coordinate is a series
+of spherical harmonics, about 300 numbers in all. The first body is the one
+nearest an ellipsoid that holds the interfaces, the concealed parts with
+their skin and gap, and the middle of every loaded region, inside the
+design space. The loads then move it by the same analysis and score as
+above, and a step is taken only if the body still grades Class A.
+
+A wall of the design space that an interface stands on is a mounting face:
+the body runs past it and is cut flat there. `loadpath shroud` writes
+`exterior.step`, the exact body with its mounting faces and bores cut, and
+grades it from the file.
+
+<img src="images/shroud/canopy-fair.png" width="900">
+
+| drone canopy, measured 2026-12-31 | wrap | fair |
+|---|---|---|
+| grade, STEP faces | none, 143 | A+, 19 (8 of them the body) |
+| skin estimate | 19.0 g | 20.9 g |
+| skin's compliance, coarse grid | 3597 | 3901 |
+
+Lighter bodies exist, but shrinking this one further failed the grade.
+
+Use it for outsides people see. It is one closed body with no holes
+through it, and a study whose parts it cannot wrap that way is refused.
+`reach`, `smooth` and `soft` do not apply. It does not suit an open
+load-bearing part: the optimized wrist link in SURFACE.md has 34 holes
+through it, and its whole mass spread over its convex hull would be a
+1.1 mm skin with nothing left for ribs.
+
 ## What keeps its meaning
 
 - **Bores cut the skin.** A keep-out with `bore: true` (the default) goes

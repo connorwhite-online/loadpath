@@ -80,6 +80,7 @@ DEFAULTS = {
     "seedIterations": 70,
     "rounds": 10,            # shape steps on the envelope from the skin's load share (0: the seed's hull)
     "step": 1.5,             # mm, the largest move of a shape step
+    # form "fair" (fairbody.py) replaces steps 2 and 3 by one smooth closed body
     "soft": 0.0,             # mm: inflate and round the wrap by this much (a soft, full form; 0: as tight as the load allows)
 }
 
@@ -127,6 +128,12 @@ def _options(v) -> dict:
     o["conceal"] = list(v.get("conceal") or [])
     o["openings"] = list(v.get("openings") or [])
     o["pitch"] = v.get("pitch")
+    if v.get("form", "wrap") not in ("wrap", "fair"):
+        raise ValueError('shroud.form is "wrap" or "fair"')
+    if v.get("form") == "fair":
+        # (only then: every other study keeps its cache key)
+        o["form"] = "fair"
+        o["rounds"] = int(v.get("rounds", DEFAULTS["rounds"]))
     return o
 
 
@@ -421,24 +428,11 @@ def _refiner(study, opts, seed_pitch, seed_solid=None):
     a link tapers toward its lightly loaded end. Each step is smoothed and
     re-blended (interfaces and concealed regions stay inside, the design
     space outside)."""
-    from .directions import collapse, expand
-    from .domain import build_domain
-    from .simp import E_MIN, PENALTY, _Analysis
-
     rounds = int(opts.get("rounds", 0))
-    rp = float(opts.get("refinePitch") or min(max(0.75 * seed_pitch, 0.8), 1.6))
-    t = float(opts["thickness"])
+    step = float(opts.get("step") or 1.5)
 
     def run(F, lo, pe, parts):
-        dom = build_domain(study, pitch=rp)
-        cen = dom.mesh.elem_centers()
-        nu = study.elastic(design=True)
-        fe = _Analysis(dom, nu, 1e-4)
-        spreads = dom.spreads or [None] * len(dom.loads)
-        weights = np.asarray(dom.case_weights, float)
-        t_eff = max(t, 1.5 * dom.pitch)
-        step = float(opts.get("step") or 1.5)
-        hist = []
+        read = _SkinRead(study, opts, seed_pitch, seed_solid)
 
         def sample(G, pts):
             c = ((pts - lo) / pe).T
@@ -447,38 +441,17 @@ def _refiner(study, opts, seed_pitch, seed_solid=None):
         nodes_shape = F.shape
         axes = [lo[i] + pe * np.arange(nodes_shape[i]) for i in range(3)]
         P = np.stack(np.meshgrid(*axes, indexing="ij"), axis=-1).reshape(-1, 3)
-        cP = ((P - dom.origin) / dom.pitch - 0.5).T
         sig_v = max(float(opts["smooth"]) / pe / 2.0, 1.0)
         sig_f = max(float(opts["smooth"]) / pe / 4.0, 1.0)
 
-        def evaluate(G, xe=None):
-            if xe is None:
-                Fc = sample(G, cen)
-                skin = (Fc <= 0) & (Fc > -t_eff)
-                xe = np.where(skin | dom.preserve, 1.0, 0.0)
-            else:
-                skin = xe > 0.5
-            e = E_MIN + xe ** PENALTY * (1 - E_MIN)
-            rhs, layout = expand(dom.loads, spreads, None)
-            us = fe.solve(e, xe, [None] * len(rhs), rtol=1e-4, loads=rhs)
-            w = np.zeros(len(xe))
-            comp = 0.0
-            for ci, wc in enumerate(collapse(rhs, layout, us, spreads)):
-                ce = sum(m * fe.strain_energy(v) for m, v in wc.energy)
-                comp += weights[ci] * wc.compliance
-                w += weights[ci] * ce / max(wc.compliance, 1e-30)
-            vol = float(skin.sum() * dom.pitch ** 3)
-            return {"compliance": float(comp), "skinVolume": vol, "w": w, "skin": skin}
+        def evaluate(G):
+            ev = read.evaluate(sample(G, read.centres))
+            ev["J"] = read.score(ev)
+            return ev
 
         def velocity(ev):
-            skin = ev["skin"]
-            ws = np.maximum(ev["w"][skin], 1e-30)
-            v_cell = np.log(ws) / np.log(4.0)
-            g = np.full(dom.dims, np.nan, np.float32)
-            g[tuple(dom.mesh.elem_ijk[skin].T)] = v_cell
-            idx = ndimage.distance_transform_edt(np.isnan(g), return_distances=False, return_indices=True)
-            V = ndimage.map_coordinates(g[tuple(idx)], cP, order=1, mode="nearest").reshape(nodes_shape)
-            return ndimage.gaussian_filter(V, sigma=sig_v, mode="nearest"), v_cell
+            V, v_cell = read.share(ev, P)
+            return ndimage.gaussian_filter(V.reshape(nodes_shape), sigma=sig_v, mode="nearest"), v_cell
 
         def stepped(G, V, v_cell, q, h):
             # out where the skin's load share is over the q quantile, in under it
@@ -488,24 +461,7 @@ def _refiner(study, opts, seed_pitch, seed_solid=None):
             G = ndimage.gaussian_filter(G, sigma=sig_f, mode="nearest")
             return _blend(G, parts, min(parts["k"], 1.0))
 
-        # the stiffness to keep: the free seed's own (the skin replaces it),
-        # times `stiffness` (1: as stiff as the seed)
-        c_seed = None
-        if seed_solid is not None:
-            xs = np.where(seed_solid(cen) | dom.preserve, 1.0, 0.0)
-            ev_s = evaluate(None, xs)
-            c_seed = ev_s["compliance"]
-        c_t = c_seed / float(opts.get("stiffness") or 1.0) if c_seed else None
-
-        def score(ev):
-            # skin volume, priced up steeply once it is less stiff than the
-            # target (without a target: compliance x volume)
-            if c_t is None:
-                return ev["compliance"] * ev["skinVolume"]
-            return ev["skinVolume"] * max(ev["compliance"] / c_t, 1.0) ** 4
-
         cur = evaluate(F)
-        cur["J"] = score(cur)
         hist = [{"round": 0, **{k: cur[k] for k in ("J", "compliance", "skinVolume")}}]
         h = step
         for r in range(1, rounds + 1):
@@ -514,7 +470,6 @@ def _refiner(study, opts, seed_pitch, seed_solid=None):
             for q in (0.1, 0.3, 0.5, 0.7, 0.9):
                 G = stepped(F, V, v_cell, q, h)
                 ev = evaluate(G)
-                ev["J"] = score(ev)
                 if best is None or ev["J"] < best[1]["J"]:
                     best = (G, ev, q)
             if best[1]["J"] >= cur["J"] * (1 - 2e-3):
@@ -525,10 +480,105 @@ def _refiner(study, opts, seed_pitch, seed_solid=None):
             F, cur = best[0], best[1]
             hist.append({"round": r, "quantile": best[2], "step": h,
                          **{k: cur[k] for k in ("J", "compliance", "skinVolume")}})
-        return F, {"rounds": rounds, "pitch": float(dom.pitch), "step": step, "history": hist,
-                   "seedCompliance": c_seed, "targetCompliance": c_t}
+        return F, {"rounds": rounds, "pitch": read.pitch, "step": step, "history": hist,
+                   "seedCompliance": read.seed, "targetCompliance": read.target}
 
     return run
+
+
+class _SkinRead:
+    """The analysis both forms' shape steps read: the skin and the preserved
+    interfaces alone on a coarse grid."""
+
+    def __init__(self, study, opts, seed_pitch, seed_solid=None):
+        from .domain import build_domain
+        from .shapes import Union
+        from .simp import _Analysis
+
+        self.pitch = float(opts.get("refinePitch") or min(max(0.75 * seed_pitch, 0.8), 1.6))
+        self.dom = dom = build_domain(study, pitch=self.pitch)
+        self.pitch = float(dom.pitch)
+        self.centres = dom.mesh.elem_centers()
+        ds = study.design_space[0] if len(study.design_space) == 1 else Union(study.design_space)
+        self.room = np.asarray(ds.sdf(self.centres), float)
+        self.fe = _Analysis(dom, study.elastic(design=True), 1e-4)
+        self.spreads = dom.spreads or [None] * len(dom.loads)
+        self.weights = np.asarray(dom.case_weights, float)
+        self.wall = max(float(opts["thickness"]), 1.5 * dom.pitch)
+        # the stiffness to keep: the free seed's own (the skin replaces it),
+        # times `stiffness` (1: as stiff as the seed)
+        self.seed = self.target = None
+        if seed_solid is not None:
+            self.seed = self._solve(np.where(seed_solid(self.centres) | dom.preserve, 1.0, 0.0))[0]
+            self.target = self.seed / float(opts.get("stiffness") or 1.0) if self.seed else None
+
+    def _solve(self, xe):
+        from .directions import collapse, expand
+        from .simp import E_MIN, PENALTY
+
+        e = E_MIN + xe ** PENALTY * (1 - E_MIN)
+        rhs, layout = expand(self.dom.loads, self.spreads, None)
+        us = self.fe.solve(e, xe, [None] * len(rhs), rtol=1e-4, loads=rhs)
+        w, comp = np.zeros(len(xe)), 0.0
+        for ci, wc in enumerate(collapse(rhs, layout, us, self.spreads)):
+            ce = sum(m * self.fe.strain_energy(v) for m, v in wc.energy)
+            comp += self.weights[ci] * wc.compliance
+            w += self.weights[ci] * ce / max(wc.compliance, 1e-30)
+        return float(comp), w
+
+    def evaluate(self, distance):
+        """The skin of an envelope given by its signed distance at `centres`."""
+        skin = (distance <= 0) & (distance > -self.wall)
+        comp, w = self._solve(np.where(skin | self.dom.preserve, 1.0, 0.0))
+        return {"compliance": comp, "skinVolume": float(skin.sum() * self.dom.pitch ** 3), "w": w, "skin": skin}
+
+    def share(self, ev, points):
+        """log4 of the skin's load share at any points (from the nearest skin
+        cell), and at the skin's own cells."""
+        dom, skin = self.dom, ev["skin"]
+        cells = np.log(np.maximum(ev["w"][skin], 1e-30)) / np.log(4.0)
+        g = np.full(dom.dims, np.nan, np.float32)
+        g[tuple(dom.mesh.elem_ijk[skin].T)] = cells
+        idx = ndimage.distance_transform_edt(np.isnan(g), return_distances=False, return_indices=True)
+        at = ((np.asarray(points) - dom.origin) / dom.pitch - 0.5).T
+        return ndimage.map_coordinates(g[tuple(idx)], at, order=1, mode="nearest"), cells
+
+    def score(self, ev):
+        """Skin volume, priced up steeply once it is less stiff than the
+        target (without a target: compliance x volume)."""
+        if self.target is None:
+            return ev["compliance"] * ev["skinVolume"]
+        return ev["skinVolume"] * max(ev["compliance"] / self.target, 1.0) ** 4
+
+
+def _fair_envelope(solid, study, opts, pitch, seed_pitch, emit=None):
+    """shroud.form "fair": the envelope is a smooth body whose coefficients
+    the loads move (fairbody.py), sampled on the grid for the interior's
+    design. The body itself is kept beside it, for the exact STEP."""
+    from .fairbody import grow
+    from .shapes import Union
+
+    ids = {r.id for r in list(study.preserve) + list(study.keep_out)}
+    for cid in opts["conceal"]:
+        if cid not in ids:
+            raise ValueError(f"shroud.conceal: unknown region {cid!r}; known: {sorted(ids)}")
+    # (half a pitch more, as envelope_sdf: the skin's inner offset reads up to that short)
+    clear = float(opts["thickness"]) + float(opts["gap"]) + 0.5 * pitch
+    body, holder, rep = grow(study, opts["conceal"], clear, 0.5 * pitch, _SkinRead(study, opts, seed_pitch, solid),
+                             int(opts["rounds"]), float(opts["step"]), emit)
+    lo, hi = study.bounds()
+    lo, hi = lo - 2 * pitch, hi + 2 * pitch
+    dims, axes = _nodes(lo, hi, pitch)
+    P = np.stack(np.meshgrid(*axes, indexing="ij"), axis=-1).reshape(-1, 3)
+    ds = study.design_space[0] if len(study.design_space) == 1 else Union(study.design_space)
+    room = np.asarray(ds.sdf(P), float)
+    F = np.maximum(body.sdf(P), room).reshape(dims).astype(np.float32)
+    v, f = _mesh(F, lo, pitch)
+    area = 0.5 * np.linalg.norm(np.cross(v[f[:, 1]] - v[f[:, 0]], v[f[:, 2]] - v[f[:, 0]]), axis=1).sum()
+    info = {"pitch": pitch, "nodes": [int(x) for x in dims], "volume": float((F <= 0).sum() * pitch ** 3),
+            "designSpaceVolume": float((room <= 0).sum() * pitch ** 3), "concealed": list(opts["conceal"]),
+            "area": float(area), "fair": rep}
+    return F, lo, info, {"body": body.c, "bodyAxis": body.axis, "walls": np.array(holder.walls, float).reshape(-1, 3)}
 
 
 def _key(d: dict) -> str:
@@ -655,10 +705,14 @@ def expand_shroud(d: dict, base_dir: str | None = None, emit=None) -> dict:
         pitch = float(opts["pitch"] or min(max(0.5 * seed_info["pitch"], 0.4), 0.5 * opts["thickness"] + 0.25))
         if emit:
             emit({"stage": "shroud-envelope", "pitch": pitch})
-        refine = _refiner(study, opts, seed_info["pitch"], solid) if int(opts["rounds"]) > 0 else None
-        F, origin, pitch, env = envelope_sdf(solid, study, opts, pitch, refine)
+        more = {}
+        if opts.get("form") == "fair":
+            F, origin, env, more = _fair_envelope(solid, study, opts, pitch, seed_info["pitch"], emit)
+        else:
+            refine = _refiner(study, opts, seed_info["pitch"], solid) if int(opts["rounds"]) > 0 else None
+            F, origin, pitch, env = envelope_sdf(solid, study, opts, pitch, refine)
         npz.parent.mkdir(parents=True, exist_ok=True)
-        np.savez_compressed(npz, distance=F, origin=np.asarray(origin, float), pitch=float(pitch), units="mm")
+        np.savez_compressed(npz, distance=F, origin=np.asarray(origin, float), pitch=float(pitch), units="mm", **more)
         rho = study.material.density
         info = {"seed": seed_info, "envelope": env,
                 "skinMassEstimate": float(env["area"] * opts["thickness"] * rho / 1000.0)}
@@ -667,7 +721,7 @@ def expand_shroud(d: dict, base_dir: str | None = None, emit=None) -> dict:
     shroud = out.pop("shroud")
     if placed is not None:
         info = {**info, "placement": placed}
-    out["_shroud"] = {**info, "key": key, "path": str(npz), "options": {k: opts[k] for k in DEFAULTS},
+    out["_shroud"] = {**info, "key": key, "path": str(npz), "options": {k: opts[k] for k in (*DEFAULTS, "form") if k in opts},
                       "conceal": opts["conceal"], "designSpace": d["designSpace"], "spec": shroud}
     out["designSpace"] = {"type": "sdf", "shroud": key}
     skin = {"thickness": float(opts["thickness"])}
@@ -675,6 +729,26 @@ def expand_shroud(d: dict, base_dir: str | None = None, emit=None) -> dict:
         skin["openings"] = opts["openings"]
     out["skin"] = skin
     return out
+
+
+def _exterior_step(z, d, base_dir, path):
+    """A fair form's outside as an exact solid: the body's own few faces, cut
+    at its mounting faces and by every bore that is not hidden inside. Read
+    back from the file and graded there, the cuts' own edges as creases."""
+    from . import classa
+    from .fairbody import Body
+    from .shapes import shape_from_spec
+    from .step import _exact, read_step
+    from .surfacing import write_step
+
+    hidden = set((d["shroud"] if isinstance(d["shroud"], dict) else {}).get("conceal") or [])
+    bores = [_exact(shape_from_spec(r["shape"], base_dir), {}) for r in d.get("keepOut") or []
+             if r.get("bore", True) and r.get("id") not in hidden]
+    walls = [(int(i), int(sign), float(at)) for i, sign, at in z["walls"]]
+    solid, miss = Body(z["body"], z["bodyAxis"]).solid(walls, bores)
+    write_step(solid, str(path))
+    grade = classa.check(read_step(str(path)))
+    return {"step": str(path), "class": grade["class"], "counts": grade["counts"], "splineMissMm": miss}
 
 
 def write_shroud(study_path: str, out_dir: str, base_dir: str | None = None, emit=None) -> dict:
@@ -702,8 +776,11 @@ def write_shroud(study_path: str, out_dir: str, base_dir: str | None = None, emi
     z = np.load(dst)
     import trimesh
     trimesh.Trimesh(*_mesh(z["distance"], z["origin"], float(z["pitch"]))).export(out / "envelope.stl")
+    more = {}
+    if "body" in z:
+        more["exterior"] = _exterior_step(z, d, base, out / "exterior.step")
     name = d.get("name", Path(study_path).stem)
     sp = out / f"{name}.study.json"
     sp.write_text(json.dumps(x, indent=1))
     return {"study": str(sp), "envelope": str(dst), "envelopeMesh": str(out / "envelope.stl"),
-            "baseDir": base, "shroud": {k: v for k, v in x["_shroud"].items() if k not in ("designSpace", "spec")}}
+            **more, "baseDir": base, "shroud": {k: v for k, v in x["_shroud"].items() if k not in ("designSpace", "spec")}}
