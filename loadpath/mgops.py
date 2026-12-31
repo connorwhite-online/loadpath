@@ -439,16 +439,21 @@ def _padded_blocks(a):
     c = a.tocoo()
     pr, pc = c.row % nn, c.col % nn
     g = sp.csr_matrix((np.ones(len(pr), np.int8), (pr, pc)), shape=(nn, nn))
-    g.sum_duplicates()
-    g = g.tocoo()
-    rows = np.concatenate([g.row + ci * nn for ci in range(3) for _ in range(3)])
-    cols = np.concatenate([g.col + cj * nn for _ in range(3) for cj in range(3)])
-    key = np.unique(rows.astype(np.int64) * n + cols)            # sorted: by row, then column
-    data = np.zeros(len(key))
-    data[np.searchsorted(key, c.row.astype(np.int64) * n + c.col)] = c.data
-    indptr = np.zeros(n + 1, np.int64)
-    np.cumsum(np.bincount(key // n, minlength=n), out=indptr[1:])
-    out = sp.csr_matrix((data, (key % n).astype(np.int64), indptr), shape=a.shape)
+    g.sum_duplicates()                                 # sorted: by node, then neighbour
+    # each of a node's three rows is its neighbours in order, once per column component: written in place, since
+    # sorting the nine-fold entry list took 25 s of a 15M-entry level where this takes 2
+    ptr = g.indptr.astype(np.int64)
+    m, pairs = np.diff(ptr), int(ptr[-1])
+    row = np.repeat(np.arange(nn), m)
+    t = np.arange(pairs) - ptr[row]                    # a neighbour's place in its node's list
+    cols = np.empty(3 * pairs, np.int64)
+    for cj in range(3):
+        cols[3 * ptr[row] + cj * m[row] + t] = g.indices + cj * nn
+    at = np.searchsorted(row * nn + g.indices, pr.astype(np.int64) * nn + pc)
+    data = np.zeros(9 * pairs)
+    data[(c.row // nn).astype(np.int64) * (3 * pairs) + 3 * ptr[pr] + (c.col // nn) * m[pr] + t[at]] = c.data
+    indptr = np.concatenate([ci * 3 * pairs + 3 * ptr[:-1] for ci in range(3)] + [[9 * pairs]])
+    out = sp.csr_matrix((data, np.tile(cols, 3), indptr), shape=a.shape)
     out.has_sorted_indices = True
     return out
 

@@ -53,6 +53,22 @@ def _reference(mesh, nu, fixed, e, f, springs=None):
     return Solver(mesh, rtol=1e-11, maxiter=5000).solve(k, f)
 
 
+def test_padded_blocks_fill_every_node_block_and_change_no_entry():
+    from loadpath.mgops import _padded_blocks
+
+    nn = 12
+    a = sp.random(3 * nn, 3 * nn, 0.06, "csr", random_state=0)
+    a[4] = 0                                           # an empty row; its node's others keep the block
+    a.eliminate_zeros()
+    b = _padded_blocks(a)
+    c = a.tocoo()
+    block = np.zeros((nn, nn), bool)
+    block[c.row % nn, c.col % nn] = True
+    full = np.tile(block, (3, 3))
+    assert np.array_equal(b.toarray(), a.toarray())
+    assert np.array_equal(b.indptr, np.r_[0, np.cumsum(full.sum(1))]) and np.array_equal(b.indices, np.nonzero(full)[1])
+
+
 def test_transfers_are_adjoint():
     rng = np.random.default_rng(1)
     c = rng.random((3, 4, 5, 6))
