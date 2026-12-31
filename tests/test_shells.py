@@ -361,6 +361,21 @@ def test_the_lip_stands_clear_of_an_opening():
     assert not any("strip" in w for w in r["report"]["warnings"])
 
 
+def test_a_searched_cut_holds_in_a_drop_where_one_does():
+    """Only the cuts with the best scores were tried: a tray took a tilted one that a drop opens, at 0.14 of the 1.5 asked."""
+    from loadpath.enclosure import run_enclosure
+    out = tempfile.mkdtemp()
+    box = lambda lo, hi: {"type": "box", "min": lo, "max": hi}
+    brief = {"name": "tray", "exterior": box([-30, -20, 0], [30, 20, 9]), "skin": 1.2,
+             "openings": [{"id": "slot", "shape": box([-5, -21, 3], [5, -17, 7])}],
+             "components": [{"id": "board", "shape": box([-25, -15, 4], [25, 15, 6]), "mass": 0.01, "place": "given"}],
+             "split": {"normal": "z"}, "loads": {"drop": {"g": 300, "faces": ["-z", "+z"]}}, "material": "pa12", "process": "mjf"}
+    with open(os.path.join(out, "brief.json"), "w") as fh:
+        json.dump(brief, fh)
+    rep = run_enclosure(os.path.join(out, "brief.json"), os.path.join(out, "o"))["report"]
+    assert rep["split"]["seam"]["ok"] and rep["split"]["cut"]["ok"], rep["split"]["seam"]
+
+
 def test_a_bars_post_is_sized_across_the_layers():
     """Printed flat, the post a bar hangs from is bent across its layers: a room sensor's broke at half its 5 N."""
     from loadpath import shells

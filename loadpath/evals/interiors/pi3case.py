@@ -9,7 +9,7 @@ Frame: the maker's bottom plate; x across (HDMI side +), y along (USB end +), z 
 As built: the Pi stands on four posts, 4 mm up, M2.5 screws through its own holes; the plate slides in two grooves.
 
 The maker's walls are 2.0 mm, but 1.5 at the USB end, where a 2.0 one runs into the board. A brief has one wall: 1.5.
-Margin 0.15: the maker's own gaps are 0.2 (board to that wall, 0.1 in the hull) and 0.25 (sound socket in its hole).
+Margin 0.1: the maker leaves the board 0.1 to that wall (0.2 to their own), the USB shells 0.1 behind them in the roof.
 
 Assumed: Pi 45 g, 4 W; board 1.4 mm; the card goes in through its hole once the case is shut, so only its slot is drawn;
 card slot and solder tails 1.5 mm under the board; micro-USB 3 mm high; PETG.
@@ -70,7 +70,7 @@ def build():
         "description": "A desktop case to print in PETG on a filament printer for a Raspberry Pi 3: keep the outside with its flat "
                        "bottom, every port at its hole, air through the roof, and open it to change the Pi.",
         "exterior": "exterior.stl", "skin": 1.5, "openings": openings,
-        "components": [{"id": "pi", "shape": "pi.stl", "mass": 0.045, "watts": 4.0, "rotate": "none", "margin": 0.15, "through": ports}],
+        "components": [{"id": "pi", "shape": "pi.stl", "mass": 0.045, "watts": 4.0, "rotate": "none", "margin": 0.1, "through": ports}],
         "split": {"normal": "z"},
         "rest": "-z",
         "loads": {"use": {"place": "table"}},

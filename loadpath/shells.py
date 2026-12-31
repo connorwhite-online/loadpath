@@ -2853,6 +2853,19 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
             f2 = held(r, J2)
             if f2 < best_f:
                 J, cut, best_f = J2, r, f2
+        # and then those the search left unchecked for their score, flat ones first (every wall is as deep all round): a tray
+        # took a tilted cut that a drop opens at 0.14 of what was asked, with one that holds never looked at
+        for r in sorted((r for r in rows if r.get("ok") is None), key=lambda r: (not r["_cut"].planar or r["_cut"].kind != "plane", r["score"])):
+            if J.get("seam") is None or J["seam"]["ok"]:
+                break
+            r.update(_check_cut(ext, skin, t, comps, r["_cut"], given, tol, avoid, order, base_dir, SEARCH_SLIDE, capture, split,
+                                **strips))
+            if r["ok"]:
+                r.pop("why", None)
+                J2 = _joints(r)
+                held(r, J2)
+                if J2["seam"]["ok"] and (r.get("captureOk") is not False or cut.get("captureOk") is False):
+                    J, cut = J2, r
         cut["chosenFor"] = "joints placed" if cut is not ranked[0] else "score"
     C, where, frames = J["cut"], J["where"], J["frames"]
     c_fit, screws, snaps, snap_summary = J["c_fit"], J["screws"], J["snaps"], J["snap_summary"]
