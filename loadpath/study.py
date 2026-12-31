@@ -1343,6 +1343,14 @@ def _save_partial(o, pitch: float | None = None) -> None:
         pass
 
 
+def _confirm_rounds(seeded: bool) -> int:
+    """How often the search may confirm a pick and step from it. Quick mode has none, and lives off the heavier parts
+    its cold ladder left behind; a search seeded by `loadpath rebuild` starts at the answer and has none behind it, so
+    a first part a few percent short on the finer grid (0.94 on a moved hole) left nothing to deliver and paid for a
+    cold run too. It gets the confirm of the pick, the step up, and one more of each."""
+    return max(2 * _CONFIRM_RUNS, 4 if seeded else 0)
+
+
 def _confirm_next(outcomes: list, failed, confirmed: set, confirm, should_stop=None):
     """Index of the part to deliver after the pick `failed` its finer-grid confirm with no confirm run left.
     Every heavier part that passed its analysis is still a candidate, lightest first, each confirmed once
@@ -4557,7 +4565,7 @@ def _search(study: Study, on_progress, should_stop, fallback: bool, prefetch: _T
         # overshoots (the robot arm's wrist yoke failed at 0.080 and confirmed at
         # 0.102, 27.5 g, with SF 2 near 0.09).
         confirmed, conf_fail, conf_failed = set(), None, []
-        for _ in range(2 * _CONFIRM_RUNS if voxel_confirm else 0):
+        for _ in range(_confirm_rounds(seed is not None and seed.used) if voxel_confirm else 0):
             if best is None or (should_stop is not None and should_stop()):
                 break
             o = outcomes[best]

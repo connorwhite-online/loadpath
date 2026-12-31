@@ -426,6 +426,14 @@ def test_failed_confirm_falls_to_the_next_part_that_passed():
     assert _confirm_next(outs, outs[0], set(), confirm({}), lambda: True) is None
 
 
+def test_a_seeded_quick_search_may_step_up_from_a_failed_confirm(monkeypatch):
+    import loadpath.study as S
+    monkeypatch.setattr(S, "_CONFIRM_RUNS", 0)      # quick mode
+    assert S._confirm_rounds(False) == 0 and S._confirm_rounds(True) >= 3     # confirm, step up, confirm
+    monkeypatch.setattr(S, "_CONFIRM_RUNS", 3)
+    assert S._confirm_rounds(False) == S._confirm_rounds(True) == 6
+
+
 def _plate(hole_x=10.0) -> dict:
     cyl = {"type": "cylinder", "center": [hole_x, 0, 0], "axis": "z", "length": 12}
     return {"name": "plate", "designSpace": {"type": "box", "min": [0, -10, -3], "max": [60, 10, 3]},
