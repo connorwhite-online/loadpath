@@ -648,23 +648,33 @@ def enclosure(brief: dict, base_dir: str | None, out_dir: str, on_progress=None)
         judge = both_judges(judge, aj)
     aware = pl_opts.get("assemblyAware", True) and not split
 
-    def lay_out(turning):
+    def lay_out(turning, seats="worst"):
         return place(exterior, comps, skin=t_skin, openings=op_place, fixed=fixed + parts_out, rules=pl_opts,
                      judge=judge,
                      pitch=pl_opts.get("pitch"), beam=int(pl_opts.get("beam", 3)),
                      margin=pl_opts.get("margin"), on_progress=on_progress,
-                     material=b.get("material", "pa12"), process=b.get("process"),
+                     material=b.get("material", "pa12"), process=b.get("process"), seats=seats,
                      access=(lambda *a: access(*a, turning=turning)) if aware else None)
 
     # straight ways in first: a layout every part slides into is the one
     # to have. Only when some part has no place it can slide into are
     # positions it must be turned to reach let in
     pr = lay_out(False)
+    seats = "worst"
+    if pr["best"] is None or pr["blocked"]:
+        # no room for seats that fit at the worst sizes: by root sum square before a part is left out
+        again = lay_out(False, "rss")
+        if again["best"] is not None and (pr["best"] is None or len(again["blocked"]) < len(pr["blocked"])):
+            pr, seats = again, "rss"
     retry = any(not failure.get("orientationConflict") for failure in pr["blocked"].values())
     if aware and (pr["best"] is None or retry) and any(tilt_of(c["id"]) for c in comps):
         if on_progress:
             on_progress({"stage": "placement", "message": "no layout by straight slides: letting parts turn"})
-        again = lay_out(True)
+        again = lay_out(True, seats)
+        if seats == "worst" and (again["best"] is None or again["blocked"]):
+            last = lay_out(True, "rss")
+            if last["best"] is not None and (again["best"] is None or len(last["blocked"]) < len(again["blocked"])):
+                again = last
         if again["best"] is not None and (pr["best"] is None or len(again["blocked"]) < len(pr["blocked"])):
             pr = again
     if pr["best"] is None:
@@ -1201,6 +1211,9 @@ def _mounting_items(todo, comps, byid, root, lay, paths, mounts, material=None, 
         cid = c["id"]
         if c.get("installedOn") or cid not in lay["meshes"]:
             continue
+        # what the layout left between what stands each side of it caps the play of its seat
+        ends = [[((lay["components"][cid].get("why") or {}).get(a) or {}).get(q) or {} for q in "-+"] for a in "xyz"]
+        room = [None if any(e.get("gap") is None for e in ee) else sum(float(e["gap"]) for e in ee) for ee in ends]
         mem = [cid] + [m for m in byid if m != cid and root(m) == cid and m in lay["meshes"]]
         w = np.array([float(byid[m].get("mass") or 0.0) for m in mem])
         cs = np.array([lay["components"][m]["centre"] for m in mem], float)
@@ -1211,7 +1224,7 @@ def _mounting_items(todo, comps, byid, root, lay, paths, mounts, material=None, 
               "tol": float(c.get("tolerance") or PART_TOL), "growth": c.get("growth"),
               "held": held.get("by") if isinstance(held, dict) else held,
               "legs": _legs_of((paths.get(cid) or {}).get("insertFrom")) or None,
-              "fit": seat_play(c, np.ptp(lay["meshes"][cid].vertices, axis=0), material, process),
+              "fit": seat_play(c, np.ptp(lay["meshes"][cid].vertices, axis=0), material, process, room=room),
               "external": bool(c.get("external")), "holds": cid in todo}
         (out if cid in todo else others).append(it)
     return out, others

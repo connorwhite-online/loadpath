@@ -28,16 +28,18 @@ def _place(ext, comps, **kw):
 
 
 def test_a_pouch_cell_keeps_more_room_along_its_length_than_through_it():
-    """Half the seat's play a side (interiorfits.side_gap): 0.52 mm along the
-    cell, 0.21 through it. It fits a cavity 0.55 mm longer each end, and not
-    one 0.45 longer."""
+    """Half the seat's play a side (interiorfits.side_gap). By RSS 0.52 mm along
+    the cell and 0.21 through it: it fits a cavity 0.55 mm longer each end, and
+    not one 0.45 longer. At the worst sizes, which is what a new layout asks
+    for first, 0.65 and 0.30: it fits 0.70 longer each end, and not 0.55."""
     cell = {"id": "cell", "kind": "pouch-cell", "size": [40, 24, 6], "growth": 0.0, "mass": 0.02, "rotate": "none"}
-    fits = placement.place(_solid(_box((43.1, 32, 14))), [cell], skin=1.0, pitch=0.7, material="pa12", process="sls")
-    assert not fits["blocked"], fits["blocked"]
-    need = fits["best"]["components"]["cell"]["clearance"]
-    assert need["alongOwnAxes"] == pytest.approx([0.52, 0.29, 0.21], abs=0.01) and need["need"] == min(need["alongOwnAxes"])
-    tight = placement.place(_solid(_box((42.9, 32, 14))), [cell], skin=1.0, pitch=0.7, material="pa12", process="sls")
-    assert "cell" in tight["blocked"]
+    for seats, fits, tight, sides in (("rss", 43.1, 42.9, [0.52, 0.29, 0.21]), ("worst", 43.4, 43.1, [0.65, 0.40, 0.30])):
+        kw = dict(skin=1.0, pitch=0.7, material="pa12", process="sls", seats=seats)
+        r = placement.place(_solid(_box((fits, 32, 14))), [cell], **kw)
+        assert not r["blocked"], r["blocked"]
+        need = r["best"]["components"]["cell"]["clearance"]
+        assert need["alongOwnAxes"] == pytest.approx(sides, abs=0.01) and need["need"] == min(need["alongOwnAxes"])
+        assert "cell" in placement.place(_solid(_box((tight, 32, 14))), [cell], **kw)["blocked"]
 
 
 def test_a_part_no_rule_holds_sits_on_a_wall_and_evenly_across():

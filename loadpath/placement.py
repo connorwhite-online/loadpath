@@ -260,7 +260,7 @@ class _Group:
 
 def place(exterior, components: list, *, skin: float = 1.0, openings=None, fixed=None, rules: dict | None = None,
           base_dir=None, pitch: float | None = None, beam: int = 3, margin: float | None = None,
-          on_progress=None, access=None, judge=None, material=None, process=None) -> dict:
+          on_progress=None, access=None, judge=None, material=None, process=None, seats="worst") -> dict:
     """Place components inside an exterior. See the module docstring.
 
     exterior: a Shape (closed). components: [{id, shape | size, mass?,
@@ -278,7 +278,8 @@ def place(exterior, components: list, *, skin: float = 1.0, openings=None, fixed
     (wires.placement_judge lays each cable between the parts placed so far,
     so a layout that cannot be wired is dropped, and a shorter, easier
     harness is preferred). rules.heat: see `_heat_cost`. margin: mm every
-    part keeps, or None: from `material`, `process` and each part's size.
+    part keeps, or None: from `material`, `process` and each part's size,
+    for `seats` that fit at the "worst" sizes or by "rss" (interiorfits.side_gap).
 
     Returns {placements: {id: {rotation, translation, matrix, ...}},
     groups, layout cost, clearance per component, blocked, seconds}. The
@@ -390,7 +391,7 @@ def place(exterior, components: list, *, skin: float = 1.0, openings=None, fixed
         else:
             tol = max((byid[m]["tolerance"] for m in mem if byid[m].get("tolerance") is not None), default=None)
             sides, src = side_gap({**c, **({"tolerance": tol} if tol is not None else {})},
-                                  np.ptp(np.asarray(meshes[cid].bounds), axis=0), material, process)
+                                  np.ptp(np.asarray(meshes[cid].bounds), axis=0), material, process, goal=seats)
             needs[cid] = (max(sides), src)
         g = _Group(cid, mem, meshes, masses, rl, rot, needs[cid][0])
         if sides is not None and max(sides) - min(sides) > 0.02 and not any(

@@ -53,20 +53,36 @@ def test_a_part_with_less_room_than_its_seat_needs_is_named_before_the_design():
 
 def test_play_to_draw_is_the_chain_by_hand():
     x, y, z = seat_play({"id": "board"}, (30, 20, 1.6), "pa12", "sls")
-    assert x["play"] == y["play"] == pytest.approx(SEAT, abs=1e-3) and x["worst"] == pytest.approx(0.5)
+    assert x["least"] == y["least"] == pytest.approx(SEAT, abs=1e-3) and x["play"] == x["worst"] == pytest.approx(0.5)
     assert z["closing"] == pytest.approx(SHUT, abs=1e-3) and z["growth"] == 0
-    assert x["side"] == pytest.approx(SEAT / 2, abs=1e-3)
+    assert x["side"] == pytest.approx(0.25)
     assert [q["varianceShare"] for q in x["contributors"]] == pytest.approx([9 / 13, 4 / 13], abs=1e-3)
     assert len(z["closingContributors"]) == 3
     # a pouch cell: +-0.5 across, +-1.0 along, +-0.3 through, and 10% of its thickness to swell
     x, y, z = seat_play({"id": "lipo"}, (30, 20, 4), "pa12", "sls")
-    assert [x["play"], y["play"]] == pytest.approx([math.hypot(0.3, 1.0), math.hypot(0.3, 0.5)], abs=1e-3)
-    assert z["growth"] == 0.4 and z["play"] == pytest.approx(0.4 + math.hypot(0.3, 0.3), abs=1e-3)
+    assert [x["play"], y["play"]] == pytest.approx([1.3, 0.8])          # it is taped, so it does not rattle
+    assert z["growth"] == 0.4 and z["play"] == pytest.approx(0.4 + 0.6)
+
+
+def test_play_stops_at_the_rattle_limit_and_at_the_room_there_is():
+    size = (30, 20, 5)
+    loose = {"id": "motor", "tolerance": 0.6}                       # 0.9 at the worst; the limit is 2 x hypot(0.3, 0.6)
+    assert seat_play(loose, size, "pa12", "sls")[0]["play"] == pytest.approx(0.9)
+    loose = {"id": "puck", "kind": "cylindrical-cell", "tolerance": 0.2}
+    assert [q["play"] for q in seat_play(loose, size, "pa12", "sls", room=[0.6, 0.4, None])] == \
+        pytest.approx([0.6 - BIAS, SEAT, 0.5], abs=1e-3)            # room is drawn; never under the root sum square
+    oled = {"id": "m", "kind": "oled"}                              # +-0.3 by its kind, 0.2 in the limit
+    x = seat_play(oled, size, "pa12", "sls")[0]
+    assert x["worst"] == pytest.approx(0.6) and x["play"] == pytest.approx(2 * SEAT - BIAS, abs=1e-3)
+    assert seat_play({**oled, "held": "tape"}, size, "pa12", "sls")[0]["play"] == pytest.approx(0.6)
+    assert seat_play(oled, size, "pa12", "sls", goal="rss")[0]["play"] == pytest.approx(math.hypot(0.3, 0.3), abs=1e-3)
 
 
 def test_one_side_is_half_the_seat_and_leaves_growth_out():
     gap, why = side_gap({"id": "lipo"}, (30, 20, 4), "pa12", "sls")
-    assert gap == pytest.approx([math.hypot(0.3, 1.0) / 2, math.hypot(0.3, 0.5) / 2, math.hypot(0.3, 0.3) / 2], abs=6e-4) and why.startswith("half") and why.count("http") <= 1 and "+-1, 0.5, 0.3 mm" in why
+    assert gap == pytest.approx([0.65, 0.4, 0.3]) and why.startswith("half") and why.count("http") <= 1 and "+-1, 0.5, 0.3 mm" in why
+    gap, _ = side_gap({"id": "lipo"}, (30, 20, 4), "pa12", "sls", goal="rss")
+    assert gap == pytest.approx([math.hypot(0.3, 1.0) / 2, math.hypot(0.3, 0.5) / 2, math.hypot(0.3, 0.3) / 2], abs=6e-4)
     gap, why = side_gap({"id": "board"}, (30, 20, 1.6), "tpu88a", "sls")
     assert gap == [0.5] * 3 and "soft" in why
     assert "no published accuracy" in side_gap({"id": "board"}, (30, 20, 1.6), "vero", "jetting")[1]
