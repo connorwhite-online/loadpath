@@ -463,6 +463,36 @@ hexagonal-prism cages (tests/test_subdg2.py). Files: project files
 the edit tools that re-check (match, fair, move) in
 [SURFACE-EDIT.md](SURFACE-EDIT.md).
 
+Caps written into their rectangles (2026-12-31, `subdg2.join`): a cap is C2
+to its rectangle in the rectangle's own parameters, so the two together
+are one untrimmed bi-6 B-spline, the same surface to round-off. Each join
+saves a face and costs poles (four a knot span and direction for one), so
+the cheapest go first until the file has grown by about 25 MB
+(`subdg2.POLES`); `lay_out(whole=False)` writes them apart as before. The
+new `skins` case of `python -m loadpath.evals.surfaces.run` measures parts
+that loadpath made itself (no drawn original), before and after this and the
+exterior fixes in [SHROUD.md](SHROUD.md):
+
+| | STEP faces | edges over the G1 limit | edges that kink a stripe | faces with waves |
+|---|---|---|---|---|
+| optimized bridge, before | 1109 | 0 | 0 | 189 |
+| optimized bridge | 483 | 0 | 0 | 249 |
+| drone canopy exterior, before | 1072 | 37 | 71 | 204 |
+| drone canopy exterior | 143 | 0 | 0 | 102 |
+
+Neither passes the Class-A gate: waves inside faces remain. The bridge's
+surface is the same before and after; its faces are fewer and larger, and a
+larger face shows more of the surface's curvature turns, so more of them
+fail. Star points on a crease still keep a fitted corner, and on an arm link
+the breaks left sit there (27 edges in one run, up to 9.9 degrees beside the
+crisp mount faces).
+
+Tried and dropped the same day: a bending weight for each control point, so
+that a tight rim does not stop the flats round it from being faired. On the
+same cages the faces with waves went 91 -> 78 of 143 on the canopy, but
+70 -> 74 of 443 on an optimized cantilever and 314 -> 320 of about 960 on
+the arm link.
+
 First cage from curvature (same day): the first cage's edge is now the one
 at which a cubic follows the mesh's bends to the tolerance over 99% of its
 area, h = (384 x 0.9 tol / k^3)^(1/4) at the curvature k that 1% of the

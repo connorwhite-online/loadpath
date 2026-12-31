@@ -69,7 +69,7 @@ from scipy import ndimage
 
 __all__ = ["expand_shroud", "envelope_sdf", "write_shroud", "DEFAULTS"]
 
-VERSION = 4
+VERSION = 5
 DEFAULTS = {
     "thickness": 2.0,        # mm of skin
     "reach": 12.0,           # mm, closing radius
@@ -142,28 +142,54 @@ def _sdf_from_mask(mask: np.ndarray, pitch: float) -> np.ndarray:
     return (np.where(mask, -ins, out) + np.where(mask, 0.5, -0.5) * pitch).astype(np.float32)
 
 
+def _redistance(F, pitch):
+    """The signed distance to F's own zero surface, read inside the cells it
+    crosses. Through a node mask instead (`_sdf_from_mask`) every shape step
+    put the surface back on the grid's staircase, half a cell out, and what
+    the smoothing left of it showed as waves across the skin."""
+    from .reconstruct import _surface_distance
+    if not (F <= 0).any() or (F <= 0).all():
+        return _sdf_from_mask(F <= 0, pitch)
+    return _surface_distance(np.clip(0.5 - F / (4.0 * pitch), 0.0, 1.0), pitch).astype(np.float32)
+
+
 def _smin(a, b, k):
-    """Polynomial smooth minimum (union) with blend radius k."""
-    if k <= 0:
-        return np.minimum(a, b)
-    h = np.clip(0.5 + 0.5 * (b - a) / k, 0.0, 1.0)
-    return b + (a - b) * h - k * h * (1.0 - h)
+    """Smooth minimum (union) that leaves both surfaces with their own
+    curvature (reconstruct's G2 union, no tighter than the quadratic blend of
+    radius k it replaces: that one was tangent only, and every zebra stripe
+    kinked along both its edges)."""
+    from .reconstruct import G2_SCALE, _g2_union
+    return np.minimum(a, b) if k <= 0 else _g2_union(a, b, k * G2_SCALE)
 
 
 # A boss's root fillet sized by its stress concentration: a shoulder of
 # radius r on a member of diameter d holds Kt near 1.2 at r/d = 0.3 and
 # gains little past it (Peterson's charts, stepped bar in bending)
 _FILLET_RATIO = 0.3
+# the G2 union's tightest radius at a right angle is 0.2526 k (reconstruct,
+# G2_SCALE): a root fillet nowhere tighter than r takes k = r / 0.2526, and
+# runs out 1.16 r along each surface where a circular one runs r
+_G2_RADIUS = 0.2526
 
 
 def _round_union(a, b, r):
-    """Union with an exact circular fillet of radius r where the two
-    surfaces meet (both near-distances)."""
-    if r <= 0:
-        return np.minimum(a, b)
-    u = np.maximum(r - a, 0.0)
-    v = np.maximum(r - b, 0.0)
-    return (np.maximum(r, np.minimum(a, b)) - np.sqrt(u * u + v * v)).astype(np.float32)
+    """Union with a curvature-continuous fillet, nowhere tighter than r,
+    where the two surfaces meet (both near-distances)."""
+    from .reconstruct import _g2_union
+    return np.minimum(a, b) if r <= 0 else _g2_union(a, b, r / _G2_RADIUS).astype(np.float32)
+
+
+def _mesh(F, origin, pitch):
+    """The envelope's surface as (vertices, faces, outward). A node within a
+    thousandth of a cell of the surface puts marching cubes' corners closer
+    together than an STL's 32-bit floats tell apart, and the welded mesh has
+    open and doubled edges (the drone canopy: 242): such nodes are moved to
+    a thousandth of a cell off it, outside."""
+    from skimage import measure
+    eps = 1e-3 * pitch
+    F = np.where(np.abs(F) < eps, eps, F).astype(np.float64)
+    v, f, _, _ = measure.marching_cubes(F, 0.0, spacing=(float(pitch),) * 3)
+    return v + origin, f
 
 
 def _join_parts(F, parts):
@@ -233,6 +259,10 @@ def envelope_sdf(solid_fn, study, opts: dict, pitch: float, refine=None):
     outside = [r.shape for r in study.keep_out
                if r.id not in opts["conceal"] and not getattr(r, "bore", True)]
     excl = _contains(outside, P, dims)
+    # both by the shapes' own distance: a node mask's is a staircase wherever
+    # the wall is not along the grid
+    ds_sdf = np.asarray(ds.sdf(P), np.float32).reshape(dims)
+    ex_sdf = np.min([np.asarray(sh.sdf(P), np.float32) for sh in outside], axis=0).reshape(dims) if excl.any() else None
 
     core = seed | need
     # closing: grow by the reach, then shrink back
@@ -269,13 +299,12 @@ def envelope_sdf(solid_fn, study, opts: dict, pitch: float, refine=None):
     if need_d is not None:
         need_sdf = need_d if need_sdf is None else np.minimum(need_sdf, need_d)
     F = _join_parts(F, {"fillets": fillets, "conceal": need_d, "k": k})
-    if excl.any():
-        F = _smax(F, -_sdf_from_mask(excl, pitch), min(k, 1.0))
+    if ex_sdf is not None:
+        F = _smax(F, -ex_sdf, min(k, 1.0))
     # inside the design space, its edges rounded off a little
-    F = _smax(F, _sdf_from_mask(in_ds, pitch), k)
+    F = _smax(F, ds_sdf, k)
     parts = {"need": need_sdf, "fillets": fillets, "conceal": need_d,
-             "excl": -_sdf_from_mask(excl, pitch) if excl.any() else None,
-             "ds": _sdf_from_mask(in_ds, pitch), "k": k}
+             "excl": None if ex_sdf is None else -ex_sdf, "ds": ds_sdf, "k": k}
     F = _hold_need(F, parts).astype(np.float32)
     if refine is not None and int(opts.get("rounds", 0)) > 0:
         F, rinfo = refine(F, lo, pitch, parts)
@@ -455,7 +484,7 @@ def _refiner(study, opts, seed_pitch, seed_solid=None):
             # out where the skin's load share is over the q quantile, in under it
             lam = float(np.quantile(v_cell, q))
             G = G - h * np.clip(V - lam, -1.0, 1.0)
-            G = _sdf_from_mask(G <= 0, pe)
+            G = _redistance(G, pe)
             G = ndimage.gaussian_filter(G, sigma=sig_f, mode="nearest")
             return _blend(G, parts, min(parts["k"], 1.0))
 
@@ -671,10 +700,8 @@ def write_shroud(study_path: str, out_dir: str, base_dir: str | None = None, emi
     dst = out / "envelope.npz"
     shutil.copyfile(src, dst)
     z = np.load(dst)
-    from skimage import measure
     import trimesh
-    v, f, _, _ = measure.marching_cubes(z["distance"], 0.0, spacing=(float(z["pitch"]),) * 3)
-    trimesh.Trimesh(v + z["origin"], f[:, ::-1]).export(out / "envelope.stl")
+    trimesh.Trimesh(*_mesh(z["distance"], z["origin"], float(z["pitch"]))).export(out / "envelope.stl")
     name = d.get("name", Path(study_path).stem)
     sp = out / f"{name}.study.json"
     sp.write_text(json.dumps(x, indent=1))

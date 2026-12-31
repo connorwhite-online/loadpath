@@ -194,7 +194,7 @@ def test_caps_on_a_sphere_keep_the_limits_curvature_error():
             subdg2.cap = inner
         caps = rep["caps"]
         err = np.array(err) * R
-        assert len(err) == caps["faces"] and not caps["fitted"] and caps["offLimit"] < 0.001, caps
+        assert len(err) == caps["patches"] and not caps["fitted"] and caps["offLimit"] < 0.001, caps
         assert 0.1 < err[:, 1].max() < 0.2, err[:, 1].max()                      # the limit's own error
         assert err[:, 0].max() < err[:, 1].max(), err.max(axis=0)                # the caps': no larger
         added, swing = caps["curvatureAdded"], caps["curvatureRipple"]
@@ -214,7 +214,7 @@ def test_star_points_are_curvature_continuous():
         cage = make()
         stars = cage.valence != 4
         assert set(cage.valence[stars].tolist()) == valences
-        shape, free, rep, b = _solid(cage)
+        shape, free, rep, b = _solid(cage, whole=False)
         caps = rep["caps"]
         assert free == 0 and BRepCheck_Analyzer(shape).IsValid(), (make.__name__, free)
         assert caps["starPoints"] == int(stars.sum()) and not caps["fitted"] and not caps["over"], caps
@@ -229,6 +229,42 @@ def test_star_points_are_curvature_continuous():
         assert sorted(r["faces"] for r in at) == sorted(cage.valence[stars].tolist())
         assert max(r["G1"] for r in at) < 1e-6 and max(r["G2"] for r in at) < 1e-6, make.__name__
         assert min(r["curvature"] for r in at) > 0.02           # not flat spots: an ellipsoid's curvature
+
+
+def test_a_rectangle_and_its_caps_are_one_face():
+    """The same surface with each rectangle and its caps written as one
+    untrimmed face: a face a rectangle, each joined face its pieces to
+    round-off, still a valid closed solid and G2 at every edge and star
+    point (3-, 5- and 6-valent)."""
+    from OCP.BRepCheck import BRepCheck_Analyzer
+
+    for make in (_cube, _icosahedron, _hexagonal_prism):
+        cage = make()
+        shape, free, rep, b = _solid(cage)
+        caps = rep["caps"]
+        assert free == 0 and BRepCheck_Analyzer(shape).IsValid(), (make.__name__, free)
+        assert {x[0] for x in b} == {"whole"} and len(b) == rep["rectangles"] == caps["wholeRectangles"], caps
+        assert caps["faces"] == 0 and caps["patches"] == int(cage.valence[cage.valence != 4].sum()), caps
+        assert caps["joined"] < 1e-9, caps["joined"]
+        n, g0, g1, g2 = _edges(shape)
+        assert g0 < 1e-9 and g1 < 1e-6 and g2 < 1e-6, (make.__name__, n, g0, g1, g2)
+        L = (subd.limit_matrix(cage) @ cage.V)[cage.valence != 4]
+        at = subdg2.vertex_continuity(shape, at=L, reach=0.1)
+        assert max(r["G1"] for r in at) < 1e-6 and max(r["G2"] for r in at) < 1e-6, make.__name__
+
+
+def test_joins_stop_at_the_files_pole_budget():
+    """The joins that save most faces a pole go first, none past the budget."""
+    m = subdg2.DEFAULT[0]
+    cap = (0.5, np.zeros((7 + 4 * m, 7 + 4 * m, 3)))
+
+    def rect(nu, nv, keys):
+        return np.zeros((nu + 3, nv + 3, 3)), np.arange(nu + 1.0), np.arange(nv + 1.0), {k: cap for k in keys}
+    rects = [rect(12, 12, ["00"]), rect(3, 3, ["00", "a0", "ab", "0b"]), rect(4, 4, [])]
+    assert subdg2.joinable(rects, m, budget=np.inf) == {0, 1}
+    assert subdg2.joinable(rects, m, budget=0) == set()
+    apart = sum(P.shape[0] * P.shape[1] + len(c) * cap[1].shape[0] ** 2 for P, _, _, c in rects)
+    assert subdg2.joinable(rects, m, budget=apart + 1500) == {1}
 
 
 def test_fitted_corners_are_not():
@@ -316,7 +352,7 @@ def test_capped_neighbours_of_a_kinked_fitted_corner_keep_fitted_corners():
     finally:
         subdlines._g1_limit = keep
     assert rep["caps"]["keptFitted"] > 1 and not free, (rep["caps"], free)
-    assert rep["caps"]["faces"] > 0 and rep["edgeAngle"]["max"] <= plain["edgeAngle"]["max"], \
+    assert rep["caps"]["patches"] > 0 and rep["edgeAngle"]["max"] <= plain["edgeAngle"]["max"], \
         (rep["edgeAngle"], plain["edgeAngle"])
 
 

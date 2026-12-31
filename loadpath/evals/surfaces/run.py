@@ -74,6 +74,12 @@ def results(case):
     if case.stem == "views":
         yield from view_results(json.loads(case.read_text(encoding="utf-8"))["forms"])
         return
+    if case.stem == "skins":
+        from .skins import build as skins
+
+        for name, path in skins(**json.loads(case.read_text(encoding="utf-8"))):
+            yield f"skins-{name}", grade(path)
+        return
     if case.stem not in ("curves", "blends"):
         yield case.stem, evaluate(case)
         return
@@ -94,14 +100,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("case", nargs="?", choices=[case.stem for case in cases])
     selected = parser.parse_args().case
-    print("case class graded/shared smooth open/declared wavyFaces extrema/face bump(deg)/face G0(mm) G1(deg) G2(1/mm) G2rel kink(deg) jump(stripes)")
+    print("case class graded/shared smooth open/declared wavyFaces/faces extrema/face bump(deg)/face G0(mm) G1(deg) G2(1/mm) G2rel kink(deg) jump(stripes)")
     for case in cases:
         if selected and case.stem != selected:
             continue
         for name, result in results(case):
             counts = result["counts"]
             print(name, result["class"], f"{counts['graded']}/{counts['edges']}", counts["smooth"],
-                  f"{counts['openEdges']}/{counts['openDeclared']}", counts["wiggleFaces"], ",".join(map(str, result["extrema"])),
+                  f"{counts['openEdges']}/{counts['openDeclared']}", f"{counts['wiggleFaces']}/{counts['faces']}", ",".join(map(str, result["extrema"])),
                   ",".join(map(str, result["bump"])),
                   *("-" if result[k] is None else f"{result[k]:.6g}" for k in METRICS), flush=True)
 

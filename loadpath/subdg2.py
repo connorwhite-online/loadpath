@@ -49,9 +49,12 @@ Levin 2006 and Zorin 2006 blend a subdivision surface with a polynomial):
   0.7 /mm^2 on a pebble's 624 cap-to-rectangle edges, 0.05 now, against
   0.1 between two rectangles.)
 
-So each face round a star point gives one bi-6 B-spline face (knots 0, a,
-.. b, each C2: 7 + 4m poles a side) and the rectangle is trimmed along its
-own parameter lines u = b, v = b at that corner.
+So each face round a star point gives one bi-6 B-spline patch (knots 0, a,
+.. b, each C2: 7 + 4m poles a side). Since it is C2 to its rectangle in the
+rectangle's own parameters, `join` writes the two as one untrimmed bi-6
+face; where the file would grow past its budget (`joinable`) the cap stays
+a face of its own and the rectangle is trimmed along its own parameter
+lines u = b, v = b at that corner.
 
 The size is a measured choice (docs/SURFACE.md). The quadric cell cannot
 carry the surface's own change of curvature, and the rings must make the
@@ -414,6 +417,94 @@ def normals(P, u, v):
     N = np.cross(np.einsum("ia,abk,ib->ik", _design(u, m, nu=1), P, _design(v, m)),
                  np.einsum("ia,abk,ib->ik", _design(u, m), P, _design(v, m, nu=1)))
     return N / np.maximum(np.linalg.norm(N, axis=1, keepdims=True), 1e-300)
+
+
+POLES = 300_000      # what joining may add to a file: about 25 MB of STEP
+
+
+def _joined_breaks(bu, bv, caps, m):
+    """A rectangle's breakpoints with its caps' own knots on them."""
+    def side(br, at_end):
+        br = np.asarray(br, float)
+        for key, (size, _) in caps.items():
+            t = size * knots(m)[0]
+            br = np.r_[br, br[-1] - t if at_end(key) else br[0] + t]
+            br.sort()
+        return br[np.r_[True, np.diff(br) > 1e-9]]
+    return side(bu, lambda key: key[0] != "0"), side(bv, lambda key: key[1] != "0")
+
+
+def joinable(rects, m, budget=None):
+    """Which rectangles (poles, breaks u, breaks v, caps) take their caps in
+    as one face (`join`). A joined face costs four poles a span and
+    direction where a bicubic has one, 3.5 times an optimized arm link's
+    file when every one is joined (593 faces for 1697), so the
+    joins that save most faces a pole go first until the file's poles
+    reach `budget` (default: POLES more than unjoined)."""
+    gain, apart = [], 0
+    for i, (P, bu, bv, caps) in enumerate(rects):
+        n = P.shape[0] * P.shape[1]
+        apart += n
+        if not caps:
+            continue
+        own = n + sum(c.shape[0] * c.shape[1] for _, c in caps.values())
+        apart += own - n
+        U, V = _joined_breaks(bu, bv, caps, m)
+        n6 = (4 * len(U) - 1) * (4 * len(V) - 1)
+        saves = len(caps) - (outline(bu, bv, {k: s for k, (s, _) in caps.items()}) is None)
+        if saves > 0:
+            gain.append(((n6 - own) / saves, n6 - own, i))
+    budget = apart + POLES if budget is None else budget
+    out, total = set(), apart
+    for _, more, i in sorted(gain):
+        if total + more > budget:
+            break
+        total += more
+        out.add(i)
+    return out
+
+
+def join(poles, bu, bv, caps, m):
+    """A rectangle and the caps at its corners as one B-spline face.
+
+    A cap is C2 to its rectangle across its outer edge in the rectangle's
+    own parameters (its blend takes the difference's 2-jet to zero there),
+    and both are polynomials of degree 6 or less between the knots, so the
+    two together are one element of the bi-6 C2 splines over the
+    rectangle's knots and the caps': no trimming, no approximation, and a
+    face a rectangle instead of one more for every corner at a star point.
+    What it costs is poles, four a knot span and direction for one.
+
+    `poles`, `bu`, `bv`: the bicubic (its breakpoints); `caps`: {"00" | "a0"
+    | "ab" | "0b": (the cap's size, its poles, u along the rectangle's u)}.
+    Returns (poles, breaks u, breaks v) and the largest distance between
+    the face and its pieces (round-off when the caps fit)."""
+    from scipy.interpolate import BSpline
+
+    from .subdlines import basis
+    ends = {"u": (float(bu[0]), float(bu[-1])), "v": (float(bv[0]), float(bv[-1]))}
+    U, V = _joined_breaks(bu, bv, caps, m)
+
+    def collocate(t):
+        """Chebyshev points a span (its ends shared) and the inverse of the
+        degree-6 basis there."""
+        c = 0.5 - 0.5 * np.cos(np.pi * np.arange(DEGREE + 1) / DEGREE)
+        x = np.unique(np.r_[t[0], (t[:-1, None] + np.diff(t)[:, None] * c[1:]).ravel()])
+        kn = np.repeat(t, np.r_[DEGREE + 1, np.full(len(t) - 2, DEGREE - 2), DEGREE + 1].astype(int))
+        B = BSpline.design_matrix(x, kn, DEGREE).toarray()
+        return x, B, np.linalg.pinv(B)
+
+    (xu, Bu, iu), (xv, Bv, iv) = collocate(U), collocate(V)
+    o = poles[0, 0]
+    X = np.einsum("ia,abk,jb->ijk", basis(bu, xu), poles - o, basis(bv, xv), optimize=True)
+    for key, (size, P) in caps.items():
+        su = (xu - ends["u"][0] if key[0] == "0" else ends["u"][1] - xu) / size
+        sv = (xv - ends["v"][0] if key[1] == "0" else ends["v"][1] - xv) / size
+        i, j = np.flatnonzero(su <= 1 + 1e-9), np.flatnonzero(sv <= 1 + 1e-9)
+        X[np.ix_(i, j)] = np.einsum("ia,abk,jb->ijk", _design(su[i], m), P - o, _design(sv[j], m), optimize=True)
+    W = np.einsum("ai,ijk,bj->abk", iu, X, iv, optimize=True)
+    err = float(np.abs(np.einsum("ia,abk,jb->ijk", Bu, W, Bv, optimize=True) - X).max())
+    return (W + o, U, V), err
 
 
 def outline(bu, bv, capped):

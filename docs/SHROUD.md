@@ -49,8 +49,8 @@ with [render.py](../examples/shroud/render.py).*
    between members narrower than about twice that are bridged. Cavities
    are then filled, and the signed distance is smoothed over `smooth`
    (8 mm), so the surface sweeps instead of following every member.
-   Each interface joins the skin with a true circular root fillet of
-   0.3 times its own size (twice its inscribed radius: 2.7 mm on a 9 mm
+   Each interface joins the skin with a curvature-continuous root fillet,
+   nowhere tighter than 0.3 times its own size (twice its inscribed radius: 2.7 mm on a 9 mm
    post), where a shoulder's stress concentration levels off near 1.2
    (Peterson); concealed regions are blended back in with a smooth union.
    After the shape steps the surface is faired once and the fillets put
@@ -225,5 +225,11 @@ face; the cooling block is the check.
   that the final run adds is not in them.
 - The envelope's surface is a marching-cubes mesh of a sampled distance
   (about 0.7 mm on the arm link): smooth, but faceted at close range.
+  `loadpath surface envelope.stl` turns it into a STEP. Since 2026-12-31 the
+  mesh is closed and faces outward (the drone canopy's had 242 open or
+  doubled edges), its blends keep curvature continuous and each shape step
+  reads the surface inside the grid's cells instead of on its stairs: the
+  canopy's STEP went from 1072 faces with 37 edges over the G1 limit to 143
+  with none. The skin's estimate stayed at 19 g; its compliance rose 7%.
 - The skin needs about two cells of the main run's grid. A 2 mm skin wants
   a pitch of 1 mm or finer.

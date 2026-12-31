@@ -284,7 +284,7 @@ def motorcycles(cage):
 
 
 def lay_out(H, C, tolerance, depth=DEPTH, tangent=TANGENT, progress=None, merge=True, finer=True, g2=True,
-            _floor={}, cuts=None, misses=False, _fitted=frozenset()):
+            _floor={}, cuts=None, misses=False, _fitted=frozenset(), whole=True):
     """The cage's limit surface as rectangles along its lines: (surfaces,
     report) or (None, report) when the layout does not come out (with
     `misses`, a layout whose only fault is a rectangle farther from the
@@ -296,7 +296,12 @@ def lay_out(H, C, tolerance, depth=DEPTH, tangent=TANGENT, progress=None, merge=
     no star point on it), subd.pack's exact pieces; with `g2`, also
     ("cap", poles (11, 11, 3)) round every star point (`subdg2`: the n
     faces there are one curvature-continuous surface, the rectangles are
-    the limit surface itself outside them and meet C2)."""
+    the limit surface itself outside them and meet C2). `whole`: a
+    rectangle and the caps at its corners are written as one bi-6 face,
+    ("whole", poles, u breakpoints, v breakpoints) (`subdg2.join`: the
+    same surface, untrimmed) while the file's pole budget lasts
+    (`subdg2.joinable`; "all": every one), the rest as a trimmed bicubic
+    and a face a cap."""
     from . import subdg2
     from .subd import _oriented, _twins, grid_normals
     sp = _sp()
@@ -664,6 +669,8 @@ def lay_out(H, C, tolerance, depth=DEPTH, tangent=TANGENT, progress=None, merge=
 
     from .subd import _oriented
     out, caps, over = [], [], set()
+    joined = 0.0
+    ncaps = 0
     band = np.zeros(m, bool)
     worst = exact = outside = cap_off = cap_moved = 0.0
     cap_curv, cap_offs, cap_limit = [], [], {}
@@ -907,6 +914,7 @@ def lay_out(H, C, tolerance, depth=DEPTH, tangent=TANGENT, progress=None, merge=
             pairs += list(zip(Gs[sl].ravel(), Nr[sl].reshape(-1, 3)))
         # ---- the caps at this rectangle's star points (`subdg2`)
         Tb = subdg2.tables(m0) if capped else None
+        mine = {}                 # this rectangle's caps
         for key, size in capped.items():
             v = cv[key]
             fr, cq_, lev, _ = star[v]
@@ -953,8 +961,8 @@ def lay_out(H, C, tolerance, depth=DEPTH, tangent=TANGENT, progress=None, merge=
             n0 = subdg2.normals(Pc, tl[1:], np.zeros(h))
             n1 = subdg2.normals(Pc, np.zeros(h), tl[1:])
             pairs += list(zip(Gc[1:, 0], n0)) + list(zip(Gc[0, 1:], n1))
-            # the same way round as the rectangle
-            caps.append(("cap", Pc if key in ("00", "ab") else Pc.transpose(1, 0, 2)))
+            ncaps += 1
+            mine[key] = (size, Pc)
         ri = len(corners_of)
         corners_of.append((list(cv.values()), [cv[k] for k in capped]))
         for vid, nn in pairs:
@@ -969,8 +977,7 @@ def lay_out(H, C, tolerance, depth=DEPTH, tangent=TANGENT, progress=None, merge=
                 angle_at.append(int(vid))
                 if angles[-1] > g1_limit and side_rect[int(vid)] != ri:
                     kinked.add((side_rect[int(vid)], ri))
-        if subdg2.outline(bu, bv, capped) is not None:
-            out.append(("nurbs", poles, bu, bv, tuple(capped.items())))
+        out.append((poles, bu, bv, mine))
         if progress and len(out) % 200 == 0:
             progress(f"lines: {len(out)} rectangles")
     # Two rectangles that meet at more than the gate's G1 limit where one
@@ -996,7 +1003,20 @@ def lay_out(H, C, tolerance, depth=DEPTH, tangent=TANGENT, progress=None, merge=
                      f"(rectangles met at more than {g1_limit} deg)")
         return lay_out(H, C, tolerance, depth=depth_arg, tangent=tangent, progress=progress, merge=merge,
                        finer=finer, g2=g2, _floor={**_floor, **refloor}, cuts=cuts, misses=misses,
-                       _fitted=frozenset(_fitted | demote))
+                       _fitted=frozenset(_fitted | demote), whole=whole)
+    rects, out = out, []
+    one = subdg2.joinable(rects, m0, np.inf if whole == "all" else None) if whole else set()
+    for i, (poles, bu, bv, mine) in enumerate(rects):
+        if i in one:
+            face, err = subdg2.join(poles, bu, bv, mine, m0)
+            joined = max(joined, err)
+            out.append(("whole", *face))
+            continue
+        # the caps' faces the same way round as the rectangle
+        caps += [("cap", Pc if key in ("00", "ab") else Pc.transpose(1, 0, 2)) for key, (_, Pc) in mine.items()]
+        cut = {key: size for key, (size, _) in mine.items()}
+        if subdg2.outline(bu, bv, cut) is not None:
+            out.append(("nurbs", poles, bu, bv, tuple(cut.items())))
     # the limit's own change of mean curvature round each star point, along
     # the edge of its caps' cells (half the range): the cell has one
     # curvature tensor, so the caps change the curvature by at least this
@@ -1010,7 +1030,8 @@ def lay_out(H, C, tolerance, depth=DEPTH, tangent=TANGENT, progress=None, merge=
            "patchToLimit": {"max": round(worst, 5), "regularMax": exact,
                             "at": np.round(worst_at, 3).tolist() if worst > 0 else None},
            "packedSurfaces": len(out),
-           "caps": {"starPoints": len(star), "faces": len(caps), "offLimit": round(cap_off, 5),
+           "caps": {"starPoints": len(star), "faces": len(caps), "patches": ncaps,
+                    "wholeRectangles": len(one), "joined": joined, "offLimit": round(cap_off, 5),
                     "offLimitMedian": round(float(np.median(cap_offs)), 6) if cap_offs else 0.0,
                     "moved": round(cap_moved, 5), "outsideCaps": outside, "rings": m0,
                     "curvatureAdded": {"median": float(np.median(cap_curv)) if cap_curv else 0.0,

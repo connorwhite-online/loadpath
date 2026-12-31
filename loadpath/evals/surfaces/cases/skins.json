@@ -1,0 +1,4 @@
+{
+  "fields": ["loadpath/benchmarks/reference/bridge-3d.top3d.npz"],
+  "exteriors": ["examples/shroud/drone-canopy.json"]
+}

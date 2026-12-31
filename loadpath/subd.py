@@ -2467,12 +2467,12 @@ def to_brep(b, sew=SEW):
             m.SetValue(i + 1, 4 if i in (0, n) else 1)
         return k, m
 
-    def breaks(br):
+    def breaks(br, d=3):                # simple knots of a bicubic; C2 ones of degree d
         k = Array1_double(1, len(br))
         m = Array1_int(1, len(br))
         for i, x in enumerate(br):
             k.SetValue(i + 1, float(x))
-            m.SetValue(i + 1, 4 if i in (0, len(br) - 1) else 1)
+            m.SetValue(i + 1, d + 1 if i in (0, len(br) - 1) else d - 2)
         return k, m
 
     sw = BRepBuilderAPI_Sewing(sew)
@@ -2493,6 +2493,18 @@ def to_brep(b, sew=SEW):
                 sw.Add(_trimmed(surf, outline(bu, bv, item[4])))
                 continue
             sw.Add(BRepBuilderAPI_MakeFace(surf, 1e-7).Face())
+            continue
+        if isinstance(item, tuple) and item[0] == "whole":
+            # a rectangle with the caps at its corners in it (`subdg2.join`)
+            from .subdg2 import DEGREE
+            _, P, bu, bv = item
+            arr = Array2_gp_Pnt(1, P.shape[0], 1, P.shape[1])
+            for i in range(P.shape[0]):
+                for j in range(P.shape[1]):
+                    arr.SetValue(i + 1, j + 1, _pnt(P[i, j]))
+            ku, mu = breaks(bu, DEGREE)
+            kv, mv = breaks(bv, DEGREE)
+            sw.Add(BRepBuilderAPI_MakeFace(Geom_BSplineSurface(arr, ku, kv, mu, mv, DEGREE, DEGREE), 1e-7).Face())
             continue
         if isinstance(item, tuple) and item[0] == "cap":
             from .subdg2 import DEGREE, knots as cap_knots, rings

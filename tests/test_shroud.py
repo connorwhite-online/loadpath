@@ -27,7 +27,7 @@ if not os.environ.get("LOADPATH_CACHE"):
 from loadpath.domain import build_domain
 from loadpath.schema import lint
 from loadpath.shapes import GridSDF
-from loadpath.shroud import expand_shroud, write_shroud
+from loadpath.shroud import _mesh, _redistance, _round_union, _sdf_from_mask, expand_shroud, write_shroud
 from loadpath.spec import study_from_dict
 
 # a short link: a boss at each end, a channel between them that leaves
@@ -147,6 +147,48 @@ def test_write_shroud():
         import trimesh
         m = trimesh.load(r["envelopeMesh"])
         assert m.is_watertight
+        assert m.volume > 0, "the faces point inward"
+
+
+def test_mesh_with_nodes_on_the_surface_closes():
+    """Nodes a hair off the surface (a flat wall on the grid: the canopy had
+    242 open or doubled edges from them) still give a closed, outward mesh
+    after the trip through an STL's 32-bit floats."""
+    import trimesh
+    x = np.stack(np.meshgrid(*[np.arange(16.0)] * 3, indexing="ij"), -1)
+    F = np.abs(x - 7.5).max(-1) - 4.5 + 1e-7 * np.random.default_rng(0).standard_normal((16, 16, 16))
+    with tempfile.TemporaryDirectory() as tmp:
+        trimesh.Trimesh(*_mesh(F, np.zeros(3), 1.0)).export(Path(tmp) / "m.stl")
+        m = trimesh.load(Path(tmp) / "m.stl")
+    assert m.is_watertight and m.volume > 0 and 0.9 < m.volume / 9 ** 3 < 1      # its edges cut off within a cell
+
+
+def test_blends_keep_curvature_continuous():
+    """Two walls at a right angle: along the fillet the turning rate starts
+    from the wall's zero instead of jumping (a circular or quadratic blend
+    jumps to its full curvature), and is nowhere tighter than asked."""
+    r = 4.0
+    x = np.linspace(0.02, 9.0, 1500)
+    from scipy.optimize import brentq
+    f = lambda y, a: float(_round_union(np.array(y), np.array(a), r))       # noqa: E731
+    y = np.array([brentq(f, 1e-9, 60.0, args=(a,), xtol=1e-12) if f(1e-9, a) < 0 else 0.0 for a in x])
+    on = y > 1e-6
+    d1 = np.gradient(y, x)
+    k = np.abs(np.gradient(d1, x)) / (1 + d1 ** 2) ** 1.5
+    at = np.flatnonzero(on & (y < x) & (x > r / 2))[:-3]
+    assert k[at].max() < 1.02 / r, k[at].max()
+    assert k[at[-20:]].max() < 0.25 / r, k[at[-20:]]                      # fades in at the wall's end
+
+
+def test_redistance_stays_on_the_surface():
+    """A slanted wall read back inside its cells, not on the grid's stairs
+    (which stand up to half a cell off it)."""
+    x = np.stack(np.meshgrid(*[np.arange(24.0)] * 3, indexing="ij"), -1)
+    n = np.array([1.0, 0.45, 0.2]) / np.linalg.norm([1.0, 0.45, 0.2])
+    F = ((x - 11.7) @ n).astype(np.float32)
+    near = (np.abs(F) < 1.0) & (np.abs(x - 11.5).max(-1) < 7)
+    assert np.abs(_redistance(1.3 * F, 1.0) - F)[near].max() < 0.15
+    assert np.abs(_sdf_from_mask(F <= 0, 1.0) - F)[near].max() > 0.3
 
 
 def test_drone_canopy():
