@@ -3,10 +3,19 @@ name: tests
 on:
   push:
     branches: [main]
-  pull_request:
+  pull_request:       # no secrets and a read-only token for a pull request from a fork
   # by hand on any branch (Actions > tests > Run workflow, or the API): work
-  # that lands on main without a pull request is checked on its branch first
+  # that lands on main without a pull request is checked on its branch first.
+  # `full` runs every group and tutorial: the run a release needs.
   workflow_dispatch:
+    inputs:
+      full:
+        description: "Run every group and every tutorial, not only what the change reaches"
+        type: boolean
+        default: false
+  # the full run, nightly: what a push's selected groups leave unchecked
+  schedule:
+    - cron: "17 3 * * *"
 
 # One run at a time per branch: a newer push replaces a run still waiting
 # for runners (the latest run covers every earlier commit), and a run
@@ -21,6 +30,70 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # Which jobs this change needs (.github/scripts/ci_plan.py): about twenty agents push to main, and a full run per
+  # push (32 jobs, 75 to 95 minutes) would be replaced by the next push before it finished. A push runs the groups
+  # its change reaches by imports, from the head of the last main run that finished (so commits whose own run was
+  # replaced are covered); the nightly and `full` runs run everything.
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      groups: ${{ steps.plan.outputs.groups }}
+      tutorials: ${{ steps.plan.outputs.tutorials }}
+      macos: ${{ steps.plan.outputs.macos }}
+      editor: ${{ steps.plan.outputs.editor }}
+      fastrender: ${{ steps.plan.outputs.fastrender }}
+      full: ${{ steps.plan.outputs.full }}
+      why: ${{ steps.plan.outputs.why }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install pyyaml
+      - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          EVENT: ${{ github.event_name }}
+          FULL_INPUT: ${{ github.event.inputs.full }}
+          RUN_ID: ${{ github.run_id }}
+          SHA: ${{ github.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -u
+          if [ "$EVENT" = schedule ] || [ "$FULL_INPUT" = true ]; then
+            out=$(python .github/scripts/ci_plan.py --full)
+          elif [ "$EVENT" = pull_request ]; then
+            base=$(git merge-base "$BASE_SHA" "$HEAD_SHA" || echo "")
+            if [ -n "$base" ]; then out=$(python .github/scripts/ci_plan.py "$base" "$HEAD_SHA"); else out=$(python .github/scripts/ci_plan.py --full); fi
+          elif [ "$EVENT" = push ] && [ "$GITHUB_REF" = refs/heads/main ]; then
+            # the head of the newest earlier main run that ran to the end: every commit since is this run's
+            prev=$(gh api "repos/$REPO/actions/workflows/tests.yml/runs?branch=main&event=push&status=completed&per_page=30" \
+              --jq "[.workflow_runs[] | select(.id != $RUN_ID and (.conclusion == \"success\" or .conclusion == \"failure\"))][0].head_sha // \"\"" || echo "")
+            if [ -n "$prev" ] && git cat-file -e "$prev^{commit}" 2>/dev/null; then
+              out=$(python .github/scripts/ci_plan.py "$prev" "$SHA")
+            else
+              out=$(python .github/scripts/ci_plan.py --full)
+            fi
+          else
+            out=$(python .github/scripts/ci_plan.py --full)
+          fi
+          echo "$out"
+          python - "$out" >> "$GITHUB_OUTPUT" <<'PY'
+          import json, sys
+          d = json.loads(sys.argv[1])
+          for k in ("groups", "tutorials", "macos", "editor", "fastrender", "full", "why"):
+              v = d[k]
+              print(f"{k}={json.dumps(v) if k == 'groups' else str(v).lower() if isinstance(v, bool) else v}")
+          PY
+
   # The suite is split by file into groups that each take 10-15 minutes on a
   # 4-core runner (timings in the comments, from a run on 2026-11-10); in one
   # job it outgrew 55 minutes and the later files stopped being run at all.
@@ -29,6 +102,7 @@ jobs:
   # new one if a group would pass ~20 minutes.
   tests:
     name: tests (${{ matrix.group }})
+    needs: plan
     runs-on: ubuntu-latest
     timeout-minutes: 35
     strategy:
@@ -140,18 +214,25 @@ jobs:
               tests/test_field_materials.py tests/test_published_experiments.py tests/test_fieldjit.py
               tests/test_print.py tests/test_mixed_lu.py
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      # a group the change does not reach ends here in seconds
+      - id: gate
+        run: echo "go=${{ contains(fromJSON(needs.plan.outputs.groups), matrix.group) }}" >> "$GITHUB_OUTPUT"
+      - if: steps.gate.outputs.go == 'true'
+        uses: actions/checkout@v4
+      - if: steps.gate.outputs.go == 'true'
+        uses: actions/setup-python@v5
         with:
           python-version: "3.12"
           cache: pip
       # gmsh needs libGLU; CalculiX for the cross-check's second solver
-      - run: sudo apt-get update -q && sudo apt-get install -y -q libglu1-mesa calculix-ccx
-      - run: pip install -e ".[render,crosscheck${{ matrix.extras }}]" pytest lxml ${{ matrix.pip }}
+      - if: steps.gate.outputs.go == 'true'
+        run: sudo apt-get update -q && sudo apt-get install -y -q libglu1-mesa calculix-ccx
+      - if: steps.gate.outputs.go == 'true'
+        run: pip install -e ".[render,crosscheck${{ matrix.extras }}]" pytest lxml ${{ matrix.pip }}
       # one process a file. Through pytest, which finds every test_ function: run as `python FILE`, a file's own
       # list ran, and by 2026-12-27 those lists left out 101 tests
       - name: test files, one process each
-        if: matrix.files
+        if: steps.gate.outputs.go == 'true' && matrix.files
         env:
           FILES: ${{ matrix.files }}
         run: |
@@ -165,7 +246,7 @@ jobs:
       # a test file joins a group by a line `# ci-group: NAME` in its first 20 lines instead of an edit to the
       # lists above, so agents adding tests at the same time do not collide on this file
       - name: test files that name this group
-        if: success() || failure()
+        if: steps.gate.outputs.go == 'true' && (success() || failure())
         env:
           GROUP: ${{ matrix.group }}
         run: |
@@ -179,7 +260,7 @@ jobs:
           done
           exit $rc
       - name: pytest files
-        if: matrix.pytest && (success() || failure())
+        if: steps.gate.outputs.go == 'true' && matrix.pytest && (success() || failure())
         env:
           FILES: ${{ matrix.pytest }}
         run: python -m pytest -q --durations=10 $FILES
@@ -191,6 +272,8 @@ jobs:
   # that with a two-load-case run. NUMBA_THREADING_LAYER pins workqueue in
   # case the runner image ever ships libomp.
   macos-workqueue:
+    needs: plan
+    if: needs.plan.outputs.macos == 'true'
     runs-on: macos-latest   # arm64 (macos-14 is retired)
     timeout-minutes: 30
     env:
@@ -214,6 +297,8 @@ jobs:
   # on voxels (quick.py), as they did here before the tet mesher needed no
   # extra, since tets on every passing part pushed it and agent-mcp past 60)
   tutorials:
+    needs: plan
+    if: needs.plan.outputs.tutorials == 'true'
     runs-on: ubuntu-latest
     # agent-mcp took 58 of 60 minutes on 2026-12-31 (the longest job of a run that took 95): it has its own
     # limit, so a slow runner does not fail it, and the slowest tutorials come first in the list so they
@@ -250,6 +335,8 @@ jobs:
   # the field editor: its server, and its GPU preview against fields.py in
   # headless Chromium (SwiftShader)
   editor:
+    needs: plan
+    if: needs.plan.outputs.editor == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -268,6 +355,8 @@ jobs:
   # loadpath.fastrender (Embree ray-traced renders): its own job, since embreex
   # switches trimesh's ray backend for every test that shares the install
   fastrender:
+    needs: plan
+    if: needs.plan.outputs.fastrender == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -282,11 +371,15 @@ jobs:
   # Every commit on main gets a finished verdict, also one whose own run was
   # replaced while queued: the status "tests / verdict" on each commit since
   # the head of the last run that finished, set to this run's result (this
-  # tree holds all of them). A failure names the red jobs and the commit they
-  # ran at; which of the covered commits broke it is for the reader to find.
+  # tree holds all of them). A push's run covers the groups its change
+  # reaches (plan), so the verdict says so; a run that planned everything
+  # (nightly, `full`, or a change the plan could not place) also sets
+  # "tests / full" on its commit, which is what a release needs. A failure
+  # names the red jobs and the commit they ran at; which of the covered
+  # commits broke it is for the reader to find.
   verdict:
-    if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [tests, macos-workqueue, tutorials, editor, fastrender]
+    if: always() && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'schedule') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))
+    needs: [plan, tests, macos-workqueue, tutorials, editor, fastrender]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -300,6 +393,9 @@ jobs:
           REPO: ${{ github.repository }}
           RUN_ID: ${{ github.run_id }}
           SHA: ${{ github.sha }}
+          EVENT: ${{ github.event_name }}
+          FULL: ${{ needs.plan.outputs.full }}
+          WHY: ${{ needs.plan.outputs.why }}
         run: |
           set -euo pipefail
           case " $RESULTS " in *" cancelled "*) echo "run cancelled: no verdict"; exit 0;; esac
@@ -314,14 +410,17 @@ jobs:
               | sed -E 's/^tests \((.*)\)$/\1/' | paste -sd, - | sed 's/,/, /g')
             what="failed at $short: ${red:-see run}"
           fi
+          [ "$FULL" = true ] || what="$what (selected: $WHY)"
           # the head of the newest earlier main run that ran to the end
-          prev=$(gh api "repos/$REPO/actions/workflows/tests.yml/runs?branch=main&event=push&status=completed&per_page=30" \
-            --jq "[.workflow_runs[] | select(.id != $RUN_ID and (.conclusion == \"success\" or .conclusion == \"failure\"))][0].head_sha // \"\"")
           shas=$SHA
-          if [ -n "$prev" ] && [ "$prev" != "$SHA" ]; then
-            cmp=$(gh api "repos/$REPO/compare/$prev...$SHA" --jq '.status + " " + ([.commits[].sha] | join(" "))' || echo "")
-            # ahead: prev is an ancestor; anything else (a rewrite) covers this commit only
-            [ "${cmp%% *}" = ahead ] && shas=${cmp#* }
+          if [ "$EVENT" = push ]; then
+            prev=$(gh api "repos/$REPO/actions/workflows/tests.yml/runs?branch=main&event=push&status=completed&per_page=30" \
+              --jq "[.workflow_runs[] | select(.id != $RUN_ID and (.conclusion == \"success\" or .conclusion == \"failure\"))][0].head_sha // \"\"")
+            if [ -n "$prev" ] && [ "$prev" != "$SHA" ]; then
+              cmp=$(gh api "repos/$REPO/compare/$prev...$SHA" --jq '.status + " " + ([.commits[].sha] | join(" "))' || echo "")
+              # ahead: prev is an ancestor; anything else (a rewrite) covers this commit only
+              [ "${cmp%% *}" = ahead ] && shas=${cmp#* }
+            fi
           fi
           n=$(echo $shas | wc -w)
           [ $n -gt 1 ] && what="$what (covers $n commits)"
@@ -331,3 +430,10 @@ jobs:
               -f target_url="https://github.com/$REPO/actions/runs/$RUN_ID" > /dev/null
             echo "$c: $state"
           done
+          # a run of everything also says so on its own commit
+          if [ "$FULL" = true ]; then
+            gh api "repos/$REPO/statuses/$SHA" -f state=$state -f context="tests / full" \
+              -f description="every group and tutorial: ${what:0:100}" \
+              -f target_url="https://github.com/$REPO/actions/runs/$RUN_ID" > /dev/null
+            echo "$SHA: full $state"
+          fi
