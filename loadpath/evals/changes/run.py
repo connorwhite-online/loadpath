@@ -38,6 +38,9 @@ from . import edits, prompts
 from .cases import CASES, HELD_OUT
 
 NEAR = 0.9            # a near miss reaches this share of the safety factor: briefs.SF_SLACK, where the other evals pass a part
+# analysis cells of the two readings a part must both pass. Over ten parts read on 40k to 200k cells (README.md) the other
+# evals' 40k was up to 24% off the 200k reading, either way; two parts moved 16% and more between these two as well.
+CELLS = (120_000, 200_000)
 ARMS = ("cad-edit", "loadpath", "loadpath-cold", "cad-agent", "loadpath-agent")
 AGENTS = ("cad-agent", "loadpath-agent")
 AGENT_CMD = "claude -p --output-format json --max-turns 150 --allowedTools Bash Read Write Edit Glob Grep mcp__loadpath"
@@ -99,7 +102,7 @@ def _kill(p):
 
 
 # ---------------------------------------------------------------------------------------------------- validating
-def judge(study_path, stl):
+def judge(study_path, stl, cells=CELLS):
     """Pass or fail of one delivered part under one study, by loadpath's verifier (briefs.score: one body, inside
     the envelope, keep-outs clear, interfaces present), and by the whole safety factor in every case (strict)."""
     from .. import briefs
@@ -109,10 +112,19 @@ def judge(study_path, stl):
     # an arm gets no mass limit: heavy is reported, not failed. (1.05: the unedited part is the whole envelope.)
     want = {"safetyFactor": study["goal"].get("safetyFactor", 2.0), "maxSolidFraction": 1.05}
     briefs.ASSETS = here                 # where briefs.gold_study resolves mesh paths; this process scores one part
-    row = strict(briefs.score({"id": study["name"], "gold": study, "pass": want}, stl), want["safetyFactor"])
+    rows = [briefs.score({"id": study["name"], "gold": study, "pass": want}, stl, n) for n in cells]
+    row = strict(lowest(rows), want["safetyFactor"])
     if os.path.exists(stl):
         row["fingerprint"] = _sha(stl)
     return row
+
+
+def lowest(rows):
+    """One verdict from the same part read on several grids: the reading with the lowest safety factor, with every
+    grid's in `readings`. A grid that could not read the part (a failure and no safety factor) decides alone."""
+    low = dict(min(rows, key=lambda r: r["safetyFactor"] if r.get("safetyFactor") is not None else -1.0))
+    low["readings"] = [r.get("safetyFactor") for r in rows]
+    return low
 
 
 def strict(row, goal):
@@ -131,7 +143,7 @@ def _sha(path):
     return hashlib.sha256(open(path, "rb").read()).hexdigest()[:16]
 
 
-def _validate(study_path, work):
+def _validate(study_path, work, cells=CELLS):
     """judge() in its own process, on a copy in an empty folder: neither the path nor a neighbouring file says which
     arm made it."""
     import tempfile
@@ -139,7 +151,8 @@ def _validate(study_path, work):
     with tempfile.TemporaryDirectory() as d:
         stl, out = os.path.join(d, "part.stl"), os.path.join(d, "verdict.json")
         _copy(os.path.join(work, "part.stl"), stl)
-        r = subprocess.run([sys.executable, "-m", "loadpath.evals.changes.run", "--judge", study_path, stl, out],
+        r = subprocess.run([sys.executable, "-m", "loadpath.evals.changes.run", "--judge", study_path, stl, out,
+                            "--cells", ",".join(map(str, cells))],
                            capture_output=True, text=True)
         if not os.path.exists(out):
             return {"pass": False, "failures": [f"validator died (exit {r.returncode}): " + r.stderr.strip()[-200:]]}
@@ -318,7 +331,7 @@ def _run_once(case, root, said, arms, k, a):
                 continue
             v = _validate(os.path.join(root, "studies", change + ".json"), work)
             row = {"part": case["id"], "arm": arm, "change": change, "run": k, "mode": mode, "code": _code(), **m, **{k: v.get(k) for k in (
-                "pass", "nearMiss", "goal", "mass", "safetyFactor", "failures", "cases", "keepOutIntrusion", "preserveMissing", "fingerprint")}}
+                "pass", "nearMiss", "goal", "mass", "safetyFactor", "readings", "failures", "cases", "keepOutIntrusion", "preserveMissing", "fingerprint")}}
             json.dump(row, open(done, "w"), indent=1)
             rows.append(row)
             print(_line(row), flush=True)
@@ -354,6 +367,9 @@ def _line(r):
         notes += "; the run delivered nothing and says so"
     if r.get("note"):
         notes += "; " + r["note"]
+    read = [x for x in r.get("readings") or [] if x is not None]
+    if read and max(read) > 1.1 * min(read):
+        notes += f"; not settled, {min(read):.2f} to {max(read):.2f} by grid"
     s = r.get("seconds")
     return (f"| {r['part']} | {r['change']} | {r['arm']} | {_word(r)} | {_num(r.get('mass'), '.1f')} | "
             f"{_num(r.get('safetyFactor'), '.2f')} | {_num((c or {}).get('safetyFactor'), '.2f')} | {_num(s and s / 60, '.1f')} | {_num(r.get('peakGB'), '.1f')} | "
@@ -434,9 +450,10 @@ def main(argv=None):
     ap.add_argument("--prep", action="store_true")
     ap.add_argument("--score", action="store_true")
     ap.add_argument("--judge", nargs=3, metavar=("STUDY", "STL", "OUT"), help=argparse.SUPPRESS)
+    ap.add_argument("--cells", help=argparse.SUPPRESS)
     a = ap.parse_args(argv)
     if a.judge:
-        v = judge(*a.judge[:2])
+        v = judge(*a.judge[:2], [int(n) for n in a.cells.split(",")])
         with open(a.judge[2], "w") as fh:
             json.dump(v, fh, indent=1)
         return 0

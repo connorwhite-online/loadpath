@@ -33,10 +33,11 @@ What to distrust:
 
 - The validator is loadpath's own `verify`, so it shares loadpath's modelling errors, for every arm. `evals/survive/independent.py`
   is a check by a second solver on one part.
-- Strength readings are not settled to 10%. One forearm (load-x2, 2026-12-31) read 1.91, 2.06 and 1.73 here on 40k, 120k and
-  300k voxels, 2.39 on tetrahedra (1.6 mm, `stuff`) and 4.13 and 4.33 (`tetwild`, 1.6 and 1.2 mm), whose deflection is 20%
-  smaller. So a near miss may be a pass. The verdict stays with the voxel reading, the same for every arm and the lowest
-  of these; the run's own reading, on tetrahedra at full resolution, is shown beside it and never decides.
+- A strength reading moves with its grid. Ten parts from here on 40k, 80k, 120k and 200k cells (2026-12-31, after 5038cbe8): 40k,
+  what the other evals use, was within 11% of 200k on nine of them and 24% high on the tenth; 120k was within 6% on eight,
+  29% and 16% high on two (forearm load-x2: 1.91, 2.36, 2.55, 1.98). So a part must pass on 120k and on 200k cells, the
+  lower reading is shown, and a part whose two differ by over 10% is noted as not settled. The run's own reading is shown
+  beside it and never decides.
 - The envelope is the original part, so loadpath can only remove material from it: no arm may grow a rib outside.
 - `load-side` on a case loaded by a servo's torque turns that torque about another axis, which stands for a knock, not
   for something the servo can do.

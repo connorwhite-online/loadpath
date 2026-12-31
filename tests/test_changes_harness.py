@@ -109,8 +109,9 @@ def test_the_validator_decides_not_the_arm(plate, tmp_path):
     path.write_text(json.dumps(edits.apply("move-hole", study, d)[0]))
     # the unchanged part under the changed study: its hole is in the wrong place, whatever its maker says
     edits.space_mesh(study, d).export(work / "part.stl")
-    v = run._validate(str(path), str(work))
+    v = run._validate(str(path), str(work), (10_000, 20_000))
     assert not v["pass"] and any("keep-outs" in f or "missing" in f for f in v["failures"])
+    assert len(v["readings"]) == 2
     row = {"part": "plate", "arm": "loadpath", "change": "move-hole", "seconds": 60.0, "peakGB": 1.0,
            "claims": {"passes": True}, **{k: v.get(k) for k in ("pass", "mass", "safetyFactor", "failures")}}
     assert "FAIL" in run._line(row) and "itself says pass" in run._line(row)
@@ -134,6 +135,16 @@ def test_a_pass_needs_the_whole_safety_factor_and_a_near_miss_is_counted_apart()
     assert [r["nearMiss"] for r in (ok, near, low, other)] == [False, True, False, False]
     assert near["failures"] == ["SF 1.996 < 2.0 in 'b'"] and "| near miss |" in run._line(near)
     assert "| loadpath | 1/4 | 1 |" in run.table([ok, near, low, other])
+
+
+def test_the_lowest_reading_decides_and_a_part_that_moves_with_the_grid_says_so():
+    read = lambda sf, *why: {"safetyFactor": sf, "cases": [{"name": "a", "safetyFactor": sf}], "failures": list(why)}  # noqa: E731
+    v = run.strict(run.lowest([read(2.5), read(1.9)]), 2.0)
+    assert v["nearMiss"] and v["safetyFactor"] == 1.9 and v["readings"] == [2.5, 1.9]
+    assert "not settled, 1.90 to 2.50 by grid" in run._line(dict(v, part="p", arm="loadpath", change="load-x2"))
+    assert "not settled" not in run._line(dict(run.strict(run.lowest([read(2.1), read(2.2)]), 2.0), part="p", arm="cad-edit", change="a"))
+    dead = run.strict(run.lowest([read(2.5), {"failures": ["verify failed: x"]}]), 2.0)
+    assert not dead["pass"] and dead["failures"] == ["verify failed: x"]
 
 
 def test_repeats_show_the_spread_and_count_every_run():

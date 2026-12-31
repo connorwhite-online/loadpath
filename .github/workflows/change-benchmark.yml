@@ -88,5 +88,6 @@ jobs:
             changes-out/results.*
             changes-out/**/row.json
             changes-out/**/part.stl
+            changes-out/*/studies
             changes-out/**/log.txt
             changes-out/**/rebuild.json
