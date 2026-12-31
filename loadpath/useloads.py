@@ -7,7 +7,8 @@ its process can make, not as stiff as the last one was.
 
 - **rest**: it stands on its rest face under its own weight, 1 g;
 - **lift**: a finger and thumb across its narrower side, hard enough to lift
-  it, or to hold it while its plug is pulled out, whichever is more. Two
+  it, or to hold it while its plug is pulled out, whichever is more (on a
+  wall its mount does that). Two
   fingers hold 2 mu F before they slip: mu 0.4, what a fingertip measured on
   smooth aluminium at 10 to 20 N (PMC6756432; for plastic we found a model,
   no table, so this is assumed), and half the grip kept in hand (people keep
@@ -56,6 +57,8 @@ def loads_of_use(use: dict, loads: dict, kg: float, extent, rest: int) -> tuple[
     plugs = plugs if isinstance(plugs, list) else [plugs]
     plug = max([float(c.get("withdraw") or CONNECTORS.get(c.get("type", "usb-c"), {}).get("withdraw", 0.0)) for c in plugs], default=0.0)
     weight = 9.81 * kg
+    if place == "wall":
+        plug = 0.0                                          # its mount holds it while the plug is pulled
     pull = max(weight, plug)
     across = min((i for i in range(3) if i != rest), key=lambda i: extent[i])
     F = grip(pull)

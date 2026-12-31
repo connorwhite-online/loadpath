@@ -393,3 +393,41 @@ def test_a_mount_on_a_thread_is_found_before_the_solve():
     for neck, found in ((0.5, ["stop"]), (1.0, [])):
         part = wall + m3d.Manifold.cube((neck, 4, 1.2)).translate((10 - neck / 2, 0, 0.9))
         assert [q["id"] for q in skinribs.hanging(study, trimesh_from_manifold(part), 1.0)] == found, neck
+
+
+def test_a_mount_that_hangs_gets_a_web_of_its_own():
+    """Two stops of one mount beside two walls, each on a 0.4 mm thread: `hanging` finds what the mount's own webs left
+    hanging, and `tie` runs a web from each such stop to the wall it stands by."""
+    raw = _tray()
+    raw["keepOut"] = []
+    raw["preserve"] = [{"id": "mount-part", "shape": {"type": "union", "shapes": [
+        {"type": "box", "min": [-25.8, -2, 7], "max": [-23.6, 2, 10]}, {"type": "box", "min": [-29, -0.2, 8], "max": [-25, 0.2, 9]},
+        {"type": "box", "min": [8, 11.6, 7], "max": [12, 13.8, 10]}, {"type": "box", "min": [9.8, 13, 8], "max": [10.2, 17, 9]}]}}]
+    study = study_from_dict(raw)
+    it = Interior(study, 1.2, 1.2, cell=2.4)
+
+    def left():
+        it.prepare(it.crossed([]))
+        return skinribs.hanging(study, solid(it, Ribs(1.2, 1.2, it.planes, [0.0] * len(it.planes)), pitch=0.36)[0], 1.2)
+    loose = left()
+    assert loose
+    it.tie(loose)
+    assert len(it.tied) == len(loose) and not left()
+
+
+def test_a_half_has_no_wall_of_the_other_halfs_groove():
+    """A groove in the lower half 0.4 mm under the joint: its wall reached 0.8 mm into the upper half and stood there
+    as a wafer all along the joint. The upper half's own wall stays."""
+    upper = {"type": "box", "min": [-21, -16, 8], "max": [21, 16, 21]}
+    whole = {"type": "subtract", "shapes": [{"type": "box", "min": [-20, -15, 0], "max": [20, 15, 20]},
+                                            {"type": "box", "min": [-21, -16, 4], "max": [-14, 16, 7.6]}]}
+    raw = {"name": "top", "material": "pa12", "process": "sls", "minMember": 1.2, "goal": {"safetyFactor": 1.5},
+           "designSpace": {"type": "intersect", "shapes": [whole, upper]}, "skin": {"thickness": 1.2, "of": whole},
+           "supports": [{"shape": {"type": "box", "min": [15, -16, 7], "max": [21, 16, 9]}}],
+           "loadCases": [{"name": "push", "loads": [{"shape": {"type": "box", "min": [-3, -3, 19], "max": [3, 3, 21]}, "force": [0, 0, -5]}]}]}
+    it = Interior(study_from_dict(raw), 1.2, 1.2, cell=2.4)
+    x, _, z = np.meshgrid(*it.ax, indexing="ij", sparse=True)
+    part = (it.depth < 1.2) & (it.depth > 0) & (it.region > 0)
+    assert not part[np.broadcast_to((x > -18) & (x < -14.5) & (z < 8.5), part.shape)
+                    & (np.abs(it.ax[1])[None, :, None] < 12)].any()
+    assert part[np.broadcast_to((x > -20) & (x < -19.2) & (z > 8.2) & (z < 19), part.shape) & (np.abs(it.ax[1])[None, :, None] < 14)].all()

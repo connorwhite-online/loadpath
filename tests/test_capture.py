@@ -165,6 +165,28 @@ def test_split_chooses_a_cut_that_captures():
 
 
 
+def test_the_lip_breaks_for_a_sockets_faces():
+    """A face the cover holds a socket with, across the lip's line: the lip and the room the cover keeps for it stop
+    either side of it, by the clearance."""
+    import os
+
+    import manifold3d as m3d
+
+    from loadpath.shapes import manifold_from_trimesh, trimesh_from_manifold
+    from loadpath.shells import _break_lip, _pad_breaks
+    out = tempfile.mkdtemp()
+    os.makedirs(os.path.join(out, "cad"))
+    for name, w in (("lip", 1.0), ("lip-room", 1.5)):
+        trimesh_from_manifold(m3d.Manifold.cube((40, w, 3)).translate((-20, 0, 0))).export(os.path.join(out, "cad", f"{name}.stl"))
+    pad = m3d.Manifold.cube((1.2, 8, 4)).translate((3, -2, 1))
+    assert _break_lip(out, _pad_breaks([pad], [0, 0, 1], 0.25), "a socket's faces") == 1
+    import trimesh
+    for name in ("lip", "lip-room"):
+        left = manifold_from_trimesh(trimesh.load(os.path.join(out, "cad", f"{name}.stl")))
+        a, b = sorted((np.array(q.bounding_box())[[0, 3]] for q in left.decompose()), key=lambda v: v[0])
+        assert abs(a[1] - 2.75) < 0.05 and abs(b[0] - 4.45) < 0.05, (a, b)
+
+
 def test_plug_way_across_a_long_product_stays_small():
     """A socket's plug way is the socket swept out across the whole exterior
     (shells._capture_prep: reach = the exterior's diagonal). On the socket's

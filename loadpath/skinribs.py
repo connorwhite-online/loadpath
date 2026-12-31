@@ -245,12 +245,22 @@ class Interior:
         self.cut = cut
         # a rib stands off the skin that is there: measured from skin an opening takes away, ribs hung across a
         # tray's open top and a hub's door. `lift` is how much further off the skin that stays is
+        raw_depth = self.depth
         there = (self.depth > -1e-6) & (self.depth < self.wall0 - 1e-6) & (cut > 1e-6)
         self.lift = np.zeros(shape)
         if there.any() and (cut < 0).any():
             far = distance_transform_edt(~there, sampling=self.w) + self.wall0 - self.w
             self.lift = np.where(self.depth > 1e-6, np.maximum(far - self.depth, 0.0), 0.0)
             self.depth = self.depth + self.lift
+        if ext is not half:
+            # the wall follows the half's own outside: over a groove just past the parting face, the other half's wall
+            # reached 0.3 mm into a watch's front and left a wafer all along the joint. `own` is the depth off the
+            # surface that is this half's; half a wall of grace, for a side that leans out over the parting face
+            face = (raw_depth > -1e-6) & (raw_depth < self.w) & (self.region > 0)
+            if face.any():
+                own = distance_transform_edt(~face, sampling=self.w) + 0.5 * self.w
+                more = np.where(raw_depth > 1e-6, np.maximum(own - 0.5 * self.wall0 - self.depth, 0.0), 0.0)
+                self.lift, self.depth = self.lift + more, self.depth + more
         # an opening with no depth is no way through, only what comes off the skin itself (the bead round a port, where
         # a part needs its room): what is drawn beside it stays whole. Cut by it, a rib beside an air slot lost 2 mm of
         # its length, and its tip read 1.65 times its limit floating there
@@ -338,34 +348,55 @@ class Interior:
         run the whole way. `reach` is how high a rib may be at each point."""
         self.reach = np.full(self.depth.shape, self.most)
         self.webs = {}                  # per mount: how high a web that carries it stands
-        self.standing = {}
+        self.standing, self.tied = {}, {}
         for mid, d in self.mounts.items():
-            on = d < 0
-            if not on.any():
-                continue
-            best = None
-            for a in range(3):
-                for s in (-1, 1):
-                    m = np.moveaxis(on, a, 0)
-                    m = m[::s]
-                    sh = np.maximum.accumulate(m, axis=0)[::s]
-                    sh = np.moveaxis(sh, 0, a) & ~on & (self.depth > 0) & (self.region > 0)
-                    blocked = (sh & (self.keep < 0)).sum() / max(sh.sum(), 1)
-                    # the length to the wall: volume of the shadow over the mount's face
-                    face = on.any(axis=a).sum()
-                    length = sh.sum() / face * self.w + 1e3 * (blocked > 0.5)
-                    if best is None or length < best[0]:
-                        best = (length, sh, a, s)
-            self.standing[mid] = round(float(best[0]), 2)
-            # to the mount's far side, and falling away beside it at 45 degrees: a web that ended square would
-            # leave a notch at its foot (the first puck broke there, 0.76 of 1.5 on tetrahedra)
-            full = float(self.depth[best[1] | on].max())
-            # how far beside the mount and the room under it, from the mount's own distance: counted in cells it
-            # came out in steps of half a millimetre, and the web's edge with it
-            away = np.moveaxis(d, best[2], 0)[::best[3]]
-            away = np.moveaxis(np.minimum.accumulate(away, axis=0)[::best[3]], 0, best[2])
-            self.webs[mid] = np.maximum(full - np.maximum(away, 0.0), 0.0).astype(np.float32)
-            self.reach = np.maximum(self.reach, self.webs[mid])
+            self._webbed(mid, d)
+
+    def _webbed(self, mid, d, piece: bool = False):
+        """The web that would carry the mount (or the piece of one) at distance d: its height, under `mid`. The way
+        it runs to the wall (axis). A `piece` that hangs has to reach it: out of the open parting face is no way."""
+        on = d < 0
+        if not on.any():
+            return None
+        best = None
+        for a in range(3):
+            for s in (-1, 1):
+                m = np.moveaxis(on, a, 0)
+                m = m[::s]
+                sh = np.maximum.accumulate(m, axis=0)[::s]
+                sh = np.moveaxis(sh, 0, a) & ~on & (self.depth > 0) & (self.region > 0)
+                blocked = (sh & (self.keep < 0)).sum() / max(sh.sum(), 1)
+                # the length to the wall: volume of the shadow over the mount's face
+                face = on.any(axis=a).sum()
+                length = sh.sum() / face * self.w + 1e3 * (blocked > 0.5)
+                if piece:
+                    length += 1e3 * ((sh & (self.depth < self.wall0)).any(axis=a).sum() < 0.5 * face)
+                if best is None or length < best[0]:
+                    best = (length, sh, a, s)
+        self.standing[mid] = round(float(best[0]), 2)
+        # to the mount's far side, and falling away beside it at 45 degrees: a web that ended square would
+        # leave a notch at its foot (the first puck broke there, 0.76 of 1.5 on tetrahedra)
+        full = float(self.depth[best[1] | on].max())
+        # how far beside the mount and the room under it, from the mount's own distance: counted in cells it
+        # came out in steps of half a millimetre, and the web's edge with it
+        away = np.moveaxis(d, best[2], 0)[::best[3]]
+        away = np.moveaxis(np.minimum.accumulate(away, axis=0)[::best[3]], 0, best[2])
+        self.webs[mid] = np.maximum(full - np.maximum(away, 0.0), 0.0).astype(np.float32)
+        self.reach = np.maximum(self.reach, self.webs[mid])
+        return best[2]
+
+    def tie(self, loose):
+        """A web of its own for each piece of a mount that hangs by too little (`hanging`'s rows): the two webs a mount
+        gets run one way, and a watch front's board stops stand on all four sides of it."""
+        P = np.meshgrid(*self.ax, indexing="ij", sparse=True)
+        for k, q in enumerate(loose):
+            lo, hi = np.array(q["box"])
+            by = np.max(np.broadcast_arrays(*(np.maximum(lo[i] - P[i], P[i] - hi[i]) for i in range(3))), axis=0)
+            way = self._webbed(key := f"{q['id']}@{k}", np.maximum(self.mounts[q["id"]], by - self.w), piece=True)
+            across = [i for i in range(3) if i not in (self.pull, way)]
+            if way is not None:
+                a = max(across, key=lambda i: hi[i] - lo[i])
+                self.tied[key] = (a, float(0.5 * (lo[a] + hi[a])))
 
     def _cells(self):
         s, n = self.sub, self.n
@@ -602,7 +633,9 @@ class Interior:
         self.holding = {}
         step = self.apart + self.width if self.apart else 0.0
         spans = []
-        for mid in self.webs:
+        for mid in self.mounts:
+            if mid not in self.webs:
+                continue
             idx = np.argwhere(self.mounts[mid] < 0)
             lo, hi = self.lo + self.w * idx.min(0), self.lo + self.w * (idx.max(0) + 1)
             a = max((i for i in range(3) if i != self.pull), key=lambda i: hi[i] - lo[i])
@@ -628,6 +661,9 @@ class Interior:
                 self.holding.setdefault((a, round(near, 3)), set()).add(mid)
                 out = [(b, c) for b, c in out if b != a or abs(c - near) >= step or c == near
                        or (b, round(c, 3)) in self.holding]
+        for key, (a, c) in self.tied.items():
+            self.holding.setdefault((a, round(c, 3)), set()).add(key)
+            out = [(b, q) for b, q in out if b != a or abs(q - c) >= step or (b, round(q, 3)) in self.holding and q != c] + [(a, c)]
         out = self.opened(out)
         if every:
             for _, mid, _, lo, hi in spans:
@@ -1290,7 +1326,15 @@ def baseline(it: Interior, factor=None, pitches=(8.0, 12.0, 18.0, 27.0), walls=(
             it.prepare(it.crossed(it.layout(pitch=pitch), every))
             it.laid = (pitch, every)
         return float(it.fill(wall, [0.0] * len(it.planes), it.bases)[0].sum()) * it.model.dv * it.material.density * 1e-3
-    for pitch, every in [(p, e) for p in sorted({max(p, apart) for p in pitches}) for e in (False, True)]:
+    grids = sorted({max(p, apart) for p in pitches})
+    for pitch, every in [(p, e) for p in grids for e in (False, True)]:
+        if best is None:
+            if pitch > grids[0]:
+                break                                       # the closest ribs did not hold: fewer will not
+            # where the thickest wall with the tallest ribs does not hold, what is short is a mount's own, and
+            # nothing between will (a room sensor's cover: 1.33 of its limit bare at 1 mm, 1.15 at 2 mm and ribbed)
+            if read(it.wall0 * walls[0], 0.0)[0] > 1.0 and read(it.wall0 * walls[-1], it.most)[0] > 1.0:
+                continue
         for f in walls:
             wall = it.wall0 * f
             if best is not None and weighs(wall) >= best["mass"]:
@@ -1379,9 +1423,9 @@ def making(study, wall: float | None = None) -> dict:
 
 def hanging(study, mesh, least: float) -> list:
     """The mounts (`preserve`, but for the skin) that join the rest of a solid only through less than `least`, the
-    thinnest wall the process makes: [{id, at, volume}]. The solid is read on a grid of 0.15 `least` and everything
+    thinnest wall the process makes: [{id, at, box, volume}]. The solid is read on a grid of 0.15 `least` and everything
     within 0.35 `least` of its faces taken off (its half, less the grid's own error); a piece that then stands apart from
-    the main one, bigger than a cube of the wall and part of a mount, hung by less. Two seconds a part, before a
+    the main one, bigger than a cube of the wall and part of a mount, hung by less (`box`: what is left of it). Two seconds a part, before a
     strength check that takes minutes and hardly settles on such a part (#203). Checked on a block on a neck of 0.5
     and of 1 (tests), and by its silence on the sensor puck's and the watch's halves."""
     from PIL import Image, ImageDraw
@@ -1412,7 +1456,7 @@ def hanging(study, mesh, least: float) -> list:
         at = lo + (np.array(center_of_mass(tag[sl] == i)) + [q.start for q in sl] + 0.5) * s
         for m in study.preserve:
             if m.id != "skin" and (m.shape.sdf(here) < 0.0).any():
-                out.append({"id": m.id, "at": np.round(at, 1).tolist(), "volume": round(float(many[i]) * s ** 3, 1)})
+                out.append({"id": m.id, "box": [here.min(0).tolist(), here.max(0).tolist()], "at": np.round(at, 1).tolist(), "volume": round(float(many[i]) * s ** 3, 1)})
     return out
 
 
@@ -1473,13 +1517,18 @@ def structure(study, design: str = "sized", pitch: float | None = None, rounds: 
         it.prepare(it.crossed(it.layout(pitch=pitch)))
         axes = mirrored(it)
     factor = np.full(len(it.names), first)
-    best, known, last = None, {}, None
+    best, known, last, sound = None, {}, None, False
     log = []
     for k in range(rounds):
         if design == "baseline":
             walls = [f for f in (1.0, 1.2, 1.4, 1.7, 2.0) if f * wall <= make["wallMax"]]
             r = baseline(it, factor=factor, known=known, walls=walls, apart=make["apart"] + width,
                          on_progress=lambda e, k=k: say(dict(e, round=k)))
+            if k == 0 and r.get("short") and first > 1.0:
+                # with the model's error only assumed, nothing holds: not a reason to pay for the strongest there is.
+                # The lightest that holds by the model as it reads goes to the tetrahedra, which measure the error
+                r = baseline(it, factor=np.ones(len(it.names)), known=known, walls=walls, apart=make["apart"] + width,
+                             on_progress=lambda e, k=k: say(dict(e, round=k)))
             same = (r["ribs"].wall, r.get("height"), r["pitch"], sorted(r["holding"]))
             if same == last:
                 break                                       # the same solid again reads the same
@@ -1489,7 +1538,16 @@ def structure(study, design: str = "sized", pitch: float | None = None, rounds: 
                      on_progress=lambda e, k=k: say(dict(e, round=k)))
         it.holding = r.get("holding", it.holding)
         mesh, lost = solid(it, r["ribs"], fillet=make["fillet"], pitch=0.3 * width)
-        loose = hanging(study, mesh, wall) if k == 0 else []
+        loose = [] if sound else hanging(study, mesh, wall)
+        sound = not loose
+        if loose and not it.tied and k + 1 < rounds:
+            say({"message": "tying to the wall: " + ", ".join(f"{q['id']} at {q['at']}" for q in loose), "round": k})
+            it.tie(loose)
+            known, last, it.laid = {}, None, None
+            if design != "baseline":
+                it.prepare(it.crossed(it.layout(pitch=pitch)))
+                axes = mirrored(it)
+            continue
         if loose:
             raise ValueError("the thinnest wall this process makes is %g mm, and less than that holds: " % wall
                              + "; ".join(f"{q['id']} at {q['at']}" for q in loose))
@@ -1607,7 +1665,7 @@ def design(study_path: str, out_dir: str, plain_dir: str, rounds: int = 5, on_pr
             return
         worst = e["at"][int(np.argmax(e["use"]))] if e.get("use") else ""
         done = (f"round {e['round'] + 1}: {e['mass']:.2f} g, safety factor {e['safetyFactor']:.2f} on tetrahedra at {worst}"
-                if "safetyFactor" in e else "sizing ribs: " + ", ".join(
+                if "safetyFactor" in e else e["message"] if "message" in e else "sizing ribs: " + ", ".join(
                     f"{k} {v:.3g}" for k, v in e.items() if isinstance(v, (int, float)) and k != "round"))
         on_progress(dict(e, stage="design", message=done), None)
 

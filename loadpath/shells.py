@@ -2624,12 +2624,9 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
             # beside the port the opening is cut out of this face too: thick enough that a whole pad is left outside
             # it (0.5 of 1.2 mm was, on the sensor puck), and clear of its silhouette until that far past the
             # opening's end, where a film was left between two cuts
-            here = np.asarray(sock.bounds(), float)
-            past = [float(np.max(np.asarray(q.bounds()) @ d) - np.max(here @ d)) for o, q in zip(deep, ports)
-                    if abs(np.asarray(_leg_direction(o.get("inward", "+z"), "inward"), float) @ d) < 0.5
-                    and (np.minimum(here[1], q.bounds()[1]) > np.maximum(here[0], q.bounds()[0])).all()]
-            m = bearing_pad(sock, d, 0.0, pad_t + max([0.0, *past]), within=_Within(ext, halves[sd]),
-                            avoid=[P["plug"]] + others + ports)
+            past = _overhang(sock, d, [q for o, q in zip(deep, ports) if abs(np.asarray(_leg_direction(
+                o.get("inward", "+z"), "inward"), float) @ d) < 0.5], pad_t)
+            m = bearing_pad(sock, d, 0.0, pad_t + past, within=_Within(ext, halves[sd]), avoid=[P["plug"]] + others + ports)
             if m is None:
                 warnings.append(f"capture {cid}: no room left for the {sd}'s face on the {r['d']} side "
                                 f"({r['name']}); the plan said there was")
@@ -2654,6 +2651,9 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
             und = [r["name"] for r in pl["loads"] if r["ok"] is None]
             warnings.append(f"capture {cid}: {', '.join(und)} can have no face in any assembly (the plug's way): "
                             "check the socket's datasheet and give connector.retention")
+    if lip and pads["cover"]:
+        lip["gapsForCapture"] = _break_lip(out_dir, _pad_breaks(
+            [shape_from_spec(q["shape"], out_dir).to_manifold() for q in pads["cover"]], C.n, c_fit), "a socket's faces")
     res = study.get("resolution") or {}
     reach = 0.5 * float(res.get("pitch") or study.get("minMember") or 1.0)
     for side in ("base", "cover"):
@@ -3142,6 +3142,65 @@ def _open_ports(study, solids, ext, t, base_dir) -> list:
     return out
 
 
+def _break_lip(out_dir, cuts_of, what: str) -> int:
+    """Take breaks out of the lip and its room, in their files: `cuts_of(solid, more)` gives the solids to take out of
+    one, `more` mm wider than asked. How many there were."""
+    from .shapes import closed_in_file, shape_from_spec, trimesh_from_manifold
+    gaps = 0
+    for name in ("lip", "lip-room"):
+        path = os.path.join(out_dir, "cad", f"{name}.stl")
+        m = shape_from_spec({"type": "mesh", "path": path}).to_manifold()
+        # (a box's face can fall on the lip's own edges and leave slivers that close
+        # up in the file: a few hundredths wider and it does not)
+        for wider in (0.0, 0.03, 0.07, 0.13, 0.2):
+            cuts = cuts_of(m, wider)
+            left = m
+            for b in cuts:
+                left = left - b
+            whole = closed_in_file(trimesh_from_manifold(left)) if cuts else None
+            if whole is not None or not cuts:
+                break
+        gaps = max(gaps, len(cuts))
+        if cuts:
+            _write_closed(whole if whole is not None else trimesh_from_manifold(left), path,
+                          "the " + name.replace("-", " ") + f" with its breaks for {what}")
+    return gaps
+
+
+def _overhang(sock, d, ports, most: float) -> float:
+    """How far past the socket's face toward d its opening runs, mm; 0 where that is over `most`: a face that thick
+    stands wholly inside the opening there, and is no thicker for it."""
+    lo, hi = np.asarray(sock.bounds(), float)
+    k = int(np.argmax(np.abs(d)))
+    ax = [np.linspace(lo[i], hi[i], 25) for i in range(3)]
+    ax[k] = np.array([hi[k] if d[k] > 0 else lo[k]])
+    F = np.stack(np.meshgrid(*ax, indexing="ij"), -1).reshape(-1, 3)
+    far = 0.0
+    for q in ports:
+        inside = [s for s in np.arange(0.0, most + 0.05, 0.05) if (q.sdf(F + s * d) < 0).any()]
+        if inside and inside[-1] < most:
+            far = max(far, float(inside[-1]) + 0.05)
+    return far
+
+
+def _pad_breaks(pads, n, clear):
+    """`_break_lip`'s cuts for the cover's socket faces (manifolds): where one meets the lip, a box round what meets
+    it, right through along the lift. The lip ran between a watch's wall and its plug's stops, and its room cut them
+    back to a bridge 0.6 mm thick (#203)."""
+    import manifold3d as m3d
+
+    def cuts(m, more):
+        out = []
+        for q in pads:
+            both = q ^ m
+            if both.volume() > 1e-3:
+                b = np.array(both.bounding_box()).reshape(2, 3)
+                far = clear + more + 20.0 * np.abs(np.asarray(n, float))
+                out.append(m3d.Manifold.cube(tuple(np.ptp(b, axis=0) + 2 * far)).translate(tuple(b[0] - far)))
+        return out
+    return cuts
+
+
 def _draw_mounts(study, mounting, C, where, paths, halves, ext, t, c_fit, lip, snaps, screws, r_ring, r_sleeve,
                  out_dir, base_dir):
     """mounts.draw for the two halves: ({region: half}, report, warnings).
@@ -3215,25 +3274,8 @@ def _draw_mounts(study, mounting, C, where, paths, halves, ext, t, c_fit, lip, s
     if lip:
         # the lip breaks where one of the cover's ribs comes down through it,
         # as it does at a snap
-        gaps = 0
-        for name in ("lip", "lip-room"):
-            path = os.path.join(out_dir, "cad", f"{name}.stl")
-            m = shape_from_spec({"type": "mesh", "path": path}).to_manifold()
-            # (a box's face can fall on the lip's own edges and leave slivers that close
-            # up in the file: a few hundredths wider and it does not)
-            for wider in (0.0, 0.03, 0.07, 0.13, 0.2):
-                cuts = [b for f, b in mt.clear_boxes(r["result"], "cover", c_fit + wider) if (f["solid"] ^ m).volume() > 1e-3]
-                left = m
-                for b in cuts:
-                    left = left - b
-                whole = closed_in_file(trimesh_from_manifold(left)) if cuts else None
-                if whole is not None or not cuts:
-                    break
-            gaps = max(gaps, len(cuts))
-            if cuts:
-                _write_closed(whole if whole is not None else trimesh_from_manifold(left), path,
-                              "the " + name.replace("-", " ") + " with its breaks for ribs")
-        lip["gapsForMounts"] = gaps
+        lip["gapsForMounts"] = _break_lip(out_dir, lambda m, more: [
+            b for f, b in mt.clear_boxes(r["result"], "cover", c_fit + more) if (f["solid"] ^ m).volume() > 1e-3], "ribs")
     if r["empty"]:
         got, w_ = mounting["cradles"](r["empty"])
         study["preserve"] += [{"id": f"mount-{k}", "shape": v} for k, v in got.items()]
