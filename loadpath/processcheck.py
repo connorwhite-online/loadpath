@@ -205,6 +205,9 @@ def _really_formed(sdf, pts, min_wall, pitch, sample=5) -> bool:
     """Does a ball of `min_wall` fit in the part itself over each of `pts`?
     Up to `sample` of them, spread through the piece, each climb the distance
     field to the middle of their wall, no further than the ball reaches."""
+    # a cell the grid filled whose middle lies outside the part is no material: past a bar's free corner no ball comes near it
+    own = np.asarray(sdf(pts), float) <= 0
+    pts = pts[own] if own.any() else pts
     pts = pts[np.linspace(0, len(pts) - 1, min(sample, len(pts))).astype(int)]
     ways = np.array([(i, j, k) for i in (-1, 0, 1) for j in (-1, 0, 1) for k in (-1, 0, 1)], float)
     at, best, step = pts.copy(), -np.asarray(sdf(pts), float), 0.25 * min_wall

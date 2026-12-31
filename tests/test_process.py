@@ -89,6 +89,17 @@ def test_a_rib_drawn_at_the_minimum_itself_forms():
         assert w["ok"] is ok, (right, w)
 
 
+def test_a_free_bar_drawn_at_the_minimum_forms_to_its_corner():
+    """A 1.0 mm snap bar's free end filled a grid cell whose middle lay 0.25 mm outside the bar's corner, further than a ball inside
+    comes near, and a sound Raspberry Pi case was failed for 19 mm^3 of wall at 0.6 mm (#168). 0.8 mm thick, it still fails."""
+    from loadpath.processcheck import _really_formed
+    from loadpath.shapes import shape_from_spec
+    cells = np.stack(np.meshgrid([29.8, 30.2], np.arange(20.05, 28.2, 0.4), [11.02, 11.42, 11.82, 12.22], indexing="ij"), -1).reshape(-1, 3)
+    for top, ok in ((12.03, True), (11.83, False)):
+        bar = shape_from_spec({"type": "box", "min": [29.21, 15.0, 11.03], "max": [30.25, 27.87, top]})
+        assert _really_formed(bar.sdf, cells, 1.0, 0.4, sample=len(cells)) is ok, top
+
+
 def test_a_wall_running_through_the_search_box_is_not_thin():
     """The thin-wall reading works in a box round each cluster of thin
     cells. A 2 mm ring running out through that box's face read as a wall
