@@ -34,7 +34,8 @@ def build():
     pad, eye = disc(5.0, 7.9, 9.5), disc(0.8, -4.0, -2.0)
     meshes = {"exterior": minus(union([lower, upper]).convex_hull, pad, eye), "pad": pad, "eye": eye, "board": board,
               "light": light, "battery": cell, "motor": motor, "contact": contact}
-    meshes.update({f"magnet-{i}": m for i, m in enumerate(magnets)})
+    # the maker leaves 0.4 mm of aluminium over each magnet; the brief's nylon wall is 0.8, so there they sit 0.8 lower
+    meshes.update({f"magnet-{i}": m.copy().apply_translation([0, 0, -0.8]) for i, m in enumerate(magnets)})
     mags = [f"magnet-{i}" for i in range(len(magnets))]
     brief = {
         "name": "omi",
@@ -65,6 +66,7 @@ def build():
             {"id": "contact", "shape": "../contact.stl", "installedOn": "upper", "mass": 0.0003, "held": "glue"},
             {"id": "battery", "shape": "../battery.stl", "mass": 0.003, "kind": "coin-cell"},
             {"id": "motor", "shape": "../motor.stl", "mass": 0.0004},
-            *[{"id": k, "shape": f"../{k}.stl", "mass": 0.00016, "held": "glue"} for k in mags]],
+            *[{"id": k, "shape": k + ".stl", "mass": 0.00016, "held": "glue"} for k in mags]],
         "openings": []}
-    return brief, meshes, {"lower": lower, "upper": upper, "frame": frame}, product
+    return brief, meshes, {"lower": lower, "upper": upper, "frame": frame,
+                           **{f"magnet-{i}": m for i, m in enumerate(magnets)}}, product
