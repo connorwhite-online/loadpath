@@ -1565,7 +1565,10 @@ def _bar(S: dict, k: float, force: float, goal: float, st: dict, strain: float, 
 def _bar_carries(B: dict, st: dict, beside) -> tuple:
     """The pull (N) on its tooth a lip bar's root carries, and its post,
     where the pull passes `beside` (mm) the line of the root: half the bar's
-    width, or what a bend in the wall makes it."""
+    width, or what a bend in the wall makes it. st["post"]: what the material
+    takes across the slit the post stands over, less than in its plane where
+    the half prints flat, for it stands across the layers. (A room sensor's
+    2.9 mm post, 2 mm beside the pull: 1.7 N here, 2.4 on tetrahedra.)"""
     from .verify import STRESS_ALLOWANCE
     allow, w, ends, h = st["inPlane"] / STRESS_ALLOWANCE, B["width"], B["ends"], B["height"]
     arm = B["a"] + 0.5 * B["tooth"] if ends == 1 else 0.25 * B["a"]
@@ -1574,7 +1577,7 @@ def _bar_carries(B: dict, st: dict, beside) -> tuple:
     bend, twist = 6.0 * arm / (w * h ** 2), beside / ends / (0.25 * h * w ** 2)
     # the post: bent in the wall's plane and across it, and pulled
     post = 6.0 * (arm + 0.5 * p / ends) / (w * p ** 2) + 6.0 * beside / ends / (p * w ** 2) + 1.0 / (ends * w * p)
-    return allow / np.sqrt(bend ** 2 + 3.0 * twist ** 2), allow / post
+    return allow / np.sqrt(bend ** 2 + 3.0 * twist ** 2), st.get("post", st["inPlane"]) / STRESS_ALLOWANCE / post
 
 
 def _lip_snaps(ext, C, t, frames, s, total, comps, S, defl, allow, seam, o, study, pkind, build, min_member, margin,
@@ -1596,7 +1599,8 @@ def _lip_snaps(ext, C, t, frames, s, total, comps, S, defl, allow, seam, o, stud
     holes = [shape_from_spec(q["shape"] if "shape" in q else q, base_dir) for q in skin.get("openings") or []]
     run = np.arange(1.5, float(np.ptp(np.array(ext.bounds()) @ np.abs(np.asarray(C.n, float)))), 1.5)
     # printed flat in filament, a bar held at both ends is a bridge; a long one, or one with a free end, needs a prop
-    flat = pkind == "fdm" and (build is None or abs(float(np.asarray(build) @ np.asarray(C.n, float))) > 0.7)
+    layered = build is None or abs(float(np.asarray(build) @ np.asarray(C.n, float))) > 0.7
+    flat, st = pkind == "fdm" and layered, {**st, "post": min(st["inPlane"], st["across"] if layered else math.inf)}
     levels = np.arange(0.0, 8.01, 0.25)
     normals, O = np.array([f.u for f in frames]), np.array([f.o for f in frames])
     # the bar may stand on either half; for the cover's the cut is looked at from the other side

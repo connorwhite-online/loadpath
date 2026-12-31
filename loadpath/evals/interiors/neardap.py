@@ -8,7 +8,8 @@ As built: the board lies on two rails under its long edges, 0.3 mm clear at its 
 wall; four snap legs reach down from the lid into windows in the side walls; a pad on the lid stops the shield 0.6 mm up.
 
 Assumed: board with parts 8 g; PETG; carried in a pocket. The lettering is left off the outside, and so is the cable-tie
-tunnel under the board. The headers stand 2.1 mm proud of the lid by design.
+tunnel under the board. The headers stand 2.1 mm proud of the lid by design,
+in slots the maker cut 0.11 mm clear of them at the USB end: hence the board's small margin.
 """
 from __future__ import annotations
 
@@ -48,7 +49,7 @@ def build():
                        "two buttons under their holes. It snaps together without screws and survives a drop.",
         "exterior": "exterior.stl", "skin": 1.2, "openings": ports,
         "components": [
-            {"id": "board", "shape": "board.stl", "mass": 0.007, "watts": 0.5, "rotate": "none", "margin": 0.15,
+            {"id": "board", "shape": "board.stl", "mass": 0.007, "watts": 0.5, "rotate": "none", "margin": 0.05,
              "through": ["pins-left", "pins-right"]},
             {"id": "usbc", "shape": "usbc.stl", "installedOn": "board", "mass": 0.001, "margin": 0.15,
              "alignTo": {"opening": "port", "face": "-y", "recess": 0.42}}],

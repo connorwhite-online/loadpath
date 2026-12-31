@@ -344,6 +344,16 @@ def test_the_lip_stands_clear_of_an_opening():
     assert not any("strip" in w for w in r["report"]["warnings"])
 
 
+def test_a_bars_post_is_sized_across_the_layers():
+    """Printed flat, the post a bar hangs from is bent across its layers: a room sensor's broke at half its 5 N."""
+    from loadpath import shells
+    S = {"deflection": 0.95, "undercut": 0.9, "target": 0.25, "clearance": 0.25, "least": 0.15, "leadAngle": 30.0, "play": 0.05}
+    st = {"inPlane": 47.0, "across": 23.0}
+    flat, side = (shells._bar(S, 4, 20.0, 1.5, {**st, "post": q}, 0.0306, 1.0, 1.0, 1) for q in (23.0, 47.0))
+    assert min(flat["strength"], side["strength"]) >= 0.999 * 7.5 and flat["post"] > 1.3 * side["post"]
+    assert shells._bar_carries({**flat, "post": flat["height"]}, {**st, "post": 23.0}, 2.0)[1] < 3.0
+
+
 def test_a_shallow_lid_still_shows_its_wall():
     """Under a flat lid 1.4 mm deep the nearest skin at the seam is the lid itself, not the wall: the bar came out empty
     and stopped the run (#179)."""
@@ -375,6 +385,7 @@ def test_verify_snap_on_cut_cells():
 
 TESTS = [test_snap_numbers, test_oriented_box, test_split_given_cut_with_snaps, test_screws_and_holes,
          test_search_avoids_and_tall_parts, test_lip_snaps_close_and_catch, test_a_bar_round_a_corner_is_as_long_as_it_was_sized,
+         test_a_bars_post_is_sized_across_the_layers,
          test_a_shallow_lid_still_shows_its_wall,
          test_verify_snap_on_cut_cells]
 
