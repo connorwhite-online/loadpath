@@ -430,7 +430,7 @@ class MeshShape(Shape):
         return grid
 
     def _build_grid(self):
-        from scipy import ndimage
+        from .edtops import edt
         from .verify import voxelize
 
         # a study names its skin once per region cut from it, each read from the file as its own shape: the tool
@@ -449,7 +449,7 @@ class MeshShape(Shape):
         pad = max(4, int(np.ceil(self._out / pitch)) + 2)
         solid = np.pad(solid, pad)
         origin = origin - pad * pitch
-        dist = (ndimage.distance_transform_edt(~solid) - ndimage.distance_transform_edt(solid)) * pitch
+        dist = (edt(~solid) - edt(solid)) * pitch
         dist -= 0.5 * pitch * np.sign(dist)   # EDT is centre to centre; the surface is between
         if self._band:
             dist = self._exact_band(dist, origin, pitch, self._band)
@@ -1108,7 +1108,7 @@ class Sweep(Shape):
         shifted copies point by point instead took 14 GB and minutes in the
         delivered mesh's isosurface (a board's two-leg path on the touch
         microphone)."""
-        from scipy import ndimage
+        from .edtops import edt
         m, off = self._mesh_base()
         dist, origin, pitch = m._ready_grid()
         # a small part swept a long way (a USB-C plug's way out across a
@@ -1141,7 +1141,7 @@ class Sweep(Shape):
             c = np.concatenate([np.zeros_like(c[:1]), c], axis=0)
             idx = np.arange(solid.shape[0])
             swept = (c[idx + 1] - c[np.maximum(idx - n, 0)]) > 0
-            d = (ndimage.distance_transform_edt(~swept) - ndimage.distance_transform_edt(swept)) * pitch
+            d = (edt(~swept) - edt(swept)) * pitch
             d -= 0.5 * pitch * np.sign(d)
             self._grid = (self._levelled(d, value, 0, n, 1, pitch), org, pitch)
             self._frame = Q
@@ -1167,7 +1167,7 @@ class Sweep(Shape):
         else:
             hi_i, lo_i = np.minimum(idx + n + 1, N), idx
         swept = (np.take(c, hi_i, axis=k) - np.take(c, lo_i, axis=k)) > 0
-        d = (ndimage.distance_transform_edt(~swept) - ndimage.distance_transform_edt(swept)) * pitch
+        d = (edt(~swept) - edt(swept)) * pitch
         d -= 0.5 * pitch * np.sign(d)
         self._grid = (self._levelled(d, value, k, n, sg, pitch), org, pitch)
 
