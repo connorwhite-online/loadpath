@@ -345,6 +345,12 @@ sizing) passes through to `cooling.py`. The exterior can be any mesh,
 STEP, a generated mesh that needs repair, or an SDF: `handoff`'s intake
 (`exterior.py`) cleans it first.
 
+For two milled cups, give `"material": "6061-t6", "process": "milling", "split": {"normal": "z"}`.
+The split search uses flat axis planes. Each half takes one 3-axis setup through its open face
+(`+z` on the base, `-z` on the cover in this example). Use the two half studies for design.
+By default access checks the cutter centreline. Give the smallest cutter in mm with
+`"process": {"type": "milling", "toolDiameter": 2}` to include its radius.
+
 ## The example
 
 `examples/enclosure/sensor_puck.py` writes a generic handheld sensor puck

@@ -377,6 +377,39 @@ def _abs_paths(v, base_dir):
     return v
 
 
+def _cup_milling(brief):
+    """Check the process before opening any CAD. Each cup gets one setup at the split."""
+    from .spec import PROCESSES, _no_process, _process
+
+    process = brief.get("process")
+    if process is not None and not isinstance(process, (str, dict)):
+        raise ValueError("process must be a name or an object with a type")
+    opts = dict(process) if isinstance(process, dict) else {"type": process}
+    kind = str(opts.pop("type", "")).lower()
+    if kind != "milling":
+        if not _no_process(process) and kind not in PROCESSES:
+            choices = sorted([*PROCESSES, "milling"])
+            raise ValueError(f"process.type must be one of {choices}, got {kind!r}")
+        _process(process)
+        return None
+
+    from .manufacture import parse_milling
+    from .shells import _axis
+
+    split = brief.get("split")
+    if not split or split.get("seam") or split.get("steps") or split.get("search", "flat") != "flat":
+        raise ValueError("milling needs a flat split across x, y or z, one setup per cup")
+    if split.get("normal") not in (None, "auto"):
+        _axis(split["normal"])
+    if brief.get("printDirection") is not None:
+        raise ValueError("milling cannot use printDirection")
+    if opts.keys() - {"toolDiameter", "rates"}:
+        raise ValueError("milling takes toolDiameter and rates. The split sets the 3-axis cutter directions")
+    milling = {"axes": 3, **opts}
+    parse_milling(milling)
+    return milling
+
+
 def enclosure(brief: dict, base_dir: str | None, out_dir: str, on_progress=None) -> dict:
     """Brief in; a study, a placement and a report out (files under
     out_dir: cad/<component>.stl in product coordinates, the study). See the
@@ -393,6 +426,7 @@ def enclosure(brief: dict, base_dir: str | None, out_dir: str, on_progress=None)
     if bad:
         raise ValueError("enclosure brief: " + "; ".join(
             f"{x.get('path', '')}: {x.get('message', '')}".strip(": ") for x in bad))
+    milling = _cup_milling(brief)
     # a connector load that can't say which way its plug comes out used to
     # fail only after placement and assembly (half an hour on a product)
     comp_ids = {c.get("id"): c for c in brief.get("components") or []}
@@ -911,7 +945,11 @@ def enclosure(brief: dict, base_dir: str | None, out_dir: str, on_progress=None)
         th = dict(b.get("thermal") or {})
         th["heat"] = list(th.get("heat") or []) + heat
         study["thermal"] = th
-    for k in ("process", "resolution", "maxIterations", "printDirection", "drains", "cooling", "feel"):
+    if milling is not None:
+        study["milling"] = milling
+    elif b.get("process") is not None:
+        study["process"] = b["process"]
+    for k in ("resolution", "maxIterations", "printDirection", "drains", "cooling", "feel"):
         if b.get(k) is not None:
             study[k] = b[k]
     if rattle_targets:
@@ -2059,9 +2097,16 @@ def run_enclosure(brief_path: str, out_dir: str, base_dir: str | None = None, on
                       **({"installedOn": cids[k["id"]]["installedOn"]} if cids[k["id"]].get("installedOn") else {}),
                       **({"connector": k["connector"]} if k.get("connector") else {})}
                      for k in study["keepOut"] if k["id"] in cids and not cids[k["id"]].get("external")]
-            sr = apply_split(study, brief["split"], parts, out_dir=out_dir, base_dir=out_dir)
+            split = brief["split"]
+            if "milling" in study:
+                split = {**split, "search": "flat"}
+            sr = apply_split(study, split, parts, out_dir=out_dir, base_dir=out_dir)
             r["split"] = {}
             for half, hs in sr["studies"].items():
+                if "milling" in study:
+                    from .shells import _axis, _name
+                    axis, sign = _axis(sr["report"]["cut"]["normal"])
+                    hs["milling"]["directions"] = [_name(axis, sign if half == "base" else -sign)]
                 hp = os.path.join(out_dir, f"{study['name']}-{half}.study.json")
                 json.dump(hs, open(hp, "w"), indent=1)
                 r["split"][half] = hp

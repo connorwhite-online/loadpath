@@ -833,3 +833,35 @@ def test_impossible_socket_orientation_reports_the_rule_before_assembly(tmp_path
     with pytest.raises(ValueError, match=r"conn\.alignTo.*board.*\+z.*port"):
         enclosure(b, None, str(tmp_path), on_progress=lambda e, *_: events.append(e))
     assert not any(e["stage"] == "assembly" for e in events)
+
+
+def test_milling_approaches_each_cup_through_its_open_face(tmp_path):
+    from loadpath.enclosure import run_enclosure
+    from loadpath.spec import study_from_dict
+
+    b = {"name": "cups", "placement": {"pitch": 1}, "material": "6061-t6",
+         "process": {"type": "milling", "toolDiameter": 2},
+         "exterior": {"type": "box", "min": [-16, -12, -10], "max": [16, 12, 10]},
+         "components": [{"id": "board", "shape": {"type": "box", "min": [-7, 2, -1], "max": [7, 8, 1]},
+                         "place": "given", "mass": 0.003}],
+         "loads": {"drop": {"g": 100, "faces": ["-z"]}}, "split": {"normal": "-y", "at": 0, "lip": False}}
+    path = tmp_path / "brief.json"
+    path.write_text(json.dumps(b))
+    result = run_enclosure(str(path), str(tmp_path / "out"))
+    for half, sign in (("base", -1), ("cover", 1)):
+        p = Path(result["split"][half])
+        study = study_from_dict(json.loads(p.read_text()), base_dir=str(p.parent))
+        assert study.process is None and study.access.kind == "milling"
+        assert study.access.directions == [(1, sign)] and study.access.tool_radius == 1
+
+
+def test_unsupported_process_fails_before_reading_cad(tmp_path):
+    import pytest
+
+    brief = {"exterior": "missing.stl", "components": [{"id": "a", "size": [1, 1, 1]}]}
+    for process, split, why in [("unknown", {}, "process.type"), ("milling", {}, "flat split"),
+                                ("milling", {"normal": [1, 1, 0]}, "split.normal"),
+                                ({"type": "milling", "toolDiameter": -1}, {"normal": "z"}, "toolDiameter")]:
+        with pytest.raises(ValueError, match=why):
+            enclosure(dict(brief, process=process, split=split), None, str(tmp_path / "out"))
+    assert not (tmp_path / "out").exists()
