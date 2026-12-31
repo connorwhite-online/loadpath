@@ -207,12 +207,12 @@ def minus(a, *cuts):
     return sound(_manifold(a) - m3.Manifold.batch_boolean([_manifold(c) for c in cuts], m3.OpType.Add))
 
 
-def write(name: str, out: str, as_built: bool = False) -> str:
+def write(name: str, out: str, as_built: bool = False, build=None) -> str:
     """Write product `name` into `out`; returns the brief's path. `as_built`: the components fixed where the maker put
     them, so only the interior round them is loadpath's."""
     out = os.path.abspath(out)
     os.makedirs(os.path.join(out, "original"), exist_ok=True)
-    brief, meshes, original, product = importlib.import_module(f"{__name__}.{name}").build()
+    brief, meshes, original, product = (build or importlib.import_module(f"{__name__}.{name}").build)()
     for k, m in meshes.items():
         sound(_manifold(m)).export(os.path.join(out, k + ".stl"))
     for k, m in original.items():

@@ -9,7 +9,8 @@ screws through the board hold board, cell and frame together; the lower cup snap
 
 Assumed: cell 3 g, board 1 g, motor 0.4 g, magnets 0.16 g each (7.5 g/cm^3); 500 g drops (a pendant on a hard floor). Mill +-0.05 mm (ISO 2768-f).
 Left out: the silicone band, the charging flex, the cell's wires, the acoustic meshes, and the board's six spring pins (they touch the
-floor by design). The brief lets loadpath mill what the resin frame does, into the two cups.
+floor by design). The brief asks for the same outside in two printed nylon halves that also do the frame's work: `loadpath enclosure`
+designs printed parts only (2026-12-31).
 """
 from __future__ import annotations
 
@@ -36,7 +37,7 @@ def build():
     mags = [f"magnet-{i}" for i in range(len(magnets))]
     brief = {
         "name": "omi",
-        "description": "A pendant milled from aluminium in two halves: keep the outside, hold the board with its light at the "
+        "description": "A pendant printed in nylon (MJF) in two halves: keep the outside, hold the board with its light at the "
                        "hole, the cell, the motor and the four magnets that find the charger. It survives a drop.",
         "exterior": "exterior.stl", "skin": 0.8,
         "openings": [{"id": "pad", "shape": "pad.stl", "inward": "-z"}, {"id": "eye", "shape": "eye.stl", "inward": "+z"}],
@@ -51,7 +52,7 @@ def build():
         "split": {"normal": "z", "search": "flat"},
         "rest": "-z",
         "loads": {"drop": {"g": 500, "faces": ["-z", "+z", "-x", "+x"]}},
-        "material": "6061-t6", "process": "milling", "minMember": 0.8, "goal": {"safetyFactor": 1.5}, "resolution": {"pitch": 0.35}}
+        "material": "pa12", "process": "mjf", "minMember": 0.8, "goal": {"safetyFactor": 1.5}, "resolution": {"pitch": 0.35}}
     product = {
         "name": "omi-original", "exterior": "../exterior.stl",
         "parts": [{"id": "upper", "shape": "upper.stl", "process": "milling", "material": "6061-t6", "accuracy": 0.05},
