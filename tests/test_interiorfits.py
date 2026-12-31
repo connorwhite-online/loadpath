@@ -43,7 +43,7 @@ def test_play_to_draw_is_the_chain_by_hand():
 
 def test_one_side_is_half_the_seat_and_leaves_growth_out():
     gap, why = side_gap({"id": "lipo"}, (30, 20, 4), "pa12", "sls")
-    assert gap == pytest.approx([math.hypot(0.3, 1.0) / 2, math.hypot(0.3, 0.5) / 2, math.hypot(0.3, 0.3) / 2], abs=6e-4) and why.startswith("half")
+    assert gap == pytest.approx([math.hypot(0.3, 1.0) / 2, math.hypot(0.3, 0.5) / 2, math.hypot(0.3, 0.3) / 2], abs=6e-4) and why.startswith("half") and why.count("http") <= 1 and "+-1, 0.5, 0.3 mm" in why
     gap, why = side_gap({"id": "board"}, (30, 20, 1.6), "tpu88a", "sls")
     assert gap == [0.5] * 3 and "soft" in why
     assert "no published accuracy" in side_gap({"id": "board"}, (30, 20, 1.6), "vero", "jetting")[1]

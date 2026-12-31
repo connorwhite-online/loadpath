@@ -180,7 +180,9 @@ def side_gap(c: dict, size, material=None, process=None) -> tuple[list, str]:
     rows = seat_play(c, size, material, process)
     if rows[0]["worst"] is None:
         return [0.5] * 3, rows[0]["from"][0]
-    return [r["side"] for r in rows], "half the seat's play by RSS: " + "; ".join(dict.fromkeys(x for r in rows for x in r["from"]))
+    tol, src, _ = tolerance_of(c, size)
+    why = f"half the seat's play by RSS: {rows[0]['from'][0]}; +-{', '.join(f'{t:g}' for t in tol)} mm along x, y, z: {src}"
+    return [r["side"] for r in rows], why
 
 
 # --- a finished product ----------------------------------------------------

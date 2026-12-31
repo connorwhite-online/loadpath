@@ -88,6 +88,7 @@ The one-in-six line is the interior grade's ([INTERIOR.md](INTERIOR.md)), and it
 | Tiny watch | 8 | 13 | 0 | low button along z, 0.14 mm: 15% |
 | Ubo Pod | 1 | 0 | 2 | Pi along y and z, no play in its milled slots. The Pi is boxes from its drawing, so this may be the model; its Ethernet port is `unmeasured` (the whole board stands for the connector) |
 | Sensor puck, ours (2026-12-31 `--quick`, before the layout and mounts use these gaps) | 9 | 1 | 5 | board, battery and motor drawn with no play: half would not go in without force |
+| The same puck with these gaps (2026-12-31, main) | 13 | 0 | 0 | at 67 mm long instead of 84: 11 hold, 2 tight (board along x and y, about 0.35 mm drawn of the 0.36 needed) |
 
 None holds at worst case throughout, so a limit of RSS alone would fail all of them. `tight` is a warning, not a pass mark to design to: `seat_play` and `side_gap` in `loadpath/interiorfits.py` give the gaps a new design should draw, which hold by RSS.
 
