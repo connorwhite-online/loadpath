@@ -36,7 +36,10 @@ Everything is where it sits in the closed product, in mm. `installedOn`
 parts move as one. `external: true` marks a door or cover given as a
 component. `held` is a fastening the geometry does not show (a screw, tape);
 it is taken as said and reported as `declared`. `insertFrom` is a way in
-with more than one leg, as an enclosure study writes it. A part whose
+with more than one leg, as an enclosure study writes it. A taped or glued
+component comes away with the printed part it lies on; name another with
+`installedOn`. `connector: "usb-c"` says which plug a port takes (read from
+the id when it says USB-C). A part whose
 material and process have no published accuracy needs `accuracy` (+- mm).
 
 ## The report
@@ -57,10 +60,12 @@ under the same `format`.
 
 | measure | what is read | limit |
 |---|---|---|
+| `holding` | how far each turn about x, y and z moves its farthest point before a stop | 2 x floor held; later warns, never fails |
 | `holding` | each direction: how far the part slides before it meets a stop; a stop is a printed part, or a component itself held that way, never a pouch cell | 2 x floor, plus a cell's `growth` |
-| `clearance` | play across each pair of stops; depth of any part inside another | at least floor, plus a cell's `growth` |
-| `openings` | the port's face against the opening in front of it: centring, room round it, share covered, depth | floor |
-| `assembly` | taken apart by straight pulls (or the given way in, walked on the delivered parts); what closes the product is fastened | it fits |
+| `clearance` | play across each pair of stops; depth of any part inside another | at least floor, plus a cell's `growth`; less warns with the share that jams, under floor / 3 fails (warns where a fastener pulls two parts onto it) |
+| `openings` | the port's face against the opening in front of it: centring, room round it (round its mouth when it stands behind the wall), share covered | floor |
+| `openings` | plug reach: how far the port's face is inside the surface | USB-IF: 0.2 mm, at most 0.45, or an opening the largest overmould fits |
+| `assembly` | taken apart by straight pulls, the given way in, up to three slides and a pull, or a tilt and a slide; a declared snap may flex past its undercut if a beam as long as the part could; what closes the product is fastened | it fits |
 | `walls` | the thinnest wall the process can form; spread of thickness | the process's minimum wall |
 | `space` | how much of the cavity is filled, how far off centre the contents are, plastic | none: `info` |
 
@@ -115,4 +120,26 @@ including the socket. The same ten of 23 judged readings fail before and after
 adding these measurements. The SLS support volume is zero and the housing
 uses 52,210 mm³. No conventional shell was supplied for that run.
 
-Turning in place, plug reach and overmould still need separate checks.
+The measure also fails trapped powder or resin, long thin panels that warp,
+and suction cups in a resin vat (`processcheck`).
+
+## Real products beside the puck
+
+Two printed products that people build, from their makers' own CAD, read
+the same way with the same limits (2026-12-31):
+
+| product | pass | what fails |
+|---|---|---|
+| sensor puck, `loadpath enclosure` | 16 of 26 | loose board, battery and motor; no play in three seats; open door |
+| multisensor (FDM, snap fit) | 14 of 16 | USB-C face 1.3 mm deep in a 9.6 x 3.6 mm opening; a 0.6 mm front skin |
+| TinyWATCH S3 (FDM, screws and a hook) | 34 of 37 | USB-C face 1.9 mm deep in a 10.2 x 4.6 mm opening; the cell stand-in, whose shape is assumed, is 0.9 mm into the back and stops the back tilting off (a 22 x 22 x 3 mm cell does not) |
+
+Both hold every component; the puck holds none. Reading them found faults
+in this check too: a hooked cover, a snap, caps eased by hand, a board drawn
+0.01 mm into its ledge, and a port behind the wall were each failed wrongly,
+and each was fixed by reading more of the geometry, with a test.
+
+## Not read yet
+
+Strain in a snap's own hook, turning and sliding at once, and an FDM skin
+that lies flat on the bed, which can be thinner than a standing wall.

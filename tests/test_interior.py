@@ -44,8 +44,8 @@ def tray(play=0.5, offset=0.0, lid=True, held="snap", ribs=True):
                            "alignTo": {"opening": "usb"}}],
            "openings": [{"id": "usb", "inward": "+x"}]}
     if lid:
-        top = box((60, 40, 2), (0, 0, 20)) + box((30, 20, 20 - b[2] - 1.6 - 3 - play), (b[0], b[1], b[2] + 4.6 + play))
-        top += box((10, 20, 3.5), (b[0] + 18, b[1], b[2] + 1.6 + play))  # a post down to the board itself
+        top = box((60, 40, 2), (0, 0, 20)) + box((29, 20, 20 - b[2] - 1.6 - 3 - play), (b[0] + 1, b[1], b[2] + 4.6 + play))
+        top += box((29, 20, 3.5), (b[0] + 1, b[1], b[2] + 1.6 + play))  # a post down to the board, clear of its port
         out["parts"].append({"id": "lid", "shape": tm(top), "process": "sls", "material": "pa12",
                              **({"held": held} if held else {})})
     return out
@@ -120,8 +120,9 @@ def test_a_pouch_cell_is_never_a_stop():
     d = row(grade(p), "holding", "board")["directions"]["+z"]
     assert d["state"] == "on-cell"
     q = copy.copy(p)
-    q["components"] = p["components"][:-1] + [dict(cell, kind="speaker")]
-    assert row(grade(q), "holding", "board")["directions"]["+z"]["state"] == "on-loose"
+    for by, state in ((None, "on-loose"), ("screw", "held")):               # a stop is worth what holds it
+        q["components"] = p["components"][:-1] + [dict(cell, kind="speaker", held=by)]
+        assert row(grade(q), "holding", "board")["directions"]["+z"]["state"] == state
 
 
 def test_an_unknown_accuracy_is_asked_for_not_guessed():
@@ -173,3 +174,97 @@ def test_no_material_credit_until_both_designs_meet_strength(tmp_path, monkeypat
     assert low["verdict"] == "fail" and low["ratio"] is None
     high = _material(reading)["rows"][0]
     assert high["verdict"] == "pass" and 0 < high["ratio"] < 1
+
+
+
+
+def slot(grip, length=40.0, play=0.4):
+    """A 40 x 20 x 2 board pushed `grip` mm into a slot in a block, `play` mm over it, its sides and end the same."""
+    p = play / 2
+    b = box((length, 20, 2), (0, 0, 0))
+    block = box((grip + 6, 30, 12), (-6, -5, -5)) - box((grip + 1 + p, 20 + play, 2 + play), (-p, -p, -p))
+    stop = box((2, 30, 12), (length + p, -5, -5)) + box((length + 8, 30, 2), (-6, -5, -7))
+    return {"name": "slot", "parts": [{"id": "block", "shape": tm(block + stop), "process": "sls", "material": "pa12"}],
+            "components": [{"id": "board", "shape": tm(b)}]}
+
+
+def test_a_short_grip_stops_every_slide_and_still_lets_the_far_end_swing():
+    # play p in a grip s lets the far end, R from the grip's middle, move about p R / s
+    r = row(grade(slot(6.0)), "holding", "board")
+    assert r["verdict"] == "warn" and r["turns"]["+y"] > 1.0 and r["turns"]["-y"] > 1.0, r
+    r = row(grade(slot(38.0)), "holding", "board")
+    assert r["verdict"] == "pass", r["why"]
+    assert all(t < 2 * FLOOR for t in r["turns"].values()), r["turns"]
+
+
+def test_a_round_part_may_spin_about_its_own_axis():
+    p = tray(lid=False)
+    coin = m3d.Manifold.cylinder(3, 5, circular_segments=48).translate((50, 20, 2))
+    p["components"].append({"id": "coin", "shape": tm(coin)})
+    turns = row(grade(p), "holding", "coin")["turns"]
+    assert turns["+z"] == "round" and turns["+x"] != "round"
+
+
+def test_a_port_too_deep_for_a_small_opening_stops_the_plug_at_the_wall():
+    p = tray()
+    p["components"][1]["connector"] = "usb-c"            # its face 2 mm inside, an 11 x 5 mm opening
+    r = row(grade(p), "openings", "plug reach")
+    assert r["verdict"] == "fail" and r["value"] == pytest.approx(2.0, abs=0.01)
+
+
+def hooked(tongue=2.0, held="screw"):
+    """A lid over a box, its tongue `tongue` mm under a ledge along one edge: it tips up at the other edge, slides back."""
+    base = box((40, 30, 20), (0, 0, 0)) - box((36, 26, 19), (2, 2, 2)) + box((6, 30, 3), (0, 0, 22)) + \
+        box((2, 30, 4), (0, 0, 20)) + (box((42, 34, 21), (0, -2, 0)) - box((40.4, 30.4, 30), (-0.2, -0.2, -1)))
+    lid = box((34 + tongue, 30, 1.6), (6 - tongue, 0, 20.1))             # a 1 mm lip round the other three edges
+    coin = m3d.Manifold.cylinder(3, 5, circular_segments=24).translate((20, 15, 2))
+    return {"name": "hooked", "parts": [
+        {"id": "base", "shape": tm(base), "process": "sls", "material": "pa12"},
+        {"id": "lid", "shape": tm(lid), "process": "sls", "material": "pa12", "held": held}],
+        "components": [{"id": "coin", "shape": tm(coin)}]}
+
+
+def test_a_lid_hooked_under_a_ledge_comes_off():
+    r = row(grade(hooked()), "assembly", "lid")
+    assert r["verdict"] == "pass" and "turn about" in r["why"], r
+
+
+def ridged(by, depth):
+    """A 12 mm deep cap round a plug, a bead `depth` mm deep all round behind a groove, held `by`."""
+    plug = box((40, 30, 20), (0, 0, 0)) - box((30, 20, 24), (5, 5, 2)) - \
+        (box((42, 32, 2), (-1, -1, 10)) - box((40 - 2 * depth, 30 - 2 * depth, 2), (depth, depth, 10)))
+    cap = box((44, 34, 13), (-2, -2, 9)) - box((40.4, 30.4, 12), (-0.2, -0.2, 8.2)) + \
+        (box((41, 31, 1.4), (-0.5, -0.5, 10.3)) - box((40.4 - 2 * depth, 30.4 - 2 * depth, 3), (depth - .2, depth - .2, 9)))
+    coin = m3d.Manifold.cylinder(3, 5, circular_segments=24).translate((20, 15, 2))
+    return {"name": "ridged", "parts": [
+        {"id": "plug", "shape": tm(plug), "process": "fdm", "material": "petg"},
+        {"id": "cap", "shape": tm(cap), "process": "fdm", "material": "petg", "held": by}],
+        "components": [{"id": "coin", "shape": tm(coin)}]}
+
+
+def test_a_declared_snap_flexes_past_its_undercut_and_a_screwed_part_does_not():
+    r = row(grade(ridged("snap", 1.0)), "assembly", "cap")
+    assert r["verdict"] == "pass" and "past its snaps" in r["why"], r
+    assert row(grade(ridged("screw", 1.0)), "assembly", "cap")["verdict"] == "fail"
+    # 13 mm of PETG 1 mm thin bends 3.5 mm at 60% of its yield strain, never 4.4
+    assert row(grade(ridged("snap", 4.4)), "assembly", "cap")["verdict"] == "fail"
+
+
+def test_a_taped_cell_comes_away_with_the_lid_it_lies_on():
+    p = tray()
+    p["components"].append({"id": "cell", "kind": "pouch-cell", "held": "tape", "installedOn": "lid",
+                            "shape": tm(box((20, 14, 3), (20, 13, 12)))})
+    r = grade(p)
+    assert row(r, "assembly", "lid with cell")["verdict"] == "pass"
+    assert row(r, "assembly", "cell off lid")["verdict"] == "pass"
+
+
+def test_a_board_drawn_a_hair_into_its_pad_is_not_pinched_sideways():
+    p = tray()
+    p["components"][0] = dict(p["components"][0], shape=tm(box((30, 20, 1.61), (4, 10, 5.99)) +
+                                                           box((4, 4, 2.5), (20, 18, 3.49))))
+    p["parts"][0] = dict(p["parts"][0], shape=tm(box((60, 40, 20), (0, 0, 0)) - box((56, 36, 20), (2, 2, 2)) +
+                                                 (box((34, 24, 4), (2, 8, 2)) - box((8, 8, 5), (18, 16, 2)))))
+    from loadpath.interior import _Reading
+    t = _Reading(p, None).travel("board")
+    assert t["-z"]["gap"] == 0.0 and t["+y"]["gap"] > 1.0 and t["-y"]["gap"] > 1.0, t

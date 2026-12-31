@@ -32,11 +32,26 @@ together) must be at least
 (root sum square, as tolstack.py). A seat drawn with that play comes out
 with up to twice it; past `ceiling = 2 floor` (plus a cell's declared
 growth) the play has no tolerance left to explain it, and the part is loose,
-not located. SOURCES says where each number was read and when.
+not located. Play under the floor means some pairs jam: with a tolerance
+read as three standard deviations (tolstack.py) the share is Phi(-3 play /
+floor), and it is reported. A real product ships at one in a hundred or so
+(TinyWATCH's button caps, 0.15 to 0.3 mm against a floor of 0.36: eased by
+hand), so that warns; under one standard deviation (floor / 3, one pair in
+six) it fails. That last line is a choice, not a law. SOURCES says where each number was read and when.
 
 A stop only counts if it is a stop: a printed part, or a component that is
-itself held that way. A pouch cell never is one: its compartment must
+itself held that way or declared fastened. A pouch cell never is one: its compartment must
 protect it from mechanical stress (SOURCES "pouch").
+
+**Turning.** A part gripped at one end is stopped six ways and still swings
+at the other: play p in a grip of length s lets a point at reach R move
+about p R / s. So each part is also turned about each axis, both ways, about
+25 pivots across it (its middle, quarters, edges and corners: it turns about
+whichever is easiest), its farthest point moving `ceiling`, then twice that, and so on
+to 45 degrees. It is stopped once something it can rest on is in its way by
+more than floor / 2, the most a seat's face can be off, for every pivot. A
+part stopped within `ceiling` is held; one stopped later has some swing (a
+warning, with how much); one nothing stops is free to turn and fails.
 
 A measure that could not be read says `unmeasured` and why; it never passes.
 A figure with no sourced or derived limit is reported as `info`, with no
@@ -44,7 +59,10 @@ verdict. Checked in tests/test_interior.py against boxes whose play, offset,
 wall and way out are known in closed form. Support and pull checks use
 printcheck and dfm_process. Checked the shared study on identical beams.
 
-Assumed: straight slides along the product's axes; turning is not read yet.
+Assumed: slides along the product's axes and turns about them, one at a time;
+a way out is straight pulls, the way given, up to three slides and a pull, or
+a tilt up to 45 degrees and a slide, with nothing bent except a declared snap;
+"no way" means none of these was found, not that none exists.
 """
 from __future__ import annotations
 
@@ -62,7 +80,8 @@ AXES = ("-x", "+x", "-y", "+y", "-z", "+z")
 TOUCH = 0.05             # mm, enclosure.py's tolerance for one body in another
 
 SOURCES = {
-    "making": {"what": "support volume (zero if supportFree requested), or mould release limits by finish",
+    "making": {"what": "support volume (zero if supportFree requested), powder and resin that cannot leave, panels that "
+                       "warp, suction cups, or mould release limits by finish",
                "from": "loadpath.printcheck, processcheck.RULES, dfm_process.LIMITS and TEXTURE_DRAFT"},
     "strength": {"what": "no more material than the reference with both meeting the study safety factor",
                  "from": "product.conventional and loadpath.verify.verify_part on the same study"},
@@ -80,9 +99,22 @@ SOURCES = {
               "read": "2026-12-31"},
     "statics": {"what": "a push-only support holds a body still only if the body's centre of mass lies over the "
                         "contacts' convex hull", "from": "statics"},
+    "usb-c": {"what": "a plug's overmould is up to 12.35 x 6.5 mm and stands 6.65 mm behind its tip (rev 1.2, table on "
+                      "page 46); continuity is tested with that face 6.20 +-0.20 mm from the socket's datum A (page 59), "
+                      "which is 6.20 mm behind its mouth. So a mouth up to 0.2 mm inside the wall is as tested, up to "
+                      "0.45 mm still lets the plug home on nominal sizes, and past that the opening has to take the overmould",
+              "from": "https://www.usb.org/sites/default/files/USB_Type-C_Compliance_Document_rev_1_2.pdf; datum A to "
+                      "mouth from https://github.com/dudgeon/count-fidget/issues/4 citing the specification's figure 3-1",
+              "read": "2026-12-31"},
     "wall": {"what": "minimum wall of the process and material", "from": "loadpath.processcheck.RULES"},
     "geometry": {"what": "a part goes in or comes out only along a path it fits through", "from": "geometry"},
 }
+
+
+_PIVOTS = np.array([0.5, 0.25, 0.75, 0.0, 1.0])
+# mm: a plug's largest overmould (wide, thin); how far the socket's mouth may sit inside a wall the overmould cannot
+# enter, as tested and at the most (SOURCES "usb-c")
+PLUGS = {"usb-c": {"overmould": (12.35, 6.5), "recess": (0.2, 0.45)}}
 
 
 # ------------------------------------------------------------------ columns
@@ -179,8 +211,13 @@ class Columns:
     def inner(self) -> "Columns":
         """Without the outermost ring of columns."""
         from scipy import ndimage
-        m = ndimage.binary_erosion(self.mask(), np.ones((3, 3), bool)).ravel()
-        return self.take(m[self.cell])
+        if not len(self.cell):
+            return self
+        i, j = self.cell // self.nv, self.cell % self.nv
+        i, j = i - i.min(), j - j.min()
+        m = np.zeros((i.max() + 1, j.max() + 1), bool)          # only its own patch of the grid: this runs often
+        m[i, j] = True
+        return self.take(ndimage.binary_erosion(m, np.ones((3, 3), bool))[i, j])
 
     def uv(self, cell):
         return self.u0 + (cell // self.nv) * self.h, self.v0 + (cell % self.nv) * self.h
@@ -190,6 +227,30 @@ class Columns:
         p = [0.0, 0.0, 0.0]
         p[self.axis], p[(self.axis + 1) % 3], p[(self.axis + 2) % 3] = float(w), float(u), float(v)
         return [round(x, 2) for x in p]
+
+    def moved(self, n) -> "Columns":
+        """Shifted by whole grid steps `n` along x, y, z; nothing is cut again."""
+        a, b = (self.axis + 1) % 3, (self.axis + 2) % 3
+        i, j = self.cell // self.nv + n[a], self.cell % self.nv + n[b]
+        q = (i >= 0) & (i < self.nu) & (j >= 0) & (j < self.nv)
+        d = n[self.axis] * self.h
+        return Columns(self.axis, self.u0, self.v0, self.h, self.nu, self.nv, (i * self.nv + j)[q], self.lo[q] + d,
+                       self.hi[q] + d)
+
+    def across(self, cell, w):
+        """(lo, hi) of the stretch in column `cell` nearest height `w`."""
+        lo, hi = np.zeros(len(cell)), np.zeros(len(cell))
+        for n in range(len(cell)):
+            i, j = np.searchsorted(self.cell, [cell[n], cell[n] + 1])
+            if i < j:
+                q = i + int(np.argmin(np.maximum(self.lo[i:j] - w[n], w[n] - self.hi[i:j])))
+                lo[n], hi[n] = self.lo[q], self.hi[q]
+        return lo, hi
+
+    def wide(self, m: int) -> "Columns":
+        """The same columns on a grid `m` steps wider all round."""
+        return Columns(self.axis, self.u0 - m * self.h, self.v0 - m * self.h, self.h, self.nu + 2 * m, self.nv + 2 * m,
+                       (self.cell // self.nv + m) * (self.nv + 2 * m) + self.cell % self.nv + m, self.lo, self.hi)
 
     def volume(self) -> float:
         return float((self.hi - self.lo).sum() * self.h ** 2)
@@ -212,33 +273,47 @@ def union(cols: list[Columns]) -> Columns:
     return Columns(c0.axis, c0.u0, c0.v0, c0.h, c0.nu, c0.nv, cell, lo, hi)
 
 
+@njit(cache=True)
+def _next(cell, lo, hi, oc, ol, oh, up, slack, out):
+    """Both sorted by column then height; the work goes with the part's columns, not the other's."""
+    for i in range(len(cell)):
+        out[i] = np.inf
+        a, b = 0, len(oc)
+        while a < b:                                        # the other's first stretch in this column
+            m = (a + b) // 2
+            if oc[m] < cell[i]:
+                a = m + 1
+            else:
+                b = m
+        while a < len(oc) and oc[a] == cell[i]:
+            if up and oh[a] > hi[i] - slack:
+                out[i] = max(ol[a] - hi[i], 0.0)
+                break
+            if not up and ol[a] < lo[i] + slack:
+                out[i] = max(lo[i] - oh[a], 0.0)            # the last one below is the nearest
+            a += 1
+
+
 def _gaps(part: Columns, other: Columns, side: int):
     """Per stretch of `part`: the free length from its end on `side` (+1 the
     top) to where `other` next begins, inf when nothing is there; 0 when
     `other` already stands on that end."""
-    n = len(part.cell)
-    if not n or not len(other.cell):
-        return np.full(n, np.inf)
-    end = part.hi if side > 0 else -part.lo
-    lo, hi = (other.lo, other.hi) if side > 0 else (-other.hi, -other.lo)
-    oc = other.cell
-    if side < 0:
-        o = np.lexsort((lo, oc))
-        lo, hi, oc = lo[o], hi[o], oc[o]
-    span = float(max(np.abs(lo).max(), np.abs(hi).max(), np.abs(end).max())) * 4 + 10.0
-    # the first stretch that is not wholly behind the end
-    k = np.searchsorted(hi + oc * span, end - TOUCH + part.cell * span, side="right")
-    ok = k < len(oc)
-    kk = np.minimum(k, len(oc) - 1)
-    ok &= oc[kk] == part.cell
-    return np.where(ok, np.maximum(lo[kk] - end, 0.0), np.inf)
+    out = np.empty(len(part.cell))
+    _next(part.cell, part.lo, part.hi, other.cell, other.lo, other.hi, side > 0, TOUCH, out)
+    return out
 
 
 def _overlap(a: Columns, b: Columns) -> tuple[float, float]:
     """(deepest shared stretch, shared volume) of two bodies."""
+    d, vol = _shared(a, b)
+    return float(d.max(initial=0.0)), vol
+
+
+def _shared(a: Columns, b: Columns):
+    """Per stretch of `a` the longest length it shares with `b`; the volume."""
+    worst, vol = np.zeros(len(a.cell)), 0.0
     if not len(a.cell) or not len(b.cell):
-        return 0.0, 0.0
-    worst, vol = 0.0, 0.0
+        return worst, vol
     first = np.searchsorted(b.cell, a.cell, side="left")
     last = np.searchsorted(b.cell, a.cell, side="right")
     for k in range(int((last - first).max(initial=0))):
@@ -247,12 +322,18 @@ def _overlap(a: Columns, b: Columns) -> tuple[float, float]:
         j = np.minimum(i, len(b.cell) - 1)
         d = np.where(ok, np.minimum(a.hi, b.hi[j]) - np.maximum(a.lo, b.lo[j]), 0.0)
         d = np.maximum(d, 0.0)
-        worst = max(worst, float(d.max(initial=0.0)))
+        worst = np.maximum(worst, d)
         vol += float(d.sum())
     return worst, vol * a.h ** 2
 
 
 # ------------------------------------------------------------------ product
+class _Tri:
+    """Bare triangles where a mesh is asked for."""
+    def __init__(self, triangles):
+        self.triangles = triangles
+
+
 @dataclass
 class _Body:
     id: str
@@ -315,6 +396,8 @@ def product_from_enclosure(out_dir: str, parts: dict | None = None) -> dict:
                       "material": study.get("material")})
     if not found:
         raise ValueError(f"{out_dir}: no delivered part (run `loadpath enclosure ... --run`)")
+    plugs = (brief.get("loads") or {}).get("connector") or []
+    plugs = {c.get("component"): c.get("type") for c in (plugs if isinstance(plugs, list) else [plugs])}
     comps = []
     for k in study.get("keepOut") or []:
         c = said.get(k.get("id"), {} if not said else None)
@@ -323,6 +406,7 @@ def product_from_enclosure(out_dir: str, parts: dict | None = None) -> dict:
         comps.append({"id": k["id"], "shape": k["shape"],
                       **{a: c[a] for a in ("mass", "installedOn", "external", "alignTo", "held", "mount", "kind",
                                            "tolerance", "growth") if a in c},
+                      **({"connector": plugs[k["id"]]} if k["id"] in plugs else {}),
                       **({"insertFrom": k["insertFrom"]} if k.get("insertFrom") is not None else {})})
     sk = study.get("skin") if isinstance(study.get("skin"), dict) else {}
     given = brief.get("openings") or []
@@ -387,7 +471,7 @@ class _Reading:
             a, b = (k + 1) % 3, (k + 2) % 3
             self.frame[k] = (lo[a] - 1.0137 * h, lo[b] - 1.0291 * h, h, int((hi[a] - lo[a]) / h) + 4,
                              int((hi[b] - lo[b]) / h) + 4)
-        self._c = {}
+        self._c, self._made, self.loaded, self.h = {}, {}, {}, h
         kinds = {i: _kind(b.d) for i, b in comps.items()}
         self.kind = {g: next((kinds[i][0] for i in ids if kinds[i][0]), None) for g, ids in self.groups.items()}
         self.assumed = {g: next((kinds[i][1] for i in ids if kinds[i][1]), None) for g, ids in self.groups.items()}
@@ -395,18 +479,51 @@ class _Reading:
     def bodies(self):
         return self.parts + list(self.comps.values())
 
+    def members(self, x) -> list[str]:
+        """The bodies that move together as `x`."""
+        return self.groups.get(x) or self.loaded.get(x) or [x]
+
+    def rides(self, g):
+        """The printed part a taped or glued component comes away with, and
+        whether that was said (`installedOn`) or read (the part it lies on)."""
+        on = self.comps[g].d.get("installedOn")
+        if on in [b.id for b in self.parts]:
+            return on, "as said"
+        if _declared(self, g) not in ("tape", "glue"):
+            return None, None
+        near = []
+        for b in self.parts:
+            faced = 0.0
+            for k in range(3):
+                c, o = self.cols(g, k), self.cols(b.id, k)
+                deep, vol = _overlap(c, o)
+                faced = max([faced, vol / max(deep, TOUCH)] + [
+                    float((_gaps(c, o, side) <= self.fit(g)[1]).sum()) * c.h ** 2 for side in (-1, 1)])
+            near.append((faced, b.id))
+        faced, b = max(near)
+        return (b, "the part it lies on") if faced > 0 else (None, None)
+
+    def mesh(self, i):
+        return self.comps[i].mesh if i in self.comps else next(b.mesh for b in self.parts if b.id == i)
+
     def cols(self, bid, axis) -> Columns:
         if (bid, axis) not in self._c:
-            if bid in self.groups:
-                m = [Columns.of(self.comps[i].mesh, axis, self.frame) for i in self.groups[bid]]
-                self._c[bid, axis] = union(m) if len(m) > 1 else m[0]
-            else:
-                b = next(b for b in self.parts if b.id == bid)
-                self._c[bid, axis] = Columns.of(b.mesh, axis, self.frame)
+            m = [Columns.of(self.mesh(i), axis, self.frame) for i in self.members(bid)]
+            self._c[bid, axis] = union(m) if len(m) > 1 else m[0]
         return self._c[bid, axis]
 
     def solids(self, but=()):
         return [x for x in [b.id for b in self.parts] + list(self.groups) if x not in but]
+
+    def making(self, b) -> dict:
+        """processcheck's read of a powder or resin part, once."""
+        if b.id not in self._made:
+            from .processcheck import check_process
+            pr, mat = b.d.get("process"), b.d.get("material")
+            self._made[b.id] = check_process(b.mesh, pr.get("type") if isinstance(pr, dict) else pr,
+                                             build=b.d.get("build"), slicer=False,
+                                             material=mat.get("name") if isinstance(mat, dict) else mat)
+        return self._made[b.id]
 
     def accuracy(self) -> tuple[float, str]:
         from .dfm_reference import material_entry
@@ -448,6 +565,7 @@ class _Reading:
                     gp = _gaps(c, oc, side)
                     if not len(gp):
                         continue
+                    gp[self._skin(g, o, c, oc, gp)] = np.inf
                     i = int(np.argmin(gp))
                     rows[o] = (float(gp[i]), gp)
                     if gp[i] < best["gap"]:
@@ -457,6 +575,96 @@ class _Reading:
                 best["_touch"] = {o: c.cell[r[1] <= best["gap"] + TOUCH] for o, r in rows.items()}
                 best["_cols"] = c
                 out[("+" if side > 0 else "-") + "xyz"[k]] = best
+        return out
+
+    def _skin(self, g, o, c, oc, gp):
+        """The stretches of `c` that a skin thinner than TOUCH would stop:
+        drawn a hair into the face it rests on, a body still slides along it."""
+        k, at = c.axis, np.flatnonzero(gp <= 0.0)
+        at = at[_shared(c.take(at), oc)[0] > TOUCH]
+        if not len(at):
+            return at
+        # the middle of what they share, looked at along the other two axes
+        i = np.searchsorted(oc.cell, c.cell[at], side="left")
+        lo, hi = np.zeros(len(at)), np.full(len(at), -np.inf)
+        for _ in range(int(np.bincount(oc.cell).max(initial=0))):
+            j = np.minimum(i, len(oc.cell) - 1)
+            ok = oc.cell[j] == c.cell[at]
+            a, b = np.maximum(c.lo[at], oc.lo[j]), np.minimum(c.hi[at], oc.hi[j])
+            new = ok & (b - a > hi - lo)
+            lo, hi = np.where(new, a, lo), np.where(new, b, hi)
+            i = i + 1
+        p = np.zeros((len(at), 3))
+        p[:, k], (p[:, (k + 1) % 3], p[:, (k + 2) % 3]) = 0.5 * (lo + hi), c.uv(c.cell[at])
+        thin = np.zeros(len(at), bool)
+        for a in ((k + 1) % 3, (k + 2) % 3):
+            u0, v0, h, nu, nv = self.frame[a]
+            cell = np.rint((p[:, (a + 1) % 3] - u0) / h).astype(int) * nv + np.rint((p[:, (a + 2) % 3] - v0) / h).astype(int)
+            mine, its = self.cols(g, a).across(cell, p[:, a]), self.cols(o, a).across(cell, p[:, a])
+            both = np.minimum(mine[1], its[1]) - np.maximum(mine[0], its[0])
+            thin |= (both > 0.0) & (both <= TOUCH)
+        return at[thin]
+
+    def turned(self, g, k, axis, angle, pivot, wider=0) -> Columns:
+        """The group's columns along `k` once turned about `axis` through
+        `pivot`, on a grid `wider` steps past the product all round."""
+        u0, v0, h, nu, nv = self.frame[k]
+        frame = {k: (u0 - wider * h, v0 - wider * h, h, nu + 2 * wider, nv + 2 * wider)}
+        a, b = (axis + 1) % 3, (axis + 2) % 3
+        c, s = math.cos(angle), math.sin(angle)
+        cs = []
+        for i in self.members(g):
+            m = self.mesh(i)
+            t = np.array(m.triangles, float) - pivot
+            u, v = t[:, :, a].copy(), t[:, :, b].copy()
+            t[:, :, a], t[:, :, b] = c * u - s * v, s * u + c * v
+            cs.append(Columns.of(_Tri(t + pivot), k, frame))
+        return union(cs) if len(cs) > 1 else cs[0]
+
+    def box(self, x):
+        b = np.array([self.mesh(i).bounds for i in self.members(x)])
+        return b[:, 0].min(axis=0), b[:, 1].max(axis=0)
+
+    def swing(self, g) -> dict:
+        """{turn: how far its farthest point has moved (mm) when it is
+        stopped, inf if nothing stops it; None for a turn that changes
+        nothing (a round part about its own axis)}."""
+        floor, top = self.fit(g)
+        lo = np.min([self.comps[i].mesh.bounds[0] for i in self.groups[g]], axis=0)
+        hi = np.max([self.comps[i].mesh.bounds[1] for i in self.groups[g]], axis=0)
+        stops = [b.id for b in self.parts] + [o for o in self.groups if o != g and _declared(self, o)
+                                              and self.kind.get(o) != "pouch-cell"]
+        out = {}
+        for axis in range(3):
+            a, b = (axis + 1) % 3, (axis + 2) % 3
+            still = {(o, k): _overlap(self.cols(g, k).inner(), self.cols(o, k))[0] for k in (a, b) for o in stops}
+            mid = 0.5 * (lo + hi)
+            near = self.cols(g, a)
+            odd = _overlap(self.turned(g, a, axis, 0.65, mid), near)[1]      # 37 degrees: no polygon's symmetry
+            if odd > 0.98 * near.volume():
+                out["-" + "xyz"[axis]] = out["+" + "xyz"[axis]] = None
+                continue
+            for sign in (-1, 1):
+                live = []
+                for pu in lo[a] + (hi[a] - lo[a]) * _PIVOTS:
+                    for pv in lo[b] + (hi[b] - lo[b]) * _PIVOTS:
+                        q = mid.copy()
+                        q[a], q[b] = pu, pv
+                        live.append((q, math.hypot(max(hi[a] - pu, pu - lo[a]), max(hi[b] - pv, pv - lo[b]))))
+                move, stopped = top, math.inf
+                while live:
+                    # a pivot that has been stopped stays stopped; one past 45 degrees is free
+                    ang = {id(x): move / x[1] for x in live}
+                    if any(v > math.pi / 4 for v in ang.values()):
+                        break
+                    live = [x for x in live if not any(
+                        _overlap(c, self.cols(o, k))[0] > still[o, k] + max(0.5 * floor, TOUCH)
+                        for k in (a, b) for c in [self.turned(g, k, axis, sign * ang[id(x)], x[0]).inner()]
+                        for o in stops)]
+                    if not live:
+                        stopped = move
+                    move *= 2
+                out[("+" if sign > 0 else "-") + "xyz"[axis]] = stopped
         return out
 
     def centre(self, g):
@@ -478,6 +686,11 @@ def _declared(r: _Reading, g):
     return "screw" if m == "holes" or (isinstance(m, dict) and m.get("type") == "holes") else None
 
 
+def _held(b):
+    h = b.d.get("held")
+    return h.get("by") if isinstance(h, dict) else h
+
+
 def _over(centre, c: Columns, cells) -> bool | None:
     """Is the centre of mass over the contacts' hull (seen along the axis)?"""
     u, v = c.uv(cells)
@@ -494,7 +707,7 @@ def _over(centre, c: Columns, cells) -> bool | None:
 
 
 def _holding(r: _Reading, travel) -> dict:
-    held, how = set(), {}
+    held, how = {(g, d) for g in r.groups if _declared(r, g) for d in AXES}, {}
     parts = {b.id for b in r.parts}
 
     def limit(g, d):
@@ -507,7 +720,7 @@ def _holding(r: _Reading, travel) -> dict:
         more = False
         for g in r.groups:
             for d in AXES:
-                if (g, d) in held:
+                if (g, d) in how:
                     continue
                 for o, gap in sorted(travel[g][d]["each"].items(), key=lambda x: x[1]):
                     solid = o in parts or ((o, d) in held and r.kind.get(o) != "pouch-cell")
@@ -523,7 +736,7 @@ def _holding(r: _Reading, travel) -> dict:
         dirs = {}
         for d in AXES:
             t = travel[g][d]
-            if (g, d) in held:
+            if (g, d) in how:
                 o, gap = how[g, d]
                 dirs[d] = {"state": "held", "by": o, "gap": round(gap, 3)}
                 if not _over(c, t["_cols"], t["_touch"].get(o, np.zeros(0, int))):
@@ -541,16 +754,25 @@ def _holding(r: _Reading, travel) -> dict:
         txt = "; ".join(f"{d} {say[dirs[d]['state']].format(gap=dirs[d]['gap'] or 0, by=dirs[d]['by'])}" for d in bad)
         off = [d for d in AXES if dirs[d].get("offCentre")]
         why = (f"held {6 - len(bad)} of 6 ways" + (f": {txt}" if bad else "")
-               + (f"; pushed {', '.join(off)} it bears to one side of its centre of mass, so only its other seats "
-                  "stop it tipping" if off else ""))
-        if dec and bad:
+               + (f"; pushed {', '.join(off)} it bears to one side of its centre of mass" if off else ""))
+        turns = r.swing(g)
+        top = r.fit(g)[1]
+        free = [t for t, q in turns.items() if q == math.inf]
+        loose = [t for t, q in turns.items() if q is not None and top < q < math.inf]
+        if free:
+            why += f"; free to turn about {', '.join(free)}"
+        if loose:
+            why += (f"; swings about {', '.join(loose)}: its far edge moves up to "
+                    f"{max(turns[t] for t in loose):.1f} mm before a seat at its tolerance stops it")
+        if dec and (bad or loose or free):
             why += f". The brief says it is held by {dec}, which is taken as said"
-        verdict = "pass" if not bad or dec else "fail"
-        if verdict == "pass" and off and not dec:
-            verdict = "warn"
+        verdict = "pass" if dec or not (bad or loose or free) else "fail" if bad or free else "warn"
         rows.append(_row(g, 6 - len(bad), verdict, why, unit="directions", limit={"min": 6, "within": round(r.fit(g)[1], 3)},
-                         fix="add a stop (ledge, rib, boss, clip) or a declared fastening for: " + ", ".join(bad or off),
-                         directions=dirs, **({"declared": dec} if dec else {})))
+                         fix="add a stop (ledge, rib, boss, clip) or a declared fastening for: " + ", ".join(bad)
+                         if bad else "hold it at both ends: seats farther apart, against its turning about "
+                         + ", ".join(free + loose), directions=dirs,
+                         turns={t: "round" if q is None else "free" if q == math.inf else round(q, 2)
+                                for t, q in turns.items()}, **({"declared": dec} if dec else {})))
     return _measure("holding", "Every component located and held in all six directions", rows,
                     ("fit", "process", "component", "pouch", "statics"))
 
@@ -582,13 +804,21 @@ def _clearance(r: _Reading, travel) -> dict:
             if not math.isfinite(play):
                 rows.append(_row(name, None, "info", "open on one side, so nothing can pinch it", sides=sides))
                 continue
-            ok = play >= need - 1e-6
-            v = "pass" if ok else ("warn" if dec else "fail")
+            jam = 0.5 * math.erfc(3 * (play - (need - floor)) / floor / math.sqrt(2))
+            v = "pass" if play >= need - 0.005 else "warn" if dec or play - (need - floor) > floor / 3 else "fail"
+            two = {b.id: _held(b) for b in r.parts if b.id in (lo["by"], hi["by"])}
+            clamp = v == "fail" and len(two) == 2 and any(two.values())
+            v = "warn" if clamp else v
             txt = f"{play:.2f} mm of play between {lo['by']} and {hi['by']}; {need:.2f} needed ({why})"
+            if clamp:
+                txt += f"; {next(filter(None, two.values()))} pulls them onto it, so about {100 * jam:.0f}% do not close flush"
+            elif v != "pass":
+                txt += f"; about {100 * jam:.0f}% of pairs jam as made"
             if pouch and not r.growth(g):
                 txt += ". A pouch cell must be left room to swell; `growth` (mm) is not given, so only the fit is judged"
                 v = "warn" if v == "pass" and play < 2 * floor else v
             rows.append(_row(name, play, v, txt, limit={"min": round(need, 3)}, sides=sides,
+                             jam=round(jam, 4),
                              fix=f"open the seat to {need:.2f} mm of play, or take the slack with a compliant rib",
                              **({"assumed": r.assumed[g]} if r.assumed[g] else {})))
     return _measure("clearance", "Room round each component for tolerances and swelling", rows,
@@ -615,7 +845,7 @@ def _openings(r: _Reading) -> dict:
         face = c.hi.max() if s > 0 else c.lo.min()
         front = c.take(np.abs((c.hi if s > 0 else c.lo) - face) < 0.3)       # its mating face, as placement.py
         free = np.ones((f[3], f[4]), bool)
-        outer = -math.inf
+        outer = inner = -math.inf
         for p in r.parts:
             pc = r.cols(p.id, k)
             ahead = (pc.hi if s > 0 else -pc.lo) > s * face + TOUCH
@@ -634,8 +864,20 @@ def _openings(r: _Reading) -> dict:
             rows.append(_row(name, None, "unmeasured", "the space in front of the port runs past the product's side, "
                                                        "so there is no closed opening to line up with"))
             continue
+        # the edge of the opening nearest the port, along the port's axis
+        ring = ndimage.binary_dilation(win, iterations=2) & ~win
+        for p in r.parts:
+            pc = r.cols(p.id, k)
+            q = ring.ravel()[pc.cell]
+            if q.any():
+                top = (pc.hi if s > 0 else -pc.lo)[q]
+                if top.max() > outer:
+                    outer, inner = float(top.max()), float((pc.lo if s > 0 else -pc.hi)[q][top.argmax()])
+        # a port that stands wholly behind the wall only has to let the plug by, and that is no bigger than its mouth
+        mouth = ndimage.binary_fill_holes(m) & ~m
+        behind = bool(s * face <= inner + TOUCH and mouth.any())
         iu, iv = np.nonzero(win)
-        fu, fv = np.nonzero(m)
+        fu, fv = np.nonzero(mouth if behind else m)
         h = f[2]
         edge = np.array([[fu.min() - iu.min(), iu.max() - fu.max()], [fv.min() - iv.min(), iv.max() - fv.max()]]) * h
         off = np.abs(edge[:, 1] - edge[:, 0]) / 2
@@ -644,64 +886,97 @@ def _openings(r: _Reading) -> dict:
         margins = {f"-{an[0]}": edge[0, 0], f"+{an[0]}": edge[0, 1], f"-{an[1]}": edge[1, 0], f"+{an[1]}": edge[1, 1]}
         margins = {q: round(float(x), 2) for q, x in margins.items()}
         lo_m = min(margins.values())
-        # the edge of the opening nearest the port, along the port's axis
-        ring = ndimage.binary_dilation(win, iterations=2) & ~win
-        for p in r.parts:
-            pc = r.cols(p.id, k)
-            q = ring.ravel()[pc.cell]
-            if q.any():
-                outer = max(outer, float((pc.hi if s > 0 else -pc.lo)[q].max()))
         recess = outer - s * face
         o = float(off.max())
         rows.append(_row(f"{name}: centring", o, "pass" if o <= floor + h / 2 else "fail",
                          f"centre {o:.2f} mm off the opening's; the parts' tolerances explain {floor:.2f}",
                          limit={"max": round(floor, 3)}, margins=margins, fix="line the part up with the opening"))
         rows.append(_row(f"{name}: room round the port", lo_m, "pass" if lo_m >= floor - h / 2 and blocked < 0.01
-                         else "fail", f"nearest edge {lo_m:.2f} mm away" + (f", {100 * blocked:.0f}% of the port covered"
+                         else "fail", f"nearest edge {lo_m:.2f} mm from the " + ("port's mouth, which stands behind the wall"
+                                                                              if behind else "port") + (f", {100 * blocked:.0f}% of the port covered"
                                                                          if blocked >= 0.01 else ""),
                          limit={"min": round(floor, 3)}, margins=margins, fix="widen the opening on its near side"))
-        rows.append(_row(f"{name}: depth", float(recess), "info", f"the port's face is {recess:.2f} mm inside the outer "
-                                                                 "surface; no limit is set until the plug is named"))
+        rows.append(_plug(f"{name}: plug reach", b, float(recess), sorted((np.ptp(iu) + 1) * h for iu in (iu, iv)),
+                          r.accuracy()[0]))
     if not rows:
         need = [o for o in ops]
         rows = [_row(o, None, "unmeasured", "no component says it lines up with this opening (`alignTo`)")
                 for o in need] or [_row("openings", None, "info", "the product declares none")]
-    return _measure("openings", "Openings line up with their ports", rows, ("fit", "process", "component"))
+    return _measure("openings", "Openings line up with their ports", rows, ("fit", "process", "component", "usb-c"))
+
+
+def _plug(name, b, recess, window, acc) -> dict:
+    """Can the plug go home? Its overmould either stays outside or fits in the opening."""
+    kind, said = b.d.get("connector"), None
+    if not kind and any(w in b.id.lower().replace("-", "").replace("_", "") for w in ("usbc", "typec")):
+        kind, said = "usb-c", "read as USB-C from its name; say `connector` to change that"
+    p = PLUGS.get(kind)
+    at = f"the port's face is {recess:.2f} mm inside the outer surface"
+    if p is None:
+        return _row(name, recess, "info", at + "; no limit is known for this plug")
+    (wide, thin), (tested, most) = p["overmould"], p["recess"]
+    fits = window[1] >= wide + acc and window[0] >= thin + acc
+    size = f"the opening is {window[1]:.1f} x {window[0]:.1f} mm and the largest overmould {wide:g} x {thin:g}"
+    v = "pass" if fits or recess <= tested else "warn" if recess <= most else "fail"
+    return _row(name, recess, v, f"{at}; {size}" + ("" if v == "pass" else ", so it stops at the wall"),
+                limit={"max": tested, "most": most, "or opening": [round(wide + acc, 2), round(thin + acc, 2)]},
+                fix=f"bring the port within {tested:g} mm of the surface, or let the overmould in",
+                **({"assumed": said} if said else {}))
 
 
 def _assembly(r: _Reading, travel) -> dict:
-    """Taken apart by straight pulls: whichever body is free goes, until
-    only the largest printed part is left."""
+    """Taken apart one body at a time until only the largest printed part is
+    left. What is taped or glued to a part comes away with it, then off it."""
     keep = max(r.parts, key=lambda b: abs(float(b.mesh.volume))).id
     left = r.solids(but=(keep,))
+    load, said = {}, {}
+    for g in r.groups:
+        on, why = r.rides(g)
+        if on and on != keep:
+            load.setdefault(on, []).append(g)
+            said[g] = (on, why)
+    full = {}
+    for on, gs in load.items():
+        full[on] = f"{on} with {', '.join(gs)}"
+        r.loaded[full[on]] = [on] + [i for g in gs for i in r.groups[g]]
+        left = [full[on] if x == on else x for x in left if x not in gs]
+    bare = {v: k for k, v in full.items()}
     steps, closed = [], {}
-    moved = True
-    while left and moved:
-        moved = False
-        # closures first, then in the reverse of the assembly order
-        order = list(r.p.get("assembly") or [])
-        ext = [x for x in left if x in r.groups and r.comps[x].d.get("external")]
-        for x in sorted(left, key=lambda q: (q not in ext, q in r.groups, -order.index(q) if q in order else 0)):
-            way = _way_out(r, x, [o for o in left if o != x] + [keep])
-            if way:
-                if x in ext or x not in r.groups:
-                    closed[x] = way
-                steps.append({"take": x, "way": way})
-                left.remove(x)
-                moved = True
-                break
-    rows = [_row(s["take"], len(s["way"]), "pass", "comes out: " + ", then ".join(
-        w if isinstance(w, str) else f"{w['length']:g} mm {w['toward']}" for w in s["way"]), unit="moves")
-        for s in steps]
-    rows += [_row(x, None, "unmeasured" if _turns(r, x) else "fail",
-                  "its given way in turns, which this does not walk yet" if _turns(r, x) else
-                  "no straight way out past what is round it", unit="moves",
+
+    def take(turn, ext):
+        # the quick looks first; the search for a longer way is slow
+        for find in (_way_out, _snap_way, _slid_way, _hinged_way):
+            for x in turn:
+                way = find(r, x, [o for o in left if o != x] + [keep])
+                if way:
+                    if x in ext or x not in r.groups:
+                        closed[bare.get(x, x)] = way
+                    steps.append({"take": x, "way": way})
+                    left.remove(x)
+                    return True
+        return False
+    # closures first, then in the reverse of the assembly order
+    order = list(r.p.get("assembly") or [])
+    ext = [x for x in left if x in r.groups and r.comps[x].d.get("external")]
+    while left and take(sorted(left, key=lambda q: (q not in ext, q in r.groups,
+                                                    -order.index(q) if q in order else 0)), ext):
+        pass
+    out = {x: ", then ".join(_say_leg(w) for w in ws) for x, ws in ((s["take"], s["way"]) for s in steps)}
+    rows = [_row(s["take"], len(s["way"]), "pass", "comes out: " + out[s["take"]], unit="moves") for s in steps]
+    rows += [_row(x, None, "fail", "no way out found with nothing bent: up to three slides and a pull, or a tilt up to "
+                                   "45 degrees and a slide", unit="moves",
                   fix="open the part, split it, or give the way in (`insertFrom`)") for x in left]
+    for g, (on, why) in said.items():
+        way = _way_out(r, g, [on] + [o for o in load[on] if o != g])
+        rows.append(_row(f"{g} off {on}", len(way) if way else None, "pass" if way else "fail",
+                         "comes off: " + ", then ".join(_say_leg(w) for w in way) if way else f"shut in by {on}",
+                         unit="moves", fix=f"open {on} on one side of it", rides=why))
     # what closes the product has to stay closed
     f = max(r.fit(g)[1] for g in r.groups)
     for x in closed:
-        d = closed[x][0] if isinstance(closed[x][0], str) else closed[x][0]["toward"]
-        dec = _declared(r, x) if x in r.groups else next(b for b in r.parts if b.id == x).d.get("held")
+        d = _say_leg(closed[x][0])
+        both = {b.id: _held(b) for b in r.parts}
+        dec = _declared(r, x) if x in r.groups else both[x] or both[keep]
         rows.append(_row(f"{x}: stays shut", None, "pass" if dec else "fail",
                          f"closed by {dec} (as declared)" if dec else f"nothing stops it coming off toward {d}",
                          limit={"max": round(f, 3)}, fix="a screw, a snap or a lip across that way, declared with `held`"))
@@ -734,7 +1009,7 @@ def _way_out(r: _Reading, x, others):
             return None
         k, side = "xyz".index(toward[1]), 1 if toward[0] == "+" else -1
         L = math.inf if isinstance(lg, str) else float(lg["length"])
-        cs = [Columns.of(r.comps[i].mesh, k, r.frame, at) for i in r.groups[x]]
+        cs = [Columns.of(r.comps[i].mesh, k, r.frame, at) for i in r.members(x)]
         c = (union(cs) if len(cs) > 1 else cs[0]).inner()
         for o in others:
             # a written leg is rounded to 0.1 mm (enclosure's report), so it may read half of that long
@@ -743,6 +1018,125 @@ def _way_out(r: _Reading, x, others):
         done.append(toward if not math.isfinite(L) else {"toward": toward, "length": L})
         at[k] += side * (L if math.isfinite(L) else 0.0)
     return done
+
+
+def _snap_way(r: _Reading, x, others):
+    """The straight pull of a part declared as a snap past the shallowest
+    undercut that catches it, when the part could flex that far: no more than a beam as
+    long as the part is deep and as thin as the process allows would,
+    y = 0.67 e L^2 / t (snapfit.cantilever's handbook form). That is the most
+    any hook on it could give; the strain in the real hook is not read here."""
+    from scipy import ndimage
+
+    from .dfm_reference import limits
+    from .snapfit import allowable_strain
+    printed = {b.id: b for b in r.parts}
+    mine = [printed[i] for i in r.members(x) if i in printed]
+    if not mine or not any(_held(b) == "snap" for b in mine + [printed[o] for o in others if o in printed]):
+        return None
+    pr, mat = mine[0].d.get("process"), mine[0].d.get("material")
+    pr = pr.get("type") if isinstance(pr, dict) else pr
+    mat = mat.get("name") if isinstance(mat, dict) else mat
+    lim = limits(pr)
+    if lim is None:
+        return None
+    e, (lo, hi) = allowable_strain(mat, pr)["strain"], r.box(x)
+    best = None
+    for k in range(3):
+        c = r.cols(x, k).inner()
+        for side in (-1, 1):
+            m = np.zeros(c.nu * c.nv, bool)
+            for o in others:
+                m[c.cell[np.isfinite(_gaps(c, r.cols(o, k), side))]] = True
+            deep = 2 * r.h * float(ndimage.distance_transform_edt(m.reshape(c.nu, c.nv)).max())
+            if best is None or deep < best[0]:
+                best = deep, ("+" if side > 0 else "-") + "xyz"[k], 0.67 * e * (hi - lo)[k] ** 2 / lim["minWall"]
+    return [{"past": round(best[0], 2), "toward": best[1]}] if best[0] <= best[2] else None
+
+
+def _slides(cs, wall, most: int, states: int):
+    """Straight legs, `most` slides and then a pull that nothing stops, for
+    a body whose columns are `cs` past `wall` (both by axis). A slide goes to
+    its stop or half way there."""
+    h = cs[0].h
+    few = [c.take(slice(None, None, 1 + len(c.cell) // 300)) for c in cs]      # one blocked column is enough to say no
+    front, seen = [((0, 0, 0), [])], {(0, 0, 0)}
+    for depth in range(most + 1):
+        after = []
+        for n, path in front:
+            for k in (2, 0, 1):
+                c, f = None, few[k].moved(n)
+                for side in (-1, 1):
+                    if depth == most and np.isfinite(_gaps(f, wall[k], side)).any():
+                        continue
+                    c = c or cs[k].moved(n)
+                    way = ("+" if side > 0 else "-") + "xyz"[k]
+                    gap = float(_gaps(c, wall[k], side).min(initial=math.inf))
+                    if math.isinf(gap):
+                        return path + [way]
+                    steps = int((gap + TOUCH) / h)
+                    for j in {steps, steps // 2} - {0}:
+                        to = tuple(n[i] + (side * j if i == k else 0) for i in range(3))
+                        if to not in seen and len(seen) < states:
+                            seen.add(to)
+                            after.append((to, path + [{"toward": way, "length": round(j * h, 1)}]))
+        front = after
+    return None
+
+
+def _slid_way(r: _Reading, x, others):
+    """Up to three slides and a pull."""
+    m = int(max(r.hi - r.lo) / r.h / 2)
+    return _slides([r.cols(x, k).inner().wide(m) for k in range(3)],
+                   [union([r.cols(o, k) for o in others]).wide(m) for k in range(3)], 3, 500)
+
+
+def _hinged_way(r: _Reading, x, others, most=45.0):
+    """Turned about one of 25 pivots a step at a time, clear of `others` all
+    the way, until it pulls out, after one slide at most: a cover that hooks
+    along one edge."""
+    lo, hi = r.box(x)
+    m = int(max(r.hi - r.lo) / r.h / 2)
+    # its farthest point moves 1 mm a step, so it does not step over a wall
+    step = min(2.5, math.degrees(1.0 / float(np.linalg.norm(hi - lo))))
+    near = {(o, k): r.cols(o, k).wide(m) for k in range(3) for o in others}
+    wall = [union([near[o, k] for o in others]) for k in range(3)]
+    still = {(o, k): _overlap(r.cols(x, k).inner().wide(m), c)[0] for (o, k), c in near.items()}
+    for axis in range(3):
+        a, b = (axis + 1) % 3, (axis + 2) % 3
+        live = [(np.array([0.5 * (lo + hi)[axis] if q == axis else pu if q == a else pv for q in range(3)]), sign)
+                for pu in lo[a] + (hi[a] - lo[a]) * _PIVOTS for pv in lo[b] + (hi[b] - lo[b]) * _PIVOTS
+                for sign in (-1, 1)]
+        deg, look = 0.0, step
+        while live and deg < most:
+            deg += step
+            on = []
+            for piv, sign in live:
+                cs = {}
+                for k in (a, b, axis):
+                    cs[k] = r.turned(x, k, axis, sign * math.radians(deg), piv, m).inner()
+                    if any(_overlap(cs[k], near[o, k])[0] > still[o, k] + 2 * TOUCH for o in others):
+                        break
+                else:
+                    on.append((piv, sign))
+                    way = _slides([cs[q] for q in range(3)], wall, 1, 13) if deg >= look else None
+                    if way:
+                        return [{"turn": round(deg, 1), "about": ("+" if sign > 0 else "-") + "xyz"[axis],
+                                 "at": [round(float(q), 2) for q in piv]}] + way
+            live = on
+            look *= 1.5 if deg >= look else 1.0
+    return None
+
+
+def _say_leg(w) -> str:
+    if isinstance(w, str):
+        return w
+    if "past" in w:
+        return f"{w['toward']} past its snaps ({w['past']:g} mm of undercut, as declared; their strain is not read)"
+    if "turn" in w:
+        return f"a {w['turn']:g} degree turn about {w['about']}"
+    to = w["toward"] if isinstance(w["toward"], str) else "[" + ", ".join(f"{q:g}" for q in w["toward"]) + "]"
+    return f"{w['length']:g} mm {to}" if w.get("length") is not None else to
 
 
 def _walls(r: _Reading) -> dict:
@@ -787,8 +1181,7 @@ def _walls(r: _Reading) -> dict:
         ref = limits(pr, mat) if pr else None
         if pr in RULES or ref:
             if pr in RULES:
-                from .processcheck import check_process
-                w = check_process(b.mesh, pr, material=mat, slicer=False)["walls"]
+                w = r.making(b)["walls"]
                 need = rules_for(pr, mat)["minWall"]
             else:
                 need = ref["minWall"]
@@ -808,11 +1201,11 @@ def _walls(r: _Reading) -> dict:
 
 
 def _making(r: _Reading) -> dict:
-    """Support demand at the stated orientation, or pull and draft on exact CAD."""
+    """What the process does to the part as it stands: supports at the stated
+    orientation, trapped powder or resin, warp, and pull and draft on exact CAD."""
     from .am import parse_build_direction
     from .printcheck import check_print
-    from .processcheck import POWDER, rules_for
-
+    from .processcheck import POWDER, RULES, rules_for
     rows = []
     for b in r.parts:
         pr, mat = b.d.get("process"), b.d.get("material")
@@ -824,28 +1217,52 @@ def _making(r: _Reading) -> dict:
             build = b.d.get("build", "+z")
             result = check_print(b.mesh, parse_build_direction(build), process=pr, material=mat)
             required = b.d.get("supportFree", False)
-            verdict = ("pass" if result["supportFree"] else "fail") if required else "info"
-            rows.append(_row(b.id, result["supportVolume"], verdict, f"support volume building along {build}",
-                             unit="mm^3", limit={"max": 0} if required else None,
-                             fix="reorient the part or split the overhang"))
-        elif pr == "moulding":
+            rows.append(_row(b.id, result["supportVolume"], ("pass" if result["supportFree"] else "fail") if required
+                             else "info", f"support volume building along {build}", unit="mm^3",
+                             limit={"max": 0} if required else None, fix="reorient the part or split the overhang"))
+        elif pr in ("moulding", "machining", "sheet"):
             from .dfm_process import check
-            path = b.d["shape"]
-            if isinstance(path, dict):
-                path = path.get("path")
+            path = b.d.get("step") or b.d["shape"]
+            path = path.get("path") if isinstance(path, dict) else path
             if not isinstance(path, str) or not path.lower().endswith((".step", ".stp")):
-                rows.append(_row(b.id, None, "unmeasured", "supply a STEP solid to measure draft"))
+                rows.append(_row(b.id, None, "unmeasured", "supply a STEP solid" + (" to measure draft" if
+                                 pr == "moulding" else "")))
                 continue
-            report = check(os.path.join(r.base or ".", path), pr, mat, pull=b.d.get("pull"),
-                           finish=b.d.get("finish", "smooth"))
-            findings = [f for f in report["findings"] if f["rule"] in ("draft", "draft-per-depth", "undercut")]
-            count = sum(f["severity"] == "limit" for f in findings)
-            rows.append(_row(b.id, count, "fail" if count else "warn" if findings else "pass",
-                             "mould release along the pull", unit="limit violations", limit={"max": 0},
-                             findings=findings, sources=report["sources"], pull=report["pull"], fix="draft the walls or change the pull"))
+            more = {"finish": b.d.get("finish", "smooth"), "pull": b.d.get("pull")} if pr == "moulding" else {}
+            report = check(os.path.join(r.base or ".", path), pr, mat, **more)
+            found = [f for f in report["findings"]
+                     if pr != "moulding" or f["rule"] in ("draft", "draft-per-depth", "undercut")]
+            count = sum(f["severity"] == "limit" for f in found)
+            rows.append(_row(b.id, count, "fail" if count else "warn" if found else "pass",
+                             "mould release along the pull" if pr == "moulding" else f"{pr} limits",
+                             unit="limit violations", limit={"max": 0}, findings=found, sources=report["sources"],
+                             pull=report.get("pull"), fix="draft the walls or change the pull" if pr == "moulding" else
+                             "change the faces named in `findings`"))
         else:
             rows.append(_row(b.id, None, "unmeasured", f"no support or draft model for {pr}"))
-    return _measure("making", "Supports or mould release", rows, ("making",))
+        if pr not in RULES:
+            continue
+        pc = r.making(b)
+        what = "powder" if pr in POWDER else "resin"
+        v = float(pc["trappedVolumeMm3"])
+        rows.append(_row(f"{b.id}: trapped {what}", v, "pass" if v < 1.0 else "fail",
+                         f"{v:.0f} mm^3 of {what} cannot leave" if v >= 1.0 else f"every space lets its {what} out",
+                         unit="mm^3", limit={"max": 1.0, "exit": pc["rules"]["escapeHole"]},
+                         fix=f"open an exit of {pc['rules']['escapeHole']:g} mm into it"))
+        w = pc.get("warp")
+        if w and w.get("ok") is not None:
+            q = (w.get("panels") or [{}])[0]
+            rows.append(_row(f"{b.id}: warp", q.get("span"), "pass" if w["ok"] else "fail",
+                             "no long flat panel thin enough to bow" if w["ok"] else
+                             f"a panel {q.get('span', 0):.0f} mm long and {q.get('thickness', 0):.1f} mm thick bows",
+                             limit={"max": pc["rules"].get("warpSpan"), "under": pc["rules"].get("warpThickness")},
+                             fix="rib it or break it up"))
+        if pc.get("cups"):
+            c = pc["cups"]
+            rows.append(_row(f"{b.id}: suction cup", c["maxArea"], "pass" if c["maxArea"] <= pc["rules"]["cupArea"]
+                             else "fail", "the largest void sealed toward the plate", unit="mm^2",
+                             limit={"max": pc["rules"]["cupArea"]}, fix="vent it near the plate"))
+    return _measure("making", "Supports, trapped powder, warp or mould release", rows, ("making",))
 
 
 def _material(r: _Reading) -> dict:
@@ -909,6 +1326,10 @@ def _space(r: _Reading) -> dict:
         ctr = np.array([np.average(u, weights=w) - np.average(eu, weights=ew),
                         np.average(v, weights=w) - np.average(ev, weights=ew)])
     cav = ve - vs
+    if vc > cav:
+        return _measure("space", "How the volume inside is spent",
+                        [_row("exterior", ve / 1000, "info", "smaller than what is in it: it is not the product's "
+                                                             "closed outside, so no share is read", unit="cm^3")], ())
     return _measure("space", "How the volume inside is spent", [
         _row("cavity filled by components", vc / cav if cav > 0 else 0.0, "info",
              f"{vc / 1000:.1f} of {cav / 1000:.1f} cm^3; {(cav - vc) / 1000:.1f} cm^3 is empty", unit="share"),
