@@ -218,6 +218,15 @@ So a body:
 The skin is never cut: the exterior is the designer's, and a part through
 it fails the check instead.
 
+## How good is the inside?
+
+Strength and an untouched exterior do not make a good interior. After a
+`--run`, `interior.json` grades it: every part held six ways, room for
+tolerances, ports lined up, the way in on the delivered part, what keeps it
+shut, with a section picture through each component
+([INTERIOR.md](INTERIOR.md)). The puck below fails it, for reasons the
+sections show.
+
 ## Parts that only go in at a tilt
 
 Some layouts fit and still cannot be put together by sliding. The

@@ -1973,6 +1973,8 @@ def run_enclosure(brief_path: str, out_dir: str, base_dir: str | None = None, on
     _localize(study, out_dir)
     sp = os.path.join(out_dir, f"{study['name']}.study.json")
     json.dump(study, open(sp, "w"), indent=1)
+    # what the brief said of each part (what holds it, what it sits on), for whoever reads the folder (interior.py)
+    json.dump(r.get("brief", brief), open(os.path.join(out_dir, "brief.json"), "w"), indent=1, default=float)
     if brief.get("split"):
         # one study per half, the paths into the base with the cover off,
         # lips, bosses and snaps: shells.py
@@ -2312,6 +2314,15 @@ def design_and_check(r: dict, out_dir: str, pitches=None, iterations=None, time_
     except Exception as exc:                          # a check that cannot run has not passed
         out["retention"] = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
     out["ok"] = bool(out["ok"] and out["retention"]["ok"])
+    # how good the inside is (interior.py): reported beside `ok`, not part of it yet. It fails every product this
+    # designs today, and the layout, mounting and structure work it asks for is under way (issue 165)
+    try:
+        from .interior import run_interior
+        rep = run_interior(out_dir, on_progress=on_progress)
+        out["interior"] = {k: rep[k] for k in ("ok", "summary", "passed", "judged")}
+        out["interior"]["report"] = os.path.join(out_dir, "interior.json")
+    except Exception as exc:                          # noqa: BLE001 - a report that cannot be read says so
+        out["interior"] = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
     with open(os.path.join(out_dir, "checks.json"), "w") as fh:
         json.dump(_jsonable(out), fh, indent=1, default=float)
     return out

@@ -572,6 +572,20 @@
             "type": "string",
             "description": "fitted to another component first and placed and assembled with it; its CAD in that one's frame"
           },
+          "kind": {
+            "type": "string",
+            "description": "what it is, for the interior report (docs/INTERIOR.md): 'pouch-cell' needs room to swell and never holds another part"
+          },
+          "tolerance": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "description": "mm, +- its own outline (default 0.2, a routed board's), for the interior report's fits"
+          },
+          "growth": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "description": "mm a cell may swell through its thickness over its life, from its maker"
+          },
           "held": {
             "anyOf": [
               {

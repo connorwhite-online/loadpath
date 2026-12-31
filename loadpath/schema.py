@@ -3708,6 +3708,11 @@ ENCLOSURE_SCHEMA = {
                                                                       "placement.margin)"},
             "installedOn": {"type": "string", "description": "fitted to another component first and placed and "
                                                              "assembled with it; its CAD in that one's frame"},
+            "kind": {"type": "string", "description": "what it is, for the interior report (docs/INTERIOR.md): "
+                                                      "'pouch-cell' needs room to swell and never holds another part"},
+            "tolerance": {**_POS, "description": "mm, +- its own outline (default 0.2, a routed board's), for the "
+                                                 "interior report's fits"},
+            "growth": {**_POS, "description": "mm a cell may swell through its thickness over its life, from its maker"},
             "held": {"anyOf": [{"enum": ["screw", "bolt", "rivet", "pin", "glue", "tape", "snap", "press-fit", "weld",
                                          "solder", "clamp", "magnet", "cable-tie", "installed-on", "cable"]},
                                {"type": "object", "properties": {"by": {"type": "string"}, "note": {"type": "string"}},

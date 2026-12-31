@@ -1322,6 +1322,11 @@ def main(argv=None):
                                                                    "model folder variables are read too)")
     kc.add_argument("--power", action="append", default=[], metavar="REF=W", help="a part's heat, e.g. U3=0.6")
     kc.add_argument("--height", action="append", default=[], metavar="REF=MM", help="a part's height off its face")
+    it = sub.add_parser("interior", help="grade the inside of a finished product: every part held six ways, room for "
+                                         "tolerances, ports lined up, assembly, walls; a section picture through each")
+    it.add_argument("product", help="a product file (docs/INTERIOR.md) or the folder `loadpath enclosure --run` wrote")
+    it.add_argument("--out", help="folder for interior.json and sections/ (default: the enclosure folder, or interior/)")
+    it.add_argument("--no-pictures", action="store_true")
     en = sub.add_parser("enclosure", help="a product from its outside in: the designer's exterior fixed, the "
                                           "components placed inside it (or as given), their assembly paths, "
                                           "mounts, drops, squeezes, heat, a push pad or feel targets; a study "
@@ -1777,6 +1782,8 @@ def main(argv=None):
         return _tolstack(args)
     if args.cmd == "kicad":
         return _kicad(args)
+    if args.cmd == "interior":
+        return _interior(args)
     if args.cmd == "enclosure":
         return _enclosure(args)
     if args.cmd == "explore":
@@ -3098,6 +3105,20 @@ def _sdf(args):
         return 2
     print(json.dumps({"ok": True, **r}, default=float))
     return 0
+def _interior(args):
+    from .interior import run_interior
+    try:
+        rep = run_interior(args.product, args.out, pictures=not args.no_pictures, on_progress=_progress)
+    except (ValueError, OSError) as exc:
+        print(json.dumps({"ok": False, "error": str(exc)}))
+        return 2
+    print(json.dumps({"ok": rep["ok"], "summary": rep["summary"],
+                      "fails": [f"{m['id']}: {r['subject']}: {r['why']}" for m in rep["measures"] for r in m["rows"]
+                                if r["verdict"] == "fail"],
+                      "pictures": [x["path"] for x in rep["pictures"]]}, default=float))
+    return 0 if rep["ok"] else 1
+
+
 def _enclosure(args):
     from .enclosure import run_enclosure
     from .schema import format_issues, lint

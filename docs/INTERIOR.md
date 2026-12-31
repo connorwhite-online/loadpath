@@ -1,0 +1,92 @@
+# Grading the inside of a product
+
+`loadpath interior` reads a finished product, the printed parts and the
+bodies of what goes in them, and says how good the inside is: whether every
+part is located and held, has room for tolerances, lines up with its
+opening, goes in, comes out and stays shut, and how the plastic and the
+space are spent. An interior can pass every strength check and fail all of
+these.
+
+```
+python -m loadpath interior puck-out/enclosure          # what `loadpath enclosure --run` wrote
+python -m loadpath interior product.json --out report/  # any product, loadpath's or not
+```
+
+It writes `interior.json` and, in `sections/`, a picture per component: the
+product cut on three planes through its middle, with how far the component
+can slide each way before something stops it (red where it is not located).
+Exit code 0 when everything passes, 1 when something fails, 2 when the
+product cannot be read. `enclosure --run` runs it too and puts the summary
+under `interior` in `checks.json`; it is not part of that file's `ok` yet.
+
+## The product file
+
+```json
+{"name": "tray", "exterior": "outside.stl",
+ "parts": [{"id": "base", "shape": "base.stl", "process": "sls", "material": "pa12"},
+           {"id": "lid", "shape": "lid.stl", "process": "sls", "material": "pa12", "held": "snap"}],
+ "components": [
+   {"id": "board", "shape": "board.stl", "mass": 0.008, "tolerance": 0.2},
+   {"id": "usbc", "shape": "usbc.stl", "installedOn": "board", "alignTo": {"opening": "usb"}},
+   {"id": "cell", "shape": "cell.stl", "kind": "pouch-cell", "growth": 0.5, "held": "tape"}],
+ "openings": [{"id": "usb", "inward": "+y"}]}
+```
+
+Everything is where it sits in the closed product, in mm. `installedOn`
+parts move as one. `external: true` marks a door or cover given as a
+component. `held` is a fastening the geometry does not show (a screw, tape);
+it is taken as said and reported as `declared`. `insertFrom` is a way in
+with more than one leg, as an enclosure study writes it. A part whose
+material and process have no published accuracy needs `accuracy` (+- mm).
+
+## The report
+
+```json
+{"format": "loadpath.interior/1", "ok": false, "summary": "...", "passed": 14, "judged": 23,
+ "measures": [{"id": "holding", "verdict": "fail", "passed": 0, "judged": 4, "sources": ["fit"],
+   "rows": [{"subject": "board", "value": 5, "unit": "directions", "limit": {"min": 6, "within": 0.721},
+             "verdict": "fail", "why": "...", "fix": "...", "directions": {"+y": {"state": "loose", "by": "shell", "gap": 11.85}}}]}],
+ "sources": {"fit": {"what": "...", "from": "..."}}, "pictures": [{"subject": "board", "path": "..."}]}
+```
+
+A row's `verdict` is `pass`, `warn`, `fail`, `unmeasured` (it could not be
+read: never a pass, and `ok` is false when a whole measure is) or `info` (a
+figure with no limit that a source or a derivation gives, so no verdict).
+New measures and new row fields may be added; these names will not change
+under the same `format`.
+
+| measure | what is read | limit |
+|---|---|---|
+| `holding` | each direction: how far the part slides before it meets a stop; a stop is a printed part, or a component itself held that way, never a pouch cell | 2 x floor, plus a cell's `growth` |
+| `clearance` | play across each pair of stops; depth of any part inside another | at least floor, plus a cell's `growth` |
+| `openings` | the port's face against the opening in front of it: centring, room round it, share covered, depth | floor |
+| `assembly` | taken apart by straight pulls (or the given way in, walked on the delivered parts); what closes the product is fastened | it fits |
+| `walls` | the thinnest wall the process can form; spread of thickness | the process's minimum wall |
+| `space` | how much of the cavity is filled, how far off centre the contents are, plastic | none: `info` |
+
+`floor` is the play a seat needs so the part goes in when both come out at
+their tolerances: the root sum square of the process's accuracy and the
+component's. PA12 by SLS (+-0.3 mm) and a routed board (+-0.2 mm) give
+0.36 mm; Formlabs' own figure for SLS faces that mate is 0.2 to 0.4 mm.
+A seat drawn with that play can come out with twice it; more than that is
+a loose part, not a tolerance. Every source, with the date it was read, is
+in `loadpath.interior.SOURCES` and in each report.
+
+## What it says of the sensor puck
+
+The puck of [ENCLOSURE.md](ENCLOSURE.md), 29.8 g, passed every check there.
+Here it fails, and the sections show why:
+
+- **board**: held only at its connector end; the other end hangs in the
+  open, 11.8 mm from the next plastic.
+- **battery**: 1.2 mm loose in y, and nothing under it but the door.
+- **motor**: nothing below it for 4.7 mm.
+- **door**: nothing fastens it.
+- **seats cut to the part's own size**: no play for tolerances round the
+  board, the battery and the motor, so parts at the large end do not go in.
+- The USB port itself is lined up: 0.1 mm off its opening's middle.
+
+## Not read yet
+
+Turning in place, supports and draft, the plug's reach and overmould, and
+the plastic used against a plain shell of equal strength.
