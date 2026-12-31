@@ -17,7 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from loadpath import mcp_server  # noqa: E402
 from loadpath.delivery import NOT_FINISHED, delivery  # noqa: E402
-from loadpath.surfaceread import finished, product, read  # noqa: E402
+from loadpath.surfaceread import finished, product, read, sentences  # noqa: E402
 from test_transitions import _box, _part, _study  # noqa: E402
 
 
@@ -41,6 +41,14 @@ def test_a_torn_joint_is_named_with_its_place_and_the_part_is_not_finished():
     assert d["passes"] is True and d["finished"] is False and d["surface"] == s        # strong, and said not to be done
     assert any(w.startswith("surface: ragged edge at 'pad' near [") for w in d["warnings"]), d["warnings"]
     assert d["makeIt"].startswith(NOT_FINISHED)
+
+
+def test_many_faults_of_one_place_are_one_warning():
+    f = {"part": "cover", "check": "joints", "what": "bare plate", "where": "mount-battery", "at": [1.0, 2.0, 3.0], "why": "thin"}
+    b = {"ok": False, "checks": {}, "findings": [f] * 8 + [{**f, "where": f"mount-{i}"} for i in range(9)]}
+    said = sentences(b)
+    assert said[0] == "surface: bare plate at cover 'mount-battery' near [1.0, 2.0, 3.0]: thin, and 7 more like it there", said
+    assert len(said) == 7 and said[-1].startswith("surface: 4 more places"), said
 
 
 def test_a_drawn_joint_is_finished():

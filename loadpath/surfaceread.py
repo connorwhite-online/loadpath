@@ -32,7 +32,7 @@ import time
 
 NOT_READ = ("facets, lumps and creases of the grown body away from a kept region or an opening",            # `ragged` had nothing to read
             "facets, lumps and creases of the grown body within a member's thickness of a keep-out or the design space's edge")  # it had
-SHOWN = 6                # findings told one by one among the warnings; the block has them all
+SHOWN = 6                # faults told one by one among the warnings; the block has them all
 
 
 def _tried(what):
@@ -226,14 +226,17 @@ def product(halves, exterior=None, openings=(), report=None, skin=1.6, base_dir=
 
 
 def sentences(block) -> list:
-    """The block as warnings: one line per finding (the first SHOWN), and one for what was not read."""
+    """The block as warnings: a line for each fault of each place (the first SHOWN), and one for what was not read."""
     if not block:
         return []
-    fs = block["findings"]
-    out = [f"surface: {f['what']} at {f['part'] + ' ' if f.get('part') else ''}{f['where']!r}"
-           + (f" near {f['at']}" if f.get("at") else "") + f": {f['why']}" for f in fs[:SHOWN]]
-    if len(fs) > SHOWN:
-        out.append(f"surface: {len(fs) - SHOWN} more, all listed in the surface block")
+    same = {}
+    for f in block["findings"]:
+        same.setdefault((f.get("part"), f["where"], f["what"]), []).append(f)
+    out = [f"surface: {what} at {part + ' ' if part else ''}{where!r}" + (f" near {fs[0]['at']}" if fs[0].get("at") else "")
+           + f": {fs[0]['why']}" + (f", and {len(fs) - 1} more like it there" if len(fs) > 1 else "")
+           for (part, where, what), fs in list(same.items())[:SHOWN]]
+    if len(same) > SHOWN:
+        out.append(f"surface: {len(same) - SHOWN} more places, all listed in the surface block")
     unread = [f"{c} {s}" for c, s in block["checks"].items() if s.startswith("not read")]
     return out + ([f"surface not fully read, so not known to be clean: {'; '.join(unread)}"] if unread else [])
 
@@ -259,9 +262,9 @@ def main(argv=None) -> int:
     if os.path.isdir(a.study):
         from .enclosure import delivered_surface
 
-        whole = min(glob.glob(os.path.join(a.study, "*.study.json")), key=len)
-        halves = {d.partition("design-")[2] or "whole": whole for d in sorted(os.listdir(a.study)) if d == "design" or d.startswith("design-")}
-        halves = {k: whole if k == "whole" else whole.replace(".study.json", f"-{k}.study.json") for k in halves}
+        whole = min(glob.glob(os.path.join(glob.escape(a.study), "*.study.json")), key=len)
+        stem = whole[: -len(".study.json")]
+        halves = {f[len(stem) + 1: -len(".study.json")]: f for f in sorted(glob.glob(glob.escape(stem) + "-*.study.json"))} or {"whole": whole}
         s = delivered_surface(halves, whole, a.study)
     else:
         import trimesh
