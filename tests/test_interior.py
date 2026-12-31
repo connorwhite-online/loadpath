@@ -86,6 +86,14 @@ def test_a_located_board_passes_and_its_play_is_read_exactly(good):
     json.dumps(good, default=float)
 
 
+def test_a_fit_that_is_not_decided_is_not_ok(monkeypatch):
+    from loadpath import fitreport
+    real = fitreport.block
+    monkeypatch.setattr(fitreport, "block", lambda *a, **k: {**real(*a, **k), "verdict": "undecided", "needs": ["board: in: not read"]})
+    rep = grade(tray())
+    assert not rep["ok"] and rep["mustPass"]["ok"] and "fit not decided: board: in: not read" in rep["summary"]
+
+
 def test_a_seat_past_twice_the_tolerance_is_loose_and_one_under_it_will_not_go_in():
     loose = grade(tray(play=4 * FLOOR + 0.2))
     assert row(loose, "holding", "board")["verdict"] == "fail"

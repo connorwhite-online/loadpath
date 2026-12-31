@@ -44,8 +44,8 @@ questions says so with `fit` (the question), `part` and `case` (`worst` or `draw
 
 An answer is `pass`, `marginal` (known, and some of the products made will not fit: a row that warns, with the `share` where it can be given),
 `undecided` or `fail`. `verdict` is `fail` if any answer is, else `undecided`, else `marginal`, else `pass`. A question read only as drawn or as
-declared is `undecided` until a check reads it at its worst. The block does not decide the score's own `ok` yet; it will when the pieces of
-[#239](https://github.com/connorwhite-online/loadpath/issues/239) are in. `n/a` is only for a question that cannot apply (a battery has no
+declared is `undecided` until a check reads it at its worst. The score's own `ok`
+needs a `verdict` of `pass` or `marginal`, so a product with an undecided fit is not ok, and the summary says what is not decided. `n/a` is only for a question that cannot apply (a battery has no
 opening) and its row says why.
 
 New optional fields of the product file, so that a fit can be asked about. All are mm in the closed product's frame:
