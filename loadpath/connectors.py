@@ -115,7 +115,10 @@ def connector_cases(kind: str = "usb-c", *, region, mouth, out, wide=None, hold=
     def case(nm, F, at):
         ls = [{**target, "force": _r(F, 3), "at": _r(at)}]
         if hold is not None:
-            ls.append({**hold, "force": _r(-F, 3)})
+            # what holds the product takes the plug's lever arm too, pressing unevenly: pushed back at its own middle,
+            # the hand left the couple to the patch that keeps the study still (283 N mm on a watch's back, which
+            # read 0.80 of 1.5 beside that patch)
+            ls.append({**hold, "force": _r(-F, 3), "at": _r(at)})
         return {"name": f"{name}-{nm}", "loads": ls}
 
     cases = [case("insert", -F_in * out, mouth), case("withdraw", F_out * out, mouth)]

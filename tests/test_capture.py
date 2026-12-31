@@ -184,3 +184,13 @@ if __name__ == "__main__":
                 print("FAIL", name)
                 traceback.print_exc()
     sys.exit(1 if fails else 0)
+
+
+def test_the_hand_takes_the_plugs_lever_arm():
+    from loadpath.connectors import connector_cases
+
+    hold = {"shape": {"type": "box", "min": [-10, -10, -1], "max": [10, 10, 0]}}
+    cases, _ = connector_cases("usb-c", region="mount", mouth=[0, 0, 20], out=[0, 0, 1], hold=hold)
+    for c in cases:
+        plug, hand = c["loads"]
+        assert plug["at"] == hand["at"] and np.allclose(np.add(plug["force"], hand["force"]), 0.0)
