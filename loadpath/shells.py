@@ -2935,6 +2935,10 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
                 pts += [q["at"] for q in screws]
                 holds += [(q.get("holds") or h2)["strength"] for q in screws]
             seam_row = _seam_row(seam, pts, holds, n, o, study)
+            if screws_v and not pts:
+                seam_row["why"] = (f"nothing holds the halves together: no {size} screw from {sc['from']} found room (a column "
+                                   f"{2 * r_ring:.1f} mm wide and {head_h + 3.0 + tl + t + 0.5:.0f} mm tall along the wall, or a hole through a board), "
+                                   "and no snap did: a smaller size, or a cut where the wall runs deeper")
             if snaps:
                 seam_row["snapBreaksAt"], seam_row["snapBreaksBy"] = round(h1["strength"], 1), h1["by"]
             if screws:
