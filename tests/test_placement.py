@@ -156,6 +156,21 @@ def test_what_a_part_at_its_opening_carries_is_read_short_there_not_deep_inside(
     assert miss["part"] == "magnet" and miss["at"][2] > 5.0 and miss["short"] > 1.0
 
 
+def test_a_light_pipe_goes_all_the_way_into_a_hole_that_just_takes_it():
+    """0.02 mm a side, a hair less at the facets: it stopped where it first fitted, short of the outside."""
+    import trimesh
+    rod = lambda r, lo, hi, n: trimesh.creation.cylinder(r, segment=[[0, 0, lo], [0, 0, hi]], sections=n)
+    eye = MeshShape(rod(0.8, -7.0, -4.8, 96))
+    ext = MeshShape(trimesh.boolean.difference([trimesh.creation.box((24, 24, 12)), eye.mesh], engine="manifold"))
+    light = MeshShape(trimesh.boolean.union([rod(0.78, 0.0, 2.0, 96), trimesh.creation.box((6, 6, 1), trimesh.transformations.translation_matrix([0, 0, 2.5]))],
+                                            engine="manifold"))
+    comps = [{"id": "light", "shape": light, "mass": 0.001, "rotate": "none", "margin": 0.02, "alignTo": {"opening": "eye", "face": "-z", "recess": 0.0}}]
+    placement._faces_exact(eye)
+    placement._faces_exact(ext, 2.0)
+    r = placement.place(ext, comps, skin=1.0, pitch=0.3, openings=[{"id": "eye", "shape": eye, "inward": "+z", "depth": 1.2}])
+    assert not r["blocked"] and r["best"]["components"]["light"]["bounds"][0][2] == pytest.approx(-6.0, abs=0.01)
+
+
 def test_a_board_looks_out_of_a_second_opening():
     """A USB-C in one wall and a lens 5 mm out through the roof.
     The connector leads the board by 3.5 mm: the port's pocket is 2 deep, and the
@@ -198,6 +213,18 @@ def test_a_part_whose_sockets_look_out_is_not_placed_outside():
     r = placement.place(ext, board, skin=1.0, margin=0.3, pitch=1.0,
                         openings=[{"id": "port", "shape": _solid(port), "inward": "+x", "depth": 1.2}])
     assert "board" in r["blocked"]
+
+
+def test_a_part_goes_where_its_socket_meets_its_hole():
+    """Asked only that the hole lie in the box round the part, a computer went 7 mm off the nine holes its sockets belong in."""
+    port = _box((3, 8, 4), (-19.5, 8, 5))
+    ext = _solid(_box((40, 30, 20)) - port)
+    comps = [{"id": "board", "size": [30, 20, 2], "mass": 0.01, "rotate": "none", "through": ["port"]},
+             {"id": "socket", "size": [6, 7, 3], "center": [-14, 6, 2.5], "installedOn": "board"}]
+    r = placement.place(ext, comps, skin=1.0, margin=0.2, pitch=0.5,
+                        openings=[{"id": "port", "shape": _solid(port), "inward": "+x", "depth": 2.0}])
+    lo, hi = np.asarray(r["best"]["components"]["socket"]["bounds"])
+    assert np.allclose(0.5 * (lo + hi)[1:], [8, 5], atol=0.35) and lo[0] < -18.0
 
 
 def test_a_lens_with_little_room_in_its_round_hole_fits():

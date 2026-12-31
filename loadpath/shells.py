@@ -1509,11 +1509,13 @@ def _lip_mesh(ext, cut, t, c, w, h, root, gaps: list, room: bool, step=0.15, tal
         # (a curved cut's ends follow it, and stay traced)
         f = np.maximum(f, np.maximum(s0 - over - S, S - s1 - over))
         f = np.maximum(f, w + (0.0 if room else c) - np.repeat(off[i0:i0 + rows].ravel(), len(Sx)))
+        near = np.flatnonzero(f < 2 * step)     # the lip and what is by it: a gap only ever takes away
+        qn = q[near]
         for gs in gap_shapes:
             glo_, ghi_ = gs.bounds()
-            m_ = (f < 2 * step) & np.all((q >= glo_ - 2 * step) & (q <= ghi_ + 2 * step), axis=1)
+            m_ = np.all((qn >= glo_ - 2 * step) & (qn <= ghi_ + 2 * step), axis=1)
             if m_.any():
-                f[m_] = np.maximum(f[m_], -gs.sdf(q[m_]))
+                f[near[m_]] = np.maximum(f[near[m_]], -gs.sdf(qn[m_]))
         F[i0:i0 + rows] = f.reshape(uu.shape)
     from scipy.ndimage import grey_dilation, grey_erosion, label
     if thin.any() and not room:
@@ -1542,8 +1544,9 @@ def _lip_mesh(ext, cut, t, c, w, h, root, gaps: list, room: bool, step=0.15, tal
 _SIMPLE = 0.02      # mm a drawn mesh's faces may move for fewer triangles
 
 
-def _field_mesh(F, cut, U, V, Sx, between: tuple | None = None):
-    """The closed mesh of F < 0 on a grid in the cut's own coordinates, cut flat at the two S of `between`."""
+def _field_mesh(F, cut, U, V, Sx, between: tuple | None = None, shape=None):
+    """The closed mesh of F < 0 on a grid in the cut's own coordinates, cut flat at the two S of `between`; `shape` takes its
+    solid before its faces are simplified, for flat sides the grid would leave ragged."""
     import trimesh
     from skimage import measure
 
@@ -1566,8 +1569,10 @@ def _field_mesh(F, cut, U, V, Sx, between: tuple | None = None):
     if between is not None:
         n, top = np.asarray(cut.n, float), float(cut.point(0.0, 0.0) @ cut.n)
         man = man.trim_by_plane(tuple(n), top - between[1]).trim_by_plane(tuple(-n), between[0] - top)
-        if man.is_empty():
-            return None
+    if shape is not None:
+        man = shape(man)
+    if man.is_empty():
+        return None
     if hasattr(man, "simplify"):
         man = man.simplify(_SIMPLE)        # flat faces need no 0.15 mm triangles: 500k -> ~6k faces
     return trimesh_from_manifold(man)
@@ -2089,6 +2094,7 @@ def _bar_meshes(ext, cut, t, c, f, B, side, root, step=0.15, span=None) -> dict 
     # (`_lip_snaps`), so its far post may lie as deep as it is far along
     i, j = np.where(d0 < math.sqrt(2.0) * r + t + B["width"] + 1.0)
     U, V, across = U[i.min():i.max() + 1], V[j.min():j.max() + 1], across[i.min():i.max() + 1, j.min():j.max() + 1]
+    from .shapes import manifold_from_trimesh
     top = B["top"]
     Sx = np.arange(-(top + c) - 2 * step, root + 3 * step, step)
     uu, vv, ss = np.meshgrid(U, V, Sx, indexing="ij")
@@ -2097,8 +2103,6 @@ def _bar_meshes(ext, cut, t, c, f, B, side, root, step=0.15, span=None) -> dict 
     al, up, e, w = (q - f.o) @ f.w, -ss, np.repeat(across[:, :, None], len(Sx), 2), B["width"] + 2.0 * _SIMPLE
     # (what `_field_mesh` may take off either face: a bar as thin as the process forms came out thinner than that)
 
-    def between(v, lo, hi):
-        return np.maximum(lo - v, v - hi)
     near = (q - f.o) @ f.u - (r + t + B["width"])      # this side of the product only
     # nor does it go on along the next wall, one that faces more than 45 degrees away (a little over, for the grid):
     # beside a tray's square corner the free end went on 13 mm under the other half's lip
@@ -2115,24 +2119,40 @@ def _bar_meshes(ext, cut, t, c, f, B, side, root, step=0.15, span=None) -> dict 
         thick = w + np.clip(feet, 0.0, B["foot"] - B["width"])
     else:
         thick = w
-    solid = np.maximum.reduce([np.where(ss > 0, d + (t - 0.3), np.maximum(e, d + t + c)), -(e + thick), up - top, -root - up,
-                               between(al, *tab), near])
+    # what follows the wall is read off the grid; the outline seen square to the wall is cut with it exactly (`through`): a pendant's
+    # straps came out with a scalloped top, 0.05 mm deep, where the grid traced its corners
+    tab_f = np.maximum.reduce([np.where(ss > 0, d + (t - 0.3), np.maximum(e, d + t + c)), -(e + thick), near])
     # The slit ends round, as far as it is high: at a square end the bar's
     # root took 38.7 MPa where the bending and twist it is sized for are 24
     # (a room sensor's, 5 N on 0.2 mm cells), and tetrahedra read the same.
     round_ = B.get("corner") or 0.9 * B["under"]
-    ends = [e for e, there in ((slit[0] - al, B["ends"] == 2 or side < 0), (al - slit[1], B["ends"] == 2 or side > 0)) if there]
-    slit_f = np.maximum(between(al, *slit), between(up, 0.0, B["under"]))
-    for e_ in ends:
-        qx, qy = e_ + round_, up - B["under"] + round_
-        slit_f = np.where((qx > 0) & (qy > 0), np.maximum(slit_f, np.hypot(qx, qy) - round_), slit_f)
-    tab_f = np.maximum(solid, -slit_f)
+    arc = np.linspace(0.0, 0.5 * math.pi, 13)
+    window = [(slit[0], 0.0), (slit[1], 0.0)]
+    for x, way, there in ((slit[1], 1.0, B["ends"] == 2 or side > 0), (slit[0], -1.0, B["ends"] == 2 or side < 0)):
+        bend = [(x + way * round_ * (math.cos(a) - 1.0), B["under"] + round_ * (math.sin(a) - 1.0)) for a in arc] if there else [(x, B["under"])]
+        window += bend if way > 0 else bend[::-1]
     out = np.clip((up - B["from"]) * B["catch"] / max(B["toothHeight"] - 0.4, 1e-6), 0.0, B["catch"])
-    tooth_f = np.maximum.reduce([-(e + out), d + t - 0.3, between(up, B["from"], B["from"] + B["toothHeight"]),
-                                 between(al, -0.5 * B["tooth"], 0.5 * B["tooth"]), near])
-    room_f = np.maximum.reduce([d + t + WALL_FACE, -(e + w + B["flex"] + c), up - top - c, -0.05 - up,
-                                between(al, tab[0] - c, tab[1] + c), near, -tooth_f])
-    got = {k: _field_mesh(v.copy(), cut, U, V, Sx) for k, v in (("hook", tab_f), ("ledge", tooth_f), ("room", room_f))}
+    tooth_f = np.maximum.reduce([-(e + out), d + t - 0.3, near])
+    room_f = np.maximum.reduce([d + t + WALL_FACE, -(e + w + B["flex"] + c), near])
+    import manifold3d as m3d
+    wide = 2.0 * (r + t + B["width"] + float(np.ptp(U) + np.ptp(V)))
+
+    def through(*outline):
+        """The outline (along the wall, up from the cut), square through the wall."""
+        x, y = np.asarray(f.w, float), np.asarray(cut.n, float)
+        o = np.asarray(f.o, float) - ((np.asarray(f.o, float) - o_) @ y) * y
+        z = np.cross(x, y)
+        m = m3d.CrossSection([outline], m3d.FillRule.NonZero).extrude(wide)
+        return m.transform(np.column_stack([x, y, z, o - 0.5 * wide * z]))
+
+    def box(a, b):
+        return through((a[0], b[0]), (a[1], b[0]), (a[1], b[1]), (a[0], b[1]))
+    tooth = box((-0.5 * B["tooth"], 0.5 * B["tooth"]), (B["from"], B["from"] + B["toothHeight"]))
+    ledge = _field_mesh(tooth_f.copy(), cut, U, V, Sx, shape=lambda m: m ^ tooth)
+    got = {"hook": _field_mesh(tab_f, cut, U, V, Sx, shape=lambda m: (m ^ box(tab, (-root, top))) - through(*window)), "ledge": ledge,
+           "room": _field_mesh(np.maximum(room_f, -tooth_f) if ledge is None else room_f, cut, U, V, Sx,
+                               shape=lambda m: (m ^ box((tab[0] - c, tab[1] + c), (-0.05, top + c)))
+                               - (tooth ^ manifold_from_trimesh(ledge) if ledge is not None else m3d.Manifold()))}
     if got["hook"] is not None:
         # across a narrow product the far wall's lip is as near: its piece is no part of this bar
         got["hook"] = min(got["hook"].split(only_watertight=False),
@@ -3233,7 +3253,7 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
             for k, (o, q) in enumerate(zip(deep, ports)):
                 a = np.asarray(_leg_direction(o.get("inward", "+z"), "inward"), float)
                 push = [d for s_, d in across if s_ == sd and abs(d @ a) < 0.5]
-                if not push or not _meets(sock, q):
+                if not push or not _meets(sock, q, a):
                     continue
                 off = list(clear[sd])
                 if lip:
@@ -3775,10 +3795,15 @@ def _break_lip(out_dir, cuts_of, what: str) -> int:
     return gaps
 
 
-def _meets(a, b) -> bool:
-    """Whether two shapes' boxes overlap."""
-    (la, ha), (lb, hb) = (np.asarray(q.bounds(), float) for q in (a, b))
-    return bool((np.minimum(ha, hb) > np.maximum(la, lb)).all())
+def _meets(sock, port, a) -> bool:
+    """Whether a plug comes to the socket through this opening: they overlap, and the line down the socket's middle along
+    `a` runs through its cut. A box alone took a room sensor's air slots, 1 mm above its port, for the port, and drew
+    a ring 39 x 17 x 3.3 mm round them."""
+    (la, ha), (lb, hb) = (np.asarray(q.bounds(), float) for q in (sock, port))
+    if not (np.minimum(ha, hb) > np.maximum(la, lb)).all():
+        return False
+    c, far = 0.5 * (la + ha), float(np.linalg.norm(hb - lb) + np.linalg.norm(ha - la))
+    return bool((port.sdf(c - np.arange(0.0, far, 0.1)[:, None] * a) < 0).any())
 
 
 class _Within:
@@ -3818,7 +3843,7 @@ def _free_end(face, d, sock, openings, ports, force: float, thick: float, study)
     s = min(st["inPlane"], st["across"]) / float((study.get("goal") or {}).get("safetyFactor") or 2.0)
     for o, q in zip(openings, ports):
         a = np.asarray(_leg_direction(o.get("inward", "+z"), "inward"), float)
-        if abs(d @ a) > 0.5 or not _meets(sock, q):
+        if abs(d @ a) > 0.5 or not _meets(sock, q, a):
             continue
         up = np.cross(a, d)
         root = float(np.max(np.asarray(q.bounds(), float) @ a))

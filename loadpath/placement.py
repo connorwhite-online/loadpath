@@ -80,6 +80,8 @@ _AX = {"x": 0, "y": 1, "z": 2}
 _OPENING_FIT = 0.05
 # mm of layout cost per mm between parts that asked to be `near` each other
 _NEAR = 0.2
+# a mm between a part and an opening it is said to come out of outweighs any seat or balance: that is what was asked, those are taste
+_AT_HOLE = 10.0
 
 
 def _axis_vec(side) -> np.ndarray:
@@ -742,11 +744,7 @@ def place(exterior, components: list, *, skin: float = 1.0, openings=None, fixed
                 if not keep.any():
                     continue
                 T, com, cost = T[keep], com[keep], cost[keep]
-                for o in g.through:
-                    blo, bhi = (np.asarray(b, float) for b in op_shapes[o]["shape"].bounds())
-                    q = 0.5 * (blo + bhi)
-                    cost = cost + _NEAR * np.linalg.norm(np.maximum(T + V.min(axis=0) - q, 0.0)
-                                                         + np.maximum(q - T - V.max(axis=0), 0.0), axis=1)
+                cost = cost + _AT_HOLE * _off_holes(g, R, T, op_shapes)
             if quick is not None:
                 # the cables' straight runs: a pigtail that cannot reach rules a position out here
                 cost = cost + quick(g.members, R, T - R @ g.pivot, placed.get("__tf__") or {})
@@ -774,7 +772,7 @@ def place(exterior, components: list, *, skin: float = 1.0, openings=None, fixed
     rim = _Rim(exterior, skin, op_shapes) if op_shapes and groups else None
     for g in groups:
         # a part at its own opening may use the bead round it from the start
-        if rim is not None and rim.near and any(c.get("alignTo") is not None for _, c in g.rules):
+        if rim is not None and rim.near and (g.through or any(c.get("alignTo") is not None for _, c in g.rules)):
             g.rim = rim
 
     def closest(g, orientations, s):
@@ -1201,6 +1199,16 @@ def place(exterior, components: list, *, skin: float = 1.0, openings=None, fixed
             "order": [g.id for g in order], "given": given, "pitch": G.h, "seconds": round(time.time() - t0, 1)}
 
 
+def _off_holes(g, R, T, op_shapes):
+    """mm from the middle of each opening the part is said to come out of to the part, summed, for each position T. To the part
+    itself, not the box round it: a computer whose nine sockets were 7 mm off their holes had them all in its box."""
+    out = np.zeros(len(T))
+    for o in g.through:
+        blo, bhi = (np.asarray(b, float) for b in op_shapes[o]["shape"].bounds())
+        out += np.maximum(g.room_sdf(R, np.zeros(3), 0.5 * (blo + bhi) - T), 0.0)
+    return out
+
+
 def _search_again(fill, order, states, blocked, again, tries, beam, room, on_progress=None):
     """Other ways to put the parts in after one that left `again` out:
     (layouts, blocked) of the best, the first way's where none has more in.
@@ -1244,10 +1252,10 @@ def _around(k, poses, gb, costs, meshes, env) -> tuple:
     others = [(lambda p, gg=gb[j], RR=RT[0], tt=RT[1]: gg.room_sdf(RR, tt, p)) for j, RT in poses.items() if j != k]
 
     def room(p):
-        return _exact_room(p, exterior, skin, op_shapes, fixed, given_shapes, others, through=g.through, rim=g.rim)
+        return _exact_room(p, exterior, skin, op_shapes, fixed, given_shapes, others, through=g.through, rim=g.rim, pad=2.0)
 
     def wall(p):
-        return _exact_room(p, exterior, skin, op_shapes, fixed, {}, [], through=g.through, rim=g.rim)
+        return _exact_room(p, exterior, skin, op_shapes, fixed, {}, [], through=g.through, rim=g.rim, pad=2.0)
     centres, halves = {}, {}
     for j, (Rj, tj) in poses.items():
         if j != k:
@@ -1266,7 +1274,7 @@ def _settle(s, gb, free, costs, heat, byid, meshes, env, sweeps=3, only=None, wa
     only: just this part. way: callable (position) -> bool, asked of every
     move: whether its way in is still what it has to be."""
     from .interiorlayout import facing, travel
-    exterior = env[0]
+    exterior, _, op_shapes = env[:3]
     poses = s["poses"]
     if only is None:
         s["why"] = {k: {} for k in poses}
@@ -1306,7 +1314,7 @@ def _settle(s, gb, free, costs, heat, byid, meshes, env, sweeps=3, only=None, wa
                 q = q0[n0 @ d > 0.05] + poses[k][1]
                 return min(max(travel(q + s_, room, d, 0.02, span)[0] - need, 0.0) for s_ in sh)
             still = [np.zeros(3)]
-            if len(free[k]) == 3:
+            if len(free[k]) == 3 and not g.through:
                 # no seat asked for: the nearest wall is what holds it
                 walls = {(a, sg): slide(sg * np.eye(3)[a], still, wall) for a in range(3) for sg in (-1.0, 1.0)}
                 if way is None:
@@ -1336,6 +1344,8 @@ def _settle(s, gb, free, costs, heat, byid, meshes, env, sweeps=3, only=None, wa
                 if near:
                     pull[f"close to {', '.join(near)}, as asked"] = sum(
                         _NEAR * np.linalg.norm(T + R @ g.com - centres[n_], axis=1) for n_ in near)
+                if g.through:
+                    pull["at the openings it comes out of"] = _AT_HOLE * _off_holes(g, R, T, op_shapes)
                 if heat is not None:
                     pull["clear of the heat of what is near it"] = _heat_cost(
                         heat, g, R, T, byid, meshes, {**centres, "__half__": halves})
@@ -1379,7 +1389,8 @@ def _upkeep(k, poses, side, gb, free, costs, meshes, env) -> float:
     com = t + R @ g.com
     near = [n_ for _, rc in g.rules for n_ in rc.get("near") or [] if n_ in centres]
     return float(costs.of_gaps(g, walls, gaps, held, not held)[0] + costs.spin(rest + costs.mass[k] * (com - costs.centre))
-                 + sum(_NEAR * np.linalg.norm(com - centres[n_]) for n_ in near) + costs.open_side(g, side))
+                 + sum(_NEAR * np.linalg.norm(com - centres[n_]) for n_ in near) + costs.open_side(g, side)
+                 + _AT_HOLE * float(_off_holes(g, R, t[None], env[2])[0]))
 
 
 def _sideways(way) -> tuple | None:
@@ -1873,12 +1884,12 @@ def _ease(room, pts, t, need: float, B, reach: float):
 
 
 def _exact_room(pts, exterior, skin, op_shapes, fixed, given_shapes, others, opening=None, recess=0.3, slack=0.0,
-                through=(), rim=None, exact=None):
+                through=(), rim=None, exact=None, pad=None):
     """Exact room (mm) at points: off the cavity wall, fixed geometry, given
     parts and other placed parts; an opening adds room inside it (`opening`,
     the part's own, `slack` mm more: what it may come closer to its walls
     than to anything else; `through`, those it may stand out of; rim: a _Rim, the bead round
-    each opening counted as room; exact: mm of room under which the skin's
+    each opening counted as room; pad: as _through_room; exact: mm of room under which the skin's
     distance is read off the exterior's faces, not its grid, which in a
     corner between nodes comes out up to a third of a cell too near)."""
     e = exterior.sdf(pts)
@@ -1894,7 +1905,7 @@ def _exact_room(pts, exterior, skin, op_shapes, fixed, given_shapes, others, ope
     if opening is not None:
         r = np.maximum(r, _opening_room(op_shapes[opening], pts, e, recess + slack) + slack)
     if through:
-        r = np.maximum(r, _through_room(op_shapes, through, pts, e))
+        r = np.maximum(r, _through_room(op_shapes, through, pts, e, pad))
     if rim is not None:
         r = np.maximum(r, rim.room(pts, e))
     for _, sh in fixed:
@@ -1936,13 +1947,14 @@ def _refine(g, R, t, lr, G, exterior, skin, op_shapes, fixed, given_shapes, pose
 
     def room(p):
         return _exact_room(p, exterior, skin, op_shapes, fixed, given_shapes, others, opening, recess - mg, sl, g.through, g.rim,
-                           g.fine)
+                           g.fine, pad=2.0)
 
     few = pts0[::max(len(pts0) // 1500, 1)]
 
     def ok(tt):
         # most poses asked about are out, and a few points already say so
-        return float(room(few + tt).min()) >= mg - 1e-6 and float(room(pts0 + tt).min()) >= mg - 1e-6
+        # (to a micron, as everywhere below: a light pipe in its hole with 0.020 mm a side read 0.0191, and stayed where it first fitted)
+        return float(room(few + tt).min()) >= mg - 1e-3 and float(room(pts0 + tt).min()) >= mg - 1e-3
 
     t = np.asarray(t, float)
     if lr is not None:
@@ -1984,8 +1996,10 @@ def _refine(g, R, t, lr, G, exterior, skin, op_shapes, fixed, given_shapes, pose
         # into its opening as far as the exact room allows: the recess
         # stops it (the grid may have left it short of the opening's mouth)
         reach = 3 * G.h if not (i == 0 and opening is not None) else 30 * G.h
+        # (to a few microns: a stack from one opening to the other, a light, a board, its cell and the charger's contacts, has
+        # 0.1 mm in all to spare)
         step, moved = 0.5 * G.h, 0.0
-        while step > 0.02 and moved < reach:
+        while step > 0.004 and moved < reach:
             if ok(t + step * d):
                 t = t + step * d
                 moved += step
