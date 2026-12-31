@@ -558,7 +558,8 @@ def wiring(r) -> dict:
 
 def service(r) -> dict:
     """What stands between the user and a cell, taking off what is not glued."""
-    from .interior import _carried, _declared, _held, _measure, _row, _snap_way, _slid_way, _way_out
+    from .interior import _declared, _held, _measure, _row
+    from .waysin import _carried, _slid_way, _snap_way, _way_out
     title = "The battery can be changed"
     cells = [g for g in r.groups if r.kind[g] and "cell" in r.kind[g]]
     if not cells:

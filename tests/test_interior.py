@@ -358,7 +358,8 @@ def test_what_printing_closes_in_a_seat_warns_and_never_fails(good):
 @pytest.mark.parametrize("turn, clear", [(15.0, True), (3.0, False)])
 def test_the_way_in_a_design_gives_is_walked_with_its_turns(turn, clear):
     # a 30 x 20 x 2 board under a lip at one end, a 2 mm wall 1 mm off the other: 15 degrees lifts it over, 3 does not
-    from loadpath.interior import _Reading, _written_way
+    from loadpath.interior import _Reading
+    from loadpath.waysin import _written_way
     tray = box((37.5, 24, 2), (-5, -12, -2.1)) + box((3, 24, 8.1), (-5, -12, -2.1)) + box((7, 24, 2), (-5, -12, 4)) \
         + box((1.5, 24, 4.1), (31, -12, -2.1))
     a = np.radians(turn)
