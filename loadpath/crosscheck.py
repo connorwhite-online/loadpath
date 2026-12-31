@@ -698,7 +698,8 @@ def _load_vectors(study, pts, surf, tol, faces=None, spreads=None, inserts=None,
             shape = ld.shape if ld.shape is not None else study.region_shape(ld.region)[0]
             nodes = _region_nodes(study, shape, pts, tol, surf)
             if len(nodes) == 0:
-                raise ValueError(f"load in case {case.name!r} touches no surface node of the part")
+                raise ValueError(f"load in case {case.name!r} touches no surface node of the part"
+                                 + (f" (on {ld.region!r})" if ld.region else ""))
             nodes_all.append(nodes)
             share = _area_shares(pts, faces, nodes)
             force = np.asarray(ld.force, float)

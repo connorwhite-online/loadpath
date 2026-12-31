@@ -2213,7 +2213,9 @@ def into_study(study: dict, result: dict, out_dir: str, home: dict, trim: dict |
                     if x < 0.01 * max(size, 1e-3):
                         continue
                     if f is not None:
-                        rid = name.get((pid, _half(f["shell"])), f"mount-{pid}")
+                        # a step left out (`_no_step`): the floor under it carries the part
+                        rid = "skin" if "onFloor" in f and c["what"] == "seat" else \
+                            name.get((pid, _half(f["shell"])), f"mount-{pid}")
                         rows_.append({"region": rid, "shape": _box_on({**c, "f": f}, job.views[f["shell"]]),
                                       "force": _r(push, 4)})
                     elif c["what"] == "held":

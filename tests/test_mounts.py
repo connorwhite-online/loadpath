@@ -140,7 +140,7 @@ def test_a_cell_close_under_a_board_lands_on_foam_not_on_its_chips():
     assert [q["by"] for q in up] == ["pad:board"] and abs(up[0]["kPaAtQuarterSqueeze"] - 1000 * 0.02 * 9.81 * 300 / 440) < 1, up
 
 
-def test_a_cell_just_over_the_floor_stands_on_it_and_not_on_steps(box):
+def test_a_cell_just_over_the_floor_stands_on_it_and_not_on_steps(box, tmp_path):
     import manifold3d as m3d
     under = m3d.Manifold.cube([19, 23, 0.5]).translate([-9.5, -11.5, -7.8])
     assert [q["by"] for q in box[1]["parts"]["battery"]["stops"]["-z"]] == ["seat"]
@@ -149,6 +149,11 @@ def test_a_cell_just_over_the_floor_stands_on_it_and_not_on_steps(box):
     assert [q["by"] for q in stop] == ["wall"] and abs(stop[0]["gap"] - 0.1) < 0.08, stop
     low = m3d.Manifold.batch_boolean(list(r["meshes"].values()), m3d.OpType.Add) ^ under
     assert low.volume() < 0.01 and not r["parts"]["battery"]["open"]
+    # and its weight goes to that floor: on the step left out it met no material, and a watch's back was never sized
+    study = {"loadCases": [{"name": "rest", "loads": [{"region": "mount-battery", "force": [0, 0, -0.2]}]}]}
+    mounts.into_study(study, r, str(tmp_path), {"battery": "base", "board": "base"})
+    rows = [q for q in study["loadCases"][0]["loads"] if q["force"][2] < -0.01]
+    assert rows and all(q["region"] == "skin" and q["shape"]["min"][2] < -7.8 for q in rows), rows
 
 
 def test_a_motor_over_a_board_with_no_room_for_a_hook_goes_on_tape():
