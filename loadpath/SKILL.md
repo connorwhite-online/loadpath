@@ -350,6 +350,10 @@ write a pass yourself or change a limit after seeing a result.
    clearance sizes; those stay loadpath's (`processcheck.RULES`).
    After meshing, `materialize_check_printability` on the STL is the
    printer's own check; fix its blockers before quoting.
+   For a part that will be machined, moulded or bent from sheet instead,
+   `python -m loadpath.dfm_process part.step --process machining|moulding|sheet
+   --material NAME` judges the finished STEP (corner radii, reach, draft,
+   undercuts, ribs, bends, holes), each finding with its source.
    FDM outcomes are also sliced headless when PrusaSlicer is installed
    (`report.json` → `slicer`: `printTime` s, `filamentVolume` cm^3,
    `filamentMass` g, `supportVolume`); a warning says when no slicer was

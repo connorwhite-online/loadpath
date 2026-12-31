@@ -134,7 +134,7 @@ Build it: `python -m loadpath.evals.truth.dream_recorder DIR`, then `loadpath en
 | industry | sources | cases that load or grade them | processes | physics |
 |---|---|---|---|---|
 | robotics | 11 | amazinghand-proximal-stall, duck-stand-robot-weight, so-arm-base-mount-stall, so101-base, so101-rotation-pitch, so101-rotation-pitch-stall, so101-under-arm, so101-upper-arm, so101-wrist-roll-pitch, so101-wrist-roll-pitch-stall | fdm | fit, strength, surfacing |
-| consumer-electronics | 8 | flipper-one, flipper-one-measured, flipper-one-mild, flipper-zero-body, ploopy-mouse | fdm | enclosure, strength, surfacing |
+| consumer-electronics | 11 | flipper-one, flipper-one-measured, flipper-one-mild, flipper-zero-body, ploopy-mouse | cnc-machining, fdm, injection-moulding, sheet-metal | enclosure, fit, strength, surfacing |
 | electronics | 4 |  | fdm | enclosure, fit |
 | imaging | 4 |  | fdm | enclosure, strength, surfacing |
 | machine-tools | 5 | voron-uhp-mount-psu-weight, voron-umbilical-mount-chain | fdm | flow, strength |
@@ -153,8 +153,10 @@ Build it: `python -m loadpath.evals.truth.dream_recorder DIR`, then `loadpath en
 | toys-instruments |  |  |  |  |
 | wearables | 1 |  | fdm | enclosure |
 
-Gaps (no source carries them): industries: furniture-architecture, sports-outdoor, agriculture, heat-and-fluid, toys-instruments; processes: sls-mjf, sheet-metal, injection-moulding, casting, metal-am; physics: stiffness, buckling, thermal, impact, fatigue, vibration
+Gaps (no source carries them): industries: furniture-architecture, sports-outdoor, agriculture, heat-and-fluid, toys-instruments; processes: sls-mjf, casting, metal-am; physics: stiffness, buckling, thermal, impact, fatigue, vibration
 <!-- coverage:end -->
 
 
-Not found with real CAD under a clear licence (2026-12-31): injection-moulded part with draft and ribs, sheet-metal part with flat pattern, casting, a part with weld, spring or shaft. Repo searches for these return student portfolios with no licence. Passport housing is a designed handheld housing but its README states no process, so it is tagged unstated. Still open for F4.3, F6.2, F6.3.
+Machined, moulded and sheet parts for `loadpath.dfm_process` (pinned 2026-12-31, licences read): `ubo-pod-aluminium-case` and `ubo-pod-bottom-cover` (github.com/ubopod/ubo-mechanical, CERN-OHL-S-2.0; its parts table states CNC aluminium, and print or injection mould) and `sheet-metal-pc-case` (github.com/Varghese-Alen/sheet-metal-pc-case, CERN-OHL-P-2.0; 19 formed parts with a thickness and alloy list to check against; designed, not yet built). `passport-rear-housing` states no process, but its walls carry 3 degrees of draft about one axis, so it is the drafted case.
+
+Not found with real CAD under a clear licence (2026-12-31): a part whose maker states it is injection moulded and whose CAD carries draft, a sheet-metal part with its flat pattern, casting, a part with weld, spring or shaft. Repo searches for these return student portfolios with no licence. Still open for F6.2, F6.3.

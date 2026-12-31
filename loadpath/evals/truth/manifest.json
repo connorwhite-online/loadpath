@@ -1378,6 +1378,83 @@
     "fit"
    ],
    "note": "2 solids"
+  },
+  {
+   "id": "ubo-pod-aluminium-case",
+   "name": "Ubo Pod aluminium case (v3)",
+   "url": "https://raw.githubusercontent.com/ubopod/ubo-mechanical/225c9d7beb4d2f8c32b7fe8ec26679573b362fd0/ubo-pod/enclosure/aluminum-case-v3.step",
+   "licence": "CERN-OHL-S-2.0",
+   "kind": "machined product enclosure",
+   "sha256": "9cb3b249dddf0a2a3c6d94e511ac966e67e4be3b39cba12dcc953bb9ed809b6b",
+   "bytes": 558080,
+   "realSizeMm": [
+    99.2,
+    130.0,
+    40.2
+   ],
+   "industry": "consumer-electronics",
+   "process": [
+    "cnc-machining"
+   ],
+   "physics": [
+    "enclosure"
+   ],
+   "note": "1 solid; README: CNC + anodized aluminum",
+   "units": "mm",
+   "publicOk": true,
+   "pinned": "2026-12-31"
+  },
+  {
+   "id": "ubo-pod-bottom-cover",
+   "name": "Ubo Pod bottom cover (v2)",
+   "url": "https://raw.githubusercontent.com/ubopod/ubo-mechanical/225c9d7beb4d2f8c32b7fe8ec26679573b362fd0/ubo-pod/bottom-cover/bottom-cover-v2.step",
+   "licence": "CERN-OHL-S-2.0",
+   "kind": "product bottom cover",
+   "sha256": "16084b3b84addbbfc66a8f5371a0edc17725370538690c0661cb335d74ba36ed",
+   "bytes": 1356800,
+   "realSizeMm": [
+    99.2,
+    130.0,
+    23.2
+   ],
+   "industry": "consumer-electronics",
+   "process": [
+    "fdm",
+    "injection-moulding"
+   ],
+   "physics": [
+    "enclosure",
+    "fit"
+   ],
+   "note": "1 solid; README: 3D print / injection mold; the published STEP carries no draft",
+   "units": "mm",
+   "publicOk": true,
+   "pinned": "2026-12-31"
+  },
+  {
+   "id": "sheet-metal-pc-case",
+   "name": "Sheet Metal PC Case, 19 formed sheet parts",
+   "url": "https://raw.githubusercontent.com/Varghese-Alen/sheet-metal-pc-case/74776c362210108048c74e36f1ec911db67ecfaf/engineering/CAD/Sheet%20Metal%20PC%20Case%20Sheet%20Parts.step",
+   "licence": "CERN-OHL-P-2.0",
+   "kind": "bent sheet metal enclosure",
+   "sha256": "0f953411be516cf73b11e61947a80e120ac4395f4f08ab4acaabb70b7bddcfcd",
+   "bytes": 5698433,
+   "realSizeMm": [
+    302.0,
+    422.0,
+    520.0
+   ],
+   "industry": "consumer-electronics",
+   "process": [
+    "sheet-metal"
+   ],
+   "physics": [
+    "enclosure"
+   ],
+   "note": "one product of 19 solids (pick by number); 5052-H32 1.5 mm and mild steel 1 and 3 mm per its sheet-parts-bom.csv; designed, not built yet per its README",
+   "units": "mm",
+   "publicOk": true,
+   "pinned": "2026-12-31"
   }
  ],
  "cases": [
