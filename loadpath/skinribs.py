@@ -743,7 +743,7 @@ def solid(it: Interior, ribs: Ribs, pitch: float = 0.3, fillet: float | None = N
     import trimesh
 
     from .narrowband import narrowband_mc
-    from .shapes import manifold_from_trimesh, trimesh_from_manifold
+    from .shapes import closed_in_file, manifold_from_trimesh, trimesh_from_manifold
     from .sharp import exact_manifold
 
     st, wall, b = it.study, ribs.wall, ribs.width
@@ -790,13 +790,13 @@ def solid(it: Interior, ribs: Ribs, pitch: float = 0.3, fillet: float | None = N
             q = np.nonzero(np.all((P > np.asarray(lo) - 3) & (P < np.asarray(hi) + 3), 1))[0]
             if len(q):
                 m[q] = np.minimum(m[q], sh.sdf(P[q]))
-        out = _blend(_blend(f, g, 2 * r), m, 2 * r)
+        # the drawn shapes go in themselves, below; here they stop 0.01 mm short, or their faces and the field's lie
+        # a rounding apart and leave films between them that an STL cannot hold
+        out = _blend(_blend(f, g, 2 * r), m + 0.01, 2 * r)
+        # the parts' rooms and ways in clear what is designed, behind the study's own skin
+        out = np.maximum(out, np.minimum(-lattice(np.minimum(it.keep, 9.0), P), D - it.drawn))
         return np.maximum(-out, 0.4 * wall - D)              # the room: outside the part, inside the skin
 
-    def behind(P):
-        """< 0 behind the study's own skin, and through its openings: where a way in may cut."""
-        D = -np.asarray(ext.sdf(P))
-        return np.maximum(-np.maximum(D - it.drawn, -lattice(np.minimum(it.cut, 9.0), P)), 0.4 * wall - D)
     # the room runs a few steps out past the half's own faces, so the parting face is the half's exact one: a
     # room that ended on it left hundreds of flakes of no thickness there
     lo, hi = it.box
@@ -820,21 +820,19 @@ def solid(it: Interior, ribs: Ribs, pitch: float = 0.3, fillet: float | None = N
         return m3d.Manifold.batch_boolean([exact_manifold(q) for q in shapes], m3d.OpType.Add) if shapes else m3d.Manifold()
     half = exact_manifold(it.half)
     part = half - meshed(field)
-    if ext is not it.half and mounts:
-        # a lip or a press rib stands out past the parting face, inside the product
-        part = part + ((joined(mounts) - half) ^ exact_manifold(ext))
-    part = part - joined(it.openings)
-    if st.keep_out:
-        inner = meshed(behind)
-        part = part - (joined([k.shape for k in st.keep_out if k.cuts and not k.bore]) ^
-                       (inner + (joined(mounts) - half)))
-        zone = joined([k.shape for k in st.keep_out if not k.cuts]) ^ inner
-        part = part - (zone - joined(mounts)) - joined([k.shape for k in st.keep_out if k.cuts and k.bore])
+    # what is drawn goes in as drawn, less what cuts it: flats and edges the field rounds to its own grid, and the
+    # lip or press rib that stands out past the parting face
+    if mounts:
+        cuts = joined([k.shape for k in st.keep_out if k.cuts and not k.bore]).simplify(1e-3)
+        part = part + ((joined(mounts) ^ exact_manifold(ext)) - cuts)
+    part = part - joined(it.openings) - joined([k.shape for k in st.keep_out if k.cuts and k.bore])
     # pockets shut inside come out of decompose as pieces of negative volume; without them the part is solid
     # there, as it should be: powder or a core could not leave
     pieces = part.decompose()
     main = max(pieces, key=lambda q: q.volume())
-    return trimesh_from_manifold(main), sum(abs(q.volume()) for q in pieces if q is not main)
+    mesh = trimesh_from_manifold(main)
+    # needles where drawn shapes graze a curved wall close up in an STL's single precision: they are taken out
+    return closed_in_file(mesh) or mesh, sum(abs(q.volume()) for q in pieces if q is not main)
 
 
 def baseline(it: Interior, factor=None, pitches=(8.0, 12.0, 18.0, 27.0), walls=(1.0, 1.2, 1.4, 1.7, 2.0), steps: int = 4,
@@ -1000,6 +998,8 @@ def structure(study, design: str = "sized", pitch: float | None = None, rounds: 
             best = {"ok": ok, "mass": mass, "safetyFactor": tets["safetyFactor"], "cases": tets["cases"], "mesh": mesh,
                     "ribs": r["ribs"], "lost": lost, "gap": r["gap"], "pitch": r.get("pitch", pitch),
                     "height": r.get("height")}
+        if ok and design == "baseline" and not r.get("height") and r["ribs"].wall < 1.001 * wall:
+            break                                           # the thinnest wall there is, bare, holds
         # what the model missed on this solid, case by case; a case far from its limit keeps the factor it had
         new = tets["use"] / np.maximum(r["stress"], 1e-6)
         matters = np.maximum(tets["use"], np.array(r["stress"]) * factor) > 0.5
