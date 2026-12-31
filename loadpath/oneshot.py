@@ -38,16 +38,52 @@ __all__ = ["oneshot", "exterior_from_picture", "score"]
 OWN = ("picture", "scale", "marks", "view", "seam", "corrections", "truth", "mask", "unseen", "holes")
 
 
-def _prism(patch, skin, half_extent, round_=0.0):
-    """The cutter of a marked opening: its rectangle, corners rounded, from outside the body to just through the skin."""
+def _plugs(brief, base, marks):
+    """An opening a known connector shows in is drawn round that connector, not as the picture has it: a render often blocks a port in as a
+    rectangle, and a plug's shell and the socket's are the same round-ended slot everywhere. The outline is the socket's own just inside its
+    face, moved out by one gap all round: the least the picture leaves beside it, and no less than half a millimetre (a printed wall and a
+    placed board are each off by a few tenths). Written on the opening as `outline` and, for the reader, `follows`."""
     import trimesh
-    from shapely.geometry import box
+    from shapely.geometry import LineString, Polygon
+
+    from .interior import PLUGS
+
+    by = {m["id"]: m for m in marks if "lost" not in m and not m.get("holes")}
+    for c in brief["components"]:
+        kind = c.get("connector") or ("usb-c" if any(w in c["id"].lower().replace("-", "").replace("_", "") for w in ("usbc", "typec")) else None)
+        o = by.get((c.get("alignTo") or {}).get("opening")) or next((by[t] for t in c.get("through", []) if t in by), None)
+        if kind not in PLUGS or o is None or not isinstance(c.get("shape"), str):
+            continue
+        m = trimesh.load(os.path.join(base, c["shape"]), force="mesh")
+        face = (c.get("alignTo") or {}).get("face", o["face"])
+        ax, side = "xyz".index(face[1]), int(face[0] == "+")
+        flat = [k for k in range(3) if k != ax]
+        cut = m.section(np.eye(3)[ax], np.eye(3)[ax] * (m.bounds[side][ax] - (1 if side else -1) * 0.5))
+        shell = Polygon(max((q[:, flat] for q in cut.discrete), key=lambda q: np.ptp(q, 0).prod())).convex_hull
+        lo, hi = np.array(shell.bounds[:2]), np.array(shell.bounds[2:])
+        wide, thin = max(hi - lo), min(hi - lo)
+        drawn = shell.area < wide * thin - 0.5 * (1 - np.pi / 4) * thin ** 2                    # its ends are rounded; else a box stands for it
+        if not drawn:
+            half = (hi - lo - thin) / 2
+            shell = LineString([(lo + hi) / 2 - half, (lo + hi) / 2 + half]).buffer(thin / 2, quad_segs=24)
+        gap = max(0.5, float((np.sort(o["size"]) - np.sort(hi - lo)).min() / 2))
+        rim = np.array(shell.buffer(gap, quad_segs=24).exterior.coords) - (lo + hi) / 2
+        o.update(outline=rim.tolist(), size=np.ptp(rim, 0).tolist(),
+                 follows={"part": c["id"], "connector": kind, "gapMm": round(gap, 2), "from": "the part's own shell" if drawn else "a round-ended slot of its size: the part is drawn as a box"})
+
+
+def _prism(patch, skin, half_extent, round_=0.0):
+    """The cutter of a marked opening: its rectangle, corners rounded, or the outline it was given, from outside the body to just through the skin."""
+    import trimesh
+    from shapely.geometry import Polygon, box
 
     ax = "xyz".index(patch["face"][1])
     side = 1 if patch["face"][0] == "+" else -1
     a, b = patch["size"]
     r = round_ * min(a, b) / 2 * 0.999
     shape = box(-a / 2 + r, -b / 2 + r, a / 2 - r, b / 2 - r).buffer(r, quad_segs=12) if r > 0 else box(-a / 2, -b / 2, a / 2, b / 2)
+    if patch.get("outline"):
+        shape = Polygon(patch["outline"])
     depth = skin + 0.2 + 4.0
     m = trimesh.creation.extrude_polygon(shape, depth)
     flat = [k for k in range(3) if k != ax]
@@ -284,6 +320,7 @@ def exterior_from_picture(brief, base, out):
         if twin:                                                 # the same set of holes on the other side, seen through the body
             found[-1]["holes"] = [{**h, "off": [0.0 if k == ax else v for k, v in enumerate(h["off"])]} for h in twin["holes"]]
     _follow(brief, base, found)
+    _plugs(brief, base, found)
     seam = {}
     if brief.get("seam"):
         ring, read = seam_split(fit, body, brief["seam"])
@@ -408,13 +445,46 @@ def _distance(body, truth, seen, V, F):
     return {"seen": row(d[seen]), "hidden": row(d[~seen]), "fromTruth": row(db), "sizeMm": t.extents.tolist(), "samples": n}
 
 
+def _edges(out, prod, stl, enc):
+    """The openings' rims, on the halves put together, and the snap pockets' mouths, each in the half they are cut in (`rimcheck`)."""
+    import glob
+
+    import trimesh
+
+    from .rimcheck import rims
+    from .shapes import shape_from_spec
+
+    if not stl:
+        return {"ok": False, "missing": True, "value": "not read"}
+    halves = {k: trimesh.load(p, force="mesh") for k, p in stl.items()}
+    body, own = trimesh.load(os.path.join(out, "exterior.stl"), force="mesh"), _json(glob.glob(os.path.join(out, "*.brief.json"))[0])
+    holes = [{"id": o["id"], "tool": trimesh.load(os.path.join(out, o["shape"]), force="mesh"), "inward": o["inward"],
+              "at": body.bounds[int(o["inward"][0] == "-")]["xyz".index(o["inward"][1])]} for o in own["openings"]]
+    found = rims(trimesh.util.concatenate(list(halves.values())), holes, skin=own.get("skin", 1.6))["rims"]
+    split = enc.get("split") or {}
+    at, n = {s["id"]: s for s in (split.get("snaps") or {}).get("sites", [])}, (split.get("cut") or {}).get("normal", "+z")
+    for s in split.get("snapsGeometry") or []:
+        if "room" not in s or s["id"] not in at:
+            continue
+        home = "base" if at[s["id"]]["hookOn"] == "cover" else "cover"
+        if home in halves:
+            m = shape_from_spec(s["room"]).to_manifold().to_mesh()
+            into = ("+" if (n[0] == "-") == (home == "base") else "-") + n[-1]
+            found += rims(halves[home], [], [{"id": s["id"], "tool": trimesh.Trimesh(m.vert_properties[:, :3], m.tri_verts), "inward": into,
+                                              "at": at[s["id"]]["at"]["xyz".index(n[-1])]}])["rims"]
+    bad = sorted((r for r in found if not r["ok"]), key=lambda r: -r["ragged"])
+    return {"ok": not bad, "rims": found, "value": f"{len(found) - len(bad)} of {len(found)} openings and pockets have clean edges"
+            + (f"; ragged: {', '.join('%s %.0f%%' % (r['id'], 100 * r['ragged']) for r in bad)}" if bad else "")}
+
+
 def score(out, brief, clock=None, base="."):
     """The scorecard, `score.json`: one row per question, each answered by the grader that already answers it.
 
     A row passes, fails or is `missing` (nothing was delivered to read), and `finished` needs all of them. Limits: the
     picture's are `reference`'s own (85% of the outline on an edge, silhouettes 95% alike); no line of the picture
     left out (`picturedetail`); a Class A grade; no safety factor under the
-    goal; `loadpath interior` without a failure; every half formed by its process; the halves joined."""
+    goal; `loadpath interior` without a failure; every half formed by its process; the halves joined; no
+    ragged edge on an opening or a snap's pocket (`rimcheck`)."""
     import trimesh
 
     from . import classa, reference
@@ -445,7 +515,8 @@ def score(out, brief, clock=None, base="."):
     gone, told = [o["id"] for o in ports if o.get("lost")] + named, sum(bool(o.get("told")) for o in ports)
     apart = [o["id"] for o in ports if not (o.get("moved") or {}).get("ok", True)]
     rows["openings"] = {"ok": not gone and not apart, "value": f"{len(ports) + len(named) - len(gone)} of {len(ports) + len(named)} openings"
-                        + (f", {told} of them told" if told else "") + (f"; not in the picture or not on a face: {', '.join(gone)}" if gone else "")
+                        + (f", {told} of them told" if told else "")
+                        + "".join(f", {o['id']} drawn round the {o['follows']['connector']} socket" for o in ports if o.get("follows")) + (f"; not in the picture or not on a face: {', '.join(gone)}" if gone else "")
                         + (f"; not where the part that shows in it would be: {', '.join(apart)}" if apart else "")}
     n = len(brief["components"])
     at = ((enc.get("placement") or {}).get("components") or {})
@@ -457,6 +528,7 @@ def score(out, brief, clock=None, base="."):
     loose = [r["subject"] for m in inside.get("measures", []) if m["id"] == "holding" for r in m["rows"] if r["verdict"] == "fail"]
     loose += [str(k) for k in ret.get("failed") or [] if str(k) not in loose]
     rows["held"] = {"ok": bool(ret.get("ok")) and not loose, "value": ret.get("error") or ("not read" if "ok" not in ret else "loose: " + ", ".join(loose) if loose else "every part and half")}
+    rows["edges"] = _edges(out, prod, stl, enc)
     cut = enc.get("split") or {}
     many = lambda v: v.get("count", 0) if isinstance(v, dict) else len(v or [])                 # noqa: E731
     joints = {k: many(cut.get(k)) for k in ("snaps", "screws", "posts") if many(cut.get(k))}

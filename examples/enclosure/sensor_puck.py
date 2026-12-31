@@ -49,6 +49,23 @@ def rounded_box(size, r, seg=48):
                                     for x in (-sx, sx) for y in (-sy, sy) for z in (-sz, sz)])
 
 
+def stadium(w, h, seg=32):
+    """A w x h slot with round ends, about the origin: the outline of a USB-C shell."""
+    import manifold3d as m3d
+    c = m3d.CrossSection.circle(h / 2, 4 * seg)
+    return m3d.CrossSection.batch_hull([c.translate((x, 0)) for x in ((h - w) / 2, (w - h) / 2)])
+
+
+def usb_c_receptacle():
+    """A 16-pin USB-C receptacle, its mouth toward -y at y = 0 and its shell standing on z = 0. Sizes as on common datasheets (HRO
+    TYPE-C-31-M-12 and its like): shell 8.94 x 3.16 x 7.3 mm, mouth 8.34 x 2.56, tongue 6.69 x 0.7 set 0.7 back. Legs and pins are left out."""
+    import manifold3d as m3d
+
+    def bar(section, y0, y1):
+        return m3d.Manifold.extrude(section, y1 - y0).rotate((-90, 0, 0)).translate((0, y0, 3.16 / 2))
+    return bar(stadium(8.94, 3.16), 0, 7.3) - bar(stadium(8.34, 2.56), -1, 6.2) + bar(m3d.CrossSection.square((6.69, 0.7), True), 0.7, 6.5)
+
+
 def write(out, door=False, length=None):
     import manifold3d as m3d
     length = length or (84.0 if door else 67.0)          # the door and the cell behind it need the longer one
@@ -58,7 +75,8 @@ def write(out, door=False, length=None):
     # the USB-C port: a slot through the -y end
     # (each opening is drawn just through the 1.2 mm skin: a deeper cut would
     # be a pocket in the exterior, with walls of its own)
-    port = m3d.Manifold.cube((12.0, 5.4, 5.0)).translate((-6.0, -W / 2 - 4.0, -1.0))
+    # as round as the receptacle behind it, 0.7 mm clear of its shell all round
+    port = m3d.Manifold.extrude(stadium(8.94 + 1.4, 3.16 + 1.4), 5.4).rotate((-90, 0, 0)).translate((0, -W / 2 - 4.0, 1.5))
     hatch = m3d.Manifold.cube((52.0, 32.0, 3.4)).translate((-26.0, -16.0, -H / 2 - 2.0))
     files = {
         "exterior": _stl(ext - port - hatch if door else ext - port, os.path.join(out, "exterior.stl")),
@@ -72,7 +90,7 @@ def write(out, door=False, length=None):
     # the board and its receptacle in the board's own frame (as its CAD would be)
     board = m3d.Manifold.cube((40.0, 28.0, 1.6)).translate((-20.0, -14.0, -0.8)) + \
         m3d.Manifold.cube((14.0, 10.0, 2.5)).translate((-2.0, -4.0, 0.8))      # the tallest parts on top
-    usbc = m3d.Manifold.cube((9.0, 7.5, 3.2)).translate((-4.5, -14.0 - 2.6, 0.8))   # overhangs the edge
+    usbc = usb_c_receptacle().translate((0, -14.0 - 2.6, 0.8))   # overhangs the edge
     files["board"] = _stl(board, os.path.join(out, "board.stl"))
     files["usbc"] = _stl(usbc, os.path.join(out, "usbc.stl"))
     brief = {
@@ -83,8 +101,8 @@ def write(out, door=False, length=None):
         "components": [
             {"id": "board", "shape": files["board"], "mass": 0.008, "watts": 0.3, "rotate": "z",
              "margin": 0.3},
-            {"id": "usbc", "shape": files["usbc"], "installedOn": "board", "mass": 0.001,
-             "alignTo": {"opening": "usb-port", "face": "-y", "recess": 0.3}},
+            {"id": "usbc", "shape": files["usbc"], "installedOn": "board", "mass": 0.001, "connector": "usb-c",
+             "alignTo": {"opening": "usb-port", "face": "-y", "recess": 0.2}},
             {"id": "battery", "size": [30.0, 45.0, 6.0], "mass": 0.032, "against": "-z", "rotate": "none",
              "kind": "pouch-cell"},
             {"id": "motor", "shape": {"type": "cylinder", "center": [0, 0, 0], "axis": "z", "length": 3.2, "r": 5.0},

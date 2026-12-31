@@ -1,0 +1,97 @@
+"""Are the edges of the openings clean? A torn hole passes a strength check, a clearance check and a look at the whole part.
+
+Every opening (and every pocket a snap hook drops into) has a drawn outline. Just outside it stands the material that makes its edge. Walk round
+the outline and read, along the opening's axis, how thick that material is (an opening) or how far under the joint it starts (a pocket).
+On a drawn edge the reading is level, or level but for a few steps where a rib or a lip begins. On a torn one it wanders. So a point is
+clean when the reading stays within the finest detail the process makes over a millimetre of the outline, and the check is the
+share of the outline that is not. A plain step costs nothing.
+
+Checked on 2026-12-31 by eye against close-ups. Drawn edges read 0: every opening of the makers' room sensor and pendant, and of our pendant.
+A puck whose base the general optimizer had filled read 3% at its port and 5 to 28% at its six pockets. One false alarm is known: TinyWATCH's own
+USB port reads 11%, because its slot runs through a wall that curves away, where thickness changes on a clean edge too.
+"""
+from __future__ import annotations
+
+import numpy as np
+
+SPAN = 1.0               # mm of outline a level is judged over
+DETAIL = 0.1             # mm: one SLS or MJF layer
+OFF = 0.15               # mm outside the outline: past the fillet of a meshed edge, inside any wall that can be printed
+RAGGED = 0.03            # share of the outline allowed to wander. A choice, just under the least torn port seen (3.2%)
+
+
+def _outline(tool, axis, at):
+    """The drawn outlines of `tool` across `axis` at `at`, each grown by OFF: closed lists of points and outward sense, 3D."""
+    from shapely.geometry import Polygon
+
+    cut = tool.section(np.eye(3)[axis], np.eye(3)[axis] * at)
+    if cut is None:
+        return []
+    flat = [k for k in range(3) if k != axis]
+    out = []
+    for loop in cut.discrete:
+        p = Polygon(np.asarray(loop)[:, flat])
+        p = p if p.is_valid else p.buffer(0)
+        if p.area < 0.1:
+            continue
+        ring = p.buffer(OFF, quad_segs=8).exterior
+        s = np.arange(0, ring.length, 0.1)
+        xy = np.array([ring.interpolate(q).coords[0] for q in s])
+        P = np.full((len(s), 3), float(at))
+        P[:, flat] = xy
+        out.append(P)
+    return out
+
+
+def _read(part, P, into, start, reach, thick):
+    """Along `into` from `start` mm before P: how thick the first material is (`thick`) or how far on it starts; `reach` where there is none."""
+    from embreex import mesh_construction as mc
+    from embreex import rtcore_scene as rs
+
+    sc = rs.EmbreeScene()
+    mc.TriangleMesh(sc, part.vertices.astype(np.float32), part.faces.astype(np.int32))
+    O, D = P - start * into, np.tile(into, (len(P), 1))
+    first = sc.run(O.astype(np.float32), D.astype(np.float32), query="DISTANCE").astype(float)
+    if not thick:
+        return np.where(first < start + reach, first - start, reach)
+    then = sc.run((O + (np.minimum(first, 1e3) + 1e-3)[:, None] * into).astype(np.float32), D.astype(np.float32), query="DISTANCE").astype(float)
+    return np.where(first < start + reach, np.minimum(then, reach), np.nan)
+
+
+def _wander(v):
+    """Millimetres of a closed reading (every 0.1 mm) that are neither level nor a plain step."""
+    from scipy import ndimage as ndi
+
+    n = max(3, int(round(SPAN / 0.1)))
+    w = np.where(np.isfinite(v), v, 1e3)
+    off = ndi.maximum_filter1d(w, n, mode="wrap") - ndi.minimum_filter1d(w, n, mode="wrap") > DETAIL
+    if off.all():
+        return 0.1 * len(v)
+    off = np.roll(off, -int(np.argmin(off)))                     # start on a clean point, so no run crosses the end
+    lab, k = ndi.label(off)
+    return 0.1 * sum(max(0, c - n - 2) for c in np.bincount(lab)[1:])        # a step is off level for just the window that sees it
+
+
+def rims(part, openings, pockets=(), skin=1.6) -> dict:
+    """`part`: the delivered halves as one mesh, or one half. `openings`: [{"id", "tool": mesh, "inward": "-z", "at": level of the outside}];
+    `pockets`: [{"id", "tool": mesh, "inward", "at": level of the joint}]. Returns {"ok", "rims": [{"id", "ragged", "ok"}], "worst"}."""
+    rows = []
+    for kind, some in (("opening", openings), ("pocket", pockets)):
+        for o in some:
+            ax, sign = "xyz".index(o["inward"][1]), 1.0 if o["inward"][0] == "+" else -1.0
+            into = np.eye(3)[ax] * sign
+            deep = o["at"] + sign * (0.5 * skin if kind == "opening" else 0.5)
+            loops = _outline(o["tool"], ax, deep)
+            size = sum(len(P) for P in loops)
+            if not size:
+                continue
+            bad = 0.0
+            for P in loops:
+                P = P.copy()
+                P[:, ax] = o["at"]
+                v = _read(part, P, into, 4.0 if kind == "opening" else 0.05, 2.5 * skin, kind == "opening")
+                bad += _wander(v)
+            share = bad / (0.1 * size)
+            rows.append({"id": o["id"], "kind": kind, "outlineMm": round(0.1 * size, 1), "raggedMm": round(bad, 1), "ragged": round(float(share), 3), "ok": bool(share <= RAGGED)})
+    rows.sort(key=lambda r: -r["ragged"])
+    return {"ok": all(r["ok"] for r in rows), "rims": rows, "worst": rows[0] if rows else None, "limit": RAGGED}

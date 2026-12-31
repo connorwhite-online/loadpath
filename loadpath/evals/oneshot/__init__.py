@@ -25,7 +25,7 @@ import numpy as np
 
 from .. import interiors
 
-PRODUCTS = interiors.PRODUCTS
+PRODUCTS = interiors.PRODUCTS + ("puck",)            # the puck is our own drawing: puck.py
 VIEW = {"tinywatch": (38, -60), "multisensor": (30, -58), "omi": (35, -60)}              # (elevation, azimuth), chosen once so that a port or a lens shows
 SEAM = {"omi": 6.0}                                  # mm up, the middle of the maker's 1 mm groove (lower cup ends at 5.5, upper starts at 6.5)
 SIZE, FOV = (1200, 900), 20.0
@@ -189,7 +189,7 @@ def main(argv, products=PRODUCTS, package="loadpath.evals.interiors", me="loadpa
     ap.add_argument("--full", action="store_true", help="the interior at full resolution instead of --quick")
     a = ap.parse_args(argv)
     os.makedirs(a.out, exist_ok=True)
-    path = write(a.name, a.out, importlib.import_module(f"{package}.{a.name}").build, dims=a.dims)
+    path = write(a.name, a.out, importlib.import_module(f"{__name__ if a.name == 'puck' else package}.{a.name}").build, dims=a.dims)
     oneshot(path, os.path.join(a.out, "result"), quick=not a.full, run=not a.exterior)
     if not a.exterior:
         from .look import look

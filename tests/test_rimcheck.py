@@ -1,0 +1,40 @@
+# ci-group: resurface
+"""Torn edges round openings are seen, drawn ones are not, and a known connector gives its opening its own outline."""
+import numpy as np
+import pytest
+
+pytest.importorskip("embreex")
+
+from loadpath import oneshot  # noqa: E402
+from loadpath.rimcheck import rims  # noqa: E402
+
+
+def _wall(back):
+    """A 40 x 20 mm wall in the xz plane, its outside at y = 0, with a 12 x 6 mm hole; `back(x)` is its thickness."""
+    import trimesh
+    from shapely.geometry import Polygon
+
+    x = np.linspace(-20, 20, 161)
+    plan = Polygon([(-20, 0), (20, 0)] + [(q, back(q)) for q in x[::-1]])
+    wall = trimesh.creation.extrude_polygon(plan, 20).apply_translation([0, 0, -10])
+    hole = trimesh.creation.box((12, 30, 6))
+    return wall.difference(hole, engine="manifold"), hole
+
+
+@pytest.mark.parametrize("back, ok", [(lambda x: 1.6, True), (lambda x: 1.6 if x < 0 else 2.4, True), (lambda x: 1.8 + 0.6 * np.sin(1.3 * x), False)])
+def test_a_step_is_clean_and_a_wandering_edge_is_not(back, ok):
+    part, hole = _wall(back)
+    r = rims(part, [{"id": "port", "tool": hole, "inward": "+y", "at": 0.0}], skin=1.6)
+    assert r["ok"] is ok and bool(r["worst"]["ragged"] == 0) is ok
+
+
+def test_a_usb_port_is_drawn_round_its_socket_even_where_the_picture_is_square(tmp_path):
+    import trimesh
+    trimesh.creation.box((8.94, 7.3, 3.16)).export(tmp_path / "usbc.stl")
+    port = {"id": "port", "face": "-y", "centre": [0, -20, 0], "size": [11.8, 4.9], "sigma": 0.2}
+    oneshot._plugs({"components": [{"id": "usbc", "shape": "usbc.stl", "alignTo": {"opening": "port", "face": "-y"}}]}, str(tmp_path), [port])
+    gap = (4.9 - 3.16) / 2
+    assert np.allclose(port["size"], [8.94 + 2 * gap, 4.9], atol=0.02) and "box" in port["follows"]["from"]
+    tool = oneshot._prism(port, 1.6, None, 0.0)
+    a, b = port["size"]
+    assert abs(tool.volume / np.ptp(tool.bounds[:, 1]) - (a * b - (1 - np.pi / 4) * b * b)) < 0.1             # round ends, not corners

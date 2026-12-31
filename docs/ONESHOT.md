@@ -5,7 +5,7 @@ hand back a finished product: exterior STEP, a closure, the parts held inside, p
 The brief's format is in the module's docstring.
 
 ```
-python -m loadpath.evals.oneshot NAME OUT              # tinywatch, multisensor, omi, ubo; about 20 minutes to an hour
+python -m loadpath.evals.oneshot NAME OUT              # tinywatch, multisensor, omi, ubo, or our own puck; about 20 minutes to an hour
 python -m loadpath.evals.oneshot NAME OUT --exterior   # the outside alone, about 2 minutes
 python -m loadpath.evals.oneshot NAME OUT --dims       # the brief gives width and height as well as the length
 ```
@@ -19,10 +19,11 @@ out: `python -m loadpath.evals.heldout.oneshot`, never tuned on.
 
 ## The score
 
-Ten questions, each answered by the grader that answers it: the picture from the same camera (`reference`), the lines inside the picture that
+Eleven questions, each answered by the grader that answers it: the picture from the same camera (`reference`), the lines inside the picture that
 the result lacks (`picturedetail`, drawn red in `missing-lines.png`), the surface
-(`classa`), the openings, every part placed, every part held (`retention`), the halves joined and possible to put together, strength,
-the interior (`loadpath interior`), and whether the process can make each half (`processcheck`). A product is finished only with all ten.
+(`classa`), the openings, every part placed, every part held (`retention`), clean edges round
+every opening and snap pocket (`rimcheck`), the halves joined and possible to put together, strength,
+the interior (`loadpath interior`), and whether the process can make each half (`processcheck`). A product is finished only with all eleven.
 `corrections` counts what a person changed after the first try.
 
 ## What a picture does not hold
@@ -42,6 +43,8 @@ the interior (`loadpath interior`), and whether the process can make each half (
   screw's recess becomes a hole. Read 2026-12-31: the room sensor's slats 2.0 to 2.5 mm wide (maker's 2.0) and 0.3 to 0.8 short, the Ubo's
   1.5 mm speaker holes 1.5 x 2.1 on a face seen at a slant.
 
+- **A port's true outline.** Renders often block a port in as a rectangle. Where a known connector (USB-C) shows in an opening, the opening is drawn
+  round that connector's shell with one gap all round, whatever the picture has, and the report says so (`follows`).
 - **How the halves are held.** Snaps come first. Where none fits, screws go in from the underside, which no picture of the product shows. A brief
   that names `split.screws`, or sets it to false, is left alone.
 
@@ -68,4 +71,5 @@ A large p95 is a shape the form cannot draw: the room sensor's back is chamfered
 | 2026-12-31 | omi, all three sizes given, main 62a83a55, 28 min | 5 of 9 | First whole one. Nothing locks the lid on; the cell leans on the board's chips; the board has no play in its seat; ragged ends on some ribs; the groove round the maker's pendant is not there (the `detail` row, added since, fails it) |
 | 2026-12-31 | sensor puck, same render, main 449cc980, 41 min | 5 of 9 | It closes, on six snaps. Ribs do not hold the base (1.31 of 1.5), so the general optimizer drew it: a nearly solid rim, 1.10 of 1.5, a 0.48 mm sliver. The motor can slide 4.5 mm down onto the board |
 
-The rows above were scored out of nine, before `detail`.
+The rows above were scored out of nine, before `detail` and `edges`. The puck of these rows had a square port and a box for a socket, our own
+drawing's fault; `edges` fails all six of its snap pockets and the port. It has since been redrawn with a real USB-C receptacle.
