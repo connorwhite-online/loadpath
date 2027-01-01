@@ -1,4 +1,4 @@
-# ci-group: study
+# ci-group: step
 """A made-up assembled board as a STEP file: one closed body comes out, its named USB-C and side button become mouths where they stand, a
 plug into another board and a socket in the middle do not, and a chip drawn above the copper is not left floating."""
 import sys
