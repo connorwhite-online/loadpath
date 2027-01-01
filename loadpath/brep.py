@@ -58,6 +58,7 @@ SIDE = 100            # times a side counts against a spoke in how the surface t
 FLAT = 160.0         # degrees: widest corner of a patch
 MIN_SPLIT = 0.3      # mm: shortest edge that splits
 ISLAND = 1.0         # mm^2: label regions smaller than this, inside one other region, join it
+NEEDLE = 0.05        # mm: a triangle this low over its longest side
 TURN = 0.5           # least cosine between a coarsened face's normal and its old one
 
 
@@ -346,6 +347,8 @@ def label(mesh, surfs, tol=TOL):
     lab = np.zeros(len(F), np.int64)
     best = np.full(len(F), np.inf)
     keys = {}
+    T = V[F]
+    high = 2.0 * np.asarray(mesh.area_faces) / np.maximum(np.linalg.norm(T - np.roll(T, 1, axis=1), axis=2).max(axis=1), 1e-12)
     for k, s in enumerate(surfs):
         lk = keys.setdefault(s.key(), k + 1)
         dv = s.dist(V)
@@ -355,6 +358,8 @@ def label(mesh, surfs, tol=TOL):
             continue
         i = np.flatnonzero(on)
         para = np.abs(np.einsum("ij,ij->i", fn[i], s.normal(C[i]))) > getattr(s, "lean", 0.995)
+        if hasattr(s, "onto"):                               # (a needle with its corners on a round says nothing by its normal)
+            para |= high[i] < NEEDLE
         i = i[para]
         d = dv[F[i]].sum(axis=1)
         better = d < best[i]

@@ -1178,6 +1178,13 @@ def _mesh_solid(mesh, cutters, want, notes, slack=0.0):
             tries += 1
             rest = tris[~np.isin(F[tris], e.verts).any(axis=1)]
             if not e.verts or tries > 200 or len(rest) == len(tris):
+                if hasattr(s, "uv") and len(tris) > 12 and tries <= 200:     # halves of it, to leave out only where it goes wrong
+                    q = _uv(s, C[tris])
+                    q = q[:, int(np.ptp(q[:, 0]) * np.ptp(V[F[tris]].reshape(-1, 3), axis=0).max() < np.ptp(q[:, 1]))]
+                    for half in (tris[q <= np.median(q)], tris[q > np.median(q)]):
+                        if len(half):
+                            work += _joined(half, A, same)
+                    continue
                 fell.append(f"{len(tris)} triangles: {e}")
                 continue
             if len(rest):
@@ -1229,6 +1236,17 @@ def _mesh_solid(mesh, cutters, want, notes, slack=0.0):
         notes.append({"warning": f"{len(fell)} stretch(es) of cutter surface would not make a face on the "
                                  "exact cylinder and are facets in the file", "why": fell[:5]})
     return solid
+
+
+def _joined(tris, A, same):
+    """The triangles `tris` in connected pieces, over the pairs `A` that are `same`."""
+    import scipy.sparse as sp
+    from scipy.sparse.csgraph import connected_components
+
+    sub = A[np.isin(A, tris).all(axis=1) & same]
+    i = np.searchsorted(tris := np.sort(tris), sub)
+    _, c = connected_components(sp.coo_matrix((np.ones(len(i)), (i[:, 0], i[:, 1])), shape=(len(tris),) * 2), directed=False)
+    return [tris[c == k] for k in range(c.max() + 1)]
 
 
 def _first_vertex(e):

@@ -176,9 +176,14 @@ def _on(mesh, surfs, tol):
 def put(mesh, surfs, tol=TOL):
     """(the mesh with the points that lie on `surfs` on them exactly, the surface of each triangle, mm the farthest point moved).
     A point of several is put where they meet; where they do not meet within 2 `tol` of it, it stays where it is."""
+    from .brep import ISLAND, islands
     from .narrowband import face_cross
 
     lab = _on(mesh, surfs, tol)
+    round_ = np.r_[False, [hasattr(s, "onto") for s in surfs]]
+    if round_.any():                                         # (a few facets inside a round, by chance on some other surface too)
+        new = islands(mesh, lab, ISLAND, {i: s for i, s in enumerate(surfs, 1) if round_[i]}, tol=COARSE)
+        lab = np.where(round_[new], new, lab)
     V, F = np.asarray(mesh.vertices, float).copy(), np.asarray(mesh.faces, np.int64)
     k = np.flatnonzero(lab)
     pair = np.unique(np.c_[F[k].ravel(), np.repeat(lab[k], 3)], axis=0)
@@ -208,13 +213,14 @@ def put(mesh, surfs, tol=TOL):
                 P = P - np.einsum("nij,nj->ni", np.linalg.pinv(N, rcond=0.02), r)
         else:
             P = onto(on[0], P)
-        far = np.linalg.norm(P - V[v], axis=1) > 2 * tol
+        far = np.linalg.norm(P - V[v], axis=1) > max([2 * tol, *(getattr(s, "within", None) or 0.0 for s in on)])
         P[far] = V[v][far]
         X[v] = P
-    # a triangle that turned over on the way goes back, its corners with it
+    # a triangle that turned over on the way goes back, its corners with it; but for a sliver of a drawn round, inside its one face
+    round_ = round_[lab]
     was, now = face_cross(V, F), face_cross(X, F)
     for _ in range(20):
-        bad = (was * now).sum(1) <= 0
+        bad = ((was * now).sum(1) <= 0) & ~round_
         if not bad.any():
             break
         X[np.unique(F[bad])] = V[np.unique(F[bad])]
@@ -300,6 +306,11 @@ class Carried:
         return self.c + q[:, :1] * a + q[:, 1:] * b
 
     def geom(self):
+        if not hasattr(self, "_geom"):                       # (one surface for all its pieces, so that they join again)
+            self._geom = self._make()
+        return self._geom
+
+    def _make(self):
         from OCP.Geom import Geom_BSplineCurve, Geom_BSplineSurface, Geom_SurfaceOfRevolution
         from OCP.gp import gp_Ax1, gp_Dir, gp_Pnt
         from OCP.OCP.collections import Array1_double, Array1_gp_Pnt, Array1_int, Array2_gp_Pnt
@@ -350,7 +361,7 @@ class Ball(Carried):
     def onto(self, P):
         return self.c + self.r * self.normal(P)
 
-    def geom(self):
+    def _make(self):
         from OCP.Geom import Geom_SphericalSurface
         from OCP.gp import gp_Ax3, gp_Dir, gp_Pnt
 
@@ -366,7 +377,7 @@ class Given:
         from OCP.ShapeAnalysis import ShapeAnalysis_Surface
 
         self.surf, self.near, self.reach, self.bow, self.number, self.by, self.role = surf, near, reach, bow, number, by, role
-        self.within = max(TOL, min(bow, 2 * TOL) + 2e-3)
+        self.within = max(TOL, bow + 5e-3)
         self.turns, self.rings = bool(surf.IsUPeriodic()), bool(surf.IsVPeriodic())
         self._read, self._known = ShapeAnalysis_Surface(surf), {}
 
@@ -533,7 +544,7 @@ def turned(mesh, wall=0.0, least=1.0):
             t = m / np.linalg.norm(m)
             one = Ball(d, t, np.cross(d, t), centre, r, role="outside")
             one.bow = _bow(mesh, f, one)
-            one.within = max(TOL, min(one.bow, 2 * TOL) + 2e-3)
+            one.within = max(TOL, min(one.bow, COARSE) + 5e-3)
             out.append((one, "outside"))
             if wall and (ri := one.r - wall * np.sign((np.einsum("ij,ij->i", one.normal(C[f]), N[f]) * A[f]).sum())) > 0.05:
                 out.append((Ball(d, t, one.n, centre, ri, one.within, "wall"), "wall"))
@@ -570,7 +581,7 @@ def turned(mesh, wall=0.0, least=1.0):
         # (a corner it shares with something cut out of it is on a facet, not on the round)
         if one.dist(V[v[own]]).max(initial=0.0) > 4e-3 or max(bow, one.dist(V[v]).max()) > COARSE:
             continue
-        one.bow, one.within = bow, max(TOL, min(bow, 2 * TOL) + 2e-3)
+        one.bow, one.within = bow, max(TOL, bow + 5e-3)
         out.append((one, "outside"))
         if wall:
             away = np.sign((np.einsum("ij,ij->i", one.normal(C[f]), N[f]) * A[f]).sum())
@@ -696,8 +707,8 @@ def _profile(Q, T, area, held):
     return None
 
 
-def solid(mesh, surfs, notes=None):
-    """(OpenCascade solid, the mesh it was built on, mm moved, mm a drawn round's own facets stand inside it): the closed `mesh` with one face on each stretch of `surfs`, its
+def solid(mesh, surfs, notes=None, curved=True):
+    """(OpenCascade solid, the mesh it was built on, mm moved, [the curved surfaces used]): the closed `mesh` with one face on each stretch of `surfs`, its
     other triangles planar faces. Raises RuntimeError where that is not a valid solid of the mesh's volume."""
     from . import step
     from .shapes import Cylinder, manifold_from_trimesh, trimesh_from_manifold
@@ -705,7 +716,7 @@ def solid(mesh, surfs, notes=None):
 
     notes = [] if notes is None else notes
     at, lab, moved = put(mesh, surfs)
-    at, swept = sweeps(at, lab)
+    at, swept = sweeps(at, lab) if curved else (at, [])
     try:
         man = manifold_from_trimesh(at)
     except ValueError:                                       # (moved points shut a sliver: the mesh as it came)
@@ -718,9 +729,9 @@ def solid(mesh, surfs, notes=None):
     used = {int(i) for i in np.unique(lab) if i}
     round_ = [Cylinder(s.p0, s.p0 + s.length * s.axis, s.r) for i, s in enumerate(surfs, 1) if i in used and s.kind == "cylinder"]
     swept += [s for i, s in enumerate(surfs, 1) if i in used and s.kind == "turned"]
-    rise = max((getattr(s, "bow", 0.0) for s in swept), default=0.0)
+    rise = max((s.bow for s in swept), default=0.0)
     shape = step._mesh_solid(built, round_ + swept, float(built.volume), notes, slack=max(TOL, rise) * float(built.area))
-    return step._unify(shape), built, moved, rise
+    return step._unify(shape), built, moved, swept
 
 
 def kinds(shape, surfs):
@@ -756,48 +767,67 @@ def kinds(shape, surfs):
     return out
 
 
-def write(study, mesh, report: dict, path: str, name=None, base_dir=None) -> dict:
-    """The half `mesh` (as delivered) of `study` as a STEP file at `path`, or why not. `report`: its loadpath.structure report.
-    {"ok", "path", "faces": {plane, cylinder, free, facet}, "area", "volume", "meshVolume", "farthest": mm between the two
-    surfaces, "seconds", "why": where not ok}. A file is written only when it is right."""
+def _try(mesh, surfs, curved) -> dict:
+    """What `write` reports of the solid on `surfs`, with its "shape", or with the "why" there is none."""
     from .sharp import mesh_distance
     from .step import _count as count
-    from .step import shape_to_trimesh, shape_valid, write_step
+    from .step import shape_to_trimesh, shape_valid
 
-    t0 = time.time()
-    out = {"ok": False, "path": None, "meshVolume": round(float(mesh.volume), 3)}
-    mesh = mesh.copy()
-    mesh.merge_vertices()
-    surfs = [s for s, _ in surfaces(study, report, base_dir)]
+    out = {}
     try:
-        shape, _, moved, rise = solid(mesh, surfs, notes := [])
+        shape, _, moved, used = solid(mesh, surfs, notes := [], curved)
         if not shape_valid(shape) or count(shape, "solid") != 1:
             raise RuntimeError("not one valid solid")
     except RuntimeError as exc:
-        return {**out, "why": str(exc), "seconds": round(time.time() - t0, 1)}
+        return {"why": str(exc)}
+    out["shape"] = shape
     made = kinds(shape, surfs)
     out["faces"] = {k: sum(q == k for q, _ in made) for k in dict.fromkeys(k for k, _ in made)}
     out["area"] = {k: round(sum(a for q, a in made if q == k), 1) for k in out["faces"]}
     back = shape_to_trimesh(shape, deflection=0.004)
     P = mesh.vertices[::max(1, len(mesh.vertices) // 40000)]
-    far = float(np.abs(mesh_distance(back, P, cap=1.0)).max())
-    over = float(np.abs(mesh_distance(mesh, back.sample(40000, seed=0), cap=1.0)).max())
-    out.update(volume=round(float(back.volume), 3), farthest=round(max(far, over), 4), cornersOff=round(far, 4), moved=round(moved, 4),
-               givenFacets=round(rise, 4))
+    S = back.sample(40000, seed=0)
+    d, e = np.abs(mesh_distance(back, P, cap=1.0)), np.abs(mesh_distance(mesh, S, cap=1.0))
+    rise = max((s.bow for s in used), default=0.0)
+    out.update(volume=round(float(back.volume), 3), farthest=round(float(max(d.max(), e.max())), 4), moved=round(moved, 4),
+               ownFacets=round(rise, 4))
     if notes:
         out["notes"] = notes
-    # Every corner of the STL is on the solid. The solid may stand off a facet of the STL by what a drawn round's own facets stand
-    # inside it (the tolerance the designer exported with). A true round holds more than its facets did, a hole less: that much at most.
+    # Nothing is over 2 TOL off, but where the STL's own facets stand inside the round they are of (the tolerance the designer
+    # exported with, the room's grid): there as much as they do, and a corner that something was cut at is on such a facet.
+    P, S = P[d > 2 * TOL], S[e > 2 * TOL]
+    near = np.min([s.dist(np.r_[P, S]) for s in used] or [np.full(len(P) + len(S), np.inf)], axis=0) if len(P) + len(S) else np.zeros(0)
+    off = max(d.max(), e.max()) > max(2 * TOL, rise + TOL) or (near[:len(P)] > rise + 5e-3).any() or (near[len(P):] > 5e-3).any()
+    # a true round holds more than its facets did, a hole less: that much at most
     soft = sum(out["area"].get(k, 0.0) * max(TOL, rise if k != "cylinder" else 0.0) for k in ("cylinder", "sphere", "free"))
-    if far > 2 * TOL or over > max(2 * TOL, rise + TOL) or abs(back.volume - mesh.volume) > 1e-3 * mesh.volume + soft:
-        out["why"] = f"{max(far, over):.3f} mm from the STL and {back.volume - mesh.volume:.2f} mm3 off it"
-    else:
-        wrote = write_step(shape, path, name=name, verify=True)
-        if wrote.get("readBackValid"):
-            out.update(ok=True, path=path, bytes=os.path.getsize(path))
-        else:
+    if off or abs(back.volume - mesh.volume) > 1e-3 * mesh.volume + soft:
+        out["why"] = f"{out['farthest']:.3f} mm from the STL and {back.volume - mesh.volume:.2f} mm3 off it"
+    return out
+
+
+def write(study, mesh, report: dict, path: str, name=None, base_dir=None) -> dict:
+    """The half `mesh` (as delivered) of `study` as a STEP file at `path`, or why not. `report`: its loadpath.structure report.
+    {"ok", "path", "faces": {plane, cylinder, free, facet}, "area", "volume", "meshVolume", "farthest": mm between the two
+    surfaces, "seconds", "why": where not ok}. A file is written only when it is right."""
+    from .step import write_step
+
+    t0 = time.time()
+    out = {"ok": False, "path": None, "meshVolume": round(float(mesh.volume), 3)}
+    mesh = mesh.copy()
+    mesh.merge_vertices()
+    every = [s for s, _ in surfaces(study, report, base_dir)]
+    for curved in (True, False):                             # (where the curved faces make no right solid: flats and bores alone)
+        got = _try(mesh, every if curved else [s for s in every if not hasattr(s, "onto")], curved)
+        shape = got.pop("shape", None)
+        if "why" not in got:
+            wrote = write_step(shape, path, name=name, verify=True)
+            if wrote.get("readBackValid"):
+                return {**out, **got, "ok": True, "path": path, "bytes": os.path.getsize(path), "seconds": round(time.time() - t0, 1)}
             os.remove(path)
-            out["why"] = "the file does not read back as a valid solid"
+            got["why"] = "the file does not read back as a valid solid"
+        if curved:
+            out["curvedRefused"] = got["why"]
+    out.update(got)
     return {**out, "seconds": round(time.time() - t0, 1)}
 
 
