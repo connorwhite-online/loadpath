@@ -4112,6 +4112,34 @@ def test_repair_brackets_hidden_reversals_without_inflating_span_coverage():
         assert [call.args[-2:] for call in leg.call_args_list] == [(6, 7)]*n + [(5, 6)]*n
 
 
+def test_repair_brackets_count_only_paired_hidden_walks_toward_smoothing():
+    from unittest.mock import patch
+    from loadpath import classa, highlight
+
+    t = np.linspace(0., 1., 6)
+    x, y = np.meshgrid(t, t, indexing="ij")
+    surface = S.Surface(np.stack([x, y, x**4 + x*y], axis=-1), 5, 5)
+    axes = np.linspace(0., 1., 9), np.linspace(0., 1., 4)
+    # A symmetric dip gives one ordinary turn and three bracketed
+    # turns from either end. The last two sections need a bracket
+    # from opposite ends, so they must not pair with each other.
+    dip = [1., 4., 3.1, 3.3, 4., 3.3, 3.1, 4., 1.]
+    rest = [0., 3., 0., 3., 2.1, 2.6, 2.61, 1., 1.]
+    k = np.radians(classa.KINK_DEG)*np.column_stack((dip, np.zeros(9), rest, rest[::-1]))
+    speed = np.full_like(k, 8.)
+    speed[4, 2:] *= 3
+    combs = ((speed.ravel(), k.ravel()), (np.ones(k.size), np.zeros(k.size)))
+    args = surface, (1., 1.), axes, np.eye(x.size)
+    saved = {}
+    with patch.object(classa, "_screen_grid", return_value=(None, None, combs)):
+        for augment, count, share in [(False, 2, 2/4), (True, 6, 4/4)]:
+            coverage = np.zeros(2)
+            rows, angles = highlight._bracket_penalty(*args, excess=True, coverage=coverage,
+                                                      augment=augment, ordinary=saved)
+            assert len(rows) == len(angles) == count
+            np.testing.assert_array_equal(coverage, [share, 0.])
+
+
 def test_crossed_reverse_penalty_reuses_only_matching_uniform_rows():
     from loadpath import classa, highlight
 

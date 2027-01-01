@@ -9077,7 +9077,10 @@ and its triangle certificate. After a successful retry, if another
 step is available, bracket turns that reverse again before confirmation.
 Retry from the projection with these extra penalties only if they
 expose excess turns on additional walks and all rows fit the pole
-budget. The ordinary walks still set the directional smoothing weights.
+budget. A bracketed turn seen from only one end guides a local
+correction. If both walks on the same section exceed the allowance
+only with bracketing, count both toward directional smoothing as
+well. Count each walk once regardless of the number of excess legs.
 Spend any remaining steps reducing the original combined loss while
 keeping the comb regular and curvature variation below its pre-repair
 value. After a successful retry, reject a further correction or polish
@@ -9244,6 +9247,25 @@ alternating pairs on one CPU with one BLAS thread). Both matrices,
 angles and section weights matched exactly. Two runs of 16 pairs each
 showed no clear change in total fit time for the windshield or all six
 windows. All 18 reopened fits retained the same poles and grades.
+
+On the pinned Carrera, both walks revealed hidden excess turns on
+two crosswise sections. Counting those walks raised the smoothing
+weight from 72/143 to 76/143 with the same 126 penalty rows. Against
+`bf35c019`, only the four-step two-axis windshield changed. All six
+reopened two-axis faces still graded A+ with no joins. Across 534
+square grids from 33 to 2,049 stations, including every size through
+513, the worst bump fell from 0.978° at 99 to 0.772° at 2,000.
+The default rose from 0.351° to 0.362°. Peak variation
+over 32 lights fell from 17.91 to 17.73 µrad/mm² while RMS rose from
+3.7000 to 3.7013. The triangle upper bound stayed below 0.499923 mm.
+
+On 65 evenly spaced crosswise sections at 65,537 stations, three
+exceeded 1° before and one after. The peak fell from 1.246° to 1.120°.
+On 65 sections between v = 0.5 and 0.75 at 131,073 stations, nine
+exceeded 1° before and six after. One newly exceeded it at v = 153/256
+(0.727° to 1.070°). Median wall time for six fits showed no clear
+change (746 to 748 ms over 32 alternating warm pairs on one CPU
+with one BLAS thread, excluding STEP and grading).
 
 ## Refining the guarded angular fit
 

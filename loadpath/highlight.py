@@ -939,7 +939,8 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
     and turn checks and introduce no new or larger visible bump on
     the finest nested comb. If it succeeds and another step remains,
     try adding reversals revealed by bracketing a confirmation.
-    Keep the same smoothing weights and retain the first retry if
+    Count these extra walks toward smoothing only where both directions
+    reveal excess turns by bracketing alone. Retain the first retry if
     the second increases the peak angle on the finest nested comb.
     Use remaining steps on the original combined loss,
     keeping the sampled comb regular and the three-point Gauss integral
@@ -1875,10 +1876,10 @@ def _bracket_penalty(whole, span, axes, transform, *, evaluator=None, last_leg=F
     """Penalize curvature turns revealed by bracketing or ordinary excess turns.
 
     A shared evaluator must already hold the current net of whole.
-    In excess mode the ordinary walks determine coverage and whether
-    to retry. With augment=True, require additional local corrections
-    on sections where only the bracketed walk exceeded the allowance.
-    Leave the smoothing weight unchanged. An optional ordinary row
+    In excess mode the ordinary walks determine whether to retry.
+    With augment=True, require additional local corrections where only
+    the bracketed walk exceeded the allowance. Include these walks in
+    coverage only if both directions agree. An optional ordinary row
     cache belongs to one fixed projection, span and pair of axes.
     """
     from . import classa
@@ -1902,6 +1903,7 @@ def _bracket_penalty(whole, span, axes, transform, *, evaluator=None, last_leg=F
         if not np.array_equal(axes[axis], np.linspace(0, 1, shape[axis])):
             continue
         speed_rows = np.moveaxis(speed.reshape(shape), axis, -1)
+        hidden_forward = set()
         for step in (1, -1):
             K = np.moveaxis(curvature.reshape(shape), axis, -1)[:, ::step]
             seg = _walk_lengths(speed_rows, axes[axis], step)
@@ -1942,8 +1944,15 @@ def _bracket_penalty(whole, span, axes, transform, *, evaluator=None, last_leg=F
                 # span with excess turns. Count a section once per walk,
                 # even when several legs need corrections.
                 supplemental = excess and bracket
-                if coverage is not None and not supplemental:
-                    coverage[axis] += 1
+                if coverage is not None:
+                    if not supplemental:
+                        coverage[axis] += 1
+                    elif step == 1:
+                        hidden_forward.add(r)
+                    elif r in hidden_forward:
+                        # A one-sided bracket guides only a local correction.
+                        # Agreement on this section counts both walks.
+                        coverage[axis] += 2
                 # The network correction excludes the leg to the boundary.
                 # A panel retry targets only reversals above the allowance.
                 legs = turns[-2:-1] if last_leg else turns[:-1]
