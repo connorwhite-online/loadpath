@@ -121,6 +121,8 @@ Contiguous derivative columns are checked against sample-major jets
 on rectangular grids and six reopened Carrera windows.
 Optional curvature comb repair is checked on projected height scans
 and the six reopened Carrera windows with screen-space reflection losses.
+The final polish is checked for returning turns and visible bumps on
+the Carrera windshield and for rollback of the triangle certificate.
 The extra turn check during higher-power fitting is checked against
 the rear glass at independent comb densities after STEP export.
 """
@@ -824,6 +826,30 @@ def _mixed_start(basis, c, field, weights, *, rim=None, balance_rim=False):
     return loss, evaluate
 
 
+def _repair_screen(repaired):
+    """Compare polishing trials with the first repair at each comb density."""
+    from . import classa
+
+    # The cheap turn screen omits bump angles. A face can pass it
+    # and still have a self-cancelling bump, or an extra turn between
+    # stations found when the grader refines around a small bump.
+    baseline = {}
+
+    def preserves(polished, grid=None):
+        after, = classa.face_metrics(polished, grid=grid)
+        if after["singular"] or after["extrema"] > after["extremaLimit"]:
+            return False
+        bump = after["bump"]["deg"]
+        if bump < classa.KINK_DEG:
+            return True
+        if grid not in baseline:
+            before, = classa.face_metrics(repaired, grid=grid)
+            baseline[grid] = before["bump"]["deg"]
+        return bump <= baseline[grid]
+
+    return preserves
+
+
 def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, highlights=None,
         peak_samples=None, refine=0, peak_triangles=None, triangle_precision=None, refine_loss="quadratic",
         focus_steps=1, focus_interior=False, focus_edge_energy=False, balance_rim=False, compress_lights=False):
@@ -860,8 +886,11 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
     Otherwise spend one step reducing curvature variation alone to remove
     extra comb turns. Use remaining steps on the original combined loss,
     keeping the sampled comb regular and the three-point Gauss integral
-    of curvature variation below its starting value. Stripe energy can
-    increase relative to the irregular fit.
+    of curvature variation below its starting value. Shorten polishing
+    steps that fail the default turn check or grow a bump to or beyond
+    KINK_DEG. Repeat the check on the finest nested grid at the end,
+    keeping the first repair if it fails. Repair can leave a visible
+    bump. Stripe energy can increase relative to the irregular fit.
     repairStatus is 'skipped', 'accepted' or 'fallback'. A failed repair
     returns the original projected net, which may still have extra turns.
     With 'angular' or 'fairfit', refine_loss='quartic' targets local
@@ -1218,20 +1247,25 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
             warm = S._HeightActiveSet()
             if refine_loss != "quadratic":
                 from .classa import _BSplineFace
-                from .paneltrim import _regular_trim
+                from .paneltrim import _MIDPOINT_GRID, _regular_trim
 
                 comb = _BSplineFace.from_surface(surface, cache_grid=True)
 
-                def regular(candidate):
-                    # Spreading a local peak out can add a curvature turn
-                    # elsewhere. Check before committing a triangle bound.
+                def trial_face(candidate):
                     trial = net.copy()
                     trial[:, :, axis] = candidate
-                    face = S.Surface(trial, 5, 5).face()
+                    return S.Surface(trial, 5, 5).face()
+
+                def regular(candidate, inspect=None):
+                    # Spreading a local peak out can add a curvature turn
+                    # elsewhere. Check before committing a triangle bound.
+                    face = trial_face(candidate)
                     comb.origin[axis] = candidate[0, 0]
                     comb.A[:, :, axis] = candidate - comb.origin[axis]
-                    return _regular_trim(face, nested_comb=True, evaluator=comb,
-                                         bracket_turns=refine_loss != "repair")
+                    if not _regular_trim(face, nested_comb=True, evaluator=comb,
+                                         bracket_turns=refine_loss != "repair"):
+                        return False
+                    return inspect is None or inspect(face)
 
             if refine_loss == "quadratic":
                 heights = _refine(heights, project, basis, residual, origin, Ts, transform,
@@ -1267,12 +1301,18 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
                             return np.sum(curvature(basis @ c)**2)
 
                         ceiling = variation(start)
+                        repaired, bound = heights, check
+                        inspect = _repair_screen(trial_face(repaired))
 
                         def preserve(h):
-                            return variation(h) < ceiling and regular(h)
+                            return variation(h) < ceiling and regular(h, inspect)
 
                         heights = _refine(heights, project, basis, residual, origin, Ts, transform,
                                           refine - 1, None, certify, screen=preserve)
+                        # Measure bump angles on the dense grid only once,
+                        # outside the line search and triangle retries.
+                        if heights is not repaired and not inspect(trial_face(heights), _MIDPOINT_GRID):
+                            heights, check = repaired, bound
             else:
                 # Start with the fourth power. A direct jump to the sixth
                 # can concentrate the correction at a few extreme samples.
