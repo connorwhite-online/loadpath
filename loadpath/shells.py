@@ -1503,8 +1503,9 @@ def _lip_mesh(ext, cut, t, c, w, h, root, gaps: list, room: bool, step=0.15, tal
             f = np.maximum(d + t + WALL_FACE, -(e + w + c))
         else:
             # below the cut the lip runs into the base's skin, so it is one
-            # piece with it
-            f = np.maximum(np.where(S > 0, d + (t - 0.3), np.maximum(e, d + t + c)), -(e + w))
+            # piece with it: from a cell down, or the grid traces the step from one to the other as a foot that slopes
+            # out over the gap before the cut (a pendant's halves had 0.11 mm of room of the 0.6 drawn)
+            f = np.maximum(np.where(S > step, d + (t - 0.3), np.maximum(e, d + t + c)), -(e + w))
         # its two ends a cell long, and cut flat below: traced on the grid their edges came out ragged, 0.1 mm in and out
         # (a curved cut's ends follow it, and stay traced)
         f = np.maximum(f, np.maximum(s0 - over - S, S - s1 - over))

@@ -220,6 +220,16 @@ def test_a_lip_ends_before_a_corner_shaves_it():
     assert thick[0] == pytest.approx(1.2, abs=0.05) and thin <= 0.4, thick
 
 
+def test_the_lip_keeps_its_gap_down_to_the_cut():
+    """Where it widens into the base's wall its foot sloped out over the gap from 0.1 mm above the cut, and a pendant's cover landed on it."""
+    from loadpath import shells
+    from loadpath.shapes import shape_from_spec
+    ext = shape_from_spec({"type": "box", "min": [-20, -15, -10], "max": [20, 15, 10]})
+    m = shells._lip_mesh(ext, shells._Cut([0, 0, 1], 0.0), t=1.6, c=0.3, w=1.2, h=1.42, root=1.5, gaps=[], room=False)
+    reach = [float(m.section([0, 0, 1], [0, 0, z]).bounds[1, 0]) for z in (1.0, 0.1, 0.01, -1.0)]
+    assert max(reach[:3]) < 18.1 + 0.02 and reach[3] > 18.5, reach      # the cover's wall is at 18.4
+
+
 def test_the_lip_leaves_a_part_the_play_it_goes_in_with():
     """A Raspberry Pi's board went in flush along the lip, and 0.1 mm off the wall behind it: 0.10 mm in all, where it takes 0.70."""
     import trimesh
