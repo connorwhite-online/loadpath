@@ -838,11 +838,11 @@ def smooth_brep(mesh, plan, patches=PATCHES, order=gpatch.D, progress=None, draw
         la = {(int(a), int(b)): (int(flab[i]), int(flab[j])) for (a, b), i, j in zip(CE, cf0, cf1)}
         n = 2 * gpatch.K - 1
         P = np.empty((len(es), n, 3))
-        size = np.array([len(poly[e]) for e in es])
+        size = np.array([len(poly[e]) for e in es], int)
         for k in np.unique(size):                  # those drawn with as many points, at once
             i = np.flatnonzero(size == k)
             P[i] = evenly(np.stack([poly[es[j]] for j in i]).astype(float), n)
-        seam = np.array([la[e][0] != la[e][1] for e in es])
+        seam = np.array([la[e][0] != la[e][1] for e in es], bool)      # (none at all on a part that is exact all over)
         # where two seam edges run on through a vertex, one direction for both
         ends = {}
         for i in np.flatnonzero(seam):
