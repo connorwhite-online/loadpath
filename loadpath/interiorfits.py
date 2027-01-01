@@ -146,22 +146,51 @@ def _swell(c, size):
     return swelling(c, size)
 
 
-def seat_play(c: dict, size, material=None, process=None, accuracy=None) -> list[dict]:
+# held by these a part does not rattle, however wide its seat
+_SOFT_HOLDS = ("tape", "glue", "adhesive", "foam", "pad", "solder")
+
+
+def _bias(process) -> float:
+    """mm the process closes of a drawn gap whose faces run up the build."""
+    from .fits import _process_of
+
+    holes = _process_of({"process": process})[2] if process else None
+    return abs(float((holes or {}).get("bias", 0.0)))
+
+
+def _loosest(c, a, process) -> float:
+    """The most play as made that interior.py's `holding` does not call loose
+    (twice the root sum square, read as drawn): inf for a part that is taped,
+    glued or on foam, as mounts.py holds a pouch cell."""
+    held = c.get("held")
+    held = held.get("by") if isinstance(held, dict) else held
+    if held in _SOFT_HOLDS or _kind_of(c)[0] == "pouch-cell":
+        return math.inf
+    t = c.get("tolerance")
+    return 2.0 * math.hypot(a, float(t) if t is not None else 0.2) - _bias(process)
+
+
+def seat_play(c: dict, size, material=None, process=None, accuracy=None, room=None, goal="worst") -> list[dict]:
     """The play to draw round a component, one row per axis of `size`:
 
       play     total, stop to stop and as made (a drawing adds the process's
-               bias), for it to go in by RSS (99.9% of pairs)
-      worst    the same with every dimension at its limit
-      closing  as `play`, where its two stops are in different printed halves
+               bias): `worst` where that does not rattle past interior.py's
+               limit (`_loosest`) or pass `room` ([mm drawn between what
+               stands each side], from the layout), else as near it as they
+               let it, and `least` at the least. `goal` "rss": `least`
+      least    for it to go in by RSS (99.9% of pairs)
+      worst    with every dimension at its limit
+      closing  where its two stops are in different printed halves: three
+               dimensions, so by RSS (docs/FIT.md)
       side     what one stop stands off the part: half of `play` less `growth`
       growth   mm of `play`, `worst` and `closing` that is room for a cell to swell
       contributors, closingContributors   [{id, tol, varianceShare}]
       from     where each number is from; `assumed` when something was
 
     The room between two stops is one printed dimension less one of the part,
-    so sqrt(wall^2 + part^2) is the whole play (interior.py's floor, read the
-    same way), and each stop has half; a stop that stands off by all of it
-    doubles the rattle and is not needed for the part to go in. The growth
+    so wall + part is the whole play at their limits, and each stop has half;
+    a stop that stands off by all of it doubles the rattle and is not needed
+    for the part to go in. The growth
     goes on the side the cell is not held by. Without a published accuracy for the
     wall each side is interiorlayout's 0.5 mm default, and says so."""
     size = np.asarray(size, float)
@@ -173,15 +202,17 @@ def seat_play(c: dict, size, material=None, process=None, accuracy=None) -> list
         g = float(sw[1]) if sw is not None and sw[0] == k else 0.0
         row = {"axis": _XYZ[k], "growth": round(g, 3), "side": 0.5}
         if a is None:
-            row.update(play=1.0 + g, worst=None, closing=1.0 + g, contributors=[], closingContributors=[], **{"from": [f"0.5 mm default: {wsrc}"]})
+            row.update(play=1.0 + g, least=1.0 + g, worst=None, closing=1.0 + g, contributors=[], closingContributors=[], **{"from": [f"0.5 mm default: {wsrc}"]})
         else:
             part = {"id": c.get("id", "component"), "nominal": 0.0, "direction": -1, "tol": tol[k], "source": src}
             seat = _chain([*_faces([("wall", a, wsrc)]), part], g)
             shut = _chain([*_faces([("one half", a, wsrc), ("the other half", a, wsrc)]), part], g)
             one, two = seat["moveNominal"], shut["moveNominal"]
             by = [[{j: q[j] for j in ("id", "tol", "varianceShare")} for q in rep["contributors"]] for rep in (seat, shut)]
-            row.update(play=round(one["rss"], 3), worst=round(one["worst"], 3), closing=round(two["rss"], 3),
-                       side=round(0.5 * (one["rss"] - g), 3), contributors=by[0], closingContributors=by[1],
+            free = math.inf if room is None or room[k] is None else float(room[k]) - _bias(process)
+            play = one["rss"] if goal == "rss" else max(one["rss"], min(one["worst"], _loosest(c, a, process) + g, free))
+            row.update(play=round(play, 3), least=round(one["rss"], 3), worst=round(one["worst"], 3), closing=round(two["rss"], 3),
+                       side=round(0.5 * (play - g), 3), contributors=by[0], closingContributors=by[1],
                        **{"from": [wsrc, f"+-{tol[k]:g} mm: {src}"]})
         if note:
             row["assumed"] = note
@@ -189,24 +220,24 @@ def seat_play(c: dict, size, material=None, process=None, accuracy=None) -> list
     return rows
 
 
-def side_gap(c: dict, size, material=None, process=None) -> tuple[list, str]:
+def side_gap(c: dict, size, material=None, process=None, goal="worst") -> tuple[list, str]:
     """([mm along x, y, z of `size`'s axes], why): the gap to keep on each
-    side of a component, as placement keeps it: half the play its seat needs
-    by RSS. A cell's growth is not in it (interiorlayout.swelling reserves
+    side of a component, as placement keeps it: half its seat's `play`
+    (seat_play; `goal` "rss" where the product has no room for that). A cell's growth is not in it (interiorlayout.swelling reserves
     it). 0.5 mm a side where the wall has no published accuracy or is soft."""
-    rows = seat_play(c, size, material, process)
+    rows = seat_play(c, size, material, process, goal=goal)
     if rows[0]["worst"] is None:
         return [0.5] * 3, rows[0]["from"][0]
     tol, src, _ = tolerance_of(c, size)
-    why = f"half the seat's play by RSS: {rows[0]['from'][0]}; +-{', '.join(f'{t:g}' for t in tol)} mm along x, y, z: {src}"
+    why = f"half the seat's play {'by RSS' if goal == 'rss' else 'at the worst sizes, or as near as its rattle allows'}: {rows[0]['from'][0]}; +-{', '.join(f'{t:g}' for t in tol)} mm along x, y, z: {src}"
     return [r["side"] for r in rows], why
 
 
 def too_tight(components: list, placed: dict, material=None, process=None) -> list[dict]:
     """The placed parts with less room between what stands each side of them
     (placement's `why`) than their seats need, before anything is designed:
-    [{part, axis, room, need, short, between, say}]. `need` is `side_gap`
-    twice, what interior.py asks of the finished product, plus what is left
+    [{part, axis, room, need, short, between, say}]. `need` is `seat_play`'s
+    `least`, what interior.py asks of the finished product, plus what is left
     for a cell to swell. A brief's `margin` can ask for less than its process
     holds; the layout keeps to it, and this says so. Also the parts whose
     given place is inside the skin (axis None)."""
@@ -228,7 +259,7 @@ def too_tight(components: list, placed: dict, material=None, process=None) -> li
             ends = [v["why"].get(a, {}).get(s) or {} for s in "-+"]
             if any(e.get("gap") is None for e in ends):
                 continue
-            room, need = sum(float(e["gap"]) for e in ends), float(rows_[k]["play"])
+            room, need = sum(float(e["gap"]) for e in ends), float(rows_[k]["least"])
             if room >= need - 0.02:                      # the gaps are given to 0.01 each
                 continue
             tol = {q["id"] == c.get("id", "component"): float(q["tol"]) for q in rows_[k]["contributors"]}

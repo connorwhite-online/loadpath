@@ -129,37 +129,56 @@ def _spread(V, F, length, t, along):
     return sp.coo_matrix((W.ravel(), (i, j)), shape=(len(V),) * 2).tocsr()
 
 
-def rims(V, F, half, most):
+def rims(V, F, half, most, enough=np.inf):
     """(t, deep): at each vertex the direction the surface runs straightest in,
     and half the depth of the member behind its cross-section there: a plate's
     edge is as thin as the plate one way and as deep as the plate is wide the
-    other, and may be smoothed along by that."""
+    other, and may be smoothed along by that. Not read where the member is
+    `enough` thick already."""
     from scipy.spatial import cKDTree
 
-    n, tree = normals(V, F), cKDTree(V)
-    L = tree.query_ball_point(V, 1.5 * half, workers=-1)
-    k, q = np.repeat(np.arange(len(V)), [len(i) for i in L]), np.concatenate([np.asarray(i, int) for i in L])
+    n, thin = normals(V, F), np.flatnonzero(half < enough)
+    t, deep = np.zeros_like(V), half.copy()
+    t[:, 0] = 1.0
+    if not len(thin):
+        return t, deep
+
+    def near(tree, at, r):
+        L = tree.query_ball_point(at, r, workers=-1)
+        return np.repeat(np.arange(len(at)), [len(i) for i in L]), np.concatenate([np.asarray(i, int) for i in L])
+
+    k, q = near(cKDTree(V), V[thin], 1.5 * half[thin])
     m = np.bincount(F.ravel(), np.repeat(np.linalg.norm(np.cross(V[F[:, 1]] - V[F[:, 0]], V[F[:, 2]] - V[F[:, 0]]), axis=1), 3), len(V))
-    S = np.zeros((len(V), 3, 3))
+    S = np.zeros((len(thin), 3, 3))
     for a in range(3):
-        for b in range(3):
-            S[:, a, b] = np.bincount(k, m[q] * n[q, a] * n[q, b], len(V))
+        for b in range(a, 3):
+            S[:, a, b] = S[:, b, a] = np.bincount(k, m[q] * n[q, a] * n[q, b], len(thin))
     e, U = np.linalg.eigh(S)
-    t = U[:, :, 0]
-    # straight behind the vertex, facing it: not the plate's two sides
+    t[thin] = U[:, :, 0]
+    # straight behind the vertex, facing it: not the plate's two sides. (One
+    # vertex a sixth of the reach and side of the six is enough of what is behind.)
+    ax = np.abs(n).argmax(1)
+    cell = np.floor(V / (most / 6.0)).astype(np.int64)
+    cell -= cell.min(0)
+    size = cell.max(0) + 1
+    key = (((cell[:, 0] * size[1] + cell[:, 1]) * size[2] + cell[:, 2]) * 6
+           + 2 * ax + (n[np.arange(len(V)), ax] > 0))
+    some = np.unique(key, return_index=True)[1]
+    tree = cKDTree(V[some])
     r = np.full(len(V), float(most))
-    for i in range(0, len(V), 2000):
-        s = slice(i, i + 2000)
-        M = tree.query_ball_point(V[s] - most * n[s], most, workers=-1)
-        a, b = np.repeat(np.arange(len(M)), [len(x) for x in M]) + i, np.concatenate([np.asarray(x, int) for x in M])
+    want = np.unique(q)
+    for i in range(0, len(want), 2000):
+        s = want[i:i + 2000]
+        a, b = near(tree, V[s] - most * n[s], most)
+        a, b = s[a], some[b]
         ok = np.einsum("ij,ij->i", n[a], n[b]) < -0.7
         a, b = a[ok], b[ok]
         to = V[a] - V[b]
         np.minimum.at(r, a, (to ** 2).sum(1) / (2.0 * np.maximum(np.einsum("ij,ij->i", n[a], to), 1e-9)))
-    same = np.abs(np.einsum("ij,ij->i", V[q] - V[k], t[k])) < 0.5 * half[k]
-    deep = half.copy()
-    np.maximum.at(deep, k[same], r[q[same]])
-    return t, np.where((e[:, 0] < 0.1 * e.sum(1)), deep, half)
+    same = np.abs(np.einsum("ij,ij->i", V[q] - V[thin[k]], t[thin[k]])) < 0.5 * half[thin[k]]
+    np.maximum.at(deep, thin[k[same]], r[q[same]])
+    deep[thin] = np.where(e[:, 0] < 0.1 * e.sum(1), deep[thin], half[thin])
+    return t, deep
 
 
 def half_thickness(V, F, most, rounds=8):
@@ -380,7 +399,7 @@ def fair_iso(iso, pitch, shapes=(), unsmooth=None, within=()):
     # A plate's edge is smoothed along by the plate's width, or the ragged
     # outline of an opening in a thin wall stays: its waves are longer than the
     # wall is thick.
-    t, deep = rims(v0, f, half, 3.0 * pitch)
+    t, deep = rims(v0, f, half, 3.0 * pitch, enough=LENGTH * pitch)
     along = (t, np.minimum(length, deep))
     length, band = np.minimum(length, half), np.minimum(band, THIN * np.where(deep > PLATE * half, deep, half))
     v = fair(v0, f, free, length, band, rounds=2, within=within, along=along)
@@ -399,3 +418,55 @@ def fair_iso(iso, pitch, shapes=(), unsmooth=None, within=()):
         return
     iso.vertices = v
     _unfold_smoothing(iso, v0, _umbrella(iso))
+
+
+
+def lay_edges(V, F, rounds=20):
+    """The faces with their edges turned to run the way the surface bends least:
+    of a quad's two diagonals, the one its end normals say stays closer to the
+    surface. Marching cubes lays them by its table, and over a rib's round top,
+    a few cells across, those that run over the ridge stand out as teeth.
+    No vertex moves."""
+    F, n = np.array(F), normals(V, F)
+    m = len(V)
+
+    def rise(a, b):
+        return np.abs(np.einsum("ij,ij->i", n[a] - n[b], V[a] - V[b]))
+
+    for _ in range(rounds):
+        he = np.concatenate([F[:, [0, 1, 2]], F[:, [1, 2, 0]], F[:, [2, 0, 1]]])      # edge a b, opposite c
+        face = np.tile(np.arange(len(F)), 3)
+        key = he[:, 0].astype(np.int64) * m + he[:, 1]
+        order = np.argsort(key)
+        back = np.searchsorted(key, he[:, 1].astype(np.int64) * m + he[:, 0], sorter=order).clip(max=len(key) - 1)
+        twin = order[back]
+        ok = (he[:, 0] < he[:, 1]) & (key[twin] == he[:, 1].astype(np.int64) * m + he[:, 0])
+        e = np.flatnonzero(ok)
+        a, b, c, d = he[e, 0], he[e, 1], he[e, 2], he[twin[e], 2]
+        gain = rise(a, b) - rise(c, d)
+        # only a turn that leaves two good triangles, both facing the surface's way
+        up = n[a] + n[b] + n[c] + n[d]
+        t1, t2 = np.cross(V[a] - V[c], V[d] - V[c]), np.cross(V[d] - V[c], V[b] - V[c])
+        t1, t2 = np.einsum("ij,ij->i", t1, up), np.einsum("ij,ij->i", t2, up)
+        q = ((V[a] - V[b]) ** 2).sum(1)
+        size = np.linalg.norm(up, axis=1) * np.maximum(q, ((V[c] - V[d]) ** 2).sum(1))
+        good = (gain > 1e-3 * np.sqrt(q)) & (np.minimum(t1, t2) > 0.2 * size)
+        lo, hi = np.minimum(c, d).astype(np.int64), np.maximum(c, d)
+        good &= ~np.isin(lo * m + hi, key) & ~np.isin(hi.astype(np.int64) * m + lo, key)
+        pick = np.flatnonzero(good)
+        if not len(pick):
+            break
+        # one turn a face, and one a vertex pair, the best first
+        pick = pick[np.argsort(-gain[pick], kind="stable")]
+        f1, f2 = face[e[pick]], face[twin[e[pick]]]
+        rank = np.arange(len(pick))
+        first = np.full(len(F), len(pick))
+        np.minimum.at(first, f1, rank)
+        np.minimum.at(first, f2, rank)
+        keep = (first[f1] == rank) & (first[f2] == rank)
+        _, once = np.unique((lo * m + hi)[pick[keep]], return_index=True)
+        k = pick[keep][once]
+        f1, f2 = face[e[k]], face[twin[e[k]]]
+        F[f1] = np.stack([a[k], d[k], c[k]], 1)
+        F[f2] = np.stack([d[k], b[k], c[k]], 1)
+    return F

@@ -1,0 +1,209 @@
+"""An assembled board's STEP file as one part: its body with everything on it, and the ports and buttons its maker named.
+
+    find(line)        # a Part for a line whose file is a STEP, else None
+
+A maker's export of a board is a thousand small solids in one file, some of them not closed, chips drawn a solder joint above the copper, and
+no word on which of them a person has to reach. What a housing needs from it is one closed body and the mouth of each port:
+
+- **body**: the board is the widest flat solid; every other solid is joined to it, one that floats up to `SOLDER` mm above it moved down
+  onto it as well, one that is not closed as its convex hull (which can only take more room). Solids whose hull is under `SPECK` mm^3
+  (an 0603 resistor is 1 mm^3 and under 1 mm tall) are left out, and the part says how many.
+- **ports**: a solid's own name in the file says what it is (`NAMES`): "HRO USB-C", "EVQP7C01K", "MICRO_HDMI". It is a reading, so each one is
+  given with the name it was read from. A port faces the nearest edge of the board it stands at; a button does when it stands within
+  `EDGE` mm of one, else it is pressed from above. The mouth is the solid's own section just behind its front, not its bounding box.
+
+A port whose solid has no telling name is not found, and an opening of the form then has nothing to show in it, which product.py asks about.
+Checked on the TinyWATCH S3 and the Ubo Pod's two boards against where their makers' cases have their openings: loadpath/evals/bom.
+"""
+from __future__ import annotations
+
+import os
+import re
+from dataclasses import replace
+from functools import lru_cache
+
+import numpy as np
+
+from .partrecord import Figure, Mouth, Part
+
+__all__ = ["find", "read_board_step", "NAMES"]
+
+SOLDER = 0.5        # mm
+SPECK = 2.0         # mm^3
+EDGE = 2.0          # mm, kicad.py's edgeReach
+TOL = 0.05          # mm the mesh may stand off the drawn surface
+PLUGS_BOARD = re.compile(r"male|plug", re.I)                # a plug that goes into another board is no port of the outside
+NAMES = [(k, use, re.compile(p, re.I)) for k, use, p in (
+    ("usb-c", "plug", r"usb[-_ ]?(20|3\d?)?[-_ ]?c(?![a-z])|type[-_ ]?c(?![a-z])|usb4\d{3}"),
+    ("usb-a", "plug", r"usb[-_ ]?a(?![a-z])|type[-_ ]?a(?![a-z])"),
+    ("usb-micro-b", "plug", r"micro[-_ ]?usb|usb[-_ ]?micro|micro[-_ ]?b(?![a-z])"),
+    ("hdmi-d", "plug", r"micro[-_ ]?hdmi"), ("hdmi-c", "plug", r"mini[-_ ]?hdmi"), ("hdmi-a", "plug", r"hdmi|kdmix"),          # Kycon's KDMIX: the Ubo's side board has two, which its README calls HDMI, with 14 mm mouths
+    ("microsd", "plug", r"micro[-_ ]?sd"),
+    ("audio-3.5", "plug", r"audio|headphone|pj-3\d\d"),
+    ("rj45", "plug", r"rj[-_ ]?45|ethernet"),
+    ("switch", "press", r"evq|b3u|tl3315|(?<![a-z])sw[-_ ]|switch|push[-_ ]?button|ts-\d{4}|(?<![a-z])tact"),
+)]
+
+
+def _solids(path):
+    """([(name, mesh)] of every solid of the file, where the file puts it, and how many specks were passed over: boxes under SPECK, unread)."""
+    from OCP.Bnd import Bnd_Box
+    from OCP.BRepBndLib import BRepBndLib
+
+    from .cadimport import _tessellate
+    from .stepparts import parts_in, solids_of
+    out, specks = [], 0
+    for p in parts_in(path):
+        for shape in (p.shape, *p.others):
+            for s in solids_of(shape):
+                q = Bnd_Box()
+                BRepBndLib.Add_s(s, q, False)
+                a, c = q.CornerMin(), q.CornerMax()
+                if (c.X() - a.X()) * (c.Y() - a.Y()) * (c.Z() - a.Z()) < SPECK and _kind(p.name) is None:
+                    specks += 1
+                    continue
+                m = _tessellate(s, TOL)[0]
+                if len(m.faces):
+                    out.append((p.name, m))
+    return out, specks
+
+
+def _closed(m):
+    """A solid as a manifold, its convex hull where it is not closed, or None."""
+    import manifold3d as m3
+    for q in (m, m.convex_hull):
+        if q.volume < 0:
+            q = q.copy()
+            q.invert()
+        k = m3.Manifold(m3.Mesh(np.asarray(q.vertices, np.float32), np.asarray(q.faces, np.uint32)))
+        if k.status() == m3.Error.NoError and k.volume() > 0:
+            return k
+    return None
+
+
+def _kind(name):
+    return next(((k, use) for k, use, p in NAMES if p.search(name)), None) if not PLUGS_BOARD.search(name) else None
+
+
+def read_board_step(path, id="board", name=None) -> Part | None:
+    """The board in a STEP file as a Part in the file's own frame, or None for a file with one body. A big export takes a minute or two, once."""
+    p = _read(os.path.abspath(path), os.path.getmtime(path))
+    return None if p is None else replace(p, id=id, name=name or p.name, figures=dict(p.figures), mouths=list(p.mouths), component={}, missing=[])
+
+
+@lru_cache(maxsize=8)
+def _read(path, _when) -> Part | None:
+    import manifold3d as m3
+    import trimesh
+    rows, specks = _solids(path)
+    if len(rows) + specks < 2:
+        return None
+    ext = np.array([np.ptp(m.bounds, axis=0) for _, m in rows])
+    flat = np.sort(ext, axis=1)
+    b = int(np.argmax(np.where((flat[:, 0] > 0.3) & (flat[:, 0] < 4.0), flat[:, 1] * flat[:, 2], 0.0)))         # a board: wide and thin
+    n = int(np.argmin(ext[b]))
+    lo, hi = rows[b][1].bounds
+    ks, ports, total = [_closed(rows[b][1])], [], len(rows) + specks
+    for i, (nm, m) in enumerate(rows):
+        if i == b:
+            continue
+        kind = _kind(nm)
+        if m.convex_hull.volume < SPECK and kind is None:
+            specks += 1
+            continue
+        k = _closed(m)
+        if k is None:
+            continue
+        ks.append(k)
+        for gap, d in ((m.bounds[0][n] - hi[n], -1), (lo[n] - m.bounds[1][n], 1)):
+            if 0 <= gap <= SOLDER:
+                ks.append(k.translate((np.eye(3)[n] * d * (gap + 0.02)).tolist()))
+        if kind is not None:
+            ports.append([kind, nm, m.bounds.copy(), [m]])
+    whole = m3.Manifold.batch_boolean([k for k in ks if k is not None], m3.OpType.Add)
+    bodies = sorted(whole.decompose(), key=lambda k: -k.volume())
+    loose = [k for k in bodies[1:] if k.volume() <= 0.02 * bodies[0].volume()]
+    kept, posts = [k for k in bodies if not any(k is q for q in loose)], []
+    for k in kept[1:]:                                       # a socket whose legs were specks: a 1 mm post to the board, in room nothing else can use
+        q = np.array(k.bounding_box()).reshape(2, 3)
+        a, c = np.maximum(q[0], lo), np.minimum(q[1], hi)
+        if all(c[x] - a[x] > 1.0 for x in range(3) if x != n):
+            at = 0.5 * (a + c)
+            u, v = at - 0.5, at + 0.5
+            u[n], v[n] = min(q.mean(axis=0)[n], 0.5 * (lo[n] + hi[n])), max(q.mean(axis=0)[n], 0.5 * (lo[n] + hi[n]))
+            posts.append(m3.Manifold.cube((v - u).tolist()).translate(u.tolist()))
+    whole = m3.Manifold.batch_boolean(kept + posts, m3.OpType.Add).simplify(0.02)
+    r = whole.to_mesh()
+    shells = trimesh.Trimesh(r.vert_properties[:, :3], r.tri_verts, process=False).split(only_watertight=False)
+    solid = trimesh.util.concatenate([q for q in shells if q.volume > 0])                       # voids shut inside a chip are filled
+    part = Part("board", os.path.basename(path), "board", solid=solid)
+    part.figures["size"] = Figure(np.round(np.ptp(solid.bounds, axis=0), 3).tolist(), "cad", f"{os.path.basename(path)}, {total} bodies")
+    if specks + len(loose):
+        part.figures["left out"] = Figure(f"{specks + len(loose)} small bodies", "assumed", f"solids under {SPECK:g} mm^3 or standing free in {os.path.basename(path)}: chip resistors and the like")
+    part.mouths = _mouths(ports, lo, hi, n, os.path.basename(path))
+    return part
+
+
+def _mouths(ports, lo, hi, n, file):
+    """A mouth for each port or button."""
+    import trimesh
+    from shapely.geometry import MultiPoint
+    done = list(ports)
+    while True:                                              # a switch's cap and legs are solids of their own, a millimetre apart
+        pair = next(((p, q) for i, p in enumerate(done) for q in done[:i]
+                     if q[0] == p[0] and (p[2][0] <= q[2][1] + 1.0).all() and (p[2][1] >= q[2][0] - 1.0).all()), None)
+        if pair is None:
+            break
+        p, q = pair
+        q[2] = np.array([np.minimum(q[2][0], p[2][0]), np.maximum(q[2][1], p[2][1])])
+        q[3] = q[3] + p[3]
+        done = [x for x in done if x is not p]
+    out, count = [], {}
+    for (kind, use), nm, b, ms in done:
+        inplane = [k for k in range(3) if k != n]
+        gaps = [(b[0][k] - lo[k], k, 0) for k in inplane] + [(hi[k] - b[1][k], k, 1) for k in inplane]       # how far its outer face stands in from each edge
+        gap, k, side = min(gaps)
+        if use == "press" and gap > EDGE:
+            k, side = n, int(b.mean(axis=0)[n] > 0.5 * (lo[n] + hi[n]))
+        elif gap > EDGE:
+            continue                                         # a socket in the middle of the board is for a cable inside
+        m = trimesh.util.concatenate(ms) if len(ms) > 1 else ms[0]
+        across = [q for q in range(3) if q != k]
+        sign = 1 if side else -1
+        V = np.asarray(m.vertices)
+        cut = None
+        for d in (0.4, 0.2, 0.8):
+            s = m.section(np.eye(3)[k], np.eye(3)[k] * (b[side][k] - sign * d))
+            if s is not None and len(s.vertices) > 2:
+                cut = np.asarray(s.vertices)[:, across]
+                break
+        cut = V[np.abs(V[:, k] - b[side][k]) < 0.5][:, across] if cut is None else cut
+        hull = MultiPoint(cut).convex_hull
+        if hull.geom_type != "Polygon":
+            continue
+        q = np.asarray(hull.exterior.coords)[:-1]
+        mid = 0.5 * (q.min(axis=0) + q.max(axis=0))
+        c = np.zeros(3)
+        c[across], c[k] = mid, b[side][k]
+        count[kind] = count.get(kind, 0) + 1
+        out.append(Mouth(f"{kind}-{count[kind]}" if count[kind] > 1 else kind, ("+" if side else "-") + "xyz"[k], np.round(c, 4).tolist(), np.round(q - mid, 4).tolist(),
+                         connector=kind if use == "plug" else None, use=use, source=Figure(kind, "code", f"its name in {file}: {nm}")))
+    return out
+
+
+def find(line, base_dir=None) -> Part | None:
+    """The part of a line whose file is a STEP: a board with its parts on, or a single body as it is. None for a line with no such file."""
+    f = getattr(line, "file", None)
+    if not f or not str(f).lower().endswith((".step", ".stp")):
+        return None
+    path = f if os.path.isabs(f) else os.path.join(base_dir or "", f)
+    if not os.path.isfile(path):
+        return None
+    kind = getattr(line, "kind", None) or "board"
+    p = read_board_step(path, id=kind, name=line.name)
+    if p is None:
+        from .cadimport import load_part
+        m = load_part(path, TOL).mesh
+        p = Part(kind, line.name, kind, solid=m, figures={"size": Figure(np.round(np.ptp(m.bounds, axis=0), 3).tolist(), "cad", os.path.basename(path))})
+    p.kind = kind
+    return p

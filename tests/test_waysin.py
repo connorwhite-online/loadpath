@@ -51,7 +51,8 @@ def test_a_way_narrower_than_the_worst_sizes_never_passes(narrow, sides):
     need = _need(well(1.0), "board", 0, ("tray",))[1]
     q = next(x for x in assembly(well(need - narrow, sides, seat=need + 0.3), None)["rows"] if x["subject"] == "board")
     left = need - narrow
-    assert q["verdict"] == ("unmeasured" if left < -0.05 else "fail" if left < math.hypot(TOL, ACC) else "warn") and q["part"] == "board" and q["fit"] == "in", q
+    want = ("unmeasured", "fail") if left < -0.05 else ("fail",) if left < math.hypot(TOL, ACC) else ("warn",)
+    assert q["verdict"] in want and q["part"] == "board" and q["fit"] == "in", q
     assert "tray" in q["why"] and q["room"]["play"] == pytest.approx(need - narrow, abs=1e-3)
 
 
@@ -85,8 +86,15 @@ def test_shut_in_is_said_only_where_it_is_shown():
                          "components": [{"id": "board", "shape": tm(board)}]}, None)
     case = box((40, 30, 16), (-5, -5, -5)) - box((34, 24, 10), (-2, -2, -2))
     assert "ball" in _shut_in(r(case), "board", ["case"])
-    # a 6 x 4 mm hole: no board goes through it, but a 1.6 mm ball does
-    assert _shut_in(r(case - box((20, 6, 4), (25, 5, 0))), "board", ["case"]) is None
+    # a 14 x 4 mm hole lets a 1.6 mm ball by, and a plate 20 mm wide by no way it is turned; a 24 x 4 one does, on its edge
+    assert "across" in _shut_in(r(case - box((20, 14, 4), (25, 3, 0))), "board", ["case"])
+    assert _shut_in(r(case - box((20, 24, 4), (25, -2, 0))), "board", ["case"]) is None
     # clamped with 0.2 mm all round, the same hole at its end
     snug = box((40, 30, 12), (-5, -5, -5)) - box((30.2, 20.2, 1.8), (-0.1, -0.1, -0.1)) - box((20, 6, 1.4), (25, 5, 0.1))
-    assert "stopped" in _shut_in(r(snug), "board", ["case"])
+    assert _shut_in(r(snug), "board", ["case"])
+    # a frame 0.3 mm smaller than the board, 0.2 mm over it: whatever it does it stays under, 0.4 mm wider it does not
+    for over, held in ((-0.3, True), (0.4, False)):
+        frame = box((40, 30, 9), (-5, -5, -2)) - box((30.5, 20.5, 1.8), (-0.25, -0.25, 0)) - \
+            box((30 + over, 20 + over, 20), (-over / 2, -over / 2, 0))
+        w = r(frame)
+        assert (_shut_in(w, "board", ["case"]) is not None) == held

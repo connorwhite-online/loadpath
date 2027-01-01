@@ -72,3 +72,19 @@ def test_a_window_is_its_glass(tmp_path):
     from shapely.geometry import Polygon
     assert not Polygon(tight["outline"]).contains(box(19, 14, 19.5, 14.5)), "the glass's cut corner is lost"
     assert "follows" not in loose and loose["size"] == [44.0, 34.0]
+
+
+@pytest.mark.parametrize("round_", [1.0, 0.5])
+def test_a_deep_holes_lining_has_to_go_all_the_way_round(round_):
+    """A hole drawn 3 mm deep in a 1.2 mm wall. Half its lining gone ends in clean steps, and is still not the hole that was drawn."""
+    import trimesh
+
+    from loadpath.surfaceread import _depth, product
+    box = lambda lo, hi: trimesh.creation.box(bounds=[lo, hi])
+    hole = box([-2, -1, -1], [2, 1, 3])
+    solid = box([-10, -10, 0], [10, 10, 12]).difference(hole, engine="manifold")
+    lining = box([-3, -2, 0], [-3 + 6 * round_, 2, 3])
+    wall = box([-10, -10, 0], [10, 10, 1.2]).union(lining, engine="manifold").difference(hole, engine="manifold")
+    assert _depth(solid, hole, 2, 1.0, 0.0, 1.2) == pytest.approx(3.0, abs=1e-3)
+    s = product({"base": ({}, wall)}, exterior=solid, openings=[{"id": "button", "tool": hole, "inward": "+z"}], skin=1.2)
+    assert [f["where"] for f in s["findings"] if f["where"] == "button"] == ([] if round_ == 1 else ["button"])

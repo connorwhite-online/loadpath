@@ -1,0 +1,100 @@
+"""Halves that close and hooks that catch, on boxes whose gaps, undercuts and strains are known by hand (loadpath/closing.py)."""
+# ci-group: study
+import pytest
+
+pytest.importorskip("manifold3d")
+
+from loadpath.closing import _Side, _solid, catches, closing_rows
+from loadpath.evals.fits import box, cap, mesh, tray
+from loadpath.interior import _Reading, grade
+
+
+def hooked(undercut=0.6, thick=1.5, off=0.0, behind=8.0, hook=True, made=("sls", "pa12"), **held):
+    """A 30 x 20 x 12 block with an arm `thick` x 6 hanging from it to z = -15, its tooth under a ledge of a base round it. The arm
+    stands 0.4 off the ledge, so the tooth is `undercut` + 0.4 long; `off`: how far below the ledge it is; `behind`: free space at its back."""
+    x = 10.0
+    lid = box((30, 20, 12), (0, 0, 0)) + box((thick, 6, 15), (x - thick, 7, -15))
+    if hook:
+        lid += box((undercut + 0.4, 6, 1.5), (x, 7, -15))
+    base = box((40, 30, 24), (-5, -5, -24)) - box((behind + thick + 0.4, 12, 22), (x - thick - behind, 4, -21.9))
+    base -= box((3, 12, 7.5 + off), (x + 0.4, 4, -21))                             # the window; its top edge is the ledge
+    lid += box((6, 6, 3), (21, 2, -3))                                             # a peg in a socket, so it cannot slide off
+    base -= box((6.8, 6.8, 4), (20.6, 1.6, -4))
+    c = {"id": "c", "shape": mesh(box((3, 3, 3), (30, 22, -2))), "mass": 0.001}
+    base -= box((3.4, 3.4, 4), (29.8, 21.8, -2.2))
+    return {"name": "hook", "parts": [{"id": "base", "shape": mesh(base), "process": made[0], "material": made[1], "accuracy": 0.1},
+                                      {"id": "lid", "shape": mesh(lid), "process": made[0], "material": made[1], "accuracy": 0.1,
+                                       "held": {"by": "snap", **held} if held else "snap"}], "components": [c]}
+
+
+def read(product):
+    return {q["subject"]: q for q in closing_rows(_Reading(product, None))}
+
+
+@pytest.mark.parametrize("lip, room, says", [(0.25, 0.5, "warn"), (0.1, 0.2, "fail"), (0.0, 0.0, "fail")])
+def test_a_lips_room_is_the_two_gaps_beside_it(lip, room, says):
+    q = read(tray(lip=lip))
+    for a in "xy":
+        assert q[f"lid in shell along {a}"]["value"] == pytest.approx(room, abs=0.02)
+        assert q[f"lid in shell along {a}"]["verdict"] == says
+    assert q["lid in shell"]["verdict"] == "pass"
+
+
+@pytest.mark.parametrize("deep", [0.05, 0.3])
+def test_a_lip_drawn_into_its_wall_is_as_deep_as_it_is_drawn(deep):
+    q = read(tray(lip=-deep))["lid in shell"]
+    assert q["verdict"] == "fail" and q["value"] == pytest.approx(deep, rel=0.2)
+
+
+def test_a_flat_lid_has_nothing_to_jam():
+    p = tray()
+    p["parts"][1]["shape"] = mesh(box((60, 42, 2), (0, 0, 20)))
+    q = read(p)
+    assert q["lid in shell"]["verdict"] == q["lid in shell, entry"]["verdict"] == "pass"
+
+
+def test_a_good_hook_is_found_and_bends():
+    q = read(hooked())
+    assert q["lid: catch"]["value"] == pytest.approx(0.6, abs=0.02)
+    assert {v["verdict"] for k, v in q.items() if k.startswith("lid: ")} == {"pass"}, q
+
+
+@pytest.mark.parametrize("bad, row", [
+    ({"hook": False}, "lid: snap"), ({"undercut": 0.04}, "lid: catch"), ({"off": 1.0}, "lid: play"), ({"off": 4.0}, "lid: play"),
+    ({"behind": 0.3}, "lid: bends"), ({"thick": 4.0, "undercut": 2.3, "made": ("fdm", "petg")}, "lid: bends")])
+def test_a_hook_that_cannot_hold_fails(bad, row):
+    q = read(hooked(**bad))
+    assert q[row]["verdict"] == "fail", q
+
+
+def test_a_hook_is_looked_for_where_it_is_said_to_be():
+    q = read(hooked(hooks=[{"at": [10.7, 10, -14], "undercut": 0.6}, {"at": [0, 0, -5]}]))
+    assert (q["lid: hook 1"]["verdict"], q["lid: hook 2"]["verdict"]) == ("pass", "fail")
+
+
+def test_the_strain_is_a_cantilevers():
+    """Against snapfit's own solve of the same arm, clamped 8 mm up from the tooth, where the piece solved is cut off and held."""
+    from loadpath.snapfit import solve_cantilever
+    r = _Reading(hooked(), None)
+    lid, base = (_solid(next(b for b in r.parts if b.id == i).mesh) for i in ("lid", "base"))
+    c, = catches(lid, base, "+z")
+    got = _Side(r, "lid", lid, base, c, 1.0).strain(1.5, c["undercut"], 8.0)[0]
+    want = solve_cantilever(8.0, 1.5, 6.0, c["undercut"], 1700.0, 0.38)["strain"]
+    assert want < got < 1.2 * want                                  # the corner at the cut adds some; never less
+
+
+def test_what_cannot_be_read_is_not_passed():
+    p = hooked()
+    m = p["parts"][0]["shape"].copy()
+    m.update_faces([i > 3 for i in range(len(m.faces))])            # a hole in its skin
+    p["parts"][0]["shape"] = m
+    q = closing_rows(_Reading(p, None))
+    assert [v["verdict"] for v in q] == ["unmeasured"]
+
+
+def test_the_report_answers_for_both_halves():
+    got = grade(cap())
+    fit = got["fit"]["parts"]
+    assert {fit[i]["closes"] for i in ("box", "cap")} <= {"pass", "marginal"}
+    out = next(q for m in got["measures"] if m["id"] == "assembly" for q in m["rows"] if q["subject"] == "cap")
+    assert out["verdict"] != "fail" and "past its snaps" in out["why"] and "as declared" not in out["why"]      # its own hooks, as read here

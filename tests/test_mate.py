@@ -247,6 +247,22 @@ def test_an_optimizer_that_holds_loads_still_refuses_a_body():
         study_from_dict(_dict(material=["tpu", "pla"], multiMaterial={"materials": ["tpu", "pla"]}))
 
 
+def test_a_strut_beside_the_body_is_not_cut_with_the_contacts_edge():
+    """A plate over the body and a post beside it, 8 mm off, that runs on down past the face: the contact's rounded
+    edge is not the post's (a robot arm lost the struts that pass its motor)."""
+    st = study_from_dict(_dict(
+        designSpace=[{"type": "box", "min": [-30, -18, 0], "max": [60, 18, 30]},
+                     {"type": "box", "min": [21, -18, -40], "max": [60, 18, 30]}],
+        keepOut=[{"id": "body", "shape": {"type": "box", "min": [-30, -18, -40], "max": [21, 18, 0]}}]))
+    dom = build_domain(st)
+    c = dom.mesh.elem_centers()
+    x = ((c[:, 2] > 0) & (c[:, 2] < 12) | (c[:, 0] > 28) & (c[:, 0] < 40) & (np.abs(c[:, 1]) < 6)).astype(float)
+    mesh, _ = reconstruct(st, dom, x)
+    for z in (-9.0, -21.0, -33.0):
+        got = mesh.section([0, 0, 1], [0, 0, z])
+        assert got is not None and got.to_2D()[0].area > 0.7 * 144, z
+
+
 def test_smoothing_leaves_the_mated_face_flat():
     """The surface's fairing rounds what it is let loose on: a face a body sits on keeps its edge and its plane."""
     from loadpath.fairform import fair_iso

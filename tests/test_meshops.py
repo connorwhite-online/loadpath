@@ -599,3 +599,16 @@ def test_closest_bounds_round_outward_on_either_side_of_a_float32_value():
         assert np.all(grid.bounds[:, 3:] >= tri.max(axis=1))
         assert done[0] and ids[0] == 1
         np.testing.assert_array_equal(q, P)
+
+
+def test_heights_between_a_rays_hits(monkeypatch):
+    """The compiled pairing of a ray's hits is the plain one: hits a hair apart are one, an odd last one is dropped."""
+    rng = np.random.default_rng(0)
+    n = rng.integers(0, 7, 200)
+    ends = np.cumsum(n)
+    zs = np.concatenate([np.sort(np.round(rng.random(k), 1) + 1e-8 * rng.integers(0, 2, k)) for k in n])
+    zc = (np.arange(21) + 0.5) / 20 - 0.025
+    got = meshops.between_hits(zs, ends - n, ends, zc, 1e-7)
+    assert got.any() and not got.all()
+    monkeypatch.setenv("LOADPATH_MESHOPS", "numpy")
+    assert np.array_equal(got, meshops.between_hits(zs, ends - n, ends, zc, 1e-7))

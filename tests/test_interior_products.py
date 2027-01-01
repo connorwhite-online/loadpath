@@ -39,3 +39,21 @@ def test_a_cutaway_parts_the_cut_face_from_the_rest():
     tray = I.box([0, 0, 0], [20, 16, 10]).difference(I.box([2, 2, 2], [18, 14, 11]))
     face, rest = half(tray, 1, 8.0, 1.0)
     assert face.area == pytest.approx(20 * 10 - 16 * 8) and rest.bounds[0][1] == pytest.approx(8.0)
+
+
+def test_a_hole_boxed_in_the_brief_but_rounded_by_the_maker_is_told(tmp_path):
+    from shapely.geometry import LineString
+    slab = I.box([-15, -10, 0], [15, 10, 2])
+    slot = trimesh.creation.extrude_polygon(LineString([(-6, 0), (6, 0)]).buffer(2), 6)
+    slot.apply_translation([0, 0, -2])
+    maker = slab.difference(slot)
+    boxed = I.box([-8, -2, -2], [8, 2, 4])
+    traced = I.mouth(maker, "z", 1.0, (-9, -3), (9, 3), -2.0, 4.0)
+
+    def off(hole):
+        brief = {"exterior": "exterior.stl", "openings": [{"id": "slot", "shape": "slot.stl"}]}
+        out = str(tmp_path / str(len(list(tmp_path.iterdir()))))
+        I.write("slab", out, build=lambda: (brief, {"exterior": slab, "slot": hole}, {"slab": maker}, {"parts": [{"shape": "slab.stl"}]}))
+        return I.outside_kept(out)["slot"]
+    assert off(boxed)["opened"] > I.HOLE_OFF                    # four corners, 0.86 mm^2 each, on both faces
+    assert max(off(traced).values()) < 0.2

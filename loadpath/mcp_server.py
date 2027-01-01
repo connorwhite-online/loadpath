@@ -568,6 +568,31 @@ def enclosure(brief, base_dir: str | None = None, run: bool = False) -> dict:
     return out
 
 
+def product(path: str, bom: str, use: str | None = None, material: str | None = None, process: str | None = None, answers: dict | None = None,
+            accept: list | None = None, run: bool = False, base_dir: str | None = None) -> dict:
+    """product.make_brief, and with run the enclosure job on its brief once nothing needed is missing."""
+    from .product import describe, make_brief
+    base = os.path.abspath(base_dir or os.getcwd())
+    form, lst = (p if os.path.isabs(p) else os.path.join(base, p) for p in (path, bom))
+    for p in (form, lst):
+        if not os.path.isfile(p):
+            raise ValueError(f"no such file: {p}")
+    out = os.path.join(_home(), "products", uuid.uuid4().hex)
+    try:
+        brief, rep = make_brief(form, lst, out, use, material, process, os.path.dirname(lst), answers=answers, accept=accept or ())
+    except ValueError as exc:
+        return {"ok": False, "error": str(exc)}
+    r = {"ok": rep["ready"], "report": describe(rep), "assumed": rep["assumed"], "missing": rep["missing"], "openings": rep["openings"], "out": out,
+         "next": "Show the user the report. Put every question in `missing` to them; accept an offer only on their word."}
+    if not rep["ready"]:
+        return r
+    r["brief"] = os.path.join(out, rep["brief"])
+    if run:
+        r["job"] = enclosure(brief, out, True)
+    r["next"] = "Show the user the report, then follow the job with loadpath_status." if run else "Show the user the report, then loadpath_enclosure(brief path, run=true)."
+    return r
+
+
 def feel(study, base_dir: str | None = None, pitches: list | None = None) -> dict:
     """Validate a study with a `feel` block and design its interior
     (feel.py) as a background job."""
@@ -1475,6 +1500,7 @@ TOOLS = {
     "loadpath_edit_surface": ("Edit a STEP's B-spline face by intent", "write"),
     "loadpath_kicad": ("Read a KiCad board", "read"),
     "loadpath_enclosure": ("Design a product inside its exterior", "job"),
+    "loadpath_product": ("Turn a form and a parts list into a design", "job"),
     "loadpath_build": ("Build a part from a spec in one run", "job"),
     "loadpath_handoff": ("Designer handoff to a push-pad study", "job"),
     "loadpath_split": ("Split an exterior into base and cover", "job"),
@@ -1675,6 +1701,19 @@ def build_server():
         on the meshes, every load case verified on the part). Starts a job; poll loadpath_status; the
         study is out/<name>.study.json, the report out/enclosure.json, checks out/checks.json."""
         return enclosure(brief, base_dir, run)
+
+    @tool
+    def loadpath_product(path: str, bom: str, use: str | None = None, material: str | None = None, process: str | None = None,
+                         answers: dict | None = None, accept: list | None = None, run: bool = False, base_dir: str | None = None) -> dict:
+        """A form (`path`: the outside as a closed mesh or STEP) and a plain parts list (`bom`: CSV, TSV, a Markdown
+        table, JSON or KiCad's BOM export) to a loadpath_enclosure brief. Finds each part's size, mass and ports from
+        its maker's figures, its CAD or the list, and which opening of the form each port shows in. use: table, wall,
+        hand, pocket or worn; the loads follow from it. Returns the report to show the user first: what each line
+        became, every assumption with what it was taken from, and `missing`, each with its question. ok is false while
+        something placing needs is missing: ask the user, then call again with answers {id: value}, or accept [id]
+        for an offer the user has agreed to. Never accept one unasked. run: once ok, design and check it as
+        loadpath_enclosure does; poll loadpath_status with job.jobId."""
+        return product(path, bom, use, material, process, answers, accept, run, base_dir)
 
     @tool
     def loadpath_build(spec: dict | str, base_dir: str | None = None, quick: bool = False) -> dict:

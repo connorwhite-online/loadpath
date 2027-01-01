@@ -170,6 +170,10 @@
                     "type": "number",
                     "exclusiveMinimum": 0,
                     "description": "mm the opening is swept inward (a skin and a bit)"
+                  },
+                  "rim": {
+                    "type": "boolean",
+                    "description": "no way through: only the skin's bead round an opening is taken off here, and nothing keeps clear of it"
                   }
                 },
                 "required": [

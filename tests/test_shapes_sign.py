@@ -1,5 +1,7 @@
 """MeshShape._side: the pseudo-normal sign agrees with the exact winding number (speed push). Not with trimesh's
 `contains`: Embree casts in single precision and misjudged points up to 3e-6 mm from the surface, in 1 run in 50."""
+import sys
+
 import numpy as np
 import pytest
 import trimesh
@@ -110,7 +112,8 @@ def test_the_compiled_reads_give_the_numpy_ones_bit_for_bit(monkeypatch):
     import trimesh
 
     from loadpath import trilerp
-    from loadpath.shapes import Box, GridSDF, HeightField, MeshShape
+    from loadpath.enclosure import _GridShape
+    from loadpath.shapes import Box, GridSDF, HeightField, MeshShape, sweep
 
     if not trilerp.available():
         return
@@ -125,6 +128,14 @@ def test_the_compiled_reads_give_the_numpy_ones_bit_for_bit(monkeypatch):
         fast = s.sdf(p)
         monkeypatch.setattr(trilerp, "MANY", len(p) + 1)
         assert np.array_equal(fast, s.sdf(p)), type(s).__name__
+    # a few points at a time too, on the caller's own thread
+    few = p[:trilerp.MANY // 8]
+    ball = MeshShape(trimesh.creation.icosphere(2, 5.0))
+    for s in (ball, sweep(ball, (0, 0, 1.0), 2.0), _GridShape(ball, 0.4)):
+        fast = s.sdf(few)
+        with monkeypatch.context() as m:
+            m.setenv("LOADPATH_TRILERP", "scipy")
+            assert np.array_equal(fast, s.sdf(few)), type(s).__name__
 
 
 @pytest.mark.parametrize("swept", [False, True])
@@ -199,3 +210,58 @@ def test_exact_distance_knows_the_inside_of_a_wall_thinner_than_the_grid():
     assert (s.exact_sdf(mid, grid_sign=far, cell=1.0) < -0.3).all()
     assert (s.exact_sdf(outer.vertices * 1.005) > 0.3).all() and (s.exact_sdf(outer.vertices * 0.985) > 0.3).all()
     assert s._trees(igl)[2] is s._trees(igl)[2]
+
+
+def test_a_band_of_exact_distances_needs_no_libigl(monkeypatch):
+    """Without libigl the band was left out, and a hole's wall read 0.035 mm off with nothing said."""
+    import trimesh
+
+    from loadpath import trilerp
+    from loadpath.shapes import MeshShape
+    if trilerp.nb is None:
+        pytest.skip("numba not installed")
+    box = trimesh.creation.box((20, 14, 8))
+    hole = trimesh.creation.cylinder(3.2, 10, sections=96).apply_translation([2, 1, 0])
+    s = MeshShape(trimesh.boolean.difference([box, hole], engine="manifold"))
+    dist, origin, pitch = s._ready_grid()
+    band = np.abs(dist) <= 1.0
+    pts = origin + (np.argwhere(band) + 0.5) * pitch
+    monkeypatch.setitem(sys.modules, "igl", None)
+    got = s._band_by_faces(band, pts, dist[band], origin, pitch, 1.0)
+    pick = np.linspace(0, len(pts) - 1, 1500).astype(int)
+    q = pts[pick]
+    r = 3.2 - np.hypot(q[:, 0] - 2, q[:, 1] - 1)                          # in the hole: positive
+    b = np.abs(q) - [10, 7, 4]
+    out = np.linalg.norm(np.maximum(b, 0), axis=1) + np.minimum(b.max(1), 0)
+    true = np.where(b.max(1) < 0, np.maximum(out, r), out)
+    clear = (b.max(1) < 0) | (r < -0.2)        # over the hole's mouth neither formula is the distance
+    assert clear.sum() > 1000 and np.abs(got[pick] - true)[clear].max() < 0.005
+
+
+def test_a_part_is_read_the_same_past_its_grid_a_few_points_at_a_time(monkeypatch):
+    """placement._body: the compiled read of a few points is the plain one, bit for bit, inside, near and far."""
+    import trimesh
+
+    from loadpath import trilerp
+    from loadpath.placement import _body
+    b = _body(trimesh.creation.box((3.0, 2.0, 1.0)))
+    p = np.random.default_rng(3).uniform(-3, 3, (4000, 3))
+    got = b.sdf(p)
+    monkeypatch.setattr(trilerp, "MANY", 1)
+    assert np.array_equal(got, b.sdf(p))
+    # and it is close to the box's own distance out to where the grid's box alone gave 0.07 for 0.26
+    q = np.abs(p) - [1.5, 1.0, 0.5]
+    true = np.linalg.norm(np.maximum(q, 0), axis=1) + np.minimum(q.max(axis=1), 0)
+    near = true < 0.8
+    assert np.abs(got - true)[near].max() < 0.1
+
+
+def test_a_dense_mesh_is_swept_once_and_true_to_its_volume():
+    """A Raspberry Pi's sockets in 410,000 triangles took 15 minutes a sweep, again for every shell drawn round them."""
+    import trimesh
+
+    from loadpath.shapes import MeshShape, Sweep
+    ball = trimesh.creation.icosphere(5, 2.0)
+    s = Sweep(MeshShape(trimesh.util.concatenate([ball, ball.copy().apply_translation([0, 6, 0])])), [1, 0, 0.3], 5.0)
+    got = s.to_manifold()
+    assert abs(got.volume() / (2 * np.pi * (4 * 5 + 32 / 3)) - 1) < 0.005 and s.to_manifold() is got

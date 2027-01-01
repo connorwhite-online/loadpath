@@ -1,0 +1,377 @@
+{
+ "about": "Connector shells at the mating face, mm, for loadpath.portopenings. width, height and corners are the INSIDE of a metal shell where `wall` is given; the outside is that grown by the wall (and `lip`). corners: [u, v, radius], counterclockwise. Every figure was read in the document its `from` names.",
+ "connectors": {
+  "usb-c": {
+   "name": "USB Type-C receptacle",
+   "aliases": [
+    "usbc",
+    "type-c",
+    "usb type-c",
+    "usb-type-c"
+   ],
+   "shell": {
+    "kind": "rect",
+    "width": 8.34,
+    "height": 2.56,
+    "radius": 0.93,
+    "flat": 0.7,
+    "wall": 0.3,
+    "kindOfSource": "standard",
+    "from": [
+     "usb-if-compliance",
+     "usb-c-spec",
+     "gct-usb4200"
+    ],
+    "assumed": "the wall is one maker's, the standard sets the inside; the ends keep the 0.7 mm flat the standard allows, so every shell fits it (two makers' sockets measured have 0.66)"
+   },
+   "nominal": {
+    "kind": "slot",
+    "width": 8.34,
+    "height": 2.56,
+    "wall": 0.3,
+    "kindOfSource": "standard",
+    "from": [
+     "usb-if-compliance",
+     "usb-c-spec",
+     "gct-usb4200"
+    ],
+    "assumed": "the wall is one maker's, the standard sets the inside"
+   },
+   "overmould": {
+    "kind": "rect",
+    "width": 12.35,
+    "height": 6.5,
+    "radius": 0.0,
+    "kindOfSource": "standard",
+    "from": [
+     "usb-if-compliance"
+    ],
+    "assumed": "square corners: the document gives a largest width and height, no radius"
+   },
+   "recess": [
+    0.2,
+    0.45
+   ]
+  },
+  "usb-micro-b": {
+   "name": "USB Micro-B receptacle",
+   "aliases": [
+    "micro-usb",
+    "micro usb b",
+    "usb micro",
+    "microusb",
+    "micro-b"
+   ],
+   "shell": {
+    "kind": "polygon",
+    "corners": [
+     [
+      -2.7,
+      0.0,
+      0.25
+     ],
+     [
+      2.7,
+      0.0,
+      0.25
+     ],
+     [
+      3.45,
+      0.75,
+      0.25
+     ],
+     [
+      3.45,
+      1.85,
+      0.25
+     ],
+     [
+      -3.45,
+      1.85,
+      0.25
+     ],
+     [
+      -3.45,
+      0.75,
+      0.25
+     ]
+    ],
+    "wall": 0.25,
+    "lip": 0.2,
+    "kindOfSource": "datasheet",
+    "from": [
+     "gct-usb3065",
+     "gct-usb3140"
+    ],
+    "assumed": "the slanted sides are at 45 degrees, as drawn there but not dimensioned; the four lips, 0.2 mm out, are taken all the way round"
+   }
+  },
+  "usb-a": {
+   "name": "USB Standard-A receptacle",
+   "aliases": [
+    "usba",
+    "type-a",
+    "usb type-a",
+    "usb-type-a"
+   ],
+   "shell": {
+    "kind": "rect",
+    "width": 12.5,
+    "height": 5.12,
+    "radius": 0.0,
+    "wall": 0.3,
+    "kindOfSource": "datasheet",
+    "from": [
+     "gct-usb1125"
+    ],
+    "assumed": "sheet bent sharp inside, so its outside corners have the sheet's own thickness as radius"
+   }
+  },
+  "hdmi-a": {
+   "name": "HDMI type A receptacle",
+   "aliases": [
+    "hdmi",
+    "hdmi type a",
+    "full size hdmi"
+   ],
+   "shell": {
+    "kind": "polygon",
+    "corners": [
+     [
+      -4.925,
+      0.0,
+      0.4
+     ],
+     [
+      4.925,
+      0.0,
+      0.4
+     ],
+     [
+      6.025,
+      1.1,
+      0.4
+     ],
+     [
+      7.0,
+      1.1,
+      0.4
+     ],
+     [
+      7.0,
+      4.55,
+      0.4
+     ],
+     [
+      -7.0,
+      4.55,
+      0.4
+     ],
+     [
+      -7.0,
+      1.1,
+      0.4
+     ],
+     [
+      -6.025,
+      1.1,
+      0.4
+     ]
+    ],
+    "wall": 0.5,
+    "kindOfSource": "datasheet",
+    "from": [
+     "samtec-hdmr"
+    ],
+    "assumed": "the slanted sides are at 45 degrees and every bend is 0.4 mm inside: drawn there, not dimensioned"
+   }
+  },
+  "hdmi-c": {
+   "name": "HDMI type C (mini) receptacle",
+   "aliases": [
+    "mini hdmi",
+    "hdmi mini",
+    "hdmi type c"
+   ],
+   "shell": {
+    "kind": "polygon",
+    "corners": [
+     [
+      -4.15,
+      0.0,
+      0.35
+     ],
+     [
+      4.15,
+      0.0,
+      0.35
+     ],
+     [
+      5.25,
+      1.1,
+      0.35
+     ],
+     [
+      5.25,
+      2.5,
+      0.35
+     ],
+     [
+      -5.25,
+      2.5,
+      0.35
+     ],
+     [
+      -5.25,
+      1.1,
+      0.35
+     ]
+    ],
+    "wall": 0.3,
+    "kindOfSource": "datasheet",
+    "from": [
+     "kobiconn-154-10412"
+    ],
+    "assumed": "the slanted sides are at 45 degrees: drawn there, not dimensioned"
+   }
+  },
+  "audio-3.5": {
+   "name": "3.5 mm audio jack",
+   "aliases": [
+    "3.5mm jack",
+    "3.5 mm jack",
+    "audio jack",
+    "headphone jack",
+    "audio-3.5mm",
+    "trs 3.5"
+   ],
+   "shell": {
+    "kind": "circle",
+    "diameter": 5.0,
+    "kindOfSource": "datasheet",
+    "from": [
+     "samesky-sj-352x-smt"
+    ],
+    "assumed": "one maker's barrel; no standard sets it, so the part's own drawing wins"
+   }
+  },
+  "barrel": {
+   "name": "DC barrel jack, 5.5 mm plug",
+   "aliases": [
+    "dc jack",
+    "barrel jack",
+    "dc power jack",
+    "dc-005",
+    "power jack"
+   ],
+   "shell": {
+    "kind": "rect",
+    "width": 9.0,
+    "height": 11.0,
+    "radius": 0.0,
+    "bore": 6.4,
+    "boreUp": 1.0,
+    "kindOfSource": "datasheet",
+    "from": [
+     "samesky-pj-102a"
+    ],
+    "assumed": "one maker's block face; the bore is all the plug itself needs, its handle more"
+   }
+  },
+  "microsd": {
+   "name": "microSD socket",
+   "aliases": [
+    "micro sd",
+    "tf card",
+    "microsd slot",
+    "micro sd slot",
+    "sd micro",
+    "tf"
+   ],
+   "shell": {
+    "kind": "rect",
+    "width": 13.85,
+    "height": 1.68,
+    "radius": 0.0,
+    "card": 11.0,
+    "cardOff": 0.425,
+    "kindOfSource": "datasheet",
+    "from": [
+     "hirose-dm3at"
+    ],
+    "assumed": "one maker's push-push socket: the card is narrower, off its middle, and a finger has to reach it"
+   }
+  }
+ },
+ "unsourced": {
+  "hdmi-d": {
+   "aliases": [
+    "micro hdmi",
+    "hdmi micro",
+    "hdmi type d"
+   ],
+   "why": "no maker's dimensioned drawing of a micro HDMI receptacle could be read on 2026-12-31 (Molex 46765: only its data page opened)"
+  },
+  "overmoulds": {
+   "aliases": [],
+   "why": "only USB-C's is in a source read here in both directions; USB1125's drawing gives a USB-A plug's height (8.0 mm at most) and no width"
+  }
+ },
+ "sources": {
+  "usb-if-compliance": {
+   "what": "USB-IF, USB Type-C Connectors and Cable Assemblies Compliance Document rev 1.2: receptacle inside opening 8.34 +0.06/-0.02 and thickness 2.56 +-0.04 (figure B-5, page 44), plug overmould at most 12.35 x 6.5 (figures B-1 and B-2, pages 38 and 40)",
+   "at": "https://www.usb.org/sites/default/files/USB_Type-C_Compliance_Document_rev_1_2.pdf",
+   "read": "2026-12-31"
+  },
+  "usb-c-spec": {
+   "what": "USB Type-C Cable and Connector Specification R2.0, August 2019, figure 3-1, page 43, section B-B: opening ends 4x full radius, flat sides up to 0.7 allowed",
+   "at": "https://www.usb.org/sites/default/files/USB%20Type-C%20Spec%20R2.0%20-%20August%202019.pdf",
+   "read": "2026-12-31"
+  },
+  "gct-usb4200": {
+   "what": "GCT USB4200 drawing rev A: 8.34 x 2.56 opening with round ends, shell 0.30 thick",
+   "at": "https://www.farnell.com/cad/3937296.pdf",
+   "read": "2026-12-31"
+  },
+  "gct-usb3065": {
+   "what": "GCT USB3065 drawing rev E2 (micro-B, made to the Micro-USB standard): inside 6.90 wide at the top, 5.40 at the bottom, 1.85 high, body 7.40 x 2.35, over its lips 7.78 x 2.73 +-0.30, shell 0.25 thick",
+   "at": "https://www.farnell.com/cad/2342949.pdf",
+   "read": "2026-12-31"
+  },
+  "gct-usb3140": {
+   "what": "GCT USB3140 drawing rev D (micro-B): inside corners R0.25, over its lips 7.80 x 2.77",
+   "at": "https://www.farnell.com/cad/2343053.pdf",
+   "read": "2026-12-31"
+  },
+  "gct-usb1125": {
+   "what": "GCT USB1125 drawing rev A: inside 12.50 x 5.12 +-0.10, shell 0.30 thick, outside 13.10 x 5.72, plug's body 8.0 high at most",
+   "at": "https://www.farnell.com/cad/3154543.pdf",
+   "read": "2026-12-31"
+  },
+  "samtec-hdmr": {
+   "what": "Samtec HDMR drawing rev AI (HDMI type A): inside 14.00 x 4.55 +0.05/-0.04, 12.05 at the shoulder, 9.85 at the bottom, shell 0.50 thick, 15.00 over all",
+   "at": "https://www.mouser.com/datasheet/2/527/hdmr_xx_xx_x_xx_xx_xx_mkt-2488522.pdf",
+   "read": "2026-12-31"
+  },
+  "kobiconn-154-10412": {
+   "what": "Kobiconn 154-10412-E drawing (HDMI type C): inside 10.50 x 2.50 +0.04/-0.03, 8.30 at the bottom, corners R0.35 at most, shell 0.30 thick, 3.10 high over all",
+   "at": "https://www.mouser.com/datasheet/2/209/KC-301237-1171720.pdf",
+   "read": "2026-12-31"
+  },
+  "samesky-sj-352x-smt": {
+   "what": "Same Sky (CUI) SJ-352X-SMT datasheet, 04/15/2025, page 2: barrel 5.00 across and 2.5 long, bore 3.60",
+   "at": "https://www.sameskydevices.com/product/resource/sj-352x-smt.pdf",
+   "read": "2026-12-31"
+  },
+  "samesky-pj-102a": {
+   "what": "Same Sky (CUI) PJ-102A datasheet, 03/11/2025, page 2: face 9.00 x 11.00, bore 6.40 with its middle 6.50 up, for a 5.5 mm plug",
+   "at": "https://www.sameskydevices.com/product/resource/pj-102a.pdf",
+   "read": "2026-12-31"
+  },
+  "hirose-dm3at": {
+   "what": "Hirose DM3 series catalogue, Dec. 2024, page 3, DM3AT: 13.85 wide, 1.68 high, card 11 wide with its middle 7.35 from one side",
+   "at": "https://www.tme.com/Document/a83c224b06f959fbd72ccb08c9fbc272/DM3.pdf",
+   "read": "2026-12-31"
+  }
+ }
+}

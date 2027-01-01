@@ -18,6 +18,9 @@ import numpy as np
 from . import box, minus, source, union
 
 
+BESIDE = ("pins-left", "pins-right")     # the lettering left off runs within 1 mm of these slots, and reads as holes left shut
+
+
 def _pill(x0, y0, x1, y1, z0, z1, r):
     import trimesh
     from shapely.geometry import box as rect
@@ -34,7 +37,8 @@ def build():
                    *(box([a, 0.01, 5.6], [a + 2.54, 38.11, 14.1]) for a in (-12.70, 10.16)),                          # headers
                    *(box([a, 1.0, 2.0], [a + 1.05, 37.1, 4.0]) for a in (-11.95, 10.90))])                            # their tails
     usb = box([-4.41, -1.33, 5.6], [4.41, 6.66, 8.82])
-    top = (9.6, 13.0)                                    # through the maker's 2.4 mm lid, 1 mm past it
+    top = (10.8, 13.0)                                   # through the brief's own 1.2 mm wall: cut as deep as the maker's 2.4 mm lid
+                                                         # they were passages, and loadpath drew a 1.2 mm tube round each
     holes = {"pins-left": _pill(-12.9, -0.1, -10.0, 38.3, *top, 0.45), "pins-right": _pill(10.0, -0.1, 12.9, 38.3, *top, 0.45),
              "light": _pill(-2.32, 10.89, 3.28, 16.49, *top, 1.0),
              "reset": _pill(-9.05, 1.85, -6.95, 4.65, *top, 0.8), "boot": _pill(6.95, 1.85, 9.05, 4.65, *top, 0.8)}

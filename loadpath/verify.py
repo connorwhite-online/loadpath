@@ -33,7 +33,7 @@ from scipy import ndimage
 from .domain import boundary_conditions, gravity_force
 from .edtops import edt as _edt
 from .fem import HexMesh, Solver, Stiffness, von_mises
-from .meshops import unique_rows
+from .meshops import between_hits, unique_rows
 from .spec import Study
 
 __all__ = ["voxelize", "verify_part"]
@@ -79,24 +79,12 @@ def voxelize(mesh, pitch: float, box=None, fractional=False):
     locs = np.asarray(locs, float).reshape(-1, 3)
     ray_idx = np.asarray(ray_idx, int).reshape(-1)
     zc = origin[2] + (np.arange(dims[2]) + 0.5) * pitch
-    solid = np.zeros(dims, bool)
     order = np.lexsort((locs[:, 2], ray_idx))
     ray_idx, zs = ray_idx[order], locs[order, 2]
     starts = np.searchsorted(ray_idx, np.arange(len(ray_o)))
     ends = np.searchsorted(ray_idx, np.arange(len(ray_o)), side="right")
-    for r in np.nonzero(ends > starts)[0]:
-        z = zs[starts[r]:ends[r]]
-        # Merge near-duplicate hits (shared edges) before pairing.
-        if len(z) > 1:
-            z = z[np.concatenate([[True], np.diff(z) > 1e-7])]
-        if len(z) % 2:
-            z = z[:-1]
-        inside = np.zeros(dims[2], bool)
-        for a, b in z.reshape(-1, 2):
-            inside |= (zc > a) & (zc < b)
-        i, j = np.unravel_index(r, (dims[0], dims[1]))
-        solid[i, j] = inside
-    return solid, origin
+    # near-duplicate hits (shared edges) are one before pairing
+    return between_hits(zs, starts, ends, zc, 1e-7).reshape(tuple(dims)), origin
 
 
 def _voxel_fractions(mesh, pitch, box=None, sub=3):

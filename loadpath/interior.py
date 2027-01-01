@@ -445,7 +445,7 @@ def product_from_enclosure(out_dir: str, parts: dict | None = None) -> dict:
             continue
         plan = plans.get(k["id"]) or {}
         if plan.get("tape"):                     # the design's own, where the brief says nothing
-            c = {"held": "tape", **c}
+            c = {"held": plan["tape"].get("by", "tape"), **c}
         pads = _pads(plan)
         comps.append({"id": k["id"], "shape": k["shape"],
                       **{a: c[a] for a in ("mass", "installedOn", "external", "alignTo", "held", "mount", "kind",
@@ -840,6 +840,30 @@ def _over(centre, c: Columns, cells) -> bool | None:
     return bool(np.diff(np.r_[t, t[0] + 2 * math.pi]).max() < math.pi)
 
 
+def _hung(r: _Reading) -> list:
+    """A component on a lighter one (`installedOn`) with no stop of its own some way: the joint between them, not the housing,
+    stops it in a drop. The group moves as one piece everywhere else here, so nothing else would say so (a 3 g cell on two
+    0.4 mm pins of a 1 g board). `leans`' rule for what may be a stop; how strong the joint is is not read, so it warns."""
+    rows = []
+    for g, ids in r.groups.items():
+        for i in ids:
+            d = r.comps[i].d
+            on = r.comps.get(d.get("installedOn"))
+            if i == g or on is None or d.get("held") or not (d.get("mass") and on.d.get("mass")) or d["mass"] <= on.d["mass"]:
+                continue
+            top, bare = r.fit(g)[1], []
+            for k in range(3):
+                c = Columns.of(r.comps[i].mesh, k, r.frame).inner()
+                for side in (-1, 1):
+                    if min((_gaps(c, r.cols(b.id, k), side).min(initial=math.inf) for b in r.parts), default=math.inf) > top:
+                        bare.append(("+" if side > 0 else "-") + "xyz"[k])
+            if bare:
+                rows.append(_row(i, 6 - len(bare), "warn", f"{1000 * d['mass']:.1f} g on {on.id}, which weighs {1000 * on.d['mass']:.1f}: "
+                                 f"toward {', '.join(bare)} only the joint between them stops it", unit="directions",
+                                 limit={"min": 6, "within": round(top, 3)}, fix="give it stops of its own, or name what joins them (`held`)"))
+    return rows
+
+
 def _holding(r: _Reading, travel) -> dict:
     held, how = {(g, d) for g in r.groups if _declared(r, g) for d in AXES}, {}
     parts = {b.id for b in r.parts}
@@ -933,6 +957,7 @@ def _holding(r: _Reading, travel) -> dict:
                          + ", ".join(free + loose), directions=dirs,
                          turns={t: "round" if q is None else "free" if q == math.inf else round(q, 2)
                                 for t, q in turns.items()}, **({"declared": dec} if dec else {})))
+    rows += _hung(r)
     return _measure("holding", "Every component located and held in all six directions", rows,
                     ("fit", "process", "component", "pouch", "statics"))
 
@@ -1508,11 +1533,12 @@ def grade(product: dict, base_dir: str | None = None, pictures: str | None = Non
     short += [{"measure": m["id"], "subject": None, "why": "not measured"} for m in ms if m["id"] in MUST and m["verdict"] == "unmeasured"]
     un = [m["id"] for m in ms if m["verdict"] == "unmeasured"]
     judged = sum(m["judged"] for m in ms)
-    return {"format": FORMAT, "name": product.get("name"), "ok": not fails and not un,
+    return {"format": FORMAT, "name": product.get("name"), "ok": not fails and not un and fit["verdict"] in ("pass", "marginal"),
             "fit": fit, "mustPass": {"ok": not short, "measures": list(MUST), "fails": short},
             "summary": ((f"NOT A WORKING PRODUCT: {_said(short)}. " if short else "") + f"{judged - len(fails)} of {judged} readings pass"
                         + (f"; {len(fails)} fail in {', '.join(dict.fromkeys(f[0] for f in fails))}" if fails else "")
-                        + (f"; not measured: {', '.join(un)}" if un else "")),
+                        + (f"; not measured: {', '.join(un)}" if un else "")
+                        + (f"; fit not decided: {'; '.join(fit['needs'])}" if fit["needs"] else "")),
             "passed": judged - len(fails), "judged": judged, "accuracy": {"value": acc[0], "from": acc[1]},
             "columns": h, "measures": ms, "sources": {k: SOURCES[k] for k in SOURCES if any(k in m["sources"] for m in ms)},
             "pictures": pics}

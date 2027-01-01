@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from . import board_body, box, minus, solids, source, union
+from . import board_body, box, minus, mouth, solids, source, union
 
 
 def slots(case, axis, sign, depth=1.1):
@@ -51,12 +51,12 @@ def build():
     board = board_body([m for m in pcb if not is_usb(m) and m.convex_hull.volume > 2.0], [0, 0, 1])     # parts under 2 mm^3 left out
     for m in (usb, board):
         m.apply_transform(place)
-    port = box([-4.72, -1.0, 42.85], [4.72, 1.1, 46.51])
     round_ = lambda r, x, y: trimesh.creation.cylinder(r, segment=[[x, y, 58.5], [x, y, 61.0]], sections=96)
     eye, pipe = round_(10.46, 0.0, 18.9), round_(2.75, 21.0, 55.7)
-    rear = box([-13.0, 3.3, 18.0], [13.0, 58.9, 20.6])
     air = union([box([-12.8, 6.5, 18.6], [12.8, 55.7, 39.8]), box([-9.8, 3.5, 18.6], [9.8, 58.7, 39.8])])    # corners cleared
     case = union([front, back])
+    port = mouth(case, "y", 0.5, (-5.2, 42.4), (5.2, 47.0), -1.0, 1.1)
+    rear = mouth(back, "z", 19.5, (-13.5, 2.8), (13.5, 59.4), 18.0, 20.6)
     sides = {"vent-left": (0, -1), "vent-right": (0, 1), "vent-bottom": (1, -1), "vent-top": (1, 1)}
     vents = {k: slots(case, *at) for k, at in sides.items()}
     cuts = [port, eye, pipe, rear, *vents.values()]

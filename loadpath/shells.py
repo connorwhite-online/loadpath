@@ -521,6 +521,12 @@ def _seam_cut(ext, n_spec, points):
     k = int(np.argmax(np.abs(n)))
     axis = (k, 1 if n[k] > 0 else -1) if abs(n[k]) > 1 - 1e-9 else None
     cut = _Cut(n, 0.0, axis=axis)
+    if np.ptp(P @ n) < 0.01:
+        # a line all at one height is a flat cut, and gets the joints only a flat one takes: a pendant's lid had none,
+        # its joint being given as the points round its groove
+        c = _Cut.plane(n, float((P @ n).mean()))
+        c.kind, c.seam_points = "seam", P
+        return c
     o, st, nu, nv = _grid_for(cut, ext)
     # the line, closed, every quarter cell
     Q = np.vstack([P, P[:1]])
@@ -1409,6 +1415,31 @@ def _across(ext, cut, t, c, h, U, V):
 WALL_FACE = 0.02      # mm a room stops short of the wall it lies against: a meshed inner face is that true (skinribs.solid)
 
 
+def _side_room(item, ext, t, n, holes, build) -> list:
+    """How far a held part (an item of the mounting) may stand to each side of its place, as vectors across `n`: half the
+    play its seat takes at the worst sizes (interiorfits.seat_play), and what the wall behind it leaves too little for. []
+    where the material has no published accuracy."""
+    import trimesh
+    out, step = [], 0.05
+    mesh = trimesh.util.concatenate([trimesh.Trimesh(m.vertices, m.faces, process=False) for m in item["meshes"]])
+    for k, row in enumerate(item.get("fit") or []):
+        if row.get("worst") is None or abs(float(n[k])) > 0.7:
+            continue
+        play = row["play"] - row["growth"] + joint_tolerance(holes, build, np.array([0.0, 0.0, 1.0]), float(np.ptp(mesh.vertices[:, k])))["bias"]
+        for sg in (-1.0, 1.0):
+            d, behind = sg * np.eye(3)[k], 0.5 * play
+            f = np.flatnonzero(mesh.face_normals @ -d > 0.7)
+            if len(f):
+                P, _ = trimesh.sample.sample_surface(mesh.submesh([f], append=True), 600, seed=0)
+                P = np.asarray(P)[ext.sdf(np.asarray(P)) < -t]             # (a socket in its opening has no wall behind it)
+                for r in np.arange(step, behind, step):
+                    if len(P) and (ext.sdf(P - r * d) > -t).any():
+                        behind = r - step
+                        break
+            out.append((play - behind) * d)
+    return out
+
+
 def _lip_mesh(ext, cut, t, c, w, h, root, gaps: list, room: bool, step=0.15, tall: float = 0.0,
               bodies=(), least: float | None = None):
     """The lip (room=False: base preserve) or the room the cover keeps
@@ -1422,9 +1453,11 @@ def _lip_mesh(ext, cut, t, c, w, h, root, gaps: list, room: bool, step=0.15, tal
     instead, as it once was, it followed a flat back lying just beyond the
     cut and became a 5 mm shelf (a 12.5 mm thick watch, #174).
 
-    bodies: (shape, whether it goes in past the lip) of each part. Where one
-    leaves less than `least` of the thickness there is no lip: a cell's way
-    in had shaved a puck's to 0.3 mm along one side."""
+    bodies: (shape, whether it goes in past the lip, how far it may stand to
+    each side: `_side_room`) of each part. Where one leaves less than `least`
+    of the thickness there is no lip: a cell's way in had shaved a puck's to
+    0.3 mm along one side, and a Raspberry Pi's board went in flush along
+    one, with no play at all."""
     from scipy.ndimage import distance_transform_edt
 
     from .shapes import shape_from_spec
@@ -1449,12 +1482,13 @@ def _lip_mesh(ext, cut, t, c, w, h, root, gaps: list, room: bool, step=0.15, tal
     thin = np.zeros(across.shape, bool)
     band = np.argwhere((across < 0) & (across > -(least or w)))
     P = cut.point(U[band[:, 0]], V[band[:, 1]], np.zeros(len(band)))
-    for sh, goes_in in bodies:
+    for sh, goes_in, *aside in bodies:
         corners = np.array(np.meshgrid(*zip(*sh.bounds()))).reshape(3, -1).T
         deep = float(np.max((P[:1] - corners) @ np.asarray(cut.n, float))) + 1.0 if goes_in and len(P) else root
         for S in np.arange(-h, max(deep, root), 0.3):
             q = cut.point(U[band[:, 0]], V[band[:, 1]], np.full(len(band), S))
-            thin[tuple(band[sh.sdf(q) < 0].T)] = True
+            for by in [np.zeros(3), *(aside[0] if aside else ())]:
+                thin[tuple(band[sh.sdf(q - by) < 0].T)] = True
     off = distance_transform_edt(~thin) * step if thin.any() else np.full(across.shape, 1e3)
     rows = max(1, 2_000_000 // (len(V) * len(Sx)))
     for i0 in range(0, len(U), rows):
@@ -1475,14 +1509,30 @@ def _lip_mesh(ext, cut, t, c, w, h, root, gaps: list, room: bool, step=0.15, tal
         # (a curved cut's ends follow it, and stay traced)
         f = np.maximum(f, np.maximum(s0 - over - S, S - s1 - over))
         f = np.maximum(f, w + (0.0 if room else c) - np.repeat(off[i0:i0 + rows].ravel(), len(Sx)))
+        near = np.flatnonzero(f < 2 * step)     # the lip and what is by it: a gap only ever takes away
+        qn = q[near]
         for gs in gap_shapes:
             glo_, ghi_ = gs.bounds()
-            m_ = (f < 2 * step) & np.all((q >= glo_ - 2 * step) & (q <= ghi_ + 2 * step), axis=1)
+            m_ = np.all((qn >= glo_ - 2 * step) & (qn <= ghi_ + 2 * step), axis=1)
             if m_.any():
-                f[m_] = np.maximum(f[m_], -gs.sdf(q[m_]))
+                f[near[m_]] = np.maximum(f[near[m_]], -gs.sdf(qn[m_]))
         F[i0:i0 + rows] = f.reshape(uu.shape)
+    from scipy.ndimage import grey_dilation, grey_erosion, label
+    if thin.any() and not room:
+        # nor is what a part's corner leaves beside its clearance: 1.3 mm of lip 0.6 thick at the end of a Raspberry Pi case's
+        # (the opening of its plan by a disc nearly as wide as the lip is thick; what that rounds off a corner stays)
+        rad = 0.5 * (least or w) - 0.5 * step
+        k_ = np.arange(-int(rad / step), int(rad / step) + 1)
+        disc = np.hypot(*np.meshgrid(k_, k_)) * step <= rad + 1e-9
+        plan = F[:, :, int(np.argmin(np.abs(Sx + 0.5 * h)))]
+        opened = grey_erosion(grey_dilation(plan, footprint=disc), footprint=disc)
+        lost, n_ = label((plan < 0) & (opened >= 0))
+        big = np.bincount(lost.ravel(), minlength=n_ + 1) * step ** 2 > 0.25 * rad ** 2
+        big[0] = False
+        if big.any():
+            near = distance_transform_edt(~big[lost]) * step < rad
+            F = np.where(near[:, :, None], np.maximum(F, opened[:, :, None]), F)
     # a stub between two gaps shorter along the wall than the lip is thick guides nothing and is too thin to make
-    from scipy.ndimage import label
     lab, n_ = label(F < 0)
     size = np.bincount(lab[:, :, (Sx > s0) & (Sx < s1)].ravel(), minlength=n_ + 1) * step ** 3
     stub = size < w * w * (s1 - s0)
@@ -1494,8 +1544,9 @@ def _lip_mesh(ext, cut, t, c, w, h, root, gaps: list, room: bool, step=0.15, tal
 _SIMPLE = 0.02      # mm a drawn mesh's faces may move for fewer triangles
 
 
-def _field_mesh(F, cut, U, V, Sx, between: tuple | None = None):
-    """The closed mesh of F < 0 on a grid in the cut's own coordinates, cut flat at the two S of `between`."""
+def _field_mesh(F, cut, U, V, Sx, between: tuple | None = None, shape=None):
+    """The closed mesh of F < 0 on a grid in the cut's own coordinates, cut flat at the two S of `between`; `shape` takes its
+    solid before its faces are simplified, for flat sides the grid would leave ragged."""
     import trimesh
     from skimage import measure
 
@@ -1518,8 +1569,10 @@ def _field_mesh(F, cut, U, V, Sx, between: tuple | None = None):
     if between is not None:
         n, top = np.asarray(cut.n, float), float(cut.point(0.0, 0.0) @ cut.n)
         man = man.trim_by_plane(tuple(n), top - between[1]).trim_by_plane(tuple(-n), between[0] - top)
-        if man.is_empty():
-            return None
+    if shape is not None:
+        man = shape(man)
+    if man.is_empty():
+        return None
     if hasattr(man, "simplify"):
         man = man.simplify(_SIMPLE)        # flat faces need no 0.15 mm triangles: 500k -> ~6k faces
     return trimesh_from_manifold(man)
@@ -1658,7 +1711,8 @@ def _lip_snaps_of(w, foot, ext, C, t, frames, s, total, comps, S, defl, allow, s
     c, m = S["clearance"], len(frames)
     ds = total / m
     skin = study.get("skin") if isinstance(study.get("skin"), dict) else {}
-    holes = [shape_from_spec(q["shape"] if "shape" in q else q, base_dir) for q in skin.get("openings") or []]
+    holes = [shape_from_spec(q["shape"] if "shape" in q else q, base_dir) for q in skin.get("openings") or []
+             if not q.get("rim")]                        # (a rim's bead taken off leaves the wall whole)
     run = np.arange(1.5, float(np.ptp(np.array(ext.bounds()) @ np.abs(np.asarray(C.n, float)))), 1.5)
     # printed flat in filament, a bar held at both ends is a bridge; a long one, or one with a free end, needs a prop
     layered = build is None or abs(float(np.asarray(build) @ np.asarray(C.n, float))) > 0.7
@@ -2041,6 +2095,7 @@ def _bar_meshes(ext, cut, t, c, f, B, side, root, step=0.15, span=None) -> dict 
     # (`_lip_snaps`), so its far post may lie as deep as it is far along
     i, j = np.where(d0 < math.sqrt(2.0) * r + t + B["width"] + 1.0)
     U, V, across = U[i.min():i.max() + 1], V[j.min():j.max() + 1], across[i.min():i.max() + 1, j.min():j.max() + 1]
+    from .shapes import manifold_from_trimesh
     top = B["top"]
     Sx = np.arange(-(top + c) - 2 * step, root + 3 * step, step)
     uu, vv, ss = np.meshgrid(U, V, Sx, indexing="ij")
@@ -2049,8 +2104,6 @@ def _bar_meshes(ext, cut, t, c, f, B, side, root, step=0.15, span=None) -> dict 
     al, up, e, w = (q - f.o) @ f.w, -ss, np.repeat(across[:, :, None], len(Sx), 2), B["width"] + 2.0 * _SIMPLE
     # (what `_field_mesh` may take off either face: a bar as thin as the process forms came out thinner than that)
 
-    def between(v, lo, hi):
-        return np.maximum(lo - v, v - hi)
     near = (q - f.o) @ f.u - (r + t + B["width"])      # this side of the product only
     # nor does it go on along the next wall, one that faces more than 45 degrees away (a little over, for the grid):
     # beside a tray's square corner the free end went on 13 mm under the other half's lip
@@ -2067,29 +2120,67 @@ def _bar_meshes(ext, cut, t, c, f, B, side, root, step=0.15, span=None) -> dict 
         thick = w + np.clip(feet, 0.0, B["foot"] - B["width"])
     else:
         thick = w
-    solid = np.maximum.reduce([np.where(ss > 0, d + (t - 0.3), np.maximum(e, d + t + c)), -(e + thick), up - top, -root - up,
-                               between(al, *tab), near])
+    # what follows the wall is read off the grid; the outline seen square to the wall is cut with it exactly (`through`): a pendant's
+    # straps came out with a scalloped top, 0.05 mm deep, where the grid traced its corners
+    tab_f = np.maximum.reduce([np.where(ss > 0, d + (t - 0.3), np.maximum(e, d + t + c)), -(e + thick), near])
     # The slit ends round, as far as it is high: at a square end the bar's
     # root took 38.7 MPa where the bending and twist it is sized for are 24
     # (a room sensor's, 5 N on 0.2 mm cells), and tetrahedra read the same.
     round_ = B.get("corner") or 0.9 * B["under"]
-    ends = [e for e, there in ((slit[0] - al, B["ends"] == 2 or side < 0), (al - slit[1], B["ends"] == 2 or side > 0)) if there]
-    slit_f = np.maximum(between(al, *slit), between(up, 0.0, B["under"]))
-    for e_ in ends:
-        qx, qy = e_ + round_, up - B["under"] + round_
-        slit_f = np.where((qx > 0) & (qy > 0), np.maximum(slit_f, np.hypot(qx, qy) - round_), slit_f)
-    tab_f = np.maximum(solid, -slit_f)
+    arc = np.linspace(0.0, 0.5 * math.pi, 13)
+    window = [(slit[0], 0.0), (slit[1], 0.0)]
+    for x, way, there in ((slit[1], 1.0, B["ends"] == 2 or side > 0), (slit[0], -1.0, B["ends"] == 2 or side < 0)):
+        bend = [(x + way * round_ * (math.cos(a) - 1.0), B["under"] + round_ * (math.sin(a) - 1.0)) for a in arc] if there else [(x, B["under"])]
+        window += bend if way > 0 else bend[::-1]
     out = np.clip((up - B["from"]) * B["catch"] / max(B["toothHeight"] - 0.4, 1e-6), 0.0, B["catch"])
-    tooth_f = np.maximum.reduce([-(e + out), d + t - 0.3, between(up, B["from"], B["from"] + B["toothHeight"]),
-                                 between(al, -0.5 * B["tooth"], 0.5 * B["tooth"]), near])
-    room_f = np.maximum.reduce([d + t + WALL_FACE, -(e + w + B["flex"] + c), up - top - c, -0.05 - up,
-                                between(al, tab[0] - c, tab[1] + c), near, -tooth_f])
-    got = {k: _field_mesh(v.copy(), cut, U, V, Sx) for k, v in (("hook", tab_f), ("ledge", tooth_f), ("room", room_f))}
+    tooth_f = np.maximum.reduce([-(e + out), d + t - 0.3, near])
+    room_f = np.maximum.reduce([d + t + WALL_FACE, -(e + w + B["flex"] + c), near])
+    import manifold3d as m3d
+    wide = 2.0 * (r + t + B["width"] + float(np.ptp(U) + np.ptp(V)))
+
+    def through(*outline):
+        """The outline (along the wall, up from the cut), square through the wall."""
+        x, y = np.asarray(f.w, float), np.asarray(cut.n, float)
+        o = np.asarray(f.o, float) - ((np.asarray(f.o, float) - o_) @ y) * y
+        z = np.cross(x, y)
+        m = m3d.CrossSection([outline], m3d.FillRule.NonZero).extrude(wide)
+        return m.transform(np.column_stack([x, y, z, o - 0.5 * wide * z]))
+
+    def box(a, b):
+        return through((a[0], b[0]), (a[1], b[0]), (a[1], b[1]), (a[0], b[1]))
+    tooth = box((-0.5 * B["tooth"], 0.5 * B["tooth"]), (B["from"], B["from"] + B["toothHeight"]))
+    ledge = _field_mesh(tooth_f.copy(), cut, U, V, Sx, shape=lambda m: m ^ tooth)
+    got = {"hook": _field_mesh(tab_f, cut, U, V, Sx, shape=lambda m: (m ^ box(tab, (-root, top))) - through(*window)), "ledge": ledge,
+           "room": _field_mesh(np.maximum(room_f, -tooth_f) if ledge is None else room_f, cut, U, V, Sx,
+                               shape=lambda m: (m ^ box((tab[0] - c, tab[1] + c), (-0.05, top + c)))
+                               - (tooth ^ manifold_from_trimesh(ledge) if ledge is not None else m3d.Manifold()))}
     if got["hook"] is not None:
         # across a narrow product the far wall's lip is as near: its piece is no part of this bar
         got["hook"] = min(got["hook"].split(only_watertight=False),
                           key=lambda b: float(np.linalg.norm(b.vertices - f.o, axis=1).min()))
     return got if all(v is not None for v in got.values()) else None
+
+
+def _off_parts(lip, rooms, n, w):
+    """The lip less each part's room, (shape, whether the part goes in past it, along n); None where nothing is left."""
+    import trimesh
+
+    from .shapes import manifold_from_trimesh, trimesh_from_manifold
+    m = manifold_from_trimesh(lip)
+    T = trimesh.geometry.align_vectors(np.asarray(n, float), [0, 0, 1])
+    back = np.linalg.inv(T)[:3]
+    for sh, goes_in in rooms:
+        q = sh.to_manifold()
+        if goes_in:
+            up = q.transform(T[:3])
+            lo, hi = up.bounding_box()[2], up.bounding_box()[5]
+            q = up.project().extrude(hi - lo + 200.0).translate((0.0, 0.0, lo)).transform(back)
+        m = m - q
+    # (a crumb no longer than it is thick guides nothing, as in _lip_mesh)
+    left = [q for q in m.decompose() if q.volume() > w ** 3]
+    if not left:
+        return None
+    return trimesh_from_manifold(sum(left[1:], left[0]))
 
 
 def _write_closed(mesh, path, what):
@@ -2385,7 +2476,7 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
     strips = {"need": rules_for(pkind, mat_[0] if isinstance(mat_, list) else mat_)["minWall"] if pkind in RULES else min_member,
               "openings": [(o_.get("id") or f"openings[{k}]", c_) for k, o_ in enumerate(
                   (study["skin"].get("openings") or []) if isinstance(study.get("skin"), dict) else [])
-                           for c_ in skin_openings([o_], ext, base_dir)]}
+                           if not o_.get("rim") for c_ in skin_openings([o_], ext, base_dir)]}
     # (a brief may ask for thinner members than the process forms as walls: the lip is one, a bar in it too)
     from .dfm_reference import limits
     lip_wall = max(min_member, strips["need"], (limits(pkind) or {}).get("minWall", 0.0))
@@ -2845,6 +2936,10 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
                 pts += [q["at"] for q in screws]
                 holds += [(q.get("holds") or h2)["strength"] for q in screws]
             seam_row = _seam_row(seam, pts, holds, n, o, study)
+            if screws_v and not pts:
+                seam_row["why"] = (f"nothing holds the halves together: no {size} screw from {sc['from']} found room (a column "
+                                   f"{2 * r_ring:.1f} mm wide and {head_h + 3.0 + tl + t + 0.5:.0f} mm tall along the wall, or a hole through a board), "
+                                   "and no snap did: a smaller size, or a cut where the wall runs deeper")
             if snaps:
                 seam_row["snapBreaksAt"], seam_row["snapBreaksBy"] = round(h1["strength"], 1), h1["by"]
             if screws:
@@ -2872,7 +2967,7 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
                     if got and got["row"]["ok"]:
                         break
                 if form == "wall" and not (got and got.get("gives")):
-                    warnings.append("no snap over the outer wall fits (split.snaps.form \"wall\"): " + "; ".join(dict.fromkeys(gives["tried"])))
+                    warnings.append("no snap over the outer wall fits (split.snaps.form \"wall\"): " + "; ".join(dict.fromkeys(gives.get("tried") or ["the cut is not flat"])))
                 if not got and form == "lip":
                     warnings.append("no lip snap fits round this seam (split.snaps.form \"lip\"): hooks are drawn instead")
                 if got and (form in ("lip", "wall") or got["row"]["safetyFactor"] > seam_row["safetyFactor"]):
@@ -3040,9 +3135,27 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
             deep = sn["deep"] if bar else 12.0
             gaps.append(f.box((-2.0, deep), along_, (-lh - 2, lroot + 2) if not bar else (-lh - 3, lh + 3)))
         tall = bar["top"] if bar and snaps[0]["hookOn"] == "base" else 0.0
-        by = dict(tall=tall, bodies=[(q["shape"], where.get(q["id"], "base") == "base") for q in comps], least=min(lw, thin))
+        # each part with the play its stops leave it: cut to the part itself, a dev board's lip touched it all round
+        own = {str(k["id"])[5:]: shape_from_spec(k["shape"], base_dir) for k in study.get("keepOut") or []
+               if str(k.get("id")).startswith("room-")}
+        # and stood over to each side by what its seat takes at the worst sizes: with a wall 0.1 mm behind it a part needs
+        # more of the lip than its stops' half (a Raspberry Pi's board)
+        aside = {m_: _side_room(it, ext, t, C.n, _holes, build) for it in (mounting or {}).get("items") or [] if it.get("holds", True)
+                 for m_ in it.get("members") or [it["id"]]}
+        in_ = {q["id"]: where.get(q["id"], "base") == "base" for q in comps}
+        by = dict(tall=tall, bodies=[(q["shape"], in_[q["id"]], aside.get(q["id"], [])) for q in comps]
+                  + [(own[q["id"]], in_[q["id"]]) for q in comps if q["id"] in own], least=min(lw, thin))
         m_lip = _lip_mesh(ext, C, t, c_fit, lw, lh, lroot, gaps + mouth_, room=False, **by)
         m_room = _lip_mesh(ext, C, t, c_fit, lw, lh, lroot, gaps + mouth_, room=True, **by)
+        full = float(m_lip.volume) if m_lip is not None else 0.0
+        m_lip = _off_parts(m_lip, [(own[q["id"]], where.get(q["id"], "base") == "base") for q in comps if q["id"] in own], C.n, lw) \
+            if m_lip is not None else None
+        if m_lip is not None and m_lip.volume < 0.99 * full:
+            # its margin was read on the whole of it: what the parts leave has not been checked, so none is claimed
+            left_ = round(float(m_lip.volume) / full, 2)
+            size_.update(left=left_, ok=None, safetyFactorWhole=size_.pop("safetyFactor", None))
+            warnings.append(f"the lip: the parts beside it leave {100 * left_:.0f}% of the {lw:g} mm it was sized to, and what is "
+                            "left was not checked against a drop on its edge")
         if m_lip is None or m_room is None:
             warnings.append("the lip does not fit inside the wall at this cut; left off")
         else:
@@ -3072,6 +3185,7 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
     # preserved there with the plug's force on it and its travel held to
     # the socket's maxShift, so the optimizer ties it into the shell
     pads = {"base": [], "cover": []}
+    gates = {"base": [], "cover": []}
     pad_cases = {"base": [], "cover": []}
     pad_limits = {"base": [], "cover": []}
     cap_report = {}
@@ -3086,10 +3200,42 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
         others = [shape_from_spec(rooms[f"room-{c_['id']}"], base_dir) if f"room-{c_['id']}" in rooms else c_["shape"]
                   for c_ in comps if c_["id"] != cid]
         pad_t = float(cap_v.get("padThickness", max(min_member, 1.0)))
-        from .spec import _leg_direction, skin_openings
+        from .spec import _assembly_path, _leg_direction, skin_openings
+        gap = next((float(k["gap"]) for k in study.get("keepOut") or [] if k.get("id") == f"room-{cid}" and k.get("gap")), 0.0)
+
+        def ways_in(sd):
+            """The room of every part swept along its way into this half: what stands there is met on the way in."""
+            out = []
+            for c_ in comps:
+                way = ((cut.get("paths") or {}).get(c_["id"], {}).get("insertFrom") if where.get(c_["id"]) == sd else None
+                       ) or C.name(1 if sd == "base" else -1)
+                room = shape_from_spec(rooms[f"room-{c_['id']}"], base_dir) if f"room-{c_['id']}" in rooms else c_["shape"]
+                if c_["id"] == cid and gap:
+                    # the socket's own faces bear on it: its room only across the way it goes
+                    last = way[-1] if isinstance(way, list) and not isinstance(way[-1], (int, float)) else way
+                    up = np.asarray(_leg_direction(last.get("toward", way) if isinstance(last, dict) else last, "insertFrom"), float)
+                    room = shape_from_spec({"type": "mesh", "path": _moved(room, gap * up, cad, f"way-{cid}-{sd}")}, out_dir)
+                out.append(_assembly_path(room, way, np.asarray(ext.bounds(), float), f"{c_['id']}: its way in"))
+            return out
+        clear = {sd: ways_in(sd) for sd in {r.get("by") for r in pl["loads"] if r["ok"]} & {"base", "cover"}}
         deep = [dict(q, depth=float(q["depth"]) + pad_t) for q in skin.get("openings") or []
                 if isinstance(q, dict) and q.get("depth") is not None]
         ports = skin_openings(deep, ext, base_dir)
+        # the hole its plug comes in by; a watch's window over the socket is none
+        own_port = []
+        for o, q in zip(deep, ports):
+            a = np.asarray(_leg_direction(o.get("inward", "+z"), "inward"), float)
+            if a @ np.asarray(P["out"], float) < -0.5 and _meets(sock, q, a):
+                own_port.append((o, q))
+        # the hole itself: a seam past its middle leaves it closing in over the socket's widest part on its way
+        # (0.18 mm a side on the sensor puck), so the wall gives way there as the faces do
+        mine = [(np.asarray(_leg_direction(o.get("inward", "+z"), "inward"), float), q) for o, q in own_port]
+        for sd in ("base", "cover") if mine else ():
+            own = (clear[sd] if sd in clear else ways_in(sd))[[c_["id"] for c_ in comps].index(cid)]
+            left = _through_wall(own, halves[sd], ext, mine, float(skin.get("thickness") or min_member))
+            if left is not None:
+                _write_closed(left, os.path.join(cad, f"gate-{cid}-{sd}.stl"), f"{cid}'s way through the wall")
+                gates[sd].append({"shape": {"type": "mesh", "path": f"cad/gate-{cid}-{sd}.stl"}})
         made, across = [], []
         for r in pl["loads"]:
             if not r["ok"] or r.get("abuse") or r.get("by") not in ("base", "cover"):
@@ -3104,7 +3250,16 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
                       if max(abs(e @ d), abs(e @ P["out"]), abs(d @ P["out"])) < 0.5]
             past = _overhang(sock, d, [q for o, q in zip(deep, ports) if abs(np.asarray(_leg_direction(
                 o.get("inward", "+z"), "inward"), float) @ d) < 0.5], pad_t)
-            m = bearing_pad(sock, d, 0.0, pad_t + past, within=_Within(ext, halves[sd]), avoid=[P["plug"]] + others + ports, corners=beside)
+            shift = float(P["connector"].get("maxShift", 0.1))
+
+            def face(within):
+                return _touching(bearing_pad(sock, d, 0.0, pad_t + past, within=within,  # noqa: B023
+                                             avoid=[P["plug"]] + others + ports + clear[sd], corners=beside), sock, shift)  # noqa: B023
+            m = face(_Within(ext, halves[sd]))
+            end = _free_end(m, d, [o for o, _q in own_port], [q for _o, q in own_port], float(r["force"]),
+                            float(P["connector"].get("maxShift", 0.1)), study)
+            if end is not None:
+                m = face(_Within(_Within(ext, halves[sd]), end))
             if m is None:
                 warnings.append(f"capture {cid}: no room left for the {sd}'s face on the {r['d']} side "
                                 f"({r['name']}); the plan said there was")
@@ -3124,22 +3279,16 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
         # the faces that take a push across the port stand on the wall at the edge of its hole: the ring round it joins
         # them, clear of every part on its way in and of the other half's lip
         from .capture import port_collar
-        from .spec import _assembly_path
         for sd in ("base", "cover"):
-            for k, (o, q) in enumerate(zip(deep, ports)):
+            for k, (o, q) in enumerate(own_port):
                 a = np.asarray(_leg_direction(o.get("inward", "+z"), "inward"), float)
                 push = [d for s_, d in across if s_ == sd and abs(d @ a) < 0.5]
-                if not push or not _meets(sock, q):
+                if not push:
                     continue
-                clear = []
-                for c_ in comps:
-                    way = ((cut.get("paths") or {}).get(c_["id"], {}).get("insertFrom") if where.get(c_["id"]) == sd else None
-                           ) or C.name(1 if sd == "base" else -1)
-                    room = shape_from_spec(rooms[f"room-{c_['id']}"], base_dir) if f"room-{c_['id']}" in rooms else c_["shape"]
-                    clear.append(_assembly_path(room, way, np.asarray(ext.bounds(), float), f"{c_['id']}: its way in"))
+                off = list(clear[sd])
                 if lip:
-                    clear.append(shape_from_spec({"type": "mesh", "path": "cad/lip-room.stl"}, out_dir))
-                m = port_collar(q, push, a, pad_t, within=_Within(ext, halves[sd]), avoid=clear)
+                    off.append(shape_from_spec({"type": "mesh", "path": "cad/lip-room.stl"}, out_dir))
+                m = port_collar(q, push, a, pad_t, within=_Within(ext, halves[sd]), avoid=off)
                 if m is None:
                     continue
                 pid = f"capture-{cid}-collar" + (f"-{k}" if k else "")
@@ -3166,6 +3315,8 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
         sk = dict(skin)
         # the skin lines the whole exterior and stops at the cut
         sk["of"] = copy.deepcopy(ext_spec)
+        if gates[side]:
+            sk["openings"] = list(sk.get("openings") or []) + gates[side]
         h = {k: copy.deepcopy(v) for k, v in study.items()
              if k not in ("designSpace", "skin", "preserve", "keepOut", "supports", "loadCases", "fasteners",
                           "name", "description")}
@@ -3622,17 +3773,19 @@ def _swept_out(items, where, paths, n, ext_m) -> dict:
     return out
 
 
-def _open_ports(study, solids, ext, t, base_dir) -> list:
-    """The product's openings a rib would shut, `t` mm past the skin: air
+def _open_ports(study, solids, ext, t, base_dir) -> tuple:
+    """(ports, cuts): the product's openings a rib would shut, `t` mm past the skin: air
     slots, a lens's window (a room sensor's press ribs stood across its
     slots). One that a part stands in over more than half its mouth (a
     watch's display, a plug's socket, a button) is that part's, whose own
-    clearance and way in keep it free: the board's ledges stand round it."""
+    clearance and way in keep it free: the board's ledges stand round it. Of
+    that one only what is cut out of the half (`cuts`) is closed to them: a
+    post on a dev board's corner was drawn in its plug's slot, and cut away."""
     import trimesh
 
     from .shapes import manifold_from_trimesh
     from .spec import _leg_direction, skin_openings
-    out = []
+    out, cuts = [], []
     for o in (study["skin"].get("openings") or []) if isinstance(study.get("skin"), dict) else []:
         if o.get("depth") is None:
             continue
@@ -3644,7 +3797,9 @@ def _open_ports(study, solids, ext, t, base_dir) -> list:
             seen = sum((q.transform(turn).project() for q in inside[1:]), inside[0].transform(turn).project()).area() if inside else 0.0
             if seen < 0.5 * m.transform(turn).project().area():
                 out.append(deep)
-    return out
+            else:
+                cuts.append(cut)
+    return out, cuts
 
 
 def _break_lip(out_dir, cuts_of, what: str) -> int:
@@ -3672,10 +3827,15 @@ def _break_lip(out_dir, cuts_of, what: str) -> int:
     return gaps
 
 
-def _meets(a, b) -> bool:
-    """Whether two shapes' boxes overlap."""
-    (la, ha), (lb, hb) = (np.asarray(q.bounds(), float) for q in (a, b))
-    return bool((np.minimum(ha, hb) > np.maximum(la, lb)).all())
+def _meets(sock, port, a) -> bool:
+    """Whether a plug comes to the socket through this opening: they overlap, and the line down the socket's middle along
+    `a` runs through its cut. A box alone took a room sensor's air slots, 1 mm above its port, for the port, and drew
+    a ring 39 x 17 x 3.3 mm round them."""
+    (la, ha), (lb, hb) = (np.asarray(q.bounds(), float) for q in (sock, port))
+    if not (np.minimum(ha, hb) > np.maximum(la, lb)).all():
+        return False
+    c, far = 0.5 * (la + ha), float(np.linalg.norm(hb - lb) + np.linalg.norm(ha - la))
+    return bool((port.sdf(c - np.arange(0.0, far, 0.1)[:, None] * a) < 0).any())
 
 
 class _Within:
@@ -3686,6 +3846,103 @@ class _Within:
 
     def sdf(self, X):
         return np.maximum(self.a.sdf(X), self.b.sdf(X))
+
+
+def _moved(shape, v, cad: str, name: str) -> str:
+    """The path of `shape`'s mesh, moved by v."""
+    from .shapes import trimesh_from_manifold
+    path = os.path.join(cad, f"{name}.stl")
+    _write_closed(trimesh_from_manifold(shape.to_manifold().translate(tuple(float(q) for q in v))), path, name)
+    return path
+
+
+def _through_wall(way, half, ext, ports, thick: float):
+    """What a part's `way` in takes off this half's wall, `thick`, beside the `ports` it stands in, (inward, hole) each;
+    None for nothing. A sliver of less than a hundredth of a cubic millimetre is no wall."""
+    import manifold3d as m3d
+
+    from .shapes import trimesh_from_manifold
+    if not ports:
+        return None
+    m, out = way.to_manifold() ^ half.to_manifold(), []
+    for a, q in ports:
+        # no deeper than the hole is
+        out.append(m.trim_by_plane(tuple(-a), -float(np.max(np.asarray(q.bounds(), float) @ a))))
+    m = m3d.Manifold.batch_boolean(out, m3d.OpType.Add)
+    wall = m ^ ext.to_manifold()
+    for _a, q in ports:
+        wall = wall - q.to_manifold()
+    if wall.volume() <= 0.01:
+        return None
+    # (what of it is inside the shell takes nothing off)
+    P = np.vstack([trimesh_from_manifold(wall).triangles_center, trimesh_from_manifold(wall).sample(4000, seed=0)])
+    return trimesh_from_manifold(m) if (ext.sdf(P) > -thick + 0.05).any() else None
+
+
+class _Before:
+    """What lies short of `end` along `a`."""
+
+    def __init__(self, a, end):
+        self.a, self.end = a, end
+
+    def sdf(self, X):
+        return X @ self.a - self.end
+
+
+def _free_end(face, d, openings, ports, force: float, travel: float, study) -> _Before | None:
+    """Where a socket's face that takes a push `d` across its port has to
+    end: past the ring round the port nothing need stand behind it, so it is a
+    cantilever with the force spread along it. Of its section there, each piece
+    bending about its own middle (I in all, the furthest c from it), the root
+    carries s = F L c / (2 I) and the end moves F L^3 / (8 E I): L is the lesser
+    of what gives the strength over the goal and what gives the `travel` it may
+    have. On a watch front faces 5 mm long read 0.61 of a goal of 1.5, and one
+    of two legs a millimetre square moved 0.5 mm under 8 N where 0.1 is let.
+    None for a push along the port, or a face that ends sooner."""
+    from .joints import _material, _strengths
+    from .spec import _leg_direction
+    if face is None:
+        return None
+    mat, pr = study.get("material"), study.get("process")
+    mat = _material(mat[0] if isinstance(mat, list) else mat)
+    st = _strengths(mat, pr.get("type") if isinstance(pr, dict) else pr)
+    s = min(st["inPlane"], st["across"]) / float((study.get("goal") or {}).get("safetyFactor") or 2.0)
+    for o, q in zip(openings, ports):
+        a = np.asarray(_leg_direction(o.get("inward", "+z"), "inward"), float)
+        if abs(d @ a) > 0.5:
+            continue
+        root = float(np.max(np.asarray(q.bounds(), float) @ a))
+        if float((np.asarray(face.vertices) @ a).max()) <= root:
+            continue
+        cut = face.section(plane_origin=(root + 1e-3) * a, plane_normal=a)
+        inertia, c = 0.0, 0.0
+        for loop in cut.discrete if cut is not None else ():
+            # (Green's theorem: the loop's area, centroid and second moment along d)
+            u, v = np.asarray(loop) @ d, np.asarray(loop) @ np.cross(a, d)
+            k = u[:-1] * v[1:] - u[1:] * v[:-1]
+            area = 0.5 * k.sum()
+            if abs(area) < 1e-6:
+                continue
+            mid = ((u[:-1] + u[1:]) * k).sum() / (6.0 * area)
+            inertia += abs(((u[:-1] ** 2 + u[:-1] * u[1:] + u[1:] ** 2) * k).sum() / 12.0 - area * mid ** 2)
+            c = max(c, float(np.abs(u - mid).max()))
+        if inertia <= 0.0:
+            continue
+        L = min(2.0 * inertia * s / (force * c), (8.0 * float(mat.E) * inertia * travel / force) ** (1.0 / 3.0))
+        if float((np.asarray(face.vertices) @ a).max()) > root + L:
+            return _Before(a, root + L)
+    return None
+
+
+def _touching(face, sock, shift: float):
+    """The pieces of a socket's face that it meets before its legs have given `shift` mm, or None. What the room of a
+    board leaves past it is none: a room sensor's cover had a hood 0.5 mm over the board its socket hangs under, tied
+    to the wall with webs, that nothing ever reached."""
+    import trimesh
+    if face is None:
+        return None
+    near = [q for q in face.split(only_watertight=False) if float(np.min(sock.sdf(np.asarray(q.vertices)))) <= shift]
+    return trimesh.util.concatenate(near) if near else None
 
 
 def _overhang(sock, d, ports, most: float) -> float:
@@ -3775,14 +4032,14 @@ def _draw_mounts(study, mounting, C, where, paths, halves, ext, t, c_fit, lip, s
                 past = np.minimum(past, m.sdf(p))
             return np.maximum(d, past)
         return sdf
-    ports = _open_ports(study, [m for it in mounting["items"] + mounting["others"] for m in it["meshes"]], ext, t, base_dir)
+    ports, cuts = _open_ports(study, [m for it in mounting["items"] + mounting["others"] for m in it["meshes"]], ext, t, base_dir)
     shells = [mt.Shell(sd, sg * n, _Half(halves[sd], skin).sdf, sites + others,
-                       {i for i in ids if where.get(i, "base") == sd} - front, kept(sd), ports=ports) for sd, sg in (("base", 1.0), ("cover", -1.0))]
+                       {i for i in ids if where.get(i, "base") == sd} - front, kept(sd), ports=ports, cuts=cuts) for sd, sg in (("base", 1.0), ("cover", -1.0))]
     if front:
         # a part that goes into the cover from its front sits the other way up in it, on ledges off the side wall
         legs = {it["id"]: it["legs"] for it in mounting["items"] if it["id"] in front}
         shells[1].ways = legs
-        shells.append(mt.Shell("cover^", n, shells[1].solid, sites + others, front, shells[1].keep, front=True, ports=ports, ways={
+        shells.append(mt.Shell("cover^", n, shells[1].solid, sites + others, front, shells[1].keep, front=True, ports=ports, cuts=cuts, ways={
             **{i: next(it["legs"] for it in mounting["items"] if it["id"] == i) or [(-n, None)] for i in ids
                if where.get(i, "base") == "cover"}, **{i: [(-n, None)] for i in ids if where.get(i, "base") == "base"}}))
     inner = Offset(ext, -(t + c_fit)).to_manifold()

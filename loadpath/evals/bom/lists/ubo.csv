@@ -1,0 +1,9 @@
+Part,Qty,Files,Process / material
+Raspberry Pi 4 Model B,1,,
+"Top PCB, rev 10 (LCD, keypad, LED ring, speakers), plugs onto the 40-pin header",1,top-pcb-v10.step,
+"Side PCB, rev 9 (mini HDMI, USB-C power, audio jack, microSD), plugs onto the Pi's side ports",1,side-pcb-v9.step,
+Enclosure,1,,CNC + anodized aluminum
+Bottom cover,1,,3D print
+Silicone keypad,1,,Molded silicone
+RGB LED ring,1,,Light guide
+Front veneer,1,,"2D cut, wood veneer"

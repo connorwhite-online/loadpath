@@ -126,3 +126,46 @@ def test_a_void_inside_the_part_is_in_the_file():
     part = box - m3d.Manifold.cube([3, 3, 3]).translate([8, 8, 8]) + m3d.Manifold.cube([.01, .01, .01]).translate([30, 0, 0])
     solid = step._finished_solid(part, [], [], [])
     assert step._volume(solid) == pytest.approx(8000 - 27, abs=0.01)
+
+
+def test_a_screw_hole_drawn_less_a_pads_mesh_is_an_exact_bore(tmp_path):
+    """Imported CAD draws a hole and its counterbore as one cut, less the
+    mesh of the pad it goes through. That is no exact shape whole, so its
+    walls reach the file as facets unless the drawn cylinders are looked
+    for; each wall is one face, not the sectors it is built from."""
+    import copy
+
+    import trimesh
+    trimesh.creation.box([3, 3, 1], trimesh.transformations.translation_matrix([5, 5, 0])).export(tmp_path / "pad.stl")
+    raw = copy.deepcopy(LINK)
+    raw["keepOut"][0]["shape"] = {"type": "subtract", "shapes": [
+        {"type": "union", "shapes": [{"type": "cylinder", "p0": [0, 0, -5], "p1": [0, 0, 1], "r": 2},
+                                     {"type": "cylinder", "p0": [0, 0, 1], "p1": [0, 0, 5], "r": 3.5}]},
+        {"type": "mesh", "path": str(tmp_path / "pad.stl")}]}
+    study = study_from_dict(raw)
+    organic = m3d.Manifold.cube([40, 10, 12]).translate([0, -5, -6])
+    bosses = m3d.Manifold.batch_boolean([exact_manifold(r.shape) for r in study.preserve], m3d.OpType.Add)
+
+    def wall(z0, z1, r):
+        return m3d.Manifold.cylinder(z1 - z0, r, r, 96).translate([0, 0, z0])
+    holes = wall(-5, 1, 2) + wall(1, 5, 3.5) + exact_manifold(study.keep_out[1].shape)
+    part = ((organic ^ (exact_manifold(study.design_space[0]) + bosses)) + bosses) - holes
+    mesh = trimesh_from_manifold(part)
+    _attach_plan(mesh, study, organic)
+    _export(mesh, study, tmp_path)
+    from OCP.BRepAdaptor import BRepAdaptor_Surface
+    from OCP.GeomAbs import GeomAbs_Cylinder
+    from OCP.STEPControl import STEPControl_Reader
+    from OCP.TopAbs import TopAbs_FACE
+    from OCP.TopExp import TopExp_Explorer
+    from OCP.TopoDS import TopoDS
+    reader = STEPControl_Reader()
+    reader.ReadFile(str(tmp_path / "part.step"))
+    reader.TransferRoots()
+    faces, radii = TopExp_Explorer(reader.OneShape(), TopAbs_FACE), []
+    while faces.More():
+        q = BRepAdaptor_Surface(TopoDS.Face(faces.Current()))
+        if q.GetType() == GeomAbs_Cylinder:
+            radii.append(round(q.Cylinder().Radius(), 3))
+        faces.Next()
+    assert radii.count(2.0) == 1 and radii.count(3.5) == 1, sorted(radii)

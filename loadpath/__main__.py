@@ -1378,6 +1378,19 @@ def main(argv=None):
     en.add_argument("--iterations", help="with --run on a switch/feel study: comma-separated, per pitch")
     en.add_argument("--time-limit", type=float, metavar="MINUTES", help="with --run: as `run --time-limit`")
     en.add_argument("--base-dir", help="where the brief's relative paths start (default: the brief's folder)")
+    pr = sub.add_parser("product", help="a form and a plain parts list to an enclosure brief: first what each line became, "
+                                        "what was assumed and what is missing; then, with --run, `loadpath enclosure --run` on it")
+    pr.add_argument("form", help="the outside: a closed mesh or STEP")
+    pr.add_argument("bom", help="the parts list: CSV, TSV, a Markdown table, JSON or KiCad's BOM export")
+    pr.add_argument("--out", default="loadpath-product")
+    pr.add_argument("--use", choices=["table", "wall", "hand", "pocket", "worn"], help="where it is used; the loads follow from it")
+    pr.add_argument("--material")
+    pr.add_argument("--process")
+    pr.add_argument("--answer", action="append", default=[], metavar="ID=VALUE", help="the answer to a question it stopped at (board.size=40x20x5)")
+    pr.add_argument("--accept", action="append", default=[], metavar="ID", help="take what a question offers, by its name; there is no way to take all unread")
+    pr.add_argument("--run", action="store_true", help="when nothing needed is missing, design and check it")
+    pr.add_argument("--time-limit", type=float, metavar="MINUTES", help="with --run: as `run --time-limit`")
+    pr.add_argument("--base-dir", help="where the list's file names start (default: the list's folder)")
     fe = sub.add_parser("feel", help="design the inside of a fixed exterior for how it feels: grip squeeze, drop "
                                      "cushioning, vibration isolation of a part inside (the study's feel block; "
                                      "with a switch block too, the click force with them)")
@@ -1832,6 +1845,8 @@ def main(argv=None):
         return _interior(args)
     if args.cmd == "enclosure":
         return _enclosure(args)
+    if args.cmd == "product":
+        return _product(args)
     if args.cmd == "explore":
         return _explore(args)
     if args.cmd == "lattice-orient":
@@ -3277,6 +3292,27 @@ def _enclosure(args):
                                     **({"error": v["error"]} if v.get("error") else {})}
                                 for k, v in chk["parts"].items()}}, default=float))
     return 0 if chk["ok"] else 1
+
+
+def _product(args):
+    from .product import describe, make_brief
+
+    try:
+        bad = [a for a in args.answer if "=" not in a]
+        if bad:
+            raise ValueError(f"--answer takes ID=VALUE, got {bad[0]!r}")
+        _, rep = make_brief(os.path.abspath(args.form), os.path.abspath(args.bom), args.out, args.use, args.material, args.process, args.base_dir or os.path.dirname(os.path.abspath(args.bom)),
+                            answers=dict(a.split("=", 1) for a in args.answer), accept=args.accept)
+    except ValueError as exc:
+        print(json.dumps({"ok": False, "error": str(exc)}))
+        return 2
+    print(describe(rep), flush=True)
+    if not rep["ready"]:
+        return 2
+    if not args.run:
+        return 0
+    return _enclosure(argparse.Namespace(brief=os.path.join(args.out, rep["brief"]), out=os.path.join(args.out, "enclosure"), base_dir=None, run=True, pitches=None,
+                                         iterations=None, time_limit=args.time_limit))
 
 
 def _feel(args):

@@ -187,7 +187,8 @@ def build():
         "exterior": "exterior.stl", "skin": 1.0,
         "openings": [{"id": k, "shape": k + ".stl", "inward": side(k)} for k in plugs],
         "components": [{"id": k, "shape": k + ".stl", "mass": mass[k], "rotate": "none", "margin": 0.2,
-                        **({"place": "given"} if k in ("main", "camera") else {})} for k in comps],     # the window and the lens set these
+                        **({"place": "given"} if k in ("main", "camera") else {}),
+                        **({"through": {"main": ["window", "card"], "camera": ["lens"]}[k]} if k in ("main", "camera") else {})} for k in comps],     # the window and the lens set these
         "split": {"normal": "z", "search": "flat", "screws": {"from": "-z", "size": "M2"}}, "rest": "-z",      # the maker's go in from the back
         "loads": {"drop": {"g": 300, "faces": ["-z", "+z", "-x", "+x", "-y", "+y"]}},
         "material": "pa12", "process": "mjf", "minMember": 0.8, "goal": {"safetyFactor": 1.5}, "resolution": {"pitch": 0.5}}

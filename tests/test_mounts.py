@@ -94,7 +94,7 @@ def test_a_stop_that_crushes_passes_its_load_to_the_next():
     assert r["f"][1] < 0.1 and r["f"].sum() == pytest.approx(9.0, rel=0.01) and r["left"] < 0.01
 
 
-def _held(lost=None, ports=(), top=-3.4, floor=-7.4):
+def _held(lost=None, ports=(), top=-3.4, floor=-7.4, cuts=()):
     """A 50 x 34 x 18 mm box cut at mid height, 1.2 mm walls: a battery on
     the floor under a board, both into the base. `lost`: the height below
     which the seam takes the cover's features off. `ports`: its openings.
@@ -114,8 +114,8 @@ def _held(lost=None, ports=(), top=-3.4, floor=-7.4):
              mounts.Part("board", _box([-16, -11, 0], [16, 11, 1.6]), mass=0.01, legs=up, order=1, kind="board")]
     for p in parts:
         p.com = p.mesh.bounds.mean(axis=0)
-    sh = [mounts.Shell("base", np.array([0, 0, 1.0]), Wall(1.0).sdf, home={"battery", "board"}, ports=list(ports)),
-          mounts.Shell("cover", np.array([0, 0, -1.0]), Wall(-1.0).sdf, ports=list(ports),
+    sh = [mounts.Shell("base", np.array([0, 0, 1.0]), Wall(1.0).sdf, home={"battery", "board"}, ports=list(ports), cuts=list(cuts)),
+          mounts.Shell("cover", np.array([0, 0, -1.0]), Wall(-1.0).sdf, ports=list(ports), cuts=list(cuts),
                        keep=None if lost is None else lambda p: lost - np.asarray(p, float).reshape(-1, 3)[:, 2])]
     drop = {f: 300.0 for f in ("-x", "+x", "-y", "+y", "-z", "+z")}
     return parts, mounts.hold(ext, parts, sh, 1.2, "pa12", "sls", None, 1.0, 1.5, drop)
@@ -336,6 +336,16 @@ def test_ribs_stand_clear_of_the_ports_and_the_board_still_sits():
         assert all((m ^ manifold_from_trimesh(q)).volume() < 0.05 for q in slots), k
 
 
+def test_nothing_is_drawn_where_a_plugs_slot_is_cut():
+    """A dev board's posts stood in its USB slot, which a part fills and so is no port, and were cut off their roof."""
+    from loadpath.shapes import MeshShape, manifold_from_trimesh
+    slot = _box([-16, -18, -2], [-6, -9.2, 7])
+    free, (_parts, r) = _held()[1], _held(cuts=[MeshShape(slot)])
+    assert any((m ^ manifold_from_trimesh(slot)).volume() > 1.0 for m in free["meshes"].values())
+    assert all((m ^ manifold_from_trimesh(slot)).volume() < 0.05 for m in r["meshes"].values())
+    assert not r["parts"]["board"]["open"] and not r["parts"]["board"]["unbalanced"], r["warnings"]
+
+
 def test_a_stop_stands_beside_the_air_slots_not_on_the_bar_between_two():
     """2 mm bars between slots: a room sensor's plug pushed its board's stops through them."""
     from types import SimpleNamespace as N
@@ -441,6 +451,27 @@ def test_what_stands_free_takes_a_sideways_push():
     worst = 10 * (tip - foot) * (6 / (f["t"] ** 2 * (b - a)) ** 1) * math.hypot(1, f["t"] / (b - a)) / strong
     assert mounts._side_use(r["job"], r["job"].views["cover"], f, {}) == pytest.approx(worst, rel=0.02)
     assert all(len(f["solid"].decompose()) == 1 for f in side)
+
+
+def test_a_post_close_to_the_wall_runs_into_it_with_no_slot_behind():
+    """Four ribs beside a Raspberry Pi had side arms 1.4 mm in front of the wall, and the fillets half filled the slot. The wall
+    is the plate across them; without it these stood free, thicker and at 1.07."""
+    _ext, r = _posted([mounts.Part("board", _box([-15.6, -15.6, 0], [15.6, 15.6, 1.6]), mass=0.01, kind="board")])
+    ribs = [f for f in r["features"] if f["kind"] == "rib"]
+    assert ribs and all(set(f["arms"]) == {"out"} and f["arms"]["out"] >= f["wall"]["gap"] and f["side"]["sf"] > 2 for f in ribs)
+    # met below its tip, the wall helps from there down: a push read above that sees the post alone
+    f, job = ribs[0], r["job"]
+    held, free = (mounts._side_use(job, job.views["base"], {**f, "wall": w}, {"out": f["arms"]["out"]}) for w in (f["wall"], None))
+    assert held < 0.5 * free
+
+
+def test_a_part_near_one_wall_has_its_play_at_the_other_side():
+    """0.1 mm off the far wall, as a Raspberry Pi in its maker's case: the stop across from it leaves what that side does not."""
+    free, near = (_posted([mounts.Part("board", _box([-14, -14 + d, 0], [14, 14 + d, 1.6]), mass=0.01, kind="board")])[1]
+                  for d in (0.0, 4.7))                                        # the wall is at 18.8
+    gap = lambda r, s: [f["gap"]["drawn"] for f in r["features"] if f["kind"] == "rib" and f["n"] @ [0, s] > 0.9]   # noqa: E731
+    each = gap(free, 1)[0]
+    assert gap(near, -1) == pytest.approx([2 * each - 0.1] * len(gap(near, -1)), abs=0.06) and gap(near, -1)
 
 
 def test_a_board_has_its_play_beside_its_solder_pins():
@@ -657,3 +688,66 @@ def test_a_part_nothing_can_stop_is_tried_in_the_other_half(tmp_path):
     calls.clear()
     _split_that_holds(split_as("cover"), {}, {"componentsIn": {"board": "base", "usb": "base", "cell": "base"}}, parts, str(tmp_path), None)
     assert len(calls) == 1
+
+
+def test_a_board_whose_edges_are_taken_is_held_by_posts_on_its_bare_middle(monkeypatch):
+    """A development board: header strips along both long edges, its radio hanging over the far end. Each half reached it at one
+    end only, so it could tip between them."""
+    from loadpath.shapes import MeshShape, manifold_from_trimesh, trimesh_from_manifold
+    ext = MeshShape(_box([-25, -17, -9], [25, 17, 9]))
+
+    def wall(sg):
+        return lambda p: np.maximum.reduce([ext.sdf(p), -1.2 - ext.sdf(p), sg * np.asarray(p, float).reshape(-1, 3)[:, 2]])
+    solid = manifold_from_trimesh(_box([-20, -13, 0], [16, 13, 1.6]))
+    for q in (_box([-20, 10.5, 1.5], [16, 13, 6]), _box([-20, -13, 1.5], [16, -10.5, 6]), _box([-2, -9, 1.5], [21, 9, 2.4])):
+        solid = solid + manifold_from_trimesh(q)
+
+    def held():
+        b = mounts.Part("board", trimesh_from_manifold(solid), mass=0.01, legs=[(np.array([0.0, 0.0, 1.0]), None)], kind="board")
+        b.com = b.mesh.bounds.mean(axis=0)
+        sh = [mounts.Shell("base", np.array([0, 0, 1.0]), wall(1.0), home={"board"}), mounts.Shell("cover", np.array([0, 0, -1.0]), wall(-1.0))]
+        return b, mounts.hold(ext, [b], sh, 1.2, "pa12", "sls", None, 1.0, 1.5, {f: 300.0 for f in ("-x", "+x", "-y", "+y", "-z", "+z")})
+    b, r = held()
+    row = r["parts"]["board"]
+    assert not row["open"] and not row["unbalanced"] and row["minSafety"] >= 1.5 - 1e-6, (row, r["warnings"])
+    # each presses on the board itself, not on a strip or the radio, and touches neither
+    for f in (f for f in r["features"] if f["kind"] == "press" and f["shell"] == "cover"):
+        assert f["s"] == pytest.approx(-1.6, abs=0.06)
+    assert all((m ^ solid).volume() < 0.01 for m in r["meshes"].values())
+    monkeypatch.setattr(mounts, "_under", lambda *a: False)
+    was = held()[1]["parts"]["board"]
+    assert was["open"] or was["unbalanced"]
+
+
+def test_a_motor_on_edge_by_a_round_wall_gets_a_flat_to_lean_on():
+    """A pendant's motor, its flat 0.7 to 0.9 mm off the round of the side wall and a step in that flat: only ribs at one end
+    stopped it, and it swung. The pad is flat, the fit's play off it, and takes it every way it was free."""
+    import trimesh
+    from loadpath.shapes import MeshShape, manifold_from_trimesh, trimesh_from_manifold
+    ext = MeshShape(trimesh.creation.cylinder(13.0, 18.0, sections=128))
+    up, down = np.array([0.0, 0.0, 1.0]), np.array([0.0, 0.0, -1.0])
+    # its flat out at x 10.5, a thinner end 1 mm behind it; the cell's corner of the board fills the other side
+    solid = manifold_from_trimesh(_box([8.4, -2.5, -1.5], [10.5, 2.5, 5.0])) - manifold_from_trimesh(_box([9.5, -3, -2], [11, 3, -0.4]))
+    parts = [mounts.Part("board", _box([-8.1, -7, -7], [8.1, 7, 5.0]), mass=0.005, legs=[(up, None)], kind="part"),
+             mounts.Part("motor", trimesh_from_manifold(solid), mass=0.0004, legs=[(down, None)], order=1, kind="motor")]
+    for p in parts:
+        p.com = p.mesh.bounds.mean(axis=0)
+
+    def wall(sg):
+        return lambda p: np.maximum.reduce([(d := ext.sdf(p)), -0.8 - d, sg * np.asarray(p, float).reshape(-1, 3)[:, 2]])
+    sh = [mounts.Shell("base", up, wall(1.0), home={"board"}), mounts.Shell("cover", down, wall(-1.0), home={"motor"})]
+    job = mounts._Job(ext, parts, sh, 0.8, "pa12", "mjf", None, 0.8, 1.5)
+    pad = mounts._side_pad(job, job.views["cover"], parts[1])
+    assert pad and pad["solid"].min_gap(solid, 3.0) == pytest.approx(pad["gap"]["drawn"], abs=0.02)
+    assert all(c["d"] @ [1, 0, 0] > 0.99 for c in pad["contacts"]) and pad["solid"].volume() > 1.0
+    moulded = mounts._Job(ext, parts, sh, 0.8, "abs", "moulding", None, 0.8, 1.5)
+    assert mounts._side_pad(moulded, moulded.views["cover"], parts[1]) is None
+    # and it is stuck there, by what carries its worst drop alone: this strip of 5 mm2 peels, at 1.3 MPa in 150 G. Thin tape
+    # takes 0.69, epoxy on nylon 3.8 with the 1.5 kept; none is published for TPU
+    def stuck(mass, g, on=job):
+        parts[1].mass, parts[1].g = mass, {f: g for f in ("-x", "+x", "-y", "+y", "-z", "+z")}
+        return mounts._stuck_on(on, parts[1], pad)
+    got = stuck(0.0004, 150.0)
+    assert got["by"] == "glue" and got["stress"] > 2 * 0.0004 * 9.81 * 150 / got["area"]
+    assert stuck(0.0004, 40.0)["by"] == "tape" and stuck(0.004, 150.0) is None
+    assert stuck(0.0004, 150.0, mounts._Job(ext, parts, sh, 0.8, "tpu", "mjf", None, 0.8, 1.5)) is None

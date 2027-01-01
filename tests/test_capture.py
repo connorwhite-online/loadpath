@@ -135,6 +135,18 @@ def test_a_ring_round_the_port_joins_the_faces_beside_it():
     assert (s.exact_sdf(np.array([[3.9, 1.0, 0.0], [5.0, 2.5, 0.0]])) > 0).all()        # not in the port, nor the part
 
 
+def test_a_face_past_the_board_is_none():
+    """A socket under its board: what the board's room leaves of the face above it meets nothing."""
+    from loadpath.shapes import Box
+    from loadpath.shells import _touching
+
+    sock, up = Box([-4, 0, 0], [4, 7, 3]), np.array([0, 0, 1.0])
+    over = bearing_pad(sock, up, 0.0, 2.0, avoid=[Box([-9, -2, 3.05], [9, 20, 3.8])])
+    assert _touching(over, sock, 0.02) is None
+    beside = bearing_pad(sock, up, 0.0, 2.0, avoid=[Box([2, -2, 3.05], [9, 20, 6])])
+    assert abs(_touching(beside, sock, 0.1).bounds[1][0] - 2.0) < 0.2
+
+
 def test_split_chooses_a_cut_that_captures():
     from loadpath.shells import apply_split
     out = tempfile.mkdtemp()
@@ -168,6 +180,10 @@ def test_split_chooses_a_cut_that_captures():
         # it holds the socket and leaves the board its play: drawn against the board, it took all of it on that side
         pad = shape_from_spec(next(p["shape"] for p in h["preserve"] if p["id"] == f["id"]), out)
         assert shape_from_spec(room).sdf(np.asarray(pad.mesh.vertices)).min() > -0.05, f["id"]
+        # nor in the way of anything that goes in: a face that hooked over a socket's widest part left it no play
+        up = 1.0 if f["half"] == "base" else -1.0
+        for s_ in np.arange(0.0, 12.0, 0.5):
+            assert shape_from_spec(room).sdf(np.asarray(pad.mesh.vertices) - [0, 0, up * s_]).min() > -0.05, (f["id"], s_)
         if f["load"].startswith("side-wide"):
             # a whole pad past the port's edge (4.8), and none in the port's way just past its end (y 18)
             assert np.abs(np.array(pad.bounds())[:, 0]).max() > 4.8 + 0.9, pad.bounds()
@@ -234,6 +250,63 @@ if __name__ == "__main__":
                 print("FAIL", name)
                 traceback.print_exc()
     sys.exit(1 if fails else 0)
+
+
+def test_a_face_past_the_port_ends_where_it_carries_the_push():
+    """Its root reads the strength over the goal, 3 F L / (h t^2), its end moves F L^3 / (8 E I), and a push along the port
+    ends nothing."""
+    import trimesh
+
+    from loadpath.joints import _material, _strengths
+    from loadpath.shells import _free_end
+    study = {"material": "PA12", "process": {"type": "SLS"}, "goal": {"safetyFactor": 1.5}}
+    port, o = Box([-4.5, -1, -0.5], [4.5, 3, 3.5]), [{"inward": "-y"}]
+    face = trimesh.creation.box(bounds=[[4, -8, 0], [5, 0, 3]])
+    x, mat = np.array([1.0, 0, 0]), _material("PA12")
+    s = _strengths(mat, "SLS")
+    L = _free_end(face, x, o, [port], 60.0, 9.0, study).end - 1.0                    # past the port's inner edge, 1 along -y
+    assert abs(3 * 60.0 * L / (3.0 * 1.0) - min(s["inPlane"], s["across"]) / 1.5) < 1e-6 and 0 < L < 7
+    # two such legs share the push
+    legs = trimesh.util.concatenate([face, face.copy().apply_translation([0, 0, 5])])
+    assert abs(_free_end(legs, x, o, [port], 60.0, 9.0, study).end - 1.0 - 2 * L) < 1e-6
+    L = _free_end(face, x, o, [port], 5.0, 0.02, study).end - 1.0
+    assert abs(5.0 * L ** 3 / (8 * mat.E * 3.0 / 12.0) - 0.02) < 1e-6
+    assert _free_end(face, np.array([0, -1.0, 0]), o, [port], 60.0, 9.0, study) is None
+
+
+def test_the_wall_opens_where_the_hole_closes_over_the_socket():
+    """A seam over the middle of a round hole: what goes in past it needs the hole as wide as it is, and no deeper than the wall."""
+    from loadpath.shapes import Cylinder
+    from loadpath.shells import _through_wall
+    ext, half = Box([-20, -10, -10], [20, 10, 10]), Box([-30, -30, -30], [30, 30, 3])
+    hole = Cylinder([0, -11, 0], [0, -7, 0], 4.0)                   # y -11 to -7, 5.3 wide at the seam
+    inward = np.array([0, 1.0, 0])
+    way = Box([-3.5, -12, -1], [3.5, 5, 40])
+    gate = _through_wall(way, half, ext, [(inward, hole)], 3.0)
+    assert gate is not None and gate.is_watertight
+    assert np.allclose(gate.bounds, [[-3.5, -12, -1], [3.5, -7, 3]])
+    assert _through_wall(Box([-2, -12, -1], [2, 5, 40]), half, ext, [(inward, hole)], 3.0) is None
+    assert _through_wall(way, half, ext, [], 3.0) is None
+    # behind the wall it takes nothing off
+    assert _through_wall(Box([-3.5, -6.9, -1], [3.5, 5, 40]), half, ext, [(inward, Cylinder([0, -11, 0], [0, -5, 0], 4.0))], 3.0) is None
+
+
+def test_a_push_into_the_board_is_the_boards():
+    """The socket stands on it already: a face of the shell past the board meets nothing until the board has bent."""
+    parts = [{"id": "cover", "room": {"up": 9.0}},
+             {"id": "board", "carrier": True, "leave": "-z", "joints": "none", "room": {"up": 9.0}}]
+    push = [{"name": "up", "force": 8.0, "d": [0, 0, 1.0]}]
+    assert plan(push, [0, 0, -1.0], parts, "cover")["loads"][0]["by"] == "board"
+    parts[1]["room"]["up"] = 0.0
+    assert plan(push, [0, 0, -1.0], parts, "cover")["loads"][0]["by"] == "cover"
+
+
+def test_the_port_is_the_opening_the_plug_goes_through():
+    """Air slots over a port reach down beside the socket (a room sensor's); no ring is drawn round them."""
+    from loadpath.shells import _meets
+    sock, a = Box([-4.5, 1, 43.5], [4.5, 8, 47]), np.array([0, 1.0, 0])
+    assert _meets(sock, Box([-6, -1, 42], [6, 3.3, 48]), a)
+    assert not _meets(sock, Box([-19, -1, 46], [19, 3.3, 58]), a)
 
 
 def test_the_plugs_lever_arm_is_left_for_the_whole_outside():

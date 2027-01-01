@@ -80,6 +80,31 @@ swelling is reduced (`growthAsked`, with a warning). Clearance is never
 given up. A part that still does not fit is refused by name, with what it
 meets and the missing distance (`blocked[id].short`).
 
+**When no quarter turn fits**, the turns the form itself gives are tried
+(`formturns.py`): the part flat to the form's own large faces, square to the
+edges where they meet, then along the cavity's long way, then the nearest of
+them all turned a little on exact distances. A wedge takes a cell along its
+slope that way. `rotate` still holds: `"none"` stays as drawn, an axis means
+turns about it alone. A socket is only turned about its opening's axis, to the
+opening's own flat walls. Such a part is reported (`askew`: degrees, and about
+what) with a warning, because ribs meet its faces square only when the shell
+opens along the axis it is turned about: opened another way they meet a slope,
+and their loads are figured as if it were level. A form square to its axes
+gives no such turn.
+
+A refusal also says what would do (`placement.growth`, and in the warnings):
+"1.6 mm more along z would fit every part (or 0.9 along x, y and z each);
+checked by placing them all in that form." The form is lengthened, not
+scaled: a straight length is let in where the wall runs straight and no
+opening lies, so radii and ports stay as drawn. All the parts are placed at
+once with that length as one of the unknowns, and every clearance is read
+off the solids in the longer form. The exterior you gave is never changed.
+Cables are not laid in it, and `against` and `near` do not count. It takes
+5 to 40 seconds, 2 minutes at most; `"placement": {"growth": false}` leaves
+it out, a number sets the seconds. When placement missed a layout that
+exists, it says that too: everything fits the form as drawn
+(`formgrowth.py`, `jointfit.py`).
+
 An opening or a press point outranks the rest: a part lined up with one
 stays on its line, and `against` no longer slides it off.
 
@@ -97,6 +122,15 @@ Parts go in one at a time, so the best layouts are settled at the end: each
 part slides to where those are least with all the others in, and the result
 is kept only if everything can still be assembled.
 
+A part that then has to slide sideways on its way in, under an opening's rim,
+leaves that side open: nothing printed can stand in the room it came through.
+So it is also settled where it goes straight in, and stays there unless the
+other place is cheaper with the slide's length added as one more lever arm
+(*open*), or is the only one of the two that keeps its temperature limit by
+the search's estimate. The speaker's 18650 used to sit 9.7 mm under the
+grille's rim with nothing to stop it going back; it now drops straight in and
+is stopped on every side.
+
 The parts go in one at a time, the most constrained first, as a beam
 search that keeps the best few layouts, so an early choice that boxes a
 later part in can be undone. Each position the grid finds is pushed the
@@ -109,8 +143,8 @@ the exterior has to spare. On the sensor puck as it was first drawn
 (84 mm long, one piece with a battery door):
 
 ```json
-"battery": {"clearance": {"need": 0.212, "source": "half the seat's play by RSS: pa12 by sls, +-0.3 mm; ...",
-                          "alongOwnAxes": [0.522, 0.292, 0.212]},
+"battery": {"clearance": {"need": 0.3, "source": "half the seat's play at the worst sizes, or as near as its rattle allows: pa12 by sls, +-0.3 mm; ...",
+                          "alongOwnAxes": [0.65, 0.4, 0.3]},
             "growth": 0.6,
             "why": {"x": {"-": {"gap": 3.5, "to": "skin"}, "+": {"gap": 3.5, "to": "skin"},
                           "set": "evenly between what is each side"}, "...": {}}},

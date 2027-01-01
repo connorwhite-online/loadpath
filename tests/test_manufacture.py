@@ -257,12 +257,13 @@ def test_draft_report_reads_facets():
 
 
 def test_draft_applied_on_delivery():
-    from loadpath.reconstruct import reconstruct
+    from loadpath.reconstruct import ReconstructOptions, reconstruct
 
     out = []
     for draft in (0.0, 3.0):
         s, d, res = _run({"casting": {"draw": "+z", "sides": 2, "draft": draft}}, iters=30)
-        mesh, info = reconstruct(s, d, res.xphys)
+        # the part to be leaned as the grid leaves it: smoothing alone takes a third of its walls' steps off (0.46 to 0.31)
+        mesh, info = reconstruct(s, d, res.xphys, ReconstructOptions(fair=draft > 0))
         r = draft_report(s, mesh, parse_casting({"draw": "+z", "draft": 3.0}), d.pitch)
         out.append((r["underDraftedShare"], float(mesh.volume)))
     (bare, v0), (drafted, v1) = out
@@ -270,6 +271,28 @@ def test_draft_applied_on_delivery():
     # draft only adds: 4 deg (3 asked + the build margin) on 2-3 mm members up to 12 mm off
     # the parting plane is a lot of them
     assert v0 < v1 < 1.35 * v0, out
+
+
+def test_the_smooth_surface_is_what_is_leaned():
+    """Drawn braces, not an optimizer's: what 30 steps end on differs from
+    one machine to the next by more than what is measured here."""
+    from loadpath import unevenness
+    from loadpath.reconstruct import ReconstructOptions, reconstruct
+
+    s = study_from_dict({**BEAM, "manufacture": {"casting": {"draw": "+z", "sides": 2, "draft": 3.0}}})
+    d = build_domain(s)
+    c = d.mesh.origin + (d.mesh.elem_ijk + 0.5) * d.pitch
+    lo, hi = c.min(axis=0), c.max(axis=0)
+    off = np.full(len(c), np.inf)
+    for p, q in (((0, 0.15), (1, 0.85)), ((0, 0.85), (1, 0.15))):
+        a, b = (lo + (hi - lo) * [t[0], t[1], 0.5] for t in (p, q))
+        t = np.clip((c - a) @ (b - a) / ((b - a) @ (b - a)), 0, 1)
+        off = np.minimum(off, np.linalg.norm(c - a - t[:, None] * (b - a), axis=1))
+    x = 1.0 / (1.0 + np.exp((off - 1.8 * d.pitch) / (0.3 * d.pitch)))
+    got = [reconstruct(s, d, x, ReconstructOptions(fair=f))[0] for f in (True, False)]
+    member = s.min_member or 2.0 * d.pitch
+    fair, stepped = (unevenness.read(s, m, member)["unevenness"] for m in got)
+    assert fair < 0.8 * stepped, (fair, stepped)
 
 
 def test_machining_report_reach_and_time():

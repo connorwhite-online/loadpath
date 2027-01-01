@@ -23,7 +23,7 @@ try:
 except ImportError:  # pragma: no cover - numba is a dependency; the numpy paths without it
     nb = None
 
-__all__ = ["available", "nearest_on_triangles", "face_cross", "triple", "vertex_faces", "vertex_sum", "neighbors", "faces_of", "unique_rows"]
+__all__ = ["available", "between_hits", "nearest_on_triangles", "face_cross", "triple", "vertex_faces", "vertex_sum", "neighbors", "faces_of", "unique_rows"]
 
 
 def unique_rows(a, **kw):
@@ -48,6 +48,23 @@ def unique_rows(a, **kw):
     return (rows, *rest) if rest else rows
 
 
+def between_hits(zs, starts, ends, zc, same):
+    """For each ray r with its sorted hits zs[starts[r]:ends[r]], which of the heights zc lie between its first and second
+    hit, third and fourth, ...: (rays, heights) bool. A hit within `same` of the one before it is the same hit; an odd
+    last one counts for nothing."""
+    out = np.zeros((len(starts), len(zc)), bool)
+    if available():
+        _between_hits(np.ascontiguousarray(zs, float), np.asarray(starts, np.int64), np.asarray(ends, np.int64),
+                      np.ascontiguousarray(zc, float), float(same), out)
+        return out
+    for r in np.nonzero(ends > starts)[0]:
+        z = zs[starts[r]:ends[r]]
+        z = z[np.concatenate([[True], np.diff(z) > same])]
+        for a, b in z[:len(z) // 2 * 2].reshape(-1, 2):
+            out[r] |= (zc > a) & (zc < b)
+    return out
+
+
 def available():
     return nb is not None and os.environ.get("LOADPATH_MESHOPS", "").lower() != "numpy"
 
@@ -66,6 +83,19 @@ _cap_threads()
 
 
 if nb is not None:
+    @nb.njit(cache=True, nogil=True)
+    def _between_hits(zs, starts, ends, zc, same, out):
+        for r in range(len(starts)):
+            first, open_ = 0.0, False
+            for k in range(starts[r], ends[r]):
+                if k > starts[r] and not zs[k] - zs[k - 1] > same:
+                    continue
+                if open_:
+                    for i in range(np.searchsorted(zc, first, side="right"), len(zc)):
+                        if not zc[i] < zs[k]:
+                            break
+                        out[r, i] = True
+                first, open_ = zs[k], not open_
 
     @nb.njit(cache=True, parallel=True)
     def _face_cross(V, F):

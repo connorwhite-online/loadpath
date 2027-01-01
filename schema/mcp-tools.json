@@ -399,6 +399,22 @@
    "threemf"
   ]
  },
+ "loadpath_product": {
+  "effect": "job",
+  "required": [
+   "bom",
+   "path"
+  ],
+  "optional": [
+   "accept",
+   "answers",
+   "base_dir",
+   "material",
+   "process",
+   "run",
+   "use"
+  ]
+ },
  "loadpath_rebuild": {
   "effect": "job",
   "required": [

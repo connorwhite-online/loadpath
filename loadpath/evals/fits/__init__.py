@@ -104,18 +104,26 @@ def _edit(solid, change):
     return solid
 
 
-def cap(bead=0.6, up=0.0, skirt=0.2) -> dict:
-    """A cap of PETG by FDM over a box, held by a bead `bead` mm high all round that sits in a groove; a cell of 6 mm in a
-    pocket with a post above it. `up`: the bead moved up from its groove; `skirt`: the cap's room round the box."""
-    s = 1.0
+def cap(bead=0.6, up=0.0, skirt=0.3, round_=False) -> dict:
+    """A cap of PETG by FDM over a box, held by a bead `bead` mm high and 10 mm long in the middle of each long side, in a groove
+    round the box; a cell of 6 mm in a pocket with a post above it. `up`: the bead moved up from its groove; `skirt`: the cap's room
+    round the box; `round_`: the bead unbroken all round.
+
+    A side of the cap is a strip 42.6 mm long and 1.0 thick held at its corners: pushed out 0.6 in the middle it strains
+    12 y t / L^2 = 0.4%, where PETG is allowed 3.1 (snapfit.py). Unbroken, the bead would have to push the corners out too, which do not bend."""
+    s, z = 1.0, 4.2                                                                    # the groove's depth; the skirt's low end
     plug = box((40, 30, 20), (0, 0, 0)) - box((37.6, 27.6, 20), (1.2, 1.2, 1.2)) + box((13.4, 13.4, 9), (13.3, 8.3, 0)) - \
         rod(10.4, 10, (20, 15, 1.2))
-    plug += box((40, 30, 4), (0, 0, 9)) - box((36, 26, 4), (2, 2, 9))                 # a thicker band to groove
-    plug -= box((42, 32, 2), (-1, -1, 10)) - box((40 - 2 * s, 30 - 2 * s, 2), (s, s, 10))
-    top = box((44, 34, 13), (-2, -2, 9)) - box((40 + 2 * skirt, 30 + 2 * skirt, 11.2 + 1), (-skirt, -skirt, 8))
+    plug += box((40, 30, 4), (0, 0, z)) - box((36, 26, 4), (2, 2, z))
+    plug -= box((42, 32, 2), (-1, -1, z + 1)) - box((40 - 2 * s, 30 - 2 * s, 2), (s, s, z + 1))        # a thicker band to groove
+    o = skirt + 1.0
+    top = box((40 + 2 * o, 30 + 2 * o, 22 - z), (-o, -o, z)) - box((40 + 2 * skirt, 30 + 2 * skirt, 17), (-skirt, -skirt, 3.2))
     top += box((6, 6, 20.6 - 7.6), (17, 12, 7.6))
-    if bead:
-        top += box((41, 31, 1.2), (-.5, -.5, 10.4 + up)) - box((40 - 2 * bead, 30 - 2 * bead, 2), (bead, bead, 10 + up))
+    if bead and round_:
+        top += box((41, 31, 1.2), (-.5, -.5, z + 1.4 + up)) - box((40 - 2 * bead, 30 - 2 * bead, 2), (bead, bead, z + 1 + up))
+    elif bead:
+        for y0 in (-skirt - 0.1, 30 - bead):
+            top += box((10, bead + skirt + 0.1, 1.2), (15, y0, z + 1.4 + up))
     return _product("cap", [{"id": "box", "shape": plug, "process": "fdm", "material": "petg"},
                             {"id": "cap", "shape": top, "process": "fdm", "material": "petg", "held": "snap"}],
                     [{"id": "coin", "shape": rod(10, 6, (20, 15, 1.2)), "mass": 0.001}])
@@ -136,6 +144,9 @@ FAULTS = {
     "a plate over the board": Fault("in", "board", None, lambda: tray(lid=NO_POST, shell=[
         (1, box((57, 39, 1.5), (1.5, 1.5, 12)) - box((10, 10, 3), (20, 16, 11)))]), issue=240),
     **{f"a ledge all round, {d:g} short": Fault("in", "board", d, lambda d=d: tray(lid=NO_POST, shell=[ledge(d)]), issue=240) for d in (0.1, 0.3, 1.0)},
+    # as drawn it goes: not at the worst sizes, and with 0.5 not all of them
+    "a ledge all round, 0.3 over": Fault("in", "board", 0.3, lambda: tray(lid=NO_POST, shell=[ledge(-0.3)]), issue=240),
+    "a ledge all round, 0.5 over": Fault("in", "board", 0.5, lambda: tray(play=1.0, lid=NO_POST, shell=[ledge(-0.5)]), issue=240),
     **{f"board {d:g} over its gap": Fault("seats", "board", d, lambda d=d: tray(grown=(SEAT + d, 0, 0)), clash=True, issue=243) for d in (0.1, 0.3)},
     "board 0.3 under its gap": Fault("seats", "board", 0.26, lambda: tray(play=0.1), issue=243),
     "a chip of 0.5 under one corner": Fault("seats", "board", 0.5, lambda: tray(shell=[(1, box((2, 2, 1), (x + 2, y + 2, z - .5)))]), clash=True, issue=243),
@@ -153,6 +164,7 @@ FAULTS = {
     "a snap with no bead": Fault("closes", "cap", None, lambda: cap(bead=0), issue=242),
     "a snap's bead 0.1 high": Fault("closes", "cap", 0.1, lambda: cap(bead=0.1), issue=242),
     "a snap's bead 1.2 above its groove": Fault("closes", "cap", 1.2, lambda: cap(up=1.2), clash=True, issue=242),
+    "a bead all round square corners": Fault("closes", "cap", None, lambda: cap(round_=True), issue=242),
     "screws with no hole in the lid": Fault("closes", "lid", None, lambda: tray(hole=0), issue=241),
     "screw holes 1 mm off their bosses": Fault("closes", "lid", 1.0, lambda: tray(holes=(1.0, 0)), issue=241),
     "screw holes 0.3 off their bosses": Fault("closes", "lid", 0.1, lambda: tray(holes=(0.3, 0)), issue=241),

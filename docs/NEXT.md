@@ -53,6 +53,7 @@ components in enclosures and assemblies. The standard is [FIT.md](FIT.md). [#239
 a way in that holds at the worst size, [#241](https://github.com/connorwhite-online/loadpath/issues/241) screws and fastenings found, not believed, [#242](https://github.com/connorwhite-online/loadpath/issues/242) the halves close and each
 snap engages (first: five of six faults missed so far are in how a product closes), [#243](https://github.com/connorwhite-online/loadpath/issues/243) every fit at its worst case, [#244](https://github.com/connorwhite-online/loadpath/issues/244) room for cables, plugs
 and fingers, [#245](https://github.com/connorwhite-online/loadpath/issues/245) mechanical assemblies. #242 touches `interior.py` only after #240 has moved the way-in code out.
+Pieces #239 to #245 have landed (see [FIT.md](FIT.md) for what each check cannot see); the next ones are #256 closing force and hook creep, #257 a made part inside another, #258 fastenings as they are, #259 leads and sockets, #260 more unseen products and faults. Interiors: #261 vents, #262 milled enclosures. What is free today is listed on the board, [#159](https://github.com/connorwhite-online/loadpath/issues/159).
 
 **Status, 2026-12-31 evening (0.1.11 released).** Landed and closed: F1.2 to F1.4 (#127 to #129), F2.1 (#130), F3.2 and F3.3
 (#134, #135), all of F4 (#136 to #138, then #182 bent sheet and #188 drawings from the F4.5 and F4.6 pieces), F5.1, F5.3 and F5.4

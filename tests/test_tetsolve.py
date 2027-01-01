@@ -226,3 +226,15 @@ def test_a_crumb_hanging_by_a_corner_is_left_out():
     new = np.insert(np.arange(len(P), 2 * len(P) - 1), at, at)
     P2, T2 = _drop_crumbs(twin, np.vstack([T, new[T]]), 1.5)
     assert len(T2) == 2 * len(T)
+
+
+def test_a_loaded_piece_nothing_holds_is_named():
+    """A web on a 0.2 mm hood came off in the mesh, and the solve ran 20 minutes on its singular stiffness."""
+    a, ta = _block((3, 3, 3))
+    pts, tets = np.vstack([a, a + [10.0, 0, 0]]), np.vstack([ta, ta + len(a)])
+    held, f = np.flatnonzero(pts[:, 0] == 0.0), np.zeros_like(pts)
+    f[1] = 1.0
+    cc._all_held(pts, tets, held, [("pull", f, None)], 1.0)
+    f[-1] = 1.0
+    with pytest.raises(ValueError, match="nothing holds it under pull"):
+        cc._all_held(pts, tets, held, [("pull", f, None)], 1.0)

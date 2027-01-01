@@ -206,6 +206,39 @@ def test_no_lip_where_a_part_leaves_it_too_thin():
     assert cleared.contains(at).tolist() == [False, False, True, True]
 
 
+def test_a_lip_ends_before_a_corner_shaves_it():
+    """A part's corner in the corner of a case left 1.3 mm of the lip along the next wall 0.6 mm thick."""
+    from loadpath import shells
+    from loadpath.shapes import shape_from_spec
+    ext = shape_from_spec({"type": "box", "min": [-20, -15, -10], "max": [20, 15, 10]})
+    part = shape_from_spec({"type": "box", "min": [5, 5, -8], "max": [16.3, 12.8, -3]})      # the lip is 16.9 to 18.1 in x, 11.9 to 13.1 in y
+    m = shells._lip_mesh(ext, shells._Cut([0, 0, 1], 0.0), t=1.6, c=0.3, w=1.2, h=1.5, root=1.5, gaps=[], room=False,
+                         bodies=[(part, True)], least=1.2)
+    u, v = np.meshgrid(np.arange(16.5, 18.5, 0.02), np.arange(6, 14, 0.1))
+    thick = m.contains(np.c_[u.ravel(), v.ravel(), np.full(u.size, 0.8)]).reshape(u.shape).sum(1) * 0.02
+    thin = 0.1 * ((thick > 0.05) & (thick < 0.8)).sum()                              # mm along the wall: a rounded end's
+    assert thick[0] == pytest.approx(1.2, abs=0.05) and thin <= 0.4, thick
+
+
+def test_the_lip_leaves_a_part_the_play_it_goes_in_with():
+    """A Raspberry Pi's board went in flush along the lip, and 0.1 mm off the wall behind it: 0.10 mm in all, where it takes 0.70."""
+    import trimesh
+    from loadpath import shells
+    from loadpath.fits import _process_of
+    from loadpath.interiorfits import seat_play
+    from loadpath.shapes import MeshShape, shape_from_spec
+    ext = shape_from_spec({"type": "box", "min": [-20, -15, -10], "max": [20, 15, 10]})
+    board = trimesh.creation.box(bounds=[[-16.85, -10, -6], [18.3, 10, -4.4]])             # the lip's inner face is at -16.9
+    fit = seat_play({"id": "board"}, np.ptp(board.bounds, axis=0), "pa12", "mjf")
+    item = {"id": "board", "meshes": [board], "fit": fit}
+    aside = shells._side_room(item, ext, 1.6, np.array([0, 0, 1.0]), _process_of({"process": "mjf", "material": "pa12"})[2], None)
+    left, right = (max(v @ [s, 0, 0] for v in aside) for s in (-1, 1))
+    assert right >= 0.5 * fit[0]["play"] and left == pytest.approx(2 * right - 0.1, abs=0.06)
+    lip = dict(t=1.6, c=0.3, w=1.2, h=1.5, root=1.5, gaps=[], room=False)
+    m = shells._lip_mesh(ext, shells._Cut([0, 0, 1], 0.0), **lip, bodies=[(MeshShape(board), True, aside)], least=1.2)
+    assert m.contains([[-17.5, 0, 0.8], [-17.5, 12, 0.8], [0, 12.5, 0.8]]).tolist() == [False, True, True]
+
+
 def test_the_lip_follows_a_round_wall_of_a_meshed_outside():
     """Read from which cells of the outside's grid are full, its gap to the cover was up to 0.1 mm off and its corners faceted."""
     import trimesh
@@ -275,6 +308,27 @@ def test_a_bar_round_a_corner_keeps_its_post():
         assert len(man.decompose()) == 1
         post = man.slice(10.0 + 0.5 * B["under"]).area()      # beside the slit: the post alone
         assert post > 0.95 * B["height"] * B["width"], (side, tab, post)
+
+
+def test_a_strap_over_a_window_has_straight_edges():
+    """Traced on the grid with its outline, a pendant's strap had a scalloped top and corners cut by up to 0.15 mm."""
+    from loadpath import shells
+    from loadpath.shapes import manifold_from_trimesh
+    ext, _ = shells._exterior({"designSpace": {"type": "cylinder", "center": [0, 0, 5], "axis": [0, 0, 1], "r": 12, "length": 10}, "skin": 0.8}, None)
+    cut, t, c = shells._Cut([0, 0, 1.0], 5.0), 0.8, 0.15
+    B = {"ends": 2, "a": 0.55, "width": 0.8, "tooth": 2.0, "toothHeight": 0.8, "height": 0.9, "from": c, "under": 1.3, "top": 2.2,
+         "catch": 0.3, "flex": 0.0, "corner": 0.4, "foot": 0.8, "stiff": True}
+    o, u, w, _s, _total = shells._site_frames(ext, cut, t)
+    i = int(np.argmax(o[:, 1]))
+    f = shells._Frame(o[i], u[i], w[i], cut.n)
+    got = shells._bar_meshes(ext, cut, t, c, f, B, 1, 1.5)
+    hook = manifold_from_trimesh(got["hook"])
+    middle = hook.slice(5.0 + B["under"] + 0.5 * B["height"]).area()
+    assert abs(hook.slice(5.0 + B["top"] - 0.01).area() / middle - 1.0) < 0.01       # as thick at its top edge
+    # and its window is as wide at the foot as halfway up, to its two posts
+    post = [hook.slice(5.0 + z).area() for z in (0.2, 0.5 * B["under"])]
+    assert abs(post[0] / post[1] - 1.0) < 0.01 and abs(post[1] / (2.0 * B["height"] * B["width"]) - 1.0) < 0.15, post
+    assert all(m.is_watertight for m in got.values())
 
 
 def test_a_bar_round_a_corner_is_as_long_as_it_was_sized():
@@ -401,6 +455,27 @@ def test_a_bars_post_is_sized_across_the_layers():
     x, z = slit[1] + stout["under"] * np.array([-0.15, -0.5]), 10.0 + stout["under"] * np.array([0.85, 0.5])
     corner, open_ = MeshShape(hook).exact_sdf(np.stack([x, np.full(2, 18.05), z], 1)) < 0
     assert corner and not open_
+
+
+def test_a_snap_stands_where_a_rim_s_bead_came_off():
+    """The beads taken off round a board box's lid slots ran down past the seam: read as openings they left no place for one
+    snap, though the wall behind them was whole."""
+    from loadpath import shells
+    split = {"normal": "+z", "at": 12.0, "snaps": {"form": "lip", "count": 2}}
+    drop, shells._seam_load = shells._seam_load, lambda *a: {"force": 20.0, "at": [0.0, 0.0, 16.0], "basis": "given"}
+    forms = []
+    try:
+        for rim in ({"rim": True}, {}):
+            st = product()
+            lo, hi = shells._exterior(st, _DIR)[0].bounds()
+            skin = st["skin"] if isinstance(st["skin"], dict) else {"thickness": st["skin"]}
+            t = float(skin["thickness"])
+            bead = {"type": "box", "min": [float(v) + t + 0.02 for v in lo], "max": [float(v) - t - 0.02 for v in hi]}
+            st["skin"] = {**skin, "openings": [*(skin.get("openings") or []), {"shape": bead, **rim}]}
+            forms.append((apply_split(st, split, out_dir=tempfile.mkdtemp(), base_dir=_DIR)["report"]["snaps"] or {}).get("form"))
+    finally:
+        shells._seam_load = drop
+    assert forms[0] == "lip" and forms[1] != "lip", forms
 
 
 def test_snaps_at_corners_may_point_either_way():
@@ -741,3 +816,37 @@ def test_a_hook_standing_across_the_layers_holds_by_their_bond():
     arm = 0.5 * (0.89 - 0.45) + 0.45 + 0.6
     by_hand = material_from_spec("petg").strength / STRESS_ALLOWANCE / (1.0 / 7.2 + 6.0 * arm / (6.0 * 1.44))
     assert abs(along["strength"] / by_hand - 1.0) < 1e-6 and across["strength"] < 0.8 * along["strength"]
+
+
+def test_a_lip_leaves_a_part_its_play():
+    """A dev board's lip, 1.8 mm thick in 1.7 mm beside the board, was cut to the board itself and touched it all round."""
+    import manifold3d as m3d
+
+    from loadpath.shapes import MeshShape, manifold_from_trimesh, trimesh_from_manifold
+    from loadpath.shells import _off_parts
+
+    def box(lo, hi):
+        return m3d.Manifold.cube([b - a for a, b in zip(lo, hi)]).translate(lo)
+    lip = box([-10, -10, -1.5], [10, 10, 2]) - box([-8, -8, -5], [8, 8, 5])
+    room = MeshShape(trimesh_from_manifold(box([-8.5, -5, -4], [5, 5, 0.5])))
+    past, stays = (manifold_from_trimesh(_off_parts(trimesh_from_manifold(lip), [(room, g)], [0, 0, 1.0], 1.0)) for g in (True, False))
+    assert (stays ^ box([-8.5, -5, -4], [5, 5, 0.5])).volume() < 1e-6 and (past ^ box([-8.5, -5, -4], [5, 5, 9])).volume() < 1e-6
+    # only over its way in is more taken, and the rest is as it was
+    assert stays.volume() == pytest.approx(lip.volume() - 0.5 * 10 * 2.0) and past.volume() == pytest.approx(lip.volume() - 0.5 * 10 * 3.5)
+    assert _off_parts(trimesh_from_manifold(lip), [(MeshShape(trimesh_from_manifold(box([-11, -11, -3], [11, 11, 3]))), False)],
+                      [0, 0, 1.0], 1.0) is None
+
+
+def test_a_flat_line_drawn_on_the_exterior_is_a_flat_cut():
+    """Its points came off a picture, all at one height; as a curved cut it was offered no snap in the lip."""
+    import trimesh
+
+    from loadpath import shells
+    from loadpath.shapes import MeshShape
+    ext = MeshShape(trimesh.creation.cylinder(12.0, 10.0, sections=64))
+    a = np.linspace(0, 2 * np.pi, 24, endpoint=False)
+    ring = np.c_[12 * np.cos(a), 12 * np.sin(a), np.full(24, 1.5)]
+    cut = shells._seam_cut(ext, "auto", ring)
+    assert cut.planar and cut.kind == "seam" and np.isclose(cut.h0, 1.5) and np.isclose(cut.flipped().h0, -1.5)
+    ring[:, 2] += 0.5 * np.cos(a)
+    assert not shells._seam_cut(ext, "auto", ring).planar
