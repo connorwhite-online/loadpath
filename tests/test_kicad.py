@@ -330,6 +330,19 @@ def test_a_height_it_cannot_know_is_asked_for():
     assert not b["heightsWanted"] and p["height"] == 20.2 and np.allclose(np.ptp(p["plan"], axis=0), [22, 20]) and np.allclose(np.mean(p["plan"], axis=0), [5, -2])
 
 
+def test_an_unknown_part_on_pins_is_taken_tall_and_what_stands_on_a_header_is_said():
+    pins = '(pad "1" thru_hole circle (at -1 0) (size 1.5 1.5) (drill 0.8)) (pad "2" thru_hole circle (at 1 0) (size 1.5 1.5) (drill 0.8))'
+    m = lambda n, z, hide="": f'(model "${{KIPRJMOD}}/3d/{n}.step" {hide} (offset (xyz 0 0 {z})) (scale (xyz 1 1 1)) (rotate (xyz 0 0 0)))'
+    f = [_fp("x:SW_ODD", "SW1", pads=pins), _fp("x:ODD", "U1", at="8 0"),
+         _fp("x:PinSocket_2x04_P2.00mm_Vertical_SMD", "J6", at="-8 0", extra=m("RADAR", 8.65) + m("791091003", 0.3) + m("OLD", 20, "(hide yes)"))]
+    b = _mini(*f)
+    assert {p["ref"]: p["height"] for p in b["parts"]} == {"SW1": 8.5, "U1": 3.0, "J6": 8.5}
+    assert _parts(b)["J6"]["carries"] == [{"model": "RADAR", "from": 8.65}] and any("J6" in w and "RADAR from about 8.65" in w for w in b["warnings"])
+    assert {p["height"] for p in kicad.read_board(b["file"], default_height=2.0)["parts"]} == {2.0}
+    b = kicad.read_board(b["file"], heights={"J6": 12.0})
+    assert "carries" not in _parts(b)["J6"] and not any("RADAR" in w for w in b["warnings"])
+
+
 def test_leads_stand_as_far_as_their_part_leaves_them():
     pins = lambda d: f'(pad "1" thru_hole circle (at -1 0) (size 1.5 1.5) (drill {d})) (pad "2" thru_hole circle (at 1 0) (size 1.5 1.5) (drill {d}))'
     parts = [_fp("Connector_JST:JST_PH_S2B-PH-K_1x02_P2.00mm_Horizontal", "J5", pads=pins(0.75)), _fp("x:TGS5141", "U16", at="8 0", pads=pins(0.8)),

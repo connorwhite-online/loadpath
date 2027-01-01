@@ -43,7 +43,8 @@ What is read, and where each number comes from (every part says, in
   field on the footprint, else the package's standard maximum seated
   height read off its library name (JEDEC outlines, chip sizes, headers,
   common connectors; `_HEIGHTS` lists them with their sources), else
-  `defaultHeight` (3 mm), flagged as assumed. Through-hole leads stand
+  `defaultHeight` (3 mm, and 8.5 mm for a through-hole part, a socket or a
+  header: TALL), flagged as assumed and asked for. Through-hole leads stand
   `leadProtrusion` out of the other face, else what the part's pins leave
   of their own length (`_PINS`, at least 1.5 mm), else 2.5 mm, the most
   IPC-A-610 lets a trimmed lead stand. A plated hole under 0.5 mm is a
@@ -404,7 +405,7 @@ _HEIGHTS = [
     (r"(^|[_:])JST_PH_.*Vertical", 6.00, "JST PH top entry (B..B-PH-K)"),
     (r"(^|[_:])JST_PH_S\d+B-PH-K.*Horizontal", 4.85, "JST PH side entry, through hole (S..B-PH-K; measured)"),
     (r"(^|[_:])JST_GH_.*Vertical", 4.20, "JST GH top entry (BM..B-GHS-TBT; measured)"),
-    (r"(^|[_:])Molex_PicoBlade_53261", 3.40, "Molex PicoBlade 53261 side entry (measured)"),
+    (r"Molex.*?[ _-]53261", 3.40, "Molex PicoBlade 53261 side entry (measured)"),
     (r"(^|[_:])Hirose_FH12-", 2.00, "Hirose FH12 flat-cable socket (its catalogue; the FH12S is 2.4)"),
     (r"(^|[_:])Sensirion_SCD4x", 6.50, "Sensirion SCD4x (its datasheet)"),
     (r"(^|[_:])SW_SPST_B3U", 1.60, "Omron B3U tact switch (measured)"),
@@ -434,6 +435,9 @@ def _lead_length(name: str, t: float) -> tuple:
         if re.search(pat, name.split(":")[-1]):
             return max(LEAD_MIN, round(pin - t, 2)), "its pins' own length, less the board" if pin else "a socket's tabs"
     return LEAD_MAX, "the most IPC-A-610 lets a trimmed lead stand"
+
+
+TALL = 8.5          # mm: a 2.54 mm header's height, for a through-hole part or a socket nothing else is known of
 
 
 def _family(fp: str, ref: str) -> str:
@@ -775,7 +779,7 @@ def _model_transform(node):
 # --- the board ---------------------------------------------------------------------
 
 def read_board(path, *, models=None, heights=None, power=None, max_temp=None, masses=None,
-               default_height: float = 3.0, lead_protrusion=None, edge_reach: float = 2.0,
+               default_height: float | None = None, lead_protrusion=None, edge_reach: float = 2.0,
                copper_fill: float = 0.5, connectors=None, use_models: bool = True) -> dict:
     """Read a .kicad_pcb. See the module docstring. heights, power, max_temp,
     masses: {reference: value} (mm, W, C, g) over what the file says, a height
@@ -910,11 +914,16 @@ def read_board(path, *, models=None, heights=None, power=None, max_temp=None, ma
     ask = _heights_wanted(parts)
     if ask:
         n = sum(len(a["refs"]) for a in ask)
-        warnings.append(f"{n} parts have no model, no Height field and no known package: {default_height:g} mm is assumed, which may be SHORT of the part. "
+        warnings.append(f"{n} parts have no model, no Height field and no known package: a height is assumed, which may be SHORT of the part. "
                         "Give heights for " + "; ".join(
                             f"{', '.join(a['refs'][:12])}{' ...' if len(a['refs']) > 12 else ''} ({a['part'] or a['value'] or a['footprint'].split(':')[-1]}, "
-                            f"{a['plan'][0]:g} x {a['plan'][1]:g} mm{', of its pads alone' if a['planFrom'] == 'pads' else ''}"
+                            f"assumed {a['assumed']:g}, {a['plan'][0]:g} x {a['plan'][1]:g} mm{', of its pads alone' if a['planFrom'] == 'pads' else ''}"
                             f"{', perhaps %g by the name of its model' % a['hint'][0] if a.get('hint') else ''})" for a in ask[:12]) + (f"; and {len(ask) - 12} more kinds" if len(ask) > 12 else ""))
+    for p in parts:
+        if p.get("carries") and p["heightFrom"] != "3D model":
+            warnings.append(f"{p['ref']}: its footprint stands something on it ({', '.join('%s from about %g mm' % (c['model'], c['from']) for c in p['carries'])}), which is "
+                            f"not in the board file and not in this reading, so the board is taller here than the {p['height']:g} mm read: make it a component of its own, "
+                            "or give a height to its top")
     if unfitted:
         warnings.append(f"{len(unfitted)} footprints are marked not fitted (do not populate) and have no body here; name one in heights to stand it up: "
                         + ", ".join(unfitted[:20]) + (" ..." if len(unfitted) > 20 else ""))
@@ -1091,7 +1100,7 @@ def _footprint(fp, to_board, t, bdir, models, heights, power, max_temp, masses, 
     # height: the brief, the footprint's field, its 3D model, its package
     height, h_from, hull = None, None, None
     model_file, body_mesh = None, None
-    said = _height_field(pr)
+    told_h, said = heights.get(ref), _height_field(pr)
     if ref in heights:
         height, h_from = float(size_given[2] if size_given is not None else heights[ref]), "brief"
     elif said is not None:
@@ -1155,7 +1164,9 @@ def _footprint(fp, to_board, t, bdir, models, heights, power, max_temp, masses, 
         if h is not None:
             height, h_from = h, f"package: {why}"
     if height is None:
-        height, h_from = float(default_height), "assumed"
+        # what stands on pins is rarely low: all 14 such parts on evals/boards.py's boards that no name told stand over 3 mm, 13 of them under 8.5
+        tall = tht or re.search(r"(?i)PinSocket|PinHeader|Socket_", lname)
+        height, h_from = float(default_height if default_height is not None else TALL if tall else 3.0), "assumed"
     if height <= 0 and hull is None:
         return None
     told = ((conn_over or {}).get(ref) or {}).get("type")
@@ -1204,7 +1215,11 @@ def _footprint(fp, to_board, t, bdir, models, heights, power, max_temp, masses, 
            "z": ([round(t, 4), round(t + height, 4)] if side == "top" else [round(-height, 4), 0.0]),
            "mass": round(mass_g * 1e-3, 7), "massFrom": m_from, "throughHole": tht, "pads": pads_b}
     # the models the footprint shows, by name and by how far off the face each stands: the files are mostly not here, the names are
-    shown = [(re.split(r"[/\\]", os.path.splitext(str(m[1]))[0])[-1], float(_model_transform(m)[2][2])) for m in _all(fp, "model") if not _flag(m, "hide")]
+    shown = sorted(((re.split(r"[/\\]", os.path.splitext(str(m[1]))[0])[-1], float(_model_transform(m)[2][2])) for m in _all(fp, "model") if not _flag(m, "hide")),
+                   key=lambda m: m[1])
+    on_it = [{"model": n, "from": round(z, 2)} for n, z in shown if z > shown[0][1] + 3.0]
+    if on_it and told_h is None:
+        rec["carries"] = on_it
     if shown and h_from == "assumed":
         hint, why = _name_height(shown[0][0])
         rec["modelName"] = shown[0][0]
@@ -1440,7 +1455,7 @@ def load_board(spec, base_dir=None):
     conns = {r: v for r, v in (o.get("connectors") or {}).items()}
     return read_board(f, models=mdirs, heights=o.get("heights"), power=o.get("power"),
                       max_temp=o.get("maxTemp"), masses=o.get("masses"),
-                      default_height=float(o.get("defaultHeight", 3.0)),
+                      default_height=o.get("defaultHeight"),
                       lead_protrusion=o.get("leadProtrusion"),
                       edge_reach=float(o.get("edgeReach", 2.0)), copper_fill=float(o.get("copperFill", 0.5)),
                       connectors=conns, use_models=bool(o.get("useModels", True)))

@@ -3711,7 +3711,7 @@ _KICAD = {"anyOf": [{"type": "string", "description": "the .kicad_pcb file"}, {"
     "separate": {"type": "array", "items": {"type": "string"},
                  "description": "more parts (references) to make components of their own, installed on the "
                                 "board (connectors and parts with power always are)"},
-    "defaultHeight": {**_POS, "description": "mm for a part with no model, field or known package (default 3; "
+    "defaultHeight": {**_POS, "description": "mm for a part with no model, field or known package (default 3, and 8.5 for a through-hole part or a socket; "
                                              "each one is listed)"},
     "leadProtrusion": {"anyOf": [{"type": "number", "minimum": 0}, {**_REF_MAP}],
                        "description": "mm through-hole leads stand out of the far face, for all or by reference (default: a header's or "
