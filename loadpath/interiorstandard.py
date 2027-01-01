@@ -787,8 +787,29 @@ def standing(mesh, axis: int, side: int, step: float = 0.3) -> list[dict]:
     return tips
 
 
+def _along(nv, h, cell, lo, hi, patch, steps) -> np.ndarray:
+    """The gaps of `patch` and those `steps` cells on between the same two walls: each wall within a cell's width of where it was
+    one cell back (45 degrees), so a gap that ends at the ribs' tops goes no further."""
+    at, got, edge = {}, set(patch.tolist()), list(patch)
+    for a, q in enumerate(cell.tolist()):
+        at.setdefault(q, []).append(a)
+    for _ in range(steps):
+        new = []
+        for a in edge:
+            u, v = divmod(int(cell[a]), nv)
+            for q in ((u - 1, v), (u + 1, v), (u, v - 1), (u, v + 1)):
+                for e in at.get(q[0] * nv + q[1], ()) if 0 <= q[1] < nv else ():
+                    if e not in got and abs(lo[e] - lo[a]) <= h and abs(hi[e] - hi[a]) <= h:
+                        got.add(e)
+                        new.append(e)
+        edge = new
+    return np.array(sorted(got))
+
+
 def _slots(r, b) -> list[dict]:
-    """The narrow air gaps of a part, widest patch first (see `slots`)."""
+    """The narrow air gaps of a part, widest patch first (see `slots`). Only the foot of a gap, where both ribs' blends run in
+    under a gap wider than the ribs, is none: powder falls out of what opens upward (read on sections of the 67 mm puck,
+    1.2 mm ribs 2.0 apart, 1.1 at the floor)."""
     from scipy import ndimage
 
     from .interior import TOUCH, Columns, _shared
@@ -798,6 +819,7 @@ def _slots(r, b) -> list[dict]:
         i = np.flatnonzero(c.cell[1:] == c.cell[:-1])
         wide, side = c.lo[i + 1] - c.hi[i], np.minimum((c.hi - c.lo)[i], (c.hi - c.lo)[i + 1])
         ok = (wide > TOUCH) & (wide < side)
+        every, thick, kept = (c.cell[i], c.hi[i], c.lo[i + 1]), side, np.flatnonzero(ok)
         i, wide, side = i[ok], wide[ok], side[ok]
         air = Columns(k, c.u0, c.v0, c.h, c.nu, c.nv, c.cell[i], c.hi[i], c.lo[i + 1])
         free = np.ones(len(i), bool)                    # a lip's groove or a seat has its part in it
@@ -805,7 +827,7 @@ def _slots(r, b) -> list[dict]:
             free &= _shared(air, r.cols(o, k))[0] <= TOUCH
         if not free.any():
             continue
-        air, wide, side = air.take(free), wide[free], side[free]
+        air, wide, side, kept = air.take(free), wide[free], side[free], kept[free]
         m = air.mask()
         lab, n = ndimage.label(m)
         own, deep = lab.ravel()[air.cell], (2 * c.h * ndimage.distance_transform_edt(m) - c.h).ravel()[air.cell]
@@ -813,6 +835,9 @@ def _slots(r, b) -> list[dict]:
             j = np.flatnonzero(own == q)
             w, d = float(np.median(wide[j])), float(deep[j].max())
             if d > w + c.h:
+                g = _along(c.nv, c.h, *every, kept[j], int(math.ceil(d / c.h)))
+                if np.median((every[2] - every[1])[g]) >= np.median(thick[g]):
+                    continue
                 a = j[len(j) // 2]
                 out.append({"width": round(w, 2), "depth": round(d, 2), "area": round(len(j) * c.h ** 2, 1),
                             "beside": round(float(np.median(side[j])), 2),

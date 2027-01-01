@@ -356,6 +356,18 @@ def test_two_ribs_too_close_to_clear_of_powder_fail(gap, process, filled, verdic
         assert r["value"] == 1 and "0.6 mm wide" in r["why"] and r["at"][1] == pytest.approx(16.5, abs=0.1)
 
 
+@pytest.mark.parametrize("gap, verdict", [(2.0, "pass"), (1.0, "fail")])
+def test_the_blended_foot_of_a_wide_gap_is_no_slot(gap, verdict):
+    # the 67 mm puck's ribs: 1.2 wide and 2.0 apart, their feet 0.9 to a side wide at the floor; 1.0 apart is one all the same
+    import manifold3d as m3
+    rib = [(0, 0), (1.2, 0), (1.2, 8), (0, 8)]
+    foot = [(-0.45, 0), (1.65, 0), (1.65, 1.2), (1.2, 1.7), (0, 1.7), (-0.45, 1.2)]
+    one = (m3.CrossSection([rib]) + m3.CrossSection([foot])).extrude(10).rotate((90, 0, 0))
+    p = product(shell(1.5) + one.translate((30, 20, 1.4)) + one.translate((31.2 + gap, 20, 1.4)), [BLOCK])
+    p["parts"][0]["process"] = "sls"
+    assert std.slots(_Reading(p, None))["rows"][0]["verdict"] == verdict
+
+
 @pytest.mark.parametrize("tall, count", [(0.0, 0), (0.15, 0), (0.5, 1)])
 def test_a_rib_with_a_saw_tooth_top_fails(tall, count):
     # teeth 0.8 mm long down one edge of a sloped top; below what a printed face can be out they do not count
