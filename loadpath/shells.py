@@ -2176,11 +2176,14 @@ def _no_slivers(m, whole, n, w, over):
     def opened(c):                              # (round: a square join grows a wedge's sharp tip back)
         return c.offset(-r, m3d.JoinType.Miter, 4.0).offset(r + 0.02, m3d.JoinType.Round, 2.0, 48)
 
+    def corners(c0):                            # its own square ones: a circle in a sharper one leaves more than 0.215 r^2
+        return sum((q for q in (c0 - opened(c0)).decompose() if q.area() < 0.25 * r * r), m3d.CrossSection())
+
     def thin(a, b):                             # what is thinner anywhere from a to b
         out = m3d.CrossSection()
         for z in np.linspace(a, b, 5)[1:-1]:
             c, c0 = up.slice(float(z)), was.slice(float(z))
-            out = out + (c - opened(c) - (c0 - opened(c0)).offset(0.02, m3d.JoinType.Miter, 2.0))
+            out = out + (c - opened(c) - corners(c0).offset(0.02, m3d.JoinType.Miter, 2.0))
         return out
     keep = up.slice(0.5 * sum(over)) - thin(*over)
     if keep.is_empty():
