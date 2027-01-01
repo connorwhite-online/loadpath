@@ -7652,6 +7652,34 @@ def test_section_bumps_keep_full_walk_and_uv_across_strips(axis, rational, sampl
             assert row["uv"] == (uv if value else None)
 
 
+@pytest.mark.parametrize("axis", ["u", "v"])
+def test_section_bumps_check_transverse_speed_against_the_whole_cut(axis):
+    from contextlib import nullcontext
+    from unittest.mock import patch
+
+    # At the straight edge of a tapered plane the walk speed is one.
+    # The transverse speed can collapse at the far edge or between
+    # two regular ends. Strip medians would miss either collapse.
+    u, v = np.mgrid[0.:1.:4j, 0.:1.:4j]
+    t = np.linspace(0., 1., 257)
+    profiles = [(1 - (1 - end)*u, 1 - (1 - end)*t) for end in (.4, .2, .1)]
+    # Cubic Bernstein coefficients of 1 - 4*.95*t*(1-t).
+    middle = 1 - 4*.95/3
+    profiles.append((np.array([1., middle, middle, 1.])[:, None], 1 - 4*.95*t*(1-t)))
+    for width, expected in profiles:
+        poles = np.stack((u, v * width, np.zeros_like(u)), axis=-1)
+        panel = SU.Surface(poles if axis == "u" else poles.swapaxes(0, 1))
+        fails = expected.min() < C.SINGULAR * np.median(expected)
+        outcome = pytest.raises(ValueError, match="singular") if fails else nullcontext()
+        with patch.object(SU, "_BASIS_CACHE_MAX_ENTRY", 4096), patch.object(
+                np, "median", wraps=np.median) as median, outcome:
+            C.section_bumps_both(panel, axis, [0.], len(expected))
+        if expected.min() < C.SINGULAR:
+            np.testing.assert_allclose(median.call_args.args[0], expected, rtol=1e-13, atol=0.)
+        else:
+            median.assert_not_called()
+
+
 def test_section_bumps_require_regular_open_sections():
     plane = _graph(lambda x, y: 0., 0., 1., 0., 1.)
     assert C.section_bumps(plane, "v", [.5], 5) == [{"section": .5, "deg": 0., "uv": None}]

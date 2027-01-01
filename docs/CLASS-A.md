@@ -12568,6 +12568,20 @@ Peak traced memory stayed at 48 MB. All 8,536 directional readings
 and locations matched across the six windows, two alternative
 windshield fits and finer checks of cuts straddling the limit.
 
+For dense scans the diagnostic now keeps only the range of transverse
+speeds while that range rules out a collapse on every cut. If it
+cannot, the scan recovers earlier strips and checks each complete
+row against its own median. Visiting both ends first limits the
+extra work on a taper. A narrow spot inside a face can still require
+repeating most of the derivative work.
+
+Against `40fc4b08`, peak traced allocations on the reopened two-axis
+windshield fell from 48.1 to 39.1 MB walking U and 46.9 to 34.8 MB
+walking V (17 cuts from 0.5 to 0.75, 262,145 stations, both walks).
+Time varied by case. All 904 dense windshield readings and 1,228
+readings across the six windows and their alternative fits matched
+in angle and location. The diagnostic leaves the grade unchanged.
+
 ### How deep a wave inside a face is
 
 `surface-check` also reports `faceWiggle` (`loadpath/facewiggle.py`). The `wiggle` row says that a face's

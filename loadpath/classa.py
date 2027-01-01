@@ -156,6 +156,8 @@ uneven sections, trimmed and closed rows and the Carrera fitting trials.
 Dense section scans are checked against full curvature grids on open
 splines, rational patches and the six reopened Carrera windows. Paired
 walks are checked against scanning from each end separately.
+Streaming transverse speed bounds are checked against full section
+medians on tapered patches and dense cuts on the Carrera windshield.
 Sharing the best score across directions is checked against separate
 searches on the Carrera grids and on ties below the grade limit.
 Scanning inwards from both edges is checked against row order on
@@ -5813,7 +5815,7 @@ def _section_bump_walks(surface, axis, sections, samples, directions):
 
 
 def _section_combs(e, axis, cuts, along):
-    """Stream derivative grids, retaining both speeds for the singularity test."""
+    """Stream derivative grids, retaining transverse speeds only for a possible collapse."""
     from OCP.Precision import Precision
     from .surfacing import _BASIS_CACHE_MAX_ENTRY, _probe_block_size, _probe_blocks
 
@@ -5823,11 +5825,11 @@ def _section_combs(e, axis, cuts, along):
     if len(cuts) == 1:
         cuts = cuts.repeat(2)
     speed, curvature = np.empty((2, len(cuts), len(along)))
-    across = np.empty_like(speed)
     # Budget for the derivative grids, the basis and the U projection.
     width = max(len(cuts), e.A.shape[a], e.A.shape[1])
     block = _probe_block_size(width * e.A.shape[2] * e.A.itemsize)
-    for cols in _probe_blocks(len(along), block):
+
+    def strip(cols):
         u, v = (along[cols], cuts) if a == 0 else (cuts, along[cols])
         D = e.grid_derivs(u, v, order=2) if e.rational else _open_comb_derivs(e, u, v, _BASIS_CACHE_MAX_ENTRY)
         # A single cut has zero transverse extent. Both tangent scales
@@ -5836,10 +5838,36 @@ def _section_combs(e, axis, cuts, along):
                                    1., 1., Precision.Confusion_s()**2, None)
         if combs is None:
             raise ValueError("singular surface on a sampled section")
-        for dst, src in zip((speed, across, curvature), (combs[a][0], combs[1-a][0], combs[a][1])):
-            dst[:, cols] = src.reshape(len(u), len(v)).swapaxes(a, 1)
-        del D, combs
+        return tuple(x.reshape(len(u), len(v)).swapaxes(a, 1)
+                     for x in (combs[a][0], combs[a][1], combs[1-a][0]))
+
+    across = None
+    low, high = np.inf, 0.
+    # A taper can first show its full range at opposite edges. Visit
+    # both ends before the interior to avoid replaying most of a cut.
+    strips = list(_probe_blocks(len(along), block))
+    if len(strips) > 2:
+        strips.insert(1, strips.pop())
+    for i, cols in enumerate(strips):
+        speed[:, cols], curvature[:, cols], transverse = strip(cols)
+        if transverse.shape == speed.shape:
+            across = transverse
+            break
+        if across is None:
+            # The largest speed bounds every cut's median. If the range
+            # ever permits a collapse, recover earlier strips with the
+            # same matrix shapes and keep the remaining speeds directly.
+            low, high = min(low, transverse.min()), max(high, transverse.max())
+            if low < SINGULAR * high:
+                across = np.empty_like(speed)
+                for prior in strips[:i]:
+                    across[:, prior] = strip(prior)[2]
+        if across is not None:
+            across[:, cols] = transverse
+        del transverse
     for speeds in (speed, across):
+        if speeds is None:
+            continue
         for row in speeds:
             low = row.min()
             if low < SINGULAR * row.max() and low < SINGULAR * np.median(row):
