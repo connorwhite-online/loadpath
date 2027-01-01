@@ -1,11 +1,11 @@
 """Development boards by name, and a parts list beside its .kicad_pcb (loadpath/devboards.py).
 # ci-group: study
 
-The 20 boards of #271, 2026-12-31, worst distance from a second source of the same maker, mm. From files, against the maker's dimensioned drawing: UNO R4 Minima, UNO R4 WiFi,
+The 21 boards of #271, 2026-12-31, worst distance from a second source of the same maker, mm. From files, against the maker's dimensioned drawing: UNO R4 Minima, UNO R4 WiFi,
 Nano 33 BLE Rev2, Nano Matter 0.01 (outline, holes), UNO R3 0.01 (holes), 0.2 (USB-B's front) and 0.4 (the jack's, both read off the drawing); Nano 0.22 (the drawing
 prints its 17.78 width as 18); Pro Micro RP2350 and ESP32-C3 0.08 (USB's front, printed to 0.05 in); Pro Micro RP2040 has no second source but its own panel file. From drawings:
 ESP32-DevKitC V4 0.1, LOLIN S2 Mini 0.00 (outline; its USB and buttons are off a photograph alone), four XIAOs 0.06 between two footprints and 0.3 to the pin-out picture,
-Pi Zero and Zero W 0.01, Teensy 4.0 and 4.1 0.12; the ESP32-C3-DevKitM-1's module reads 0.04 off its datasheet's size and has no other. Left out: the Nano 33 IoT, whose
+Pi Zero and Zero W 0.01, NanoPi NEO Air 0.00 (its page's 40 x 40), Teensy 4.0 and 4.1 0.12; the ESP32-C3-DevKitM-1's module reads 0.04 off its datasheet's size and has no other. Left out: the Nano 33 IoT, whose
 board file is 44.00 long and whose drawing says 43.16. The UNO R4s' drawings print 1 mm for a laminate modelled 1.61 and 1.69.
 
 Measured 2026-12-31, mm, `python tools/devboards_from_cad.py --steps DIR --check` on the makers' own STEP files, 21 boards (19 of Adafruit's, 2 of
@@ -58,7 +58,7 @@ def line(name, n=1, **kw):
     ("Arduino Uno R3", "uno-r3"), ("Arduino UNO Rev3", "uno-r3"), ("Arduino UNO R4 Minima", "uno-r4-minima"), ("Arduino UNO R4 Wi-Fi", "uno-r4-wifi"),
     ("Seeed XIAO RP2040", "xiao-rp2040"), ("XIAO RP2350", "xiao-rp2350"), ("Seeed Studio XIAO ESP32-C3", "xiao-esp32c3"), ("XIAO ESP32C6", "xiao-esp32c6"),
     ("Raspberry Pi Zero", "pi-zero"), ("Raspberry Pi Zero, 1 GHz ought to be enough for anybody.", "pi-zero"), ("Raspberry Pi Zero W", "pi-zero-w"), ("Raspberry Pi Zero WH", "pi-zero-w"),
-    ("Raspberry Pi Zero 2 WH", "pi-zero-2-w"), ("Teensy 4.0", "teensy-4.0"), ("PJRC Teensy 4.1 with pins", "teensy-4.1"), ("Lolin/WeMos ESP32-S2 Mini", "lolin-s2-mini"),
+    ("Raspberry Pi Zero 2 WH", "pi-zero-2-w"), ("Teensy 4.0", "teensy-4.0"), ("PJRC Teensy 4.1 with pins", "teensy-4.1"), ("Lolin/WeMos ESP32-S2 Mini", "lolin-s2-mini"), ("NanoPi Neo Air", "nanopi-neo-air"),
     ("ESP32-DevKitC-32E (ESP32-WROOM-32)", "esp32-devkitc-v4"), ("ESP32-C3-DevKitM-1", "esp32-c3-devkitm-1"),
     ("SparkFun Pro Micro - RP2040", "pro-micro-rp2040"), ("SparkFun Pro Micro RP2350", "pro-micro-rp2350"), ("SparkFun Pro Micro - ESP32-C3", "pro-micro-esp32-c3")])
 def test_a_board_by_its_name(name, board):
@@ -68,7 +68,7 @@ def test_a_board_by_its_name(name, board):
 
 
 @pytest.mark.parametrize("name", [
-    "XIAO", "XIAO ESP32S3 Sense", "Seeed XIAO ESP32S3 Plus", "XIAO RP2040 Plus", "XIAO SAMD21", "Teensy", "Teensy 3.2", "ESP32-DevKitC V4", "ESP32-DevKitC-VE", "ESP32-DevKitC-32UE", "ESP32-C3-DevKitC-02", "ESP32 S2 Mini",
+    "XIAO", "XIAO ESP32S3 Sense", "Seeed XIAO ESP32S3 Plus", "XIAO RP2040 Plus", "XIAO SAMD21", "Teensy", "Teensy 3.2", "NanoPi NEO", "NanoPi R4S", "ESP32-DevKitC V4", "ESP32-DevKitC-VE", "ESP32-DevKitC-32UE", "ESP32-C3-DevKitC-02", "ESP32 S2 Mini",
     "Raspberry Pi Zero or Zero 2 W", "QT Py", "Raspberry Pi Pico, 2 pcs", "Raspberry Pi Pico WH",
     "Raspberry Pi 3", "Raspberry Pi 3 Model B", "Raspberry Pi 3 Model A+", "Raspberry Pi 4 Model A", "Raspberry Pi 400", "Raspberry Pi Compute Module 4", "Orange Pi 5",
     "Raspberry Pi 4 or 5", "Raspberry Pi 4 / Raspberry Pi 5",

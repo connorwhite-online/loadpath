@@ -96,8 +96,8 @@ The large size errors are what a list cannot hold: the multisensor's board file 
 give no height for its headers, and the Omi's motor is bigger in its CAD than on its own list. For the Ubo's side board the 8.6 mm is the other way round: our
 interior case trims it, and the size read here is the whole file's.
 
-Of the 194 lines to be placed in 30 published lists, 54 come back drawn: 1 with every figure from a source, 38 with something assumed and said,
-12 with a question open, 3 as a box of the size on the list. It was 25 before partlib.py had modules, key switches and encoders. The other 138 are asked
+Of the 194 lines to be placed in 30 published lists, 62 come back drawn: 1 with every figure from a source, 47 with something assumed and said,
+11 with a question open, 3 as a box of the size on the list. It was 25 before partlib.py had modules, key switches and encoders, and 55 before the 21 boards of #271. The other 132 are asked
 about; most are a product's own boards, development boards devboards.py does not have, and names that say no size.
 
 Planned with `loadpath enclosure` (no `--run`; 4 cores, 15 GB, one at a time) beside our hand-written briefs for the same products, which have the makers'

@@ -4724,6 +4724,78 @@
    ],
    "maxTemp": [85, "the board's own operating limit, https://github.com/arduino/docs-content (CC-BY-SA 4.0), commit 35a348a5, nano-r4/datasheet"]
   },
+  "nanopi-neo-air": {
+   "name": "NanoPi NEO Air",
+   "maker": "FriendlyElec",
+   "numbers": [],
+   "version": "v1.1",
+   "source": "NanoPi NEO Air V1.1 1708 dimensions, https://wiki.friendlyelec.com/wiki/images/5/5f/NanoPi-NEO-AIR-1608-dimensions.png; which side the parts are on: https://wiki.friendlyelec.com/wiki/images/thumb/0/0a/NanoPi-NEO-AIR-layout.jpg/600px-NanoPi-NEO-AIR-layout.jpg",
+   "read": "2026-12-31",
+   "from": "datasheet",
+   "size": [40.0, 40.0, 1.6],
+   "outline": [-20.0, -20.0, 20.0, 20.0, 2.3],
+   "holes": [[-17.7, -17.7, 3.2], [-17.7, 17.7, 3.2], [17.7, -17.7, 3.2], [17.7, 17.7, 3.2]],
+   "rows": [[-13.97, 18.73, 2.54, 0.0, 12, 1.0], [-13.97, 16.19, 2.54, 0.0, 12, 1.0], [-13.97, -18.73, 2.54, 0.0, 12, 1.0], [-3.81, -16.19, 2.54, 0.0, 8, 1.0]],
+   "parts": [[-8.95, -14.84, 1.6, 2.5, -1.81, 2.8], [3.22, -14.18, 1.6, 15.39, -2.2, 3.1], [16.91, -13.52, 1.6, 20.0, -9.51, 2.85], [-19.41, -5.69, 1.6, -16.58, -2.6, 2.4], [-11.18, -1.41, -1.4, 2.83, 12.53, 0.0], [7.24, -0.3, -1.2, 16.25, 12.99, 0.0]],
+   "ports": [
+    {
+     "id": "usb-micro-b",
+     "kind": "usb-micro-b",
+     "face": "-x",
+     "at": [-20.79, -10.33, 2.875],
+     "mouth": [[-2.65, -1.474], [-3.577, -1.126], [-3.701, -0.976], [-3.974, -0.41], [-3.974, 0.69], [-3.596, 1.111], [-3.1, 1.474], [3.1, 1.474], [3.596, 1.111], [3.974, 0.69], [3.974, -0.41], [3.689, -0.997], [3.474, -1.192], [2.65, -1.474]],
+     "body": [
+      [
+       "x",
+       -20.79,
+       -15.33,
+       [[-12.98, 1.401], [-13.907, 1.749], [-14.031, 1.899], [-14.304, 2.465], [-14.304, 3.565], [-13.926, 3.986], [-13.43, 4.349], [-7.23, 4.349], [-6.734, 3.986], [-6.356, 3.565], [-6.356, 2.465], [-6.641, 1.878], [-6.856, 1.683], [-7.68, 1.401]]
+      ]
+     ]
+    },
+    {
+     "id": "microsd",
+     "kind": "microsd",
+     "face": "+x",
+     "at": [19.87, 5.8, 2.54],
+     "mouth": [-7.2, -0.94, 7.2, 0.94, 0.0],
+     "body": [
+      [
+       "x",
+       6.02,
+       19.87,
+       [-1.4, 1.6, 13.0, 3.48, 0.0]
+      ]
+     ]
+    },
+    {
+     "id": "dvp",
+     "kind": "ffc",
+     "face": "-x",
+     "at": [-20.0, 6.2, 2.6],
+     "mouth": [-8.2, -1.0, 8.2, 1.0, 0.0],
+     "body": [
+      [
+       "x",
+       -20.0,
+       -14.6,
+       [-2.0, 1.6, 14.4, 3.6, 0.0]
+      ]
+     ]
+    }
+   ],
+   "mass": [7.5, "without pin headers, https://wiki.friendlyelec.com/wiki/index.php/NanoPi_NEO_Air"],
+   "maxTemp": [70, "its working temperature, https://wiki.friendlyelec.com/wiki/index.php/NanoPi_NEO_Air"],
+   "assumed": {
+    "thickness": "1.6 mm, the commonest laminate: the drawing gives none",
+    "hole diameter": "3.2 mm read off the drawing, within 0.1 mm: it prints none",
+    "corners": "2.3 mm round, about the holes, as in the maker's photograph; the drawing has none",
+    "usb-micro-b height": "2.95 mm high from 0.2 mm below the board's face, and its keystone section, as the micro-B receptacle of Adafruit's models (4UCONN 20329, 4888 ItsyBitsy RP2040.step); the maker's drawing gives its place, width and overhang",
+    "microsd height": "1.88 mm, as the socket of Adafruit's 4682 Micro SD Breakout.step. The card stands 2.4 mm past the board's edge in the drawing, and is not drawn here",
+    "part heights": "none is published: the camera's socket 2.0 mm, the radio's can 1.5, the memories 1.2 and the processor under the board 1.4",
+    "drawn positions": "what the drawing gives no number for is read off it at 15.2 px/mm, within 0.1 mm"
+   }
+  },
   "pi-3b-plus": {
    "name": "Raspberry Pi 3 Model B+",
    "maker": "Raspberry Pi",

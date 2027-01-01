@@ -73,12 +73,12 @@ _KEYS = {
     "uno-r3": ("uno r3", "atmega328 atmega328p dip"), "uno-r4-minima": ("uno r4 minima", "ra4m1"), "uno-r4-wifi": ("uno r4 wifi", "ra4m1 esp32s3"),
     "xiao-rp2040": ("xiao rp2040", ""), "xiao-rp2350": ("xiao rp2350", ""), "xiao-esp32c3": ("xiao esp32c3", ""), "xiao-esp32c6": ("xiao esp32c6", ""),
     "pi-zero": ("pi zero", "v1.2 v1.3 bcm2835"), "pi-zero-w": ("pi zero w", "v1.1 bcm2835"), "teensy-4.0": ("teensy 4.0", ""), "teensy-4.1": ("teensy 4.1", ""),
-    "lolin-s2-mini": ("s2 mini", "esp32 esp32s2"), "esp32-devkitc-v4": ("devkitc wroom32", "esp32 v4"), "esp32-c3-devkitm-1": ("esp32c3 devkitm1", "v1 v1.0 mini1"),
+    "nanopi-neo-air": ("nanopi neo air", "friendlyarm"), "lolin-s2-mini": ("s2 mini", "esp32 esp32s2"), "esp32-devkitc-v4": ("devkitc wroom32", "esp32 v4"), "esp32-c3-devkitm-1": ("esp32c3 devkitm1", "v1 v1.0 mini1"),
     "pro-micro-rp2040": ("pro micro rp2040", ""), "pro-micro-rp2350": ("pro micro rp2350", ""), "pro-micro-esp32-c3": ("pro micro esp32c3", "")}
 # a name others use too: whose board it has to be said to be. Without it a "nano" is no board's name, and a "Pro Micro RP2040" may be a copy's
 _WHOSE = {"nano": "arduino", "lolin-s2-mini": "lolin wemos", "pro-micro-rp2040": "sparkfun", "pro-micro-rp2350": "sparkfun", "pro-micro-esp32-c3": "sparkfun"}
 _MAKERS = {"Seeed Studio": "seeed seeedstudio studio", "Adafruit": "adafruit industries", "Arduino": "arduino", "Raspberry Pi": "raspberry pi",
-           "Espressif": "espressif systems", "SparkFun": "sparkfun electronics", "PJRC": "pjrc", "WEMOS": "wemos lolin"}
+           "Espressif": "espressif systems", "SparkFun": "sparkfun electronics", "PJRC": "pjrc", "FriendlyElec": "friendlyelec", "WEMOS": "wemos lolin"}
 _HARMLESS = set("board boards dev development module microcontroller mcu wifi wi fi ble bluetooth lora the a an with and by of iot main controller genuine "
                 "official original new series flash psram no low power tiny compact stemma qwiic usb c usbc type 1x x1 pcs pc qty wireless computer sbc single ram memory".split())
 _HARMLESS_LIKE = re.compile(r"^(\d+[mg]b|n\d+(r\d+v?)?|dual|core)$")
@@ -87,7 +87,7 @@ _HARMLESS_LIKE = re.compile(r"^(\d+[mg]b|n\d+(r\d+v?)?|dual|core)$")
 _OTHERS = {"feather-esp32-s3": {"4mb", "2mb"}, "qt-py-esp32-s3": {"4mb", "2mb"}}
 # a family's name alone: enough to know a board is meant, not which
 _FAMILIES = [("xiao",), ("qt", "py"), ("feather",), ("itsybitsy",), ("pi", "zero"), ("pi", "pico"), ("raspberry", "pi"), ("raspberry", "pico"), ("pico2",), ("pi3",), ("pi4",), ("pi5",),
-             ("pico", "w"), ("nano", "arduino"), ("nano", "esp32"), ("nano", "33"), ("arduino",), ("huzzah32",), ("kb2040",), ("uno", "r4"), ("pro", "micro"), ("teensy",), ("nano", "33", "ble")]
+             ("pico", "w"), ("nano", "arduino"), ("nano", "esp32"), ("nano", "33"), ("arduino",), ("huzzah32",), ("kb2040",), ("uno", "r4"), ("pro", "micro"), ("teensy",), ("nanopi",), ("nano", "33", "ble")]
 _CHIP_BOARD = re.compile(r"^(esp32\w*|rp2040|rp2350|nrf52840)$")
 # what is made for a board and is not one
 _FOR_ONE = set("case cable camera hat phat bonnet shield wing featherwing bff cowbell picowbell expansion heatsink cooler display screen adapter charger supply "
@@ -109,7 +109,7 @@ def _words(text) -> list:
                     (r"\brpi\b|raspberrypi", "raspberry pi"), (r"\braspi\b", "raspberry pi"), (r"wroom[\s\-_]*(\d)", r"wroom\1"), (r"huzzah[\s\-_]*32", "huzzah32"),
                     (r"\b(pico|zero|pi)(\d)", r"\1 \2"), (r"\b(\d)(wh?)\b", r"\1 \2"), (r"nrf[\s\-_]*52840", "nrf52840"), (r"\b(rp|kb)[\s\-_]+(\d{4})", r"\1\2"),
                     (r"\bnano[\s\-_]*r4\b", "nano r4"), (r"\buno[\s\-_]*r(?:ev)?[\s.\-_]*([34])\b", r"uno r\1"), (r"\brev[\s.]*(\d)\b", r"rev\1"), (r"\bteensy[\s\-_v]*(\d(?:\.\d)?)\b", r"teensy \1"), (r"\bzero[\s\-_]*(2[\s\-_]*)?wh\b", r"zero \1 w"), (r"devkit[\s\-_]*c[\s\-_]*v[\s\-_]*4\b", "devkitc v4"),
-                    (r"\bdev[\s\-_]*kit[\s\-_]*c\b", "devkitc"), (r"\bwi[\s\-]fi\b", "wifi"),
+                    (r"\bdev[\s\-_]*kit[\s\-_]*c\b", "devkitc"), (r"\bnano[\s\-]*pi\b", "nanopi"), (r"\bwi[\s\-]fi\b", "wifi"),
                     (r"(?:\besp32[\s\-_]*)?wroom[\s\-_]*32[de]?\b", "wroom32"), (r"devkitc[\s\-_]*32[de]\b", "devkitc wroom32"), (r"\besp32s2[\s\-_]*mini\b(?![\s\-_]*\d)", "s2 mini"),
                     (r"\bpro[\s\-_]*micro\b", "pro micro"), (r"\b(?:usb|type)[\s\-_]*c\b", "usbc"), (r"\b(\d+)\s*(mb|m)(it|yte)?\b", r"\1mb"), (r"\b(\d+)\s*gb?(yte)?\b", r"\1gb"), (r"\braspberry[\s\-_]+pico\b", "raspberry pi pico"),
                     # "Pi 4B", "Pi 4 Model B" and "Pi 3 B+" are one token and their letters; "Pico, 2 pcs" is not a Pico 2

@@ -125,11 +125,23 @@ has no height, mass or socket for a part, the line's is taken and named with its
 References on one side only are reported, and so is a line that cannot be the footprint its reference names (0402 against 0805, HDMI
 against USB-C, a fan on U2): nothing is taken from it.
 
-A development board has no board file to give, only a name. `loadpath.devboards.find(line)` knows 32 (`loadpath/data/devboards.json`:
-Adafruit QT Py, Feather, ItsyBitsy and KB2040, Arduino Nano ESP32 and R4, XIAO ESP32S3 and nRF52840, Raspberry Pi Pico 2 W and Zero 2 W,
-ESP32-S3-DevKitC-1), each measured on its maker's own CAD or drawing, which the record names. A name that is nearly one ("XIAO ESP32S3
-Sense") or covers several ("Pico") comes back as a question. `python tools/devboards_from_cad.py --steps DIR --check` measures the
-records against the makers' files again.
+A development board has no board file to give, only a name. `loadpath.devboards.find(line)` knows 53 (`loadpath/data/devboards.json`):
+
+- Adafruit: QT Py, Feather, ItsyBitsy and KB2040, 19 of them;
+- Arduino: UNO R3, R4 Minima and R4 WiFi, Nano, Nano 33 BLE Rev2, Nano Matter, Nano ESP32 and R4;
+- Raspberry Pi: 3B+, 4B, 5, Zero, Zero W, Zero 2 W, and the four Picos;
+- Seeed XIAO: ESP32S3, ESP32C3, ESP32C6, nRF52840, RP2040, RP2350;
+- SparkFun Pro Micro: RP2040, RP2350, ESP32-C3; Teensy 4.0 and 4.1; LOLIN S2 Mini; NanoPi NEO Air;
+- Espressif: ESP32-DevKitC V4 (WROOM-32), ESP32-S3-DevKitC-1, ESP32-C3-DevKitM-1.
+
+Each is measured on its maker's own CAD, board file or drawing, which the record names. A name that is nearly one ("XIAO ESP32S3 Sense"), covers several
+("Arduino Uno", "Teensy") or is used by several makers ("Pro Micro") comes back as a question.
+
+Pin headers decide the box round a small board, so they are the board's own: `headers` is fitted, none or sockets, and `header height` how far they stand off it.
+"with headers", "without headers", "Zero WH" and "10.5 mm headers" on the line are read; so is a maker's number that says it (ABX00071 without, ABX00072 with). `watts` and
+`maxTemp` are there where the maker prints them: every Raspberry Pi but the Picos has its typical bare-board current.
+
+`python tools/devboards_from_cad.py --steps DIR --check` measures the records against the makers' files again.
 
 ## A worked board
 
