@@ -2020,7 +2020,11 @@ def _wall_snaps(gives, ext, C, t, frames, S, allow, seam, o, study, st, goal, w,
                         tried.append(f"{outer}: {k} teeth, none of the sets on a {B['top']:.1f} mm strap holds the seam")
                         continue
                     if give is None:
-                        give = Give(bare_half(ext, C, outer, t, holes), n, t, allow["E"], nu)
+                        try:
+                            give = Give(bare_half(ext, C, outer, t, holes), n, t, allow["E"], nu)
+                        except ValueError as e:                    # (a room sensor's slotted back: the other half, or screws)
+                            tried.append(f"{outer}: {e}")
+                            break
                         A = give.spread([tooth(i) for i in read_at])
                         if A is None:
                             break
