@@ -2799,9 +2799,10 @@ def check_delivered(study_path: str, design_dir: str, quick: bool = False, on_pr
     return out
 
 
-def delivered_surface(halves: dict, whole: str, out_dir: str) -> dict:
+def delivered_surface(halves: dict, whole: str, out_dir: str, steps: dict | None = None) -> dict:
     """The surface of a product as delivered (surfaceread.product): each half's joints, and the rims of the brief's openings and
-    of the snaps' pockets. `halves`: {half: study path}, designed in <out_dir>/design[-half]; `whole`: the product's own study."""
+    of the snaps' pockets. `halves`: {half: study path}, designed in <out_dir>/design[-half]; `whole`: the product's own study;
+    `steps`: {half: what halfstep.write said of its STEP}."""
     import trimesh
 
     from .spec import skin_openings, study_from_dict
@@ -2829,7 +2830,7 @@ def delivered_surface(halves: dict, whole: str, out_dir: str) -> dict:
     for j, (o, d, cut) in enumerate(zip(some, drawn, skin_openings(some, ext, base) if some else ())):
         tools.append({"id": (isinstance(d, dict) and d.get("id")) or f"opening-{j}", "inward": o["inward"], "tool": _tool(cut)})
     ext = getattr(ext, "mesh", None) or _tool(ext)
-    return product(made, ext, tools, read("enclosure.json"), float(skin.get("thickness") or 1.6), base_dir=out_dir)
+    return product(made, ext, tools, read("enclosure.json"), float(skin.get("thickness") or 1.6), base_dir=out_dir, steps=steps)
 
 
 def _designed(sp, design, pitches=None, iterations=None, nonlinear=None, on_progress=None):
@@ -2902,9 +2903,10 @@ def _child(job_path: str):
     from .__main__ import _jsonable
 
     job = json.load(open(job_path))
+    from .halfstep import deliver as _step
     from .skinribs import design as _ribbed
 
-    fn = {"design": _designed, "ribs": _ribbed, "check": check_delivered, "surface": delivered_surface}[job["what"]]
+    fn = {"design": _designed, "ribs": _ribbed, "check": check_delivered, "surface": delivered_surface, "step": _step}[job["what"]]
     kw = dict(job["kw"])
     if job["progress"]:
         kw["on_progress"] = _progress_line
@@ -3024,6 +3026,11 @@ def design_and_check(r: dict, out_dir: str, pitches=None, iterations=None, time_
         if why:
             chk["notRibs"] = why                      # why the general optimizer designed it
         chk["ok"] = bool(chk["ok"] and code in (0, None))
+        # the same half as a STEP solid (halfstep.py), or why there is none: it decides nothing
+        try:
+            chk["step"] = {"ok": False, "path": None, "why": "a quick run writes none"} if quick else _fresh("step", sp, design)
+        except Exception as exc:                          # noqa: BLE001 - the STL is the deliverable
+            chk["step"] = {"ok": False, "path": None, "why": f"{type(exc).__name__}: {exc}"}
         parts[half] = chk
     out = {"ok": all(p.get("ok") for p in parts.values()), "parts": parts}
     snaps = (r["report"].get("split") or {}).get("snaps") or {}
@@ -3046,7 +3053,7 @@ def design_and_check(r: dict, out_dir: str, pitches=None, iterations=None, time_
     out["ok"] = bool(out["ok"] and out["retention"]["ok"])
     # the delivered surface, every bad spot named (surfaceread.py): it does not decide `ok`, and `finished` needs it
     try:
-        out["surface"] = _fresh("surface", halves, r["studyPath"], out_dir)
+        out["surface"] = _fresh("surface", halves, r["studyPath"], out_dir, steps={h: p.get("step") for h, p in parts.items()})
     except Exception as exc:                          # noqa: BLE001 - a reading that cannot run is unread, and says so
         out["surface"] = {"ok": None, "checks": {"surface": f"not read: {type(exc).__name__}: {exc}"}, "findings": [], "notRead": [], "seconds": 0.0}
     # the interior standard (interior.py, docs/INTERIOR.md): strong and untouched outside is not done until the inside
