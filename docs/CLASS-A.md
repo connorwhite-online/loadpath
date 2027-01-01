@@ -12178,6 +12178,31 @@ All 534 grid results matched. At 262,145 stations the same five of
 65 sections in v = 0.5–0.75 exceeded 1° in each direction. The forward
 peak remained 1.0801°.
 
+#### Ruling out bumps on strongly changing form
+
+The cubic trend interpolates both endpoints, so their absolute
+curvature difference bounds its range from below. If even an upper
+bound on the remaining curvature range is strictly smaller, the
+final form test will reject the window. Check this after the chord
+bound and before writing residual turns so a shorter window can still
+read the previous trend. Ties go through the original calculation.
+
+On a finite ordered section, group measured curvatures in blocks of
+32 stations. Bound each power of the normalized distance by its values
+at the ends of the part of the block inside the window. Keep the
+station calculation's operation order and account for the sign of
+each Hermite coefficient. Including the entire block for the measured
+range can only widen the bound. Restrict this work to windows spanning
+at least 2,048 intervals to amortize the extra scan.
+
+Against `d1e5089e`, inspect 65 U sections at equally spaced V values
+on the reopened Carrera highlight windshield. At 65,537 stations the
+form bound rejected 1,009 of the 2,842 windows reaching it after the
+chord check. A separate replay evaluated the form at every station
+and confirmed each rejection. The peak stayed at 1.028° near
+U = 0.50009, V = 0.59375. All 132 grading reports across the six
+windows and three fit energies matched apart from elapsed time.
+
 ### How deep a wave inside a face is
 
 `surface-check` also reports `faceWiggle` (`loadpath/facewiggle.py`). The `wiggle` row says that a face's

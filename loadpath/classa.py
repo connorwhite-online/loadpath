@@ -163,6 +163,8 @@ The long-window chord bound is checked against full scores on uneven
 and closed sections and on dense cuts across the reopened Carrera windshield.
 Paired residual extrema are checked against a serial scan on uneven
 windows and against the original bump search on six reopened Carrera faces.
+Block bounds for the form comparison are checked against station values
+on uneven sections and the dense reopened Carrera windshield.
 Early bump rejection during polish is checked against full adaptive
 reports on near-edge lobes and the guarded Carrera windshield trials.
 Panel size on knot-aligned trims is checked against an analytic peak,
@@ -6835,6 +6837,56 @@ def _chord_loses(s, turn, block, chords, a, b, w, k0, c2, c3, c4, scale, net, be
     return 2 * (min(-low, high) - abs(offset)) + 4*margin - abs(net) <= best
 
 
+# On the Carrera windshield, 32-station blocks amortized the interval
+# arithmetic on long windows. Short scans showed no consistent gain.
+_FORM_BLOCK = 32
+_FORM_MIN_SPAN = 2048
+
+
+@njit(cache=True)
+def _curvature_blocks(k):
+    """Range of measured curvature in each block, including the final tail."""
+    out = np.empty(((len(k) + _FORM_BLOCK - 1) // _FORM_BLOCK, 2))
+    for j in range(len(out)):
+        start = j * _FORM_BLOCK
+        low = high = k[start]
+        for i in range(start + 1, min(start + _FORM_BLOCK, len(k))):
+            low, high = min(low, k[i]), max(high, k[i])
+        out[j, 0], out[j, 1] = low, high
+    return out
+
+
+@njit(cache=True)
+def _form_dominates(k, s, blocks, a, b, w, da, db):
+    """Prove the form's endpoint change exceeds the entire added curvature range."""
+    change = abs(k[b] - k[a])
+    if change == 0.:
+        return False
+    low = high = 0.
+    for j in range((a + 1) // _FORM_BLOCK, b // _FORM_BLOCK + 1):
+        # The same divisions and powers as the final form test. They
+        # are monotone on [0, 1]. Bound each signed Hermite term in its
+        # original operation order, including when a slope is negative.
+        start = j * _FORM_BLOCK
+        x = (s[max(start, a + 1)] - s[a]) / w
+        y = (s[min(start + _FORM_BLOCK - 1, b)] - s[a]) / w
+        x2, y2 = x*x, y*y
+        x3, y3 = x2*x, y2*y
+        ka0, ka1 = k[a] * (1 - 3*y2 + 2*x3), k[a] * (1 - 3*x2 + 2*y3)
+        kb0, kb1 = k[b] * (3*x2 - 2*y3), k[b] * (3*y2 - 2*x3)
+        da0, da1 = da * (x - 2*y2 + x3), da * (y - 2*x2 + y3)
+        db0, db1 = db * (x3 - y2), db * (y3 - x2)
+        form_low = min(ka0, ka1) + min(kb0, kb1) + w * (min(da0, da1) + min(db0, db1))
+        form_high = max(ka0, ka1) + max(kb0, kb1) + w * (max(da0, da1) + max(db0, db1))
+        # Including samples outside a partial end block can only widen
+        # this bound. Equality still needs the full station test.
+        low = min(low, blocks[j, 0] - form_high)
+        high = max(high, blocks[j, 1] - form_low)
+        if high - low >= change:
+            return False
+    return True
+
+
 @njit(cache=True)
 def _bump(k, s, eps, lap=0, best=0.0):
     """Worst self-cancelling bump on one open section: (turning in rad, station).
@@ -6911,6 +6963,7 @@ def _bump(k, s, eps, lap=0, best=0.0):
         turn[i] = turn[i-1] + 0.5 * (k[i] + k[i-1]) * (s[i] - s[i-1])
     block = 0
     chords = (0., 0., 0.)
+    blocks = None
     for c in range(2, len(ext) - 2):
         left, mid, right = ext[c-1], ext[c], ext[c+1]
         wide = s[right] - s[left]
@@ -6995,6 +7048,13 @@ def _bump(k, s, eps, lap=0, best=0.0):
                             chords = _turn_chords(s, turn, block)
                         if _chord_loses(s, turn, block, chords, a, b, w, k[a],
                                         c2, c3, c4, scale, net, best):
+                            continue
+                    # Reject before overwriting swing: a shorter window
+                    # may still need the previous trend at its endpoint.
+                    if b - a >= _FORM_MIN_SPAN and np.isfinite(turn[-1]):
+                        if blocks is None:
+                            blocks = _curvature_blocks(k)
+                        if _form_dominates(k, s, blocks, a, b, w, da, db):
                             continue
                     for i in range(a + 1, b + 1):
                         t = (s[i] - s[a]) * inv

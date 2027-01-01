@@ -7319,6 +7319,43 @@ def test_bump_swing_range_matches_serial_extrema_on_every_subwindow():
             assert np.asarray(actual).tobytes() == np.asarray([low, high]).tobytes()
 
 
+def test_bump_form_blocks_keep_boundary_peaks_and_both_slope_signs():
+    # Uneven stations, partial first and last blocks. The exact Hermite
+    # trend changes by two between the endpoints. A residual of the same
+    # range must still reach the station test, even at a block boundary.
+    n = C._FORM_MIN_SPAN + 19
+    a, b = 3, n - 2
+    s = np.linspace(0., 1., n)**2
+    w = s[b] - s[a]
+    t = (s - s[a]) / w
+    t2, t3 = t*t, t*t*t
+    for da, db in ((1., -2.), (-2., 1.)):
+        trend = -(1 - 3*t2 + 2*t3) + (3*t2 - 2*t3) + w * (da*(t - 2*t2 + t3) + db*(t3 - t2))
+        for sign in (1., -1.):
+            k = sign * trend
+            args = a, b, w, sign*da, sign*db
+            assert C._form_dominates(k, s, C._curvature_blocks(k), *args)
+            for i in (C._FORM_BLOCK - 1, C._FORM_BLOCK, b - 1):
+                peak = k.copy()
+                peak[i] += 2*sign
+                assert not C._form_dominates(peak, s, C._curvature_blocks(peak), *args)
+
+
+def test_long_bump_beats_cutoff_by_one_float_on_a_sloping_form():
+    # The outer window spans 4096 unit intervals. After removing the
+    # linear form the three impulses cancel in both turn and offset,
+    # leaving swings of -h and +h. Shorter windows fail the net test.
+    s = np.arange(4099.)
+    h = 1/32
+    mid = len(s) // 2
+    k = s * 2.**-32
+    k[[3, mid, -4]] += [-h, 2*h, -h]
+    eps = np.radians(C.KINK_DEG)
+    for row in (k, -k):
+        assert C._bump(row, s, eps, best=np.nextafter(2*h, 0.)) == (2*h, mid)
+        assert C._bump(row, s, eps, best=2*h) == (2*h, 0)
+
+
 def test_bump_score_accounts_for_offset_before_choosing_a_winner():
     # With unit spacing the three nonzero curvatures sum to zero.
     # Across the six-interval window the endpoint trend vanishes.
