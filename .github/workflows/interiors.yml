@@ -9,6 +9,10 @@ on:
       products:
         description: "Product names as a JSON list (python -m loadpath.evals.interiors lists them)"
         default: '["tinywatch", "multisensor", "omi", "ubo", "neardap"]'
+      from_list:
+        description: "Start from the maker's parts list instead of our hand-written brief (python -m loadpath.evals.flow)"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -51,7 +55,18 @@ jobs:
           cache-dependency-path: pyproject.toml
       - run: pip install -e '.[render,step,surface,exterior,crosscheck]'
       - run: python -m loadpath.evals.interiors "$NAME" "$GITHUB_WORKSPACE/out"
+        if: ${{ !inputs.from_list }}
+      - name: One run from the parts list
+        if: ${{ inputs.from_list }}
+        run: |
+          mkdir -p out
+          sudo -E env "PATH=$PATH" "LD_LIBRARY_PATH=${LD_LIBRARY_PATH:-}" systemd-run --scope -q -p MemoryMax=14G \
+            --uid="$(id -u)" --gid="$(id -g)" /usr/bin/time -v timeout 13500 \
+            python -m loadpath.evals.flow out/flow "$NAME" --run --minutes 210 2> out/flow.err || true
+          tail -n 40 out/flow.err
+          test -f "out/flow/$NAME/product/enclosure/checks.json"
       - name: Design it
+        if: ${{ !inputs.from_list }}
         run: |
           cd out
           # capped below the machine's 16 GB: a run that outgrew it took the runner down, and its log with it
@@ -60,6 +75,10 @@ jobs:
             python -m loadpath enclosure "$NAME.brief.json" --out enc --run > enc.log 2> enc.err || true
           tail -c 3000 enc.log; tail -n 40 enc.err
           test -n "$(find enc -name '*.stl' -path '*design*' -o -name '*.stl' -path '*conventional*' | head -1)"
+      # after the design: embreex would move its own support-area numbers
+      - name: Score the body
+        if: ${{ always() && !inputs.from_list }}
+        run: pip install -q "embreex>=4.3" && python -m loadpath.evals.bodies out --json out/bodies.json || true
       - uses: actions/upload-artifact@v4
         if: always()
         with:
