@@ -71,6 +71,7 @@ def plan_bodies(enc: str) -> dict:
     """{half: mesh} of a plan: the wall at its skin with the openings cut, and every feature drawn into that half."""
     from loadpath.shapes import MeshShape, Offset, shape_from_spec, trimesh_from_manifold
     from loadpath.sharp import exact_manifold
+    from loadpath.spec import skin_openings
     studies = sorted(f for f in os.listdir(enc) if f.endswith(".study.json"))
     halves = [f for f in studies if f.endswith(("-base.study.json", "-cover.study.json"))] or studies[:1]
     hollow, out = {}, {}
@@ -85,8 +86,8 @@ def plan_bodies(enc: str) -> dict:
             hollow[t] = Offset(MeshShape(trimesh_from_manifold(whole)), -t).to_manifold()
         body = space - hollow[t]
         for o in sk.get("openings") or []:
-            try:
-                body = body - exact_manifold(shape_from_spec(o["shape"], enc))
+            try:                                      # cut as the library cuts it: on through the wall behind it
+                body = body - skin_openings([o], shape_from_spec(sk.get("of") or s["designSpace"], enc), enc)[0].to_manifold()
             except ValueError as e:
                 print(f"  {f}: an opening left closed ({e})", file=sys.stderr)
         for p in s.get("preserve") or []:
