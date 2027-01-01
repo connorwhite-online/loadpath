@@ -147,6 +147,12 @@ Using strided speeds and shared parameter intervals in fitting is checked
 against explicit arc lengths in both directions and the Carrera trials.
 Early rejection in pass/fail screens is checked against the full
 peak on separated bumps, late turns and the joined Carrera windows.
+The ordered bump search is checked against the full calculation on
+uneven sections, trimmed and closed rows and the Carrera fitting trials.
+Sharing the best score across directions is checked against separate
+searches on the Carrera grids and on ties below the grade limit.
+The Bernstein bound for nested windows is checked against individual
+window scores, including near ties and a change of the winning centre.
 Panel size on knot-aligned trims is checked against an analytic peak,
 a mixed shell with an unchanged join and segmented Carrera STEP patches.
 Sharing a straight trim between sizing and combs is checked against
@@ -6404,7 +6410,8 @@ def _comb_metrics(shape, grid, faces, size=None, *, panel_loops=None, form=None,
             # Rebuilding this grid for each row would cost cubic work.
             seg = SP * h
             if not checks_only and form is None and reference is None:
-                value, r, j = _worst_bump(K, np.ascontiguousarray(SP), np.diff(along), closed, eps)
+                # Both directions compete for one marker on this face and grid.
+                value, r, j = _worst_bump(K, np.ascontiguousarray(SP), np.diff(along), closed, eps, bump)
                 if value > bump:
                     bump, bump_at = value, r * g + j if tag == "v" else j * g + r
             # A complete open row is one uninterrupted stretch. Use the
@@ -6722,8 +6729,10 @@ def _open_rows(K, seg, eps):
 
 
 @njit(cache=True)
-def _bump(k, s, eps, lap=0):
+def _bump(k, s, eps, lap=0, best=0.0):
     """Worst self-cancelling bump on one open section: (turning in rad, station).
+
+    With a previous row's best, return (best, 0) unless this row beats it.
 
     Extrema alone excuse an isolated bump, since a fair section may have one
     bump and one dip and the bump's own side lobes can stay under the limit.
@@ -6756,7 +6765,7 @@ def _bump(k, s, eps, lap=0):
     spline overshoots, which read none.
     """
     n = len(k)
-    best, where = 0.0, 0
+    where = 0
     length = s[-1] - s[0]
     if n < 5 or not length > 0:
         return best, where
@@ -6777,7 +6786,17 @@ def _bump(k, s, eps, lap=0):
     if len(ext) < 5:
         return best, where
     turn = np.zeros(n)
+    swing = np.empty_like(turn)
+    nested = s.dtype == k.dtype == np.dtype(np.float64)
+    # Pad both integrated trends before pruning. Each expanded basis
+    # has absolute coefficient sum <= 2.5 and fewer than 20 operations
+    # per term. Allow for subtraction and conversion to Bernstein form
+    # too, with an absolute floor for subnormal intermediates.
+    fp = np.finfo(np.float64)
+    guard = 128 * fp.eps
+    floor = fp.tiny / fp.eps
     for i in range(1, n):
+        nested = nested and s[i] >= s[i-1]
         turn[i] = turn[i-1] + 0.5 * (k[i] + k[i-1]) * (s[i] - s[i-1])
     for c in range(2, len(ext) - 2):
         left, mid, right = ext[c-1], ext[c], ext[c+1]
@@ -6793,11 +6812,16 @@ def _bump(k, s, eps, lap=0):
             first -= 1
         while last < n - 2 and s[last] - s[right] < wide:
             last += 1
+        # Visit the same right endpoints longest first. All windows
+        # here mark the same centre, so this preserves tie order.
+        stride = max(1, (last - right) // 24)
+        end = last - (last - right - 1) % stride
         for a in range(left - 1, first - 1, -max(1, (left - first) // 24)):
             if a < 1:
                 break
             da = (k[a+1] - k[a-1]) / (s[a+1] - s[a-1])
-            for b in range(right + 1, last + 1, max(1, (last - right) // 24)):
+            span = cubic = lower = higher = 0.0
+            for b in range(end, right, -stride):
                 if b > n - 2:
                     break
                 w = s[b] - s[a]
@@ -6805,34 +6829,72 @@ def _bump(k, s, eps, lap=0):
                 net = turn[b] - turn[a] - w * (0.5 * (k[a] + k[b]) + w * (da - db) / 12)
                 if abs(net) >= eps:
                     continue
-                low = high = offset = before = 0.0
+                # Relative to the last measured window starting at a,
+                # the change in residual turn is a quartic with value,
+                # slope and second derivative zero at a. In the shorter
+                # window its Bernstein controls are 0, 0, 0, d3/4, jump.
+                # At b the new swing equals net up to rounding. The
+                # old one is still in the scratch row.
+                unit = max(1.0, w)
+                scale = unit * (abs(k[a]) + abs(k[b]) + unit * (abs(da) + abs(db) + floor))
+                safe = nested and w > 0 and scale < fp.max / 128
+                c3 = (k[b] - k[a]) - w * (2*da + db) / 3 if safe else 0.
+                if safe and span > 0:
+                    ratio = w / span
+                    d3 = w * (ratio*ratio*cubic - c3)
+                    jump = net - swing[b]
+                    lo = lower + min(0., d3 / 4, jump)
+                    hi = higher + max(0., d3 / 4, jump)
+                    if 2 * (min(-lo, hi) + guard * scale) - abs(net) <= best:
+                        continue
+                # Evaluate the turn left by the cubic at independent
+                # stations so the compiler can vectorize this pass.
+                for i in range(a + 1, b + 1):
+                    t = (s[i] - s[a]) / w
+                    t2, t3, t4 = t*t, t*t*t, t*t*t*t
+                    swing[i] = turn[i] - turn[a] - w * (k[a] * (t - t3 + 0.5*t4) + k[b] * (t3 - 0.5*t4)
+                                                        + w * (da * (0.5*t2 - 2*t3/3 + 0.25*t4) + db * (0.25*t4 - t3/3)))
+                # The offset penalty can only reduce the swing. Keep
+                # the first winner on ties, even below the grade limit.
+                low = high = 0.0
+                for i in range(a + 1, b + 1):
+                    low, high = min(low, swing[i]), max(high, swing[i])
+                span = 0.0
+                if safe:
+                    margin = guard * (scale + max(-low, high))
+                    span, cubic, lower, higher = w, c3, low - margin, high + margin
+                upper = 2 * min(-low, high) - abs(net)
+                if w > 0 and upper <= best:
+                    continue
+                offset = before = 0.0
+                for i in range(a + 1, b + 1):
+                    offset += 0.5 * (swing[i] + before) * (s[i] - s[i-1])
+                    before = swing[i]
+                value = upper - 2 * abs(offset) / w
+                if not value > best:
+                    continue
+                # Only a new maximum needs the comparison with form.
                 form_low = form_high = k[a]
                 add_low = add_high = 0.0
                 for i in range(a + 1, b + 1):
                     t = (s[i] - s[a]) / w
-                    t2, t3, t4 = t*t, t*t*t, t*t*t*t
-                    now = turn[i] - turn[a] - w * (k[a] * (t - t3 + 0.5*t4) + k[b] * (t3 - 0.5*t4)
-                                                   + w * (da * (0.5*t2 - 2*t3/3 + 0.25*t4) + db * (0.25*t4 - t3/3)))
+                    t2, t3 = t*t, t*t*t
                     form = k[a] * (1 - 3*t2 + 2*t3) + k[b] * (3*t2 - 2*t3) + w * (da * (t - 2*t2 + t3) + db * (t3 - t2))
                     form_low, form_high = min(form_low, form), max(form_high, form)
                     add_low, add_high = min(add_low, k[i] - form), max(add_high, k[i] - form)
-                    offset += 0.5 * (now + before) * (s[i] - s[i-1])
-                    before = now
-                    low, high = min(low, now), max(high, now)
                 if form_high - form_low > add_high - add_low:
                     continue            # the form's own swing
-                value = 2 * min(-low, high) - abs(net) - 2 * abs(offset) / w
-                if value > best:
-                    best, where = value, mid
+                best, where = value, mid
     return best, where
 
 
 @njit(cache=True)
-def _worst_bump(K, speed, steps, closed, eps):
+def _worst_bump(K, speed, steps, closed, eps, best=0.0):
     """`_bump` over the rows of a comb grid: (rad, row, station). A trimmed
     row is read stretch by stretch, a closed one with its first half again
-    after its end, so that a bump at the seam is whole."""
-    best, row, at = 0.0, 0, 0
+    after its end, so that a bump at the seam is whole. Return (best, 0, 0)
+    unless a row strictly beats the previous direction's score."""
+    row = at = 0
     n = K.shape[1]
     for r in range(len(K)):
         whole = closed[r] and not np.isnan(K[r]).any()
@@ -6850,7 +6912,7 @@ def _worst_bump(K, speed, steps, closed, eps):
                 for i in range(1, len(part)):
                     j = (start + i - 1) % (n - 1) if whole else start + i - 1
                     part[i] = part[i-1] + 0.5 * (speed[r, j] + speed[r, j + 1]) * steps[j]
-                value, i = _bump(k[start:stop], part, eps, n - 1 if whole else 0)
+                value, i = _bump(k[start:stop], part, eps, n - 1 if whole else 0, best)
                 if value > best:
                     best, row, at = value, r, (start + i) % (n - 1) if whole else start + i
             start = stop + 1

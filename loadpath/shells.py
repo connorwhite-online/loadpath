@@ -1503,8 +1503,9 @@ def _lip_mesh(ext, cut, t, c, w, h, root, gaps: list, room: bool, step=0.15, tal
             f = np.maximum(d + t + WALL_FACE, -(e + w + c))
         else:
             # below the cut the lip runs into the base's skin, so it is one
-            # piece with it
-            f = np.maximum(np.where(S > 0, d + (t - 0.3), np.maximum(e, d + t + c)), -(e + w))
+            # piece with it: from a cell down, or the grid traces the step from one to the other as a foot that slopes
+            # out over the gap before the cut (a pendant's halves had 0.11 mm of room of the 0.6 drawn)
+            f = np.maximum(np.where(S > step, d + (t - 0.3), np.maximum(e, d + t + c)), -(e + w))
         # its two ends a cell long, and cut flat below: traced on the grid their edges came out ragged, 0.1 mm in and out
         # (a curved cut's ends follow it, and stay traced)
         f = np.maximum(f, np.maximum(s0 - over - S, S - s1 - over))
@@ -2161,12 +2162,62 @@ def _bar_meshes(ext, cut, t, c, f, B, side, root, step=0.15, span=None) -> dict 
     return got if all(v is not None for v in got.values()) else None
 
 
-def _off_parts(lip, rooms, n, w):
-    """The lip less each part's room, (shape, whether the part goes in past it, along n); None where nothing is left."""
+def _no_slivers(m, whole, n, w, over):
+    """A lip (manifold) without what a cut has left thinner than itself, `w`, where it stands free: over = (from, to) along n,
+    past a flat cut. whole: the lip before the cut, whose own corners stay."""
+    import manifold3d as m3d
+    import trimesh
+    if m.is_empty():
+        return m
+    T = trimesh.geometry.align_vectors(np.asarray(n, float), [0, 0, 1])
+    r = 0.45 * w                                # (a tenth under w: the grid draws a round wall's that much thinner)
+    up, was = m.transform(T[:3]), whole.transform(T[:3])
+
+    def opened(c):                              # (round: a square join grows a wedge's sharp tip back)
+        return c.offset(-r, m3d.JoinType.Miter, 4.0).offset(r + 0.02, m3d.JoinType.Round, 2.0, 48)
+
+    def corners(c0):                            # its own square ones: a circle in a sharper one leaves more than 0.215 r^2
+        return sum((q for q in (c0 - opened(c0)).decompose() if q.area() < 0.25 * r * r), m3d.CrossSection())
+
+    def thin(a, b):                             # what is thinner anywhere from a to b
+        out = m3d.CrossSection()
+        for z in np.linspace(a, b, 5)[1:-1]:
+            c, c0 = up.slice(float(z)), was.slice(float(z))
+            out = out + (c - opened(c) - corners(c0).offset(0.02, m3d.JoinType.Miter, 2.0))
+        return out
+    keep = up.slice(0.5 * sum(over)) - thin(*over)
+    if keep.is_empty():
+        return m3d.Manifold()
+    lo, hi = up.bounding_box()[2] - 1.0, up.bounding_box()[5] + 1.0
+    # (its root below the cut reaches out into the wall, by less than the lip is thick; a cut that runs on down into it
+    # leaves no wedge there either: the same pendant's was 0.48 mm)
+    low = max(lo + 1.0, over[0] - w)
+    # It ends where the lip does: what stands nearer to lip taken away than to lip left goes (a ledge 0.3 mm thick stayed)
+    gone = (was.slice(0.5 * sum(over)) - keep).offset(-0.1, m3d.JoinType.Miter).offset(0.1, m3d.JoinType.Miter)
+    near = keep
+    for d in np.linspace(0.1 * w, w, 10):
+        near = near + (keep.offset(d, m3d.JoinType.Round) - gone.offset(d, m3d.JoinType.Round))
+    root = (near - thin(low, over[0]))
+    for d in (0.15 * w, -0.3 * w, 0.15 * w):    # (no steps, no hairs)
+        root = root.offset(d, m3d.JoinType.Round, 2.0, 48)
+    return ((up ^ keep.extrude(hi - over[0]).translate((0.0, 0.0, over[0])))
+            + (up ^ root.extrude(over[0] - lo).translate((0.0, 0.0, lo)))).transform(np.linalg.inv(T)[:3])
+
+
+def _free_lip(C, lip_height):
+    """Where a lip stands free of its half, along the cut's normal (`_no_slivers`); None past a cut that is not flat."""
+    at = float(C.point(0.0, 0.0) @ C.n) if C.planar else None
+    return None if at is None else (at, at + lip_height)
+
+
+def _off_parts(lip, rooms, n, w, over=None):
+    """The lip less each part's room, (shape, whether the part goes in past it, along n); None where nothing is left.
+    over: (from, to) along n where it stands free, past a flat cut: what a room shaves thinner than the lip itself there is
+    left out (a pendant's ended in a 0.1 mm sliver beside its motor, torn down to its foot)."""
     import trimesh
 
     from .shapes import manifold_from_trimesh, trimesh_from_manifold
-    m = manifold_from_trimesh(lip)
+    m = whole = manifold_from_trimesh(lip)
     T = trimesh.geometry.align_vectors(np.asarray(n, float), [0, 0, 1])
     back = np.linalg.inv(T)[:3]
     for sh, goes_in in rooms:
@@ -2176,6 +2227,8 @@ def _off_parts(lip, rooms, n, w):
             lo, hi = up.bounding_box()[2], up.bounding_box()[5]
             q = up.project().extrude(hi - lo + 200.0).translate((0.0, 0.0, lo)).transform(back)
         m = m - q
+    if over is not None:
+        m = _no_slivers(m, whole, n, w, over)
     # (a crumb no longer than it is thick guides nothing, as in _lip_mesh)
     left = [q for q in m.decompose() if q.volume() > w ** 3]
     if not left:
@@ -3148,7 +3201,8 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
         m_lip = _lip_mesh(ext, C, t, c_fit, lw, lh, lroot, gaps + mouth_, room=False, **by)
         m_room = _lip_mesh(ext, C, t, c_fit, lw, lh, lroot, gaps + mouth_, room=True, **by)
         full = float(m_lip.volume) if m_lip is not None else 0.0
-        m_lip = _off_parts(m_lip, [(own[q["id"]], where.get(q["id"], "base") == "base") for q in comps if q["id"] in own], C.n, lw) \
+        m_lip = _off_parts(m_lip, [(own[q["id"]], where.get(q["id"], "base") == "base") for q in comps if q["id"] in own], C.n, lw,
+                           _free_lip(C, lh)) \
             if m_lip is not None else None
         if m_lip is not None and m_lip.volume < 0.99 * full:
             # its margin was read on the whole of it: what the parts leave has not been checked, so none is claimed
@@ -3305,7 +3359,8 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
                             "check the socket's datasheet and give connector.retention")
     if lip and pads["cover"]:
         lip["gapsForCapture"] = _break_lip(out_dir, _pad_breaks(
-            [shape_from_spec(q["shape"], out_dir).to_manifold() for q in pads["cover"]], C.n, c_fit), "a socket's faces")
+            [shape_from_spec(q["shape"], out_dir).to_manifold() for q in pads["cover"]], C.n, c_fit), "a socket's faces",
+            (C.n, lip["width"], over) if (over := _free_lip(C, lip["height"])) else None)
     res = study.get("resolution") or {}
     reach = 0.5 * float(res.get("pitch") or study.get("minMember") or 1.0)
     for side in ("base", "cover"):
@@ -3802,9 +3857,10 @@ def _open_ports(study, solids, ext, t, base_dir) -> tuple:
     return out, cuts
 
 
-def _break_lip(out_dir, cuts_of, what: str) -> int:
+def _break_lip(out_dir, cuts_of, what: str, free=None) -> int:
     """Take breaks out of the lip and its room, in their files: `cuts_of(solid, more)` gives the solids to take out of
-    one, `more` mm wider than asked. How many there were."""
+    one, `more` mm wider than asked. How many there were. free: (n, w, over) for `_no_slivers`: a rib that crosses the lip
+    at a slant leaves no wedge of it standing (a pendant's motor rib left two)."""
     from .shapes import closed_in_file, shape_from_spec, trimesh_from_manifold
     gaps = 0
     for name in ("lip", "lip-room"):
@@ -3817,6 +3873,9 @@ def _break_lip(out_dir, cuts_of, what: str) -> int:
             left = m
             for b in cuts:
                 left = left - b
+            if free and cuts and name == "lip":
+                clean = [q for q in _no_slivers(left, m, *free).decompose() if q.volume() > free[1] ** 3]
+                left = sum(clean[1:], clean[0]) if clean else left
             whole = closed_in_file(trimesh_from_manifold(left)) if cuts else None
             if whole is not None or not cuts:
                 break
@@ -4053,7 +4112,8 @@ def _draw_mounts(study, mounting, C, where, paths, halves, ext, t, c_fit, lip, s
         # the lip breaks where one of the cover's ribs comes down through it,
         # as it does at a snap
         lip["gapsForMounts"] = _break_lip(out_dir, lambda m, more: [
-            b for f, b in mt.clear_boxes(r["result"], "cover", c_fit + more) if (f["solid"] ^ m).volume() > 1e-3], "ribs")
+            b for f, b in mt.clear_boxes(r["result"], "cover", c_fit + more) if (f["solid"] ^ m).volume() > 1e-3], "ribs",
+            (C.n, lip["width"], over) if (over := _free_lip(C, lip["height"])) else None)
     if r["empty"]:
         got, w_ = mounting["cradles"](r["empty"])
         study["preserve"] += [{"id": f"mount-{k}", "shape": v} for k, v in got.items()]

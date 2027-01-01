@@ -12,6 +12,9 @@ no word on which of them a person has to reach. What a housing needs from it is 
   given with the name it was read from. A port faces the nearest edge of the board it stands at; a button does when it stands within
   `EDGE` mm of one, else it is pressed from above. The mouth is the solid's own section just behind its front, not its bounding box.
 
+- **mates**: what goes into or onto another board (boardstack.py): a plug by its name ("USB_TYPE_MALE_31C"), and a pin header's socket by its
+  shape, a block with a 2.54 mm grid of holes in its open end. Which of its holes is pin 1 a STEP file does not say.
+
 A port whose solid has no telling name is not found, and an opening of the form then has nothing to show in it, which product.py asks about.
 Checked on the TinyWATCH S3 and the Ubo Pod's two boards against where their makers' cases have their openings: loadpath/evals/bom.
 """
@@ -24,7 +27,7 @@ from functools import lru_cache
 
 import numpy as np
 
-from .partrecord import Figure, Mouth, Part
+from .partrecord import Figure, Mate, Mouth, Part
 
 __all__ = ["find", "read_board_step", "NAMES"]
 
@@ -43,6 +46,9 @@ NAMES = [(k, use, re.compile(p, re.I)) for k, use, p in (
     ("rj45", "plug", r"rj[-_ ]?45|ethernet"),
     ("switch", "press", r"evq|b3u|tl3315|(?<![a-z])sw[-_ ]|switch|push[-_ ]?button|ts-\d{4}|(?<![a-z])tact"),
 )]
+
+
+PITCH = 2.54        # mm, a pin header's
 
 
 def _solids(path):
@@ -85,10 +91,41 @@ def _kind(name):
     return next(((k, use) for k, use, p in NAMES if p.search(name)), None) if not PLUGS_BOARD.search(name) else None
 
 
+def _plug_kind(name):
+    """The connector a plug's name says it is ("USB_TYPE_MALE_31C_J10A" is usb-c), or None for what is no plug."""
+    return _kind(re.sub(r"([-_ ]*(male|plug|type)(?![a-z])[-_ ]*)+", " ", name, flags=re.I)) if PLUGS_BOARD.search(name) and not re.search(r"female", name, re.I) else None
+
+
+def _socket(m, n, lo, hi):
+    """(face, middle of the open end, [hole centres]) of a solid that takes a 2.54 mm pin header, or None. n: the board's normal axis."""
+    b = m.bounds
+    flat = [k for k in range(3) if k != n]
+    w, l = sorted(np.ptp(b, axis=0)[flat])
+    if not (2.0 < w < 6.5 and l > 3 * PITCH and np.ptp(b, axis=0)[n] > 3.0):
+        return None
+    up = b[1][n] - hi[n] > lo[n] - b[0][n]                                    # its open end is the one away from the board
+    end = b[1][n] if up else b[0][n]
+    s = m.section(np.eye(3)[n], np.eye(3)[n] * (end + (-0.2 if up else 0.2)))
+    if s is None:
+        return None
+    loops = [np.asarray(d)[:, flat] for d in s.discrete]
+    size = np.array([np.ptp(q, axis=0).max() for q in loops])
+    holes = [0.5 * (q.min(axis=0) + q.max(axis=0)) for q, e in zip(loops, size) if e < PITCH]
+    if len(holes) < 4:
+        return None
+    h = np.array(holes)
+    g = (h - h.min(axis=0)) / PITCH
+    if np.abs(g - g.round()).max() > 0.1 or len(np.unique(g.round(), axis=0)) != len(h):
+        return None
+    P = np.full((len(h), 3), end)
+    P[:, flat] = h
+    return ("+" if up else "-") + "xyz"[n], 0.5 * (P.min(axis=0) + P.max(axis=0)), P
+
+
 def read_board_step(path, id="board", name=None) -> Part | None:
     """The board in a STEP file as a Part in the file's own frame, or None for a file with one body. A big export takes a minute or two, once."""
     p = _read(os.path.abspath(path), os.path.getmtime(path))
-    return None if p is None else replace(p, id=id, name=name or p.name, figures=dict(p.figures), mouths=list(p.mouths), component={}, missing=[])
+    return None if p is None else replace(p, id=id, name=name or p.name, figures=dict(p.figures), mouths=list(p.mouths), component={}, missing=[], mates=list(p.mates))
 
 
 @lru_cache(maxsize=8)
@@ -103,7 +140,7 @@ def _read(path, _when) -> Part | None:
     b = int(np.argmax(np.where((flat[:, 0] > 0.3) & (flat[:, 0] < 4.0), flat[:, 1] * flat[:, 2], 0.0)))         # a board: wide and thin
     n = int(np.argmin(ext[b]))
     lo, hi = rows[b][1].bounds
-    ks, ports, total = [_closed(rows[b][1])], [], len(rows) + specks
+    ks, ports, plugs, mates, total = [_closed(rows[b][1])], [], [], [], len(rows) + specks
     for i, (nm, m) in enumerate(rows):
         if i == b:
             continue
@@ -120,6 +157,13 @@ def _read(path, _when) -> Part | None:
                 ks.append(k.translate((np.eye(3)[n] * d * (gap + 0.02)).tolist()))
         if kind is not None:
             ports.append([kind, nm, m.bounds.copy(), [m]])
+        elif _plug_kind(nm) is not None:
+            plugs.append([_plug_kind(nm), nm, m.bounds.copy(), [m]])
+        else:
+            got = _socket(m, n, lo, hi)
+            if got:
+                mates.append(Mate(f"socket-{len(mates) + 1}", "header", got[0], np.round(got[1], 3).tolist(), False, np.round(got[2], 3).tolist(),
+                                  source=Figure(len(got[2]), "cad", f"{os.path.basename(path)}: {nm}, {len(got[2])} holes")))
     whole = m3.Manifold.batch_boolean([k for k in ks if k is not None], m3.OpType.Add)
     bodies = sorted(whole.decompose(), key=lambda k: -k.volume())
     loose = [k for k in bodies[1:] if k.volume() <= 0.02 * bodies[0].volume()]
@@ -141,6 +185,7 @@ def _read(path, _when) -> Part | None:
     if specks + len(loose):
         part.figures["left out"] = Figure(f"{specks + len(loose)} small bodies", "assumed", f"solids under {SPECK:g} mm^3 or standing free in {os.path.basename(path)}: chip resistors and the like")
     part.mouths = _mouths(ports, lo, hi, n, os.path.basename(path))
+    part.mates = mates + [Mate(f"{m.id}-plug", m.connector, m.face, m.centre, True, source=m.source) for m in _mouths(plugs, lo, hi, n, os.path.basename(path))]
     return part
 
 

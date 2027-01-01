@@ -195,7 +195,7 @@ back at once with suggestions.
 
 | op | what it is | fields it takes |
 | --- | --- | --- |
-| `shape` | exact box, cylinder, tube, sphere or union (same JSON as a study) | |
+| `shape` | exact box, cylinder, tube, slot, sphere or union (same JSON as a study) | |
 | `mesh` | a closed STL/3MF/OBJ as a solid; distance exact near the surface. `smooth: true` takes a faceted organic mesh's facets off first (see Faceted meshes) | |
 | `constant`, `coordinate` | a number; position along x/y/z or a direction | |
 | `distance` | unsigned distance to a solid (`input`), points, a segment, a plane or a shape | `input` |

@@ -220,6 +220,16 @@ def test_a_lip_ends_before_a_corner_shaves_it():
     assert thick[0] == pytest.approx(1.2, abs=0.05) and thin <= 0.4, thick
 
 
+def test_the_lip_keeps_its_gap_down_to_the_cut():
+    """Where it widens into the base's wall its foot sloped out over the gap from 0.1 mm above the cut, and a pendant's cover landed on it."""
+    from loadpath import shells
+    from loadpath.shapes import shape_from_spec
+    ext = shape_from_spec({"type": "box", "min": [-20, -15, -10], "max": [20, 15, 10]})
+    m = shells._lip_mesh(ext, shells._Cut([0, 0, 1], 0.0), t=1.6, c=0.3, w=1.2, h=1.42, root=1.5, gaps=[], room=False)
+    reach = [float(m.section([0, 0, 1], [0, 0, z]).bounds[1, 0]) for z in (1.0, 0.1, 0.01, -1.0)]
+    assert max(reach[:3]) < 18.1 + 0.02 and reach[3] > 18.5, reach      # the cover's wall is at 18.4
+
+
 def test_the_lip_leaves_a_part_the_play_it_goes_in_with():
     """A Raspberry Pi's board went in flush along the lip, and 0.1 mm off the wall behind it: 0.10 mm in all, where it takes 0.70."""
     import trimesh
@@ -835,6 +845,11 @@ def test_a_lip_leaves_a_part_its_play():
     assert stays.volume() == pytest.approx(lip.volume() - 0.5 * 10 * 2.0) and past.volume() == pytest.approx(lip.volume() - 0.5 * 10 * 3.5)
     assert _off_parts(trimesh_from_manifold(lip), [(MeshShape(trimesh_from_manifold(box([-11, -11, -3], [11, 11, 3]))), False)],
                       [0, 0, 1.0], 1.0) is None
+    # what a room shaves to half the lip's thickness goes too, and a wall it leaves whole keeps its square ends
+    shaved = MeshShape(trimesh_from_manifold(box([-9.5, -5, -4], [5, 5, 5])))
+    got = manifold_from_trimesh(_off_parts(trimesh_from_manifold(lip), [(shaved, False)], [0, 0, 1.0], 2.0, (0.0, 2.0)))
+    assert (got ^ box([-10, -4.9, 0.001], [-8, 4.9, 5])).volume() < 1e-3
+    assert got.volume() == pytest.approx(lip.volume() - 2.0 * 10 * 3.5, rel=0.01)   # (its thin root with it)
 
 
 def test_a_flat_line_drawn_on_the_exterior_is_a_flat_cut():
@@ -850,3 +865,27 @@ def test_a_flat_line_drawn_on_the_exterior_is_a_flat_cut():
     assert cut.planar and cut.kind == "seam" and np.isclose(cut.h0, 1.5) and np.isclose(cut.flipped().h0, -1.5)
     ring[:, 2] += 0.5 * np.cos(a)
     assert not shells._seam_cut(ext, "auto", ring).planar
+
+
+def test_a_rib_across_the_lip_at_a_slant_leaves_no_wedge(tmp_path):
+    """A pendant's motor rib crossed its lip at a slant and left two wedges, 0.48 mm where they met the wall."""
+    import manifold3d as m3d
+    import trimesh
+
+    from loadpath import shells
+    from loadpath.shapes import manifold_from_trimesh, trimesh_from_manifold
+    (tmp_path / "cad").mkdir()
+    lip = m3d.Manifold.cube([40, 1, 4]).translate([-20, 0, -2])              # 1 mm thick, free from z 0 to 2
+    for f in ("lip", "lip-room"):
+        trimesh_from_manifold(lip).export(tmp_path / "cad" / f"{f}.stl")
+    rib = m3d.Manifold.cube([8, 1.2, 6], True).rotate([0, 0, 15])
+    assert shells._break_lip(str(tmp_path), lambda m, more: [rib], "ribs", (np.array([0, 0, 1.0]), 1.0, (0.0, 2.0))) == 1
+    got = manifold_from_trimesh(trimesh.load(tmp_path / "cad" / "lip.stl"))
+    left = lip - rib
+    for z in (-0.5, 1.0):
+        c, raw = got.slice(z), left.slice(z)
+        tips = [q - q.offset(-0.4, m3d.JoinType.Round).offset(0.42, m3d.JoinType.Round, 2.0, 48) for q in (c, raw)]
+        # (the four square corners of the lip's own ends stay)
+        assert tips[0].area() < 0.2 and tips[1].area() > 0.5, [q.area() for q in tips]
+        assert (raw - c).area() < 3.0
+    assert got.bounding_box()[0] == pytest.approx(-20, abs=0.01) and (got ^ rib).volume() < 1e-3

@@ -3407,6 +3407,58 @@ def test_panel_fairing_recovers_a_crown_inside_the_error_band():
     assert r["quality"]["worst"]["G3"]["value"] < 1e-8
 
 
+def test_panel_polish_resolves_a_ripple_between_the_original_fitting_rays():
+    from pathlib import Path
+    from tempfile import TemporaryDirectory
+    from unittest.mock import patch
+    import trimesh
+    from loadpath import panel
+
+    # The coarse crown's second differences reserve too much of the
+    # height budget. The fit then follows the small measurement ripple.
+    def heights(mesh, u, v):
+        x, y = u[:, None], v[None, :]
+        return .005*(x*x + y*y) + .09*np.cos(4*np.pi*x/50)
+
+    sheet = trimesh.creation.box([120, 80, 50])
+    options = dict(view="+z", window=(-50, 50, -35, 35), grid=21, tolerance=.1,
+                   seams=[("x", 0), ("y", 0)])
+    with TemporaryDirectory() as folder, patch.object(panel, "_grid_heights", side_effect=heights) as sample:
+        base = panel.panel_step(sheet, Path(folder) / "base.step", **options)
+        assert not base["ok"] and sample.call_count == 1
+        sample.reset_mock()
+        result = panel.panel_step(sheet, Path(folder) / "polished.step", polish=True, **options)
+    assert result["ok"] and result["wholePanel"]["class"] == "A+"
+    assert result["quality"]["counts"]["graded"] == 4
+    assert result["validation"]["samples"] == 41**2 - 21**2
+    fit = result["fit"]
+    assert fit["subcellRefit"] and fit["max"] <= fit["subcellMax"] <= .1
+    assert sample.call_count == 2
+    original, refit = (call.args[1:] for call in sample.call_args_list)
+    for axis, expanded in zip(original, refit):
+        np.testing.assert_array_equal(expanded[::3], axis[::2])
+        assert not np.intersect1d(expanded, axis[1::2]).size
+
+
+def test_panel_refit_keeps_the_last_supported_layout_and_skips_missing_rays():
+    from loadpath import panelfit
+
+    # Only one station precedes the first seam. After bisection the
+    # first two basis columns both have support only at that station.
+    x = np.arange(49.)
+    z = .001*(x[:, None]**2 + x**2) + .02*np.cos(x)
+    calls = []
+
+    def gap(u, v):
+        calls.append((len(u), len(v)))
+        raise ValueError("a subcell ray missed the mesh")
+
+    candidates = list(panelfit._refair(x, x, z, .1, ([.75], []), polish=True, sample=gap))
+    assert calls == [(145, 145)]
+    assert candidates and all(stats["poles"] == [7, 6] for _, stats, _ in candidates)
+    assert all("subcellRefit" not in stats for _, stats, _ in candidates)
+
+
 def test_panel_polish_reduces_corner_peaks_on_a_crown():
     from pathlib import Path
     from tempfile import TemporaryDirectory

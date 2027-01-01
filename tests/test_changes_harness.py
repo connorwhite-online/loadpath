@@ -205,3 +205,24 @@ def test_agent_prompts_carry_every_number_the_validator_uses(plate):
 
 if __name__ == "__main__":
     sys.exit(pytest.main([__file__, "-q"]))
+
+
+def test_an_edit_that_folds_the_part_is_collapsed_less_or_refused(monkeypatch):
+    # so-arm-base-mount's moved hole: 58 faces crossing at 5 um, none at 2
+    from loadpath import buildcheck
+
+    said = iter([False, True])
+    monkeypatch.setattr(buildcheck, "sound_check", lambda m: {"ok": next(said), "detail": "folds"})
+    assert edits._one_body(trimesh.creation.box((10, 10, 10))).volume == pytest.approx(1000.0) and not list(said)
+    monkeypatch.setattr(buildcheck, "sound_check", lambda m: {"ok": False, "detail": "folds"})
+    with pytest.raises(edits.NotApplicable, match="folds"):
+        edits._one_body(trimesh.creation.box((10, 10, 10)))
+
+
+def test_a_design_space_that_crosses_itself_is_said_before_the_run():
+    from loadpath.domain import _folded
+    from loadpath.shapes import MeshShape
+
+    a, b = trimesh.creation.box((10, 10, 10)), trimesh.creation.box((10, 10, 10)).apply_translation((6.1, 2.3, 1.7))
+    assert _folded(MeshShape(a)) is None
+    assert "crosses itself" in _folded(MeshShape(trimesh.util.concatenate([a, b]), "space.stl"))

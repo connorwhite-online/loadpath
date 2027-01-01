@@ -46,32 +46,24 @@ def _plugs(brief, base, marks):
     face, moved out by one gap all round: the least the picture leaves beside it, and no less than half a millimetre (a printed wall and a
     placed board are each off by a few tenths). Written on the opening as `outline` and, for the reader, `follows`."""
     import trimesh
-    from shapely.geometry import LineString, Polygon
 
     from .interior import PLUGS
+    from .portshape import QUAD, connector_of, part_outline
 
     by = {m["id"]: m for m in marks if "lost" not in m and not m.get("holes")}
     for c in brief["components"]:
-        kind = c.get("connector") or ("usb-c" if any(w in c["id"].lower().replace("-", "").replace("_", "") for w in ("usbc", "typec")) else None)
+        kind = connector_of(c)
         o = by.get((c.get("alignTo") or {}).get("opening")) or next((by[t] for t in c.get("through", []) if t in by), None)
         if kind not in PLUGS or o is None or not isinstance(c.get("shape"), str):
             continue
         m = trimesh.load(os.path.join(base, c["shape"]), force="mesh")
         face = (c.get("alignTo") or {}).get("face", o["face"])
-        ax, side = "xyz".index(face[1]), int(face[0] == "+")
-        flat = [k for k in range(3) if k != ax]
-        cut = m.section(np.eye(3)[ax], np.eye(3)[ax] * (m.bounds[side][ax] - (1 if side else -1) * 0.5))
-        shell = Polygon(max((q[:, flat] for q in cut.discrete), key=lambda q: np.ptp(q, 0).prod())).convex_hull
+        shell, how = part_outline(m, face, [k for k in range(3) if k != "xyz".index(face[1])], (), kind)
         lo, hi = np.array(shell.bounds[:2]), np.array(shell.bounds[2:])
-        wide, thin = max(hi - lo), min(hi - lo)
-        drawn = shell.area < wide * thin - 0.5 * (1 - np.pi / 4) * thin ** 2                    # its ends are rounded; else a box stands for it
-        if not drawn:
-            half = (hi - lo - thin) / 2
-            shell = LineString([(lo + hi) / 2 - half, (lo + hi) / 2 + half]).buffer(thin / 2, quad_segs=24)
         gap = max(0.5, float((np.sort(o["size"]) - np.sort(hi - lo)).min() / 2))
-        rim = np.array(shell.buffer(gap, quad_segs=24).exterior.coords) - (lo + hi) / 2
+        rim = np.array(shell.buffer(gap, quad_segs=QUAD).exterior.coords) - (lo + hi) / 2
         o.update(outline=rim.tolist(), size=np.ptp(rim, 0).tolist(),
-                 follows={"part": c["id"], "connector": kind, "gapMm": round(gap, 2), "from": "the part's own shell" if drawn else "a round-ended slot of its size: the part is drawn as a box"})
+                 follows={"part": c["id"], "connector": kind, "gapMm": round(gap, 2), "from": how})
 
 
 def _shown(brief, base, marks):
@@ -80,10 +72,9 @@ def _shown(brief, base, marks):
     pushed the glass under the skin and left no room for anything below it. Taken where the part is too big for the reading, which cannot be since
     it is there, or fills it as closely as the picture can tell (3 sigma a side); a part well inside its opening leaves the reading as it is."""
     import trimesh
-    from shapely.geometry import Polygon
-    from shapely.ops import unary_union
 
     from .interiorfits import side_gap
+    from .portshape import part_outline
 
     by, skin = {m["id"]: m for m in marks if not {"lost", "holes", "follows"} & set(m)}, brief.get("skin", 1.6)
     for c in brief["components"]:
@@ -92,14 +83,9 @@ def _shown(brief, base, marks):
         if o is None or not isinstance(c.get("shape"), str) or c.get("rotate", "none") != "none" or to.get("face", o["face"]) != o["face"] or deep >= skin:
             continue
         m = trimesh.load(os.path.join(base, c["shape"]), force="mesh")
-        ax, side = "xyz".index(o["face"][1]), int(o["face"][0] == "+")
-        flat, out = [k for k in range(3) if k != ax], 1 if side else -1
-        cuts = []
-        for d in np.linspace(max(deep, 0.0), skin, 6)[:-1] + 0.05 - deep:                       # below the part's own face, through the skin
-            cut = m.section(np.eye(3)[ax], np.eye(3)[ax] * (m.bounds[side][ax] - out * d))
-            cuts += [Polygon(q[:, flat]).buffer(0) for q in (cut.discrete if cut is not None else []) if len(q) > 3]
-        shape = unary_union(cuts)
-        if shape.geom_type != "Polygon" or shape.is_empty:       # several stems: no one outline
+        flat = [k for k in range(3) if k != "xyz".index(o["face"][1])]
+        shape, _ = part_outline(m, o["face"], flat, np.linspace(max(deep, 0.0), skin, 6)[:-1] + 0.05 - deep)     # below its own face, through the skin
+        if shape is None:                                        # several stems: no one outline
             continue
         _round(o, c, shape, max(side_gap(c, np.ptp(m.bounds, 0), brief.get("material"), brief.get("process"))[0][k] for k in flat))
 

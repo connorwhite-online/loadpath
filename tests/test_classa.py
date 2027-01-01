@@ -7284,6 +7284,59 @@ def test_bump_cancels_itself_and_form_does_not(base):
     assert s[at] == pytest.approx(7, abs=2)
 
 
+def test_bump_score_accounts_for_offset_before_choosing_a_winner():
+    # With unit spacing the three nonzero curvatures sum to zero.
+    # Across the six-interval window the endpoint trend vanishes.
+    # The remaining turns are -h/2, d/2, (h+d)/2, hence swing h
+    # and integrated offset d. Shorter windows fail the net turn test.
+    def section(h, d):
+        return np.array([0., 0., 0., -h, 2*h + d, -h - d, 0., 0., 0.])
+
+    eps = np.radians(C.KINK_DEG)
+    s = np.arange(9.)
+    h = 1/32
+    for d in (0., 1.5*h, 3*h):
+        value = h - 2*d/6
+        assert C._bump(section(h, d), s, eps) == (value, 4 if value else 0)
+
+    # Halving h keeps the intervening troughs below the minimum
+    # turn for a centre. The two equal crests tie below one degree.
+    small = h / 2
+    repeated = np.tile(section(small, 0.), 2)
+    assert C._bump(repeated, np.arange(18.), eps) == (small, 4)
+
+    # A larger swing loses on offset. The equal opposite bump
+    # must not move the marker away from the first winner.
+    rows = np.array([section(h, 0.), section(9*h/8, 3*h/4), -section(h, 0.)])
+    assert C._worst_bump(rows, np.ones_like(rows), np.diff(s), np.zeros(3, bool), eps) == (h, 0, 4)
+
+    # Both directions can have a bump below the grade limit. Keep the
+    # first marker on a tie, but even a one-ulp improvement must win.
+    rows = np.array([section(0., 0.), -section(small, 0.)])
+    grid = rows, np.ones_like(rows), np.diff(s), np.zeros(2, bool), eps
+    assert C._worst_bump(*grid, h) == (h, 0, 0)
+    assert C._worst_bump(*grid, small) == (small, 0, 0)
+    assert C._worst_bump(*grid, np.nextafter(small, 0.)) == (small, 1, 4)
+
+
+@pytest.mark.parametrize("samples, score", [
+    ([1, 1, -2, 2, 3, -2, -3, 2, -2, -2], 247/1296),
+    ([0, 0, -2, -2, 3, 1, -3, 2, -1, -2], 211/2592),
+])
+def test_nested_bump_can_win_inside_a_losing_window(samples, score):
+    # The only windows at centre 4 span stations 1..7 and 1..8.
+    # The long one scores below zero. The short one needs the change
+    # at its endpoint in the first case and the cubic term in the second.
+    k = np.array(samples) / 4
+    s = np.arange(len(k), dtype=float)
+    # Removing the last sample leaves just the shorter window.
+    short, at = C._bump(k[:-1], s[:-1], 1.)
+    assert at == 4 and short == pytest.approx(score, abs=1e-14)
+    assert C._bump(k, s, 1.) == (short, at)
+    assert C._bump(-k, s, 1., best=np.nextafter(short, 0.)) == (short, at)
+    assert C._bump(k, s, 1., best=short) == (short, 0)
+
+
 def test_designed_sections_read_no_bump():
     s = np.linspace(-50, 50, 801)
     eps = np.radians(1)

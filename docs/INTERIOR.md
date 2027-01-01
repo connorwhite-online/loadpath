@@ -91,6 +91,8 @@ under the same `format`.
 | `openings` | the port's face against the opening in front of it: centring, room round it (round its mouth when it stands behind the wall), share covered | floor |
 | `openings` | plug reach: how far the port's face is inside the surface | USB-IF: 0.2 mm, at most 0.45, or an opening the largest overmould fits |
 | `openings` | each opening the brief drew, slot by slot, against the housing alone (the dome or socket that fills it does not count) | at most 10% of a slot filled |
+| `openings` | shape: the outline of each hole in the delivered parts, cut every 0.2 mm through the wall, against the one drawn: material standing in it, or wall missing beside it (`featureshape.py`) | a tenth of the process's accuracy zone (0.06 mm for SLS), at least 0.05 mm |
+| `openings` | square opening: a rectangle in front of a part that ends round (USB-C); a warning where the exterior draws it so | the same |
 | `assembly` | taken apart one body at a time, so one working order for the whole product: straight pulls, the given way in (walked with its turns), up to three slides and a pull, a tilt and a slide, or turning while sliding; a declared snap may flex past its undercut if a beam as long as the part could; what closes the product is fastened. The play left across the whole way has to take the part at its largest and the made faces at their worst | below what a seat may be drawn with fails, below the worst sizes warns, no way found is `unmeasured` unless the part is shown to be shut in |
 | `pieces` | bodies in each part; the rest is read on the largest | 1 |
 | `seams` | each printed part against the others: how far it slides before a lip, tongue or groove stops it | within 2 x the two faces' accuracy, every way but the one it comes off; screws may do it instead. Also whether they close and each snap engages: [FIT.md](FIT.md) |
@@ -237,8 +239,7 @@ fails: a plug with the largest allowed overmould stops at the wall.
 
 ## Not read yet
 
-An opening cut wider than drawn (`exterior untouched` in the enclosure's own
-checks reads that), how far a seat's shelf gives under the part on it (the
+How far a seat's shelf gives under the part on it (the
 strength check loads it), whether air really passes a vent, strain in a snap's own hook, turning and sliding at once, two leads in
 each other's way (`wires.py` lays an enclosure's own), draft on milled parts, and any
 material limit for metal.

@@ -225,6 +225,36 @@ def test_a_lines_own_file(tmp_path):
     assert any(m["what"] == "file" and "speaker.step" in m["ask"] for m in r["missing"]) and speaker.solid is None
 
 
+def _apart(text):
+    r = resolve(read_bom(text), providers=[])
+    said = {a["value"]: a["from"] for a in r["assumed"] if a["what"] == "not placed"}
+    assert not {m["line"] for m in r["missing"]} & {k.n for k in r["lines"] if k.apart} and not {p.name for p in r["parts"]} & set(said)
+    return said
+
+
+def test_a_second_product_needs_a_board_and_an_outside_of_its_own():
+    assert set(_apart("Lamp board\nLamp Charger\nLamp Charger board\nLamp Charger feet\n")) == {"Lamp Charger", "Lamp Charger board", "Lamp Charger feet"}
+    assert _apart("Lamp board\nLamp Charger\nLamp Charger board\n") == {} == _apart("Lamp Charger\nspeaker\n"), "a charger may be a board inside"
+
+
+def test_headings_with_a_row_number_are_no_parts():
+    text = "ID,Description,Qty\n0,Lamp,\n1,Lamp2 main board,1\n2,Lamp2 mechanical parts,1\n3,Lamp2 cover,1\n4,N52 magnet;D3*H3mm,4\n5,battery 45x30x6 mm,1\n"
+    assert set(_apart(text)) == {"Lamp", "Lamp2 mechanical parts"}
+    assert _apart("Item,Qty\nGizmo,\nbattery,1\nspeaker,1\n") == {}, "a row with no quantity that names nothing else is still asked about"
+    assert _apart("Item,Qty\nbattery,1\nspare parts,1\n") == {}, "nothing stands under it"
+
+
+def test_what_goes_outside_or_folds_away_is_said_and_not_placed():
+    said = _apart("Things for the lamp\nwatch band\n4 rubber feet\nO-ring\nflexible PCB\noak veneer\nspeaker\n")
+    assert set(said) == {"Things for the lamp", "watch band", "rubber feet", "O-ring", "flexible PCB", "oak veneer"} and all(said.values())
+    assert _apart("display with FPC connector\nrigid-flex PCB\nO-ring 20 x 20 x 2 mm\nflexible PCB 40 x 10 x 1 mm\n") == {}
+
+
+def test_a_disc_written_the_drawings_way_is_known_like_any_other():
+    (magnet,) = resolve(read_bom("N52 magnet;D3*H3mm\n"))["parts"]
+    assert magnet.name == "N52 magnet;D3*H3mm" and magnet.value("mass") == pytest.approx(0.000161, rel=0.01) and magnet.component.get("held", magnet.value("held")) == "glue"
+
+
 def test_a_gasket_for_the_speaker_is_no_speaker():
     from loadpath import partlib
     gasket, speaker = read_bom("TPU gasket for the speaker\nspeaker\n")

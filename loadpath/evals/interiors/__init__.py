@@ -230,13 +230,14 @@ def minus(a, *cuts):
     return sound(_manifold(a) - m3.Manifold.batch_boolean([_manifold(c) for c in cuts], m3.OpType.Add))
 
 
-def outside_kept(out: str, depth: float = 0.5, off: float = 0.15, around: float = 2.0) -> dict:
+def outside_kept(out: str, built: list = (), depth: float = 0.5, off: float = 0.15, around: float = 2.0) -> dict:
     """{opening: {"shut": mm^2, "opened": mm^2}}: how far the brief's holes differ from the maker's, for a product written
     to `out`. Read `depth` under the outside within `around` of each opening: plastic the brief leaves where the maker's
     parts are open, and a hole where the maker has plastic, both only more than `off` from the maker's edge.
 
     A finished part is judged against its brief, so a hole drawn wrong in the brief passes every reading there: the Pi 3
-    case went into the README with square vents that stopped short of the maker's round ones (2026-12-31)."""
+    case went into the README with square vents that stopped short of the maker's round ones (2026-12-31).
+    `built`: the delivered parts' files, read in the brief's place: what loadpath itself did to a hole drawn right."""
     import glob
 
     import trimesh
@@ -248,7 +249,7 @@ def outside_kept(out: str, depth: float = 0.5, off: float = 0.15, around: float 
     with open(os.path.join(out, "original", "product.json")) as fh:
         parts = json.load(fh)["parts"]
     skin, holes = load(brief["exterior"]), {o["id"]: load(o["shape"]) for o in brief["openings"]}
-    asked = MeshShape(minus(skin, *holes.values()))
+    asked = MeshShape(sound(_manifold(union([trimesh.load(f, force="mesh") for f in built]))) if built else minus(skin, *holes.values()))
     # a product whose outside is already sunk where a hole starts: read from the closed outside, holes filled to its hull
     hull = _manifold(skin.convex_hull)
     whole = sound(_manifold(union([skin, *holes.values()])) ^ hull)

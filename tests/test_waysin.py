@@ -89,6 +89,7 @@ def test_shut_in_is_said_only_where_it_is_shown():
     # a 14 x 4 mm hole lets a 1.6 mm ball by, and a plate 20 mm wide by no way it is turned; a 24 x 4 one does, on its edge
     assert "across" in _shut_in(r(case - box((20, 14, 4), (25, 3, 0))), "board", ["case"])
     assert _shut_in(r(case - box((20, 24, 4), (25, -2, 0))), "board", ["case"]) is None
+    pytest.importorskip("igl")                            # the proofs below search poses with it
     # clamped with 0.2 mm all round, the same hole at its end
     snug = box((40, 30, 12), (-5, -5, -5)) - box((30.2, 20.2, 1.8), (-0.1, -0.1, -0.1)) - box((20, 6, 1.4), (25, 5, 0.1))
     assert _shut_in(r(snug), "board", ["case"])

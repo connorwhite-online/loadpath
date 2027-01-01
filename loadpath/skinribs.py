@@ -266,7 +266,7 @@ class Interior:
             deep = [(dict(o, depth=float(o["depth"]) + wall), drawn, by)
                     for o, drawn, by in zip(ops or [], self.openings, beside) if o.get("depth") is not None]
             shapes = skin_openings([o for o, _, _ in deep], ext, study.base_dir) if deep else []
-            return [q for sh, (_, drawn, by) in zip(shapes, deep) for q in ([drawn] + self._under(sh, skin_) if by else [sh])]
+            return [q for sh, (o, drawn, by) in zip(shapes, deep) for q in self._films(drawn, [drawn] + self._under(sh, skin_) if by else [sh], o, skin_)]
         self.sunk = sunk
         self.cut = cut
         # a rib stands off the skin that is there: measured from skin an opening takes away, ribs hung across a
@@ -291,7 +291,9 @@ class Interior:
         # a part needs its room): what is drawn beside it stays whole. Cut by it, a rib beside an air slot lost 2 mm of
         # its length, and its tip read 1.65 times its limit floating there
         self.skin_only = [(sh, self._under(sh, skin_)) for o, sh in zip(ops or [], self.openings) if o.get("depth") is None]
-        self.ports = [sh for o, sh in zip(ops or [], self.openings) if o.get("depth") is not None]
+        # (one that a part closes lets nothing else through: a watch's board stands on ledges in its display's window, and cut by
+        # it they lost their top 0.9 mm)
+        self.ports = [sh for o, sh in zip(ops or [], self.openings) if o.get("depth") is not None and not self._filling(o, sh)[1]]
         self.port = np.full(shape, 1e3)
         for o in self.ports:
             self.port = np.minimum(self.port, on(o))
@@ -349,15 +351,42 @@ class Interior:
         D = -np.asarray(self.ext.sdf(P)) if len(P) else np.zeros(0)
         return bool(((D > 0.1) & (D < skin - 0.1)).any())
 
+    def _filling(self, o, q):
+        """(whether the parts that stand in an opening cover over half its mouth, whether one of them comes up to the
+        outside, within a wall, and closes it: a display in its window, not a socket behind its port)."""
+        import trimesh
+
+        from .sharp import exact_manifold
+        from .spec import _leg_direction
+        lo, hi = (np.asarray(b, float) for b in q.bounds())
+        near = [k.shape for k in self.study.keep_out if not k.bore and not str(k.id).startswith(("room-", "lip-")) and "-growth" not in str(k.id)
+                and (np.asarray(k.shape.bounds()[0]) < hi).all() and (np.asarray(k.shape.bounds()[1]) > lo).all()]
+        if not near:
+            return False, False
+        d = np.asarray(_leg_direction(o.get("inward", "+z"), "inward"), float)
+        turn = trimesh.geometry.align_vectors(d, [0, 0, 1])[:3]
+        m = exact_manifold(q)
+        got = [(exact_manifold(b) ^ m) for b in near]
+        flat = [g.transform(turn).project() for g in got]
+        full = 0.5 * m.transform(turn).project().area()
+
+        def out(b):
+            return float(max(np.where(d < 0, b[1], b[0]) @ -d for b in [np.reshape(b, (2, 3))]))
+        mouth = min(out([lo, hi]), out(self.ext.bounds()))
+        return sum(flat[1:], flat[0]).area() > full, any(
+            f.area() > full and out(g.bounding_box()) > mouth - self.wall0 for f, g in zip(flat, got))
+
     def _filled(self, ops):
         """The exterior with the openings it is already drawn with filled up: what depth is measured from. A slat
         between two air slots is 0.5 mm from one of them at every depth, so it was given twice the wall, and the bead
-        round the slots cut through it and the web on it (a room sensor's cover). The exterior itself where it is drawn whole."""
+        round the slots cut through it and the web on it (a room sensor's cover). One that a part stands in over half its
+        mouth is no slot but a pocket, whose sides are the outside's and have their wall (round a watch's display they were
+        left out, and the room broke into the pocket). The exterior itself where it is drawn whole."""
         from .shapes import MeshShape, main_piece
         from .sharp import exact_manifold
         from .spec import _leg_direction
         import manifold3d as m3d
-        cut = [(o, q) for o, q in zip(ops or [], self.openings) if o.get("depth") is not None]
+        cut = [(o, q) for o, q in zip(ops or [], self.openings) if o.get("depth") is not None and not self._filling(o, q)[0]]
         if not cut:
             return self.ext
         whole = exact_manifold(self.ext)
@@ -398,6 +427,23 @@ class Interior:
             core.invert()
         left = exact_manifold(shape) ^ manifold_from_trimesh(core)
         return [] if left.is_empty() else [MeshShape(trimesh_from_manifold(left))]
+
+    def _films(self, drawn, cuts, o, skin: float) -> list:
+        """`cuts`, and what an opening leaves standing ahead of it where that is under half a skin thick the way
+        it goes in: a watch's port ended 0.02 mm short of its display's window and left a film across the gap."""
+        from .shapes import MeshShape, trimesh_from_manifold
+        from .sharp import exact_manifold
+        from .spec import _leg_direction
+        go = 0.5 * skin * np.asarray(_leg_direction(o.get("inward", "+z"), "inward"), float)
+        drawn, ext = exact_manifold(drawn), exact_manifold(self.ext)
+        for q, other in zip(self.openings, (self.study.raw.get("skin") or {}).get("openings") or []):
+            ext = ext - exact_manifold(q) if other.get("depth") is not None else ext
+        # in the way of the opening, and out in the open half a skin further on. What of it is air is cut too, so that no
+        # face of the cut lies in the face it opens
+        cut = drawn.translate(tuple(go)) - ext.translate(tuple(-go))
+        if (cut ^ ext).volume() < 1e-3 * skin ** 3:
+            return cuts
+        return cuts + [MeshShape(trimesh_from_manifold(cut))]
 
     def _bodies(self):
         """The room between the wall and each part inside (its body where it
@@ -1273,12 +1319,16 @@ def solid(it: Interior, ribs: Ribs, pitch: float = 0.3, fillet: float | None = N
 
     # what stands in a room's way ends on the room as drawn, not on the cells the model reads it by: a rib met a lip's
     # room in a ragged edge, and a snap's pocket came out torn in a wall sized thicker than the study's skin. A pocket
-    # that lies behind that skin keeps its corners too: it is cut as a solid, below
+    # that lies behind that skin keeps its corners too: it is cut as a solid, below (0.05 mm into it is behind it: no process here
+    # holds a wall closer, and beside a puck's round corner a pocket drawn straight dips 0.04 mm in)
     def behind(k):
         return not k.bore and not isinstance(k.shape, (MeshShape, Sweep)) and bool(
-            (-np.asarray(ext.sdf(np.asarray(trimesh_from_manifold(exact_manifold(k.shape)).vertices))) > it.drawn - 0.02).all())
+            (-np.asarray(ext.sdf(np.asarray(trimesh_from_manifold(exact_manifold(k.shape)).vertices))) > it.drawn - 0.05).all())
     exact = [k for k in st.keep_out if behind(k)]
     rooms = [k.shape for k in st.keep_out if k not in exact]
+    # and what ends beside one (a lip, 0.3 mm short of a snap's pocket) meets the wall square: the fillet there was cut through
+    # by the pocket and left a torn fin at each of a puck's
+    pockets = [k.shape for k in st.keep_out if not k.bore and not isinstance(k.shape, (MeshShape, Sweep))]
 
     # what stands in such a pocket (a snap's ledge) keeps its own edges: a fillet round it was cut off at the pocket's
     # sides and left spurs there
@@ -1343,7 +1393,7 @@ def solid(it: Interior, ribs: Ribs, pitch: float = 0.3, fillet: float | None = N
         # a rounding apart and leave films between them that an STL cannot hold
         # (the fillet round what is drawn fades out toward a room and the parting face: cut off flat there, it ended in
         # sharp tips beside a cover's hooks)
-        fade = np.clip(2.0 * np.minimum(np.minimum(room, lattice(np.minimum(it.region, 9.0), P)),
+        fade = np.clip(2.0 * np.minimum(np.minimum(np.minimum(room, nearest(pockets, P, 3 * r) - 2 * r), lattice(np.minimum(it.region, 9.0), P)),
                                         nearest([k.shape for k in exact], P, r + 0.5)), 1e-3, 2 * r)
         out = _blend(_blend(skin, g, 2 * r), m + 0.01, fade)
         # the parts' rooms and ways in clear what is designed, behind the study's own skin
@@ -1763,7 +1813,7 @@ def write(study_path: str, out_dir: str, design: str = "baseline", on_progress=N
 
     {"format": "loadpath.structure/1", "design", "study": its name, "ok": the solid meets the goal,
      "mass": g, "volume": mm^3, "wall", "ribWidth", "ribPitch": mm, "ribHeight": mm (baseline; null when
-     sized), "atLeastWall": the wall is the thinnest the process makes, "safetyFactor": read on tetrahedra, "goal", "includes", "cases", "rounds", "roomUsed", "wallFrom", "sets", "stl", "seconds"}
+     sized), "ribPlanes": [[axis, mm along it, its height]], "atLeastWall": the wall is the thinnest the process makes, "safetyFactor": read on tetrahedra, "goal", "includes", "cases", "rounds", "roomUsed", "wallFrom", "sets", "stl", "seconds"}
 
     The solid is the whole printed part: skin, ribs, the study's mounts as they are drawn and, where a load needs
     them or a mount does not reach the wall, webs to it. A lip, a boss or a snap is in it where the study preserves one."""
@@ -1787,6 +1837,8 @@ def write(study_path: str, out_dir: str, design: str = "baseline", on_progress=N
     out = {"format": "loadpath.structure/1", "design": design, "study": raw.get("name"), "ok": bool(r["ok"]),
            "mass": r["mass"], "volume": float(r["mesh"].volume), "wall": float(r["ribs"].wall),
            "ribWidth": float(r["ribs"].width), "ribPitch": r["pitch"], "ribHeight": r["height"],
+           # each rib's plane (axis, where on it) and the tallest it stands: the STEP's faces are these (halfstep)
+           "ribPlanes": [[int(a), float(c), float(np.max(z))] for (a, c), z in zip(r["ribs"].planes, r["ribs"].heights)],
            "atLeastWall": bool(r["ribs"].wall < 1.001 * r["make"]["wall"]),
            "safetyFactor": r["safetyFactor"], "goal": study.goal.safety_factor,
            "includes": ["skin", "ribs", "webs"] + [p.id for p in study.preserve if p.id != "skin"],

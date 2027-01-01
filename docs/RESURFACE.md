@@ -193,7 +193,8 @@ Other parts of the same material can still be visible through an opening.
 
 The default `--grid 49` sets 49 × 49 fitting rays. With `--polish`,
 corrections can also sample four quarter points per cell and subdivide
-selected rows and columns once.
+selected rows and columns once. A final band refit can also sample the
+quarter stations along the original grid lines.
 The first fit uses the fewest tested poles that meet the p99 tolerance,
 penalizing third derivatives
 to reduce curvature variation. Coordinates in the viewing plane stay linear.
@@ -307,6 +308,66 @@ still fails the distance check.
 | Hood | 0.357 → 0.357 | 2.973 → 2.973 | 5 → 5 |
 | Windshield | 0.457 → 0.450 | 0.697 → 0.687 | 206 → 179 |
 | Rear glass | 0.455 → 0.394 | 0.585 → 0.534 | 74 → 8 |
+
+### Refitting a rejected band at quarter cells
+
+If the initial fit failed and every accurate band failed the whole-face
+checks, `--polish` tries one more solve on the finest accurate knot
+layout. The original interpolation reserve can make the band so narrow
+that a spline follows small ripples in the measurements. Keep the same
+jerk penalty and insert the quarter and three-quarter stations in both
+axes. The widest remaining interval is half as long, so the quadratic
+interpolation reserve falls to one quarter. The 145 × 145 fitting grid
+includes the original 49 × 49 heights and excludes all 7,008 validation
+rays. Missing subcell hits rule out the retry.
+
+Require every expanded-grid error to be within tolerance. Screen open
+curvature walks in both directions at 12 through 36 stations and require
+the adaptive and 72-station A+ checks before splitting. On success
+`fit.subcellRefit` is true and `fit.subcellMax` covers the expanded grid.
+The other fit errors still refer to the original samples.
+
+On the pinned `--joined --polish` command against `79411363`, only the
+windshield changed. The previous 7 × 8 fit missed the distance limit.
+The 13 × 21 refit passed before splitting and the four reopened faces
+kept A+ at 72, 129, 257 and 389 stations. The command exited 0 with
+all four intended windows passing and the wiper control still failing.
+
+| Reopened windshield | RMS mm | p99 mm | Peak mm | Rays above 0.5 mm |
+|---|---:|---:|---:|---:|
+| 7,008 staggered rays | 0.2440 → 0.2252 | 0.6553 → 0.4756 | 0.8270 → 0.5673 | 243 → 10 |
+| 50,000 benchmark rays | 0.2460 → 0.2249 | 0.6200 → 0.4685 | 0.8231 → 0.5753 | 1,877 → 40 |
+| 768 × 768 cell centres | 0.2446 → 0.2247 | 0.6146 → 0.4675 | 0.8439 → 0.5993 | 21,445 → 498 |
+
+On the last grid 21,061 rays came inside tolerance and 114 moved outside.
+The 270,336 full-width curvature walks described below had five excesses
+before and zero after. The cost is a larger STEP (13,417 → 34,750 bytes)
+and a slower fit. In 20 alternating warm pairs against `fccbcf2d` on one
+logical CPU with one BLAS thread, median windshield fit time rose from
+481 to 1,218 ms. Including one decode, five exports and checks, median
+batch time rose from 1.282 to 2.016 s. The median within-pair increase
+was 67% (95% bootstrap interval 53–81%, resampling adjacent pairs of
+opposite order). All five reports matched their respective benchmark
+runs apart from timing.
+
+The subsequent [bump scoring change](CLASS-A.md#scoring-candidate-bump-windows)
+cut the cost of checking the dense windshield. Against `74f35e81`, in
+40 alternating warm pairs on one logical CPU with one BLAS thread,
+median windshield fit time fell from 1,142 to 740 ms and median batch
+time from 1.936 to 1.571 s. The median within-pair time saving was 22.3%
+(95% bootstrap interval 11.7–27.7% with the same resampling). All five
+STEP data sections, four zebra comparisons and five deviation maps were
+byte-identical. The four intended windows retained A+ on readback.
+
+With the [bound for shorter windows](CLASS-A.md#bounding-shorter-windows),
+the same benchmark against `f954af59` took 2.027 → 1.565 s per batch
+and 781 → 571 ms for the windshield fit (medians). Across 40 alternating
+warm pairs on one logical CPU with one BLAS thread, the median paired
+batch saving was 18.5% (95% interval 10.3–23.0%, resampling adjacent
+opposite-order pairs). The other four fits together showed no clear
+change. All five STEP data sections and nine images matched byte for
+byte. The independent 768 × 768 grid and 200,000 fresh random rays per
+window showed no change in positions or normals.
 
 ### Constraining the polish on individual rays
 

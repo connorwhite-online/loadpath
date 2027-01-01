@@ -84,6 +84,26 @@ def _cyl(p0, axis, length, r, seg=48):
     return c.translate(tuple(p0))
 
 
+def _slot(center, axis, size, length, long="x"):
+    """A slot with round ends: what a USB-C shell, its plug and so its port are."""
+    from ..shapes import Slot
+    return Slot(center, axis, size, length, long).to_manifold()
+
+
+# a 16-pin USB-C receptacle's shell and mouth, mm, as on common datasheets (HRO TYPE-C-31-M-12 and its like: 8.94 x 3.16
+# outside, 8.34 x 2.56 inside, 7.3 deep), legs and pins left out
+_USBC, _USBC_MOUTH, _USBC_DEEP = (8.94, 3.16), (8.34, 2.56), 7.3
+
+
+def _usbc(mouth, axis, long):
+    """That receptacle with the middle of its mouth at `mouth`, opening along `axis` ("-y"), its wide side along `long`."""
+    k = "xyz".index(axis[1])
+    into = np.eye(3)[k] * (-1.0 if axis[0] == "+" else 1.0)
+    c = np.asarray(mouth, float)
+    return (_slot(c + into * _USBC_DEEP / 2, axis[1], _USBC, _USBC_DEEP, long)
+            - _slot(c + into * (_USBC_DEEP / 2 - 1.0), axis[1], _USBC_MOUTH, _USBC_DEEP, long))
+
+
 def _generated(clean, out, name, seed=0, holes=((0.0, 0.0, 0.0, 0.0),)):
     """The clean exterior as a generator would hand it back (see
     docs/tutorials/generated-exterior/generated_standin.py): open (holes
@@ -229,7 +249,8 @@ def speaker(out):
         m3d.Manifold.cylinder(H - 16.0, R, R, 72).translate((0, 0, -H / 2 + 8.0)),
         m3d.Manifold.cylinder(H, R - 8.0, R - 8.0, 72).translate((0, 0, -H / 2))])
     grille = m3d.Manifold.cylinder(4.0, 25.0, 25.0, 72).translate((0, 0, H / 2 - 2.5))
-    port = _box((-6.0, -R - 2.0, -H / 2 + 12.0), (6.0, -R + 3.0, -H / 2 + 17.0))
+    # as round as the receptacle behind it, and as far off its shell as it needs in this process (portshape.port_gap)
+    port = _slot((0, -R + 0.5, -H / 2 + 14.5), "y", (10.17, 4.39), 5.0)
     clean = body - grille - port
     ext, Ls = _generated(clean, out, "speaker-generated.glb", seed=3,
                          holes=((20.0, 25.0, 0.0, 2.5), (-30.0, -10.0, -20.0, 1.5)))
@@ -238,7 +259,7 @@ def speaker(out):
          "cover": _stl(cover, out, "grille-cover.stl")}
     driver = _cyl((0, 0, 0), "+z", 4.0, 22.0) + _cyl((0, 0, -14.0), "+z", 14.0, 12.0)
     amp = _box((-16.0, -13.0, -0.8), (16.0, 13.0, 0.8)) + _box((-6.0, -6.0, 0.8), (6.0, 6.0, 2.2))
-    usbc = _box((-4.5, -13.0 - 2.6, 0.8), (4.5, -13.0 + 4.9, 4.0))
+    usbc = _usbc((0, -13.0 - 2.6, 0.8 + _USBC[1] / 2), "-y", "x")
     f["driver"] = _stl(driver, out, "driver.stl")
     f["amp"] = _stl(amp, out, "amp.stl")
     f["usbc"] = _stl(usbc, out, "usbc.stl")
@@ -259,7 +280,7 @@ def speaker(out):
              "mass": 0.046, "rotate": "none", "maxTemp": 45.0},
             {"id": "amp", "shape": f["amp"], "mass": 0.010, "watts": 1.0, "maxTemp": 85.0, "rotate": "x",
              "margin": 0.3},
-            {"id": "usbc", "shape": f["usbc"], "installedOn": "amp", "mass": 0.001,
+            {"id": "usbc", "shape": f["usbc"], "installedOn": "amp", "mass": 0.001, "connector": "usb-c",
              "alignTo": {"opening": "usb-port", "face": "-y", "recess": 0.3}},
             {"id": "cover", "shape": f["cover"], "place": "given", "external": True, "mount": False}],
         "assembly": ["amp", "cell", "driver", "cover"],
@@ -378,26 +399,28 @@ def desk_hub(out):
     By hand it goes nose first into the port at a tilt, then is laid flat."""
     L, W, H = 70.0, 34.0, 18.0
     ext = _rounded_box((L, W, H), 3.0)
-    port = _box((-L / 2 - 1.0, -6.5, -4.5), (-L / 2 + 2.0, 6.5, 1.5))
+    # round-ended, as the plug is, and wider than its socket needs: the board tilts in through it
+    port = _slot((-L / 2 + 0.5, 0, -1.5), "x", (13.0, 6.0), 3.0, "y")
     door = _box((-18.0, -13.5, -H / 2 - 2.0), (31.0, 13.5, -H / 2 + 1.2))
     f = {"exterior": _stl(ext - port - door, out, "exterior.stl"), "port": _stl(port, out, "port.stl"),
          "door": _stl(door, out, "service-door.stl"),
          "foot": _stl(_box((-17.8, -13.3, -H / 2), (30.8, 13.3, -H / 2 + 1.2)), out, "foot.stl")}
     # the board, and the connector hung under its end (3 mm past the edge)
     f["board"] = _stl(_box((-27.0, -11.0, 0.0), (27.0, 11.0, 1.6)), out, "board.stl")
-    f["connector"] = _stl(_box((-30.0, -5.0, -3.6), (-21.0, 5.0, 0.0)), out, "connector.stl")
+    # a hub's one port to its computer, USB-C: the only common socket this size (it was a 10 x 3.6 x 9 mm block)
+    f["connector"] = _stl(_usbc((-30.0, 0, -_USBC[1] / 2), "-x", "y"), out, "connector.stl")
     return {
         "name": "desk-hub",
         "description": "A desk USB hub in rigid PA12 (SLS), one piece: a port in the end wall and a service "
-                       "door underneath that a foot plate closes. Parts: a 54 x 22 mm board with a connector "
-                       "under its end, out through the port. The board is 5 mm longer than the door, so it "
+                       "door underneath that a foot plate closes. Parts: a 54 x 22 mm board with a USB-C "
+                       "receptacle under its end, out through the port. The board is 5 mm longer than the door, so it "
                        "goes in nose first at a tilt and is laid flat. A drop on its base and a squeeze.",
         "exterior": f["exterior"], "skin": 1.2,
         "openings": [{"id": "port", "shape": f["port"], "inward": "+x"},
                      {"id": "service-door", "shape": f["door"], "inward": "+z"}],
         "components": [
             {"id": "board", "shape": f["board"], "mass": 0.014, "rotate": "none", "watts": 0.4},
-            {"id": "connector", "shape": f["connector"], "installedOn": "board", "mass": 0.002,
+            {"id": "connector", "shape": f["connector"], "installedOn": "board", "mass": 0.002, "connector": "usb-c",
              "alignTo": {"opening": "port", "face": "-x", "recess": 0.4}},
             {"id": "foot", "shape": f["foot"], "place": "given", "external": True, "mount": False}],
         "assembly": ["board", "foot"],

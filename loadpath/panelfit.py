@@ -25,6 +25,7 @@ bounds and local subdivision during turn correction on analytic scans
 and the joined Carrera windshield. Checked subcell peaks after an
 unblocked projection on a dented crown and the joined Carrera rear glass,
 including a second subdivision at unresolved interior peaks.
+Checked the quarter-cell band refit on a crown and the joined windshield.
 """
 from functools import partial
 from typing import NamedTuple
@@ -609,6 +610,21 @@ def _quarter_bounds(x, y, u, v, blend, offset, tol, step, sample, bounds, *,
                                 refine=refine, band=band, refine_above=refine_above))
 
 
+def _subcell_axis(a, levels=()):
+    """Interior fitting stations, disjoint from original and validation rays."""
+    width = np.diff(a)
+    t = (a[:-1, None] + width[:, None] * [.25, .75]).ravel()
+    forbidden = np.r_[a, (a[:-1] + a[1:]) / 2]
+    for parents in levels:
+        forbidden = np.r_[forbidden, t]
+        i = np.flatnonzero(parents)
+        width = width[i // 2] / 2
+        t = (t[i, None] + width[:, None] * [-.25, .25]).ravel()
+    if np.intersect1d(t, forbidden).size or np.any(np.diff(t) <= 0):
+        raise ValueError("cannot separate subcell rays from the original grids")
+    return t
+
+
 def _subcell_bounds(x, y, u, v, blend, offset, tol, step, sample, bounds, *,
                     refine, band, refine_above):
     """Extend the constraints to first hits inside each cell.
@@ -622,16 +638,7 @@ def _subcell_bounds(x, y, u, v, blend, offset, tol, step, sample, bounds, *,
     the caller requests a second set after accepting a correction.
     """
     def axis(a, basis, levels):
-        width = np.diff(a)
-        t = (a[:-1, None] + width[:, None] * [.25, .75]).ravel()
-        forbidden = np.r_[a, (a[:-1] + a[1:]) / 2]
-        for parents in levels:
-            forbidden = np.r_[forbidden, t]
-            i = np.flatnonzero(parents)
-            width = width[i // 2] / 2
-            t = (t[i, None] + width[:, None] * [-.25, .25]).ravel()
-        if np.intersect1d(t, forbidden).size or np.any(np.diff(t) <= 0):
-            raise ValueError("cannot separate subcell rays from the original grids")
+        t = _subcell_axis(a, levels)
         return t, sf._axis_basis(basis.knots, basis.degree, False, (t - a[0]) / np.ptp(a))
 
     def extend(bounds, rows, cols, radius):
@@ -897,13 +904,55 @@ def _polish_blend(x, y, z, tol, layout, u, v, blend, offset, E, stats, *,
     return select(layout.with_poles(poles).face(), dict(stats, **fit, projectedFraction=float(fraction)))
 
 
-def _refair(x, y, z, tol, seams, *, polish=False):
+def _refit_band(x, y, z, tol, offset, margin, layout, u, v, E, sample):
+    """Resolve interpolation inside the cells without adding control points."""
+    from . import classa, highlight
+    from .panel import _GRADE_GRIDS
+
+    try:
+        qx, qy = (np.sort(np.r_[a, _subcell_axis(a)]) for a in (x, y))
+        targets = (sample(qx, qy) - offset) / tol
+    except ValueError:
+        return  # A gap or indistinguishable rays. Keep the original result.
+    targets[::3, ::3] = z
+    a, b = _axis(qx, u.degree, u.knots), _axis(qy, v.degree, v.knots)
+    if a.rcond * b.rcond <= np.sqrt(np.finfo(float).eps):
+        return
+    h = a.inverse @ targets @ b.inverse.T
+    # The widest remaining gap is half a cell. The quadratic midpoint
+    # error scales with pitch squared, just as in the subcell correction.
+    band = _within_band(a.B, b.B, targets, h, E, 1 - margin / 4)
+    if band is None:
+        return
+    peak = np.max(abs(a.B @ band @ b.B.T - targets))
+    if not peak <= 1:
+        return
+
+    # A short walk can expose a reversal missed by a denser comb.
+    patch = layout.with_poles(_height_poles(x, y, layout, tol * band, offset))
+    ev = classa._BSplineFace.from_surface(patch, cache_grid=True)
+    low, high = _GRADE_GRIDS
+    for n in range(low, high + 1):
+        t = np.linspace(0., 1., n)
+        if not highlight._regular_span_combs(ev, (t, t), reverse=True):
+            return
+    fit = _height_fit(tol * z, tol, u, v, tol * band)
+    if fit["pass"]:
+        fit.update(method="band", interpolationRms=float(margin * tol / 4),
+                   subcellRefit=True, subcellMax=float(peak * tol))
+        yield patch.face(), fit, None
+
+
+def _refair(x, y, z, tol, seams, *, polish=False, sample=None):
     """Yield faired candidates meeting the training tolerance on a regular grid.
 
     Reserve the RMS midpoint interpolation error estimated from the fitting
     samples alone. For a quadratic, the centre of a cell differs from the
     average of its corners by (second difference in x + that in y) / 8.
     Bisect quintic spans until the full comb passes or the data run out.
+    A large interpolation reserve can force the spline to follow small
+    ripples in the scan. After exhausting the ordinary polish candidates,
+    try the finest accurate layout once with explicit subcell samples.
     """
     offset = z.mean()
     z = (z - offset) / tol
@@ -914,6 +963,7 @@ def _refair(x, y, z, tol, seams, *, polish=False):
     sx, sy = np.ptp(x), np.ptp(y)
     # Start from the requested intervals. Refine the longer direction first
     # so a narrow strip does not get far more poles per mm across its width.
+    retry = None
     breaks = [np.r_[a[0], c, a[-1]] for a, c in zip((x, y), seams)]
     while all(2 * (len(b) + 4) <= len(a) for a, b in zip((x, y), breaks)):
         axes = []
@@ -922,7 +972,7 @@ def _refair(x, y, z, tol, seams, *, polish=False):
             axes.append(_axis(a, 5, knots))
         u, v = axes
         if u.rcond * v.rcond <= np.sqrt(np.finfo(float).eps):
-            return
+            break  # The preceding layout may still support a subcell refit.
         h = u.inverse @ z @ v.inverse.T
         layout = sf.Surface(np.zeros((*h.shape, 3)), 5, 5, uknots=u.knots, vknots=v.knots)
         E = layout.energy("jerk", sx, sy)
@@ -946,8 +996,11 @@ def _refair(x, y, z, tol, seams, *, polish=False):
                                                         trial, offset, E, stats)
                 fit.update(method="band", interpolationRms=float(margin * tol))
                 yield face, fit, None
+                if polish and sample is not None:
+                    retry = layout, u, v, E
         spans = [np.max(np.diff(b)) for b in breaks]
         for i, b in enumerate(breaks):
             if spans[i] > max(spans) / 2:
                 breaks[i] = np.sort(np.r_[b, (b[1:] + b[:-1])/2])
-    return None
+    if retry is not None:
+        yield from _refit_band(x, y, z, tol, offset, margin, *retry, sample)

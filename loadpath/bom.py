@@ -20,6 +20,10 @@ How a line is sorted. A reference (R1) or a footprint puts a part on a board, un
 charger, a "speaker wire" is a wire, a "rocker switch (KCD1, panel mount)" is a switch. Then the list's own type column, the
 rest of the name, the notes, and last the heading it stands under. Under "printed parts" the heading comes first.
 
+What needs no place inside is not asked about: a second product on the same list, a heading that carries a row number, a strap,
+rubber feet, a gasket, a flexible circuit. `Line.apart` says what such a line was taken to be and by what (`_set_apart`), and
+`resolve` lists each one as assumed.
+
 Nothing is dropped. What the list holds besides parts (headings, totals, remarks) is in `Bom.skipped` with the reason, so
 every line of the source is in one or the other. Nothing is read by guess: a size with no unit is taken as mm and says so in
 `Line.notes`; a mass with no unit is not read at all; a quantity nobody gave is 1 and says so.
@@ -35,6 +39,7 @@ from __future__ import annotations
 
 import copy
 import csv
+import dataclasses
 import html
 import importlib
 import io
@@ -77,6 +82,7 @@ class Line:
     choice: str | None = None       # the heading, where the list gives it as one of several ways to build
     fitted: bool = True             # False: the list marks it "do not populate"
     within: int | None = None       # row of the holder these cells sit in
+    apart: str | None = None        # why no room is kept for it and nothing is asked: what it was taken to be, and by what
 
     def note(self, what, value, source):
         self.notes.append({"what": what, "value": value, "from": source})
@@ -254,7 +260,7 @@ _KINDS = [(k, r, w) for k, r, p in (
     ("solder", "consumable", r"solder(?: paste| wire| wick)?|flux(?: pen| paste)?|desoldering (?:braid|wick)|wick"),
     ("sleeve", "consumable", r"heat[- ]?shrink(?: \w+)?|shrink tub(?:e|ing)|(?:zip|cable|wire)[- ]?ties?"),
     ("filament", "consumable", r"filaments?|resin|paints?|sand ?paper|isopropyl(?: alcohol)?|ipa|grease|lubricant|thermal (?:paste|grease)"),
-    ("foam", "consumable", r"foam(?: \w+)?|neoprene|poron|(?:thermal|foam|eva|adhesive) ?(?:pads?|sheets?|strips?)|pad (?:strips?|sheets?)|stickers?|labels?"),
+    ("foam", "consumable", r"foam(?: \w+)?|neoprene|poron|(?:thermal|foam|eva|adhesive) ?(?:pads?|sheets?|strips?)|pad (?:strips?|sheets?)|stickers?|labels?|decals?|veneers?"),
     # used to build it, or beside it
     ("tool", "tool", r"tools?|soldering iron|multimeter|screw ?drivers?(?: set)?|(?:flush |wire |side )?cutters?|pliers?|tweezers?|knife|exacto|x-acto|"
                      r"(?:hex|allen|torx) (?:keys?|wrench)|hex ?keys?|wrench(?:es)?|spanners?|drill(?: bits?)?|calipers?|equipment|3d printers?|heat gun|tooling|jig"),
@@ -310,7 +316,7 @@ _LOOSE = {"battery", "display", "speaker", "motor", "camera", "key", "magnet", "
 _BY_REF = {"R": "passive", "C": "passive", "L": "passive", "FB": "passive", "Y": "passive", "X": "passive", "F": "passive", "U": "semiconductor", "IC": "semiconductor",
            "Q": "semiconductor", "D": "semiconductor", "LED": "led", "SW": "switch", "S": "switch", "BTN": "button", "J": "connector", "P": "connector", "CN": "connector", "MK": "microphone"}
 _SOLDERED = re.compile(r"(?<![A-Za-z0-9])(smd|smt|tht|thru-?hole|through[- ]hole|dip|pcb|surface[- ]mount)(?![A-Za-z0-9])", re.I)
-_ACCESSORY = re.compile(r"\b(rope|paracord|lanyard|necklace|strap|wrist ?band|key ?ring|cord lock)s?\b", re.I)
+_ACCESSORY = re.compile(r"\b(watch ?band|rope|paracord|lanyard|necklace|strap|wrist ?band|key ?ring|cord lock)s?\b", re.I)
 _CUT = re.compile(r"\s*(?:[,;:(\[+|]|\s-\s|\s/\s|\bwith\b|\bw/|\bfor\b|\bto\b(?!-)|\bfrom\b|\bthat\b|\bwhich\b|\bon\b(?!/)|\bin\b|\binto\b|\bincl\w*\b|\bper\b|\bor\b)\s*", re.I)
 _COST = re.compile(r"^\W*(?:(?:grand |sub[- ]?|running )?totals?\b|sub-?total|shipping|postage|taxe?s?\b|vat\b|customs|fees?\b|(?:extra |total |unit )?costs?\b|discount)", re.I)
 _CHARGE_BOARD = re.compile(r"\b(modules?|boards?|breakouts?|TP40\d\d|TP5\d{3}|MCP738\d\d|BQ2\d{3}\w*|IP5\d{3})\b", re.I)
@@ -637,12 +643,12 @@ def _sort(line, by=None):
     if made and role not in ("consumable", "tool") and not line.refs:
         return _set(line, "printed", "printed", f"made for this product: {made!r}")
     if role == "printed" and any(re.fullmatch(r"cots|off[- ]the[- ]shelf|bought|purchased|buy", w) for w in alone):
-        return _set(line, "unknown", None, f"{word!r}, but bought and not made for this product", f"what is {name!r}, and does it go inside? Its size and mass?")
+        return _set(line, "unknown", None, f"{word!r}, but bought and not made for this product", f"what is {name!r}, and how big is it if it goes inside?")
     if role in ("place", "on-board") and where == "its name" and not line.refs and not _WEAK.match(word) and not re.search(r"\bpi\b", word, re.I):
         phrase = next((p for p in _phrases(body) if _head(p)), "")
         extra = _left_over(phrase, word)
         if extra:
-            return _set(line, "unknown", None, f"it names {word!r} and then {extra!r}, which may be another thing", f"what is {name!r}? If it goes inside: its size and mass, or a file of it")
+            return _set(line, "unknown", None, f"it names {word!r} and then {extra!r}, which may be another thing", f"what is {name!r}, and how big is it if it goes inside?")
     if re.fullmatch(r"(?i)\W*(misc(?:ellaneous)?|various|sundr(?:y|ies)|others?|assorted)\W*(?:parts|items|hardware)?\W*", name):
         return _set(line, "unknown", None, "several things under one name", f"what is in {line.text!r}, one line each?")
     thread = _read_thread(line.text)
@@ -690,7 +696,7 @@ def _sort(line, by=None):
         return _set(line, "fastener", None, f"listed under {section!r}")
     if role is None:
         return _set(line, "unknown", None, "nothing in the row says what it is",
-                    f"what is {name or line.text!r}? If it goes inside: its size and mass, or a file of it")
+                    f"what is {name or line.text!r}, and how big is it if it goes inside?")
     if role == "printed" and drawn is None and re.search(r"\bparts\b\s*$", name, re.I):
         role = "unknown"
     _set(line, role, kind, said)
@@ -773,6 +779,51 @@ def _together(lines):
     if len(opts) > 1:
         for k in lines:
             k.choice = k.section.split(" > ")[-1] if k.section in opts else None
+    _set_apart(lines)
+
+
+_FLEX = re.compile(r"(?<!rigid[- ])\b(?:fpca?|flex(?:ible)?)[ -](?:printed )?(?:circuit(?: board)?|board|pcba?|v?\d[\d.]*\W*$)", re.I)
+_JOINT = re.compile(r"\b(gaskets?|o-?rings?|seals?)\b", re.I)
+
+
+def _set_apart(lines):
+    """What a line's own words, or the lines round it, show to need no place inside. Each takes its evidence from the list, and a part that could
+    take room without it stays a question: a bare "charger" is asked about, one with its own board and its own feet is a product."""
+    words = lambda k: re.findall(r"[a-z0-9]+", k.name.lower())
+    bare = lambda k: k.size is None and k.mass is None and k.file is None and not k.refs
+    for k in lines:                                                 # a charger or a dock that has a board and an outside of its own
+        own = set(words(k)) if k.kind in ("charger", "adapter") and k.role in ("unknown", "place", "tool") else set()
+        its = [q for q in lines if len(own) > 1 and q is not k and own < set(words(q))]
+        out = next((q for q in its if q.kind == "foot" or re.search(r"\b(case|housing|enclosure|shell|base|stand)\b", q.name, re.I)), None)
+        if out and any(q.kind == "board" for q in its):
+            k.apart = f"a second product on this list: rows {', '.join(str(q.n) for q in its)} bear its name, with a board of its own and {out.name!r}"
+            for q in its:
+                if q.role in ("place", "unknown"):
+                    q.apart = f"part of {k.name!r} (row {k.n}), a second product on this list"
+    counted = [k for k in lines if (getattr(k, "_by", None) or {}).get("qty")]
+    for i, k in enumerate(lines):
+        if k.role == "consumable" and re.search(r"\b(veneers?|decals?)\b", k.name, re.I):
+            k.apart = "a thin facing stuck on the finished part: no room is kept for it"
+        if k.apart or k.role not in ("place", "unknown"):
+            continue
+        by = getattr(k, "_by", None) or {}
+        blank = k.role == "unknown" and k.why != "the row names nothing" and k.kind is None and bare(k) and k.quantity == 1
+        if blank and by and not by.get("qty") and len(counted) * 10 >= 9 * (len(lines) - 1) and words(k):
+            named = next((q for q in lines if q is not k and any(w.startswith(words(k)[0]) for w in words(q)) and len(words(k)[0]) > 2), None)
+            if named:
+                k.apart = f"a heading, the product's own name: the one row with no quantity, and row {named.n} is {named.name!r}"
+        elif blank and re.search(r"\b(?:parts|components)\W*$", k.name, re.I) and not k.why.startswith("several") and len(lines) - i > 2:
+            k.apart = "a heading: it names a group of parts, and the rows under it name them"
+        elif i == 0 and k.role == "unknown" and bare(k) and re.match(r"\W*(?:things|parts?|stuff|components?|items?|shopping|bom|list|bill)\b.*\b(?:for|of)\b", k.name, re.I):
+            k.apart = "the list's title"
+        elif k.kind == "accessory":
+            k.apart = "it goes on the outside; the form is used as it is, so nothing is added to hold it and no pull on it is in the loads"
+        elif k.kind == "foot":
+            k.apart = "stuck on underneath, outside the form: nothing inside makes room for it"
+        elif k.kind == "filter" and bare(k) and _JOINT.search(k.name):
+            k.apart = "squeezed in a joint; the list gives no size, so no groove or room is kept for it"
+        elif k.kind == "board" and bare(k) and _FLEX.search(k.name):
+            k.apart = "a flexible circuit: it folds round the other parts as a cable does, so like a cable it is not placed and no room is kept for it"
 
 
 # ---- the formats --------------------------------------------------------------------------------------------------------------
@@ -1180,6 +1231,14 @@ def _own(line, base_dir):
     return part
 
 
+def _retold(line):
+    """The line with a disc's two lengths written the plain way, "3 x 3 mm" for "D3*H3mm", as the modules that know parts read them."""
+    if not (line.round and line.size and line.size[0] == line.size[1]):
+        return line
+    plain = lambda s: _DIMS.sub(lambda m: f"{line.size[0]:g} x {line.size[2]:g} mm", _plain(s), count=1)
+    return dataclasses.replace(line, name=plain(line.name), text=plain(line.text))
+
+
 def _merge(line, part):
     """What the list itself gives, put beside what a provider knows: the list fills gaps, and a difference is said."""
     said = {k["what"]: k["from"] for k in line.notes}
@@ -1226,6 +1285,9 @@ def resolve(lines, base_dir=None, providers=None, choose=None) -> dict:
         if options and k.choice and k.choice != built:
             continue
         row = lambda what, why, ask, part=None: missing.append({"line": k.n, "part": part, "what": what, "why": why, "ask": ask})
+        if k.apart and k.fitted:
+            assumed.append({"line": k.n, "part": None, "what": "not placed", "value": k.name, "from": k.apart})
+            continue
         if k.role == "unknown":
             row("role", k.why, k.ask or f"what is {k.name!r}?")
         if k.role != "place" or not k.fitted or k.quantity < 1:
@@ -1236,6 +1298,8 @@ def resolve(lines, base_dir=None, providers=None, choose=None) -> dict:
         part = None
         for find in providers:
             part = find(k)
+            if part is None and k.round and (part := find(_retold(k))) is not None:
+                part.name = k.name
             if part is not None:
                 break
         part = _own(k, base_dir) if part is None else part
@@ -1248,8 +1312,8 @@ def resolve(lines, base_dir=None, providers=None, choose=None) -> dict:
             if two and k.kind in ("magnet", "battery", "speaker", "motor", "foot", "optic"):
                 ask = f"is {k.name!r} a disc of that, or what is its third length?"
             else:
-                ask = f"how thick is {k.name!r}?" if two else f"length, width and height of {k.name!r}, or a file of it?"
-            why = f"the list gives two lengths, {two.group(0).strip()}" if two else "neither the list nor anything here knows this part"
+                ask = f"how thick is {k.name!r}? Answer {two.group(2)}x{two.group(6)}xTHICKNESS." if two else f"how big is {k.name!r}?"
+            why = f"the list gives only {two.group(0).strip()}" if two else "neither the list nor anything here knows this part"
             part.missing.append({"what": "size", "why": why, "ask": ask})
         if "mass" not in part.figures and "mass" not in asked:
             part.missing.append({"what": "mass", "why": next((m["from"] for m in k.notes if m["what"] == "mass" and m["value"] is None), "not on the list"), "ask": f"what does {k.name!r} weigh?"})
@@ -1277,5 +1341,5 @@ def resolve(lines, base_dir=None, providers=None, choose=None) -> dict:
         why = f"{len(soldered)} line(s) are soldered to a board" + ("" if boards else " that is not on the list")
         if shows:
             why += f"; where {', '.join(dict.fromkeys((k.refs or [k.name])[0] for k in shows[:6]))} meet the outside depends on it"
-        missing.append({"line": soldered[0].n, "part": None, "what": "board", "why": why, "ask": "the board's .kicad_pcb file, or a STEP of it with its parts on?"})
+        missing.append({"line": soldered[0].n, "part": None, "what": "board", "why": why, "ask": "is there a .kicad_pcb of the board, or a STEP with its parts on, to put on the list?"})
     return {"parts": parts, "lines": list(lines), "assumed": assumed, "missing": missing}

@@ -5936,6 +5936,49 @@ def test_comb_repair_removes_a_turn_added_by_an_off_grid_probe():
     assert losses(repaired)[1] < losses(anchor)[1]
 
 
+def test_comb_repair_polish_does_not_restore_a_turn_between_fixed_stations():
+    from loadpath import classa, highlight
+
+    x, y = np.mgrid[0.:60.:13j, 0.:80.:15j]
+    points = np.stack((x, np.sin(x/10)*np.cos(y/9), y), -1)
+    probe = [.375, .45, 22.5, .65 + np.sin(2.25)*np.cos(4.), 36.]
+    opts = dict(axis=1, poles=(7, 8), peak_samples=[probe], refine_loss="repair")
+    initial = highlight.fit(points, refine=1, **opts)
+    polished = highlight.fit(points, refine=2, **opts)
+    # The combined loss used to restore a third turn on the default
+    # comb even though the 12, 36, 72 and 143 station checks all passed.
+    for s in (initial, polished):
+        assert s.fit["repairStatus"] == "accepted"
+        metrics, = classa.face_metrics(s.face())
+        assert not metrics["wiggle"]
+        assert np.linalg.norm(s(*probe[:2]) - probe[2:]) <= .5
+
+
+def test_comb_repair_polish_checks_visible_bumps_even_with_one_turn():
+    from loadpath import classa, highlight, surfacing
+
+    # Scale the near-edge bump from test_classa. At the smaller scales
+    # only the nested grid sees the return lobe clearly.
+    z = np.array([-5.47, -4.312, -4.085, -3.642, -3.793, -5.566,
+                  -9.532, -15.27, -20.864, -27.52, -35.578, -43.606])
+    x, y = np.mgrid[0.:800.:12j, 0.:60.:6j]
+
+    def face(scale):
+        height = np.broadcast_to(scale*z[:, None], x.shape)
+        return surfacing.Surface(np.stack((x, y, height), -1), 5, 5).face()
+
+    small, sublimit, visible, larger = map(face, (.3, .6, .9, 1.))
+    coarse, = classa.face_metrics(visible)
+    fine, = classa.face_metrics(visible, grid=143)
+    assert coarse["extrema"] == fine["extrema"] == 1
+    assert coarse["bump"]["deg"] < classa.KINK_DEG <= fine["bump"]["deg"]
+    screen = highlight._repair_screen(sublimit)
+    assert highlight._repair_screen(small)(sublimit, 143)
+    assert screen(visible) and not screen(visible, 143)
+    assert not highlight._repair_screen(visible)(larger, 143)
+    assert highlight._repair_screen(larger)(visible, 143)
+
+
 def test_comb_repair_keeps_the_certificate_of_the_last_accepted_net():
     from unittest.mock import patch
     from loadpath import highlight, panelerror
@@ -5975,6 +6018,34 @@ def test_comb_repair_keeps_the_certificate_of_the_last_accepted_net():
         return last
 
     assert result.fit["trianglePeak"] != first.fit["trianglePeak"]
+    # Reject only the final dense check, after certification.
+    def accept_default_only(face, grid=None):
+        return grid is None
+
+    with patch.object(highlight, "_repair_screen", return_value=accept_default_only):
+        kept = highlight.fit(points, **opts)
+    np.testing.assert_array_equal(kept.poles, first.poles)
+    assert kept.fit["trianglePeak"] == first.fit["trianglePeak"]
+
+    # Two later steps clear the default screen but fail the dense one.
+    # The earlier polish still has its own valid triangle certificate.
+    rejected = []
+
+    def accept_earlier(face, grid=None):
+        if grid is None:
+            return True
+        trial = panelerror.triangle_peak(face, samples[:4, 2:], triangles, samples[:4, :2], .00005)
+        if trial == peak:
+            return True
+        rejected.append(trial)
+        return False
+
+    with patch.object(highlight, "_repair_screen", return_value=accept_earlier):
+        kept = highlight.fit(points, **dict(opts, refine=4))
+    assert len(rejected) == 2 and rejected[0] != rejected[1]
+    np.testing.assert_array_equal(kept.poles, result.poles)
+    assert kept.fit["trianglePeak"] == peak
+
     with patch.object(panelerror, "_triangle_peak", limited):
         kept = highlight.fit(points, **opts)
     assert kept.fit["repairStatus"] == "accepted"
@@ -7765,6 +7836,8 @@ if __name__ == "__main__":
               test_highlight_extra_measurements_limit_grid_and_probe_on_a_side_panel,
               test_highlight_refine_preserves_point_and_rms_limits,
               test_comb_repair_removes_a_turn_added_by_an_off_grid_probe,
+              test_comb_repair_polish_does_not_restore_a_turn_between_fixed_stations,
+              test_comb_repair_polish_checks_visible_bumps_even_with_one_turn,
               test_comb_repair_keeps_the_certificate_of_the_last_accepted_net,
               test_quartic_refinement_limits_local_variation_and_screens_turns,
               test_sixth_sampler_keys_real_coordinates_and_respects_the_byte_limit,

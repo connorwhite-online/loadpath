@@ -1334,7 +1334,6 @@ def skin_openings(openings, exterior, base_dir=None) -> list:
     grids were most of its time."""
     import json
 
-    from .shapes import sweep
     kept = exterior.__dict__.setdefault("_skin_openings", {}) if hasattr(exterior, "__dict__") else {}
     try:
         key = (json.dumps(openings, sort_keys=True), str(base_dir), tuple(_file_times(openings, base_dir)))
@@ -1349,12 +1348,64 @@ def skin_openings(openings, exterior, base_dir=None) -> list:
         sh = shape_from_spec(o["shape"], base_dir)
         if o.get("depth") is not None:
             d = _leg_direction(o.get("inward", "+z"), f"skin.openings[{j}].inward")
-            ap = drawn_aperture(exterior, sh, d, float(o["depth"]))
-            sh = ap if ap is not None else sweep(sh, d, float(o["depth"]))
+            sh = opening_cut(exterior, sh, d, float(o["depth"]))[0]
         holes.append(sh)
     if key is not None:
         kept[key] = list(holes)
     return holes
+
+
+def opening_cut(exterior, opening, inward, depth: float):
+    """(the cut one opening makes through the skin, whether the exterior drew the port itself): see skin_openings."""
+    from .shapes import sweep
+    ap = drawn_aperture(exterior, opening, inward, depth)
+    return (ap, True) if ap is not None else (_beside_kept(exterior, opening, sweep(opening, inward, depth), inward, depth), False)
+
+
+def _beside_kept(exterior, opening, cut, inward, depth: float):
+    """`cut` (the opening swept `depth` on past its inner end) without what it takes out of the wall beside the opening.
+
+    Sweeping on is right where the opening meets the skin square. An opening that wraps over an edge, a vent that starts
+    in the roof and runs down the side wall, meets the side along its face, and the sweep made that end `depth` longer:
+    the Pi 3 case's vents came out 1.7 mm too far down and its roof stopped 1.7 mm short of the USB sockets (2026-12-31).
+    So where the sweep comes out through the drawn surface at more than 45 degrees to its own way in, the wall under that
+    surface stays, `depth` deep. Every other opening comes back as given. Assumed: each place it comes out faces one way."""
+    from .shapes import MeshShape, manifold_from_trimesh, sweep, trimesh_from_manifold
+    from .sharp import exact_manifold
+    if not isinstance(exterior, MeshShape):
+        return cut
+    import manifold3d as m3d
+    try:
+        O, S = exact_manifold(opening), exact_manifold(cut)
+    except Exception:  # noqa: BLE001 - a shape with no exact solid keeps its own cut
+        return cut
+    closed, a = manifold_from_trimesh(exterior.mesh) + O, np.asarray(inward, float) / np.linalg.norm(inward)
+    on, kept = S - O, m3d.Manifold()
+    if (on - closed).volume() < 1e-3:                       # the sweep stays under the surface: a plain port
+        return cut
+    face = MeshShape(trimesh_from_manifold(closed))
+    for piece in (on - closed).decompose():                 # each place it comes out, in the air over the drawn surface
+        if piece.volume() < 1e-3:
+            continue
+        air = trimesh_from_manifold(piece)
+        n = -air.face_normals                               # of the drawn surface, where the two meet
+        met = (np.abs(face.exact_sdf(air.triangles_center)) < 1e-3) & (n @ a > -np.sqrt(0.5))
+        out = (air.area_faces[met, None] * (n[met] - (n[met] @ a)[:, None] * a)).sum(axis=0)
+        if np.linalg.norm(out) <= 1e-3:
+            continue
+        # a plain block, not the surface offset: that traced every facet of the exterior, and films as thin as the files'
+        # rounding tore the part (the Pi 3 case's cover, 200,000 triangles)
+        out /= np.linalg.norm(out)
+        R = np.vstack([out, np.cross(a, out), a])
+        V = air.vertices @ R.T
+        lo, hi = V.min(axis=0) - 1.0, V.max(axis=0) + 1.0
+        lo[0] = (air.triangles[met & (n @ out > 0.5)].reshape(-1, 3) @ out).min() - depth
+        lo[2] += 1.0 - 0.02                                 # into the opening: two roundings of one face leave a film too
+        block = m3d.Manifold.cube(tuple(hi - lo)).translate(tuple(lo)).transform(np.hstack([R.T, np.zeros((3, 1))]))
+        kept += block if (O ^ block).volume() <= 0.021 * np.prod((hi - lo)[:2]) else block - O       # its end is not square
+    if kept.volume() <= 0:
+        return cut
+    return MeshShape(trimesh_from_manifold(S - kept), "opening")
 
 
 def _file_times(spec, base_dir):
@@ -1397,8 +1448,8 @@ def _polygons(cs):
 def drawn_aperture(exterior, opening, inward, depth: float, step: float = 0.2):
     """The port the exterior has drawn inside `opening`, as the cut through
     the skin: its narrowest section, swept from the opening's outer end to
-    `depth` mm past its inner end along `inward`. None when the exterior is
-    not a mesh or has no port drawn there (the opening's shape stands).
+    `depth` mm past its inner end along `inward`. None when the exterior has
+    no exact solid or no port drawn there (the opening's shape stands).
 
     Read on the exact meshes, in sections across `inward` every `step` mm
     through the opening: a port is a hole in the exterior's section that
@@ -1414,12 +1465,12 @@ def drawn_aperture(exterior, opening, inward, depth: float, step: float = 0.2):
     the only port, and the other 27 came back closed."""
     from .shapes import MeshShape, manifold_from_trimesh, sweep, trimesh_from_manifold
     from .sharp import exact_manifold
-    if not isinstance(exterior, MeshShape):
-        return None
     import manifold3d as m3d
     R = _frame(inward)
     T = np.hstack([R, np.zeros((3, 1))])
     try:
+        # (an exterior drawn as a subtract of shapes draws its ports as well as a mesh does)
+        E = manifold_from_trimesh(exterior.mesh) if isinstance(exterior, MeshShape) else exact_manifold(exterior)
         O = exact_manifold(opening).transform(T)
     except Exception:  # noqa: BLE001 - a shape with no exact solid keeps its own cut
         return None
@@ -1427,7 +1478,7 @@ def drawn_aperture(exterior, opening, inward, depth: float, step: float = 0.2):
         return None
     bodies = [b for b in O.decompose() if b.volume() > 0]
     back = np.hstack([R.T, np.zeros((3, 1))])
-    E = manifold_from_trimesh(exterior.mesh).transform(T)
+    E = E.transform(T)
     ports = [_drawn_port(E, b, depth, step) for b in bodies]
     if all(p is None for p in ports):
         return None

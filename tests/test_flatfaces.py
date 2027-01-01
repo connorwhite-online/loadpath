@@ -26,6 +26,80 @@ def _top(mesh):
     return [f for f in flat_faces(mesh)["flats"] if f["normal"][2] > 0.9]
 
 
+def test_plane_seeds_rescore_a_partly_claimed_bin_in_facet_order():
+    from loadpath.flatfaces import _seeds
+
+    # Removing the large facet at height 1 leaves two 50s, tied with
+    # height 2. Subtracting from the rounded bin weight would leave 96.
+    area = np.array([100., 2.**54, 50., 110., 2.**55, 50., 99.])
+    centres = np.zeros((len(area), 3))
+    centres[:, 2] = [2, 1, 1, 3, 0, 1, 4]
+    free = np.ones(len(area), bool)
+    seeds = _seeds(np.tile([0., 0., 1.], (len(area), 1)), area, centres, free, 5.)
+    assert next(seeds).tolist() == [4]
+    free[[4, 1]] = False
+    rest = []
+    for k in seeds:
+        rest.append(k.tolist())
+        free[k] = False
+    assert rest == [[3], [2, 5], [0], [6]]
+
+
+def test_indexed_flat_candidates_keep_strict_angle_and_band_tests():
+    from loadpath.flatfaces import BAND, TILT, _plane_index
+
+    # Interleave both sides of each threshold across several tree levels.
+    cos = np.cos(np.radians(TILT))
+    near = lambda v: [np.nextafter(v, -np.inf), v, np.nextafter(v, np.inf)]
+    distance, dot, x = np.meshgrid(near(BAND) + near(-BAND), near(cos), np.arange(24.))
+    n = np.array([0., 0., 1.])
+    normals = np.c_[np.sqrt(1 - dot.ravel()**2), np.zeros(x.size), dot.ravel()]
+    points = np.c_[x.ravel(), np.zeros(x.size), distance.ravel()]
+    triangles = np.repeat(points[:, None, :], 3, axis=1)
+    candidates = _plane_index(triangles, normals, points, 25.)
+    free = np.arange(x.size) % 5 != 0
+    ids = candidates(free, np.zeros(3), n, cos)
+    got = ids[np.abs(triangles[ids] @ n).max(1) < BAND]
+    expected = np.flatnonzero(free & (normals @ n > cos) & (np.abs(points[:, 2]) < BAND))
+    assert len(expected) and np.array_equal(got, expected)
+
+
+def test_deep_plane_index_culls_mixed_leaves_without_losing_band_neighbours():
+    from loadpath.flatfaces import BAND, TILT, _plane_index, _plane_kernel
+
+    # An incomplete final block at every depth. Consecutive vertices
+    # alternate between the plane, its band limits and beyond the band.
+    i = np.arange(16**4 + 1)
+    c = np.array([1.2e6, -1.6e6, 0.])
+    n = np.array([0.6, -0.8, 0.])
+    heights = np.resize([0., -BAND, 2*BAND, BAND, -2*BAND], len(i))
+    p = c + heights[:, None]*n
+    p[:, 2] = i
+    triangles = np.repeat(p[:, None, :], 3, axis=1)
+    triangles[::7, 2] += 2*BAND*n  # The last vertex still decides.
+    normals = np.tile(n, (len(i), 1))
+    free = i % 3 != 0
+    cos = np.cos(np.radians(TILT))
+    select = _plane_index(triangles, normals, p, np.abs(triangles).max() + 1.)
+    ids = select(free, c, n, cos)
+    if _plane_kernel() is not None:
+        assert np.all(np.abs(heights[ids]) <= BAND)
+    inside = np.abs((triangles - c) @ n).max(1) < BAND
+    assert np.array_equal(ids[inside[ids]], np.flatnonzero(free & (normals @ n > cos) & inside))
+
+
+def test_a_step_face_must_have_strictly_more_than_nine_tenths_in_the_area():
+    # Two separated patches of one STEP face split its area 90/10.
+    # Only the independent 100 mm² face contributes a reading.
+    verts = [[x, y, z] for z, width in enumerate([9., 1., 10.])
+             for x, y in [(0., 0.), (width, 0.), (width, 10.), (0., 10.)]]
+    faces = np.vstack([np.array([[0, 1, 2], [0, 2, 3]]) + i for i in (0, 4, 8)])
+    mesh = trimesh.Trimesh(verts, faces, process=False)
+    mesh.metadata["brepFace"] = np.array([0, 0, 0, 0, 1, 1])
+    row, = flat_faces(mesh)["flats"]
+    assert row["at"][2] == 2. and row["area"] == 100. and row["pieces"] == 1
+
+
 def test_a_flat_top_is_one_plane():
     rep = flat_faces(_slab(lambda x, y: 0 * x))
     assert rep["ok"] and rep["flatArea"] == pytest.approx(2 * 40 * 30 + 2 * 5 * (40 + 30), rel=1e-3)

@@ -338,9 +338,9 @@ class Recall:
         e["file"] = name
         try:
             os.makedirs(self.folder, exist_ok=True)
-            np.savez_compressed(os.path.join(self.folder, name), x=np.asarray(x, np.float32),
-                                xphys=np.asarray(xphys, np.float32),
-                                **({} if level is None else {"level": np.asarray(level, np.float32)}))
+            np.savez_compressed(os.path.join(self.folder, name), x=np.asarray(x, np.float64),
+                                xphys=np.asarray(xphys, np.float64),
+                                **({} if level is None else {"level": np.asarray(level, np.float64)}))
         except OSError:
             return
         self.index = [o for o in self.index if o not in old] + [e]

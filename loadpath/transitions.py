@@ -94,17 +94,18 @@ def _edges(study, kept, face, part):
     adj = kept.face_adjacency
     k = face[adj[:, 0]] != face[adj[:, 1]]
     rows = []
+    V, up_, mid = np.asarray(kept.vertices), np.asarray(kept.face_normals), np.asarray(kept.triangles_center)
     for pair, (v0, v1) in zip(adj[k], kept.face_adjacency_edges[k]):
-        q0, d = kept.vertices[v0], kept.vertices[v1] - kept.vertices[v0]
+        q0, d = V[v0], V[v1] - V[v0]
         L = np.linalg.norm(d)
         if L < 1e-6:
             continue
         n = max(1, int(round(L / WALK)))
         q = q0 + ((np.arange(n) + 0.5) / n)[:, None] * d
         for f in pair:
-            up = kept.face_normals[f]
+            up = up_[f]
             into = np.cross(up, d / L)
-            into = into if (kept.triangles_center[f] - q0) @ into > 0 else -into
+            into = into if (mid[f] - q0) @ into > 0 else -into
             rows.append((q, np.tile(up, (n, 1)), np.tile(into, (n, 1)), np.full(n, face[f]), np.full(n, L / n)))
     if not rows:
         return None

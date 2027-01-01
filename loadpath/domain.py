@@ -115,6 +115,8 @@ class Domain:
     wall_void: np.ndarray | None = None
     # the part of `springs` that is the stiff bodies loads come through (mate.body_springs), or None
     mate_springs: object = None
+    # what those bodies' joints take, for the optimizer that holds limits (mate.Joint)
+    mate_joints: list = field(default_factory=list)
     # the pins' own springs, the part of `springs` that holds the part (the
     # rest is a thin wall's or a bought member's stiffness), or None
     pin_springs: object = None
@@ -1163,6 +1165,27 @@ def gravity_force(mesh: HexMesh, density: np.ndarray, gravity: np.ndarray, fixed
     return f
 
 
+def _folded(shape) -> str | None:
+    """What to say of a design-space mesh whose surface crosses itself: closed, so it has an inside, but every part cut
+    out to that face carries the fold and is refused as unsound (a robot-arm mount's edited space, 58 faces: nine
+    designs and the solid block refused, 33 minutes). Read once a shape."""
+    mesh = getattr(shape, "mesh", None)
+    if getattr(shape, "kind", None) != "mesh" or mesh is None:
+        return None
+    if not hasattr(shape, "_fold"):
+        from .crease import crossing_faces
+        from .shapes import stl_weld
+
+        v, f = stl_weld(mesh.vertices, mesh.faces)
+        v, f = np.asarray(v, float), np.asarray(f)
+        x = crossing_faces(v, f, np.arange(len(f)))
+        shape._fold = None if not len(x) else (
+            f"the design space {getattr(shape, 'path', None) or 'mesh'!r} crosses itself: {len(x)} faces run through "
+            f"another, first near {np.round(v[f[x[0]]].mean(0), 2).tolist()}. A part that reaches that face is not "
+            "sound and is not delivered. Repair the mesh or export it again before running.")
+    return shape._fold
+
+
 def build_domain(study: Study, pitch: float | None = None, cut_walls: bool = False) -> Domain:
     """The design grid. `cut_walls`: a pinned wall under two cells thick on
     it enters as cut cells (thinwall.py) where thinwall.applies; `loadpath
@@ -1765,7 +1788,7 @@ def _build_domain(study: Study, pitch: float, cut_walls: bool = False) -> Domain
     if not active.any():
         raise ValueError("the design space is empty after removing keep-outs")
 
-    warnings = []
+    warnings = [w for w in map(_folded, study.design_space) if w]
     # A keep-out drawn round a preserved part (a board's clear zone round the
     # rails that hold it) takes the part out of the analysis without a word:
     # the touch microphone's rails were read as missing except at the wall
@@ -2193,6 +2216,10 @@ def _build_domain(study: Study, pitch: float, cut_walls: bool = False) -> Domain
         dom.wall_void = wall_void & ~dom.preserve
     if bc.mated:
         import scipy.sparse as sp
+
+        from .mate import joints
+
+        dom.mate_joints = joints(study, mesh.elem_centers(), pitch)
 
         k = body_springs(mesh, bc.mated)
         if k is not None:

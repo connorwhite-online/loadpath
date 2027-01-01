@@ -38,6 +38,25 @@ new; 4-axis continuity 8 N up/down and 20 N left/right at 15 mm; wrenching
 2.0 N·m up/down, 3.5 N·m left/right). USB 2.0 Standard-A and Micro-B from
 the USB 2.0 specification's mechanical limits (35 N insertion max, 10 N
 extraction min; no side test, so a 10 N side load at 15 mm is assumed).
+The rest are each from a maker's own specification, read on 2026-12-31;
+`source` and `url` say which:
+
+| connector | in, N | out, N | sideways at 15 mm | from |
+|---|---|---|---|---|
+| hdmi-a | 44.1 | 39.2 | none published | FCI GS-12-309 |
+| hdmi-c | 44.1 | 44.1, assumed | none published | Multicomp Pro mini HDMI |
+| hdmi-d | 44.1 | 25 | 20 N, and 40 N once | Molex PS-46765-003 |
+| audio-3.5 | 29.4 | 29.4 | none published | Same Sky SJ-352X-SMT |
+| barrel | 29.4 | 29.4 | none published | Same Sky PJ-102A |
+| microsd | 15 | 15 | none published | Amphenol PS-7500 |
+| rj45 | 35 | 35.6 | none published | Molex 987650-8441, TE 108-60104 |
+
+Where no side force is published there is no side case, not a made-up one: give `side` (and `lever`) for a cable
+that will be tripped over. HDMI-C's sheet prints 0.3 kg as the MOST its plug comes out with, a tenth of what type A's
+may take, so it is read as the least and the way out is taken equal to the way in. An RJ45 plug is held by its latch:
+what pulls on the socket is the cable, and 35.6 N (8 lbf) is what the pair must stand without letting go; unlatched it
+comes out with 20 N at most, and Molex's holds 89 N. A push-push microSD card is let go by a push in, so 15 N out is
+more than it sees.
 Treat them as typical: the connector's own datasheet wins, and any field can
 be overridden.
 """
@@ -58,6 +77,29 @@ CONNECTORS = {
     "usb-micro-b": {"insert": 35.0, "withdraw": 35.0, "side": {"thin": 10.0, "wide": 10.0}, "lever": 15.0,
                     "plug": {"wide": 6.85, "thin": 1.8},
                     "source": "USB 2.0 Micro-B (insertion max; extraction taken equal; side assumed)"},
+    "hdmi-a": {"insert": 44.1, "withdraw": 39.2, "lever": 15.0,
+               "source": "FCI GS-12-309 rev B, 5.4 (EIA-364-13; no side force published)",
+               "url": "https://www.farnell.com/datasheets/2562189.pdf"},
+    "hdmi-c": {"insert": 44.1, "withdraw": 44.1, "lever": 15.0, "assumed": ["withdraw"],
+               "source": "Multicomp Pro mini HDMI socket V1.0 (insertion 4.5 kg max; extraction taken equal; no side force published)",
+               "url": "https://www.farnell.com/datasheets/3199808.pdf"},
+    "hdmi-d": {"insert": 44.1, "withdraw": 25.0, "side": {"thin": 20.0, "wide": 20.0}, "lever": 15.0,
+               # 20 N harms neither half; to 40 N the plug may break and the socket may not
+               "wrench": {"thin": 600.0, "wide": 600.0},
+               "source": "Molex PS-46765-003, 5.2 items 9, 10 and 15 (EIA-364-13)",
+               "url": "https://static.chipdip.ru/lib/026/DOC027026286.pdf"},
+    "audio-3.5": {"insert": 29.4, "withdraw": 29.4, "lever": 15.0, "plug": {"wide": 3.5, "thin": 3.5},
+                  "source": "Same Sky SJ-352X-SMT datasheet 04/15/2025 (insertion/withdrawal 3 kg max; no side force published)",
+                  "url": "https://www.sameskydevices.com/product/resource/sj-352x-smt.pdf"},
+    "barrel": {"insert": 29.4, "withdraw": 29.4, "lever": 15.0, "plug": {"wide": 5.5, "thin": 5.5},
+               "source": "Same Sky PJ-102A datasheet 03/11/2025 (insertion/withdrawal 3 kg max; no side force published)",
+               "url": "https://www.sameskydevices.com/product/resource/pj-102a.pdf"},
+    "microsd": {"insert": 15.0, "withdraw": 15.0, "lever": 15.0,
+                "source": "Amphenol PS-7500 rev B, items 7 and 8 (a push-push socket; EIA-364-13; no side force published)",
+                "url": "https://www.farnell.com/datasheets/3162051.pdf"},
+    "rj45": {"insert": 35.0, "withdraw": 35.6, "lever": 15.0,
+             "source": "Molex 987650-8441 rev 6 (shielded plug in, 35 N max) and TE 108-60104 rev A (latched plug held at 8 lbf; no side force published)",
+             "url": "https://www.mouser.lt/pdfdocs/TEConnectivityAngledRJ45ConnectorProductSpecification.PDF"},
 }
 
 
@@ -85,7 +127,7 @@ def connector_cases(kind: str = "usb-c", *, region, mouth, out, wide=None, hold=
     reaction, or None for the study's supports.
 
     Returns (cases, clearance): the load cases, named <name>-insert,
-    -withdraw, -side-thin, -side-wide (and -wrench-thin, -wrench-wide with
+    -withdraw, -side-thin, -side-wide where a side force is known (and -wrench-thin, -wrench-wide with
     abuse), and a goal clearance on `region` in those cases when max_shift
     is given (else None). relative: what that shift is counted against
     (goal.clearances[].relativeTo, e.g. the skin around the port), else the

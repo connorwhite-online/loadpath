@@ -233,6 +233,7 @@ def build_spec(doc: dict, base_dir: str | None = None) -> BuildSpec:
     message an agent can act on."""
     from .materials import material_from_spec
     from .shapes import Union, shape_from_spec
+    from .spec import skin_openings
 
     if not isinstance(doc, dict):
         raise ValueError("a build spec is a JSON object (a study with interfaces, components, targetMass, assert)")
@@ -292,11 +293,14 @@ def build_spec(doc: dict, base_dir: str | None = None) -> BuildSpec:
                                     blend=float(it.get("blend", DEFAULT_BLEND)), wall=float(it.get("wall", 0.0)),
                                     proud=bool(it.get("proud", False)), spec=it))
     for j, op in enumerate(skin.get("openings") or []):
-        # a skin opening is a cut through the skin: the same thing here
+        # a skin opening is a cut through the skin, and the port the exterior draws in it is its shape
+        # (spec.skin_openings): cut as given, a box round a drawn USB-C slot came out as a box
         i = f"opening-{j + 1}"
         seen.add(i)
-        interfaces.append(Interface(i, "cut", _brep_of(op.get("shape"), base_dir, f"skin.openings[{j}]"),
-                                    blend=0.0, spec=op))
+        cut = _brep_of(op.get("shape"), base_dir, f"skin.openings[{j}]")
+        if op.get("depth") is not None:
+            cut = _brep_of(skin_openings([op], exterior, base_dir)[0], base_dir, f"skin.openings[{j}]")
+        interfaces.append(Interface(i, "cut", cut, blend=0.0, spec=op))
 
     components = []
     for j, c in enumerate(doc.get("components") or []):

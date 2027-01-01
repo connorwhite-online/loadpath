@@ -7,9 +7,12 @@ its process can make, not as stiff as the last one was.
 
 - **rest**: it stands on its rest face under its own weight, 1 g;
 - **lift**: a finger and thumb across its narrower side, hard enough to lift
-  it, or to hold it while its plug is pulled out, whichever is more (on a
-  wall its mount does that, and only the joint of its halves takes the
-  hand's pull on the cover). Two
+  it;
+- **hold**: the same two fingers holding it while its plug is pulled out,
+  where that takes more than its weight does: across the narrower of the
+  sides the plug is not on, as a finger over the port would be in the plug's
+  way (on a wall its mount does that, and only the joint of its halves takes
+  the hand's pull on the cover). Two
   fingers hold 2 mu F before they slip: mu 0.4, what a fingertip measured on
   smooth aluminium at 10 to 20 N (PMC6756432; for plastic we found a model,
   no table, so this is assumed), and half the grip kept in hand (people keep
@@ -47,9 +50,10 @@ def grip(pull: float) -> float:
     return pull / (2.0 * SKIN_FRICTION) / (1.0 - GRIP_IN_HAND)
 
 
-def loads_of_use(use: dict, loads: dict, kg: float, extent, rest: int) -> tuple[dict, list, float]:
+def loads_of_use(use: dict, loads: dict, kg: float, extent, rest: int, ports=()) -> tuple[dict, list, float]:
     """`loads` with what `use` adds, why each is there, and the pull (N) a hand puts through the product. What the
-    brief gives itself is kept. extent: the exterior's size (mm); rest: the axis it stands on."""
+    brief gives itself is kept. extent: the exterior's size (mm); rest: the axis it stands on; ports: the
+    axes its plugs come out along."""
     from .connectors import CONNECTORS
 
     place = use.get("place", "table")
@@ -63,12 +67,19 @@ def loads_of_use(use: dict, loads: dict, kg: float, extent, rest: int) -> tuple[
     pull = max(weight, plug)
     if place == "wall":
         plug = 0.0                                          # its mount, not a grip, holds it while the plug is pulled
-    across = min((i for i in range(3) if i != rest), key=lambda i: extent[i])
-    F = grip(max(weight, plug))
+    sides = [i for i in range(3) if i != rest]
+    across = min(sides, key=lambda i: extent[i])
+    clear = min([i for i in sides if i not in ports] or sides, key=lambda i: extent[i])
     given = out.get("squeeze") or []
-    out["squeeze"] = [*(given if isinstance(given, list) else [given]), {"name": "lift", "axis": "xyz"[across], "force": round(F, 2)}]
-    why.append({"case": "lift", "why": f"two fingers, {F:.1f} N each, hold it " +
-                (f"while its plug is pulled out at {plug:.0f} N" if plug > weight else f"against its weight, {weight:.2f} N")})
+    F = grip(weight)
+    fingers = [] if plug > weight and clear == across else [
+        ({"name": "lift", "axis": "xyz"[across], "force": round(F, 2)}, f"two fingers, {F:.1f} N each, hold it against its weight, {weight:.2f} N")]
+    if plug > weight:
+        F = grip(plug)
+        fingers.append(({"name": "hold", "axis": "xyz"[clear], "force": round(F, 2)},
+                        f"two fingers, {F:.1f} N each, hold it while its plug is pulled out at {plug:.0f} N"))
+    out["squeeze"] = [*(given if isinstance(given, list) else [given]), *(f for f, _ in fingers)]
+    why += [{"case": f["name"], "why": w} for f, w in fingers]
     drop = use.get("drop")
     height = PLACES[place] if drop is None or drop is True else float(drop)
     if drop is True and not height:

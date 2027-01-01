@@ -1,5 +1,5 @@
 {
- "about": "Development boards for loadpath.devboards, mm, in the board's own frame: the middle of the outline, z = 0 its underside, +z the face its maker calls the top. outline, mouth and a slab's section are [u0, v0, u1, v1, corner radius] or points; holes [x, y, diameter]; rows of pins [x, y, dx, dy, how many, diameter] (one on the outline is a half hole); parts are boxes [x0, y0, z0, x1, y1, z1]; a port's body is slabs [axis, from, to, section], u and v the other two axes in x, y, z order. `assumed` says what the source does not give and what was taken. Written by tools/devboards_from_cad.py from the makers' files; the ones whose source is a drawing are read off it by hand.",
+ "about": "Development boards for loadpath.devboards, mm, in the board's own frame: the middle of the outline, z = 0 its underside, +z the face its maker calls the top. outline, mouth and a slab's section are [u0, v0, u1, v1, corner radius] or points; holes [x, y, diameter]; rows of pins [x, y, dx, dy, how many, diameter] (one on the outline is a half hole); parts are boxes [x0, y0, z0, x1, y1, z1]; a port's body is slabs [axis, from, to, section], u and v the other two axes in x, y, z order. header: the pin header it mates by: its pins' rows [x, y, dx, dy, how many], pin 1, the way the pins point, how high its insulator and its pins stand, and whether it is sold fitted. `assumed` says what the source does not give and what was taken. Written by tools/devboards_from_cad.py from the makers' files; the ones whose source is a drawing are read off it by hand.",
  "boards": {
   "esp32-s3-devkitc-1": {
    "name": "ESP32-S3-DevKitC-1",
@@ -3932,11 +3932,536 @@
     }
    ]
   },
+  "pi-3b-plus": {
+   "name": "Raspberry Pi 3 Model B+",
+   "maker": "Raspberry Pi",
+   "numbers": [],
+   "source": "Raspberry Pi 3 Model B+ mechanical drawing, RP-008337-DS-2, https://pip-assets.raspberrypi.com/categories/532-raspberry-pi-3-model-b/documents/RP-008337-DS-2-raspberry-pi-3-b-plus-mechanical-drawing.pdf; pin 1: https://www.raspberrypi.com/documentation/computers/raspberry-pi.html",
+   "read": "2026-12-31",
+   "from": "datasheet",
+   "size": [85.0, 56.0, 1.4],
+   "outline": [-42.5, -28.0, 42.5, 28.0, 3.0],
+   "holes": [[-39.0, 24.5, 2.75], [19.0, 24.5, 2.75], [-39.0, -24.5, 2.75], [19.0, -24.5, 2.75]],
+   "rows": [],
+   "header": {
+    "rows": [[-34.13, 23.23, 2.54, 0.0, 20], [-34.13, 25.77, 2.54, 0.0, 20]],
+    "pin1": [-34.13, 23.23],
+    "face": "+z",
+    "insulator": 2.5,
+    "height": 8.5,
+    "fitted": true
+   },
+   "parts": [[-35.95, 8.1, 1.4, -25.4, 21.36, 3.8], [-41.02, -11.2, 1.4, -37.02, 11.24, 6.9], [-22.6, -3.5, 1.4, -8.5, 10.5, 3.8], [1.0, -27.7, 1.4, 5.0, -5.3, 6.9], [16.5, 16.04, 1.4, 21.5, 20.64, 9.9], [-34.9, 22.5, -0.5, 14.9, 26.5, 0.0], [24.3, -25.6, -2.0, 37.0, 25.6, 0.0]],
+   "ports": [
+    {
+     "id": "usb-micro-b",
+     "kind": "usb-micro-b",
+     "face": "-y",
+     "at": [-31.9, -29.23, 2.675],
+     "mouth": [[-2.65, -1.474], [-3.577, -1.126], [-3.701, -0.976], [-3.974, -0.41], [-3.974, 0.69], [-3.596, 1.111], [-3.1, 1.474], [3.1, 1.474], [3.596, 1.111], [3.974, 0.69], [3.974, -0.41], [3.689, -0.997], [3.474, -1.192], [2.65, -1.474]],
+     "body": [
+      [
+       "y",
+       -29.23,
+       -23.3,
+       [[-34.55, 1.201], [-35.477, 1.549], [-35.601, 1.699], [-35.874, 2.265], [-35.874, 3.365], [-35.496, 3.786], [-35.0, 4.149], [-28.8, 4.149], [-28.304, 3.786], [-27.926, 3.365], [-27.926, 2.265], [-28.211, 1.678], [-28.426, 1.483], [-29.25, 1.201]]
+      ]
+     ]
+    },
+    {
+     "id": "hdmi-a",
+     "kind": "hdmi-a",
+     "face": "-y",
+     "at": [-10.5, -29.43, 4.65],
+     "mouth": [[-5.4, -3.25], [5.4, -3.25], [6.5, -2.0], [7.29, -2.0], [7.29, 3.25], [-7.29, 3.25], [-7.29, -2.0], [-6.5, -2.0]],
+     "body": [
+      [
+       "y",
+       -29.43,
+       -17.33,
+       [[-15.9, 1.4], [-5.1, 1.4], [-4.0, 2.65], [-3.21, 2.65], [-3.21, 7.9], [-17.79, 7.9], [-17.79, 2.65], [-17.0, 2.65]]
+      ]
+     ]
+    },
+    {
+     "id": "audio-3.5",
+     "kind": "audio-3.5",
+     "face": "-y",
+     "at": [11.0, -30.45, 4.4],
+     "mouth": [-3.0, -3.0, 3.0, 3.0, 3.0],
+     "body": [
+      [
+       "y",
+       -30.45,
+       -27.0,
+       [8.0, 1.4, 14.0, 7.4, 3.0]
+      ],
+      [
+       "y",
+       -28.0,
+       -15.5,
+       [7.47, 1.4, 14.53, 7.4, 0.0]
+      ]
+     ]
+    },
+    {
+     "id": "usb-a-stack",
+     "kind": "usb-a-stack",
+     "face": "+x",
+     "at": [44.55, 19.0, 9.4],
+     "mouth": [-6.57, -8.0, 6.57, 8.0, 0.0],
+     "body": [
+      [
+       "x",
+       26.7,
+       44.55,
+       [12.43, 1.4, 25.57, 17.4, 0.0]
+      ],
+      [
+       "x",
+       44.2,
+       44.55,
+       [11.65, 1.4, 26.35, 17.4, 0.0]
+      ]
+     ]
+    },
+    {
+     "id": "usb-a-stack-2",
+     "kind": "usb-a-stack",
+     "face": "+x",
+     "at": [44.55, 1.0, 9.4],
+     "mouth": [-6.57, -8.0, 6.57, 8.0, 0.0],
+     "body": [
+      [
+       "x",
+       26.7,
+       44.55,
+       [-5.57, 1.4, 7.57, 17.4, 0.0]
+      ],
+      [
+       "x",
+       44.2,
+       44.55,
+       [-6.4, 1.4, 8.4, 17.4, 0.0]
+      ]
+     ]
+    },
+    {
+     "id": "rj45",
+     "kind": "rj45",
+     "face": "+x",
+     "at": [44.55, -17.75, 8.15],
+     "mouth": [-7.75, -6.75, 7.75, 6.75, 0.0],
+     "body": [
+      [
+       "x",
+       23.1,
+       44.55,
+       [-25.5, 1.4, -10.0, 14.9, 0.0]
+      ]
+     ]
+    },
+    {
+     "id": "microsd",
+     "kind": "microsd",
+     "face": "-x",
+     "at": [-44.2, 0.05, -1.0],
+     "mouth": [-5.5, -0.5, 5.5, 0.5, 0.0],
+     "body": [
+      [
+       "x",
+       -44.2,
+       -40.1,
+       [-5.45, -1.5, 5.55, -0.5, 0.0]
+      ],
+      [
+       "x",
+       -40.2,
+       -28.7,
+       [-5.95, -1.5, 6.05, 0.0, 0.0]
+      ]
+     ]
+    }
+   ],
+   "assumed": {
+    "thickness": "1.4 mm, read off the Raspberry Pi 5 drawing's side view within 0.06 mm: this board's drawing gives none",
+    "part heights": "printed for the sockets and the 40-pin header. The radio's can and the processor are taken as 2.4 mm, the processor's height on the Raspberry Pi 4's drawing, the PoE pins as the 40-pin header; the small parts are not drawn",
+    "header insulator": "2.5 mm of the header's 8.5, as a 2.54 mm pin header's and as the Raspberry Pi 5 drawing's side view has it (2.56)",
+    "usb-micro-b height": "2.95 mm high from 0.2 mm below the board's face, and its keystone section, as the micro-B receptacle of Adafruit's models (4UCONN 20329, 4888 ItsyBitsy RP2040.step); the maker's drawing gives its place, width and overhang",
+    "hdmi-a height": "printed 6.5 mm and 14.6 mm wide as drawn; the slanted lower corners are the HDMI type A shell's (data/ports.json)",
+    "audio-3.5 height": "its centre 3.0 mm over the board and its barrel 6.0 mm round: the drawing gives a 6 mm height and its 6.1 mm width",
+    "rj45 height": "the whole front of the socket: the drawing gives its width and height, not the plug's own hole in it",
+    "usb-a-stack height": "printed 16.0 mm; both sockets are taken as one front from the board up, for where each opens is not drawn",
+    "microsd height": "Raspberry Pi 5's, whose drawing has a side view: the socket 1.5 mm under the board 2.3 to 13.8 mm in from the edge, the card 1.7 mm past it",
+    "under the board": "0.5 mm for the 40-pin header's tails and 2.0 mm for the legs of the USB and Ethernet sockets, read off the Raspberry Pi 5 drawing's side view; where across the board the legs stand is not drawn, so the room is kept under all three sockets",
+    "drawn positions": "what the drawing gives no number for is read off it at 19.6 px/mm, within 0.1 mm"
+   }
+  },
+  "pi-4b": {
+   "name": "Raspberry Pi 4 Model B",
+   "maker": "Raspberry Pi",
+   "numbers": [],
+   "source": "Raspberry Pi 4 Model B mechanical drawing, RP-001185-MD-1, https://pip-assets.raspberrypi.com/categories/559-mechanical/documents/RP-001185-MD-1-Mechanical%20Drawing.pdf; pin 1: https://www.raspberrypi.com/documentation/computers/raspberry-pi.html",
+   "read": "2026-12-31",
+   "from": "datasheet",
+   "size": [85.0, 56.0, 1.4],
+   "outline": [-42.5, -28.0, 42.5, 28.0, 3.0],
+   "holes": [[-39.0, 24.5, 2.7], [19.0, 24.5, 2.7], [-39.0, -24.5, 2.7], [19.0, -24.5, 2.7]],
+   "rows": [],
+   "header": {
+    "rows": [[-34.13, 23.23, 2.54, 0.0, 20], [-34.13, 25.77, 2.54, 0.0, 20]],
+    "pin1": [-34.13, 23.23],
+    "face": "+z",
+    "insulator": 2.5,
+    "height": 8.5,
+    "fitted": true
+   },
+   "parts": [[-35.91, 8.01, 1.4, -25.06, 21.17, 3.8], [-41.0, -11.26, 1.4, -37.0, 11.22, 6.9], [-20.72, -3.03, 1.4, -5.67, 11.96, 3.8], [-3.45, -3.03, 1.4, 8.0, 11.96, 3.8], [-35.1, -18.35, 1.4, -30.04, -13.28, 2.4], [-29.65, -13.95, 1.4, -25.5, -9.9, 4.4], [-24.3, -22.0, 1.4, -20.7, -17.0, 4.4], [2.48, -27.68, 1.4, 6.48, -5.34, 6.9], [12.94, -8.0, 1.4, 20.98, 0.0, 2.4], [12.94, 7.0, 1.4, 19.0, 13.05, 2.4], [16.43, 15.84, 1.4, 21.53, 20.88, 9.9], [22.95, 1.7, 1.4, 27.34, 9.05, 4.4], [22.3, -15.95, 1.4, 24.35, -13.45, 4.4], [-34.9, 22.5, -0.5, 14.9, 26.5, 0.0], [24.3, -25.5, -2.0, 37.0, 25.5, 0.0]],
+   "ports": [
+    {
+     "id": "usb-c",
+     "kind": "usb-c",
+     "face": "-y",
+     "at": [-31.3, -29.23, 3.0],
+     "mouth": [-4.47, -1.6, 4.47, 1.6, 1.25],
+     "body": [
+      [
+       "y",
+       -29.23,
+       -21.86,
+       [-35.77, 1.4, -26.83, 4.6, 1.25]
+      ]
+     ]
+    },
+    {
+     "id": "hdmi-d",
+     "kind": "hdmi-d",
+     "face": "-y",
+     "at": [-16.5, -29.45, 2.9],
+     "mouth": [[-2.0, -1.5], [2.0, -1.5], [3.13, -0.5], [3.13, 1.2], [2.8, 1.5], [-2.8, 1.5], [-3.13, 1.2], [-3.13, -0.5]],
+     "body": [
+      [
+       "y",
+       -29.45,
+       -21.47,
+       [[-18.5, 1.4], [-14.5, 1.4], [-13.37, 2.4], [-13.37, 4.1], [-13.7, 4.4], [-19.3, 4.4], [-19.63, 4.1], [-19.63, 2.4]]
+      ]
+     ]
+    },
+    {
+     "id": "hdmi-d-2",
+     "kind": "hdmi-d",
+     "face": "-y",
+     "at": [-3.0, -29.45, 2.9],
+     "mouth": [[-2.0, -1.5], [2.0, -1.5], [3.13, -0.5], [3.13, 1.2], [2.8, 1.5], [-2.8, 1.5], [-3.13, 1.2], [-3.13, -0.5]],
+     "body": [
+      [
+       "y",
+       -29.45,
+       -21.47,
+       [[-5.0, 1.4], [-1.0, 1.4], [0.13, 2.4], [0.13, 4.1], [-0.2, 4.4], [-5.8, 4.4], [-6.13, 4.1], [-6.13, 2.4]]
+      ]
+     ]
+    },
+    {
+     "id": "audio-3.5",
+     "kind": "audio-3.5",
+     "face": "-y",
+     "at": [11.5, -30.54, 4.4],
+     "mouth": [-3.0, -3.0, 3.0, 3.0, 3.0],
+     "body": [
+      [
+       "y",
+       -30.54,
+       -27.0,
+       [8.5, 1.4, 14.5, 7.4, 3.0]
+      ],
+      [
+       "y",
+       -28.0,
+       -15.5,
+       [7.97, 1.4, 15.03, 7.4, 0.0]
+      ]
+     ]
+    },
+    {
+     "id": "rj45",
+     "kind": "rj45",
+     "face": "+x",
+     "at": [45.48, 17.75, 8.15],
+     "mouth": [-7.77, -6.75, 7.77, 6.75, 0.0],
+     "body": [
+      [
+       "x",
+       24.1,
+       45.48,
+       [9.98, 1.4, 25.52, 14.9, 0.0]
+      ]
+     ]
+    },
+    {
+     "id": "usb-a-stack",
+     "kind": "usb-a-stack",
+     "face": "+x",
+     "at": [45.48, -1.0, 9.4],
+     "mouth": [-6.58, -8.0, 6.58, 8.0, 0.0],
+     "body": [
+      [
+       "x",
+       27.9,
+       45.48,
+       [-7.58, 1.4, 5.58, 17.4, 0.0]
+      ],
+      [
+       "x",
+       45.13,
+       45.48,
+       [-8.3, 1.4, 6.3, 17.4, 0.0]
+      ]
+     ]
+    },
+    {
+     "id": "usb-a-stack-2",
+     "kind": "usb-a-stack",
+     "face": "+x",
+     "at": [45.48, -19.0, 9.4],
+     "mouth": [-6.58, -8.0, 6.58, 8.0, 0.0],
+     "body": [
+      [
+       "x",
+       27.7,
+       45.48,
+       [-25.58, 1.4, -12.42, 17.4, 0.0]
+      ],
+      [
+       "x",
+       45.13,
+       45.48,
+       [-26.4, 1.4, -11.6, 17.4, 0.0]
+      ]
+     ]
+    },
+    {
+     "id": "microsd",
+     "kind": "microsd",
+     "face": "-x",
+     "at": [-44.2, 0.05, -1.0],
+     "mouth": [-5.5, -0.5, 5.5, 0.5, 0.0],
+     "body": [
+      [
+       "x",
+       -44.2,
+       -40.1,
+       [-5.45, -1.5, 5.55, -0.5, 0.0]
+      ],
+      [
+       "x",
+       -40.2,
+       -28.7,
+       [-5.95, -1.5, 6.05, 0.0, 0.0]
+      ]
+     ]
+    }
+   ],
+   "assumed": {
+    "thickness": "1.4 mm, read off the Raspberry Pi 5 drawing's side view within 0.06 mm: this board's drawing gives none",
+    "part heights": "printed for the sockets, the 40-pin header and the processor. The radio's can and the memory are taken as high as the processor (2.4 mm), the PoE pins as the 40-pin header (8.5 mm), the inductors and the diode as high as the HDMI sockets (3.0 mm), ICs 1.0 mm (JEDEC MO-220)",
+    "header insulator": "2.5 mm of the header's 8.5, as a 2.54 mm pin header's and as the Raspberry Pi 5 drawing's side view has it (2.56)",
+    "usb-c height": "printed 3.2 mm; its rounded section is the standard shell's, 8.94 mm wide",
+    "hdmi-d height": "printed 3.0 mm; its section is read off the Raspberry Pi 5 drawing's side view",
+    "audio-3.5 height": "its centre 3.0 mm over the board and its barrel 6.0 mm round: the drawing gives a 6 mm height and its 6.1 mm width",
+    "rj45 height": "the whole front of the socket: the drawing gives its width and height, not the plug's own hole in it",
+    "usb-a-stack height": "printed 16.0 mm; both sockets are taken as one front from the board up, for where each opens is not drawn",
+    "microsd height": "Raspberry Pi 5's, whose drawing has a side view: the socket 1.5 mm under the board 2.3 to 13.8 mm in from the edge, the card 1.7 mm past it",
+    "under the board": "0.5 mm for the 40-pin header's tails and 2.0 mm for the legs of the USB and Ethernet sockets, read off the Raspberry Pi 5 drawing's side view; where across the board the legs stand is not drawn, so the room is kept under all three sockets",
+    "drawn positions": "what the drawing gives no number for is read off it at 20.3 px/mm, within 0.1 mm"
+   }
+  },
+  "pi-5": {
+   "name": "Raspberry Pi 5",
+   "maker": "Raspberry Pi",
+   "numbers": [],
+   "source": "Raspberry Pi 5 mechanical drawing, RP-008347-DS-1, https://pip-assets.raspberrypi.com/categories/892-raspberry-pi-5/documents/RP-008347-DS-1-raspberry-pi-5-mechanical-drawing.pdf",
+   "read": "2026-12-31",
+   "from": "datasheet",
+   "size": [85.0, 56.0, 1.4],
+   "outline": [-42.5, -28.0, 42.5, 28.0, 3.0],
+   "holes": [[-39.0, 24.5, 2.7], [19.0, 24.5, 2.7], [-39.0, -24.5, 2.7], [19.0, -24.5, 2.7], [-39.0, -18.5, 3.0], [19.0, 18.5, 3.0]],
+   "rows": [],
+   "header": {
+    "rows": [[-34.13, 23.23, 2.54, 0.0, 20], [-34.13, 25.77, 2.54, 0.0, 20]],
+    "pin1": [-34.13, 23.23],
+    "face": "+z",
+    "insulator": 2.5,
+    "height": 8.5,
+    "fitted": true
+   },
+   "parts": [[-35.3, 7.73, 1.4, -24.75, 20.9, 3.8], [-16.64, 6.02, 1.4, -1.96, 16.07, 2.8], [-17.95, -13.68, 1.4, -0.82, 3.35, 3.8], [-41.25, -3.3, 1.4, -38.2, 7.3, 5.5], [-34.4, -15.8, 1.4, -28.2, -9.8, 2.4], [-25.6, -24.8, 1.4, -21.4, -21.7, 5.8], [-12.9, -25.8, 1.4, -7.4, -22.5, 5.8], [4.6, -27.3, 1.4, 7.8, -11.8, 5.5], [10.9, -27.3, 1.4, 13.9, -11.8, 5.5], [16.4, -20.95, 1.4, 21.5, -15.95, 9.9], [9.8, 0.9, 1.4, 22.0, 13.1, 2.8], [18.5, -7.5, 1.4, 24.5, -1.6, 2.4], [22.7, 20.95, 1.4, 25.8, 27.0, 5.9], [22.7, 12.3, 1.4, 27.2, 19.7, 5.9], [-37.0, -7.6, 1.4, -25.5, -4.6, 2.8], [-34.9, 22.5, -0.5, 14.9, 26.5, 0.0], [24.3, -25.8, -2.0, 37.0, 25.5, 0.0]],
+   "ports": [
+    {
+     "id": "usb-c",
+     "kind": "usb-c",
+     "face": "-y",
+     "at": [-31.3, -29.42, 3.0],
+     "mouth": [-4.47, -1.6, 4.47, 1.6, 1.25],
+     "body": [
+      [
+       "y",
+       -29.42,
+       -21.98,
+       [-35.77, 1.4, -26.83, 4.6, 1.25]
+      ]
+     ]
+    },
+    {
+     "id": "hdmi-d",
+     "kind": "hdmi-d",
+     "face": "-y",
+     "at": [-16.7, -29.8, 3.1],
+     "mouth": [[-2.0, -1.7], [2.0, -1.7], [3.13, -0.567], [3.13, 1.36], [2.8, 1.7], [-2.8, 1.7], [-3.13, 1.36], [-3.13, -0.567]],
+     "body": [
+      [
+       "y",
+       -29.8,
+       -21.1,
+       [[-18.7, 1.4], [-14.7, 1.4], [-13.57, 2.533], [-13.57, 4.46], [-13.9, 4.8], [-19.5, 4.8], [-19.83, 4.46], [-19.83, 2.533]]
+      ]
+     ]
+    },
+    {
+     "id": "hdmi-d-2",
+     "kind": "hdmi-d",
+     "face": "-y",
+     "at": [-3.3, -29.8, 3.1],
+     "mouth": [[-2.0, -1.7], [2.0, -1.7], [3.13, -0.567], [3.13, 1.36], [2.8, 1.7], [-2.8, 1.7], [-3.13, 1.36], [-3.13, -0.567]],
+     "body": [
+      [
+       "y",
+       -29.8,
+       -21.1,
+       [[-5.3, 1.4], [-1.3, 1.4], [-0.17, 2.533], [-0.17, 4.46], [-0.5, 4.8], [-6.1, 4.8], [-6.43, 4.46], [-6.43, 2.533]]
+      ]
+     ]
+    },
+    {
+     "id": "usb-a-stack",
+     "kind": "usb-a-stack",
+     "face": "+x",
+     "at": [45.5, 19.0, 9.4],
+     "mouth": [-6.53, -8.0, 6.53, 8.0, 0.0],
+     "body": [
+      [
+       "x",
+       28.4,
+       45.5,
+       [12.47, 1.4, 25.53, 17.4, 0.0]
+      ],
+      [
+       "x",
+       45.15,
+       45.5,
+       [11.65, 1.4, 26.35, 17.4, 0.0]
+      ]
+     ]
+    },
+    {
+     "id": "usb-a-stack-2",
+     "kind": "usb-a-stack",
+     "face": "+x",
+     "at": [45.5, 1.1, 9.4],
+     "mouth": [-6.53, -8.0, 6.53, 8.0, 0.0],
+     "body": [
+      [
+       "x",
+       28.4,
+       45.5,
+       [-5.43, 1.4, 7.63, 17.4, 0.0]
+      ],
+      [
+       "x",
+       45.15,
+       45.5,
+       [-6.3, 1.4, 8.5, 17.4, 0.0]
+      ]
+     ]
+    },
+    {
+     "id": "rj45",
+     "kind": "rj45",
+     "face": "+x",
+     "at": [45.5, -17.8, 8.15],
+     "mouth": [-8.0, -6.75, 8.0, 6.75, 0.0],
+     "body": [
+      [
+       "x",
+       24.2,
+       45.5,
+       [-25.8, 1.4, -9.8, 14.9, 0.0]
+      ]
+     ]
+    },
+    {
+     "id": "microsd",
+     "kind": "microsd",
+     "face": "-x",
+     "at": [-44.2, 0.05, -1.0],
+     "mouth": [-5.5, -0.5, 5.5, 0.5, 0.0],
+     "body": [
+      [
+       "x",
+       -44.2,
+       -40.1,
+       [-5.45, -1.5, 5.55, -0.5, 0.0]
+      ],
+      [
+       "x",
+       -40.2,
+       -28.7,
+       [-5.95, -1.5, 6.05, 0.0, 0.0]
+      ]
+     ]
+    },
+    {
+     "id": "button",
+     "kind": "button",
+     "face": "-x",
+     "at": [-42.95, -9.6, 3.05],
+     "mouth": [-1.05, -1.05, 1.05, 1.05, 0.0],
+     "body": [
+      [
+       "x",
+       -42.95,
+       -42.0,
+       [-10.65, 2.0, -8.55, 4.1, 0.0]
+      ],
+      [
+       "x",
+       -42.16,
+       -39.5,
+       [-11.9, 1.4, -7.3, 4.699999999999999, 0.0]
+      ]
+     ]
+    }
+   ],
+   "assumed": {
+    "thickness": "1.4 mm, read off the drawing's side view within 0.06 mm: it is not printed",
+    "part heights": "printed for the USB-C, HDMI and flat-cable sockets and the tall chokes. The radio's can and the processor are taken as 2.4 mm, the processor's height on the Raspberry Pi 4's drawing, other ICs as 1.0 to 1.4 mm; the fan and battery sockets 4.5 mm off the side view",
+    "header insulator": "2.5 mm of 8.5: 2.56 and 8.65 read off the drawing's side view, 8.5 printed on the Raspberry Pi 4's",
+    "usb-c height": "printed 3.2 mm; its rounded section is the standard shell's, 8.94 mm wide",
+    "hdmi-d height": "printed 3.4 mm; its section is read off the drawing's side view",
+    "rj45 height": "13.5 mm as printed on the Raspberry Pi 4's drawing (13.9 read off this one's side view); the whole front of the socket: the drawing gives its width and height, not the plug's own hole in it",
+    "usb-a-stack height": "16.0 mm as printed on the Raspberry Pi 4's drawing (15.8 read off this one's side view); both sockets are taken as one front from the board up",
+    "microsd height": "read off the drawing's side view: the socket 1.5 mm under the board, the card 1.7 mm past the edge",
+    "buttons": "read off the drawing's side view, within 0.1 mm; its 0.45 mm past the edge is printed",
+    "under the board": "0.5 mm for the 40-pin header's tails and 2.0 mm for the legs of the USB and Ethernet sockets, read off the Raspberry Pi 5 drawing's side view; where across the board the legs stand is not drawn, so the room is kept under all three sockets",
+    "drawn positions": "what the drawing gives no number for is read off it at 17.6 px/mm, within 0.1 mm"
+   }
+  },
   "pi-zero-2-w": {
    "name": "Raspberry Pi Zero 2 W",
    "maker": "Raspberry Pi",
    "numbers": [],
-   "source": "Raspberry Pi Zero 2 W mechanical drawing, RP-008358-DS-1, https://pip-assets.raspberrypi.com/categories/584-raspberry-pi-zero-2-w/documents/RP-008358-DS-1-raspberry-pi-zero-2-w-mechanical-drawing.pdf",
+   "source": "Raspberry Pi Zero 2 W mechanical drawing, RP-008358-DS-1, https://pip-assets.raspberrypi.com/categories/584-raspberry-pi-zero-2-w/documents/RP-008358-DS-1-raspberry-pi-zero-2-w-mechanical-drawing.pdf; pin 1: https://www.raspberrypi.com/documentation/computers/raspberry-pi.html",
    "read": "2026-12-31",
    "from": "datasheet",
    "size": [65.0, 30.0, 1.6],
@@ -4029,6 +4554,131 @@
     "microsd height": "1.88 mm, as the socket of Adafruit's 4682 Micro SD Breakout.step; its place is read off the drawing. A card stands out of it by an amount the drawing does not give",
     "part heights": "none is published: the radio's can 2.0 mm, the inductor as high as the USB shell, the rest by package",
     "drawn positions": "what the drawing gives no number for is read off it at 7.3 px/mm, within 0.15 mm"
+   },
+   "header": {
+    "rows": [[-24.13, 10.23, 2.54, 0.0, 20], [-24.13, 12.77, 2.54, 0.0, 20]],
+    "pin1": [-24.13, 10.23],
+    "face": "+z",
+    "insulator": 2.5,
+    "height": 8.5,
+    "fitted": false
+   }
+  },
+  "pico": {
+   "name": "Raspberry Pi Pico",
+   "maker": "Raspberry Pi",
+   "numbers": [],
+   "source": "Raspberry Pi Pico Datasheet, RP-008307-DS-3, section 2 and figure 3, https://pip-assets.raspberrypi.com/categories/610-raspberry-pi-pico/documents/RP-008307-DS-3-pico-datasheet.pdf",
+   "read": "2026-12-31",
+   "from": "datasheet",
+   "size": [21.0, 51.0, 1.0],
+   "outline": [-10.5, -25.5, 10.5, 25.5, 0.6],
+   "holes": [[-5.7, 23.5, 2.1], [5.7, 23.5, 2.1], [-5.7, -23.5, 2.1], [5.7, -23.5, 2.1]],
+   "rows": [[-8.89, -24.13, 0.0, 2.54, 20, 1.0], [8.89, -24.13, 0.0, 2.54, 20, 1.0], [-10.5, -24.13, 0.0, 2.54, 20, 1.0], [10.5, -24.13, 0.0, 2.54, 20, 1.0], [-2.54, -23.9, 2.54, 0.0, 3, 1.0]],
+   "header": {
+    "rows": [[-8.89, 24.13, 0.0, -2.54, 20], [8.89, -24.13, 0.0, 2.54, 20]],
+    "pin1": [-8.89, 24.13],
+    "face": "-z",
+    "insulator": 2.5,
+    "height": 8.5,
+    "fitted": false
+   },
+   "parts": [[-3.55, -4.08, 1.0, 3.6, 3.06, 2.0], [4.97, 16.94, 1.0, 7.02, 20.81, 3.8], [1.64, 13.37, 1.0, 4.18, 15.96, 2.0], [4.97, 13.32, 1.0, 7.07, 15.96, 3.8], [-4.82, 4.86, 1.0, -2.72, 7.99, 2.0], [-3.94, -10.34, 1.0, -0.66, -7.75, 2.0], [1.79, 16.45, 1.0, 4.04, 17.82, 2.45], [1.79, 11.42, 1.0, 4.04, 12.83, 2.45], [5.51, 6.14, 1.0, 7.37, 8.09, 2.45]],
+   "ports": [
+    {
+     "id": "usb-micro-b",
+     "kind": "usb-micro-b",
+     "face": "+y",
+     "at": [0.0, 26.8, 2.275],
+     "mouth": [[-2.65, -1.474], [-3.577, -1.126], [-3.701, -0.976], [-3.974, -0.41], [-3.974, 0.69], [-3.596, 1.111], [-3.1, 1.474], [3.1, 1.474], [3.596, 1.111], [3.974, 0.69], [3.974, -0.41], [3.689, -0.997], [3.474, -1.192], [2.65, -1.474]],
+     "body": [
+      [
+       "y",
+       20.9,
+       26.8,
+       [[-2.65, 0.801], [-3.577, 1.149], [-3.701, 1.299], [-3.974, 1.865], [-3.974, 2.965], [-3.596, 3.386], [-3.1, 3.749], [3.1, 3.749], [3.596, 3.386], [3.974, 2.965], [3.974, 1.865], [3.689, 1.278], [3.474, 1.083], [2.65, 0.801]]
+      ]
+     ]
+    },
+    {
+     "id": "button",
+     "kind": "button",
+     "face": "+z",
+     "at": [-3.5, 13.5, 3.8],
+     "mouth": [-1.4, -1.4, 1.4, 1.4, 1.4],
+     "body": [
+      [
+       "z",
+       1.0,
+       3.8,
+       [-5.26, 11.17, -1.74, 15.82, 0.0]
+      ]
+     ]
+    }
+   ],
+   "assumed": {
+    "usb-micro-b height": "2.95 mm high from 0.2 mm below the board's face, and its keystone section, as the micro-B receptacle of Adafruit's models (4UCONN 20329, 4888 ItsyBitsy RP2040.step); the maker's drawing gives its place, width and overhang",
+    "part heights": "none is published. The diode, the inductor and the button stand no higher than the USB shell (2.8 mm), taken as that high; ICs 1.0 mm (JEDEC MO-220), chips by size",
+    "drawn positions": "the button, the ICs and the depth of the USB shell are read off figure 3 at 20.4 px/mm, within 0.1 mm"
+   }
+  },
+  "pico-2": {
+   "name": "Raspberry Pi Pico 2",
+   "maker": "Raspberry Pi",
+   "numbers": [],
+   "source": "Raspberry Pi Pico 2 Datasheet, RP-008299-DS-3, section 3 and figure 3, https://pip-assets.raspberrypi.com/categories/1005-raspberry-pi-pico-2/documents/RP-008299-DS-3-pico-2-datasheet.pdf",
+   "read": "2026-12-31",
+   "from": "datasheet",
+   "size": [21.0, 51.0, 1.0],
+   "outline": [-10.5, -25.5, 10.5, 25.5, 0.6],
+   "holes": [[-5.7, 23.5, 2.1], [5.7, 23.5, 2.1], [-5.7, -23.5, 2.1], [5.7, -23.5, 2.1]],
+   "rows": [[-8.89, -24.13, 0.0, 2.54, 20, 1.0], [8.89, -24.13, 0.0, 2.54, 20, 1.0], [-10.5, -24.13, 0.0, 2.54, 20, 1.0], [10.5, -24.13, 0.0, 2.54, 20, 1.0], [-2.54, -23.9, 2.54, 0.0, 3, 1.0]],
+   "header": {
+    "rows": [[-8.89, 24.13, 0.0, -2.54, 20], [8.89, -24.13, 0.0, 2.54, 20]],
+    "pin1": [-8.89, 24.13],
+    "face": "-z",
+    "insulator": 2.5,
+    "height": 8.5,
+    "fitted": false
+   },
+   "parts": [[-3.55, -4.05, 1.0, 3.57, 3.07, 2.0], [4.94, 16.97, 1.0, 7.11, 20.89, 3.8], [1.57, 13.22, 1.0, 4.21, 15.99, 2.0], [4.94, 13.22, 1.0, 7.11, 15.99, 3.8], [-5.25, 4.82, 1.0, -3.12, 7.97, 2.0], [-4.57, -8.74, 1.0, -1.2, -6.14, 2.0], [1.74, 16.37, 1.0, 4.0, 17.82, 2.45], [1.74, 11.43, 1.0, 4.0, 12.79, 2.45], [5.32, 6.22, 1.0, 7.28, 8.19, 2.45], [0.89, 5.63, 1.0, 3.06, 7.46, 2.45]],
+   "ports": [
+    {
+     "id": "usb-micro-b",
+     "kind": "usb-micro-b",
+     "face": "+y",
+     "at": [0.0, 26.8, 2.275],
+     "mouth": [[-2.65, -1.474], [-3.577, -1.126], [-3.701, -0.976], [-3.974, -0.41], [-3.974, 0.69], [-3.596, 1.111], [-3.1, 1.474], [3.1, 1.474], [3.596, 1.111], [3.974, 0.69], [3.974, -0.41], [3.689, -0.997], [3.474, -1.192], [2.65, -1.474]],
+     "body": [
+      [
+       "y",
+       20.9,
+       26.8,
+       [[-2.65, 0.801], [-3.577, 1.149], [-3.701, 1.299], [-3.974, 1.865], [-3.974, 2.965], [-3.596, 3.386], [-3.1, 3.749], [3.1, 3.749], [3.596, 3.386], [3.974, 2.965], [3.974, 1.865], [3.689, 1.278], [3.474, 1.083], [2.65, 0.801]]
+      ]
+     ]
+    },
+    {
+     "id": "button",
+     "kind": "button",
+     "face": "+z",
+     "at": [-3.48, 13.52, 3.8],
+     "mouth": [-1.4, -1.4, 1.4, 1.4, 1.4],
+     "body": [
+      [
+       "z",
+       1.0,
+       3.8,
+       [-5.21, 11.21, -1.76, 15.82, 0.0]
+      ]
+     ]
+    }
+   ],
+   "assumed": {
+    "usb-micro-b height": "2.95 mm high from 0.2 mm below the board's face, and its keystone section, as the micro-B receptacle of Adafruit's models (4UCONN 20329, 4888 ItsyBitsy RP2040.step); the maker's drawing gives its place, width and overhang",
+    "part heights": "none is published. The diode, the inductor and the button stand no higher than the USB shell (2.8 mm), taken as that high; ICs 1.0 mm (JEDEC MO-220), chips by size",
+    "drawn positions": "the button, the ICs and the depth of the USB shell are read off figure 3 at 23.5 px/mm, within 0.1 mm",
+    "pin 1": "beside the USB socket on the left, as figure 2 of the Raspberry Pi Pico Datasheet (RP-008307-DS-3) has it: this board's own pinout figure was not read"
    }
   },
   "pico-2-w": {
@@ -4078,9 +4728,78 @@
    "assumed": {
     "usb-micro-b height": "2.95 mm high from 0.2 mm below the board's face, and its keystone section, as the micro-B receptacle of Adafruit's models (4UCONN 20329, 4888 ItsyBitsy RP2040.step); the maker's drawing gives its place, width and overhang",
     "part heights": "none is published. The radio's can, the inductor, the diode, the crystal and the button stand no higher than the USB shell (2.8 mm), taken as that high; ICs 1.0 mm (JEDEC MO-220), chips by size",
-    "drawn positions": "the button, the ICs and the depth of the USB shell are read off figure 3 at 14.6 px/mm, within 0.1 mm"
+    "drawn positions": "the button, the ICs and the depth of the USB shell are read off figure 3 at 14.6 px/mm, within 0.1 mm",
+    "pin 1": "beside the USB socket on the left, as figure 2 of the Raspberry Pi Pico Datasheet (RP-008307-DS-3) has it: this board's own pinout figure was not read"
    },
-   "keepOut": "antenna: no metal within 14 x 9 mm at the end away from the USB (section 2.2.1)"
+   "keepOut": "antenna: no metal within 14 x 9 mm at the end away from the USB (section 2.2.1)",
+   "header": {
+    "rows": [[-8.89, 24.13, 0.0, -2.54, 20], [8.89, -24.13, 0.0, 2.54, 20]],
+    "pin1": [-8.89, 24.13],
+    "face": "-z",
+    "insulator": 2.5,
+    "height": 8.5,
+    "fitted": false
+   }
+  },
+  "pico-w": {
+   "name": "Raspberry Pi Pico W",
+   "maker": "Raspberry Pi",
+   "numbers": [],
+   "source": "Raspberry Pi Pico W Datasheet, RP-008312-DS-3, section 2 and figure 3, https://pip-assets.raspberrypi.com/categories/686-raspberry-pi-pico-w/documents/RP-008312-DS-3-pico-w-datasheet.pdf",
+   "read": "2026-12-31",
+   "from": "datasheet",
+   "size": [21.0, 51.0, 1.0],
+   "outline": [-10.5, -25.5, 10.5, 25.5, 0.6],
+   "holes": [[-5.7, 23.5, 2.1], [5.7, 23.5, 2.1], [-5.7, -23.5, 2.1], [5.7, -23.5, 2.1]],
+   "rows": [[-8.89, -24.13, 0.0, 2.54, 20, 1.0], [8.89, -24.13, 0.0, 2.54, 20, 1.0], [-10.5, -24.13, 0.0, 2.54, 20, 1.0], [10.5, -24.13, 0.0, 2.54, 20, 1.0], [0.58, -5.7, 2.54, 0.0, 3, 1.0]],
+   "header": {
+    "rows": [[-8.89, 24.13, 0.0, -2.54, 20], [8.89, -24.13, 0.0, 2.54, 20]],
+    "pin1": [-8.89, 24.13],
+    "face": "-z",
+    "insulator": 2.5,
+    "height": 8.5,
+    "fitted": false
+   },
+   "parts": [[-3.55, -2.01, 1.0, 3.57, 5.13, 2.0], [-6.15, -17.53, 1.0, 6.17, -7.09, 3.8], [4.97, 17.02, 1.0, 7.1, 20.84, 3.8], [0.13, 12.91, 1.0, 4.36, 16.27, 2.0], [4.97, 13.29, 1.0, 7.1, 15.94, 3.8], [-4.9, 7.64, 1.0, -1.73, 9.79, 2.0], [-6.34, -6.16, 1.0, -2.99, -3.64, 2.0], [0.83, 17.39, 1.0, 3.01, 18.79, 2.45], [0.92, 8.39, 1.0, 3.06, 11.51, 2.45], [5.52, 6.81, 1.0, 7.43, 8.67, 2.45]],
+   "ports": [
+    {
+     "id": "usb-micro-b",
+     "kind": "usb-micro-b",
+     "face": "+y",
+     "at": [0.0, 26.8, 2.275],
+     "mouth": [[-2.65, -1.474], [-3.577, -1.126], [-3.701, -0.976], [-3.974, -0.41], [-3.974, 0.69], [-3.596, 1.111], [-3.1, 1.474], [3.1, 1.474], [3.596, 1.111], [3.974, 0.69], [3.974, -0.41], [3.689, -0.997], [3.474, -1.192], [2.65, -1.474]],
+     "body": [
+      [
+       "y",
+       20.9,
+       26.8,
+       [[-2.65, 0.801], [-3.577, 1.149], [-3.701, 1.299], [-3.974, 1.865], [-3.974, 2.965], [-3.596, 3.386], [-3.1, 3.749], [3.1, 3.749], [3.596, 3.386], [3.974, 2.965], [3.974, 1.865], [3.689, 1.278], [3.474, 1.083], [2.65, 0.801]]
+      ]
+     ]
+    },
+    {
+     "id": "button",
+     "kind": "button",
+     "face": "+z",
+     "at": [-3.48, 13.5, 3.8],
+     "mouth": [-1.4, -1.4, 1.4, 1.4, 1.4],
+     "body": [
+      [
+       "z",
+       1.0,
+       3.8,
+       [-5.27, 11.19, -1.69, 15.8, 0.0]
+      ]
+     ]
+    }
+   ],
+   "assumed": {
+    "usb-micro-b height": "2.95 mm high from 0.2 mm below the board's face, and its keystone section, as the micro-B receptacle of Adafruit's models (4UCONN 20329, 4888 ItsyBitsy RP2040.step); the maker's drawing gives its place, width and overhang",
+    "part heights": "none is published. The radio's can, the diode, the inductor and the button stand no higher than the USB shell (2.8 mm), taken as that high; ICs 1.0 mm (JEDEC MO-220), chips by size",
+    "drawn positions": "the button, the ICs and the depth of the USB shell are read off figure 3 at 21.5 px/mm, within 0.1 mm",
+    "pin 1": "beside the USB socket on the left, as figure 2 of the Raspberry Pi Pico Datasheet (RP-008307-DS-3) has it: this board's own pinout figure was not read"
+   },
+   "keepOut": "antenna: no material is to intrude at the end away from the USB (section 2)"
   },
   "qt-py-esp32-c3": {
    "name": "QT Py ESP32-C3",

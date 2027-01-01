@@ -1242,6 +1242,22 @@ def test_zebra_scan_sweep_indexes_each_strip_once():
         np.testing.assert_array_equal(frame, still)
 
 
+def test_zebra_scan_guard_matches_shading_tables_without_building_them():
+    from unittest.mock import patch
+
+    # Include fractional and integral bin shifts and a partial final
+    # block at the longest period eligible for compact storage.
+    for frames in (7, 64, np.int64(164)):
+        expected = np.zeros(Q._STRIPE_BINS, bool)
+        for shift, table in Q._stripe_period(Q._stripe_frame_table, frames):
+            expected |= np.roll(table, -int(shift)) == 0
+        with patch.object(Q, "_stripe_frame_table", side_effect=AssertionError):
+            guard = Q._scan_guard(frames)
+            assert Q._scan_guard(frames) is guard and not guard.flags.writeable
+        np.testing.assert_array_equal(guard, expected)
+    assert Q._scan_guard(165) is None
+
+
 def test_zebra_scan_sweep_packs_only_possible_transitions():
     # Seven fractional shifts, with both sides of every byte boundary
     # mixed into a full revolution of unambiguous and guarded bins.
@@ -1263,6 +1279,39 @@ def test_zebra_scan_sweep_packs_only_possible_transitions():
     dense = np.resize(np.r_[up, np.pi-up], source.size)
     indexed = Q._scan_patterns([(cols, dense)], frames=frames)
     assert indexed[0][0][1] is dense
+
+
+def test_zebra_scan_packed_offsets_cover_partial_groups_and_wide_indices():
+    # Leave holes within and between groups, ending on a guarded sample.
+    # The final offset has to survive both byte and word boundaries.
+    for count in (255, 256, 65535, 65536, 65537):
+        positions = np.arange(count) * 3
+        source = np.arange(positions[-1] + 1) * .031
+        bins = np.zeros(source.size, np.uint16)
+        bins[positions] = 1
+        packed = Q._scan_pack(source, bins, np.array([False, True]))
+        index, exact = packed
+        assert index.nbytes < source.size
+        np.testing.assert_array_equal(exact, source[positions])
+        gray = np.full(source.size, 40, np.uint8)
+        actual = Q._scan_transitions(packed, gray, positions, .13)
+        np.testing.assert_array_equal(actual[positions], Q._scan_direct(source[positions] + .13))
+
+
+def test_zebra_scan_compacts_earlier_offsets_only_with_frame_tables():
+    # Four offsets qualify together. An intervening uniform strip has
+    # no phase index and must stay on the direct shading path.
+    phase = np.linspace(-np.pi, np.pi, Q._STRIPE_BINS // 4)
+    flat = np.zeros_like(phase)
+    strips = [(slice(0, 128), p) for p in (phase, flat, phase, phase, phase)]
+    short, _, _ = Q._scan_patterns(strips[:-1], frames=5)
+    assert all(source is p for (_, source, _), (_, p) in zip(short, strips[:-1], strict=True))
+    packed, _, _ = Q._scan_patterns(strips, frames=5)
+    for _, source, bins in packed:
+        if bins is None:
+            assert source is flat
+        else:
+            assert isinstance(source, tuple)
 
 
 def test_zebra_scan_compact_sweeps_use_the_requested_period_only():

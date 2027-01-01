@@ -171,6 +171,17 @@ def test_a_light_pipe_goes_all_the_way_into_a_hole_that_just_takes_it():
     assert not r["blocked"] and r["best"]["components"]["light"]["bounds"][0][2] == pytest.approx(-6.0, abs=0.01)
 
 
+def test_a_board_short_beside_its_port_is_said_to_be_short_by_what_it_is():
+    """0.1 mm too wide for its room, with the corners a step would hit 1 mm on. The socket was read further out than it is asked to sit, and its board into the wall there."""
+    port = _box((4, 9, 4), (15, 0, 5))
+    notch = _box((3, 3, 20), (15, 15, 5)) + _box((3, 3, 20), (15, -15, 5))
+    ext = _solid(_box((30, 30, 10), (0, 0, 5)) - port - notch)
+    comps = [{"id": "board", "size": [20, 27.5, 1.5], "mass": 0.01, "rotate": "none"},
+             {"id": "usbc", "size": [7, 8, 3], "center": [8.0, 0, 2.3], "installedOn": "board", "alignTo": {"opening": "port", "face": "+x", "recess": 2.0}}]
+    r = placement.place(ext, comps, skin=1.0, margin=0.3, pitch=0.5, openings=[{"id": "port", "shape": _solid(port), "inward": "-x", "depth": 1.2}])
+    assert max(s["short"] for s in r["blocked"]["board"]["short"]) < 0.12, r["blocked"]
+
+
 def test_a_board_looks_out_of_a_second_opening():
     """A USB-C in one wall and a lens 5 mm out through the roof.
     The connector leads the board by 3.5 mm: the port's pocket is 2 deep, and the
@@ -286,6 +297,43 @@ def test_a_deep_hole_keeps_its_lining_beside_a_socket_that_takes_its_own():
     assert bead.is_watertight and not bead.contains([lining])[0] and bead.contains([own])[0]
     room = rim.room(np.array([lining, own]), ext.sdf(np.array([lining, own])))
     assert room[0] < -0.4 and room[1] > 0.3
+
+
+def test_an_opening_over_an_edge_ends_where_it_is_drawn():
+    """A vent in the roof that runs 3 mm down the side wall: the sweep through the roof made it 1.7 mm longer there."""
+    from loadpath.spec import skin_openings
+    import trimesh
+    from loadpath.shapes import MeshShape
+    from shapely.geometry import box as rect
+    solid = trimesh.creation.extrude_polygon(rect(0, 0, 30, 12).buffer(-3).buffer(3), 20)      # long edges rounded, 3 mm
+    solid.apply_transform([[1, 0, 0, 0], [0, 0, -1, 20], [0, 1, 0, 0], [0, 0, 0, 1]])
+    block = MeshShape(solid)
+    L = trimesh.boolean.union([trimesh.creation.box(bounds=[[10, 8, 10], [33, 11, 14]]),
+                               trimesh.creation.box(bounds=[[28, 8, 9], [33, 11, 14]])], engine="manifold")
+    cut, = skin_openings([{"shape": MeshShape(L), "inward": "-z", "depth": 1.7}], block)
+    side, roof = [[29.9, 9.5, 8.0], [28.6, 9.5, 8.0]], [[15, 9.5, 9.0], [25, 9.5, 9.0]]
+    assert (cut.exact_sdf(np.array(side)) > 0).all()            # the wall under the vent's end, 1.5 deep, is whole
+    assert (cut.exact_sdf(np.array(roof)) < 0).all()            # and it still goes on through the roof
+    wall = trimesh.boolean.difference([solid, trimesh.creation.box(bounds=[[1.5, 1.5, 1.5], [28.5, 18.5, 10.5]]), cut.mesh], engine="manifold")
+    assert sum(abs(q.volume) > 1e-3 for q in wall.split(only_watertight=False)) == 1           # no slivers cut loose
+    plain, = skin_openings([{"shape": {"type": "box", "min": [10, 8, 11], "max": [15, 11, 14]}, "inward": "-z", "depth": 1.7}], block)
+    assert abs(plain.bounds()[0][2] - 9.3) < 1e-9
+
+
+def test_an_opening_over_a_finely_meshed_edge_is_cut_from_few_triangles(monkeypatch):
+    """The wall kept beside it was five sweeps of every triangle of the outside there, each trebling them: an Ubo's took over 12 GB."""
+    import trimesh
+
+    from loadpath import shapes
+    from loadpath.spec import skin_openings
+    most, swept = [0], shapes.Sweep._swept
+    monkeypatch.setattr(shapes.Sweep, "_swept", lambda self: (lambda m: (most.append(m.num_tri()), m)[1])(swept(self)))
+    dome = trimesh.creation.icosphere(subdivisions=5, radius=15.0)                      # 0.5 mm triangles
+    vent = shapes.MeshShape(trimesh.creation.box(bounds=[[2, -4, 4], [20, 4, 20]]))
+    cut, = skin_openings([{"shape": vent, "inward": "-z", "depth": 1.7}], shapes.MeshShape(dome))
+    assert max(most) < 12000
+    side = np.array([14.2, 0.0, 3.3])                                                   # the wall under the vent's end stays
+    assert cut.exact_sdf(side[None])[0] > 0 and cut.exact_sdf(np.array([[5.0, 0, 3.0]]))[0] < 0
 
 
 def test_openings_are_read_once_until_their_file_changes(tmp_path):

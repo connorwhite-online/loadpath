@@ -65,8 +65,9 @@ def _read(part, P, into, start, reach, thick):
     return np.where(first < start + reach, np.minimum(then, reach), np.nan)
 
 
-def _wander(v):
-    """Millimetres of a closed reading (every 0.1 mm) that are neither level nor a plain step."""
+def _wander(v, slopes=False):
+    """Millimetres of a closed reading (every 0.1 mm) that are neither level nor a plain step. With `slopes`, a stretch that only ever goes one way is where the drawn
+    side runs into a curved wall, no tear: that comes back (the sides of a puck's pockets, down its rounded floor, read 5% ragged)."""
     from scipy import ndimage as ndi
 
     n = max(3, int(round(SPAN / 0.1)))
@@ -74,8 +75,14 @@ def _wander(v):
     off = ndi.maximum_filter1d(w, n, mode="wrap") - ndi.minimum_filter1d(w, n, mode="wrap") > DETAIL
     if off.all():
         return 0.1 * len(v)
-    off = np.roll(off, -int(np.argmin(off)))                     # start on a clean point, so no run crosses the end
+    start = int(np.argmin(off))
+    off = np.roll(off, -start)                                   # start on a clean point, so no run crosses the end
+    w = np.roll(w, -start)
     lab, k = ndi.label(off)
+    for i in range(1, k + 1 if slopes else 1):
+        d = np.diff(w[lab == i])
+        if np.abs(d).sum() - abs(d.sum()) < DETAIL:
+            lab[lab == i] = 0
     return 0.1 * sum(max(0, c - n - 2) for c in np.bincount(lab)[1:])        # a step is off level for just the window that sees it
 
 
@@ -117,7 +124,7 @@ def rims(part, openings, pockets=(), skin=1.6) -> dict:
                 v = _read(part, P, into, before, deep_, True)
                 if kind == "pocket":                             # its sides start at the joint, or lower, and end somewhere: both edges show
                     top = _read(part, P, into, before, deep_, False)
-                    bad += max(_wander(top), _wander(np.minimum(top + np.nan_to_num(v, nan=0.0), deep_)))
+                    bad += max(_wander(top, True), _wander(np.minimum(top + np.nan_to_num(v, nan=0.0), deep_), True))
                 else:
                     bad += max(_wander(v), _short(part, P, into, before, o["depth"]) if o.get("depth") else 0.0)
             share = bad / (0.1 * size)

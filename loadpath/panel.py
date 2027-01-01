@@ -536,8 +536,10 @@ def panel_step(source, out, *, view, window, tolerance, scale=1., grid=49, seams
     projectedFraction is the subsequent step toward the constrained fit,
     before any turnCorrection or subcellCorrection. The latter refits
     an accepted step against interior rays. Both corrections can sample
-    quarter cells and subdivide them once. Fit statistics still describe
-    the original grid.
+    quarter cells and subdivide them once. If all candidates fail,
+    subcellRefit tries the same knots with quarter stations on each
+    axis. subcellMax covers this expanded grid. The usual fit statistics
+    still describe the original grid.
     This does not turn the p99 tolerance into a maximum-error bound.
     """
     from OCP.BRepBuilderAPI import BRepBuilderAPI_Transform
@@ -605,13 +607,14 @@ def panel_step(source, out, *, view, window, tolerance, scale=1., grid=49, seams
             if grade is not None:
                 return trial, projected, grade
 
-        for candidate, stats, improve in _refair(x, y, z, tolerance, cuts, polish=polish):
+        candidates = _refair(x, y, z, tolerance, cuts, polish=polish, sample=None if accepted else sample)
+        for candidate, stats, improve in candidates:
             if accepted and (stats["max"] >= fit["max"] or stats["p99"] >= fit["p99"]):
                 if improve is not None:
                     continue
                 break
             trial = place(candidate)
-            if improve is not None or accepted:
+            if improve is not None or accepted or stats.get("subcellRefit"):
                 grade = polished_grade(trial, blend=improve is not None)
             else:
                 grade = turned.grade(trial, "A")

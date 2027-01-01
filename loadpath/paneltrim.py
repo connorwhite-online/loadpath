@@ -725,17 +725,21 @@ def _centre_angles(panel, surface, face):
     return _normal_error(panel, uv, d)
 
 
+_COMB_GRIDS = (12, 36, 72)
+# Insert a midpoint between each pair of stations. Sampling exactly
+# twice as many points would shift the original lines.
+_MIDPOINT_GRID = 2 * (_COMB_GRIDS[-1] - 1) + 1
+
+
 def _regular_trim(face, reference_turns=None, *, nested_comb=False, loops=None, evaluator=None,
                   bracket_turns=False):
     from . import classa
 
     # Check every density, without computing dimensional curvature
     # statistics for rejected trims. Thin cuts need usable sections.
-    grids = (12, 36, 72)
+    grids = _COMB_GRIDS
     if nested_comb or reference_turns is not None:
-        # Insert a midpoint between each pair of stations. Sampling
-        # exactly twice as many points would shift the original lines.
-        grids += (2 * (grids[-1] - 1) + 1,)
+        grids += (_MIDPOINT_GRID,)
     panel = classa._CombFace(face, evaluator=evaluator)
     # A shorter step often fails at the same density. Remember only
     # which grid to try first. Every passing trial still needs all grids

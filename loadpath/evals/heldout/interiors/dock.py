@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from ...interiors import _manifold, minus, named, source, union
+from ...interiors import _manifold, minus, mouth, named, source, union
 
 
 def build():
@@ -28,11 +28,11 @@ def build():
     cable = _manifold(union(of("USB-CABLE"))).trim_by_plane([0, 1.0, 0], -17.5).to_mesh()
     cable = trimesh.Trimesh(cable.vert_properties[:, :3], cable.tri_verts)
     v = cup.vertices
-    nose = trimesh.points.PointCloud(v[v[:, 1] < -12.95]).convex_hull
+    nose = trimesh.points.PointCloud(v[v[:, 1] < -13.05]).convex_hull
     nose = trimesh.points.PointCloud(np.vstack([nose.vertices, nose.vertices + [0, 4.0, 0]])).convex_hull
     body = union([trimesh.points.PointCloud(v[np.hypot(v[:, 0], v[:, 1]) < 13.01]).convex_hull, nose])
     pin = [rod(1.05, [0, y, 8.0], [0, y, 10.2]) for y in (0.0, 3.2)]
-    slot = trimesh.creation.box(bounds=[[-1.45, -18.0, 11.2], [1.45, -11.0, 14.3]])
+    slot = mouth(cup, "y", -15.5, (-1.8, 10.9), (1.8, 14.6), -18.0, -11.0)
     meshes = {"exterior": minus(body, *pin, slot), "pin-0": pin[0], "pin-1": pin[1], "slot": slot, "board": board, "cable": cable}
     mags = [f"magnet-{i}" for i in range(len(magnets))]
     meshes.update(zip(mags, magnets))

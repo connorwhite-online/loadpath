@@ -30,7 +30,7 @@ from functools import lru_cache
 
 import numpy as np
 
-from .partrecord import Figure, Mouth, Part
+from .partrecord import Figure, Mate, Mouth, Part
 
 __all__ = ["boards", "find", "on_board", "OnBoard", "part_of", "solid_of"]
 
@@ -39,7 +39,7 @@ HEADER = {"insulator": 2.5, "pin": 6.0, "wide": 2.54, "square": 0.64, "tail": 1.
 
 # what each kind of port is to someone outside the product; the rest take a lead inside it
 _USE = {"usb-c": "plug", "usb-micro-b": "plug", "usb-a": "plug", "hdmi-c": "plug", "hdmi-a": "plug", "audio-3.5": "plug", "barrel": "plug",
-        "microsd": "reach", "button": "press"}
+        "microsd": "reach", "button": "press", "hdmi-d": "plug", "rj45": "plug", "usb-a-stack": "plug"}
 
 
 @lru_cache(maxsize=1)
@@ -62,18 +62,20 @@ _KEYS = {
     "feather-m4-express": ("feather m4 express", "atsamd51 samd51"), "feather-m0-express": ("feather m0 express", "atsamd21 samd21"),
     "huzzah32": ("huzzah32", "esp32 feather"), "itsybitsy-rp2040": ("itsybitsy rp2040", ""),
     "itsybitsy-nrf52840": ("itsybitsy nrf52840", "express"), "itsybitsy-m4": ("itsybitsy m4", "express atsamd51 samd51"),
-    "nano-esp32": ("nano esp32", "esp32s3"), "nano-r4": ("nano r4", "ra4m1"), "pico-2-w": ("pico 2 w", "rp2350"),
+    "nano-esp32": ("nano esp32", "esp32s3"), "nano-r4": ("nano r4", "ra4m1"), "pico": ("pico pi", "rp2040"),
+    "pico-w": ("pico w", "rp2040"), "pico-2": ("pico2", "rp2350"), "pico-2-w": ("pico2 w", "rp2350"), "pi-3b-plus": ("pi3 modelb plus", "bcm2837b0"),
+    "pi-4b": ("pi4", "modelb bcm2711"), "pi-5": ("pi5", "modelb bcm2712"),
     "pi-zero-2-w": ("pi zero 2 w", "rp3a0"), "esp32-s3-devkitc-1": ("esp32s3 devkitc1", "wroom1 wroom")}
 _MAKERS = {"Seeed Studio": "seeed seeedstudio studio", "Adafruit": "adafruit industries", "Arduino": "arduino", "Raspberry Pi": "raspberry pi",
            "Espressif": "espressif systems"}
 _HARMLESS = set("board boards dev development module microcontroller mcu wifi wi fi ble bluetooth lora the a an with and by of iot main controller genuine "
-                "official original new series flash psram no low power tiny compact stemma qwiic usb c usbc type 1x x1 pcs pc qty wireless".split())
-_HARMLESS_LIKE = re.compile(r"^(\d+mb|n\d+(r\d+v?)?|dual|core)$")
+                "official original new series flash psram no low power tiny compact stemma qwiic usb c usbc type 1x x1 pcs pc qty wireless computer sbc single ram memory".split())
+_HARMLESS_LIKE = re.compile(r"^(\d+[mg]b|n\d+(r\d+v?)?|dual|core)$")
 # words that are harmless on most boards and name another one here: the 4 MB flash and 2 MB PSRAM S3 boards are Adafruit's 5477 and 5700
 # (titles read at adafruit.com/product/5477 and /5700, 2026-12-31), and whether theirs is the same laminate is not published
 _OTHERS = {"feather-esp32-s3": {"4mb", "2mb"}, "qt-py-esp32-s3": {"4mb", "2mb"}}
 # a family's name alone: enough to know a board is meant, not which
-_FAMILIES = [("xiao",), ("qt", "py"), ("feather",), ("itsybitsy",), ("pi", "zero"), ("pi", "pico"), ("raspberry", "pi"), ("raspberry", "pico"), ("pico", "2"),
+_FAMILIES = [("xiao",), ("qt", "py"), ("feather",), ("itsybitsy",), ("pi", "zero"), ("pi", "pico"), ("raspberry", "pi"), ("raspberry", "pico"), ("pico2",), ("pi3",), ("pi4",), ("pi5",),
              ("pico", "w"), ("nano", "arduino"), ("nano", "esp32"), ("nano", "33"), ("arduino",), ("huzzah32",), ("kb2040",)]
 _CHIP_BOARD = re.compile(r"^(esp32\w*|rp2040|rp2350|nrf52840)$")
 # what is made for a board and is not one
@@ -91,7 +93,10 @@ def _words(text) -> list:
                     (r"dev[\s\-_]*kit[\s\-_]*([cm])[\s\-_]*(\d)(?![.\d])", r"devkit\1\2 "), (r"\bqt[\s\-_]*py", "qt py"), (r"itsy[\s\-_]*bitsy", "itsybitsy"),
                     (r"\brpi\b|raspberrypi", "raspberry pi"), (r"\braspi\b", "raspberry pi"), (r"wroom[\s\-_]*(\d)", r"wroom\1"), (r"huzzah[\s\-_]*32", "huzzah32"),
                     (r"\b(pico|zero|pi)(\d)", r"\1 \2"), (r"\b(\d)(wh?)\b", r"\1 \2"), (r"nrf[\s\-_]*52840", "nrf52840"), (r"\b(rp|kb)[\s\-_]+(\d{4})", r"\1\2"),
-                    (r"\bnano[\s\-_]*r4\b", "nano r4"), (r"\b(\d+)\s*(mb|m)(it|yte)?\b", r"\1mb"), (r"\bw\.?fl\b", "wfl"), (r"\bu\.?fl\b", "ufl")):
+                    (r"\bnano[\s\-_]*r4\b", "nano r4"), (r"\b(\d+)\s*(mb|m)(it|yte)?\b", r"\1mb"), (r"\b(\d+)\s*gb?(yte)?\b", r"\1gb"), (r"\braspberry[\s\-_]+pico\b", "raspberry pi pico"),
+                    # "Pi 4B", "Pi 4 Model B" and "Pi 3 B+" are one token and their letters; "Pico, 2 pcs" is not a Pico 2
+                    (r"\bpi[\s\-_]+([345])(?![\d.])(?!\s*(?:pcs?|x|pieces?|inch|mm|v)\b)", r"pi\1 "), (r"\bpico[\s\-_]+2(?![\d.])(?!\s*(?:pcs?|x|pieces?|inch|mm|v)\b)", "pico2 "),
+                    (r"\bpi([345])\s+(computer\s+)?(model\s*)?([abc])(?![a-z0-9])(\s*(\+|plus\b))?", lambda m: f"pi{m[1]} model{m[4]} " + ("plus " if m[5] else "")), (r"\bw\.?fl\b", "wfl"), (r"\bu\.?fl\b", "ufl")):
         s = re.sub(pat, to, s)
     return re.findall(r"v\d+(?:\.\d+)*|[a-z0-9]+(?:\.\d+)?", s)
 
@@ -155,7 +160,7 @@ def _named(words, beside, maker):
     if not w or w & _FOR_ONE:
         return None
     fits = [k for k, (key, _) in _KEYS.items() if set(key.split()) <= w]
-    fits = [k for k in fits if not any(set(_KEYS[k][0].split()) < set(_KEYS[j][0].split()) for j in fits)]
+    fits = [k for k in fits if not any(set(_KEYS[k][0].split()) - {"pi"} < set(_KEYS[j][0].split()) - {"pi"} for j in fits)]
     if len(fits) == 1:
         k = fits[0]
         rec = boards()[k]
@@ -294,7 +299,10 @@ def solid_of(rec, headers: bool = False):
         bodies.append(m3d.Manifold.cube(tuple(b - a)).translate(tuple(a)))
     for p in rec["ports"]:
         bodies += [_slab(*s) for s in p["body"]] + [f for s in p["body"] for f in _foot(rec, s)]
-    if headers:
+    if rec.get("header"):
+        if headers or rec["header"]["fitted"]:
+            bodies += _header(rec)
+    elif headers:
         H = HEADER
         for x, y, dx, dy, n, _ in _pin_rows(rec):
             for i in range(n):
@@ -307,6 +315,34 @@ def solid_of(rec, headers: bool = False):
     return m3d.Manifold.batch_boolean([b for b in bodies if b.volume() > 0], m3d.OpType.Add)
 
 
+def _header(rec):
+    """A record's own pin header: its insulator on the board's face, its pins through the board and out past it."""
+    import manifold3d as m3d
+    h, t, out = rec["header"], rec["size"][2], []
+    s, w = HEADER["square"], HEADER["wide"]
+    span = lambda a, b: (t + a, t + b) if h["face"] == "+z" else (-b, -a)
+    for x, y, dx, dy, n in h["rows"]:
+        a, b = np.array([x, y]), np.array([x + dx * (n - 1), y + dy * (n - 1)])
+        lo, hi = np.minimum(a, b) - w / 2, np.maximum(a, b) + w / 2
+        z = span(0.0, h["insulator"])
+        out.append(m3d.Manifold.cube((*(hi - lo), z[1] - z[0])).translate((*lo, z[0])))
+        z = span(-t - 0.5, h["height"])
+        out += [m3d.Manifold.cube((s, s, z[1] - z[0])).translate((x + dx * i - s / 2, y + dy * i - s / 2, z[0])) for i in range(n)]
+    return out
+
+
+def _mates(rec, kind, src, on) -> list:
+    """The pin header another board goes onto. Not there when nothing says that its pins are soldered on."""
+    h = rec.get("header")
+    if not h or not on:
+        return []
+    z = rec["size"][2] + h["insulator"] if h["face"] == "+z" else -h["insulator"]
+    pins = [[round(x + dx * i, 3), round(y + dy * i, 3), round(z, 3)] for x, y, dx, dy, n in h["rows"] for i in range(n)]
+    how = (rec.get("assumed") or {}).get("header insulator") or f"a 2.54 mm pin header's insulator, {h['insulator']} mm (kicad.py)"
+    return [Mate("header", "header", h["face"], np.round(np.mean(pins, axis=0), 3).tolist(), True, pins, [*h["pin1"], round(z, 3)],
+                 Figure(h["insulator"], "assumed", how))]
+
+
 def _estimated_mass(rec, headers):
     """kg: the laminate as kicad.py weighs one (four 35 um copper layers half filled), parts at a moulded package's 2.0 g/cm3, sockets at 1.2."""
     from shapely.geometry import Polygon
@@ -317,7 +353,7 @@ def _estimated_mass(rec, headers):
     g += sum(float(np.prod(np.array(q[3:6]) - np.array(q[:3]))) for q in rec["parts"]) * 2.0e-3
     g += sum(max(_slab(*s).volume(), 0) for p in rec["ports"] for s in p["body"]) * 1.2e-3
     if headers:
-        g += sum(r[4] for r in _pin_rows(rec)) * (HEADER["wide"] ** 2 * HEADER["insulator"] * 1.4e-3 + 11.5 * HEADER["square"] ** 2 * 8.5e-3)
+        g += (sum(r[4] for r in rec["header"]["rows"]) if rec.get("header") else sum(r[4] for r in _pin_rows(rec))) * (HEADER["wide"] ** 2 * HEADER["insulator"] * 1.4e-3 + 11.5 * HEADER["square"] ** 2 * 8.5e-3)
     return g * 1e-3
 
 
@@ -332,7 +368,8 @@ def part_of(board_id: str, line=None) -> Part:
     kind, src = rec["from"], f"{rec['source']} (read {rec['read']})"
     t = rec["size"][2]
     fit = _headers(said)
-    headers = bool(rec.get("fitted")) if fit is None else fit
+    own = bool((rec.get("header") or {}).get("fitted"))                        # its maker sells it with its pins on, whatever the line says
+    headers = own or (bool(rec.get("fitted")) if fit is None else fit)
     m = solid_of(rec, headers).to_mesh()
     solid = trimesh.Trimesh(np.asarray(m.vert_properties)[:, :3], np.asarray(m.tri_verts), process=False)
     lo, hi = solid.bounds
@@ -358,7 +395,11 @@ def part_of(board_id: str, line=None) -> Part:
         F["mass"] = Figure(round(_estimated_mass(rec, headers), 6), "assumed", "its laminate's and parts' volumes at 1.85 g/cm3 (and copper), 2.0 and 1.2: "
                            "its maker publishes no mass; on 14 of the 15 boards here that have one this reads 0.80 to 1.11 of it, on the other 1.46")
     how = (f"2.54 mm pin headers under the board: {HEADER['insulator']} mm insulator, {HEADER['pin']} mm pin; the maker's own are not drawn")
-    if fit is None and rec.get("fitted"):
+    if (rec.get("header") or {}).get("face") == "+z":
+        how = how.replace("under", "on top of")
+    if own:
+        F["headers"] = Figure("fitted", kind, src)
+    elif fit is None and rec.get("fitted"):
         F["headers"] = Figure("fitted", "assumed", f"the maker sells it with {rec['fitted']}; {how}")
     elif fit is None:
         F["headers"] = Figure("none", "assumed", "the line does not say pin headers are soldered on; 'with headers' puts them under the board")
@@ -408,7 +449,7 @@ def part_of(board_id: str, line=None) -> Part:
     told = {f.ref for f in F.values()} | {m.source.ref for m in mouths}
     F.update({k: Figure("taken as said", "assumed", v) for k, v in assumed.items() if v not in told})
     return Part(id=board_id, name=str(_line(line, "name") or rec["name"]) if line is not None else rec["name"], kind="dev-board", solid=solid,
-                figures=F, mouths=mouths, component=comp, missing=missing)
+                figures=F, mouths=mouths, component=comp, missing=missing, mates=_mates(rec, kind, src, headers))
 
 
 # ------------------------------------------------------------------ a list beside its board
@@ -624,4 +665,23 @@ def _board_part(b, opts, solid):
                             connector=c["type"], use="reach" if c["type"] == "microsd" else "plug",
                             source=Figure(c["type"], "assumed", "the footprint's width and height; the shell's own section is not in the board file "
                                                                "(portopenings.outline has the standard's)")))
-    return Part(id=os.path.splitext(src)[0], name=src, kind="pcb", solid=mesh, figures=F, mouths=mouths, component={"kicad": opts})
+    return Part(id=os.path.splitext(src)[0], name=src, kind="pcb", solid=mesh, figures=F, mouths=mouths, component={"kicad": opts}, mates=_board_mates(b, src))
+
+
+def _board_mates(b, src) -> list:
+    """The 2.54 mm headers and sockets another board goes onto or into, by KiCad's own names for them; pin 1 is pad 1."""
+    out = []
+    for p in b["parts"]:
+        m = re.search(r"(PinHeader|PinSocket)_\d+x\d+_P2\.54mm_Vertical", p["footprint"])
+        pads = {q["num"]: q["at"] for q in p["pads"] if q["num"].isdigit()}
+        if not m or len(pads) < 4:
+            continue
+        up, male = p["side"] == "top", m.group(1) == "PinHeader"
+        face = p["z"][0] if up else p["z"][1]                              # the board's own, which its insulator stands on
+        z = face + (1 if up else -1) * (HEADER["insulator"] if male else p["height"])
+        pins = {k: [round(q[0], 4), round(q[1], 4), round(z, 4)] for k, q in pads.items()}
+        how = f"a 2.54 mm pin header's insulator, {HEADER['insulator']} mm (kicad.py)" if male else f"{p['ref']} stands {p['height']:g} mm ({p['heightFrom']})"
+        P = np.array(list(pins.values()))
+        out.append(Mate(p["ref"], "header", "+z" if up else "-z", np.round((P.min(axis=0) + P.max(axis=0)) / 2, 4).tolist(), male, list(pins.values()), pins.get("1"),
+                        Figure(HEADER["insulator"] if male else p["height"], "assumed" if male or p["heightFrom"] == "assumed" else "cad", f"{src}: {how}")))
+    return out

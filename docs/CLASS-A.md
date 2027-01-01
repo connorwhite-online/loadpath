@@ -57,6 +57,12 @@ made of, how far it is from its own plane and the largest step between pieces wi
 over 0.01 mm fails the grade as metric `flat`. A crown, a drawn recess, a shallow taper of a few large faces and the round at a rim do not.
 `python -m loadpath.flatfaces part.stl` reads a mesh the same way.
 
+## Raw facets
+
+Where smoothing stops short of a keep-out or the design space's edge, a stub's end or a torn rim is left as bare triangles. Every run
+reads for them (`unevenness.facets`, `facets` in the `surface` block): four or more bare triangles that touch at sharp angles and are
+together over 0.1 mm2, and are not the facets of a shape somebody drew. None on 25 designers' files.
+
 ## What is measured
 
 At a point of an edge: T the edge tangent, n the normal, d = n x T (across
@@ -7353,6 +7359,8 @@ accuracy gate at 0.6553 mm p99 on 7,008 staggered rays. On the
 uncut 13 × 21 blend at fraction 1/32, the adaptive check measured
 a 0.678° bump at 81 stations and 1.130° at 129. That exceeds 1°
 before polishing. No candidate passed, leaving the 7 × 8 fit.
+The later [quarter-cell refit](RESURFACE.md#refitting-a-rejected-band-at-quarter-cells)
+recovers this window at 0.4756 mm p99 with the same bump limit.
 
 ### Skipping distant reference triangles
 
@@ -9089,6 +9097,24 @@ stayed below 0.499918 mm at 0.00001 mm precision. The windows are open
 and separate. The largest reflection peaks across the car windows are
 still on the doors.
 
+With `--refine 4`, the last polish can pass the default check but grow
+a visible bump at 143 stations. Check accepted steps in reverse order
+at that density. Each step reduced the combined loss, so the first
+passing one gives the lowest loss among those polishes. Restore its
+triangle certificate with it. If all fail, keep the initial repair.
+
+Against `a1a0187f`, the two-axis windshield now matches the two-step
+fit after STEP readback. The worst turn count fell from two to one at
+the default density and at 65, 129, 143 and 257 stations. The default
+bump fell from 2.009° to 1.674° and the 143-station bump from 1.968°
+to 1.950°. At 65 it rose from 1.801° to 1.859°. The 1° limit still
+fails. The combined loss fell 2.7% on 16-point Gauss quadrature per
+span, but peak angular stripe variation over 32 lights starting at 0°
+on 512 × 512 midpoints rose from 20.67 to 21.99 µrad/mm². The other
+five two-axis nets were identical. Extra dense checks took the six
+fits from 457 to 488 ms (median wall time over 12 alternating warm
+pairs on one CPU, excluding STEP and grading).
+
 ## Refining the guarded angular fit
 
 `OPENBLAS_NUM_THREADS=1 python bench/porsche_reflection.py porsche.glb out --guard --refine 1 --repeats 3`
@@ -9282,16 +9308,36 @@ If memory limits the resolution of a sweep, pass `compact=True` to
 `zebra_scan_sweep` or `grid.sweep`. This adds work to find which samples
 might change gray level within their table bin at any requested phase.
 Only those samples need the original float64 phase on a packed strip.
-Packing starts at the strip that brings the scan to 65,536 indexed
-samples. Sweeps of 165 frames or more skip packing to bound setup work.
-Each strip keeps its original phases if packing would take as much space.
-Grid normals stay intact. Consume one frame at a time to avoid storing
-the output sequence.
+Once the sweep reaches 65,536 indexed samples, all indexed strips
+qualify for packing, including earlier subpixel offsets. Each group
+of eight samples shares a one-byte mask and the starting index of
+its exact phases. Counting the marked bits before a sample gives its
+offset in that group. Sweeps of 165 frames or more skip packing to
+bound setup work. Each strip keeps its original phases if packing
+would take as much space. Grid normals stay intact. Consume one frame
+at a time to avoid storing the output sequence.
 
 On the reopened Carrera windshield, a 24-frame sweep at 1920 × 1080
-retained 37.0 MiB of traced allocations with packing and 79.9 MiB by
-default. All 24 grayscale frames matched byte for byte at a 35° light
-angle, 90.5 stripes and four rotated samples per pixel.
+with a 35° light, 90.5 stripes and four rotated samples per pixel
+retained 23.3 MiB of phase and index arrays, down from 36.2 MiB with
+one offset per sample at `d4ae2f30`. The extra lookup cost time.
+Median setup and playback together took 701 ms, up from 684 ms in
+ten alternating warm pairs on one CPU with the NumPy lookup.
+All 288 frames across that sweep and three smaller views of six STEP
+windows matched the earlier compact sweeps and direct shading byte
+for byte.
+
+Compact setup now marks just the bins at gray transitions instead
+of rotating a full table per frame. The mask depends only on the
+frame count, so the last one is shared across panels at a cost of
+64 KiB per process. On the same six STEP windows, 60 frames on an
+existing 128 × 128 grid with four rotated samples and an oblique
+camera took 13.09 ms including setup at `f954af59`, 12.11 ms with
+a fresh mask and 11.69 ms with a reused mask. Setup alone took
+2.16, 1.19 and 0.84 ms. These are medians over 12 rounds per panel
+on one CPU with the NumPy lookup. The 1080p windshield showed no
+clear timing change. All 570 frames in the grid, crop and top views
+matched both the earlier renderer and direct shading byte for byte.
 
 To follow a feature in a tilted view, keep the camera and light fixed
 while a stripe edge passes over it. With the grid and camera above, use
@@ -11715,6 +11761,68 @@ leaves those out because on tightly rounded skins it flagged lobes the
 zebra did not show. Look at the zebra of any face that passes. The close-ups
 from `--sheet` shade triangle normals, so their stripes are jagged on smooth
 faces too. `surfacequality.zebra_scan` reads the spline.
+
+### Scoring candidate bump windows
+
+For each window, `classa._bump` subtracts the integrated cubic trend
+at each station. Those residual turns are independent, so the compiler
+can evaluate several at once. The smaller of the swings to either side
+of zero, doubled, less the absolute net turn bounds the score from
+above. The remaining penalty is twice the absolute offset divided by
+the positive span. Skip the offset if the bound cannot beat the best
+score. Only a possible new winner needs the curvature comparison with
+the trend. This keeps the first marker on ties, even below one degree.
+
+On the [joined Carrera polish run](RESURFACE.md#constraining-the-polish-on-individual-rays)
+against `74f35e81`, all 132 grids (5,800 sections, including rejected
+fits) gave identical scores and markers. In 20 alternating warm pairs
+on one logical CPU, replaying those grids took 704 → 422 ms of median
+CPU time. The extra scratch array costs eight bytes per station, at most
+2,056 bytes here. With the JIT cache disabled, compiling and checking a
+257 × 257 grid took longer, 2.42 → 2.87 s median CPU time in eight pairs.
+
+#### Bounding shorter windows
+
+For each left endpoint, visit the same right endpoints from far to
+near. The centre stays fixed, so ties keep their marker. On the common
+stations the measured turn cancels when comparing two residuals. The
+integrated cubic trends agree in value and first two derivatives at the
+left endpoint. Their difference on the shorter window therefore has
+only cubic and quartic terms in the normalized distance `t`.
+
+Let `w` be the shorter length, `W` the last fully measured length and
+`c(w) = k[b] - k[a] - w (2 da + db) / 3`, with endpoint slopes `da, db`.
+The change in residual turn has cubic coefficient
+`d3 = w ((w/W)² c(W) - c(w))`. Its value at the new endpoint is the
+new net turn less the stored residual there. The five degree-four
+Bernstein coefficients are zero, zero, zero, `d3/4` and that endpoint
+change. Their range bounds the change at every station. Widen the old
+extrema by those bounds and a roundoff allowance for both trends. Only
+skip a window if even this upper score cannot beat the current maximum
+across the grid. Every survivor still uses the original station sums.
+
+Against `f954af59` on the same 132 Carrera grids, this skipped 462,129
+of 661,918 windows that passed the net-turn test, saving 35,909,951 of
+52,819,466 residual evaluations. A separate instrumented replay evaluated
+even the skipped stations and found none outside their bounds.
+
+#### Sharing the maximum across directions
+
+Each face reports one bump per grid. Start the V search with the best
+U score, just as each row starts with the best from earlier rows. Only
+a strict improvement moves the marker. Keep scores below one degree
+because a small bump can trigger a finer grid. Start each new grid at
+zero so a coarse result cannot mask a different peak on refinement.
+
+Against `2cf9ac60`, the 66 pairs of directional grids from the joined
+Carrera polish run kept every winning score, direction and station.
+The same 661,918 windows passed the net-turn test. Residual evaluations
+fell from 16,909,515 to 13,603,043 and offset sums from 10,840 to 2,902.
+Replaying just the bump checks on one logical CPU took 18.9% less CPU
+time by median paired change over 60 alternating warm pairs. The saving
+depends on finding a competitive bump in U. The full five-window batch
+with one decode showed no clear change over 40 pairs (95% bootstrap
+interval from 7.6% faster to 11.0% slower).
 
 ### How deep a wave inside a face is
 

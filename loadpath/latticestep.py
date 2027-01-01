@@ -594,6 +594,35 @@ def _flap_faces(sew, max_area):
     return out
 
 
+def _sewn_shells(shape):
+    """The shells of a sewing's result. A face closed in itself (a sealed
+    hole left as one whole sphere) shares no edge with another, and the
+    sewing hands it back bare, in no shell: it is one of its own. Looking
+    for shells alone lost it, and the hole came out solid."""
+    from OCP.BRep import BRep_Builder
+    from OCP.TopAbs import TopAbs_FACE, TopAbs_SHELL
+    from OCP.TopExp import TopExp_Explorer
+    from OCP.TopoDS import TopoDS, TopoDS_Shell
+
+    from .step import _free_edges
+
+    shells, bb = [], BRep_Builder()
+    ex = TopExp_Explorer(shape, TopAbs_SHELL)
+    while ex.More():
+        shells.append(TopoDS.Shell(ex.Current()))
+        ex.Next()
+    ex = TopExp_Explorer(shape, TopAbs_FACE, TopAbs_SHELL)       # faces in no shell
+    while ex.More():
+        if not _free_edges(ex.Current()):
+            s = TopoDS_Shell()
+            bb.MakeShell(s)
+            bb.Add(s, ex.Current())
+            s.Closed(True)
+            shells.append(s)
+        ex.Next()
+    return shells
+
+
 def _split_cut(outer, voids, bore_solids, bores, env, fam, h):
     """The envelope (its shells `outer`) less the open void (`voids`: the
     void family's shells that reach out through it, as meshed: faces
@@ -731,11 +760,7 @@ def _split_cut(outer, voids, bore_solids, bores, env, fam, h):
             sew.Perform()
         if not sew.NbFreeEdges():
             break
-    shells = []
-    ex = TopExp_Explorer(sew.SewedShape(), TopAbs_SHELL)
-    while ex.More():
-        shells.append(TopoDS.Shell(ex.Current()))
-        ex.Next()
+    shells = _sewn_shells(sew.SewedShape())
     return shells, {"pieces": len(pieces), "kept": int(keep.sum()), "noInteriorPoint": nopoint,
                     "freeEdges": int(sew.NbFreeEdges()), "sewTolerance": tol, "flapsDropped": flaps,
                     "splitSeconds": round(t_split, 1), "seconds": round(time.time() - t0, 1)}

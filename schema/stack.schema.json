@@ -246,7 +246,7 @@
                             "barrel",
                             "microsd"
                           ],
-                          "description": "the socket, when the footprint name does not say (plug loads are known for the first three; the others need insert and withdraw)"
+                          "description": "the socket, when the footprint name does not say (plug loads are known for all but usb-mini-b and usb-b, which need insert and withdraw)"
                         },
                         "plugLoads": {
                           "type": "boolean",

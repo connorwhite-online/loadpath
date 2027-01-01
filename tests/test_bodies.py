@@ -77,6 +77,24 @@ def test_unread_is_never_a_pass():
     assert bodies._gate([(True, "")])["verdict"] == "pass"
 
 
+def test_a_product_that_lists_no_wires_is_not_finished_whatever_was_assumed_for_it():
+    cell, wire = [{"id": "cell"}], {"id": "lead", "from": "cell", "to": "board"}
+    fits = {"rows": [{"verdict": "pass", "subject": "cell leads", "why": "room for AWG 28"}]}
+    assert bodies._wiring({"components": cell}, {"rows": [{"verdict": "info", "subject": "wires", "why": "none said"}]})["verdict"] == "unmeasured"
+    assert bodies._wiring({"components": cell}, fits)["unmeasured"] == ["no wires listed (`wires`, docs/WIRES.md)"]
+    assert bodies._wiring({"components": cell, "wires": [wire]}, fits)["verdict"] == "pass"
+    near = {"rows": [*fits["rows"], {"verdict": "unmeasured", "subject": "lead", "why": "too close for the grid"}]}
+    assert bodies._wiring({"components": cell, "wires": [wire]}, near)["verdict"] == "unmeasured"
+    assert bodies._wiring({"components": cell}, {"rows": [{"verdict": "fail", "subject": "lead", "why": "no way"}]})["verdict"] == "fail"
+
+
+def test_the_six_answers_of_a_fit_show_the_worst_part_and_how_many():
+    part = dict.fromkeys(("in", "seats", "held", "linesUp", "room", "closes"), "n/a")
+    fit = {"verdict": "fail", "parts": {"board": {**part, "in": "pass", "held": "fail"}, "cell": {**part, "in": "undecided", "held": "pass"}}}
+    last = bodies._fits([{"product": "lamp", "fit": fit}, {"product": "pod"}])[-2:]
+    assert last == ["| lamp | undecided 1 of 2 | - | FAIL 1 of 2 | - | - | - | FAIL |", "| pod | - | - | - | - | - | - | unmeasured |"]
+
+
 def test_a_product_with_nothing_delivered_is_a_row_that_says_so(tmp_path, capsys):
     d = tmp_path / "enc"
     d.mkdir()
