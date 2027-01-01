@@ -3612,6 +3612,27 @@ def test_panel_quarter_edges_expose_cancelling_curvatures():
         np.testing.assert_allclose(panelfit._quarter_reserve(scan, edges=True), np.sqrt(2/6))
 
 
+def test_panel_quarter_reserve_detects_bends_inside_the_cell():
+    from loadpath import panelfit
+
+    # The four inner values average to zero, but each inner column
+    # bends twice as far from its chord as either outer row.
+    scan = np.outer([1., -1., -1., 1.], [0., 1., -1., 0.])
+    for grid in (scan, scan.T):
+        assert panelfit._quarter_reserve(grid, edges=True) == 1/3
+        assert panelfit._quarter_reserve(grid, interior=True) == 2/3
+
+    # A mixed biquadratic has +1 at edge quarters and -1 at all
+    # interior quarters. Its central error exceeds every line estimate.
+    t = np.array([0., .25, .75, 1.])
+    u = 16 * t * (1 - t) / 3
+    scan = u[:, None] + u - 3 * np.outer(u, u)
+    center = 2 * (4/3) - 3 * (4/3)**2
+    assert panelfit._quarter_reserve(scan, edges=True) == 1/3
+    np.testing.assert_allclose(panelfit._quarter_reserve(scan, interior=True),
+                               abs(center - scan[1:3, 1:3].mean()))
+
+
 def test_panel_refit_limits_protect_both_tails_at_shared_stations():
     from loadpath import panelfit
 

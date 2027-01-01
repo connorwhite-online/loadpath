@@ -33,8 +33,8 @@ and the joined Carrera windshield. Checked subcell peaks after an
 unblocked projection on a dented crown and the joined Carrera rear glass,
 including a second subdivision at unresolved interior peaks.
 Checked the quarter-cell band refit on a crown and the joined windshield,
-and its interpolation reserve on quadratic saddles, edge ripples and
-corrugated scans.
+and its interpolation reserve on quadratic saddles, edge ripples,
+mixed biquadratics and corrugated scans.
 """
 from functools import partial
 from typing import NamedTuple
@@ -1136,7 +1136,7 @@ def _polish_blend(x, y, z, tol, layout, u, v, blend, offset, E, stats, *,
     return select(layout.with_poles(poles).face(), dict(stats, **fit, projectedFraction=float(fraction)))
 
 
-def _quarter_reserve(targets, *, edges=False):
+def _quarter_reserve(targets, *, edges=False, interior=False):
     """Estimate the half-pitch interpolation error from quarter stations.
 
     On a quadratic the error of linear interpolation at fraction t is
@@ -1145,6 +1145,8 @@ def _quarter_reserve(targets, *, edges=False):
     reproduces the mixed term exactly. On a saddle the two pure terms
     can cancel inside a cell. With edges, take the largest mean square
     among the interior and each of the four edges before averaging cells.
+    With interior, also check the four inner lines and estimate the
+    central half-cell's bilinear error on the local tensor cubic.
     """
     z = targets[::3, ::3]
     squared = 0.
@@ -1155,20 +1157,37 @@ def _quarter_reserve(targets, *, edges=False):
             estimate = (1 - v) * edge[:, :-1] + v * edge[:, 1:]
             error = (targets[i::3, j::3] - estimate)**2
             squared += np.mean(error)
-            if edges:
+            if edges or interior:
                 cells += error
     squared /= 4
-    if edges:
+    if edges or interior:
         def sides(a):
-            start, end = a[:-1:3, ::3], a[3::3, ::3]
-            first = a[1::3, ::3] - (.75 * start + .25 * end)
-            last = a[2::3, ::3] - (.25 * start + .75 * end)
+            if not interior:
+                a = a[:, ::3]
+            start, end = a[:-1:3], a[3::3]
+            first = a[1::3] - (.75 * start + .25 * end)
+            last = a[2::3] - (.25 * start + .75 * end)
             mean = (first**2 + last**2) / 2
+            if interior:
+                return np.maximum.reduce((mean[:, :-1:3], mean[:, 1::3],
+                                          mean[:, 2::3], mean[:, 3::3]))
             return np.maximum(mean[:, :-1], mean[:, 1:])
 
         # Add only the excess so an inactive edge gives exactly the
         # original reserve and cannot trigger a duplicate solve.
         peak = np.maximum(sides(targets), sides(targets.T).T)
+        if interior:
+            # Cubic midpoint weights on [0, 1/4, 3/4, 1] are
+            # [-1, 4, 4, -1] / 6. Subtract the four inner samples'
+            # mean after applying both axes. The final /3 is below.
+            def pairs(a):
+                return (a[:-1:3] + a[3::3]) / 2, (a[1::3] + a[2::3]) / 2
+
+            outer, inner = pairs(targets)
+            corners, along_v = pairs(outer.T)
+            along_u, middle = pairs(inner.T)
+            gap = ((corners - middle) + 4 * ((middle - along_u) + (middle - along_v))) / 3
+            peak = np.maximum(peak, gap.T**2)
         squared += np.mean(np.maximum(peak - cells / 4, 0.))
     return np.sqrt(squared) / 3
 
@@ -1196,6 +1215,9 @@ def _refit_band(x, y, z, tol, offset, margin, layout, u, v, E, sample):
     envelope = _quarter_reserve(targets, edges=True)
     if reserves[0] < envelope < 1:
         reserves = (envelope, *reserves)
+    interior = _quarter_reserve(targets, interior=True)
+    if reserves[0] < interior < 1:
+        reserves = (interior, *reserves)
     for reserve in reserves:
         band = _within_band(a.B, b.B, targets, h, E, 1 - reserve)
         if band is None:

@@ -448,6 +448,52 @@ pairs each on one logical CPU, median paired changes were −2.7% and
 as above). Neither run resolved a speed change. A rejected edge band
 can cost one extra solve.
 
+#### Checking bends inside a quarter-cell refit
+
+The four outer edges can miss a bend between them. Apply the same
+quarter-point chord test along the two interior rows and columns of
+each cell. Also estimate the error of bilinear interpolation across
+the central half-width square. All 16 heights are fitting samples.
+
+On a cubic at stations 0, ¼, ¾ and 1 the midpoint weights are
+(−1, 4, 4, −1) / 6. Apply these along both axes and subtract the
+bilinear prediction at the centre. With C the mean of the corners,
+E the mean of the eight edge quarters and I the mean of the four
+inner quarters, the difference is (C − 8E + 7I) / 9. Include its
+square in the per-cell maximum after accounting for the factor of
+three in the chord test. This estimates interpolation error on a
+local cubic. A mesh can have a crease between samples. Keep the
+independent validation and the earlier bands as fallbacks.
+
+Against `ed0404ca` on the joined polish command, only the windshield
+changed. The reserve rose from 0.023755 to 0.023859 mm on the same
+13 × 21 net. Rejecting the first candidate recovered the previous
+fit. Shifting any withheld midpoint group by 1 mm failed validation
+without changing the exported geometry.
+
+| Reopened windshield | p99 mm | Peak mm | Rays above 0.5 mm |
+|---|---:|---:|---:|
+| 7,008 staggered rays | 0.46666 → 0.46651 | 0.56065 → 0.56049 | 9 → 9 |
+| 50,000 benchmark rays | 0.46159 → 0.46149 | 0.56897 → 0.56882 | 30 → 30 |
+| 768 × 768 cell centres | 0.46069 → 0.46058 | 0.59288 → 0.59273 | 412 → 410 |
+| 200,000 random rays (PCG64 seed 23801, third window) | 0.46084 → 0.46072 | 0.58574 → 0.58558 | 146 → 143 |
+
+Two grid rays moved inside tolerance and none moved out. The largest
+local error increase was 0.00063 mm. The worst bump across adaptive,
+72, 129, 257 and 389 stations rose from 0.434° to 0.441°. Integrated
+squared third derivatives rose 0.14% and RMS stripe variation under
+48 lights rose from 5.443 to 5.446 µrad/mm². All 270,336 cross-seam
+walks passed. The four intended windows retained A+ and the wiper
+control still failed distance.
+
+The five-window batch with one decode, STEP export and checks took
+1.231 → 1.265 s over 24 alternating warm pairs on one logical CPU with
+shared compiled dependencies (median paired change +4.7%, 95% interval
+−9.7% to +16.6%). Separate packages with other checks on other cores
+took 1.305 → 1.412 s over 20 pairs (+7.8%, interval −13.5% to +34.2%).
+Neither comparison resolved a speed change. A rejected interior band
+can cost an extra solve.
+
 #### Polishing a quarter-cell refit
 
 A passing refit still has room to reduce typical error. The band solver
