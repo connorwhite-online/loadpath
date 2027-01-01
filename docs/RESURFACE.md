@@ -494,6 +494,54 @@ took 1.305 → 1.412 s over 20 pairs (+7.8%, interval −13.5% to +34.2%).
 Neither comparison resolved a speed change. A rejected interior band
 can cost an extra solve.
 
+#### Bounding bends away from the centre
+
+The largest departure from the bilinear patch can lie between the
+centre and an inner quarter. For example, raise just the (¾, ¾)
+height by 1 mm on a flat cell. At (⅝, ⅝) the cubic and bilinear
+weights differ by (15/16)² − (3/4)² = 0.3164, enough to exceed the
+previous 0.2357 mm reserve.
+
+Subtract the inner bilinear patch from the local cubic and bisect
+the central square along both axes. The largest absolute Bernstein
+control height bounds the error on all four pieces by the convex
+hull property. Include it in the per-cell maximum before taking the
+RMS. This bounds only the local interpolant on the central square.
+The aggregate reserve remains an estimate. On 4,096 random bicubics
+the previous estimate fell below the sampled peak in 387 cases. The
+split bound covered every peak and its median ratio to the peak was
+1.167 (129 × 129 sites per square, standard normal Legendre
+coefficients on [−1, 1]², NumPy PCG64 seed 24102).
+
+Against `e6d5545f` with `--joined --polish`, only the windshield
+changed. Its reserve rose from 0.023859 to 0.024794 mm with the same
+145 × 145 fitting samples and 13 × 21 poles. Rejecting the tighter
+band recovered the previous fit. Shifting any withheld midpoint
+group by 1 mm failed validation without changing the fit.
+
+| Reopened windshield | p99 mm | Peak mm | Rays above 0.5 mm |
+|---|---:|---:|---:|
+| 7,008 staggered rays | 0.46651 → 0.46453 | 0.56049 → 0.55977 | 9 → 9 |
+| 50,000 benchmark rays | 0.46149 → 0.46050 | 0.56882 → 0.56810 | 30 → 30 |
+| 768 × 768 cell centres | 0.46058 → 0.45956 | 0.59273 → 0.59201 | 410 → 395 |
+| 200,000 random rays (PCG64 seed 24101, third window) | 0.45969 → 0.45866 | 0.59351 → 0.59280 | 160 → 157 |
+
+Fifteen grid rays moved inside tolerance and none moved out. Local
+error rose by up to 0.00787 mm. The worst bump across the same five
+checks rose from 0.4413° to 0.4434°. Integrated squared third
+derivatives rose 1.30% and RMS stripe variation under 48 lights rose
+from 5.446 to 5.478 µrad/mm². All 270,336 cross-seam walks passed.
+The four intended windows retained A+ and the wiper control still
+failed distance.
+
+With shared compiled dependencies, the five-window batch took
+1.218 → 1.172 s over 24 alternating warm pairs on one logical CPU
+(median paired change −5.5%, 95% interval −9.2% to +8.8%). Separate
+packages with other checks on other cores took 1.523 → 1.486 s over
+20 pairs (+0.1%, interval −20.5% to +24.6%). Neither comparison
+resolved a speed change. A rejected tighter band can cost one extra
+solve.
+
 #### Polishing a quarter-cell refit
 
 A passing refit still has room to reduce typical error. The band solver

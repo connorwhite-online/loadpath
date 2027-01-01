@@ -3633,6 +3633,37 @@ def test_panel_quarter_reserve_detects_bends_inside_the_cell():
                                abs(center - scan[1:3, 1:3].mean()))
 
 
+def test_panel_quarter_reserve_bounds_a_bend_away_from_the_centre():
+    from loadpath import panelfit
+
+    # Only the (3/4, 3/4) sample is raised. At (5/8, 5/8) its cubic
+    # weights are both 15/16, while its linear weights are 3/4.
+    scan = np.zeros((4, 4))
+    scan[2, 2] = 1.
+    error = (15/16)**2 - (3/4)**2
+    assert panelfit._quarter_reserve(scan, interior=True) < error
+    # The largest split control has cubic weight 19/18 on each axis.
+    bound = (19/18)**2 - (5/6)**2
+    assert error < bound
+    t = np.array([0., .25, .75, 1.])
+    base = 2.**32 + t[:, None] * (8 + t)
+    for heights in (scan, base - scan[::-1, :], base.T + scan[:, ::-1]):
+        np.testing.assert_allclose(panelfit._quarter_reserve(heights, split=True), bound, rtol=1e-14)
+
+
+def test_panel_quarter_gap_keeps_quadratic_extrema_across_strips(monkeypatch):
+    from loadpath import panelfit
+
+    # A saddle cancels at the centre. Its maximum is at a side midpoint.
+    t = np.array([0., .25, .75, 1., 1.25, 1.75, 2.])
+    x, y = t[:, None], t[:4]
+    monkeypatch.setattr(panelfit.sf, "_BASIS_CACHE_MAX_ENTRY", 1)
+    for sign, peak in ((-1, 1/16), (1, 1/8)):
+        scan = x*x + sign * y*y
+        np.testing.assert_allclose(panelfit._quarter_gap(scan), [[peak], [peak]])
+        assert panelfit._quarter_reserve(scan, split=True) == panelfit._quarter_reserve(scan, interior=True)
+
+
 def test_panel_refit_limits_protect_both_tails_at_shared_stations():
     from loadpath import panelfit
 

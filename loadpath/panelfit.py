@@ -35,7 +35,8 @@ unblocked projection on a dented crown and the joined Carrera rear glass,
 including a second subdivision at unresolved interior peaks.
 Checked the quarter-cell band refit on a crown and the joined windshield,
 and its interpolation reserve on quadratic saddles, edge ripples,
-mixed biquadratics and corrugated scans.
+mixed biquadratics and corrugated scans. Checked the split Bernstein
+bound against off-centre errors on tensor cubics and the joined windshield.
 """
 from functools import partial
 from typing import NamedTuple
@@ -1148,7 +1149,37 @@ def _polish_blend(x, y, z, tol, layout, u, v, blend, offset, E, stats, *,
     return select(layout.with_poles(poles).face(), dict(stats, **fit, projectedFraction=float(fraction)))
 
 
-def _quarter_reserve(targets, *, edges=False, interior=False):
+def _quarter_gap(targets):
+    """Bound the local cubic's departure from the inner bilinear patch.
+
+    Subtract the bilinear interpolant through the four inner quarters
+    at all 16 stations. On the central square, split the remaining
+    tensor cubic in half along each axis. Each piece lies in the convex
+    hull of its Bernstein controls. This bounds the interpolant only,
+    since a mesh can have a crease anywhere between samples.
+    """
+    # In coordinates on the central interval the stations are -1/2,
+    # 0, 1, 3/2. The left half's first three cubic controls are f(0),
+    # f(0) + f'(0)/6 and f(1/2) - f'(1/2)/6 in the Lagrange basis.
+    # Reflect for the right half. The shared midpoint is the average
+    # of the two controls beside it, so cannot increase the bound.
+    left = np.array([[0, 36, 0, 0], [-6, 38, 6, -2], [-7, 32, 16, -5]])
+    basis = np.vstack((left, left[::-1, ::-1])) / 36
+    linear = np.array([[3, -1], [2, 0], [0, 2], [-1, 3]]) / 2
+    cells = np.lib.stride_tricks.sliding_window_view(targets, (4, 4))[::3, ::3]
+    gap = np.empty(cells.shape[:2])
+    # Limit the temporary grids of 6 by 6 controls on large scans.
+    rows = max(1, sf._BASIS_CACHE_MAX_ENTRY // (len(basis)**2 * gap.shape[1] * gap.itemsize))
+    for start in range(0, len(gap), rows):
+        z = cells[start:start + rows]
+        z = z - z[..., 1:2, 1:2]
+        residual = z - linear @ z[..., 1:3, 1:3] @ linear.T
+        controls = basis @ residual @ basis.T
+        gap[start:start + rows] = np.abs(controls).max(axis=(-2, -1))
+    return gap
+
+
+def _quarter_reserve(targets, *, edges=False, interior=False, split=False):
     """Estimate the half-pitch interpolation error from quarter stations.
 
     On a quadratic the error of linear interpolation at fraction t is
@@ -1159,7 +1190,9 @@ def _quarter_reserve(targets, *, edges=False, interior=False):
     among the interior and each of the four edges before averaging cells.
     With interior, also check the four inner lines and estimate the
     central half-cell's bilinear error on the local tensor cubic.
+    With split, include off-centre bends on that cubic as well.
     """
+    interior = interior or split
     z = targets[::3, ::3]
     squared = 0.
     cells = 0.
@@ -1200,6 +1233,8 @@ def _quarter_reserve(targets, *, edges=False, interior=False):
             along_u, middle = pairs(inner.T)
             gap = ((corners - middle) + 4 * ((middle - along_u) + (middle - along_v))) / 3
             peak = np.maximum(peak, gap.T**2)
+            if split:
+                peak = np.maximum(peak, (3 * _quarter_gap(targets))**2)
         squared += np.mean(np.maximum(peak - cells / 4, 0.))
     return np.sqrt(squared) / 3
 
@@ -1230,6 +1265,9 @@ def _refit_band(x, y, z, tol, offset, margin, layout, u, v, E, sample):
     interior = _quarter_reserve(targets, interior=True)
     if reserves[0] < interior < 1:
         reserves = (interior, *reserves)
+    split = _quarter_reserve(targets, split=True)
+    if reserves[0] < split < 1:
+        reserves = (split, *reserves)
     for reserve in reserves:
         band = _within_band(a.B, b.B, targets, h, E, 1 - reserve)
         if band is None:
