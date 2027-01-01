@@ -48,8 +48,11 @@ LEAST = 0.25            # mm: a dip shallower than this is not read at all (a la
 SHALLOW = 0.95          # mm: a single recess less deep than this may be a label's or a logo's (0.8 mm on one product read); a port is drawn a millimetre deep or more
 SLIT = 0.8              # mm: no plug, key, light or card goes through a hole narrower than this; a seam or a groove is one
 MOST = 0.5              # a hole over more than this share of a face may be the open side of a half shell, or a screen's window
+WINDOW = 0.15           # a blind recess over most of a face is a window when it is no deeper than this share of the form; the open side of a half goes deeper
 SOLID = 0.75            # a blind recess that fills less of its own hull than this is a logo's: an HDMI shell, the least solid plug, fills 0.99
-ROW = 4                 # this many holes of one size on a face are a grille
+ROW = 4                 # this many holes of one size on a face are a grille, unless a row of switches, lights or keys stands behind them (`match`)
+SEAL = 4.0              # mm: a wide window whose rim has gaps no wider than this is read as if it had none (a square corner that cuts a rounded edge leaves one)
+WIDE = 12.0             # mm: the least width of such a window; anything narrower with an open end is a groove
 
 
 # ------------------------------------------------------------------ connectors
@@ -194,6 +197,7 @@ class Opening:
     within: str | None = None       # the recess it sits in
     rim: list | None = None         # the hole's outline at the surface where that is wider (a chamfer, a step for an overmould)
     lean: float = 0.0               # degrees between `face` and the surface's own normal there
+    row: str | None = None          # the group of like holes it was read in; `match` takes it out of `group` when a part of its own shows in it
 
     @property
     def size(self) -> list:
@@ -410,7 +414,66 @@ def _read(view):
         if o is not None:
             out.append(o)
             out += _inner(view, at, cells, whole, o, rings)
-    return _lettering(_grilles(out))
+    return _lettering(_grilles(out + _windows(view, crowd, whole)))
+
+
+class _Sealed(_View):
+    """A view whose sections have their holes read as if no gap up to SEAL mm wide led out of them: what stands is drawn SEAL / 2 wider, so that the
+    two sides of a gap meet, be they as sharp as knives, and each hole found so is drawn as much wider again and trimmed by what stands."""
+
+    def __init__(self, view):
+        self.__dict__.update(view.__dict__, _cuts={})
+        self.open = view
+
+    def cut(self, z):
+        import manifold3d as m3d
+        z = round(float(z), 4)
+        if z not in self._cuts:
+            self.open.cut(z)                                     # makes its solids
+            solids = [f(z) for f in self.open._solids]
+            g = solids[0]
+            for q in solids[1:]:
+                g = g + q
+            self._cuts[z] = []
+            for loop in _offset(g, SEAL / 2).to_polygons():
+                if _area(loop) < 0:
+                    hole = _offset(m3d.CrossSection([np.asarray(loop)[::-1]], m3d.FillRule.Positive), SEAL / 2) - g
+                    q = max((np.asarray(p, float)[:, :2] for p in hole.to_polygons()), key=_area, default=None)
+                    if q is not None and _area(q) > 0:
+                        self._cuts[z].append((q, _area(q), np.array([q.min(0), q.max(0)])))
+        return self._cuts[z]
+
+
+def _windows(view, crowd, whole):
+    """Wide windows whose rim has a narrow gap in it, so that the water ran off: a square corner that just cuts the form's rounded edge, a
+    slot for a ribbon."""
+    import copy
+
+    from scipy import ndimage as ndi
+    n, base = int(math.ceil(SEAL / 2 / view.h)), np.where(np.isfinite(view.H), view.H, view.low - 10.0)
+    fat, shut, out = copy.copy(view), _Sealed(view), []
+    fat.H = ndi.maximum_filter(base, 2 * n + 1)
+    level, _, holes = fat.basins()
+    none = np.zeros(base.shape, bool)
+    for w, cells in holes:
+        if 2 * view.h * ndi.distance_transform_edt(np.pad(cells, 1)).max() < WIDE - SEAL:
+            continue
+        c, top = none.copy(), float(level[w][cells].max())
+        c[w] = cells
+        c = ndi.maximum_filter(c, 2 * n + 1) & (base < top - LEAST)                         # the same hole out to its own rim,
+        lab, _ = ndi.label(ndi.minimum_filter(c, 2 * n + 1))                                 # without the tails that run out through its gaps
+        if not lab.any():
+            continue
+        c &= ndi.maximum_filter(lab == np.bincount(lab.ravel())[1:].argmax() + 1, 2 * n + 1)
+        if crowd[c].mean() > 0.3:                                                            # read already, as it is
+            continue
+        at = tuple(slice(max(q.start - 6, 0), min(q.stop + 6, k)) for q, k in zip(ndi.find_objects(c.astype(int))[0], base.shape))
+        o, rings = _one(shut, np.where(c, top, base), base, at, c[at], none, whole)
+        if o is None or not rings or o.kind not in ("opening", "open side") or o.lean > 10:
+            continue
+        o.why = o.why or f"a wide window; its rim has a gap of up to {SEAL:g} mm, read as closed"
+        out.append(o)
+    return out
 
 
 def _one(view, level, base, at, cells, crowd, whole):
@@ -418,7 +481,7 @@ def _one(view, level, base, at, cells, crowd, whole):
     from scipy import ndimage as ndi
     level, base, crowd, seen = level[at], base[at], crowd[at], np.isfinite(view.H[at])
     full = ndi.binary_fill_holes(cells)
-    island = 1 - cells.sum() / full.sum()
+    island, thick = 1 - cells.sum() / full.sum(), float(np.ptp([m.bounds[:, view.k] for m in view.pieces]))
     ring = ndi.binary_dilation(full, iterations=4) & ~ndi.binary_dilation(full, iterations=1) & ~crowd & seen
     if not ring.any():
         return None, []
@@ -456,13 +519,13 @@ def _one(view, level, base, at, cells, crowd, whole):
         o.sure, o.why = False, f"no level section goes round it (its rim leans {o.lean:.0f} degrees, or it runs over an edge): outline read off the map, to {view.h:.1f} mm"
     if island > 0.25:
         o.kind, o.sure, o.why = "gap", False, f"a gap round something that fills {100 * island:.0f}% of it: a part drawn in its hole, or a groove"
-    elif sum(int(s.sum()) for s in steps) >= 6:
+    elif sum(int(s.sum()) for s in steps) >= (0.05 * ring.sum() if isinstance(view, _Sealed) else 6):               # a gap in a window's rim is a step or two
         o.kind, o.sure, o.why = "groove", False, "the surface round it steps up and down: it lies in a groove or across a seam"
     elif width < SLIT:
         o.kind, o.sure, o.why = "slit", False, f"{width:.2f} mm wide: a seam, a groove or a snap's gap; nothing plugs into it"
     elif empty > 0.5 and not ends:
         o.kind, o.sure, o.why = "passage", False, "one wall all the way through the form: a handle's or a strap's eye, more likely than a port"
-    elif poly.area > MOST * whole:
+    elif poly.area > MOST * whole and (o.through or o.depth > WINDOW * thick):
         o.kind, o.sure, o.why = "open side", False, f"{100 * poly.area / whole:.0f}% of the {view.face} face: a screen's window, or the open side of a part of the housing"
     elif o.depth < SHALLOW:
         o.kind, o.sure, o.why = "recess", False, f"{o.depth:.2f} mm deep: a label's or a logo's recess more likely than a port"

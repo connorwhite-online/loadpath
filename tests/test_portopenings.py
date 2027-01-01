@@ -136,6 +136,22 @@ def test_what_may_be_no_port_is_not_sure_and_says_why(form):
     assert got and all(not o.sure and o.why for o in got)
 
 
+@pytest.mark.parametrize("box,deep,slot", [((-33.8, -23.8, 33.8, 15), 1.2, None), ((-20, -12, 20, 12), 2.0, (-1.5, 0, 1.5, 40))],
+                         ids=["corners that cut the rounded edge", "a ribbon's slot to the edge"])
+def test_a_wide_shallow_window_with_a_gap_in_its_rim_is_read(box, deep, slot):
+    body = BODY - prism(rect(*box), 16 - deep, 20)
+    o, = po.read_openings(body - prism(rect(*slot), 16 - deep, 20) if slot else body)
+    assert (o.face, o.kind, o.sure) == ("+z", "opening", True) and "gap" in o.why
+    assert np.allclose([o.centre[0] - o.size[0] / 2, o.centre[1] - o.size[1] / 2, o.centre[0] + o.size[0] / 2, o.centre[1] + o.size[1] / 2], box, atol=0.05)
+    assert o.depth == pytest.approx(deep, abs=0.05)
+
+
+@pytest.mark.parametrize("cut", [prism(rect(-8, -40, 8, 40), 14, 20), prism(rect(-40, -40, 0, 40), 14, 20), prism(rect(-20, -12, 20, 40), 14, 20)],
+                         ids=["a channel open at both ends", "a step", "a bay open at one side"])
+def test_a_cut_with_a_wide_way_out_is_no_window(cut):
+    assert po.read_openings(BODY - cut) == []
+
+
 def test_letters_are_one_entry_and_a_grille_is_a_group():
     dots = [prism(rect(x, y, x + 1.5, y + 9), 12, 20) for x in range(-20, -4, 3) for y in (0,)]
     marks = [prism(rect(x, -8, x + 1.0 + 0.25 * i, -4), 15.2, 20) for i, x in enumerate(range(0, 21, 3))]
