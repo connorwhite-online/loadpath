@@ -357,3 +357,15 @@ def test_fairing_keeps_the_sheets_and_ends_each_port_on_an_exact_plane():
         plane = float(p1 @ ax) - 0.3
         on = np.abs(mf.vertices @ ax - plane) < 1e-6
         assert on.sum() > 8, (z["port"], on.sum())      # a face of vertices on one exact plane
+
+
+def test_bent_flared_ports_keep_the_fluids_apart_and_end_square():
+    """A port can turn and flare (portBend, portFlare): the part still isolates the fluids, stays watertight,
+    and each port still ends on one exact plane, square to where its last stretch points."""
+    spec = {**CUBE, "portBend": 30, "portFlare": 1.0}
+    mesh, rep = design_heat_exchanger(heat_exchanger_from_spec(spec))
+    assert rep["isolated"] and mesh.is_watertight
+    for z in rep["zones"].values():
+        p1, ax = np.array(z["port"][0]), np.array(z["port"][1])
+        plane = float(p1 @ ax) - 0.3
+        assert (np.abs(mesh.vertices @ ax - plane) < 1e-4).sum() > 8            # (a tilted plane: float32 rounding, not axis-exact)

@@ -921,7 +921,7 @@ def design_heat_exchanger(hx: HeatExchangerSpec, fluid_meshes: bool = False, gri
                    "bounds": [mesh.bounds[0].round(2).tolist(), mesh.bounds[1].round(2).tolist()],
                    "zones": {f"{hx.names[z.fluid]}-{z.end}": {
                        "roof": zi["roof"], "center": np.round(zi["center"], 2).tolist(), "plenumHeight": round(zi["height"], 2),
-                       "port": [np.round(zi["port"][1], 2).tolist(), np.round(zi["axis"], 3).tolist()],
+                       "port": [np.round(zi["port"][1], 2).tolist(), np.round(zi.get("tend", zi["axis"]), 3).tolist()],
                        "portDiameter": zi["portDiameter"],
                        "portCrown": round(float(zi["crown"]), 2), "vaultRise": round(float(zi.get("vaultRise", 1.0)), 3),
                        "portDrop": round(float(zi.get("portDrop", 0.0)), 2)}

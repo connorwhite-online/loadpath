@@ -65,6 +65,15 @@
       "minimum": 0,
       "description": "mm, size of the curvature-continuous fillet where the outside of the core, headers and ports meet (default 3 shells, the round that eases a pressure wall's junction stress; 0: sharp); only adds material outside, the fluid spaces stay as designed"
     },
+    "portBend": {
+      "type": "number",
+      "description": "degrees each port turns on its way out, toward the end of the core its zone lies at (negative: toward its middle); the last fifth runs straight so the end is square"
+    },
+    "portFlare": {
+      "type": "number",
+      "minimum": 0,
+      "description": "mm the bore is wider than the port where it leaves the plenum, easing to the port's size (limited to the plenum's lid)"
+    },
     "fair": {
       "type": "boolean",
       "description": "fair the skin where fillets and the core meet (default true): relaxes curvature steps the marching grid leaves, keeps the sheets, ceilings and port ends fixed"
