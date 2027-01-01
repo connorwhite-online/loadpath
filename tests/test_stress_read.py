@@ -416,3 +416,23 @@ def test_material_average_same_bits_either_path(monkeypatch):
         monkeypatch.delenv("LOADPATH_STRESSOPS")
         assert np.array_equal(a(sig), b(sig))
         assert np.array_equal(a.lone, b.lone)
+
+
+@pytest.mark.parametrize("share", [0.15, 0.5, 0.9, 1.0])
+def test_a_grid_point_outside_the_part_is_read_at_its_surface(share):
+    """Bending stress read at the top of a slab whose face falls `share` of the way through a cell: the average over
+    half a ball at the face, 3/8 of its radius under the extreme fibre, wherever the grid falls. Read at the node
+    above the face it read up to 7% more here, and followed the grid."""
+    from loadpath.fem import HexMesh
+    from loadpath.verify import _MaterialAverage
+
+    h, r, n = 0.4, 0.86, (16, 16, 8)
+    top = (n[2] - 1 + share) * h
+    hm = HexMesh(np.argwhere(np.ones(n, bool)), h, np.zeros(3))
+    fill = np.where(hm.elem_ijk[:, 2] == n[2] - 1, share, 1.0)
+    slab = trimesh.creation.box(bounds=[[0, 0, 0], [n[0] * h, n[1] * h, top]])
+    sig = np.zeros((hm.n_nodes, 6))
+    sig[:, 0] = hm.node_xyz[:, 2]                               # MPa = mm of height
+    got = _MaterialAverage(hm.node_xyz, hm.enode, fill, h, r, mesh=slab)(sig)[:, 0]
+    mid = np.all(np.abs(hm.node_xyz[:, :2] - 8 * h) < h, axis=1)
+    assert got[mid].max() == pytest.approx(top - 3 / 8 * r, abs=0.1)
