@@ -544,3 +544,9 @@ def test_each_part_keeps_the_clearance_it_asked_for_whichever_went_in_first():
 def test_a_part_is_moved_only_the_way_that_makes_room():
     t, w = placement._ease(lambda p: p[:, 2], np.zeros((1, 3)), np.zeros(3), 0.3, np.eye(3), 1.0)
     assert w >= 0.3 and np.abs(t[:2]).max() < 1e-6, t
+
+
+def test_a_part_against_a_side_is_not_left_short_of_its_clearance_there():
+    """Pushed up on distances read between a grid's nodes the cell came to 1.76 mm off the roof, and the way down was shut to it."""
+    lay = _cell_beside_motor(15.5, 0.7)
+    assert lay["cell"]["roomToSkin"] >= 1.79 and lay["motor"]["roomToSkin"] >= 0.49, lay["cell"]["roomToSkin"]

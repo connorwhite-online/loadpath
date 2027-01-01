@@ -1288,6 +1288,9 @@ def place(exterior, components: list, *, skin: float = 1.0, openings=None, fixed
         # the faces themselves say is short is made up, all parts moving together, or left and reported
         ways = {k: np.eye(3)[free[k]] if s["lines"].get(k) is None else np.atleast_2d(s["lines"][k]["axis"]) for k in s["poses"]}
         poses = _ease_all(s["poses"], gb, ways, s["lines"], G, *env) if s["poses"] else None
+        if poses is None and s["poses"]:
+            # a part asked to be against a side is the one that stands too near it, and that way is the only one that helps
+            poses = _ease_all(s["poses"], gb, {k: np.eye(3) if s["lines"].get(k) is None else ways[k] for k in ways}, s["lines"], G, *env)
         if poses is not None and any(np.linalg.norm(poses[k][1] - s["poses"][k][1]) > 1e-6 for k in poses):
             into = _settled_holds(poses, s["poses"], *holds)
             if into is not None:
