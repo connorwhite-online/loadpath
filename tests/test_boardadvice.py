@@ -136,6 +136,18 @@ def test_a_screw_hole_with_a_part_in_its_sleeve_moves_clear_of_it(tmp_path):
     assert 0.4 <= f["move"]["mm"] <= 1.0 and f["move"]["by"][0] > 0.0
 
 
+def test_what_the_brief_puts_on_the_board_has_the_board_under_it(tmp_path):
+    # an open box bearing on the board: no part goes inside it, and its side is read from the laminate
+    b = _brief(tmp_path, size=(44.0, 36.0, 30.0))
+    hood = m3d.Manifold.cube((20.0, 8.0, 5.0)).translate((-8.0, 0.0, 1.6)) - m3d.Manifold.cube((18.0, 6.0, 4.5)).translate((-7.0, 1.0, 1.0))
+    b["components"].append({"id": "hood", "shape": _stl(tmp_path / "hood.stl", hood), "installedOn": "board", "mass": 0.001})
+    sc = A._Scene(b, None, None, (), str(tmp_path))
+    at = sc.items["C5"]["part"]["at"]
+    way = A._in_the_way(sc, "C1", A._rigid(sc.items["C1"]["part"]["at"], [1.0, 4.0]))
+    assert sc.items["hood"]["part"]["side"] == "top" and way["bodies"] == ["hood"] and not A._free(way)
+    assert "bodies" not in A._in_the_way(sc, "C5", A._rigid(at, [1.0, 4.0]))                    # the other face is free
+
+
 def test_moves_are_rigid_and_turn_a_part_over_without_mirroring_it():
     M = A._rigid([1.0, 2.0], [5.0, -1.0], 90.0, 1.6)
     assert np.linalg.det(M[:3, :3]) == pytest.approx(1.0)

@@ -350,7 +350,7 @@ class _Scene:
                 from .placement import _face_point
                 conn = {"out": out, "mouth": (c["ports"][0]["at"] if c.get("ports") else _face_point(np.asarray(m.vertices), _vec(out)).tolist())}
             mid = 0.5 * (np.asarray(m.bounds)[0] + np.asarray(m.bounds)[1])
-            face = np.asarray(self.meshes[self.id].bounds)[:, 2]
+            face = np.array([0.0, rec["thickness"]]) if rec is not None else np.asarray(self.meshes[self.id].bounds)[:, 2]
             self.items[c["id"]] = {"comp": c["id"], "mesh": m, "movable": conn is not None and rec is None and c["id"] not in self.fixedRefs,
                                    "part": {"ref": c["id"], "at": mid[:2].tolist(), "plan": hull.tolist(), "z": z.tolist(), "pads": [],
                                             "side": "top" if mid[2] > 0.5 * face.sum() else "bottom", "height": float(z[1] - z[0]),
@@ -610,6 +610,15 @@ def _limits(sc, at, room, need, moves=None):
 
 # --- where on the board a part could go ----------------------------------------------------------
 
+def _silhouette(mesh):
+    """A body seen from above, its hollows filled."""
+    from shapely.geometry import Polygon
+    from shapely.ops import unary_union
+
+    from .shapes import manifold_from_trimesh
+    return unary_union([Polygon(p).buffer(0) for p in manifold_from_trimesh(mesh).project().to_polygons() if len(p) >= 3])
+
+
 def _yard(sc, ref, M=None):
     """A part's courtyard, moved."""
     y = ((sc.copper or {}).get("courtyards") or {}).get(ref)
@@ -662,6 +671,15 @@ def _in_the_way(sc, ref, M) -> dict:
         mine = _poly(_flat(M, it["part"]["leads"]["plan"]))
         parts += [f"{r} (under its leads)" for r, y in bd["yards"].items()
                   if r != ref and sc.items[r]["part"]["side"] != side and y.intersection(mine).area > 1e-3]
+    # what the brief puts on the board and its file does not have (a speaker box, a module on a header) has the board under it to itself:
+    # the room inside a speaker's box is the speaker's
+    bodies = []
+    for r, other in sc.items.items():
+        if not other["part"].get("footprint") and r != ref and other["part"]["side"] == side:
+            if "stands" not in other:
+                other["stands"] = _silhouette(other["mesh"])
+            if other["stands"].intersection(body).area > 1e-3:
+                bodies.append(r)
     pads = cu["pads"].get(ref) or []
     own = {p["net"] for p in pads if p["net"]}
     a = abs(math.degrees(math.atan2(M[1, 0], M[0, 0]))) % 180.0
@@ -685,14 +703,14 @@ def _in_the_way(sc, ref, M) -> dict:
             any(ly.startswith((face, "*", "F&B")) for ly in k["layers"])]
     screws = [n for n, h in sc.holes.items() if Point(h["at"]).distance(body) < _screw_ring(h) - 1e-6]
     off = body.difference(sc.outline).area + sum(c.intersection(body).area for c in sc.cutouts)
-    return {"parts": sorted(parts), "holes": screws, "keepouts": len(keep),
+    return {"parts": sorted(parts), **({"bodies": sorted(bodies)} if bodies else {}), "holes": screws, "keepouts": len(keep),
             "tracks": {"under": len(under), "nets": len({cu["tracks"][i]["net"] for i in under}), "meetItsPads": len(meet)},
             "vias": {"under": len(v_under), "meetItsPads": len(v_meet)},
             "offBoard": round(off, 1), "reconnect": {"pads": sum(1 for p in pads if p["net"]), "nets": sorted(own)}}
 
 
 def _free(way):
-    return not way.get("unmeasured") and not (way["parts"] or way["holes"] or way["keepouts"])
+    return not way.get("unmeasured") and not (way["parts"] or way.get("bodies") or way["holes"] or way["keepouts"])
 
 
 def _spots(sc, ref, at, room, need, extra=(), over=True, most=4000):
@@ -735,8 +753,8 @@ def _spots(sc, ref, at, room, need, extra=(), over=True, most=4000):
             break
         n += 1
         way = _in_the_way(sc, ref, M)
-        if way.get("offBoard", 0) > 0.01 * yard.area + 0.05:
-            continue
+        if way.get("offBoard", 0) > 0.01 * yard.area + 0.05 or way.get("bodies"):
+            continue                                # (a resistor can make way for it, a speaker box cannot)
         clear = _free(way)
         out.append((0 if clear else 1 + len(way.get("parts") or []) + 2 * len(way.get("holes") or []) + 3 * (way.get("keepouts") or 0), d, M, way))
         if clear:
@@ -1136,9 +1154,9 @@ def _smaller(sc, base, room, need, out):
         spots = _spots(sc, first, base, room, need, extra=[_unit(way) * rest[0]])
         f = {"kind": "part", "ref": first, "why": f"{_name(sc, first)} alone sets how far the {way} side is out: it has {rows[0][0]:.1f} mm to "
              f"{rows[0][2] or 'nothing'} that way, the next ({row['next']}) {rest[0]:.1f}"}
-        if not spots:
-            f["none"] = "no place on either face has the room for it in the shorter form"
-            out["findings"].append(f)
+        # the board fits as it is: worth a word only where there is free board for it
+        if not spots or not (_free(spots[0][1]) or spots[0][1].get("unmeasured")):
+            row["left"] = "no free place on either face has the room for it in the shorter form"
             continue
         M, onboard = spots[0]
         f.update({"move": _move(sc, first, M), "_M": M, "board": onboard, "gain": {"form": {"along": way, "predicted": round(gain, 2), "measured": None}}})
@@ -1255,6 +1273,8 @@ def _cables(sc, base, room, need, out):
         for M in cand:
             m = _tf(M, [c["mouth"]])[0] + launch * (M[:3, :3] @ _vec(c["out"]))
             way = _in_the_way(sc, ref, M)
+            if way.get("bodies") or (r0["ok"] and not (_free(way) or way.get("unmeasured"))):
+                continue                            # a cable that can be laid as it is moves its socket to free board or not at all
             rows.append((0 if _free(way) or way.get("unmeasured") else 1 + len(way["parts"]), float(np.linalg.norm(goal - m)), M, way))
         straight = float(np.linalg.norm(goal - np.asarray(c["mouth"]) - launch * _vec(c["out"])))
         rows = [r for r in rows if straight - r[1] > 0.5 * HAND or not r0["ok"]]
