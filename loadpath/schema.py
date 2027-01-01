@@ -3795,6 +3795,7 @@ ENCLOSURE_SCHEMA = {
                                "box where the exterior draws none is cut round it"},
             "margin": {"type": "number", "minimum": 0, "description": "mm of room kept round it (default "
                                                                       "placement.margin, else from tolerances)"},
+            "connector": {"type": "string", "description": "the socket this part is ('usb-c', 'jst-ph-2'): the opening it shows in takes its outline, and its plug is known"},
             "installedOn": {"type": "string", "description": "fitted to another component first and placed and "
                                                              "assembled with it; its CAD in that one's frame"},
             "kind": {"type": "string", "description": "what it is, for the interior report (docs/INTERIOR.md): "
