@@ -312,7 +312,7 @@ still fails the distance check.
 ### Refitting a rejected band at quarter cells
 
 If the initial fit failed and every accurate band failed the whole-face
-checks, `--polish` tries one more solve on the finest accurate knot
+checks, `--polish` retries the fit on the finest accurate knot
 layout. The original interpolation reserve can make the band so narrow
 that a spline follows small ripples in the measurements. Keep the same
 jerk penalty and insert the quarter and three-quarter stations in both
@@ -320,6 +320,17 @@ axes. The widest remaining interval is half as long, so the quadratic
 interpolation reserve falls to one quarter. The 145 × 145 fitting grid
 includes the original 49 × 49 heights and excludes all 7,008 validation
 rays. Missing subcell hits rule out the retry.
+
+The four interior rays per cell also measure bending missed by the coarse
+second differences. Compare their heights with bilinear interpolation of
+the original corners. On a quadratic the interpolation error at fraction
+`t` scales with `t (1 − t)`. Either quarter gives a factor of 3/16, while
+the midpoint of a half-width interval gives 1/16. The mixed term is
+bilinear. Use one third of the RMS discrepancy as a second estimate of
+the reserve. Opposing curvatures can cancel, so keep the separate midpoint
+checks. If this estimate exceeds the coarse reserve but stays below the
+tolerance, try it first. Keep the original solve as a fallback if the
+tighter fit or its whole-face grade fails. Both use the same fitting rays.
 
 Require every expanded-grid error to be within tolerance. Screen open
 curvature walks in both directions at 12 through 36 stations and require
@@ -368,6 +379,36 @@ opposite-order pairs). The other four fits together showed no clear
 change. All five STEP data sections and nine images matched byte for
 byte. The independent 768 × 768 grid and 200,000 fresh random rays per
 window showed no change in positions or normals.
+
+#### Measuring the reserve on the fitting rays
+
+Against `3fe40ce9` on the same joined polish command, only the
+windshield changed. Its reserve grew from 0.01698 to 0.02253 mm on
+the same 13 × 21 net. The tighter band passed on the first try.
+Moving the withheld cell centres by 1 mm failed validation without
+changing the fit or STEP geometry.
+
+| Reopened windshield | p99 mm | Peak mm | Rays above 0.5 mm |
+|---|---:|---:|---:|
+| 7,008 staggered rays | 0.4756 → 0.4688 | 0.5673 → 0.5616 | 10 → 9 |
+| 50,000 benchmark rays | 0.4685 → 0.4629 | 0.5753 → 0.5697 | 40 → 31 |
+| 768 × 768 cell centres | 0.4675 → 0.4622 | 0.5993 → 0.5937 | 498 → 416 |
+| 200,000 random rays (PCG64 seed 22701, third window) | 0.4675 → 0.4623 | 0.5970 → 0.5914 | 184 → 153 |
+
+On the 768² grid, 83 rays came inside tolerance and one moved outside.
+The worst bump across adaptive, 72, 129, 257 and 389 stations grew
+from 0.381° to 0.406°. The four faces stayed A+ and all 270,336
+cross-seam walks passed. With the 48 lights below, RMS stripe variation
+rose from 5.24 to 5.42 µrad/mm² and the boundary peak from 36.23 to
+37.04 µrad/mm². Integrated squared third derivatives rose 7.9%.
+
+Replaying the windshield refit alone took 91 → 103 ms median CPU
+time in 40 alternating warm pairs on one CPU. The five-window batch
+with one decode took 1.142 → 1.397 s with other local checks running
+and 1.081 → 1.150 s in isolation. In 20 pairs each, median paired
+changes were +18.0% and +0.7% (95% intervals +12.0% to +39.7% and
+−6.8% to +20.0%, resampling as above). A rejected tighter fit can
+cost a second solve.
 
 ### Constraining the polish on individual rays
 

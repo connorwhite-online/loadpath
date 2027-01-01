@@ -25,7 +25,8 @@ bounds and local subdivision during turn correction on analytic scans
 and the joined Carrera windshield. Checked subcell peaks after an
 unblocked projection on a dented crown and the joined Carrera rear glass,
 including a second subdivision at unresolved interior peaks.
-Checked the quarter-cell band refit on a crown and the joined windshield.
+Checked the quarter-cell band refit on a crown and the joined windshield,
+and its interpolation reserve on quadratic and corrugated scans.
 """
 from functools import partial
 from typing import NamedTuple
@@ -904,6 +905,24 @@ def _polish_blend(x, y, z, tol, layout, u, v, blend, offset, E, stats, *,
     return select(layout.with_poles(poles).face(), dict(stats, **fit, projectedFraction=float(fraction)))
 
 
+def _quarter_reserve(targets):
+    """Estimate the half-pitch interpolation error from the four interior rays per cell.
+
+    On a quadratic the error of linear interpolation at fraction t is
+    proportional to t (1 - t). At either quarter it is three times the
+    midpoint error on a half-width interval. Bilinear interpolation also
+    reproduces the mixed term exactly.
+    """
+    z = targets[::3, ::3]
+    squared = 0.
+    for i, u in ((1, .25), (2, .75)):
+        edge = (1 - u) * z[:-1] + u * z[1:]
+        for j, v in ((1, .25), (2, .75)):
+            estimate = (1 - v) * edge[:, :-1] + v * edge[:, 1:]
+            squared += np.mean((targets[i::3, j::3] - estimate)**2)
+    return np.sqrt(squared / 4) / 3
+
+
 def _refit_band(x, y, z, tol, offset, margin, layout, u, v, E, sample):
     """Resolve interpolation inside the cells without adding control points."""
     from . import classa, highlight
@@ -919,28 +938,33 @@ def _refit_band(x, y, z, tol, offset, margin, layout, u, v, E, sample):
     if a.rcond * b.rcond <= np.sqrt(np.finfo(float).eps):
         return
     h = a.inverse @ targets @ b.inverse.T
-    # The widest remaining gap is half a cell. The quadratic midpoint
-    # error scales with pitch squared, just as in the subcell correction.
-    band = _within_band(a.B, b.B, targets, h, E, 1 - margin / 4)
-    if band is None:
-        return
-    peak = np.max(abs(a.B @ band @ b.B.T - targets))
-    if not peak <= 1:
-        return
+    # The widest remaining gap is half a cell. If the interior rays
+    # reveal more curvature than the coarse second differences, try
+    # the tighter band first. Keep the original solve as a fallback
+    # even when the caller rejects the first face on its full grade.
+    coarse = margin / 4
+    measured = _quarter_reserve(targets)
+    reserves = (measured, coarse) if coarse < measured < 1 else (coarse,)
+    for reserve in reserves:
+        band = _within_band(a.B, b.B, targets, h, E, 1 - reserve)
+        if band is None:
+            continue
+        peak = np.max(abs(a.B @ band @ b.B.T - targets))
+        if not peak <= 1:
+            continue
 
-    # A short walk can expose a reversal missed by a denser comb.
-    patch = layout.with_poles(_height_poles(x, y, layout, tol * band, offset))
-    ev = classa._BSplineFace.from_surface(patch, cache_grid=True)
-    low, high = _GRADE_GRIDS
-    for n in range(low, high + 1):
-        t = np.linspace(0., 1., n)
-        if not highlight._regular_span_combs(ev, (t, t), reverse=True):
-            return
-    fit = _height_fit(tol * z, tol, u, v, tol * band)
-    if fit["pass"]:
-        fit.update(method="band", interpolationRms=float(margin * tol / 4),
-                   subcellRefit=True, subcellMax=float(peak * tol))
-        yield patch.face(), fit, None
+        # A short walk can expose a reversal missed by a denser comb.
+        patch = layout.with_poles(_height_poles(x, y, layout, tol * band, offset))
+        ev = classa._BSplineFace.from_surface(patch, cache_grid=True)
+        low, high = _GRADE_GRIDS
+        walks = (np.linspace(0., 1., n) for n in range(low, high + 1))
+        if not all(highlight._regular_span_combs(ev, (t, t), reverse=True) for t in walks):
+            continue
+        fit = _height_fit(tol * z, tol, u, v, tol * band)
+        if fit["pass"]:
+            fit.update(method="band", interpolationRms=float(reserve * tol),
+                       subcellRefit=True, subcellMax=float(peak * tol))
+            yield patch.face(), fit, None
 
 
 def _refair(x, y, z, tol, seams, *, polish=False, sample=None):
@@ -952,7 +976,7 @@ def _refair(x, y, z, tol, seams, *, polish=False, sample=None):
     Bisect quintic spans until the full comb passes or the data run out.
     A large interpolation reserve can force the spline to follow small
     ripples in the scan. After exhausting the ordinary polish candidates,
-    try the finest accurate layout once with explicit subcell samples.
+    retry the finest accurate layout with explicit subcell samples.
     """
     offset = z.mean()
     z = (z - offset) / tol

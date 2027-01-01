@@ -3440,6 +3440,37 @@ def test_panel_polish_resolves_a_ripple_between_the_original_fitting_rays():
         assert not np.intersect1d(expanded, axis[1::2]).size
 
 
+def test_panel_quarter_reserve_recovers_half_pitch_error_on_a_quadratic():
+    from loadpath import panelfit
+
+    x, y = (np.sort(np.r_[a, panelfit._subcell_axis(a)]) for a in (np.arange(0., 8., 2.), np.arange(5.)))
+    u, v = x[:, None], y[None, :]
+    plane = 7 + 3*u - v + u*v
+    assert panelfit._quarter_reserve(plane) == 0
+    # The two directions contribute opposite signed midpoint errors
+    # on half-width cells of size 1 by 1/2.
+    assert panelfit._quarter_reserve(plane + u*u - v*v) == (1 - .5**2) / 4
+
+
+def test_panel_refit_measures_a_ripple_hidden_at_coarse_stations_and_keeps_the_fallback():
+    from loadpath import panelfit
+
+    x, y = np.arange(13.), np.arange(15.)
+
+    def scan(a, b):
+        u, v = a[:, None], b[None, :]
+        return .05*(u*u + v*v) + .002*u**3 + .75*np.sin(2*np.pi*u)
+
+    # The sinusoid vanishes at integer stations but alternates by
+    # +/- .75 at the quarters. Exhaust the generator as if the caller
+    # rejected the first candidate on its world-space grade.
+    trials = panelfit._refair(x, y, scan(x, y), 1., ((), ()), polish=True, sample=scan)
+    measured, original = [fit for _, fit, _ in trials if fit.get("subcellRefit")]
+    assert original["interpolationRms"] < .75 / 3 < measured["interpolationRms"]
+    assert measured["subcellMax"] < original["subcellMax"] <= 1.
+    assert measured["p99"] < original["p99"]
+
+
 def test_panel_refit_keeps_the_last_supported_layout_and_skips_missing_rays():
     from loadpath import panelfit
 
