@@ -742,7 +742,7 @@ def _sort(line, by=None):
     made = next((w for w in alone if re.fullmatch(r"(?:fdm |sla |sls )?(?:3-?d[- ]?print(?:ed|s)?|(?:custom|self|in[- ]house)[- ](?:3-?d[- ]?)?(?:print(?:ed|s)?|made|machined|cut)|laser[- ]?cut|cnc(?:[- ]?(?:milled|machined))?|milled|machined|cut[- ]to[- ]length|inject(?:ion)?[- ]mou?lded)"
                                                   r"|(?:pla|petg|abs|asa|tpu|pa12|pa6|nylon)(?:-[cg]f)?(?:\s*/\s*(?:pla|petg|abs|asa|tpu))*", w)), None)
     bought = any(re.fullmatch(r"cots|stock|off[- ]the[- ]shelf|bought|purchased|buy", w) for w in alone)
-    if role not in ("fastener", "tool", "printed") and (used := next((w for w in by.get("group", []) + by.get("type", []) if re.search(r"(?i)\bconsumables?$", w)), None)):
+    if role not in ("fastener", "tool", "printed", "cable") and (used := next((w for w in by.get("group", []) + by.get("type", []) if re.search(r"(?i)\bconsumables?$", w)), None)):
         return _set(line, "consumable", kind, f"the list calls it a consumable: {used!r}")
     if made and role not in ("consumable", "tool") and not line.refs and not bought:
         return _set(line, "printed", "printed", f"made for this product: {made!r}")
@@ -755,7 +755,7 @@ def _sort(line, by=None):
         extra = _left_over(phrase, word)
         if extra:
             return _set(line, "unknown", None, f"it names {word!r} and then {extra!r}, which may be another thing", f"what is {name!r}, and how big is it if it goes inside?")
-    if re.fullmatch(r"(?i)\W*(misc(?:ellaneous)?|various|sundr(?:y|ies)|others?|assorted)\W*(?:parts|items|hardware)?\W*(?:\(.*\)\W*)?", name):
+    if re.fullmatch(r"(?i)\W*(misc(?:ellaneous)?|various|sundr(?:y|ies)|others?|assorted)\W*(?:parts|items|hardware)?\W*", name) or re.match(r"(?i)\W*misc(?:ellaneous)?\W*\([^)]*,", name):
         return _set(line, "unknown", None, "several things under one name", f"what is in {line.text!r}, one line each?")
     thread = _read_thread(line.text)
     if kind == "charger" and re.search(r"charger", word, re.I) and not re.search(r"\bwall\b|\d ?W\b", name):
@@ -770,7 +770,7 @@ def _sort(line, by=None):
     leaf = section.split(" > ")[-1]
     if re.search(r"\bprint(?:ed|able)? (?:parts?|pieces?|components?|files?|items?)\b|\bto print\b|\b3-?d[- ]?print(?:s|ed|ing)?\W*$|^print(?:s|ed|ing)?\W*$|\bstls?\b", leaf, re.I) \
             and not re.search(r"\bnon-?print", leaf, re.I) and (role not in ("fastener", "consumable", "tool") or kind == "standoff" and not thread) \
-            and not (role == "place" and re.search(r"/|&|,|\band\b", leaf)):             # "Mechanical / 3D printing" holds both
+            and not (role == "place" and not line.refs and re.search(r"/|&|,|\band\b", leaf)):             # "Mechanical / 3D printing" holds both
         return _set(line, "printed", "printed", f"listed under {section!r}")
     if re.fullmatch(r"\W*(?:(?:required|needed|other) )?tools?(?: (?:needed|required|used|list))?\W*", leaf, re.I) and role not in ("consumable", "fastener"):
         return _set(line, "tool", "tool", f"listed under {section!r}")
