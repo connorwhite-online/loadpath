@@ -700,6 +700,8 @@ def _unknowns(b):
 
 def _board_part(b, opts, solid):
     import trimesh
+
+    from .kicad import ports
     m = solid(b).to_mesh()
     mesh = trimesh.Trimesh(np.asarray(m.vert_properties)[:, :3], np.asarray(m.tri_verts), process=False)
     src = os.path.basename(b["file"])
@@ -727,7 +729,29 @@ def _board_part(b, opts, solid):
                             connector=c["type"], use="reach" if c["type"] == "microsd" else "plug",
                             source=Figure(c["type"], "assumed", "the footprint's width and height; the shell's own section is not in the board file "
                                                                "(portopenings.outline has the standard's)")))
-    return Part(id=os.path.splitext(src)[0], name=src, kind="pcb", solid=mesh, figures=F, mouths=mouths, component={"kicad": opts}, mates=_board_mates(b, src))
+    # what the file says holds the board, carries its heat and takes its wires, as kicad.enclosure_components gives it to an enclosure
+    comp, missing = {"kicad": opts}, []
+    screwed = [h for h in b["holes"] if h["screw"]]
+    if screwed:
+        comp["mount"] = {"type": "holes", "thickness": b["thickness"], "holes": [{k: h[k] for k in ("at", "screw", "pad", "drill", "ref")} for h in screwed]}
+        F["mount"] = Figure(None, "cad", f"{src}: {len(screwed)} screw holes")
+    leads = sorted(p["ref"] for p in b["parts"] if p.get("connector") and isinstance(p["connector"].get("out"), str))
+    if leads:
+        comp["ports"] = ports(b, leads)
+        F["ports"] = Figure(None, "cad", f"{src}: where its {len(leads)} connector{'s' * (len(leads) > 1)} open")
+    F["conductivity"] = Figure(b["conductivity"], "cad", f"{src}: its copper and laminate, along the board (docs/KICAD.md)")
+    hot, cold = [p for p in b["parts"] if p.get("watts")], [q for q in b["heatSources"] if q["watts"] is None]
+    if hot:
+        F["watts"] = Figure(round(sum(p["watts"] for p in hot), 5), "given", f"{', '.join(p['ref'] for p in hot)} on {src}"
+                            + (f"; nothing for {', '.join(q['ref'] for q in cold)}" if cold else ""))
+        most = [p for p in hot if p.get("maxTemp") is not None]
+        if most:
+            p = min(most, key=lambda p: p["maxTemp"])
+            F["maxTemp"] = Figure(p["maxTemp"], "given", f"{p['ref']} on {src}, the least of its hot parts")
+    elif cold:
+        missing.append({"what": "watts", "why": f"{', '.join(q['ref'] + ', a ' + q['kind'] for q in cold)} make heat and the board's file does not say how much",
+                        "ask": "How many watts does the board give off in use? Without it no heat is checked"})
+    return Part(id=os.path.splitext(src)[0], name=src, kind="pcb", solid=mesh, figures=F, mouths=mouths, component=comp, missing=missing, mates=_board_mates(b, src))
 
 
 def _board_mates(b, src) -> list:

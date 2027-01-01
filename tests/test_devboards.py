@@ -325,6 +325,21 @@ def test_the_list_tells_what_the_board_does_not(tmp_path):
     assert not on.settled
 
 
+def test_what_holds_the_board_and_what_it_gives_off_come_with_it(tmp_path):
+    """The part has the screw holes, the copper, the sockets and the watts that kicad.enclosure_components reads off the same file."""
+    of = lambda b, **k: devboards.on_board([], {"file": str(b), **k}, known=lambda _: None)[0].part
+    part, (own, *rest) = of(BOARD), kicad.enclosure_components({"id": "b", "kicad": BOARD}, None, str(tmp_path))[0]
+    assert part.component["mount"]["type"] == "holes" and part.component["mount"] == own["mount"] and part.value("conductivity") == own["conductivity"]
+    assert {q["id"]: (q["at"], q["direction"]) for q in part.component["ports"]} == {c["id"][2:]: (c["ports"][0]["at"], c["ports"][0]["direction"]) for c in rest if c.get("ports")}
+    hot = of(BOARD, power={"U1": 0.3, "U2": 0.2}, maxTemp={"U1": 85, "U2": 70})
+    assert hot.value("watts") == 0.5 and hot.value("maxTemp") == 70 and not hot.missing
+    # a part that makes heat, with no figure for it, is a question and never a number
+    f = tmp_path / "b.kicad_pcb"
+    f.write_text("\n".join(x for x in open(BOARD).read().splitlines() if '"Power"' not in x))
+    cold = of(f)
+    assert "watts" not in cold.figures and [m["what"] for m in cold.missing] == ["watts"] and "U2" in cold.missing[0]["why"]
+
+
 def test_a_part_numbers_own_figures_are_asked_for(tmp_path):
     from loadpath.partrecord import Figure, Part
     f = tmp_path / "b.kicad_pcb"
