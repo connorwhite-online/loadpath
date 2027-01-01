@@ -46,7 +46,9 @@ catch a phantom ridge or a lump before anyone looks:
   strip directions against a tilted mirror and independent STEP
   tangents in both top and oblique views. Compared shared side
   projections with independent lights on grazing rays and the six
-  reopened windows in both views. `zebra_scan_sweep` slides
+  reopened windows in both views. Checked fused phase lookup against
+  direct shading at every gray transition and on the six reopened
+  windows under rotating lights. `zebra_scan_sweep` slides
   bands along a fixed reflection field, checked on a tilted crease
   and against direct shading on the same six windows. Checked cached
   scan phase indices on both sides of every stripe byte transition.
@@ -1350,6 +1352,8 @@ def _scan_images(lights, blocks, shape, area, stripes, phase, *, bases=None):
     # A single view supplies reflected rays directly. A camera batch
     # supplies normals to reflect once per camera and sample offset.
     cameras = (None,) if bases is None else bases
+    samples = shape[0] * shape[1] * area * len(cameras) * len(lights)
+    kernel = _scan_kernel_for_batch(samples)
     targets = images = None
     offset = 0
     for cols, vectors in blocks:
@@ -1367,7 +1371,7 @@ def _scan_images(lights, blocks, shape, area, stripes, phase, *, bases=None):
                 side = lights[indices[0]][1]
                 projected = rays @ side if len(indices) > 1 else None
                 for i in indices:
-                    _scan_strip(buffers[i], region, rays, lights[i], stripes, phase, projected)
+                    _scan_strip(buffers[i], region, rays, lights[i], stripes, phase, projected, kernel)
                 del projected
         del rays, vectors  # Release the strip before sampling the next one.
         if images is None:
@@ -2128,14 +2132,64 @@ def _scan_direct(values):
 
 # The warm lookup broke even near 2k samples on the Carrera scan.
 _SCAN_MIN_SAMPLES = 4096
+# On the Carrera scan the fused lookup saved about 1 ns per sample.
+# Importing numba and compiling took up to 1.5 s from scratch, but
+# only 90 ms to compile after evaluating the quintic spline basis.
+_SCAN_COLD_SAMPLES = 1_600_000_000
+_SCAN_COMPILE_SAMPLES = 128_000_000
+
+
+def _compiled_kernel(factory):
+    # Avoid importing numba just to check. A cached dispatcher may
+    # still be cold, for example after a batch of flat mirrors.
+    if factory.cache_info().currsize:
+        kernel = factory()
+        if getattr(kernel, "signatures", ()):
+            return kernel
+    return None
+
+
+def _scan_kernel_for_batch(samples):
+    if samples >= _SCAN_COLD_SAMPLES:
+        return _scan_shading_kernel()
+    if samples >= _SCAN_COMPILE_SAMPLES:
+        from .surfacing import _quintic_basis_kernel
+        if _compiled_kernel(_quintic_basis_kernel) is not None:
+            return _scan_shading_kernel()
+    return _compiled_kernel(_scan_shading_kernel)
+
+
+@lru_cache(maxsize=1)
+def _scan_shading_kernel():
+    """Index disposable phases and record ambiguous samples in one pass."""
+    from .raster import njit
+
+    @njit(cache=True)
+    def shade(values, table, gray, uncertain):
+        count = 0
+        for i in range(len(values)):
+            # Match _scan_bins, including negative turns and half-bin ties.
+            key = np.int32(np.rint(values[i] * _PHASE_SCALE))
+            level = table[np.uint16(key)]
+            gray[i] = level
+            if level == 0:
+                uncertain[count] = i
+                count += 1
+        return count
+
+    return shade if hasattr(shade, "py_func") else None
+
+
+def _scan_indexable(values):
+    # Keep short strips and uniform mirrors on the direct path.
+    limit = np.iinfo(np.int32).max / _PHASE_SCALE
+    return (values.size >= _SCAN_MIN_SAMPLES and values.dtype == np.float64
+            and -limit < values.min() < values.max() < limit)
 
 
 def _scan_bins(values):
     """Round phases within signed range, then wrap to one revolution."""
-    # Keep short strips and uniform mirrors on the direct path.
-    limit = np.iinfo(np.int32).max / _PHASE_SCALE
-    if (values.size < _SCAN_MIN_SAMPLES or values.dtype != np.float64
-            or not (-limit < values.min() < values.max() < limit)):
+    if not _scan_indexable(values):
         return None
 
     # The signed range bounds roundoff for _stripe_frame_table.
@@ -2144,8 +2198,15 @@ def _scan_bins(values):
     return scaled.astype(np.int32).astype(np.uint16)
 
 
-def _scan_gray(values):
+def _scan_gray(values, kernel=None):
     """Consume a strip of phases, looking up only unambiguous gray levels."""
+    if kernel is not None:
+        if not _scan_indexable(values):
+            return _scan_direct(values)
+        gray = np.empty(values.size, np.uint8)
+        uncertain = np.empty(values.size, np.intp)
+        count = kernel(values, _stripe_table(centered=True), gray, uncertain)
+        return _scan_transitions(values, gray, uncertain[:count], 0.)
     bins = _scan_bins(values)
     if bins is None:
         return _scan_direct(values)
@@ -2181,10 +2242,10 @@ def _scan_transitions(pattern, gray, uncertain, phase, stripes=None):
     return gray
 
 
-def _scan_strip(image, cols, rays, light, stripes, phase=0., projected=None):
+def _scan_strip(image, cols, rays, light, stripes, phase=0., projected=None, kernel=None):
     # Unlike a cached scan, release the angles before indexing the gray table.
     values = _scan_values(_stripe_angles(rays, light, projected), stripes, phase)
-    _scan_samples(image, cols, _scan_gray(values))
+    _scan_samples(image, cols, _scan_gray(values, kernel))
 
 
 def _scan_shades(angles, stripes, phase):

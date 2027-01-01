@@ -1579,13 +1579,47 @@ def test_zebra_scan_lookup_keeps_quantization_across_turns():
     with patch.object(Q, "_stripe_table", wraps=Q._stripe_table) as table:
         np.testing.assert_array_equal(Q._scan_gray(phase.copy()), expected)
         assert table.called
+    kernel = Q._scan_shading_kernel()
+    np.testing.assert_array_equal(Q._scan_gray(phase.copy(), kernel), expected)
 
     # A complete strip can fall on transitions. Large finite phases
     # must never be narrowed to a signed integer before wrapping.
     for p in (np.resize(edges, phase.size), phase*1e8):
+        expected = (140 + 100*np.tanh(6*np.sin(p))).astype(np.uint8)
         with np.errstate(invalid="raise"):
-            actual = Q._scan_gray(p.copy())
-        np.testing.assert_array_equal(actual, (140 + 100*np.tanh(6*np.sin(p))).astype(np.uint8))
+            np.testing.assert_array_equal(Q._scan_gray(p.copy()), expected)
+            np.testing.assert_array_equal(Q._scan_gray(p.copy(), kernel), expected)
+
+
+def test_zebra_scan_only_compiles_for_large_batches_then_reuses_for_frames():
+    from functools import lru_cache
+    from unittest.mock import Mock, patch
+    from loadpath import surfacing
+
+    panel = _Panel([[[x, y, 2*x*y] for y in (0., 1.)] for x in (0., 1.)], 1, 1)
+    args = panel, 80, 64, [35., 125., 90.], 10.5
+    opts = dict(phase=.31, supersample=2, sample_pattern="rotated")
+    with patch.object(Q, "_scan_kernel_for_batch", return_value=None), \
+            patch.object(Q, "_scan_bins", return_value=None):
+        direct = Q.zebra_scan(*args, **opts)
+
+    # Simulate a cold process even if earlier tests compiled both kernels.
+    basis = lru_cache(maxsize=1)(lambda: Mock(signatures=[]))
+    factory = lru_cache(maxsize=1)(Q._scan_shading_kernel.__wrapped__)
+    with patch.object(surfacing, "_quintic_basis_kernel", basis), \
+            patch.object(Q, "_scan_shading_kernel", factory), \
+            patch.object(Q, "_SCAN_COMPILE_SAMPLES", 80*64*3*4):
+        np.testing.assert_array_equal(Q.zebra_scan(*args, **opts), direct)
+        assert not factory.cache_info().currsize
+        basis().signatures = [object()]
+        np.testing.assert_array_equal(list(Q.zebra_scan_frames(*args, **opts)), direct)
+        assert not factory.cache_info().currsize
+        np.testing.assert_array_equal(Q.zebra_scan(*args, **opts), direct)
+        assert factory.cache_info().currsize
+        if factory() is not None:
+            with patch.object(Q, "_scan_bins", wraps=Q._scan_bins) as bins:
+                np.testing.assert_array_equal(list(Q.zebra_scan_frames(*args, **opts)), direct)
+                bins.assert_not_called()
 
 
 def test_zebra_scan_preshifted_strip_rechecks_one_bin_per_byte_transition():

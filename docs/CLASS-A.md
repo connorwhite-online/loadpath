@@ -9424,6 +9424,22 @@ CPU. Across six reopened windows all 720 comparison images matched
 byte for byte, including interleaved lights, crops and tilted views.
 Streaming one image at a time does not share projections across lights.
 
+Large analytic scans can round stripe phases, look up gray levels and
+flag uncertain samples in one compiled pass. At a byte transition the
+renderer still shades the original phase before averaging. Compilation
+starts at 128 million samples if the quintic basis has already compiled
+or 1.6 billion from cold, counting subpixels, lights and views together.
+Smaller scans and streamed frames can reuse the compiled lookup.
+Without Numba the same scans use NumPy.
+
+On the reopened Carrera windshield, 12 lights at 1280 × 720 with
+145 stripes and 16 rotated samples per pixel took 1.66 → 1.54 s on
+first use and 1.62 → 1.39 s warm against `0b882111`. The first pair
+includes lookup compilation after a small scan initialized the spline
+basis. Warm times are medians of six alternating pairs on one logical
+CPU. All 720 comparison images across the six windows matched byte
+for byte, including tilted views and cropped scans.
+
 To see how the same part of the surface reflects light as you turn the
 camera, store the analytic normals once. Each image keeps the same UV
 samples, even at grazing incidence. Angles run from camera right toward
