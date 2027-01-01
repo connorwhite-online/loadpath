@@ -127,6 +127,8 @@ area of that projection. Checked against tangent cross products on
 a rippled scan and the six reopened Carrera windows.
 Bracketed reversals were checked on mixed turn walks and a dense
 comb sweep on the reopened Carrera windshield.
+Strip widths at excess turns were checked against tangent cross products
+on a tilted graph and on rippled scans and the reopened Carrera windows.
 Shared turn gradients were compared with independent assemblies on
 mixed walks and the reopened Carrera windows.
 Reusing the accepted retry's bump readings is checked against fresh
@@ -933,6 +935,8 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
     Otherwise spend one step reducing curvature variation alone to remove
     extra comb turns. If a visible bump remains, spend one available
     step retrying from the projection with a penalty on excess turns.
+    Weight each excess turn by the surface width perpendicular to
+    its walk, relative to the mean surface area per projected length.
     Integrate directional smoothing over the surface, in proportion
     to the share of sections with excess reversals summed over the
     forward and reverse walks. The retry must pass the default bump
@@ -1871,6 +1875,24 @@ def _walk_lengths(speed_rows, t, step):
     return speed_rows[:, ::step] * np.abs(np.diff(path, append=path[-1]))
 
 
+def _turn_weights(combs, span, axes):
+    """Weight a turn by its strip width perpendicular to the walk.
+
+    The leg already uses arc length. Divide the surface area element
+    by the walk speed to avoid counting that stretch twice. Normalize
+    by the mean width (total area divided by projected walk span).
+    Freeze the weights at the projection, as for directional smoothing.
+    """
+    shape = tuple(map(len, axes))
+    # Squared section speeds per projected length are 1 + slope².
+    u, v = (np.abs(speed/length).reshape(shape) for (speed, _), length in zip(combs, span))
+    area = np.sqrt(np.maximum(1., u*u + v*v - 1.))
+    du, dv = (np.diff(np.r_[t[0], (t[:-1] + t[1:])/2, t[-1]]) for t in axes)
+    area /= du @ area @ dv
+    # Rows index transverse strips, columns index stations along a walk.
+    return dv[:, None]*(area/u).T, du[:, None]*(area/v)
+
+
 def _bracket_penalty(whole, span, axes, transform, *, evaluator=None, last_leg=False, excess=False,
                      coverage=None, augment=False, ordinary=None):
     """Penalize curvature turns revealed by bracketing or ordinary excess turns.
@@ -1897,6 +1919,7 @@ def _bracket_penalty(whole, span, axes, transform, *, evaluator=None, last_leg=F
     tables = None
     confirmed = np.empty(max(shape), dtype=np.intp)
     primary, extra = [], []
+    weights = _turn_weights(combs, span, axes) if excess else None
     for axis, (speed, curvature) in enumerate(combs):
         # The leg derivative assumes equal intervals along the walk.
         # A crossed grid may be nonuniform in the transverse direction.
@@ -1963,9 +1986,13 @@ def _bracket_penalty(whole, span, axes, transform, *, evaluator=None, last_leg=F
                 terms = extra if supplemental else primary
                 for i in legs:
                     value, row = _turn_leg(z.T if axis else z, along, across, span[axis], i, confirmed[i])
-                    # One threshold-sized excursion carries the mean
-                    # curvature energy of one transverse section.
-                    unit = eps*np.sqrt(shape[1-axis])
+                    # Locate the excess turn at its extremum, not at the
+                    # later station confirming it. Network walks retain
+                    # their equal weight per transverse section.
+                    if excess:
+                        unit = eps/np.sqrt(weights[axis][r, ::step][i])
+                    else:
+                        unit = eps*np.sqrt(shape[1-axis])
                     terms.append(((row.T if axis else row).ravel()/unit, value/unit))
                 if ordinary is not None and not bracket:
                     # Retain rows before the transform. Changing the size

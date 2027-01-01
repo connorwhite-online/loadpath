@@ -4093,6 +4093,39 @@ def test_ordinary_repair_penalizes_only_turns_beyond_the_allowance():
     assert [call.args[-2:] for call in leg.call_args_list] == [(3, 4), (4, 5)] * 2
 
 
+def test_comb_repair_weights_each_extremum_by_its_surface_strip():
+    from unittest.mock import patch
+    from loadpath import classa, highlight
+
+    # Unequal spans and transverse widths. Measure the area of a tilted
+    # graph from its tangents independently of the two comb speeds.
+    t = np.linspace(0., 1., 6)
+    u, v = np.meshgrid(t, [0., .25, 1.], indexing="ij")
+    x, y = np.meshgrid(5*t, 8*t, indexing="ij")
+    face = S.Surface(np.stack((x, y, x*y), axis=-1), 5, 5)
+    ones, zeros = np.ones_like(u), np.zeros_like(u)
+    a = np.stack((5*ones, zeros, 40*v), axis=-1)
+    b = np.stack((zeros, 8*ones, 40*u), axis=-1)
+    area = np.linalg.norm(np.cross(a, b), axis=-1)
+    widths = np.array([1/8, 1/2, 3/8])
+    total = np.array([.1, .2, .2, .2, .2, .1]) @ area @ widths
+    # Divide each area element by the walk speed to recover width
+    # perpendicular to the tangent, then scale by the projected span.
+    width = area * 5/np.linalg.norm(a, axis=-1)
+    # The excess extrema at 3 and 4 are confirmed at 4 and 5. The
+    # return walk must weight the original stations 2 and 1.
+    expected = np.concatenate([(width[idx]*widths).T.ravel() for idx in ([3, 4], [2, 1])]) / total
+    eps = np.radians(classa.KINK_DEG)
+    k = eps*np.repeat([2., 5., 2., 5., 2., 5.], 3)
+    combs = ((np.linalg.norm(a, axis=-1).ravel(), k),
+             (np.linalg.norm(b, axis=-1).ravel(), np.zeros_like(k)))
+    with patch.object(classa, "_screen_grid", return_value=(None, None, combs)), \
+            patch.object(highlight, "_turn_leg", return_value=(eps, np.ones_like(x))):
+        rows, angles = highlight._bracket_penalty(face, (5., 8.), (t, v[0]), np.eye(x.size), excess=True)
+    np.testing.assert_allclose(angles**2, expected, rtol=1e-13)
+    np.testing.assert_allclose(rows[:, 0]*eps, angles, rtol=1e-13)
+
+
 def test_repair_brackets_hidden_reversals_without_inflating_span_coverage():
     from unittest.mock import patch
     from loadpath import classa, highlight

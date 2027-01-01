@@ -9081,6 +9081,15 @@ budget. A bracketed turn seen from only one end guides a local
 correction. If both walks on the same section exceed the allowance
 only with bracketing, count both toward directional smoothing as
 well. Count each walk once regardless of the number of excess legs.
+
+Weight each excess turn by the width of its surface strip at the
+extremum. The angular excursion already includes arc length. Divide
+the area element by the section speed to get the width perpendicular
+to the walk. Use half the interval to each neighbouring section, so
+the outer sections get half strips. Normalize by total area divided
+by the projected walk span. Freeze these widths at the projection.
+The smoothing share still counts walks.
+
 Spend any remaining steps reducing the original combined loss while
 keeping the comb regular and curvature variation below its pre-repair
 value. After a successful retry, reject a further correction or polish
@@ -9266,6 +9275,30 @@ exceeded 1° before and six after. One newly exceeded it at v = 153/256
 (0.727° to 1.070°). Median wall time for six fits showed no clear
 change (746 to 748 ms over 32 alternating warm pairs on one CPU
 with one BLAS thread, excluding STEP and grading).
+
+Against `57b986cc`, weighting the same 126 turns by perpendicular
+width changed only the four-step two-axis windshield across 18 Carrera
+fits. All six reopened two-axis faces still graded A+ with no joins.
+Across the same 534 square grids the largest bump fell from
+0.772° to 0.761°. The default fell from 0.362° to 0.357° while the
+257-station peak rose from 0.662° to 0.667°. Peak stripe variation
+over 32 lights fell from 17.73 to 17.70 µrad/mm² and RMS from 3.7013
+to 3.6974. Withheld RMS rose from 0.20288 to 0.20294 mm. The triangle
+upper bound stayed below 0.499923 mm.
+
+Of 65 evenly spaced crosswise sections at 65,537 stations, one still
+exceeded 1°. The peak fell from 1.120° to 1.028°. Sampling 257 sections
+between v = 0.5 and 0.75 at 131,073 stations, the forward count above
+1° fell from 24 to 14 (peak 1.127° to 1.042°). The reverse count fell
+from 24 to 15 (peak 1.139° to 1.053°). At 65,537 stations in that band
+the counts stayed at 14 and 16. Five forward and six reverse sections
+newly exceeded 1° and as many cleared it. Doubling the finest density
+to 262,145 stations on 65 sections in that band gave six above 1°
+before and five after in both directions.
+
+Six fits took 1,171 to 1,169 ms (median of 32 alternating warm pairs
+on one CPU with one BLAS thread, excluding STEP and grading). Only 15
+pairs ran faster, so there was no clear speed gain.
 
 ## Refining the guarded angular fit
 
