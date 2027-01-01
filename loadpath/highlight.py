@@ -127,6 +127,8 @@ area of that projection. Checked against tangent cross products on
 a rippled scan and the six reopened Carrera windows.
 Bracketed reversals were checked on mixed turn walks and a dense
 comb sweep on the reopened Carrera windshield.
+Reusing the accepted retry's bump readings is checked against fresh
+comb reports on a near-edge bump and six reopened Carrera windows.
 Polish rollback is checked against shorter fits of the reopened Carrera
 windshield and independent triangle certificates after dense rejections.
 The extra turn check during higher-power fitting is checked against
@@ -851,26 +853,33 @@ def _mixed_start(basis, c, field, weights, *, rim=None, balance_rim=False):
     return loss, evaluate
 
 
-def _repair_screen(repaired, *, protect_retry=False):
-    """Compare polishing trials with the first repair at each comb density."""
+def _repair_screen(repaired, *, protect_retry=False, peaks=None):
+    """Compare trials against one accepted repair at each comb density.
+
+    Key peaks by requested grid, keeping the adaptive default separate.
+    Record a retry's readings separately until it passes both checks.
+    """
     from . import classa
 
     # The cheap turn screen omits bump angles. A face can pass it
     # and still have a self-cancelling bump, or an extra turn between
     # stations found when the grader refines around a small bump.
-    baseline = {}
+    baseline = {} if peaks is None else peaks.copy()
+    reject_visible = False
 
-    def preserves(polished, grid=None):
+    def preserves(polished, grid=None, *, record=None):
+        nonlocal reject_visible
         # Once a visible trial has lost to a clean default comb, the
         # next backtrack can lose on a single bump. Fixed grids and
         # already visible baselines still need the actual peak angles.
-        if grid is None and None in baseline and baseline[None] < classa.KINK_DEG:
-            if classa._visible_panel_bump(polished):
-                return False
+        if grid is None and reject_visible and classa._visible_panel_bump(polished):
+            return False
         after, = classa.face_metrics(polished, grid=grid)
         if after["singular"] or after["extrema"] > after["extremaLimit"]:
             return False
         bump = after["bump"]["deg"]
+        if record is not None:
+            record[grid] = bump
         # After a successful bump correction, even a sublimit rise
         # on the nested grid can reintroduce a visible lobe between
         # stations. Keep the retry's measured peak there as a ceiling.
@@ -879,6 +888,8 @@ def _repair_screen(repaired, *, protect_retry=False):
         if grid not in baseline:
             before, = classa.face_metrics(repaired, grid=grid)
             baseline[grid] = before["bump"]["deg"]
+        if grid is None:
+            reject_visible = baseline[grid] < classa.KINK_DEG
         return bump <= baseline[grid]
 
     return preserves
@@ -1352,9 +1363,9 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
 
                         ceiling = variation(start)
                         repaired = trial_face(heights)
-                        inspect = _repair_screen(repaired)
                         remaining = refine - 1
                         metrics, = classa.face_metrics(repaired)
+                        inspect = _repair_screen(repaired, peaks={None: metrics["bump"]["deg"]})
                         if metrics["bump"]["deg"] >= classa.KINK_DEG:
                             # Retry from the same RMS ball. The turn gradients
                             # use a local graph with height in coordinate 2.
@@ -1381,12 +1392,14 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
                                     break
                                 face = trial_face(retry)
                                 after, = classa.face_metrics(face)
-                                if after["wiggle"] or after["singular"] or not inspect(face, _MIDPOINT_GRID):
+                                peaks = {None: after["bump"]["deg"]}
+                                if (after["wiggle"] or after["singular"]
+                                        or not inspect(face, _MIDPOINT_GRID, record=peaks)):
                                     # certify() already installed the retry's bound.
                                     check = bound
                                     break
                                 heights = retry
-                                inspect = _repair_screen(face, protect_retry=True)
+                                inspect = _repair_screen(face, protect_retry=True, peaks=peaks)
                         polished = []
 
                         def preserve(h):

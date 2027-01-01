@@ -9220,6 +9220,20 @@ thread, median paired wall time increased by 7.7% and 10.8% for the
 two-axis windshield, and 0.3% and 1.9% for all six two-axis fits
 together. Timings exclude STEP and grading.
 
+Keep the accepted retry's measured peaks for comparison with the
+next trial. The adaptive default and the fixed 143-station comb have
+separate entries. A rejected retry cannot replace either reading.
+
+Against `aef714f9`, the four-step two-axis windshield fit made 9 full
+comb reports instead of 12. All 9 distinct readings, 17 regularity
+checks and 31 triangle checks matched. Median wall time fell from
+1,064 to 958 ms for the windshield and from 1,639 to 1,538 ms for
+the six fits together (24 alternating warm pairs on one CPU with one
+BLAS thread, excluding STEP and grading). The poles, reopened grades
+and triangle bounds matched for all 18 fits. The 35° and 80° zebra
+pixels matched too. Three of the 65 crosswise windshield sections
+still exceeded 1° at 65,537 stations, with a peak of 1.246°.
+
 ## Refining the guarded angular fit
 
 `OPENBLAS_NUM_THREADS=1 python bench/porsche_reflection.py porsche.glb out --guard --refine 1 --repeats 3`

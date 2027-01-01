@@ -5955,6 +5955,7 @@ def test_comb_repair_polish_does_not_restore_a_turn_between_fixed_stations():
 
 
 def test_comb_repair_polish_checks_visible_bumps_even_with_one_turn():
+    from unittest.mock import patch
     from loadpath import classa, highlight, surfacing
 
     # Scale the near-edge bump from test_classa. At the smaller scales
@@ -5983,6 +5984,17 @@ def test_comb_repair_polish_checks_visible_bumps_even_with_one_turn():
     assert protected(sublimit) and not protected(sublimit, 143)
     assert protected(small, 143)
     assert highlight._repair_screen(sublimit, protect_retry=True)(small, 143)
+
+    # Seed both readings of an accepted retry. Each new trial still
+    # needs a full reading, including a tie on the protected grid.
+    peaks = {None: classa.face_metrics(small)[0]["bump"]["deg"]}
+    assert screen(small, 143, record=peaks)
+    assert peaks[143] == classa.face_metrics(small, grid=143)[0]["bump"]["deg"]
+    seeded = highlight._repair_screen(small, protect_retry=True, peaks=peaks)
+    with patch.object(classa, "face_metrics", wraps=classa.face_metrics) as read:
+        assert seeded(sublimit) and not seeded(sublimit, 143)
+        assert seeded(small, 143)
+        assert read.call_count == 3
 
 
 def test_comb_repair_stops_on_a_repeated_visible_bump_only():
@@ -6084,6 +6096,10 @@ def test_comb_repair_retries_a_visible_bump_within_the_step_budget():
                 patch.object(highlight, "_refine", wraps=highlight._refine) as solve:
             s = highlight.fit(points, refine_loss="repair", refine=budget, **opts)
         assert solve.call_count == budget and solve.call_args.kwargs["turn_penalty"] is not None
+        if budget == 3:
+            # The bracketed retry compares against the ordinary retry's
+            # measured peak without grading that same face a second time.
+            assert calls == [None, None, 143, None, 143]
         # Recover the actual area per unit of XZ projection from the
         # two tangents of the starting graph, before the retry moves it.
         start = solve.call_args.args[0]
