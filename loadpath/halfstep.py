@@ -210,6 +210,118 @@ def put(mesh, surfs, tol=TOL):
     return trimesh.Trimesh(X, F, process=False), lab, float(np.linalg.norm(X - V, axis=1).max(initial=0.0))
 
 
+class Swept:
+    """A profile carried straight along an axis: a fillet or a low rib between two places where something crosses it. `h`, a cubic
+    spline, is the profile (across, out) over its own length u; (u, along the axis) are the surface's parameters."""
+    kind, lean = "swept", 0.9
+
+    def __init__(self, axis, t, n, h, lo, hi):
+        self.axis, self.t, self.n, self.h, self.lo, self.hi = axis, t, n, h, np.asarray(lo, float), np.asarray(hi, float)
+        self._u = np.linspace(self.lo[0], self.hi[0], 4001)
+        self._q = h(self._u)
+
+    def key(self):
+        return ("swept", *np.round(self.axis, 6), *np.round(self.n, 6), *np.round(np.r_[self.lo, self.hi], 4), *np.round(self.h.c.ravel(), 5))
+
+    def uv(self, P):
+        return np.c_[np.interp(P @ self.t, self._q[:, 0], self._u), P @ self.axis]
+
+    def dist(self, P):
+        u = self.uv(P)[:, 0]
+        q, d = self.h(u), self.h.derivative()(u)
+        x, y = P @ self.t - q[:, 0], P @ self.n - q[:, 1]
+        return np.hypot(x, y) if len(P) == 0 else np.where((u > self.lo[0]) & (u < self.hi[0]),
+                                                            np.abs(x * d[:, 1] - y * d[:, 0]) / np.linalg.norm(d, axis=1), np.hypot(x, y))
+
+    def inside(self, P, tol=1e-3):
+        q = self.uv(P)
+        return ((q >= self.lo - tol) & (q <= self.hi + tol)).all(1)
+
+    def normal(self, P):
+        d = self.h.derivative()(self.uv(P)[:, 0])
+        v = d[:, :1] * self.n - d[:, 1:] * self.t
+        return v / np.linalg.norm(v, axis=1, keepdims=True)
+
+    def geom(self):
+        from OCP.Geom import Geom_BSplineSurface
+        from OCP.gp import gp_Pnt
+        from OCP.OCP.collections import Array1_double, Array1_int, Array2_gp_Pnt
+
+        k, c = self.h.t, self.h.c
+        v0, v1 = self.lo[1] - 0.01, self.hi[1] + 0.01
+        poles = Array2_gp_Pnt(1, len(c), 1, 2)
+        for i in range(len(c)):
+            for j, v in enumerate((v0, v1)):
+                poles.SetValue(i + 1, j + 1, gp_Pnt(*(float(x) for x in c[i, 0] * self.t + c[i, 1] * self.n + v * self.axis)))
+
+        def arrays(x, y):
+            a, b = Array1_double(1, len(x)), Array1_int(1, len(x))
+            for i, (q, r) in enumerate(zip(x, y)):
+                a.SetValue(i + 1, float(q))
+                b.SetValue(i + 1, int(r))
+            return a, b
+        ku, mu = arrays(*np.unique(k, return_counts=True))
+        kv, mv = arrays((v0, v1), (2, 2))
+        return Geom_BSplineSurface(poles, ku, kv, mu, mv, 3, 1)
+
+
+def sweeps(mesh, lab, least=1.0):
+    """(the mesh with the points of its straight fillets and low ribs on one smooth profile each, [Swept]): of the triangles no
+    drawn surface holds (`lab` 0), each stretch over `least` mm2 that runs along x, y or z: three quarters of a desk hub's. A
+    point shared with anything else stays; a triangle it leaves off the profile stays a facet."""
+    import scipy.sparse as sp
+    import trimesh
+    from scipy.interpolate import make_interp_spline
+    from scipy.sparse.csgraph import connected_components
+
+    V, F = np.asarray(mesh.vertices, float).copy(), np.asarray(mesh.faces, np.int64)
+    N, A, adj = np.asarray(mesh.face_normals), np.asarray(mesh.area_faces), np.asarray(mesh.face_adjacency)
+    soft = np.asarray(mesh.face_adjacency_angles) < np.radians(35.0)
+    left, out = lab == 0, []
+    uses = np.bincount(F.ravel(), minlength=len(V))
+    for a in range(3):
+        on = left & (np.abs(N[:, a]) < 0.01)
+        k = on[adj].all(1) & soft
+        _, c = connected_components(sp.coo_matrix((np.ones(k.sum()), (adj[k, 0], adj[k, 1])), shape=(len(F), len(F))), directed=False)
+        ar = np.bincount(c, A * on)
+        order = np.argsort(c, kind="stable")
+        start = np.searchsorted(c[order], np.arange(len(ar) + 1))
+        for b in np.flatnonzero(ar > least):
+            f = order[start[b]:start[b + 1]]
+            n = (N[f] * A[f][:, None]).sum(0)
+            n[a] = 0.0
+            if len(f) < 8 or np.linalg.norm(n) < 1e-9:
+                continue
+            n /= np.linalg.norm(n)
+            if (N[f] @ n).min() < 0.17:                          # (past 80 degrees it is no height over its own width)
+                continue
+            ax = np.eye(3)[a]
+            t = np.cross(ax, n)
+            v, inv = np.unique(F[f], return_counts=True)
+            own = inv == uses[v]
+            x, y, z = V[v] @ t, V[v] @ n, V[v] @ ax
+            lo, hi = x.min(), x.max()
+            if not 0.2 < hi - lo < 3.0:
+                continue
+            # the room's grid cuts a straight run at the same few places over and over: one point for each, the spline through them
+            o = np.argsort(x, kind="stable")
+            g = np.r_[0, np.cumsum(np.diff(x[o]) > 0.04)]
+            w = np.where(own[o], 1.0, 100.0)
+            at, high = (np.bincount(g, w * q[o]) / np.bincount(g, w) for q in (x, y))
+            if len(at) < 4:
+                continue
+            at[0], at[-1] = lo, hi
+            u = np.r_[0.0, np.cumsum(np.hypot(np.diff(at), np.diff(high)))]
+            one = Swept(ax, t, n, make_interp_spline(u, np.c_[at, high], k=3), (0.0, z.min()), (u[-1], z.max()))
+            if one.dist(V[v]).max() > TOL or (np.diff(one._q[:, 0]) <= 0).any():
+                continue
+            q = one.h(one.uv(V[v[own]])[:, 0])
+            V[v[own]] = q[:, :1] * t + q[:, 1:] * n + z[own, None] * ax
+            out.append(one)
+            left[f] = False
+    return trimesh.Trimesh(V, F, process=False), out
+
+
 def solid(mesh, surfs, notes=None):
     """(OpenCascade solid, the mesh it was built on, mm moved): the closed `mesh` with one face on each stretch of `surfs`, its
     other triangles planar faces. Raises RuntimeError where that is not a valid solid of the mesh's volume."""
@@ -219,6 +331,7 @@ def solid(mesh, surfs, notes=None):
 
     notes = [] if notes is None else notes
     at, lab, moved = put(mesh, surfs)
+    at, swept = sweeps(at, lab)
     try:
         man = manifold_from_trimesh(at)
     except ValueError:                                       # (moved points shut a sliver: the mesh as it came)
@@ -231,7 +344,7 @@ def solid(mesh, surfs, notes=None):
     used = {int(i) for i in np.unique(lab) if i}
     round_ = [Cylinder(s.p0, s.p0 + s.length * s.axis, s.r) for i, s in enumerate(surfs, 1) if i in used and s.kind == "cylinder"]
     area = float(np.asarray(mesh.area_faces)[[i > 0 and surfs[i - 1].kind == "cylinder" for i in lab]].sum())
-    shape = step._mesh_solid(built, round_, float(built.volume), notes, slack=TOL * area)
+    shape = step._mesh_solid(built, round_ + swept, float(built.volume), notes, slack=TOL * (area + float(built.area)))
     return step._unify(shape), built, moved
 
 

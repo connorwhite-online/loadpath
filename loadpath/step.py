@@ -1087,7 +1087,7 @@ def _mesh_solid(mesh, cutters, want, notes, slack=0.0):
     surfs = []
     for q in cutters:
         _shape_surfaces(q, surfs)
-    surfs = [s for s in surfs if s.kind == "cylinder"]
+    surfs = [s for s in surfs if s.kind == "cylinder"] + [q for q in cutters if getattr(q, "kind", None) == "swept"]
     keys, geo = {}, {}
     for k, s in enumerate(surfs):
         lk = keys.setdefault(s.key(), k + 1)
@@ -1155,6 +1155,9 @@ def _mesh_solid(mesh, cutters, want, notes, slack=0.0):
     sector = np.full(len(F), -1)
     for lk, s in geo.items():
         on = lab == lk
+        if s.kind != "cylinder":
+            sector[on] = 0
+            continue
         u = _uv(s, C[on])[:, 0]
         sector[on] = np.floor((u + np.pi) / (2 * np.pi / 3)).clip(0, 2).astype(int)
     same = same & (sector[A[:, 0]] == sector[A[:, 1]])

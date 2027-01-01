@@ -354,7 +354,7 @@ def label(mesh, surfs, tol=TOL):
         if not on.any():
             continue
         i = np.flatnonzero(on)
-        para = np.abs(np.einsum("ij,ij->i", fn[i], s.normal(C[i]))) > 0.995
+        para = np.abs(np.einsum("ij,ij->i", fn[i], s.normal(C[i]))) > getattr(s, "lean", 0.995)
         i = i[para]
         d = dv[F[i]].sum(axis=1)
         better = d < best[i]
@@ -1661,6 +1661,8 @@ def _pairs(V, F, lab, O, leave=None, cos_min=0.5, angle_max=FLAT):
 def _uv(s, P, ref=None):
     """(u, v) of points on exact surface `s` in OpenCascade's parameters for
     s.geom(): planes and cylinders (angle unwrapped around `ref`)."""
+    if s.kind == "swept":
+        return s.uv(P)
     if s.kind == "plane":
         X, Y = _frame(s.n)
         d = P - s.p
