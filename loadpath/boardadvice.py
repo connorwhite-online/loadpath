@@ -1816,6 +1816,14 @@ def picture(out, path: str) -> str:
     top = out["suggestions"][:4]
     shown = top or [None]
     fig, axs = plt.subplots(1, len(shown), figsize=(6.4 * len(shown), 6.6), squeeze=False)
+
+    def opening(ax, oid, by=(0.0, 0.0, 0.0), fc="#ffcc80", ec="#e65100"):
+        """Where an opening is, seen from the board."""
+        at = out["_pose"]
+        b = np.array(np.meshgrid(*np.asarray(sc.mouths[oid]["shape"].bounds(), float).T)).reshape(3, -1).T + by
+        b = ((b - at["T"]) @ at["R"])[:, :2]
+        ax.add_patch(Patch(_hull(b), fc=fc, ec=ec, lw=1.4, alpha=0.8, zorder=3))
+        ax.annotate(oid, b.max(axis=0), fontsize=7, color=ec, zorder=7)
     for i, (ax, f) in enumerate(zip(axs[0], shown, strict=True), 1):
         ax.add_patch(Patch(np.asarray(sc.outline.exterior.coords), fc="#e9f0e6", ec="#33691e", lw=1.4))
         for c in sc.cutouts:
@@ -1842,16 +1850,19 @@ def picture(out, path: str) -> str:
             ax.add_patch(Patch(new, fc="#a5d6a7", ec="#1b5e20", lw=1.8, alpha=0.75, zorder=5))
             for pts, col in f.get("_lines") or []:
                 ax.plot(*np.asarray(pts).T, color=col, lw=2.2, alpha=0.7, zorder=5)
-            if f.get("opening"):                            # where the opening is, seen from the board
-                at, o = out["_pose"], sc.mouths[f["opening"]]["shape"]
-                b = np.array(np.meshgrid(*np.asarray(o.bounds(), float).T)).reshape(3, -1).T
-                ax.add_patch(Patch(_hull(((b - at["T"]) @ at["R"])[:, :2]), fc="#ffcc80", ec="#e65100", lw=1.4, zorder=3))
-                ax.annotate(f["opening"], ((b - at["T"]) @ at["R"])[:, :2].max(axis=0), fontsize=7, color="#e65100", zorder=7)
+            if f.get("opening"):
+                opening(ax, f["opening"])
             ax.annotate("", new.mean(axis=0), old.mean(axis=0), arrowprops={"arrowstyle": "->", "color": "#1b5e20", "lw": 1.8}, zorder=7)
             import textwrap
             ax.set_title("\n".join(textwrap.wrap(f"{i}. {'hole ' if f['kind'] == 'hole' else ''}{f['ref']}: {_words(f['move'])}. Gain: " + _gained(f["gain"], f.get("with") or ()), 62)), fontsize=8.5, loc="left")
         else:
-            ax.set_title("Nothing to suggest" if out["fits"] else "No change of the board helps", fontsize=9, loc="left")
+            import textwrap
+            case = next((c for c in out["case"] if c.get("by")), None)
+            if case:
+                opening(ax, case["opening"])
+                opening(ax, case["opening"], case["by"], "#a5d6a7", "#1b5e20")
+            ax.set_title("Nothing to suggest" if out["fits"] else "No change of the board helps" if not out["case"] else
+                         "\n".join(textwrap.wrap("The board stays as it is. The case: " + out["case"][0]["say"], 62)), fontsize=9, loc="left")
         ax.set_aspect("equal")
         ax.autoscale_view()
         ax.margins(0.06)
