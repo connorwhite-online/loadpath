@@ -77,6 +77,8 @@ catch a phantom ridge or a lump before anyone looks:
   against fresh scans, rigidly rotated control nets and independent STEP
   normals on six reopened Carrera panels. Checked packed buffer reuse
   against camera normals on those faces and strided tangent grids.
+  Compared reuse of disposable spline tangents with separate normals
+  and rays on those panels, including grazing views and cropped scans.
   Compared strip-local sums
   with full-frame accumulation on those panels and a rational saddle,
   including rotated subpixels, narrow crops and final partial strips.
@@ -1022,8 +1024,8 @@ def _normal_poles(surface):
     return poles
 
 
-def _normal_lengths(n):
-    lengths = np.sqrt(np.einsum("ij,ij->i", n, n))
+def _normal_lengths(n, *, out=None):
+    lengths = np.sqrt(np.einsum("ij,ij->i", n, n), out=out)
     if not np.all(np.isfinite(lengths) & (lengths > 0)):
         raise ValueError("undefined surface normal on the zebra grid")
     return lengths
@@ -1456,7 +1458,7 @@ def zebra_scan_views(surface, width, height, cameras, angles, stripes=14, *, pha
     phase = _stripe_phase(phase)
     lights = _scan_lights(angles, stripes)
     blocks, shape, area = _scan_geometry(surface, width, height, supersample, sample_pattern, crop,
-                                         _scan_normals)
+                                         _scan_normals, reuse_tangents=True)
     return _scan_images(lights, blocks, shape, area, stripes, phase, bases=bases)
 
 
@@ -1475,7 +1477,7 @@ class ZebraGrid:
 
     def __init__(self, surface, width, height, *, supersample=1, sample_pattern="grid", crop=None):
         blocks, self._shape, self._area = _scan_geometry(
-            surface, width, height, supersample, sample_pattern, crop, _scan_normals)
+            surface, width, height, supersample, sample_pattern, crop, _scan_normals, reuse_tangents=True)
         self._normals = list(blocks)
 
     def images(self, angles, stripes=14, *, camera=None, phase=0.):
@@ -1827,11 +1829,11 @@ def _scan_setup(surface, width, height, angles, stripes, supersample, sample_pat
     else:
         basis = _scan_basis(camera)
 
-        def evaluate(a, b):
-            return _scan_reflect(_scan_normals(a, b), basis)
+        def evaluate(a, b, *, overwrite=False):
+            return _scan_reflect(_scan_normals(a, b, overwrite=overwrite), basis)
 
     blocks, shape, area = _scan_geometry(surface, width, height, supersample, sample_pattern, crop,
-                                         evaluate, interpolate_rays)
+                                         evaluate, interpolate_rays, reuse_tangents=True)
     return lights, blocks, shape, area
 
 
@@ -1906,8 +1908,8 @@ def _scan_axis(surface, axis, start, stop, size, period, preview, *, single_use)
 
 
 def _scan_geometry(surface, width, height, supersample, sample_pattern, crop, evaluate,
-                   interpolate_rays=False):
-    from .surfacing import _BASIS_CACHE_MAX_ENTRY
+                   interpolate_rays=False, *, reuse_tangents=False):
+    from .surfacing import Surface, _BASIS_CACHE_MAX_ENTRY
 
     left, top, right, bottom = _scan_bounds(width, height, crop)
     width, height = int(width), int(height)
@@ -1927,6 +1929,11 @@ def _scan_geometry(surface, width, height, supersample, sample_pattern, crop, ev
     Bv = _scan_axis(surface, "v", height-bottom, height-top, height, period, preview,
                     single_use=strata is not None and shape[1] <= step)
     poles = _normal_poles(surface)
+    # Native polynomial products own two fresh grids of three planes.
+    # Custom partials may borrow their inputs and a rational grid would
+    # retain the fourth (weight) plane in every cached strip.
+    reuse = (reuse_tangents and getattr(surface._partials, "__func__", None) is Surface._partials
+             and surface.weights is None)
 
     def offsets():
         for index in range(k*k):
@@ -1950,6 +1957,8 @@ def _scan_geometry(surface, width, height, supersample, sample_pattern, crop, ev
         grid = surface._partials(u, v, values=poles, order=1)
         if nu == 1 or nv == 1:
             return evaluate(grid[1, 0][:nu, :nv], grid[0, 1][:nu, :nv])
+        if reuse:
+            return evaluate(grid[1, 0], grid[0, 1], overwrite=True)
         return evaluate(grid[1, 0], grid[0, 1])
 
     def strips():
@@ -2034,19 +2043,33 @@ def _scan_copy_steep(target, exact, mask):
         np.copyto(dst, src, where=mask)
 
 
-def _scan_cross(a, b, *, out=None):
+def _scan_cross(a, b, *, out=None, overwrite=False):
     # Spline tangents are contiguous per coordinate. Pack XYZ together
     # for the length reduction to keep the rounding of _zebra_normals.
     ax, ay, az = np.moveaxis(a, -1, 0)
     bx, by, bz = np.moveaxis(b, -1, 0)
-    xyz = ay*bz - az*by, az*bx - ax*bz, ax*by - ay*bx
+    x = ay*bz - az*by
+    length = None
+    if overwrite:
+        # After X, only Y still needs az and bz. After Y, only Z
+        # needs the other four planes. Leave all of b free for packing.
+        y = np.multiply(az, bx, out=az)
+        y -= np.multiply(ax, bz, out=bz)
+        z = np.multiply(ax, by, out=ax)
+        z -= np.multiply(ay, bx, out=ay)
+        xyz = x, y, z
+        length = ay.ravel()
+        if out is None:
+            out = b.transpose(2, 0, 1).reshape(b.shape)
+    else:
+        xyz = x, az*bx - ax*bz, ax*by - ay*bx
     packed = np.stack(xyz, axis=-1, out=out).reshape(-1, 3)
-    return xyz, packed, _normal_lengths(packed)
+    return xyz, packed, _normal_lengths(packed, out=length)
 
 
-def _scan_normals(a, b):
+def _scan_normals(a, b, *, overwrite=False):
     """Keep each component contiguous for repeated camera transforms."""
-    xyz, packed, length = _scan_cross(a, b)
+    xyz, packed, length = _scan_cross(a, b, overwrite=overwrite)
     # Once the length reduction has read the packed triples, reuse their
     # storage for the normalized planes. The source components are separate.
     normals = packed.reshape(3, -1)
@@ -2055,10 +2078,10 @@ def _scan_normals(a, b):
     return normals
 
 
-def _scan_rays(a, b):
+def _scan_rays(a, b, *, overwrite=False):
     """Reflect the top camera's (0, 0, -1) direction over a strip of tangents."""
     # Reuse the packed cross product for the rays.
-    (x, y, z), rays, length = _scan_cross(a, b)
+    (x, y, z), rays, length = _scan_cross(a, b, overwrite=overwrite)
     length = length.reshape(z.shape)
     z /= length
     scale = -2. * z

@@ -1466,6 +1466,46 @@ def test_zebra_scan_reuses_packed_cross_products_for_normal_planes():
     np.testing.assert_array_equal(normals.T.view(np.uint64), expected.view(np.uint64))
 
 
+def test_zebra_scan_recycles_only_disposable_tangent_grids():
+    from unittest.mock import patch
+    from loadpath import surfacing
+
+    u, v = np.mgrid[:3, :3]
+    poles = np.stack((u, v, (u-1)*(v-1)/2), axis=2)
+    panel = _Panel(poles, 2, 2)
+    camera = Camera(direction="top")
+    # Two full strips and a padded singleton. Retain all the views to
+    # catch aliasing across both strip boundaries and subpixel offsets.
+    args = panel, 9, 5
+    with patch.object(surfacing, "_BASIS_CACHE_MAX_ENTRY", 4*3*5*8):
+        reference, _, _ = Q._scan_geometry(*args, 2, "rotated", None, Q._zebra_normals)
+        expected = list(reference)
+        with patch.object(Q, "_scan_cross", wraps=Q._scan_cross) as cross:
+            normals = Q.ZebraGrid(*args, supersample=2, sample_pattern="rotated")._normals
+            _, blocks, _, _ = Q._scan_setup(*args, [35.], 10.5, 2, "rotated", None)
+            rays = list(blocks)
+        for (cols, n), (_, actual), (_, reflected) in zip(expected, normals, rays, strict=True):
+            np.testing.assert_array_equal(actual.T.view(np.uint64), n.view(np.uint64))
+            target = Q._reflected_rays(n, None, camera)
+            np.testing.assert_array_equal(reflected.view(np.uint64), target.view(np.uint64))
+        for (cols, values), call in zip(normals + rays, cross.call_args_list, strict=True):
+            assert np.shares_memory(values, call.args[1]) == (cols.stop - cols.start == 4)
+
+    # A custom evaluator may return borrowed planes. A rational grid
+    # would keep a fourth plane alive for the lifetime of the snapshot.
+    class Borrowed(_Panel):
+        def _partials(self, *args, **kwargs):
+            grid = super()._partials(*args, **kwargs)
+            for part in grid.values():
+                part.flags.writeable = False
+            return grid
+
+    for surface in (Borrowed(poles, 2, 2), _Panel(poles, 2, 2, weights=1.+u+v)):
+        with patch.object(Q, "_scan_cross", wraps=Q._scan_cross) as cross:
+            (_, values), = Q.ZebraGrid(surface, 9, 5)._normals
+        assert all(not np.shares_memory(values, part) for part in cross.call_args.args)
+
+
 def test_zebra_scan_preserves_camera_rays_and_gray_transitions():
     cam = Camera(direction="top")
     u, v = np.mgrid[:3, :2]
