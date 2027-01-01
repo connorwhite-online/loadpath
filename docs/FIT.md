@@ -116,6 +116,20 @@ that is proved, by the widest flat disc the part holds against every opening, or
 board all round, is finer than the 0.11 mm that last search allows for. No maker's product fails. TinyWATCH's board (0.26 mm into its case at the USB socket on a straight pull) and the Ubo Pod's Pi are
 undecided, and TinyWATCH's back warns. The reading takes about a second on Omi, the multisensor and the NearDAP, 45 s on TinyWATCH and about 7 minutes on the Ubo Pod.
 
+**Fastenings** ([#258](https://github.com/connorwhite-online/loadpath/issues/258), tests/test_fastened.py, 2026-12-31), sound ones and faults wrong by construction, before and after:
+
+| kind | faults caught | sound ones failed |
+|---|---|---|
+| a loose M3 nut in its pocket, drawn as a part: turns, does not go in, open toward the head, shut in, too low | 0 to 6 of 6 | 0 to 0 of 2 |
+| the same nut not drawn | 6 to 6 of 6 (before, every loose nut failed) | 2 to 0 of 2 |
+| a countersunk head: no countersink, too narrow, 118 or 60 degrees, a lid thinner than the head, a flat head on a cone | 0 to 7 of 7 | 3 to 0 of 3 (the driver's way) |
+| screws in one line, a diagonal, the middle or a corner of a 2 mm lid | 0 to 4 of 4 | 0 to 0 of 3 |
+| one diameter of thread in a soft rubber | 0 to 1 of 1 | 0 to 0 of 2 |
+| `#4-40`, `10-32`, `1/4-20`, M12, M20: too tight, too loose | 4 to 10 of 10 | 5 to 0 of 5 |
+
+Nobody else has put faults to these, and no part was printed. On the makers' products no verdict on a fastening changed; the new row for the edges fails none and warns on two: TinyWATCH's back
+breaks at 58 N and the Ubo Pod's cover at 77 N of the 90 asked, by first yield at a far corner, which nobody has measured.
+
 **Shafts, bearings and joints** ([mechfit.py](../loadpath/mechfit.py), `python -m loadpath.evals.fits --mechanisms`, 2026-12-31; `loadpath interior` reads a product with `fits` or `moves` this way): seven faults in two published
 mechanisms, all caught, no false alarm on the sound versions. Open BVM's planetary gearbox (24 parts): a shaft 0.05 mm over its bearing's bore, a loose
 bearing with nothing under it, a screw 4 mm too long (2 mm still clears there), a bearing left till its carrier is on, a hex bar nothing stops. SO-ARM101 (22 bodies): a post and a
