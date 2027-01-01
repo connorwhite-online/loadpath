@@ -19,6 +19,7 @@ area is taken out before the step is read, and an area that is one STEP face is 
 meet each other at a shallow angle (`_drawn`): a designer's taper. Read on 23 designers' STEP files, no area fails (issue #221).
 The indexed plane search was checked against exhaustive scans on stepped and crowned slabs, tied planes and the reopened
 Carrera panels. The compiled box and leaf tests were compared to direct facet scans on rotated and translated planes.
+Direct neighbour walks were checked against sparse connected components on the Carrera and on curved and disconnected meshes.
 """
 from __future__ import annotations
 
@@ -180,11 +181,56 @@ def _plane_index(T, N, C, scale):
     return candidates
 
 
-def _areas(mesh):
-    """Facet groups that read as flat: [(facets, point, normal)], largest first."""
+@lru_cache(maxsize=1)
+def _component_kernel():
+    """Label the induced subgraph directly on the mesh's symmetric neighbour table."""
+    from .raster import njit
+
+    @njit(cache=True)
+    def components(on, beside, at):
+        labels = np.empty(len(on), dtype=np.intp)
+        queue = np.empty_like(on)
+        for i, facet in enumerate(on):
+            at[facet] = i
+        # Seed in facet order so area ties still favour the first component.
+        # Clear each slot when enqueued, leaving at empty for the next plane.
+        count = 0
+        for facet in on:
+            if at[facet] < 0:
+                continue
+            labels[at[facet]] = count
+            at[facet] = -1
+            queue[0] = facet
+            head, tail = 0, 1
+            while head < tail:
+                for other in beside[queue[head]]:
+                    j = at[other]
+                    if j >= 0:
+                        labels[j] = count
+                        at[other] = -1
+                        queue[tail] = other
+                        tail += 1
+                head += 1
+            count += 1
+        return labels
+
+    return components if hasattr(components, "py_func") else None
+
+
+def _sparse_labels(on, beside, at):
     from scipy.sparse import coo_matrix
     from scipy.sparse.csgraph import connected_components
 
+    at[on] = np.arange(len(on))
+    e = at[beside[on]]
+    row, col = np.nonzero(e >= 0)
+    at[on] = -1
+    return connected_components(coo_matrix((np.ones(len(row)), (row, e[row, col])), shape=(len(on),) * 2), directed=False)[1]
+
+
+def _areas(mesh):
+    """Facet groups that read as flat: [(facets, point, normal)], largest first."""
+    label, trials = _sparse_labels, 0
     N, A, C = np.asarray(mesh.face_normals), np.asarray(mesh.area_faces), np.asarray(mesh.triangles_center)
     T, adj = np.asarray(mesh.triangles), np.asarray(mesh.face_adjacency)
     free, out = A > 1e-9, []
@@ -215,11 +261,12 @@ def _areas(mesh):
             on = on[np.abs((T[on] - c) @ n).max(1) < BAND]
             if A[on].sum() < 0.1 * LEAST:
                 break
-            at[on] = np.arange(len(on))
-            e = at[beside[on]]
-            row, col = np.nonzero(e >= 0)
-            at[on] = -1
-            lab = connected_components(coo_matrix((np.ones(len(row)), (row, e[row, col])), shape=(len(on),) * 2), directed=False)[1]
+            # Compiling the walk took 0.33 s and saved about 170 us per
+            # trial on small graphs. Spare short checks that startup cost.
+            trials += 1
+            if trials == 2000:
+                label = _component_kernel() or label
+            lab = label(on, beside, at)
             new = on[lab == np.bincount(lab, A[on]).argmax()]
             if got is not None and len(new) == len(got) and (new == got).all():
                 break

@@ -88,6 +88,26 @@ def test_deep_plane_index_culls_mixed_leaves_without_losing_band_neighbours():
     assert np.array_equal(ids[inside[ids]], np.flatnonzero(free & (normals @ n > cos) & inside))
 
 
+def test_plane_components_keep_area_ties_and_forget_the_previous_bridge():
+    from loadpath.flatfaces import _component_kernel, _sparse_labels
+
+    # Two interleaved strips joined only through facet 4, plus an island.
+    # The rows include the same self padding as a mesh with open edges.
+    beside = np.array([[2, 0], [3, 1], [0, 4], [1, 4], [2, 3], [5, 5]])
+    at = np.full(len(beside), -1)
+    all_ids = np.arange(len(beside))
+    split = np.array([0, 1, 2, 3, 5])
+    for label in (_sparse_labels, _component_kernel()):
+        if label is None:
+            continue
+        assert label(all_ids, beside, at).tolist() == [0, 0, 0, 0, 0, 1]
+        lab = label(split, beside, at)
+        assert lab.tolist() == [0, 1, 0, 1, 2]
+        areas = np.bincount(lab, [2., 3., 4., 3., 5.])
+        assert split[lab == areas.argmax()].tolist() == [0, 2]
+        assert (at == -1).all()
+
+
 def test_a_step_face_must_have_strictly_more_than_nine_tenths_in_the_area():
     # Two separated patches of one STEP face split its area 90/10.
     # Only the independent 100 mm² face contributes a reading.
