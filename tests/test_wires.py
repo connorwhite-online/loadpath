@@ -28,6 +28,11 @@ def test_cable_library():
     # a loose bundle: n times one wire (they slip), and its rule goes by one wire
     b = W.cable({"type": "bundle", "wires": 3, "awg": 26, "insulation": "pvc"})
     assert abs(b.EI1 - 3 * w.EI1) < 1e-9 * w.EI1 and abs(b.rmin_static - w.rmin_static) < 1e-9 and b.od > w.od
+    # said how wide the bundle is: still three thin wires, not three as wide as all of it; and thinner ones where they would not fit
+    for od, one in ((2.5, w.od), (2.0, 2.0 / (1.15 * 3 ** 0.5))):
+        c = W.cable({"type": "bundle", "wires": 3, "awg": 26, "insulation": "pvc", "od": od})
+        single = W.cable({"type": "wire", "awg": 26, "insulation": "pvc", "od": one})
+        assert c.od == od and abs(c.rmin_static - 3 * one) < 1e-9 and abs(c.EI1 - 3 * single.EI1) < 1e-9, (od, c)
     f = W.cable("ffc-10x0.5")
     assert f.kind == "flat" and f.EI2 > 1e3 * f.EI1 and abs(f.rmin_static - 10 * f.thickness) < 1e-9
     assert len(f.offsets()) >= 3 and f.max_twist is not None
