@@ -13,6 +13,10 @@ A hole drawn deeper than the wall (`depth`) has a lining, and that has to stand 
 short of the hole's drawn floor, that length is not as drawn, step or no step. On 2026-12-31 the room made for a board case's USB port had
 taken half the lining of the two button holes beside it. Its ends were clean steps, so the edge alone read 0%; now both read 50 to 60%.
 
+The lip that stands beside a hook's pocket ends half a millimetre past it, where neither reading goes (`lip_ends`): just inside that end, going out
+from the lip's inner face, nothing may be missing before the wall. On 2027-01-01 a puck scored 11 of 11 with four of its eight ends bitten into and a
+0.3 mm post left standing; those four read 11 to 43%, the others 0.
+
 Checked on 2026-12-31 by eye against close-ups. Drawn edges read 0: every opening of the makers' room sensor and pendant, and of our pendant.
 A puck whose base the general optimizer had filled read 3% at its port and 5 to 28% at its six pockets. One false alarm is known: TinyWATCH's own
 USB port reads 11%, because its slot runs through a wall that curves away, where thickness changes on a clean edge too.
@@ -99,6 +103,24 @@ def _left(part, tool, axis, sign, at):
     P, f = trimesh.sample.sample_surface_even(tool, 2000, seed=0)
     keep = sign * (P[:, axis] - at) > OFF
     return float(part.contains((P - OFF * tool.face_normals[f])[keep]).mean()) if keep.any() else 0.0
+
+
+def lip_ends(part, ends, deep=1.2):
+    """`ends`: [{"id", "at": where the lip's end meets the wall's inner face at the joint, "along": into the lip, "inward": off the wall, "into": into
+    the half}], all unit vectors. The share of each end's foot, `deep` mm down from the joint, that is missing between its inner face and the wall.
+    An end with no lip at it is not reported."""
+    rows = []
+    U, S = np.arange(4.0, -0.25, -0.02), np.arange(0.15, deep + 1e-9, 0.15)
+    for e in ends:
+        at, along, out, into = (np.asarray(e[k], float) for k in ("at", "along", "inward", "into"))
+        P = at + OFF * along + U[None, :, None] * out + S[:, None, None] * into
+        there = part.contains(P.reshape(-1, 3)).reshape(len(S), len(U))
+        seen = np.maximum.accumulate(there, axis=1)              # from the first material on, out to the wall
+        if not there.any() or not (there & (U > 0.5)).any():
+            continue
+        share = float((seen & ~there).sum() / seen.sum())
+        rows.append({"id": e["id"], "kind": "lip end", "ragged": round(share, 3), "ok": bool(share <= RAGGED)})
+    return rows
 
 
 def rims(part, openings, pockets=(), skin=1.6) -> dict:

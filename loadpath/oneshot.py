@@ -721,7 +721,7 @@ def _edges(out, prod, stl, enc):
 
     import trimesh
 
-    from .rimcheck import rims
+    from .rimcheck import lip_ends, rims
     from .shapes import shape_from_spec
 
     if not stl:
@@ -742,8 +742,17 @@ def _edges(out, prod, stl, enc):
             into = ("+" if (n[0] == "-") == (home == "base") else "-") + n[-1]
             found += rims(halves[home], [], [{"id": s["id"], "tool": trimesh.Trimesh(m.vert_properties[:, :3], m.tri_verts), "inward": into,
                                               "at": at[s["id"]]["at"]["xyz".index(n[-1])]}])["rims"]
+    snaps, lip = split.get("snaps") or {}, split.get("lip") or {}
+    if "base" in halves and lip.get("clearance") and snaps.get("width") and snaps.get("form") not in ("lip", "wall"):      # (bars in the lip have ends of their own)
+        ends, up = [], np.eye(3)["xyz".index(n[-1])] * (-1 if n[0] == "-" else 1)
+        for s in at.values():
+            u, half = np.asarray(s["inward"], float), 0.5 * snaps["width"] + lip["clearance"] + 0.5      # where `shells` ends the lip
+            w = np.cross(up, u)
+            ends += [{"id": f"lip by {s['id']}, {'one' if sg > 0 else 'other'} side", "at": np.asarray(s["at"]) + sg * half * w, "along": sg * w,
+                      "inward": u, "into": -up} for sg in (1, -1)]
+        found += lip_ends(halves["base"], ends)
     bad = sorted((r for r in found if not r["ok"]), key=lambda r: -r["ragged"])
-    return {"ok": not bad, "rims": found, "value": f"{len(found) - len(bad)} of {len(found)} openings and pockets have clean edges"
+    return {"ok": not bad, "rims": found, "value": f"{len(found) - len(bad)} of {len(found)} openings, pockets and lip ends have clean edges"
             + (f"; ragged: {', '.join('%s %.0f%%' % (r['id'], 100 * r['ragged']) for r in bad)}" if bad else "")}
 
 

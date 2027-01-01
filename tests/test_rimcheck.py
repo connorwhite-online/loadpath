@@ -98,3 +98,19 @@ def test_a_side_down_a_rounded_wall_is_a_slope_and_a_torn_one_is_not():
     torn = fall.copy()
     torn[45:65:4] += 1.5
     assert _wander(torn, True) > 1.0
+
+
+def test_a_bite_out_of_the_lips_end_is_seen():
+    """A puck passed with a 0.5 mm notch between the lip's foot and the wall, half a millimetre past the pocket `rims` walks round."""
+    import manifold3d as m3d
+
+    from loadpath.rimcheck import lip_ends
+    from loadpath.shapes import trimesh_from_manifold
+
+    def box(lo, hi):
+        return m3d.Manifold.cube([b - a for a, b in zip(lo, hi)]).translate(lo)
+    half = box([-20, 0, -8], [20, 1.2, 0]) + box([4, -1.8, -1.5], [20, 0.3, 1.6])          # a wall, and a lip from x = 4 on with its foot in it
+    end = {"id": "end", "at": [4, 0, 0], "along": [1, 0, 0], "inward": [0, -1, 0], "into": [0, 0, -1]}
+    whole, bitten = (lip_ends(trimesh_from_manifold(m), [end])[0] for m in (half, half - box([3, -0.6, -2], [4.8, 0, 0.1])))
+    assert whole["ok"] and whole["ragged"] == 0 and not bitten["ok"] and bitten["ragged"] > 0.2, (whole, bitten)
+    assert not lip_ends(trimesh_from_manifold(half), [{**end, "at": [-10, 0, 0]}])              # no lip there

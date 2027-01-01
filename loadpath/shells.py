@@ -1530,6 +1530,8 @@ def _lip_mesh(ext, cut, t, c, w, h, root, gaps: list, room: bool, step=0.15, tal
         opened = grey_erosion(grey_dilation(plan, footprint=disc), footprint=disc)
         lost, n_ = label((plan < 0) & (opened >= 0))
         big = np.bincount(lost.ravel(), minlength=n_ + 1) * step ** 2 > 0.25 * rad ** 2
+        # (beside a part only: a gap's own corner, sharper than square where the lip curves, was bitten off and its foot with it)
+        big &= np.isin(np.arange(n_ + 1), lost[off < w + (least or w) + c])
         big[0] = False
         if big.any():
             near = distance_transform_edt(~big[lost]) * step < rad
@@ -2163,6 +2165,9 @@ def _bar_meshes(ext, cut, t, c, f, B, side, root, step=0.15, span=None) -> dict 
     return got if all(v is not None for v in got.values()) else None
 
 
+SHARP = 0.7     # of r^2: what a circle of radius r leaves in a corner of 60 degrees, cot(30) - pi/3; 0.215 in a square one
+
+
 def _no_slivers(m, whole, n, w, over):
     """A lip (manifold) without what a cut has left thinner than itself, `w`, where it stands free: over = (from, to) along n,
     past a flat cut. whole: the lip before the cut, whose own corners stay."""
@@ -2177,8 +2182,8 @@ def _no_slivers(m, whole, n, w, over):
     def opened(c):                              # (round: a square join grows a wedge's sharp tip back)
         return c.offset(-r, m3d.JoinType.Miter, 4.0).offset(r + 0.02, m3d.JoinType.Round, 2.0, 48)
 
-    def corners(c0):                            # its own square ones: a circle in a sharper one leaves more than 0.215 r^2
-        return sum((q for q in (c0 - opened(c0)).decompose() if q.area() < 0.25 * r * r), m3d.CrossSection())
+    def corners(c0):                            # its own, to 60 degrees (a gap cut square across a lip that curves): a circle in one leaves
+        return sum((q for q in (c0 - opened(c0)).decompose() if q.area() < SHARP * r * r), m3d.CrossSection())
 
     def thin(a, b):                             # what is thinner anywhere from a to b
         out = m3d.CrossSection()

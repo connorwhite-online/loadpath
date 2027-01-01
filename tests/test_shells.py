@@ -828,6 +828,24 @@ def test_a_hook_standing_across_the_layers_holds_by_their_bond():
     assert abs(along["strength"] / by_hand - 1.0) < 1e-6 and across["strength"] < 0.8 * along["strength"]
 
 
+def test_a_lip_cut_where_it_curves_keeps_its_end_and_foot():
+    """A gap square to the wall cuts a curved lip at 70 degrees. That corner was taken for a splinter: rounded off, and a bite out of its foot."""
+    import trimesh
+
+    from loadpath import shells
+    from loadpath.shapes import MeshShape, shape_from_spec
+    ext = MeshShape(trimesh.creation.cylinder(20, 20, sections=720))
+    gap = {"type": "box", "min": [-7, 0, -4], "max": [7, 30, 4]}                            # at the lip, 7 in 18: 23 degrees off square
+    far = shape_from_spec({"type": "box", "min": [-5, -17.5, -8], "max": [5, -5, -3]})       # a part that takes the lip on the other side
+    lip = dict(t=1.2, c=0.4, w=1.2, h=1.6, root=1.5, room=False, least=1.2)
+    cut = shells._Cut([0, 0, 1], 0.0)
+    whole = shells._lip_mesh(ext, cut, gaps=[], **lip)
+    got = shells._off_parts(shells._lip_mesh(ext, cut, gaps=[gap], bodies=[(far, True)], **lip), [], [0, 0, 1.0], 1.2, (0.0, 1.6))
+    P = np.array(np.meshgrid(np.arange(7.15, 9, 0.05), np.arange(14, 19, 0.05), [-1.0, -0.3, 0.8])).reshape(3, -1).T
+    lost = whole.contains(P) & ~got.contains(P)
+    assert lost.mean() < 1e-3, P[lost][:5]
+
+
 def test_a_lip_leaves_a_part_its_play():
     """A dev board's lip, 1.8 mm thick in 1.7 mm beside the board, was cut to the board itself and touched it all round."""
     import manifold3d as m3d

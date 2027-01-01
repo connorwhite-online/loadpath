@@ -84,6 +84,8 @@ The last column is of 2026-12-31 with corners, rims and chamfers read side by si
 | 2027-01-01 | sensor puck, main 9ec09a52, 24 min on GitHub | 10 of 11 | Every part held, four snaps, 1.76 of 1.5 on the weaker half, clean openings. Interior 65 of 67: a groove 0.1 mm deep beside the lip, since fixed |
 | 2027-01-01 | room sensor, main 9ec09a52, 85 min on GitHub | 6 of 11 | Every part placed, halves join. Ribs hold the cover to 1.47 of 1.5 at a snap, so the general optimizer was asked, and stopped on a load that touches nothing |
 | 2027-01-01 | watch, main 9ec09a52, 54 min on GitHub | 5 of 11 | The battery has no place: 0.46 mm too little height between display, board and back |
+| 2027-01-01 | sensor puck, main 4215b206, 29 min on GitHub | 11 of 11, and wrong | The groove by the lip is gone; interior 68 of 68, 1.76 of 1.5 on the weaker half. Seen close up, four of the lip's eight ends have a notch at the foot, which `edges` did not read and now does (10 of 11), and the base's two long ribs change height in steps and swoops |
+| 2027-01-01 | pendant, main 4215b206, 19 min on GitHub | 10 of 11 | Interior 63 of 67: the board has 0.04 mm of play along its height, a quarter of the base's inner wall is lumpy, one slot would hold powder, one edge in saw teeth for 7 mm |
 
 The rows before `8 of 11` were scored out of nine, before `detail` and `edges`. The puck of those rows had a square port and a box for a socket, our own
 drawing's fault; `edges` fails all six of its snap pockets and the port. It has since been redrawn with a real USB-C receptacle.
