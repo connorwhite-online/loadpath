@@ -70,7 +70,7 @@ from scipy import ndimage
 
 __all__ = ["expand_shroud", "envelope_sdf", "write_shroud", "DEFAULTS"]
 
-VERSION = 5
+VERSION = 6
 FAIR_VERSION = 2         # of form "fair" alone (fairbody.py): 2, never hollowed by the loads
 DEFAULTS = {
     "thickness": 2.0,        # mm of skin
@@ -175,6 +175,11 @@ def _smin(a, b, k):
 # radius r on a member of diameter d holds Kt near 1.2 at r/d = 0.3 and
 # gains little past it (Peterson's charts, stepped bar in bending)
 _FILLET_RATIO = 0.3
+# how far the envelope is faired after its shape steps, times `smooth`, and
+# then how much wider than that the interfaces' root fillets are: each is
+# tried while the last one scored better
+FAIRINGS = (0.25, 0.5, 1.0, 1.5)
+ROOTS = (1.0, 1.5, 2.0, 3.0)
 # the G2 union's tightest radius at a right angle is 0.2526 k (reconstruct,
 # G2_SCALE): a root fillet nowhere tighter than r takes k = r / 0.2526, and
 # runs out 1.16 r along each surface where a circular one runs r
@@ -317,11 +322,6 @@ def envelope_sdf(solid_fn, study, opts: dict, pitch: float, refine=None):
     F = _hold_need(F, parts).astype(np.float32)
     if refine is not None and int(opts.get("rounds", 0)) > 0:
         F, rinfo = refine(F, lo, pitch, parts)
-        # faired after the steps: each moved the surface by a velocity read
-        # on the coarse analysis grid, and together they leave waves a few
-        # cells long (the arm link's top read as rippled close up)
-        F = ndimage.gaussian_filter(F, sigma=max(0.25 * sm, pitch) / pitch, mode="nearest")
-        F = _blend(F, parts, min(k, 1.0))
     else:
         rinfo = None
     inside = F <= 0
@@ -482,8 +482,40 @@ def _refiner(study, opts, seed_pitch, seed_solid=None):
             F, cur = best[0], best[1]
             hist.append({"round": r, "quantile": best[2], "step": h,
                          **{k: cur[k] for k in ("J", "compliance", "skinVolume")}})
-        return F, {"rounds": rounds, "pitch": read.pitch, "step": step, "history": hist,
-                   "seedCompliance": read.seed, "targetCompliance": read.target}
+        # faired after the steps: each moved the surface by a velocity read on
+        # the coarse analysis grid, and together they leave waves a few cells
+        # long (the arm link's top read as rippled close up). How far is the
+        # skin's own call, by the score the steps go by: a skin carries load
+        # by lying smooth, so fairing by more than the least that takes the
+        # grid's waves out went on making the drone canopy's skin stiffer and
+        # its surface smaller, up to four times that width.
+        # Fairing that far also takes away the flare the steps gave the skin
+        # round each mount, and the canopy's posts read as stubs stuck on: so
+        # their root fillets are then widened by the same score.
+        def judged(G, width, root):
+            p = {**parts, "fillets": [(g, r * root) for g, r in parts["fillets"] or ()]}
+            G = _blend(G, p, min(parts["k"], 1.0))
+            ev = evaluate(G)
+            tried.append({"width": width, "root": _FILLET_RATIO * root,
+                          **{k: ev[k] for k in ("J", "compliance", "skinVolume")}})
+            return G, tried[-1]
+
+        tried, best = [], None
+        for w in FAIRINGS:
+            w *= float(opts["smooth"])
+            G = ndimage.gaussian_filter(F, sigma=max(w, pe) / pe, mode="nearest")
+            new = judged(G, w, 1.0)
+            if best is not None and new[1]["J"] >= best[1]["J"] * (1 - 2e-3):
+                break
+            best, faired = new, G
+        for root in ROOTS[1:] if parts["fillets"] else ():
+            new = judged(faired, best[1]["width"], root)
+            if new[1]["J"] >= best[1]["J"] * (1 - 2e-3):
+                break
+            best = new
+        return best[0], {"rounds": rounds, "pitch": read.pitch, "step": step, "history": hist, "fairing": tried,
+                         "fairedBy": best[1]["width"], "rootFillet": best[1]["root"],
+                         "seedCompliance": read.seed, "targetCompliance": read.target}
 
     return run
 
