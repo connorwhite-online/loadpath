@@ -121,8 +121,8 @@ Contiguous derivative columns are checked against sample-major jets
 on rectangular grids and six reopened Carrera windows.
 Optional curvature comb repair is checked on projected height scans
 and the six reopened Carrera windows with screen-space reflection losses.
-The final polish is checked for returning turns and visible bumps on
-the Carrera windshield and for rollback of the triangle certificate.
+Polish rollback is checked against shorter fits of the reopened Carrera
+windshield and independent triangle certificates after dense rejections.
 The extra turn check during higher-power fitting is checked against
 the rear glass at independent comb densities after STEP export.
 """
@@ -888,8 +888,8 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
     keeping the sampled comb regular and the three-point Gauss integral
     of curvature variation below its starting value. Shorten polishing
     steps that fail the default turn check or grow a bump to or beyond
-    KINK_DEG. Repeat the check on the finest nested grid at the end,
-    keeping the first repair if it fails. Repair can leave a visible
+    KINK_DEG. Keep the last polish that also passes on the finest
+    nested grid, or the first repair if none pass. Repair can leave a visible
     bump. Stripe energy can increase relative to the irregular fit.
     repairStatus is 'skipped', 'accepted' or 'fallback'. A failed repair
     returns the original projected net, which may still have extra turns.
@@ -1301,18 +1301,28 @@ def fit(points, axis, band=.5, *, poles=(12, 12), energy="highlight", rounds=6, 
                             return np.sum(curvature(basis @ c)**2)
 
                         ceiling = variation(start)
-                        repaired, bound = heights, check
-                        inspect = _repair_screen(trial_face(repaired))
+                        inspect = _repair_screen(trial_face(heights))
+                        polished = []
 
                         def preserve(h):
                             return variation(h) < ceiling and regular(h, inspect)
 
-                        heights = _refine(heights, project, basis, residual, origin, Ts, transform,
-                                          refine - 1, None, certify, screen=preserve)
-                        # Measure bump angles on the dense grid only once,
-                        # outside the line search and triangle retries.
-                        if heights is not repaired and not inspect(trial_face(heights), _MIDPOINT_GRID):
-                            heights, check = repaired, bound
+                        def certify_polish(h):
+                            if certify is not None and not certify(h):
+                                return False
+                            polished.append((h, check))
+                            return True
+
+                        bound = check
+                        _refine(heights, project, basis, residual, origin, Ts, transform,
+                                refine - 1, None, certify_polish, screen=preserve)
+                        # Accepted steps decrease the combined loss. Check
+                        # the best first, outside line search and retries.
+                        check = bound
+                        for candidate, certificate in reversed(polished):
+                            if inspect(trial_face(candidate), _MIDPOINT_GRID):
+                                heights, check = candidate, certificate
+                                break
             else:
                 # Start with the fourth power. A direct jump to the sixth
                 # can concentrate the correction at a few extreme samples.

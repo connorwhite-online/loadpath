@@ -9097,6 +9097,24 @@ stayed below 0.499918 mm at 0.00001 mm precision. The windows are open
 and separate. The largest reflection peaks across the car windows are
 still on the doors.
 
+With `--refine 4`, the last polish can pass the default check but grow
+a visible bump at 143 stations. Check accepted steps in reverse order
+at that density. Each step reduced the combined loss, so the first
+passing one gives the lowest loss among those polishes. Restore its
+triangle certificate with it. If all fail, keep the initial repair.
+
+Against `a1a0187f`, the two-axis windshield now matches the two-step
+fit after STEP readback. The worst turn count fell from two to one at
+the default density and at 65, 129, 143 and 257 stations. The default
+bump fell from 2.009° to 1.674° and the 143-station bump from 1.968°
+to 1.950°. At 65 it rose from 1.801° to 1.859°. The 1° limit still
+fails. The combined loss fell 2.7% on 16-point Gauss quadrature per
+span, but peak angular stripe variation over 32 lights starting at 0°
+on 512 × 512 midpoints rose from 20.67 to 21.99 µrad/mm². The other
+five two-axis nets were identical. Extra dense checks took the six
+fits from 457 to 488 ms (median wall time over 12 alternating warm
+pairs on one CPU, excluding STEP and grading).
+
 ## Refining the guarded angular fit
 
 `OPENBLAS_NUM_THREADS=1 python bench/porsche_reflection.py porsche.glb out --guard --refine 1 --repeats 3`

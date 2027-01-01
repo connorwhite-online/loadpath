@@ -6027,6 +6027,25 @@ def test_comb_repair_keeps_the_certificate_of_the_last_accepted_net():
     np.testing.assert_array_equal(kept.poles, first.poles)
     assert kept.fit["trianglePeak"] == first.fit["trianglePeak"]
 
+    # Two later steps clear the default screen but fail the dense one.
+    # The earlier polish still has its own valid triangle certificate.
+    rejected = []
+
+    def accept_earlier(face, grid=None):
+        if grid is None:
+            return True
+        trial = panelerror.triangle_peak(face, samples[:4, 2:], triangles, samples[:4, :2], .00005)
+        if trial == peak:
+            return True
+        rejected.append(trial)
+        return False
+
+    with patch.object(highlight, "_repair_screen", return_value=accept_earlier):
+        kept = highlight.fit(points, **dict(opts, refine=4))
+    assert len(rejected) == 2 and rejected[0] != rejected[1]
+    np.testing.assert_array_equal(kept.poles, result.poles)
+    assert kept.fit["trianglePeak"] == peak
+
     with patch.object(panelerror, "_triangle_peak", limited):
         kept = highlight.fit(points, **opts)
     assert kept.fit["repairStatus"] == "accepted"
