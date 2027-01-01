@@ -93,10 +93,10 @@ this was written, nothing in loadpath read a list, so every column was zero:
 | product | list lines sorted right | parts found | worst size error on an axis | openings given to the right part | questions that stop it |
 |---|---|---|---|---|---|
 | TinyWATCH S3 | 9 of 9 | 3 of 4 | 0.01 mm | 5 of 5 | 3 |
-| room multisensor | 54 of 55 | 2 of 2 | 14.5 mm | 4 of 4 | 3 |
+| room multisensor | 54 of 55 | 2 of 2 | 0.2 mm | 4 of 4 | 3 |
 | Omi pendant | 84 of 88 | 4 of 6 | 1.7 mm | 0 of 2 | 5 |
 | Ubo Pod | 6 of 8 | 3 of 3 | 8.6 mm | 10 of 10 | 4 |
-| Near-DAP case | 5 of 5 | 1 of 1 | 10.5 mm | 6 of 6 | 3 |
+| Near-DAP case | 5 of 5 | 1 of 1 | 7.3 mm | 6 of 6 | 3 |
 
 The questions were 5, 5, 15, 10 and 5 until the same day (#248); the Ubo's three boards are one stack since #247. The parts and openings are counted after the questions are answered. From the form and the list alone it was 9 of 16 parts and 11 of 27 openings before the stacks.
 
@@ -105,8 +105,8 @@ openings once answered, and no plan that placed every part. Those are the number
 
 Each question was answered from the maker's documents where they do, else what was offered was accepted, and both are in `answers.json`; three sizes there (the
 watch's display, the multisensor's air sensor, no maker's figure read) are the ones our own interior cases assume. Every figure in all five briefs had its source.
-The large size errors are what a list cannot hold: the multisensor's board file has no radar or carbon monoxide module on it, the Near-DAP board's documents
-give no height for its headers, and the Omi's motor is bigger in its CAD than on its own list. For the Ubo's side board the 8.6 mm is the other way round: our
+The multisensor was 14.5 mm short until its sockets had their modules on (#280), and the Near-DAP board 10.5 mm until its USB-C stood on it (#282). What is left is what a list
+cannot hold: the Near-DAP board's documents give no height for its headers, and the Omi's motor is bigger in its CAD than on its own list. For the Ubo's side board the 8.6 mm is the other way round: our
 interior case trims it, and the size read here is the whole file's.
 
 Of the 186 lines to be placed in 30 published lists, 66 come back drawn: 2 with every figure from a source, 45 with something assumed and said,
