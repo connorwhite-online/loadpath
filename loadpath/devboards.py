@@ -519,7 +519,7 @@ _HEADS = re.compile(r"\b(?:button|pan|flat|cap|round|cheese|truss|wafer|counters
 _BOARD = re.compile(r"\b(pcbas?|pcbs?|(?:circuit |main ?|mother)?boards?)\b", re.I)
 _CASE = set("case housing enclosure shell lid cover back bottom top front base half halves body box seam closure".split())
 _PLAIN = set("the and with for into from through mount mounts mounting mounted printed print small large black white steel stainless brass nylon metal plastic part parts unit module "
-             "kit set pack type size length long short each screw screws bolt bolts nut nuts washer washers machine thread threaded inch style assembled included layer version".split())
+             "kit set pack type size length long short each alloy oxide zinc plated coated hex drive socket torx degree fully coarse pitch grade class head quantity various low profile screw screws bolt bolts nut nuts washer washers machine thread threaded inch style assembled included layer version".split())
 
 
 def _nouns(text) -> set:
@@ -564,7 +564,8 @@ def screws_for(part, lines, own=None, closing=None) -> dict | None:
         # a word that is a case's as well as a part's ("speaker enclosure") is the part's only where the rest of its name is there too
         whose = next((k for k, w in others if (w - _CASE) & words and _line(k, "role") != "on-board"), None)
         blank = re.search(r"\bscrews\b", text, re.I) and (_line(li, "quantity") or 1) == 1                                             # "Speaker enclosure screws", and no number
-        rows.append({"li": li, "n": _line(li, "n"), "size": size, "long": th[1], "fits": fits, "board": bool(_BOARD.search(text) or words & (own_words - _CASE)), "whose": whose,
+        # says: words that are about something, so the row is not silent: "2 for the adjustable dovetail mount"
+        rows.append({"li": li, "says": bool(words - own_words), "n": _line(li, "n"), "size": size, "long": th[1], "fits": fits, "board": bool(_BOARD.search(text) or words & (own_words - _CASE)), "whose": whose,
                      "onto": whose is not None and bool(_BOARD.search(f"{text} {_line(whose, 'text') or ''}")), "enough": blank or (_line(li, "quantity") or 1) >= len(fits),
                      "closes": li is closing or bool(re.search(r"\bclos(?:es?|ing|ure)\b", text, re.I)), "nuts": [h for h in nuts if h["screw"] == size]})
 
@@ -590,9 +591,9 @@ def screws_for(part, lines, own=None, closing=None) -> dict | None:
         if r["closes"] and r["fits"] and r["board"] and r["size"] in spot:
             return {**none, "how": "assumed", "whose": "the screws that close the housing", "n": r["n"], "why": said(r)}
     for r in rows:
-        if r["fits"] and not r["whose"] and not r["closes"] and not (_nouns(_HEADS.sub(" ", str(_line(r["li"], "text") or ""))) & _CASE) and r["enough"] and not short(r) and r["size"] in spot:
+        if r["fits"] and not r["says"] and not r["whose"] and not r["closes"] and r["enough"] and not short(r) and r["size"] in spot:
             return mount(r, "assumed", f"{said(r)}: the list does not say what they hold; they are the size of its holes and enough for them")
-    few = next((r for r in rows if r["fits"] and not r["whose"] and not r["closes"] and (short(r) or not r["enough"])), None)
+    few = next((r for r in rows if r["fits"] and not r["whose"] and not r["closes"] and (r["board"] or not r["says"] and r["size"] in spot) and (short(r) or not r["enough"])), None)
     return {**none, "why": "the list has no screws for them" + ("" if few is None else f": row {few['n']}'s are {few['long']:g} mm long and the board is {t:g} thick" if short(few) else
                                                                f": row {few['n']} has {_line(few['li'], 'quantity')} for {len(few['fits'])} holes")}
 

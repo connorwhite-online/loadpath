@@ -325,19 +325,60 @@ def test_the_list_tells_what_the_board_does_not(tmp_path):
     assert not on.settled
 
 
-def test_what_holds_the_board_and_what_it_gives_off_come_with_it(tmp_path):
-    """The part has the screw holes, the copper, the sockets and the watts that kicad.enclosure_components reads off the same file."""
-    of = lambda b, **k: devboards.on_board([], {"file": str(b), **k}, known=lambda _: None)[0].part
-    part, (own, *rest) = of(BOARD), kicad.enclosure_components({"id": "b", "kicad": BOARD}, None, str(tmp_path))[0]
-    assert part.component["mount"]["type"] == "holes" and part.component["mount"] == own["mount"] and part.value("conductivity") == own["conductivity"]
-    assert {q["id"]: (q["at"], q["direction"]) for q in part.component["ports"]} == {c["id"][2:]: (c["ports"][0]["at"], c["ports"][0]["direction"]) for c in rest if c.get("ports")}
-    hot = of(BOARD, power={"U1": 0.3, "U2": 0.2}, maxTemp={"U1": 85, "U2": 70})
-    assert hot.value("watts") == 0.5 and hot.value("maxTemp") == 70 and not hot.missing
-    # a part that makes heat, with no figure for it, is a question and never a number
-    f = tmp_path / "b.kicad_pcb"
-    f.write_text("\n".join(x for x in open(BOARD).read().splitlines() if '"Power"' not in x))
-    cold = of(f)
-    assert "watts" not in cold.figures and [m["what"] for m in cold.missing] == ["watts"] and "U2" in cold.missing[0]["why"]
+def _holed(tmp_path, *more):
+    """The test board with `more` footprints on it: (name, reference, x, y, drill) in KiCad's place."""
+    f = tmp_path / "h.kicad_pcb"
+    extra = "".join(f'(footprint "{n}" (layer "F.Cu") (at {x} {y}) (property "Reference" "{r}" (at 0 0) (layer "F.SilkS")) (pad "" np_thru_hole circle (at 0 0) (size {d} {d}) (drill {d}) (layers "*.Cu" "*.Mask")))\n'
+                    for n, r, x, y, d in more)
+    text = open(BOARD).read().rstrip()
+    f.write_text(text[:-1] + extra + ")")
+    return f
+
+
+def test_a_kicad_boards_holes_heat_and_ports_come_with_it_and_a_hole_that_takes_no_screw_does_not(tmp_path):
+    b = kicad.load_board({"kicad": {"file": BOARD, "power": {"U2": 0.4}}})
+    chip, (x0, y0) = next(p for p in b["parts"] if p["ref"] == "U1"), b["origin"]
+    over = [round(x0 + chip["at"][0], 2), round(y0 - chip["at"][1], 2)] if "at" in chip else [x0 + np.mean(chip["plan"], axis=0)[0], y0 - np.mean(chip["plan"], axis=0)[1]]
+    f = _holed(tmp_path, ("lib:ToolingHole_3.2mm", "H8", x0, y0 + 9, 3.2), ("MountingHole:MountingHole_2.7mm_M2.5", "H9", *over, 2.7))
+    on, _ = devboards.on_board([], {"file": str(f), "power": {"U2": 0.4}}, known=lambda _: None)
+    p, own = on.part, [h for h in b["holes"] if h["screw"]]
+    assert own and [h["at"] for h in p.component["mount"]["holes"]] == [h["at"] for h in own] and p.component["mount"]["thickness"] == b["thickness"]
+    told = {h["ref"]: h.get("why") for h in p.value("holes")}
+    assert "Tooling" in told["H8"] and "U1" in told["H9"] and len(told) == len(own) + 2 and p.figures["holes"].kind == "cad"
+    assert p.value("conductivity") == b["conductivity"] and p.figures["conductivity"].kind == "assumed"
+    assert p.value("watts") == pytest.approx(0.75) and p.figures["watts"].kind == "given" and not [m for m in p.missing if m["what"] == "watts"]      # U1's own field, 0.35
+    assert {q["id"]: q["direction"] for q in p.component["ports"]}["J1"] == "-y"
+    # what only the file says is its own, and the question names what else makes heat
+    cold = devboards.on_board([], BOARD, known=lambda _: None)[0].part
+    assert (cold.value("watts"), cold.figures["watts"].kind) == (0.35, "cad") and "U2" in next(m for m in cold.missing if m["what"] == "watts")["why"]
+
+
+PI = "| Item | Qty | Notes |\n|---|---|---|\n| Raspberry Pi 4 Model B | 1 | |\n"
+
+
+@pytest.mark.parametrize("rows, how, screwed, whose", [
+    ("", None, False, None),
+    ("| M2.5 Screws | 8 | PCB mounting |", "given", True, None),
+    ("| M2x5mm Screws | 4 | Secure the board to the case |", "given", True, None),
+    ("| M2.5x6 button head screws | 40 | |\n| Case button | 3 | 3D printed |", "assumed", True, None),
+    ("| Speaker enclosure | 1 | 3D printed, mounts to the PCB |\n| Speaker enclosure screws | | M2.5x6mm button head screws |", "assumed", False, "Speaker enclosure"),
+    ("| Servo | 1 | SG90 |\n| M2.5 x 5mm machine screws | 10 | Servo horn attachment only |", None, False, None),
+    ("| M2.5x12mm bolt | 7 | 2 for the adjustable dovetail mount |", None, False, None),
+    ("| M2.5x6 screws | 2 | for the Raspberry Pi |", None, False, None),                  # two for four holes
+    ("| M2.5x3 screws | 4 | for the board |", None, False, None),                         # hardly through it
+    ("| M3x8 screws | 4 | for the board |", None, False, None),                           # do not pass a 2.7 mm hole
+    ("| M2.5 wood screw | 4 | |", None, False, None),
+    ("| M2.5x20 screws | 4 | through the back and the board into the lid |", "assumed", False, "the screws that close the housing")])
+def test_a_hole_gets_a_screw_only_from_the_list(rows, how, screwed, whose):
+    from loadpath.bom import read_bom
+    from loadpath.product import _closing_screws
+    lines = read_bom(PI + rows)
+    got = devboards.screws_for(devboards.find(lines[0]), lines, lines[0], (_closing_screws(lines)[0] or (None,) * 3)[2])
+    assert (got["how"], bool(got["mount"]), got["whose"], got["of"]) == (how, screwed, whose, 4) and got["why"]
+    if screwed:
+        assert len(got["mount"]["holes"]) == 4 and {h["screw"] for h in got["mount"]["holes"]} == {got["size"]}
+        long = lines[1].thread[1]
+        assert got["mount"].get("threadLength") == (round(long - got["mount"]["thickness"], 2) if long else None)
 
 
 def test_a_part_numbers_own_figures_are_asked_for(tmp_path):

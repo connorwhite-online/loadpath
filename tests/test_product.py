@@ -49,8 +49,8 @@ def world(tmp_path, monkeypatch):
     def go(parts=(), lines=(), matched=(), proposed=(), idle=(), missing=(), lib=None, **k):
         reader = SimpleNamespace(read_bom=lambda src, base_dir=None: list(lines),
                                  resolve=lambda ls, base_dir=None, providers=None: {"parts": list(parts), "lines": ls, "assumed": [], "missing": list(missing)})
-        ports = SimpleNamespace(match=lambda ps, form, openings=None: {"matched": [dict(m) for m in matched], "proposed": [dict(m) for m in proposed], "idle": list(idle)}, **(lib or {}))
-        monkeypatch.setattr(product, "_piece", {"bom": reader, "portopenings": ports}.get)
+        ports = SimpleNamespace(match=lambda ps, form, openings=None: {"matched": [dict(m) for m in matched], "proposed": [dict(m) for m in proposed], "idle": list(idle)})
+        monkeypatch.setattr(product, "_piece", {"bom": reader, "portopenings": ports, "devboards": getattr(go, "lib", None)}.get)
         k = {"use": "worn", "material": "pa12", "process": "sls", **k}
         return product.make_brief(str(tmp_path / "form.stl"), [], str(tmp_path / "out"), **k)
     go.out = tmp_path / "out"
@@ -252,6 +252,35 @@ def test_a_display_the_window_is_drawn_round_is_level_with_it_and_has_its_corner
     assert m.volume < 20 * 24 * 2 - 10 and any(a["id"] == "glass.corners" for a in rep["assumed"]) and evalbom.unsaid(brief, rep) == []
     brief, _ = world([glass([15, 15, 2])], **kw)                              # smaller than the window: not drawn round it, nothing is made of it
     assert brief["components"][0]["size"] == [15, 15, 2] and "recess" not in brief["components"][0]["alignTo"]
+
+
+def test_a_board_is_screwed_down_only_with_screws_somebody_has(world, monkeypatch):
+    from loadpath import devboards
+    holes = [{"at": [x, y], "screw": "M2.5", "pad": 4.0, "drill": 2.7, "ref": f"H{i}"} for i, (x, y) in enumerate([(-12, -7), (12, 7)])]
+
+    def go(text=None, name="M2.5x6", **k):
+        b = _board()
+        b.component = {"mount": {"type": "holes", "thickness": 1.6, "holes": holes}}
+        lines = [_line(1, "Main board"), *([_line(2, name, "fastener", 2, thread=[2.5, 6.0])] if text is not None else [])]
+        for li in lines[1:]:
+            li.text = f"{name} {text}"
+        monkeypatch.setattr(world, "lib", devboards, raising=False)
+        brief, rep = world([b], lines=lines, matched=BOARD["matched"], **k)
+        assert not [x for x in lint(brief, "enclosure") if x["level"] == "error"] and evalbom.unsaid(brief, rep) == []
+        return next(c for c in brief["components"] if c["id"] == "board").get("mount"), rep
+
+    none, rep = go()
+    row = next(m for m in rep["missing"] if m["id"] == "board.screws")
+    assert none is None and not row["blocks"] and rep["ready"] and "2 x M2.5" in row["ask"] and row["offer"] == "yes"
+    for k in ({"answers": {"board.screws": "yes"}}, {"accept": ["board.screws"]}):
+        got, rep = go(**k)
+        assert got["holes"] == holes and "the list does not have" in rep["sources"]["components.board.mount"]["ref"]
+    got, rep = go("screws for the board")
+    assert got["threadLength"] == 4.4 and rep["sources"]["components.board.mount"]["kind"] == "given" and not [a for a in rep["assumed"] if a["id"] == "board.screws"]
+    assert go("screws for the board", answers={"board.screws": "no"})[0] is None
+    got, rep = go("screws")
+    assert got and next(a for a in rep["assumed"] if a["id"] == "board.screws")["from"].startswith("row 2")
+    assert go("screws", answers={"board.screws": "no"})[0] is None
 
 
 def test_a_misspelt_answer_is_refused(world):

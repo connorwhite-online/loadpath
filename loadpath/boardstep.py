@@ -148,7 +148,7 @@ def _screw_places(rows, b, n, file) -> dict:
     lam, axis, out = rows[b][1], np.eye(3)[n], {}
     lo, hi = lam.bounds[:, n]
     flat = [k for k in range(3) if k != n]
-    at = lambda q: [round(float(q[k]), 3) for k in flat]                     # noqa: E731
+    at = lambda q: [round(float(q[k]), 2) for k in flat]                     # noqa: E731
     boxes = np.array([m.bounds for _, m in rows])
     nuts, rings = [], set()
     for i, (nm, m) in enumerate(rows):
