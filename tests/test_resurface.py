@@ -562,6 +562,30 @@ def test_panel_window_retains_crossings_and_rim_in_every_view():
         np.testing.assert_array_equal(mesh.faces, faces)
 
 
+def test_panel_window_preserves_sparse_face_order_and_shared_indices():
+    import trimesh
+    from loadpath import panel
+
+    # The last survivor has a large face index but shares two vertices
+    # with the first. Reversing the winding must not merge duplicates.
+    vertices = np.array([[0., 0., 1.], [3., 4., 0.], [1., 0., 1.], [4., 4., 0.],
+                         [0., 1., 1.], [3., 5., 0.], [1., 1., 1.]])
+    faces = np.tile([1, 3, 5], (2**16 + 2, 1))
+    faces[[0, 3, -1]] = [[0, 2, 4], [4, 2, 0], [4, 2, 6]]
+    mesh = trimesh.Trimesh(vertices, faces, process=False)
+    axis = np.array([0., 1.])
+    crop = panel._visible_mesh(mesh, 1., np.eye(3), axis, axis)
+    np.testing.assert_array_equal(crop.triangles, vertices[faces[[0, 3, -1]]])
+    if hasattr(panel._window_indices, "py_func"):
+        np.testing.assert_array_equal(crop.vertices, vertices[::2])
+        np.testing.assert_array_equal(crop.faces, [[0, 1, 2], [2, 1, 0], [2, 1, 3]])
+
+    full = panel._visible_mesh(crop, 1., np.eye(3), axis, axis)
+    np.testing.assert_array_equal(full.triangles, crop.triangles)
+    with np.testing.assert_raises_regex(ValueError, "window missed"):
+        panel._visible_mesh(mesh, 1., np.eye(3), axis + 8, axis)
+
+
 def test_panel_file_preserves_instance_order_and_reflected_winding():
     from pathlib import Path
     from tempfile import TemporaryDirectory

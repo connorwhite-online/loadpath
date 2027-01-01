@@ -133,6 +133,39 @@ Numba initialized and the mesh decoded, the first roof selection and
 projection took a median 665 ms with an empty cache and 13 ms with
 cached code across three fresh processes each.
 
+The compiled window selector now records surviving triangle indices
+in source order during the corner test. This avoids scanning the full
+face mask again to find a few rows. When every face survives it skips
+the face copy. It still transforms only referenced vertices, in source
+order. A triangle touching the window rim remains eligible.
+
+Against `3da4e649` the five `--joined --polish` windows kept 178 to
+5,433 triangles each out of 652,660. The cropped vertices and faces
+matched byte for byte here and in 30 more windows covering all six
+view directions (centred at 1%, 12.5%, 50%, 90% and 100% of the two
+projected extents). So did all 47,045 interleaved heights, five STEP
+data sections and nine images. Reopened positions and normals matched
+on 768 × 768 independent cell centres per window and 200,000 fresh
+random rays per window (PCG64 seed 24201). The wiper control still
+failed distance.
+
+With the assembly already decoded, selecting the five windows took
+41.01 → 28.81 ms across 80 alternating warm pairs on one logical CPU
+with one BLAS thread (median paired change −24.9%, 95% interval
+−28.1% to −20.3%, resampling opposite orders as above). Selecting
+the entire assembly from +Y took 57.42 → 35.60 ms over 32 pairs.
+The temporary index buffer reserves four bytes per face on this mesh,
+up from one for the mask. It uses native indices above the signed
+32-bit count. Peak traced allocations over eight separate pairs
+stayed at 3.91 MiB for the five selections and fell from 44.43 to
+29.49 MiB for the full view.
+
+In 32 more pairs with one decode per batch, the five window preparation
+stages together took 34.06 → 25.38 ms (paired change −25.3%, interval
+−33.8% to −5.6%). The full batch including fitting, export and routine
+checks took 1.367 → 1.369 s (+1.8%, interval −5.5% to +9.0%). This
+does not establish an end-to-end speedup.
+
 The projector now reads one triangle at a time from the vertex and
 face arrays. It keeps both ends of each projected interval, including
 hits exactly on the rim. Stable sorting takes advantage of the ordered
