@@ -130,10 +130,10 @@ parts and margins chosen by hand:
 | product | brief made here | hand-written brief |
 |---|---|---|
 | TinyWATCH S3 | board, display and cell placed, the cell with its 0.5 mm to swell | all placed, every part held, with a cell 1 mm thinner |
-| room multisensor | both parts placed, with the seats of a root sum square: at the worst sizes the board is 0.95 mm short. Planned on 31 December the halves came apart in a drop, the air sensor was free one way and 3 ribs were short of their margin | all placed; 2 board stops short of their margin |
+| room multisensor | both parts placed, with the seats of a root sum square: at the worst sizes the board is 0.95 mm short (its board as it was before the modules stood on its sockets, #280). Planned on 31 December the halves came apart in a drop, the air sensor was free one way and 3 ribs were short of their margin | all placed; 2 board stops short of their margin |
 | Omi pendant | 7 of 7 placed, without its main board (its list has no size for it) | all placed; the halves come apart in a drop |
 | Ubo Pod | the Raspberry Pi 4 and both boards on it placed. The front board is within 0.1 mm of the maker's place up and across and 1.8 mm further in; the side board stands 0.9 mm further out, and which is as built is not known | the Pi with its boards does not fit |
-| Near-DAP case | bare board placed. Planned on 31 December the halves came apart in a drop | placed; the halves come apart in a drop |
+| Near-DAP case | bare board placed (before its USB-C stood on it, #282). Planned on 31 December the halves came apart in a drop | placed; the halves come apart in a drop |
 
 The left column is the layout alone, of 1 January 2027; its halves and holders were not planned again where a date is given. Until then the TinyWATCH's board was 0.03 mm short, its cell 0.37 and its display 0.31,
 and the Ubo's front board 3.92 ([#276](https://github.com/connorwhite-online/loadpath/issues/276)). All but the multisensor have the room every seat needs at the worst sizes (0.25 mm a side for a routed board).
