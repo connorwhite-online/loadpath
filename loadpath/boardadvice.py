@@ -755,8 +755,7 @@ def _edge(poly, out, along):
     u = np.array([-out[1], out[0]])
     c = u * along
     cut = poly.intersection(LineString([c - 1e3 * out, c + 1e3 * out]))
-    return None if cut.is_empty else float(max(np.asarray(g.coords) @ out for g in getattr(cut, "geoms", [cut])).max()) if not hasattr(cut, "geoms") \
-        else float(max((np.asarray(g.coords) @ out).max() for g in cut.geoms))
+    return None if cut.is_empty else float(max((np.asarray(g.coords) @ out).max() for g in getattr(cut, "geoms", [cut])))
 
 
 def _facing(sc, ref, out, along, over=None):
@@ -830,12 +829,7 @@ def _shorter(sc, way, length, anchored):
     a, b = (off[anchored][1], hi - sc.skin) if anchored and s > 0 else (lo + sc.skin, off[anchored][0]) if anchored else (lo + sc.skin, hi - sc.skin)
     turn = {0: [0, -90, 0], 1: [90, 0, 0], 2: [0, 0, 0]}[k]
     man = manifold_from_trimesh(_mesh(sc.exterior)).rotate(turn)
-    # the axis turned onto z (y the other way round)
-    sg = -1.0 if k == 1 else 1.0
-    if k == 0:
-        sg = 1.0 if abs(man.bounding_box()[5] - hi) < 1e-3 else -1.0
-    elif k == 1:
-        sg = 1.0 if abs(man.bounding_box()[5] - hi) < 1e-3 else -1.0
+    sg = 1.0 if abs(man.bounding_box()[5] - hi) < 1e-3 else -1.0          # the axis turned onto z, or onto -z
     best = None
     for c in np.linspace(a + 0.02, b - length - 0.02, 24) if b - a > length + 0.1 else []:
         if any(c < q and c + length > p for p, q in whole):
@@ -1079,7 +1073,6 @@ def _shift_opening(sc, ref, by, out, f):
     o = next(x for x in sc.openings if x["id"] == oid)
     d = float(np.linalg.norm(by))
     side = np.asarray(by) / max(d, 1e-9)
-    # an outward step beyond the least, so that the board is not left hard against its clearance
     c = {"kind": "opening", "for": ref, "opening": oid, "by": np.round(by, 2).tolist(), "mm": round(d, 2)}
     c["say"] = f"leave {ref} where it is and move opening {oid} {d:.1f} mm {_ax(side)}"
     ext, hole = manifold_from_trimesh(_mesh(sc.exterior)), manifold_from_trimesh(_mesh(o["whole"]))
@@ -1137,8 +1130,7 @@ def _smaller(sc, base, room, need, out):
         out["looked"].append(row)
         cut = spare + gain
         anchored = _anchor(sc)
-        shift = -_unit(way) * 0.0 + _unit(way) * rest[0]
-        spots = _spots(sc, first, base, room, need, extra=[shift])
+        spots = _spots(sc, first, base, room, need, extra=[_unit(way) * rest[0]])
         f = {"kind": "part", "ref": first, "why": f"{_name(sc, first)} alone sets how far the {way} side is out: it has {rows[0][0]:.1f} mm to "
              f"{rows[0][2] or 'nothing'} that way, the next ({row['next']}) {rest[0]:.1f}"}
         if not spots:
