@@ -540,12 +540,16 @@ kept only where the 99th percentile stays where the ladder left it. The same cag
 | tool grip exterior (evals/products), 153 | 63 -> 42 | 490 -> 202 | 0.080 -> 0.080 | 20 |
 | speaker exterior, 219 | 116 -> 113 | 1544 -> 1001 | 0.097 -> 0.097 | 25 |
 | optimized bridge, 483 | 30 -> 21 | 270 -> 177 | 0.082 -> 0.082 | 6 |
-| box, L-bracket, whose ladder already reached 131 | no round held: as before | | | 1, 6 |
+| plate with a pocket and four holes, creased, 145 | 5 -> 3 | 41 -> 18 | 0.048 -> 0.047 | 38 |
+| box, L-bracket, creased, ladder already at 131 | no round held: as before | | | 1, 6 |
+
+![Zebra stripes of the speaker and the canopy, before and after](images/surface/bending-by-place.png)
 
 Two things did not work. Weights that may fall where a face misses went to 4e-5 beside a 0.09 mm gap in the speaker's
 port, which no face of that cage reaches, and rang there. Six iterations a round, each settled before the weights move
-again, cost several times as much for about the same (speaker 1096 um, canopy 715, 22 flagged on the bridge). What this does not touch: waves longer than about 1.4 cage edges, which are in the mesh (above), and
-those beside rims tighter than the cage, which need a finer cage there. None of the four passes Class A.
+again, cost several times as much for about the same (speaker 1096 um, canopy 715, 22 flagged on the bridge). What this
+does not touch: waves longer than about 1.4 cage edges, which are in the mesh (above), and those beside rims tighter
+than the cage, which need a finer cage there. None of the four passes Class A.
 
 First cage from curvature (same day): the first cage's edge is now the one
 at which a cubic follows the mesh's bends to the tolerance over 99% of its
