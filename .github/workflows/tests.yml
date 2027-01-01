@@ -191,14 +191,25 @@ jobs:
               tests/test_stability.py tests/test_fieldtorch.py tests/test_ridges.py tests/test_members.py
           # OpenCascade (the step extra) and build123d only here; without
           # them these files skip or fail to import
-          - group: step            # ~16 min there (build 6)
+          - group: step            # ~15 min with its marked files (latticestep 4, build 3)
             extras: ",step,surface"
             # brepio and jointcad use OCP shapes. build123d 0.15 switched to nanocct.
             pip: '"build123d~=0.14.0"'
             files: >-
-              tests/test_cadimport.py tests/test_latticestep.py tests/test_sharp.py tests/test_fit.py
-              tests/test_subd.py tests/test_subdedit.py tests/test_subdg2.py tests/test_subdsize.py tests/test_build.py tests/test_surfacing.py tests/test_booleans.py tests/test_softedge.py tests/test_brepcheck.py tests/test_sections.py tests/test_recess.py tests/test_cagestep.py tests/test_regionpull.py tests/test_groove.py tests/test_depthskin.py tests/test_trim.py tests/test_tube.py tests/test_extrude.py tests/test_classa.py tests/test_surfaceedit.py tests/test_surfedit.py tests/test_stepedit.py
-              tests/test_jointcad.py tests/test_fairbody.py tests/test_shapes_sign.py tests/test_settle_legs.py tests/test_select.py tests/test_facenames.py
+              tests/test_cadimport.py tests/test_latticestep.py tests/test_fit.py tests/test_build.py tests/test_booleans.py
+              tests/test_brepcheck.py tests/test_sections.py tests/test_tube.py tests/test_extrude.py tests/test_stepedit.py
+              tests/test_jointcad.py tests/test_shapes_sign.py tests/test_settle_legs.py tests/test_select.py
+              tests/test_facenames.py
+          # split from step on 2027-01-01, when that had grown to 27-35 minutes and was stopped at its limit
+          - group: stepsurface     # ~15 min (sharp 2, subd 1.5)
+            extras: ",step,surface"
+            # brepio and jointcad use OCP shapes. build123d 0.15 switched to nanocct.
+            pip: '"build123d~=0.14.0"'
+            files: >-
+              tests/test_sharp.py tests/test_subd.py tests/test_subdedit.py tests/test_subdg2.py tests/test_subdsize.py
+              tests/test_surfacing.py tests/test_softedge.py tests/test_recess.py tests/test_cagestep.py
+              tests/test_regionpull.py tests/test_groove.py tests/test_depthskin.py tests/test_trim.py tests/test_classa.py
+              tests/test_surfaceedit.py tests/test_surfedit.py tests/test_fairbody.py
             pytest: tests/test_cagefair.py tests/test_cagedev.py tests/test_cagecreases.py
           # generated mesh in, faired surface out (resurface): the cage and
           # OpenCascade extras together
