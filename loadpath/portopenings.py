@@ -34,7 +34,7 @@ from __future__ import annotations
 import json
 import math
 import os
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from functools import lru_cache
 
 import numpy as np
@@ -601,10 +601,25 @@ def _grilles(out):
             d = np.linalg.norm(c[:, None] - c[None], axis=-1) + 1e9 * np.eye(len(c))
             if np.median(d.min(1)) < 4 * min(a.size):            # further apart they are screw holes or feet
                 n += 1
-                for b in same:
-                    b.kind, b.group, b.why = "grille", f"{a.face} grille {n}", f"one of {len(same)} holes of one size"
+                _group(same, f"{a.face} grille {n}")
         left = [b for b in left if not any(b is q for q in same)]
     return out
+
+
+def _group(holes, name):
+    for b in holes:
+        b.kind, b.group, b.row, b.why = "grille", name, b.row or name, f"one of {len(holes)} holes of one size"
+
+
+def _clusters(holes):
+    """Like holes in the runs and fields a person would see: two are of one when they stand no further apart than half as much again as
+    either does from its next. So a speaker's holes are not one with the row of buttons beside them, though they are of one size."""
+    c = np.array([o.centre for o in holes])
+    d = np.linalg.norm(c[:, None] - c[None], axis=-1) + 1e9 * np.eye(len(c))
+    near = d.min(1)
+    from scipy.sparse.csgraph import connected_components
+    _, lab = connected_components(d <= 1.5 * np.maximum(near[:, None], near[None]) + 1e-9)
+    return [[o for o, q in zip(holes, lab) if q == i] for i in range(lab.max() + 1)]
 
 
 def _lettering(out):
@@ -725,17 +740,23 @@ def _least(mouth, size):
     return np.full(2, -(s.get("wall", 0.0) + s.get("lip", 0.0) + 0.1))
 
 
+@lru_cache(maxsize=4096)
+def _unlike(a, b):
+    """How unlike two outlines are, drawn to one size: 0.21 for a round part in a square hole."""
+    from shapely.geometry import Polygon
+    a, b = (Polygon((p - (p.min(0) + p.max(0)) / 2) / np.ptp(p, axis=0)).buffer(0) for p in (np.frombuffer(q).reshape(-1, 2) for q in (a, b)))
+    return 1 - a.intersection(b).area / a.union(b).area
+
+
 def _fit(mouth, q, o):
     """(cost, gap a side along the face's two axes) of a mouth's turned outline in an opening, or None where it cannot be its hole. 0 is a hole
     of the part's own shape with no more than FREE round it."""
-    from shapely.geometry import Polygon
     q, h = np.asarray(q, float), np.asarray(o.outline, float)
     size, hole = np.ptp(q, axis=0), np.ptp(h, axis=0)
     gap = (hole - size) / 2
     if o.kind not in SHOWS or gap.max() > LOOSE or o.kind == "grille" and mouth.use != "sound" or (gap < _least(mouth, size) - 1e-9).any():
         return None
-    a, b = (Polygon((p - (p.min(0) + p.max(0)) / 2) / np.ptp(p, axis=0)).buffer(0) for p in (q, h))
-    shape = 1 - a.intersection(b).area / a.union(b).area         # the two outlines drawn to one size: 0.21 for a round part in a square hole
+    shape = _unlike(q.round(4).tobytes(), h.round(4).tobytes())
     cost = 1.5 * shape + 0.25 * abs(gap[0] - gap[1]) + max(gap.max() - FREE.get(mouth.use, CLOSE), 0.0) / 3
     if gap.min() < -0.15:
         if mouth.use in ("look", "sound", "press"):              # a pinhole over a lamp says little by its size
@@ -752,13 +773,17 @@ def _weak(cost, gap):
     return bool(cost > SURE or min(gap) < -0.45)
 
 
-def _as_one(openings):
-    """Each grille as one hole, its outline the hull of its slots."""
+def _as_one(openings, made):
+    """Each grille as one hole, its outline the hull of its slots; `made` keeps those drawn, so that one hole is one object."""
     from shapely.geometry import MultiPoint
     out, by = [], {}
     for o in openings:
         by.setdefault(o.group, []).append(o) if o.group else out.append(o)
     for g, os_ in by.items():
+        key = (g, *(o.id for o in os_))
+        if key in made:
+            out.append(made[key])
+            continue
         k = "xyz".index(os_[0].face[1])
         flat = [q for q in range(3) if q != k]
         p = np.vstack([np.asarray(o.outline) + np.array(o.centre)[flat] for o in os_])
@@ -767,7 +792,63 @@ def _as_one(openings):
         c = np.mean([o.centre for o in os_], axis=0)
         c[flat] = mid
         out.append(Opening(g, os_[0].face, c.tolist(), ((hull if _area(hull) > 0 else hull[::-1]) - mid).tolist(), os_[0].depth, "grille", True, os_[0].why, os_[0].through, g))
+        made[key] = out[-1]
     return out
+
+
+def _rows(mouths, holes):
+    """The runs of like holes that a row of one board's switches, lights, keys or sockets stands behind: [(holes, how many must be taken one by
+    one)]. Each way round and every shift that lays a mouth in a hole is tried; a run is a row when half its holes, and three at the least,
+    get a mouth of their own at once. Fewer may be chance: a lamp under a grille lands in one of its slots as often as not."""
+    out, by = [], {}
+    for o in holes:
+        if o.group:
+            by.setdefault(o.group, []).append(o)
+    mouths = [m for m in mouths if m.use != "sound"]
+    for run in (c for h in by.values() for c in _clusters(h)):
+        need = max(3, (len(run) + 1) // 2)
+        if len(run) < 3 or len(mouths) < need:
+            continue
+        flat = [q for q in range(3) if q != "xyz".index(run[0].face[1])]
+        one, best = replace(run[0], kind="opening"), 0
+        H = np.array([o.centre for o in run])[:, flat]
+        pitch = np.sort(np.linalg.norm(H[:, None] - H[None], axis=-1), axis=1)[:, 1].min()
+        for R in _turns():
+            M, room = [], []
+            for m in mouths:
+                face, c, q = _turned(m, R)
+                f = _fit(m, q, one) if face == one.face else None
+                if f is not None:
+                    M.append(c[flat])
+                    room.append(np.minimum(np.abs(f[1]) + OFF, pitch / 4))
+            if len(M) < need:
+                continue
+            M, room = np.array(M), np.array(room)
+            for t in (H[:, None] - M[None]).reshape(-1, 2):
+                hit = (np.abs(H[:, None] - M[None] - t) <= room + 1e-9).all(-1)
+                best = max(best, min(int(hit.any(1).sum()), int(hit.any(0).sum())))
+        if best >= need:
+            out.append((run, need))
+    return out
+
+
+def _opened(rows, holes):
+    """Takes the holes of `rows` out of their grilles, each a hole of its own; what is left of a grille stays one where there is enough of it."""
+    mine = {id(o) for run, _ in rows for o in run}
+    for g in {run[0].group for run, _ in rows}:
+        _regroup([o for o in holes if o.group == g and id(o) not in mine], holes)
+    for run, _ in rows:
+        for o in run:
+            o.kind, o.group, o.why = "opening", None, f"one of a row of {len(run)} like holes"
+
+
+def _regroup(rest, holes):
+    for c in _clusters(rest) if rest else []:
+        for o in c:
+            o.kind, o.group, o.why = "opening", None, "one of a few like holes"
+        if len(c) >= ROW:
+            taken = {o.group for o in holes}
+            _group(c, next(n for n in (f"{c[0].row}{'' if i == 0 else f' part {i + 1}'}" for i in range(99)) if n not in taken))
 
 
 class _Form:
@@ -806,7 +887,7 @@ def _places(group, mouths, openings, form):
 
     Each pair of a mouth and a hole leaves the group a box of moves; pairs agree when their boxes meet (for boxes, meeting two by two is
     meeting all together), so a place is a set of pairs whose boxes share a point."""
-    pts, out, floor = _body([p for p, _ in group]), [], [0.0]
+    pts, out, floor, tries = _body([p for p, _ in group]), [], [0.0], []
     for R in _turns():
         turned = [_turned(m, R) for m in mouths]
         pairs = []
@@ -822,9 +903,19 @@ def _places(group, mouths, openings, form):
                 lo, hi = t - room, t + room
                 lo[k], hi[k] = sorted((t[k] + s * PROUD.get(m.use, STANDS), t[k] - s * DEEP))
                 pairs.append((i, o, f[0], f[1], lo, hi, t, k))
-        if pairs:
+        if pairs:                                                # the most any place with this turn can score: what agrees with one pair, each mouth's best
+            lo, hi, own = np.array([p[4] for p in pairs]), np.array([p[5] for p in pairs]), np.array([p[0] for p in pairs])
+            w = np.array([max(_worth(mouths, p), 0.0) for p in pairs])
+            meets = np.where(((lo[:, None] <= hi[None] + 1e-9) & (hi[:, None] >= lo[None] - 1e-9)).all(-1), w, 0.0)
+            tries.append((-sum(meets[:, own == i].max(1) for i in np.unique(own)).max(), len(tries), pairs, R))
+    for most, _, pairs, R in sorted(tries, key=lambda t: t[:2]):                                 # the likeliest first, so that the rest is soon left
+        if -most >= floor[0] - 0.2:
             out += _agree(pairs, mouths, R, pts, form, floor)
     return sorted(out, key=lambda p: -p[0])
+
+
+def _worth(mouths, pair):
+    return WEIGHT.get(mouths[pair[0]].use, 0.8) * (1.2 - pair[2])
 
 
 def _agree(pairs, mouths, R, pts, form, floor, most=20000):
@@ -832,15 +923,21 @@ def _agree(pairs, mouths, R, pts, form, floor, most=20000):
     by = {}
     for p in pairs:
         by.setdefault(p[0], []).append(p)
+    can = lambda p: _worth(mouths, p)
     order, best, n = sorted(by, key=lambda i: (len(by[i]), i)), [], [0]
     stands = max(PROUD.get(m.use, STANDS) for m in mouths)
-    can = lambda p: WEIGHT.get(mouths[p[0]].use, 0.8) * (1.2 - p[2])
-
-    ahead = np.append(np.cumsum([max(max(can(p) for p in by[i]), 0.0) for i in order][::-1])[::-1], 0.0)
+    rows = [p for i in order for p in sorted(by[i], key=can, reverse=True)]                      # by mouth, and each mouth's best first
+    first = np.cumsum([0] + [len(by[i]) for i in order])
+    planes = form.planes if pts is not None else None
+    far = ((pts @ R.T) @ planes[0].T).max(0) - planes[1] if planes is not None else None       # how far the group stands out of each side of the form, unmoved
+    L, H, W = np.array([p[4] for p in rows]), np.array([p[5] for p in rows]), np.array([max(can(p), 0.0) for p in rows])
 
     def go(at, lo, hi, took, score):
         n[0] += 1
-        if n[0] > most or score + ahead[at] < floor[0] - 0.2:
+        if n[0] > most or took and far is not None and (far + np.minimum(planes[0] * lo, planes[0] * hi).sum(1)).max() > stands:
+            return                                                # wherever in its room it goes, it stands out of the form
+        meets = ((L[first[at]:] <= hi + 1e-9) & (H[first[at]:] >= lo - 1e-9)).all(1)             # what may still go in from here
+        if at < len(order) and score + np.maximum.reduceat(np.where(meets, W[first[at]:], 0.0), first[at:-1] - first[at]).sum() < floor[0] - 0.2:
             return
         if at == len(order):
             move = _aim(took, lo, hi) if took else None
@@ -848,15 +945,15 @@ def _agree(pairs, mouths, R, pts, form, floor, most=20000):
                 best.append((score, {p[0]: (p[1], p[2], p[3]) for p in took}, R, move, np.maximum(hi - move, move - lo)))
                 floor[0] = max(floor[0], score)
             return
-        for p in sorted(by[order[at]], key=can, reverse=True):
-            l2, h2 = np.maximum(lo, p[4]), np.minimum(hi, p[5])
-            if (l2 > h2 + 1e-9).any() or any(q[1] is p[1] and not _beside(q, p, mouths, R) for q in took):
+        for j in np.flatnonzero(meets[:len(by[order[at]])]):
+            p = rows[first[at] + j]
+            if any(q[1] is p[1] and not _beside(q, p, mouths, R) for q in took):
                 continue
-            go(at + 1, l2, h2, took + [p], score + can(p))
+            go(at + 1, np.maximum(lo, p[4]), np.minimum(hi, p[5]), took + [p], score + can(p))
         go(at + 1, lo, hi, took, score)
     go(0, np.full(3, -1e9), np.full(3, 1e9), [], 0.0)
     best.sort(key=lambda b: -b[0])
-    return best[:6]
+    return best if len(mouths) == 1 else best[:6]
 
 
 def _aim(took, lo, hi):
@@ -897,23 +994,65 @@ def match(parts, form, openings=None) -> dict:
             holes = read_openings(pieces)
     elif form is not None:
         pieces = _pieces(form)
-    shape, holes = _Form(pieces), _as_one(holes)
+    raw, made, gone, shape = list(holes), {}, set(), _Form(pieces)
+    for o in raw:                                                # as they were read, whatever an earlier match made of them
+        if o.row:
+            o.kind, o.group = "grille", o.row
     groups = {}
     ids = {p.id for p in parts}
     for p in parts:                                              # a part on a board belongs to the board, in the board's own frame
         groups.setdefault(p.on if p.on in ids else p.id, []).extend((p, m) for m in (p.mouths or [None]))
     out = {"matched": [], "proposed": [], "idle": [], "ignored": [], "places": {}}
-    free = [o for o in holes if o.kind in SHOWS and not (o.kind == "recess" and any(q.within == o.id and q.kind == "screw" for q in holes))]
-    read = list(free)
+
+    def now():
+        """(the form's holes, each grille as one; those a part may show in)."""
+        holes = _as_one(raw, made)
+        return holes, [o for o in holes if o.kind in SHOWS and not (o.kind == "recess" and any(q.within == o.id and q.kind == "screw" for q in holes))]
     many = {k: g for k, g in groups.items() if sum(m is not None for _, m in g) > 1}
     alone = {k: g for k, g in groups.items() if k not in many and any(m is not None for _, m in g)}
     for k, g in sorted(many.items(), key=lambda kv: -len(kv[1])):
-        _board(k, g, free, holes, shape, out)
-    _single(alone, free, shape, out)
+        rows, was = _rows([m for _, m in g if m is not None], [o for o in raw if id(o) not in gone]), [(o, o.kind, o.group, o.why) for o in raw]
+        while True:
+            _opened(rows, raw)
+            holes, free = now()
+            free = [o for o in free if id(o) not in gone]
+            left, got = list(free), {x: list(v) if isinstance(v, list) else dict(v) for x, v in out.items()}
+            _board(k, g, left, holes, shape, got, [run for run, _ in rows])
+            took = {id(r["opening"]) for r in got["matched"]}
+            short = [run for run, need in rows if sum(id(o) in took for o in run) < need]
+            if not short:
+                break
+            for o, *w in was:                                    # the board does not sit so after all: those holes stay one
+                o.kind, o.group, o.why = w
+            rows = [r for r in rows if not any(r[0] is q for q in short)]
+        out, gone = got, gone | {id(o) for o in free} - {id(o) for o in left}
+    took = {id(r["opening"]) for r in out["matched"]}
+    _opened(_alike([next(m for _, m in g if m is not None) for g in alone.values()], [o for o in raw if id(o) not in took | gone]), raw)
+    holes, free = now()
+    _single(alone, [o for o in free if id(o) not in gone], shape, out)
     taken = {id(r["opening"]) for r in out["matched"]}
+    _regroup([o for o in raw if o.row and o.group is None and id(o) not in taken], raw)
+    holes, free = now()
     kids = {o.within for o in holes if id(o) in taken}
-    out["idle"] = [o for o in read if id(o) not in taken and o.id not in kids]
-    out["ignored"] = [{"opening": o, "why": o.why} for o in holes if id(o) not in taken and not any(o is f for f in read)]
+    out["idle"] = [o for o in free if id(o) not in taken and o.id not in kids]
+    out["ignored"] = [{"opening": o, "why": o.why} for o in holes if id(o) not in taken and not any(o is f for f in free)]
+    return out
+
+
+def _alike(mouths, holes):
+    """The runs of like holes that parts of their own, each with one mouth, go to one by one: no fewer parts that fit well than holes, since nothing
+    but their number says which grille is theirs."""
+    out, by = [], {}
+    for o in holes:
+        if o.group:
+            by.setdefault(o.group, []).append(o)
+    for run in (c for h in by.values() for c in _clusters(h)):
+        one, n = replace(run[0], kind="opening"), 0
+        for m in mouths if len(run) > 2 else ():
+            fits = [f for face, _, q in (_turned(m, R) for R in _turns()) if face == one.face and m.use != "sound" and (f := _fit(m, q, one))]
+            n += any(not _weak(*f) for f in fits)
+        if n >= len(run):
+            out.append((run, n))
     return out
 
 
@@ -921,7 +1060,7 @@ def _row(p, m, o, gap, sure, why):
     return {"part": p.id, "mouth": m.id, "opening": o, "sure": sure, "gap": [round(float(g), 2) for g in gap], "why": why}
 
 
-def _board(key, g, free, holes, shape, out):
+def _board(key, g, free, holes, shape, out, runs=()):
     rows = [(p, m) for p, m in g if m is not None]
     mouths = [m for _, m in rows]
     found = _places(g, mouths, free, shape)
@@ -932,6 +1071,7 @@ def _board(key, g, free, holes, shape, out):
     score, took, R, move, give = found[0]
     # a lamp and a switch that happen on two holes place nothing while the board's sockets have none: a socket's own hole does, or half the board
     settled = 2 * len(took) >= len(rows) or any(mouths[i].use in ("plug", "reach") and not _weak(c, gap) for i, (_, c, gap) in took.items())
+    settled = settled or any(2 * len(got := {id(o) for o, _, _ in took.values()} & {id(o) for o in run}) >= len(run) and len(got) > 2 for run in runs)
     near = [f for f in found[1:] if f[0] > score - 0.12 and len(f[1]) >= len(took)]
     for i, (p, m) in enumerate(rows):
         if i not in took:
