@@ -9498,18 +9498,22 @@ basis. Warm times are medians of six alternating pairs on one logical
 CPU. All 720 comparison images across the six windows matched byte
 for byte, including tilted views and cropped scans.
 
-For the default top view, a compiled loop can take the cross product
-of the two spline tangents, normalize it and reflect the camera ray
-in one pass. It checks the reflected bits against NumPy on a grid of
-slopes before first use. A different norm reduction order can move a
-grazing reflection across a stripe, so a mismatch keeps the NumPy path.
-This applies to native polynomial patches. Rational patches, custom
-tangents, singleton strips and explicit cameras keep the original path.
+For native polynomial patches, a compiled loop can take the cross
+product of the two spline tangents and normalize it in one pass.
+For the default top view it also reflects the camera ray. For explicit
+cameras, `zebra_scan_views` and `ZebraGrid` it writes the three normal
+components over the corresponding tangent planes and leaves the camera
+transform to NumPy. Before first use it checks both outputs bit for bit
+against NumPy on a grid of slopes. A different norm reduction order can
+move a grazing reflection across a stripe, so a mismatch keeps the NumPy
+path. Rational patches, custom tangents and padded singleton strips
+keep the original path.
 
-Compilation starts at 40 million rays with the quintic basis warm,
-or 330 million from cold. Lights share rays. A smooth preview counts
-four corner grids. Subsequent scans with at least 4,096 rays can reuse
-the compiled loop.
+With the quintic basis warm, compilation starts at 40 million samples
+for the default top view and 58 million for normal grids. From cold,
+both start at 330 million. Lights and cameras share the same tangent
+pairs. A smooth preview counts four corner grids. Subsequent scans with
+at least 4,096 samples can reuse the compiled loop across both paths.
 
 Against `20d758e1`, one light at 1280 × 720 on the reopened Carrera
 windshield with 145 stripes and 64 rotated samples per pixel took
@@ -9518,6 +9522,16 @@ times were 1.78 → 1.33 s (median of six alternating pairs on one
 logical CPU). Peak traced memory rose from 15.56 to 16.25 MB for
 the separate ray buffer. Across six windows, 28,408,662 rays matched
 bit for bit and all 720 comparison images matched byte for byte.
+
+Against `d0dd788d`, the same windshield scan at 1280 × 720 with camera
+direction (.24, −.37, −1) took 1.66 → 1.28 s warm (six alternating
+pairs). First use with the spline basis warm took 1.73 → 1.75 s,
+with each version faster in three of six fresh processes. At 640 × 320
+with nine rotated samples per pixel, building a reusable grid took
+31.37 → 30.05 ms (24 warm pairs). Rendering two views at 35° and
+125° took 88.18 → 79.99 ms (16 warm pairs). These are medians on one
+logical CPU. Across the six STEP windows, 28,408,662 normal vectors
+and as many tilted rays matched bit for bit.
 
 To see how the same part of the surface reflects light as you turn the
 camera, store the analytic normals once. Each image keeps the same UV

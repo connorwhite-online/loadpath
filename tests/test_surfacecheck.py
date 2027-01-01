@@ -1590,6 +1590,52 @@ def test_zebra_scan_fused_rays_match_packed_normals_or_fall_back():
         Q._scan_rays(a, b, overwrite=True, kernel=kernel)
 
 
+def test_zebra_scan_fused_normal_planes_preserve_bits_and_reuse_storage():
+    kernel = Q._scan_ray_kernel()
+    rng = np.random.default_rng(28)
+    a, b = rng.normal(size=(2, 3, 13, 17)).transpose(0, 2, 3, 1)
+    a[0, :2] = [[1., 0., -0.], [0., 0., 1.]]
+    b[0, :2] = [0., 1., 0.]
+    expected = Q._zebra_normals(a, b)
+    target = b.copy(order="K")
+    normals = Q._scan_normals(a.copy(order="K"), target, overwrite=True, kernel=kernel)
+    assert normals.flags.c_contiguous and np.shares_memory(normals, target)
+    np.testing.assert_array_equal(normals.T.view(np.uint64), expected.view(np.uint64))
+
+    b[-1, -1] = a[-1, -1]
+    with np.testing.assert_raises_regex(ValueError, "undefined surface normal"):
+        Q._scan_normals(a, b, overwrite=True, kernel=kernel)
+
+
+def test_zebra_scan_shares_normal_kernel_across_oblique_views_and_grids():
+    from unittest.mock import Mock, call, patch
+    from loadpath import surfacing
+
+    panel = _Panel([[[x, y, 2*x*y] for y in (0., 1.)] for x in (0., 1.)], 1, 1)
+    camera = Camera(direction=(.24, -.37, -1.), up=(.15, 1., .08))
+    args = panel, 9, 5
+    opts = dict(supersample=2, sample_pattern="rotated")
+    lights = [35., 125.], 10.5
+    kernel = Q._scan_ray_kernel()
+    traced = Mock(wraps=kernel) if kernel is not None else None
+    # Two four-column strips and a padded singleton for each offset.
+    with patch.object(surfacing, "_BASIS_CACHE_MAX_ENTRY", 4*3*5*8):
+        with patch.object(Q, "_scan_ray_kernel_for_grid", return_value=None):
+            expected = Q.ZebraGrid(*args, **opts)
+        with patch.object(Q, "_scan_ray_kernel_for_grid", return_value=traced) as select:
+            grid = Q.ZebraGrid(*args, **opts)
+            tilted = Q.zebra_scan(*args, *lights, camera=camera, **opts)
+            views = Q.zebra_scan_views(*args, [Camera(direction="top"), camera], *lights, **opts)
+        assert select.call_args_list == [call(9*5*4, top=False)] * 3
+        if traced is not None:
+            assert traced.call_count == 3*2*4
+    for (_, old), (_, new) in zip(expected._normals, grid._normals, strict=True):
+        np.testing.assert_array_equal(old.view(np.uint64), new.view(np.uint64))
+    reference = expected.images(*lights, camera=camera)
+    np.testing.assert_array_equal(tilted, reference)
+    np.testing.assert_array_equal(views, [expected.images(*lights), reference])
+
+
 def test_zebra_scan_compiles_reflections_for_rays_only_once_across_lights():
     from functools import lru_cache
     from unittest.mock import Mock, patch
@@ -1603,16 +1649,21 @@ def test_zebra_scan_compiles_reflections_for_rays_only_once_across_lights():
     kernel = Q._scan_ray_kernel()
     with patch.object(Q, "_scan_ray_kernel_for_grid", return_value=kernel) as select:
         np.testing.assert_array_equal(Q.zebra_scan(*args, **opts), reference)
-        select.assert_called_once_with(80*64*4)
+        select.assert_called_once_with(80*64*4, top=True)
 
     basis = lru_cache(maxsize=1)(lambda: Mock(signatures=[]))
     factory = lru_cache(maxsize=1)(lambda: Mock(signatures=[object()]))
     with patch.object(surfacing, "_quintic_basis_kernel", basis), patch.object(Q, "_scan_ray_kernel", factory):
         assert Q._scan_ray_kernel_for_grid(40_000_000) is None
+        assert Q._scan_ray_kernel_for_grid(58_000_000, top=False) is None
         basis().signatures = [object()]
         assert Q._scan_ray_kernel_for_grid(80*64*4) is None
+        assert Q._scan_ray_kernel_for_grid(40_000_000, top=False) is None
         assert Q._scan_ray_kernel_for_grid(40_000_000) is factory()
         assert Q._scan_ray_kernel_for_grid(80*64*4) is factory()
+        assert Q._scan_ray_kernel_for_grid(80*64*4, top=False) is factory()
+        factory.cache_clear()
+        assert Q._scan_ray_kernel_for_grid(58_000_000, top=False) is factory()
 
 
 def test_zebra_scan_lookup_keeps_quantization_across_turns():
