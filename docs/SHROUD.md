@@ -53,8 +53,13 @@ with [render.py](../examples/shroud/render.py).*
    nowhere tighter than 0.3 times its own size (twice its inscribed radius: 2.7 mm on a 9 mm
    post), where a shoulder's stress concentration levels off near 1.2
    (Peterson); concealed regions are blended back in with a smooth union.
-   After the shape steps the surface is faired once and the fillets put
-   back. A `bore: false` keep-out that is not concealed, such as a
+   After the shape steps the surface is faired and the fillets put back.
+   How far is the skin's own call, by the score the steps go by: a quarter
+   of `smooth` at least, then half, once and one and a half times it, each
+   tried while the last one scored better. Then the root fillets are widened
+   the same way (1.5, 2, 3 times), because wide fairing takes away the flare
+   round each mount. `refine.fairing` lists what was tried, `fairedBy` (mm)
+   and `rootFillet` (of the interface's size) what was kept. A `bore: false` keep-out that is not concealed, such as a
    neighbour's swept volume, is blended out. The result is clipped to
    the design space with a rounded edge.
 3. **Shape steps** (`rounds`, 10). The skin alone is analysed, and every

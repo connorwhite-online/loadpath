@@ -100,6 +100,19 @@ def test_shape_steps_only_improve():
     assert all(b < a for a, b in zip(js, js[1:])), js
 
 
+def test_fairing_is_the_one_that_scores_best():
+    """How far the skin is faired after the steps, and how wide its root
+    fillets are, go by the steps' own score; never under the fairing that
+    takes the analysis grid's waves out, nor under the fillet a shoulder's
+    stress concentration asks for (#222)."""
+    r = _expanded()["_shroud"]["envelope"]["refine"]
+    tried = r["fairing"]
+    kept = [f for f in tried if (f["width"], f["root"]) == (r["fairedBy"], r["rootFillet"])]
+    assert len(kept) == 1 and kept[0]["J"] <= min(f["J"] for f in tried) * 1.003, (r["fairedBy"], r["rootFillet"], tried)
+    assert r["fairedBy"] >= tried[0]["width"] and r["rootFillet"] >= 0.3
+    assert len(tried) >= 3, "one wider fairing and one wider fillet are always tried"
+
+
 def test_expanded_study_is_skin_and_rib():
     x = _expanded()
     st = study_from_dict(copy.deepcopy(x), str(ROOT))
