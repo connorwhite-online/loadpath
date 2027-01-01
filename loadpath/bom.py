@@ -16,13 +16,20 @@ mass from whichever column or words hold them. `resolve` turns the lines to be p
 | unknown | nothing here says; `ask` is the question | no, and it is listed as missing |
 
 How a line is sorted. A reference (R1) or a footprint puts a part on a board, unless it is a thing that only plugs in there
-(a display, a cell, a speaker). Otherwise the last noun of the name's first phrase says what it is: a "battery charger" is a
-charger, a "speaker wire" is a wire, a "rocker switch (KCD1, panel mount)" is a switch. Then the list's own type column, the
-rest of the name, the notes, and last the heading it stands under. Under "printed parts" the heading comes first.
+(a display, a cell, a speaker), is held by the wall ("panel-mount"), or has a word where the reference stands ("Enclosure").
+A package column's "Module" or "Pouch" is no footprint. A value or a package name as KiCad, Eagle, Altium or EasyEDA write it
+(4k7, R-EU_R0603, RESC3216X65N, SOT-23) says the same where there is no reference. Otherwise the last noun of the name's
+first phrase says what it is: a "battery charger" is a charger, a "speaker wire" is a wire, a "rocker switch (KCD1, panel
+mount)" is a switch. Then the list's own type column, the rest of the name, the notes, and last the heading it stands under.
+Under "printed parts" the heading comes first.
 
 What needs no place inside is not asked about: a second product on the same list, a heading that carries a row number, a strap,
 rubber feet, a gasket, a flexible circuit. `Line.apart` says what such a line was taken to be and by what (`_set_apart`), and
 `resolve` lists each one as assumed.
+
+A part taken as soldered when it is not goes without a word, which is the worst this can do. So where only the rest of the list
+says it is (switches beside a bare PCB and the resistors for it), `Line.inferred` has the reason and `resolve` lists it, and a
+plug named for a cell that no line lists (`Line.plug`) is asked about. A row that names several things becomes one line for each.
 
 Nothing is dropped. What the list holds besides parts (headings, totals, remarks) is in `Bom.skipped` with the reason, so
 every line of the source is in one or the other. Nothing is read by guess: a size with no unit is taken as mm and says so in
@@ -32,7 +39,12 @@ Checked on 647 rows of 30 published lists (a pendant, keyboards, robots, handhel
 sorted by hand before the rules saw it. On the 380 rows of the 22 lists it had not been tuned on, the first run gave the right
 role to 344 (90.5%), asked about 10 (2.6%), was wrong on 18 (4.7%) and left 8 (2.1%) out of the list as standing under
 another heading; since then a table with quantities is always read, and what those runs got wrong was mended by its cause.
-Now it is right on 642 (99.2%). tests/test_bom.py holds the lists whose licence lets them be kept here
+Now it is right on 642 (99.2%).
+
+Then on 19 more (#274), sorted by hand first. On nine of them, 200 rows nobody had tuned on, the first read was right on 191, with
+6 parts lost to a board (foot switches on a pin header, a stick and a cable whose "reference" was a word), against 187 and 7 for
+the version before; those causes are mended, and all 491 rows of the 19 are right now. Remarks of a long document still come out as parts
+now and then. tests/test_bom.py holds the lists whose licence lets them be kept here
 (tests/data/bom/SOURCES.md) and what it must get right on them.
 """
 from __future__ import annotations
@@ -307,7 +319,7 @@ _KINDS = [(k, r, w) for k, r, p in (
     ("pogo", "place", r"pogo ?pins?|charging contacts?|contacts?"),
     ("tag", "place", r"(?:nfc|rfid) tags?"),
     # comes with a board
-    ("passive", "on-board", r"resistors?(?: \w+)?|capacitors?|caps? (?:cer|alum|tant|film|elect)\w*|(?:bulk|input|output|filter|mlcc) caps?|passives?(?:\W+caps?)?|xtals?|fixed ind|(?:ceramic|electrolytic|tantalum|decoupling|bypass|smd) caps?|cap ceramic|res|inductors?|ferrites?(?: beads?)?|chokes?|"
+    ("passive", "on-board", r"resistors?(?: \w+)?|capacitors?|caps? (?:cer|alum|tant|film|elect)\w*|(?:bulk|input|output|filter|mlcc) caps?|passives(?:\W+caps?)?|xtals?|fixed ind|(?:ceramic|electrolytic|tantalum|decoupling|bypass|smd) caps?|cap ceramic|res|inductors?|ferrites?(?: beads?)?|chokes?|"
                             r"thermistors?|varistors?|crystals?|oscillators?|fuses?|diplexers?|baluns?"),
     ("semiconductor", "on-board", r"diodes?|trans (?:npn|pnp)|mosfet [np]-?ch\w*|[np]-?mos|schottky|zeners?|tvs|transistors?|mos ?-?fets?|ics?|chips?|regulators?|ldos?|op-?amps?|eeproms?|(?:nand |nor |spi )?flash|s?rams?|"
                                   r"shift registers?|mcus?|pmics?|socs?|logic|load switch(?:es)?|power management|(?:\w+-)*(?:wroom|wrover|mini-1)(?:-\w+)*|optocouplers?"),
