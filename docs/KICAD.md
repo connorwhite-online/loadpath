@@ -238,7 +238,22 @@ Moves are in the board's frame (x right, y up, seen from above).
 On two makers' boards (`python -m loadpath.evals.advice OUT`, 2027-01-01,
 issue #267; simulated, nothing printed):
 
-READINGS
+| | as it is | with a flaw, which came first |
+|---|---|---|
+| ESPHome room multisensor, in its maker's housing | fits, nothing suggested (1 layout, 67 s) | USB opening 5.0 mm to one side: the maker locked that socket in KiCad, so it stays and the opening is asked to move, 5.0 mm (4 layouts, 101 s) |
+| Silkscreen e-paper reader, in a box drawn to its maker's table | fits, nothing suggested, and one question: how large the card socket is (1 layout, 14 s) | USB opening 5.0 mm down: the socket 4.9 mm down, or the opening back (37 s). Back wall 1.5 mm too close over a 4.0 mm coil: that coil, 1.2 mm short (0.3 was to spare), to free board 10 mm off (32 s) |
+
+And one nobody planted: the reader's maker gives the USB-C opening in a
+table of enclosure dimensions, centred on y 103.975. Its board file and its
+STEP both have the socket on y 106.95. In a box drawn to the table the
+answer is "move J1 3.1 mm, or the opening 3.1 mm the other way".
+
+The flaws are in the case; no maker's board was changed. On the library's
+own board (`tests/test_boardadvice.py`): a socket 6.0 mm along its edge
+comes back 6.0; one on another edge is turned to its opening; one set 3 mm
+in comes out the 1.7 its plug lacks; an 8.5 mm header under a low roof
+goes to free board; a lead's socket goes to the cell's side (51 mm of way
+to 23); a screw hole moves 0.5 mm clear of a part in its sleeve.
 
 What it cannot know is why a part is where it is: a regulator by its coil,
 an antenna's clear edge no keep-out draws, a sensor away from heat. Say so

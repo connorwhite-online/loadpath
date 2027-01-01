@@ -92,7 +92,7 @@ def test_a_part_under_a_low_roof_comes_first_with_what_the_form_would_need(tmp_p
     assert c["mm"] == g["measured"] and c["notAt"] < c["mm"]
     # one that is locked stays, and the case is what is left to change
     r = A.advise(_brief(tmp_path, _changed(tmp_path / "l.kicad_pcb", "J3", lock=True), low=(4.0, 30.0, 3.5)))
-    assert not r["suggestions"] and r["notMoved"][0]["fixed"] and r["case"]
+    assert not r["suggestions"] and r["notMoved"][0]["fixed"] == "locked in KiCad" and r["case"]
 
 
 def test_a_part_of_a_size_nobody_gave_is_asked_about(tmp_path):

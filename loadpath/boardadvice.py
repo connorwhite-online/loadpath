@@ -305,7 +305,8 @@ class _Scene:
         self.fixed += [(k.get("id") or f"keepOut-{i}", shape_from_spec(_abs_paths(k["shape"], base_dir), None))
                        for i, k in enumerate(b.get("keepOut") or []) if isinstance(k, dict) and k.get("partsOut")]
         self.accuracy, self.accuracyFrom = wall_accuracy(b.get("material", "pa12"), b.get("process"))
-        self.fixedRefs = set(fixed or ()) | ((self.copper or {}).get("locked") or set())
+        self.locked = (self.copper or {}).get("locked") or set()
+        self.fixedRefs = set(fixed or ()) | self.locked
         self.meshes = {i: component_mesh(c, base_dir) for i, c in byid.items()}
         self._items()
         self._forms, self.tries = {}, 0
@@ -884,6 +885,10 @@ def _anchor(sc, skip=()):
     return next((it["opening"] for r, it in sc.items.items() if it["opening"] and r not in skip), None)
 
 
+def _stays(sc, ref):
+    return "locked in KiCad" if ref in sc.locked else "fixed"
+
+
 def _takes(sc, f, **change):
     """Whether the board goes in with the change, its cables laid too. One that goes in and only its cables do not is taken, and says so."""
     t = sc.fits(cables=False, **change)                       # most changes that fail, fail on room alone, which is the quick question
@@ -950,7 +955,7 @@ def _too_tall(sc, ref, at, room, need, out, skip):
         k, sg = _DIRS[way]
         case = _grow_for(sc, way, short[way], sg * float((sg * q[:, k]).max()) - sg * (short[way] - need), ref, skip)
     if not it["movable"]:
-        f["fixed"] = True
+        f["fixed"] = _stays(sc, ref)
     else:
         spots = _spots(sc, ref, at, room, need)
         for M, onboard in spots[:3]:
@@ -1065,7 +1070,7 @@ def _to_opening(sc, ref, at, room, need, lay, others, out):
         out["findings"].append(f)
         return
     if not it["movable"]:
-        f["fixed"] = True
+        f["fixed"] = _stays(sc, ref)
         _shift_opening(sc, ref, -d0 * u, out, f) if not turned else None
         out["findings"].append(f)
         return
@@ -1773,7 +1778,7 @@ def say(out) -> str:
         L.append(f"{i}. Move {verb}{f['ref']} {_words(f['move'])}. Why: {f['why']}. Gain: {_gained(f['gain'], f.get('with') or ())}.".replace("..", ".") + _onboard(f.get("board"))
                  + (f" But {f['cables']}." if f.get("cables") else ""))
     for f in out["notMoved"]:
-        L.append(f"Found, not moved: {f['why'].rstrip('.')}. {'It is fixed.' if f.get('fixed') else _cap(f.get('none', ''))}".replace("..", "."))
+        L.append(f"Found, not moved: {f['why'].rstrip('.')}. {'It is ' + f['fixed'] + '.' if f.get('fixed') else _cap(f.get('none', ''))}".replace("..", "."))
     for q in out["questions"]:
         L.append("Asked: " + q["ask"])
     for c in out["case"]:
