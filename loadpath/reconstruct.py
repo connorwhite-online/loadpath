@@ -1118,7 +1118,7 @@ def _clear_free_faces(du, dm, preserve, pts, step, inset, level=0.5, design=()):
     shape = du.shape
     member = (dm < 0).reshape(-1)
     du = du.reshape(-1).copy()
-    for sh in preserve:
+    for sh in _pieces(preserve):
         for at, n, lateral in _flat_faces(sh):
             if design and float(_min_sdf(design, (np.asarray(at, float) + step * np.asarray(n, float))[None])[0]) > 0:
                 continue
@@ -1157,7 +1157,7 @@ def _past_rims(sd, preserve, design, keep_out, sdfs, step, reach, back=0.5, seat
         taken |= sdfs.min(design)[near] > 0
     if len(keep_out):
         taken |= sdfs.min(keep_out)[near] < 0
-    for sh in preserve:
+    for sh in _pieces(preserve):
         for at, n, lateral in _flat_faces(sh):
             at, n = np.asarray(at, float), np.asarray(n, float)
             s = (p - at) @ n
@@ -1641,6 +1641,21 @@ def _distance_to(mesh, dist, origin, step):
     return out
 
 
+def _pieces(shapes):
+    """`shapes` with each union of separate pieces (the eight bosses one servo mounts on, one region) as those pieces, for what is done
+    face by face: read as one shape it has no flat face and no cylinder, and its bosses came out with none of the work on their rims. A
+    union whose pieces touch stays whole: its pieces' faces are not all its own."""
+    from .shapes import Union
+
+    out = []
+    for sh in shapes:
+        b = [s.bounds() for s in sh.shapes] if isinstance(sh, Union) else []
+        apart = all((np.asarray(b[i][1]) < b[j][0]).any() or (np.asarray(b[j][1]) < b[i][0]).any()
+                    for i in range(len(b)) for j in range(i))
+        out += _pieces(sh.shapes) if b and apart else [sh]
+    return out
+
+
 def _flat_faces(shape):
     """The flat faces of a preserved shape, as (point, outward normal,
     lateral) with lateral(p) the distance from p's projection to the face
@@ -1722,7 +1737,7 @@ def _snap_to_flat_faces(mesh, preserve, reach: float, spread: float, proud: floa
     edges = coo_matrix((np.linalg.norm(v[u[:, 0]] - v[u[:, 1]], axis=1) + 1e-12, u.T), shape=(len(v), len(v))).tocsr()
     edges = edges + edges.T
     planes = []                                               # (coplanar faces as one: one by one, each moved it again)
-    for sh in preserve:
+    for sh in _pieces(preserve):
         for at, n, lateral in _flat_faces(sh):
             same = next((p for p in planes if p[1] @ n > 1.0 - 1e-9 and abs((at - p[0]) @ n) < 1e-6), None)
             if same:
@@ -1781,7 +1796,7 @@ def _run_out_on_cylinders(mesh, preserve, step: float):
 
     d0 = FOOT_SINK * step
     width = FOOT_RISE * step
-    for sh in preserve:
+    for sh in _pieces(preserve):
         if not isinstance(sh, Cylinder):
             continue
         v = np.asarray(mesh.vertices, float)
