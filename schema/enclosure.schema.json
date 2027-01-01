@@ -614,6 +614,10 @@
             "minimum": 0,
             "description": "mm of room kept round it (default placement.margin, else from tolerances)"
           },
+          "connector": {
+            "type": "string",
+            "description": "the socket this part is ('usb-c', 'jst-ph-2'): the opening it shows in takes its outline, and its plug is known"
+          },
           "installedOn": {
             "type": "string",
             "description": "fitted to another component first and placed and assembled with it; its CAD in that one's frame"
@@ -794,9 +798,23 @@
                   "heights": {
                     "type": "object",
                     "additionalProperties": {
-                      "type": "number"
+                      "anyOf": [
+                        {
+                          "type": "number",
+                          "minimum": 0
+                        },
+                        {
+                          "type": "array",
+                          "items": {
+                            "type": "number",
+                            "exclusiveMinimum": 0
+                          },
+                          "minItems": 3,
+                          "maxItems": 3
+                        }
+                      ]
                     },
-                    "description": "mm a part stands off its face, by reference (over model and package)"
+                    "description": "mm a part stands off its face, by reference (over model and package); [x, y, height]: its whole body on the board, centred on its pads, when its footprint draws only the pads"
                   },
                   "power": {
                     "type": "object",
@@ -911,12 +929,22 @@
                   "defaultHeight": {
                     "type": "number",
                     "exclusiveMinimum": 0,
-                    "description": "mm for a part with no model, field or known package (default 3; each one is listed)"
+                    "description": "mm for a part with no model, field or known package (default 3, and 8.5 for a through-hole part or a socket; each one is listed)"
                   },
                   "leadProtrusion": {
-                    "type": "number",
-                    "minimum": 0,
-                    "description": "mm through-hole leads stand out of the far face (default 1.5)"
+                    "anyOf": [
+                      {
+                        "type": "number",
+                        "minimum": 0
+                      },
+                      {
+                        "type": "object",
+                        "additionalProperties": {
+                          "type": "number"
+                        }
+                      }
+                    ],
+                    "description": "mm through-hole leads stand out of the far face, for all or by reference (default: a header's or switch's own pins less the board, else 2.5, the most IPC-A-610 lets a trimmed lead stand)"
                   },
                   "edgeReach": {
                     "type": "number",
@@ -1030,6 +1058,20 @@
                   ],
                   "description": "a flat cable's face normal there"
                 },
+                "joint": {
+                  "enum": [
+                    "plug",
+                    "solder",
+                    "crimp",
+                    "spring",
+                    "hinge"
+                  ],
+                  "description": "how the lead is joined there (a flat cable in a latch socket is a plug)"
+                },
+                "plug": {
+                  "type": "string",
+                  "description": "with joint plug: which one and how many ways ('jst-ph-2', 'jst-gh-6', 'ffc-18x0.5', 'u.fl')"
+                },
                 "relief": {
                   "type": "number",
                   "minimum": 0,
@@ -1059,6 +1101,48 @@
               "additionalProperties": false
             },
             "description": "its connectors: where cables leave it and which way (wires)"
+          },
+          "joint": {
+            "anyOf": [
+              {
+                "enum": [
+                  "solder",
+                  "plug",
+                  "spring",
+                  "none"
+                ]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "by": {
+                    "enum": [
+                      "solder",
+                      "plug",
+                      "spring",
+                      "none"
+                    ]
+                  },
+                  "to": {
+                    "type": "string",
+                    "description": "the part it is joined to (default: what it is on, else the nearest board)"
+                  },
+                  "lead": {
+                    "type": "number",
+                    "exclusiveMinimum": 0,
+                    "description": "mm of its own tail or flex that bridges the way"
+                  },
+                  "source": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "by"
+                ],
+                "additionalProperties": false
+              }
+            ],
+            "description": "how it gets its current with no cable of the product's: soldered, plugged board to board, by spring contacts (a cell in a holder); none: it takes no current (a printed button, a cover). Checked against where the parts stand (wiringneeds.py)"
           },
           "antenna": {
             "type": "object",
@@ -2463,6 +2547,24 @@
               {
                 "type": "object",
                 "properties": {
+                  "component": {
+                    "type": "string",
+                    "description": "the part the port is on"
+                  },
+                  "joint": {
+                    "enum": [
+                      "plug",
+                      "solder",
+                      "crimp",
+                      "spring",
+                      "hinge"
+                    ],
+                    "description": "how the lead is joined there (a flat cable in a latch socket is a plug)"
+                  },
+                  "plug": {
+                    "type": "string",
+                    "description": "with joint plug: which one and how many ways ('jst-ph-2', 'jst-gh-6', 'ffc-18x0.5', 'u.fl')"
+                  },
                   "at": {
                     "type": "array",
                     "items": {
@@ -2551,6 +2653,24 @@
               {
                 "type": "object",
                 "properties": {
+                  "component": {
+                    "type": "string",
+                    "description": "the part the port is on"
+                  },
+                  "joint": {
+                    "enum": [
+                      "plug",
+                      "solder",
+                      "crimp",
+                      "spring",
+                      "hinge"
+                    ],
+                    "description": "how the lead is joined there (a flat cable in a latch socket is a plug)"
+                  },
+                  "plug": {
+                    "type": "string",
+                    "description": "with joint plug: which one and how many ways ('jst-ph-2', 'jst-gh-6', 'ffc-18x0.5', 'u.fl')"
+                  },
                   "at": {
                     "type": "array",
                     "items": {
@@ -2642,6 +2762,36 @@
           "minLength": {
             "type": "number",
             "exclusiveMinimum": 0
+          },
+          "minBendRadius": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "static": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  },
+                  "dynamic": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  }
+                },
+                "additionalProperties": false
+              }
+            ],
+            "description": "mm, for the wiring report; give it in `cable` too, which is what the lead is laid by"
+          },
+          "sources": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "where each figure is from, by field ('length', 'cable', ...); one that starts with 'assumed' is reported as that"
           },
           "current": {
             "type": "number",
