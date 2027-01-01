@@ -38,7 +38,7 @@ python -m loadpath product form.stl parts.csv --use hand --out out/ --answer boa
 | `BOARD.watts` | W the whole board gives off; not needed to go on | nothing: no heat is checked |
 | `BOARD.plugs` | `J7=20x15x5; J9=HLK-LD2450`: a size or a name for each socket something is plugged into, or `none` for all. One question for the whole board | none |
 | `PART.lead` | `40, jst-gh-6, -x@0,3.2`: of its lead, how long, how it is joined, which side it leaves by; any of them, in any order; not needed to go on | nothing: the finished product's `wiring` stays undecided |
-| `OPENING.shows` | a part and its side, `board:-y` or `board:top`, or `air`; asked once for each side of the form | air |
+| `OPENING.shows` | a part and its side, `board:-y` or `board:top`, or `air`; `board:top@0.5` where it is known to stand 0.5 mm behind the outside, `@-0.5` out of it; asked once for each side of the form | air |
 | `PART.SOCKET.at` | which opening a socket the line names is in, where two would take it; where one does, that one is taken and listed | none: no plug pushes there |
 
 A figure nobody asked about can be told the same way: `mass` (g), `watts`, `maxTemp` (C), `growth`, `tolerance` and `margin` (mm), as `board.margin=0.1`.

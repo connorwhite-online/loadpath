@@ -97,7 +97,7 @@
  },
  "multisensor": {
   "list": "multisensor.csv",
-  "from": "The first 45 lines are the maker's own pcb/ESPHome-Indoor-Muiti-Sensor-BOM.csv, word for word with a File column added, github.com/mikelawrence/esphome-indoor-multi-sensor-hardware at 243d313a (CERN-OHL-P-2.0). The last ten are what enclosure/README.md and pcb/README.md there name beside it: the board file, the SEN66 and its cable, the printed parts, screws and gaskets. Read 2026-12-31. Said when asked: the SEN66's size as loadpath.evals.interiors.multisensor has it and its 20 g and its JST GH socket from Sensirion's datasheet, table 1 (https://sensirion.com/media/documents/FAFC548D/693FBB15/PS_DS_SEN6x.pdf, read 2026-12-31); it stands in the back, and the motion sensor and the light look out of the front, which is the side of the board its file calls the bottom (U15 and D4).",
+  "from": "The first 45 lines are the maker's own pcb/ESPHome-Indoor-Muiti-Sensor-BOM.csv, word for word with a File column added, github.com/mikelawrence/esphome-indoor-multi-sensor-hardware at 243d313a (CERN-OHL-P-2.0). The last ten are what enclosure/README.md and pcb/README.md there name beside it: the board file, the SEN66 and its cable, the printed parts, screws and gaskets. Read 2026-12-31. Said when asked: the SEN66's size as loadpath.evals.interiors.multisensor has it and its 20 g and its JST GH socket from Sensirion's datasheet, table 1 (https://sensirion.com/media/documents/FAFC548D/693FBB15/PS_DS_SEN6x.pdf, read 2026-12-31); it stands in the back, 0.7 mm out of it as that module has it (the sensor and the board do not both fit inside), and the motion sensor and the light look out of the front, which is the side of the board its file calls the bottom (U15 and D4).",
   "files": {
    "ESPHome-Indoor-Multi-Sensor.kicad_pcb": {
     "id": "esphome-multisensor-kicad",
@@ -194,7 +194,7 @@
    "sensor.size": "55.2x25.6x21.2",
    "sensor.mass": "20",
     "sensor.lead": "jst-gh-6",
-   "zmin1.shows": "sensor:-z",
+   "zmin1.shows": "sensor:-z@-0.7",
    "zmax1.shows": "board:-z",
    "zmax2.shows": "board:-z"
   }

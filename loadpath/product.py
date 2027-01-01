@@ -250,6 +250,32 @@ def _anchor(pairs, rot, cut=()) -> list:
     return [pairs[k] for k in sorted(range(len(pairs)), key=key)]
 
 
+def _depth(ms, rot, cut=()):
+    """(mm the first mouth of one rigid part stands behind its opening, the opening that says so) where the part's other mouths, read on other sides of the
+    form, fix it: a motion sensor in its round hole in the front says how far in the USB-C at the bottom is. None where no other one does."""
+    (_, m, o), got = ms[0], []
+    ax, out = "xyz".index(o["face"][-1]), 1.0 if o["face"][0] != "-" else -1.0
+    if _said(m) or o["id"] in cut:
+        return None
+    for R in rot:
+        lo, hi, who = -np.inf, np.inf, None
+        for _, q, h in ms[1:]:
+            a = _across(h["face"])
+            if ax not in a or _said(q) or h["id"] in cut:
+                continue
+            j = list(a).index(ax)
+            P = np.zeros((len(q.outline), 3))
+            P[:, _across(q.face)] = np.asarray(q.outline, float)[:, :2]
+            p, H = (P @ R.T + R @ np.asarray(q.centre, float))[:, ax], np.asarray(h["outline"], float)[:, j] + float(h["centre"][ax])
+            x, y = sorted((H.min() - p.min(), H.max() - p.max()))             # inside its hole, or over all of it where it is the bigger, as `turns` has it
+            who = h["id"] if who is None or y - x < hi - lo else who
+            lo, hi = max(lo, x), min(hi, y)
+        if who is None:
+            return None
+        got.append((out * (float(o["centre"][ax]) - float((R @ np.asarray(m.centre, float))[ax]) - 0.5 * (lo + hi)), who))
+    return (round(got[0][0], 2) + 0.0, got[0][1]) if got and np.ptp([g for g, _ in got]) < 0.01 else None
+
+
 def _middle(loop, a):
     """The middle of a loop's own bounds, as a point of the two axes `a` it lies along."""
     c = np.zeros(3)
@@ -789,10 +815,13 @@ def _openings(say, parts, form, mesh, notes, lines=(), made=(None, None)):
         rep["idle"].append({"openings": [q["id"] for q in g], "face": o["face"], "size": np.round(np.ptp(np.asarray(o["outline"], float)[:, :2], axis=0), 2).tolist(),
                             "shows": v or say.known.get(f"{o['id']}.shows", (None, None))[1]})
         if v is not None and str(v).strip().lower() not in (*NONE, "air"):
-            who = re.match(rf"\s*(.+?)\s*:\s*([+-][xyz]|{'|'.join(SIDES)})\s*$", str(v), re.I)
+            who = re.match(rf"\s*(.+?)\s*:\s*([+-][xyz]|{'|'.join(SIDES)})\s*(?:@\s*(-?\d+(?:\.\d+)?)\s*(?:mm)?\s*)?$", str(v), re.I)
             if not who or who.group(1) not in by:
-                raise ValueError(f"{o['id']}.shows: a part of {sorted(by)} and its side, as board:-y or board:top; got {v!r}")
+                raise ValueError(f"{o['id']}.shows: a part of {sorted(by)} and its side, as board:-y or board:top, and how deep if it is known, as board:top@0.5; got {v!r}")
             p, face = by[who.group(1)], SIDES.get(who.group(2).lower(), who.group(2).lower())
+            if who.group(3):
+                for q in g:
+                    q["recess"] = float(who.group(3))
             pairs += [(p.id, _side(p, face, q["id"]), q) for q in g]
     for k, m in _sockets(say, pairs, by, lines):
         pairs[k] = (pairs[k][0], m, pairs[k][2])
@@ -1140,7 +1169,12 @@ def make_brief(form, bom, out_dir, use=None, material=None, process=None, base_d
                         say.put(f"components.{who}.shape", Figure(None, "cad", f"{pid}'s own body behind its {m.id}"))
                         say.put(f"components.{who}.installedOn", Figure(pid, "cad", "part of its body"))
             if k == 0:
-                comp[who]["alignTo"] = {"opening": o["id"], "face": m.face, **({"recess": 0.0} if (pid, m.id) in flush else {})}
+                comp[who]["alignTo"] = {"opening": o["id"], "face": m.face, **({"recess": o["recess"]} if _said(m) and "recess" in o else {"recess": 0.0} if (pid, m.id) in flush else {})}
+                if _said(m) and "recess" in o:
+                    say.put(f"components.{who}.alignTo.recess", Figure(o["recess"], "given", "the person said how deep"))
+                elif (pid, m.id) not in flush and (deep := _depth(ms, rot, cut={f"{i}-{q.id}" for i, q, _ in ms})):
+                    comp[who]["alignTo"]["recess"] = deep[0]
+                    say.put(f"components.{who}.alignTo.recess", Figure(deep[0], "cad", f"its part's other mouth in the middle of {deep[1]} puts it there"))
                 say.put(f"components.{who}.alignTo", Figure(f"the middle of its {m.face} side", "assumed",
                                                                     "only the side was said, not where on it" + ("; level with the outside, since the opening is drawn round it" if (pid, m.id) in flush else "")) if _said(m) else
                         Figure(f"its {m.connector}", "given", m.source.ref) if m.source is not None and str(m.source.ref).startswith(NAMED) else

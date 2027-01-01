@@ -67,7 +67,8 @@ def test_a_board_becomes_a_sound_brief_with_its_port_its_loads_and_a_source_for_
     by = {c["id"]: c for c in brief["components"]}
     assert by["board"]["mass"] == 0.006 and by["board"]["through"] == ["zmax1"]
     usb = next(c for c in by.values() if c.get("alignTo"))
-    assert usb["installedOn"] == "board" and usb["alignTo"] == {"opening": "ymax1", "face": "-x"}
+    # its light, 10 mm along it, stands in the middle of a hole 10.5 mm from the form's end: the port is 0.5 mm in, not the layout's own 0.3
+    assert usb["installedOn"] == "board" and usb["alignTo"] == {"opening": "ymax1", "face": "-x", "recess": 0.5}
     # the plug pushes on the port, not on the middle of the board
     assert np.allclose(trimesh.load(world.out / usb["shape"], force="mesh").bounds[:, 1:], [[-4.5, 1.4], [4.5, 4.6]], atol=1e-4)
     assert brief["loads"] == {"use": {"place": "worn"}, "connector": {"component": usb["id"], "type": "usb-c"}}
@@ -472,6 +473,18 @@ def test_a_board_is_lined_up_by_the_mouth_that_leaves_the_others_in_their_holes(
     two = lambda off: [{"part": "board", "mouth": "usb", "opening": {**wide, "centre": [off, 30, 0]}}, {"part": "board", "mouth": "light", "opening": light}]
     assert _lined_up(world([_board()], lines=BOARD["lines"], matched=two(0.0))[0]) == ("ymax1", ["zmax1"])
     assert _lined_up(world([_board()], lines=BOARD["lines"], matched=two(0.6))[0]) == ("zmax1", ["ymax1"])
+
+
+def test_how_deep_a_part_stands_is_said_by_its_other_mouths_or_by_the_person(world):
+    """The room sensor's USB-C is 1.3 mm in, as its motion sensor's hole in the front says and as its maker drew it; its air sensor stands 0.7 mm out of the back."""
+    deep = lambda at: next(c["alignTo"] for c in world([_board()], lines=BOARD["lines"], matched=[BOARD["matched"][0], {"part": "board", "mouth": "light", "opening": {**EYE, "centre": [6, at, 10]}}])[0]["components"] if "alignTo" in c)      # noqa: E731
+    assert deep(18.7)["recess"] == 1.3 and deep(20.5)["recess"] == -0.5                                  # negative: it stands out of the form
+    # one port alone, or one on the opposite side, says nothing of it
+    assert "recess" not in next(c for c in world([_board()], lines=BOARD["lines"], matched=BOARD["matched"][:1])[0]["components"] if "alignTo" in c)["alignTo"]
+    part = Part("disp", "Display", "display", figures={"size": Figure([20, 24, 2], "given"), "mass": Figure(0.004, "given")})
+    hole = {"id": "+z1", "face": "+z", "centre": [0, 0, 10], "outline": [[-5, -5], [5, -5], [5, 5], [-5, 5]]}
+    brief, _ = world([part], lines=[_line(1, "Display")], idle=[hole], answers={"zmax1.shows": "disp:top@-0.7"})
+    assert brief["components"][0]["alignTo"] == {"opening": "zmax1", "face": "+z", "recess": -0.7}
 
 
 def test_a_board_is_not_lined_up_by_a_hole_that_was_cut_for_it(world):
