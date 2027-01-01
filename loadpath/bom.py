@@ -147,6 +147,9 @@ def _sizes(text, unit=None):
             yield [v[0], v[0], v[1]], True, bool(last)
 
 
+_PITCH = {1.6: 0.35, 2.0: 0.4, 2.5: 0.45, 3.0: 0.5, 4.0: 0.7, 5.0: 0.8, 6.0: 1.0, 8.0: 1.25, 10.0: 1.5, 12.0: 1.75}     # coarse, ISO 261
+
+
 def _read_thread(text):
     """([mm, mm or None], note) of the first metric thread."""
     found = list(_THREAD.finditer(_plain(text)))
@@ -156,6 +159,8 @@ def _read_thread(text):
     rest = re.findall(r"(L|OD)?\s*(\d+(?:\.\d+)?)", m.group(2))
     d = float(m.group(1))
     plain = [float(v) for k, v in rest if k != "OD"]
+    if plain and plain[0] == _PITCH.get(d):                         # "M5 x 0.8 mm thread", "M3 x 0.5 x 10"
+        plain = plain[1:]
     if len(plain) == 1:
         return [d, plain[0]], None
     return [d, None], (f"{m.group(0).strip()}: which is its length and which its outside diameter is not said" if plain else None)
@@ -318,7 +323,7 @@ _BY_REF = {"R": "passive", "C": "passive", "L": "passive", "FB": "passive", "Y":
 _SOLDERED = re.compile(r"(?<![A-Za-z0-9])(smd|smt|tht|thru-?hole|through[- ]hole|dip|pcb|surface[- ]mount)(?![A-Za-z0-9])", re.I)
 _ACCESSORY = re.compile(r"\b(watch ?band|rope|paracord|lanyard|necklace|strap|wrist ?band|key ?ring|cord lock)s?\b", re.I)
 _CUT = re.compile(r"\s*(?:[,;:(\[+|]|\s-\s|\s/\s|\bwith\b|\bw/|\bfor\b|\bto\b(?!-)|\bfrom\b|\bthat\b|\bwhich\b|\bon\b(?!/)|\bin\b|\binto\b|\bincl\w*\b|\bper\b|\bor\b)\s*", re.I)
-_COST = re.compile(r"^\W*(?:(?:grand |sub[- ]?|running )?totals?\b|sub-?total|shipping|postage|taxe?s?\b|vat\b|customs|fees?\b|(?:extra |total |unit )?costs?\b|discount)", re.I)
+_COST = re.compile(r"^\W*(?:(?:estimated|est\.?|approx\.?|approximate) )?(?:(?:grand |sub[- ]?|running )?totals?\b|sub-?total|shipping|postage|taxe?s?\b|vat\b|customs|fees?\b|(?:extra |total |unit )?costs?\b|discount)", re.I)
 _CHARGE_BOARD = re.compile(r"\b(modules?|boards?|breakouts?|TP40\d\d|TP5\d{3}|MCP738\d\d|BQ2\d{3}\w*|IP5\d{3})\b", re.I)
 
 
@@ -412,6 +417,7 @@ _COLUMNS = (
     ("mpn", r"mpn|(?:manufacturer|mfr|mfg|maker)[. ]*(?:'?s )?(?:part|p/?n|#|no|number).*|part ?(?:number|no|num|#).*|p/?n|model(?: number| no)?"),
     ("maker", r"manufacturers?|makers?|mfr|mfg|brand|make"),
     ("qty", r"(?:order |total |req(?:uired|'d)? )?(?:qty|qnty|quantity|quantities|count|pcs|pieces|amount)(?: .*)?|(?:#|no\.?|number) (?:needed|required|of).*|needed|how many|units"),
+    ("unit", r"unit|uom|unit of measure"),
     ("price", r".*(?:price|cost|usd|eur|gbp|\$|€|£|roughly).*|total"),
     ("link", r"(?:url|link|source|where|buy|purchase|datasheet|image|photo|picture|amazon|aliexpress|shop|example)s?\b.*"),
     ("footprint", r"footprints?|packages?(?:[ /].*)?|pattern|land pattern"),
@@ -447,7 +453,7 @@ def _header(cells):
     named = [r for r, _ in out if r]
     filled = sum(bool(c.strip()) for c in cells)
     if any(r in ("name", "description", "comment", "mpn", "refs", "size", "type") for r in named) and (len(named) >= 2 or filled == 1 == len(named)) \
-            and len(named) * 2 >= filled:
+            and (len(named) * 2 >= filled or len(named) >= 4 and "qty" in named and all(len(c) < 40 for c in cells)):
         return out
     return None
 
@@ -526,7 +532,7 @@ def _from_cells(n, by, units, raw, links, section, qty_column):
     if not by.get("name") and by.get("refs") and na(get("comment")):
         keys.sort(key=lambda k: k != "comment")                     # KiCad: the value names it, the description is the symbol's
     name = na(get(keys[0])) if keys else ""
-    kept = [k for k in by if k not in ("price", "link", "supplier", "id")]
+    kept = [k for k in by if k not in ("price", "link", "supplier", "id", "unit")]
     text = " | ".join(w for k in kept for w in by[k] if na(w))
     everything = " ".join(w for v in by.values() for w in v)
     if (name and _COST.match(name) or _COST.match(everything)) and not by.get("refs"):
@@ -549,6 +555,8 @@ def _from_cells(n, by, units, raw, links, section, qty_column):
         q, note = 1, note or ("no quantity on the list: read as 1" if qty_column or not by.get("qty") else None)
     elif line.refs and q != len(line.refs) and by.get("qty"):
         note = f"{q} on the list, {len(line.refs)} references"
+    if re.fullmatch(r"(?:mm|cm|m|meters?|metres?|in|inch(?:es)?|ft|feet|g|grams?|kg|oz|lbs?|ml|l)\.?", get("unit"), re.I):
+        q, note = 1, f"{get('qty')} {get('unit')} on the list is a measure, not a count: read as 1"
     line.quantity = q
     pack = re.search(r"\b(?:pack|set|bag) of (\d+)\b", name, re.I)
     if pack and not note:
