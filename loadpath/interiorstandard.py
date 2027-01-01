@@ -31,8 +31,10 @@ behind it. `interior.grade` runs these on the same columns as its own.
 - `openings: open`: each opening the brief drew is open through the
   housing, slot by slot. What fills it on purpose (a dome, a
   socket) is a component and does not count.
-- `wiring`: room for each plug inside, the fingers that put it on, and each
-  lead at its width and least bend (plugroom.py). wires.py lays real cables,
+- `wiring`: every part that takes current is joined to the rest, by a lead whose
+  ends, joints, thickness, length and bend are said or by its own contacts
+  (wiringneeds.py); room for each plug inside, the fingers that put it on, and
+  each lead at its width and least bend (plugroom.py). wires.py lays real cables,
   and an enclosure with `wires` runs it.
 - `service`: the bodies that stand in a cell's way out, and whether one of
   them is glued.
@@ -65,6 +67,7 @@ import math
 import numpy as np
 
 from .plugroom import SOURCES as ROOM
+from .wiringneeds import SOURCES as NEEDS
 
 SOURCES = {
     "shell": {"what": "a rigid MJF PA12 wall is 2 mm; the wall of a hollowed SLS PA12 model is 2 to 3 mm. A whole product "
@@ -86,7 +89,7 @@ SOURCES = {
                       "Taking it for a fingertip on the case is a choice",
               "from": "IEC 62368-1 annex T, as listed in published test reports", "read": "2026-12-31"},
     "plate": {"what": "deflection of a clamped round plate under a push at its centre", "from": "Roark, flat circular plates"},
-    **ROOM,
+    **ROOM, **NEEDS,
 }
 RIGID, THICK = 2.0, 3.0     # mm: SOURCES "shell"
 RIBBED = 1 + 0.6 * 3 / (2 + 0.6)     # 1.69: ribs 0.6 of the wall thick, 3 walls tall, 2 walls apart (SOURCES "ribs")
@@ -536,6 +539,8 @@ def _wires(r):
     for i, w in enumerate(r.p.get("wires") or []):
         ends = [e.get("body") or e.get("component") if isinstance(e, dict) else e for e in (w.get("from"), w.get("to"))]
         d = w.get("diameter")
+        if d is None and w.get("cable") is None:
+            continue                                        # wiringneeds.py says that its thickness is not said
         if d is None:
             k = cable(w["cable"])
             d = getattr(k, "od", None) or getattr(k, "thickness", None) or 1.0
@@ -549,14 +554,15 @@ def _wires(r):
 
 
 def wiring(r) -> dict:
-    """Room for each plug, the fingers on it, and each lead (plugroom.py)."""
-    from .interior import _measure, _row
-    from .plugroom import rows
-    title = "Room for plugs, cables and fingers"
-    got = rows(r, _wires(r))
-    if not got:
-        return _measure("wiring", title, [_row("wires", None, "info", "none said (`wires`, `mates`), and no pouch cell")], ())
-    return _measure("wiring", title, got, ("geometry", "finger", "bend", "jst-ph", "jst-sh", "u.fl", "ffc"))
+    """Room for each plug, the fingers on it, and each lead (plugroom.py); then whether every connection the product needs is there and
+    fully said (wiringneeds.py)."""
+    from .interior import _measure
+    from . import plugroom, wiringneeds
+    title = "Every connection made, with room for its plug, cable and fingers"
+    if r.p.get("wires"):
+        r.p = {**r.p, "wires": wiringneeds.plain(r.p["wires"], r.comps)}
+    got = plugroom.rows(r, _wires(r)) + wiringneeds.rows(r)
+    return _measure("wiring", title, got, ("geometry", "finger", "bend", "jst-ph", "jst-sh", "jst-gh", "u.fl", "ffc"))
 
 
 def service(r) -> dict:

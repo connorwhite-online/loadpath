@@ -449,7 +449,7 @@ def product_from_enclosure(out_dir: str, parts: dict | None = None) -> dict:
         pads = _pads(plan)
         comps.append({"id": k["id"], "shape": k["shape"],
                       **{a: c[a] for a in ("mass", "installedOn", "external", "alignTo", "held", "mount", "kind",
-                                           "tolerance", "growth") if a in c},
+                                           "tolerance", "growth", "joint", "watts", "role") if a in c},
                       **({"pads": pads} if pads else {}),
                       **({"connector": plugs[k["id"]]} if k["id"] in plugs else {}),
                       **({"insertFrom": k["insertFrom"]} if k.get("insertFrom") is not None else {})})
@@ -459,7 +459,10 @@ def product_from_enclosure(out_dir: str, parts: dict | None = None) -> dict:
             **{a: o[a] for a in ("shape", "inward", "depth") if a in o}} for i, o in enumerate(sk.get("openings") or [])]
     pushes = (brief.get("loads") or {}).get("press") or []
     placed = _placed(out_dir) if brief.get("wires") else {}
-    wires = [{**w, **{k: _wire_end(w.get(k), said, placed) for k in ("from", "to")}} for w in brief.get("wires") or []]
+    laid = _laid(out_dir) if brief.get("wires") else {}
+    wires = [{**w, **{k: _wire_end(w.get(k), said, placed) for k in ("from", "to")},
+              **({"length": laid[i], "sources": {**(w.get("sources") or {}), "length": "as laid (wires.py)"}} if w.get("length") is None and (i := w.get("id") or f"wire-{n}") in laid else {})}
+             for n, w in enumerate(brief.get("wires") or [])]
     return {"name": study["name"], "exterior": study.get("designSpace"), "parts": found, "components": comps,
             "openings": ops, "assembly": brief.get("assembly"), "wires": wires,
             **({"wall": brief["skin"]} if isinstance(brief.get("skin"), (int, float)) and brief["skin"] else {}),
@@ -512,19 +515,27 @@ def _placed(out_dir) -> dict:
     return {i: (q[:3, :3], q[:3, 3]) for i, q in m.items()}
 
 
+def _laid(out_dir) -> dict:
+    """{wire: mm} of the leads that were laid with no length said: what to cut them to."""
+    p = os.path.join(out_dir, "enclosure.json")
+    got = (json.load(open(p)).get("wires") or {}) if os.path.exists(p) else {}
+    return {i: q["length"] for i, q in got.items() if isinstance(q, dict) and q.get("length")}
+
+
 def _wire_end(e, comps, placed):
     """A brief's wire end ("board.J1", or a port in the product's frame) as {component?, at, direction}: where the lead leaves
     in the placed product. Only the component when its port or its place is not known: the lead may then leave it anywhere."""
     from .wires import _port_world
     if isinstance(e, dict):
         name = e.get("component") or e.get("part") or e.get("body")
-        return {**({"component": name} if name else {}), **{k: e[k] for k in ("at", "direction") if k in e}}
-    name = str(e).partition(".")[0]
+        return {**({"component": name} if name else {}), **{k: e[k] for k in ("at", "direction", "joint", "plug") if k in e}}
+    name, _, port = str(e).partition(".")
+    port = next((q for q in (comps.get(name) or {}).get("ports") or [] if q.get("id") == port), {})
     try:
         q = _port_world(e, comps, placed)
     except ValueError:
         q = None
-    return {"component": name, **({k: [float(x) for x in q[k]] for k in ("at", "direction")} if q else {})}
+    return {"component": name, **({k: [float(x) for x in q[k]] for k in ("at", "direction")} if q else {}), **{k: port[k] for k in ("joint", "plug") if k in port}}
 
 
 def _kind(c: dict) -> tuple[str | None, str | None]:

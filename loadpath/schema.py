@@ -3972,7 +3972,11 @@ _PORT_LIMITS = {
     "maxSide": {**_POS, "description": "N across it"},
     "maxMoment": {**_POS, "description": "N mm about it"}}
 _SIGNED = {"anyOf": [{"type": "string", "pattern": "^[+-]?[xyz]$"}, _VEC3]}
+_JOINT = {                                                    # how an end is joined (wiringneeds.py)
+    "joint": {"enum": ["plug", "solder", "crimp", "spring", "hinge"], "description": "how the lead is joined there (a flat cable in a latch socket is a plug)"},
+    "plug": {"type": "string", "description": "with joint plug: which one and how many ways ('jst-ph-2', 'jst-gh-6', 'ffc-18x0.5', 'u.fl')"}}
 _WIRE_PORT = {"type": "object", "properties": {
+    "component": {"type": "string", "description": "the part the port is on"}, **_JOINT,
     "at": {**_VEC3, "description": "mm: where the cable leaves the connector"},
     "direction": {**_SIGNED, "description": "the way the cable leaves it"},
     "up": {**_SIGNED, "description": "a flat cable's face normal there (which way its contacts face)"},
@@ -3995,6 +3999,10 @@ def _wire_item(port):
                                           "round plus slack"},
         "slack": {"type": "number", "minimum": 0, "description": "over the route's length (default 0.08)"},
         "minLength": _POS,
+        "minBendRadius": {"anyOf": [_POS, {"type": "object", "properties": {"static": _POS, "dynamic": _POS}, "additionalProperties": False}],
+                          "description": "mm, for the wiring report; give it in `cable` too, which is what the lead is laid by"},
+        "sources": {"type": "object", "additionalProperties": {"type": "string"},
+                    "description": "where each figure is from, by field ('length', 'cable', ...); one that starts with 'assumed' is reported as that"},
         "current": {"type": "number", "minimum": 0, "description": "A: resistance, voltage drop, self-heating"},
         "via": _VIA,
         "routes": {"type": "integer", "minimum": 1, "maximum": 4, "description": "ways round to try (default 1)"},
@@ -4074,9 +4082,16 @@ _ENC["components"]["items"]["properties"]["ports"] = {
         "id": {"type": "string"},
         "at": {**_VEC3, "description": "mm, in the component's own frame: where a cable leaves it"},
         "direction": {**_SIGNED, "description": "the way the cable leaves, in the component's own frame"},
-        "up": {**_SIGNED, "description": "a flat cable's face normal there"},
+        "up": {**_SIGNED, "description": "a flat cable's face normal there"}, **_JOINT,
         **_PORT_LIMITS}, "required": ["id", "at", "direction"], "additionalProperties": False},
     "description": "its connectors: where cables leave it and which way (wires)"}
+_ENC["components"]["items"]["properties"]["joint"] = {
+    "anyOf": [{"enum": ["solder", "plug", "spring", "none"]}, {"type": "object", "properties": {
+        "by": {"enum": ["solder", "plug", "spring", "none"]}, "to": {"type": "string", "description": "the part it is joined to (default: what it is on, else the nearest board)"},
+        "lead": {**_POS, "description": "mm of its own tail or flex that bridges the way"}, "source": {"type": "string"}},
+        "required": ["by"], "additionalProperties": False}],
+    "description": "how it gets its current with no cable of the product's: soldered, plugged board to board, by spring contacts (a cell in a holder); "
+                   "none: it takes no current (a printed button, a cover). Checked against where the parts stand (wiringneeds.py)"}
 _ENC["wires"] = {
     "type": "array", "items": _wire_item({"anyOf": [
         {"type": "string", "pattern": r"^[^.]+\.[^.]+$", "description": "'component.port'"}, _WIRE_PORT]}),
