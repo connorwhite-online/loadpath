@@ -144,6 +144,28 @@ def test_a_step_face_must_have_strictly_more_than_nine_tenths_in_the_area():
     assert row["at"][2] == 2. and row["area"] == 100. and row["pieces"] == 1
 
 
+def test_local_steps_match_direct_plane_fits_with_full_and_sparse_neighbourhoods():
+    from loadpath.flatfaces import NEAR, PITCH, _local
+
+    # One dense cluster reaches the neighbour cap. A separate sparse
+    # cluster leaves missing neighbours even in the last partial batch.
+    rng = np.random.default_rng(221)
+    limit = int(5 * (NEAR / PITCH) ** 2)
+    uv = np.vstack([rng.uniform(0, NEAR / 2, (limit + 8, 2)),
+                    rng.uniform(3 * NEAR, 4 * NEAR, (13, 2))])
+    readings = np.column_stack((uv, 0.01 * np.sin(uv[:, 0] * 4) + 0.2 * uv[:, 1]))
+    expected = []
+    for point in readings:
+        delta = readings - point
+        distance = np.linalg.norm(delta[:, :2], axis=1)
+        order = np.argsort(distance)[:limit]
+        near = delta[order[distance[order] < NEAR]]
+        X = np.column_stack((np.ones(len(near)), near[:, :2]))
+        fit = np.linalg.solve(X.T @ X + 1e-9 * np.eye(3), X.T @ near[:, 2])
+        expected.append(np.ptp(near[:, 2] - X @ fit))
+    np.testing.assert_allclose(_local(readings, chunk=17), expected, rtol=1e-11, atol=1e-14)
+
+
 def test_a_flat_top_is_one_plane():
     rep = flat_faces(_slab(lambda x, y: 0 * x))
     assert rep["ok"] and rep["flatArea"] == pytest.approx(2 * 40 * 30 + 2 * 5 * (40 + 30), rel=1e-3)

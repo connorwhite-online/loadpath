@@ -20,6 +20,7 @@ meet each other at a shallow angle (`_drawn`): a designer's taper. Read on 23 de
 The indexed plane search was checked against exhaustive scans on stepped and crowned slabs, tied planes and the reopened
 Carrera panels. The compiled box and leaf tests were compared to direct facet scans on rotated and translated planes.
 Direct neighbour walks were checked against sparse connected components on the Carrera and on curved and disconnected meshes.
+Local step readings were checked before rounding against the dense fits on both Carrera flats and against direct fits on uneven grids.
 """
 from __future__ import annotations
 
@@ -420,19 +421,25 @@ def _round(mesh, inside, n, rim):
     return lean & np.isin(lab, lab[lean & edge])
 
 
-def _local(uvh, chunk=20_000):
+def _local(uvh, chunk=1024):
     """How far the surface leaves its own local plane within NEAR of each reading: the spread of heights there once the plane through
     them is out. A step or a ridge stays; the slope of a long gentle wave does not count as one."""
     from scipy.spatial import cKDTree
 
     out, t = np.zeros(len(uvh)), cKDTree(uvh[:, :2])
-    pad = np.r_[uvh, np.zeros((1, 3))]
+    # One column of 125 neighbours per reading fits in 1 MiB per batch.
+    # Gather each coordinate once, with a zero for the tree's missing index.
+    pad = np.zeros((3, len(uvh) + 1), dtype=np.result_type(uvh, np.float64))
+    pad[:, :-1] = uvh.T
     for a in range(0, len(uvh), chunk):
         b = uvh[a:a + chunk]
         k = t.query(b[:, :2], k=min(int(5 * (NEAR / PITCH) ** 2), len(uvh)), distance_upper_bound=NEAR)[1]
         ok = k < len(uvh)
-        X = np.concatenate([ok[..., None] * 1.0, ok[..., None] * (pad[k][..., :2] - b[:, None, :2])], axis=2)
-        h = ok * (pad[k][..., 2] - b[:, None, 2])
+        X = np.empty(k.shape + (3,), dtype=pad.dtype)
+        X[..., 0] = ok
+        for i in range(2):
+            X[..., i + 1] = ok * (np.take(pad[i], k) - b[:, None, i])
+        h = ok * (np.take(pad[2], k) - b[:, None, 2])
         M = np.einsum("ijk,ijl->ikl", X, X) + 1e-9 * np.eye(3)
         r = h - np.einsum("ijk,ik->ij", X, np.linalg.solve(M, np.einsum("ijk,ij->ik", X, h)[..., None])[..., 0])
         out[a:a + chunk] = np.where(ok, r, -np.inf).max(1) - np.where(ok, r, np.inf).min(1)
