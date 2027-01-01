@@ -60,6 +60,26 @@ def test_a_half_that_holds_nothing_is_read_too():
     assert 0 < r["stress"][0] < 9 and r["gap"] == [0.0]
 
 
+def test_a_round_wall_is_even_where_a_room_just_behind_it_comes_off(tmp_path):
+    """A ring of room 0.02 mm behind a cup's wall, as the plan takes off beside a port: read off the ring's own grid the wall was
+    fluted all round."""
+    import manifold3d as m3d
+
+    from loadpath.shapes import trimesh_from_manifold
+    ring = m3d.Manifold.cylinder(8, 38.78, 38.78, 256) - m3d.Manifold.cylinder(8, 36, 36, 256)
+    trimesh_from_manifold(ring.translate((0, 0, 3))).export(tmp_path / "ring.stl")
+    d = _tray(preserve=[], keepOut=[], supports=[{"shape": {"type": "cylinder", "p0": [0, 0, 0], "p1": [0, 0, 1.2], "r": 40.1}}],
+              designSpace={"type": "cylinder", "p0": [0, 0, 0], "p1": [0, 0, 14], "r": 40})
+    d["skin"]["openings"] = [{"shape": {"type": "mesh", "path": "ring.stl"}, "rim": True},
+                             {"shape": {"type": "cylinder", "p0": [0, 0, 12.8], "p1": [0, 0, 14.5], "r": 20}, "inward": "-z", "depth": 0.1}]
+    d["loadCases"] = [{"name": "push", "loads": [{"shape": {"type": "box", "min": [-6, -6, 0], "max": [6, 6, 1.2]}, "force": [0, 0, -20]}]}]
+    it = Interior(study_from_dict(d, base_dir=str(tmp_path)), 1.2, 1.2, cell=2.4)
+    it.prepare([])
+    cut = solid(it, Ribs(1.2, 1.2, []), pitch=0.5)[0].section([0, 0, 1], [0, 0, 7]).vertices
+    r = np.hypot(cut[:, 0], cut[:, 1])
+    assert np.ptp(r[r < 39.5]) < 0.05
+
+
 def test_a_post_on_the_wall_gets_no_web_unless_a_load_asks(tray):
     """A pad in the air has to have webs; one that stands on the floor is tried without."""
     tray.crossed(tray.layout(pitch=9.0), None)

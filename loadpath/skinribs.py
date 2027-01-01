@@ -1231,13 +1231,15 @@ def size(it: Interior, wall: float | None = None, wall_max: float | None = None,
             "worst": float(max(np.max(np.array(r["stress"]) * factor), np.max(r["gap"]) / gap_share)), "history": hist, "basis": basis, "x": x}
 
 
-def _near(shape, P, reach: float):
-    """`shape`'s distance at P, read only within `reach` of its box; at least `reach` elsewhere."""
+def _near(shape, P, reach: float, faces: bool = False):
+    """`shape`'s distance at P, read only within `reach` of its box; at least `reach` elsewhere. With `faces` a mesh is read off
+    its own faces, not its voxel grid."""
     lo, hi = (np.asarray(q, float) for q in shape.bounds())
     q = np.nonzero(np.all((P > lo - reach) & (P < hi + reach), 1))[0]
     out = np.full(len(P), float(reach))
     if len(q):
-        out[q] = np.minimum(reach, shape.sdf(P[q]))
+        read = getattr(shape, "exact_sdf", shape.sdf) if faces else shape.sdf
+        out[q] = np.minimum(reach, read(P[q]))
     return out
 
 
@@ -1342,8 +1344,8 @@ def solid(it: Interior, ribs: Ribs, pitch: float = 0.3, fillet: float | None = N
         return len(P) and any((_near(k.shape, P, 9.0) < 0.1).all() for k in exact)
     filleted = [sh for sh in mounts if not inside(sh)]
 
-    def nearest(shapes, P, reach):
-        return np.minimum.reduce([np.full(len(P), reach)] + [_near(sh, P, reach) for sh in shapes])
+    def nearest(shapes, P, reach, faces=False):
+        return np.minimum.reduce([np.full(len(P), reach)] + [_near(sh, P, reach, faces) for sh in shapes])
 
     def opened(P):
         """> 0 where a port keeps the wall and the ribs open. One cut to a depth is cut as a solid, below, and this
@@ -1366,9 +1368,10 @@ def solid(it: Interior, ribs: Ribs, pitch: float = 0.3, fillet: float | None = N
         hung = lattice(it.lift, P)
         skin = np.maximum(f - hung * (1.0 - np.clip((-lattice(np.minimum(it.cut, 9.0), P) - pitch) / it.w, 0.0, 1.0)), opened(P))
         # what comes off the skin alone is read as drawn, and on into the room behind it: off the cells, which stop where
-        # the skin does, a ridge 0.2 mm high stood along the foot of the bead a pendant's contact takes off
+        # the skin does, a ridge 0.2 mm high stood along the foot of the bead a pendant's contact takes off. Off its faces: it
+        # lies along the wall's own inner face, and its grid's error fluted a Raspberry Pi computer's round corner (1.3 mm of 1.6)
         if it.skin_only:
-            skin = np.maximum(skin, -nearest([sh for sh, _ in it.skin_only], P, 1.0))
+            skin = np.maximum(skin, -nearest([sh for sh, _ in it.skin_only], P, 1.0, faces=True))
         f = np.maximum(f, opened(P))
         g = np.full(len(P), 1e3)
         for a, c, z, cs, held in active:
@@ -1430,6 +1433,10 @@ def solid(it: Interior, ribs: Ribs, pitch: float = 0.3, fillet: float | None = N
         def read(ix):
             P = np.stack([ax[i][ix[i]] for i in range(3)], -1)
             q = np.concatenate([-field(P[i:i + 200000]) for i in range(0, len(P), 200000)])
+            if it.skin_only:
+                # cut as a solid, below: the field stops 0.4 of a wall short of the outside, and the film it left beside a
+                # port, which the part does not have, made a slot of the room behind it
+                q = np.maximum(q, np.minimum(-nearest([sh for sh, _ in it.skin_only], P, 1.0), it.drawn - it.under(P)))
             past = (np.asarray(ext.sdf(P)) > 0) | (lattice(np.minimum(it.region, 9.0), P) < 0)
             return np.where(past, 9.0, np.clip(q, -9.0, 9.0))
         # by blocks of 4 steps: only one with a face near enough to matter is read in full
