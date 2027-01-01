@@ -341,6 +341,18 @@ def test_a_floor_with_no_rib_on_it_is_one_plane():
     assert near.any() and np.ptp(c[near][:, 2]) < 0.01
 
 
+def test_a_wall_under_ribs_of_no_height_is_one_plane_to_the_finger():
+    """Held off by the fillet's reach and no more, they bent the field at the wall's own face, and a desk hub's four walls came
+    out in stripes 0.015 mm apart (#221)."""
+    from loadpath.flatfaces import flat_faces
+    it = Interior(study_from_dict(_tray(preserve=[], keepOut=[], loadCases=[{"name": "push", "loads": [
+        {"shape": {"type": "box", "min": [-6, -6, 0], "max": [6, 6, 1.2]}, "force": [0, 0, -20]}]}])), 1.2, 1.2, cell=2.4)
+    it.prepare(it.crossed(it.layout(pitch=18.0)))
+    mesh, _ = solid(it, Ribs(1.2, 1.2, it.planes, [0.0] * len(it.planes)), pitch=0.36)
+    floor = [f for f in flat_faces(mesh)["flats"] if f["normal"][2] > 0.99 and abs(f["at"][2] - 1.2) < 0.1]
+    assert len(floor) == 1 and floor[0]["pieces"] == 1 and floor[0]["step"] < 0.002
+
+
 def test_where_no_plain_shell_holds_the_strongest_is_read_in_the_solid():
     it = Interior(study_from_dict(_tray(1e4)), 1.2, 1.2, cell=2.4)
     r = baseline(it, pitches=(18.0,), walls=(1.0, 2.0), steps=1)
@@ -426,17 +438,35 @@ def test_a_slat_between_drawn_slots_is_as_deep_as_the_wall():
 
 
 def test_a_pocket_a_part_stands_in_keeps_its_side_walls():
-    """A watch's display fills the recess the exterior is drawn with: its sides are outside too."""
+    """A watch's display fills the recess the exterior is drawn with: its sides are outside too. (Deeper than the skin and half a
+    millimetre they are so with nothing in it, below.)"""
     raw = _tray()
-    pocket = {"type": "box", "min": [-9, -8, -1], "max": [9, 8, 2.4]}
+    pocket = {"type": "box", "min": [-9, -8, -1], "max": [9, 8, 1.6]}
     raw["designSpace"] = {"type": "subtract", "shapes": [raw["designSpace"], pocket]}
     raw["skin"]["openings"] += [{"shape": pocket, "inward": "+z", "depth": 1.4}]
-    at = [[9.6, 0.0, 2.0]]
-    assert Interior(study_from_dict(raw), 1.2, 1.2, cell=2.4).under(np.array(at))[0] == pytest.approx(2.0, abs=0.03)
+    at = [[9.6, 0.0, 1.5]]
+    assert Interior(study_from_dict(raw), 1.2, 1.2, cell=2.4).under(np.array(at))[0] == pytest.approx(1.5, abs=0.03)
     raw["keepOut"] = (raw.get("keepOut") or []) + [{"id": "display", "bore": False, "shape": {"type": "box", "min": [-8.8, -7.8, 0], "max": [8.8, 7.8, 1.8]}}]
     it = Interior(study_from_dict(raw), 1.2, 1.2, cell=2.4)
     assert it.under(np.array(at))[0] == pytest.approx(0.6, abs=0.03)
     assert solid(it, Ribs(1.2, 1.2, [], []), pitch=0.4)[0].contains(at)[0]
+
+
+def test_a_port_drawn_deeper_than_the_wall_keeps_its_lining(tmp_path):
+    """A desk hub's exterior is drawn with its port 2 mm deep in a 1.2 mm wall. Filled like an air slot, the port lost the last
+    0.8 mm of its sides all the way round: every millimetre of its rim read as not drawn (#221)."""
+    from loadpath.shapes import shape_from_spec, trimesh_from_manifold
+    raw = _tray(preserve=[], keepOut=[])
+    port = {"type": "box", "min": [-4, -3, -1], "max": [4, 3, 2.0]}
+    ext = trimesh_from_manifold(shape_from_spec(raw["designSpace"]).to_manifold() - shape_from_spec(port).to_manifold())
+    ext.export(tmp_path / "ext.stl")
+    raw["designSpace"] = {"type": "mesh", "path": "ext.stl"}
+    raw["skin"]["openings"] += [{"shape": port, "inward": "+z", "depth": 1.4}]
+    raw["loadCases"] = [{"name": "push", "loads": [{"shape": {"type": "box", "min": [8, -6, 0], "max": [16, 6, 1.2]}, "force": [0, 0, -20]}]}]
+    it = Interior(study_from_dict(raw, base_dir=str(tmp_path)), 1.2, 1.2, cell=2.4)
+    it.prepare([])
+    part, _ = solid(it, Ribs(1.2, 1.2, [], []), pitch=0.36)
+    assert part.contains([[4.6, 0.0, 1.9], [-4.6, 0.0, 1.9], [0.0, 3.6, 1.9]]).all() and not part.contains([[0.0, 0.0, 1.5]]).any()
 
 
 def test_a_port_that_ends_a_hair_short_of_a_pocket_leaves_no_film():

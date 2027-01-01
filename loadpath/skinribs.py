@@ -377,6 +377,38 @@ class Interior:
         return sum(flat[1:], flat[0]).area() > full, any(
             f.area() > full and out(g.bounding_box()) > mouth - self.wall0 for f, g in zip(flat, got))
 
+    def _lined(self, o, q) -> bool:
+        """Whether the exterior is drawn hollow at an opening deeper than the skin, down to a floor: its sides are then drawn
+        faces and keep their wall, as the layout leaves them room (placement._Rim) and the surface check asks (surfaceread._depth, the same rule).
+        A desk hub's port, drawn 2 mm deep in a 1.2 mm wall, was filled and lost the last 0.8 mm of its lining all round (#221)."""
+        from shapely.geometry import Polygon
+
+        from .rimcheck import _outline
+        from .surfaceread import _tool
+        way, raw = o.get("inward", "+z"), self.study.raw.get("skin")
+        if not (isinstance(way, str) and len(way) == 2):
+            return False
+        skin = float((raw.get("thickness") if isinstance(raw, dict) else raw) or self.wall0)
+        tool, ax, sign = _tool(q), "xyz".index(way[1]), 1.0 if way[0] == "+" else -1.0
+        start, end = (float(np.asarray(b.bounds())[k, ax]) if b is self.ext else float(b.bounds[k, ax])
+                      for b, k in ((self.ext, 0 if sign > 0 else 1), (tool, 1 if sign > 0 else 0)))
+        t, flat = np.arange(-0.1, sign * (end - start) + 0.15, 0.05), [k for k in range(3) if k != ax]
+        loops = _outline(tool, ax, float(tool.bounds[:, ax].mean()))
+        if not loops or not len(t):
+            return False
+
+        def met(P):
+            """How far on from `start` each of P, taken along the way in, first lies in the exterior (inf: nowhere)."""
+            Q = np.repeat(P[:, None], len(t), 1)
+            Q[:, :, ax] = start + sign * t
+            there = (np.asarray(self.ext.sdf(Q.reshape(-1, 3))) < 0).reshape(len(P), -1)
+            return np.where(there.any(1), t[there.argmax(1)], np.inf)
+        mouth = met(np.concatenate(loops)[::4])
+        mid = np.zeros((len(loops), 3))
+        mid[:, flat] = [Polygon(loop[:, flat]).representative_point().coords[0] for loop in loops]
+        deep = met(mid).min() - np.median(mouth)
+        return bool(np.isfinite(deep) and deep > skin + 0.5)
+
     def _filled(self, ops):
         """The exterior with the openings it is already drawn with filled up: what depth is measured from. A slat
         between two air slots is 0.5 mm from one of them at every depth, so it was given twice the wall, and the bead
@@ -387,7 +419,8 @@ class Interior:
         from .sharp import exact_manifold
         from .spec import _leg_direction
         import manifold3d as m3d
-        cut = [(o, q) for o, q in zip(ops or [], self.openings) if o.get("depth") is not None and not self._filling(o, q)[0]]
+        cut = [(o, q) for o, q in zip(ops or [], self.openings) if o.get("depth") is not None and not self._filling(o, q)[0]
+               and not self._lined(o, q)]
         if not cut:
             return self.ext
         whole = exact_manifold(self.ext)
@@ -1334,9 +1367,11 @@ def solid(it: Interior, ribs: Ribs, pitch: float = 0.3, fillet: float | None = N
             web = np.maximum.reduce([web] + [f - (-sign * P[:, k] - np.interp(P[:, u], x, t)) for k, sign, u, x, t in held])
             H = -_blend(-H, -web, np.clip(np.maximum(H, web), 1e-6, 2 * b))
         top = f - H
-        # (where a rib has no height it is out of the fillet's reach: half a millimetre off, each left a stripe 0.03 mm high
-        # across a floor with no rib on it)
-        top = np.where(H < 0.05, np.maximum(top, max(0.5, 2 * r)), top)
+        # where a rib runs out it leaves the fillet's reach by more than a step of the grid, and not at once: just at that reach
+        # the field bends at the wall's own face, and marching cubes put the face 0.015 mm off in a stripe under every rib of no
+        # height (a desk hub's four walls, #221); dropped at once under 0.05 mm, a rib ended in a step of 0.18
+        t = np.clip(H / max(r, 0.3), 0.0, 1.0)
+        top = top + (2 * r + 2 * pitch) * (1.0 - t * t * (3.0 - 2.0 * t))
         return np.maximum(top, it.leaning(lattice(it.grad[..., a], P), web))
 
     def leaf(a, c, z, cs, held):
