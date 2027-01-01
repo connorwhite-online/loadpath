@@ -100,6 +100,7 @@ def build():
     cuts = [port, eye, pipe, rear, *vents.values()]
     ext = minus(case.convex_hull, *cuts)     # a convex case; every hole in it is one of these
     meshes = {"exterior": ext, **vents, "port": port, "eye": eye, "pipe": pipe, "rear": rear, "board": board, "usbc": usb, "speaker": speaker, "air-sensor": air}
+    j1 = board_file(place, usb, eye)
     brief = {
         "name": "multisensor",
         "description": "A room sensor to print in PETG on a filament printer: keep the outside, hold the board behind its "
@@ -111,7 +112,7 @@ def build():
                      *({"id": k, "shape": k + ".stl", "inward": ("-" if sign > 0 else "+") + "xy"[axis]} for k, (axis, sign) in sides.items())],
         "components": [
             {"id": "board", "shape": "board.stl", "mass": 0.038, "watts": 1.0, "rotate": "none", "margin": 0.1,
-             "through": ["eye", "pipe"], "ports": board_file(place, usb, eye)},
+             "through": ["eye", "pipe"], "ports": j1},
             {"id": "usbc", "shape": "usbc.stl", "installedOn": "board", "mass": 0.001, "margin": 0.1,
              "alignTo": {"opening": "port", "face": "-y", "recess": 1.3}},
             {"id": "speaker", "shape": "speaker.stl", "installedOn": "board", "mass": 0.009, "margin": 0.1,
@@ -134,7 +135,7 @@ def build():
              "process": "fdm", "material": "petg"},      # printed too
             {"id": "air-sensor", "shape": "../air-sensor.stl", "mass": 0.036, "held": "clamp"}],      # by the wall plate
         "wires": [{**AIR, "from": {"component": "air-sensor", "at": [-12.8, 31.0, 34.0], "direction": "-x", "joint": "plug", "plug": "jst-gh-6"},
-                   "to": {"component": "board", "at": [-20.1, 15.0, 41.6], "direction": "-z", "joint": "plug", "plug": "jst-gh-6"}, "length": 40},
+                   "to": {"component": "board", **{k: j1[0][k] for k in ("at", "direction", "joint", "plug")}}, "length": 40},
                   {**TALK, "from": {"component": "speaker", "joint": "solder"}, "to": {"component": "board", "joint": "solder"}, "length": 20}],
         "openings": [{"id": "port", "shape": "../port.stl", "inward": "+y"}]}
     return brief, meshes, {"front": front, "back": back}, product

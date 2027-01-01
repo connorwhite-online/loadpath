@@ -32,6 +32,10 @@ of thing a designer hands over:
     brief_path = write("remote", "out/remote")
 
 Every exterior is the designer's: nothing here or downstream edits it.
+
+Wiring: each has every connection its parts need (`wires`, `joint`; wiringneeds.py). No maker stands behind these, so a
+lead's gauge, insulation and ends are assumed, in the sizes such parts are sold with (`sources` beside each), and its
+length is left to the layout: what it is laid at is what it is cut to. The tool's charge socket is on no list and is not wired.
 """
 from __future__ import annotations
 
@@ -152,6 +156,20 @@ def _generated(clean, out, name, seed=0, holes=((0.0, 0.0, 0.0, 0.0),)):
     return name, L
 
 
+def _lead(wire_id, a, b, cable, current, cable_from="a part of this size is sold with such leads"):
+    """A lead between two `component.port`s; no length, so it is cut to the layout."""
+    return {"id": wire_id, "from": a, "to": b, "cable": cable, "current": current,
+            "sources": {"cable": f"assumed: {cable_from}", "ends": "assumed"}}
+
+
+def _pair(awg, insulation="pvc"):
+    return {"type": "bundle", "wires": 2, "awg": awg, "insulation": insulation}
+
+
+def _port(port_id, at, direction, joint="solder", **more):
+    return {"id": port_id, "at": at, "direction": direction, "joint": joint, **more}
+
+
 # ---------------------------------------------------------------- products
 
 def remote(out):
@@ -180,13 +198,17 @@ def remote(out):
         "openings": [{"id": "ir-window", "shape": f["window"], "inward": "-x"},
                      {"id": "battery-door", "shape": f["door"], "inward": "+z"}],
         "components": [
-            {"id": "board", "shape": f["board"], "mass": 0.012, "rotate": "none", "against": "+z", "margin": 0.3},
+            {"id": "board", "shape": f["board"], "mass": 0.012, "rotate": "none", "against": "+z", "margin": 0.3,
+             "ports": [_port("batt", [5.0, 6.0, -0.8], "-z")]},
             {"id": "led", "shape": f["led"], "installedOn": "board", "mass": 0.0005,
              "alignTo": {"opening": "ir-window", "face": "+x", "recess": 0.5}},
             # over the door (its face 1.7 mm in: the door's 1.2 mm and a gap)
             {"id": "batteries", "size": [50.0, 22.0, 10.5], "mass": 0.024, "rotate": "z",
-             "alignTo": {"opening": "battery-door", "face": "-z", "recess": 1.7}},
+             "alignTo": {"opening": "battery-door", "face": "-z", "recess": 1.7},
+             "ports": [_port("leads", [25.0, 6.0, 2.0], "+x")]},
             {"id": "door", "shape": f["lid"], "place": "given", "external": True, "mount": False}],
+        # two AAA cells in an open holder come with wire leads (Keystone 2469), or with pins
+        "wires": [_lead("battery-leads", "batteries.leads", "board.batt", _pair(26), 0.2, "an open holder's two wire leads")],
         "assembly": ["board", "batteries", "door"],
         "split": {"normal": "z", "search": "flat"},
         "rest": "-z",
@@ -216,15 +238,19 @@ def band_pod(out):
         "exterior": f["exterior"], "skin": 1.0,
         "openings": [{"id": "sensor-window", "shape": f["window"], "inward": "+z"}],
         "components": [
-            {"id": "board", "size": [26.0, 18.0, 1.2], "mass": 0.002, "against": "-z", "rotate": "z"},
+            {"id": "board", "size": [26.0, 18.0, 1.2], "mass": 0.002, "against": "-z", "rotate": "z",
+             "ports": [_port("batt", [-11.0, 4.0, 0.6], "-x"), _port("motor", [-11.0, -4.0, 0.6], "-x")]},
             # 1.8 mm of room round the cell: the travel its cushioning
             # needs; held from the side (its top lands first, and it comes
             # in from below)
             {"id": "cell", "size": [22.0, 16.0, 4.0], "mass": 0.006, "against": "+z", "rotate": "z",
-             "margin": 1.8, "mount": {"side": "+x"}, "kind": "pouch-cell"},
+             "margin": 1.8, "mount": {"side": "+x"}, "kind": "pouch-cell",
+             "ports": [_port("tabs", [-11.0, 4.0, 0.0], "-x")]},
             {"id": "motor", "shape": {"type": "cylinder", "center": [0, 0, 0], "axis": "z", "length": 2.7, "r": 4.0},
-             "mass": 0.001, "near": ["board"], "rotate": "none"},
+             "mass": 0.001, "near": ["board"], "rotate": "none", "ports": [_port("leads", [-4.0, 0.0, 0.0], "-x")]},
             {"id": "back", "shape": f["back"], "place": "given", "external": True, "mount": False}],
+        "wires": [_lead("cell-leads", "cell.tabs", "board.batt", _pair(28), 0.1),
+                  _lead("motor-leads", "motor.leads", "board.motor", _pair(32), 0.08)],
         "assembly": ["cell", "motor", "board", "back"],
         "rest": "-z",
         "feel": {
@@ -274,15 +300,18 @@ def speaker(out):
         "openings": [{"id": "grille", "shape": f["grille"], "inward": "-z"},
                      {"id": "usb-port", "shape": f["port"], "inward": "+y"}],
         "components": [
-            {"id": "driver", "shape": f["driver"], "mass": 0.055, "rotate": "none", "watts": 0.5,
+            {"id": "driver", "shape": f["driver"], "kind": "speaker", "mass": 0.055, "rotate": "none", "watts": 0.5,
+             "ports": [_port("tabs", [0.0, -18.0, 0.0], "-z")],
              "alignTo": {"opening": "grille", "face": "+z", "recess": 1.0}},
             {"id": "cell", "shape": {"type": "cylinder", "center": [0, 0, 0], "axis": "z", "length": 65.0, "r": 9.2},
-             "mass": 0.046, "rotate": "none", "maxTemp": 45.0},
+             "mass": 0.046, "rotate": "none", "maxTemp": 45.0, "ports": [_port("leads", [0.0, -9.2, -28.0], "-y")]},
             {"id": "amp", "shape": f["amp"], "mass": 0.010, "watts": 1.0, "maxTemp": 85.0, "rotate": "x",
-             "margin": 0.3},
+             "margin": 0.3, "ports": [_port("out", [12.0, 8.0, 0.8], "+z"), _port("batt", [-12.0, 8.0, 0.8], "+z", "plug", plug="jst-ph-2")]},
             {"id": "usbc", "shape": f["usbc"], "installedOn": "amp", "mass": 0.001, "connector": "usb-c",
              "alignTo": {"opening": "usb-port", "face": "-y", "recess": 0.3}},
             {"id": "cover", "shape": f["cover"], "place": "given", "external": True, "mount": False}],
+        "wires": [_lead("cell-leads", "cell.leads", "amp.batt", _pair(24), 1.5, "a wrapped cell with its plug on, as thick as a JST PH contact takes"),
+                  _lead("driver-leads", "driver.tabs", "amp.out", _pair(26), 1.1)],
         "assembly": ["amp", "cell", "driver", "cover"],
         "rest": "-z",
         "loads": {"drop": {"g": 150, "faces": ["-z", "-x", "+x", "-y", "+y"]}},
@@ -327,14 +356,19 @@ def tool_grip(out):
                      {"id": "charge-port", "shape": f["plug"], "inward": "+z"}],
         "components": [
             {"id": "motor", "shape": f["motor"], "mass": 0.095, "rotate": "none",
-             "alignTo": {"opening": "nose", "face": "+x", "recess": 0.5}},
+             "alignTo": {"opening": "nose", "face": "+x", "recess": 0.5}, "ports": [_port("tabs", [-19.0, 0.0, 6.0], "-x")]},
             {"id": "cell", "shape": {"type": "cylinder", "center": [0, 0, 0], "axis": "z", "length": 65.0, "r": 9.2},
-             "mass": 0.046, "rotate": "none", "against": "-z"},
+             "mass": 0.046, "rotate": "none", "against": "-z", "ports": [_port("leads", [0.0, 0.0, 32.5], "+z")]},
             # where the index finger falls: on the front of the handle
             # just under the barrel, pressed toward the palm
             {"id": "trigger", "size": [7.0, 8.0, 12.0], "mass": 0.004, "rotate": "none",
-             "under": {"at": [-21.0, 0.0, -21.0], "direction": "-x", "gap": 1.0}},
-            {"id": "board", "size": [40.0, 1.6, 16.0], "mass": 0.006, "rotate": "none", "near": ["motor", "cell"]}],
+             "under": {"at": [-21.0, 0.0, -21.0], "direction": "-x", "gap": 1.0}, "ports": [_port("leads", [0.0, 0.0, 6.0], "+z")]},
+            {"id": "board", "size": [40.0, 1.6, 16.0], "mass": 0.006, "rotate": "none", "near": ["motor", "cell"],
+             "ports": [_port("motor", [16.0, 0.8, 4.0], "+y"), _port("batt", [-16.0, 0.8, -4.0], "+y"),
+                       _port("trigger", [0.0, 0.8, -6.0], "+y")]}],
+        "wires": [_lead("motor-leads", "motor.tabs", "board.motor", _pair(22), 4.0),
+                  _lead("cell-leads", "cell.leads", "board.batt", _pair(22), 4.0),
+                  _lead("trigger-leads", "trigger.leads", "board.trigger", _pair(28), 0.01)],
         "assembly": ["cell", "board", "trigger", "motor"],
         # screwed from one side, as power tools are: the handle is too full
         # of cell, and its wall too round, for snaps at both ends
@@ -376,10 +410,11 @@ def smart_button(out):
         "components": [
             {"id": "back", "shape": f["back"], "place": "given", "role": "seat", "external": True,
              "mount": False},
-            {"id": "switch", "shape": f["switch"], "place": "given", "role": "switch", "installedOn": "back"},
+            {"id": "switch", "shape": f["switch"], "place": "given", "role": "switch", "installedOn": "back",
+             "joint": {"by": "solder", "to": "board"}},
             {"id": "board", "shape": f["board"], "place": "given", "mass": 0.003, "installedOn": "back"},
             {"id": "cell", "shape": {"type": "cylinder", "center": [0, 0, 0], "axis": "z", "length": 3.2, "r": 10.0},
-             "mass": 0.003, "against": "-z", "rotate": "none"}],
+             "mass": 0.003, "against": "-z", "rotate": "none", "joint": "spring"}],        # a clip on the board, not drawn
         "assembly": ["cell", "back"],
         "rest": "-z",
         "switch": {"unit": "gf", "trigger": 160, "travel": 0.25, "gap": 0.4,

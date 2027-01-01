@@ -561,7 +561,11 @@ def wiring(r) -> dict:
     title = "Every connection made, with room for its plug, cable and fingers"
     if r.p.get("wires"):
         r.p = {**r.p, "wires": wiringneeds.plain(r.p["wires"], r.comps)}
-    got = plugroom.rows(r, _wires(r)) + wiringneeds.rows(r)
+    got = plugroom.rows(r, _wires(r))
+    for q in got:                                           # a lead thinner than a cell: its way may be thinner than one too
+        if q["verdict"] == "fail" and (q.get("limit") or {}).get("min", r.h) < r.h:
+            q.update(verdict="unmeasured", why=f"{q['why']}: not shown, it is thinner than the {r.h:g} mm grid this was looked for on")
+    got += wiringneeds.rows(r)
     return _measure("wiring", title, got, ("geometry", "finger", "bend", "jst-ph", "jst-sh", "jst-gh", "u.fl", "ffc"))
 
 

@@ -131,6 +131,14 @@ def test_nothing_to_wire_passes_with_one_row():
     assert read([BOARD, {**CELL, "id": "thing", "joint": "none"}])["verdict"] == "pass"
 
 
+def test_a_lead_thinner_than_the_grid_is_not_failed_for_what_the_grid_cannot_see():
+    wall = box((2, 36, 18), (36, 2, 2)) - box((2, 20, 0.45), (36, 10, 7.3))
+    flat = {**LEAD, "cable": {"type": "fpc", "width": 6, "thickness": 0.1}, "from": {**LEAD["from"], "at": [41, 20, 7.5]}}
+    r = _Reading({"exterior": tm(box((60, 40, 20), (0, 0, 0))), "components": [BOARD, CELL], "wires": [flat],
+                  "parts": [{"id": "shell", "shape": tm(SHELL + wall), "process": "sls", "material": "pa12"}]}, None)
+    assert said(std.wiring(r), "lead")["verdict"] == "unmeasured"
+
+
 def test_what_a_boards_own_designator_names_is_soldered_and_a_chain_is_one_net():
     n = W.needs([c("board"), c("board-J2", "board"), c("cell"), c("switch")],
                 [{"id": "a", "from": "cell", "to": "switch"}, {"id": "b", "from": "switch", "to": "board-J2"}])
@@ -143,3 +151,14 @@ def test_a_motor_on_the_parts_list_and_not_in_the_product_is_named(tmp_path):
         fh.write("name,quantity\n3V vibration motor 10mm,1\n")
     m = read([BOARD], partsList=f)
     assert m["verdict"] == "unmeasured" and any("motor" in q["subject"] for q in m["rows"])
+
+
+def test_the_evals_own_products_lack_nothing(tmp_path):
+    pytest.importorskip("manifold3d")
+    from loadpath.evals import products
+    for name in products.PRODUCTS:
+        b = products.PRODUCTS[name](str(tmp_path))
+        ids = {k["id"]: k for k in b["components"]}
+        wires = W.plain(b.get("wires"), ids)
+        n = W.needs(b["components"], wires)
+        assert not n["missing"] and (len(n["ask"]) + len(n["parts"]) < 2 or not n["ask"]), name

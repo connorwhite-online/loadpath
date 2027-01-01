@@ -33,7 +33,7 @@ def window_fill(front, gap=0.15, thick=1.8):
 FLAT = {"id": "display-flat", "cable": {"type": "fpc", "width": 9.5, "thickness": 0.12, "minBendRadius": 0.72}, "sources": {
     "plug": "Molex 503480-1800, 18 ways at 0.5 mm: the board's own STEP", "cable": "assumed: 0.12 mm thick behind its stiffener, 19 pitches wide",
     "minBendRadius": "6 x its thickness, a single-sided flex creased once (IPC-2223 as given by https://jlcpcb.com/blog/flex-pcb-bend-radius, read 2026-12-31)",
-    "length": "assumed: the maker publishes none", "from.at": "assumed: the middle of the display's lower end"}}
+    "length": "assumed: the maker publishes none", "from.at": "assumed: it lies on the display's back to the board's edge, in the 0.5 mm between them"}}
 CELL = {"id": "battery-lead", "cable": {"type": "bundle", "wires": 2, "awg": 26, "insulation": "pvc"}, "sources": {
     "cable": "UL1007 AWG 26, the leads of a 602530 cell, the largest the maker allows (LP602530T datasheet, "
              "https://cdn.hackaday.io/files/1910878175466208/DataSheet-LP602530T-500W.pdf, read 2026-12-31); assumed for this cell",
@@ -102,8 +102,8 @@ def build():
             *({"id": k, "shape": f"../{k}.stl", "joint": "none"} for k in caps),      # printed; the switches are on the board
             {"id": "display", "shape": "../display.stl", "mass": 0.007, "held": "glue", "external": True}],
         "wires": [{**CELL, "from": {"component": "battery", "joint": "solder"}, "to": {"component": "board", "joint": "solder"}, "length": 25},
-                  {**FLAT, "from": {"component": "display", "at": [0.64, -17.5, -1.86], "direction": "-y", "joint": "solder"},
-                   "to": {"component": "board", "at": [0.64, -10.2, -3.75], "direction": "-y", "joint": "plug", "plug": "ffc-18x0.5"}, "length": 19}],
+                  {**FLAT, "from": {"component": "display", "at": [0.64, -18.6, -2.05], "direction": "-y", "joint": "solder"},
+                   "to": {"component": "board", "at": [0.64, -10.2, -3.75], "direction": "-y", "joint": "plug", "plug": "ffc-18x0.5"}, "length": 18}],
         "openings": [{"id": "port", "shape": "../port.stl", "inward": "+x"}]}
     battery = box([-12.5, -10.0, -11.4], [12.5, 10.0, -7.4])        # between the back's screw posts
     return brief, meshes, {"front": front, "back": back, "battery": battery}, product
