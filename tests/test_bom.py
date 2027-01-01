@@ -19,7 +19,8 @@ from loadpath.partrecord import Figure, Part
 DATA = Path(__file__).parent / "data" / "bom"
 LISTS = {"omi-bom": "omi-bom.csv", "marpy-bom": "marpy-bom.md", "open-book-a1": "open-book-a1.md", "starkpad-bom": "starkpad-bom.md",
          **{k: f"{k}.csv" for k in ("singularitron", "task-light-board", "task-light", "gbpp", "rowing-light", "mp3-player", "sesame-board", "flappyino")}, "bike-speedometer": "bike-speedometer.md", "arcdice": "arcdice.md",
-         **{k: f"{k}.csv" for k in ("t3k-pedal", "16n", "nova-modem", "openflaps-controller", "gmdrec", "funbox", "psboomerang")}, "dds1": "dds1.md", "body-haptics": "body-haptics.md"}
+         **{k: f"{k}.csv" for k in ("t3k-pedal", "16n", "nova-modem", "openflaps-controller", "gmdrec", "funbox", "psboomerang")}, "dds1": "dds1.md", "body-haptics": "body-haptics.md",
+         "lipsync": "lipsync.csv", "chatterbox": "chatterbox.csv", "hexblocks": "hexblocks.md", "prospect": "prospect.md"}
 # rows of a document that read as parts and are none: what it says about its files and spreadsheet, and two tools our key forgot (Helping Hands, Safety Glasses)
 STRAY = {"body-haptics": 8}
 
@@ -368,6 +369,39 @@ def test_a_lines_own_step_file(tmp_path):
     w.Write(str(tmp_path / "board.step"))
     (board,) = resolve(read_bom("Item,Qty,File\nMain board,1,board.step\n"), base_dir=tmp_path, providers=[])["parts"]
     assert board.solid.extents == pytest.approx([30, 20, 4])
+
+
+def _sorted(text):
+    bom = read_bom(text)
+    return {k.name: k.role for k in bom}, {s[1]: s[2] for s in bom.skipped}, bom
+
+
+def test_a_csv_of_several_tables_has_a_heading_over_each():
+    roles, gone, bom = _sorted("Part,Description,,QTY.,Cost\nMono jack,a jack,Joystick,2,$1\nButton,to press,Joystick,1,$1\nSilicone tube,air,Joystick,3,$1\nResistor,68 ohm,Hub,4,$1\n,,,,\n3D Printed Parts   AT 1 KG,$30,,,\nPart,Description,,QTY,Cost\n"
+                               "Next_Button,pushes a switch,Hub,1,$1\nLED_Spacer,sets the lights,Hub,1,$1\nFront cap,of the joystick,Joystick,2,$1\nTools,,,,\nPart,Description,,QTY,Cost\nDesolder pump,optional,,1,$5\n")
+    assert [roles[k] for k in ("Next_Button", "LED_Spacer", "Front cap", "Desolder pump")] == ["printed"] * 3 + ["tool"] and not {"Tools", "3D Printed Parts AT 1 KG"} & set(roles)
+    assert next(k for k in bom if k.name == "Mono jack").quantity == 2
+    assert roles["Silicone tube"] == "unknown"                      # the blank column says which half of the product it is in, not that it is a joystick
+
+
+def test_another_source_for_a_part_is_not_a_second_part():
+    roles, gone, bom = _sorted("Part,Maker,Qty\nRJ11 breakout board,SparkFun,1\nM3 screws,A,4\nAlternatives,,\nRJ11 Breakout Board,Other,1\nM3 bolts,B,4\nVibration motor,C,1\n")
+    assert [k.name for k in bom] == ["RJ11 breakout board", "M3 screws", "Vibration motor"] and sum("another source" in w for w in gone.values()) == 2
+
+
+@pytest.mark.parametrize("row, role", [
+    ("Header lead 150 to male headers,1,,", "cable"), ("Luer lock connector,1,,", "place"), ("Mouth tip,2,Consumable,", "consumable"), ("CAN transceiver,1,,SN65HVD230DR", "on-board"), ("CAN transceiver module,1,,", "place"),
+    ("Pull-ups,6,,10kΩ 0603", "on-board"), ("Ball joint,6,,6072K35", "unknown"), ("Crank arm,6,custom printed,", "printed"), ("AC-DC adapter 9 V,1,,", "tool"), ("PCB shipping,1,,", None), ("Dynamixel XL330,6,,", "place"),
+])
+def test_what_four_new_lists_got_wrong(row, role):
+    roles, gone, _ = _sorted("Item,Qty,Type,Part number\n" + row + "\nGrommet,1,,\n")
+    assert list(roles.values())[:-1] == ([role] if role else []), (roles, gone)
+
+
+def test_a_board_on_the_list_as_a_board_is_one_and_a_shopping_list_beside_the_list_is_not_read_twice():
+    roles, gone, _ = _sorted("# BOM\n\n| Item | Qty | Material | Cost | Subtotal |\n|---|---|---|---|---|\n| Rotation sensor | 1 | PCB | $1 | $1 |\n| Battery | 1 | | $3 | $3 |\n| | | | **Hub total** | **$4** |\n\n## Ordering checklist\n\n- [ ] Shop: battery x2, motor x2\n")
+    assert roles == {"Rotation sensor": "place", "Battery": "place"} and any("about the list" in w for w in gone.values())
+
 
 
 if __name__ == "__main__":
