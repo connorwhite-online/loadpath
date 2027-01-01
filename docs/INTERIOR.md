@@ -108,7 +108,7 @@ under the same `format`.
 | `teeth` | sharp edges that turn to and fro five times or more in a row by over 0.25 mm: steps of a grid | none |
 | `sags` | a rib's free edge that bends one way for 4 mm or more while it leaves the outside: it hangs or curls | none |
 | `posts` | each peg, stub or short rib that stands free inside, pushed sideways at its tip as a cantilever | taller than 3 of its thickness, it must take 10 N; a warning where it may be a snap's own arm |
-| `wiring` | each plug inside: its place, its travel on and off when it is reachable, the fingers on it, its cable's bend; each lead: a route at its width and least bend with the product closed, away from what the last part sweeps ([plugroom.py](../loadpath/plugroom.py)); every connection the product needs, and each lead's ends, joints, thickness, length and bend ([wiringneeds.py](../loadpath/wiringneeds.py)) | nothing left unjoined: a part that takes current with no lead and no `joint` is `unmeasured`, never a pass; nothing in the way at the worst sizes; a large finger (23 mm) each side, less warns; a pouch cell with no `wires` needs a pair of AWG 28 leads |
+| `wiring` | each plug inside: its place, its travel on and off when it is reachable, the fingers on it, its cable's bend; each lead: a route at its width and least bend with the product closed, away from what the last part sweeps ([plugroom.py](../loadpath/plugroom.py)); all leads at their own lengths: a place for the whole of each, clear of the others, the last part home on them as they spring up, and what they pull on each joint ([leadset.py](../loadpath/leadset.py)); every connection the product needs, and each lead's ends, joints, thickness, length and bend ([wiringneeds.py](../loadpath/wiringneeds.py)) | nothing left unjoined: a part that takes current with no lead and no `joint` is `unmeasured`, never a pass; nothing in the way at the worst sizes; a large finger (23 mm) each side, less warns; a pouch cell with no `wires` needs a pair of AWG 28 leads |
 | `service` | what has to come off before the battery does | nothing glued; glue on the cell itself warns |
 | `space` | how much of the cavity is filled, how far off centre the contents are, plastic | none: `info` |
 
@@ -249,8 +249,8 @@ fails: a plug with the largest allowed overmould stops at the wall.
 ## Not read yet
 
 How far a seat's shelf gives under the part on it (the
-strength check loads it), whether air really passes a vent, strain in a snap's own hook, turning and sliding at once, two leads in
-each other's way (`wires.py` lays an enclosure's own), draft on milled and cast metal parts, and how slender a
+strength check loads it), whether air really passes a vent, strain in a snap's own hook, turning and sliding at once, leads bent to
+shape before they go in, draft on milled and cast metal parts, and how slender a
 milled wall may stand.
 The skin is never cut: the exterior is the designer's, and a part through
 it fails the check instead.

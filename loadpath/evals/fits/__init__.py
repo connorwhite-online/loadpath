@@ -19,7 +19,7 @@ from typing import Callable
 import numpy as np
 
 RESULTS = ("caught", "marginal", "undecided", "missed")
-MORE = ("plugs", "made")                                  # modules beside this one with their own GOOD and FAULTS
+MORE = ("plugs", "made", "leads")                                # modules beside this one with their own GOOD and FAULTS
 
 BOARD = np.array([10.0, 11.0, 6.0])                 # low corner of the 30 x 20 x 1.6 board
 SEAT = 0.5                                          # play across each pair of stops

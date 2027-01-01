@@ -251,6 +251,21 @@ missed (a speaker called "driver" reads as a driver board until its `kind` is sa
 
 Not read: which signal goes where, a product that nothing powers, and a part that is on nobody's list.
 
+## All leads at once
+
+A finished product's leads are read together, at the lengths given ([leadset.py](../loadpath/leadset.py), rows of `wiring`):
+
+| row | pass | not a pass |
+|---|---|---|
+| its length | the whole of it comes to rest clear of everything in the closed product, no tighter than its bend | `warn`: only where a hand holds it; `fail`: shorter than its ends are apart, clipped where the product closes on it, or longer than the room could hold by any laying; else `unmeasured` |
+| the leads together | they lie at once, each pushing the others, none laid first | `fail`: one doorway both must take and two do not fit |
+| closing | let go with the last part off, they spring up, and it comes home on them with none squeezed | `warn`: one is squeezed, how far from home and where: hold it down there |
+| its joint | the pull is under what the joint takes, at twice the stiffness where that is estimated | `fail`: over it even with the copper bent soft; `unmeasured`: no limit said or known |
+
+Say what a joint takes with `maxPull` and `maxSide` (N), or with `joint: "solder"` and `pad`, mm across the copper: it peels at 0.7 N a
+millimetre after solder heat. Hirose's 1 N for a U.FL cable, Molex's for a PicoBlade and two crimp tables are in `SOURCES`. No open
+source was found for what a JST PH, SH or GH plug holds.
+
 ## A stack of boards
 
 A flight controller over a speed controller, a carrier and its modules:
@@ -321,8 +336,8 @@ is the load on the arm where it is tied.
 
 - Contact has no friction, and a cable is not held by clips unless a
   `via` says so: the answer is where it would lie on its own.
-- Cables are laid one after another; an earlier one does not move for a
-  later one.
+- `loadpath wires` lays cables one after another; an earlier one does not move for a
+  later one. The finished product is read with all of them at once ([above](#all-leads-at-once)).
 - A cable springs back. A short lead or a flex that is bent to shape before it goes in, and keeps it, is refused where
   it in fact fits (the Omi pendant's cell leads, 6 and 12 mm): say it as its part's own (`joint`, [above](#every-connection-said)).
 - A stranded wire's stiffness is an estimate (above), and so are the

@@ -60,9 +60,9 @@ def test_the_connections_each_product_lacks_against_the_hand_written_list():
 SHELL = box((60, 40, 20), (0, 0, 0)) - box((56, 36, 18), (2, 2, 2))
 BOARD = {"id": "board", "shape": tm(box((30, 20, 1.6), (5, 10, 5)))}
 CELL = {"id": "cell", "shape": tm(box((15, 20, 5), (41, 10, 5)))}                   # 6 mm beside the board
-LEAD = {"id": "lead", "from": {"component": "cell", "at": [41, 20, 7.5], "direction": "-x", "joint": "solder"},
-        "to": {"component": "board", "at": [30, 20, 9], "direction": "+z", "joint": "solder"},
-        "cable": {"type": "wire", "awg": 28, "insulation": "silicone"}, "length": 30, "sources": {"length": "assumed"}}
+LEAD = {"id": "lead", "from": {"component": "cell", "at": [41, 20, 7.5], "direction": "-x", "joint": "solder", "pad": 1.5},
+        "to": {"component": "board", "at": [30, 20, 9], "direction": "+z", "joint": "solder", "pad": 1.5},
+        "cable": {"type": "wire", "awg": 28, "insulation": "silicone"}, "length": 34, "sources": {"length": "assumed"}}
 
 
 def read(comps, **more):

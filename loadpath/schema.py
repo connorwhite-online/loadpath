@@ -3975,7 +3975,8 @@ _PORT_LIMITS = {
 _SIGNED = {"anyOf": [{"type": "string", "pattern": "^[+-]?[xyz]$"}, _VEC3]}
 _JOINT = {                                                    # how an end is joined (wiringneeds.py)
     "joint": {"enum": ["plug", "solder", "crimp", "spring", "hinge"], "description": "how the lead is joined there (a flat cable in a latch socket is a plug)"},
-    "plug": {"type": "string", "description": "with joint plug: which one and how many ways ('jst-ph-2', 'jst-gh-6', 'ffc-18x0.5', 'u.fl')"}}
+    "plug": {"type": "string", "description": "with joint plug: which one and how many ways ('jst-ph-2', 'jst-gh-6', 'ffc-18x0.5', 'u.fl')"},
+    "pad": {**_POS, "description": "with joint solder: mm across the copper pad, which says what pull lifts it (leadset.py)"}}
 _WIRE_PORT = {"type": "object", "properties": {
     "component": {"type": "string", "description": "the part the port is on"}, **_JOINT,
     "at": {**_VEC3, "description": "mm: where the cable leaves the connector"},

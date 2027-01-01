@@ -606,7 +606,7 @@ def wiring(r) -> dict:
     """Room for each plug, the fingers on it, and each lead (plugroom.py); then whether every connection the product needs is there and
     fully said (wiringneeds.py)."""
     from .interior import _measure
-    from . import plugroom, wiringneeds
+    from . import leadset, plugroom, wiringneeds
     title = "Every connection made, with room for its plug, cable and fingers"
     if r.p.get("wires"):
         r.p = {**r.p, "wires": wiringneeds.plain(r.p["wires"], r.comps)}
@@ -614,6 +614,12 @@ def wiring(r) -> dict:
     for q in got:                                           # a lead thinner than a cell: its way may be thinner than one too
         if q["verdict"] == "fail" and (q.get("limit") or {}).get("min", r.h) < r.h:
             q.update(verdict="unmeasured", why=f"{q['why']}: not shown, it is thinner than the {r.h:g} mm grid this was looked for on")
+    laid = leadset.rows(r)
+    there = {q["subject"] for q in laid if q["verdict"] == "pass" and q.get("squeeze", 1.0) <= 0.5 * r.h}
+    for q in got:                                           # one that lies there, whole and with both ends on, has a way
+        if q["verdict"] == "unmeasured" and f"{q['subject']}: its length" in there:
+            q.update(verdict="pass", why=f"{q['why']}; it lies there at its full length, so it does")
+    got += laid
     got += wiringneeds.rows(r)
     return _measure("wiring", title, got, ("geometry", "finger", "bend", "jst-ph", "jst-sh", "jst-gh", "u.fl", "ffc"))
 
