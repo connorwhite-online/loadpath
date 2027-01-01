@@ -260,7 +260,7 @@ _KINDS = [(k, r, w) for k, r, p in (
     ("standoff", "fastener", r"stand[- ]?offs?|spacers?|pcb pillars?"),
     ("pin", "fastener", r"(?:dowel|alignment|locating|guide) ?pins?|dowels?|rivets?|threaded rods?"),
     # runs between parts
-    ("cable", "cable", r"cables?|wires?|cords?|leads?|pigtails?|harness(?:es)?|jumpers?|wiring|extension (?:cable|lead)|ffcs?"),
+    ("cable", "cable", r"cables?|wires?|cords?|leads?|pigtails?|harness(?:es)?|jumpers?|wiring|extension(?:s|(?: cable| lead)s?)?|ffcs?"),
     # used up
     ("tape", "consumable", r"tapes?|velcro|kapton"),
     ("glue", "consumable", r"glues?|adhesives?|epoxy|super ?glue|loctite|thread ?locker|silicone sealant|sealant"),
@@ -275,7 +275,7 @@ _KINDS = [(k, r, w) for k, r, p in (
     ("charger", "tool", r"chargers?|power suppl(?:y|ies)|power adapters?|wall (?:adapter|wart|charger)s?|psu|power bricks?"),
     # made for this product
     ("printed", "printed", r"3d[- ]?print(?:s|ed|able)?(?: \w+)?|enclosures?|cases?|casing|housings?|shells?|covers?|lids?|bezels?|frames?|chassis|"
-                           r"brackets?|(?<!surface[- ])mounts?|holders?|plates?|panels?|bases?|caps?|pillars?|stl|diffusers?|rotors?|"
+                           r"brackets?|(?<!surface[- ])(?<!panel[- ])(?<!pcb[- ])mounts?|holders?|plates?|panels?|bases?|caps?|pillars?|stl|diffusers?|rotors?|"
                            r"(?:front|back|top|bottom|left|right|upper|lower|rear)[- ](?:parts?|half|halves|sides?|pieces?)|laser[- ]?cut(?: \w+)?"),
     # takes room of its own
     ("battery", "place", r"batter(?:y|ies)|(?:battery )?cells?|li-?po|li-?ion|lipoly|lithium(?: polymer| ion)?|18650|21700|14500|10440|cr\d{4}|lr44|aaa?|ni-?mh"),
@@ -291,7 +291,7 @@ _KINDS = [(k, r, w) for k, r, p in (
                        r"nodemcu|feather|xiao|teensy(?: [\d.]+)?|(?:pi )?pico(?: w)?|pro micro|"
                        r"nucleo|(?:micro)?controllers?|(?:buck|boost|step[- ](?:up|down)|dc-dc)?(?: \w+)? ?converters?|(?:motor |h-bridge |servo |display )?drivers?|amplifiers?|"
                        r"transceivers?|receivers?|transmitters?|card (?:readers?|modules?)|rf ?id readers?|readers?|hubs?|relays?|pcb sets?"),
-    ("switch", "place", r"switch(?:es)?|(?:rocker|toggle|slide|power|key|tact(?:ile)?|limit|micro|dip|push)(?: \w+)? switch(?:es)?|tact(?:ile)?s?"),
+    ("switch", "place", r"(?:foot ?)?switch(?:es)?|(?:rocker|toggle|slide|power|key|tact(?:ile)?|limit|micro|dip|push)(?: \w+)? switch(?:es)?|tact(?:ile)?s?"),
     ("button", "place", r"buttons?|(?:push|tact(?:ile)?|momentary)[- ]?buttons?|joysticks?|d-?pads?|rubber pads?|trackballs?"),
     ("key", "place", r"key ?caps?|key ?switch(?:es)?|cherry mx(?: \w+){0,3}|gateron(?: \w+){0,3}"),
     ("knob", "place", r"knobs?|(?:rotary )?encoders?|potentiometers?|pots?"),
@@ -300,7 +300,7 @@ _KINDS = [(k, r, w) for k, r, p in (
     ("adapter", "place", r"adapt[eo]rs?|couplers?|docks?"),
     ("antenna", "place", r"antennas?|antennae"),
     ("magnet", "place", r"magnets?"),
-    ("optic", "place", r"light[- ]?(?:pipes?|guides?)"),
+    ("optic", "place", r"led (?:bezels?|holders?|clips?)|light[- ]?(?:pipes?|guides?)"),
     ("filter", "place", r"filters?|mesh(?:es)?|gaskets?|o-?rings?|seals?|grilles?|membranes?"),
     ("foot", "place", r"(?:rubber |foot ?)?feet|foot(?: ?pads?)?|bumpers?|bumpons?"),
     ("mechanism", "place", r"springs?|bearings?|hinges?|latch(?:es)?|wheels?|gears?|pulleys?|belts?|heat ?(?:sinks?|pipes?|spreaders?)|solar (?:panels?|cells?)|bins?"),
@@ -421,13 +421,13 @@ _REFS_FIRST = re.compile(rf"({_REF}(?:\s*(?:[,&/]|and|-|\s)\s*{_REF})*)\s*[:\s,.
 def _mpn_words(text, kind=None):
     """The first word that reads as a part number: letters and figures together, not a size, a rating, a thread or a package."""
     for tok in re.findall(r"[A-Za-z0-9](?:[A-Za-z0-9_./+#-]*[A-Za-z0-9])?(?:\([A-Z0-9]{1,4}\))*(?:[+#](?![A-Za-z0-9]))?", text):
-        if _CHIP_NAME.match(tok) or _IC_PACKAGE.fullmatch(tok) or re.search(r"_\d+(?:MM|POS|PIN|P)(?:_|$)|^B\d{4}$|^[DLWHT]\d+(?:\.\d+)?$", tok):
+        if _CHIP_NAME.match(tok) or _IC_PACKAGE.fullmatch(tok) or re.match(r"(?:DIODE|MOSFET|TRANSISTOR|LED|SWITCH)\w*SO[TD]\d", tok) or re.search(r"_\d+(?:MM|POS|PIN|P)(?:_|$)|^B\d{4}$|^[DLWHT]\d+(?:\.\d+)?$", tok):
             continue                                                # a drawing program's name for a footprint; a thermistor's B value; a length
         if re.fullmatch(r"\d{6,7}", tok) and kind == "battery":
             return tok                                              # a cell's own code
         bare = re.sub(r"^(?:AT(?:tiny|mega|xmega)|nRF|STM)", "AT", tok)                                        # families written in small letters
         digits, letters = sum(c.isdigit() for c in tok), sum(c.isalpha() for c in tok)
-        if not digits or len(tok) < 4 or _NOT_MPN.fullmatch(tok) and not re.fullmatch(r"[A-Z]{3,}\d", tok):
+        if not digits or len(tok) < 4 or _NOT_MPN.fullmatch(tok.rstrip("+#")) and not re.fullmatch(r"[A-Z]{3,}\d", tok):
             continue
         if letters < 1 and not re.fullmatch(r"\d{5,}-\d{3,}", tok) or sum(c.islower() for c in bare) > (1 if letters > 2 else 0):
             continue
@@ -814,6 +814,8 @@ def _finish(line, by=None):
             if line.mpn:
                 line.note("mpn", line.mpn, f"read out of {w!r}")
                 break
+    if line.mpn is None and line.role == "fastener" and not line.refs:
+        line.mpn = next((m for w in by.get("comment", []) if (m := _mpn_words(w)) and sum(c.isdigit() for c in m) > 4), None)          # "Harwin R25-1001002"
     if line.maker is None:
         said = [m for m in _MAKER.finditer(re.split(r"\.\s", line.name)[0]) if not re.match(r"[\w\s-]{0,12}\b(compatible|style|type|like|clone)\b", line.name[m.end():])]
         line.maker = said[0].group(1) if said else None
@@ -832,6 +834,10 @@ def _together(lines):
             if k.role == "place" and k.kind in _EITHER and not re.search(r"\bpanel\b|\bmount", k.text, re.I):
                 k.inferred = "the list also buys the board's resistors and chips, so it is soldered there"
                 _set(k, "on-board", k.kind, f"{k.why}; {k.inferred}")
+    drawn = [k for k in table if k.refs and k._by.get("footprint")]
+    for k in table:
+        if k.refs and k.role == "on-board" and k.kind in _EITHER | _LOOSE and not k._by.get("footprint") and not re.match(r"[A-Za-z]+_\w", k.name) and not _CHIP_REF.match(k.refs[0]) and len(drawn) * 5 >= 4 * len([q for q in table if q.refs]):
+            _set(k, "place", k.kind, f"{k.refs[0]} is the one with no footprint on a list that gives the others theirs, so it is on no board")      # SW_Rotary_1x4 is a symbol of the drawing, so it may be
     bare = next((k for k in lines if k.role == "place" and k.kind == "board" and _BARE_BOARD.search(k.name) and not _OWN_BOARD.search(k.name)), None)
     chips = [k for k in lines if k.role == "on-board" and k.kind in ("passive", "semiconductor", "led") and not k.refs]
     if bare and not any(k.refs for k in lines if k.role == "on-board"):
@@ -885,7 +891,7 @@ def _together(lines):
 
 
 # numbers of chips that are sold as little boards too, under the same name: only a list that buys a board's other chips settles which
-_CHIP_FAMILY = re.compile(r"(?<![A-Za-z0-9])(?:STM32[A-Z]\d{3}\w+|STM8\w+|ATSAM\w+|RP20[45]0|CH32\w+|CH340\w?|CP210\d\S*|FT23\d\w*|nRF5\d{3,4}\S*|(?:TPS|TLV|LP|BQ|TP|MCP|MAX|LTC?|LM|AP|DRV|TXB|TXS|PCA|TCA|ADS|PCM|INA|MP|ME|SY|XC|HT|AT24|W25Q|TMC|CAT|SN)\d{3,}\S*)")
+_CHIP_FAMILY = re.compile(r"(?<![A-Za-z0-9])(?:STM32[A-Z]\d{3}\w+|STM8\w+|ATSAM\w+|RP20[45]0|CH32\w+|CH340\w?|CP210\d\S*|FT23\d\w*|nRF5\d{3,4}\S*|(?:TPS|TLV|LP|BQ|TP|MCP|MAX|LTC?|LM|AP|DRV|TXB|TXS|PCA|TCA|ADS|PCM|INA|MP|ME|SY|XC|HT|AT24|W25Q|TMC|CAT|SN)\d{3,}[\w./-]*)")
 _BARE_BOARD = re.compile(r"\b(?:pcbs?|printed circuit boards?|circuit boards?|mother ?boards?|main ?boards?)\b", re.I)
 _OWN_BOARD = re.compile(r"\b(?:modules?|break-?outs?|dev\w*|arduino|esp32\S*|raspberry|pico|teensy|feather|xiao|drivers?|chargers?|proto\w*|perf\w*|assembled|pcba|adapters?|amplifiers?|flex\w*)\b", re.I)
 _OFF_BOARD = re.compile(r"\b(?:panel|chassis|bulkhead|threaded|wired|leads?|cables?|extension|rocker|toggle|arcade|modules?|break-?outs?|boards?|waterproof|vandal|illuminated|snap-?in|(?:1[6-9]|2\d|30) ?mm)\b|\bmount(?!\w*\s+on\b)", re.I)
@@ -938,7 +944,7 @@ def _set_apart(lines):
 _NOT_PARTS = re.compile(r"\b(notes?|safety|warnings?|licen[cs]e|instructions?|steps?|assembly guide|overview|features|contents|changelog|"
                         r"credits|links|references|troubleshooting|wiring guide|where to buy)\b", re.I)
 # about the list, whatever part of its name it bears: "Component count summary", "What is NOT on this BOM", "Sourcing notes"
-_ABOUT_LIST = re.compile(r"\b(?:summary|not (?:on|in|part of|included)|suppliers|sourcing|budget|runtime|estimates?|breakdown)\b", re.I)
+_ABOUT_LIST = re.compile(r"\b(?:summary|not (?:on|in|part of|included)|notes|where to buy|purchasing|suppliers|sourcing|budget|runtime|estimates?|breakdown)\b", re.I)
 _LIST_ITSELF = re.compile(r"\b(?:boms?|bill of materials|parts? list)\b", re.I)
 _PARTS_HEAD = re.compile(r"\b(boms?|bill of materials|bill|parts?(?: list)?|components?|materials|hardware|electronics|electrical|"
                          r"mechanical|fasteners|screws|tools|consumables|shopping list|(?:what )?you(?:'| wi)?ll need|requirements|vitamins)\b", re.I)
@@ -1149,9 +1155,13 @@ def _read_document(text):
         rows = b[2] if b[0] == "table" else [(b[2], [b[-1]])]
         leaf = (b[1] or "").split(" > ")[-1]
         counted = {"name", "qty"} <= {c for c, _ in _header(rows[0][1]) or []} if b[0] == "table" else _quantity_words(_strip_marks(b[-1])[0])[0] is not None and _noun(_plain(b[-1])) is not None
-        aside = _NOT_PARTS.search(leaf) and not _PARTS_HEAD.search(leaf) or leaf.endswith("?") and "need" not in leaf.lower()
-        about = _ABOUT_LIST.search(leaf) and (not _LIST_ITSELF.search(leaf) or re.search(r"\bsummary|\bnot\b", leaf, re.I)) and not counted
-        why = f"under {leaf!r}, which is about the list" if about else "not under the parts list's heading" if scoped and not under(b[1]) and not counted else f"under {leaf!r}" if aside else None
+        path = [h for h in (b[1] or "").split(" > ") if len(h.split()) <= 6]
+        over = next((h for h in reversed(path[1:-1] if len(path) > 2 else path[1:]) if _PARTS_HEAD.search(h) or _NOT_PARTS.search(h)), "")      # "Where to buy > USA"
+        leaf = path[-1] if path and len(leaf.split()) > 6 else leaf     # a sentence that ends in ":" stands under the heading above it
+        aside = _NOT_PARTS.search(leaf) and not _PARTS_HEAD.search(leaf) or leaf.endswith("?") and "need" not in leaf.lower() or not _PARTS_HEAD.search(leaf) and _NOT_PARTS.search(over) and not _PARTS_HEAD.search(over)
+        above = next((h for h in reversed((b[1] or "").split(" > ")[1:-1]) if _ABOUT_LIST.search(h) and not _LIST_ITSELF.search(h)), None) if not _PARTS_HEAD.search(leaf) or _ABOUT_LIST.search(leaf) else None
+        about = above and not counted or _ABOUT_LIST.search(leaf) and (not _LIST_ITSELF.search(leaf) or re.search(r"\bsummary|\bnot\b", leaf, re.I)) and not counted
+        why = f"under {above or leaf!r}, which is about the list" if about else "not under the parts list's heading" if scoped and not under(b[1]) and not counted else f"under {leaf!r}" if aside else None
         if why:
             skipped += [(n, " | ".join(c), why) for n, c in rows]
             continue
