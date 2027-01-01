@@ -393,3 +393,17 @@ def test_a_rib_with_no_height_left_is_refused_not_a_crash(monkeypatch, under):
             self.s0 = under
     monkeypatch.setattr(mounts._View, "__init__", raised)
     assert _held()[1]["warnings"]
+
+
+def test_a_parts_own_loads_reach_its_stops(monkeypatch, tmp_path):
+    """A plug pulls a board by its socket: for a day its 20 N went into another field of the part, and its stops were
+    sized for the board's weight (a room sensor's: 0.02 N)."""
+    given = {}
+    monkeypatch.setattr(mounts, "hold", lambda ext, parts, *a: given.update({p.id: p for p in parts}) or 1 / 0)
+    board = {"id": "board", "meshes": [_box([-12, -9, -1.4], [12, 9, 0.3])], "mass": 0.004, "com": [0, 0, 0], "kind": "board"}
+    study = {"skin": 1.2, "process": "mjf", "loadCases": [
+        {"name": "usbc-withdraw", "loads": [{"region": "mount-board", "force": [0, -20.0, 0], "at": [0, -9, 0]}]}]}
+    with pytest.raises(ZeroDivisionError):
+        mounts.draw(study, [board], None, [], str(tmp_path))
+    p = given["board"]
+    assert not p.taped and [ld["name"] for ld in p.loads] == ["usbc-withdraw"] and p.loads[0]["force"][1] == -20.0
