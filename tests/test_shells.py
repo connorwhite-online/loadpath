@@ -341,6 +341,30 @@ def test_a_strap_over_a_window_has_straight_edges():
     assert all(m.is_watertight for m in got.values())
 
 
+def test_a_strap_under_a_slot_whose_bead_comes_off_is_as_thick_as_sized(tmp_path):
+    """A dev board's four straps were planned at 0.8 mm and drawn 0.23: the skin's bead round the pin slot over them stood in
+    their way, and it is taken off for the board."""
+    import manifold3d
+
+    from loadpath import shells
+    from loadpath.shapes import MeshShape, manifold_from_trimesh, trimesh_from_manifold
+    solid = manifold3d.Manifold.cube((30, 40, 12)) - manifold3d.Manifold.cube((3, 34, 3)).translate((2.7, 3, 10.8))
+    ext = MeshShape(trimesh_from_manifold(solid))
+    slot = {"type": "box", "min": [2.7, 3, 10.8], "max": [5.7, 37, 13.8]}
+    bare = shells._Bare(ext, {"thickness": 1.2, "openings": [{"shape": slot}, {"shape": slot, "rim": True}]}, None)
+    t, c = 1.2, 0.45
+    B = {"ends": 2, "a": 3.3, "width": 0.8, "tooth": 1.6, "toothHeight": 1.3, "height": 1.3, "from": c, "under": 2.0, "top": 3.4,
+         "catch": 0.6, "flex": 0.8}
+    f = shells._Frame(np.array([t, 20.0, 6.0]), np.array([1.0, 0, 0]), np.array([0, -1.0, 0]), np.array([0, 0, 1.0]))
+
+    def strap(e):
+        m = manifold_from_trimesh(shells._bar_meshes(e, shells._Cut([0, 0, 1.0], 6.0), t, c, f, B, 1, 1.5)["hook"])
+        box = m.trim_by_plane((0, 0, 1), 8.3).bounding_box()
+        return [box[0], box[3]]
+    assert strap(ext)[0] > 5.0                                  # past the slot: 5 mm from its wall
+    assert abs(strap(bare)[0] - (t + c)) < 0.02 and 0.8 <= np.ptp(strap(bare)) < 0.9
+
+
 def test_a_bar_round_a_corner_is_as_long_as_it_was_sized():
     """Measured along the tooth's tangent, a 5 mm bar round a corner was drawn some 9 mm long, and the room sensor's
     read 0.39 of what it was sized for; and its bend puts the pull beside its root, which twists it."""

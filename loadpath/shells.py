@@ -1379,6 +1379,33 @@ def _ray_exit(ext, p, d, reach, step=0.1):
     return float(ts[out[0]]) if len(out) else None
 
 
+class _Bare:
+    """The exterior as the lip and its snaps meet it where the beads inside its openings come off (skin.openings[].rim): inside,
+    the distance to its outer faces alone. Drawn against the bead round a dev board's pin slots, 0.16 mm of it in the way, its
+    four straps came out 0.23 mm thick of the 0.8 they were sized at."""
+
+    def __init__(self, ext, skin, base_dir):
+        from .placement import _Rim
+        from .shapes import shape_from_spec
+        cuts = [shape_from_spec(q["shape"], base_dir) for q in skin.get("openings") or [] if not q.get("rim")]
+        self.ext, self.rim = ext, _Rim(ext, float(skin["thickness"]), {i: {"shape": q, "region": q} for i, q in enumerate(cuts)})
+
+    def __getattr__(self, k):
+        return getattr(self.ext, k)
+
+    def _off(self, p, d):
+        i = np.flatnonzero(d < 0)
+        if len(i) and self.rim.mesh is not None:
+            d[i] = np.minimum(d[i], -self.rim.walls(np.asarray(p, float).reshape(-1, 3)[i]))
+        return d
+
+    def sdf(self, p):
+        return self._off(p, np.array(self.ext.sdf(p), float))
+
+    def exact_sdf(self, p, **kw):
+        return self._off(p, np.array(self.ext.exact_sdf(p, **kw), float))
+
+
 def _across(ext, cut, t, c, h, U, V):
     """mm across the cut from the lip's outer face at each (U, V), inside
     negative: the narrowest outline the cover's wall has over the height h,
@@ -2513,6 +2540,7 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
     skin = study["skin"] if isinstance(study["skin"], dict) else {"thickness": float(study["skin"])}
     t = float(skin["thickness"])
     ext, ext_specs = _exterior(study, base_dir)
+    bare = _Bare(ext, skin, base_dir) if any(isinstance(q, dict) and q.get("rim") for q in skin.get("openings") or []) else ext
     comps = _components_from(study, components, base_dir)
     comp_ids = {c["id"] for c in comps}
     given = dict(split.get("componentsIn") or {})
@@ -3010,7 +3038,7 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
                          "across": allow["strain"]}
 
                 def lip_snaps(w_, *wall):
-                    return _lip_snaps(ext, C, t, frames, s, total, comps, S, defl, allow_in_plane(), seam, o, study, pkind, build, w_,
+                    return _lip_snaps(bare, C, t, frames, s, total, comps, S, defl, allow_in_plane(), seam, o, study, pkind, build, w_,
                                       margin if split.get("margin") is not None else min(margin, c_target), split, base_dir, wanted, *wall)
                 got = None
                 # as thick as the process forms a wall; only where nothing holds at that, as thin as the brief lets a member be
@@ -3141,7 +3169,7 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
     if bar:
         for sn in snaps:
             f = sn["frame"]
-            got = _bar_meshes(ext, C if sn["hookOn"] == "base" else C.flipped(), t, c_fit, f, bar, sn["side"], 1.5, span=sn.get("span"))
+            got = _bar_meshes(bare, C if sn["hookOn"] == "base" else C.flipped(), t, c_fit, f, bar, sn["side"], 1.5, span=sn.get("span"))
             if got is None:
                 raise ValueError(f"split: {sn['id']} came out empty; leave the lip snaps out (split.snaps.form \"hook\") or move the cut")
             sn["shapes"] = {}
@@ -3204,8 +3232,8 @@ def apply_split(study: dict, split: dict | None = None, components: list | None 
         in_ = {q["id"]: where.get(q["id"], "base") == "base" for q in comps}
         by = dict(tall=tall, bodies=[(q["shape"], in_[q["id"]], aside.get(q["id"], [])) for q in comps]
                   + [(own[q["id"]], in_[q["id"]]) for q in comps if q["id"] in own], least=min(lw, thin))
-        m_lip = _lip_mesh(ext, C, t, c_fit, lw, lh, lroot, gaps + mouth_, room=False, **by)
-        m_room = _lip_mesh(ext, C, t, c_fit, lw, lh, lroot, gaps + mouth_, room=True, **by)
+        m_lip = _lip_mesh(bare, C, t, c_fit, lw, lh, lroot, gaps + mouth_, room=False, **by)
+        m_room = _lip_mesh(bare, C, t, c_fit, lw, lh, lroot, gaps + mouth_, room=True, **by)
         full = float(m_lip.volume) if m_lip is not None else 0.0
         m_lip = _off_parts(m_lip, [(own[q["id"]], where.get(q["id"], "base") == "base") for q in comps if q["id"] in own], C.n, lw,
                            _free_lip(C, lh)) \
