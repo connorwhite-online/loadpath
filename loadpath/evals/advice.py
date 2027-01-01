@@ -67,7 +67,7 @@ def multisensor(flaw=None):
     meshes["speaker"] = meshes["speaker"].copy().apply_transform(back)
     for m in apart:
         m.apply_translation([0, 0, 0.5 * (b["thickness"] - sum(t["faces"]))])
-    meshes["radars"] = union([s.convex_hull for m in apart for s in m.split(only_watertight=False) if len(s.vertices) > 3 and np.ptp(s.bounds, axis=0).min() > 0.2])
+    meshes["radars"] = union([box(*s.bounds) for m in apart for s in m.split(only_watertight=False) if max(np.ptp(s.bounds, axis=0)) > 1.5 and min(np.ptp(s.bounds, axis=0)) > 0.1])
     byid = {c["id"]: c for c in brief["components"]}
     brief["components"] = [
         {"id": "board", "rotate": [frame[:3, :3].tolist()], "margin": 0.1, "through": ["eye", "pipe"],

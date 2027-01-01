@@ -791,8 +791,8 @@ def _move(sc, ref, M) -> dict:
 def _words(m) -> str:
     x, y = m["by"]
     bits = [f"{abs(v):.1f} mm {'+' if v > 0 else '-'}{a}" for v, a in ((x, "x"), (y, "y")) if abs(v) >= 0.05]
-    s = " and ".join(bits) or "where it is"
-    return s + (f", turned {m['turn']:g} degrees" if m.get("turn") else "") + (f", {m['over']}" if m.get("over") else "")
+    return ", ".join([*([" and ".join(bits)] if bits else []), *([f"turned {m['turn']:g} degrees"] if m.get("turn") else []),
+                      *([m["over"] + ("" if bits else ", under where it is")] if m.get("over") else [])])
 
 
 # --- the form longer or shorter, tried --------------------------------------------------------------
@@ -1149,6 +1149,7 @@ def _smaller(sc, base, room, need, out):
                 break
             form, info = _shorter(sc, way, d, anchored)
             if form is None:
+                f["gain"]["form"]["stoppedBy"] = info
                 continue                                       # not that much to take out in one piece: less of it
             tried, why = tried + 1, "tried, and the shorter form did not take the changed board"
             if _takes(sc, f, form=form, moves={first: M})["ok"]:
@@ -1669,7 +1670,7 @@ def _gained(g, others=()) -> str:
     if f:
         word = "the form would otherwise have to grow" if g.get("fits") else "the form can come in"
         v = f.get("measured")
-        bits.append(f"{word} {v:.1f} mm along {f['along']} ({(f.get('mm3') or 0) / 1000:.1f} cm3; {f['predicted']:.1f} predicted)" if v is not None else
+        bits.append(f"{word} {v:.1f} mm along {f['along']} ({(f.get('mm3') or 0) / 1000:.1f} cm3; {f['predicted']:.1f} predicted{', ' + f['stoppedBy'] + ' for the rest' if f.get('stoppedBy') else ''})" if v is not None else
                     f"{word} about {f['predicted']:.1f} mm along {f['along']} (unmeasured: {f.get('unmeasured') or 'no larger form took it'})")
     p = g.get("port")
     if p and isinstance(p.get("recess"), dict):
