@@ -2189,7 +2189,14 @@ def _no_slivers(m, whole, n, w, over):
     # (its root below the cut reaches out into the wall, by less than the lip is thick; a cut that runs on down into it
     # leaves no wedge there either: the same pendant's was 0.48 mm)
     low = max(lo + 1.0, over[0] - w)
-    root = (keep.offset(w, m3d.JoinType.Round) - thin(low, over[0])).offset(-0.05, m3d.JoinType.Miter).offset(0.05, m3d.JoinType.Miter)   # (no hairs)
+    # It ends where the lip does: what stands nearer to lip taken away than to lip left goes (a ledge 0.3 mm thick stayed)
+    gone = (was.slice(0.5 * sum(over)) - keep).offset(-0.1, m3d.JoinType.Miter).offset(0.1, m3d.JoinType.Miter)
+    near = keep
+    for d in np.linspace(0.1 * w, w, 10):
+        near = near + (keep.offset(d, m3d.JoinType.Round) - gone.offset(d, m3d.JoinType.Round))
+    root = (near - thin(low, over[0]))
+    for d in (0.15 * w, -0.3 * w, 0.15 * w):    # (no steps, no hairs)
+        root = root.offset(d, m3d.JoinType.Round, 2.0, 48)
     return ((up ^ keep.extrude(hi - over[0]).translate((0.0, 0.0, over[0])))
             + (up ^ root.extrude(over[0] - lo).translate((0.0, 0.0, lo)))).transform(np.linalg.inv(T)[:3])
 

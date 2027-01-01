@@ -839,3 +839,17 @@ def test_a_side_chopped_up_by_sockets_still_has_edges():
     assert sorted(round(e["L"]) for e in right) == [4, 5, 5, 13, 13, 16] and sum(e["n"][0] < -0.9 for e in got) == 1
     # a side with a long edge keeps to it
     assert len(mounts._edges(np.array([[0, 0], [40, 0], [40, 4], [44, 4], [44, 30], [0, 30.0]]))) == 4
+
+
+def test_a_motor_gets_no_low_stop_where_the_seam_takes_the_tall_one(monkeypatch):
+    """A pendant's motor stood on four stops 1 mm up its rim instead of its glued pad, and could still turn about its middle."""
+    asked = []
+
+    def at(job, view, part, p, n, w, seat=True, t=None, low=False):
+        asked.append(low)
+        return ({"seat": seat}, None) if low else (None, mounts._SEAM)
+    monkeypatch.setattr(mounts, "_rib_at", at)
+    for kind, got in (("motor", None), ("board", {"seat": True})):
+        asked.clear()
+        assert mounts._rib(None, None, mounts.Part("x", None, kind=kind), None, None, 1.0)[0] == got
+        assert asked == ([False] if got is None else [False, True])

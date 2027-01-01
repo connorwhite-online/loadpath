@@ -698,7 +698,8 @@ def _rib(job, view, part, p, n, w, seat=True, t=None, low=False):
     """_rib_at with its stop up past the part's centre of mass, or, where
     something is in the way of that (or `low`), 1 mm up the part's edge."""
     got, why = _rib_at(job, view, part, p, n, w, seat, t, low=low)
-    if not low and got is None and why in ("another part or its way in", "a clip's room", _SEAM):
+    # (not for a motor past the seam: it shakes about its middle, and a pendant's on four such stops could turn; it is glued instead)
+    if not low and got is None and why in ("another part or its way in", "a clip's room", *([_SEAM] if part.kind != "motor" else [])):
         got, again = _rib_at(job, view, part, p, n, w, seat, t, low=True)
         if got is None and seat and why == again == _SEAM:
             # the seam takes any stop there: the step alone, for a part whose end stands level with it (a dev board's radio
@@ -1169,7 +1170,7 @@ def _ribs_round(job, view, part, drop_g, more):
     # high, 3 of them free above the wall, bent at 1.13 of the 1.5 where stops 1 mm up the board carry 2.4. What it tips
     # against is the other half, pressing on it
     down = _pressed(job, view, part)
-    for _ in range(3):
+    for _ in range(3 if part.kind != "motor" else 0):
         weak = [i for i, f in enumerate(feats) if not f["low"] and margin([f]) < 1.0]
         less = {i: _rib(job, view, part, feats[i]["p"], feats[i]["n"], job.t, seat=feats[i]["seat"], low=True)[0] for i in weak}
         less = {i: {**g, "edge": feats[i]["edge"], "at_s": feats[i]["at_s"]} for i, g in less.items()
@@ -1581,6 +1582,8 @@ def _press_ribs(job, view, part, home_view, home, drop_g):
             if got is None:
                 whys.append(why)
                 continue
+            if any(np.linalg.norm(got["p"] - f["p"]) < job.t for f in out):
+                continue                       # the same one, found from the edge before (a motor's shared corner)
             # a tall slender plate carries the squeeze by its thickness
             # first (its cube), then its depth
             got = _grow_press(job, view, part, got, N)
