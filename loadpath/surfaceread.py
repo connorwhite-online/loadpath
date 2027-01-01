@@ -206,10 +206,11 @@ def _depth(exterior, tool, axis, sign, at, skin):
     return float(d) if skin + 0.5 < d <= sign * (tool.bounds[1 if sign > 0 else 0][axis] - at) + 0.1 else None
 
 
-def product(halves, exterior=None, openings=(), report=None, skin=1.6, base_dir=None) -> dict:
+def product(halves, exterior=None, openings=(), report=None, skin=1.6, base_dir=None, steps=None) -> dict:
     """The surface block of a product: `halves`, {name: (study, mesh), or None where it was not delivered}, each read as `read` does; the rims of its `openings`
     ([{"id", "tool": mesh, "inward"}]) on the halves put together, for a port may cross the split; and the pockets of the snaps in its
-    `report` (enclosure.json, whose meshes are relative to `base_dir`), each in the half it is cut in. {"ok", "checks", "findings", "seconds", "parts": {half: block}}."""
+    `report` (enclosure.json, whose meshes are relative to `base_dir`), each in the half it is cut in. {"ok", "checks", "findings", "seconds", "parts": {half: block}}.
+    `steps`: {name: halfstep.write's report}: what of each half's STEP is facets, or that there is none, is said in `notRead`."""
     import trimesh
 
     from .shapes import MeshShape
@@ -257,7 +258,18 @@ def product(halves, exterior=None, openings=(), report=None, skin=1.6, base_dir=
     for name, what in jobs:
         got, why = _tried(what)
         rows.append((name, *((got[0], None, got[1]) if got else (None, why, True))))
-    return {**_block(rows, t0), "parts": parts}
+    out = {**_block(rows, t0), "parts": parts}
+    out["notRead"] += [f"the STEP of {'the part' if one else k}: {facets(s)}" for k, s in (steps or {}).items() if s]
+    return out
+
+
+def facets(step) -> str:
+    """What a half's STEP has to read, from halfstep.write's report."""
+    if not step.get("ok"):
+        return f"not written, {step.get('why')}"
+    n, a = step["faces"], step["area"]
+    return (f"{n.get('plane', 0)} planes and {n.get('cylinder', 0)} cylinders, and {n.get('facet', 0)} facets on "
+            f"{100 * a.get('facet', 0.0) / sum(a.values()):.0f}% of its surface, which have no grade")
 
 
 def sentences(block) -> list:

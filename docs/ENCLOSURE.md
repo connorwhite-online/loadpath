@@ -496,6 +496,11 @@ nothing about how they are held. The run took 16 minutes on four cores
   then the cover until its hooks click. The hooks have square backs, so this
   one does not open again; slope them or use screws where it must.
 
+Each half of ribs on an even wall is also written as a STEP solid beside its STL (`halfstep.py`; not by `--quick`). Its flat walls,
+ribs, mounts and openings are planes and its bores and straight rounds cylinders, at the sizes they were drawn at, no point farther
+than 0.03 mm from the STL. The fillets, and an outside that curves freely, are still facets. `checks.json` says how many under
+`parts.<half>.step`, or why no file was written.
+
 `checks.json` reads the delivered halves, not the optimizer's grid:
 
 | check | base | cover |

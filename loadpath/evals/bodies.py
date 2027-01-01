@@ -314,7 +314,7 @@ def score(d: str, pictures: bool = True, like: dict | None = None) -> dict:
     from ..drawncheck import drawn_check
     from ..enclosure import delivered_surface
     from ..spec import study_from_dict
-    from ..surfaceread import _step
+    from ..surfaceread import _step, facets
 
     d = os.path.abspath(d)
     brief, enc, chk = (_json(os.path.join(d, f)) for f in ("brief.json", "enclosure.json", "checks.json"))
@@ -364,12 +364,13 @@ def score(d: str, pictures: bool = True, like: dict | None = None) -> dict:
     steps, rows, unread = {h: glob.glob(os.path.join(glob.escape(os.path.dirname(p)), "*.st*p")) for h, p in stl.items()}, [], list(missing)
     for h, found in steps.items():
         if not found:
-            unread.append(f"no STEP of the {h} was delivered")
+            unread.append(f"no STEP of the {h} was delivered" + (f": {halves[h]['step'].get('why')}" if halves.get(h, {}).get("step") else ""))
             continue
         found, some = _step(found[0])
         rows += [(False, f"{h} {f['where']}: {f['what']} {f['why']}") for f in found] or [(True, "")] * some
         if not some:
-            unread.append(f"the {h}'s STEP is facets, with no face to grade")
+            unread.append(f"the {h}'s STEP: {facets(halves[h]['step'])}" if halves.get(h, {}).get("step") else
+                          f"the {h}'s STEP is facets, with no face to grade")
     g["surface"] = _gate(rows, unread)
 
     rows, unread, seen["outlines"] = [], list(missing), []
