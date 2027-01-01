@@ -24,6 +24,7 @@ suggested, and one that cannot be tried says `unmeasured`.
 | what is wrong | how it is found | the move | the gain |
 |---|---|---|---|
 | a socket off its opening, or facing another way | the board has a place without that socket and none with it | along its edge, or to the edge the opening is on, onto the opening's middle | the board fits; the mm it was off |
+| a socket further behind its opening than asked | what of the board meets the wall before it | out over its edge by that much | mm of reach for the plug |
 | a part too tall for where it is | the board has a place without that part and none with it | to the nearest place on either face with the room for it | the board fits; mm and mm3 the form would otherwise have to grow |
 | a part that alone sets the size of a form that fits | it touches first, both ways between them there is less to spare than its move gives | the same | mm and mm3 the form can come in, tried in a form that much shorter |
 | a lead that crosses the product | its cable is laid with the socket where it is and where its lead comes from | to a free edge nearer the lead's other end | mm of cable, its tightest bend |
@@ -34,8 +35,10 @@ its opening is and is never called too tall; nor is one that shares its height
 with others, since moving it gains nothing. A shorter form has to save more
 than the process's own error on both its walls (interiorfits.wall_accuracy)
 and more than the form had to spare anyway. A shorter cable has to save more
-than the 12 mm a hand needs to plug it in (docs/WIRES.md). What the maker says
-is fixed stays (`fixed`, and a footprint locked in KiCad).
+than the 12 mm a hand needs to plug it in (docs/WIRES.md). A hole another part is
+screwed through too is that part's. What the maker says is fixed stays (`fixed`, and
+a footprint locked in KiCad). A part whose size is only assumed is asked about
+(`questions`), never advised on.
 
 **What it costs on the board** is read off the file, for the new place: parts
 whose courtyards it overlaps, tracks and vias under it and those its pads would

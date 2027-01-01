@@ -119,6 +119,15 @@ def test_a_lead_that_crosses_the_board_gets_its_socket_on_its_own_side(tmp_path)
     assert f["move"]["to"][0] < -14.0 and f["move"]["turn"] == 90.0
 
 
+def test_a_socket_set_back_from_its_edge_comes_out_to_its_opening(tmp_path):
+    # 3 mm further in on the board: the laminate meets the wall 1.3 mm on, the other 1.7 a plug would not reach
+    r = A.advise(_brief(tmp_path, _changed(tmp_path / "b.kicad_pcb", "J1", (0.0, -3.0))))
+    f, = r["suggestions"]
+    g = f["gain"]["port"]
+    assert r["fits"] and f["ref"] == "J1" and np.allclose(f["move"]["by"], [0.0, -1.7], atol=0.1)
+    assert g["recess"]["after"] == pytest.approx(0.3, abs=0.05) and g["measured"] == pytest.approx(g["predicted"], abs=0.1)
+
+
 def test_a_screw_hole_with_a_part_in_its_sleeve_moves_clear_of_it(tmp_path):
     # C2 set down 2.3 mm from H2's middle: an M2.5 sleeve is 2.75 mm round its middle, whichever face it is on
     r = A.advise(_brief(tmp_path, _changed(tmp_path / "h.kicad_pcb", "C2", (13.2, -4.5))))

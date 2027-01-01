@@ -220,6 +220,7 @@ layout's). One that does not deliver is left out.
 | what limits the case | the move | the gain given |
 |---|---|---|
 | a socket beside its opening, or on another edge | onto the opening's middle | the board fits; mm it was off |
+| a socket further behind its opening than asked | out over its edge by that much | mm of reach for the plug |
 | a part too tall for where it stands | the nearest place on either face with the room | the board fits; mm and cm³ the form would otherwise grow, tried too |
 | one part that alone sets the size of a form that fits | the same | mm and cm³ the form comes in, tried in the shorter form |
 | a cable's socket on the far side from its lead | a free edge nearer the lead's other end | mm of cable and its tightest bend |
